@@ -9,10 +9,11 @@ from .traffic import CARS, lanes, pavement, ride, ring, routes
 from .sculpt import Figure, norm, pigment, triangle_count
 from .swarm import Swarm, turns
 from .world import settle
-from .schema import LIFE, ROOMS
+from .schema import LIFE, ROOMS, HOME, FRONT, PARTS, SIGNS, STACK, STYLES, DISTRICTS, TOWNS
 
 ROAD, WALK, _, FACE, LAID, COURSE, TRIM, ROOF, LAMP, SIGN, AWNING, SIGNAL, DOOR, CAR, GRASS, PANE = range(16)
 QUADS = [[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7],[4,5,6,7],[3,2,1,0]]
+CORNERS = np.array([[x,y,z] for z in (-1,1) for x,y in ((-1,1),(1,1),(1,-1),(-1,-1))]).T*.5
 WATER = 7+128*31
 SLATE, IRON, LIGHT = "#424750", "#34343a", "#ffdfae"
 
@@ -29,66 +30,6 @@ ROOFS = dict(flat=[[0,1],[1,1]],gable=[[0,1],[1,0,1]],hip=[[0,1],[1,0,.48]],
              mansard=[[0,1],[.66,.79],[1,.24]],spire=[[0,1],[1,0]],
              thatch=[[0,1],[.15,.88],[.82,.23,.82],[1,0,.72]],
              dome=[[float(np.sin(a)),float(np.cos(a))] for a in np.linspace(0,np.pi/2,13)])
-HOME = dict(width=8,depth=9,storeys=[3.3,3],bay=2.6,wall="plaster",frame="wood",tiles="brick",
-            color="#ffebc6",trim="#6b4632",cap="#bb7051",roof="hip",rise=2.4,eaves=.32,
-            parts=["window","door"],reveal=.24,lay=[.24,.19],chimney=.55,age=.23,abandoned=0,broken=0,grown=0)
-STYLES = dict(
-    timber=dict(parts=["window","door","column","beam","brace"],roof="gable",door="#337173",trim="#502e22",tiles="rock",cap="#636975"),
-    adobe=dict(roof="flat",lay=[],chimney=0,rise=.48,wall="plaster",tiles="plaster",color="#ffbd83",cap="#ffc393",eaves=.03,parts=["window","studded","joist"]),
-    gothic=dict(reveal=.48,chimney=0,storeys=[7,6],width=14,depth=24,bay=4,roof="gable",rise=7,wall="stone",frame="stone",tiles="rock",
-                parts=["window","door","arch","buttress"],trim="#decbae",cap="#495668"),
-    deco=dict(storeys=[4]+[3.6]*9,setbacks={"5":.85,"8":.66},roof="flat",rise=1.3,parts=["window","door","column","beam"],tiles="concrete"),
-    japanese=dict(door="#c16039",wall="wood",tiles="rock",roof="hip",eaves=.89,cap="#485161",parts=["window","lattice","column","beam","shutter","brow"]),
-    concrete=dict(lay=[],chimney=0,storeys=[3]*6,width=21,wall="concrete",frame="concrete",tiles="concrete",trim="#c6c5bc",roof="flat",rise=.36,density=.74,technology=.82,parts=["window","door","pipe"]),
-    barn=dict(lay=[.56,0],storeys=[5],depth=16,bay=3,wall="wood",color="#a33d2c",roof="gable",rise=4,trim="#ffdead",tiles="rust",parts=["door","beam","column","brace"]),
-    stilt=dict(lay=[.033,.52],chimney=0,storeys=[2.9],lift=2,wall="wood",tiles="grass",roof="thatch",eaves=.7,parts=["window","door","balcony","column"]))
-DISTRICTS = dict(park=dict(lawn=True,plots=0),square=dict(plots=0),empty=dict(plots=0,paving="#a59a89"),
-                 houses=dict(height=18),offices=dict(height=39),towers=dict(height=124))
-TOWNS = dict(city=dict(size=720,height=190,grid=True),village=dict(style="timber",winding=6,spacing=15,trees="birch"),
-             small_town=dict(style="japanese",spacing=11,lamps=True,rows=3),
-             old_town=dict(style="timber",spacing=9,width=4,winding=4,rows=4,lamps=True))
-
-# Locations are metres from the centre. A point or a whole waterfront can earn its own streets.
-TOWNS.update(
-    neon=dict(style="concrete",streets={"arcade":[[0,-60],[0,60],[7,78],[30,88]]},width=8,kerb=2,spacing=13,lamps=True,
-              density=.94,technology=.94,trade=1,neon=.78,wet=True,wealth=.22,above=1,climate=.8,years=38,paving="#303039"),
-    block=dict(grid=True,size=88,style="brick",height=15,bank="meadow",trees=True),
-    hill=dict(size=240,bank=dict(like="grass",pieces=[
-        dict(plant=dict(like="grass",branching=19,color="#92933e"),density=14,size=[.57,1.05],lean=.83),
-        dict(plant="boulder",density=.58,size=[.08,.43],patch=2),dict(plant="bush",density=.28,size=[.23,.75],patch=3)]),reasons={"spring":[0,0],"keep":[47,65]},relief=19,incline=[.05,.12],style=["timber","adobe"],trees=dict(kind="birch",branching=9,spread=.22,leaf_size=.013)),
-    harbour=dict(size=320,reasons={"quay":{"at":[[-94,0],[-35,-18],[30,-21],[93,-13]],"weight":2},"market":[0,52],"mill":[73,91]},
-        gates={"pass":[-146,155],"road":[161,72],"west":[-170,16]},style=["timber","japanese","timber"],incline=[0,.084],relief=5,
-        water=-1.75,shore=["pier","pier",""],roofs=["hip","gable","gable","mansard"],lamps=True,trees=True,spacing=9,colors=["#edd7a7","#d5a46e","#ffedcd","#d78960"],caps=["#983e28","#a9573c","#5e5351","#624c42"]),
-    capital=dict(size=276,reasons={"station":[0,0]},style="skyline",height=47,ruler=1,spacing=16,width=9,paving="#535355",trees=True,lamps=True),
-    camp=dict(size=136,yard=0,years=15,reasons={"fire":[0,0]},style=dict(storeys=[.82],roof="gable",rise=2,parts=["door"],wall="cloth",tiles="cloth",chimney=0,lay=[],depth=5,width=4),
-        width=2,kerb=0,spacing=7,relief=2,wealth=.24,caps=["#a16135","#d1aa74","#76704b"],trees=True),
-    abbey=dict(size=201,reasons={"cloister":[0,0],"orchard":[-57,45]},style=["gothic","timber"],spacing=16,width=3,trees=True,
-        ruler=.81,relief=4,pitch=48,homes=36,caps=["#686055","#7b4839"]),
-    outpost=dict(size=224,reasons={"pit":[-64,-20],"shaft":[57,30]},ruler=.43,relief=10,soil="#a85237",width=7,
-        style=["adobe",dict(like="adobe",roof="dome",rise=4,curve=10,cap="#499995",tiles="rust")],colors=["#efbd85","#e1d7ad"]),
-    farm=dict(size=132,homes=1,reasons={"well":[0,0]},width=3,kerb=.5,style="barn",trees=True,yard=18),
-    yard=dict(size=100,homes=1,reasons={"shop":[0,0]},width=6,style="brick",height=12,yard=13,paving="#595655",parking=True))
-
-
-# The largest shop takes the first good frontage by the strongest draw.
-TOWNS["harbour"].update(hall=dict(like="timber",storeys=4,stack=[dict(like="gothic",width=4,depth=4,storeys=2,roof="spire")]),
-    trades=["NETS","SAILS","FISH","SALT","FERRY","ROPE"])
-TOWNS["abbey"].update(hall=dict(like="gothic",storeys=[11,7,5],roof="spire",rise=14),trades=["BREAD","HONEY","INK"])
-TOWNS.update(
-    mine=dict(size=216,reasons={"ore":[0,0],"shaft":[-63,16]},style=["barn","timber","adobe"],lamps=True,
-        hall=dict(like="barn",storeys=[6,6,6,6],setbacks={"1":.7},stack=[dict(like="shed",cap="#764531")]),trades=["IRON","TOOLS","COAL","ASSAY"]),
-    spa=dict(style=["japanese","timber"],reasons={"spring":[0,0]},trees=True,lamps=True,
-        hall=dict(like="japanese",storeys=5,eaves=1.6,setbacks={"2":.83,"4":.62},rise=5),trades=["湯","旅館","茶","宿"]),
-    caravan=dict(style="adobe",reasons={"well":[0,0]},spokes=6,lamps=True,
-        hall=dict(like="adobe",roof="dome",curve=12,rise=7,storeys=4,cap="#408f90"),trades=["TEA","DATES","DYE","SILK"]),
-    spire=dict(style=dict(like="stilt",curve=7,cap="#407777",roof="spire",rise=5),reasons={"wind":[0,0]},lamps=True,spokes=7,
-        hall=dict(like="stilt",curve=9,storeys=7,roof="spire",rise=16,cap="#dd9949"),trades=["KITES","LOOM","REEDS"]),
-    mill=dict(style=["barn","timber"],reasons={"grain":[0,0]},lamps=True,
-        hall=dict(like="barn",curve=12,storeys=6,roof="spire",rise=7),trades=["RYE","GRAIN","FLOUR"]),
-    observatory=dict(style=["concrete","adobe"],reasons={"lens":[0,0]},lamps=True,
-        hall=dict(like="concrete",curve=16,storeys=8,roof="dome",rise=6,cap="#ebede3"),trades=["OPTICS","GLASS","MAPS"]))
-
-
 def row(book, value):
     fields = dict(like=value) if isinstance(value,str) else dict(value or {})
     base = fields.pop("like",None)
@@ -98,98 +39,6 @@ def row(book, value):
     for k in ("front","fill"):
         if k in fields: fields[k] = {**book[base].get(k,{}),**fields[k]}
     return {**book[base],**fields}
-
-
-# A part is a list of boards in bay coordinates. Centre across, out from the face, up,
-# then width, projection and height. Across and up are fractions, out is in metres.
-def vessels(x,y,base):
-    return [[x+.044*i,y,base,c,[[z*(1+.23*(i%2)),radius,*ink] for z,radius,*ink in [
-        [0,.061],[.02,.077],[.068,.079],[.169,.079,"#e1c99b"],[.196,.079],[.238,.067],[.294,.03],
-        [.36,.03],[.37,.035,"#bc8c48"],[.391,.035,"#bc8c48"],[.394,0,"#9a623b"]]]]
-        for i,c in enumerate(["#674125","#985726","#364534","#943e27","#613f26","#495730"])]
-
-
-PARTS = dict(
-    window=dict(opening=True,cut=[.52,.25,.81],boards=[[0,-.03,.53,.52,.06,.56,"pane"],
-                [0,.063,.236,.63,.27,.043],[0,.03,.837,.63,.17,.055],
-                *[[s*.27,.019,.53,.034,.12,.59] for s in (-1,1)]]),
-    door=dict(entry=True,side=0,storey=0,at="middle",cut=[.42,.034,.715],boards=[
-              [0,-.03,.364,.43,.06,.697,"panel"],[0,.04,.744,.59,.23,.064],[0,.14,.017,.56,.46,.034,"#958672"],
-              [0,.064,.783,.63,.32,.019],*[[k*.232,.03,.36,.05,.16,.72] for k in (-1,1)],
-              *[[-.147,.012,h,.12,.024,.024,"#302821"] for h in (.14,.574)],
-              [.155,.015,.335,.035,.03,.084,"#423322"],[.155,.063,.351,.017,.11,.015,"#b08037"],
-              [.126,.116,.35,.068,.028,.012,"#e5bc69"],[.155,.032,.32,.008,.012,.015,"#231c17"]]),
-    cornice=dict(profile=[[.882,0],[.9,.07],[.93,.074],[.963,.16],[.97,.2],[1,.2],[1,0]]),
-    vent=dict(boards=[[0,.035,.76,.27,.08,.13,"#292621"],*[[0,.085,.71+.03*i,.28,.08,.014] for i in range(5)]]),
-    line=dict(boards=[[0,.49,.72,1.01,.017,.006,"#36251c"],[-.16,.49,.56,.32,.02,.32,"cloth",3],[.19,.49,.6,.22,.02,.24,"#ededcc",-4]]),
-    column=dict(boards=[[-.478,.06,.5,.057,.24,1]]),beam=dict(boards=[[0,.06,.956,1.01,.2,.08]]),
-    brace=dict(boards=[[.378,.06,.47,.041,.15,.89,None,9]]),joist=dict(boards=[[-.31,.14,.88,.069,.42,.06]]),
-    brow=dict(boards=[[0,.32,.9,1.04,.82,.052,"cap"]]),pipe=dict(at=0,boards=[[-.4,.15,.5,.045,.12,1,"#494848"]]),
-    shutter=dict(opening=True,boards=[[s*.377,.095,.53,.18,.09,.56,"panel"] for s in (-1,1)]),
-    balcony=dict(boards=[[0,.54,.045,.98,1.21,.079],[0,1.09,.32,.98,.066,.033],
-                         *[[x,.54,.32,.024,1.1,.033] for x in (-.47,.47)],
-                         *[[i*.09,1.09,.19,.014,.036,.26] for i in range(-5,6)]]),
-    buttress=dict(boards=[[-.47,.36,.42,.14,1.09,.84],[-.47,.2,.91,.117,.74,.18]]),
-    sign=dict(storey=0,boards=[[0,.29,.832,.92,.13,.12,"light"]]),
-    shop=dict(storey=0,entry=True,bay=5.4,sign=["trade"],cut=[.92,.024,.72],reveal=.55,boards=[
-        [-.31,-.015,.372,.3,.03,.70,"panel"],[-.31,.014,.431,.254,.03,.52,"pane"],
-        [-.18,.064,.29,.013,.073,.15,"#c49554"],[-.31,.04,.58,.29,.05,.018],
-        [-.31,.29,.013,.34,.64,.026,"#b4a798"],[.15,-.03,.41,.62,.06,.62,"pane"],
-        [.15,.22,.085,.62,.49,.123,"panel"],[.15,.43,.154,.62,.18,.019],
-        [.15,.23,.583,.62,.085,.016],[.15,.23,.431,.013,.09,.57],
-        *[[x,.25,.37,.027,.16,.70] for x in (-.456,-.16,.456)],
-        [0,.059,.84,.99,.21,.211,"panel"],[0,.13,.734,1,.29,.022],[0,.14,.939,1,.34,.022]]),
-    bench=dict(storey=0,at=0,side=0,boards=[[0,.37,.144,.64,.43,.022],[0,.17,.215,.64,.062,.126],
-                *[[x,.37,.071,.04,.37,.142] for x in (-.26,.26)]]),
-    closed=dict(storey=1,chance=.12,opening=True,boards=[[0,.006,.53,.52,.024,.56,"#997362"]]),
-    shade=dict(storey=0,chance=.68,sag=.16,profile=[[.735,.19],[.603,1.74],[.552,1.74]]),
-    cable=dict(storey=0,boards=[[0,.26,.97,1,.021,.006,"#211915"]]),
-    repair=dict(storey=1,chance=.16,boards=[[-.385,.015,.49,.143,.032,.24,"#aa9784"]]),
-    shelf=dict(storey=0,chance=.78,boards=[[.15,.145,.259,.6,.24,.017]],turned=vessels(.048,.127,.267)),
-    curtain=dict(opening=True,boards=[[-.177,-.019,.50,.12,.018,.48,"cloth",3],[.195,-.019,.51,.08,.018,.5,"#ddd5be",-2]]),
-    blind=dict(opening=True,boards=[[0,-.019,.68,.8,.018,.24,"#c6b697"]]),
-    transom=dict(cut=[.84,.32,.79],boards=[[0,-.04,.555,.84,.08,.47,"pane"],*[[i*.14,.01,.555,.012,.09,.47] for i in range(-2,3)]]),
-    slot=dict(cut=[.26,.16,.87],boards=[[0,-.02,.515,.26,.04,.71,"pane"]]),
-    ribbon=dict(cut=[.92,.21,.87],boards=[[0,-.02,.54,.92,.04,.66,"pane"],[0,.08,.19,1,.22,.04]]),
-    crate=dict(storey=0,at=0,boards=[[0,.44,.091,.27,.71,.18,"#915632"],*[[0,.81,.03+.054*i,.3,.047,.042,"#bb8443"] for i in range(3)]]),
-    planter=dict(plant=[.25,.62,.135],boards=[[.25,.62,.071,.22,.38,.14,"#934126"],[.25,.62,.137,.25,.43,.027,"#b15f44"]]),
-    grate=dict(steam=[.39,1.08,.015],at=0,boards=[[.39,1.08,.004,.2,.54,.009,IRON],*[[.39,.88+.081*i,.01,.19,.033,.006,"#756b66"] for i in range(6)]]),
-    notice=dict(boards=[[-.385,.024,.54,.152,.033,.18,"#d5c8a2",3],[-.385,.045,.57,.13,.018,.073,"#983d2e",3]]),
-    bin=dict(at=0,boards=[[-.31,.51,.128,.22,.58,.25,"#264b40"],[-.31,.51,.258,.25,.62,.036,IRON]]),
-    cooler=dict(at=0,chance=.66,boards=[[.34,.07,.24,.018,.07,.48,"#836653"],[.28,.01,.07,.107,.019,.14,"#766652"],
-        [.06,.22,.092,.41,.48,.16,"#b7afa0"],
-        *[[.024,.47,.045+i*.021,.27,.034,.01,"#393938"] for i in range(6)]]),
-    display=dict(storey=0,chance=.57,boards=[
-        *[[x,.55,.068,.017,.42,.136,"#533d2e"] for x in (.153,.387)],[.27,.56,.182,.28,.48,.108,"#8d582d"],
-        *[[.27,.81,z,.29,.04,.023,"#c99159"] for z in (.15,.19,.23)]],turned=vessels(.16,.65,.236)),
-    arch=dict(boards=[[s*(.27-.24*t*t),.09,.798+.168*t,.064,.2,.069,None,s*t*60]
-                      for s in (-1,1) for t in np.linspace(0,1,7)]))
-
-# Keep the jambs, head and step when changing the leaf.
-jamb = PARTS["door"]["boards"][1:6]
-PARTS["lattice"] = dict(PARTS["door"],boards=[*jamb,[0,-.045,.37,.43,.09,.69,"pane"],
-    *[[i*.049,.023,.36,.009,.04,.66] for i in range(-4,5)],
-    *[[0,.025,.065+i*.098,.4,.05,.012] for i in range(7)],
-    [0,.035,.36,.024,.06,.66],[.03,.066,.35,.012,.06,.096,"#a67b3e"]])
-PARTS["studded"] = dict(PARTS["door"],boards=[*jamb,
-    *[[i*.055,-.058,.371,.062,.117,.69] for i in range(-3,4)],
-    *[[0,.027,h,.39,.052,.023,"#40352f"] for h in (.13,.37,.6)],
-    *[[i*.079,.06,h,.01,.024,.009,"#b79863"] for h in (.13,.37,.6) for i in range(-2,3)],
-    [.13,.071,.335,.019,.075,.073,"#39281d"]])
-
-
-SIGNS = dict(enamel=dict(text="OPEN",back="#185351",color="#ffedc5",glow=.34),
-    blade=dict(text="茶",width=1,height=1.2,turn=90,out=.83,back="#9b3125",glow=1.3),
-    lantern=dict(width=.43,height=.74,out=.46,depth=.39,back="#ffb263",glow=3),
-    bulbs=dict(text="FILM",bulbs=.18,back="#78292d",glow=2.7),
-    neon=dict(tubes=[[[-.72,0],[-.31,.24],[0,-.18],[.42,.22],[.72,0]]],color="#ff442b",glow=6))
-SIGNS["trade"] = dict(text=["BAKE","TEA","BOOKS","CAFE","VIN","BAR","MARKET","POST","DELI","BLOOM",
-             "OPTIC","PRINT","SHOES","BIKES","MOTEL","PIZZA","BANK","SILK","LUNCH","REPAIR","PASTA","RADIO","GLASS","SODA","PHOTO","TAILOR","MUSIC","LOFT","TOYS","SALON"],
-             rhythm=2,up=.835,back=["#233231","#75261e","#29475b","#68452a","#123f31"],glow=.94)
-STACK = dict(bridge=dict(width=4,depth=12,storeys=[2.8],roof="flat",rise=.19,chimney=0,lay=[],parts=["window"]),
-             stair=dict(width=1.4,depth=.33,storeys=[.16],repeat=18,step=[0,.32,.17],parts=[],rise=.01,
-                        wall="stone",roof="flat",eaves=0,lay=[],tiles="stone",cap="#908577",color="#908577"),
-             shed=dict(like="barn",width=4,depth=5,storeys=[2.8],rise=1.3))
 
 
 def lettering(b,spec,path,lo,h,spacing,r,pixel):
@@ -297,6 +146,14 @@ def floors(levels,sides=4):
     return [3.2]*levels
 
 
+def fittings(parts):
+    for name in parts:
+        part = row(PARTS,name) if not isinstance(name,str) or name in PARTS else dict(object=name)
+        for x,y,t,l,m,n,*look in part.get("boards",[]):
+            if look and look[0]=="pane" and x==0: part.setdefault("cut",[l,t-n/2,t+n/2])
+        yield part
+
+
 def tenancy(s,levels,seed):
     # Renewals are independent of the camera and of which neighbours were drawn.
     r = np.random.default_rng(seed)
@@ -321,14 +178,14 @@ def tenancy(s,levels,seed):
         local = dict(heat=heat,technology=tech,density=dense,freedom=freedom,need=1/(1+2*wealth),
                      age=years/(years+15),wealth=wealth,trade=trade)
         local.update(law=1-freedom,climate=heat,neon=s.get("neon",0))
-        parts = []
-        for name in room.get("parts",[]):
-            part = row(PARTS,name) if not isinstance(name,str) or name in PARTS else dict(object=name)
-            parts.append(part)
-        if not j:
+        parts = list(fittings(room.get("parts",[])))
+        for bay,use in room.get("bays",{}).items():
+            other = row(ROOMS,use)
+            parts[:0] = [dict(part,at=int(bay),room=other) for part in fittings(other.get("parts",[]))]
+        if not j and "rooms" not in s:
             parts.extend([dict(PARTS["planter"],at=0,chance=trade*.44),dict(PARTS["bin"],chance=dense*tech*.52),
                           dict(PARTS["notice"],chance=trade*freedom*.29)])
-        if j and s.get("neon",0)*dense>.44 and j%2:
+        if j and local["neon"]*dense>.44 and j%2 and "rooms" not in s:
             parts = [p for p in parts if p.get("boards")!=PARTS["balcony"]["boards"]]+[PARTS["balcony"]]
         yield room,parts,opened,local
 
@@ -398,14 +255,9 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
         for point in p+xy: b.box(*trim,*point,.28,.28,z,z+lift)
         if s["parts"] and len(p)==4:
             b.boards(trim,np.asarray(xy)[None],z+lift-.09,axes[:1],-axes[1:],np.array([w]),d,.18)
-    rules = [row(PARTS,k) if not isinstance(k,str) or k in PARTS else dict(object=k) for k in s["parts"]]
+    rules = list(fittings(s["parts"]))
     if "awning" in s and not any("sag" in q for q in rules):
         rules.append(dict(PARTS["shade"],chance=1))
-    # A centred pane alone suffices for a new window.
-    for part in rules:
-        for x,y,t,l,m,n,*look in part.get("boards",[]):
-            if look and look[0]=="pane" and x==0 and "cut" not in part:
-                part["cut"] = [l,t-n/2,t+n/2]
     # Reserve the same draw for the inside work even when it is too small to see.
     detail_seed = r.integers(2**32)
     r = np.random.default_rng(detail_seed)
@@ -416,7 +268,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
     if isinstance(roofline,str):
         if roofline not in ROOFS: raise ValueError("Give roof points [height,radius] or try hip")
         roofline = ROOFS[roofline]
-    if lived and "stack" not in s and not court and min(roofline[-1][1:])>.75 and len(levels)>2:
+    if lived and pixel<.55 and "stack" not in s and not court and min(roofline[-1][1:])>.75 and len(levels)>2:
         s["stack"] = [dict(width=min(4,w*.31),depth=min(5,d*.36),storeys=[r.uniform(1.8,3.4)],parts=["vent"],
                       roof="flat",color=r.choice(["#9a8c78","#847b6f","#605950"]),rise=.21,lay=[],chimney=0),
                       dict(curve=10,width=1.35,depth=1.35,storeys=[1.7],parts=[],roof="hip",rise=.25,lay=[],
@@ -444,8 +296,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
     # Gather unbroken runs of small floors into one wall. Keep the outline through the whole move.
     # A tall, deeply cut opening still casts a long shadow across the square.
     resolution = min(.084,.031+max(0,s["reveal"]-.24)*.22+max(0,pitch-3.8)*.01)
-    # Below the depth of the reveal draw the same boards flat, in their own colours.
-    drawn = (rules or rooms) and not front and pixel<min(.089,min(s["bay"],pitch)*.046)
+    drawn = (rules or rooms) and not front and pixel<min(.056,min(s["bay"],pitch)*.046)
     detail = max(0,(resolution+.008)/scale-np.linalg.norm(np.subtract(eye[:2],xy))+.6*max(w,d))
     cuts = set(int(i) for i in s.get("setbacks",{}))
     moving = s.get("twist") or s.get("shift") or s.get("taper")
@@ -483,7 +334,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                 if spacing<=0: raise ValueError("Give the room a positive bay width in metres")
                 course = parts+rules
                 r = np.random.default_rng([detail_seed,j])
-                if "sign" not in s and path.shape==p.shape and pixel<.04 and not abandoned:
+                if "sign" not in s and (not court or np.array_equal(path,p*f)) and pixel<.04 and not abandoned:
                     for choice in room.get("sign",[]):
                         sign = row(SIGNS,choice)
                         if s.get("trades"): sign["text"] = s["trades"]
@@ -497,9 +348,11 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                         sign = dict(out=r.uniform(.65,1.7),up=.69,turn=r.choice([0,90]),across=r.uniform(-.26,.26)*widths[0],
                                     tubes=[[*line,line[0]],*[[[-w_*.21,t*h_],[w_*.21,t*h_]] for t in (0,.1,-.1)]],
                                     color=r.choice(["#23e6fa","#ff2657","#ff862b","#8174ff"]),glow=4,back="#181921",height=h_,width=w_)
+                        if local["technology"]>r.random() and r.random()<.36:
+                            sign.update(text=s.get("trades") or SIGNS["trade"]["text"],turn=0,
+                                        tubes=[[[-.47*w_,t*h_],[.47*w_,t*h_]] for t in (-.41,.41)])
                         lettering(b,sign,path+xy,lo,hi-lo,spacing,r,pixel)
             counts = np.maximum(1,np.rint(widths/spacing).astype(int))
-            flat = drawn and pixel>resolution
             if b.lens:
                 normal = norm(sides)[:,::-1]*[1,-1]
                 gap = ((eye[:2]-bottom[:,:2])*normal).sum(1)
@@ -521,7 +374,6 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
             # A recess is a succession of rings, from the whole bay to the glass.
             # The same cut works on an inner court or on an oblique wall.
             h = hi-lo
-            if flat: b.boards(wall,at,lo+h/2,along,out,span,0,h)
             occupied = np.zeros(len(ix),bool)
             doors = occupied.copy()
             for part in sorted(course,key=lambda k:not k.get("entry")):
@@ -552,19 +404,23 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                         q[:,:,2] = lo+h*np.array([a,a,c,c])
                         return q
                     deep = min(part.get("reveal",s["reveal"]),.24*min(w,d))
-                    outer = last = None if flat else opening(1,0,1,0)
-                    for edge in () if flat else (opening(wide,sill,head,0),opening(wide,sill,head,-deep)):
+                    outer = last = opening(1,0,1,0)
+                    for edge in (opening(wide,sill,head,0),opening(wide,sill,head,-deep)):
                         q = np.stack((last,np.roll(last,-1,1),np.roll(edge,-1,1),edge),2)
                         if s.get("curve") and not court and last is outer:
                             b.rounded.append((len(b.faces),xy,axes.T@np.diag([w**-2,d**-2])@axes))
                         b.faces.append((q.reshape(-1,4,3),*wall,b.dice))
                         last = edge
-                if cut and rooms and opened and not abandoned and pixel<.037 and any(len(q)>6 and q[6]=="pane" for q in part.get("boards",())):
+                if rooms:
+                    use = part.get("room",room)
+                    a,c = use.get("hours",[17,24])
+                    lit = (s["hour"]-a)%24<((c-a)%24 or 24)
+                if cut and rooms and lit and not abandoned and pixel<.037 and any(len(q)>6 and q[6]=="pane" for q in part.get("boards",())):
                     on = r.random(len(place))<.35+.23*min(1,local["wealth"])
                     if on.any():
                         x = .16 if part.get("entry") else 0
                         mid = place[on]+u[on]*(width[on]*x)[:,None]-v[on]*(deep-.065)
-                        b.boards((SIGN,room.get("light",LIGHT)),mid,lo+h*(head-.075),u[on],v[on],width[on]*wide*.42,.041,.046)
+                        b.boards((SIGN,use.get("light",LIGHT)),mid,lo+h*(head-.075),u[on],v[on],width[on]*wide*.42,.041,.046)
                 for key,group in (("plant",b.weeds),("steam",b.steam)):
                     if key not in part or pixel>.048 or abandoned: continue
                     x,y,t = part[key]
@@ -603,18 +459,18 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                 for x,y,t,l,m,n,*look in part.get("boards",[]):
                     dye = part.get("color",look[0] if look else None)
                     ink = dyes[dye] if dye in dyes else paint(dye,part.get("made"))
-                    if min(width.max()*l,n*h)<pixel*(.42 if flat else 1.25) and dye not in ("pane","panel"): continue
+                    if rooms and not lit and dye=="pane": ink = TRIM,"#203040"
+                    if min(width.max()*l,n*h)<pixel*1.25 and dye not in ("pane","panel"): continue
                     # Hardware travels with the leaf, lintels stay at the outer face.
                     inset = cut and (y<=0 or part.get("entry") and t+n/2<=head and t-n/2>=sill-.008 and abs(x)+l/2<=wide/2+.001)
                     depth = y-(deep if inset else 0)
-                    if flat: depth,m = .016+.18*max(0,y+m/2),0
                     mid = place+u*(width*x)[:,None]+v*depth
                     if abandoned and n*h<.04 and l>.9 and m<.05:
                         for a,c in zip(mid,u*width[:,None]*l):
                             b.tube(*ink,[(*(a+c*k),lo+t*h-.57*(1-4*k*k),.014) for k in np.linspace(-.5,.5,9)],4)
                     else: b.boards(ink,mid,lo+t*h,u,v,width*l,m,n*h,look[1] if len(look)>1 else 0)
             keep = ~occupied
-            if not flat and keep.any():
+            if keep.any():
                 u,v = along[keep],out[keep]
                 if s.get("curve") and not court:
                     b.rounded.append((len(b.faces),xy,axes.T@np.diag([w**-2,d**-2])@axes))
@@ -777,8 +633,7 @@ class Blocks:
 
     def boards(self,ink,mid,z,u,v,w,d,h,angle=0):
         # Make a whole course at once. The front faces out, the long edge runs along the wall.
-        x,y,t = np.array([[-1,1,-1],[1,1,-1],[1,-1,-1],[-1,-1,-1],
-                          [-1,1,1],[1,1,1],[1,-1,1],[-1,-1,1]]).T*.5
+        x,y,t = CORNERS
         dx,dz = w[:,None]*x,t*h
         if angle:
             a = np.radians(angle)
@@ -892,31 +747,6 @@ class Blocks:
         return mesh
 
 
-# For a skyline choose the section by height and slenderness. Draw all the lots from
-# one stream so a change of address leaves the next corner and its traffic alone.
-SLABS = [dict(fins=.73),dict(shift=.09),dict(sides=20),dict(rake=.81)]
-CROWNS = [dict(spire=.11),dict(spire=.21)]
-TALL = SLABS+[dict(braces=3),dict(sides=8,taper=.21)]
-STYLES["pier"] = dict(width=2.8,depth=10,storeys=[.12],parts=[],roof="flat",rise=.065,eaves=.04,lay=[],
-    wall="wood",tiles="wood",cap="#75523a",stack=[dict(offset=[2.65,1,-.91],chance=.76,
-    footprint=[[-.79,-2.5],[.79,-2.5],[.98,.9],[0,3],[-.98,.9]],parts=[],storeys=[.68],roof="flat",
-    wall="wood",color="#b34623",eaves=.05,rise=.06,lay=[],tiles="wood",cap="#644734")])
-STYLES = {k:{**HOME,**s} for k,s in STYLES.items()}
-HIGH = dict(width=30,depth=26,height=120,shops=True)
-FRONT = dict(bay=2.2,floor=3.85,opening=[.62,.708],sills=True,mirror=False,small=False)
-CURTAIN = dict(FRONT,bay=2.15,floor=4,opening=[.912,.778],sills=False,mirror=True)
-STYLES.update(brick=dict(HIGH,terrace=9,wings=.4,front=dict(FRONT,bay=2.75,floor=3.7,opening=[.492,.6],small=True),
-                         fill=dict(wall="brick",color="#dc9174")),
-              stone=dict(HIGH,piers=8,crowns=CROWNS,front=FRONT,fill=dict(wall="stone",color="#f8dfbe")),
-              glass=dict(HIGH,crowns=TALL,front=CURTAIN,
-                         fill=dict(wall=None,color="#377487")),
-              skyline=dict(HIGH,
-                  tiers=[dict(below=21,styles=["brick","stone",dict(like="glass",terrace=6)]),dict(below=43,slim=1.12,styles=["stone","brick"]),
-                         dict(below=72,slim=1.9,styles=[dict(like="glass",crowns=SLABS)]),
-                         dict(styles=[dict(like="glass",crowns=[CROWNS[0],*CROWNS,*SLABS[:3],dict(sides=16,twist=1.5),*TALL[3:]])])]))
-TOWNS["city"]["style"] = "skyline"
-
-
 def design(style,r,height=None,span=None):
     s = row(STYLES,style)
     h = height or s.get("height") or 14
@@ -962,7 +792,8 @@ def tower(height=None,width=None,depth=None,style="glass",color=None,seed=0,mode
     settings = dict(like=style) if isinstance(style,str) else dict(style)
     if sign is not None: settings["sign"] = sign
     if stack is not None: settings["stack"] = stack
-    return raised(height,width,depth,json.dumps(settings),color,seed,models if isinstance(style,dict) or stack else (),lens)
+    style = json.dumps(settings)
+    return raised(height,width,depth,style,color,seed,tuple((k,m) for k,m in models if json.dumps(k) in style),lens)
 
 
 @lru_cache(maxsize=32)
@@ -1110,7 +941,7 @@ def view(lenses,key,eye,fov,pixels):
     # Recut after a move big enough to bring a different block into the foreground.
     lens = tuple(eye),2*np.tan(np.radians(fov*.5))/pixels
     old = lenses.get(key)
-    if old and np.linalg.norm(eye-old[0])<max(16,.061/lens[1],.42*abs(eye[2])) and .78<lens[1]/old[1]<1.28: return old
+    if old and np.linalg.norm(eye-old[0])<max(16,.42*abs(eye[2])) and .78<lens[1]/old[1]<1.28: return old
     lenses[key] = lens
     return lens
 
@@ -1168,11 +999,13 @@ def city(size=None,height=None,seed=0,traffic=1,wet=False,snow=False,square=Fals
         styles = rule.get("style",{})
         rule.setdefault("hall",dict(row(STYLES,styles[0] if isinstance(styles,list) else styles),storeys=4,roof="spire",rise=6))
     if "years" in rule and "reasons" in rule: rule["years"] = round(rule["years"])
-    if not rule and not blocks: models = ()
+    # Only meshes named by a part can change this street as the cast moves.
+    changes,settlement = json.dumps(blocks or {}),json.dumps(rule)
+    models = tuple((k,m) for k,m in models if json.dumps(k) in changes+settlement)
     if state and state["years"]>=0 and rule and not rule.get("grid"): traffic *= state["traffic"]
     size = size or rule.get("size",120 if town is not None else 720)
     return streets(size,height or rule.get("height",190),seed,traffic,wet or rule.get("wet",False),snow,square,
-                   json.dumps(blocks or {}),json.dumps(rule),ground,models,lens,int((state or {}).get("hour",19)))
+                   changes,settlement,ground,models,lens,int((state or {}).get("hour",19)))
 
 
 def grow(size,s,seed,floor):
@@ -1356,15 +1189,15 @@ def refine(mesh,offset,turn,size):
     return land,top,faces
 
 
-def way_out(p,floor,water,length,grade):
+def way_out(p,floor,water,length,grade,grid):
     # A road can spend distance on the contour. Price the work between survey
     # points too, so a short bridge can beat the long way round a gully.
     from scipy.sparse import csr_matrix
     from scipy.sparse.csgraph import dijkstra
     step = max(12,length/112)
     n = round(length/step)
-    y,x = np.mgrid[-(n//3):n//3+1,:n+1]
-    axis = norm(p)
+    y,x = np.mgrid[-(n//2):n//2+1,:n+1]
+    axis = norm(p*(abs(p)==max(abs(p))) if grid else p)
     xy = p+step*np.column_stack((x.ravel(),y.ravel()))@np.array([axis,axis[::-1]*[-1,1]])
     z = floor(xy)
     nodes = np.arange(len(z)).reshape(x.shape)
@@ -1381,8 +1214,10 @@ def way_out(p,floor,water,length,grade):
     price += np.minimum(8*earth**2,run*np.where(earth>0,7,4))
     start = nodes[len(y)//2,0]
     cost,prev = dijkstra(csr_matrix((price,(a,c)),shape=(len(z),)*2),directed=False,indices=start,return_predecessors=True)
-    path = [nodes[np.argmin(cost[nodes[:,-1]]+abs(y[:,0])*step*.42),-1]]
+    # Beyond the last houses take a pass, without forcing the road to gain a summit.
+    path = [np.argmin(cost+(7*(n-x.ravel())+.36*abs(y.ravel()))*step)]
     while path[-1]!=start: path.append(prev[path[-1]])
+    if len(path)==1: path.insert(0,start+1)
     q = xy[path[::-1]]
     for _ in range(4): q[1:-1] += .22*np.diff(q,n=2,axis=0)
     return q.tolist()
@@ -1488,7 +1323,7 @@ def plots(b,s,lines,edits,ground,seed,size):
             label = str(k)+" road"
             if label in lines: continue
             run = max(1250,4*size)
-            lines[label] = (way_out(p,floor,s.get("water",-np.inf),run,climb) if ground or field_fn or s.get("relief") or s.get("incline")
+            lines[label] = (way_out(p,floor,s.get("water",-np.inf),run,climb,grid) if ground or field_fn or s.get("relief") or s.get("incline")
                             else [p,p+norm(p)*run])
             approaches.add(label)
 
@@ -2106,6 +1941,7 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
     lines = None if "reasons" in s else paths(size,s) if s and not s.get("grid") else None
     if lines is not None and not lines: raise ValueError("Give a street with two points, or rows=1")
     if lines or "reasons" in s:
+        if wet: s.setdefault("wet",True)
         sites,lines = plots(b,s,lines,edits,ground,seed,size)
         pitch,roads,centers = s.get("spacing",11),[],{}
     else:
@@ -2160,7 +1996,7 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
                 fires.append((*q,6.18+(b.street_z(q)[0] if b.street_z else 0),15,LIGHT))
     fires.extend(b.lights)
     mesh.fires = np.array([f[:4] for f in fires])
-    mesh.inks = [f[4] for f in fires]
+    mesh.inks = np.array([tint(f[4]) for f in fires])
     mesh.roads,mesh.pitch,mesh.centers = roads,pitch,centers
     if s.get("years",0)<0:
         routes_ = [q for _,_,q,_ in b.tracks] if lines else [
@@ -2326,19 +2162,24 @@ def wild(scene,host,t,name,years,daylight):
 
 
 def streetlights(scene,host,eye,fov,pixels=1080):
-    from .scene import glow
     sun,fires = scene.sun,host.mesh.fires
     dusk = 1-np.clip((sun.direction[2]-.02)/.18,0,1)*np.clip((sun.power-.18)/.94,0,1)
     strength = dusk*getattr(scene,"world",{}).get("lights",1)
     if strength<=0: return
-    # Once a bulb is smaller than a pixel the street already carries its pool.
+    # Beyond the range of individual pools the street already carries their light.
     lamps = scene.lamps = getattr(scene,"lamps",[])
     points = fires[:,:3]@host.transform.T+host.position
     distance = np.linalg.norm(points-eye,axis=1)
-    power = fires[:,3]*strength*np.clip(2-distance*(2*np.tan(np.radians(fov/2))/pixels)/.115,0,1)
-    for k in np.argsort(-power/(1+distance**2))[:max(0,64-len(lamps))]:
-        if power[k]<=0: break
-        lamps.append(glow(points[k],host.mesh.inks[k],power[k],.34,aim=points[k]-host.transform[:,2],spread=152,air=0))
+    power = fires[:,3]*strength*np.clip(2-distance*(2*np.tan(np.radians(fov/2))/pixels)/.054,0,1)
+    # Cull subpixel pools before the portable buffer's 64 source limit.
+    order = np.argsort(-power/(1+distance**2))[:max(0,64-len(lamps))]
+    keep = order[power[order]>0]
+    lights = np.zeros((len(keep),4,4))
+    lights[:,0,:3] = lights[:,1,:3] = points[keep]
+    lights[:,0,3] = .34
+    lights[:,2,:3] = host.mesh.inks[keep]*power[keep,None]
+    lights[:,3,:3],lights[:,3,3] = -norm(host.transform[:,2]),np.cos(np.radians(76))
+    lamps.extend(lights)
 
 
 def drive(scene,host,t,name,seed,eye,fov):
