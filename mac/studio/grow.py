@@ -4,7 +4,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from .sculpt import Figure, norm, pigment, xyz
+from .sculpt import Figure, norm, pigment, triangle_count, xyz
 from .world import settle
 
 # Height in metres, base radius and crown radius in heights, limbs, fall, leaf, length and colour.
@@ -134,7 +134,6 @@ def grown(kind, seed, h, trunk, spread, branches, droop, leaf, length, color):
         if cap:
             tint[count:] = green
             tint[:count] = bark*.76
-        if cap:
             n = norm((p-.07*out[0]-.61*up)*[1,1,2])
             n[:count] = -up
         else: n = n[:,None]+.15*norm(p-p.mean(1,keepdims=True))
@@ -386,16 +385,16 @@ def cover(scene, names, requests, cache):
         radius = 0
         for i in ids:
             o = objects[i]
-            if hasattr(o.mesh,"rule") and not o.transform[:2,2].any() and not opts.get("lean"):
+            if hasattr(o.mesh,"rule"):
                 kind,seed,args = o.mesh.rule
-                width = max(grown(kind,seed+k,*args).radius for k in range(3))
-                radius = max(radius,width*np.linalg.norm(o.transform[:2,:2],2)+np.linalg.norm(o.position[:2]))
-            else:
-                box = corners(o.mesh) @ o.transform.T+o.position
-                if opts.get("lean"):
-                    radius = max(radius,np.linalg.norm(box,axis=1).max())
-                else:
-                    radius = max(radius,np.linalg.norm(box[:,:2],axis=1).max())
+                meshes = [grown(kind,seed+k,*args) for k in range(3)]
+                if not o.transform[:2,2].any() and not opts.get("lean"):
+                    width = max(m.radius for m in meshes)
+                    radius = max(radius,width*np.linalg.norm(o.transform[:2,:2],2)+np.linalg.norm(o.position[:2]))
+                    continue
+            else: meshes = [o.mesh]
+            box = np.vstack([corners(m) for m in meshes]) @ o.transform.T+o.position
+            radius = max(radius,np.linalg.norm(box if opts.get("lean") else box[:,:2],axis=1).max())
         m = ground.mesh
         key,source = tuple(keys),m
         if m.positions.flags.writeable:
@@ -425,6 +424,21 @@ def cover(scene, names, requests, cache):
             scene.objects[i] = many
 
 
+@lru_cache(maxsize=16)
+def reduced(points, indices, want):
+    """Keep a mesh's paint and normals. Only the order of corners changes, shared by all copies."""
+    from .lighter import thin
+    p = np.frombuffer(points,"f4").reshape(-1,3)
+    if indices is None:                         # s.mesh expands faces. Join shared edges again before thinning.
+        p,first,f = np.unique(p,axis=0,return_index=True,return_inverse=True)
+        face = first[thin(p,f,want)]
+    else:
+        face = thin(p,np.frombuffer(indices,"u4"),want)
+    order = np.asarray(face.ravel(),"u4")
+    order.flags.writeable = False
+    return order
+
+
 def seen(scene, camera, aspect, height):
     """Keep a margin for shadows. Only trees that can be seen need their finest leaves."""
     from .swarm import Swarm
@@ -443,11 +457,20 @@ def seen(scene, camera, aspect, height):
         if scene.reflection_z is not None: keep |= visible(p*[1,1,-1]+[0,0,2*scene.reflection_z])
         if not plant:
             # Give the engine its own near, middle and distant swarms for shapes it can recut.
-            if hasattr(o.mesh,"seen"):
+            mesh = o.mesh
+            trim = (384 < triangle_count(mesh) <= 50000 and
+                    not any(hasattr(mesh,k) for k in ("seen","skin","bones","smoke","alive")))
+            if trim or hasattr(mesh,"seen"):
                 distance = np.linalg.norm(p-camera.eye,axis=1)
                 level = np.searchsorted([5,23],distance/np.maximum(.001,o.reach))
                 for k in range(3):
                     part = o.subset(keep & (level==k))
+                    if trim and k and part.count:
+                        indices = np.asarray(mesh.corners,"u4").tobytes() if hasattr(mesh,"corners") else None
+                        order = reduced(np.asarray(mesh.positions,"f4").tobytes(),indices,360 if k==1 else 84)
+                        if len(order):
+                            part.mesh = copy(mesh)
+                            part.mesh.corners = order
                     part.known_as = f"cover.{i}.{k}"
                     if k: scene.objects.append(part)
                     else: scene.objects[i] = part
