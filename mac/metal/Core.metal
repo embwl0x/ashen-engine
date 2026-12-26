@@ -3084,7 +3084,7 @@ inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, floa
     float salt = round(seed*1031.f)+round(atan2(n.y,n.x)*4.f);
     float dice = cityDie(id+salt), shade = fract(dice*57.3f), tone = fract(dice*31.7f);
     float suite = cityDie(float2(floor(id.x/(mirrorGlass ? 5.f : 2.f)),id.y)+salt);
-    float busy = (.22f+.35f*fract(salt*.318f))*view.world.w;
+    float busy = paneOnly && in.finish.x>=2048.f ? 0.f : (.22f+.35f*fract(salt*.318f))*view.world.w;
     float on = step(mix(suite,dice,mirrorGlass ? .41f : .78f),busy*(.55f+.65f*night));
     float3 lamp = mix(float3(1,.32f,.066f),cool,mirrorGlass ? .2f+.44f*fract(salt*.78f)+.35f*tone : tone*tone*.77f);
     float3 ray = float3(dot(-v,side),-v.z,max(dot(v,n),.035f));

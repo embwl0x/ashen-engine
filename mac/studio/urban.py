@@ -78,10 +78,8 @@ def lettering(b,spec,path,lo,h,spacing,r,pixel):
         if spec.get("roof"):
             for x in (-.36,.36):
                 b.tube(TRIM,IRON,[(*(pos[:2]+u*w*x),z,.053) for z in (lo-.22,pos[2])])
-        if out>.32:
-            b.tube(TRIM,IRON,[(*(pos[:2]-v*d),pos[2]+height*.5,.039) for d in (out,0)])
-        if "back" in spec:
-            back = spec["back"]
+        if out>.32: b.tube(TRIM,IRON,[(*(pos[:2]-v*d),pos[2]+height*.5,.039) for d in (out,0)])
+        if back:=spec.get("back"):
             color = back[k%len(back)] if isinstance(back,list) else back
             if text or "picture" in spec or "tubes" in spec:
                 b.boards((TRIM,color),pos[None,:2],pos[2],turn[None,:2,0],-turn[None,:2,1],np.array([w]),depth,height)
@@ -161,8 +159,8 @@ def tenancy(s,levels,seed):
     n = len(levels)
     dense = s.get("density",min(.86,.15+n*.086))
     trade = s.get("trade",.86 if s.get("shops") else .11*dense)
-    if "rooms" in s: uses = s["rooms"]
-    else:
+    uses = s.get("rooms")
+    if uses is None:
         home = "office" if s.get("front",{}).get("mirror") else "flat"
         uses = ["shop" if r.random()<trade else home,home]
         if n>3 and r.random()<trade: uses.insert(1,r.choice(["office","workshop","hotel"]))
@@ -172,9 +170,12 @@ def tenancy(s,levels,seed):
     for j in range(n):
         wealth = money+(s.get("above",money)-money)*j/max(1,n-1)
         use = uses[min(j,len(uses)-1)]
-        room = row(ROOMS,use[r.integers(len(use))] if isinstance(use,list) else use)
+        if isinstance(use,list):
+            if not use: raise ValueError("Give at least one use per floor, or rooms=[] for a bare wall")
+            use = use[s["lot"]%len(use) if not j and "lot" in s else r.integers(len(use))]
+        room = row(ROOMS,use)
         a,c = room.get("hours",[17,24])
-        opened = (s.get("hour",19)-a)%24<((c-a)%24 or 24)
+        opened = (s["hour"]-a)%24<((c-a)%24 or 24)
         local = dict(heat=heat,technology=tech,density=dense,freedom=freedom,need=1/(1+2*wealth),
                      age=years/(years+15),wealth=wealth,trade=trade)
         local.update(law=1-freedom,climate=heat,neon=s.get("neon",0))
@@ -339,27 +340,22 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                     signs = list(room.get("sign",[]))
                     blades = room.get("blade")
                     if blades and r.random()<local["neon"]:
-                        blade = row(SIGNS,blades[r.integers(len(blades))])
-                        blade.setdefault("across",r.uniform(-.34,.34)*widths[0])
-                        blade.setdefault("up",r.uniform(.89,1.24))
-                        blade.setdefault("fault",age**3*.22)
-                        signs.append(blade)
+                        signs.append(dict(across=r.uniform(-.34,.34)*widths[0],up=r.uniform(.89,1.24),fault=age**3*.22)
+                                     | row(SIGNS,blades[r.integers(len(blades))]))
                     for choice in signs:
                         sign = row(SIGNS,choice)
-                        if s.get("trades") and "text" in sign: sign["text"] = s["trades"]
+                        if s.get("trades") and isinstance(sign.get("text"),list): sign["text"] = s["trades"]
                         if not opened: sign["glow"] = 0
                         lettering(b,sign,path+xy,lo,hi-lo,spacing,r,pixel)
             counts = np.maximum(1,np.rint(widths/spacing).astype(int))
             if b.lens:
-                normal = norm(sides)[:,::-1]*[1,-1]
-                gap = ((eye[:2]-bottom[:,:2])*normal).sum(1)
-                simple = (gap<0)&(np.abs(gap)*scale>.006)
+                gap = ((eye[:2]-bottom[:,:2])*norm(sides)[:,::-1]*[1,-1]).sum(1)
+                simple = gap*scale<-.006
                 # A grazing wall can be a long way down the street even with a small normal gap.
                 end = np.maximum(0,abs(((eye[:2]-bottom[:,:2])*norm(sides)).sum(1)-widths*.5)-widths*.5)
                 if not custom: simple |= np.hypot(np.hypot(gap,end),lo-eye[2])*scale>(max(.068,resolution) if not j else resolution)
                 if simple.any():
-                    a = bottom[simple]
-                    c = np.roll(bottom,-1,0)[simple]
+                    a,c = bottom[simple],np.roll(bottom,-1,0)[simple]
                     b.faces.append((np.stack((a,c,c+[0,0,hi-lo],a+[0,0,hi-lo]),1),*distant,b.dice))
                     counts[simple] = 0
                     if not counts.any(): continue
@@ -390,8 +386,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                         chance = np.prod([local[k]**v for k,v in chance.items()])
                     keep &= r.random(len(ix))<chance
                 if not keep.any(): continue
-                u,v = along[keep],out[keep]
-                place,width = at[keep],span[keep]
+                u,v,place,width = along[keep],out[keep],at[keep],span[keep]
                 if cut:
                     occupied |= keep
                     if part.get("entry"): doors |= keep
@@ -411,9 +406,10 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                         b.faces.append((q.reshape(-1,4,3),*wall,b.dice))
                         last = edge
                 if rooms:
-                    use = part.get("room",room)
-                    a,c = use.get("hours",[17,24])
-                    lit = (s["hour"]-a)%24<((c-a)%24 or 24)
+                    use,lit = part.get("room",room),opened
+                    if use is not room:
+                        a,c = use.get("hours",[17,24])
+                        lit = (s["hour"]-a)%24<((c-a)%24 or 24)
                 if cut and rooms and lit and not abandoned and pixel<.037 and any(len(q)>6 and q[6]=="pane" for q in part.get("boards",())):
                     on = r.random(len(place))<.35+.23*min(1,local["wealth"])
                     if on.any():
@@ -459,7 +455,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                     dye = part.get("color",look[0] if look else None)
                     ink = dyes[dye] if dye in dyes else paint(dye,part.get("made"))
                     if rooms and dye=="shop": ink = DISPLAY,use.get("light",LIGHT),min(use.get("shelves",4),max(1,int(n*h/(6*pixel))))
-                    if rooms and not lit and dye in ("pane","shop"): ink = TRIM,"#203040"
+                    if rooms and not lit and dye in ("pane","shop"): ink = DISPLAY,"#203040",-1
                     if min(width.max()*l,n*h)<pixel*1.25 and dye not in ("pane","panel"): continue
                     # Hardware travels with the leaf, lintels stay at the outer face.
                     inset = cut and (y<=0 or part.get("entry") and t+n/2<=head and t-n/2>=sill-.008 and abs(x)+l/2<=wide/2+.001)
@@ -971,6 +967,9 @@ def landing(mesh,offset,turn,tile):
 
 def city(size=None,height=None,seed=0,traffic=1,wet=False,snow=False,square=False,blocks=None,town=None,ground=None,models=(),lens=None,state=None):
     rule = row(TOWNS,town)
+    # Local names replace the inherited shopfront as a whole, including its pictogram.
+    if isinstance(town,dict) and town.get("trades") and "rooms" not in town and rule.get("rooms"):
+        rule["rooms"] = ["shop",*rule["rooms"][1:]]
     if state:
         if state.get("garland") and state["years"]>=0:
             if town is None: rule.update(TOWNS["city"])
@@ -1400,8 +1399,7 @@ def plots(b,s,lines,edits,ground,seed,size):
     if not isinstance(styles,list): styles = [styles]
     for i,(name,points) in enumerate(lines.items()):
         outside = name in approaches
-        width = widths.get(name,s.get("width",6))
-        walk = s.get("kerb",1.35)
+        width,walk = widths.get(name,s.get("width",6)),s.get("kerb",1.35)
         if outside: width = min(width,4.8)
         elif grid: width,walk = 1,0
         if growing: walk = s.get("kerb",min(.94,width*.16))
@@ -1502,17 +1500,14 @@ def plots(b,s,lines,edits,ground,seed,size):
                 for q,t in ((edge(-half,0),edge(-half,4.7)),(edge(-half,4.7),edge(half,4.7)),(edge(half,4.7),edge(half,0))):
                     shell = np.stack((q[:-1],q[1:],t[1:],t[:-1]),1)
                     b.faces.append((shell[deep[:-1]|deep[1:]],pave,"#70685d",b.dice))
-            r = np.random.default_rng([seed,i])
-            last = None
+            r,last = np.random.default_rng([seed,i]),None
             for k in np.searchsorted(samples,np.arange(8,min(210,length),32)):
                 if deep[k]:
                     last = None
                     continue
-                pt = path[k,:2]+left[k]*(half+.56)
-                h = path[k,2]
+                pt,h = path[k,:2]+left[k]*(half+.56),path[k,2]
                 b.box(TRIM,"#755640",*pt,.16,.16,h-1,h+5)
-                if s.get("lamps",grid):
-                    b.lights.append((*pt,h+4.84,.31,.31,.36,0,5))
+                if s.get("lamps",grid): b.lights.append((*pt,h+4.84,.31,.31,.36,0,5))
                 if last is not None:
                     line = [(*((1-t)*last+t*pt),4.88+(1-t)*base+t*h-2.4*t*(1-t),.024) for t in np.linspace(0,1,8)]
                     b.tube(TRIM,IRON,line,3)
@@ -1639,6 +1634,7 @@ def plots(b,s,lines,edits,ground,seed,size):
                 civic = growing and hall and not change and np.linalg.norm(mid[:2]-s["centre"])<step*2 and style!=""
                 if civic: style,height = hall,None
                 rule = design({**row(STYLES,style),**fields_},r,height)
+                rule["lot"] = seed+i+j+sign
                 if growing and not civic: rule.setdefault("density",min(1,dense))
                 if s.get("trades") and not (grid or civic or change): rule.setdefault("trade",.18+.52*rule.get("density",.9))
                 variation = s.get("variation",.17)
@@ -2007,11 +2003,10 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
     mesh = b.mesh(weather)
     mesh.land = settle(b.land) if ground and not callable(ground) else None
     mesh.origin,mesh.street_z = origin,b.street_z
-    if s.get("lamps",True):
-        for x,y,_,a in b.posts:
-            for u in (-pitch/6,pitch/6):
-                q = [x,y]+np.array([u,pitch/2-6.69])@np.array([[np.cos(a),np.sin(a)],[-np.sin(a),np.cos(a)]])
-                b.lights.append((*q,6.375+(b.street_z(q)[0] if b.street_z else 0),.41,.81,.165,a,15))
+    for x,y,_,a in b.posts if s.get("lamps",True) else ():
+        for u in (-pitch/6,pitch/6):
+            q = [x,y]+np.array([u,pitch/2-6.69])@np.array([[np.cos(a),np.sin(a)],[-np.sin(a),np.cos(a)]])
+            b.lights.append((*q,6.375+(b.street_z(q)[0] if b.street_z else 0),.41,.81,.165,a,15))
     # Film samples glowing glass in its light tree. A second point source at each
     # sign or lantern would also trace every one of them in the wet mirror.
     if b.lights:
