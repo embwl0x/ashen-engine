@@ -115,7 +115,7 @@ When a person leaves a note, read `on` in `person_watching`. Ask the same questi
 ./run.sh agent point TAKE .68 .45 --at .5 --to .5 .45
 ```
 
-The first hit is `bay.3.light`. Follow its `change` to `$.objects.bay.objects.light.material` or use [except](#copies-and-groups) to change just that copy. Python gives the file and line that put it there. Check `tracks`, `camera_tracks` and `cut` before editing. `world` and `distance` are metres, `box` the left, top, right and bottom of the part in the frame. Sky has no distance.
+The first hit is `bay.3.light`. Follow its `change` to `$.objects.bay.objects.light.material` or to `only_this`, `$.objects.bay.except.3.objects.light.material`, to [change just that copy](#copies-and-groups). Python gives the file and line that put it there. Check `tracks`, `camera_tracks` and `cut` before editing. `world` and `distance` are metres, `box` the left, top, right and bottom of the part in the frame. Sky has no distance.
 
 For a movie give seconds. Read `shot`, `shot_at` and `scene_at` for a film. On a board or watch sheet point into the whole picture. `cell` counts from one in reading order, movie `frame` from zero. A second spot answers under `there`. To cover a patch use `--area '[[0.6,0.3],[0.8,0.3],[0.8,0.6],[0.6,0.6]]'`. It samples inside the outline and puts the largest shares first. The Mac app sends one spot.
 

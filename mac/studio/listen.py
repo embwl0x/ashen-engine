@@ -16,7 +16,7 @@ SAID = Path("takes/.live/said")
 FIRST = 1                                    # seconds that a note is left to who works in the checkout it is about
 ENDS = {signal.SIGTERM, signal.SIGINT, *([signal.SIGHUP] if hasattr(signal, "SIGHUP") else [])}
 HOW = ("When a person watches in the Ashen app, run ./run.sh agent listen in the background, while you work and after you are done. "
-       "It gives their words, file, second and spot. Read on for what they pointed at and change for where it is written. "
+       "It gives their words, file, second and spot. Read on for what they pointed at and change for where it is written, or only_this for that one copy of a row. "
        "If that takes over two seconds, ask again with ./run.sh agent point TAKE X Y --at S. Do what they say first, then start it again.")
 
 

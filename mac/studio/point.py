@@ -1,6 +1,6 @@
 """Ask what a spot in a take means. ./run.sh agent point TAKE X Y --at S, or ashen_inspect with take,
 spot: [X,Y] and at. Across and down from the top left, 0 to 1. On a board or watch sheet point into
-the whole picture. Read on from the lens back, change for the source, and tracks for what moves it.
+the whole picture. Read on from the lens back, change for the source, only_this for one copy of a row, and tracks for what moves it.
 Give to for a second spot, or area as a list of points round a patch, largest things first."""
 from collections import Counter
 import json
@@ -134,7 +134,7 @@ def named(data, key, i):
 def describe(shot, calls, key, one, i, vertex, q, faces, near, start):
     data, mesh, mat = shot.data, one.mesh, one.material
     item = data.get("objects", {}).get(key, {})
-    name = named(data, key, i)
+    name = whole = named(data, key, i)
     info = {"letter":one.letter} if hasattr(one,"letter") else {}
     if calls is not None and hasattr(one, "records"):
         info["copy"] = int(one.ids[i]) if one.ids is not None else i
@@ -192,6 +192,11 @@ def describe(shot, calls, key, one, i, vertex, q, faces, near, start):
                 here = here.get(word,{})
             if here != {}: break
             change = change[:override.start()]+change[override.end():]
+        if whole != key:                               # change speaks of every copy, only_this of the one under the spot
+            words = re.sub(r"\.(\d+(?:\.\d+)*)", r".except.\1", whole)
+            one_path = "$.objects."+re.sub(r"(?<!except)\.(?=[a-z_])(?!except\b)", ".objects.", words)+"."+field
+            if one_path != change:
+                info["only_this"] = one_path
         roots = ["objects."+key+".", "materials."+item.get("material","")+"."]
         roots.extend("groups."+g+"." for g in data.get("layout",{}).get(key,()) if isinstance(g,str))
         if tracks := [data.get("said",{}).get(t,t) for t in data.get("tracks",{}) if t.startswith(tuple(roots))]:
