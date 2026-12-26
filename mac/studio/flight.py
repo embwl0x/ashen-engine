@@ -1,9 +1,12 @@
 """Plan once in metres and seconds. A shutter sample only has to read one spline."""
+from heapq import heappush, heappop
 from time import perf_counter
 
 import numpy as np
 from scipy.interpolate import CubicSpline, CubicHermiteSpline
-from scipy.ndimage import gaussian_filter1d
+from scipy.ndimage import gaussian_filter1d, distance_transform_edt
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import dijkstra
 from scipy.spatial import cKDTree
 
 from . import ways
@@ -32,25 +35,49 @@ def through(shot, name, view):
 
     keys = {t for k, v in tracks.items() if k.startswith(("objects.", "groups.", key+".")) for t, _ in v if lo < t < hi}
     still = shot.static and key+".target" not in tracks
-    return plan(sample, lo, hi, path, items=data["objects"], still=still, keys=keys, eye=view["eye"], **view["fly"])
+    return plan(sample, lo, hi, path, shot, shot.actions, view.get("fov",45), items=data["objects"], still=still, keys=keys, eye=view["eye"], **view["fly"])
 
 
 def length(v):
     return np.linalg.norm(v, axis=-1)
 
 
-def boxes(one, shape):
+def blocks(mesh):
+    """A shop gives the footprint of one building. Include all its upper floors and roof plant."""
+    from .urban import ROAD, WALK, SHOP, AWNING
+    q = mesh.positions.reshape(-1,4,3)
+    look = mesh.surface[::4]
+    kind = np.rint(look[:,5]*128).astype(int)%16
+    low, high = q.min(1),q.max(1)
+    mid = (low+high)*.5
+    lots = mid[(kind==SHOP)&(low[:,2]>4),:2]
+    # In urban.Blocks the street uses the pitch as its seed. Each house has its own.
+    house = (kind==SHOP)|((look[:,3]!=look[0,3])&(kind!=AWNING))
+    # Keep the road, pavements and traffic arms at their own heights. Gather small street furniture locally.
+    slab = (kind==ROAD)|(kind==WALK)
+    low[kind==ROAD,2] = -mesh.size
+    group = np.round(mid/3)
+    wide = slab | ((high-low).max(1)>6)
+    group[wide] = (np.flatnonzero(wide)//6+len(q))[:,None]
+    group[house] = cKDTree(lots).query(mid[house,:2])[1][:,None]-len(q)
+    _,order = np.unique(group,axis=0,return_inverse=True)
+    order = order.ravel()
+    i = order.argsort()
+    at = np.r_[0,np.flatnonzero(np.diff(order[i]))+1]
+    return np.minimum.reduceat(low[i],at),np.maximum.reduceat(high[i],at)
+
+
+def boxes(one, shape, cache):
     """Keep the holes in arches, gaps between buildings and valleys in the ground."""
     from .notice import points
     from .world import TILE
-    if getattr(one.mesh,"alive",0) == 20:                                # a city is streets: every wall counts, a lamp post does not
-        q = one.mesh.positions.reshape(-1,4,3)
-        q = q[np.ptp(q,1).max(1) > 2.5]
-        low, high = q.min(1), q.max(1)
-    else:
+    city = getattr(one.mesh,"alive",0)==20
+    if not city:
         p, corners, _ = points(one.mesh)
-    if getattr(one.mesh,"alive",0) == 20:
-        pass
+    if city:
+        key = (one.mesh,one.transform.tobytes(),tuple(one.position))
+        if key in cache: return cache[key]
+        low,high = blocks(one.mesh)
     elif shape == "terrain":
         p = p[:TILE*TILE*6].reshape(TILE//4,4,TILE//4,4,6,3).swapaxes(1,2).reshape(-1,96,3)
         low, high = p.min(1), p.max(1)
@@ -75,10 +102,12 @@ def boxes(one, shape):
     axes = turn/np.maximum(np.linalg.norm(turn,axis=1)[:,None],1e-12)
     axes[np.abs(axes.transpose(0,2,1) @ axes-np.eye(3)).max((1,2)) > 1e-5] = np.eye(3)
     half = (.5*(high-low)) @ np.abs(turn.transpose(0,2,1) @ axes)
-    return np.column_stack((mid.reshape(-1,3), half.reshape(-1,3), np.repeat(axes.reshape(-1,9),len(low),0)))
+    result = np.column_stack((mid.reshape(-1,3), half.reshape(-1,3), np.repeat(axes.reshape(-1,9),len(low),0)))
+    if city: cache[key] = result
+    return result
 
 
-def snapshot(scene, names, target, items, subject, path):
+def snapshot(scene, names, target, items, subject, path, cache):
     """One row per solid or copy, in the same order from one look to the next."""
     names = list(names)
     who, detail = ways.under(subject, [*names, *(k.split(".")[0] for k in names)]) if isinstance(subject,str) else ("","")
@@ -88,7 +117,9 @@ def snapshot(scene, names, target, items, subject, path):
         shape = items.get(name,{}).get("shape",getattr(one,"studio_primitive",(None,))[0])
         if shape in ("dust","smoke","spray","sparks") or not getattr(one,"count",1) or getattr(one,"light",False):
             continue
-        b = boxes(one,shape)
+        if shape=="city" and getattr(one,"owner",None) and getattr(one,"known_as",None):
+            shape = None                  # the cars share the city name in JSON
+        b = boxes(one,shape,cache)
         own = bool(who and (name == who or name.startswith(who+".")))
         if own:
             if detail:
@@ -97,7 +128,6 @@ def snapshot(scene, names, target, items, subject, path):
                     aim.append(q)
             else:
                 reach = np.einsum("nij,nj->ni",abs(b[:,6:].reshape(-1,3,3)),b[:,3:6])
-                radius = max(radius,b[:,3:6].min())
                 aim.extend([(b[:,:3]-reach).min(0),(b[:,:3]+reach).max(0)])
         elif not isinstance(subject,str):
             # A point inside a solid is a look at its surface. A thin rim in front can cross its centre.
@@ -110,13 +140,15 @@ def snapshot(scene, names, target, items, subject, path):
         if not aim:
             raise Problem(path+".subject", f"Cannot find {subject}. Choose a name or part in the shot")
         target = (np.min(aim,0)+np.max(aim,0))*.5
+        if not detail: radius = .5*np.ptp(aim,axis=0).min()
     return out, np.asarray(target,float), radius
 
 
 class Airspace:
     """Intersect the camera's travel and its line of sight with the same moving boxes."""
 
-    def __init__(self, times, frames, room):
+    def __init__(self, times, frames, room, road):
+        self.road = road
         rows = []
         for key in dict.fromkeys(k for f in frames for k in f):
             poses = [f.get(key,(None,None)) for f in frames]
@@ -155,11 +187,104 @@ class Airspace:
             tree = cKDTree(np.column_stack((self.mid[j]+travel[j],clock*(self.begin[j]+self.end[j])*.5))) if len(j)>40 else None
             self.groups.append((j,tree,radius[j].max(),size,clock))
 
-    def hit(self, start, end, time, until, pad, sight=False):
+    def nearest(self, place, when):
+        """Step onto the faces of the enclosing boxes, nearest first. A face may be inside the next wall."""
+        todo,seen = [(0,tuple(place))],set()
+        while todo and len(seen)<512:
+            _,p = heappop(todo)
+            if p in seen: continue
+            seen.add(p)
+            t,pad = when(p)
+            i = (self.begin<=t)&(t<=self.end)
+            mid = self.mid[i]+self.velocity[i]*(t-self.begin[i,None])
+            axes,half = self.axes[i],self.half[i]+pad
+            local = np.einsum("ni,nij->nj",p-mid,axes)
+            depth = (half-abs(local)).min(1)
+            if depth.max(initial=-1)<0: return [float(x) for x in p]
+            j = depth.argmax()
+            for sign in (-1,1):
+                for q in p+axes[j].T*(sign*(half[j]+.02)-local[j])[:,None]:
+                    heappush(todo,(length(q-place),tuple(q.round(3))))
+
+    def route(self, a,b,lo,hi,goal,pad,fine):
+        """Find a way through free cells. Price time behind a wall and leave room to round the corners."""
+        span = length(b-a)
+        unit = min(span/3,max(span/(48 if fine else 33),pad*(.58 if fine else 1.05)))
+        margin = max(5,round(span/unit*.32))
+        start = np.maximum(0,np.rint((a-b)/unit).astype(int))+[margin,margin,margin//2]
+        end = start+np.rint((b-a)/unit).astype(int)
+        shape = np.maximum(start,end)+margin+1
+        origin = a-start*unit
+        # Sweep a moving box only where we could meet it, allowing for a change of pace in a bend.
+        travel = self.velocity*((self.end-self.begin)*.5)[:,None]
+        mid = self.mid+travel
+        half = np.einsum("nij,nj->ni",abs(self.axes),self.half)+abs(travel)
+        along = (mid-a) @ ((b-a)/span)
+        reach = length(half)+pad+.12*span
+        i = (self.begin<=hi)&(self.end>=lo)&(along+reach>=(self.begin-lo)*span/(hi-lo))&(along-reach<=(self.end-lo)*span/(hi-lo))
+        i &= ((mid+half+pad>=origin)&(mid-half-pad<=origin+unit*shape)).all(1)
+        low,high = ((mid[i]-origin+sign*half[i])/unit for sign in (-1,1))
+        def fill(inset,mask):
+            grid = np.zeros(shape,bool)
+            left = np.maximum(0,np.ceil(low[mask]-inset).astype(int))
+            right = np.minimum(shape,np.floor(high[mask]+inset).astype(int)+1)
+            for (x,y,z),(u,v,w) in zip(left,right):
+                if x<u and y<v and z<w: grid[x:u,y:v,z:w] = True
+            return grid
+        solid = fill(pad/unit+(.16 if fine else .39),slice(None))
+        if self.road is not None:
+            for k,z in enumerate(origin[2]-self.road+np.arange(shape[2])*unit):
+                gap = max(.6,.43*z)
+                if gap>=pad: break
+                if z>0: solid[:,:,k] = fill(gap/unit,slice(None))[:,:,k]
+        solid[tuple(start)] = solid[tuple(end)] = False
+        wall = fill(0,self.clear[i]==0)
+        cells = np.argwhere(~solid)
+        distance = distance_transform_edt(~solid)[tuple(cells.T)]
+        weight = np.clip((cells-start) @ (end-start)/sum((end-start)**2),0,1)
+        off = length(cells-start-weight[:,None]*(end-start))
+        cost = 1+.42/np.maximum(distance,1)**2+.025*off
+        # Trace coarse rays through the same map. A glimpse behind a corner can be worth the shorter way.
+        focus = (goal-origin)/unit
+        ray = focus-cells
+        far = np.max(abs(ray),1)
+        dark = np.zeros(len(cells),bool)
+        for k in range(1,max(shape)):
+            j = np.flatnonzero(~dark & (far>k))
+            if not len(j): break
+            q = np.rint(cells[j]+ray[j]*(k/far[j])[:,None]).astype(int)
+            inside = ((q>=0)&(q<shape)).all(1)
+            far[j[~inside]] = 0
+            dark[j[inside]] = wall[tuple(q[inside].T)]
+        cost += 2*dark
+        # Join each pair of neighbours once. Diagonals cost their true length.
+        ids = np.full(shape,-1)
+        ids[tuple(cells.T)] = np.arange(len(cells))
+        edges = []
+        for move in (np.indices((3,3,3)).reshape(3,-1).T-1)[14:]:
+            u = ids[tuple(slice(max(0,-d),n-max(0,d)) for d,n in zip(move,shape))]
+            v = ids[tuple(slice(max(0,d),n-max(0,-d)) for d,n in zip(move,shape))]
+            ok = (u>=0)&(v>=0)
+            x,y = u[ok],v[ok]
+            edges.append((x,y,length(move)*(cost[x]+cost[y])))
+        x,y,w = map(np.concatenate,zip(*edges))
+        graph = csr_matrix((w,(x,y)),shape=(len(cells),)*2)
+        first,last = ids[tuple(start)],ids[tuple(end)]
+        _,prev = dijkstra(graph,directed=False,indices=first,return_predecessors=True)
+        path = [last]
+        while path[-1]!=first:
+            if prev[path[-1]]<0: return None
+            path.append(prev[path[-1]])
+        line = origin+unit*cells[path[::-1]]
+        line[-1] = b
+        return line
+
+    def hit(self, start, end, time, until, pad, sight=False, measure=False):
         shape = start.shape[:-1]
         start, end = start.reshape(-1,3), np.broadcast_to(end,start.shape).reshape(-1,3)
         time, until, pad = (np.broadcast_to(v,shape).ravel() for v in (time,until,pad))
         blocked = np.zeros(len(start),bool)
+        closest = np.inf
         for indices, tree, radius, size, clock in self.groups:
             if tree is None:
                 i,j = np.repeat(np.arange(len(start)),len(indices)), np.tile(indices,len(start))
@@ -185,7 +310,11 @@ class Airspace:
             axes, mid, velocity, first = self.axes[j], self.mid[j], self.velocity[j], self.begin[j]
             def local(p,t):
                 return np.einsum("ni,nij->nj",p[i]-mid-(t[i]-first)[:,None]*velocity,axes)
-            a,b = local(start,time),local(end,until)
+            a = local(start,time)
+            if measure:
+                closest = min(closest,length(np.maximum(0,abs(a)-self.half[j])).min())
+                continue
+            b = local(end,until)
             half = self.half[j]+pad[i,None]
             d = b-a
             d[abs(d)<1e-12] = 1e-12
@@ -197,10 +326,10 @@ class Airspace:
                 dt = until[i]-time[i]
                 hit = (enter<=np.minimum(1,(self.end[j]-time[i])/dt)) & (leave>=np.maximum(0,(first-time[i])/dt))
             blocked[i[hit & (enter<=leave)]] = True
-        return blocked.reshape(shape)
+        return closest if measure else blocked.reshape(shape)
 
 
-def course(points, pins, dates, t, timed, fit=False):
+def course(points, pins, dates, t, timed):
     """Measure the curve first. Match the speeds on either side of each appointment."""
     s = np.r_[0,length(np.diff(points,axis=0)).cumsum()]
     line = CubicSpline(s,points,bc_type="natural")
@@ -212,15 +341,34 @@ def course(points, pins, dates, t, timed, fit=False):
         join = 2/(1/speed[:-1]+1/speed[1:])
         distance = CubicHermiteSpline(dates,metres,np.r_[speed[0],join,speed[-1]])(t)
     else:
-        if fit and len(pins)>2:
+        if len(pins)>2:
             # Keep untimed places on the final spline too, at their actual distances after detours.
             t = np.unique(np.round(np.r_[t, dates[0]+far[pins[1:-1]*33]/far[-1]*(dates[-1]-dates[0])],10))
         distance = far[-1]*(t-dates[0])/(dates[-1]-dates[0])
     along = CubicSpline(far,u,bc_type="natural")(distance)
-    return line(along), along, t
+    return line(along), t
 
 
-def plan(sample, lo, hi, path, eye, to, subject=None, via=(), at=None, clearance=None, bank=1,
+def debris(shot,actions,frames,times,eyes,aims,fov):
+    """Keep the finished solids throughout. Also follow the pieces from their entrance or the blow."""
+    from .pieces import prepare
+    from .view import Camera
+    for key,(_,schedule) in actions.items():
+        _,seats,at,_ = schedule
+        for building in (True,False):
+            if building and (not seats or seats[-1]<=times[0]): continue
+            if not building and (at is None or at>times[-1]): continue
+            parts = prepare(shot,key,schedule,building)
+            half = np.array([np.ptp(p,axis=0) for p in parts.pieces])*.5
+            for t,eye,aim,frame in zip(times,eyes,aims,frames):
+                if (building and t>seats[-1]) or (not building and t<at): continue
+                camera = Camera(eye,aim,fov)
+                shift,turn = parts.pose(t,camera,building)
+                box = np.column_stack((parts.center+shift,half,turn.reshape(-1,9),np.ones(len(half))))
+                frame[key,building] = box,None
+
+
+def plan(sample, lo, hi, path, shot, actions, fov, eye, to, subject=None, via=(), at=None, clearance=None, bank=1,
          items=None, still=False, keys=()):
     start = perf_counter()
     points = np.array([eye,*via,to],float)
@@ -233,82 +381,106 @@ def plan(sample, lo, hi, path, eye, to, subject=None, via=(), at=None, clearance
     if not 0<=bank<=2 or clearance is not None and not .05<=clearance<=100:
         raise Problem(path, "Choose bank from 0 to 2 and clearance from .05 to 100 metres")
     speed = step/np.diff(dates)
-    room = clearance or .22+.105*speed.max()
+    room = clearance or .22+.08*speed.max()
     times = np.unique(np.round([*np.linspace(lo,hi,min(121,max(5,int(np.ceil(10*(hi-lo)))+1))), *keys, *dates],10))
     times[0],times[-1] = lo,hi
-    frames, aims, radii = zip(*(snapshot(*sample(float(t)),items or {},subject,path) for t in (times[:1] if still else times)))
-    world = Airspace(times,frames,room)
+    cache = {}
+    frames, aims, radii = zip(*(snapshot(*sample(float(t)),items or {},subject,path,cache) for t in (times[:1] if still else times)))
+    if actions:
+        # Arrivals depend on the view. Estimate it from the marks before looking for a way through.
+        debris(shot,actions,frames,times,CubicSpline(dates,points,bc_type="natural")(times),aims,fov)
+    road = None if clearance else min((pos[2] for _,_,pos in cache),default=None)
+    world = Airspace(times,frames,room,road)
+
+    def space(v,z):
+        if clearance: return np.full_like(v,clearance)
+        # At car height the lanes, rather than the speed, set the limit.
+        gap = .22+.08*v
+        if road is not None:
+            gap = np.minimum(gap,np.clip(.43*(z-road),.6,4.2))
+        return gap
+
+    gaps = space(1.1*speed,np.maximum(points[:-1,2],points[1:,2]))
+    for k,place in enumerate(points):
+        def when(q):
+            # Moving a mark can change both the passing time and the room needed there.
+            trial = points.copy()
+            trial[k] = q
+            d = length(np.diff(trial,axis=0))
+            if at is None:
+                return lo+(hi-lo)*d[:k].sum()/max(1e-8,d.sum()),space(d.sum()/(hi-lo),max(q[2],place[2]))
+            v = d/np.diff(dates)
+            return dates[k],space(v[max(0,k-1):k+1].max(),max(q[2],place[2]))
+        free = world.nearest(place,when)
+        if not np.array_equal(place,free):
+            mark = "eye" if not k else "to" if k==len(points)-1 else f"via[{k-1}]"
+            if free is None: raise Problem(path,f"No room at {mark}. Move it outside the obstacle or give the flight more time")
+            raise Problem(path, f"No room at {mark}. Try {free}")
     radius = min(radii)
     target = CubicSpline(times,np.broadcast_to(aims,(len(times),3)),bc_type="natural")
     pins = np.arange(len(points))
     timed = at is not None
-    # A broad bend often clears several walls. Try both sides and above, measuring the view all along each arc.
-    grid = np.unique(np.round([*np.linspace(lo,hi,min(1801,max(97,round((hi-lo)*48)+1))),*times],10))
+    samples = min(1801,max(97,round((hi-lo)*48)+1,round(step.sum()*3)))
+    grid = np.unique(np.round([*np.linspace(lo,hi,samples),*times],10))
 
-    def trouble(p,t,goal):
-        v = length(np.diff(p,axis=-2))/np.diff(t)
-        gap = clearance or .22+.105*v
-        if p.ndim == 2:
-            # A cubic never bows farther from a chord than either of its two inner Bezier controls.
-            slope, dt, d = CubicSpline(t,p)(t,1), np.diff(t)[:,None], np.diff(p,axis=0)
-            gap += np.maximum(length(slope[:-1]*dt-d),length(slope[1:]*dt-d))/3
-        hit = world.hit(p[...,:-1,:],p[...,1:,:],t[:-1],t[1:],gap)
-        look = goal-p
-        front = goal-radius*look/np.maximum(length(look)[...,None],1e-8)
-        hidden = world.hit(p,front,t,t,.035,True)
-        # A fine rail across the middle of a large subject need not send us round the building.
-        if radius and hidden.any():
-            i = np.nonzero(hidden)
-            for sign in (-1,1):
-                hidden[i] &= world.hit(p[i], front[i]+[0,0,sign*.45*radius],t[i[-1]],t[i[-1]],.02,True)
-        steep = length(look[...,:2]) < np.maximum(.6*abs(look[...,2]),room)
-        return np.maximum(np.pad(4*hit,[(0,0)]*(hit.ndim-1)+[(0,1)]),np.maximum(2*hidden,steep))
-
-    for attempt in range(14):
-        p, along, t = course(points,pins,dates,grid,timed,True)
+    def check(line,pins):
+        p,t = course(line,pins,dates,grid,timed)
         goal = target(t)
-        bad = trouble(p,t,goal)
-        if not bad.any():
-            break
-        a = int(np.argmax(bad))
-        b = a+np.argmax(np.r_[bad[a:]<bad[a],True])
-        k = (a+b-1)//2
-        if a == 0: k = 0
-        if attempt == 13 or k in (0,len(t)-1):
-            why = {4:"No room for the camera",2:"Something hides the subject",1:"Too close above or below the subject"}
-            raise Problem(path,f"{why[bad[a]]} at {t[k]:.3g} s. Move a place or give the flight a way round in via")
-        s = np.r_[0,length(np.diff(points,axis=0)).cumsum()]
-        j = int(np.searchsorted(s,along[k]))
-        nearest = int(abs(s-along[k]).argmin())
-        if nearest not in pins and abs(s[nearest]-along[k]) < max(room,.1*s[-1]):
-            j = nearest
-        else:
-            j = np.clip(j,1,len(points)-1)
-            points = np.insert(points,j,p[k],axis=0)
-            pins = pins+(pins>=j)
-        forward = points[j+1]-points[j-1]
-        side = np.cross(forward,[0,0,1])
-        if length(side)<1e-6: side = np.array([1.,0,0])
-        side /= length(side)
-        up = np.cross(side,forward)/max(length(forward),1e-8)
-        directions = np.array([side,-side,up,-up,(up+side)*.71,(up-side)*.71])
-        span = max(room,along[b-1]-along[a])
-        trial = np.unique(np.r_[0:len(t):max(1,len(t)//36),a,k,b-1,len(t)-1])
-        choices, curves = [], []
-        for r in (.25,.45,.65,.85,1.05,1.3,1.7,2.5,4.):
-            for delta in directions*span*r:
-                q = points.copy()
-                q[j] += delta
-                if length(np.diff(q,axis=0)).min() < 1e-5: continue
-                choices.append(q)
-                curves.append(course(q,pins,dates,t[trial],timed)[0])
-        v = np.diff(curves,axis=1)/np.diff(t[trial])[None,:,None]
-        cost = length(np.diff(curves,axis=1)).sum(1)+.2*length(np.diff(v,axis=1)).sum(1)
-        faults = trouble(np.array(curves),t[trial],goal[trial])
-        faults[faults==2] = 6              # a blocked view often means passing on the wrong side of an obstacle
-        cost += step.sum()*(faults.mean(1)*3+faults[:,(trial>=a)&(trial<b)].mean(1)*.75+faults.max(1)*.07)
-        points = choices[np.argmin(cost)]
+        d,dt = np.diff(p,axis=0),np.diff(t)[:,None]
+        gap = space(np.minimum(length(d)/dt[:,0],speed.max()*1.1),np.minimum(p[:-1,2],p[1:,2]))
+        # A cubic never bows farther from a chord than either of its two inner Bezier controls.
+        slope = CubicSpline(t,p)(t,1)
+        bow = np.maximum(length(slope[:-1]*dt-d),length(slope[1:]*dt-d))/3
+        tight = world.hit(p[:-1],p[1:],t[:-1],t[1:],gap+bow)
+        if tight.any():
+            # A narrow gap can use part of the extra room for speed. Respect an explicit clearance.
+            i = np.flatnonzero(tight)
+            if clearance or world.hit(p[i],p[i+1],t[i],t[i+1],.75*gap[i]+bow[i]).any(): return None
+        look = goal-p
+        if np.any(length(look[:,:2])<.06*length(look)+1e-6): return None
+        # Check every chord for contact. A few dozen looks suffice to judge a reveal.
+        j = np.linspace(0,len(t)-1,min(81,len(t)),dtype=int)
+        look = look[j]
+        front = goal[j]-np.minimum(1.2*radius/length(look),.9)[:,None]*look
+        hidden = world.hit(p[j],front,t[j],t[j],.035,True)
+        if radius and hidden.any():
+            right = np.cross(look,[0,0,1])
+            right = right/length(right)[:,None]
+            for side in (right,-right,np.broadcast_to([0,0,1],look.shape)):
+                i = hidden.nonzero()[0]
+                if not len(i): break
+                hidden[i] &= world.hit(p[j[i]],front[i]+.85*radius*side[i],t[j[i]],t[j[i]],.02,True)
+        if hidden[t[j]>=(lo+hi)*.5].all(): return None
+        return hidden.mean()+.2*tight.any(),p,t,goal
 
+    best = check(points,pins)
+    for fine in (False,True):
+        if best and best[0]<.14: break
+        goals = target(.5*(dates[:-1]+dates[1:]))
+        if fine and radius:
+            # Try to reveal the near edge of a broad subject as we round the corner.
+            goals += radius*np.sign(.5*(points[:-1]+points[1:])-goals)*[1,1,0]
+        legs = [world.route(a,b,x,y,g,pad,fine)
+                for a,b,x,y,g,pad in zip(points,points[1:],dates,dates[1:],goals,gaps)]
+        if any(leg is None for leg in legs): continue
+        # Give the filter the same number of points per metre on both sides of a mark.
+        spans = [np.r_[0,length(np.diff(leg,axis=0)).cumsum()] for leg in legs]
+        pitch = sum(s[-1] for s in spans)/sum(len(s)-1 for s in spans)
+        counts = [max(3,round(s[-1]/pitch)) for s in spans]
+        pins = np.r_[0,np.cumsum(counts)]
+        line = np.vstack([points[0],*(CubicSpline(s,leg)(np.linspace(0,s[-1],n+1)[1:]) for s,leg,n in zip(spans,legs,counts))])
+        for blur in (3.,1.6,.8,.35):
+            smooth = gaussian_filter1d(np.pad(line,((12,12),(0,0)),mode="reflect",reflect_type="odd"),blur,axis=0)[12:-12]
+            # Spread each correction on both sides of the mark to pass it without a kink.
+            w = np.exp(-.5*((np.arange(len(line))[:,None]-pins)/(1.7*blur))**2)
+            smooth += w @ np.linalg.solve(w[pins],points-smooth[pins])
+            choice = check(smooth,pins)
+            if choice:
+                if not best or choice[0]<best[0]: best = choice
+                if choice[0]<.2: break
+    if not best:
+        raise Problem(path,"No clear way between these places. Add a place in via or give the flight more time")
+    _,p,t,goal = best
     eye = CubicSpline(t,p)
     v, acc = eye(t,1), eye(t,2)
     gaze = goal-p
@@ -321,11 +493,19 @@ def plan(sample, lo, hi, path, eye, to, subject=None, via=(), at=None, clearance
     grid = np.linspace(lo,hi,len(t))
     roll = gaussian_filter1d(np.interp(grid,t,lean),max(1,.16/(grid[1]-grid[0])))
     roll *= bank*np.sin(np.clip(np.minimum(grid-lo,hi-grid)/.38,0,1)*np.pi/2)**2
-    return Flight(t,p,goal,np.interp(t,grid,roll),start)
+    closest,reach = None,max(1.,room*2)
+    while len(world.mid):
+        closest = world.hit(p,p,t,t,reach,measure=True)
+        if closest<=reach:
+            closest = round(float(closest),3)
+            break
+        reach *= 2
+    return Flight(t,p,goal,np.interp(t,grid,roll),start,closest)
 
 
 class Flight:
-    def __init__(self,t,eyes,goal,roll,start):
+    def __init__(self,t,eyes,goal,roll,start,closest):
+        self.closest = closest
         self.eyes = eyes
         self.line = CubicSpline(t,np.column_stack((eyes,goal,roll)))
         self.seconds = round(perf_counter()-start,3)
@@ -337,4 +517,4 @@ class Flight:
     def inspect(self,t,camera):
         a = self.line(t).round(5)
         return dict(eye=a[:3].tolist(),target=a[3:6].tolist(),roll=round(float(camera.roll),5),
-                    metres_per_second=round(float(length(self.line(t,1)[:3])),3),plan_seconds=self.seconds)
+                    metres_per_second=round(float(length(self.line(t,1)[:3])),3),plan_seconds=self.seconds,min_clearance_m=self.closest)

@@ -33,7 +33,16 @@ In [Flight](examples/flight.json) the camera passes a moving pillar and reaches 
 s.fly((-11,-16,4.6), (6,-4,2.3), "moon", via=[(1,-8,2.9)], at=[1.5], fov=42)
 ```
 
-Run `./run.sh agent inspect flight --at 1.5` for position, speed and roll. Faster flights leave more room. Set `clearance` in metres to choose your own, or `bank` to 0 for a level horizon. If the way is blocked, move a mark or give another one on the open side. Check the board. The planner uses boxes and samples motion, so it can miss a quick change or close a narrow gap. It cannot see what a shader moves.
+In [Avenue](examples/avenue.json) the camera starts at car height and rises over the roofs. It looks for a way through before rounding the turns. A corner can hide the subject briefly. If a place is too close to a wall, copy the suggested coordinates into `eye`, `to` or the named entry in `via`.
+
+```python
+s.city(wet=True, height=57)
+s.fly((0,-130,1.7), (22,-49,69), (0,34,18), via=[(0,-103,3)], fov=55)
+```
+
+Run `./run.sh agent inspect examples/avenue.json --at 1` for speed, roll and `min_clearance_m`, the smallest sampled gap to an obstacle over the flight. Faster flights leave more room. Set `clearance` in metres to choose your own, or `bank` to 0 for a level horizon.
+
+Check the board. The camera leaves room for a finished building from the start and samples traffic and flying pieces. Boxes can close a narrow gap. A quick change, an entrance that depends on the view or a move in a shader can escape the checks.
 
 ## Keep one clock across shots
 
