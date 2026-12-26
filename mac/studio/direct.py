@@ -550,6 +550,8 @@ class Stage:
         A person sculpture supplies measures, shift, eyes, hair and clothes. Give look=[x,y,z] in who to turn the head.
         Try who={"wear":["jeans",{"like":"coat","length":77},"trainers"],"hair":"bob"}. See describe wear coat, describe hair bob.
         Cut a dress with wear={"length":98,"flare":17,"pleats":9}. For shoes give shoe, sole and heel in cm.
+        Hang a flat panel with wear={"panels":[{"path":[[-16,9,136],[16,9,136]],"length":80}]}. See describe wear mantle.
+        Give outline rows [drop,left,right] in cm. Use sew={"right":"join"} and sew={"left":"join"} on two panels.
         Fit a lens pair, brim or cord as in describe wear shades, cap and bag. Grip curls the hand around the prop.
         A step of .68 is 68 cm. Try rhythm=1.1, mood=.6 in who, or together=2 on the crowd.
         Give who={"moves":[{"move":"walk","to":3}]} to walk once and stop. Light wind stirs the hair and hems.

@@ -32,12 +32,13 @@ def panel(on,rows,**q): return dict(on=on,rows=rows,**q)
 HAIR = dict(bob=dict(length=22,curl=.14,volume=.65), tied=dict(length=25,ponytail=[0,10,159]),
             braided=dict(length=32,braid=True), coiled=dict(length=14,curl=1.32,volume=1.15),
             cropped=dict(length=3,shaved=.88), shaved=dict(length=.45), knot=dict(length=13,bun=[0,10,161,4]))
-CLOTH = dict(denim=dict(weave=1.4,stiff=.6), wool=dict(weave=2.7,thickness=.48,stiff=.48), linen=dict(weave=1.6,stiff=.23),
-             silk=dict(weave=.7,shine=.65,stiff=.12), leather=dict(shine=.45,stiff=.7),
+CLOTH = dict(denim=dict(weave=1.4,stiff=.6), wool=dict(weave=2.7,weight=1.65,thickness=.48,stiff=.48), linen=dict(weave=1.6,stiff=.23),
+             silk=dict(weave=.7,weight=.58,shine=.65,stiff=.12), leather=dict(shine=.45,stiff=.7),
              knit=dict(weave=4,rib=.8), plate=dict(stiff=1,shine=1,thickness=1.2), straw=dict(weave=3,rib=.45,stiff=.9))
 PATTERN = dict(
     cape=dict(span=42,length=98,flare=19,made="wool",color="#932632"),
-    jeans=dict(legs=83,color="trousers",made="denim"),
+    mantle=dict(panels=[dict(path=[[-16,7,136],[0,13,134],[16,7,136]],outline=[[0,0,34],[87,-26,60]])],made="wool",color="accent"),
+    jeans=dict(legs=85,pockets=2,color="trousers",made="denim"),
     shorts=dict(legs=22,color="trousers",made="linen"),
     tee=dict(length=52,sleeve=18), tank=dict(length=51,neck=10,sleeve=0),
     shirt=dict(length=56,opening=.45,collar=3,buttons=7,made="linen"),

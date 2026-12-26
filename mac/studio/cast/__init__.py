@@ -231,7 +231,7 @@ def loop(style,move):
                 elif walk or move=="idle":
                     bend = .185+.084*lean+.23*hurry+.08*old
                     swing_ = sign*(.275+.11*swing+.086*feel+.1*hurry)*np.cos(a-.21) if walk else .05*s
-                    aim = [(sign*(.15+.018*clearance+.39*(b-1)),swing_-.1,-1),
+                    aim = [(sign*(.186+.018*clearance+.39*(b-1)),swing_-.1,-1),
                            (-sign*.033,swing_+bend-.08*sign*s,-1),(-sign*.12,swing_+.12-.12*sign*s,-1)]
             if aim: pose.update(mover.reach(arm,aim,1,(-sign*.3,-1,.5) if hand in phone else (-sign,0,0) if hand in held else None))
         pose["body.1"] = pose.get("body.1",np.eye(3)) @ rotate(w.get("posture",0))
@@ -266,7 +266,7 @@ def loop(style,move):
             face = features.draw(seed,age,w["male"],(b-1)*5,{})
             person = dict(w,seed=seed,face=w["face"] | {k:face[k] for k in features.FACE})
             measure = m | person["face"]
-        v,t,panels,ties,hair = tailor(person,measure,j,head)
+        v,t,panels,hair = tailor(person,measure,j,head)
         v[:,2] = grow(v[:,2]*100,np.isin(v[:,9],[3,4,5,10,11,12]))*.01
         if child:
             mask = (v[:,9]==2)|(v[:,10]==2)
@@ -280,39 +280,20 @@ def loop(style,move):
         skin = csr_matrix((values.ravel(),np.tile(col.ravel(),2),np.arange(2*len(v)+1)*8),shape=(2*len(v),len(transforms)))
         p,n = (skin @ transforms).reshape(2,len(v),keys,3).transpose(0,2,1,3).copy()
         if move=="walk": p[:,:,2] = np.maximum(0,p[:,:,2])
-        if panels and (j<2 or any(q.get("span") or q.get("length",0)>68 or q.get("top",140)<120 for q in w["wear"])):
+        if panels and (j<2 or any(q.get("panels") or q.get("span") or q.get("length",0)>68 or q.get("top",140)<120 for q in w["wear"])):
             # Tapered collisions follow the skeleton. Hanging cloth receives no leg weights.
-            over = {}
-            for sign,side,off in ((1,"left_",0),(-1,"right_",7)):
-                for part,k in (("arm",3+off),("leg",6+off)):
-                    limb = side+part
-                    if limb in w.get("missing",[]): continue
-                    chain = np.asarray(bones[limb]["points"])*.01
-                    rows = []
-                    for h in range(2):
-                        a = np.asarray(frames)[:,k+h]
-                        for x,y,z,r in chain[h:h+2]:
-                            radius = r*b
-                            if part=="arm" and z>1.3: radius *= .72
-                            rows.append(np.column_stack((a@[x,y,z,1],np.full(keys,radius))))
-                    over[limb] = np.stack(rows,1)
-            legs = [v for k,v in over.items() if k.endswith("leg")]
-            if legs:
-                over["body"] = np.concatenate(legs,1)
-                over["body"][:,:,3] += [.016,.014,.014,.016]*len(legs)
-                if any("legs" in q for q in w["wear"]): over["body"][:,:,3] += .009
-                over["body"][:,3::4,3] += .013
+            legs = []
+            for limb,k in (("left_leg",6),("right_leg",13)):
+                if limb in w.get("missing",[]): continue
+                chain = np.asarray(bones[limb]["points"])*.01
+                for h in range(2):
+                    for x,y,z,r in chain[h:h+2]:
+                        center = np.asarray(frames)[:,k+h]@[x,y,z,1]
+                        extra = .012+.025*(z<.12)+.012*any("legs" in q for q in w["wear"])
+                        legs.append(np.column_stack((center,np.full(keys,r*b+extra))))
+            over = {"body":np.stack(legs,1)} if legs else {}
             wind = np.array(w.get("wind",[0,0]))+[0,step/period]
             drape.dress(p,n,v,panels,over,period,wind,not actions)
-        for cap,seam in ties:
-            # The last few rows bend over the deltoid. Blend the pull of the stitch into the sleeve.
-            rim = cap[:,-1]
-            p[:,rim] = p[:,seam]
-            n[:,rim] = n[:,seam]
-            for _ in range(3):
-                for field in (p,n):
-                    arc = field[:,cap]
-                    field[:,cap[:,1:-1]] = (arc[:,:,:-2]+2*arc[:,:,1:-1]+arc[:,:,2:])*.25
         # A draw has one shader. Keep each surface contiguous so poses can share it.
         kinds = np.where((v[:,12]<-8.5)&(v[:,12]>-12),np.rint(-v[:,12]),21).astype(int)
         order = np.argsort(-kinds,kind="stable")
