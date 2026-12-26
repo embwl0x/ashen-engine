@@ -1021,8 +1021,13 @@ def pattern(row,names):
 def jointed(text):
     """Give segments by name with [x,y,z,radius,depth] along each bone in metres. Depth defaults to radius.
     Give a leg foot="toes" or dict(toes=5,width=2), the head level=1, an ear swing=[10,0,0], lag=.15.
-    Coat takes fur, feathers or a row with length in cm, or false for bare skin. Legs that touch at rest
-    grow into one skin, so keep them apart. Try describe rig dog or describe gait."""
+    coat is "fur", "feathers", "scales", False for bare skin or a row: length, width and vane in cm, color, tip,
+    tuft, curl, spread, fringe (longer underneath), lie [x,y,z] and count. marks paint it: a color with on
+    (segment names), near [x,y,z,radius], face [x,y,z], below a height, spots or stripes so many cm, share, soft.
+    A head is cut by its parts: eye="#895326" has a socket and lids, nostril=1 bores a nose, mouth=True draws a
+    lip line, cup=.5 makes a thin ear open toward `open`, square=.5 squares a muzzle, and form=[dict(path=[[x,y,z]],
+    radius=.03,rise=.01)] raises or hollows the skin on both sides. Legs that touch at rest grow into one skin,
+    so keep them apart. Try describe rig dog or describe gait."""
     spec = json.loads(text)
     base = pattern(spec,RIGS)
     rows = RIGS.get(spec.get("like"),{}).get("segments",{})

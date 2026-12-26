@@ -527,7 +527,7 @@ def ask(question, most=4):
     from .cast.people import WHO, PATTERN, CLOTH, portrait, person, garment
     from . import hair
     HAIR = hair.HAIR
-    if question in hair.COATS: return dict(use=hair.fur.__doc__,row=hair.COATS[question])
+    if question in hair.COATS: return dict(use=hair.fur.__doc__,rig=f'coat="{question}" or coat=dict(like="{question}",length=3) on a rig or a segment',row=hair.COATS[question])
     if where=="hair" and not key: return dict(use=hair.__doc__,rows=HAIR)
     patterns = dict(who=WHO,wear=PATTERN,made=CLOTH,hair=HAIR)
     field = "made" if where=="fabric" else where
