@@ -465,8 +465,8 @@ def ask(question, most=4):
     from .traffic import FLOW
     from .body import PEOPLE, GRIP, kit
     if question in ("body","studio.body"):
-        from .schema import BODY
-        return dict(helper("studio.body"),schema=BODY,rows=PEOPLE,grips=GRIP,bones=kit().bones)
+        from .schema import PHYSIQUE
+        return dict(helper("studio.body"),schema=PHYSIQUE,rows=PEOPLE,grips=GRIP,bones=kit().bones)
     books = dict(body=PEOPLE,grip=GRIP,building=STYLES,town=TOWNS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,stack=STACK,flow=FLOW)
     where,_,key = question.lower().replace("."," ").partition(" ")
     for title,book in books.items():

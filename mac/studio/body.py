@@ -8,8 +8,9 @@ from scipy.sparse import csr_matrix
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
-from .clay import normals
+from .clay import normals, subdivide
 from .sculpt import norm, rotate
+from .schema import PHYSIQUE, validate
 
 PEOPLE = dict(athlete=dict(age=26,muscle=.91,bmi=23,proportions=.72),
               stocky=dict(bmi=33,muscle=.66,proportions=.34),toddler=dict(age=2))
@@ -34,16 +35,15 @@ def kit():
 
 def sample(who):
     q = dict(like=who) if isinstance(who,str) else who.copy()
-    from .schema import BODY, validate
-    validate(q,BODY,"body")
+    validate(q,PHYSIQUE,"body")
     if "like" in q:
         name = q.pop("like")
         if name not in PEOPLE: raise ValueError("Try describe body or give a row such as dict(age=38)")
         q = PEOPLE[name] | q
-    if min(q.get(k,1) for k in "height weight bmi waist shoulder inseam shoe arms".split())<=0 or q.get("inseam",0)>=q.get("height",np.inf):
+    if min(q.get(k,1) for k in "height weight bmi waist shoulder inseam shoe arms".split())<=0:
         raise ValueError("Give positive measures in cm and kg with inseam shorter than height")
     if not sum(q.get("ancestry",[1])): raise ValueError("Give three ancestry shares such as [1,1,1]")
-    rng = np.random.default_rng(q.get("seed",0))
+    rng = np.random.default_rng(q.setdefault("seed",0))
     sex = q.setdefault("sex",int(rng.integers(2)))
     age = q.setdefault("age",rng.uniform(18,84))
     years = [1,2,5,10,15,20,25,45,65,85]
@@ -96,10 +96,16 @@ def seam(p,a,b):
 def fit(k,p,q):
     n = len(k.weights)
     j = dict(zip(k.bones,p[n:]))
+    if "shift" in q:
+        if set(q["shift"])-j.keys(): raise ValueError("Shift a bone from describe body such as hand_l")
+        shift = np.array([q["shift"].get(b,(0,0,0)) for b in k.bones])
+        p[:n] += k.weights@shift*.01
+        p[n:] += shift*.01
     z = p[:,2]
     z -= z[:n].min()
     height = q["height"]*.01
     p *= height/z[:n].max()
+    # The centre seam crosses between the legs at vertex 11806.
     if "inseam" in q:
         if q["inseam"]>=q["height"]: raise ValueError("Give a taller height in cm than the inseam")
         z[:] = np.interp(z,[0,z[11806],height],[0,q["inseam"]*.01,height])
@@ -108,15 +114,15 @@ def fit(k,p,q):
         if "shoe" in q:
             y = j["foot"+suffix][1]
             p[foot,1] = y+(p[foot,1]-y)*(.01*q["shoe"]/np.ptp(p[:n,1][foot[:n]]))
-        arm = np.clip((k.v[:,0]*s-.15)*9,0,1)*(k.v[:,2]>0)
+        arm = np.clip((k.v[:,0]*s-.15)*9,0,1)*np.clip((k.v[:,2]-.05)*10,0,1)
         pivot = j["upperarm"+suffix]
         if "arms" in q:
             wrist = j["hand"+suffix]
             reach = np.minimum(1,np.linalg.norm(p-pivot,axis=1)/np.linalg.norm(wrist-pivot))
             p += (arm*reach)[:,None]*(wrist-pivot)*(q["arms"]-1)
     if "shoulder" in q:
-        d = q["shoulder"]*.005-j["upperarm_l"][0]
-        p[:,0] += d*np.clip(p[:,0]/j["upperarm_l"][0],-1,1)*np.clip((.61-k.v[:,2])*12,0,1)*np.clip((k.v[:,2]-.16+np.maximum(0,abs(k.v[:,0])-.2))/.22,0,1)
+        d = (q["shoulder"]*.01-j["upperarm_l"][0]+j["upperarm_r"][0])*.5
+        p[:,0] += d*np.clip(k.v[:,0]/.166,-1,1)*np.clip((.61-k.v[:,2])*12,0,1)*np.clip((k.v[:,2]-.16+np.maximum(0,abs(k.v[:,0])-.2))/.22,0,1)
     p[:,1] += q.get("hump",0)*.01*np.exp(-((k.v[:,2]-.46)/.12)**2)*np.clip(k.v[:,1]*14,0,1)
     # Pin the section on either side of the tape. It stays fixed when fitting mass.
     x,y,r = k.v.T
@@ -158,6 +164,7 @@ def fit(k,p,q):
 
 def frame(d,across):
     z = norm(np.asarray(d))
+    if abs(z@norm(np.asarray(across)))>.9999: across = np.eye(3)[np.argmin(abs(z))]
     y = norm(np.cross(z,across))
     return np.stack((np.cross(y,z),y,z),1)
 
@@ -195,7 +202,7 @@ def skeleton(b,u,walk,turn,grip,aim):
         arm,elbow,wrist = (j[a+suffix] for a in ("upperarm","lowerarm","hand"))
         swing = s*walk*18*np.cos(phase-.25)
         reach = turn.get("upperarm"+suffix,(0,0,0))
-        R["clavicle"+suffix] = rotate(y=.24*reach[1],z=-s*(.15*swing+.16*abs(reach[0])))
+        R["clavicle"+suffix] = rotate(y=.17*reach[1],z=-s*(.15*swing+.16*abs(reach[0])))
         A = rotate(swing-lean,s*(-8-6*wide-9*child))@frame([0,0,-1],[1,0,0])@frame(elbow-arm,[1,0,0]).T
         B = rotate(swing-lean-12-9*walk,s*(-4-6*wide))@frame([0,0,-1],[1,0,0])@frame(wrist-elbow,[1,0,0]).T
         R["upperarm"+suffix],R["lowerarm"+suffix] = A,A.T@B
@@ -210,12 +217,14 @@ def skeleton(b,u,walk,turn,grip,aim):
             R["hand"+suffix] = B.T@frame(hand,edge)@frame(palm,across).T
         curl = grip.get(suffix[1:],"relaxed") if isinstance(grip,dict) else grip
         curls = GRIP[curl] if isinstance(curl,str) else curl
+        if len(curls)!=5: raise ValueError("Give five curls from thumb to little finger or try fist")
         for i,(finger,f) in enumerate(zip(("thumb","index","middle","ring","pinky"),curls)):
             axis = norm(-s*frame(palm,across)[:,0] if i else np.cross(across,palm))
             rot = Rotation.from_rotvec(np.radians([66,92,62] if i else [12,22,28])[:,None]*axis*f).as_matrix()
             if i: rot[0] = Rotation.from_rotvec(norm(np.cross(across,palm))*np.radians((i-2)*(-10+8*f))).as_matrix()@rot[0]
             else: rot[0] = Rotation.from_rotvec(norm(palm)*s*f*1.38).as_matrix()@rot[0]
             for h,r in enumerate(rot): R[f"{finger}_0{h+1}"+suffix] = r
+    if set(turn)-j.keys(): raise ValueError("Use a bone from describe body such as upperarm_l")
     for bone,r in turn.items(): R[bone] = rotate(*r)@R.get(bone,np.eye(3))
     bones = kit().bones
     M = np.array([R.get(b,np.eye(3)) for b in bones])
@@ -255,38 +264,45 @@ class Body(SimpleNamespace):
         return p,t,normals(p,t)
 
     def pose(self,u=0,*,walk=False,turn=None,grip="relaxed",aim=None):
-        """One turn of a walk or a quiet breath. Add local XYZ degrees by bone. Grip takes five curls from thumb to little finger, or l and r rows."""
+        """One turn of a walk or a quiet breath. Add local XYZ degrees by bone. Grip takes five curls from thumb to little finger, or l and r rows. For aim give l or r four directions along the upper arm, forearm, fingers and toward the index finger."""
         M,T = skeleton(self,u,walk,turn or {},grip,aim or {})
         p = skin(self,M,T)
         if walk: p[:,2] += self.soft*np.sin(4*np.pi*u-.9)
         j = dict(zip(kit().bones,(M@np.array(list(self.joints.values()))[:,:,None])[:,:,0]+T))
-        floor = p[self.feet,2].min(initial=np.inf) if self.feet.any() else 0
+        floor = p[self.feet,2].min() if self.feet.any() else 0
         p[:,2] -= floor
         for pos in j.values(): pos[2] -= floor
         n = normals(p,self.triangles)
-        if self.fine is not None:
+        if self.neighbours is not None:
             # Accentuate the small changes in slope across a nail, knuckle or tendon.
             n = norm(n+self.fine*(n-self.neighbours@n))
         return Body(points=p,triangles=self.triangles,normals=n,joints=j,uv=self.uv,
-                    weights=self.weights,ring=self.ring,cloth=self.cloth,who=self.who,frames=M)
+                    weights=self.weights,ring=self.ring,cloth=self.cloth,who=self.who,frames=M,pixels=self.pixels)
 
     def draw(self,s,color="#355064",pos=(0,0,0),*,name="body",skin="#b67953",heading=0):
         """Draw a smooth suit in a Python shot. Pass head=True to body for the fitting head."""
-        from ashen_core import Mesh
-        fabric = self.cloth[self.triangles].any(1)
+        from .sculpt import Figure, pigment, SKIN, FABRIC
+        p,n,t = self.points,self.normals,self.triangles
+        uv,fabric = self.uv,self.cloth[t].any(1)
         legs = [b.startswith(("pelvis","thigh","calf","foot","ball")) for b in kit().bones]
-        pants = fabric & (self.weights[:,legs].sum(1)[self.triangles].mean(1)>.25) if self.who["age"]<18 else np.zeros_like(fabric)
-        for mask,dye,label in ((fabric&~pants,color,name),(pants,"#233246",name+".pants"),(~fabric,skin,name+".skin")):
-            f = self.triangles[mask].ravel()
-            if len(f): s.add(Mesh(self.points[f],self.normals[f]),dye,pos,rot=(0,0,heading),roughness=.8,name=label)
+        pants = fabric & (self.weights[:,legs].sum(1)[t].mean(1)>.25) if self.who["age"]<18 else np.zeros_like(fabric)
+        if self.pixels>1400:
+            p,attr,t = subdivide(p,np.column_stack((uv,n)),t)
+            uv,n,fabric,pants = attr[:,:2],norm(attr[:,2:]),np.tile(fabric,4),np.tile(pants,4)
+        for mask,dye,label,kind in ((fabric&~pants,color,name,FABRIC),(pants,"#233246",name+".pants",FABRIC),(~fabric,skin,name+".skin",SKIN)):
+            f = t[mask].ravel()
+            if not len(f): continue
+            surface = np.empty((len(p),6),"f4")
+            surface[:,:3],surface[:,3:5],surface[:,5] = pigment(dye),uv.astype("f4")*2200,kind
+            s.add(Figure(p,n,surface,f.astype("u4")),pos=pos,rot=(0,0,heading),name=label)
 
 
 def body(who=None,*,pixels=1080,head=False):
     """Start with athlete, stocky, toddler or a row. Give seed, age in years, weight in kg, height, waist, shoulder, inseam and shoe in cm.
-    Sex runs from 0 to 1, as do muscle and proportions. Ancestry takes three shares. Set arms as a ratio, hump in cm or missing to a list of bones.
+    Sex runs from 0 to 1, as do muscle and proportions. Ancestry takes three shares. Set arms as a ratio, hump in cm, shift by bone in XYZ cm or missing to a list of bones.
     Pixels is the tallest projection in this shot. Points, normals, triangles, uv, weights, joints and ring share the same rest frame."""
     k = kit()
-    q,h = sample(who or {})
+    q,h = sample({} if who is None else who)
     p = shape(k,q,h)
     j = fit(k,p,q)
     t = np.vstack((k.t,seam(p,k.ring,k.collar))) if head else k.t[~k.head[k.t[:,0]]]
@@ -294,7 +310,14 @@ def body(who=None,*,pixels=1080,head=False):
         if bone not in k.bones: raise ValueError("Try a bone from describe body such as calf_l")
         skip = np.array([n==bone for n in k.bones])
         for i,parent in enumerate(k.parent): skip[i] |= parent>=0 and skip[parent]
-        t = t[(k.weights[:,skip].sum(1)[t]<.6).all(1)]
+        keep = k.weights[:,skip].sum(1)<.6
+        cut = t[keep[t].sum(1)==2]
+        rim = np.vstack([cut[:,[d,(d+1)%3]][~keep[cut[:,d-1]]] for d in range(3)])
+        t = t[keep[t].all(1)]
+        if len(rim):
+            start = rim[0,0]
+            fan = np.column_stack((rim,np.full(len(rim),start)))
+            t = np.vstack((t,fan[(rim!=start).all(1)]))
     # Each coarser point survives the previous collapse. Slide into place before dropping the triangles.
     weights = k.weights
     for limit,target in ((700,k.mid),(240,k.far)):
@@ -315,7 +338,7 @@ def body(who=None,*,pixels=1080,head=False):
     near = (~k.cloth[ids]&~k.head[ids])[:,None]*np.clip((pixels-650)/1800,0,.45)
     edge = t.ravel()
     neighbours = csr_matrix((1/np.bincount(edge)[edge],(edge,np.roll(t,-1,1).ravel()))) if near.any() else None
-    return Body(points=v,fine=near if near.any() else None,neighbours=neighbours,triangles=t,normals=normals(v,t),joints=j,uv=k.uv[ids],weights=w,ring=np.searchsorted(ids,k.ring),
+    return Body(points=v,pixels=pixels,fine=near,neighbours=neighbours,triangles=t,normals=normals(v,t),joints=j,uv=k.uv[ids],weights=w,ring=np.searchsorted(ids,k.ring),
                 cloth=k.cloth[ids],who=q,skin=csr_matrix(w),feet=k.v[ids,2]<-.69,soles=soles,soft=soft)
 
 
