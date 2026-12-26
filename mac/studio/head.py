@@ -368,6 +368,7 @@ def face(w,m,j,add,portrait=False):
             roots = .54*np.array(hair["tone"])
             p[take] += growth.norm(home-[0,1,1])*shade[:,None]*min(1.8,hair.get("length",8)*.18)*hair.get("volume",1)
         rgb += (roots-rgb)*shade[:,None]
+        roofed = shade[:,None]
     length,moustache = hair.get("beard",0),hair.get("moustache")
     beard = max(hair["stubble"],.8 if length else 0)
     color = pigment(hair["beardColor"]) if "beardColor" in hair else np.array(ink)
@@ -435,6 +436,7 @@ def face(w,m,j,add,portrait=False):
     eye = (take>=21451)&(take<24591)
     kind[eye],rgb[eye] = (-10 if portrait else -10.2),pigment(w["face"]["eyes"])
     uv = np.zeros((len(take),2),"f4")
+    if hair.get("length",8): uv[:,:1] = 3.4*roofed     # skin the hair above keeps from shining
     pole = np.where(take[eye]<23021,21451,23021)
     uv[eye] = (p[take[eye]]-p[pole])[:,[0,2]]/w["face"]["iris"]
     p[take[eye],1] += .154

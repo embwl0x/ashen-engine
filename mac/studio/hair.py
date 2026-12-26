@@ -553,6 +553,8 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
     width = .011*(56000/many)**(.82 if j<2 else .68)*h.get("density",1)*h.get("thickness",1)
     if clay: width = min(width,.075)
     f = ribbons(path,width*wide*rng.uniform(.68,1.35,len(wide)),ink,taper=(.12 if bun or gather else .52,1,.94,.64,.03+.44*blunt))
+    # No two strands lie quite the same way, so a glint breaks up over them.
+    f.normals = norm(f.normals+rng.normal(0,.075,(len(path),3)).repeat(2*steps,0)).astype('f4')
     if not clay:
         wave = path[:,0]@[.75,.44,.17]
         sway = (.89+.16*np.sin(wave)+.09*np.sin(1.9*wave)).repeat(2*steps)

@@ -632,6 +632,7 @@ class Stage:
         Change one with except_={2: {"do":"wave"}, 5:False} (except in JSON). Focus on crowd.2."""
         import json
         from .crowd import company
+        if name=="crowd" and name in self.meshes: name += str(next(i for i in range(2,1000) if f"crowd{i}" not in self.meshes))
         if who is None and cast is None and getattr(self.scene,"world",{}).get("temperature",20)<9: who = "winter"
         options = dict(count=count,area=area,path=path,width=width,places=places,do=do,toward=toward,cast=cast,who=who,together=together,seed=seed)
         options["except"] = except_

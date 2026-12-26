@@ -168,7 +168,7 @@ MCP uses `ashen_inspect` with `{"take":"TAKE","spot":[0.68,0.45],"at":0.5}` and 
 | `--gi-samples` | `gi_samples` | 1 to 64 diffuse rays with `gi` only |
 | `--scale` | `scale` | `native`, `quality` (75%), `performance` (50%) |
 | `--exposure` | `exposure` | −6 to +6 stops |
-| `--samples` | `samples` | 1, 2 or 4 samples along edges. Defaults to 4, or 1 at draft size or above 8 subframes. |
+| `--samples` | `samples` | 1, 2 or 4 samples along edges. Defaults to 4. A picture drawn for each of more than 8 subframes, or at draft size, takes 1. |
 | `--dry-run` | `dry_run` | Set to true for a plan on preview, board or render, to [check a shot without a picture](#check-a-shot-without-a-picture), or to check an edit or a reframe without saving it |
 
 Explicit flags override the preset. Adding any of the six Film controls to another preset enables Film finishing while retaining the chosen lighting, scale and codec. MSAA covers triangle edges within a draw. Subframes sample movement. Repeat quality settings on each draw. Scene revisions store the scene independently of render options. A dry run returns a plan without saving a take or revision. Python still executes top-level code, and `build` too for `preview` and `board`. The actual render checks the requested encoder.
@@ -177,7 +177,7 @@ The native renderer requires macOS 13 or later. MetalFX spatial scaling also req
 
 ### Fast motion
 
-Try `--subframes 16 --samples 4` for fast motion with fine edges. With daylight or lamps, Film on a ray tracing Mac lights one picture per frame. Where surfaces share a pixel, each gets its own light before the colours mix. The shutter follows depth and travel towards the next pose. A fast turn, a change of mesh or a hidden background can lose some blur.
+With daylight or lamps, Film on a ray tracing Mac lights one picture per frame. Where surfaces share a pixel, each gets its own light before the colours mix. The shutter follows depth and travel towards the next pose. A fast turn, a change of mesh or a hidden background can lose some blur.
 
 With a custom `MOVE` hook or a shader that drops samples using `clear`, the visible shape changes during the shutter. Each sample gets a full draw. This also applies without surface lighting or with ray modes. Metal can blend poses across those draws. A JSON key, jump, spin or change of geometry can cost a pose per sample. Above eight samples see `posed_per_sample` in the receipt. Very short movements in Python can slip between poses.
 

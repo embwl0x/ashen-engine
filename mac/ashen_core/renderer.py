@@ -375,6 +375,12 @@ def blend(x, y, k):
     return lamps
 
 
+def lights_once(source=None):
+    """Whether Film draws a lit picture once and moves it through the shutter, instead of drawing it for every sample."""
+    source = source.encode() if isinstance(source, str) else source
+    return bool((source is None or b"// ASHEN_MOVE" in source and b"// ASHEN_VEILED" not in source) and capabilities()["ray_tracing"])
+
+
 class Renderer:
     """Offscreen Metal renderer. Returns top-down RGB8, or packed P010 for HDR video."""
 
@@ -438,7 +444,7 @@ class Renderer:
             raise RuntimeError(name)
         self._release = finalize(self, self._lib.ashen_core_close, self._handle)
         # A clear hook drops different fragments at each shutter sample.
-        self.surface_light = film and not self._trace and self._stays and b"// ASHEN_VEILED" not in source and capabilities()["ray_tracing"]
+        self.surface_light = film and not self._trace and lights_once(source)
         self._device = dict(backend="Metal", name=name, samples=samples, shadow_size=shadow_size,
                             lighting=lighting, gi_samples=self._gi, exposure=exposure,
                             scene_format="RGBA16Float" if linear else "RGBA8Unorm",
