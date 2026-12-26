@@ -173,13 +173,19 @@ def impact_cues(shot,seconds):
     from .schema import Problem
     from .sound import heard
     contacts, hits = [], []
-    drops = shot.drops if hasattr(shot,"drops") else shot.contacts().drops        # a Python shot says what falls as it is built
-    if getattr(shot,"actions",None) or not hasattr(shot,"drops"):
+    if hasattr(shot,"drops"):
+        drops,actions = shot.drops,shot.actions
+    else:
+        stage = shot.contacts()        # a Python shot says what falls as it is built
+        drops, names = stage.drops,list(stage.meshes)
+        actions = {key:([names[i] for i in indices],spec) for key,(indices,spec) in stage.scene.actions.items()}
+    if actions:
         from .pieces import impacts
-        hits = impacts(shot,seconds)
+        hits = impacts(shot,seconds,actions)
+    broken = {name:spec[2] for names,spec in actions.values() if spec[2] is not None for name in names}
     for name,drop in drops.items():
         for hit in drop.hits:
-            if hit["at"]>=seconds:
+            if hit["at"]>=min(seconds,broken.get(name,seconds)):
                 break
             gain = min(1.8,sqrt(hit["impulse_ns"]))
             contacts.append((hit["at"],name,np.zeros(3),[dict(kind="tick",gain=gain,pitch=-5,duration=.14),

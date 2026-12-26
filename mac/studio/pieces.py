@@ -596,12 +596,11 @@ def apply(shot,scene,camera):
             prepare(shot,key,schedule,False).cracks(scene,scene.surface_time-at)
 
 
-def impacts(shot,seconds):
+def impacts(shot,seconds,actions):
     """One thump per wave, a little scatter of lighter hits as fragments land."""
     from .sound import Made
-    scene,_ = shot.frame(0,raw=True)
     out = []
-    for key,(_,schedule) in scene.actions.items():
+    for key,(_,schedule) in actions.items():
         start,seats,at,_ = schedule
         for building in (True,False):
             if not (seats if building else at is not None and at<seconds):
