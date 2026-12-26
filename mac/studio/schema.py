@@ -271,7 +271,7 @@ XY = array(number(-10000,10000),2,2)
 OUTLINE = series(XY,3)
 BAY = either("A part or scene object by name, or change a part with like.",WORD,
              record(dict(opening={"type":"boolean"},entry={"type":"boolean"},like=WORD,object=WORD,size=METRES,out=number(-10000,10000),up=number(-10000,10000),
-                         side=SEED,storey=SEED,at=either("Bay number or middle",WORD,SEED),chance=UNIT,
+                         cut=array(UNIT,3,3),profile=series(XY,2),side=SEED,storey=SEED,at=either("Bay number or middle",WORD,SEED),chance=UNIT,
                          color=HEX,made=MATERIAL["made"],rhythm=number(1,2147483647,"integer"),boards=series(array({},6,8)))))
 STYLE = either("A building name or fields. Try describe building timber.",WORD,
     record(dict(like=WORD,footprint=OUTLINE,court=either("Share of width or an outline",UNIT,OUTLINE),
@@ -280,20 +280,17 @@ STYLE = either("A building name or fields. Try describe building timber.",WORD,
                 width=METRES,depth=METRES,height=METRES,bay=METRES,lift=number(0,10000),parts=series(BAY),
                 roof=either("Name or [height,radius,depth] points in shares",WORD,series(array(number(-10000,10000),2,3),2)),
                 eaves=number(0,10000),rise=number(0,10000),color=HEX,trim=HEX,door=HEX,cap=HEX,awning=HEX,
+                reveal=number(0,10000),lay=array(number(0,10000),0,2),courses=array(number(0,10000),0,2),chimney=UNIT,
                 wall={},frame={},tiles={},age=UNIT,broken=UNIT,grown=UNIT,abandoned=UNIT,
                 shops={"type":"boolean"},fill=record(dict(wall={},color=HEX)),
                 front=record(dict(bay=METRES,floor=METRES,opening=array(UNIT,2,2),sills={"type":"boolean"},
-                                  mirror={"type":"boolean"},small={"type":"boolean"})),terrace=METRES,piers=METRES,wings=UNIT,crowns=series({"type":"object"}))))
+                                  mirror={"type":"boolean"},small={"type":"boolean"})),terrace=METRES,piers=METRES,wings=UNIT,
+                sides=SEED,twist=number(-10000,10000),taper=UNIT,fins=UNIT,rake=UNIT,shift=UNIT,spire=UNIT,braces=SEED,
+                tiers=series(record(dict(below=METRES,slim=METRES,styles=series({},1)),"styles")),crowns=series({"type":"object"}))))
 BLOCK = either("A district or fields for just this address.",WORD,
                record(dict(kind=WORD,like=WORD,style=STYLE,color=HEX,seed=SEED,height=METRES,name=WORD,
                            plots=SEED,paving=HEX,lawn={"type":"boolean"})))
 STREET = series(array(number(-10000,10000),2,3),2)
-TOWN = either("A settlement name or fields. Try describe town village.",WORD,
-              record(dict(grid={"type":"boolean"},like=WORD,style=either("One style or a mix",STYLE,series(STYLE,1)),size=METRES,height=METRES,
-                          streets={"type":"object","additionalProperties":STREET},rows=SEED,radial=SEED,winding=number(0,10000),
-                          width=METRES,spacing=METRES,kerb=number(0,1000),paving=HEX,ground=WORD,trees={},lamps={"type":"boolean"},
-                          trams={"type":"boolean"},canal={"type":"boolean"},sides=series(number(-1,1,"integer")),
-                          colors=series(HEX,1),variation=UNIT,plots=SEED,terrace=number(-10000,10000))))
 ACT = {"type":"string","pattern":".+","description":"A move, or a clip name for a model."}
 ACTS = {"anyOf":[ACT,array(ACT,1,32)],"description":"One crowd action or a list to mix."}
 ACTOR = {"anyOf":[number(0,23,"integer"),{"type":"string","pattern":r"^[a-z0-9][a-z0-9_-]{0,39}$"},
@@ -333,6 +330,17 @@ CROWD = {
     "path": {**array(SPOT,2,128),"description":"Walk both ways through XY or XYZ points. End on the first to go round."},
     "toward": {"anyOf":[SPOT,{"type":"string"}],"description":"Face a point or named object."},
     "cast": {**array(ACTOR,1,32),"description":"Omit for 24 sculpted adults. Mix numbers 0 to 23, person settings and names of sculptures or models. Try [0,6,17] for a bag, phone and backpack."}}
+FLOW = either("A vehicle or its parts. See describe flow cart.",WORD,record(dict(
+    like=WORD,street=WORD,across=CM,speed=CM,gap=METRES,boxes=series(array({},7,7)),wheels=series(XYZ),
+    hull=OUTLINE,tubes=series(series(XYZ,2)))))
+TOWN = either("A settlement name or fields. Try describe town village.",WORD,
+              record(dict(grid={"type":"boolean"},like=WORD,style=either("One style or a mix",STYLE,series(STYLE,1)),size=METRES,height=METRES,
+                          streets={"type":"object","additionalProperties":STREET},rows=SEED,radial=SEED,winding=number(0,10000),
+                          years=CM,age=UNIT,broken=UNIT,grown=UNIT,abandoned=UNIT,
+                          width=METRES,spacing=METRES,kerb=number(0,1000),paving=HEX,ground=WORD,trees={},lamps={"type":"boolean"},
+                          walkers=record(dict(who=WHO,cast=CROWD["cast"],do=ACTS)),flow=either("Traffic on streets",FLOW,series(FLOW)),
+                          trams={"type":"boolean"},canal={"type":"boolean"},sides=series(number(-1,1,"integer")),
+                          colors=series(HEX,1),variation=UNIT,plots=SEED,terrace=number(-10000,10000))))
 CHANGE = record({"who":WHO,"position":SPOT,"heading":number(-3600,3600),"do":ACT,"cast":ACTOR,"toward":CROWD["toward"]})
 CITY = {
     "town":TOWN,

@@ -364,7 +364,7 @@ class Shot:
                     raise Problem(f"$.objects.{key}", str(e)) from None
                 self.triangles += triangle_count(mesh)
             elif item["shape"]=="car":
-                from .urban import motor
+                from .traffic import motor
                 self.cars[key] = len(self.meshes)
                 mesh = self.meshes[key] = motor(item.get("kind","car"))
                 self.triangles += triangle_count(mesh)
@@ -374,6 +374,10 @@ class Shot:
                 try:
                     opts = {k:item[k] for k in ("seed",*fields) if k in item and k!="people"}
                     town = item.get("town")
+                    if town:
+                        camera = data["camera"]
+                        eye = rotate(*item.get("rotation",())).T @ np.subtract(camera["eye"],item.get("position",[0]*3))
+                        opts["lens"] = tuple(eye),2*np.tan(np.radians(camera.get("fov",45)*.5))/1080
                     if isinstance(town,dict) and (ground:=town.get("ground")):
                         site = data["objects"].get(ground,{})
                         if ground not in self.meshes or site.get("shape")!="terrain":
@@ -386,6 +390,7 @@ class Shot:
                 except ValueError as e:
                     raise Problem(f"$.objects.{key}",str(e)) from None
                 if make is city:
+                    if mesh.land: self.meshes[ground] = mesh.land
                     self.cities[key] = len(self.meshes)-1
                     self.triangles += mesh.cost
                 else:
@@ -693,13 +698,13 @@ class Shot:
         scene.objects.extend(groups)
         for key,i in self.cities.items():
             from .urban import drive
-            from .crowd import pavement
+            from .traffic import pavement
             item = p["objects"][key]
             host = scene.objects[i]
             host.people = pavement(item.get("people",1),item.get("seed",0),camera["eye"],camera.get("fov",45))
             drive(scene,host,time,key)
         if self.cars:
-            from .urban import wheel, reserve
+            from .traffic import wheel, reserve
             for key,i in self.cars.items():
                 item = p["objects"][key]
                 keys = self.data.get("tracks",{}).get(f"objects.{key}.position")

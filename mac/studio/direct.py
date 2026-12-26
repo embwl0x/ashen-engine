@@ -528,6 +528,8 @@ class Stage:
     def building(self, pos=(0,0,0), height=None, width=None, depth=None, *, style="glass", color=None, seed=0, **look):
         """A building in metres. Try style="timber" or style={"like":"adobe","storeys":[4,3],"roof":"dome"}.
         A style takes footprint (XY points), court, bay, parts, wall, frame and tiles (made), age, broken, grown.
+        Set reveal in metres and chimney as a chance. Lay tiles with lay=[.24,.19] or walls with courses=[.5,.22]. Try parts=["window","door","cornice"].
+        A part takes cut=[width,sill,head] in bay and floor shares, profile=[[height share,out in metres],...] or boards.
         Describe building timber or part balcony for editable rows. Omit dimensions to use the style's own."""
         from .urban import tower
         return self.add(tower(height,width,depth,style,color,seed,tuple(self.meshes.items()) if isinstance(style,dict) else ()),pos=pos,**look)
@@ -535,7 +537,7 @@ class Stage:
     def car(self, pos=(0,0,0), color=None, *, kind="car", heading=0, along=None, curve=False, name=None, tag=0):
         """A car, taxi, van or bus facing -Y. Along takes points after pos, reached over the shot.
         It turns into the bends with curve=True. The lane stays free. Lamps come on with the city."""
-        from .urban import motor, wheel
+        from .traffic import motor, wheel
         from .ways import go, path, check
         road,metres = [pos],0
         if along is not None:
@@ -552,6 +554,7 @@ class Stage:
         """A city in metres from pos. Streets run along x=0 and y=0. Look from (0,-46,2.1) to (0,0,6).
         Try town="village" or town={"style":"adobe","streets":{"bay":[[-40,0],[0,5],[40,0]]}}.
         Describe town village for a row. Width, kerb, lamps, trees, trams, canal, radial, winding and rows shape its streets.
+        Give flow="cart" or {"like":"boat","street":"bay","speed":2}, walkers={"who":"winter"} or years=-40 for abandonment.
         Ground names a terrain added earlier. A street's left bank is bay+, its first plot bay+0.
         A low or dim sun lights the rooms and shops. Wet streets reflect them. Snow leaves the trees bare and settles on their branches.
         With square=True (size at least 196) build on the middle block at z=.16. Streets run half a block
@@ -566,11 +569,16 @@ class Stage:
             one = dict(zip(self.meshes,self.scene.objects)).get(key)
             if getattr(one,"studio_primitive",(None,))[0]!="terrain": raise ValueError("Add a named terrain before the town")
             ground = one.mesh,tuple(one.position-pos),tuple(one.transform.ravel())
+        # Keep the same cuts through a camera move, including the two ends of the shutter.
+        pixels = getattr(self,"pixels",1080)
+        lens = getattr(self,"lenses",{}).setdefault((name or len(self.meshes),pixels),
+            (tuple(np.subtract(self.view.eye,pos)),2*np.tan(np.radians(self.view.fov*.5))/pixels))
         mesh = city(size,height,seed,traffic,wet,snow,square,blocks,town,ground,
-                    tuple(self.meshes.items()) if town or blocks else ())
+                    tuple(self.meshes.items()) if town or blocks else (),lens)
+        if ground: one.mesh = self.meshes[key] = mesh.land
         host = self.add(mesh,pos=pos,name=name,tag=tag)
         first = len(self.scene.objects)
-        from .crowd import pavement
+        from .traffic import pavement
         host.people = pavement(people,seed,self.view.eye,self.view.fov)
         drive(self.scene,host,self.t,next(reversed(self.meshes)))
         # Keep names in draw order so a camera can focus on what comes after the city.
@@ -697,13 +705,15 @@ class Script:
 
     def frame(self, time, raw=False, *, calls=None):
         stage = Stage(time, self.data["duration"], self.grip)
+        stage.lenses = self.sites.setdefault("lenses",{})
+        stage.pixels = getattr(self,"piece_detail",None) or 1080
         if calls is not None:
             stage.meshes = calls
         try:
             with redirect_stdout(sys.stderr):
                 self.build(stage, time)
                 if hasattr(stage.scene,"drivers"):
-                    from .urban import reserve
+                    from .traffic import reserve
                     reserve(stage.scene)
                 if stage.covers:
                     from .grow import cover
