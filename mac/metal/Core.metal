@@ -3361,26 +3361,27 @@ inline Matter outcrop(Matter m, float3 p, float span, float3 dye, float area, fl
     float3 strata = float3(p.xy,p.z+.17f*p.x-.07f*p.y);
     float fold = bed(strata*float3(.001f,.001f,.004f),span*.004f);
     float band = bed(strata*float3(.003f,.003f,.041f)+fold,span*.041f);
-    float3 wall = p*float3(1.f,1.f,.34f)+float3(.16f,-.24f,0.f)*p.z;
+    // A pair of oblique joint sets split the beds, including their undersides.
+    float3 wall = float3(p.x+.32f*p.y+.14f*p.z,p.y-.32f*p.x-.17f*p.z,strata.z);
     float4 crack = bedSlope(wall*.009f,span*.009f);
     float4 chip = bedSlope(wall*.043f+.6f*crack.x,span*.043f);
     float4 grit = bedSlope(wall*.19f+.6f*chip.x,span*.19f);
     float seam = crack.x+.48f*chip.x+.26f*grit.x;
-    float ledge = smoothstep(.022f,.18f,abs(seam));
     float3 g = sign(seam)*(.62f*crack.yzw+.46f*chip.yzw+.36f*grit.yzw);
     float flakes = bed(wall*.62f,span*.62f)+bed(wall*2.7f,span*2.7f);
-    float4 split = bedSlope(wall*.081f+chip.x,span*.081f);
-    float rift = split.x+.37f*grit.x+.16f*flakes;
-    float hold = up+.27f*band-.26f*seam+.17f*rift+.08f*fold;
-    g += sign(rift)*split.yzw+.28f*grit.yzw;
-    g.z *= .41f;
-    float snow = smoothstep(.64f,.81f,hold+.105f*(area-3.f))*smoothstep(2.48f,3.44f,area+.28f*band-.31f*seam);
-    float stain = .83f+.42f*fold+.35f*band+.21f*seam+.47f*grit.x;
-    float face = mix(.87f,1.08f,ledge)*(.71f+.42f*smoothstep(.007f,.057f,abs(rift))+.49f*flakes);
-    m.color = mix(dye*max(.19f,stain)*mix(face,1.f+.57f*flakes,soil)*(.67f+1.58f*m.color),
-                  float3(.8f,.875f,.99f)*(.87f+.26f*seam+.14f*band),snow);
-    // Long shadows on the valley floor must follow the slope, not the grain of a cliff.
-    m.slope = (m.slope+float2(dot(x,g),dot(y,g))*.46f)*(1.f-.94f*soil)*(1.f-.86f*snow);
+    float3 block = wall*float3(.41f,.31f,.78f)+.46f*grit.x+.13f*flakes;
+    float split = joint(block,span*.78f,.058f)+joint(block*.087f,span*.067f,.038f);
+    float shelf = bed(float3(wall.xy*.19f,wall.z*3.f)+.47f*flakes,span*3.f);
+    float hold = up+.28f*band-.31f*seam+.19f*grit.x+.11f*fold-.18f*split;
+    float snow = smoothstep(.64f,.85f,hold+.064f*(area-3.f))*smoothstep(2.53f,3.55f,area+.35f*band-.35f*seam);
+    float stain = .85f+.42f*fold+.35f*band+.27f*seam+.47f*grit.x;
+    float face = (.75f+.37f*smoothstep(.012f,.099f,abs(seam))+.49f*flakes+.49f*shelf)*max(.17f,1.f-.68f*split);
+    float turf = bed(p*7.f,span*7.f)+bed(p*39.f,span*39.f);
+    float field = max(.21f,1.f+.7f*flakes+.75f*turf);
+    m.color = mix(dye*max(.19f,stain)*mix(face,field,soil)*(.54f+1.84f*m.color),
+                  float3(.76f,.845f,.97f)*(.85f+.38f*seam+.22f*band+.19f*grit.x),snow);
+    m.slope = mix(m.slope+float2(dot(x,g),dot(y,g))*.58f+slope(.061f*shelf-.072f*split),
+                  slope(turf)*.013f,soil)*(1.f-.78f*snow);
     return m;
 }
 
@@ -3870,6 +3871,11 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         float3 face = normalize(cross(px,py));
         n = normalize(mix(n,face*sign(dot(face,n)),.37f*(1.f-smoothstep(.54f,.88f,n.z))));
         rock = outcrop(rock,in.metres,span,in.deposit.rgb*base,in.deposit.w+2.f*view.climate.w,in.grainRadius,n.z);
+        if (mirrorMode>0.f) {
+            float wet = 1.f-smoothstep(.02f,.54f,p.z-view.eyeAndPlane.w+.12f*bed(p*4.f,span*4.f));
+            rock.color *= 1.f-.49f*wet;
+            rock.rough -= .27f*wet;
+        }
     } else rock = deposits(rock,in.metres,span,in.deposit.rgb*base,in.deposit.w,in.grainRadius,mirrorMode>0.f ? p.z-view.eyeAndPlane.w : 1.f,view.zenithAndTime.w,saturate((.7f-in.finish.x)/.34f));
     if (ASHEN_SOLAR && (in.recipe&31)==14) {
         rock.color = mix(base*float3(.793f,.706f,.55f),rock.color,.3f);
@@ -3933,6 +3939,11 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             if (in.finish.z>.92f) {
                 float scar = bed(q*float3(4,4,47),footprint*47.f)+.42f*bed(q*32.f,footprint*32.f);
                 base *= 1.f-.73f*smoothstep(.18f,.42f,scar);
+            }
+            if (stone) {
+                float fissure = joint(q*float3(8,11,17)+.28f*bed(q*28.f,footprint*28.f),footprint*17.f,.044f);
+                base *= 1.f-.83f*fissure;
+                skin.relief -= .0023f*fissure;
             }
             float moss = smoothstep(-.22f,.38f,bed(q*2.f,footprint*2.f)+.6f*bed(q*17.f,footprint*17.f)
                           +.54f*bed(q*78.f,footprint*78.f)-.43f*dot(n,view.directionAndPower.xyz));

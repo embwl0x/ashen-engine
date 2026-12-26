@@ -202,7 +202,7 @@ GRASP = record({"prop":{"type":"string","pattern":ID}, "start":number(0,3600),
                 "end":number(0,3600), "blend":number(.05,10),
                 "left":XYZ, "right":XYZ}, "prop","start","end")
 PERSON = record({
-    "ground":{"type":"string","pattern":ID,"description":"Name of a terrain object to walk on."},
+    "ground":{"type":"string","pattern":ID,"description":"Name of a terrain or land object to walk on."},
     "load_kg":number(0,35),"coat":UNIT,"locks":UNIT,
     "pushes":array(record({"at":number(0,3600),"impulse":array(number(-60,60),2,2)},"at","impulse"),1,16),
     "speech":{**array(record({"at":number(0,3600),"sound":choice("rest","M","F","A","E","O","U","L","S","T")},"at","sound"),1,128),
@@ -403,7 +403,7 @@ LEVEL = {"type":"object","properties":{"parent":number(-1,2147483647,"integer"),
          "description":"Parent from zero or -1 for ground, turn and angle in degrees, length and taper as numbers or samples, radius, light, gravity, bend, twist, wander, steps, sides. Give organ a name or an object and size. Sprays make boughs, pairs make fronds and ring repeats petals. Lengths in heights."}
 GROW = {"type":"object","properties":{"like":choice(*KINDS),"levels":array(LEVEL,1,2147483647),
         "evergreen":UNIT,"autumn":HEX,"footprint":METRES,"shelter":either("Favour hollows and thin the stand near the upper height.",{"type":"boolean"},number(0,1,"integer")),"leaf":LEAF,"made":MATERIAL["made"],"bark":HEX,"color":HEX,"colors":array(HEX,1,2147483647),"season":UNIT,
-        "body":{"type":"object","description":"Profile pairs [height,radius], cut around each ring, lean, oval, lay in degrees, ribs, layers, wear, flat, chips, metal."}},
+        "body":{"type":"object","description":"Profile pairs [height,radius], cut around each ring, fractures for split faces, lean, oval, lay in degrees, ribs, layers, wear, flat, chips, metal."}},
         "description":"Start with like or write levels from the root out. Height in metres, trunk, spread and leaf_size in heights, branching counts limbs. Bark and color are hex. Give a body for stone."}
 PLANT = {"kind":{"anyOf":[choice(*KINDS),GROW],"description":"Describe a plant name for the whole row, or give a row of your own."},
          "trunk":number(.0001,2), "branching":number(1,2147483647,"integer"), "spread":number(.001,10),
@@ -427,11 +427,12 @@ COVER = {**record({"on":{"type":"string"},"count":number(1,2147483647,"integer")
          "description":"Scatter copies on a named surface. Try count sites, slope in degrees, height in world metres. Lean 1 follows the slope. Plants mix eight forms. High on a mountain trees thin out."}
 MOTORS = ("car","taxi","van","bus")
 PAIR = array({"type":"number"},2,2)
-FORM = record(dict(at=PAIR,path=series(PAIR,2),profile=series(PAIR,2),mix={"type":"boolean"},radius=POSITIVE,height={"type":"number"},bend={"type":"number"}))
+FORM = record(dict(at=PAIR,path=series(PAIR,2),profile=series(PAIR,2),mix={"type":"boolean"},below={"type":"boolean","description":"Shape the underside above base."},radius=POSITIVE,height={"type":"number"},bend={"type":"number"}))
 LAND = either("Try alps or a row. Describe land alps for the fields in metres.",WORD,record(dict(like=WORD,
-    **dict.fromkeys("reach scale relief angle rough rain ice frost wind trees snow sea step spacing detail rise rivers".split(),{"type":"number"}),
+    **dict.fromkeys("base reach scale relief angle rough rain ice frost wind trees snow sea step spacing detail rise rivers".split(),{"type":"number"}),
     rock=HEX,grass=HEX,wood=HEX,forest=either("A plant or false",WORD,GROW,{"type":"boolean","enum":[False]}),
-    forms=series(FORM),underfoot=series(PLANT["kind"]),center=PAIR,picture=series(series(UNIT,2),2))))
+    forms=series(FORM),trail=TRAIL,route=series(array({"type":"number"},3,3),1),
+    underfoot=series(either("A plant or a piece with plant, density, size, slope and shore.",PLANT["kind"],PIECE)),center=PAIR,picture=series(series(UNIT,2),2))))
 OBJECT = {"land":LAND,**TRANSFORM, **PLANT, "ground":GROUND, "cover":COVER, "material": {"type": "string", "pattern": ID},
           "copies": {"anyOf":[COPIES, array(COPIES,1,3)], "description":"Say a thing once and how it repeats: {\"count\": 7, \"step\": [0, 3.4, 0]} is a row, {\"count\": 12, \"around\": [0, 0, 0]} a ring, {\"count\": 40, \"along\": [[6, 0, 0], [6, 9, 0]]} a path. The first copy, 0, stands as written. A list repeats again what the one before made: a row of rows is a grid. Hundreds cost little."},
           "except": {**mapping({"anyOf":[{"type":"object"},{"type":"boolean","enum":[False]}],"description":"Fields for this copy, or false to leave it out"},128,r"^\d+(\.\d+)*$"), "description":"Override position, heading, do, cast or toward for one crowd member. For copies give object fields, by number from 0: {\"3\": {\"material\": \"red\"}, \"5\": false}. false leaves a copy out. In a list of copies the number is 2.0, the last way last. Write a copy as if it were the first one. Tracks move one copy as objects.NAME.3.position."},
@@ -629,8 +630,8 @@ def check(data, where=None, apart=()):
         path = paths.get(name, "$.objects." + name)
         opts = item.get("person",{})
         check_performance(opts,data["duration"],path+".person")
-        if "ground" in opts and (opts["ground"] in laid or data["objects"].get(opts["ground"],{}).get("shape")!="terrain"):
-            raise Problem(path+".person.ground","Choose the ID of a terrain object")
+        if "ground" in opts and (opts["ground"] in laid or data["objects"].get(opts["ground"],{}).get("shape") not in ("terrain","land")):
+            raise Problem(path+".person.ground","Choose the ID of a terrain or land object")
         check_grasps(item.get("person",{}).get("grasp",[]),props,data["duration"],path+".person")
         if item["shape"] == "figure" and "figure" not in item:
             raise Problem(path+".figure", "Name the figure. Bring one in with ./run.sh agent bring PICTURE")

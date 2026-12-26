@@ -279,6 +279,9 @@ class Stage:
         Give forms=[dict(at=[0,3500],height=1700,radius=2500)] or path of XY points.
         Profile pairs give distance in radii and height in shares. With mix=True blend from height to the old surface.
         Try step=50 for ledges, spacing=140 for dunes, sea=14 for water or rivers=1250 for streams.
+        Set base in metres for a solid. A form with below=True raises its underside. Describe arch.
+        For a path use trail=dict(points=[[0,-5],[1,4]],width=1). Give underfoot plants or dict(plant="grass",density=12).
+        Give route as XYZ points to choose where detail goes along a move.
         Give fn(x,y) on arrays or picture for height. Ask land.at(x,y) for height, slope, normal, soil, dampness and flow."""
         from .land import land
         if not self.sky and not self.climate: self.light(time=10)
@@ -420,7 +423,7 @@ class Stage:
         ground = None
         if "ground" in settings:
             obj = dict(zip(self.meshes,self.scene.objects)).get(settings["ground"])
-            if getattr(obj,"studio_primitive",(None,))[0]!="terrain":
+            if getattr(obj,"studio_primitive",(None,))[0]!="terrain" and not hasattr(getattr(obj,"mesh",None),"axes"):
                 raise Problem("person.ground","Add a named terrain before this character")
             ground = (obj.mesh,obj.position,obj.transform)
         key = name or f"item{len(self.meshes)}"
@@ -796,6 +799,17 @@ class Script:
         try:
             with redirect_stdout(sys.stderr):
                 self.build(stage, time)
+                if "route" not in self.sites and (any(hasattr(m,"grove") and not m.route for m in stage.meshes.values())
+                        or any("ground" in opts for _,opts in stage.covers) or any(getattr(o,"floor",False) and o.material.made for o in stage.scene.objects)):
+                    # Keep all feet fixed for the shot, including bends between the two ends.
+                    eyes = []
+                    for t in np.linspace(0,stage.duration,2+int(stage.duration*2)):
+                        sample = Stage(t,stage.duration,self.grip)
+                        sample.lenses,sample.pixels = stage.lenses,stage.pixels
+                        self.build(sample,t)
+                        eyes.append(tuple(sample.view.eye))
+                        if sample.flight: eyes.extend(map(tuple,[*sample.flight[0]["via"],sample.flight[0]["to"]]))
+                    self.sites["route"] = tuple(p for i,p in enumerate(eyes) if not i or p!=eyes[i-1])
                 if hasattr(stage.scene,"drivers"):
                     from .traffic import reserve
                     reserve(stage.scene)

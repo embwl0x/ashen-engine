@@ -348,12 +348,12 @@ def grown(key,seed):
             # Keep the same nodes at all distances. Fold neighbouring shoots into the bough
             # when they share a pixel, with the outer needles still catching the sky.
             limb = paths[parent] if parent>=0 else path
-            k = rng.permutation(len(limb))[::max(1,round(np.sqrt(len(limb))*.33))]
+            k = rng.permutation(len(limb))[::max(1,round(np.sqrt(len(limb))*.57))]
             span = length[k*count if parent>=0 else k]
             base = limb[k,0]
             reach = limb[k,-1]-base
             wing = norm(np.cross(reach,up)+up*rand(-.83,.83,span.shape))
-            cards(base,reach+norm(reach)*span,wing*span*1.42,tint*(.62+.54*base[:,2:]),organ,level,2,distant)
+            cards(base,reach+norm(reach)*span,wing*span*1.68,tint*(.62+.54*base[:,2:]),organ,level,2,distant)
             k = rng.permutation(m)
             axis = norm(tip-p)
             dye = tint*rand(.64,1.25,(m,1))*(.52+.56*tip[:,2:].clip(0,1))
@@ -484,6 +484,12 @@ def distance_to(path,p):
     return gap/(.5*path.get("width",1))
 
 
+def distance(p,route):
+    if len(route)==1: return np.linalg.norm(p-route[0],axis=-1)
+    from scipy.spatial import cKDTree
+    return cKDTree(route).query(p)[0]
+
+
 def bed(q,layer,eye,detail):
     scale = layer.get("wave",layer.get("cells",.47))
     x,y = q[:,:2].T/scale
@@ -499,7 +505,7 @@ def bed(q,layer,eye,detail):
         nearest = np.minimum(np.maximum(2*u,u+1.5*v),.5-u+1.5*(1-v))
         level = nearest**8+.16*level
     # When the mesh cannot resolve the ripples, only the broad bank remains.
-    if eye is not None: level = .5+(level-.5)*np.clip(1.4-np.linalg.norm(q-eye,axis=1)*.069/(scale*detail),0,1)
+    if eye is not None: level = .5+(level-.5)*np.clip(1.4-distance(q,eye)*.069/(scale*detail),0,1)
     if path:=layer.get("path"): level *= .1+.9*np.clip(distance_to(path,q)-.54,0,1)
     return level
 
@@ -561,7 +567,7 @@ def surface(ground,layer,eye,detail,weather,water,sun,seed):
         # Decide on each edge, so both faces share its midpoint even across a change of detail.
         other = tri[:,[1,2,0]]
         mid = (tri+other)*.5
-        pitch = np.maximum(scale*.076,np.linalg.norm(mid-eye,axis=2)*.074)/detail
+        pitch = np.maximum(scale*.076,distance(mid,eye)*.074)/detail
         if farm: pitch *= .47+.53*np.clip(5/np.maximum(pitch,.01),0,1)
         if water is not None: pitch *= .29+.71*np.clip(abs(mid[:,:,2]-water)/.16,0,1)
         split = np.linalg.norm(tri-other,axis=2)>pitch
@@ -582,7 +588,7 @@ def surface(ground,layer,eye,detail,weather,water,sun,seed):
             parts.append(np.stack(faces,axis=1).transpose(2,1,0,3).reshape(-1,3,3))
         tri = np.concatenate(parts) if parts else []
     q = np.concatenate(chunks).reshape(-1,3)
-    d = np.linalg.norm(q-eye,axis=1)/detail
+    d = distance(q,eye)/detail
     level = bed(q,layer,eye,detail)
     reserve = None
     if farm:
@@ -663,7 +669,7 @@ def scatter(ground, barriers, radius, *, count=500, slope=(0,60), height=(-1e9,1
         area = np.linalg.norm(cross,axis=1)
         n = cross/np.maximum(1e-12,area[:,None])
         if density is not None:
-            d = np.linalg.norm((a+b+c)/3-eye,axis=1)
+            d = distance((a+b+c)/3,eye)
             face = (a+b+c) @ np.array([73.143,31.327,7.961])
             m.sites = q,a,b,c,n,area.copy(),d,face
     low,high = np.cos(np.radians(slope))
@@ -789,9 +795,10 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
                 water.mesh,water.material = o.mesh.stream,Surface("#245561",roughness=.18)
                 water.owner,water.part,water.casts_shadow = name,"river",False
                 extras.append(water)
+            route = cache.setdefault("route",(tuple(eye),))
             for i,kind in enumerate(o.mesh.plants):
                 if not kind: continue
-                group = copy(o.mesh.grove(i))
+                group = copy(o.mesh.grove(i,route))
                 group.owner,group.part = name,"forest" if not i else f"underfoot.{i-1}"
                 if o.position.any() or not np.array_equal(o.transform,np.eye(3)):
                     group.records = group.records.copy()
@@ -835,9 +842,7 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
                 ground.mesh,scene.objects[base].mesh = cache["split",on]
             detail = spec.get("detail",1)*np.sqrt((pixels or 720)/(1750*np.tan(np.radians(fov)/2)))
             if detail<=0: raise ValueError("Use positive ground detail, such as 1")
-            anchor = cache.get(("eye",on),eye)
-            if np.linalg.norm(np.subtract(anchor,eye))>max(.45,min(4,3*abs(eye[2])),.13*abs(eye[2]-ground.position[2])): anchor = eye
-            anchor = cache["eye",on] = np.asarray(anchor)
+            anchor = cache.setdefault("route",(tuple(eye),))
             layers = spec.get("layers",[spec])
             if not layers: raise ValueError("Give a ground layer, such as layers=[dict(made='earth')]")
             sun = norm(np.asarray(scene.sun.direction))
@@ -1000,7 +1005,7 @@ def seen(scene, camera, aspect, height):
         if plant and hasattr(o,"view"):  # Keep the instance table while walking into it.
             old = o.view.get("keep")
             if old is None or (keep & ~old).any() or old.sum()>2*keep.sum():
-                o.view["keep"] = keep | (distance > -2*o.reach[:,None]-.22).all(1)
+                o.view["keep"] = keep | (distance > -2*o.reach[:,None]-np.minimum(6,.45*o.reach[:,None])).all(1)
             keep = o.view["keep"]
         # Group visible copies once, by growth form or by mesh detail.
         mesh = o.mesh
@@ -1008,7 +1013,7 @@ def seen(scene, camera, aspect, height):
         if plant:
             key_,seed,spec = mesh.rule
             if weather: key_ = json.dumps(dict(spec,weather=weather))
-            variants = 8 if o.count>1 else 1
+            variants = 8 if o.count>1 and not spec.get("fill") else 1
             form = (o.ids if o.ids is not None else np.arange(o.count))%variants
         else:
             trim = 384<triangle_count(mesh)<=50000 and not any(hasattr(mesh,k) for k in ("seen","skin","bones","smoke","alive"))
@@ -1054,7 +1059,7 @@ def seen(scene, camera, aspect, height):
                 if scene.reflection_z is None and part.count>1:
                     rim = distance[pick]+.5*h*(r[:,2:12:4] @ sides[:,:3].T)
                     dots *= np.clip(1.25+rim.min(1)/np.maximum(.001,size),.025,1)
-                close = np.clip((dots-66)/244,0,1)**1.6
+                close = np.clip((dots-79)/231,0,1)**1.8
                 open_ = np.clip((dots-310)/510,0,1)**1.4
                 r[:,29] = 2*np.floor((close*distant+open_*far)*.5)
                 r[:,35] = distant+2*np.ceil((far*close+wood*np.clip((dots-206)/104,0,1)**2+fine*open_)*.5)
