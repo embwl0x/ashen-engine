@@ -422,7 +422,8 @@ def house(b,seed,s,xy,turn,z,sight):
                             if s.get("trades") and isinstance(sign.get("text"),list): sign["text"] = s["trades"]
                             if not opened: sign["glow"] = 0
                             lettering(b,sign,path+xy,low_,h,spacing,r,pixel,number)
-                stays = [any(standing(part,x,spacing,h)>=least for x in part.get("boards",[[]])) for part in course]
+                # Where steam rises is the house's own business, however far the lens is.
+                stays = ["steam" in part or any(standing(part,x,spacing,h)>=least for x in part.get("boards",[[]])) for part in course]
                 if not (detailed.any() or any(stays)): continue
                 counts = np.maximum(1,np.rint(widths/spacing).astype(int))
                 if counts.sum()>375000: raise ValueError("Increase bay to fit the scene budget of 750000 triangles")
@@ -497,7 +498,7 @@ def house(b,seed,s,xy,turn,z,sight):
                                     b.smooth.append((start,len(b.faces),len(circle)))
                     # What stands out from the wall stays on flat ones too, for as long as it can be told apart. On a wall
                     # turned away a high eye sees only what reaches past the eaves.
-                    for key,group,coarse in (("plant",b.weeds,.12),("steam",b.steam,.3)):
+                    for key,group,coarse in (("plant",b.weeds,.12),("steam",b.steam,np.inf)):
                         if key not in part or pixel>coarse or abandoned: continue
                         x,y,t = part[key]
                         for pt in at[keep]+along[keep]*(span[keep]*x)[:,None]+out[keep]*y:
