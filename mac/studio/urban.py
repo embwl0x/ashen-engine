@@ -11,7 +11,7 @@ from .swarm import Swarm, turns
 from .world import settle
 from .schema import LIFE, ROOMS, HOME, FRONT, PARTS, SIGNS, STACK, STYLES, DISTRICTS, TOWNS
 
-ROAD, WALK, _, FACE, LAID, COURSE, TRIM, ROOF, LAMP, SIGN, AWNING, SIGNAL, DOOR, CAR, GRASS, PANE = range(16)
+ROAD, WALK, DISPLAY, FACE, LAID, COURSE, TRIM, ROOF, LAMP, SIGN, AWNING, SIGNAL, DOOR, CAR, GRASS, PANE = range(16)
 QUADS = [[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7],[4,5,6,7],[3,2,1,0]]
 CORNERS = np.array([[x,y,z] for z in (-1,1) for x,y in ((-1,1),(1,1),(1,-1),(-1,-1))]).T*.5
 WATER = 7+128*31
@@ -50,19 +50,15 @@ def lettering(b,spec,path,lo,h,spacing,r,pixel):
     side = spec.get("side",0)
     if not 0<=side<len(path): raise ValueError(f"Give sign side from 0 to {len(path)-1} on this wall")
     a,c = path[side],path[(side+1)%len(path)]
-    u = norm(c-a)
+    u,length = norm(c-a),np.linalg.norm(c-a)
     v = u[::-1]*[1,-1]
-    length = np.linalg.norm(c-a)
     count = max(1,round(length/spacing))
     bay = length/count
     at = spec.get("at","middle")
     positions = range(0,count,spec["rhythm"]) if "rhythm" in spec else [count//2 if at=="middle" else at]
-    w = spec.get("width",min(4,bay*.82))
-    height = spec.get("height",min(.79,h*.164))
+    w,height = spec.get("width",min(4,bay*.82)),spec.get("height",min(.79,h*.164))
     if height<pixel*5: return
-    depth = spec.get("depth",.074)
-    out = spec.get("out",.23)
-    glow = spec.get("glow",0)
+    depth,out,glow = spec.get("depth",.074),spec.get("out",.23),spec.get("glow",0)
     turn = rotate(0,0,np.degrees(np.arctan2(*u[::-1]))+spec.get("turn",0))
     for k in positions:
         if r.random()>=spec.get("chance",1): continue
@@ -75,8 +71,10 @@ def lettering(b,spec,path,lo,h,spacing,r,pixel):
             text = max(text[start:]+text[:start],key=lambda word:min((dist(point,q) for q in b.shops.get(word,())),default=np.inf))
             b.shops.setdefault(text,[]).append(point)
         label = spec.get("name",text or "sign")
-        def add(mesh,material,shift,size=1):
-            b.signs.append((b.marks[-1][2],label,mesh,material,pos+turn@shift,turn*size))
+        def add(mesh,material,shift,size=1,both=False):
+            for e in ((1,-1) if both and abs(spec.get("turn",0))==90 else (1,)):
+                face = turn*[e,e,1]
+                b.signs.append((b.marks[-1][2],label,mesh,material,pos+face@shift,face*size))
         if spec.get("roof"):
             for x in (-.36,.36):
                 b.tube(TRIM,IRON,[(*(pos[:2]+u*w*x),z,.053) for z in (lo-.22,pos[2])])
@@ -89,17 +87,18 @@ def lettering(b,spec,path,lo,h,spacing,r,pixel):
                 b.boards((TRIM,color),pos[None,:2],pos[2],turn[None,:2,0],-turn[None,:2,1],np.array([w]),depth,height)
             else: add(_bulb("box"),Surface(color,roughness=.32,emission=glow),[0,0,-height/2],[w,depth,height])
         ink = Surface(spec.get("color","#ffe6bc"),emission=glow)
-        if text:
+        if text and height>pixel*8:
             from .letters import solid
             letters = solid(text,**{k:spec[k] for k in ("font","spacing") if k in spec},bevel=0,depth=.04)
             p = letters.positions
             size = min(w*.83/max(.01,np.ptp(p[:,0])),height*.68/max(.01,np.ptp(p[:,2])))
-            add(letters,ink,-(p.min(0)+p.max(0))*.5*size-[0,depth/2+.025,0],size)
+            add(letters,ink,-(p.min(0)+p.max(0))*.5*size-[0,depth/2+.025,0],size,True)
         if "picture" in spec:
             from .pictures import shine
             add((spec["picture"],w,height,spec.get("speed",1),spec.get("start",0)),Surface(**shine(glow)),[0,-depth/2-.008,-height/2])
         wire = Sculpt()
         for line in spec.get("tubes",[]):
+            if spec.get("fault") and r.random()<spec["fault"]: continue
             wire.tube([[x,0,z] for x,z in line],[spec.get("radius",.032)]*len(line),1,0,steps=max(4,round(8/(1+pixel*60))),guide=(0,1,0))
         if gap:=spec.get("bulbs"):
             for e in (-1,1):
@@ -107,9 +106,7 @@ def lettering(b,spec,path,lo,h,spacing,r,pixel):
                     wire.oval([x,0,e*height*.425],spec.get("radius",.036),1,0,steps=8)
         if wire.parts:
             p,n,_ = wire.arrays()
-            wire = settle(Mesh(p,n))
-            add(wire,ink,[0,-depth/2-.04,0])
-            if abs(spec.get("turn",0))==90: add(wire,ink,[0,depth/2+.04,0])
+            add(settle(Mesh(p,n)),ink,[0,-depth/2-.04,0],both=True)
 
 
 def hang(scene,host,t,name):
@@ -169,20 +166,19 @@ def tenancy(s,levels,seed):
         home = "office" if s.get("front",{}).get("mirror") else "flat"
         uses = ["shop" if r.random()<trade else home,home]
         if n>3 and r.random()<trade: uses.insert(1,r.choice(["office","workshop","hotel"]))
-    money = s.get("wealth",.54)
-    freedom = 1-s.get("law",.35)
-    tech = s.get("technology",.23+.63*dense)
-    heat = s.get("climate",.61)
+    money,freedom = s.get("wealth",.54),1-s.get("law",.35)
+    tech,heat = s.get("technology",.23+.63*dense),s.get("climate",.61)
     years = abs(s.get("years",s["age"]*80))
     for j in range(n):
         wealth = money+(s.get("above",money)-money)*j/max(1,n-1)
-        room = row(ROOMS,uses[min(j,len(uses)-1)])
+        use = uses[min(j,len(uses)-1)]
+        room = row(ROOMS,use[r.integers(len(use))] if isinstance(use,list) else use)
         a,c = room.get("hours",[17,24])
         opened = (s.get("hour",19)-a)%24<((c-a)%24 or 24)
         local = dict(heat=heat,technology=tech,density=dense,freedom=freedom,need=1/(1+2*wealth),
                      age=years/(years+15),wealth=wealth,trade=trade)
         local.update(law=1-freedom,climate=heat,neon=s.get("neon",0))
-        local["gallery"] = max(dense*freedom**.5, min(1,2*dense*local["neon"])*(j%2))
+        local["gallery"] = min(1,dense*(freedom**.5+.27*local["neon"]))
         parts = list(fittings(room.get("parts",[])))
         if stock:=room.get("stock"): parts.extend(fittings(stock[r.integers(len(stock))]))
         for bay,use in room.get("bays",{}).items():
@@ -267,8 +263,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
     r = np.random.default_rng(detail_seed)
     s.setdefault("hour",getattr(b,"hour",19))
     lived = s.get("rooms",any(q.get("cut") and not q.get("entry") for q in rules)) and not s.get("soffit")
-    # Keep large projections on an authored facade until a bay spans fewer than four pixels.
-    custom = s.get("rooms") and pixel<min(s["bay"],min(levels))*.25
+    custom = s.get("rooms") and pixel<min(.077,min(s["bay"],min(levels))*.25)
     rooms = list(tenancy(s,levels,detail_seed)) if lived and (custom or pixel<.075) else []
     roofline = s["roof"]
     if isinstance(roofline,str):
@@ -341,22 +336,18 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                 course = parts+rules
                 r = np.random.default_rng([detail_seed,j])
                 if "sign" not in s and (not court or np.array_equal(path,p*f)) and pixel<.04 and not abandoned:
-                    for choice in room.get("sign",[]):
+                    signs = list(room.get("sign",[]))
+                    blades = room.get("blade")
+                    if blades and r.random()<local["neon"]:
+                        blade = row(SIGNS,blades[r.integers(len(blades))])
+                        blade.setdefault("across",r.uniform(-.34,.34)*widths[0])
+                        blade.setdefault("up",r.uniform(.89,1.24))
+                        blade.setdefault("fault",age**3*.22)
+                        signs.append(blade)
+                    for choice in signs:
                         sign = row(SIGNS,choice)
-                        if s.get("trades"): sign["text"] = s["trades"]
+                        if s.get("trades") and "text" in sign: sign["text"] = s["trades"]
                         if not opened: sign["glow"] = 0
-                        lettering(b,sign,path+xy,lo,hi-lo,spacing,r,pixel)
-                    if r.random()<s.get("neon",0)/(1+.23*j):
-                        # Bend the tube round its frame and light both sides of a hanging blade.
-                        w_,h_ = r.uniform(.67,2.5),r.uniform(.64,2.15)
-                        a = r.integers(3,9)
-                        line = ring(a,1)*[w_*.4,h_*.4]
-                        sign = dict(out=r.uniform(.65,1.7),up=.69,turn=r.choice([0,90]),across=r.uniform(-.26,.26)*widths[0],
-                                    tubes=[[*line,line[0]],*[[[-w_*.21,t*h_],[w_*.21,t*h_]] for t in (0,.1,-.1)]],
-                                    color=r.choice(["#23e6fa","#ff2657","#ff862b","#8174ff"]),glow=4,back="#181921",height=h_,width=w_)
-                        if local["technology"]>r.random() and r.random()<.36:
-                            sign.update(text=s.get("trades") or SIGNS["trade"]["text"],turn=0,
-                                        tubes=[[[-.47*w_,t*h_],[.47*w_,t*h_]] for t in (-.41,.41)])
                         lettering(b,sign,path+xy,lo,hi-lo,spacing,r,pixel)
             counts = np.maximum(1,np.rint(widths/spacing).astype(int))
             if b.lens:
@@ -365,7 +356,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                 simple = (gap<0)&(np.abs(gap)*scale>.006)
                 # A grazing wall can be a long way down the street even with a small normal gap.
                 end = np.maximum(0,abs(((eye[:2]-bottom[:,:2])*norm(sides)).sum(1)-widths*.5)-widths*.5)
-                if not custom: simple |= np.hypot(np.hypot(gap,end),lo-eye[2])*scale> (max(.068,resolution) if not j else resolution)
+                if not custom: simple |= np.hypot(np.hypot(gap,end),lo-eye[2])*scale>(max(.068,resolution) if not j else resolution)
                 if simple.any():
                     a = bottom[simple]
                     c = np.roll(bottom,-1,0)[simple]
@@ -467,7 +458,8 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                 for x,y,t,l,m,n,*look in part.get("boards",[]):
                     dye = part.get("color",look[0] if look else None)
                     ink = dyes[dye] if dye in dyes else paint(dye,part.get("made"))
-                    if rooms and not lit and dye=="pane": ink = TRIM,"#203040"
+                    if rooms and dye=="shop": ink = DISPLAY,use.get("light",LIGHT),min(use.get("shelves",4),max(1,int(n*h/(6*pixel))))
+                    if rooms and not lit and dye in ("pane","shop"): ink = TRIM,"#203040"
                     if min(width.max()*l,n*h)<pixel*1.25 and dye not in ("pane","panel"): continue
                     # Hardware travels with the leaf, lintels stay at the outer face.
                     inset = cut and (y<=0 or part.get("entry") and t+n/2<=head and t-n/2>=sill-.008 and abs(x)+l/2<=wide/2+.001)
@@ -650,8 +642,8 @@ class Blocks:
         points[:,:,:2] = mid[:,None]+dx[:,:,None]*u[:,None]+(y*d)[:,None]*v[:,None]
         points[:,:,2] = z+dz
         # Glazing sits inside its surround. The back of a board is buried in the wall.
-        sides = QUADS[:1] if not d or ink[0]%16==PANE else QUADS
-        self.faces.append((points[:,sides].reshape(-1,4,3),*ink,self.dice))
+        sides = QUADS[:1] if not d or ink[0]%16 in (PANE,DISPLAY) else QUADS
+        self.faces.append((points[:,sides].reshape(-1,4,3),*ink[:2],ink[2] if len(ink)>2 else self.dice))
 
     def objects(self,part,at,u,v,lo,width,h):
         name = part["object"]
@@ -675,13 +667,8 @@ class Blocks:
         x,y,w,d,lo,hi,*look = np.array(self.boxes,"f4").reshape(-1,11).T
         xy = rect(2,2)[None]*np.stack((w,d),1)[:,None]*.5+np.stack((x,y),1)[:,None]
         v = np.concatenate([np.concatenate((xy,np.broadcast_to(z[:,None,None],(*xy.shape[:2],1))),2) for z in (lo,hi)],1)
-        q = QUADS
-        walls = v[:,q]
-        faces = [walls.reshape(-1,4,3)]
-        looks = [np.stack(look,1)]
-        repeats = [np.full(len(x),6)]
-        colors,counts = [],[]
-        units = []
+        faces = [v[:,QUADS].reshape(-1,4,3)]
+        colors,counts,units = [],[],[]
         for p,kind,paint,dice in self.faces:
             key,kind = divmod(kind,2**24) if kind>0 else (0,kind)
             if key: units.append((len(faces),self.units[key]))
@@ -689,10 +676,9 @@ class Blocks:
             if not isinstance(paint,str): dice = paint[3]
             colors.append((*dye(paint),dice,kind))
             counts.append(len(p))
-        looks.append(np.asarray(colors).reshape(-1,5))
-        repeats.append(np.asarray(counts,int))
+        looks = np.vstack((np.stack(look,1),np.asarray(colors).reshape(-1,5))).astype("f4")
         p = np.concatenate(faces,dtype="f4")
-        look = np.repeat(np.concatenate(looks,dtype="f4"),np.concatenate(repeats),0)
+        look = np.repeat(looks,np.r_[np.full(len(x),6),np.asarray(counts,int)],0)
         normal = np.cross(p[:,2]-p[:,0],p[:,3]-p[:,1])
         normal[~normal.any(1),2] = 1  # Coincident edges at a step still pass through normalisation on OpenGL.
         normal /= np.maximum(np.linalg.norm(normal,axis=1,keepdims=True),1e-8)
@@ -722,10 +708,13 @@ class Blocks:
                 grid = np.pad(source.reshape(l,l,3),((1,1),(1,1),(0,0)),mode="edge")
                 v = sum(grid[i:i+l+1,j:j+l+1] for i in (0,1) for j in (0,1))*.25
                 dest[:] = np.stack((v[:-1,:-1],v[:-1,1:],v[1:,1:],v[1:,:-1]),2).reshape(dest.shape)
-        panes = (kind==PANE)|(kind==DOOR)
+        display = kind==DISPLAY
+        finish[display,:,5] += np.sign(finish[display,:,5])*(PANE-DISPLAY)/128
+        panes = (kind==PANE)|(kind==DOOR)|display
         finish[panes,:,3:5] = [[0,0],[0,1],[1,1],[1,0]]
         # A room keeps its light when a more distant wall drops a course of trim.
         finish[panes,:,3] += (2*np.floor((p[panes,:,0].mean(1)*13+p[panes,:,1].mean(1)*17+p[panes,:,2].mean(1)*7)%1024))[:,None]
+        finish[display,:,3] -= 2048*look[display,3:4]  # Each negative bank of room numbers gives another shelf.
         timber = ((look[:,4].astype(int)>>7)&31)==10
         timber &= ~(panes|wall)
         finish[timber,:,4] = (np.ptp(p[timber,:,2],axis=1)>np.linalg.norm(p[timber,1,:2]-p[timber,0,:2],axis=1))[:,None]

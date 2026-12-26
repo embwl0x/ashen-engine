@@ -311,17 +311,17 @@ BAY = either("A part or scene object by name, or change a part with like.",WORD,
 DISTANCE = number(-10000,10000)
 ATTACH = dict(sign=series(either("A sign or its fields. Try describe sign blade.",WORD,record(dict(
     like=WORD,name=WORD,text=either("Words or a choice of words",WORD,series(WORD,1)),font=WORD,spacing=DISTANCE,
-    picture=WORD,start=number(0,3600),speed=DISTANCE,tubes=series(series(XY,2)),bulbs=METRES,radius=METRES,
+    picture=WORD,start=number(0,3600),speed=DISTANCE,tubes=series(series(XY,2)),bulbs=METRES,radius=METRES,fault=UNIT,
     color=HEX,back=either("Colour or colours in bay order",HEX,series(HEX,1)),glow=number(0,100),width=METRES,height=METRES,depth=METRES,
     roof={"type":"boolean"},across=DISTANCE,up=DISTANCE,out=DISTANCE,turn=DISTANCE,
     side=SEED,storey=SEED,at=either("Bay or middle",WORD,SEED),rhythm=number(1,2147483647,"integer"),chance=UNIT)))),
     stack=series(either("A building style with offset XYZ, turn, repeat, step XYZ and chance. Try describe stack bridge.",WORD,{"type":"object"})))
 BAY["anyOf"][1]["properties"]["sign"] = ATTACH["sign"]
 ROOM = either("Room use or fields. Try describe room flat.",WORD,record(dict(like=WORD,bay=METRES,parts=series(BAY),stock=series(series(BAY),1),
-              hours=array(number(0,24),2,2),light=HEX,sign=ATTACH["sign"])))
+              hours=array(number(0,24),2,2),light=HEX,shelves={"type":"integer","minimum":1},sign=ATTACH["sign"],blade=ATTACH["sign"])))
 ROOM["anyOf"][1]["properties"]["bays"] = {"type":"object","propertyNames":{"pattern":"^[0-9]+$"},
     "additionalProperties":either("Another use in this bay",WORD,record(dict(like=WORD,hours=array(number(0,24),2,2),light=HEX,parts=series(BAY))))}
-LIFE = dict(rooms=series(ROOM),hour=number(0,24),wealth=POSITIVE,above=POSITIVE,density=UNIT,trade=UNIT,neon=UNIT,climate=UNIT,law=UNIT,technology=UNIT)
+LIFE = dict(rooms=series(either("One use or a choice for this floor",ROOM,series(ROOM,1))),hour=number(0,24),wealth=POSITIVE,above=POSITIVE,density=UNIT,trade=UNIT,neon=UNIT,climate=UNIT,law=UNIT,technology=UNIT)
 HOME = dict(width=8,depth=9,storeys=[3.3,3],bay=2.6,wall="plaster",frame="wood",tiles="brick",
             color="#ffebc6",trim="#6b4632",cap="#bb7051",roof="hip",rise=2.4,eaves=.32,
             parts=["window","door"],reveal=.24,lay=[.24,.19],chimney=.55,age=.23,abandoned=0,broken=0,grown=0)
@@ -344,7 +344,7 @@ TOWNS = dict(city=dict(size=720,height=190,grid=True),village=dict(style="timber
 # Locations are metres from the centre. A point or a whole waterfront can earn its own streets.
 TOWNS.update(
     neon=dict(style="concrete",streets={"arcade":[[0,-60],[0,60],[7,78],[30,88]]},width=8,kerb=2,spacing=13,lamps=True,
-              density=.94,technology=.94,trade=1,neon=.78,wet=True,wealth=.22,above=1,climate=.8,years=38,paving="#303039"),
+              rooms=[["tea","books","bar","bakery"],["flat","hotel","office"],"flat"],density=.94,technology=.94,trade=1,neon=.78,wet=True,wealth=.22,above=1,climate=.8,years=38,paving="#303039"),
     block=dict(grid=True,size=88,style="brick",height=15,bank="meadow",trees=True),
     hill=dict(size=240,bank=dict(like="grass",pieces=[
         dict(plant=dict(like="grass",branching=19,color="#92933e"),density=14,size=[.57,1.05],lean=.83),
@@ -416,7 +416,7 @@ PARTS = dict(
     shop=dict(storey=0,entry=True,bay=5.4,sign=["trade"],cut=[.92,.024,.72],reveal=.55,boards=[
         [-.31,-.015,.372,.3,.03,.70,"panel"],[-.31,.014,.431,.254,.03,.52,"pane"],
         [-.18,.064,.29,.013,.073,.15,"#c49554"],[-.31,.04,.58,.29,.05,.018],
-        [-.31,.29,.013,.34,.64,.026,"#b4a798"],[.15,-.03,.41,.62,.06,.62,"pane"],
+        [-.31,.29,.013,.34,.64,.026,"#b4a798"],[.15,-.03,.41,.62,.06,.62,"shop"],
         [.15,.22,.085,.62,.49,.123,"panel"],[.15,.43,.154,.62,.18,.019],
         [.15,.23,.583,.62,.085,.016],[.15,.23,.431,.013,.09,.57],
         *[[x,.25,.37,.027,.16,.70] for x in (-.456,-.16,.456)],
@@ -502,15 +502,33 @@ TOWNS["city"]["style"] = "skyline"
 
 
 ROOMS = dict(
-    flat=dict(hours=[17,24],light="#ffbb75",bays={"0":"stair"},parts=[dict(like="curtain",chance=.54),dict(like="balcony",chance={"gallery":1}),
-        dict(like="line",chance={"heat":1,"need":1,"freedom":1}),dict(like="cooler",chance={"heat":1,"technology":1,"age":.5})]),
+    flat=dict(hours=[17,24],light="#ffbb75",bays={"0":"stair"},parts=[dict(like="cooler",chance={"heat":1,"technology":1,"age":.5})],
+        stock=[["curtain",dict(like="blind",chance=.67)],["shutter","curtain"],[dict(like="glazed",chance={"gallery":1})],
+               ["balcony",dict(like="garden",chance=.32)],["balcony",dict(like="line",chance=.53)],["curtain"]]),
     shop=dict(hours=[8,22],bay=4.75,light="#ffd594",parts=["shop","shade","cable",dict(like="grate",chance={"heat":1,"technology":1,"need":1})],
               stock=[["shelf","display"],["rack"],["notice","crate"],["bench"]],sign=["trade"]),
     workshop=dict(hours=[6,18],bay=3.6,light="#e5f3ff",parts=["door","transom","vent","crate","cable","grate"]),
     stair=dict(hours=[0,24],bay=1.9,light="#ffddad",parts=["slot","pipe"]),
-    hotel=dict(hours=[18,2],bay=3.4,light="#ff9452",parts=["door","curtain",dict(like="balcony",rhythm=2)]),
+    hotel=dict(hours=[18,2],bay=3.4,light="#ff9452",blade=[dict(text="宿",turn=90,out=.94,width=1.28,height=1.49,back="#472524",glow=4)],parts=["door","curtain",dict(like="balcony",rhythm=2)]),
     office=dict(hours=[7,19],bay=3.8,light="#b6dcff",parts=["door","ribbon",dict(like="blind",chance=.43)]),
     plant=dict(hours=[0,24],bay=4,light="#c8f0fb",parts=["vent","slot","pipe"]))
+PARTS.update(
+    volumes=dict(boards=[[.13,-.17,.227,.54,.29,.024,"#543924"],
+        *[[-.097+i*.032,-.15,.239+h/2,.028,.18,h,["#6d3631","#c48b41","#225558","#bc6754","#28405b"][i%5]] for i in range(15) for h in [.086+.009*(i*7%5)]]]),
+    glazed=dict(boards=[[0,.5,.047,.97,1,.09],[0,1,.48,.94,.046,.79,"pane"],
+        *[[x,1.04,.475,.024,.08,.82] for x in (-.47,0,.47)]]),
+    garden=dict(plant=[.09,.74,.27],boards=[[.09,.74,.225,.37,.28,.108,"#954833"]]))
+# The same lease chooses what is in the window and what hangs over the walk.
+for key,word,ink,light,shelves,stock,lines in (
+    ("tea","茶","#21ced9","#cae7c5",3,["shelf"],[[[-.48,.07],[-.42,-.28],[-.27,-.4],[.15,-.4],[.29,-.29],[.34,.07],[-.48,.07]],
+        [[.34,.04],[.53,.03],[.57,-.1],[.49,-.2],[.3,-.24]],*[ [[x,.16],[x-.04,.28],[x+.035,.41],[x,.55]] for x in (-.23,0,.16)]]),
+    ("books","BOOKS","#ff4866","#ffe5bf",6,["volumes"],[[[-.58,.4],[-.3,.38],[0,.23],[.27,.38],[.57,.4],[.57,-.27],[.28,-.3],[0,-.44],[-.3,-.3],[-.58,-.27],[-.58,.4]],
+        [[0,.22],[0,-.44]],[[-.45,.17],[-.24,.12],[-.11,.04]],[[.12,-.16],[.31,-.06],[.46,-.04]]]),
+    ("bar","VIN","#9572ff","#ffad80",4,["shelf"],[[[-.47,.39],[.47,.39],[0,-.09],[-.47,.39]],[[0,-.09],[0,-.48]],[[-.26,-.48],[.26,-.48]],[[.06,.08],[.36,.57]]]),
+    ("bakery","PAN","#ff892a","#ffcf95",2,["display"],[[[-.58,-.18],[-.54,.09],[-.38,.28],[-.16,.34],[.29,.33],[.49,.23],[.59,.04],[.59,-.18],[.47,-.26],[-.46,-.26],[-.58,-.18]],
+        *[[[x,.28],[x+.1,.11]] for x in (-.34,-.08,.18)]])):
+    ROOMS[key] = dict(ROOMS["shop"],light=light,shelves=shelves,stock=[stock],sign=[dict(text=word,back="#252331",up=.84,glow=1.35,rhythm=2)],
+        blade=[dict(name=word,tubes=lines,width=1.21+.1*shelves,height=1.18+.08*shelves,turn=90,out=1.27,color=ink,back="#17171e",glow=8)])
 STYLE = either("A building name or fields. Try describe building timber.",WORD,
     record(dict(**ATTACH,**LIFE,years=DISTANCE,like=WORD,footprint=OUTLINE,court=either("Share of width or an outline",UNIT,OUTLINE),
                 curve=number(3,2147483647,"integer"),setbacks={"type":"object","additionalProperties":METRES},
