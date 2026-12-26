@@ -1,11 +1,15 @@
 """Seek a list of deeds. The path, the fingers and the prop all read the same clock."""
-from functools import lru_cache
+from functools import partial
 import json
 import re
+from types import SimpleNamespace
+from weakref import WeakKeyDictionary
 
 import numpy as np
 
 from .body import GOALS, SIDE, body, goals
+from .later import Later
+from .once import once
 from .locomotion import ease, plan_route, treads
 from .sculpt import Figure, Sculpt, norm, rotate, pigment
 
@@ -74,7 +78,18 @@ def read(word,verbs=VERBS,notice=None):
     return verbs.get(verb,{})|q
 
 
-@lru_cache(maxsize=32)
+def beside(function):
+    """For what follows from a mesh and is wanted again: it is worked out once and lives as long as the mesh does."""
+    all_of = WeakKeyDictionary()
+
+    def found(mesh,*rest):
+        mine = all_of.setdefault(mesh,{})
+        if rest not in mine: mine[rest] = function(mesh,*rest)
+        return mine[rest]
+    return found
+
+
+@beside
 def sites(mesh):
     # Look down the local upright. A loop sticking out past the rim gives a second, thinner grip.
     p = mesh.positions
@@ -106,7 +121,7 @@ def sites(mesh):
     return out
 
 
-@lru_cache(maxsize=16)
+@beside
 def faces(mesh,scale):
     from scipy.spatial import cKDTree
     p = mesh.positions*scale
@@ -173,7 +188,6 @@ def project(p,i,ids,tri,edges,n,recent=None,key=None):
     return np.copysign(distance[hit],above[hit]),N[hit]
 
 
-@lru_cache(maxsize=16)
 def player(row):
     b = body(json.loads(row))
     # Round the outer edge of the bent elbow with the same fold weights as the armpit.
@@ -203,11 +217,10 @@ def climb(levels,place,facing,h):
     return beats
 
 
-@lru_cache(maxsize=128)
 def movement(key,path,seconds,seat0,seat1,load,gravity,tired,limp,drop,impairment):
     from scipy.interpolate import CubicSpline
     from .locomotion import balance
-    b = player(key)
+    b = once(player,key)
     j,q = b.joints,b.who
     h = q["height"]*.01
     old = np.clip((q["age"]-45)/40,0,1)
@@ -265,12 +278,10 @@ def movement(key,path,seconds,seat0,seat1,load,gravity,tired,limp,drop,impairmen
                                           delayed(bend[:,1],.13)-bend[:,1])),bc_type="clamped")
 
 
-@lru_cache(maxsize=16)
-def costume(key,style,color):
-    """Cut once. Stitches follow the skin at the cuff, rigid pieces follow a joint."""
-    from .cast import BONES, dressed, neckline, person, tailor
-    from .human import EYES
-    b = player(key)
+def sewn(key,style,color):
+    """The clothes, the head and the hair of a person, cut to size."""
+    from .cast import BONES, dressed, person, tailor
+    b = once(player,key)
     opts = json.loads(style)
     seed = b.who["seed"]
     q = person(opts.get("head",{}),0)
@@ -301,8 +312,20 @@ def costume(key,style,color):
     dye = [int(c.lstrip("#"),16) for c in (color,opts.get("trousers","#263046"),"#b88047","#34201b")]
     w,_ = dressed(q,0,0,dye,np.random.default_rng(seed),seed)
     if "shoes" in opts: w["wear"] = [dict(g,color=opts["shoes"]) if "shoe" in g else g for g in w["wear"]]
-    v,t,panels,hair,play,place,ids,throat,_ = tailor(w,b,1,0 if opts.get("_close") else 1,BONES)
-    close = neckline(b,ids,t,throat,w["height"])
+    return dye,w["height"],tailor(w,b,1,0 if opts.get("_close") else 1,BONES)
+
+
+def costume(key,style,color):
+    """Stitches follow the skin at the cuff, rigid pieces follow a joint."""
+    from .cast import neckline
+    from .human import EYES
+    b = once(player,key)
+    opts = json.loads(style)
+    locks = opts.get("locks",0)
+    dye,height,(v,t,panels,hair,play,place,ids,throat,_) = once(sewn,key,style,color)
+    panels = [(a,z,q,pin.copy(),*more) for a,z,q,pin,*more in panels]             # hanging them holds them at their seams
+    throat = throat[0],throat[1],panels,throat[3]
+    close = neckline(b,ids,t,throat,height)
     ink = v[:,[6,7,8,10,11,12]].copy()
     # A single figure uses the iris and hair finishes directly, without the crowd instance tags.
     kind = ink[:,5]
@@ -380,7 +403,8 @@ def costume(key,style,color):
     return draw,home
 
 
-def casting(settings,seed,color):
+def casting(settings,seed):
+    """Who somebody is and what he wears, as costume() takes it."""
     get = settings.get
     h,hips,build = get("height",1.75),get("hips",1),get("build",1)
     load,coat,locks = get("load_kg",0),get("coat",0),get("locks",0)
@@ -405,11 +429,28 @@ def casting(settings,seed,color):
     key = json.dumps(dict(seed=seed)|(dict(like=who) if isinstance(who,str) else who))
     style = {k:style[k] for k in ("head","hair","cut","skin","wear","eyes","trousers","shoes","locks","jaw","style","coat","_close") if k in style}
     if "speech" in settings: style["_close"] = True
-    return key,player(key),*costume(key,json.dumps(style),color)
+    return key,json.dumps(style)
 
 
-def perform(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
-    """Resolve named places on the original mesh, in its own units, before moving anything."""
+def acted(t,settings,seed,color,pos,heading,props,lens,wind):
+    """Somebody who does something. Who names no other thing hangs on none, and is only written down. Who does may move it,
+    and the next line may ask where it is now, so the bones move at once and the body round them is written down."""
+    plain = lambda q: json.dumps(q,default=str).replace("_"," ")
+    said = plain(settings)
+    if "rig" in settings or any(plain(k)[1:-1] in said for k in props):
+        made = act(t,settings,seed,color,pos,heading,props,lens,wind)
+        return Later((clad,*made)) if type(made) is tuple else made
+    return Later((perform,t,settings,seed,color,pos,heading,{},lens,wind))
+
+
+def perform(*args):
+    made = act(*args)
+    return clad(*made) if type(made) is tuple else made
+
+
+def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
+    """Resolve named places on the original mesh, in its own units, before moving anything. Moves the props and gives what
+    clad() needs for the person. An animal comes whole."""
     verbs = VERBS|{k:read(v) for k,v in settings.get("verbs",{}).items()}
     if "rig" in settings:
         from .body import PACES
@@ -442,7 +483,8 @@ def perform(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
         mesh = creature(json.dumps(dict(like=spec) if isinstance(spec,str) else spec),rows,t,pos,heading,color,settings.get("gravity",9.81),lens,wind)
         if notice: mesh.deed["read_as"] = notice
         return mesh
-    key,b,dress,home = casting(settings,seed,color)
+    key,style = casting(settings,seed)
+    b,home = once(player,key),once(costume,key,style,color)[1]
     h = b.who["height"]*.01
     size = h/1.75
     planted = []
@@ -600,7 +642,7 @@ def perform(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
     if approach:
         if walked<step: seat = None
         else: duration *= 1-f
-    motion = movement(key,course,duration,local(support),local(seat),load,gravity,row.get("tired",0),row.get("limp",0),drop,impairment)
+    motion = once(movement,key,course,duration,local(support),local(seat),load,gravity,row.get("tired",0),row.get("limp",0),drop,impairment)
     state = motion(walked/step if approach and walked<step else u)
     if "sitting" in row and (seat is not None or support is not None):
         amount = 1-state[0] if support is not None else state[0]
@@ -696,8 +738,7 @@ def perform(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
                         center += D@axis*np.sign(axis@facing[:,0])*s*min(.115*h,.39*spec["span"]*scale[2])
                 # Come round the side of the handle. A straight line from the lap cuts through the cup.
                 wrist = center+orient@[s*(radius+(.021+.15*(1-reach))*size),.105*size,.09*size*(1-reach)]
-                def surface(points,c=center,r=radius,axes=orient):
-                    return np.linalg.norm((points-c)@axes[:,:2],axis=1)-r
+                surface = partial(bar,center,radius,orient)
                 if grasp>.99: grips[suffix] = wrist
                 for _,q in active:
                     if q.get("touch"):
@@ -710,9 +751,47 @@ def perform(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
         for q in track: q["_bind"] = bind
     # The body reads its own clock for breathing and small gestures.
     for q in track: q["at"] = t+(q["at"]-u*span)
-    p = b.pose(t,do=track,turn=settings.get("pose"))
+    bones = b.stand(t,do=track,turn=settings.get("pose"))
+    from .head import feeling
+    effort = min(1,abs(state[4])*.021+kg*grasp/b.who["weight"]*2+val("drop")*3)
+    mood = dict(smile=settings.get("smile",.08-.21*effort),brows=settings.get("brow",.12*reach-.33*effort),
+                jawOpen=.14*effort,mouthPucker=.42*val("sip"))
+    if smirk:=settings.get("smirk"): mood["mouthSmile_L" if smirk>0 else "mouthSmile_R"] = .49*abs(smirk)
+    mood.update(feeling(row.get("feel",{})))
+    for weight,beat in samples:
+        for k,v in feeling(beat.get("feel",{})).items():
+            if "feel" not in row: mood[k] = mood.get(k,0)+weight*v
+    actor = dict(seed=seed,feel=mood)
+    actor.update({k:settings[k] for k in ("speech","mouth") if k in settings})
+    if "speech" in row: actor["speech"] = [dict(q,at=start+q["at"]) for q in row["speech"]]
+    # What is drunk from, as it is held now.
+    cups = []
+    for cup in {r.get("thing") for r in rows if any(q.get("sip") for q in r.get("beats",[]))}:
+        if cup not in props: continue
+        vessel = props[cup]
+        spec = sites(vessel.mesh)|getattr(vessel,"sites",{})
+        if vessel.transform[2,2]>0: cups.append((vessel.position.copy(),vessel.transform.copy(),spec["rim"]*.89,np.array(spec["opening"],float)))
+    gripped = grips and (name,obj.mesh,np.array(obj.position,float),np.array(obj.transform,float),grips)
+    raised = val("lift") or row.get("rungs") or "flight" in row and 0<elapsed<air
+    deed = dict(start=round(start,4),end=round(end,4),planted=[k for k,s in SIDE if path.feet[s][-1] and not raised])
+    if notice: deed["read_as"] = notice
+    return key,style,color,bones,t,actor,eyes_at,np.asarray(wind),gripped,cups,deed,planted
+
+
+def bar(center,radius,axes,points):
+    """How far points are from a round bar."""
+    return np.linalg.norm((points-center)@axes[:,:2],axis=1)-radius
+
+
+def clad(key,style,color,bones,t,actor,look,wind,gripped,cups,deed,planted):
+    """The body and the clothes of somebody whose bones stand already."""
+    b,(dress,_) = once(player,key),once(costume,key,style,color)
+    p = b.flesh(*bones)
     report = {}
-    for k,wrist in grips.items():
+    if gripped:
+        name,mesh,position,transform,grips = gripped
+        obj = SimpleNamespace(mesh=mesh,position=position,transform=transform)
+    for k,wrist in grips.items() if gripped else ():
         # The curl stops at the straight grip. Fit the soft pads to the bends of the real handle.
         pads = [np.flatnonzero(p.weights[:,list(b.joints).index(f+"_03"+k)]>.5) for f in ("thumb","index","middle","ring","pinky")]
         ids = np.concatenate(pads)
@@ -727,30 +806,12 @@ def perform(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
     if report:
         from .clay import normals
         p.normals = normals(p.points,p.triangles)
-    from .head import feeling
-    effort = min(1,abs(state[4])*.021+kg*grasp/b.who["weight"]*2+val("drop")*3)
-    mood = dict(smile=settings.get("smile",.08-.21*effort),brows=settings.get("brow",.12*reach-.33*effort),
-                jawOpen=.14*effort,mouthPucker=.42*val("sip"))
-    if smirk:=settings.get("smirk"): mood["mouthSmile_L" if smirk>0 else "mouthSmile_R"] = .49*abs(smirk)
-    mood.update(feeling(row.get("feel",{})))
-    for weight,beat in samples:
-        for k,v in feeling(beat.get("feel",{})).items():
-            if "feel" not in row: mood[k] = mood.get(k,0)+weight*v
-    actor = dict(seed=seed,feel=mood)
-    actor.update({k:settings[k] for k in ("speech","mouth") if k in settings})
-    if "speech" in row: actor["speech"] = [dict(q,at=start+q["at"]) for q in row["speech"]]
-    mesh,eyes = dress(p,t,actor,eyes_at,np.asarray(wind))
+    mesh,eyes = dress(p,t,actor,look,wind)
     # Intersect a horizontal plane with the inside of the moving rim. Overflow lowers the plane.
-    for cup in {r.get("thing") for r in rows if any(q.get("sip") for q in r.get("beats",[]))}:
-        if cup not in props: continue
-        vessel = props[cup]
-        spec = sites(vessel.mesh)|getattr(vessel,"sites",{})
-        M = vessel.transform
-        if M[2,2]<=0: continue
-        radius = spec["rim"]*.89
+    for position,M,radius,opening in cups:
         a = np.linspace(0,2*np.pi,65)
         ring = radius*np.column_stack((np.cos(a),np.sin(a)))@M[:,:2].T
-        top = vessel.position+M@spec["opening"]
+        top = position+M@opening
         z = min(-.25*radius*M[2,2],ring[:,2].min()-.001)
         edge = top+ring+(z-ring[:,2:])*M[:,2]/M[2,2]
         centre = top+z*M[:,2]/M[2,2]
@@ -764,8 +825,5 @@ def perform(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
         for label,sign in (("heel",1),("toe",-1)):
             edge = np.flatnonzero(sole & ((b.points[:,1]-b.joints[("foot" if sign>0 else "ball")+k][1])*sign>0))
             if len(edge): mesh.joints[label+k] = p.points[edge[b.points[edge,2].argmin()]]
-    mesh.deed = dict(start=round(start,4),end=round(end,4),planted=[k for k,s in SIDE if path.feet[s][-1] and not val("lift") and not row.get("rungs") and not ("flight" in row and 0<elapsed<air)])
-    mesh.prints = planted
-    if notice: mesh.deed["read_as"] = notice
-    mesh.grasps = report
+    mesh.deed,mesh.prints,mesh.grasps = deed,planted,report
     return mesh

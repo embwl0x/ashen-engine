@@ -28,9 +28,9 @@ def through(shot, name, view):
     lo, hi = (spans[0][0], spans[-1][1]) if spans else (0, data["duration"])
 
     def sample(t):
-        p, scene = pose(data, t), Scene()
+        p, scene = pose(data, t, weather=True), Scene()                # in the town that is filmed, not in one of another hour
         dynamics.apply_drops(shot.drops, p, t)
-        shot.stand(scene, p, t, p["light"].get("wind", [0.,0.]))
+        shot.stand(scene, p, t, p.get("state", p["light"]).get("wind", [0.,0.]))
         return scene, shot.meshes, (p["camera"] if name == "camera" else p["views"][name])["target"]
 
     keys = {t for k, v in tracks.items() if k.startswith(("objects.", "groups.", key+".")) for t, _ in v if lo < t < hi}
@@ -80,7 +80,9 @@ def boxes(one, shape, cache):
         p, corners, _ = points(one.mesh)
     elif swarm:
         p = one.mesh.positions
-    if city:
+    settled = cache.setdefault(shape,{}) if not city and not swarm and not p.flags.writeable else {}      # such a mesh keeps its size
+    if one.mesh in settled: low,high = settled[one.mesh]
+    elif city:
         key = (one.mesh,one.transform.tobytes(),tuple(one.position))
         if key in cache: return cache[key]
         low,high = blocks(one.mesh)
@@ -103,6 +105,7 @@ def boxes(one, shape, cache):
         low, high = np.minimum.reduceat(faces.min(1),order), np.maximum.reduceat(faces.max(1),order)
     else:
         low, high = p.min(0)[None], p.max(0)[None]
+    settled[one.mesh] = low,high
     if swarm:
         rows = one.records[:, :12].reshape(-1,3,4)
         turn, at = rows[:,:,:3], rows[:,:,3]

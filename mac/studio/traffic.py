@@ -266,7 +266,8 @@ def routes(b,s,density):
 def walkers(mesh,density,seed,cold,wind):
     from .crowd import Crowd,road
     rng = np.random.default_rng(seed)
-    paths = [(p,round(density*np.linalg.norm(np.diff(p,axis=0),axis=1).sum()/17)) for p in mesh.walks]
+    long = [np.linalg.norm(np.diff(p,axis=0),axis=1).sum() for p in mesh.walks]
+    paths = [(p,min(round(density*d/17),int(d/.9))) for p,d in zip(mesh.walks,long)]        # no more than have room to walk
     n = sum(c for p,c in paths)
     if not n: return
     item = dict(**mesh.walkers,count=n,seed=seed,path=[[0,0],[n*2,0]])
@@ -285,7 +286,7 @@ def pavement(scene,host,t,name,seed,eye,fov):
     from .crowd import streets
     state = getattr(scene,"world",{})
     density = state.get("people",1)
-    if not density or not host.mesh.lines and not any(k=="posts" for k,_ in host.mesh.street): return
+    if getattr(scene,"still",False) or not density or not host.mesh.lines and not any(k=="posts" for k,_ in host.mesh.street): return
     make = walkers if host.mesh.lines else streets
     full = np.ceil(density)
     if people:=make(host.mesh,full,seed,state.get("temperature",20)<9,tuple(state.get("wind",(0,0)))):

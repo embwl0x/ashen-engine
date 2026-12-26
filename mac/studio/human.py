@@ -3,6 +3,7 @@ import numpy as np
 
 from .clay import told
 from .hair import EYES, LINE, hair, retreat, smooth_
+from .threads import batches, together
 
 
 def head(m):
@@ -393,8 +394,13 @@ def grain(p, seed=0):
 
 
 def complexion(looks, p, n, m):
+    """What the skin of a body looks like at each of its points."""
+    whole = np.median(looks[::97, :3].astype(float), 0); return np.concatenate(together(lambda s: toned(looks[s], p[s], n[s], m, whole), batches(len(p))))
+
+
+def toned(looks, p, n, m, whole):
     """What each place of a body has for skin: where its pores open, where it lines, where the blood shows and where the
-    sun has been. In linear colour, so it holds for any tone, and before the hair and the beard shade it."""
+    sun has been. In linear colour, so it holds for any tone, and before the hair and the beard shade it. `whole` is the tone of all of it."""
     x = np.abs(p[:, 0]); y = p[:, 1]; z = p[:, 2]-EYES; own = np.stack((x, y, z), 1); up = z > -13; low = ~up; old = min(m["age"], 1.); size = len(p)
     def near(at, wide, on=None):
         out = np.zeros(size); on = up if on is None else on; d = (own[on]-at)/wide; out[on] = np.exp(-(d*d).sum(1)); return out
@@ -411,7 +417,7 @@ def complexion(looks, p, n, m):
     pores = np.maximum.reduce([np.full(size, .12), 1.08*nose, 1.1*wings, .79*bridge, .47*cheek, .39*apple, .77*brow, .65*chin, .3*above, .3*ear, .2*throat])*(1-.85*lid)*(1-.6*bag)*(1-palm)*(1-sole)
     lines = np.maximum.reduce([np.full(size, .18), .75*brow, .95*crow, .8*lid, .85*bag, .55*throat, .45*above, .22*hand, 1.35*knuckle, 1.2*elbow, 1.1*knee, .5*palm]); lines = np.where(looks[:, 5] < -9.15, np.clip(mouth*.8-.1, 0, 1), lines)
     sun = np.clip(np.maximum.reduce([.85*nose, .9*cheek, apple, .8*brow, .6*bridge, .5*ear, .18*throat, np.where(up, .22, .08), .75*hand*back, np.where(arm, .38, 0), .55*np.exp(-((flat-S)**2/60).sum(1))]), 0, 1)*(1-.6*lid)
-    base = looks[:, :3].astype(float); dark = 1-np.clip(np.median(base[::97], 0) @ [.3, .5, .2]/.42, 0, 1); patch = grain(own/1.1, 5)-.5; wide = grain(own/3.1, 9)-.5
+    base = looks[:, :3].astype(float); dark = 1-np.clip(whole @ [.3, .5, .2]/.42, 0, 1); patch = grain(own/1.1, 5)-.5; wide = grain(own/3.1, 9)-.5
     blood = .30*nose+.55*wings+.16*apple+.12*cheek+.56*ear+.34*lid+.25*chin+.87*knuckle+.55*tip+.35*palm+.35*elbow+.35*knee-.20*above-.12*brow+.30*old*(nose+.6*apple); blood = blood*(1+.9*patch)+.20*patch+.12*wide
     pores *= np.clip(.95+.62*patch+.39*wide,.48,1.45)
     ink = .22*lid+.30*bag+.10*mouth+.21*old*sun-.13*apple+.35*knuckle+.40*elbow+.40*knee+.10*throat+.18*wide*(1+old)+.10*patch-1.5*(palm+sole)*dark-.10*(palm+sole)
@@ -423,7 +429,7 @@ def complexion(looks, p, n, m):
     vein = np.zeros(size); on = (hand*back > .05) | (arm & (out_ < .2) & (p[:, 2] < E[2])) | (near((6, -4, 2.5), (1.2, 1.8, 2.4)) > .2)
     g = np.abs(grain(own[on]/[1.5, 1.5, 4.2]+.5*grain(own[on]/2, 3)[:, None], 13)-.5); vein[on] = np.clip(1-g/.035, 0, 1)*np.clip(hand[on]*back[on]*(1-knuckle[on])+.45, 0, 1)*(1-np.clip(tip[on]*2, 0, 1)); c *= np.exp(-np.outer(vein*(.10+.16*old+.05*m["male"])*(1-.6*dark), (1.3, .62, .30)))
     c *= 1-old*np.array([.02, .045, .06]); out = looks.copy(); out[:, :3] = base*(skin_*c+(1-skin_)*(.35+.65*np.exp(-np.outer(.5*patch, (.1, .7, .5))))); white = (.45*tone+.75*rim_)[:, None]*nail_[:, None]; out[:, :3] = out[:, :3]*(1-white)+white*(base*.45+np.array([.42, .37, .32])*(1-.35*dark))
-    seed = int(np.dot(np.median(base[::97], 0), (977, 3301, 7919))*10+31*(m["male"] > .5))
+    seed = int(np.dot(whole, (977, 3301, 7919))*10+31*(m["male"] > .5))
     out[:, 3], out[:, 4] = told(pores, lines, oil=m["oil"]*(1-.45*old), size=m["pores"]*(1+.35*old), freckles=min(m["freckles"], 1), age=old, seed=seed); out[:, 5] = np.where(looks[:, 5] > -9.02, -9+.42*sun, looks[:, 5]); return out
 
 

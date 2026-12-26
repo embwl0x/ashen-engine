@@ -2,9 +2,13 @@
 from math import pi, ceil
 import re
 import numpy as np
+from .crew import flow
+from .filters import band, folded
 from .schema import Problem
+from .threads import batches, together
 
 RATE = 48000
+PIECE = 16384                                # samples that are worth a thread of their own and stay near its core
 
 
 def notes(parts, seconds):
@@ -46,7 +50,6 @@ def notes(parts, seconds):
 
 def phrase(length, style, seed, music, effects, index, events, offset, whole):
     """One stereo movement of `whole` seconds. Score in seconds and change the tempo, never the sample rate."""
-    from scipy.signal import butter, sosfilt, fftconvolve
     from numpy import sin, exp, sqrt, clip, log2
     rng = np.random.default_rng(seed+index)
     rate = RATE
@@ -60,9 +63,6 @@ def phrase(length, style, seed, music, effects, index, events, offset, whole):
 
     def rms(x):
         return x / max(1e-8, sqrt(np.mean(x*x)))
-
-    def band(x, lo, hi):
-        return sosfilt(butter(2, (lo,hi), 'bandpass', fs=rate, output='sos'), x, axis=0)
 
     def ramp(x):
         u = clip(x,0,1)
@@ -105,31 +105,43 @@ def phrase(length, style, seed, music, effects, index, events, offset, whole):
             return
         slide = .0023*min(1,duration/.8)                       # a quick note has no time to slide up to its pitch
         players = 7 if voice!='horn' else 5
+        chairs, waves = [], []
         for row, note in enumerate(pitches):
             freq = 440*2**((note-69)/12)
-            soft, bright = tables(freq,voice,rng)
-            bloom = ramp(x/(duration*.8))**swell
-            shape = ramp((duration-x)/fall)
+            waves.append(tables(freq,voice,rng))
             for i in range(players):
                 # Individual tuning, breath, bow pressure, vibrato and portamento.
                 pan = (i/(players-1)-.5)*1.42 + rng.uniform(-.1,.1)
                 bow = rng.uniform(.69,1.22)
                 phase = rng.uniform(0,tau)
-                age = np.maximum(0.,x-rng.uniform(.0,.071))
-                amp = ramp(age/(attack*bow))*shape
-                amp *= (.49+.51*bloom)*(.91+.09*sin(age*6.3*bow+phase))
+                late = rng.uniform(.0,.071)
                 detune = rng.normal(0,.0035 if voice=='air' else .0024)
-                pulse = rng.uniform(4.23,5.72)
-                pitch = age*(1+detune)-slide*(1-exp(-age*13))
-                pitch += .00019*sin(3.7*age+phase)+.00011*sin(tau*pulse*age+phase)*ramp(age/.5)
-                idx = ((freq*pitch+rng.random())%1)*4096
-                ix = idx.astype(np.int32)
-                u = idx-ix
-                a = soft[ix]+(soft[ix+1]-soft[ix])*u
-                b = bright[ix]+(bright[ix+1]-bright[ix])*u
-                sheen = (.27+.69*bloom) if voice=='horn' else (.5+.43*bloom)
-                tone = (a+(b-a)*sheen)*amp
-                place(stage,sl,tone*level/sqrt(len(pitches)*players),pan)
+                chairs.append((row*4097,freq,pan,bow,phase,late,detune,rng.uniform(4.23,5.72),rng.random()))
+        table,freq,pan,bow,phase,late,detune,pulse,turn = np.array(chairs).T[:,:,None]
+        table = table.astype(np.int32)
+        soft, bright = np.concatenate(waves,axis=1)
+
+        # Every player is a function of the time alone. So one core plays them all for a short while, and other cores what follows.
+        def bars(piece):
+            t = x[piece]
+            bloom = ramp(t/(duration*.8))**swell
+            age = np.maximum(0.,t-late)
+            amp = ramp(age/(attack*bow))*ramp((duration-t)/fall)
+            amp *= (.49+.51*bloom)*(.91+.09*sin(age*6.3*bow+phase))
+            pitch = age*(1+detune)-slide*(1-exp(-age*13))
+            pitch += .00019*sin(3.7*age+phase)+.00011*sin(tau*pulse*age+phase)*ramp(age/.5)
+            idx = ((freq*pitch+turn)%1)*4096
+            ix = idx.astype(np.int32)
+            u = idx-ix
+            ix += table
+            a = soft[ix]+(soft[ix+1]-soft[ix])*u
+            b = bright[ix]+(bright[ix+1]-bright[ix])*u
+            sheen = (.27+.69*bloom) if voice=='horn' else (.5+.43*bloom)
+            tone = (a+(b-a)*sheen)*amp*level/sqrt(len(chairs))
+            here = slice(sl.start+piece.start,sl.start+piece.start+len(t))
+            for wave, side in zip(tone,pan[:,0]):
+                place(stage,here,wave,side)
+        together(bars,batches(len(x),PIECE))
 
     # Skin and shell have different inharmonic modes. Offset the paired
     # strokes by a few milliseconds, with a short burst of stick noise.
@@ -141,8 +153,8 @@ def phrase(length, style, seed, music, effects, index, events, offset, whole):
         for j,ratio in enumerate((1,1.51,1.91,2.37,2.96,3.76,4.62)):
             phase = tau*ratio*hz*(x+.011*(1-exp(-x*31)))
             body += sin(phase+rng.uniform(-.7,.7))*exp(-x*(3+j*1.67))/(1+j*.52)
-        crack = rms(band(rng.normal(size=x.size),180,3600))
-        head = rms(band(rng.normal(size=x.size),63,310))
+        crack = rms(band(rng.normal(size=x.size),180,3600,rate))
+        head = rms(band(rng.normal(size=x.size),63,310,rate))
         wave = body+.33*crack*exp(-x*44)+.42*head*exp(-x*7.9)
         place(stage,sl,strength*wave*ramp(x/.004)*ramp((1.85-x)/.15),pan)
 
@@ -152,7 +164,7 @@ def phrase(length, style, seed, music, effects, index, events, offset, whole):
         sl,x = span(max(0.,at-3*width),6*width)
         q = (time[sl]-at)/width
         gust = rng.normal(size=x.size)
-        roar = rms(band(gust,66,460))+.46*rms(band(gust,480,2700))
+        roar = rms(band(gust,66,460,rate))+.46*rms(band(gust,480,2700,rate))
         whistle = sin(tau*(196*x-76*width*np.log(np.cosh(q))))
         motion = level*(roar+.39*whistle)*exp(-q*q*1.7)
         place(wind,sl,motion,direction*.94*np.tanh(2.7*q))
@@ -164,27 +176,27 @@ def phrase(length, style, seed, music, effects, index, events, offset, whole):
         place(close,sl,gain*env*(sin(phase)+.49*sin(2*phase)+.19*sin(3*phase)),0)
 
     if style == "astra":
-        def play(voice, at, dur, notes, level, attack, fall, swell):
+        def score(voice, at, dur, notes, level, attack, fall, swell):
             section(voice, at*scale, dur*scale, notes, level, attack*scale, fall*scale, swell)
 
         # A low D under the shoreline. Open the harmony a section at a time.
-        play('bow',0,4.0,[38,45,50],.074,.88,.86,1.5)
-        play('air',.38,3.48,[62,69],.038,1.48,.52,1)
-        play('horn',1.24,2.64,[38,45],.080,.78,.63,2)
-        play('horn',3.43,3.33,[34,41,46,50],.097,.25,.67,1.9)
-        play('bow',3.45,3.49,[53,57,62,69],.063,.59,.81,1)
-        play('air',5.09,2.38,[65,72],.044,.92,.69,1)
-        play('bow',6.4,3.74,[41,48,53,57,60],.086,.34,.85,1.3)
-        play('air',6.46,3.52,[69,72,77],.058,.62,.79,1.6)
-        play('horn',6.48,2.7,[41,48,53],.08,.29,1.2,.8)
-        play('horn',9.4,2.84,[36,43,50,55],.105,.31,.21,2)
-        play('bow',9.2,3.08,[48,55,62,64,69],.087,.38,.18,2.2)
-        play('bow',10.28,1.97,[72,74,76,81],.041,1.12,.15,2)
+        score('bow',0,4.0,[38,45,50],.074,.88,.86,1.5)
+        score('air',.38,3.48,[62,69],.038,1.48,.52,1)
+        score('horn',1.24,2.64,[38,45],.080,.78,.63,2)
+        score('horn',3.43,3.33,[34,41,46,50],.097,.25,.67,1.9)
+        score('bow',3.45,3.49,[53,57,62,69],.063,.59,.81,1)
+        score('air',5.09,2.38,[65,72],.044,.92,.69,1)
+        score('bow',6.4,3.74,[41,48,53,57,60],.086,.34,.85,1.3)
+        score('air',6.46,3.52,[69,72,77],.058,.62,.79,1.6)
+        score('horn',6.48,2.7,[41,48,53],.08,.29,1.2,.8)
+        score('horn',9.4,2.84,[36,43,50,55],.105,.31,.21,2)
+        score('bow',9.2,3.08,[48,55,62,64,69],.087,.38,.18,2.2)
+        score('bow',10.28,1.97,[72,74,76,81],.041,1.12,.15,2)
         # A sudden break, then a major third above the returning D.
-        play('horn',12.49,4.74,[38,45,50,54,57],.156,.19,1.95,.67)
-        play('bow',12.51,4.91,[50,57,62,66,69],.105,.34,1.36,.64)
-        play('air',12.59,4.86,[62,69,76],.076,.6,1.6,.92)
-        play('bow',13.91,3.45,[69,74,81],.047,.56,1.29,.7)
+        score('horn',12.49,4.74,[38,45,50,54,57],.156,.19,1.95,.67)
+        score('bow',12.51,4.91,[50,57,62,66,69],.105,.34,1.36,.64)
+        score('air',12.59,4.86,[62,69,76],.076,.6,1.6,.92)
+        score('bow',13.91,3.45,[69,74,81],.047,.56,1.29,.7)
 
         # Tuned subwoofer glissandi reinforce the bass on small speakers via
         # the second and third harmonics. Keep this band centred and dry.
@@ -211,8 +223,8 @@ def phrase(length, style, seed, music, effects, index, events, offset, whole):
             drum(at+.008,52,.212*gain,.22)
             drum(at+.041,64,.113*gain,-.26)
             for side in (-1,1):
-                thunder = rms(band(rng.normal(size=len(x)),33,156))
-                dust = rms(band(rng.normal(size=len(x)),350,7100))
+                thunder = rms(band(rng.normal(size=len(x)),33,156,rate))
+                dust = rms(band(rng.normal(size=len(x)),350,7100,rate))
                 wave = (.084*thunder*exp(-2.6*x)+.037*dust*exp(-3.8*x))*gain*ramp(x/.014)
                 place(wind,sl,wave,side)
 
@@ -223,8 +235,8 @@ def phrase(length, style, seed, music, effects, index, events, offset, whole):
             passby(cue[0]*scale,cue[1]*scale,*cue[2:])
 
         for side in (-1,1):
-            air = rms(band(rng.normal(size=length),1100,9800))
-            surf = rms(band(rng.normal(size=length),90,665))
+            air = rms(band(rng.normal(size=length),1100,9800,rate))
+            surf = rms(band(rng.normal(size=length),90,665,rate))
             tide = .032*exp(-((time/scale-1.65)/1.37)**2)+.022*exp(-((time/scale-15.2)/1.68)**2)
             rise = ramp((time/scale-9.85)/2.3)**3
             wash = (surf+.37*air)*tide + rise*(.084*air+.058*surf)*ramp((12.24-time/scale)/.15)
@@ -232,11 +244,11 @@ def phrase(length, style, seed, music, effects, index, events, offset, whole):
             for i in range(12):
                 at = (3.5+.25*i+.015*side)*scale
                 sl,x = span(at,.25)
-                tick = rms(band(rng.normal(size=x.size),760,6200))*exp(-x*104)
+                tick = rms(band(rng.normal(size=x.size),760,6200,rate))*exp(-x*104)
                 place(stage,sl,.069*tick*ramp(x/.001),side)
             for _ in range(58):
                 sl,x = span(rng.uniform(6.55,8.63)*scale,.24)
-                chips = rms(band(rng.normal(size=x.size),1800,9400))
+                chips = rms(band(rng.normal(size=x.size),1800,9400,rate))
                 place(wind,sl,.022*chips*ramp(x/.002)*exp(-x*rng.uniform(20,90)),side)
 
         if effects != 1:
@@ -282,13 +294,13 @@ def phrase(length, style, seed, music, effects, index, events, offset, whole):
     mix = stage+close+wind
     hall_t = np.arange(3*rate)/rate
     for ch in range(2):
-        tail = band(rng.normal(size=len(hall_t)),128,5100)
+        tail = band(rng.normal(size=len(hall_t)),128,5100,rate)
         tail *= exp(-hall_t*2.62)*ramp((hall_t-.037)/.075)
         tail /= np.linalg.norm(tail)
         for j,ms in enumerate((27,42,59,81,105,133)):
             tail[round((ms+ch*(j%3+1))*rate/1000)] += .42*.83**j
         send = stage[:,ch]*.77+stage[:,1-ch]*.23+.37*wind[:,ch]
-        mix[:,ch] += .43*fftconvolve(send,tail)[:length]
+        mix[:,ch] += .43*folded(send,tail)[:length]
 
     if style=="astra":
         clock = time/scale
@@ -298,7 +310,7 @@ def phrase(length, style, seed, music, effects, index, events, offset, whole):
     ends = whole if style != "astra" else offset+duration
     since = time+(offset if style != "astra" else 0)
     mix *= (ramp(since/min(.16,duration*.1))*ramp((ends-offset-time)/min(.79,duration*.25)))[:,None]
-    mix = band(mix,24,17200)
+    mix = band(mix,24,17200,rate)
     # Linked stereo gain keeps low impacts centred and gives the AAC encoder headroom.
     from scipy.ndimage import maximum_filter1d, uniform_filter1d
     peak = maximum_filter1d(np.max(np.abs(mix),axis=1),size=4801)
@@ -312,6 +324,10 @@ def phrase(length, style, seed, music, effects, index, events, offset, whole):
     return .94*np.tanh(mix*(gain*ride)[:,None]*1.26)
 
 
+def play(movement):
+    return phrase(*movement)
+
+
 def movements(samples, style, seed, music, effects, events):
     """Yield contiguous blocks. Adjacent movements overlap with an equal-power fade."""
     if (style=="effects" and not events) or (not music and style != "astra"):
@@ -321,14 +337,13 @@ def movements(samples, style, seed, music, effects, events):
     count = ceil(samples/(23*RATE))
     overlap = {"astra":1,"ambient":3}.get(style,2)*RATE
     tail = None
-    for i in range(count):
-        start = i*samples//count
-        end = (i+1)*samples//count
-        n = end-start+(overlap if i<count-1 else 0)
-        y = phrase(n,style,seed,music,effects,i,events,start/RATE,samples/RATE)
+    bounds = [i*samples//count for i in range(count+1)]
+    plays = [(b-a+(overlap if b<samples else 0),style,seed,music,effects,i,events,a/RATE,samples/RATE) for i,(a,b) in enumerate(zip(bounds,bounds[1:]))]
+    for i,y in enumerate(flow(play,plays)):
+        n = bounds[i+1]-bounds[i]
         if tail is not None:
             f = np.linspace(0,pi/2,overlap)[:,None]
             y[:overlap] = np.cos(f)*tail+np.sin(f)*y[:overlap]
         if i<count-1:
             tail = y[-overlap:].copy()
-        yield y[:end-start]
+        yield y[:n]

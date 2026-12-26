@@ -70,7 +70,7 @@ CAMEL = dict(color="#b68d5c",belly="#cfae80",kg=520,coat=dict(length=2.4,curl=.5
 
 def build(s,t):
     s.floor("#77694f",made="sand")
-    s.light(direction=(.62,-.5,.6),color=(1,.93,.84),power=3.4,ambient=.62,horizon=(.66,.7,.74),zenith=(.25,.38,.6))
+    s.light(time=16.5)
     s.person(rig=STAG,do=["wait"],name="stag",pos=(-.85,0,0),heading=68)
     s.person(rig=CAMEL,do=["wait"],name="camel",pos=(1.1,.5,0),heading=-62)
     s.camera((0,-6.4,1.7),(.1,0,1.15),32)

@@ -12,6 +12,7 @@ from scipy.spatial.transform import Rotation
 
 from . import eyes
 from .spectacles import Lines, seen
+from .threads import batches, together
 
 JAW = eyes.PART == 0
 smooth = lambda a, b, x: (lambda t: t*t*(3-2*t))(np.clip((x-a)/(b-a), 0, 1))
@@ -154,11 +155,13 @@ def into(field, shape, ears=None, reach=2.6):
     if ears is not None:                                                 # the neck goes on up into the head as wide as it is below the jaw
         x, y = np.meshgrid(np.arange(-12, 12, .2)+Q[:, 0].mean(), np.arange(-2, 26, .2)+hard[:, 1].min(), indexing="ij"); cuts = [(field(np.c_[x.ravel(), y.ravel(), 0*x.ravel()+z]).reshape(x.shape), z) for z in np.arange(chin-5, chin-.6, .4)]; cuts = [c for c in cuts if (c[0] < 0).sum() > 50]; tube = min(cuts, key=lambda c: (c[0] < 0).sum()) if cuts else None
         if tube: thin = np.where(tube[0] < 0, -distance_transform_edt(tube[0] < 0), distance_transform_edt(tube[0] >= 0))*.2; neck = lambda p: map_coordinates(thin, [(p[:, 0]-x[0, 0])/.2, (p[:, 1]-y[0, 0])/.2], order=1, mode="nearest")
-    for grid, F in [field.body, *([field.top] if field.top else []), field.near]:
-        lo, hi = Q[w > 0].min(0)-reach, Q[w > 0].max(0)+reach; i = np.flatnonzero(((grid.at > lo) & (grid.at < hi)).all(1) & (np.abs(F.ravel()) < 9)); p = grid.at[i]; d, j = tree.query(p, 12, workers=-1); g = 1/(d+.15)**2; g /= g.sum(1, keepdims=True); far = ((p[:, None]-Q[j])*N[j]).sum(2); far = (far*g).sum(1); fade = 1-smooth(reach, 2*reach, d[:, 0]); near = (w[j]*g).sum(1)*fade; f = F.ravel(); add, W = np.zeros((2, F.size), "f4"); cut = 0*near
+    def nearest(p): d, j = tree.query(p, 12); g = 1/(d+.15)**2; g /= g.sum(1, keepdims=True); return d[:, 0], (((p[:, None]-Q[j])*N[j]).sum(2)*g).sum(1), (w[j]*g).sum(1)
+    def give(q):
+        grid, F = q; lo, hi = Q[w > 0].min(0)-reach, Q[w > 0].max(0)+reach; i = np.flatnonzero(((grid.at > lo) & (grid.at < hi)).all(1) & (np.abs(F.ravel()) < 9)); p = grid.at[i]; d, far, near = (np.concatenate(v) for v in zip(*together(lambda b: nearest(p[b]), batches(len(p), 20000) or [slice(0)]))); fade = 1-smooth(reach, 2*reach, d); near = near*fade; f = F.ravel(); add, W = np.zeros((2, F.size), "f4"); cut = 0*near
         if tube: cut = fade*(1-smooth(-.9, -.1, p[:, 1]-ears-1.7*big*(1-smooth(chin+4.3*big, chin+5.5*big, p[:, 2]))))*smooth(chin-2.5, chin-.5, p[:, 2])*(1-smooth(chin+11, chin+15, p[:, 2]))*(1-near); far_ = np.where(p[:, 2] < chin+6, np.minimum(far, neck(p)-.1), far); hole = np.clip(far_, -3, 3)-np.clip(f[i], -3, 3)
         add[i] = near*(np.clip(far, -3, 3)-np.clip(f[i], -3, 3))+(cut*np.maximum(hole, 0) if tube else 0); W[i] = np.maximum(near, cut); W = W.reshape(F.shape)**2
         add = add.reshape(F.shape); F += W*add+(1-W)*gaussian_filter(add, .45/grid.h)      # where it runs out into the hair it does so softly
+    together(give, [field.body, *([field.top] if field.top else []), field.near])
 
 
 def beside(p, n, marks, pictures, views):

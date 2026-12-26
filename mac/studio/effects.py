@@ -1,5 +1,6 @@
 """Stereo sound effects. Each cue is independent and deterministic."""
 import numpy as np
+from .filters import band, fell
 from .orchestra import RATE
 
 SURFACES = ("plain","stone","carpet","wood","gravel","water","snow")
@@ -20,7 +21,6 @@ def bounds(cue):
 
 
 def synth(cue, seed):
-    from scipy.signal import butter, sosfilt
     kind = cue["kind"]
     _, n = bounds(cue)
     t = np.arange(n)/RATE
@@ -35,8 +35,7 @@ def synth(cue, seed):
     tau = np.pi*2
 
     def noise(lo,hi):
-        filt = butter(2,(lo,hi),btype="bandpass",fs=RATE,output="sos")
-        a = sosfilt(filt,rng.normal(size=n))
+        a = band(rng.normal(size=n),lo,hi,RATE)
         return a/max(1e-7,np.std(a))
 
     def bursts(per_second, length):
@@ -44,8 +43,7 @@ def synth(cue, seed):
         ix = rng.integers(0,n,count)
         spikes = np.zeros(n)
         spikes[ix] = rng.uniform(.25,1,count)
-        from scipy.signal import lfilter
-        return lfilter([1.],[1.,-np.exp(-1/(length*RATE))],spikes)
+        return fell(spikes,np.exp(-1/(length*RATE)))
 
     def voice(hz):
         return np.sin(tau*hz*pitch*t)

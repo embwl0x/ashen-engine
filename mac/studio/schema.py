@@ -4,6 +4,7 @@ import math
 import re
 from . import dynamics, ways, face
 from .grow import KINDS, GROUNDS, SEASONS
+from .nature import VOLUME_SPEC, WATER_SPEC, WEATHER_SPEC
 
 
 class Problem(ValueError):
@@ -424,12 +425,13 @@ def vessels(x,y,base):
         for i,c in enumerate(["#674125","#985726","#364534","#943e27","#613f26","#495730"])]
 
 
+# Keep faces that show off each other's plane by a few millimetres. In one plane, chance says which of the two is seen.
 PARTS = dict(
     window=dict(opening=True,cut=[.52,.25,.81],boards=[[0,-.03,.53,.52,.06,.56,"pane"],
                 [0,.063,.236,.63,.27,.043],[0,.03,.837,.63,.17,.055],
                 *[[s*.27,.019,.53,.034,.12,.59] for s in (-1,1)]]),
     door=dict(entry=True,side=0,storey=0,at="middle",cut=[.42,.034,.715],boards=[
-              [0,-.03,.364,.43,.06,.697,"panel"],[0,.04,.744,.59,.23,.064],[0,.14,.017,.56,.46,.034,"#958672"],
+              [0,-.03,.364,.43,.06,.697,"panel"],[0,.04,.744,.59,.23,.064],[0,.14,.018,.56,.46,.036,"#958672"],
               [0,.064,.783,.63,.32,.019],*[[k*.232,.03,.36,.05,.16,.72] for k in (-1,1)],
               *[[-.147,.012,h,.12,.024,.024,"#302821"] for h in (.14,.574)],
               [.155,.015,.335,.035,.03,.084,"#423322"],[.155,.063,.351,.017,.11,.015,"#b08037"],
@@ -444,14 +446,14 @@ PARTS = dict(
     balcony=dict(boards=[[0,.54,.045,.98,1.21,.079],[0,1.09,.32,.98,.066,.033],
                          *[[x,.54,.32,.024,1.1,.033] for x in (-.47,.47)],
                          *[[i*.09,1.09,.19,.014,.036,.26] for i in range(-5,6)]]),
-    buttress=dict(boards=[[-.47,.36,.42,.14,1.09,.84],[-.47,.2,.91,.117,.74,.18]]),
+    buttress=dict(boards=[[-.472,.36,.42,.14,1.09,.84],[-.47,.2,.91,.117,.74,.18]]),
     sign=dict(storey=0,boards=[[0,.29,.832,.92,.13,.12,"light"]]),
     shop=dict(storey=0,entry=True,bay=5.4,sign=["trade"],cut=[.92,.024,.72],reveal=.55,boards=[
-        [-.31,-.015,.372,.3,.03,.70,"panel"],[-.31,.014,.431,.254,.03,.52,"pane"],
+        [-.31,-.015,.372,.298,.03,.70,"panel"],[-.31,.014,.431,.254,.03,.52,"pane"],
         [-.18,.064,.29,.013,.073,.15,"#c49554"],[-.31,.04,.58,.29,.05,.018],
         [-.31,.29,.013,.34,.64,.026,"#b4a798"],[.15,-.03,.41,.62,.06,.62,"shop"],
-        [.15,.22,.085,.62,.49,.123,"panel"],[.15,.43,.154,.62,.18,.019],
-        [.15,.23,.583,.62,.085,.016],[.15,.23,.431,.013,.09,.57],
+        [.15,.22,.085,.618,.49,.123,"panel"],[.15,.43,.154,.618,.18,.019],
+        [.15,.23,.583,.618,.085,.016],[.15,.23,.431,.013,.09,.57],
         *[[x,.25,.37,.027,.16,.70] for x in (-.456,-.16,.456)],
         [0,.059,.84,.99,.21,.211,"panel"],[0,.13,.734,1,.29,.022],[0,.14,.939,1,.34,.022]]),
     bench=dict(storey=0,at=0,side=0,boards=[[0,.37,.144,.64,.43,.022],[0,.17,.215,.64,.062,.126],
@@ -462,13 +464,13 @@ PARTS = dict(
     repair=dict(storey=1,chance=.16,boards=[[-.385,.015,.49,.143,.032,.24,"#aa9784"]]),
     shelf=dict(storey=0,chance=.78,boards=[[.15,.145,.259,.6,.24,.017]],turned=vessels(.048,.127,.267)),
     curtain=dict(opening=True,boards=[[-.177,-.019,.50,.12,.018,.48,"cloth",3],[.195,-.019,.51,.08,.018,.5,"#ddd5be",-2]]),
-    blind=dict(opening=True,boards=[[0,-.019,.68,.8,.018,.24,"#c6b697"]]),
+    blind=dict(opening=True,boards=[[0,-.027,.68,.8,.018,.24,"#c6b697"]]),
     transom=dict(cut=[.84,.32,.79],boards=[[0,-.04,.555,.84,.08,.47,"pane"],*[[i*.14,.01,.555,.012,.09,.47] for i in range(-2,3)]]),
     slot=dict(cut=[.26,.16,.87],boards=[[0,-.02,.515,.26,.04,.71,"pane"]]),
-    ribbon=dict(cut=[.92,.21,.87],boards=[[0,-.02,.54,.92,.04,.66,"pane"],[0,.08,.19,1,.22,.04]]),
+    ribbon=dict(cut=[.92,.21,.87],boards=[[0,-.02,.54,.92,.04,.66,"pane"],[0,.08,.192,1,.22,.04]]),
     crate=dict(ground=True,storey=0,at=0,boards=[[0,.44,.091,.27,.71,.18,"#915632"],*[[0,.81,.03+.054*i,.3,.047,.042,"#bb8443"] for i in range(3)]]),
     planter=dict(ground=True,plant=[.25,.62,.135],boards=[[.25,.62,.071,.22,.38,.14,"#934126"],[.25,.62,.137,.25,.43,.027,"#b15f44"]]),
-    grate=dict(ground=True,steam=[.39,1.08,.015],at=0,boards=[[.39,1.08,.004,.2,.54,.009,"#34343a"],*[[.39,.88+.081*i,.01,.19,.033,.006,"#756b66"] for i in range(6)]]),
+    grate=dict(ground=True,storey=0,side=0,steam=[.39,1.08,.015],at=0,boards=[[.39,1.08,.004,.2,.54,.009,"#34343a"],*[[.39,.88+.081*i,.01,.19,.033,.006,"#756b66"] for i in range(6)]]),
     notice=dict(boards=[[-.385,.024,.54,.152,.033,.18,"#d5c8a2",3],[-.385,.045,.57,.13,.018,.073,"#983d2e",3]]),
     bin=dict(ground=True,at=0,boards=[[-.31,.51,.128,.22,.58,.25,"#264b40"],[-.31,.51,.258,.25,.62,.036,"#34343a"]]),
     cooler=dict(at=0,chance=.66,boards=[[.34,.07,.24,.018,.07,.48,"#836653"],[.28,.01,.07,.107,.019,.14,"#766652"],
@@ -538,10 +540,10 @@ ROOMS = dict(
     flat=dict(hours=[17,24],light="#ffbb75",bays={"0":"stair"},parts=[dict(like="cooler",chance={"heat":1,"technology":1,"age":.5})],
         stock=[["curtain",dict(like="blind",chance=.67)],["shutter","curtain"],[dict(like="glazed",chance={"gallery":1})],
                ["balcony",dict(like="garden",chance=.32)],["balcony",dict(like="line",chance=.53)],["curtain"]]),
-    shop=dict(hours=[8,22],bay=4.75,light="#ffd594",parts=["shop","shade","cable",dict(like="grate",chance={"heat":1,"technology":1,"need":1})],
+    shop=dict(hours=[8,22],bay=4.75,light="#ffd594",parts=["shop","shade","cable"],
               stock=[["shelf","display"],["rack"],["notice","crate"],["bench"]],sign=["trade"],
               blade=[dict(like="blade",text="OPEN",width=1.66,height=.94,out=1.14,back="#182731",color="#5cfcef",glow=5)]),
-    workshop=dict(hours=[6,18],bay=3.6,light="#e5f3ff",parts=["door","transom","vent","crate","cable","grate"]),
+    workshop=dict(hours=[6,18],bay=3.6,light="#e5f3ff",parts=["door","transom","vent","crate","cable"]),
     stair=dict(hours=[0,24],bay=1.9,light="#ffddad",parts=["slot","pipe"]),
     hotel=dict(hours=[18,2],bay=3.4,light="#ff9452",blade=[dict(text="宿",turn=90,out=.94,width=1.28,height=1.49,back="#472524",glow=4)],parts=["door","curtain",dict(like="balcony",rhythm=2)]),
     office=dict(hours=[7,19],bay=3.8,light="#b6dcff",parts=["door","ribbon",dict(like="blind",chance=.43)]),
@@ -801,6 +803,9 @@ SCENE = record({
             "description":"Switch to a named view or camera at increasing scene times before the end. Tracks use absolute seconds."},
     "materials": mapping({**record(MATERIAL), "anyOf":[{"required":["color"]},{"required":["made"]}]}, 64, minimum=1),
     "objects": mapping(thing, 128, minimum=1),
+    "volumes": mapping(VOLUME_SPEC, 16),
+    "water": WATER_SPEC,
+    "weather": WEATHER_SPEC,
     "ease": choice("linear", "smooth"),
     "tracks": {**mapping(array(array({}, 2, 2), 1, 128), 128, r"^([a-z][a-z0-9_.-]{1,120}|objects\.[a-z][a-z0-9_.-]{0,120}\.shapes\..{1,80})$"),
                "description":"Keys [second, value] by dotted name, such as camera.eye or objects.orb.position. A point can also go by a way: [8, {\"around\": [0, 0, 1]}] orbits until second 8, [8, {\"follow\": \"hero\"}] goes with hero, [6, {\"along\": [[4, 0, 1], [4, 9, 2]]}] flies a path. It begins at the key before, or at second 0 from the field itself. See describe way. A patch changes single keys by their second: {\"tracks\": {\"camera.eye\": {\"2\": [1, -8, 3], \"4\": null}}}."}

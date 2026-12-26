@@ -3,8 +3,10 @@
 A foot stays where it was put until it steps. A path says where the body goes, the feet take turns to
 follow it, and each leg bends to join the hips to its foot. So no foot slides, and a start, a stop or a
 turn takes just the steps it needs."""
+from bisect import bisect_right
+from functools import partial
+
 import numpy as np
-from scipy.interpolate import PchipInterpolator
 
 UP = np.array([0, 0, 1.])
 RATE = 120                                       # how finely a path is laid out, in steps a second
@@ -32,8 +34,19 @@ def flat(q, h):
 
 
 def loop(keys):
-    """A curve through (phase, value) that comes round to where it began."""
-    x, y = np.array(keys, float).T; f = PchipInterpolator(np.r_[x-1, x, x+1], np.r_[y, y, y]); return lambda u: float(f(u % 1))
+    """A curve through (phase, value) that comes round to where it began and never overshoots: SciPy's PchipInterpolator,
+    which takes longer to load than a person to walk."""
+    x, y = np.array(keys, float).T; x, y = np.r_[x-1, x, x+1], np.r_[y, y, y]
+    h = np.diff(x); m = np.diff(y)/h; go = np.sign(m[1:])*np.sign(m[:-1]) > 0; w, v = 2*h[1:]+h[:-1], h[1:]+2*h[:-1]
+    d = np.zeros(len(x)); d[1:-1][go] = 1/((w[go]/m[:-1][go]+v[go]/m[1:][go])/(w+v)[go])
+    t = (d[:-1]+d[1:]-2*m)/h; x, *parts = (q.tolist() for q in (x, y, d, (m-d[:-1])/h-t, t/h))
+    return partial(along, x, parts)
+
+
+def along(x, parts, u):
+    """A curve of loop() at u. It stands on its own, so a gait can be handed to another process."""
+    i = bisect_right(x, u := float(u) % 1)-1; s = u-x[i]; a, b, c, e = (q[i] for q in parts)
+    return a+b*s+c*(s*s)+e*(s*s*s)
 
 
 class Gait:

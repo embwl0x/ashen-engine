@@ -5,7 +5,8 @@ from math import sin,cos,pi,sqrt
 import numpy as np
 
 from . import movement
-from .act import casting
+from .act import casting, costume, player
+from .once import once
 from .body import SIDE
 from .locomotion import Pose, cycle_seconds, plan_route, travelled
 from .portrait import mouth_at
@@ -104,8 +105,18 @@ def rig(instance):
     return instance
 
 
+def acting(instance):
+    """The joints of somebody who does something, in the world."""
+    instance.joints,instance.grasps = instance.mesh.joints,instance.mesh.grasps
+
+
+def built(item,color,*args,**fields):
+    return Person(item,color).build(*args,**fields)
+
+
 def measured(t,physique,goal,color,skin="#b67953",ground=None):
-    _,b,dress,_ = casting(dict(physique=physique,skin=skin),0,color)
+    key,style = casting(dict(physique=physique,skin=skin),0)
+    b,(dress,_) = once(player,key),once(costume,key,style,color)
     p = b.pose(t,do=goal,ground=ground)
     mesh,eyes = dress(p,t,dict(seed=b.who["seed"],feel={}))
     mesh.joints = p.joints|dict(eyes=eyes)
@@ -120,7 +131,8 @@ class Person:
         get = opts.get
         hips = get("hips",1)
         load,coat,locks = get("load_kg",0),get("coat",0),get("locks",0)
-        _,b,dress,_ = casting(opts,self.seed,self.color)
+        key,style = casting(opts,self.seed)
+        b,(dress,_) = once(player,key),once(costume,key,style,self.color)
         h = b.who["height"]*.01
         opts = dict(opts,height=h)
         route = plan_route(opts)

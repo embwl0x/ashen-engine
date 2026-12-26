@@ -1,5 +1,5 @@
 """Measured people in a continuous underlayer. Rest and posed meshes are in metres, Z up."""
-from functools import cache, cached_property, lru_cache
+from functools import cache, cached_property, partial
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,6 +11,7 @@ from scipy.spatial.transform import Rotation
 
 from .clay import normals, subdivide
 from .sculpt import norm, rotate
+from .crew import once
 from .schema import PHYSIQUE, validate
 from .steps import WALK, RUN, between, spin
 
@@ -647,6 +648,10 @@ class Body(SimpleNamespace):
         """For do give a goal name, a row or rows with at in seconds. Ground takes x,y and returns height in metres.
         Give hold_l or hold_r a signed distance on rows of XYZ points, or a center with half sizes and radius.
         Without do, u is one turn of a walk or a quiet breath. Add local XYZ degrees by bone. Grip takes five curls from thumb to little finger, or l and r rows. For aim give l or r four directions along the upper arm, forearm, fingers and toward the index finger."""
+        return self.flesh(*self.stand(u,walk=walk,turn=turn,grip=grip,aim=aim,do=do,ground=ground))
+
+    def stand(self,u=0,*,walk=False,turn=None,grip="relaxed",aim=None,do=None,ground=None):
+        """The bones alone, as flesh() takes them. They cost little, so a prop can follow a hand before the body is made."""
         if isinstance(do,list): do = [intention(r) for r in do]
         elif do is not None:
             do = intention(do)
@@ -663,6 +668,11 @@ class Body(SimpleNamespace):
                     obj = {k:a*np.asarray(left[key].get(k,0))+b*np.asarray(right[key].get(k,0)) for k in left[key].keys()|right[key].keys()}
                     left[key] = right[key] = obj
         M,T = skeleton(self,u,walk,turn or {},grip,aim or {},rows,ground,do)
+        told = [(w,{k:v for k,v in r.items() if k.startswith(("reach","hand","hold")) or k in ("lap","touch","grasp","seat")}) for w,r in rows]
+        return M,T,told,bool(do),bool(ground),4*np.pi*u if walk else None
+
+    def flesh(self,M,T,rows,do=True,ground=True,swing=None):
+        """The body round bones that stand already."""
         p = skin(self,M,T)
         if do:
             clear(self,p,rows)
@@ -671,7 +681,7 @@ class Body(SimpleNamespace):
                 h = row["seat"][2]
                 contact = self.sitting
                 p[contact,2] += np.maximum(0,h-p[contact,2])*weight
-        if walk: p[:,2] += self.soft*np.sin(4*np.pi*u-.9)
+        if swing is not None: p[:,2] += self.soft*np.sin(swing-.9)
         j = dict(zip(self.joints,(M@np.array(list(self.joints.values()))[:,:,None])[:,:,0]+T))
         floor = p[self.feet,2].min() if not do and not ground and self.feet.any() else 0
         p[:,2] -= floor
@@ -1051,7 +1061,6 @@ def pattern(row,names):
     return defaults|{k:defaults[k]|v if isinstance(v,dict) and isinstance(defaults.get(k),dict) else v for k,v in row.items()}
 
 
-@lru_cache(maxsize=24)
 def jointed(text):
     """Give segments by name with [x,y,z,radius,depth] along each bone in metres. Depth defaults to radius.
     Give a leg foot="toes" or dict(toes=5,width=2), the head level=1, an ear swing=[10,0,0], lag=.15.
@@ -1143,15 +1152,18 @@ def mantle(rows,step):
     return p,normals(p,t),t.ravel().astype("u4")
 
 
-def apart(v,path):
-    """How far points are from a drawn line, or from a spot, on either side of the body."""
+def apart(v,path,reach):
+    """How far points are from a drawn line, or from a spot, on either side of the body. What is out of its reach is
+    infinitely far, and costs next to nothing."""
     q = v*np.stack((np.where(v[:,0]<0,-1,1),np.ones(len(v)),np.ones(len(v))),1) if path[:,0].mean()>-1e-6 else v
-    if len(path)==1: return np.linalg.norm(q-path[0],axis=1)
-    out = np.full(len(q),np.inf)
+    near = np.flatnonzero(((q>path.min(0)-reach)&(q<path.max(0)+reach)).all(1))
+    whole,q = np.full(len(q),np.inf),q[near]
+    out = np.linalg.norm(q-path[0],axis=1) if len(path)==1 else np.full(len(q),np.inf)
     for a,b in zip(path[:-1],path[1:]):
         t = np.clip((q-a)@(b-a)/max((b-a)@(b-a),1e-12),0,1)
         out = np.minimum(out,np.linalg.norm(q-a-t[:,None]*(b-a),axis=1))
-    return out
+    whole[near] = out
+    return whole
 
 
 def carved(v,no,attrs,w,tri,forms,spared):
@@ -1166,7 +1178,8 @@ def carved(v,no,attrs,w,tri,forms,spared):
         # A third cut under colour alone, so the edge of a lip or a lid does not show the triangles. A form far
         # broader than the triangles is smooth on them already.
         for path,radius,_,dye,*_ in forms:
-            if (step<2 and radius<7*edge/2**step) or dye is not None: close |= apart(v,path)<radius*(1.7 if step<2 else 1.1)
+            reach = radius*(1.7 if step<2 else 1.1)
+            if (step<2 and radius<7*edge/2**step) or dye is not None: close |= apart(v,path,reach)<reach
         cut_ = (worn&~np.isin(own,spared))[tri].all(1)&close[tri].any(1)
         if not cut_.any(): break
         chosen = tri[cut_]
@@ -1193,7 +1206,7 @@ def carved(v,no,attrs,w,tri,forms,spared):
     def height(q):
         out = np.zeros(len(q))
         for path,radius,rise,_,flat,_ in forms:
-            if rise: out += rise*np.clip((1-(apart(q,path)/radius)**2)/max(1-flat*flat,.05),0,1)**2
+            if rise: out += rise*np.clip((1-(apart(q,path,radius)/radius)**2)/max(1-flat*flat,.05),0,1)**2
         return out
     q,n = v[ids],no[ids]
     lift = height(q)
@@ -1202,9 +1215,9 @@ def carved(v,no,attrs,w,tri,forms,spared):
     e = .0008
     slope = u*((height(q+u*e)-height(q-u*e))/(2*e))[:,None]+other*((height(q+other*e)-height(q-other*e))/(2*e))[:,None]
     for path,radius,_,dye,_,hair in forms:
-        if hair!=1: field[ids,0] *= 1+(hair-1)*np.clip(1.6-1.6*apart(q,path)/radius,0,1)
+        if hair!=1: field[ids,0] *= 1+(hair-1)*np.clip(1.6-1.6*apart(q,path,radius)/radius,0,1)
         if dye is None: continue
-        far = apart(q,path)/radius
+        far = apart(q,path,1.2*radius)/radius
         here = np.clip(1.6-1.6*far,0,1)
         s[ids,:3] += (dye-s[ids,:3])*here[:,None]
         field[ids,0] *= np.clip((far-.6)*2,0,1)              # nothing hangs across a line that was drawn
@@ -1215,7 +1228,6 @@ def carved(v,no,attrs,w,tri,forms,spared):
     return v,no,(s,field,own,worn),w,tri
 
 
-@lru_cache(maxsize=16)
 def hide(text,color,detail,px):
     """Cut once along the bones. A root and all its fibres share the same skin weights."""
     from .sculpt import Figure,Sculpt,pigment,indices,FABRIC,LEATHER,EYE
@@ -1223,7 +1235,7 @@ def hide(text,color,detail,px):
     from .hair import COATS,painted,pelt,smooth_
     from .head import kit
     from .matter import recipe
-    base,parts,feet,centre,h = jointed(text)
+    base,parts,feet,centre,h = once(jointed,text)
     f,links = Sculpt(),[]
     first = 0
     joined,told = [],{}
@@ -1666,14 +1678,14 @@ def hide(text,color,detail,px):
     skin[r[keep],rank[keep]],share[r[keep],rank[keep]] = c[keep],d[keep]
     skin[:,4:] = np.rint(share/share.sum(1,keepdims=True)*65535)
     rest = Figure(v.astype("f4"),no.astype("f4"),s.astype("f4"),t.astype("u4"))
-    for a in (rest.positions,rest.normals,rest.surface,rest.corners,skin): a.flags.writeable = False
-    return rest,skin,outer(rest.positions,skin[:,0],first)
+    # A creature with a coat is drawn by the coat's law. One made of a material, like a beetle, is not.
+    return rest,skin,outer(rest.positions,skin[:,0],first),13 if (rest.surface[:,5]<-12.5).any() else 21
 
 
 def creature(text,rows,t,origin,heading,color,gravity,lens=None,wind=(0,0)):
     from .person import hinge
-    from .model import Moved,bent
-    base,parts,feet,centre,h = jointed(text)
+    from .later import Later
+    base,parts,feet,centre,h = once(jointed,text)
     start = 0
     world = rotate(z=heading)
     for row in rows:
@@ -1788,11 +1800,14 @@ def creature(text,rows,t,origin,heading,color,gravity,lens=None,wind=(0,0)):
         # What one dot of the picture covers on the nearest joint says how fine the coat has to be.
         near = np.linalg.norm(eye-np.vstack([r["p"] for r in parts.values()])@world.T,axis=1).min()
         px = float(2**(np.round(2*np.log2(2*max(.02,near)*np.tan(np.radians(fov*.5))/pixels))/2))
-    rest,skin,some = hide(text,color,detail,px)
-    bones = np.concatenate((M,shift[:,:,None]),2).astype("f4")
-    mesh = Moved(rest,skin,bones,None,[],bent(rest.positions[some],skin[some],bones))
-    # A creature with a coat is drawn by the coat's law. One made of a material, like a beetle, is not.
-    mesh.alive = 13 if (rest.surface[:,5]<-12.5).any() else 21
-    mesh.joints,mesh.grasps = joints,{}
-    mesh.deed = dict(start=start,end=end,planted=planted)
+    return Later((once,hide,text,color,detail,px),partial(coated,np.concatenate((M,shift[:,:,None]),2).astype("f4")),
+                 joints=joints,grasps={},deed=dict(start=start,end=end,planted=planted))
+
+
+def coated(bones,cut):
+    """A creature that was cut, on its bones."""
+    from .model import Moved,bent
+    rest,skin,reach,alive = cut
+    mesh = Moved(rest,skin,bones,None,[],bent(rest.positions[reach],skin[reach],bones))
+    mesh.alive = alive
     return mesh

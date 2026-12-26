@@ -2,7 +2,7 @@
 import json
 from functools import lru_cache
 import numpy as np
-from scipy.ndimage import gaussian_filter, map_coordinates
+import scipy
 
 from .grow import row, ROOM, GRAVEL, GROUNDS, distance_to, habitat
 from .sculpt import Figure, indices, norm, pigment, xyz
@@ -46,7 +46,7 @@ def lift(x,y,r,rng):
     a = np.radians(r["angle"])
     u,v = (x*np.cos(a)-y*np.sin(a))/r["scale"],(x*np.sin(a)+y*np.cos(a))/r["scale"]
     def rock(u,v):
-        return map_coordinates(rng.standard_normal((256,256),dtype="f4"),[u,v],order=3,mode="grid-wrap",prefilter=False)
+        return scipy.ndimage.map_coordinates(rng.standard_normal((256,256),dtype="f4"),[u,v],order=3,mode="grid-wrap",prefilter=False)
     bend = rock(u,v)+.31*rock(u*4,v*4)
     u,v = u+.27*bend,v+.25*rock(u*.81,v)
     z = .52+.4*rock(u*.74,v*.63)
@@ -211,7 +211,7 @@ def survey(key,seed,n,center,fn,picture):
             from .pictures import opened
             a = np.asarray(opened(picture).convert("L"))/255
         else: a = np.frombuffer(picture[1],"f4").reshape(picture[0])
-        z += r.get("rise",scale)*map_coordinates(a,[(.5-y/scale)*(len(a)-1),(.5+x/scale)*(a.shape[1]-1)],order=1,mode="nearest")
+        z += r.get("rise",scale)*scipy.ndimage.map_coordinates(a,[(.5-y/scale)*(len(a)-1),(.5+x/scale)*(a.shape[1]-1)],order=1,mode="nearest")
     bottom = np.full_like(z,r["base"]) if "base" in r else None
     sea,water = r.get("sea"),None
     for form in r["forms"]:
@@ -233,7 +233,7 @@ def survey(key,seed,n,center,fn,picture):
         skin = bottom if form.get("below") else z
         if "water" in form:
             # The water follows the old slope across the cut, even where it falls.
-            level = gaussian_filter(z,.65)+form["water"]-np.maximum(0,abs(d)-1)*radius
+            level = scipy.ndimage.gaussian_filter(z,.65)+form["water"]-np.maximum(0,abs(d)-1)*radius
             water = level if water is None else np.maximum(water,level)
         skin[:] = amount+(skin-amount)*h if form.get("mix") else skin+amount*h
     if step:=r.get("step"):
@@ -245,7 +245,7 @@ def survey(key,seed,n,center,fn,picture):
         z += spacing*r["wind"]*.17*np.minimum(wave/.74,(1-wave)/.26)
     # Lose detail across the narrow axis too, or a long cell carries a needle to the horizon.
     pitch = np.maximum.outer(np.gradient(span),np.gradient(span))
-    z += (gaussian_filter(z,.81)-z)*np.clip(3*pitch/scale-.09,0,1)
+    z += (scipy.ndimage.gaussian_filter(z,.81)-z)*np.clip(3*pitch/scale-.09,0,1)
     # An unsupported face sheds its excess to the foot. Transfer across the same edge in both directions.
     for _ in range(4):
         for axis in (0,1):
@@ -255,18 +255,18 @@ def survey(key,seed,n,center,fn,picture):
             z += np.diff(flux,axis=axis,prepend=0,append=0)
     # On a sheer drop a little ripple at the lip must not run all the way down the wall.
     wall = np.clip((np.hypot(*np.gradient(z,*axes))-3)*.18,0,1)
-    z += wall*(gaussian_filter(z,1.42)-z)*.79
+    z += wall*(scipy.ndimage.gaussian_filter(z,1.42)-z)*.79
     flow,_ = drain(z)
     pitch = np.minimum(np.minimum.outer(np.gradient(span),np.gradient(span)),scale*.015)
     dy,dx = np.gradient(z,*axes)
     steep = np.hypot(dx,dy)
-    hollow = np.clip(gaussian_filter(z,2)-z,-pitch,pitch)
-    cut = r["rain"]*gaussian_filter(flow,.79)+r["ice"]*gaussian_filter(flow,2.1)
+    hollow = np.clip(scipy.ndimage.gaussian_filter(z,2)-z,-pitch,pitch)
+    cut = r["rain"]*scipy.ndimage.gaussian_filter(flow,.79)+r["ice"]*scipy.ndimage.gaussian_filter(flow,2.1)
     z -= pitch*steep**2/(.32+steep**2)*(.6*cut/(1+.13*steep**2)+r["wind"]*np.maximum(0,dx)/(1+steep))
     z += r["frost"]*.41*hollow*np.clip(steep-.46,0,1)
     # Fractures continue through a carved face. A little snow projects past the lip in lee.
     chips = rng.standard_normal(z.shape)
-    fault = .44*gaussian_filter(chips,.67)+1.7*gaussian_filter(chips,2.1)
+    fault = .44*scipy.ndimage.gaussian_filter(chips,.67)+1.7*scipy.ndimage.gaussian_filter(chips,2.1)
     edge = np.clip(steep-.16,0,1)
     z += pitch*r["rough"]*edge*(fault+np.clip((z-r["snow"])/scale*9,0,1)*np.clip(-dy,0,1))
     # Break the exposed rock along dipping beds. A ledge can close the gap under a roof.
@@ -279,7 +279,7 @@ def survey(key,seed,n,center,fn,picture):
         from scipy.ndimage import minimum_filter
         # Cut a bed below the overflow. On either bank tuck the water back into the rock.
         flow,spill = drain(z)
-        river = gaussian_filter(np.clip(flow-np.log(r["rivers"])+.5,0,1),1.67)
+        river = scipy.ndimage.gaussian_filter(np.clip(flow-np.log(r["rivers"])+.5,0,1),1.67)
         # Continue the lake level under the first dry triangle or the edge follows its teeth.
         pools = spill>z+.01
         shore = minimum_filter(np.where(pools,spill,np.inf),3)
@@ -290,7 +290,7 @@ def survey(key,seed,n,center,fn,picture):
     dy,dx = np.gradient(z,*axes)
     normal = norm(xyz(-dx,-dy,1))
     bank = np.clip(hollow/np.maximum(pitch,scale*.006),-1,1)
-    wet = np.clip(.11*r["rain"]*gaussian_filter(flow,1.4)+.23*bank+.17,0,1)
+    wet = np.clip(.11*r["rain"]*scipy.ndimage.gaussian_filter(flow,1.4)+.23*bank+.17,0,1)
     if water is not None: wet = np.maximum(wet,np.clip(1-(z-water)*2.3,0,1))
     soil = np.clip(5.7*(normal[:,:,2]-.79)+bank*.23,0,1)
     if water is not None: soil *= np.clip((z-water)*4,0,1)
@@ -359,8 +359,8 @@ def survey(key,seed,n,center,fn,picture):
         if len(ids):
             dy,dx = np.gradient(water,*axes)
             slope = np.hypot(dx,dy)
-            rush = gaussian_filter(np.clip(2.6*slope-.11,0,1),1.8)
-            froth = np.maximum.reduce((rush,gaussian_filter(np.minimum(slope,3),5)*.83,.42*np.exp(-12*abs(deep))))
+            rush = scipy.ndimage.gaussian_filter(np.clip(2.6*slope-.11,0,1),1.8)
+            froth = np.maximum.reduce((rush,scipy.ndimage.gaussian_filter(np.minimum(slope,3),5)*.83,.42*np.exp(-12*abs(deep))))
             dye = pigment(r["rock"])*(.7+.28*fault[...,None])
             # Give each lip its own cross-stream coordinate and drop. Carry both down to the pool.
             from scipy.ndimage import label, maximum
@@ -382,7 +382,7 @@ def survey(key,seed,n,center,fn,picture):
                 points += push
                 normal[falls>0] = norm(xyz(u,v,.32))[falls>0]
                 # Breakers spread over the pool, further than the small ripples at the lip.
-                impact = gaussian_filter(np.clip(drop,0,3),8)
+                impact = scipy.ndimage.gaussian_filter(np.clip(drop,0,3),8)
                 froth += 3*impact
                 mesh.surface[:z.size,3] = np.maximum(mesh.surface[:z.size,3],.64*np.minimum(1,impact.ravel()*3))
             paint = np.column_stack((dye.reshape(-1,3),drop.ravel(),6+deep.clip(0,4).ravel(),-32-froth.ravel())).astype("f4")

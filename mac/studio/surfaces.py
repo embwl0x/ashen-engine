@@ -6,6 +6,7 @@ import math
 import numpy as np
 from ashen_core import Mesh
 from .sculpt import triangle_count
+from .threads import together
 from . import ways
 from .world import grid, settle
 
@@ -240,7 +241,7 @@ class Refinement:
     def seen(self, scene, camera, chosen):
         """Sculptures in as many points as this camera can show. `chosen` keeps what was picked for one frame, so all its poses match."""
         m = camera.matrix(1.)
-        across, depth = np.linalg.norm(m[1, :3])*self.height/2, m[3]
+        across, depth, ask = np.linalg.norm(m[1, :3])*self.height/2, m[3], {}
         for k, obj in enumerate(scene.objects):
             code = getattr(obj.material,"matter",0)
             if code and not hasattr(obj,"records") and not hasattr(obj.mesh,"surface") and not getattr(obj,"floor",False) and not hasattr(obj.mesh,"wrap"):
@@ -265,10 +266,14 @@ class Refinement:
                 chosen[k] = float((np.maximum(near, 0)/np.linalg.norm(M[:,:,:3], axis=1).max(1)).min(initial=np.inf)/across)
             # A ribbon covers several hairs at camera distance. Keep it about one pixel wide.
             strand = getattr(scene,"daylight",0) and getattr(obj.mesh,"alive",0)==11
-            mesh = obj.mesh.seen(chosen[k]*(4 if strand else 1))
-            if mesh is not obj.mesh:
-                obj = scene.objects[k] = copy(obj)
-                obj.mesh = mesh
+            ask.setdefault(id(getattr(obj.mesh,"rest",obj.mesh)),[]).append((k,obj,chosen[k]*(4 if strand else 1)))
+        # The parts of a sculpture side by side, poses of the same part one after another. Once laid out they are only looked up.
+        new = any("made" not in vars(getattr(some[0][1].mesh,"rest",some[0][1].mesh)) for some in ask.values())
+        for some in (together if new else map)(lambda some: [(k,obj,obj.mesh.seen(dot)) for k,obj,dot in some],ask.values()):
+            for k,obj,mesh in some:
+                if mesh is not obj.mesh:
+                    scene.objects[k] = copy(obj)
+                    scene.objects[k].mesh = mesh
 
     @staticmethod
     def cut(obj, kind, tube, scale, count, steps, remaining, many):

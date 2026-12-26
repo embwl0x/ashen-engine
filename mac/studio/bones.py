@@ -3,8 +3,9 @@
 A skeleton is a set of named limbs. A limb is a line of joints that grows on another limb, and the
 one that grows on nothing is the trunk. Every point of a body follows the bones it lies along, so
 skin, clothes, hair, horns and eyes all move by the same rule."""
-from concurrent.futures import ThreadPoolExecutor
 from copy import copy
+import ctypes as ct
+from functools import partial
 from hashlib import sha256
 import json
 
@@ -16,10 +17,11 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial.transform import Rotation
 
 from ashen_core import Mesh
+from .clay import _at, _native
 from .moves import Mover, steered
 from .sculpt import rotate
+from .threads import batches, together
 
-POOL = ThreadPoolExecutor()
 SPAN = 6                                         # samples between two joints
 BIND = np.dtype([("weight", "u2", 4), ("bone", "u1", 4), ("middle", "f4", 3), ("loose", "f4"), ("fall", "f2"), ("own", "u2")])      # CoreBind in Core.metal
 smooth = lambda a, b, x: (lambda t: t*t*(3-2*t))(np.clip((x-a)/(b-a), 0, 1))
@@ -41,13 +43,9 @@ class Limb:
 
     def near(self, p):
         """Distance to the surface and how far along the line, in joints, each point is."""
-        x, y, z = (np.asarray(p, "f4")*self.stretch.astype("f4")).T; a, r = (self.line*self.stretch).astype("f4"), self.wide.astype("f4")
-        d, along = np.full(len(x), 1e9, "f4"), np.zeros(len(x), "f4")
-        for k in range(len(a)-1):
-            v = a[k+1]-a[k]; i, j, l = x-a[k, 0], y-a[k, 1], z-a[k, 2]
-            t = np.minimum(np.maximum((i*v[0]+j*v[1]+l*v[2])*np.float32(1/max(float(v @ v), 1e-12)), 0), 1)
-            i -= t*v[0]; j -= t*v[1]; l -= t*v[2]; e = np.sqrt(i*i+j*j+l*l)-(r[k]+(r[k+1]-r[k])*t)
-            m = e < d; d = np.where(m, e, d); along = np.where(m, (k+t)/SPAN, along)
+        p, a, r = np.ascontiguousarray(p, "f4"), (self.line*self.stretch).astype("f4"), self.wide.astype("f4"); v = np.diff(a, axis=0); d, along = np.empty(len(p), "f4"), np.empty(len(p), "f4")
+        line = np.column_stack((a[:-1], v, r[:-1], np.diff(r), np.float32([1/max(float(q @ q), 1e-12) for q in v]))); stretch = self.stretch.astype("f4")
+        _native().ashen_limb_near(_at(line), len(line), ct.c_float(SPAN), _at(p), ct.c_int64(len(p)), _at(stretch), _at(d), _at(along))
         return d*np.float32(min(1, self.flat*1.2)), along
 
 
@@ -59,6 +57,14 @@ class Skeleton:
         self.limbs, self.height = limbs, height; self.named = {l.name: i for i, l in enumerate(limbs)}
         self.up = [self.named[l.on] if l.on else -1 for l in limbs]
         self.order = sorted(range(len(limbs)), key=self.depth); self.start = np.cumsum([0]+[max(1, len(l.joints)-1) for l in limbs]); return self
+
+    def bare(self):
+        """The bones without the body on them, which is all a move needs and little to hand to another process."""
+        s = Skeleton(); s.__dict__.update({k: v for k, v in self.__dict__.items() if k in ("limbs", "height", "named", "up", "order", "start", "stance", "palms")}); return s
+
+    def __getstate__(self):
+        """What it finds out as it moves stays here: it is soon made again, and it may grow while it is being packed."""
+        return {k: v for k, v in self.__dict__.copy().items() if k not in ("_mover", "_grown")}
 
     def depth(self, i):
         d = 0
@@ -203,6 +209,24 @@ def blown(wind, t):
 
 
 # ---- which bones move which points --------------------------------------------------------
+def spreads(start, ups, limbs, own, axes, places, label, flow, inside, rounds, reach, b):
+    """How far the hold of bone b runs through the flesh round it: the box it stays in and how strong it is there."""
+    limb = int(np.searchsorted(start, b, "right")-1); kin = {limb}; up = limb
+    for _ in range(2):
+        up = ups[up] if up >= 0 else -1
+        if up >= 0: kin.add(up)
+    for i in own:
+        j = ups[i]
+        if j == limb or j >= 0 and ups[j] == limb: kin.add(int(i))
+    at = np.argwhere(places == b); a, z = np.maximum(at.min(0)-reach, 0), np.minimum(at.max(0)+reach+1, places.shape); box = tuple(slice(i, j) for i, j in zip(a, z))
+    open_ = np.isin(label[box], [k for k, i in enumerate(own) if int(i) in kin]); l = limbs[limb]
+    if l.on: q = np.stack(np.meshgrid(*(axes[k][a[k]:z[k]] for k in range(3)), indexing="ij"), -1); open_ |= inside[box] & (np.linalg.norm(q-l.joints[0], axis=-1) < 2*l.reach)
+    ends = [np.flatnonzero(open_.any(k))[[0, -1]] for k in ((1, 2), (0, 2), (0, 1))]; tight = tuple(slice(i, j+1) for i, j in ends); open_ = open_[tight]      # nothing gets out of what is open
+    box = tuple(slice(b.start+t.start, b.start+t.stop) for b, t in zip(box, tight)); w, f = np.ascontiguousarray(places[box] == b, "f4"), np.ascontiguousarray(flow[box]*open_, "f4"); dims = np.array(w.shape, "i8")
+    _native().ashen_clay_spread(_at(w), _at(f), _at(dims), rounds)
+    return box, w
+
+
 class Binding:
     """How much of every bone there is at every place in and around a body.
 
@@ -226,38 +250,20 @@ class Binding:
         s = self.s; mid = np.round(lo/h)*h; n = np.ceil((hi-mid)/h).astype(int)+1; axes = [mid[k]+h*np.arange(n[k]) for k in range(3)]; grid = np.stack(np.meshgrid(*axes, indexing="ij"), -1).reshape(-1, 3).astype("f4")
         d = solid(grid, 3*h).reshape(n); inside = d < 0; inside |= (d < .87*h) & ~binary_dilation(inside)       # a sheet thinner than the grid still counts
         P = grid[inside.ravel()]; far = np.empty((len(own), len(P)), "f4"); along = np.empty_like(far)
-        def one(k): far[k], along[k] = s.limbs[own[k]].near(P)
-        list(POOL.map(one, range(len(own)))); who = far.argmin(0); u = along[who, np.arange(len(P))]; own = np.array(own); count = np.array([max(1, len(s.limbs[i].joints)-1) for i in own])
+        for k in range(len(own)): far[k], along[k] = s.limbs[own[k]].near(P)
+        who = far.argmin(0); u = along[who, np.arange(len(P))]; own = np.array(own); count = np.array([max(1, len(s.limbs[i].joints)-1) for i in own])
         bone = s.start[own[who]]+np.minimum(np.floor(u).astype(int), count[who]-1); wide = np.array([np.interp(u[who == k], np.arange(len(s.limbs[i].wide))/SPAN, s.limbs[i].wide).astype("f4") if (who == k).any() else 0 for k, i in enumerate(own)], object); r = np.empty(len(P), "f4")
         for k in range(len(own)): r[who == k] = wide[k]
         spread = np.zeros(n, "f4"); spread[inside] = np.clip(.52*r*np.array([min(1, s.limbs[i].flat*1.1) for i in own])[who], .8*h, None); rounds = int(np.clip(np.ceil(3.2*(spread.max()/h)**2), 6, 260)); flow = np.minimum(spread**2/(2*h*h*rounds), .166).astype("f4")
         label = np.full(n, -1); label[inside] = who; names = np.unique(bone); out = {}
         places = np.full(n, -1); places[inside] = bone; index = distance_transform_edt(~inside, return_distances=False, return_indices=True)
 
-        def spreads(b):
-            limb = int(np.searchsorted(s.start, b, "right")-1); kin = {limb}; up = limb
-            for _ in range(2):
-                up = s.up[up] if up >= 0 else -1
-                if up >= 0: kin.add(up)
-            for i in own:
-                j = s.up[i]
-                if j == limb or j >= 0 and s.up[j] == limb: kin.add(int(i))
-            at = np.argwhere(places == b); reach = int(3.2*spread.max()/h)+2; a, z = np.maximum(at.min(0)-reach, 0), np.minimum(at.max(0)+reach+1, n); box = tuple(slice(i, j) for i, j in zip(a, z))
-            open_ = np.isin(label[box], [k for k, i in enumerate(own) if int(i) in kin]); l = s.limbs[limb]
-            if l.on: q = np.stack(np.meshgrid(*(axes[k][a[k]:z[k]] for k in range(3)), indexing="ij"), -1); open_ |= inside[box] & (np.linalg.norm(q-l.joints[0], axis=-1) < 2*l.reach)
-            w = (places[box] == b).astype("f4"); f = flow[box]*open_; ties = []
-            for k in range(3):                                          # what crosses from one cell to the next, only through flesh
-                i, j = [slice(None)]*3, [slice(None)]*3; i[k], j[k] = slice(1, None), slice(None, -1); i, j = tuple(i), tuple(j); ties.append((i, j, np.minimum(f[i], f[j])*(open_[i] & open_[j])))
-            for _ in range(rounds):
-                add = np.zeros_like(w)
-                for i, j, g in ties: q = g*(w[i]-w[j]); add[j] += q; add[i] -= q
-                w += add
-            return b, box, w
-        for b, box, w in POOL.map(spreads, names): full = np.zeros(n, "f4"); full[box] = w; out[int(b)] = full
+        reach = int(3.2*spread.max()/h)+2; alike = partial(spreads, s.start, s.up, s.limbs, own, axes, places, label, flow, inside, rounds, reach)
+        for b, (box, w) in zip(names, together(alike, names)): full = np.zeros(n, "f4"); full[box] = w; out[int(b)] = full
         total = np.maximum(sum(out.values()), 1e-6); soft = ~inside
 
         def beyond(b): w = (out[b]/total)[tuple(index)]; g = gaussian_filter(w, 1.); return b, np.where(soft, g, w).astype("f4")      # cloth and hair outside follow the flesh nearest to them
-        return dict(POOL.map(beyond, names)), mid, h
+        return dict(together(beyond, names)), mid, h
 
     @staticmethod
     def sample(level, p, bones=None):
@@ -265,7 +271,7 @@ class Binding:
 
     def weights(self, p):
         """The four bones that move each point the most, and how they share it."""
-        W = np.zeros((len(p), self.s.start[-1]), "f4"); cut = [slice(i, i+60000) for i in range(0, len(p), 60000)]
+        W = np.zeros((len(p), self.s.start[-1]), "f4")
 
         def some(c):
             q, w = p[c], W[c]
@@ -286,7 +292,7 @@ class Binding:
                     if l.kind == "wing": U, u = out[l.name]; far = np.maximum(np.maximum(U[:-1]-u[:, None], u[:, None]-np.r_[U[1:-1], np.inf]), 0)/(U[-1]/(len(U)-1)); k.append(np.exp(-far/.4)); continue
                     a, b = l.joints[:-1], l.joints[1:]; d = np.linalg.norm(v[:, None]-(a+b)/2, axis=2); near = np.exp(-(d-d.min(1, keepdims=True))/(.5*np.linalg.norm(b-a, axis=1).mean())); k.append(near/near.sum(1, keepdims=True)*np.exp(-past/.4)[:, None])
                 k = np.concatenate(k, 1); w[np.ix_(some_, held)] = have[some_, None]*k/np.maximum(k.sum(1, keepdims=True), 1e-12)
-        list(POOL.map(some, cut)); return W
+        together(some, batches(len(p), 30000)); return W
 
     def bind(self, p, W=None, loose=0., whole=None, middle=None, fall=0., own=.5, bends=None):
         """Everything the GPU needs to move these points. `whole` numbers pieces that are too hard to bend,
@@ -296,12 +302,15 @@ class Binding:
         if whole is not None:
             n = whole.max()+1; size = np.maximum(np.bincount(whole, minlength=n), 1); mean = np.stack([np.bincount(whole, W[:, b], n) for b in range(W.shape[1])], 1)/size[:, None]; stiff = ~(self.jointed(p, whole, n, mean) if bends is None else bends); some = stiff[whole]; W = W.copy(); W[some] = mean[whole[some]]
         if W.shape[1] < 4: W = np.pad(W, ((0, 0), (0, 4-W.shape[1])))
-        top = np.argpartition(-W, 3, axis=1)[:, :4]; w = np.take_along_axis(W, top, 1); w = w-np.partition(W, -5, axis=1)[:, -5:-4] if W.shape[1] > 4 else w; w[w < .002] = 0;   # what the fifth has is taken off the four, so none ever drops out at once
-        w /= np.maximum(w.sum(1, keepdims=True), 1e-6)
-        A, B = self.ends(); top = np.minimum(top, len(A)-1); out = np.zeros(len(p), BIND); out["bone"] = top; out["weight"] = np.round(w*65535); c = np.zeros((len(p), 3), "f4")
-        for k in range(4):                                               # the middle of the limb beside each point
-            a, v = A[top[:, k]], (B-A)[top[:, k]]; u = np.clip(((p-a)*v).sum(1)/np.maximum((v*v).sum(1), 1e-9), 0, 1)[:, None]; c += w[:, k:k+1]*(a+u*v)
-        out["middle"] = c if middle is None else np.where(np.isfinite(middle), middle, c); out["loose"] = loose; out["fall"] = fall; out["own"] = np.round(np.multiply(own, 65535)); return out
+        A, B = self.ends(); out = np.zeros(len(p), BIND); middle = None if middle is None else np.broadcast_to(middle, p.shape)
+
+        def some(c):
+            q, v = p[c], W[c]; top = np.argpartition(-v, 3, axis=1)[:, :4]; w = np.take_along_axis(v, top, 1); w = w-np.partition(v, -5, axis=1)[:, -5:-4] if v.shape[1] > 4 else w; w[w < .002] = 0;   # what the fifth has is taken off the four, so none ever drops out at once
+            w /= np.maximum(w.sum(1, keepdims=True), 1e-6); top = np.minimum(top, len(A)-1); out["bone"][c] = top; out["weight"][c] = np.round(w*65535); m = np.zeros((len(q), 3), "f4")
+            for k in range(4):                                           # the middle of the limb beside each point
+                a, v = A[top[:, k]], (B-A)[top[:, k]]; u = np.clip(((q-a)*v).sum(1)/np.maximum((v*v).sum(1), 1e-9), 0, 1)[:, None]; m += w[:, k:k+1]*(a+u*v)
+            out["middle"][c] = m if middle is None else np.where(np.isfinite(middle[c]), middle[c], m)
+        together(some, batches(len(p), 30000)); out["loose"] = loose; out["fall"] = fall; out["own"] = np.round(np.multiply(own, 65535)); return out
 
     def ends(self):
         A, B = [], []

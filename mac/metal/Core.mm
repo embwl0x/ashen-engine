@@ -10,6 +10,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <deque>
+#include <functional>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -17,11 +20,27 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+#include <sys/sysctl.h>
+#include <sys/time.h>
 #include "Turns.h"
 
 namespace {
 
-constexpr NSUInteger sunLevels = 6, viewBytes = (3 * 16 + 14 * 4 + sunLevels * 4 + 64 * 16) * sizeof(float);
+// When the chip had work of this process, in seconds of the clock every process shares.
+struct Worked {
+    std::mutex gate;
+    std::vector<std::pair<double, double>> spans;
+    static Worked &shared() { static auto *one = new Worked; return *one; }
+    void add(double from, double to) {
+        std::lock_guard<std::mutex> hold(gate);
+        if (!spans.empty() && from <= spans.back().second) spans.back().second = std::max(to, spans.back().second);
+        else spans.emplace_back(from, to);
+        if (spans.size() > 65536) spans.clear();       // nobody asks
+    }
+};
+
+constexpr NSUInteger sunLevels = 6, viewBytes = (3 * 16 + 15 * 4 + sunLevels * 4 + 64 * 16) * sizeof(float);
+constexpr NSUInteger natureCount = viewBytes / sizeof(float) - 4; // rows for fire, smoke, water and weather, after those of the towns
 enum Features : unsigned { Trace = 1, Bounce = 2, Linear = 4, PQ = 8, Film = 16, Accumulate = 32 };
 constexpr MTLPixelFormat depthFormat = MTLPixelFormatDepth32Float;
 constexpr MTLPixelFormat slopeFormat = MTLPixelFormatRG16Float;
@@ -167,7 +186,6 @@ template <class Body> void spread(size_t count, size_t grain, const Body &body) 
 struct CoreRenderer {
     id<MTLDevice> device;
     id<MTLCommandQueue> queue;
-    id<MTLLibrary> library;
     NSString *shaders;
     id<MTLDepthStencilState> depthWrite[2], depthMatch[2], depthRead[2], leafMatch;
     std::unordered_map<int, id<MTLComputePipelineState>> air; // light that shows in the air, for each kind of pose
@@ -186,6 +204,11 @@ struct CoreRenderer {
     static constexpr unsigned outputs = 3;
     Buffer readback[outputs];
     Command pending[outputs];
+    uint64_t until[outputs];   // the last draw that went into each
+    // Every buffer not yet seen to have ended well, in order. An upload remembers what to send again.
+    struct Sent { uint64_t serial; Command cmd; void (^upload)(id<MTLBlitCommandEncoder>); };
+    std::deque<Sent> sent;
+    bool split = false;        // send each stretch of a sample by itself, for a frame that was cut off twice
     NSUInteger width, height, samples, outWidth, outHeight;
     const unsigned flags;
     MTLPixelFormat colorFormat;
@@ -198,7 +221,7 @@ struct CoreRenderer {
     unsigned mask = 0;
     std::vector<float> weather;
     unsigned spacing = 1;
-    Pipeline daySky;
+    Pipeline daySky, natSky[4];
     id<MTLComputePipelineState> meter;
     Texture travel, travelMS;
     id<MTLComputePipelineState> shutter;
@@ -229,7 +252,12 @@ struct CoreRenderer {
     // Command buffers complete in order, so one counter covers every resource.
     uint64_t serial = 0, names = 0;
     std::shared_ptr<std::atomic<uint64_t>> finished = std::make_shared<std::atomic<uint64_t>>(0);
-    std::shared_ptr<std::atomic<bool>> broken = std::make_shared<std::atomic<bool>>(false);
+    bool broken = false;
+    bool begun = false;       // the chip has been through the first maps of the sun
+    // Trees of rays built while the frame before is still under way make films differ from run to run. Metal tracks
+    // everything here and no memory of ours is written by the one and read by the other. So a build waits for that frame.
+    id<MTLSharedEvent> ended;
+    uint64_t lastEnded = 0;   // the serial the last whole frame will leave in it
     dispatch_semaphore_t slots = dispatch_semaphore_create(inFlight);
     static constexpr long inFlight = 8;
 
@@ -257,6 +285,8 @@ struct CoreRenderer {
     // drop pixels, and the GPU lights every hidden layer of code that might. Solid
     // code has no such line, so it lights only what the camera sees.
     static constexpr int anyTag = 64, porous = 128, living = 256; // living kinds count from 1 to 4 above the rest
+    static constexpr int smoky = 2048; // smoke mixes itself over what is behind it, late, and hides nothing from depth
+    static constexpr int nature = std::numeric_limits<int>::min(); // the air holds fire, smoke or weather, or there is open water
     // Pictures are read by code of their own as well. A shot without any keeps the code it always had.
     static constexpr int painted = 4096, among = 8192, veil = 16384; // it has pictures, another thing has, light passes it
     // Lamps throw shadows, for which rays are needed. A shot without lamps keeps its lighter code.
@@ -269,20 +299,21 @@ struct CoreRenderer {
     static constexpr int city = 16777216, matter = 33554432, growth = 67108864, folk = 536870912;
     static constexpr int foliage = 1073741824; // rays can meet leaves
     static constexpr int day = 134217728, solar = 268435456; // day stores faces for the bounce pass, solar also lights mirrors
-    static constexpr int alive(int kind) { return (kind & (painted - 1))/living; }
+    static constexpr int alive(int kind) { return (kind & (smoky - 1))/living; }
     int added = 0;            // what this frame adds to every kind
     int grounded = 0;         // and to the layers of a place, once something is there to throw a shadow or a light on them
     int adds(int kind, bool reflected) const { return (added | (kind & scenery ? grounded : 0)) & (reflected ? ~(beyond | day) : ~0); }
     int special(const Object &o, const Paint *paint, const Worn *worn = nullptr) const {
         const float tag = o.turn[11];
         return (tagged && tag >= 0 && tag < 64 && tag == std::floor(tag) ? int(tag) : anyTag)
-             + (o.finish[2] >= 32.f ? matter : 0) + (o.smoke ? porous : 0) + (o.finish[2] == -20.f ? city : o.finish[2] == -22.f ? growth : o.finish[2] == -21.f ? folk : 0)
+             + (o.finish[2] >= 32.f ? matter : 0) + (o.smoke ? porous | smoky : 0) + (o.finish[2] == -20.f ? city : o.finish[2] == -22.f ? growth : o.finish[2] == -21.f ? folk : 0)
              + (o.finish[2] < -8.5f && o.finish[2] > -13.5f ? living*int(-o.finish[2]-7.5f) : 0)
              + (paint ? painted + (paint->veil ? veil : 0) : 0) + (worn ? dressed : 0)
              + (paint && o.finish[2] < -7.5f && o.finish[2] > -8.5f ? scenery : 0);
     }
 
-    id<MTLLibrary> compile(int kind = anyTag, bool depthOnly = false) {
+    // What goes into the code of a kind.
+    MTLCompileOptions *recipe(int kind, bool depthOnly, bool compute = false) const {
         auto options = [MTLCompileOptions new];
         NSMutableDictionary *macros = [@{
             @"ASHEN_RT": @(flags & Trace || kind & lamplit ? 1 : 0), @"ASHEN_TRACE": @((flags & Trace) != 0 ? 1 : 0), @"ASHEN_GI": @(flags & Bounce || kind & day ? 1 : 0),
@@ -309,29 +340,79 @@ struct CoreRenderer {
         macros[@"ASHEN_COAT"] = @(kind & glossed ? 1 : 0);
         macros[@"ASHEN_BEYOND"] = @(kind & beyond ? 1 : 0);
         macros[@"ASHEN_SHINING"] = @(kind & shining ? 1 : 0);
+        macros[@"ASHEN_SMOKE"] = @(kind & smoky ? 1 : 0);
         macros[@"ASHEN_MANY"] = @(kind & many ? 1 : 0);
+        macros[@"ASHEN_NATURE"] = @(kind & nature ? 1 : 0);
         if (depthOnly) macros[@"ASHEN_HIDDEN"] = @1;
+        if (compute) macros[@"ASHEN_KERNEL"] = @1;
         options.preprocessorMacros = macros;
+        // What macOS 13 speaks. Unasked, the newest one is used, whose built-in picture types take a second to read for every variant.
+        options.languageVersion = MTLLanguageVersion3_0;
         options.preserveInvariance = alive(kind) || (kind & growth);
-        NSError *error = nil;
-        id<MTLLibrary> result = [device newLibraryWithSource:shaders options:options error:&error];
-        check(result, "Could not compile Core.metal", error);
+        return options;
+    }
+
+    // Built from the source once, however many ask for it at the same moment.
+    struct Once { std::once_flag done; id<MTLLibrary> library; std::string failed; };
+    std::mutex making;
+    std::map<std::string, std::shared_ptr<Once>> libraries;
+    id<MTLLibrary> compile(const std::string &key, MTLCompileOptions *options) {
+        std::shared_ptr<Once> one;
+        {
+            std::lock_guard<std::mutex> hold(making);
+            auto &found = libraries[key];
+            if (!found) found = std::make_shared<Once>();
+            one = found;
+        }
+        std::call_once(one->done, [&] {
+            NSError *error = nil;
+            one->library = [device newLibraryWithSource:shaders options:options error:&error];
+            if (!one->library) one->failed = error ? plainly(error.localizedDescription) : "Could not compile Core.metal";
+        });
+        if (!one->library) throw std::runtime_error(one->failed);
+        return one->library;
+    }
+
+    // What has been built is kept on disk under everything that went into it, and serves every later start and every copy of
+    // Ashen with the same shader. A file holds the library and the code for this chip, so loading it needs no compiler.
+    NSString *cache;
+    struct Kept { id<MTLLibrary> library; id<MTLBinaryArchive> code; NSURL *file; };
+    // `way` is how much of the code its parts share, see SHARED_TRACE. Whichever could be built is kept under the same name.
+    Kept kept(NSString *functions, int kind, bool depthOnly, int way = 0, bool compute = false) {
+        auto options = recipe(kind, depthOnly, compute);
+        NSMutableString *words = [NSMutableString stringWithFormat:@"%lu %d", (unsigned long)options.languageVersion, options.preserveInvariance];
+        for (NSString *name in [options.preprocessorMacros.allKeys sortedArrayUsingSelector:@selector(compare:)])
+            [words appendFormat:@" %@=%@", name, options.preprocessorMacros[name]];
+        uint64_t hash = 1469598103934665603ull;
+        for (const char *c = words.UTF8String; *c; ++c) hash = (hash ^ uint8_t(*c)) * 1099511628211ull;
+        Kept result;
+        result.file = [NSURL fileURLWithPath:[cache stringByAppendingFormat:@"-%@-%016llx.metallib", functions, hash]];
+        auto d = [MTLBinaryArchiveDescriptor new];
+        d.url = result.file;
+        result.code = [device newBinaryArchiveWithDescriptor:d error:nullptr];
+        if (result.code && !way) result.library = [device newLibraryWithURL:result.file error:nullptr];
+        if (result.library) utimes(result.file.fileSystemRepresentation, nullptr); // what was used longest ago goes first
+        else {
+            if (way) {
+                [words appendFormat:@" way %d", way];
+                auto macros = [options.preprocessorMacros mutableCopy];
+                macros[@"ASHEN_WAY"] = @(way);
+                options.preprocessorMacros = macros;
+            }
+            result.library = compile(words.UTF8String, options);
+            result.code = nil;
+        }
         return result;
     }
 
     // Metal checks the full pipeline descriptor on a hit. A miss or a read-only cache still draws.
-    NSString *cache;
-    void archive(NSString *name, MTLRenderPipelineDescriptor *draw, MTLComputePipelineDescriptor *work = nil) {
-        auto file = [NSURL fileURLWithPath:[cache stringByAppendingFormat:@"-%@.metallib",name]];
-        auto d = [MTLBinaryArchiveDescriptor new];
-        d.url = file;
-        auto saved = [device newBinaryArchiveWithDescriptor:d error:nullptr];
+    void keep(const Kept &from, MTLRenderPipelineDescriptor *draw, MTLComputePipelineDescriptor *work = nil) {
+        auto saved = from.code;
         if (!saved) {
-            d.url = nil;
-            saved = [device newBinaryArchiveWithDescriptor:d error:nullptr];
+            saved = [device newBinaryArchiveWithDescriptor:[MTLBinaryArchiveDescriptor new] error:nullptr];
             if (!(draw ? [saved addRenderPipelineFunctionsWithDescriptor:draw error:nullptr] : [saved addComputePipelineFunctionsWithDescriptor:work error:nullptr])) return;
-            NSURL *temp = [file URLByAppendingPathExtension:NSUUID.UUID.UUIDString];
-            if ([saved serializeToURL:temp error:nullptr]) std::rename(temp.fileSystemRepresentation,file.fileSystemRepresentation);
+            NSURL *temp = [from.file URLByAppendingPathExtension:NSUUID.UUID.UUIDString];
+            if ([saved serializeToURL:temp error:nullptr]) std::rename(temp.fileSystemRepresentation,from.file.fileSystemRepresentation);
         }
         if (draw) draw.binaryArchives = @[saved];
         else work.binaryArchives = @[saved];
@@ -341,9 +422,6 @@ struct CoreRenderer {
                       int kind = anyTag, bool depthOnly = false) {
         auto desc = [MTLRenderPipelineDescriptor new];
         desc.label = kind == anyTag || !fragment ? fragment ?: vertex : [fragment stringByAppendingFormat:@" kind %d", kind];
-        id<MTLLibrary> from = kind == anyTag ? library : compile(kind, depthOnly);
-        desc.vertexFunction = [from newFunctionWithName:vertex];
-        desc.fragmentFunction = fragment ? [from newFunctionWithName:fragment] : nil;
         desc.colorAttachments[0].pixelFormat = format;
         if (depthOnly) desc.colorAttachments[0].writeMask = MTLColorWriteMaskNone;
         if (kind & shining) {
@@ -351,10 +429,16 @@ struct CoreRenderer {
             light.blendingEnabled = YES;
             light.sourceRGBBlendFactor = light.destinationRGBBlendFactor = MTLBlendFactorOne;
             light.writeMask = MTLColorWriteMaskAll & ~MTLColorWriteMaskAlpha; // the mask of what lies behind it stays
+        } else if (kind & smoky) {
+            auto air = desc.colorAttachments[0];
+            air.blendingEnabled = YES;
+            air.sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+            air.destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+            air.writeMask = MTLColorWriteMaskAll & ~MTLColorWriteMaskAlpha;
         }
         if ((flags & Bounce || kind & day) && format == colorFormat) {
             desc.colorAttachments[1].pixelFormat = MTLPixelFormatRGBA16Float;
-            if (depthOnly || kind & shining || [fragment isEqualToString:@"coreSky"])
+            if (depthOnly || kind & (shining | smoky) || [fragment isEqualToString:@"coreSky"])
                 desc.colorAttachments[1].writeMask = MTLColorWriteMaskNone;
         }
         if (kind & day) {
@@ -366,8 +450,15 @@ struct CoreRenderer {
         desc.depthAttachmentPixelFormat = depthFormat;
         desc.rasterSampleCount = count;
         NSError *error = nil;
-        archive([NSString stringWithFormat:@"%@-%@-%d-%d-%lu",vertex,fragment,kind,depthOnly,count],desc);
-        Pipeline result = [device newRenderPipelineStateWithDescriptor:desc error:&error];
+        Pipeline result = nil;
+        for (int way = 0; !result && way < (kind & solar ? 4 : 1); ++way) {
+            const Kept from = kept([NSString stringWithFormat:@"%@-%@-%lu", vertex, fragment, count], kind, depthOnly, way);
+            desc.vertexFunction = [from.library newFunctionWithName:vertex];
+            desc.fragmentFunction = fragment ? [from.library newFunctionWithName:fragment] : nil;
+            desc.binaryArchives = nil;
+            keep(from, desc);
+            result = [device newRenderPipelineStateWithDescriptor:desc error:&error];
+        }
         check(result, "Could not create Core render pipeline", error);
         return result;
     }
@@ -377,41 +468,102 @@ struct CoreRenderer {
     bool depthFirst(int kind) const { return alive(kind) || (!veiled && (kind & growth) && !(kind & shining)); }
     int depthKind(const Run &run, int add) const { return (veiled ? run.kind | (add & porous) : anyTag + alive(run.kind)*living + (run.kind & growth)) | (daylight && !(add & porous) ? day : 0); }
 
-    // Build what this pose needs and has not been drawn before, all at once.
-    void buildSurfaces(bool reflected, const std::vector<Run> &drawn) {
-        auto &built = surfaces[reflected];
-        std::vector<int> missing, unseen;
-        for (const auto &run : drawn) {
-            const int kind = run.kind | adds(run.kind, reflected) | (reflected ? porous : 0);
-            if (built.try_emplace(kind).second) missing.push_back(kind);
-        }
-        for (const auto &run : drawn)
-            if (depthFirst(run.kind))
-                if (const int kind = depthKind(run, reflected ? porous : 0); hidden[reflected].try_emplace(kind).second) unseen.push_back(kind);
-        const size_t lit = missing.size(), all = lit + unseen.size();
-        missing.insert(missing.end(), unseen.begin(), unseen.end());
-        std::vector<Pipeline> made(missing.size());
-        std::vector<std::string> errors(missing.size());
-        const NSUInteger count = reflected ? 1 : samples;
-        Pipeline __strong *into = made.data();
-        std::string *failed = errors.data();
-        const int *kinds = missing.data();
-        const bool see = veiled;
-        if (missing.size())
-            dispatch_apply(missing.size(), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) {
+    // Whatever is about to be drawn with and has not been built is asked for at once, so the wait is that of the slowest.
+    using Jobs = std::map<const void *, std::function<void()>>; // by where it goes, so nothing is asked for twice
+    template <class Slot, class Make> static void want(Jobs &jobs, Slot &slot, Make make) {
+        if (!slot) jobs.emplace(&slot, [&slot, make] { slot = make(); });
+    }
+    static void build(const Jobs &jobs) {
+        std::vector<const std::function<void()> *> all;
+        for (const auto &job : jobs) all.push_back(&job.second);
+        std::mutex gate;
+        std::string failed;
+        std::mutex *one = &gate;
+        std::string *what = &failed;
+        const auto *list = all.data();
+        if (all.size())
+            dispatch_apply(all.size(), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) {
                 try {
-                    into[i] = pipeline(@"coreGeometry", i < lit || see ? @"coreSurface" : kinds[i] & growth ? @"leafDepth" : nil, colorFormat, count, kinds[i], i >= lit);
+                    (*list[i])();
                 } catch (const std::exception &e) {
-                    failed[i] = e.what();
+                    std::lock_guard<std::mutex> hold(*one);
+                    *what = e.what();
                 }
             });
-        for (size_t i = 0; i < all; ++i) {
-            auto &into_ = i < lit ? built : hidden[reflected];
-            if (made[i]) into_[missing[i]] = made[i];
-            else into_.erase(missing[i]);
+        if (!failed.empty()) throw std::runtime_error(failed);
+    }
+
+    void wantSurfaces(Jobs &jobs, bool reflected, const std::vector<Run> &runs) {
+        const NSUInteger count = reflected ? 1 : samples;
+        for (const auto &run : runs) {
+            const int kind = run.kind | adds(run.kind, reflected) | (reflected ? porous : 0);
+            want(jobs, surfaces[reflected][kind], [=] { return pipeline(@"coreGeometry", @"coreSurface", colorFormat, count, kind); });
+            if (!depthFirst(run.kind)) continue;
+            const int under = depthKind(run, reflected ? porous : 0);
+            want(jobs, hidden[reflected][under], [=] { return pipeline(@"coreGeometry", veiled ? @"coreSurface" : under & growth ? @"leafDepth" : nil, colorFormat, count, under, true); });
         }
-        for (const auto &e : errors)
-            if (!e.empty()) throw std::runtime_error(e);
+    }
+
+    int natural(bool mirrored) const { return mirrored ? 1 : daylight ? 2 : 0; }
+    int lightKind(bool lit) const { return anyTag | (lit ? day | solar : added & nature ? added & (nature | solar) : 0) | (samples > 1 ? many : 0) | (built ? lamplit | (grounded & (among | glazed | listed | foliage)) : 0); }
+
+    // Everything one frame draws with, once it is known what is in it and how it is lit.
+    void prepare(const float *view, bool reflected) {
+        started();
+        Jobs jobs;
+        if (daylight) {
+            want(jobs, daySky, [=] { return pipeline(@"coreBackground", @"coreSky", colorFormat, samples, anyTag | day); });
+            if (integrate && !(flags & Trace)) want(jobs, shutter, [=] { return kernel(@"coreShutter"); });
+            const int kind = lightKind(true);
+            want(jobs, air[kind], [=] { return kernel(@"coreIndirect", kind); });
+            want(jobs, air[~kind], [=] { return kernel(@"coreGather", kind); });
+        }
+        if (added & nature) for (bool mirrored : {false, true}) if (!mirrored || reflected)
+            want(jobs, natSky[natural(mirrored)], [=] { return pipeline(@"coreBackground", @"coreSky", colorFormat, mirrored ? 1 : samples, anyTag | nature | (daylight && !mirrored ? day : 0)); });
+        if (view[22*4+1] > 0 || added & nature) {
+            const int kind = lightKind(false);
+            want(jobs, air[kind], [=] { return kernel(@"coreAir", kind); });
+        }
+        for (const Run &run : casting) {
+            if (run.kind & growth) want(jobs, branchCaster, [=] { return pipeline(@"branchCaster", @"branchSlope", slopeFormat, 1, anyTag | growth); });
+            const int kind = run.kind;
+            if (kind & veil) want(jobs, veilCaster, [=] { return pipeline(@"coreVeilCaster", @"coreVeilSlope", slopeFormat, 1, kind); });
+        }
+        if (view[22*4+3] > 0 && flags & Film) want(jobs, meter, [=] { return kernel(@"coreMeter"); });
+        wantSurfaces(jobs, false, drawn);
+        if (added & beyond) wantSurfaces(jobs, true, passing);
+        if (reflected) {
+            wantSurfaces(jobs, true, drawn);
+            if (samples > 1) want(jobs, mirrorSky, [=] { return pipeline(@"coreBackground", @"coreSky", colorFormat, 1); });
+        }
+        build(jobs);
+        if (reflected && samples == 1) mirrorSky = sky;
+    }
+
+    // What every shot draws with is built while the first pose is still being made.
+    dispatch_group_t starting = dispatch_group_create();
+    std::string startFailed;
+    void start() {
+        dispatch_group_async(starting, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            try {
+                Jobs jobs;
+                want(jobs, caster, [=] { return pipeline(@"coreCaster", @"coreSlope", slopeFormat, 1); });
+                want(jobs, sky, [=] { return pipeline(@"coreBackground", @"coreSky", colorFormat, samples); });
+                if (!tagged) want(jobs, surfaces[0][anyTag], [=] { return pipeline(@"coreGeometry", @"coreSurface", colorFormat, samples); });
+                want(jobs, pack, [=] { return kernel(@"corePack"); });
+                if (scaler) want(jobs, marks, [=] { return kernel(@"coreMarks"); });
+                if (flags & Accumulate) want(jobs, integrate, [=] { return kernel(@"coreIntegrate"); });
+                if (flags & Film) want(jobs, highlights, [=] { return kernel(@"coreHighlights"); });
+                if (flags & Bounce) want(jobs, filter, [=] { return kernel(@"coreDenoise"); });
+                build(jobs);
+            } catch (const std::exception &e) {
+                startFailed = e.what();
+            }
+        });
+    }
+    void started() {
+        dispatch_group_wait(starting, DISPATCH_TIME_FOREVER);
+        if (!startFailed.empty()) throw std::runtime_error(startFailed);
     }
 
     CoreRenderer(unsigned w, unsigned h, unsigned size, unsigned count, const char *source,
@@ -428,15 +580,15 @@ struct CoreRenderer {
             throw std::runtime_error("Output exceeds this GPU's buffer limit");
         queue = [device newCommandQueue];
         check(queue, "Could not create Metal queue");
-        cache = [NSString stringWithFormat:@"%s-%llu-%u",folder,device.registryID,flags];
+        ended = [device newSharedEvent];
+        check(ended, "Could not create a Metal event");
+        char system[32] = "";                          // code made before an update of macOS no longer fits after it
+        size_t length = sizeof(system);
+        sysctlbyname("kern.osversion", system, &length, nullptr, 0);
+        cache = [NSString stringWithFormat:@"%s-%@-%s-%u", folder, [device.name stringByReplacingOccurrencesOfString:@" " withString:@"-"], system, flags];
         shaders = [NSString stringWithUTF8String:source];
         tagged = std::strstr(source, "tag = CORE_TAG(");
         veiled = std::strstr(source, "// ASHEN_VEILED");
-        library = compile();
-        caster = pipeline(@"coreCaster", @"coreSlope", slopeFormat, 1);
-        sky = pipeline(@"coreBackground", @"coreSky", colorFormat, samples);
-        if (!tagged) surfaces[0][anyTag] = pipeline(@"coreGeometry", @"coreSurface", colorFormat, samples);
-        pack = kernel(@"corePack");
         auto ds = [MTLDepthStencilDescriptor new];
         for (int i=0;i<2;++i) {
             ds.depthCompareFunction = i ? MTLCompareFunctionGreater : MTLCompareFunctionLess;
@@ -464,14 +616,12 @@ struct CoreRenderer {
             scaler = [desc newSpatialScalerWithDevice:device];
             check(scaler, "MetalFX could not create an HDR spatial scaler. Choose scale=native.");
             scaled = texture(colorFormat, ow, oh, 1, false, scaler.outputTextureUsage | MTLTextureUsageShaderWrite);
-            marks = kernel(@"coreMarks");
             scaler.inputContentWidth = w; scaler.inputContentHeight = h;
             scaler.outputTexture = scaled;
         }
         color = texture(colorFormat, w, h, 1, false, scaler.colorTextureUsage | MTLTextureUsageShaderWrite);
         if (flags & Accumulate) {
             average = texture(colorFormat,w,h,1,false,scaler.colorTextureUsage | MTLTextureUsageShaderWrite);
-            integrate = kernel(@"coreIntegrate");
         }
         if (flags & Film) {
             auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
@@ -480,15 +630,14 @@ struct CoreRenderer {
             desc.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
             glow = [device newTextureWithDescriptor:desc];
             check(glow, "Could not allocate highlight pyramid");
-            highlights = kernel(@"coreHighlights");
         }
         if (flags & Bounce) {
             bounceTargets();
-            filter = kernel(@"coreDenoise");
         }
         depth = texture(depthFormat, w, h, samples, true);
         if (samples > 1) msaa = texture(colorFormat, w, h, samples, true);
         dummy = texture(colorFormat, 1, 1);
+        start();
     }
 
     void bounceTargets() {
@@ -614,11 +763,33 @@ struct CoreRenderer {
     id<MTLComputePipelineState> kernel(NSString *name, int kind=anyTag) {
         NSError *error = nil;
         auto d = [MTLComputePipelineDescriptor new];
-        d.computeFunction = [kind==anyTag ? library : compile(kind) newFunctionWithName:name];
-        archive([name stringByAppendingFormat:@"-%d",kind],nil,d);
+        const Kept from = kept(name, kind, false, 0, true);
+        d.computeFunction = [from.library newFunctionWithName:name];
+        keep(from, nil, d);
         auto made = [device newComputePipelineStateWithDescriptor:d options:MTLPipelineOptionNone reflection:nullptr error:&error];
         check(made, "Could not create compute pipeline", error);
         return made;
+    }
+
+    // Copies and smaller sizes of pictures. Later work on this queue waits for them by itself.
+    using Filled = std::vector<std::pair<Buffer, Texture>>;
+    void fill(const Filled &pictures) {
+        upload(^(id<MTLBlitCommandEncoder> e) {
+            for (const auto &[from, t] : pictures) {
+                [e copyFromBuffer:from sourceOffset:0 sourceBytesPerRow:4*t.width sourceBytesPerImage:from.length sourceSize:MTLSizeMake(t.width,t.height,1)
+                        toTexture:t destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0,0,0)];
+                if (t.mipmapLevelCount > 1) [e generateMipmapsForTexture:t];
+            }
+        });
+    }
+    void upload(void (^encode)(id<MTLBlitCommandEncoder>)) {
+        Command cmd = [queue commandBuffer];
+        id<MTLBlitCommandEncoder> e = [cmd blitCommandEncoder];
+        check(e, "Could not encode pictures");
+        encode(e);
+        [e endEncoding];
+        [cmd commit];
+        sent.push_back({serial+1, cmd, encode});
     }
 
     // Up to four pictures of 8-bit RGBA, with every smaller size of each made here.
@@ -627,9 +798,7 @@ struct CoreRenderer {
         PaintRecord record = {};
         std::memcpy(record.numbers, numbers, sizeof(record.numbers));
         paint->veil = int(numbers[11]);
-        Command cmd = [queue commandBuffer];
-        id<MTLBlitCommandEncoder> e = [cmd blitCommandEncoder];
-        check(e, "Could not encode pictures");
+        Filled filled;
         for (int k = 0; k < 4; ++k) {
             if (!pixels[k]) continue;
             const NSUInteger w = sizes[2*k], h = sizes[2*k+1];
@@ -641,13 +810,10 @@ struct CoreRenderer {
             check(t, "Not enough memory for the pictures of this model");
             Buffer from = [device newBufferWithBytes:pixels[k] length:4*w*h options:MTLResourceStorageModeShared];
             check(from, "Not enough memory for the pictures of this model");
-            [e copyFromBuffer:from sourceOffset:0 sourceBytesPerRow:4*w sourceBytesPerImage:4*w*h sourceSize:MTLSizeMake(w,h,1)
-                    toTexture:t destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0,0,0)];
-            if (t.mipmapLevelCount > 1) [e generateMipmapsForTexture:t];
+            filled.emplace_back(from, t);
             record.pictures[k] = t.gpuResourceID;
         }
-        [e endEncoding];
-        [cmd commit];                                  // later work on this queue waits for it by itself
+        fill(filled);
         paint->record = [device newBufferWithBytes:&record length:sizeof(record) options:MTLResourceStorageModeShared];
         check(paint->record, "Not enough memory for the pictures of this model");
         Paint *key = paint.get();
@@ -663,9 +829,7 @@ struct CoreRenderer {
         std::memcpy(record.from, from, count*sizeof(record.from[0]));
         std::memcpy(record.even, even, count*wornSteps*sizeof(record.even[0]));
         std::memcpy(record.rings, rings, sizeof(record.rings));
-        Command cmd = [queue commandBuffer];
-        id<MTLBlitCommandEncoder> e = [cmd blitCommandEncoder];
-        check(e, "Could not encode pictures");
+        Filled filled;
         for (int k = 0; k < count; ++k) {
             const NSUInteger w = sizes[2*k], h = sizes[2*k+1];
             auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm_sRGB width:w height:h mipmapped:YES];
@@ -674,14 +838,11 @@ struct CoreRenderer {
             Texture t = [device newTextureWithDescriptor:desc];
             Buffer bytes = [device newBufferWithBytes:pixels[k] length:4*w*h options:MTLResourceStorageModeShared];
             check(t && bytes ? t : nil, "Not enough memory for the pictures of this figure");
-            [e copyFromBuffer:bytes sourceOffset:0 sourceBytesPerRow:4*w sourceBytesPerImage:4*w*h sourceSize:MTLSizeMake(w,h,1)
-                    toTexture:t destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0,0,0)];
-            if (t.mipmapLevelCount > 1) [e generateMipmapsForTexture:t];
+            filled.emplace_back(bytes, t);
             worn->pictures.push_back(t);
             record.pictures[k] = t.gpuResourceID;
         }
-        [e endEncoding];
-        [cmd commit];
+        fill(filled);
         worn->record = [device newBufferWithBytes:&record length:sizeof(record) options:MTLResourceStorageModeShared];
         check(worn->record, "Not enough memory for the pictures of this figure");
         Worn *key = worn.get();
@@ -1036,6 +1197,7 @@ struct CoreRenderer {
         const bool same = world.tree && worldCount == count && now.size() == traced.size() &&
                           !std::memcmp(now.data(), traced.data(), now.size()*sizeof(float));
         if (same) return;
+        [cmd encodeWaitForEvent:ended value:lastEnded];
         const bool refit = copies && world.tree && layout && worldCount==count && now.size()==traced.size();
         if (!refit || !std::isfinite(low)) changes.stable = ++changes.epoch;
         else {
@@ -1155,7 +1317,7 @@ struct CoreRenderer {
             const bool seen = !(casts[i] & Unseen);
             const bool shines = casts[i] & Shines;
             if (seen) extend(drawn, i, special(pose[i], paint, order[i]->wear ? order[i]->shared().worn : nullptr) + (shines ? shining : 0));
-            if (seen && !shines && (glass || (daylight && pose[i].smoke)) && casts[i] & Untraced) extend(passing, i, drawn.back().kind);
+            if (seen && !shines && (glass || (daylight && pose[i].smoke)) && casts[i] & Untraced) extend(passing, i, drawn.back().kind & ~smoky);
             const bool clear = glass && !(casts[i] & Untraced) && clears(pose[i].albedo[3]); // rays find its shadow, and what colour it is
             if (casts[i] & Casts && !clear) extend(casting, i, pose[i].finish[2] == -22.f ? anyTag | growth : paint && paint->veil ? anyTag | painted | veil : anyTag);
         }
@@ -1182,7 +1344,8 @@ struct CoreRenderer {
 
     void drawRuns(Encoder e, const std::vector<Run> &runs, MTLRenderStages stages,
                   const std::unordered_map<int, Pipeline> *byKind = nullptr, int add = 0,
-                  const uint8_t *within = nullptr, uint8_t bit = 0, const float *view = nullptr) {
+                  const uint8_t *within = nullptr, uint8_t bit = 0, const float *view = nullptr,
+                  Pipeline behind = nil) {
         [e useResources:vertexMemory.data() count:vertexMemory.size() usage:MTLResourceUsageRead stages:stages];
         if (!paintMemory.empty()) {
             [e useResources:paintMemory.data() count:paintMemory.size() usage:MTLResourceUsageRead
@@ -1240,9 +1403,10 @@ struct CoreRenderer {
                 if (depthFirst(run.kind)) send(run, hidden[(add & porous) != 0].at(depthKind(run, add))), people = true;
         // Light comes last, once everything that can stand in its way has.
         bool light = false;
-        for (int late = 0; late < 2; ++late)
+        for (int late = 0; late < 2; ++late) {
+        if (late && behind) backdrop(e, behind), current = behind;
         for (const auto &run : runs) {
-            if ((run.kind & shining) != (late ? shining : 0)) continue;
+            if (!!(run.kind & (shining | smoky)) != late) continue;
             if (late && !light) [e setDepthStencilState:depthRead[bool(added & solar)]], light = true;
             if (people && !late) [e setDepthStencilState:CoreRenderer::alive(run.kind) ? depthMatch[bool(added & solar)] : depthFirst(run.kind) ? leafMatch : depthWrite[bool(added & solar)]];
             Pipeline with = byKind ? byKind->at(run.kind | adds(run.kind, add & porous) | add) : run.kind & growth ? branchCaster : run.kind & veil ? veilCaster : caster;
@@ -1258,6 +1422,14 @@ struct CoreRenderer {
                 i = last;
             }
         }
+        }
+    }
+
+    // The sky comes after all that is solid, which hides most of it.
+    void backdrop(Encoder e, Pipeline with) {
+        [e setRenderPipelineState:with];
+        [e setDepthStencilState:depthMatch[bool(added & solar)]];
+        [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     }
 
     Encoder begin(Command cmd, Texture target, Texture z, Texture resolve, bool storeDepth, NSUInteger slice = 0) {
@@ -1302,13 +1474,15 @@ struct CoreRenderer {
     // centres and total powers, so a point can favour its nearest lights.
     struct Lamp { simd_float4 from, to, energy, aim; };
     static NSUInteger skyRows(const float *sky) { return 11+3*NSUInteger(sky[0])+2*NSUInteger(sky[1])+NSUInteger(sky[40]); }
+    // What stands in the air and the way of the camera follow them. Neither changes the light that is remembered.
+    static NSUInteger allRows(const float *sky) { return skyRows(sky)+NSUInteger(sky[-4])+NSUInteger(sky[42]); }
     Buffer lights;
     bool single = false;
     void sources(const float *view, Mesh *const *order, NSUInteger count) {
         const float *sky = view+viewBytes/4;
         size_t extra = view[90]+view[88];
         std::vector<Lamp> bulbs(extra);
-        if (extra) std::memcpy(bulbs.data(),view[90] ? sky+4*(skyRows(sky)+NSUInteger(sky[42])) : view+116,extra*sizeof(Lamp));
+        if (extra) std::memcpy(bulbs.data(),view[90] ? sky+4*allRows(sky) : view+116,extra*sizeof(Lamp));
         for (NSUInteger i=0;i<count;++i) {
             auto &o = pose[i];
             if (o.turn[7]<=0 || (cast[i]&Untraced) || o.smoke) continue;
@@ -1375,7 +1549,7 @@ struct CoreRenderer {
     // Lamps make a view too long to pass along as loose bytes.
     Buffer viewed(const float *view) {
         const float *sky = view + viewBytes/sizeof(float);
-        NSUInteger bytes = viewBytes + (skyRows(sky)+NSUInteger(sky[42]))*16;
+        NSUInteger bytes = viewBytes + allRows(sky)*16;
         Buffer made = [device newBufferWithBytes:view length:bytes options:MTLResourceStorageModeShared];
         check(made, "Could not upload the camera");
         static_cast<float *>(made.contents)[90] = daylight ? single ? -2.f : -float(lights!=nil) : view[88] ? 0 : glowing; // lamps stand in for what glows
@@ -1383,9 +1557,8 @@ struct CoreRenderer {
     }
 
     void drawLight(Command cmd, const float *view, Texture image, const unsigned *grid = nullptr, bool join = false) {
-        const int kind = anyTag | (grid ? day | solar : 0) | (samples > 1 ? many : 0) | (built ? lamplit | (grounded & (among | glazed | listed | foliage)) : 0);
+        const int kind = lightKind(grid);
         auto &with = air[join ? ~kind : kind];
-        if (!with) with = kernel(join ? @"coreGather" : grid ? @"coreIndirect" : @"coreAir",kind);
         auto e = [cmd computeCommandEncoder];
         check(e, "Could not encode light transport");
         [e setComputePipelineState:with];
@@ -1425,7 +1598,6 @@ struct CoreRenderer {
             passed = texture(colorFormat, width, height);
             passedDepth = texture(depthFormat, width, height);
         }
-        buildSurfaces(true, passing);
         auto pass = [MTLRenderPassDescriptor renderPassDescriptor];
         pass.colorAttachments[0].texture = passed;
         pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
@@ -1469,55 +1641,94 @@ struct CoreRenderer {
 
     void drawView(Command cmd, const float *view, bool reflected) {
         Buffer from = viewed(view);
-        const bool dusty = !reflected && view[22*4+1] > 0;
+        const bool dusty = !reflected && (view[22*4+1] > 0 || (added & nature));
         if (dusty && !(depth.usage & MTLTextureUsageShaderRead)) depth = texture(depthFormat, width, height, samples);
-        buildSurfaces(reflected, drawn);
         const bool through = !reflected && added & beyond;
         if (through) drawPassing(cmd, view);
         Encoder e = reflected ? begin(cmd, mirror, mirrorDepth, nil, false) :
                     begin(cmd, samples > 1 ? msaa : color, depth, msaa ? color : nil, dusty);
         e.label = reflected ? @"Core reflected view" : @"Core camera";
-        [e setRenderPipelineState:reflected ? mirrorSky : daylight ? daySky : sky];
+        Pipeline behind = added & nature ? natSky[natural(reflected)] : reflected ? mirrorSky : daylight ? daySky : sky;
+        [e setVertexBuffer:from offset:0 atIndex:1];
         [e setFragmentBuffer:from offset:0 atIndex:1];
-        [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-        if (!drawn.empty()) {
+        if (drawn.empty()) backdrop(e, behind);
+        else {
             surround(e, from, (!reflected && mirror) ? mirror : dummy);
             if (built) ++tracedFrames;
             if (through) [e setFragmentTexture:passed atIndex:3], [e setFragmentTexture:passedDepth atIndex:4];
             drawRuns(e, drawn, built ? MTLRenderStageVertex | MTLRenderStageFragment : MTLRenderStageVertex,
-                     &surfaces[reflected], reflected ? porous : 0, nullptr, 0, view);
+                     &surfaces[reflected], reflected ? porous : 0, nullptr, 0, view, behind);
         }
         [e endEncoding];
     }
 
-    void submit(Command cmd) {
+    // `whole`: nothing more of this draw is to come, so what it used may be taken for the next once this has ended.
+    void submit(Command cmd, bool whole = true) {
         auto done = finished;
-        auto bad = broken;
         auto gate = slots;
         const uint64_t mine = serial;
         auto held = trees;                             // a mesh may leave while the GPU still reads its tree
+        auto event = ended;
+        if (whole) [cmd encodeSignalEvent:event value:lastEnded = mine];
         const int turn = ashen::Turns::shared().take();
         [cmd addCompletedHandler:^(Command result) {
             ashen::Turns::shared().give(turn);
             (void)held;
-            if (result.status != MTLCommandBufferStatusCompleted) bad->store(true);
-            done->store(mine);
+            Worked::shared().add(result.GPUStartTime, result.GPUEndTime);
+            if (whole) done->store(mine);
+            // A stopped buffer may never reach its signal, and whoever waits for it must not wait for ever.
+            if (whole && result.status == MTLCommandBufferStatusError && event.signaledValue < mine) event.signaledValue = mine;
             dispatch_semaphore_signal(gate);
         }];
         [cmd commit];
+        sent.push_back({mine, cmd, nil});
     }
 
-    // Wait for one finished frame and copy it out.
-    void read(unsigned output, unsigned char *rgb) {
+    // Wait for one finished frame and copy it out. 0: here it is. It, or something it was drawn on top of, was stopped by
+    // macOS and nothing is wrong with it: 1 to keep the screen moving, with whatever else was under way, 2 for taking too long.
+    int read(unsigned output, unsigned char *rgb, std::string &said) {
         Command cmd = output < outputs ? pending[output] : nil;
         check(cmd, "No frame was drawn for this output");
+        if (broken) throw std::runtime_error("An earlier sample of this film failed on the GPU");
+        for (; !sent.empty() && sent.front().serial <= until[output]; sent.pop_front()) {
+            Command one = sent.front().cmd;
+            [one waitUntilCompleted];
+            if (one.status == MTLCommandBufferStatusCompleted) continue;
+            NSString *why = one.error.localizedDescription;
+            said = why.UTF8String;
+            if ([why containsString:@"ImpactingInteractivity"] || [why containsString:@"InnocentVictim"]) return 1;
+            if (one.error.code == MTLCommandBufferErrorTimeout) return 2;
+            broken = true;
+            check(nil, [why containsString:@"SubmissionsIgnored"] ? "macOS takes no more graphics work from this run after the errors before it. Run the same command again"
+                                                                 : "Core Metal command failed", one.error);
+        }
         pending[output] = nil;
-        [cmd waitUntilCompleted];
-        if (cmd.status != MTLCommandBufferStatusCompleted)
-            check(nil, "Core Metal command failed", cmd.error);
-        if (broken->load())
-            throw std::runtime_error("An earlier sample of this film failed on the GPU");
         copy(reinterpret_cast<char *>(rgb), readback[output].contents, outWidth * outHeight * 3);
+        return 0;
+    }
+
+    // Drop whatever lost work may have left half made, so that the frames under way can be drawn again. A frame that was
+    // stopped twice, or took too long, goes to the chip in shorter stretches.
+    void forget(bool shorter) {
+        std::deque<Sent> lost;
+        lost.swap(sent);
+        for (const Sent &one : lost) {
+            [one.cmd waitUntilCompleted];
+            if (one.upload && one.cmd.status != MTLCommandBufferStatusCompleted) upload(one.upload);
+        }
+        for (auto &frame : pending) frame = nil;
+        for (const auto &one : meshes) if (one.second->rest) one.second->fresh = true; // bent again
+        posed = false;                                 // every tree of rays is built again
+        aged = true;
+        std::memset(sunMatrix, 0, sizeof(sunMatrix));  // the sun's shadows are drawn again
+        changes.stable = ++changes.epoch;              // and no light is remembered
+        if (places) emptyPlaces();                     // nor a claim to a slot that nothing will now answer
+        split = shorter;
+    }
+
+    // A slot of remembered light goes to the highest claim on it, so none may stand from before.
+    void emptyPlaces() {
+        upload(^(id<MTLBlitCommandEncoder> e) { [e fillBuffer:places range:NSMakeRange(0, places.length) value:0]; });
     }
 
     // Wait for a free slot, and return it if encoding throws before a commit.
@@ -1529,7 +1740,8 @@ struct CoreRenderer {
     };
 
     ~CoreRenderer() {
-        // Drain work that still reads our memory.
+        // Drain work that still reads or fills our memory.
+        dispatch_group_wait(starting, DISPATCH_TIME_FOREVER);
         for (long i = 0; i < inFlight; ++i) dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
         for (long i = 0; i < inFlight; ++i) dispatch_semaphore_signal(slots);
     }
@@ -1569,13 +1781,12 @@ struct CoreRenderer {
             }
         }
         daylight = (view[91] > 0 || view[88] > 0 || view[90] > 0) && (flags & (Film | Bounce)) && device.supportsRaytracingFromRender && count;
-        if (daylight && !daySky) {
+        if (daylight && !across) {
             if (!indirect) bounceTargets();
             reflectance = texture(MTLPixelFormatRGBA16Float,width,height,samples);
             if (indirectMS.storageMode == MTLStorageModeMemoryless) indirectMS = texture(MTLPixelFormatRGBA16Float,width,height,samples);
             travel = texture(colorFormat,width,height);
             if (samples>1) travelMS = texture(colorFormat,width,height,samples,true);
-            if (integrate && !(flags & Trace)) shutter = kernel(@"coreShutter");
             // Gather a little over a hundred thousand places per frame.
             spacing = std::max<unsigned>(flags & Bounce ? 1 : 2, (height+239)/240);
             incoming = texture(colorFormat,(width+spacing-1)/spacing,(height+spacing-1)/spacing,1,false,MTLTextureUsageShaderWrite);
@@ -1590,8 +1801,8 @@ struct CoreRenderer {
             } while (!places && capacity);
             arrivals = [device newBufferWithLength:64*dots options:MTLResourceStorageModePrivate];
             check(places && arrivals ? places : nil,"Cannot store surface light. Reduce the picture size.");
+            emptyPlaces();
             across = texture(colorFormat,width,incoming.height,1,false,MTLTextureUsageShaderWrite);
-            daySky = pipeline(@"coreBackground", @"coreSky", colorFormat, samples, anyTag | day);
         }
         const bool rays = (daylight && view[viewBytes/4]>1.f) || view[22*4] > 0 || view[21*4+3] > 0 || metal || coated;
         Slot slot(slots);
@@ -1610,17 +1821,23 @@ struct CoreRenderer {
         // One shadow per exposure, including a locked camera in moving air.
         bool wind = false;
         for (const Run &run : casting) if (run.kind & growth) {
-            if (!branchCaster) branchCaster = pipeline(@"branchCaster", @"branchSlope", slopeFormat, 1, anyTag | growth);
             const auto &data = pose[run.first].data;
             wind |= data[0] != 0 || data[1] != 0;
         }
         const bool relit = (wind && std::exchange(lastWind,view[82]) != view[82]) || moved || std::memcmp(sunMatrix, view + 32, sizeof(sunMatrix)) || std::memcmp(sunFit, fit, sizeof(sunFit));
         if (count) for (Mesh *m : live) m->memory.lastUse = serial;
-        for (const Run &run : casting)
-            if (run.kind & veil && !veilCaster) veilCaster = pipeline(@"coreVeilCaster", @"coreVeilSlope", slopeFormat, 1, run.kind);
         Command cmd = [queue commandBuffer];
         check(cmd, "No Metal command buffer");
+        // A stretch ends here and the next begins, when the frame has to go to the chip in short ones.
+        auto stretch = [&] {
+            if (!split) return;
+            dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
+            submit(cmd, false);
+            cmd = [queue commandBuffer];
+            check(cmd, "No Metal command buffer");
+        };
         if (moved && count) bendMeshes(cmd);
+        stretch();
         const bool shades = !(flags & Trace) && !daylight && !rays;
         const bool other = trace && std::exchange(shaded, shades) != shades;
         aged |= moved || other;
@@ -1629,13 +1846,16 @@ struct CoreRenderer {
         if (trace && aged && (!(shades || diffuse) || other || !world.tree || worldCount != count || view[19*4+2] < .5f)) {
             buildWorld(cmd, order, casts, count, shades);
             aged = false;
+            stretch();
         }
         built = trace;
         grounded = (trace && !(flags & Trace) ? lamplit : 0) | (trace && pictures ? among : 0) | (trace && plants ? foliage : 0) | (trace && glass ? glazed : 0) | (trace && !passing.empty() && (glass || (daylight && (metal || coated))) ? beyond : 0) | (trace && copies ? listed : 0) | (trace && wet && (flags & Trace || sharp || (coated && wet > 1)) ? glossed : 0);
         added = flags & Trace || rays ? grounded : 0;
         if (view[91]>0) added |= solar;
         if (daylight) added |= day;
+        if (view[natureCount]>0) added |= nature;
         objects.lastUse = world.lastUse = serial;
+        prepare(view, reflected);
         if (relit) {
             std::memcpy(sunMatrix, view + 32, sizeof(sunMatrix));
             std::memcpy(sunFit, fit, sizeof(sunFit));
@@ -1653,6 +1873,16 @@ struct CoreRenderer {
                     drawRuns(e, casting, MTLRenderStageVertex, nullptr, 0, within, uint8_t(1u << level));
                 }
                 [e endEncoding];
+                stretch();
+            }
+            // What a new renderer saw first differed from every later picture of the same moment, unless its first maps of
+            // the sun had left the chip before the camera's passes were written down. No order among passes did that.
+            if (!std::exchange(begun, true)) {
+                dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
+                submit(cmd, false);
+                [cmd waitUntilCompleted];
+                cmd = [queue commandBuffer];
+                check(cmd, "No Metal command buffer");
             }
         }
         if (reflected) {
@@ -1661,7 +1891,6 @@ struct CoreRenderer {
                 // so it can afford every pixel. Single frames stay at half size.
                 const NSUInteger shrink = flags & Accumulate ? 1 : 2;
                 NSUInteger mw = MAX(1ul, width / shrink), mh = MAX(1ul, height / shrink);
-                mirrorSky = samples == 1 ? sky : pipeline(@"coreBackground", @"coreSky", colorFormat, 1);
                 mirrorDepth = texture(depthFormat, mw, mh, 1, true);
                 mirror = texture(colorFormat,mw,mh,1,false,MTLTextureUsageUnknown,added & solar);
             }
@@ -1672,7 +1901,9 @@ struct CoreRenderer {
                 [blur endEncoding];
             }
         }
+        stretch();
         drawView(cmd, view, false);
+        stretch();
 
         Texture result = color;
         if (daylight) {
@@ -1680,8 +1911,10 @@ struct CoreRenderer {
             unsigned row = (spacing/2+rank*(spacing>2 && spacing%2 ? 2 : spacing-1))%spacing;
             unsigned grid[] = {rank%spacing, row, spacing, mask};
             drawLight(cmd,view,incoming,grid);
+            stretch();
             grid[3] = 0;
             drawLight(cmd,view,across,grid,true);
+            stretch();
             grid[3] = 1;
             drawLight(cmd,view,combined,grid,true);
             result = combined;
@@ -1697,7 +1930,7 @@ struct CoreRenderer {
             [denoise endEncoding];
             result = combined;
         }
-        if (view[22*4+1] > 0) drawLight(cmd, view, result);
+        if (view[22*4+1] > 0 || added & nature) drawLight(cmd, view, result);
         if (daylight && view[viewBytes/4+42]>0) {
             auto e = [cmd computeCommandEncoder];
             [e setComputePipelineState:shutter];
@@ -1744,7 +1977,6 @@ struct CoreRenderer {
         finalView[17*4+1] = float(outHeight);
         finalView[16*4+3] = view[20*4+2]; // POST runs once at the nominal timestamp.
         if (view[22*4+3] > 0 && flags & Film) {
-            if (!meter) meter = kernel(@"coreMeter");
             auto e = [cmd computeCommandEncoder];
             [e setComputePipelineState:meter];
             [e setBuffer:grade offset:0 atIndex:1];
@@ -1784,6 +2016,7 @@ struct CoreRenderer {
         slot.held = false;
         submit(cmd);
         pending[output] = cmd;
+        until[output] = serial;
         posed = true;
     }
 };
@@ -1990,11 +2223,8 @@ extern "C" int ashen_matter(void *handle, const uint8_t *pixels, unsigned count,
         for (unsigned i=0; i<count; ++i)
             [r->pieces replaceRegion:MTLRegionMake2D(0,0,256,256) mipmapLevel:0 slice:i withBytes:pixels+i*262144 bytesPerRow:1024 bytesPerImage:262144];
         [r->curves replaceRegion:MTLRegionMake2D(0,0,64,rows) mipmapLevel:0 withBytes:table bytesPerRow:1024];
-        Command cmd = [r->queue commandBuffer];
-        auto blit = [cmd blitCommandEncoder];
-        [blit generateMipmapsForTexture:r->pieces];
-        [blit endEncoding];
-        [cmd commit];
+        Texture pieces = r->pieces;
+        r->upload(^(id<MTLBlitCommandEncoder> e) { [e generateMipmapsForTexture:pieces]; });
         return 0;
     }
 }
@@ -2016,11 +2246,18 @@ extern "C" int ashen_core_draw(void *handle, const float *records, void *const *
     }
 }
 
+extern "C" void ashen_core_forget(void *handle, int shorter) {
+    @autoreleasepool { static_cast<CoreRenderer *>(handle)->forget(shorter); }
+}
+
+// 1 or 2: macOS stopped the frame and `error` says what it said. Forget, and draw it again.
 extern "C" int ashen_core_read(void *handle, unsigned output, unsigned char *rgb, char *error, size_t length) {
     @autoreleasepool {
         try {
-            static_cast<CoreRenderer *>(handle)->read(output, rgb);
-            return 0;
+            std::string said;
+            const int status = static_cast<CoreRenderer *>(handle)->read(output, rgb, said);
+            if (status) std::snprintf(error, length, "%s", said.c_str());
+            return status;
         } catch (const std::exception &e) {
             std::snprintf(error, length, "%s", e.what());
             return -1;
@@ -2037,6 +2274,14 @@ extern "C" unsigned ashen_core_features(char *name, size_t capacity) {
         auto device = MTLCreateSystemDefaultDevice();
         if (!device) return 0;
         std::snprintf(name, capacity, "%s", device.name.UTF8String);
+        return (device.supportsRaytracingFromRender ? 1u : 0u) |
+               ([MTLFXSpatialScalerDescriptor supportsDevice:device] ? 2u : 0u);
+    }
+}
+
+// Asked apart from the rest, as the answer takes longer than a small picture.
+extern "C" unsigned ashen_core_hevc() {
+    @autoreleasepool {
         NSDictionary *spec = @{
             (__bridge NSString *)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: @YES
         };
@@ -2044,10 +2289,17 @@ extern "C" unsigned ashen_core_features(char *name, size_t capacity) {
         OSStatus status = VTCopySupportedPropertyDictionaryForEncoder(
             1920, 1080, kCMVideoCodecType_HEVC, (__bridge CFDictionaryRef)spec, nullptr, &props);
         if (props) CFRelease(props);
-        return (device.supportsRaytracingFromRender ? 1u : 0u) |
-               ([MTLFXSpatialScalerDescriptor supportsDevice:device] ? 2u : 0u) |
-               (status == noErr ? 4u : 0u);
+        return status == noErr;
     }
+}
+
+extern "C" size_t ashen_core_worked(double *into, size_t most) {
+    auto &all = Worked::shared();
+    std::lock_guard<std::mutex> hold(all.gate);
+    const size_t n = std::min(most, all.spans.size());
+    for (size_t i = 0; i < n; ++i) into[2*i] = all.spans[i].first, into[2*i+1] = all.spans[i].second;
+    all.spans.erase(all.spans.begin(), all.spans.begin() + n);
+    return n;
 }
 
 extern "C" void ashen_core_stats(void *handle, unsigned *stats) {
