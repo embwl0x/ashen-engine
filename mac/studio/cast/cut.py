@@ -72,6 +72,16 @@ def tailor(w,m,j,head):
         a = np.linspace(0,2*np.pi,steps+1)[None,:]+angle
         z,r,f,h,x = np.array(pos).T[:,:,None]
         p = xyz(x+r*np.sin(a),(h+f)/2-(h-f)*.5*np.cos(a),z)
+        if q.get("on") in ("head","neck"):
+            if q["on"]=="head":
+                p *= [m["width"],m["depth"],1+.58*(m["forehead"]-1)]
+            else: p *= [1+.35*(b-1),1+.24*(b-1),1]
+            if j<2 and ("trim" in q or q["on"]=="neck") and cloth(q).get("stiff",0)<1:
+                from scipy.interpolate import PchipInterpolator
+                p = PchipInterpolator(np.arange(len(p)),p)(np.linspace(0,len(p)-1,4*len(p)-3))
+                fold = np.sin(3*a+.32*p[:,:,2])+np.sin(7*a-.45*p[:,:,2])
+                p[:,:,2] += (.26 if q["on"]=="head" else .86)*fold
+                p[:,:,:2] *= 1+.022*fold[:,:,None]
         if q.get("on"):
             p = p @ rotate(*q.get("turn",[0,0,0])).T+anchors[q["on"]][1]+np.asarray(q.get("offset",0))
         fabric(p,bone,q,a)
@@ -146,12 +156,12 @@ def tailor(w,m,j,head):
             a = edge+a*(1-edge/np.pi)+np.radians(q.get("side",0))
         stress = (np.sin(11*a+.08*z)+.44*np.cos(16*a-.21*z))*(.41+flare*.12)
         stress += np.cos(.86*z+3*np.sin(a))*np.exp(-((z-104)/7)**2)+np.sin(z+4*a)*np.exp(-((z-126)/6)**2)*np.sin(a)**4
-        fold = stress*q.get("folds",.84)*(1-mat.get("stiff",.35))
+        fold = stress*(1-.81*around(z,127,11))*q.get("folds",.84)*(1-mat.get("stiff",.35))
         drop = q.get("neck",2)
         neck = np.maximum(0,np.cos(a))**2*drop*around(z,138-drop*.5,4+drop)
         p = xyz((r+fold)*np.sin(a),(h+f)*.5-((h-f)*.5+fold)*np.cos(a),z-neck+.12*np.sin(5*a+.16*z))
         p[:,:,1] -= (.8*m["bust"]*np.exp(-((abs(p[:,:,0])-6)/5)**2-((z-121)/7)**2)+
-                     4*max(0,w["waist"]-1)*np.exp(-((z-103)/9)**2))*np.maximum(0,np.cos(a))
+                     (5*m["belly"]+5*max(0,w["waist"]-1))*np.exp(-((z-103)/11)**2))*np.maximum(0,np.cos(a))
         if top>=135:
             p[:,:,2] += 1.05*around(z,136,6)*np.sin(a)**2
             if not gap:
@@ -279,7 +289,7 @@ def tailor(w,m,j,head):
                 start = size
                 fabric(p,bind,q,a,stress if q is not bare else 0)
                 if j<2 and q is not bare:
-                    pin = .12+.59*around(z,top-7,14)
+                    pin = .12+.86*around(z,top-10,14)
                     pin[-1] = 1
                     panels.append((start,size,q,limb,np.broadcast_to(pin,p.shape[:2]),True,size))
             if arm:
@@ -299,7 +309,7 @@ def tailor(w,m,j,head):
                         patch(xyz(np.array([[-2,2],[-2,2]])+sign*ankle,-12+2*i+np.array([[0],[.5]]),6.3+.57*i), "#c9bca7",shoe)
     from .skin import face,comb
     face(w,m,head,add)
-    hair = comb(w,head,add)
+    hair = comb(w,m,head,add)
     if w["hair"].get("braid"):
         length = w["hair"].get("length",24)
         ring = np.linspace(0,2*np.pi,(10,8,6,4)[j]+1)

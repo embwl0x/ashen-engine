@@ -417,7 +417,7 @@ def complexion(looks, p, n, m):
     base = looks[:, :3].astype(float); dark = 1-np.clip(np.median(base[::97], 0) @ [.3, .5, .2]/.42, 0, 1); patch = grain(own/1.1, 5)-.5; wide = grain(own/3.1, 9)-.5
     blood = .30*nose+.55*wings+.16*apple+.12*cheek+.32*ear+.25*chin+.55*knuckle+.55*tip+.35*palm+.35*elbow+.35*knee-.20*above-.12*brow+.30*old*(nose+.6*apple); blood = blood*(1+.9*patch)+.20*patch+.12*wide
     ink = .22*lid+.30*bag+.10*mouth+.05*brow+.35*knuckle+.40*elbow+.40*knee+.10*throat+.18*wide*(1+old)+.10*patch-1.5*(palm+sole)*dark-.10*(palm+sole)
-    skin_ = (looks[:, 5] > -9.15)[:, None]*1.; k = .42*(1-.5*dark); c = np.exp(-np.outer(blood*k, (.10, .74, .60))-np.outer(ink*(.42+.75*dark), (.46, .72, .92)))
+    skin_ = (looks[:, 5] > -9.15)[:, None]*1.; k = .42*(1-.5*dark); c = np.exp(-np.outer(blood*k*(.35+1.3*m.get("blood",.5)), (.10, .74, .60))-np.outer(ink*(.42+.75*dark), (.46, .72, .92)))
     nail_ = on & (looks[:, 5] < -9.15); tone = np.zeros(size); rim_ = np.zeros(size)      # a pale half moon at the root of a nail and a white edge at its end
     for f, r in zip(("thumb", "index", "middle", "ring", "little"), (.60, *(q[5]*.60 for q in FINGERS))):
         a, b = np.array(B["left_"+f]["points"])[-2:, :3]; d = (b-a)/np.linalg.norm(b-a); v = flat[nail_]-(b-d*r*1.25); u = v @ d/r; w = np.linalg.norm(v-np.outer(v @ d, d), axis=1); own_ = w < 2.2*r
@@ -536,7 +536,11 @@ def beard(clay, mesh, color, o=(0, 0, EYES), *, length=.12, count=None, seed=9):
     path = r[:, None]-n[:, None]*.01+long*(way[:, None]*(1-.55*out)*u+n[:, None]*(out*u-.45*out*u*u)); return dull(ribbons)(path, .0105*rng.uniform(.8, 1.25, len(r)), shades(np.asarray(color), len(r), rng))
 
 
-def hair(clay, mesh, color, o=(0, 0, EYES), *, length=36., part=-1.9, volume=1., wave=.8, count=95000, seed=3, sweep=.45, bun=None, loose=1., locks=(), sheets=(), streaks=0., ponytail=None, over=("skin",)):
+def retreat(q,hairline,recession):
+    return hairline+recession*np.clip((2-q[:,1])/6,0,1)*(1.3+2*np.sin(q[:,0]*.39)**2)
+
+
+def hair(clay, mesh, color, o=(0, 0, EYES), *, hairline=0,recession=0,pitch=11,guides=1100,length=36., part=-1.9, volume=1., wave=.8, count=95000, seed=3, sweep=.45, bun=None, loose=1., locks=(), sheets=(), streaks=0., ponytail=None, over=("skin",)):
     """Parted hair that falls over the shoulders, or goes up into a `bun`, or is tied behind into a `ponytail` at [x, y, z] that hangs `length` down. `sweep` is how far it goes back off the face, 0 to 1,
     `locks` are drawn by hand, each a line of [x, y, z, radius] from root to tip, and `sheets` are strands laid side by side
     between drawn lines. `streaks` sets lighter and darker strands apart, as a drawing does. `o` is where the pupils' middle is."""
@@ -547,15 +551,15 @@ def hair(clay, mesh, color, o=(0, 0, EYES), *, length=36., part=-1.9, volume=1.,
             if more: tone = np.concatenate((tone, np.ones(len(more[0])) if more[2] is None else (1+(more[2]-1)*max(streaks, .25)))); path, wide = np.concatenate((path, more[0])), np.concatenate((wide, more[1]))
         return path, wide, tone
     if ponytail:
-        path, _, tone = updo(clay, mesh, o, rng, [*ponytail[:3], .9], part=part, volume=volume*.8, count=int(count*.75), sweep=1., streaks=streaks, tied=False); hang, wide, dark = tied(np.asarray(ponytail[:3], float), rng, length, wave, int(count*.34)); edge = above_line(path[:, 0]-o); fine = np.interp(edge, [0, .4, 1.4], [.30, .55, 1]); short = (edge < .55) & (rng.random(len(path)) < .55); path = cut(path, np.where(short, rng.uniform(.03, .22, len(path)), 1.))
+        path, _, tone = updo(clay, mesh, o, rng, [*ponytail[:3], .9], part=part, volume=volume*.8, count=int(count*.75), sweep=1., streaks=streaks, hairline=hairline,recession=recession,tied=False); hang, wide, dark = tied(np.asarray(ponytail[:3], float), rng, length, wave, int(count*.34)); edge = above_line(path[:, 0]-o); fine = np.interp(edge, [0, .4, 1.4], [.30, .55, 1]); short = (edge < .55) & (rng.random(len(path)) < .55); path = cut(path, np.where(short, rng.uniform(.03, .22, len(path)), 1.))
         k = rng.integers(0, len(path), 120); w = np.linspace(0, 1, path.shape[1])[None, :, None]; up = norm(path[k]-o-[0, 1, 1]); path[k] += up*(rng.uniform(.1, .75, (120, 1, 1))*np.sin(np.pi*np.clip(w*rng.uniform(.6, 1.3, (120, 1, 1)), 0, 1))+.12*np.sin(w*rng.uniform(9, 22, (120, 1, 1)))*w); fine[k] = .7      # and a few that got away
         path, wide, tone = drawn(np.concatenate((path, hang)), np.concatenate((fine, wide)), np.concatenate((tone, dark))); path = clear(clay, path, .04, over)
         return ribbons(path, wide*min(full, 6)*rng.uniform(.012, .017, len(path)), (shades(color, len(path), rng)*tone[:, None])[:, None]*(.78+.32*root))
     if bun or not length:
-        path, wide, tone = updo(clay, mesh, o, rng, bun, part=part, volume=volume, count=int(count*.7), sweep=sweep, loose=loose, streaks=streaks) if bun else (np.zeros((0, 26, 3)), np.zeros(0), np.zeros(0))
+        path, wide, tone = updo(clay, mesh, o, rng, bun, part=part, volume=volume, count=int(count*.7), sweep=sweep, loose=loose, streaks=streaks,hairline=hairline,recession=recession) if bun else (np.zeros((0, 26, 3)), np.zeros(0), np.zeros(0))
         path, wide, tone = drawn(path, wide, tone); path = clear(clay, path, .04, over); return ribbons(path, wide*min(full, 6)*rng.uniform(.012, .017, len(path)), (shades(color, len(path), rng)*tone[:, None])[:, None]*(.78+.32*root))
-    head = lambda q: (above_line(q-o) > 0) & (q[:, 2] > o[2]-7) & (np.abs(q[:, 0]) < 7.8) & aside(q-o)
-    g, out = scatter(mesh, 1100, rng, head); q = g-o
+    head = lambda q: (above_line(q-o) > retreat(q-o,hairline,recession)) & (q[:, 2] > o[2]-7) & (np.abs(q[:, 0]) < 7.8) & aside(q-o)
+    g, out = scatter(mesh, guides, rng, head); q = g-o
     split = part*np.clip((5-q[:, 1])/12, 0, 1); side = np.tanh((q[:, 0]-split)/.35); front = np.clip((-q[:, 1]-1)/7, 0, 1); back = np.clip((q[:, 1]+3)/9, 0, 1); top = np.clip((q[:, 2]-2)/8, 0, 1)
     away = np.stack((side*(1-.6*back), .15+(.75*sweep)*front+.6*back, .30*front-.35*back), 1); way = norm(away-(away*out).sum(1, keepdims=True)*out)
     close = np.clip((14-length)/8, 0, 1)                                 # short cuts are shorter still at the sides and back
@@ -564,9 +568,9 @@ def hair(clay, mesh, color, o=(0, 0, EYES), *, length=36., part=-1.9, volume=1.,
     fore = np.where(q[:, 1] < .5, -.75, .6)
     def comb(r, u):                                                      # carry it round the face, then let it hang
         r = r-o; near = np.clip((-r[:, 1]-1.5)/3, 0, 1)*np.clip((8.2-np.abs(r[:, 0]))/3, 0, 1)*np.clip((7.5-r[:, 2])/3, 0, 1)*(r[:, 2] > -15); low = np.clip((-10-r[:, 2])/4, 0, 1); return np.stack((sides*near*(.35+.55*sweep), near*(.15+.6*sweep)+.05*(1-u), 0*u*near), 1)+low[:, None]*np.stack((-np.sign(r[:, 0])*np.clip((np.abs(r[:, 0])-7.5)/2.5, 0, 1.2), fore*np.clip((np.where(fore > 0, 5.5, 5)-r[:, 1]*np.sign(fore))/3, 0, 1), 0*low-.55), 1)      # at the shoulder it slips to the chest or down the back
-    guides = fall(clay, list(over), g, out, way, long, lift=lift, comb=comb, weight=.24)
+    guides = fall(clay, list(over), g, out, way, long, lift=lift, comb=comb, weight=.24, steps=44 if guides==1100 else 24)
     r, n = scatter(mesh, count, rng, head); edge = above_line(r-o); keep = rng.random(len(r)) < np.clip(.35+edge/.9, 0, 1); r = r[keep]; edge = edge[keep]
-    path = follow(guides, r, rng, wave=wave, clump=.6, frizz=.14*(1-.6*close), middle=o[:2]); baby = edge < .35
+    path = follow(guides, r, rng, wave=wave, curl=pitch, clump=.6, frizz=.14*(1-.6*close), middle=o[:2]); baby = edge < .35
     path = cut(path, np.where(baby & (rng.random(len(r)) < .5), rng.uniform(.06, .3, len(r)), rng.uniform(.86, 1, len(r))))
     wide = np.where(baby, .7, 1)
     path, wide, tone = drawn(path, wide, np.ones(len(path)))
@@ -623,10 +627,10 @@ def tied(at, rng, length, wave, count, points=26):
     return np.concatenate((q, band)), np.concatenate((np.full(count, 1.), np.full(n, 1.5))), np.concatenate((rng.uniform(.65, 1.45, N)[lock]*(.42+.75*r)*(1.25-.55*np.clip(np.hypot(da/.17, dr/.10)/2, 0, 1)), np.full(n, .16)))
 
 
-def updo(clay, mesh, o, rng, bun, *, part=-1.9, volume=1., count=60000, sweep=.45, loose=1., points=26, streaks=0., tied=True):
+def updo(clay, mesh, o, rng, bun, *, part=-1.9, volume=1., count=60000, sweep=.45, loose=1., points=26, streaks=0., tied=True,hairline=0,recession=0):
     """Hair combed over the skull from the hairline to a loose bun at [x, y, z, size], or to several, each strand to the nearest, with curls that got away."""
     bun = [bun] if np.ndim(bun[0]) == 0 else bun
-    C = np.array([0, .2, 2.6]); balls = np.array([b[:3] for b in bun], float)-o; head = lambda q: (above_line(q-o) > 0) & (q[:, 2] > o[2]-7) & (np.abs(q[:, 0]) < 7.8) & aside(q-o); u = np.linspace(0, 1, points)
+    C = np.array([0, .2, 2.6]); balls = np.array([b[:3] for b in bun], float)-o; head = lambda q: (above_line(q-o) > retreat(q-o,hairline,recession)) & (q[:, 2] > o[2]-7) & (np.abs(q[:, 0]) < 7.8) & aside(q-o); u = np.linspace(0, 1, points)
     skull = mesh[0]-o; skull = skull[(skull[:, 2] > -9) & (np.linalg.norm(skull*[1, .8, .9], axis=1) < 13)]; d = norm(skull-C); tree = cKDTree(d); far_ = np.linalg.norm(skull-C, axis=1); out = lambda d: (lambda e, k: (far_[k]/(e+.01)).sum(-1)/(1/(e+.01)).sum(-1))(*tree.query(d, 4, workers=-1))
     r, _ = scatter(mesh, count, rng, head); q = r-o; edge = above_line(q); keep = rng.random(len(q)) < (np.clip(.4+edge/.8, 0, 1) if tied else np.clip((edge+rng.normal(0, .22, len(q)))/1.1+.06, 0, 1)); q = q[keep]; e = norm(q-C); own = (e @ norm(balls-C).T).argmax(1); t = norm(balls-C)[own]; R = np.array([float(b[3]) for b in bun])[own][:, None]; side = np.tanh((q[:, 0]-part*np.clip((5-q[:, 1])/12, 0, 1))/.3); front = np.clip((-q[:, 1]-1.)/5, 0, 1); high = np.clip((q[:, 2]-3)/4, 0, 1)
     w = np.arccos(np.clip((e*t).sum(1), -1, .9999))[:, None]; v = u[None]; way = np.sin((1-v)*w)[..., None]*e[:, None]+np.sin(v*w)[..., None]*t[:, None]; way = way/np.sin(w)[..., None]

@@ -6,7 +6,7 @@ import json
 import numpy as np
 from scipy.sparse import csr_matrix
 
-from .. import clay, human, rig
+from .. import clay, human, rig, face
 from ..sculpt import Figure, rotate, norm
 from .people import PEOPLE, PATTERN, row, person
 from .cut import tailor
@@ -71,30 +71,43 @@ def cells(p,dot):
     return dot/np.where(face,4 if dot<4 else 1.6,np.where(hand,1.78 if dot<4 else 1.3,1))[:,None]
 
 
-def dressed(value,index,base,dyes,rng,scale):
-    q = person(value,index)
-    w = {**PEOPLE[base],**q}
-    if isinstance(q.get("age"),list) and q["age"][1]<q["age"][0]:
-        raise ValueError("Give age from young to old, such as [60,85]")
-    w.setdefault("seed",base)
-    age = w["age"] = rng.uniform(*q["age"]) if isinstance(q.get("age"),list) else w["age"]
-    w["skin"] = dict(color=w["skin"]) if isinstance(w["skin"],str) else {"color":PEOPLE[base]["skin"],**w["skin"]}
-    hair = w["hair"]
+def resolved(q,seed):
+    seed = q.get("seed",seed)
+    rng = np.random.default_rng([seed,41])
+    male = q.get("male",float(rng.beta(.32,.32)))
+    age = q.get("age",rng.uniform(18,80))
+    if isinstance(age,list):
+        if age[1]<age[0]: raise ValueError("Give age from young to old, such as [60,85]")
+        age = rng.uniform(*age)
+    fat = rng.normal(0,.118)
+    w = dict(seed=seed,height=round(rng.normal(1.63+.135*male,.069),3),build=1+fat,waist=1+.7*fat,
+             male=male)
+    w.update(q,age=age)
+    skin,hair = w.get("skin",{}),w.get("hair",{})
+    w["skin"] = dict(color=skin) if isinstance(skin,str) else skin.copy()
     w["hair"] = dict(color=hair) if isinstance(hair,str) else dict(length=hair) if isinstance(hair,(int,float)) else hair.copy()
-    if age>60: dyes[3] = rng.choice([0x99958c,0xbeb9af,0x686661])
+    w["hair"].setdefault("length",round(rng.uniform(2,12+27*(1-male)),1))
+    w["hair"].setdefault("curl",round(rng.uniform(0,1),2))
+    return face.identity(w)
+
+
+def dressed(value,index,base,dyes,rng,seed):
+    q = person(value,index)
+    w = resolved(q,seed)
+    w.setdefault("wear",PEOPLE[base]["wear"])
     for i,k in enumerate(("color","trousers","accent","hair")):
         c = w["hair"].pop("color",None) if k=="hair" else w.pop(k,None)
         if c: dyes[i] = int((rng.choice(c) if isinstance(c,list) else c)[1:],16)
+    ink = (np.array([int(dyes[3])>>k&255 for k in (16,8,0)])/255)**2.2
+    w["hair"].update(ink=ink.tolist(),tone=(ink+(np.array([.38,.36,.33])-ink)*w["hair"]["grey"]).tolist())
     wear = w["wear"]
     w["wear"] = [row(g,PATTERN) for g in (wear if isinstance(wear,list) else [wear])]
     if not any("length" in g and "span" not in g and g.get("top",140)>120 for g in w["wear"]): w["wear"].append(PATTERN["tee"])
     if not any("legs" in g or "span" not in g and g.get("top",140)-g.get("length",0)<75 for g in w["wear"]): w["wear"].append(PATTERN["jeans"])
     if not any("shoe" in g for g in w["wear"]): w["wear"].append(PATTERN["shoes"])
     w["wear"].extend(row(g,PATTERN) for g in w.pop("carry",[]))
-    w["age"] = round(age)
     h = w.pop("height")/1.69
-    fixed = "height" in value if isinstance(value,dict) else isinstance(value,str) and "height" in q
-    return w,h if fixed else h*(.96+.08*scale)*(1-.44*np.clip((17-age)/14,0,1))
+    return w,h if "height" in q else h*(1-.44*np.clip((17-w["age"])/14,0,1))
 
 
 def awake(v,frames,w):
@@ -136,28 +149,32 @@ def loop(style,move):
     w = json.loads(style)
     i,age,b = w["seed"],w["age"],w["build"]
     child,old = np.clip([(17-age)/14,(age-49)/33],0,1)
-    jaw,cheeks,nose,lips,full = np.random.default_rng([i,37]).uniform(-1,1,5)
-    m = human.settled(dict(jaw=1+.14*jaw,cheeks=1+.14*cheeks,nose=1+.23*nose,lips=1+.25*lips,
-                           full=.35+.32*full+.42*child+.6*(b-1)-.28*old,male=w["male"],age=max(0,(age-20)/60),build=b,waist=w["waist"],
-                           shoulders=.93+.52*(b-1)-.1*child,bust=1-child,hips=1-.075*child,
-                           freckles=w["skin"].get("freckles",.18),smile=.32*w.get("mood",0)) |
-                      w.get("measures",{}) | w.get("body",{}) | {k:v for k,v in w.get("face",{}).items() if k in human.MEASURES})
+    m = dict(human.MEASURES,male=w["male"]*(1-child),age=np.clip((age-34)/51,0,1),build=b,waist=w["waist"],blood=w["skin"]["blood"],
+             pores=w["skin"].get("pores",1),freckles=w["skin"].get("freckles",.18)) | w.get("measures",{}) | w["body"] | w["face"]
+    m["point"] += w["skin"].get("ears",0)
     held = {q["on"]:q for q in w["wear"] if "on" in q}
     bones = {k:q for k,q in human.bones(m).items() if q["as"] not in ("finger","lid")}
+    # A longer leg raises the hip and shortens the trunk. Move the cloth and joints together.
+    def grow(z,arm):
+        leg = np.clip(np.minimum(z-8,(135-z)*1.66),0,79)*(m["legs"]-1-.12*child)
+        return z+np.where(arm,np.clip(z-135,-52,0)*(m["arms"]-1-.065*child),leg)
+    for k,q in bones.items():
+        for point in q["points"]: point[2] = grow(point[2],"arm" in k)
     body = rig.skeleton(bones,.01,0,human.stance(m),human.palms(m))
     mover = body.mover
     actions = w.get("moves")
     clearance = max((min(8,(q.get("length",0)-52)*.15) for q in w["wear"] if "span" not in q),default=0)
     walk = move in ("walk","run") or bool(actions)
     burden = w.get("load",0)+sum(q.get("shoe",0)*.09 for q in w["wear"])
-    feel = w.get("mood",0)
+    feel,hurry = w.get("mood",0),w.get("hurry",0)
+    phone = {k for k,v in held.items() if v.get("reading")}
     stride,beat,swing,lean = np.random.default_rng(i).uniform(-1,1,4)
-    mover.round *= (1+.073*beat+.1*old-.19*child+.003*burden-.07*feel)/w.get("rhythm",1)
-    mover.pace = w.get("step",.635+.055*stride-.11*old-.06*child+.05*feel)*2/mover.round/(1+.007*burden)
+    mover.round *= (1+.073*beat+.1*old-.19*child+.003*burden-.07*feel)*np.exp(-.2*hurry)/w.get("rhythm",1)
+    mover.pace = w.get("step",.635+.055*stride-.11*old-.06*child+.05*feel+.088*hurry)*2/mover.round/(1+.007*burden)
     if w.get("together"): mover.pace = 1.26/mover.round
     mover.gait = copy(mover.gait)
     mover.gait.duty += .022*lean+.038*old-.018*feel
-    mover.gait.lift *= 1.65+.56*swing+.66*child-.57*old
+    mover.gait.lift *= 1.65+.56*swing+.66*child-.57*old+.24*hurry
     period = dict(walk=mover.round,run=mover.quick_round,wave=4*np.pi/7.5,cheer=4*np.pi/7.5,
                   dance=1,clap=.64,talk=2.8).get(move,4.1)
     if move not in mover.able and move not in ("clap","sit","talk"):
@@ -170,7 +187,7 @@ def loop(style,move):
         if track[-1]["at"]<=0: raise ValueError("End the pose track after zero, for instance at 2 seconds")
         period = track[-1]["at"]
     step = period*(mover.pace if move=="walk" else mover.dash if move=="run" else 0)
-    keys = max(24 if walk else 12,len(track)*2 if isinstance(track,list) else 0)
+    keys = max(14 if walk else 10,len(track)*2 if isinstance(track,list) else 0)
     if actions:
         period = max((q.get("to",0) for q in actions if isinstance(q,dict)),default=0)
         if period<=0: raise ValueError("End moves with a to time in seconds")
@@ -186,8 +203,8 @@ def loop(style,move):
         if walk:
             a = 2*np.pi*(period*u/mover.round+.15)
             s,c = np.sin(a),np.cos(a)
-            pose["body.1"] = pose.get("body.1",np.eye(3)) @ rotate(1+8*old+burden*.19+lean*2,2*s*lean,4*c*swing)
-            pose["head"] = pose.get("head",np.eye(3)) @ rotate(-1-7*old-4*feel+.65*np.sin(2*a),lean*(1-2*s),2*s-4*c*swing)
+            pose["body.1"] = pose.get("body.1",np.eye(3)) @ rotate(1+3*old+burden*.19+lean*2+7*hurry,2*s*lean,4*c*swing)
+            pose["head"] = pose.get("head",np.eye(3)) @ rotate(-1-4*old-4*feel+22*bool(phone)+.65*np.sin(2*a),lean*(1-2*s),2*s-4*c*swing)
         elif act=="idle":
             pose["head"] = rotate(6*np.sin(2*a),2*c,5*s if move=="talk" else 19*s)
             pose["body.1"] = rotate(1.8*c,3*s,4*c)
@@ -200,9 +217,15 @@ def loop(style,move):
             if move=="clap": aim = [(sign*.38,.52,-.8),(-sign*.75,1,.4),(-sign*(.67+.48*c),.7,.8)]
             elif move=="talk" and sign>0: aim = [(.25,.23,-.9),(-.2+.24*c,1,.12+.55*s),(-.35,1,.34+.52*s)]
             elif act=="idle" or walk:
-                if arm.replace("arm","hand") in held: aim = [(sign*.32,.08*s,-1),(.02,.13,-1),(0,0,-1)]
+                hand = arm.replace("arm","hand")
+                if hand in phone: aim = [(sign*.13,.45,-1),(-sign*.52,.93,.94),(-sign*.28,.28,.8)]
+                elif hand in held: aim = [(sign*.24,.08*s,-1),(.02,.13,-1),(0,0,-1)]
                 elif move=="sit": aim = [(sign*.3,.34,-1),(-sign*.36,1,-.2),(0,1,-.3)]
-                else: pose[arm] = pose.get(arm,np.eye(3)) @ rotate(sign*(8*swing+5*feel-.36*burden)*c if walk else 3*s,sign*(-3-max(0,clearance)-(b-1)*13))
+                elif walk or move=="idle":
+                    bend = .22+.12*lean+.23*hurry+.08*old
+                    swing_ = sign*(.32+.14*swing+.086*feel+.1*hurry)*c if walk else .05*s
+                    aim = [(sign*(.155+.021*clearance+.44*(b-1)),swing_-.1,-1),
+                           (-sign*.05,swing_+bend,-1),(-sign*.14,.6*swing_+.19,-1)]
             if aim: pose.update(mover.reach(arm,aim,1))
         pose["body.1"] = pose.get("body.1",np.eye(3)) @ rotate(w.get("posture",0))
         if track:
@@ -231,6 +254,7 @@ def loop(style,move):
     @lru_cache(None)
     def level(j,head):
         v,t,panels,ties,hair = tailor(w,m,j,head)
+        v[:,2] = grow(v[:,2]*100,np.isin(v[:,9],[3,4,5,10,11,12]))*.01
         if child:
             mask = (v[:,9]==2)|(v[:,10]==2)
             v[mask,:3] += (v[mask,:3]-[0,0,1.48])*(.36*child)
@@ -243,7 +267,7 @@ def loop(style,move):
         skin = csr_matrix((values.ravel(),np.tile(col.ravel(),2),np.arange(2*len(v)+1)*8),shape=(2*len(v),len(transforms)))
         p,n = (skin @ transforms).reshape(2,len(v),keys,3).transpose(0,2,1,3).copy()
         if move=="walk": p[:,:,2] = np.maximum(0,p[:,:,2])
-        if panels:
+        if panels and (j<2 or any(q.get("span") for q in w["wear"])):
             # Tapered collisions follow the skeleton. Hanging cloth receives no leg weights.
             over = {}
             for sign,side,off in ((1,"left_",0),(-1,"right_",7)):

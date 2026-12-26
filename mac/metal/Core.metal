@@ -2321,7 +2321,7 @@ inline float3 figureSurface(thread float3 &base, float3 finish, float3 n, float3
         extra = visible*energy*min(sun*.6f,float3(2.f))*
                 (1.f-smoothstep(max(0.f,radius-.025f-w),radius+.025f+w,glint));
 #if ASHEN_FOLK
-        extra += .65f*energy*(1.f-smoothstep(.04f,.15f+w,length(uv-float2(.28f,.26f))));
+        extra += fill*energy*(1.f-smoothstep(.04f,.15f+w,length(uv-float2(.28f,.26f))));
 #endif
         float gloss = 1.f/(1.f+45.f*spread*spread);
         spec = occlusion*float3(.017f*pow(nh,32.f)+.19f*gloss*pow(nh,720.f*gloss));
@@ -2333,6 +2333,7 @@ inline float3 figureSurface(thread float3 &base, float3 finish, float3 n, float3
     } else if (part==7) {
         spec = float3(0);
     }
+    if (part==3 || part==5) extra *= fill+.24f*sun*lit*saturate(.4f-nl);
     return base*fill + lit*sun*(base*diffuse+spec*saturate(3.f*nl)) + extra;
 }
 

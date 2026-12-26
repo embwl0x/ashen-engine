@@ -273,7 +273,7 @@ class Crowd:
             if "who" in q or ("who" in item and "cast" not in q) or isinstance(who,int):
                 value = q.get("who",who if "cast" in q else item.get("who",who))
                 base = int(who) if isinstance(who,int) else i%len(WARDROBE)
-                w,height = players.dressed(value,i,base,self.dyes[i],rng,sizes[i,0])
+                w,height = players.dressed(value,i,base,self.dyes[i],rng,int(item.get("seed",0))+i)
                 if any(wind): w.setdefault("wind",list(wind))
                 if together>1: w["together"] = True
                 if w.pop("ranks",False) and not self.lanes and "places" not in item:
@@ -281,7 +281,7 @@ class Crowd:
                     a,b = np.sort(item.get("area",[[-cols/2]*2,[cols/2]*2]),axis=0)
                     self.base[i,:2] = a+(b-a)*np.array([i%cols+.5,i//cols+.5])/cols
                     self.base[i,3] = 0
-                self.size[i] = height*(.94+.12*sizes[i,1]),height,height
+                self.size[i] = height
                 move = q.get("do",w.pop("do",move))
                 who = {"dressed":w}
             elif isinstance(who,dict):

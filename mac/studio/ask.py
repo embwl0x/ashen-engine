@@ -472,7 +472,9 @@ def ask(question, most=4):
         return dict(who=list(WHO),sculptures=people,wear=list(PATTERN),made=list(CLOTH),example="describe who person",walk='s.crowd(2, path=[[-4,0],[4,0]], together=2, who="coat")',panel='s.sculpt("dragon",do="fly",wear="cape")')
     if name in WHO or name in PATTERN or name in CLOTH:
         return {k:book[name] for k,book in (("who",WHO),("wear",PATTERN),("made",CLOTH)) if name in book}
-    if where=="who" and name.isdigit() and int(name)<len(PEOPLE): return {"who":person(int(name),0)}
+    if where=="who" and name.isdigit():
+        from .cast import resolved
+        return {"who":resolved(person(int(name),0),int(name))}
     if (where=="who" and name=="person") or name in sculpture.names():
         if q:=portrait(name): return {"who":q}
     known = library()

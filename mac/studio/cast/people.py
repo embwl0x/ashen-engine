@@ -59,7 +59,7 @@ PATTERN = dict(
     visor=panel("head",[[-9,7,-15,-9],[-6,12,-18,-6],[2,14,-19,-4],[9,11,-16,-6],[11,7,-14,-7]],made="plate",color="#593c24"),
     pack=panel("chest",[[-20,11,10,20],[-18,15,9,25],[13,15,8,25],[19,12,9,23],[20,.1,16,17]],color="#423e3a"),
     bag=panel("left_hand",[[-25,4,-14,14],[-4,6,-16,16],[0,3,-4,4],[1,.2,0,.2]],made="leather",color="#753c2b"),
-    phone=panel("left_hand",[[-6,.6,-4,3],[8,.6,-4,3]],color="#211e1d",made="plate"),
+    phone=panel("left_hand",[[-6,.6,-4,3],[8,.6,-4,3]],color="#211e1d",made="plate",reading=True,turn=[0,55,0]),
     shades=panel("head",[[-2,5,-10,-8],[0,7,-10,-5],[2,7,-10,-5]],color="#221e23",made="plate"),
     hoop=panel("head",[[-6,.4,0,.8,7],[-2,.6,-.5,1,7]],color="#ffbe64",mirror=True,made="plate"))
 OUTFIT = {k:["jeans",k,"shoes"] for k in ("shirt","tee","work","suit","jacket","coat","raincoat")}
@@ -114,10 +114,11 @@ def portrait(name):
 
 
 def person(value,i):
-    if isinstance(value,int): return {**PEOPLE[value],"seed":value}
+    if isinstance(value,int): return {**(PEOPLE[value] if value<len(PEOPLE) else {}),"seed":value}
     if isinstance(value,list): value = dict(mix=value)
     name = value if isinstance(value,str) else value.get("like")
     q = {} if isinstance(value,str) else {k:v for k,v in value.items() if k!="like"}
+    if isinstance(name,int): return changed(person(name,i),q)
     if name and name not in WHO:
         from .. import sculpture
         if name=="person" or name in sculpture.names():
@@ -130,6 +131,7 @@ def person(value,i):
 
 
 def changed(base,q):
+    if isinstance(q.get("skin"),dict) and "melanin" in q["skin"]: base = {k:v for k,v in base.items() if k!="skin"}
     if isinstance(base.get("skin"),str) and isinstance(q.get("skin"),dict): q["skin"] = {"color":base["skin"],**q["skin"]}
     for k in ("hair","skin","face","body","shift","measures"):
         if isinstance(base.get(k),dict) and isinstance(q.get(k),dict): q[k] = {**base[k],**q[k]}
