@@ -122,8 +122,8 @@ def face(w,m,j,add):
     drop = max((q.get("neck",2) for q in w["wear"] if q.get("top",140)>=135 and "length" in q),default=2)
     throat = np.clip(1-abs(x)/8,0,1)
     radius = np.hypot(x,y-1.6)
-    draw = np.minimum(1,(4.95+.5*male+.18*np.maximum(0,141-z))/np.maximum(radius,.01))
-    draw += (1-draw)*np.clip((z-141)/4,0,1)
+    draw = np.minimum(1,(4.32+.53*male+.22*np.maximum(0,143-z))/np.maximum(radius,.01))
+    draw += (1-draw)*np.clip((z-144)/2,0,1)
     p[:,0] *= draw
     p[:,1] = 1.6+(y-1.6)*draw
     use = z>138-drop*np.where(y<0,throat,0)

@@ -34,7 +34,7 @@ def tailor(w,m,j,head):
     b,skin = m["build"],w["skin"]
     wear = w["wear"]
     seams = {}
-    count = (48,28,10,6)[j]
+    count = (48,28,16,6)[j]
     rows,tri,size,panels = [],[],0,[]
     def add(p,t,c,bone,k=-5,uv=None,n=None,shade=1):
         nonlocal size
@@ -117,7 +117,10 @@ def tailor(w,m,j,head):
     for layer,q in enumerate(body):
         top = q.get("top",140)
         low = top-q["length"]
-        z = np.linspace(low,top,max(4,int((top-low)/(1.25,2.35,8,14)[j])))[:,None]
+        z = np.linspace(low,top,max(4,int((top-low)/(1.25,2.35,5,14)[j])))[:,None]
+        if j>=2 and top>=135:
+            # Keep a ring at the shoulder even on a long coat.
+            z = np.unique(np.r_[z[:,0],np.arange(top-3,max(low,top-14),-3)])[:,None]
         a = np.linspace(0,2*np.pi,count+1)[None,:]
         mat = cloth(q)
         ease = q.get("ease",1.05)+mat.get("thickness",.24)+layer*.48
@@ -144,7 +147,8 @@ def tailor(w,m,j,head):
         stress = (np.sin(11*a+.08*z)+.44*np.cos(16*a-.21*z))*(.41+flare*.12)
         stress += np.cos(.86*z+3*np.sin(a))*np.exp(-((z-104)/7)**2)+np.sin(z+4*a)*np.exp(-((z-126)/6)**2)*np.sin(a)**4
         fold = stress*q.get("folds",.84)*(1-mat.get("stiff",.35))
-        neck = np.maximum(0,np.cos(a))**2*q.get("neck",2)*around(z,137,6)
+        drop = q.get("neck",2)
+        neck = np.maximum(0,np.cos(a))**2*drop*around(z,138-drop*.5,4+drop)
         p = xyz((r+fold)*np.sin(a),(h+f)*.5-((h-f)*.5+fold)*np.cos(a),z-neck+.12*np.sin(5*a+.16*z))
         p[:,:,1] -= (.8*m["bust"]*np.exp(-((abs(p[:,:,0])-6)/5)**2-((z-121)/7)**2)+
                      4*max(0,w["waist"]-1)*np.exp(-((z-103)/9)**2))*np.maximum(0,np.cos(a))
@@ -153,8 +157,8 @@ def tailor(w,m,j,head):
             if not gap:
                 # Turn the knit in to meet the neck instead of leaving the shoulder ellipse open.
                 rim = p[-1]
-                rim[:,0] = (4.8+.48*m["male"]+.09*q.get("neck",2))*np.sin(a[-1])
-                rim[:,1] = 1.6-(5.1+.4*m["male"]+.23*q.get("neck",2))*np.cos(a[-1])
+                rim[:,0] = (4.8+.48*m["male"]+.09*drop)*np.sin(a[-1])
+                rim[:,1] = 1.6-(5.1+.4*m["male"]+.23*drop)*np.cos(a[-1])
             seams[id(q)] = (p,size)
         start = size
         fabric(p,trunk,q,a,stress)
@@ -170,30 +174,35 @@ def tailor(w,m,j,head):
             under[:,:,1] += .15
             under[:,:,2] -= 2.5*(path[0,:,0]*(1-path[0,:,0])*4)*around(inner[:,:1,2],137,6)
             if layer==0 and len(under)>1: patch(under,"#e8dfcf",trunk)
-            if j<2:
+            if j<3:
                 for side in (0,-1):
                     line = p[:,side]
                     dx = np.interp(z[:,0],[110,127,130,138],[1.1,5,2,4])*(1+2*side)
                     patch(np.stack((line,line+xyz(.32*np.sign(dx),-.45,0),line+xyz(dx,-1.1,.45)),1)[:,::1+2*side],q.get("color","color"),trunk,shade=1.28)
         if belt:=q.get("belt"):
-            band = p[np.argmin(abs(z-99)):np.argmin(abs(z-99-belt))+1]
-            if len(band)>1: patch(band*[1.064,1.083,1],"#533428",trunk,-6)
+            # The belt keeps its width even when it fits between two rows.
+            if low<99+belt and top>99:
+                inside = z[(z>99)&(z<99+belt)]
+                at = np.interp(np.r_[99,inside,99+belt],z[:,0],np.arange(len(z)))
+                i = np.minimum(at.astype(int),len(p)-2)
+                band = p[i]+(p[i+1]-p[i])*(at-i)[:,None,None]
+                patch(band*[1.064,1.083,1],"#533428",trunk,-6)
         if collar:=q.get("collar"):
             theta = np.linspace(.52,2*np.pi-.52,count+1)[None,:]
             high = np.array([0,.88,1,.93,.04,.04,.93])[:,None]
             radius = np.array([6,6.3,6.65,7,9.8,9.48,6.72])[:,None]
             patch(xyz(radius*np.sin(theta),1-radius*1.23*np.cos(theta),139+collar*high-3*np.cos(theta)**3),
                   q.get("color","color"),1,shade=1.13)
-        if j<2:
+        if j<3:
             for at in np.linspace(max(low+5,92),118,q.get("buttons",0)):
                 x,y,z0 = p[np.argmin(abs(z-at)),0]
-                theta = np.linspace(0,2*np.pi,17)[None,:]
+                theta = np.linspace(0,2*np.pi,(17,10,6)[j])[None,:]
                 r = np.array([.03,.68,.78,.78,.68,.03])[:,None]
                 depth = np.array([0,.04,.1,.33,.39,.42])[:,None]
                 patch(xyz(x+1+r*np.cos(theta),y-.55-depth,z0+r*np.sin(theta)),"#946945",trunk,-6)
             if q.get("pockets"):
                 for sign in (-1,1):
-                    idx = np.arange(1,max(4,count//9))*sign
+                    idx = np.arange(1,max(3,count//8))*sign
                     pocket = p[(z[:,0]>97)&(z[:,0]<110)][:,idx].copy()
                     if len(pocket)>1:
                         pocket[:,:,1] -= .62
