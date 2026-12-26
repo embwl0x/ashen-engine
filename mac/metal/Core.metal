@@ -2083,7 +2083,10 @@ SHARED CoreTrace traceFull(float3 from, float3 dir, CoreWorld sceneAS,
             }
         }
         if (!glossy || turn == 5) break;
-        const float3 finish = coreFinish(o,surface.corner.x), optics = coreOptics(o.albedo.w);
+        // Walls, people and plants keep their own numbers where other things keep roughness and metal.
+        float3 finish = coreFinish(o,surface.corner.x);
+        if (o.finish.z < 0.f) finish.xy = float2(.8f,0.f);
+        const float3 optics = coreOptics(o.albedo.w);
         const bool clear = ASHEN_GLASS && optics.x > 0.f;
         bool bare = !clear && finish.z >= 0.f && finish.y > .3f && finish.x < .85f;
 #if ASHEN_AMONG
