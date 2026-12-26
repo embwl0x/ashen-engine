@@ -390,6 +390,8 @@ class Renderer:
         if not self._handle:
             raise RuntimeError(name)
         self._release = finalize(self, self._lib.ashen_core_close, self._handle)
+        # A clear hook drops different fragments at each shutter sample.
+        self.surface_light = film and not self._trace and self._stays and b"// ASHEN_VEILED" not in source and capabilities()["ray_tracing"]
         self._device = dict(backend="Metal", name=name, samples=samples, shadow_size=shadow_size,
                             lighting=lighting, gi_samples=self._gi, exposure=exposure,
                             scene_format="RGBA16Float" if linear else "RGBA8Unorm",
@@ -614,6 +616,20 @@ class Renderer:
                 result = self._sample(scene,camera,shadows,i,frame_time,geometry)
             return result
 
+    def shutter(self, now, later, span, path):
+        """Light the middle of the exposure. The next pose only gives the speed of each vertex."""
+        scene, camera = now
+        end, view = later
+        with self._lock:
+            if now is later or scene.objects is end.objects:
+                geometry = self._prepare(self._framed(scene,camera),True)
+            else:
+                geometry = self._pair(scene,end,camera,view,True,motion=True)
+            lens = self._aperture if self._aperture is not None else getattr(scene,"aperture_mm",0)
+            focus = self._focus or getattr(scene,"focus_m",None) or np.linalg.norm(np.subtract(camera.target,camera.eye))
+            travel = np.vstack((view.matrix(self.width/self.height).T, (span,.0005*lens,focus,self._subframes), path))
+            return self._sample(scene,camera,True,0,scene.surface_time,geometry,span,travel=travel)
+
     def sweep(self, opening, closing, frame_time, *, within=1, shadows=True):
         """Start a frame from the two poses at either end of its exposure.
 
@@ -679,28 +695,46 @@ class Renderer:
         parts[0].shown = shown
         return parts
 
-    def _pair(self, first, last, a, b, shadows):
+    def _pair(self, first, last, a, b, shadows, motion=False):
         starts, ends = list(first.objects), list(last.objects)
+        if motion:
+            # A new mesh has no velocity. The rest of the cast can still move.
+            named = {(getattr(y,"known_as",None) or i):y for i,y in enumerate(ends)}
+            ends = [named.get(getattr(x,"known_as",None) or i,x) for i,x in enumerate(starts)]
         if len(starts) != len(ends):
             raise ValueError("Objects may not appear or leave during a swept exposure")
         plane = first.reflection_z
         views = [c.matrix(self.width/self.height) for c in (a, b)]
         for i, (x, y) in enumerate(zip(starts, ends)):
+            if motion and getattr(x,"ids",None) is not None and getattr(y,"ids",None) is not None and not np.array_equal(x.ids,y.ids):
+                _, before, after = np.intersect1d(x.ids,y.ids,assume_unique=True,return_indices=True)
+                part = copy(x)
+                part.records = x.records.copy()
+                part.records[before] = y.records[after]
+                ends[i] = y = part
+            if motion and (getattr(x,"count",1)!=getattr(y,"count",1) or _count(x.mesh)!=_count(y.mesh)
+                    or hasattr(x,"records")!=hasattr(y,"records") or hasattr(x.mesh,"surface")!=hasattr(y.mesh,"surface")
+                    or (getattr(x,"ids",None) is None)!=(getattr(y,"ids",None) is None)):
+                ends[i] = y = x
             if hasattr(x, "records") != hasattr(y, "records") or getattr(x, "count", 1) != getattr(y, "count", 1):
                 raise ValueError("Objects may not change count during a swept exposure")
             if _count(x.mesh) != _count(y.mesh) or hasattr(x.mesh, "surface") != hasattr(y.mesh, "surface"):
                 raise ValueError("Meshes may not change layout during a swept exposure")
-            if getattr(getattr(x.mesh, "rest", x.mesh), "paint", None) is not getattr(getattr(y.mesh, "rest", y.mesh), "paint", None):
+            if not motion and getattr(getattr(x.mesh, "rest", x.mesh), "paint", None) is not getattr(getattr(y.mesh, "rest", y.mesh), "paint", None):
                 raise ValueError("Pictures may not change during a swept exposure")
             if self._stays and hasattr(x, "records") and not x.casts_shadow:
                 starts[i], ends[i] = self._cut(_seen(x, views[0], plane, (y, views[1])), x, y)
         first, last = copy(first), copy(last)
+        # The closing pose opens the next frame. Keep even the copies hidden here.
+        if motion: first, last = copy(first), copy(last)
         first.objects, last.objects = starts, ends
         head, tail = self._place(first, shadows), self._place(last, False)
         self._geometry_key = self._packed = None
+        if motion and np.array_equal(head[1],tail[1]) and np.array_equal(head[0],tail[0]):
+            return head
         return (*head, tail[0], tail[1], tail[5])
 
-    def _sample(self, scene, camera, shadows, i, frame_time, geometry=None, moment=0, lens=None):
+    def _sample(self, scene, camera, shadows, i, frame_time, geometry=None, moment=0, lens=None, travel=None):
         if not np.isfinite([scene.ambient, scene.fog]).all() or min(scene.ambient, scene.fog) < 0:
             raise ValueError("ambient and fog must be finite and nonnegative")
         horizon = vector(scene.horizon, "horizon")
@@ -709,7 +743,7 @@ class Renderer:
         color = vector(scene.sun.color, "sun color")
         vp = camera.matrix(self.width / self.height)
         eye = vector(camera.eye, "eye")
-        total = self._subframes
+        total = self._subframes if travel is None else 1
         jitter = np.zeros(2)
         if total > 1:
             # A centred, fixed pattern avoids introducing noise between frames.
@@ -803,6 +837,9 @@ class Renderer:
                 (*getattr(scene,"area_position",(0,0,0)),getattr(scene,"area_radius",0)),
             ]
             if len(sky): values[18,3] *= abs(sky[6,3])
+            if travel is not None:
+                values[298,2] = len(travel)
+                values = np.vstack((values,travel.astype("f4")))
             return np.vstack((values,lamps.reshape(-1,4))) if extra else values
 
         main = view(vp, eye, int(reflection))

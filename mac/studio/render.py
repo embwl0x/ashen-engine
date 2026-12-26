@@ -231,7 +231,7 @@ class Drawing:
         may be a few pixels off where something curves."""
         self.running, self.draft = (running or draft) and hasattr(renderer_type, "sweep"), draft
         self.passed, self.alone, self.bent = {}, 0, 0
-        self.weather = {}
+        self.weather, self.paths, self.lenses, self.next_pose = {}, {}, {}, None
         self.shot, self.plan, self.size, self.action = shot, plan, size, action
         self.report = {} if report is None else report
         self.reusable = getattr(shot,"static",False) if reusable is None else reusable
@@ -253,6 +253,10 @@ class Drawing:
 
     def pose_at(self, time):
         shot, report = self.shot, self.report
+        if self.cut in self.lenses:
+            # Start each recut from the same surveyed lens, even on a seek.
+            views = self.lenses[self.cut]
+            shot.sites["lenses"] = views[min(views,key=lambda t: abs(time-t))].copy()
         if self.frozen is not None:
             return self.seen(*shot.frame(time,self.frozen))
         scene, camera = shot.frame(time)
@@ -303,6 +307,10 @@ class Drawing:
         if rain: falling(scene,camera)
         if growing:
             from .grow import seen
+            # A previous camera's extra trees can block rays on a seek.
+            if self.paths.get(self.cut):
+                for o in scene.objects:
+                    if hasattr(o.mesh,"rule") and hasattr(o,"view"): o.view.pop("keep",None)
             seen(scene,camera,self.size[0]/self.size[1],self.plan["internal"][1])
         if self.refine: self.refine.seen(scene, camera, self.near)
         if getattr(scene, "_static_token", None) is not None:                  # what stands still is laid out once for each way it is cut
@@ -328,6 +336,34 @@ class Drawing:
         if shot.data.get("cuts"):
             _,lo,hi = shot.interval(t)
         self.cut = lo
+        if total>1 and getattr(renderer,"surface_light",False):
+            fps = self.plan["sampling_fps"]
+            if lo not in self.paths:
+                shot.sites.pop("lenses",None)
+                here = pose_at(lo)
+                scene,camera = here
+                self.paths[lo] = []
+                if getattr(scene,"daylight",0) or len(getattr(scene,"lamps",())):
+                    times = sorted(set(np.linspace(lo,hi,2+int((hi-lo)*2))) | {k for k in self.keys if lo<k<hi})
+                    views = {}
+                    for k in times:
+                        v = camera if k==lo else shot.frame(k)[1]
+                        if shot.sites.get("lenses"): views[k] = shot.sites["lenses"].copy()
+                        self.paths[lo].append((*v.eye,2*np.tan(np.radians(v.fov/2))/self.plan["internal"][1]))
+                    if views: self.lenses[lo] = views
+                    self.next_pose = lo,here
+                self.near = {}
+            if self.paths[lo]:
+                here = self.next_pose[1] if self.next_pose and abs(t-self.next_pose[0])<1.e-10 else pose_at(t)
+                scene,camera = here
+                if scene.objects and (getattr(scene,"daylight",0) or len(getattr(scene,"lamps",()))):
+                    if preview: self.report["framing"] = framing(shot,scene,camera,w/h)
+                    then = min(hi,(round(t*fps)+1)/fps if abs(t*fps-round(t*fps))<1.e-8 else t+1/fps) if interval else t
+                    self.near = {}
+                    later = pose_at(then) if then>t else here
+                    self.next_pose = then,later
+                    self.words = getattr(scene,"titles",())
+                    return renderer.shutter(here,later,interval*fps,self.paths[lo])
         # Even a straight midpoint can miss a whole gesture between two keys.
         i = bisect_right(self.keys,t-interval/2)
         keyed = i<len(self.keys) and self.keys[i]<t+interval/2

@@ -98,8 +98,7 @@ struct Mesh {
     // rest it shares with the mesh at rest, and the GPU bends it before it is drawn.
     Mesh *rest = nullptr;
     Buffer bind;              // at rest: which bones move each vertex
-    Buffer facing;            // at rest: which way the triangles around it face, unless it is made of strands
-    bool faced = false;
+    Buffer facing;            // triangles around each vertex in mesh order
     Buffer join;              // at rest: how its arms go over into its trunk. CoreJoin in Core.metal, the grids and what every vertex is of
     NSUInteger tagOffset = 0;
     NSUInteger boneOffset = 0, toneOffset = 0;
@@ -164,8 +163,7 @@ struct CoreRenderer {
     NSString *shaders;
     id<MTLDepthStencilState> depthWrite[2], depthMatch[2], depthRead[2], leafMatch;
     std::unordered_map<int, id<MTLComputePipelineState>> air; // light that shows in the air, for each kind of pose
-    id<MTLComputePipelineState> pack, bend, faces, facing, skinned, shaped;
-    Buffer around;            // room for the same of a bent mesh
+    id<MTLComputePipelineState> pack, bend, facing, skinned, shaped;
     float lastWind = -1;
     Pipeline caster, branchCaster, veilCaster, sky, mirrorSky;
     // Surface pipelines by kind, for the camera and for its reflection.
@@ -191,8 +189,9 @@ struct CoreRenderer {
     std::vector<float> weather;
     unsigned spacing = 1;
     Pipeline daySky;
-    id<MTLComputePipelineState> gather, meter;
-    Buffer exposure;
+    id<MTLComputePipelineState> meter;
+    Texture travel, travelMS;
+    id<MTLComputePipelineState> shutter;
     bool daylight = false;
     unsigned builds = 0, tracedFrames = 0;
     std::unordered_map<Mesh *, std::unique_ptr<Mesh>> meshes;
@@ -333,6 +332,8 @@ struct CoreRenderer {
         if (kind & day) {
             desc.colorAttachments[2].pixelFormat = MTLPixelFormatRGBA16Float;
             desc.colorAttachments[2].writeMask = desc.colorAttachments[1].writeMask;
+            desc.colorAttachments[3].pixelFormat = MTLPixelFormatRGBA16Float;
+            desc.colorAttachments[3].writeMask = desc.colorAttachments[1].writeMask;
         }
         desc.depthAttachmentPixelFormat = depthFormat;
         desc.rasterSampleCount = count;
@@ -542,11 +543,22 @@ struct CoreRenderer {
         rest->bind = [device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
         check(rest->bind, "Geometry upload failed");
         copy(static_cast<char *>(rest->bind.contents), bind, bytes);
-        rest->facing = surface && rest->corners ? [device newBufferWithLength:rest->count*rowBytes options:MTLResourceStorageModePrivate] : nil;
-        rest->faced = false;
-        if (!bend) {
-            bend = kernel(@"coreBend"), faces = kernel(@"coreFaces"), facing = kernel(@"coreFacing");
+        if (!bend) bend = kernel(@"coreBend"), facing = kernel(@"coreFacing");
+        if (!surface || !rest->corners) return;
+        // Each vertex sums its faces in the same order on every draw.
+        NSUInteger n = rest->count, m = rest->corners;
+        rest->facing = [device newBufferWithLength:(n+1+m)*sizeof(uint32_t) options:MTLResourceStorageModeShared];
+        check(rest->facing, "Cannot store skin triangles. Reduce mesh detail.");
+        auto index = static_cast<const uint32_t *>(rest->memory.data.contents)+rest->cornerOffset/4;
+        auto list = static_cast<uint32_t *>(rest->facing.contents);
+        std::fill_n(list,n+1,0u);
+        for (NSUInteger i=0;i<m;++i) {
+            if (index[i]>=n) throw std::runtime_error("Skin triangle outside the mesh. Check the vertex indices.");
+            ++list[index[i]];
         }
+        list[0] += n+1;
+        for (NSUInteger i=1;i<=n;++i) list[i] += list[i-1];
+        for (NSUInteger i=m;i--;) list[--list[index[i]]] = i/3;
     }
 
     void joinMesh(Mesh *rest, const void *join, size_t bytes, const uint8_t *tags) {
@@ -755,22 +767,7 @@ struct CoreRenderer {
 
     void bendMeshes(Command cmd) {
         moveMeshes(cmd);
-        NSUInteger most = 0;
-        for (Mesh *m : live) if (m->fresh) most = std::max<NSUInteger>(most, m->rest->facing ? m->count*rowBytes : 16);
-        if (!most) return;
-        if (!around || around.length < most) around = [device newBufferWithLength:most options:MTLResourceStorageModePrivate];
-        check(around, "Could not allocate room for bones");
-        for (Mesh *m : live) {                    // once for every mesh at rest
-            Mesh *r = m->rest;
-            if (!m->fresh || !r->facing || r->faced) continue;
-            id<MTLBlitCommandEncoder> b = [cmd blitCommandEncoder];
-            [b fillBuffer:r->facing range:NSMakeRange(0, r->facing.length) value:0];
-            [b endEncoding];
-            id<MTLComputeCommandEncoder> e = [cmd computeCommandEncoder];
-            addFaces(e, r, r->memory.data, r->facing);
-            [e endEncoding];
-            r->faced = true;
-        }
+        if (std::none_of(live.begin(),live.end(),[](Mesh *m){ return m->fresh; })) return;
         id<MTLComputeCommandEncoder> e = [cmd computeCommandEncoder];
         check(e, "Could not encode bones");
         auto run = [&](id<MTLComputePipelineState> with, NSUInteger count) {
@@ -787,7 +784,6 @@ struct CoreRenderer {
             [e setBuffer:m->memory.data offset:m->boneOffset atIndex:3];
             [e setBuffer:m->memory.data offset:0 atIndex:4];
             [e setBuffer:m->memory.data offset:block atIndex:5];
-            [e setBuffer:around offset:0 atIndex:6];
             [e setBytes:&surface length:sizeof(surface) atIndex:7];
             const bool joins = m->rest->join != nil;
             Buffer join = joins ? m->rest->join : m->rest->bind;
@@ -800,27 +796,19 @@ struct CoreRenderer {
             [e setBytes:&bones length:sizeof(bones) atIndex:13];
             run(bend, m->count);
             if (surface) {
-                addFaces(e, m->rest, m->memory.data, around);
                 [e setComputePipelineState:facing];
                 [e setBuffer:m->rest->bind offset:0 atIndex:0];
                 [e setBuffer:m->memory.data offset:m->boneOffset atIndex:1];
-                [e setBuffer:m->rest->facing offset:0 atIndex:2];
-                [e setBuffer:around offset:0 atIndex:3];
+                [e setBuffer:m->rest->memory.data offset:0 atIndex:2];
+                [e setBuffer:m->memory.data offset:0 atIndex:3];
                 [e setBuffer:m->memory.data offset:block atIndex:4];
+                [e setBuffer:m->rest->facing offset:0 atIndex:5];
+                [e setBuffer:m->rest->memory.data offset:m->rest->cornerOffset atIndex:6];
                 run(facing, m->count);
             }
             m->fresh = false;
         }
         [e endEncoding];
-    }
-
-    void addFaces(id<MTLComputeCommandEncoder> e, Mesh *rest, Buffer points, Buffer sum) {
-        [e setComputePipelineState:faces];
-        [e setBuffer:points offset:0 atIndex:0];
-        [e setBuffer:rest->memory.data offset:rest->cornerOffset atIndex:1];
-        [e setBuffer:sum offset:0 atIndex:2];
-        [e dispatchThreads:MTLSizeMake(rest->corners/3, 1, 1)
-            threadsPerThreadgroup:MTLSizeMake(faces.maxTotalThreadsPerThreadgroup, 1, 1)];
     }
 
     void dropMesh(Mesh *key) {
@@ -895,8 +883,11 @@ struct CoreRenderer {
     }
 
     // Every object as one entry that points to the tree of its mesh.
-    template <class Absent> void listWorld(Command cmd, Mesh *const *order, NSUInteger count, const Absent &absent) {
+    template <class Absent> void listWorld(Command cmd, Mesh *const *order, NSUInteger count, const Absent &absent, bool refit) {
+        auto previous = trees;
         trees = [NSMutableArray array];
+        auto source = world.tree;
+        recycle(world);
         world = reserve(count * sizeof(MTLAccelerationStructureInstanceDescriptor), true);
         auto entries = static_cast<MTLAccelerationStructureInstanceDescriptor *>(world.data.contents);
         std::unordered_map<Mesh *, uint32_t> known;
@@ -921,6 +912,7 @@ struct CoreRenderer {
         growTrees(cmd, fresh);
         for (Mesh *mesh : met) [trees addObject:mesh->tree];
         auto desc = [MTLInstanceAccelerationStructureDescriptor descriptor];
+        desc.usage = MTLAccelerationStructureUsageRefit;
         desc.instancedAccelerationStructures = trees;
         desc.instanceCount = count;
         desc.instanceDescriptorBuffer = world.data;
@@ -928,10 +920,13 @@ struct CoreRenderer {
         if (!world.tree || world.tree.size < sizes.accelerationStructureSize)
             world.tree = [device newAccelerationStructureWithSize:sizes.accelerationStructureSize];
         check(world.tree, "Cannot allocate ray tracing structure");
-        room(sizes.buildScratchBufferSize);
+        // Only placement changed. Keep the partition and move its bounds.
+        refit = refit && [previous isEqualToArray:trees];
+        room(refit ? sizes.refitScratchBufferSize : sizes.buildScratchBufferSize);
         auto e = [cmd accelerationStructureCommandEncoder];
         check(e, "Cannot start ray tracing structure build");
-        [e buildAccelerationStructure:world.tree descriptor:desc scratchBuffer:scratch scratchBufferOffset:0];
+        if (refit) [e refitAccelerationStructure:source descriptor:desc destination:world.tree scratchBuffer:scratch scratchBufferOffset:0];
+        else [e buildAccelerationStructure:world.tree descriptor:desc scratchBuffer:scratch scratchBufferOffset:0];
         [e endEncoding];
     }
 
@@ -991,11 +986,16 @@ struct CoreRenderer {
             now.insert(now.end(), key, key + 2);
             now.insert(now.end(), pose[i].place, pose[i].place + 12);
             if (daylight) now.insert(now.end(),pose[i].albedo,pose[i].albedo+4);
-            if (daylight && pose[i].finish[2]==-22.f) now.push_back(std::ceil(std::log2(std::max(1.f,pose[i].data[3]))));
+            // A prefix tree can stay while a different slice of leaves catches the light.
+            if (daylight && pose[i].finish[2]==-22.f) {
+                now.push_back(pose[i].finish[1]);
+                now.push_back(pose[i].data[3]);
+            }
         }
         const bool same = world.tree && worldCount == count && now.size() == traced.size() &&
                           !std::memcmp(now.data(), traced.data(), now.size()*sizeof(float));
         if (same) return;
+        const bool refit = copies && world.tree && layout && worldCount==count && now.size()==traced.size();
         ++epoch;
         traced = std::move(now);
         worldCount = count;
@@ -1010,12 +1010,11 @@ struct CoreRenderer {
                 ++repeats;
                 again += (order[i]->corners ?: order[i]->count) / 3;
             }
-        copies = !(flags & Trace) && (repeats >= 128 || (daylight && repeats && met.size()<repeats) || again > (metal || coated ? 4 : 1) * width * height);
-        trees = nil;
-        recycle(world);
+        copies = !(flags & Trace) && (daylight || repeats >= 128 || again > (metal || coated ? 4 : 1) * width * height);
         for (const auto &one : meshes)                 // only what rays can meet now keeps a tree
             if (!copies || !met.count(one.first)) one.second->tree = nil;
-        copies ? listWorld(cmd, order, count, absent) : joinWorld(cmd, order, count, absent);
+        if (copies) listWorld(cmd, order, count, absent, refit);
+        else { trees = nil; recycle(world); joinWorld(cmd, order, count, absent); }
         ++builds;
     }
 
@@ -1237,6 +1236,11 @@ struct CoreRenderer {
                 surface.loadAction = gi.loadAction;
                 surface.storeAction = gi.storeAction;
                 if (reflectanceMS) surface.resolveTexture = reflectance;
+                auto way = pass.colorAttachments[3];
+                way.texture = travelMS ?: travel;
+                way.loadAction = gi.loadAction;
+                way.storeAction = gi.storeAction;
+                if (travelMS) way.resolveTexture = travel;
             }
         }
         pass.depthAttachment.texture = z;
@@ -1258,7 +1262,7 @@ struct CoreRenderer {
         const float *sky = view+viewBytes/4;
         size_t extra = view[90]+view[88];
         std::vector<Lamp> bulbs(extra);
-        if (extra) std::memcpy(bulbs.data(),view[90] ? sky+4*skyRows(sky) : view+116,extra*sizeof(Lamp));
+        if (extra) std::memcpy(bulbs.data(),view[90] ? sky+4*(skyRows(sky)+NSUInteger(sky[42])) : view+116,extra*sizeof(Lamp));
         for (NSUInteger i=0;i<count;++i) {
             auto &o = pose[i];
             if (o.turn[7]<=0 || (cast[i]&Untraced) || o.smoke) continue;
@@ -1329,20 +1333,20 @@ struct CoreRenderer {
     // Lamps make a view too long to pass along as loose bytes.
     Buffer viewed(const float *view) {
         const float *sky = view + viewBytes/sizeof(float);
-        NSUInteger bytes = viewBytes + skyRows(sky)*16;
+        NSUInteger bytes = viewBytes + (skyRows(sky)+NSUInteger(sky[42]))*16;
         Buffer made = [device newBufferWithBytes:view length:bytes options:MTLResourceStorageModeShared];
         check(made, "Could not upload the camera");
         static_cast<float *>(made.contents)[90] = daylight ? single ? -2.f : -float(lights!=nil) : view[88] ? 0 : glowing; // lamps stand in for what glows
         return made;
     }
 
-    void drawLight(Command cmd, const float *view, Texture image, const unsigned *grid = nullptr) {
+    void drawLight(Command cmd, const float *view, Texture image, const unsigned *grid = nullptr, bool join = false) {
         const int kind = anyTag | (grid ? day | solar : 0) | (samples > 1 ? many : 0) | (built ? lamplit | (grounded & (among | glazed | listed | foliage)) : 0);
-        auto &with = air[kind];
+        auto &with = air[join ? ~kind : kind];
         if (!with) {
             NSError *error = nil;
             auto code = compile(kind);
-            with = [device newComputePipelineStateWithFunction:[code newFunctionWithName:grid ? @"coreIndirect" : @"coreAir"] error:&error];
+            with = [device newComputePipelineStateWithFunction:[code newFunctionWithName:join ? @"coreGather" : grid ? @"coreIndirect" : @"coreAir"] error:&error];
             check(with, "Could not create the pipeline for light transport", error);
         }
         auto e = [cmd computeCommandEncoder];
@@ -1359,6 +1363,12 @@ struct CoreRenderer {
         [e setTexture:grid ? indirect : depth atIndex:0];
         [e setTexture:image atIndex:1];
         [e setTexture:shadow atIndex:2];
+        if (join) {
+            [e setTexture:color atIndex:0];
+            [e setTexture:grid[3] ? across : incoming atIndex:1];
+            [e setTexture:image atIndex:2];
+            [e setTexture:indirect atIndex:4];
+        }
         [e setBuffer:viewed(view) offset:0 atIndex:1];
         if (built) {
             [e setAccelerationStructure:world.tree atBufferIndex:2];
@@ -1522,7 +1532,10 @@ struct CoreRenderer {
             if (!indirect) bounceTargets();
             reflectance = texture(MTLPixelFormatRGBA16Float, width, height);
             if (samples > 1) reflectanceMS = texture(MTLPixelFormatRGBA16Float, width, height, samples, true);
-            // Gather a little over a hundred thousand places per shutter sample.
+            travel = texture(colorFormat,width,height);
+            if (samples>1) travelMS = texture(colorFormat,width,height,samples,true);
+            if (integrate && !(flags & Trace)) shutter = kernel(@"coreShutter");
+            // Gather a little over a hundred thousand places per frame.
             spacing = std::max<unsigned>(flags & Bounce ? 1 : 2, (height+239)/240);
             incoming = texture(colorFormat,(width+spacing-1)/spacing,(height+spacing-1)/spacing,1,false,MTLTextureUsageShaderWrite);
             // Collisions lose reuse only. A long flight never grows this table.
@@ -1537,7 +1550,6 @@ struct CoreRenderer {
             arrivals = [device newBufferWithLength:64*dots options:MTLResourceStorageModePrivate];
             check(places && arrivals ? places : nil,"Cannot store surface light. Reduce the picture size.");
             across = texture(colorFormat,width,incoming.height,1,false,MTLTextureUsageShaderWrite);
-            gather = kernel(@"coreGather");
             daySky = pipeline(@"coreBackground", @"coreSky", colorFormat, samples, anyTag | day);
         }
         const bool rays = (daylight && view[viewBytes/4]>1.f) || view[22*4] > 0 || view[21*4+3] > 0 || metal || coated;
@@ -1627,21 +1639,10 @@ struct CoreRenderer {
             unsigned row = (spacing/2+rank*(spacing>2 && spacing%2 ? 2 : spacing-1))%spacing;
             unsigned grid[] = {rank%spacing, row, spacing, mask};
             drawLight(cmd,view,incoming,grid);
-            for (unsigned axis=0; axis<2; ++axis) {
-                grid[3] = axis;
-                auto e = [cmd computeCommandEncoder];
-                [e setComputePipelineState:gather];
-                [e setBuffer:places offset:0 atIndex:1];
-                [e setBuffer:arrivals offset:0 atIndex:2];
-                [e setBytes:grid length:sizeof(grid) atIndex:0];
-                [e setTexture:color atIndex:0];
-                [e setTexture:axis ? across : incoming atIndex:1];
-                [e setTexture:axis ? combined : across atIndex:2];
-                [e setTexture:reflectance atIndex:3];
-                [e setTexture:indirect atIndex:4];
-                [e dispatchThreads:MTLSizeMake(width,axis ? height : across.height,1) threadsPerThreadgroup:MTLSizeMake(16,16,1)];
-                [e endEncoding];
-            }
+            grid[3] = 0;
+            drawLight(cmd,view,across,grid,true);
+            grid[3] = 1;
+            drawLight(cmd,view,combined,grid,true);
             result = combined;
         } else if (filter) {
             auto denoise = [cmd computeCommandEncoder];
@@ -1656,7 +1657,17 @@ struct CoreRenderer {
             result = combined;
         }
         if (view[22*4+1] > 0) drawLight(cmd, view, result);
-        if (integrate) {
+        if (daylight && view[viewBytes/4+42]>0) {
+            auto e = [cmd computeCommandEncoder];
+            [e setComputePipelineState:shutter];
+            [e setBuffer:viewed(view) offset:0 atIndex:1];
+            [e setTexture:result atIndex:0];
+            [e setTexture:travel atIndex:1];
+            [e setTexture:average atIndex:2];
+            [e dispatchThreads:MTLSizeMake(width,height,1) threadsPerThreadgroup:MTLSizeMake(16,16,1)];
+            [e endEncoding];
+            result = average;
+        } else if (integrate) {
             auto acc = [cmd computeCommandEncoder];
             check(acc, "Could not encode shutter integration");
             [acc setComputePipelineState:integrate];
@@ -1692,17 +1703,10 @@ struct CoreRenderer {
         finalView[17*4+1] = float(outHeight);
         finalView[16*4+3] = view[20*4+2]; // POST runs once at the nominal timestamp.
         if (view[22*4+3] > 0 && flags & Film) {
-            // The queue visits frames in order, so the last exposure is ready here.
-            if (!meter) {
-                meter = kernel(@"coreMeter");
-                exposure = [device newBufferWithLength:sizeof(simd_float4) options:MTLResourceStorageModeShared];
-                check(exposure,"Could not keep exposure");
-                std::memset(exposure.contents,0,sizeof(simd_float4));
-            }
+            if (!meter) meter = kernel(@"coreMeter");
             auto e = [cmd computeCommandEncoder];
             [e setComputePipelineState:meter];
             [e setBuffer:grade offset:0 atIndex:1];
-            [e setBuffer:exposure offset:0 atIndex:2];
             [e setTexture:result atIndex:0];
             [e setTexture:daylight ? indirect : result atIndex:1];
             [e dispatchThreads:MTLSizeMake(32,1,1) threadsPerThreadgroup:MTLSizeMake(32,1,1)];

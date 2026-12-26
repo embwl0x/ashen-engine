@@ -27,7 +27,7 @@ Check `./run.sh agent capabilities` on the rendering Mac. Start with `--quality 
 
 | Quality | Lighting | Internal dimensions | Default film |
 | --- | --- | --- | --- |
-| `film` (default) | Raster with traced lamp shadows, metal, glass and mirrors, four full scene samples, 180° shutter and film finishing | Native | H.264 SDR |
+| `film` (default) | Raster with traced lamp shadows, metal, glass and mirrors, four shutter samples, 180° shutter and film finishing | Native | H.264 SDR |
 | `standard` | Single scene sample and optional planar reflections | Native | H.264 SDR |
 | `quick` | Ray reflections and 2 diffuse samples, 2× MSAA | 50% per axis, MetalFX spatial | H.264 SDR |
 | `cinema` | 4 subframes with ray reflections and 8 diffuse samples each | Native | HEVC Main 10 HDR |
@@ -63,9 +63,9 @@ For JSON and MCP, use the same controls. To plan a 4K60 shot, call `ashen_render
 {"scene":"halo","quality":"film","size":"4k","fps":60,"shutter":180,"dry_run":true}
 ```
 
-Check `plan.frames` (180 output frames) and `plan.scene_samples` (720 scene draws here). Four subframes at 60 fps and 180° cover a 1/120-second exposure. Samples stay inside the shot. Animation must be a function of time. In a Python shot, list the seconds of its cuts as `CUTS = [2, 4.5]` so that motion blur never mixes two views. `--shutter 0` keeps spatial sampling and freezes motion.
+Check `plan.frames` (180 output frames) and `plan.scene_samples` (720 shutter samples here). Four subframes at 60 fps and 180° cover a 1/120-second exposure. Samples stay inside the shot. Animation must be a function of time. In a Python shot, list the seconds of its cuts as `CUTS = [2, 4.5]` so that motion blur never mixes two views. `--shutter 0` keeps spatial sampling and freezes motion.
 
-For sharp focus throughout, use `--aperture 0`. A camera with `focus` in the scene or shot opens the lens by itself. Start with 4 mm for tabletop scenes. Reduce the aperture or increase subframes if blurred points split into visible copies. Lens blur changes projected geometry and world-space rays. Screen-space graphics drawn directly from `in.ndc` have no depth. Film already traces lamps, metal and glass. For bounced light in scenes without daylight or lamps, use `--quality film --lighting gi --gi-samples 4`. Each extra subframe repeats the ray work. For a native GI shot with the Film finish and a faster shutter, try `--quality master --subframes 4 --shutter 90`.
+For sharp focus throughout, use `--aperture 0`. A camera with `focus` in the scene or shot opens the lens by itself. Start with 4 mm for tabletop scenes. Reduce the aperture or increase subframes if blurred points split into visible copies. With surface lighting the lens samples the lit picture at different depths. Screen-space graphics drawn directly from `in.ndc` have no depth. Film already traces lamps, metal and glass. For bounced light in scenes without daylight or lamps, use `--quality film --lighting gi --gi-samples 4`. In GI each extra subframe repeats the ray work. For a native GI shot with the Film finish and a faster shutter, try `--quality master --subframes 4 --shutter 90`.
 
 ### A 4K60 shot
 
@@ -158,7 +158,7 @@ MCP uses `ashen_inspect` with `{"take":"TAKE","spot":[0.68,0.45],"at":0.5}` and 
 | --- | --- | --- |
 | `--quality` | `quality` | `film`, `standard`, `quick`, `cinema`, `master` |
 | `--geometry` | `geometry` | `auto` (default) or `original` to preserve the base mesh |
-| `--subframes` | `subframes` | 1–128 whole scene draws per output frame. Film uses 4, 8 with an open aperture, or 32 when the scene opens the lens itself. Choose 64 when small bright things cross a 4K frame fast. |
+| `--subframes` | `subframes` | 1–128 shutter samples per output frame. Film uses 4, 8 with an open aperture, or 32 when the scene opens the lens itself. Choose 64 when small bright things cross a 4K frame fast. |
 | `--shutter` | `shutter` | 0–360 degrees. Positive angles need at least two subframes. Film uses 180°, other presets use 0°. |
 | `--aperture` | `aperture` | 0–150 mm opening diameter. Without it a camera with `focus` chooses its own, and 0 keeps everything sharp. Positive values need at least two subframes. |
 | `--focus` | `focus` | 0.001–10,000 metres along the camera axis. Requires an open aperture. Defaults to target distance. |
@@ -171,17 +171,15 @@ MCP uses `ashen_inspect` with `{"take":"TAKE","spot":[0.68,0.45],"at":0.5}` and 
 | `--samples` | `samples` | 1, 2 or 4 multisamples. 4 by default, and 1 above 8 subframes, which smooth the edges themselves |
 | `--dry-run` | `dry_run` | Set to true for a plan on preview, board or render, to [check a shot without a picture](#check-a-shot-without-a-picture), or to check an edit or a reframe without saving it |
 
-Explicit flags override the preset. Adding any of the six Film controls to another preset enables Film finishing while retaining the chosen lighting, scale and codec. MSAA covers triangle edges within a draw. Subframes also sample shaders and movement. Repeat quality settings on each draw. Scene revisions store the scene independently of render options. A dry run returns a plan without saving a take or revision. Python still executes top-level code, and `build` too for `preview` and `board`. The actual render checks the requested encoder.
+Explicit flags override the preset. Adding any of the six Film controls to another preset enables Film finishing while retaining the chosen lighting, scale and codec. MSAA covers triangle edges within a draw. Subframes sample movement. Repeat quality settings on each draw. Scene revisions store the scene independently of render options. A dry run returns a plan without saving a take or revision. Python still executes top-level code, and `build` too for `preview` and `board`. The actual render checks the requested encoder.
 
 The native renderer requires macOS 13 or later. MetalFX spatial scaling also requires a compatible GPU. Ray modes require Metal ray tracing in render passes. The hardware HEVC probe checks availability at 1080p. The final profile and size must also be supported. The engine reports an error when a requested mode is unavailable. Check `suggested_render` from the capability report for alternatives.
 
 ### Fast motion
 
-Try `--subframes 24` for fast motion. On Metal, neighbouring frames can share poses. A JSON track key inside the open shutter gives that frame a pose per sample.
+Try `--subframes 16` for fast motion. With daylight or lamps, Film on a ray tracing Mac lights one picture per frame. The shutter follows each visible surface using its depth and travel towards the next pose. A fast turn, an object that changes mesh or a background hidden behind it can lose some blur. Use `--samples 4` for fine edges.
 
-In Python, even `--subframes 9` and above can blend the two ends of the shutter, so a very short movement can slip between the poses. With `--subframes 2` the renderer poses both samples separately on a regular shot render.
-
-Metal checks a pose in between before blending. A jump, fast spin or change of geometry it detects can cost a pose per sample. Above eight samples the receipt lists these frames and their causes under `posed_per_sample`. Film renders reflections in water at full size.
+With a custom `MOVE` hook or a shader that drops samples using `clear`, the visible shape changes during the shutter. Each sample gets a full draw. This also applies without surface lighting or with ray modes. Metal can blend poses across those draws. A JSON key, jump, spin or change of geometry can cost a pose per sample. Above eight samples see `posed_per_sample` in the receipt. Very short movements in Python can slip between poses.
 
 A crowd that changes from frame to frame stays fast when every copy has a number of its own. Pass the same number for the same copy each time, and a new number when it starts over somewhere else.
 
@@ -194,7 +192,7 @@ s.swarm("box", road(way % 300), name="cars", ids=np.arange(len(way))+len(way)*la
 
 When one thing breaks into many, give the pieces a different name. In [Sunburst](examples/sunburst.py), `name="sun"` gives way to `name="spray"` at half a second. Only the frame of the swap needs a pose per sample. The droplets keep their `ids` as they fall away.
 
-A shot with [custom Metal](#custom-metal) can be slow for another reason. Its code runs at every pixel for every sample, so work out in Python what is the same for the whole picture, such as how hard a drum still rings. A loop over 300 beats in a hook took 90% of the time of one film.
+For [custom Metal](#custom-metal), work out in Python what is the same for the whole picture, such as how hard a drum still rings. A loop over 300 beats in a hook took 90% of the time of one film.
 
 ### Several renders at once
 
@@ -489,7 +487,7 @@ Write `"light":{"time":17.5}` or `s.light(time=17.5)`. The sun rises at 6 on +X,
 
 Fly through a [cloud sea](examples/cloud_sea.py) with `s.light(time=7, clouds=dict(base=240, height=340, cover=.7))`. Or try `"clouds":"cirrus"` and `"clouds":{"like":"storm","base":500}`. Copy a row with `./run.sh agent describe cloud cumulus`. Give the base altitude, thickness (`height`) and patch size (`scale`) in metres. `stretch` widens patches along X. `density` is optical depth through a full column, `detail` breaks up the edges and `wind` moves the bank in XY metres per second.
 
-Film meters the centre of each daylight frame, gives the sky little weight and settles over a second. Cuts start fresh. Try `s.light(time=21, exposure="keep it dark")` to stay a stop lower. Lock the stops with `"light":{"time":21,"exposure":0}` or animate `"light.exposure":[[0,0],[2,1]]` in `tracks`. A render setting such as `--exposure -1` wins. A still meters its own moment. Film on a ray tracing Mac follows two diffuse reflections, even [through a window](examples/window.py). Try the [wet street at dusk](examples/after_rain.py).
+Film meters each daylight frame on its own, favouring the centre and giving the sky little weight. Try `s.light(time=21, exposure="keep it dark")` to stay a stop lower. Lock the stops with `"light":{"time":21,"exposure":0}` or animate `"light.exposure":[[0,0],[2,1]]` in `tracks`. A render setting such as `--exposure -1` wins. Film on a ray tracing Mac follows two diffuse reflections, even [through a window](examples/window.py). Try the [wet street at dusk](examples/after_rain.py).
 
 Write `"light":"storm"` or `s.light("storm")`. Change it with `"light":{"like":"storm","time":9}`. Run `./run.sh agent describe sky` for the rows or `./run.sh agent describe moonlit` to copy one. Or write a sky from scratch.
 
@@ -527,13 +525,13 @@ A JSON scene lists its lamps by name beside `light`. `position` is required. Ani
 
 A bulb shines all round, `to` makes it a tube and `aim` a spotlight that opens `spread` degrees wide. `show` adds the glowing bulb or tube. Use up to 64 for individual glints and beams.
 
-In Film on a ray tracing Mac, daylight or a lamp gives you bounced light too. The renderer remembers light on small patches of surface as the camera moves. The sun's shadow and reflections stay sharp. A lone lamp can [flicker](examples/embers.py) without changing the pattern of its light. Moving geometry or a changing sky can make the renderer light the scene again.
+In Film on a ray tracing Mac, daylight or a lamp gives you bounced light too. The renderer remembers light on small patches of surface. Film samples the camera route through each cut to size them. The sun's shadow and reflections stay sharp. A lone lamp can [flicker](examples/embers.py) without changing the pattern of its light. Moving geometry or a changing sky can make the renderer light the scene again.
 
 Give a solid `emission=4` to light what is near it. See [Lanterns](examples/lanterns.py). The renderer estimates its size from the mesh. For a long sign, light its letters separately. With daylight, more than 64 lamps share this diffuse pass. Small patches of colour can look grainy.
 
 Set `light.air` to about 1 for a hazy room and the beams show. A lamp's own `air` sets how much that one shows. The sun draws shafts through windows the same way.
 
-Increase `radius` for softer shadows. For smoother beams and reflections try `--quality film --subframes 24`.
+Try `radius=.05` for a [passing shadow](examples/lamplight.py). Increase it for softer light. Small bulbs cast a fine shadow per pixel. Wide tubes share their light between neighbouring patches.
 
 [Meadow](examples/meadow.py) plants 60,000 still blades once and lets `MOVE` blow them about. Its six seconds render in 15 seconds at 1080p60 on the M5 Max, with 24 motion samples per frame and an open lens.
 

@@ -18,7 +18,7 @@ CODECS = {"h264": "H.264 SDR MP4", "hevc": "HEVC SDR MP4, about 60% of the H.264
 OPTIONS = {
     "quality": {**choice(*PRESETS), "description": "Film for shutter motion. Quick for MetalFX ray drafts. Cinema for native GI, 4 subframes and HDR. Master for 8 subframes and 24 diffuse rays."},
     "geometry": {**choice("auto","original"), "description": "Auto refines Studio sphere, ring, box and cylinder meshes with smooth curves and rounded edges. Original preserves the source facets."},
-    "subframes": {**number(1,128,"integer"), "description":"Scene samples per frame, combined in linear light. Above 8 in raster light, the GPU blends smooth motion from two poses. Fast turns and named objects replacing one another take a pose per sample."},
+    "subframes": {**number(1,128,"integer"), "description":"Shutter samples per frame. With daylight or lamps, Metal Film follows visible surfaces across one lit picture. Use samples=4 for fine edges."},
     "shutter": {**number(0,360), "description":"Shutter angle in degrees. Zero freezes motion."},
     "aperture": {**number(0,150), "description":"Lens opening diameter in mm. Zero keeps all depths sharp."},
     "focus": {**number(.001,10000), "description":"Focus distance in metres. Defaults to the camera target."},

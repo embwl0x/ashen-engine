@@ -169,7 +169,8 @@ class Stage:
 
     def lamp(self, pos, color="#ffd2a0", power=1, radius=.03, to=None, aim=None, spread=60, air=1, show=False):
         """Light the scene from a glowing ball, or from a tube that ends at `to`.
-        Film on a ray tracing Mac remembers bounced light on surfaces. For more than 64 lamps add daylight.
+        Try radius=.05 for a sharp shadow or .2 for a soft pool. Film on a ray tracing Mac shares surface light
+        across shutter samples. For more than 64 lamps add daylight.
 
         `aim` is a place to point a spotlight at and `spread` how wide it opens, in degrees.
         `show` adds the bulb or tube itself. `air` is how much this lamp shows in dusty air."""
