@@ -916,8 +916,8 @@ RIGS = dict(
         head=dict(level=1,path=[[0,-.285,.646,.036],[0,-.364,.655,.082,.088],[0,-.424,.637,.075,.077],
              [0,-.464,.616,.054,.051],[0,-.526,.599,.043,.038],[0,-.558,.601,.033,.029]]),
         muzzle=dict(color="#a9683c",join=True,square=.55,coat=dict(length=.7),path=[[0,-.41,.592,.056,.034],[0,-.49,.577,.042,.023],[0,-.548,.576,.029,.018]]),
-        lip=dict(color="#371e19",mouth=True,path=[[0,-.452,.574,.052,.0022],[0,-.505,.563,.043,.0032],[0,-.55,.563,.028,.002]]),
-        nose=dict(color="#231b1c",coat=False,wet=.8,nostril=1,path=[[0,-.534,.615,.035,.018],[0,-.56,.615,.037,.024],[0,-.576,.618,.024,.014]]),
+        lip=dict(color="#371e19",mouth=True,path=[[0,-.452,.566,.052,.0014],[0,-.505,.563,.043,.0016],[0,-.553,.569,.028,.001]]),
+        nose=dict(color="#231b1c",coat=False,wet=.8,nostril=1,path=[[0,-.545,.609,.029,.02],[0,-.566,.611,.031,.024],[0,-.58,.613,.021,.014]]),
         tail=dict(swing=[12,0,33],lag=.23,coat=dict(length=5,tuft=.3),path=[[0,.258,.5,.037],[0,.38,.487,.036],[0,.51,.467,.029],[0,.603,.49,.021],[0,.685,.548,.004]]),
         **pair("eye",[[.04,-.421,.663,.019],[.066,-.46,.666,.017]],eye="#895326"),
         **pair("ear",[[.049,-.349,.692,.037,.02],[.081,-.356,.704,.034,.014],[.093,-.363,.66,.016,.042],[.095,-.381,.588,.005,.012]],color="#5b321f",cup=.25,open=[-.5,0,-1],coat=dict(length=1.3,lie=[0,.2,-1]),swing=[11,4,3],lag=.12),
@@ -1280,9 +1280,10 @@ def hide(text,color,detail,px):
             open_ = np.clip(1-(az/1.3)**2,0,1)
             for sign,most in ((1,.6),(-1,.46)) if row.get("lid",True) else ():
                 edge = sign*most*open_**.7
-                el = edge[:,None]+(sign*1.35-edge)[:,None]*np.linspace(0,1,7)
+                u = np.linspace(0,1,7)
+                el = edge[:,None]+(sign*1.2-edge)[:,None]*u
                 way_ = np.cos(el)[...,None]*(np.cos(az)[:,None,None]*way+np.sin(az)[:,None,None]*side)+np.sin(el)[...,None]*up
-                thick = 1.07+.04*np.minimum(1,np.linspace(0,1,7)*5)[None,:,None]
+                thick = (1.07+.04*np.minimum(1,u*5)-.32*u*u)[None,:,None]            # and sink into the skin behind the rim
                 grid = (ball+way_*thick*round_).reshape(-1,3)
                 i = np.arange(len(grid)).reshape(25,7)
                 a_,b_,c_,d_ = i[:-1,:-1],i[1:,:-1],i[1:,1:],i[:-1,1:]
@@ -1465,12 +1466,12 @@ def hide(text,color,detail,px):
                 out = no[i]*[np.sign(at[0]*no[i,0]) or 1,1,1]
                 aim = norm(was+out)
                 turn = Rotation.align_vectors(aim[None],was[None])[0].as_matrix()
-                seat = v[i]-out*size*.5
+                seat = v[i]-out*size*.85
                 v[own==k] = seat+(v[own==k]-at)@turn.T
                 no[own==k] = no[own==k]@turn.T
                 at = seat
             # The skull is hollowed under the ball and dark round the opening, with a brow over it.
-            forms.append((np.array([at+aim*size]),size*1.3,-size*.62,pigment("#140d0a")))
+            forms.append((np.array([at+aim*size]),size*1.45,-size*.34,pigment("#140d0a")))
             shape([at+[0,.45*size,1.5*size],at+[0,-.85*size,1.25*size]],size*1.5,size*.3)
     if forms: v,no,(s,field,own,worn),w,tri = carved(v,no,(s,field,own,worn),w,tri,forms,[k for k,_,_ in seen])
     L,d,broad,curl,spread,tuft = field[:,0],field[:,1:4],field[:,4],field[:,5],field[:,6],field[:,7]

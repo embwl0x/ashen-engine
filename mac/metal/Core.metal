@@ -2835,8 +2835,9 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
     }
     // Bare wet leather, a nose, is pebbled.
     if (!strand && L <= 1e-4f && level > 2) {
-        const float3 q = in.rest*1900.f;
-        m = normalize(n+.22f*float3(sin(q.y+1.7f*sin(q.z)),sin(q.z+1.7f*sin(q.x)),sin(q.x+1.7f*sin(q.y)))*(1.f-smoothstep(.0005f,.002f,length(fwidth(in.rest)))));
+        // Little plates a few millimetres across. A regular wave would read as weaving.
+        const float3 q = in.rest*520.f;
+        m = normalize(n+.7f*(float3(coreGrain(q),coreGrain(q+19.f),coreGrain(q+43.f))-.5f)*(1.f-smoothstep(.0008f,.003f,length(fwidth(in.rest)))));
     }
     const float coat = smoothstep(.0001f,.002f,L), sleek = 1.f-smoothstep(.006f,.04f,L), scale = smoothstep(.65f,.95f,broad);
     const float nv = max(dot(m,v),.02f), rim = pow(1.f-saturate(dot(m,v)),3.f);
