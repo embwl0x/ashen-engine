@@ -254,7 +254,9 @@ def fringe(p,w,m,j,add):
     path[count:,:,1] -= .026+.39*u*(1-u)
     path[count:,:,2] += top*u*(.34*u-.17)
     tone = np.minimum([.19,.16,.14],w["hair"]["tone"])*.76+.19*pigment(w["skin"]["color"])
-    f = ribbons(path,np.repeat([.012,.007],count)*(1+j*.5),tone[None]*rng.uniform(.64,1.18,(len(path),1)))
+    dye = tone[None]*rng.uniform(.64,1.18,(len(path),1))
+    dye[count:] *= np.where(top,.24,.68)
+    f = ribbons(path,np.repeat([.012,.008],count)*(1+j*.5),dye)
     add(f.positions*100,f.corners,f.surface[:,:3],2,-11.4,f.surface[:,3:5],f.normals)
     return M
 
@@ -361,8 +363,8 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
                 path += np.concatenate((arc*np.cos(turn),arc*(.7+.55*np.cos(phase)),arc*np.sin(turn)),2)
             else:
                 turn = (pick[:guides]%3)[:,None,None]*2.094+length*.51*v
-                fan = (1.8+2.6*v)*np.sin(phase)*smooth_(0,.42,v)
-                path += np.concatenate((1.9*np.sin(turn) if braid else fan,3.7*np.sin(2*v)+(.96*np.sin(2*turn) if braid else fan*np.cos(phase)),-length*v+0*phase),2)*smooth_(0,.09,v)
+                fan = (1.6+3.1*v)*np.sin(phase+.65*np.sin(5*v+2*phase))*smooth_(0,.37,v)
+                path += np.concatenate((2.13*np.sin(turn) if braid else fan,3.7*np.sin(2*v)+(1.21*np.sin(2*turn) if braid else fan*np.cos(phase)),-length*v+0*phase),2)*smooth_(0,.09,v)
         else:
             fade = (1-coil)*smooth_(16,6,length)*smooth_(0,3,length)*.70 if shaved is None else shaved
             long = length*(1-.46*coil)*(1-.50*blunt*(1-top))*(1-.95*fade*smooth_(8,.5,z))
@@ -373,15 +375,15 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
             way = norm(way-out*(way*out).sum(1,keepdims=True)+rng.normal(0,.11*free,out.shape))
             # Bend around the skull from each measured root, letting the tip fall free.
             run = long[:,None,None]*u
-            bend = np.minimum(1.46,run/8.8)
+            bend = np.minimum(.31+1.15*top[:,None,None],run/8.8)
             lift = puff*(.48+.69*top[:,None,None])*(1-np.exp(-.54*run))*(1-.82*bool(rows))
             path = root[:,None]+way[:,None]*8.8*np.sin(bend)+out[:,None]*(lift-8.8*(1-np.cos(bend)))
             drop = smooth_(3,15,run)
-            path[:,:,2] -= (drop*(run-2)*.57+np.maximum(0,run-13)*.42)[:,:,0]
+            path[:,:,2] -= (np.maximum(0,run-8.8*bend)+drop*top[:,None,None]*5)[:,:,0]
             X,Y,Z = (path-o).transpose(2,0,1)
             # Long locks slide round the brow and over the shoulders.
             X += np.sign(X)*smooth_(-1,-7,Y)*smooth_(7,2,Z)*np.maximum(0,7-abs(X))*drop[:,:,0]
-            Y += np.sign(Y)*smooth_(-10,-16,Z)*np.maximum(0,7-abs(Y))
+            Y += np.sign(Y)*smooth_(-10,-16,Z)*np.maximum(0,10-abs(Y))
             Y -= np.exp(-((Y+1.7)/1.5)**2-((Z-1)/2.3)**2)*smooth_(0,2,run[:,:,0])*.68
             path = xyz(X,Y,Z)+o
             path += coil*(root[:,None]+out[:,None]*run-path)
@@ -414,13 +416,13 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
         if coil: path += rng.normal(0,.36*coil,path.shape)*u
         fly = rng.random((len(r),1,1))<.033*free
         spread = np.minimum(1,length/5 if bun or gather else span[pick]/5)
-        path += rng.normal(size=(len(r),1,3))*u*(.15*free+.66*fly+.19*clump**4+.47*bool(gather))*spread
+        path += rng.normal(size=(len(r),1,3))*u*(.15*free+.66*fly+.19*clump**4+.32*bool(gather))*spread
         path += n[:,None]*np.sin(np.pi*u)*rng.normal(0,.23*free,(len(r),1,1))*spread
         taper = smooth_(-.58,1.25,edge)[:,None,None]
         if not (bun or gather):
             path = r[:,None]+(path-r[:,None])*(1-.61*(1-taper)*smooth_(14,5,length))*rng.uniform(.83,1.03,taper.shape)
-        elif gather: path[:,:,2:] -= (1 if braid else 3)*rng.random(taper.shape)*smooth_(.7,1,u)
-        wide = (.24+.76*taper.ravel())*np.where(fly.ravel(),.36,1)
+        elif gather: path[:,:,2:] += (1 if braid else 5)*rng.normal(size=taper.shape)*smooth_(.53,1,u)
+        wide = (.14+.86*taper.ravel())*np.where(fly.ravel(),.36,1)
     else: path,wide = np.empty((0,steps,3)),np.empty(0)
     if locks:
         p,b = locked(locks,rng,count=int(many*.07)+1,points=steps)
@@ -432,19 +434,19 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
         path,wide = np.concatenate((path,p)),np.r_[wide,b]
     if not len(path): return
     if trim is not None:
-        path[:,:,:2] *= 1-.24*smooth_(156,161,path[:,:,2:3])
+        path[:,:,:2] *= 1-.21*smooth_(o[2]+trim-1,o[2]+trim+2,path[:,:,2:3])
         path[:,:,2] = np.minimum(path[:,:,2],o[2]+trim)
     if clay: path = clear(clay,path,.035,over)
     grey = rng.random((len(path),1))<h.get("grey",0)
     ink = np.where(grey,[.5,.47,.42],color)
     # A distant ribbon stands for many fibres of different colours.
-    ink += (np.asarray(h.get("tone",color))-ink)*(.39,.56,.76,.92)[j]
-    ink = shades(ink,len(path),rng,.22)*tone[:,None]
+    ink += (np.asarray(h.get("tone",color))-ink)*(.48,.64,.8,.94)[j]
+    ink = shades(ink,len(path),rng,.17)*tone[:,None]
     if streaks: ink *= 1+streaks*(streaked(path[:,0,0:1])-1)
     ink = ink[:,None]*(.31+.56*smooth_(0,.68,u))*(1-.48*wet)
     width = .011*(56000/many)**.82*h.get("density",1)*h.get("thickness",1)
     if clay: width = min(width,.075)
-    f = ribbons(path,width*wide*rng.uniform(.68,1.35,len(wide)),ink,taper=(.84,1,.94,.72,.03+.44*blunt))
+    f = ribbons(path,width*wide*rng.uniform(.68,1.35,len(wide)),ink,taper=(.52,1,.94,.64,.03+.44*blunt))
     if j>=2 and len(path)>8 and not (gather or bun or locks or sheets):
         # Join neighbouring locks under the loose tips. Leave space over the face.
         from scipy.spatial import ConvexHull

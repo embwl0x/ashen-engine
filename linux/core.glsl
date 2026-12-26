@@ -310,7 +310,7 @@ vec3 figureSurface(inout vec3 albedo, vec3 finish, vec3 n, vec3 v, vec3 light,
         float freckles = smoothstep(.82, .94, coreGrain(vec3(uv * .49, 87.0))) * (1.0 - smoothstep(.4, 1.2, footprint));
         base *= 1.0 - freckles * vec3(.11, .18, .2);
         base *= 1.0 + pore * .115 + mottling * vec3(.055, .096, .1);
-        float oil = coreGrain(vec3(uv * .074, 21.0)) + .85*smoothstep(.0,.4,-tone);
+        float oil = coreGrain(vec3(uv * .074, 21.0)) + .85*smoothstep(.0,.4,-tone)*float(tone>-.5);
         float beard = smoothstep(0.0,.11,tone)*(1.0-smoothstep(.11,.17,tone));
         base *= 1.0-beard*(1.0-smoothstep(.07,.3,footprint))*(smoothstep(.62,.93,coreGrain(local*vec3(5100,5100,1120)))-.06)*.7;
         float sheen = 1.0 / (1.0 + 9.0 * spread * spread);
@@ -330,7 +330,7 @@ vec3 figureSurface(inout vec3 albedo, vec3 finish, vec3 n, vec3 v, vec3 light,
         vec3 iris = base * (.92 + resolved * (.82 * (fibre - .5) + .16 * sin(61.0 * angle + 5.0 * r)));
         iris = mix(iris, iris * vec3(1.22, .88, .52), 1.0 - smoothstep(.36, .74, r));
         iris *= 1.0 - .68 * smoothstep(.74, .98, r);
-        float pupil = .48-.24*smoothstep(.2,3.5,dot(sun,vec3(.3,.59,.11))+.4);
+        float pupil = .48-.19*smoothstep(.2,3.5,dot(sun,vec3(.3,.59,.11))+.4);
         iris = mix(vec3(.003, .002, .005), iris, smoothstep(pupil-w,pupil+w,r));
         float occlusion = saturate(1.0 + (finish.z + 4.0) / .45);
         vec3 sclera = mix(vec3(.54, .50, .47), vec3(.39, .21, .17), smoothstep(1.23, 2.4, r));

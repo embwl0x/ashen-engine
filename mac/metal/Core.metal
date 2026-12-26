@@ -2687,7 +2687,7 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
     // Refract toward the pole. The depth goes to zero at the limbus.
     float2 at = uv+.31f*max(0.f,1.f-out*out)*float2(dot(n-v,X),dot(n-v,Z));
     float r = length(at), w = clamp(foot,.012f,.3f), sharp = 1.f-smoothstep(.03f,.2f,foot); float2 dir = at/max(r,1e-4f);
-    float pupil = .48f-.24f*smoothstep(.2f,3.5f,dot(fill+coreEmitter(p,view).energy,float3(.3f,.59f,.11f))), ring = .50f+.05f*(coreGrain(float3(dir*3.f,2.f))-.5f);
+    float pupil = .48f-.19f*smoothstep(.2f,3.5f,dot(fill+coreEmitter(p,view).energy,float3(.3f,.59f,.11f))), ring = .50f+.05f*(coreGrain(float3(dir*3.f,2.f))-.5f);
     float strands = .5f*coreGrain(float3(dir*13.f,r*1.7f))+.3f*coreGrain(float3(dir*29.f,r*2.3f+5.f))+.2f*coreGrain(float3(dir*61.f,r*3.1f+9.f));
     float3 iris = base*(1.f+sharp*1.45f*(strands-.5f)); iris *= mix(1.18f,.92f,smoothstep(ring-.05f,ring+.06f,r));
     iris = mix(iris,iris*float3(1.4f,.95f,.55f)+float3(.006f,.0025f,0),.5f*(1.f-smoothstep(ring-.10f,ring+.10f,r)));
@@ -2725,8 +2725,8 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
     { CoreEmitter e = coreEmitter(p,view); all += emitter*e.energy*.03f*lobe(saturate(dot(n,normalize(v+e.direction))),max(dot(n,v),.02f),max(dot(n,e.direction),.02f),.05f)*saturate(dot(n,e.direction)); }
 #endif
     CoreEmitter key = coreEmitter(p,view);
-    float spot = .054f+.4f*key.spread, blur = spot*spot+.45f*w*w;
-    all += .72f*key.energy*(spot*spot/blur)*exp((saturate(dot(n,normalize(key.direction+v)))-1.f)*3.f/blur)*lidded;
+    float spot = .048f+.4f*key.spread, blur = spot*spot+.45f*w*w;
+    all += .58f*key.energy*(spot*spot/blur)*exp((saturate(dot(n,normalize(.59f*key.direction+v)))-1.f)*3.f/blur)*lidded;
     return in.finish.z < -10.1f ? all/(1.f+all*smoothstep(.025f,.26f,foot)*3.f) : all;
 }
 #endif

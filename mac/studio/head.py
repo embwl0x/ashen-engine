@@ -31,7 +31,11 @@ FEEL = dict(rest={},joy=dict(smile=.81,cheekSquint=.46,jawOpen=.18,mouthUpperUp=
     disgust=dict(noseSneer=.9,mouthUpperUp_L=.7,brows=-.57,eyeSquint=.65),
     doubt=dict(browOuterUp_L=.96,browDown_R=.68,mouthLeft=.72,eyeSquint_R=.59),
     grin=dict(smile=1,eyeSquint=.58,mouthUpperUp=.5,mouthLowerDown=.25,jawOpen=.22),
+    amused=dict(smile=.54,cheekSquint=.31,mouthDimple_L=.24),cry=dict(browInnerUp=1,mouthFrown=.86,mouthShrugLower=.84,eyeSquint=.36),
     pout=dict(mouthPucker=.78,browDown=.29),wink=dict(eyeBlink_R=1,smile=.38,mouthSmile_R=.44,browOuterUp_L=.54))
+
+
+FEEL.update(happy=FEEL["joy"],angry=FEEL["anger"],scared=FEEL["fear"],sleepy=FEEL["tired"],smile=FEEL["amused"],surprised=FEEL["surprise"])
 
 
 @cache
@@ -75,8 +79,7 @@ def weights(w):
     from .face import FACE
     from .schema import Problem
     b,I,_,_ = kit()
-    seed = w["seed"]
-    z = np.random.default_rng(seed).normal(size=len(I))*w.get("spread",1.24)
+    z = np.random.default_rng(w["seed"]).normal(size=len(I))*w.get("spread",1.24)
     young = np.clip((18-w["age"])/15,0,1)
     sex = (w["male"]-.5)*(1-young)
     want = dict(jaw=3.2*sex-1.1*young,chinWidth=2.5*sex-young,ridge=2.9*sex-young,
@@ -156,7 +159,7 @@ def shape(w,m):
     # The lip seam is slightly open on the neutral mesh.
     distance = np.maximum(0,p[L[62],2]-p[L[66],2])
     p[:,2] -= (.035+.5*distance)*np.tanh((z+6.96)*16)*np.exp(-((z+6.96)/.63)**2-(x/2.34)**4)*front
-    p[:,1] += old*creases()
+    p[:,1] += old**.78*creases()
     cheek = np.exp(-((abs(x)-4.7)/2)**2-((z+4)/2.4)**2)*front
     p[:,2] -= .81*old*cheek
     p[:,1] += (.43*old-.34*young)*cheek
@@ -184,49 +187,65 @@ def surface():
 @cache
 def creases():
     x,y,z = (kit()[0]-[0,0,human.EYES]).T
-    lines = .14*np.cos(6*z+.15*x*x)*np.exp(-((z-4.3)/1.32)**2-(x/5)**4)
+    lines = .14*np.cos(6*z+.15*x*x+.47*np.sin(x*1.3+z))*np.exp(-((z-4.3)/1.32)**2-(x/5)**4)
     lines += .095*np.cos(10*z+.65*x*x)*np.exp(-((abs(x)-5.1)/.95)**2-(z/.85)**2)
     lines += .09*np.exp(-((z+1.47-.18*(abs(x)-3)**2)/.23)**2-((abs(x)-3)/1.53)**4)
-    lines += .23*np.exp(-((abs(x)-2.17+.43*(z+5.4))/.31)**2-((z+5.7)/1.94)**2)
+    lines += .30*np.exp(-((abs(x)-2.17+.43*(z+5.4))/.31)**2-((z+5.7)/1.94)**2)
     return (lines*np.clip((-y-2)/3,0,1)).astype("f4")
 
 
-def feeling(value):
+@cache
+def phrase(name):
+    """Mix words like tired but amused or about to cry. Give like and any changed muscles, or just the muscles."""
     from .schema import Problem
-    q = dict(like=value) if isinstance(value,str) else value.copy()
-    name = q.pop("like","rest")
-    if name not in FEEL: raise Problem("who.feel", "Give a row such as {smile:0.6} or "+", ".join(FEEL))
-    return FEEL[name]|q
+    import re
+    words = re.findall("[a-z]+",name.lower())
+    rows = [FEEL[k] for k in words if k in FEEL]
+    if not rows: raise Problem("who.feel","Give a feeling such as tired but amused, or a row like {smile:0.6}. See describe feel.")
+    # Least squares on just the muscles each word asks for. An unmentioned brow stays put.
+    strength = .55 if {"about","almost","slightly","little"} & set(words) else 1
+    pulls = {}
+    for row in rows:
+        for k,v in row.items(): pulls.setdefault(k,[]).append(v)
+    return {k:round(strength*sum(v)/len(v),6) for k,v in pulls.items()}
+
+
+def feeling(value):
+    if isinstance(value,str): return phrase(value).copy()
+    q = value.copy()
+    return phrase(q.pop("like","rest"))|q
 
 
 def expression(w,t):
     from .portrait import mouth_at
-    value = w.get("feel",{})
+    value,seed = w.get("feel",{}),w["seed"]
     if isinstance(value,(list,tuple)):
         i = np.searchsorted([v[0] for v in value],t)
         a,b = value[max(0,i-1)],value[min(i,len(value)-1)]
-        u = human.smooth_(a[0],b[0],t) if b[0]>a[0] else 0
         x,y = feeling(a[1]),feeling(b[1])
-        q = {k:x.get(k,0)*(1-u)+y.get(k,0)*u for k in x.keys()|y.keys()}
+        u = (t-a[0])/max(1e-6,b[0]-a[0])
+        q = {}
+        for k in x.keys()|y.keys():
+            lag = 0 if k.startswith(("eye","blink","right","up")) else .13 if k.startswith("brow") else .26
+            f = human.smooth_(lag,lag+.74,u)
+            q[k] = x.get(k,0)*(1-f)+y.get(k,0)*f
     else: q = feeling(value)
-    seed = w["seed"]
     beat = t+.81*seed
-    blink = np.clip(1-abs(beat%(2.6+.15*(seed%6))-.93)/.101,0,1)
-    q.setdefault("blink",blink)
-    q.setdefault("smile",.095+w.get("mood",0)*.48+.017*np.sin(beat*2.1))
-    q.setdefault("brows",.021*np.sin(beat*2.6))
+    blink = human.smooth_(.134,.032,abs(beat%(3.18+.31*(seed%6))-.93))
+    smile = q.pop("smile",.075+w.get("mood",0)*.48+.022*np.sin(beat*2.1))
+    brow = q.pop("brows",.032*np.sin(beat*2.6))
+    q.setdefault("cheekSquint",.51*max(0,smile))
+    q.setdefault("cheekRaiser",.24*max(0,smile))
     if "speech" in w or "mouth" in w or w.get("together"):
         a,r,e,l = w.get("mouth") or mouth_at(w.get("speech"),t)
         if w.get("together") and "speech" not in w and "mouth" not in w: a = max(0,np.sin(t*2+seed))*(.21+.19*np.sin(t*23+seed))
-        q.update(jawOpen=.49*a,mouthFunnel=.62*r,mouthPucker=.34*r,mouthUpperUp=.46*e,
-                 mouthLowerDown=.22*e,mouthStretch=.21*e,tongue=l)
-    smile,brow = q.pop("smile"),q.pop("brows")
-    q.setdefault("mouthSmile",max(0,smile))
-    q.setdefault("mouthFrown",max(0,-smile))
-    q.setdefault("browInnerUp",max(0,brow))
-    q.setdefault("browOuterUp",max(0,brow))
-    q.setdefault("browDown",max(0,-brow))
-    q.setdefault("eyeBlink",.074+.926*q.pop("blink")-.07*q.get("eyeWide",0))
+        jaw = mouth_at(w["speech"],t-.045)[0] if "speech" in w and "mouth" not in w else a
+        seal = human.smooth_(.13,.015,a)*human.smooth_(0,.1,r)
+        smile *= (1-.79*r)*(1-.85*seal)
+        q.update(jawOpen=(.24*a+.25*jaw)*(1-seal),mouthPress=.48*seal,mouthFunnel=.68*r,mouthPucker=.39*r,
+                 mouthUpperUp=.42*e,mouthLowerDown=.24*e,mouthStretch=.21*e,tongue=l)
+    for k,v in dict(mouthSmile=smile,mouthFrown=-smile,browInnerUp=brow,browOuterUp=brow,browDown=-brow).items(): q.setdefault(k,max(0,v))
+    q.setdefault("eyeBlink",.074+.926*max(blink,q.pop("blink",0))-.07*q.get("eyeWide",0))
     return q
 
 
@@ -240,8 +259,10 @@ def motion(w,p,t,lead=0):
         x,y,z = kit()[0][14062:17039].T
         tip = np.clip((2.2-abs(x))*.8,0,1)*np.clip((-y-5)/2,0,1)*np.clip((153-z)*1.5,0,1)
         d[14062:17039] += (lift*tip)[:,None]*[0,-.27,1.35]
-    yaw = q.get("right",0)+lead+.63*np.tanh(6*np.sin(t*3+w["seed"]))
-    up = q.get("up",0)+.41*np.sin(4*t+w["seed"])-1.8
+    beat = t*2.43+w["seed"]
+    step = np.floor(beat)+human.smooth_(.83,.97,beat%1)
+    yaw = q.pop("right",0)+lead+1.03*np.sin(2.39*step)
+    up = q.pop("up",0)+.56*np.sin(3.77*step)-1.1
     goal = rotate(-up,0,yaw)@[0,-100,0]+[0,-7,human.EYES]
     for sign,side,i in ((1,"_L",21451),(-1,"_R",23021)):
         eye = slice(i,i+770)
@@ -258,11 +279,11 @@ def motion(w,p,t,lead=0):
         q.setdefault("eyeLookUp"+side,.55*max(0,up/20))
         q.setdefault("eyeLookDown"+side,.55*max(0,-up/20))
     for k,v in q.items():
-        if k in ("right","up"): continue
         for name in ([k] if k in moves else [k+"_L",k+"_R"]):
             if name not in moves: raise Problem("who.feel."+k,"Try smile or a shape from describe feel")
-            if v:
-                d += float(v)*moves[name]
+            if not v: continue
+            bias = 0 if name.startswith("eye") else .086*np.sin(beat*.83)*(name.endswith("_L")-name.endswith("_R"))
+            d += float(v*(1+bias))*moves[name]
     return d
 
 
@@ -273,10 +294,9 @@ def cut(j,inside):
     # Keep the outside and the clear front of each eye. Never weld eyelids to
     # corneas or upper to lower teeth, even when a cell spans the whole mouth.
     take = np.r_[0:(21451 if inside else 14062),21451:22221,23021:23791,24591:(24999 if j<2 else 24591)]
-    slot = np.full(len(b),-1,"i4")
-    slot[take] = np.arange(len(take))
-    t = slot[t]
-    t = t[t.min(1)>=0]
+    mask = np.zeros(len(b),bool)
+    mask[take] = True
+    t = np.searchsorted(take,t[mask[t].all(1)]).astype("i4")
     if not j: return take,t
     p = b[take].copy()
     x,y,z = (p-[0,0,human.EYES]).T
@@ -302,7 +322,7 @@ def face(w,m,j,add,portrait=False):
         keys = w.get(k)
         if isinstance(keys,(list,tuple)):
             times = [q["at"] if k=="speech" else q[0] for q in keys]
-            if times[0]<0 or any(a>=b for a,b in zip(times,times[1:])):
+            if not times or times[0]<0 or any(a>=b for a,b in zip(times,times[1:])):
                 raise Problem("who."+k,"Give increasing times in seconds starting at zero or later")
     b,_,tris,_ = kit()
     p = shape(w,m)
@@ -317,8 +337,8 @@ def face(w,m,j,add,portrait=False):
     take,t = cut(j,j<2 and (acting or portrait))
     home = b[take]-[0,0,human.EYES]
     x,y,z = home.T
-    a = abs(x)
-    rgb = np.tile(pigment(skin["color"]),(len(take),1))
+    a,base = abs(x),pigment(skin["color"])
+    rgb = np.tile(base,(len(take),1))
     kind = np.full(len(take),-9.,"f4")
     outer = take<11248
     rgb[outer] *= detail("shade")[take[outer],None]
@@ -332,9 +352,7 @@ def face(w,m,j,add,portrait=False):
     shadow = np.maximum(beard,(.95 if moustache else 0)*(z>-6.6)*(a<2.7))*growth.shaved(home)
     rgb += (np.minimum(color,rgb)*.42-rgb*[.59,.48,.38])*shadow[:,None]*(1-.42*hair["grey"])
     kind -= .108*shadow
-    old = m["age"]
-    blood = skin["blood"]
-    base = pigment(skin["color"])
+    old,blood = m["age"],skin["blood"]
     dark = 1-np.clip(base[0]/.85,0,1)
     shadow = np.exp(-((z+.77)/1.03)**2-((a-3.19)/1.86)**4)*(y<-5)
     fold = np.exp(-((a-2.21+.46*(z+5.4))/.26)**2-((z+5.7)/1.94)**2)*(y<-5)
@@ -391,10 +409,10 @@ def face(w,m,j,add,portrait=False):
         rgb += (pigment(mark["color"])-rgb)*np.clip((1-d)*6,0,1)[:,None]
     rgb[take>=11248] = [.007,.001,.001]
     rgb[take>=14062] = dye*[.16,.09,.11]
-    rgb[take>=17039] = [.36,.29,.23]
+    rgb[take>=17039] = np.exp(-.19*a[take>=17039,None]**2)*[.36,.29,.23]
     rgb[take>=24591] = base*[.76,.63,.62]
     kind[take>=11248] = -9.3
-    rgb[(take>=19247)&(take<21451)] *= .47
+    rgb[(take>=19247)&(take<21451)] *= .34
     eye = (take>=21451)&(take<24591)
     kind[eye],rgb[eye] = (-10 if portrait else -10.2),pigment(w["face"]["eyes"])
     uv = np.zeros((len(take),2),"f4")

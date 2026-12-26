@@ -514,12 +514,12 @@ def ask(question, most=4):
     field = "made" if where=="fabric" else where
     name = key.strip() if key and field in patterns else question.lower().strip()
     from . import sculpture
-    from .head import FEEL, MEASURES, kit
+    from .head import FEEL, MEASURES, kit, phrase
     from .face import WISH,condition
     if where=="wish" and key: return dict(wish=condition(key))
     if name=="wish": return dict(rows=WISH,measures=MEASURES,units="First point minus second along X, Y or Z (0, 1, 2), in spreads. Repeat a point for its position. Multi-PIE 0–67, then back, forehead, crown, helix, lobe, pinna, cheek and cheekbone.",example={"wish":{"jaw":1.6,"custom":[27,8,2,-1]}})
-    if name=="feel": return dict(feel=FEEL,shapes=list(kit()[3]),example={"feel":{"like":"joy","brows":.4}})
-    if name in FEEL or where=="feel" and key in FEEL: return {"feel":FEEL.get(name,FEEL.get(key))}
+    if name=="feel": return dict(use=phrase.__doc__,feel=FEEL,shapes=list(kit()[3]),example={"feel":{"like":"joy","brows":.4}})
+    if where=="feel" or name in FEEL: return {"feel":phrase(key if where=="feel" else name)}
     if name in ("who","clothes","garments"):
         people = ["person"]
         for n in sculpture.names():

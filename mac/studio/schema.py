@@ -363,7 +363,7 @@ GARMENT = {"anyOf":[WORD,record({
 })],"description":"A pattern name or measurements in cm. Give length down from the shoulders, legs from waist, shoe height or on and rows."}
 MEASURE = {"anyOf":[{"type":"number"},choice("low","small","short","narrow","thin","high","large","long","wide","full")],
            "description":"A number or low/high, narrow/wide, short/long, small/large or thin/full."}
-FEEL = either("Try tired, {smile:0.6} or describe feel",WORD,
+FEEL = either("Try tired but amused, {like:joy,smile:0.6} or describe feel",WORD,
               {"type":"object","properties":{"like":WORD},"additionalProperties":{"type":"number"}})
 FOLK = dict(wish=either("Try boy of 7 or {like:woman,jaw:1}. See describe wish.",WORD,
     {"type":"object","properties":dict(like=WORD,age=number(0,10000),male=UNIT,weight=MEASURE),
