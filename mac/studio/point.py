@@ -143,7 +143,7 @@ def describe(shot, calls, key, one, i, vertex, q, faces, near, start, towns=()):
     crowd = hasattr(one,"who") and key not in towns
     if crowd:                                          # crowd.12 is one person, for the lens and for except
         name = whole = f"{key}.{one.who[i]}"
-    if part := getattr(one, "part", None):
+    if (part := getattr(one, "part", None)) and key!=getattr(one,"known_as",None):
         name += "."+part
     if regions := getattr(mesh, "regions", None):
         q = q[start:min((j for j in regions if j > start), default=len(q))]
@@ -192,6 +192,9 @@ def describe(shot, calls, key, one, i, vertex, q, faces, near, start, towns=()):
             look["name"] = item["material"]
         field = next((k for k in ("person","sculpture","place","model","figure","text","picture","drop","material") if k in item), "")
         if item.get("shape") in ("crowd","city","plant"): field = ""
+        if item.get("shape")=="building" and getattr(one,"part",None):
+            field = "sign" if "sign" in item else "style"
+            look.pop("name",None)
         if "ground" in item and (getattr(one,"part",None) or "").startswith("layer"):
             field = "ground"
             look.pop("name",None)
@@ -267,7 +270,7 @@ def pick(shot, at, aspect, height, look, spots, area):
                 hit = details[i,region].copy()
                 d = depth*rays[k]
                 hit.update(world=(eye+d).round(5).tolist(), distance=round(float(np.linalg.norm(d)),5))
-                if key in towns and one.owner == key:
+                if key in towns and one.owner == key and not getattr(one,"part",None):
                     town = towns[key]
                     plots = getattr(mesh,"plots",{})
                     block = plots.get(max((j for j in plots if 4*j<=v),default=0))

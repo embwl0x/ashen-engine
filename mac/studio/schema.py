@@ -271,10 +271,19 @@ XY = array(number(-10000,10000),2,2)
 OUTLINE = series(XY,3)
 BAY = either("A part or scene object by name, or change a part with like.",WORD,
              record(dict(opening={"type":"boolean"},entry={"type":"boolean"},like=WORD,object=WORD,size=METRES,out=number(-10000,10000),up=number(-10000,10000),
-                         cut=array(UNIT,3,3),profile=series(XY,2),side=SEED,storey=SEED,at=either("Bay number or middle",WORD,SEED),chance=UNIT,
+                         turned=series(array({},5,5)),bay=METRES,reveal=number(0,10000),sag=number(0,10000),cut=array(UNIT,3,3),profile=series(XY,2),side=SEED,storey=SEED,at=either("Bay number or middle",WORD,SEED),chance=UNIT,
                          color=HEX,made=MATERIAL["made"],rhythm=number(1,2147483647,"integer"),boards=series(array({},6,8)))))
+DISTANCE = number(-10000,10000)
+ATTACH = dict(sign=series(either("A sign or its fields. Try describe sign blade.",WORD,record(dict(
+    like=WORD,name=WORD,text=either("Words or a choice of words",WORD,series(WORD,1)),font=WORD,spacing=DISTANCE,
+    picture=WORD,start=number(0,3600),speed=DISTANCE,tubes=series(series(XY,2)),bulbs=METRES,radius=METRES,
+    color=HEX,back=either("Colour or colours in bay order",HEX,series(HEX,1)),glow=number(0,100),width=METRES,height=METRES,depth=METRES,
+    roof={"type":"boolean"},across=DISTANCE,up=DISTANCE,out=DISTANCE,turn=DISTANCE,
+    side=SEED,storey=SEED,at=either("Bay or middle",WORD,SEED),rhythm=number(1,2147483647,"integer"),chance=UNIT)))),
+    stack=series(either("A building style with offset XYZ, turn, repeat, step XYZ and chance. Try describe stack bridge.",WORD,{"type":"object"})))
+BAY["anyOf"][1]["properties"]["sign"] = ATTACH["sign"]
 STYLE = either("A building name or fields. Try describe building timber.",WORD,
-    record(dict(like=WORD,footprint=OUTLINE,court=either("Share of width or an outline",UNIT,OUTLINE),
+    record(dict(**ATTACH,years=DISTANCE,like=WORD,footprint=OUTLINE,court=either("Share of width or an outline",UNIT,OUTLINE),
                 curve=number(3,2147483647,"integer"),setbacks={"type":"object","additionalProperties":METRES},
                 storeys=either("A count or heights from the ground up",number(1,2147483647,"integer"),series(METRES,1)),
                 width=METRES,depth=METRES,height=METRES,bay=METRES,lift=number(0,10000),parts=series(BAY),
@@ -288,7 +297,7 @@ STYLE = either("A building name or fields. Try describe building timber.",WORD,
                 sides=SEED,twist=number(-10000,10000),taper=UNIT,fins=UNIT,rake=UNIT,shift=UNIT,spire=UNIT,braces=SEED,
                 tiers=series(record(dict(below=METRES,slim=METRES,styles=series({},1)),"styles")),crowns=series({"type":"object"}))))
 BLOCK = either("A district or fields for just this address.",WORD,
-               record(dict(kind=WORD,like=WORD,style=STYLE,color=HEX,seed=SEED,height=METRES,name=WORD,
+               record(dict(**ATTACH,years=DISTANCE,kind=WORD,like=WORD,style=STYLE,color=HEX,seed=SEED,height=METRES,name=WORD,
                            plots=SEED,paving=HEX,lawn={"type":"boolean"})))
 STREET = series(array(number(-10000,10000),2,3),2)
 ACT = {"type":"string","pattern":".+","description":"A move, or a clip name for a model."}
@@ -336,12 +345,12 @@ CROWD = {
     "cast": {**array(ACTOR,1,32),"description":"Omit for 24 sculpted adults. Mix numbers 0 to 23, person settings and names of sculptures or models. Try [0,6,17] for a bag, phone and backpack."}}
 FLOW = either("A vehicle or its parts. See describe flow cart.",WORD,record(dict(
     like=WORD,street=WORD,across=CM,speed=CM,gap=METRES,boxes=series(array({},7,7)),wheels=series(XYZ),
-    hull=OUTLINE,tubes=series(series(XYZ,2)))))
+    seats=series(array(CM,3,4)),who=WHO,hull=OUTLINE,tubes=series(series(XYZ,2)))))
 TOWN = either("A settlement name or fields. Try describe town village.",WORD,
-              record(dict(grid={"type":"boolean"},like=WORD,style=either("One style or a mix",STYLE,series(STYLE,1)),size=METRES,height=METRES,
+              record(dict(**ATTACH,grid={"type":"boolean"},like=WORD,style=either("One style or a mix",STYLE,series(STYLE,1)),size=METRES,height=METRES,
                           streets={"type":"object","additionalProperties":STREET},rows=SEED,radial=SEED,winding=number(0,10000),
                           years=CM,age=UNIT,broken=UNIT,grown=UNIT,abandoned=UNIT,
-                          width=METRES,spacing=METRES,kerb=number(0,1000),paving=HEX,ground=WORD,trees={},lamps={"type":"boolean"},
+                          width=METRES,spacing=METRES,kerb=number(0,1000),paving=HEX,ground=WORD,extend=number(0,10000),water=CM,shore=series(STYLE),edge=series(STYLE),trees={},lamps={"type":"boolean"},
                           walkers=record(dict(who=WHO,cast=CROWD["cast"],do=ACTS)),flow=either("Traffic on streets",FLOW,series(FLOW)),
                           trams={"type":"boolean"},canal={"type":"boolean"},sides=series(number(-1,1,"integer")),
                           colors=series(HEX,1),variation=UNIT,plots=SEED,terrace=number(-10000,10000))))
@@ -402,7 +411,7 @@ OBJECT = {**TRANSFORM, **PLANT, "ground":GROUND, "cover":COVER, "material": {"ty
                    "description":"How a figure or sculpture holds itself, on top of what it does. A joint takes XYZ degrees: arm for its first joint, arm.1 for the next, arm.* to bend it evenly. An arm, a leg or the body can be put somewhere instead: left_arm {\"at\": [30, -30, 120], \"palm\": [0, 0, 1]} brings that hand there, in centimetres as the figure stands: x to the right in front view, y away, z up. A list goes from pose to pose, each reached `at` its second."},
           "life": {**UNIT, "description":"How much a figure or sculpture with bones breathes, blinks and shifts while it stands. 0 holds it still."},
           "lit": {"type":"boolean", "description":"Light a figure with the scene instead of showing the picture's own light."},
-          "style": STYLE, "color": MATERIAL["color"], "kind": {**PLANT["kind"],"anyOf":[choice(*KINDS,*MOTORS),GROW]},
+          **ATTACH, "style": STYLE, "color": MATERIAL["color"], "kind": {**PLANT["kind"],"anyOf":[choice(*KINDS,*MOTORS),GROW]},
           **LETTERING, **PANEL, **{k:v for k,v in CITY.items() if k not in ("size","height")},
           "depth": {**number(0,100), "description":"For text a share of size, default 0.12. For a picture metres, default 0.004. For a building the style gives the default."},
           "break": {"anyOf":[number(0,60),record({"at":number(0,60),"hit":XYZ},"at")],
@@ -412,7 +421,7 @@ OBJECT = {**TRANSFORM, **PLANT, "ground":GROUND, "cover":COVER, "material": {"ty
                     "description":"Land the pieces from the ground up. Give the last second, {from, to, beat} in seconds and beats per minute, or {cues: [0.5, 1, 1.5]} for exact landing times."},
           "person": PERSON, **dynamics.FIELDS(array,number,record,ID)}
 SCATTERED = ("crowd","sparks","city","reeds","dust","smoke","spray")
-USED_BY = {**dict.fromkeys(PLANT, ("plant",)), "tube": ("ring",), "count": SCATTERED, "seed": ("plant","terrain","person","building",*SCATTERED),
+USED_BY = {**dict.fromkeys(ATTACH, ("building",)),**dict.fromkeys(PLANT, ("plant",)), "tube": ("ring",), "count": SCATTERED, "seed": ("plant","terrain","person","building",*SCATTERED),
            "person": ("person",), "sculpture": ("sculpture",), "figure": ("figure",), "lit": ("figure",),
            "model": ("model",), "clip": ("model",), "shapes": ("model",), "pose": ("figure","sculpture","model"),
            "do": ("figure","sculpture","crowd"), "life": ("figure","sculpture","place"), "depth": ("text","picture","building"),

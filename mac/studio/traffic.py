@@ -178,7 +178,7 @@ FLOW = dict(
               *[["pane",e*1.25,y,.06,1.1,1.48,2.77] for e in (-1,1) for y in np.arange(-5,6,1.24)],
               *[["pane",0,e*5.93,2.24,.05,1.48,2.61] for e in (-1,1)],
               *[["lamp",0,e*5.98,.28,.08,.73,.99] for e in (-1,1)]]),
-    boat=dict(speed=2,gap=43,hull=[[-.46,-2],[.46,-2],[.69,-1],[.56,1.4],[0,2.6],[-.56,1.4],[-.69,-1]],
+    boat=dict(speed=2,gap=43,seats=[[0,-1,0,180]],hull=[[-.46,-2],[.46,-2],[.69,-1],[.56,1.4],[0,2.6],[-.56,1.4],[-.69,-1]],
               boxes=[["#855135",0,y,1.08,.29,.41,.48] for y in (-1,.1,.95)]),
     cart=dict(speed=1.5,gap=51,wheels=[[x,-.19,.59] for x in (-.79,.79)],
               boxes=[["#845634",0,0,1.39,2.1,.57,.69],["#31291e",0,-.19,1.82,.12,.53,.65],
@@ -187,15 +187,18 @@ FLOW = dict(
                      *[["#623d21",e*.69,y,.076,.1,.55,1.22] for e in (-1,1) for y in (-.93,.91)],
                      *[["#976039",0,e*1.02,1.28,.08,z,z+.131] for e in (-1,1) for z in (.69,.84,.99)],
                      *[["#3c3630",x,-1.08,.061,.04,.56,1.13] for x in (-.51,.51)]]),
-    bicycle=dict(speed=4,gap=38,wheels=[[0,y,.35] for y in (-.57,.57)],
+    bicycle=dict(speed=4,gap=38,seats=[[0,-.24,.4,180]],who=dict(like="street",posture=18),wheels=[[0,y,.35] for y in (-.57,.57)],
               tubes=[[[0,-.57,.35],[0,-.24,.82],[0,.39,.84],[0,0,.33],[0,-.57,.35]],
-                     [[0,-.24,.82],[0,0,.33]],[[0,.57,.35],[0,.32,1.04]], [[-.26,.32,1.04],[.26,.32,1.04]]],
+                     [[0,-.24,.82],[0,0,.33]],[[0,.57,.35],[0,.31,1.02],[0,.16,1.04]], [[-.22,.16,1.04],[.22,.16,1.04]]],
               boxes=[["#513121",0,-.24,.18,.26,.82,.88]]))
 
 
 def routes(b,s,density):
     from .urban import Blocks, row, TRIM, PANE, LAMP, LIGHT, IRON
     if not density: return
+    from .crowd import Crowd
+    from scipy.spatial import cKDTree
+    priority = []
     streams = s.get("flow",["tram"] if s.get("trams") else [])
     for value in streams if isinstance(streams,list) else [streams]:
         rule = row(FLOW,value)
@@ -223,8 +226,23 @@ def routes(b,s,density):
             q = p.copy()
             q[:,:2] += left*rule.get("across",0)
             n = max(1,round(density*length[-1]/rule.get("gap",50)))
-            paths.append((length,q,(np.arange(n)+.26)*length[-1]/n))
-        if paths: yield pieces,rule.get("speed",3),paths
+            speed = rule.get("speed",3)
+            gap = length[-1]/n
+            # In order of right of way. Predict when the next nose will reach each crossing.
+            waits = []
+            for road,tree,d,pace,space in priority:
+                if road==label or not speed: continue
+                distance,index = tree.query(q)
+                near = np.flatnonzero(distance<1)
+                for group in np.split(near,np.flatnonzero(np.diff(near)>1)+1):
+                    if not len(group): continue
+                    k = group[distance[group].argmin()]
+                    waits.append((length[k],d[index[k]],pace,space))
+            if speed: priority.append((label,cKDTree(q),length,speed,gap))
+            paths.append((length,q,(np.arange(n)+.26)*gap,waits))
+        if paths:
+            riders = Crowd(dict(places=rule["seats"],who=rule.get("who","street"),do="sit")) if rule.get("seats") else None
+            yield pieces,speed,paths,riders
 
 
 @lru_cache(maxsize=6)
@@ -258,10 +276,22 @@ def pavement(density,seed,eye,fov):
 
 def ride(scene,host,t,name,town,daylight):
     mesh = host.mesh
-    for i,(pieces,speed,paths) in enumerate(mesh.tracks):
+    for i,(pieces,speed,paths,riders) in enumerate(mesh.tracks):
         at,angle,pitch,ids = [],[],[],[]
-        for length,q,start in paths:
+        travel = []
+        for length,q,start,waits in paths:
             along = (start+t*speed)%length[-1]
+            for crossing,other,pace,gap in waits:
+                to = (crossing-along)/speed
+                period = gap/abs(pace)
+                after = ((t+to)-(other-.26*gap)/pace+period/2)%period-period/2
+                clear = min(period*.45,2.4/abs(speed)+2.4/abs(pace))
+                delay = np.where(abs(after)<clear,clear-after,0)
+                # Hold short of the crossing, then take up the lost time before the loop ends.
+                room = (length[-1]-crossing if speed>0 else crossing)/abs(speed)
+                wait = np.clip(min(4/abs(speed),room*.6)-to,0,delay)*np.clip((room+to)/max(.01,room*.65),0,1)
+                along -= speed*wait
+            travel.extend((along-start+length[-1]*np.floor((start+t*speed)/length[-1]))*np.sign(speed))
             a,p,c = np.array([np.interp([along-.4,along,along+.4],length,x) for x in q.T]).transpose(1,2,0)
             delta = (c-a)*(1 if speed>=0 else -1)
             at.extend(p)
@@ -272,11 +302,15 @@ def ride(scene,host,t,name,town,daylight):
         at = np.array(at)@host.transform.T+host.position
         turn = host.transform@turn
         ids = np.arange(len(at))+len(at)*np.array(ids,int)
+        if riders:
+            for part in riders.draw(t,name,host.position,turn,at,None,host.casts_shadow,host.material.tag,True):
+                part.known_as += f".riders{i}"
+                scene.objects.append(part)
         for j,(body,axle) in enumerate(pieces):
             pos,rot = at,turn
             if axle:
                 pos = at+turn@axle
-                rot = turn@turns([1,0,0],-t*abs(speed)/axle[2])
+                rot = turn@turns([1,0,0],-np.array(travel)/axle[2])
             cars = Swarm(body,pos,rot,ids=ids,tag=host.material.tag,shadow=host.casts_shadow)
             cars.owner,cars.known_as = name,f"{name}.flow{i}.{j}"
             cars.records[:,30] = -20

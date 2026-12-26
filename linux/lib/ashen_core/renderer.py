@@ -1153,7 +1153,7 @@ class Renderer:
         n = sum(counts[:len(moving)])
         first = vertices[starts[:n]]
         if batches:
-            first = np.vstack([first, *(b.first for b in batches)])
+            first = np.vstack([first[:,:16], *(b.first[:,:16] for b in batches)])
         # The city mesh carries a finish per corner. Its traffic carries the same
         # surface number in the record instead, including the pools of light.
         grow = np.repeat([hasattr(item,"drawn") for item,_ in items],counts) if plants else None

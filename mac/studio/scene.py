@@ -370,22 +370,21 @@ class Shot:
                 self.triangles += triangle_count(mesh)
             elif item["shape"]=="building" or item["shape"]=="city" and CITY.keys() & item.keys():
                 from .urban import city, tower
-                make,fields = (tower,("height","width","depth","style","color")) if item["shape"]=="building" else (city,CITY)
+                make,fields = (tower,("height","width","depth","style","color","sign","stack")) if item["shape"]=="building" else (city,CITY)
                 try:
                     opts = {k:item[k] for k in ("seed",*fields) if k in item and k!="people"}
                     town = item.get("town")
-                    if town:
-                        camera = data["camera"]
-                        eye = rotate(*item.get("rotation",())).T @ np.subtract(camera["eye"],item.get("position",[0]*3))
-                        opts["lens"] = tuple(eye),2*np.tan(np.radians(camera.get("fov",45)*.5))/1080
+                    camera = data["camera"]
+                    eye = rotate(*item.get("rotation",())).T @ np.subtract(camera["eye"],item.get("position",[0]*3))
+                    opts["lens"] = tuple(eye),2*np.tan(np.radians(camera.get("fov",45)*.5))/1080
                     if isinstance(town,dict) and (ground:=town.get("ground")):
                         site = data["objects"].get(ground,{})
-                        if ground not in self.meshes or site.get("shape")!="terrain":
-                            raise ValueError("Add a named terrain before the town")
+                        if not hasattr(self.meshes.get(ground),"positions"):
+                            raise ValueError("Add a named ground mesh before the town")
                         turn = rotate(*item.get("rotation",())).T
                         offset = turn @ np.subtract(site.get("position",[0]*3),item.get("position",[0]*3))
                         matrix = turn @ rotate(*site.get("rotation",()))*np.asarray(site.get("scale",1))
-                        opts["ground"] = self.meshes[ground],tuple(offset),tuple(matrix.ravel())
+                        opts["ground"] = self.meshes[ground],tuple(offset),tuple(matrix.ravel()),site.get("shape")=="terrain"
                     mesh = self.meshes[key] = make(**opts,models=tuple(self.meshes.items()))
                 except ValueError as e:
                     raise Problem(f"$.objects.{key}",str(e)) from None
@@ -700,6 +699,10 @@ class Shot:
                         scene.objects[i].part = one.part
 
         scene.objects.extend(groups)
+        for key,host in zip(p["objects"],scene.objects):
+            if key not in self.cities and getattr(host.mesh,"signs",None):
+                from .urban import hang
+                hang(scene,host,time,key)
         for key,i in self.cities.items():
             from .urban import drive
             from .traffic import pavement

@@ -542,14 +542,23 @@ class Stage:
             self.scene.objects.append(part)
         return parts[0]
 
-    def building(self, pos=(0,0,0), height=None, width=None, depth=None, *, style="glass", color=None, seed=0, **look):
+    def building(self, pos=(0,0,0), height=None, width=None, depth=None, *, style="glass", color=None, seed=0, sign=None, stack=None, **look):
         """A building in metres. Try style="timber" or style={"like":"adobe","storeys":[4,3],"roof":"dome"}.
         A style takes footprint (XY points), court, bay, parts, wall, frame and tiles (made), age, broken, grown.
         Set reveal in metres and chimney as a chance. Lay tiles with lay=[.24,.19] or walls with courses=[.5,.22]. Try parts=["window","door","cornice"].
         A part takes cut=[width,sill,head] in bay and floor shares, profile=[[height share,out in metres],...] or boards.
-        Describe building timber or part balcony for editable rows. Omit dimensions to use the style's own."""
-        from .urban import tower
-        return self.add(tower(height,width,depth,style,color,seed,tuple(self.meshes.items()) if isinstance(style,dict) else ()),pos=pos,**look)
+        Add sign=[{"like":"blade","text":"茶"}] or stack=["shed"]. Try parts=["shop","shade","shelf","window"].
+        Describe building timber, part shop, sign bulbs or stack bridge for rows. Omit dimensions to use the style's own."""
+        from .urban import tower, hang
+        pixels = getattr(self,"pixels",1080)
+        lens = getattr(self,"lenses",{}).setdefault((look.get("name") or len(self.meshes),pixels),
+            (tuple(rotate(*look.get("rot",())).T@np.subtract(self.view.eye,pos)),2*np.tan(np.radians(self.view.fov*.5))/pixels))
+        mesh = tower(height,width,depth,style,color,seed,tuple(self.meshes.items()),sign,stack,lens)
+        host = self.add(mesh,pos=pos,**look)
+        first = len(self.scene.objects)
+        hang(self.scene,host,self.t,next(reversed(self.meshes)))
+        for part in self.scene.objects[first:]: self.meshes[part.known_as] = part.mesh
+        return host
 
     def car(self, pos=(0,0,0), color=None, *, kind="car", heading=0, along=None, curve=False, name=None, tag=0):
         """A car, taxi, van or bus facing -Y. Along takes points after pos, reached over the shot.
@@ -572,7 +581,8 @@ class Stage:
         Try town="village" or town={"style":"adobe","streets":{"bay":[[-40,0],[0,5],[40,0]]}}.
         Describe town village for a row. Width, kerb, lamps, trees, trams, canal, radial, winding and rows shape its streets.
         Give flow="cart" or {"like":"boat","street":"bay","speed":2}, walkers={"who":"winter"} or years=-40 for abandonment.
-        Ground names a terrain added earlier. A street's left bank is bay+, its first plot bay+0.
+        Ground names an earlier terrain or mesh. Use extend for the run past the plots, water for sea level, shore=["pier",""] or edge=["barn",""].
+        A street's left bank is bay+, its first plot bay+0. Give a town or lot sign=["lantern"] or stack=["shed"].
         A low or dim sun lights the rooms and shops. Wet streets reflect them. Snow leaves the trees bare and settles on their branches.
         With square=True (size at least 196) build on the middle block at z=.16. Streets run half a block
         either side. Use blocks={"1,1":"park","-1,1":"empty"} counting east,north from the middle. Skip 0 unless square.
@@ -584,8 +594,8 @@ class Stage:
         ground = None
         if isinstance(town,dict) and (key:=town.get("ground")):
             one = dict(zip(self.meshes,self.scene.objects)).get(key)
-            if getattr(one,"studio_primitive",(None,))[0]!="terrain": raise ValueError("Add a named terrain before the town")
-            ground = one.mesh,tuple(one.position-pos),tuple(one.transform.ravel())
+            if one is None: raise ValueError("Add a named ground mesh before the town")
+            ground = one.mesh,tuple(one.position-pos),tuple(one.transform.ravel()),getattr(one,"studio_primitive",(None,))[0]=="terrain"
         # Keep the same cuts through a camera move, including the two ends of the shutter.
         pixels = getattr(self,"pixels",1080)
         lens = getattr(self,"lenses",{}).setdefault((name or len(self.meshes),pixels),

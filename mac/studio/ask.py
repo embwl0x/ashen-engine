@@ -260,9 +260,9 @@ def recipe(name):
         item.update(seed=8,wet=True,blocks={"1,1":"park"})
         scene["light"] = dict(time=18.4)
     if kind in ("building","city"):
-        from .urban import STYLES,TOWNS,ROOFS,PARTS,DISTRICTS
+        from .urban import STYLES,TOWNS,ROOFS,PARTS,DISTRICTS,SIGNS,STACK
         from .traffic import FLOW
-        out["rows"] = {k:list(v) for k,v in dict(building=STYLES,town=TOWNS,roof=ROOFS,part=PARTS,block=DISTRICTS,flow=FLOW).items()}
+        out["rows"] = {k:list(v) for k,v in dict(building=STYLES,town=TOWNS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,stack=STACK,flow=FLOW).items()}
     if kind=="building": item.update(height=120,style="glass",seed=3)
     if kind=="car": item.update(color="#be1b15")
     if kind == "ring": material.update(color="#d8a24a", metallic=.9)
@@ -451,9 +451,9 @@ def library():
 
 def ask(question, most=4):
     """The best answers to a question in plain words."""
-    from .urban import STYLES, TOWNS, ROOFS, PARTS, DISTRICTS
+    from .urban import STYLES, TOWNS, ROOFS, PARTS, DISTRICTS, SIGNS, STACK
     from .traffic import FLOW
-    books = dict(building=STYLES,town=TOWNS,roof=ROOFS,part=PARTS,block=DISTRICTS,flow=FLOW)
+    books = dict(building=STYLES,town=TOWNS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,stack=STACK,flow=FLOW)
     where,_,key = question.lower().replace("."," ").partition(" ")
     for title,book in books.items():
         label = key if where==title else question

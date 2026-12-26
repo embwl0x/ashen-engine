@@ -916,6 +916,10 @@ void main() {
     recipe = int(substance.w);
 #endif
     // ASHEN_DATA vData = data;
+#if ASHEN_CITY
+    vData.w = vFinish.z;
+    vFinish.z = mod(vFinish.z,1.0);
+#endif
 #if ASHEN_PAINT
     vTriangle = uint(gl_VertexID) / 3u;
     vec3 uv = vec3(wrap, 1.0);
@@ -1024,8 +1028,8 @@ float cityRoom(vec2 pane, vec3 ray, float dice, float shade) {
 }
 
 void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float rough, inout float crease) {
-    const int ROAD = 0, WALK = 1, SHOP = 2, BRICK = 3, STONE = 4, GLASS = 5, TRIM = 6, ROOF = 7;
-    const int LAMP = 8, SIGN = 9, AWNING = 10, SIGNAL = 11, TREE = 12, VEHICLE = 13;
+    const int ROAD = 0, WALK = 1, FACE = 3, LAID = 4, COURSE = 5, TRIM = 6, ROOF = 7;
+    const int LAMP = 8, SIGN = 9, AWNING = 10, SIGNAL = 11, DOOR = 12, VEHICLE = 13;
     vec3 q = vLocal;
     float z = q.z, seed = vFinish.x, night = cityNight();
     float px = max(length(dFdx(q)), length(dFdy(q)));
@@ -1034,7 +1038,7 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
     vec3 sky = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, sqrt(saturate(reflected.z)));
     if (view.daylight.x>0.0) sky = coreDaySky(reflected);
     float rim = pow(1.0-saturate(dot(n, v)), 4.0);
-    int code = int(round(vFinish.z*128.0)), part = code % 16;
+    int code = int(round(vData.w*128.0)), part = code % 16;
     bool wet = (code & 16) != 0, snow = (code & 32) != 0;
     base = vAlbedo;
     if (part == VEHICLE) {
@@ -1132,13 +1136,14 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
         aglow = base*night*.13;
         return;
     }
-    if (part == TREE) {
-        float leaf = coreGrain(q*10.0);
-        base *= (.42+1.28*grain+1.06*(leaf-.5))*(.46+.87*smoothstep(3.2, 6.9, z));
-        base += vec3(.14, .17, .042)*smoothstep(.6, .87, leaf);
-        if (snow) base = mix(base, vec3(.67, .73, .89), smoothstep(.49, .88, grain+n.z*.28));
-        aglow = warm*base*night*(.28+.62*mottle);
+    if (part==DOOR || part==LAID || part==COURSE) {
+        base *= wear;
         return;
+    }
+    if (part==15) {
+        float level = seed-2.0*floor((seed+.5)*.5);
+        seed = cityDie(vec2(round(seed-level),1));
+        z = level*4.84;
     }
     float pitch = seed*128.0;
     vec2 road = (fract(q.xy/pitch+((code & 64) != 0 ? 0.0 : .5))-.5)*pitch;
@@ -1204,22 +1209,21 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
     if (part == AWNING) { base *= .55+.45*step(.5, fract(u*2.7)); return; }
     if (part == TRIM || n.z < -.6) return;
 
-    // Shops and upper floors share a wall shader.
-    bool shop = part == SHOP, brick = part == BRICK, office = part == GLASS;
-    vec2 size = shop ? vec2(3, 4.84) : office ? vec2(2.15, 4) : brick ? vec2(2.75, 3.7) : vec2(2.2, 3.85);
-    vec2 bay = vec2(vFinish.y*1024.0, (z-(shop ? 0.0 : 5.0))/size.y);
+    bool brick = part==FACE && ((code>>21)&4)!=0, office = part==FACE && ((code>>21)&2)!=0;
+    vec2 size = part==FACE ? vec2(2.2,max(.01,floor(seed)*.01)) : vec2(1.5,1.8);
+    vec2 bay = part==15 ? vec2(vFinish.y,z/4.84) : vec2(vFinish.y*1024.0,(z-5.0)/size.y);
+    if (part==FACE) seed = fract(seed);
     vec2 id = floor(bay), g = fract(bay)-.5, w = max(fwidth(bay), 1e-4);
-    vec2 opening = shop ? vec2(.46, .29) : office ? vec2(.456, .389) : brick ? vec2(.246, .30) : vec2(.31, .354);
-    if (shop) g.y += .115;
+    vec2 opening = part==15 ? vec2(.478) : max(vec2((code>>7)&127,(code>>14)&127)/254.0,.001);
     float foot = max(w.x, w.y), fine = 1.0-smoothstep(.066, .23, foot), blur = smoothstep(.28, .72, foot);
     float salt = round(seed*1031.0)+round(atan(n.y, n.x)*4.0);
     float dice = cityDie(id+salt), shade = fract(dice*57.3), tone = fract(dice*31.7);
     float suite = cityDie(vec2(floor(id.x/(office ? 5.0 : 2.0)), id.y)+salt);
-    float busy = shop ? .82 : .22+.35*fract(salt*.318);
+    float busy = .22+.35*fract(salt*.318);
     float on = step(mix(suite, dice, office ? .41 : .78), busy);
     vec3 lamp = mix(vec3(1, .32, .066), cool, office ? .2+.44*fract(salt*.78)+.35*tone : tone*tone*.77);
     vec3 ray = vec3(dot(-v, side), -v.z, max(dot(v, n), .035));
-    vec2 deep = g+ray.xy*(office ? .075 : .31)*fine/(size*ray.z);
+    vec2 deep = g+ray.xy*(part==15 ? .015 : office ? .075 : .31)*fine/(size*ray.z);
     vec2 edge = min(w, .45)*.57;
     vec2 hole = 1.0-smoothstep(opening-edge, opening+edge, abs(g));
     vec2 inset = 1.0-smoothstep(opening-edge, opening+edge, abs(deep));
@@ -1227,7 +1231,7 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
     float room = 1.0;
     if (fine > 0.0) {
         room = mix(1.0, cityRoom(clamp(deep/opening, -1.0, 1.0), ray/vec3(opening*size, 3.0+3.0*dice), dice, shade), fine);
-        pane *= mix(1.0, smoothstep(.01, .03, abs(deep.x))*(office || shop ? 1.0 : smoothstep(.012, .034, abs(deep.y-.04))), fine);
+        pane *= mix(1.0, smoothstep(.01, .03, abs(deep.x))*(office ? 1.0 : smoothstep(.012, .034, abs(deep.y-.04))), fine);
         vec2 block = vec2(u, z)/(brick ? vec2(.58, .22) : vec2(1.55, .78));
         block.x += .5*step(.5, fract(block.y*.5));
         vec2 seam = abs(fract(block)-.5);
@@ -1254,75 +1258,8 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
     // Below a pixel keep the light of a group of rooms. No random points to sparkle in motion.
     vec3 inside = lamp*room*on*(.085+1.82*shade*shade*shade)*pane;
     vec3 distant = mix(warm, cool, office ? .52 : .17)*area*busy*(.11+.61*mottle);
-    aglow += mix(inside, distant, blur)*(.13+1.19*night)*(shop ? 1.72 : 1.0);
-    if (shop && fine > 0.0) {
-        float shelf = step(.68, fract(z*2.8))*step(z, 1.68);
-        aglow *= 1.0-fine*windows*(.58*shelf+.52*coreGrain(vec3(u*2.6, z*3.3, salt)));
-    }
-    if (shop) {
-        float x = (fract(.5*bay.x)-.5)*6.0;
-        float tint = fract(suite*9.37);
-        vec3 enamel = tint<.32 ? vec3(.02,.068,.074) : tint<.61 ? vec3(.18,.043,.023) :
-                        tint<.84 ? vec3(.024,.031,.064) : vec3(.36,.22,.08);
-        float offset = x+(suite<.29 ? 1.5 : suite>.72 ? -1.5 : 0.0);
-        if (z<3.54 && abs(offset)<.76) {
-            vec2 door = abs(vec2(offset,z-1.57));
-            float light = step(door.x,.49)*step(abs(z-1.94),tint<.5 ? .89 : 1.38)*step(.048,abs(z-2.47));
-            float stile = abs(door.x-.66);
-            base = mix(enamel,glass,light)*(.46+.54*smoothstep(.01,.055,stile));
-            base *= 1.0-.56*step(max(door.x-.48,abs(z-.62)-.25),0.0);
-            aglow = street*base+mix(warm,cool,suite)*(.024+.16*night)*light*(.46+.62*grain);
-            aglow += light*sky*(.09+.22*rim);
-            rough = mix(.65,.26,light);
-            if (abs(offset-.56)<.034 && abs(z-1.26)<.25) base = vec3(.82,.49,.18);
-        } else if (z<3.54 && (z<.74 || abs(x)>2.79 || (tint<.32 && abs(z-2.76)<.087))) {
-            base = enamel*wear;
-            aglow = base*street;
-        }
-        if (z>3.54) {
-            vec2 p = vec2(x,z-4.13);
-            // Four by six enamel letters. One nibble per row, from the top.
-            if (suite>.23) {
-                const uint signs[] = uint[](
-                    0x788887u,0x699f99u,0xf8e888u,0xf8e88fu, // CAFE
-                    0xe9e99eu,0x699f99u,0x9acaa9u,0xf8e88fu, // BAKE
-                    0xe9e99eu,0x699996u,0x699996u,0x9acaa9u, // BOOK
-                    0x999996u,0xf6666fu,0x9dbb99u,0xf8e88fu, // VINE
-                    0x699f99u,0xe99ea9u,0xf66666u,0x78e11eu, // ARTS
-                    0xe99ea9u,0x699996u,0x78e11eu,0xf8e88fu, // ROSE
-                    0xe9999eu,0xf8e88fu,0x88888fu,0xf6666fu, // DELI
-                    0x99f999u,0x699996u,0x9ff999u,0xf8e88fu  // HOME
-                );
-                float width = .34+.18*fract(suite*35.0);
-                vec2 cell = vec2(p.x/width+2.0,3.0-p.y*14.0);
-                int slot = int(clamp(cell.x,0.0,3.0));
-                int shopID = int(abs(salt))+3*int(floor(bay.x*.5));
-                uint glyph = signs[4*(shopID%8)+slot];
-                vec2 pixel = vec2(fract(cell.x)*6.0-1.0,cell.y);
-                int bit = int(clamp(floor(pixel.y),0.0,5.0))*4+int(clamp(pixel.x,0.0,3.0));
-                float ink = float((glyph>>uint(23-bit))&1u)*step(0.0,pixel.x)*step(pixel.x,4.0);
-                ink = mix(ink,.34,smoothstep(.027,.13,px))*step(abs(cell.x-2.0),2.0)*step(abs(p.y),.214);
-                float edge = max(abs(x)-(tint<.5 ? 2.93 : 2.0*width+.24),abs(p.y)-.41);
-                if (edge<0.0) {
-                    if (tint>.64) ink += .5*step(abs(edge+.064),.014);
-                    vec3 neon = tint<.61 ? warm : cool;
-                    base = mix(enamel,neon,ink);
-                    aglow = base*street+ink*neon*(.21+night*1.93);
-                }
-                return;
-            }
-            float edge = length(p)-.44;
-            base *= .55;
-            if (edge<0.0) {
-                float mark = suite<.1 ? abs(p.x)+abs(p.y) : length(p)+.065*cos(6.0*atan(p.y,p.x));
-                float line = min(abs(mark-.23),abs(edge+.062));
-                float wide = max(.009,.5*px);
-                float ink = (1.0-smoothstep(.023-wide,.035+wide,line))*min(1.0,.052/wide);
-                base = mix(enamel,vec3(.92,.76,.41),ink);
-                aglow = street*base+ink*mix(warm,cool,step(.33,suite)*.64)*(.21+1.7*night);
-            }
-        }
-    }
+    aglow += mix(inside, distant, blur)*(.13+1.19*night);
+
 }
 #endif
 
@@ -1381,7 +1318,7 @@ void main() {
     vec3 n = normalize(vNormal);
     vec3 eyeVector = coreLocalEye() - vCameraPoint;
     vec3 v = normalize(eyeVector);
-    bool smoke = vFinish.z > 1.5;
+    bool smoke = ASHEN_CITY == 0 && vFinish.z > 1.5;
     if (smoke) {
         // Resolve overlapping puffs by stochastic coverage. Stable screen
         // noise avoids reseeding between frames. Film integrates the layers.

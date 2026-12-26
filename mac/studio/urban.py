@@ -1,6 +1,6 @@
 """One mesh for the blocks, swarms for trees, lamps and moving traffic."""
 import json
-from copy import copy, deepcopy
+from copy import copy
 from functools import lru_cache
 import numpy as np
 from .traffic import CARS, lanes, ride, ring, routes
@@ -9,10 +9,13 @@ from .sculpt import Figure, norm, pigment, triangle_count
 from .swarm import Swarm, turns
 from .world import settle
 
-ROAD, WALK, SHOP, FACE, LAID, COURSE, TRIM, ROOF, LAMP, SIGN, AWNING, SIGNAL, DOOR, CAR, GRASS, PANE = range(16)
+ROAD, WALK, _, FACE, LAID, COURSE, TRIM, ROOF, LAMP, SIGN, AWNING, SIGNAL, DOOR, CAR, GRASS, PANE = range(16)
 QUADS = [[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7],[4,5,6,7],[3,2,1,0]]
 WATER = 7+128*31
 SLATE, IRON, LIGHT = "#424750", "#34343a", "#ffdfae"
+
+
+CLOTH = ["#7c2525","#245c52","#404b60","#bd7928","#e0c6a0"]
 
 
 def rect(w,d):
@@ -49,6 +52,7 @@ def row(book, value):
     base = fields.pop("like",None)
     if base is None: return fields
     if base not in book: raise ValueError(f"Unknown {base}. Start with {next(iter(book))} or give fields")
+    if "storeys" in fields and "height" not in fields and "height" in book[base]: fields["height"] = None
     for k in ("front","fill"):
         if k in fields: fields[k] = {**book[base].get(k,{}),**fields[k]}
     return {**book[base],**fields}
@@ -56,6 +60,13 @@ def row(book, value):
 
 # A part is a list of boards in bay coordinates. Centre across, out from the face, up,
 # then width, projection and height. Across and up are fractions, out is in metres.
+def vessels(x,y,base):
+    return [[x+.044*i,y,base,c,[[z*(1+.23*(i%2)),radius,*ink] for z,radius,*ink in [
+        [0,.061],[.02,.077],[.068,.079],[.169,.079,"#e1c99b"],[.196,.079],[.238,.067],[.294,.03],
+        [.36,.03],[.37,.035,"#bc8c48"],[.391,.035,"#bc8c48"],[.394,0,"#9a623b"]]]]
+        for i,c in enumerate(["#674125","#985726","#364534","#943e27","#613f26","#495730"])]
+
+
 PARTS = dict(
     window=dict(opening=True,cut=[.52,.25,.81],boards=[[0,-.03,.53,.52,.06,.56,"pane"],
                 [0,.063,.236,.63,.27,.043],[0,.03,.837,.63,.17,.055],
@@ -77,7 +88,23 @@ PARTS = dict(
                          *[[i*.09,1.09,.19,.014,.036,.26] for i in range(-5,6)]]),
     buttress=dict(boards=[[-.47,.36,.42,.14,1.09,.84],[-.47,.2,.91,.117,.74,.18]]),
     sign=dict(storey=0,boards=[[0,.29,.832,.92,.13,.12,"light"]]),
-    shop=dict(storey=0,entry=True,cut=[.94,0,1],boards=[[0,-.145,.5,.94,.29,1,"shop"],[0,.65,.725,1,1.34,.067,"cloth"]]),
+    shop=dict(storey=0,entry=True,bay=5.4,sign=["trade"],cut=[.92,.024,.72],reveal=.55,boards=[
+        [-.31,-.015,.372,.3,.03,.70,"panel"],[-.31,.014,.431,.254,.03,.52,"pane"],
+        [-.18,.064,.29,.013,.073,.15,"#c49554"],[-.31,.04,.58,.29,.05,.018],
+        [-.31,.29,.013,.34,.64,.026,"#b4a798"],[.15,-.03,.41,.62,.06,.62,"pane"],
+        [.15,.22,.085,.62,.49,.123,"panel"],[.15,.43,.154,.62,.18,.019],
+        [.15,.23,.583,.62,.085,.016],[.15,.23,.431,.013,.09,.57],
+        *[[x,.25,.37,.027,.16,.70] for x in (-.456,-.16,.456)],
+        [0,.059,.84,.99,.21,.211,"panel"],[0,.13,.734,1,.29,.022],[0,.14,.939,1,.34,.022]]),
+    shade=dict(storey=0,chance=.68,sag=.16,profile=[[.735,.19],[.603,1.74],[.552,1.74]]),
+    cable=dict(storey=0,boards=[[0,.26,.97,1,.021,.006,"#211915"]]),
+    repair=dict(storey=1,chance=.16,boards=[[-.385,.015,.49,.143,.032,.24,"#aa9784"]]),
+    shelf=dict(storey=0,chance=.78,boards=[[.15,.145,.259,.6,.24,.017]],turned=vessels(.048,.127,.267)),
+    cooler=dict(storey=1,at=0,chance=.66,boards=[[.06,.22,.092,.41,.48,.16,"#b7afa0"],
+        *[[.024,.47,.045+i*.021,.27,.034,.01,"#393938"] for i in range(6)]]),
+    display=dict(storey=0,chance=.57,boards=[
+        *[[x,.55,.068,.017,.42,.136,"#533d2e"] for x in (.153,.387)],[.27,.56,.182,.28,.48,.108,"#8d582d"],
+        *[[.27,.81,z,.29,.04,.023,"#c99159"] for z in (.15,.19,.23)]],turned=vessels(.16,.65,.236)),
     arch=dict(boards=[[s*(.27-.24*t*t),.09,.798+.168*t,.064,.2,.069,None,s*t*60]
                       for s in (-1,1) for t in np.linspace(0,1,7)]))
 
@@ -92,6 +119,92 @@ PARTS["studded"] = dict(PARTS["door"],boards=[*jamb,
     *[[0,.027,h,.39,.052,.023,"#40352f"] for h in (.13,.37,.6)],
     *[[i*.079,.06,h,.01,.024,.009,"#b79863"] for h in (.13,.37,.6) for i in range(-2,3)],
     [.13,.071,.335,.019,.075,.073,"#39281d"]])
+
+
+SIGNS = dict(enamel=dict(text="OPEN",back="#185351",color="#ffedc5",glow=.34),
+    blade=dict(text="茶",width=1,height=1.2,turn=90,out=.83,back="#9b3125",glow=1.3),
+    lantern=dict(width=.43,height=.74,out=.46,depth=.39,back="#ffb263",glow=3),
+    bulbs=dict(text="FILM",bulbs=.18,back="#78292d",glow=2.7),
+    neon=dict(tubes=[[[-.72,0],[-.31,.24],[0,-.18],[.42,.22],[.72,0]]],color="#ff442b",glow=6))
+SIGNS["trade"] = dict(text=["BAKE","TEA","BOOKS","CAFE","VIN","BAR","MARKET","POST","DELI","BLOOM"],
+             rhythm=1,up=.835,back=["#233231","#75261e","#29475b","#68452a","#123f31"],glow=.94)
+STACK = dict(bridge=dict(width=4,depth=12,storeys=[2.8],roof="flat",rise=.19,chimney=0,lay=[],parts=["window"]),
+             stair=dict(width=1.4,depth=.33,storeys=[.16],repeat=18,step=[0,.32,.17],parts=[],rise=.01,
+                        wall="stone",roof="flat",eaves=0,lay=[],tiles="stone",cap="#908577",color="#908577"),
+             shed=dict(like="barn",width=4,depth=5,storeys=[2.8],rise=1.3))
+
+
+def lettering(b,spec,path,lo,h,spacing,r,pixel):
+    from .letters import solid
+    from ashen_core import Mesh
+    from .sculpt import Sculpt, rotate
+    from .scene import _bulb, Surface
+    side = spec.get("side",0)
+    if not 0<=side<len(path): raise ValueError(f"Give sign side from 0 to {len(path)-1} on this wall")
+    a,c = path[side],path[(side+1)%len(path)]
+    u = norm(c-a)
+    v = u[::-1]*[1,-1]
+    length = np.linalg.norm(c-a)
+    count = max(1,round(length/spacing))
+    bay = length/count
+    at = spec.get("at","middle")
+    positions = range(0,count,spec["rhythm"]) if "rhythm" in spec else [count//2 if at=="middle" else at]
+    w = spec.get("width",min(4,bay*.82))
+    height = spec.get("height",min(.79,h*.164))
+    if height<pixel*14: return
+    depth = spec.get("depth",.074)
+    out = spec.get("out",.23)
+    glow = spec.get("glow",0)
+    turn = rotate(0,0,np.degrees(np.arctan2(*u[::-1]))+spec.get("turn",0))
+    for k in positions:
+        if r.random()>=spec.get("chance",1): continue
+        x = spec.get("across",(k+.5)*bay-length/2 if "rhythm" in spec or "at" in spec else 0)
+        pos = np.r_[(a+c)*.5+u*x+v*out,lo+h*spec.get("up",.79)]
+        text = spec.get("text")
+        if isinstance(text,list): text = r.choice(text)
+        label = spec.get("name",text or "sign")
+        def add(mesh,material,shift,size=1):
+            b.signs.append((b.marks[-1][2],label,mesh,material,pos+turn@shift,turn*size))
+        if spec.get("roof"):
+            for x in (-.36,.36):
+                b.tube(TRIM,IRON,[(*(pos[:2]+u*w*x),z,.053) for z in (lo-.22,pos[2])])
+        if out>.32:
+            b.tube(TRIM,IRON,[(*(pos[:2]-v*d),pos[2]+height*.5,.039) for d in (out,0)])
+        if "back" in spec:
+            back = spec["back"]
+            add(_bulb("box"),Surface(back[k%len(back)] if isinstance(back,list) else back,roughness=.32,emission=0 if text or "picture" in spec else glow),
+                [0,0,-height/2],[w,depth,height])
+        ink = Surface(spec.get("color","#ffe6bc"),emission=glow)
+        if text:
+            letters = solid(text,**{k:spec[k] for k in ("font","spacing") if k in spec},bevel=0,depth=.04)
+            p = letters.positions
+            size = min(w*.83/max(.01,np.ptp(p[:,0])),height*.68/max(.01,np.ptp(p[:,2])))
+            add(letters,ink,-(p.min(0)+p.max(0))*.5*size-[0,depth/2+.025,0],size)
+        if "picture" in spec:
+            from .pictures import shine
+            add((spec["picture"],w,height,spec.get("speed",1),spec.get("start",0)),Surface(**shine(glow)),[0,-depth/2-.008,-height/2])
+        wire = Sculpt()
+        for line in spec.get("tubes",[]):
+            wire.tube([[x,0,z] for x,z in line],[spec.get("radius",.032)]*len(line),1,0,guide=(0,1,0))
+        if gap:=spec.get("bulbs"):
+            for e in (-1,1):
+                for x in np.linspace(-.46*w,.46*w,1+int(w/gap)):
+                    wire.oval([x,0,e*height*.425],spec.get("radius",.036),1,0,steps=8)
+        if wire.parts:
+            p,n,_ = wire.arrays()
+            add(settle(Mesh(p,n)),ink,[0,-depth/2-.04,0])
+
+
+def hang(scene,host,t,name):
+    from .pictures import panel,playing
+    for i,(lot,label,mesh,look,at,turn) in enumerate(host.mesh.signs):
+        if isinstance(mesh,tuple):
+            source,w,h,speed,start = mesh
+            mesh = panel(playing(source,start+t*speed),w,h)
+        one = scene.add(mesh,look,host.position+host.transform@at)
+        one.transform = host.transform@turn
+        one.owner,one.part = name,".".join(filter(None,(lot,str(label))))
+        one.known_as = f"{name}.{one.part}.{i}"
 
 
 def outline(points):
@@ -117,7 +230,14 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
     pixel = max(.001,(np.linalg.norm(np.subtract(eye,(*xy,z)))-max(w,d))*scale)
     a = np.array([np.cos(turn),np.sin(turn)])
     axes = np.array([a,[-a[1],a[0]]])
-    p = outline(s["footprint"]) if "footprint" in s else ring(s["curve"],.5,-np.pi/2)*[w,d] if s.get("curve") else np.roll(rect(w,d),1,0)
+    wing = s.get("wings",0)
+    if "footprint" in s: p = outline(s["footprint"])
+    elif s.get("curve"): p = ring(s["curve"],.5,-np.pi/2)*[w,d]
+    elif 0<wing<.5 and sum(floors(s["storeys"]))>21:
+        a = 1-2*wing
+        flank = np.array([[1,-1],[1,-a],[.72,-a],[.72,a],[1,a],[1,1]])
+        p = np.roll(np.vstack((flank,-flank)),1,0)*[w/2,d/2]
+    else: p = np.roll(rect(w,d),1,0)
     p = p@axes
     court = s.get("court")
     inside = outline(court)@axes if isinstance(court,list) else p*float(court or 0)
@@ -125,6 +245,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
     if not len(levels) or min(w,d,s["bay"],*levels)<=0: raise ValueError("Give positive widths, bay and storey heights")
     lift = s.get("lift",0)
     heights = np.r_[0,np.cumsum(levels)]+z+lift
+    if "years" in s: s["abandoned" if s["years"]<0 else "age"] = min(1,abs(s["years"])/50)
     abandoned = s["abandoned"]
     age,broken,grown = (max(s[k],abandoned*f) for k,f in zip(("age","broken","grown"),(.87,.52,.61)))
     damage = sum(round(np.clip(v,0,1)*15)<<i for v,i in zip((age,broken,grown),(12,16,20)))
@@ -139,7 +260,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
         return part+damage+128*(mat.matter&31),mat.palette or color
     wall,trim,cap = [paint(s[c],s[k]) for c,k in (("color","wall"),("trim","frame"),("cap","tiles"))]
     dyes = {None:trim,"cap":cap,"panel":paint(s.get("door",s["trim"]),s["frame"],DOOR),
-            "pane":(PANE+damage,"#a8d2ed"),"shop":(SHOP+damage+128*30,s["trim"]),"light":(SIGN,LIGHT),
+            "pane":(PANE+damage,"#a8d2ed"),"shop":(PANE+damage,"#c8b192"),"light":(SIGN,LIGHT),
             "cloth":(AWNING,s.get("awning","#9e402b"))}
     def strip(low,high,look):
         b.faces.append((np.stack((low,np.roll(low,-1,0),np.roll(high,-1,0),high),1),*look,b.dice))
@@ -156,36 +277,86 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
         foot = paint("#968471","stone")
         strip(rim(p*1.013,z-.045),rim(p*1.013,z+.094),foot)
         strip(rim(p*1.013,z+.094),rim(p,z+.11),foot)
+    if s.get("soffit") and not court:
+        from .model import clip_ears
+        under = rim(p,z+lift)
+        ids = np.asarray(clip_ears(under))
+        b.faces.append((under[ids[:,[2,1,0,0]]],*cap,b.dice))
     if lift:
         for point in p+xy: b.box(*trim,*point,.28,.28,z,z+lift)
         if s["parts"] and len(p)==4:
             b.boards(trim,np.asarray(xy)[None],z+lift-.09,axes[:1],-axes[1:],np.array([w]),d,.18)
     rules = [row(PARTS,k) if not isinstance(k,str) or k in PARTS else dict(object=k) for k in s["parts"]]
+    if "awning" in s and not any("sag" in q for q in rules):
+        rules.append(dict(PARTS["shade"],chance=1))
     # A centred pane alone suffices for a new window.
     for part in rules:
         for x,y,t,l,m,n,*look in part.get("boards",[]):
             if look and look[0]=="pane" and x==0 and "cut" not in part:
                 part["cut"] = [l,t-n/2,t+n/2]
+    signs = s.get("sign")
+    if signs is None and pixel<.045:
+        signs = [dict(side=i,storey=q.get("storey",0)) | row(SIGNS,k)
+                 for q in rules for k in q.get("sign",[]) for i in range(len(p))
+                 if q.get("side",i)==i and np.dot(np.subtract(eye[:2],xy)-p[i],(p[(i+1)%len(p)]-p[i])[::-1]*[1,-1])>0]
+    for sign in signs or ():
+        spec = row(SIGNS,sign)
+        j = spec.get("storey",0)
+        roof = spec.get("roof")
+        if j>=len(levels): continue
+        spacing = next((q["bay"] for q in rules if "bay" in q and q.get("storey",j)==j),s["bay"])
+        origin = heights[-1]+s["rise"] if roof else heights[j]
+        if roof: spec.setdefault("out",-.12)
+        lettering(b,spec,p+xy,origin,1 if roof else levels[j],spacing,r,pixel)
     pitch = np.mean(levels)
-    if pixel>.084 and not s.get("setbacks"): heights = heights[[0,-1]]
-    f = 1
-    for j,(lo,hi) in enumerate(zip(heights,heights[1:])):
+    front = s.get("front",{})
+    b.fronts.append((s["bay"],pitch,*front.get("opening",[.52,.56]),front.get("sills",1),
+                     2*front.get("mirror",0)+4*front.get("small",0)))
+    distant = (1-len(b.fronts),s["color"]) if any(k.get("cut") for k in rules) else wall
+    # Gather unbroken runs of small floors into one wall. Keep the outline through the whole move.
+    # A tall, deeply cut opening still casts a long shadow across the square.
+    resolution = min(.084,.031+max(0,s["reveal"]-.24)*.22+max(0,pitch-3.8)*.01)
+    detail = max(0,(resolution+.008)/scale-np.linalg.norm(np.subtract(eye[:2],xy))+.6*max(w,d))
+    cuts = set(int(i) for i in s.get("setbacks",{}))
+    moving = s.get("twist") or s.get("shift") or s.get("taper")
+    if moving: cuts.update(range(0,len(levels),max(1,int(pixel*11))))
+    stops = [i for i,h in enumerate(heights) if i in cuts or i in (0,len(levels)) or
+            abs(h-eye[2])<detail or i==1 and pixel<.068]
+    heights_ = heights[stops]
+
+    f,base = 1,p
+    for index,(lo,hi) in enumerate(zip(heights_,heights_[1:])):
+        j = stops[index]
         g = s.get("setbacks",{}).get(str(j),f)
-        if g!=f: strip(rim(p*f,lo),rim(p*g,lo),cap)
+        if moving:
+            t = j/max(1,len(levels)-1)
+            a = t*s.get("twist",0)
+            q = base@np.array([[np.cos(a),np.sin(a)],[-np.sin(a),np.cos(a)]])*(1-t*s.get("taper",0))
+            q += s.get("shift",0)*np.sin(t*13)*w*axes[0]
+            if j: strip(rim(p*f,lo),rim(q*g,lo),cap)
+            p = q
+        elif g!=f: strip(rim(p*f,lo),rim(p*g,lo),cap)
         f = g
         for path in ([p*f,inside[::-1]] if court else [p*f]):
             bottom = rim(path,lo)
-            if not rules or pixel>.084:
-                exterior = wall
-                if rules and any(k.get("cut") for k in rules):
-                    b.fronts.append((s["bay"],pitch,.52,.56,1,0))
-                    exterior = (1-len(b.fronts),s["color"])
-                strip(bottom,rim(path,hi),exterior)
+            if not rules or stops[index+1]>j+1 or pixel>max(.068,resolution):
+                strip(bottom,rim(path,hi),distant)
                 if s.get("curve"): b.smooth.append((len(b.faces)-1,len(b.faces),len(path)))
                 continue
             sides = np.roll(path,-1,0)-path
             widths = np.linalg.norm(sides,axis=1)
-            counts = np.maximum(1,np.rint(widths/s["bay"]).astype(int))
+            spacing = next((q["bay"] for q in rules if "bay" in q and q.get("storey",j)==j),s["bay"])
+            counts = np.maximum(1,np.rint(widths/spacing).astype(int))
+            if b.lens:
+                normal = norm(sides)[:,::-1]*[1,-1]
+                gap = ((eye[:2]-bottom[:,:2])*normal).sum(1)
+                simple = (gap<0)&(np.abs(gap)*scale>.006) | ((np.hypot(gap,lo-eye[2])*scale)>(max(.062,resolution) if not j else resolution))
+                if simple.any():
+                    a = bottom[simple]
+                    c = np.roll(bottom,-1,0)[simple]
+                    b.faces.append((np.stack((a,c,c+[0,0,hi-lo],a+[0,0,hi-lo]),1),*distant,b.dice))
+                    counts[simple] = 0
+                    if not counts.any(): continue
             if counts.sum()>375000: raise ValueError("Increase bay to fit the scene budget of 750000 triangles")
             ix = np.repeat(np.arange(len(path)),counts)
             bay = np.arange(len(ix))-np.repeat(np.cumsum(counts)-counts,counts)
@@ -220,7 +391,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                         q[:,:,:2] = (place+v*y)[:,None]+u[:,None]*width[:,None,None]*w*np.array([-.5,.5,.5,-.5])[:,None]
                         q[:,:,2] = lo+h*np.array([a,a,c,c])
                         return q
-                    deep = min(s["reveal"],.24*min(w,d))
+                    deep = min(part.get("reveal",s["reveal"]),.24*min(w,d))
                     outer = last = opening(1,0,1,0)
                     for edge in (opening(wide,sill,head,0),opening(wide,sill,head,-deep)):
                         q = np.stack((last,np.roll(last,-1,1),np.roll(edge,-1,1),edge),2)
@@ -229,7 +400,30 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                         b.faces.append((q.reshape(-1,4,3),*wall,b.dice))
                         last = edge
                 if "object" in part: b.objects(part,place,u,v,lo,width,h)
+                if pixel<.013:
+                    for x,y,t,ink,section in part.get("turned",[]):
+                        circle = ring(12 if pixel<.005 else 6,1)
+                        for mid in place+u*(width*x)[:,None]+v*y:
+                            start = len(b.faces)
+                            for k,(a,m,*band) in enumerate(section):
+                                q = rim(circle*m+mid-xy,lo+t*h+a)
+                                if k: strip(prev,q,(TRIM,band[0] if band else ink))
+                                prev = q
+                            b.smooth.append((start,len(b.faces),len(circle)))
                 profile = part.get("profile",[])
+                if "sag" in part:
+                    for pos,axis,face,l in zip(place,u,v,width):
+                        reach = r.uniform(.64,1.06)
+                        if len(profile)<2: raise ValueError("Give sag a profile with at least two points")
+                        (a,y),(c,t) = profile[:2]
+                        section = [(a+(c-a)*k-4*k*(1-k)*part["sag"]/h,(y+(t-y)*k)*reach) for k in np.linspace(0,1,7)]
+                        section.extend((z,m*reach) for z,m in profile[2:])
+                        q = np.array([[(*(pos+axis*l*.48*e+face*m),lo+h*z) for e in (-1,1)] for z,m in section])
+                        b.faces.append((np.stack((q[:-1,0],q[:-1,1],q[1:,1],q[1:,0]),1),AWNING,
+                                        part.get("color",s.get("awning",r.choice(CLOTH))),b.dice))
+                        for edge in q[:7].transpose(1,0,2):
+                            b.tube(TRIM,IRON,[(*edge[0],.026),(*edge[-1],.026)])
+                    continue
                 for (a,y),(c,t) in zip(profile,profile[1:]):
                     q = np.empty((len(u),4,3))
                     q[:,:,:2] = place[:,None]+u[:,None]*width[:,None,None]*np.array([-.5,.5,.5,-.5])[:,None]+v[:,None]*np.array([y,y,t,t])[:,None]
@@ -238,10 +432,10 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
                 for x,y,t,l,m,n,*look in part.get("boards",[]):
                     dye = part.get("color",look[0] if look else None)
                     ink = dyes[dye] if dye in dyes else paint(dye,part.get("made"))
-                    if min(width.max()*l,n*h)<pixel*1.25 and not cut: continue
+                    if min(width.max()*l,n*h)<pixel*1.25 and dye not in ("pane","panel"): continue
                     # Hardware travels with the leaf, lintels stay at the outer face.
                     inset = cut and (y<=0 or part.get("entry") and t+n/2<=head and t-n/2>=sill-.008 and abs(x)+l/2<=wide/2+.001)
-                    depth = -deep-m/2 if cut and dye=="pane" else y-(deep if inset else 0)
+                    depth = y-(deep if inset else 0)
                     mid = place+u*(width*x)[:,None]+v*depth
                     b.boards(ink,mid,lo+t*h,u,v,width*l,m,n*h,look[1] if len(look)>1 else 0)
             keep = ~occupied
@@ -272,6 +466,7 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
         edge = ((p*f@axes.T)*spread*scale)@axes
         if court: edge = (edge+p*f)*.5
         new = rim(edge,top+s["rise"]*t)
+        if t and s.get("rake"): new[:,2] += (edge@axes[0]/w+.5)*(top-z)*(1-s["rake"])
         if t==0:
             if pixel<.12: strip(last,rim(edge,top-.17),trim)
             start = len(b.faces)
@@ -328,46 +523,41 @@ def house(b,r,s,xy=(0,0),turn=0,z=0):
         ids = np.array(clip_ears(last))
         b.faces.append((last[ids[:,[0,1,2,2]]],*cap,b.dice))
 
+    for value in s.get("stack",[]):
+        addon = dict(like=value) if isinstance(value,str) else value
+        if addon.get("like") in STACK: addon = row(STACK,addon)
+        if r.random()>=addon.get("chance",1): continue
+        section = design(addon,r)
+        section["soffit"] = True
+        at = np.array(addon.get("offset",[0,0,top+s["rise"]-z]),float)
+        for i in range(addon.get("repeat",1)):
+            house(b,r,section,xy+at[:2]@axes,turn+np.radians(addon.get("turn",0)),z+at[2])
+            at += addon.get("step",[0,0,0])
+
 
 def dye(paint):
     return pigment(paint) if isinstance(paint,str) else np.asarray(paint[:3])/16777216
 
 
 class Blocks:
-    def __init__(self,course=(),models=None,lens=None):
+    def __init__(self,models=None,lens=None):
         self.lens,self.units,self.weeds = lens,{},[]
         self.models,self.marks,self.sites = models or {},[(0,0,"")],{}
-        self.course,self.smooth,self.rounded = course,[],[]
+        self.smooth,self.rounded = [],[]
+        self.signs = []
         self.fronts = [(0,0,0,0,0,0)]
         self.boxes, self.faces, self.dice = [], [], .5
         self.trees,self.posts,self.grove,self.tracks,self.walks = [],[],[],[],[]
 
     def box(self, kind, paint, x,y,w,d,lo,hi):
-        for z in self.course:
-            if lo<z<hi:
-                self.boxes.append((x,y,w,d,lo,z,*pigment(paint),self.dice,kind))
-                lo = z
         self.boxes.append((x,y,w,d,lo,hi,*dye(paint),self.dice if isinstance(paint,str) else paint[3],kind))
 
     def loft(self, kind, paint, x,y,a,b,lo,hi):
-        for z in self.course:
-            if lo<z<np.min(hi):
-                cut = a+(b-a)*((z-lo)/(np.asarray(hi)-lo)).reshape(-1,1)
-                self.shell(kind,paint,x,y,a,cut,lo,z)
-                lo,a = z,cut
-        self.shell(kind,paint,x,y,a,b,lo,hi)
-
-    def shell(self,kind,paint,x,y,a,b,lo,hi):
         # The same outline, turned or cut back at the next floor. Close the roof.
         bottom, top = (np.column_stack((p+[x,y], np.broadcast_to(z,len(p)))) for p,z in ((a,lo),(b,hi)))
         self.faces.append((np.stack((bottom,np.roll(bottom,-1,0),np.roll(top,-1,0),top),1),kind,paint,self.dice))
         mid = np.broadcast_to(top.mean(0),top.shape)
-        lid = (ROOF,SLATE) if kind<0 else (kind,paint)
-        self.faces.append((np.stack((top,np.roll(top,-1,0),mid,mid),1),*lid,self.dice))
-
-        if self.course:
-            mid = np.broadcast_to(bottom.mean(0),bottom.shape)
-            self.faces.append((np.stack((np.roll(bottom,-1,0),bottom,mid,mid),1),TRIM,IRON,self.dice))
+        self.faces.append((np.stack((top,np.roll(top,-1,0),mid,mid),1),kind,paint,self.dice))
 
     def tube(self, kind, paint, path, n=6):
         # A tapering pole or bough. Carry the section round each bend.
@@ -392,7 +582,7 @@ class Blocks:
         points[:,:,:2] = mid[:,None]+dx[:,:,None]*u[:,None]+(y*d)[:,None]*v[:,None]
         points[:,:,2] = z+dz
         # Glazing sits inside its surround. The back of a board is buried in the wall.
-        sides = QUADS[:1] if not d or ink[0]%16 in (PANE,SHOP) else QUADS
+        sides = QUADS[:1] if not d or ink[0]%16==PANE else QUADS
         self.faces.append((points[:,sides].reshape(-1,4,3),*ink,self.dice))
 
     def objects(self,part,at,u,v,lo,width,h):
@@ -411,36 +601,7 @@ class Blocks:
     def mark(self,name):
         self.marks.append((len(self.boxes),len(self.faces),name))
 
-    def ledges(self, walls, kinds, pitch, square):
-        # Only street fronts need projecting stonework. Match the bays cut by the shader.
-        p = walls[:,:4].reshape(-1,4,3)
-        props = np.array(self.fronts)[np.maximum(0,-kinds.astype(int))].repeat(4,0)
-        side = p[:,1]-p[:,0]
-        out = norm(np.cross(side,[0,0,1]))
-        street = (p[:,0]*out).sum(1)/pitch-.5*int(square)
-        front = (props[:,4]>0) & (p[:,0,2]==5) & ((-street%1)*pitch<14)
-        width,story,across,up = props[front,:4].T
-        count = np.maximum(1,np.round(np.linalg.norm(side[front],axis=1)/width)).astype(int)
-        floors = np.maximum(0,np.minimum(4,((p[front,2,2]-5.3)/story+.14).astype(int)))
-        i = np.repeat(np.arange(len(count)),count*floors)
-        j = np.arange(len(i))-np.r_[0,np.cumsum(count*floors)][i]
-        axis = side[front][i]/count[i,None]
-        at = p[front,0][i]+(j%count[i]+.5)[:,None]*axis
-        at[:,2] += story[i]*(j//count[i]+.5)
-        along = axis*(.5*across[i]+.077)[:,None]
-        for top in (False,True):
-            z = (.5*story[i]*up[i])[:,None]*(1 if top else -1)
-            edge = at+z*[0,0,1]
-            nose = edge+out[front][i]*(.19 if top else .29)
-            back = edge+[0,0,.26 if top else -.19]
-            a,c,d = (back,nose,edge) if not top else (edge,nose,back)
-            for left,right in ((a,c),(c,d)):
-                self.faces.append((np.stack((left-along,left+along,right+along,right-along),1),TRIM,"#b6aa94",.5))
-            for sign in (-1,1):
-                u,v = (a,d) if sign>0 else (d,a)
-                self.faces.append((np.stack((u,c,v,v),1)+sign*along[:,None],TRIM,"#b6aa94",.5))
-
-    def mesh(self, weather, pitch=None):
+    def mesh(self, weather):
         # One exact integer per face. Low seven bits are part and weather, then five
         # for made and four each for age, broken glass and growth.
         x,y,w,d,lo,hi,*look = np.array(self.boxes,"f4").reshape(-1,11).T
@@ -448,8 +609,6 @@ class Blocks:
         v = np.concatenate([np.concatenate((xy,np.broadcast_to(z[:,None,None],(*xy.shape[:2],1))),2) for z in (lo,hi)],1)
         q = QUADS
         walls = v[:,q]
-        if pitch:
-            self.ledges(walls,look[-1],pitch,bool(weather&4))
         faces = [walls.reshape(-1,4,3)]
         looks = [np.repeat(np.stack(look,1),6,0)]
         units = []
@@ -464,7 +623,7 @@ class Blocks:
         normal /= np.maximum(np.linalg.norm(normal,axis=1,keepdims=True),1e-8)
         # Repeated windows need no extra faces. Store their section in place of the
         # material recipe, and keep the random seed in the fraction below the floor height.
-        shop,wall = look[:,4]==SHOP,look[:,4]<0
+        wall = look[:,4]<0
         width,story,across,up,sills,flags = np.array(self.fronts)[-look[wall,4].astype(int)].T
         look[wall,3] += np.rint(story*100)
         look[wall,4] = FACE+128*(np.rint(across*127)+128*np.rint(up*127)+16384*(sills+flags))
@@ -473,12 +632,10 @@ class Blocks:
         ids = ids.reshape(-1,3)[np.column_stack((np.ones(len(p),bool),np.any(p[:,2]!=p[:,3],1))).ravel()]
         # Give every wall a whole number of bays, even as its outline twists between floors.
         finish = np.repeat(finish[:,None,:],4,1)
-        for mask,unit,n in ((wall,width,1),(shop,6,2)):
-            span = np.linalg.norm(p[mask,1]-p[mask,0],axis=1)
-            bays = n*np.maximum(1,np.round(span/unit))
-            finish[mask,:,4] = bays[:,None]*np.array([0,1,1,0])/1024
+        span = np.linalg.norm(p[wall,1]-p[wall,0],axis=1)
+        finish[wall,:,4] = np.maximum(1,np.round(span/width))[:,None]*np.array([0,1,1,0])/1024
         kind = look[:,4].astype(int)%16
-        panes = (kind==PANE)|(kind==DOOR)|((kind==SHOP)&(look[:,4]>SHOP))
+        panes = (kind==PANE)|(kind==DOOR)
         finish[panes,:,3:5] = [[0,0],[0,1],[1,1],[1,0]]
         finish[panes,:,3] += (2*np.flatnonzero(panes)%2048)[:,None]
         normals = np.repeat(normal,4,0)
@@ -504,7 +661,7 @@ class Blocks:
         for boxes,patches,name in self.marks:
             if boxes<len(self.boxes): stops[6*boxes] = name
             stops[offsets[patches]] = name
-        mesh.plots = stops
+        mesh.plots,mesh.signs = stops,self.signs
         return mesh
 
 
@@ -513,6 +670,10 @@ class Blocks:
 SLABS = [dict(fins=.73),dict(shift=.09),dict(sides=20),dict(rake=.81)]
 CROWNS = [dict(spire=.11),dict(spire=.21)]
 TALL = SLABS+[dict(braces=3),dict(sides=8,taper=.21)]
+STYLES["pier"] = dict(width=2.8,depth=10,storeys=[.12],parts=[],roof="flat",rise=.065,eaves=.04,lay=[],
+    wall="wood",tiles="wood",cap="#75523a",stack=[dict(offset=[2.65,1,-.91],chance=.76,
+    footprint=[[-.79,-2.5],[.79,-2.5],[.98,.9],[0,3],[-.98,.9]],parts=[],storeys=[.68],roof="flat",
+    wall="wood",color="#b34623",eaves=.05,rise=.06,lay=[],tiles="wood",cap="#644734")])
 STYLES = {k:{**HOME,**s} for k,s in STYLES.items()}
 HIGH = dict(width=30,depth=26,height=120,shops=True)
 FRONT = dict(bay=2.2,floor=3.85,opening=[.62,.708],sills=True,mirror=False,small=False)
@@ -529,187 +690,66 @@ STYLES.update(brick=dict(HIGH,terrace=9,wings=.4,front=dict(FRONT,bay=2.75,floor
 TOWNS["city"]["style"] = "skyline"
 
 
-def design(style, height=None):
-    # Repeating shop floors fit on a single face. An explicit section takes their place.
+def design(style,r,height=None,span=None):
     s = row(STYLES,style)
-    if s.get("shops"):
-        h = height or s.get("height",120)
-        drawn = HOME.keys()-HIGH.keys()-{"color"} | {"footprint","court","curve","lift","setbacks","door","awning"}
-        if h>=12 and not s.keys() & drawn:
-            return {**HIGH,**s}
-        if "storeys" in s and isinstance(style,dict) and "height" not in style: s.pop("height",None)
-        front = {**FRONT,**s.get("front",{})}
-        s = {**s.get("fill",{}),"bay":front["bay"],"parts":["window","shop"],"roof":"flat","rise":.58,
-             "storeys":max(1,round(h/front["floor"])),**s,"shops":False}
-    return {**HOME,**s}
-
-
-def building(b,r,x,y,w,d,h,style=None,color=None):
-    box,loft = b.box,b.loft
-    b.dice = r.uniform(.31,.91)
-    stone = r.choice(["#dbc6a8","#af9180","#a4b0b5","#806657","#e4dece"])
-    brick = r.choice(["#965846","#77453a","#a47857","#684643","#965c45","#b69b7a"])
-    glass = r.choice(["#3b7482","#20314b","#396181","#65493c","#22494b"])
-    metal = r.choice(["#a39c92","#525c63","#776e64","#b6bdbe"])
-    s = row(STYLES,style or TOWNS["city"]["style"])
+    h = height or s.get("height") or 14
     for tier in s.get("tiers",[]):
-        if "below" not in tier or h<tier["below"] or h/max(w,d)<tier.get("slim",0):
-            choices = tier["styles"]
-            s = {**row(STYLES,choices[int(r.random()*len(choices)) if len(choices)>1 else 0]),**s}
+        if "below" not in tier or h<tier["below"] or h/(span or s.get("width",8))<tier.get("slim",0):
+            s = {**row(STYLES,r.choice(tier["styles"])),**s}
             break
-    color = color or s.get("color")
-    if color: brick = stone = glass = color
-    if s.get("crowns") and (not s.get("piers") or h>=43 and h/max(w,d)>=1.12):
-        s = {**s,**r.choice(s["crowns"])}
-    front = {**FRONT,**s.get("front",CURTAIN)}
-    bay,floor = front["bay"],front["floor"]
-    if min(bay,floor)<=0 or min(front["opening"])<0 or max(front["opening"])>1:
-        raise ValueError("Give front positive bay and floor in metres and opening shares from 0 to 1")
-    b.fronts.append((bay,floor,*front["opening"],front["sills"],2*front["mirror"]+4*front["small"]))
-    face = 1-len(b.fronts)
-    if h<21 and s.get("terrace"):
-        n = max(1,round(w/s["terrace"]))
-        for i in range(n):
-            a,u,z = w/n-.08,x+(i+.5-n/2)*w/n,h*r.uniform(.68,.87)
-            b.dice = r.uniform(.31,.91)
-            z = 5.24+floor*max(1,round((z-5)/floor))
-            box(face,r.choice([brick,stone,color or "#834e3c"]),u,y,a,d,5,z)
-            box(TRIM,stone,u,y,a+.33,d+.89,z-.28,z+.1)
-            loft(ROOF,("#354351","#634e43","#445855",SLATE)[int(b.dice*31)%4],u,y,rect(a,d),rect(a*.94,d*r.uniform(.4,.88)),z,z+2.4)
-            box(TRIM,brick,u+a*.4,y+2,1,1.8,z,z+3.6)
-        return
-    def equipment(z,a,c,u,v):
-        for e in (-1,1):
-            box(ROOF,IRON,u+e*(a/2-.15),v,.26,c,z,z+.55)
-            box(ROOF,IRON,u,v+e*(c/2-.15),a,.26,z,z+.55)
-        for _ in range(3):
-            X,Y = u+r.uniform(-.32,.32)*a,v+r.uniform(-.31,.31)*c
-            W,D,top = a*r.uniform(.13,.29),c*r.uniform(.15,.31),z+r.uniform(.8,3.4)
-            box(ROOF,SLATE,X,Y,W,D,z,top)
-            box(TRIM,metal,X,Y,W+.2,D+.2,top-.21,top+.05)
-    if f:=s.get("wings"):
-        for e in (-1,1):
-            z = 5.28+floor*round(((h if e<0 else h*r.uniform(.68,.97))-5)/floor)
-            if e<0: h = z
-            v = y+e*d*(1-f)/2
-            box(face,brick,x,v,w,d*f,5,z)
-            box(TRIM,stone,x,v,w+.97,d*f+.97,z-.47,z+.12)
-            equipment(z,w,d*f,x,v)
-            for zz in np.arange(9,z-1,floor):
-                box(ROOF,IRON,x+e*w*.21,y+e*d*.51,5,1.4,zz,zz+.23)
-        box(face,brick,x,y,w*.72,d*(1.01-2*f),5,h*.88)
-        if r.random()<.48:
-            u,v,tank = x-w*.28,y-d*.29,ring(10,1.9)
-            box(ROOF,IRON,u,v,2,2,h,h+2)
-            loft(TRIM,"#81583c",u,v,tank,tank,h+2,h+6)
-            loft(ROOF,SLATE,u,v,tank,tank*.05,h+6,h+7)
-        return
-    lo = 5
-    if (spire:=s.get("spire")) or s.get("piers"):
-        top = h*(1-spire) if spire else 5.5+floor*round((h-10)/floor)
-        for t,f in ([(.3,1),(.71,.81),(1,.62)] if spire else [(1,1)]):
-            a,c,z = w*f,d*f,t*top
-            box(face,stone,x,y,a,c,lo,z)
-            box(TRIM,stone,x,y,a+.87,c+.87,z-.76,z)
-            for flip,L,D in ((False,a,c),(True,c,a)):
-                n = max(1,round(L/bay))
-                for k in np.round(np.linspace(0,n,max(3,round(L/s.get("piers",4.5))+1)))/n-.5:
-                    for e in (-1,1):
-                        box(TRIM,stone,x+(e*D/2 if flip else k*L),y+(k*L if flip else e*D/2),.63,.63,lo,z+.38)
-            lo = z
-        loft(ROOF,"#44716a",x,y,rect(a,c),rect(.7,.7) if spire else rect(a-4,c-4),lo,h)
-        if spire:
-            for f in (.49,.36,.21):
-                box(TRIM,stone,x,y,w*f,d*f,lo,lo+h*.018)
-                lo += h*.018
-                box(SIGN,LIGHT,x,y,w*f*.93,d*f*.93,lo,lo+h*.006)
-                lo += h*.006
-            box(LAMP,"#ff3822",x,y,.55,.55,h,h+.7)
-        else:
-            for e in (-1,1):
-                for t in (-.31,0,.31):
-                    box(TRIM,stone,x+w*t,y+e*(d/2-.8),2.5,2,top,top+2.8)
-                    box(SIGN,LIGHT,x+w*t,y+e*(d/2+.22),1.55,.12,top+.3,top+2.35)
-        return
-    if count:=s.get("sides",s.get("curve")):
-        twist,taper = s.get("twist",0),s.get("taper",0)
-        def section(t):
-            return ring(count,.47-taper*t,t*twist,1-t if taper else .54 if twist else 0)*[w,d]
-        a = section(0)
-        for t in np.linspace(0,1,1+max(4,round(twist*8)))[1:]:
-            c,z = section(t),5+(.95*h-5)*t
-            loft(face,glass,x,y,a,c,lo,z)
-            loft(TRIM,metal,x,y,c*1.025,c*1.025,z-.58,z+.05)
-            a,lo = c,z
-        loft(SIGN,LIGHT,x,y,c*.89,c*.89,z,z+.8)
-        loft(ROOF,metal,x,y,c*.8,c*.74,z+.8,h)
-    if shift:=s.get("shift"):
-        for z in np.linspace(5,h,max(4,round(h/16)))[1:]:
-            u,v = x+w*r.uniform(-shift,shift),y+d*r.uniform(-shift,shift)
-            box(face,glass,u,v,w*.8,d*.8,lo,z)
-            for zz in np.arange(lo,z,floor): box(TRIM,stone,u,v,w*.8+1.6,d*.8+1.6,zz,zz+.44)
-            lo = z
-        equipment(h,w*.8,d*.8,u,v)
-    if braces:=s.get("braces"):
-        loft(face,glass,x,y,rect(w,d),rect(.68*w,.68*d),5,h)
-        for a,c,flip in ((w,d,False),(d,w,True)):
-            for e in (-1,1):
-                for i in range(braces):
-                    for sign in (-1,1):
-                        def end(t,s):
-                            f = 1-.32*t
-                            u,v = s*a*.48*f,e*(c*.5*f+.24)
-                            return rect(.95,.95)+([v,u] if flip else [u,v])
-                        loft(TRIM,metal,x,y,end(i/braces,sign),end((i+1)/braces,-sign),5+(h-5)*i/braces,5+(h-5)*(i+1)/braces)
-    if rake:=s.get("rake"):
-        loft(face,glass,x,y,rect(w,d),rect(w,d),5,h*np.array([rake,rake,1,1]))
-        for z in np.arange(9,h*.8,4): box(TRIM,metal,x,y,w+.52,d+.52,z,z+.55)
-    if fins:=s.get("fins",0 if lo>5 or s.get("rake") or s.get("braces") else 1):
-        d *= fins
-        box(face,glass,x,y,w,d,5,h-4)
-        for e in (-1,1):
-            for t in np.linspace(-.49,.49,round(w/2)): box(TRIM,metal,x+w*t,y+e*d/2,.25,.68,5,h-3.4)
-        for z in (.46*h,h-5): box(ROOF,IRON,x,y,w+.6,d+.6,z-1.4,z)
-        box(TRIM,metal,x,y,w*.62,d*.63,h-4,h)
-        equipment(h,w*.62,d*.63,x,y)
+    if "storeys" not in s and s.get("crowns") and h>42: s = {**r.choice(s["crowns"]),**s}
+    if "front" in s or s.get("shops"):
+        front = {**FRONT,**s.get("front",{})}
+        bay,floor = front["bay"],front["floor"]
+        wide,up = front["opening"]
+        if min(bay,floor)<=0 or min(wide,up)<0 or max(wide,up)>1:
+            raise ValueError("Give front positive bay and floor in metres and opening shares from 0 to 1")
+        given = s.keys()
+        shop = s.get("shops",True)
+        n = max(1,round((h-4.7*shop)/floor))
+        sill = (1-up)/2
+        boards = [[0,0,.5,wide,.06,up,"pane"]]
+        if front["sills"]: boards += [[0,.055,t,wide+.11,.24,.042] for t in (sill-.021,1-sill+.021)]
+        parts = (["shop","shade","display","shelf","cable","repair"] if shop else [])+[dict(cut=[wide,sill,1-sill],boards=boards)]*bool(wide*up)+["cornice","pipe","cooler"]
+        if s.get("piers") or s.get("fins"): parts.append(dict(like="column",rhythm=max(1,round(s.get("piers",bay)/bay))))
+        if s.get("braces"): parts.append(dict(like="brace",rhythm=s["braces"]))
+        s = dict(dict(bay=bay,parts=parts,roof="flat",rise=.57,eaves=.16,lay=[],chimney=0,
+                      storeys=[4.7]*shop+[floor]*n,tiles="concrete",cap=SLATE,frame="wood",trim="#5c5046",
+                      courses=[.31,.11] if front["small"] else [.93,.44],**s.get("fill",{})),**s)
+        if s.get("spire"): s.update(roof="spire",rise=h*s["spire"],setbacks={str(int(n*.5)):.83,str(int(n*.8)):.67})
+        if s.get("sides"): s["curve"] = s["sides"]
+        if span: s.update(width=span,depth=span*s.get("fins",1))
+        if s.get("terrace") and h<=21 and "roof" not in given:
+            s.update(roof=[[0,1],[1,.93,float(r.uniform(.34,.81))]],rise=2.3,lay=[.32,.2],chimney=.74,tiles="rock")
+            if "bay" not in given: s["bay"] = s["terrace"]/max(1,round(s["terrace"]/bay))
+    s = {**HOME,**s}
+    if height or s.get("height"):
+        h = height or s["height"]
+        levels = np.asarray(floors(s["storeys"]))
+        fit = h/(levels.sum()+s["rise"]+s.get("lift",0))
+        s.update(storeys=levels*fit,rise=s["rise"]*fit,lift=s.get("lift",0)*fit)
+    return s
 
 
-def tower(height=None,width=None,depth=None,style="glass",color=None,seed=0,models=()):
-    return raised(height,width,depth,json.dumps(style),color,seed,models if isinstance(style,dict) else ())
+def tower(height=None,width=None,depth=None,style="glass",color=None,seed=0,models=(),sign=None,stack=None,lens=None):
+    settings = dict(like=style) if isinstance(style,str) else dict(style)
+    if sign is not None: settings["sign"] = sign
+    if stack is not None: settings["stack"] = stack
+    return raised(height,width,depth,json.dumps(settings),color,seed,models if isinstance(style,dict) or stack else (),lens)
 
 
 @lru_cache(maxsize=32)
-def raised(height,width,depth,style,color,seed,models):
-    style = json.loads(style)
-    rule = design(style,height)
-    w,d = width or rule["width"],depth or rule["depth"]
-    h = height or rule.get("height")
-    if min(w,d,h or 1)<=0: raise ValueError("Use positive building dimensions")
-    commercial = rule.get("shops") and min(w,d)>=8
-    if not commercial and rule.get("shops"): rule = design(dict(rule,storeys=max(1,round(h/3.7))))
-    course = tuple(np.arange(5,h-2,4*max(1,round(h/40)))) if commercial else ()
-    b,r = Blocks(course,dict(models)),np.random.default_rng(seed)
+def raised(height,width,depth,style,color,seed,models,lens):
+    b,r = Blocks(models=dict(models),lens=lens),np.random.default_rng(seed)
     b.dice = r.uniform(.35,.92)
-    if commercial:
-        b.box(SHOP,IRON,0,0,w,d,0,4.84)
-        b.box(TRIM,SLATE,0,0,w+.2,d+.2,4.84,5)
-        building(b,r,0,0,w,d,h,style,color)
-    else:
-        rule.update(width=w,depth=d,color=color or rule["color"])
-        house(b,r,rule)
-        course = np.cumsum(floors(rule["storeys"]))
+    rule = design(json.loads(style),r,height)
+    rule.update(width=width or rule["width"],depth=depth or rule["depth"],color=color or rule["color"])
+    house(b,r,rule)
     mesh = b.mesh(0)
-    z = mesh.positions[:,2]
-    anchor = 5 if commercial else 0
-    scale = (h-anchor)/(z.max()-anchor) if h else 1
-    if scale!=1:
-        mesh.positions = mesh.positions.copy()
-        z = mesh.positions[:,2]
-        z[z>anchor] = anchor+(z[z>anchor]-anchor)*scale
-    limits = anchor+(np.array(course)-anchor)*scale
-    level = z[mesh.corners.reshape(-1,3)].mean(1)-mesh.normals[mesh.corners[::3],2]*.01
+    limits = np.cumsum(floors(rule["storeys"]))+rule.get("lift",0)
+    level = mesh.positions[mesh.corners.reshape(-1,3),2].mean(1)-mesh.normals[mesh.corners[::3],2]*.01
     mesh.course = np.searchsorted(limits,level)
-    return settle(mesh)
+    return mesh
 
 
 def posts(pitch,weather):
@@ -761,7 +801,7 @@ def park(b,r,x,y,width,color):
                 b.box(TRIM,"#985032",u,y+j*1.43,1.96,.06,.76+.1*k,.84+.1*k)
 
 
-def block(b,r,x,y,pitch,h,empty,address,lots=None,style=None,color=None,height=None,plots=None,lawn=False,paving=None,name=None):
+def block(b,r,x,y,pitch,h,empty,address,lots=None,style=None,color=None,height=None,plots=None,lawn=False,paving=None,name=None,**fields):
     b.mark(address)
     box = b.box
     side = pitch-16
@@ -785,27 +825,22 @@ def block(b,r,x,y,pitch,h,empty,address,lots=None,style=None,color=None,height=N
     h = height or h
     n = plots or (1 if h>78 and width<55 else 2)
     if n*n*12>750000: raise ValueError("Use fewer plots per block to fit 750000 triangles")
-    def lot(b,r,edit):
+    def lot(r,edit):
         look = edit.get("style",style)
         if isinstance(look,list): look = look[r.integers(len(look))]
         tint = edit.get("color",color)
         if edit.get("plots")==0: return False
         b.dice = r.uniform(.35,.92)
         high = edit.get("height",height)
-        rule = design(look or TOWNS["city"]["style"],high)
-        if not rule.get("shops"):
-            if tint: rule["color"] = tint
-            if high:
-                levels = np.array(floors(rule["storeys"]))
-                rule["storeys"] = levels*high/levels.sum()
-            house(b,r,rule,(u,v),np.pi if j else 0,.16)
-            return False
-        b.box(SHOP,r.choice(["#795a45","#a19787","#665751","#555660"]),u,v,a-.12,a-.12,.16,4.84)
-        b.box(TRIM,IRON,u,v,a+.08,a+.08,4.84,5)
-        z = max(11,edit.get("height",h)*(1 if i==j==0 else r.uniform(.38,1.04)))
-        building(b,r,u,v,a-r.uniform(.6,2),a-r.uniform(.6,2),z,look,tint)
-        return True
-    fronts = set()
+        look = row(STYLES,look or "skyline")
+        if "storeys" not in look and ("front" in look or look.get("tiers")):
+            high = high or max(11,h*(1 if i==j==0 else r.uniform(.42,1.04)))
+        rule = design(look,r,high,a-.38)
+        rule.update(fields)
+        rule.update({k:edit[k] for k in ("sign","stack","years") if k in edit})
+        if tint: rule["color"] = tint
+        rule.setdefault("door",r.choice(CLOTH) if rule.get("shops") else rule["trim"])
+        house(b,r,rule,(u,v),np.pi if j else 0,.16)
     for i in range(n):
         for j in range(n):
             u,v = x+width*((i+.5)/n-.5),y+width*((j+.5)/n-.5)
@@ -814,30 +849,8 @@ def block(b,r,x,y,pitch,h,empty,address,lots=None,style=None,color=None,height=N
             b.mark(key)
             b.sites[key] = ([u,v,.16],a)
             edit = (lots or {}).pop(key,{})
-            local = r
-            if edit:
-                local = np.random.default_rng(edit["seed"]) if "seed" in edit else deepcopy(r)
-                lot(Blocks(models=b.models),r,{})
-            if lot(b,local,edit): fronts.add((i,j))
+            lot(np.random.default_rng(edit.get("seed",r.integers(2**32))),edit)
     b.mark(address)
-    if not fronts: return
-    for e in (-1,1):
-        for flip in (False,True):
-            shops = n*round((width/n-.12)/6)
-            for i in range(len(np.arange(3,width-2,6))):
-                if r.random()<.56:
-                    v = e*(width/2+.8)
-                    paint = r.choice(["#7b2022","#175450","#292f42","#dfa349","#e9d7b6"])
-                    bank,k = (0 if e<0 else n-1),i*n//max(shops,1)
-                    if i>=shops or ((bank,k) if flip else (k,bank)) not in fronts: continue
-                    u = (i+.5)*width/shops-width/2
-                    span = width/shops-.31
-                    a,c = (v+e*.86,u) if flip else (u,v+e*.86)
-                    box(AWNING,paint,x+a,y+c,*((.12,span) if flip else (span,.12)),2.94,3.21)
-                    edge = rect(*((1.84,span) if flip else (span,1.84)))
-                    z = 3.38-.212*e*edge[:,0 if flip else 1]
-                    at = (x+v,y+u) if flip else (x+u,y+v)
-                    b.loft(AWNING,paint,*at,edge,edge,z-.065,z)
 
 
 def district(value):
@@ -853,7 +866,7 @@ def city(size=None,height=None,seed=0,traffic=1,wet=False,snow=False,square=Fals
         rule.pop("grid",None)
     if not rule and not blocks: models = ()
     size = size or rule.get("size",120 if town is not None else 720)
-    return streets(size,height or rule.get("height",190),seed,traffic,wet,snow,square,json.dumps(blocks or {}),json.dumps(rule),ground,models,lens if rule and not rule.get("grid") else None)
+    return streets(size,height or rule.get("height",190),seed,traffic,wet,snow,square,json.dumps(blocks or {}),json.dumps(rule),ground,models,lens)
 
 
 def paths(size,s):
@@ -863,7 +876,7 @@ def paths(size,s):
     lines = {}
     for i in range(count or rows):
         a = i*2*np.pi/(count or 1)
-        t = np.linspace(0,1,max(3,round(size/3)))
+        t = np.linspace(0,1,max(3,round(size/3)) if s.get("winding") else 2)
         x = (.5*t if count else t-.5)*size
         y = (i-(rows-1)*.5)*size/rows if not count else 0
         y += s.get("winding",0)*np.sin(7*t+i)
@@ -873,25 +886,49 @@ def paths(size,s):
 
 
 def plots(b,s,lines,edits,ground,seed):
-    from .movement import Footing
     from scipy.spatial import cKDTree
     width,step,walk = s.get("width",6),s.get("spacing",11),s.get("kerb",1.35)
     if "years" in s:
         s["abandoned" if s["years"]<0 else "age"] = min(1,abs(s["years"])/50)
     if ground:
-        mesh,offset,matrix = ground
+        mesh,offset,matrix,tile = ground
+        from .movement import Footing
         from .world import TILE
-        from scipy.ndimage import gaussian_filter1d
+        from scipy.ndimage import gaussian_filter1d, minimum_filter1d
         # Work on a private copy. All six references to a grid corner get the same cut.
         b.land = copy(mesh)
         b.land.positions = mesh.positions.copy()
-        land = b.land.positions[:6*TILE*TILE]
-        world = land@np.array(matrix).reshape(3,3).T+offset
-        floor = Footing((mesh,np.array(offset),np.array(matrix).reshape(3,3)),[0]*3,np.eye(3),1,np.eye(3),np.zeros(3),1)
+        matrix = np.array(matrix).reshape(3,3)
+        if matrix[2,2]<=0 or np.linalg.norm(matrix[:2,2])>1e-6: raise ValueError("Keep ground upright and rotate it about Z")
+        land = b.land.positions
+        world = land@matrix.T+offset
+        if tile:
+            floor = Footing((mesh,np.array(offset),matrix),[0]*3,np.eye(3),1,np.eye(3),np.zeros(3),1).heights
+            top = np.arange(6*TILE*TILE)
+        else:
+            from scipy.interpolate import LinearNDInterpolator
+            top = np.flatnonzero(mesh.normals[:,2]>0)
+            if len(top)<3: raise ValueError("Give ground an upward surface or use terrain")
+            # Collapse shared vertices before triangulation. A regular survey needs no search.
+            from scipy.interpolate import RegularGridInterpolator
+            xyz = np.unique(world[top],axis=0)
+            x,y = (np.unique(q) for q in xyz[:,:2].T)
+            if len(x)*len(y)==len(xyz) and np.array_equal(xyz[:,1],np.tile(y,len(x))):
+                field = RegularGridInterpolator((x,y),xyz[:,2].reshape(len(x),len(y)),bounds_error=False)
+            else: field = LinearNDInterpolator(xyz[:,:2],xyz[:,2])
+            def floor(q):
+                z = field(q[:,:2])
+                if not np.isfinite(z).all(): raise ValueError("Enlarge the ground to hold the streets and plots")
+                return z
+        plan,vertex = np.unique(world[top,:2],axis=0,return_inverse=True)
+        tree = cKDTree(plan)
+        grade = np.full(len(plan),np.inf)
     sites,occupied,crossings = {},{},{}
-    for name,points in lines.items():
-        q = np.array(points)[:,:2]
-        crossings[name] = np.concatenate([np.linspace(a,c,2+int(np.linalg.norm(a-c))) for a,c in zip(q,q[1:])])
+    parallel = not ("streets" in s or s.get("radial") or s.get("winding"))
+    if not parallel:
+        for name,points in lines.items():
+            q = np.array(points)[:,:2]
+            crossings[name] = np.concatenate([np.linspace(a,c,2+int(np.linalg.norm(a-c))) for a,c in zip(q,q[1:])])
     styles = s.get("style",{})
     if not isinstance(styles,list): styles = [styles]
     for i,(name,points) in enumerate(lines.items()):
@@ -900,20 +937,30 @@ def plots(b,s,lines,edits,ground,seed):
         distance = np.r_[0,np.cumsum(np.linalg.norm(np.diff(p[:,:2],axis=0),axis=1))]
         if np.any(np.diff(distance)<=0): raise ValueError(f"Give {name} distinct XY points along its length")
         length = distance[-1]
-        samples = np.unique(np.r_[distance,np.linspace(0,length,1+int(np.ceil(length/(.8 if ground else 3))))])
-        if b.lens and not ground and "streets" not in s:
+        run = s.get("extend",0)
+        if run:
+            delta = np.diff(p,axis=0)
+            p = np.vstack((p[0]-run*delta[0]/distance[1],p,p[-1]+run*delta[-1]/(length-distance[-2])))
+            distance = np.r_[0,distance+run,length+2*run]
+        crossing = len(lines)>1 and ("streets" in s or s.get("radial"))
+        stride = .5 if crossing else .8 if ground else 3
+        samples = np.unique(np.round(np.r_[distance,np.linspace(0,distance[-1],1+int(np.ceil(distance[-1]/stride)))],9))
+        if b.lens and not ground and not crossing and "streets" not in s:
             pixel = max(0,(abs(b.lens[0][2])-abs(p[0,2]))*b.lens[1])
-            samples = np.linspace(0,length,2+int(length/max(3,42*pixel)))
+            samples = np.linspace(0,distance[-1],2+int(distance[-1]/max(3,42*pixel)))
         path = np.column_stack([np.interp(samples,distance,u) for u in p.T])
         left = norm(np.gradient(path[:,:2],samples,axis=0))[:,::-1]*[-1,1]
         half = width/2
         canal = s.get("canal")
         if ground:
-            path[:,2] += gaussian_filter1d(floor.heights(path),width,mode="nearest")
-            dist,idx = cKDTree(path[:,:2]).query(world[:,:2])
-            blend = np.clip((half+walk+3-dist)/2,0,1)
-            level = path[idx,2]-(1.25 if canal else .22)
-            land[:,2] += (level-land[:,2]*matrix[-1]-offset[-1])*blend/matrix[-1]
+            path[:,2] += gaussian_filter1d(floor(path),width,mode="nearest")
+            if "water" in s: path[:,2] = np.maximum(path[:,2],s["water"]+.42)
+            dist,idx = cKDTree(path[:,:2]).query(plan)
+            # A coarse triangle on a steep slope can cut through a tread between samples.
+            level = minimum_filter1d(path[:,2],5)[idx]-(1.25 if canal else .22)
+            touch = dist<half+walk+1.4
+            target = (level[touch]-offset[-1])/matrix[2,2]
+            grade[touch] = np.minimum(grade[touch],target)
         others = [q for road,q in crossings.items() if road!=name]
         obstacles = np.vstack(others) if others else np.empty((0,2))
         nearby = cKDTree(obstacles)
@@ -974,43 +1021,54 @@ def plots(b,s,lines,edits,ground,seed):
                 change = {**fields,**district(edits.pop(address,{}))}
                 if not change.get("plots",1): continue
                 r = np.random.default_rng([change.get("seed",seed),i,sign+1,j])
-                at = length*(j+.5)/lots
+                at = run+length*(j+.5)/lots
                 k = np.searchsorted(samples,at)
                 f = (at-samples[k-1])/(samples[k]-samples[k-1])
                 mid = (1-f)*path[k-1]+f*path[k]
                 away = sign*norm((1-f)*left[k-1]+f*left[k])
                 u = away[::-1]*[1,-1]
                 style = change.get("style",styles[r.integers(len(styles))])
-                rule = row(STYLES,style)
-                if rule.get("shops"): rule = design({"parts":["window","shop"],**rule},change.get("height",s.get("height",14)))
-                rule = {**HOME,**rule,**{k:s[k] for k in ("age","abandoned","broken","grown") if k in s}}
+                fringe = s.get("edge",[])
+                if fringe and "style" not in change and r.random()<abs(2*(j+.5)/lots-1)**3:
+                    style = fringe[r.integers(len(fringe))]
+                    if not style: continue
+                shore = s.get("shore",["pier","",""])
+                if ground and "water" in s and shore and "style" not in change and mid[2]<s["water"]+.51:
+                    if floor((mid[:2]+away*(half+walk+4))[None])[0]<s["water"]:
+                        style = shore[r.integers(len(shore))]
+                        if not style: continue
+                height = change.get("height",s.get("height"))
+                fields_ = {k:v for source in (s,change) for k,v in source.items() if k in ("age","abandoned","broken","grown","years","sign","stack")}
+                rule = design({**row(STYLES,style),**fields_},r,height)
                 variation = s.get("variation",.17)
                 scale = r.uniform(1-variation,1+variation,3)
                 w = rule["width"] = min(length/lots*.92,rule["width"]*scale[0])
                 d = rule["depth"] = rule["depth"]*scale[1]
-                height = change.get("height",s.get("height"))
                 levels = floors(rule["storeys"])
-                rule["storeys"] = np.array(levels)*((height/sum(levels)) if height else scale[2])
+                rule["storeys"] = np.array(levels)*(1 if height else scale[2])
                 if s.get("colors"): rule["color"] = r.choice(s["colors"])
                 rule["color"] = change.get("color",rule["color"])
-                rule["rise"] *= scale[0]
+                rule["rise"] *= 1 if height else scale[0]
                 front = mid[:2]+away*(half+walk+.08)
                 axes = np.array([u,away])
                 # Clip the frontage against nearby streets and earlier plots in its own axes.
-                cells = [(x,y) for x in range(int((front[0]-w-d)//16),int((front[0]+w+d)//16)+1)
-                               for y in range(int((front[1]-w-d)//16),int((front[1]+w+d)//16)+1)]
-                lo,hi = -w/2,w/2
-                road = obstacles[nearby.query_ball_point(front,w+d+width+2*walk)]
-                neighbours = {key:q for cell in cells for key,q in occupied.get(cell,())}
-                for barrier,pad in [(road,half+walk)]+[(q,.1) for q in neighbours.values()]:
-                    X,Y = ((barrier-front)@axes.T).T
-                    hit = (X>lo-pad)&(X<hi+pad)&(Y>-pad)&(Y<d+pad)
-                    if not hit.any(): continue
-                    a,c,t = X[hit].min()-pad,X[hit].max()+pad,Y[hit].min()-pad
-                    if t>0 and t*(hi-lo)>d*max(hi-c,a-lo): d = t
-                    elif hi-c>a-lo: lo = c
-                    else: hi = a
-                if hi<=lo: continue
+                # Parallel rows meet halfway across their back yards.
+                if parallel and len(lines)>1: d = min(d,(length/len(lines)-width)/2-walk-.15)
+                lo,hi,cells = -w/2,w/2,[]
+                if not parallel:
+                    cells = [(x,y) for x in range(int((front[0]-w-d)//16),int((front[0]+w+d)//16)+1)
+                                   for y in range(int((front[1]-w-d)//16),int((front[1]+w+d)//16)+1)]
+                    road = obstacles[nearby.query_ball_point(front,w+d+width+2*walk)]
+                    neighbours = {key:q for cell in cells for key,q in occupied.get(cell,())}
+                    for barrier,pad in [(road,half+walk)]+[(q,.1) for q in neighbours.values()]:
+                        X,Y = ((barrier-front)@axes.T).T
+                        hit = (X>lo-pad)&(X<hi+pad)&(Y>-pad)&(Y<d+pad)
+                        if not hit.any(): continue
+                        a,c,t = X[hit].min()-pad,X[hit].max()+pad,Y[hit].min()-pad
+                        if t>0 and t*(hi-lo)>d*max(hi-c,a-lo): d = t
+                        elif hi-c>a-lo: lo = c
+                        else: hi = a
+                if hi<=lo or d<=0: continue
                 if min(hi-lo,d)<min(rule["bay"]*.55,w,d):
                     b.mark(address)
                     b.boards((pave,"#97836b"),(front+u*((lo+hi)/2)+away*d/2)[None],mid[2]+.11,u[None],-away[None],np.array([hi-lo]),d,.21)
@@ -1018,21 +1076,32 @@ def plots(b,s,lines,edits,ground,seed):
                 rule["width"],rule["depth"] = w,d = hi-lo,d
                 center = front+u*((lo+hi)/2)+away*d/2
                 corners = rect(w,d)@axes+center
-                border = np.concatenate([np.linspace(a,c,2+int(np.linalg.norm(a-c))) for a,c in zip(corners,np.roll(corners,1,0))])
-                for cell in cells: occupied.setdefault(cell,[]).append((address,border))
+                if cells:
+                    border = np.concatenate([np.linspace(a,c,2+int(np.linalg.norm(a-c))) for a,c in zip(corners,np.roll(corners,1,0))])
+                    for cell in cells: occupied.setdefault(cell,[]).append((address,border))
                 z = mid[2]+(.21 if walk else .098)
+                if ground:
+                    # Keep the bench below both the sill and any road that meets it.
+                    ids = tree.query_ball_point(center,.5*np.hypot(w,d)+3)
+                    gap = (abs((plan[ids]-center)@axes.T)-[w/2,d/2]).max(1)
+                    inside = np.asarray(ids,int)[gap<1.35]
+                    grade[inside] = np.minimum(grade[inside],(z-.28-offset[-1])/matrix[2,2])
                 b.mark(address)
                 if ground or mid[2] or canal or walk and (not b.lens or np.linalg.norm(np.subtract(b.lens[0][:2],center))*b.lens[1]<.12):
-                    bottom = min(z-.25,floor.heights(corners).min()-.55 if ground else -1.23 if canal else -.04)
+                    bottom = min(z-.25,floor(corners).min()-.55 if ground else -1.23 if canal else -.04)
                     b.boards((pave,"#947f68"),center[None],(z+bottom)*.5,u[None],-away[None],np.array([w+.08]),d+.12,z-bottom)
                 sites[address] = ([*center,z],w)
                 b.dice = r.uniform(.35,.92)
                 house(b,r,rule,center,np.arctan2(*u[::-1]),z)
-                if rule.get("lift") and walk:
-                    n = int(np.ceil(rule["lift"]/.18))
+                if walk and (rule.get("lift") or ground):
+                    doorstep = center-away*d/2
+                    road_z = np.interp(at+sign*(hi+lo)*.5,samples,path[:,2])+.21
+                    rise = z+rule.get("lift",0)-road_z
+                    n = max(1,int(np.ceil(abs(rise)/.18)))
                     for step_ in range(n):
-                        h = rule["lift"]*(1-step_/n)
-                        b.boards((pave,"#b1a089"),(front-away*((step_+.5)*walk/n))[None],z+h/2,u[None],-away[None],np.array([1.7]),walk/n,h)
+                        h = road_z+rise*(1-step_/n)
+                        stride = min(walk/n,.34)
+                        b.boards((pave,"#b1a089"),(doorstep-away*((step_+.5)*stride))[None],h-.09,u[None],-away[None],np.array([min(w,1.7)]),stride,.21)
                 growth = max(rule["grown"],rule["abandoned"])
                 for t in np.arange(.1,growth,.14):
                     pt = center-away*(d/2+.14)+u*w*(.45-((t+b.dice)*3.7)%.9)
@@ -1044,6 +1113,19 @@ def plots(b,s,lines,edits,ground,seed):
                     b.box(TRIM,IRON,*post,.115,.115,z,z+3.48)
                     b.box(LAMP,LIGHT,*post,.33,.33,z+3.47,z+3.98)
                     b.box(TRIM,IRON,*post,.47,.47,z+3.98,z+4.08)
+    if ground:
+        changed = np.isfinite(grade[vertex])
+        land[top[changed],2] = grade[vertex[changed]]
+        # Average the new face normals at coincident corners just along the cut.
+        ids = getattr(mesh,"corners",np.arange(len(land))).reshape(-1,3)
+        changed = ids[(land[ids,2]!=mesh.positions[ids,2]).any(1)]
+        if len(changed):
+            a,c,d = land[changed].transpose(1,0,2)
+            q,indices = np.unique(land[changed.ravel()],axis=0,return_inverse=True)
+            normals = np.zeros_like(q)
+            np.add.at(normals,indices,np.repeat(np.cross(c-a,d-a),3,0))
+            b.land.normals = mesh.normals.copy()
+            b.land.normals[changed.ravel()] = norm(normals)[indices]
     return sites
 
 
@@ -1073,17 +1155,14 @@ def streets(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,m
                 radius = np.hypot(x,y)/size
                 h = max(12,min(height,height*r.uniform(.24,1.12)*np.exp(-6.1*radius**2)))
                 address = f"{i},{j}"
-                change = {**{k:s[k] for k in ("style","plots","paving") if k in s and s[k]!=TOWNS["city"].get(k)},**district(edits.pop(address,{}))}
+                change = {**{k:s[k] for k in ("style","plots","paving","years","age","grown","abandoned","broken","sign","stack") if k in s and s[k]!=TOWNS["city"].get(k)},**district(edits.pop(address,{}))}
                 lots = {k:district(edits.pop(k)) for k in list(edits) if k.startswith(address+"/")}
-                local = r
-                if change or lots:
-                    local = np.random.default_rng(change.pop("seed")) if "seed" in change else deepcopy(r)
-                    block(Blocks(),r,x,y,pitch,h,i==j==0,address)
+                local = np.random.default_rng(change.pop("seed",r.integers(2**32)))
                 block(b,local,x,y,pitch,h,i==j==0,address,lots,**change)
                 edits.update(lots)
     if edits: raise ValueError(f"Unknown address {next(iter(edits))}. Try {next(iter(sites),'1,1')} or read plan()")
     weather = int(wet or snow)+2*int(snow)+4*int(square)
-    mesh = b.mesh(weather,None if lines else pitch)
+    mesh = b.mesh(weather)
     mesh.land = settle(b.land) if ground else None
     mesh.roads,mesh.pitch,mesh.centers = roads,pitch,centers
     mesh.sites,mesh.lines = sites,lines
@@ -1193,6 +1272,7 @@ def drive(scene,host,t,name):
             part.low,part.high = (at-part.reach[:,None]).min(0),(at+part.reach[:,None]).max(0)
         part.owner,part.known_as,part.casts_shadow = name,f"{name}.{label}",host.casts_shadow
         scene.objects.append(part)
+    hang(scene,host,t,name)
     town.traffic = []
     host.people(scene,host,t,name)
     ride(scene,host,t,name,town,daylight)
