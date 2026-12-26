@@ -121,6 +121,9 @@ CAMERA = {"fly": FLY, "eye": XYZ, "target": XYZ, "fov": number(3, 140),
           "roll": {**number(-3600,3600),"description":"Lean in degrees, to the right above zero. Animate it to bank into a turn. Default 0."},
           "focus": {"anyOf":[number(.001,10000),{"type":"string"},{"type":"boolean","enum":[False]}],"description":"What the lens keeps sharp. auto follows whoever speaks, else whoever acts, else whoever the camera looks at. A name such as hero or hero.left_hand also tells inspect who matters and stays in focus after frame. Or metres, which can be animated for a focus pull. false keeps everything sharp."},
           "breathing": {**number(-.15,.15),"description":"Fractional focal length change at one metre, default zero."}}
+CLOUDS = {name:dict(base=base,height=h,scale=scale,density=d,cover=c,stretch=stretch,detail=detail,wind=[6,1])
+          for name,base,h,scale,d,c,stretch,detail in (("cumulus",1400,670,850,10,.49,1,.8),
+              ("cirrus",6500,390,680,1.2,.43,6,1),("storm",610,1800,1560,19,.92,1.4,.7))}
 SKIES = {name:dict(time=hour,clouds=cover,haze=haze,ground=[0,0,0],aurora=[0,0,0],layers=[],water=0)
          for name,hour,cover,haze in (("earth",12,0,.26),("overcast",11,1,.48),("storm",16.8,.98,.94),("moonlit",22,0,.12))}
 ANGLE = {"type":"number"}
@@ -129,7 +132,11 @@ BODY = record(dict(sun={**array({},2,2),"prefixItems":[ANGLE,number(-90,90)]},co
                    power=POSITIVE,radius=number(.00001,90),ring={**ANGLE,"minimum":1},tilt=ANGLE,glow=POSITIVE,
                    shade={**UNIT,"description":"0 for a bright disk, 1 for a shaded sphere. Dim lights get more shade."}))
 LAYER = record(dict(level=ANGLE,height={**ANGLE,"minimum":.00001},density=POSITIVE,color=array(POSITIVE)))
-LIGHT = {"like":{"type":"string","description":"Start with "+", ".join(SKIES)+". Try describe sky storm for the row."},
+SPAN = {**ANGLE,"minimum":.00001}
+CLOUD = record(dict(like={"type":"string"},base=ANGLE,height=SPAN,scale=SPAN,stretch=SPAN,density=POSITIVE,
+                    cover=UNIT,detail=UNIT,wind=array(ANGLE,2,2)))
+LIGHT = {"exposure":{"anyOf":[number(-6,6),choice("keep it dark")],"description":"Stops from -6 to 6 to lock exposure, or keep it dark to adapt one stop lower."},
+         "like":{"type":"string","description":"Start with "+", ".join(SKIES)+". Try describe sky storm for the row."},
          "bodies":{"type":"array","items":BODY,"description":"Replace the sun. Give sun [azimuth,elevation], radius and tilt in degrees, linear color, power, glow and outer ring in radii. Each casts a shadow in Film on a ray tracing Mac. [] for dark."},
          "layers":{"type":"array","items":LAYER,"description":"Air thickest at level, thinning over height metres. Give linear color and density per metre."},
          "ground":{**array(POSITIVE),"description":"Linear light rising from the ground."},
@@ -145,7 +152,7 @@ LIGHT = {"like":{"type":"string","description":"Start with "+", ".join(SKIES)+".
          "wind":{**array(number(-60,60),2,2),"description":"World XY velocity in m/s for hair, clothes, coats, reeds, dust, smoke and spray. 5 lifts long hair."},
          "color": COLOR, "ambient": number(0, 4), "fog": number(0, 2),
          "horizon": COLOR, "zenith": COLOR, "reflection_z": number(-500, 500),
-         "clouds": {**UNIT,"description":"Cloud cover from clear to overcast. With daylight, clouds drift and shade the ground."}, "stars": UNIT,
+         "clouds": {"anyOf":[UNIT,{"type":"string"},CLOUD],"description":"Cover 0 to 1, cloud name or row. Try describe cloud cumulus. Base, height and scale in metres, wind in m/s, density through the whole bank."}, "stars": UNIT,
          "air": {**number(0,50),"description":"Dust in the air that shows beams from lamps and shafts of sun. 0 is clear, 1 a hazy room."},
          "softness": {**number(0,20),"description":"Width of the sun in degrees. Wider gives softer shadows, 0.27 is the real one."}}
 TRANSFORM = {"position": XYZ, "rotation": array(number(-36000, 36000)),
@@ -462,6 +469,7 @@ SCENE = record({
 ANIMATED = {"camera": {k:v for k,v in CAMERA.items() if k != "fly"}, "light": {k:v for k,v in LIGHT.items() if k not in ("real","like","bodies","layers")}, "objects": TRANSFORM,
             "materials": {k: v for k, v in MATERIAL.items() if k not in ("color", "made", "top")},
             "lamps": {k: v for k, v in LAMP.items() if k not in ("color","show")}}
+ANIMATED["light"].update(clouds=UNIT,exposure=number(-6,6))
 
 
 def track_spec(name, data):

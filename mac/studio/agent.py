@@ -648,9 +648,12 @@ def answer(text, *, backend=None):
         word = text.removeprefix(field+" ").removeprefix(field+".").replace("_"," ")
         if word in rows:
             return {"row":rows[word],"python":f"s.{field}({rows[word]!r})"}
-    from .schema import SKIES
+    from .schema import SKIES, CLOUDS, LIGHT
     row = text.replace("."," ").removeprefix("sky ").removeprefix("light ")
     if row in SKIES: return {"light":SKIES[row]}
+    if row in ("cloud","clouds"): return {"clouds":CLOUDS,"schema":LIGHT["clouds"]}
+    cloud = row.removeprefix("clouds ").removeprefix("cloud ")
+    if cloud in CLOUDS: return {"clouds":CLOUDS[cloud]}
     if text=="sky": return {"skies":SKIES,"schema":SCENE["properties"]["light"]}
     if text in ("made","wear","top"):
         text = "material."+text

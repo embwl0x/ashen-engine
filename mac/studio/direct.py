@@ -136,23 +136,25 @@ class Stage:
     def light(self, direction=None, power=None, color=None, ambient=None, fog=None, horizon=None, zenith=None,
               clouds=None, stars=None, wind=(0,0), area_position=(0,0,0), area_radius=0, air=0, softness=None,
               *, time=None, sun=None, real=False, haze=None, like=None, bodies=None, layers=None, ground=None,
-              aurora=None, water=None):
+              aurora=None, water=None, exposure=None):
         """Try time=17.5 for late sun, sun=(135,12) for azimuth from +X toward +Y and height in degrees, or real=True with direction.
         Start with s.light("storm") or like="moonlit". Change bodies=[dict(sun=(85,16),radius=8,ring=2,power=.1)].
         Each body casts a shadow in Film on a ray tracing Mac.
         Add layers=[dict(level=0,height=2,density=.04)], water=10, ground or aurora in linear RGB. See describe sky.
         Sunrise at 6, noon at 12, sunset at 18. Higher peaks see it longer. See about 40 km by day, 80 with haze=0 or 5 with haze=1.
-        Try clouds=.4 for passing shade. Clouds and stars go from 0 to 1. Explicit power, linear color, ambient, fog and sky colors win.
+        Try clouds=.4, clouds="cirrus" or clouds=dict(like="cumulus",base=350). See describe cloud.
+        Exposure adapts. Lock with exposure=0 or try exposure="keep it dark". Explicit power, linear color, ambient, fog and sky colors win.
         Wind is XY m/s. Air shows beams, about 1 in a hazy room. Softness is the sun radius in degrees."""
         if not 0 <= air <= 50 or softness is not None and not 0 <= softness <= 20:
             raise ValueError("Use air from 0 to 50 and softness from 0 to 20 degrees")
         s = self.scene
         if isinstance(direction,str): like,direction = direction,None
-        light = dict(time=time,sun=sun,real=real,haze=haze,clouds=clouds,direction=direction,color=color,power=power,
+        light = dict(time=time,exposure=exposure,horizon=horizon,zenith=zenith,wind=wind,sun=sun,real=real,
+                     haze=haze,clouds=clouds,direction=direction,color=color,power=power,
                      like=like,bodies=bodies,layers=layers,ground=ground,aurora=aurora,water=water,softness=softness)
         light = {k:v for k,v in light.items() if v is not None}
         from .schema import LIGHT, validate
-        for key in ("bodies","layers","ground","aurora","water"):
+        for key in ("bodies","layers","ground","aurora","water","exposure","clouds"):
             if key in light: validate(light[key],LIGHT[key],"s.light."+key)
         s.daylight,s.atmosphere = daylight(light)
         def take(value, key, default):

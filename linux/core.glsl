@@ -74,7 +74,7 @@ layout(std140) uniform CoreView {
     vec4 localLampEnds[128]; // two camera-relative endpoints per lamp
     vec4 localShade[65];
     vec4 localSunOffset;
-    vec4 sky, groundLight, aurora, daylight;
+    vec4 sky, groundLight, aurora, dome, rimLight, beam, skyUp, airLight, bank, drift, adaptation, daylight;
 } view;
 
 #define saturate(x) clamp((x), 0.0, 1.0)
@@ -156,7 +156,7 @@ vec4 skyRow(int i) {
     return texelFetch(skyRows,ivec2(i&1023,i>>10),0);
 }
 
-// ASHEN_DAYLIGHT
+// CORE_DAYLIGHT
 
 CoreEmitter coreEmitter(vec3 point) {
     vec3 energy = view.directionAndPower.w * view.sunlightAndAmbient.xyz;
@@ -379,9 +379,14 @@ vec3 coreMirrored(vec3 face, float rough, float nv) {
 }
 
 vec3 coreAerial(vec3 c, vec3 ray, float height, bool shining, float seen) {
-    vec3 eye = vec3(0,0,height);
+    vec3 eye = vec3(view.eyeAndPlane.xy,height);
     CoreAir air = coreAerial(eye,eye+ray);
     return c*air.through+(shining ? vec3(0) : air.light*seen);
+}
+
+vec3 daylightReflection(vec3 dir, float rough) {
+    vec3 env = coreSkyReflection(dir,rough);
+    return ASHEN_LINEAR != 0 ? env : coreLinear(env);
 }
 
 // The sky as a rough mirror sees it, over ground of a middling grey in the same light.
@@ -390,22 +395,14 @@ vec3 coreAround(vec3 dir, float rough) {
     vec3 fill = view.sunlightAndAmbient.w * mix(vec3(.50, .43, .39), vec3(.81, .94, 1.13), .5 + .5 * dir.z);
     float up = smoothstep(-.06 - .9 * rough, .06 + .9 * rough, dir.z);
     vec3 ground = .4 * (fill + view.sunlightAndAmbient.xyz * view.directionAndPower.w * saturate(view.directionAndPower.z));
-    if (view.daylight.x>0.0) return mix(ground,coreDaySky(dir),up);
+    if (view.daylight.x>0.0) return mix(ground,daylightReflection(dir,rough),up);
     return mix(ground, max(sky, .7 * fill), up);
 }
 
 // What a clear mirror sees where it meets nothing: the sky, and the sun or the area light in it.
 vec3 coreOpen(vec3 from, vec3 dir) {
     vec3 sky = coreLinear(mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, pow(saturate(dir.z), .58)));
-    if (view.daylight.x>0.0 && view.lamp.w <= 0.0) {
-        if (view.sky.x>0. || view.aurora.w>0.) {
-            vec3 env = coreSkyReflection(dir,0.);
-            return ASHEN_LINEAR != 0 ? env : coreLinear(env);
-        }
-        float r = max(.0001,view.sky.w);
-        return coreDaySky(dir)+view.sunlightAndAmbient.rgb*view.directionAndPower.w*540.*
-            (1.-smoothstep(.7*r,1.3*r,length(dir-view.directionAndPower.xyz)));
-    }
+    if (view.daylight.x>0.0 && view.lamp.w <= 0.0) return daylightReflection(dir,0.);
     if (view.lamp.w <= 0.0)
         return sky + pow(saturate(dot(dir, view.directionAndPower.xyz)), 340.0) * view.directionAndPower.w * view.sunlightAndAmbient.xyz;
     vec3 to = view.localArea.xyz - from;
@@ -715,94 +712,7 @@ struct SkyIn {
     vec2 ndc;
 };
 
-// World-anchored stars and a moving slab of participating cloud density.
-vec3 studioSky(vec3 rgb, vec3 ray) {
-    float t = view.zenithAndTime.w;
-    if (view.weather.y > 0.0) {
-        vec3 p = ray * 184.0;
-        vec3 c = floor(p);
-        float h = studioHash(c);
-        float d = length(fract(p) - .5);
-        // Convolve the Gaussian core with the pixel footprint. Compensate
-        // for its wider profile so stars don't pulse during a slow pan.
-        vec2 span = vec2(length(dFdx(p)), length(dFdy(p)));
-        float width = 1.0 + 62.0 * dot(span, span) / (12.0 * max(1.0, view.shutter.w));
-        float sparkle = exp(-d * d * (62.0 / width)) * smoothstep(.87, 1.0, h) / width;
-        sparkle *= 1.0 - smoothstep(.34, .5, d);
-        rgb += view.weather.y * sparkle * mix(vec3(.62, .8, 1.0), vec3(1.0, .82, .54), studioHash(c + 1.0));
-    }
-    if (view.weather.x <= 0.0 || ray.z < .005) return rgb;
-    vec3 light = view.directionAndPower.xyz;
-    if (view.daylight.x>0.) {
-        vec3 eye = view.eyeAndPlane.xyz, wind = vec3(6.,1.,0)*t;
-        vec3 along = ray/max(.065,ray.z);
-        vec3 sun = view.sunlightAndAmbient.xyz*view.directionAndPower.w;
-        vec3 sky = coreLinear(rgb), fill = coreLinear(view.horizonAndFog.rgb);
-        vec3 high = (eye+wind*2.+along*(6500.-eye.z))*vec3(.00075,.00018,.001);
-        float wisps = coreGrain(high+coreGrain(high*1.4))+.31*coreGrain(high*4.7);
-        sky = mix(sky,.62*fill+.24*sun,.24*view.weather.x*smoothstep(.62,1.,wisps));
-        float trans = 1., mu = saturate(dot(ray,light));
-        vec3 scatter = vec3(0);
-        int slices = 24;
-        float spacing = .744*length(along)/float(slices);
-        vec3 base = (eye+wind+along*(1450.-eye.z))*.0012;
-        float fringe = .156*(coreGrain(base*6.8)-.5)+.09*(coreGrain(base*18.5)-.5)+.04*(coreGrain(base*45.)-.5);
-        float middle = .18*(1.-smoothstep(.55,1.4,spacing*6.3));
-        float fine = .085*(1.-smoothstep(.55,1.4,spacing*16.1));
-        float offset = (view.shutter.z+.5)/max(1.,view.shutter.w);
-        for (int i=0;i<slices && trans>.01;++i) {
-            float z = (float(i)+offset)/float(slices);
-            float h = 1400.+620.*z;
-            if (h<eye.z) continue;
-            vec3 q = (eye+wind+along*(h-eye.z))*.0012;
-            float bank = .72*coreGrain(q)+.28*coreGrain(q*2.3);
-            float edge = bank+.49*view.weather.x-.72-.31*z*z+fringe*(1.-.62*z);
-            if (edge<-.15) continue;
-            edge += middle*(coreGrain(q*6.3)-.5)+fine*(coreGrain(q*16.1)-.5);
-            float gas = smoothstep(-.055,.087,edge)*smoothstep(0.,.09,z);
-            float opacity = 1.-exp(-gas*11./(float(slices)*max(.18,ray.z)));
-            float side = saturate(.26+.78*z+3.*(bank-coreGrain(q+.23*light))-.94*edge);
-            float silver = pow(mu,12.)*(1.-smoothstep(.01,.15,edge));
-            scatter += trans*opacity*(fill*(.23+.31*z)+sun*(.029+.57*side+.62*silver));
-            trans *= 1.-opacity;
-        }
-        return mix(rgb,coreGamma(scatter+sky*trans),smoothstep(.03,.19,ray.z));
-    }
-    vec3 p = view.eyeAndPlane.xyz * .018 + vec3(.012 * t, 0.0, 0.0);
-    vec3 stepRay = ray / max(ray.z, .08);
-    p += stepRay * (1.2 - p.z);
-    float trans = 1.0;
-    vec3 scatter = vec3(0.0);
-    float phase = pow(saturate(dot(ray, light)), 9.0);
-    vec3 warm = view.sunlightAndAmbient.xyz * min(1.6, view.directionAndPower.w * .52);
-    // A moving camera must not reseed the density integral at every pixel.
-    // Stratify the distance through the cloud over the exposure instead.
-    float jitter = (view.shutter.z + .5) / max(1.0, view.shutter.w);
-    // Long grazing rays span many density cells. Integrate more slices there
-    // and suppress noise octaves too fine for the spacing between samples.
-    float depth = .52 * 3.1 * length(stepRay);
-    float slices = clamp(depth * 5.0, 20.0, 60.0);
-    float spacing = depth / slices;
-    float middle = .26 * (1.0 - smoothstep(.38, 1.1, spacing * 2.2));
-    float fine = .10 * (1.0 - smoothstep(.40, 1.1, spacing * 5.1));
-    for (int i = 0; i < 60; ++i) {
-        float fraction = saturate(slices - float(i));
-        if (fraction <= 0.0) break;
-        float z = (float(i) + fraction * jitter) / slices;
-        vec3 q = (p + z * .52 * stepRay) * 3.1;
-        float a = coreGrain(q);
-        float n = .5 + .64 * (a - .5) + middle * (coreGrain(q * 2.2) - .5);
-        if (fine > 0.0) n += fine * (coreGrain(q * 5.1) - .5);
-        float gas = saturate((n - .77 + .47 * view.weather.x) * 5.0 - 2.4 * (z - .5) * (z - .5));
-        float opacity = 1.0 - exp(-gas * 7.4 * fraction / (slices * max(ray.z, .24)));
-        float diffuse = saturate(.44 + 2.7 * (a - coreGrain(q + .36 * light)) + z * .36);
-        vec3 tint = view.horizonAndFog.xyz * .39 + warm * diffuse * (.57 + .48 * phase);
-        scatter += trans * opacity * tint;
-        trans *= 1.0 - opacity;
-        if (trans < .01) break;
-    }
-    return mix(rgb, rgb * trans + scatter, smoothstep(.005, .14, ray.z));
-}
+// CORE_SKY
 
 void main() {
     vec4 farPoint = view.inverseLocalCamera * vec4(ndc, 1.0, 1.0);
@@ -821,7 +731,7 @@ void main() {
     sky += (vec3(.25, .17, .08) * pow(sun, 24.0) + vec3(.6, .51, .32) * smoothstep(.9994, .99983, sun))
          * own * pow(min(1.0, view.directionAndPower.w), .45);
     if (view.daylight.x>0.0) sky = coreGamma(coreDaySky(ray,true));
-    sky = studioSky(sky, ray);
+    sky = studioSky(sky,ray,vec2(length(dFdx(ray)),length(dFdy(ray))),panorama==1);
     if (view.sky.z>0. || view.sky.y>0.) sky = coreGamma(coreAerial(coreLinear(sky),ray*3000.,view.eyeAndPlane.z,false,1.));
     // inverseCamera already includes the subframe jitter; hooks get the same sample.
     SkyIn fragIn = SkyIn(vec4(gl_FragCoord.x, targetSize.y - gl_FragCoord.y, gl_FragCoord.zw), ndc + view.shutter.xy);
@@ -1040,7 +950,7 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
     vec3 warm = vec3(1, .51, .21), cool = vec3(.71, .86, 1);
     vec3 reflected = reflect(-v, n);
     vec3 sky = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, sqrt(saturate(reflected.z)));
-    if (view.daylight.x>0.0) sky = coreDaySky(reflected);
+    if (view.daylight.x>0.0) sky = daylightReflection(reflected,.12);
     float rim = pow(1.0-saturate(dot(n, v)), 4.0);
     int code = int(round(vData.w*128.0)), part = code % 16;
     bool wet = (code & 16) != 0, snow = (code & 32) != 0;
@@ -1528,13 +1438,14 @@ void main() {
     vec3 sheen = mirrored * around * share_;
     if (view.daylight.x>0.0 && !figure) {
         vec3 diffuse = saturate(base)*(1.0-metalness)*(1.0-saturate(mirrored));
-        ambient = coreDaylight(vCameraPoint+view.cameraOrigin.xyz,n,0.)*diffuse*crease;
+        vec3 up = view.skyUp.rgb, down = .17*(up+emitter.energy*saturate(view.directionAndPower.z));
+        ambient = (coreOther(n)+mix(down,up,.5+.5*n.z)*(view.sunlightAndAmbient.w/.39))*diffuse*crease;
         direct = lit*emitter.energy*(nl*diffuse+coreGloss(n,v,light,wide,face));
         sheen = mirrored*around;
 #if ASHEN_GROW
         if (vFinish.z < .25) {
             float thin = leafLight(vFinish.z), forward = saturate(-dot(v,light));
-            ambient += thin*diffuse*(.6*coreDaylight(vCameraPoint+view.cameraOrigin.xyz,vec3(0,0,1),0.)+emitter.energy*vec3(.84,1,.49)*(.044+.22*forward*forward)*(1.0-.63*lit));
+            ambient += thin*diffuse*(.6*(coreOther(vec3(0,0,1))+up*(view.sunlightAndAmbient.w/.39))+emitter.energy*vec3(.84,1,.49)*(.044+.22*forward*forward)*(1.0-.63*lit));
             direct += thin*lit*emitter.energy*diffuse*(saturate(-dot(n,light))-nl);
         }
 #endif
@@ -2342,6 +2253,21 @@ uniform sampler2D litMap; // the picture so far
 void main() {
     ivec2 g = ivec2(gl_FragCoord.xy);
     vec2 size = view.viewportAndFlags.xy, at = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y);
+    vec4 c = texelFetch(litMap, g, 0);
+    if (view.daylight.x>0. && view.weather.x>0.) {
+#if ASHEN_MANY
+        float z = texelFetch(depthMap,g,int(view.shutter.z)%coverage_).r;
+#else
+        float z = texelFetch(depthMap,g,0).r;
+#endif
+        if (z<1.) {
+            vec3 ray = coreLocalAt(gl_FragCoord.xy/size,z)-coreLocalEye();
+            CoreAir cloud = coreCloud(view.eyeAndPlane.xyz,normalize(ray),length(ray),false);
+            vec3 color = cloud.light+cloud.through*(ASHEN_LINEAR!=0 ? c.rgb : coreLinear(c.rgb));
+            c.rgb = ASHEN_LINEAR!=0 ? color : coreGamma(color);
+        }
+        if (view.room.y<=0.) { fragColor = c; return; }
+    }
     float thick = .03 * view.room.y;
     int looks = view.shutter.w > 8.0 ? 1 : view.shutter.w > 2.0 ? 4 : 16;
     float reach = sunAcross();
@@ -2442,7 +2368,6 @@ void main() {
             sum += drawn * (total / chance) * dust * lampSeen(target, place, vec3(0.0), vec2(coreShuffle(at + 29.0, turn), .5), 1);
         }
     }
-    vec4 c = texelFetch(litMap, g, 0);
     sum /= float(looks);
 #if ASHEN_LINEAR
     c.rgb += sum;

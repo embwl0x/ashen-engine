@@ -1248,12 +1248,13 @@ struct CoreRenderer {
     // Split the lights along their longest axis. Each fork gives the two
     // centres and total powers, so a point can favour its nearest lights.
     struct Lamp { simd_float4 from, to, energy, aim; };
+    static NSUInteger skyRows(const float *sky) { return 11+3*NSUInteger(sky[0])+2*NSUInteger(sky[1])+NSUInteger(sky[40]); }
     Buffer lights;
     void sources(const float *view, Mesh *const *order, NSUInteger count) {
         const float *sky = view+viewBytes/4;
         size_t extra = view[90];
         std::vector<Lamp> bulbs(extra);
-        if (extra) std::memcpy(bulbs.data(),sky+12+12*size_t(sky[0])+8*size_t(sky[1]),extra*sizeof(Lamp));
+        if (extra) std::memcpy(bulbs.data(),sky+4*skyRows(sky),extra*sizeof(Lamp));
         for (NSUInteger i=0;i<count;++i) {
             auto &o = pose[i];
             if (o.turn[7]<=0 || (cast[i]&Untraced) || o.smoke) continue;
@@ -1309,7 +1310,7 @@ struct CoreRenderer {
     // Lamps make a view too long to pass along as loose bytes.
     Buffer viewed(const float *view) {
         const float *sky = view + viewBytes/sizeof(float);
-        NSUInteger bytes = viewBytes + (3+3*NSUInteger(sky[0])+2*NSUInteger(sky[1]))*16;
+        NSUInteger bytes = viewBytes + skyRows(sky)*16;
         Buffer made = [device newBufferWithBytes:view length:bytes options:MTLResourceStorageModeShared];
         check(made, "Could not upload the camera");
         static_cast<float *>(made.contents)[90] = daylight ? -float(lights!=nil) : view[88] ? 0 : glowing; // lamps stand in for what glows
@@ -1665,12 +1666,12 @@ struct CoreRenderer {
         finalView[17*4+1] = float(outHeight);
         finalView[16*4+3] = view[20*4+2]; // POST runs once at the nominal timestamp.
         if (view[22*4+3] > 0 && flags & Film) {
-            // Meter once. All frames on the queue read the same gain, including across a cut.
+            // The queue visits frames in order, so the last exposure is ready here.
             if (!meter) {
                 meter = kernel(@"coreMeter");
-                exposure = [device newBufferWithLength:sizeof(float) options:MTLResourceStorageModeShared];
+                exposure = [device newBufferWithLength:sizeof(simd_float4) options:MTLResourceStorageModeShared];
                 check(exposure,"Could not keep exposure");
-                *static_cast<float *>(exposure.contents) = 0;
+                std::memset(exposure.contents,0,sizeof(simd_float4));
             }
             auto e = [cmd computeCommandEncoder];
             [e setComputePipelineState:meter];
