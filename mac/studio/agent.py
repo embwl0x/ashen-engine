@@ -643,6 +643,10 @@ def answer(text, *, backend=None):
         if word in names(): return method(word)
         if word in SHAPES: return {"note":missing(word), **recipe(word)}
         raise Problem("name",missing(word))
+    from .schema import SKIES
+    row = text.replace("."," ").removeprefix("sky ").removeprefix("light ")
+    if row in SKIES: return {"light":SKIES[row]}
+    if text=="sky": return {"skies":SKIES,"schema":SCENE["properties"]["light"]}
     if text in ("made","wear","top"):
         text = "material."+text
     words = text.split()

@@ -36,6 +36,7 @@
 | Shatter a pane or build a tower on the beat | [Build and break](DYNAMICS.md#build-and-break) | [Beacon](examples/beacon.json) · `./run.sh agent render beacon --impacts` |
 | Splash through water | [Wind, vegetation and spray](DYNAMICS.md#walk-into-shallow-water) | `./run.sh agent board shallows` |
 | A tree growing, a forest or a hillside covered in stones | [Plants and cover](STUDIO.md#plants-and-cover) · [Oak at sunset](examples/growth.json) · [A walk through birches](examples/birches.json) | `./run.sh agent describe s.plant,s.cover` |
+| Two suns, a ringed planet, low mist or light under water | [Write a sky](STUDIO.md#daylight) with `s.light(bodies=...)` or start at `./run.sh agent describe sky` | [Orbit](examples/orbit.py) |
 | Sun, sky and bounced light from one hour | [Daylight](STUDIO.md#daylight) with `s.light(time=17.5)` | [One window](examples/window.py) |
 | Passing clouds, clear hills or a wet street at dusk | [Daylight](STUDIO.md#daylight) with `s.light(time=18.2, clouds=.3)` | [After rain](examples/after_rain.py) |
 | Glass and brushed metal | [Area light and refraction](OPTICS.md) | `./run.sh agent board glass --quality film` |

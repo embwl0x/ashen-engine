@@ -61,8 +61,9 @@ def validate(value, spec, path="$"):
             if type(value) != int or value not in spec["enum"]:
                 raise Problem(path, "Choose " + ", ".join(map(str, spec["enum"])))
             return
-        if (type(value) not in (int, float) or (kind == "integer" and type(value) != int)
-                or not spec["minimum"] <= value <= spec["maximum"]):
+        if (not (type(value)==int or isinstance(value,float)) or (kind == "integer" and type(value) != int)
+                or not spec.get("minimum",-math.inf) <= value <= spec.get("maximum",math.inf)):
+            if "maximum" not in spec: raise Problem(path, "Give a number"+(" at least "+str(spec["minimum"]) if "minimum" in spec else ""))
             raise Problem(path, f"Expected {kind} in [{spec['minimum']}, {spec['maximum']}]")
     elif kind == "string":
         if not isinstance(value, str) or ("enum" in spec and value not in spec["enum"]):
@@ -79,9 +80,9 @@ def validate(value, spec, path="$"):
         if value not in spec.get("enum", (value,)):
             raise Problem(path, "Only false goes here")
     elif kind == "array":
-        lo, hi = spec["minItems"], spec["maxItems"]
-        if type(value) != list or not lo <= len(value) <= hi:
-            raise Problem(path, f"Expected an array with {lo} to {hi} entries")
+        lo, hi = spec.get("minItems",0), spec.get("maxItems",math.inf)
+        if not isinstance(value,(list,tuple)) or not lo <= len(value) <= hi:
+            raise Problem(path, "Give a list of rows" if hi==math.inf else f"Expected an array with {lo} to {hi} entries")
         for i, item in enumerate(value):
             validate(item, spec["prefixItems"][i] if "prefixItems" in spec else spec["items"], f"{path}[{i}]")
     elif kind == "object":
@@ -120,7 +121,21 @@ CAMERA = {"fly": FLY, "eye": XYZ, "target": XYZ, "fov": number(3, 140),
           "roll": {**number(-3600,3600),"description":"Lean in degrees, to the right above zero. Animate it to bank into a turn. Default 0."},
           "focus": {"anyOf":[number(.001,10000),{"type":"string"},{"type":"boolean","enum":[False]}],"description":"What the lens keeps sharp. auto follows whoever speaks, else whoever acts, else whoever the camera looks at. A name such as hero or hero.left_hand also tells inspect who matters and stays in focus after frame. Or metres, which can be animated for a focus pull. false keeps everything sharp."},
           "breathing": {**number(-.15,.15),"description":"Fractional focal length change at one metre, default zero."}}
-LIGHT = {"time": {**number(0,24),"description":"Solar hour. Sunrise 6, noon 12, sunset 18. Sets the sun, sky and air together."},
+SKIES = {name:dict(time=hour,clouds=cover,haze=haze,ground=[0,0,0],aurora=[0,0,0],layers=[],water=0)
+         for name,hour,cover,haze in (("earth",12,0,.26),("overcast",11,1,.48),("storm",16.8,.98,.94),("moonlit",22,0,.12))}
+ANGLE = {"type":"number"}
+POSITIVE = {**ANGLE,"minimum":0}
+BODY = record(dict(sun={**array({},2,2),"prefixItems":[ANGLE,number(-90,90)]},color=array(POSITIVE),
+                   power=POSITIVE,radius=number(.00001,90),ring={**ANGLE,"minimum":1},tilt=ANGLE,glow=POSITIVE,
+                   shade={**UNIT,"description":"0 for a bright disk, 1 for a shaded sphere. Dim lights get more shade."}))
+LAYER = record(dict(level=ANGLE,height={**ANGLE,"minimum":.00001},density=POSITIVE,color=array(POSITIVE)))
+LIGHT = {"like":{"type":"string","description":"Start with "+", ".join(SKIES)+". Try describe sky storm for the row."},
+         "bodies":{"type":"array","items":BODY,"description":"Replace the sun. Give sun [azimuth,elevation], radius and tilt in degrees, linear color, power, glow and outer ring in radii. First casts shadows. [] for dark."},
+         "layers":{"type":"array","items":LAYER,"description":"Air thickest at level, thinning over height metres. Give linear color and density per metre."},
+         "ground":{**array(POSITIVE),"description":"Linear light rising from the ground."},
+         "aurora":{**array(POSITIVE),"description":"Linear color and brightness of drifting curtains."},
+         "water":{**POSITIVE,"description":"Water up to this Z in metres. 0 for air."},
+         "time": {**number(0,24),"description":"Solar hour. Sunrise 6, noon 12, sunset 18. Sets the sun, sky and air together."},
          "sun": {**array({},2,2),"prefixItems":[number(-3600,3600),number(-90,90)],"description":"Azimuth from +X toward +Y and height (-90 to 90) in degrees. Overrides time."},
          "real": {"type":"boolean","description":"Use daylight with direction. Already on with time or sun."},
          "haze": {**UNIT,"description":"Daylight visibility. About 80 km at 0, 40 km at .26 (default), 5 km at 1."},
@@ -320,7 +335,7 @@ USED_BY = {**dict.fromkeys(PLANT, ("plant",)), "tube": ("ring",), "count": SCATT
 thing = {**record(OBJECT), "oneOf": [{"required":["objects"]}, {"required":["shape"],"anyOf":[{"required":["material"]},{"properties":{"shape":choice("building","car","crowd","plant")}}]}]}
 SCENE = record({
     "version": choice("1"), "duration": number(.1, 60), "aspect": choice("wide", "portrait", "square"),
-    "camera": record(CAMERA, "eye", "target"), "light": record(LIGHT),
+    "camera": record(CAMERA, "eye", "target"), "light":{"anyOf":[record(LIGHT),{"type":"string"}],"description":"A sky name such as moonlit or its fields."},
     "lamps":{**mapping(record(LAMP,"position"),64),
              "description":"Bulbs, tubes and spotlights that light the scene and cast soft shadows. Set show to add the glowing bulb itself."},
     "views":mapping(record(CAMERA,"eye","target"),24),
@@ -333,7 +348,7 @@ SCENE = record({
                "description":"Keys [second, value] by dotted name, such as camera.eye or objects.orb.position. A point can also go by a way: [8, {\"around\": [0, 0, 1]}] orbits until second 8, [8, {\"follow\": \"hero\"}] goes with hero, [6, {\"along\": [[4, 0, 1], [4, 9, 2]]}] flies a path. It begins at the key before, or at second 0 from the field itself. See describe way. A patch changes single keys by their second: {\"tracks\": {\"camera.eye\": {\"2\": [1, -8, 3], \"4\": null}}}."}
 }, "version", "duration", "camera", "materials", "objects")
 
-ANIMATED = {"camera": {k:v for k,v in CAMERA.items() if k != "fly"}, "light": {k:v for k,v in LIGHT.items() if k!="real"}, "objects": TRANSFORM,
+ANIMATED = {"camera": {k:v for k,v in CAMERA.items() if k != "fly"}, "light": {k:v for k,v in LIGHT.items() if k not in ("real","like","bodies","layers")}, "objects": TRANSFORM,
             "materials": {k: v for k, v in MATERIAL.items() if k not in ("color", "made", "top")},
             "lamps": {k: v for k, v in LAMP.items() if k not in ("color","show")}}
 
@@ -433,6 +448,9 @@ def check(data, where=None, apart=()):
         if isinstance(one, dict):
             raise Problem("$.tracks." + name, "This track has no keys to change yet. Send them all as a list, such as [[0, VALUE], [4, VALUE]]")
     validate(data, SCENE)
+    if isinstance(data.get("light"),str): data = dict(data,light={"like":data["light"]})
+    if data.get("light",{}).get("like","earth") not in SKIES:
+        raise Problem("$.light.like","Start from "+", ".join(SKIES)+" or leave out like to write your own")
     data = ways.lay(data, apart)
     data["objects"] = dict(data["objects"])
     laid, paths, said = (data.get(k,{}) for k in ("layout","paths","said"))

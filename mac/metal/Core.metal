@@ -29,6 +29,8 @@ struct CoreView {
     float4 room;    // number of lamps, dust in the air, number of things whose glow is sought, daylight (1 + haze)
     float4 level[6]; // each sun map's scale XY and offset XY, from the whole scene down to what stands close
     CoreLamp lamps[64];
+    float4 sky; // bodies, layers, water level, solar radius. Their rows follow the view.
+    float4 groundLight, aurora;
 };
 typedef depth2d_array<float, access::read> CoreShadow;
 typedef texture2d_array<float, access::read> CoreSlopes;
@@ -587,11 +589,50 @@ inline float3 coreMirrored(float3 face, float rough, float nv) {
     return face*(-1.04f*a+r.z)+(1.04f*a+r.w);
 }
 
+inline float coreGrain(float3 p);
+
+inline float4 skyRow(constant CoreView &view, int i) {
+    return reinterpret_cast<constant float4 *>(&view+1)[i];
+}
+
+// BEGIN DAYLIGHT
+// The orbit is seen at a slant. Its near half passes in front of the limb.
+inline float3 coreOrbits(float3 sky, float3 d, constant CoreView &view) {
+    if (view.aurora.w>0.f) {
+        float x = atan2(d.y,d.x), t = view.zenithAndTime.w*.14f;
+        float band = d.z-.24f-.11f*sin(4.f*x+t+1.4f*sin(7.f*x-t));
+        float folds = coreGrain(float3(d.xy*68.f,t))+coreGrain(float3(d.xy*190.f,t))*.42f;
+        sky += view.aurora.rgb*folds*folds*smoothstep(-.045f,.01f,band)*exp(-max(0.f,band)*6.f);
+    }
+    for (int i=0;i<int(view.sky.x);++i) {
+        float4 star = skyRow(view,3*i), tint = skyRow(view,3*i+1), shape = skyRow(view,3*i+2);
+        float3 axis = normalize(star.xyz);
+        if (dot(d,axis)<=0.f) continue;
+        float3 side = normalize(cross(axis,abs(axis.z)<.99f ? float3(0,0,1) : float3(0,1,0)));
+        float2 q = float2(dot(d,side),dot(d,cross(side,axis)))/sin(star.w);
+        float r = length(q), edge = min(.25f,.8f/(view.viewportAndFlags.y*star.w));
+        float3 ink = tint.rgb*shape.z;
+        if (r<1.f+edge) {
+            float limb = sqrt(saturate(1.f-r*r));
+            float stripes = coreGrain(float3(2.f*q.x,q.y*23.f+sin(q.x*3.f)*.34f,limb));
+            float light = .18f+.82f*saturate(.68f*limb-.71f*q.x+.24f*q.y);
+            sky = mix(sky,ink*mix(.82f+.18f*limb,(.72f+.44f*stripes)*light,shape.w),1.f-smoothstep(1.f-edge,1.f+edge,r));
+        }
+        if (shape.x>1.f) {
+            float2 uv = float2(dot(q,float2(cos(shape.y),sin(shape.y))),dot(q,float2(-sin(shape.y),cos(shape.y))));
+            float belt = length(uv*float2(1,4.2f));
+            if (belt>1.18f && belt<shape.x && (r>=1.f || uv.y<0.f))
+                sky = mix(sky,ink*(.55f+.2f*sin(43.f*belt)+.08f*sin(137.f*belt)),.78f);
+        }
+    }
+    return sky;
+}
+
 // Sky radiance in units of diffuse white. The wide lobe is molecular scattering,
 // the narrow one is forward scatter from haze. Keep the disc out of diffuse rays.
-inline float3 coreDaySky(float3 d, constant CoreView &view, bool disc=false) {
+inline float3 coreDaySky(float3 d, constant CoreView &view, bool disc) {
     float z = saturate(d.z), mu = dot(d,view.directionAndPower.xyz), haze = view.room.w-1.f;
-    float3 top = pow(view.zenithAndTime.rgb,2.2f), rim = pow(view.horizonAndFog.rgb,2.2f);
+    float3 top = pow(view.zenithAndTime.rgb,float3(2.2f)), rim = pow(view.horizonAndFog.rgb,float3(2.2f));
     float dusk = smoothstep(.03f,.48f,rim.r-rim.b);
     float path = exp(-z*(5.8f-2.f*haze+7.f*dusk));
     rim *= mix(float3(.57f,.68f,.82f),float3(1),dusk);
@@ -600,14 +641,15 @@ inline float3 coreDaySky(float3 d, constant CoreView &view, bool disc=false) {
     float3 beam = view.sunlightAndAmbient.rgb*view.directionAndPower.w;
     float forward = 1.f/max(.022f,1.022f-mu);
     sky += beam*((.003f+.012f*haze)*forward*sqrt(forward));
-    if (disc && view.lamp.w <= 0.f) {
-        float radius = view.directionAndPower.w < .04f ? .007f : .00465f;
+    if (disc && (view.sky.x>0.f || view.aurora.w>0.f)) sky = coreOrbits(sky,d,view);
+    if (disc && view.sky.x==0.f && view.lamp.w <= 0.f) {
+        float radius = max(.0001f,view.sky.w);
         sky += beam*540.f*(1.f-smoothstep(radius*.7f,radius*1.3f,length(d-view.directionAndPower.xyz)));
     }
     return sky;
 }
 
-inline float coreGrain(float3 p);
+inline float3 coreDaySky(float3 d, constant CoreView &view) { return coreDaySky(d,view,false); }
 
 // Project the same drifting cloud bank onto the ground along the sunlight.
 inline float coreCloudShade(float3 p, constant CoreView &view) {
@@ -618,23 +660,41 @@ inline float coreCloudShade(float3 p, constant CoreView &view) {
     return 1.f-.87f*smoothstep(.66f,.82f,bank+.49f*view.weather.x);
 }
 
-// The beam at sea level has already crossed the full column. Higher ground
-// sees less of it, especially when the sun is low.
+inline float3 coreWaterBeam(float3 p, constant CoreView &view) {
+    if (view.sky.z<=0.f || p.z>=view.sky.z) return float3(1);
+    float depth = view.sky.z-p.z, t = view.zenithAndTime.w;
+    float2 q = p.xy+depth*view.directionAndPower.xy+.17f*t;
+    float a = sin(4.f*q.x+sin(5.f*q.y-t))+sin(3.7f*q.y+1.7f*sin(q.x*3.f+t));
+    return exp(-depth*float3(.21f,.055f,.032f))*(.64f+2.2f*exp(-18.f*a*a));
+}
+
+// Higher ground sees less of the column, especially when the sun is low.
 inline float3 coreBeam(float3 p, constant CoreView &view) {
     float z = view.directionAndPower.z;
     float3 depth = float3(.062f,.129f,.265f)+.12f*(view.room.w-1.f);
     float above = (1.f-exp(-max(0.f,p.z)/8000.f))*rsqrt(z*z+.002f);
-    return view.sunlightAndAmbient.rgb*view.directionAndPower.w*exp(min(above*depth,1.5f))*coreCloudShade(p,view);
+    return view.sunlightAndAmbient.rgb*view.directionAndPower.w*exp(min(above*depth,1.5f))*coreCloudShade(p,view)*coreWaterBeam(p,view);
+}
+
+inline float3 coreOther(float3 n, constant CoreView &view) {
+    float3 light = view.groundLight.rgb*(.5f-.5f*n.z);
+    for (int i=1;i<int(view.sky.x);++i) {
+        float4 c = skyRow(view,3*i+1);
+        light += c.rgb*c.w*saturate(dot(n,normalize(skyRow(view,3*i).xyz)));
+    }
+    return light;
 }
 
 // Direct and diffuse light on an open face. The shadow is a share, from zero to one.
-inline float3 coreDaylight(float3 p, float3 n, float sun, constant CoreView &view) {
+inline float3 coreDaylight(float3 p, float3 n, float sun, constant CoreView &view, float sky) {
     float3 beam = coreBeam(p,view);
     float3 up = coreDaySky(float3(0,0,1),view);
     float3 down = .17f*(up+beam*saturate(view.directionAndPower.z));
     float3 fill = mix(down,up,.5f+.5f*n.z);
-    return fill*(view.sunlightAndAmbient.w/.39f)+beam*(sun*saturate(dot(n,view.directionAndPower.xyz)));
+    return coreOther(n,view)+fill*(sky*view.sunlightAndAmbient.w/.39f)+beam*(sun*saturate(dot(n,view.directionAndPower.xyz)));
 }
+
+inline float3 coreDaylight(float3 p, float3 n, float sun, constant CoreView &view) { return coreDaylight(p,n,sun,view,1.f); }
 
 // Integral of an exponential density between two heights. Return the light
 // scattered into the path and pass back the fraction that made it through.
@@ -645,8 +705,27 @@ inline float3 coreAerial(float3 a, float3 b, constant CoreView &view, thread flo
     float column = distance*exp(-max(-.5f,min(a.z,b.z)/1800.f))*(h < .002f ? 1.f : (1.f-exp(-h))/h);
     float3 extinction = mix(float3(.78f,1.f,1.33f),float3(1.f),view.room.w-1.f);
     through = exp(-extinction*(view.horizonAndFog.w*column));
-    return (1.f-through)*coreDaySky(ray/distance,view);
+    float3 scatter = (1.f-through)*coreDaySky(ray/distance,view);
+    for (int i=0;i<int(view.sky.y);++i) {
+        int row = 3*int(view.sky.x)+2*i;
+        float4 ink = skyRow(view,row), layer = skyRow(view,row+1);
+        float x = (a.z-layer.x)/layer.y, y = (b.z-layer.x)/layer.y;
+        float mass = abs(y-x)<.002f ? exp(-abs(x)) :
+            (sign(y)*(1.f-exp(-abs(y)))-sign(x)*(1.f-exp(-abs(x))))/(y-x);
+        float keep = exp(-distance*ink.w*mass);
+        scatter = mix(ink.rgb,scatter,keep);
+        through *= keep;
+    }
+    if (view.sky.z>0.f) {
+        float wet = clamp((view.sky.z-min(a.z,b.z))/max(.0001f,abs(ray.z)),0.f,1.f);
+        float3 keep = exp(-distance*wet*float3(.135f,.025f,.014f));
+        float up = saturate(.42f+.75f*ray.z/distance);
+        scatter = mix(float3(.002f,.125f,.195f)*(.16f+1.45f*up*up),scatter,keep);
+        through *= keep;
+    }
+    return scatter;
 }
+// END DAYLIGHT
 
 // The sky as a rough mirror sees it, over ground of a middling grey in the same light.
 inline float3 coreAround(float3 dir, float rough, constant CoreView &view) {
@@ -896,6 +975,11 @@ fragment float4 coreSky(CoreSky in [[stage_in]], constant CoreView &view [[buffe
          * own * pow(min(1.f,view.directionAndPower.w),.45f);
     if (view.room.w>0) sky = pow(coreDaySky(ray,view,true),1.f/2.2f);
     sky = studioSky(sky, ray, float2(length(dfdx(ray)),length(dfdy(ray))), view);
+    if (view.sky.z>0.f || view.sky.y>0.f) {
+        float3 eye = view.eyeAndPlane.xyz, keep;
+        float3 air = coreAerial(eye,eye+ray*3000.f,view,keep);
+        sky = pow(air+keep*pow(max(sky,0.f),2.2f),1.f/2.2f);
+    }
     // inverseCamera already includes the jitter for world-space rays. Screen
     // shaders using in.ndc need the same subpixel sample position.
     in.ndc += view.shutter.xy;
@@ -1509,7 +1593,8 @@ kernel void coreIndirect(texture2d<float,access::read> surface [[texture(0)]],
         float age = 1.f;
         float3 history = 0;
         if (grid.w && clip.w>0 && all(uv>=0.f) && all(uv<1.f) && abs(prev.finish.z-view.finish.z)<.09f
-            && distance(prev.directionAndPower,view.directionAndPower)<.04f && view.room.x==0.f && prev.room.x==0.f) {
+            && distance(prev.directionAndPower,view.directionAndPower)<.04f && distance(prev.sunlightAndAmbient,view.sunlightAndAmbient)<.03f
+            && distance(prev.horizonAndFog,view.horizonAndFog)<.03f && all(prev.sky==view.sky) && view.room.x==0.f && prev.room.x==0.f) {
             uint2 q = uint2(uv*view.viewportAndFlags.xy/float(grid.z));
             float4 old = prior.read(q), normal = normals.read(q);
             if (abs(normal.w-copysign(oldDepth,hit.w))<.014f*oldDepth && dot(normal.xyz,n)>.94f) {
@@ -3381,7 +3466,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
     float3 diffuse = saturate(base)*(1.f-metalness)*(1.f-saturate(mirrored));
     // The last diffuse paths are wider than the ray grid. Even the back of a leaf sees light from the ground.
-    float3 fill = ASHEN_SOLAR ? (ASHEN_DAY ? .17f*coreDaylight(p,n,0.f,view) : coreDaylight(p,n,0.f,view)) : view.sunlightAndAmbient.w*sky;
+    float3 fill = ASHEN_SOLAR ? coreDaylight(p,n,0.f,view,ASHEN_DAY ? .17f : 1.f) : view.sunlightAndAmbient.w*sky;
     float3 soft = 0;
     if (ASHEN_SOLAR && !figure) {
         float thin = 0.f;
@@ -3750,16 +3835,16 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         reflected = pow(max(reflected,float3(0)),float3(1.f/2.2f));
 #endif
         float grazing = 1.f - abs(dot(n,v));
-        float amount = in.reflection * (.20f+.79f*grazing*grazing);
+        float film = in.reflection * (.20f+.79f*grazing*grazing), amount = film;
 #if ASHEN_CITY && ASHEN_SOLAR
-        if (int(round(in.finish.z*128.f))&16) amount *= .48f+.52f*topcoat.y;
+        if (int(round(in.finish.z*128.f))&16) amount *= topcoat.y;
 #endif
         if (ASHEN_SOLAR && !water) {
             // The foot meets its image. Blur grows with the gap, not with distance to the camera.
             float4 near = mirror.sample(linearClamp,uv,level(0));
             float contact = 1.f-smoothstep(.006f,.11f,near.a);
             reflected = mix(reflected,pow(max(near.rgb,0.f),1.f/2.2f),contact);
-            amount = max(amount,.52f*contact);
+            amount = max(mix(amount,film,.48f),.52f*contact);
             rgb *= 1.f-.53f*(1.f-smoothstep(.004f,.033f,near.a));
         }
         rgb = mix(rgb, reflected, amount);

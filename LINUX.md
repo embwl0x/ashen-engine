@@ -74,6 +74,8 @@ Try `./run.sh agent board growth`. OpenGL uses the same [plants and cover](STUDI
 
 ### City, flight and pieces
 
+[Daylight](STUDIO.md#daylight) uses the same sky rows, bodies and layers on OpenGL. The first body casts shadows. OpenGL estimates light in shade from the open sky.
+
 Try [Metropolis](examples/metropolis.json) at street level. A low sun lights the rooms. Set `snow` for tracks or `wet` for reflections. In Python use `s.city(seed=4, wet=True)`. OpenGL draws the reflected view at half width and height. For the NVIDIA Warp backend use the small tower tile with `count` or `scale`.
 
 ```sh

@@ -36,13 +36,13 @@ TYPES = [(r"\b(?:float|half)([234])x([234])\b", lambda m: "mat" + (m[1] if m[1] 
 
 def _without_view(text):
     """The helpers of core.glsl read the view themselves. A shot can call something of its own `view`, so only their calls lose it."""
-    for call in reversed(list(re.finditer(r"\b(?:onScreen|coreAround|coreEmitter)\s*\(", text))):
+    for call in reversed(list(re.finditer(r"\b(?:onScreen|coreAround|coreEmitter|coreDaylight|coreDaySky|coreAerial)\s*\(", text))):
         depth = 1
         for part in re.finditer(r"[()]", text[call.end():]):
             depth += 1 if part[0] == "(" else -1
             if not depth:
                 end = call.end() + part.start()
-                text = re.sub(r",\s*view\s*$", "", text[:end]) + text[end:]
+                text = text[:call.end()]+re.sub(r",\s*view\s*(?=,|$)", "", text[call.end():end])+text[end:]
                 break
     return text
 

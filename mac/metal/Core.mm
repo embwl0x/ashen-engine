@@ -1217,7 +1217,9 @@ struct CoreRenderer {
 
     // Lamps make a view too long to pass along as loose bytes.
     Buffer viewed(const float *view) {
-        Buffer made = [device newBufferWithBytes:view length:viewBytes options:MTLResourceStorageModeShared];
+        const float *sky = view + viewBytes/sizeof(float);
+        NSUInteger bytes = viewBytes + (3+3*NSUInteger(sky[0])+2*NSUInteger(sky[1]))*16;
+        Buffer made = [device newBufferWithBytes:view length:bytes options:MTLResourceStorageModeShared];
         check(made, "Could not upload the camera");
         if (view[22*4] == 0) static_cast<float *>(made.contents)[22*4+2] = glowing; // lamps stand in for what glows
         return made;
@@ -1562,12 +1564,11 @@ struct CoreRenderer {
             [mask endEncoding];
             result = scaled;
         }
-        float finalView[viewBytes / sizeof(float)];
-        std::memcpy(finalView, view, viewBytes);
+        Buffer grade = viewed(view);
+        float *finalView = static_cast<float *>(grade.contents);
         finalView[17*4] = float(outWidth);
         finalView[17*4+1] = float(outHeight);
         finalView[16*4+3] = view[20*4+2]; // POST runs once at the nominal timestamp.
-        Buffer grade = viewed(finalView);
         if (view[22*4+3] > 0 && flags & Film) {
             // Meter once. All frames on the queue read the same gain, including across a cut.
             if (!meter) {

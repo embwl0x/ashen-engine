@@ -10,7 +10,7 @@ import numpy as np
 from ashen_core import Scene, Sun, Material
 from ashen_core.scene import Instance
 from .focus import PARTS, Attention, lacks, part, point, sharp, split
-from .schema import check, CITY, PLANT, Problem, MATERIAL, MATTER, validate
+from .schema import SKIES, check, CITY, PLANT, Problem, MATERIAL, MATTER, validate
 from .world import geometry, settle, Sparks
 from . import dynamics, ways
 from .pictures import MOVIES
@@ -81,12 +81,30 @@ def sample(keys, t, smooth):
 
 
 def daylight(light):
-    """Resolve one sun for the shadow maps, the sky and both renderers. Keep explicit settings."""
+    """Both renderers take the same rows. The first body also gets the shadow maps."""
+    like = light.pop("like",None)
+    if like is not None:
+        if like not in SKIES: raise Problem("light.like","Try "+", ".join(SKIES)+" or leave out like")
+        for k,v in SKIES[like].items(): light.setdefault(k,v)
+    custom = any(k in light for k in ("bodies","layers","ground","aurora","water"))
+    bodies,layers = light.pop("bodies",None),light.pop("layers",[])
+    water,ground,aurora = light.pop("water",0),light.pop("ground",(0,0,0)),light.pop("aurora",(0,0,0))
     real, time, sun, haze = (light.pop(k, None) for k in ("real","time","sun","haze"))
-    if not real and time is None and sun is None: return 0
+    if not real and time is None and sun is None:
+        if not custom: return 0,()
+        time = 12
     if time is not None and not 0 <= time <= 24: raise Problem("light.time","Give an hour from 0 to 24")
     haze = .26 if haze is None else haze
     if not 0 <= haze <= 1: raise Problem("light.haze","Use 0 to 1")
+    if bodies is not None:
+        if not bodies:
+            for key in ("horizon","zenith"): light.setdefault(key,(0,0,0))
+            light.setdefault("stars",0)
+        first = bodies[0] if bodies else {}
+        sun = first.get("sun",(115,32))
+        light.setdefault("color",first.get("color",(1,.87,.68)))
+        light.setdefault("power",first.get("power",3) if bodies else 0)
+        light.setdefault("softness",min(20,first.get("radius",.27)))
     if sun is not None:
         if len(sun)!=2 or not -90 <= sun[1] <= 90: raise Problem("light.sun","Give azimuth and height from -90 to 90 degrees")
         a,h = np.radians(sun)
@@ -102,7 +120,7 @@ def daylight(light):
         u = min(1.,max(0.,(z-lo)/(hi-lo)))
         return u*u*(3-2*u)
     # Slant optical depth, bounded even through the long path at the horizon.
-    moon = z < -.12
+    moon = bodies is None and z < -.12
     mass = 1/math.sqrt(max(0.,-z if moon else z)**2+.002)
     beam = np.exp(-mass*(np.array([.062,.129,.265])+.12*haze))
     power = .038*(1-rise(-.22,-.12)) if moon else 4.5*rise(-.01,.012)
@@ -111,6 +129,7 @@ def daylight(light):
     # Adapt to the light on an open grey card. Leave some of the long evening path warm.
     white = np.exp(np.array([0,.045,.119])*min(mass,4.))
     light.setdefault("color",tuple(white*beam/max(beam)))
+    if bodies is not None and time is not None: z = .8660254*math.sin(math.pi*(time-6)/12)
     day = rise(-.105,.22)**.72
     gold = rise(-.14,-.02)*(1-rise(.0,.36))
     night = np.array([.0015,.003,.006])
@@ -122,7 +141,20 @@ def daylight(light):
     light.setdefault("stars",.68*(1-rise(-.19,-.045))*(1-cloud))
     # A black target against the horizon retains 2% contrast at the visibility limit.
     light.setdefault("fog",.000049+.00072*haze*haze)
-    return 1+haze
+    rows = [(len(bodies or ()),len(layers),water,math.radians(light.get("softness",.4 if moon else .27))),
+            (*ground,0),(*aurora,max(aurora))]
+    for i,b in enumerate(bodies or ()):
+        a,h = np.radians(b.get("sun",(115,32)))
+        d = (math.cos(a)*math.cos(h),math.sin(a)*math.cos(h),math.sin(h))
+        color,power = (light["color"],light["power"]) if not i else (b.get("color",(1,.87,.68)),b.get("power",3))
+        rows.extend([(*d,math.radians(b.get("radius",.27))),(*color,power),
+                     (b.get("ring",1),math.radians(b.get("tilt",18)),b.get("glow",min(8,6*power)),b.get("shade",min(1,.1/max(.1,power))))])
+    for layer in layers:
+        rows.extend([(*layer.get("color",(.46,.57,.7)),layer.get("density",.04)),
+                     (layer.get("level",0),layer.get("height",2),0,0)])
+    sky = np.asarray(rows,"f4")
+    if not np.isfinite(sky).all(): raise Problem("light","Use finite numbers that fit in a 32-bit float")
+    return 1+haze,sky
 
 
 def glow(position, color="#ffd2a0", power=1, radius=.03, to=None, aim=None, spread=60, air=1):
@@ -444,7 +476,7 @@ class Shot:
         dynamics.apply_drops(self.drops,p,time)
         light = p["light"]
         inside = next((k for k in self.places if (only := p["objects"][k].get("only")) is None or "room" in np.atleast_1d(only)), None)
-        sky = daylight(light)
+        sky,atmosphere = daylight(light)
         if inside and not sky and not light.get("area_radius"):                       # what the scene leaves out about its light, the picture tells
             told = self.places[inside].sunlight
             for word, v in dict(told, direction=rotate(*p["objects"][inside].get("rotation",())) @ told["direction"]).items():
@@ -455,7 +487,7 @@ class Shot:
         lamp = light.pop("area_position",(0,0,0)),light.pop("area_radius",0)
         air, softness = light.pop("air",0), light.pop("softness",.27)
         scene = Scene(sun=sun, surface_time=time, **light)
-        scene.daylight = sky
+        scene.daylight,scene.atmosphere = sky,atmosphere
         scene.clouds, scene.stars, scene.wind = clouds, stars, wind
         scene.area_position,scene.area_radius = lamp
         scene.air, scene.softness = air, softness
