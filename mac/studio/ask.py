@@ -27,6 +27,7 @@ EXAMPLES = {
     "swarm": 's.swarm("sphere", [(x, y, .1) for x in range(-5, 6) for y in range(12)], scale=.1, color="#7fd0ff", emission=2)',
     "mesh": 's.mesh([(0, 0, 0), (1, 0, 0), (0, 0, 1)], [(0, 1, 2)], "#ffffff")',
     "crowd": 's.crowd(24, who="winter", path=[[-7,0],[7,0]])',
+    "measured": 's.measured("wave")',
     "person": 's.person((0, 0, 0), heading=20, cut="bun", smile=.4)',
     "bring": 's.bring("fox", (0, 0, 0), do=["wave"])',
     "place": 's.place("citadel")',
@@ -55,7 +56,7 @@ OWN = {"u": ("How far the shot has come, from 0 at its start to 1 at its end.", 
        "meshes": ("Every mesh so far by the name of its object.", 'points = s.meshes["planet"].positions')}
 # What a shot imports for itself: where it lives, what it is for, its calls and a shot that works.
 HELPERS = {
-    "studio.body": ("Measured people in smooth suits. Try describe body athlete.", ("body","stride","Body.pose","Body.draw","Body.join","Body.distance"),
+    "studio.body": ("Measured people in smooth suits. Try describe body athlete.", ("body","stride","walkers","Body.pose","Body.draw","Body.join","Body.distance"),
                     'from studio.body import body\nDURATION = 3\nb = body("athlete",head=True)\ndef build(s,t):\n    s.camera((1,-4,1),(0,0,.95),31)\n    b.pose(t/1.04,walk=True).draw(s)'),
     "studio.cloth": ("Cloth and strands that hang, blow in the wind and slide over bodies. Simulated once, then posed at any time.",
                      ("sheet", "weave", "triangles", "Cloth", "Cloth.record", "Fabric", "Fabric.mesh"), """from functools import cache
@@ -210,7 +211,7 @@ SIZES = {
     "reeds": ("Grass rooted on a 1 m square in XY, .16 to .65 m tall. Bends with wind.", 1.4, .45, .29),
     "dust": ("Drifting specks in a 1 m cube rising from position. Wind moves them in XY.", 1.7, .55, .45),
     "smoke": ("Soft plume rising about 1 m along Z, blown by XY wind.", 2.2, .67, .55),
-    "crowd": ("", 7, 1.6, 1), "person": ("", 3.6, 1.2, .87), "text": ("", 4, .54, .3), "picture": ("", 2.6, 1, .95),
+    "crowd": ("", 7, 1.6, 1), "measured": ("", 3.6, 1.2, 1), "person": ("", 3.6, 1.2, .87), "text": ("", 4, .54, .3), "picture": ("", 2.6, 1, .95),
     "figure": ("Height from the picture import, front toward -Y. The fox is .9 m tall.", 2, .6, .44),
     "sculpture": ("Parts in cm, placed in metres. The traveler stands facing -Y.", 3.8, 1.15, .9),
     "model": ("Size and front come from the import. First run ./run.sh agent bring robot.glb and use its name.", 4, 1.4, .85),
@@ -283,6 +284,9 @@ def recipe(name):
         item.pop("material")
         item.update(count=24,who="winter",path=[[-7,0],[7,0]])
         out["fields"].update(material=None,count=40)
+    if kind == "measured":
+        item.update(goal="wave")
+        out["fields"].update(material=None,physique="athlete")
     if kind == "person": material.update(color="#286776")
     if kind == "text": material.update(color="#ffd9a0", metallic=1, roughness=.25)
     if kind in ("mug","carrier","bottle","key"):
@@ -345,7 +349,7 @@ def recipe(name):
     if name=="fly": extra = extra[:-1]+', name="hero")'
     camera = "" if name in ("camera","orbit","fly") else f"s.camera({eye}, {target}, {scene['camera']['fov']})"
     light = "" if name=="light" else f's.light(time={scene["light"]["time"]})'
-    grounded = name=="cover" or kind in ("plant","car","building","mug","carrier","bottle","key","box","cylinder","person","crowd","sculpture","figure","reeds","text")
+    grounded = name=="cover" or kind in ("plant","car","building","mug","carrier","bottle","key","box","cylinder","person","measured","crowd","sculpture","figure","reeds","text")
     wet = name=="water" or kind=="terrain"
     if grounded or name=="floor" or wet:
         scene["objects"]["base"] = dict(shape="box",material="base",position=[0,0,-.05],scale=[120,120,.05],casts_shadow=not wet)
@@ -473,11 +477,14 @@ def ask(question, most=4):
     """The best answers to a question in plain words."""
     from .urban import STYLES, TOWNS, ROOFS, PARTS, DISTRICTS, SIGNS, STACK
     from .traffic import FLOW
-    from .body import PEOPLE, GRIP, kit
+    from .body import PEOPLE, GRIP, GOALS, kit
+    if question=="goal":
+        from .schema import INTENT
+        return dict(schema=INTENT,rows=GOALS,python='s.measured("wave")',json=dict(shape="measured",goal="wave"))
     if question in ("body","studio.body"):
         from .schema import PHYSIQUE
-        return dict(helper("studio.body"),schema=PHYSIQUE,rows=PEOPLE,grips=GRIP,bones=kit().bones)
-    books = dict(body=PEOPLE,grip=GRIP,building=STYLES,town=TOWNS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,stack=STACK,flow=FLOW)
+        return dict(helper("studio.body"),schema=PHYSIQUE,rows=PEOPLE,grips=GRIP,goals=list(GOALS),bones=kit().bones)
+    books = dict(body=PEOPLE,grip=GRIP,goal=GOALS,building=STYLES,town=TOWNS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,stack=STACK,flow=FLOW)
     where,_,key = question.lower().replace("."," ").partition(" ")
     for title,book in books.items():
         label = key if where==title else question

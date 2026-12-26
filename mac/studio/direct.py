@@ -18,7 +18,7 @@ from .sculpt import rotate, triangle_count
 from .swarm import Swarm
 from .view import Camera
 
-OWN = {"land":"land","plant":"plant", "crowd":"crowd", "person": "person", "figure": "bring", "sculpture": "sculpt", "model": "model", "place": "place", "text": "text", "picture": "picture", "city": "city", "building":"building", "car":"car"}      # shapes with a call of their own
+OWN = {"land":"land","measured":"measured","plant":"plant", "crowd":"crowd", "person": "person", "figure": "bring", "sculpture": "sculpt", "model": "model", "place": "place", "text": "text", "picture": "picture", "city": "city", "building":"building", "car":"car"}      # shapes with a call of their own
 CORE = Path(__file__).resolve().parents[1] / "metal/Core.metal"
 
 
@@ -392,6 +392,16 @@ class Stage:
         while any(f"{name}.{part}" in self.meshes for part in parts):
             k += 1; name = f"{plain}-{k}"
         return name
+
+    def measured(self,goal=None,physique="athlete",*,color="#355064",skin="#b67953",pos=(0,0,0),heading=0,name=None,ground=None):
+        """A measured body in a smooth suit. Try wave, folded or a row like dict(hand_l=[.35,-.4,1.3]).
+        Give a list of rows with at in seconds. See describe goal and describe body. Ground takes x,y in local metres."""
+        import json
+        from .body import fitted
+        p = fitted(json.dumps(physique)).pose(self.t,do=goal,ground=ground)
+        one = self.add(p.mesh(color,skin),pos=pos,rot=(0,0,heading),name=name)
+        one.joints = {k:one.transform@v+one.position for k,v in p.joints.items()}
+        return one
 
     def person(self, pos=(0,0,0), *, color="#286776", heading=0, name=None,
                seed=0, shadow=True, tag=0, **settings):

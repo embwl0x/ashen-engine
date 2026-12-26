@@ -6,24 +6,24 @@ Ashen generates a clothed adult figure, a joint pose and Metal surface detail on
 
 ## Measured bodies
 
-For a [Python shot](examples/body.py) start with `body("athlete")`, `body({"like":"stocky","arms":1.2})` or your own row. Run `./run.sh agent describe body` for fields, bones and grips, or `describe body toddler` to copy a row.
+Try `s.measured("wave")` or put `{"shape":"measured","goal":"wave"}` in objects. [A salute](examples/salute.json) goes from hands on hips to a wave. Run `./run.sh agent describe goal` for the rows or `describe goal.folded` to copy one. Change a field or write your own.
 
 ```python
-from studio.body import body
-
-DURATION = 3
-b = body(dict(seed=5, age=70, height=188, weight=95), head=True)
-
-def build(s,t):
-    s.camera((1,-4,1),(0,0,.95),31)
-    b.pose(t/1.04, walk=True, grip={"l":"cup"}).draw(s, name="walker")
+s.measured({"like":"sit","seat":[0,.37,.45]}, physique={"like":"athlete","age":65})
+s.measured([{"at":0},{"at":1,"hand_l":[.34,-.35,1.34],"gaze":[.4,-.8,1.4]}], pos=(1,0,0))
 ```
+
+Use local metres before placing the person. Give `hand_l` the left wrist, `foot_r` the floor under the right ankle, `seat` the top of the chair and `to` the whole person's place on the ground. Write each pose in full at its second. For a path give `to` at each key, or use `route=[{"walk":1},{"stairs":4}]`. Draw the steps and chair separately. In Python `ground(x,y)` can give the height under each foot.
+
+`reach_l` goes from the shoulder in arm lengths. `elbow_l`, `fingers_l` and `edge_l` point the elbow, the hand and the index side of the hand. Give `hold_l` a ball as `{"center":[0.23,-0.49,1.23],"radius":0.044}`, add box half sizes with `half`, or pass a Python function taking rows of XYZ and returning signed distances, negative inside. Place the wrist beside the prop. The fingers stop as the pads meet it. `grip_l=[.8,0,1,1,1]` leaves the index straight. Check both sides for gaps and clipping.
+
+For the mesh itself use `from studio.body import body`, then `b = body("athlete", head=True)` and `b.pose(t, do="dance").draw(s)`. See [four walkers](examples/body.py) and `describe body` for fields and bones. Try `legs=[[0,.24]]` in the physique for another leg with its foot 24 cm behind.
 
 The smooth suit covers the trunk and limbs. `head=True` adds a fitting head. Leave it off to get the neck edge at `b.points[b.ring]`. Pass the next ring of points round the neck to `b.join(ring)`. The result gives points, triangles and normals in metres. The rest body and each pose also give `joints`, `weights` in joint order, `uv` and `distance(points)` to the nearest tangent plane for close cloth.
 
 Set height, waist at the second spine joint, shoulder between joints, inseam and shoe from heel to toe in cm. Weight in kg fits the whole rest volume at one kg per litre before removing limbs. A bent pose changes standing height. Try `hump=8`, `shift={"hand_l":[0,0,-3]}` in cm or `missing=["calf_r"]`. Give `pose` turns like `turn={"upperarm_l":[0,-136,0]}` in degrees. A grip is five curls from thumb to little finger. It leaves the prop to you.
 
-Give `pixels` the tallest projection in the shot, about 120 for a distant walker. For matching meshes bake `walk = stride(people)` from `studio.body` once. `walk(phases)` interpolates points and normals for the whole line. These calls are separate from `s.crowd`.
+Give `pixels` the tallest projection in the shot, about 120 for a distant walker. For matching distant meshes use `walk = walkers(people)` from `studio.body`. `walk(phases)` poses the line in place on level ground and returns points and normals. It keeps fingers with the hand. `stride(people)` bakes a loop instead. These calls are separate from `s.crowd`.
 
 The seed draws missing values. Height and body mass index follow rounded age and sex curves based on [CDC NHANES 2015–18](https://www.cdc.gov/nchs/data/series/sr_03/sr03-046-508.pdf), with an approximate spread. Muscle and proportions are artistic draws. Sex goes from 0 to 1 across the female and male targets. Ancestry weights the African, Asian and Caucasian targets in that order. The body mesh, shape targets and rig are from MakeHuman (CC0), gathered in Anny by NAVER LABS Europe.
 

@@ -418,6 +418,10 @@ class Shot:
                 self.triangles += figure_triangles(opts.get("cut","swept"),bool(opts.get("coat")),
                                                   bool(opts.get("locks")),bool(opts.get("load_kg")),
                                                   bool(opts.get("tailored")))
+            elif item["shape"] == "measured":
+                from .body import body
+                mesh = self.meshes[key] = body(item.get("physique","athlete"),head=True)
+                self.triangles += len(mesh.triangles)
             elif item["shape"] == "crowd":
                 from .crowd import Crowd
                 self.meshes[key] = self.crowds[key] = Crowd(item)
@@ -561,7 +565,7 @@ class Shot:
                        for group in ("objects","groups") for key,v in data.get(group,{}).items() if "cover" in v]
         self.covers += [([],dict(on=k,ground=v["ground"])) for k,v in data["objects"].items() if "ground" in v]
         moving = moving or "world" in data or self.covers or any(v["shape"] in ("plant","land") for v in data["objects"].values())
-        self.static = (not self.crowds and not self.cities and not self.actions and not self.drops and not moving and all(item["shape"] not in ("person","figure","sparks",*dynamics.SHAPES[1:]) and not str(item.get("picture","")).lower().endswith(MOVIES)
+        self.static = (not self.crowds and not self.cities and not self.actions and not self.drops and not moving and all(item["shape"] not in ("person","measured","figure","sparks",*dynamics.SHAPES[1:]) and not str(item.get("picture","")).lower().endswith(MOVIES)
                        for item in data["objects"].values()) and not any(
                        key.startswith(("world.","objects.","groups.","materials.","light.direction","lamps.")) for key in data.get("tracks",{})))
         self.has_focus = (any(view.get("focus") for view in [data["camera"],*data.get("views",{}).values()])
@@ -736,7 +740,11 @@ class Shot:
                 made = self.models[key]
                 parts, nodes = made.at(time,item.get("clip"),item.get("shapes"),item.get("pose"))
                 mesh = parts[made.main][1]
-            if item["shape"] == "plant":
+            if item["shape"] == "measured":
+                dye = materials[item["material"]].color if "material" in item else "#355064"
+                mesh = mesh.pose(time,do=item.get("goal")).mesh(dye,"#b67953")
+                look = Surface("#ffffff")
+            elif item["shape"] == "plant":
                 from .grow import growing, plant
                 if "season" in item and item["season"]!=mesh.rule[2].get("season"):
                     _,seed,row = mesh.rule
@@ -785,7 +793,7 @@ class Shot:
                 instance.part = shown[key][0][0]
                 instance.joints = {k:instance.transform @ v+instance.position for k,v in self.places[key].joints(item.get("only")).items()}
                 instance.position, instance.casts_shadow = instance.transform @ shift+instance.position, False
-            if item["shape"] == "figure":
+            if item["shape"] in ("figure","measured"):
                 instance.joints = {k:instance.transform @ v+instance.position for k,v in mesh.joints.items()}
             if item["shape"] == "sculpture":
                 instance.part = made.main
