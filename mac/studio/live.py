@@ -25,6 +25,7 @@ import time
 
 import numpy as np
 
+from .listen import alive
 from .shared import ENGINE, ROOT
 
 FOLDER = ROOT/"takes"/".live"
@@ -48,16 +49,6 @@ class NotAsked(ValueError):
         super().__init__(f"{names} {'has' if len(self.files) == 1 else 'have'} {NEW} since {'it' if len(self.files) == 1 else 'they'} came here or changed")
 
 
-def alive(pid):
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except OSError:
-        pass
-    return True
-
-
 def sweep():
     """Clear away what a killed render left."""
     try:
@@ -75,18 +66,23 @@ def remember(picture, name):
     past = FOLDER/"past"
     past.mkdir(parents=True, exist_ok=True)
     word = re.sub(r"[^\w. -]+", "", name or "")[:60]
-    os.replace(picture, past/f"{time.time_ns()//1000000}-{word or 'look'}.jpg")
+    kept = past/f"{time.time_ns()//1000000}-{word or 'look'}.jpg"
+    os.replace(picture, kept)
     for old in sorted(past.glob("*.jpg"))[:-PAST]:
         old.unlink(missing_ok=True)
+    return kept
 
 
-def pull(path):
-    """Open a film, a take, a scene or a folder in the Mac app, in the one that runs if one does. It never comes over what somebody does."""
-    if sys.platform != "darwin": raise SystemExit("The app that shows this is for the Mac. Here it is: "+str(path))
+def pull(path, start=True):
+    """Open a film, a picture, a scene or a folder in the Mac app, in the one that runs if one does. It never comes over what somebody does."""
+    if sys.platform != "darwin":
+        if not start: return
+        raise SystemExit("The app that shows this is for the Mac. Here it is: "+str(path))
     def said(*words): return subprocess.run(words, capture_output=True, text=True)
     name = "io.github.embwl0x.ashen"
     runs = re.search(r'(?:bundle path|"LSBundlePath")="([^"]+)"', "".join(said("lsappinfo", "info", "-only", "bundlepath", one).stdout for one in said("lsappinfo", "find", "bundleid="+name).stdout.split()))
     ways = [("-a", runs[1])] if runs else [("-b", name)]
+    if not runs and not start: return
     built = ROOT/".build/Ashen.app"
     if not runs and built.is_dir(): ways.insert(0, ("-a", str(built)))
     if not any(said("open", "-g", *way, str(path)).returncode == 0 for way in ways):
@@ -94,7 +90,7 @@ def pull(path):
 
 
 def show(file, name=None):
-    """What an agent wants the person at the app to see. A picture goes to the ones it looked at, and anything else is opened."""
+    """What an agent wants the person at the app to see. A picture also goes to the ones it looked at, where it waits for an app that is not open."""
     file = Path(file).expanduser().resolve(strict=True)
     if file.is_dir() or file.suffix.lower() in (".mp4", ".mov", ".m4v", ".py", ".json"): return pull(file)
     from PIL import Image
@@ -104,7 +100,7 @@ def show(file, name=None):
     FOLDER.mkdir(parents=True, exist_ok=True)
     fresh = FOLDER/f"{os.getpid()}.show"
     image.save(fresh, "JPEG", quality=92)
-    remember(fresh, name or file.stem)
+    pull(remember(fresh, name or file.stem), start=False)
 
 
 def opened(file):

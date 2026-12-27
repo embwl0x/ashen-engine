@@ -14,6 +14,7 @@ and what stepped aside is looked at last, so what somebody saves meanwhile count
 Once a day at most, the answer of a render starts a look at the newest release in the background, and a later answer says
 what it found. It sends nothing about the person or their work. `./run.sh update off` turns that off, here and in the app."""
 from contextlib import contextmanager, nullcontext, redirect_stdout, suppress
+import base64
 import hashlib
 import json
 import os
@@ -449,18 +450,23 @@ def added(env, pins):
     ours = {plain(f"{name}-{number}") for file in pins if file.is_file() for name, number in re.findall(r"^([\w.-]+)==([^\s;]+)", file.read_text(), re.M)}
     found, homes = [], [env, *(at for at in env.glob("cpython*") if at.is_dir() and not at.is_symlink())]
     for home in homes:
-        known = set()
+        known = {}
         for record in home.glob("lib/python3*/site-packages/*.dist-info/RECORD"):
             package = record.parent.name.removesuffix(".dist-info")
             if plain(package) in ours or package.rpartition("-")[0] == "pip":
                 site = record.parent.parent.relative_to(home)
-                known |= {os.path.normpath(site/line.rsplit(",", 2)[0].strip('"')) for line in record.read_text().splitlines()}
+                known |= {os.path.normpath(site/path.strip('"')): sha for path, sha, _ in (line.rsplit(",", 2) for line in record.read_text().splitlines())}
         folders = {str(at) for path in known for at in Path(path).parents}
+
+        def same(there, path):
+            """As its package brought it. That says it of what people write in. A library is signed again for the app."""
+            how, _, sha = known[path].partition("=")
+            return there.suffix != ".py" or how != "sha256" or base64.urlsafe_b64encode(hashlib.sha256(there.read_bytes()).digest()).decode().rstrip("=") == sha
 
         def look(at):
             for there in sorted(at.iterdir()):
                 path, link = there.relative_to(home).as_posix(), there.is_symlink()
-                if there in homes or PLAIN.fullmatch(path) or not link and (path in known or there.name in ("__pycache__", ".DS_Store")):
+                if there in homes or PLAIN.fullmatch(path) or not link and (path in known and same(there, path) or there.name in ("__pycache__", ".DS_Store")):
                     continue
                 if (path in folders or OPEN.fullmatch(path)) and there.is_dir() and not link:
                     look(there)

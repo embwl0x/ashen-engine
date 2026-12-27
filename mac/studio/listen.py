@@ -1,6 +1,7 @@
 """What the person at the Mac app says about a picture. The app leaves each note in takes/.live/said of the checkout the
 picture is from. Every answer of the engine takes along the notes of its own checkout. `./run.sh agent listen` waits for
 them in every checkout of this Ashen and ends with the first. A note goes to whoever renames it first, so nobody gets it twice.
+It carries the number of that process until the answer is out. Should the process end before, the note waits again.
 Only what comes with Python is used here, so that waiting costs next to nothing."""
 import argparse
 import json
@@ -15,6 +16,7 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 SAID = Path("takes/.live/said")
 FIRST = 1                                    # seconds that a note is left to who works in the checkout it is about
+HELD = []                                    # notes that this process has and has not given to anybody yet
 WEEK = 7*86400                               # seconds that the pictures of a note stay after they were made
 ENDS = {signal.SIGTERM, signal.SIGINT, *([signal.SIGHUP] if hasattr(signal, "SIGHUP") else [])}
 HOW = ("When a person watches in the Ashen app, run ./run.sh agent listen in the background, while you work and after you are done. "
@@ -45,18 +47,39 @@ def checkouts():
     return list(dict.fromkeys(p.resolve() for p in all)), books
 
 
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        pass
+    return True
+
+
 def waiting(root=ROOT):
+    for file in (root/SAID).glob("*.[0-9]*"):
+        if (pid := file.suffix[1:]).isdigit() and not alive(int(pid)):
+            back(file)
     return sorted((root/SAID).glob("*.json"))
 
 
+def back(mine):
+    try:
+        os.replace(mine, mine.with_suffix(".json"))
+    except OSError:                          # somebody else put it back
+        pass
+
+
 def take(files):
-    """The notes among these that nobody else got, each with the name it has now and the one it had."""
+    """The notes among these that nobody else got, each with the name it has now."""
     out = []
     for file in files:
         mine = file.with_suffix(f".{os.getpid()}")
         try:
             os.replace(file, mine)
-            out.append((json.loads(mine.read_text()), mine, file))
+            out.append((json.loads(mine.read_text()), mine))
+            HELD.append(mine)
         except (OSError, ValueError):
             pass
     return out
@@ -102,12 +125,16 @@ def tidy(root=ROOT):
 
 
 def heard():
-    """What the person has said about pictures of this checkout since the last time."""
-    out = take(waiting())
-    for _, mine, _ in out:
+    """What the person has said about pictures of this checkout since the last time. The app itself draws too, and leaves them."""
+    return [] if os.environ.get("ASHEN_NOTES") == "leave" else understood(take(waiting()))
+
+
+def given():
+    """The answer with the notes is out."""
+    for mine in HELD:
         mine.unlink(missing_ok=True)
-    if out: tidy()
-    return understood(out)
+    for root in {mine.parents[3] for mine in HELD}: tidy(root)
+    HELD.clear()
 
 
 def near(path):
@@ -173,13 +200,10 @@ def hand(notes, **more):
     try:
         print(json.dumps({"person_watching": understood(notes, 60), **more}, separators=(",", ":")), flush=True)
     except OSError:
-        for _, mine, file in notes:
-            os.replace(mine, file)
+        for mine in HELD: back(mine)
         os.dup2(os.open(os.devnull, os.O_WRONLY), 1)          # nobody reads it any more
         return 1
-    for _, mine, _ in notes:
-        mine.unlink(missing_ok=True)
-    for root in {mine.parents[3] for _, mine, _ in notes}: tidy(root)
+    given()
     return 0
 
 

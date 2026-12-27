@@ -23,7 +23,7 @@ from .audio import soundtrack
 from . import film as films, point, sound
 from .crew import command
 from .direct import Script
-from .listen import HOW, heard
+from .listen import HOW, given, heard
 from .live import RAN, Live
 from .machine import Machine
 from .matter import guessed
@@ -643,6 +643,7 @@ def serve(*, backend=None):
         except Exception as exc:
             reply["error"] = {"code": -32700, "message": str(exc)[:500]}
         print(json.dumps(reply, separators=(",", ":")), flush=True)
+        given()
 
 
 def offered(backend):
@@ -854,7 +855,8 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         except Exception as exc:
             print(json.dumps(failure(exc),separators=(",", ":")))
             return 1
-        print(json.dumps(result,separators=(",", ":")))
+        print(json.dumps(result,separators=(",", ":")), flush=True)
+        given()
         return 0
     parser = Parser(prog=launcher + " " + ("shot" if script else "agent"))
     if script:
@@ -982,7 +984,8 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         if script and action != "score" and "film" in args:
             raise Problem("film","--film goes with score, where it names the movie to put sound on. Leave it out here: every take gets a folder of its own")
         result = run(action, args, script_file, local=True, film=film, backend=backend, called=called)
-        print(json.dumps(result, separators=(",", ":")))
+        print(json.dumps(result, separators=(",", ":")), flush=True)
+        given()
         return 0
     except Exception as exc:
         print(json.dumps(failure(exc)))
