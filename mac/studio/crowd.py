@@ -179,7 +179,7 @@ class Crowd:
         else:
             self.base = field(item.get("area",[[-np.sqrt(n)/2]*2,[np.sqrt(n)/2]*2]),n,rng)
             self.base[:,3] = rng.normal(0,13,n)
-        self.offset = self.aside = 0
+        self.offset,self.aside = 0,None
         actions = np.atleast_1d(item.get("do","walk" if self.lanes else "idle"))
         moves = rng.choice(actions,n).astype(object)
         # A runner would catch the next walker. Keep moving and standing groups in separate lanes.
@@ -314,10 +314,12 @@ class Crowd:
             u = along%d[-1]
             at[ids] = np.stack([np.interp(u,d,v) for v in p.T],1)
             heading[ids] = np.degrees(np.interp(u,d,a))+(180 if sign<0 else 0)
-        if np.any(self.aside):
-            # Nobody walks on a line drawn for them. Each keeps a little to one side of it.
+        if callable(self.aside):
+            # Nobody walks on a line drawn for them. Each keeps to one side of it, further where they pass somebody, and turns that way.
+            side = self.aside(t)
             a = np.radians(heading)
-            at[:,:2] += np.stack((np.cos(a),np.sin(a)),1)*np.reshape(self.aside,(-1,1))
+            at[:,:2] += np.stack((np.cos(a),np.sin(a)),1)*side[:,None]
+            heading += np.degrees(np.arctan2(self.aside(t+.1)-side,.1*self.speed))
         at += self.offset
         at[self.fixed],lap[self.fixed] = self.base[self.fixed,:3],0
         heading[self.headings] = self.base[self.headings,3]

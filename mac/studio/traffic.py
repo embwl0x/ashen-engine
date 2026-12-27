@@ -433,17 +433,57 @@ def walkers(mesh,density,seed,cold,wind):
     if cold and "cast" not in item: item.setdefault("who","winter")
     people = Crowd(item,wind=wind)
     people.lanes = []
-    people.aside = np.random.default_rng([seed,71]).uniform(-.17,.17,n)
-    first = 0
-    for (p,*_,broad),count in zip(mesh.walks,counts):
+    own_side = np.random.default_rng([seed,71]).uniform(-.17,.17,n)
+    waiting = lingering(mesh,density,seed,cold,wind)
+    first,rows,posts = 0,np.zeros((n,7)),[]
+    for i,((p,*_,broad),count) in enumerate(zip(mesh.walks,counts)):
         if count:
             for ids,q,d,a,start,sign,closed in road(p,broad,count,rng):
                 # Anywhere there is room, so that they bunch and leave gaps and do not queue.
                 slots = max(len(ids),int(d[-1]/.95))
                 start = (np.sort(rng.choice(slots,len(ids),replace=False))+.5+rng.uniform(-.05,.05,len(ids)))*d[-1]/slots
                 people.lanes.append((first+ids,q,d,a,start,sign,closed))
+                across = np.stack((np.cos(a),np.sin(a)),1)
+                shift = (q[0,:2]-p[0,:2])@across[0]
+                rows[first+ids] = np.column_stack((np.full(len(ids),i),start,np.full(len(ids),sign),np.full(len(ids),d[-1]),
+                                                   np.full(len(ids),shift),shift+sign*own_side[first+ids],np.full(len(ids),broad/2)))
+            if waiting:
+                u = np.arange(0,d[-1],.25)
+                far,k = cKDTree(np.stack([np.interp(u,d,v) for v in q[:,:2].T],1)).query(waiting[0].base[:,:2],distance_upper_bound=3)
+                for spot,k in zip(waiting[0].base[far<3,:2],k[far<3]):
+                    side = (spot-[np.interp(u[k],d,v) for v in q[:,:2].T])@[np.interp(u[k],d,v) for v in across.T]
+                    posts.append((i,u[k]/d[-1],shift+side))
             first += count
+    people.aside = passing(people.speed,rows,np.reshape(posts,(-1,3)))
     return people,own,die
+
+
+def passing(speed,rows,posts):
+    """How far beside their lines people walk at a time. Two who come abreast make room for each other, and all go round those who
+    stand. Whoever is at home at this hour counts as well, so that nobody jumps when they come out."""
+    street,start,sign,long,shift,rest,half = rows.T
+    n,ease = len(rows),lambda x: np.clip(x,0,1)**2*(3-2*np.clip(x,0,1))
+    whole = np.zeros(int(max(street))+1)
+    whole[street.astype(int)] = long
+    fixed = posts[:,1]*whole[posts[:,0].astype(int)]+1e4*posts[:,0]
+    def aside(t):
+        u = (start+sign*t*speed)/long%1
+        end = ease(np.minimum(u,1-u)*long/3)                  # at the ends of a street they come and go
+        u = np.concatenate((u*whole[street.astype(int)]+1e4*street,fixed))
+        i,j = np.sort(cKDTree(u[:,None]).query_pairs(3.2,output_type="ndarray"),1).T
+        far,both,post = abs(u[i]-u[j]),j<n,(i<n)&(j>=n)
+        a,b = i[both],j[both]
+        gap = rest[a]-rest[b]
+        push = .5*np.maximum(0,.62-abs(gap))*np.where(gap<0,-1,1)*ease((1.9-far[both])/1.5)*end[a]*end[b]
+        y = rest+np.bincount(a,push,n)-np.bincount(b,push,n)
+        y = np.clip(y,-half,half)
+        a,side = i[post],posts[j[post]-n,2]
+        for way in (1,-1):
+            out = np.zeros(n)
+            np.maximum.at(out,a,(side*way>0)*ease((3.2-far[post])/2.4)*np.maximum(0,y[a]*way-(side*way-.5))*end[a])
+            y = y-way*out
+        return sign*(np.clip(y,-half,half)-shift)
+    return aside
 
 
 @lru_cache(maxsize=6)
@@ -466,11 +506,12 @@ def lingering(mesh,density,seed,cold,wind):
         n,j = int(np.ceil(stay*density)),0
         along = r.uniform(-.2,.2)*width
         while j<n:
-            many = min(n-j,2 if r.random()<.45 else 3)
+            many = min(n-j,2 if r.random()<.45 or room<1.4 else 3)
             at = line[k,:2]+np.array([nx,ny])*(room-.45)+np.array([-ny,nx])*along
             along += (1.7 if along<0 else -1.7)*(1+j//4)
-            if lamps.query(at)[0]>.75:
+            if lamps.query(at)[0]>.75 and not (places and np.min(np.hypot(*(np.array(places)[:,:2]-at).T))<.75):     # nor in the next shop's group
                 turn = r.uniform(0,2*np.pi)
+                if room<1.4: turn = np.arctan2(-ny,-nx)+.1*(turn-np.pi)     # along a narrow pavement, so that others can pass
                 for e in range(many):
                     a = turn+2*np.pi*e/many+r.uniform(-.3,.3)
                     out = np.array([np.sin(a),-np.cos(a)])*(.40 if many<3 else .47)
