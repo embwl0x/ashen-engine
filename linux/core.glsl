@@ -1474,7 +1474,7 @@ void main() {
         Matter skin = coreMatter(pieces,curves,id,vLocal,footprint,n.z,0.,climate,-1.,-1.);
         float detail = 1.-smoothstep(.054,.14,footprint);
         base *= mix(vec3(1),skin.color/(((masonry>>7)&31)==29 ? vec3(.46) : max(vec3(.035),ROW(id,1).xyz)),detail);
-        n = reliefNormal(n,px,py,detail*skin.slope);
+        n = seenFrom(reliefNormal(n,px,py,detail*skin.slope),v);
         roughness = mix(roughness,skin.rough,detail);
         metalness = skin.metal;
         aglow += skin.glow;
@@ -1500,7 +1500,7 @@ void main() {
         base = rock.color; aglow += rock.glow;
         roughness = clamp(roughness+rock.rough-.55,.05,1.0);
         metalness = max(metalness,rock.metal);
-        n = reliefNormal(n,px,py,rock.slope);
+        n = seenFrom(reliefNormal(n,px,py,rock.slope),v);
     }
 #endif
 #if ASHEN_GROW

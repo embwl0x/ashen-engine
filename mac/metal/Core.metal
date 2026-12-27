@@ -3479,6 +3479,13 @@ inline float4 bedSlope(float3 p, float span) {
 }
 inline float bed(float3 p, float span) { return bedSlope(p,span).x; }
 
+// Where the piece of a heap that belongs to a cell has its middle, in cells.
+inline float2 heapAt(float2 c) {
+    uint h = uint(int(c.x))+317u*uint(int(c.y));
+    h ^= h >> 16u; h *= 0x7feb352du; h ^= h >> 15u; h *= 0x846ca68bu; h ^= h >> 16u;
+    return c+.1f+.8f*float2(float(h&65535u),float(h>>16u))*(1.f/65536.f);
+}
+
 #ifdef __METAL_VERSION__
 #define PIECES texture2d_array<float> pieces, texture2d<float> curves
 #define ROW(i,x) curves.read(uint2(x,i))
@@ -3554,7 +3561,8 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
     float3 face = abs(cross(qx,qy));
     float3 weight = max(float3(0.f),face-.52f*max(face.x,max(face.y,face.z)));
     weight /= max(1e-22f,weight.x+weight.y+weight.z);
-    float gap = 0.f, die = 0.f, rim = 0.f;
+    float gap = 0.f, die = 0.f, rim = 0.f, warm = 0.f, deep = 0.f;
+    float2 swell = float2(0.f);
     // A roof or street already has joints. Cut a different face for each tile.
     float2 offset = float2(0.f);
     if (tile>=0.f) { unit.w = 0.f; offset = spec.y*fract(tile*float2(17.f,61.f)); }
@@ -3582,10 +3590,39 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
         uv = uv*axis.x+float2(-uv.y,uv.x)*axis.y;
         float2 dx = plane==2 ? qx.xy : plane==1 ? qx.xz : qx.yz;
         float2 dy = plane==2 ? qy.xy : plane==1 ? qy.xz : qy.yz;
-        if (unit.w>0.f) {
+        float2 lean = float2(0.f);
+        if (unit.w>1.f) {
+            // A heap of pieces, no two of a shape. Each reaches to halfway to its neighbours and rounds off where three meet.
+            float small = min(unit.x,unit.y), aa = px/small, fade = 1.f-smoothstep(.2f,.8f,aa);
+            gap = .1f+unit.z/small; deep = .3f;
+            float2 home = floor(uv/unit.xy);
+            if (fade>0.f) {
+                float2 at = home, own = float2(0.f);
+                float best = 1e9f, sum = 1e-9f;
+                for (int k=0;k<9;++k) {
+                    float2 c = at+float2(float(k%3-1),float(k/3-1)), r = heapAt(c)*unit.xy-uv;
+                    if (dot(r,r)<best) { best = dot(r,r); own = r; home = c; }
+                }
+                for (int k=0;k<9;++k) if (k!=4) {
+                    float2 r = heapAt(home+float2(float(k%3-1),float(k/3-1)))*unit.xy-uv-own;
+                    r *= 2.f/dot(r,r);
+                    float x = max(0.f,-dot(own,r)), x3 = x*x*x;
+                    sum += x3*x3*x;
+                    lean += x3*x3*r;
+                }
+                float s = pow(sum,1.f/7.f), brink = 1.f-unit.z/small;
+                gap = mix(gap,smoothstep(brink-aa-.03f,brink+aa+.03f,s),fade);
+                deep = mix(deep,smoothstep(.5f,1.1f,s),fade);
+                lean *= -fade*(1.f-gap)*.5f*small*(s/sum)*s/sqrt(1.12f-min(1.f,s*s));
+            }
+            float4 seed = stoneHash(uint(int(home.x))+317u*uint(int(home.y))+uint4(0,9,47,31));
+            die = seed.z*fade; warm = .3f*seed.w*fade;
+            offset = seed.xy*spec.y;
+            weight = float3(0.f);
+        } else if (unit.w>0.f) {
             float fine = bed(q*94.f,px*94.f);
             float2 block = (uv+.42f*unit.z*fine)/unit.xy+float2(.31f,.18f);
-            block.x += .5f*floor(block.y);
+            block.x += local.w*floor(block.y);
             float2 d = (.5f-abs(fract(block)-.5f))*unit.xy;
             // Integrate both edges of the joint. When a pixel spans a course it gets its share of lime.
             float aa = max(.16f*unit.z,.66f*px);
@@ -3598,8 +3635,20 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
             // Keep the unresolved bevel shade and the variance of the bricks sharing the pixel.
             rim += .74f*(1.f-fade.y)+.21f*smoothstep(.08f,.67f,px/max(.0001f,unit.z));
             die = seed.z*sqrt(fade.x*(.76f+.24f*fade.y));
+            if (local.z>0.f) {
+                // Rounded over the shorter way across, so a long piece is a pole and a square one a cushion.
+                float half_ = .5f*min(unit.x,unit.y);
+                float2 a = max(float2(0.f),1.f-d/half_), a3 = a*a*a;
+                float sum = 1e-9f+dot(a3,a3), s = pow(sum,1.f/6.f), show = fade.x*fade.y;
+                deep = mix(.3f,smoothstep(.5f,1.1f,s),show);
+                lean = -show*(1.f-gap)*sign(fract(block)-.5f)*a3*a*a*(s/sum)*s/sqrt(1.12f-min(1.f,s*s));
+            }
             offset = seed.xy*spec.y;
             weight = float3(0.f);
+        }
+        if (local.z>0.f) {
+            lean = local.z*(lean*axis.x+float2(lean.y,-lean.x)*axis.y);
+            swell += float2(dot(lean,dx),dot(lean,dy));
         }
         if (gap>0.f) {
             int fill = int(finish.x);
@@ -3656,8 +3705,9 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
     float patina = max(coat2.y,age.x*age.z);
     float scale = 0.f, tuft = 0.f;
     float3 cushion = float3(0.f);
-    color *= max(.08f,1.f+.76f*die-.24f*rim-.61f*crack-.24f*max(depth,0.f));
-    color = mix(color,mortar.xyz*(.68f+.47f*field-.23f*depth),gap);
+    color *= max(.08f,1.f+.76f*die*min(1.f,2.5f*dye.w)-.24f*rim-.61f*crack-.24f*max(depth,0.f));
+    color *= max(float3(.2f),1.f+warm*float3(1.f,.1f,-.9f));
+    color = mix(color,mortar.xyz*(.68f+.47f*field-.23f*depth),gap)*(1.f-.62f*local.z*deep);
     if (finish.w+patina+coat2.x>0.f) {
         float drip = bed(q*float3(8,8,.64f)+.23f*field,px*6.f);
         float stain = .51f*drip+field+.43f*bed(q*.27f,px*.27f);
@@ -3694,7 +3744,7 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
     m.rough = mix(mix(clamp(rough+.29f*(gap+rust+dust),.055f,1.f),.09f,wet),.88f,max(moss,patina));
     m.metal = age.x*(1.f-rust)*(1.f-gap)*(1.f-patina);
     m.depth = depth+rim;
-    m.slope = tilt*2.f*mean.w*(1.f-.7f*moss)+float2(dot(cushion,qx),dot(cushion,qy))+slope(.0045f*moss-.009f*scale-unit.z*(.23f*rim+.07f*gap));
+    m.slope = (tilt*2.f*mean.w+swell)*(1.f-.7f*moss)+float2(dot(cushion,qx),dot(cushion,qy))+slope(.0045f*moss-.009f*scale-unit.z*(.23f*rim+.07f*gap));
     return m;
 }
 
@@ -3718,6 +3768,9 @@ inline Matter strata(PIECES, float3 q, float px, int code, float3 tint, float up
     }
     return m;
 }
+
+// A slope that turns from the lens is hidden by what rises before it. It shows no further than edge on.
+inline float3 seenFrom(float3 n, float3 v) { return normalize(n+v*max(0.f,.08f-dot(n,v))); }
 
 inline float3 reliefNormal(float3 n, float3 x, float3 y, float2 h) {
     float3 u = cross(y,n), v = cross(n,x);
@@ -4064,7 +4117,7 @@ __attribute__((noinline)) static CityLook cityLook(CityIn in, constant CoreView 
             metalness = skin.metal;
             shift = skin.slope;
         }
-        if (close>0.f) n = reliefNormal(n,px,py,close*(slope(relief)+shift));
+        if (close>0.f) n = seenFrom(reliefNormal(n,px,py,close*(slope(relief)+shift)),v);
     }
     if (!ASHEN_SHINING && (view.world.x<0.f || view.climate.z>0.f || view.climate.w>0.f)) {
         float3 q = in.local;
@@ -4376,7 +4429,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     base = rock.color; aglow += rock.glow;
     roughness = clamp(roughness+rock.rough-.55f,.05f,1.f);
     metalness = max(metalness,rock.metal);
-    n = reliefNormal(n,px,py,rock.slope);
+    n = seenFrom(reliefNormal(n,px,py,rock.slope),v);
     // No bump of bare rock turns its face from the eye, or far ground is pitted with black.
     if (in.deposit.w>1.f && in.deposit.w<5.f) n = normalize(n+v*max(0.f,.2f-dot(n,v)));
 #endif
@@ -4433,7 +4486,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         }
         base = skin.color*(stem ? in.albedo : painted ? float3(1.f) : base/ROW(id,1).xyz);
         roughness = skin.rough; metalness = skin.metal; aglow += skin.glow;
-        n = reliefNormal(n,px,py,skin.slope);
+        n = seenFrom(reliefNormal(n,px,py,skin.slope),v);
     } else if (in.finish.z < .4f) {
         float fleck = coreGrain(in.local*340.f);
         base = mix(base,float3(.8f,.62f,.39f),smoothstep(.75f,.84f,fleck)*(1.f-smoothstep(.001f,.004f,footprint)));
@@ -4450,7 +4503,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     if (in.finish.z < -32.f) {
         float3 cloth = float3(in.finish.x,0.f,in.finish.y)*.001f;
         Matter made = folkCloth(pieces,curves,cloth,footprint,int(round(-in.finish.z)),base,n.z,climate);
-        n = reliefNormal(n,px,py,made.slope);
+        n = seenFrom(reliefNormal(n,px,py,made.slope),v);
         base = made.color;
         aglow = made.glow;
         roughness = made.rough;

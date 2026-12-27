@@ -164,7 +164,7 @@ from .matter import ROWS, WISH
 MATTER = list(ROWS)
 NAMED = {"type":"string","examples":MATTER}              # any word: one with no row of its own takes the nearest
 INVENT = record(dict(like=NAMED,piece={"type":"string","description":"JPEG or PNG, or bed, split, furrow, smooth, soil, litter, sand, snow, cast, fired, grain, oxide, weave or hide."},across={"type":"number","exclusiveMinimum":0},
-    lay=choice("free","along","laid"),unit=array({"type":"number","minimum":.000001},2,2),joint=POSITIVE,mortar=HEX,grout=choice(*MATTER),color=HEX,angle=ANGLE,
+    lay=choice("free","along","laid","heap"),round=UNIT,shift=UNIT,unit=array({"type":"number","minimum":.000001},2,2),joint=POSITIVE,mortar=HEX,grout=choice(*MATTER),color=HEX,angle=ANGLE,
     crystal=POSITIVE,rise=number(-1,1),relief=POSITIVE,contrast=POSITIVE,years=POSITIVE,scale=number(.01,1000),colors=array(HEX,2,4),glow=number(0,16),
     **dict.fromkeys("roughness metal cracks moss wet dust rust range through veins patina stain peel frost burn bleach drinks".split(),UNIT)))
 INVENT = record(dict(INVENT["properties"],wish={"type":"string"},mix={"anyOf":[NAMED,INVENT],"description":"Give a second name or piece and its fields."},share=UNIT))
