@@ -87,6 +87,7 @@ def drain(z):
 class Land(Figure):
     bare = clear = None              # the land before a town was cut into it, and what that keeps free of plants
 
+    @lru_cache(maxsize=8)
     def grove(self,route):
         """The groups of copies of each kind of plant, the forest first."""
         return several([(once,grove,self.bare or self,i,route,self.clear) if kind else (list,) for i,kind in enumerate(self.plants)])
