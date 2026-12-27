@@ -120,9 +120,16 @@ enum Engine {
         run.arguments = ["-I", "-B", fresh+"/mac/studio/update.py"]+(git ? ["--pull", folder] : ["--put", fresh, folder])
         run.standardOutput = say
         run.standardError = wait
+        nonisolated(unsafe) var rest = Data()                  // only whole lines say something: that it waits ends in …
         wait.fileHandleForReading.readabilityHandler = { from in
             let said = from.availableData
-            if said.isEmpty { from.readabilityHandler = nil } else if String(decoding: said, as: UTF8.self).contains("The new engine goes in now") { waits(nil) } else { waits { if run.isRunning { run.terminate() } } }
+            if said.isEmpty { from.readabilityHandler = nil; return }
+            rest += said
+            while let end = rest.firstIndex(of: 10) {
+                let line = String(decoding: rest[..<end], as: UTF8.self)
+                rest = Data(rest[rest.index(after: end)...])
+                if line == "The new engine goes in now" { waits(nil) } else if line.hasSuffix("…") { waits { if run.isRunning { run.terminate() } } }
+            }
         }
         try run.run()
         let said = say.fileHandleForReading.readDataToEndOfFile()

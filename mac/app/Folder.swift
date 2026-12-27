@@ -9,9 +9,9 @@ enum Folder {
         set { UserDefaults.standard.set(newValue, forKey: "engine"); UserDefaults.standard.removeObject(forKey: "folder") }
     }
 
-    /// The git checkout the person said may be brought up to date. To choose one, or to watch it, does not say that.
-    static var agreed: String? {
-        get { UserDefaults.standard.string(forKey: "agreed") }
+    /// The git checkouts the person said may be brought up to date. To choose one, or to watch it, does not say that.
+    static var agreed: [String] {
+        get { UserDefaults.standard.stringArray(forKey: "agreed") ?? [] }
         set { UserDefaults.standard.set(newValue, forKey: "agreed") }
     }
 

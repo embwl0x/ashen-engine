@@ -45,6 +45,7 @@ final class Room: NSView, NSMenuItemValidation {
     private var news: Float<News>?, fresh: URL?, stop: () -> Void = {}                                          // the update and what it brought
     private var renews = UserDefaults.standard.bool(forKey: "renew"), changing = false, held = false, unasked = false, spared: String?
     private var adopts: String?                        // the Ashen that was here before the app and is to be brought up to date
+    private var had = false                            // it was the one the app works with already
     private var copiedFor: String?                     // the folder whose line was copied
     private var following = true { didSet { if looks.live != following { looks.live = following }; if following { looks.waiting = false } } }
     private let finer = Closer()
@@ -384,11 +385,10 @@ final class Room: NSView, NSMenuItemValidation {
 
     /// Use an Ashen that is here already, and first bring it up to date.
     private func adopt(_ folder: String) {
-        if Engine.isCurrent(folder) { use(folder); if looks.step != nil { done(nil) }; return }
+        if Engine.isCurrent(folder) || Engine.isNewest(folder) { use(folder); if looks.step != nil { done(nil) }; return }
         looks.step = .engine
         card()
-        adopts = Folder.main(of: folder); renews = true
-        if let one = adopts, Engine.isGit(one) { Folder.agreed = one }
+        adopts = Folder.main(of: folder); renews = true; had = Folder.chosen == adopts
         use(folder)
     }
 
@@ -523,7 +523,7 @@ final class Room: NSView, NSMenuItemValidation {
     /// Whether the engine in a folder is to be exchanged. One without a version only when the person said so. One in git
     /// goes along with an update of the app once the person has said yes to that very checkout, and it only moves forward.
     private func isDue(_ folder: String) -> Bool {
-        adopts == folder ? Engine.isBehind(folder) || Engine.isGit(folder) : Engine.isGit(folder) ? renews && Folder.agreed == folder : Engine.isOurs(folder) && Engine.isBehind(folder)
+        adopts == folder ? Engine.isBehind(folder) || Engine.isGit(folder) : Engine.isGit(folder) ? renews && Folder.agreed.contains(folder) : Engine.isOurs(folder) && Engine.isBehind(folder)
     }
 
     /// Whether there is anything to go on with. Later says no to all of it.
@@ -563,7 +563,10 @@ final class Room: NSView, NSMenuItemValidation {
             return
         }
         guard !Engine.isNewest(folder) else { done(nil); return }
-        if Engine.isGit(folder), Engine.packed != nil { question(folder); return }          // it is somebody's work, so they say it first
+        if Engine.isGit(folder), Engine.packed != nil {          // it is somebody's work, so they say it first, once
+            if Folder.agreed.contains(folder) { renews = true; proceed() } else { question(folder) }
+            return
+        }
         done(Engine.isBehind(folder) ? "The engine in this folder is an older one. Choose Update and Use It to bring it up to date."
              : "The engine in \((folder as NSString).abbreviatingWithTildeInPath) is an older one, and Ashen may not change it there.", title: "The app is up to date")
     }
@@ -613,7 +616,8 @@ final class Room: NSView, NSMenuItemValidation {
                 }
             } }
             DispatchQueue.main.async { [self] in
-                let adopting = adopts == folder
+                let adopting = adopts == folder && !had
+                if case .failure(let error) = made, given, !(error is Engine.Unset) {} else if Engine.isGit(folder), !Folder.agreed.contains(folder) { Folder.agreed.append(folder) }
                 changing = false; renews = false; adopts = nil
                 switch made {
                 case .success(let kept): done(nil, kept)

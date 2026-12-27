@@ -234,12 +234,14 @@ def alone(folder):
             os.pwrite(engine.fileno(), os.urandom(8).hex().encode()+b"\n", 0)
         note()
         if ASKED:                                             # from here on it is not given up half way
-            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            before = signal.signal(signal.SIGTERM, signal.SIG_IGN)
             print("The new engine goes in now", file=sys.stderr, flush=True)
         try:
             yield
         finally:
             note()
+            if ASKED:
+                signal.signal(signal.SIGTERM, before)
 
 
 @contextmanager
