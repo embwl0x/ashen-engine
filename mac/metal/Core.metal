@@ -4712,7 +4712,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     return {float4(rgb,ASHEN_SMOKE ? puff : 1.f-saturate(mark)),
 #if ASHEN_DAY
             hit,receiver,float4(((in.later.xy/max(.0001f,in.later.z)*float2(.5f,-.5f)+.5f)*view.viewportAndFlags.xy-in.position.xy),
-                                hit.w==0.f ? -in.position.w : in.position.w,in.later.w)
+                                copysign(in.position.w,hit.w==0.f ? -1.f : 1.f),in.later.w)
 #else
             float4(bounce,length(eyeVector))
 #endif
