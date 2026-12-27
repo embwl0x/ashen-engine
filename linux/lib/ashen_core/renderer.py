@@ -623,6 +623,7 @@ class Renderer:
         self._blocks = {}
         self._geometry_key = self._packed = self._loaded = self._sunlit = self._lamplit = self._seen = None
         self._turns = (None,)                            # the maps each lamp needs, and which lamps share them
+        self._kept = {}                                  # memory that a moving sculpture fills again with every pose
         self._paints = {}
         self._pictures = {}
         self._samplers = {}
@@ -1211,8 +1212,10 @@ class Renderer:
                 keep = _metal._seen(item, view, scene.reflection_z)
                 if not keep.all():
                     scene.objects[i] = item.subset(keep)
+        from .deform import Spread, fitted, pose_scene
+        if any(hasattr(item.mesh, "seen") for item in scene.objects):
+            scene = fitted(scene)
         if any(hasattr(item.mesh, "rest") for item in scene.objects):
-            from .deform import pose_scene
             scene = pose_scene(scene)
         scene = visible_ranges(scene)
         moving, fixed, blocks = [], [], {}
@@ -1248,8 +1251,8 @@ class Renderer:
         plants = any(hasattr(item,"drawn") for item in moving)
         nat = len(getattr(scene,"atmosphere",())) > 11 and float(scene.atmosphere[10,2]) > 0
         local, data = self._local or streets or plants or matter, self._data or streets or matter or plants or nat
-        strands = []
-        vertices = flatten(scene, False, local, optics=True, data=data, matter=matter, strands=strands)[0]
+        strands, fill = [], Spread(scene, self._kept)
+        vertices = flatten(scene, False, local, optics=True, data=data, matter=matter, strands=strands, fill=fill)[0]
         batches = []
         for item, mesh, offset in fixed:
             size = len(item.mesh.corners)

@@ -10,6 +10,7 @@ Strokes work in order, each on what the ones before it left. `on` says which sid
 drawn on, as [across, up], and the engine finds the surface there."""
 import ctypes as ct
 import shutil
+import sys
 import tempfile
 from functools import cache
 from pathlib import Path
@@ -21,7 +22,7 @@ import os
 import numpy as np
 
 from ashen_core import Material
-from .cloth import LIBRARY
+from .cloth import LIBRARY, _linux_library
 from .once import LIES
 from .sculpt import DETAIL_EYE, INK, LEATHER, Figure, eye_surface, rotate
 from .shared import drop, trim
@@ -42,6 +43,7 @@ STROKE = np.dtype([("mode", "i4"), ("shape", "i4"), ("group", "i4"), ("other", "
 
 @cache
 def _native():
+    if sys.platform == "linux": return ct.CDLL(str(_linux_library("sculpting")))
     if not LIBRARY.exists():
         raise RuntimeError("Sculpting needs the Mac renderer. Run ./run.sh setup on an Apple Silicon Mac")
     return ct.CDLL(str(LIBRARY))

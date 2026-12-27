@@ -1,0 +1,196 @@
+"""Sculptures on Linux: the shapes, the bones and the looks of what is sculpted."""
+from copy import copy
+import json
+from pathlib import Path
+from types import SimpleNamespace
+import tempfile
+import unittest
+from unittest import mock
+
+import numpy as np
+
+# A stalk of skin with a cloth collar, an eye, a lump of leather and long loose fur. It bends in the middle.
+STALK = {"parts": {
+    "skin": {"look": "skin", "color": "#c98f72", "stem": {"add": "limb", "path": [[0, 0, 0, 2], [0, 0, 10, 2], [0, 0, 20, 2]]}},
+    "collar": {"look": "cloth", "color": "#2f6d83", "ring": {"add": "limb", "path": [[0, 0, 5, 2.5], [0, 0, 8, 2.5]]}},
+    "strap": {"look": "leather", "color": "#6b4a30", "ring": {"add": "limb", "path": [[0, 0, 2, 2.4], [0, 0, 3, 2.4]]}},
+    "ball": {"look": "eye", "color": "#5a7078", "ball": {"add": "ball", "at": [0, -2, 16], "size": 1}},
+    "fur": {"grow": "fur", "on": "skin", "length": 3, "color": "#8a5a30"}},
+    "bones": {"body": [[0, 0, 0], [0, 0, 5], [0, 0, 10]], "neck": {"points": [[0, 0, 10], [0, 0, 15], [0, 0, 20]], "on": "body", "as": "neck"}}}
+BENT = {"neck": [0, 50, 0]}
+
+
+class Sculpted(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from studio import clay
+        kept = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(kept.cleanup)
+        change = mock.patch.object(clay, "KEPT", Path(kept.name))
+        change.start()
+        cls.addClassCleanup(change.stop)
+        from studio.sculpture import build
+        cls.made = build(STALK)
+
+    def posed(self, wind=(3, 1, 0)):
+        return self.made.at(1.3, pose=BENT, wind=wind)[0]
+
+
+class Shapes(Sculpted):
+    def clay(self, *strokes):
+        from studio.clay import Clay
+        return Clay({"thing": {"look": "matte", "strokes": list(strokes)}})
+
+    def test_strokes_land_where_they_say(self):
+        # Two strokes in a row also show that both sides agree on how long one is.
+        p, n, look, corners = self.clay({"add": "ball", "at": [1, 2, 3], "size": 2, "color": "#ff0000"},
+                                        {"add": "ball", "at": [11, 2, 3], "size": 1, "color": "#0000ff"}).raw("thing")
+        left = p[:, 0] < 6
+        for part, at, size, channel in ((left, [1, 2, 3], 2, 0), (~left, [11, 2, 3], 1, 2)):
+            away = p[part] - np.float32(at)
+            np.testing.assert_allclose(np.linalg.norm(away, axis=1), size, atol=.01)
+            np.testing.assert_allclose((away * n[part]).sum(1) / size, 1, atol=.01)
+            self.assertTrue((look[part][:, :3].argmax(1) == channel).all())
+        self.assertLess(corners.max(), len(p))
+        # Closed and facing out: the volume comes from the triangles alone.
+        a, b, c = p[corners.reshape(-1, 3)].transpose(1, 0, 2)
+        self.assertAlmostEqual((np.cross(a, b) * c).sum() / 6, 4/3*np.pi*(8+1), delta=.6)
+
+    def test_cuts_and_distances(self):
+        made = self.clay({"add": "ball", "at": [0, 0, 0], "size": 3}, {"cut": "plane", "at": [0, 0, 1], "away": [0, 0, -1]})
+        p = made.raw("thing")[0]
+        self.assertAlmostEqual(p[:, 2].max(), 1, delta=.02)
+        far = made.distance("thing", np.float32([[0, 0, 0], [0, 0, 2], [0, -4, 0]]))
+        self.assertLess(far[0], 0)
+        np.testing.assert_allclose(far[1:], 1, atol=.05)
+
+    def test_threads_do_not_change_the_shape(self):
+        from studio import clay
+        strokes = {"add": "ball", "at": [0, 0, 0], "size": 3}, {"rough": .1, "grain": .6, "shape": "ball", "at": [0, 0, 0], "size": 4}
+        first = self.clay(*strokes).raw("thing")
+        with tempfile.TemporaryDirectory() as empty, mock.patch.object(clay, "KEPT", Path(empty)):
+            again = self.clay(*strokes).raw("thing")
+        for a, b in zip(first, again):
+            np.testing.assert_array_equal(a, b)
+
+    def test_a_compiler_is_needed_once(self):
+        from studio import cloth
+        source = cloth.LIBRARY.parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("linux", "mac"):
+                (Path(tmp) / name).symlink_to(source / name)
+            with mock.patch.object(cloth, "LIBRARY", Path(tmp) / ".build/ashen.dylib"), mock.patch("shutil.which", return_value=None):
+                self.assertEqual(cloth.linux_status("sculpting")["status"], "compiler_required")
+                with self.assertRaisesRegex(RuntimeError, "sculpting needs a C[+][+]17"):
+                    cloth._linux_library("sculpting")
+        self.made.meshes
+        self.assertEqual(cloth.linux_status("sculpting")["status"], "cached")
+
+
+class Bones(Sculpted):
+    def test_every_point_goes_where_the_reference_has_it(self):
+        from ashen_core.deform import bent
+        from studio import bones
+        parts = dict(self.posed())
+        # Long hair swings behind what holds it, in the wind and round the body.
+        fur = parts["swinging"] = copy(parts["fur"])
+        fur.rest = copy(fur.rest)
+        fur.rest.bind = fur.rest.bind.copy()
+        fur.rest.bind["loose"], fur.rest.bind["fall"] = .8, np.linspace(.01, .3, len(fur.rest.bind))
+        self.assertGreater(np.abs(bent(fur).positions - bent(parts["fur"]).positions).max(), .02)
+        for name, mesh in parts.items():
+            with self.subTest(part=name):
+                out = bent(mesh)
+                np.testing.assert_allclose(out.positions, bones.bent(mesh.rest.positions, mesh.bind, mesh.bones), atol=2e-6)
+                self.assertGreater(np.abs(out.positions - mesh.rest.positions).max(), .01 if name in ("skin", "fur", "ball") else 0)
+                self.assertTrue(np.isfinite(out.normals).all())
+
+    def test_bent_skin_faces_as_its_triangles_do(self):
+        from ashen_core.deform import bent
+        from studio.clay import normals
+        out = bent(self.posed()["skin"])
+        true = normals(out.positions, out.corners.reshape(-1, 3))
+        self.assertGreater(np.quantile((true * out.normals).sum(1), .01), .97)
+
+    def test_pose_leaves_the_scene_alone(self):
+        from ashen_core.deform import pose_scene
+        parts = self.posed()
+        item = SimpleNamespace(mesh=parts["skin"])
+        scene = SimpleNamespace(objects=[item, copy(item)])
+        out = pose_scene(scene)
+        self.assertIs(scene.objects[0].mesh, parts["skin"])
+        self.assertIs(out.objects[0].mesh, out.objects[1].mesh)
+        np.testing.assert_array_equal(out.objects[0].mesh.still, parts["skin"].rest.positions)
+
+
+class Drawing(Sculpted):
+    def stage(self, parts=None, eye=(.5, -.6, .16), **light):
+        from studio.direct import Stage
+        stage = Stage(0, 1)
+        stage.camera(eye, (0, 0, .1), 25)
+        stage.light((.3, -1, .8), ambient=.35, fog=0, **light)
+        for name, mesh in (self.made.meshes if parts is None else parts).items():
+            stage.add(mesh, name=name)
+        return stage
+
+    def test_a_posed_sculpture_is_drawn(self):
+        from ashen_core import Renderer
+        with Renderer(192, 192, 512, 1) as renderer:
+            still, bent = (renderer.render(s.scene, s.view).astype(int) for s in (self.stage(), self.stage(self.posed())))
+        self.assertGreater(np.count_nonzero(np.abs(still-bent).max(2) > 20), 300)
+
+    def test_rows_match_the_shared_layout(self):
+        from ashen_core.deform import Spread, pose_scene
+        from studio.flatten import flatten
+        from studio.swarm import Swarm
+        stage = self.stage(self.posed())
+        one = stage.scene.objects[0]
+        one.position, one.casts_shadow = np.array([.3, -.2, .1]), False
+        turns = np.stack([np.eye(3), np.diag([-1., -1, 1])*1.5])
+        stage.scene.objects.append(Swarm.of(one, turns, np.array([[1., 0, 0], [0, 1, 0]])))
+        scene = pose_scene(SimpleNamespace(objects=[o for o in stage.scene.objects if not hasattr(o, "records")]))
+        for local in (False, True):
+            plain = flatten(scene, False, local, optics=True)[0]
+            native = flatten(scene, False, local, optics=True, fill=Spread(scene, {}))[0]
+            np.testing.assert_allclose(native, plain, atol=2e-6)
+
+    def test_too_many_triangles_become_fewer(self):
+        from ashen_core import deform
+        stage = self.stage()
+        count = lambda scene: sum(len(o.mesh.corners) for o in scene.objects)//3
+        full = count(stage.scene)
+        with mock.patch.object(deform, "LIMIT", full//2):
+            less = deform.fitted(stage.scene)
+        self.assertLessEqual(count(less), full//2)
+        self.assertEqual(count(stage.scene), full)
+        self.assertIs(deform.fitted(stage.scene), stage.scene)
+
+
+class Actions(unittest.TestCase):
+    def test_only_backends_that_draw_sculptures_offer_them(self):
+        from studio.agent import GUIDE, act, offered
+        from studio.headless import HeadlessStudio
+        from studio.opengl import OpenGLStudio
+        from studio.schema import Problem
+        here = OpenGLStudio()
+        self.assertIn("sculpt", offered(here))
+        self.assertIn("sculpture", here.guide(GUIDE))
+        self.assertIn("status", here.capabilities()["sculpting"])
+        other = HeadlessStudio(None, None)
+        self.assertNotIn("sculpt", offered(other))
+        with self.assertRaisesRegex(Problem, "does not draw sculptures"):
+            act("sculpt", {"sculpture": "cup"}, backend=other)
+
+    def test_a_cup_from_words_to_sheet(self):
+        from PIL import Image
+        from studio import clay, sculpture
+        from studio.agent import act
+        from studio.opengl import OpenGLStudio
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(clay, "KEPT", Path(tmp) / "kept"), mock.patch.object(sculpture, "HOME", Path(tmp) / "made"):
+            cup = {"cup": {"look": "gloss", "color": "#c24a3a", "wall": {"add": "limb", "path": [[0, 0, 4, 4], [0, 0, 9, 4.4]]},
+                           "flat": {"cut": "plane", "at": [0, 0, 1], "away": [0, 0, -1]}}}
+            out = act("sculpt", {"sculpture": "cup", "set": cup}, backend=OpenGLStudio())
+            self.assertIn("step", out)
+            json.dumps(out)
+            with Image.open(out["look"]) as sheet:
+                self.assertGreater(np.asarray(sheet.convert("RGB")).std(), 5)

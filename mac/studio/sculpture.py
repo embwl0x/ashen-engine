@@ -750,11 +750,13 @@ SIDES = {"front": (0, 0), "right": (90, 0), "back": (180, 0), "left": (-90, 0), 
 def drawn(stills):
     """Pictures of shots, one after another. Each comes with the size of its tile, the time and whether light bounces in it."""
     from ashen_core.renderer import capabilities
+    from .quality import PRESETS
     from .render import glimpses
-    rays, tiles = capabilities()["ray_tracing"], []      # a virtual Mac has no rays to bounce light with
+    # A virtual Mac has no rays to bounce light with, and Linux looks for it on the screen.
+    best, tiles = dict(quality="cinema", lighting="gi", subframes=8) if capabilities().get("ray_tracing") else dict(quality="high" if "high" in PRESETS else "film"), []
 
     def each():
-        for shot, tile, at, lit in stills: tiles.append(tile); yield shot, dict(at=at, size="hd", **(dict(quality="cinema", lighting="gi", subframes=8) if lit and rays else dict(quality="film")))
+        for shot, tile, at, lit in stills: tiles.append(tile); yield shot, dict(at=at, size="hd", **(best if lit else dict(quality="film")))
     for k, im in enumerate(glimpses(each())): yield im.resize((tiles[k], tiles[k]), Image.LANCZOS)
 
 

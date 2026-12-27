@@ -1,6 +1,7 @@
 #pragma once
-// The float3 operations used by mac/metal/Cloth.cpp. Only the Linux cloth
-// build adds this directory to the include path. The C ABI uses packed floats.
+// The float3 operations used by mac/metal/Cloth.cpp and mac/metal/Clay.cpp. Only
+// the Linux builds of these add this directory to the include path. Their C ABI
+// uses packed floats, so this type may be smaller than Apple's 16 bytes.
 #include <algorithm>
 #include <cmath>
 
@@ -9,6 +10,10 @@ struct simd_float3 {
     void operator+=(simd_float3 v) { x += v.x; y += v.y; z += v.z; }
     void operator-=(simd_float3 v) { x -= v.x; y -= v.y; z -= v.z; }
     void operator*=(float s) { x *= s; y *= s; z *= s; }
+    void operator/=(float s) { x /= s; y /= s; z /= s; }
+    void operator/=(simd_float3 v) { x /= v.x; y /= v.y; z /= v.z; }
+    float &operator[](int k) { return k == 0 ? x : k == 1 ? y : z; }
+    float operator[](int k) const { return k == 0 ? x : k == 1 ? y : z; }
 };
 
 using ClothVec = simd_float3;
@@ -18,6 +23,8 @@ inline ClothVec operator*(ClothVec a, float s) { a *= s; return a; }
 inline ClothVec operator/(ClothVec a, float s) { return {a.x/s, a.y/s, a.z/s}; }
 inline ClothVec operator+(ClothVec a, float s) { return {a.x+s, a.y+s, a.z+s}; }
 inline ClothVec operator-(ClothVec a, float s) { return a + (-s); }
+inline ClothVec operator*(ClothVec a, ClothVec b) { return {a.x*b.x, a.y*b.y, a.z*b.z}; }
+inline ClothVec operator/(ClothVec a, ClothVec b) { return {a.x/b.x, a.y/b.y, a.z/b.z}; }
 
 struct ClothMask { bool x, y, z; };
 inline ClothMask operator<(ClothVec a, ClothVec b) { return {a.x<b.x, a.y<b.y, a.z<b.z}; }
@@ -37,3 +44,6 @@ inline ClothVec simd_min(ClothVec a, ClothVec b) {
 inline ClothVec simd_max(ClothVec a, ClothVec b) {
     return {std::max(a.x,b.x), std::max(a.y,b.y), std::max(a.z,b.z)};
 }
+inline ClothVec simd_abs(ClothVec v) { return {std::fabs(v.x), std::fabs(v.y), std::fabs(v.z)}; }
+inline float simd_reduce_min(ClothVec v) { return std::min(v.x, std::min(v.y, v.z)); }
+inline float simd_distance_squared(ClothVec a, ClothVec b) { return simd_length_squared(a - b); }
