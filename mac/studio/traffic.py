@@ -316,7 +316,7 @@ def usual(b,s,density,seed,priority):
         return np.array(list(odds))[np.searchsorted(p/p[-1],(np.arange(n)*GOLD+r.random())%1)]
     most,lanes = busiest(b),{}
     for label,length,p,left,half,walk in b.tracks:
-        own = [i for i,(*_,street) in enumerate(b.walks) if street==label]
+        own = [i for i,(*_,street,_) in enumerate(b.walks) if street==label]
         life = most[own].sum()
         aside = .9*any(not b.walks[i][1] for i in own)                    # where people walk in the road
         stands = 2.15 if half>=2.5 else .8 if half>=1.7 and walk else 0   # where something stands at the kerb
@@ -385,7 +385,7 @@ def stir(b,hour,people,guests):
     came = near>=0
     np.add.at(on,near[came],2*guests*full(hour,*b.draws[came,5:7].T)*b.draws[came,7])
     if not b.lines: return on                             # those on their way walk there already
-    for i,(_,room,beside,_) in enumerate(b.walks):
+    for i,(_,room,beside,*_) in enumerate(b.walks):
         if room: n[i] += people*long[i]/17+on[i]
         else:
             n[i] += .4*on[beside]
@@ -405,7 +405,7 @@ def walkers(mesh,density,seed,cold,wind):
     from .crowd import Crowd,road,strolling
     rng = np.random.default_rng(seed)
     counts,room = np.ceil(busiest(mesh)*density),frontage(mesh)[1]/1.35       # no more than have room to walk
-    for i,(_,_,beside,_) in enumerate(mesh.walks if mesh.lines else ()):
+    for i,(_,_,beside,*_) in enumerate(mesh.walks if mesh.lines else ()):
         if beside is not None: counts[i] += max(0,counts[beside]-room[beside])       # the rest step down into the road
     counts = np.minimum(counts,room).astype(int)
     n = counts.sum()
@@ -419,9 +419,9 @@ def walkers(mesh,density,seed,cold,wind):
     people.lanes = []
     people.aside = np.random.default_rng([seed,71]).uniform(-.17,.17,n)
     first = 0
-    for (p,reach,*_),count in zip(mesh.walks,counts):
+    for (p,*_,broad),count in zip(mesh.walks,counts):
         if count:
-            for ids,q,d,a,start,sign,closed in road(p,max(.7,reach/.66-1.3),count,rng):
+            for ids,q,d,a,start,sign,closed in road(p,broad,count,rng):
                 # Anywhere there is room, so that they bunch and leave gaps and do not queue.
                 slots = max(len(ids),int(d[-1]/.95))
                 start = (np.sort(rng.choice(slots,len(ids),replace=False))+.5+rng.uniform(-.05,.05,len(ids)))*d[-1]/slots
@@ -445,13 +445,13 @@ def lingering(mesh,density,seed,cold,wind):
             # On a grid the middle of the pavement is as far from the middle of its block on every side.
             centres,pitch = blocks(mesh)
             line,room = np.array([[*([x,y]+np.array([nx,ny])*(pitch*.5-11-([x,y]-centres[near[i],:2])@[nx,ny])),.16]]),1.65
-        if room<1.25: continue
+        if room<1.05: continue
         k = np.argmin(np.hypot(*(line[:,:2]-[x,y]).T))
         n,j = int(np.ceil(stay*density)),0
         along = r.uniform(-.2,.2)*width
         while j<n:
             many = min(n-j,2 if r.random()<.45 else 3)
-            at = line[k,:2]+np.array([nx,ny])*(room-.55)+np.array([-ny,nx])*along
+            at = line[k,:2]+np.array([nx,ny])*(room-.45)+np.array([-ny,nx])*along
             along += (1.7 if along<0 else -1.7)*(1+j//4)
             if lamps.query(at)[0]>.75:
                 turn = r.uniform(0,2*np.pi)

@@ -249,7 +249,7 @@ vec3 lampLight(CoreLamp lamp, vec3 way, float far2) {
 // What the signs, windows and lamps of a town throw on a place. Every cell of its plan names the dozen that count for it
 // most, so a street costs the same however many there are. They fade out before the cell where they are left out.
 vec3 townLamps(vec3 p, vec3 n) {
-    int at = int(view.adaptation.z);
+    int at = int(view.daylight.w);
     if (at <= 0) return vec3(0.0);
     vec4 plan = skyRow(at-1); // corner, cells to a metre, cells a side
     vec2 c = floor((p.xy - plan.xy) * plan.z);
@@ -1078,6 +1078,22 @@ float roadHollow(vec3 q, float rut, float gutter, float level, float px) {
     return hollow+2.1*(coreGrain(q*9.0)-.5)*(1.0-smoothstep(.02,.09,px))-90.0*max(0.0,.9995-level);
 }
 
+// What a shop window throws back of the street, and how much of it. The way it faces comes with the light of its room.
+vec4 cityGlass(vec3 q, vec3 v, float turn, float px) {
+    float a = (turn-1.0)*.0981748;
+    vec3 outward = vec3(cos(a),sin(a),0), d = reflect(-v,outward);
+    float facing = saturate(dot(outward,v));
+    vec3 across = q+d*(13.0/max(.1,facing));
+    vec2 at = vec2(dot(across.xy,vec2(-outward.y,outward.x)),across.z);
+    float die = cityDie(vec2(floor(at.x/11.0),7.0));
+    vec2 g = abs(fract(at/vec2(2.7,3.1))-.5);
+    float panes = mix(step(g.x,.26)*step(g.y,.28),.29,smoothstep(.2,.7,2.0*px));
+    vec3 up = vec3(d.xy,max(.04,d.z));
+    vec3 air = view.daylight.x>0.0 ? daylightReflection(up,.12) : mix(view.horizonAndFog.xyz,view.zenithAndTime.xyz,sqrt(saturate(d.z)));
+    vec3 wall = at.y<0.0 ? air*.2 : air*mix(vec3(.42,.33,.26),vec3(.34,.36,.37),fract(die*31.0))*mix(1.0,.35,panes);
+    return vec4(mix(wall,air,smoothstep(-.3,.3,at.y-9.0-12.0*die)),.07+.85*pow(1.0-facing,5.0));
+}
+
 void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float rough, inout float crease, inout float mirrors, inout float still) {
     const int ROAD = 0, WALK = 1, FACE = 3, LAID = 4, COURSE = 5, TRIM = 6, ROOF = 7;
     const int LAMP = 8, SIGN = 9, AWNING = 10, SIGNAL = 11, DOOR = 12, VEHICLE = 13;
@@ -1094,8 +1110,14 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
     base = vAlbedo;
     if (part == 2) {
         // A room behind glass brings its own light, worked out where it was built.
-        aglow = base*mod(vFinish.x,64.0)*vec3((ivec3(round(vFinish.y))>>ivec3(0,5,10))&31)*(view.daylight.z*(.27+.73*night)/31.0);
+        float turn = floor(vFinish.x/64.0);
+        aglow = base*(vFinish.x-64.0*turn)*vec3((ivec3(round(vFinish.y))>>ivec3(0,5,10))&31)*(view.daylight.z*(.27+.73*night)/31.0);
         crease = 0.0; rough = .7;
+        if (turn>0.0) {
+            vec4 glass = cityGlass(q,v,turn,px);
+            if (view.daylight.x>0.0) aglow += base*daylightReflection(vec3(0,0,1),.12)*(.09+.04*n.z);
+            aglow = mix(aglow,glass.xyz,glass.w);
+        }
         return;
     }
     if (part == VEHICLE) {
@@ -1439,7 +1461,7 @@ void main() {
     // A figure brought from a picture keeps the picture's own light.
     if (vFinish.z < -7.5 && vFinish.z > -8.5 && vFinish.x < .5) { unlit = true; base = onScreen(base); }
     // ASHEN_DATA vec4 data = vData;
-    vec3 climate = vec3(view.daylight.yw,view.climate.w);
+    vec3 climate = vec3(view.daylight.y,view.climate.zw);
 #if ASHEN_CITY
     metalness = 0.0;
     float mirrors = vReflection, still = 0.0;      // how much of a road the water covers
@@ -1449,7 +1471,7 @@ void main() {
     int id = (masonry&15)==13 ? 0 : (masonry>>7)&31;       // a car says something else there
     if (id>0 && id<30 && (masonry&15)!=3 && footprint<.14) {
         if (id==29) id = int(vFinish.x);
-        Matter skin = coreMatter(pieces,curves,id,vLocal,footprint,n.z,0.,climate,-1.);
+        Matter skin = coreMatter(pieces,curves,id,vLocal,footprint,n.z,0.,climate,-1.,-1.);
         float detail = 1.-smoothstep(.054,.14,footprint);
         base *= mix(vec3(1),skin.color/(((masonry>>7)&31)==29 ? vec3(.46) : max(vec3(.035),ROW(id,1).xyz)),detail);
         n = reliefNormal(n,px,py,detail*skin.slope);
