@@ -116,6 +116,7 @@ def lay(text, font, align, spacing, line):
 
 class Letters(Mesh):
     """A closed mesh whose triangles share corners."""
+    read = True                                    # its side toward -y is there to be read
 
     def __init__(self, positions, normals, corners):
         self.positions, self.normals, self.corners = positions, normals, corners

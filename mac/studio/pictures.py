@@ -77,7 +77,9 @@ class Held:
                   np.column_stack((np.concatenate(shown).astype("f4"), ink.view("f4"))), np.ascontiguousarray(corners.ravel(), "u4")]
         for v in arrays:
             v.flags.writeable = False
-        return Solid(*arrays, self.paint)
+        sheet = Solid(*arrays, self.paint)
+        sheet.read = True                              # its side toward -y is there to be seen
+        return sheet
 
 
 def opened(file):

@@ -90,7 +90,8 @@ def free(hung,juts,street):
             under = min((a for *_,a,_,_ in there if a>lo+h*.7),default=0)-tall
             for z in (z,) if asked else (z,under):
                 if not asked and z-tall<street+2.2: continue
-                near = [(x,v+wide) for x,v,a,c,d in there if z-tall<c and z+tall>a and d>out-w/2]
+                # Room beside it to look at its letters: the further something stands out before them, the more.
+                near = [(x,v+wide+.7*min(w,d-out+w/2)) for x,v,a,c,d in there if z-tall<c and z+tall>a and d>out-w/2]
                 gaps = [x for x in (want,*(x+e*(v+.001) for x,v in near for e in (-1,1)))
                         if (x==want or left<=x<=right) and all(abs(x-y)>=v for y,v in near)]
                 if gaps: break

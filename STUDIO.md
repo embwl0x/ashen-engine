@@ -130,7 +130,7 @@ Ashen looks through the whole shot for you. `validate`, `inspect`, `preview` and
 {"what": "hero's face is hidden behind pillar from 1.2 to 2.0 s.", "fix": "Move the camera or pillar.", "at": 1.6}
 ```
 
-It speaks up when a person, a face, a busy hand or the thing the camera looks at is hidden, when the frame cuts through a head, when the subject is tiny or never in the picture, when the camera is inside an object or right behind one, when feet hang above the floor or sink into it, and when the shot cannot be drawn to its end, as when somebody walks off their ground. The shot is about whoever or whatever `focus` names or the camera looks at, and about people. No `found` means nothing stood out. Some faults are meant, such as a hero stepping out from behind a door. Leave those.
+It speaks up when a person, a face, a busy hand or the thing the camera looks at is hidden, when the frame cuts through a head, when the subject is tiny or never in the picture, when the camera is inside an object or right behind one, when feet hang above the floor or sink into it, when a sign or a picture is half inside a wall or right behind something so nobody can read it, when a thing you placed is partly inside a town, and when the shot cannot be drawn to its end, as when somebody walks off their ground. The shot is about whoever or whatever `focus` names or the camera looks at, and about people. No `found` means nothing stood out. Some faults are meant, such as a hero stepping out from behind a door. Leave those.
 
 `inspect` also returns `seen` for the time in `--at`: the share of each object's part in the frame that is `visible`, what it is mostly `hidden_by`, and the same for a person's head and hands. A head or hand that is outside the frame is left out.
 

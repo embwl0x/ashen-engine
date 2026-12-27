@@ -16,6 +16,7 @@ from .crew import Work, each
 from .focus import spot
 from .scene import crate
 from .watch import clock, finding, runs
+from .within import boxes, spots, stuck, walled
 
 DOTS = 32000                                      # in one picture of distances
 MANY = 200000                                     # triangles of one object, above which a sample of its points will do
@@ -178,6 +179,7 @@ class Thing:
 
     def __init__(self, name):
         self.name, self.parts, self.shape, self.clear, self.water = name, [], None, True, False
+        self.ones = []                                    # its instances, and whether one looks through each
         self.crowds = []                                  # all copies of a part, also those that are not laid
         self.panes = set()                                # which of its parts one looks through, as the windows of a car
         self.plans = {}                                   # where the triangles of a part lie on the ground, once somebody stands near
@@ -189,6 +191,7 @@ class Thing:
         if getattr(one, "joints", None) and not self.joints:
             self.joints, self.frames, self.one = one.joints, getattr(one, "frames", None), one
         self.clear &= clear
+        self.ones.append((one, clear))
         if clear:
             self.panes.add(len(self.parts))
         self.water |= getattr(one.material, "reflection", 0) > .5
@@ -366,11 +369,12 @@ class Moment:
             thing = self.things.setdefault(name, Thing(name))
             thing.shape = thing.shape or shape
             if not items and re.fullmatch(r"item\d+", name):
-                thing.called = f"the {shape or 'object'} at ({', '.join(f'{v:.4g}' for v in one.position)})"
+                thing.called = "the town" if hasattr(mesh, "signs") else f"the {shape or 'object'} at ({', '.join(f'{v:.4g}' for v in one.position)})"
             thing.add(one, self.lens, clear)
         for thing in self.things.values():
             thing.lay(self.lens)
         self.solid = [t for t in self.things.values() if not t.clear and len(t.dots)]
+        self.towns = {name for name, t in self.things.items() if any(hasattr(one.mesh, "signs") for one, _ in t.ones)}
         self.people = {k: t for k, t in self.things.items() if t.shape != "place" and t.head() is not None}
 
     def cover(self, thing, dots, margin=None, but=()):
@@ -466,6 +470,41 @@ class Moment:
                 out["buried", name] = dict(on=under[0], off=under[1]-float(low))
         return out
 
+    def stuck(self):
+        """What is there to be read and stands inside of something or right behind it, and what is partly in the walls of a town."""
+        out, lens = {}, self.lens
+        solid = {name: [one for one, clear in t.ones if not clear] for name, t in self.things.items()}
+        towns = self.towns
+        every = {False: [(name, one) for name in towns for one in solid[name]], True: [(name, one) for name, ones in solid.items() for one in ones]}
+        among = {}
+        for name, t in self.things.items():
+            for one, clear in t.ones:
+                read = getattr(one.mesh, "read", False)
+                if hasattr(one, "records") or not read and (clear or name in towns or hasattr(one.mesh, "axes")):
+                    continue
+                if not every[read]:
+                    continue
+                size = np.sort(np.ptp(np.asarray(one.mesh.positions)[::max(1, len(one.mesh.positions)//200)] @ one.transform.T, axis=0))
+                if size[2] > 60 or not (found := spots(one, read)):
+                    continue
+                p, face = found
+                if read and ((lens.eye-p)*face).sum(1).mean() < 0:
+                    continue                          # one sees its back
+                x, y, far = lens.see(p)
+                on = np.isfinite(far)
+                on[on] = (x[on] >= 0) & (x[on] < lens.w) & (y[on] >= 0) & (y[on] < lens.h)
+                if not on.any() or (size[1] if read else size[2])*lens.dots/np.nanmin(far) < 4:
+                    continue                          # too small to be read
+                if name in towns and (self.first()[y[on].astype(int)*lens.w+x[on].astype(int)] > .99*far[on]-.1).mean() < .25:
+                    continue                          # behind another house, and nobody put it there by hand
+                if read not in among:
+                    among[read] = boxes([o for _, o in every[read]])
+                share, held, way = stuck(one, [o for _, o in every[read]], among[read], found, read)
+                if share > (.4 if name in towns else .2):  # a town hangs its signs close, and a corner behind a balcony is a street
+                    who = next(name for name, o in every[read] if o is held)
+                    out["stuck", name, getattr(one, "known_as", "")] = dict(share=share, on=who, way=np.round(way, 1).tolist(), read=read)
+        return out
+
     def facts(self):
         """What is wrong now, as {(kind, name): details}, and who and what the moment is about."""
         out, lens = {}, self.lens
@@ -482,10 +521,10 @@ class Moment:
             if share < .5 or t.flat[middle] > .9*lens.away:
                 continue
             seen = t.dots[self.first()[t.dots] >= t.flat[t.dots]]
-            within = (t.low < lens.eye).all() and (lens.eye < t.high).all() and inside(lens.eye, t)
+            within = (t.low < lens.eye).all() and (lens.eye < t.high).all() and (walled(lens.eye, [one for one, clear in t.ones if not clear]) if t.name in self.towns else inside(lens.eye, t))
             if within and len(seen) > .5*len(t.flat):
                 return {("inside", t.name): {}}, people, thing
-            if t.name not in mine and len(seen) > .8*len(t.flat) and np.median(t.flat[seen]) < .35*lens.away:
+            if t.name not in mine and len(seen) > .8*len(t.flat) and np.median(t.flat[seen]) < min(.35*lens.away, 3. if t.name in self.towns else np.inf):
                 return {("fills", t.name): {}}, people, thing
         for k in people:
             t = self.things[k]
@@ -516,6 +555,7 @@ class Moment:
         for k, t in self.people.items():
             if len(t.dots) and (foot := self.standing(t)):
                 out["feet", k] = foot
+        out.update(self.stuck())
         for key, buried in self.buried().items():       # to say it hides behind the land would be saying less
             out = {k: v for k, v in out.items() if k[1] != key[1]}
             out[key] = buried
@@ -686,7 +726,7 @@ def turning(key, out, within, see):
 
 def said(shot, parts, seen, see, called, every):
     """The sentences. `see` looks at one more moment, `called` has a name for everything and `every` says that no shot was left out."""
-    found = []
+    found, told, held = [], set(), []
     capital = lambda s: s[:1].upper()+s[1:] if s.startswith(("the ", "a ")) else s
     for i, (a, b, n) in enumerate(parts):
         mine, step = [s for s in seen if s["part"] == i], (b-a)/n
@@ -740,6 +780,24 @@ def said(shot, parts, seen, see, called, every):
                     f = facts[len(facts)//2]
                     ground = called[f["on"]]
                     tell(f"{name} is under {ground} {when}, out of anybody's sight.", f"Raise {name} by {f['off']:.1f} m, or ask {ground}.at(x, y) for the height to stand it on.")
+                elif kind == "stuck":
+                    f, lot = max(facts, key=lambda f: f["share"]), key[2][len(key[1])+1:].split(".")
+                    on, much, among = called[f["on"]], f"{100*f['share']:.0f}%", next((g for g in held if g[0] == f["on"] and not f["read"]), None)
+                    to = f"by {f['way']}" if any(f["way"]) else "to a place that is free"
+                    if key in told:
+                        continue
+                    told.add(key)
+                    if len(lot) > 1:
+                        tell(f"{much} of the sign {lot[1]} at {lot[0]} in {name} is behind something that stands out beside it {when}.", "Give that sign another `across`, `storey` or `out`.")
+                    elif f["read"]:
+                        tell(f"{much} of {name} is inside {on} or right behind it {when}, so nobody can read it.", f"Move {name} {to}{', or to a side that is free' if any(f['way']) else ''}.")
+                    elif among:
+                        among[1].append(name)         # many parts of one thing are one thing to say
+                        among[2]["what"] = f"{', '.join(among[1][:3])}{f' and {len(among[1])-3} more' if len(among[1]) > 3 else ''} are partly inside {on}."
+                        among[2]["fix"] = f"Move them out of {on}, {among[1][0]} {among[3]}."
+                    else:
+                        tell(f"{much} of {name} is inside {on} {when}.", f"Move {name} {to}.")
+                        held.append((f["on"], [name], found[-1], to))
                 elif kind == "fills":
                     tell(f"{name} is right in front of the camera and fills the picture {when}.", f"Move the camera or {name}.")
                 elif whole and every and len(mine) == len(seen) and not getattr(shot, "source", None):
