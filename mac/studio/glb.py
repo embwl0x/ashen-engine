@@ -126,7 +126,7 @@ def packed(picture, exact=False):
     a = np.ascontiguousarray(picture); out = BytesIO()
     if a.shape[2] == 4 and a[..., 3].min() == 255: a = a[..., :3]
     if a.shape[2] == 4 or exact: Image.fromarray(a).save(out, "PNG", compress_level=6); return out.getvalue(), "png"
-    Image.fromarray(a).save(out, "JPEG", quality=94, subsampling=0, optimize=True)
+    Image.fromarray(a).save(out, "JPEG", quality=94, subsampling=0)      # made smaller still, Pillow has no room for a very fine one
     if min(a.shape[:2]) <= 256:                          # few dots stay as they are
         small = BytesIO(); Image.fromarray(a).save(small, "PNG", compress_level=9)
         if small.tell() < 2*out.tell(): return small.getvalue(), "png"

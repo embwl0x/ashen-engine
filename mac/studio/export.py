@@ -452,7 +452,9 @@ class Out:
                 self.say(f"{key} is a place from a picture. It comes along as it stands at the start.")
                 if shot.places[key].reading.get("flow"): self.say(f"The light that runs along the streaks of {key} is Ashen's own.")
             else:
-                parts, many = belongings(shot, key, first, seen, k, grow[0]); code = tuple((id(one.mesh), one.material, None if way is None else way.tobytes()) for one, way in parts)
+                parts, many = belongings(shot, key, first, seen, k, grow[0])
+                if not parts: self.say(f"{key} stands nowhere at the start, so there is nothing of it to bring along."); continue
+                code = tuple((id(one.mesh), one.material, None if way is None else way.tobytes()) for one, way in parts)
                 if code not in meshes:
                     pieces, shells = [], []
                     for one, way in parts:
@@ -520,7 +522,9 @@ def belongings(shot, key, first, seen, k, grow):
     """All that is drawn for a thing, such as a building with its signs or a car with its glass and wheels, each with how it lies in the
     frame of the thing, or None where it is that frame. Then how many more there are in swarms of many copies."""
     from .ways import frames
-    R, T = frames(shot.data, key, first); item = first["objects"][key]; own = seen[k]; which = int(getattr(own, "rows", (0,))[0]) if hasattr(own, "records") else 0      # copies are cut as finely as they are seen, and this one is there with all its parts
+    own = seen[k]
+    if not len(getattr(own, "records", (0,))): return [], 0                          # it stands nowhere, as a cover that found no spot
+    R, T = frames(shot.data, key, first); item = first["objects"][key]; which = int(getattr(own, "rows", (0,))[0]) if hasattr(own, "records") else 0      # copies are cut as finely as they are seen, and this one is there with all its parts
     turn = R[which] @ (rotate(*item.get("rotation", ()))*np.asarray(grow, float)); at = R[which] @ np.asarray(item.get("position", (0, 0, 0)), float)+T[which]; parts, many = [], 0
     for one in (own, *seen[len(first["objects"]):]):
         name = str(getattr(one, "owner", None))
@@ -528,6 +532,7 @@ def belongings(shot, key, first, seen, k, grow):
             if name.startswith(key+".") and name not in first["objects"]: many += len(getattr(one, "records", (0,)))
             continue
         rows = getattr(one, "records", None); row = 0
+        if rows is not None and one is not own and not len(rows): continue
         if rows is not None and one is not own:
             ids = getattr(one, "ids", None); row = which
             if item["shape"] == "car":
