@@ -21,10 +21,12 @@ from frame_rates import STUDIO_FPS
 from .ask import ask, method, methods, missing, names, nearest, recipe, shot
 from .audio import soundtrack
 from . import film as films, point, sound
+from .crew import command
 from .direct import Script
 from .listen import HOW, heard
 from .live import RAN, Live
 from .machine import Machine
+from .matter import guessed
 from .once import fresh
 from .notice import look, seen
 from .quality import PRESETS, CODECS, OPTIONS, feature_report
@@ -298,9 +300,12 @@ def inputs(action, script=False, local=False, *, backend=None):
 
 def run(action, params, *args, **how):
     """Do one action, let anyone who watches know when it is a long one, and bring along what they said."""
-    with use(), Machine() as machine:
+    with use(), command(), Machine() as machine:
         fresh()
+        guessed.clear()
         result = watched(action, params, *args, **how)
+        if isinstance(result, dict) and guessed:
+            result["stood_in"] = [f'No row is called "{word}", so it is drawn as {near}. To change it give made={{"like":"{near}","color":"#8a6f52","roughness":0.6}}, or another row from describe made.' for word,near in guessed.items()]
         if isinstance(result, dict) and action not in ("guide", "schema", "capabilities", "film"):       # a film is drawn by a process of its own
             result.setdefault("machine", machine.told())
     if isinstance(result, dict) and (said := heard()):
@@ -672,6 +677,11 @@ def answer(text, *, backend=None):
         word = text.removeprefix(field+" ").removeprefix(field+".").replace("_"," ")
         if word in rows:
             return {"row":rows[word],"python":f"s.{field}({rows[word]!r})"}
+    from .motor import MOTORS
+    word = text.removeprefix("car ").removeprefix("car.")
+    if word in MOTORS and text != "car":
+        from .schema import VEHICLE
+        return {"row":MOTORS[word],"python":f's.car(kind={{"like":"{word}","height":{round(MOTORS[word]["height"]*.93,2)}}})',"schema":VEHICLE}
     from .schema import SKIES, WORLDS, CLOUDS, LIGHT
     if text=="world": return {**recipe("world"),"schema":SCENE["properties"]["world"]}
     label = text.lower().removeprefix("world ").removeprefix("world.")

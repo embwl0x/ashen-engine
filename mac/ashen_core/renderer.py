@@ -20,11 +20,19 @@ from weakref import finalize, ref
 
 import numpy as np
 
+from studio import crew
 from .scene import Camera, Scene, Sun, unit, vector, view_matrix
 
 _MAC = Path(__file__).resolve().parents[1]
 RECORD = 36                                        # numbers that say how one object is drawn, the first ones of Object in Core.mm
 _SHADOW_WORK = 6e7                                 # triangles the sun may draw for one frame
+
+
+def _failure(error):
+    message = error.value.decode(errors="replace")
+    if "SubmissionsIgnored" in message:
+        return crew.Refused("macOS takes no more graphics work from this process. Run the same command again.")
+    return RuntimeError(message)
 
 
 @cache
@@ -36,14 +44,14 @@ def _library():
     ptr, uint, size, char = ct.c_void_p, ct.c_uint, ct.c_size_t, ct.c_char_p
     lib.ashen_core_create.argtypes = [uint, uint, uint, uint, char, char, size, uint, uint, uint, char]
     lib.ashen_core_create.restype = ptr
-    lib.ashen_matter.argtypes = [ptr, ptr, uint, ptr, uint]
+    lib.ashen_matter.argtypes = [ptr, ptr, uint, ptr, uint, char, size]
     lib.ashen_core_draw.argtypes = [ptr, ptr, ptr, ptr, size, ptr, ptr, ct.c_int, ptr, ptr, ptr, char, size]
     lib.ashen_core_draw.restype = ct.c_int
     lib.ashen_core_gather.argtypes = [ptr, uint, uint, uint, uint, uint, char, size]
     lib.ashen_core_read.argtypes = [ptr, uint, ptr, char, size]
     lib.ashen_core_read.restype = ct.c_int
-    lib.ashen_core_forget.argtypes = [ptr, ct.c_int]
-    lib.ashen_core_forget.restype = None
+    lib.ashen_core_forget.argtypes = [ptr, ct.c_int, char, size]
+    lib.ashen_core_forget.restype = ct.c_int
     lib.ashen_mesh_create.argtypes = [ptr, ptr, ptr, ptr, ptr, uint, size, size, char, size]
     lib.ashen_mesh_create.restype = ptr
     lib.ashen_mesh_bind.argtypes = [ptr, ptr, ptr, ct.c_int, char, size]
@@ -125,14 +133,14 @@ def _store():
 
 
 @lru_cache(maxsize=4096)
-def _finish(mat, casts, alive=0):
+def _finish(mat, casts, alive=0, holds=0.):
     """Material fields in record order, colour in linear light."""
     packed = (round(getattr(mat, 'transmission', 0)*255)
               + 256*round(getattr(mat, 'brush', 0)*255)
               + 65536*round(getattr(mat, 'thickness', 0)*1000))
     return (mat.reflection, getattr(mat, 'emission', 0), getattr(mat, 'tag', 0),
             *mat.linear_rgb(), packed if casts else -packed-1,
-            mat.roughness, mat.metallic, getattr(mat, "matter", 0) or (-float(alive) if alive else mat.grain), 0,
+            mat.roughness, mat.metallic, getattr(mat, "matter", 0) or (-float(alive) if alive else mat.grain), holds,
             0,0,0,0)
 
 
@@ -164,7 +172,7 @@ def _wear(renderer, handle, worn, turned, seen=None):
             raise ValueError("Every vertex needs its place on every picture")
     if renderer._lib.ashen_mesh_wear(renderer._handle, handle, renderer._worn(worn.set), None if seen is None else seen.ctypes.data,
                                      turned.ctypes.data, kind.ctypes.data, error, len(error)):
-        raise RuntimeError(error.value.decode(errors="replace"))
+        raise _failure(error)
 
 
 class _Upload:
@@ -186,7 +194,7 @@ class _Upload:
             renderer._handle, *self._pointers(), detail, self.count,
             0 if corners is None else len(corners), error, len(error))
         if not self.handle:
-            raise RuntimeError(error.value.decode(errors="replace"))
+            raise _failure(error)
         if hasattr(mesh, "wrap"):
             self.paint = renderer._paint(mesh.paint)
             renderer._lib.ashen_mesh_paint(self.handle, self.paint)
@@ -223,14 +231,14 @@ class _Posed:
             if len(mesh.bind) != rest.count or mesh.bind.dtype.itemsize != 32 or mesh.bind["bone"].max(initial=0) >= len(self.bones):
                 raise ValueError("Every vertex needs a place on the bones")
             if lib.ashen_mesh_bind(renderer._handle, rest.handle, np.ascontiguousarray(mesh.bind).ctypes.data, getattr(mesh, "alive", 0) != 11, error, len(error)):
-                raise RuntimeError(error.value.decode(errors="replace"))
+                raise _failure(error)
             join = getattr(mesh.rest, "join", None)
             if join is not None and lib.ashen_mesh_join(renderer._handle, rest.handle, join[0], len(join[0]), np.ascontiguousarray(join[1], "u1").ctypes.data, error, len(error)):
-                raise RuntimeError(error.value.decode(errors="replace"))
+                raise _failure(error)
             rest.bound = mesh.bind
         self.handle = lib.ashen_mesh_pose(renderer._handle, rest.handle, self.bones.ctypes.data, len(self.bones), error, len(error))
         if not self.handle:
-            raise RuntimeError(error.value.decode(errors="replace"))
+            raise _failure(error)
         if getattr(mesh.rest, "worn", None) is not None:
             _wear(renderer, self.handle, mesh.rest.worn, getattr(mesh, "turned", mesh.rest.worn.still))
         # The light only needs to know how far the body reaches.
@@ -257,7 +265,7 @@ class _Moved:
             if lib.ashen_mesh_skin(renderer._handle, rest.handle, None if skin is None else skin.ctypes.data,
                                    0 if skin is None else skin.shape[1]//2, None if looks is None else looks.ctypes.data,
                                    0 if looks is None else len(looks), error, len(error)):
-                raise RuntimeError(error.value.decode(errors="replace"))
+                raise _failure(error)
             rest.bound, rest.looks = mesh.skin, mesh.shapes
             rest.most = 0 if skin is None else int(skin[:, :skin.shape[1]//2].max(initial=0))
         bones = np.empty((0, 3, 4), "f4") if mesh.bones is None else np.ascontiguousarray(mesh.bones, "f4")
@@ -267,7 +275,7 @@ class _Moved:
         self.handle = lib.ashen_mesh_move(renderer._handle, rest.handle, bones.ctypes.data, len(bones),
                                           moves.ctypes.data, len(moves), error, len(error))
         if not self.handle:
-            raise RuntimeError(error.value.decode(errors="replace"))
+            raise _failure(error)
         self.reach = np.ascontiguousarray(mesh.positions, "f4")
         self.address, self.count, self.triangles = self.reach.ctypes.data, len(self.reach), rest.triangles
 
@@ -388,6 +396,16 @@ def blend(x, y, k):
     return lamps
 
 
+def _redraw(item):
+    """The poses are already made, including any edits that have not been saved yet."""
+    from studio import matter
+    settings, active, recipes, (method, args, options) = item
+    matter.active.update(active)
+    matter.recipes[:] = recipes
+    with Renderer(**settings) as renderer:
+        return getattr(renderer, method)(*args, **options)()
+
+
 class Renderer:
     """Offscreen Metal renderer. Returns top-down RGB8, or packed P010 for HDR video."""
 
@@ -435,6 +453,9 @@ class Renderer:
         linear = film or self._trace or hdr or scale != "native" or exposure != 0
         flags = int(self._trace) | (2 if self._gi else 0) | (4 if linear else 0) | (8 if hdr else 0)
         flags |= (16 if film else 0) | (32 if subframes>1 else 0)
+        self._settings = dict(width=width, height=height, shadow_size=shadow_size, samples=samples, source=source,
+                              lighting=lighting, gi_samples=gi_samples, scale=scale, hdr=hdr, exposure=exposure,
+                              subframes=subframes, aperture=aperture, focus=focus, bloom=bloom, detail=detail)
         self._lock = RLock()
         self._geometry_key = self._packed = self._uploaded = self._sunlit = None
         self._shadow = shadow_size
@@ -456,7 +477,7 @@ class Renderer:
                                                    source, info, len(info), width, height, flags, bytes(cache))
         name = info.value.decode(errors="replace")
         if not self._handle:
-            raise RuntimeError(name)
+            raise _failure(info)
         self._release = finalize(self, self._lib.ashen_core_close, self._handle)
         self._device = dict(backend="Metal", name=name, samples=samples, shadow_size=shadow_size,
                             lighting=lighting, gi_samples=self._gi, exposure=exposure,
@@ -540,7 +561,7 @@ class Renderer:
             numbers, error = np.array([*paint.numbers, paint.unlit, edge, paint.cutoff >= 0, 0], "f4"), ct.create_string_buffer(1024)
             handle = self._lib.ashen_paint_create(self._handle, pixels, sizes, numbers.ctypes.data, error, len(error))
             if not handle:
-                raise RuntimeError(error.value.decode(errors="replace"))
+                raise _failure(error)
             gone = self._gone
             self._paints[key] = handle, ref(paint, lambda _: gone.append((key, None)))
         return self._paints[key][0]
@@ -554,7 +575,7 @@ class Renderer:
             start, even, rings, error = np.ascontiguousarray(coat.start, "f4"), np.ascontiguousarray(coat.even, "f4"), np.array(coat.rings, np.int32), ct.create_string_buffer(1024)
             handle = self._lib.ashen_worn_create(self._handle, pixels, sizes, len(pictures), start.ctypes.data, even.ctypes.data, rings.ctypes.data, error, len(error))
             if not handle:
-                raise RuntimeError(error.value.decode(errors="replace"))
+                raise _failure(error)
             gone = self._gone
             self._paints[key] = handle, ref(coat, lambda _: gone.append((key, None))), self._lib.ashen_worn_release
         return self._paints[key][0]
@@ -589,7 +610,8 @@ class Renderer:
         grid = records[:, :12].reshape(count, 3, 4)
         grid[:, :, :3] = turns
         grid[:, :, 3] = places
-        finish = np.array([_finish(item.material, item.casts_shadow, getattr(item.mesh, "alive", 0)) for item in items], "f4")
+        from studio.flatten import holds
+        finish = np.array([_finish(item.material, item.casts_shadow, getattr(item.mesh, "alive", 0), holds(item)) for item in items], "f4")
         grid = records[:, 12:24].reshape(count, 3, 4)
         grid[:, :, :3] = np.linalg.inv(turns).transpose(0, 2, 1)
         grid[:, :, 3] = finish[:, :3]
@@ -664,7 +686,8 @@ class Renderer:
         """Start a frame of one frozen pose. Collect it like submit()."""
         # With a closed shutter only the camera sample changes. Expand the
         # refined meshes once, without caching across edits or moving poses.
-        def draw():
+        def draw(away=False):
+            if away: return "still", (scene, camera), dict(shadows=shadows)
             geometry = self._prepare(self._framed(scene,camera),shadows)
             for i in range(self._subframes):
                 output = self._sample(scene, camera, shadows, i, scene.surface_time, geometry)
@@ -681,7 +704,10 @@ class Renderer:
         Up to three frames can be under way. Collect them in any order.
         """
         it, taken = iter(poses), []
-        def draw():
+        def draw(away=False):
+            if away:
+                while len(taken) < self._subframes: taken.append(next(it))
+                return "submit", (taken, frame_time), dict(shadows=shadows)
             last = None
             for i in range(self._subframes):
                 if i == len(taken):
@@ -699,7 +725,8 @@ class Renderer:
         one after. `before` of them come first. A look that is still here from the last picture is not taken again."""
         total = self._subframes
         if not 0<=before<len(looks)<=total<=9: raise ValueError("Use up to nine looks around a frame")
-        def draw():
+        def draw(away=False):
+            if away: return "recall", (looks, before, span, path), {}
             for number,moment,poses in looks:
                 if self._ring.get(number%total,(None,))[0]!=moment:
                     now,later = poses()
@@ -712,7 +739,7 @@ class Renderer:
             output = self._outputs.pop()
             if self._lib.ashen_core_gather(self._handle,output,looks[before][0]%total,before,len(looks),flashes,error,len(error)):
                 self._outputs.append(output)
-                raise RuntimeError(error.value.decode(errors="replace"))
+                raise _failure(error)
             return output
         return self._begin(draw)
 
@@ -738,7 +765,8 @@ class Renderer:
         `within` is the share of the way between them, around its middle, that is exposed.
         """
         (first, a), (last, b) = opening, closing
-        def draw():
+        def draw(away=False):
+            if away: return "sweep", (opening, closing, frame_time), dict(within=within, shadows=shadows)
             geometry = self._pair(first, last, a, b, shadows)
             # Visit the lens in a scattered order. In step with the shutter it
             # would open as time passed and drag the blur to one end.
@@ -970,7 +998,8 @@ class Renderer:
                 finish = records[:,30]
                 if np.any((finish>=32) | ((finish<=-20) & (finish>=-22))):
                     pieces,curves = matter.maps()
-                    if len(pieces)>2048 or len(curves)>16384 or self._lib.ashen_matter(self._handle,pieces.ctypes.data,len(pieces),curves.ctypes.data,len(curves)):
+                    if len(pieces)>2048 or len(curves)>16384 or self._lib.ashen_matter(self._handle,pieces.ctypes.data,len(pieces),curves.ctypes.data,len(curves),error,len(error)):
+                        if error.value: raise _failure(error)
                         raise ValueError("Matter exceeds the Metal texture space. Reuse a piece with a new color or scale")
                     self._rows = len(matter.active)
             status = self._lib.ashen_core_draw(
@@ -985,7 +1014,7 @@ class Renderer:
         if status:
             if output >= 0:
                 self._outputs.append(output)
-            raise RuntimeError(error.value.decode(errors="replace"))
+            raise _failure(error)
         # Retain a reference only when a later sample can reuse this pose.
         if self._packed is geometry or travel is None and i+1<total:
             self._uploaded = geometry
@@ -994,21 +1023,35 @@ class Renderer:
     def _begin(self, draw):
         """Draw a frame and keep how, until its pixels are here. Returns the function that waits for them."""
         with self._lock:
-            frame = [draw, draw(), None]
+            try: frame = [draw, draw(), None]
+            except crew.Refused:
+                if crew.inside or getattr(crew.current, "job", None): raise
+                return cache(partial(self._elsewhere, draw))
             self._flight.append(frame)
             return partial(self._collect, frame)
+
+    def _elsewhere(self, draw):
+        from studio import matter
+        return crew.elsewhere(_redraw, (self._settings, matter.active, matter.recipes, draw(True)))
 
     def _collect(self, frame):
         with self._lock:
             if not self._release.alive:
                 raise RuntimeError("Renderer has been closed")
             if frame[2] is None:
-                frame[2] = self._read(frame[1])
-                if frame[2] is None:
-                    self._again()
-                else:
-                    self._flight.remove(frame)
-                    self._outputs.append(frame[1])
+                try:
+                    frame[2] = self._read(frame[1])
+                    if frame[2] is None:
+                        self._again()
+                    else:
+                        self._flight.remove(frame)
+                        self._outputs.append(frame[1])
+                except crew.Refused:
+                    if crew.inside or getattr(crew.current, "job", None): raise
+                    if frame[2] is None: frame[2] = self._elsewhere(frame[0])
+                    if frame in self._flight:
+                        self._flight.remove(frame)
+                        self._outputs.append(frame[1])
             return frame[2]
 
     def _read(self, output):
@@ -1017,12 +1060,17 @@ class Renderer:
                else np.empty((self.height, self.width, 3), np.uint8))
         error = ct.create_string_buffer(4096)
         status = self._lib.ashen_core_read(self._handle, output, rgb.ctypes.data, error, len(error))
-        if status < 0:
-            raise RuntimeError(error.value.decode(errors="replace"))
+        if status < 0 or status and b"SubmissionsIgnored" in error.value:
+            raise _failure(error)
         if status:
             self._stopped = status, error.value.decode(errors="replace")
             return None
         return rgb
+
+    def _forget(self, shorter):
+        error = ct.create_string_buffer(4096)
+        if self._lib.ashen_core_forget(self._handle, shorter, error, len(error)):
+            raise _failure(error)
 
     def _again(self):
         """Everything still under way was drawn on top of what was stopped, so it is all drawn once more, one frame at a time."""
@@ -1034,7 +1082,7 @@ class Renderer:
                 if tried == 5:
                     raise RuntimeError(f"macOS stopped the graphics chip five times over one frame. Close other heavy work and draw it again. It said: {said}")
                 shorter = shorter or tried > 1 or status == 2     # stopped twice, or too long: send it in shorter stretches
-                self._lib.ashen_core_forget(self._handle, shorter)
+                self._forget(shorter)
                 time.sleep(.25*2**tried)
                 self._uploaded = self._geometry_key = self._packed = None
                 self._ring = {}
@@ -1045,5 +1093,5 @@ class Renderer:
                     break
             self._device["redrawn"] = self._device.get("redrawn", 0)+1
         if shorter:
-            self._lib.ashen_core_forget(self._handle, False)
+            self._forget(False)
             self._uploaded = self._geometry_key = self._packed = None

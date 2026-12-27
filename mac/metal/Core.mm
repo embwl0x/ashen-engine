@@ -210,7 +210,19 @@ struct CoreRenderer {
     Command pending[outputs];
     uint64_t until[outputs];   // the last draw that went into each
     // Every buffer not yet seen to have ended well, in order. An upload remembers what to send again.
-    struct Sent { uint64_t serial; Command cmd; void (^upload)(id<MTLBlitCommandEncoder>); };
+    inline static std::atomic<bool> refused{false};    // macOS refuses the whole process
+    static bool failed(Command cmd) {
+        if (cmd.status != MTLCommandBufferStatusError) return false;
+        NSError *error = cmd.error;
+        if (([error.domain isEqualToString:MTLCommandBufferErrorDomain] && error.code == MTLCommandBufferErrorAccessRevoked)
+            || [error.localizedDescription containsString:@"SubmissionsIgnored"]) refused = true;
+        return true;
+    }
+    struct Sent {
+        uint64_t serial;
+        Command cmd;
+        void (^upload)(id<MTLBlitCommandEncoder>);
+    };
     std::deque<Sent> sent;
     bool split = false;        // send each stretch of a sample by itself, for a frame that was cut off twice
     NSUInteger width, height, samples, outWidth, outHeight;
@@ -570,7 +582,8 @@ struct CoreRenderer {
         });
     }
     void started() {
-        dispatch_group_wait(starting, DISPATCH_TIME_FOREVER);
+        waitFor([&](dispatch_time_t until) { return dispatch_group_wait(starting, until); });
+        ready();
         if (!startFailed.empty()) throw std::runtime_error(startFailed);
     }
 
@@ -586,7 +599,8 @@ struct CoreRenderer {
             throw std::runtime_error("Ray tracing in render passes unavailable. Choose lighting=raster.");
         if (outWidth * outHeight * 3 > device.maxBufferLength)
             throw std::runtime_error("Output exceeds this GPU's buffer limit");
-        queue = [device newCommandQueue];
+        // Uploads, stretches and whole draws share eight slots. Leave room for their callbacks to return.
+        queue = [device newCommandQueueWithMaxCommandBufferCount:2*inFlight];
         check(queue, "Could not create Metal queue");
         ended = [device newSharedEvent];
         check(ended, "Could not create a Metal event");
@@ -779,6 +793,62 @@ struct CoreRenderer {
         return made;
     }
 
+    bool late = false;
+
+    // A refusal on any queue ends the wait on this one too.
+    template<class Try> bool waitFor(Try attempt) {
+        if (!attempt(DISPATCH_TIME_NOW)) return true;
+        auto end = dispatch_time(DISPATCH_TIME_NOW, 600 * NSEC_PER_SEC);
+        while (!refused && !late) {
+            if (!attempt(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC))) return true;
+            late = dispatch_time(DISPATCH_TIME_NOW, 0) >= end;
+        }
+        return false;
+    }
+
+    void ready() {
+        if (refused) throw std::runtime_error("SubmissionsIgnored");
+        if (late) throw std::runtime_error("The graphics chip did not answer for ten minutes");
+    }
+
+    // Hold spare slots until this command ends, or all of them before closing.
+    bool drain(Command cmd = nil) {
+        long held = 0;
+        bool done = waitFor([&](dispatch_time_t until) {
+            if (!cmd && dispatch_group_wait(starting, until)) return 1;
+            while (held < inFlight && (!cmd || cmd.status < MTLCommandBufferStatusCompleted)) {
+                if (dispatch_semaphore_wait(slots, until)) return 1;
+                ++held;
+            }
+            return 0;
+        });
+        while (held--) dispatch_semaphore_signal(slots);
+        return done;
+    }
+
+    bool completed(Command cmd) {
+        if (cmd.status == MTLCommandBufferStatusCompleted && !refused) return true;
+        drain(cmd);
+        bool error = failed(cmd);                      // status may arrive before the callback
+        ready();
+        return !error;
+    }
+
+    // Return the slot if encoding throws before a commit.
+    struct Slot {
+        dispatch_semaphore_t gate;
+        bool held = true;
+        Slot(CoreRenderer &r) : gate(r.slots) {
+            r.ready();
+            held = r.waitFor([&](dispatch_time_t until) { return dispatch_semaphore_wait(gate, until); });
+            if (!held || refused) {
+                if (held) dispatch_semaphore_signal(gate);
+                r.ready();
+            }
+        }
+        ~Slot() { if (held) dispatch_semaphore_signal(gate); }
+    };
+
     // Copies and smaller sizes of pictures. Later work on this queue waits for them by itself.
     using Filled = std::vector<std::pair<Buffer, Texture>>;
     void fill(const Filled &pictures) {
@@ -791,13 +861,20 @@ struct CoreRenderer {
         });
     }
     void upload(void (^encode)(id<MTLBlitCommandEncoder>)) {
+        Slot slot(*this);
         Command cmd = [queue commandBuffer];
         id<MTLBlitCommandEncoder> e = [cmd blitCommandEncoder];
         check(e, "Could not encode pictures");
         encode(e);
         [e endEncoding];
-        [cmd commit];
         sent.push_back({serial+1, cmd, encode});
+        auto gate = slots;
+        [cmd addCompletedHandler:^(Command result) {
+            failed(result);
+            dispatch_semaphore_signal(gate);
+        }];
+        [cmd commit];
+        slot.held = false;
     }
 
     // Up to four pictures of 8-bit RGBA, with every smaller size of each made here.
@@ -1649,24 +1726,29 @@ struct CoreRenderer {
     }
 
     // `whole`: nothing more of this draw is to come, so what it used may be taken for the next once this has ended.
-    void submit(Command cmd, bool whole = true) {
+    void submit(Command cmd, Slot &slot, bool whole = true) {
         auto done = finished;
         auto gate = slots;
         const uint64_t mine = serial;
         auto held = trees;                             // a mesh may leave while the GPU still reads its tree
         auto event = ended;
         if (whole) [cmd encodeSignalEvent:event value:lastEnded = mine];
-        const int turn = ashen::Turns::shared().take();
+        const int turn = ashen::Turns::shared().take(&refused);
+        if (refused) {
+            ashen::Turns::shared().give(turn);
+            throw std::runtime_error("SubmissionsIgnored");
+        }
         [cmd addCompletedHandler:^(Command result) {
             ashen::Turns::shared().give(turn);
             (void)held;
             Worked::shared().add(result.GPUStartTime, result.GPUEndTime);
             if (whole) done->store(mine);
             // A stopped buffer may never reach its signal, and whoever waits for it must not wait for ever.
-            if (whole && result.status == MTLCommandBufferStatusError && event.signaledValue < mine) event.signaledValue = mine;
+            if (failed(result) && whole && event.signaledValue < mine) event.signaledValue = mine;
             dispatch_semaphore_signal(gate);
         }];
         [cmd commit];
+        slot.held = false;
         sent.push_back({mine, cmd, nil});
     }
 
@@ -1678,15 +1760,13 @@ struct CoreRenderer {
         if (broken) throw std::runtime_error("An earlier sample of this film failed on the GPU");
         for (; !sent.empty() && sent.front().serial <= until[output]; sent.pop_front()) {
             Command one = sent.front().cmd;
-            [one waitUntilCompleted];
-            if (one.status == MTLCommandBufferStatusCompleted) continue;
+            if (completed(one)) continue;
             NSString *why = one.error.localizedDescription;
-            said = why.UTF8String;
+            said = why.UTF8String ?: "Core Metal command failed";
             if ([why containsString:@"ImpactingInteractivity"] || [why containsString:@"InnocentVictim"]) return 1;
             if (one.error.code == MTLCommandBufferErrorTimeout) return 2;
             broken = true;
-            check(nil, [why containsString:@"SubmissionsIgnored"] ? "macOS takes no more graphics work from this run after the errors before it. Run the same command again"
-                                                                 : "Core Metal command failed", one.error);
+            throw std::runtime_error(said);
         }
         pending[output] = nil;
         copy(reinterpret_cast<char *>(rgb), readback[output].contents, outWidth * outHeight * 3);
@@ -1696,10 +1776,10 @@ struct CoreRenderer {
     // Drop whatever lost work may have left half made, so that the frames under way can be drawn again. A frame that was
     // stopped twice, or took too long, goes to the chip in shorter stretches.
     void forget(bool shorter) {
+        for (const Sent &one : sent) completed(one.cmd);
         std::deque<Sent> lost;
         lost.swap(sent);
         for (const Sent &one : lost) {
-            [one.cmd waitUntilCompleted];
             if (one.upload && one.cmd.status != MTLCommandBufferStatusCompleted) upload(one.upload);
         }
         for (auto &frame : pending) frame = nil;
@@ -1708,21 +1788,6 @@ struct CoreRenderer {
         aged = true;
         std::memset(sunMatrix, 0, sizeof(sunMatrix));  // the sun's shadows are drawn again
         split = shorter;
-    }
-
-    // Wait for a free slot, and return it if encoding throws before a commit.
-    struct Slot {
-        dispatch_semaphore_t gate;
-        bool held = true;
-        Slot(dispatch_semaphore_t s) : gate(s) { dispatch_semaphore_wait(gate, DISPATCH_TIME_FOREVER); }
-        ~Slot() { if (held) dispatch_semaphore_signal(gate); }
-    };
-
-    ~CoreRenderer() {
-        // Drain work that still reads or fills our memory.
-        dispatch_group_wait(starting, DISPATCH_TIME_FOREVER);
-        for (long i = 0; i < inFlight; ++i) dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
-        for (long i = 0; i < inFlight; ++i) dispatch_semaphore_signal(slots);
     }
 
     // Whether light goes through a thing, from its packed optics.
@@ -1744,6 +1809,7 @@ struct CoreRenderer {
         if (records || !count) {
             plants = metal = coated = glass = sharp = false;
             wet = 0;
+            const bool rain = view[natureCount] > 0 && view[natureCount-10] > .05f; // wet, in the climate
             for (NSUInteger i = 0; i < count; ++i) {
                 const float *o = records + recordFloats*i;
                 plants |= o[30] == -22.f;
@@ -1751,7 +1817,9 @@ struct CoreRenderer {
                 metal |= (o[29] > .3f && o[28] < .85f && o[30] > -.5f) || clears(o[27]); // or glass
                 sharp |= (o[29] > .3f && o[28] < .1f && o[30] > -.5f) || clears(o[27]); // shows in film what mirrors show
                 wet += o[15] > 0 && !(casts[i] & Untraced);
-                coated |= o[15] > 0 && (!reflected || rises(*order[i], o, view[12*4+3]));
+                // Rain leaves pools on ground that holds them, and a pool mirrors as a coat does.
+                const bool pools = rain && o[31] > 1.02f && o[19] <= 0;
+                coated |= (o[15] > 0 || pools) && (!reflected || rises(*order[i], o, view[12*4+3]));
                 if (const Paint *paint = order[i]->shared().paint) { // a model or a picture brings its own finish
                     const float *of = static_cast<const PaintRecord *>(paint->record.contents)->numbers;
                     metal |= of[5] > .3f && of[4] < .85f;
@@ -1773,7 +1841,7 @@ struct CoreRenderer {
             across = texture(colorFormat,width,incoming.height,1,false,MTLTextureUsageShaderWrite);
         }
         const bool rays = (daylight && view[viewBytes/4]>1.f) || view[22*4] > 0 || view[21*4+3] > 0 || metal || coated;
-        Slot slot(slots);
+        Slot slot(*this);
         ++serial;
         const bool known = std::exchange(posed, false); // until this pose is safely encoded
         if (!known) {                                  // the one before may have failed with its trees half made
@@ -1810,8 +1878,8 @@ struct CoreRenderer {
         // A stretch ends here and the next begins, when the frame has to go to the chip in short ones.
         auto stretch = [&] {
             if (!split) return;
-            dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
-            submit(cmd, false);
+            Slot next(*this);
+            submit(cmd, next, false);
             cmd = [queue commandBuffer];
             check(cmd, "No Metal command buffer");
         };
@@ -1857,9 +1925,9 @@ struct CoreRenderer {
             // What a new renderer saw first differed from every later picture of the same moment, unless its first maps of
             // the sun had left the chip before the camera's passes were written down. No order among passes did that.
             if (!std::exchange(begun, true)) {
-                dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
-                submit(cmd, false);
-                [cmd waitUntilCompleted];
+                Slot next(*this);
+                submit(cmd, next, false);
+                completed(cmd);
                 cmd = [queue commandBuffer];
                 check(cmd, "No Metal command buffer");
             }
@@ -1911,8 +1979,7 @@ struct CoreRenderer {
         }
         if (view[22*4+1] > 0 || added & nature) drawLight(cmd, view, result);
         if (keep) {
-            slot.held = false;
-            submit(cmd);
+            submit(cmd, slot);
             posed = true;
             return;
         } else if (integrate) {
@@ -1927,8 +1994,7 @@ struct CoreRenderer {
             result = average;
             // Do not run scaling, grading or readback until the last sample.
             if (output < 0) {
-                slot.held = false;
-                submit(cmd);
+                submit(cmd, slot);
                 posed = true;
                 return;
             }
@@ -1938,7 +2004,7 @@ struct CoreRenderer {
 
     // One picture of a film from the looks around it.
     void develop(int output, int centre, int before, int looks, unsigned flashes) {
-        Slot slot(slots);
+        Slot slot(*this);
         ++serial;
         Command cmd = [queue commandBuffer];
         auto &now = ring[centre];
@@ -2051,8 +2117,7 @@ struct CoreRenderer {
         [compute dispatchThreads:MTLSizeMake(outWidth/block, outHeight/block, 1)
            threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
         [compute endEncoding];
-        slot.held = false;
-        submit(cmd);
+        submit(cmd, slot);
         pending[output] = cmd;
         until[output] = serial;
         posed = true;
@@ -2246,7 +2311,7 @@ extern "C" void ashen_mesh_bounds(const float *const *points, const size_t *coun
 
 // Draw one sample without waiting. The last sample of a frame names an output
 // from 0 to 2, which stays reserved until ashen_core_read collects it.
-extern "C" int ashen_matter(void *handle, const uint8_t *pixels, unsigned count, const float *table, unsigned rows) {
+extern "C" int ashen_matter(void *handle, const uint8_t *pixels, unsigned count, const float *table, unsigned rows, char *error, size_t length) {
     @autoreleasepool {
         auto r = static_cast<CoreRenderer *>(handle);
         auto d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:256 height:256 mipmapped:YES];
@@ -2262,7 +2327,12 @@ extern "C" int ashen_matter(void *handle, const uint8_t *pixels, unsigned count,
             [r->pieces replaceRegion:MTLRegionMake2D(0,0,256,256) mipmapLevel:0 slice:i withBytes:pixels+i*262144 bytesPerRow:1024 bytesPerImage:262144];
         [r->curves replaceRegion:MTLRegionMake2D(0,0,64,rows) mipmapLevel:0 withBytes:table bytesPerRow:1024];
         Texture pieces = r->pieces;
-        r->upload(^(id<MTLBlitCommandEncoder> e) { [e generateMipmapsForTexture:pieces]; });
+        try {
+            r->upload(^(id<MTLBlitCommandEncoder> e) { [e generateMipmapsForTexture:pieces]; });
+        } catch (const std::exception &e) {
+            std::snprintf(error, length, "%s", e.what());
+            return -1;
+        }
         return 0;
     }
 }
@@ -2296,8 +2366,16 @@ extern "C" int ashen_core_gather(void *handle, unsigned output, unsigned centre,
     }
 }
 
-extern "C" void ashen_core_forget(void *handle, int shorter) {
-    @autoreleasepool { static_cast<CoreRenderer *>(handle)->forget(shorter); }
+extern "C" int ashen_core_forget(void *handle, int shorter, char *error, size_t length) {
+    @autoreleasepool {
+        try {
+            static_cast<CoreRenderer *>(handle)->forget(shorter);
+            return 0;
+        } catch (const std::exception &e) {
+            std::snprintf(error, length, "%s", e.what());
+            return -1;
+        }
+    }
 }
 
 // 1 or 2: macOS stopped the frame and `error` says what it said. Forget, and draw it again.
@@ -2316,7 +2394,10 @@ extern "C" int ashen_core_read(void *handle, unsigned output, unsigned char *rgb
 }
 
 extern "C" void ashen_core_close(void *handle) {
-    @autoreleasepool { delete static_cast<CoreRenderer *>(handle); }
+    @autoreleasepool {
+        auto r = static_cast<CoreRenderer *>(handle);
+        if (r && r->drain()) delete r;                 // otherwise keep it until the process ends
+    }
 }
 
 extern "C" unsigned ashen_core_features(char *name, size_t capacity) {

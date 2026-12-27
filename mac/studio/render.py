@@ -324,6 +324,7 @@ class Drawing(Work):
         if settled: scene.settled = settled
         scene, camera = self.seen(scene, camera)
         if "triangles" not in report:
+            if moved := getattr(scene, "moved", None): report["moved"] = moved
             report.update(triangles=sum(drawn(o) for o in scene.objects),
                           objects=sum(getattr(o,"count",1) for o in scene.objects))
             if info:
@@ -788,7 +789,7 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
     report.update(file=str(dest), take=directory.name, machine=machine.told(), elapsed=round(perf_counter()-start, 3))
     receipt = directory/"receipt.json"
     receipt.write_text(json.dumps(report, indent=2)+"\n")
-    result = {k: report[k] for k in ("revision","take","file","elapsed","frames","fps","audio","luma_5_50_95","times")
+    result = {k: report[k] for k in ("revision","take","file","moved","elapsed","frames","fps","audio","luma_5_50_95","times")
               if k in report}
     result["receipt"] = str(receipt)
     if "grasp_summary" in report:

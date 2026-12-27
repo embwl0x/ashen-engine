@@ -4,6 +4,7 @@ import math
 import re
 from . import dynamics, ways, face
 from .grow import KINDS, GROUNDS, SEASONS
+from .motor import MOTORS
 from .nature import VOLUME_SPEC, WATER_SPEC, WEATHER_SPEC
 
 
@@ -161,15 +162,17 @@ TRANSFORM = {"position": XYZ, "rotation": array(number(-36000, 36000)),
 HEX = {"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"}
 from .matter import ROWS, WISH
 MATTER = list(ROWS)
-INVENT = record(dict(like=choice(*MATTER),piece={"type":"string","description":"JPEG or PNG, or bed, split, furrow, smooth, soil, litter, sand, snow, cast, fired, grain, oxide, weave or hide."},across={"type":"number","exclusiveMinimum":0},
-    lay=choice("free","along","laid"),unit=array({"type":"number","minimum":.000001},2,2),joint=POSITIVE,mortar=HEX,grout=choice(*MATTER),color=HEX,angle=ANGLE,
+NAMED = {"type":"string","examples":MATTER}              # any word: one with no row of its own takes the nearest
+INVENT = record(dict(like=NAMED,piece={"type":"string","description":"JPEG or PNG, or bed, split, furrow, smooth, soil, litter, sand, snow, cast, fired, grain, oxide, weave or hide."},across={"type":"number","exclusiveMinimum":0},
+    lay=choice("free","along","laid","heap"),round=UNIT,shift=UNIT,unit=array({"type":"number","minimum":.000001},2,2),joint=POSITIVE,mortar=HEX,grout=choice(*MATTER),color=HEX,angle=ANGLE,
     crystal=POSITIVE,rise=number(-1,1),relief=POSITIVE,contrast=POSITIVE,years=POSITIVE,scale=number(.01,1000),colors=array(HEX,2,4),glow=number(0,16),
-    **dict.fromkeys("roughness metal cracks moss wet dust rust range through veins patina stain peel frost burn bleach".split(),UNIT)))
-INVENT = record(dict(INVENT["properties"],wish={"type":"string"},mix={"anyOf":[choice(*MATTER),INVENT],"description":"Give a second name or piece and its fields."},share=UNIT))
-MADE = {"anyOf":[choice(*MATTER),INVENT], "description":'Try "granite", {"like":"granite","wish":"mossy and old"} or {"piece":"photo.jpg","across":1.2} in metres. Try describe made granite. Give more or less with a field. Wishes include '+", ".join(WISH)+'.'}
+    **dict.fromkeys("roughness metal cracks moss wet dust rust range through veins patina stain peel frost burn bleach drinks".split(),UNIT)))
+INVENT = record(dict(INVENT["properties"],wish={"type":"string"},mix={"anyOf":[NAMED,INVENT],"description":"Give a second name or piece and its fields."},share=UNIT))
+MADE = {"anyOf":[NAMED,INVENT], "description":'Try "granite", {"like":"granite","wish":"mossy and old"} or {"piece":"photo.jpg","across":1.2} in metres. Try describe made granite. Give more or less with a field. Wishes include '+", ".join(WISH)+'.'}
 MATERIAL = {"color": HEX,
             "made":MADE, "top":MADE,
             "wear":{**UNIT, "description":"Dirt, chips and damp, strongest low down and on edges."},
+            "drinks":{**UNIT,"description":"How much rain soaks in. A solid sheds its rain unless this is given: 0 lets water stand on a flat top, as on a roof with no drain."},
             "transmission":{**UNIT,"description":"Glass clarity. Use reflections or gi for refraction through closed geometry."},
             "thickness":{**number(0,.255),"description":"Glass absorption depth in metres, rounded to millimetres. Zero uses traced distance."},
             "brush":{**UNIT,"description":"Strength of directional grooves and elongated highlights on a surface."},
@@ -333,8 +336,9 @@ XY = array(number(-10000,10000),2,2)
 OUTLINE = series(XY,3)
 BAY = either("A part or scene object by name, or change a part with like.",WORD,
              record(dict(plant=XYZ,steam=XYZ,ground={"type":"boolean"},opening={"type":"boolean"},entry={"type":"boolean"},like=WORD,object=WORD,size=METRES,out=number(-10000,10000),up=number(-10000,10000),
-                         turned=series(array({},5,5)),bay=METRES,reveal=number(0,10000),sag=number(0,10000),cut=array(UNIT,3,3),profile=series(XY,2),side=SEED,storey=SEED,at=either("Bay number or middle",WORD,SEED),chance=either("A chance or powers of the local factors",UNIT,{"type":"object","additionalProperties":POSITIVE}),
-                         color=HEX,ink={**WORD,"description":"What a board without a colour is made as: sash, panel or cap."},made=MATERIAL["made"],rhythm=number(1,2147483647,"integer"),boards=series(array({},6,8)))))
+                         turned=series(array({},5,5)),bay=METRES,reveal=number(0,10000),sag=number(0,10000),cut=array(UNIT,3,3),on={"type":"boolean","description":"Only where there is a balcony to stand on."},under={**UNIT,"description":"Left out where the sill lies lower than this share of the storey."},
+                         first={**SEED,"description":"The first storey that has it, 0 for the street."},profile=series(XY,2),side=SEED,storey=SEED,at=either("Bay number or middle",WORD,SEED),chance=either("A chance or powers of the local factors",UNIT,{"type":"object","additionalProperties":POSITIVE}),
+                         color=HEX,ink={**WORD,"description":"What a board without a colour is made as: wall, sash, panel or cap."},made=MATERIAL["made"],rhythm=number(1,2147483647,"integer"),boards=series(array({},6,8)))))
 DISTANCE = number(-10000,10000)
 ATTACH = dict(sign=series(either("A sign or its fields. Try describe sign blade.",WORD,record(dict(
     like=WORD,name=WORD,text=either("Words or a choice of words",WORD,series(WORD,1)),font=WORD,spacing=DISTANCE,
@@ -347,8 +351,9 @@ BAY["anyOf"][1]["properties"]["sign"] = ATTACH["sign"]
 WARE = record(dict(like=WORD,turned=series(array({},2,3),2),cut=series(XY,3),deep=METRES,boxes=series(array({},7,7)),tubes=series(series(XYZ,2)),
                    thick=METRES,at=series(XYZ,1),colors=series(HEX,1)))
 ROOM = either("Room use or fields. Try describe room flat.",WORD,record(dict(like=WORD,bay=METRES,parts=series(BAY),stock=series(series(BAY),1),
+              lives={**series(record(dict(often=POSITIVE,parts=series(BAY),chance={"type":"object","additionalProperties":POSITIVE}))),"description":"Who lives there, dealt out flat by flat in a house with balconies of its own: how often against the others, what they put in the window and on the balcony, and chance as powers of wealth, need, climate, freedom, age and density."},
               hours=either("Opens and closes, or [] when it has closed for good",array(number(0,24),2,2),{"type":"array","maxItems":0}),light=HEX,sign=ATTACH["sign"],blade=ATTACH["sign"],tubes={**series(series(XY,2)),"description":"Its neon drawing. Left out, the first ware is drawn."},
-              name={"type":"string","description":"What the sign says."},wide={**SEED,"description":"Bays one tenant takes."},people=SEED,bright=POSITIVE,walls=HEX,ink={**HEX,"description":"Neon."},
+              name={"type":"string","description":"What the sign says."},wide={**SEED,"description":"Bays one tenant takes."},people={**SEED,"description":"How many are in it at its fullest, half way through its hours. Two more for each are in the street because of it."},linger={**SEED,"description":"How many stand before its door then."},bright=POSITIVE,walls=HEX,ink={**HEX,"description":"Neon."},
               goods={"type":"array","items":{"type":"array","prefixItems":[either("A ware such as mask, an object in the scene, or its form. Try describe ware mask.",WORD,WARE,series(WARE,1)),
                   either("Try window, shelf, table, counter, wall, floor or hung. See describe laid shelf.",WORD,
                       record(dict(like=WORD,up=series(number(0,100),1),at=DISTANCE,deep=METRES,body={"type":"boolean"},hang={"type":"boolean"},gap={**POSITIVE,"description":"Room one takes as a multiple of its width."},turn=DISTANCE))),SEED],"minItems":2,"maxItems":3},
@@ -374,7 +379,7 @@ STYLES = dict(
 DISTRICTS = dict(park=dict(lawn=True,plots=0),square=dict(plots=0),empty=dict(plots=0,paving="#a59a89"),
                  houses=dict(height=18),offices=dict(height=39),towers=dict(height=124))
 TOWNS = dict(city=dict(size=720,height=190,grid=True),village=dict(style="timber",winding=6,spacing=15,trees="birch"),
-             small_town=dict(style="japanese",spacing=11,lamps=True,rows=3),
+             small_town=dict(motor=.8,style="japanese",spacing=11,lamps=True,rows=3),
              old_town=dict(style="timber",spacing=9,width=4,winding=4,rows=4,lamps=True))
 
 # Locations are metres from the centre. A point or a whole waterfront can earn its own streets.
@@ -388,22 +393,15 @@ TOWNS.update(
     harbour=dict(size=320,reasons={"quay":{"at":[[-94,0],[-35,-18],[30,-21],[93,-13]],"weight":2},"market":[0,52],"mill":[73,91]},
         gates={"pass":[-146,155],"road":[161,72],"west":[-170,16]},style=["timber","japanese","timber"],incline=[0,.084],relief=5,
         water=-1.75,shore=["pier","pier",""],roofs=["hip","gable","gable","mansard"],lamps=True,trees=True,spacing=9,colors=["#edd7a7","#d5a46e","#ffedcd","#d78960"],caps=["#983e28","#a9573c","#5e5351","#624c42"]),
-    capital=dict(size=276,reasons={"station":[0,0]},style="skyline",height=47,ruler=1,spacing=16,width=9,paving="#535355",trees=True,lamps=True),
+    capital=dict(motor=.9,size=276,reasons={"station":[0,0]},style="skyline",height=47,ruler=1,spacing=16,width=9,paving="#535355",trees=True,lamps=True),
     camp=dict(size=136,yard=0,years=15,reasons={"fire":[0,0]},style=dict(storeys=[.82],roof="gable",rise=2,parts=["door"],wall="cloth",tiles="cloth",chimney=0,lay=[],depth=5,width=4),
         width=2,kerb=0,spacing=7,relief=2,wealth=.24,caps=["#a16135","#d1aa74","#76704b"],trees=True),
     abbey=dict(size=201,reasons={"cloister":[0,0],"orchard":[-57,45]},style=["gothic","timber"],spacing=16,width=3,trees=True,
         ruler=.81,relief=4,pitch=48,homes=36,caps=["#686055","#7b4839"]),
-    outpost=dict(size=224,reasons={"pit":[-64,-20],"shaft":[57,30]},ruler=.43,relief=10,soil="#a85237",width=7,
+    outpost=dict(motor=.9,size=224,reasons={"pit":[-64,-20],"shaft":[57,30]},ruler=.43,relief=10,soil="#a85237",width=7,
         style=["adobe",dict(like="adobe",roof="dome",rise=4,curve=10,cap="#499995",tiles="rust")],colors=["#efbd85","#e1d7ad"]),
     farm=dict(size=132,homes=1,reasons={"well":[0,0]},width=3,kerb=.5,style="barn",trees=True,yard=18),
-    yard=dict(size=100,homes=1,reasons={"shop":[0,0]},width=6,style="brick",height=12,yard=13,paving="#595655",parking=True))
-
-
-TOWNS["neon"]["flow"] = [dict(like="bicycle",speed=0,seats=[],pedals=[],across=-3.59,gap=31),
-    dict(speed=0,across=3.56,gap=42,wheels=[[0,-.56,.23],[0,.58,.23]],
-         tubes=[[[0,-.56,.23],[0,0,.22],[0,.39,.53],[0,.56,.23]],[[0,.57,.23],[0,.37,1.02]],[[-.27,.37,1.02],[.27,.37,1.02]]],
-         boxes=[["#7b3330",0,-.36,.47,.75,.36,.64],["#201a1c",0,-.31,.43,.69,.64,.73],
-                ["#493c3a",0,.16,.39,.5,.19,.25],["#a34639",0,.43,.41,.13,.24,.85],["#b4aca0",0,.42,.21,.18,.92,1.07]])]
+    yard=dict(motor=1,size=100,homes=1,reasons={"shop":[0,0]},width=6,style="brick",height=12,yard=13,paving="#595655",parking=True))
 
 
 # The largest shop takes the first good frontage by the strongest draw.
@@ -476,12 +474,12 @@ PARTS = dict(
     transom=dict(ink="sash",cut=[.84,.32,.79],boards=[[0,-.04,.555,.84,.08,.47,"pane"],*[[i*.14,.01,.555,.012,.09,.47] for i in range(-2,3)]]),
     slot=dict(cut=[.26,.16,.87],boards=[[0,-.02,.515,.26,.04,.71,"pane"]]),
     ribbon=dict(ink="sash",cut=[.92,.21,.87],boards=[[0,-.02,.54,.92,.04,.66,"pane"],[0,.08,.192,1,.22,.04]]),
-    crate=dict(ground=True,storey=0,at=0,boards=[[0,.44,.091,.27,.71,.18,"#915632"],*[[0,.81,.03+.054*i,.3,.047,.042,"#bb8443"] for i in range(3)]]),
-    planter=dict(ground=True,plant=[.25,.62,.135],boards=[[.25,.62,.071,.22,.38,.14,"#934126"],[.25,.62,.137,.25,.43,.027,"#b15f44"]]),
+    crate=dict(ground=True,storey=0,at=0,boards=[[0,.29,.091,.27,.42,.18,"#915632"],*[[0,.51,.03+.054*i,.3,.047,.042,"#bb8443"] for i in range(3)]]),
+    planter=dict(ground=True,plant=[.25,.27,.135],boards=[[.25,.27,.071,.22,.38,.14,"#934126"],[.25,.27,.137,.25,.43,.027,"#b15f44"]]),
     grate=dict(ground=True,storey=0,side=0,steam=[.39,1.08,.015],at=0,boards=[[.39,1.08,.004,.2,.54,.009,"#34343a"],*[[.39,.88+.081*i,.01,.19,.033,.006,"#756b66"] for i in range(6)]]),
     notice=dict(boards=[[-.385,.024,.54,.152,.033,.18,"#d5c8a2",3],[-.385,.045,.57,.13,.018,.073,"#983d2e",3]]),
-    bin=dict(ground=True,at=0,boards=[[-.31,.51,.128,.22,.58,.25,"#264b40"],[-.31,.51,.258,.25,.62,.036,"#34343a"]]),
-    cooler=dict(at=0,chance=.66,boards=[[.34,.07,.24,.018,.07,.48,"#836653"],[.28,.01,.07,.107,.019,.14,"#766652"],
+    bin=dict(ground=True,at=0,boards=[[-.31,.29,.128,.22,.46,.25,"#264b40"],[-.31,.29,.258,.25,.5,.036,"#34343a"]]),
+    cooler=dict(at=0,under=.2,chance=.66,boards=[[.34,.07,.24,.018,.07,.48,"#836653"],[.28,.01,.07,.107,.019,.14,"#766652"],
         [.06,.22,.092,.41,.48,.16,"#b7afa0"],
         *[[.024,.47,.045+i*.021,.27,.034,.01,"#393938"] for i in range(6)]]),
     arch=dict(boards=[[s*(.27-.24*t*t),.09,.798+.168*t,.064,.2,.069,None,s*t*60]
@@ -522,6 +520,21 @@ STYLES["pier"] = dict(width=2.8,depth=10,storeys=[.12],parts=[],roof="flat",rise
     wall="wood",tiles="wood",cap="#75523a",stack=[dict(offset=[2.65,1,-.91],chance=.76,
     footprint=[[-.79,-2.5],[.79,-2.5],[.98,.9],[0,3],[-.98,.9]],parts=[],storeys=[.68],roof="flat",
     wall="wood",color="#b34623",eaves=.05,rise=.06,lay=[],tiles="wood",cap="#644734")])
+# What is found where a house came down and nobody built one again.
+GAPS = dict(
+    deck=dict(STYLES["concrete"],storeys=[2.7]*3,bay=3.2,color="#a5a39b",cap="#77787a",parts=["level",*(dict(like="parked",rhythm=n,color=c) for n,c in ((3,"#8c2f2b"),(2,"#d5d6d2"),(1,"#3f5566")))],rise=.9,eaves=.02,depth=16,rooms=[]),
+    shrine=dict(rooms=[],storeys=[.15],parts=[],wall="stone",tiles="stone",color="#a09a8c",cap="#9a9486",roof="flat",rise=.03,eaves=0,lay=[],depth=9,stack=[
+        dict(like="japanese",offset=[0,2,.18],width=3.6,depth=3,storeys=[2.3],lift=.6,color="#a8402c",trim="#8c2f22",eaves=1.1,rise=1.7,parts=["lattice","column","beam"],bay=1.8,chimney=0),
+        dict(offset=[0,-3.6,.18],width=2.7,depth=.34,storeys=[.24],lift=2.5,parts=[],color="#b23a26",trim="#b23a26",cap="#2f2b2a",roof="flat",rise=.12,eaves=.34,lay=[],wall="paint",frame="paint",tiles="paint"),
+        *[dict(offset=[x,-1.4,.18],width=.5,depth=.5,storeys=[.9],parts=[],color="#8d887c",cap="#7d796e",wall="stone",tiles="stone",roof="hip",rise=.5,eaves=.16,lay=[],chimney=0) for x in (-1.7,1.7)]]),
+    steps=dict(rooms=[],storeys=[.15],parts=[],wall="stone",tiles="stone",color="#97907f",cap="#8f8877",roof="flat",rise=.03,eaves=0,lay=[],depth=11,stack=[
+        dict(like="stair",width=2.2,offset=[0,-4.9,.05],repeat=17,step=[0,.32,.17]),
+        dict(offset=[0,2.9,.15],width=9,depth=5,storeys=[2.72],parts=[],wall="stone",color="#8b8474",cap="#97907f",tiles="stone",roof="flat",rise=.05,eaves=0,lay=[]),
+        dict(like="timber",offset=[0,3.7,2.92],width=6,depth=3.2,storeys=[2.9],parts=["window","column","beam"])]))
+STYLES.update(GAPS)
+PARTS["level"] = dict(cut=[.95,.29,.95],reveal=.28,boards=[[0,-2.6,.09,1.02,5,.05,"#6d6b66"],[0,-2.6,.96,1.02,5,.05,"#7b7973"],
+    [0,-5.1,.52,1.02,.05,.9,"#4b4a47"],[0,-1.6,.915,.5,.1,.03,"light"]],turned=[])
+PARTS["parked"] = dict(chance=.7,boards=[[0,-2.6,.27,.56,4.1,.23,"#7d868c"],[0,-2.8,.46,.5,2.2,.2,"#1d2226"],[0,-2.8,.565,.46,1.9,.02,"#7d868c"]])
 STYLES = {k:{**HOME,**s} for k,s in STYLES.items()}
 HIGH = dict(width=30,depth=26,height=120,shops=True)
 FRONT = dict(bay=2.2,floor=3.85,opening=[.62,.708],sills=True,mirror=False,small=False)
@@ -536,6 +549,30 @@ STYLES.update(brick=dict(HIGH,terrace=9,wings=.4,front=dict(FRONT,bay=2.75,floor
                          dict(below=72,slim=1.9,styles=[dict(like="glass",crowns=SLABS)]),
                          dict(styles=[dict(like="glass",crowns=[CROWNS[0],*CROWNS,*SLABS[:3],dict(sides=16,twist=1.5),*TALL[3:]])])]))
 TOWNS["city"]["style"] = "skyline"
+# The years as they show in a street: what walls were made of, what one could span with a window, what a balcony was fenced with.
+# Each is laid over the style, so a house keeps whatever its era has no word on.
+for key,eras in dict(
+    concrete=[
+        dict(wall="brick",colors=["#93513d","#a8674c","#7b4a40","#b58a63"],caps=["#5d5a57","#6b4a3f"],opening=[.42,.2,.85],bay=2.3,reveal=.3,trim="#cdc2ac",parts=["window","door","pipe","beam"],balcony="",eaves=.2),
+        dict(wall="plaster",colors=["#d8b888","#c58d6c","#93a596","#d9d2bf","#b36b57","#c9c08f"],caps=["#8a4f3d","#77706a","#9b8f80"],opening=[.5,.19,.82],trim="#ddd6c6",parts=["window","door","pipe","cornice"],balcony="balcony"),
+        dict(wall="concrete",colors=["#a7a59d","#8b8c88","#b3a793"],caps=["#5f7f6b","#7c7d7a","#888074"],opening=[.72,.29,.83],bay=3.3,trim="#8a8a86",balcony="parapet",eaves=.06),
+        dict(wall="clay",courses=[.16,.08],colors=["#dcdad2","#a9bcb8","#c9b79c","#8b5f52","#6f8791"],caps=["#5f7f6b","#8b8b86"],opening=[.62,.3,.82],trim="#e2e0d8",sash="paint",balcony="slats",eaves=.03,rise=.8),
+        dict(wall="concrete",courses=[1.2,1.1],colors=["#3c4246","#d6d5cf","#5d4d43","#8f9698"],caps=["#4a4c4e","#8f908c"],opening=[.86,.07,.88],bay=3,trim="#26292b",sash="paint",reveal=.16,balcony="clear",eaves=.02,rise=.9)],
+    timber=[dict(),
+        dict(colors=["#f0e2c4","#e2c79a","#d9a679","#c9cdb8","#efe9dc"],caps=["#636975","#8c4a36","#6e5a48"],parts=["window","door","column","beam","shutter"]),
+        dict(wall="wood",colors=["#6d4a34","#8a8378","#9c4433","#e3ded0","#5d6f66"],caps=["#4f5359","#6e5a48"],parts=["window","door","column"],balcony=""),
+        dict(wall="brick",colors=["#a65a42","#b97a5a","#8d5546"],caps=["#636975","#8c4a36"],trim="#e3dac6",parts=["window","door","shutter","beam"],roof="hip",opening=[.46,.22,.84],balcony="")],
+    japanese=[dict(colors=["#5b4334","#6e5646","#4a3a30"],trim="#3a2c24"),
+        dict(wall="plaster",colors=["#efe8d8","#d9c08d","#a9563f","#c9b79a"],trim="#4c382c"),
+        dict(wall="plaster",colors=["#e6dfcf","#b9b09c","#8e9a92"],caps=["#485161","#7a4034","#3f5a56"],parts=["window","door","shutter","beam"],roof="gable",eaves=.6,balcony="slats"),
+        dict(wall="clay",courses=[.16,.08],colors=["#d8d4c8","#8fa0a0","#b98f74"],trim="#6a655e",parts=["window","door","brow"],opening=[.62,.28,.82],balcony="parapet")],
+    adobe=[dict(),dict(colors=["#f3ead8","#e9b98a","#d98f63","#f0d9b0"],parts=["window","studded","joist"]),
+        dict(colors=["#f2efe6","#7fa6b8","#e6a58c","#d9c27a"],parts=["window","door","shutter"],opening=[.44,.25,.8]),
+        dict(wall="concrete",colors=["#cbb99a","#b9ab96"],parts=["window","door","pipe"],opening=[.6,.28,.82])],
+    barn=[dict(colors=["#a33d2c","#7c4a32","#8d8a80","#5b4a3c"]),dict(colors=["#d8d2c2","#9a4a34","#6f7a72"])],
+    brick=[dict(colors=["#c07a5e","#a85c46","#8a4b3c"]),dict(colors=["#dc9174","#cda07c","#b56a50"]),dict(colors=["#d9c4a4","#9a6a5a","#7d5247"],trim="#d8d0c0")],
+    stone=[dict(colors=["#d9c6a4","#b9a88e","#c8b8a0"]),dict(colors=["#f8dfbe","#e6d6c0","#cfc6b8"]),dict(colors=["#a9a6a0","#d8d4cc","#8c847a"])],
+    glass=[dict(colors=["#4a4a40","#5c4a3a","#39423f"]),dict(colors=["#377487","#2f5f78","#3f7a78"]),dict(colors=["#5a7f92","#6f8f98","#2c4a5e"])]).items(): STYLES[key]["eras"] = eras
 
 
 ROOMS = dict(
@@ -544,7 +581,7 @@ ROOMS = dict(
                ["balcony",dict(like="garden",chance=.32)],["balcony",dict(like="line",chance=.53)],["curtain"]]),
     # A shop is its trade. Goods are [what, how it is laid out, how many to a bay], and what comes first lies in the window.
     shop=dict(hours=[8,22],bay=4.75,light="#ffd594",parts=["shop","shade","cable"],stock=[["planter"],["notice","crate"],["bench"],[]],
-              goods=[],wide=2,people=2,bright=1,walls="#cdbfa6",sign=["trade"],
+              goods=[],wide=2,people=2,linger=0,bright=1,walls="#cdbfa6",sign=["trade"],
               # What stands there when nobody says what is sold: things any shop could have.
               inside=[[["carton","window"],["carton","shelf"],["pile","shelf"],["till","counter",1]],
                       [["pile","window"],["pile","shelf"],["parcel","table"],["till","counter",1]],
@@ -560,9 +597,23 @@ ROOMS["home"] = dict(ROOMS["shop"],hours=[17,24],light="#ffbb75",parts=["entranc
 PARTS["entrance"] = dict({k:v for k,v in PARTS["door"].items() if k not in ("side","at")},wide="parlour")
 PARTS["parlour"] = dict(storey=0,entry=True,cut=[.6,.24,.8],reveal=.24,boards=[[0,-.03,.52,.6,.06,.56,"shop"],[0,.063,.226,.71,.27,.043],[0,.03,.827,.71,.17,.055],
     *[[x,.019,.52,w,.12,.58,"sash"] for x,w in ((-.31,.034),(.31,.034),(0,.02))],[-.24,-.1,.52,.11,.018,.56,"cloth"],[.25,-.1,.52,.09,.018,.56,"cloth"]])
+# Who lives behind the windows of one flat. A house whose builder decided about balconies deals these out flat by flat:
+# `often` weighs one against the others and `chance` moves that with money, heat, freedom, age and the rest.
+ROOMS["flat"]["lives"] = [
+    dict(often=3,parts=["curtain"]),dict(often=2,parts=["blind"]),dict(often=1.2,parts=["shutter"],chance={"age":1}),dict(often=1.3,parts=[]),
+    dict(often=2.4,parts=["curtain",dict(like="garden",on=True)],chance={"wealth":.4}),
+    dict(often=5,parts=["curtain","line"],chance={"need":1,"climate":1,"freedom":.5}),
+    dict(often=1.2,parts=["blind","bicycle"],chance={"need":.5}),dict(often=1.6,parts=["screen"],chance={"climate":1,"freedom":.5}),
+    dict(often=1.8,parts=[dict(like="glazed",on=True)],chance={"density":1,"freedom":1})]
 PARTS.update(
+    parapet=dict(boards=[[0,.54,.045,.98,1.21,.079],[0,1.1,.2,.98,.09,.29,"wall"],[0,1.1,.352,1,.15,.018],*[[x,.55,.2,.03,1.04,.29,"wall"] for x in (-.475,.475)]]),
+    clear=dict(boards=[[0,.54,.045,.98,1.21,.065],[0,1.1,.21,.95,.022,.25,"#6d8583"],[0,1.1,.342,.98,.05,.016],*[[x,.55,.21,.012,1.06,.25,"#6d8583"] for x in (-.482,.482)]]),
+    slats=dict(boards=[[0,.54,.045,.98,1.21,.079],*[[0,1.09,.12+i*.055,.98,.03,.036] for i in range(5)],*[[x,.54,.23,.024,1.1,.25] for x in (-.478,.478)]]),
+    bicycle=dict(on=True,boards=[[-.02,.86,.2,.36,.03,.012,"#a33b2f"],[.03,.86,.25,.2,.03,.012,"#a33b2f"],[.16,.86,.285,.08,.05,.012,"#201d1b"],
+        *[[x+dx,.86,.14+dz,.19,.03,.016,"#201d1b",a] for x in (-.2,.2) for dx,dz,a in ((0,.095,0),(0,-.075,0),(-.085,.01,90),(.085,.01,90))]]),
+    screen=dict(on=True,boards=[[0,1.13,.62,.94,.02,.5,"cloth"],[0,1.13,.88,.98,.05,.02]]),
     glazed=dict(boards=[[0,.5,.047,.97,1,.09],[0,1,.48,.94,.046,.79,"pane"],
-        *[[x,1.04,.475,.024,.08,.82] for x in (-.47,0,.47)]]),
+        *[[x,1.04,.475,.024,.08,.82] for x in (-.47,0,.47)],[0,.52,.88,.97,1.06,.03],*[[x,.5,.48,.012,.98,.79,"#4f6a75"] for x in (-.476,.476)]]),
     garden=dict(plant=[.09,.74,.27],boards=[[.09,.74,.225,.37,.28,.108,"#954833"]]))
 # What a ware is cut from: a section turned on a lathe [height, radius], a sheet cut to an outline and `deep`, boxes
 # [colour, x, y, width, depth, bottom, top] and tubes, in metres, standing on zero with its face toward -Y. No colour means
@@ -637,10 +688,10 @@ for key,word,light,goods,more in (
         [[.34,.04],[.53,.03],[.57,-.1],[.49,-.2],[.3,-.24]],*[[[x,.16],[x-.04,.28],[x+.035,.41],[x,.55]] for x in (-.23,0,.16)]])),
     ("books","BOOKS","#ffe5bf",[["book","shelf"],["book","table"]],dict(ink="#ff4866",walls="#6a5238",tubes=[[[-.58,.4],[-.3,.38],[0,.23],[.27,.38],[.57,.4],[.57,-.27],[.28,-.3],[0,-.44],[-.3,-.3],[-.58,-.27],[-.58,.4]],
         [[0,.22],[0,-.44]],[[-.45,.17],[-.24,.12],[-.11,.04]],[[.12,-.16],[.31,-.06],[.46,-.04]]])),
-    ("bar","VIN","#ffad80",[["bottle","shelf"],["goblet","counter",6]],dict(ink="#9572ff",hours=[16,2],people=3,bright=.75,walls="#54433b",tubes=[[[-.47,.39],[.47,.39],[0,-.09],[-.47,.39]],[[0,-.09],[0,-.48]],[[-.26,-.48],[.26,-.48]],[[.06,.08],[.36,.57]]])),
+    ("bar","VIN","#ffad80",[["bottle","shelf"],["goblet","counter",6]],dict(ink="#9572ff",hours=[16,2],people=5,linger=6,bright=.75,walls="#54433b",tubes=[[[-.47,.39],[.47,.39],[0,-.09],[-.47,.39]],[[0,-.09],[0,-.48]],[[-.26,-.48],[.26,-.48]],[[.06,.08],[.36,.57]]])),
     ("bakery","PAN","#ffcf95",[["loaf","shelf"],["cake","counter",3]],dict(ink="#ff892a",hours=[6,20],tubes=[[[-.58,-.18],[-.54,.09],[-.38,.28],[-.16,.34],[.29,.33],[.49,.23],[.59,.04],[.59,-.18],[.47,-.26],[-.46,-.26],[-.58,-.18]],
         *[[[x,.28],[x+.1,.11]] for x in (-.34,-.08,.18)]])),
-    ("cafe","CAFE","#ffc98a",[["cake","counter",4],["chair","floor",3],["cup","shelf"]],dict(people=4,hours=[7,23],walls="#8a5b3c")),
+    ("cafe","CAFE","#ffc98a",[["cake","counter",4],["chair","floor",3],["cup","shelf"]],dict(people=4,linger=2,hours=[7,23],walls="#8a5b3c")),
     ("market","MARKET","#fff0cf",[["fruit","table"],["fruit","floor",3],["can","shelf"]],dict(wide=3,people=3,bright=1.4)),
     ("post","POST","#eef0e4",[["parcel","shelf",8]],dict(hours=[8,18],people=2,walls="#b9a24c")),
     ("deli","DELI","#ffe0ae",[["jar","shelf"],["ham","hung",4]],{}),
@@ -650,15 +701,15 @@ for key,word,light,goods,more in (
     ("shoes","SHOES","#fff2dc",[["shoe","shelf"],["shoe","table"]],dict(bright=1.3)),
     ("bikes","BIKES","#eef5ff",[["bicycle","floor",2],["tool","wall",6]],dict(hours=[9,20],wide=3,walls="#8e979b")),
     ("motel","MOTEL","#ffb56a",[],dict(inside=RECEIVED,hours=[0,24],people=1,ink="#ff5a7a",walls="#7d5a42")),
-    ("pizza","PIZZA","#ffb873",[["pizza","counter",3],["can","shelf"]],dict(hours=[11,24],people=4,ink="#ff5a2a",walls="#8c3b2a")),
+    ("pizza","PIZZA","#ffb873",[["pizza","counter",3],["can","shelf"]],dict(hours=[11,24],people=4,linger=4,ink="#ff5a2a",walls="#8c3b2a")),
     ("bank","BANK","#e6efff",[],dict(inside=RECEIVED,hours=[9,17],wide=4,people=2,walls="#a99a80")),
     ("silk","SILK","#ffe9c9",[["cloth","shelf"],["dress","hung",4]],dict(hours=[9,19])),
-    ("lunch","LUNCH","#ffe2ae",[["cake","counter",3],["chair","floor",3]],dict(hours=[7,16],people=4)),
+    ("lunch","LUNCH","#ffe2ae",[["cake","counter",3],["chair","floor",3]],dict(hours=[7,16],people=4,linger=3)),
     ("repair","REPAIR","#e6f0f4",[["tool","wall"],["radio","shelf",9]],dict(hours=[8,18],people=1,walls="#77807f")),
-    ("pasta","PASTA","#ffd59a",[["jar","shelf"],["chair","floor",3]],dict(hours=[11,23],people=4)),
+    ("pasta","PASTA","#ffd59a",[["jar","shelf"],["chair","floor",3]],dict(hours=[11,23],people=4,linger=2)),
     ("radio","RADIO","#ffe6b4",[["radio","shelf"],["radio","table"]],dict(ink="#5cfcef")),
     ("glass","GLASS","#f0f7ff",[["vase","shelf"],["goblet","table"]],dict(bright=1.4,walls="#7e9196")),
-    ("soda","SODA","#d9fbff",[["can","shelf"]],dict(hours=[9,24],ink="#3fd0ff",bright=1.3)),
+    ("soda","SODA","#d9fbff",[["can","shelf"]],dict(hours=[9,24],linger=2,ink="#3fd0ff",bright=1.3)),
     ("photo","PHOTO","#f6f2ff",[["camera","shelf"],["picture","wall",4]],dict(hours=[9,19])),
     ("tailor","TAILOR","#ffe3b8",[["suit","hung"],["cloth","shelf"]],dict(hours=[9,19],walls="#6b5444")),
     ("music","MUSIC","#ffd9a0",[["guitar","wall"],["radio","table",3]],dict(ink="#ffb52e",walls="#7b4a35")),
@@ -689,6 +740,10 @@ STYLE = either("A building name or fields. Try describe building timber.",WORD,
                 width=METRES,depth=METRES,height=METRES,bay=METRES,lift=number(0,10000),parts=series(BAY),
                 roof=either("Name or [height,radius,depth] points in shares",WORD,series(array(number(-10000,10000),2,3),2)),
                 eaves=number(0,10000),rise=number(0,10000),color=HEX,trim=HEX,door=HEX,cap=HEX,awning=HEX,
+                opening={**array(UNIT,3,3),"description":"Its windows as [width,sill,head] in shares of a bay and a storey."},
+                balcony={**either("A balcony by part name or fields, \"\" for none",WORD,BAY["anyOf"][1]),"description":"What its builder hung before the flats above the street: balcony, parapet, clear, slats, or a part of your own. Who lives there puts something on it."},
+                foot=record(dict(wall={},color=HEX,courses=array(number(0,10000),0,2))),
+                eras={"type":"array","items":{"type":"object"},"description":"How this style was built from the oldest years to the newest, as fields that replace its own. colors and caps are lists to pick from."},
                 reveal=number(0,10000),lay=array(number(0,10000),0,2),courses=array(number(0,10000),0,2),chimney=UNIT,
                 wall={},frame={},sash={},tiles={},age=UNIT,broken=UNIT,grown=UNIT,abandoned=UNIT,
                 shops={"type":"boolean"},fill=record(dict(wall={},color=HEX)),
@@ -697,7 +752,7 @@ STYLE = either("A building name or fields. Try describe building timber.",WORD,
                 sides=SEED,twist=number(-10000,10000),taper=UNIT,fins=UNIT,rake=UNIT,shift=UNIT,spire=UNIT,braces=SEED,
                 tiers=series(record(dict(below=METRES,slim=METRES,styles=series({},1)),"styles")),crowns=series({"type":"object"}))))
 BLOCK = either("A district or fields for just this address.",WORD,
-               record(dict(**ATTACH,**LIFE,years=DISTANCE,kind=WORD,like=WORD,style=STYLE,color=HEX,seed=SEED,height=METRES,name=WORD,
+               record(dict(**ATTACH,**LIFE,years=DISTANCE,variation=UNIT,kind=WORD,like=WORD,style=STYLE,color=HEX,seed=SEED,height=METRES,name=WORD,
                            plots=SEED,paving=HEX,lawn={"type":"boolean"})))
 STREET = series(array(number(-10000,10000),2,3),2)
 ACT = {"type":"string","pattern":".+","description":"A move, or a clip name for a model."}
@@ -713,6 +768,14 @@ def several(item):
 
 
 WORD, CM = {"type":"string"}, number(-10000,10000)
+TWO = array(number(0,100),2,2)
+VEHICLE = {"anyOf":[choice(*MOTORS),record(dict(
+    **{k:METRES for k in ("length","width","height","wheel","axles")},**{k:number(-20,20) for k in ("nose","low","cowl","deck","lean")},
+    bonnet={**TWO,"description":"Height at the nose and at the glass."},boot={**TWO,"description":"Height at the end and at the glass."},
+    belt={**TWO,"description":"Height of the line under the windows, in front and behind."},screens={**TWO,"description":"How far the front and rear glass run back and forward. Short is steep."},
+    posts=array(number(-20,20),0,24),taper=UNIT,soft=number(0,3),bright={**UNIT,"description":"Chrome. Above .6 it has bumpers of it."},spokes=number(0,40,"integer"),
+    doors=number(0,2,"integer"),lamps=choice("slim","round"),sign=choice("TAXI","route"),checks={"type":"boolean"},panes=number(1,24,"integer"),like=choice(*MOTORS)))],
+    "description":"A name, or a row in metres such as {\"like\":\"saloon\",\"height\":1.3,\"length\":5.2}. y=0 is between the axles. `cowl` is where the windscreen meets the bonnet, `deck` the length of the boot lid and `posts` where the side glass is divided."}
 DYE = {"anyOf":[HEX,several(HEX)],"description":"A colour or colours to pick from."}
 CLOTH_PANEL = record(dict(around={**several(WORD),"minItems":2,"description":"Wrap the skin along joints from top to hem, such as upperarm_l, lowerarm_l, hand_l."},path={**several(XYZ),"minItems":2},length=CM,fall=XYZ,on=WORD,
     outline={**several(XYZ),"minItems":2,"description":"Flat [drop,left,right] rows in cm from 0 down."},
@@ -781,7 +844,8 @@ CROWD = {
     "toward": {"anyOf":[SPOT,{"type":"string"}],"description":"Face a point or named object."},
     "cast": {**array(ACTOR,1,32),"description":"Omit for 24 sculpted adults. Mix numbers 0 to 23, person settings and names of sculptures or models. Try [0,6,17] for a bag, phone and backpack."}}
 FLOW = either("A vehicle or its parts. See describe flow cart.",WORD,record(dict(
-    like=WORD,street=WORD,across=CM,speed=CM,gap=METRES,boxes=series(array({},7,7)),wheels=series(XYZ),
+    like=WORD,street=WORD,across=CM,speed=CM,gap=METRES,boxes=series(array({},7,7)),shells=series(array({},3,12)),wheels=series(array(CM,3,4)),hold=XY,car=either("A kind of car or several to choose from.",VEHICLE,series(VEHICLE,1)),paint=several(HEX),do=WORD,
+    often=number(0,100),stands=number(0,100),motor={"type":"boolean"},wide=METRES,hours=array(CM,2,2),
     seats=series(array(CM,3,4)),pedals=either("Crank or [] to park",array(CM,4,4),array(CM,0,0)),who=WHO,hull=OUTLINE,tubes=series(series(XYZ,2)))))
 DRAW = either("Place a draw at XY or along a line of XY pairs.",XY,series(XY,2))
 TOWN = either("A settlement name or fields. Try describe town harbour.",WORD,
@@ -795,12 +859,14 @@ TOWN = either("A settlement name or fields. Try describe town harbour.",WORD,
                           years=CM,age=UNIT,broken=UNIT,grown=UNIT,abandoned=UNIT,
                           width=METRES,spacing=METRES,kerb=number(0,1000),paving=HEX,ground={**WORD,"description":"Earlier mesh. Defaults to the last land."},extend=number(0,10000),water=CM,shore=series(STYLE),edge=series(STYLE),trees={},lamps={"type":"boolean"},
                           walkers=record(dict(who=WHO,cast=CROWD["cast"],do=ACTS)),flow=either("Traffic on streets",FLOW,series(FLOW)),
-                          trams={"type":"boolean"},canal={"type":"boolean"},sides=series(number(-1,1,"integer")),
-                          colors=series(HEX,1),variation=UNIT,plots=SEED,terrace=number(-10000,10000))))
+                          motor={**UNIT,"description":"How much of what drives and parks has a motor. 0 is a town of carts and bicycles. Default is its technology."},trams={"type":"boolean"},canal={"type":"boolean"},sides=series(number(-1,1,"integer")),
+                          colors=series(HEX,1),variation={**UNIT,"description":"How far neighbours differ, from 0 for all alike to 1 for no two alike. .5 when nobody says. Each plot has its own width, owner, money, year and what was changed since."},
+                          gaps={"type":"array","items":STYLE,"description":"What stands on a plot where no house was built again. [] for none."},plots=SEED,terrace=number(-10000,10000))))
 CHANGE = record({"who":WHO,"position":SPOT,"heading":number(-3600,3600),"do":ACT,"cast":ACTOR,"toward":CROWD["toward"]})
 CITY = {
     "town":TOWN,
-    "people": {**number(0,2),"description":"People on the pavement, from 0 to 2. Default 1."},
+    "bustle": {**number(0,4),"description":"One number for how full the streets are, on foot and on wheels. 1 is what the hour and the shops bring, 2 twice that, 0 empties them."},
+    "people": {**number(0,2),"description":"People on the pavement whatever the hour, from 0 to 2."},
     "blocks": {"type":"object","additionalProperties":BLOCK,"description":'Changes by column,row from the centre. East and north are positive. Use 0,0 for one block. Skip zero on larger grids unless square is true. Try {"1,1":"park","-1,1":{"kind":"houses","style":"brick"}}.'},
     "size": {**METRES,"description":"Width of the city in metres. Default 720."},
     "height": {**METRES,"description":"Height of the skyline in metres. Default 190."},
@@ -808,6 +874,81 @@ CITY = {
     "wet": {"type":"boolean","description":"Wet asphalt: streaks on the film, sharp puddles in ruts and gutter. world.wet from 0 to 1 says how wet."},
     "snow": {"type":"boolean","description":"Snow on roofs and pavements, tracks on wet streets."},
     "square": {"type":"boolean","description":"Leave the middle block free among its neighbours. Use size 196 or more for nine blocks. Its pavement stands at z = 0.16."}}
+# What a field of a town is and in what, with a value to copy. Said when somebody asks for it, so that it costs nothing in the
+# schema. Where that already says it there is only the value. SAID has a value for each field of the city itself.
+TOLD = dict(
+    like=("The town to start from. Everything else changes it.","neon"),
+    style=("What the houses are built like: a building style by name, a row of your own, or a list to mix.",["timber","brick"]),
+    streets=("Streets by name, each a line of [x, y] or [x, y, z] points in metres from where the town stands. Houses line both sides: mill+ is the left bank along the points, mill- the right.",{"mill":[[-36,0],[0,5],[36,-2]]}),
+    width=("Width of the road in metres, without its pavements. 6 when nobody says. Two cars pass from about 5.5.",7),
+    kerb=("Width of the pavement on each side in metres. 1.35 when nobody says, 0 for none.",2.4),
+    spacing=("Width of a plot along the street in metres, on average. 11 when nobody says.",9),
+    plots=("How many plots a street has on each side, in place of spacing.",6),
+    sides=("Which sides of a street are built on, looking along its points: 1 is left, -1 right.",[1]),
+    paving=("Colour of the road, in hex.","#504a44"),
+    trees=("Trees along the street: true, a plant by name or a row of your own.","birch"),
+    lamps=("Street lamps at the kerb, lit at night.",True),
+    trams=("Rails in the road, and trams on them.",True),
+    canal=("Water in place of the road, with walks beside it.",True),
+    through=("Lines across the town, in metres, and what changes on the plots they touch.",[{"line":[[-38,0],[38,0]],"set":{"style":"adobe"}}]),
+    rows=("How many parallel streets there are, when none are given by points.",3),
+    radial=("How many streets leave the middle like spokes, when none are given by points.",5),
+    winding=("How far in metres a street swings from side to side.",4),
+    terrace=("How many metres each parallel street lies above the one before.",3),
+    extend=("How many metres a street runs on past its last plot.",40),
+    reasons=("Why people come here: names with a point [x, y] or a line of points in metres. Paths to them wear into streets.",{"well":[0,0],"quay":[[-40,-20],[40,-16]]}),
+    gates=("Where the roads out of town begin, by name, as [x, y] in metres.",{"pass":[0,100]}),
+    population=("How many people live here. Four to a home.",220),
+    homes=("How many homes there are, in place of population.",40),
+    ruler=("How straight the streets were laid out, from 0 for trodden paths to 1 for a grid.",.8),
+    pitch=("Metres from one street to the next where a town grew by itself. 3.6 plots when nobody says.",32),
+    spokes=("Streets run to the middle like the spokes of a wheel, this many, with rings between them.",7),
+    slope=("How much people hate to climb, as a cost. 22 when nobody says, 0 for not at all.",40),
+    altitude=("How much people stay low, as a cost for each metre above the lowest ground.",.2),
+    damp=("How much people keep off wet ground, as a cost. 3 when nobody says.",6),
+    avoid=("Circles the streets keep out of, as [x, y, radius] in metres.",[[20,0,8]]),
+    periods=("What was built from a given year of the town on: years with a building style.",{"80":"brick","206":"glass"}),
+    size=("How far the town and its land reach across, in metres. 120 when nobody says.",160),
+    height=("How tall the houses are in metres, roof and all. The style decides when nobody says.",18),
+    years=("How long ago the street was built, in years. It wears walls and paving. Below zero it has stood empty that long.",40),
+    age=("How worn everything is, from 0 for new to 1. years says the same in years.",.6),
+    broken=("How much is broken, from 0 to 1.",.4),
+    grown=("How far plants have climbed the houses, from 0 to 1.",.5),
+    abandoned=("How long nobody has lived here, from 0 to 1. Everything ages, breaks and grows over.",.8),
+    wealth=("Money, from 0 for poor to 1 for rich and more. .54 when nobody says. It decides upkeep, storeys and what is new.",.2),
+    above=("Money on the top floors, where wealth is that of the street floor.",1),
+    density=("How close people live, from 0 to 1. Balconies, bins, wires and tall houses come with it.",.9),
+    trade=("How much of the street floor is shops, from 0 to 1.",1),
+    technology=("How much of the houses is machines, from 0 to 1: air conditioners, wires, aerials, motors in the street.",.9),
+    neon=("How often a shop hangs out a lit sign, from 0 to 1.",1),
+    climate=("How hot it is all year, from 0 to 1. .61 when nobody says. Heat brings shutters, balconies and coolers.",.9),
+    law=("How strictly building is regulated, from 0 to 1. .35 when nobody says.",.8),
+    hour=("The hour of the day from 0 to 24, for what is open. s.world(hour=) sets it for the light as well.",22),
+    wet=("Wet roads that mirror the lights.",True),
+    rooms=("What each floor is used for, from the street up. The last repeats. A list on a floor is a choice for each house.",["shop","flat"]),
+    sign=("Signs on every house, by name or as rows of your own. [] for none.",["blade"]),
+    stack=("What stands on the roofs, by name or as rows of your own.",["shed"]),
+    colors=("Colours of the walls to choose from, in hex.",["#d8b888","#93a596"]),
+    caps=("Colours of the roofs to choose from, in hex.",["#8a4f3d","#55606a"]),
+    roofs=("Shapes of roof to choose from.",["hip","gable"]),
+    corner=("What stands on the corners of a town that grew by itself: a building style.","brick"),
+    back=("What stands behind the houses: a building style.","barn"),
+    yard=("Depth of the yard behind each house in metres.",9),
+    parking=("Parking spaces and bins in the yards.",True),
+    grade=("How steep a road out of town may be, in metres of climb per metre along it. .14 when nobody says.",.08),
+    incline=("How the land leans when no ground is given: metres up per metre toward +X and toward +Y.",[0,.12]),
+    relief=("How hilly the land is when no ground is given, in metres.",4),
+    ground=("What the town stands on: an earlier land or mesh by name. In Python also a function of x and y that gives height. The last land when nobody says.","hills"),
+    water=("Height of the water in metres. The land gives its own.",-1.2),
+    shore=("What stands at the waterline: building styles, with \"\" for a gap.",["pier","",""]),
+    edge=("What the last plots of a street mix in: building styles, with \"\" for a gap.",["barn",""]),
+    fields=("Colours of the fields round the town, in hex.",["#625f36","#83793f"]),
+    soil=("Colour of bare ground, in hex.","#7a6a4c"),
+    walkers=("Who the people in the street are.",{"who":"winter"}),
+    flow=("What drives, in place of the usual traffic: a name, a row of your own or a list.","cart"),
+    grid=("City blocks with traffic lights in place of streets by name.",True),
+    hall=("","barn"),trades=("",["IRON","SALT"]),only=("",True),variation=("",1),gaps=("",[]),motor=("",0),bank=("","meadow"))
+SAID = dict(town="harbour",bustle=2,people=1.5,traffic=.5,blocks={"1,1":"park"},size=300,height=90,wet=True,snow=True,square=True)
 LEAF = {"anyOf":[{"type":"string"},{"type":"object","properties":{"outline":array(array(UNIT,2,2),2,2147483647),"through":UNIT}}],
         "description":"A name or a row with outline pairs [along,half width], fold, curl, veins, thickness and through."}
 BUD = dict(whorl={"type":"integer","minimum":1,"description":"Leaves at one bud. Try 1 for alternate or 2 for opposite."},
@@ -836,7 +977,7 @@ TOWN["anyOf"][1]["properties"]["bank"] = either("Ground name or a row of plants 
     record(dict(like=WORD,made=MADE,detail=METRES,pieces=series(PIECE))))
 TRAIL = record({"points":array(array(number(-3.4e38,3.4e38),2,2),2,2147483647),"width":METRES},"points")
 LAYER = {"type":"object","properties":{"made":MATERIAL["made"],"path":TRAIL,"fields":{**POSITIVE,"description":"Field width in metres, as in farmland."},
-         "furrow":{**POSITIVE,"description":"Spacing in metres, by default .68."},"crops":series(HEX,1),"relief":number(0,3.4e38),"pieces":array(PIECE,0,2147483647)},
+         "furrow":{**POSITIVE,"description":"Spacing in metres, by default .68."},"crops":series(HEX,1),"drinks":{**UNIT,"description":"How much of the rain soaks away. Water stands where it is 0."},"relief":number(0,3.4e38),"pieces":array(PIECE,0,2147483647)},
          "description":"Relief in metres. Set wave for ripples or cells for hexagons. A path wears a strip through the layer. Each piece takes plant or object and density."}
 GROUND = {"anyOf":[choice(*GROUNDS),{"type":"object","properties":{**LAYER["properties"],"like":choice(*GROUNDS),"layers":array(LAYER,1,2147483647)}}],
           "description":"Try farmland or a row with fields in metres and crops in hex. Give like, detail and layers from below. Each has made, relief and pieces with plant or object, density per square metre, size, patch, slope, height, near, away, damp, shade, path or shore in metres above water."}
@@ -846,7 +987,6 @@ COVER = {**record({"on":{"type":"string"},"count":number(1,2147483647,"integer")
                    "height":array(number(-1e9,1e9),2,2),"size":array(number(.001,100),2,2),"seed":SEED,
                    "lean":UNIT,"clumps":UNIT,"near":DISTANCE,"away":DISTANCE},"on"),
          "description":"Scatter copies on a named surface. Try count sites, slope in degrees, height in world metres. Lean 1 follows the slope. Plants mix eight forms. High on a mountain trees thin out."}
-MOTORS = ("car","taxi","van","bus")
 PAIR = array({"type":"number"},2,2)
 FORM = record(dict(water={"type":"number","description":"Water level in metres from the slope before the cut. Try height=-.6 and water=-.15."},at=PAIR,path=series(PAIR,2),profile=series(PAIR,2),mix={"type":"boolean"},below={"type":"boolean","description":"Shape the underside above base."},radius=POSITIVE,height={"type":"number"},bend={"type":"number"}))
 LAND = either("Try alps, brook, falls or a row. Describe land brook for a stream bed in metres.",WORD,record(dict(like=WORD,
@@ -873,7 +1013,7 @@ OBJECT = {"land":LAND,**TRANSFORM, **PLANT, "ground":GROUND, "cover":COVER, "mat
                    "description":"How a figure or sculpture holds itself, on top of what it does. A joint takes XYZ degrees: arm for its first joint, arm.1 for the next, arm.* to bend it evenly. An arm, a leg or the body can be put somewhere instead: left_arm {\"at\": [30, -30, 120], \"palm\": [0, 0, 1]} brings that hand there, in centimetres as the figure stands: x to the right in front view, y away, z up. A list goes from pose to pose, each reached `at` its second."},
           "life": {**UNIT, "description":"How much a figure or sculpture with bones breathes, blinks and shifts while it stands. 0 holds it still."},
           "lit": {"type":"boolean", "description":"Light a figure with the scene instead of showing the picture's own light."},
-          **ATTACH, "style": STYLE, "color": MATERIAL["color"], "kind": {**PLANT["kind"],"anyOf":[choice(*KINDS,*MOTORS),GROW]},
+          **ATTACH, "style": STYLE, "color": MATERIAL["color"], "kind": {**PLANT["kind"],"anyOf":[choice(*KINDS,*MOTORS),GROW,VEHICLE["anyOf"][1]]},
           **LETTERING, **PANEL, **{k:v for k,v in CITY.items() if k not in ("size","height")},
           "depth": {**number(0,100), "description":"For text a share of size, default 0.12. For a picture metres, default 0.004. For a building the style gives the default."},
           "break": {"anyOf":[number(0,60),record({"at":number(0,60),"hit":XYZ},"at")],
@@ -906,7 +1046,7 @@ WORLDS = {
 WORLD = dict(like=WORD,hour=LIGHT["time"],day=ANGLE,latitude=number(-90,90),longitude=ANGLE,tilt=ANGLE,
              sky={"anyOf":[record(LIGHT),WORD],"description":"A sky name or the fields of light."},
              wind=LIGHT["wind"],clouds=UNIT,haze=UNIT,temperature=ANGLE,rain=UNIT,since=POSITIVE,
-             years=ANGLE,garland=series(HEX,1),people=POSITIVE,traffic=POSITIVE,lights=POSITIVE,**dict.fromkeys(SEASONS["summer"],UNIT))
+             years=ANGLE,garland=series(HEX,1),bustle={**number(0,4),"description":"How full every town's streets are, on foot and on wheels. 1 is what the hour and the shops bring, 2 twice that, 0 empties them."},people=POSITIVE,traffic=POSITIVE,lights=POSITIVE,**dict.fromkeys(SEASONS["summer"],UNIT))
 SCENE = record({
     "world":{"anyOf":[WORD,dict(record(WORLD),additionalProperties={})],
              "description":"One place and time. Try storm, or give hour, day, wind, temperature, rain, years and your own fields. Describe world storm for a row."},
@@ -1072,7 +1212,7 @@ def check(data, where=None, apart=()):
                 raise Problem(path+".material","Missing required field")
             data["objects"][name] = item = dict(item,material=next(iter(data["materials"])))
         if "kind" in item:
-            validate(item["kind"],PLANT["kind"] if item["shape"]=="plant" else choice(*MOTORS),path+".kind")
+            validate(item["kind"],PLANT["kind"] if item["shape"]=="plant" else VEHICLE,path+".kind")
         if "material" in item and item["material"] not in data["materials"]:
             raise Problem(path + ".material", "Choose " + ", ".join(data["materials"]))
         if item["shape"]=="city":

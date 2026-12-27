@@ -28,6 +28,7 @@ from types import SimpleNamespace
 
 import moderngl as gl
 import numpy as np
+from PIL import Image
 
 from gl import create_standalone_context, describe
 from studio.flatten import BATCH, flatten
@@ -62,9 +63,12 @@ ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "
 LOCAL = " 3f", ("local",)  # for city surfaces and hooks that read in.local
 DATA = " 4f", ("data",)  # the numbers of each copy
 UNITS = dict(shadowMap=0, slopeMap=1, mirrorMap=2, lampMap=16, paintMap=17, litMap=18, depthMap=19, thickMap=20,
-             finishMap=21, normalMap=22, glowMap=23, paletteMap=24, tintMap=27, paintAO=28, pieces=5, curves=6)
+             dataMaps=21, glowMap=23, tintMap=27, pieces=5, curves=6)
 GL_CLAMP_TO_EDGE, GL_MIRRORED_REPEAT = 33071, 33648
-PAINT_MAPS = ("paintMap", "finishMap", "normalMap", "glowMap", "paintAO")
+# A GPU may offer a shader only 16 pictures, so finish, normal and occlusion go up as the layers of one.
+PAINT_MAPS = ("paintMap", "dataMaps", "glowMap")
+# Rows of paint a draw may pick from, as many as the smallest uniform block holds, and where that block is bound.
+PALETTE_ROWS, PALETTE_AT = 340, 3
 
 
 GLASS_UNITS = dict(nearTiles=25, wideTiles=26)
@@ -467,6 +471,14 @@ def _palette(paints, limit):
             for k in group:
                 rows[id(paints[k])] = (len(rows), group[0])
     return rows
+
+
+def _layers(maps):
+    """Data maps as the layers of one texture, all of the largest size. A map that is missing is white."""
+    size = max((a.shape[1::-1] for a in maps if a is not None), key=lambda s: s[0]*s[1], default=(1, 1))
+    layers = [np.full((size[1], size[0], 4), 255, "u1") if a is None else
+              a if a.shape[1::-1] == size else np.asarray(Image.fromarray(a, "RGBA").resize(size, Image.BILINEAR)) for a in maps]
+    return (*size, len(layers)), 4, np.ascontiguousarray(np.stack(layers))
 
 
 def _paint_runs(keys, chosen, starts, sizes):
@@ -896,6 +908,8 @@ class Renderer:
             self.programs[name] = self._keep(program)
             if program.get("CoreView", None) is not None:
                 program["CoreView"].binding = 0
+            if program.get("PaintRows", None) is not None:
+                program["PaintRows"].binding = PALETTE_AT
             _set(program,"skyRows",29)
             _set(program,"skyMap",15)
             for uniform, unit_ in GLASS_UNITS.items():
@@ -944,11 +958,15 @@ class Renderer:
             if paint is None or id(paint) in slots:
                 continue
             keys = slots[id(paint)] = []
-            for i, image in enumerate(paint.pictures):
+            data = (*paint.pictures[1:3], paint.pictures[4] if len(paint.pictures) > 4 else None)
+            # The layers share one sampler, that of the first map there is.
+            first = next((i for i, a in zip((1, 2, 4), data) if a is not None), 1)
+            for i, image in ((0, paint.pictures[0]), (first, data), (3, paint.pictures[3])):
                 key = None
                 if image is not None:
-                    owner = paint if image.flags.writeable else None
-                    base = id(image), i in (0, 3), id(owner)
+                    maps = image if i not in (0, 3) else (image,)
+                    owner = paint if any(a is not None and a.flags.writeable for a in maps) else None
+                    base = tuple(map(id, maps)), i in (0, 3), id(owner)
                     settings = paint.samplers[i]
                     # A single upload needs mipmaps if any slot uses them.
                     if base not in primary or primary[base][2] in (gl.NEAREST, gl.LINEAR):
@@ -1224,7 +1242,7 @@ class Renderer:
         if any(paints):
             owner = np.repeat(np.arange(len(items)), counts)
             if self._batch_paint and len(paints) > 1:
-                palette = _palette(paints, self.ctx.info["GL_MAX_TEXTURE_SIZE"])
+                palette = _palette(paints, PALETTE_ROWS)
             multiple = any(getattr(item.mesh, "map_uv", None) is not None for item, _ in items)
             extra = np.zeros((len(vertices), 11 if multiple else 3), "f4")
             # A swarm repeats the same UV and vertex color rows. Expand
@@ -1305,7 +1323,9 @@ class Renderer:
         if paint_keys is not None:
             light &= paint_keys < 0
         glass, shiny = glass & ~light, shiny & ~light
+        smoky = np.repeat([hasattr(item.mesh, "smoke") for item, _ in items], counts).astype(bool)
         geometry = SimpleNamespace(vertices=vertices, extra=extra, starts=starts, sizes=sizes, casts=casts, light=light, glass=glass, shiny=shiny, untraced=untraced,
+                                   smoky=smoky,
                                    city=city, grow=grow, matter=np.repeat(made,counts) if matter else None, local=local, data=data, nature=nat,
                                    paint=paint_keys, paints=paints, palette=palette, palette_keys={k for _, k in palette.values()},
                                    caster_paint=caster_paint, spheres=spheres, sun=sun,
@@ -1395,8 +1415,9 @@ class Renderer:
 
         sky = getattr(scene,"atmosphere",())
         if len(sky) and getattr(scene,"daylight",0) and len(rows:=_town_lamps(scene)):
+            town = len(sky)-10                       # where the lamps of a town begin, counted from one, behind the rows of the weather
             sky = np.vstack((sky,rows))
-            sky[10,2] = len(sky)-11-len(rows)+1
+        else: town = 0
         if len(sky)>11:
             n = len(sky)-11
             height = (n+1023)//1024
@@ -1417,7 +1438,7 @@ class Renderer:
             state = getattr(scene,"world",{})
             values[AT.sun+1:AT.sun+3] = [(*state.get("wind",(0,0)),state.get("wet",0),state.get("snow",0)),
                                          (state.get("hour",12),state.get("day",172),state.get("temperature",20),state.get("rain",0))]
-            values[-1] = getattr(scene,"daylight",0),state.get("years",0),state.get("lights",1),state.get("wet",0)
+            values[-1] = getattr(scene,"daylight",0),state.get("years",0),state.get("lights",1),town
             if len(sky): values[-12:-1] = sky[:11]
             values[AT.room] = len(lamps), getattr(scene, "air", 0), look, self._air_order[i]
             values[AT.level:AT.lamps] = levels
@@ -1488,11 +1509,11 @@ class Renderer:
 
         self._load_paints(geometry.paints)
         if geometry.palette:
-            table = np.empty((len(geometry.palette), 12), "f4")
+            table = np.zeros((PALETTE_ROWS, 12), "f4")
             for paint in geometry.paints:
                 if id(paint) in geometry.palette:
                     table[geometry.palette[id(paint)][0]] = paint.numbers[:12]
-            self._palette = own(ctx.texture((3, len(table)), 4, table, dtype="f4"))
+            self._palette = own(ctx.buffer(table))
         self._vaos = {}
         # ModernGL takes contiguous arrays through the buffer protocol.
         # Keep them until all VAOs succeed so a failed upload can be retried.
@@ -1516,9 +1537,9 @@ class Renderer:
                 for base_n, mask in (("surface city",geometry.city), ("surface land",geometry.land), ("surface matter",geometry.matter), ("surface grow",geometry.grow)):
                     if mask is not None:
                         self._vaos[base_n+" nature"] = own(ctx.vertex_array(self._program(base_n+" nature", "surface.vert", "surface.frag"), content, skip_errors=True))
-                if self._screen and (geometry.glass.any() or geometry.light.any()):
+                if self._screen and (geometry.glass.any() or geometry.light.any() or geometry.smoky.any()):
                     self._vaos["surface glass nature"] = own(ctx.vertex_array(self._program("surface glass nature", "surface.vert", "surface.frag"), content, skip_errors=True))
-            if self._screen and (geometry.glass.any() or geometry.light.any()):
+            if self._screen and (geometry.glass.any() or geometry.light.any() or geometry.smoky.any()):
                 self._vaos["surface glass"] = own(ctx.vertex_array(self._program("surface glass"), content, skip_errors=True))
             if geometry.glass.any():
                 for name in ("thick", *(("tint",) if geometry.tints.any() else ())):
@@ -1559,8 +1580,8 @@ class Renderer:
                 uv += uv[2:4]
             rows.value = uv[:rows.array_length]
         maps = self._paints[id(paint)]
-        _set(program, "hasNormalMap", maps[2] is not None)
-        _set(program, "hasAOMap", len(maps) == 5)
+        _set(program, "hasNormalMap", paint.pictures[2] is not None)
+        _set(program, "hasAOMap", len(paint.pictures) == 5)
         _set(program, "paintUnlit", paint.unlit)
         # Perspective interpolation can round even constant vertex alpha
         # slightly down. Keep equal values on the opaque side in both passes.
@@ -1579,8 +1600,11 @@ class Renderer:
 
     def _picture(self, rgba, srgb, sampler):
         # Base and glow store display colors. Finish and normal maps store linear data.
-        texture = self.ctx.texture(rgba.shape[1::-1], 4, np.ascontiguousarray(rgba),
-                                   internal_format=0x8C43 if srgb else 0x8058)
+        if isinstance(rgba, tuple):
+            texture = self.ctx.texture_array(*_layers(rgba))
+        else:
+            texture = self.ctx.texture(rgba.shape[1::-1], 4, np.ascontiguousarray(rgba),
+                                       internal_format=0x8C43 if srgb else 0x8058)
         try:
             self._sampling(texture, sampler)
             return texture
@@ -1596,7 +1620,7 @@ class Renderer:
             minimum = 0
         if maximum not in (gl.NEAREST, gl.LINEAR):
             maximum = 0
-        if isinstance(texture, gl.Texture) and minimum not in (gl.NEAREST, gl.LINEAR):
+        if isinstance(texture, (gl.Texture, gl.TextureArray)) and minimum not in (gl.NEAREST, gl.LINEAR):
             texture.build_mipmaps()
         if GL_CLAMP_TO_EDGE in wraps:
             texture.repeat_x, texture.repeat_y = (mode != GL_CLAMP_TO_EDGE for mode in wraps)
@@ -1989,9 +2013,9 @@ class Renderer:
         if self.lamp_maps is not None:
             self.lamp_maps.use(UNITS["lampMap"])
         if geometry.palette_keys:
-            self._palette.use(UNITS["paletteMap"])
-        light = geometry.light
-        behind = ~geometry.glass & ~light
+            self._palette.bind_to_uniform_block(PALETTE_AT)
+        light, smoky = geometry.light, geometry.smoky
+        behind = ~geometry.glass & ~light & ~smoky
 
         nat_on = main[-2,2] > 0
         sky_name = "sky nature" if nat_on else "sky"
@@ -2027,6 +2051,28 @@ class Renderer:
                 ctx.depth_func = "=="
                 sky_vao.render(vertices=3)
                 ctx.depth_func = "<"
+
+        def mix_puffs(target, size, values, mirror, name="surface"):
+            """Smoke comes over what is solid and mixes itself with it. It hides nothing from depth."""
+            if not smoky.any():
+                return
+            if nat_on:
+                name += " nature"
+            target.use()
+            self.view_buffer.write(values.tobytes())
+            self.view_buffer.bind_to_uniform_block(0)
+            for k, prog in programs.items():
+                if k.startswith("surface"):
+                    _set(prog, "targetSize", size)
+                    _set(prog, "seen", 0)
+                    _set(prog, "shining", 0)
+            mirror.use(2)
+            ctx.enable_only(gl.DEPTH_TEST | gl.BLEND)
+            ctx.blend_func = gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE
+            target.depth_mask = False
+            self._render(name, geometry, smoky)
+            target.depth_mask = True
+            ctx.enable_only(gl.DEPTH_TEST)
 
         def shine(target, size, values, mirror):
             """Light comes last, once everything that can stand in its way has."""
@@ -2071,7 +2117,8 @@ class Renderer:
         mirrored = self.dummy
         if reflected is not None and not sky_only:
             texture, target = self._mirror_target()
-            draw_view(target, texture.size, reflected, self.dummy, ~light)
+            draw_view(target, texture.size, reflected, self.dummy, ~light & ~smoky)
+            mix_puffs(target, texture.size, reflected, self.dummy)
             shine(target, texture.size, reflected, self.dummy)
             texture.build_mipmaps()
             mirrored = texture
@@ -2109,6 +2156,8 @@ class Renderer:
             ctx.copy_framebuffer(seen, target)
             depth.use(UNITS["depthMap"])
             if looking is glass:
+                # Glass shows what is behind it, smoke too.
+                mix_puffs(seen, self._size, main, mirrored, name)
                 if not hasattr(self, "thick_target"):
                     self.thick = self._keep(ctx.texture(self._size, 2, dtype="f4"))
                     self.thick_target = self._keep(ctx.framebuffer([self.thick]))
@@ -2131,6 +2180,8 @@ class Renderer:
             ctx.depth_func = "<"
             if looking is shiny and apart.any():
                 draw_view(target, self._size, main, mirrored, apart, fresh=False)
+        if not sky_only:
+            mix_puffs(target, self._size, main, mirrored, name)
         shine(self.color_target if sky_only else target, self._size, main, mirrored)
         if self.resolved is not None:
             ctx.copy_framebuffer(self.resolved, self.camera_target)

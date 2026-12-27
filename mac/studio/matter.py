@@ -61,33 +61,69 @@ def row(piece="split",across=1,color=None,lay="free",**fields):
 ROWS = dict(
     rock=row("bed",4,"#917e68","along",relief=2.8,range=1,cracks=.32),
     stone=row("split",.75,"#aca08a","laid",unit=[.59,.275],joint=.015,contrast=.49,stain=.57),
-    earth=row("soil",1.2,"#704b31",relief=2), sand=row("sand",.65,"#dcb784",relief=.45),
-    grass=row("litter",1.4,"#607136"), moss=row("litter",.45,"#54602b",relief=2),
-    snow=row("snow",2.5,"#ecf2fb",roughness=.79), ice=row("split",1.2,"#82b4cc",roughness=.16,relief=.25),
-    bark=row("furrow",.58,"#694834","along",relief=4,cracks=.46),
-    wood=row("grain",.47,"#b37a4d","laid",unit=[2.7,.15],joint=.003,roughness=.43,mortar="#362418"),
+    earth=row("soil",1.2,"#704b31",relief=2,drinks=.25), sand=row("sand",.65,"#dcb784",relief=.45,drinks=1),
+    grass=row("litter",1.4,"#607136",drinks=1), moss=row("litter",.45,"#54602b",relief=2,drinks=1),
+    snow=row("snow",2.5,"#ecf2fb",roughness=.79,drinks=1), ice=row("split",1.2,"#82b4cc",roughness=.16,relief=.25),
+    bark=row("furrow",.58,"#694834","along",relief=4,cracks=.46,drinks=.5),
+    wood=row("grain",.47,"#b37a4d","laid",unit=[2.7,.15],joint=.003,roughness=.43,mortar="#362418",drinks=.3),
     leaf=row("grain",.12,"#4b7827","along",angle=90,through=.42),
-    brick=row("fired",.31,"#ac573c","laid",unit=[.225,.075],joint=.011,relief=.51,mortar="#c7bda7",stain=.64),
+    brick=row("fired",.31,"#ac573c","laid",unit=[.225,.075],joint=.011,relief=.51,mortar="#c7bda7",stain=.64,drinks=.3),
     concrete=row("cast",.92,"#999589",relief=3,peel=.73,stain=.51), plaster=row("cast",.65,"#e4d5ba",contrast=.64,relief=2.5,peel=.92,stain=.62),
     rust=row("oxide",.38,"#91421d",contrast=.42,roughness=.9,relief=1.6), paint=row("oxide",.85,"#39757c",roughness=.31,contrast=.18,metal=.32,rust=.3),
-    cloth=row("weave",.16,"#8e3431"), leather=row("hide",.3), skin=row("hide",.09,"#c48b72",contrast=.28),
+    cloth=row("weave",.16,"#8e3431",drinks=1), leather=row("hide",.3), skin=row("hide",.09,"#c48b72",contrast=.28),
     scales=row("hide",1.9,"#35675b",cracks=.7), lava=row(color="#302421",colors=["#302421","#190f09","#692913","#ff6b17"],glow=6,cracks=.88),
     beech=row("smooth",.58,"#857e72","along",contrast=.46,relief=.32), birch=row("bed",.53,"#dddbca","along",contrast=.46,cracks=.48,peel=.46,relief=1.6),
-    pine=row("furrow",.58,"#775340","along",relief=4,cracks=.5), litter=row("litter",1.4),
+    pine=row("furrow",.58,"#775340","along",relief=4,cracks=.5), litter=row("litter",1.4,drinks=1),
     granite=row("sand",.12,"#807974",crystal=.0036,roughness=.62,contrast=.52,relief=.52),
     basalt=row("split",2,"#464342",range=1,cracks=.52,relief=2.5),
-    sandstone=row("bed",3,"#be8759","along",range=1,relief=2),
+    sandstone=row("bed",3,"#be8759","along",range=1,relief=2,drinks=.3),
     limestone=row("bed",1.8,"#c7bca4","along",range=1,relief=2,contrast=.65),
     copper=row("oxide",.36,"#a75930",contrast=.45,roughness=.32,metal=.92,patina=.73),
-    weave=row("weave",.18,"#c5ac8a",through=.18,roughness=.88),
+    weave=row("weave",.18,"#c5ac8a",through=.18,roughness=.88,drinks=1),
     peach=row("hide",.064,"#e88944",contrast=.35,relief=.15,through=.37,roughness=.87),
     wax=row("smooth",.17,"#ffc275",relief=.08,through=.58,roughness=.32,contrast=.13),
     clay=row("cast",.27,"#a15437",relief=.32,wet=.86),
     frost=row("snow",.09,"#deeffb",crystal=.001,roughness=.42,through=.22),
-    oil=row("smooth",.43,"#403622",relief=.014,roughness=.08,contrast=.28))
+    oil=row("smooth",.43,"#403622",relief=.014,roughness=.08,contrast=.28),
+    # Colour, roughness and the spread of light and dark are measured from photographs where there are any.
+    asphalt=row("sand",.3,"#55534f",crystal=.005,roughness=.74,contrast=2.4,relief=.6,stain=.3,also="tarmac asfalt bitumen road pavement blacktop"),
+    gravel=row("split",.3,"#8d897e","heap",unit=[.03,.024],joint=.0032,round=.95,roughness=.8,mortar="#4a453c",grout="earth",also="grit rubble ballast chippings"),
+    marble=row("smooth",1.2,colors=["#e9e6df","#cbc9c5","#777c84"],veins=.55,contrast=.2,roughness=.14,relief=.03,also="alabaster onyx quartz"),
+    slate=row("bed",1.2,"#535759","along",roughness=.5,contrast=.6,relief=1.1,cracks=.22,also="shale flagstone schist"),
+    mud=row("soil",1.6,"#4f3b2c",roughness=.6,wet=.45,contrast=.6,relief=2.5,drinks=.6,also="clay_soil muck mire swamp"),
+    terracotta=row("fired",.2,"#b0603c",roughness=.82,contrast=.24,relief=.25,drinks=.6,also="earthenware pottery ceramic pot"),
+    tile=row("smooth",1,"#dcd8cf","laid",unit=[.2,.2],joint=.004,shift=0,mortar="#9b968c",roughness=.14,contrast=.05,relief=.04,also="porcelain mosaic"),
+    chalk=row("cast",.4,"#eeebe2",roughness=.95,contrast=.35,relief=.8,drinks=1,also="gypsum powder"),
+    steel=row("grain",.6,"#b4b8bc",metal=1,roughness=.3,contrast=.1,relief=.02,also="metal stainless titanium nickel"),
+    iron=row("cast",.4,"#6a645e",metal=.85,roughness=.55,contrast=.6,relief=.4,rust=.12,also="wrought pewter lead tin"),
+    gold=row("smooth",.3,"#ffd36b",metal=1,roughness=.2,contrast=.06,relief=.03,also="golden gilt"),
+    brass=row("smooth",.3,"#d9b465",metal=1,roughness=.3,contrast=.12,relief=.03,also="bronze"),
+    aluminium=row("sand",.3,"#d2d5d8",metal=1,roughness=.45,contrast=.5,relief=.02,also="aluminum alloy zinc silver"),
+    chrome=row("smooth",.3,"#e9edf0",metal=1,roughness=.04,contrast=0,relief=0,also="mirror polished_metal"),
+    plastic=row("smooth",.5,"#c8ccd0",roughness=.34,contrast=.02,relief=.01,also="acrylic vinyl resin nylon polymer"),
+    rubber=row("cast",.12,"#262626",roughness=.82,contrast=.4,relief=.2,also="tyre tire foam neoprene silicone"),
+    paper=row("cast",.06,"#ece8de",roughness=.92,contrast=.2,relief=.1,through=.25,drinks=1,also="cardboard card parchment book"),
+    linen=row("weave",.14,"#c6bca6",roughness=.9,contrast=1.4,through=.08,drinks=1,also="cotton canvas burlap hessian sacking flax"),
+    wool=row("weave",.22,"#a39a8c",roughness=1,contrast=2.4,relief=2,drinks=1,also="felt knit fleece tweed carpet rug"),
+    velvet=row("sand",.05,"#5a1730",roughness=.97,contrast=1.6,relief=.3,drinks=1,also="suede plush"),
+    silk=row("weave",.05,"#b8324a",roughness=.28,contrast=.4,relief=.1,through=.12,also="satin chiffon"),
+    denim=row("weave",.09,"#4a5e7e",roughness=.85,contrast=3.5,angle=45,drinks=1,also="jeans twill"),
+    bamboo=row("grain",.47,"#c8a45c","laid",unit=[1.7,.055],joint=.001,round=1,shift=.37,roughness=.35,contrast=.8,mortar="#4a3719",drinks=.2,also="cane rattan wicker"),
+    oak=row("grain",.47,"#a47c52","laid",unit=[2.2,.12],joint=.002,roughness=.45,contrast=1.15,mortar="#3b2a1c",drinks=.3,also="timber planks parquet ash_wood"),
+    walnut=row("grain",.47,"#5b3c28","laid",unit=[2.4,.14],joint=.002,roughness=.36,contrast=1.6,mortar="#23160e",drinks=.3,also="mahogany teak ebony rosewood"),
+    straw=row("grain",.4,"#c5a257",roughness=.65,cracks=.4,contrast=2.6,relief=5,drinks=.8,also="thatch hay reed"),
+    pebbles=row("smooth",.25,"#9b9488","heap",unit=[.06,.05],joint=.001,round=.9,roughness=.42,contrast=.7,mortar="#5b5345",grout="sand",also="shingle riverbed"),
+    cobble=row("split",.6,"#86827a","heap",unit=[.15,.13],joint=.008,round=.55,roughness=.62,contrast=.6,mortar="#4d463a",grout="earth",also="cobbles cobblestone setts"),
+    logs=row("grain",.9,"#8d6a49","laid",unit=[5,.24],joint=.01,round=.9,shift=.4,contrast=1.7,cracks=.35,mortar="#3a2c1d",drinks=.4,also="palisade log_wall cabin"))
+# What people call the older rows.
+for name,also in dict(earth="dirt soil ground",grass="turf lawn",snow="powder_snow",cloth="fabric textile",wood="lumber plank",
+                      stone="masonry",rock="boulder cliff",rust="corroded",paint="painted enamel lacquer",
+                      plaster="stucco render drywall",concrete="cement",leather="hide",skin="flesh",sand="dune beach",
+                      leaf="leaves foliage",ice="glacier glass crystal",basalt="coal charcoal obsidian",bark="cork",wax="ivory soap candle",
+                      limestone="bone",oil="water liquid").items(): ROWS[name]["also"] = also
 DEFAULT = row() | dict(relief=1,contrast=1,metal=0,angle=0,range=0,cracks=0,veins=0,glow=0,
                        moss=0,wet=0,dust=0,rust=0,years=0,through=0,joint=.01,mortar="#847965",grout="concrete",
-                       crystal=0,patina=0,stain=0,peel=0,frost=0,burn=0,rise=0,bleach=0)
+                       crystal=0,round=0,patina=0,stain=0,peel=0,frost=0,burn=0,rise=0,bleach=0,drinks=0,shift=.5)
 # Pigment and tool depth are relative to the piece. Coatings are shares of the face.
 WISH = {"darker":dict(dye=.28),"redder":dict(dye=[1.18,.31,.18]),"coarser":dict(width=2,depth=1.3),
         "cracked":dict(cracks=.6),"mossy":dict(moss=.76),"polished":dict(depth=.012,roughness=.085),
@@ -102,13 +138,14 @@ def resolve(value):
     from .schema import Problem
     d = dict(like=value) if isinstance(value,str) else dict(value)
     name = d.pop("like",None)
-    if name and name not in ROWS: raise Problem("made.like",f"Unknown matter {name}. Try describe made or give piece and across")
+    if name and name not in ROWS: name = nearest(name)
     d = DEFAULT | ROWS.get(name,{}) | d
+    d.pop("also",None)
     if d["across"]<=0: raise Problem("made.across","Give the width in metres, such as 1.2")
     if "colors" in d:
         d.setdefault("color",d["colors"][0])
         if not name: d.update(veins=value.get("veins",.4),cracks=value.get("cracks",.45))
-    if d["lay"]=="laid": d.setdefault("unit",[.225,.075])
+    if d["lay"] in ("laid","heap"): d.setdefault("unit",[.225,.075] if d["lay"]=="laid" else [.05,.045])
     if "mix" in d:
         b = resolve(d.pop("mix"))
         t = d.pop("share",.5)
@@ -127,12 +164,40 @@ def resolve(value):
     return d
 
 
+def nearest(word):
+    """The row that comes nearest in meaning to a word that has none."""
+    from difflib import get_close_matches
+    known = {w.replace("_"," "):name for name,d in ROWS.items() for w in d.get("also","").split()} | {name:name for name in ROWS}
+    said = str(word).lower().replace("_"," ").replace("-"," ").strip()
+    # The last word names the stuff: white marble, mossy slate.
+    for w in (said,*reversed(said.split())):
+        for one in (w,w.removesuffix("s")):
+            if one in known: return known[one]
+    # A longer word that holds one we know, such as cobblestones.
+    if inside := [w for w in known if len(w)>3 and w in said]: return known[max(inside,key=len)]
+    for w in (said,*reversed(said.split())):
+        if near := get_close_matches(w,known,1,.82): return known[near[0]]
+    return "plaster"
+
+
+def guesses(value):
+    """The words in a material that had no row of their own, and the row each was drawn as."""
+    if isinstance(value,str): return {value:nearest(value)} if value not in ROWS else {}
+    if not isinstance(value,dict): return {}
+    return {k:v for key in ("like","mix") if key in value for k,v in guesses(value[key]).items()}
+
+
+# Filled as shots are built, and told with their answer.
+guessed = {}
+
+
 def rgb(c):
     return (np.array(list(bytes.fromhex(c[1:])))/255)**2.2
 
 
 def recipe(value,cover=0,wear=0):
     """The number of a material, the same in all processes of a command. Whatever is made with it hangs on that number."""
+    guessed.update(guesses(value))
     return hangs(numbered,json.dumps(value,sort_keys=True),cover,wear)
 
 
@@ -140,7 +205,7 @@ def numbered(key,cover,wear):
     i = _recipe(key,cover,wear)
     active.add(i)
     d = recipes[i][0]
-    if d["lay"]=="laid": active.add(list(ROWS).index(d["grout"])+1)
+    if d["lay"] in ("laid","heap"): active.add(list(ROWS).index(d["grout"])+1)
     return i
 
 
@@ -227,13 +292,25 @@ def piece(data,key):
     return learn(np.clip(m[:,:,:3],0,1)**(1/2.2),m[:,:,3],m[:,:,4])
 
 
-def dice(x,y,step):
+def dice(x,y,step,whole=False):
     r = x.astype("i8").astype("u4")[:,None]+y.astype("i8").astype("u4")[:,None]*step+np.array([0,9,47,31] if step==317 else [0,317,113,79],"u4")
     r ^= r>>16; r *= 0x7feb352d; r ^= r>>15; r *= 0x846ca68b; r ^= r>>16
-    return r.T/4294967296-.5
+    return r.T if whole else r.T/4294967296-.5
+
+
+def domed(s):
+    """How far a rounded piece has sunk, from 0 at its middle to its rim at 1. The shader has the slope of it."""
+    return 1.0583-np.sqrt(1.12-s*s)
 
 
 def displacement(d,q):
+    """How high a material stands at each of many places, in metres."""
+    from .threads import batches,together
+    source(d["piece"])
+    return np.concatenate(together(lambda some: raised(d,q[some]),batches(len(q),80000)) or [np.zeros(0)])
+
+
+def raised(d,q):
     """The same corners and mirrors as printPiece, on the dominant plane."""
     from scipy.ndimage import map_coordinates
     size = d["across"]*d.get("scale",1)
@@ -246,14 +323,40 @@ def displacement(d,q):
     if d["lay"]=="laid":
         w,l = d["unit"]
         x,y = u*size/w+.31,v*size/l+.18
-        x += .5*np.floor(y)
-        edge = np.minimum((.5-abs(x%1-.5))*w,(.5-abs(y%1-.5))*l)
+        x += d["shift"]*np.floor(y)
+        e,f = (.5-abs(x%1-.5))*w,(.5-abs(y%1-.5))*l
+        edge = np.minimum(e,f)
         joint = d["joint"]
         depth = joint*.49*np.clip(1.34-edge/max(joint,1e-8),0,1)
+        half = min(w,l)/2
+        s = np.minimum(1,(np.maximum(0,1-e/half)**6+np.maximum(0,1-f/half)**6)**(1/6))
+        depth += d["round"]*half*domed(s)
         m,n = dice(np.floor(x),np.floor(y),317)[:2]
         if max(d["unit"])<=size: u,v = u*np.sign(m),v*np.sign(n)
         u,v = u+m,v+n
-    if d["lay"]=="laid" and max(d["unit"])<=size:
+    elif d["lay"]=="heap":
+        # The heap of the shader: the nearest of nine pieces, and how far out on it.
+        unit = np.array(d["unit"])
+        p = np.stack((u,v),1)*size
+        at = np.floor(p/unit)
+        ways = [np.array([i,j]) for j in (-1,0,1) for i in (-1,0,1)]
+        def middle(c):
+            h = dice(*c.T,317,whole=True)[0]
+            return (c+.1+.8*np.stack((h&65535,h>>16),1)/65536)*unit
+        all_ = np.stack([middle(at+k) for k in ways])
+        first = ((all_-p)**2).sum(2).argmin(0)
+        home,own = at+np.array(ways)[first],all_[first,np.arange(len(p))]
+        s = 0
+        for k in ways:
+            if not k.any(): continue
+            r = middle(home+k)-own
+            s = s+np.maximum(0,2*((p-own)*r).sum(1)/(r*r).sum(1))**7
+        s = np.minimum(1,s**(1/7))
+        depth = d["round"]*unit.min()/2*domed(s)
+        m,n = dice(*home.T,317)[:2]
+        if max(unit)<=size: u,v = u*np.sign(m),v*np.sign(n)
+        u,v = u+m,v+n
+    if d["lay"] in ("laid","heap") and max(d["unit"])<=size:
         h = sample(u,v)
     elif isinstance(d["piece"],str) and "." in d["piece"]:
         h = sample(u+.5,v+.5)
@@ -299,12 +402,12 @@ def maps():
         table[i,:14] = [
             [j,d["across"]*d.get("scale",1),2 if isinstance(key,str) and "." in key else d["lay"]=="free",d["range"]],
             [*color*d.get("dye",1),d["contrast"]],[*mean,d["relief"]],
-            [*unit,d["joint"],d["lay"]=="laid"],[*rgb(d["mortar"]),rough],
+            [*unit,d["joint"],("laid","heap").index(d["lay"])+1 if d["lay"] in ("laid","heap") else 0],[*rgb(d["mortar"]),rough],
             [d["metal"],d["cracks"],d["moss"],d["years"]/55+wear],
             [d["wet"],d["rust"],d["dust"],cover],[np.cos(a),np.sin(a),d["through"],len(ink)],
             *[[*(rgb(ink[min(k,len(ink)-1)])*d.get("dye",1) if ink else [0,0,0]),v] for k,v in enumerate((d["veins"],d["glow"],0,0))],
             [*axes[0],0],[*axes[1],0]]
         table[i,14,:3] = axes[2]
         table[i,15:18] = [[list(ROWS).index(d["grout"])+1,curves[j][17,32,0],d["crystal"],d["stain"]],
-                          [d["peel"],d["patina"],d["frost"],d["bleach"]],[d["burn"],d["rise"],0,0]]
+                          [d["peel"],d["patina"],d["frost"],d["bleach"]],[d["burn"],d["rise"],d["round"],d["shift"]]]
     return np.stack(atlas),np.concatenate([table,*curves[::-1]])

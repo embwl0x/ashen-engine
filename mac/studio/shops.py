@@ -421,7 +421,7 @@ def boarded(rents,lengths,counts,seed,neon,age):
         at = dict(side=i,across=(j+k)/2*bay-lengths[i]/2,tenant=m,name=name or "sign")
         own = [{**at,"width":min((k-j)*bay*.93,7.5),"text":name,**row(SIGNS,q)} for q in t["sign"]]
         if name and m not in met and r.random()<neon:
-            at.update(across=at["across"]+r.uniform(-.3,.3)*(k-j)*bay,up=r.uniform(.98,1.24),fault=age**3*.22)
+            at.update(within=(j*bay-lengths[i]/2+.3,k*bay-lengths[i]/2-.3),across=at["across"]+r.uniform(-.3,.3)*(k-j)*bay,up=r.uniform(.98,1.24),fault=age**3*.22)
             if t.get("blade"): own.append({**at,**row(SIGNS,t["blade"][r.integers(len(t["blade"]))])})
             else:
                 lines,ink = emblem(t),t.get("ink",t["light"])
@@ -432,7 +432,12 @@ def boarded(rents,lengths,counts,seed,neon,age):
         for q in own: yield q if t["lit"] else {**q,"glow":0}
 
 
-def panes(rents,counts):
+def facing(v):
+    """The way a shop window faces, carried above the light of its room in 64ths of a circle, so that its glass can show the street."""
+    return 64*(1+np.rint(np.arctan2(v[1],v[0])*32/np.pi)%64)
+
+
+def panes(rents,counts,path):
     """What a window comes to from so far off that nothing in it can be told: a color, its light at the four corners and the lamps' own."""
     n = int(counts.sum())
     ink,light,tone = np.zeros((n,3)),np.zeros((n,4)),np.zeros(n)
@@ -440,7 +445,8 @@ def panes(rents,counts):
     for _,i,j,k,t in rents:
         at = slice(first[i]+j,first[i]+k)
         ink[at],tone[at] = np.array(tint(t["walls"]))*.8,glow(t)[1]
-        light[at] = np.array([.42,.42,.8,.8])*(.85*t["bright"] if t["lit"] else .03)
+        u = path[(i+1)%len(path)]-path[i]
+        light[at] = np.array([.42,.42,.8,.8])*(.85*t["bright"] if t["lit"] else .03)+facing([u[1],-u[0]])
     return ink,light,tone
 
 
@@ -452,11 +458,12 @@ def shine(rents,p,lengths,counts,low,h):
         if not t["lit"]: continue
         a,c = p[i],p[(i+1)%len(p)]
         u,bay = (c-a)/lengths[i],lengths[i]/counts[i]
-        # Just behind the middle of the glass. It shines the way a window does: straight out the most, nothing
-        # along its own wall, so the reveal and the awning are lit and the wall above is left to the signs.
+        # Up in the room, where its lamps hang. Right behind the glass it would burn out every face at the window.
+        # It shines the way a window does: straight out the most, nothing along its own wall, so the reveal and the
+        # awning are lit and the wall above is left to the signs.
         way = np.array([u[1],-u[0]])
-        a,c = (np.array([*(a+u*x-way*.3),low+h*.4]) for x in (j*bay+.4,k*bay-.4))
-        out.append(lamp(a,t["light"],4*(k-j)*t["bright"],.12,to=c,aim=(*((a+c)[:2]/2+way),low+h*.4),spread=179))
+        a,c = (np.array([*(a+u*x-way*1.3),low+h*.62]) for x in (j*bay+.4,k*bay-.4))
+        out.append(lamp(a,t["light"],6*(k-j)*t["bright"],.25,to=c,aim=(*((a+c)[:2]/2+way),low+h*.62),spread=179))
     return out
 
 
@@ -488,7 +495,7 @@ def rooms(b,rents,p,lengths,counts,low,h,deep,inner,seed,pixel,seen):
         v = np.array([u[1],-u[0]])
         at = p[i]+u*j*bay
         def place(x,y): return at+x[...,None]*u-y[...,None]*v
-        b.baked.append((len(b.faces),ink,light,np.full(len(q),glow(t)[1])))
+        b.baked.append((len(b.faces),ink,light+facing(v),np.full(len(q),glow(t)[1])))
         b.faces.append((np.dstack((place(q[...,0],q[...,1]),low+.02+q[...,2])),2,"#808080",b.dice))
         people = tuple((*place(np.array(x),np.array(y)).tolist(),float(low+.02),float(np.degrees(np.arctan2(u[1],u[0]))+turn)) for x,y,turn in run.people())
         if people and pixel<.02: b.folk.append((f"{b.marks[-1][2]}.shop{i}.{j}",people))      # by its house, side and window

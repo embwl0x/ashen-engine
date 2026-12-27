@@ -53,7 +53,7 @@
 | Splash through water | [Wind, vegetation and spray](DYNAMICS.md#walk-into-shallow-water) | `./run.sh agent board shallows` |
 | Break stones, drop water over a ledge or prune a street tree | [Land](STUDIO.md#land) · [At the falls](examples/ledge.py) | `./run.sh agent describe scree,boulder,falls,avenue` |
 | Shape both sides of a rock arch and plant along a camera move | [Land](STUDIO.md#land) · [Rock gate](examples/rock-gate.py) | `./run.sh agent describe arch` |
-| Raise peaks, cut a pass or flood a valley | [Land](STUDIO.md#land) · [A climb](examples/high-pass.py) · [Inlet](examples/inlet.json) | `./run.sh agent describe land,alps` |
+| Raise peaks, cut a pass, flood a valley or start from hills, a desert, a canyon or an island | [Land](STUDIO.md#land) · [A climb](examples/high-pass.py) · [Inlet](examples/inlet.json) | `./run.sh agent describe land,alps` |
 | A tree growing, a forest or a hillside covered in stones | [Plants and cover](STUDIO.md#plants-and-cover) · [Oak at sunset](examples/growth.json) · [A walk through birches](examples/birches.json) | `./run.sh agent describe s.plant,s.cover` |
 | Draw a leaf, grow your own tree or layer the ground under it | [Plants and cover](STUDIO.md#plants-and-cover) · [Copper leaves over ferns](examples/copse.json) | `./run.sh agent describe fir,meadow,s.ground` |
 | Keep detail in a moving shot | [Metal Film](STUDIO.md#fast-motion) gathers light from earlier and later frames | [Sidewalk](examples/sidewalk.py) |
@@ -91,6 +91,8 @@
 | Streets worn between destinations, plots filling over years and yards | [Harbour](examples/harbour.py) · [Houses and towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe town harbour` |
 | Shop windows, signs, roof additions and streets cut into hills | [Shopfront](examples/shopfront.json) · [Houses and towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe sign blade` |
 | Recessed doors, tiled roofs, weathered streets and traffic on curves | [Guild Lane](examples/guild.py) · [Houses and towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe flow cart` |
+| Streets that fill and empty with the hour and the shops, on foot and on wheels | [Nightlife](examples/nightlife.py) · [Houses and towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe city bustle` |
+| Neighbours by different builders, years and money, from all alike to no two alike | [Neighbours](examples/neighbours.py) · [Houses and towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe variation` |
 | Your own houses, roof profiles, streets and canals | [Houses and towns](STUDIO.md#draw-a-house-or-a-town) · [Lanterns](examples/lanterns.json) | `./run.sh agent describe building timber` |
 | A city with moving traffic, lit rooms and wet or snowy streets | [City](STUDIO.md#city) · [Metropolis](examples/metropolis.json) | `./run.sh agent board metropolis` |
 | A park beside the avenue, a tower that rises and a car you drive | [City blocks](STUDIO.md#city) · [Aurora Drive](examples/aurora-drive.json) | `./run.sh agent board examples/aurora-drive.json` |
@@ -128,7 +130,7 @@ For [MCP over stdio](STUDIO.md#connecting-an-mcp-client), launch `./run.sh agent
 | [Letters and pictures](STUDIO.md#letters-and-pictures) | `text` and `picture` in JSON, `s.text()` and `s.picture()` in Python. Any font on the Mac with depth and a bevel, whole or letter by letter. Prints, see-through logos, and screens with `glow` that play a movie. Words over the picture with `s.title()`. |
 | Shapes and scenery | `sphere`, `ring`, `box`, `cylinder`, `land`, `terrain`, `city`, `building`, `car`, `sparks`, `mug`, `carrier`, `key`, `bottle`, `pool`, `spray`, `reeds`, `dust`, `smoke`. Use `tube` on rings, `count` for populations and `seed` for repeatability. Check `./run.sh agent describe object shape`. |
 | Custom models | Python `s.mesh` for indexed triangles. Pass reusable Core meshes to `s.add`. Use `lathe` for turned profiles, `prism` for extrusions and `Mesh` for custom normals. |
-| [What things are made of](STUDIO.md#what-things-are-made-of) | `{"made":"rock","top":"moss","wear":0.4}` or `s.box(made="brick")`. Start from copper, wax or another name, [ask for changes](examples/matter.py) or give a photo and its width in metres. Mortar and snow shape nearby edges. Try `describe made granite`. |
+| [What things are made of](STUDIO.md#what-things-are-made-of) | `{"made":"rock","top":"moss","wear":0.4}` or `s.box(made="brick")`. Start from copper, marble, oak, denim or another word, [ask for changes](examples/matter.py) or give a photo and its width in metres. Mortar and snow shape nearby edges. Try `describe made granite`. |
 | Materials and water | Hex color, roughness, metallic, grain, emission, reflection, [transmission, thickness, brush](OPTICS.md) and shadow casting. Metal and glass show what is around them in every preset. Use `light.reflection_z` with a reflective surface or Python `s.water()` for one level of water or wet floor, sharp or blurred by its `roughness`. |
 | Lamps | Bulbs, tubes and spotlights. For more than 64 use daylight in Film on a ray tracing Mac. [`lamps`](STUDIO.md#lamps) in JSON or `s.lamp()` in Python. |
 | Atmosphere | Sun direction, color, power and softness, ambient fill, dust that shows shafts of light, distance fog, horizon and zenith colors, clouds and stars. |
@@ -136,7 +138,7 @@ For [MCP over stdio](STUDIO.md#connecting-an-mcp-client), launch `./run.sh agent
 | [Custom Metal](STUDIO.md#custom-metal) | `COMMON` for helpers, `SKY` for the background, `MOVE` to bend meshes on the GPU, `MATERIAL` for textures, see-through and unlit surfaces, `SURFACE` for tagged effects and `POST` for screen effects. Traced hits use Core materials. |
 | [Music and sound](SOUND.md) | Add `--soundtrack auto` on render. Use `agent sound` for a WAV or `agent score` to revise audio without redrawing. Compose with three synthesized voices, place 21 kinds of cues or use local clips. [Python shots](STUDIO.md#python-shots) can supply samples through `score(t)`. |
 
-JSON supports up to 60 seconds, 128 objects, 64 materials, 750,000 triangles, not counting models or copies, and 1 MiB per scene. Python shots accept durations up to 3,600 seconds. A [film](FILMS.md) joins up to 200 shots. Rendering is offline. [Measured timings](MAC.md#performance-on-the-m5-max)
+JSON supports up to 60 seconds, 128 objects, 64 materials, 750,000 triangles, not counting towns, land, plants, models or copies, and 1 MiB per scene. Python shots accept durations up to 3,600 seconds. A [film](FILMS.md) joins up to 200 shots. Rendering is offline. [Measured timings](MAC.md#performance-on-the-m5-max)
 
 ## Direct, revise and deliver
 

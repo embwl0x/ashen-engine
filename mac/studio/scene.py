@@ -32,6 +32,7 @@ class Surface(Material):
     made: object = field(default=None, hash=False)
     top: object = field(default=None, hash=False)
     wear: float = 0
+    drinks: object = None                                  # how much rain soaks in, where the maker says
     matter: int = field(default=0, init=False)
 
     def __post_init__(self):
@@ -41,6 +42,8 @@ class Surface(Material):
             if np.ndim(getattr(self, name)) or not 0<=getattr(self, name)<=1:
                 raise Problem(name, f"Give one {name} from 0 to 1. Numbers of your own for each copy go in data of s.swarm, where the MOVE and MATERIAL hooks read them")
         super().__post_init__()
+        if self.drinks is not None:
+            validate(self.drinks, MATERIAL["drinks"], "drinks")
         if self.made is not None or self.top is not None or self.wear:
             for key in ("made","top","wear"):
                 if getattr(self,key) is not None:
@@ -50,6 +53,18 @@ class Surface(Material):
             object.__setattr__(self, "matter", 32+recipe(self.made,cover,self.wear))
         if not (0<=self.transmission<=1 and 0<=self.brush<=1 and 0<=self.thickness<=.255):
             raise Problem("material","Use transmission and brush in 0..1, thickness in 0..0.255 metres")
+
+
+def one_piece(look, mesh, scale):
+    """A thing that fits into one piece of what it is laid in is one piece of it: a stone by a fire is not a wall of stones."""
+    if not getattr(look,"matter",0): return look
+    from .matter import recipes
+    d = recipes[look.matter-32][0]
+    if d["lay"]!="laid": return look
+    across, down, _ = np.sort(np.ptp(mesh.positions,axis=0)*np.abs(scale))[::-1]
+    long, broad = sorted(d["unit"],reverse=True)
+    if across>1.1*long or down>1.5*broad: return look
+    return replace(look,made=(dict(like=look.made) if isinstance(look.made,str) else dict(look.made))|{"lay":"free"})
 
 
 def pictured(bright=1., life=1., takes=0.):
@@ -131,11 +146,16 @@ def world(value, light=None, season=None, t=0, tracks=None, local=None):
     wet = state.get("wet",max(damp,math.sqrt(rain),.18*snow))
     years = state.get("years",0)
     busy = float(np.interp(hour,[0,3,6,8,18,21,24],[.29,.055,.22,1,1,.73,.29]))
-    people = state.get("people",busy*(1-.62*precipitation)*max(0,1+min(0,years)/12)**2)
+    # `bustle` makes a town fuller or emptier as a whole. Who only goes home follows the hour, a shop's guests its opening hours.
+    # Lamps and windows go by the hour alone.
+    usual = (1-.62*precipitation)*max(0,1+min(0,years)/12)**2
+    out,awake = state.get("bustle",1)*usual,state.get("people",busy*usual)
+    people = state.get("people",busy*out)
+    state["guests"],state["wheels"] = state.get("people",out),state.get("traffic",1)
     state.update(hour=hour,day=day,latitude=lat,temperature=temp,years=years,people=people,wet=wet,snow=snow,
                  rain=precipitation,wind=sky.get("wind",[0,0]),sky=sky)
-    state.setdefault("traffic",min(1,people))
-    state.setdefault("lights",round(min(1,people*1.6),4))
+    state.setdefault("traffic",min(max(1,state.get("bustle",1)),people))
+    state.setdefault("lights",round(min(1,awake*1.6),4))
     if years<0: state.update(lights=0,traffic=0)
     return {**SEASONS["summer"],**state}
 
@@ -311,7 +331,7 @@ def pose(data, time, *, weather=False):
     local = {}
     for item in out["objects"].values():
         if item["shape"]!="city": continue
-        local.update({k:item[k] for k in ("wet","snow","people") if k in item})
+        local.update({k:item[k] for k in ("wet","snow","people","bustle") if k in item})
         if isinstance(town:=item.get("town"),dict) and "years" in town: local["years"] = town["years"]
     if value is not None or local or "season" in out or {"time","like","wind"} & out["light"].keys():
         out["state"] = world(value,out["light"],out.get("season"),time,data.get("tracks"),local)
@@ -480,13 +500,13 @@ class Shot:
             elif item["shape"]=="car":
                 from .traffic import motor
                 self.cars[key] = len(self.meshes)
-                mesh = self.meshes[key] = motor(item.get("kind","car"))
+                mesh = self.meshes[key] = motor(item.get("kind","car"),.22)[1]
                 self.triangles += triangle_count(mesh)
             elif item["shape"]=="building" or item["shape"]=="city" and (CITY.keys() & item.keys() or any(hasattr(m,"axes") for m in self.meshes.values())):
                 from .urban import city, tower, terrain
                 make,fields = (tower,("height","width","depth","style","color","sign","stack")) if item["shape"]=="building" else (city,CITY)
                 try:
-                    opts = {k:item[k] for k in ("seed",*fields) if k in item and k!="people"}
+                    opts = {k:item[k] for k in ("seed",*fields) if k in item and k not in ("people","bustle")}
                     town = item.get("town")
                     camera = data["camera"]
                     eye = rotate(*item.get("rotation",())).T @ np.subtract(camera["eye"],item.get("position",[0]*3))
@@ -519,7 +539,7 @@ class Shot:
                     cache[signature] = settle(geometry(item))
                 mesh = self.meshes[key] = cache[signature]
                 self.triangles += len(getattr(mesh,"corners",mesh.normals))//3
-            if item["shape"] in ("land","plant"): surveyed += self.triangles-before  # budgeted by the survey or grower
+            if item["shape"] in ("land","plant","city"): surveyed += self.triangles-before  # as fine as the lens can see, whatever their size
             if self.triangles-surveyed > 750000:
                 raise Problem("$.objects." + key, "Reduce the scene to 750,000 triangles or fewer")
             cost[key] = self.triangles-before
@@ -785,7 +805,7 @@ class Shot:
                 if "glow" in item: look = replace(look,emission=item["glow"])
             elif item["shape"]=="land":
                 look = materials.get(item.get("material"))
-                if not look or not look.matter: look = Surface(made="rock",roughness=.7)
+                if not look or not look.matter: look = Surface(made=mesh.made,roughness=.7)
             else:
                 look = materials[item["material"]]
             if item["shape"] == "place":
@@ -804,9 +824,11 @@ class Shot:
             if key in self.cities or item["shape"]=="building":
                 look = Surface("#ffffff")
             if key in self.cars:
-                look = Surface(item.get("color","#ffb52e" if item.get("kind")=="taxi" else "#40546a"))
+                look = Surface(item.get("color","#f0a51e" if item.get("kind")=="taxi" else "#40546a"))
             if item["shape"] == "text":
                 item = dict(item, scale=np.multiply(item.get("scale",1),item.get("size",1)))
+            if item["shape"] in ("box","sphere","cylinder","ring"):
+                look = one_piece(look, mesh, item.get("scale",1))
             instance = scene.add(mesh, look,
                                  **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item})
             instance.owner = key
@@ -890,9 +912,10 @@ class Shot:
             if key not in self.cities and getattr(host.mesh,"signs",None):
                 from .urban import hang
                 hang(scene,host,time,key)
+        scene.pixels = getattr(self,"piece_detail",None) or 1080
         for key,(i,_) in self.cities.items():
             from .urban import drive
-            drive(scene,scene.objects[i],time,key,p["objects"][key].get("seed",0),camera["eye"],camera.get("fov",45))
+            drive(scene,scene.objects[i],time,key,p["objects"][key].get("seed",0),camera["eye"],camera.get("fov",45),scene.pixels)
         if self.cars:
             from .traffic import wheel, reserve
             for key,i in self.cars.items():
@@ -904,7 +927,7 @@ class Shot:
                     times,path = zip(*keys)
                     k = max(0,np.searchsorted(times,time)-1)
                     metres = np.linalg.norm(np.diff(path[:k+1],axis=0),axis=1).sum()+np.linalg.norm(np.subtract(at,path[k]))
-                wheel(scene,i,item.get("kind","car"),metres,path)
+                wheel(scene,i,item.get("kind","car"),metres,path,camera["eye"],camera.get("fov",45))
             reserve(scene)
 
     def found(self, scene, name):

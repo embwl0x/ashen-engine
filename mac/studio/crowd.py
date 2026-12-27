@@ -179,7 +179,7 @@ class Crowd:
         else:
             self.base = field(item.get("area",[[-np.sqrt(n)/2]*2,[np.sqrt(n)/2]*2]),n,rng)
             self.base[:,3] = rng.normal(0,13,n)
-        self.offset = 0
+        self.offset,self.aside = 0,None
         actions = np.atleast_1d(item.get("do","walk" if self.lanes else "idle"))
         moves = rng.choice(actions,n).astype(object)
         # A runner would catch the next walker. Keep moving and standing groups in separate lanes.
@@ -314,6 +314,12 @@ class Crowd:
             u = along%d[-1]
             at[ids] = np.stack([np.interp(u,d,v) for v in p.T],1)
             heading[ids] = np.degrees(np.interp(u,d,a))+(180 if sign<0 else 0)
+        if callable(self.aside):
+            # Nobody walks on a line drawn for them. Each keeps to one side of it, further where they pass somebody, and turns that way.
+            side = self.aside(t)
+            a = np.radians(heading)
+            at[:,:2] += np.stack((np.cos(a),np.sin(a)),1)*side[:,None]
+            heading += np.degrees(np.arctan2(self.aside(t+.1)-side,.1*self.speed))
         at += self.offset
         at[self.fixed],lap[self.fixed] = self.base[self.fixed,:3],0
         heading[self.headings] = self.base[self.headings,3]
@@ -347,6 +353,13 @@ class Crowd:
     def draw(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080,density=1,aim=None,lens=None):
         start,turn,lap = self.places(t,R,T,target)
         start,turn = start.reshape(-1,3),turn.reshape(-1,3,3)
+        if city and self.lanes:
+            # In a town they walk round the camera as round anybody who stands in the way.
+            far = np.asarray(eye)-start
+            ahead,off = -(far*turn[:,:,1]).sum(1),(far*turn[:,:,0]).sum(1)
+            near = np.clip(.85-abs(off),0,None)*np.clip(1.6-abs(ahead)/2,0,1)*((far[:,2]>-.3)&(far[:,2]<2.4))
+            near[np.isin(np.arange(len(near))%self.count,np.arange(self.count)[self.fixed])] = 0
+            start = start-turn[:,:,0]*(np.where(off<0,-1,1)*near)[:,None]
         if lens is not None and self.lens!=pixels:
             # Keep the same cut through a camera move. A distant back still casts a shadow.
             def need(t,c):
@@ -423,12 +436,17 @@ class Crowd:
             keys = count[loop]
             j,u = np.divmod((rate[loop]*t+phase[loop])*keys,1)
             pool.records[loop,24:27] = np.column_stack((j%keys*stride[loop],(j+1)%keys*stride[loop],u))
-            pool.records[loop,28:31] = [-1,0,-21]
+            # Rays know a loop by its first key alone, and whoever has walked on from there would lie in his own shade, black.
+            # So they pass him, as they do what throws no shadow. Windows and the sun's shadow still have him.
+            pool.records[loop,27:31] = [-1,-1,0,-21]
             pool.reach[loop] = radius[loop]*scale[loop]
+        # A share of them, or one yes or no for each.
+        here = np.asarray(density)[own] if np.ndim(density) else (np.arange(len(start))*.618034+.37)%1<density
+        some = not np.all(here)
         out = []
         for pick,poses,period,phase,dye in self.batches:
-            if density<1:
-                pick = pick[(pick*.618034+.37)%1<density]
+            if some:
+                pick = pick[here[pick]]
                 if not len(pick): continue
             group = pool.subset(pick)
             group.owner,group.known_as,group.who = name,f"{name}.batch{pick[0]}",pick
@@ -521,22 +539,23 @@ def streets(mesh,density,seed,cold,wind):
     return mine[density,seed][1]
 
 
-def strolling(mesh,density,seed,cold,wind):
-    """Each set of four lamp posts gives one block. Stay between the trees and the shop fronts."""
+def strolling(mesh,density,seed,cold,wind,blocks=None):
+    """Each set of four lamp posts gives one block. Stay between the trees and the shop fronts. Blocks gives the one of each person."""
     posts = next(group for k,group in mesh.street if k=="posts")
     centres = posts.records[::4,3:12:4]
     pitch = round((mesh.size-16)/np.sqrt(len(centres)),5)
-    rng = np.random.default_rng(seed+58)
+    rng = np.random.default_rng(seed+(58 if blocks is None else 61))
     n = max(1,round(len(centres)*pitch*min(.39*density,2.6)))         # no more than have room to walk
     which = np.arange(n)%len(centres)
     rng.shuffle(which)
+    if blocks is not None: which,n = blocks,len(blocks)
     offset = centres[which].copy()
     offset[:,2] = .16
     half = pitch*.5-11
     # Round each corner without cutting through the shops.
     side = [(x,half) for x in np.linspace(2-half,half-2,9)]
     path = [tuple((ways.spin(a)[:2,:2] @ p).tolist()) for a in range(0,-360,-90) for p in side]
-    pairs = np.arange(2*min(n//6,len(centres)*4,round(len(centres)*density*.64)))
+    pairs = np.arange(2*min(n//6,len(centres)*4,round(len(centres)*density*.64)) if blocks is None else 0)
     corners = rng.choice(len(centres)*4,len(pairs)//2,replace=False)
     offset[pairs] = np.repeat(centres[corners//4],2,axis=0)
     offset[pairs,2] = .16

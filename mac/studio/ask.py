@@ -205,7 +205,7 @@ SIZES = {
     "plant": ("An oak stands 10 m tall, its root at position.", 19, 1.6, 5),
     "terrain": ("2 m square, valley along Y at Z=0. Ridges rise toward X=±1. Look along +Y from inside the tile. Start with Z scale below half the X scale for an open sky.", 13, .62, 2.65),
     "building": ("Stands on position. Use build or break, groups and copies.", 202, 42, 58),
-    "car": ("4.7 m long, 1.9 m wide. Use along on its position track.", 6, 1.4, .77),
+    "car": ("4.7 m long, 1.9 m wide. kind takes a name or a row of your own, see describe car sports. Use along on its position track.", 6, 1.4, .77),
     "city": ("In JSON give one of town, size, height, traffic, people, wet, snow, square or blocks. Without them it is a small tile of plain towers, 2 m square.", 46, 2.1, 6),
     "sparks": ("Looping 1 s fountain from position toward +Z, about .5 m high. Give it emission.", 1.4, .38, .25),
     "mug": ("Hollow cup, base at position, .16 m high, radius .048 m, handle at +X.", .35, .18, .08),
@@ -490,13 +490,14 @@ def filled():
     from .land import LANDS
     from .nature import VOLUMES, WATERS, WEATHERS
     from .grow import KINDS
-    return dict(town=TOWNS, building=STYLES, room=ROOMS, sign=SIGNS, land=LANDS, plant=KINDS, volume=VOLUMES, water=WATERS, weather=WEATHERS)
+    from .motor import MOTORS
+    return dict(car=MOTORS, town=TOWNS, building=STYLES, room=ROOMS, sign=SIGNS, land=LANDS, plant=KINDS, volume=VOLUMES, water=WATERS, weather=WEATHERS)
 
 
 def ask(question, most=4):
     """The best answers to a question in plain words."""
     from .urban import STYLES, TOWNS, ROOMS, ROOFS, PARTS, DISTRICTS, SIGNS, STACK
-    from .schema import WARES, LAID
+    from .schema import WARES, LAID, CITY, TOWN, TOLD, SAID
     from .traffic import FLOW
     from .nature import VOLUMES, WATERS, WEATHERS, VOLUME_BASE, WATER_BASE, WEATHER_BASE
     from .body import PEOPLE, GRIP, GOALS, kit
@@ -530,6 +531,15 @@ def ask(question, most=4):
         return dict(python='s.building(style=dict(rooms=["shop","flat"]))',names=list(ROOMS),more="describe room shop")
     if where=="town" and not key:
         return dict(python='s.land("fjord"); s.city(town="harbour")',more="describe town harbour",names=list(TOWNS))
+    if where in ("town","city") and key not in TOWNS:
+        # A field of the town itself, or of the city it stands in.
+        if where=="city" and key in SAID: about,value,takes,fields_ = "",SAID[key],CITY[key],{key:SAID[key]}
+        elif key in TOLD:
+            (about,value),takes = TOLD[key],TOWN["anyOf"][1]["properties"][key]
+            fields_ = {"town":{key:value} if key=="like" else {"like":"village",key:value}}
+        else: takes = None
+        if takes: return dict(field=key,about=about or takes["description"],takes=rang(takes),json=fields_,
+                              python="s.city("+", ".join(f"{k}={v!r}" for k,v in fields_.items())+")")
     if where=="town" and key not in TOWNS:
         wish = set(re.findall(r"\w+",key))-{"a","the","of","by","on","in","for","with","town"}
         changes = {"wet":dict(wet=True),"rich":dict(wealth=1),"poor":dict(wealth=.18),
@@ -634,6 +644,7 @@ def nearest(name):
     return near[0] if near else None
 
 
+@lru_cache(maxsize=256)
 def missing(name):
     """What to say when a shot calls something s does not have."""
     near = nearest(name)

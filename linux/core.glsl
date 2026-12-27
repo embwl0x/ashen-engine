@@ -40,6 +40,12 @@
 #ifndef ASHEN_NATURE
 #define ASHEN_NATURE 0
 #endif
+#ifndef ASHEN_FOLK
+#define ASHEN_FOLK 0 // the weather asks about people and pictures that are worn
+#endif
+#ifndef ASHEN_WORN
+#define ASHEN_WORN 0
+#endif
 #define ASHEN_GL 1
 
 // A lamp is a glowing capsule. A point has both ends in one place.
@@ -243,7 +249,7 @@ vec3 lampLight(CoreLamp lamp, vec3 way, float far2) {
 // What the signs, windows and lamps of a town throw on a place. Every cell of its plan names the dozen that count for it
 // most, so a street costs the same however many there are. They fade out before the cell where they are left out.
 vec3 townLamps(vec3 p, vec3 n) {
-    int at = int(view.adaptation.z);
+    int at = int(view.daylight.w);
     if (at <= 0) return vec3(0.0);
     vec4 plan = skyRow(at-1); // corner, cells to a metre, cells a side
     vec2 c = floor((p.xy - plan.xy) * plan.z);
@@ -868,6 +874,7 @@ flat out float vOptics;
 out vec3 vLocal; // the mesh's own coordinates
 // ASHEN_DATA flat out vec4 vData;
 out float vLies;  // 1 where it lies in the mirror plane, before a MOVE hook raises waves on it
+out float vHolds;
 // Keep the receiver position on the covered triangle at multisample edges.
 centroid out vec4 vLightClip;
 void main() {
@@ -875,7 +882,8 @@ void main() {
 #if ASHEN_GROW
     at += data.w*breeze(point,saturate(local.z/data.z),data.xy,view.zenithAndTime.w,finish);
 #endif
-    float glow = emission;
+    float glow = max(emission, 0.0);
+    vHolds = max(-emission, 0.0); // under zero it says what rain finds, as holds of studio.flatten does
     vLies = normal.z > .9 && abs(point.z - view.eyeAndPlane.w) < .06 ? 1.0 : 0.0;
 #if ASHEN_NATURE
     if (natRow(0).x > 0.0 && data.w < -13.8 && data.w > -14.2) {
@@ -977,6 +985,7 @@ uniform sampler2D pieces;
 uniform sampler2D curves;
 // ASHEN_FIELDS
 #endif
+bool coreWater(float rough) { return abs(rough - .55) < 1e-4 || abs(rough - .7) < 1e-4; } // a mirror nobody called rough or smooth
 #if ASHEN_NATURE
 // CORE_NATURE_VOLS
 // CORE_NATURE_SURF
@@ -992,6 +1001,7 @@ flat in float vOptics;
 in vec3 vLocal;
 // ASHEN_DATA flat in vec4 vData;
 in float vLies;
+in float vHolds;
 centroid in vec4 vLightClip;
 layout(location = 0) out vec4 fragColor; // alpha holds the mask for POST upside down
 #if ASHEN_SCREEN
@@ -1009,9 +1019,10 @@ uniform vec2 targetSize;
 #if ASHEN_PAINT
 in vec2 vWrap, vFinishUV, vNormalUV, vGlowUV, vAO;
 in vec4 vInk;
-uniform sampler2D paletteMap;
+layout(std140) uniform PaintRows { vec4 paintRows[1020]; }; // three for each paint a draw may pick
 uniform bool usePalette;
-uniform sampler2D paintMap, finishMap, normalMap, glowMap, paintAO;
+uniform sampler2D paintMap, glowMap;
+uniform sampler2DArray dataMaps; // finish, normal and occlusion
 uniform bool hasNormalMap, paintUnlit;
 uniform bool separateAO, hasAOMap;
 uniform vec4 paintColor, paintMatter, paintLight;
@@ -1067,6 +1078,22 @@ float roadHollow(vec3 q, float rut, float gutter, float level, float px) {
     return hollow+2.1*(coreGrain(q*9.0)-.5)*(1.0-smoothstep(.02,.09,px))-90.0*max(0.0,.9995-level);
 }
 
+// What a shop window throws back of the street, and how much of it. The way it faces comes with the light of its room.
+vec4 cityGlass(vec3 q, vec3 v, float turn, float px) {
+    float a = (turn-1.0)*.0981748;
+    vec3 outward = vec3(cos(a),sin(a),0), d = reflect(-v,outward);
+    float facing = saturate(dot(outward,v));
+    vec3 across = q+d*(13.0/max(.1,facing));
+    vec2 at = vec2(dot(across.xy,vec2(-outward.y,outward.x)),across.z);
+    float die = cityDie(vec2(floor(at.x/11.0),7.0));
+    vec2 g = abs(fract(at/vec2(2.7,3.1))-.5);
+    float panes = mix(step(g.x,.26)*step(g.y,.28),.29,smoothstep(.2,.7,2.0*px));
+    vec3 up = vec3(d.xy,max(.04,d.z));
+    vec3 air = view.daylight.x>0.0 ? daylightReflection(up,.12) : mix(view.horizonAndFog.xyz,view.zenithAndTime.xyz,sqrt(saturate(d.z)));
+    vec3 wall = at.y<0.0 ? air*.2 : air*mix(vec3(.42,.33,.26),vec3(.34,.36,.37),fract(die*31.0))*mix(1.0,.35,panes);
+    return vec4(mix(wall,air,smoothstep(-.3,.3,at.y-9.0-12.0*die)),.07+.85*pow(1.0-facing,5.0));
+}
+
 void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float rough, inout float crease, inout float mirrors, inout float still) {
     const int ROAD = 0, WALK = 1, FACE = 3, LAID = 4, COURSE = 5, TRIM = 6, ROOF = 7;
     const int LAMP = 8, SIGN = 9, AWNING = 10, SIGNAL = 11, DOOR = 12, VEHICLE = 13;
@@ -1083,94 +1110,49 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
     base = vAlbedo;
     if (part == 2) {
         // A room behind glass brings its own light, worked out where it was built.
-        aglow = base*vFinish.x*vec3((ivec3(round(vFinish.y))>>ivec3(0,5,10))&31)*(view.daylight.z*(.27+.73*night)/31.0);
+        float turn = floor(vFinish.x/64.0);
+        aglow = base*(vFinish.x-64.0*turn)*vec3((ivec3(round(vFinish.y))>>ivec3(0,5,10))&31)*(view.daylight.z*(.27+.73*night)/31.0);
         crease = 0.0; rough = .7;
+        if (turn>0.0) {
+            vec4 glass = cityGlass(q,v,turn,px);
+            if (view.daylight.x>0.0) aglow += base*daylightReflection(vec3(0,0,1),.12)*(.09+.04*n.z);
+            aglow = mix(aglow,glass.xyz,glass.w);
+        }
         return;
     }
     if (part == VEHICLE) {
         if (shining == 1) {
-            float beyond = abs(q.y)-(vData.x > 1.5 ? 6.0 : 2.35);
+            float beyond = abs(q.y)-vData.x;
             float fall = smoothstep(-.44, .45, beyond)*exp(-max(0.0, beyond)*(q.y > 0 ? .29 : .85));
             float across = exp(-q.x*q.x*.93)*(1.0-smoothstep(1.3, 2.0, abs(q.x)));
             base *= (q.y > 0 ? vec3(.46, .38, .29) : vec3(.36, .009, .003))*night*fall*across;
             return;
         }
-        bool bus = vData.x>1.5, wagon = vData.x==1.0;
-        float ax = abs(q.x), ay = abs(q.y), wheel = bus ? 3.65 : 1.45;
-        float r = bus ? .5 : vData.x>.5 ? .38 : .34;
-        float hub = length(vec2(ay-wheel,z-r))/r;
-        float belt = bus ? 1.20 : vData.x>.5 ? 1.02 : .94;
+        // A car. Its shape is real, and each face says what it is made of, in the order of studio.motor.
+        int is = (code>>7)&31;
         // A strip of sky between the buildings travels across the clear coat and glass.
         vec3 ray = reflected+.025*(vCameraPoint+view.cameraOrigin.xyz);
         float az = atan(reflected.x,reflected.y)*3.0+dot(ray.xy,vec2(.61,.39));
         float tower = cityDie(vec2(floor(az),4.0));
         float level = reflected.z+.05*ray.z;
-        float gap = smoothstep(.12,.18,level-.65*tower*tower);
         float panes = step(.79,fract(az*8.0))*step(.22,fract(level*13.0));
-        vec3 strip = mix(vec3(.035,.048,.065)+warm*night*.19*panes,sky,gap);
-        rough = .21;
-        base *= .55+.45*smoothstep(-.46,.44,n.z);
-        aglow = strip*(.078+.49*rim)+night*base*(.075+.19*saturate(n.z))*warm;
-        if (ax>.7 && hub<1.04) {
-            float travel = vData.z>0.0 ? vData.y : view.zenithAndTime.w*10.5;
-            float angle = atan(z-r,q.y-sign(q.y)*wheel)+travel/r;
-            float spoke = cos(7.0*angle+hub*1.3);
-            float face = mix(step(.2,spoke),.48,smoothstep(.012,.057,px));
-            float alloy = hub<.16 || (hub>.565 && hub<.635) ? .47 : .04+.4*face;
-            base = vec3(hub<.64 ? alloy : .008+.012*step(.88,hub));
-            aglow = base*(.13+strip*.62);
-            rough = hub<.64 ? .23 : .77;
-            return;
-        }
-        if (vData.x<0.0 && z>1.49) {
-            base = vec3(.95,.61,.1);
-            aglow = warm*(.3+night);
-            return;
-        }
-        if (z>belt && z<(bus ? 2.58 : wagon ? 1.61 : 1.36)) {
-            float t = (z-belt)/(wagon ? .59 : .42);
-            float end = q.y>0.0 ? 1.01-.72*t : wagon ? 2.13-.27*t : 1.54-.62*t;
-            float side = min(end-ay,abs(q.y+.16)-.068);
-            float seal = min(max(.71-.083*t-ax,side),min(t,1.0-t)*.42);
-            bool window = bus ? ay>5.7 || abs(fract(q.y/1.52)-.5)>.047 : ax<.91 && seal>0.0;
-            if (window) {
-                base = vec3(.006,.012,.019);
-                aglow = strip*(.23+.41*rim)+(bus ? warm*.44*night : vec3(0));
-                rough = .145;
-                if (!bus && seal<.028) aglow *= .12;
-            }
-        }
-        if (bus && z<1.16 && z>.8) base = vec3(.73,.68,.58);
-        if (!bus && ax>.81 && abs(z-.85)<.014) base *= .18;
-        if (!bus && ax>.88 && z<.94) {
-            if (min(abs(q.y+.16),abs(ay-1.1))<.009) base *= .19;
-            if (min(abs(q.y+.93),abs(q.y-.06))<.102 && abs(z-.79)<.021) base = vec3(.28);
-            if (vData.x<0.0 && abs(z-.7)<.064) base = vec3(.02+.76*step(.5,fract((q.y+z)/.13)));
-        }
-        if (z<.285 || (ax>.76 && hub<1.15)) { base *= .11; aglow *= .09; }
-        if (ay>(bus ? 5.74 : 2.04)) {
-            bool front = q.y>0.0;
-            float grille = max(ax-.41-(z-.55)*.24,abs(z-.535)-.145);
-            if (front && grille<.015) {
-                base = vec3(grille>0.0 ? .32 : .006+.046*step(.75,fract(z*31.0)));
-                aglow = strip*(grille>0.0 ? .32 : .024);
-            }
-            if (abs(z-.391)<.012 || (z<.354 && ax<.69)) base = vec3(.018);
-            vec2 lens = vec2(ax-(bus ? .94 : .63),z-(front ? .6 : .68)-.19*(ax-.6));
-            float edge = max(abs(lens.x)-.173,abs(lens.y)-.059);
-            if (edge<.017) {
-                base = front ? vec3(.087,.11,.14) : vec3(.42,.005,.002);
-                if (edge>0.0) base = vec3(.009);
-            }
-            float led = min(abs(edge+.014),length(vec2(abs(lens.x)-.078,lens.y))*.38);
-            float lamp = mix(1.0-smoothstep(.006,.02,led),.53,smoothstep(.003,.04,px));
-            lamp *= 1.0-smoothstep(.0,.019+min(.21,.52*px),edge);
+        vec3 strip = mix(vec3(.035,.048,.065)+warm*night*.19*panes,sky,smoothstep(.12,.18,level-.65*tower*tower));
+        if (is==5 || is==6 || is==7) {
+            aglow = is==5 ? vec3(1,.90,.72)*(.5+night*11.0) : is==6 ? vec3(1,.018,.006)*(.35+night*3.2) : vec3(1,.3,.02)*(.3+night*3.0);
             // A subpixel headlamp should leave a streak in the wet road without scattered hot pixels.
-            if (view.viewportAndFlags.w<0.0) lamp *= .27+.73/(1.0+12.0*px);
-            aglow += lamp*(front ? vec3(1,.90,.72)*(.84+night*10.0) : vec3(1,.018,.006)*(.55+night*3.0));
-            if (ax<.235 && abs(z-.438)<.065) base = vec3(.71,.69,.62);
-            if (bus && front && z>2.62 && ax<.91) aglow += vec3(1,.48,.08);
+            if (view.viewportAndFlags.w<0.0) aglow *= .27+.73/(1.0+12.0*px);
+            rough = .3;
+            return;
         }
+        if (is==9) { aglow = base*(.3+1.6*night); rough = .4; return; }
+        float gloss = is==0 ? .055 : is==1 ? .12 : is==2 ? .5*max(base.r,max(base.g,base.b)) : is==8 ? .03 : 0.0;
+        rough = is==0 ? .12 : is==1 ? .06 : is==2 ? .22 : is==3 ? .85 : is==8 ? .35 : .6;
+        if (is==2) base *= .45;
+        // The road throws dust and spray at what is low.
+        float low = (1.0-smoothstep(.12,.62,z+.15*coreGrain(q*3.1)))*(is==1 ? .3 : 1.0);
+        base = mix(base,vec3(.075,.068,.06)*(.7+.6*coreGrain(q*9.0)),(is==0 || is==8 ? .24 : .05)*low);
+        rough = mix(rough,.8,.55*low);
+        aglow = strip*gloss*(1.0-.7*low)*(1.2+6.0*rim)+night*base*(.075+.19*saturate(n.z))*warm;
         return;
     }
     float grain = coreGrain(q*2.1), mottle = coreGrain(q*.146);
@@ -1366,20 +1348,17 @@ void main() {
     // At a few kilometres both faces of a sheet of water can land at the same depth.
     if (view.daylight.x>0. && mirrorMode>0. && vReflection>0. && vNormal.z<-.9 && coreLocalEye().z>plane && vCameraPoint.z<plane)
         discard;
-    if (mirrorMode < 0.0 && (vCameraPoint.z <= plane + 1e-6 * abs(plane) || pool))
+    if (mirrorMode < 0.0 && (vCameraPoint.z <= plane + 1e-6 * abs(plane) - 2.0 * (abs(px.z) + abs(py.z)) || pool))
         discard;
     vec3 n = normalize(vNormal);
     vec3 eyeVector = coreLocalEye() - vCameraPoint;
     vec3 v = normalize(eyeVector);
     bool smoke = ASHEN_CITY == 0 && ASHEN_GROW == 0 && ASHEN_MATTER == 0 && vFinish.z > 1.5;
-    if (smoke) {
-        // Resolve overlapping puffs by stochastic coverage. Stable screen
-        // noise avoids reseeding between frames. Film integrates the layers.
-        float phase = fract(52.982 * fract(dot(floor(fragIn.position.xy), vec2(.06711056, .00583715)))
-                            + vFinish.z + view.shutter.z * .381966);
-        float profile = saturate(dot(n, v));
-        if (phase > .065 * profile * profile) discard;
-    }
+    // A puff is thin air, mixed over what is behind it, never dotted. Its normal is also how far this point
+    // stands from its middle, so it fades out as far from the middle as a ball would, and shows no edge.
+    float off = dot(vNormal, vNormal) - pow(dot(vNormal, v), 2.0);
+    float puff = smoke ? .065 * pow(saturate(1.0 - 2.0 * off), 2.0) : 0.0;
+    if (smoke && puff <= 0.0) discard;
     // City panes already look into the room. Leave the glass ray marcher out of this program.
     vec3 optics = ASHEN_CITY != 0 || figure ? vec3(0.0) : coreOptics(vOptics);
     float transmission = optics.x, brush = optics.y;
@@ -1401,9 +1380,9 @@ void main() {
     if (usePalette) {
         // The built-in program uses the flat tag for a material row.
         int row = int(vTag);
-        pigment = texelFetch(paletteMap, ivec2(0, row), 0);
-        matter = texelFetch(paletteMap, ivec2(1, row), 0);
-        mapLight = texelFetch(paletteMap, ivec2(2, row), 0);
+        pigment = paintRows[3*row];
+        matter = paintRows[3*row+1];
+        mapLight = paintRows[3*row+2];
     }
     float bias = -.5 * log2(clamp(view.shutter.w, 1.0, 8.0));
     // At an MSAA silhouette the center may lie outside the triangle and
@@ -1415,11 +1394,11 @@ void main() {
         look = textureGrad(paintMap, interpolateAtCentroid(vWrap), dFdx(vWrap)*scale, dFdy(vWrap)*scale)
                * pigment * interpolateAtCentroid(vInk);
     } else look = texture(paintMap, vWrap, bias) * pigment * vInk;
-    vec3 finish = texture(finishMap, vFinishUV, bias).rgb;
+    vec3 finish = texture(dataMaps, vec3(vFinishUV, 0.0), bias).rgb;
     roughness = clamp(finish.r * matter.x, .03, 1.0);
     metalness = finish.g * matter.y;
-    if (hasAOMap) finish.b = texture(paintAO, separateAO ? vAO : vFinishUV, bias).b;
-    else if (separateAO) finish.b = texture(finishMap, vAO, bias).b;
+    if (hasAOMap) finish.b = texture(dataMaps, vec3(separateAO ? vAO : vFinishUV, 2.0), bias).b;
+    else if (separateAO) finish.b = texture(dataMaps, vec3(vAO, 0.0), bias).b;
     crease = mix(1.0, finish.b, matter.z);
     aglow = texture(glowMap, vGlowUV, bias).rgb * mapLight.rgb;
     if (paintUnlit) {
@@ -1434,7 +1413,7 @@ void main() {
     // Thin things have one surface for both sides. Turn it to whoever looks.
     if (dot(n, facet) < 0.0) n = -n;
     if (hasNormalMap) {
-        vec3 bump = texture(normalMap, vNormalUV, bias).xyz * 2.0 - 1.0;
+        vec3 bump = texture(dataMaps, vec3(vNormalUV, 1.0), bias).xyz * 2.0 - 1.0;
         bump.y *= -matter.w;  // image rows point down
         vec2 ux = dFdx(vNormalUV), uy = dFdy(vNormalUV);
         vec3 a = cross(py, n), b = cross(n, px);
@@ -1482,20 +1461,20 @@ void main() {
     // A figure brought from a picture keeps the picture's own light.
     if (vFinish.z < -7.5 && vFinish.z > -8.5 && vFinish.x < .5) { unlit = true; base = onScreen(base); }
     // ASHEN_DATA vec4 data = vData;
-    vec3 climate = vec3(view.daylight.yw,view.climate.w);
+    vec3 climate = vec3(view.daylight.y,view.climate.zw);
 #if ASHEN_CITY
     metalness = 0.0;
     float mirrors = vReflection, still = 0.0;      // how much of a road the water covers
     citySurface(n, v, base, aglow, roughness, crease, mirrors, still);
     bool road = (int(round(vFinish.z*128.0)) & 15) == 0;
     int masonry = int(round(abs(vData.w)*128.0));
-    int id = (masonry>>7)&31;
+    int id = (masonry&15)==13 ? 0 : (masonry>>7)&31;       // a car says something else there
     if (id>0 && id<30 && (masonry&15)!=3 && footprint<.14) {
         if (id==29) id = int(vFinish.x);
-        Matter skin = coreMatter(pieces,curves,id,vLocal,footprint,n.z,0.,climate,-1.);
+        Matter skin = coreMatter(pieces,curves,id,vLocal,footprint,n.z,0.,climate,-1.,-1.);
         float detail = 1.-smoothstep(.054,.14,footprint);
         base *= mix(vec3(1),skin.color/(((masonry>>7)&31)==29 ? vec3(.46) : max(vec3(.035),ROW(id,1).xyz)),detail);
-        n = reliefNormal(n,px,py,detail*skin.slope);
+        n = seenFrom(reliefNormal(n,px,py,detail*skin.slope),v);
         roughness = mix(roughness,skin.rough,detail);
         metalness = skin.metal;
         aglow += skin.glow;
@@ -1521,7 +1500,7 @@ void main() {
         base = rock.color; aglow += rock.glow;
         roughness = clamp(roughness+rock.rough-.55,.05,1.0);
         metalness = max(metalness,rock.metal);
-        n = reliefNormal(n,px,py,rock.slope);
+        n = seenFrom(reliefNormal(n,px,py,rock.slope),v);
     }
 #endif
 #if ASHEN_GROW
@@ -1533,7 +1512,7 @@ void main() {
 #if ASHEN_CITY
     natRefl = mirrors;
 #endif
-    natureSurface(p, p, v, px, py, footprint, vData, vFinish, figure, smoke, transmission, mirrorMode, vLies,
+    natureSurface(p, p, v, px, py, footprint, vData, vFinish, figure, smoke, transmission, mirrorMode, vLies, vHolds,
                   n, base, roughness, metalness, natRefl, unlit, natFoam, natCrest, natOcean);
     pool = pool || (mirrorMode > 0.0 && natRefl > 0.0 && vLies > .5);
 #else
@@ -1725,9 +1704,9 @@ void main() {
     direct += emission * base + aglow;
 #if ASHEN_NATURE
     if (natOcean) direct += natureCrestLight(light, v, emitter.energy, lit, natFoam, natCrest);
-    bool water = natOcean ? true : (abs(roughness - .55) < 1e-4 || abs(roughness - .7) < 1e-4);
+    bool water = natOcean ? true : coreWater(roughness);
 #else
-    bool water = abs(roughness - .55) < 1e-4 || abs(roughness - .7) < 1e-4; // a mirror nobody called rough or smooth
+    bool water = coreWater(roughness);
 #endif
     vec3 radiance = ambient + direct + sheen + through;
     if (unlit) radiance = base + emission * base + aglow;
@@ -1892,6 +1871,7 @@ void main() {
 #else
     fragColor = vec4(rgb, mask);
 #endif
+    if (smoke) fragColor.a = puff; // the blend reads it and leaves the alpha behind it alone
 }
 
 //// thick.frag
