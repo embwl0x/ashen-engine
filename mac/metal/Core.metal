@@ -2912,7 +2912,34 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
 #endif
                      ) {
     float wet = saturate((-in.finish.z-11.45f)/.35f);
-    float3 T = normalize(in.normal); float rough = .34f-.106f*wet, shift = .045f; const float3 B = float3(rough*rough,rough*rough*.5f,rough*rough*2.f)+.02f;
+    float3 T = normalize(in.normal);
+    // The body of the hair shows overlapping locks along the way it lies, and every piece the fibres in it.
+    {
+        const float3 px = dfdx(p), py = dfdy(p), rx = dfdx(in.local), ry = dfdy(in.local);
+        const float foot = max(length(rx),length(ry))/sqrt(max(1.f,view.shutter.w));
+        float2 at = float2(in.finish.y,dot(in.local,float3(1.f))*.4f)*1000.f; float die = 0.f, deep = 1.f;
+        if (in.finish.z < -12.2f) {
+            const float a = dot(px,px), b = dot(px,py), c = dot(py,py), u = dot(T,px), w = dot(T,py), det = max(a*c-b*b,1e-30f);
+            const float3 lie = normalize(rx*((c*u-b*w)/det)+ry*((a*w-b*u)/det)+1e-9f), up = normalize(cross(rx,ry)+1e-20f), side = cross(up,lie);
+            const float size = .016f; const float3 q = in.local/size, low = floor(q-.5f);
+            float best = -9.f, off = 0.f;
+            for (uint i=0u; i<8u; ++i) {
+                const float3 cell = low+float3(i&1u,i>>1u&1u,i>>2u); uint3 k = uint3(int3(cell)); uint h = k.x*73856093u^k.y*19349663u^k.z*83492791u;
+                h ^= h>>15u; h *= 2246822519u; h ^= h>>13u;
+                const float3 from = q-cell-.5f-(float3(h&1023u,h>>10u&1023u,h>>20u&1023u)/1023.f-.5f)*.8f;
+                const float s = dot(from,lie), r = float(h>>7u&255u)/255.f, x = dot(from,side)+.16f*(r-.5f)*s, order = r-.35f*s;
+                const float wide = .62f*sqrt(saturate(1.f-s*s*.7f));
+                if (abs(x) < wide && order > best) { best = order; off = x/wide; die = r; at = float2(x,s*.12f)*size*1000.f; deep = s; }
+            }
+            const float shown = 1.f-smoothstep(.12f,.5f,foot/size);
+            deep = best < -5.f ? .5f : mix(1.f,.45f,off*off*off*off)*(.86f+.14f*deep)*(.85f+.3f*die);
+            base *= mix(.8f,deep,shown);
+            T = normalize(T+shown*.42f*(die-.5f)*normalize(cross(T,v)+1e-6f));
+        }
+        const float fine = 1.f-smoothstep(.15f,.6f,foot*1000.f), broad = 1.f-smoothstep(.5f,2.f,foot*1000.f);
+        base *= 1.f+fine*.9f*(coreGrain(float3(at.x*4.5f,at.y,die*31.f))-.5f)+broad*.6f*(coreGrain(float3(at.x*1.3f,at.y,die*17.f+5.f))-.5f);
+    }
+    float rough = .34f-.106f*wet, shift = .045f; const float3 B = float3(rough*rough,rough*rough*.5f,rough*rough*2.f)+.02f;
     float3 c = clamp(base,float3(.002f),float3(.96f)), all = c*fill*.55f; float sv = dot(T,v); float3 facing = normalize(v-T*sv);
     const int looks = (ASHEN_SOLAR && view.room.x==0.f && view.lamp.w==0.f) || view.shutter.w > 8.f ? 1 : view.shutter.w > 2.f ? 3 : 8;
     for (int k=0; k<looks; ++k) {
