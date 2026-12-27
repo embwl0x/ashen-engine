@@ -622,6 +622,8 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
     def under(p):
         if trim is not None:
             p[...,:2] *= 1-.21*smooth_(o[2]+trim-1,o[2]+trim+2,p[...,2:3])
+            rad = np.hypot(p[...,0]/8.7,(p[...,1]-o[1]-.8)/10.6)[...,None]      # a brim presses down what stands wider than it
+            p[...,:2] *= np.maximum(1,rad)**-smooth_(o[2]+trim-6,o[2]+trim-.5,p[...,2:3])
             p[...,2] = np.minimum(p[...,2],o[2]+trim)
         return p
     dark = np.exp(rng.normal(0,.13,(max(guides,1),1)))            # neighbours differ a little, lock by lock
@@ -629,12 +631,12 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
     if not clay and guides:
         rope = smooth_(.7,1,clump)*(not (bun or gather))
         size = np.minimum((.92+.4*coil)*(1-.4*rope),.12+.22*grow[...,0])*(.12+.88*smooth_(1,.4,u[...,0]))
-        size = size*(.25+.75*np.maximum(smooth_(-.3,2.6,own)[:,None],smooth_(2.5,7,grow[...,0])))*np.exp(rng.normal(0,.13,(guides,1)))
+        size = size*(.25+.75*np.maximum(smooth_(-.3,2.6,own)[:,None],smooth_(2.5,7,grow[...,0])))*(1-.45*drawn*smooth_(.5,.2,u[...,0]))*np.exp(rng.normal(0,.13,(guides,1)))
         tree = cKDTree(root)
         far,near = tree.query(mesh[0],k=3,workers=hands())
         e = line(mesh[0]-o,h)
         full = np.minimum(np.broadcast_to(np.ravel(span),(guides,) if np.size(span)>1 else (1,)).repeat(1 if np.size(span)>1 else guides)[near].mean(1)*.3,.35+.4*volume)
-        thick = np.where(aside(mesh[0]-o)&(e>-1.2),full*smooth_(-.3,1.7,e)*(1-.6*rope)-.1,-.6)
+        thick = np.where(aside(mesh[0]-o)&(e>-1.2),full*smooth_(-.3,1.7,e)*(1-.6*rope)*(1-.6*drawn)-.1,-.6)
         p,t,feel,share = mass(mesh,spine,size,thick,(.5,.72,1,1.5)[j])
         _,g = feel(p)
         along = norm(np.gradient(spine,axis=1)).reshape(-1,3)
@@ -644,6 +646,13 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
         lie = norm(lie-g*(lie*g).sum(1,keepdims=True)*.9)
         low = (np.clip(feel(p+g*1.1)[0]/1.1,.25,1)*(.82+.18*g[:,2]))[:,None]            # little light gets down between two locks
         body = under(p),t,g,lie,low,i[:,0]//steps,(i[:,0]%steps)/(steps-1)
+        if coil>.4 and not (bun or gather or rows) and len(path)==len(pick):
+            # A tight coil is seen from outside as small loops, wherever on the body its end has come.
+            _,g = feel(path[:,-1])
+            a = norm(np.cross(g,rng.normal(size=g.shape))); b = np.cross(g,a)
+            turn = 6.283*(rng.random((len(path),1,1))+u*rng.uniform(.7,1.5,(len(path),1,1)))
+            loop = rng.uniform(.3,.75,(len(path),1,1))*(1-.35*u)
+            path = path[:,-1:]-g[:,None]*rng.uniform(0,.5,(len(path),1,1))+loop*(np.cos(turn)*a[:,None]+np.sin(turn)*b[:,None])+a[:,None]*u*.8+g[:,None]*.25*np.sin(2*turn)
         # Every lock lies on the body, and only its ends and what has flown off stand away.
         if j>1: path = path[:,steps//2:]+0; path[:,0] -= .3*(path[:,1]-path[:,0]); u = u[:,steps//2:]; steps = u.shape[1]     # far away only the ends stand out
         f,g = feel(path)
@@ -655,7 +664,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
     ink = np.where(rng.random((len(path),1))<h.get("grey",0),[.5,.47,.42],color)
     # A distant ribbon stands for many fibres of different colours.
     ink += (np.asarray(h.get("tone",color))-ink)*(.48,.64,.8,.94)[j]
-    ink = shades(ink,len(path),rng,.17 if clay else .2)*tone[:,None]
+    ink = shades(ink,len(path),rng,.17 if clay else .2,.06 if clay else .025)*tone[:,None]
     if streaks: ink *= 1+streaks*(streaked(path[:,0,0:1])-1)
     if body and len(path)==len(pick): ink *= dark[pick]
     ink = ink[:,None]*(.31+.56*smooth_(0,.68,u) if clay else .58+.25*smooth_(0,.68,u))*(1-.48*wet)
