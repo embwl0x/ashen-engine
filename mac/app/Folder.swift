@@ -9,10 +9,16 @@ enum Folder {
         set { UserDefaults.standard.set(newValue, forKey: "folder") }
     }
 
-    /// Films that were drawn outside that folder, and what somebody opened from elsewhere.
+    /// Films that were drawn outside that folder.
     static var films: [String] {
         get { UserDefaults.standard.stringArray(forKey: "films") ?? [] }
         set { UserDefaults.standard.set(newValue, forKey: "films") }
+    }
+
+    /// The folders somebody opened, the last one first. They stay one click away.
+    static var opened: [String] {
+        get { (UserDefaults.standard.stringArray(forKey: "opened") ?? []).filter(FileManager.default.fileExists) }
+        set { UserDefaults.standard.set(Array(newValue.prefix(12)), forKey: "opened") }
     }
 
     /// Whether a folder holds the engine.

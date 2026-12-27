@@ -24,10 +24,10 @@
 		<key>LSHandlerRank</key><string>None</string>
 		<key>LSItemContentTypes</key><array><string>public.folder</string></array>
 	</dict><dict>
-		<key>CFBundleTypeName</key><string>Movie</string>
+		<key>CFBundleTypeName</key><string>Movie or picture</string>
 		<key>CFBundleTypeRole</key><string>Viewer</string>
 		<key>LSHandlerRank</key><string>Alternate</string>
-		<key>LSItemContentTypes</key><array><string>public.movie</string></array>
+		<key>LSItemContentTypes</key><array><string>public.movie</string><string>public.image</string></array>
 	</dict><dict>
 		<key>CFBundleTypeName</key><string>Ashen scene</string>
 		<key>CFBundleTypeRole</key><string>Viewer</string>

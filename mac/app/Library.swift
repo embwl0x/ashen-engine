@@ -32,6 +32,7 @@ final class Library {
     private var known = false, saving = false
     private var runs: [Running] = [], films: [Drawing] = []
     private var watchedFilms: Set<String> = []             // films outside takes/ that are being drawn
+    private var guests: Set<String> = []                   // what somebody opened from elsewhere. It stays until the app ends
     private var exits: [Int32: DispatchSourceProcess] = [:]
 
     static let cache: URL = {
@@ -64,16 +65,22 @@ final class Library {
         }
     }
 
-    /// Something somebody opened by its name, wherever it lies. What is from elsewhere stays with the rest from then on.
+    /// Something somebody opened, wherever it lies.
     func add(_ path: String, _ done: @escaping (Take?) -> Void) {
         queue.async { [self] in
             var found: [Take] = takes.values.joined().filter { $0.path == path || $0.media == path }
             if found.isEmpty {
                 found = Library.read(path)
                 if !found.isEmpty {
+                    for i in found.indices where found[i].from == nil && found[i].path == found[i].media {
+                        // A copy of a take without a receipt beside it is known by its weight.
+                        let own = found[i], weight = Reader.weight(own.media)
+                        let twin = takes.values.joined().first { $0.source != nil && $0.isFilm == own.isFilm && $0.width == own.width && $0.height == own.height && abs($0.seconds-own.seconds) < 0.1 && Reader.weight($0.media) == weight }
+                        if let twin { found[i].from = twin.path; found[i].scene = nil }
+                    }
                     takes[path] = found
                     if !roots.contains(where: { path.hasPrefix($0+"/takes/") }) {
-                        Folder.films = Folder.films.filter { $0 != path }+[path]
+                        guests.insert(path)
                         watchedFilms.insert(path)
                         listen()
                     }
@@ -208,7 +215,7 @@ final class Library {
         here.sort { $0.1 > $1.1 }
         let names = Set(here.map(\.0))
         var gone = false
-        for key in takes.keys where !names.contains(key) && !Folder.films.contains(key) { takes[key] = nil; gone = true }
+        for key in takes.keys where !names.contains(key) && !Folder.films.contains(key) && !guests.contains(key) { takes[key] = nil; gone = true }
         for film in Folder.films where !names.contains(film) { here.append((film, 0)) }
         let stale = here.filter { folder, at in at == 0 || takes[folder]?.first?.stamp != at }
         // The newest few first, so that there is something to see, then all the rest side by side.
@@ -251,7 +258,7 @@ final class Library {
             saving = false
             let coder = PropertyListEncoder()
             coder.outputFormat = .binary
-            try? coder.encode(takes).write(to: index, options: .atomic)
+            try? coder.encode(takes.filter { !guests.contains($0.key) }).write(to: index, options: .atomic)
         }
     }
 

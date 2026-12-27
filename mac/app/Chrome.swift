@@ -38,7 +38,7 @@ final class Looks: ObservableObject {
 
     var accept: () -> Void = {}, settle: () -> Void = {}, adopt: () -> Void = {}
     var update: () -> Void = {}, later: () -> Void = {}, hush: () -> Void = {}, again: () -> Void = {}
-    var choose: () -> Void = {}, copy: () -> Void = {}, send: () -> Void = {}, drop: () -> Void = {}
+    var choose: () -> Void = {}, open: () -> Void = {}, copy: () -> Void = {}, send: () -> Void = {}, drop: () -> Void = {}
 }
 
 /// A note on its way. While nobody has taken it, it can be pasted.
@@ -149,10 +149,17 @@ struct Actions: View {
     @ObservedObject var face: Looks
     var body: some View {
         HStack(spacing: 8) {
-            if let bench = face.bench { Hand(face: face, bench: bench) }
+            if let bench = face.bench { Hand(face: face, bench: bench) } else {
+                Button(action: face.open) {
+                    HStack(spacing: 7) { Image(systemName: "folder").font(.system(size: 12.5, weight: .semibold)); Text("Open").font(.system(size: 13, weight: .medium)) }
+                        .padding(.horizontal, 14).frame(height: 32).contentShape(Capsule())
+                }
+                .buttonStyle(.plain).glass(Capsule()).help("Any film, picture or scene from before, or a file or folder on this Mac")
+            }
             take
         }
         .animation(.easeInOut(duration: 0.2), value: face.bench == nil)
+        .fixedSize()
     }
     private var take: some View {
         HStack(spacing: 2) {

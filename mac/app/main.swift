@@ -81,13 +81,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 first.insertItem(item, at: 1+n)
             }
         }
-        let file = add("File", [("Open…", #selector(Room.chooseFile), "o", .command, room), ("Watch Another Folder…", #selector(Room.chooseFolder), "o", [.command, .shift], room), ("", nil, "", [], nil),
+        _ = add("File", [("Open…", #selector(Room.showDrawer), "o", .command, room), ("Watch Another Folder…", #selector(Room.chooseFolder), "o", [.command, .shift], room), ("", nil, "", [], nil),
                          ("Keep as a New Take", #selector(Room.keep), "s", .command, room), ("Show in Finder", #selector(Room.finder), "r", .command, room), ("", nil, "", [], nil),
                          ("Close", #selector(NSWindow.performClose(_:)), "w", .command, nil)])
-        let films = NSMenuItem(title: "Films", action: nil, keyEquivalent: "")
-        films.submenu = NSMenu(title: "Films")
-        films.submenu!.delegate = room
-        file.insertItem(films, at: 1)
         _ = add("Edit", [("Undo", Selector(("undo:")), "z", .command, nil), ("Redo", Selector(("redo:")), "z", [.command, .shift], nil), ("", nil, "", [], nil), ("Cut", #selector(NSText.cut(_:)), "x", .command, nil), ("Copy", #selector(NSText.copy(_:)), "c", .command, nil),
                          ("Paste", #selector(NSText.paste(_:)), "v", .command, nil), ("Select All", #selector(NSText.selectAll(_:)), "a", .command, nil), ("", nil, "", [], nil),
                          ("Copy This Take", #selector(Room.copyPicture), "c", [.command, .shift], room), ("Copy the Line for Your Agent", #selector(Room.copyInvite), "", [], room)])

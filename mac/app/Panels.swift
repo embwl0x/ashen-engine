@@ -79,9 +79,12 @@ struct Controls: View {
                     if let why = bench.trouble {
                         Text("Nothing to change here").font(.system(size: 17, weight: .semibold))
                         quiet(why)
-                        if Closer.hasSource(bench.take) { Button("Try Again", action: bench.again) }
+                        if Reader.source(bench.take) != nil, bench.take.isFilm || Reader.receipt(bench.take) != nil { Button("Try Again", action: bench.again) }
                     }
-                    else if bench.opening { waiting("Opening the scene…") }
+                    else if bench.opening {
+                        waiting("Opening the scene…")
+                        quiet("The first time, a large one takes up to a minute.")
+                    }
                     else if let picked = bench.picked { about(picked) }
                     else {
                         Text("Click anything in the picture").font(.system(size: 17, weight: .semibold))
@@ -93,6 +96,13 @@ struct Controls: View {
                 .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .overlay(alignment: .bottom) {
+                if bench.slow {
+                    HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Drawing it…").font(.system(size: 13, weight: .medium)) }
+                        .padding(.horizontal, 14).frame(height: 32).background(.black.opacity(0.6), in: Capsule()).transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.2), value: bench.slow)
             Say(prompt: "Say what you want changed here", text: $bench.note, send: bench.send)
                 .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .padding(10)
@@ -110,7 +120,7 @@ struct Controls: View {
 
     @ViewBuilder private func about(_ picked: Bench.Picked) -> some View {
         HStack(spacing: 8) {
-            Text(picked.title).font(.system(size: 17, weight: .semibold)).lineLimit(2).accessibilityAddTraits(.isHeader)
+            Text(bench.heading).font(.system(size: 17, weight: .semibold)).lineLimit(2).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
             if bench.reading { ProgressView().controlSize(.small) }
         }

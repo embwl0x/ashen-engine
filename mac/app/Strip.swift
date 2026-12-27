@@ -271,7 +271,7 @@ final class Strip: NSView {
         face.length.isHidden = length.isEmpty
         if !length.isEmpty { face.length.string = length; face.length.frame = CGRect(x: 0, y: Strip.high-16, width: cell.wide-6, height: 13) }
         if reeled { unroll(take, face, cell.wide) } else if !face.frames.isEmpty { face.frames.forEach { $0.removeFromSuperlayer() }; face.frames = [] }
-        let key = Thumbs.key(take)
+        let key = thumbs.key(take)
         if face.key != key {
             face.key = key
             face.face.contents = nil
@@ -320,7 +320,7 @@ final class Strip: NSView {
 
     /// A film lies open as its own frames.
     private func unroll(_ take: Take, _ face: Face, _ wide: CGFloat) {
-        let n = max(1, Int((wide/self.wide(take.aspect)).rounded(.up))), each = wide/CGFloat(n), key = Thumbs.key(take)
+        let n = max(1, Int((wide/self.wide(take.aspect)).rounded(.up))), each = wide/CGFloat(n), key = thumbs.key(take)
         layers(n, face, wide, each)
         if reel.path != key || reel.count != n {
             generator?.cancelAllCGImageGeneration()

@@ -27,10 +27,12 @@ final class Dusk: NSView {
 }
 
 /// The window: the picture, what floats over it, and what follows from what the engine makes.
-final class Room: NSView, NSMenuDelegate, NSMenuItemValidation {
+final class Room: NSView, NSMenuItemValidation {
     private let library = Library(), stage = Stage(), strip = Strip(), looks = Looks()
     private var plate: NSView!, name: Float<Name>!, status: Float<Status>!, actions: Float<Actions>!, bubble: Float<Bubble>!
     private var pointed: Float<Pointed>?, welcome: Float<Welcome>?
+    private let drawer = Drawer()
+    private var opening: Float<DrawerView>?, keys: Any?          // what can be opened, while somebody chooses
     private let spot = CALayer(), dusk = Dusk()
     private var bubbleX: NSLayoutConstraint!, nameLeft: NSLayoutConstraint!, statusRight: NSLayoutConstraint!, statusUp: NSLayoutConstraint!, statusDown: NSLayoutConstraint!
 
@@ -150,6 +152,15 @@ final class Room: NSView, NSMenuDelegate, NSMenuItemValidation {
         looks.accept = { [weak self] in self?.accept() }
         looks.send = { [weak self] in self?.send() }
         looks.drop = { [weak self] in self?.leave() }
+        looks.open = { [weak self] in self?.showDrawer() }
+        drawer.choose = { [weak self] in self?.chooseFile() }
+        drawer.close = { [weak self] in self?.closeDrawer() }
+        drawer.open = { [weak self] item in
+            guard let self else { return }
+            if item.kind == .folder { self.drawer.enter(item.id); return }
+            self.closeDrawer()
+            self.open(file: item.id)
+        }
     }
 
     // The folder.
@@ -179,14 +190,49 @@ final class Room: NSView, NSMenuDelegate, NSMenuItemValidation {
     @objc func chooseFile() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
-        panel.allowedContentTypes = [.movie, .pythonScript, .json]
-        panel.message = "Choose a movie, the folder of a take or a film, a scene as .py or .json, or an Ashen folder."
+        panel.allowedContentTypes = [.movie, .image, .pythonScript, .json]
+        panel.prompt = "Open"
+        panel.message = "Choose a movie, a picture or a scene, or a folder to see everything in it."
         panel.beginSheetModal(for: window!) { [weak self] answer in
             if answer == .OK, let path = panel.url?.path { panel.orderOut(nil); self?.open(file: path) }
         }
     }
 
-    /// Whatever somebody names: an Ashen folder is watched, a take, a film or a movie is shown, and a scene gets its first picture.
+    // What can be opened lies over the room until somebody takes something or goes back.
+
+    /// ⌘O shows what is here and in the folders somebody opened. A second time it asks the Mac.
+    @objc func showDrawer() {
+        guard looks.step == nil else { return }
+        guard opening == nil, looks.folder != nil else { chooseFile(); return }
+        unpoint()
+        if looks.playing { playPause() }
+        drawer.set(works, aside)
+        drawer.refresh()
+        let view = Float(rootView: DrawerView(drawer: drawer))
+        view.solid = true; view.sizingOptions = []
+        view.frame = bounds; view.autoresizingMask = [.width, .height]
+        opening = view
+        addSubview(view)
+        view.alphaValue = 0
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.2; view.animator().alphaValue = 1 }
+        window?.standardWindowButton(.closeButton)?.superview?.animator().alphaValue = 1
+        keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, event.window === self.window, self.window?.attachedSheet == nil, event.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return event }
+            return self.drawer.press(event.keyCode) ? nil : event
+        }
+    }
+    private func closeDrawer() {
+        guard let view = opening else { return }
+        opening = nil
+        if let keys { NSEvent.removeMonitor(keys) }
+        keys = nil
+        NSAnimationContext.runAnimationGroup({ $0.duration = 0.18; view.animator().alphaValue = 0 }, completionHandler: { view.removeFromSuperview() })
+        window?.makeFirstResponder(stage)
+        chrome(true)
+    }
+
+    /// Whatever somebody names: an Ashen folder is watched, a take, a film or a movie is shown, any other folder shows what is
+    /// in it, and a scene gets its first picture.
     func open(file path: String) {
         let path = Folder.real(path), url = URL(fileURLWithPath: path), up = url.deletingLastPathComponent().path, kind = url.pathExtension.lowercased()
         let files = FileManager.default
@@ -196,13 +242,17 @@ final class Room: NSView, NSMenuDelegate, NSMenuItemValidation {
         if !isFolder.boolValue, ["receipt.json", "film.json"].contains(where: { files.fileExists(atPath: up+"/"+$0) }) {          // a part of a take stands for the take
             if ["receipt.json", "film.json", "scene.json", "shot.py", "notes.json"].contains(url.lastPathComponent) || Library.read(up).contains(where: { $0.path == up && $0.media == path }) { open(file: up); return }
         }
-        guard isFolder.boolValue || !["py", "json"].contains(kind) else { draw(scene: path); return }
+        guard isFolder.boolValue || !["py", "json"].contains(kind) else { closeDrawer(); draw(scene: path); return }
+        if isFolder.boolValue, find(path) == nil, !Library.read(path).contains(where: { $0.path == path }) {
+            if files.fileExists(atPath: path+"/film.json") { say("This film has not been drawn yet. Ask your agent for it"); return }
+            if opening == nil { showDrawer() }
+            drawer.show(path)
+            return
+        }
         library.add(path) { [weak self] take in
             guard let self else { return }
-            guard let take else {
-                self.say(files.fileExists(atPath: path+"/film.json") ? "This film has not been drawn yet. Ask your agent for it" : isFolder.boolValue ? "There is no picture and no film in that folder" : "Ashen cannot open that")
-                return
-            }
+            guard let take else { self.say("Ashen cannot open that"); return }
+            self.closeDrawer()
             self.empty(false)
             self.choose(take)
         }
@@ -231,6 +281,8 @@ final class Room: NSView, NSMenuDelegate, NSMenuItemValidation {
 
     /// Python runs only when it ran on this Mac before, or when the person says so.
     private func allow(_ files: [String], in folder: String, _ then: @escaping (Bool) -> Void) {
+        let all = Folder.last.map { [$0]+Folder.worktrees(of: $0) } ?? []
+        for file in files where !Engine.hasRun(file, in: folder) && all.contains(where: { Engine.hasRun(file, in: $0) }) { Engine.trust(file, in: folder) }
         let strange = files.filter { !Engine.hasRun($0, in: folder) }
         guard !strange.isEmpty else { then(true); return }
         let ask = NSAlert()
@@ -518,6 +570,7 @@ final class Room: NSView, NSMenuDelegate, NSMenuItemValidation {
 
     private func changed(_ works: [Work], _ aside: [Work], _ new: Set<String>) {
         self.works = works; self.aside = aside
+        if opening != nil { drawer.set(works, aside) }
         if aside.isEmpty { others = false }
         suggest()
         if mark != nil || bench != nil {
@@ -544,19 +597,7 @@ final class Room: NSView, NSMenuDelegate, NSMenuItemValidation {
         return nil
     }
 
-    // The menu: every film by its name, and what can be done now.
-
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        for film in (works+aside).compactMap({ w in w.takes.first(where: \.isFilm).map { (w.title, $0) } }).sorted(by: { $0.1.date > $1.1.date }).prefix(60) {
-            let item = NSMenuItem(title: film.0, action: #selector(chooseFilm), keyEquivalent: "")
-            item.target = self; item.representedObject = film.1.path; item.toolTip = Words.ago(film.1.date)
-            item.state = film.1.path == take?.path ? .on : .off
-            menu.addItem(item)
-        }
-        if menu.items.isEmpty { menu.addItem(NSMenuItem(title: "No films yet", action: nil, keyEquivalent: "")) }
-    }
-    @objc private func chooseFilm(_ item: NSMenuItem) { if let one = (item.representedObject as? String).flatMap(find) { choose(one); chrome(true) } }
+    // The menu: what can be done now.
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
@@ -862,7 +903,7 @@ final class Room: NSView, NSMenuDelegate, NSMenuItemValidation {
     private func question(_ take: Take, _ box: CGRect, _ size: CGSize) -> Closer.Ask? {
         let all = CGRect(x: 0, y: 0, width: 1, height: 1)
         if take.isFilm { return Closer.Ask(take: take, at: stage.pane.frame, tile: all, box: box, size: size) }
-        guard let receipt = Reader.json(take.path+"/receipt.json") else { return nil }
+        guard let receipt = Reader.receipt(take) else { return nil }
         let times: [Double], columns: Int, rows: Int
         if let stills = receipt["stills"] as? [[String: Any]] {
             guard let grid = receipt["sheet"] as? [Int], grid.count == 2, grid.allSatisfy({ $0 > 0 && $0 <= stills.count }) else { return nil }
@@ -1039,6 +1080,9 @@ final class Room: NSView, NSMenuDelegate, NSMenuItemValidation {
     private func tell(agent note: [String: Any], _ mark: Mark, _ take: Take, _ name: String) -> String? {
         var note = note
         note["file"] = take.media
+        if !take.path.contains("/takes/"), let scene = Reader.source(take) {          // it lies somewhere else, so say where it was made
+            note["scene"] = scene; note["take"] = take.from; note["receipt"] = take.scene == nil ? nil : take.receipt
+        }
         note["pixel"] = [Int((mark.spot.x*Double(take.width)).rounded()), Int((mark.spot.y*Double(take.height)).rounded())]
         if let image = stage.snapshot(mark.spot, mark.drawn == nil ? mark.at : nil, take), let data = Pixels.jpeg(image), (try? data.write(to: URL(fileURLWithPath: name+".jpg"))) != nil {
             note["seen"] = name+".jpg"                  // the dot is where the person pointed
@@ -1088,7 +1132,7 @@ final class Room: NSView, NSMenuDelegate, NSMenuItemValidation {
     private func put(_ take: Take) {
         let new = bench == nil, one = Bench(take, at: 0, engine: finer, undo: window?.undoManager)
         bench = one; looks.bench = one
-        one.traced = { [weak self] p in self?.stage.trace(p.flatMap { p in p.box.map { ($0, p.line) } }) }
+        one.traced = { [weak self] p in self?.stage.trace(p.flatMap { p in p.box.flatMap { p.line.isEmpty && $0.width*$0.height > 0.9 ? nil : ($0, p.line) } }) }
         one.show = { [weak self] image, quick in
             guard let self, !self.looks.playing, let ask = self.all(of: take, quick) else { return }
             self.stage.pane.closer(image, ask, softly: !quick)
@@ -1122,9 +1166,10 @@ final class Room: NSView, NSMenuDelegate, NSMenuItemValidation {
     /// Ask the engine what is in the scene, when there is one and it may run.
     private func begin() {
         guard let bench, let take, bench.take.path == take.path else { return }
-        guard Closer.hasSource(take) else { bench.trouble = "This \(take.isFilm ? "film" : "picture") came without the scene it was made from. You can still say what you want changed."; return }
+        guard Reader.source(take) != nil else { bench.trouble = "This \(take.isFilm ? "film" : "picture") came without the scene it was made from. You can still say what you want changed."; return }
+        if take.kind == .still, Reader.receipt(take) == nil { bench.trouble = "Nobody noted which second of the film this picture shows. You can still say what you want changed, or open the film itself."; return }
         guard let at = second(of: take) else { bench.trouble = "This is a sheet of several pictures. Open one picture or a film to change things in it."; return }
-        guard let folder = Closer.engine(of: take), Closer.hasBench(folder) else { bench.trouble = "The Ashen this was made with is an older one. Update it, then try again."; return }
+        guard let folder = Closer.engine(of: take, bench: true) else { bench.trouble = "The Ashen this was made with is an older one. Update it, then try again."; return }
         bench.move(to: at)
         allow(Reader.python(take), in: folder) { [weak self] yes in
             guard self?.bench === bench else { return }
@@ -1135,7 +1180,7 @@ final class Room: NSView, NSMenuDelegate, NSMenuItemValidation {
     /// The second a take shows. A sheet has several.
     private func second(of take: Take) -> Double? {
         if take.isFilm { return stage.pane.frame }
-        guard take.kind == .still, let receipt = Reader.json(take.path+"/receipt.json"), receipt["times"] == nil, receipt["stills"] == nil else { return nil }
+        guard take.kind == .still, let receipt = Reader.receipt(take), receipt["times"] == nil, receipt["stills"] == nil else { return nil }
         return receipt["at"] as? Double ?? 0
     }
     private func moment() {
@@ -1193,7 +1238,7 @@ final class Room: NSView, NSMenuDelegate, NSMenuItemValidation {
     }
 
     @objc func keep() {
-        bench?.keep { [weak self] why in if why == nil { self?.say("Kept as a new take. The old one stays") } }
+        bench?.keep(as: looks.title.hasPrefix("Study, ") ? nil : looks.title) { [weak self] why in if why == nil { self?.say("Kept as a new take. The old one stays") } }
     }
 
     // The controls come with the pointer and go with it.
@@ -1221,7 +1266,7 @@ final class Room: NSView, NSMenuDelegate, NSMenuItemValidation {
             c.timingFunction = CAAnimation.calm
             c.allowsImplicitAnimation = true
             for v in [plate!, name!, actions!, bubble!, dusk] { v.animator().alphaValue = bright ? 1 : 0 }
-            lights?.animator().alphaValue = bright || welcome != nil ? 1 : 0
+            lights?.animator().alphaValue = bright || welcome != nil || opening != nil ? 1 : 0
             layoutSubtreeIfNeeded()
         }
     }

@@ -127,6 +127,7 @@ final class Bench: ObservableObject {
     @Published private(set) var opening = true
     @Published private(set) var reading = false
     @Published private(set) var keeping = false
+    @Published private(set) var slow = false               // whoever waits is told that something happens
     @Published var trouble: String?                        // why nothing can be changed
     @Published private(set) var problem: String?           // what the last change ran into
     @Published private(set) var hand: Hand = [:]
@@ -206,6 +207,9 @@ final class Bench: ObservableObject {
         }
     }
 
+    /// What the panel is about: the one that was clicked, or all that are like it.
+    var heading: String { picked.map { p in alone || p.only == nil ? p.title : way(to: p.name)?.last?.title ?? p.title } ?? "" }
+
     private func way(to name: String) -> [Thing]? {
         for one in things { if let way = one.find(name) { return way } }
         return nil
@@ -238,6 +242,7 @@ final class Bench: ObservableObject {
     func leave() { picked = nil; fields = []; reading = false; problem = nil; traced(nil) }
 
     /// The row in the hand that the controls write to.
+    private var under = ""                                 // and the one that takes the changes, which the engine names
     private var row: String? { picked.map { alone ? $0.only ?? $0.name : $0.name } }
 
     private func read() {
@@ -247,6 +252,7 @@ final class Bench: ObservableObject {
             guard let self, self.row == row else { return }
             self.reading = false
             guard let said = answer["fields"] as? [[String: Any]] else { self.fields = []; self.problem = Bench.why(answer); return }
+            self.under = answer["name"] as? String ?? row
             if !self.burst { self.fields = said.compactMap(Field.init) }
         }
     }
@@ -261,7 +267,7 @@ final class Bench: ObservableObject {
         row[key] = deep.isEmpty ? nil : deep
         return row
     }
-    private func way(_ field: Field) -> ArraySlice<String> { ArraySlice([row ?? ""]+field.path.split(separator: ".").map(String.init)) }
+    private func way(_ field: Field) -> ArraySlice<String> { ArraySlice([under]+field.path.split(separator: ".").map(String.init)) }
 
     func isChanged(_ field: Field) -> Bool {
         var at: Any? = hand
@@ -312,7 +318,7 @@ final class Bench: ObservableObject {
 
     // The picture. While something moves it is a small one, and when it rests the full one follows.
 
-    private var wanted: Bool?, busy = false, settle: DispatchWorkItem?
+    private var wanted: Bool?, busy = false, drawn = 0, settle: DispatchWorkItem?
 
     func draw(quick: Bool = false) {
         settle?.cancel()
@@ -325,12 +331,16 @@ final class Bench: ObservableObject {
         wanted = nil
         guard !hand.isEmpty || view != nil else { show(nil, false); if !quick { look() } else { calm() }; return }          // the film's own frame says it best
         busy = true
+        drawn += 1
+        let mine = drawn
+        DispatchQueue.main.asyncAfter(deadline: .now()+0.8) { [weak self] in if let self, self.busy, self.drawn == mine { self.slow = true } }
         let size = size(quick)
         var what: [String: Any] = ["box": [0, 0, 1, 1], "size": [Int(size.width), Int(size.height)]]
         if quick { what["quick"] = true }
         ask(what) { [weak self] answer, image in
             guard let self else { return }
             self.busy = false
+            if self.slow { self.slow = false }
             if let image { self.show(image, quick); self.problem = nil } else { self.problem = Bench.why(answer) }
             if self.wanted != nil { self.next() } else if quick { self.calm() } else { self.look() }
         }
@@ -367,12 +377,12 @@ final class Bench: ObservableObject {
 
     // A new take.
 
-    func keep(_ done: @escaping (String?) -> Void) {                             // why there is none, if there is none
+    func keep(as name: String?, _ done: @escaping (String?) -> Void) {           // why there is none, if there is none
         guard canKeep, !keeping else { return }
         stop()
         keeping = true
         let now = hand
-        ask(["do": "keep", "name": NSNull()]) { [weak self] answer, _ in
+        ask(["do": "keep", "name": name ?? NSNull()]) { [weak self] answer, _ in
             guard let self else { return }
             self.keeping = false
             guard answer["file"] is String else { self.problem = Bench.why(answer); return done(self.problem) }
