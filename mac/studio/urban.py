@@ -55,27 +55,49 @@ def row(book, value):
     return {**book[base],**fields}
 
 
+def positions(spec,path,spacing):
+    """Where along its wall a sign hangs, as the bay and the metres from the middle. One with a rhythm hangs in many bays."""
+    side = spec.get("side",0)
+    if not 0<=side<len(path): raise ValueError(f"Give sign side from 0 to {len(path)-1} on this wall")
+    length = np.linalg.norm(path[(side+1)%len(path)]-path[side])
+    count = max(1,round(length/spacing))
+    at = spec.get("at","middle")
+    bays = range(0,count,spec["rhythm"]) if "rhythm" in spec else [count//2 if at=="middle" else at]
+    return [(k,spec.get("across",(k+.5)*length/count-length/2 if "rhythm" in spec or "at" in spec else 0)) for k in bays]
+
+
 def free(hung,juts,street):
     """Signs, each where nothing is in its way. One that hangs out over the street goes to the nearest gap between the balconies
-    and the other signs of its shop front, or under the balconies if there is no gap. With no room there either nobody hangs one."""
-    for spec,path,lo,h,*rest in hung:
-        if abs(spec.get("turn",0))==90 and "across" in spec:
-            side = spec.get("side",0)
-            tall,wide = spec.get("height",min(.79,h*.164))/2+.08,spec.get("depth",.074)/2+.12
+    and the other signs of its house, or under the balconies if there is no gap. With no room there either no shop hangs one.
+    A sign somebody asked for always hangs. It goes along to a gap or out before the balconies, whichever is nearer."""
+    for spec,path,lo,h,spacing,*rest,asked in sorted(hung,key=lambda q:not q[-1]):
+        if abs(spec.get("turn",0))!=90:
+            yield spec,path,lo,h,spacing,*rest
+            continue
+        side = spec.get("side",0)
+        length = np.linalg.norm(path[(side+1)%len(path)]-path[side])
+        tall,wide = spec.get("height",min(.79,h*.164))/2+.08,spec.get("depth",.074)/2+.12
+        w = spec.get("width",min(4,length/max(1,round(length/spacing))*.82))
+        for k,want in positions(spec,path,spacing):
             there = [q[1:] for q in juts if q[0]==side]
-            left,right = spec.get("within",np.linalg.norm(path[(side+1)%len(path)]-path[side])*np.array([-.45,.45]))
-            under = min((a for *_,a,_ in there if a>lo+h*.7),default=0)-tall
-            for z in (lo+h*spec.get("up",.79),under):
-                if z-tall<street+2.2: continue
-                near = [(x,w+wide) for x,w,a,c in there if z-tall<c and z+tall>a]
-                gaps = [x for x in (spec["across"],*(x+e*(w+.001) for x,w in near for e in (-1,1)))
-                        if left<=x<=right and all(abs(x-y)>=w for y,w in near)]
+            left,right = spec.get("within",length*np.array([-.45,.45]))
+            under = min((a for *_,a,_,_ in there if a>lo+h*.7),default=0)-tall
+            z,out,gaps = lo+h*spec.get("up",.79),spec.get("out",.23),[]
+            for z in (z,) if asked else (z,under):
+                if not asked and z-tall<street+2.2: continue
+                near = [(x,v+wide,d) for x,v,a,c,d in there if z-tall<c and z+tall>a and d>out-w/2]
+                gaps = [x for x in (want,*(x+e*(v+.001) for x,v,_ in near for e in (-1,1)))
+                        if (x==want or left<=x<=right) and all(abs(x-y)>=v for y,v,_ in near)]
                 if gaps: break
-            else: continue
-            x = min(gaps,key=lambda x:abs(x-spec["across"]))
-            juts.append((side,x,.7,z-tall,z+tall))
-            spec = {**spec,"across":x,"up":(z-lo)/h}
-        yield spec,path,lo,h,*rest
+            x = min(gaps,key=lambda x:abs(x-want),default=None)
+            if asked:
+                before = max((d for y,v,d in near if abs(want-y)<v),default=0)+.1+w/2
+                if x is None or before-out<abs(x-want): x,out = want,max(out,before)
+            elif x is None: continue
+            juts.append((side,x,.7,z-tall,z+tall,out+w/2))
+            one = {k_:v for k_,v in spec.items() if k_ not in ("rhythm","at")}
+            if isinstance(one.get("back"),list): one["back"] = one["back"][(k+rest[-1])%len(one["back"])]
+            yield {**one,"across":x,"up":(z-lo)/h,"out":out,"width":w},path,lo,h,spacing,*rest
 
 
 def lettering(b,spec,path,lo,h,spacing,r,pixel,number):
@@ -83,22 +105,18 @@ def lettering(b,spec,path,lo,h,spacing,r,pixel,number):
     from .sculpt import Sculpt, rotate
     from .scene import _bulb, Surface
     side = spec.get("side",0)
-    if not 0<=side<len(path): raise ValueError(f"Give sign side from 0 to {len(path)-1} on this wall")
+    places = positions(spec,path,spacing)
     a,c = path[side],path[(side+1)%len(path)]
     u,length = norm(c-a),np.linalg.norm(c-a)
     v = u[::-1]*[1,-1]
     if "fill" in spec: spec = {"width":length*spec["fill"][0],"height":h*spec["fill"][1],**spec}
-    count = max(1,round(length/spacing))
-    bay = length/count
-    at = spec.get("at","middle")
-    positions = range(0,count,spec["rhythm"]) if "rhythm" in spec else [count//2 if at=="middle" else at]
+    bay = length/max(1,round(length/spacing))
     w,height = spec.get("width",min(4,bay*.82)),spec.get("height",min(.79,h*.164))
     if height<pixel: return
     depth,out,glow = spec.get("depth",.074 if height<2 else .22),spec.get("out",.23),spec.get("glow",0)
     turn = rotate(0,0,np.degrees(np.arctan2(*u[::-1]))+spec.get("turn",0))
-    for k in positions:
+    for k,x in places:
         if r.random()>=spec.get("chance",1): continue
-        x = spec.get("across",(k+.5)*bay-length/2 if "rhythm" in spec or "at" in spec else 0)
         pos = np.r_[(a+c)*.5+u*x+v*out,lo+h*spec.get("up",.79)]
         if getattr(b,"way",None) is not None:
             from .lens import CLEAR
@@ -590,6 +608,7 @@ def house(b,seed,s,xy,turn,z,sight):
     b.large = []
     leaning = any(s.get(k) for k in ("twist","shift","taper","setbacks"))
     steps_ = skyline.sections(s,p,axes,heights) if leaning and (signs or large) else None
+    hung,juts = [],[]
     for sign in [*(signs or ()),*large]:
         spec = row(SIGNS,sign)
         i = spec["side"] = skyline.towards(spec.get("side",0),p,axes)
@@ -615,7 +634,11 @@ def house(b,seed,s,xy,turn,z,sight):
             k0,k1 = np.searchsorted(heights,(mid-half,mid+half),"right")-1
             spec.setdefault("out",max(.23,.08+max((stands_out(q,mid-half,mid+half,heights[k],levels[k]) for k in range(max(0,k0),min(len(levels),k1+1))
                             for q in rules+(rooms[k][1] if rooms else [])),default=0))+bulge)
-        lettering(b,spec,stood+xy,low_,tall_,spacing,r,pixel,number)
+        if abs(spec.get("turn",0))==90:
+            # What else stands out from this house is known once its storeys are. The house itself keeps its own chances.
+            for _ in positions(spec,p,spacing): r.random()
+            hung.append((spec,stood+xy,low_,tall_,spacing,np.random.default_rng([seed,number,len(hung)]),number,True))
+        else: lettering(b,spec,stood+xy,low_,tall_,spacing,r,pixel,number)
     pitch = np.mean(levels)
     front = s.get("front",{})
     opens = partial(keeps,hour=s["hour"])
@@ -655,7 +678,7 @@ def house(b,seed,s,xy,turn,z,sight):
 
     # A pipe that leaks at some corner of the house wets it from the roof down.
     leak = np.random.default_rng([seed,29]).random(len(p))<.5*age
-    above,hung,juts = {},[],[]
+    above = {}
     f,base = 1,p
     for index,(lo,hi) in enumerate(zip(heights_,heights_[1:])):
         j = stops[index]
@@ -713,12 +736,12 @@ def house(b,seed,s,xy,turn,z,sight):
                         for choice in signs:
                             sign = row(SIGNS,choice)
                             if not opened: sign["glow"] = 0
-                            hung.append((sign,path+xy,low_,h,spacing,r,number))
+                            hung.append((sign,path+xy,low_,h,spacing,r,number,False))
                     if "choices" in room and not n_:
                         widths,counts,shops = lets(s,room,path,seed)
                         course = fitted(shops,np.cumsum(counts)-counts,counts.sum(),seed,PARTS)+rules
                         if "sign" not in s and pixel<SIGNED and not abandoned:
-                            for spec in boarded(shops,widths,counts,seed,local["neon"],age): hung.append((spec,path+xy,low_,h,spacing,r,number*7+spec["tenant"]))
+                            for spec in boarded(shops,widths,counts,seed,local["neon"],age): hung.append((spec,path+xy,low_,h,spacing,r,number*7+spec["tenant"],False))
                         deep = next((q.get("reveal",s["reveal"]) for q in course if any(x[6:7]==["shop"] for x in q.get("boards",[]))),None)
                         if deep is not None and pixel<SEEN and not abandoned:
                             showrooms(b,shops,path+xy,widths,counts,low_,h,min(deep,.24*min(w,d)),min(5.2,.42*min(w,d)),seed,pixel,detailed)
@@ -770,10 +793,14 @@ def house(b,seed,s,xy,turn,z,sight):
                     if b.way is not None and not cut and some(keep): keep[keep] = ~touched(b.way,part,at[keep],along[keep],out[keep],span[keep],low_,h)
                     if part.get("ledge"):
                         ledges |= keep
-                        if hung and not n_ and part.get("boards"):
-                            x,y,t,l,m,n = np.array([q[:6] for q in part["boards"]]).T
-                            juts.extend((*q,low_+h*np.min(t-n/2),low_+h*np.max(t+n/2)) for q in
-                                        zip(ix[keep],((bay+.5)*span-widths[ix]/2)[keep],span[keep]*np.max(abs(x)+l/2)))
+                    # Whatever stands out of the wall is in the way of a sign, a glazed bay as much as a balcony. A balcony is so
+                    # whole, for people stand on it.
+                    if hung and not n_ and some(keep) and part.get("boards"):
+                        x,y,t,l,m,n = np.array([q[:6] for q in part["boards"]]).T
+                        boxes = np.array([abs(x)+l/2,n/2-t,t+n/2,y+m/2]).T
+                        for x,under,top,reach in boxes.max(0)[None] if part.get("ledge") else boxes[boxes[:,3]>.25]:
+                            juts.extend((*q,low_-h*under,low_+h*top,reach) for q in
+                                        zip(ix[keep],((bay+.5)*span-widths[ix]/2)[keep],span[keep]*x))
                     if cut:
                         occupied |= keep
                         if part.get("entry"): doors |= keep
