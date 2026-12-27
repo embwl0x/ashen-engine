@@ -104,7 +104,7 @@ class Land(Figure):
         route,sites = np.asarray(self.route or route,float),[]
         span = pitch*self.lens*(42 if not index else 18)
         n = max(1,int(4*(span/pitch)**2))
-        for k in range(max(1,int(np.ceil(np.log2(h*(23 if not index else 7)/pitch))))):
+        for k in range(max(1,int(np.ceil(np.log2(h*(23 if not index else 45 if spec.get("fill") else 7)/pitch))))):
             radius = span*2**k
             stations = [route[0]]
             for a,b in zip(route,route[1:]):
@@ -132,7 +132,7 @@ class Land(Figure):
                 good &= (above>=a)&(above<=b)
             return site,good if free is None else good&free(p)
         lean = np.zeros((len(p),2),"f4")
-        if tree.cuts[0] and not spec.get("fill"):
+        if tree.cuts[0] or spec.get("fill"):
             # A foot further off speaks for four times as many trees at each ring, and stands for all of them on the plane
             # through its ground. Where the ground bends more than that, or some of it bears none, four smaller stands do.
             done = [(p[ring==0],lean[ring==0],ring[ring==0])]
@@ -165,7 +165,7 @@ class Land(Figure):
         turn = turns([0,0,1],yaw)
         if spec.get("fill"):
             scale = np.column_stack((scale,scale,scale))
-            scale[:,:2] *= np.clip(cKDTree(route).query(p)[0][:,None]/(pitch*self.lens*18),1,2.6)
+            scale[:,:2] *= np.where(ring>0,1,np.clip(cKDTree(route).query(p)[0]/(pitch*self.lens*18),1,2.6))[:,None]
             if self.trail: scale[:,2] *= np.clip(distance_to(self.trail,p)-.35,.12,1)
         elif spec.get("body",{}).get("fractures"):
             # The largest fragments roll furthest. Three feet give a resting plane even across a crease.
@@ -234,7 +234,52 @@ def land(kind="alps",*,eye=(0,0,0),pixels=1080,fov=45,seed=0,fn=None,picture=Non
         picture = a.shape,a.tobytes()
     if "route" in r and (not len(r["route"]) or any(len(p)!=3 for p in r["route"])): raise ValueError("Give route in XYZ metres, such as [[0,-5,2],[0,4,2]]")
     if solid: r.setdefault("base",0)
+    if "grass" not in fields: r["grass"] = grown_over(json.dumps(r["underfoot"]),r["grass"])
     return survey(json.dumps(r),seed,n,tuple(r.get("center",eye[:2])),fn,picture)
+
+
+def sliced(p, n, f, face, above):
+    """Cut triangles along the line where `above` is nothing and keep the part over it."""
+    inside = above[face]>0
+    ids = [face[inside.all(1)].ravel()]
+    for count in (1,2):
+        i = inside.sum(1)==count
+        j = (inside[i]==(count==1)).argmax(1)
+        a,b,c = np.take_along_axis(face[i],(j[:,None]+np.arange(3))%3,1).T
+        start,cuts = len(p),[]
+        for k in (b,c):
+            t = (above[a]/(above[a]-above[k]))[:,None]
+            cuts.append([q[a]+(q[k]-q[a])*t for q in (p,n,f)])
+        p,n,f = (np.vstack((q,*new)) for q,new in zip((p,n,f),zip(*cuts)))
+        above = np.r_[above,np.zeros(2*len(a))]
+        u = start+np.arange(len(a))
+        v = u+len(a)
+        ids += [xyz(a,u,v).ravel()] if count==1 else [xyz(u,b,c).ravel(),xyz(u,c,v).ravel()]
+    return p.astype("f4"),n.astype("f4"),f.astype("f4"),np.concatenate(ids).astype("u4")
+
+
+@lru_cache(maxsize=16)
+def grown_over(plants, earth):
+    """The colour of earth under what grows on it, as an eye far above the blades sees the two."""
+    from .grow import plant
+    leaves = []
+    for piece in json.loads(plants):
+        if not isinstance(piece,dict) or "plant" not in piece: piece = dict(plant=piece)
+        if "shore" in piece or "slope" in piece: continue
+        tuft = plant(piece["plant"],seed=0)
+        spec = tuft.rule[2]
+        if spec.get("body",{}).get("fractures") or not tuft.corners.size: continue
+        a,b,c = tuft.positions[tuft.corners.reshape(-1,3)].transpose(1,0,2)
+        area = np.linalg.norm(np.cross(b-a,c-a),axis=1)*.5
+        dye = (tuft.surface[tuft.corners[::3],:3]*area[:,None]).sum(0)/max(1e-9,area.sum())
+        leaves.append((area.sum()*piece.get("density",.63/spec.get("height",3)**2),dye))
+    if not leaves: return earth
+    whole = sum(a for a,_ in leaves)
+    dye = sum(a*c for a,c in leaves)/whole
+    # Half of a leaf's face turns away, and what lies between the blades is in their shade.
+    hidden = 1-np.exp(-.5*whole)
+    dye = pigment(earth)*(1-hidden)+dye*hidden*.8
+    return "#"+"".join(f"{round(255*(12.92*v if v<.0031308 else 1.055*v**(1/2.4)-.055)):02x}" for v in dye.clip(0,1).tolist())
 
 
 @lru_cache(maxsize=4)
@@ -397,7 +442,7 @@ def survey(key,seed,n,center,fn,picture):
     start = max(z[n,i],sea if sea is not None else -np.inf)+.04*scale
     mesh.outlook = ((a+span[i],b,start+rise),(a,b+scale,.19*z.max()+rise)) if bottom is None else (
         (a+.52*scale,b-1.8*scale,start*.35),(a,b,.5*z.max()))
-    mesh.water,mesh.stream = (None if water is None else water.ravel()),None
+    mesh.water,mesh.stream,mesh.falls = (None if water is None else water.ravel()),None,[]
     if water is not None:
         # The same triangles above and below give a continuous, slanting waterline.
         deep = water-z if bottom is None else np.where(bottom>water,4,water-z)
@@ -410,9 +455,11 @@ def survey(key,seed,n,center,fn,picture):
             froth = np.maximum.reduce((rush,scipy.ndimage.gaussian_filter(np.minimum(slope,3),5)*.83,.42*np.exp(-12*abs(deep))))
             dye = pigment(r["rock"])*(.7+.28*fault[...,None])
             # Give each lip its own cross-stream coordinate and drop. Carry both down to the pool.
-            from scipy.ndimage import label, maximum
-            falls,count = label((slope>1.25)&(deep>0))
-            drop = np.zeros_like(z)
+            from scipy.ndimage import binary_dilation, label, maximum
+            steep = (slope>1.25)&(deep>0)
+            falls,count = label(binary_dilation(steep,np.ones((3,3)),2))      # strands of one cliff are one fall
+            falls *= steep
+            drop,held,calm = np.zeros_like(z),[],np.ones_like(z)
             points,normal = xyz(x,y,water),norm(xyz(-dx,-dy,1))
             if count:
                 flow_x,flow_y = (np.bincount(falls.ravel(),v.ravel()) for v in (-dx,-dy))
@@ -424,26 +471,49 @@ def survey(key,seed,n,center,fn,picture):
                     i,j = np.unravel_index(drop.argmax(),drop.shape)
                     d = 1.52*drop[i,j]
                     mesh.outlook = ((x[i,j]+d*u[i,j],y[i,j]+d*v[i,j],water[i,j]+.12*d),(x[i,j],y[i,j],water[i,j]+.31*d))
-                flight = np.sqrt(drop/4.905)
-                push = xyz(u,v,0)*(flight*np.clip(slope-.9,0,1))[...,None]
-                points += push
-                normal[falls>0] = norm(xyz(u,v,.32))[falls>0]
+                # What drops free of the rock is a body of water and air. The skin of the stream ends at its lip and
+                # begins again in the pool.
+                for k in range(1,count+1):
+                    own = falls==k
+                    high,low = water[own].max(),water[binary_dilation(own,iterations=2)].min()
+                    H = high-low
+                    if H<.4: continue
+                    way = norm(np.array([flow_x[k],flow_y[k]]))
+                    side = np.array([-way[1],way[0]])
+                    edge = high-min(.08*H,.12)
+                    rim = own&(abs(water-edge)<.12*H)
+                    at = xyz(x[rim],y[rim],water[rim])
+                    along,start = at[:,:2]@side,np.median(at[:,:2]@way)
+                    half = max(.12,.42*np.ptp(along))
+                    # It leaves as fast as it must to clear the rock below.
+                    under = own&(water<edge-.2*H)
+                    speed = np.quantile((x[under]*way[0]+y[under]*way[1]-start)/np.sqrt(.204*(edge-water[under])),.9) if under.any() else 1
+                    mid = way*start+side*.5*(along.min()+along.max())
+                    body = max(.06,half/14)
+                    mesh.falls.append(dict(pos=(*mid.tolist(),float(edge)),radius=float(body),lip=float(half/body),height=float(edge-low),
+                                           flow=(*(way*np.clip(speed,.4,5)).tolist(),-2.3*float(H)**.5)))
+                    calm[binary_dilation(own,iterations=9)&(water>edge-.6*H)] = .12        # smooth and dark until it lets go
+                    drop[own&(water>low+.4*H)] = 0
+                    near = own.ravel()[ids.reshape(-1,3)].any(1)
+                    held.append((ids.reshape(-1,3)[near],edge,min(.4*H,.6),low+.02*H))
+                    ids = ids.reshape(-1,3)[~near].ravel()
                 # Breakers spread over the pool, further than the small ripples at the lip.
                 impact = scipy.ndimage.gaussian_filter(np.clip(drop,0,3),8)
-                froth += 3*impact
+                froth = (froth+3*impact)*scipy.ndimage.gaussian_filter(calm,2)
                 mesh.surface[:z.size,3] = np.maximum(mesh.surface[:z.size,3],.64*np.minimum(1,impact.ravel()*3))
-            paint = np.column_stack((dye.reshape(-1,3),drop.ravel(),6+deep.clip(0,4).ravel(),-32-froth.ravel())).astype("f4")
+            paint = np.column_stack((dye.reshape(-1,3),np.zeros(z.size),6+deep.clip(0,4).ravel(),-32-froth.ravel())).astype("f4")
             points,normal = points.reshape(-1,3),normal.reshape(-1,3)
-            if count:
-                # A faster skin separates from the first one. Keep only the falling triangles.
-                wet = ids.reshape(-1,3)
-                k,extra = np.unique(wet[(drop.ravel()[wet]>0).all(1)],return_inverse=True)
-                ids = np.r_[ids,extra.ravel()+len(points)]
-                points = np.vstack((points,points[k]+push.reshape(-1,3)[k]*.63))
-                normal = np.vstack((normal,normal[k]))
-                spray = paint[k].copy()
-                spray[:,3] *= -1
-                paint = np.vstack((paint,spray))
+            for face,edge,over,pool in held:
+                points,normal,paint,more = sliced(points,normal,paint,face,pool-points[:,2])
+                ids = np.r_[ids,more]
+                # Over the lip the skin thins out, and by then the sheet carries all of it.
+                k,face = np.unique(face,return_inverse=True)
+                paint = np.vstack((paint,paint[k]))
+                paint[len(points):,3] = (edge-points[k,2])/over
+                face = face.reshape(-1,3)+len(points)
+                points,normal = np.vstack((points,points[k])),np.vstack((normal,normal[k]))
+                points,normal,paint,more = sliced(points,normal,paint,face,points[:,2]-edge+over)
+                ids = np.r_[ids,more]
             mesh.stream = settle(Figure(points,normal,paint,ids))
     mesh.damp = mesh.wet[mesh.corners[::3]%z.size] if bottom is None else np.tile(mesh.wet[top[:,0]%z.size],2)
     mesh.plants,mesh.line,mesh.seed = [r["forest"],*r["underfoot"]],r["trees"],seed

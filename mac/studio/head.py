@@ -187,10 +187,8 @@ def surface():
 @cache
 def creases():
     x,y,z = (kit()[0]-[0,0,human.EYES]).T
-    lines = .14*np.cos(6*z+.15*x*x+.47*np.sin(x*1.3+z))*np.exp(-((z-4.3)/1.32)**2-(x/5)**4)
-    lines += .095*np.cos(10*z+.65*x*x)*np.exp(-((abs(x)-5.1)/.95)**2-(z/.85)**2)
-    lines += .09*np.exp(-((z+1.47-.18*(abs(x)-3)**2)/.23)**2-((abs(x)-3)/1.53)**4)
-    lines += .30*np.exp(-((abs(x)-2.17+.43*(z+5.4))/.31)**2-((z+5.7)/1.94)**2)
+    # The skin shader draws the lines. Only the fold beside the nose is deep enough to be a shape.
+    lines = .30*np.exp(-((abs(x)-2.17+.43*(z+5.4))/.31)**2-((z+5.7)/1.94)**2)
     return (lines*np.clip((-y-2)/3,0,1)).astype("f4")
 
 
@@ -370,6 +368,7 @@ def face(w,m,j,add,portrait=False):
             roots = .54*np.array(hair["tone"])
             p[take] += growth.norm(home-[0,1,1])*shade[:,None]*min(1.8,hair.get("length",8)*.18)*hair.get("volume",1)
         rgb += (roots-rgb)*shade[:,None]
+        roofed = shade[:,None]
     length,moustache = hair.get("beard",0),hair.get("moustache")
     beard = max(hair["stubble"],.8 if length else 0)
     color = pigment(hair["beardColor"]) if "beardColor" in hair else np.array(ink)
@@ -387,7 +386,7 @@ def face(w,m,j,add,portrait=False):
     # The forehead and bridge catch both sun and shine. Lids and ears show the blood beneath.
     oil = np.maximum(np.exp(-(a/4.7)**4-((z-4)/2.65)**2),np.exp(-(a/1.46)**2-((z+2.6)/2.3)**2))*(y<-5)
     bone = np.exp(-((a-4.5)/1.9)**2-((z+2.2)/1.4)**2)*(y<-4)
-    flush = .79*bone+.54*shadow+.93*np.exp(-((a-7.68)/1.05)**2-((z+1)/3)**2-((y-1)/2.6)**2)+np.exp(-(a/1.63)**2-((z+3.37)/1.29)**2)*(y<-7)
+    flush = .55*bone+.54*shadow+.93*np.exp(-((a-7.68)/1.05)**2-((z+1)/3)**2-((y-1)/2.6)**2)+np.exp(-(a/1.63)**2-((z+3.37)/1.29)**2)*(y<-7)
     rgb *= np.exp(np.outer(flush*blood,[.20+.14*dark,-.29,-.17])-np.outer((bone+oil)*old,[.09,.17,.24]))
     kind += .41*oil
     # Blend across the vermilion border. The lower lip reflects more sky.
@@ -437,6 +436,7 @@ def face(w,m,j,add,portrait=False):
     eye = (take>=21451)&(take<24591)
     kind[eye],rgb[eye] = (-10 if portrait else -10.2),pigment(w["face"]["eyes"])
     uv = np.zeros((len(take),2),"f4")
+    if hair.get("length",8): uv[:,:1] = 3.4*roofed     # skin the hair above keeps from shining
     pole = np.where(take[eye]<23021,21451,23021)
     uv[eye] = (p[take[eye]]-p[pole])[:,[0,2]]/w["face"]["iris"]
     p[take[eye],1] += .154

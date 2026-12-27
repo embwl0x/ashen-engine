@@ -56,6 +56,7 @@
 | Raise peaks, cut a pass or flood a valley | [Land](STUDIO.md#land) · [A climb](examples/high-pass.py) · [Inlet](examples/inlet.json) | `./run.sh agent describe land,alps` |
 | A tree growing, a forest or a hillside covered in stones | [Plants and cover](STUDIO.md#plants-and-cover) · [Oak at sunset](examples/growth.json) · [A walk through birches](examples/birches.json) | `./run.sh agent describe s.plant,s.cover` |
 | Draw a leaf, grow your own tree or layer the ground under it | [Plants and cover](STUDIO.md#plants-and-cover) · [Copper leaves over ferns](examples/copse.json) | `./run.sh agent describe fir,meadow,s.ground` |
+| Keep detail in a moving shot | [Metal Film](STUDIO.md#fast-motion) gathers light from earlier and later frames | [Sidewalk](examples/sidewalk.py) |
 | Soft shadows and fine edges | Set [lamp radius](STUDIO.md#lamps) for softness and [samples](STUDIO.md#fast-motion) for edges in Metal Film | [A passing shadow](examples/lamplight.py) |
 | Coloured light bouncing off walls | [Lamps](STUDIO.md#lamps) in Film on a ray tracing Mac | [A flickering light](examples/embers.py) |
 | Hundreds of glowing things | [Lamplight](STUDIO.md#lamps) from `emission=4` in daylight | [Lanterns](examples/lanterns.py) |
@@ -85,7 +86,7 @@
 | A custom rendering loop, PNG sequence or reusable mesh | [Core](MAC.md#core-and-custom-scenes) | [Constructors](Ashen%20Core/API.md#constructors-and-limits) |
 | Towns on land, roads out through the hills, a hall and local trades | [Spring Road](examples/spring_road.py) · [Towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe town mine` |
 | Shop hours, rented rooms, upper walks and neon in the wet street | [Night arcade](examples/arcade.py) · [Rooms](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe room flat` |
-| A shop with lit shelves, its own goods and a hand-drawn hanging sign | [Copper](examples/copper.json) · [Shops](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe room tea` |
+| A shop for anything you can name, with its goods, people and neon that lights the street | [Mask Street](examples/masks.py) · [Copper](examples/copper.json) · [Shops](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe room masks` |
 | Planted banks, retaining walls and a single city block in open country | [Hillside](examples/hillside.py) · [Towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe town hill` |
 | Streets worn between destinations, plots filling over years and yards | [Harbour](examples/harbour.py) · [Houses and towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe town harbour` |
 | Shop windows, signs, roof additions and streets cut into hills | [Shopfront](examples/shopfront.json) · [Houses and towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe sign blade` |
@@ -146,7 +147,7 @@ The commands below follow `./run.sh agent`. Substitute a scene name, JSON file o
 | Read, validate or [revise](STUDIO.md#edit-without-losing-a-take) | `read SCENE`, `validate SCENE`, `edit SCENE --patch @changes.json`. Keep the returned revision for the next call. |
 | Check composition | `inspect SCENE --at 1` projects bounds, shows how much of each object is hidden and tells [what a viewer would notice](STUDIO.md#what-a-viewer-would-notice), such as a face behind a pillar. `frame start --subject orb --fill .75` saves a static camera in a new revision. |
 | Check motion and fine detail | `board SCENE` shows six moments. `preview SCENE --at 1 --size hd` shows one. Choose a time within the shot. Both are SDR. |
-| Control motion and focus | [Film](STUDIO.md#film-and-focus) is the default at every size, with four shutter samples per frame. Set shutter angle, lens opening, focus distance, bloom and detail. [Moving focus example](examples/escapement.py) |
+| Control motion and focus | [Film](STUDIO.md#film-and-focus) is the default at every size. Set shutter angle, lens opening, focus distance, bloom and detail. [Moving focus example](examples/escapement.py) |
 | Break one thing into many | [Sunburst](examples/sunburst.py) swaps a falling sphere for a spray of gold. [Name both](STUDIO.md#fast-motion) so each shows for its part of the exposure. |
 | [Smooth curves and round edges](STUDIO.md#automatic-geometry) | Applied automatically to Studio spheres, rings, boxes and cylinders. Use `--geometry original` for a faceted look. |
 | Choose [lighting and quality](STUDIO.md#choosing-render-quality) | `standard` for fast native raster. For ray reflections and one diffuse bounce choose `quick` (50% per axis with MetalFX), `cinema` (4 native samples) or `master` (8 native samples). |

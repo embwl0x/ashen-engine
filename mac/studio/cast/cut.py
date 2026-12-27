@@ -867,7 +867,9 @@ def tailor(w,b,j,head,names):
     bare = (v[:,12]<-8.5)&(v[:,12]>-9.6)
     if skin.get("made"): v[bare,12] = -32-recipe(skin["made"])
     elif not head or not j:
+        roofed = v[bare,10]*(np.flatnonzero(bare)>=start)     # the scalp under hair
         v[bare,10:12] = clay.told(age=m["age"],seed=w["seed"],size=skin.get("pores",1),freckles=skin.get("freckles",.18))
+        v[bare,10] += roofed
     else:
         v[bare,12] = -1
         v[v[:,12]==-10,12] = -4.22

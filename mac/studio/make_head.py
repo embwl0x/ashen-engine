@@ -81,6 +81,43 @@ def growth(b,root):
                 ages=(u*step).reshape(4,2,3,3,-1).astype("f4"))
 
 
+def folds():
+    """Where a face creases and which way, for the skin shader. A movement squeezes the skin, a lifetime of them leaves
+    lines across the squeeze. Half a face, as the two halves of a doubled angle times how hard it is squeezed."""
+    from scipy.interpolate import griddata
+    from scipy.ndimage import gaussian_filter
+    from . import clay, head, human
+    b,_,tris,moves = head.kit()
+    p = b[:9409]-[0,0,human.EYES]
+    way = clay.normals(b[:11248],tris[:22288])[:9409]
+    seen = (p[:,1]<1)&(way[:,0]*p[:,0]+way[:,1]*p[:,1]>0)
+    at = np.column_stack((np.arctan2(p[:,0],-p[:,1])*7.5,p[:,2]))[seen]     # round the head and up, in cm
+    r = np.hypot(p[:,0],p[:,1])[:,None]
+    side = np.column_stack((-p[:,1],p[:,0]))/r
+    step = 19/256
+    u,z = np.meshgrid(np.arange(-128,128)*step+step/2,7.5-np.arange(256)*step-step/2)
+    total = np.zeros((2,256,256))
+    for life in (dict(browInnerUp=1.1,browOuterUp=1.1),dict(browDown=.9,noseSneer=.4),dict(mouthSmile=1,cheekSquint=1,eyeSquint=.9),
+                 dict(mouthPucker=.8,mouthPress=.3),dict(mouthFrown=.6)):
+        d = sum(m[:9409]*v for k,v in life.items() for name,m in moves.items() if name.split("_")[0]==k)
+        U,V = (gaussian_filter(griddata(at,q[seen],(u,z),fill_value=0),3) for q in ((d[:,:2]*side).sum(1),d[:,2]))
+        across,up = np.gradient(U,step,axis=1),-np.gradient(V,step,axis=0)
+        shear = np.gradient(V,step,axis=1)-np.gradient(U,step,axis=0)
+        wide = np.hypot(across-up,shear)
+        squeeze = np.clip((wide-across-up)/2-.05,0,.7)/np.maximum(wide,1e-6)
+        total += -squeeze*np.array([across-up,shear])
+    total[0] = (total[0]+total[0,:,::-1])/2
+    total[1] = (total[1]-total[1,:,::-1])/2
+    z,u = np.mgrid[:56,:28]
+    from scipy.ndimage import map_coordinates
+    table = [map_coordinates(gaussian_filter(t,1.6),[(z+.5)*256/56-.5,128+(u+.5)*128/28-.5],order=1) for t in total]
+    packed = np.clip(np.rint(np.stack(table,-1)*127),-127,127).astype("i1").view("u2").ravel()
+    rows = "\n".join("    "+",".join(map(str,packed[i:i+28]))+"," for i in range(0,len(packed),28))
+    (Path(__file__).parents[1]/"metal/Folds.metal").write_text(
+        "// Which way each place of a face is squeezed by what it does all its life, and how hard. make_head.py writes it.\n"
+        "constant ushort FOLDS[56*28] = {\n"+rows+"\n};\n")
+
+
 if __name__=="__main__":
     folder = Path(sys.argv[1])/"FaceXModel"
     rest = folder/"generic_neutral_mesh.obj"
@@ -110,3 +147,4 @@ if __name__=="__main__":
         data[p.stem] = np.column_stack((use,np.rint(d[use]*4000))).astype("i2")
     data.update(growth(b,Path(sys.argv[2])))
     np.savez_compressed(Path(__file__).with_name("head.npz"),**data)
+    folds()

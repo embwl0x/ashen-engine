@@ -23,11 +23,11 @@ For [a scored camera move](examples/lake.request.json), run `./run.sh agent call
 
 ## Choosing render quality
 
-Check `./run.sh agent capabilities` on the rendering Mac. Start with `--quality film --size 4k --fps 60 --codec h264` for a shareable 4K60 movie. Film is the default at every size, for boards and previews too, so they match the movie. Pass `--quality standard` for a faster single pass. Use `--codec hdr` for an HDR display or `--codec prores` for SDR editing.
+Check `./run.sh agent capabilities` on the rendering Mac. Start with `--quality film --size 4k --fps 60 --codec h264` for a shareable 4K60 movie. Film is the default at every size. Boards and previews take their own samples. Pass `--quality standard` for a faster single pass. Use `--codec hdr` for an HDR display or `--codec prores` for SDR editing.
 
 | Quality | Lighting | Internal dimensions | Default film |
 | --- | --- | --- | --- |
-| `film` (default) | Raster with traced lamp shadows, metal, glass and mirrors, four shutter samples, 180° shutter and film finishing | Native | H.264 SDR |
+| `film` (default) | Raster with traced lamp shadows, metal, glass and mirrors, 180° shutter and film finishing | Native | H.264 SDR |
 | `standard` | Single scene sample and optional planar reflections | Native | H.264 SDR |
 | `quick` | Ray reflections and 2 diffuse samples, 2× MSAA | 50% per axis, MetalFX spatial | H.264 SDR |
 | `cinema` | 4 subframes with ray reflections and 8 diffuse samples each | Native | HEVC Main 10 HDR |
@@ -47,7 +47,7 @@ Read `receipt.geometry` for the first pose. `base_triangles` is the count before
 
 ### Film and focus
 
-Use Film for fine geometry, particle fields, procedural skies, fast camera moves and reflective highlights. It samples different subpixel positions and times within each frame. Metal combines the samples in linear light, diffuses bright highlights at several scales and adds bounded local contrast. SDR output gets a soft highlight roll-off and fine dither. The `POST` hook runs once at the frame timestamp so screen titles stay sharp. Its `image` input contains linear light.
+Use Film for fine geometry, particle fields, procedural skies, fast camera moves and reflective highlights. It samples different positions in the pixel and across the shutter. Metal combines the samples in linear light, diffuses bright highlights at several scales and adds bounded local contrast. SDR output gets a soft highlight roll-off and fine dither. The `POST` hook runs once at the frame timestamp so screen titles stay sharp. Its `image` input contains linear light.
 
 For a close-up, try [Escapement](examples/escapement.py). The camera moves its target along the sight line to bring different parts of the dial into focus.
 
@@ -65,7 +65,7 @@ For JSON and MCP, use the same controls. To plan a 4K60 shot, call `ashen_render
 
 Check `plan.frames` (180 output frames) and `plan.scene_samples` (720 shutter samples here). Four subframes at 60 fps and 180° cover a 1/120-second exposure. Samples stay inside the shot. Animation must be a function of time. In a Python shot, list the seconds of its cuts as `CUTS = [2, 4.5]` so that motion blur never mixes two views. `--shutter 0` keeps spatial sampling and freezes motion.
 
-For sharp focus throughout, use `--aperture 0`. A camera with `focus` in the scene or shot opens the lens by itself. Start with 4 mm for tabletop scenes. Reduce the aperture or increase subframes if blurred points split into visible copies. With surface lighting the lens samples the lit picture at different depths. Screen-space graphics drawn directly from `in.ndc` have no depth. Film already traces lamps, metal and glass. For bounced light in scenes without daylight or lamps, use `--quality film --lighting gi --gi-samples 4`. In GI each extra subframe repeats the ray work. For a native GI shot with the Film finish and a faster shutter, try `--quality master --subframes 4 --shutter 90`.
+For sharp focus throughout, use `--aperture 0`. A camera with `focus` in the scene or shot opens the lens by itself. Start with 4 mm for tabletop scenes. Reduce the aperture or increase subframes if blurred points split into visible copies. Screen-space graphics drawn directly from `in.ndc` have no depth. Film already traces lamps, metal and glass. For bounced light in scenes without daylight or lamps, use `--quality film --lighting gi --gi-samples 4`. In GI each extra subframe repeats the ray work. For a native GI shot with the Film finish and a faster shutter, try `--quality master --subframes 4 --shutter 90`.
 
 ### A 4K60 shot
 
@@ -158,7 +158,7 @@ MCP uses `ashen_inspect` with `{"take":"TAKE","spot":[0.68,0.45],"at":0.5}` and 
 | --- | --- | --- |
 | `--quality` | `quality` | `film`, `standard`, `quick`, `cinema`, `master` |
 | `--geometry` | `geometry` | `auto` (default) or `original` to preserve the base mesh |
-| `--subframes` | `subframes` | 1–128 shutter samples per output frame. Film uses 4, 8 with an open aperture, or 32 when the scene opens the lens itself. Choose 64 when small bright things cross a 4K frame fast. |
+| `--subframes` | `subframes` | 1–128 shutter samples per output frame. Film uses 4, 8 with an open aperture, or 32 when the scene opens the lens itself. With daylight see [fast motion](#fast-motion). |
 | `--shutter` | `shutter` | 0–360 degrees. Positive angles need at least two subframes. Film uses 180°, other presets use 0°. |
 | `--aperture` | `aperture` | 0–150 mm opening diameter. Without it a camera with `focus` chooses its own, and 0 keeps everything sharp. Positive values need at least two subframes. |
 | `--focus` | `focus` | 0.001–10,000 metres along the camera axis. Requires an open aperture. Defaults to target distance. |
@@ -168,7 +168,7 @@ MCP uses `ashen_inspect` with `{"take":"TAKE","spot":[0.68,0.45],"at":0.5}` and 
 | `--gi-samples` | `gi_samples` | 1 to 64 diffuse rays with `gi` only |
 | `--scale` | `scale` | `native`, `quality` (75%), `performance` (50%) |
 | `--exposure` | `exposure` | −6 to +6 stops |
-| `--samples` | `samples` | 1, 2 or 4 samples along edges. Defaults to 4, or 1 at draft size or above 8 subframes. |
+| `--samples` | `samples` | 1, 2 or 4 samples along edges. Defaults to 4. Drafts, more than 8 subframes and Metal Film with daylight or lamps take 1, as many looks smooth an edge too. |
 | `--dry-run` | `dry_run` | Set to true for a plan on preview, board or render, to [check a shot without a picture](#check-a-shot-without-a-picture), or to check an edit or a reframe without saving it |
 
 Explicit flags override the preset. Adding any of the six Film controls to another preset enables Film finishing while retaining the chosen lighting, scale and codec. MSAA covers triangle edges within a draw. Subframes sample movement. Repeat quality settings on each draw. Scene revisions store the scene independently of render options. A dry run returns a plan without saving a take or revision. Python still executes top-level code, and `build` too for `preview` and `board`. The actual render checks the requested encoder.
@@ -177,7 +177,9 @@ The native renderer requires macOS 13 or later. MetalFX spatial scaling also req
 
 ### Fast motion
 
-Try `--subframes 16 --samples 4` for fast motion with fine edges. With daylight or lamps, Film on a ray tracing Mac lights one picture per frame. Where surfaces share a pixel, each gets its own light before the colours mix. The shutter follows depth and travel towards the next pose. A fast turn, a change of mesh or a hidden background can lose some blur.
+Try `s.light(time=16.5)` or `"light":{"time":16.5}`. Film on a ray tracing Mac draws [one view per movie frame](examples/sidewalk.py). It lights each frame once and carries what it shows to the frames around it, up to nine in the same cut or five at draft size. Motion blur, an open lens and smooth edges come from those. Lamps, planted woods and materials with `made` can use this too. Next to a cut it takes more frames from the other side. Quick shadows, reflections and falling water can still soften. For fast spokes or fine rain try `--subframes 32 --samples 1` to draw each exposure on its own.
+
+A still takes 32 looks inside one shutter, or 8 at draft size. The receipt gives the count in `plan.subframes` and for a movie the frames kept on each side in `plan.neighbours`.
 
 With a custom `MOVE` hook or a shader that drops samples using `clear`, the visible shape changes during the shutter. Each sample gets a full draw. This also applies without surface lighting or with ray modes. Metal can blend poses across those draws. A JSON key, jump, spin or change of geometry can cost a pose per sample. Above eight samples see `posed_per_sample` in the receipt. Very short movements in Python can slip between poses.
 
@@ -319,9 +321,11 @@ Write `s.building(style="timber")` or `s.city(town="village")`. In JSON put the 
 
 Try [the night arcade](examples/arcade.py) with `s.world(hour=19,wet=1)` and `s.city(town="neon")`. Give the town, plot or building style `rooms=["shop",{"like":"flat","hours":[18,2]}]`. Start at the street. The last use repeats upstairs. Set `bays={"0":"stair"}` in a room to change the first bay on each wall. Try `describe room flat` or make a use with `{"bay":3,"light":"#ffd260","parts":["slot","vent"]}`. Give `rooms=[]` for the building's own parts alone.
 
-Try `s.city(town={"like":"neon","rooms":[["tea","books"],"flat"]})`. Each address takes one of the choices on that floor. Run `./run.sh agent describe room tea` for the whole shop. Start your own with `{"parts":["shop"],"shelves":3,"light":"#ffdbaa"}`. Metal draws the room behind the glass. Give `sign` for the wall and `blade` for a choice of hanging signs. Set `neon=1` in the town to hang one every time. A turn of 90 puts letters and tubes on both faces. In [Copper](examples/copper.json) each line of tubing has a `fault` chance of going dark.
+Try `s.city(town={"like":"neon","rooms":[["tea","books"],"flat"]})`. Each address takes one of the choices on that floor. A shop is one tenant with one sign and one room, however many windows it takes. Its row says what it sells: `{"name":"MASKS","goods":[["mask","wall"],["mask","shelf"]]}`. Each of the `goods` is a ware, how it lies and how many to a window. It can lie in the `window`, on a `shelf`, `table`, `counter`, `wall` or `floor`, or be `hung`. Run `./run.sh agent describe room masks`, `describe ware mask` or `describe laid shelf` to copy one. Put your own mesh by its name in place of the ware, or draw it with `turned`, `cut`, `boxes` and `tubes` as in [Copper](examples/copper.json). A row may also take `wide` in windows, `people`, `hours`, `light`, `bright`, `walls`, `ink` for the neon and `tubes` to draw it. Without tubes the neon draws the first ware. A shop nobody described gets a counter, a chair and people. Closed shops let their shutters down. Try [Mask Street](examples/masks.py).
 
-Set `trade`, `density`, `technology`, `neon`, `climate` (heat) and `law` from 0 to 1. For more money upstairs try `wealth=.2,above=1`. A room part can take `chance={"technology":1,"age":.5}` to multiply technology by the square root of age. Try `need` for little money or `freedom` for little regulation. A part puts `plant` or `steam` at [across, out, up] like a board. Use `"ground":true` on a part that needs pavement under it. Give a room `stock=[["rack"],["shelf","display"]]` to choose one set of fittings per tenant. The `gallery` chance favours balconies in dense streets with few restrictions or many signs.
+At night the shop windows, signs and lamps of a town throw their light on the street in their own colour. You do not need `lamps`. Give `sign` for the wall and `blade` for a choice of hanging signs. Set `neon=1` in the town to hang one every time. A turn of 90 puts letters and tubes on both faces. In [Copper](examples/copper.json) each line of tubing has a `fault` chance of going dark.
+
+Set `trade`, `density`, `technology`, `neon`, `climate` (heat) and `law` from 0 to 1. For more money upstairs try `wealth=.2,above=1`. A room part can take `chance={"technology":1,"age":.5}` to multiply technology by the square root of age. Try `need` for little money or `freedom` for little regulation. A part puts `plant` or `steam` at [across, out, up] like a board. Use `"ground":true` on a part that needs pavement under it. Give a room `stock=[["planter"],["bench"],[]]` to choose what each tenant puts outside. The `gallery` chance favours balconies in dense streets with few restrictions or many signs.
 
 Make both from scratch in five lines.
 
@@ -339,17 +343,17 @@ Walk [Guild Lane](examples/guild.py) with `./run.sh shot examples/guild.py board
 
 Set `lay=[.24,.19]` for tile width and exposed height in metres, `[.56,0]` for standing seams or `[]` for a plain roof. Use `courses=[.52,.23]` to lay a wall. Give `chimney` as a chance from 0 to 1. Nearby straight roof slopes have lips. Smaller joints, moss and worn surfaces come from Metal. The town redraws detail in steps as the camera travels or zooms. Put the camera first in Python.
 
-Set `wall`, `frame` and `tiles` to any [made](#what-things-are-made-of) including a palette. Tint them with `color`, `trim` and `cap`. Try `age`, `broken`, `grown` or all three together with `abandoned`, from 0 to 1. Brick, stone and glass use the same parts. Try `{"like":"brick","years":24,"parts":["shop","shade","shelf","window","cornice"]}`. Change their repeating bays with `{"like":"glass","front":{"floor":4,"bay":3,"opening":[0.8,0.6]}}`. Floor and bay are metres. Opening is the share across and up. Set `shops=false` to leave out the shop floor.
+Set `wall`, `frame` and `tiles` to any [made](#what-things-are-made-of) including a palette. Tint them with `color`, `trim` and `cap`. Try `age`, `broken`, `grown` or all three together with `abandoned`, from 0 to 1. Brick, stone and glass use the same parts. Try `{"like":"brick","years":24,"parts":["shop","shade","window","cornice"]}`. Change their repeating bays with `{"like":"glass","front":{"floor":4,"bay":3,"opening":[0.8,0.6]}}`. Floor and bay are metres. Opening is the share across and up. Set `shops=false` to leave out the shop floor.
 
 Try [Shopfront](examples/shopfront.json) or `s.building(style="timber", sign=[{"like":"blade","text":"茶"}], stack=["shed"])`. Put either list on a building, style, town or plot. Use `describe sign blade`, `describe part shop` or `describe stack bridge`. Each addition is a building on the roof unless you give `offset` in local XYZ metres from the foot. Try `stack=[{"like":"bridge","offset":[0,-9,4],"depth":12}]`. Give `turn` in degrees, `chance`, or `repeat` with an XYZ `step`.
 
 Hang a sign on a `side` and `storey` or set `roof=true`. Measure `across` from the wall centre, `out`, `width`, `height` and `depth` in metres. Give `up` as a share of the floor height, `turn` in degrees. Repeat with `rhythm` in bays and `chance`. Set `text`, `font`, `color`, `back` and `glow` or give a `picture` file, even a movie with `start` in seconds and `speed`. Set `bulbs` to their spacing or draw `tubes` as lines of across and up pairs in metres from the centre. A part can carry its own signs. A building's list replaces them.
 
-`bay` is the desired width in metres. The bays share the face evenly. Try `{"like":"balcony","side":0,"storey":1,"rhythm":2,"chance":0.7}`. Side, storey and `at` (bay) count from zero. Or use `"at":"middle"`. Give an earlier mesh by name with `{"object":"crest","size":1,"up":0.8,"out":0.15}`. It takes the shape centred and scaled to that longest side in metres. Give it a `color`. To draw a part, give `boards`. Each row is centre across from the bay middle, out from the wall, up from the sill of the floor, then width, depth and height. Across and up use shares of the bay and floor. Out and depth are metres. A seventh entry can be a colour, an eighth the lean in degrees. For round goods try `describe part shelf`. Each `turned` row gives across, out, base height share, colour and a section of height and radius pairs in metres. Add a colour to a point to tint the band below it. Give a profile `sag` in metres to hang cloth.
+`bay` is the desired width in metres. The bays share the face evenly. Try `{"like":"balcony","side":0,"storey":1,"rhythm":2,"chance":0.7}`. Side, storey and `at` (bay) count from zero. Or use `"at":"middle"`. Give an earlier mesh by name with `{"object":"crest","size":1,"up":0.8,"out":0.15}`. It takes the shape centred and scaled to that longest side in metres. Give it a `color`. To draw a part, give `boards`. Each row is centre across from the bay middle, out from the wall, up from the sill of the floor, then width, depth and height. Across and up use shares of the bay and floor. Out and depth are metres. A seventh entry can be a colour, an eighth the lean in degrees. For round things add `turned`. Each row gives across, out, base height share, colour and a section of height and radius pairs in metres. Add a colour to a point to tint the band below it. Give a profile `sag` in metres to hang cloth.
 
 Write `s.land("fjord"); s.city(town="harbour")`. The last land sets the heights and sea level. A pin in the sea moves to a dry bank. Give `s.city` another `ground` by name, land object or function of x and y. In JSON put the name in `town.ground`.
 
-Try [the climb from a bath house](examples/spring_road.py) or [a harbour without land](examples/harbour.py). Ask `agent describe town` for names or `agent describe town iron` for a row. Write `town={"like":"mine","trades":["IRON","SALT"]}` to name shops in your own script. A `hall` takes a building style by the strongest draw.
+Try [the climb from a bath house](examples/spring_road.py) or [a harbour without land](examples/harbour.py). Ask `agent describe town` for names or `agent describe town iron` for a row. Write `town={"like":"mine","trades":["IRON","SALT"]}` to name shops in your own words, or give whole rows as above. A `hall` takes a building style by the strongest draw.
 
 ```python
 s.city(town=dict(hall="barn",trades=["IRON","NETS"],reasons={"forge":[0,0],"quay":{"at":[[-40,-20],[40,-16]],"weight":2}},
@@ -551,7 +555,7 @@ A JSON scene lists its lamps by name beside `light`. `position` is required. Ani
 
 A bulb shines all round, `to` makes it a tube and `aim` a spotlight that opens `spread` degrees wide. `show` adds the glowing bulb or tube. Use up to 64 for individual glints and beams.
 
-Try `radius=.05` for a small bulb or `.2` for a [soft shadow](examples/lamplight.py). Film on a ray tracing Mac samples the lamp across its face and shares light between nearby patches of the same surface. The camera route sets their size. A lone lamp can [flicker](examples/embers.py) without changing the pattern. Light paths wholly above or below a moving solid can stay. A change of mesh or sky can still cost a full relight.
+Try `radius=.05` for a small bulb or `.2` for a [soft shadow](examples/lamplight.py). Film on a ray tracing Mac samples the lamp across its face and shares light between nearby patches of the same surface. The camera route sets their size. Try [a flickering lamp](examples/embers.py).
 
 Give a solid `emission=4` to light what is near it. See [Lanterns](examples/lanterns.py). The renderer estimates its size from the mesh. For a long sign, light its letters separately. With daylight, more than 64 lamps share this diffuse pass. Small patches of colour can look grainy.
 
@@ -618,7 +622,7 @@ s.plant("oak",(0,300,land.at(0,300)["height"]))
 
 Try `step` for ledges, `spacing` for dunes, `rain`, `ice`, `wind` and `frost` for wear. `sea`, `trees` and `snow` are levels in metres. Try `rivers=1250` for pools and streams fed by that many survey cells. Give `forest` one plant and `underfoot` a list. Use `False` and `[]` to clear them. Ask `land.at(x,y)` for height, normal, slope in degrees, soil, dampness, flow (log of upstream cell count) and whether there is solid ground. The survey extends `reach` metres each way around the first eye or `center=[x,y]`. For a close view put the camera first. Raise `detail` to fit more points. The mesh stays put through a move.
 
-Cut a [brook](examples/brook.py) with `s.land("brook")`. On any form set `height=-.6, water=-.15` to dig 60 cm and run water 15 cm below the old slope. For a [waterfall](examples/ledge.py) try `s.land("falls")`. The first path raises the lip. The second carries water across it. On Metal the two skins separate as they fall. Give a piece `shore=[-.12,.22]` for the band from 12 cm under water to 22 cm above it. Metal Film sees the bed through shallow water.
+Cut a [brook](examples/brook.py) with `s.land("brook")`. On any form set `height=-.6, water=-.15` to dig 60 cm and run water 15 cm below the old slope. For a [waterfall](examples/ledge.py) try `s.land("falls")`. The first path raises the lip. The second carries water across it. Any lip over 40 cm throws a sheet that runs clear at the edge, tears into strands and turns white as it takes in air. Its width, speed and mist follow from the ledge. `land.at(x,y)["top"]` is the height of the water there. Give a piece `shore=[-.12,.22]` for the band from 12 cm under water to 22 cm above it. Metal Film sees the bed through shallow water.
 
 Try [a rock gate](examples/rock-gate.py) with `s.land("arch")`. Set `base` in metres for the underside. Give a form `below=True` to lift or hollow it. Where the two sides meet, the rock ends. For a floating shelf try `s.land(dict(scale=40, relief=2, base=8, forms=[dict(radius=20, height=18)]))`. Walk the top with `s.person(ground="land")`.
 

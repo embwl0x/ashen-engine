@@ -453,7 +453,15 @@ def posed(style,move,pace,j,head,seed,shared):
         take = slice(ids[0],ids[-1]+1)
         corners = t[(t>=ids[0])&(t<=ids[-1])]-np.uint32(ids[0])
         corners.flags.writeable = False
-        parts.append((kind,take,surface[take],corners))
+        ink = surface[take]
+        if kind==9:
+            # Pores and lines stay where they are on the skin. A head lies ten metres off, where the shader knows it from a hand.
+            home = v[order[take],:3]
+            face = (order[take]>=place[4])&(order[take]<place[5])
+            home = np.where(face[:,None],(home-place[:3])/place[3]+[10,0,-.01*human.EYES],home)
+            ink = np.concatenate((ink.ravel(),home.astype("f4").ravel())).reshape(-1,9)
+            ink.flags.writeable = False
+        parts.append((kind,take,ink,corners))
     poses = [Figure(x[order],y[order],surface,t) for x,y in zip(p,n)]
     h = list(b.joints).index("head")
     heads = transforms[:,h].copy()

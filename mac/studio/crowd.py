@@ -161,6 +161,10 @@ def field(area,n,rng):
     return np.column_stack((xy,np.zeros((n,2))))
 
 
+def dyes(rng,n):
+    return np.stack([rng.choice([int(v,16) for v in palette.split()],n) for palette in COLOURS],1)
+
+
 class Crowd:
     def __init__(self, item, blocks=None,wind=(0,0)):
         rng = np.random.default_rng(item.get("seed",0))
@@ -192,7 +196,7 @@ class Crowd:
             moves[pairs] = "talk"
         self.size = np.ones((n,3))
         self.stature = np.ones(n)
-        self.dyes = np.stack([rng.choice([int(v,16) for v in palette.split()],n) for palette in COLOURS],1)
+        self.dyes = dyes(rng,n)
         cast = item.get("cast",WARDROBE)
         looks, beats = rng.integers(len(cast),size=n), rng.integers(6,size=n)
         pace = np.zeros(n)
@@ -243,6 +247,8 @@ class Crowd:
                 value = q.get("who",who if "cast" in q else item.get("who",who))
                 if value is who and isinstance(who,dict): value = actor(who)
                 base = int(who) if isinstance(who,int) else i%len(WARDROBE)
+                one = value.get("like") if isinstance(value,dict) else value
+                if isinstance(one,int): self.dyes[i] = dyes(np.random.default_rng([one,43]),1)[0]     # a numbered person keeps these clothes wherever they stand
                 w,height = players.dressed(value,i,base,self.dyes[i],rng,seed+i)
                 if "look" in w: self.gaze[i] = w["look"]
                 if cast is WARDROBE and "who" not in item and "who" not in q and "cast" not in q:
@@ -453,7 +459,8 @@ class Crowd:
                 parts,hair,heads = poses[0].parts
                 for kind,take,ink,corners in parts:
                     piece = group if kind==21 else group.subset(slice(None))
-                    piece.mesh = Figure(p[take],n[take],ink,corners)
+                    piece.mesh = Figure(p[take],n[take],ink.ravel()[:6*len(ink)].reshape(-1,6),corners)
+                    if ink.shape[1]==9: piece.mesh.lying = ink
                     if kind!=21:
                         piece.records = group.records.copy()
                         piece.records[:,30] = -kind

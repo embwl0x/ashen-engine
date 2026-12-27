@@ -6,7 +6,7 @@
   "objects":{
     "ground":{"shape":"box","position":[0,0,-1],"scale":[200,200,1],"material":"paving"},
     "hall":{"shape":"building","width":12,"depth":8,"material":"paving",
-      "style":{"like":"stone","storeys":[4.8,3.6],"years":29},
+      "style":{"like":"stone","storeys":[4.8,3.6],"years":29,"rooms":[["books","tea"],"flat"]},
       "sign":[{"like":"bulbs","text":"PALACE","up":0.83,"width":5,"height":1},
               {"like":"blade","across":5,"turn":65},{"like":"lantern","across":-5}],
       "stack":["shed"]}
