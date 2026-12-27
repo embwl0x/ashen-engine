@@ -432,7 +432,12 @@ def boarded(rents,lengths,counts,seed,neon,age):
         for q in own: yield q if t["lit"] else {**q,"glow":0}
 
 
-def panes(rents,counts):
+def facing(v):
+    """The way a shop window faces, carried above the light of its room in 64ths of a circle, so that its glass can show the street."""
+    return 64*(1+np.rint(np.arctan2(v[1],v[0])*32/np.pi)%64)
+
+
+def panes(rents,counts,path):
     """What a window comes to from so far off that nothing in it can be told: a color, its light at the four corners and the lamps' own."""
     n = int(counts.sum())
     ink,light,tone = np.zeros((n,3)),np.zeros((n,4)),np.zeros(n)
@@ -440,7 +445,8 @@ def panes(rents,counts):
     for _,i,j,k,t in rents:
         at = slice(first[i]+j,first[i]+k)
         ink[at],tone[at] = np.array(tint(t["walls"]))*.8,glow(t)[1]
-        light[at] = np.array([.42,.42,.8,.8])*(.85*t["bright"] if t["lit"] else .03)
+        u = path[(i+1)%len(path)]-path[i]
+        light[at] = np.array([.42,.42,.8,.8])*(.85*t["bright"] if t["lit"] else .03)+facing([u[1],-u[0]])
     return ink,light,tone
 
 
@@ -488,7 +494,7 @@ def rooms(b,rents,p,lengths,counts,low,h,deep,inner,seed,pixel,seen):
         v = np.array([u[1],-u[0]])
         at = p[i]+u*j*bay
         def place(x,y): return at+x[...,None]*u-y[...,None]*v
-        b.baked.append((len(b.faces),ink,light,np.full(len(q),glow(t)[1])))
+        b.baked.append((len(b.faces),ink,light+facing(v),np.full(len(q),glow(t)[1])))
         b.faces.append((np.dstack((place(q[...,0],q[...,1]),low+.02+q[...,2])),2,"#808080",b.dice))
         people = tuple((*place(np.array(x),np.array(y)).tolist(),float(low+.02),float(np.degrees(np.arctan2(u[1],u[0]))+turn)) for x,y,turn in run.people())
         if people and pixel<.02: b.folk.append((f"{b.marks[-1][2]}.shop{i}.{j}",people))      # by its house, side and window
