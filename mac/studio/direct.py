@@ -63,6 +63,7 @@ class Stage:
         self.meshes = {}
         self.covers = []
         self.unaimed = []                               # animals named before the camera
+        self.aimed = None                               # the camera a town was built for
         self.recording = False
         self.sharp = None                               # who the camera keeps sharp, by name
         self.camera((0, -6, 2))
@@ -745,6 +746,7 @@ class Stage:
         if isinstance(town,dict) and "ground" in town: town = {k:v for k,v in town.items() if k!="ground"}
         pixels = getattr(self,"pixels",1080)
         lens = view(getattr(self,"lenses",{}),name or len(self.meshes),np.subtract(eye,pos),self.view.fov,pixels)
+        self.aimed = self.view
         change = {k:v for k,v in dict(bustle=bustle,people=people,wet=wet,snow=snow).items() if v is not None}
         if isinstance(town,dict) and "years" in town: change["years"] = town["years"]
         self.local.update(change)
@@ -907,12 +909,15 @@ class Script:
         stage.flights = {"camera":lambda t: vars(self.frame(t)[1])}
         return stage
 
-    def frame(self, time, raw=False, *, calls=None, still=False):
+    def frame(self, time, raw=False, *, calls=None, still=False, aim=None):
         """The scene and the camera at a time. With `still` only the camera counts, and what is only written down is not made."""
         stage = Stage(time, self.data["duration"])
-        stage.scene.still = still
+        late = aim is None and "late" in self.sites
+        stage.scene.still = still or late
         stage.lenses = self.sites.setdefault("lenses",{})
         stage.pixels = getattr(self,"piece_detail",None) or 1080
+        cut,built = dict(stage.lenses),dict(getattr(stage.lenses,"built",()))
+        if aim: stage.view = aim
         if calls is not None:
             stage.meshes = calls
         try:
@@ -920,7 +925,16 @@ class Script:
                 self.build(stage, time)
                 if stage.unaimed:
                     for key,pos in stage.unaimed: stage.lenses[key] = np.subtract(stage.view.eye,pos),stage.pixels,stage.view.fov
-                    return self.frame(time,raw,calls=calls,still=still)
+                    return self.frame(time,raw,calls=calls,still=still,aim=aim)
+                if aim is None and (late or stage.aimed not in (None,stage.view) and not stage.flight):
+                    # The camera came after the town. Its cars go round the lens and its houses are cut for it, so build it once more,
+                    # and from the next time on only look for the camera first.
+                    self.sites["late"] = True
+                    for now,before in ((stage.lenses,cut),(getattr(stage.lenses,"built",{}),built)):
+                        now.clear()
+                        now.update(before)
+                    if calls is not None: calls.clear()
+                    return self.frame(time,raw,calls=calls,still=still,aim=stage.view)
                 if not still: finish(stage.scene.objects,stage.meshes)
                 if not still and "route" not in self.sites and (any(hasattr(m,"grove") and any(m.plants) and not m.route or not self.data.get("cuts") and hasattr(m,"rule") for m in stage.meshes.values())
                         or stage.covers or any(getattr(o,"floor",False) and getattr(o.material,"made",None) for o in stage.scene.objects)):
