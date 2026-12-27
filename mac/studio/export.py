@@ -117,7 +117,7 @@ def worn(F):
     Core.metal does it, without what changes with the side one looks from."""
     rest, c = F.rest, F.coat; f = rest.corners.reshape(-1, 3).astype(np.int64); p, n, base = rest.positions, rest.normals, rest.surface[:, :3]; seen = rest.worn.seen; full = c.start.shape[0]; N = len(p)
     _, first = np.unique(np.sort(np.concatenate((f[:, :2], f[:, 1:], f[:, ::2])), 1) @ [N, 1], return_index=True); pairs = np.concatenate((f[:, :2], f[:, 1:], f[:, ::2]))[first]
-    mixed = lambda a: np.concatenate((a, a[pairs].mean(1), a[f].mean(1)), dtype="f4"); at, face, ink = mixed(p), unit(mixed(n)), mixed(base); lost = mixed((seen["own"][:, 0, 0] == -127).astype("f4")) > .5; share = mixed(seen["face"]/np.float32(255)); total, much = np.zeros((len(at), 3), "f4"), np.zeros(len(at), "f4"); dim = much.copy(); even = c.even.reshape(full, -1, 4)
+    mixed = lambda a: np.concatenate((a, a[pairs].mean(1), a[f].mean(1)), dtype="f4"); at, face, ink = mixed(p), unit(mixed(n)), mixed(base); lost = mixed((seen["own"][:, 0, 0] == -127).astype("f4")) > .5; share = mixed(seen["face"]/np.float32(255)); total, much = np.zeros((len(at), 3), "f4"), np.zeros(len(at), "f4"); dim = much.copy(); even = c.even.reshape(-1, 12, 4)
     for k in range(full):
         i = np.flatnonzero(share[:, k] > 0)
         if not len(i): continue
@@ -178,14 +178,14 @@ class Rig:
         for i in s.order:
             l, a = s.limbs[i], s.start[i]
             for k in range(s.start[i+1]-a): self.joints[a+k] = l.joints[k]; names[a+k] = l.name+(f"_{k}" if k else ""); above[a+k] = a+k-1 if k else s.start[s.up[i]]+s.grown[i] if s.up[i] >= 0 else -1
-        loose = np.unique(np.concatenate([np.unique(b["bone"][(b["loose"] > .02)][b["weight"][(b["loose"] > .02)] > 3000]) for b in binds])).astype(int); self.loose = loose; self.above = np.r_[above, loose]; self.joints = np.r_[self.joints, self.joints[loose]]; names += [names[b]+"_swing" for b in loose]; self.swing = np.full(count, -1); self.swing[loose] = count+np.arange(len(loose))
-        self.nodes = {}; order = [s.start[i]+k for i in s.order for k in range(s.start[i+1]-s.start[i])]+[count+k for k in range(len(loose))]; M, R = self.locals(*[v[None] for v in self.stands(0., (), 0., pose)])
+        loose = np.unique(np.concatenate([np.unique(b["bone"][(b["loose"] > .02)][b["weight"][(b["loose"] > .02)] > 3000]) for b in binds])).astype(int); self.loose = loose; self.above = np.r_[above, loose]; self.joints = np.r_[self.joints, self.joints[loose]]; names += [names[b]+"_swing" for b in loose]; self.swing = np.full(count, -1); self.drape = getattr(s, "drape", None); knots = self.drape.d["knots"] if self.drape else np.zeros((0, 3)); self.above = np.r_[self.above, np.full(len(knots), -1)]; self.joints = np.r_[self.joints, knots]; names += [f"cloth_{k}" for k in range(len(knots))]; self.swing[loose] = count+np.arange(len(loose))
+        self.nodes = {}; order = [s.start[i]+k for i in s.order for k in range(s.start[i+1]-s.start[i])]+[count+k for k in range(len(loose)+len(knots))]; M, R = self.locals(*[v[None] for v in self.stands(0., (), 0., pose)])
         for b in order: self.nodes[b] = stage.add(names[b], self.nodes[self.above[b]] if self.above[b] >= 0 else up, move=tuple(M[0, b]), turn=tuple(quaternions(R[:, b])[0]))
         self.order = order; binds_ = np.tile(np.eye(4), (len(order), 1, 1)); binds_[:, :3, 3] = -self.joints[order] @ TURN.T; stage.skins.append(([self.nodes[b] for b in order], binds_)); self.skin = len(stage.skins)-1; self.spot = np.argsort(order)
 
     def held(self, bind):
         """Four bones for every point, those that swing with it among them."""
-        w = bind["weight"].astype(float)/65535; l = np.where(bind["loose"] > .02, bind["loose"], 0)[:, None]; s = self.swing[bind["bone"]]; l = np.where(s >= 0, l, 0); b = np.concatenate((bind["bone"].astype(int), np.where(s >= 0, s, 0)), 1); w = np.concatenate((w*(1-l), w*l), 1)
+        w = bind["weight"].astype(float)/65535; l = np.where(bind["loose"] > .02, bind["loose"], 0)[:, None]; b = bind["bone"].astype(int); own = b < len(self.swing); s = np.where(own, self.swing[np.where(own, b, 0)], -1); l = np.where(s >= 0, l, 0); b = np.concatenate((np.where(own, b, b+len(self.loose)), np.where(s >= 0, s, 0)), 1); w = np.concatenate((w*(1-l), w*l), 1)
         top = np.argsort(-w, 1, kind="stable")[:, :4]; w = shares(np.take_along_axis(w, top, 1)); b = np.take_along_axis(b, top, 1); return np.where(w > 0, self.spot[b], 0), w
 
     def stands(self, t, *how): return stands(self.s, self.loose, self.joints, t, *how)
@@ -227,8 +227,9 @@ def stands(s, loose, joints, t, do=(), life=0., pose=None, heading=None, stay=Tr
         Q, q = R[loose], T[loose]
         if late is not None: q = q+late[loose, :, 3]; Q = apart(np.concatenate((Q+late[loose, :, :3], q[:, :, None]), 2))[1]
         R, T = np.concatenate((R, Q)), np.concatenate((T, q))
-    J = joints; P = np.einsum("nij,nj->ni", R, J)+T
+    J = joints[:len(R)]; P = np.einsum("nij,nj->ni", R, J)+T
     if late is not None and len(loose): j = J[len(own):]; P[len(own):] = np.einsum("nij,nj->ni", R[loose]+late[loose, :, :3], j)+T[loose]+late[loose, :, 3]
+    if (cloth := getattr(s, "drape", None)): x = cloth.at(t, do, pose, life, heading) if do or life or isinstance(pose, list) else cloth.lies(R, T+went); P, R = np.concatenate((P, x-went)), np.concatenate((R, cloth.bones(x)[0]))      # every knot of a cloth goes its own way
     return P @ TURN.T, TURN @ R @ TURN.T
 
 
@@ -314,6 +315,8 @@ class Out:
         stage.add(name+"_body", root, mesh=stage.put(name, [piece]), skin=rig.skin)
         if clips: stage.clips += played; self.say("The move turn only changes the way it faces, so it is not a clip.")
         self.say(f"{name} keeps the light of its pictures, so lamps of the other program do not change it.")
+        if getattr(F, "lean", None): self.say(f"{name} is one solid there. In Ashen its outline follows the picture of the side it is seen from.")
+        if hasattr(F, "coat") and F.coat.rings[3]: self.say(f"{name} is a little softer there. Ashen brings its detail up to that of its pictures while it draws.")
         return root, rig
 
     def model(self, M, name, up=-1, clips=True):

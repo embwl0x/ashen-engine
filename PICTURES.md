@@ -135,6 +135,35 @@ Name each picture by its side, in degrees.
 
 **Already good?** `ready` is true once the figure can move. `better` then lists what would improve it most, in the same form: a picture that does not match the ones beside it, a side nobody has seen, close pictures of the head, a head halfway between two others, or a side view without arms. Add some and run the same line again.
 
+### See where it differs from your pictures
+
+Every answer lays the figure over your own pictures, drawn from the exact camera each one was taken with.
+
+| Field | What it tells |
+| --- | --- |
+| `overlay` | One sheet with the picture, the figure and both outlines for the places that differ most |
+| `found` | Those places by name, the worst first: how many centimetres off, too light, smeared, or a tear that is in no picture. `closer` is the line that shows it large. |
+| `fit` | The whole figure in numbers: `line` is how far the outlines lie apart in centimetres, `light` how far the brightness is off, `sharp` how much of the detail is there, `torn` how much of it shows edges your pictures do not have, `face` how far eyes, nose, mouth and jaw are off in centimetres |
+| `before`, `worse` | The figure as it was before your last change. `worse` appears when the change made it worse, with the way back. |
+
+Look at any place yourself with `./run.sh agent bring FOLDER --near 'front-0 jaw'`. It shows the picture, the figure from the same place, half of each, and both outlines. Below them you see:
+
+| Tile | What it answers |
+| --- | --- |
+| Its shape, no paint | Is it the shape or the picture on it? What is wrong here is shape. What is wrong only above is paint. |
+| The figure before, its shape before | What your last change did, from the very same camera |
+| Which picture painted it | Which of your pictures to draw again or leave out. `painted` holds the same as numbers. |
+
+### Look right from every side
+
+Pictures of one character never agree to the last centimetre. An arm is a little longer in one, a jaw a little wider in the next. One solid can only lie between them. Ashen keeps the shift that is left for each picture, and the figure leans into the shift of the side the camera sees. Half way between two pictures it takes half of each. It does so for every part of the body by itself, so a turned head follows the pictures of a turned head. Nothing has to be set.
+
+What a figure wears was often taken from another side, and there it shows less of its folds and seams. Ashen measures how much of the detail is lost and raises it by that.
+
+A figure that glows in its pictures glows along its outline from every side, and along the edges inside it, such as a jaw before a dark neck. Ashen draws the figure from the camera of every picture, holds it against the picture and corrects the light and color of every spot until the two agree. A pale boot can shine more along its edge than the dark cloth above it.
+
+Light falls differently on a figure from every side. A throat lies in the shadow of the jaw from beside and is lit from the front. Ashen reads that from your pictures and the figure takes on the light of the side it is seen from. Six level pictures or more are enough for it.
+
 ### Clean up hair and clothes
 
 Where many pictures meet, no two agree on every strand and seam. Once the figure has close pictures of the head, `better` begins with views to draw over. Ashen draws the figure from cameras of its own and saves each view. An image tool draws it again with clean hair and clothes, and Ashen puts the result back on the figure from the same camera.
@@ -143,7 +172,28 @@ Where many pictures meet, no two agree on every strand and seam. Once the figure
 2. Compare the result with `over`. The figure has to stand at the same place in the same size. If it moved, draw it again.
 3. Save it in your folder under `save_as` and run `next`.
 
-There are two rounds of three views. The second is drawn over the first, so front, sides and back show the same seams. Each view counts only at the heights it was asked for and never on the face. Leave one out with `null` if you like the figure better without it.
+First come two rounds of three views. The second is drawn over the first, so front, sides and back show the same seams. Each view counts only at the heights it was asked for and never on the face.
+
+The last round shows the figure with its arms up, once from ahead and once from behind for each arm. No other picture shows a shoulder and an armpit like that, so without this round they are a soft blur. With it a jacket gets its seams and folds there, and a bare armpit is clean skin beside a whole edge of the shirt. The figure wears these four only as an arm goes up. With the arms down nothing changes, and adding them takes seconds.
+
+Leave one out with `null` if you like the figure better without it.
+
+### Give what they carry a shape of its own
+
+A pouch, a holster, a sword or a radio that hangs on a body swells the hip or the back in the outlines, and the figure wears it like a print. Mark its face in two or three pictures and it becomes a solid thing with sides and edges. The body under it is as slim as it is, and each is painted by the picture that shows it best.
+
+```bash
+./run.sh agent bring FOLDER --set '{"worn": [{"name": "pouch", "deep": 3, "seen": {"right-90.jpg": [[420, 574], [472, 579], [464, 644], [417, 639]], "right-45.jpg": [[327, 575], [362, 578], [349, 640], [318, 636]]}}]}'
+```
+
+| Field | What it is |
+| --- | --- |
+| `seen` | The corners of its face in each picture, in pixels of the picture kept in `takes/figures/NAME/around`, clockwise from the top left as you look at it. Four corners make a box. More make any flat outline, with the same corners in the same order in every picture. |
+| `deep` | How thick it is in centimetres, 2.5 if you leave it out |
+| `faces` | The side it looks to in degrees, 0 to the front, 90 to their right and -90 to their left. Give it when the pictures disagree and it stands off the body. |
+| `on` | The name of a thing before it that it sits on, such as a flap on a pouch or a pouch on a holster |
+
+Mark it in every picture that shows its face, from the front half and from beside at least. The same name again changes a row, and `{"name": "pouch", "seen": null}` takes it away. It moves with the part of the body it hangs on.
 
 | Need | Do |
 | --- | --- |
@@ -155,14 +205,14 @@ There are two rounds of three views. The second is drawn over the first, so fron
 | A picture that does not match the others | Ashen names it in `better`. Have it drawn again with the words given there, or leave it out with `null`. |
 | A folder that became a film | `--kind person` |
 
-- An image tool turns people less than it is asked to. Ashen measures the real angle of each picture and shows it on the sheet. Pictures taken or rendered at exactly the named angles are used at those angles.
+- An image tool turns people less than it is asked to. Ashen measures the real angle of each picture and shows it on the sheet. Pictures taken or rendered at exactly the named angles are used at those angles. A side view that still shows both eyes is not a full side view, whatever its name says, and Ashen goes by the face. When the two side views disagree about how high the camera stood, Ashen takes both as level.
 - The same pictures make the same figure every time on the same Mac. Add close pictures of the head from the front, halfway round and beside for a clear jaw and free ears. Ashen finds the edge of the face in each of them. It ends the cheeks before the ears and the chin before the neck, then draws the light along the jaw where the pictures have it.
 - To change one thing, have the tool edit a picture you have instead of drawing a new one. That keeps the angle and the face.
 - A badge or pocket on one sleeve belongs in every picture that shows this sleeve, and at the same height.
 
 Use it like any other figure, with the moves in the table above. Everything stays on your Mac. The figure and its pictures are kept in `takes/figures`.
 
-The sheet shows the head large under your close pictures and the arms raised from four sides. Those views show a fault first. A raised arm flows into the shoulder, and the cloth folds where they meet. On a bare shoulder the edge of the shirt stays sharp. A coat or skirt hangs as thin cloth of its own, open where the pictures show it open, with separate legs behind it. A ponytail that hangs free of the neck is a piece of its own and swings with the head. With six or more close pictures of the head, buns stand clear of it as round shapes with a gap between them. Loose curls against the backdrop become fine locks that move with the hair they grow from. Glasses become a pair of their own when close pictures show them, with real eyes behind the lenses. Each close picture has light of its own, so Ashen evens them out into the light most of them agree on. Under the chin, where no picture looks, the skin is plain. Close pictures of the head also keep the hair clean from above. A person with 8 evenly spaced sides comes out round between them. What nobody photographed goes on from what is next to it, such as the ribs under a raised arm. With few pictures, small marks can show on top of the shoulder straps and where long hair hid the back of a shirt. Views drawn over take most of them away. Pigtails and hair that rests on the back stay part of the body. Fingers move as one hand, and the face keeps the expression of the pictures. Arms that hang against the body in every picture come out thick when they lift, so hold them out. Light that changes from picture to picture leaves patches, most of all on smooth white things such as a robot.
+The sheet shows the head large under your close pictures and the arms raised from four sides. Those views show a fault first. A raised arm flows into the shoulder. The [views with the arms up](#clean-up-hair-and-clothes) give it seams and folds there. On a bare shoulder the edge of the shirt stays sharp. A coat or skirt hangs as thin cloth of its own, open where the pictures show it open, with separate legs behind it. Where the pictures show the legs through it, the cloth is see-through. The hips and thighs then follow the pictures from every side, and the cloth falls from the belt around them. The pictures from behind decide the seat, and the cloth closes smoothly where the legs meet. When the figure moves, a coat or skirt moves as real cloth. The hips hold its upper edge, the legs push it, and it trails, folds, swings past and comes to rest. A slit stays open. This works by itself for every figure with a coat or skirt. A file for [another program](MODELS.md#open-it-somewhere-else) and a film drawn on Linux show the cloth solid. The other program gets the same moving cloth in every clip. Where a collar stands open, the neck goes on down to the throat behind it. A shirt collar inside a jacket becomes a folded piece of its own when at least three close pictures from the front half show it. A ponytail that hangs free of the neck is a piece of its own and swings with the head. With six or more close pictures of the head, buns stand clear of it as round shapes with a gap between them. Loose curls against the backdrop become fine locks that move with the hair they grow from. Glasses become a pair of their own when close pictures show them, with real eyes behind the lenses. Ears stand off the head as far as the front picture shows them. Where a close side view shows the edge of an ear clearly, the ear is a shape of its own that no lock or glasses arm is painted across. Each close picture has light of its own, so Ashen evens them out into the light most of them agree on. Under the chin, where no picture looks, the skin is plain. Close pictures of the head also keep the hair clean from above. A person with 8 evenly spaced sides comes out round between them. What nobody photographed goes on from what is next to it, such as the ribs under a raised arm. With few pictures, small marks can show on top of the shoulder straps and where long hair hid the back of a shirt. Views drawn over take most of them away. Pigtails and hair that rests on the back stay part of the body. Fingers move as one hand, and the face keeps the expression of the pictures. Arms that hang against the body in every picture come out thick when they lift, so hold them out. Light that changes from picture to picture leaves patches, most of all on smooth white things such as a robot.
 
 ## A whole picture as a place
 

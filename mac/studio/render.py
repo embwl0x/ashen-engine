@@ -19,7 +19,7 @@ from ashen_core import Renderer, save_png
 from encode import stream
 from .audio import soundtrack
 from .crew import Work, flow
-from . import sound
+from . import lean, sound
 from .direct import Script
 from .flatten import material_row
 from .lens import walk
@@ -382,7 +382,8 @@ class Drawing(Work):
         return scene, camera
 
     def seen(self, scene, camera):
-        """Sculptures as finely as the picture can show them."""
+        """Figures as the camera looks at them, and sculptures as finely as the picture can show them."""
+        scene = lean.toward(scene, camera)
         if getattr(scene,"daylight",0):
             scene = copy(scene)
             towns = [(*town.origin,town.mesh.size) for town in getattr(scene,"towns",{}).values()]

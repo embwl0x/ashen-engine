@@ -101,11 +101,11 @@ struct PaintRecord { MTLResourceID pictures[4]; float numbers[20]; };
 static_assert(sizeof(PaintRecord) == 112);
 
 // Pictures taken all round a figure. CoreWorn, CoreSeen and CoreWear in Core.metal.
-constexpr int wornMost = 40, wornSteps = 12;
-struct Worn { std::vector<Texture> pictures; Buffer record; };
-struct WornRecord { MTLResourceID pictures[wornMost]; float from[wornMost][4], even[wornMost*wornSteps][4]; int rings[4]; };
+constexpr int wornMost = 44, wornSteps = 12;
+struct Worn { std::vector<Texture> pictures; Buffer record; float reach = 0; }; // reach: how wide the light along its outline is, in metres of its own
+struct WornRecord { MTLResourceID pictures[wornMost]; float from[wornMost][4], even[(wornMost+3)*wornSteps][4]; int rings[4]; };
 struct Wear { uint64_t set, seen, bind, bones, tone, spare; float middle[2][4]; int kind[4]; };
-static_assert(sizeof(WornRecord) == 8*wornMost + 16*wornMost*(1+wornSteps) + 16 && sizeof(Wear) == 96);
+static_assert(sizeof(WornRecord) == 8*wornMost + 16*wornMost*(1+wornSteps) + 48*wornSteps + 16 && sizeof(Wear) == 96);
 
 struct Mesh {
     Storage memory;
@@ -134,6 +134,7 @@ struct Mesh {
     std::vector<Change> changes;
     const Paint *paint = nullptr;
     const Worn *worn = nullptr;
+    bool sheer = false;
     Buffer spots, wear;        // where every vertex is on the pictures it wears, and how the figure has turned since
     const Mesh &shared() const { return rest ? *rest : *this; }
     // Distant plants draw the first few faces. Give their rays the same indices,
@@ -274,6 +275,10 @@ struct CoreRenderer {
     bool posed = false, pictures = false, built = false, plants = false, metal = false, coated = false, glass = false, sharp = false; // built: rays can meet this pose
     bool layout = false, aged = true, shaded = false; // the world has moved since it was built, and holds only what throws a shadow
     NSUInteger wet = 0;       // things with a coat that mirrors, for rays
+    Texture outline, outlineDepth, underDepth;           // how far the dots of a figure lie from its outline
+    id<MTLComputePipelineState> outlining;
+    Pipeline standing, uncovered;
+    bool outlined = false;
     NSUInteger worldCount = 0, glowing = 0; // glowing: how many things a shader can look for
     // Command buffers complete in order, so one counter covers every resource.
     uint64_t serial = 0, names = 0;
@@ -861,7 +866,7 @@ struct CoreRenderer {
         mesh->bones = count;
         mesh->boneOffset = (2*rest->count*rowBytes + 255) / 256 * 256;
         mesh->toneOffset = mesh->boneOffset + (count*boneBytes + 255) / 256 * 256;
-        mesh->memory = reserve(rest->join ? mesh->toneOffset + rest->count*4*sizeof(float) : mesh->boneOffset + count*boneBytes);
+        mesh->memory = reserve(rest->join ? mesh->toneOffset + rest->count*5*sizeof(float) : mesh->boneOffset + count*boneBytes);
         std::memcpy(static_cast<char *>(mesh->memory.data.contents) + mesh->boneOffset, bones, count*boneBytes);
         Mesh *key = mesh.get();
         meshes.emplace(key, std::move(mesh));
@@ -999,12 +1004,13 @@ struct CoreRenderer {
 
     // Pictures taken all round a figure, 8-bit RGBA with the distance to the outline in the last.
     Worn *addWorn(const uint8_t *const *pixels, const unsigned *sizes, int count, const float *from, const float *even, const int *rings) {
-        if (count < 1 || count > wornMost) throw std::runtime_error("A figure can wear 1 to 40 pictures");
+        if (count < 1 || count > wornMost) throw std::runtime_error("A figure can wear 1 to 44 pictures");
         auto worn = std::make_unique<Worn>();
         WornRecord record = {};
         std::memcpy(record.from, from, count*sizeof(record.from[0]));
-        std::memcpy(record.even, even, count*wornSteps*sizeof(record.even[0]));
+        std::memcpy(record.even, even, (count+(rings[1] ? 3 : 0))*wornSteps*sizeof(record.even[0]));
         std::memcpy(record.rings, rings, sizeof(record.rings));
+        if (rings[1]) worn->reach = 2.4f*1e-6f*std::max(1, rings[2]);
         Filled filled;
         for (int k = 0; k < count; ++k) {
             const NSUInteger w = sizes[2*k], h = sizes[2*k+1];
@@ -1035,6 +1041,7 @@ struct CoreRenderer {
             mesh->spots = [device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
             check(mesh->spots, "Not enough memory for what this figure wears");
             copy(static_cast<char *>(mesh->spots.contents), seen, bytes);
+            for (NSUInteger at = 8; at < bytes && !mesh->sheer; at += 10*kind[2]) mesh->sheer = static_cast<const int8_t *>(seen)[at] > 0; // thin cloth that shows what is under it
         }
         if (!rest.worn) throw std::runtime_error("This mesh wears no pictures");
         const bool bends = mesh->rest && rest.bind;
@@ -1777,6 +1784,57 @@ struct CoreRenderer {
         [e endEncoding];
     }
 
+    // How far the figures that wear pictures reach from their outline, for the light along it.
+    void drawOutline(Command cmd, const float *view) {
+        float reach = 0;
+        for (const Run &run : drawn) if (const Worn *worn = run.mesh->shared().worn; worn && worn->reach > 0) {
+            const float *row = &pose[run.first].place[0]; // a scaled figure has a wider one
+            reach = std::max(reach, worn->reach*std::sqrt(row[0]*row[0] + row[4]*row[4] + row[8]*row[8]));
+        }
+        outlined = reach > 0;
+        if (!outlined) return;
+        if (!outline) {
+            outline = texture(MTLPixelFormatRGBA16Float, width, height, 1, false, MTLTextureUsageShaderWrite);
+            outlineDepth = texture(depthFormat, width, height);
+            outlining = kernel(@"coreOutline");
+            standing = pipeline(@"coreGeometry", nil, MTLPixelFormatInvalid, 1);
+            uncovered = pipeline(@"coreUncovered", nil, MTLPixelFormatInvalid, 1);
+        }
+        bool sheer = false;
+        std::vector<Run> figures;
+        for (const Run &run : drawn) if (const Worn *worn = run.mesh->shared().worn; worn && worn->reach > 0) { figures.push_back(run); sheer = sheer || run.mesh->shared().sheer; }
+        if (sheer && !underDepth) underDepth = texture(depthFormat, width, height);
+        Buffer from = viewed(view);
+        for (int under = 0; under < (sheer ? 2 : 1); ++under) { // once more without thin cloth
+            auto pass = [MTLRenderPassDescriptor renderPassDescriptor];
+            pass.depthAttachment.texture = under ? underDepth : outlineDepth;
+            pass.depthAttachment.loadAction = MTLLoadActionClear;
+            pass.depthAttachment.clearDepth = added & solar ? 0 : 1;
+            pass.depthAttachment.storeAction = MTLStoreActionStore;
+            std::unordered_map<int, Pipeline> with;
+            for (const Run &run : figures) with[run.kind | adds(run.kind, false)] = under ? uncovered : standing;
+            Encoder e = [cmd renderCommandEncoderWithDescriptor:pass];
+            check(e, "Could not encode the outline of a figure");
+            e.label = @"Core outline of figures";
+            [e setDepthStencilState:depthWrite[bool(added & solar)]];
+            [e setVertexBuffer:from offset:0 atIndex:1];
+            drawRuns(e, figures, MTLRenderStageVertex, &with);
+            [e endEncoding];
+        }
+        auto k = [cmd computeCommandEncoder];
+        check(k, "Could not encode the outline of a figure");
+        [k setComputePipelineState:outlining];
+        [k setTexture:outlineDepth atIndex:0];
+        [k setTexture:outline atIndex:1];
+        [k setTexture:sheer ? underDepth : outlineDepth atIndex:2];
+        const uint32_t twice = sheer;
+        [k setBytes:&twice length:sizeof(twice) atIndex:3];
+        [k setBuffer:from offset:0 atIndex:1];
+        [k setBytes:&reach length:sizeof(reach) atIndex:2];
+        [k dispatchThreads:MTLSizeMake(width, height, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+        [k endEncoding];
+    }
+
     // What the code of every surface reads.
     void surround(Encoder e, Buffer from, Texture plane) {
         [e setDepthStencilState:depthWrite[bool(added & solar)]];
@@ -1795,6 +1853,7 @@ struct CoreRenderer {
             [e setFragmentTexture:pieces atIndex:5];
             [e setFragmentTexture:curves atIndex:6];
         }
+        [e setFragmentTexture:outlined ? outline : dummy atIndex:7];
     }
 
     void drawView(Command cmd, const float *view, bool reflected) {
@@ -1802,6 +1861,7 @@ struct CoreRenderer {
         const bool dusty = !reflected && (view[22*4+1] > 0 || (added & nature));
         if (dusty && !(depth.usage & MTLTextureUsageShaderRead)) depth = texture(depthFormat, width, height, samples);
         const bool through = !reflected && added & beyond;
+        if (!reflected) drawOutline(cmd, view);
         if (through) drawPassing(cmd, view);
         Encoder e = reflected ? begin(cmd, mirror, mirrorDepth, nil, false) :
                     begin(cmd, samples > 1 ? msaa : color, depth, msaa ? color : nil, dusty);
@@ -2379,6 +2439,12 @@ extern "C" void *ashen_mesh_move(void *handle, void *rest, const float *bones, s
             return nullptr;
         }
     }
+}
+
+// Points and normals of a mesh as the last picture had them, bent by its bones.
+extern "C" void ashen_mesh_read(void *mesh, float *out) {
+    const auto &m = *static_cast<Mesh *>(mesh);
+    std::memcpy(out, m.memory.data.contents, 2*m.count*rowBytes);
 }
 
 extern "C" void ashen_mesh_release(void *handle, void *mesh) {

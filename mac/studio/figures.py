@@ -347,7 +347,7 @@ def load(name):
     folder(name)
     with alone(HOME/name):
         here = folder(name); reading = said(here/"reading.json")
-        if "around" in reading: mended(here); return worn(str(here), (here/"reading.json").stat().st_mtime_ns)
+        if "around" in reading: mended(here); return worn(str(here), tuple((here/n).stat().st_mtime_ns if (here/n).is_file() else 0 for n in ("reading.json", "worn.npz", "lean.npz", "raised.npz")))
         if (saved := read(here/"built.json")).get("from") == reading: return bring(dict(saved["full"], **files(here)))
         return build(here, reading, *measure(reading, picture(here)))
 
@@ -392,7 +392,7 @@ def advance(source, change=None, kind=None, height=None, way="cli", near=None):
     if path.is_dir() or not fresh and (HOME/source/"reading.json").is_file() and "around" in said(HOME/source/"reading.json"):
         from .sides import advance
         here = HOME/slug(path.resolve().name, "figure") if path.is_dir() else HOME/source
-        with alone(local(here), patience): mended(here); return advance(source, change, height, way, ask)
+        with alone(local(here), patience): mended(here); return advance(source, change, height, way, ask, near=near)
     if fresh and not path.is_file(): raise Problem("picture", f"No picture at {source}")
     from . import places                                              # a whole scene becomes a place, one plain figure a figure
     whole = im = None
@@ -418,7 +418,7 @@ def step(name, room, whole, im, change, kind, height, way, near, ask):
         if not fresh and not (places.HOME/name/"picture.png").is_file() and name not in places.names() and (here/"picture.png").is_file(): fresh, whole = True, Image.open(here/"picture.png")
         if height: raise Problem("height", "A place takes its scale from set eye, the metres from the floor to the camera")
         return places.advance(room, change, way, ask, whole if fresh else None, near)
-    if near is not None: raise Problem("near", "Only a place and a sculpture have a closer look")
+    if near is not None: raise Problem("near", "Only a place, a sculpture and a figure from several pictures have a closer look")
     if not fresh and not (here/"reading.json").is_file(): shipped = folder(name); here.mkdir(parents=True, exist_ok=True); [put(here/k, (shipped/k).read_bytes()) for k in ("picture.png", "reading.json")]
     if fresh and not own.is_file(): stands_out(np.asarray(im, float)/255); here.mkdir(parents=True, exist_ok=True); put(here/"picture.png", im)
     rgba, file = picture(here), here/"reading.json"; new = not file.is_file() or kind and said(file).get("kind") != kind
