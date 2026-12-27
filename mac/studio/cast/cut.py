@@ -308,12 +308,12 @@ def tailor(w,b,j,head,names):
         np.maximum.at(out,at[k],reach[a[k]]*(1-u)+reach[b[k]]*u)
         return out
 
-    def sewn(p,girth=None):
+    def sewn(p,girth=None,span=6):
         """The lengths of the threads of a piece, along its rows and between them."""
         weft = np.linalg.norm(np.diff(p,axis=1),axis=2)
         # The warp is cut flat. It spans the hollows of the body and does not dip into them.
         at,h = np.arange(len(p)-1),len(p)-1
-        a,z = np.maximum(0,at-6),np.minimum(h,at+7)
+        a,z = np.maximum(0,at-span),np.minimum(h,at+span+1)
         warp = np.linalg.norm(p[z]-p[a],axis=2)/(z-a)[:,None]
         if girth is not None: weft *= (girth/np.maximum(1e-6,weft.sum(1)))[:,None]
         return weft,warp
@@ -492,7 +492,8 @@ def tailor(w,b,j,head,names):
         g = np.stack([np.stack([np.interp(h[:,i],dense,table[:,i,axis]) for axis in range(3)],1) for i in range(n)],1)
         last = np.clip((run-bent)/(1-bent),0,1)[:,None,None]**4
         g += last*(hole-g[-1])
-        weft,warp = sewn(g)
+        # Straight from the shoulder down, or a hanging arm crumples what lay over its muscles.
+        weft,warp = sewn(g,span=30)
         girths = np.interp(h.mean(1),dense,cut)
         to = np.clip((run-.6)/.4,0,1)**2
         weft *= ((1-to)*girths/weft.sum(1)+to)[:,None]
@@ -504,10 +505,7 @@ def tailor(w,b,j,head,names):
         for line,facing,_ in ways:
             join.append((grid[-1,done:done+len(line)],UP,line,facing))
             done += len(line)
-        # A cuff is buttoned at the wrist. It gives when the arm pulls, and does not run up to the elbow.
-        pin = np.zeros((m,n))
-        if long: pin[:4] = .0006
-        cut_panel(g,weft,warp,None,dict(q,_hems=(0,),opening=0),np.pi*(2*u-.5)[None]*np.ones((m,1)),pin,False,join,lambda every:(thin(every,0,m-1),stay(every)))
+        cut_panel(g,weft,warp,None,dict(q,_hems=(0,),opening=0),np.pi*(2*u-.5)[None]*np.ones((m,1)),np.zeros((m,n)),False,join,lambda every:(thin(every,0,m-1),stay(every)))
         laid.append((d,g.reshape(-1,3)))
         bind = trunk
 
