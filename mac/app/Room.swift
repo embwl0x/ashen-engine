@@ -288,7 +288,7 @@ final class Room: NSView, NSMenuItemValidation {
     /// Something from outside is to be opened. The person at the Mac gets it at once. An agent does not take the field away from
     /// under the hands of somebody who writes: it comes when they are done, or when they go live.
     func open(file path: String, from agent: Bool) {
-        if agent, pointed != nil || bench != nil && looks.note != nil { wanted = path; looks.waiting = true } else { open(file: path) }
+        if agent, pointed != nil || bench != nil && (looks.note != nil || bench?.typed != nil) { wanted = path; looks.waiting = true } else { open(file: path) }
     }
 
     func open(wanted path: String) { if path == wanted { wanted = nil; looks.waiting = false; open(file: path) } }
