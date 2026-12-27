@@ -16,7 +16,7 @@ from .focus import PARTS, Attention, lacks, part, point, sharp, split
 from .schema import SKIES, CLOUDS, check, CITY, PLANT, Problem, MATERIAL, validate
 from .world import geometry, settle, Sparks
 from . import dynamics, ways
-from .pictures import MOVIES
+from .pictures import movie
 from .sculpt import rotate, triangle_count
 from .view import Camera
 
@@ -582,7 +582,9 @@ class Shot:
                        for group in ("objects","groups") for key,v in data.get(group,{}).items() if "cover" in v]
         self.covers += [([],dict(on=k,ground=v["ground"])) for k,v in data["objects"].items() if "ground" in v]
         moving = moving or "world" in data or self.covers or any(k in data for k in ("volumes","water","weather")) or any(v["shape"] in ("plant","land") for v in data["objects"].values())
-        self.static = (not self.crowds and not self.cities and not self.cars and not self.actions and not self.drops and not moving and all(item["shape"] not in ("person","measured","figure","sparks",*dynamics.SHAPES[1:]) and not str(item.get("picture","")).lower().endswith(MOVIES)
+        changing_light = any(k.startswith("light.") for k in data.get("tracks",{}))
+        moving = moving or any(m.moving or changing_light for name,m in self.meshes.items() if data["objects"][name]["shape"]=="building")
+        self.static = (not self.crowds and not self.cities and not self.cars and not self.actions and not self.drops and not moving and all(item["shape"] not in ("person","measured","figure","sparks",*dynamics.SHAPES[1:]) and not movie(item.get("picture"))
                        for item in data["objects"].values()) and not any(
                        key.startswith(("world.","objects.","groups.","materials.","light.direction","lamps.")) for key in data.get("tracks",{})))
         self.has_focus = (any(view.get("focus") for view in [data["camera"],*data.get("views",{}).values()])
@@ -686,6 +688,7 @@ class Shot:
         if not self.data.get("cuts"): scene.plant_eyes = self.sites.get("route")
         if frozen is not None:
             scene.objects = frozen.objects
+            scene.glows = getattr(frozen,"glows",())
             scene._static_token = frozen._static_token
         else:
             self.stand(scene, p, time, wind, camera=camera)
@@ -927,7 +930,12 @@ class Shot:
         if not getattr(scene,"still",False):
             finish(scene.objects, {})
             for key,host in zip(p["objects"],scene.objects):
-                if key not in self.cities and getattr(host.mesh,"signs",None):
+                if falls := getattr(host.mesh,"falls",None):
+                    from .grow import places as placements
+                    from .nature import add_falls
+                    rows = placements(host)
+                    add_falls(scene,time,falls,rows[:,:,:3],rows[:,:,3])
+                if key not in self.cities and hasattr(host.mesh,"signs"):
                     from .urban import hang
                     hang(scene,host,time,key)
         scene.pixels = getattr(self,"piece_detail",None) or 1080

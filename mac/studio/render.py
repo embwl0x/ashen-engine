@@ -760,7 +760,9 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
             asked = audio_args.get("cues",[])
             if heard:=cues(shot,count/fps,asked): audio_args["cues"] = [*asked,*heard]
         if audio_args:
-            music = sound.plan(audio_args,count/fps)
+            outdoors = (isinstance(shot, Script) or "world" in shot.data or "weather" in shot.data
+                        or "wind" in shot.data.get("light",{}) or "light.wind" in shot.data.get("tracks",{}))
+            music = sound.plan(audio_args,count/fps,weather=outdoors)
             if music:
                 plan["sound"] = music
         else:
@@ -809,6 +811,9 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
             if weather and not custom and audio_args.get("soundtrack")!="off":
                 music = sound.outdoors(music,weather,count/fps)
                 if music: plan["sound"] = music
+            if sound.empty(music):
+                music = None
+                plan.pop("sound")
             if music or custom:
                 scored = directory/("scored"+dest.suffix)
                 # Keep a usable movie and receipt if an optional soundtrack fails.

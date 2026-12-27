@@ -196,23 +196,31 @@ def thrown(signs):
 
 
 def hang(scene,host,t,name):
+    from .grow import places
+    from .ways import put
+    frames = places(host)
+    turns,spots = frames[:,:,:3],frames[:,:,3]
     if len(rows:=getattr(host.mesh,"glows",())):
         # What it throws goes with the lamps of the street, however finely the house is drawn.
-        rows = rows.copy()
-        rows[:,:2,:3] = rows[:,:2,:3]@host.transform.T+host.position
-        rows[:,3,:3] = rows[:,3,:3]@host.transform.T
+        axes = turns.transpose(0,2,1)
+        rows = np.broadcast_to(rows,(len(frames),*rows.shape)).copy()
+        rows[:,:,:2,:3] = rows[:,:,:2,:3]@axes[:,None]+spots[:,None,None]
+        rows[:,:,3,:3] = rows[:,:,3,:3]@axes
         # Lamps of the street go on at dusk. A shop burns the same all day, and by day the eye takes in about a quarter of it.
         night = dusk(scene)
-        rows[:,2,:3] *= np.where(np.arange(len(rows))<getattr(host.mesh,"posts",0),night,.27*getattr(scene,"world",{}).get("lights",1)+.73*night)[:,None]
-        if rows[:,2].any(): scene.glows = [*getattr(scene,"glows",()),*rows]
+        rows[:,:,2,:3] *= np.where(np.arange(rows.shape[1])<getattr(host.mesh,"posts",0),night,.27*getattr(scene,"world",{}).get("lights",1)+.73*night)[:,None]
+        if rows[:,:,2].any(): scene.glows = [*getattr(scene,"glows",()),*rows.reshape(-1,4,4)]
     from .pictures import panel,playing
     from ashen_core.scene import Instance
     from dataclasses import replace
     lost = max(0,-getattr(scene,"world",{}).get("years",0))
     for i,(at,source) in enumerate(host.mesh.steam if not lost else ()):
         from .scene import Surface
-        one = scene.add(source.at(t,getattr(scene,"wind",(0,0)),1),Surface("#bcc9d3"),host.position+host.transform@at,scale=1.7)
-        one.owner,one.known_as,one.casts_shadow,one.traced = name,f"{name}.steam{i}",False,False
+        one = Instance(source.at(t,getattr(scene,"wind",(0,0)),1),Surface("#bcc9d3"),at,np.eye(3)*1.7,False)
+        one.traced = False
+        one = put(one,turns,spots)
+        one.owner,one.known_as = name,f"{name}.steam{i}"
+        scene.objects.append(one)
     dim = .22+.78*dusk(scene) if host.mesh.signs and getattr(scene,"daylight",0) else 1     # tubes pale against the sun
     for lot,label,place,mesh,look,at,turn in host.mesh.signs:
         if dim<1: look = replace(look,emission=look.emission*dim)
@@ -222,7 +230,7 @@ def hang(scene,host,t,name):
         if isinstance(mesh,tuple):
             source,w,h,speed,start = mesh
             mesh = panel(playing(source,start+t*speed),w,h)
-        one = Instance(mesh,look,host.position+host.transform@at,host.transform@turn,True)
+        one = put(Instance(mesh,look,at,turn,True),turns,spots)
         scene.objects.append(one)
         one.owner,one.part = name,".".join(filter(None,(lot,str(label))))
         one.known_as = f"{name}.{one.part}.{place}"
@@ -1541,11 +1549,13 @@ def planned(height,width,depth,style,color,seed):
 
 @lru_cache(maxsize=32)
 def raised(asked,models,seen):
+    from .pictures import movie
     rule,dice,seed = planned(*asked)
     b = Blocks(models={k:q for k,*q in models})
     b.dice = dice
     walls = house(b,seed,rule,(0,0),0,0,seen)
     mesh = b.mesh(0)
+    mesh.moving = bool(mesh.steam) or any(isinstance(m,tuple) and movie(m[0]) and m[3] for *_,m,look,at,turn in mesh.signs)
     mesh.foundation = walls
     limits = np.cumsum(floors(rule["storeys"]))+rule.get("lift",0)
     level = mesh.positions[mesh.corners.reshape(-1,3),2].mean(1)-mesh.normals[mesh.corners[::3],2]*.01

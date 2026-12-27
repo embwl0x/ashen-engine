@@ -187,6 +187,18 @@ def water_surface(x, y, t, water):
     return z, n / max(1e-6, float(np.linalg.norm(n)))
 
 
+def add_falls(scene, t, falls, turns, places):
+    """Give each ledge its sheet of water, both to see and to hear."""
+    for fall in falls:
+        x, y, _ = fall["flow"]
+        across = np.array([-y, x, 0.])/np.hypot(x, y)
+        for turn, at in zip(turns, places):
+            width, height = np.linalg.norm(turn @ across), np.linalg.norm(turn[:, 2])
+            # The time to fall grows as the square root of the drop.
+            flow = turn @ fall["flow"]/np.sqrt(height)
+            add_volume(scene, t, "falls", size=(width, width, height), **dict(fall, pos=turn @ fall["pos"]+at, flow=flow))
+
+
 def add_volume(scene, t, kind=None, pos=(0, 0, 0), size=1., *, like=None, radius=None, height=None,
                density=1., sigma=None, heat=None, spread=None, color=None, flow=None, scatter=None,
                wisp=None, hug=None, soot=None, lip=None, drop=None, slab=None, power=None, fire_color=None, seed=0):
@@ -352,7 +364,9 @@ def add_weather(scene, t, kind=None, amount=None, *, like=None, fall=None, size=
     # Synchronise into scene.world when a preset implies rain/snow/wetness, without duplicating state.
     w = getattr(scene, "world", None)
     rain_world = float(w.get("rain", 0.)) if w else 0.
-    amt = (1. if amount is None else float(amount)) if (base_name is not None or fall is not None or velocity is not None or color is not None) else max(rain_world, 1.)
+    if amount is None:
+        amount = 1. if any(v is not None for v in (base_name, fall, velocity, color)) else max(rain_world, 1.)
+    amt = float(amount)
     if base_name in ("snow", "blizzard"):
         _ensure_world(scene, temperature=-4., snow=max(float((w or {}).get("snow", 0.)), min(1.5, amt * (.95 if base_name == "snow" else 1.35))),
                       rain=max(rain_world, amt * (.8 if base_name == "snow" else 1.3)))
