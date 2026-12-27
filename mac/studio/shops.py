@@ -21,12 +21,16 @@ tint = lru_cache(maxsize=512)(pigment)
 
 
 def trade(word):
-    """The whole row of a trade, by its name, by what its sign says or by its fields."""
+    """The whole row of a trade, by its name, by what its sign says or by its fields. Only a room that can sell is one. Any
+    other word is what a sign says."""
     from .urban import row
+    sells = {k:q for k,q in ROOMS.items() if "goods" in q}
     if isinstance(word,str):
-        found = ROOMS.get(word) or next((q for k,q in ROOMS.items() if q.get("goods") and word.casefold() in (k,str(q.get("name")).casefold())),None)
-        return {**(found or ROOMS["shop"]),**({} if word in ROOMS else dict(name=word))}
+        found = sells.get(word) or next((q for k,q in sells.items() if q["goods"] and word.casefold() in (k,str(q.get("name")).casefold())),None)
+        return {**(found or ROOMS["shop"]),**({} if word in sells else dict(name=word))}
     out = row(ROOMS,{"like":"shop",**word})
+    if "goods" not in out: raise ValueError(f"Nothing is sold in {word['like']}. Leave out like, or give goods such as [[\"book\",\"shelf\"]]")
+    out = {**ROOMS["shop"],**out}
     if "name" not in out and out["goods"] and isinstance(out["goods"][0][0],str): out["name"] = out["goods"][0][0].upper()
     return out
 
@@ -43,8 +47,8 @@ def shuffled(given,others,q):
     k = int(order[place])
     if k<len(given): return given[k]
     k = hand*more+k-len(given)
-    if k%3==1: return ROOMS["home"]
-    other = ROOMS[others[k*13%len(others)]]
+    if k%3==1 or not others: return ROOMS["home"]
+    other = others[k*13%len(others)]
     return {**other,"hours":[]} if k%3==2 else other
 
 
@@ -55,14 +59,21 @@ def leases(choices,words,counts,streets,lot,seed,opened,only=False):
     out,m,sides = [],0,len(counts)
     step = next(k for k in range(max(1,int(len(choices)*.382)),99) if gcd(k,len(choices))==1)
     hop = next(k for k in range(max(1,int(len(words)*.382)),999) if gcd(k,len(words))==1)
-    given = [t for t in map(trade,choices) if t["goods"] or "name" in t] or ([trade(k) for k in words] if words is not TRADES else [])
-    others = [k for k in TRADES if ROOMS[k]["name"] not in {t.get("name") for t in given}]
+    def told(choice):
+        """What a choice says of itself, where it leaves the trade open. That holds whoever moves in."""
+        t = trade(choice)
+        if t["goods"] or "name" in t: return t,None
+        return t,{**{k:v for k,v in t.items() if v!=ROOMS["shop"].get(k)},**({k:v for k,v in choice.items() if k!="like"} if isinstance(choice,dict) else {})}
+    some = [told(q) for q in choices]
+    given = [t for t,own in some if own is None]
+    ways = [own for _,own in some if own]+[{}]*(not given and words is not TRADES and any(own=={} for _,own in some))
+    given += [{**trade(k),**own} for own in ways for k in words]
+    others = [ROOMS[k] for k in TRADES if ROOMS[k]["name"] not in {t.get("name") for t in given}]
     def rents(m):
         if given and not only: return shuffled(given,others,lot*2+m)
         # Neighbours take different trades, whichever of the two houses they are in.
-        t = trade(choices[(lot*2+m)*step%len(choices)])
-        if t["goods"] or "name" in t: return t
-        return {**trade(words[(lot*2+m)*hop%len(words)]),**{k:v for k,v in t.items() if v!=ROOMS["shop"].get(k)}}
+        t,own = some[(lot*2+m)*step%len(some)]
+        return t if own is None else {**trade(words[(lot*2+m)*hop%len(words)]),**own}
     for i,n in enumerate(counts):
         if i not in streets: continue
         j = 0
@@ -187,11 +198,17 @@ def outlined(q,ink,bands):
     a,c = q.reshape(-1,3),np.roll(q,-1,1).reshape(-1,3)
     z = np.linspace(z0,z1,33)
     level = z.clip(z0+(z1-z0)*.002,z1-(z1-z0)*.002)[:,None]
-    rise = c[:,2]-a[:,2]
-    f = np.where(rise,(level-a[:,2])/np.where(rise,rise,1),-1)
-    across = np.where((f>=0)&(f<=1),a[:,0]+f*(c[:,0]-a[:,0]),np.nan)
-    met = ~np.isnan(across).all(1)
-    sides = np.array([np.interp(z,z[met],g(across[met],axis=1)) for g in (np.nanmin,np.nanmax)])
+    sides = np.array([[np.inf]*33,[-np.inf]*33])
+    for k in range(0,len(a),9999):
+        (e,_,foot),(g,_,head) = a[k:k+9999].T,c[k:k+9999].T
+        rise = head-foot
+        f = np.where(rise,(level-foot)/np.where(rise,rise,1),-1)
+        met = (f>=0)&(f<=1)
+        across = e+f*(g-e)
+        sides = np.array([np.minimum(sides[0],np.where(met,across,np.inf).min(1)),np.maximum(sides[1],np.where(met,across,-np.inf).max(1))])
+    met = np.isfinite(sides[0])
+    if met.any(): sides = np.array([np.interp(z,z[met],s[met]) for s in sides])
+    else: sides = np.array([[x0]*33,[x1]*33])                    # it lies flat
     at = [0,32]
     while len(at)<=bands:
         off = abs(sides-[np.interp(z,z[at],s[at]) for s in sides]).max(0)
@@ -206,6 +223,7 @@ def outlined(q,ink,bands):
         (l0,l1),(r0,r1) = sides[:,[i,k]]
         shown = area*np.clip(np.minimum(head,z[k])-np.maximum(foot,z[i]),0,None)/np.maximum(1e-9,head-foot)
         faces += [[(l0,ym,z[i]),((l0+r0)/2,y0,z[i]),((l1+r1)/2,y0,z[k]),(l1,ym,z[k])],[((l0+r0)/2,y0,z[i]),(r0,ym,z[i]),(r1,ym,z[k]),((l1+r1)/2,y0,z[k])]]
+        if not shown.any(): shown = np.linalg.norm(np.cross(q[:,2]-q[:,0],q[:,3]-q[:,1]),axis=1)
         inks += [names[int(np.bincount(which,shown,len(names)).argmax())]]*2
     faces.append([(l1,ym,z1),((l1+r1)/2,y0,z1),(r1,ym,z1),((l1+r1)/2,y1,z1)])
     if len(at)==2: faces = (UNIT*[x1-x0,y1-y0,z1-z0]+[(x0+x1)/2,ym,z0])[SIDES[[0,4]]]      # one band is a box
@@ -253,6 +271,7 @@ class Run:
         from .urban import row
         plain = self.t["inside"]
         goods = [list(q)+[None]*(3-len(q)) for q in self.t["goods"] or plain[np.random.default_rng([*self.seed[:2],9]).integers(len(plain))]]
+        if not goods: return
         if goods[0][1] in ("shelf","table","counter","wall"): goods.insert(0,[goods[0][0],"window",None])
         book = {}
         for what,how,many in goods: book.setdefault(json.dumps(how),[]).append((what,many))

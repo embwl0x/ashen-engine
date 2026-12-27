@@ -199,16 +199,22 @@ def slug(text, other, most=40, *, capitals=False):
 _trimmed = {}
 
 
-def trim(folder, room):
-    """Drop what was used longest ago once a folder holds more than `room` bytes. The newest always stays. Looking through
-    it takes a while, so a process does that once and then every few minutes."""
-    now = time.monotonic()
-    if now-_trimmed.get(folder, -1e9) < 300:
+def trim(folder, room, new=0, ours=".*"):
+    """Drop what was used longest ago once a folder holds more than `room` bytes. The newest always stays, and so does what
+    has a name unlike `ours`. Looking through it takes a while, so a process does that once, and then every few minutes or
+    when the `new` bytes it has put there come to an eighth of the room."""
+    now, (then, grown) = time.monotonic(), _trimmed.get(folder, (-1e9, 0))
+    if now-then < 300 and grown+new < room/8:
+        _trimmed[folder] = then, grown+new
         return
-    _trimmed[folder] = now
-    size = 0
-    for k, old in enumerate(sorted(Path(folder).iterdir(), key=lambda q: -q.stat().st_mtime)):
-        size += sum(q.stat().st_size for q in old.iterdir()) if old.is_dir() else old.stat().st_size
+    _trimmed[folder] = now, 0
+    found, size = [], 0
+    for old in Path(folder).iterdir():
+        with suppress(FileNotFoundError):                        # another process may tidy up at the same time
+            if re.fullmatch(ours, old.name, re.S):
+                found.append((old.stat().st_mtime, sum(q.stat().st_size for q in old.iterdir()) if old.is_dir() else old.stat().st_size, old))
+    for k, (_, big, old) in enumerate(sorted(found, reverse=True)):
+        size += big
         if size > room and k:
             if old.is_dir():
                 shutil.rmtree(old, ignore_errors=True)

@@ -4686,7 +4686,11 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             if (natOcean) naturePlanarReflect(p, reflect(-v, up), in.position.xy, view.shutter.z, view, reflected);
 #endif
         }
-        else if (ASHEN_SOLAR) {
+        else if (ASHEN_SOLAR
+#if ASHEN_CITY
+                 || road
+#endif
+                 ) {
             // Pre-filter across the streak. Integrate along it without rolling dice per pixel.
             constexpr sampler streak(filter::linear, mip_filter::linear, address::clamp_to_edge);
             float width = roughness*roughness*.028f;
@@ -4948,6 +4952,21 @@ kernel void coreReach(texture2d<half> way [[texture(0)]], texture2d<float,access
     out.write(best,tile);
 }
 
+// For each tile the one, itself or some way off, that covers it the most.
+kernel void coreSpread(texture2d<float> reach [[texture(0)]], texture2d<float,access::write> out [[texture(1)]], uint2 tile [[thread_position_in_grid]]) {
+    const int2 end = int2(reach.get_width(),reach.get_height());
+    float most = 0;
+    float4 best = 0;
+    for (int y=-8;y<=8;++y) for (int x=-8;x<=8;++x) {
+        int2 c = int2(tile)+int2(x,y);
+        if (any(c<0) || any(c>=end)) continue;
+        float4 f = reach.read(uint2(c));
+        float over = f.z-length(float2(max(abs(int2(x,y))-1,0))*16.f);
+        if (f.w>0.f && over>most) { most = over; best = float4(float2(c),f.zw); }
+    }
+    out.write(best,tile);
+}
+
 // Where a surface is in each look, seen from now. Its own way at every step follows what turns and swings.
 inline Track follow(array<texture2d<half>,9> way, Seen one, float2 from, int now, int looks, constant float4 *offset, float2 sky, float2 size) {
     Track t;
@@ -5027,21 +5046,14 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
     }
     if (before.x!=here.x) t[tracks++] = follow(way,front,before,now,looks,offset,sky,size);
     if (behind.x!=here.x) t[tracks++] = follow(way,back,behind,now,looks,offset,sky,size);
-    float4 furthest = 0;
-    uint2 tile = 0;
-    for (int y=-1;y<=1;++y) for (int x=-1;x<=1;++x) {
-        int2 c = int2(p/16)+int2(x,y);
-        if (any(c<0) || any(c>=int2(reach.get_width(),reach.get_height()))) continue;
-        float4 f = reach.read(uint2(c));
-        if (f.z>furthest.z) { furthest = f; tile = uint2(c); }
-    }
+    const float4 furthest = reach.read(p/16);
     if (furthest.w>0.f) {
         uint n = uint(furthest.w)-1;
-        float2 q = float2(16*tile+uint2(n%16,n/16))+.5f+offset[now].xy;
+        float2 q = float2(16*uint2(furthest.xy)+uint2(n%16,n/16))+.5f+offset[now].xy;
         Seen s = lookAt(way,now,q,offset,sky);
         if (length(s.way-own.way)*l.shutter+abs(spreads(s.near,v,l)-spreads(own.near,v,l))>.5f) {
             t[tracks++] = follow(way,s,q,now,looks,offset,sky,size);
-            longest = max(longest,min(furthest.z,32.f));
+            longest = max(longest,min(furthest.z,36.f));
         }
     }
 
@@ -5061,6 +5073,18 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
             Seen s;
             float2 at;
             if (meets(way,now,now,t[c],here,time,pupil,.8f,near,offset,sky,size,v,l,s,at)) { near = s.near; seen = s; there = at; }
+        }
+        const float edge = .9f*max(seen.near,own.near);
+        if (near<0.f && min(seen.near,own.near)<edge) {
+            // Between here and there something near ends. What it hides is most like what shows right beside that edge.
+            float2 open = seen.near<edge ? there : here, shut = seen.near<edge ? here : there;
+            for (int j=0;j<6;++j) {
+                const float2 q = .5f*(open+shut);
+                if (lookAt(way,now,q,offset,sky).near<edge) open = q; else shut = q;
+            }
+            const float2 q = clamp(open+1.5f*normalize(open-shut),offset[now].xy,size-.5f+offset[now].xy);      // clear of the edge itself
+            there = lookAt(way,now,q,offset,sky).near<edge ? q : open;
+            seen = lookAt(way,now,there,offset,sky);
         }
         // Nothing else may know it, so the pixels round it share an edge as the looks would.
         float3 found = float3(image[now].read(uint2(clamp(there-offset[now].xy+(k==now ? float2(0) : offset[k].xy),0.f,size-1.f))).rgb);

@@ -527,7 +527,7 @@ def several(calls):
     """[f(*args) for f, *args in calls], only sooner. The functions may differ. What a call of once() gives is kept."""
     if within(): return beside(calls)
     out, names = {}, [files.name(args[0], args[1:]) if f is once else None for f, *args in calls]
-    new = {key or n: call for n, (key, call) in enumerate(zip(names, calls)) if not (files.here(key) if key else call[0] is once)}
+    new = {key or n: call for n, (key, call) in enumerate(zip(names, calls)) if not (files.here(key, call[1] if call[0] is once else call[0]) if key else call[0] is once)}
     try: made = each(files.offered, new.values())
     except Exception:                                            # one that only this process can name comes last, and may have been the first to fail
         if any(f is once and key is None for key, (f, *_) in zip(names, calls)):

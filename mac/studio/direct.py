@@ -764,11 +764,11 @@ def hops(shot, between):
         if t not in views:
             v = shot.frame(t, still=True)[1]
             way = np.subtract(v.target, v.eye)
-            views[t] = np.asarray(v.eye, float), way/max(np.linalg.norm(way), 1e-9), np.linalg.norm(way), v.fov
+            views[t] = np.asarray(v.eye, float), way/max(np.linalg.norm(way), 1e-9), np.linalg.norm(way), v.fov, np.radians(getattr(v, "roll", 0))
         return views[t]
     def far(a, b):
-        (p, d, r, f), (q, e, s, g) = view(a), view(b)
-        return np.linalg.norm(p-q)/max(min(r, s), 1e-6)+np.linalg.norm(d-e)+abs(np.log(f/g))
+        (p, d, r, f, k), (q, e, s, g, l) = view(a), view(b)
+        return np.linalg.norm(p-q)/max(min(r, s), 1e-6)+np.linalg.norm(d-e)+abs(np.log(f/g))+2*abs(np.sin((k-l)/2))
     def seek(a, b):
         whole, lo, hi = far(a, b), a, b
         if whole < .05:
@@ -826,6 +826,8 @@ class Script:
         if isinstance(cuts, (list, tuple)) and cuts and all(isinstance(at, (int, float)) for at in cuts):
             self.data["cuts"] = [{"at": float(at), "view": "camera"} for at in sorted(cuts) if 0 < at < self.data["duration"]]
         self.source, self.flights, self.pieces = self.shader(module), {}, {}
+
+    hops = hops
 
     def find_cuts(self):
         """Find where the camera hops from one view to another, unless the shot says."""

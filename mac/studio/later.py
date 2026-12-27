@@ -41,7 +41,7 @@ class Later(Mesh):
 
     def ready(self):
         """The mesh, if that is made already."""
-        return self.made() if here(name(self.call[1], self.call[2:])) else self
+        return self.made() if here(name(self.call[1], self.call[2:]), self.call[1]) else self
 
     def made(self, *value):
         if "mesh" not in self.__dict__:
