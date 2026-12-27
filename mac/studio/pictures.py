@@ -202,9 +202,13 @@ class Reel:
 _reels, MOVIES = OrderedDict(), (".mp4", ".mov", ".m4v")
 
 
+def movie(source):
+    return isinstance(source, (str, Path)) and Path(source).suffix.lower() in MOVIES
+
+
 def playing(source, t):
     """The picture a movie shows at a second. Any other picture stays what it is."""
-    if not isinstance(source, (str, Path)) or Path(source).suffix.lower() not in MOVIES:
+    if not movie(source):
         return source
     path, key = asset(source, "movie")
     if key not in _reels:

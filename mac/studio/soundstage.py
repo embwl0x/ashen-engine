@@ -43,9 +43,7 @@ def sample(shot,t):
             feet = people.travelled(feet.reshape(-1,3),facing.reshape(-1,3,3),t)
             scene.crowds[key] = people,feet.reshape(len(at),-1,3)[:,people.present].reshape(-1,3)
         else:
-            for fall in shot.meshes[key].falls:
-                for pos in turn@fall["pos"]+at:
-                    nature.add_volume(scene,t,"falls",**dict(fall,pos=pos))
+            nature.add_falls(scene,t,shot.meshes[key].falls,turn,at)
     if "water" in p: nature.add_water(scene,t,p["water"])
     for volume in p.get("volumes",{}).values(): nature.add_volume(scene,t,volume)
     return scene,camera,drivers
@@ -123,6 +121,29 @@ class Listener:
                 kind = "flyby" if 0<gain.argmax()<len(u)-1 else "engine"
                 pitch = 12*np.log2(2/max(.65,width))*.62
                 self.cues.append(moving(kind,u,(gain*.21*weight,*rest),pitch=round(float(pitch),3)))
+
+    def crowd(self,groups):
+        """A column for each numbered person, even when somebody leaves or joins halfway through."""
+        width = max(people.count for people,_ in groups.values())
+        first,feet = next(iter(groups.values()))
+        copies = len(feet)//first.present.sum()
+        points = np.zeros((len(self.t),copies*width,3))
+        there = np.zeros(points.shape[:2],bool)
+        casts = {}
+        for j,(people,feet) in groups.items():
+            if people not in casts:
+                ids = np.flatnonzero(people.present)
+                cols = (np.arange(copies)[:,None]*width+ids).ravel()
+                casts[people] = cols,np.zeros(len(self.t),bool)
+            cols,active = casts[people]
+            points[j,cols],there[j,cols],active[j] = feet,True,True
+        # An arrival has no speed from the origin, nor a departure back to it.
+        j,k = np.nonzero(there[1:] & ~there[:-1])
+        points[j,k] = points[j+1,k]
+        j,k = np.nonzero(there[:-1] & ~there[1:])
+        points[j+1,k] = points[j,k]
+        for people,(cols,active) in casts.items():
+            self.people(people,points[:,cols],active[:,None])
 
     def people(self,people,points,there):
         t = self.t
@@ -215,12 +236,11 @@ class Listener:
             p = np.array([d[j][0] for _,_,d in frames])
             moving_car = np.ptp(p,axis=0).max(1)>.001
             self.cars(p,np.broadcast_to(moving_car,p.shape[:2]),np.zeros(p.shape[:2]))
-        for name in getattr(scenes[0],"crowds",{}):
-            groups = [getattr(s,"crowds",{}).get(name) for s in scenes]
-            if all(groups):
-                people = groups[0][0]
-                p = np.array([q[1] for q in groups])
-                self.people(people,p,np.ones(p.shape[:2],bool))
+        crowds = {}
+        for j,scene in enumerate(scenes):
+            for name,group in getattr(scene,"crowds",{}).items():
+                crowds.setdefault(name,{})[j] = group
+        for groups in crowds.values(): self.crowd(groups)
         waters = []
         for scene,eye in zip(scenes,self.eye):
             world = getattr(scene,"_nature",{})

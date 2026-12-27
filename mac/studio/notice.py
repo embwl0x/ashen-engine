@@ -364,7 +364,8 @@ class Moment:
             if hasattr(mesh, "axes") and hasattr(mesh, "at") and not hasattr(one, "records"):    # a land
                 self.lands.append((name, one))
             paint = getattr(getattr(mesh, "rest", mesh), "paint", None)
-            clear = (shape in (*AIR, "place") or getattr(mesh, "alive", 0) == 8 or getattr(one.material, "transmission", 0) > .3
+            clear = (shape in (*AIR, "place") or getattr(one, "_nature_tag", None) == "water"
+                     or getattr(mesh, "alive", 0) == 8 or getattr(one.material, "transmission", 0) > .3
                      or bool(paint is not None and paint.veil) or bool(shader and one.material.tag))
             thing = self.things.setdefault(name, Thing(name))
             thing.shape = thing.shape or shape
@@ -496,14 +497,20 @@ class Moment:
                 on[on] = (x[on] >= 0) & (x[on] < lens.w) & (y[on] >= 0) & (y[on] < lens.h)
                 if not on.any() or (size[1] if read else size[2])*lens.dots/np.nanmin(far) < 4:
                     continue                          # too small to be read
-                if name in towns and (self.first()[y[on].astype(int)*lens.w+x[on].astype(int)] > .99*far[on]-.1).mean() < .25:
-                    continue                          # behind another house, and nobody put it there by hand
+                covered = None
+                if read:
+                    depth = self.first()[y[on].astype(int)*lens.w+x[on].astype(int)]
+                    if name in towns and (depth > .99*far[on]-.1).mean() < .25:
+                        continue                      # behind another house, and nobody put it there by hand
+                    covered = on.copy()
+                    covered[on] = depth < far[on]-np.maximum(.004*far[on], .002)
+                    if not covered.any(): continue
                 if read not in among:
                     among[read] = boxes([o for _, o in every[read]])
-                share, held, way = stuck(one, [o for _, o in every[read]], among[read], found, read)
+                share, held, way = stuck(one, [o for _, o in every[read]], among[read], found, covered)
                 if share > (.4 if name in towns else .2):  # a town hangs its signs close, and a corner behind a balcony is a street
                     who = next(name for name, o in every[read] if o is held)
-                    out["stuck", name, getattr(one, "known_as", "")] = dict(share=share, on=who, way=np.round(way, 1).tolist(), read=read)
+                    out["stuck", name, getattr(one, "known_as", "")] = dict(share=share, on=who, way=way.tolist(), read=read)
         return out
 
     def facts(self):
@@ -639,6 +646,7 @@ def seen(shot, scene, camera, aspect, time):
 # ---- the whole shot -----------------------------------------------------------------------------
 def halt(shot, start, end):
     """The first moment that cannot be drawn, as when somebody walks off the ground, and why. None when the last frame can be."""
+    shot.frame(start)                                 # a bad first frame is a construction error
     good, bad, why = start, max(start, end-1/60), None
     for _ in range(10):
         t = (good+bad)/2 if why else bad
@@ -689,7 +697,8 @@ def look(shot, aspect, start=0., end=None):
     except RuntimeError as problem:
         if not (stop := halt(shot, start, end)): return {"looked": str(problem)}
         end, at, why = stop                           # a render would end there, so look at what comes before
-        out["found"] = [finding("stops", at, f"The shot cannot be drawn from {at:.2f} s on, so a render stops there.", str(why)[:200].rstrip(".")+".")]
+        out["found"] = [finding("stops", at, f"The shot cannot be drawn from {at:.2f} s on, so a render stops there.",
+                                str(why)[:200].rstrip(".")+".", path=getattr(why, "path", "$.duration"))]
     try:
         return through(shot, aspect, start, end, out) if end-start >= .1 else out
     except RuntimeError as problem:
@@ -791,7 +800,7 @@ def said(shot, parts, seen, see, called, every):
                     if len(lot) > 1:
                         tell(f"{much} of the sign {lot[1]} at {lot[0]} in {name} is behind something that stands out beside it {when}.", "Give that sign another `across`, `storey` or `out`.")
                     elif f["read"]:
-                        tell(f"{much} of {name} is inside {on} or right behind it {when}, so nobody can read it.", f"Move {name} {to}{', or to a side that is free' if any(f['way']) else ''}.")
+                        tell(f"{much} of {name} is inside {on} or right behind it {when}.", f"Move {name} {to}.")
                     elif among:
                         among[1].append(name)         # many parts of one thing are one thing to say
                         among[2]["what"] = f"{', '.join(among[1][:3])}{f' and {len(among[1])-3} more' if len(among[1]) > 3 else ''} are partly inside {on}."

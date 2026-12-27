@@ -31,6 +31,8 @@ def laid_out(hand):
 
 def merge(old, new):
     """What is new over what was there. A word that stands for a row stays the row it starts from."""
+    if isinstance(old, (list, tuple)) and isinstance(new, (list, tuple)) and len(old) == len(new):
+        return type(old)(merge(a, b) if isinstance(b, (list, tuple)) else b for a, b in zip(old, new))
     if not isinstance(new, dict):
         return new
     if isinstance(old, (list, tuple)) and new and all(str(k).isdigit() and int(k) < len(old) for k in new):      # {"0": 236} is the first of them
@@ -466,8 +468,11 @@ def table(value, inset):
 def change(node, old, new, edits, source, span):
     """What to write where so that a value in a file becomes another one. What stays the same keeps its own words."""
     if type(old) is type(new) and old == new: return
-    if isinstance(node, ast.Dict) and isinstance(new, dict) and all(isinstance(k, ast.Constant) for k in node.keys) and len(old) == len(node.keys) and not old.keys()-new.keys():
-        for k, one in zip(node.keys, node.values): change(one, old[k.value], new[k.value], edits, source, span)
+    if isinstance(node, ast.Dict) and isinstance(new, dict):
+        if old.keys()-new.keys(): raise ValueError(NOT_PLAIN)
+        # Python takes the last spelling of each key.
+        entries = {ast.literal_eval(k): v for k, v in zip(node.keys, node.values)}
+        for k, one in entries.items(): change(one, old[k], new[k], edits, source, span)
         if more := [f"{k!r}: {table(new[k], 11)}" for k in new if k not in old]:
             at = span(node.values[-1])[1] if node.values else 0
             rest = re.sub(rb"#[^\r\n]*", b"", source(node)[at-span(node)[0]:])

@@ -121,6 +121,10 @@ def heard(data, drops, seconds, contacts, flights={}):
     return out
 
 
+def empty(spec):
+    return spec and spec["soundtrack"]=="effects" and not any(spec.get(k) for k in ("parts","cues","clips","dialogue"))
+
+
 def outdoors(spec,weather,seconds):
     # Use the shutter samples already taken, including cuts and Python functions.
     t = sorted(weather)
@@ -183,7 +187,7 @@ def for_picture(name, data):
         picture.reset(token)
 
 
-def plan(args, seconds, default="auto", original=False):
+def plan(args, seconds, default="auto", original=False, *, weather=False):
     data = {k:v for k,v in args.items() if k in OPTIONS or k in LOCAL}
     data.setdefault("soundtrack","effects" if any(data.get(k) for k in ("parts","cues","clips","dialogue")) else default)
     made = [c for c in data.get("cues",[]) if isinstance(c,Made)]
@@ -254,8 +258,8 @@ def plan(args, seconds, default="auto", original=False):
         if not counts:
             raise Problem("surfaces","Enable footsteps or add a timed footstep cue")
         data["footfall_counts"] = counts
-    events = notes(data.get("parts",[]),seconds)
-    if data["soundtrack"]=="effects" and not events and not any(data.get(k) for k in ("cues","clips","dialogue")):
+    notes(data.get("parts",[]),seconds)
+    if not weather and empty(data):
         raise Problem("cues","Add a cue, for example --cue 0:impact")
     title, scene = picture.get()
     title = data.get("sound_name") or title or f"sound-{seconds:g}"

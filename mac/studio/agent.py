@@ -451,7 +451,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
             told = look(shot, w/h)
             for f in told.get("found", ()):
                 if f["id"] == "stops":                                    # it cannot be drawn to its end
-                    raise Problem("$.duration", f["what"]+" "+f["fix"])
+                    raise Problem(f["path"], f["what"]+" "+f["fix"])
             return {**info, **told}
         if action == "inspect":
             scene,camera = shot.frame(at)

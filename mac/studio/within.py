@@ -8,7 +8,7 @@ import numpy as np
 
 CELL = 4.                                          # metres, for finding the faces near a point
 FAR = 15.                                          # how far one looks out for a wall
-CLOSE = .3                                         # what stands so near before letters covers them from every side
+CLOSE = .3                                         # how close to letters to look for an obstruction
 MANY = 40                                          # points on a thing
 _near = WeakKeyDictionary()
 _told = WeakKeyDictionary()                        # what was found for a thing, as long as it and all round it stand still
@@ -138,35 +138,42 @@ def walled(eye, ones):
     return back.mean() > .6
 
 
-def stuck(one, others, reach, found, front=False):
+def stuck(one, others, reach, found, covered=None):
     """The share of a thing that is stuck in others, which of them holds most of it, and the shortest way out of there.
     `reach` has the boxes of the others, `found` its spots."""
     p, _ = found
+    front = covered is not None
     round_it = (reach[0] <= p.max(0)+FAR).all(1) & (reach[1] >= p.min(0)-FAR).all(1)
-    others, reach = [others[k] for k in np.flatnonzero(round_it) if others[k] is not one], [r[round_it] for r in reach]
-    reach = reach if len(others) == len(reach[0]) else boxes(others)
+    near = [k for k in np.flatnonzero(round_it) if others[k] is not one]
+    others, reach = [others[k] for k in near], [r[near] for r in reach]
     stands = lambda o: (id(o.mesh), o.records.tobytes() if hasattr(o, "records") else (np.asarray(o.transform).tobytes(), np.asarray(o.position).tobytes()))
     key, told = (front, stands(one), *map(stands, others)), _told.setdefault(one.mesh, {})
     if key not in told:
         if len(told) > 500:
             told.clear()
         told[key] = search(one, others, reach, found, front)
-    share, k, way = told[key]
-    return share, None if k is None else others[k], way
+    held, who, way = told[key]
+    if front: held = held & covered
+    k = np.bincount(who[held]).argmax() if held.any() else None
+    return float(held.mean()), None if k is None else others[k], way
 
 
 def search(one, others, reach, found, front):
     p, out = found
-    first, back, who = looks(p, FAR*out, one, others, reach)
-    held = back | front & (first < CLOSE)
-    if not held.any():
-        return 0., None, np.zeros(3)
+    def at(points):
+        first, back, who = looks(points, FAR*out, one, others, reach)
+        return back | front & (first < CLOSE), back, who
+    held, back, who = at(p)
+    if not back.any():
+        return held, who, np.zeros(3)
     ways = [np.array(w, float) for w in ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0))]+[one.transform @ [0, -1, 0]]*front
     ways = [w/np.linalg.norm(w) for w in ways]
     far = []
     for w in ways:
-        d, behind, _ = looks(p[held], np.tile(FAR*w, (held.sum(), 1)), one, others, reach)
-        some = np.isfinite(d) & (behind | front)
-        far.append(d[some].max(initial=0) or np.inf)
-    k = int(np.argmin(far))
-    return float(held.mean()), int(np.bincount(who[held]).argmax()), ways[k]*(far[k]+.1 if np.isfinite(far[k]) else 0)
+        d, behind, _ = looks(p[back], np.tile(FAR*w, (back.sum(), 1)), one, others, reach)
+        if behind.all(): far.append((d.max(), w))
+    for distance, w in sorted(far, key=lambda pair: pair[0]):
+        way = np.round(w*(distance+.1), 1)
+        if not at(p+way)[0].any():
+            return held, who, way
+    return held, who, np.zeros(3)
