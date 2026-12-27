@@ -248,7 +248,21 @@ def land(kind="alps",*,eye=(0,0,0),pixels=1080,fov=45,seed=0,fn=None,picture=Non
     if "route" in r and (not len(r["route"]) or any(len(p)!=3 for p in r["route"])): raise ValueError("Give route in XYZ metres, such as [[0,-5,2],[0,4,2]]")
     if solid: r.setdefault("base",0)
     if "grass" not in fields: r["grass"] = grown_over(json.dumps(r["underfoot"]),r["grass"])
-    return once(survey,json.dumps(r),seed,n,tuple(r.get("center",eye[:2])),fn,picture)
+    center = tuple(r.get("center",eye[:2]))
+    if fn: fn = once(sampled,fn,r["reach"],r["scale"],n,center)
+    return once(survey,json.dumps(r),seed,n,center,fn,picture)
+
+
+def spread(reach,scale,n):
+    """How far from the middle a survey is taken, closest near it."""
+    t = np.linspace(-1,1,2*n+1)
+    inner = min(2.4*scale,.84*reach)
+    return inner*(.48*t+.52*t**3)+(reach-inner)*t**13
+
+
+def sampled(fn,reach,scale,n,center):
+    """The heights a function of the shot gives there. The land is known by them, and not by the function."""
+    return np.asarray(fn(*np.meshgrid(*(spread(reach,scale,n)+c for c in center))),float)
 
 
 def sliced(p, n, f, face, above):
@@ -296,17 +310,15 @@ def grown_over(plants, earth):
 
 
 @lasting
-def survey(key,seed,n,center,fn,picture):
+def survey(key,seed,n,center,heights,picture):
     r = json.loads(key)
     rng = np.random.default_rng(seed)
-    t = np.linspace(-1,1,2*n+1)
     reach,scale = r["reach"],r["scale"]
-    inner = min(2.4*scale,.84*reach)
-    span = inner*(.48*t+.52*t**3)+(reach-inner)*t**13
+    span = spread(reach,scale,n)
     axes = [span+c for c in center[::-1]]
     x,y = np.meshgrid(*axes[::-1])
     z,bend = lift(x,y,r,rng)
-    if fn: z += fn(x,y)
+    if heights is not None: z += heights
     if picture:
         if isinstance(picture,str):
             from .pictures import opened

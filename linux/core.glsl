@@ -1069,7 +1069,7 @@ float roadHollow(vec3 q, float rut, float gutter, float level, float px) {
     return hollow+2.1*(coreGrain(q*9.0)-.5)*(1.0-smoothstep(.02,.09,px))-90.0*max(0.0,.9995-level);
 }
 
-void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float rough, inout float crease, inout float mirrors) {
+void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float rough, inout float crease, inout float mirrors, inout float still) {
     const int ROAD = 0, WALK = 1, FACE = 3, LAID = 4, COURSE = 5, TRIM = 6, ROOF = 7;
     const int LAMP = 8, SIGN = 9, AWNING = 10, SIGNAL = 11, DOOR = 12, VEHICLE = 13;
     vec3 q = vLocal;
@@ -1192,18 +1192,18 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
         seed = cityDie(vec2(round(seed-level),1));
         z = level*4.84;
     }
-    float pitch = seed*128.0;
+    float pitch = max(.01, seed*128.0);
     vec2 road = (fract(q.xy/pitch+((code & 64) != 0 ? 0.0 : .5))-.5)*pitch;
     vec2 grid = abs(road);
     if (part == ROAD) {
-        float a = min(grid.x, grid.y), b = max(grid.x, grid.y);
-        float track = abs(fract(a/3.8)-.5)*3.8;
+        float a = seed<0.0 ? abs(seed*vFinish.y) : min(grid.x, grid.y), b = max(grid.x, grid.y);
+        float track = seed<0.0 ? abs(a+.5*seed) : abs(fract(a/3.8)-.5)*3.8;
         float w = min(1.0, px*.42)+.015;
         float line = 1.0-smoothstep(.06, .11+w, min(abs(a-.16), abs(a-7.57)));
         float dash = (1.0-smoothstep(.05, .11+w, abs(a-3.8)))*step(.59, fract(b/7.0));
         float crosswalk = step(abs(b-10.45), 1.62)*step(.43, fract(a/.94))*step(a, 7.55);
         float stop = step(abs(b-13.0), .17)*step(a, 7.64);
-        float mark = max(max(stop, crosswalk), step(13.0, b)*max(line, dash)*.17/max(.17, w));
+        float mark = seed<0.0 ? 0.0 : max(max(stop, crosswalk), step(13.0, b)*max(line, dash)*.17/max(.17, w));
         float tracks = .78+.22*smoothstep(0.0, .39, abs(track-.81));
         if (view.daylight.x>0.0 && !wet) {
             float grit = coreGrain(q*32.0+q.yxz*9.0)-.5;
@@ -1215,7 +1215,7 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
         if (rain>0.0) {
             // Damp asphalt is dark, and as rough as ever. A film rounds its grain off, so lamps and signs draw long streaks,
             // and where water stands over the grain it is still.
-            float deep = roadHollow(q,(seed<0.0 ? abs(abs(seed*vFinish.y)+.5*seed) : track)-.81,seed<0.0 ? abs(vFinish.y) : a/8.0,n.z,px)-11.6+7.4*rain;
+            float deep = roadHollow(q,track-.81,seed<0.0 ? abs(vFinish.y) : a/8.0,n.z,px)-11.6+7.4*rain;
             float stones = (coreGrain(q*34.0)-.5)*(1.0-smoothstep(.006,.03,px))+.6*(coreGrain(q*5.3)-.5)*(1.0-smoothstep(.05,.2,px));
             deep += 1.8*stones;
             float damp = saturate(rain*2.4+.09*deep), film = damp*saturate(rain*1.6)*mix(.4*rain,1.0,smoothstep(-9.0,-1.5,deep)), pool = smoothstep(-.4,1.6+2.0*px,deep);
@@ -1223,8 +1223,8 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
             rough = mix(mix(.82,.27+.15*stones,film),.03,pool);
             // Water mirrors little from above and nearly all at a slant. Between rough stones much of it is lost.
             float nv = saturate(dot(n,v)), much = .02+.98*pow(1.0-nv,5.0);
-            mirrors = max(pool,film*(.55+.9*stones));
-            mirrors *= saturate(much/(.20+.79*pow(1.0-nv,2.0)));
+            still = max(pool,film*(.55+.9*stones));
+            mirrors = still*saturate(much/(.20+.79*pow(1.0-nv,2.0)));
         }
         if (snow) base = mix(base, vec3(.59, .62, .66), smoothstep(.51, .89, .50*mottle+.18*grain+.38*smoothstep(.12, .76, abs(track-.81))+.48*step(7.45, a)));
         return;
@@ -1473,8 +1473,8 @@ void main() {
     vec3 climate = vec3(view.daylight.yw,view.climate.w);
 #if ASHEN_CITY
     metalness = 0.0;
-    float mirrors = vReflection;
-    citySurface(n, v, base, aglow, roughness, crease, mirrors);
+    float mirrors = vReflection, still = 0.0;      // how much of a road the water covers
+    citySurface(n, v, base, aglow, roughness, crease, mirrors, still);
     bool road = (int(round(vFinish.z*128.0)) & 15) == 0;
     int masonry = int(round(abs(vData.w)*128.0));
     int id = (masonry>>7)&31;
@@ -1784,7 +1784,7 @@ void main() {
 #if ASHEN_CITY
         else if (road) {
             // A wet road smears a light towards whoever looks, over all the slants its grain has, most of it near the middle.
-            float width = roughness*roughness*.16, weight = 0.0, lod = max(0.0, log2(width*float(textureSize(mirrorMap,0).y)*1.24+1.0));
+            float width = roughness*roughness*.16, weight = 0.0, lod = max(.65, log2(width*float(textureSize(mirrorMap,0).y)*1.24+1.0));
             for (int k = -12; k <= 12; ++k) {
                 float w = 1.0/(6.0+float(k*k));
                 vec3 seen = textureLod(mirrorMap, clamp(uv+vec2(0.0,width*float(k)), vec2(.002), vec2(.998)), lod).rgb;
@@ -1814,7 +1814,7 @@ void main() {
             vec4 close = textureLod(mirrorMap,uv,0.);
             float contact = 1.-smoothstep(.006,.11,close.a);
 #if ASHEN_CITY
-            if (road) contact *= saturate(mirrorWeight*2.0);
+            if (road) contact *= still;
 #endif
             reflected = mix(reflected,coreGamma(close.rgb),contact);
             mirrorWeight = max(mirrorWeight,.52*contact);

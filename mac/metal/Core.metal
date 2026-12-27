@@ -4686,7 +4686,11 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             if (natOcean) naturePlanarReflect(p, reflect(-v, up), in.position.xy, view.shutter.z, view, reflected);
 #endif
         }
-        else if (ASHEN_SOLAR) {
+        else if (ASHEN_SOLAR
+#if ASHEN_CITY
+                 || road
+#endif
+                 ) {
             // Pre-filter across the streak. Integrate along it without rolling dice per pixel.
             constexpr sampler streak(filter::linear, mip_filter::linear, address::clamp_to_edge);
             float width = roughness*roughness*.028f;
