@@ -765,6 +765,7 @@ def house(b,seed,s,xy,turn,z,sight):
             house(b,r.integers(2**32),section,xy+at[:2]@axes,turn+np.radians(addon.get("turn",0)),z+at[2],
                   (pixel,None,None,None,None,None,hour))
             at += addon.get("step",[0,0,0])
+    return base
 
 
 tint = lru_cache(maxsize=512)(pigment)
@@ -1083,8 +1084,9 @@ def raised(asked,models,seen):
     rule,dice,seed = planned(*asked)
     b = Blocks(models={k:q for k,*q in models})
     b.dice = dice
-    house(b,seed,rule,(0,0),0,0,seen)
+    walls = house(b,seed,rule,(0,0),0,0,seen)
     mesh = b.mesh(0)
+    mesh.foundation = walls
     limits = np.cumsum(floors(rule["storeys"]))+rule.get("lift",0)
     level = mesh.positions[mesh.corners.reshape(-1,3),2].mean(1)-mesh.normals[mesh.corners[::3],2]*.01
     mesh.course = np.searchsorted(limits,level)
