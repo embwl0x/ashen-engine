@@ -729,7 +729,7 @@ GARMENT = {"anyOf":[WORD,record({
     "like":WORD,"color":WORD,"made":{"anyOf":[WORD,INVENT,record(dict(like=WORD,weight={"type":"number","minimum":0},stiff=UNIT,stretch=UNIT,friction={**UNIT,"description":"Grip on skin or the layer beneath, from 0 to 1. Defaults to 0.48."},lining=UNIT,shine=UNIT,rib=UNIT,wear={**UNIT,"description":"Fading at edges and over joints."},weave=POSITIVE,thickness=CM,colors=INVENT["properties"]["colors"],scale=INVENT["properties"]["scale"],veins=UNIT))],"description":"A fabric or its fields."},
     **{k:CM for k in "top length legs shoe sleeve neck ease flare opening side hem seams collar folds belt stripes trim heel sole radius grip brim pleats cuff".split()},
     "wound":{**array(array(CM,3,4),2,200),"description":"Lay a strip of cloth round the body, for a scarf, turban, shawl or sash. Rows of angle from the front in degrees, height from on in cm, the width it takes up there and maybe the width it is cut there. folds says how often it is folded lengthwise. Past 360 it goes round again, over itself."},
-    "drawn":{**UNIT,"description":"How much of its length a cord leaves the lower edge of a wound strip. Try 0.7 for a hood."},
+    "hood":{**CM,"description":"How far in cm a hood that is down hangs behind. Give it to a garment with a neck, or wear hood."},
     "width":{**POSITIVE,"description":"Width in cm of a wound strip, which its folds take up."},
     "layers":{**number(1,100),"description":"How many times the cloth lies double, with what stiffens it. It gets as much thicker and far stiffer."},
     "span":{**number(.01,10000),"description":"Width of a loose back panel in cm. Try cape."},

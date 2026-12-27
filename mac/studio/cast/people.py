@@ -58,7 +58,7 @@ PATTERN = dict(
     sandals=dict(shoe=0,sole=1.3,straps=[-10,-3],color="#855437"),
     bare=dict(shoe=0,sole=0),
     boots=dict(shoe=24,made="leather",color="#332729",laces=True),
-    hood=dict(on="neck",wound=[[15,-6,5,10],[55,1,8,18],[110,2,11,26],[180,-3,17,36],[250,2,11,26],[305,1,8,18],[345,-6,5,10]],folds=1,pins=[0],layers=2,drawn=.7,made=dict(like="knit",friction=.6)),
+    hood=dict(hood=27,made="knit"),
     beanie=panel("head",[[2.5,8.7,-9,11],[2.6,9.6,-10,12],[6,9.5,-10,12],[6.3,9,-9,11],[9,8,-8,10],[11,6,-6,9],[12,3,-3,6],[12.2,.1,1,1.2]],made="knit",color="accent",trim=3),
     hat=panel("head",[[3,15,-16,17],[3.4,15,-16,17],[4,9,-11,11],[6,9,-11,11],[11,8,-9,10],[12,7,-8,9],[11,.1,0,.1]],made="straw",color="#ba9054",trim=3),
     cap=panel("head",[[3,9,-10,11],[5,9,-10,11],[8,8,-9,10],[10,6,-6,9],[11,4,-4,6],[11.5,.2,1,1.4]],brim=7,color="accent",trim=3),

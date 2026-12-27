@@ -85,7 +85,8 @@ def tailor(w,b,j,head,names):
     from ..hair import comb
     # Legs first, what hangs open over what is closed, and a scarf at the end. The rest goes on in the order it is listed.
     def when(g): return 0 if "legs" in g else 3 if "wound" in g or g.get("folds") else 1 if "length" in g and g.get("opening",0)<2.5 else 2
-    wear,skin = [dict(g,_layer=i) for i,g in enumerate(sorted(w["wear"],key=when))],w["skin"]
+    hoods = [g for g in w["wear"] if "hood" in g and "length" not in g]
+    wear,skin = [dict(g,_layer=i) for i,g in enumerate(sorted((g for g in w["wear"] if g not in hoods),key=when))],w["skin"]
     m = dict(human.MEASURES,male=w["male"],build=w["build"],waist=w["waist"],
              blood=skin["blood"]) | w.get("measures",{}) | w["body"] | w["face"]
     m["age"] = np.clip((w["age"]-34)/51,0,1)
@@ -168,6 +169,8 @@ def tailor(w,b,j,head,names):
     shoes = next(q for q in reversed(wear) if "shoe" in q)
     pants = [q for q in wear if "legs" in q]
     tops = [q for q in wear if "length" in q and "span" not in q]
+    # A hood is sewn to the neck of what is worn last.
+    for g in hoods: tops[-1].update(hood=g["hood"],collar=tops[-1].get("collar",0) or 2.5,_hood={k:g[k] for k in ("color","layers") if k in g})
     # What is worn under something else is pressed against the body.
     for q in [q for q in tops if q.get("top",140)>=135][:-1]: q["pressed"] = True
     sides = [(d,"_"+k) for d,k in ((1,"l"),(-1,"r"))]
@@ -533,7 +536,8 @@ def tailor(w,b,j,head,names):
         return p
 
     def collar_on(q,line,ids,buttoned,cols):
-        """A stand sewn to the line of the neck, closed round it, and the fall that is folded over it, with its two points."""
+        """A stand sewn to the line of the neck, closed round it, and the fall that is folded over it, with its two points. A hood
+        that is down falls as a bag behind."""
         high = q["collar"]*scale
         low = line.mean(0)
         axis = norm(neck-low)
@@ -558,22 +562,24 @@ def tailor(w,b,j,head,names):
         front = np.clip(np.linspace(1,-1,n)*np.where(np.arange(n)<n//2,1,-1),0,1)[:,None]**4
         side = np.where(np.arange(n)<n//2,1,-1)[:,None]
         out = norm(way*[1,1,.2])
-        depth = high*(1.45+.75*front)
+        hood = q.get("hood",0)*scale*np.cos(np.pi/2*np.linspace(-1,1,n))[:,None]**2.5
+        depth = high*(1.45+.75*front) if not q.get("hood") else np.maximum(2*high,hood)
         h = max(6,round(depth.max()/PITCH)+1)
         step = depth/(h-1)
         rows_ = [top_]
         for i in range(1,h):
-            q0 = rows_[-1]+step*norm(out*(.55 if i<3 else .12)+[0,0,-1]+side*front*[.42,0,0])
+            q0 = rows_[-1]+step*norm(out*((.55 if i<3 else .12)+hood/depth*(1.1-1.7*i/h))+[0,0,-1]+side*front*[.42,0,0])
             ground = np.array([(below[:,2]-((below[:,:2]-q)**2).sum(1)/(1.2*scale)).max() for q in q0[:,:2]])+.6*scale
-            lift_ = (ground-q0[:,2]).clip(0)[:,None]
+            # One smooth line, as shears cut it.
+            lift_ = gaussian_filter1d((ground-q0[:,2]).clip(0),4)[:,None]
             q0 = q0+lift_*[0,0,1]+np.minimum(lift_,step)*out*[1,1,0]*.8
             rows_.append(rows_[-1]+step*norm(q0-rows_[-1]))
         fall = np.stack(rows_)
         base = size+np.arange(n)
         weft,warp = sewn(fall)
         # Its outer edge is cut long enough to lie flat, or it stands up.
-        weft = weft*(1+.07*np.linspace(0,1,h)[:,None])
-        cut_panel(fall,weft,warp,None,dict(plain,_over=True,_pile=1,_hems=(-1,),_sides=(0,-1)),np.zeros((h,n)),np.zeros((h,n)),False,[(grid[-1],UP,base,DOWN)],lambda every:(thin(every,0,h//2,h-1),cols(every)),layers=2)
+        weft = weft*(1+(0 if q.get("hood") else .07)*np.linspace(0,1,h)[:,None])
+        cut_panel(fall,weft,warp,None,dict(plain|q.get("_hood",{}),_over=True,_pile=1,_hems=(-1,),_sides=(0,-1)),np.zeros((h,n)),np.zeros((h,n)),False,[(grid[-1],UP,base,DOWN)],lambda every:(thin(every,0,h//2,h-1),cols(every)),layers=2)
         laid.append((0,fall.reshape(-1,3)))
         return stand
 
@@ -919,8 +925,8 @@ def tailor(w,b,j,head,names):
         flat = xyz(*np.broadcast_arrays((u-.5)*way[:,3:],t[:,None],0.))
         pile = np.minimum((u*legs).astype(int),legs-1)+legs*np.rint(turn)[:,None]
         weft = np.repeat(way[:,3:]/(n-1),n-1,1)
-        # It is pulled snug, and a cord may draw in its lower edge.
-        warp = np.full((m-1,n),.92*far[-1]/(m-1))*(1-(1-q.get("drawn",1))*np.exp(-((1-u)*way[:,3].max()/scale/5)**2))
+        # It is pulled snug.
+        warp = np.full((m-1,n),.92*far[-1]/(m-1))
         # The right side of the last lap is the one that shows.
         if legs%2<1: p,flat,pile,pin,warp,held = *(x[:,::-1] for x in (p,flat,pile,pin,warp)),n-1-held[::-1]
         cut_panel(p,weft,warp,None,dict(q,_flat=flat.reshape(-1,3),_pile=pile,_round=np.where(p==p[:,-1:] if legs%2 else p==p[:,:1],middle+[0,0,1]*(p-middle),p),_sides=(0,-1),seams=0),np.zeros((m,n)),pin,False,keep=lambda every:(thin(every,0,m-1),thin(every,*held)))
