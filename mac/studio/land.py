@@ -1,5 +1,6 @@
 """Uplift, drainage and cover on one survey shared by the camera and the people in it."""
 import json
+from copy import copy
 from functools import lru_cache
 import numpy as np
 import scipy
@@ -88,9 +89,45 @@ class Land(Figure):
     bare = clear = None              # the land before a town was cut into it, and what that keeps free of plants
 
     @lru_cache(maxsize=8)
-    def grove(self,route):
+    def grove(self,route,plots=()):
         """The groups of copies of each kind of plant, the forest first."""
-        return several([(once,grove,self.bare or self,i,route,self.clear) if kind else (list,) for i,kind in enumerate(self.plants)])
+        return several([(once,grove,self.bare or self,i,route,self.clear,plots) if kind else (list,) for i,kind in enumerate(self.plants)])
+
+    def view(self,eye,pixels,fov):
+        """Split the nearest faces for the grain of the rock. Keep every point on its original face."""
+        i,j = (round(np.interp(v,a,np.arange(len(a)))) for a,v in zip(self.axes[::-1],eye))
+        cell = max(np.gradient(a)[k] for a,k in zip(self.axes,(j,i)))
+        steps = round(np.clip(12*np.sqrt(pixels/1080*45/fov),3,24))
+        if max(abs(eye[0]-self.axes[1][i]),abs(eye[1]-self.axes[0][j]))>steps*cell: return self
+        return self.close(i,j,round(eye[2]/cell),cell,steps)
+
+    @lru_cache(maxsize=3)
+    def close(self,i,j,height,cell,steps):
+        from .grow import divide
+        face = self.corners.reshape(-1,3)
+        x,y = (np.interp(v,a,np.arange(len(a))) for a,v in zip(self.axes[::-1],self.positions.T))
+        d = np.maximum.reduce((abs(x-i),abs(y-j),abs(self.positions[:,2]/cell-height)))/steps
+        near = (d<1)[face].any(1)
+        if not near.any(): return self
+        # Carry distance along each edge so both its faces agree where to stop.
+        ids = face[near]
+        tri = np.concatenate([a[ids] for a in (self.positions,self.normals,self.surface,d[:,None])],2)
+        def pitch(mid):
+            r = mid[:,:,12]
+            return np.where(r<1,cell*(.085+1.6*r*r),np.inf)
+        q = divide(tri,pitch,13)
+        if len(q)//3+len(face)-len(ids)>ROOM: return self
+        p,n,paint = q[:,:3],q[:,3:6],q[:,6:12]
+        x,y = (np.interp(a,axis,np.arange(len(axis))) for a,axis in zip(p.T,self.axes[::-1]))
+        z = p[:,2]/self.grain
+        grain = xyz(np.sin(7*x+3*y+z),np.cos(6*y-4*x+z),0)
+        n = norm(n+grain*(.12*self.rough*np.clip(1-q[:,12:],0,1)))
+        mesh = copy(self)
+        mesh.positions,mesh.normals,mesh.surface = (np.vstack((a,b.astype("f4"))) for a,b in
+            zip((self.positions,self.normals,self.surface),(p,n,paint)))
+        mesh.corners = np.r_[face[~near].ravel(),len(self.positions)+np.arange(len(q),dtype="u4")]
+        mesh.damp = np.r_[self.damp[~near],paint[::3,3]/.39]
+        return settle(mesh)
 
     def at(self,x,y):
         """Height in metres, the same or the water over it as top, slope in degrees, normal, soil, dampness and log upstream area."""
@@ -104,7 +141,7 @@ class Land(Figure):
 
 
 @lasting
-def grove(land,index,route,clear=None):
+def grove(land,index,route,clear=None,plots=()):
     """The plants of one kind round a flight, as groups of copies: single ones near it, and further off whole stands."""
     from .grow import plant, debris
     from .swarm import Swarm, turns
@@ -122,7 +159,7 @@ def grove(land,index,route,clear=None):
     if not density or "shore" in piece and land.water is None: return []
     pitch = 1/np.sqrt(density)
     route,sites = np.asarray(land.route or route,float),[]
-    span = pitch*land.lens*(42 if not index else 18)
+    span = pitch*land.detail*(42 if not index else 18)
     n = max(1,int(4*(span/pitch)**2))
     for k in range(max(1,int(np.ceil(np.log2(h*(23 if not index else 45 if spec.get("fill") else 7)/pitch))))):
         radius = span*2**k
@@ -188,7 +225,7 @@ def grove(land,index,route,clear=None):
     turn = turns([0,0,1],yaw)
     if spec.get("fill"):
         scale = np.column_stack((scale,scale,scale))
-        scale[:,:2] *= np.where(ring>0,1,np.clip(cKDTree(route).query(p)[0]/(pitch*land.lens*18),1,2.6))[:,None]
+        scale[:,:2] *= np.where(ring>0,1,np.clip(cKDTree(route).query(p)[0]/(pitch*land.detail*18),1,2.6))[:,None]
         if land.trail: scale[:,2] *= np.clip(distance_to(land.trail,p)-.35,.12,1)
     elif spec.get("body",{}).get("fractures"):
         # The largest fragments roll furthest. Three feet give a resting plane even across a crease.
@@ -216,9 +253,22 @@ def grove(land,index,route,clear=None):
         p[keep,2] = np.minimum(foot[:,2],z.mean(1))-h*scale[keep]*(.09+.32*site["soil"][keep])
     tint = rng.uniform(.62,1.16,keep.sum())
     if spec.get("body",{}).get("fractures"): tint *= 1-.51*wet[keep]
+    # Clear after choosing every foot and colour so nothing beyond a wall changes.
+    free = np.ones(keep.sum(),bool)
+    if plots:
+        xy = p[keep,:2]
+        width = scale[keep,0] if scale.ndim==2 else scale[keep]
+        margin = width*spec.get("footprint",tree.radius)
+        margin += np.where(ring[keep],pitch*2.**ring[keep]*width,0)
+        for low,high,edges in plots:
+            i = np.flatnonzero(free&(np.maximum(low-xy,xy-high)<=margin[:,None]).all(1))
+            for a,b,c in np.frombuffer(edges,float).reshape(-1,3):
+                if not len(i): break
+                i = i[xy[i,0]*a+xy[i,1]*b+c<=margin[i]]
+            free[i] = False
     groups = []
     for k in range(ring.max(initial=0)+1):
-        pick = ring[keep]==k
+        pick = (ring[keep]==k)&free
         if not pick.any(): continue
         many = Swarm(tree,p[keep][pick],turn[pick],scale[keep][pick],color=tint[pick,None]*np.ones(3))
         if k:
@@ -228,17 +278,17 @@ def grove(land,index,route,clear=None):
             many.stand,many.pitch = k,float(pitch)
             many.placed(slant@many.records[:,:12].reshape(-1,3,4)[:,:,:3],np.eye(4))
             many.reach = many.reach+1.6*pitch*2**k
-        many.ids,many.view = np.arange(many.count),{}
+        many.ids,many.view = np.flatnonzero(free[ring[keep]==k]),{}
         many.nearest = cKDTree(route).query(p[keep][pick]+many.records[:,2:12:4]*h*.5)[0]
         groups.append(many)
     return groups
 
 
-def land(kind="alps",*,eye=(0,0,0),pixels=1080,fov=45,seed=0,fn=None,picture=None,**fields):
+def land(kind="alps",*,eye=None,pixels=1080,fov=45,seed=0,fn=None,picture=None,**fields):
     r = BASE|row(kind,LANDS)|fields
     picture = r.pop("picture",picture)
     if min(r["scale"],r["reach"],r["detail"])<=0: raise ValueError("Use positive scale, reach and detail, such as detail=1")
-    n = max(8,round(266*r["detail"]*(pixels/1080*45/fov)**.22))
+    n = max(8,round(266*r["detail"]))
     solid = "base" in r or any(form.get("below") for form in r["forms"])
     faces = (16 if solid else 8)*n*n
     if faces>ROOM: raise ValueError(f"Keep land within {ROOM} triangles on this machine. Try detail={r['detail']*(ROOM/faces)**.5*.95:.3g}")
@@ -248,9 +298,10 @@ def land(kind="alps",*,eye=(0,0,0),pixels=1080,fov=45,seed=0,fn=None,picture=Non
     if "route" in r and (not len(r["route"]) or any(len(p)!=3 for p in r["route"])): raise ValueError("Give route in XYZ metres, such as [[0,-5,2],[0,4,2]]")
     if solid: r.setdefault("base",0)
     if "grass" not in fields: r["grass"] = grown_over(json.dumps(r["underfoot"]),r["grass"])
-    center = tuple(r.get("center",eye[:2]))
+    center = tuple(r.get("center",(0,0)))
     if fn: fn = once(sampled,fn,r["reach"],r["scale"],n,center)
-    return once(survey,json.dumps(r),seed,n,center,fn,picture)
+    mesh = once(survey,json.dumps(r),seed,n,center,fn,picture)
+    return mesh if eye is None else mesh.view(eye,pixels,fov)
 
 
 def spread(reach,scale,n):
@@ -341,8 +392,13 @@ def survey(key,seed,n,center,heights,picture):
         p,h = np.asarray(form.get("profile",[[0,0],[.65,0],[1,1]] if form.get("mix") else [[0,1],[1,0]])).T
         if np.any(np.diff(p)<=0): raise ValueError("Put profile distances in increasing order, such as [[0,1],[1,0]]")
         d = d/radius
-        if p[0]>=0: d = abs(d)
-        h = np.interp(d*np.exp(form.get("bend",.18)*bend),p,h)
+        # Leave the line and its neighbouring samples in place. Roughen the flanks.
+        if warp:=form.get("bend"):
+            cell = np.hypot(*np.gradient(d))
+            free = np.clip(abs(d)/np.maximum(cell,1e-12)-1.5,0,1)
+            distance = d*np.exp(warp*bend*free.astype("f4"))
+        else: distance = d
+        h = np.interp(abs(distance) if p[0]>=0 else distance,p,h)
         amount = form.get("height",0 if form.get("mix") else radius*.7)
         skin = bottom if form.get("below") else z
         if "water" in form:
@@ -424,7 +480,8 @@ def survey(key,seed,n,center,heights,picture):
     tint *= np.maximum(.17,.85-.46*bank+.28*bend+.27*fault*soil)[...,None]
     paint = np.column_stack((tint.reshape(-1,3),wet.ravel()*.39,3+cold.ravel(),-33-soil.ravel())).astype("f4")
     mesh = Land(xyz(x,y,z).reshape(-1,3),normal.reshape(-1,3),paint,indices(len(z),len(z)))
-    mesh.route,mesh.lens,mesh.trail,mesh.bottom = r.get("route"),n/266,r.get("trail"),None
+    mesh.route,mesh.detail,mesh.trail,mesh.bottom = tuple(map(tuple,r.get("route",()))),n/266,r.get("trail"),None
+    mesh.rough,mesh.grain = r["rough"],span[n+1]
     if bottom is not None:
         # At a crossing both skins share the same edge. Omit the empty cells on the other side.
         bottom[[0,-1],:] = z[[0,-1],:]

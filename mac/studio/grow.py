@@ -10,7 +10,7 @@ from .crew import every, once
 from .once import lasting
 from .later import Later
 from .sculpt import Figure, norm, pigment, triangle_count, xyz
-from .world import settle
+from .world import settle, sampler
 
 
 def tree(height, trunk, spread, branching, color, leaf_size, low, shoot, *, length=(1,.8,.52,.08),
@@ -637,13 +637,13 @@ def wilds(q,n,around,layer,sun,water,seed,reserve):
     return wild,np.clip(soil,0,1),gap
 
 
-def divide(tri,pitch):
+def divide(tri,pitch,fields=3):
     chunks = []
     while len(tri):
         # Decide on each edge, so both faces share its midpoint even across a change of detail.
         other = tri[:,[1,2,0]]
         mid = (tri+other)*.5
-        split = np.linalg.norm((tri-other)[:,:,:3],axis=2)>pitch(mid[:,:,:3])
+        split = np.linalg.norm((tri-other)[:,:,:3],axis=2)>pitch(mid[:,:,:fields])
         count = split.sum(1)
         chunks.append(tri[count==0])
         if len(tri)+count.sum()+sum(map(len,chunks))>ROOM:
@@ -916,7 +916,57 @@ def scatter(ground, barriers, radius, *, count=500, slope=(0,60), height=(-1e9,1
     return p[j],turn*scale[j,None,None],tint,j if density is None else (dice[j,0]*2**34).astype(np.int64)
 
 
-def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
+@lru_cache(maxsize=64)
+def footprints(land,mesh,places):
+    """The outline of each solid that touches the ground, in metres on this land."""
+    from scipy.spatial import ConvexHull, QhullError
+    plots = []
+    points = mesh.positions
+    if hasattr(mesh,"foundation"): points = np.column_stack((mesh.foundation,np.zeros(len(mesh.foundation))))
+    for m in np.frombuffer(places,float).reshape(-1,3,4):
+        p = points@m[:,:3].T+m[:,3]
+        if not len(p): continue
+        # A table may rest on its feet or a slab on the crown of a hill.
+        bottom = p[p[:,2]<=p[:,2].min()+.001]
+        feet = np.vstack((bottom.mean(0),p))
+        sample,solid = sampler(land.axes,*feet[:,:2].T)
+        z = sample(land.positions[:,2])
+        if land.bottom is not None: solid &= (z>sample(land.bottom))&(p[:,2].max()>=sample(land.bottom))
+        if not (solid&(feet[:,2]<=z+.001)).any(): continue
+        try: hull = ConvexHull(p[:,:2])
+        except QhullError: continue
+        plots.append((tuple(p[:,:2].min(0)),tuple(p[:,:2].max(0)),hull.equations.tobytes()))
+    return tuple(plots)
+
+
+def plots(ground,scene,names,requests,shot):
+    """Read the whole cast before planting, whichever came first."""
+    from .ways import carrier
+    from .dynamics import SHAPES
+    skip = {key for keys,_ in requests for key in keys}
+    if shot:
+        skip.update(k for keys,_ in shot.actions.values() for k in keys)
+    else:
+        skip.update(k for parts,_ in getattr(scene,"actions",{}).values() for k in parts)
+    out = []
+    inverse = np.linalg.inv(ground.transform)
+    for i,(key,o) in enumerate(zip(names,scene.objects)):
+        if key in skip or i in skip or hasattr(o.mesh,"grove") or hasattr(o.mesh,"land"): continue
+        if shot:
+            if key in shot.crowds or carrier(shot,key).moves or key in shot.deeds: continue
+            item = shot.data["objects"][key]
+            if item["shape"] in SHAPES[1:] or item["shape"]=="sparks": continue
+            if key in shot.models and shot.models[key].moving and item.get("clip")!="none": continue
+        if getattr(o,"moving",shot is None) or "known" in vars(o) or hasattr(o.mesh,"smoke"): continue
+        if "joints" in vars(o) and not getattr(o,"model",False) and not (shot and key in shot.models): continue
+        m = o.records[:,:12].reshape(-1,3,4) if hasattr(o,"records") else np.column_stack((o.transform,o.position))[None]
+        m = np.array(m,float)
+        m[:,:,3] -= ground.position
+        out.extend(footprints(ground.mesh,o.mesh,(inverse@m).tobytes()))
+    return tuple(out)
+
+
+def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=None):
     from hashlib import blake2b
     from ashen_core.scene import Instance
     from .scene import Surface, bounds, corners
@@ -942,9 +992,10 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
                 water.owner,water.part,water.casts_shadow = name,"water" if o.mesh.sea is not None else "river",False
                 water.known_as = f"{name}.{water.part}"  # the shutter matches land and water separately
                 extras.append(water)
-            if name in explicit: continue
-            route = cache.setdefault("route",(tuple(eye),))
-            for i,groups in enumerate(o.mesh.grove(route)):
+            if name in explicit or not any(o.mesh.plants): continue
+            route = o.mesh.route or cache.setdefault("route",(tuple(eye),))
+            taken = plots(o,scene,names,requests,shot)
+            for i,groups in enumerate(o.mesh.grove(route,taken)):
                 for group in map(copy,groups):
                     group.owner,group.part = name,"forest" if not i else f"underfoot.{i-1}"
                     if o.position.any() or not np.array_equal(o.transform,np.eye(3)):
