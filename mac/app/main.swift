@@ -33,6 +33,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu()
         show()
         window.makeFirstResponder(room.subviews.first)
+        Folder.bring()
         room.open(watching: [asked, Folder.watched].compactMap { $0 }.first(where: Folder.isEngine))
         if let asked, !Folder.isEngine(asked) { room.open(file: asked) }
         room.keepLooking()

@@ -5,8 +5,17 @@ import Foundation
 enum Folder {
     /// The Ashen the person chose. What runs is the engine in it.
     static var chosen: String? {
-        get { UserDefaults.standard.string(forKey: "folder") }
-        set { UserDefaults.standard.set(newValue, forKey: "folder") }
+        get { UserDefaults.standard.string(forKey: "engine") }
+        set { UserDefaults.standard.set(newValue, forKey: "engine") }
+    }
+
+    /// Earlier apps kept one folder, which was watched and could be any that somebody opened. It is still watched. Its engine
+    /// runs from now on only where this app has put that engine there itself.
+    static func bring() {
+        guard let old = UserDefaults.standard.string(forKey: "folder") else { return }
+        if watched == nil { watched = old }
+        if chosen == nil, Engine.isOurs(old) { chosen = old }
+        UserDefaults.standard.removeObject(forKey: "folder")
     }
 
     /// The one that is watched. That can be any somebody opened, or an agent that works there, and nothing in it runs for that.
