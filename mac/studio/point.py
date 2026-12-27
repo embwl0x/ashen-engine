@@ -12,7 +12,7 @@ import sys
 import numpy as np
 
 from . import closer, hand as hands
-from .direct import Script
+from .direct import Script, Stage
 from .hand import both, laid_out, written
 from .notice import AIR
 from .reel import Home
@@ -31,7 +31,7 @@ class Calls(dict):
 
     def record(self, key):
         f = sys._getframe(1)
-        while f.f_globals["__name__"] in (Script.__module__, __name__, hands.__name__):
+        while f.f_globals["__name__"] in (Script.__module__, Stage.__module__, __name__, hands.__name__):
             f = f.f_back
         self.lines[key] = dict(file=f.f_code.co_filename, line=f.f_lineno)
 

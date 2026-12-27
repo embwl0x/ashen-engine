@@ -102,8 +102,10 @@ class Stage:
         raise AttributeError(missing(name))
 
     def unnamed(self, kind="item"):
-        """The name of a thing that was given none, by how many are here before it, the signs of a building among them."""
-        if self.counted: self.hang()
+        """The name of a thing that was given none, by how many are here before it, the signs of a building among them.
+        Where nobody counts it is one that no shot gives or asks for."""
+        if not self.counted: return f"{kind} without a name {len(self.meshes)}"
+        self.hang()
         return f"{kind}{len(self.meshes)}"
 
     def _seat(self, name):
@@ -245,6 +247,7 @@ class Stage:
     @contextmanager
     def group(self, *, build=None, breaks=None):
         """Build or break everything added inside the block together. Takes the same seconds or settings as s.add."""
+        if self.counted: self.hang()                                   # the signs of a building before it are no part of it
         start = len(self.scene.objects)
         yield
         if start<len(self.scene.objects):
@@ -942,6 +945,7 @@ class Script:
         self.soft = self.has_focus = any(k.arg == "focus" and not (isinstance(k.value, ast.Constant) and k.value.value in (None, False))
                                          for c in calls for k in c.keywords)
         self.sites = {}
+        self.counts = False                          # whether the shot needs the names of what has none, even for its camera
         self.known, self.plain, self.times, self.close = set(), (None, []), None, False      # the names that calls gave so far, see names() and seek()
         self.score = module.get("score")
         self.soundtrack = module.get("SOUNDTRACK")
@@ -1148,8 +1152,8 @@ class Script:
         stage.pixels = getattr(self,"piece_detail",None) or 1080
         from .lens import hold, undo
         back = undo(stage.lenses)
-        # A look at the camera alone asks for no names, unless a hand goes by them or a flight has yet to be planned among all there is.
-        stage.counted = not still or calls is not None or bool(self.data.get("hand")) or "fly" in self.calls and self.interval(time)[1] not in self.flights
+        # A look at the camera alone asks for no names, unless the shot itself or a hand goes by them or a flight has yet to be planned among all there is.
+        stage.counted = not still or self.counts or calls is not None or bool(self.data.get("hand")) or "fly" in self.calls and self.interval(time)[1] not in self.flights
         if aim: stage.view = aim
         stage.foretold = sky
         if calls is not None:
@@ -1245,6 +1249,10 @@ class Script:
                     stage.camera(**vars(stage.view), focus=self.data["focus"])
                 stage.focused()
         except Exception as problem:
+            if not (stage.counted or self.counts):          # it may have asked for something by a name that is only counted
+                self.counts = True
+                back()
+                return self.frame(time,raw,still=still,aim=aim,sky=sky)
             problem.second = round(float(time), 4)           # a shot can be fine at one moment and not at another
             raise
         self.meshes = stage.meshes

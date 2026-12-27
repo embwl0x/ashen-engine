@@ -237,6 +237,7 @@ def hang(scene,host,t,name):
         one.owner,one.known_as = name,f"{name}.steam{i}"
         scene.objects.append(one)
     dim = .22+.78*dusk(scene) if host.mesh.signs and getattr(scene,"daylight",0) else 1     # tubes pale against the sun
+    names = set()
     for lot,label,place,mesh,look,at,turn in host.mesh.signs:
         if dim<1: look = replace(look,emission=look.emission*dim)
         if lost:
@@ -248,7 +249,9 @@ def hang(scene,host,t,name):
         one = put(Instance(mesh,look,at,turn,True),turns,spots)
         scene.objects.append(one)
         one.owner,one.part = name,".".join(filter(None,(lot,str(label))))
-        one.known_as = f"{name}.{one.part}.{place}"
+        own = f"{name}.{one.part}.{place}"
+        one.known_as = next(k for k in (own,*(f"{own}-{i}" for i in range(2,len(names)+3))) if k not in names)      # one can hang right before another
+        names.add(one.known_as)
 
 
 def outline(points):
