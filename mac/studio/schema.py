@@ -334,18 +334,20 @@ SITES["additionalProperties"] = XYZ
 
 XY = array(number(-10000,10000),2,2)
 OUTLINE = series(XY,3)
+SIDE = either("A wall as somebody in the street sees the house: street, back, left or right. Or a compass point such as northwest, or its number.",WORD,SEED)
 BAY = either("A part or scene object by name, or change a part with like.",WORD,
              record(dict(plant=XYZ,steam=XYZ,ground={"type":"boolean"},opening={"type":"boolean"},entry={"type":"boolean"},like=WORD,object=WORD,size=METRES,out=number(-10000,10000),up=number(-10000,10000),
                          turned=series(array({},5,5)),bay=METRES,reveal=number(0,10000),sag=number(0,10000),cut=array(UNIT,3,3),on={"type":"boolean","description":"Only where there is a balcony to stand on."},under={**UNIT,"description":"Left out where the sill lies lower than this share of the storey."},
-                         first={**SEED,"description":"The first storey that has it, 0 for the street."},profile=series(XY,2),side=SEED,storey=SEED,at=either("Bay number or middle",WORD,SEED),chance=either("A chance or powers of the local factors",UNIT,{"type":"object","additionalProperties":POSITIVE}),
+                         first={**SEED,"description":"The first storey that has it, 0 for the street."},profile=series(XY,2),side=SIDE,storey=SEED,at=either("Bay number or middle",WORD,SEED),chance=either("A chance or powers of the local factors",UNIT,{"type":"object","additionalProperties":POSITIVE}),
                          color=HEX,ink={**WORD,"description":"What a board without a colour is made as: wall, sash, panel or cap."},made=MATERIAL["made"],rhythm=number(1,2147483647,"integer"),boards=series(array({},6,8)))))
 DISTANCE = number(-10000,10000)
 ATTACH = dict(sign=series(either("A sign or its fields. Try describe sign blade.",WORD,record(dict(
     like=WORD,name=WORD,text=either("Words or a choice of words",WORD,series(WORD,1)),font=WORD,spacing=DISTANCE,
     picture=WORD,start=number(0,3600),speed=DISTANCE,tubes=series(series(XY,2)),bulbs=METRES,radius=METRES,fault=UNIT,
     color=HEX,back=either("Colour or colours in bay order",HEX,series(HEX,1)),glow=number(0,100),width=METRES,height=METRES,depth=METRES,
-    roof={"type":"boolean"},across=DISTANCE,up=DISTANCE,out=DISTANCE,turn=DISTANCE,
-    side=SEED,storey=SEED,at=either("Bay or middle",WORD,SEED),rhythm=number(1,2147483647,"integer"),chance=UNIT)))),
+    roof={"type":"boolean"},across=DISTANCE,up=DISTANCE,out={**DISTANCE,"description":"Metres before the wall. A flat sign stands clear of ledges and balconies by itself."},turn=DISTANCE,
+    fill={**array(UNIT,2,2),"description":"Size as shares of the whole wall, [across, up]. Then up is a share of the whole height."},drawn={"type":"boolean","description":"Show what the shop sells as a neon drawing."},
+    side=SIDE,storey=SEED,at=either("Bay or middle",WORD,SEED),rhythm=number(1,2147483647,"integer"),chance=UNIT)))),
     stack=series(either("A building style with offset XYZ, turn, repeat, step XYZ and chance. Try describe stack bridge.",WORD,{"type":"object"})))
 BAY["anyOf"][1]["properties"]["sign"] = ATTACH["sign"]
 WARE = record(dict(like=WORD,turned=series(array({},2,3),2),cut=series(XY,3),deep=METRES,boxes=series(array({},7,7)),tubes=series(series(XYZ,2)),
@@ -362,7 +364,10 @@ ROOM["anyOf"][1]["properties"]["inside"] = {"type":"array","minItems":1,"items":
     "description":"What stands there when no goods are given. Each house takes one of these."}
 ROOM["anyOf"][1]["properties"]["bays"] = {"type":"object","propertyNames":{"pattern":"^[0-9]+$"},
     "additionalProperties":either("Another use in this bay",WORD,record(dict(like=WORD,hours=array(number(0,24),2,2),light=HEX,parts=series(BAY))))}
-LIFE = dict(rooms=series(either("One use or a choice for this floor",ROOM,series(ROOM,1))),hour=number(0,24),wealth=POSITIVE,above=POSITIVE,density=UNIT,trade=UNIT,neon=UNIT,climate=UNIT,law=UNIT,technology=UNIT)
+LINES = dict(like=WORD,up=series(UNIT,1),across=series(UNIT,1),every=number(1,2147483647,"integer"),storey=SEED,span=array(UNIT,2,2),side=SIDE,
+             color=either("A colour or colours to pick from",HEX,series(HEX,1)),glow=number(0,100),width=METRES,out=DISTANCE,chance=UNIT)
+LIFE = dict(lights={**series(either("Lines of light by name or by their fields. Try describe lights edges.",WORD,record(LINES))),"description":"Lines of light on a house, [] for none. When nobody says they follow neon, technology and height."},
+            rooms=series(either("One use or a choice for this floor",ROOM,series(ROOM,1))),hour=number(0,24),wealth=POSITIVE,above=POSITIVE,density=UNIT,trade=UNIT,neon=UNIT,climate=UNIT,law=UNIT,technology=UNIT)
 HOME = dict(width=8,depth=9,storeys=[3.3,3],bay=2.6,wall="plaster",frame="wood",tiles="brick",
             color="#ffebc6",trim="#6b4632",cap="#bb7051",roof="hip",rise=2.4,eaves=.32,
             parts=["window","door"],reveal=.24,lay=[.24,.19],chimney=.55,age=.23,abandoned=0,broken=0,grown=0)
@@ -384,7 +389,7 @@ TOWNS = dict(city=dict(size=720,height=190,grid=True),village=dict(style="timber
 
 # Locations are metres from the centre. A point or a whole waterfront can earn its own streets.
 TOWNS.update(
-    neon=dict(style="concrete",streets={"arcade":[[0,-60],[0,60],[7,78],[30,88]]},width=8,kerb=2,spacing=13,lamps=True,
+    neon=dict(extent=130,style="concrete",streets={"arcade":[[0,-60],[0,60],[7,78],[30,88]]},width=8,kerb=2,spacing=13,lamps=True,
               rooms=[["tea","books","bar","bakery"],["flat","hotel","office"],"flat"],density=.94,technology=.94,trade=1,neon=1,wet=True,wealth=.22,above=1,climate=.8,years=38,paving="#303039"),
     block=dict(grid=True,size=88,style="brick",height=15,bank="meadow",trees=True),
     hill=dict(size=240,bank=dict(like="grass",pieces=[
@@ -504,7 +509,24 @@ SIGNS = dict(enamel=dict(text="OPEN",back="#185351",color="#ffedc5",glow=.34),
     bulbs=dict(text="FILM",bulbs=.18,back="#78292d",glow=2.7),
     neon=dict(tubes=[[[-.72,0],[-.31,.24],[0,-.18],[.42,.22],[.72,0]]],color="#ff442b",glow=6))
 # The board over a shop says its trade once, across all the bays it rents.
-SIGNS["trade"] = dict(up=.835,back=["#233231","#75261e","#29475b","#68452a","#123f31","#252331"],glow=1.1)
+SIGNS["trade"] = dict(out=.23,up=.835,back=["#233231","#75261e","#29475b","#68452a","#123f31","#252331"],glow=1.1)
+# Large ones that say who is in the house, for the whole wall and seen from far away. `fill` is the share of the wall they take.
+SIGNS.update(
+    wall=dict(fill=[.56,.3],up=.74,back="#12161c",glow=4),
+    tall=dict(fill=[.2,.52],up=.6,back="#12161c",glow=4),
+    emblem=dict(fill=[.6,.3],up=.72,drawn=True,glow=6),
+    rooftop=dict(roof=True,fill=[.72,.09],up=.03,glow=5))
+# Which of them a house has when nobody says: how often at most, by powers of what the place is like. `height` is 1 from 45 metres up.
+SHOWN = [dict(like="wall",side="left",often=.4,chance={"neon":1,"trade":2,"height":1}),dict(like="wall",side="right",often=.4,chance={"neon":1,"trade":2,"height":1}),
+         dict(like="tall",side="street",often=.6,chance={"neon":2,"trade":2,"height":2}),dict(like="emblem",side="back",often=.4,chance={"neon":1,"trade":1,"height":1}),
+         dict(like="rooftop",side="street",often=.4,chance={"neon":2,"trade":2,"height":1,"density":2})]
+# Lines of light on a house. `up` are heights in shares, 1 the roof, and `across` places along each wall, 0 its corner. `every` is
+# a line round the house every so many storeys and `storey` one at the foot of that storey.
+LIGHTS = dict(edges=dict(across=[0]),crown=dict(up=[1]),bands=dict(every=6),ribs=dict(across=[.33,.67]),canopy=dict(storey=1,out=.4))
+WORN = [dict(like="edges",often=.5,chance={"neon":2,"technology":2,"height":1}),dict(like="crown",often=.7,chance={"technology":2,"height":1}),
+        dict(like="bands",often=.3,chance={"neon":2,"technology":2,"height":2}),dict(like="ribs",often=.25,chance={"neon":3,"technology":3,"height":3})]
+INKS = ["#ff2f7d","#35e0ff","#ffa42b","#a45cff","#ff3a22","#2ff0a8","#3a6bff"]
+PALE = ["#dfeaff","#ffe0b0","#fff2dc"]
 STACK = dict(bridge=dict(width=4,depth=12,storeys=[2.8],roof="flat",rise=.19,chimney=0,lay=[],parts=["window"]),
              stair=dict(width=1.4,depth=.33,storeys=[.16],repeat=18,step=[0,.32,.17],parts=[],rise=.01,
                         wall="stone",roof="flat",eaves=0,lay=[],tiles="stone",cap="#908577",color="#908577"),
@@ -847,7 +869,7 @@ TOWN = either("A settlement name or fields. Try describe town harbour.",WORD,
               record(dict(**ATTACH,**LIFE,wet={"type":"boolean"},hall={**STYLE,"description":"A building beside the strongest draw."},trades={**series(either("What the sign says or a whole trade",WORD,ROOM)),"description":"Shops, as words in the local script or rows such as {\"name\":\"MASKS\",\"goods\":[[\"mask\",\"wall\"]]}."},only={"type":"boolean","description":"Nothing but the shops given in rooms or trades. Otherwise homes, closed shops and other trades live between them."},grid={"type":"boolean"},like=WORD,style=either("One style or a mix",STYLE,series(STYLE,1)),size=METRES,height=METRES,
                           reasons={"type":"object","additionalProperties":either("Named destination",DRAW,record(dict(at=DRAW,weight=METRES),"at"))},
                           gates={"type":"object","additionalProperties":XY},population=SEED,homes=SEED,
-                          periods={"type":"object","additionalProperties":STYLE},corner=STYLE,back=STYLE,yard=number(0,10000),parking={"type":"boolean"},
+                          periods={"type":"object","additionalProperties":STYLE},corner=STYLE,back=STYLE,extent=either("A radius in metres, or the outline of the town as XY pairs",METRES,OUTLINE),towers=UNIT,yard=number(0,10000),parking={"type":"boolean"},
                           grade={**METRES,"description":"Rise per metre of country road. Try .08 for eight percent."},slope=number(0,10000),damp=number(0,10000),altitude=number(0,10000),avoid=series(XYZ),incline=XY,relief=CM,
                           ruler=UNIT,pitch=METRES,spokes=SEED,caps=series(HEX,1),roofs=series(STYLE["anyOf"][1]["properties"]["roof"],1),
                           through=series(record(dict(line=series(XY,2),set=BLOCK),"line","set")),fields=series(HEX,1),soil=HEX,streets={"type":"object","additionalProperties":STREET},rows=SEED,radial=SEED,winding=number(0,10000),
@@ -903,6 +925,8 @@ TOLD = dict(
     damp=("How much people keep off wet ground, as a cost. 3 when nobody says.",6),
     avoid=("Circles the streets keep out of, as [x, y, radius] in metres.",[[20,0,8]]),
     periods=("What was built from a given year of the town on: years with a building style.",{"80":"brick","206":"glass"}),
+    extent=("How far the town is built: a radius in metres or an outline of [x, y] points. Side and cross streets fill it, and nothing stands beyond.",90),
+    towers=("Which share of the plots, the widest first, carries a tower. Without it density, technology and trade decide.",.1),
     size=("How far the town and its land reach across, in metres. 120 when nobody says.",160),
     height=("How tall the houses are in metres, roof and all. The style decides when nobody says.",18),
     years=("How long ago the street was built, in years. It wears walls and paving. Below zero it has stood empty that long.",40),
@@ -915,7 +939,8 @@ TOLD = dict(
     density=("How close people live, from 0 to 1. Balconies, bins, wires and tall houses come with it.",.9),
     trade=("How much of the street floor is shops, from 0 to 1.",1),
     technology=("How much of the houses is machines, from 0 to 1: air conditioners, wires, aerials, motors in the street.",.9),
-    neon=("How often a shop hangs out a lit sign, from 0 to 1.",1),
+    neon=("How often a shop hangs out a lit sign, from 0 to 1. Lines of light and large signs on tall houses follow it as well.",1),
+    lights=("Lines of light on every house, by name or as rows of your own, [] for none. Without it neon, technology and height decide.",["edges","crown"]),
     climate=("How hot it is all year, from 0 to 1. .61 when nobody says. Heat brings shutters, balconies and coolers.",.9),
     law=("How strictly building is regulated, from 0 to 1. .35 when nobody says.",.8),
     hour=("The hour of the day from 0 to 24, for what is open. s.world(hour=) sets it for the light as well.",22),

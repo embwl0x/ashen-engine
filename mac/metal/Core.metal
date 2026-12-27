@@ -3438,7 +3438,7 @@ WHOLE inline void citySurface(CityIn in, constant CoreView &view, float3 n, floa
         }
         return;
     }
-    if (part==8 || part==9) { aglow = base*(part==8 ? 7.f : 1.6f)*(.09f+night); return; }
+    if (part==8 || part==9) { aglow = (part==8 ? 7.f : 1.6f)*(.09f*min(base,float3(1.f))+base*night); return; }
     if (part==11) {
         bool along = in.data.x>.5f;
         bool go = (fract(view.zenithAndTime.w*10.5f/pitch+.25f)<.5f)==along;

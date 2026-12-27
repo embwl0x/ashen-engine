@@ -1237,7 +1237,7 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
         if (snow) base = mix(base, vec3(.72, .76, .81)*(.6+.56*mottle+.12*grain), smoothstep(.33, .68, n.z+.21*(mottle-.5)));
         return;
     }
-    if (part == LAMP || part == SIGN) { aglow = base*(part == LAMP ? 7.0 : 1.6)*(.09+night); return; }
+    if (part == LAMP || part == SIGN) { aglow = (part == LAMP ? 7.0 : 1.6)*(.09*min(base,vec3(1.))+base*night); return; }
     if (part == SIGNAL) {
         bool along = vData.x>.5;
         bool go = (fract(view.zenithAndTime.w*10.5/pitch+.25)<.5)==along;
