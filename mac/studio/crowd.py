@@ -514,22 +514,23 @@ def streets(mesh,density,seed,cold,wind):
     return mine[density,seed][1]
 
 
-def strolling(mesh,density,seed,cold,wind):
-    """Each set of four lamp posts gives one block. Stay between the trees and the shop fronts."""
+def strolling(mesh,density,seed,cold,wind,blocks=None):
+    """Each set of four lamp posts gives one block. Stay between the trees and the shop fronts. Blocks gives the one of each person."""
     posts = next(group for k,group in mesh.street if k=="posts")
     centres = posts.records[::4,3:12:4]
     pitch = round((mesh.size-16)/np.sqrt(len(centres)),5)
-    rng = np.random.default_rng(seed+58)
+    rng = np.random.default_rng(seed+(58 if blocks is None else 61))
     n = max(1,round(len(centres)*pitch*min(.39*density,2.6)))         # no more than have room to walk
     which = np.arange(n)%len(centres)
     rng.shuffle(which)
+    if blocks is not None: which,n = blocks,len(blocks)
     offset = centres[which].copy()
     offset[:,2] = .16
     half = pitch*.5-11
     # Round each corner without cutting through the shops.
     side = [(x,half) for x in np.linspace(2-half,half-2,9)]
     path = [tuple((ways.spin(a)[:2,:2] @ p).tolist()) for a in range(0,-360,-90) for p in side]
-    pairs = np.arange(2*min(n//6,len(centres)*4,round(len(centres)*density*.64)))
+    pairs = np.arange(2*min(n//6,len(centres)*4,round(len(centres)*density*.64)) if blocks is None else 0)
     corners = rng.choice(len(centres)*4,len(pairs)//2,replace=False)
     offset[pairs] = np.repeat(centres[corners//4],2,axis=0)
     offset[pairs,2] = .16

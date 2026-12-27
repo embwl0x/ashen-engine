@@ -348,7 +348,7 @@ WARE = record(dict(like=WORD,turned=series(array({},2,3),2),cut=series(XY,3),dee
                    thick=METRES,at=series(XYZ,1),colors=series(HEX,1)))
 ROOM = either("Room use or fields. Try describe room flat.",WORD,record(dict(like=WORD,bay=METRES,parts=series(BAY),stock=series(series(BAY),1),
               hours=either("Opens and closes, or [] when it has closed for good",array(number(0,24),2,2),{"type":"array","maxItems":0}),light=HEX,sign=ATTACH["sign"],blade=ATTACH["sign"],tubes={**series(series(XY,2)),"description":"Its neon drawing. Left out, the first ware is drawn."},
-              name={"type":"string","description":"What the sign says."},wide={**SEED,"description":"Bays one tenant takes."},people={**SEED,"description":"How many are in it at its fullest, half way through its hours. As many more are in the street because of it."},linger={**SEED,"description":"How many stand before its door then."},bright=POSITIVE,walls=HEX,ink={**HEX,"description":"Neon."},
+              name={"type":"string","description":"What the sign says."},wide={**SEED,"description":"Bays one tenant takes."},people={**SEED,"description":"How many are in it at its fullest, half way through its hours. Two more for each are in the street because of it."},linger={**SEED,"description":"How many stand before its door then."},bright=POSITIVE,walls=HEX,ink={**HEX,"description":"Neon."},
               goods={"type":"array","items":{"type":"array","prefixItems":[either("A ware such as mask, an object in the scene, or its form. Try describe ware mask.",WORD,WARE,series(WARE,1)),
                   either("Try window, shelf, table, counter, wall, floor or hung. See describe laid shelf.",WORD,
                       record(dict(like=WORD,up=series(number(0,100),1),at=DISTANCE,deep=METRES,body={"type":"boolean"},hang={"type":"boolean"},gap={**POSITIVE,"description":"Room one takes as a multiple of its width."},turn=DISTANCE))),SEED],"minItems":2,"maxItems":3},
@@ -374,7 +374,7 @@ STYLES = dict(
 DISTRICTS = dict(park=dict(lawn=True,plots=0),square=dict(plots=0),empty=dict(plots=0,paving="#a59a89"),
                  houses=dict(height=18),offices=dict(height=39),towers=dict(height=124))
 TOWNS = dict(city=dict(size=720,height=190,grid=True),village=dict(style="timber",winding=6,spacing=15,trees="birch"),
-             small_town=dict(style="japanese",spacing=11,lamps=True,rows=3),
+             small_town=dict(motor=.8,style="japanese",spacing=11,lamps=True,rows=3),
              old_town=dict(style="timber",spacing=9,width=4,winding=4,rows=4,lamps=True))
 
 # Locations are metres from the centre. A point or a whole waterfront can earn its own streets.
@@ -388,15 +388,15 @@ TOWNS.update(
     harbour=dict(size=320,reasons={"quay":{"at":[[-94,0],[-35,-18],[30,-21],[93,-13]],"weight":2},"market":[0,52],"mill":[73,91]},
         gates={"pass":[-146,155],"road":[161,72],"west":[-170,16]},style=["timber","japanese","timber"],incline=[0,.084],relief=5,
         water=-1.75,shore=["pier","pier",""],roofs=["hip","gable","gable","mansard"],lamps=True,trees=True,spacing=9,colors=["#edd7a7","#d5a46e","#ffedcd","#d78960"],caps=["#983e28","#a9573c","#5e5351","#624c42"]),
-    capital=dict(size=276,reasons={"station":[0,0]},style="skyline",height=47,ruler=1,spacing=16,width=9,paving="#535355",trees=True,lamps=True),
+    capital=dict(motor=.9,size=276,reasons={"station":[0,0]},style="skyline",height=47,ruler=1,spacing=16,width=9,paving="#535355",trees=True,lamps=True),
     camp=dict(size=136,yard=0,years=15,reasons={"fire":[0,0]},style=dict(storeys=[.82],roof="gable",rise=2,parts=["door"],wall="cloth",tiles="cloth",chimney=0,lay=[],depth=5,width=4),
         width=2,kerb=0,spacing=7,relief=2,wealth=.24,caps=["#a16135","#d1aa74","#76704b"],trees=True),
     abbey=dict(size=201,reasons={"cloister":[0,0],"orchard":[-57,45]},style=["gothic","timber"],spacing=16,width=3,trees=True,
         ruler=.81,relief=4,pitch=48,homes=36,caps=["#686055","#7b4839"]),
-    outpost=dict(size=224,reasons={"pit":[-64,-20],"shaft":[57,30]},ruler=.43,relief=10,soil="#a85237",width=7,
+    outpost=dict(motor=.9,size=224,reasons={"pit":[-64,-20],"shaft":[57,30]},ruler=.43,relief=10,soil="#a85237",width=7,
         style=["adobe",dict(like="adobe",roof="dome",rise=4,curve=10,cap="#499995",tiles="rust")],colors=["#efbd85","#e1d7ad"]),
     farm=dict(size=132,homes=1,reasons={"well":[0,0]},width=3,kerb=.5,style="barn",trees=True,yard=18),
-    yard=dict(size=100,homes=1,reasons={"shop":[0,0]},width=6,style="brick",height=12,yard=13,paving="#595655",parking=True))
+    yard=dict(motor=1,size=100,homes=1,reasons={"shop":[0,0]},width=6,style="brick",height=12,yard=13,paving="#595655",parking=True))
 
 
 # The largest shop takes the first good frontage by the strongest draw.
@@ -784,12 +784,12 @@ TOWN = either("A settlement name or fields. Try describe town harbour.",WORD,
                           years=CM,age=UNIT,broken=UNIT,grown=UNIT,abandoned=UNIT,
                           width=METRES,spacing=METRES,kerb=number(0,1000),paving=HEX,ground={**WORD,"description":"Earlier mesh. Defaults to the last land."},extend=number(0,10000),water=CM,shore=series(STYLE),edge=series(STYLE),trees={},lamps={"type":"boolean"},
                           walkers=record(dict(who=WHO,cast=CROWD["cast"],do=ACTS)),flow=either("Traffic on streets",FLOW,series(FLOW)),
-                          trams={"type":"boolean"},canal={"type":"boolean"},sides=series(number(-1,1,"integer")),
+                          motor={**UNIT,"description":"How much of what drives and parks has a motor. 0 is a town of carts and bicycles. Default is its technology."},trams={"type":"boolean"},canal={"type":"boolean"},sides=series(number(-1,1,"integer")),
                           colors=series(HEX,1),variation=UNIT,plots=SEED,terrace=number(-10000,10000))))
 CHANGE = record({"who":WHO,"position":SPOT,"heading":number(-3600,3600),"do":ACT,"cast":ACTOR,"toward":CROWD["toward"]})
 CITY = {
     "town":TOWN,
-    "bustle": {**number(0,4),"description":"One number for how full the streets are, on foot and on wheels. 1 is what the hour and the shops bring, 2 twice that, 0 nobody."},
+    "bustle": {**number(0,4),"description":"One number for how full the streets are, on foot and on wheels. 1 is what the hour and the shops bring, 2 twice that, 0 empties them."},
     "people": {**number(0,2),"description":"People on the pavement whatever the hour, from 0 to 2."},
     "blocks": {"type":"object","additionalProperties":BLOCK,"description":'Changes by column,row from the centre. East and north are positive. Use 0,0 for one block. Skip zero on larger grids unless square is true. Try {"1,1":"park","-1,1":{"kind":"houses","style":"brick"}}.'},
     "size": {**METRES,"description":"Width of the city in metres. Default 720."},
@@ -896,7 +896,7 @@ WORLDS = {
 WORLD = dict(like=WORD,hour=LIGHT["time"],day=ANGLE,latitude=number(-90,90),longitude=ANGLE,tilt=ANGLE,
              sky={"anyOf":[record(LIGHT),WORD],"description":"A sky name or the fields of light."},
              wind=LIGHT["wind"],clouds=UNIT,haze=UNIT,temperature=ANGLE,rain=UNIT,since=POSITIVE,
-             years=ANGLE,garland=series(HEX,1),bustle=POSITIVE,people=POSITIVE,traffic=POSITIVE,lights=POSITIVE,**dict.fromkeys(SEASONS["summer"],UNIT))
+             years=ANGLE,garland=series(HEX,1),bustle={**number(0,4),"description":"How full every town's streets are, on foot and on wheels. 1 is what the hour and the shops bring, 2 twice that, 0 empties them."},people=POSITIVE,traffic=POSITIVE,lights=POSITIVE,**dict.fromkeys(SEASONS["summer"],UNIT))
 SCENE = record({
     "world":{"anyOf":[WORD,dict(record(WORLD),additionalProperties={})],
              "description":"One place and time. Try storm, or give hour, day, wind, temperature, rain, years and your own fields. Describe world storm for a row."},

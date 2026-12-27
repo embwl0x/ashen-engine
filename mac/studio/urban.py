@@ -2462,6 +2462,7 @@ def survey(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,mo
         # Traffic loops need an unbroken street. Keep short streets for walkers.
         cars = [(car,*(a[keep] for a in group)) for car,*group in cars if (keep:=abs(group[2])<pitch/2+8).any()]
     changes = json.loads(changes)
+    b.lines = lines
     b.draws = np.array([row for rows in every(draws,b.houses) for row in rows]).reshape(-1,9)
     names = {k:v["name"] for k,v in changes.items() if isinstance(v,dict) and "name" in v}
     for key in sites:
