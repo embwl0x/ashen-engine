@@ -94,7 +94,7 @@ struct Field: Identifiable, Equatable {
 }
 
 /// Where somebody stands who looks around in a scene. The film keeps its own camera.
-struct Viewpoint: Equatable {
+struct Viewpoint: Codable, Equatable {
     var eye: SIMD3<Double>, target: SIMD3<Double>, fov: Double
 
     init?(_ said: Any?) {
@@ -159,16 +159,23 @@ final class Draft {
         set { UserDefaults.standard.set(newValue, forKey: "drafts") }
     }
     func save() {
-        let rest = Draft.stored.filter { $0["key"] as? String != key }, data = canKeep ? try? JSONSerialization.data(withJSONObject: hand) : nil
-        Draft.stored = (data.map { [["key": key, "hand": $0].merging(pending.map { ["id": $0] } ?? [:]) { a, _ in a }] } ?? [])+rest
+        Draft.stored = [line].compactMap { $0 }+Draft.stored.filter { $0["key"] as? String != key }
     }
-    static func write() { for one in all.values { one.save() } }
+    private var line: [String: Any]? {
+        guard canKeep, let data = try? JSONSerialization.data(withJSONObject: hand) else { return nil }
+        return ["key": key, "hand": data].merging(pending.map { ["id": $0] } ?? [:]) { a, _ in a }
+    }
+    static func write() { stored = all.values.compactMap(\.line)+stored.filter { all[$0["key"] as? String ?? ""] == nil } }
 
-    /// Nobody has it open. What there is a take of begins anew the next time.
+    /// What is changed in a shot, whether somebody has it open or not.
+    static func hand(of key: String) -> Hand { all[key]?.hand ?? Draft(key).hand }
+
+    /// Nobody has it open. What there is a take of begins anew the next time, and what holds nothing is let go.
     func close() {
         changed = nil
         if isKept { hand = [:]; kept = nil; undo.removeAllActions() }
         save()
+        if !canKeep, !keeping { Draft.all[key] = nil }
     }
 
     /// Make a take of it. That goes on when the bench is gone. Asking again for one that never came, also after the app has
@@ -209,25 +216,27 @@ final class Bench: ObservableObject {
     @Published private(set) var opening = true
     @Published private(set) var reading = false
     @Published private(set) var slow = false               // whoever waits is told that something happens
-    @Published var trouble: String?                        // why nothing can be changed
+    @Published var trouble: String? { didSet { settled() } }          // why nothing can be changed
     @Published var problem: String?                        // what the last change ran into
     @Published private(set) var view: Viewpoint?           // nil while it is the film's own camera
     @Published private(set) var alone = false              // only this copy, or all like it
     @Published var open: Set<String> = [] { didSet { for name in open.subtracting(oldValue) where way(to: name)?.last.map(inside)?.isEmpty == true { load(name) } } }
     @Published var more = false
     @Published var words = "" { didSet { if oldValue.isEmpty { seek() } } }
-    @Published var note = ""
+    @Published var typed: (() -> Void)?                    // what stands in a field and does not count yet
 
     let take: Take
     private(set) var at: Double
     var show: (CGImage?, Bool) -> Void = { _, _ in }, traced: (Picked?) -> Void = { _ in }, size: (Bool) -> CGSize = { _ in .zero }
-    var again: () -> Void = {}, send: () -> Void = {}
+    var again: () -> Void = {}
     var allow: ([String], @escaping (Bool) -> Void) -> Void = { _, done in done(false) }          // whether a program may run
     var made: String?                                      // the newest take that was kept here
     private let engine: Closer, root: String?
-    private var own: Viewpoint?, over = false
+    private var own: Viewpoint?
+    private(set) var over = false
     private var deeper: [String: (inside: [Thing], more: Bool)] = [:]          // what is inside those that did not say all of it
-    private var known = false                              // the engine has said what there is at this second
+    private var known = false { didSet { settled() } }     // the engine has said what there is at this second
+    private var after: [() -> Void] = []
     private var asking = false                             // the person was asked whether a program may run, and has not said yes
 
     init(_ take: Take, at: Double, engine: Closer, in root: String?) { self.take = take; self.at = at; self.engine = engine; self.root = root }
@@ -235,13 +244,27 @@ final class Bench: ObservableObject {
     var hand: Hand { draft?.hand ?? [:] }
     var canUndo: Bool { draft?.undo.canUndo == true }
     var canRedo: Bool { draft?.undo.canRedo == true }
-    var canKeep: Bool { draft?.canKeep == true }
+    var canKeep: Bool { typed != nil || draft?.canKeep == true }
     var keeping: Bool { draft?.keeping == true }
 
     func close() {
+        commit()
         over = true
+        settled()
         stop(); settle?.cancel()
         draft?.close()
+    }
+
+    /// Take in what was typed, also when the cursor is still there.
+    func commit() { let now = typed; typed = nil; now?() }
+
+    /// `then` comes when the engine has said which shot this is and what is in it, or that it cannot.
+    func ready(_ then: @escaping () -> Void) { after.append(then); settled() }
+    private func settled() {
+        guard known || trouble != nil || draft == nil || over else { return }
+        let all = after
+        after = []
+        all.forEach { $0() }
     }
 
     // What the person asked to see has a number that grows with everything that changes it: the hand, the camera, the second.
@@ -370,6 +393,7 @@ final class Bench: ObservableObject {
     /// Whatever is under the pointer.
     func pick(_ spot: CGPoint) {
         guard draft != nil else { return }
+        commit()
         stop()
         choice += 1; reading = true
         let mine = number, this = choice
@@ -383,6 +407,7 @@ final class Bench: ObservableObject {
     }
     func choose(_ name: String?) {
         guard let name, let one = way(to: name)?.last else { return }
+        commit()
         choice += 1; reading = false
         guard name != picked?.name || !isReady else { return }
         stop()
@@ -390,6 +415,7 @@ final class Bench: ObservableObject {
     }
     func only(_ this: Bool) {
         guard this != alone else { return }
+        commit()
         stop()
         choice += 1; alone = this
         read()
@@ -519,6 +545,8 @@ final class Bench: ObservableObject {
     /// The film stands at another second. Until the engine has looked there, nothing can be changed.
     func move(to time: Double) {
         guard abs(time-at) > 1e-4 else { return }
+        commit()
+        objectWillChange.send()
         at = time
         moved("second")
         known = false
@@ -556,12 +584,8 @@ final class Bench: ObservableObject {
     /// Whether what is on the bench is the take that was kept here.
     var isKept: Bool { made != nil && draft?.isKept == true }
 
-    /// What a note for the agent has to say about it: what was meant, what was changed and where somebody stood.
-    var said: [String: Any] {
-        var out: [String: Any] = [:]
-        out["thing"] = row
-        if !hand.isEmpty { out["hand"] = hand }
-        out["view"] = view?.said
-        return out
-    }
+    /// Whether what is picked and seen is what a note is about. One about nothing yet is about whatever is picked at its second.
+    func shows(_ note: Note) -> Bool { (note.thing == nil || note.thing == row) && !isLater(note) }
+    private func isLater(_ note: Note) -> Bool { note.at.map { abs($0-at) > 1e-3 } ?? false }
+    func about(_ note: Note) -> String { "Your words are about “\(note.title ?? "the whole picture")”"+(isLater(note) ? ", at \(Strip.clock(note.at!))" : "") }
 }

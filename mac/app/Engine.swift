@@ -36,6 +36,9 @@ enum Engine {
         return mark(folder) < version || mark(folder) == version && !isReady(folder)
     }
 
+    /// Whether an engine is the one this app carries, or a newer one.
+    static func isNewest(_ folder: String) -> Bool { version.map { mark(folder) >= $0 && isReady(folder) } ?? false }
+
     /// Whether an app put it there and there is nothing to bring.
     static func isCurrent(_ folder: String) -> Bool { isOurs(folder) && !isBehind(folder) }
 
@@ -182,6 +185,9 @@ enum Engine {
     /// The programs a scene is made of that nobody has said yes to.
     struct Asks: Error { var files: [String] }
 
+    /// The notes a person leaves are for the agent, so what the app has drawn for itself does not collect them.
+    static let own = ProcessInfo.processInfo.environment.merging(["ASHEN_NOTES": "leave"]) { _, new in new }
+
     /// One picture of a scene that has none yet. It ends by itself after ten minutes, and at once when nobody wants it any more.
     final class Maker {
         private let run = Process()
@@ -192,7 +198,7 @@ enum Engine {
             let say = Pipe()
             run.executableURL = URL(fileURLWithPath: folder+"/run.sh")
             run.arguments = scene.lowercased().hasSuffix(".py") ? ["shot", scene, "preview"] : ["agent", "preview", scene]
-            run.environment = ProcessInfo.processInfo.environment.merging(["ASHEN_ASKED": "1"]) { _, new in new }
+            run.environment = own.merging(["ASHEN_ASKED": "1"]) { _, new in new }
             run.currentDirectoryURL = URL(fileURLWithPath: folder)
             run.standardInput = FileHandle.nullDevice
             run.standardOutput = say
@@ -221,6 +227,7 @@ enum Engine {
         let run = Process()
         run.executableURL = URL(fileURLWithPath: folder+"/run.sh")
         run.arguments = ["agent", "render", "halo", "--fps", "30", "--soundtrack", "auto"]
+        run.environment = own
         run.currentDirectoryURL = URL(fileURLWithPath: folder)
         run.standardOutput = FileHandle.nullDevice
         run.standardError = FileHandle.nullDevice

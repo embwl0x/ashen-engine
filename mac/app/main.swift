@@ -2,17 +2,19 @@ import AppKit
 
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow!, room: Room!, asked: String?
+    private var calls = false, active = Date.distantPast, came: (path: String, at: Date)?          // whether the window comes forward with the app, and what was opened last
 
     /// ASHEN_QUIET=1 is for looking at the window from a script while somebody works: it stays behind every other window and never takes the keyboard.
     static let quiet = ProcessInfo.processInfo.environment["ASHEN_QUIET"] == "1"
+    /// The window never comes over another app. When a person opens something, the system brings the app forward and the window comes along.
     private func show() {
-        guard App.quiet else { window.makeKeyAndOrderFront(nil); return }
-        window.level = NSWindow.Level(NSWindow.Level.normal.rawValue-1)
-        window.orderBack(nil)
+        if App.quiet { window.level = NSWindow.Level(NSWindow.Level.normal.rawValue-1); window.orderBack(nil) }
+        else if NSApp.isActive { window.makeKeyAndOrderFront(nil) }
+        else { calls = true; if !window.isVisible, !window.isMiniaturized { window.orderBack(nil) } }
     }
 
     func applicationDidFinishLaunching(_ note: Notification) {
-        if !App.quiet, Place.moves() { return }
+        if !App.quiet, asked == nil || NSApp.isActive, Place.moves(asked) { return }          // whoever opens a file from a script is not asked anything
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 720), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         window.title = "Ashen"
@@ -40,7 +42,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func application(_ sender: NSApplication, openFiles files: [String]) {
-        if let path = files.first { if room == nil { asked = path } else { if !Folder.isEngine(path) { show() }; room.open(file: path) } }          // which folder to watch may come from a script, and that never brings the window forward
+        if let path = files.first {
+            if room == nil { asked = path } else {
+                if !Folder.isEngine(path) { show() }          // which folder to watch may come from a script, and that never brings the window forward
+                came = (path, Date())
+                room.open(file: path, from: active.timeIntervalSinceNow < -1)
+            }
+        }
         sender.reply(toOpenOrPrint: .success)
     }
     /// Closing the window ends the app. It stays while something is still being written, so that it can say so.
@@ -54,7 +62,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationWillTerminate(_ note: Notification) { room?.end() }
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { room.undo }
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
-    func applicationDidBecomeActive(_ note: Notification) { room?.lookForUpdate() }
+    func applicationDidBecomeActive(_ note: Notification) {
+        active = Date()
+        if calls { calls = false; window.makeKeyAndOrderFront(nil) }
+        if let came, came.at.timeIntervalSinceNow > -1 { room.open(wanted: came.path) }          // it was a person, in the Finder
+        came = nil
+        room?.lookForUpdate()
+    }
     func windowDidChangeOcclusionState(_ note: Notification) { room?.seen(window.occlusionState.contains(.visible)) }
 
     @objc func about() {

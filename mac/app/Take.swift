@@ -1,5 +1,7 @@
 import CryptoKit
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 /// One thing the engine made: a still, a storyboard, a sheet or a film.
 struct Take: Codable, Equatable {
@@ -42,7 +44,13 @@ struct Found: Equatable {
 }
 
 enum Reader {
-    static let movies: Set = ["mp4", "mov", "m4v"], pictures: Set = ["png", "jpg", "jpeg", "webp"]
+    // What can be opened. Finder reads the same list from Info.plist.
+    private static let films = [UTType.mpeg4Movie, .quickTimeMovie, UTType("com.apple.m4v-video")].compactMap { $0 }, images = (CGImageSourceCopyTypeIdentifiers() as! [String]).compactMap { UTType($0) }.filter { $0.conforms(to: .image) }
+    static let types = films+images+[.pythonScript, .json]
+    static let movies = ends(films), pictures = ends(images), scenes = ends([.pythonScript, .json])
+    private static func ends(_ types: [UTType]) -> Set<String> { Set(types.flatMap { $0.tags[.filenameExtension] ?? [] }) }
+    static func opens(_ path: String) -> Bool { [movies, pictures, scenes].contains { $0.contains((path as NSString).pathExtension.lowercased()) } }
+
     static let files = FileManager.default
 
     static func stamp(_ path: String) -> Double? {
@@ -140,7 +148,7 @@ enum Reader {
             if take.from != nil { return take }
             break
         }
-        let scenes = inside.filter { ["py", "json"].contains(($0 as NSString).pathExtension.lowercased()) }.map { folder+"/"+$0 }.filter(isScene)
+        let scenes = inside.filter { Reader.scenes.contains(($0 as NSString).pathExtension.lowercased()) }.map { folder+"/"+$0 }.filter(isScene)
         let name = receipt(take)?["name"] as? String
         take.scene = scenes.first { take.receipt != nil && (($0 as NSString).lastPathComponent as NSString).deletingPathExtension == name } ?? (scenes.count == 1 ? scenes[0] : nil)
         return take
@@ -165,11 +173,13 @@ enum Reader {
 
     /// The pictures that were only looked at. Each is called WHEN-NAME.jpg.
     static func past(_ folder: String) -> [Take] {
-        list(folder).filter { $0.hasSuffix(".jpg") }.compactMap { file in
-            guard let dash = file.firstIndex(of: "-"), let ms = Double(file[..<dash]) else { return nil }
-            let name = String(file[file.index(after: dash)...].dropLast(4))
-            return sized(Take(path: folder+"/"+file, media: folder+"/"+file, kind: .still, date: Date(timeIntervalSince1970: ms/1000), name: name == "look" ? "Looks" : name, stamp: ms/1000))
-        }
+        list(folder).compactMap { look(folder+"/"+$0) }
+    }
+    static func look(_ path: String) -> Take? {
+        let file = (path as NSString).lastPathComponent
+        guard file.hasSuffix(".jpg"), let dash = file.firstIndex(of: "-"), let ms = Double(file[..<dash]) else { return nil }
+        let name = String(file[file.index(after: dash)...].dropLast(4))
+        return sized(Take(path: path, media: path, kind: .still, date: Date(timeIntervalSince1970: ms/1000), name: name == "look" ? "Looks" : name, stamp: ms/1000))
     }
 
     private static func shot(_ folder: String, _ stamp: Double) -> Take? {
@@ -180,9 +190,9 @@ enum Reader {
         let film = movies.contains((media as NSString).pathExtension)
         var take = Take(path: folder, media: folder+"/"+media, kind: film ? .film : media == "board.jpg" ? .sheet : .still,
                         date: Date(timeIntervalSince1970: at), stamp: stamp)
-        take.width = receipt["width"] as? Int ?? 0
-        take.height = receipt["height"] as? Int ?? 0
-        take.seconds = receipt["seconds"] as? Double ?? 0
+        take.width = Running.count(receipt["width"]) ?? 0
+        take.height = Running.count(receipt["height"]) ?? 0
+        take.seconds = Running.seconds(receipt["seconds"]) ?? 0
         take.name = receipt["name"] as? String
         sounded(&take, take.media, receipt)
         if inside.contains("shot.py"), let text = files.contents(atPath: folder+"/shot.py").map({ String(decoding: $0, as: UTF8.self) }) {
@@ -193,16 +203,18 @@ enum Reader {
             (take.called, take.says) = cast(scene)
             take.source = String(take.says.map(String.init).joined(separator: ",").hashValueStable)
         }
-        return take.kind == .sheet || take.width == 0 ? sized(take) : take
+        return take.kind == .sheet || take.width == 0 || take.height == 0 || film && take.seconds <= 0 ? sized(take) : take
     }
 
     /// A film with a folder of its own: takes/films/NAME.
     static func film(_ folder: String) -> Take? {
         let name = (folder as NSString).lastPathComponent
         guard let doc = json(folder+"/film.json") else { return nil }
-        let notes = ["final", "draft"].compactMap { json(folder+"/pieces/\($0).json") }
-        let made = (["draft.mp4", "\(name).mp4", "\(name).mov"]).map { folder+"/"+$0 } + notes.compactMap { $0["movie"] as? String }
-        guard let (movie, at) = made.compactMap({ p in stamp(p).map { (p, $0) } }).max(by: { $0.1 < $1.1 }) else { return nil }
+        // The engine finds it the same way: what is noted as drawn comes first, by its name, because the folder may be a copy.
+        let usual = ["draft.mp4", "\(name).mp4", "\(name).mov"], own = json(folder+"/.made.json")?["files"] as? [String] ?? []
+        let noted = ["final", "draft"].compactMap { (json(folder+"/pieces/\($0).json")?["movie"] as? NSString)?.lastPathComponent }+usual.filter(own.contains)
+        func newest(_ some: [String]) -> (String, Double)? { some.compactMap { n in stamp(folder+"/"+n).map { (folder+"/"+n, $0) } }.max { $0.1 < $1.1 } }
+        guard let (movie, at) = newest(noted) ?? newest(usual) else { return nil }
         var take = Take(path: folder, media: movie, kind: .film, date: Date(timeIntervalSince1970: at), name: (doc["title"] as? String) ?? name, stamp: at)
         for shot in doc["shots"] as? [[String: Any]] ?? [] {
             if let file = shot["scene"] as? String, file.hasSuffix(".py"), let text = files.contents(atPath: file.hasPrefix("/") ? file : folder+"/"+file) {
@@ -380,8 +392,6 @@ struct Shelf {
     static func when(_ date: Date) -> String {
         let hour = Calendar.current.component(.hour, from: date)
         let part = hour < 5 ? "night" : hour < 12 ? "morning" : hour < 18 ? "afternoon" : hour < 22 ? "evening" : "night"
-        let day = DateFormatter()
-        day.setLocalizedDateFormatFromTemplate(Calendar.current.isDate(date, equalTo: Date(), toGranularity: .weekOfYear) ? "EEEE" : "d MMMM")
-        return "Study, \(day.string(from: date)) \(part)"
+        return "Study, \(Words.date(date, Calendar.current.isDate(date, equalTo: Date(), toGranularity: .weekOfYear) ? "EEEE" : "d MMMM")) \(part)"
     }
 }

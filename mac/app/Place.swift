@@ -11,7 +11,7 @@ enum Place {
     }
 
     /// Whether the app is on its way to Applications and has nothing more to do here.
-    static func moves() -> Bool {
+    static func moves(_ asked: String?) -> Bool {
         guard isPassing else { return false }
         let ask = NSAlert()
         ask.messageText = "Move Ashen to your Applications folder?"
@@ -20,7 +20,7 @@ enum Place {
         ask.addButton(withTitle: "Not Now")
         NSApp.activate(ignoringOtherApps: true)
         guard ask.runModal() == .alertFirstButtonReturn else { return false }
-        do { Update.start(try settle()); return true } catch {
+        do { Update.start(try settle(), opening: asked); return true } catch {
             let sorry = NSAlert()
             sorry.messageText = "Ashen could not move"
             sorry.informativeText = "\((error as? Trouble)?.errorDescription ?? error.localizedDescription) You can drag it to Applications yourself."
@@ -38,7 +38,7 @@ enum Place {
         let to = folder.appendingPathComponent("Ashen.app")
         if disk.fileExists(atPath: to.path) {
             guard let one = Bundle(url: to), one.bundleIdentifier == Bundle.main.bundleIdentifier else { throw Trouble("Another app with this name is in Applications.") }
-            if let its = one.object(forInfoDictionaryKey: "AshenEngine") as? String, its >= Engine.version ?? "" { return to }          // it is there already
+            if let its = one.object(forInfoDictionaryKey: "AshenEngine") as? String, its >= Engine.version ?? "" { trust(to); return to }          // it is there already
             for app in NSRunningApplication.runningApplications(withBundleIdentifier: one.bundleIdentifier!) where app != .current {
                 app.terminate()
                 for _ in 0..<50 where !app.isTerminated { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
@@ -49,9 +49,13 @@ enum Place {
         defer { try? disk.removeItem(at: beside) }
         let copy = beside.appendingPathComponent("Ashen.app")
         try disk.copyItem(at: here, to: copy)
-        // The person has said yes to this download already. With its mark macOS would put it aside again.
-        for path in [copy.path]+(disk.enumerator(atPath: copy.path)?.compactMap { ($0 as? String).map { copy.path+"/"+$0 } } ?? []) { removexattr(path, "com.apple.quarantine", XATTR_NOFOLLOW) }
+        trust(copy)
         if disk.fileExists(atPath: to.path) { _ = try disk.replaceItemAt(to, withItemAt: copy) } else { try disk.moveItem(at: copy, to: to) }
         return to
+    }
+
+    /// The person has said yes to this download already. With its mark macOS would put it aside again.
+    private static func trust(_ app: URL) {
+        for path in [app.path]+(disk.enumerator(atPath: app.path)?.compactMap { ($0 as? String).map { app.path+"/"+$0 } } ?? []) { removexattr(path, "com.apple.quarantine", XATTR_NOFOLLOW) }
     }
 }

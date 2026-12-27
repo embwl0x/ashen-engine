@@ -112,11 +112,11 @@ enum Update {
     }
 
     /// Quit, and open the app there when this one is gone. It comes back when something held this one up.
-    static func start(_ app: URL, _ words: [String] = []) {
+    static func start(_ app: URL, _ words: [String] = [], opening file: String? = nil) {
         let next = Process(), from = ProcessInfo.processInfo.environment["ASHEN_RELEASE"]
         var how = NSApp.isActive ? [] : ["-g"]
         if let from { how += ["--env", "ASHEN_RELEASE=\(from)"] }
-        how.append(app.path)
+        how += file.map { ["-a", app.path, $0] } ?? [app.path]
         if !words.isEmpty { how += ["--args"]+words }
         next.executableURL = URL(fileURLWithPath: "/bin/sh")
         next.arguments = ["-c", """

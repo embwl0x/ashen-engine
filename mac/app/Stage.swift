@@ -10,7 +10,7 @@ final class Pane {
     var take: Take?
     var live: (folder: String, second: Double?)?
     private(set) var player: AVPlayer?
-    private var ready: NSKeyValueObservation?, ended: NSObjectProtocol?
+    private var ready: NSKeyValueObservation?, ended: NSObjectProtocol?, cover: CALayer?
 
     init() {
         for l in [picture, screen] {
@@ -93,13 +93,16 @@ final class Pane {
         cover.minificationFilter = .trilinear
         cover.frame = layer.bounds
         layer.addSublayer(cover)
+        self.cover = cover
         CATransaction.begin()
-        CATransaction.setCompletionBlock { [weak self] in self?.screen.isHidden = true; cover.removeFromSuperlayer() }
+        CATransaction.setCompletionBlock { [weak self] in if self?.cover === cover { self?.screen.isHidden = true; self?.uncover() } }          // unless it plays again
         cover.add(.fade(0, 1, 0.9), forKey: nil)
         CATransaction.commit()
     }
 
-    func wake() { screen.isHidden = !screen.isReadyForDisplay }
+    private func uncover() { cover?.removeFromSuperlayer(); cover = nil }
+
+    func wake() { uncover(); screen.isHidden = !screen.isReadyForDisplay }
 
     func stop() {
         ready = nil
@@ -340,6 +343,9 @@ final class Stage: NSView {
         return (now as! CGImage, live.second)
     }
 
+    /// One of its frames that was kept, back in its place.
+    func pause(on frame: String) { load({ Pixels.picture(frame, side: 1600) }) { [self] in if let image = $0 { pane.picture.contents = image } } }
+
     /// The newest frame of what is being drawn. The first one arrives like any take.
     func show(frame path: String, folder: String, second: Double?, size: CGSize, first: Bool) {
         load({ Pixels.picture(path, side: 1600).flatMap { image in Pixels.light(image).map { (image, $0) } } }) { [self] made in
@@ -470,9 +476,9 @@ final class Stage: NSView {
     }
 
     /// What the window shows round a spot, with a ring on it. How it stands is noted now, and it can be drawn elsewhere.
-    func snapshot(_ spot: CGPoint, _ at: Double?, _ take: Take) -> () -> CGImage? {
+    func snapshot(_ spot: CGPoint, _ at: Double?, _ take: Take, asSeen: Bool) -> () -> CGImage? {
         let r = (other?.take?.path == take.path ? other! : pane).layer.frame, v = bounds.intersection(r), wide = min(1600, v.width*scale)
-        let near = pane.take?.path == take.path ? pane.closer : nil, f = pane.closerFrame
+        let near = asSeen && pane.take?.path == take.path ? pane.closer : nil, f = pane.closerFrame
         return { Stage.snapshot(spot, at, take, r, v, wide, near, f.tile, f.near) }
     }
     private static func snapshot(_ spot: CGPoint, _ at: Double?, _ take: Take, _ r: CGRect, _ v: CGRect, _ wide: CGFloat, _ near: CGImage?, _ t: CGRect, _ part: CGRect) -> CGImage? {

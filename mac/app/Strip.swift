@@ -329,6 +329,7 @@ final class Strip: NSView {
             _ = same
             let g = Pixels.frames(of: take.media, side: Int(Double(Thumbs.height)*max(1, take.aspect)), loose: take.seconds/Double(n)/3)
             generator = g
+            guard take.seconds > 0 else { return }           // nobody knows how long it is
             let times = (0..<n).map { CMTime(seconds: take.seconds*(Double($0)+0.5)/Double(n), preferredTimescale: 600) }
             g.generateCGImagesAsynchronously(forTimes: times.map { NSValue(time: $0) }) { [weak self] asked, image, _, _, _ in
                 guard let image else { return }
