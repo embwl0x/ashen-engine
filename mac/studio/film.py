@@ -390,6 +390,7 @@ class Film:
         look.setdefault("quality", "film")
         if look["quality"] == "film":
             look.setdefault("subframes", 24)
+        free = not {"samples", "subframes"} & set(one["look"])                      # where light can be kept from frame to frame, one look each will do
         if not final:
             look.setdefault("lighting", "raster")
             # As much blur as the full size, from fewer samples. Where the GPU makes them between two poses, many cost little.
@@ -406,7 +407,7 @@ class Film:
                 look.pop("gi_samples", None)
             look.pop("samples", None)
         told = ("kind", "file", "data", "from", *(["speed"] if one["speed"] != 1 else []), *(["seconds"] if one.get("longer") else []))      # its length only matters where it runs on past its own end
-        return {k: one[k] for k in told if k in one} | {"look": look} | ({} if final else {"draft": True})
+        return {k: one[k] for k in told if k in one} | {"look": look} | ({} if final else {"draft": True}) | ({"free": True} if free and look["quality"] == "film" else {})
 
     def check(self):
         """Try what only the full size asks for before anything is drawn, so a draft already says what would stop it."""

@@ -148,6 +148,10 @@ struct Mesh {
         }
         return part.get();
     }
+    void fell() {                  // a tree that may be half made, and what was to follow from it
+        tree = partition = nil;
+        for (auto &part : prefixes) part.second->fell();
+    }
     void bounds() const {
         if (low.x<=high.x) return;
         auto p = static_cast<const float *>(memory.data.contents);
@@ -226,8 +230,8 @@ struct CoreRenderer {
         Buffer view;
     };
     Look ring[9];
-    id<MTLComputePipelineState> memory, reaching;
-    Texture reach, direct;
+    id<MTLComputePipelineState> memory, reaching, spreading;
+    Texture reach, reached, direct;
     bool daylight = false;
     unsigned builds = 0, tracedFrames = 0;
     std::unordered_map<Mesh *, std::unique_ptr<Mesh>> meshes;
@@ -516,10 +520,10 @@ struct CoreRenderer {
         Jobs jobs;
         if (daylight) {
             want(jobs, daySky, [=] { return pipeline(@"coreBackground", @"coreSky", colorFormat, samples, anyTag | day); });
-            if (integrate && !(flags & Trace)) want(jobs, memory, [=] { return kernel(@"coreMemory"); }), want(jobs, reaching, [=] { return kernel(@"coreReach"); });
+            if (integrate && !(flags & Trace)) want(jobs, memory, [=] { return kernel(@"coreMemory"); }), want(jobs, reaching, [=] { return kernel(@"coreReach"); }), want(jobs, spreading, [=] { return kernel(@"coreSpread"); });
             const int kind = lightKind(true);
-            want(jobs, air[kind], [=] { return kernel(@"coreIndirect", kind); });
-            want(jobs, air[~kind], [=] { return kernel(@"coreGather", kind); });
+            if (built) want(jobs, air[kind], [=] { return kernel(@"coreIndirect", kind); });        // nothing stands in an empty view
+            if (built) want(jobs, air[~kind], [=] { return kernel(@"coreGather", kind); });
         }
         if (added & nature) for (bool mirrored : {false, true}) if (!mirrored || reflected)
             want(jobs, natSky[natural(mirrored)], [=] { return pipeline(@"coreBackground", @"coreSky", colorFormat, mirrored ? 1 : samples, anyTag | nature | (daylight && !mirrored ? day : 0)); });
@@ -1770,7 +1774,7 @@ struct CoreRenderer {
         const bool known = std::exchange(posed, false); // until this pose is safely encoded
         if (!known) {                                  // the one before may have failed with its trees half made
             worldCount = 0;
-            for (const auto &one : meshes) one.second->tree = nil;
+            for (const auto &one : meshes) one.second->fell();
         }
         const bool moved = place(records, order, casts, count, known, closing, closingOrder);
         if (daylight) sources(view, order, count);
@@ -1935,12 +1939,17 @@ struct CoreRenderer {
         const float *view = static_cast<const float *>(now.view.contents);
         if (!memory) memory = kernel(@"coreMemory");
         if (!reaching) reaching = kernel(@"coreReach");
-        if (!reach) reach = texture(MTLPixelFormatRGBA16Float,(width+15)/16,(height+15)/16,1,false,MTLTextureUsageShaderWrite);
+        if (!spreading) spreading = kernel(@"coreSpread");
+        if (!reach) for (__strong Texture *t : {&reach,&reached}) *t = texture(MTLPixelFormatRGBA16Float,(width+15)/16,(height+15)/16,1,false,MTLTextureUsageShaderWrite);
         auto e = [cmd computeCommandEncoder];
         [e setComputePipelineState:reaching];
         [e setBuffer:now.view offset:0 atIndex:1];
         [e setTexture:now.way atIndex:0];
         [e setTexture:reach atIndex:1];
+        [e dispatchThreads:MTLSizeMake(reach.width,reach.height,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];
+        [e setComputePipelineState:spreading];
+        [e setTexture:reach atIndex:0];
+        [e setTexture:reached atIndex:1];
         [e dispatchThreads:MTLSizeMake(reach.width,reach.height,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];
         [e setComputePipelineState:memory];
         const int count = int(view[79]), span[] = {before,looks};
@@ -1954,7 +1963,7 @@ struct CoreRenderer {
             [e setTexture:a.way atIndex:9+k];
         }
         [e setBytes:offsets length:sizeof(offsets) atIndex:2];
-        [e setTexture:reach atIndex:18];
+        [e setTexture:reached atIndex:18];
         [e setTexture:average atIndex:19];
         [e dispatchThreads:MTLSizeMake(width,height,1) threadsPerThreadgroup:MTLSizeMake(16,16,1)];
         [e endEncoding];
@@ -1976,6 +1985,7 @@ struct CoreRenderer {
         }
         Buffer grade = viewed(view);
         float *finalView = static_cast<float *>(grade.contents);
+        if (view[viewBytes/4+42]>0) finalView[90] = view[90];      // a look that was kept knows its own lamps
         finalView[17*4] = float(outWidth);
         finalView[17*4+1] = float(outHeight);
         finalView[16*4+3] = view[20*4+2]; // POST runs once at the nominal timestamp.
