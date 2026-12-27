@@ -120,6 +120,7 @@ final class Closer {
         let run = Process(), ask = Pipe(), say = Pipe()
         run.executableURL = URL(fileURLWithPath: root+"/run.sh")
         run.arguments = ["closer"]
+        run.environment = Engine.own
         run.currentDirectoryURL = URL(fileURLWithPath: root)
         run.standardInput = ask; run.standardOutput = say; run.standardError = FileHandle.nullDevice
         let to = ask.fileHandleForWriting.fileDescriptor

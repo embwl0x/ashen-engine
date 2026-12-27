@@ -12,7 +12,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationDidFinishLaunching(_ note: Notification) {
-        if !App.quiet, Place.moves() { return }
+        if !App.quiet, asked == nil || NSApp.isActive, Place.moves(asked) { return }          // whoever opens a file from a script is not asked anything
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 720), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         window.title = "Ashen"
