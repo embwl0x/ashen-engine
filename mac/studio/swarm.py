@@ -32,7 +32,7 @@ class Swarm:
 
     def __init__(self, mesh, positions, rotation=None, scale=1, color="#ffffff", emission=0,
                  roughness=.55, metallic=0, grain=0, tag=0, shadow=True, traced=True,
-                 reflection=0, transmission=0, brush=0, thickness=0, ids=None, data=0, light=False, made=None, top=None, wear=0):
+                 reflection=0, transmission=0, brush=0, thickness=0, ids=None, data=0, light=False, made=None, top=None, wear=0, drinks=None):
         p = np.asarray(positions, "f4").reshape(-1, 3)
         n = self.count = len(p)
         self.ids = None if ids is None else np.asarray(ids).reshape(-1)
@@ -51,7 +51,7 @@ class Swarm:
         turn = np.broadcast_to(np.eye(3, dtype="f4") if rotation is None else np.asarray(rotation, "f4"), (n, 3, 3))
         shadow, traced = shadow and not light, traced and not light
         self.mesh, self.casts_shadow, self.traced, self.light = mesh, bool(shadow), traced, bool(light)
-        look = self.material = Surface("#ffffff" if not isinstance(color, str) else color, roughness, metallic, grain, reflection, 0, tag, transmission, brush, thickness, made, top, wear)
+        look = self.material = Surface("#ffffff" if not isinstance(color, str) else color, roughness, metallic, grain, reflection, 0, tag, transmission, brush, thickness, made, top, wear, drinks)
         rgb = look.linear_rgb() if isinstance(color, str) else np.asarray(color, "f4")
         r = self.records = np.zeros((n, 36), "f4")
         place, normal = r[:, :12].reshape(n, 3, 4), r[:, 12:24].reshape(n, 3, 4)

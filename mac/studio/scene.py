@@ -31,6 +31,7 @@ class Surface(Material):
     made: object = field(default=None, hash=False)
     top: object = field(default=None, hash=False)
     wear: float = 0
+    drinks: object = None                                  # how much rain soaks in, where the maker says
     matter: int = field(default=0, init=False)
 
     def __post_init__(self):
@@ -40,6 +41,8 @@ class Surface(Material):
             if np.ndim(getattr(self, name)) or not 0<=getattr(self, name)<=1:
                 raise Problem(name, f"Give one {name} from 0 to 1. Numbers of your own for each copy go in data of s.swarm, where the MOVE and MATERIAL hooks read them")
         super().__post_init__()
+        if self.drinks is not None:
+            validate(self.drinks, MATERIAL["drinks"], "drinks")
         if self.made is not None or self.top is not None or self.wear:
             for key in ("made","top","wear"):
                 if getattr(self,key) is not None:

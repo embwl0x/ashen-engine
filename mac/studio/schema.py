@@ -170,6 +170,7 @@ MADE = {"anyOf":[choice(*MATTER),INVENT], "description":'Try "granite", {"like":
 MATERIAL = {"color": HEX,
             "made":MADE, "top":MADE,
             "wear":{**UNIT, "description":"Dirt, chips and damp, strongest low down and on edges."},
+            "drinks":{**UNIT,"description":"How much rain soaks in. A solid sheds its rain unless this is given: 0 lets water stand on a flat top, as on a roof with no drain."},
             "transmission":{**UNIT,"description":"Glass clarity. Use reflections or gi for refraction through closed geometry."},
             "thickness":{**number(0,.255),"description":"Glass absorption depth in metres, rounded to millimetres. Zero uses traced distance."},
             "brush":{**UNIT,"description":"Strength of directional grooves and elongated highlights on a surface."},
