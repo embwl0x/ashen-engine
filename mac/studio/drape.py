@@ -86,7 +86,7 @@ def cloth(d, x, pull):
 
 def unscaled(C):
     """A turn that also stretches, taken apart into both: the turn, and the stretch before it."""
-    w, V = np.linalg.eigh(C.T @ C); S = ((V*np.sqrt(w)) @ V.T).round(6); return C @ np.linalg.inv(S), S
+    k = 10.**np.floor(np.log10(np.linalg.norm(C))); w, V = np.linalg.eigh(C.T @ C); S = ((V*np.sqrt(w)) @ V.T/k).round(6)*k; return C @ np.linalg.inv(S), S
 
 
 def lengths(c, d): c.rest[:len(d["links"])] = np.linalg.norm(d["knots"][d["links"][:, 0]]-d["knots"][d["links"][:, 1]], axis=1); c.rest[len(d["links"]):] = 0; return c

@@ -6,6 +6,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import time
 
@@ -29,6 +30,7 @@ def mark(path, known={}):
     """What a file holds, read again only when its stamp changes."""
     look = stamp(path)
     if look is None: return None
+    if os.path.isdir(path): return "folder"
     key = path, look
     if key not in known:
         with open(path, "rb") as file:
@@ -61,7 +63,7 @@ class Home:
 
     def __init__(self):
         self.path, self.modules, self.files, self.told, self.count = [], {}, {}, {}, None
-        self.wrote = set()
+        self.wrote, self.met = set(), 0
         if not Home.engine:
             Home.engine[os.path.abspath(__file__)] = stamp(__file__)
             sys.addaudithook(Home.notice)
@@ -69,6 +71,7 @@ class Home:
     def __enter__(self):
         self.before, Home.now = (Home.now, sys.path[:], set(sys.modules)), self
         trail.asked = [*getattr(trail, "asked", ()), {}]
+        self.met = len(sys.modules)
         sys.path.extend(self.path)
         sys.modules.update(self.modules)
 
@@ -86,6 +89,10 @@ class Home:
 
     def read(self, since=0):
         """The files read so far, past as many as somebody knows. A cached result brings the ones it read with it."""
+        for name in [*sys.modules][self.met:]:                   # Python may have kept a module, and then opens no file of that name
+            file = name not in self.before[2] and getattr(sys.modules.get(name), "__file__", None)
+            if file and not ours(file := os.path.abspath(file)) and not file.startswith(SYSTEM): self.add(file)
+        self.met = len(sys.modules)
         for (what, args), look in [*trail.asked[-1].items()]:
             if what in (looked, stamp) and not (file := os.path.abspath(args[0])).startswith(SYSTEM): self.files.setdefault(file, look)
         return [*self.files.items()][since:]
@@ -123,7 +130,7 @@ class Home:
             for path, look in {**self.files, **Home.engine}.items():
                 if path in self.told or path.endswith(".pyc") or os.path.isdir(path): continue
                 with suppress(OSError):
-                    if (look is None) == os.path.exists(path) and (look is None or look[1] > Home.began): continue        # it came, or came and went
+                    if look and look[1] > Home.began and not os.path.exists(path): continue        # it came and went
                 self.told[path] = look, mark(path)
             self.count = count
         return self.told
@@ -147,6 +154,9 @@ def unchanged(files, folder):
 STAYS = {".live", "scenes", "figures", "sculptures", "models", "places", "films", "exports"}      # what Ashen itself keeps in takes, which a shot finds by its name
 
 
+TAKE = re.compile(r"(shot|sound|score|watch)-[a-z0-9_]{8}")
+
+
 def along(original, files, folder):
     """Bring the files a shot read beside itself, to the same places in the folder of its take. Gives what the programs among
     them hash to, or None where there is nothing to bring."""
@@ -155,7 +165,7 @@ def along(original, files, folder):
     for name, look in [*files.items()]:
         path = Path(name)
         if not look or path == original or not path.is_relative_to(home) or path.suffix == ".pyc" or not path.is_file(): continue
-        if takes.is_relative_to(home) and path.is_relative_to(takes) and ((top := path.relative_to(takes).parts[0]) in STAYS or (takes/top/"receipt.json").is_file()): continue
+        if takes.is_relative_to(home) and path.is_relative_to(takes) and ((top := path.relative_to(takes).parts[0]) in STAYS or TAKE.fullmatch(top)): continue
         to = folder/path.relative_to(home)
         if to.exists(): continue
         to.parent.mkdir(parents=True, exist_ok=True)

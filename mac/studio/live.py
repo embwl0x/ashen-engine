@@ -36,12 +36,15 @@ ASKED = "ASHEN_ASKED"                        # set in the environment where only
 RAN = {}                                     # what every Python shot of this process says, and the file it is in
 
 
+NEW = "not run on this Mac"                 # how that is said
+
+
 class NotAsked(ValueError):
     """Python that nobody on this Mac has asked for. `files` are the ones that want a yes."""
     def __init__(self, files):
         self.files = [str(f) for f in files]
         names = ", ".join(Path(f).name for f in self.files)
-        super().__init__(f"{names} {'has' if len(self.files) == 1 else 'have'} not run on this Mac since {'it' if len(self.files) == 1 else 'they'} came here or changed")
+        super().__init__(f"{names} {'has' if len(self.files) == 1 else 'have'} {NEW} since {'it' if len(self.files) == 1 else 'they'} came here or changed")
 
 
 def alive(pid):

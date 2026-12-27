@@ -25,6 +25,7 @@ import numpy as np
 from ashen_core import Renderer
 from . import listen, live, sound
 from .crew import each, flow
+from .effects import LENGTHS
 from .machine import Machine
 from .once import stamp
 from .quality import CODECS, OPTIONS, PRESETS, resolve
@@ -95,13 +96,6 @@ def names(shots):
         name = s.get("name") or (Path(s["scene"]).stem if isinstance(s["scene"], str) else f"shot {i+1}")
         out.append(next(n for n in (name, *(f"{name} {k}" for k in range(2, 999))) if n not in out))
     return out
-
-
-def programs(folder):
-    """The Python files a film in a folder would run."""
-    listed = folder/"film.json"
-    shots = said(listed).get("shots") if listed.is_file() else None
-    return [s["scene"] for s in (shots if isinstance(shots, list) else []) if isinstance(s, dict) and isinstance(s.get("scene"), str) and s["scene"].lower().endswith(".py")]
 
 
 def tell(file):
@@ -553,7 +547,7 @@ def drawn(film, pieces, progress):
             def picture():
                 pixels, files = next(frames)
                 for file, held in files.items():
-                    if sources.setdefault(file, held) != held: sources[file] = None, None
+                    if sources.setdefault(file, held) != held: sources[file] = 0, None          # two of them saw it differ, and no file looks like that
                 return pixels
             p.file.with_suffix(".json").unlink(missing_ok=True)
             new = p.file.parent/WORK/p.file.name
@@ -598,8 +592,8 @@ def heard(film):
                 if 0 <= at < s["seconds"]:
                     # A shot's cues were checked with the shot. As `Made` they do not count towards what one list may hold.
                     # What moves is heard for as long as its way takes.
-                    long_ = {"duration": c["duration"]/s["speed"] if "path" in c else min(12, c["duration"]/s["speed"])} if "duration" in c else {}
-                    if "path" in c: long_["path"] = [[k/s["speed"], *how] for k, *how in c["path"]]
+                    long_ = {"duration": min(12, c["duration"]/s["speed"])} if "duration" in c else {}
+                    if "path" in c: long_ = {"duration": c.get("duration", LENGTHS[c["kind"]])/s["speed"], "path": [[k/s["speed"], *how] for k, *how in c["path"]]}
                     cues.append(sound.Made({k: v for k, v in c.items() if k not in ("count", "every")}, **long_, at=min(round(at/s["speed"]+s["start"]/film.fps, 5), film.lasts-.001), exact=c not in made))
     return sorted(cues, key=lambda c: c["at"])
 

@@ -386,9 +386,13 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
                 from .figures import advance
                 return advance(what, params.get("set"), None, params.get("height"), way, params.get("near"))
             if way == "cli":
-                if ran := films.programs(Path(what).expanduser()):       # whoever brings pictures has not asked to run anything
-                    raise Problem("picture", f"This folder holds a film that runs {', '.join(sorted(set(ran)))}. Read that first, then draw it with ./run.sh agent film {shlex.quote(what if '/' in what else './'+what)}")
-                return films.advance(what if "/" in what else "./"+what, way=way)
+                from . import live
+                what = what if "/" in what else "./"+what
+                try:
+                    with live.looking(): return films.advance(what, way=way)       # whoever brings pictures has not asked to run anything
+                except (live.NotAsked, Problem) as wrong:          # the film may say it in its own words
+                    if live.NEW not in str(wrong): raise
+                    raise Problem("picture", f"This folder holds a film with Python in it that has {live.NEW} since it came here or changed. Read the Python first, then draw the film with ./run.sh agent film {shlex.quote(what)}") from None
         if not what: raise Problem("picture", "Pass a picture, a model file such as robot.glb, or the name of one that is here")
         from . import models
         if (kind := re.search(r"\.(usd[acz]?|blend|dae|abc|3ds|3mf|step|stp|max|m[ab]|c4d)$", what, re.I)):

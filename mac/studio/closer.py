@@ -221,7 +221,7 @@ class Ready:
             kept = {} if moved else {k: v for k, v in shot.sites.items() if k in ("lenses", "passage", "route", "legs", "late")}
             shot.sites.clear()
             shot.sites.update(kept)
-            shot.pieces.clear()
+            shot.pieces.clear(); shot.airs.clear()
             if moved or self.owed: shot.flights.clear()
         else:
             shot = self.shot = Shot(written(self.first.written, hand)) if hand else self.first
