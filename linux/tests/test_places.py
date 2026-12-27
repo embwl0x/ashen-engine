@@ -115,6 +115,29 @@ class PlaceFromPicture(unittest.TestCase):
                     with self.subTest(quality=quality, level=int(level)):
                         np.testing.assert_allclose(patch_, want, atol=1 if quality == "standard" else 1.5)
 
+    def test_colours_a_figure_carries_come_out_as_they_were(self):
+        """A figure from a picture has its colours in its vertices, in the finish's 2.2 power and not as an sRGB texture."""
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        from studio.sculpt import Figure
+        levels = np.array([8, 20, 45, 90, 160]); n = len(levels)
+        points, surface = [], []
+        for i, level in enumerate(levels):
+            a, b = i-n/2, i-n/2+1
+            points += [(a, 0, -2), (b, 0, -2), (b, 0, 2), (a, 0, 2)]
+            surface += [[*[(level/255)**2.2]*3, 0, 0, -8]]*4
+        corners = (np.array([0, 1, 2, 0, 2, 3])+4*np.arange(n)[:, None]).reshape(-1).astype("u4")
+        panel = Figure(points, np.tile([0, -1, 0], (4*n, 1)), np.array(surface, "f4"), corners)
+        with Renderer(200, 60, 64, 1) as r:
+            for beside in (False, True):                          # alone, and with a textured picture in the same scene
+                s = Stage(0, 1); s.camera((0, -6, 0), (0, 0, 0), 18); s.scene.fog = 0; s.add(panel, "#ffffff")
+                if beside: s.picture(np.full((8, 8, 3), 200, "u1"), pos=(0, 2, -6), width=1)
+                drawn = r.render(s.scene, s.view, shadows=False)[..., :3].astype(float)
+                for i, level in enumerate(levels):
+                    x = (i-n/2+.5)/(6*np.tan(np.radians(9)))*30+100       # the middle of the band, 30 pixels to half the height
+                    with self.subTest(beside=beside, level=int(level)):
+                        np.testing.assert_allclose(drawn[30, round(x)], level, atol=1)
+
 
 class BringOnLinux(unittest.TestCase):
     def test_a_picture_reaches_places_and_a_figure_says_it_needs_a_mac(self):

@@ -1036,10 +1036,14 @@ void main() {
         gl_SampleMask[0] = covered;
     } else gl_SampleMask[0] = -1;
 #endif
-    // A figure brought from a picture keeps the picture's own light.
+    // A figure or a place brought from a picture keeps the picture's own light. A place reads it from an sRGB
+    // texture. A figure carries it in its vertex colours, which are in the finish's 2.2 power already.
     if (vFinish.z < -7.5 && vFinish.z > -8.5 && vFinish.x < .5) {
         unlit = true;
-        base = onScreen(pow(shownAs(base), vec3(2.2)));
+#if ASHEN_PAINT
+        base = vAlbedo * pow(shownAs(look.rgb), vec3(2.2));
+#endif
+        base = onScreen(base);
     }
     // ASHEN_MATERIAL
     if (clear > 0.0 && coreShuffle(fragIn.position.xy, view.shutter.z) < clear) discard;
