@@ -696,7 +696,8 @@ def tailor(w,b,j,head,names):
     def onto(p,r,c,lift,dye,edge=0,out=None,**kw):
         """A second layer sewn on to rows r and columns c of a piece, as thick as lift, with a line of thread inside its edge."""
         if len(r)<2 or len(c)<2: return
-        # It is woven as closely as what it is sewn to.
+        # It is woven as closely as what it is sewn to, and a loose weave cuts deeper into what lies on it.
+        lift = lift+.1*j
         r,c = (np.asarray(k)[thin((1,2,3,3)[j],0,len(k)-1)] for k in (r,c))
         out = (out_of(p) if out is None else out)[r][:,c]
         piece = p[r][:,c]+out*lift
