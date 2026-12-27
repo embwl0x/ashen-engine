@@ -501,7 +501,7 @@ class Shot:
                 self.cars[key] = len(self.meshes)
                 mesh = self.meshes[key] = motor(item.get("kind","car"),.22)[1]
                 self.triangles += triangle_count(mesh)
-            elif item["shape"]=="building" or item["shape"]=="city" and (CITY.keys() & item.keys() or any(hasattr(m,"axes") for m in self.meshes.values())):
+            elif item["shape"]=="building" or item["shape"]=="city" and CITY.keys() & item.keys():
                 from .urban import city, tower, terrain
                 make,fields = (tower,("height","width","depth","style","color","sign","stack")) if item["shape"]=="building" else (city,CITY)
                 try:
