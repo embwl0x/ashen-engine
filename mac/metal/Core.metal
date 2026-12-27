@@ -231,11 +231,7 @@ inline float3 coreFinish(const device CoreObject &o, uint i) {
 }
 
 struct CoreVaryings {
-#if ASHEN_LIFE || ASHEN_GROW
     float4 position [[position, invariant]]; // its depth is laid down first by other code, and has to match
-#else
-    float4 position [[position]];
-#endif
     float3 worldPoint;
 #if ASHEN_DAY
     float4 later;
@@ -4532,19 +4528,38 @@ __attribute__((noinline)) static CityLook cityLook(CityIn in, constant CoreView 
 }
 #endif
 
-#if ASHEN_GROW || (ASHEN_LIFE && !ASHEN_SOLID)
-// Cut all the holes before shading. In a wood dozens of leaves can cover the same pixel. What stands in water ends at
-// it in the mirrored picture, here as in coreSurface, or its lower part hides what the water shows.
-fragment void leafDepth(CoreVaryings in [[stage_in]]
-#if !ASHEN_SOLID
-                        , constant CoreView &view [[buffer(1)]]
+// The holes of a surface. Whatever lays down its depth first has to leave out the same pixels as the code that lights it.
+#if ASHEN_MATTER
+// Over a lip the skin of a stream parts in strands, and the falling sheet takes them on.
+inline bool coreParted(CoreVaryings in, float3 n, float span, constant CoreView &view) {
+    if (in.deposit.w < 5.f || in.albedo.x <= 0.f) return false;
+    const float3 strand = float3(dot(in.local.xy,float2(n.y,-n.x))*7.f,view.zenithAndTime.w*1.7f,in.local.z*.6f);
+    return in.albedo.x > .5f+.55f*bed(strand,span*7.f)+.3f*bed(strand*3.7f,span*26.f)+.2f*coreShuffle(in.position.xy,view.shutter.z);
+}
 #endif
-                        ) {
+#if !ASHEN_SOLID
+// The mirrored picture reaches a little under the water, or the sky shows along every shore in it. Water itself is not in it.
+inline bool coreUnder(CoreVaryings in, float3 px, float3 py, constant CoreView &view) {
+    return view.viewportAndFlags.w < 0.f && (in.worldPoint.z < view.eyeAndPlane.w + .002f - 2.f*(abs(px.z)+abs(py.z)) || (in.reflection > 0.f && in.lies > .5f));
+}
+#endif
+#if ASHEN_FOLK
+inline bool coreThin(CoreVaryings in, constant CoreView &view) { return abs(in.finish.z+7.35f)<.01f && coreShuffle(in.position.xy,view.shutter.z)<.84f; }
+#endif
+#if ASHEN_GROW || ASHEN_MATTER || ASHEN_FOLK || !ASHEN_SOLID
+fragment void coreHoles(CoreVaryings in [[stage_in]], constant CoreView &view [[buffer(1)]]) {
 #if ASHEN_GROW
     if (in.finish.z < .19f && cutLeaf(in.finish,fwidth(in.finish.xy)) <= 0.f) discard_fragment();
 #endif
+    const float3 px = dfdx(in.worldPoint), py = dfdy(in.worldPoint);
 #if !ASHEN_SOLID
-    if (view.viewportAndFlags.w < 0.f && in.worldPoint.z < view.eyeAndPlane.w + .002f - 2.f*(abs(dfdx(in.worldPoint.z))+abs(dfdy(in.worldPoint.z)))) discard_fragment();
+    if (coreUnder(in,px,py,view)) discard_fragment();
+#endif
+#if ASHEN_FOLK
+    if (coreThin(in,view)) discard_fragment();
+#endif
+#if ASHEN_MATTER
+    if (coreParted(in,normalize(in.normal),max(length(px),length(py))*.76f,view)) discard_fragment();
 #endif
 }
 #endif
@@ -4633,9 +4648,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float coverage = max(1.f,view.shutter.w);
     float footprint = sqrt(max(dot(px,px),dot(py,py))/coverage);
 #if !ASHEN_SOLID
-    // The mirrored picture reaches a little under the water, or the sky shows along every shore in it.
-    if (mirrorMode < 0.f && (p.z < view.eyeAndPlane.w + .002f - 2.f*(abs(px.z)+abs(py.z)) || (in.reflection > 0.f && in.lies > .5f)))
-        discard_fragment();
+    if (coreUnder(in,px,py,view)) discard_fragment();
 #endif
     float3 n = normalize(in.normal);
     float3 eyeVector = view.eyeAndPlane.xyz - p;
@@ -4789,11 +4802,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         const float3 run = streaming(p,depth,in.grainRadius,span,time,abs(dot(n,v)));
         const float through = run.y, foam = run.z;
         rock = streamed(rock,in.deposit.rgb,run,in.grainRadius);
-        if (in.albedo.x>0.f) {
-            // Over a lip the skin parts in strands, and the falling sheet takes them on.
-            float3 strand = float3(dot(in.local.xy,float2(n.y,-n.x))*7.f,time*1.7f,in.local.z*.6f);
-            if (in.albedo.x > .5f+.55f*bed(strand,span*7.f)+.3f*bed(strand*3.7f,span*26.f)+.2f*coreShuffle(in.position.xy,view.shutter.z)) discard_fragment();
-        }
+        if (coreParted(in,normalize(in.normal),span,view)) discard_fragment();
         if (pool) rock.rough = .55f;
         transmission *= (1.f-foam)*exp(-1.63f*depth);
         in.reflection *= (1.f-.81f*through)*(1.f-foam);
@@ -4882,7 +4891,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 // END FOLIAGE
 #endif
 #if ASHEN_FOLK
-    if (abs(in.finish.z+7.35f)<.01f && coreShuffle(in.position.xy,view.shutter.z)<.84f) discard_fragment();
+    if (coreThin(in,view)) discard_fragment();
     if (in.finish.z < -32.f) {
         float3 cloth = float3(in.finish.x,0.f,in.finish.y)*.001f;
         Matter made = folkCloth(pieces,curves,cloth,footprint,int(round(-in.finish.z)),base,n.z,climate,stepOf(cloth),quad_all(!simd_is_helper_thread()));

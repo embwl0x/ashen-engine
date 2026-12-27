@@ -412,6 +412,7 @@ struct CoreRenderer {
     // Where light outshines what is behind it, a film follows the light from frame to frame and not what is behind.
     bool leads(int kind) const { return kind & shining && kind & day && !(kind & porous) && samples == 1; }
     static constexpr int city = 16777216, matter = 33554432, growth = 67108864, folk = 536870912;
+    static constexpr int holed = growth | matter | folk;     // their code can drop pixels, see coreHoles
     static constexpr int foliage = 1073741824; // rays can meet leaves
     static constexpr int day = 134217728, solar = 268435456; // day stores faces for the bounce pass, solar also lights mirrors
     static constexpr int alive(int kind) { return (kind & (smoky - 1))/living; }
@@ -464,7 +465,7 @@ struct CoreRenderer {
         options.preprocessorMacros = macros;
         // What macOS 13 speaks. Unasked, the newest one is used, whose built-in picture types take a second to read for every variant.
         options.languageVersion = MTLLanguageVersion3_0;
-        options.preserveInvariance = alive(kind) || (kind & growth);
+        options.preserveInvariance = true;
         return options;
     }
 
@@ -654,11 +655,11 @@ struct CoreRenderer {
         });
     }
 
-    // Which code draws the depth of a living surface. If the shot can let light
-    // through, that code has to drop the same pixels as the one that lights it.
-    bool depthFirst(int kind) const { return alive(kind) || (!veiled && (kind & growth) && !(kind & shining)); }
-    // Snow on a branch moves its surface, so its depth has to know of the weather too.
-    int depthKind(const Run &run, int add) const { return (run.kind & growth ? added & nature : 0) | (veiled ? run.kind | (add & porous) : anyTag + alive(run.kind)*living + (run.kind & growth) + (add & porous)) | (daylight && !(add & porous) ? day : 0); }
+    // Whether the depth of a surface goes first, which it does for all that is solid. If the shot can let light through
+    // anything, its whole code says which pixels are dropped, and only living surfaces are worth running that twice.
+    bool depthFirst(int kind) const { return alive(kind) || (!veiled && !(kind & (shining | smoky | porous | veil))); }
+    // Snow and waves move a surface, so its depth has to know of the weather too.
+    int depthKind(const Run &run, int add) const { return (added & nature) | (veiled ? run.kind | (add & porous) : anyTag + alive(run.kind)*living + (run.kind & holed) + (add & porous)) | (daylight && !(add & porous) ? day : 0); }
 
     // Whatever is about to be drawn with and has not been built is asked for at once, so the wait is that of the slowest.
     using Jobs = std::map<const void *, std::function<void()>>; // by where it goes, so nothing is asked for twice
@@ -692,7 +693,7 @@ struct CoreRenderer {
             want(jobs, surfaces[reflected][kind], [=] { return pipeline(@"coreGeometry", @"coreSurface", colorFormat, count, kind); });
             if (!depthFirst(run.kind)) continue;
             const int under = depthKind(run, reflected ? porous : 0);
-            want(jobs, hidden[reflected][under], [=] { return pipeline(@"coreGeometry", veiled ? @"coreSurface" : under & (growth | porous) ? @"leafDepth" : nil, colorFormat, count, under, true); });
+            want(jobs, hidden[reflected][under], [=] { return pipeline(@"coreGeometry", veiled ? @"coreSurface" : under & (holed | porous) ? @"coreHoles" : nil, colorFormat, count, under, true); });
         }
     }
 
@@ -1652,13 +1653,13 @@ struct CoreRenderer {
                 [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:m.count
                     instanceCount:run.count baseInstance:run.first];
         };
-        // A person is so many small triangles, and hair so many layers, that the
+        // A town or a person is so many small triangles, and hair so many layers, that the
         // GPU runs out of room to sort them and lights what nobody sees. So their
         // depth goes first, and only what matches it is lit.
-        bool people = false;
+        bool laid = false;
         if (byKind)
             for (const auto &run : runs)
-                if (depthFirst(run.kind)) send(run, hidden[(add & porous) != 0].at(depthKind(run, add))), people = true;
+                if (depthFirst(run.kind)) send(run, hidden[(add & porous) != 0].at(depthKind(run, add))), laid = true;
         // Light comes last, once everything that can stand in its way has.
         bool light = false;
         for (int late = 0; late < 2; ++late) {
@@ -1666,7 +1667,7 @@ struct CoreRenderer {
         for (const auto &run : runs) {
             if (!!(run.kind & (shining | smoky)) != late) continue;
             if (late && !light) [e setDepthStencilState:depthRead[bool(added & solar)]], light = true;
-            if (people && !late) [e setDepthStencilState:CoreRenderer::alive(run.kind) ? depthMatch[bool(added & solar)] : depthFirst(run.kind) ? leafMatch : depthWrite[bool(added & solar)]];
+            if (laid && !late) [e setDepthStencilState:run.kind & growth && depthFirst(run.kind) ? leafMatch : depthFirst(run.kind) ? depthMatch[bool(added & solar)] : depthWrite[bool(added & solar)]];
             Pipeline with = byKind ? byKind->at(run.kind | adds(run.kind, add & porous) | add) : run.kind & growth ? branchCaster : run.kind & veil ? veilCaster : caster;
             if (!within) { send(run, with); continue; }
             // Leave out what this map of the sun cannot see.
