@@ -21,6 +21,9 @@ HOOKS = ("COMMON", "SKY", "MOVE", "MATERIAL", "SURFACE", "POST")
 TYPES = [(r"\b(?:float|half)([234])x([234])\b", lambda m: "mat" + (m[1] if m[1] == m[2] else m[1] + "x" + m[2])),
          (r"\b(?:float|half)([234])\b", r"vec\1"), (r"\bint([234])\b", r"ivec\1"),
          (r"\buint([234])\b", r"uvec\1"), (r"\bbool([234])\b", r"bvec\1"), (r"\bhalf\b", "float"),
+         # What Metal calls const is only never written to. GLSL 4.10 takes the word for what the compiler knows beforehand. So it
+         # stays for constexpr, and for whole numbers that are spelled out, which may be the length of a list.
+         (r"\bconst[ \t]+(?!u?int(?:\s+\w+\s*=[^;,A-Za-z_]+,?)+;)", ""),
          (r"\bconstexpr\s+(?:constant\s+)?", "const "),
          (r"\b(?:inline|SHARED|constant|thread|device)\s+", ""), (r"\bmetal::", ""), (r"\batan2\(", "atan("),
          (r"(?<![\w.])in\.", "fragIn."), (r"\bimage\.read\(", "imageRead("),

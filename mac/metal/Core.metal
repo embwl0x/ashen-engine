@@ -949,9 +949,6 @@ inline float3 townLight(float3 p, constant CoreView &view) {
 // Clip the ray to both faces and the first solid. Step in metres, also when looking down.
 inline CoreAir coreCloud(float3 eye, float3 ray, float farthest, constant CoreView &view, bool mirror) {
     float base = view.bank.x, depth = view.bank.y;
-    // A closed deck goes on to the horizon. Its last part is seen everywhere below.
-    const float closed = smoothstep(.42f,.88f,view.weather.x), low = (base-eye.z)/74000.f;
-    if (closed>0.f && low>0.f) ray.z = max(ray.z,low);
     float dz = abs(ray.z)<.00001f ? .00001f : ray.z;
     float a = (base-eye.z)/dz, b = (base+depth-eye.z)/dz;
     float start = max(0.f,min(a,b)), stop = min(farthest,max(a,b));
@@ -993,8 +990,8 @@ inline CoreAir coreCloud(float3 eye, float3 ray, float farthest, constant CoreVi
         scatter += trans*opacity*mix(view.rimLight.rgb*.72f,light,clear);
         trans *= 1.f-opacity;
     }
-    // Single clouds melt into the haze at the horizon. Cut off, they would end in a ruled line.
-    const float near = mix(1.f-smoothstep(32000.f,78000.f,start),1.f,closed);
+    // Single clouds melt into the haze at the horizon. Cut off, they would end in a ruled line. A closed deck goes on, see studioSky.
+    const float near = mix(1.f-smoothstep(32000.f,78000.f,start),1.f,smoothstep(.42f,.88f,view.weather.x));
     return CoreAir{scatter*near,float3(mix(1.f,trans,near))};
 }
 // END DAYLIGHT
@@ -1142,6 +1139,10 @@ inline float3 studioSky(float3 rgb, float3 ray, float2 span, constant CoreView &
     }
     if (view.weather.x <= 0) return rgb;
     if (view.room.w>0.f) {
+        // A closed deck goes on to the horizon. Its last part is seen everywhere below. That is for the sky alone. Whatever
+        // stands before it is looked at along its own ray.
+        float low = (view.bank.x-view.eyeAndPlane.z)/74000.f;
+        if (view.weather.x>.42f && low>0.f) ray.z = max(ray.z,low);
         CoreAir cloud = coreCloud(view.eyeAndPlane.xyz,ray,80000.f,view,mirrored);
         return pow(cloud.light+cloud.through*pow(rgb,float3(2.2f)),float3(1.f/2.2f));
     }
