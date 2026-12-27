@@ -1095,7 +1095,7 @@ inline float3 studioSky(float3 rgb, float3 ray, float2 span, constant CoreView &
 // END SKY
 #if ASHEN_NATURE
 inline void natureSky(float3 ray, constant CoreView &view, thread float3 &sky, thread bool &under);
-inline float3 natureVertex(const device CoreObject &o, float3 at, thread float3 &normal, float4 data, constant CoreView &view, float time);
+inline float3 natureVertex(const device CoreObject &o, float3 at, thread float3 &normal, constant CoreView &view, float time);
 #endif
 // The `base` to give an unlit surface so that `y`, linear and up to 1, is the colour
 // on screen. It undoes the finishing curve, so the surface can match a picture exactly.
@@ -1247,7 +1247,7 @@ inline float4 motion(const device CoreObject &o, uint id, uint corner, constant 
 #endif
 #if ASHEN_NATURE
     float3 up = coreNormal(end,corner);
-    p = natureVertex(end,p,up,end.data,v,t);
+    p = natureVertex(end,p,up,v,t);
 #endif
     float4 q = float4x4(skyRow(v,i),skyRow(v,i+1),skyRow(v,i+2),skyRow(v,i+3))*float4(p,1);
     return float4(q.xy,q.w,float(as_type<half>(ushort(1024+id%30720))));
@@ -1321,7 +1321,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
 #endif
     const float3 stood = at;
 #if ASHEN_NATURE
-    at = natureVertex(o, at, normal, data, view, view.zenithAndTime.w);
+    at = natureVertex(o, at, normal, view, view.zenithAndTime.w);
 #endif
 #if ASHEN_GROW
     data.w = o.finish.x;

@@ -133,7 +133,7 @@ def water_sheet(reach=3200.):
         nrm = np.vstack((nrm, np.repeat(nrm[-1:], pad, axis=0)))
     pts.flags.writeable = nrm.flags.writeable = idx.flags.writeable = False
     m = Mesh(pts, nrm)
-    m.corners = idx
+    m.corners, m.sea = idx, True
     return m
 
 
@@ -873,7 +873,7 @@ def stage_water(self, kind=None, z=0., size=120, color=None, *, like=None, waves
                            shore=shore, slope=slope, width=width, flow=flow, wakes=wakes, ripples=ripples,
                            color=color, roughness=roughness, metallic=metallic, foam=foam, clarity=clarity)
     inst = self.swarm(mesh, [(0., 0., float(z))], color=surf.color, roughness=surf.roughness, metallic=surf.metallic,
-                      reflection=1., shadow=False, tag=tag, data=[(0., 0., 0., -14.)], name=name)
+                      reflection=1., shadow=False, tag=tag, name=name)
     inst._nature_tag = "water"
     return inst
 
@@ -902,7 +902,7 @@ def apply_json(scene, p, t):
         mesh, surf = add_water(scene, t, w)
         z0 = _state(scene)["water"]["z"]
         inst = Swarm(mesh, [(0., 0., z0)], color=surf.color, roughness=surf.roughness, metallic=surf.metallic,
-                     reflection=1., shadow=False, data=[(0., 0., 0., -14.)])
+                     reflection=1., shadow=False)
         inst._nature_tag = "water"
         scene.objects.append(inst)
     for item in (p.get("volumes") or {}).values():

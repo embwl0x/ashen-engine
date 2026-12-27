@@ -21,6 +21,7 @@ from .audio import soundtrack
 from .crew import Work, flow
 from . import sound
 from .direct import Script
+from .flatten import material_row
 from .lens import walk
 from .live import Live
 from .machine import Machine
@@ -113,6 +114,31 @@ def joined(crowd, ids, every):
         yield whole
 
 
+def look(o):
+    """What the light finds on a thing, or on each copy of it: what is blended between two poses, and what is taken from one."""
+    if hasattr(o, "records"):
+        r = o.records
+        lit = np.concatenate((r[:, 24:27], r[:, 19:20], r[:, 32:36]), 1)
+        lit[(r[:, 30] == -21) & (r[:, 28] < 0), :3] = 0                    # a walker keeps the keys of its step there
+        return lit, r[:, [15, 23, 27, 28, 29, 30]]
+    mat = o.material
+    r, extra = material_row(mat), [getattr(mat, k, 0) for k in ("transmission", "matter")]
+    return np.array([[*r[:3], r[7]]], float), np.array([[*r[3:7], r[8], *extra]], float)
+
+
+def flashes(x, y, z, u):
+    """Whether the middle one of three looks shows what the other two do not tell of."""
+    if x is y is z or not hasattr(x, "records") and x.material == y.material == z.material:
+        return False
+    (a, p), (m, q), (b, r) = look(x), look(y), look(z)
+    return (blinks(a, m, b, u) or ((q < np.minimum(p, r)-.02) | (q > np.maximum(p, r)+.02)).any())
+
+
+def blinks(a, m, b, u):
+    top = np.maximum(np.maximum(abs(a), abs(m)), abs(b))
+    return bool((abs(m-(1-u)*a-u*b) > .02*top+.004).any())
+
+
 def bend(opening, middle, closing, u, height):
     """What moves too far off a line between two poses to blend them, or nothing.
 
@@ -144,6 +170,8 @@ def bend(opening, middle, closing, u, height):
         if ((np.linalg.norm(wrong[:, :2, :3], axis=2)*pixels > away).any() or (wrong[:, 2, :3] > .02*brightest).any()
                 or (np.linalg.norm(wrong[:, 3], axis=1)*pixels > 1).any()):
             return "a lamp moves or flashes"
+    if blinks(*(np.array([s.sun.power, s.ambient, *s.horizon, *s.zenith], float) for s in (a, m, b)), u):
+        return "the light flashes"
     for k, (x, y, z) in enumerate(zip(a.objects, m.objects, b.objects)):
         if not hasattr(x, "records") == hasattr(y, "records") == hasattr(z, "records"):
             return f"{called(y, k)} changes its kind"
@@ -156,6 +184,8 @@ def bend(opening, middle, closing, u, height):
             move = np.column_stack((off(x.transform, y.transform, z.transform),
                                     off(x.position, y.position, z.position)))[None]
             size, place = reach(y.mesh.positions) if np.abs(move[0, :, :3]).max() > 1e-9 else 0, np.asarray(y.position)[None]
+        if flashes(x, y, z, u):
+            return f"{called(y, k)} flashes or changes its look"
         # A thing that sets off or lands in between is early or late along its own way, which only shifts
         # the light within its streak. What leaves that way is what shows.
         way = z.records[:, 3:12:4]-x.records[:, 3:12:4] if hasattr(y, "records") else np.subtract(z.position, x.position, dtype=float)[None]
@@ -168,6 +198,9 @@ def bend(opening, middle, closing, u, height):
             if not p.shape == q.shape == r.shape:
                 return f"{called(y, k)} changes its mesh"
             gap = gap+reach(off(p, q, r) @ y.transform.T)
+            p, q, r = (getattr(o.mesh, "surface", None) for o in (x, y, z))
+            if q is not None and not p is q is r and blinks(*(np.asarray(s, float)[:, :3] for s in (p, q, r)), u):
+                return f"{called(y, k)} flashes or changes its look"
         away = np.maximum(np.linalg.norm(place-eye, axis=1)-size, cm.near)
         # A pixel, and for what draws a long streak across the picture a small part of its length.
         turned = (z.records[:, :12]-x.records[:, :12]).reshape(-1, 3, 4)[:, :, :3] if hasattr(y, "records") else np.subtract(z.transform, x.transform)[None]
@@ -618,7 +651,6 @@ def planned(shot, action, args, size, wide, frames, fps, resolve_settings=resolv
     elif getattr(shot,"has_focus",False):
         options.setdefault("aperture",6)
     plan, settings = resolve_settings(options,action,size,*wide,frames,fps)
-    if "exposure" in args: plan["manual_exposure"] = True
     prepare(shot,plan)
     if resolve_settings is resolve and "samples" not in args: gathers(shot,plan,settings,action=="render",size=="draft","subframes" not in args)
     if getattr(shot, "soft", False) and "aperture" not in args and plan.get("subframes", 1) > 1:
@@ -736,6 +768,7 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
             with closing(drawn_at([i/fps for i in range(count)])) as ready:
                 writer(dest, lambda t: lambda: next(ready), count, fps, w, h, hdr=settings.get("hdr", False),
                        **({"hevc": True} if codec == "hevc" else {}))
+                for _ in ready: pass                                       # past its last picture it adds up what they told
             weather = draw.weather
             report.update(frames=count, fps=fps, seconds=count/fps, codec=codec)
             if weather and not custom and audio_args.get("soundtrack")!="off":

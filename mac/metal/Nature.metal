@@ -50,7 +50,7 @@ inline float natBathyAt(float2 xy, constant CoreView &view, int bStart, float4 b
 #if ASHEN_GL
 #define FIXED const
 #else
-#define FIXED constant
+#define FIXED constant /* where Metal keeps them */
 #endif
 FIXED float2 natWaveWay[6] = {float2(-.38f,.925f), float2(.26f,.966f), float2(-.16f,.987f), float2(.48f,.877f), float2(-.62f,.785f), float2(.11f,.994f)};
 FIXED float natWaveLong[6] = {34.f, 21.f, 13.5f, 8.2f, 4.9f, 2.8f};
@@ -511,10 +511,10 @@ inline void natureSky(float3 ray, constant CoreView &view, thread float3 &sky, t
 
 // BEGIN NATURE_VERT
 #if !ASHEN_GL
-inline float3 natureVertex(const device CoreObject &o, float3 at, thread float3 &normal, float4 data, constant CoreView &view, float time) {
+inline float3 natureVertex(const device CoreObject &o, float3 at, thread float3 &normal, constant CoreView &view, float time) {
     float4 hdr = natRow(view, 0);
 #if !ASHEN_MATTER && !ASHEN_GROW
-    if (hdr.x>0.f && data.w<-13.8f && data.w>-14.2f) {
+    if (hdr.x>0.f && o.finish.w>2.5f) {
         float dist = length(view.eyeAndPlane.xyz-at);
         float vFoot = max(.08f, dist*1.6f/max(view.viewportAndFlags.y, 360.f));
         float fFoam, fCrest, fDep;
@@ -523,7 +523,7 @@ inline float3 natureVertex(const device CoreObject &o, float3 at, thread float3 
 #endif
     // Give roofs, rocks, edges and solid branches real 3D snow pillow thickness when snow settles;
     // skip alpha-cutout leaf/needle cards (o.finish.z < 0.25 under ASHEN_GROW) so they never detach from stems.
-    bool eligible = o.finish.z>=0.f && !o.smoke && (coreOptics(o.albedo.w).x<.05f) && !(data.w<-13.5f);
+    bool eligible = o.finish.z>=0.f && !o.smoke && (coreOptics(o.albedo.w).x<.05f) && o.finish.w<2.5f;
 #if ASHEN_GROW
     eligible = eligible && o.finish.z>=.25f;
 #endif
@@ -1973,7 +1973,7 @@ NAT_APART static NatLie natLie(float3 p, float3 ground, float3 n, float2 wWind, 
 }
 #endif
 
-WHOLE inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, float3 py, float foot, float4 data,
+WHOLE inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, float3 py, float foot,
                           float3 finishIn, bool figure, bool smoke, float transmission, float mirrorMode, float lies, float holds,
                           constant CoreView &view
 #if !ASHEN_GL && ASHEN_RT
@@ -1982,7 +1982,8 @@ WHOLE inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, fl
                           , thread float3 &n, thread float3 &base, thread float &roughness, thread float &metalness,
                           thread float &refl, thread bool &unlit, thread float &oceanFoam, thread float &oceanCrest, thread bool &isOcean) {
     float4 hdr = natRow(view, 0), w0 = natRow(view, 1), w1 = natRow(view, 2);
-    isOcean = bool(NAT_SEA) && hdr.x>0.f && data.w<-13.8f && data.w>-14.2f;
+    isOcean = bool(NAT_SEA) && hdr.x>0.f && holds>2.5f;
+    if (holds>2.5f) holds = 0.f;
     oceanFoam = 0.f; oceanCrest = 0.f;
     float oceanDepth = 30.f;
     bool underWater = view.viewportAndFlags.w>=0.f && hdr.x>0.f && view.eyeAndPlane.z<w0.y-.005f;
@@ -2220,11 +2221,11 @@ inline float3 natureCrestLight(float3 light, float3 v, float3 energy, float lit,
 #if !ASHEN_GL
 #if ASHEN_RT
 #define NAT_REFLECT if (glossy && !inside) natureReflect(from, dir, found ? hit.distance : 2500.f, dice, view, shadow, sceneAS, mesh, endL);
-#define NAT_SURFACE float natFoam=0.f, natCrest=0.f; bool natOcean=false; natureSurface(p, ground, v, px, py, footprint, data, in.finish, figure, smoke, transmission, mirrorMode, in.lies, in.holds, view, sceneAS, mesh, n, base, roughness, metalness, in.reflection, unlit, natFoam, natCrest, natOcean); pool = pool || (mirrorMode>0.f && in.reflection>0.f && in.lies>.5f);
+#define NAT_SURFACE float natFoam=0.f, natCrest=0.f; bool natOcean=false; natureSurface(p, ground, v, px, py, footprint, in.finish, figure, smoke, transmission, mirrorMode, in.lies, in.holds, view, sceneAS, mesh, n, base, roughness, metalness, in.reflection, unlit, natFoam, natCrest, natOcean); pool = pool || (mirrorMode>0.f && in.reflection>0.f && in.lies>.5f);
 #define NAT_AIR c.rgb = natureAirPass(depth, at, ndc, eye, view, shadow, sceneAS, mesh, c.rgb);
 #else
 #define NAT_REFLECT
-#define NAT_SURFACE float natFoam=0.f, natCrest=0.f; bool natOcean=false; natureSurface(p, p, v, px, py, footprint, data, in.finish, figure, smoke, transmission, mirrorMode, in.lies, in.holds, view, n, base, roughness, metalness, in.reflection, unlit, natFoam, natCrest, natOcean); pool = pool || (mirrorMode>0.f && in.reflection>0.f && in.lies>.5f);
+#define NAT_SURFACE float natFoam=0.f, natCrest=0.f; bool natOcean=false; natureSurface(p, p, v, px, py, footprint, in.finish, figure, smoke, transmission, mirrorMode, in.lies, in.holds, view, n, base, roughness, metalness, in.reflection, unlit, natFoam, natCrest, natOcean); pool = pool || (mirrorMode>0.f && in.reflection>0.f && in.lies>.5f);
 #define NAT_AIR c.rgb = natureAirPass(depth, at, ndc, eye, view, shadow, c.rgb);
 #endif
 #define NAT_SHADOW if (!unlit && spread<=0.f && lit>0.f) lit *= natureVolumeShadow(p+n*.01f, light, view);

@@ -886,11 +886,11 @@ void main() {
     vHolds = max(-emission, 0.0); // under zero it says what rain finds, as holds of studio.flatten does
     vLies = normal.z > .9 && abs(point.z - view.eyeAndPlane.w) < .06 ? 1.0 : 0.0;
 #if ASHEN_NATURE
-    if (natRow(0).x > 0.0 && data.w < -13.8 && data.w > -14.2) {
+    if (natRow(0).x > 0.0 && emission < -2.5) {
         float vFoot = max(.08, length(view.eyeAndPlane.xyz - at) * 1.6 / max(view.viewportAndFlags.y, 360.0));
         float fF, fC, fD;
         at = natWaterDisplace(at, view.zenithAndTime.w, vFoot, facing, fF, fC, fD);
-    } else if (view.climate.w > .01 && finish.z >= 0.0 && (int(optics < 0.0 ? -1.0 - optics : optics) & 255) < 12 && !(data.w < -13.5)) {
+    } else if (view.climate.w > .01 && finish.z >= 0.0 && (int(optics < 0.0 ? -1.0 - optics : optics) & 255) < 12 && emission > -2.5) {
 #if ASHEN_GROW
         if (finish.z >= .25) {
             float lift = natSnowLift(at, facing) * .55;
@@ -1525,7 +1525,7 @@ void main() {
 #if ASHEN_CITY
     natRefl = mirrors;
 #endif
-    natureSurface(p, p, v, px, py, footprint, vData, vFinish, figure, smoke, transmission, mirrorMode, vLies, vHolds,
+    natureSurface(p, p, v, px, py, footprint, vFinish, figure, smoke, transmission, mirrorMode, vLies, vHolds,
                   n, base, roughness, metalness, natRefl, unlit, natFoam, natCrest, natOcean);
     pool = pool || (mirrorMode > 0.0 && natRefl > 0.0 && vLies > .5);
 #else

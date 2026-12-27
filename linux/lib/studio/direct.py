@@ -81,7 +81,18 @@ def shader(module, core_text=None):
     return source
 
 
+def opened(file, text, data, sites):
+    """A shot as it is, in another process."""
+    shot = Script(file, text=text)
+    shot.data = data
+    shot.sites.update(sites)
+    return shot
+
+
 class Script(_metal.Script):
+    def __reduce__(self):
+        return opened, super().__reduce__()[1]
+
     @staticmethod
     def shader(module):
         return shader(module).encode()

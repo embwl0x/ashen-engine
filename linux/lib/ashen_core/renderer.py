@@ -567,7 +567,6 @@ class Renderer:
         self._samples = 1 if self._screen else samples
         self._rays = gi_samples if lighting == "gi" else 0
         self._exposure = 2.0 ** exposure
-        self._gain = None
         self._subframes, self._aperture, self._focus = subframes, aperture, focus
         rank = np.arange(subframes)
         order = lambda step: np.argsort(np.argsort((rank * step) % 1))
@@ -614,6 +613,8 @@ class Renderer:
         try:
             self.ctx = self._keep(create_standalone_context(require=410))
             self._resources.callback(self._release_paints)
+            self._matter = ExitStack()
+            self._resources.callback(self._matter.close)
             ctx = self.ctx
             self._lamp_resources = ExitStack()
             self._resources.callback(self._lamp_resources.close)
@@ -2003,9 +2004,12 @@ class Renderer:
                 w = int(np.ceil(np.sqrt(len(pixels))))
                 blocks = np.pad(pixels,((0,w*w-len(pixels)),(32,32),(32,32),(0,0)),mode="wrap")
                 sheet = blocks.reshape(w,w,320,320,4).transpose(0,2,1,3,4).copy()
-                self._pieces = self._keep(ctx.texture((320*w,320*w),4,sheet))
+                self._matter.close()
+                self._pieces = ctx.texture((320*w,320*w),4,sheet)
+                self._matter.callback(self._pieces.release)
                 self._pieces.build_mipmaps(max_level=6)
-                self._curves = self._keep(ctx.texture((64,len(table)),4,table,dtype="f4"))
+                self._curves = ctx.texture((64,len(table)),4,table,dtype="f4")
+                self._matter.callback(self._curves.release)
                 self._rows = len(matter.active)
             self._pieces.use(UNITS["pieces"])
             self._curves.use(UNITS["curves"])
@@ -2228,10 +2232,6 @@ class Renderer:
                 weight[depth[y.astype(int)[:,None],x.astype(int)] >= 1] *= .06
             mean = np.average(np.log2(luma.clip(.001,2)),weights=weight)
             target = np.clip(.61*(np.log2(.15)-mean),-1.55,3.1)
-            time,cut = main[20,2],main[-2,1]
-            if self._gain is not None and cut==self._cut and time>self._time:
-                target += (self._gain-target)*np.exp(-3*(time-self._time))
-            self._gain,self._time,self._cut = target,time,cut
             main[18,3] *= np.exp2(target)
             self.view_buffer.write(main.tobytes())
         if hasattr(self, "glow"):
