@@ -1125,7 +1125,8 @@ def whole_view(scene, camera, bends=False):
         return camera
     boxes = np.array(boxes)
     low, high = boxes.min(1), boxes.max(1)
-    water = 0 if scene.reflection_z is None else abs(eye[2]-scene.reflection_z)       # a mirror image is seen from as far under the water
+    from .flatten import mirror
+    water = 0 if (flat := mirror(scene, eye)) is None else abs(eye[2]-flat)       # a mirror image is seen from as far under the water
     reach = np.linalg.norm(boxes-eye, axis=2).max(1)+2*water
     # The far plane draws a level horizon on a ground or a sea the camera stands over, where its edge would slant.
     # Two degrees under the true one is near enough, so only a high camera sees more of it, or one that looks further.

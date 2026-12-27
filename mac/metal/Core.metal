@@ -21,7 +21,7 @@ struct CoreView {
     float4 sunlightAndAmbient;
     float4 horizonAndFog;
     float4 zenithAndTime;
-    float4 viewportAndFlags; // width, height, shadows, mirror (-1 render, 0 off, else sample: 1 unless the wet road has a mirror of its own, see coreStill)
+    float4 viewportAndFlags; // width, height, shadows, mirror (-1 render, 0 off, 1 sample)
     float4 weather; // clouds, stars, diffuse sample count, exposure multiplier
     float4 shutter; // NDC jitter XY, zero-based sample index, sample count
     float4 finish;  // highlight diffusion, detail, nominal frame time, place within the shutter
@@ -35,12 +35,11 @@ struct CoreView {
     float4 nature; // rows for fire, smoke, water and weather. They follow those of the towns.
     float4 sky; // bodies, layers, water level, solar radius. Their rows follow the view.
     float4 groundLight, aurora, dome, rimLight, beam, skyUp, airLight;
-    float4 bank, drift, adaptation;
+    float4 bank, drift, adaptation; // adaptation.y = how high the mirrored picture lies
 };
-// Whether a height is that of still water. A street beside a lake lies above it, and says how far in the logarithm of the mirror's flag.
+// Whether a height is that of still water or of the wet street beside it that the mirrored picture belongs to.
 inline bool coreStill(float z, constant CoreView& view) {
-    const float flag = view.viewportAndFlags.w, over = z-view.eyeAndPlane.w;
-    return abs(over) < .06f || (flag > 0.f && abs(over-100.f*log(flag)) < .06f);
+    return min(abs(z-view.eyeAndPlane.w),abs(z-view.adaptation.y)) < .06f;
 }
 typedef depth2d_array<float, access::read> CoreShadow;
 typedef texture2d_array<float, access::read> CoreSlopes;

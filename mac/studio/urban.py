@@ -1110,6 +1110,7 @@ class Blocks:
         self.known,self.placed,self.lots,self.feet = {},{},[],[]
         self.boxes, self.faces, self.dice = [], [], .5
         self.trees,self.posts,self.grove,self.tracks,self.walks = [],[],[],[],[]
+        self.mirrors = []                                            # its level streets and canals, as flatten.mirror takes them
 
     def pave(self,span,kind,color,z,x=0,y=0):
         q = np.stack(np.meshgrid(span+x,span+y),2)
@@ -2421,6 +2422,15 @@ def plots(b,s,lines,edits,ground,seed,size):
         lanes = np.ravel(np.column_stack((b.roads-8,b.roads+8)))
         if b.street_z: lanes = np.unique(np.r_[lanes,np.linspace(-size/2,size/2,1+int(size/5))])
         b.pave(lanes,ROAD,"#36383d",0)
+        # Every quarter of a block goes with the junction at its corner. Those that slope mirror nothing.
+        axis = np.linspace(-size/2,size/2,2*len(b.roads)-1)
+        q = np.stack(np.meshgrid(axis,axis),2)
+        h = b.street_z(q) if b.street_z else np.zeros(q.shape[:2])
+        h = np.stack((h[:-1,:-1],h[:-1,1:],h[1:,:-1],h[1:,1:]),2).reshape(-1,4)
+        mid,half = ((q[:-1,:-1]+q[1:,1:])/2).reshape(-1,2),(axis[1]-axis[0])/2
+        keep = np.ptp(h,axis=1)<.01
+        if b.limit: keep &= b.limit(mid)<=0
+        b.mirrors += [(*at,z,half,0,0,half) for at,z in zip(mid[keep],h[keep].mean(1))]
         x,y = plan.T
         rim = np.linalg.norm(np.maximum(0,abs(plan)-size/2+15),axis=1)-11
         rim += 1.8*np.sin(x*.078+y*.134)+1.25*np.sin(y*.166-x*.091)
@@ -2560,8 +2570,10 @@ def plots(b,s,lines,edits,ground,seed,size):
                 a,c = steps(a),steps(c)
         from .matter import recipe
         if not grid or outside:
-            wet = s.get("wet") and not outside and np.ptp(path[:,2])<.01
-            if wet and not canal:
+            still = (canal or s.get("wet")) and not outside and np.ptp(path[:,2])<.01
+            if still:
+                b.mirrors += [(*(q+t)/2,path[:,2].mean()+level,*(t-q)/2,*norm(t-q)[::-1]*[-half,half]) for q,t in zip(p[:-1,:2],p[1:,:2])]
+            if still and not canal:
                 # What is painted on asphalt goes with each piece: a dash in the middle, a zebra before a crossing and here and
                 # there along a street, and nothing where two streets meet.
                 mid = (samples[1:]+samples[:-1])/2
@@ -3295,8 +3307,8 @@ def survey(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,mo
     town = Survey(b,weather,seed,dict(land=settle(b.land) if ground and not callable(ground) else None,origin=origin,street_z=b.street_z,
         roads=roads,pitch=pitch,centers=centers,sites=sites,lines=lines,lanes=cars,walks=b.walks,walkers=s.get("walkers",{}),
         tracks=list(routes(b,s,traffic,seed)) if lines and s.get("years",0)>=0 else [],
-        addresses=list(changes),names=names,known=b.known,placed=b.placed,size=size,wet=wet or snow or s.get("canal",False),
-        reach=np.array([f([q["xy"] for q in b.houses],0) for f in (np.min,np.max)])+[[-25],[25]] if b.houses else None))
+        addresses=list(changes),names=names,known=b.known,placed=b.placed,size=size,
+        mirrors=np.reshape(b.mirrors if lines or wet or snow else [],(-1,7)).astype(float)))
     town.street,town.vine = street,tree(dict(kind="vine",height=2.7,leaf_size=.082,branching=39))
     town.wild = s.get("years",0)<0 and ([q for _,_,q,*_ in b.tracks] if lines else
         [np.array([[x,y,0] if axis else [y,x,0] for y in (-size/2,size/2)]) for x in roads for axis in (0,1)],
@@ -3500,11 +3512,10 @@ def drive(scene,host,t,name,seed,eye,fov,pixels=1080):
     daylight = bool(getattr(scene,"daylight",0))
     if not daylight and scene.fog==.009: scene.fog = .00068
     lost = max(0,-getattr(scene,"world",{}).get("years",0))
-    if mesh.wet:
-        level = float(host.position[2]+(.098 if mesh.lines else 0))
-        if scene.reflection_z is None: scene.reflection_z = level
-        # Beside a lake a street is a mirror of its own, for whoever stands in it.
-        if mesh.reach is not None: scene.wet_roads = [*getattr(scene,"wet_roads",()),(level,host.position,host.transform,mesh.reach)]
+    if len(rows:=mesh.mirrors):
+        flat = host.transform[:2,:2].T
+        rows = np.column_stack((rows[:,:3]@host.transform.T+host.position,rows[:,3:5]@flat,rows[:,5:]@flat))
+        scene.mirrors = np.vstack((*getattr(scene,"mirrors",()),rows))
     moved = np.any(host.position) or not np.array_equal(host.transform,np.eye(3))
     for label,group in mesh.street:
         part = copy(group)

@@ -8,7 +8,7 @@ import numpy as np
 import warp as wp
 
 from ashen_core.scene import unit, vector
-from studio.flatten import flatten, material_row, plain_finish, swarm_materials
+from studio.flatten import flatten, mirror, material_row, plain_finish, swarm_materials
 import kernels
 
 
@@ -58,13 +58,14 @@ def view_for(scene, camera, aspect):
     view.horizon = wp.vec3(*vector(scene.horizon, "horizon"))
     view.zenith = wp.vec3(*vector(scene.zenith, "zenith"))
     clouds, stars = getattr(scene, "clouds", 0), getattr(scene, "stars", 0)
-    plane = 0.0 if scene.reflection_z is None else scene.reflection_z
+    shown = mirror(scene, camera.eye)
+    plane = 0.0 if shown is None else shown
     if (not np.isfinite([scene.ambient, scene.fog, scene.surface_time, clouds, stars, plane]).all()
             or min(scene.ambient, scene.fog) < 0):
         raise ValueError("Use finite lighting, time and plane, and nonnegative ambient and fog")
     view.power, view.ambient, view.fog = scene.sun.power, scene.ambient, scene.fog
     view.time, view.clouds, view.stars = scene.surface_time, clouds, stars
-    view.mirror, view.plane = int(scene.reflection_z is not None), plane
+    view.mirror, view.plane = int(shown is not None), plane
     return view
 
 

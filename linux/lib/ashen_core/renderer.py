@@ -32,7 +32,7 @@ import numpy as np
 from PIL import Image
 
 from gl import create_standalone_context, describe
-from studio.flatten import BATCH, LIMIT, flatten, visible_ranges
+from studio.flatten import BATCH, LIMIT, flatten, mirror, visible_ranges
 from studio.matter import mirrors
 from .scene import Camera, Scene, unit, vector, view_matrix
 
@@ -1266,7 +1266,7 @@ class Renderer:
                     continue
                 if view is None:
                     view = camera.matrix(self.width / self.height)
-                keep = _metal._seen(item, view, _metal._mirror(scene, camera.eye))
+                keep = _metal._seen(item, view, mirror(scene, camera.eye))
                 if not keep.all():
                     scene.objects[i] = item.subset(keep)
         scene = visible_ranges(scene)
@@ -1489,9 +1489,11 @@ class Renderer:
             vp[:2] -= np.outer(jitter, vp[3])
         if geometry is None:
             geometry = self._geometry(scene, shadows, camera, vp)
-        reflection = scene.reflection_z is not None
-        plane = float(scene.reflection_z) if reflection else 0.0
-        if not np.isfinite([plane, scene.surface_time]).all():
+        shown = mirror(scene, camera.eye)
+        reflection = shown is not None
+        shown = shown if reflection else 0.0
+        plane = shown if scene.reflection_z is None else float(scene.reflection_z)       # the water that wets a shore
+        if not np.isfinite([plane, shown, scene.surface_time]).all():
             raise ValueError("reflection_z and surface_time must be finite")
         lamps = np.asarray(getattr(scene, "lamps", ()), "f4").reshape(-1, 4, 4)
         if len(lamps) > LAMPS or not np.isfinite(lamps).all():
@@ -1552,6 +1554,7 @@ class Renderer:
                                          (state.get("hour",12),state.get("day",172),state.get("temperature",20),state.get("rain",0))]
             values[-1] = getattr(scene,"daylight",0),state.get("years",0),state.get("lights",1),town
             if len(sky): values[-12:-1] = sky[:11]
+            values[-2,1] = shown
             values[AT.room] = len(lamps), getattr(scene, "air", 0), look, self._air_order[i]
             values[AT.level:AT.lamps] = levels
             values[AT.lamps:AT.lamps+4*len(lamps)] = lamps.reshape(-1, 4)
@@ -1592,9 +1595,7 @@ class Renderer:
             if len(sky): values[18,3] *= abs(sky[6,3])
             return values
 
-        shown = _metal._mirror(scene, camera.eye)               # a wet street beside a lake has a mirror of its own
-        shown = plane if shown is None else shown
-        main = view(vp, eye, np.exp((shown - plane) / 100) if reflection else 0)
+        main = view(vp, eye, int(reflection))
         reflected = None
         if reflection:
             plane = shown

@@ -398,7 +398,7 @@ class Drawing(Reader):
             towns = [(*town.origin,town.mesh.size) for town in getattr(scene,"towns",{}).values()]
             sky = scene.atmosphere = np.vstack((scene.atmosphere,towns)).astype("f4") if towns else scene.atmosphere.copy()
             if self.plan.get("manual_exposure"): sky[6,3] = -1
-            sky[10,:2] = len(towns),self.cut
+            sky[10,0] = len(towns)
         most = getattr(type(self.renderer), "most", None)                      # triangles, for one that lays out every copy by itself
         growing = any(hasattr(o.mesh,"rule") or getattr(o,"covered",False) for o in scene.objects)
         state = getattr(scene,"world",{})

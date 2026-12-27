@@ -93,7 +93,7 @@ layout(std140) uniform CoreView {
     vec4 localShade[65];   // the last w = how many looks those lamps get
     vec4 localSunOffset;
     vec4 climate, calendar;
-    vec4 sky, groundLight, aurora, dome, rimLight, beam, skyUp, airLight, bank, drift, adaptation, daylight;
+    vec4 sky, groundLight, aurora, dome, rimLight, beam, skyUp, airLight, bank, drift, adaptation, daylight; // adaptation.y = how high the mirrored picture lies
 } view;
 
 #define saturate(x) clamp((x), 0.0, 1.0)
@@ -1336,9 +1336,8 @@ void main() {
 #if ASHEN_LIFE == 1
     vStill = still.xyz;
 #endif
-    // Still water, or a wet street beside it, which says how far above it lies in the logarithm of the mirror's flag.
-    float over = point.z - view.eyeAndPlane.w, flag = view.viewportAndFlags.w;
-    vLies = normal.z > .9 && (abs(over) < .06 || (flag > 0.0 && abs(over - 100.0*log(flag)) < .06)) ? 1.0 : 0.0;
+    // Still water, or the wet street beside it that the mirrored picture belongs to.
+    vLies = normal.z > .9 && min(abs(point.z - view.eyeAndPlane.w), abs(point.z - view.adaptation.y)) < .06 ? 1.0 : 0.0;
 #if ASHEN_NATURE
     if (natRow(0).x > 0.0 && emission < -2.5) {
         float vFoot = max(.08, length(view.eyeAndPlane.xyz - at) * 1.6 / max(view.viewportAndFlags.y, 360.0));
