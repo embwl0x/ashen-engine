@@ -481,8 +481,11 @@ def press(below,side,film,n,pitch,skin,out_of,room):
     d,near = cKDTree(own := np.hstack((below[0],.05*side[0]))).query(own,24,distance_upper_bound=.05)
     near,along = np.where(d<.05,near,0),(1-d/.05).clip(0)
     for under,back,over,up,body,out in zip(below,side,film,n,skin,out_of):
-        first = under.copy()
-        # What looks the other way is far, so in an armpit a shirt finds the side of the coat and not the sleeve.
+        first,ground = under.copy(),cKDTree(body)
+        # It lies under what looks the way the body does there, however it is folded itself. In an armpit a shirt finds the side
+        # of the coat and not the sleeve.
+        there = out[ground.query(under)[1]]
+        back = norm(np.where((there*there).sum(1,keepdims=True)>.01,there,back))
         tree = cKDTree(np.hstack((over,.03*up)))
         # In a fold one look is not enough.
         for look in range(4):
@@ -500,7 +503,7 @@ def press(below,side,film,n,pitch,skin,out_of,room):
             far = np.linalg.norm(step,axis=1)[near]*along
             under[:] = first+norm((step[near]*along[:,:,None]).sum(1))*far.max(1)[:,None]
             some = np.flatnonzero(far.max(1)>.001)
-            i = cKDTree(body).query(under[some])[1]
+            i = ground.query(under[some])[1]
             under[some] += (room-((under[some]-body[i])*out[i]).sum(1)).clip(0,.04)[:,None]*out[i]
 
 
