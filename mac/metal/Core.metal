@@ -1297,8 +1297,8 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
         masonry &= 127;
         facade.x = fract(facade.x);
     } else if (((masonry>>7)&31)==29) {
-        recipeData.x = facade.x;
-        facade.x = .5f;
+        recipeData.x = floor(facade.x);
+        facade.x = facade.x>recipeData.x ? 2.f+max(0.f,facade.x-recipeData.x-.02f)/.9f : .5f;
     }
 #endif
     // ASHEN_MOVE
@@ -3209,6 +3209,7 @@ WHOLE inline void citySurface(CityIn in, constant CoreView &view, float3 n, floa
     if (age+ivy>0.f) {
         float drip = coreGrain(q*float3(5,5,.23f));
         float stain = smoothstep(.42f,.84f,drip*.42f+patch*.51f+grain*.23f);
+        if (part==5 || part==6) stain *= in.finish.x>=2.f ? .2f+.8f*(in.finish.x-2.f) : .6f;
         wear *= 1.f-age*(.12f+.6f*stain);
         float green = smoothstep(.91f,1.19f,ivy*.67f+.45f*patch+.28f*drip+.21f*grain);
         base = mix(base,float3(.053f,.14f,.028f)*(.31f+1.4f*coreGrain(q*9.f)),green);
@@ -3497,7 +3498,8 @@ inline Grain printPiece(PIECES, float4 spec, float2 uv, float px, bool whole) {
     return Grain{ink,grain};
 }
 
-inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edge, float3 weather, float tile) {
+inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edge, float3 weather, float tile, float water) {
+    // Water from 0 to 1 says how much of it reaches a wall that sheds its paint by itself. Below zero nobody knows.
     float4 spec = ROW(id,0), dye = ROW(id,1), mean = ROW(id,2), unit = ROW(id,3);
     float4 mortar = ROW(id,4), age = ROW(id,5), coat = ROW(id,6), axis = ROW(id,7);
     float4 finish = ROW(id,15), coat2 = ROW(id,16), local = ROW(id,17);
@@ -3611,8 +3613,8 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
     if (finish.w+patina+coat2.x>0.f) {
         float drip = bed(q*float3(8,8,.64f)+.23f*field,px*6.f);
         float stain = .51f*drip+field+.43f*bed(q*.27f,px*.27f);
-        color *= clamp(1.f-finish.w*(.13f+1.26f*stain),.26f,1.36f);
-        if (coat2.x>0.f) {
+        color *= clamp(1.f-finish.w*(.13f+1.26f*stain)*(water<0.f ? 1.f : .3f+.6f*water),.26f,1.36f);
+        if (coat2.x>0.f && water<0.f) {
             float grit = bed(q*34.f,px*34.f);
             float2 stone = (float2(q.x+q.y,q.z)+.026f*grit)/float2(.43f,.22f);
             stone.x += .5f*floor(stone.y);
@@ -3651,12 +3653,12 @@ inline float3 photograph(float3 q, float radial) {
 
 inline Matter strata(PIECES, float3 q, float px, int code, float3 tint, float up, float edge, float3 weather) {
     int id = code-32, cover = int(ROW(id,6).w);
-    Matter m = coreMatter(pieces,curves,id,q,px,up,edge,weather,-1.f);
+    Matter m = coreMatter(pieces,curves,id,q,px,up,edge,weather,-1.f,-1.f);
     m.color *= tint; m.glow *= tint;
     if (cover>0) {
         float drift = .46f*bed(q*.37f,px*.37f)+.36f*bed(q*3.7f,px*3.7f)+.31f*bed(q*24.f,px*24.f);
         float amount = smoothstep(.39f,.69f,up+drift+.23f*m.depth);
-        Matter snow = coreMatter(pieces,curves,cover,q,px,up,edge,weather,-1.f);
+        Matter snow = coreMatter(pieces,curves,cover,q,px,up,edge,weather,-1.f,-1.f);
         m.color = mix(m.color,snow.color,amount); m.glow = mix(m.glow,snow.glow,amount);
         m.rough = mix(m.rough,snow.rough,amount); m.metal = mix(m.metal,snow.metal,amount);
         m.slope = mix(m.slope,snow.slope,amount)+slope(amount)*.0017f;
@@ -3883,6 +3885,27 @@ struct CoreVeilResult {
 // function of its own, which leaves the shader that calls it room to grow. Only values go in and come back.
 struct CityLook { float3 base, n, aglow, coat; float rough, metal, crease, reflection; };
 
+// Where a wall lets go of its paint and then of the render under it. Water does most of it, and `water` says how much
+// comes here. Years do the rest. Large sheets, hands and crumbs come off, so no two holes are of a size.
+struct Shed { float paint, coat, run; float3 brick; float under; };
+inline Shed shed(float3 q, float2 face, float water, float years, float px) {
+    float broad = bed(q*.57f+11.f,px*.57f), hand = bed(q*2.6f,px*2.6f), crumb = bed(q*9.f,px*9.f), grit = bed(q*41.f,px*41.f);
+    float run = bed(q*float3(7.f,7.f,.5f)+.35f*hand,px*7.f);
+    float due = years*(.07f+water*(.6f+.55f*run))+.5f*broad+.42f*hand+.28f*crumb+.1f*grit;
+    float soft = .012f+.2f*smoothstep(.01f,.1f,px);
+    Shed s;
+    s.paint = smoothstep(.5f-soft,.5f+soft,due);
+    s.coat = smoothstep(.68f-soft,.68f+soft,due+.25f*crumb);
+    s.run = .62f*years*smoothstep(-.05f,.42f,water*(.55f+run)-.18f+.2f*hand);
+    float2 brick = face/float2(.25f,.081f);
+    brick.x += .5f*floor(brick.y);
+    float2 gap = abs(fract(brick)-.5f);
+    float joint = smoothstep(.41f,.47f,max(gap.x*1.04f,gap.y))*(1.f-smoothstep(.012f,.05f,px));
+    s.brick = mix(float3(.25f,.115f,.072f)*(.7f+.55f*cityDie(floor(brick))),float3(.3f,.26f,.21f),joint);
+    s.under = .86f+.5f*hand+.5f*crumb+.5f*grit-.35f*s.run;
+    return s;
+}
+
 __attribute__((noinline)) static CityLook cityLook(CityIn in, constant CoreView &view, float3 n, float3 v, float3 px, float3 py, float footprint,
                                                    float3 climate, PIECES, float3 base, float3 aglow, float roughness, float crease) {
     const float4 data = in.data;
@@ -3957,9 +3980,18 @@ __attribute__((noinline)) static CityLook cityLook(CityIn in, constant CoreView 
         if (recipeID>0 && close>0.f) {
             int address = recipeID==29 ? int(data.x) : recipeID;
             float3 local = (part==12 || (part==6 && in.finish.y>.5f)) ? q.zxy : q;
-            Matter skin = coreMatter(pieces,curves,address,local,footprint,n.z,0.f,float3(55.f*age,climate.yz),cut);
-            float3 tint = skin.color/(recipeID==29 ? float3(.46f) : max(float3(.035f),ROW(address,1).xyz));
+            float water = in.finish.x>=2.f ? in.finish.x-2.f : n.z<-.5f ? .5f : .22f;
+            Matter skin = coreMatter(pieces,curves,address,local,footprint,n.z,0.f,float3(55.f*age,climate.yz),cut,water);
+            float3 own = ROW(address,1).xyz, tint = skin.color/(recipeID==29 ? float3(.46f) : max(float3(.035f),own));
             base *= mix(float3(1.f),tint,close);
+            float peel = ROW(address,16).x;
+            if (peel>0.f && age>0.f) {
+                Shed off = shed(q,face,water,age*(.5f+.6f*peel),footprint);
+                base *= 1.f-close*off.run;
+                base = mix(base,off.under*mix(own*.62f,off.brick,off.coat),close*off.paint);
+                relief -= .0016f*off.paint+.009f*off.coat;
+                skin.rough = mix(skin.rough,.93f,off.paint);
+            }
             aglow += skin.glow;
             roughness = mix(roughness,skin.rough,close);
             metalness = skin.metal;
@@ -4314,7 +4346,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         bool stem = in.finish.z>=32.f, painted = in.finish.z<.55f;
         int id = stem ? int(round(in.finish.z))-32 : painted ? int(round(in.finish.y))-32 : in.finish.z<.8f ? 1 : 9;
         float3 q = stem ? float3(in.finish.x,0.f,in.finish.y) : in.local;
-        Matter skin = coreMatter(pieces,curves,id,q,footprint,n.z,0.f,climate,-1.f);
+        Matter skin = coreMatter(pieces,curves,id,q,footprint,n.z,0.f,climate,-1.f,-1.f);
         base = skin.color*(stem ? in.albedo : painted ? float3(1.f) : base/ROW(id,1).xyz);
         roughness = skin.rough; metalness = skin.metal; aglow += skin.glow;
         n = reliefNormal(n,px,py,skin.slope);

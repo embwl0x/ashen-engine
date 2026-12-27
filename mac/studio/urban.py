@@ -498,6 +498,9 @@ def house(b,seed,s,xy,turn,z,sight):
             low<high and low<=i<=high or i==1 and pixel<(.5 if foot else .068)]
     heights_ = heights[stops]
 
+    # A pipe that leaks at some corner of the house wets it from the roof down.
+    leak = np.random.default_rng([seed,29]).random(len(p))<.5*age
+    above = {}
     f,base = 1,p
     for index,(lo,hi) in enumerate(zip(heights_,heights_[1:])):
         j = stops[index]
@@ -575,9 +578,17 @@ def house(b,seed,s,xy,turn,z,sight):
                 span = widths[ix]/counts[ix]
                 at = (path+xy)[ix]+along*((bay+.5)*span)[:,None]
                 full,seen = detailed[ix],facing[ix]
-                occupied = np.zeros(len(ix),bool)
+                occupied,wetted = np.zeros(len(ix),bool),[]
                 if shops: shown,lamps = full&(deep is not None and pixel<SEEN),panes(shops,counts,path)
                 doors,ledges = occupied.copy(),occupied.copy()
+                # Rain runs off the eaves, drives round the corners of the house and splashes up from the street. The corners go
+                # round the bay from below.
+                rain = np.zeros((len(ix),4))
+                rain[:,:2] = .9*(k==0)
+                rain[:,2:] = .62*(k==len(levels)-1)
+                for edge,ends in ((bay==0,(0,3)),(bay==counts[ix]-1,(1,2))):
+                    wet = np.where(edge,.34+.6*leak[(ix+(ends[0]==1))%len(path)],0)[:,None]
+                    rain[:,ends] = np.maximum(rain[:,ends],wet)
                 for m_,(part,stay) in enumerate(sorted(zip(course,stays),key=lambda q:not q[0].get("entry"))):
                     if part.get("storey",k)!=k or k<part.get("first",0) and not part.get("ledge") or lift and part.get("ground"): continue
                     which = part.get("at")
@@ -622,6 +633,10 @@ def house(b,seed,s,xy,turn,z,sight):
                                 q[:,:,2] = low_+h*np.array([a,a,c,c])
                                 return q
                             outer = last = opening(1,0,1,0)
+                            hole = np.tile([1,1,.12,.12] if sill>.05 else [.5,.5,.12,.12],(len(width),1))      # most of it comes off the ends of a sill
+                            wetted.append((len(b.faces),close,rain[close],hole))
+                            b.damp.append(wetted[-1][:1]+wetted[-1][2:])
+                            b.damp.append((len(b.faces)+1,hole,.4*hole))
                             for edge in (opening(wide,sill,head,0),opening(wide,sill,head,-deep)):
                                 q = np.stack((last,last[:,[1,2,3,0]],edge[:,[1,2,3,0]],edge),2)
                                 if s.get("curve") and not court and last is outer:
@@ -727,7 +742,14 @@ def house(b,seed,s,xy,turn,z,sight):
                     u,v = along[keep],out[keep]
                     if s.get("curve") and not court:
                         b.rounded.append((len(b.faces),xy,axes.T@np.diag([w**-2,d**-2])@axes))
+                    wetted.append((len(b.faces),keep,rain[keep],None))
+                    b.damp.append(wetted[-1][:1]+wetted[-1][2:])
                     b.boards(wall,at[keep],low_+h/2,u,v,span[keep],0,h)
+                # A balcony sheds on the wall below it and splashes the one behind it.
+                for _,which,wet,_ in wetted: wet[ledges[which],:2] = 1
+                for _,which,wet,_ in above.get(n_,()):
+                    if len(which)==len(ledges): wet[ledges[which],2:] = 1
+                above[n_] = wetted
         # Damp reaches the first storey. Only rooted climbers reach higher.
         if not index and s.get("years",1)<0: start_face = len(b.faces)
     # Draw the same section round every outline, including the eaves of the court.
@@ -850,7 +872,7 @@ class Blocks:
         self.street_z = self.limit = self.banks = None
         self.units,self.weeds,self.waits = {},[],[]
         self.models,self.marks,self.sites = models or {},[(0,0,"")],{}
-        self.smooth,self.rounded,self.baked = [],[],[]
+        self.smooth,self.rounded,self.baked,self.damp = [],[],[],[]
         self.signs,self.kept,self.roofs,self.lights,self.steam = [],[],[],[],[]
         self.roots,self.folk,self.glows,self.windows,self.houses = [],[],[],[],[]
         self.fronts,self.known = [(0,0,0,0,0,0)],{}
@@ -1011,6 +1033,12 @@ class Blocks:
         finish[timber,:,4] = (np.ptp(p[timber,:,2],axis=1)>np.linalg.norm(p[timber,1,:2]-p[timber,0,:2],axis=1))[:,None]
         for i,(a,c) in units:
             finish[offsets[i-1]:offsets[i],:,4] = a+4096*c
+        for i,outer,inner in self.damp:
+            # Water at the four corners of a bay and of the hole in it. It decides where paint and render let go.
+            row_ = np.stack((outer,np.roll(outer,-1,1),np.roll(inner,-1,1),inner),2).reshape(-1,4) if inner is not None else outer
+            part = finish[offsets[i]:offsets[i+1]]
+            far = (int(look[offsets[i],4])>>7&31)==29                  # the address of its material stands before the point
+            part[:,:,3] = part[:,:,3]+.02+.9*row_ if far else 2+row_
         for i,xy,matrix in self.rounded:
             lo,hi = offsets[i:i+2]
             normals[4*lo:4*hi,:2] = norm((p[lo:hi,:,:2]-xy)@matrix).reshape(-1,2)

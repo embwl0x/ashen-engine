@@ -1451,7 +1451,7 @@ void main() {
     int id = (masonry&15)==13 ? 0 : (masonry>>7)&31;       // a car says something else there
     if (id>0 && id<30 && (masonry&15)!=3 && footprint<.14) {
         if (id==29) id = int(vFinish.x);
-        Matter skin = coreMatter(pieces,curves,id,vLocal,footprint,n.z,0.,climate,-1.);
+        Matter skin = coreMatter(pieces,curves,id,vLocal,footprint,n.z,0.,climate,-1.,-1.);
         float detail = 1.-smoothstep(.054,.14,footprint);
         base *= mix(vec3(1),skin.color/(((masonry>>7)&31)==29 ? vec3(.46) : max(vec3(.035),ROW(id,1).xyz)),detail);
         n = reliefNormal(n,px,py,detail*skin.slope);
