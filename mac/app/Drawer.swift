@@ -110,7 +110,7 @@ final class Drawer: ObservableObject {
             guard let take = Reader.alone(path) else { return nil }
             return Item(id: path, title: Reader.plain(name), detail: take.isFilm ? length(take.seconds)+", "+Words.ago(date) : Words.ago(date), kind: take.isFilm ? .film : .picture, date: date, front: take)
         }
-        if ["py", "json"].contains(kind) {
+        if Reader.scenes.contains(kind) {
             guard Reader.isScene(path) else { return nil }
             return Item(id: path, title: Reader.plain(name), detail: Words.ago(date), kind: .scene, date: date)
         }
@@ -121,9 +121,9 @@ final class Drawer: ObservableObject {
         }
         let inside = Reader.list(path).filter { !$0.hasSuffix(".notes.json") }
         func count(_ kinds: Set<String>) -> [String] { inside.filter { kinds.contains(($0 as NSString).pathExtension.lowercased()) } }
-        let films = count(Reader.movies), pictures = count(Reader.pictures), scenes = count(["py"])
+        let films = count(Reader.movies), pictures = count(Reader.pictures)
         let deeper = inside.contains { one in Reader.stamp(path+"/"+one+"/receipt.json") != nil || Reader.stamp(path+"/"+one+"/film.json") != nil }
-        guard !films.isEmpty || !pictures.isEmpty || !scenes.isEmpty || deeper else { return nil }
+        guard !films.isEmpty || !pictures.isEmpty || deeper || count(Reader.scenes).contains(where: { Reader.isScene(path+"/"+$0) }) else { return nil }
         let front = (films.isEmpty ? pictures : films).max { (Reader.stamp(path+"/"+$0) ?? 0) < (Reader.stamp(path+"/"+$1) ?? 0) }
         let says = [(films.count, "film"), (pictures.count, "picture")].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)\($0.0 == 1 ? "" : "s")" }
         return Item(id: path, title: Reader.plain((path as NSString).lastPathComponent), detail: says.isEmpty ? Words.ago(date) : says.joined(separator: ", "), kind: .folder, date: date, front: front.flatMap { Reader.alone(path+"/"+$0) })

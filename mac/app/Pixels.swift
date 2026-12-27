@@ -13,11 +13,12 @@ enum Pixels {
             let asset = AVURLAsset(url: URL(fileURLWithPath: path))
             guard let track = asset.tracks(withMediaType: .video).first else { return (0, 0, 0) }
             let size = track.naturalSize.applying(track.preferredTransform)
-            return (Int(abs(size.width)), Int(abs(size.height)), asset.duration.seconds)
+            return (Int(abs(size.width)), Int(abs(size.height)), max(0, Running.seconds(asset.duration.seconds) ?? 0))
         }
         guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
               let p = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return (0, 0, 0) }
-        return (p[kCGImagePropertyPixelWidth] as? Int ?? 0, p[kCGImagePropertyPixelHeight] as? Int ?? 0, 0)
+        let wide = p[kCGImagePropertyPixelWidth] as? Int ?? 0, high = p[kCGImagePropertyPixelHeight] as? Int ?? 0
+        return p[kCGImagePropertyOrientation] as? Int ?? 1 > 4 ? (high, wide, 0) : (wide, high, 0)          // it lies on its side in the file
     }
 
     /// A picture no larger than `side` dots on its longer side, decoded and ready to show.

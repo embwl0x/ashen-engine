@@ -217,7 +217,7 @@ final class Room: NSView, NSMenuItemValidation {
     @objc func chooseFile() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
-        panel.allowedContentTypes = [.movie, .image, .pythonScript, .json]
+        panel.allowedContentTypes = Reader.types
         panel.prompt = "Open"
         panel.message = "Choose a movie, a picture or a scene, or a folder to see everything in it."
         panel.directoryURL = Folder.work.map { URL(fileURLWithPath: $0) }
@@ -1386,6 +1386,6 @@ final class Room: NSView, NSMenuItemValidation {
     }
     private func dropped(_ sender: NSDraggingInfo) -> String? {
         guard looks.step == nil, let url = (sender.draggingPasteboard.readObjects(forClasses: [NSURL.self]) as? [URL])?.first else { return nil }
-        return url.hasDirectoryPath || Reader.movies.union(Reader.pictures).union(["py", "json"]).contains(url.pathExtension.lowercased()) ? url.path : nil
+        return url.hasDirectoryPath || Reader.opens(url.path) ? url.path : nil
     }
 }

@@ -89,7 +89,7 @@ final class Library {
             let up = (path as NSString).deletingLastPathComponent, name = (path as NSString).lastPathComponent, file = path
             if there(up+"/receipt.json") || there(up+"/film.json"),
                ["receipt.json", "film.json", "scene.json", "shot.py", "notes.json"].contains(name) || Library.read(up).contains(where: { $0.path == up && $0.media == file }) { path = up; return opened(&path) }
-            if ["py", "json"].contains((name as NSString).pathExtension.lowercased()) { return .scene }
+            if Reader.scenes.contains((name as NSString).pathExtension.lowercased()) { return .scene }
         }
         let asked = path
         var found: [Take] = takes.values.joined().filter { $0.path == asked || $0.media == asked }
@@ -121,7 +121,7 @@ final class Library {
 
     private func isNear(_ root: String) -> Bool { root == watched || root == home || !roots.contains(root) }
 
-    private var index: URL { Library.cache.appendingPathComponent("index-\(home.hashValueStable).plist") }
+    private var index: URL { Library.cache.appendingPathComponent("takes-\(home.hashValueStable).plist") }
 
     /// The folder and its worktrees, as git itself keeps them.
     private func find() {
