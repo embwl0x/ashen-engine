@@ -1551,11 +1551,18 @@ using namespace metal::raytracing;
 // The geometry index of a hit is the object's place in the draw order. With many copies
 // of a mesh the structure lists objects instead, and that place is the instance index.
 #if ASHEN_COPIES
-typedef instance_acceleration_structure CoreWorld;
+typedef instance_acceleration_structure CoreTree;
 typedef intersection_query<triangle_data,instancing> CoreQuery;
 #else
-typedef primitive_acceleration_structure CoreWorld;
+typedef primitive_acceleration_structure CoreTree;
 typedef intersection_query<triangle_data> CoreQuery;
+#endif
+// A kernel has one search for all its rays. With one for every place that sends some, a kernel with several of them
+// lost a few rays now and then, other ones in every run.
+#if ASHEN_KERNEL
+struct CoreWorld { CoreTree tree; thread CoreQuery *search; };
+#else
+typedef CoreTree CoreWorld;
 #endif
 struct CoreMet { intersection_type type; uint geometry_id, primitive_id; float distance; float2 triangle_barycentric_coord; };
 
@@ -1565,8 +1572,13 @@ inline CoreMet coreMeet(ray r, CoreWorld world) {
     intersection_params how;
     how.assume_geometry_type(geometry_type::triangle);
     how.force_opacity(forced_opacity::opaque);
+#if ASHEN_KERNEL
+    thread CoreQuery &q = *world.search;
+    q.reset(r,world.tree,how);
+#else
     CoreQuery q;
     q.reset(r,world,how);
+#endif
     q.next();
 #if ASHEN_COPIES
     const uint object = q.get_committed_instance_id();
@@ -1806,12 +1818,15 @@ using Layers = texture2d<float,access::read>;
 inline float4 layer(Layers a, uint2 p, uint k=0) { return a.read(p); }
 #endif
 
+#if ASHEN_KERNEL
 kernel void coreIndirect(Layers surface [[texture(0)]],
                          texture2d<float,access::write> incoming [[texture(1)]], CoreShadow shadow [[texture(2)]],
                          Layers face [[texture(3)]], constant uint4 &grid [[buffer(0)]],
-                         constant CoreView &view [[buffer(1)]], CoreWorld world [[buffer(2)]],
+                         constant CoreView &view [[buffer(1)]], CoreTree placed [[buffer(2)]],
                          const device CoreObject *mesh [[buffer(3)]], const device CoreLamp *tree [[buffer(5)]],
                          uint2 cell [[thread_position_in_grid]]) {
+    CoreQuery search;
+    const CoreWorld world = {placed,&search};
     uint2 p = min(cell*grid.z+grid.xy,uint2(view.viewportAndFlags.xy)-1);
     float4 hit = layer(surface,p);
     float3 sum = 0;
@@ -1903,6 +1918,7 @@ kernel void coreIndirect(Layers surface [[texture(0)]],
     }
     incoming.write(float4(min(sum,65504.f),1),cell);
 }
+#endif
 #endif
 
 // Small glowing things are sought by drawing a point on one of them, and big ones are found by
@@ -3794,6 +3810,7 @@ fragment void leafDepth(CoreVaryings in [[stage_in]]) {
     if (in.finish.z < .19f && cutLeaf(in.finish,fwidth(in.finish.xy)) <= 0.f) discard_fragment();
 }
 #endif
+#if !ASHEN_KERNEL                                                // a kernel holds its rays another way and has no use for this
 fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
                             constant CoreView &view [[buffer(1)]],
                             CoreShadow shadow [[texture(0)]],
@@ -4727,10 +4744,12 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
 #endif
 }
+#endif
 
 // Dust in the air shows the light on its way: beams under a lamp, shafts of sun past
 // a window frame. Each sample looks at one place on the way for every light. The
 // places move along through the exposure and add up to the whole beam.
+#if ASHEN_KERNEL
 kernel void coreAir(
 #if ASHEN_MANY
                     depth2d_ms<float,access::read> depth [[texture(0)]],
@@ -4741,10 +4760,14 @@ kernel void coreAir(
                     CoreShadow shadow [[texture(2)]],
                     constant CoreView &view [[buffer(1)]],
 #if ASHEN_RT
-                    CoreWorld sceneAS [[buffer(2)]], const device CoreObject *mesh [[buffer(3)]],
+                    CoreTree placed [[buffer(2)]], const device CoreObject *mesh [[buffer(3)]],
 #endif
                     uint2 at [[thread_position_in_grid]]) {
     if (at.x >= image.get_width() || at.y >= image.get_height()) return;
+#if ASHEN_RT
+    CoreQuery search;
+    const CoreWorld sceneAS = {placed,&search};
+#endif
     const float thick = .03f*view.room.y;
     const float2 size = view.viewportAndFlags.xy, ndc = (float2(at)+.5f)/size*float2(2.f,-2.f)+float2(-1.f,1.f);
     const int looks = view.shutter.w > 8.f ? 1 : view.shutter.w > 2.f ? 4 : 16;
@@ -4839,6 +4862,7 @@ kernel void coreAir(
     NAT_AIR
     image.write(c,at);
 }
+#endif
 
 #if ASHEN_FILM
 // A film lights each moment once, with one point in each pixel. Every point knows where its surface goes next, so it
