@@ -325,7 +325,7 @@ def sewn(key,style,color):
 def costume(key,style,color):
     """Gives draw(), which puts the clothes on a body as it stands, where the eyes are in the head, and what cloth needs to fall."""
     from .cast.cut import neckline, seen
-    from .cast.drape import trimmed
+    from .cast.drape import layered, trimmed
     from .human import EYES
     b = once(player,key)
     opts = json.loads(style)
@@ -358,9 +358,7 @@ def costume(key,style,color):
         spin = np.concatenate((p.frames,np.eye(3)[None],(b.skin@p.frames.reshape(-1,9)).reshape(-1,3,3)[::-1])).astype("f4")[bone[some]]
         at = np.concatenate((list(p.joints.values()),[[0,0,0]],p.points[::-1]))[bone[some]]
         return np.einsum("ijk,ik->ij",spin,offset[some])+at,np.einsum("ijk,ik->ij",spin,n0[some])
-    layers = {}
-    for panel in panels: layers.setdefault(panel[2]["_layer"],[]).append(panel)
-    layers = [trimmed(parts,v,WEAVE)[::2] for _,parts in sorted(layers.items())]
+    layers = [trimmed(parts,v,WEAVE)[::2] for parts in layered(panels)]
     drawn = [back[own] for own,_ in layers]
     hem = next((np.unique(back[a:last]) for a,_,panel,*_,last in panels if "length" in panel and panel.get("flare")),()) if opts.get("coat") else ()
     home = place[:3]+[0,0,.01*EYES*place[3]]-b.joints["head"]

@@ -397,6 +397,13 @@ class Crowd:
                     else: asked.append((visible,frames,divmod(k,4) if made else k,period,phase,dye))
             # Whoever stands near takes far longer than one that may lie on the disk. The crew judges a list by its first, so they are two.
             keys = [frames.key(*seen) for _,frames,seen,*_ in asked if callable(frames)]
+            # Whoever soon comes twice as near, goes twice as far or leaves the picture gets ready with many others, not alone
+            # when it is time. For a few that is not worth waking anybody.
+            near,far = (self.detail(start,turn,eye,None,fov,pixels*k).reshape(2,-1,self.count) for k in (2,.5))
+            for ids,frames,_,phase,_ in self.groups*(len(keys)>4):
+                if not callable(frames) or phase is None: continue
+                for (a,c),(b,_) in {(tuple(x),tuple(y)) for x,y in zip(near[:,:,ids].reshape(2,-1).T.tolist(),far[:,:,ids].reshape(2,-1).T.tolist())}:
+                    keys += [key for j in range(max(1,a),b+1) for head in range(max(2,c),4) if (key:=frames.key(j,head))[-1] and key not in keys]
             for far in (True,False): every(players.level,[key for key in keys if key[-1]==far])
             for visible,frames,seen,period,phase,dye in asked:
                 poses = frames(*seen) if callable(frames) else frames[seen]

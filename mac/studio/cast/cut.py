@@ -80,6 +80,19 @@ def closed(tuck,band,blend,mean,tri,p,n):
         n[i,band] = norm(n[i,band]+blend*(norm(normal+mean@normal)-n[i,band])+[0,0,1e-6])     # a folded point keeps a side
 
 
+def ground_of(points,sharp,cell=.4,far=24):
+    """How high something lies that comes down on points, at any x and y. A round tip rests on them, the wider the less sharp."""
+    low = points[:,:2].min(0)-far*cell
+    y,x = ((points[:,:2]-low)/cell).round().astype(int).T
+    field = np.full((y.max()+far+1,x.max()+far+1),-1e3)
+    np.maximum.at(field,(y,x),points[:,2])
+    # A round tip is a parabola each way, one after the other.
+    drop = (np.arange(-far,far+1)*cell)**2/sharp
+    for _ in range(2):
+        field = np.max([np.roll(field,k-far,0)-d for k,d in enumerate(drop)],0).T
+    return lambda q:map_coordinates(field,((q-low)/cell).T,order=1,mode="nearest")
+
+
 def tailor(w,b,j,head,names):
     from ..head import cut as traced, face
     from ..hair import comb
@@ -290,8 +303,11 @@ def tailor(w,b,j,head,names):
             h = np.clip(h+((cloud-center)*np.cross(x,y)).sum(1),0,knots[-1])
         center,x,y = axes(h)
         dx,dy = (((cloud-center)*v).sum(1) for v in (x,y))
-        reach = dx[:,None]*np.sin(TURN)-dy[:,None]*np.cos(TURN)
-        def tape(l): return *axes(l),np.stack([(reach-(h-k)[:,None]**2/(near*scale)).max(0) for k in np.clip(l,0,knots[-1])])
+        # What lies within a few millimetres counts as one height.
+        order = np.argsort(h)
+        step,first = np.unique((h[order]*3).round(),return_index=True)
+        reach = np.maximum.reduceat((dx[:,None]*np.sin(TURN)-dy[:,None]*np.cos(TURN))[order],first)
+        def tape(l): return *axes(l),np.stack([(reach-(step/3-k)[:,None]**2/(near*scale)).max(0) for k in np.clip(l,0,knots[-1])])
         return knots[-1],tape
 
     def ring(center,x,y,reach,u,start=0,side=1):
@@ -455,9 +471,8 @@ def tailor(w,b,j,head,names):
             high = cloud[:,2]-((abs(cloud[:,0])-x[:,None])**2)/(3*scale)
             i = high.argmax(1)
             return high.max(1)+.3*scale,cloud[i,1]
-        def face(x,h,way):
-            # A row at a time, or a chest takes a gigabyte.
-            return way*(np.stack([(way*cloud[:,1]-((cloud[:,0]-x[:,None])**2+(cloud[:,2]-h[:,None])**2)/(5*scale)).max(1) for x,h in zip(x,h)])+.4*scale)
+        fronts = {way:ground_of(cloud[:,[0,2,1]]*[1,1,way],5*scale) for way in (-1,1)}
+        def face(x,h,way): return way*(fronts[way](np.stack((x,h),-1).reshape(-1,2)).reshape(x.shape)+.4*scale)
         up = max(8,round((shoulder+5*scale-low-rise)/PITCH))
         # The shoulder seam is one clean line from the neck to the bone.
         over = np.linspace(nape,tip,24)
@@ -563,7 +578,7 @@ def tailor(w,b,j,head,names):
         if buttoned: seams.append((grid[:,0],LEFT,grid[:,-1],RIGHT))
         cut_panel(stand,*sewn(stand),None,dict(plain,_hems=(),_sides=() if buttoned else (0,-1)),a,a,False,seams,lambda every:(thin(every,0,m//2,m-1),cols(every)),layers=2)
         # The fall comes down outside the stand and then lies on the shoulders. Both are pressed into that shape.
-        below = np.concatenate([x for part,x in laid if part==0])
+        height = ground_of(np.concatenate([x for part,x in laid if part==0]),1.2*scale)
         front = np.clip(np.linspace(1,-1,n)*np.where(np.arange(n)<n//2,1,-1),0,1)[:,None]**4
         side = np.where(np.arange(n)<n//2,1,-1)[:,None]
         out = norm(way*[1,1,.2])
@@ -574,7 +589,7 @@ def tailor(w,b,j,head,names):
         rows_ = [top_]
         for i in range(1,h):
             q0 = rows_[-1]+step*norm(out*((.55 if i<3 else .12)+hood/depth*(1.1-1.7*i/h))+[0,0,-1]+side*front*[.42,0,0])
-            ground = np.array([(below[:,2]-((below[:,:2]-q)**2).sum(1)/(1.2*scale)).max() for q in q0[:,:2]])+.6*scale
+            ground = height(q0[:,:2])+.6*scale
             # One smooth line, as shears cut it.
             lift_ = gaussian_filter1d((ground-q0[:,2]).clip(0),4)[:,None]
             q0 = q0+lift_*[0,0,1]+np.minimum(lift_,step)*out*[1,1,0]*.8
@@ -656,8 +671,9 @@ def tailor(w,b,j,head,names):
 
     def onto(p,r,c,lift,dye,edge=0,out=None,**kw):
         """A second layer sewn on to rows r and columns c of a piece, as thick as lift, with a line of thread inside its edge."""
-        r,c = np.asarray(r),np.asarray(c)
         if len(r)<2 or len(c)<2: return
+        # It is woven as closely as what it is sewn to.
+        r,c = (np.asarray(k)[thin((1,2,3,3)[j],0,len(k)-1)] for k in (r,c))
         out = (out_of(p) if out is None else out)[r][:,c]
         piece = p[r][:,c]+out*lift
         # Down to the cloth below it all around.
@@ -802,8 +818,8 @@ def tailor(w,b,j,head,names):
         height = shoes["shoe"]
         sole,heel = shoes.get("sole",1.65 if height else 0),shoes.get("heel",.85 if height else 0)
         dye,rubber = shoes.get("color","#413234"),shoes.get("rubber","#292329")
-        a = np.linspace(0,2*np.pi,55)[None]
-        u = np.linspace(0,1,19)[:,None]
+        a = np.linspace(0,2*np.pi,(55,55,28,28)[j])[None]
+        u = np.linspace(0,1,(19,19,13,13)[j])[:,None]
         y = high[1]+1-u*(np.ptp(foot[:,1])+2.8)
         x = (low[0]+high[0])*.5
         r = (.5*np.ptp(foot[:,0])+.6)*np.maximum(.002,1-(2*u-1)**6)**.5*(.86+.15*u)
@@ -971,8 +987,8 @@ def tailor(w,b,j,head,names):
     hair = comb(w,m,head)
     # What cloth meets of the head and the neck is the same from near and far.
     take,t = traced(2,False)
-    p = m["_vault"][np.minimum(take,len(m["_vault"])-1)]-[0,0,human.EYES]
-    some = (take<len(m["_vault"]))&(p[:,2]-.32*p[:,1]>-14)
+    p = m["_bare"][np.minimum(take,len(m["_bare"])-1)]-[0,0,human.EYES]
+    some = (take<len(m["_bare"]))&(p[:,2]-.32*p[:,1]>-14)
     crown = ((p*reach+home)[some]*.01,clay.normals(p,t)[some])
     if hair is not None and head>=2:
         # Far away the hair is part of the figure. Everybody with this cut shares it and brings a dye.

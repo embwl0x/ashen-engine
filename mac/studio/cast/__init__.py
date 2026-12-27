@@ -10,6 +10,7 @@ from scipy.spatial.transform import Rotation
 
 from .. import clay, body, head as faces, face as features, hair, human, sculpt
 from ..crew import once
+from ..once import lasting
 from ..sculpt import Figure, rotate, norm
 from .people import PEOPLE, PATTERN, row, person, garment
 from ..hair import HAIR
@@ -272,6 +273,12 @@ def tread(w):
     return np.array([b-a],float)*5
 
 
+def plainly(w,pace):
+    """Somebody whose hair takes its dye from the instance, so many share what is made."""
+    if "ink" in w["hair"]: w = dict(w,hair={k:v for k,v in w["hair"].items() if k!="ink"}|dict(tone=[.055,.037,.029]),step=pace[2]*.5)
+    return w
+
+
 class Loop:
     """One person's move, made as finely as it is seen, with its seconds and its step."""
     def __init__(self,style,move,pace):
@@ -279,12 +286,7 @@ class Loop:
         self.own = style,move,pace
         self.period,self.step = pace[1],pace[2] if move in ("walk","run") and not w.get("moves") else 0
         self.alone = bool(w.get("moves") or any(k in w for k in ("mouth","feel","speech","look")) or any("sculpture" in q for q in w["wear"]))
-        if "ink" in w["hair"]:
-            # The distant ribbon takes its dye from the instance. Share the same bake.
-            w["hair"]["tone"] = [.055,.037,.029]
-            del w["hair"]["ink"]
-            w["step"] = pace[2]*.5
-        self.far = json.dumps(w),move,pace
+        self.far = json.dumps(plainly(w,pace)),move,pace
 
     def key(self,j,head,seed=None):
         """What level() needs. Far away people who dress alike ask for the same."""
@@ -296,12 +298,14 @@ class Loop:
 
 def level(key):
     """A figure for each key of a move. The first carries what stays awake in between."""
-    if not key[-1]: return posed(*key)
+    if not key[-1]: return once(near,*key)
     # A material's number is this process's own, so what was kept hangs on it.
     w = json.loads(key[0])
     made = [cloth(q|part).get("surface") for q in w["wear"] for part in ({},*q.get("panels",()))]+[w["skin"].get("made")]
     def pack():
-        p,n,s,t = posed(*key)
+        # What lies further away is the same, only thinner. So both are made together.
+        j = key[3]
+        p,n,s,t = once(posed,*key[:3],min(j,2),*key[4:])[max(0,j-2)]
         size = np.abs(p).max()/32767
         return np.rint(p/size).astype("i2"),size,np.rint(n*127).astype("i1"),s,t.astype("u2" if len(s)<2**16 else "u4")
     p,size,n,s,t = kept((key,[recipe(q) for q in made if q]),"pznst",pack)
@@ -374,13 +378,14 @@ def carried(b,v,transforms):
     return p,n
 
 
-def posed(style,move,pace,j,head,seed,shared):
-    """Tailor one person and take them through the whole move. For a shared loop it gives the arrays alone."""
-    w,(beat,period,stride) = json.loads(style),pace
-    actions,track,height = w.get("moves"),w.get("pose"),w["height"]
-    step = stride if not actions and move in ("walk","run") else 0
+def acted(style,move,pace,seed):
+    """The body of a person, its poses through a move, how far it has come at each, and the way of every joint. The same for
+    every distance, so all of them wear the one cloth."""
+    w = json.loads(style)
     person = w if seed is None else dict(w,seed=seed)
-    # One body and one set of keys for every distance, so all of them wear the one cloth.
+    (beat,period,stride) = pace
+    actions,track = w.get("moves"),w.get("pose")
+    step = stride if not actions and move in ("walk","run") else 0
     b = figure(person,1080)
     keys = int(np.ceil(period*30))+1 if actions else max(14 if step else 8,2*len(track) if isinstance(track,list) else 0)
     frames,travel = [],[]
@@ -412,26 +417,66 @@ def posed(style,move,pace,j,head,seed,shared):
             A = np.array([rotate(*(np.array(g["swing"])*np.sin(a+np.radians(g.get("phase",0))))) for a in np.arange(keys)*2*np.pi/keys])
             extra.append(np.dstack((A,at-A@at)))
     transforms = np.concatenate((transforms,np.stack(extra,1)),1).astype("f4")
-    # The farthest is cut like the one before it and thinned below. Cut as coarsely as it is seen it would lose its shoulders.
-    v,t,panels,hair,play,place,bodyids,throat,screen,crown = tailor(person,b,min(j,2),head,BONES)
+    return b,frames,travel,transforms
+
+
+@lasting
+def folds(style,move,pace,seed,weave):
+    """How the clothes of a person fall through a whole move, off the place where skin alone would take them. They hang once,
+    and whoever looks from further away takes his stitches from the same folds. Gives one film for each layer of cloth."""
+    w = json.loads(style)
+    person = w if seed is None else dict(w,seed=seed)
+    b,frames,_,transforms = once(acted,style,move,pace,seed)
+    v,_,panels,*_,crown = tailor(person,b,weave-1,1,BONES)
+    keys,period = len(frames),pace[1]
+    wind = np.array(w.get("wind",[0,0]))+[0,pace[2]/period if not w.get("moves") and move in ("walk","run") else 0]
+    if w.get("moves"):
+        parts = [drape.stretch(b,v,panels,crown,frames.__getitem__,lambda bodies,ids:carried(b,v[ids],turned(b,bodies)),lambda i:wind,k,keys-1,weave)
+                 for k in range(max(1,-(-(keys-1)//drape.LONG)))]
+        layers = [(one[0][0],np.concatenate([q[1][k>0:] for k,q in enumerate(one)])) for one in zip(*parts)]
+    else:
+        bodies = drape.dressing(b,frames[0],7)
+        layers = drape.dress(b,v,panels,crown,bodies+frames,lambda ids:carried(b,v[ids],np.concatenate((turned(b,bodies),transforms[:,:len(b.joints)]))),
+                             np.arange(keys+1)*period/keys,wind,weave,True,7)
+    out = []
+    for parts,film,*_ in layers:
+        off = film-carried(b,v[drape.picked(parts,v,weave)],transforms)[0]
+        size = abs(off).max()/32767
+        out.append((np.rint(off/size).astype("i2"),np.float32(size)))
+    return out
+
+
+def worn(style,move,pace,seed):
+    """What the folds of somebody's clothes hang on. Nobody's hair or face does, and whoever walks is alike with every seed."""
+    w = plainly(json.loads(style),pace)
+    return json.dumps(w),move,pace,None if move in ("walk","run") and not w.get("moves") else seed
+
+
+@lasting
+def near(*key):
+    """Somebody who is seen from close by, for the next command too."""
+    return posed(*key)
+
+
+def posed(style,move,pace,j,head,seed,shared):
+    """Tailor one person and take them through the whole move. For a shared loop it gives the arrays alone, as
+    fine as asked for and, from afar, thinned once more."""
+    w = json.loads(style)
+    actions,height = w.get("moves"),w["height"]
+    person = w if seed is None else dict(w,seed=seed)
+    own = worn(style,move,pace,seed)
+    b,frames,travel,transforms = once(acted,*own)
+    keys = len(frames)
+    v,t,panels,hair,play,place,bodyids,throat,screen,crown = tailor(person,b,j,head,BONES)
     p,n = carried(b,v,transforms)
     for a,f in enumerate(frames):
         p[a,:len(bodyids)],n[a,:len(bodyids)] = f.points[bodyids],f.normals[bodyids]
     if panels:
         # As closely woven as it is seen.
-        weave = (1,2,3,3)[j]
-        wind = np.array(w.get("wind",[0,0]))+[0,step/period]
-        if actions:
-            parts = [drape.stretch(b,v,panels,crown,frames.__getitem__,lambda bodies,ids:carried(b,v[ids],turned(b,bodies)),lambda i:wind,k,keys-1,weave)
-                     for k in range(max(1,-(-(keys-1)//drape.LONG)))]
-            layers = [(one[0][0],np.concatenate([q[1][k>0:] for k,q in enumerate(one)])) for one in zip(*parts)]
-        else:
-            bodies = drape.dressing(b,frames[0],7)
-            way = carried(b,v,turned(b,bodies))
-            layers = drape.dress(b,v,panels,crown,bodies+frames,lambda ids:[np.concatenate((x[:,ids],y[:,ids])) for x,y in zip(way,(p,n))],
-                                 np.arange(keys+1)*period/keys,wind,weave,True,7,keep=not shared)
-        for one,film,*_ in layers:
-            own,_,lie = drape.trimmed(one,v,weave)
+        weave,hung = j+1,min(2,j+1)
+        for parts,(film,size) in zip(drape.layered(panels),once(folds,*own,hung)):
+            film = drape.taken(parts,v,hung,weave,film*size+p[:,drape.picked(parts,v,hung)])
+            own,_,lie = drape.trimmed(parts,v,weave)
             p[:,own],n[:,own] = lie(film,n[:,own[:film.shape[1]]])
     close = neckline(b,bodyids,t,throat,height)
     close(p,n)
@@ -443,15 +488,15 @@ def posed(style,move,pace,j,head,seed,shared):
         if screen: screen = back[screen].tolist()
     if shared:
         surface = v[:,[6,7,8,10,11,12]].copy()
-        if j>=2:
-            # Keep pieces apart when two layers would land in one cell. Closer by only skin and shoes are that coarse, and what is sewn on half as much.
-            cells = np.where(v[:,2:3]<.1*height,.031,.068)
-            if j==2:
-                cells = np.where((np.arange(len(v))<len(bodyids))|(v[:,12]==-6)&(v[:,2]<.1*height),.024,.0005)[:,None]
-                for _,end,*_,last in panels: cells[back[end-1]+1:back[last-1]+1] = .012
-            own,_,t = cluster(v[:,:3]+np.column_stack((v[:,6]*4,v[:,12],np.zeros(len(v)))),v[:,3:6],t,cells*height/1.7)
-            p,n,surface = p[:,own],n[:,own],surface[own]
-        return p,n,surface,t
+        if j<2: return [(p,n,surface,t)]
+        # Keep pieces apart when two layers would land in one cell. Closer by only skin and shoes are that coarse, and what is sewn on half as much.
+        cells = np.where((np.arange(len(v))<len(bodyids))|(v[:,12]==-6)&(v[:,2]<.1*height),.024,.0005)[:,None]
+        for _,end,*_,last in panels: cells[back[end-1]+1:back[last-1]+1] = .012
+        out = []
+        for cells in (cells,np.where(v[:,2:3]<.1*height,.031,.068)):
+            own,_,corners = cluster(v[:,:3]+np.column_stack((v[:,6]*4,v[:,12],np.zeros(len(v)))),v[:,3:6],t,cells*height/1.7)
+            out.append((p[:,own],n[:,own],surface[own],corners))
+        return out
     kinds = np.where((v[:,12]<-8.5)&(v[:,12]>-12),np.rint(-v[:,12]),21).astype(int)
     order = np.argsort(-kinds,kind="stable")
     back = np.empty_like(order)
