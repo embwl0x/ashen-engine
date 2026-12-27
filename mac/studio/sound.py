@@ -189,7 +189,11 @@ def for_picture(name, data):
 
 def plan(args, seconds, default="auto", original=False, *, weather=False):
     data = {k:v for k,v in args.items() if k in OPTIONS or k in LOCAL}
-    data.setdefault("soundtrack","effects" if any(data.get(k) for k in ("parts","cues","clips","dialogue")) else default)
+    own = any(data.get(k) for k in ("parts","cues","clips","dialogue"))
+    data.setdefault("soundtrack","effects" if own else default)
+    # A track can be any words, but these ask for no music, not for music about nothing.
+    if isinstance(data["soundtrack"],str) and data["soundtrack"].strip().lower() in ("none","no","no music","no score","nothing","silence","silent","without music"):
+        data["soundtrack"] = "effects" if len(data)>1 else "off"
     made = [c for c in data.get("cues",[]) if isinstance(c,Made)]
     asked = {k:[c for c in v if not isinstance(c,Made)] if isinstance(v,list) else v for k,v in data.items()}
     validate({k:v for k,v in asked.items() if v!=[] or data[k]==[]},record({**OPTIONS,**LOCAL}),"sound")
