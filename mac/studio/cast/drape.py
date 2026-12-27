@@ -128,7 +128,7 @@ def fall(panels,seams,home,mat,skin,every,plan,pace,wind,floor,over,begin=None,o
     drag = 1-np.exp(-4/mat.get("weight",1)/rate)
     load = np.array([[0]*4,[min(.1,bend*spare/(weight*pitch**4)),.05/every,12/rate,drag],
                      [.0025+.01*mat.get("thickness",.14),mat.get("friction",.3),floor,.04*mat.get("stretch",.08)],
-                     [n,points.shape[1],min(max(.01,.01*mat.get("thickness",.14)),1.1*pitch),max(.02,2.5*pitch)**2],[9.81*spare,0,0,0]],"f4")
+                     [n,points.shape[1],min(max(.01,.01*mat.get("thickness",.14)),1.1*pitch),max(.02,2.5*pitch)**2],[9.81*spare,mat.get("wound",0),0,0]],"f4")
     def share(x): return 1-(1-np.asarray(x))**every
     rows = np.zeros((len(plan),8),"i4")
     for row,(a,b,long,to,slip,*follow) in zip(rows,plan):
@@ -425,8 +425,9 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
                 i = i[np.arange(len(met)),(d+.08*((skin[1][0][i]*held[:,None,3:6]).sum(2)<0)).argmin(1)]
                 near[0][met] = i
             grids = [(q.reshape(g[0].shape),*g[1:]) for q,g in zip(np.split(laid,ends[:-1]),grids)]
-        film,state = settle(grids,stitched(parts),home,cloth(parts[0][2]),(*skin,near),times,wind,repeat,lead,low,going=None if repeat else going[lead:,0],
-                            start=start and start[k][-1],onto=onto and onto[k][-2]-going[-1-OVER:],weave=weave,keep=keep,slip=not any("_flat" in part[2] for part in parts))
+        wound = any("_flat" in part[2] for part in parts)
+        film,state = settle(grids,stitched(parts),home,dict(cloth(parts[0][2]),wound=int(wound)),(*skin,near),times,wind,repeat,lead,low,going=None if repeat else going[lead:,0],
+                            start=start and start[k][-1],onto=onto and onto[k][-2]-going[-1-OVER:],weave=weave,keep=keep,slip=not wound)
         done.append((parts,film+going[lead:],state))
         if len(layers)<2: break
         own,seams,lie = trimmed(parts,v,weave)
@@ -521,41 +522,48 @@ def trimmed(parts,v,weave):
         x = norm(x-(x*up).sum(-1,keepdims=True)*up)
         return np.stack((x,np.cross(up,x),up),-2)
     if len(trim):
-        # Each stitch keeps its place in the frame of the cloth around it.
-        rest = v[ids,:3]
-        F = frames(rest[None],v[None,ids,3:6])[0]
-        many = 24//weave
-        ends = np.cumsum([q[0].size//3 for q in pieces])
+        # Whatever is sewn on knows the spot between four threads where it is, and keeps its place in the frame of those.
+        F = frames(v[None,ids,:3],v[None,ids,3:6])[0]
+        flat = [v[a:b,:3].reshape(*part[0].shape[:2],3) for (a,b,*_),part in zip(parts,grids)]
+        where,spot = np.zeros(len(trim),int),np.zeros((len(trim),2))
         # What is folded over the rest carries nothing but its own edge.
-        here = np.concatenate([np.arange(b-q[0].size//3,b) for q,b,part in zip(pieces,ends,parts) if not part[2].get("_over")])
-        d,k = cKDTree(rest[here]).query(v[trim,:3],2*many)
-        i = here[k]
+        here = np.concatenate([np.stack((np.full(g.size//3,k),np.arange(g.size//3)),1) for k,(g,part) in enumerate(zip(flat,parts)) if not part[2].get("_over")])
+        looks = np.concatenate([v[a:b,3:6] for a,b,q,*_ in parts if not q.get("_over")])
+        cloud = np.concatenate([g.reshape(-1,3) for g,part in zip(flat,parts) if not part[2].get("_over")])
+        d,i = cKDTree(cloud).query(v[trim,:3],16)
         # The one it lies on counts, not the one that is as near but over or under that.
-        out = np.einsum("nkj,nkj->nk",v[trim,None,:3]-rest[i],F[i,2])
-        d = np.sqrt(d*d+15*out*out)
-        some = np.argsort(d,1)[:,:many]
-        d,i = (np.take_along_axis(x,some,1) for x in (d,i))
-        weights = 1/(d*d+d[:,:1]**2+1.e-7)**2
-        weights /= weights.sum(1,keepdims=True)
-        off = v[trim,None,:3]-rest[i]
-        for (a,_,q,pin,*_),(piece,*_),e in zip(parts,pieces,ends):
-            # An edge lies on its own piece, which is straight from thread to thread.
+        best = i[np.arange(len(i)),(d*d+15*((v[trim,None,:3]-cloud[i])*looks[i]).sum(2)**2).argmin(1)]
+        for k,((_,_,q,*_),g) in enumerate(zip(parts,flat)):
+            own = np.flatnonzero(here[best,0]==k)
+            y,x = np.divmod(here[best[own],1],g.shape[1])
+            away = v[trim[own],:3]-g[y,x]
+            dy,dx = (np.gradient(g,axis=m)[y,x] for m in (0,1))
+            yy,xy,xx = ((m*n).sum(1) for m,n in ((dy,dy),(dx,dy),(dx,dx)))
+            ay,ax = (away*dy).sum(1),(away*dx).sum(1)
+            rest = yy*xx-xy*xy+1e-16
+            where[own],spot[own] = k,np.stack((y+(ay*xx-ax*xy)/rest,x+(ax*yy-ay*xy)/rest),1)
+        for k,(_,_,q,*_) in enumerate(parts):
             first,at = q["_edge"]
-            if not len(at): continue
             own = np.searchsorted(trim,first)+np.arange(len(at))
+            where[own],spot[own] = k,at
+        i,weights = np.zeros((len(trim),4),int),np.zeros((len(trim),4))
+        off = v[trim,:3].copy()
+        first = 0
+        for k,(part,(piece,*_),g) in enumerate(zip(parts,pieces,flat)):
+            own = np.flatnonzero(where==k)
             def around(threads,columns):
-                k = [np.clip(np.searchsorted(t,x,side="right")-1,0,len(t)-2) for t,x in zip(threads,at.T)]
-                y,x = (np.clip((x-t[k])/(t[k+1]-t[k]),0,1) for t,x,k in zip(threads,at.T,k))
+                k = [np.clip(np.searchsorted(t,x,side="right")-1,0,len(t)-2) for t,x in zip(threads,spot[own].T)]
+                y,x = (np.clip((x-t[k])/(t[k+1]-t[k]),0,1) for t,x,k in zip(threads,spot[own].T,k))
                 k = k[0]*columns+k[1]
                 return np.stack((k,k+1,k+columns,k+columns+1),1),np.stack(((1-y)*(1-x),(1-y)*x,y*(1-x),y*x),1)
-            whole = [np.arange(l) for l in pin.shape]
-            k,u = around(whole,pin.shape[1])
-            off[own] = (v[trim[own],:3]-(v[a+k,:3]*u[:,:,None]).sum(1))[:,None]
-            k,u = around(q["_threads"][weave] if weave>1 else whole,piece.shape[1])
-            i[own],weights[own] = i[own,:1],0
-            i[own,:4],weights[own,:4] = e-piece.size//3+k,u
+            whole = [np.arange(l) for l in g.shape[:2]]
+            m,u = around(whole,g.shape[1])
+            off[own] -= (g.reshape(-1,3)[m]*u[:,:,None]).sum(1)
+            m,weights[own] = around(part[2]["_threads"][weave] if weave>1 else whole,piece.shape[1])
+            i[own] = first+m
+            first += piece.size//3
         weights = weights[None,:,:,None]
-        local = np.einsum("nkij,nkj->nki",F[i],off)
+        local = np.einsum("nkij,nj->nki",F[i],off)
         looks = np.einsum("nij,nj->ni",F[i[:,0]],v[trim,3:6])
     def lie(film,n):
         if len(film)>16: return tuple(map(np.concatenate,zip(*(lie(film[k:k+16],n[k:k+16]) for k in range(0,len(film),16)))))

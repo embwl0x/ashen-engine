@@ -894,12 +894,13 @@ def tailor(w,b,j,head,names):
         wide = way[:,2]
         met = (np.linalg.norm(line[:,None]-line,axis=2)<.45*(wide[:,None]+wide))&(far[:,None]-far>2*wide[:,None])
         # Each turn goes over the ones before.
-        over = (np.diff(met.astype(int),axis=1,prepend=0)>0).sum(1)*(section(way,np.linspace(0,1,40*legs))[1].max(1)+.4)
+        turn = (np.diff(met.astype(int),axis=1,prepend=0)>0).sum(1)
+        over = turn*(section(way,np.linspace(0,1,40*legs))[1].max(1)+.4)
         over = gaussian_filter1d(maximum_filter1d(over,9).astype(float),6)+.5*thick
         far = np.r_[0,np.linalg.norm(np.diff(lay(way,over+.5*legs*thick,plain,0),axis=0),axis=2).mean(1).cumsum()]
         m,n = (max(6,round(l/PITCH)+1) for l in (far[-1],way[:,3].max()))
         t,u = np.linspace(0,far[-1],m),np.linspace(0,1,n)
-        way,over = np.stack([np.interp(t,far,k) for k in way.T],1),np.interp(t,far,over)
+        way,over,turn = np.stack([np.interp(t,far,k) for k in way.T],1),np.interp(t,far,over),np.interp(t,far,turn)
         p = lay(way,over,*section(way,u))
         # Where it goes round it may be tucked in or sewn on. Its ends hang free.
         pin = np.zeros((m,n))
@@ -907,7 +908,8 @@ def tailor(w,b,j,head,names):
         held = np.rint(np.asarray(q.get("pins",[]))*(n-1)).astype(int)
         pin[np.ix_(around_,held)] = .1
         held = np.unique((0,*held,n-1))
-        flat = xyz(*np.broadcast_arrays((u-.5)*way[:,3:],t[:,None],0.))
+        # Which lies over which, in thousandths, so it does not count as a way on the table.
+        flat = xyz(*np.broadcast_arrays((u-.5)*way[:,3:],t[:,None],(np.minimum((u*legs).astype(int),legs-1)+legs*np.rint(turn)[:,None])*.001))
         weft = np.repeat(way[:,3:]/(n-1),n-1,1)
         # It is pulled snug, and a cord may draw in its lower edge.
         warp = np.full((m-1,n),.92*far[-1]/(m-1))*(1-(1-q.get("drawn",1))*np.exp(-((1-u)*way[:,3].max()/scale/5)**2))

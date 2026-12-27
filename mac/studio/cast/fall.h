@@ -19,10 +19,11 @@ typedef int int4 __attribute__((vector_size(16)));
 #define SHEET device float4 *state, device const int4 *beside, device const float4 *yarn, device const int4 *seam, \
     device int *at, device const float4 *skin, device const int *ring, device const float4 *home, device float4 *film, \
     constant float4 *load, constant int4 *tick, AT
+// home: where each point is held and how firmly, at every key. At the first one the place on the table, and in the pile
 // state: where the points are, now and next in turn, where they came from, likewise, and how far skin or a fold pushed them
 // load: how far the wind goes in a step and how much of the way out of the skin cloth goes in a step, bend smooth press drag, gap friction
 // floor give, points of the cloth and of the skin, room between folds and the square of how close on the table two points
-// still count as one place, what a change of pace of the place all is measured from does and how far out of the skin at most, weight
+// still count as one place, what a change of pace of the place all is measured from does and how far out of the skin at most, weight and whether it is wound
 // tick: offsets of this and the next state, the first of a list and the count of steps or what to do in a square, the two keys and the steps between them,
 // what an earlier round came to at those keys and how much of that to follow, in thousandths
 
@@ -95,9 +96,27 @@ CALL fall(SHEET) {
         near=r; best=k; away=d;
     }
     at[new_+i]=best;
+    float pile=best<0 ? 0 : (table[2]-home[best][2])*load[5][1];
+    if (abs(pile)>5.e-6f) {
+        // What was wound later lies on what was wound before, whichever way they met.
+        int s=at[i]<0 ? at[3*n+i] : at[i], t=at[best]<0 ? at[3*n+best] : at[best];
+        device const float4 *on=skin+2*int(load[3][1])*tick[1][0];
+        // Both of a pair go by one direction, and only where they lie on something. What hangs has no outer side.
+        float4 up=s<0 || t<0 ? p*0.f : (on[2*s+1]+on[2*t+1])*(pile>0 ? 1.f : -1.f), far=s<0 ? p : p-on[2*s];
+        up[3]=0;
+        float long_=sqrt(dot3(up,up)+1.e-14f);
+        up/=long_;
+        float high=dot3(away,up);
+        // Only where one is over the other, not beside it.
+        if (long_>1 && dot3(far,far)<3.6e-3f && near-high*high<gap*gap) {
+            near=max(0.f,high);
+            near*=near;
+            away=up;
+        }
+    }
     if (best>=0 && near<gap*gap) {
         near=sqrt(near+1.e-14f);
-        away/=near;
+        away/=sqrt(dot3(away,away)+1.e-14f);
         float out=.3f*(gap-near);
         // It holds on to itself as it does to what it lies on.
         float4 slide=p-state[P+i]-state[C+best]+state[P+best];
