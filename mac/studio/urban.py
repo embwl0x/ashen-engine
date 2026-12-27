@@ -3010,7 +3010,7 @@ def drive(scene,host,t,name,seed,eye,fov,pixels=1080):
     mesh = host.mesh
     host.position = host.position+host.transform@mesh.origin
     town = Town(host)
-    host.block,host.corner,host.lane,host.pitch,host.plan = town.block,town.corner,town.lane,town.pitch,town.plan
+    host.block,host.corner,host.lane,host.pitch,host.plan,host.house = town.block,town.corner,town.lane,town.pitch,town.plan,town.house
     scene.towns = {**getattr(scene,"towns",{}),name:town}
     way = host.transform@mesh.origin
     if np.hypot(*way[:2])>1:
