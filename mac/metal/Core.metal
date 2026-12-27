@@ -5196,13 +5196,13 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
     Track line, wall;
     if (wire) line = follow(way,strand,passes,now,looks,offset,sky,size), wall = follow(way,ground,beside,now,looks,offset,sky,size);
 
-    // A flash or a lamp that goes out stays in its own frame.
+    // A flash or a lamp that goes out stays in its own frame, wherever it is what lights this place.
     float even[9];
     constexpr sampler across(filter::linear);
     const float lies = level.sample(across,here/16.f/float2(level.get_width(),level.get_height()),uint(now)).r;
     for (int k=0;k<looks;++k) {
         const float g = lies/level.sample(across,here/16.f/float2(level.get_width(),level.get_height()),uint(k)).r;
-        even[k] = smoothstep(3.5f,2.5f,max(g,1.f/g));
+        even[k] = offset[k].z>0.f ? smoothstep(3.5f,2.5f,max(g,1.f/g)) : 1.f;
     }
 
     const int count = looks*clamp(int(ceil(max(9.f,2.f*longest)/float(looks))),1,8);

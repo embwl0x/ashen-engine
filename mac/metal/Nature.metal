@@ -1893,7 +1893,7 @@ inline float3 natWetGlassNormal(float3 n, float3 p, float t, float foot, float r
 
 // People, a town and a grown or painted surface take nearly all the room the compiler has, so the weather on them
 // shares one noise.
-#if (ASHEN_MATTER || ASHEN_CITY || ASHEN_FOLK) && !ASHEN_GL
+#if !ASHEN_GL && (ASHEN_MATTER || ASHEN_CITY || ASHEN_FOLK)
 __attribute__((noinline)) static float natGrain(float3 p) { return coreGrain(p); }
 #else
 #define natGrain coreGrain

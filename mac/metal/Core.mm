@@ -1937,7 +1937,7 @@ struct CoreRenderer {
     }
 
     // One picture of a film from the looks around it.
-    void develop(int output, int centre, int before, int looks) {
+    void develop(int output, int centre, int before, int looks, unsigned flashes) {
         Slot slot(slots);
         ++serial;
         Command cmd = [queue commandBuffer];
@@ -1973,7 +1973,7 @@ struct CoreRenderer {
         for (int k=0;k<9;++k) {
             auto &a = k < looks ? ring[(centre-before+count+k)%count] : now;
             const float *v = static_cast<const float *>(a.view.contents);
-            offsets[k] = {v[76]*width*.5f,-v[77]*height*.5f,0,0};
+            offsets[k] = {v[76]*width*.5f,-v[77]*height*.5f,float(flashes >> k & 1),0};
             [e setTexture:a.way atIndex:9+k];
             [e setTexture:a.lit ? a.soft : dummy atIndex:20+k];
         }
@@ -2284,10 +2284,10 @@ extern "C" int ashen_core_draw(void *handle, const float *records, void *const *
     }
 }
 
-extern "C" int ashen_core_gather(void *handle, unsigned output, unsigned centre, unsigned before, unsigned looks, char *error, size_t length) {
+extern "C" int ashen_core_gather(void *handle, unsigned output, unsigned centre, unsigned before, unsigned looks, unsigned flashes, char *error, size_t length) {
     @autoreleasepool {
         try {
-            static_cast<CoreRenderer *>(handle)->develop(output,centre,before,looks);
+            static_cast<CoreRenderer *>(handle)->develop(output,centre,before,looks,flashes);
             return 0;
         } catch (const std::exception &e) {
             std::snprintf(error, length, "%s", e.what());
