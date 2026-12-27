@@ -35,6 +35,12 @@ def visible_ranges(scene):
     return result
 
 
+def filled(item):
+    """How many corners an item takes up, in all its copies."""
+    order = getattr(item.mesh, "corners", None)
+    return (len(item.mesh.positions) if order is None else len(order))*getattr(item, "count", 1)
+
+
 def dressed(out, surface, records):
     """The same clothes in each wearer's colours."""
     rgb = records[:, 32:36].astype("u4")
@@ -281,7 +287,7 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
     if not items:
         return np.empty((0, width), "f4"), None
     corners = [getattr(item.mesh, "corners", None) for item in items]
-    sizes = [len(item.mesh.positions if c is None else c)*getattr(item, "count", 1) for item, c in zip(items, corners)]
+    sizes = [filled(item) for item in items]
     if sum(sizes) > 3*LIMIT:
         raise ValueError(f"This scene has {sum(sizes)//3:,} triangles and this renderer draws up to {LIMIT:,}. "
                          "Use fewer or simpler copies, or render it on a Mac")

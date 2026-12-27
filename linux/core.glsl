@@ -13,6 +13,7 @@
 // a picture on it and a depth with several samples a pixel. ASHEN_TINT is the pass
 // that draws glass from the sun, to find what the light keeps on its way through.
 // ASHEN_LIFE picks how a sculpture is lit: 1 skin, 2 an eye, 3 hair, 4 cloth.
+// ASHEN_SOLAR is that by day.
 //
 // Lines behind "// ASHEN_DATA" carry the numbers of a shot's own for each copy. They are
 // opened for a shot whose hooks read them, because a stage has 16 inputs at most.
@@ -49,6 +50,9 @@
 #endif
 #ifndef ASHEN_LIFE
 #define ASHEN_LIFE 0
+#endif
+#ifndef ASHEN_SOLAR
+#define ASHEN_SOLAR 0
 #endif
 #define ASHEN_GL 1
 
@@ -778,7 +782,9 @@ Arrival arriving(vec3 p, vec3 n, float wrap, vec4 dice, vec3 facet, CoreEmitter 
         way = normalize(view.localArea.xyz + view.lamp.w * sqrt(dice.y) * (cos(a) * u + sin(a) * v) - p);
     }
     float total = dot(light, vec3(.3, .5, .2)) * saturate(dot(n, way) + wrap), kept = total, d = dice.z;
+    bool turns = ASHEN_SOLAR > 0 && dice.w < 0.0; // each light has its own draws, as lampDice says
     for (int i = 0; i < int(view.room.x); ++i) {
+        if (turns && i != int(dice.z) - 1) continue;
         CoreLamp lamp = view.lamps[i];
         lamp.from.xyz = view.localLampEnds[2 * i].xyz;
         lamp.to.xyz = view.localLampEnds[2 * i + 1].xyz;
@@ -786,7 +792,7 @@ Arrival arriving(vec3 p, vec3 n, float wrap, vec4 dice, vec3 facet, CoreEmitter 
         vec3 l = lampPoint(lamp, p, dice.x, dice.y, far2) - p, to = l * inversesqrt(dot(l, l)), w = lampLight(lamp, to, far2);
         float share = dot(w, vec3(.3, .5, .2)) * saturate(dot(n, to) + wrap);
         total += share;
-        if (d * total <= share) {
+        if (turns || d * total <= share) {
             d = saturate(d * total / max(share, 1e-9));
             way = to;
             light = w;
@@ -794,8 +800,8 @@ Arrival arriving(vec3 p, vec3 n, float wrap, vec4 dice, vec3 facet, CoreEmitter 
             kept = share;
         } else d = saturate((d * total - share) / max(1e-9, total - share));
     }
-    float seen = from < 0 ? lit : kept > 0.0 ? lampSeen(from, p, facet, dice.wx, 6) : 0.0;
-    return Arrival(way, light * (total / max(kept, 1e-9)) * mix(pass * smoothstep(-.5, 0.0, dot(normalize(coreLocalEye() - p), way)), 1.0, seen));
+    float seen = from < 0 ? lit : kept > 0.0 ? lampSeen(from, p, facet, turns ? dice.yx : dice.wx, 6) : 0.0;
+    return Arrival(way, light * (turns ? -dice.w : total / max(kept, 1e-9)) * mix(pass * smoothstep(-.5, 0.0, dot(normalize(coreLocalEye() - p), way)), 1.0, seen));
 }
 
 vec4 lifeDice(vec2 pixel, float index) {
@@ -806,6 +812,22 @@ vec4 lifeDice(vec2 pixel, float index) {
     h ^= h >> 16u;
     // evenly spread in all eight choices at once
     return fract(vec4(h & 0xffffffu) / 16777216.0 + index * vec4(.9216, .8494, .7828, .7214));
+}
+
+// By day the sun alone is one place, so one look is enough. Lamps take as many as at night.
+bool onlySun() { return ASHEN_SOLAR > 0 && view.room.x == 0.0 && view.lamp.w <= 0.0; }
+
+// By day the lights take turns, with whole draws for each and the remainder shared out, or each draw its own part of them.
+vec4 lampDice(vec2 pixel, int k, int looks) {
+    vec4 dice = lifeDice(pixel, view.shutter.z * float(looks) + float(k));
+#if ASHEN_SOLAR
+    int j = int(view.shutter.z) * looks + k, count = int(view.room.x) + 1, total = int(view.shutter.w) * looks, i = j % count;
+    if (count <= total) {
+        float visits = float((total - i + count - 1) / count);
+        dice.zw = vec2(float(i) + (float(j / count) + .5) / visits, -float(total) / visits);
+    } else dice.z = (float(k) + (view.shutter.z + dice.z) / view.shutter.w) / float(looks);
+#endif
+    return dice;
 }
 
 // GGX with its shadowing, times pi
@@ -944,8 +966,7 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
         }
     }
     base *= exp(-blood * vec3(.10, .74, .60) - ink * vec3(.46, .76, 1.0));
-    int looks = view.shutter.w > 8.0 ? 2 : view.shutter.w > 2.0 ? 5 : 12;
-    float at = view.shutter.z * float(looks);
+    int looks = onlySun() ? 1 : view.shutter.w > 8.0 ? 2 : view.shutter.w > 2.0 ? 5 : 12;
     vec3 soft = vec3(.36, .20, .14);
     // pores too small to see still spread the shine
     float far = 1.0 - fine;
@@ -955,7 +976,7 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
     float film = saturate((.055 + .71 * saturate(open * 1.1) + .16 * coreGrain(own * .06 + 61.0)) * oily * (.35 + 1.15 * coreGrain(own * .8 + 71.0)) * (1.0 - .7 * pit * fine)), gloss = .145 + .09 * far + .06 * coreGrain(own * .3 + 83.0);
     float hairs = coreGrain(home * vec3(6.5, 6.5, .45)), down = .075 * dry * pow(1.0 - nv, 2.8) * mix(.7, .35 + .8 * smoothstep(.35, .85, hairs), fine);
     for (int k = 0; k < looks; ++k) {
-        vec4 dice = lifeDice(pixel, at + float(k));
+        vec4 dice = lampDice(pixel, k, looks);
         Arrival s = arriving(p, ns, .4, dice, facet, emitter, lit, 0.0);
         scattered += s.light * saturate((dot(nd, s.direction) + soft) / (1.0 + soft)) / (1.0 + soft);
         float nl = saturate(dot(ns, s.direction));
@@ -1013,12 +1034,11 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
     fill = mix(fill, dot(fill, vec3(.3, .59, .11)) * vec3(1.10, .97, .90), .62);
     if (finish.z < -10.1) base *= .89 - .40 * smoothstep(-.6, .4, uv.y);
     vec3 bent = bumped(n, p, .00005 * coreGrain(vec3(uv * 3.0, 71.0)));
-    int looks = view.shutter.w > 8.0 ? 1 : view.shutter.w > 2.0 ? 4 : 12;
-    float at_ = view.shutter.z * float(looks);
+    int looks = onlySun() || view.shutter.w > 8.0 ? 1 : view.shutter.w > 2.0 ? 4 : 12;
     vec3 all = vec3(0.0);
     vec3 bowl = normalize(F - .42 * (X * at.x + Z * at.y));
     for (int j = 0; j < looks; ++j) {
-        vec4 dice = lifeDice(pixel, at_ + float(j));
+        vec4 dice = lampDice(pixel, j, looks);
         Arrival s = arriving(p, n, .3, dice, facet, emitter, lit, 0.0);
         vec3 soft = vec3(.30, .20, .15);
         vec3 onWhite = saturate((dot(n, s.direction) + soft) / (1.0 + soft)) / (1.0 + soft);
@@ -1108,10 +1128,9 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
     vec3 c = clamp(base, vec3(.002), vec3(.96)), all = vec3(0.0);
     float sv = dot(T, v);
     vec3 facing = normalize(v - T * sv);
-    int looks = view.shutter.w > 8.0 ? 1 : view.shutter.w > 2.0 ? 3 : 8;
-    float at = view.shutter.z * float(looks);
+    int looks = onlySun() || view.shutter.w > 8.0 ? 1 : view.shutter.w > 2.0 ? 3 : 8;
     for (int k = 0; k < looks; ++k) {
-        vec4 dice = lifeDice(pixel, at + float(k));
+        vec4 dice = lampDice(pixel, k, looks);
         // little of what a lock lets through goes straight on
         Arrival a = arriving(start, facing, 2.0, dice, vec3(0.0), emitter, lit, .25);
         if (body) a.light *= saturate((dot(N, a.direction) + .4) / 1.2);
@@ -1144,12 +1163,11 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
     float over = sin(uv.x * .5) * sin(uv.y * .5) > 0.0 ? abs(wave.x) : abs(wave.y), slub = (coreGrain(vec3(uv * vec2(.08, .9), 3.0)) - .5) * (1.0 - smoothstep(.4, 1.3, foot));
     vec3 m = bumped(n, p, near * .00006 * over + .00004 * slub);
     base *= 1.0 - near * .24 * (1.0 - over) + .10 * slub;
-    int looks = view.shutter.w > 8.0 ? 1 : view.shutter.w > 2.0 ? 3 : 8;
-    float at = view.shutter.z * float(looks);
+    int looks = onlySun() || view.shutter.w > 8.0 ? 1 : view.shutter.w > 2.0 ? 3 : 8;
     vec3 all = vec3(0.0);
     float edge = pow(1.0 - saturate(dot(n, v)), 3.0);
     for (int k = 0; k < looks; ++k) {
-        vec4 dice = lifeDice(pixel, at + float(k));
+        vec4 dice = lampDice(pixel, k, looks);
         Arrival a = arriving(p, m, 0.0, dice, facet, emitter, lit, 0.0);
         float nl = saturate(dot(m, a.direction)), nh = saturate(dot(m, normalize(v + a.direction)));
         all += a.light * nl * (base * (1.0 + .9 * edge) + .03 * lobe(nh, max(dot(n, v), .02), nl, .55) + .05 * edge * sqrt(max(base, 0.0))) / float(looks);
@@ -1756,7 +1774,7 @@ void main() {
     vec3 vWorldPoint = vCameraPoint + view.cameraOrigin.xyz;
     CoreIn fragIn = CoreIn(vec4(gl_FragCoord.x, targetSize.y - gl_FragCoord.y, gl_FragCoord.z, gl_FragCoord.w),
                            vWorldPoint, vNormal, vAlbedo, vFinish, vReflection, vEmission, vTag, vLightClip, vLocal);
-    bool figure = ASHEN_CITY == 0 && ASHEN_GROW == 0 && vFinish.z < 0.0;
+    bool figure = ASHEN_LIFE > 0 || (ASHEN_CITY == 0 && ASHEN_GROW == 0 && vFinish.z < 0.0);
     vec4 lightClip = vLightClip;
     if (figure) {
         // An offset along the sculpted normal reduces self-shadow speckle on
@@ -2099,7 +2117,7 @@ void main() {
     }
 #if ASHEN_LIFE
     if (!unlit) {
-        ambient = view.sunlightAndAmbient.w * sky;
+        ambient = ASHEN_SOLAR > 0 ? coreDaylight(p, n, 0.0) : view.sunlightAndAmbient.w * sky;
         direct = living(vFinish, vNormal, vLocal, fragIn.position.xy, n, v, vCameraPoint, facet, base, ambient, emitter, lit);
         sheen = vec3(0.0);
     }

@@ -25,6 +25,7 @@ from .once import reads
 from .paint import Paint, bleed
 from .schema import Problem
 from .shared import alone, put, read, said
+from .threads import Library
 
 DOES = ("breathe", "look", "blink", "float", "sway", "flutter", "glow")
 LOOK = np.dtype([("at", "<u4"), ("p", "<f4", 3), ("n", "<f4", 3)])
@@ -60,7 +61,7 @@ def _linux_library():
 
 def native():
     from .cloth import LIBRARY
-    try: lib = ct.CDLL(str(_linux_library() if sys.platform == "linux" else LIBRARY)); lib.ashen_picture_fill; return lib
+    try: lib = Library(_linux_library()) if sys.platform == "linux" else ct.CDLL(str(LIBRARY)); lib.ashen_picture_fill; return lib
     except (OSError, AttributeError): raise Problem("place", AWAY) from None
 
 

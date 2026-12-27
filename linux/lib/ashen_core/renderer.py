@@ -90,7 +90,7 @@ def sections(source, kind=()):
             lines.append(line)
     if name:
         parts[name] = "\n".join(lines) + "\n"
-    missing = {"prelude", "fragment", "shadows", "living", *LOOKING} | {s for pair in (*PROGRAMS.values(), *EXTRA.values()) for s in pair}
+    missing = {"prelude", "fragment", "shadows", *LOOKING} | {s for pair in (*PROGRAMS.values(), *EXTRA.values()) for s in pair}
     if "screen" in kind:
         missing |= {s for pair in SCREEN.values() for s in pair}
     if "film" in kind:
@@ -118,8 +118,11 @@ def stage_source(parts, stage, defines=None):
     if stage.endswith(".frag"):
         text += parts["fragment"]
     for name in SHARED.get(stage, ()):
-        if name == "living" and not (defines and defines.get("ASHEN_LIFE")):
-            continue
+        if name == "living":
+            if not (defines and defines.get("ASHEN_LIFE")):
+                continue
+            if name not in parts:
+                raise ValueError("The core.glsl of this shot is older than sculptures on Linux and has no section living. Bring its changes into today's linux/core.glsl")
         if not (name in LOOKING and stage == "surface.frag" and defines and defines["ASHEN_SCREEN"]):
             text += parts[name]
     text += parts[stage]
@@ -668,6 +671,7 @@ class Renderer:
             self._resources.callback(self._uploads.close)
             self._resources.callback(self._keep_blocks, {})
             self._resources.callback(lambda: [buffer.release() for buffer in self._refilled.values()])
+            self._resources.callback(self._kept.clear)
             limit = ctx.info["GL_MAX_TEXTURE_SIZE"]
             self._shadow = shadow_size = min(shadow_size, limit // 3)      # three of its maps lie side by side
             if max(width, height) > limit:
@@ -940,7 +944,7 @@ class Renderer:
     def _program(self, name, vertex=None, fragment=None):
         """One pass's program, built when a scene needs it. "surface paint" is the surface with a picture on it
         and "surface glass" the one film draws glass with, for the screen-space modes. "surface life 1" to 4 are the skin,
-        the eyes, the hair and the cloth of a sculpture."""
+        the eyes, the hair and the cloth of a sculpture, and "surface life 1 day" lights them by day."""
         if name not in self.programs:
             if vertex is None:
                 vertex, fragment = (PROGRAMS | EXTRA)[name.split()[0]]
@@ -950,6 +954,7 @@ class Renderer:
             defines["ASHEN_GROW"] = "grow" in name
             defines["ASHEN_CITY"] = "city" in name
             defines["ASHEN_NATURE"] = "nature" in name
+            defines["ASHEN_SOLAR"] = "day" in name
             defines["ASHEN_LIFE"] = int(name.split("life ")[1][0]) if "life" in name else 0
             if "glass" in name:
                 defines["ASHEN_SCREEN"] = False
@@ -1207,7 +1212,8 @@ class Renderer:
         # Only immutable Studio geometry gets a token, as on the Mac. Every other
         # pose is packed again, and a frozen one stays on the GPU between subframes.
         stamp = getattr(scene, "_static_token", None)
-        key = stamp, shadows
+        day = " day" if getattr(scene, "daylight", 0) else ""
+        key = stamp, shadows, day
         if stamp is not None and self._geometry_key == key:
             return self._packed
         # Each shutter sample has its own pose here. Keep shadows, reflections and
@@ -1223,11 +1229,6 @@ class Renderer:
                 keep = _metal._seen(item, view, scene.reflection_z)
                 if not keep.all():
                     scene.objects[i] = item.subset(keep)
-        from .deform import Spread, fitted, pose_scene
-        if any(hasattr(item.mesh, "seen") for item in scene.objects):
-            scene = fitted(scene)
-        if any(hasattr(item.mesh, "rest") for item in scene.objects):
-            scene = pose_scene(scene)
         scene = visible_ranges(scene)
         moving, fixed, blocks = [], [], {}
         for item in scene.objects:
@@ -1254,6 +1255,12 @@ class Renderer:
             fixed = [(o, mesh, at) for o, mesh, at in fixed if getattr(o, "count", 1) and len(o.mesh.corners)]
             scene = copy(scene)
             scene.objects = moving
+        from .deform import Spread, fitted, pose_scene
+        if any(hasattr(item.mesh, "seen") for item in moving):
+            scene = fitted(scene)
+        if any(hasattr(item.mesh, "rest") for item in moving):
+            scene = pose_scene(scene)
+        moving = scene.objects
         items = [(item, getattr(item, "count", 1)) for item in moving]
         streets = bool(fixed) or any(getattr(item.mesh, "alive", 0) == 20 for item in moving)
         made = [bool(getattr(o.material,"matter",0)) or (hasattr(o.mesh,"surface") and not hasattr(o.mesh,"damp")
@@ -1397,9 +1404,10 @@ class Renderer:
         geometry.batches = batches
         geometry.corrected = geometry.errors is not None or any(b.corrected for b in batches)
         geometry.life = {}
-        if any(alive(item.mesh) for item, _ in items):
+        # The older core.glsl of a shot lights the hair of people in its own way, but no sculpture.
+        if any(alive(item.mesh) for item, _ in items) and ("living" in self._parts or any(hasattr(item.mesh, "seen") or hasattr(item.mesh, "own") for item in moving)):
             kinds = np.repeat([alive(item.mesh) if paint is None else 0 for (item, _), paint in zip(items, paints)], counts)
-            geometry.life = {kind: kinds == kind for kind in np.unique(kinds[kinds > 0]).tolist()}
+            geometry.life = {f"{kind}{day}": kinds == kind for kind in np.unique(kinds[kinds > 0]).tolist()}
         geometry.still = fill.still
         self._geometry_key, self._packed = key, geometry if stamp is not None else None
         geometry.glass_levels, geometry.picture_levels = glass_levels, picture_levels

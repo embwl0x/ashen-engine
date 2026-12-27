@@ -1,7 +1,9 @@
 """Sculptures on Linux: the shapes, the bones and the looks of what is sculpted."""
+from contextlib import nullcontext
 from copy import copy
 import json
 from pathlib import Path
+import shutil
 from types import SimpleNamespace
 import tempfile
 import unittest
@@ -72,6 +74,55 @@ class Shapes(Sculpted):
             again = self.clay(*strokes).raw("thing")
         for a, b in zip(first, again):
             np.testing.assert_array_equal(a, b)
+
+    def test_threads_follow_the_free_cores(self):
+        import ctypes as ct
+        import subprocess
+        from studio import cloth, threads
+        source = Path(__file__).resolve().parents[1]/"native/dispatch"
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "loop.cpp").write_text("""#include "dispatch.h"
+#include <chrono>
+#include <set>
+extern "C" int spread(int n) {
+    struct Seen { std::mutex door; std::set<std::thread::id> who; } seen;
+    dispatch_apply_f(n, nullptr, &seen, [](void *at, size_t) {
+        auto &s = *static_cast<Seen *>(at);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        std::lock_guard<std::mutex> lock(s.door);
+        s.who.insert(std::this_thread::get_id());
+    });
+    return int(seen.who.size());
+}""")
+            made = Path(tmp, "loop.so")
+            subprocess.run([shutil.which("c++") or "g++", "-std=c++17", "-shared", "-fPIC", "-pthread", f"-I{source}", str(Path(tmp, "loop.cpp")), "-o", str(made)], check=True)
+            self.assertEqual(ct.CDLL(str(made)).spread(100), 1)
+            library = threads.Library(made)
+            for free, items, most in ((0, 100, 1), (3, 100, 4), (3, 1, 1), (3, 2, 2)):
+                with self.subTest(free=free, items=items), mock.patch.object(threads, "held", lambda _: nullcontext(free)):
+                    self.assertEqual(library.spread(items), most)
+
+    def test_a_damaged_kept_part_is_made_again(self):
+        from studio import clay
+        made = self.clay({"add": "ball", "at": [0, 0, 0], "size": 3})
+        first = made.raw("thing")
+        for name, change in (("i", lambda a: np.where(a == 5, a.max()+1, a)), ("p", lambda a: a[:-1])):
+            with self.subTest(file=name):
+                file = max(clay.KEPT.glob(f"*/{name}.npy"), key=lambda f: f.stat().st_mtime_ns)
+                np.save(file, change(np.load(file)))
+                for a, b in zip(first, made.raw("thing")):
+                    np.testing.assert_array_equal(a, b)
+                self.assertTrue(np.array_equal(np.load(file), first["pqsi".index(name)]))
+
+    def test_strokes_that_cannot_be_built_say_so(self):
+        from studio.clay import Clay
+        ball, rows = {"add": "ball", "at": [0, 0, 0], "size": 5}, [[0, 2, -2, 2], [9, 2, -2, 2]]
+        for stroke, says in (({**ball, "color": [1, 0]}, "three numbers"), ({**ball, "color": [1, 0, float("nan")]}, "three numbers"),
+                             ({"add": "loft", "rows": rows, "per": 1}, "per from 2"), ({"add": "loft", "rows": [rows[0], rows[0]]}, "two or more heights")):
+            with self.subTest(stroke=stroke), self.assertRaisesRegex(ValueError, says):
+                self.clay(stroke)
+        with self.assertRaisesRegex(ValueError, "Set its coarse to"):
+            Clay({"thing": {"look": "matte", "coarse": .001, "strokes": [ball]}})
 
     def test_a_compiler_is_needed_once(self):
         from studio import cloth
@@ -246,6 +297,40 @@ class Drawing(Sculpted):
         self.assertLessEqual(count(less), full//2)
         self.assertEqual(count(stage.scene), full)
         self.assertIs(deform.fitted(stage.scene), stage.scene)
+
+    def test_triangles_without_corners_count_too(self):
+        from ashen_core import Mesh, deform
+        stage = self.stage()
+        full = sum(len(o.mesh.corners) for o in stage.scene.objects)//3
+        stage.add(Mesh(np.zeros((3*full, 3), "f4"), np.tile(np.float32([0, 0, 1]), (3*full, 1))), name="loose")
+        with mock.patch.object(deform, "LIMIT", full+full//2):
+            less = deform.fitted(stage.scene)
+        self.assertLessEqual(sum(len(o.mesh.corners) for o in less.objects[:-1])//3, full//2)
+
+    def test_by_day_light_comes_from_the_sky(self):
+        for name, mesh in self.posed().items():
+            if name not in ("skin", "ball", "fur", "collar"): continue
+            with self.subTest(part=name):
+                stage = self.stage({name: mesh})
+                stage.light(time=17.6)
+                stage.lamp((.4, -.5, .3), power=.3, color="#ff4020")
+                image, renderer = self.shoot(stage)
+                self.assertTrue(any(k.startswith("surface life") and k.endswith("day") for k in renderer.programs))
+                self.assertGreater(image.std(), 5)
+
+    def test_closing_lets_go_of_all_points(self):
+        self.assertFalse(self.shoot(self.stage())[1]._kept)
+
+    def test_an_older_shader_draws_what_it_knows(self):
+        import ashen_core
+        source = Path(ashen_core.__file__).parents[2].joinpath("core.glsl").read_text()
+        at = source.index("//// living\n")
+        source = source[:at] + source[source.index("\n//// ", at)+1:]
+        with self.assertRaisesRegex(ValueError, "no section living"):
+            self.shoot(self.stage(), source=source)
+        stage = self.stage({})
+        stage.sphere((0, 0, .1), .05)
+        self.assertGreater(self.shoot(stage, source=source)[0].std(), 5)
 
 
 class Actions(unittest.TestCase):
