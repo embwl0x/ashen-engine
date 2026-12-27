@@ -3691,6 +3691,21 @@ inline float ragged(float3 p, float span) {
     for (int i=0; i<5; ++i) sum += (i==0 ? part : i==4 ? 1.f-part : 1.f)*bed(p*exp2(k-float(i))+float(i)*7.3f,0.f);
     return sum;
 }
+// Rock breaks into blocks of no one shape. How near a point is to where two of them meet. A lattice of boxes, cut by
+// flat ground, showed its lines and read as weaving.
+inline float joint(float3 p) {
+    float3 low = floor(p-.5f);
+    float first = 9.f, second = 9.f;
+    for (int k=0; k<8; ++k) {
+        float3 at = low+float3(float(k&1),float((k>>1)&1),float(k>>2));
+        uint3 i = uint3(int3(at));
+        float3 d = at+.5f+.9f*stoneHash(uint4(i.x+317u*i.y+12582917u*i.z)+uint4(0u,2654435769u,1013904242u,3664627755u)).xyz-p;
+        float r = dot(d,d);
+        second = min(second,max(first,r));
+        first = min(first,r);
+    }
+    return .5f*(sqrt(second)-sqrt(first));
+}
 inline Matter outcrop(Matter m, float3 p, float span, float3 dye, float area, float radius, float up) {
     float soil = saturate(radius-1.f);
     float3 x = dfdx(p), y = dfdy(p);
@@ -3709,13 +3724,13 @@ inline Matter outcrop(Matter m, float3 p, float span, float3 dye, float area, fl
     float split = 0.f, shelf = 0.f, relief = 0.f;
     for (float f=.087f; f*span<.75f && f<140.f; f*=3.81f) {
         float3 cell = wall*float3(.47f,.61f,1.f)*f;
-        float warp = bed(cell*.81f,f*span)*.31f+.095f*flakes;
+        float4 bend = bedSlope(cell*1.3f,f*span);
+        float warp = bend.x*.31f+.095f*flakes;
         cell.z += warp;
         cell.xy += .67f*bed(float3(floor(cell.z),f,1),0.f)+warp;
-        float3 d = abs(fract(cell+.5f)-.5f);
-        float cut = min(min(d.x,d.y),d.z);
+        float cut = joint(cell+.07f*bend.yzw);
         float strength = fades(span*f)*smoothstep(-.21f,.34f,bed(cell*.72f+8.f,span*f)+.34f*flakes);
-        float edge = strength*(1.f-smoothstep(0.f,.094f+span*f,cut));
+        float edge = strength*(1.f-smoothstep(0.f,.066f+span*f,cut));
         split += edge;
         float ledge = strength*bed(floor(cell)+smoothstep(.05f,.95f,fract(cell)),span*f);
         shelf += ledge;
@@ -4266,16 +4281,19 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         float3 face = normalize(cross(px,py));
         n = normalize(mix(n,face*sign(dot(face,n)),.37f*(1.f-smoothstep(.54f,.88f,n.z))));
         rock = outcrop(rock,in.metres,span,in.deposit.rgb*base,in.deposit.w+2.f*view.climate.w,in.grainRadius,n.z);
+        rock.rough = max(rock.rough,1.3f-roughness);      // dry rock is dull. Shinier, each bump glints the sky as a dash
         if (mirrorMode>0.f) {
             float wet = 1.f-smoothstep(.02f,.54f,p.z-view.eyeAndPlane.w+.12f*bed(p*4.f,span*4.f));
             rock.color *= 1.f-.49f*wet;
-            rock.rough -= .27f*wet;
+            rock.rough -= .27f*wet*smoothstep(-.5f,0.f,p.z-view.eyeAndPlane.w);   // under the water nothing gleams
         }
     } else rock = deposits(rock,in.metres,span,in.deposit.rgb*base,in.deposit.w,in.grainRadius,mirrorMode>0.f ? p.z-view.eyeAndPlane.w : 1.f,view.zenithAndTime.w,saturate((.7f-in.finish.x)/.34f));
     base = rock.color; aglow += rock.glow;
     roughness = clamp(roughness+rock.rough-.55f,.05f,1.f);
     metalness = max(metalness,rock.metal);
     n = reliefNormal(n,px,py,rock.slope);
+    // No bump of bare rock turns its face from the eye, or far ground is pitted with black.
+    if (in.deposit.w>1.f && in.deposit.w<5.f) n = normalize(n+v*max(0.f,.2f-dot(n,v)));
 #endif
 #if ASHEN_GROW
 // BEGIN FOLIAGE
