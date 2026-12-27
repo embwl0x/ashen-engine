@@ -93,26 +93,30 @@ final class Library {
         }
         let asked = path
         var found: [Take] = takes.values.joined().filter { $0.path == asked || $0.media == asked }
-        if found.isEmpty {
-            found = Library.read(path)
+        if found.isEmpty || guests.contains(asked) {       // nobody but the person says that what lies elsewhere is still the same
+            found = guest(path)
             if isFolder.boolValue, !found.contains(where: { $0.path == asked }) { return there(path+"/film.json") ? .undrawn : .folder }
             guard !found.isEmpty else { return .nothing }
-            for i in found.indices where found[i].from == nil && found[i].receipt == nil && found[i].path == found[i].media {
-                // Without a receipt of its own it may be a copy of something that was made here.
-                let own = found[i]
-                if let twin = takes.values.joined().first(where: { $0.isFilm == own.isFilm && $0.width == own.width && $0.height == own.height && Reader.same($0.media, own.media) && Reader.source($0) != nil }) {
-                    found[i].from = twin.path; found[i].scene = nil
-                }
-            }
             takes[path] = found
-            if !roots.contains(where: { asked.hasPrefix($0+"/takes/") }) {
-                guests.insert(path)
+            if !roots.contains(where: { asked.hasPrefix($0+"/takes/") }), guests.insert(path).inserted {
                 watchedFilms.insert(path)
                 listen()
             }
             publish([]); save()
         }
         return (found.first { $0.isFilm } ?? found.max { $0.date < $1.date }).map { .take($0) } ?? .nothing
+    }
+
+    /// What lies elsewhere. Without a receipt of its own it may be a copy of something that was made here.
+    private func guest(_ path: String) -> [Take] {
+        Library.read(path).map { own in
+            guard own.from == nil, own.receipt == nil, own.path == own.media, let twin = takes.values.joined().first(where: {
+                $0.path != own.path && $0.isFilm == own.isFilm && $0.width == own.width && $0.height == own.height && Reader.same($0.media, own.media) && Reader.source($0) != nil
+            }) else { return own }
+            var take = own
+            take.from = twin.from ?? twin.path; take.movie = twin.movie ?? twin.media; take.scene = nil
+            return take
+        }
     }
 
     private func isNear(_ root: String) -> Bool { root == watched || root == home || !roots.contains(root) }
@@ -146,7 +150,7 @@ final class Library {
         var dirty = Set<String>(), running = false, trees = false, notes = false
         for path in paths {
             if path.hasPrefix(Folder.trees(of: home)) { trees = trees || path.hasSuffix("/gitdir"); continue }
-            if let film = watchedFilms.first(where: { path.hasPrefix($0+"/") }) {
+            if let film = watchedFilms.first(where: { path == $0 || path.hasPrefix($0+"/") }) {
                 running = true
                 if !path.contains("/pieces/") { dirty.insert(film) }
                 continue
@@ -197,8 +201,8 @@ final class Library {
     private func read(_ folders: Set<String>) {
         var new = Set<String>(), any = false
         for folder in folders {
-            let before = takes[folder] ?? [], now = Library.read(folder)
-            if before == now { continue }
+            let stays = guests.contains(folder), before = takes[folder] ?? [], now = stays ? guest(folder) : Library.read(folder)
+            if before == now || stays && now.isEmpty && FileManager.default.fileExists(atPath: folder) { continue }          // it may be half written
             any = true
             takes[folder] = now.isEmpty ? nil : now
             for take in now where before.first(where: { $0.path == take.path })?.date != take.date { new.insert(take.path) }

@@ -695,7 +695,7 @@ final class Room: NSView, NSMenuItemValidation {
         following = false
         library.watch(take)
         if others, aside.contains(where: { $0.takes.contains { $0.path == take.path } }) { others = false }
-        guard take.path != self.take?.path || beside != nil else { refresh(calm: false); return }
+        guard take.path != self.take?.path || take.date != self.take?.date || beside != nil else { refresh(calm: false); return }
         show(take, .step, muted: false)
     }
 

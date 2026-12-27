@@ -135,7 +135,7 @@ final class Closer {
 
     /// What a scene is made of may have changed since the take. Then the take is right and the new picture is not.
     private func same(_ image: CGImage, _ ask: Ask) -> Bool {
-        let key = "\(ask.take.media) \(ask.at) \(ask.tile)"
+        let key = "\(ask.take.media) \(ask.take.date) \(ask.at) \(ask.tile)"
         if was?.key != key {
             guard let whole = ask.take.isFilm ? Pixels.frame(ask.take.media, at: ask.at, side: 8192, exact: true) : Pixels.picture(ask.take.media, side: 8192) else { return false }
             was = (key, whole)
