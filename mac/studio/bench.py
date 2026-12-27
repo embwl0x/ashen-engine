@@ -479,6 +479,7 @@ def json_fields(shot, name):
 def keep(ready, ask):
     """A new take with the changes in it, and its source beside the takes. What was there before stays as it is."""
     from .agent import TAKES, digest
+    from .quality import OPTIONS
     from .render import render
     shot, at, _ = ready.open({**ask, "view": None})
     hand, python = ask.get("hand") or {}, isinstance(shot, Script)
@@ -488,19 +489,24 @@ def keep(ready, ask):
     ending = ".py" if python else ".json"
     file = next(f for f in (TAKES/f"{word}{'' if k == 1 else f'-{k}'}{ending}" for k in range(1, 100000)) if not f.exists())
     if python:
-        text = (ready.first.text.decode() if isinstance(ready.first.text, bytes) else ready.first.text)
-        text = hands.signed(text, hands.both(ready.own, hand)).encode()
-        with file.open("xb") as out: out.write(text)
-        live.ran(file, text)                                                  # it is what ran here, with other numbers in one table
-        fresh = Script(file)
         from hashlib import sha256
-        mark = sha256(text).hexdigest()[:20]
+        text = ready.first.text.decode() if isinstance(ready.first.text, bytes) else ready.first.text
+        data = hands.signed(text, hands.both(ready.own, hand)).encode()
+        mark = sha256(data).hexdigest()[:20]
     else:
-        data = hands.written(ready.first.written, hand)
-        with file.open("x") as out: out.write(json.dumps(data, indent=2)+"\n")
-        fresh = type(shot)(data)
-        fresh.name, mark = file.stem, digest(data)
-    from .quality import OPTIONS
-    look = {k: v for k, v in ready.look.items() if k in OPTIONS and k not in ("codec",)}
-    out = render(fresh, "preview", {**look, "at": min(at, fresh.data["duration"]), "size": "hd"}, mark)
+        scene = hands.written(ready.first.written, hand)
+        data, mark = (json.dumps(scene, indent=2)+"\n").encode(), digest(scene)
+    with file.open("xb") as out: out.write(data)
+    try:
+        if python:
+            live.ran(file, data)                                              # it is what ran here, with other numbers in one table
+            fresh = Script(file)
+        else:
+            fresh = type(shot)(scene)
+            fresh.name = file.stem
+        look = {k: v for k, v in ready.look.items() if k in OPTIONS and k != "codec"}
+        out = render(fresh, "preview", {**look, "at": min(at, fresh.data["duration"]), "size": "hd"}, mark)
+    except BaseException:
+        file.unlink()                                                         # it may need a file that lies beside the first one
+        raise
     return {"take": str(TAKES/out["take"]), "file": str(file)}

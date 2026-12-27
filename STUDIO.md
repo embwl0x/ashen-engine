@@ -238,6 +238,18 @@ if (tag == 1.) rgb += float3(.12,.6,1.) * pow(1.-saturate(dot(n,v)),3.);
 ./run.sh shot takes/light.py render --size 4k --fps 60
 ```
 
+### Change a shot by name
+
+Add a table called `HAND` to change what stands in a shot without touching the code that puts it there. This one goes with the shot above.
+
+```python
+HAND = {"planet": {"color": "#c0392b"}, "item2": {"emission": 3}, "light": {"time": 19}, "camera": {"fov": 50}}
+```
+
+Each row lies over the named arguments of that call before it runs, so it takes every field the call takes. A row inside a row is merged, as in `{"town": {"air": {"fog": 1}}}`. A name is what `name=` says, or `camera`, `light` and `world`. Things without a name count from `item0` in the order the shot puts them there, and lamps from `lamp0`. `"tube-*"` means every name that begins so. `"crowd.12"` is one person and `"town.arcade+2"` one house, and `False` takes either away. What `HAND` sets stays still where the script moves it. An unknown name or field gives an error with the nearest one. `./run.sh agent describe HAND` tells the same.
+
+The Mac app writes this table when the user changes a take there and keeps it. The new take lies beside the old one, and its source in `takes/` is one plain file for the user or the agent to go on with. A JSON scene has the changes in its own fields instead.
+
 Review Python before running it, including during a dry run. A trusted script can also come from stdin with `./run.sh shot - board`. Python has the same access as the launching user. The Mac app draws a Python take again for a closer look only when that very file already ran on this Mac. Otherwise it enlarges the picture. A shot can `import` a Python file that lies beside it. In a saved script, use `from pathlib import Path` and `Path(__file__).resolve().parent` to find adjacent assets. Each take saves the top-level script. Retain its original folder and dependencies. Python revision hashes identify the source and cannot be passed as JSON scene IDs.
 
 Compute motion from time so a single preview matches the same instant in a film. Build static meshes once at module scope. Seed procedural details consistently. For frame `i` starting at zero, use `t = i / fps`. Inspect the last exported sample at `(frames - 1) / fps` using the planned frame count.

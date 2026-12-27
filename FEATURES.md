@@ -14,6 +14,7 @@
 | Several moments on one sheet, or a count before drawing | [Preview](STUDIO.md#look-at-several-moments-at-once) · [Add `--dry-run` to count](STUDIO.md#check-a-shot-without-a-picture) | `./run.sh agent preview halo --at 0,1,2` |
 | A whole film of several shots, with music, titles and copies to share | [One command, repeated](FILMS.md). It draws, joins, scores and watches the film, and says what a person would notice. | `./run.sh agent film lightkeeper` |
 | To know how a movie looks and sounds without playing it | [One picture of the whole movie, and what stands out](FILMS.md#watch-any-movie) | `./run.sh agent watch movie.mp4` |
+| To change the color, place, light or lens of a shot by name, without touching its code | [`HAND`](STUDIO.md#change-a-shot-by-name) in a Python shot. The Mac app writes it when the user changes things there | `./run.sh agent describe HAND` |
 | To name a thing in a picture and find where to change it | [What they pointed at](STUDIO.md#what-they-pointed-at) · [Bays](examples/bays.json) | `./run.sh agent point TAKE .68 .45` |
 | A whole picture turned into a place the camera flies through, with the people in it breathing and blinking | [A picture as a place](PICTURES.md#a-whole-picture-as-a-place) | `./run.sh agent bring citadel` |
 | A drawing or photo turned into a figure that walks, waves or dances | [One command, repeated](PICTURES.md) | `./run.sh agent bring fox` |

@@ -97,6 +97,8 @@ SHOT = {
     "ASPECT": 'wide, square or portrait. ASPECT = "wide"',
     "CUTS": "Movies find camera cuts by themselves. Name the seconds only when the scene changes and the camera stays. CUTS = [2, 4.5]",
     "build": "def build(s, t): draws one moment. It runs for every sample, so make everything from t and nothing from the last frame.",
+    "HAND": 'Changes laid over the shot by name, before any call runs. HAND = {"town": {"neon": .6}, "tube-*": {"color": "#00c0ff"}, "light": {"haze": .2}, "crowd.12": False}. '
+            "A name is what name= says, or camera, light, world, or item3 for the fourth thing without a name. * stands for any part of a name. What HAND sets stays still where the script moves it.",
     "COMMON": "Metal functions the other hooks can call.",
     "SKY": "Metal that paints the sky.",
     "MOVE": "Metal that bends the points of copies on the graphics card, as wind does to grass. tag tells objects apart, data has the numbers a swarm gave each copy.",
