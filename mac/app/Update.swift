@@ -37,10 +37,10 @@ enum Update {
     }()
 
     /// Whether it is time to look by itself: a day after the last answer, the next day after Later, and an hour after a try that reached nobody.
-    private static var isTime: Bool {
-        let now = Date().timeIntervalSince1970
-        func past(_ key: String, _ wait: Double) -> Bool { let then = memory.double(forKey: key); return then > now+2*day || now >= then+wait }
-        return isDaily && past("looked", day) && past("later", 0) && past("tried", 3600)
+    private static var isTime: Bool { isDaily && past("looked", day) && past("later", 0) && past("tried", 3600) }
+    private static func past(_ key: String, _ wait: Double) -> Bool {
+        let now = Date().timeIntervalSince1970, then = memory.double(forKey: key)
+        return then > now+2*day || now >= then+wait
     }
 
     static func look(now: Bool = false, _ done: @escaping (Found) -> Void) {
@@ -73,6 +73,12 @@ enum Update {
     static func later() {
         let morning = Calendar.current.startOfDay(for: Date()).addingTimeInterval(day+6*3600)
         memory.set(morning.timeIntervalSince1970, forKey: "later")
+        memory.set(Engine.version, forKey: "spared")
+    }
+    /// Whether somebody said Later today to the engine this app carries. To ask for it takes that back.
+    static var isLater: Bool {
+        get { !past("later", 0) && memory.string(forKey: "spared") == Engine.version }
+        set { if !newValue { memory.removeObject(forKey: "spared") } }
     }
 
     /// Fetch the newer app and make sure it is whole and from the same maker. `done` gets it, beside the one that runs.

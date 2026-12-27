@@ -447,6 +447,7 @@ final class Room: NSView, NSMenuItemValidation {
             DispatchQueue.main.asyncAfter(deadline: .now()+15) { self?.lookForUpdate() }          // the network needs a moment too
         }
         if renews { looks.step = .engine; card(); if looks.folder == nil { proceed() } }
+        else if Folder.before != nil, !Update.isLater, let one = Folder.unanswered { question(one) }          // it was not answered the last time, or its disk was away
         lookForUpdate()
     }
 
@@ -469,7 +470,7 @@ final class Room: NSView, NSMenuItemValidation {
             switch found {
             case .newer(let newest): self.looks.release = newest; self.looks.step = .news
             case .same:
-                self.spared = nil
+                self.spared = nil; Update.isLater = false
                 if self.isWanted { self.proceed() } else { self.conclude() }
                 return
             case .nobody:
@@ -518,7 +519,7 @@ final class Room: NSView, NSMenuItemValidation {
     private func isDue(_ folder: String) -> Bool { adopts == folder ? Engine.isBehind(folder) || Engine.isGit(folder) : Engine.isOurs(folder) && Engine.isBehind(folder) }
 
     /// Whether there is anything to go on with. Later says no to all of it.
-    private var isWanted: Bool { fresh != nil || renews || looks.folder.map(isDue) == true && looks.folder != spared }
+    private var isWanted: Bool { fresh != nil || renews || looks.folder.map(isDue) == true && looks.folder != spared && (adopts != nil || !Update.isLater) }
 
     /// Go on with whatever is next, or wait until nothing is drawn and nobody types.
     private func proceed() {
@@ -545,7 +546,11 @@ final class Room: NSView, NSMenuItemValidation {
     /// Nothing is left to do. All of it is up to date only when the engine that runs is, too.
     private func conclude() {
         if let one = Folder.unanswered { question(one); return }
-        guard let folder = looks.folder, !Engine.isNewest(folder) else { done(nil); return }
+        guard let folder = looks.folder else {
+            done((Folder.chosen ?? Folder.before).map { "The Ashen in \(($0 as NSString).abbreviatingWithTildeInPath) is out of reach. Connect its disk and open Ashen again, or set up a new one." } ?? "It has no engine yet. Set one up to make your first film.", title: "The app is up to date")
+            return
+        }
+        guard !Engine.isNewest(folder) else { done(nil); return }
         done(Engine.isGit(folder) ? "This folder has an engine of its own. Your agent updates it with ./run.sh update." : Engine.isBehind(folder) ? "The engine in this folder is an older one. Choose Update and Use It to bring it up to date."
              : "The engine in \((folder as NSString).abbreviatingWithTildeInPath) is an older one, and Ashen may not change it there.", title: "The app is up to date")
     }
@@ -613,7 +618,6 @@ final class Room: NSView, NSMenuItemValidation {
     private func later() {
         stop(); stop = {}
         if let app = fresh { Update.forget(app); fresh = nil }
-        if looks.folder.map(Engine.isBehind) == true { spared = looks.folder }
         renews = false; adopts = nil; held = false; unasked = false
         Update.later()
         hush()
