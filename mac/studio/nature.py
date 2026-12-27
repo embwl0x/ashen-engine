@@ -880,13 +880,14 @@ def stage_volume(self, kind=None, pos=(0, 0, 0), size=1., *, like=None, radius=N
 def stage_water(self, kind=None, z=None, size=None, color=None, *, like=None, waves=None, chop=None,
                 gravity=None, shore=None, slope=None, width=None, flow=None, wakes=(), ripples=(),
                 roughness=None, metallic=None, foam=None, clarity=None, tag=0, name=None, **kwargs):
-    """GPU ocean, lake, river, storm sea or shore waves at z, or a flat mirror floor when roughness >= 0.1 or tag != 0.
+    """GPU ocean, lake, river, storm sea or shore waves at z, or, without a name or a wave of its own, a flat mirror floor when roughness >= 0.1 or tag != 0.
     Reads wind from s.world() and ground depth from scene meshes so surf breaks in sections and parts around rocks.
     Describe water storm or describe water shore for a row."""
     if isinstance(kind, (int, float)):
         if z is not None:
             color, size = color if size is None else size, z
         z, kind = float(kind), None
+    if isinstance(kind, dict) and z is None: z = kind.get("z")
     if z is None: z = 0.
     if size is None: size = 120
     wants_gpu = (isinstance(kind, (str, dict)) or like is not None or
