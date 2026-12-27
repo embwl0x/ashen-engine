@@ -21,7 +21,7 @@ struct CoreView {
     float4 sunlightAndAmbient;
     float4 horizonAndFog;
     float4 zenithAndTime;
-    float4 viewportAndFlags; // width, height, shadows, mirror (-1 render, 0 off, 1 sample)
+    float4 viewportAndFlags; // width, height, shadows, mirror (-1 render, 0 off, else sample: 1 unless the wet road has a mirror of its own, see coreStill)
     float4 weather; // clouds, stars, diffuse sample count, exposure multiplier
     float4 shutter; // NDC jitter XY, zero-based sample index, sample count
     float4 finish;  // highlight diffusion, detail, nominal frame time, place within the shutter
@@ -37,6 +37,11 @@ struct CoreView {
     float4 groundLight, aurora, dome, rimLight, beam, skyUp, airLight;
     float4 bank, drift, adaptation;
 };
+// Whether a height is that of still water. A street beside a lake lies above it, and says how far in the logarithm of the mirror's flag.
+inline bool coreStill(float z, constant CoreView& view) {
+    const float flag = view.viewportAndFlags.w, over = z-view.eyeAndPlane.w;
+    return abs(over) < .06f || (flag > 0.f && abs(over-100.f*log(flag)) < .06f);
+}
 typedef depth2d_array<float, access::read> CoreShadow;
 typedef texture2d_array<float, access::read> CoreSlopes;
 
@@ -1461,7 +1466,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
 #endif
         emission = mix(emission,end.turn[1].w,s);
     }
-    const float lies = normal.z > .9f && abs(at.z-view.eyeAndPlane.w) < .06f ? 1.f : 0.f;
+    const float lies = normal.z > .9f && coreStill(at.z,view) ? 1.f : 0.f;
 #if ASHEN_NATURE
     // What rain finds, as holds of studio.flatten says it. A glowing thing has another number in that slot, and the
     // earth that lies on land drinks.
@@ -2196,7 +2201,8 @@ inline float3 mirrored(float2 p, float index, float4 hit, float4 gone, constant 
     const int asks = view.adaptation.z>0.f ? 10 : clamp(int(ceil(20.f/view.shutter.w)),1,10);      // the looks of a still add up
     if (view.room.z<0) for (int j=0;j<asks;++j) {
         const float2 u = coreScatter(floor(p),index+float(4*j)+float(4*asks)*view.shutter.z);
-        light += neighbourhood(point+normal*.001f,0.f,normal,float2((float(j)+u.x)/float(asks),u.y),tree,world,mesh,8)/float(asks);
+        const float3 one = neighbourhood(point+normal*.001f,0.f,normal,float2((float(j)+u.x)/float(asks),u.y),tree,world,mesh,32);
+        light += one/(float(asks)*(1.f+dot(one,float3(.3f,.5f,.2f))));           // as what bounces is, or a lamp seldom asked would glitter
     }
     return share*(wall.albedo*light+glow);
 }
@@ -2445,7 +2451,7 @@ SHARED_TRACE CoreTrace traceFull(float3 from, float3 dir, CoreWorld sceneAS,
         n = normal;
 #if ASHEN_COAT
         if (coated) {
-            const bool pool = view.viewportAndFlags.w > 0.f && normal.z > .9f && abs(wp.z-view.eyeAndPlane.w) < .06f;
+            const bool pool = view.viewportAndFlags.w > 0.f && normal.z > .9f && coreStill(wp.z,view);
             const float rough = coreWater(finish.x) ? 0.f : finish.x, sharp = (1.f-smoothstep(.2f,.45f,rough))*(ASHEN_TRACE ? keen : 1.f);
             const float3 around = coreAround(reflect(dir,normal),rough,view);
             const float3 under = plain*(1.f-.82f*finish.y)+surface.albedo*o.turn[1].w;

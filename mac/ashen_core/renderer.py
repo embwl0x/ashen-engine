@@ -407,9 +407,16 @@ def _names(items):
     return (np.concatenate(out) % 30720).astype(np.uint32)
 
 
-def _mirror(scene):
-    """How high the one mirrored picture lies that serves all flat water. Where a stream runs into it, rays follow every slope."""
-    return None if getattr(scene, "runs", False) else scene.reflection_z
+def _mirror(scene, eye=None):
+    """How high the one mirrored picture lies that serves all flat water. Where a stream runs into it, rays follow every slope.
+
+    A town beside a lake has two mirrors. The picture belongs to the wet street while the eye is in the town, and to the lake
+    from anywhere else. What the other one shows is far off then, where a few metres between them make no difference."""
+    if getattr(scene, "runs", False) or scene.reflection_z is None: return None
+    for level, at, turn, reach in getattr(scene, "wet_roads", ()) if eye is not None else ():
+        x = (np.subtract(eye, at) @ turn)[:2]/np.dot(turn[:,0], turn[:,0])
+        if (reach[0] <= x).all() and (x <= reach[1]).all(): return level
+    return scene.reflection_z
 
 
 def _sides(swarm, view, plane):
@@ -878,7 +885,7 @@ class Renderer:
         if not self._stays or getattr(scene, "_static_token", None) is not None or not any(hasattr(x, "records") and not x.casts_shadow for x in scene.objects):
             return scene
         matrix, scene = camera.matrix(self.width/self.height), copy(scene)
-        scene.objects = [self._cut(_seen(x, matrix, _mirror(scene)), x)[0] if hasattr(x, "records") and not x.casts_shadow else x
+        scene.objects = [self._cut(_seen(x, matrix, _mirror(scene,camera.eye)), x)[0] if hasattr(x, "records") and not x.casts_shadow else x
                          for x in scene.objects]
         return scene
 
@@ -906,7 +913,7 @@ class Renderer:
                 ends[i] = y = copy(y)
                 y.records = y.records.copy()
                 y.records[0,[3,7]] = x.records[0,[3,7]]
-        plane = _mirror(first)
+        plane = _mirror(first,a.eye)
         views = [c.matrix(self.width/self.height) for c in (a, b)]
         for i, (x, y) in enumerate(zip(starts, ends)):
             here, there = _rows(x), _rows(y)
@@ -1054,9 +1061,12 @@ class Renderer:
                 values = np.vstack((values,travel.astype("f4")))
             return np.vstack((values,np.reshape(glows,(-1,4)).astype("f4"))) if glows else values
 
-        main = view(vp, eye, int(reflection))
+        # With rays water finds what it shows by itself. Only the rough film on a road smears a whole picture.
+        shown = _mirror(scene,camera.eye)
+        main = view(vp, eye, np.exp((shown-plane)/100) if reflection else 0)
         reflected = None
-        if reflection and (not self._trace or getattr(scene,"wet_road",False)):        # a rough film smears a whole picture, not single rays
+        if reflection and (not self._trace or getattr(scene,"wet_roads",())):
+            plane = shown
             mirror = np.diag([1., 1., -1., 1.])
             mirror[2, 3] = 2 * plane
             mirrored_eye = eye.copy()

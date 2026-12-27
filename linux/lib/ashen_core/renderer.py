@@ -1263,7 +1263,7 @@ class Renderer:
                     continue
                 if view is None:
                     view = camera.matrix(self.width / self.height)
-                keep = _metal._seen(item, view, scene.reflection_z)
+                keep = _metal._seen(item, view, _metal._mirror(scene, camera.eye))
                 if not keep.all():
                     scene.objects[i] = item.subset(keep)
         scene = visible_ranges(scene)
@@ -1589,9 +1589,12 @@ class Renderer:
             if len(sky): values[18,3] *= abs(sky[6,3])
             return values
 
-        main = view(vp, eye, int(reflection))
+        shown = _metal._mirror(scene, camera.eye)               # a wet street beside a lake has a mirror of its own
+        shown = plane if shown is None else shown
+        main = view(vp, eye, np.exp((shown - plane) / 100) if reflection else 0)
         reflected = None
         if reflection:
+            plane = shown
             flip = np.diag([1., 1., -1., 1.])
             flip[2, 3] = 2 * plane
             mirrored_eye = eye.copy()

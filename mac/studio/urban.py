@@ -3295,7 +3295,8 @@ def survey(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,mo
     town = Survey(b,weather,seed,dict(land=settle(b.land) if ground and not callable(ground) else None,origin=origin,street_z=b.street_z,
         roads=roads,pitch=pitch,centers=centers,sites=sites,lines=lines,lanes=cars,walks=b.walks,walkers=s.get("walkers",{}),
         tracks=list(routes(b,s,traffic,seed)) if lines and s.get("years",0)>=0 else [],
-        addresses=list(changes),names=names,known=b.known,placed=b.placed,size=size,wet=wet or snow or s.get("canal",False)))
+        addresses=list(changes),names=names,known=b.known,placed=b.placed,size=size,wet=wet or snow or s.get("canal",False),
+        reach=np.array([f([q["xy"] for q in b.houses],0) for f in (np.min,np.max)])+[[-25],[25]] if b.houses else None))
     town.street,town.vine = street,tree(dict(kind="vine",height=2.7,leaf_size=.082,branching=39))
     town.wild = s.get("years",0)<0 and ([q for _,_,q,*_ in b.tracks] if lines else
         [np.array([[x,y,0] if axis else [y,x,0] for y in (-size/2,size/2)]) for x in roads for axis in (0,1)],
@@ -3502,7 +3503,8 @@ def drive(scene,host,t,name,seed,eye,fov,pixels=1080):
     if mesh.wet:
         level = float(host.position[2]+(.098 if mesh.lines else 0))
         if scene.reflection_z is None: scene.reflection_z = level
-        scene.wet_road = getattr(scene,"wet_road",False) or abs(scene.reflection_z-level)<.06
+        # Beside a lake a street is a mirror of its own, for whoever stands in it.
+        if mesh.reach is not None: scene.wet_roads = [*getattr(scene,"wet_roads",()),(level,host.position,host.transform,mesh.reach)]
     moved = np.any(host.position) or not np.array_equal(host.transform,np.eye(3))
     for label,group in mesh.street:
         part = copy(group)

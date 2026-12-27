@@ -1336,7 +1336,9 @@ void main() {
 #if ASHEN_LIFE == 1
     vStill = still.xyz;
 #endif
-    vLies = normal.z > .9 && abs(point.z - view.eyeAndPlane.w) < .06 ? 1.0 : 0.0;
+    // Still water, or a wet street beside it, which says how far above it lies in the logarithm of the mirror's flag.
+    float over = point.z - view.eyeAndPlane.w, flag = view.viewportAndFlags.w;
+    vLies = normal.z > .9 && (abs(over) < .06 || (flag > 0.0 && abs(over - 100.0*log(flag)) < .06)) ? 1.0 : 0.0;
 #if ASHEN_NATURE
     if (natRow(0).x > 0.0 && emission < -2.5) {
         float vFoot = max(.08, length(view.eyeAndPlane.xyz - at) * 1.6 / max(view.viewportAndFlags.y, 360.0));
