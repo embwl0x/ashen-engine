@@ -123,7 +123,7 @@ def thrown(signs):
         if look.emission<=1 or isinstance(mesh,tuple): continue
         lo,hi = np.min(mesh.positions,0),np.max(mesh.positions,0)
         x,y,z = (hi-lo)*np.linalg.norm(turn,axis=0)
-        area = .14*(x*y+y*z+z*x)
+        area = .1*(x*y+y*z+z*x)
         out.append(glow(at+turn@((lo+hi)/2)-turn[:,1]/np.linalg.norm(turn[:,1])*(.2+y/2),look.color,area*look.emission**2,area**.5))
     return np.reshape(out,(-1,4,4))
 
@@ -868,11 +868,11 @@ class Blocks:
         self.waits.append((cut,(look,draw,self.dice,self.marks[-1][2])))
 
     def lamp(self,at,size,turn,power):
-        """A street lamp. Its glass glows softly all round and the most of its light goes down, so there is a pool under it
-        and dark between it and the next."""
+        """A street lamp. Its glass is bright to look at and throws little sideways, or it would wash the color of every sign
+        off the wall beside it. The most of its light goes down, so there is a pool under it and dark between it and the next."""
         from .scene import glow
-        self.lights.append((*at,*size,turn,power*.1))
-        self.glows.append(glow((*at[:2],at[2]-.24),LIGHT,power*1.5,.5*min(size[:2]),aim=(*at[:2],at[2]-9),spread=164))
+        self.lights.append((*at,*size,turn,power*.03))
+        self.glows.append(glow((*at[:2],at[2]-.24),LIGHT,power*1.5,.5*min(size[:2]),aim=(*at[:2],at[2]-9),spread=122))
 
     def house(self,r,s,xy=(0,0),turn=0,z=0):
         """A house waits until the lens says how finely to draw it. Its dice are thrown now."""
