@@ -131,7 +131,10 @@ def flashes(x, y, z, u):
     if x is y is z or not hasattr(x, "records") and x.material == y.material == z.material:
         return False
     (a, p), (m, q), (b, r) = look(x), look(y), look(z)
-    return (blinks(a, m, b, u) or ((q < np.minimum(p, r)-.02) | (q > np.maximum(p, r)+.02)).any())
+    # From 32 up the last is the number of a material, which says nothing about how near two of them are.
+    n = np.array([p[:, -1], q[:, -1], r[:, -1]])
+    return (blinks(a, m, b, u) or ((q < np.minimum(p, r)-.02) | (q > np.maximum(p, r)+.02)).any()
+            or bool(((n.max(0) >= 32) & (n.min(0) != n.max(0))).any()))
 
 
 def blinks(a, m, b, u):

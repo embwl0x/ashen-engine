@@ -1524,7 +1524,7 @@ def landing(mesh,offset,turn,tile):
     return m@[x,y,z]+offset
 
 
-def city(size=None,height=None,seed=0,traffic=1,wet=False,snow=False,square=False,blocks=None,town=None,ground=None,models=(),lens=None,state=None):
+def city(size=None,height=None,seed=0,wet=False,snow=False,square=False,blocks=None,town=None,ground=None,models=(),lens=None,state=None):
     rule = row(TOWNS,town)
     # Local names replace the inherited shopfront as a whole, including its pictogram.
     if isinstance(town,dict) and town.get("trades") and "rooms" not in town and rule.get("rooms"):
@@ -1557,7 +1557,12 @@ def city(size=None,height=None,seed=0,traffic=1,wet=False,snow=False,square=Fals
     # Only meshes named by a part can change this street as the cast moves.
     changes,settlement = json.dumps(blocks or {}),json.dumps(rule)
     models = tuple(q for q in models if json.dumps(q[0]) in changes+settlement)
-    if state and state["years"]>=0 and rule and (rule.get("flow") or rule.get("trams")) and not rule.get("grid"): traffic *= state["traffic"]
+    # The survey has room for all who may drive. Each frame leaves out who does not.
+    traffic,said = 1,(state or {}).get("wheels")
+    if said is not None:
+        if said<0: raise ValueError("Use traffic=0 or a positive traffic density")
+        traffic = int(np.ceil(said))
+    elif state and state["years"]>=0 and rule and (rule.get("flow") or rule.get("trams")) and not rule.get("grid"): traffic = state["traffic"]
     size = size or rule.get("size",120 if town is not None else 720)
     town = once(survey,size,height or rule.get("height",190),seed,traffic,wet or rule.get("wet",False),snow,square,
                 changes,settlement,ground,models)

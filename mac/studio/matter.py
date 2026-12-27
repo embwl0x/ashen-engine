@@ -159,7 +159,9 @@ def resolve(value):
         d["color"] = "#"+bytes(np.rint(255*c**(1/2.2)).astype("u1")).hex()
         for k,x in b.items():
             if isinstance(x,(int,float)) and k in d: d[k] += t*(x-d[k])
-        d["piece"] = (d["piece"],b["piece"],t)
+        # Colour and depth change with every frame. The blend itself takes one of sixty-four steps, so a long change stays small.
+        t = round(t*64)/64
+        d["piece"] = b["piece"] if t==1 else (d["piece"],b["piece"],t) if t else d["piece"]
     return d
 
 
@@ -423,4 +425,7 @@ def layers(rows):
         table[i,14,:3] = axes[2]
         table[i,15:18] = [[list(ROWS).index(d["grout"])+1,curves[j][17,32,0],d["crystal"],d["stain"]],
                           [d["peel"],d["patina"],d["frost"],d["bleach"]],[d["burn"],d["rise"],d["round"],d["shift"]]]
-    return np.stack(atlas),np.concatenate([table,*curves[::-1]])
+    # A power of two divides evenly, so a curve reads the same however many recipes stand above it.
+    high = len(table)+sum(map(len,curves))
+    space = np.zeros((2**int(np.ceil(np.log2(high)))-high,64,4),"f4")
+    return np.stack(atlas),np.concatenate([table,space,*curves[::-1]])

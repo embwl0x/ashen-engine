@@ -150,10 +150,10 @@ def world(value, light=None, season=None, t=0, tracks=None, local=None):
     usual = (1-.62*precipitation)*max(0,1+min(0,years)/12)**2
     out,awake = state.get("bustle",1)*usual,max(busy*usual,state.get("people",0))
     people = state.get("people",busy*out)
-    state["guests"],state["wheels"] = state.get("people",out),state.get("traffic",1)
+    state["guests"],state["wheels"] = state.get("people",out),state.get("traffic")
     state.update(hour=hour,day=day,latitude=lat,temperature=temp,years=years,people=people,wet=wet,snow=snow,
                  rain=precipitation,wind=sky.get("wind",[0,0]),sky=sky)
-    state.setdefault("traffic",min(max(1,state.get("bustle",1)),people))
+    state.setdefault("traffic",min(max(1,state.get("bustle",1)),busy*out))
     state.setdefault("lights",round(min(1,awake*1.6),4))
     if years<0: state.update(lights=0,traffic=0)
     return {**SEASONS["summer"],**state}
@@ -330,7 +330,7 @@ def pose(data, time, *, weather=False):
     local = {}
     for item in out["objects"].values():
         if item["shape"]!="city": continue
-        local.update({k:item[k] for k in ("wet","snow","people","bustle") if k in item})
+        local.update({k:item[k] for k in ("wet","snow","people","bustle","traffic") if k in item})
         if isinstance(town:=item.get("town"),dict) and "years" in town: local["years"] = town["years"]
     if value is not None or local or "season" in out or {"time","like","wind"} & out["light"].keys():
         out["state"] = world(value,out["light"],out.get("season"),time,data.get("tracks"),local)
@@ -505,7 +505,7 @@ class Shot:
                 from .urban import city, tower, terrain
                 make,fields = (tower,("height","width","depth","style","color","sign","stack")) if item["shape"]=="building" else (city,CITY)
                 try:
-                    opts = {k:item[k] for k in ("seed",*fields) if k in item and k not in ("people","bustle")}
+                    opts = {k:item[k] for k in ("seed",*fields) if k in item and k not in ("people","bustle","traffic")}
                     town = item.get("town")
                     camera = data["camera"]
                     eye = rotate(*item.get("rotation",())).T @ np.subtract(camera["eye"],item.get("position",[0]*3))

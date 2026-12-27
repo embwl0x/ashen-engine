@@ -736,7 +736,7 @@ class Stage:
             else:
                 one = dict(zip(self.meshes,self.scene.objects))[key]
                 ground = one.mesh,tuple(one.position-pos),tuple(one.transform.ravel()),getattr(one,"studio_primitive",(None,))[0]=="terrain"
-                if hasattr(one.mesh,"axes") and self.view is getattr(self,"outlook",None):
+                if hasattr(one.mesh,"at") and self.view is getattr(self,"outlook",None):
                     centre = landing(*ground)+pos
                     extent = size or row(TOWNS,town).get("size",720 if town is None else 120)
                     a = np.arange(12)*np.pi/6
@@ -753,13 +753,7 @@ class Stage:
         if isinstance(town,dict) and "years" in town: change["years"] = town["years"]
         self.local.update(change)
         state = self._resolve() if change else self.world()
-        # The grid can thin its lanes at draw time, but only the survey can add cars.
-        density = 1
-        if traffic is not None:
-            if traffic<0: raise ValueError("Use traffic=0 or a positive traffic density")
-            rule = row(TOWNS,town)
-            if rule.get("grid") or not rule and not ground: density = max(1,traffic) if traffic else 0
-        mesh = city(size,height,seed,density,wet,snow,square,blocks,town,ground,
+        mesh = city(size,height,seed,wet,snow,square,blocks,town,ground,
                     self._wares() if town or blocks else (),lens,state)
         if mesh.land: one.mesh = self.meshes[key] = mesh.land
         host = self.add(mesh,pos=pos,name=name,tag=tag)
