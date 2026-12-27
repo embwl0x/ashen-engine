@@ -149,8 +149,8 @@ def serve(link, life):
             if order == "rest": return None
             if order == "leave":                                 # what is not begun goes to somebody who has nothing to do
                 if batch: tell()
-                left = [] if alone else [k for run in orders for k in run]
-                if left: orders.clear(); lasts.add(last)
+                left = [k for run in orders for k in run]
+                if left: orders.clear(); lasts.add(last); alone.difference_update(left)
                 say(link, "left", left)
                 continue
             run, = what
@@ -352,7 +352,7 @@ class Foreman(threading.Thread):
                 while self.hire(): self.order()
                 self.order()
                 self.listen()
-                for h in [h for h in self.crew if h.seat is not None and h.holds and not (h.owes or h.lends or self.table.free or self.queued()) and monotonic()-h.spoke > .05]:
+                for h in [h for h in self.crew if h.seat is not None and h.holds and not (h.owes or h.lends or self.table.free or self.job.run or self.queued()) and monotonic()-h.spoke > .05]:
                     self.part(h, warm=True)                      # its core is free for others, until somebody posts a list
                 self.weigh()
         except Exception as problem:
@@ -460,7 +460,7 @@ class Foreman(threading.Thread):
             return self.part(old)
         h = self.renew(old)
         self.table.transfer(old, h, owed)
-        h.owes = h.last = len(owed)
+        h.owes = h.last = len(owed); h.left = monotonic()+SLICE
         self.send(h, "again", owed)
 
     def order(self):
@@ -477,15 +477,15 @@ class Foreman(threading.Thread):
             if not self.send(h, "order", run): break
         waits = any(h.holds and not h.owes for h in self.crew)
         if waits and self.job.run and self.job.left < monotonic(): self.job.leave()              # it takes longer than was thought
-        elif (waits or self.job.idle) and (deep := [h for h in self.queued() if h.left and h.left < monotonic()]):
+        elif (waits or self.job.idle) and (deep := [h for h in self.queued() if h.left < monotonic()]):
             h = max(deep, key=lambda h: h.owes)
             h.left = None
             self.send(h, "leave", ())
         Machine.most(sum(h.owes > 0 for h in self.crew))
 
     def queued(self):
-        """Helpers with items they cannot have begun."""
-        return [h for h in self.crew if h.owes > self.job.work.ahead]
+        """Helpers that may have items they have not begun, and can be asked for them."""
+        return [h for h in self.crew if h.left and h.owes > 1]
 
     def listen(self):
         ready = select.select([h.link for h in self.crew], [], [], .02)[0]
