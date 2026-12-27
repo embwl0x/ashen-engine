@@ -210,7 +210,8 @@ def dyes(rng,n):
 
 def at_once(drawings):
     """What each Crowd.drawing() gives. All say first whom they need, so the crew makes everybody as one list and not
-    a few for one crowd after another. Those far away lie on the disk more often, and the crew judges a list by its first."""
+    a few for one crowd after another. All of them are of one moment. Those far away lie on the disk more often, and the crew judges a list by its first."""
+    drawings = list(drawings)
     keys = dict.fromkeys(key for one in drawings for key in next(one,()) if key)
     # Two sizes of somebody far away are made together, so the second comes last, when the first is there, and nobody waits for it.
     first = {(*key[:3],min(key[3],2),*key[4:]):key for key in reversed(keys)}
@@ -490,11 +491,12 @@ class Crowd:
                     keys += [key for j in range(max(2,a),b+1) for head in range(max(2,c),4) if (key:=frames.key(j,head))[6] and key not in keys]
             return asked,keys
         old = lambda: self.batches is None or not np.array_equal(level,self.level)
-        yield wanted()[1] if old() else ()
+        asked,keys = wanted() if old() else (None,())
+        yield keys
         if old():                                                    # the same crowd may stand in two places, and the other came first
             self.level = level
             self.batches,loops = [],{}
-            for visible,frames,seen,period,phase,dye in wanted()[0]:
+            for visible,frames,seen,period,phase,dye in asked or wanted()[0]:
                 poses = frames(*seen) if callable(frames) else frames[seen]
                 if sys.platform=="darwin" and callable(frames) and not hasattr(poses[0],"parts"):
                     loops.setdefault(id(poses),(poses,[],[]))[1].append(visible)

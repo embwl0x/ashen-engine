@@ -148,7 +148,10 @@ def snapshot(scene, names, target, items, subject, path, cache):
             local = np.einsum("ni,nij->nj",target-b[:,:3],b[:,6:].reshape(-1,3,3))
             radius = max(radius,(b[:,3:6]-abs(local)).min(1).max())
         clear = own or getattr(one.material,"transmission",0) > .3
-        key = (name,getattr(one,"known_as",None),i if i >= len(names) else 0)      # the traffic of a city belongs to the city and is not it
+        # The traffic of a city belongs to the city and is not it. Its parts are known by name, since their number changes from moment to moment.
+        part = getattr(one,"known_as",None)
+        nth = next(n for n in range(len(out)+1) if (name,part,n) not in out) if part else i if i >= len(names) else 0
+        key = (name,part,nth)
         out[key] = np.column_stack((b,np.full(len(b),clear))), getattr(one,"ids",None)
     if isinstance(subject,str):
         if not aim:
