@@ -9,12 +9,10 @@ enum Folder {
         set { UserDefaults.standard.set(newValue, forKey: "engine") }
     }
 
-    /// Earlier apps kept one folder, which was watched and could be any that somebody opened. It is still watched. Its engine
-    /// runs from now on only where this app has put that engine there itself.
+    /// Earlier apps kept one folder, which was watched and could be any that somebody opened. It is still watched, and no more.
     static func bring() {
         guard let old = UserDefaults.standard.string(forKey: "folder") else { return }
         if watched == nil { watched = old }
-        if chosen == nil, Engine.isOurs(old) { chosen = old }
         UserDefaults.standard.removeObject(forKey: "folder")
     }
 
