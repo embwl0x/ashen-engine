@@ -223,7 +223,7 @@ final class Bench: ObservableObject {
     @Published var open: Set<String> = [] { didSet { for name in open.subtracting(oldValue) where way(to: name)?.last.map(inside)?.isEmpty == true { load(name) } } }
     @Published var more = false
     @Published var words = "" { didSet { if oldValue.isEmpty { seek() } } }
-    @Published var typed: (() -> Void)?                    // what stands in a field and does not count yet
+    @Published var typed: (() -> Bool)?                    // what stands in a field and does not count yet, and whether it can be taken in
 
     let take: Take
     private(set) var at: Double
@@ -255,8 +255,14 @@ final class Bench: ObservableObject {
         draft?.close()
     }
 
-    /// Take in what was typed, also when the cursor is still there.
-    func commit() { let now = typed; typed = nil; now?() }
+    /// Take in what was typed, also when the cursor is still there. What is no number is let go, or `stays` in the field.
+    @discardableResult func commit(stays: Bool = false) -> Bool {
+        guard let now = typed else { return true }
+        typed = nil
+        if now() { return true }
+        if stays { typed = now }
+        return false
+    }
 
     /// `then` comes when the engine has said which shot this is and what is in it, or that it cannot.
     func ready(_ then: @escaping () -> Void) { after.append(then); settled() }

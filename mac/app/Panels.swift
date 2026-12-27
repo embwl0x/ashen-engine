@@ -195,7 +195,7 @@ private struct Control: View {
         case .switch:
             Toggle(field.title, isOn: Binding(get: { field.value == .yes(true) }, set: { set(.yes($0)) })).toggleStyle(.switch).controlSize(.small).tint(changed ? Ember.colour : .white.opacity(0.45)).labelsHidden()
         case .text:
-            Typed(value: field.value.text, title: field.title, bench: bench) { set(.words($0)) }
+            Typed(value: field.value.text, title: field.title, bench: bench) { set(.words($0)); return true }
         case .place:
             HStack(spacing: 8) {
                 ForEach(Array(["Across", "Along", "Up"].enumerated()), id: \.offset) { i, name in
@@ -218,10 +218,11 @@ private struct Control: View {
     }
 }
 
-/// A box that is typed into. It counts when Return is pressed, the cursor leaves, or the bench takes in what stands there.
+/// A box that is typed into. It counts when Return is pressed, the cursor leaves, or the bench takes in what stands there. Once
+/// the cursor is gone the box shows what counts.
 private struct Typed: View {
     let value: String, title: String, bench: Bench
-    let done: (String) -> Void
+    let done: (String) -> Bool
     @State private var now = ""
     @FocusState private var here: Bool
     var body: some View {
@@ -229,8 +230,8 @@ private struct Typed: View {
             .padding(.horizontal, 8).frame(height: 24).background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .onAppear { now = value }
             .onChange(of: value) { now = $0 }
-            .onChange(of: here) { if !$0 { bench.commit() } }
-            .onSubmit { bench.commit() }
+            .onChange(of: here) { if !$0 { bench.commit(); now = value } }
+            .onSubmit { bench.commit(stays: true) }
             .accessibilityLabel(title)
     }
 }
@@ -241,7 +242,9 @@ private struct Number: View {
     private var text: String { value.map { Value.number($0).text } ?? "" }
     var body: some View {
         Typed(value: text+(unit.isEmpty ? "" : " \(unit)"), title: title, bench: bench) { said in
-            if let n = Double(said.replacingOccurrences(of: ",", with: ".").prefix { "-+.0123456789".contains($0) }) { done(n) }
+            guard let n = Double(said.replacingOccurrences(of: ",", with: ".").prefix { "-+.0123456789".contains($0) }), n.isFinite else { bench.problem = "“\(said)” is not a number"; return false }
+            done(n)
+            return true
         }
         .monospacedDigit()
     }

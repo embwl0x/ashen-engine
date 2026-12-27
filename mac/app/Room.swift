@@ -1466,6 +1466,7 @@ final class Room: NSView, NSMenuItemValidation {
     }
 
     @objc func keep() {
+        guard bench?.commit(stays: true) != false else { say(bench?.problem ?? ""); return }
         still { [weak self] bench in
             guard let self, !bench.over, bench.trouble == nil, !bench.keeping else { return }
             guard bench.canKeep else { self.say("Nothing is changed at this moment"); return }
