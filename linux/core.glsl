@@ -327,6 +327,7 @@ vec3 figureSurface(inout vec3 albedo, vec3 finish, vec3 n, vec3 v, vec3 light,
     if (abs(finish.z+10.0)<.45) finish.z += 6.0;
     if (abs(finish.z+9.0)<.5) finish = vec3((local.xz-.37*local.y)*1000.0,tone>.16 ? -2.0 : -1.0);
     if (abs(finish.z+11.35)<.5) finish.z = -3.0;
+    if (abs(finish.z+12.6)<.36) finish = vec3(0.0,0.0,-19.0);      // the body of a head of hair: n runs along it
     int part = int(round(-finish.z));
     vec2 uv = finish.xy;
     float rim = pow(1.0 - saturate(dot(n, v)), 3.0);

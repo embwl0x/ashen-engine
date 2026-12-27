@@ -10,6 +10,8 @@
 | A scene built from shapes, camera moves or precise edits | JSON through the CLI or [18 MCP tools](STUDIO.md#all-18-tools) | [Minimal scene](examples/start.json) · [Animated scene](examples/halo.json) |
 | A camera that banks round obstacles and reaches places on time | [Camera flight](DIRECTING.md#camera-flight) with `camera.fly` or `s.fly` | [Flight](examples/flight.json) |
 | Fly past a dial as it forms and breaks | [Flights across a cut](DIRECTING.md#camera-flight) | [Orrery](examples/orrery.py) |
+| A note from someone watching in the Mac app | [Listen for a spot and a request](STUDIO.md#what-they-pointed-at) | `./run.sh agent listen --wait 600` |
+| Several moments on one sheet, or a count before drawing | [Preview](STUDIO.md#look-at-several-moments-at-once) · [Add `--dry-run` to count](STUDIO.md#check-a-shot-without-a-picture) | `./run.sh agent preview halo --at 0,1,2` |
 | A whole film of several shots, with music, titles and copies to share | [One command, repeated](FILMS.md). It draws, joins, scores and watches the film, and says what a person would notice. | `./run.sh agent film lightkeeper` |
 | To know how a movie looks and sounds without playing it | [One picture of the whole movie, and what stands out](FILMS.md#watch-any-movie) | `./run.sh agent watch movie.mp4` |
 | To name a thing in a picture and find where to change it | [What they pointed at](STUDIO.md#what-they-pointed-at) · [Bays](examples/bays.json) | `./run.sh agent point TAKE .68 .45` |
@@ -31,15 +33,16 @@
 | Cut a cloth from its weight, weave and bend | [Two walkers](examples/twill.py) · [Fabrics](CHARACTERS.md#dressing-a-walker) | `./run.sh agent describe fabric denim` |
 | One shirt on different bodies, sized in cm | [Two builds](examples/fitted.json) · [Crowds](CHARACTERS.md#crowds) | `./run.sh agent describe wear shirt` |
 | Sew panels, hang a mantle or hold a cup | [Mantle and apron](examples/selvedge.json) · [Crowds](CHARACTERS.md#crowds) | `./run.sh agent describe wear mantle` |
+| Wrap a scarf, shawl, turban or sash | [Dressing a walker](CHARACTERS.md#dressing-a-walker) | `./run.sh agent describe wear scarf` |
 | Part, curl, wet or tie hair and trim a beard | [Cuts](CHARACTERS.md#hair) · [Parting](examples/parting.json) | `./run.sh agent describe hair bob` |
-| Wrap cloth around joints or soak a coat | [Downpour](examples/downpour.json) · [Crowds](CHARACTERS.md#crowds) | `./run.sh agent describe wear "a long raincoat, too big, soaked"` |
+| Settle cloth over skin, set friction or soak a coat | [Downpour](examples/downpour.json) · [Crowds](CHARACTERS.md#crowds) | `./run.sh agent describe wear "a long raincoat, too big, soaked"` |
 | Cut clothes, fit shoes and tie up hair | [A pair](examples/tailor.json) · [Crowds](CHARACTERS.md#crowds) | `./run.sh agent describe wear trainers` |
 | Keep a face through childhood, adulthood and old age | [Three ages](examples/growing.json) · [Wishes](CHARACTERS.md#crowds) | `./run.sh agent describe wish "boy of 7"` |
 | Draw a face by number, change its proportions or follow it through life | [Close up](examples/faces.json) · [Crowds](CHARACTERS.md#crowds) | `./run.sh agent describe who 45` |
 | Shape a head from landmarks and direct its expression | [Faces and feelings](CHARACTERS.md#faces-and-feelings) · [Listening](examples/listening.py) · [Speaking](examples/answer.json) | `./run.sh agent describe feel tired`
 | Mix feelings and time a glance, smile and reply | [A reply](examples/reply.json) · [Faces and feelings](CHARACTERS.md#faces-and-feelings) | `./run.sh agent describe feel "tired but amused"` |
 | A walker from a sculpture with a new haircut and clothes | [Portrait](examples/portrait.py) · [Crowds](CHARACTERS.md#crowds) | `./run.sh agent describe who person` |
-| A person, a portrait or a walk | [Procedural adult characters](CHARACTERS.md) through JSON, MCP or Python | [Editable person](examples/person.json) · `./run.sh agent board person` |
+| A person, a portrait or a walk | [Measured characters](CHARACTERS.md) through JSON, MCP or Python | [Editable person](examples/person.json) · `./run.sh agent board person` |
 | A directed walk with sound | [Walk, turn, climb, sit and stand](CHARACTERS.md#direct-a-route) | [Arrival](examples/arrival.json) · `./run.sh agent render arrival --footsteps` |
 | A hand gesture | [Direct individual fingers and palm rotation](CHARACTERS.md#inspect-a-hand) | `./run.sh agent call < examples/gesture.request.json` |
 | Pick up and set down an object | [One or two hands](CHARACTERS.md#pick-up-a-prop) · [Mug](examples/pickup.json) · [Carrier](examples/carrier.request.json) | `./run.sh agent board pickup` |
@@ -92,7 +95,7 @@
 | Shop windows, signs, roof additions and streets cut into hills | [Shopfront](examples/shopfront.json) · [Houses and towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe sign blade` |
 | Recessed doors, tiled roofs, weathered streets and traffic on curves | [Guild Lane](examples/guild.py) · [Houses and towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe flow cart` |
 | Streets that fill and empty with the hour and the shops, on foot and on wheels | [Nightlife](examples/nightlife.py) · [Houses and towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe city bustle` |
-| Neighbours by different builders, years and money, from all alike to no two alike | [Neighbours](examples/neighbours.py) · [Houses and towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe variation` |
+| Neighbours by different builders, years and money, from all alike to no two alike | [Neighbours](examples/neighbours.py) · [Houses and towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe town.variation` |
 | Your own houses, roof profiles, streets and canals | [Houses and towns](STUDIO.md#draw-a-house-or-a-town) · [Lanterns](examples/lanterns.json) | `./run.sh agent describe building timber` |
 | A city with moving traffic, lit rooms and wet or snowy streets | [City](STUDIO.md#city) · [Metropolis](examples/metropolis.json) | `./run.sh agent board metropolis` |
 | A park beside the avenue, a tower that rises and a car you drive | [City blocks](STUDIO.md#city) · [Aurora Drive](examples/aurora-drive.json) | `./run.sh agent board examples/aurora-drive.json` |
@@ -124,11 +127,11 @@ For [MCP over stdio](STUDIO.md#connecting-an-mcp-client), launch `./run.sh agent
 | --- | --- |
 | [People](CHARACTERS.md) | `person` in JSON or `s.person()` in Python. Adjust build, waist, muscle volume, leg length and stride. Animate grips, wrists, gaze and expression. Inspect feet and timing with `agent inspect`. |
 | [Places from pictures](PICTURES.md#a-whole-picture-as-a-place) | `place` in JSON or `s.place()` in Python. Depth, hidden parts painted in, seven camera moves and seven kinds of life. |
-| [Figures from pictures](PICTURES.md) | `figure` in JSON or `s.bring()` in Python. Fourteen moves that add up, single joints with `pose`, and the light of the picture or of the scene. |
+| [Figures from pictures](PICTURES.md) | `figure` in JSON or `s.bring()` in Python. Up to 12 timed moves that add up, single joints with `pose`, and the light of the picture or of the scene. |
 | [Sculptures](SCULPTING.md) | `sculpture` in JSON or `s.sculpt()` in Python. Solid shapes from plain strokes with skin, eyes, hair, fur, hanging cloth, scales and hard edges. Bones are found from the strokes, so it takes the same `do`, `pose` and `life` as a figure. |
 | [Models from other programs](MODELS.md) | `model` in JSON or `s.model()` in Python. Clips that follow or blend into each other, face shapes, single bones with `pose`, crowds, and materials you can set by name. |
 | [Letters and pictures](STUDIO.md#letters-and-pictures) | `text` and `picture` in JSON, `s.text()` and `s.picture()` in Python. Any font on the Mac with depth and a bevel, whole or letter by letter. Prints, see-through logos, and screens with `glow` that play a movie. Words over the picture with `s.title()`. |
-| Shapes and scenery | `sphere`, `ring`, `box`, `cylinder`, `land`, `terrain`, `city`, `building`, `car`, `sparks`, `mug`, `carrier`, `key`, `bottle`, `pool`, `spray`, `reeds`, `dust`, `smoke`. Use `tube` on rings, `count` for populations and `seed` for repeatability. Check `./run.sh agent describe object shape`. |
+| Shapes and scenery | `sphere`, `ring`, `box`, `cylinder`, `land`, `plant`, `terrain`, `city`, `building`, `car`, `sparks`, `mug`, `carrier`, `key`, `bottle`, `pool`, `spray`, `reeds`, `dust`, `smoke`. Use `tube` on rings, `count` for populations and `seed` for repeatability. Check `./run.sh agent describe object shape`. |
 | Custom models | Python `s.mesh` for indexed triangles. Pass reusable Core meshes to `s.add`. Use `lathe` for turned profiles, `prism` for extrusions and `Mesh` for custom normals. |
 | [What things are made of](STUDIO.md#what-things-are-made-of) | `{"made":"rock","top":"moss","wear":0.4}` or `s.box(made="brick")`. Start from copper, marble, oak, denim or another word, [ask for changes](examples/matter.py) or give a photo and its width in metres. Mortar and snow shape nearby edges. Try `describe made granite`. |
 | Materials and water | Hex color, roughness, metallic, grain, emission, reflection, [transmission, thickness, brush](OPTICS.md) and shadow casting. Metal and glass show what is around them in every preset. Use `light.reflection_z` with a reflective surface or Python `s.water()` for one level of water or wet floor, sharp or blurred by its `roughness`. |
@@ -138,7 +141,7 @@ For [MCP over stdio](STUDIO.md#connecting-an-mcp-client), launch `./run.sh agent
 | [Custom Metal](STUDIO.md#custom-metal) | `COMMON` for helpers, `SKY` for the background, `MOVE` to bend meshes on the GPU, `MATERIAL` for textures, see-through and unlit surfaces, `SURFACE` for tagged effects and `POST` for screen effects. Traced hits use Core materials. |
 | [Music and sound](SOUND.md) | Add `--soundtrack auto` on render. Use `agent sound` for a WAV or `agent score` to revise audio without redrawing. Compose with three synthesized voices, place 21 kinds of cues or use local clips. [Python shots](STUDIO.md#python-shots) can supply samples through `score(t)`. |
 
-JSON supports up to 60 seconds, 128 objects, 64 materials, 750,000 triangles, not counting towns, land, plants, models or copies, and 1 MiB per scene. Python shots accept durations up to 3,600 seconds. A [film](FILMS.md) joins up to 200 shots. Rendering is offline. [Measured timings](MAC.md#performance-on-the-m5-max)
+A [JSON shot](STUDIO.md#scene-format) takes 0.1 to 60 seconds, up to 128 objects and 64 materials. The base mesh budget is 750,000 triangles. A request fits in 1 MiB. Python shots accept durations up to 3,600 seconds. A [film](FILMS.md) joins up to 200 shots. Rendering is offline. [Measured timings](MAC.md#performance-on-the-m5-max)
 
 ## Direct, revise and deliver
 

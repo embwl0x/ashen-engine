@@ -199,6 +199,12 @@ def slug(text, other, most=40, *, capitals=False):
 _trimmed = {}
 
 
+def drop(folder):
+    """Take a folder away whole, so nobody who reads it meanwhile finds half of it."""
+    with suppress(OSError):                                      # another process was quicker
+        shutil.rmtree(folder.rename(folder.with_name(f"old-{os.getpid()}-{time.monotonic_ns()}")), ignore_errors=True)
+
+
 def trim(folder, room, new=0, ours=".*"):
     """Drop what was used longest ago once a folder holds more than `room` bytes. The newest always stays, and so does what
     has a name unlike `ours`. Looking through it takes a while, so a process does that once, and then every few minutes or
@@ -217,6 +223,6 @@ def trim(folder, room, new=0, ours=".*"):
         size += big
         if size > room and k:
             if old.is_dir():
-                shutil.rmtree(old, ignore_errors=True)
+                drop(old)
             else:
                 old.unlink(missing_ok=True)

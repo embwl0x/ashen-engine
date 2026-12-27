@@ -47,6 +47,8 @@ These people are ready to begin from. Each one has a face, a build and hair of t
 | `marcus` | A man with dark skin, close-cut hair and a short beard |
 | `rafael` | A man with tan skin, longer dark hair and a beard |
 
+To start with a [walker](CHARACTERS.md#crowds), try `./run.sh agent sculpt study --start person --set '{"who":45}'`. It takes the walker’s build, skin, eyes and hair.
+
 Begin from any finished sculpture the same way. `--start traveler` copies a person in a jacket, vest, belt, trousers and laced boots, and `--start sam` copies one of your own. The copy is yours to change and the first one stays as it is.
 
 ```bash
@@ -289,6 +291,8 @@ Wind comes from the light and reaches everything in the scene. Give it in metres
 "light": {"wind": [0, 0]},
 "tracks": {"light.wind": [[1, [0, 0]], [1.8, [5, 1]], [3, [4, 0.5]], [3.8, [0, 0]]]}
 ```
+
+For a separate layer of cloth try `s.sculpt("dragon", do="fly", wear="cape")`. See [a silk cape in the wind](examples/mantle.py).
 
 In Python call `s.light(wind=(4, 1))` before `s.sculpt`. A bun stays put and only its loose curls move. Strands don't push each other apart, and cloth swings from where it is held without folding.
 

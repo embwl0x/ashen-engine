@@ -10,7 +10,8 @@ import numpy as np
 
 from ashen_core import Scene, Sun, Material
 from ashen_core.scene import Instance
-from .later import Later, Posed, finish
+from .act import Shown
+from .later import Posed, finish
 from .focus import PARTS, Attention, lacks, part, point, sharp, split
 from .schema import SKIES, CLOUDS, check, CITY, PLANT, Problem, MATERIAL, validate
 from .world import geometry, settle, Sparks
@@ -741,7 +742,7 @@ class Shot:
             lens = None
             if camera:
                 lens = self.sites.setdefault("lenses",{}).setdefault(("actor",name),(np.subtract(camera["eye"],pos),getattr(self,"piece_detail",None) or 1080,camera.get("fov",45)))
-            actors[name] = acted(time,entry["person"],entry.get("seed",0),materials.get(entry.get("material"),Surface("#286776")).color,
+            actors[name] = acted(None if getattr(scene,"still",False) else (Shown(self),name),time,entry["person"],entry.get("seed",0),materials.get(entry.get("material"),Surface("#286776")).color,
                                  pos,entry.get("rotation",[0,0,0])[2],props,lens,wind)
         def target(name):
             if name not in p["objects"]: raise Problem("toward",f"No object called {name}")
@@ -778,18 +779,19 @@ class Shot:
                     holds = targets(opts["grasp"],time,transform,item.get("position",[0,0,0]),
                                     rotate(*item.get("rotation",())),item.get("scale",1))
                 ground = opts.get("ground")
-                from .person import built
-                mesh = Later((partial(built,wind=wind,ground=(self.meshes[ground],*transform(ground)) if ground else None,
+                from .person import built, later
+                mesh = later(None if getattr(scene,"still",False) else (Shown(self),key),
+                             (partial(built,wind=wind,ground=(self.meshes[ground],*transform(ground)) if ground else None,
                                       position=item.get("position",[0,0,0]),rotation=rotate(*item.get("rotation",())),
-                                      scale=item.get("scale",1)),{"seed":mesh.seed},mesh.color,time,opts,holds))
+                                      scale=item.get("scale",1)),None,time,mesh.seed,mesh.color,opts,holds))
             if item["shape"] == "model":
                 made = self.models[key]
                 parts, nodes = made.at(time,item.get("clip"),item.get("shapes"),item.get("pose"))
                 mesh = parts[made.main][1]
             if item["shape"] == "measured":
                 dye = materials[item["material"]].color if "material" in item else "#355064"
-                from .person import measured
-                mesh = measured(time,item.get("physique","athlete"),item.get("goal"),dye)
+                from .person import later, measured
+                mesh = later(None if getattr(scene,"still",False) else (Shown(self),key),(measured,None,time,item.get("physique","athlete"),item.get("goal"),dye))
                 look = Surface("#ffffff")
             elif item["shape"] == "person":
                 look = replace(materials.get(item.get("material"),Surface()),color="#ffffff")
@@ -862,7 +864,7 @@ class Shot:
             elif item["shape"] == "person":
                 from .person import rig
                 instance.__class__,instance.known = Posed,rig
-                if any(o["shape"]=="pool" for o in p["objects"].values()):
+                if not getattr(scene,"still",False) and any(o["shape"]=="pool" for o in p["objects"].values()):
                     mesh.surface = mesh.surface.copy()
                     dynamics.wet_shoes(instance,p,lambda k: ways.frames(self.data,k,p),key)
         if only is not None:                                              # one part of it knows where all the joints are
@@ -965,13 +967,20 @@ class Shot:
         return self.spots[name,t]
 
     def alone(self, name, t):
-        """One thing at a moment, with what it stands on and holds posed around it."""
+        """One thing at a moment, with what it stands on and holds posed around it. It tells where its joints are, not how its clothes fall."""
         person = self.data["objects"][name].get("person",{})
         near = [*(f"objects.{k}." for k in (name,person.get("ground"),*(g["prop"] for g in person.get("grasp",[]))) if k),
                 *(f"groups.{k}." for k in self.data.get("layout",{}).get(name,()) if isinstance(k,str))]
         p = pose(dict(self.data,tracks={k:v for k,v in self.data.get("tracks",{}).items() if k.startswith(("world.","light.wind",*near))}),t,weather=True)
         dynamics.apply_drops({k:v for k,v in self.drops.items() if f"objects.{k}." in near},p,t)
-        return self.stand(Scene(),p,t,p.get("state",p["light"]).get("wind",[0.,0.]),name)
+        return self.stand(quiet(),p,t,p.get("state",p["light"]).get("wind",[0.,0.]),name)
+
+    def moment(self, who, t):
+        """Somebody at another time, only written down, and the wind."""
+        p = pose(self.data,t,weather=True)
+        dynamics.apply_drops(self.drops,p,t)
+        wind = p.get("state",p["light"]).get("wind",[0.,0.])
+        return {who: self.stand(quiet(),p,t,wind,who)},wind
 
     def focused(self, scene, camera, word, time):
         if word:
@@ -987,6 +996,12 @@ class Shot:
             away = float(np.linalg.norm(np.subtract(camera["eye"],camera["target"])))
             camera = dict(camera, near=min(.08,away*.03))
         return Camera(**camera)
+
+
+def quiet():
+    scene = Scene()
+    scene.still = True
+    return scene
 
 
 _corners = WeakKeyDictionary()

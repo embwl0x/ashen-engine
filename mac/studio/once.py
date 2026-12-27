@@ -59,7 +59,7 @@ def code():
     import PIL
     import scipy
     out = blake2b(f"{sys.version} {np.__version__} {scipy.__version__} {PIL.__version__}".encode(), digest_size=16)
-    for some in ("mac/studio/**/*.py", "mac/studio/**/*.npz", "mac/ashen_core/*.py", "mac/metal/Letters.mm", "linux/lib/**/*.py", "Ashen Core/src/**/*.py"):
+    for some in ("mac/studio/**/*.py", "mac/studio/**/*.npz", "mac/ashen_core/*.py", "mac/metal/Letters.mm", "mac/metal/Fall.*", "linux/lib/**/*.py", "Ashen Core/src/**/*.py"):
         for file in sorted(ROOT.glob(some)): out.update(file.read_bytes())
     return out.digest()
 

@@ -5,7 +5,8 @@ from math import sin,cos,pi,sqrt
 import numpy as np
 
 from . import movement
-from .act import casting, costume, player
+from .act import ALONE, Shown, casting, costume, player
+from .later import Later
 from .once import once
 from .body import SIDE
 from .locomotion import Pose, cycle_seconds, plan_route, travelled
@@ -110,15 +111,24 @@ def acting(instance):
     instance.joints,instance.grasps = instance.mesh.joints,instance.mesh.grasps
 
 
-def built(item,color,*args,**fields):
-    return Person(item,color).build(*args,**fields)
+def later(past,call):
+    """Write somebody down. call is a function, None for his past, the time and what else it takes."""
+    if past is ALONE: past = Shown(call=call,duration=call[2]),None
+    return Later((call[0],past,*call[2:]),person=True)
 
 
-def measured(t,physique,goal,color,skin="#b67953",ground=None):
+def built(past,t,*args,still=False,**fields):
+    seed,color,opts,holds,*_ = args
+    return Person(dict(seed=seed),color).build(past,t,opts,holds,still=still,**fields)
+
+
+def measured(past,t,physique,goal,color,skin="#b67953",ground=None,*_,still=False):
     key,style = casting(dict(physique=physique,skin=skin),0)
-    b,(dress,_) = once(player,key),once(costume,key,style,color)
-    p = b.pose(t,do=goal,ground=ground)
-    mesh,eyes = dress(p,t,dict(seed=b.who["seed"],feel={}))
+    b,(dress,*_) = once(player,key),once(costume,key,style,color)
+    bones = b.stand(t,do=goal,ground=ground)
+    if still: return bones
+    p = b.flesh(*bones)
+    mesh,eyes = dress(p,t,dict(seed=b.who["seed"],feel={}),past)
     mesh.joints = p.joints|dict(eyes=eyes)
     return mesh
 
@@ -127,12 +137,12 @@ class Person:
     def __init__(self,item,color):
         self.seed,self.color = item.get("seed",0),color
 
-    def build(self,time,opts,holds,*,wind,ground,position,rotation,scale=1):
+    def build(self,past,time,opts,holds,*,still=False,wind,ground,position,rotation,scale=1):
         get = opts.get
         hips = get("hips",1)
         load,coat,locks = get("load_kg",0),get("coat",0),get("locks",0)
         key,style = casting(opts,self.seed)
-        b,(dress,_) = once(player,key),once(costume,key,style,self.color)
+        b,(dress,*_) = once(player,key),once(costume,key,style,self.color)
         h = b.who["height"]*.01
         opts = dict(opts,height=h)
         route = plan_route(opts)
@@ -182,7 +192,9 @@ class Person:
                 row["grip"+k] = [.12+hold.curl*.54]+[.12+.88*hold.curl]*4
                 row["hold"+k] = lambda pts,c=hold.center,A=axes:np.linalg.norm((pts-c)@A[:,:2],axis=1)-.009
                 row.update(touch=hold.reach,grasp=hold.curl)
-        p = b.pose(time,do=row,turn=turn|get("pose",{}),ground=ground)
+        bones = b.stand(time,do=row,turn=turn|get("pose",{}),ground=ground)
+        if still: return bones
+        p = b.flesh(*bones)
         feel = dict(smile=get("smile",.16),brows=get("brow",0))
         dt = (time+.45*self.seed+.9)%3.67-1.64
         u = min(1.,max(0.,1+dt/.065),max(0.,1-(dt-.022)/.119))
@@ -194,7 +206,7 @@ class Person:
         feel.update(right=24*gaze[0],up=24*gaze[1])
         speech = {k:opts[k] for k in ("speech","mouth") if k in opts}
         air,lag = movement.flow(time,wind,rotation@facing,route,path if route else None,stride*unit/period*path.activity,hips)
-        mesh,eyes = dress(p,time,dict(seed=self.seed,feel=feel,**speech),air=facing[:2,:2]@(air+[lag*6,0]))
+        mesh,eyes = dress(p,time,dict(seed=self.seed,feel=feel,**speech),past,air=facing[:2,:2]@(air+[lag*6,0]))
         def basis(bone): return p.frames[list(p.joints).index(bone)]
         frames = dict(head=basis("head"),chest=basis("spine_03"),pelvis=basis("pelvis"))
         j = p.joints|mesh.marks|dict(eyes=eyes,chest=p.joints["spine_03"])

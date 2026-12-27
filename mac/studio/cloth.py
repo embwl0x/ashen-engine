@@ -31,13 +31,14 @@ def _linux_build():
     import shutil
 
     root = LIBRARY.parents[1]
-    source = root / "mac/metal/Cloth.cpp"
+    sources = [root / "mac/metal" / name for name in ("Cloth.cpp", "Fall.mm")]
     include = root / "linux/native"
     header = include / "simd/simd.h"
-    key = hashlib.sha256(source.read_bytes() + header.read_bytes()).hexdigest()[:16]
+    inputs = (*sources, root / "mac/metal/Fall.h", header)
+    key = hashlib.sha256(b"".join(path.read_bytes() for path in inputs)).hexdigest()[:16]
     target = LIBRARY.parent / f"cloth-{platform.machine()}-{key}.so"
     compiler = shutil.which("g++") or shutil.which("clang++")
-    return source, include, target, compiler
+    return sources, include, target, compiler
 
 
 def linux_status():
@@ -54,11 +55,11 @@ def linux_status():
 
 
 def _linux_library():
-    """Compile only when a shot first steps cloth. Other Studio tools share LIBRARY."""
+    """Compile only when a shot first steps cloth or dresses a person. Other Studio tools share LIBRARY."""
     import subprocess
     import tempfile
 
-    source, include, target, compiler = _linux_build()
+    sources, include, target, compiler = _linux_build()
     if not target.is_file():
         if not compiler:
             raise RuntimeError("Linux cloth needs a C++17 compiler. Install g++ or clang++ and retry")
@@ -67,7 +68,7 @@ def _linux_library():
         with tempfile.TemporaryDirectory(dir=target.parent) as work:
             output = Path(work) / "cloth.so"
             build = subprocess.run([compiler, "-std=c++17", "-O3", "-fPIC", "-shared",
-                                    "-I", include, source, "-o", output], capture_output=True, text=True)
+                                    "-I", include, "-x", "c++", *sources, "-o", output], capture_output=True, text=True)
             if build.returncode:
                 raise RuntimeError(f"Could not build Linux cloth with {compiler}. {build.stderr.strip()}")
             output.replace(target)
@@ -75,11 +76,16 @@ def _linux_library():
 
 
 @cache
-def _native():
-    library = _linux_library() if sys.platform == "linux" else LIBRARY
-    if not library.exists():
+def library():
+    path = _linux_library() if sys.platform == "linux" else LIBRARY
+    if not path.exists():
         raise RuntimeError("Cloth needs the Mac renderer. Run ./run.sh setup on an Apple Silicon Mac")
-    call = ct.CDLL(str(library)).ashen_cloth
+    return ct.CDLL(str(path))
+
+
+@cache
+def _native():
+    call = library().ashen_cloth
     call.argtypes, call.restype = [ct.POINTER(_Step)], None
     return call
 

@@ -11,7 +11,8 @@ from time import perf_counter
 import numpy as np
 
 from ashen_core import Mesh, Scene, Sun, triangles
-from .later import Later, Posed, finish
+from .act import ALONE, Shown
+from .later import Posed, finish
 from .live import ran
 from .scene import Shot, Surface, bulb, illuminate, world, glow, whole_view, one_piece
 from .world import geometry, settle, Sparks
@@ -64,8 +65,9 @@ class Stage:
         self.meshes = {}
         self.covers = []
         self.unaimed = []                               # animals named before the camera
-        self.aimed = None                               # the camera a town was built for
+        self.aimed = None                               # the camera the first town or crowd was cut for
         self.recording = False
+        self.past = lambda name: ALONE                  # where somebody of this name is found at other moments. None: nobody looks at clothes
         self.sharp = None                               # who the camera keeps sharp, by name
         self.camera((0, -6, 2))
         self.opening = self.view
@@ -442,8 +444,8 @@ class Stage:
         """A dressed actor with measured joints. Try wave, folded or a row like dict(hand_l=[.35,-.4,1.3]).
         Give a list of rows with at in seconds. Point a bent knee with knee_l=[1,-1,0].
         See describe goal and describe body. Ground takes x,y in local metres."""
-        from .person import measured
-        mesh = measured(self.t,physique,goal,color,skin,ground)
+        from .person import later, measured
+        mesh = later(self.past(name or f"item{len(self.meshes)}"),(measured,None,self.t,physique,goal,color,skin,ground,getattr(self.scene,"wind",(0,0))))
         one = self.add(mesh,pos=pos,rot=(0,0,heading),name=name)
         one.joints = {k:one.transform@v+one.position for k,v in mesh.joints.items()}
         return one
@@ -456,7 +458,7 @@ class Stage:
         For animals give rig="dog", rig=dict(like="dog",kg=26) or your own segments. Try describe rig dog and do=["trot"].
         Write a deed with beats at seconds, hand_l and foot_r in world metres, feel for the face and thing for a named prop.
         Give head=45 or head=dict(like=45,wish=dict(jaw=1.5)) to use a measured head with the same speech keys."""
-        from .person import acting, built, rig
+        from .person import acting, built, later, rig
         from .schema import PERSON, SEED, validate, check_performance, Problem
         settings = {k: v.item() if isinstance(v, np.generic) else v for k,v in settings.items()}
         for key in ("gaze", "mouth", "left_wrist", "right_wrist", "left_fingers", "right_fingers",
@@ -474,7 +476,7 @@ class Stage:
             # An animal's coat is as fine as the lens sees it. Named before the camera, it waits to be built again.
             if "rig" in settings and self.view is self.opening and key not in held: self.unaimed.append((key,pos))
             else: held.setdefault(key,lens)
-            mesh = acted(self.t,settings,seed,color,pos,heading,dict(zip(self.meshes,self.scene.objects)),lens,getattr(self.scene,"wind",(0,0)))
+            mesh = acted(self.past(name or f"item{len(self.meshes)}"),self.t,settings,seed,color,pos,heading,dict(zip(self.meshes,self.scene.objects)),lens,getattr(self.scene,"wind",(0,0)))
             one = self.add(mesh,name=name,shadow=shadow,tag=tag)
             one.known = acting
             return one
@@ -496,8 +498,8 @@ class Stage:
         key = name or f"item{len(self.meshes)}"
         if self.recording:
             self.data["objects"][key] = dict(shape="person", position=pos, rotation=(0,0,heading), person=settings)
-        model = Later((partial(built,ground=ground,position=pos,rotation=rotate(z=heading),wind=getattr(self.scene,"wind",(0,0))),
-                       {"seed":seed},color,self.t,settings,holds))
+        wind = getattr(self.scene,"wind",(0,0))
+        model = later(self.past(key),(partial(built,ground=ground,position=pos,rotation=rotate(z=heading),wind=wind),None,self.t,seed,color,settings,holds,wind))
         one = self.add(model, "#ffffff", pos, rot=(0,0,heading), name=name, shadow=shadow, tag=tag)
         one.known = rig
         return one
@@ -648,6 +650,7 @@ class Stage:
         Cut a dress with wear={"length":98,"flare":17,"pleats":9}. For shoes give shoe, sole and heel in cm.
         Try wear="a long raincoat, too big, soaked" or {"like":"coat","wet":1,"made":"nylon"}. See describe wear raincoat.
         Give made={"weave":1.3,"stiff":.28,"weight":1.1} or {"like":"denim","wear":.6}. See describe fabric denim.
+        Folds settle from spare thread. In made, friction from 0 to 1 holds cloth against the layer below.
         Wrap a sleeve with wear={"panels":[{"around":["lowerarm_l","hand_l"],"gathers":[0.8]}]}. Use hang=1 for a straight fall.
         Hang a flat panel with wear={"panels":[{"path":[[-16,9,136],[16,9,136]],"length":80}]}. See describe wear mantle.
         Give outline rows [drop,left,right] in cm. Use sew={"right":"join"} and sew={"left":"join"} on two panels.
@@ -671,6 +674,7 @@ class Stage:
             for k,one in zip(self.meshes,self.scene.objects):
                 if k==key: return one.position
             raise Problem("toward",f"Add {key} before the crowd")
+        self.aimed = self.aimed or self.view
         parts = crowd.draw(self.t,name,self.view.eye,np.eye(3)[None],np.zeros((1,3)),target,shadow,tag,fov=self.view.fov,pixels=getattr(self,"pixels",1080),aim=self.view.target)
         for i,part in enumerate(parts):
             key = part.known_as if i else name
@@ -757,7 +761,7 @@ class Stage:
         if isinstance(town,dict) and "ground" in town: town = {k:v for k,v in town.items() if k!="ground"}
         pixels = getattr(self,"pixels",1080)
         lens = view(getattr(self,"lenses",{}),name or len(self.meshes),np.subtract(eye,pos),self.view.fov,pixels)
-        self.aimed = self.view
+        self.aimed = self.aimed or self.view
         change = {k:v for k,v in dict(bustle=bustle,people=people,wet=wet,snow=snow).items() if v is not None}
         if isinstance(town,dict) and "years" in town: change["years"] = town["years"]
         self.local.update(change)
@@ -908,7 +912,7 @@ class Script:
     def contacts(self):
         """Read the cast, drop paths and listening position once, only for automatic sound."""
         stage = Stage(0, self.data["duration"])
-        stage.recording = True
+        stage.recording,stage.past = True,lambda name: None
         stage.data = dict(self.data, objects={})
         stage.drops = dynamics.Drops(stage.data)
         stage.sculptures, stage.figures, stage.headings = {}, {}, {}
@@ -920,11 +924,22 @@ class Script:
         stage.flights = {"camera":lambda t: vars(self.frame(t)[1])}
         return stage
 
+    def moment(self, who, time):
+        """Everybody at another time, only written down, and the wind."""
+        stage = Stage(time, self.data["duration"])
+        stage.past = lambda name: None
+        stage.lenses, stage.scene.still = {**self.sites.get("lenses",{}), "still": True}, True
+        stage.pixels = getattr(self,"piece_detail",None) or 1080
+        with redirect_stdout(sys.stderr):
+            self.build(stage, time)
+        return {k: o for k, o in zip(stage.meshes, stage.scene.objects) if o.mesh.__dict__.get("person")}, getattr(stage.scene, "wind", (0, 0))
+
     def frame(self, time, raw=False, *, calls=None, still=False, aim=None):
         """The scene and the camera at a time. With `still` only the camera counts, and what is only written down is not made."""
         stage = Stage(time, self.data["duration"])
         late = aim is None and "late" in self.sites
         stage.scene.still = still or late
+        stage.past = lambda name: None if stage.scene.still else (Shown(self,together=True),name)
         stage.lenses = self.sites.setdefault("lenses",{})
         stage.pixels = getattr(self,"piece_detail",None) or 1080
         cut,built = dict(stage.lenses),dict(getattr(stage.lenses,"built",()))
@@ -954,6 +969,7 @@ class Script:
                     eyes = []
                     for t in np.linspace(0,stage.duration,2+int(stage.duration*2)):
                         sample = Stage(t,stage.duration)
+                        sample.past = lambda name: None
                         # Only the eye is wanted here. Keep every town and hill as this frame cut it.
                         sample.lenses,sample.pixels,sample.scene.still = {**stage.lenses,"still":True},stage.pixels,True
                         self.build(sample,t)
@@ -999,6 +1015,7 @@ class Script:
                     if lo not in self.flights:
                         def sample(t):
                             other = Stage(t, self.data["duration"])
+                            other.past = lambda name: None
                             self.build(other, t)
                             if not other.flight:
                                 raise ValueError("Call s.fly throughout this cut")
