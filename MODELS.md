@@ -115,7 +115,7 @@ Give the name of a sculpture, a figure from pictures, a model or a scene, a save
 | A sculpture | Its shape, colors, roughness and metal in pictures, its hair as strands, its bones, and moves such as walk, wave and fly |
 | A figure from pictures | Its shape and its pictures with the light they were taken in, its bones and moves |
 | A model | The meshes, pictures, bones, clips and face shapes it came with. A material made to ignore light still does, and holes and picture edges stay as they were set. |
-| A scene | Everything in it, moving as it does there, in one clip. [Groups](STUDIO.md#copies-and-groups) stay groups, and copies share one shape. A screen keeps the picture and the glow it starts with. A `.glb` also holds its cameras. |
+| A scene | Everything in it, moving as it does there, in one clip. [Groups](STUDIO.md#copies-and-groups) stay groups, and copies share one shape. A screen keeps the picture and the glow it starts with. A `.glb` also holds its cameras and their flights. |
 
 - Walk and run stay on the spot, as game engines expect. `metres_per_second` says how fast to move the figure so that its feet do not slide. In a scene it covers the ground itself.
 - Export trims a sculpture or figure to about 100,000 triangles, with as many again for hair. The fine shape stays in a picture. Choose 500 to 20,000,000 with `--triangles 30000`, or take every triangle and strand with `--full`.
@@ -137,7 +137,7 @@ What stays here:
 
 - Light inside skin, pores, the shine of hair, brushed lines on metal and your own Metal shaders. Other programs draw the plain surface.
 - The sun, the sky, lamps, sparks, smoke, dust and spray.
-- A `person` from a JSON scene comes along in its opening pose, including an [animal](CHARACTERS.md#other-joints) made with `person.rig`. Water, reeds and a place from a picture also keep their opening pose. A sculpture made with `--start person` has bones and walks.
+- A `person` from a JSON scene comes along in its opening pose, including an [animal](CHARACTERS.md#other-joints) made with `person.rig`. Measured people, crowds, water, reeds and a place from a picture also keep their opening pose. A sculpture made with `--start person` has bones and walks.
 - A material that changes during a scene keeps how it starts, and a camera that zooms keeps its first zoom.
 - A `.usdz` has no face shapes and no cameras. A scene where only the camera moves keeps still there. Glass is only see-through there.
 - The move `turn`, which only changes the way a figure faces.

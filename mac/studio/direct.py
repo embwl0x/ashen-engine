@@ -898,6 +898,15 @@ class Script:
             self.data["cuts"] = [{"at": float(at), "view": "camera"} for at in sorted(cuts) if 0 < at < self.data["duration"]]
         self.source, self.flights, self.pieces = self.shader(module), {}, {}
 
+    def in_film(self, focus):
+        """A shot can change even a focus that the camera sets itself."""
+        if focus:
+            want, chosen = focus
+            if chosen or "focus" not in self.fields:
+                self.data["focus"] = "auto" if want is True else want
+                self.soft = self.has_focus = bool(want)
+        return self
+
     hops = hops
 
     def find_cuts(self, check=None):
@@ -1117,6 +1126,8 @@ class Script:
                 if stage.scene.actions:
                     from .pieces import apply
                     apply(self,stage.scene,stage.view)
+                if "focus" in self.data and not self.data.get("look"):
+                    stage.camera(**vars(stage.view), focus=self.data["focus"])
                 stage.focused()
         except Exception as problem:
             problem.second = round(float(time), 4)           # a shot can be fine at one moment and not at another

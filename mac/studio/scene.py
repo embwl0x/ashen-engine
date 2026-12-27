@@ -645,8 +645,8 @@ class Shot:
         p = pose(self.data, time)
         return self.view_at(p,time)["eye"],{k:placed(p["objects"][k]) for k in self.cities}
 
-    def view_at(self,p,time,raw=False):
-        view = self.interval(time)[0]
+    def view_at(self,p,time,raw=False,view=None):
+        if view is None: view = self.interval(time)[0]
         camera = dict(p["camera"] if view=="camera" else p["views"][view])
         if camera.pop("fly", None) and not raw:
             turn = camera.get("roll", 0)

@@ -28,7 +28,7 @@ That draws the film that ships with Ashen, four shots around a lighthouse. Use a
 
 The draft fits the short side within 720 pixels. It runs at 24 fps for a 24 fps film, 25 for 25 or 50, and 30 otherwise. Check the titles, sound and framing here.
 
-`--final` draws at the chosen size. Film starts at 24 subframes. On a ray tracing Mac it can [share light between frames](STUDIO.md#fast-motion). Set `look.subframes` to choose the count yourself.
+`--final` draws at the chosen size. Film starts at 24 subframes. On a ray tracing Mac it can [share light between frames](STUDIO.md#fast-motion). Set `look.subframes` to choose the count yourself. Only when you leave it out can a soft lens or a picture raise the count.
 
 Only what changed is drawn again. Edit one shot and the others are kept, down to pieces of two seconds. Make a shot shorter, blend into it or fade out the end and only the pieces that look different are new. A film that was stopped goes on where it was. Changing only sound or titles is quick. The folder of a film can be moved or renamed and keeps what is drawn.
 
@@ -50,7 +50,7 @@ A picture also works as one shot of any other film. Give its path as the `scene`
 
 ## Who stays sharp
 
-In a film with people the lens follows whoever speaks, else whoever acts, else whoever the camera looks at. It glides from one to the next and the rest falls soft. Say `"focus": "hero"` on a shot to stay with someone, `"hero.left_hand"` for a detail, or `false` to keep everything sharp. The same words work as `focus` on the camera of a [JSON scene](DIRECTING.md).
+In a film with people the lens follows whoever speaks, else whoever acts, else whoever the camera looks at. It glides from one to the next and the rest falls soft. Say `"focus": "hero"` on a shot to stay with someone, `"hero.left_hand"` for a detail, or `false` to keep everything sharp. A shot’s choice overrides even a moving focus in a [JSON scene](DIRECTING.md) or [Python shot](STUDIO.md#python-shots). A choice for the whole film leaves the camera’s own focus alone. In Python, `"auto"` keeps the camera target sharp.
 
 ## Write the list
 
@@ -151,7 +151,7 @@ A shot by its name gives nine moments of it. A second gives nine frames in a row
 ./run.sh agent watch movie.mp4 --near 35.9
 ```
 
-The same sheet and the same findings for a movie from anywhere, a take, or a film by its name or its `draft.mp4`. For a film, `watch` uses the shot times saved in `pieces` and leaves out the findings in `fine`. It returns up to 12 findings. No script that lies beside a movie is run.
+The same sheet and the same findings for a movie from anywhere, a take, or a film by its name or the path in `movie`. For a film, `watch` uses the shot times saved in `pieces` and leaves out the findings in `fine`. It returns up to 12 findings. No script that lies beside a movie is run.
 
 ## Over MCP
 
@@ -164,4 +164,4 @@ Call `ashen_film` with `{"film": "harbor"}` and follow `next`. The sheet comes b
 - Several agents can work on one film. Whoever waits for `--final` gets the full size, even if another changes the film meanwhile. The change is drawn after it, and both are told.
 - Pieces are kept in the film's `pieces` folder. Delete that folder to win the space back. The film can be drawn again from its shots.
 - The finished sound is set to about −14 LUFS, where most sites play films. Turn `music` or `effects` down in `sound` and that part gets quieter, while the rest stays as loud as it was. Up to `2` brings it forward.
-- The engine never replaces a movie or a sheet that it did not make. In `takes/films` it gives such a file another name, such as `look-before.jpg`, and goes on. Anywhere else it stops and says which file is in the way.
+- If a movie or sheet would replace somebody else’s file, Ashen leaves that file alone and numbers its own, for example `draft-2.mp4` or `look-2.jpg`. Use the paths in the answer.

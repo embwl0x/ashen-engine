@@ -16,7 +16,7 @@ For a new brief on a ready checkout, choose the missing details. Ask only if a d
 | Six moments | `./run.sh agent board takes/idea.json` | `./run.sh shot takes/idea.py board` |
 | Movie | `./run.sh agent render takes/idea.json` | `./run.sh shot takes/idea.py render` |
 
-Use `--at 0,1.5,3` on preview for selected moments. Look at the board before export. Repeat quality and fps on each draw. Film is the default even at draft size. Movie defaults to 1080p60 H.264 MP4. Add `--dry-run` to plan and check `plan.scene_samples` before a long render.
+Choose preview times within the shot, such as `--at 0,1,2` for two seconds. Look at the board before export. Repeat quality and fps on each draw. Film is the default even at draft size. Movie defaults to 1080p60 H.264 MP4. Add `--dry-run` to plan and check `plan.scene_samples` before a long render.
 
 ## Other requests
 
