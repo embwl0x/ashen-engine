@@ -432,9 +432,10 @@ def grown(rule):
                 arm = tip-p
                 wing = norm(np.cross(arm,up+normal(0,.81,arm.shape)))
                 leafy = shoots and l("blade",1)==1
+                drawn = 2 if leafy or organ=="needle" else 1
                 width = size*(1.45 if leafy else min(2.3,np.sqrt(shoots*whorl)*.33) if shoots else .82)
-                # From near, the card of a leafy shoot shows its leaves. Needles and fronds stay a soft edge.
-                cards(p[k],arm[k]+norm(arm[k])*size,wing[k]*width,dye[k],organ,level,2 if leafy else 1,far)
+                # From near, the card of a shoot shows its leaves or needles. Fronds stay a soft edge.
+                cards(p[k],arm[k]+norm(arm[k])*size,wing[k]*width,dye[k],organ,level,drawn,far)
                 if pairs and np.any(radius): fine.append(wood.pop())
                 if shoots:
                     # Each fan spans the shoots in one height band, including their overhang.
@@ -444,7 +445,7 @@ def grown(rule):
                     ray = radial(np.arange(len(centre))*2.4)
                     arm = (up+.21*ray)*reach[:,2:]*1.81
                     cards(centre-.53*arm,arm,np.cross(up,ray)*reach*.57,
-                          np.array([dye[b].mean(0) for b in bunches]),organ,level,2 if leafy else 1,distant)
+                          np.array([dye[b].mean(0) for b in bunches]),organ,level,drawn,distant)
             i = np.repeat(k,nodes*number)
             node = np.arange(len(i))//number%nodes
             phase = np.radians(l("divergence",get("divergence",180 if pairs else 137.51)))

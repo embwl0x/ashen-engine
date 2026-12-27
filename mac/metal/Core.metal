@@ -529,6 +529,18 @@ inline float3 blade(float3 f) {
         float holes = sin(35.f*x+21.f*y+3.f*sin(13.f*y))*sin(54.f*y-13.f*x+3.f*sin(9.f*x));
         return float3(x,y,edge-abs(x)+.37f*holes);
     }
+    if (depth==2 && (code&32767)==9947) {
+        // A bough of needles, told by their widths: they stand off the wood on both sides, leaning to the tip, each
+        // as long as it happens to be and all shorter toward the end. Two sheets lean differently, so no comb shows.
+        float side = x<0.f ? -1.f : 1.f, off = abs(x);
+        float2 u = float2(8.f,10.5f)*y-float2(2.4f,4.8f)*off+.5f*side+float2(0.f,.37f);
+        float2 pick = fract(floor(u)*float2(.618f,.755f)+float2(.27f,.41f)*side);
+        float2 reach = (.5f+.5f*pick)*(1.f-.6f*y*y)*smoothstep(0.f,.16f,y+.06f);
+        float2 here = min(reach-off,.24f+.16f*fract(pick*7.f)-abs(fract(u)-.5f));
+        int k = here.y>here.x ? 1 : 0;
+        float wood = .08f*(1.f-y)-off;
+        return float3((fract(u[k])-.5f)*2.6f,here[k]>wood ? off/max(reach[k],.01f) : y,max(here[k],wood));
+    }
     if (depth==2) {
         // A shoot is about nine leaves long and three broad. Four sheets of them lie over each other, each leaf turned
         // out from the wood, fewer toward the rim.
