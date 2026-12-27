@@ -576,7 +576,7 @@ for key,eras in dict(
 
 
 ROOMS = dict(
-    flat=dict(hours=[17,24],light="#ffbb75",bays={"0":"stair"},parts=[dict(like="cooler",chance={"heat":1,"technology":1,"age":.5})],
+    flat=dict(hours=[17,24],light="#ffab5c",bays={"0":"stair"},parts=[dict(like="cooler",chance={"heat":1,"technology":1,"age":.5})],
         stock=[["curtain",dict(like="blind",chance=.67)],["shutter","curtain"],[dict(like="glazed",chance={"gallery":1})],
                ["balcony",dict(like="garden",chance=.32)],["balcony",dict(like="line",chance=.53)],["curtain"]]),
     # A shop is its trade. Goods are [what, how it is laid out, how many to a bay], and what comes first lies in the window.
@@ -589,7 +589,7 @@ ROOMS = dict(
     workshop=dict(hours=[6,18],bay=3.6,light="#e5f3ff",parts=["door","transom","vent","crate","cable"]),
     stair=dict(hours=[0,24],bay=1.9,light="#ffddad",parts=["slot","pipe"]),
     hotel=dict(hours=[18,2],bay=3.4,light="#ff9452",blade=[dict(text="宿",turn=90,out=.94,width=1.28,height=1.49,back="#472524",glow=4)],parts=["door","curtain",dict(like="balcony",rhythm=2)]),
-    office=dict(hours=[7,19],bay=3.8,light="#b6dcff",parts=["door","ribbon",dict(like="blind",chance=.43)]),
+    office=dict(hours=[7,19],bay=3.8,light="#d3e6fb",parts=["door","ribbon",dict(like="blind",chance=.43)]),
     plant=dict(hours=[0,24],bay=4,light="#c8f0fb",parts=["vent","slot","pipe"]))
 # Somebody's front room on the street, among the shops.
 ROOMS["home"] = dict(ROOMS["shop"],hours=[17,24],light="#ffbb75",parts=["entrance","cable"],stock=[["planter"],["bench"],[],[]],people=1,bright=.7,sign=[],

@@ -233,7 +233,7 @@ def vehicles(rule):
         if shell.faces: pieces.append((shell.mesh(0),None,(i,max(1,len(coats)))))
     body = Blocks()
     for color,*box in rule.get("boxes",[]):
-        body.box(*{"pane":(PANE,"#354249"),"lamp":(LAMP,LIGHT) if rule.get("speed",3) else (TRIM,"#cbc6b6")}.get(color,(TRIM,color)),*box)
+        body.box(*{"pane":(PANE,LIGHT),"lamp":(LAMP,LIGHT) if rule.get("speed",3) else (TRIM,"#cbc6b6")}.get(color,(TRIM,color)),*box)
     def bent(blocks,ink,path,n):
         blocks.smooth.append((len(blocks.faces),len(blocks.faces)+1,n))
         blocks.tube(TRIM,ink,path,n)

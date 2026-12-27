@@ -22,7 +22,7 @@ ROAD, WALK, ROOM, FACE, LAID, COURSE, TRIM, ROOF, LAMP, SIGN, AWNING, SIGNAL, DO
 QUADS = [[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7],[4,5,6,7],[3,2,1,0]]
 CORNERS = np.array([[x,y,z] for z in (-1,1) for x,y in ((-1,1),(1,1),(1,-1),(-1,-1))]).T*.5
 WATER = 7+128*31
-SLATE, IRON, LIGHT = "#424750", "#34343a", "#ffdfae"
+SLATE, IRON, LIGHT, HOMELY = "#424750", "#34343a", "#ffdfae", "#ffab5c"
 
 
 CLOTH = ["#7c2525","#245c52","#404b60","#bd7928","#e0c6a0"]
@@ -236,6 +236,24 @@ def keeps(room,hour):
 def use_(q):
     """The row of a room. Whatever has a sign or goods is a shop."""
     return row(ROOMS,{"like":"shop",**q} if isinstance(q,dict) and q.keys()&{"name","goods"} else q)
+
+
+def mixed(h):
+    """One whole number into another without any pattern, the same here as in townMix of the shaders."""
+    h = np.array(h,"u8").astype("u4")
+    for shift,by in ((16,0x7feb352d),(15,0x846ca68b)): h = (h^h>>shift)*np.uint32(by)
+    return h^h>>16
+
+
+def tenants(wall,bay,storey,office=False,late=0):
+    """How late each window burns, up to 1023 for never, and who lives behind it. What townWindow of the shaders says too, so
+    a house keeps its lights when it goes from panes to paint."""
+    key = np.asarray(wall,"i8")*12582917
+    row = key+317*np.asarray(storey,"i8")
+    one,few = mixed(row+bay),mixed(row+bay//(5 if office else 2)+0x9e3779b9)
+    busy = (.28+.4*(mixed(key)&1023)/1023)*(1,.6,.1,0)[late]
+    rank = few%65536/65536+(one%65536/65536.-few%65536/65536)*(.41 if office else .78)
+    return np.minimum(1023,np.floor(400*rank/np.maximum(.001,busy))),one>>22
 
 
 def tenancy(s,levels,seed):
@@ -505,9 +523,25 @@ def house(b,seed,s,xy,turn,z,sight):
     front = s.get("front",{})
     opens = partial(keeps,hour=s["hour"])
     wide,sill,head = s.get("opening",[.52,.25,.81])
-    b.fronts.append((s["bay"],pitch,*front.get("opening",[wide,head-sill]),front.get("sills",1),
-                     2*front.get("mirror",0)+4*front.get("small",0)))
-    distant = (1-len(b.fronts),s["color"]) if any(k.get("cut") for k in rules) else wall
+    office = bool(front.get("mirror",0))
+    def seen_from_afar(k):
+        """What the wall of a storey comes to once its windows are painted on it: how wide a bay is, how much of it is window,
+        the light behind and whether everybody is up, a good half, a few or nobody."""
+        room,parts,opened,_ = rooms[k] if rooms else ({},[],True,0)
+        panes = [q for q in parts+rules if q.get("cut") and "at" not in q and q.get("storey",k)==k and k>=q.get("first",0) and any(x[6:7]==["pane"] for x in q.get("boards",[]))]
+        if not panes: return None
+        w_,a,c = next((q for q in panes if not q.get("entry")),panes[0])["cut"]
+        spacing = next((q["bay"] for q in rules if "bay" in q and q.get("storey",k)==k),s["bay"])
+        return room.get("bay",spacing),*(front["opening"] if "opening" in front else (w_,c-a)),room.get("light",HOMELY),up(room,opened)
+    def up(room,opened): return 2 if abandoned>.5 else 0 if opened else 3 if "goods" in room else 1
+    looks = [seen_from_afar(k) for k in range(len(levels))]
+    keys = [mixed(seed*7+977*n_+np.arange(len(q)))%16384 for n_,q in enumerate((p,inside))]
+    def afar(faces,k,to,n_,which=slice(None)):
+        """A wall from storey k to `to` with its windows painted on."""
+        if looks[k] is None: return b.faces.append((faces,*wall,b.dice))
+        bay_,across,high_,light,late = looks[k]
+        b.walls.append((keys[n_][which],k,to,shade12(light)+4096*late,bay_,across,high_,front.get("sills",1)+2*office+4*front.get("small",0)))
+        b.faces.append((faces,-1,s["color"],b.dice))
     # A flat wall keeps its own panes until a window is about two pixels. Beyond that painted windows stand in.
     # A facade designed as a whole is its own painted likeness, so its flat walls are left to that: nothing stands out.
     painted = bool(front) or pixel>.25*min(s["bay"],pitch)
@@ -517,6 +551,7 @@ def house(b,seed,s,xy,turn,z,sight):
     cuts = set(int(i) for i in s.get("setbacks",{}))
     moving = s.get("twist") or s.get("shift") or s.get("taper")
     if moving: cuts.update(range(0,len(levels),max(1,int(pixel*11))))
+    if painted: cuts.update(k for k in range(1,len(levels)) if looks[k]!=looks[k-1])
     stops = [i for i in range(len(heights)) if drawn or i in cuts or i in (0,len(levels)) or
             low<high and low<=i<=high or i==1 and pixel<(.5 if foot else .068)]
     heights_ = heights[stops]
@@ -546,13 +581,13 @@ def house(b,seed,s,xy,turn,z,sight):
             first += len(path)
             flat = not (rules or rooms) or stops[index+1]>j+1 or not drawn and pixel>max(.068,resolution)
             detailed = facing & (not flat and (custom or (low<=j<high if j else ground)))
-            for look,which in ((distant,~facing&~detailed),(distant if painted else wall,facing&~detailed)):
-                if which.all():
-                    strip(bottom,rim(path,hi),look)
-                    if s.get("curve"): b.smooth.append((len(b.faces)-1,len(b.faces),len(path)))
-                elif some(which):
-                    a,c = bottom[which],onward(bottom)[which]
-                    b.faces.append((np.stack((a,c,c+[0,0,hi-lo],a+[0,0,hi-lo]),1),*look,b.dice))
+            for look,which in ((True,~facing&~detailed),(painted,facing&~detailed)):
+                if not some(which): continue
+                a,c = bottom[which],onward(bottom)[which]
+                faces = np.stack((a,c,c+[0,0,hi-lo],a+[0,0,hi-lo]),1)
+                if look: afar(faces,j,stops[index+1],n_,which)
+                else: b.faces.append((faces,*wall,b.dice))
+                if s.get("curve") and which.all(): b.smooth.append((len(b.faces)-1,len(b.faces),len(path)))
             if not (rules or rooms): continue
             sides = onward(path)-path
             widths = np.linalg.norm(sides,axis=1)
@@ -604,6 +639,7 @@ def house(b,seed,s,xy,turn,z,sight):
                 occupied,wetted = np.zeros(len(ix),bool),[]
                 if shops: shown,lamps = full&(deep is not None and pixel<SEEN),panes(shops,counts,path)
                 doors,ledges = occupied.copy(),occupied.copy()
+                burns,who = tenants(keys[n_][ix],bay,k,office,up(room,opened) if rooms else 2 if abandoned>.5 else 0)
                 # Rain runs off the eaves, drives round the corners of the house and splashes up from the street. The corners go
                 # round the bay from below.
                 rain = np.zeros((len(ix),4))
@@ -672,7 +708,7 @@ def house(b,seed,s,xy,turn,z,sight):
                                 b.faces.append((q.reshape(-1,4,3),*wall,b.dice))
                                 last = edge
                         if cut and rooms and lit and not abandoned and pixel<.037 and any(len(q)>6 and q[6]=="pane" for q in part.get("boards",())):
-                            on = dice(1)[close]<.35+.23*min(1,local["wealth"])
+                            on = burns[close]<=480
                             if some(on):
                                 x = .16 if part.get("entry") else 0
                                 mid = place[on]+u[on]*(width[on]*x)[:,None]-v[on]*(deep-.065)
@@ -742,7 +778,8 @@ def house(b,seed,s,xy,turn,z,sight):
                         if not some(mask): continue
                         u,v,place,width = along[mask],out[mask],at[mask],span[mask]
                         ink = (ROOM,"#808080") if shops and dye=="shop" else dyes[dye] if dye in dyes else paint(dye,part.get("made"))
-                        if rooms and not lit and dye in ("pane","shop"): ink = PANE+damage,"#203040",-1
+                        dark = rooms and not lit and (dye=="shop" or use is not room)
+                        if ink[0]%16==PANE: ink = PANE+damage,use.get("light",HOMELY) if rooms else HOMELY
                         if not stands and min(width.max()*l,n*h)<pixel*1.25 and dye not in ("pane","panel"): continue
                         # Hardware travels with the leaf, lintels stay at the outer face.
                         depth = y-(deep if fills else 0)
@@ -757,6 +794,7 @@ def house(b,seed,s,xy,turn,z,sight):
                         flat_ = ~full[mask] if fills or m<4*pixel else np.zeros(len(mid),bool)
                         def bake(which):
                             if shops and dye=="shop": b.baked.append((len(b.faces),*(q[mask][which] for q in lamps)))
+                            elif ink[0]%16==PANE: b.lit.append((len(b.faces),1023. if dark else burns[mask][which],who[mask][which]))
                         if some(flat_):
                             bake(flat_)
                             face = .03+y*.1-depth if fills else m*.5
@@ -887,6 +925,11 @@ def house(b,seed,s,xy,turn,z,sight):
 tint = lru_cache(maxsize=512)(pigment)
 
 
+def shade12(color):
+    """A color in the twelve bits a painted wall has for the light behind its windows. See townLight."""
+    return int(np.rint(np.sqrt(np.clip(tint(color),0,1))*15)@[256,16,1])
+
+
 def dye(paint):
     return tint(paint) if isinstance(paint,str) else np.asarray(paint[:3])/16777216
 
@@ -902,9 +945,10 @@ class Blocks:
         self.units,self.weeds,self.waits = {},[],[]
         self.models,self.marks,self.sites = models or {},[(0,0,"")],{}
         self.smooth,self.rounded,self.baked,self.damp = [],[],[],[]
+        self.walls,self.lit = [],[]
         self.signs,self.kept,self.roofs,self.lights,self.steam = [],[],[],[],[]
         self.roots,self.folk,self.glows,self.windows,self.houses = [],[],[],[],[]
-        self.fronts,self.known = [(0,0,0,0,0,0)],{}
+        self.known = {}
         self.boxes, self.faces, self.dice = [], [], .5
         self.trees,self.posts,self.grove,self.tracks,self.walks = [],[],[],[],[]
 
@@ -1025,17 +1069,19 @@ class Blocks:
         normal = np.cross(p[:,2]-p[:,0],p[:,3]-p[:,1])
         normal[~normal.any(1),2] = 1  # Coincident edges at a step still pass through normalisation on OpenGL.
         normal /= np.maximum(np.linalg.norm(normal,axis=1,keepdims=True),1e-8)
-        # Repeated windows need no extra faces. Store their section in place of the
-        # material recipe, and keep the random seed in the fraction below the floor height.
+        # Repeated windows need no extra faces. Store their section in place of the material recipe.
         wall = look[:,4]<0
-        width,story,across,up,sills,flags = np.array(self.fronts)[-look[wall,4].astype(int)].T
-        look[wall,3] += np.rint(story*100)
-        look[wall,4] = FACE+128*(np.rint(across*127)+128*np.rint(up*127)+16384*(sills+flags))
+        if self.walls:
+            keys = np.concatenate([q[0] for q in self.walls])
+            low,high,light,width,across,up,flags = np.repeat(np.array([q[1:] for q in self.walls],float),[len(q[0]) for q in self.walls],0).T
+            look[wall,4] = FACE+128*(np.rint(across*127)+128*np.rint(up*127)+16384*flags)
         finish = np.column_stack((look[:,:4],look[:,4]*0,(look[:,4]+16*weather)/128))
         # Give every wall a whole number of bays, even as its outline twists between floors.
         finish = np.repeat(finish[:,None,:],4,1)
         span = np.linalg.norm(p[wall,1]-p[wall,0],axis=1)
-        finish[wall,:,4] = np.maximum(1,np.round(span/width))[:,None]*np.array([0,1,1,0])/1024
+        if self.walls:
+            finish[wall,:,3] = np.stack((low,low,high,high),1)+1024.*keys[:,None]
+            finish[wall,:,4] = np.clip(np.round(span/width),1,1023)[:,None]*np.array([0,1,1,0])/1024+light[:,None]
         kind = look[:,4].astype(int)%16
         finish[(kind==ROAD)&(look[:,3]<0),:,4] = [-1,-1,1,1]  # Across a road that bends, from gutter to gutter.
         offsets = np.cumsum([len(q) for q in faces])
@@ -1052,9 +1098,12 @@ class Blocks:
                 dest[:] = np.stack((v[:-1,:-1],v[:-1,1:],v[1:,1:],v[1:,:-1]),2).reshape(dest.shape)
         panes = (kind==PANE)|(kind==DOOR)
         finish[panes,:,3:5] = [[0,0],[0,1],[1,1],[1,0]]
-        # A room keeps its light when a more distant wall drops a course of trim.
-        finish[panes,:,3] += (2*np.floor((p[panes,:,0].mean(1)*13+p[panes,:,1].mean(1)*17+p[panes,:,2].mean(1)*7)%1024))[:,None]
-        finish[(kind==PANE)&(look[:,3]<0),:,3] += 2048      # nobody is in
+        # Whoever drew a window says how late it burns and who is behind it. Any other pane throws dice where it is.
+        panes = kind==PANE
+        burns = np.zeros((len(p),2))
+        burns[panes] = np.stack(tenants(0,np.floor(p[panes].mean(1)@[13,17,7]).astype(int)%65536,0),1)
+        for i,rank,who in self.lit: burns[offsets[i]:offsets[i+1]] = np.stack(np.broadcast_arrays(rank,who),1)
+        finish[panes,:,3:5] += 2*burns[panes][:,None]
         for i,ink,light,tone in self.baked:
             part = finish[offsets[i]:offsets[i+1]]
             part[:,:,:3],part[:,:,3],part[:,:,4] = ink[:,None],light,tone[:,None]
