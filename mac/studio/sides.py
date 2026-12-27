@@ -144,7 +144,7 @@ def load(here, reading, tell=lambda *a: None):
 
 def swapped(here):
     """The figure and the one before it change places. The file that names the coats goes first and comes last."""
-    old = here/"before"; old.mkdir(exist_ok=True); names = lambda at: [p.name for p in (at/"worn.npz", at/"overlay.npz", at/"lean.npz", at/"fit.json", *sorted(at.glob("coat-*.png"))) if p.is_file()]; mine, theirs = names(here), names(old); aside = here/"aside"; aside.mkdir(exist_ok=True)
+    old = here/"before"; old.mkdir(exist_ok=True); names = lambda at: [p.name for p in (at/"worn.npz", at/"overlay.npz", at/"lean.npz", at/"fit.json", at/"overlay.png", *sorted(at.glob("coat-*.png"))) if p.is_file()]; mine, theirs = names(here), names(old); aside = here/"aside"; aside.mkdir(exist_ok=True)
     for n in mine: (here/n).replace(aside/n)
     for n in reversed(theirs): (old/n).replace(here/n)
     for n in mine: (aside/n).replace(old/n)
@@ -154,7 +154,8 @@ def swapped(here):
 def fitted(here, name, figure, say):
     """How well it lies over its pictures, what is off, and whether it was better before."""
     if not (here/"overlay.npz").is_file(): return {}
-    file, page = here/"fit.json", here/"overlay.png"; now = said(file) if file.is_file() and page.is_file() else None
+    file, page = here/"fit.json", here/"overlay.png"; now = said(file) if file.is_file() else None
+    if now and not page.is_file(): laid = overlay.Laid(here, name, figure); laid.last = laid.drawn(sorted({q["picture"] for q in now["found"]})) if now["found"] else {}; put(page, laid.page(now["found"]))      # one kept before its page was kept with it
     if now is None:
         laid = overlay.Laid(here, name, figure)
         shades, even, glow = laid.relit(), laid.lit(), laid.rimmed()
