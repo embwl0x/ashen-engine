@@ -588,6 +588,11 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
                 lane = spacing*np.round(angle[:,0:1]/spacing)
                 turn = (lane-angle)*smooth_(0,.22,u[...,0])
                 path = xyz(X*np.cos(turn)+(Z+1-o[2])*np.sin(turn),Y,Z+(Z+1-o[2])*(np.cos(turn)-1)-X*np.sin(turn))
+        if not clay and not (bun or gather or rows or coil>.4):
+            # On the head nothing stands higher than the cut lets it.
+            tree = cKDTree(mesh[0][::3]); far,i = tree.query(path)
+            away = mesh[1][::3][i]
+            path -= away*(np.maximum(0,far-.5-.75*volume)*smooth_(0,3,path[...,2]-o[2]))[...,None]
         # Curl around a common spine. Only loose ends depart far from it.
         phase = rng.uniform(0,6.28,(guides,1,1))
         span = length if bun or gather else long[:,None,None]
@@ -702,10 +707,12 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
         look = np.zeros((len(p),6),"f4")
         look[:,:3],look[:,5] = np.clip(dye,0,.9),-12.45-.35*wet
         look[:,3] = at*np.clip((1.59-p[:,2]*.01)/.17,0,1)*(0 if bun else .95)
-        n = g if j>1 else lie
-        if j>1:
-            f.normals = np.repeat(feel(path)[1].reshape(-1,3),2,0).astype("f4")
-            for q,s in ((p,look),(f.positions*100,f.surface)): s[:,3] = (2.9*q[:,0] if drawn or rows else 26*np.arctan2(np.abs(q[:,0]),-q[:,1]))+1.3*np.sin(q@[.9,.7,.25])+.8*np.sin(q@[-1.7,1.1,.3])
-        f = Figure(np.vstack((p*.01,f.positions)),np.vstack((n,f.normals)),np.vstack((look,f.surface)),np.concatenate((t.ravel(),f.corners+len(p))).astype("u4"))
+        out = np.vstack((g,np.repeat(feel(path)[1].reshape(-1,3),2,0))).astype("f4")
+        q = np.vstack((p,f.positions*100))
+        across = (2.9*q[:,0] if drawn or rows else 26*np.arctan2(np.abs(q[:,0]),-q[:,1]))+1.3*np.sin(q@[.9,.7,.25])+.8*np.sin(q@[-1.7,1.1,.3])
+        f = Figure(np.vstack((p*.01,f.positions)),np.vstack((lie,f.normals)),np.vstack((look,f.surface)),np.concatenate((t.ravel(),f.corners+len(p))).astype("u4"))
         f.alive = 11
+        # Lit as a plain surface it needs its ways out, and where across the hair a point is.
+        f.out,f.streak = out,np.column_stack((across,0*across)).astype("f4")
+        if j>1: f.normals,f.surface[:,3:5] = f.out,f.streak
     return f

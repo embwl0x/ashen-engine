@@ -334,7 +334,7 @@ def costume(key,style,color):
     ink[:,5] = np.select([(kind<-10.5)&(kind>-12),(kind<-9.5)&(kind>-12),(kind<-9.15)&(kind>-12),flesh],[-3,-4,-2,-1],kind)
     if hair:
         strands = hair.surface.copy()
-        strands[:,5] = -3
+        strands[:,3:5],strands[:,5] = hair.streak,-3
     for i,c in enumerate(dye):
         mask = ink[:,0]==-1-i
         ink[mask,:3] = pigment(f"#{c:06x}")*ink[mask,1:2]
@@ -357,7 +357,7 @@ def costume(key,style,color):
                 drop = np.clip((b.joints["pelvis"][2]-v[hem,2]+.04)/(.38*opts["coat"]+.07),0,1)**2
                 break
     if hair:
-        free = strands[:,3:4]**2
+        free = hair.surface[:,3:4]**2
         ink = np.vstack((ink,strands))
         t = np.concatenate((t,hair.corners+len(v)))
     ink.flags.writeable = t.flags.writeable = False
@@ -393,7 +393,7 @@ def costume(key,style,color):
             R = R.astype("f4")
             tips = hair.positions@(R.T*float(place[3]))+shift.astype("f4")
             if air is not None: tips[:,:2] += free*air*(.015*locks)
-            pos,n = np.vstack((pos,tips)),np.vstack((n,hair.normals@R.T))
+            pos,n = np.vstack((pos,tips)),np.vstack((n,hair.out@R.T))
         mesh = Figure(pos,n,ink,t)
         mesh.marks = {}
         if len(hem): mesh.marks["coat_hem"] = pos[hem[pos[hem,2].argmin()]]
