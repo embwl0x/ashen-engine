@@ -43,6 +43,34 @@ def mapping(item, limit, pattern=ID, minimum=0):
             "additionalProperties": item, "minProperties": minimum, "maxProperties": limit}
 
 
+def published(spec):
+    """Share repeated schema nodes on the wire. Keep the validator's dictionaries intact."""
+    seen, definitions = {}, {}
+    names = {id(v):k for k,v in globals().items() if k.isupper() and isinstance(v,dict)}
+
+    def copy(value):
+        if isinstance(value,list):
+            return [copy(v) for v in value]
+        if not isinstance(value,dict):
+            return value
+        key = id(value)
+        if key in seen:
+            # On the second visit turn the first copy into a reference too.
+            ref = seen[key]
+            if "$ref" not in ref:
+                name = names.get(key, f"s{len(definitions)}")
+                definitions[name] = ref.copy()
+                ref.clear()
+                ref["$ref"] = "#/$defs/"+name
+            return ref
+        out = {k:copy(v) for k,v in value.items()}
+        if isinstance(value.get("type"),str) or isinstance(value.get("anyOf"),list):
+            seen[key] = out
+        return out
+
+    return {**copy(spec), "$defs":definitions}
+
+
 def validate(value, spec, path="$"):
     if not spec:
         return
@@ -50,13 +78,17 @@ def validate(value, spec, path="$"):
         fits = [sub for sub in spec["anyOf"] if type(value) in (dict, list) and sub.get("type") == ("object" if type(value) == dict else "array")]
         if len(fits) == 1:                                 # only one reading, so its own message says more
             return validate(value, fits[0], path)
+        deepest = None
         for sub in spec["anyOf"]:
             try:
                 validate(value, sub, path)
                 return
-            except Problem:
-                continue
-        raise Problem(path, spec["description"])
+            except Problem as exc:
+                if len(exc.path) > len(deepest.path if deepest else path):
+                    deepest = exc
+        if deepest:
+            raise deepest
+        raise Problem(path, spec.get("description","Choose one of the listed forms"))
     kind = spec["type"]
     if kind in ("number", "integer"):
         if "enum" in spec:
@@ -788,6 +820,7 @@ CLOTH_PANEL = record(dict(around={**several(WORD),"minItems":2,"description":"Wr
     pins={"type":"array","items":UNIT,"description":"Fractions along the top to pin. Omit for both ends."},
     sew=record(dict.fromkeys(("top","bottom","left","right"),WORD))))
 GARMENT = {"anyOf":[WORD,record({
+    "pins":CLOTH_PANEL["properties"]["pins"],
     "size":{**POSITIVE,"description":"Finished circumference in cm. Omit to measure the wearer."},
     "wet":{**UNIT,"description":"Water held in cloth from dry to soaked. Adds weight, darkens the dye and softens the folds."},
     "press":{**CM,"description":"Makes a panel with a path a strap, pulled snug over whatever is worn there, and says how many cm it sinks into that. Try 0.5."},
@@ -832,7 +865,7 @@ FOLK = dict(wish=either("Try boy of 7 or {like:woman,jaw:1}. See describe wish."
         bun=either("A bun or several at [x,y,z,radius]",array(CM,4,4),several(array(CM,4,4))),locks=several(several(array(CM,4,4))),beard=CM,shaved=UNIT,braid={"type":"boolean"}))],"description":"Give a cut, colour, length in cm or fields. Try {like:bob,part:-3,wet:0.6} or describe hair."},
     color=DYE,trousers=DYE,accent=DYE,gloves=HEX,wind=array(CM,2,2),ranks={"type":"boolean"},do=ACT,
     pose={"anyOf":[POSE,several(record(dict(at=number(0,3600),pose=POSE,hold=CM,heading=CM),"at","pose"))],"description":"Joint turns or repeating keys with at and pose."},
-    carry=several(GARMENT),wear={"anyOf":[*GARMENT["anyOf"],several(GARMENT)],"description":"One pattern or a list, inside first."})
+    carry=series(GARMENT),wear={"anyOf":[*GARMENT["anyOf"],series(GARMENT)],"description":"One pattern or a list, inside first."})
 PERSON["properties"]["wear"] = FOLK["wear"]
 DEED["properties"].update(feel=FEEL,speech=PERSON["properties"]["speech"])
 DEED["properties"]["beats"]["items"]["properties"]["feel"] = FEEL
@@ -997,7 +1030,7 @@ PAIR = array({"type":"number"},2,2)
 FORM = record(dict(water={"type":"number","description":"Where the water stands, in metres. With level it is a height and lies flat, as in a lake with level=-4 and water=-.6. With height it is measured from the old slope, as in a brook with height=-.6 and water=-.15."},at=PAIR,path=series(PAIR,2),profile={**series(PAIR,2),"description":"Pairs of distance in radii and how much of the form is there, 1 all of it and 0 none."},
     level={"type":"number","description":"Height in metres that the ground is brought to, instead of a height added to it."},
     mix={"type":"boolean","description":"Older than level. Its profile counts the other way, 0 for height and 1 for the old ground."},below={"type":"boolean","description":"Shape the underside above base."},radius=POSITIVE,height={"type":"number"},bend={"type":"number"},spurs={**POSITIVE,"description":"Ridges with valleys between them down the flanks, counted once round a peak. Try 9."}))
-LAND = either("Try alps, brook, falls or a row. Describe land brook for a stream bed in metres.",WORD,record(dict(like=WORD,
+LAND = either("Try alps, brook, falls or a row. Describe land brook for a stream bed in metres.",WORD,record(dict(like=WORD,made=MADE,
     **dict.fromkeys("base reach scale relief angle rough rain ice frost wind trees snow sea step spacing detail rise rivers clear green".split(),{"type":"number"}),
     rock=HEX,grass=HEX,wood=HEX,sand=HEX,forest=either("A plant or false",WORD,GROW,{"type":"boolean","enum":[False]}),
     forms=joining(FORM),trail=TRAIL,route=series(array({"type":"number"},3,3),1),
@@ -1021,7 +1054,7 @@ OBJECT = {"land":LAND,**TRANSFORM, **PLANT, "ground":GROUND, "cover":COVER, "mat
                    "description":"How a figure or sculpture holds itself, on top of what it does. A joint takes XYZ degrees: arm for its first joint, arm.1 for the next, arm.* to bend it evenly. An arm, a leg or the body can be put somewhere instead: left_arm {\"at\": [30, -30, 120], \"palm\": [0, 0, 1]} brings that hand there, in centimetres as the figure stands: x to the right in front view, y away, z up. A list goes from pose to pose, each reached `at` its second."},
           "life": {**UNIT, "description":"How much a figure or sculpture with bones breathes, blinks and shifts while it stands. 0 holds it still."},
           "lit": {"type":"boolean", "description":"Light a figure with the scene instead of showing the picture's own light."},
-          **ATTACH, "style": STYLE, "color": MATERIAL["color"], "kind": {**PLANT["kind"],"anyOf":[choice(*KINDS,*MOTORS),GROW,VEHICLE["anyOf"][1]]},
+          **ATTACH, "style": STYLE, "color": MATERIAL["color"], "kind": either("Give a plant or car name or a row. Try describe plant oak or describe car sports.",choice(*KINDS,*MOTORS),GROW,VEHICLE["anyOf"][1]),
           **LETTERING, **PANEL, **{k:v for k,v in CITY.items() if k not in ("size","height")},
           "depth": {**number(0,100), "description":"For text a share of size, default 0.12. For a picture metres, default 0.004. For a building the style gives the default."},
           "break": {"anyOf":[number(0,60),record({"at":number(0,60),"hit":XYZ},"at")],
