@@ -28,7 +28,7 @@ from ready import loading
 from . import once as files
 from .machine import Machine, cores, memory, ran, seat, seats, union, weight
 from .once import once                        # for whoever takes both from here
-from .table import DONE, FAILED, Table
+from .table import DONE, FAILED, SLICE, Table
 from .wire import hear, pack, say, words
 
 starts = {"warm": 0.}                         # seconds until a helper can work, once one has shown it
@@ -126,11 +126,18 @@ def serve(link, life):
     with suppress(PermissionError): os.nice(10)                  # windows and whoever asked come first, where allowed
     gone = threading.Thread(target=lambda: (os.read(life, 1), files.clear(), os._exit(1)), daemon=True)     # who asked died
     gone.start()
-    orders, cpu, since = deque(), 0., 0.
+    orders, batch, cpu, since, last = deque(), [], 0., 0., None
+
+    def tell():
+        """Everything made since the last word."""
+        nonlocal batch, cpu, since
+        before, cpu = cpu, process_time()
+        say(link, "made", batch, monotonic()-loading()-since, cpu-before, work.chip(), weight())
+        batch, since = [], monotonic()-loading()
 
     def more(wait):
         """The next item that was ordered, after a look for new orders."""
-        nonlocal cpu, since
+        nonlocal cpu, since, last
         word = lambda seconds=0: select.select([link], [], [], seconds)[0]
         while (wait and not orders) or word():
             if not orders and not word(.005):                    # nothing to do, so whoever has much of something gets a hand
@@ -140,6 +147,12 @@ def serve(link, life):
                 continue
             order, *what = hear(link)
             if order == "rest": return None
+            if order == "leave":                                 # what is not begun goes to somebody who has nothing to do
+                if batch: tell()
+                left = [] if alone else [k for run in orders for k in run]
+                if left: orders.clear(); lasts.add(last)
+                say(link, "left", left)
+                continue
             run, = what
             orders.append(run)
             if order == "again":
@@ -150,6 +163,7 @@ def serve(link, life):
         if not orders[0]:
             orders.popleft()
             lasts.add(k)
+        last = k
         return k
     try:
         generation = update.generation()
@@ -170,9 +184,7 @@ def serve(link, life):
                 if state == FAILED and isinstance(answer, Refused): return say(link, "refused", k)
                 batch.append((k, state, answer if state is DONE else str(answer)))
                 if alone or k in lasts or (kin := work.kin(items[k])) not in met and not met.add(kin) or monotonic()-loading()-since > .05 or bulk(answer) > 1 << 20:
-                    before, cpu = cpu, process_time()
-                    say(link, "made", batch, monotonic()-loading()-since, cpu-before, work.chip(), weight())
-                    batch, since = [], monotonic()-loading()
+                    tell()
                     alone.discard(k)
             work.close()
             del what, work, items
@@ -221,6 +233,7 @@ class Helper:
         self.shown = False                                       # whether it has made something, and so holds what that needs
         self.lends = False                                       # whether it is at somebody's list
         self.undelivered = False
+        self.left = None                                         # when it may be asked to leave what it has not begun
         self.ran = None                                          # how long it had calculated when it was last thought to hang
         trunks = files.packed()
         if trunks is not self.trunks: self.trunks, self.has = trunks, 0
@@ -339,7 +352,7 @@ class Foreman(threading.Thread):
                 while self.hire(): self.order()
                 self.order()
                 self.listen()
-                for h in [h for h in self.crew if h.seat is not None and h.holds and not (h.owes or h.lends or self.table.free) and monotonic()-h.spoke > .05]:
+                for h in [h for h in self.crew if h.seat is not None and h.holds and not (h.owes or h.lends or self.table.free or self.queued()) and monotonic()-h.spoke > .05]:
                     self.part(h, warm=True)                      # its core is free for others, until somebody posts a list
                 self.weigh()
         except Exception as problem:
@@ -459,10 +472,20 @@ class Foreman(threading.Thread):
             if h.owes >= self.job.work.ahead and h.owes*self.table.pace(h) > .1: continue        # nothing waits behind something long
             run = self.table.claim(h, self.job.pace(), start(h.kind) if self.job.count and not h.holds else 0, stay=h.owes > 0)
             if not run: continue
-            h.owes, h.last = h.owes+len(run), len(run)
+            h.owes, h.last, h.left = h.owes+len(run), len(run), monotonic()+SLICE
             if h.owes == h.last: h.spoke = monotonic()
             if not self.send(h, "order", run): break
+        waits = any(h.holds and not h.owes for h in self.crew)
+        if waits and self.job.run and self.job.left < monotonic(): self.job.leave()              # it takes longer than was thought
+        elif (waits or self.job.idle) and (deep := [h for h in self.queued() if h.left and h.left < monotonic()]):
+            h = max(deep, key=lambda h: h.owes)
+            h.left = None
+            self.send(h, "leave", ())
         Machine.most(sum(h.owes > 0 for h in self.crew))
+
+    def queued(self):
+        """Helpers with items they cannot have begun."""
+        return [h for h in self.crew if h.owes > self.job.work.ahead]
 
     def listen(self):
         ready = select.select([h.link for h in self.crew], [], [], .02)[0]
@@ -483,6 +506,9 @@ class Foreman(threading.Thread):
             if word == "lent":
                 Machine.note(more[0], ())
                 h.holds = more[1]
+            if word == "left":
+                self.table.put_back(h, more[0])
+                h.last = h.owes = h.owes-len(more[0])
             if word != "made": continue
             batch, wall, cpu, spans, holds = more
             if not h.holds: starts[h.kind] = max(0., monotonic()-h.taken-wall)
@@ -534,7 +560,7 @@ class Job:
         self.heaviest = 1
         self.made = self.foreman = self.lost = None
         self.path = sys.path[:]                                  # where what the items need is found
-        self.run = ()                                            # items this side has claimed and not begun
+        self.run, self.left, self.idle = (), 0., False           # items this side has claimed and not begun, until when nobody else takes them, whether there was none
         self.asked = inside or len(items) < 2 or cores() < 2    # for help, which happens once
         self.count, self.wall, self.began = 0, 0., monotonic()-loading()   # items timed here, and the seconds they took
         self.cpu, self.chip, self.built = 0., 0., 0.             # on this core, on the chip, and for what all of them need
@@ -558,10 +584,16 @@ class Job:
         return self.table.best(self.pace(), part=self.cost()/self.pace())[0]
 
     def mine(self, wait):
-        self.run = self.run or self.table.claim(self, self.pace(), stay=not wait)
-        if self.run:
-            k, self.run = self.run[0], self.run[1:]
-            return k
+        with self.table.news:
+            if not self.run: self.run, self.left = self.table.claim(self, self.pace(), stay=not wait), monotonic()+SLICE
+            self.idle = not self.run
+            if self.run:
+                k, self.run = self.run[0], self.run[1:]
+                return k
+
+    def leave(self):
+        """Give back what is not begun here."""
+        with self.table.news: self.run = self.table.put_back(self, self.run) or ()
 
     def make(self):
         """One more item. False when none is left to be made here."""

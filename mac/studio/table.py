@@ -2,7 +2,7 @@
 here, and nothing about items stands anywhere else."""
 import threading
 
-SLICE = .5                                   # seconds of work somebody takes at once
+SLICE = .1                                   # seconds of work somebody takes at once. When it turns out longer he gives back what he has not begun
 DONE, FAILED = "done", "failed"
 
 
@@ -108,7 +108,12 @@ class Table:
     def give_back(self, worker):
         with self.news:
             if one := self.with_.pop(worker, None): one.at -= 1
-            for k in range(self.at, len(self.who)):
+            self.put_back(worker, range(self.at, len(self.who)))
+
+    def put_back(self, worker, items):
+        """Those of the items that are his are nobody's again."""
+        with self.news:
+            for k in items:
                 if self.who[k] is worker:
                     one = self.kin[k]
                     self.who[k], one.low, one.free = None, 0, one.free+1

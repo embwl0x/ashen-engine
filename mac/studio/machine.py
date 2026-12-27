@@ -1,7 +1,8 @@
 """What this machine has, asked when it is needed, and what a piece of work made of it. No number about any machine stands here."""
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 import ctypes as ct
 from functools import cache
+from itertools import islice
 import mmap
 import os
 from pathlib import Path
@@ -107,6 +108,15 @@ def taken(k):
 def seat():
     """A core that no helper has now, or None."""
     return next((file for k in range(cores()-1) if (file := taken(k)) is not None), None)
+
+
+@contextmanager
+def held(most):
+    """Cores that no helper has now, at most so many of them, for as long as this goes on. Gives how many there are."""
+    files = [*islice((file for k in range(cores()-1) if (file := taken(k)) is not None), max(0, most))]
+    try: yield len(files)
+    finally:
+        for file in files: os.close(file)
 
 
 def seats():
