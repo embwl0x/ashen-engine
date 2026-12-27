@@ -461,7 +461,7 @@ WHOLE inline float3 coreJoined(float3 p, float3 rest, uint mark, const device Co
 
 // After the bones may come how far places round the figure at rest shift for the eye that looks at it, a box of them
 // three numbers each, and last what the box is: lean.py.
-inline float3 coreLean(const device CoreBone *bones, thread uint &count, float3 p) {
+WHOLE inline float3 coreLean(const device CoreBone *bones, thread uint &count, float3 p) {
     const device float *box = (const device float *)(bones+count-1);
     if (count < 2 || box[0] != 7777.f) return p;
     const int3 n = int3(box[1],box[2],box[3]); const uint many = uint(box[8]);
