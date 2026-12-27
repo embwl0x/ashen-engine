@@ -96,7 +96,7 @@ def identity(w):
     def dye(rgb): return "#%02x%02x%02x"%tuple(np.clip(rgb,0,255).astype(int))
     if "color" not in skin:
         # Along the measured colours of skin: a little redder and yellower at the middle than at either end.
-        skin["color"] = dye(np.array([216,191,178])*np.exp(-mel*np.array([.22,.74,1.27])-mel*mel*np.array([.82,.50,.05])-(blood-.5)*np.array([-.03,.09,.07])))
+        skin["color"] = dye(np.array([199,174,160])*np.exp(-mel*np.array([.14,.65,1.16])-mel*mel*np.array([.82,.50,.05])-(blood-.5)*np.array([-.03,.09,.07])))
     dark = rng.uniform(.2,.85)+.57*mel
     hair.setdefault("color",dye(np.array([224,177,120])*np.exp(-dark*np.array([2.76,2.96,2.79]))+12))
     hair.setdefault("grey",round(np.clip((old-.21+rng.normal(0,.08))*1.16,0,1),3))

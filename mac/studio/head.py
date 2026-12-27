@@ -45,7 +45,7 @@ def kit():
         # The file is sparse. Dense rows avoid a scatter for each active muscle.
         moves = {}
         for k in f.files[6:]:
-            if k in ("growth","ages","kept","faces"): continue
+            if k in ("growth","ages","near","faces","kept"): continue
             row = f[k]
             moves[k] = np.zeros_like(b)
             moves[k][row[:,0]] = row[:,1:]/4000
@@ -285,28 +285,18 @@ def motion(w,p,t,lead=0):
 
 @cache
 def cut(j,inside):
+    """The points and triangles of a head: all of them, or those that hold its outline, lids and lips from there."""
     b,_,t,_ = kit()
-    if j>1:
-        # A few metres off a head keeps the points that hold its outline, its lids and its lips (tools/thin-head.py).
-        return np.unique(detail("faces")),np.unique(detail("faces"),return_inverse=True)[1].reshape(-1,3)
-    # Keep the outside and the clear front of each eye. Never weld eyelids to
-    # corneas or upper to lower teeth, even when a cell spans the whole mouth.
+    if j:
+        t = detail("near" if j<2 else "faces").astype("i4")
+        if not inside: t = t[((t<14062)|(t>=21451)).all(1)]
+        take,t = np.unique(t,return_inverse=True)
+        return take,t.reshape(-1,3)
     take = np.r_[0:(21451 if inside else 14062),21451:22221,23021:23791,24591:24999]
     slot = np.full(len(b),-1,"i4")
     slot[take] = np.arange(len(take))
     t = slot[t]
-    t = t[t.min(1)>=0]
-    if not j: return take,t
-    from .cast import cluster
-    p = b[take].copy()
-    x,y,z = (p-[0,0,human.EYES]).T
-    a = abs(x)
-    seam = (take<11248)&(y<-5)&(((a<3.3)&(abs(z+7)<1.15))|((abs(a-3)<2)&(abs(z)<1))|((a<2)&(abs(z+4)<1)))
-    p[seam,0] = 900+take[seam]
-    p[(take>=17039)&(take<21451)] *= 2
-    p[:,0] += 64*np.searchsorted([11248,14062,17039,19247,21451,23021,24591],take,side="right")
-    ids,_,t = cluster(p,clay.normals(b[take],t),t,.71)
-    return take[ids],t.reshape(-1,3)
+    return take,t[t.min(1)>=0]
 
 
 @cache
@@ -404,7 +394,7 @@ def face(w,m,j,add,portrait=False):
     shadow = np.maximum(beard,(.95 if moustache else 0)*(z>-6.6)*(a<2.7))*growth.shaved(home)
     rgb += (np.minimum(color,rgb)*.42-rgb*[.59,.48,.38])*shadow[:,None]*(1-.42*hair["grey"])
     kind -= .108*shadow
-    old,blood = m["age"],skin["blood"]
+    old,blood = m["age"],skin["blood"]*(1 if portrait else .6)
     dark,deep = 1-np.clip(base[0]/np.array([.85,.45]),0,1)     # blood shows less and less through melanin
     shadow = np.exp(-((z+.77)/1.03)**2-((a-3.19)/1.86)**4)*(y<-5)
     fold = np.exp(-((a-2.21+.46*(z+5.4))/.26)**2-((z+5.7)/1.94)**2)*(y<-5)

@@ -1,7 +1,8 @@
-"""Rebuild `kept` and `faces` in mac/studio/head.npz: which of its own points a head keeps a few metres away.
+"""Rebuild `near`, `faces` and `kept` in mac/studio/head.npz: which of its own points a head keeps two metres off,
+which a few metres further, and where the others went.
 
 Collapse the edge that changes the outline least, and pay more for one near the eyes, the nose and the mouth. Every
-point of the full head remembers which kept point it went to, so that one can wear the mean of their colour and normals.
+point of the full head remembers which point it went to, so that one can wear the mean of their colour and normals.
 """
 import heapq
 import sys
@@ -84,15 +85,19 @@ def thin(lo,hi,want,care):
     return [(v,end(v)) for v in to],list(faces.values())
 
 
-# The skin, the dark behind lids and lips, and the clear front of each eye.
+# The skin, the dark behind lids and lips, the gums, teeth and tongue, the clear front of each eye and its wet rim.
 flat = np.full(len(b),.002)
-home,faces = np.full(len(b),-1,"i2" if len(b)<32768 else "i4"),[]
-for lo,hi,want,c in ((0,11248,1150,care),(11248,14062,90,flat),(21451,22221,58,.02+flat),(23021,23791,58,.02+flat)):
-    pairs,f = thin(lo,hi,want,c)
-    for u,v in pairs: home[u] = v
-    faces += f
-    print(lo,hi,len(f))
-path = Path(head.__file__).with_suffix(".npz")
-with np.load(path) as f: old = {k:f[k] for k in f.files}
-old["kept"],old["faces"] = home,np.array(faces,home.dtype)
+old = dict(np.load(path:=Path(head.__file__).with_suffix(".npz")))
+for name,want in (("near",(3300,300,170,170,170,90,90,130)),("faces",(1150,90,0,0,0,58,58,0))):
+    home,faces = np.full(len(b),-1,"i2"),[]
+    ends = (0,11248,14062,17039,19247,21451,(21451,22221),(23021,23791),(24591,24999))
+    parts = [e if isinstance(e,tuple) else (e,ends[i+1]) for i,e in enumerate(ends) if e!=21451]
+    for (lo,hi),n in zip(parts,want):
+        if not n: continue
+        pairs,f = thin(lo,hi,n,care if not lo else flat+.02*(lo in (21451,23021)))
+        for u,v in pairs: home[u] = v
+        faces += f
+        print(name,lo,hi,len(f))
+    old[name] = np.array(faces,"i2")
+old["kept"] = home
 np.savez_compressed(path,**old)
