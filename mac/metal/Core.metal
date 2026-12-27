@@ -3119,10 +3119,17 @@ inline float2 trodden(float3 q, float seed, float across, bool turned, bool road
     float2 grid = abs((fract(q.xy/pitch+(turned ? 0.f : .5f))-.5f)*pitch);
     if (road) {
         // No two cars keep the same line, so each wheel has a few ruts beside each other with a ridge between.
-        float a = seed<0.f ? abs(seed*across) : min(grid.x,grid.y), still = 1.f, ridge = 0.f;
+        // At a crossing the ruts run straight over both ways, and those of the cars that turn go round the corner. Measured from
+        // the middle of that bend the way across the lane is the same as on either street, so it joins them without a step.
+        float a = seed<0.f ? abs(seed*across) : 10.f-length(max(0.f,10.f-grid)), still = 1.f, ridge = 0.f;
+        bool over = seed>0.f && max(grid.x,grid.y)<10.f;
         for (int k=0;k<3;++k) {
-            float b = a+.55f*(coreGrain(q*.045f+17.f*float(k))-.5f)+.06f*(coreGrain(q*.9f+5.f*float(k))-.5f);
+            float astray = .55f*(coreGrain(q*.045f+17.f*float(k))-.5f)+.06f*(coreGrain(q*.9f+5.f*float(k))-.5f), b = a+astray;
             float d = abs((seed<0.f ? abs(b+.5f*seed) : abs(fract(b/3.8f)-.5f)*3.8f)-.81f);
+            if (over && k<2) {
+                float2 both = abs(abs(fract((grid+astray)/3.8f)-.5f)*3.8f-.81f)+step(7.6f,grid)*9.f;
+                d = min(both.x,both.y);
+            } else if (a<0.f) d = 9.f;      // beyond the middle of the crossing nobody turns
             // The first line is driven all night. The others are a car or two, half snowed under again.
             float worn = k ? .75f*smoothstep(.42f,.6f,coreGrain(q*.08f+29.f*float(k))) : .8f+.35f*coreGrain(q*.6f);
             still *= 1.f-min(1.f,worn)*(1.f-smoothstep(.03f,.2f+px,d+.09f*(coreGrain(q*5.f)-.5f)));
