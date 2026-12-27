@@ -369,8 +369,9 @@ def tailor(w,b,j,head,names):
         pin = np.zeros(p.shape[:2])
         nape = np.ptp(points[b.ring,0])*.5+(1.2+.22*max(0,q.get("neck",3)-3))*scale
         across = min(round((tip-nape)/PITCH),f-3,(columns-2*k-3)//2)
-        # Front and back keep the same threads where they meet on the shoulder.
-        some = np.concatenate((thin(0,f-across),f-thin(0,across),thin(f,k),k+thin(0,across),thin(k+across,half)))
+        # Front and back keep the same threads where they meet on the shoulder, and the one the sleeve is closed at.
+        pit = f+(k-f+1)//2
+        some = np.concatenate((thin(0,f-across),f-thin(0,across),thin(f,pit),thin(pit,k),k+thin(0,across),thin(k+across,half)))
         some = np.unique(np.concatenate((some,columns-1-some)))
         cut_panel(p,weft,warp,None,dict(q,_hems=(0,)),2*np.pi*np.broadcast_to(u,p.shape[:2]),pin,False,seams,(thin(0,len(p)-1),some))
         # The line of the neck and that of the shoulders.
