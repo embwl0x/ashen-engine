@@ -900,6 +900,12 @@ class Renderer:
             ends = [named.get(getattr(x,"known_as",None) or i,x) for i,x in enumerate(starts)]
         if len(starts) != len(ends):
             raise ValueError("Objects may not appear or leave during a swept exposure")
+        # Open water comes along with the camera in steps. The water itself goes nowhere by that.
+        for i, (x, y) in enumerate(zip(starts, ends)):
+            if x is not y and getattr(x.mesh, "wave_surface", False) and getattr(y.mesh, "wave_surface", False):
+                ends[i] = y = copy(y)
+                y.records = y.records.copy()
+                y.records[0,[3,7]] = x.records[0,[3,7]]
         plane = _mirror(first)
         views = [c.matrix(self.width/self.height) for c in (a, b)]
         for i, (x, y) in enumerate(zip(starts, ends)):
