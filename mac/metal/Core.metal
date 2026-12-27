@@ -2066,12 +2066,12 @@ kernel void coreIndirect(Layers surface [[texture(0)]],
 
 #if ASHEN_KERNEL
 // What a pane of glass shows from one place in a pixel, along the one way it sends the look on.
-inline float3 mirrored(float2 p, float index, float4 hit, float off, float4 gone, constant CoreView &view, CoreShadow shadow,
+inline float3 mirrored(float2 p, float index, float4 hit, float4 gone, constant CoreView &view, CoreShadow shadow,
                        CoreWorld world, const device CoreObject *mesh, const device CoreLamp *tree) {
     const float2 ndc = p/view.viewportAndFlags.xy*float2(2,-2)+float2(-1,1);
     const float4 at = view.inverseCamera*float4(ndc,0,1);
     const float3 eye = view.eyeAndPlane.xyz, n = normalize(hit.xyz), seen = normalize(at.xyz-eye*at.w), dir = reflect(seen,n);
-    float3 from = eye+seen*(abs(hit.w)+off), share = 1;
+    float3 from = eye+seen*hit.w, share = 1;
     from += gone.xyz+(gone.w+max(.001f,length(from)*.00001f))*n;
     CoreMet met = firstHit(from,dir,world,mesh,true,.0006f,share);
     if (met.type==intersection_type::none) return share*coreDaySky(dir,view,true);
@@ -2502,7 +2502,7 @@ kernel void coreGather(constant uint4 &grid [[buffer(0)]],
 #endif
     int2 step = last ? int2(0,1) : int2(1,0);
     float3 shine = 0, seen = 0;
-    float4 pane = 0, way = 0;
+    float4 pane = 0, way = 0, bent[2] = {0,0};
     const float3 sharp = out.rgb;
     float2 at = (float2(centre)-float2(offset))/float2(stride);
     float3 sum = 0;
@@ -2512,22 +2512,26 @@ kernel void coreGather(constant uint4 &grid [[buffer(0)]],
         if (here.w<0.f) {
             if (!last) continue;
             const float4 own = layer(face,p,k), gone = view.adaptation.z==0.f ? layer(back,p,k) : 0.f;
-            if (any(here!=pane) || any(gone!=way)) {
-                // A bent pane squeezes much of the street into one pixel, so look at it from four places. The pixels beside it say
-                // how it bends.
-                float4 bend[2] = {0,0};
-                for (int a=0;a<2;++a) for (int side=1;side>=-1 && bend[a].w==0.f;side-=2) {
-                    const int2 q = int2(p)+side*(a ? int2(0,1) : int2(1,0));
-                    if (any(q<0) || any(q>int2(end))) continue;
-                    const float4 next = layer(surface,uint2(q),k);
-                    if (next.w<0.f && dot(next.xyz,here.xyz)>.8f && abs(next.w-here.w)<-.04f*here.w) bend[a] = float(side)*(next-here);
-                }
+            here.w = own.w-here.w;                  // how far off, to the last digit
+            // A bent pane squeezes much of the street into one pixel, so look at it from four places. The pixels beside it say
+            // how it bends.
+            float4 bend[2] = {0,0};
+            for (int a=0;a<2;++a) for (int side=1;side>=-1;side-=2) {
+                const int2 q = int2(p)+side*(a ? int2(0,1) : int2(1,0));
+                if (any(q<0) || any(q>int2(end))) continue;
+                float4 next = layer(surface,uint2(q),k);
+                if (next.w>=0.f || dot(next.xyz,here.xyz)<=.8f) continue;
+                next.w = layer(face,uint2(q),k).w-next.w;
+                if (abs(next.w-here.w)<.015f*here.w) { bend[a] = float(side)*(next-here); break; }
+            }
+            if (any(here!=pane) || any(gone!=way) || any(bend[0]!=bent[0]) || any(bend[1]!=bent[1])) {
                 seen = 0;
                 for (int i=0;i<4;++i) {
                     const float2 aside = float2(float(i),float((2*i+1)%5))*.25f-.375f;       // no two in one row or column
-                    seen += .25f*mirrored(float2(p)+.5f+aside,float(i),here+aside.x*bend[0]+aside.y*bend[1],own.w,gone,view,shadow,world,mesh,tree);
+                    seen += .25f*mirrored(float2(p)+.5f+aside,float(i),here+aside.x*bend[0]+aside.y*bend[1],gone,view,shadow,world,mesh,tree);
                 }
             }
+            bent[0] = bend[0]; bent[1] = bend[1];
             pane = here; way = gone;
             shine += own.rgb*seen/float(samples);
             continue;
