@@ -16,8 +16,8 @@ FACE = dict(depth=(1,.04,.05),width=(1,.04,.054),jaw=(.988,.072,.087),length=(1,
     bite=(1,.05,.23),angle=(1,.23,.25),chin=(1,.16,.17),chinWidth=(1,.24,.22),chinFront=(1,.2,.22),
     asymmetry=(0,0,.14),full=(.28,-.08,.24),mouth=(1,.07,.115),lips=(1,-.13,.26),smile=(0,0,.17),
     ear=(1,.066,.08),flare=(1,0,.23),point=(0,0,.15),brow=(1,.47,.23),arch=(1,-.34,.29))
-BODY = dict(shoulders=(.94,.11,.044),hips=(1,-.035,.05),arms=(1,.02,.036),legs=(1,0,.041),
-            muscle=(.18,.46,.15),belly=(.16,.14,.18),bust=(1,-1,.15))
+BODY = dict(shoulders=(.94,.11,.044),hips=(1,-.035,.05),arms=(1,.02,.036),legs=(1.03,.018,.035),
+            muscle=(.38,.2,.14),belly=(.16,.14,.18),bust=(1,-1,.15))
 BOOK = FACE | BODY
 A = np.eye(len(BOOK))
 A[:5,:5] = np.linalg.cholesky(R)
