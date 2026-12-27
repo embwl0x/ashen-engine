@@ -40,6 +40,12 @@
 #ifndef ASHEN_NATURE
 #define ASHEN_NATURE 0
 #endif
+#ifndef ASHEN_FOLK
+#define ASHEN_FOLK 0 // the weather asks about people and pictures that are worn
+#endif
+#ifndef ASHEN_WORN
+#define ASHEN_WORN 0
+#endif
 #define ASHEN_GL 1
 
 // A lamp is a glowing capsule. A point has both ends in one place.
@@ -868,6 +874,7 @@ flat out float vOptics;
 out vec3 vLocal; // the mesh's own coordinates
 // ASHEN_DATA flat out vec4 vData;
 out float vLies;  // 1 where it lies in the mirror plane, before a MOVE hook raises waves on it
+out float vHolds;
 // Keep the receiver position on the covered triangle at multisample edges.
 centroid out vec4 vLightClip;
 void main() {
@@ -875,7 +882,8 @@ void main() {
 #if ASHEN_GROW
     at += data.w*breeze(point,saturate(local.z/data.z),data.xy,view.zenithAndTime.w,finish);
 #endif
-    float glow = emission;
+    float glow = max(emission, 0.0);
+    vHolds = max(-emission, 0.0); // under zero it says what rain finds, as holds of studio.flatten does
     vLies = normal.z > .9 && abs(point.z - view.eyeAndPlane.w) < .06 ? 1.0 : 0.0;
 #if ASHEN_NATURE
     if (natRow(0).x > 0.0 && data.w < -13.8 && data.w > -14.2) {
@@ -977,6 +985,7 @@ uniform sampler2D pieces;
 uniform sampler2D curves;
 // ASHEN_FIELDS
 #endif
+bool coreWater(float rough) { return abs(rough - .55) < 1e-4 || abs(rough - .7) < 1e-4; } // a mirror nobody called rough or smooth
 #if ASHEN_NATURE
 // CORE_NATURE_VOLS
 // CORE_NATURE_SURF
@@ -992,6 +1001,7 @@ flat in float vOptics;
 in vec3 vLocal;
 // ASHEN_DATA flat in vec4 vData;
 in float vLies;
+in float vHolds;
 centroid in vec4 vLightClip;
 layout(location = 0) out vec4 fragColor; // alpha holds the mask for POST upside down
 #if ASHEN_SCREEN
@@ -1533,7 +1543,7 @@ void main() {
 #if ASHEN_CITY
     natRefl = mirrors;
 #endif
-    natureSurface(p, p, v, px, py, footprint, vData, vFinish, figure, smoke, transmission, mirrorMode, vLies,
+    natureSurface(p, p, v, px, py, footprint, vData, vFinish, figure, smoke, transmission, mirrorMode, vLies, vHolds,
                   n, base, roughness, metalness, natRefl, unlit, natFoam, natCrest, natOcean);
     pool = pool || (mirrorMode > 0.0 && natRefl > 0.0 && vLies > .5);
 #else
@@ -1725,9 +1735,9 @@ void main() {
     direct += emission * base + aglow;
 #if ASHEN_NATURE
     if (natOcean) direct += natureCrestLight(light, v, emitter.energy, lit, natFoam, natCrest);
-    bool water = natOcean ? true : (abs(roughness - .55) < 1e-4 || abs(roughness - .7) < 1e-4);
+    bool water = natOcean ? true : coreWater(roughness);
 #else
-    bool water = abs(roughness - .55) < 1e-4 || abs(roughness - .7) < 1e-4; // a mirror nobody called rough or smooth
+    bool water = coreWater(roughness);
 #endif
     vec3 radiance = ambient + direct + sheen + through;
     if (unlit) radiance = base + emission * base + aglow;

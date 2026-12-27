@@ -52,6 +52,15 @@ def _single(chunk, item, pick, optics):
     _finish(chunk, item, optics)
 
 
+def holds(item):
+    """What rain finds. 0 is a thing, which drains. On ground, 1 plus how well water stands there."""
+    if (said := getattr(item, "holds", None)) is not None:
+        return 1+said                                  # a ground layer says
+    ground = (getattr(item, "floor", False) or getattr(item, "owner", None) == "floor" or hasattr(item.mesh, "grove")
+              or getattr(item, "studio_primitive", (None,))[0] == "terrain")
+    return 2. if ground else 0.                        # bare floors, land and terrain are hard
+
+
 def _finish(chunk, item, optics):
     mat = item.material
     chunk[:, 6:15] = material_row(mat)
@@ -60,6 +69,8 @@ def _finish(chunk, item, optics):
         packed = (round(getattr(mat, "transmission", 0)*255) + 256*round(getattr(mat, "brush", 0)*255)
                   + 65536*round(getattr(mat, "thickness", 0)*1000))
         chunk[:, 15] = packed if item.casts_shadow else -packed-1
+        if not getattr(mat, "emission", 0):           # what does not glow says here what rain finds
+            chunk[:, 13] = -holds(item)
         if getattr(item.mesh, "alive", 0):            # a layer of a place keeps the light of its picture
             chunk[:, 11] = -item.mesh.alive
 
