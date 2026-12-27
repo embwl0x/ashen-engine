@@ -66,6 +66,8 @@ def resolve(args, action, size, w, h, frames, fps):
                         bloom=args.get("bloom", preset.get("bloom", .06)), detail=args.get("detail", preset.get("detail", .1)))
     plan = dict(quality=quality, geometry=args.get("geometry", "auto"), **settings,
                 scale="native", output=[w, h], internal=[w, h], frames=frames, format="SDR preview")
+    if "exposure" in args:
+        plan["manual_exposure"] = True                 # an eye that was set does not adapt
     if lighting != "raster":
         plan["lighting_method"] = "screen space"
     if action == "render":

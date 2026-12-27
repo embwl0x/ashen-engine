@@ -82,6 +82,8 @@ def resolve(args, action, size, w, h, frames, fps):
     plan = dict(quality=quality, geometry=args.get("geometry","auto"), **settings,
                 output=[w,h], internal=[round(w*factor),round(h*factor)],
                 frames=frames, format=CODECS[codec] if codec else "SDR preview")
+    if "exposure" in args:
+        plan["manual_exposure"] = True                 # an eye that was set does not adapt
     if codec:
         plan.update(fps=fps, codec=codec)
     if film:

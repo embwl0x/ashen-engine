@@ -29,7 +29,7 @@ class Calls(dict):
         self.lines[key] = dict(file=f.f_code.co_filename, line=f.f_lineno)
 
     def __setitem__(self, key, mesh):
-        self.record(key)
+        if key not in self: self.record(key)
         super().__setitem__(key, mesh)
 
 
@@ -184,6 +184,7 @@ def describe(shot, calls, key, one, i, vertex, q, faces, near, start, towns=()):
             look["surface"] = ("skin","lip","hair","eye","fabric","leather","ink")[kind-1]
     if calls is not None:
         change = calls.lines[key]
+    elif key=="$.water": change = key
     elif key.startswith("lamp "):
         change = "$.lamps."+key[5:]
     else:

@@ -886,11 +886,11 @@ void main() {
     vHolds = max(-emission, 0.0); // under zero it says what rain finds, as holds of studio.flatten does
     vLies = normal.z > .9 && abs(point.z - view.eyeAndPlane.w) < .06 ? 1.0 : 0.0;
 #if ASHEN_NATURE
-    if (natRow(0).x > 0.0 && data.w < -13.8 && data.w > -14.2) {
+    if (natRow(0).x > 0.0 && emission < -2.5) {
         float vFoot = max(.08, length(view.eyeAndPlane.xyz - at) * 1.6 / max(view.viewportAndFlags.y, 360.0));
         float fF, fC, fD;
         at = natWaterDisplace(at, view.zenithAndTime.w, vFoot, facing, fF, fC, fD);
-    } else if (view.climate.w > .01 && finish.z >= 0.0 && (int(optics < 0.0 ? -1.0 - optics : optics) & 255) < 12 && !(data.w < -13.5)) {
+    } else if (view.climate.w > .01 && finish.z >= 0.0 && (int(optics < 0.0 ? -1.0 - optics : optics) & 255) < 12 && emission > -2.5) {
 #if ASHEN_GROW
         if (finish.z >= .25) {
             float lift = natSnowLift(at, facing) * .55;
@@ -1471,9 +1471,10 @@ void main() {
     int id = (masonry&15)==13 ? 0 : (masonry>>7)&31;       // a car says something else there
     if (id>0 && id<30 && (masonry&15)!=3 && footprint<.14) {
         if (id==29) id = int(vFinish.x);
-        Matter skin = coreMatter(pieces,curves,id,vLocal,footprint,n.z,0.,climate,-1.,-1.);
+        vec3 plain = ((masonry>>7)&31)==29 ? vec3(.46) : max(vec3(.035),ROW(id,1).xyz);
+        Matter skin = coreMatter(pieces,curves,id,vLocal,footprint,n.z,0.,climate,-1.,-1.,base/plain);
         float detail = 1.-smoothstep(.054,.14,footprint);
-        base *= mix(vec3(1),skin.color/(((masonry>>7)&31)==29 ? vec3(.46) : max(vec3(.035),ROW(id,1).xyz)),detail);
+        base *= mix(vec3(1),skin.color/plain,detail);
         n = seenFrom(reliefNormal(n,px,py,detail*skin.slope),v);
         roughness = mix(roughness,skin.rough,detail);
         metalness = skin.metal;
@@ -1491,6 +1492,13 @@ void main() {
     float edge = saturate(length(fwidth(n))*.019/max(span,1e-6))+.84*(1.0-smoothstep(.01,.49,p.z));
     vec3 here = ROW(max(0,recipe-32),0).z>1. ? photograph(metres,radial) : metres;
     Matter rock = strata(pieces,curves,here,span,max(32,recipe),base,n.z,edge,climate);
+    float seaCoat = 1.0;
+    if (vFinish.z >= 5.0) {
+        vec3 run = streaming(p,vFinish.z-6.0,grainRadius,span,view.zenithAndTime.w,abs(dot(n,v)));
+        rock = streamed(rock,vLocal,run,grainRadius);
+        transmission *= (1.0-run.z)*exp(-1.63*(vFinish.z-6.0));
+        seaCoat = (1.0-.81*run.y)*(1.0-run.z);
+    } else
 #if ASHEN_LAND
     rock = outcrop(rock,metres,span,vLocal*base,vFinish.z,grainRadius,n.z);
 #else
@@ -1503,20 +1511,25 @@ void main() {
         n = seenFrom(reliefNormal(n,px,py,rock.slope),v);
     }
 #endif
+#if ASHEN_MATTER
+#define SEA_COAT seaCoat
+#else
+#define SEA_COAT 1.0
+#endif
 #if ASHEN_GROW
     data.w = 0.0;
     // ASHEN_FOLIAGE
 #endif
 #if ASHEN_NATURE
-    float natFoam = 0.0, natCrest = 0.0, natRefl = vReflection; bool natOcean = false;
+    float natFoam = 0.0, natCrest = 0.0, natRefl = vReflection*SEA_COAT; bool natOcean = false;
 #if ASHEN_CITY
     natRefl = mirrors;
 #endif
-    natureSurface(p, p, v, px, py, footprint, vData, vFinish, figure, smoke, transmission, mirrorMode, vLies, vHolds,
+    natureSurface(p, p, v, px, py, footprint, vFinish, figure, smoke, transmission, mirrorMode, vLies, vHolds,
                   n, base, roughness, metalness, natRefl, unlit, natFoam, natCrest, natOcean);
     pool = pool || (mirrorMode > 0.0 && natRefl > 0.0 && vLies > .5);
 #else
-    float natRefl = vReflection;
+    float natRefl = vReflection*SEA_COAT;
 #if ASHEN_CITY
     natRefl = mirrors;
 #endif

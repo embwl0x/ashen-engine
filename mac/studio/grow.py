@@ -56,11 +56,14 @@ KINDS = {
     "pine":tree(16,.016,.22,47,"#536f39",.015,.48,.088,angle=78,sprays=4,forks=8,spacing=.42,**SPIRE),
     "willow":tree(10,.043,.51,18,"#667638",.022,.33,.19,angle=61,droop=.37,leaf="blade",whorl=3,spacing=.64,twig=dict(hang=.47,width=.18),sprays=26,forks=22),
     "dead":tree(8,.04,.43,12,"#796555",.01,.26,.17,leaf="none",litter=0),
-    "bush":tree(1.3,.028,.69,18,"#658030",.046,.024,.18,sprays=3,spacing=.44,litter=0),
+    "bush":tree(1.3,.017,.62,7,"#658030",.04,.12,.2,angle=[66,58,50],sprays=6,forks=11,spacing=.44,litter=0,
+                stem=dict(count=8,angle=[4,58],length=[1,.94,.8],vary=.18,scatter=.05,bend=.16,wander=.05,sides=7,steps=12,taper=[1,.8,.55,.3,.04]),
+                limb=dict(length=[.4,.55,.45,.2],radius=.009,light=.35,crown=True),twig=dict(light=.5)),
     "coral":tree(1,.088,.63,14,"#f56c50",.04,.11,.24,leaf="none",bark="#f56c50",litter=0,twig=dict(radius=.028)),
-    "palm":dict(evergreen=1,height=9,trunk=.024,spread=.42,branching=19,droop=.32,color="#568435",leaf_size=.093,
-        leaf="blade",bark="#8c704c",spacing=.31,litter=96,levels=[dict(length=.86,bend=.17,taper=[1.3,.82,.85],steps=32),
-        dict(at=1,reach=True,angle=43,gravity=1.25,taper=.06,organ="leaf",pairs=51,width=.14)]),
+    "palm":dict(evergreen=1,height=11,trunk=.0125,spread=.38,branching=24,droop=.32,color="#5f8436",leaf_size=.066,
+        leaf="blade",bark="#8d7f6b",spacing=.42,litter=60,levels=[dict(length=.8,bend=.17,taper=[1.9,1.12,1,.95,.9,.86,.8],steps=32,sides=12),
+        dict(at=1,length=[.27,.38,.42,.42,.38],angle=[12,38,62,84,112],gravity=.46,vary=.1,radius=.0034,taper=.1,steps=10,sides=4,
+             organ="leaf",pairs=62,width=.085)]),
     "fern":dict(footprint=.26,height=.65,trunk=.005,spread=1.1,branching=13,droop=.46,color="#679b35",leaf_size=.148,
         leaf="blade",spacing=.63,bark="#778337",levels=[dict(angle=33,gravity=.58,organ="leaf",pairs=33,width=.108)]),
     "flowers":dict(footprint=.088,height=.51,trunk=.007,spread=.44,branching=13,droop=.12,color="#ffb753",leaf_size=.095,
@@ -121,9 +124,21 @@ def season(value):
     return state
 
 
+class Planting(dict):
+    """The original copy numbers travel with the row but are not part of the shared mesh key."""
+    def __init__(self,kind,order):
+        super().__init__(kind if isinstance(kind,dict) else dict(like=kind))
+        self.order = order
+
+
 def plant(kind="oak", **fields):
     mesh = planted(kind,**fields)
-    return mesh.made() if type(mesh) is Later else mesh
+    if type(mesh) is Later: mesh = mesh.made()
+    if isinstance(kind,Planting):
+        mesh = copy(mesh)
+        key,seed,spec = mesh.rule
+        mesh.rule = key,seed,Planting(spec,kind.order)
+    return mesh
 
 
 def planted(kind="oak", *, seed=0, age=1, **fields):
@@ -218,7 +233,7 @@ def grown(rule):
         coat[:,:,:,4] = along[:,:,None]
         coat[:,:,:,5] = 32+wood_id
 
-    def cards(p,a,b,tint,shape,level,depth=0,to=wood):
+    def cards(p,a,b,tint,shape,level,depth=0,to=wood,clumps=False):
         if shape=="none" or not len(p): return
         if isinstance(shape,dict): level,shape = {**level,**shape},shape.get("like","round")
         outline = level.get("outline")
@@ -240,7 +255,24 @@ def grown(rule):
         if depth==3:
             f = np.tile(f,(len(p),1,1))
             f[:,:,1] += 2*np.arange(len(p))[:,None]
+        if clumps:
+            f = np.tile(f,(len(p),1,1))
+            f[:,:,1] += 8*(1+np.arange(len(p))%5)[:,None]
         add(q,n[:,None]+level.get("fold",.38)*norm(q-(p+.39*a)[:,None]),tint,[0,1,2,1,3,2],f,to)
+
+    def feathers(path,size,tint,shape,level):
+        """Fronds from afar: two sheets that hang from the stem and follow its arch."""
+        q = path[:,np.unique(np.r_[0:path.shape[1]-1:2,path.shape[1]-1])]
+        t = np.linspace(0,1,q.shape[1])
+        wing = norm(np.cross(np.gradient(q,axis=1),up))*size*1.05
+        q = np.stack((q-wing-up*size*.62,q,q+wing-up*size*.62),2)
+        n = np.stack((up-.8*norm(wing),np.broadcast_to(up,wing.shape),up+.8*norm(wing)),2)
+        widths = OUTLINES.get(shape if isinstance(shape,str) else "blade",OUTLINES["blade"])[0]
+        code = sum(int(w)<<(3*i) for i,w in enumerate(widths))+(round(3*np.clip(level.get("through",.55),0,1))<<15)+(1<<17)
+        f = np.stack(np.broadcast_arrays(np.array([-1.,0,1]),t[:,None],code/16777216),2).reshape(-1,3)
+        i = np.arange((len(t)-1)*3)
+        i = i[i%3<2]
+        add(q.reshape(len(q),-1,3),n,tint,np.stack((i,i+1,i+3,i+1,i+4,i+3),1),np.tile(f,(len(q),1,1)),far)
 
     def body(p,b,r,paint,rise=1):
         w = b.get("cut",16)
@@ -435,9 +467,32 @@ def grown(rule):
                 drawn = 2 if leafy or organ=="needle" else 1
                 width = size*(1.45 if leafy else min(2.3,np.sqrt(shoots*whorl)*.33) if shoots else .82)
                 # From near, the card of a shoot shows its leaves or needles. Fronds stay a soft edge.
-                cards(p[k],arm[k]+norm(arm[k])*size,wing[k]*width,dye[k],organ,level,drawn,far)
+                if pairs: feathers(path[k],size,dye[k],organ,level)
+                else: cards(p[k],arm[k]+norm(arm[k])*size,wing[k]*width,dye[k],organ,level,drawn,far)
                 if pairs and np.any(radius): fine.append(wood.pop())
-                if shoots:
+                if shoots and organ!="needle":
+                    # Clumps all round a rounded crown, each facing out from it, so light and outline are those of the tree.
+                    q = tip[k]
+                    low,high = np.percentile(q,[6,95],axis=0)
+                    mid,wide = (low+high)*.5,(high-low)*.5+.02
+                    m_ = np.arange(26)
+                    z = 1-(2*m_+1)/26
+                    way = np.sqrt(1-z*z)[:,None]*radial(m_*2.39996)+up*z[:,None]
+                    away = (q-mid)/wide
+                    own = (norm(away)@way.T).argmax(1)
+                    w = ((away**2).sum(1)**1.5+.02)*(own==m_[:,None])
+                    w = w[w.sum(1)>0]/w.sum(1)[w.sum(1)>0][:,None]
+                    centre = w@q
+                    face = norm(norm((centre-mid)/wide/wide)*[1,1,.6]+.001*up)
+                    across = norm(np.cross(up,face))
+                    rise = np.cross(face,across)
+                    breadth = (wide[0]+wide[1])*.5
+                    arm = rise*1.5*np.hypot(wide[2]*rise[:,2:],breadth*np.hypot(rise[:,:1],rise[:,1:2]))
+                    # No two clumps are alike, and those below leave the trunk to be seen.
+                    size_ = np.random.default_rng(seed+7).uniform(.62,1.12,(len(centre),1))*np.clip(1+.7*face[:,2:],.5,1)
+                    arm = arm*size_
+                    cards(centre-(.5+.12*np.minimum(0,face[:,2:]))*arm,arm,across*.76*breadth*size_,w@dye[k]*(.72+.3*face[:,2:]),organ,level,drawn,distant,True)
+                elif shoots:
                     # Each fan spans the shoots in one height band, including their overhang.
                     bunches = np.array_split(k[np.argsort(tip[k,2])],max(1,round(len(k)**.34)))
                     centre = np.array([tip[b].mean(0) for b in bunches])
@@ -936,7 +991,6 @@ def scatter(ground, barriers, radius, *, count=500, slope=(0,60), height=(-1e9,1
     return p[j],turn*scale[j,None,None],tint,j if density is None else (dice[j,0]*2**34).astype(np.int64)
 
 
-@lru_cache(maxsize=64)
 def footprints(land,mesh,places):
     """The outline of each solid that touches the ground, in metres on this land."""
     from scipy.spatial import ConvexHull, QhullError
@@ -964,7 +1018,7 @@ def places(o):
     return np.array(o.records[:,:12].reshape(-1,3,4) if hasattr(o,"records") else np.column_stack((o.transform,o.position))[None],float)
 
 
-def plots(ground,scene,names,requests,shot,settled):
+def plots(land,position,inverse,scene,names,requests,shot,settled):
     """Read the whole cast before planting, whichever came first."""
     from .ways import carrier
     from .dynamics import SHAPES
@@ -974,7 +1028,6 @@ def plots(ground,scene,names,requests,shot,settled):
     else:
         skip.update(k for parts,_ in getattr(scene,"actions",{}).values() for k in parts)
     out = []
-    inverse = np.linalg.inv(ground.transform)
     for i,(key,o) in enumerate(zip(names,scene.objects)):
         if key in skip or i in skip or hasattr(o.mesh,"grove") or hasattr(o.mesh,"land"): continue
         if shot:
@@ -987,9 +1040,50 @@ def plots(ground,scene,names,requests,shot,settled):
         m = places(o)
         if settled is not None: m = m[[(key,row.tobytes()) in settled for row in m]]
         if not len(m): continue
-        m[:,:,3] -= ground.position
-        out.extend(footprints(ground.mesh,o.mesh,(inverse@m).tobytes()))
+        m[:,:,3] -= position
+        out.extend(once(footprints,land,o.mesh,(inverse@m).tobytes()))
     return tuple(out)
+
+
+def automatic(name,o):
+    return (name and not hasattr(o,"records") and getattr(o.material,"made",None) is not None and
+            (getattr(o,"floor",False) or name in ("land","floor") or getattr(o,"studio_primitive",(None,))[0]=="terrain"))
+
+
+def route(shot):
+    """The active eye on both sides of every cut."""
+    from .scene import pose
+    data = shot.data
+    times = set(np.linspace(0,data["duration"],2+int(2*data["duration"])))
+    for cut in data.get("cuts",()):
+        times.add(cut["at"])
+        if cut["at"]: times.add(np.nextafter(cut["at"],0))
+    for view in ("camera",*data.get("views",{})):
+        key = "camera" if view=="camera" else "views."+view
+        keys = data.get("tracks",{}).get(key+".eye",())
+        stops = shot.flights[view].line.x if view in shot.flights else (t for t,_ in keys)
+        times.update(t for t in stops if shot.interval(t)[0]==view)
+    eyes = []
+    for t in sorted(times):
+        view = shot.interval(t)[0]
+        if view in shot.flights: eye = shot.flights[view](t)["eye"]
+        else:
+            p = pose(data,t)
+            eye = (p["camera"] if view=="camera" else p["views"][view])["eye"]
+        eyes.append(tuple(eye))
+    return tuple(eyes)
+
+
+def planted_on(group,turn,at,inverse,eyes):
+    group.records = group.records.copy()
+    place,normal = group.records[:,:24].reshape(-1,2,3,4).transpose(1,0,2,3)
+    place[:] = turn@place
+    place[:,:,3] += at
+    normal[:,:,:3] = inverse.T@normal[:,:,:3]
+    group.reach = group.reach*float(np.linalg.norm(turn,2))
+    p,r = place[:,:,3],group.reach[:,None]
+    group.low,group.high = (p-r).min(0),(p+r).max(0)
+    group.nearest = distance(p+place[:,:,2]*group.mesh.rule[2].get("height",3)*.5,eyes)
 
 
 def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=None):
@@ -1001,6 +1095,12 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
     labeled = [*names, *(getattr(o,"owner",None) for o in scene.objects[len(names):])]
     objects = list(scene.objects)
     extras = []
+    stations = "cut_route" if shot and shot.data.get("cuts") else "route"
+    def outlook():
+        if stations not in cache:
+            if not shot: return (tuple(eye),)
+            cache[stations] = route(shot)
+        return cache[stations]
     def find(name):
         indices = [i for i,k in enumerate(labeled) if k and (k==name or k.startswith(name+"."))]
         if not indices: raise Problem("cover", f"Nothing called {name}. Give the name of an object")
@@ -1019,24 +1119,22 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
                 water.known_as = f"{name}.{water.part}"  # the shutter matches land and water separately
                 extras.append(water)
             if name in explicit or not any(o.mesh.plants): continue
-            route = o.mesh.route or cache.setdefault("route",(tuple(eye),))
-            if shot: taken = plots(o,scene,names,requests,shot,None)
-            else:
-                # What stays in its place is the same in every frame.
-                known,key = cache.setdefault("taken",{}),(name,o.mesh,o.position.tobytes(),o.transform.tobytes())
-                if key not in known: known[key] = plots(o,scene,names,requests,None,cache.get("settled",frozenset()))
-                taken = known[key]
-            for i,groups in enumerate(o.mesh.grove(route,taken)):
-                for group in map(copy,groups):
-                    group.owner,group.part = name,"forest" if not i else f"underfoot.{i-1}"
-                    if o.position.any() or not np.array_equal(o.transform,np.eye(3)):
-                        group.records = group.records.copy()
-                        group.records[:,3:12:4] = group.records[:,3:12:4]@o.transform.T+o.position
-                        group.placed(np.broadcast_to(o.transform,(group.count,3,3)),np.eye(4))
-                    extras.append(group)
+            eyes = o.mesh.route or outlook()
+            settled = None if shot else cache.get("settled",frozenset())
+            for placement in places(o):
+                turn,at = placement[:,:3],placement[:,3]
+                inverse = np.linalg.inv(turn)
+                moved = at.any() or not np.array_equal(turn,np.eye(3))
+                local = tuple(map(tuple,(eyes-at)@inverse.T)) if moved and not o.mesh.route else eyes
+                world = np.asarray(eyes)@turn.T+at if moved and o.mesh.route else eyes
+                taken = plots(o.mesh,at,inverse,scene,names,requests,shot,settled)
+                for i,groups in enumerate(o.mesh.grove(local,taken)):
+                    for group in map(copy,groups):
+                        group.owner,group.part = name,"forest" if not i else f"underfoot.{i-1}"
+                        if moved: planted_on(group,turn,at,inverse,world)
+                        extras.append(group)
             continue
-        if made is None or not name or name in explicit or hasattr(o,"records"): continue
-        if getattr(o,"floor",False) or name in ("land","floor") or getattr(o,"studio_primitive",(None,))[0]=="terrain":
+        if name not in explicit and automatic(name,o):
             layer = GROUNDS.get(made) if isinstance(made,str) else None
             if layer is None:
                 layer = dict(made=made,relief=.004,pieces=[dict(plant=dict(GRAVEL,height=.003),density=13)])
@@ -1070,7 +1168,7 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
                 ground.mesh,scene.objects[base].mesh = cache["split",on]
             detail = spec.get("detail",1)*np.sqrt((pixels or 720)/(1750*np.tan(np.radians(fov)/2)))
             if detail<=0: raise ValueError("Use positive ground detail, such as 1")
-            anchor = cache.setdefault("route",(tuple(eye),))
+            anchor = outlook()
             from .matter import resolve
             layers = spec.get("layers",[spec])
             if not layers: raise ValueError("Give a ground layer, such as layers=[dict(made='earth')]")
@@ -1192,9 +1290,9 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
                 many = Swarm.of(o,turn,p)
                 many.records[:,24:27] *= tint
                 many.ids,many.view = j,{}
-                if "route" in cache and hasattr(o.mesh,"rule"):
+                if stations in cache and hasattr(o.mesh,"rule"):
                     h = o.mesh.rule[2].get("height",3)
-                    many.nearest = distance(many.records[:,3:12:4]+many.records[:,2:12:4]*h*.5,cache["route"])
+                    many.nearest = distance(many.records[:,3:12:4]+many.records[:,2:12:4]*h*.5,cache[stations])
                 saved[i] = state,many
             if hasattr(o,"studio_primitive"): many.studio_primitive = o.studio_primitive
             many.owner,many.covered = labeled[i],True
@@ -1288,11 +1386,21 @@ def stand(rule):
     size = rng.uniform(.62,1.26,(count,1,1))
     way,out = rng.uniform(0,6.283,count),.95*pitch*2**k*rng.random(count)**.62
     foot = np.stack((out*np.cos(way),out*np.sin(way),0*out),1)[:,None]
-    f = np.repeat(f[None],count,0)
-    f[:,:,:3] *= rng.uniform(.72,1.24,(count,1,1))
-    mesh = Figure((p@turn.transpose(0,2,1)*size+foot).reshape(-1,3).astype("f4"),(n@turn.transpose(0,2,1)).reshape(-1,3).astype("f4"),
-                  f.reshape(-1,6).astype("f4"),(ids.ravel()+len(used)*np.arange(count)[:,None]).ravel().astype("u4"))
-    mesh.rule,mesh.cuts,mesh.attachments = tree.rule,(len(mesh.corners)//3,0,0,0),[]
+    tint = rng.uniform(.72,1.24,(count,1,1))
+    # Then the same stand again and again, a quarter of the crowns twice as broad, for where one is no larger than a dot.
+    parts,tiers,corners,first,wide = [],[0],[],0,1
+    while True:
+        dyed = np.repeat(f[None],count,0)
+        dyed[:,:,:3] *= tint[:count]
+        parts.append(((p*[wide,wide,1]@turn[:count].transpose(0,2,1)*size[:count]+foot[:count]).reshape(-1,3),
+                      (n@turn[:count].transpose(0,2,1)).reshape(-1,3),dyed.reshape(-1,6)))
+        corners.append((first+ids.ravel()+len(used)*np.arange(count)[:,None]).ravel())
+        first,wide = first+len(used)*count,2*wide
+        tiers.append(tiers[-1]+len(corners[-1])//3)
+        if not tree.cuts[0] or count<64: break
+        count //= 4
+    mesh = Figure(*(np.concatenate(q).astype("f4") for q in zip(*parts)),np.concatenate(corners).astype("u4"))
+    mesh.rule,mesh.cuts,mesh.tiers,mesh.attachments = tree.rule,(tiers[-1],0,0,0),tiers,[]
     return settle(mesh)
 
 
@@ -1345,7 +1453,7 @@ def seen(scene, camera, aspect, height):
         if not hasattr(o,"records"):
             single,o = o,Swarm.of(o,np.eye(3)[None],np.zeros((1,3)))
             o.owner = getattr(single,"owner",None)
-            if route:=getattr(scene,"plant_eyes",None):
+            if (route:=getattr(scene,"plant_eyes",None)) and not isinstance(o.mesh.rule[2],Planting):
                 o.nearest = distance(o.records[:,3:12:4]+o.records[:,2:12:4]*o.mesh.rule[2].get("height",3)*.5,route)
         if not o.count: continue
         p = o.records[:,3:12:4]
@@ -1376,10 +1484,14 @@ def seen(scene, camera, aspect, height):
             start = len(scene.objects)
         if plant:
             key_,seed,spec = mesh.rule
+            ids = o.ids if o.ids is not None else np.arange(o.count)
+            copies = isinstance(spec,Planting) and not getattr(o,"covered",False)
+            if copies: ids = np.asarray(spec.order)
             if weather: key_ = json.dumps(dict(spec,weather=weather))
-            variants = 8 if o.count>1 and not spec.get("fill") else 1
+            many = o.count>1 or copies
+            variants = 8 if many and not spec.get("fill") else 1
             crowd = getattr(o,"stand",0)
-            form = (o.ids if o.ids is not None else np.arange(o.count))%variants
+            form = ids%variants
         else:
             trim = 384<triangle_count(mesh)<=50000 and not any(hasattr(mesh,k) for k in ("seen","skin","bones","smoke","alive"))
             if not trim and not hasattr(mesh,"seen"):
@@ -1411,7 +1523,7 @@ def seen(scene, camera, aspect, height):
             mesh,r,h = part.mesh,part.records,spec.get("height",3)
             d = o.nearest[pick] if hasattr(o,"nearest") else np.linalg.norm(r[:,3:12:4]+r[:,2:12:4]*h*.5-camera.eye,axis=1)
             dots = lens*(h*np.linalg.norm(r[:,2:12:4],axis=1))/np.maximum(.001,d)
-            if o.count==1 and not getattr(o,"covered",False) and mesh.cuts[2] and not spec.get("fill"):
+            if not many and not getattr(o,"covered",False) and mesh.cuts[2] and not spec.get("fill"):
                 turn = r[0,:12].reshape(3,4)
                 reach = 2**round(np.log2(.003*lens))
                 eye = (camera.eye-turn[:,3])@turn[:,:3]/np.maximum(1e-12,(turn[:,:3]**2).sum(0))
@@ -1421,8 +1533,11 @@ def seen(scene, camera, aspect, height):
             r[:,28:31] = weather["wet"] if weather else 0,0,-22
             r[:,32:34] = (0,0) if "body" in spec else getattr(scene,"wind",(0,0))
             if crowd:
-                r[:,29],r[:,34:36] = 0,(h,distant)
-                part.drawn = distant*part.count
+                tier = np.clip(np.log2(2.6/np.maximum(1e-3,dots)),0,len(mesh.tiers)-2).astype(int)
+                r[:,29],r[:,34],r[:,35] = np.take(mesh.tiers,tier),h,np.take(mesh.tiers,tier+1)
+                part = part.subset(np.argsort(tier,kind="stable"))
+                part.drawn = int((part.records[:,35]-part.records[:,29]).sum())
+                scene.objects[-1 if j else i] = part
                 continue
             age = max(.0001,getattr(mesh,"age",1))
             r[:,34:36] = h*age**.75,far+wood+fine
@@ -1434,12 +1549,13 @@ def seen(scene, camera, aspect, height):
             if far or distant:
                 gather = np.clip(np.floor((dots-32)/7)/8,0,1) if distant else 1
                 # A lone tree has every leaf of its own from where one is a few dots long. Among many, cards do for longer.
-                near = (dots*spec.get("leaf_size",.03)-2)/.7 if o.count==1 and distant and not spec.get("evergreen") else (dots-430)/60 if distant else (dots-6)/5
+                size = spec.get("leaf_size",.03)
+                near = (dots*size-2)/.7 if not many and distant and not spec.get("evergreen") else (dots*max(.015,size)-6.4)/.9 if distant else (dots-6)/5
                 unfold = np.clip(np.floor(near)/10,0,1)
                 r[:,29] = 2*np.floor((gather*max(0,distant-6)+unfold*(far+min(6,distant)))*.5)
                 r[:,35] = distant+2*np.ceil((far*gather**2+wood*(gather==1)+fine*unfold**2)*.5)
-                if distant and spec.get("bare") and o.count>1:
-                    bare = ((part.ids if part.ids is not None else pick)*.61803399)%1<spec["bare"]
+                if distant and spec.get("bare") and many:
+                    bare = (ids[pick]*.61803399)%1<spec["bare"]
                     r[bare,29],r[bare,35] = distant-6,distant
                     bare &= dots>180
                     r[bare,29],r[bare,35] = distant+far,distant+far+wood

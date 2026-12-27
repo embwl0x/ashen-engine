@@ -4,6 +4,7 @@ from copy import copy
 import numpy as np
 
 from ashen_core import Material
+from .flatten import holds
 from .scene import Surface
 from .schema import Problem
 
@@ -64,7 +65,7 @@ class Swarm:
         r[:, 24:27] = rgb
         optics = round(look.transmission*255)+256*round(look.brush*255)+65536*round(look.thickness*1000)
         r[:, 27] = optics if shadow else -optics-1
-        r[:, 28:31] = roughness, metallic, look.matter or grain
+        r[:, 28:32] = roughness, metallic, look.matter or grain, holds(self)
         own = np.asarray(data, "f4")
         own = own[:, None] if own.ndim == 1 else own
         if own.ndim and (own.ndim != 2 or len(own) != n or not 1 <= own.shape[1] <= 4) or not np.isfinite(own).all():
@@ -85,6 +86,7 @@ class Swarm:
         many = cls(one.mesh, spots, color=look.color, roughness=look.roughness, metallic=look.metallic, grain=look.grain, shadow=one.casts_shadow,
                    traced=getattr(one, "traced", True), light=getattr(one, "light", False), **extra).placed(turns, own)
         many.material = look
+        many.records[:, 31] = holds(one)
         if getattr(look, "matter", 0):
             many.records[:, 30] = look.matter
         elif getattr(one.mesh, "alive", 0):

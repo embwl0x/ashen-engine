@@ -57,6 +57,8 @@ def holds(item):
     if (said := getattr(item, "holds", None)) is not None:
         return 1+said                                  # a ground layer says
     mat = item.material
+    if hasattr(item.mesh, "sea"):
+        return 3.                                      # water that has waves
     drinks, made = getattr(mat, "drinks", None), getattr(mat, "made", None)
     if drinks is None and isinstance(made, dict): drinks = made.get("drinks")
     if drinks is not None:
@@ -122,6 +124,7 @@ def _swarm(chunk, item, pick, optics):
         swarm_materials(material, rows)
         if optics:
             material[:, 0, 9] = rows[:, 27]
+            material[:, 0, 7] = np.where(rows[:, 19], rows[:, 19], -rows[:, 31])
         out[..., 6:15+optics] = material
 
 
@@ -213,10 +216,11 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
             block[...,3] = code
         if local:
             chunk.reshape(count, -1, width)[..., -3:] = getattr(mesh,"flat",mesh.positions)[pick]
-        if code and hasattr(mesh,"damp"):
+        if code and hasattr(mesh,"surface"):
             dust = mesh.surface[pick]
-            chunk[:,6:9] *= 1-.59*dust[:,3:4]
-            chunk[:,9] -= .34*dust[:,3]
+            if hasattr(mesh,"damp"):
+                chunk[:,6:9] *= 1-.59*dust[:,3:4]
+                chunk[:,9] -= .34*dust[:,3]
             chunk[:,10:12] = dust[:,[5,4]]
             chunk[:,-3:] = dust[:,:3]
         start = end

@@ -1,10 +1,9 @@
 """A small piece, its size in metres and how it lies."""
-from functools import cache
 from pathlib import Path
 import numpy as np
 import json,re
 
-from .once import Agreed,hangs,shelf,stamp
+from .once import Agreed,hangs,once,shelf,stamp
 
 FILE = Path(__file__).with_suffix(".npz")
 
@@ -160,7 +159,9 @@ def resolve(value):
         d["color"] = "#"+bytes(np.rint(255*c**(1/2.2)).astype("u1")).hex()
         for k,x in b.items():
             if isinstance(x,(int,float)) and k in d: d[k] += t*(x-d[k])
-        d["piece"] = (d["piece"],b["piece"],t)
+        # Colour and depth change with every frame. The blend itself takes one of sixty-four steps, so a long change stays small.
+        t = round(t*64)/64
+        d["piece"] = b["piece"] if t==1 else (d["piece"],b["piece"],t) if t else d["piece"]
     return d
 
 
@@ -204,28 +205,27 @@ def recipe(value,cover=0,wear=0):
 def numbered(key,cover,wear):
     i = _recipe(key,cover,wear)
     active.add(i)
-    d = recipes[i][0]
-    if d["lay"] in ("laid","heap"): active.add(list(ROWS).index(d["grout"])+1)
     return i
 
 
-@cache
 def _recipe(key,cover,wear):
     value = json.loads(key)
     if not cover and not wear and isinstance(value,str) and value in ROWS: return list(ROWS).index(value)+1
-    source(invented(key).get("piece","split"))
-    i = len(ROWS)+1+invents.place(json.dumps([key,cover,wear],default=lambda v: v.item()))
-    with shelf:
-        while len(recipes)<=i:
-            one,*rest = json.loads(invents.lines[len(recipes)-len(ROWS)-1])
-            recipes.append((DEFAULT|invented(one),*rest))
+    line = json.dumps([key,cover,wear],default=lambda v: v.item())
+    if line not in invents.places:
+        source(once(invented,key).get("piece","split"))
+    i = len(ROWS)+1+invents.place(line)
+    while (n:=len(recipes))<=i:
+        one,*rest = json.loads(invents.lines[n-len(ROWS)-1])
+        row = DEFAULT|once(invented,one)
+        with shelf:
+            if len(recipes)==n: recipes.append((row,*rest))
     return i
 
 
 invents = Agreed("matter")
 
 
-@cache
 def invented(key):
     """Everything about a material that somebody describes."""
     from .schema import INVENT,Problem,validate
@@ -264,10 +264,9 @@ recipes = [(DEFAULT,0,0)]+[(DEFAULT|d,0,0) for d in ROWS.values()]
 def source(key):
     """The patch of a piece, or of a picture as it is now."""
     def seen(k): return tuple(map(seen,k)) if isinstance(k,tuple) else hangs(stamp,k) if isinstance(k,str) and Path(k).suffix else None
-    return _source(key,seen(key))
+    return once(_source,key,seen(key))
 
 
-@cache
 def _source(key,_):
     from .schema import Problem
     try:
@@ -375,12 +374,28 @@ def raised(d,q):
     return np.interp(h,np.arange(64),table[0,:,3])*size*d["relief"]-depth
 
 
+def palette(numbers):
+    """Keep the addresses in the draw, including what lies over and between the pieces."""
+    rows,todo = {},[2,13,*numbers]
+    while todo:
+        i = todo.pop()
+        if i in rows: continue
+        d,cover,_ = rows[i] = recipes[i]
+        if cover: todo.append(cover)
+        if d["lay"] in ("laid","heap"): todo.append(list(ROWS).index(d["grout"])+1)
+    return rows
+
+
 def maps():
+    return layers(palette(active))
+
+
+def layers(rows):
     """Two layers per piece. Curves count from the foot of the table, recipes from the head."""
     pieces,atlas,curves = {},[],[]
-    table = np.zeros((len(recipes),64,4),"f4")
-    for i in sorted(active):
-        d,cover,wear = recipes[i]
+    table = np.zeros((max(rows)+1,64,4),"f4")
+    for i in sorted(rows):
+        d,cover,wear = rows[i]
         key = d["piece"]
         if key not in pieces:
             g,t = source(key)
@@ -410,4 +425,7 @@ def maps():
         table[i,14,:3] = axes[2]
         table[i,15:18] = [[list(ROWS).index(d["grout"])+1,curves[j][17,32,0],d["crystal"],d["stain"]],
                           [d["peel"],d["patina"],d["frost"],d["bleach"]],[d["burn"],d["rise"],d["round"],d["shift"]]]
-    return np.stack(atlas),np.concatenate([table,*curves[::-1]])
+    # A power of two divides evenly, so a curve reads the same however many recipes stand above it.
+    high = len(table)+sum(map(len,curves))
+    space = np.zeros((2**int(np.ceil(np.log2(high)))-high,64,4),"f4")
+    return np.stack(atlas),np.concatenate([table,space,*curves[::-1]])

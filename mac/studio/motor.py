@@ -1,9 +1,9 @@
 """Cars, vans and buses. One law makes them all: a body is a smooth skin, and everything on it is a line drawn on that
 skin, cut there and pushed in or out. A window, a door, a lamp, a grille and the holes of a wheel are the same thing."""
-from functools import lru_cache
 import json
 import numpy as np
 from ashen_core import Mesh
+from .once import lasting, once
 from .sculpt import Figure, norm
 from .world import settle
 
@@ -336,7 +336,7 @@ def wheel(s,step,side):
     return out.meshes()[1]
 
 
-@lru_cache(maxsize=96)
+@lasting
 def made(words,step):
     """The body in the color of the car, the rest of it, and its two kinds of wheel, cut as finely as `step` in metres."""
     s = json.loads(words)
@@ -535,7 +535,7 @@ def motor(kind,step=.03):
     """The parts of a car: its painted body, everything else on it, and a wheel for each side with the four places they turn at."""
     s = row(kind)
     half,R = s["width"]/2,s["wheel"]
-    body,rest,right,left = made(json.dumps(s,sort_keys=True),step)
+    body,rest,right,left = once(made,json.dumps(s,sort_keys=True),step)
     taper = Body(s).wide(np.array([-s["axles"]/2,s["axles"]/2]))
     turns = [(right if e>0 else left,[e*(w-.045),y,R]) for e in (-1,1) for y,w in zip((-s["axles"]/2,s["axles"]/2),taper)]
     return s,body,rest,turns

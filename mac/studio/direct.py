@@ -716,7 +716,7 @@ class Stage:
         car.moving = along is not None
         return car
 
-    def city(self, pos=(0,0,0), size=None, height=None, *, town=None, ground=None, seed=0, bustle=None, traffic=1, people=None, wet=None, snow=None, square=False, blocks=None, name=None, tag=0):
+    def city(self, pos=(0,0,0), size=None, height=None, *, town=None, ground=None, seed=0, bustle=None, traffic=None, people=None, wet=None, snow=None, square=False, blocks=None, name=None, tag=0):
         """s.land("fjord"); s.city(town="harbour")
         Try town={"like":"mine","trades":["IRON","SALT"]} or town={"reasons":{"kiln":[0,0]},"hall":"barn"}.
         Try town="neon" after s.world(hour=19,wet=1). Change density, trade, climate, wealth, above, technology, law and years.
@@ -739,7 +739,7 @@ class Stage:
             else:
                 one = dict(zip(self.meshes,self.scene.objects))[key]
                 ground = one.mesh,tuple(one.position-pos),tuple(one.transform.ravel()),getattr(one,"studio_primitive",(None,))[0]=="terrain"
-                if hasattr(one.mesh,"axes") and self.view is getattr(self,"outlook",None):
+                if hasattr(one.mesh,"at") and self.view is getattr(self,"outlook",None):
                     centre = landing(*ground)+pos
                     extent = size or row(TOWNS,town).get("size",720 if town is None else 120)
                     a = np.arange(12)*np.pi/6
@@ -752,11 +752,11 @@ class Stage:
         pixels = getattr(self,"pixels",1080)
         lens = view(getattr(self,"lenses",{}),name or len(self.meshes),np.subtract(eye,pos),self.view.fov,pixels)
         self.aimed = self.view
-        change = {k:v for k,v in dict(bustle=bustle,people=people,wet=wet,snow=snow).items() if v is not None}
+        change = {k:v for k,v in dict(bustle=bustle,people=people,traffic=traffic,wet=wet,snow=snow).items() if v is not None}
         if isinstance(town,dict) and "years" in town: change["years"] = town["years"]
         self.local.update(change)
         state = self._resolve() if change else self.world()
-        mesh = city(size,height,seed,traffic,wet,snow,square,blocks,town,ground,
+        mesh = city(size,height,seed,wet,snow,square,blocks,town,ground,
                     self._wares() if town or blocks else (),lens,state)
         if mesh.land: one.mesh = self.meshes[key] = mesh.land
         host = self.add(mesh,pos=pos,name=name,tag=tag)
@@ -951,9 +951,10 @@ class Script:
                         now.update(before)
                     if calls is not None: calls.clear()
                     return self.frame(time,raw,calls=calls,still=still,aim=stage.view)
+                from .grow import automatic
                 if not still: finish(stage.scene.objects,stage.meshes)
                 if not still and "route" not in self.sites and (any(hasattr(m,"grove") and any(m.plants) and not m.route or not self.data.get("cuts") and hasattr(m,"rule") for m in stage.meshes.values())
-                        or stage.covers or any(getattr(o,"floor",False) and getattr(o.material,"made",None) for o in stage.scene.objects)):
+                        or stage.covers or any(automatic(k,o) for k,o in zip(stage.meshes,stage.scene.objects))):
                     # Keep all feet fixed for the shot, including bends between the two ends.
                     eyes = []
                     for t in np.linspace(0,stage.duration,2+int(stage.duration*2)):

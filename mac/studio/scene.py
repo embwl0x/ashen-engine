@@ -147,14 +147,14 @@ def world(value, light=None, season=None, t=0, tracks=None, local=None):
     years = state.get("years",0)
     busy = float(np.interp(hour,[0,3,6,8,18,21,24],[.29,.055,.22,1,1,.73,.29]))
     # `bustle` makes a town fuller or emptier as a whole. Who only goes home follows the hour, a shop's guests its opening hours.
-    # Lamps and windows go by the hour alone.
+    # Lamps and windows go by the hour. An empty street keeps them, and people who are out late light more of them.
     usual = (1-.62*precipitation)*max(0,1+min(0,years)/12)**2
-    out,awake = state.get("bustle",1)*usual,state.get("people",busy*usual)
+    out,awake = state.get("bustle",1)*usual,max(busy*usual,state.get("people",0))
     people = state.get("people",busy*out)
-    state["guests"],state["wheels"] = state.get("people",out),state.get("traffic",1)
+    state["guests"],state["wheels"] = state.get("people",out),state.get("traffic")
     state.update(hour=hour,day=day,latitude=lat,temperature=temp,years=years,people=people,wet=wet,snow=snow,
                  rain=precipitation,wind=sky.get("wind",[0,0]),sky=sky)
-    state.setdefault("traffic",min(max(1,state.get("bustle",1)),people))
+    state.setdefault("traffic",min(max(1,state.get("bustle",1)),busy*out))
     state.setdefault("lights",round(min(1,awake*1.6),4))
     if years<0: state.update(lights=0,traffic=0)
     return {**SEASONS["summer"],**state}
@@ -331,7 +331,7 @@ def pose(data, time, *, weather=False):
     local = {}
     for item in out["objects"].values():
         if item["shape"]!="city": continue
-        local.update({k:item[k] for k in ("wet","snow","people","bustle") if k in item})
+        local.update({k:item[k] for k in ("wet","snow","people","bustle","traffic") if k in item})
         if isinstance(town:=item.get("town"),dict) and "years" in town: local["years"] = town["years"]
     if value is not None or local or "season" in out or {"time","like","wind"} & out["light"].keys():
         out["state"] = world(value,out["light"],out.get("season"),time,data.get("tracks"),local)
@@ -502,11 +502,11 @@ class Shot:
                 self.cars[key] = len(self.meshes)
                 mesh = self.meshes[key] = motor(item.get("kind","car"),.22)[1]
                 self.triangles += triangle_count(mesh)
-            elif item["shape"]=="building" or item["shape"]=="city" and (CITY.keys() & item.keys() or any(hasattr(m,"axes") for m in self.meshes.values())):
+            elif item["shape"]=="building" or item["shape"]=="city" and CITY.keys() & item.keys():
                 from .urban import city, tower, terrain
                 make,fields = (tower,("height","width","depth","style","color","sign","stack")) if item["shape"]=="building" else (city,CITY)
                 try:
-                    opts = {k:item[k] for k in ("seed",*fields) if k in item and k not in ("people","bustle")}
+                    opts = {k:item[k] for k in ("seed",*fields) if k in item and k not in ("people","bustle","traffic")}
                     town = item.get("town")
                     camera = data["camera"]
                     eye = rotate(*item.get("rotation",())).T @ np.subtract(camera["eye"],item.get("position",[0]*3))
@@ -577,7 +577,7 @@ class Shot:
                        for group in ("objects","groups") for key,v in data.get(group,{}).items() if "cover" in v]
         self.covers += [([],dict(on=k,ground=v["ground"])) for k,v in data["objects"].items() if "ground" in v]
         moving = moving or "world" in data or self.covers or any(k in data for k in ("volumes","water","weather")) or any(v["shape"] in ("plant","land") for v in data["objects"].values())
-        self.static = (not self.crowds and not self.cities and not self.actions and not self.drops and not moving and all(item["shape"] not in ("person","measured","figure","sparks",*dynamics.SHAPES[1:]) and not str(item.get("picture","")).lower().endswith(MOVIES)
+        self.static = (not self.crowds and not self.cities and not self.cars and not self.actions and not self.drops and not moving and all(item["shape"] not in ("person","measured","figure","sparks",*dynamics.SHAPES[1:]) and not str(item.get("picture","")).lower().endswith(MOVIES)
                        for item in data["objects"].values()) and not any(
                        key.startswith(("world.","objects.","groups.","materials.","light.direction","lamps.")) for key in data.get("tracks",{})))
         self.has_focus = (any(view.get("focus") for view in [data["camera"],*data.get("views",{}).values()])

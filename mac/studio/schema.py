@@ -3,7 +3,7 @@ import difflib
 import math
 import re
 from . import dynamics, ways, face
-from .grow import KINDS, GROUNDS, SEASONS
+from .grow import KINDS, GROUNDS, SEASONS, Planting
 from .motor import MOTORS
 from .nature import VOLUME_SPEC, WATER_SPEC, WEATHER_SPEC
 
@@ -845,7 +845,7 @@ CROWD = {
     "cast": {**array(ACTOR,1,32),"description":"Omit for 24 sculpted adults. Mix numbers 0 to 23, person settings and names of sculptures or models. Try [0,6,17] for a bag, phone and backpack."}}
 FLOW = either("A vehicle or its parts. See describe flow cart.",WORD,record(dict(
     like=WORD,street=WORD,across=CM,speed=CM,gap=METRES,boxes=series(array({},7,7)),shells=series(array({},3,12)),wheels=series(array(CM,3,4)),hold=XY,car=either("A kind of car or several to choose from.",VEHICLE,series(VEHICLE,1)),paint=several(HEX),do=WORD,
-    often=number(0,100),stands=number(0,100),motor={"type":"boolean"},wide=METRES,hours=array(CM,2,2),
+    often=number(0,100),stands=number(0,100),motor={"type":"boolean"},wide=METRES,long=METRES,hours=array(CM,2,2),
     seats=series(array(CM,3,4)),pedals=either("Crank or [] to park",array(CM,4,4),array(CM,0,0)),who=WHO,hull=OUTLINE,tubes=series(series(XYZ,2)))))
 DRAW = either("Place a draw at XY or along a line of XY pairs.",XY,series(XY,2))
 TOWN = either("A settlement name or fields. Try describe town harbour.",WORD,
@@ -988,10 +988,10 @@ COVER = {**record({"on":{"type":"string"},"count":number(1,2147483647,"integer")
                    "lean":UNIT,"clumps":UNIT,"near":DISTANCE,"away":DISTANCE},"on"),
          "description":"Scatter copies on a named surface. Try count sites, slope in degrees, height in world metres. Lean 1 follows the slope. Plants mix eight forms. High on a mountain trees thin out."}
 PAIR = array({"type":"number"},2,2)
-FORM = record(dict(water={"type":"number","description":"Water level in metres from the slope before the cut. Try height=-.6 and water=-.15."},at=PAIR,path=series(PAIR,2),profile=series(PAIR,2),mix={"type":"boolean"},below={"type":"boolean","description":"Shape the underside above base."},radius=POSITIVE,height={"type":"number"},bend={"type":"number"}))
+FORM = record(dict(water={"type":"number","description":"Water level in metres from the slope before the cut. Try height=-.6 and water=-.15."},at=PAIR,path=series(PAIR,2),profile=series(PAIR,2),mix={"type":"boolean"},below={"type":"boolean","description":"Shape the underside above base."},radius=POSITIVE,height={"type":"number"},bend={"type":"number"},spurs={**POSITIVE,"description":"Ridges with valleys between them down the flanks, counted once round a peak. Try 9."}))
 LAND = either("Try alps, brook, falls or a row. Describe land brook for a stream bed in metres.",WORD,record(dict(like=WORD,
-    **dict.fromkeys("base reach scale relief angle rough rain ice frost wind trees snow sea step spacing detail rise rivers".split(),{"type":"number"}),
-    rock=HEX,grass=HEX,wood=HEX,forest=either("A plant or false",WORD,GROW,{"type":"boolean","enum":[False]}),
+    **dict.fromkeys("base reach scale relief angle rough rain ice frost wind trees snow sea step spacing detail rise rivers clear green".split(),{"type":"number"}),
+    rock=HEX,grass=HEX,wood=HEX,sand=HEX,forest=either("A plant or false",WORD,GROW,{"type":"boolean","enum":[False]}),
     forms=series(FORM),trail=TRAIL,route=series(array({"type":"number"},3,3),1),
     underfoot=series(either("A plant or a piece with plant, density, size, slope and shore.",PLANT["kind"],PIECE)),center=PAIR,picture=series(series(UNIT,2),2))))
 OBJECT = {"land":LAND,**TRANSFORM, **PLANT, "ground":GROUND, "cover":COVER, "material": {"type": "string", "pattern": ID},
@@ -1178,6 +1178,7 @@ def check(data, where=None, apart=()):
     if isinstance(data.get("light"),str): data = dict(data,light={"like":data["light"]})
     if data.get("light",{}).get("like","earth") not in SKIES:
         raise Problem("$.light.like","Start from "+", ".join(SKIES)+" or leave out like to write your own")
+    written = data
     data = ways.lay(data, apart)
     data["objects"] = dict(data["objects"])
     laid, paths, said = (data.get(k,{}) for k in ("layout","paths","said"))
@@ -1240,6 +1241,21 @@ def check(data, where=None, apart=()):
             else:
                 validate(val, spec, path + "[1]")
             previous = time
+    for name,(_,order) in data.get("origins",{}).items():
+        item = data["objects"].get(name)
+        if not item or item["shape"]!="plant": continue
+        # A group repeats the whole row of its child, including gaps left by exceptions.
+        sizes,part = [],written
+        for word in name.split("."):
+            if word.isdigit(): continue
+            part = part.get("objects",{}).get(word,{})
+            if copies:=part.get("copies"):
+                sizes.append(math.prod(w["count"] for w in (copies if isinstance(copies,list) else [copies])))
+        if all(len(ids)==size for ids,size in zip(order,sizes)): continue
+        ids = [0]
+        for rows,size in zip(order,sizes):
+            ids = [i*size+j for i in ids for j in rows]
+        data["objects"][name] = dict(item,kind=Planting(item.get("kind","oak"),ids))
     dynamics.check(data)
     moving = {k:v for k,v in data.get("tracks",{}).items() if not k.startswith("world.") and any(isinstance(x,dict) for _,x in v)}
     if moving: data = dict(data,tracks={**data["tracks"],**ways.tracks(dict(data,tracks=moving),where)})

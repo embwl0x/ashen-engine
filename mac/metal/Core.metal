@@ -525,9 +525,10 @@ inline float3 blade(float3 f) {
     float x = f.x, y = f.y;
     if (depth==3) y -= 2.f*floor(y*.5f+.1f);
     if (depth==1) {
-        float edge = .88f-.48f*y*y+.13f*sin(21.f*y+3.f*x)+.09f*sin(39.f*y-4.f*x);
-        float holes = sin(35.f*x+21.f*y+3.f*sin(13.f*y))*sin(54.f*y-13.f*x+3.f*sin(9.f*x));
-        return float3(x,y,edge-abs(x)+.37f*holes);
+        // A frond: leaflets off both sides of its stem, leaning to the tip and parting toward their ends.
+        float off = abs(x), row = 27.f*y-5.5f*off+(x<0.f ? .5f : 0.f), pick = fract(floor(row)*.618f);
+        float reach = min(1.f,.35f+5.f*y)*(1.f-.93f*y*y*y)*(.8f+.2f*pick);
+        return float3((fract(row)-.5f)*2.f,off,max(min(reach-off,.56f-.34f*off-abs(fract(row)-.5f)),.035f-off));
     }
     if (depth==2 && (code&32767)==9947) {
         // A bough of needles, told by their widths. Twigs stand off its wood on both sides, leaning to the tip, and each
@@ -544,25 +545,30 @@ inline float3 blade(float3 f) {
     }
     if (depth==2) {
         // A shoot is about nine leaves long and three broad. Four sheets of them lie over each other, each leaf turned
-        // out from the wood, fewer toward the rim.
+        // out from the wood, fewer toward the rim. A whole clump of shoots, from afar, is as broad as it is long, and each
+        // draws its lots from a number of its own above 8.
+        float lot = floor(y*.125f);
+        y -= 8.f*lot;
+        float2 many = lot>0.f ? float2(4.5f,9.f) : float2(1.45f,9.f);
         float3 best = float3(0.f,0.f,-1.f);
         for (int k=0; k<4; ++k) {
             float lean = float(k)*1.7f+.4f;
-            float2 q = float2(1.45f*x,9.f*y)+float2(3.7f*float(k),5.3f*float(k));
+            float2 q = many*float2(x,y)+float2(3.7f*float(k),5.3f*float(k));
             q = float2(cos(lean)*q.x-sin(lean)*q.y,sin(lean)*q.x+cos(lean)*q.y);
             float2 cell = floor(q), at = q-cell-.5f;
-            float pick = fract(sin(dot(cell,float2(12.99f,78.23f))+float(k))*437.58f), other = fract(pick*57.31f);
+            float pick = fract(sin(dot(cell,float2(12.99f,78.23f))+float(k)+5.7f*lot)*437.58f), other = fract(pick*57.31f);
             // Where the leaf is on the shoot decides whether it is there and which way it points.
             float2 mid = cell+.5f;
             mid = float2(cos(lean)*mid.x+sin(lean)*mid.y,cos(lean)*mid.y-sin(lean)*mid.x)-float2(3.7f*float(k),5.3f*float(k));
-            float rim = mid.x*mid.x*.55f+(mid.y*.111f-.47f)*(mid.y*.111f-.47f)*3.9f;
-            if (pick>1.25f-1.2f*rim*rim) continue;
+            mid /= many;
+            float rim = mid.x*mid.x*1.156f+(mid.y-.47f)*(mid.y-.47f)*3.9f;
+            if (pick>(lot>0.f ? .74f-1.1f*rim*rim : 1.25f-1.2f*rim*rim)) continue;
             float turn = (mid.x>0.f ? -1.f : 1.f)*(.1f+1.9f*other)+lean;
             float2 l = float2(cos(turn)*at.x+sin(turn)*at.y,cos(turn)*at.y-sin(turn)*at.x);
             float t = l.y+.5f, over = l.x/(.36f+.06f*other);
             if (t<=0.f || t>=1.f) continue;
             float inside = leafSpan(code,t,over)-abs(over);
-            if (inside>0.f) return float3(over,t,inside);
+            if (inside>0.f) return float3(over,lot>0.f ? other : t,inside);
         }
         return best;
     }
@@ -583,7 +589,7 @@ inline float3 breeze(float3 p, float rise, float2 wind, float time, float3 f) {
     float crown = sin(dot(p.xy,float2(.28f,.17f))-1.7f*time);
     float limb = sin(dot(p,float3(.92f,.41f,1.4f))-3.4f*time);
     float sail = rise*rise*(.027f+.018f*crown+.006f*limb);
-    if (f.z<.25f) sail += .0014f*rise*f.y*sin(dot(p,float3(7,9,6))+10.f*time);
+    if (f.z<.25f) sail += .0014f*rise*min(f.y,1.f)*sin(dot(p,float3(7,9,6))+10.f*time);
     return float3(sail*wind/(3.f+length(wind)),0.f);
 }
 // END LEAVES
@@ -669,13 +675,13 @@ inline float4 skyRow(constant CoreView &view, int i) {
 // blocks that moved from run to run. A surface shader with that copy at each call does not get through the compiler.
 // A shared function hands back a value. Never pass it the address of a local: Apple's compiler then stops with
 // "Unable to materialize frameindex", which Metal reports only as an interrupted connection. Where that line lies nobody
-// can foresee, and it differs from chip to chip. When it stops, Core.mm asks again with less of the two shared.
-#if ASHEN_SOLAR && ASHEN_WAY < 2
+// can foresee, and it differs from chip to chip. When it stops, Core.mm asks again with less of the two shared, or with one search for all rays (8).
+#if ASHEN_SOLAR && !(ASHEN_WAY & 2)
 #define SHARED_TRACE __attribute__((noinline)) static
 #else
 #define SHARED_TRACE inline
 #endif
-#if ASHEN_SOLAR && ASHEN_WAY % 2 == 0 && !ASHEN_KERNEL
+#if ASHEN_SOLAR && !(ASHEN_WAY & 1) && !ASHEN_KERNEL
 #define SHARED_RAY __attribute__((noinline)) static
 #else
 #define SHARED_RAY inline
@@ -1094,7 +1100,7 @@ inline float3 studioSky(float3 rgb, float3 ray, float2 span, constant CoreView &
 // END SKY
 #if ASHEN_NATURE
 inline void natureSky(float3 ray, constant CoreView &view, thread float3 &sky, thread bool &under);
-inline float3 natureVertex(const device CoreObject &o, float3 at, thread float3 &normal, float4 data, constant CoreView &view, float time);
+inline float3 natureVertex(const device CoreObject &o, float3 at, thread float3 &normal, constant CoreView &view, float time);
 #endif
 // The `base` to give an unlit surface so that `y`, linear and up to 1, is the colour
 // on screen. It undoes the finishing curve, so the surface can match a picture exactly.
@@ -1246,7 +1252,7 @@ inline float4 motion(const device CoreObject &o, uint id, uint corner, constant 
 #endif
 #if ASHEN_NATURE
     float3 up = coreNormal(end,corner);
-    p = natureVertex(end,p,up,end.data,v,t);
+    p = natureVertex(end,p,up,v,t);
 #endif
     float4 q = float4x4(skyRow(v,i),skyRow(v,i+1),skyRow(v,i+2),skyRow(v,i+3))*float4(p,1);
     return float4(q.xy,q.w,float(as_type<half>(ushort(1024+id%30720))));
@@ -1320,7 +1326,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
 #endif
     const float3 stood = at;
 #if ASHEN_NATURE
-    at = natureVertex(o, at, normal, data, view, view.zenithAndTime.w);
+    at = natureVertex(o, at, normal, view, view.zenithAndTime.w);
 #endif
 #if ASHEN_GROW
     data.w = o.finish.x;
@@ -1441,11 +1447,10 @@ inline float coreVisibility(float4 lightClip, float dice, constant CoreView &vie
     float2 f = fract(xy);
     float2 left = .5f*(1.f-f)*(1.f-f);
     float2 right = .5f*f*f;
-    float2 weights[3] = {left, 1.f-left-right, right};
     float sum = 0;
     for (int j = -1; j <= 1; ++j) {
         for (int i = -1; i <= 1; ++i) {
-            float weight = weights[i+1].x * weights[j+1].y;
+            float weight = (i < 0 ? left.x : i > 0 ? right.x : 1.f-left.x-right.x) * (j < 0 ? left.y : j > 0 ? right.y : 1.f-left.y-right.y);
             int2 pixel = center + int2(i, j);
             if (any(pixel < 0) || any(pixel >= dimensions)) {
                 sum += weight;
@@ -1622,6 +1627,31 @@ struct CoreMet { intersection_type type; uint geometry_id, primitive_id; float d
 
 // What a ray meets first. It goes through a query: an intersector inside the loops
 // below left small blocks of wrong pixels on the GPU, other ones in every run.
+// Every place that sends a ray has a search of its own, which is quick and takes room. In the largest shaders they share this one.
+#if ASHEN_WAY & 8
+__attribute__((noinline)) static CoreMet coreSeek(float3 from, float3 dir, float2 reach, CoreWorld world) {
+    ray r; r.origin = from; r.direction = dir; r.min_distance = reach.x; r.max_distance = reach.y;
+    intersection_params how;
+    how.assume_geometry_type(geometry_type::triangle);
+    how.force_opacity(forced_opacity::opaque);
+#if ASHEN_KERNEL
+    thread CoreQuery &q = *world.search;
+    q.reset(r,world.tree,how);
+#else
+    CoreQuery q;
+    q.reset(r,world,how);
+#endif
+    q.next();
+#if ASHEN_COPIES
+    const uint object = q.get_committed_instance_id();
+#else
+    const uint object = q.get_committed_geometry_id();
+#endif
+    return {q.get_committed_intersection_type(),object,q.get_committed_primitive_id(),
+            q.get_committed_distance(),q.get_committed_triangle_barycentric_coord()};
+}
+inline CoreMet coreMeet(ray r, CoreWorld world) { return coreSeek(r.origin,r.direction,float2(r.min_distance,r.max_distance),world); }
+#else
 inline CoreMet coreMeet(ray r, CoreWorld world) {
     intersection_params how;
     how.assume_geometry_type(geometry_type::triangle);
@@ -1642,6 +1672,7 @@ inline CoreMet coreMeet(ray r, CoreWorld world) {
     return {q.get_committed_intersection_type(),object,q.get_committed_primitive_id(),
             q.get_committed_distance(),q.get_committed_triangle_barycentric_coord()};
 }
+#endif
 
 struct CoreHit {
     uint3 corner;
@@ -3552,8 +3583,9 @@ inline Grain printPiece(PIECES, float4 spec, float2 uv, float px, bool whole) {
     return Grain{ink,grain};
 }
 
-inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edge, float3 weather, float tile, float water) {
+inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edge, float3 weather, float tile, float water, float3 dyed) {
     // Water from 0 to 1 says how much of it reaches a wall that sheds its paint by itself. Below zero nobody knows.
+    // What is painted another color says by how much. Rust keeps its own under any paint, and dust is never brighter than itself.
     float4 spec = ROW(id,0), dye = ROW(id,1), mean = ROW(id,2), unit = ROW(id,3);
     float4 mortar = ROW(id,4), age = ROW(id,5), coat = ROW(id,6), axis = ROW(id,7);
     float4 finish = ROW(id,15), coat2 = ROW(id,16), local = ROW(id,17);
@@ -3724,8 +3756,10 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
         }
         patina *= smoothstep(.43f,.87f,patina+1.43f*drip+field+.27f*depth+.16f*edge);
     }
-    color = mix(color,float3(.28f,.061f,.014f),rust);
-    color = mix(color,float3(.29f,.22f,.15f),dust);
+    float3 sand = float3(.29f,.22f,.15f);
+    if (dyed.x!=1.f) sand = min(sand/max(float3(.02f),dyed),sand*dye.xyz/max(.01f,dot(dye.xyz,float3(.2126f,.7152f,.0722f))));
+    color = mix(color,float3(.28f,.061f,.014f)/max(float3(.02f),dyed),rust);
+    color = mix(color,sand,dust);
     if (moss>0.f) {
         tuft = bed(q*53.f,px*53.f)+.59f*bed(q*224.f,px*224.f);
         moss *= (1.f-age.x)*smoothstep(.76f,1.07f,field+.19f*depth+.63f*gap+age.z+.48f*up+.22f*wet+.32f*tuft+1.12f*bed(q*9.f,px*9.f));
@@ -3756,12 +3790,12 @@ inline float3 photograph(float3 q, float radial) {
 
 inline Matter strata(PIECES, float3 q, float px, int code, float3 tint, float up, float edge, float3 weather) {
     int id = code-32, cover = int(ROW(id,6).w);
-    Matter m = coreMatter(pieces,curves,id,q,px,up,edge,weather,-1.f,-1.f);
+    Matter m = coreMatter(pieces,curves,id,q,px,up,edge,weather,-1.f,-1.f,float3(1.f));
     m.color *= tint; m.glow *= tint;
     if (cover>0) {
         float drift = .46f*bed(q*.37f,px*.37f)+.36f*bed(q*3.7f,px*3.7f)+.31f*bed(q*24.f,px*24.f);
         float amount = smoothstep(.39f,.69f,up+drift+.23f*m.depth);
-        Matter snow = coreMatter(pieces,curves,cover,q,px,up,edge,weather,-1.f,-1.f);
+        Matter snow = coreMatter(pieces,curves,cover,q,px,up,edge,weather,-1.f,-1.f,float3(1.f));
         m.color = mix(m.color,snow.color,amount); m.glow = mix(m.glow,snow.glow,amount);
         m.rough = mix(m.rough,snow.rough,amount); m.metal = mix(m.metal,snow.metal,amount);
         m.slope = mix(m.slope,snow.slope,amount)+slope(amount)*.0017f;
@@ -3803,8 +3837,9 @@ inline float joint(float3 p) {
 }
 inline Matter outcrop(Matter m, float3 p, float span, float3 dye, float area, float radius, float up) {
     // Bare ground has no tufts or hay to mottle it, and keeps an even colour.
-    float grows = radius>3.f ? .15f : 1.f;
-    float soil = saturate(radius-(radius>3.f ? 4.f : 1.f));
+    // From 1 to 2 it is how much soil lies on the rock, up to 3 how much of that is the sand of a beach.
+    float grows = radius>3.5f ? .15f : 1.f-.85f*saturate(radius-2.f);
+    float soil = saturate(radius-(radius>3.5f ? 4.f : 1.f));
     float3 x = dfdx(p), y = dfdy(p);
     float3 strata = float3(p.xy,p.z+.17f*p.x-.07f*p.y);
     float fold = bed(strata*float3(.001f,.001f,.004f),span*.004f);
@@ -3849,7 +3884,7 @@ inline Matter outcrop(Matter m, float3 p, float span, float3 dye, float area, fl
     m.slope = mix(m.slope+float2(dot(x,g),dot(y,g))*.58f+clamp(slope(relief),-span,span),
                   slope(turf)*.009f+slope(flakes)*.065f,soil)*(1.f-.78f*snow);
     // Wind draws bare sand into ripples.
-    if (grows<1.f) m.slope += slope(.011f*sin(14.f*dot(p.xy,float2(.9f,.43f))+7.f*bed(p*.8f,span*.8f))*fades(span*3.f))*soil*(1.f-snow);
+    if (grows<1.f) m.slope += (1.f-grows)*1.176f*slope(.011f*sin(14.f*dot(p.xy,float2(.9f,.43f))+7.f*bed(p*.8f,span*.8f))*fades(span*3.f))*soil*(1.f-snow);
     return m;
 }
 
@@ -3933,6 +3968,18 @@ inline Matter deposits(Matter m, float3 p, float span, float3 dye, float area, f
         m.color = mix(m.color,float3(.72f,.78f,.76f)*(.78f+grit),foam);
         m.slope += float2(dfdx(film),dfdy(film))*.0017f;
     }
+    return m;
+}
+// The skin of a stream, a lake or the sea: its waves, how much of its bed one sees and the foam where it rushes.
+inline float3 streaming(float3 p, float depth, float rush, float span, float time, float facing) {
+    float3 q = p*float3(6.f,5.f,1.3f)+float3(0.f,.69f,3.2f)*time;
+    float wave = bed(q,span*6.f)+.51f*bed(q*3.1f,span*18.f)+.34f*bed(q*8.f,span*48.f);
+    return float3(wave,exp(-4.f*max(0.f,depth)/max(.36f,facing)),smoothstep(.23f,1.15f,rush*(.85f+.84f*wave)+.38f*wave));
+}
+inline Matter streamed(Matter m, float3 dye, float3 run, float rush) {
+    m.color = mix(mix(float3(.009f,.034f,.038f),dye*(1.f+.42f*run.x),run.y),float3(.62f,.71f,.72f)*(1.f+.39f*run.x),run.z);
+    m.rough = .18f+.54f*run.z;
+    m.slope = slope(run.x)*(.011f+.024f*min(rush,1.f));
     return m;
 }
 // END MATTER
@@ -4101,9 +4148,9 @@ __attribute__((noinline)) static CityLook cityLook(CityIn in, constant CoreView 
             int address = recipeID==29 ? int(data.x) : recipeID;
             float3 local = (part==12 || (part==6 && in.finish.y>.5f)) ? q.zxy : q;
             float water = in.finish.x>=2.f ? in.finish.x-2.f : n.z<-.5f ? .5f : .22f;
-            Matter skin = coreMatter(pieces,curves,address,local,footprint,n.z,0.f,float3(55.f*age,climate.yz),cut,water);
-            float3 own = ROW(address,1).xyz, tint = skin.color/(recipeID==29 ? float3(.46f) : max(float3(.035f),own));
-            base *= mix(float3(1.f),tint,close);
+            float3 own = ROW(address,1).xyz, plain = recipeID==29 ? float3(.46f) : max(float3(.035f),own);
+            Matter skin = coreMatter(pieces,curves,address,local,footprint,n.z,0.f,float3(55.f*age,climate.yz),cut,water,base/plain);
+            base *= mix(float3(1.f),skin.color/plain,close);
             float peel = ROW(address,16).x;
             if (peel>0.f && age>0.f) {
                 Shed off = shed(q,face,water,age*(.5f+.6f*peel),footprint);
@@ -4181,10 +4228,20 @@ __attribute__((noinline)) static CityLook cityLook(CityIn in, constant CoreView 
 }
 #endif
 
+#if ASHEN_GROW || (ASHEN_LIFE && !ASHEN_SOLID)
+// Cut all the holes before shading. In a wood dozens of leaves can cover the same pixel. What stands in water ends at
+// it in the mirrored picture, here as in coreSurface, or its lower part hides what the water shows.
+fragment void leafDepth(CoreVaryings in [[stage_in]]
+#if !ASHEN_SOLID
+                        , constant CoreView &view [[buffer(1)]]
+#endif
+                        ) {
 #if ASHEN_GROW
-// Cut all the holes before shading. In a wood dozens of leaves can cover the same pixel.
-fragment void leafDepth(CoreVaryings in [[stage_in]]) {
     if (in.finish.z < .19f && cutLeaf(in.finish,fwidth(in.finish.xy)) <= 0.f) discard_fragment();
+#endif
+#if !ASHEN_SOLID
+    if (view.viewportAndFlags.w < 0.f && in.worldPoint.z < view.eyeAndPlane.w + .002f - 2.f*(abs(dfdx(in.worldPoint.z))+abs(dfdy(in.worldPoint.z)))) discard_fragment();
+#endif
 }
 #endif
 #if !ASHEN_KERNEL                                                // a kernel holds its rays another way and has no use for this
@@ -4399,20 +4456,16 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float3 here = ROW(in.recipe-32,0).z>1.f ? photograph(in.metres,in.radial) : in.metres;
     Matter rock = strata(pieces,curves,here,span,in.recipe,base,n.z,edge,climate);
     if (in.deposit.w>=5.f) {
-        float depth = in.deposit.w-6.f, rush = in.grainRadius;
-        float time = view.zenithAndTime.w;
-        float3 q = p*float3(6.f,5.f,1.3f)+float3(0,.69f,3.2f)*time;
-        float wave = bed(q,span*6.f)+.51f*bed(q*3.1f,span*18.f)+.34f*bed(q*8.f,span*48.f);
-        float foam = smoothstep(.23f,1.15f,rush*(.85f+.84f*wave)+.38f*wave);
-        float through = exp(-4.f*max(0.f,depth)/max(.36f,abs(dot(n,v))));
-        rock.color = mix(mix(float3(.009f,.034f,.038f),in.deposit.rgb*(1.f+.42f*wave),through),float3(.62f,.71f,.72f)*(1.f+.39f*wave),foam);
+        const float depth = in.deposit.w-6.f, time = view.zenithAndTime.w;
+        const float3 run = streaming(p,depth,in.grainRadius,span,time,abs(dot(n,v)));
+        const float through = run.y, foam = run.z;
+        rock = streamed(rock,in.deposit.rgb,run,in.grainRadius);
         if (in.albedo.x>0.f) {
             // Over a lip the skin parts in strands, and the falling sheet takes them on.
             float3 strand = float3(dot(in.local.xy,float2(n.y,-n.x))*7.f,time*1.7f,in.local.z*.6f);
             if (in.albedo.x > .5f+.55f*bed(strand,span*7.f)+.3f*bed(strand*3.7f,span*26.f)+.2f*coreShuffle(in.position.xy,view.shutter.z)) discard_fragment();
         }
-        rock.rough = pool ? .55f : .18f+.54f*foam;
-        rock.slope = slope(wave)*(.011f+.024f*min(rush,1.f));
+        if (pool) rock.rough = .55f;
         transmission *= (1.f-foam)*exp(-1.63f*depth);
         in.reflection *= (1.f-.81f*through)*(1.f-foam);
     } else if (in.deposit.w>1.f) {
@@ -4454,6 +4507,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
                 float grain = bed(in.local*89.f,footprint*89.f)+.62f*bed(in.local*401.f,footprint*401.f);
                 float fleck = bed(in.local*16.f,footprint*16.f);
                 base *= (.65f+.32f*t+.15f*x+.11f*clamp(leaf.x,-1.f,1.f)+.37f*grain+.45f*fleck);
+                if (in.finish.y>7.9f && ((leafCode(in.finish.z)>>17)&3)==2) base *= .42f+1.1f*t;   // here t is the lot of the leaf
                 base += float3(.082f,.075f,.017f)*(rib+.53f*net)*fine;
                 float turn = sin(5.f*leaf.y+2.f*leaf.x);
                 n = normalize(n+.18f*fine*float3(turn,-turn,.2f));
@@ -4477,9 +4531,9 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             girth = units*.012566f;
             seam = smoothstep(5.65f,6.2832f,turn);
         }
-        Matter skin = coreMatter(pieces,curves,id,q,footprint,n.z,0.f,climate,-1.f,-1.f);
+        Matter skin = coreMatter(pieces,curves,id,q,footprint,n.z,0.f,climate,-1.f,-1.f,float3(1.f));
         for (int k=0; k<(seam>0.f ? 1 : 0); ++k) {
-            Matter first = coreMatter(pieces,curves,id,q-float3(girth,0.f,0.f),footprint,n.z,0.f,climate,-1.f,-1.f);
+            Matter first = coreMatter(pieces,curves,id,q-float3(girth,0.f,0.f),footprint,n.z,0.f,climate,-1.f,-1.f,float3(1.f));
             skin.color = mix(skin.color,first.color,seam); skin.glow = mix(skin.glow,first.glow,seam);
             skin.rough = mix(skin.rough,first.rough,seam); skin.metal = mix(skin.metal,first.metal,seam);
             skin.slope = mix(skin.slope,first.slope,seam);
