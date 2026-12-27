@@ -369,7 +369,9 @@ def ride(scene,host,t,name,town,daylight):
         if lost: continue
         town.traffic.append((len(scene.objects)-1,fixed,east))
         # Pools are light only. The reflected view already sees the headlamps.
-        beam = Swarm(POOL,at,turn,light=True,ids=ids,
+        # A wet road is dark and throws most of it on, away from the car.
+        soaked = host.mesh.wet and not getattr(scene,"world",{}).get("snow")
+        beam = Swarm(POOL,at,turn,light=True,ids=ids,color="#a6a6a6" if soaked else "#ffffff",
                      data=car,tag=host.material.tag)
         beam.records[:,30] = -20
         beam.owner, beam.known_as = name, f"{name}.lights{car}"

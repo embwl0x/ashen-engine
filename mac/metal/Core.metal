@@ -3074,7 +3074,7 @@ WHOLE inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n
         float beyond = abs(q.y)-(in.data.x>1.5f ? 6.f : 2.35f);
         float fall = smoothstep(-.44f,.45f,beyond)*exp(-max(0.f,beyond)*(q.y>0 ? .29f : .85f));
         float across = exp(-q.x*q.x*.93f)*(1.f-smoothstep(1.3f,2.f,abs(q.x)));
-        base = (q.y>0 ? float3(.46f,.38f,.29f) : float3(.36f,.009f,.003f))*night*fall*across;
+        base *= (q.y>0 ? float3(.46f,.38f,.29f) : float3(.36f,.009f,.003f))*night*fall*across;
         return;
 #endif
         bool bus = in.data.x>1.5f, wagon = in.data.x==1.f;
@@ -3240,6 +3240,11 @@ WHOLE inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n
         return;
     }
     base *= wear;
+    // Stone underfoot soaks up the rain and goes dark, whether the town was called wet or the weather made it so.
+    // Its grain stands through the film, or a lamp would gleam over the whole of it at a slant.
+    float soaked = smoothstep(.3f,.8f,n.z)*(snow ? view.climate.z : max(view.climate.z,wet ? .9f : 0.f));
+    if (part==1 || (part>=4 && part<=6)) base *= 1.f-.56f*soaked;
+    if (part==1) rough = .97f;
     if (part==4 || part==5 || (part==6 && (in.masonry>>7))) {
         if (snow) base = mix(base,float3(.79f,.86f,.95f),smoothstep(.12f,.56f,n.z+.18f*(grain-.5f)));
         aglow = base*night*cool*.042f;
@@ -4150,9 +4155,9 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             aglow += cover*.09f;
         }
         if (part!=0 && part!=15) {
-            float wet = view.climate.z*saturate(n.z+.15f); // stone underfoot soaks it up and goes dark
-            roughness = mix(roughness,.19f,wet);
-            base = mix(base*(1.f-(part==1 || part==4 || part==5 ? .56f : .28f)*wet),float3(.75f,.81f,.91f),view.climate.w*smoothstep(.29f,.82f,n.z+.26f*patch));
+            float wet = view.climate.z*saturate(n.z+.15f);
+            if (part!=1 && (part!=6 || n.z<.7f)) roughness = mix(roughness,.19f,wet);
+            base = mix(base*(1.f-(part==1 || (part>=4 && part<=6) ? 0.f : .28f)*wet),float3(.75f,.81f,.91f),view.climate.w*smoothstep(.29f,.82f,n.z+.26f*patch));
         }
     }
 #endif

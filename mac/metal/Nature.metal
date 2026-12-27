@@ -2015,9 +2015,10 @@ WHOLE inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, fl
     }
 #endif
     float snowCover = view.climate.w, rainWet = view.climate.z;
-    bool road = false;                  // citySurface knows how water lies on one. Only its rings are drawn here
+    bool road = false;                  // citySurface knows how water lies on road and pavement. Only the rings are drawn here
 #if ASHEN_CITY
-    road = (int(round(abs(finishIn.z)*128.f))&15)==0;
+    int part = int(round(abs(finishIn.z)*128.f))&15;
+    road = part<2 || (part==6 && n.z>.7f);
 #endif
     float4 pr2 = natRow(view, 6);
     float puddleCov = fract(pr2.w)*2.f;

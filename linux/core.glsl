@@ -1092,7 +1092,7 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
             float beyond = abs(q.y)-(vData.x > 1.5 ? 6.0 : 2.35);
             float fall = smoothstep(-.44, .45, beyond)*exp(-max(0.0, beyond)*(q.y > 0 ? .29 : .85));
             float across = exp(-q.x*q.x*.93)*(1.0-smoothstep(1.3, 2.0, abs(q.x)));
-            base = (q.y > 0 ? vec3(.46, .38, .29) : vec3(.36, .009, .003))*night*fall*across;
+            base *= (q.y > 0 ? vec3(.46, .38, .29) : vec3(.36, .009, .003))*night*fall*across;
             return;
         }
         bool bus = vData.x>1.5, wagon = vData.x==1.0;
@@ -1235,6 +1235,12 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
         return;
     }
     base *= wear;
+    // Stone underfoot soaks up the rain and goes dark, whether the town was called wet or the weather made it so.
+    // Its grain stands through the film, or a lamp would gleam over the whole of it at a slant.
+    if (part == WALK) {
+        base *= 1.0-.56*smoothstep(.3, .8, n.z)*(snow ? view.climate.z : max(view.climate.z, wet ? .9 : 0.0));
+        rough = .97;
+    }
     if (part == WALK || n.z > .6 || part == ROOF) {
         vec2 tile = q.xy/(part == WALK ? 1.48 : 3.47);
         vec2 joint = abs(fract(tile)-.5);
