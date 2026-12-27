@@ -334,13 +334,14 @@ SITES["additionalProperties"] = XYZ
 
 XY = array(number(-10000,10000),2,2)
 OUTLINE = series(XY,3)
+DISTANCE = number(-10000,10000)
+FORMS = series(record(dict(boxes=series(array(DISTANCE,6,6),1),tubes=series(series(array(DISTANCE,4,4),2),1),color=HEX,glow=number(0,100),kind={"type":"string","enum":["grass"]})),1)
 SIDE = either("A wall as somebody in the street sees the house: street, back, left or right. Or a compass point such as northwest, or its number.",WORD,SEED)
 BAY = either("A part or scene object by name, or change a part with like.",WORD,
              record(dict(plant=XYZ,steam=XYZ,ground={"type":"boolean"},opening={"type":"boolean"},entry={"type":"boolean"},like=WORD,object=WORD,size=METRES,out=number(-10000,10000),up=number(-10000,10000),
                          turned=series(array({},5,5)),bay=METRES,reveal=number(0,10000),sag=number(0,10000),cut=array(UNIT,3,3),on={"type":"boolean","description":"Only where there is a balcony to stand on."},under={**UNIT,"description":"Left out where the sill lies lower than this share of the storey."},
                          first={**SEED,"description":"The first storey that has it, 0 for the street."},profile=series(XY,2),side=SIDE,storey=SEED,at=either("Bay number or middle",WORD,SEED),chance=either("A chance or powers of the local factors",UNIT,{"type":"object","additionalProperties":POSITIVE}),
                          color=HEX,ink={**WORD,"description":"What a board without a colour is made as: wall, sash, panel or cap."},made=MATERIAL["made"],rhythm=number(1,2147483647,"integer"),boards=series(array({},6,8)))))
-DISTANCE = number(-10000,10000)
 ATTACH = dict(sign=series(either("A sign or its fields. Try describe sign blade.",WORD,record(dict(
     like=WORD,name=WORD,text=either("Words or a choice of words",WORD,series(WORD,1)),font=WORD,spacing=DISTANCE,
     picture=WORD,start=number(0,3600),speed=DISTANCE,tubes=series(series(XY,2)),bulbs=METRES,radius=METRES,fault=UNIT,
@@ -366,7 +367,9 @@ ROOM["anyOf"][1]["properties"]["bays"] = {"type":"object","propertyNames":{"patt
     "additionalProperties":either("Another use in this bay",WORD,record(dict(like=WORD,hours=array(number(0,24),2,2),light=HEX,parts=series(BAY))))}
 LINES = dict(like=WORD,up=series(UNIT,1),across=series(UNIT,1),every=number(1,2147483647,"integer"),storey=SEED,span=array(UNIT,2,2),side=SIDE,
              color=either("A colour or colours to pick from",HEX,series(HEX,1)),glow=number(0,100),width=METRES,out=DISTANCE,chance=UNIT)
-LIFE = dict(lights={**series(either("Lines of light by name or by their fields. Try describe lights edges.",WORD,record(LINES))),"description":"Lines of light on a house, [] for none. When nobody says they follow neon, technology and height."},
+AFTER = record(dict(like=WORD,many=number(1,100,"integer"),area=array(METRES,2,2),forms=FORMS,grows={**UNIT,"description":"Height as a share of the house, for forms one metre high."},often=UNIT,chance=either("A chance or powers of what the place is like",UNIT,{"type":"object","additionalProperties":POSITIVE})))
+LIFE = dict(rooftop={**series(either("What stands on the roof by name or as a row. Try describe rooftop tank.",WORD,AFTER)),"description":"What stands on a flat roof, [] for none. When nobody says it follows technology, wealth, density and height."},
+            lights={**series(either("Lines of light by name or by their fields. Try describe lights edges.",WORD,record(LINES))),"description":"Lines of light on a house, [] for none. When nobody says they follow neon, technology and height."},
             rooms=series(either("One use or a choice for this floor",ROOM,series(ROOM,1))),hour=number(0,24),wealth=POSITIVE,above=POSITIVE,density=UNIT,trade=UNIT,neon=UNIT,climate=UNIT,law=UNIT,technology=UNIT)
 HOME = dict(width=8,depth=9,storeys=[3.3,3],bay=2.6,wall="plaster",frame="wood",tiles="brick",
             color="#ffebc6",trim="#6b4632",cap="#bb7051",roof="hip",rise=2.4,eaves=.32,
@@ -525,6 +528,17 @@ SHOWN = [dict(like="wall",side="left",often=.4,chance={"neon":1,"trade":2,"heigh
 LIGHTS = dict(edges=dict(across=[0]),crown=dict(up=[1]),bands=dict(every=6),ribs=dict(across=[.33,.67]),canopy=dict(storey=1,out=.4))
 WORN = [dict(like="edges",often=.5,chance={"neon":2,"technology":2,"height":1}),dict(like="crown",often=.7,chance={"technology":2,"height":1}),
         dict(like="bands",often=.3,chance={"neon":2,"technology":2,"height":2}),dict(like="ribs",often=.25,chance={"neon":3,"technology":3,"height":3})]
+# What stands on a flat roof, each on a place of its own. `many` is how many there are at most and `area` the ground it needs.
+# Its forms are boxes of [x, y, foot, width, depth, height] and tubes of [x, y, z, radius] points, in metres. `glow` lights them.
+ROOFTOP = dict(
+    units=dict(many=5,area=[2.6,2],chance={"technology":1},forms=[dict(boxes=[[0,0,.25,2.1,1.4,1.15]],color="#a9adab"),dict(boxes=[[-.5,0,1.4,.8,.8,.07],[.5,0,1.4,.8,.8,.07],[0,0,0,1.8,.2,.25]],color="#2c3032")]),
+    ducts=dict(many=2,area=[4,1.4],chance={"technology":2},forms=[dict(boxes=[[0,0,.3,3.8,.6,.55],[1.6,0,0,.5,.6,.3],[-1.6,0,0,.5,.6,1.5]],color="#b7bab8")]),
+    tank=dict(many=1,area=[2.6,2.6],chance={"density":1,"age":1},forms=[dict(tubes=[[[0,0,1.5,1.1],[0,0,3.5,1.1],[0,0,4.2,.08]]],color="#6e4a33"),dict(tubes=[[[x*.75,y*.75,0,.07],[x*.75,y*.75,1.6,.07]] for x in (-1,1) for y in (-1,1)],color="#33322f")]),
+    dish=dict(many=3,area=[1.8,1.8],chance={"technology":2},forms=[dict(tubes=[[[0,0,0,.06],[0,0,1.1,.06]],[[0,-.2,1.35,.05],[0,-.05,1.2,.55],[0,.06,1.09,.06]]],color="#d6d8d4")]),
+    panels=dict(many=3,area=[3.4,2.2],chance={"technology":1,"wealth":1},forms=[dict(boxes=[[0,0,.35,3.2,1.7,.06]],color="#101d3a"),dict(boxes=[[-1.3,0,0,.07,1.5,.35],[1.3,0,0,.07,1.5,.35]],color="#8d9194")]),
+    skylight=dict(many=2,area=[2.4,3],often=.6,chance={"wealth":1},forms=[dict(boxes=[[0,0,0,2,2.6,.35]],color="#5b5f60"),dict(boxes=[[0,0,.35,1.7,2.3,.12]],color="#ffd9a0",glow=1.6)]),
+    garden=dict(many=2,area=[3.4,2.2],often=.5,chance={"wealth":1,"climate":1},forms=[dict(boxes=[[0,0,0,3,1.7,.5]],color="#6b5440"),dict(boxes=[[-.7,.1,.5,1.3,1.3,.7],[.7,-.1,.5,1.2,1.2,.45]],color="#3f5a2c",kind="grass")]),
+    mast=dict(many=1,area=[1,1],often=.8,chance={"height":3,"technology":1},grows=.13,forms=[dict(tubes=[[[0,0,0,.16],[0,0,1,.04]]],color="#8b3a30"),dict(tubes=[[[0,0,1,.16],[0,0,1.02,.16]]],color="#ff2a18",glow=9)]))
 INKS = ["#ff2f7d","#35e0ff","#ffa42b","#a45cff","#ff3a22","#2ff0a8","#3a6bff"]
 PALE = ["#dfeaff","#ffe0b0","#fff2dc"]
 STACK = dict(bridge=dict(width=4,depth=12,storeys=[2.8],roof="flat",rise=.19,chimney=0,lay=[],parts=["window"]),
@@ -940,6 +954,7 @@ TOLD = dict(
     trade=("How much of the street floor is shops, from 0 to 1.",1),
     technology=("How much of the houses is machines, from 0 to 1: air conditioners, wires, aerials, motors in the street.",.9),
     neon=("How often a shop hangs out a lit sign, from 0 to 1. Lines of light and large signs on tall houses follow it as well.",1),
+    rooftop=("What stands on flat roofs, by name or as rows of your own, [] for none. Without it technology, wealth, density and height decide.",["units","garden","mast"]),
     lights=("Lines of light on every house, by name or as rows of your own, [] for none. Without it neon, technology and height decide.",["edges","crown"]),
     climate=("How hot it is all year, from 0 to 1. .61 when nobody says. Heat brings shutters, balconies and coolers.",.9),
     law=("How strictly building is regulated, from 0 to 1. .35 when nobody says.",.8),

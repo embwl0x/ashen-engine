@@ -11,7 +11,7 @@ import numpy as np
 from .crew import every, once
 from .once import lasting
 from . import skyline
-from .schema import LIGHTS
+from .schema import LIGHTS, ROOFTOP
 from .traffic import lanes, pavement, ride, ring, routes, unmet
 
 from .sculpt import Figure, norm, pigment, triangle_count
@@ -554,20 +554,26 @@ def house(b,seed,s,xy,turn,z,sight):
     if isinstance(roofline,str):
         if roofline not in ROOFS: raise ValueError("Give roof points [height,radius] or try hip")
         roofline = ROOFS[roofline]
+    flat = False
     if lived and "stack" not in s and not court and min(roofline[-1][1:])>.75 and len(levels)>2:
         s["stack"] = [dict(width=min(4,w*.31),depth=min(5,d*.36),storeys=[r.uniform(1.8,3.4)],parts=["vent"],
                       roof="flat",color=r.choice(["#9a8c78","#847b6f","#605950"]),rise=.21,lay=[],chimney=0),
-                      dict(curve=10,width=1.35,depth=1.35,storeys=[1.7],parts=[],roof="hip",rise=.25,lay=[],
-                           color="#617274",offset=[.24*w,0,heights[-1]+s["rise"]*roofline[-1][0]-z],chance=s.get("technology",.48))]
-        if s.get("added"): s["stack"][0] = s["added"]
+                      ]
+        flat = True
+        # The plot may have become narrower since somebody thought of building on the roof.
+        if q:=s.get("added"): s["stack"][0] = dict(q,width=min(q["width"],w*.86),depth=min(q["depth"],d*.86))
     if lived: dyes["cloth"] = AWNING,s.get("awning",r.choice(CLOTH))
     signs = s.get("sign")
     around,local_ = [],None
-    if lived and len(levels) and abandoned<=.5 and (s.get("lights") or s.get("lights") is None or signs is None):
+    if lived and len(levels) and abandoned<=.5 and (flat or s.get("lights") or s.get("lights") is None or signs is None):
         local_ = standard(s,levels,seed)
         cuts_ = skyline.sections(s,p,axes,heights,max(1,int(pixel*11)))
         around = [(line,skyline.drawn(line,cuts_,heights,axes)) for line in skyline.lines(s,local_,seed)]
         skyline.trace(b,around,np.array([*xy,0]),pixel)
+        if flat and s.get("rooftop")!=[]:
+            head = cuts_[-1][3]*min(roofline[-1][1:])
+            skyline.furnish(b,s,local_,seed,head,axes,np.array(xy,float),heights[-1]+s["rise"]*roofline[-1][0],heights[-1]-heights[0],pixel,
+                            [s["stack"][0].get("width",4),s["stack"][0].get("depth",5)])
         if signs is None: b.large = skyline.names(s,local_,seed,(shopfronts(seed,s,xy,turn,s["hour"]) or [()])[-1])
     if signs is None and pixel<SIGNED:
         signs = [dict(side=i,storey=q.get("storey",0)) | row(SIGNS,k)
@@ -1033,7 +1039,7 @@ class Blocks:
         self.walls,self.lit = [],[]
         self.signs,self.kept,self.roofs,self.lights,self.steam = [],[],[],[],[]
         self.roots,self.folk,self.glows,self.windows,self.edges,self.houses = [],[],[],[],[],[]
-        self.known = {}
+        self.known,self.placed = {},{}
         self.boxes, self.faces, self.dice = [], [], .5
         self.trees,self.posts,self.grove,self.tracks,self.walks = [],[],[],[],[]
 
@@ -1124,7 +1130,7 @@ class Blocks:
         """A house waits until the lens says how finely to draw it. Its dice are thrown now."""
         if "years" in s: s["abandoned" if s["years"]<0 else "age"] = min(1,abs(s["years"])/50)     # the street asks after this
         what = dict(seed=r.integers(2**32),s=dict(s,number=s.get("lot",len(self.waits))),xy=xy,turn=turn,z=z)
-        if self.marks: self.known.setdefault(self.marks[-1][2],s)
+        if self.marks and self.marks[-1][2] not in self.known: self.known[self.marks[-1][2]],self.placed[self.marks[-1][2]] = s,what
         self.windows.append(partial(throws,**what))
         self.edges.append(partial(skyline.outlined,**what))
         self.houses.append(what)
@@ -3078,7 +3084,7 @@ def survey(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,mo
             a[keep,2] += b.street_z(q[keep])
         street.append(stand(name,model,a))
     cars = lanes(r,roads,pitch,traffic) if traffic and not lines else ()
-    if b.limit:
+    if b.limit and not lines:
         # Traffic loops need an unbroken street. Keep short streets for walkers.
         cars = [(car,*(a[keep] for a in group)) for car,*group in cars if (keep:=abs(group[2])<pitch/2+8).any()]
     changes = json.loads(changes)
@@ -3091,14 +3097,14 @@ def survey(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,mo
     town = Survey(b,weather,seed,dict(land=settle(b.land) if ground and not callable(ground) else None,origin=origin,street_z=b.street_z,
         roads=roads,pitch=pitch,centers=centers,sites=sites,lines=lines,lanes=cars,walks=b.walks,walkers=s.get("walkers",{}),
         tracks=list(routes(b,s,traffic,seed)) if lines and s.get("years",0)>=0 else [],
-        addresses=list(changes),names=names,known=b.known,size=size,wet=wet or snow or s.get("canal",False)))
+        addresses=list(changes),names=names,known=b.known,placed=b.placed,size=size,wet=wet or snow or s.get("canal",False)))
     town.street,town.vine = street,tree(dict(kind="vine",height=2.7,leaf_size=.082,branching=39))
     town.wild = s.get("years",0)<0 and ([q for _,_,q,*_ in b.tracks] if lines else
         [np.array([[x,y,0] if axis else [y,x,0] for y in (-size/2,size/2)]) for x in roads for axis in (0,1)],
         s.get("width",6)/2 if lines else 8)
     town.walks,town.walkers,town.lines,town.draws = b.walks,s.get("walkers",{}),lines,b.draws
     # The pavement builder derives pitch from the number of occupied blocks.
-    town.size = 16+pitch*np.sqrt(len(b.posts)/4) if b.limit else size
+    town.size = 16+pitch*np.sqrt(len(b.posts)/4) if b.limit and not lines else size
     return town
 
 
@@ -3123,7 +3129,23 @@ class Town:
 
     def house(self,address):
         """What stands at an address such as "arcade+3" or "1,1/0", in fields that blocks takes: years and wealth beside the
-        style, the rest inside it."""
+        style, the rest inside it. `at` says where it is in the world, for whatever is to be fixed to it: its outline on the
+        ground, the heights of its floor and roof, its depth, and for each side the middle of the wall at the foot, the way out and how wide it is."""
+        what = self.about(address)
+        q = self.mesh.placed[address]
+        p,_,axes,levels,_ = footprint(q["s"],q["turn"])
+        foot = q["z"]+q["s"].get("lift",0)
+        line = [np.array(self.point(*(x+q["xy"]),foot)) for x in p]
+        def wall(side):
+            i = skyline.towards(side,p,axes)
+            a,c = line[i],line[(i+1)%len(line)]
+            u = norm((c-a)[:2])
+            return dict(middle=np.round((a+c)/2,2).tolist(),out=np.round([u[1],-u[0]],3).tolist(),width=round(float(np.linalg.norm(c-a)),2))
+        return dict(what,at=dict(outline=np.round([x[:2] for x in line],2).tolist(),floor=round(float(line[0][2]),2),
+                                 roof=round(float(line[0][2]+sum(levels)),2),depth=round(float(q["s"]["depth"]),2),
+                                 sides={k:wall(k) for k in skyline.WAYS}))
+
+    def about(self,address):
         s = self.mesh.known.get(address)
         if s is None: raise ValueError(f"No house at {address}. Try {next(iter(self.mesh.known),'a town with houses')} or read plan()")
         levels = floors(s["storeys"])
@@ -3154,7 +3176,7 @@ class Town:
     def plan(self):
         m = self.mesh
         if m.lines:
-            return dict(streets=m.lines,blocks={k:dict(middle=list(self.point(*p)),size=w,**({"house":self.house(k)} if k in m.known else {})) for k,(p,w) in m.sites.items()})
+            return dict(streets=m.lines,blocks={k:dict(middle=list(self.point(*p)),size=w,**({"house":self.about(k)} if k in m.known else {})) for k,(p,w) in m.sites.items()})
         # Rotated streets have no single world x or y. Read offsets on the two city axes.
         aligned = np.array_equal(self.turn,np.eye(3))
         streets = {k:np.round(m.roads+(self.origin[i] if aligned else 0),5).tolist() for i,k in enumerate("xy")}

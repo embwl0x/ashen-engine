@@ -6,7 +6,7 @@ from functools import lru_cache
 import json
 import numpy as np
 
-from .schema import INKS, LIGHTS, PALE, SIGNS, SHOWN, WORN
+from .schema import INKS, LIGHTS, PALE, ROOFTOP, SIGNS, SHOWN, WORN
 from .sculpt import norm, pigment
 
 tint = lru_cache(maxsize=512)(pigment)
@@ -144,6 +144,43 @@ def trace(b,marks,at,pixel):
         for a,c in strokes:
             b.tube(SIGN,ink,[(*(q+at),wide/2) for q in (a,c)],6 if pixel<.02 else 4)
             if pixel<.03: b.tube(TRIM,IRON,[(*(q+at)*[1,1,1]-[0,0,line["width"]*.8 if a[2]==c[2] else 0],line["width"]*.3) for q in (a,c)],4)
+
+
+def furnish(b,s,local,seed,top,axes,at,z,tall,pixel,kept):
+    """What stands on a flat roof with this outline. Everything gets a free place of its own, clear of the house for the stairs."""
+    from .urban import GRASS, SIGN, TRIM, row
+    r = np.random.default_rng([seed,73])
+    rows = [dict(row(ROOFTOP,k)) for k in (ROOFTOP if s.get("rooftop") is None else s["rooftop"])]
+    if s.get("rooftop") is not None: rows = [{**q,"chance":1,"often":1} for q in rows]
+    q = top@axes.T
+    mid,half = (q.max(0)+q.min(0))/2,(q.max(0)-q.min(0))/2-.5
+    round_ = len(top)>6
+    taken = [(np.zeros(2),np.array(kept)/2+.3)]
+    for row_ in rows:
+        many = row_.get("many",1)
+        chance = row_.get("chance",1)
+        if isinstance(chance,dict): chance = np.prod([local[k]**v for k,v in chance.items()])
+        for _ in range(many):
+            size,dice,place = np.array(row_.get("area",[2,2]),float)/2,r.random(),r.uniform(-1,1,(9,2))
+            if dice>=chance*row_.get("often",1): continue
+            room = half-size
+            if (room<=0).any(): continue
+            for x in place:
+                x = x*room*(.68 if round_ else 1)
+                if all((abs(x-p)>=size+e).any() for p,e in taken): break
+            else: continue
+            taken.append((x,size))
+            up = tall*row_["grows"] if "grows" in row_ else 1
+            if 2*max(*size,up*.4)<pixel: continue
+            foot = (mid+x)@axes+at
+            for form in row_["forms"]:
+                glow = form.get("glow",0)
+                ink = (*np.array(tint(form["color"]))*16777216*glow/1.6,b.dice) if glow else form["color"]
+                kind = SIGN if glow else GRASS if form.get("kind")=="grass" else TRIM
+                for u,v,lo,w,d,h in form.get("boxes",[]):
+                    b.boards((kind,ink),(foot+u*axes[0]+v*axes[1])[None],z+lo+h/2,axes[:1],-axes[1:],np.array([w]),d,h)
+                for path in form.get("tubes",[]):
+                    b.tube(kind,ink,[(*(foot+u*axes[0]+v*axes[1]),z+t*up,max(m,.35*pixel)) for u,v,t,m in path],4 if max(q[3] for q in path)<.2 else 10)
 
 
 def names(s,local,seed,shops):

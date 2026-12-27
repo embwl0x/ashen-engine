@@ -280,10 +280,10 @@ def recipe(name):
         item.update(seed=8,wet=True,blocks={"1,1":"park"})
         scene["light"] = dict(time=18.4)
     if kind in ("building","city"):
-        from .urban import STYLES,TOWNS,ROOMS,ROOFS,PARTS,DISTRICTS,SIGNS,LIGHTS,STACK
+        from .urban import STYLES,TOWNS,ROOMS,ROOFS,PARTS,DISTRICTS,SIGNS,LIGHTS,ROOFTOP,STACK
         from .schema import WARES,LAID
         from .traffic import FLOW
-        out["rows"] = {k:list(v) for k,v in dict(building=STYLES,town=TOWNS,room=ROOMS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,lights=LIGHTS,stack=STACK,flow=FLOW,ware=WARES,laid=LAID).items()}
+        out["rows"] = {k:list(v) for k,v in dict(building=STYLES,town=TOWNS,room=ROOMS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,lights=LIGHTS,rooftop=ROOFTOP,stack=STACK,flow=FLOW,ware=WARES,laid=LAID).items()}
     if kind=="building": item.update(height=120,style="glass",seed=3)
     if kind=="car": item.update(color="#be1b15")
     if kind == "ring": material.update(color="#d8a24a", metallic=.9)
@@ -498,7 +498,7 @@ def filled():
 
 def ask(question, most=4):
     """The best answers to a question in plain words."""
-    from .urban import STYLES, TOWNS, ROOMS, ROOFS, PARTS, DISTRICTS, SIGNS, LIGHTS, STACK
+    from .urban import STYLES, TOWNS, ROOMS, ROOFS, PARTS, DISTRICTS, SIGNS, LIGHTS, ROOFTOP, STACK
     from .schema import WARES, LAID, CITY, TOWN, TOLD, SAID
     from .traffic import FLOW
     from .nature import VOLUMES, WATERS, WEATHERS, VOLUME_BASE, WATER_BASE, WEATHER_BASE
@@ -524,7 +524,7 @@ def ask(question, most=4):
     if question in ("body","studio.body"):
         from .schema import PHYSIQUE
         return dict(helper("studio.body"),schema=PHYSIQUE,rows=PEOPLE,grips=GRIP,goals=list(GOALS),bones=kit().bones)
-    books = dict(body=PEOPLE,grip=GRIP,goal=GOALS,building=STYLES,town=TOWNS,room=ROOMS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,lights=LIGHTS,stack=STACK,flow=FLOW,ware=WARES,laid=LAID,
+    books = dict(body=PEOPLE,grip=GRIP,goal=GOALS,building=STYLES,town=TOWNS,room=ROOMS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,lights=LIGHTS,rooftop=ROOFTOP,stack=STACK,flow=FLOW,ware=WARES,laid=LAID,
                  volume={k:{**VOLUME_BASE,**v} for k,v in VOLUMES.items()},
                  water={k:{**WATER_BASE,**v} for k,v in WATERS.items()},
                  weather={k:{**WEATHER_BASE,**v} for k,v in WEATHERS.items()})
