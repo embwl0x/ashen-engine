@@ -46,6 +46,7 @@ folder = guard = None                        # where the files lie, and the open
 filing = False                               # whether others are at work who may want what is made here
 least = 0.                                   # seconds to file and fetch something small, as measured here
 kept, held, room = OrderedDict(), 0, 0       # what this process has, by name, its bytes, and the bytes it filed since it last tidied up
+within = {}                                  # id of each object inside a kept value: that value, and the way to it
 known = {}                                   # id of each kept value: what is known of it. Its arguments may be others by now
 trunks = []                                  # see packed()
 walked = set()                               # lists of others that this process went through
@@ -95,6 +96,7 @@ class Kept:
     """A result, the seconds it took, what it hangs on, and the call that makes it, if it lies in a file."""
     def __init__(self, value, took, asked, call=None):
         self.value, self.took, self.asked, self.call, self.packed, self.sealed, self.size = value, took, asked, call, False, False, 0
+        self.parts = []
         self.key, self.name, self.holds = None, None, set()      # `holds` are the ids of what is kept by itself and that call needs
 
     def told(self):
@@ -155,8 +157,9 @@ class Namer(wire.Pickler):
             said = [str(getattr(c, "co_code", c)) for c in code.co_consts]
             return tuple, ([what, code.co_code, code.co_names, said, thing.__defaults__, thing.__kwdefaults__, [c.cell_contents for c in thing.__closure__ or ()]],)
         if type(thing) is ModuleType: return str, (thing.__name__,)
-        one = known.get(id(thing))
-        return (str, (one.called(),)) if one else NotImplemented
+        if one := known.get(id(thing)): return str, (one.called(),)
+        one, way = within.get(id(thing), (None, ""))
+        return (str, (one.called()+way,)) if one else NotImplemented
 
 
 def name(function, args):
@@ -413,10 +416,22 @@ def keep(key, one):
         if one.call:
             wire.names[id(one.value)] = again, (key, *one.call)
             one.size += bytes_of(one.call[1:], one.holds)        # as long as it is kept, so is what it can be made from again
-        if isinstance(key, str): known[id(one.value)] = one
+        if isinstance(key, str):
+            known[id(one.value)] = one
+            inner(one, one.value)
         held += one.size
         while held > limit() and len(kept) > 1: lose(next(iter(kept)))
         return one
+
+
+def inner(one, thing, way=""):
+    """The ground under a town is called after the town. Reading through it again takes longer than most of what is made with it."""
+    for k, part in list(thing.items() if type(thing) is dict else getattr(thing, "__dict__", {}).items()):
+        if type(part) is dict and not way and len(part) < 64: inner(one, part, f".{k}")
+        elif hasattr(part, "__dict__") and not isinstance(part, (type, ModuleType, FunctionType)) and id(part) not in known and id(part) not in within:
+            within[id(part)] = one, f"{way}.{k}"
+            one.parts.append(id(part))
+            inner(one, part, f"{way}.{k}")
 
 
 def lose(key):
@@ -425,6 +440,7 @@ def lose(key):
         if old := kept.pop(key, None):
             held -= old.size
             known.pop(id(old.value), None), wire.names.pop(id(old.value), None)
+            for part in old.parts: within.pop(part, None)
             for other in [k for k, one in kept.items() if id(old.value) in one.holds]: lose(other)     # or it would stay after all
 
 

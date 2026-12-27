@@ -1018,8 +1018,8 @@ def places(o):
     return np.array(o.records[:,:12].reshape(-1,3,4) if hasattr(o,"records") else np.column_stack((o.transform,o.position))[None],float)
 
 
-def plots(land,position,inverse,scene,names,requests,shot,settled):
-    """Read the whole cast before planting, whichever came first."""
+def cast(scene,names,requests,shot,settled):
+    """Each solid that stands still on the ground, with its places. Read whole before planting, whichever came first."""
     from .ways import carrier
     from .dynamics import SHAPES
     skip = {key for keys,_ in requests for key in keys}
@@ -1039,10 +1039,22 @@ def plots(land,position,inverse,scene,names,requests,shot,settled):
         if "joints" in vars(o) and not getattr(o,"model",False) and not (shot and key in shot.models): continue
         m = places(o)
         if settled is not None: m = m[[(key,row.tobytes()) in settled for row in m]]
-        if not len(m): continue
+        if len(m): out.append((o.mesh,m.tobytes()))
+    return out
+
+
+def plots(land,position,inverse,cast,before=()):
+    """What each of them covers. Whoever has not moved since the pose before keeps its answer."""
+    out = []
+    for i,(mesh,rows) in enumerate(cast):
+        old = before[i] if i<len(before) else (None,)*3
+        if old[0] is mesh and old[1]==rows:
+            out.append(old)
+            continue
+        m = np.frombuffer(rows).reshape(-1,3,4).copy()
         m[:,:,3] -= position
-        out.extend(once(footprints,land,o.mesh,(inverse@m).tobytes()))
-    return tuple(out)
+        out.append((mesh,rows,once(footprints,land,mesh,(inverse@m).tobytes())))
+    return out
 
 
 def automatic(name,o):
@@ -1121,14 +1133,21 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
             if name in explicit or not any(o.mesh.plants): continue
             eyes = o.mesh.route or outlook()
             settled = None if shot else cache.get("settled",frozenset())
-            for placement in places(o):
+            still = cast(scene,names,requests,shot,settled)
+            for k,placement in enumerate(places(o)):
                 turn,at = placement[:,:3],placement[:,3]
                 inverse = np.linalg.inv(turn)
                 moved = at.any() or not np.array_equal(turn,np.eye(3))
                 local = tuple(map(tuple,(eyes-at)@inverse.T)) if moved and not o.mesh.route else eyes
                 world = np.asarray(eyes)@turn.T+at if moved and o.mesh.route else eyes
-                taken = plots(o.mesh,at,inverse,scene,names,requests,shot,settled)
-                for i,groups in enumerate(o.mesh.grove(local,taken)):
+                here = o.mesh,placement.tobytes()
+                last = cache.get(("grove",name,k),(None,)*5)
+                stood = plots(o.mesh,at,inverse,still,last[2] if last[0] is here[0] and last[1]==here[1] else ())
+                taken = tuple(p for *_,some in stood for p in some)
+                if last[0] is not here[0] or last[1]!=here[1] or last[3]!=(local,taken): last = *here,stood,(local,taken),o.mesh.grove(local,taken)
+                else: last = *here,stood,*last[3:]
+                cache["grove",name,k] = last
+                for i,groups in enumerate(last[4]):
                     for group in map(copy,groups):
                         group.owner,group.part = name,"forest" if not i else f"underfoot.{i-1}"
                         if moved: planted_on(group,turn,at,inverse,world)
