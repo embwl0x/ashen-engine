@@ -191,7 +191,8 @@ def tailor(w,b,j,head,names):
         along = np.where(main=="upperarm"+suffix,(points-arm)@norm(elbow-arm),reach-np.linalg.norm(points-wrist,axis=1))
         side = points[:,0]*d>0
         inside = reach*sleeve/56-along
-        show |= side&arms&(inside<12*scale)
+        # A raised arm slides out of its sleeve as far as the elbow holds it.
+        show |= side&arms&(inside<(.45*sleeve or 12)*scale)
         if sleeve: under += side*arms*np.clip(.2*inside+.15*scale,0,.6*scale)*around(sleeve,24,-22)
         ankle = at["foot"+suffix][2]
         hem = min([waist]+[waist-(waist-ankle)*q["legs"]/85 for q in pants]+[top+(q.get("top",140)-140-q["length"])*scale for q in tops])
@@ -385,7 +386,9 @@ def tailor(w,b,j,head,names):
         # The seam ends on the bone, a little inside the joint. A lowered arm takes it further out.
         joint = abs(at["upperarm_l"][0])
         tip = joint-2.2*scale
-        low = shoulder-(11.5+.5*q.get("ease",1.05))*scale
+        # The holes for the arms end a little below the armpit, where the skin between arm and chest looks down.
+        pit = points[(abs(abs(points[:,0])-joint)<6*scale)&(z>shoulder-22*scale)&(z<shoulder)&(b.normals[:,2]<-.6),2]
+        low = np.median(pit)-(1.6+.5*q.get("ease",1.05))*scale
         hem = top-q["length"]*scale
         torso = core|(leg&(z>hip-20*scale))
         # The line the sleeves are set into dips under the arm.
@@ -624,7 +627,7 @@ def tailor(w,b,j,head,names):
         warp *= 1+.05*long*(run[1:]<bent)[:,None]
         # And room below, or a raised arm lifts all of it. Outside it is cut for an arm that hangs, or it stands up as a puff.
         below = np.cos(2*np.pi*u)
-        warp *= 1+(run[1:]>=bent)[:,None]*below*np.where(below>0,.25,.08)
+        warp *= 1+(run[1:]>=bent)[:,None]*below*np.where(below>0,.12,.04)
         grid = size+np.arange(g.size//3).reshape(m,n)
         join = [(grid[:,0],LEFT,grid[:,-1],RIGHT)]
         done = 0
