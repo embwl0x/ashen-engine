@@ -1,6 +1,5 @@
 """Listen to the same streets, cast and water as the camera, a cut at a time."""
 from copy import copy
-from functools import partial
 from types import SimpleNamespace
 
 import numpy as np
@@ -163,33 +162,33 @@ class Listener:
                     pitch=(-1)**k*.55,duration=min(.28,float(t[-1]-at)),path=[[0,1,p,d,q]]))
 
     def street(self,name,towns,states):
-        town = towns[0]
-        mesh = town.mesh
-        host = SimpleNamespace(mesh=mesh,position=town.origin,transform=town.turn)
-        scene = SimpleNamespace(passage=partial(lens.passage,self.shot))
-        local = (self.eye-town.origin)@town.turn
+        mesh = towns[0].mesh
+        # The same passage of the lens as in the picture, so the same cars stay, each on the same side.
+        host = SimpleNamespace(mesh=mesh,passage=lens.passage(self.shot,name)-[0,*mesh.origin])
+        origin,turn = (np.array([getattr(v,k) for v in towns]) for k in ("origin","turn"))
+        def world(p): return p@turn.transpose(0,2,1)+origin[:,None]
         t = self.t[:,None]
         if mesh.tracks:
             lives = [traffic.activity(v.mesh,s) for v,s in zip(towns,states)]
             def life(*args): return np.array([f(*args) for f in lives])[:,None]
-            for i,p,_,laps,_,keep in traffic.flowing(scene,host,t,local[:,None],life):
+            for i,p,_,laps,_,keep in traffic.flowing(host,t,life):
                 rule = mesh.tracks[i][-1]
-                self.cars(p,keep,laps,rule.get("wide",2),rule.get("motor","car" in rule))
+                self.cars(world(p),keep,laps,rule.get("wide",2),rule.get("motor","car" in rule))
         for group in mesh.lanes:
             car,east,way,fixed,start,*_ = group
             p,_,laps = traffic.grid(mesh,east,way,fixed,start,t)
             share = [s.get("traffic",1) if v.mesh.share is None else v.mesh.share for v,s in zip(towns,states)]
             keep = (np.arange(len(start))*traffic.GOLD+.37)%1<np.array(share)[:,None]
-            keep &= traffic.clear_lane(scene,host,group)
+            keep &= traffic.clear_lane(host,group)
             for j,(_,_,drivers) in enumerate(self.frames):
                 if states[j].get("years",0)<0: keep[j] = False
-                elif drivers: keep[j] &= traffic.open_lanes(town,(path for _,path in drivers),fixed,east)
-            self.cars(p@town.turn.T+town.origin,keep,laps,2+.4*car)
+                elif drivers: keep[j] &= traffic.open_lanes(towns[j],(path for _,path in drivers),fixed,east)
+            self.cars(world(p),keep,laps,2+.4*car)
         host.mesh = mesh.pavement
         crowds = {}
         # The wind changes the cloth, not the walk.
         for j,state in enumerate(states):
-            scene.world = dict(state,wind=states[0].get("wind",(0,0)))
+            scene = SimpleNamespace(world=dict(state,wind=states[0].get("wind",(0,0))))
             for people,label,density in traffic.on_foot(scene,host,name,host.mesh.seed):
                 if people not in crowds: crowds[people] = np.zeros((len(t),people.count),bool)
                 crowds[people][j] = people.present & (density if np.ndim(density) else (np.arange(people.count)*traffic.GOLD+.37)%1<density)
@@ -198,13 +197,12 @@ class Listener:
             # Use the centre of each walk. Short sidesteps around other feet do not change its clock.
             people = copy(people)
             people.aside = None
-            p = np.array([people.places(u,town.turn[None],town.origin[None],None)[0][0] for u in self.t])
+            p = np.array([people.places(u,np.eye(3)[None],np.zeros((1,3)),None)[0][0] for u in self.t])
             if mesh.street_z:
-                xy = ((p-town.origin)@town.turn)[...,:2]
-                p += mesh.street_z(xy.reshape(-1,2)).reshape(*xy.shape[:2],1)*town.turn[:,2]
-            self.people(people,p[:,people.present],there[:,people.present])
+                p[...,2] += mesh.street_z(p[...,:2].reshape(-1,2)).reshape(p.shape[:2])
+            self.people(people,world(p)[:,people.present],there[:,people.present])
         if self.road.any() or self.voices.any():
-            self.wind = np.maximum(self.wind,np.clip((local[:,2]-6)/32,0,1))
+            self.wind = np.maximum(self.wind,np.clip((self.eye[:,2]-origin[:,2]-6)/32,0,1))
 
     def listen(self):
         frames,t = self.frames,self.t
