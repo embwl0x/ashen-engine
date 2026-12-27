@@ -50,7 +50,7 @@ PATTERN = dict(
     suit=dict(length=61,ease=1.7,opening=.6,collar=4,buttons=3,pockets=2,made="wool",color="trousers"),
     hoodie=dict(length=60,ease=2.6,cuff=6,pockets=1,made="knit"),
     work=dict(length=62,ease=2.4,collar=3,cuff=6,opening=.4,buttons=6,pockets=2,made="denim"),
-    robe=dict(length=123,ease=3.2,flare=22,neck=6,belt=4,sleeve=47,made="linen"),
+    robe=dict(length=123,ease=3.2,flare=22,neck=6,belt=4,sleeve=55,made="linen"),
     raincoat=dict(length=80,made="nylon",color="#d9972d",opening=.5,buttons=6,ease=3,collar=6,flare=0),
     shoes=dict(shoe=10,made="leather",color="#423435",laces=True),
     trainers=dict(shoe=10,sole=2.6,rubber="#ded9c8",color="#3a5069",laces=True),

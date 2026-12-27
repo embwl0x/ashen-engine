@@ -14,6 +14,7 @@ from scipy.sparse.csgraph import connected_components
 
 from .. import clay
 from ..cloth import library
+from ..crew import flow
 from ..sculpt import norm
 from .cut import cloth, LEFT, RIGHT, DOWN, UP, LOOSE
 
@@ -462,31 +463,40 @@ def press(below,side,film,n,pitch,skin,out_of,room):
     room over the skin for what is under it."""
     d,near = cKDTree(own := np.hstack((below[0],.05*side[0]))).query(own,24,distance_upper_bound=.05)
     near,along = np.where(d<.05,near,0),(1-d/.05).clip(0)
-    for under,back,over,up,body,out in zip(below,side,film,n,skin,out_of):
-        first,ground = under.copy(),cKDTree(body)
-        # It lies under what looks the way the body does there, however it is folded itself. In an armpit a shirt finds the side
-        # of the coat and not the sleeve.
-        there = out[ground.query(under)[1]]
-        back = norm(np.where((there*there).sum(1,keepdims=True)>.01,there,back))
-        tree = cKDTree(np.hstack((over,.03*up)))
-        # In a fold one look is not enough.
-        for look in range(4):
-            d,i = tree.query(np.hstack((under,.03*back)),6,distance_upper_bound=.055)
-            some = np.flatnonzero(d[:,-1]<.055)
-            i = i[some]
-            off = under[some,None]-over[i]
-            high = (off*up[i]).sum(-1,keepdims=True)
-            # Only where it is covered, not beside the edge.
-            w = np.exp(-((off-high*up[i])**2).sum(-1,keepdims=True)/pitch**2)*((up[i]*back[some,None]).sum(-1,keepdims=True)>0)+1e-9
-            depth = ((high+.005)*w).sum(1)/w.sum(1)*(w.max(1)>.3)
-            under[some] -= depth.clip(0,.04)*norm((up[i]*w).sum(1))
-            if look!=2: continue
-            step = under-first
-            far = np.linalg.norm(step,axis=1)[near]*along
-            under[:] = first+norm((step[near]*along[:,:,None]).sum(1))*far.max(1)[:,None]
-            some = np.flatnonzero(far.max(1)>.001)
-            i = ground.query(under[some])[1]
-            under[some] += (room-((under[some]-body[i])*out[i]).sum(1)).clip(0,.04)[:,None]*out[i]
+    for under,lower in zip(below,flow(partial(lowered,near,along,pitch,room),zip(below,side,film,n,skin,out_of))): under[:] = lower
+
+
+def lowered(near,along,pitch,room,moment):
+    """The points of what is worn beneath at one moment, for press()."""
+    first,back,over,up,body,out = moment
+    # For one moment a tree is not worth balancing.
+    tree_ = partial(cKDTree,compact_nodes=False,balanced_tree=False)
+    under,ground = first.copy(),tree_(body)
+    # It lies under what looks the way the body does there, however it is folded itself. In an armpit a shirt finds the side
+    # of the coat and not the sleeve.
+    there = out[ground.query(under)[1]]
+    back = norm(np.where((there*there).sum(1,keepdims=True)>.01,there,back))
+    tree,some = tree_(np.hstack((over,.03*up))),np.arange(len(under))
+    # In a fold one look is not enough.
+    for look in range(4):
+        if look==3: some = np.arange(len(under))
+        d,i = tree.query(np.hstack((under[some],.03*back[some])),6,distance_upper_bound=.055)
+        met = d[:,-1]<.055
+        some,i = some[met],i[met]
+        off = under[some,None]-over[i]
+        high = (off*up[i]).sum(-1,keepdims=True)
+        # Only where it is covered, not beside the edge.
+        w = np.exp(-((off-high*up[i])**2).sum(-1,keepdims=True)/pitch**2)*((up[i]*back[some,None]).sum(-1,keepdims=True)>0)+1e-9
+        depth = ((high+.005)*w).sum(1)/w.sum(1)*(w.max(1)>.3)
+        under[some] -= depth.clip(0,.04)*norm((up[i]*w).sum(1))
+        if look!=2: continue
+        step = under-first
+        far = np.linalg.norm(step,axis=1)[near]*along
+        under[:] = first+norm((step[near]*along[:,:,None]).sum(1))*far.max(1)[:,None]
+        some = np.flatnonzero(far.max(1)>.001)
+        i = ground.query(under[some])[1]
+        under[some] += (room-((under[some]-body[i])*out[i]).sum(1)).clip(0,.04)[:,None]*out[i]
+    return under
 
 
 def stitched(parts):
