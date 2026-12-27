@@ -624,7 +624,9 @@ def planned(film, cues):
         options["dialogue"] = [*options.get("dialogue", []), *spoken]
     if options["soundtrack"] == "effects" and not any(options.get(k) for k in ("cues", "clips", "parts", "dialogue")):
         return None
-    with film.audio:
+    # The music goes by this film: its own name and what its first scene is like, so no two films get the same piece.
+    shown = next((s["data"] for s in film.shots if s.get("data")), {})
+    with film.audio, sound.for_picture(film.folder.resolve().name, shown):
         spec = sound.plan(options, film.lasts)
     return dict(spec, seconds=film.seconds, cues=sorted(spec["cues"], key=lambda c: c["at"]))
 
