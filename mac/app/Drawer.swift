@@ -55,24 +55,35 @@ final class Drawer: ObservableObject {
         if case .folder = place {} else { return show(folder) }
         words = ""; at = nil; within.append(folder); sort(); fill()
     }
-    func up() { at = nil; _ = within.popLast(); sort() }
+    func up() { at = nil; _ = within.popLast(); sort(); fill() }
 
     // What lies in the folders is read away from the main thread, and those that can be searched two deep.
 
+    private var search = 0
     private func fill() {
-        let want = Array(Set([here].compactMap { $0 }+folders)).filter { known[$0] == nil }
-        guard !want.isEmpty else { return }
-        reading = true
+        let first = here, want = Set([first].compactMap { $0 }+folders).filter { known[$0] == nil }.sorted { a, b in a == first ? b != first : b != first && a < b }
+        search += 1
+        reading = !want.isEmpty
+        guard reading else { return }
+        let mine = search
         queue.async { [weak self] in
-            for folder in want.sorted(by: { a, _ in a == self?.here }) {
-                let items = Drawer.read(folder)
-                DispatchQueue.main.async { self?.known[folder] = items; self?.sort() }
-                for one in items where one.kind == .folder {
-                    let more = Drawer.read(one.id)
-                    DispatchQueue.main.async { self?.known[one.id] = more; self?.sort() }
+            func found(_ some: [String: [Item]], last: Bool = false) -> Bool {          // whether somebody still wants it
+                DispatchQueue.main.sync {
+                    guard let self, self.search == mine else { return false }
+                    self.known.merge(some) { _, new in new }
+                    if last { self.reading = false }
+                    self.sort()
+                    return true
                 }
             }
-            DispatchQueue.main.async { guard let self else { return }; self.reading = false; self.sort() }
+            for folder in want {
+                let items = Drawer.read(folder)
+                guard found([folder: items]) else { return }
+                var inside: [String: [Item]] = [:]
+                for one in items where one.kind == .folder { inside[one.id] = Drawer.read(one.id) }
+                guard inside.isEmpty || found(inside) else { return }
+            }
+            _ = found([:], last: true)
         }
     }
 
@@ -171,7 +182,7 @@ final class Drawer: ObservableObject {
         case 53: if !words.isEmpty { words = "" } else if !within.isEmpty { up() } else { close() }
         case 36, 76: if let one = all.first(where: { $0.id == at }) ?? (words.isEmpty ? nil : all.first) { open(one) } else { return false }
         case 125, 126: move(key == 125 ? columns : -columns, all)
-        case 123, 124 where at != nil || words.isEmpty: move(key == 124 ? 1 : -1, all)
+        case 123 where at != nil || words.isEmpty, 124 where at != nil || words.isEmpty: move(key == 124 ? 1 : -1, all)
         default: return false
         }
         return true
