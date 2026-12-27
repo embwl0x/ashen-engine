@@ -1,7 +1,6 @@
-Studio City
+Studio City 1.1
+A large Play button stays on a film that stands still.
+A film goes on when you come back to the window.
+Ashen looks for a new version whenever you open it.
 Fly from a shop door to the skyline in one shot.
-Build hills, woods and waterfalls around town.
-Change the hour, bring rain or let a street age.
-Open a film or folder from the top bar.
-Click a thing to change it when you have the scene.
-Point at the picture to tell your agent what to fix.
+Click a thing in a film to change it.
