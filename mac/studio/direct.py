@@ -304,6 +304,7 @@ class Stage:
         forms=[] clears the row's and forms={"only":[...]} uses yours alone. The same goes for underfoot and for pieces of ground.
         Bend roughens the sides and defaults to zero.
         height adds to the ground. level=12 brings it to 12 m instead, for a shelf, a pass or a bed.
+        A lake is a form with level=-4, water=-.6: its bed and its surface, both heights in metres.
         Profile pairs give distance in radii and how much of the form is there, 1 all of it and 0 none.
         Try made="sandstone", step=50 for ledges, spacing=140 for dunes, sea=14 for water or rivers=1250 for streams.
         In a form cut a brook with height=-.6, water=-.15 in metres from the old slope. A sudden drop makes a waterfall.

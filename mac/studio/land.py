@@ -565,8 +565,10 @@ def survey(key,seed,n,center,heights,picture):
         amount = form.get("height",0 if mix else radius*.7)
         skin = bottom if form.get("below") else z
         if "water" in form:
-            # The water follows the old slope across the cut, even where it falls.
-            level = scipy.ndimage.gaussian_filter(z,.65)+form["water"]-np.maximum(0,abs(d)-1)*radius
+            # Beside a level the water has a height of its own and lies flat. Beside a height it follows the
+            # old slope across the cut, even where it falls.
+            stands = form["water"] if flat else scipy.ndimage.gaussian_filter(z,.65)+form["water"]
+            level = stands-np.maximum(0,abs(d)-1)*radius
             water = level if water is None else np.maximum(water,level)
         if flat: skin[:] = skin+(form["level"]-skin)*h
         else: skin[:] = amount+(skin-amount)*h if mix else skin+amount*h
