@@ -208,11 +208,12 @@ enum Reader {
 
     /// A film with a folder of its own: takes/films/NAME.
     static func film(_ folder: String) -> Take? {
-        let name = (folder as NSString).lastPathComponent
+        let name = (Folder.real(folder) as NSString).lastPathComponent
         guard let doc = json(folder+"/film.json") else { return nil }
         // The engine finds it the same way: what is noted as drawn comes first, by its name, because the folder may be a copy.
-        let usual = ["draft.mp4", "\(name).mp4", "\(name).mov"], own = json(folder+"/.made.json")?["files"] as? [String] ?? []
-        let noted = ["final", "draft"].compactMap { (json(folder+"/pieces/\($0).json")?["movie"] as? NSString)?.lastPathComponent }+usual.filter(own.contains)
+        let usual = ["draft.mp4", name+(doc["codec"] as? String == "prores" ? ".mov" : ".mp4")]
+        let own = (json(folder+"/.made.json") ?? json(folder+"/pieces/made.json"))?["files"] as? [String] ?? []          // the second is from an older Ashen
+        let noted = ["final", "draft"].compactMap { (json(folder+"/pieces/\($0).json")?["movie"] as? NSString)?.lastPathComponent }+["draft.mp4", name+".mp4", name+".mov"].filter(own.contains)
         func newest(_ some: [String]) -> (String, Double)? { some.compactMap { n in stamp(folder+"/"+n).map { (folder+"/"+n, $0) } }.max { $0.1 < $1.1 } }
         guard let (movie, at) = newest(noted) ?? newest(usual) else { return nil }
         var take = Take(path: folder, media: movie, kind: .film, date: Date(timeIntervalSince1970: at), name: (doc["title"] as? String) ?? name, stamp: at)
