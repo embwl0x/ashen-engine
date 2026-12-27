@@ -348,7 +348,7 @@ WARE = record(dict(like=WORD,turned=series(array({},2,3),2),cut=series(XY,3),dee
                    thick=METRES,at=series(XYZ,1),colors=series(HEX,1)))
 ROOM = either("Room use or fields. Try describe room flat.",WORD,record(dict(like=WORD,bay=METRES,parts=series(BAY),stock=series(series(BAY),1),
               hours=either("Opens and closes, or [] when it has closed for good",array(number(0,24),2,2),{"type":"array","maxItems":0}),light=HEX,sign=ATTACH["sign"],blade=ATTACH["sign"],tubes={**series(series(XY,2)),"description":"Its neon drawing. Left out, the first ware is drawn."},
-              name={"type":"string","description":"What the sign says."},wide={**SEED,"description":"Bays one tenant takes."},people=SEED,bright=POSITIVE,walls=HEX,ink={**HEX,"description":"Neon."},
+              name={"type":"string","description":"What the sign says."},wide={**SEED,"description":"Bays one tenant takes."},people={**SEED,"description":"How many are in it at its fullest, half way through its hours. Two more for each are in the street because of it."},linger={**SEED,"description":"How many stand before its door then."},bright=POSITIVE,walls=HEX,ink={**HEX,"description":"Neon."},
               goods={"type":"array","items":{"type":"array","prefixItems":[either("A ware such as mask, an object in the scene, or its form. Try describe ware mask.",WORD,WARE,series(WARE,1)),
                   either("Try window, shelf, table, counter, wall, floor or hung. See describe laid shelf.",WORD,
                       record(dict(like=WORD,up=series(number(0,100),1),at=DISTANCE,deep=METRES,body={"type":"boolean"},hang={"type":"boolean"},gap={**POSITIVE,"description":"Room one takes as a multiple of its width."},turn=DISTANCE))),SEED],"minItems":2,"maxItems":3},
@@ -374,7 +374,7 @@ STYLES = dict(
 DISTRICTS = dict(park=dict(lawn=True,plots=0),square=dict(plots=0),empty=dict(plots=0,paving="#a59a89"),
                  houses=dict(height=18),offices=dict(height=39),towers=dict(height=124))
 TOWNS = dict(city=dict(size=720,height=190,grid=True),village=dict(style="timber",winding=6,spacing=15,trees="birch"),
-             small_town=dict(style="japanese",spacing=11,lamps=True,rows=3),
+             small_town=dict(motor=.8,style="japanese",spacing=11,lamps=True,rows=3),
              old_town=dict(style="timber",spacing=9,width=4,winding=4,rows=4,lamps=True))
 
 # Locations are metres from the centre. A point or a whole waterfront can earn its own streets.
@@ -388,22 +388,15 @@ TOWNS.update(
     harbour=dict(size=320,reasons={"quay":{"at":[[-94,0],[-35,-18],[30,-21],[93,-13]],"weight":2},"market":[0,52],"mill":[73,91]},
         gates={"pass":[-146,155],"road":[161,72],"west":[-170,16]},style=["timber","japanese","timber"],incline=[0,.084],relief=5,
         water=-1.75,shore=["pier","pier",""],roofs=["hip","gable","gable","mansard"],lamps=True,trees=True,spacing=9,colors=["#edd7a7","#d5a46e","#ffedcd","#d78960"],caps=["#983e28","#a9573c","#5e5351","#624c42"]),
-    capital=dict(size=276,reasons={"station":[0,0]},style="skyline",height=47,ruler=1,spacing=16,width=9,paving="#535355",trees=True,lamps=True),
+    capital=dict(motor=.9,size=276,reasons={"station":[0,0]},style="skyline",height=47,ruler=1,spacing=16,width=9,paving="#535355",trees=True,lamps=True),
     camp=dict(size=136,yard=0,years=15,reasons={"fire":[0,0]},style=dict(storeys=[.82],roof="gable",rise=2,parts=["door"],wall="cloth",tiles="cloth",chimney=0,lay=[],depth=5,width=4),
         width=2,kerb=0,spacing=7,relief=2,wealth=.24,caps=["#a16135","#d1aa74","#76704b"],trees=True),
     abbey=dict(size=201,reasons={"cloister":[0,0],"orchard":[-57,45]},style=["gothic","timber"],spacing=16,width=3,trees=True,
         ruler=.81,relief=4,pitch=48,homes=36,caps=["#686055","#7b4839"]),
-    outpost=dict(size=224,reasons={"pit":[-64,-20],"shaft":[57,30]},ruler=.43,relief=10,soil="#a85237",width=7,
+    outpost=dict(motor=.9,size=224,reasons={"pit":[-64,-20],"shaft":[57,30]},ruler=.43,relief=10,soil="#a85237",width=7,
         style=["adobe",dict(like="adobe",roof="dome",rise=4,curve=10,cap="#499995",tiles="rust")],colors=["#efbd85","#e1d7ad"]),
     farm=dict(size=132,homes=1,reasons={"well":[0,0]},width=3,kerb=.5,style="barn",trees=True,yard=18),
-    yard=dict(size=100,homes=1,reasons={"shop":[0,0]},width=6,style="brick",height=12,yard=13,paving="#595655",parking=True))
-
-
-TOWNS["neon"]["flow"] = [dict(like="bicycle",speed=0,seats=[],pedals=[],across=-3.59,gap=31),
-    dict(speed=0,across=3.56,gap=42,wheels=[[0,-.56,.23],[0,.58,.23]],
-         tubes=[[[0,-.56,.23],[0,0,.22],[0,.39,.53],[0,.56,.23]],[[0,.57,.23],[0,.37,1.02]],[[-.27,.37,1.02],[.27,.37,1.02]]],
-         boxes=[["#7b3330",0,-.36,.47,.75,.36,.64],["#201a1c",0,-.31,.43,.69,.64,.73],
-                ["#493c3a",0,.16,.39,.5,.19,.25],["#a34639",0,.43,.41,.13,.24,.85],["#b4aca0",0,.42,.21,.18,.92,1.07]])]
+    yard=dict(motor=1,size=100,homes=1,reasons={"shop":[0,0]},width=6,style="brick",height=12,yard=13,paving="#595655",parking=True))
 
 
 # The largest shop takes the first good frontage by the strongest draw.
@@ -544,7 +537,7 @@ ROOMS = dict(
                ["balcony",dict(like="garden",chance=.32)],["balcony",dict(like="line",chance=.53)],["curtain"]]),
     # A shop is its trade. Goods are [what, how it is laid out, how many to a bay], and what comes first lies in the window.
     shop=dict(hours=[8,22],bay=4.75,light="#ffd594",parts=["shop","shade","cable"],stock=[["planter"],["notice","crate"],["bench"],[]],
-              goods=[],wide=2,people=2,bright=1,walls="#cdbfa6",sign=["trade"],
+              goods=[],wide=2,people=2,linger=0,bright=1,walls="#cdbfa6",sign=["trade"],
               # What stands there when nobody says what is sold: things any shop could have.
               inside=[[["carton","window"],["carton","shelf"],["pile","shelf"],["till","counter",1]],
                       [["pile","window"],["pile","shelf"],["parcel","table"],["till","counter",1]],
@@ -637,10 +630,10 @@ for key,word,light,goods,more in (
         [[.34,.04],[.53,.03],[.57,-.1],[.49,-.2],[.3,-.24]],*[[[x,.16],[x-.04,.28],[x+.035,.41],[x,.55]] for x in (-.23,0,.16)]])),
     ("books","BOOKS","#ffe5bf",[["book","shelf"],["book","table"]],dict(ink="#ff4866",walls="#6a5238",tubes=[[[-.58,.4],[-.3,.38],[0,.23],[.27,.38],[.57,.4],[.57,-.27],[.28,-.3],[0,-.44],[-.3,-.3],[-.58,-.27],[-.58,.4]],
         [[0,.22],[0,-.44]],[[-.45,.17],[-.24,.12],[-.11,.04]],[[.12,-.16],[.31,-.06],[.46,-.04]]])),
-    ("bar","VIN","#ffad80",[["bottle","shelf"],["goblet","counter",6]],dict(ink="#9572ff",hours=[16,2],people=3,bright=.75,walls="#54433b",tubes=[[[-.47,.39],[.47,.39],[0,-.09],[-.47,.39]],[[0,-.09],[0,-.48]],[[-.26,-.48],[.26,-.48]],[[.06,.08],[.36,.57]]])),
+    ("bar","VIN","#ffad80",[["bottle","shelf"],["goblet","counter",6]],dict(ink="#9572ff",hours=[16,2],people=5,linger=6,bright=.75,walls="#54433b",tubes=[[[-.47,.39],[.47,.39],[0,-.09],[-.47,.39]],[[0,-.09],[0,-.48]],[[-.26,-.48],[.26,-.48]],[[.06,.08],[.36,.57]]])),
     ("bakery","PAN","#ffcf95",[["loaf","shelf"],["cake","counter",3]],dict(ink="#ff892a",hours=[6,20],tubes=[[[-.58,-.18],[-.54,.09],[-.38,.28],[-.16,.34],[.29,.33],[.49,.23],[.59,.04],[.59,-.18],[.47,-.26],[-.46,-.26],[-.58,-.18]],
         *[[[x,.28],[x+.1,.11]] for x in (-.34,-.08,.18)]])),
-    ("cafe","CAFE","#ffc98a",[["cake","counter",4],["chair","floor",3],["cup","shelf"]],dict(people=4,hours=[7,23],walls="#8a5b3c")),
+    ("cafe","CAFE","#ffc98a",[["cake","counter",4],["chair","floor",3],["cup","shelf"]],dict(people=4,linger=2,hours=[7,23],walls="#8a5b3c")),
     ("market","MARKET","#fff0cf",[["fruit","table"],["fruit","floor",3],["can","shelf"]],dict(wide=3,people=3,bright=1.4)),
     ("post","POST","#eef0e4",[["parcel","shelf",8]],dict(hours=[8,18],people=2,walls="#b9a24c")),
     ("deli","DELI","#ffe0ae",[["jar","shelf"],["ham","hung",4]],{}),
@@ -650,15 +643,15 @@ for key,word,light,goods,more in (
     ("shoes","SHOES","#fff2dc",[["shoe","shelf"],["shoe","table"]],dict(bright=1.3)),
     ("bikes","BIKES","#eef5ff",[["bicycle","floor",2],["tool","wall",6]],dict(hours=[9,20],wide=3,walls="#8e979b")),
     ("motel","MOTEL","#ffb56a",[],dict(inside=RECEIVED,hours=[0,24],people=1,ink="#ff5a7a",walls="#7d5a42")),
-    ("pizza","PIZZA","#ffb873",[["pizza","counter",3],["can","shelf"]],dict(hours=[11,24],people=4,ink="#ff5a2a",walls="#8c3b2a")),
+    ("pizza","PIZZA","#ffb873",[["pizza","counter",3],["can","shelf"]],dict(hours=[11,24],people=4,linger=4,ink="#ff5a2a",walls="#8c3b2a")),
     ("bank","BANK","#e6efff",[],dict(inside=RECEIVED,hours=[9,17],wide=4,people=2,walls="#a99a80")),
     ("silk","SILK","#ffe9c9",[["cloth","shelf"],["dress","hung",4]],dict(hours=[9,19])),
-    ("lunch","LUNCH","#ffe2ae",[["cake","counter",3],["chair","floor",3]],dict(hours=[7,16],people=4)),
+    ("lunch","LUNCH","#ffe2ae",[["cake","counter",3],["chair","floor",3]],dict(hours=[7,16],people=4,linger=3)),
     ("repair","REPAIR","#e6f0f4",[["tool","wall"],["radio","shelf",9]],dict(hours=[8,18],people=1,walls="#77807f")),
-    ("pasta","PASTA","#ffd59a",[["jar","shelf"],["chair","floor",3]],dict(hours=[11,23],people=4)),
+    ("pasta","PASTA","#ffd59a",[["jar","shelf"],["chair","floor",3]],dict(hours=[11,23],people=4,linger=2)),
     ("radio","RADIO","#ffe6b4",[["radio","shelf"],["radio","table"]],dict(ink="#5cfcef")),
     ("glass","GLASS","#f0f7ff",[["vase","shelf"],["goblet","table"]],dict(bright=1.4,walls="#7e9196")),
-    ("soda","SODA","#d9fbff",[["can","shelf"]],dict(hours=[9,24],ink="#3fd0ff",bright=1.3)),
+    ("soda","SODA","#d9fbff",[["can","shelf"]],dict(hours=[9,24],linger=2,ink="#3fd0ff",bright=1.3)),
     ("photo","PHOTO","#f6f2ff",[["camera","shelf"],["picture","wall",4]],dict(hours=[9,19])),
     ("tailor","TAILOR","#ffe3b8",[["suit","hung"],["cloth","shelf"]],dict(hours=[9,19],walls="#6b5444")),
     ("music","MUSIC","#ffd9a0",[["guitar","wall"],["radio","table",3]],dict(ink="#ffb52e",walls="#7b4a35")),
@@ -776,7 +769,8 @@ CROWD = {
     "toward": {"anyOf":[SPOT,{"type":"string"}],"description":"Face a point or named object."},
     "cast": {**array(ACTOR,1,32),"description":"Omit for 24 sculpted adults. Mix numbers 0 to 23, person settings and names of sculptures or models. Try [0,6,17] for a bag, phone and backpack."}}
 FLOW = either("A vehicle or its parts. See describe flow cart.",WORD,record(dict(
-    like=WORD,street=WORD,across=CM,speed=CM,gap=METRES,boxes=series(array({},7,7)),wheels=series(XYZ),
+    like=WORD,street=WORD,across=CM,speed=CM,gap=METRES,boxes=series(array({},7,7)),shells=series(array({},3,12)),wheels=series(array(CM,3,4)),hold=XY,car=WORD,paint=several(HEX),do=WORD,
+    often=number(0,100),stands=number(0,100),motor={"type":"boolean"},wide=METRES,hours=array(CM,2,2),
     seats=series(array(CM,3,4)),pedals=either("Crank or [] to park",array(CM,4,4),array(CM,0,0)),who=WHO,hull=OUTLINE,tubes=series(series(XYZ,2)))))
 DRAW = either("Place a draw at XY or along a line of XY pairs.",XY,series(XY,2))
 TOWN = either("A settlement name or fields. Try describe town harbour.",WORD,
@@ -790,12 +784,13 @@ TOWN = either("A settlement name or fields. Try describe town harbour.",WORD,
                           years=CM,age=UNIT,broken=UNIT,grown=UNIT,abandoned=UNIT,
                           width=METRES,spacing=METRES,kerb=number(0,1000),paving=HEX,ground={**WORD,"description":"Earlier mesh. Defaults to the last land."},extend=number(0,10000),water=CM,shore=series(STYLE),edge=series(STYLE),trees={},lamps={"type":"boolean"},
                           walkers=record(dict(who=WHO,cast=CROWD["cast"],do=ACTS)),flow=either("Traffic on streets",FLOW,series(FLOW)),
-                          trams={"type":"boolean"},canal={"type":"boolean"},sides=series(number(-1,1,"integer")),
+                          motor={**UNIT,"description":"How much of what drives and parks has a motor. 0 is a town of carts and bicycles. Default is its technology."},trams={"type":"boolean"},canal={"type":"boolean"},sides=series(number(-1,1,"integer")),
                           colors=series(HEX,1),variation=UNIT,plots=SEED,terrace=number(-10000,10000))))
 CHANGE = record({"who":WHO,"position":SPOT,"heading":number(-3600,3600),"do":ACT,"cast":ACTOR,"toward":CROWD["toward"]})
 CITY = {
     "town":TOWN,
-    "people": {**number(0,2),"description":"People on the pavement, from 0 to 2. Default 1."},
+    "bustle": {**number(0,4),"description":"One number for how full the streets are, on foot and on wheels. 1 is what the hour and the shops bring, 2 twice that, 0 empties them."},
+    "people": {**number(0,2),"description":"People on the pavement whatever the hour, from 0 to 2."},
     "blocks": {"type":"object","additionalProperties":BLOCK,"description":'Changes by column,row from the centre. East and north are positive. Use 0,0 for one block. Skip zero on larger grids unless square is true. Try {"1,1":"park","-1,1":{"kind":"houses","style":"brick"}}.'},
     "size": {**METRES,"description":"Width of the city in metres. Default 720."},
     "height": {**METRES,"description":"Height of the skyline in metres. Default 190."},
@@ -901,7 +896,7 @@ WORLDS = {
 WORLD = dict(like=WORD,hour=LIGHT["time"],day=ANGLE,latitude=number(-90,90),longitude=ANGLE,tilt=ANGLE,
              sky={"anyOf":[record(LIGHT),WORD],"description":"A sky name or the fields of light."},
              wind=LIGHT["wind"],clouds=UNIT,haze=UNIT,temperature=ANGLE,rain=UNIT,since=POSITIVE,
-             years=ANGLE,garland=series(HEX,1),people=POSITIVE,traffic=POSITIVE,lights=POSITIVE,**dict.fromkeys(SEASONS["summer"],UNIT))
+             years=ANGLE,garland=series(HEX,1),bustle={**number(0,4),"description":"How full every town's streets are, on foot and on wheels. 1 is what the hour and the shops bring, 2 twice that, 0 empties them."},people=POSITIVE,traffic=POSITIVE,lights=POSITIVE,**dict.fromkeys(SEASONS["summer"],UNIT))
 SCENE = record({
     "world":{"anyOf":[WORD,dict(record(WORLD),additionalProperties={})],
              "description":"One place and time. Try storm, or give hour, day, wind, temperature, rain, years and your own fields. Describe world storm for a row."},

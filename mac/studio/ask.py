@@ -634,6 +634,7 @@ def nearest(name):
     return near[0] if near else None
 
 
+@lru_cache(maxsize=256)
 def missing(name):
     """What to say when a shot calls something s does not have."""
     near = nearest(name)

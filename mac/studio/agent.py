@@ -21,6 +21,7 @@ from frame_rates import STUDIO_FPS
 from .ask import ask, method, methods, missing, names, nearest, recipe, shot
 from .audio import soundtrack
 from . import film as films, point, sound
+from .crew import command
 from .direct import Script
 from .listen import HOW, heard
 from .live import RAN, Live
@@ -298,7 +299,7 @@ def inputs(action, script=False, local=False, *, backend=None):
 
 def run(action, params, *args, **how):
     """Do one action, let anyone who watches know when it is a long one, and bring along what they said."""
-    with use(), Machine() as machine:
+    with use(), command(), Machine() as machine:
         fresh()
         result = watched(action, params, *args, **how)
         if isinstance(result, dict) and action not in ("guide", "schema", "capabilities", "film"):       # a film is drawn by a process of its own

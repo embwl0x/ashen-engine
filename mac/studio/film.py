@@ -510,7 +510,7 @@ def drawn(film, pieces, progress):
     for p in pieces:
         for one in p.job["draws"]:
             if one not in draws: draws.append(one)
-        tasks.append(dict(p.task, layers=[dict(l, draw=draws.index(one)) for l, one in zip(p.task["layers"], p.job["draws"])]))
+        tasks.append(dict(p.task, start=p.start, layers=[dict(l, draw=draws.index(one)) for l, one in zip(p.task["layers"], p.job["draws"])]))
     for one in draws:                                 # everybody runs the script as it is now
         if one["kind"] == "shot":
             one["text"] = Path(one["file"]).read_bytes()

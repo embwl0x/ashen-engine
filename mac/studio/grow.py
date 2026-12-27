@@ -939,7 +939,12 @@ def footprints(land,mesh,places):
     return tuple(plots)
 
 
-def plots(ground,scene,names,requests,shot):
+def places(o):
+    """Where a thing or each of its copies stands, as rows of turn and position."""
+    return np.array(o.records[:,:12].reshape(-1,3,4) if hasattr(o,"records") else np.column_stack((o.transform,o.position))[None],float)
+
+
+def plots(ground,scene,names,requests,shot,settled):
     """Read the whole cast before planting, whichever came first."""
     from .ways import carrier
     from .dynamics import SHAPES
@@ -957,10 +962,11 @@ def plots(ground,scene,names,requests,shot):
             item = shot.data["objects"][key]
             if item["shape"] in SHAPES[1:] or item["shape"]=="sparks": continue
             if key in shot.models and shot.models[key].moving and item.get("clip")!="none": continue
-        if getattr(o,"moving",shot is None) or "known" in vars(o) or hasattr(o.mesh,"smoke"): continue
+        if getattr(o,"moving",settled is None) or "known" in vars(o) or hasattr(o.mesh,"smoke"): continue
         if "joints" in vars(o) and not getattr(o,"model",False) and not (shot and key in shot.models): continue
-        m = o.records[:,:12].reshape(-1,3,4) if hasattr(o,"records") else np.column_stack((o.transform,o.position))[None]
-        m = np.array(m,float)
+        m = places(o)
+        if settled is not None: m = m[[(key,row.tobytes()) in settled for row in m]]
+        if not len(m): continue
         m[:,:,3] -= ground.position
         out.extend(footprints(ground.mesh,o.mesh,(inverse@m).tobytes()))
     return tuple(out)
@@ -994,7 +1000,12 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
                 extras.append(water)
             if name in explicit or not any(o.mesh.plants): continue
             route = o.mesh.route or cache.setdefault("route",(tuple(eye),))
-            taken = plots(o,scene,names,requests,shot)
+            if shot: taken = plots(o,scene,names,requests,shot,None)
+            else:
+                # What stays in its place is the same in every frame.
+                known,key = cache.setdefault("taken",{}),(name,o.mesh,o.position.tobytes(),o.transform.tobytes())
+                if key not in known: known[key] = plots(o,scene,names,requests,None,cache.get("settled",frozenset()))
+                taken = known[key]
             for i,groups in enumerate(o.mesh.grove(route,taken)):
                 for group in map(copy,groups):
                     group.owner,group.part = name,"forest" if not i else f"underfoot.{i-1}"

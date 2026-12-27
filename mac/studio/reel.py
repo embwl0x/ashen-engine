@@ -211,6 +211,10 @@ class Reel(Work):
     def __reduce__(self):
         return Reel, (self.job, self.draws, self.pieces)
 
+    def second(self, item):
+        piece, i = item
+        return (self.pieces[piece]["start"]+i)/self.job["fps"]
+
     def kin(self, item):
         return json.dumps(item, sort_keys=True) if isinstance(item, dict) else tuple(l["draw"] for l in self.pieces[item[0]]["layers"])
 

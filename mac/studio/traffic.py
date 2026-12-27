@@ -1,6 +1,7 @@
 """Moving vehicles and walkers on the same centre lines as the paving."""
 from functools import lru_cache
 import numpy as np
+from scipy.spatial import cKDTree
 from ashen_core import Mesh
 from .sculpt import norm, pigment
 from .swarm import Swarm, turns
@@ -82,6 +83,7 @@ CARS = (vehicle(SEDAN,.34,(-1.45,1.45)),
                  (.16,.98,1.01,1.74),(.45,.98,1,1.65),(1.19,.97,.95,1.04),
                  (2.12,.94,.88,.96),(2.37,.82,.75,.82)],.38,(-1.45,1.45)),
         vehicle([(-6,1.19,1.2,2.95),(-5.75,1.3,1.2,3.1),(5.75,1.29,1.2,3.1),(6,1.19,1.1,2.9)],.5,(-3.65,3.65)))
+PAINTS = "#171820","#f7f5ed","#a2abb6","#575864","#14264d","#a41e19","#ffb52e","#1c4743"
 KINDS = {"car":0,"taxi":-1,"van":1,"bus":2}
 
 
@@ -114,13 +116,13 @@ def beams(scene,kinds,at,turn):
     them, water does not, and whoever walks in front of a car is lit by it."""
     from .urban import dusk
     if not len(at) or not (night:=dusk(scene)): return
-    long = np.where(np.asarray(kinds)==2,6.02,2.37)
+    long,narrow = np.array([[2.37,1],[2.37,1],[6.02,1],[.7,.06]])[np.asarray(kinds,int)].T
     rows = np.zeros((len(at),2,4,4))
     for k,(sign,high,wide,color,aim,cone) in enumerate(((1,.64,.62,(26,22,16),(0,1,-.07),46),(-1,.8,.66,(1.5,.03,.01),(0,-1,-.6),150))):
         for j,e in enumerate((-1,1)):
-            rows[:,k,j,:3] = at+(turn@np.stack((np.full(len(at),e*wide),sign*(long+.1),np.full(len(at),high)),1)[:,:,None])[:,:,0]
+            rows[:,k,j,:3] = at+(turn@np.stack((e*wide*narrow,sign*(long+.1),np.full(len(at),high)),1)[:,:,None])[:,:,0]
         rows[:,k,0,3] = .07
-        rows[:,k,2] = [*(night*np.array(color)),0]
+        rows[:,k,2,:3] = night*np.array(color)*(.3+.7*narrow[:,None])
         rows[:,k,3,:3] = turn@norm(np.array(aim,float))
         rows[:,k,3,3] = np.cos(np.radians(cone)/2)
     scene.glows = [*getattr(scene,"glows",()),*rows.reshape(-1,4,4)]
@@ -190,7 +192,7 @@ def lanes(r,roads,pitch,density):
     if not rows:
         return ()
     kind, east, way, fixed, start = np.array(rows).T
-    colors = np.array([pigment(c) for c in ("#171820","#f7f5ed","#a2abb6","#575864","#14264d","#a41e19","#ffb52e","#1c4743")])
+    colors = np.array([pigment(c) for c in PAINTS])
     paint = colors[r.choice(len(colors),len(rows),p=[.17,.23,.17,.12,.08,.09,.11,.03])]
     turn = turns([0,0,1],(1-way-east)*np.pi/2)
     return [(car,east[i],way[i],fixed[i],start[i],paint[i],turn[i]) for car in range(3) if len(i:=np.flatnonzero(kind==car))]
@@ -203,127 +205,340 @@ FLOW = dict(
               *[["pane",e*1.25,y,.06,1.1,1.48,2.77] for e in (-1,1) for y in np.arange(-5,6,1.24)],
               *[["pane",0,e*5.93,2.24,.05,1.48,2.61] for e in (-1,1)],
               *[["lamp",0,e*5.98,.28,.08,.73,.99] for e in (-1,1)]]),
-    boat=dict(speed=2,gap=43,seats=[[0,-1,0,180]],hull=[[-.46,-2],[.46,-2],[.69,-1],[.56,1.4],[0,2.6],[-.56,1.4],[-.69,-1]],
+    boat=dict(speed=2,gap=43,often=1,wide=1.4,seats=[[0,-1,0,180]],hull=[[-.46,-2],[.46,-2],[.69,-1],[.56,1.4],[0,2.6],[-.56,1.4],[-.69,-1]],
               boxes=[["#855135",0,y,1.08,.29,.41,.48] for y in (-1,.1,.95)]),
-    cart=dict(speed=1.5,gap=51,wheels=[[x,-.19,.59] for x in (-.79,.79)],
+    cart=dict(speed=1.5,gap=51,stands=.5,wide=1.8,wheels=[[x,-.19,.59] for x in (-.79,.79)],
               boxes=[["#845634",0,0,1.39,2.1,.57,.69],["#31291e",0,-.19,1.82,.12,.53,.65],
                      *[["#865535",x,.95,.078,3.42,.52,.61] for x in (-.44,.44)],
                      *[[c,e*.65,0,.08,2.14,z,z+.131] for e in (-1,1) for z,c in zip([.69,.84,.99],["#90582c","#a56935","#a46a40"])],
                      *[["#623d21",e*.69,y,.076,.1,.55,1.22] for e in (-1,1) for y in (-.93,.91)],
                      *[["#976039",0,e*1.02,1.28,.08,z,z+.131] for e in (-1,1) for z in (.69,.84,.99)],
                      *[["#3c3630",x,-1.08,.061,.04,.56,1.13] for x in (-.51,.51)]]),
-    bicycle=dict(speed=4,gap=38,seats=[[0,-.24,.065,180]],pedals=[0,.33,.16,4],who=dict(like="jacket",height=1.69,carry=[]),wheels=[[0,y,.35] for y in (-.57,.57)],
+    # `often` is a vehicle's share of what drives through a street and `stands` of what is parked there, when nobody says.
+    # Those with a motor are as many as the town has of them, and each keeps to streets that are wide enough.
+    scooter=dict(speed=5,gap=42,often=3,stands=2,motor=True,wide=.7,seats=[[0,-.26,.77,180]],hold=[.3,1.0],pedals=[.17,.25,.002,4],who=dict(like="street",carry=[]),paint=["#a33c33","#dcd6c8","#2f5d62","#23262b","#c98f35","#7d8f86","#31476b"],
+              wheels=[[0,-.58,.23,.1],[0,.62,.23,.1]],
+              tubes=[[[0,-.5,.27],[0,0,.22],[0,.3,.24]],[[0,.62,.23],[0,.5,.55],[0,.37,.98]],[[-.32,.29,1.01],[-.15,.36,1.0],[.15,.36,1.0],[.32,.29,1.01]]],
+              shells=[["paint",[.27,-.42,.16,.42],[.36,-.45,.3,.72],[.52,-.47,.34,.86],[.65,-.45,.27,.8]],
+                      ["#241d1d",[.65,-.36,.29,.74],[.71,-.36,.31,.76],[.77,-.37,.24,.66]],
+                      ["paint",[.2,.11,.24,.42],[.26,.12,.34,.5]],
+                      ["paint",[.26,.34,.34,.07],[.42,.4,.42,.09],[.66,.42,.4,.09],[.88,.39,.24,.1]],
+                      ["paint",[.34,.62,.13,.44],[.42,.62,.12,.4],[.48,.6,.06,.2]],
+                      ["#d8d3c8",[.9,.4,.16,.12],[.97,.42,.22,.2],[1.06,.4,.17,.15],[1.09,.38,.08,.08]]],
+              boxes=[["lamp",0,.525,.11,.025,.94,1.02],["lamp",0,-.9,.13,.03,.55,.6]]),
+    taxi=dict(speed=3,gap=70,often=1.2,motor=True,wide=1.9,car="taxi",paint=["#ffb52e","#171820","#1c4743"]),
+    van=dict(speed=4,gap=90,often=.8,motor=True,wide=1.96,car="van",paint=["#f7f5ed","#a2abb6","#14264d"]),
+    delivery=dict(speed=0,gap=60,stands=.5,motor=True,wide=1.96,car="van",hours=[5,20],paint=["#f7f5ed","#a2abb6"],seats=[[.55,-3.15,0,75]],do="idle",
+              boxes=[["#b48a58",-.35,-2.75,.52,.4,0,.36],["#a67c4c",-.3,-2.72,.4,.34,.36,.63],["#c29a68",.24,-2.7,.42,.38,0,.31]]),
+    bicycle=dict(speed=4,gap=38,often=2,stands=2,wide=.6,seats=[[0,-.24,.88,180]],hold=[.16,1.04],pedals=[0,.33,.16,4],who=dict(like="street",carry=[]),wheels=[[0,y,.35] for y in (-.57,.57)],
               tubes=[[[0,-.57,.35],[0,-.24,.82],[0,.39,.84],[0,0,.33],[0,-.57,.35]],
                      [[0,-.24,.82],[0,0,.33]],[[0,.57,.35],[0,.31,1.02],[0,.16,1.04]], [[-.22,.16,1.04],[.22,.16,1.04]]],
               boxes=[["#513121",0,-.24,.18,.26,.82,.88]]))
 
 
-def routes(b,s,density):
-    from .urban import Blocks, row, TRIM, PANE, LAMP, LIGHT, IRON
-    if not density: return
+def vehicles(rule):
+    """The parts of a vehicle, each with the axle it turns on, and who rides it."""
+    from .urban import Blocks, TRIM, PANE, LAMP, LIGHT, IRON
     from .crowd import Crowd
-    from scipy.spatial import cKDTree
-    priority = []
-    streams = s.get("flow",["tram"] if s.get("trams") else [])
+    pieces,coats = [],rule.get("paint",[]) if "shells" in rule else []
+    for i,coat in enumerate(coats or ["#8d3a34"]):
+        shell = Blocks()
+        for color,*rings in rule.get("shells",[]):
+            # Rounded rings of height, place along, width and length, one above the other.
+            a = ring(16,1)
+            a = a*(np.abs(a)**4).sum(1,keepdims=True)**-.25
+            for (z,y,w,l),(top,v,p,q) in zip(rings,rings[1:]):
+                shell.loft(TRIM,coat if color=="paint" else color,0,0,a*[w/2,l/2]+[0,y],a*[p/2,q/2]+[0,v],z,top)
+        if shell.faces: pieces.append((shell.mesh(0),None,(i,max(1,len(coats)))))
+    body = Blocks()
+    for color,*box in rule.get("boxes",[]):
+        body.box(*{"pane":(PANE,"#354249"),"lamp":(LAMP,LIGHT) if rule.get("speed",3) else (TRIM,"#cbc6b6")}.get(color,(TRIM,color)),*box)
+    for path in rule.get("tubes",[]): body.tube(TRIM,IRON,[(*p,.026) for p in path])
+    if "hull" in rule:
+        hull = np.array(rule["hull"])
+        body.loft(TRIM,"#82412b",0,0,hull*.81,hull,-.22,.39)
+        body.loft(TRIM,"#c69966",0,0,hull*1.04,hull*1.04,.39,.43)
+    if body.boxes or body.faces: pieces.append((body.mesh(0),None,(0,1)))
+    if "car" in rule: pieces.append((motor(rule["car"]),None,(0,1)))
+    for x,y,r,*tyre in rule.get("wheels",[]):
+        if r<=0: raise ValueError("Give a wheel as [x,y,positive radius] in metres")
+        thick = tyre[0]/2 if tyre else .047*r
+        hub,q = Blocks(),ring(32,r-thick)
+        hub.tube(TRIM,"#1b1a1b",[(0,*v,thick) for v in [*q,q[0]]])
+        if tyre:                                        # a fat tyre sits on a dished rim and not on spokes
+            for e in (-1,1): hub.tube(TRIM,"#a7a8a6",[(0,0,0,r-1.6*thick),(e*.5*thick,0,0,r-1.6*thick),(e*.9*thick,0,0,.3*r),(e*.9*thick,0,0,.001)],20)
+        hub.tube(TRIM,IRON,[(-.12*r,0,0,.11*r),(.12*r,0,0,.11*r)])
+        for a,c in zip(q[:16:2],q[16::2]) if not tyre else (): hub.tube(TRIM,IRON,[(0,*a,.026*r),(0,*c,.026*r)],4)
+        pieces.append((hub.mesh(0),[x,y,r],(0,1)))
+    who = rule.get("who","street")
+    if crank:=rule.get("pedals"):
+        y,z,r,travel = crank
+        if not rule.get("seats") or min(r,travel)<=0: raise ValueError("Give seats and pedals=[y,z,radius,metres per turn], with positive radius and travel")
+        _,seat,h,*_ = rule["seats"][0]
+        fore,up = rule.get("hold",[seat+.4,h+.16])
+        hub,keys = Blocks(),[]
+        for e in (-1,1) if r>.05 else ():
+            hub.tube(TRIM,IRON,[(0,0,0,.022),(e*.08,0,0,.022),(e*.08,0,-e*r,.019),(e*.16,0,-e*r,.019)])
+        if hub.faces: pieces.append((hub.mesh(0),[0,y,z,travel/(2*np.pi)],(0,1)))
+        for a in np.linspace(0,2*np.pi,13):
+            pose = {"body":dict(at=[0,0,100*h]),"body.1":[14,0,0],"head":[-10,0,0]}
+            for side,e in (("left",1),("right",-1)):
+                pose[side+"_leg"] = dict(at=[e*12,100*(seat-y-e*r*np.sin(a))+9,100*(z+e*r*np.cos(a))+2])
+                pose[side+"_arm"] = dict(at=[e*20,100*(seat-fore)+8,100*up+1],fingers=[0,-1,-.3])
+            keys.append(dict(at=a*travel/(2*np.pi*max(.001,abs(rule.get("speed",3)))),pose=pose))
+        who = dict(mix=[who],pose=keys)
+    seats = [[x,y,0 if crank else z,*turn] for x,y,z,*turn in rule.get("seats",[])]        # a cyclist's seat is the saddle, everybody else's the floor
+    if not pieces: raise ValueError("Give flow boxes, tubes, wheels, a hull or a car, or try cart")
+    # About eight different people ride. A tram has that many in it and a cart is driven by one of them.
+    looks,n = max(1,8//max(1,len(seats))),len(seats)
+    rest = lambda k: {str(i):False for i in range(n*looks) if i//n!=k}
+    return pieces,[Crowd({"places":seats*looks,"who":who,"do":rule.get("do","idle" if crank else "sit"),"except":rest(k)}) for k in range(looks)] if seats else []
+
+
+def yields(q,length,label,priority):
+    """Where a lane crosses those with the right of way, and when the next nose will reach each crossing."""
+    waits = []
+    for road,tree,d,pace,space in priority:
+        if road==label: continue
+        distance,index = tree.query(q)
+        near = np.flatnonzero(distance<1)
+        for group in np.split(near,np.flatnonzero(np.diff(near)>1)+1):
+            if not len(group): continue
+            k = group[distance[group].argmin()]
+            waits.append((length[k],d[index[k]],pace,space))
+    return waits
+
+
+def routes(b,s,density,seed):
+    from .urban import row
+    if not density: return
+    priority = []                                       # in order of right of way
+    if "flow" not in s and not s.get("trams"):
+        yield from usual(b,s,density,seed,priority)
+        return
+    streams = s.get("flow",["tram"])
     for value in streams if isinstance(streams,list) else [streams]:
         rule = row(FLOW,value)
-        body = Blocks()
-        for color,*box in rule.get("boxes",[]):
-            body.box(*{"pane":(PANE,"#354249"),"lamp":(LAMP,LIGHT)}.get(color,(TRIM,color)),*box)
-        for path in rule.get("tubes",[]): body.tube(TRIM,IRON,[(*p,.026) for p in path])
-        if "hull" in rule:
-            hull = np.array(rule["hull"])
-            body.loft(TRIM,"#82412b",0,0,hull*.81,hull,-.22,.39)
-            body.loft(TRIM,"#c69966",0,0,hull*1.04,hull*1.04,.39,.43)
-        pieces = [(body.mesh(0),None)] if body.boxes or body.faces else []
-        for x,y,r in rule.get("wheels",[]):
-            if r<=0: raise ValueError("Give a wheel as [x,y,positive radius] in metres")
-            hub,q = Blocks(),ring(32,r*.953)
-            hub.tube(TRIM,IRON,[(0,*v,.047*r) for v in [*q,q[0]]])
-            hub.tube(TRIM,IRON,[(-.12*r,0,0,.11*r),(.12*r,0,0,.11*r)])
-            for a,c in zip(q[:16:2],q[16::2]): hub.tube(TRIM,IRON,[(0,*a,.026*r),(0,*c,.026*r)],4)
-            pieces.append((hub.mesh(0),[x,y,r]))
-        who = rule.get("who","street")
-        if crank:=rule.get("pedals"):
-            y,z,r,travel = crank
-            if not rule.get("seats") or min(r,travel)<=0: raise ValueError("Give seats and pedals=[y,z,radius,metres per turn], with positive radius and travel")
-            _,seat,h,*_ = rule["seats"][0]
-            hub,keys = Blocks(),[]
-            for e in (-1,1):
-                hub.tube(TRIM,IRON,[(0,0,0,.022),(e*.08,0,0,.022),(e*.08,0,-e*r,.019),(e*.16,0,-e*r,.019)])
-            pieces.append((hub.mesh(0),[0,y,z,travel/(2*np.pi)]))
-            for a in np.linspace(0,2*np.pi,13):
-                pose = {"body.1":[21,0,0],"head":[-16,0,0]}
-                for side,e in (("left",1),("right",-1)):
-                    pose[side+"_leg"] = dict(at=[e*12,100*(seat-y-e*r*np.sin(a))+9,100*(z-h+e*r*np.cos(a))+2])
-                    pose[side+"_arm"] = dict(at=[e*18,-40,98],fingers=[0,-1,0])
-                keys.append(dict(at=a*travel/(2*np.pi*max(.001,abs(rule.get("speed",3)))),pose=pose))
-            who = dict(mix=[who],pose=keys)
-        if not pieces: raise ValueError("Give flow boxes, tubes, wheels or a hull, or try cart")
+        pieces,riders = vehicles(rule)
         if rule.get("gap",50)<=0: raise ValueError("Use a positive gap between vehicles, such as 25 metres")
         paths = []
-        for label,length,p,left in b.tracks:
+        for label,length,p,left,*_ in b.tracks:
             if rule.get("street",label)!=label: continue
             q = p.copy()
             q[:,:2] += left*rule.get("across",0)
             n = max(1,round(density*length[-1]/rule.get("gap",50)))
             speed = rule.get("speed",3)
             gap = length[-1]/n
-            # In order of right of way. Predict when the next nose will reach each crossing.
-            waits = []
-            for road,tree,d,pace,space in priority:
-                if road==label or not speed: continue
-                distance,index = tree.query(q)
-                near = np.flatnonzero(distance<1)
-                for group in np.split(near,np.flatnonzero(np.diff(near)>1)+1):
-                    if not len(group): continue
-                    k = group[distance[group].argmin()]
-                    waits.append((length[k],d[index[k]],pace,space))
+            waits = yields(q,length,label,priority) if speed else []
             if speed: priority.append((label,cKDTree(q),length,speed,gap))
             paths.append((length,q,(np.arange(n)+.26)*gap,waits))
-        if paths:
-            riders = Crowd(dict(places=rule["seats"],who=who,do="sit")) if rule.get("seats") else None
-            yield pieces,speed,paths,riders
+        if paths: yield pieces,speed,paths,riders,rule
+
+
+GOLD = .618034
+
+
+def usual(b,s,density,seed,priority):
+    """What drives and stands in a street when nobody says. All that share a lane go at one pace, so none runs into another.
+    Each has a number, and as many are there as the hour brings people to the street."""
+    motor = s.get("motor",s.get("technology",0))
+    r = np.random.default_rng([seed,71])
+    book = {k:v for k,v in FLOW.items() if ("hull" in v)==bool(s.get("canal"))}
+    def deal(what,room,n):
+        odds = {k:v[what]*(motor if v.get("motor") else 1-.8*motor) for k,v in book.items() if v.get(what) and v.get("wide",1)+.4<=room}
+        odds = {k:v for k,v in odds.items() if v>.02}
+        if not odds or n<1: return np.array([])
+        p = np.cumsum(list(odds.values()))
+        return np.array(list(odds))[np.searchsorted(p/p[-1],(np.arange(n)*GOLD+r.random())%1)]
+    most,lanes = busiest(b),{}
+    for label,length,p,left,half,walk in b.tracks:
+        own = [i for i,(*_,street) in enumerate(b.walks) if street==label]
+        life = most[own].sum()
+        aside = .9*any(not b.walks[i][1] for i in own)                    # where people walk in the road
+        stands = 2.15 if half>=2.5 else .8 if half>=1.7 and walk else 0   # where something stands at the kerb
+        free = 2*half-stands-aside
+        for across,sign,room in [(stands-half+free/4,1,free/2),(half-aside-free/4,-1,free/2)] if free>=4.4 else [((stands-aside)/2,1,free)]:
+            q = p.copy()
+            q[:,:2] += left*across
+            n = min(int(length[-1]/11),int(life*.17*room/free*density*2+r.random()))
+            kinds = deal("often",room,n)
+            if not len(kinds): continue
+            gap,pace = length[-1]/n,sign*3.3
+            start,die = (np.arange(n)+.26)*gap,(np.arange(n)*GOLD+r.random())%1
+            waits = yields(q,length,label,priority)
+            priority.append((label,cKDTree(q),length,pace,gap))
+            for k in set(kinds): lanes.setdefault((k,pace),[]).append((length,q,start[kinds==k],waits,own,die[kinds==k]))
+        others = [cKDTree(q[:,:2]) for name,_,q,*_ in b.tracks if name!=label]
+        n = int(length[-1]/6.5*min(1,density))
+        for i,k in enumerate(deal("stands",stands+.35,n) if stands else ()):
+            at = (i+.5+r.uniform(-.2,.2))/n*length[-1]
+            q = p.copy()
+            q[:,:2] -= left*(half-FLOW[k].get("wide",1)/2-.1)
+            if any(tree.query([np.interp(at,length,x) for x in q[:,:2].T])[0]<half+3 for tree in others): continue
+            lanes.setdefault((k,0),[]).append((length,q,np.array([at]),[],own,np.zeros(1)))
+    for (kind,pace),paths in sorted(lanes.items()):
+        rule = dict(FLOW[kind],speed=pace)
+        if not pace and "do" not in rule: rule.update(seats=[],pedals=[])   # nobody sits on what is parked
+        pieces,riders = vehicles(rule)
+        yield pieces,pace,paths,riders,rule
+
+
+def full(hour,opens,lasts):
+    """How full a shop is: empty as it opens and as it closes, fullest half way. One that never closes is always half full."""
+    u = (hour-opens)%24/lasts
+    return np.where(lasts>=24,.5,np.where(u<1,np.sin(np.pi*np.minimum(u,1))**.7,0))
+
+
+def blocks(b):
+    """The middle of each block of a grid, and how far apart they are."""
+    centres = next(group for k,group in b.street if k=="posts").records[::4,3:12:4]
+    return centres,round((b.size-16)/np.sqrt(len(centres)),5)
+
+
+def frontage(b):
+    """Which pavement each shop stands on, and how long each pavement is. On a grid the pavement goes round the block."""
+    if hasattr(b,"near"): return b.near,b.long
+    if not b.lines:
+        centres,pitch = blocks(b)
+        b.near = cKDTree(centres[:,:2]).query(b.draws[:,:2])[1] if len(b.draws) else np.zeros(0,int)
+        b.long = np.full(len(centres),4*(pitch-22))
+        return b.near,b.long
+    b.long = np.array([np.linalg.norm(np.diff(p,axis=0),axis=1).sum() for p,*_ in b.walks])
+    b.near = np.full(len(b.draws),-1)
+    kerbs = [i for i,(_,room,*_) in enumerate(b.walks) if room]
+    if len(b.near) and kerbs:
+        own = np.concatenate([np.full(len(b.walks[i][0]),i) for i in kerbs])
+        far,at = cKDTree(np.concatenate([b.walks[i][0][:,:2] for i in kerbs])).query(b.draws[:,:2],distance_upper_bound=9)
+        b.near[far<9] = own[at[far<9]]
+    return b.near,b.long
+
+
+def stir(b,hour,people,guests):
+    """How many are out on each pavement at this hour. Some are only on their way, by the metre. The rest come for the shops
+    that are open, two for each guest inside. Where a pavement is narrow, a good part of them walks in the road beside it."""
+    near,long = frontage(b)
+    n,on = np.zeros((2,len(long)))
+    came = near>=0
+    np.add.at(on,near[came],2*guests*full(hour,*b.draws[came,5:7].T)*b.draws[came,7])
+    if not b.lines: return on                             # those on their way walk there already
+    for i,(_,room,beside,_) in enumerate(b.walks):
+        if room: n[i] += people*long[i]/17+on[i]
+        else:
+            n[i] += .4*on[beside]
+            n[beside] -= .4*on[beside]
+    return n
+
+
+def busiest(b):
+    """The most that any hour brings to each pavement."""
+    if not hasattr(b,"most"): b.most = np.max([stir(b,h,1,1) for h in range(24)],0) if len(frontage(b)[1]) else np.zeros(0)
+    return b.most
 
 
 @lru_cache(maxsize=6)
 def walkers(mesh,density,seed,cold,wind):
-    from .crowd import Crowd,road
+    """Everybody of the busiest hour, on which pavement each walks and which number each has there."""
+    from .crowd import Crowd,road,strolling
     rng = np.random.default_rng(seed)
-    long = [np.linalg.norm(np.diff(p,axis=0),axis=1).sum() for p in mesh.walks]
-    paths = [(p,min(round(density*d/17),int(d/.9))) for p,d in zip(mesh.walks,long)]        # no more than have room to walk
-    n = sum(c for p,c in paths)
+    counts,room = np.ceil(busiest(mesh)*density),frontage(mesh)[1]/1.35       # no more than have room to walk
+    for i,(_,_,beside,_) in enumerate(mesh.walks if mesh.lines else ()):
+        if beside is not None: counts[i] += max(0,counts[beside]-room[beside])       # the rest step down into the road
+    counts = np.minimum(counts,room).astype(int)
+    n = counts.sum()
     if not n: return
-    item = dict(**mesh.walkers,count=n,seed=seed,path=[[0,0],[n*2,0]])
+    own = np.repeat(np.arange(len(counts)),counts)
+    die = ((np.arange(n)-np.repeat(np.cumsum(counts)-counts,counts))*GOLD+.37)%1
+    if not mesh.lines: return strolling(mesh,1,seed,cold,wind,own),own,die
+    item = dict(**mesh.walkers,count=int(n),seed=seed,path=[[0,0],[int(n)*2,0]])
     if cold and "cast" not in item: item.setdefault("who","winter")
     people = Crowd(item,wind=wind)
     people.lanes = []
     first = 0
-    for p,count in paths:
+    for (p,reach,*_),count in zip(mesh.walks,counts):
         if count:
-            for ids,*lane in road(p,.7,count,rng): people.lanes.append((first+ids,*lane))
+            for ids,q,d,a,start,sign,closed in road(p,max(.7,reach/.66-1.3),count,rng):
+                # Anywhere there is room, so that they bunch and leave gaps and do not queue.
+                slots = max(len(ids),int(d[-1]/.95))
+                start = (np.sort(rng.choice(slots,len(ids),replace=False))+.5+rng.uniform(-.05,.05,len(ids)))*d[-1]/slots
+                people.lanes.append((first+ids,q,d,a,start,sign,closed))
             first += count
-    return people
+    return people,own,die
+
+
+@lru_cache(maxsize=6)
+def lingering(mesh,density,seed,cold,wind):
+    """Those who stand before the shops people stay at, in twos and threes at the kerb, where they are in nobody's way."""
+    from .crowd import Crowd
+    near,_ = frontage(mesh)
+    r = np.random.default_rng([seed,83])
+    lamps = cKDTree(np.vstack((mesh.glows[:,0,:2],[1e9,1e9])))
+    places,own,number = [],[],[]
+    for i in np.flatnonzero((near>=0)&(mesh.draws[:,8]>0)):
+        x,y,nx,ny,width,*_,stay = mesh.draws[i]
+        if mesh.lines: line,room = mesh.walks[near[i]][:2]
+        else:
+            # On a grid the middle of the pavement is as far from the middle of its block on every side.
+            centres,pitch = blocks(mesh)
+            line,room = np.array([[*([x,y]+np.array([nx,ny])*(pitch*.5-11-([x,y]-centres[near[i],:2])@[nx,ny])),.16]]),1.65
+        if room<1.25: continue
+        k = np.argmin(np.hypot(*(line[:,:2]-[x,y]).T))
+        n,j = int(np.ceil(stay*density)),0
+        along = r.uniform(-.2,.2)*width
+        while j<n:
+            many = min(n-j,2 if r.random()<.45 else 3)
+            at = line[k,:2]+np.array([nx,ny])*(room-.55)+np.array([-ny,nx])*along
+            along += (1.7 if along<0 else -1.7)*(1+j//4)
+            if lamps.query(at)[0]>.75:
+                turn = r.uniform(0,2*np.pi)
+                for e in range(many):
+                    a = turn+2*np.pi*e/many+r.uniform(-.3,.3)
+                    out = np.array([np.sin(a),-np.cos(a)])*(.40 if many<3 else .47)
+                    places.append((*(at+out).tolist(),float(line[k,2]),float(np.degrees(a)+180+r.uniform(-16,16))))
+                    own.append(i)
+                    number.append((j+e+.5)/stay)
+            j += many
+    if not places: return
+    item = dict(places=places,do=["talk","talk","idle"],seed=seed+5)
+    if cold: item["who"] = "winter"
+    return Crowd(item,wind=wind),np.array(own),np.array(number)
 
 
 def pavement(scene,host,t,name,seed,eye,fov):
     from .crowd import streets
     state = getattr(scene,"world",{})
-    density = state.get("people",1)
-    if getattr(scene,"still",False) or not density or not host.mesh.lines and not any(k=="posts" for k,_ in host.mesh.street): return
-    make = walkers if host.mesh.lines else streets
-    full = np.ceil(density)
-    if people:=make(host.mesh,full,seed,state.get("temperature",20)<9,tuple(state.get("wind",(0,0)))):
-        scene.objects.extend(people.draw(t,name,eye,host.transform[None],np.asarray(host.position)[None],None,
-                                        host.casts_shadow,host.material.tag,True,fov,density=density/full))
+    share,guests = state.get("people",1),state.get("guests",state.get("people",1))
+    if getattr(scene,"still",False) or not (share or guests) or not host.mesh.lines and not any(k=="posts" for k,_ in host.mesh.street): return
+    weather = state.get("temperature",20)<9,tuple(state.get("wind",(0,0)))
+    many = np.ceil(max(share,guests))
+    def show(people,label,there):
+        if people is not None and np.any(there>0): scene.objects.extend(people.draw(t,label,eye,host.transform[None],np.asarray(host.position)[None],None,
+                                                      host.casts_shadow,host.material.tag,True,fov,density=there))
+    if not host.mesh.lines:
+        if share: show(streets(host.mesh,np.ceil(share),seed,*weather),name,share/np.ceil(share))
+        if not len(host.mesh.draws): return
+    town,hour = host.mesh,state.get("hour",19)
+    if made:=walkers(town,many,seed,*weather):
+        people,own,die = made
+        show(people,name if town.lines else name+".guests",die<(stir(town,hour,share,guests)/np.maximum(1e-9,busiest(town)*many))[own])
+    if made:=lingering(town,many,seed,*weather):
+        people,own,number = made
+        show(people,name+".lingering",number<guests*full(hour,*town.draws[own,5:7].T))
 
 
-def ride(scene,host,t,name,town,daylight):
+def ride(scene,host,t,name,town,daylight,eye,fov):
     mesh = host.mesh
-    for i,(pieces,speed,paths,riders) in enumerate(mesh.tracks):
-        at,angle,pitch,ids = [],[],[],[]
+    state = getattr(scene,"world",{})
+    share,guests,wheels,hour = state.get("people",1),state.get("guests",1),state.get("wheels",1),state.get("hour",19)
+    lens = (np.asarray(eye)-host.position)@host.transform
+    for i,(pieces,speed,paths,riders,rule) in enumerate(mesh.tracks):
+        at,angle,pitch,ids,there = [],[],[],[],[]
         travel = []
-        for length,q,start,waits in paths:
+        for length,q,start,waits,*lane in paths:
+            if lane:
+                own,die = lane
+                life = stir(mesh.pavement,hour,share,guests)[own].sum()/max(1e-9,2*busiest(mesh.pavement)[own].sum())
+                there.extend(die<(life if speed else 1)*wheels*(full(hour,rule["hours"][0],(rule["hours"][1]-rule["hours"][0])%24 or 24)>0 if "hours" in rule else 1))
+            else: there.extend(np.ones(len(start),bool))
             along = (start+t*speed)%length[-1]
             for crossing,other,pace,gap in waits:
                 to = (crossing-along)/speed
@@ -337,6 +552,19 @@ def ride(scene,host,t,name,town,daylight):
                 along -= speed*wait
             travel.extend((along-start+length[-1]*np.floor((start+t*speed)/length[-1]))*np.sign(speed))
             a,p,c = np.array([np.interp([along-.4,along,along+.4],length,x) for x in q.T]).transpose(1,2,0)
+            if lane:
+                # Whoever drives steers round the camera as round somebody in the road. Nothing is parked where it stands.
+                ahead = norm((c-a)[:,:2])
+                far = lens[:2]-p[:,:2]
+                beside,off = (far*ahead).sum(1),far[:,0]*ahead[:,1]-far[:,1]*ahead[:,0]
+                need,long = rule.get("wide",1)/2+.55,2.9 if "car" in rule else 1.2
+                low = lens[2]-p[:,2]<3
+                if speed:
+                    for v in (a,p,c):
+                        u = ((lens[:2]-v[:,:2])*ahead).sum(1)
+                        near = np.clip(1.25-np.abs(u)/11,0,1)
+                        v[:,:2] -= np.column_stack((ahead[:,1],-ahead[:,0]))*(low*np.where(off<0,-1,1)*np.maximum(0,need-np.abs(off))*near*near*(3-2*near))[:,None]
+                else: there[len(there)-len(p):] = np.array(there[len(there)-len(p):])&~(low&(np.abs(off)<need)&(np.abs(beside)<long+.5))
             delta = (c-a)*(1 if speed>=0 else -1)
             at.extend(p)
             angle.extend(np.arctan2(-delta[:,0],delta[:,1]))
@@ -346,16 +574,30 @@ def ride(scene,host,t,name,town,daylight):
         at = np.array(at)@host.transform.T+host.position
         turn = host.transform@turn
         ids = np.arange(len(at))+len(at)*np.array(ids,int)
-        if riders:
-            for part in riders.draw(t,name,host.position,turn,at,None,host.casts_shadow,host.material.tag,True):
-                part.known_as += f".riders{i}"
+        there = np.array(there,bool)
+        if not there.any(): continue
+        at,turn,ids,travel,number = at[there],turn[there],ids[there],np.array(travel)[there],np.flatnonzero(there)*3+i
+        if daylight and speed and any("lamp" in box for box in rule.get("boxes",())): beams(scene,np.full(len(at),3),at,turn)
+        for k,people in enumerate(riders):
+            mine = number%len(riders)==k
+            if not mine.any(): continue
+            for part in people.draw(t,name,eye,turn[mine],at[mine],None,host.casts_shadow,host.material.tag,True,fov):
+                part.known_as += f".riders{i}.{k}"
                 scene.objects.append(part)
-        for j,(body,axle) in enumerate(pieces):
-            pos,rot = at,turn
+        for j,(body,axle,(coat,coats)) in enumerate(pieces):
+            mine = number%coats==coat
+            if not mine.any(): continue
+            pos,rot = at[mine],turn[mine]
             if axle:
                 pos = at+turn@axle[:3]
-                rot = turn@turns([1,0,0],-np.array(travel)/axle[-1])
-            cars = Swarm(body,pos,rot,ids=ids,tag=host.material.tag,shadow=host.casts_shadow)
+                rot = turn@turns([1,0,0],-travel/axle[-1])
+            if hasattr(body,"profile"):
+                kind,paint = KINDS[rule["car"]],np.array([pigment(c) for c in rule.get("paint",PAINTS)])
+                paint = paint[number%len(paint)]
+                cars = Swarm(body,pos,rot,color=paint,ids=ids,tag=host.material.tag,shadow=host.casts_shadow,traced=daylight,data=kind)
+                cars.records[:,35] = body.body
+                if daylight and speed: beams(scene,np.full(len(at),max(0,kind)),at,turn)
+            else: cars = Swarm(body,pos,rot,ids=ids[mine],tag=host.material.tag,shadow=host.casts_shadow)
             cars.owner,cars.known_as = name,f"{name}.flow{i}.{j}"
             cars.records[:,30] = -20
             scene.objects.append(cars)
