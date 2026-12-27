@@ -399,18 +399,16 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
 
 def press(below,side,film,n,pitch):
     """Lay cloth flat under what is worn over it, at every key. In a fold one look is not enough."""
-    for k in [*range(0,len(film),8)]*2:
-        here = slice(k,k+8)
-        d,i = cKDTree(film[here][len(film[here])//2]).query(below[here][len(film[here])//2],6,distance_upper_bound=.05)
+    for under,back,over,up in [*zip(below,side,film,n)]*3:
+        d,i = cKDTree(over).query(under,6,distance_upper_bound=.05)
         some = np.flatnonzero(d[:,-1]<.05)
         i = i[some]
-        off = below[here][:,some,None]-film[here][:,i]
-        out = (off*n[here][:,i]).sum(-1,keepdims=True)
+        off = under[some,None]-over[i]
+        out = (off*up[i]).sum(-1,keepdims=True)
         # Only where it is covered, not beside the edge, and in an armpit not by what looks the other way.
-        same = (n[here][:,i]*side[here][:,some,None]).sum(-1,keepdims=True)>0
-        w = np.exp(-((off-out*n[here][:,i])**2).sum(-1,keepdims=True)/pitch**2)*same+1e-9
-        depth = ((out+.005)*w).sum(2)/w.sum(2)*(w.max(2)>.3)
-        below[here,some] -= depth.clip(0,.04)*norm((n[here][:,i]*w).sum(2))
+        w = np.exp(-((off-out*up[i])**2).sum(-1,keepdims=True)/pitch**2)*((up[i]*back[some,None]).sum(-1,keepdims=True)>0)+1e-9
+        depth = ((out+.008)*w).sum(1)/w.sum(1)*(w.max(1)>.3)
+        under[some] -= depth.clip(0,.04)*norm((up[i]*w).sum(1))
 
 
 def stitched(parts):
