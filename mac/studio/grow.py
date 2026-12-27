@@ -1000,7 +1000,12 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
                 extras.append(water)
             if name in explicit or not any(o.mesh.plants): continue
             route = o.mesh.route or cache.setdefault("route",(tuple(eye),))
-            taken = plots(o,scene,names,requests,shot,None if shot else cache.get("settled",frozenset()))
+            if shot: taken = plots(o,scene,names,requests,shot,None)
+            else:
+                # What stays in its place is the same in every frame.
+                known,key = cache.setdefault("taken",{}),(name,o.mesh,o.position.tobytes(),o.transform.tobytes())
+                if key not in known: known[key] = plots(o,scene,names,requests,None,cache.get("settled",frozenset()))
+                taken = known[key]
             for i,groups in enumerate(o.mesh.grove(route,taken)):
                 for group in map(copy,groups):
                     group.owner,group.part = name,"forest" if not i else f"underfoot.{i-1}"

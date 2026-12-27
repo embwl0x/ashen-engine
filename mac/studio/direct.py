@@ -932,7 +932,7 @@ class Script:
                     casts = []
                     for t in (0,.3*stage.duration,.62*stage.duration,stage.duration):
                         sample = Stage(t,stage.duration)
-                        sample.lenses,sample.pixels,sample.scene.still = {**stage.lenses,"still":True},stage.pixels,False
+                        sample.lenses,sample.pixels,sample.scene.still = {**stage.lenses,"still":True},stage.pixels,True
                         self.build(sample,t)
                         casts.append({(name,row.tobytes()) for name,o in zip(sample.meshes,sample.scene.objects) for row in places(o)})
                     self.sites["settled"] = set.intersection(*casts)
