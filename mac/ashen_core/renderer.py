@@ -9,7 +9,7 @@ from contextlib import suppress
 from copy import copy
 from dataclasses import replace
 from functools import cache, lru_cache, partial
-from hashlib import sha256
+from hashlib import blake2b, sha256
 from itertools import product
 import os
 from pathlib import Path
@@ -45,7 +45,7 @@ def _library():
     lib.ashen_core_create.argtypes = [uint, uint, uint, uint, char, char, size, uint, uint, uint, char]
     lib.ashen_core_create.restype = ptr
     lib.ashen_matter.argtypes = [ptr, ptr, uint, ptr, uint, char, size]
-    lib.ashen_core_draw.argtypes = [ptr, ptr, ptr, ptr, size, ptr, ptr, ct.c_int, ptr, ptr, ptr, char, size]
+    lib.ashen_core_draw.argtypes = [ptr, ptr, ptr, ptr, ptr, size, ptr, ptr, ct.c_int, ptr, ptr, ptr, char, size]
     lib.ashen_core_draw.restype = ct.c_int
     lib.ashen_core_gather.argtypes = [ptr, uint, uint, uint, uint, uint, char, size]
     lib.ashen_core_read.argtypes = [ptr, uint, ptr, char, size]
@@ -367,6 +367,23 @@ class _Sun:
         return base, levels, within
 
 
+def _rows(item):
+    """What each copy goes by however many others come, go or are left out, or None for a single thing."""
+    ids = getattr(item, "ids", None)
+    return getattr(item, "rows", None) if ids is None else ids
+
+
+def _names(items):
+    """A number for each copy by which a film finds it again in the pictures around. Few share one, and never for long."""
+    out = []
+    for i, item in enumerate(items):
+        own = int.from_bytes(blake2b(str(getattr(item, "known_as", None) or i).encode(), digest_size=4).digest(), "little")
+        rows = _rows(item)
+        rows = np.arange(getattr(item, "count", 1)) if rows is None else rows
+        out.append((own+rows.astype(np.uint64)*2654435761 & 0xffffffff)*40503 >> 16)
+    return (np.concatenate(out) % 30720).astype(np.uint32)
+
+
 def _sides(swarm, view, plane):
     """Which sides of the frame each copy clears, directly and in the water below it."""
     p, reach = swarm.records[:, 3:12:4], swarm.reach
@@ -594,10 +611,10 @@ class Renderer:
         items = scene.objects
         count = len(items)
         if not count:
-            return np.empty((0, RECORD), "f4"), None, None, False, None, items
+            return np.empty((0, RECORD), "f4"), None, None, False, None, items, None
         if any(hasattr(item, "records") for item in items):
-            return self._crowd(items, shadows, getattr(scene,"daylight",0))
-        return self._singles(items, shadows)
+            return *self._crowd(items, shadows, getattr(scene,"daylight",0)), _names(items)
+        return *self._singles(items, shadows), _names(items)
 
     def _singles(self, items, shadows):
         count = len(items)
@@ -834,15 +851,16 @@ class Renderer:
         plane = first.reflection_z
         views = [c.matrix(self.width/self.height) for c in (a, b)]
         for i, (x, y) in enumerate(zip(starts, ends)):
-            if motion and getattr(x,"ids",None) is not None and getattr(y,"ids",None) is not None and not np.array_equal(x.ids,y.ids):
-                _, before, after = np.intersect1d(x.ids,y.ids,assume_unique=True,return_indices=True)
+            here, there = _rows(x), _rows(y)
+            if motion and here is not None and there is not None and not np.array_equal(here,there):
+                _, before, after = np.intersect1d(here,there,assume_unique=True,return_indices=True)
                 part = copy(x)
                 part.records = x.records.copy()
                 part.records[before] = y.records[after]
                 ends[i] = y = part
             if motion and (getattr(x,"count",1)!=getattr(y,"count",1) or _count(x.mesh)!=_count(y.mesh)
                     or hasattr(x,"records")!=hasattr(y,"records") or hasattr(x.mesh,"surface")!=hasattr(y.mesh,"surface")
-                    or (getattr(x,"ids",None) is None)!=(getattr(y,"ids",None) is None)):
+                    or (here is None)!=(there is None)):
                 ends[i] = y = x
             if hasattr(x, "records") != hasattr(y, "records") or getattr(x, "count", 1) != getattr(y, "count", 1):
                 raise ValueError("Objects may not change count during a swept exposure")
@@ -898,7 +916,7 @@ class Renderer:
         plane = float(scene.reflection_z) if reflection else 0.0
         if not np.isfinite([plane, scene.surface_time]).all():
             raise ValueError("reflection_z and surface_time must be finite")
-        records, handles, casts, shaded, sun, _, *closing = geometry
+        records, handles, casts, shaded, sun, _, names, *closing = geometry
         if not i: self._sunlit,self._parts = None,0
         if travel is not None or total==1: self._parts,self._sunlit = total,None
         elif sun and not self._parts:
@@ -1005,7 +1023,7 @@ class Renderer:
             status = self._lib.ashen_core_draw(
                 self._handle, None if known and (closing or i and hasattr(scene,"wood")) else records.ctypes.data,
                 None if handles is None else handles.ctypes.data,
-                None if casts is None else casts.ctypes.data, len(records),
+                None if casts is None else casts.ctypes.data, None if names is None else names.ctypes.data, len(records),
                 main.ctypes.data, None if reflected is None else reflected.ctypes.data,
                 output, closing[0].ctypes.data if swept else None,
                 closing[1].ctypes.data if swept and closing[1] is not None else None,

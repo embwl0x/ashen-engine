@@ -109,6 +109,7 @@ struct CoreObject {
     const device CoreWear *wear;         // the pictures a figure wears, or null
     uint glows;                          // from the first record on: which objects glow,
     float upto;                          // and the share of the light that they and those before them give
+    uint name;                           // what a film finds it by in the pictures around
 };
 
 // An object has one tag, so the host compiles a shot's hooks once for each tag in
@@ -1232,7 +1233,7 @@ inline float3 coreWorn(const CoreWornAt in, const device CoreWear &wear, float3 
 // A cut carries the next projection followed by the route of its lens.
 inline int route(constant CoreView &v) { return int(3*v.sky.x+2*v.sky.y+v.adaptation.x+v.nature.x); }
 #if ASHEN_DAY
-inline float4 motion(const device CoreObject &o, uint id, uint corner, constant CoreView &v) {
+inline float4 motion(const device CoreObject &o, uint corner, constant CoreView &v) {
     if (v.adaptation.z==0.f) return 0;
     int i = route(v);
     const device CoreObject &end = o.later ? *o.later : o;
@@ -1255,7 +1256,7 @@ inline float4 motion(const device CoreObject &o, uint id, uint corner, constant 
     p = natureVertex(end,p,up,v,t);
 #endif
     float4 q = float4x4(skyRow(v,i),skyRow(v,i+1),skyRow(v,i+2),skyRow(v,i+3))*float4(p,1);
-    return float4(q.xy,q.w,float(as_type<half>(ushort(1024+id%30720))));
+    return float4(q.xy,q.w,float(as_type<half>(ushort(1024+o.name))));
 }
 #endif
 
@@ -1355,7 +1356,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
     float4 clip = view.camera*p;
     return {view.room.w>0 ? clip : coreProject(clip), p.xyz,
 #if ASHEN_DAY
-            motion(o,id,i,view),
+            motion(o,i,view),
 #endif
 #if ASHEN_RT
             s > 0.f || casts ? still : p.xyz,
