@@ -134,7 +134,9 @@ def hang(scene,host,t,name):
         rows = rows.copy()
         rows[:,:2,:3] = rows[:,:2,:3]@host.transform.T+host.position
         rows[:,3,:3] = rows[:,3,:3]@host.transform.T
-        rows[:,2,:3] *= dusk(scene)
+        # Lamps of the street go on at dusk. A shop burns the same all day, and by day the eye takes in about a quarter of it.
+        night = dusk(scene)
+        rows[:,2,:3] *= np.where(np.arange(len(rows))<getattr(host.mesh,"posts",0),night,.27*getattr(scene,"world",{}).get("lights",1)+.73*night)[:,None]
         if rows[:,2].any(): scene.glows = [*getattr(scene,"glows",()),*rows]
     from .pictures import panel,playing
     from ashen_core.scene import Instance
@@ -2300,7 +2302,7 @@ class Survey:
         if hour not in self.shone:
             lit = [row for rows in every(partial(beside,hour=hour),self.windows) for row in rows]
             self.shone[hour] = np.concatenate((self.glows,np.reshape(lit,(-1,4,4))))
-        mesh.glows = np.concatenate((self.shone[hour],thrown(mesh.signs)))
+        mesh.glows,mesh.posts = np.concatenate((self.shone[hour],thrown(mesh.signs))),len(self.glows)
         if self.banks or self.wild:
             if self.banks:
                 banks = self.scatter(lens)
