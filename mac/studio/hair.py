@@ -672,7 +672,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
     ink = shades(ink,len(path),rng,.17 if clay else .2,.06 if clay else .025)*tone[:,None]
     if streaks: ink *= 1+streaks*(streaked(path[:,0,0:1])-1)
     if body and len(path)==len(pick): ink *= dark[pick]
-    ink = ink[:,None]*(.31+.56*smooth_(0,.68,u) if clay else .58+.25*smooth_(0,.68,u))*(1-.48*wet)
+    ink = ink[:,None]*(.31+.56*smooth_(0,.68,u) if clay else .5+.1*smooth_(0,.68,u))*(1-.48*wet)
     width = .011*(56000/ribs)**(.82 if j<2 else .68)*h.get("density",1)*h.get("thickness",1)
     if clay: width = min(width,.075)
     f = ribbons(path,width*wide*rng.uniform(.68,1.35,len(wide)),ink,taper=(.12 if bun or gather else .52,1,.94,.64,.03+.44*blunt),
