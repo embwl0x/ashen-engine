@@ -166,10 +166,12 @@ def tailor(w,b,j,head,names):
     depth = max([3]+[q.get("neck",3) for q in tops])
     show = fingers|((z>top-(depth+2)*scale)&(abs(points[:,0])<.57*np.ptp(points[b.ring,0])))
     if not sleeve: show |= core&(z>shoulder-5*scale)
-    # An open jacket covers no chest.
-    if not any(q.get("top",140)>=135 and q.get("opening",0)<2.5 for q in tops): show |= core&(z>waist-8*scale)
+    # An open jacket covers no chest, and a closed top slides up over the belly when the arms go up.
+    covered = any(q.get("top",140)>=135 and q.get("opening",0)<2.5 for q in tops)
+    belly = core&(z>waist-8*scale)&(z<(waist+16*scale if covered else np.inf))
+    show |= belly
     show[b.ring] = True
-    under = np.zeros(len(points))
+    under = belly*covered*.5*scale
     for d,suffix in sides:
         arm,elbow,wrist = (at[k+suffix] for k in ("upperarm","lowerarm","hand"))
         reach = np.linalg.norm(elbow-arm)+np.linalg.norm(wrist-elbow)
