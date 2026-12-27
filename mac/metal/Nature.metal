@@ -1893,7 +1893,7 @@ inline float3 natWetGlassNormal(float3 n, float3 p, float t, float foot, float r
 
 // People, a town and a grown or painted surface take nearly all the room the compiler has, so the weather on them
 // shares one noise.
-#if (ASHEN_MATTER || ASHEN_CITY || ASHEN_FOLK) && !ASHEN_GL
+#if !ASHEN_GL && (ASHEN_MATTER || ASHEN_CITY || ASHEN_FOLK)
 __attribute__((noinline)) static float natGrain(float3 p) { return coreGrain(p); }
 #else
 #define natGrain coreGrain
@@ -2080,7 +2080,7 @@ WHOLE inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, fl
     }
 #endif
     float snowCover = view.climate.w, rainWet = view.climate.z;
-    bool road = false;                  // citySurface knows how water lies on road and pavement. Only the rings are drawn here
+    bool road = false;                  // citySurface knows how water and snow lie on road and pavement. Only the rings are drawn here
 #if ASHEN_CITY
     int part = int(round(abs(finishIn.z)*128.f))&15;
     road = part<2 || (part==6 && n.z>.7f);
@@ -2090,7 +2090,7 @@ WHOLE inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, fl
     float2 wWind = view.climate.xy;
 
     // Settled snow: thick rounded caps on roofs, ledges, edges and branches, corner drifts, and fire-melt clearings.
-    if (snowCover>.001f && !isOcean && !figure && transmission<.05f) {
+    if (snowCover>.001f && !road && !isOcean && !figure && transmission<.05f) {
         float driftN = .54f*natGrain(p*1.05f+float3(4.1f,2.3f,0.f))+.30f*natGrain(p*3.2f+11.f)+.16f*natGrain(p*10.5f+23.f);
         float shelter = 1.f, corner = 0.f, ledgeBank = 0.f;
         float3 driftPush = float3(0.f);
