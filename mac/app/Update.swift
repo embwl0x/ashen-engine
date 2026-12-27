@@ -89,7 +89,7 @@ enum Update {
                 }
                 guard let folder = try? Engine.unpack(file.path, beside: here.path) else { throw Trouble("The download did not arrive whole.") }
                 let fresh = URL(fileURLWithPath: folder+"/Ashen.app")
-                do { try check(fresh) } catch { try? FileManager.default.removeItem(atPath: folder); throw error }
+                guard isOurs(fresh) else { try? FileManager.default.removeItem(atPath: folder); throw Trouble("The download is not the Ashen it should be, so it was thrown away.") }
                 return fresh
             }
             DispatchQueue.main.async { watch = nil; done(made) }
@@ -131,16 +131,16 @@ enum Update {
         }
     }
 
-    /// The new app has to be whole, signed by whoever signed this one, and newer.
-    private static func check(_ app: URL) throws {
+    /// Whether an app is whole, signed by whoever signed this one, and newer, or as new.
+    static func isOurs(_ app: URL, orSame: Bool = false) -> Bool {
         var me: SecCode?, mine: SecStaticCode?, rule: SecRequirement?, fresh: SecStaticCode?
         let strict = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate | kSecCSCheckNestedCode)
         guard SecCodeCopySelf([], &me) == errSecSuccess, let me, SecCodeCopyStaticCode(me, [], &mine) == errSecSuccess, let mine,
               SecCodeCopyDesignatedRequirement(mine, [], &rule) == errSecSuccess, let rule,
               SecStaticCodeCreateWithPath(app as CFURL, [], &fresh) == errSecSuccess, let fresh,
               SecStaticCodeCheckValidity(fresh, strict, rule) == errSecSuccess,
-              let version = Bundle(url: app)?.object(forInfoDictionaryKey: "AshenEngine") as? String, version > Engine.version ?? ""
-        else { throw Trouble("The download is not the Ashen it should be, so it was thrown away.") }
+              let version = Bundle(url: app)?.object(forInfoDictionaryKey: "AshenEngine") as? String else { return false }
+        return version > Engine.version ?? "" || orSame && version == Engine.version
     }
 }
 
