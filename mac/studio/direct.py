@@ -16,7 +16,7 @@ from .act import ALONE, Shown
 from .later import Posed, finish
 from .hand import Door, among, laid_out, part_of, unknown
 from . import live
-from .scene import Shot, Surface, bulb, illuminate, world, glow, whole_view, one_piece
+from .scene import Shot, Surface, bulb, illuminate, outdoors, world, glow, whole_view, one_piece
 from .world import geometry, settle, Sparks
 from . import dynamics
 from .crew import each
@@ -76,6 +76,7 @@ class Stage:
         self.scene = Scene(surface_time=t)
         self.scene.actions = {}
         self.sky, self.climate, self.local = {}, None, {}
+        self.town = False
         self.unsaid = None                              # what only a hand has said about the sky
         self.first_sun = self.scene.sun = Sun()
         self.meshes = {}
@@ -380,6 +381,7 @@ class Stage:
 
     def _resolve(self):
         self.scene.outdoors = self.climate is not None
+        if self.town and self.climate is None: self.sky = outdoors(self.sky)
         state = world(self.climate,self.sky,t=self.t,local=self.local)
         illuminate(self.scene,self.sky,state)
         return state
@@ -805,7 +807,8 @@ class Stage:
         change = {k:v for k,v in dict(bustle=bustle,people=people,wet=wet,snow=snow).items() if v is not None}
         if isinstance(town,dict) and "years" in town: change["years"] = town["years"]
         self.local.update(change)
-        state = self._resolve() if change else self.world()
+        self.town, told = True, self.sky
+        state = self._resolve() if change or (self.climate is None and outdoors(told) is not told) else self.world()
         mesh = city(size,height,seed,traffic,wet,snow,square,blocks,town,ground,self._wares() if town or blocks else (),lens,state,
                     self.scene.passage(name or f"item{len(self.meshes)}") if hasattr(self.scene,"passage") else None,bool(getattr(self.scene,"still",False)))
         if mesh.land: one.mesh = self.meshes[key] = mesh.land

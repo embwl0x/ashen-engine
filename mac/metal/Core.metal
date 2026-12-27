@@ -5262,7 +5262,8 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         }
         if (view.adaptation.x>0.f) {
             float3 glow = townLight(p,view);
-            veil += glow*((1.f-throughAir)*2.f+.045f*diffuse*throughAir);
+            // Thick fog lets the lamps of the next street through no more than their own.
+            veil += glow*((1.f-throughAir)*(2.f/(1.f+view.horizonAndFog.w*800.f))+.045f*diffuse*throughAir);
         }
         if (view.weather.x>0.f) {
             CoreAir cloud = coreCloud(view.eyeAndPlane.xyz,-v,length(eyeVector),view,false);
