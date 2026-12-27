@@ -11,6 +11,7 @@ from scipy.spatial import cKDTree
 
 from . import clay, ways
 from .crew import every, once
+from .once import lasting
 from .schema import Problem
 from . import cast as players
 from .sculpt import Figure, norm, rotate
@@ -166,13 +167,14 @@ def dyes(rng,n):
 
 
 class Crowd:
-    def __init__(self, item, blocks=None,wind=(0,0)):
+    def __init__(self, item, blocks=None,wind=(0,0),files=None,among=None):
         rng = np.random.default_rng(item.get("seed",0))
         n = self.count = item.get("count",len(item.get("places",())) or 40)
         self.lanes, self.toward = [], {}
         self.base = np.zeros((n,4))
         together = self.together = min(n,item.get("together",1))
-        if "path" in item:
+        if files is not None: self.lanes = files
+        elif "path" in item:
             self.lanes = list(road(item["path"],item.get("width",3.6),n,rng,blocks,together))
         elif "places" in item:
             for i,p in enumerate(item["places"]): self.base[i,:len(p)] = p
@@ -227,10 +229,20 @@ class Crowd:
         if together>1:
             pace[:] = 1.16
             beats = (np.arange(n)//together)%2
-        self.speed, self.groups = np.zeros(n), []
+        self.speed, self.groups = pace.copy(), []
         groups, change = {}, item.get("except",{})
+        self.fixed = [int(k) for k,v in change.items() if v and "position" in v]
+        self.headings = [int(k) for k,v in change.items() if v and "heading" in v]
+        self.straight = self.fixed if self.lanes else slice(None)
+        self.looks = looks
+        if among is not None:
+            near = [*among,self]
+            moments = [np.concatenate([q.places(t,np.eye(3)[None],np.zeros((1,3)),None)[0][0,:,:2] for q in near]) for t in (0,3,6)]
+            self.looks,self.dyes = once(apart,moments,*(np.concatenate([getattr(q,k) for q in near]) for k in ("looks","dyes")),
+                                        sum(q.count for q in among),item.get("seed",0),"who" in item)
+            looks,self.dyes = self.looks,self.dyes.copy()
         self.present = np.ones(n,bool)
-        self.gaze,self.seeds = {},{}
+        self.gaze,self.seeds,known = {},{},{}
         seed = item.get("seed",0)
         sizes = rng.uniform(.962,1.038,n)
         for i in range(n):
@@ -248,8 +260,12 @@ class Crowd:
                 if value is who and isinstance(who,dict): value = actor(who)
                 base = int(who) if isinstance(who,int) else i%len(WARDROBE)
                 one = value.get("like") if isinstance(value,dict) else value
-                if isinstance(one,int): self.dyes[i] = dyes(np.random.default_rng([one,43]),1)[0]     # a numbered person keeps these clothes wherever they stand
-                w,height = players.dressed(value,i,base,self.dyes[i],rng,seed+i)
+                # A numbered person keeps these clothes wherever they stand. In a street only the hair goes with the number.
+                if isinstance(one,int): self.dyes[i,0 if among is None else 3:] = dyes(np.random.default_rng([one,43]),1)[0,0 if among is None else 3:]
+                # All with one number are dressed alike, so a full street dresses each number once.
+                if (number:=value if isinstance(value,int) else None) in known: w,height,self.dyes[i,3] = known[number]
+                else: w,height = players.dressed(value,i,base,self.dyes[i],rng,seed+i)
+                if number is not None: known[number] = w,height,self.dyes[i,3]
                 if "look" in w: self.gaze[i] = w["look"]
                 if cast is WARDROBE and "who" not in item and "who" not in q and "cast" not in q:
                     self.seeds[i] = seed+i
@@ -295,9 +311,6 @@ class Crowd:
                 face = np.degrees(np.arctan2(dx,-dy))
                 for k,angle in zip(chat,face):
                     if "heading" not in change.get(str(k),{}): self.base[k,3] = angle
-        self.fixed = [int(k) for k,v in change.items() if v and "position" in v]
-        self.headings = [int(k) for k,v in change.items() if v and "heading" in v]
-        self.straight = self.fixed if self.lanes else slice(None)
         self.batches = self.lens = None
         self.look = any(m in ("walk","run","talk") for m in moves) and n>1
 
@@ -510,6 +523,36 @@ class Crowd:
         return out
 
 
+@lasting
+def apart(moments,looks,ink,first,seed,clothed):
+    """Give each from the first on a look and dyes unlike those of whoever is near them at one of the moments. The nearer two are,
+    the less they share. Who wears what a costume says differs in dye and in body."""
+    rng = np.random.default_rng([seed,89])
+    pairs = []
+    for at in moments:
+        i,j = np.sort(cKDTree(at).query_pairs(11,output_type="ndarray"),1).T
+        pairs.append((i,j,1/(1+((at[i]-at[j])**2).sum(1)/16)))
+    i,j,w = map(np.concatenate,zip(*pairs))
+    order = np.argsort(j,kind="stable")
+    i,w,ends = i[order],w[order],np.searchsorted(j[order],np.arange(len(looks)+1))
+    wear = [{str(g) for g in p["wear"]} for p in players.PEOPLE]
+    head = np.array([[p["hair"]["length"]/6,2*p["male"],p["height"]*9] for p in players.PEOPLE])
+    like = np.array([[len(a&b)/len(a|b) for b in wear] for a in wear])*.6+.4*np.exp(-np.abs(head[:,None]-head).sum(2))
+    rgb = lambda v: np.stack([v>>k&255 for k in (16,8,0)],-1)/255
+    looks,ink = looks.copy(),ink.copy()
+    seen = rgb(ink[:,:2])
+    for k in range(first,len(looks)):
+        near,close = i[ends[k]:ends[k+1]],w[ends[k]:ends[k+1]]
+        if not len(near): continue
+        tries = dyes(rng,12)
+        hue = np.clip(1-4*np.linalg.norm(rgb(tries[:,:2])[:,None]-seen[near],axis=3),0,1)@[.75,.25]
+        cost = np.tensordot(close,((0 if clothed else like[looks[near]][:,:,None])+hue.T[:,None])**2,1)
+        look,dye = np.unravel_index(np.argmin(cost+rng.uniform(0,.02,cost.shape)),cost.shape)
+        if not clothed: looks[k] = look
+        ink[k],seen[k] = tries[dye],rgb(tries[dye,:2])
+    return looks[first:],ink[first:]
+
+
 def company(options,name,wind):
     """The same people for every frame. `name` keeps two alike crowds apart, which may be seen from different distances."""
     return once(gathered,options,name,wind)
@@ -530,7 +573,7 @@ def streets(mesh,density,seed,cold,wind):
     return mine[density,seed][1]
 
 
-def strolling(mesh,density,seed,cold,wind,blocks=None):
+def strolling(mesh,density,seed,cold,wind,blocks=None,among=()):
     """Each set of four lamp posts gives one block. Stay between the trees and the shop fronts. Blocks gives the one of each person."""
     posts = next(group for k,group in mesh.street if k=="posts")
     centres = posts.records[::4,3:12:4]
@@ -555,7 +598,7 @@ def strolling(mesh,density,seed,cold,wind,blocks=None):
     talk = np.column_stack((np.einsum("nij,nj->ni",ways.spin(angle),spot),angle+np.tile([215,35],len(corners))))
     item = dict(count=n,path=path+[path[0]],width=1.85,seed=seed)
     if cold: item["who"] = "winter"
-    return Crowd(item,(offset,talk),wind)
+    return Crowd(item,(offset,talk),wind,among=among)
 
 
 def source(name):

@@ -418,7 +418,7 @@ def busiest(b):
 @lru_cache(maxsize=6)
 def walkers(mesh,density,seed,cold,wind):
     """Everybody of the busiest hour, on which pavement each walks and which number each has there."""
-    from .crowd import Crowd,road,strolling
+    from .crowd import Crowd,road,streets,strolling
     rng = np.random.default_rng(seed)
     counts,room = np.ceil(busiest(mesh)*density),frontage(mesh)[1]/1.35       # no more than have room to walk
     for i,(_,_,beside,*_) in enumerate(mesh.walks if mesh.lines else ()):
@@ -428,25 +428,30 @@ def walkers(mesh,density,seed,cold,wind):
     if not n: return
     own = np.repeat(np.arange(len(counts)),counts)
     die = ((np.arange(n)-np.repeat(np.cumsum(counts)-counts,counts))*GOLD+.37)%1
-    if not mesh.lines: return strolling(mesh,1,seed,cold,wind,own),own,die
-    item = dict(**mesh.walkers,count=int(n),seed=seed,path=[[0,0],[int(n)*2,0]])
-    if cold and "cast" not in item: item.setdefault("who","winter")
-    people = Crowd(item,wind=wind)
-    people.lanes = []
-    own_side = np.random.default_rng([seed,71]).uniform(-.17,.17,n)
     waiting = lingering(mesh,density,seed,cold,wind)
+    among = [waiting[0]] if waiting else []
+    if not mesh.lines: return strolling(mesh,1,seed,cold,wind,own,[*among,streets(mesh,density,seed,cold,wind)]),own,die
+    item = dict(**mesh.walkers,count=int(n),seed=seed)
+    if cold and "cast" not in item: item.setdefault("who","winter")
+    lanes,own_side = [],np.random.default_rng([seed,71]).uniform(-.17,.17,n)
     first,rows,posts = 0,np.zeros((n,7)),[]
-    for i,((p,*_,broad),count) in enumerate(zip(mesh.walks,counts)):
+    for i,((p,room,*_,broad),count) in enumerate(zip(mesh.walks,counts)):
         if count:
-            for ids,q,d,a,start,sign,closed in road(p,broad,count,rng):
+            files = list(road(p,broad,count,rng))
+            for ids,q,d,a,start,sign,closed in files:
                 # Anywhere there is room, so that they bunch and leave gaps and do not queue.
                 slots = max(len(ids),int(d[-1]/.95))
                 start = (np.sort(rng.choice(slots,len(ids),replace=False))+.5+rng.uniform(-.05,.05,len(ids)))*d[-1]/slots
-                people.lanes.append((first+ids,q,d,a,start,sign,closed))
+                way = np.full(len(ids),sign)
+                if len(files)==1 and room:
+                    # Where only one has room they still come from both ends, and keep to their right.
+                    way = np.where(rng.random(len(ids))<.5,1,-1)
+                    own_side[first+ids] -= .1
+                lanes.extend((first+ids[way==s],q,d,a,start[way==s],s,closed) for s in (1,-1) if (way==s).any())
                 across = np.stack((np.cos(a),np.sin(a)),1)
                 shift = (q[0,:2]-p[0,:2])@across[0]
-                rows[first+ids] = np.column_stack((np.full(len(ids),i),start,np.full(len(ids),sign),np.full(len(ids),d[-1]),
-                                                   np.full(len(ids),shift),shift+sign*own_side[first+ids],np.full(len(ids),broad/2)))
+                rows[first+ids] = np.column_stack((np.full(len(ids),i),start,way,np.full(len(ids),d[-1]),
+                                                   np.full(len(ids),shift),shift+way*own_side[first+ids],np.full(len(ids),broad/2)))
             if waiting:
                 u = np.arange(0,d[-1],.25)
                 far,k = cKDTree(np.stack([np.interp(u,d,v) for v in q[:,:2].T],1)).query(waiting[0].base[:,:2],distance_upper_bound=3)
@@ -454,13 +459,14 @@ def walkers(mesh,density,seed,cold,wind):
                     side = (spot-[np.interp(u[k],d,v) for v in q[:,:2].T])@[np.interp(u[k],d,v) for v in across.T]
                     posts.append((i,u[k]/d[-1],shift+side))
             first += count
+    people = Crowd(item,wind=wind,files=lanes,among=among)
     people.aside = passing(people.speed,rows,np.reshape(posts,(-1,3)))
     return people,own,die
 
 
 def passing(speed,rows,posts):
-    """How far beside their lines people walk at a time. Two who come abreast make room for each other, and all go round those who
-    stand. Whoever is at home at this hour counts as well, so that nobody jumps when they come out."""
+    """How far beside their lines people walk at a time. Two who come abreast make room for each other, two who meet do so earlier and
+    each to their right, and all go round those who stand. Whoever is at home at this hour counts as well, so that nobody jumps when they come out."""
     street,start,sign,long,shift,rest,half = rows.T
     n,ease = len(rows),lambda x: np.clip(x,0,1)**2*(3-2*np.clip(x,0,1))
     whole = np.zeros(int(max(street))+1)
@@ -470,11 +476,14 @@ def passing(speed,rows,posts):
         u = (start+sign*t*speed)/long%1
         end = ease(np.minimum(u,1-u)*long/3)                  # at the ends of a street they come and go
         u = np.concatenate((u*whole[street.astype(int)]+1e4*street,fixed))
-        i,j = np.sort(cKDTree(u[:,None]).query_pairs(3.2,output_type="ndarray"),1).T
-        far,both,post = abs(u[i]-u[j]),j<n,(i<n)&(j>=n)
+        i,j = np.sort(cKDTree(u[:,None]).query_pairs(6,output_type="ndarray"),1).T
+        far = abs(u[i]-u[j])
+        both,post = j<n,(i<n)&(j>=n)&(far<3.2)
         a,b = i[both],j[both]
         gap = rest[a]-rest[b]
-        push = .5*np.maximum(0,.62-abs(gap))*np.where(gap<0,-1,1)*ease((1.9-far[both])/1.5)*end[a]*end[b]
+        meet = sign[a]!=sign[b]
+        way = np.where(meet&(abs(gap)<.15),-sign[a],np.where(gap<0,-1,1))
+        push = .5*np.maximum(0,.62-gap*way)*way*ease(np.where(meet,(6-far[both])/4.4,(1.9-far[both])/1.5))*end[a]*end[b]
         y = rest+np.bincount(a,push,n)-np.bincount(b,push,n)
         y = np.clip(y,-half,half)
         a,side = i[post],posts[j[post]-n,2]
@@ -522,7 +531,7 @@ def lingering(mesh,density,seed,cold,wind):
     if not places: return
     item = dict(places=places,do=["talk","talk","idle"],seed=seed+5)
     if cold: item["who"] = "winter"
-    return Crowd(item,wind=wind),np.array(own),np.array(number)
+    return Crowd(item,wind=wind,among=()),np.array(own),np.array(number)
 
 
 def pavement(scene,host,t,name,seed,eye,fov,pixels=1080):
