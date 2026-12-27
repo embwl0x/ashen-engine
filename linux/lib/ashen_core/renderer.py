@@ -49,7 +49,7 @@ FILM = {"integrate": ("screen.vert", "integrate.frag"), "highlights": ("screen.v
 SCREEN = {"light": ("screen.vert", "light.frag"), "ao": ("screen.vert", "ao.frag"), "ssr": ("screen.vert", "ssr.frag"),
           "gi": ("screen.vert", "gi.frag"), "compose": ("screen.vert", "compose.frag")}
 LOOKING = "thickness", "trace", "ground", "looking"  # what a surface needs to look at the picture without it
-SHARED = {"ssr.frag": ("trace",), "gi.frag": ("trace",), "compose.frag": ("trace", "ground"), "air.frag": ("shadows",), "surface.frag": ("shadows", *LOOKING)}
+SHARED = {"ssr.frag": ("trace",), "gi.frag": ("trace",), "compose.frag": ("trace", "ground"), "air.frag": ("shadows",), "surface.frag": ("shadows", "living", *LOOKING)}
 LAMPS, ROW, ROWS = 64, 8, 6  # lamps in a scene, and the lamp maps in one picture
 # Where CoreView keeps what follows the Metal rows it starts with. From `origin` on it is relative to the camera.
 AT = SimpleNamespace(room=22, level=23, lamps=29, shade=29 + 4 * LAMPS)
@@ -90,7 +90,7 @@ def sections(source, kind=()):
             lines.append(line)
     if name:
         parts[name] = "\n".join(lines) + "\n"
-    missing = {"prelude", "fragment", "shadows", *LOOKING} | {s for pair in (*PROGRAMS.values(), *EXTRA.values()) for s in pair}
+    missing = {"prelude", "fragment", "shadows", "living", *LOOKING} | {s for pair in (*PROGRAMS.values(), *EXTRA.values()) for s in pair}
     if "screen" in kind:
         missing |= {s for pair in SCREEN.values() for s in pair}
     if "film" in kind:
@@ -118,6 +118,8 @@ def stage_source(parts, stage, defines=None):
     if stage.endswith(".frag"):
         text += parts["fragment"]
     for name in SHARED.get(stage, ()):
+        if name == "living" and not (defines and defines.get("ASHEN_LIFE")):
+            continue
         if not (name in LOOKING and stage == "surface.frag" and defines and defines["ASHEN_SCREEN"]):
             text += parts[name]
     text += parts[stage]
@@ -400,6 +402,12 @@ def _bounds(vertices, starts):
     return low, high
 
 
+def alive(mesh):
+    """Which code lights a surface: 1 for skin, 2 for an eye, 3 for hair and 4 for cloth, or 0 for all others."""
+    kind = getattr(mesh, "alive", 0)
+    return int(kind) - 8 if 9 <= kind <= 12 else 0
+
+
 def _runs(chosen, starts, sizes, most=0, eligible=None):
     """Vertex ranges of chosen parts. Only bridge gaps containing eligible parts."""
     at = np.flatnonzero(np.diff(np.r_[False, chosen, False].astype(np.int8)))
@@ -623,7 +631,7 @@ class Renderer:
         self._blocks = {}
         self._geometry_key = self._packed = self._loaded = self._sunlit = self._lamplit = self._seen = None
         self._turns = (None,)                            # the maps each lamp needs, and which lamps share them
-        self._kept = {}                                  # memory that a moving sculpture fills again with every pose
+        self._kept, self._refilled = {}, {}              # memory that a moving sculpture fills again with every pose
         self._paints = {}
         self._pictures = {}
         self._samplers = {}
@@ -659,6 +667,7 @@ class Renderer:
             self.lamp_maps = None
             self._resources.callback(self._uploads.close)
             self._resources.callback(self._keep_blocks, {})
+            self._resources.callback(lambda: [buffer.release() for buffer in self._refilled.values()])
             limit = ctx.info["GL_MAX_TEXTURE_SIZE"]
             self._shadow = shadow_size = min(shadow_size, limit // 3)      # three of its maps lie side by side
             if max(width, height) > limit:
@@ -930,7 +939,8 @@ class Renderer:
 
     def _program(self, name, vertex=None, fragment=None):
         """One pass's program, built when a scene needs it. "surface paint" is the surface with a picture on it
-        and "surface glass" the one film draws glass with, for the screen-space modes."""
+        and "surface glass" the one film draws glass with, for the screen-space modes. "surface life 1" to 4 are the skin,
+        the eyes, the hair and the cloth of a sculpture."""
         if name not in self.programs:
             if vertex is None:
                 vertex, fragment = (PROGRAMS | EXTRA)[name.split()[0]]
@@ -940,6 +950,7 @@ class Renderer:
             defines["ASHEN_GROW"] = "grow" in name
             defines["ASHEN_CITY"] = "city" in name
             defines["ASHEN_NATURE"] = "nature" in name
+            defines["ASHEN_LIFE"] = int(name.split("life ")[1][0]) if "life" in name else 0
             if "glass" in name:
                 defines["ASHEN_SCREEN"] = False
             if name == "post" and self._builtin_finish:
@@ -1384,6 +1395,11 @@ class Renderer:
         geometry.errors = _position_errors(items[:len(moving)], each, vertices)
         geometry.batches = batches
         geometry.corrected = geometry.errors is not None or any(b.corrected for b in batches)
+        geometry.life = {}
+        if any(alive(item.mesh) for item, _ in items):
+            kinds = np.repeat([alive(item.mesh) if paint is None else 0 for (item, _), paint in zip(items, paints)], counts)
+            geometry.life = {kind: kinds == kind for kind in np.unique(kinds[kinds > 0]).tolist()}
+        geometry.still = fill.still
         self._geometry_key, self._packed = key, geometry if stamp is not None else None
         geometry.glass_levels, geometry.picture_levels = glass_levels, picture_levels
         return geometry
@@ -1565,7 +1581,7 @@ class Renderer:
         # Keep them until all VAOs succeed so a failed upload can be retried.
         vertices, extra = geometry.vertices, geometry.extra
         if len(vertices):
-            buffer = own(ctx.buffer(vertices))
+            buffer = self._refill("vertices", vertices) if geometry.life else own(ctx.buffer(vertices))
             # GLSL can optimise out any input unused by the shot (e.g. tag
             # without a SURFACE hook). Keep its slot in the packed stride.
             more = [one for one, used in ((DATA, geometry.data), ((" 4f",("substance",)), geometry.matter is not None), (LOCAL, geometry.local)) if used]
@@ -1576,9 +1592,11 @@ class Renderer:
             for offsets in geometry.strands:
                 correction.append((own(ctx.buffer(offsets)), "3f", "strandOffset"))
             content = [(buffer, layout, *names)] + correction
+            still = [(self._refill("still", geometry.still), "4f", "still")] if geometry.life else []
             late = geometry.glass | geometry.light | geometry.smoky if self._screen else None
             for name, mask in (("surface", None), ("surface city", geometry.city), ("surface land", geometry.land),
-                               ("surface matter", geometry.matter), ("surface grow", geometry.grow)):
+                               ("surface matter", geometry.matter), ("surface grow", geometry.grow),
+                               *((f"surface life {kind}", mask) for kind, mask in geometry.life.items())):
                 if name != "surface" and mask is None:
                     continue
                 suffixes = ["", " nature"] if geometry.nature else [""]
@@ -1587,7 +1605,7 @@ class Renderer:
                 for suffix in suffixes:
                     if name == "surface" and not suffix:
                         continue
-                    self._vaos[name+suffix] = own(ctx.vertex_array(self._program(name+suffix), content, skip_errors=True))
+                    self._vaos[name+suffix] = own(ctx.vertex_array(self._program(name+suffix), content + (still if "life" in name else []), skip_errors=True))
             if geometry.grow is not None:
                 self._vaos["caster grow"] = own(ctx.vertex_array(self._program("caster grow"), content, skip_errors=True))
             if geometry.glass.any():
@@ -1613,9 +1631,20 @@ class Renderer:
                         self._vaos["surface paint nature"] = own(ctx.vertex_array(self._program("surface paint nature", "surface.vert", "surface.frag"), content+[(uv_buffer, *fields)], skip_errors=True))
         # A cached pose reuses these GPU buffers. Only the draw ranges,
         # materials and lighting bounds are needed on the CPU from here.
-        geometry.vertices = geometry.extra = geometry.palette = geometry.strands = None
+        geometry.vertices = geometry.extra = geometry.still = geometry.palette = geometry.strands = None
         self._loaded = geometry
         geometry.errors = None
+
+    def _refill(self, name, rows):
+        """A sculpture that moves brings as many rows with every pose. Writing over them takes a third of a new buffer's time."""
+        buffer = self._refilled.get(name)
+        if buffer is None or buffer.size != rows.nbytes:
+            if buffer is not None:
+                buffer.release()
+            buffer = self._refilled[name] = self.ctx.buffer(rows)
+        else:
+            buffer.write(rows)
+        return buffer
 
     def _bind_paint(self, name, paint, suffix=""):
         program = self._program(name+" paint"+suffix)
@@ -1706,7 +1735,8 @@ class Renderer:
             chosen = chosen & ~geometry.grow
             if bridgeable is not None: bridgeable = bridgeable & ~geometry.grow
         if name.startswith("surface"):
-            for program, mask in (("surface city"+suf,geometry.city), ("surface land"+suf,geometry.land), ("surface matter"+suf,geometry.matter)):
+            for program, mask in (("surface city"+suf,geometry.city), ("surface land"+suf,geometry.land), ("surface matter"+suf,geometry.matter),
+                                  *((f"surface life {kind}"+suf,mask) for kind, mask in geometry.life.items())):
                 if mask is None: continue
                 for first, count in _runs(chosen & mask, geometry.starts, geometry.sizes):
                     self._vaos[program].render(vertices=count, first=first)

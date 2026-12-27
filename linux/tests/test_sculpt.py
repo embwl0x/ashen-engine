@@ -133,6 +133,11 @@ class Drawing(Sculpted):
             stage.add(mesh, name=name)
         return stage
 
+    def shoot(self, stage, **options):
+        from ashen_core import Renderer
+        with Renderer(192, 192, 512, 1, **options) as renderer:
+            return renderer.render(stage.scene, stage.view).astype(int), renderer
+
     def test_a_posed_sculpture_is_drawn(self):
         from ashen_core import Renderer
         with Renderer(192, 192, 512, 1) as renderer:
@@ -153,6 +158,58 @@ class Drawing(Sculpted):
             plain = flatten(scene, False, local, optics=True)[0]
             native = flatten(scene, False, local, optics=True, fill=Spread(scene, {}))[0]
             np.testing.assert_allclose(native, plain, atol=2e-6)
+
+    def test_each_look_has_its_own_light(self):
+        from ashen_core.deform import bent
+        for name, mesh in self.posed().items():
+            with self.subTest(part=name):
+                alive = bent(mesh)
+                plain = copy(alive)
+                plain.alive = 0
+                plain.surface = np.array(alive.surface)
+                plain.surface[:, 3:] = .57, 0, 0
+                (a, first), (b, second) = (self.shoot(self.stage({name: m})) for m in (alive, plain))
+                kind = {"skin": 1, "ball": 2, "fur": 3, "collar": 4}.get(name)
+                self.assertEqual([k for k in first.programs if "life" in k], [f"surface life {kind}"] if kind else [])
+                self.assertFalse([k for k in second.programs if "life" in k])
+                self.assertGreater(np.count_nonzero(np.abs(a-b).max(2) > 4), 20)
+
+    def test_strands_face_the_camera(self):
+        # A flat ribbon seen on edge would vanish. Turned to the eye it covers as much from every side.
+        from studio.sculpt import Figure
+        run = np.linspace(.02, .18, 9)
+        p = np.repeat(np.column_stack((run*0, run*0, run)), 2, 0).astype("f4")
+        n = np.tile(np.float32([0, 0, 1]), (18, 1))
+        half = np.tile(np.float32([-.004, .004]), 9)
+        p += np.outer(half, [0, 1, 0]).astype("f4")
+        i = 2*np.arange(8)[:, None] + [0, 1, 2, 2, 1, 3]
+        look = np.column_stack((np.tile(np.float32([.02, .02, .02]), (18, 1)), np.zeros(18), half, np.full(18, -11))).astype("f4")
+        # finish.y is measured along cross(run, y), which is -x here.
+        p[:, 1], p[:, 0] = 0, -half
+        strand = Figure(p, n, look, i.ravel().astype("u4"))
+        strand.alive = 11
+        seen = []
+        for eye in ((0, -.8, .1), (.8, 0, .1), (.55, .55, .1)):
+            stage = self.stage({"strand": strand}, eye)
+            empty = self.stage({}, eye)
+            seen.append(np.count_nonzero(np.abs(self.shoot(stage)[0] - self.shoot(empty)[0]).max(2) > 20))
+        self.assertGreater(min(seen), 300)
+        self.assertLess(max(seen)/min(seen), 1.15)
+
+    def test_lamps_and_later_passes(self):
+        parts = self.posed()
+        lit = self.stage(parts, power=0)
+        dark = self.shoot(lit)[0]
+        lit.lamp((.4, -.5, .3), power=.3, color="#ff4020")
+        warm = self.shoot(lit)[0]
+        gain = (warm - dark).reshape(-1, 3).sum(0)
+        self.assertGreater(gain[0], 20000)
+        self.assertGreater(gain[0], 3*gain[2])
+        for options in (dict(subframes=2, bloom=.05), dict(subframes=2, lighting="gi", gi_samples=1)):
+            with self.subTest(**options):
+                image, renderer = self.shoot(lit, **options)
+                self.assertGreater(image.std(), 5)
+                self.assertEqual(renderer.ctx, None)
 
     def test_too_many_triangles_become_fewer(self):
         from ashen_core import deform
