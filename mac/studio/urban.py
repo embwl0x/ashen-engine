@@ -170,8 +170,13 @@ def fittings(parts):
 
 def keeps(room,hour):
     """Whether somebody is in at this hour."""
-    a,c = room.get("hours",[17,24])
-    return (hour-a)%24<((c-a)%24 or 24)
+    a,c = room.get("hours",[17,24]) or (0,0)          # no hours at all: closed for good
+    return room.get("hours")!=[] and (hour-a)%24<((c-a)%24 or 24)
+
+
+def use_(q):
+    """The row of a room. Whatever has a sign or goods is a shop."""
+    return row(ROOMS,{"like":"shop",**q} if isinstance(q,dict) and q.keys()&{"name","goods"} else q)
 
 
 def tenancy(s,levels,seed):
@@ -193,10 +198,10 @@ def tenancy(s,levels,seed):
         use = uses[min(j,len(uses)-1)]
         if isinstance(use,list):
             if not use: raise ValueError("Give at least one use per floor, or rooms=[] for a bare wall")
-            choices = [q for q in use if "goods" in row(ROOMS,q)]
+            choices = [q for q in use if "goods" in use_(q)]
             use = use[s["lot"]%len(use) if not j and "lot" in s else r.integers(len(use))]
         else: choices = [use]
-        room = row(ROOMS,use)
+        room = use_(use)
         if "goods" in room and not j and not s.get("lift"): room["choices"] = choices
         opened = keeps(room,s["hour"])
         local = dict(heat=heat,technology=tech,density=dense,freedom=freedom,need=1/(1+2*wealth),
@@ -224,7 +229,7 @@ def lets(s,room,path,seed):
     counts = np.maximum(1,np.rint(widths/room.get("bay",s["bay"])).astype(int))
     if "choices" not in room: return widths,counts,[]
     streets = [i for i in s.get("streets",range(len(path))) if i<len(path)]
-    return widths,counts,leases(room["choices"],s.get("trades") or TRADES,counts,streets,s["number"],seed,partial(keeps,hour=s["hour"]))
+    return widths,counts,leases(room["choices"],s.get("trades") or TRADES,counts,streets,s["number"],seed,partial(keeps,hour=s["hour"]),s.get("only",False))
 
 
 def throws(seed,s,xy,turn,z,hour):
@@ -343,7 +348,9 @@ def house(b,seed,s,xy,turn,z,sight):
         # Longer addresses ride in the same slot as the panel coordinate.
         return (TRIM if part==DOOR else part)+damage+128*29, (*np.array(pigment(color))*16777216,code)
     wall,trim,cap = [paint(s[c],s[k]) for c,k in (("color","wall"),("trim","frame"),("cap","tiles"))]
-    dyes = {None:trim,"cap":cap,"panel":paint(s.get("door",s["trim"]),s["frame"],DOOR),
+    # What a joiner makes is wood or paint also where the house around it is stone.
+    sash = s.get("sash",s["frame"])
+    dyes = {None:trim,"cap":cap,"sash":paint(s["trim"],sash),"panel":paint(s.get("door",s["trim"]),sash,DOOR),
             "pane":(PANE+damage,"#a8d2ed"),"shop":(PANE+damage,"#c8b192"),"light":(SIGN,LIGHT),
             "cloth":(AWNING,s.get("awning","#9e402b"))}
     def strip(low,high,look):
@@ -605,7 +612,7 @@ def house(b,seed,s,xy,turn,z,sight):
                         fills = inset(part,board)
                         stands = standing(part,board,spacing,h)>=least and not (fills and painted)
                         mask = (keep&seen if fills or y+m/2<=s["eaves"] else keep) if stands else close
-                        dye = part.get("color",look[0] if look else None)
+                        dye = part.get("color",look[0] if look else None) or part.get("ink")
                         if shops and dye=="shop": mask = mask&~shown           # the room itself is there
                         if not some(mask): continue
                         u,v,place,width = along[mask],out[mask],at[mask],span[mask]
@@ -825,7 +832,7 @@ class Blocks:
     def objects(self,part,at,u,v,lo,width,h):
         name = part["object"]
         if name not in self.models: raise ValueError(f"Add {name} before this building or use a part such as window")
-        model = self.models[name]
+        model,ink = self.models[name]
         p = model.positions
         q = (p-(p.max(0)+p.min(0))*.5)/max(.0001,np.ptp(p,0).max())*part.get("size",1)
         q = q[np.asarray(getattr(model,"corners",np.arange(len(q)))).reshape(-1,3)[:,[0,1,2,2]]]
@@ -833,7 +840,7 @@ class Blocks:
             points = q.copy()
             points[:,:,:2] = mid+c*part.get("out",.2)+q[:,:,:2]@np.array([a,-c])
             points[:,:,2] += lo+h*part.get("up",.5)
-            self.faces.append((points,TRIM,part.get("color","#ac937e"),self.dice))
+            self.faces.append((points,TRIM,part.get("color",ink),self.dice))
 
     def mark(self,name):
         self.marks.append((len(self.boxes),len(self.faces),name))
@@ -1036,11 +1043,12 @@ def tower(height=None,width=None,depth=None,style="glass",color=None,seed=0,mode
     settings = dict(like=style) if isinstance(style,str) else dict(style)
     if sign is not None: settings["sign"] = sign
     if stack is not None: settings["stack"] = stack
+    settings.setdefault("only",True)                       # whoever asks for one house knows who lives there
     style = json.dumps(settings)
     asked = height,width,depth,style,color,seed
     rule,_,_ = planned(*asked)
     seen = sight(lens,rule.get("hour",19),*shape(rule,(0,0),0,0))
-    return raised(asked,tuple((k,m) for k,m in models if json.dumps(k) in style),seen)
+    return raised(asked,tuple(q for q in models if json.dumps(q[0]) in style),seen)
 
 
 @lru_cache(maxsize=32)
@@ -1056,7 +1064,7 @@ def planned(height,width,depth,style,color,seed):
 @lru_cache(maxsize=32)
 def raised(asked,models,seen):
     rule,dice,seed = planned(*asked)
-    b = Blocks(models=dict(models))
+    b = Blocks(models={k:q for k,*q in models})
     b.dice = dice
     house(b,seed,rule,(0,0),0,0,seen)
     mesh = b.mesh(0)
@@ -1253,7 +1261,7 @@ def city(size=None,height=None,seed=0,traffic=1,wet=False,snow=False,square=Fals
     if "years" in rule and "reasons" in rule: rule["years"] = round(rule["years"])
     # Only meshes named by a part can change this street as the cast moves.
     changes,settlement = json.dumps(blocks or {}),json.dumps(rule)
-    models = tuple((k,m) for k,m in models if json.dumps(k) in changes+settlement)
+    models = tuple(q for q in models if json.dumps(q[0]) in changes+settlement)
     if state and state["years"]>=0 and rule and not rule.get("grid"): traffic *= state["traffic"]
     size = size or rule.get("size",120 if town is not None else 720)
     town = once(survey,size,height or rule.get("height",190),seed,traffic,wet or rule.get("wet",False),snow,square,
@@ -1905,7 +1913,8 @@ def plots(b,s,lines,edits,ground,seed,size):
                         style = shore[r.integers(len(shore))]
                         if not style: continue
                 height = change.get("height",None if grid else s.get("height"))
-                fields_ = {k:v for source in (s,change) for k,v in source.items() if k in LIFE or k in ("age","abandoned","broken","grown","years","sign","stack","trades")}
+                fields_ = {k:v for source in (s,change) for k,v in source.items() if k in LIFE or k in ("age","abandoned","broken","grown","years","sign","stack","trades","only")}
+                if change.keys()&{"rooms","trades"}: fields_["only"] = change.get("only",True)
                 if growing:
                     value = rank.get(address,0)
                     born = 0 if change else 145*value**1.43
@@ -2316,7 +2325,7 @@ def survey(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,mo
     s,edits = json.loads(settlement),json.loads(changes)
     if traffic<0: raise ValueError("Give traffic a nonnegative density")
     r = np.random.default_rng(seed)
-    b = Blocks(models=dict(models))
+    b = Blocks(models={k:q for k,*q in models})
     origin = np.zeros(3)
     if ground and not callable(ground) and hasattr(ground[0],"axes"):
         origin = landing(*ground)
@@ -2353,7 +2362,7 @@ def survey(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,mo
                 radius = np.hypot(x,y)/size
                 h = max(12,min(height,height*r.uniform(.24,1.12)*np.exp(-6.1*radius**2)))
                 address = f"{i},{j}"
-                change = {k:v for k,v in s.items() if (k in LIFE or k in ("style","plots","paving","years","age","grown","abandoned","broken","sign","stack","trades")) and v!=TOWNS["city"].get(k)}
+                change = {k:v for k,v in s.items() if (k in LIFE or k in ("style","plots","paving","years","age","grown","abandoned","broken","sign","stack","trades","only")) and v!=TOWNS["city"].get(k)}
                 change.update(district(edits.pop(address,{})))
                 lots = {k:district(edits.pop(k)) for k in list(edits) if k.startswith(address+"/")}
                 local = np.random.default_rng(change.pop("seed",r.integers(2**32)))
