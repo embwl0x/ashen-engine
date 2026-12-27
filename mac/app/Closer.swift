@@ -67,10 +67,10 @@ final class Closer {
 
     /// Nobody waits for it any more. Whatever runs ends, and nothing is asked again.
     func stop() {
-        lock.lock(); next += 1; over = true; let pid = pid; lock.unlock()
-        if pid > 0 { kill(pid, SIGKILL) }
+        lock.lock(); next += 1; over = true; let run = helper; lock.unlock()
+        run?.end()
     }
-    private var over = false, pid: Int32 = 0           // under the lock, because the queue waits for an answer meanwhile
+    private var over = false, helper: Process?         // under the lock, because the queue waits for an answer meanwhile
     private var isOver: Bool { lock.lock(); defer { lock.unlock() }; return over }
 
     private func out() -> String { count += 1; return Library.cache.appendingPathComponent("closer-\(count % 2).jpg").path }
@@ -84,7 +84,7 @@ final class Closer {
             if run?.isRunning != true || root != self.root { start(root) }
             guard let answers else { return [:] }
             if put(line, until), let said = hear(answers, until) { return (try? JSONSerialization.jsonObject(with: said)) as? [String: Any] ?? [:] }
-            if let run, run.isRunning { kill(run.processIdentifier, SIGKILL) }
+            run?.end()
             run = nil
             if Date() >= until { return [:] }
         }
@@ -129,8 +129,8 @@ final class Closer {
         self.run = nil; pipe = nil; answers = nil
         do { try run.run() } catch { return }
         self.run = run; pipe = ask; questions = to; answers = say.fileHandleForReading
-        lock.lock(); pid = run.processIdentifier; let late = over; lock.unlock()
-        if late { kill(run.processIdentifier, SIGKILL) }
+        lock.lock(); helper = run; let late = over; lock.unlock()
+        if late { run.end() }
     }
 
     /// What a scene is made of may have changed since the take. Then the take is right and the new picture is not.
@@ -155,4 +155,9 @@ final class Closer {
         if off/n < 5 { return true }                    // flat places have no shape to compare
         return ab/max(1e-6, (aa*bb).squareRoot()) > 0.8
     }
+}
+
+extension Process {
+    /// Only while it is this one that runs. The system gives the number of one that has ended to somebody else.
+    func end() { if isRunning { kill(processIdentifier, SIGKILL) } }
 }

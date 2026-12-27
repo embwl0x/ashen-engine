@@ -205,7 +205,7 @@ enum Engine {
             return .failure(Trouble((answer["line"] as? Int).map { "There is a mistake in line \($0) of the scene. Your agent can put it right.\n\n\(why)" } ?? why))
         }
         private func end(_ made: Result<String, Error>) { let done = done; stop(); done?(made) }
-        func stop() { done = nil; if run.isRunning { kill(run.processIdentifier, SIGKILL) } }
+        func stop() { done = nil; run.end() }
     }
 
     /// The first film, so that there is something to watch at once. `done` hears whether it worked.
