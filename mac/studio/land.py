@@ -692,6 +692,7 @@ def survey(key,seed,n,center,heights,picture):
         top = np.vstack(faces)
         mesh.corners = np.vstack((top,np.where(top<z.size,top+start,top)[:,::-1])).ravel()
     mesh.axes,mesh.wet,mesh.soil,mesh.flow,mesh.sea,mesh.reach = axes,wet.ravel(),soil.ravel(),flow.ravel(),sea,reach
+    mesh.runs = any("water" in form for form in r["forms"])          # its water slopes, and no one mirror plane holds it
     a,b = center
     # From a dry headland move out over the water to see the cliff.
     i = n

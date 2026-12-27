@@ -1154,6 +1154,7 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
                 water.owner,water.part,water.casts_shadow = name,"water" if o.mesh.sea is not None else "river",False
                 water.known_as = f"{name}.{water.part}"  # the shutter matches land and water separately
                 extras.append(water)
+                scene.runs = getattr(scene,"runs",False) or o.mesh.runs
             if name in explicit or not any(o.mesh.plants): continue
             eyes = o.mesh.route or outlook()
             settled = None if shot else cache.get("settled",frozenset())

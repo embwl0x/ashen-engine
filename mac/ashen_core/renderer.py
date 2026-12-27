@@ -401,6 +401,11 @@ def _names(items):
     return (np.concatenate(out) % 30720).astype(np.uint32)
 
 
+def _mirror(scene):
+    """How high the one mirrored picture lies that serves all flat water. Where a stream runs into it, rays follow every slope."""
+    return None if getattr(scene, "runs", False) else scene.reflection_z
+
+
 def _sides(swarm, view, plane):
     """Which sides of the frame each copy clears, directly and in the water below it."""
     p, reach = swarm.records[:, 3:12:4], swarm.reach
@@ -852,7 +857,7 @@ class Renderer:
         if not self._stays or getattr(scene, "_static_token", None) is not None or not any(hasattr(x, "records") and not x.casts_shadow for x in scene.objects):
             return scene
         matrix, scene = camera.matrix(self.width/self.height), copy(scene)
-        scene.objects = [self._cut(_seen(x, matrix, scene.reflection_z), x)[0] if hasattr(x, "records") and not x.casts_shadow else x
+        scene.objects = [self._cut(_seen(x, matrix, _mirror(scene)), x)[0] if hasattr(x, "records") and not x.casts_shadow else x
                          for x in scene.objects]
         return scene
 
@@ -874,7 +879,7 @@ class Renderer:
             ends = [named.get(getattr(x,"known_as",None) or i,x) for i,x in enumerate(starts)]
         if len(starts) != len(ends):
             raise ValueError("Objects may not appear or leave during a swept exposure")
-        plane = first.reflection_z
+        plane = _mirror(first)
         views = [c.matrix(self.width/self.height) for c in (a, b)]
         for i, (x, y) in enumerate(zip(starts, ends)):
             here, there = _rows(x), _rows(y)
@@ -939,8 +944,9 @@ class Renderer:
                 vp[:,3] -= vp[:,:3] @ delta
                 vp[:2] += np.outer(pupil*focal/distance,vp[3])
             vp[:2] -= np.outer(jitter,vp[3])
-        reflection = scene.reflection_z is not None
-        plane = float(scene.reflection_z) if reflection else 0.0
+        plane = _mirror(scene)
+        reflection = plane is not None
+        plane = float(plane) if reflection else 0.0
         if not np.isfinite([plane, scene.surface_time]).all():
             raise ValueError("reflection_z and surface_time must be finite")
         records, handles, casts, shaded, sun, _, names, *closing = geometry
