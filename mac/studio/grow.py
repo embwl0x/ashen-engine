@@ -494,7 +494,7 @@ FALLEN = [dict(plant=LITTER,density=86,size=[.55,1.35]),dict(plant="twig",densit
 MOSS = dict(made="moss",relief=.126,pieces=[dict(plant=dict(like="grass",height=.091,footprint=.031,branching=9,color="#728336",litter=0,spread=.38),
     density=54,patch=.53),dict(plant=GRAVEL,density=5,patch=.44),*FALLEN,
     dict(plant=dict(like="fern",branching=7),density=.74,patch=1.3,size=[.31,.93])])
-FARM = dict(made="earth",fields=69,furrow=.68,relief=.084,
+FARM = dict(made="earth",drinks=.8,fields=69,furrow=.68,relief=.084,
         crops=["#b89a51","#849346","#a77b42","#74833d","#687932","#8c994b","#71823f"],pieces=[
         dict(plant=dict(like="grass",branching=21,litter=0,color="#c8a550",autumn="#9a652e",leaf_size=.015),plot=[0,.43],density=26,rows=True),
         dict(plant="grass",plot=[.43,1],density=6,size=[.12,.51],patch=3),
@@ -516,7 +516,7 @@ GROUNDS = {
         dict(plant=dict(like="boulder",height=.28,body=dict(wear=.69)),density=9,size=[.24,2.3],patch=1.2,shore=[-.6,.34]),
         dict(plant=GRAVEL,density=98,size=[.45,4],patch=.48,shore=[-.28,.26]),
         dict(plant=dict(like="twig",bark="#b89d79"),density=8,size=[1,6],shore=[.07,.16])]),
-    "forest floor":dict(made="earth",relief=.129,pieces=[*MOSS["pieces"],
+    "forest floor":dict(made="earth",drinks=.95,relief=.129,pieces=[*MOSS["pieces"],
         dict(plant=dict(LITTER,color="#c8833d"),density=114,patch=.68,lift=.012),
         dict(plant=dict(like="twig",height=.17),density=.12,size=[.38,1.7]),
         dict(plant=dict(like="birch",height=1.6,branching=6,litter=0),density=.31,patch=1.2,lean=0),
@@ -531,7 +531,7 @@ GROUNDS = {
     "pebble beach":dict(made="sand",relief=.068,pieces=[dict(plant=GRAVEL,density=275,size=[.32,1.35]),dict(plant="shell",density=4,patch=1)]),
     "cracked clay":dict(made=dict(colors=["#4b3022","#b37347","#d39969"],cracks=.94),relief=.018,cells=.34),
     "desert sand":dict(made="sand",relief=.024,wave=.25),
-    "scree":dict(made="rock",relief=.065,pieces=[dict(plant=GRAVEL,density=23,size=[.5,4]),
+    "scree":dict(made="rock",drinks=.6,relief=.065,pieces=[dict(plant=GRAVEL,density=23,size=[.5,4]),
         dict(plant=dict(like="boulder",height=.46),density=8,size=[.14,3.6],patch=2)]),
     "snow":dict(made="snow",relief=.068,pieces=[dict(plant="grass",density=1.9,patch=3,size=[.17,.42])]),
     "moss garden":dict(MOSS,pieces=[*MOSS["pieces"],dict(plant="boulder",density=.32,size=[.2,1]),dict(plant="fern",density=1.8,patch=1)]),
@@ -1000,7 +1000,12 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
                 extras.append(water)
             if name in explicit or not any(o.mesh.plants): continue
             route = o.mesh.route or cache.setdefault("route",(tuple(eye),))
-            taken = plots(o,scene,names,requests,shot,None if shot else cache.get("settled",frozenset()))
+            if shot: taken = plots(o,scene,names,requests,shot,None)
+            else:
+                # What stays in its place is the same in every frame.
+                known,key = cache.setdefault("taken",{}),(name,o.mesh,o.position.tobytes(),o.transform.tobytes())
+                if key not in known: known[key] = plots(o,scene,names,requests,None,cache.get("settled",frozenset()))
+                taken = known[key]
             for i,groups in enumerate(o.mesh.grove(route,taken)):
                 for group in map(copy,groups):
                     group.owner,group.part = name,"forest" if not i else f"underfoot.{i-1}"
@@ -1046,6 +1051,7 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
             detail = spec.get("detail",1)*np.sqrt((pixels or 720)/(1750*np.tan(np.radians(fov)/2)))
             if detail<=0: raise ValueError("Use positive ground detail, such as 1")
             anchor = cache.setdefault("route",(tuple(eye),))
+            from .matter import resolve
             layers = spec.get("layers",[spec])
             if not layers: raise ValueError("Give a ground layer, such as layers=[dict(made='earth')]")
             sun = norm(np.asarray(scene.sun.direction))
@@ -1076,6 +1082,7 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
                     cache[name] = signature,Instance(once(surface,ground.mesh,ground.transform,ground.position,layer,anchor,detail,weather,water,sun,seed),
                                                      soiled(layer,weather),np.zeros(3),np.eye(3),True)
                 ground = copy(cache[name][1])
+                ground.holds = 1-layer.get("drinks",spec.get("drinks",resolve(layer.get("made","earth"))["drinks"]))
                 # At long range the two skins can share a depth. Keep the original for planting.
                 if not k and not town and (opts.get("floor") or ground.mesh.skin_only): scene.objects[base] = Swarm(objects[base].mesh,[])
                 if opts.get("auto"):

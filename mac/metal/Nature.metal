@@ -1964,7 +1964,7 @@ NAT_APART static NatLie natLie(float3 p, float3 ground, float3 n, float2 wWind, 
 #endif
 
 WHOLE inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, float3 py, float foot, float4 data,
-                          float3 finishIn, bool figure, bool smoke, float transmission, float mirrorMode, float lies,
+                          float3 finishIn, bool figure, bool smoke, float transmission, float mirrorMode, float lies, float holds,
                           constant CoreView &view
 #if !ASHEN_GL && ASHEN_RT
                           , CoreWorld sceneAS, const device CoreObject *mesh
@@ -2155,7 +2155,7 @@ WHOLE inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, fl
             n = natWetGlassNormal(n, p, t, foot, rainWet);
             roughness = max(roughness, .048f*saturate(rainWet));
 #endif
-        } else if (isOcean) {
+        } else if (isOcean || (refl>.99f && coreWater(roughness))) { // water gets no wetter. Rain rings it
             if (rainRate>.01f) {
                 float2 rg = natRainRingsGrad(p.xy, t, foot, rainRate)*(1.f-.8f*oceanFoam);
                 n = normalize(n-float3(rg.x, rg.y, 0.f));
@@ -2172,13 +2172,16 @@ WHOLE inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, fl
             float wetS = saturate(rainWet*(.22f+.78f*rShelter)*saturate(n.z*.65f+.65f));
             float porousK = saturate((roughness-.18f)*1.4f)*(1.f-metalness);
             float pud = road ? 1.f-smoothstep(.03f,.12f,roughness) : 0.f;
+            // Water stands on hard ground, in its low places. Things drain, and litter, moss and sand drink it.
+            float drinks = holds>.5f ? saturate(2.f-holds) : 0.f;
             if (!road) {
                 base *= mix(1.f, .44f+.28f*(1.f-porousK), wetS*porousK);
                 roughness = mix(roughness, .11f, .68f*wetS);
-                if (lies>.5f) refl = max(refl, .22f*wetS);
-                if (puddleCov>.01f && n.z>.92f && rShelter>.15f) {
+                roughness = max(roughness, .42f*drinks*wetS); // where it soaks in, it gleams in specks and not as a sheet
+                if (lies>.5f) refl = max(refl, .22f*wetS*(1.f-drinks));
+                if (puddleCov>.01f && holds>1.02f && n.z>.92f && rShelter>.15f) {
                     float pNoise = .66f*natGrain(float3(p.xy*.24f,5.1f))+.34f*natGrain(float3(p.xy*.85f+13.f,2.7f));
-                    float thresh = .63f-.22f*min(puddleCov, 1.35f);
+                    float thresh = .63f-.22f*min(puddleCov, 1.35f)+.36f*(2.f-holds);
                     float dampRim = smoothstep(thresh-.08f, thresh, pNoise)*smoothstep(.92f,.985f,n.z)*rShelter;
                     pud = smoothstep(thresh, thresh+.028f, pNoise)*smoothstep(.92f,.985f,n.z)*rShelter;
                     if (dampRim>.01f) base *= (1.f-.26f*dampRim*(1.f-pud));
@@ -2207,11 +2210,11 @@ inline float3 natureCrestLight(float3 light, float3 v, float3 energy, float lit,
 #if !ASHEN_GL
 #if ASHEN_RT
 #define NAT_REFLECT if (glossy && !inside) natureReflect(from, dir, found ? hit.distance : 2500.f, dice, view, shadow, sceneAS, mesh, endL);
-#define NAT_SURFACE float natFoam=0.f, natCrest=0.f; bool natOcean=false; natureSurface(p, ground, v, px, py, footprint, data, in.finish, figure, smoke, transmission, mirrorMode, in.lies, view, sceneAS, mesh, n, base, roughness, metalness, in.reflection, unlit, natFoam, natCrest, natOcean); pool = pool || (mirrorMode>0.f && in.reflection>0.f && in.lies>.5f);
+#define NAT_SURFACE float natFoam=0.f, natCrest=0.f; bool natOcean=false; natureSurface(p, ground, v, px, py, footprint, data, in.finish, figure, smoke, transmission, mirrorMode, in.lies, in.holds, view, sceneAS, mesh, n, base, roughness, metalness, in.reflection, unlit, natFoam, natCrest, natOcean); pool = pool || (mirrorMode>0.f && in.reflection>0.f && in.lies>.5f);
 #define NAT_AIR c.rgb = natureAirPass(depth, at, ndc, eye, view, shadow, sceneAS, mesh, c.rgb);
 #else
 #define NAT_REFLECT
-#define NAT_SURFACE float natFoam=0.f, natCrest=0.f; bool natOcean=false; natureSurface(p, p, v, px, py, footprint, data, in.finish, figure, smoke, transmission, mirrorMode, in.lies, view, n, base, roughness, metalness, in.reflection, unlit, natFoam, natCrest, natOcean); pool = pool || (mirrorMode>0.f && in.reflection>0.f && in.lies>.5f);
+#define NAT_SURFACE float natFoam=0.f, natCrest=0.f; bool natOcean=false; natureSurface(p, p, v, px, py, footprint, data, in.finish, figure, smoke, transmission, mirrorMode, in.lies, in.holds, view, n, base, roughness, metalness, in.reflection, unlit, natFoam, natCrest, natOcean); pool = pool || (mirrorMode>0.f && in.reflection>0.f && in.lies>.5f);
 #define NAT_AIR c.rgb = natureAirPass(depth, at, ndc, eye, view, shadow, c.rgb);
 #endif
 #define NAT_SHADOW if (!unlit && spread<=0.f && lit>0.f) lit *= natureVolumeShadow(p+n*.01f, light, view);
