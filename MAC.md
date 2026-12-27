@@ -20,7 +20,7 @@ Click the picture anywhere and write what should change. Your agent gets your wo
 
 Changing things needs the scene the film was made from. The app finds it by the receipt beside the movie when both belong together, or takes the only scene in the folder. Without one you can still point and write, as you can where a fade, a blend or a title is on the picture.
 
-Opening another Ashen folder, or `./run.sh app` in it, shows what is made there. The app goes on drawing with its own engine, not the one in that folder. The one exception is a worktree of the Ashen you chose, listed in that Ashen’s own `.git`: what lies in it is drawn by its engine. **File › Watch Another Folder…** makes the engine in a folder the one the app works with. After an update of the app, a card asks before it brings an Ashen outside `~/Ashen` up to date and uses it. When its disk is away, the card comes once it is back.
+Opening another Ashen folder, or `./run.sh app` in it, shows what is made there. The app goes on drawing with its own engine, not the one in that folder. The one exception is a worktree of the Ashen you chose, listed in that Ashen’s own `.git`: what lies in it is drawn by its engine. **File › Watch Another Folder…** makes the engine in a folder the one the app works with. A card asks before the app first brings an Ashen outside `~/Ashen` up to date and uses it. After your yes it follows every update you choose. A git checkout only moves forward, and one with changes of its own stays as it is. When its disk is away, the card comes once it is back.
 
 The strip shows the takes of the folder you watch. What your agent makes in other worktrees of it waits behind **Other work**. ⌘R shows what is open in the Finder.
 

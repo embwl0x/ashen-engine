@@ -21,6 +21,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -149,6 +150,7 @@ LAUNCHER = None
 STARTED = os.environ.pop("ASHEN_STARTED", None)              # what engine.lock said when run.sh began
 HELD = os.environ.get("ASHEN_HELD")                          # the Ashen that whoever started this works with
 LOCKS = []
+ASKED = sys.argv[1:2] in (["--put"], ["--pull"])                # the app started this and can give it up while it waits
 
 
 def lock(folder, name, shared=False, told=None):
@@ -231,6 +233,9 @@ def alone(folder):
         def note():
             os.pwrite(engine.fileno(), os.urandom(8).hex().encode()+b"\n", 0)
         note()
+        if ASKED:                                             # from here on it is not given up half way
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            print("The new engine goes in now", file=sys.stderr, flush=True)
         try:
             yield
         finally:
@@ -541,7 +546,11 @@ def pull(folder, release):
     with updating(folder):
         if changed := [line[3:] for line in ask("status", "--porcelain", "--untracked-files=no").splitlines()]:
             raise Stop(f"There are changes in {', '.join(changed[:4])}{' and more' if len(changed) > 4 else ''} that are not committed")
-        remote = git(folder, "config", f"branch.{git(folder, 'branch', '--show-current').stdout.strip()}.remote").stdout.strip() or "origin"
+        branch = lambda: git(folder, "branch", "--show-current").stdout.strip()
+        if not (mine := branch()):
+            raise Stop("This git checkout is not on a branch")
+        head = ask("rev-parse", "HEAD")
+        remote = git(folder, "config", f"branch.{mine}.remote").stdout.strip() or "origin"
         if not OURS.fullmatch(git(folder, "config", f"remote.{remote}.url").stdout.strip()):
             raise Stop("This git checkout does not come from github.com/embwl0x/ashen-engine")
         commit = release.rpartition("-")[2]
@@ -553,7 +562,9 @@ def pull(folder, release):
                 raise Stop("This git checkout has commits of its own, so it cannot simply move forward")
             with alone(folder):
                 # Its own hooks could start a render that waits for this one. It is not cut off with whoever started it, and
-                # nobody else begins before it is done.
+                # nobody else begins before it is done. Waiting may have taken long.
+                if (branch(), ask("rev-parse", "HEAD")) != (mine, head):
+                    raise Stop("This git checkout was changed meanwhile")
                 ask("-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "merge", "-q", "--ff-only", "--no-overwrite-ignore", commit,
                     start_new_session=True, pass_fds=locks())
     return {"kept": [], "in": None, "changed": []}

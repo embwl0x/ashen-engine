@@ -37,7 +37,17 @@ enum Engine {
     }
 
     /// Whether an engine is the one this app carries, or a newer one.
-    static func isNewest(_ folder: String) -> Bool { version.map { mark(folder) >= $0 && isReady(folder) } ?? false }
+    static func isNewest(_ folder: String) -> Bool { version.map { (isGit(folder) ? isAt($0, folder) : mark(folder) >= $0) && isReady(folder) } ?? false }
+
+    /// Whether a git checkout stands at the very commit a version was made from, read from the files git keeps.
+    private static func isAt(_ version: String, _ folder: String) -> Bool {
+        guard let commit = version.split(separator: "-").last, commit.count > 6, let head = try? String(contentsOfFile: folder+"/.git/HEAD", encoding: .utf8) else { return false }
+        let name = head.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard name.hasPrefix("ref: ") else { return name.hasPrefix(commit) }
+        let ref = String(name.dropFirst(5))
+        if let one = try? String(contentsOfFile: folder+"/.git/"+ref, encoding: .utf8) { return one.hasPrefix(commit) }
+        return ((try? String(contentsOfFile: folder+"/.git/packed-refs", encoding: .utf8)) ?? "").split(separator: "\n").contains { $0.hasPrefix(commit) && $0.hasSuffix(" "+ref) }
+    }
 
     /// Whether an app put it there and there is nothing to bring.
     static func isCurrent(_ folder: String) -> Bool { isOurs(folder) && isNewest(folder) }
@@ -111,7 +121,8 @@ enum Engine {
         run.standardOutput = say
         run.standardError = wait
         wait.fileHandleForReading.readabilityHandler = { from in
-            if from.availableData.isEmpty { from.readabilityHandler = nil } else { waits { if run.isRunning { run.terminate() } } }
+            let said = from.availableData
+            if said.isEmpty { from.readabilityHandler = nil } else if String(decoding: said, as: UTF8.self).contains("The new engine goes in now") { waits(nil) } else { waits { if run.isRunning { run.terminate() } } }
         }
         try run.run()
         let said = say.fileHandleForReading.readDataToEndOfFile()
@@ -127,7 +138,7 @@ enum Engine {
             setup.standardInput = FileHandle.nullDevice
             setup.standardOutput = FileHandle.nullDevice
             setup.standardError = FileHandle.nullDevice
-            try setup.run()
+            do { try setup.run() } catch { throw Unset() }          // it has the new version by now
             setup.waitUntilExit()
             guard setup.terminationStatus == 0 else { throw Unset() }
         }

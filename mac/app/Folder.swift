@@ -9,6 +9,12 @@ enum Folder {
         set { UserDefaults.standard.set(newValue, forKey: "engine"); UserDefaults.standard.removeObject(forKey: "folder") }
     }
 
+    /// The git checkout the person said may be brought up to date. To choose one, or to watch it, does not say that.
+    static var agreed: String? {
+        get { UserDefaults.standard.string(forKey: "agreed") }
+        set { UserDefaults.standard.set(newValue, forKey: "agreed") }
+    }
+
     /// Earlier apps kept one folder, which was watched and could be any that somebody opened. It is still watched. When it is
     /// the one where the app itself puts its engine, that engine is still the one that runs. Any other is kept until the person
     /// has chosen an engine, because its disk may be away.

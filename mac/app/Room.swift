@@ -388,6 +388,7 @@ final class Room: NSView, NSMenuItemValidation {
         looks.step = .engine
         card()
         adopts = Folder.main(of: folder); renews = true
+        if let one = adopts, Engine.isGit(one) { Folder.agreed = one }
         use(folder)
     }
 
@@ -519,10 +520,10 @@ final class Room: NSView, NSMenuItemValidation {
         card()
     }
 
-    /// Whether the engine in a folder is to be exchanged. One without a version only when the person said so. The one the person
-    /// chose goes along with every update of the app, in git too, and there it only moves forward.
+    /// Whether the engine in a folder is to be exchanged. One without a version only when the person said so. One in git
+    /// goes along with an update of the app once the person has said yes to that very checkout, and it only moves forward.
     private func isDue(_ folder: String) -> Bool {
-        adopts == folder ? Engine.isBehind(folder) || Engine.isGit(folder) : Engine.isGit(folder) ? renews && Folder.chosen == folder : Engine.isOurs(folder) && Engine.isBehind(folder)
+        adopts == folder ? Engine.isBehind(folder) || Engine.isGit(folder) : Engine.isGit(folder) ? renews && Folder.agreed == folder : Engine.isOurs(folder) && Engine.isBehind(folder)
     }
 
     /// Whether there is anything to go on with. Later says no to all of it.
@@ -562,7 +563,8 @@ final class Room: NSView, NSMenuItemValidation {
             return
         }
         guard !Engine.isNewest(folder) else { done(nil); return }
-        done(Engine.isGit(folder) ? "This folder has an engine of its own. Your agent updates it with ./run.sh update." : Engine.isBehind(folder) ? "The engine in this folder is an older one. Choose Update and Use It to bring it up to date."
+        if Engine.isGit(folder), Engine.packed != nil { question(folder); return }          // it is somebody's work, so they say it first
+        done(Engine.isBehind(folder) ? "The engine in this folder is an older one. Choose Update and Use It to bring it up to date."
              : "The engine in \((folder as NSString).abbreviatingWithTildeInPath) is an older one, and Ashen may not change it there.", title: "The app is up to date")
     }
 
@@ -615,7 +617,7 @@ final class Room: NSView, NSMenuItemValidation {
                 changing = false; renews = false; adopts = nil
                 switch made {
                 case .success(let kept): done(nil, kept)
-                case .failure where given: break
+                case .failure(let error) where given && !(error is Engine.Unset): break
                 case .failure(let error) where Engine.isGit(folder):
                     let place = (folder as NSString).abbreviatingWithTildeInPath
                     guard adopting else {
