@@ -161,12 +161,14 @@ def fitted(here, name, figure, say):
             with np.load(here/"worn.npz") as z: all_ = {k: z[k] for k in z.files}
             if shades is not None: all_["seen"]["see"], all_["colour"] = np.round(shades[0]), shades[1]
             if even is not None: all_["even"] = even
-            if glow is not None: all_["seen"]["own"][..., 3] = glow
+            if glow is not None: all_["seen"]["own"][:, 0, 3] = glow
             with whole(here/"worn.npz") as new: np.savez(new, **all_)
-        laid.leans(); crisp = laid.crisped()
-        if crisp:
+        laid.leans(); crisp, swing = laid.crisped(), laid.swung()
+        if crisp or swing is not None:
             with np.load(here/"worn.npz") as z: all_ = {k: z[k] for k in z.files}
-            with whole(here/"worn.npz") as new: np.savez(new, **{**all_, "crisp": crisp})
+            if crisp: all_["crisp"] = crisp
+            if swing is not None: all_["seen"]["own"][:, 1], all_["swing"] = swing
+            with whole(here/"worn.npz") as new: np.savez(new, **all_)
         found, fit = laid.judged(); put(page, laid.page(found)); now = dict(fit=fit, each=laid.each, found=found, around={n: a for n, a in said(here/"reading.json")["around"].items()}); put(file, json.dumps(now)+"\n")
     out = dict(fit=now["fit"], found=[{k: v for k, v in q.items() if k != "at"} | {"closer": say(near=q["near"])} for q in now["found"]], overlay=str(page)); [q.pop("near") for q in out["found"]]; old = here/"before"/"fit.json"
     if old.is_file():
@@ -178,7 +180,7 @@ def fitted(here, name, figure, say):
 
 
 def kept(here, z, reading):
-    out = {k: z[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "piece")}; out["skin"] = int(z["skin"]); out["crisp"] = float(z["crisp"]) if "crisp" in z else 0.; out["limbs"] = [Limb(q["name"], dict(on=q["on"]), np.array(q["joints"]), np.array(q["radii"])) for q in json.loads(str(z["limbs"]))]
+    out = {k: z[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "piece")}; out["skin"] = int(z["skin"]); out["crisp"] = float(z["crisp"]) if "crisp" in z else 0.; out["swing"] = int(z["swing"]) if "swing" in z else 0; out["limbs"] = [Limb(q["name"], dict(on=q["on"]), np.array(q["joints"]), np.array(q["radii"])) for q in json.loads(str(z["limbs"]))]
     figure = Around(dict(out=out, coats=together(lambda p: np.asarray(Image.open(p)), sorted(here.glob("coat-*.png"))), bind=z["bind"], **(dict(join=(z["join"].tobytes(), z["tags"])) if "join" in z else {}), cloth={k[6:]: z[k] for k in z.files if k.startswith("cloth.")} if hasattr(z, "files") else None, bare=any(re.search(r"bare|no.?arms", q["name"], re.I) for q in json.loads(str(z["pictures"])))), reading.get("height", 1.7)); figure.pictures = json.loads(str(z["pictures"])); chin = float(z["chin"]) if "chin" in z else np.nan; figure.chin = chin if chin == chin else None
     figure.wears = json.loads(str(z["wears"])) if "wears" in z else None
     figure.coat.raised = touch.kept(here, len(out["p"]), touch.told(here, str(z["key"]), touch.posed(here, reading["around"]))) if figure.rest.join is not None else None

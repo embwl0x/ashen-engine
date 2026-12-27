@@ -58,7 +58,8 @@ def fit(eye, views, pictures, names, tell=lambda *_: None):
             for f in (1, -1):
                 if seen(L[key], f): out.append(1-L[key].says(g.hold(one*[f, 1, 1], held[i]), blur))
         return out
-    def cost(p, blur): return np.concatenate((*off(p, blur), 4*p[:3]*[1, .3, .8], 4*p[3:6]*[60, 3, 30], 4.5*p[6:M]*STIFF, (p[M:].reshape(n, 6)*[60, 60, 60, 30, 30, 30]).ravel()))
+    firm = np.array([1 if min(abs(L[key].side), abs(abs(L[key].side)-90)) < 15 else .3 for key in keys])[:, None]      # the shape comes from the front and from the sides. One drawn halfway round is never quite at its angle, so it holds them as it likes
+    def cost(p, blur): return np.concatenate((*[o*w for o, w in zip(off(p, blur), [w for key, w in zip(keys, np.maximum(firm[:, 0], .6)) for f in (1, -1) if seen(L[key], f)])], 4*p[:3]*[1, .3, .8], 4*p[3:6]*[8, 3, 30], 4.5*p[6:M]*STIFF, (p[M:].reshape(n, 6)*[60, 60, 60, 30, 30, 30]*firm).ravel()))
     p = np.zeros(M+6*n); scale = np.r_[.2, .2, .2, .1, .1, .02, np.full(W, .1), np.tile([.02]*3+[.05]*3, n)]
     for blur in blurs: p = least_squares(cost, p, args=(blur,), max_nfev=25, x_scale=scale).x
     g.at, g.bend, g.inner, held = parts(p); g.held = dict(zip(keys, held)); good = [1-o.mean() for o in off(p, .1)]; g.sure = float(np.median(good)); tell("glasses", round(g.sure, 2), [round(v, 2) for v in good], g.at.round(2), g.bend.round(3))
@@ -87,6 +88,8 @@ def fit(eye, views, pictures, names, tell=lambda *_: None):
         for blur in blurs[1:]: a = least_squares(lies, a, args=(blur,), max_nfev=25, x_scale=np.r_[np.full(6, .1), .03]).x
         g.bar, g.high = bar(a); g.shows = np.mean([np.maximum.reduce([L[key].says(g.hold((g.bar+[0, 0, up])*[1 if L[key].view.turn[1][0] < 0 else -1, 1, 1], g.held[key]), .1, False) for up in (g.high, -g.high)]) for key in far], 0); arm = float(np.mean([L[key].says(g.hold((g.bar+[0, 0, up])*[1 if L[key].view.turn[1][0] < 0 else -1, 1, 1], g.held[key]), .05, False).mean() for key in far for up in (g.high, -g.high)])); tell("arm", round(arm, 2), a.round(2), round(g.high, 2))
         thin = np.linspace(.3, 1, 15); g.thin = float(thin[int(np.argmax([np.mean([L[key].says(g.hold((g.bar+[0, 0, 1]*(up*np.linspace(1, t, len(g.bar)))[:, None])*[1 if L[key].view.turn[1][0] < 0 else -1, 1, 1], g.held[key]), .05, False).mean() for key in far for up in (g.high, -g.high)])-.05*abs(t-.7) for t in thin]))]); tell("thin", round(g.thin, 2))      # an arm is thinner at the ear
+        beside = [key for key in far if abs(L[key].side) > 75] or far; own = {key: Lines(views[key], pictures[key], g.eye, blurs, .07, True) for key in beside}; up = np.arange(.08, .75, .02)*k; part = slice(1, 15)      # how high it stands above and below that line, each by its own edge, where no hair lies over it yet
+        reach = [up[int(np.argmax([np.mean([o[key].says(g.hold((g.bar+[0, 0, way*h])*[1 if L[key].view.turn[1][0] < 0 else -1, 1, 1], g.held[key]), .05, False)[part].mean() for o in (own, L) for key in beside]) for h in up]))] for way in (1, -1)]; tell("high", np.round(reach, 2)); g.bar = g.bar+[0, 0, (reach[0]-reach[1])/2]; g.high = sum(reach)/2
         if edge+arm < .5: return None                                    # the lids and the brow of a bare face draw something like a rim, and nothing like the bar to the ear
     elif edge < .3: return None
     else: g.bar, g.high = bar(np.r_[np.zeros(6), .25*k]); g.shows = np.ones(len(g.bar)); g.thin = .7
@@ -108,7 +111,7 @@ def across(L, g, keys, fine, pictures):
 
 def worn(g, field):
     """The found glasses as solid parts, in centimetres: for each its places, the way they face, its facets."""
-    k = g.k; parts = {}; deep = .17*k
+    k = g.k; parts = {}; deep = .2*k
     def tube(path, up, out, high, thick, closed=False):
         """A bar with rounded edges along a path: `high` along `up`, `thick` along `out`, both to each side."""
         a = np.linspace(0, 2*np.pi, 16, endpoint=False); c, s = (np.sign(v)*np.abs(v)**.5 for v in (np.cos(a), np.sin(a))); high, thick = (np.broadcast_to(v, len(path))[:, None, None] for v in (high, thick)); p = path[:, None]+c[None, :, None]*high*up[:, None]+s[None, :, None]*thick*out[:, None]
@@ -153,12 +156,12 @@ def drawn(g, view, q, name):
 
 
 def coloured(g, parts, views, pictures):
-    """The colours the frame has in the picture that shows each part best, the same all the way along but for the light at its edges."""
-    names = list(g.held); side = lambda n: np.degrees(np.arctan2(*views[n].turn[1][:2])); front = min(names, key=lambda n: abs(side(n))); beside = [n for n in names if abs(side(n)) > 40] or [front]; k = g.k
+    """The colours the frame has in the picture that shows each part best, the same all the way along but for the light at its edges. The outer side of a rim is as the arm is, for both are seen from beside."""
+    names = list(g.held); side = lambda n: np.degrees(np.arctan2(*views[n].turn[1][:2])); front = min(names, key=lambda n: abs(side(n))); beside = [n for n in names if abs(side(n)) > 75] or [n for n in names if abs(side(n)) > 40] or [front]; k = g.k
     def look(n, p, f): u = pictures[n].on(views[n](g.hold(p*[f, 1, 1], g.held[n]))); return np.stack([map_coordinates(pictures[n].rgb[..., c], [u[:, 1]-.5, u[:, 0]-.5], order=1, mode="nearest") for c in range(3)], 1)
     level = np.linspace(-1, 1, 9); r = (g.inner+g.outer)/2; h = (g.outer-g.inner)/2; rim = np.array([np.median(np.concatenate([look(front, g.ring(r+v*h), f) for f in (1, -1)]), 0) for v in level]); s = slice(4, 26); lit = lambda c: c*(1+np.array([.12, .06, 0, -.03, -.05, -.03, 0, .06, .12]))[:, None]
     arm = np.array([np.median(np.concatenate([look(n, (g.path[f]+np.c_[0*g.tall, 0*g.tall, v*g.tall])[s], f) for n in beside for f in [1 if views[n].turn[1][0] < 0 else -1]]), 0) for v in level]); out = {}
-    a = np.linspace(0, 2*np.pi, 16, endpoint=False); high = np.sign(np.cos(a))*np.abs(np.cos(a))**.5
+    a = np.linspace(0, 2*np.pi, 16, endpoint=False); high = np.sign(np.cos(a))*np.abs(np.cos(a))**.5; wall = np.where(np.cos(a) > .6, np.where(np.sin(a) < -.1, .5, 1), 0)[:, None]; edge = np.clip(1.3*np.sin(a), -1, 1)
     for name, (p, w, f) in parts.items():
-        tone = np.clip(lit(arm if name.startswith("arm") else rim), 0, 1); c = np.stack([np.interp(high, level, tone[:, j]) for j in range(3)], 1); m = len(p)//16*16 if name == "rim" else (len(p)-34)//16*16; c = np.tile(c, (m//16, 1)); out[name] = np.r_[c, np.tile(tone[2:7].mean(0), (len(p)-m, 1))]
+        tone = np.clip(lit(arm if name.startswith("arm") else rim), 0, 1); c = np.stack([np.interp(high, level, tone[:, j]) for j in range(3)], 1); c = c if name.startswith("arm") else c+(np.stack([np.interp(edge, level, np.clip(lit(arm), 0, 1)[:, j]) for j in range(3)], 1)-c)*wall; m = len(p)//16*16 if name == "rim" else (len(p)-34)//16*16; c = np.tile(c, (m//16, 1)); out[name] = np.r_[c, np.tile(tone[2:7].mean(0), (len(p)-m, 1))]
     return out

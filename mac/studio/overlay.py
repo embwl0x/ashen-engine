@@ -160,7 +160,7 @@ class Laid:
         """How strong the light along the outline is at every spot, put right by what is seen. A pale boot shines far more along its edge than the dark cloth over it. In steps of 32 for twice as much, or None where nothing glows."""
         made = self.figure
         if not made.coat.rings[1]: return None
-        own = made.rest.worn.seen["own"]; own[..., 3] = 0; k = np.float32(170/self.figure.height); p, n = made.rest.positions*k, made.rest.normals; even = made.coat.even; most = even[-3*STEPS:-3*STEPS+3, 3].astype("f4"); names = [a for a in self.names if not a.startswith("over-")]; light = lambda c: np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4).astype("f4"); bare = lambda c: -most*np.log(1-np.minimum(c/most, .97))
+        own = made.rest.worn.seen["own"][:, 0]; own[:, 3] = 0; k = np.float32(170/self.figure.height); p, n = made.rest.positions*k, made.rest.normals; even = made.coat.even; most = even[-3*STEPS:-3*STEPS+3, 3].astype("f4"); names = [a for a in self.names if not a.startswith("over-")]; light = lambda c: np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4).astype("f4"); bare = lambda c: -most*np.log(1-np.minimum(c/most, .97))
         dark = even.copy(); dark[-3*STEPS:, :3] = 0; made.coat.even = dark; plain = self.drawn(names); made.coat.even = even; much = np.zeros(len(p), "f4")
         some = np.arange(0, len(p), 6); far, at = cKDTree(np.c_[p[some], 1.5*n[some]]).query(np.c_[p, 1.5*n], 4, workers=hands())
         for r in range(rounds):
@@ -170,8 +170,8 @@ class Laid:
             up, down = np.zeros(len(p), "f4"), np.zeros(len(p), "f4")
             for i, a, b in together(told, names): up[i] += a; down[i] += b
             a, b = up[some], down[some]; tree_ = cKDTree(np.c_[p[some], 1.5*n[some]]); d, j = tree_.query(np.c_[p[some], 1.5*n[some]], 48, workers=hands()); w = np.exp(-(d/1.2)**2)
-            step = np.log2(((a[j]*w).sum(1)+.02)/((b[j]*w).sum(1)+.02)); w = np.exp(-(far/.6)**2)+1e-6; much = np.clip(much+((step[at]*w).sum(1)/w.sum(1)), -2, 1.25); own[..., 3] = np.round(32*much)[:, None]
-        return own[..., 3].copy()
+            step = np.log2(((a[j]*w).sum(1)+.02)/((b[j]*w).sum(1)+.02)); w = np.exp(-(far/.6)**2)+1e-6; much = np.clip(much+((step[at]*w).sum(1)/w.sum(1)), -2, 1.25); own[:, 3] = np.round(32*much)
+        return own[:, 3].copy()
 
     def crisped(self):
         """How much the detail of the pictures has to be raised for the figure to show as much of it as they do, for what a spot wears was mostly taken from another side."""
@@ -183,29 +183,57 @@ class Laid:
             return float(np.mean(together(told, names)))
         a, b = 0., .4; has, now = kept_(a), kept_(b); much = float(np.clip(b*(np.log(.9)-has)/max(now-has, 1e-3), 0, .6)); coat.rings[3] = round(1000*much); self.figure.coat.rings[3] = coat.rings[3]; self.kept = round(float(np.exp(has)), 2), round(float(np.exp(now)), 2); return much
 
-    def relit(self, rounds=3):
-        """How light and what colour every spot is, put right by what is seen: the figure is drawn from every camera and held against its picture, and a throat that came out as light as the face over it gets its own shade back. What it wears and its colours, or None where nothing is off."""
-        made = self.figure; seen, look = made.rest.worn.seen, made.rest.surface; k = np.float32(170/self.figure.height); p, n = made.rest.positions*k, made.rest.normals; names = [a for a in self.names if not a.startswith("over-")]; light = lambda c: np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4).astype("f4")
-        thin, cut = seen["own"][:, 0, 2] > 0, seen["own"][:, 0, 0] > 0; first = seen["see"].copy(), look[:, :3].copy(); see, tone = seen["see"].astype("f4"), first[1].copy(); best = None; self.off = []; hue, bright = np.zeros((len(p), 3), "f4"), np.zeros((len(p), 1), "f4")
+    def shining(self, made, p, n, names, fine_=.5, reach=1.1):
+        """How a figure's light is held against its pictures: which of it is thin cloth, a way to ask one picture and its drawing which spots they tell of, how surely and how much lighter or darker each has to be, and a way to spread that over patches."""
+        light = lambda c: np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4).astype("f4"); own_ = made.rest.worn.seen["own"][:, 0]; thin, cut = own_[:, 2] > 0, own_[:, 0] > 0
         def spots(a):
             """Which places a picture shows, where, and how squarely. Thin cloth hides nothing, and counts where nothing lies behind it. The cut side of a collar is in none."""
             v = self.views[a]; s = np.exp(v.v[3]); h, w = self.own[a].shape; u = v(p); d = (p-v.mid) @ v.turn[1]; square = np.where(cut, 0, -(n @ v.turn[1])); i = np.flatnonzero((square > .25) & (u > 1).all(1) & (u < [w-2, h-2]).all(1)); c = max(1., .3*s); cell = (u[i]/c).astype(int); wide = int(w/c)+1; at = cell[:, 1]*wide+cell[:, 0]; front = np.full(wide*(int(h/c)+1), 1e9); under = ~thin[i]; np.minimum.at(front, at[under], d[i][under]); ahead = minimum_filter(front.reshape(-1, wide), 2*int(np.ceil(1.2*s/c))+1).ravel(); keep = np.where(under, (d[i] < front[at]+.5) & (d[i] < ahead[at]+3.5), front[at] > 1e8); i = i[keep]; return i, u[i].astype("f4"), square[i]      # right beside an arm nobody can tell whose light it is
         where = dict(zip(names, together(spots, names)))
         # light lies on a surface in broad patches, so spots that lie together and face one way change together
-        at_ = np.c_[p, 2.*n]; cell = np.unique(np.floor(np.c_[p/.5, 1.5*n, seen["own"][:, 0, 2] > 0]).astype(int), axis=0, return_inverse=True)[1].ravel(); many_ = np.bincount(cell); mid = np.stack([np.bincount(cell, at_[:, j])/many_ for j in range(6)], 1); tree = cKDTree(mid); d, near = tree.query(mid, 40, workers=hands()); wide = np.exp(-(d/1.1)**2); d, to = tree.query(at_, 6, workers=hands()); fine = 1/(d+.15)**2; fine /= fine.sum(1, keepdims=True)
-        def broad(step, much): W = np.bincount(cell, much); V = np.stack([np.bincount(cell, much*step[:, j]) for j in range(3)], 1); w = (W[near]*wide).sum(1); V = (V[near]*wide[..., None]).sum(1)/np.maximum(w, 1e-6)[:, None]*np.clip(w/(many_[near]*wide).sum(1)/.3, 0, 1)[:, None]; return (V[to]*fine[..., None]).sum(1).astype("f4")
+        at_ = np.c_[p, 2.*n]; cell = np.unique(np.floor(np.c_[p/fine_, 1.5*n, thin]).astype(int), axis=0, return_inverse=True)[1].ravel(); many_ = np.bincount(cell); mid = np.stack([np.bincount(cell, at_[:, j])/many_ for j in range(6)], 1); tree = cKDTree(mid); d, near = tree.query(mid, 40, workers=hands()); wide = np.exp(-(d/reach)**2); d, to = tree.query(at_, 6, workers=hands()); fine = 1/(d+.15)**2; fine /= fine.sum(1, keepdims=True)
+        def patch(much, step, solve=lambda V, w, all_: V/np.maximum(w, 1e-6)[:, None]*np.clip(w/all_/.3, 0, 1)[:, None]):
+            """Broad patches of what single spots say, and from them every spot again."""
+            W = np.bincount(cell, much); V = np.stack([np.bincount(cell, much*step[:, j]) for j in range(step.shape[1])], 1); V = solve((V[near]*wide[..., None]).sum(1), (W[near]*wide).sum(1), (many_[near]*wide).sum(1)); return (V[to]*fine[..., None]).sum(1).astype("f4")
+        def told(a, seen):      # what is three times as bright or as dark is another thing, as a shirt beside a bare shoulder, and no light
+            s = np.exp(self.views[a].v[3]); g, b = seen; H = max(1, int(.12*s)); q, g = light(self.picture(a)[::H, ::H]/255.), light(g[::H, ::H]/255.); both = (self.own[a] & b)[::H, ::H]; s = s/H; deep = distance_transform_edt(both) > .9*s; fine_ = [gaussian_filter(c.mean(2), .1*s)+.004 for c in (q, g)]; deep = deep & (np.abs(np.log(fine_[0]/fine_[1])) < 1); soft = lambda c: gaussian_filter(c*deep, .55*s); many = soft(np.ones(deep.shape, "f4")); step = np.stack([np.log((soft(q[..., j])+.004*many+1e-6)/(soft(g[..., j])+.004*many+1e-6)) for j in range(3)], -1); i, u, square = where[a]; at = [u[:, 1]/H-.5, u[:, 0]/H-.5]
+            return i, square**2*np.clip(map_coordinates(many, at, order=1, mode="nearest")*2, 0, 1), np.stack([map_coordinates(step[..., j], at, order=1, mode="nearest") for j in range(3)], 1)
+        return thin, told, patch
+
+    def swung(self, rounds=4, ridge=.05, reach=.95, fine=.45):
+        """How the light of every spot goes with the side it is seen from. A throat lies in the shadow of the jaw from the side and is lit from the front, and one light for both is wrong twice. What it wears then, or None where that brings nothing."""
+        made = self.figure; seen = made.rest.worn.seen; k = np.float32(170/self.figure.height); p, n = made.rest.positions*k, made.rest.normals; names = [a for a in self.names if not a.startswith("over-") and abs(self.views[a].turn[1][2]) < .5]
+        if len(names) < 6 or seen.shape[1] < 2: return None
+        _, told, patch = self.shining(made, p, n, names, fine, reach); ways = {}; held = seen["own"][:, 1].copy(); was = getattr(made.coat, "swing", 0); K = 5; up = np.triu_indices(K); swing = np.zeros((len(p), 4), "f4"); best = None; tint = 64*(1+256+65536)
+        for a in names: e = -self.views[a].turn[1][:2]; e = e/np.linalg.norm(e); ways[a] = np.array([1, e[0], e[1], e[0]**2-e[1]**2, 2*e[0]*e[1]])
+        def solve(V, w, all_):
+            A = np.zeros((len(V), K, K)); A[:, up[0], up[1]] = V[:, :len(up[0])]; A = np.maximum(A, A.transpose(0, 2, 1))+np.minimum(A, A.transpose(0, 2, 1))*(1-np.eye(K)); sure = A[:, 0, 0].copy(); A[:, range(K), range(K)] += ridge*np.r_[.3, 1, 1, 1, 1]*sure[:, None]+.002*w[:, None]+1e-6; return np.linalg.solve(A, V[:, len(up[0]):, None])[:, 1:, 0]
+        for r in range(rounds+1):
+            seen["own"][:, 1] = np.round(127*np.clip(swing, -1, 1)); made.coat.swing = tint; drawn = self.drawn(names); sums = np.zeros((len(p), len(up[0])+K), "f4"); much, off, along = np.zeros(len(p), "f4"), 0., np.zeros(4)
+            for a, (i, w, step) in zip(names, together(lambda a: told(a, drawn[a]), names)):
+                three = np.clip(step, -1.2, 1.2); step = three.mean(1); along += [*(w*step) @ three, (w*step) @ step]; f = ways[a]; much[i] += w; off += float((w*np.abs(step)).sum()); sums[i] += w[:, None]*np.concatenate((np.tile(np.outer(f, f)[up], (len(i), 1)), step[:, None]*f), 1)
+            off /= max(float(much.sum()), 1e-6); tint = tint if r else int(np.round(64*np.clip(along[:3]/max(along[3], 1e-6), .3, 2)) @ [1, 256, 65536])
+            if best is None or off < best[0]-1e-4: best = off, swing.copy()
+            if r == 0: first = off
+            if r == rounds: break
+            swing = np.clip(swing+patch(np.ones(len(p), "f4"), sums, solve), -1, 1)
+        self.swings = round(first, 4), round(best[0], 4); good = best[0] < first
+        seen["own"][:, 1] = np.round(127*best[1]) if good else held; made.coat.swing = self.figure.coat.swing = tint if good else was; return (seen["own"][:, 1].copy(), tint) if good else None
+
+    def relit(self, rounds=3):
+        """How light and what colour every spot is, put right by what is seen: the figure is drawn from every camera and held against its picture, and a throat that came out as light as the face over it gets its own shade back. What it wears and its colours, or None where nothing is off."""
+        made = self.figure; seen, look = made.rest.worn.seen, made.rest.surface; k = np.float32(170/self.figure.height); p, n = made.rest.positions*k, made.rest.normals; names = [a for a in self.names if not a.startswith("over-")]; light = lambda c: np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4).astype("f4")
+        first = seen["see"].copy(), look[:, :3].copy(); see, tone = seen["see"].astype("f4"), first[1].copy(); best = None; self.off = []; hue, bright = np.zeros((len(p), 3), "f4"), np.zeros((len(p), 1), "f4")
+        thin, told, patch = self.shining(made, p, n, names)
         for r in range(rounds+1):
             drawn = self.drawn(names)
-            def told(a):      # what is three times as bright or as dark is another thing, as a shirt beside a bare shoulder, and no light
-                s = np.exp(self.views[a].v[3]); g, b = drawn[a]; H = max(1, int(.12*s)); q, g = light(self.picture(a)[::H, ::H]/255.), light(g[::H, ::H]/255.); both = (self.own[a] & b)[::H, ::H]; s = s/H; deep = distance_transform_edt(both) > .9*s; fine_ = [gaussian_filter(c.mean(2), .1*s)+.004 for c in (q, g)]; deep = deep & (np.abs(np.log(fine_[0]/fine_[1])) < 1); soft = lambda c: gaussian_filter(c*deep, .55*s); many = soft(np.ones(deep.shape, "f4")); step = np.stack([np.log((soft(q[..., j])+.004*many+1e-6)/(soft(g[..., j])+.004*many+1e-6)) for j in range(3)], -1); i, u, square = where[a]; at = [u[:, 1]/H-.5, u[:, 0]/H-.5]
-                return i, square**2*np.clip(map_coordinates(many, at, order=1, mode="nearest")*2, 0, 1), np.stack([map_coordinates(step[..., j], at, order=1, mode="nearest") for j in range(3)], 1)
             total, much, apart = np.zeros((len(p), 3), "f4"), np.zeros(len(p), "f4"), np.zeros(len(p), "f4")
-            for i, w, step in together(told, names): step = np.clip(step, -1.2, 1.2); total[i] += w[:, None]*step; much[i] += w; apart[i] += w*step.mean(1)**2
+            for i, w, step in together(lambda a: told(a, drawn[a]), names): step = np.clip(step, -1.2, 1.2); total[i] += w[:, None]*step; much[i] += w; apart[i] += w*step.mean(1)**2
             step = total/np.maximum(much, 1e-3)[:, None]*np.clip(much/.6, 0, 1)[:, None]; off = float(np.abs(step[much > .6]).mean()); self.off.append(round(off, 3))
             if best is None or off < best[0]: best = off, seen["see"].copy(), look[:, :3].copy()
             if r == rounds: break
             mean = total.mean(1)/np.maximum(much, 1e-3); apart = np.maximum(apart/np.maximum(much, 1e-3)-mean**2, 0); step *= (mean**2+.002)[:, None]/(mean**2+.002+2*apart)[:, None]      # no two pictures have the feet in one spot, and where they do not agree what is painted stays
-            step = broad(step, np.minimum(much, 1.)); step[thin] = step[thin].mean(1, keepdims=True); step = .7*np.clip(step, -.5, .5);      # cloth has the backdrop in it, whose color is not its own
+            step = patch(np.minimum(much, 1.), step); step[thin] = step[thin].mean(1, keepdims=True); step = .7*np.clip(step, -.5, .5);      # cloth has the backdrop in it, whose color is not its own
             mean = step.mean(1, keepdims=True); hue = np.clip(hue+step-mean, -.2, .2)      # in what is nearly black a trace of another color would grow into a stain
             see = np.clip(see*np.exp(mean), 0, 255); bright = bright+mean; tone = first[1]*np.exp(bright+hue); tone /= np.maximum(tone.max(1, keepdims=True)/.97, 1); self.put(made, see, tone)
         self.put(made, best[1], best[2]); return None if best[0] >= self.off[0] else (best[1], best[2])

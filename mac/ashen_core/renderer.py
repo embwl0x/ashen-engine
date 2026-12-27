@@ -145,7 +145,7 @@ def _rays(item):
 def _wear(renderer, handle, worn, turned, seen=None):
     """Lay the pictures of a figure on a mesh, or tell a pose of it how far head and trunk have turned."""
     more = getattr(worn.set, "raised", None)             # pictures it wears only as an arm goes up
-    error, turned, kind = ct.create_string_buffer(1024), np.ascontiguousarray(turned, "f4"), np.array([worn.cut, worn.features, len(worn.set.pictures)+(0 if more is None else len(more.pictures)), 0], np.int32)
+    error, turned, kind = ct.create_string_buffer(1024), np.ascontiguousarray(turned, "f4"), np.array([worn.cut, worn.features, len(worn.set.pictures)+(0 if more is None else len(more.pictures)), getattr(worn.set, "swing", 0)], np.int32)
     if turned.shape != (4, 4):
         raise ValueError("A figure that wears pictures needs the middle and the turn of its head and its trunk")
     if seen is not None:

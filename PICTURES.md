@@ -162,6 +162,8 @@ What a figure wears was often taken from another side, and there it shows less o
 
 A figure that glows in its pictures glows along its outline from every side, and along the edges inside it, such as a jaw before a dark neck. Ashen draws the figure from the camera of every picture, holds it against the picture and corrects the light and color of every spot until the two agree. A pale boot can shine more along its edge than the dark cloth above it.
 
+Light falls differently on a figure from every side. A throat lies in the shadow of the jaw from beside and is lit from the front. Ashen reads that from your pictures and the figure takes on the light of the side it is seen from. Six level pictures or more are enough for it.
+
 ### Clean up hair and clothes
 
 Where many pictures meet, no two agree on every strand and seam. Once the figure has close pictures of the head, `better` begins with views to draw over. Ashen draws the figure from cameras of its own and saves each view. An image tool draws it again with clean hair and clothes, and Ashen puts the result back on the figure from the same camera.
