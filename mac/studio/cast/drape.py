@@ -282,7 +282,8 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,repeat=False,lead=0,start=N
         own,p,n = own[some],p[:,some],n[:,some]
         # What lies over it feels the lie of the cloth, not the side of every crease.
         near = cKDTree(own[:,:3]).query(own[:,:3],25)[1]
-        n = norm(n[:,near].sum(2))
+        around = csr_matrix((np.ones(near.size,"f4"),near.ravel(),np.arange(0,near.size+1,25)))
+        n = np.stack([norm(around@x) for x in n])
         d,i = cKDTree(own[:,:3]).query(rest)
         away = own[i,:3]-rest
         keep = ~((d<.05)&((away*up).sum(1)>-.004)&((own[i,3:6]*up).sum(1)>-.2))
@@ -330,6 +331,7 @@ def trimmed(parts,v):
         local = np.einsum("nkij,nkj->nki",F[i],v[trim,None,:3]-rest[i])
         looks = np.einsum("nij,nj->ni",F[i[:,0]],v[trim,3:6])
     def lie(film,n):
+        if len(film)>16: return tuple(map(np.concatenate,zip(*(lie(film[k:k+16],n[k:k+16]) for k in range(0,len(film),16)))))
         F = frames(film,n,parts)
         if not len(trim): return film,F[:,:,2]
         return (np.concatenate((film,((film[:,i]+np.einsum("fnkij,nki->fnkj",F[:,i],local))*weights).sum(2)),1),

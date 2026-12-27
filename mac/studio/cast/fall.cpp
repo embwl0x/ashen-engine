@@ -15,6 +15,7 @@ extern "C" int drape(const char *source, void **p, const long *bytes, const floa
     float4 now[]={air[0],load[1],load[2],load[3],air[1]};
     const char *names[]={"fall","pull","touch","sew","keep"};
 #ifdef __OBJC__
+    @autoreleasepool {
     static id<MTLDevice> gpu=source ? MTLCreateSystemDefaultDevice() : nil;
     static id<MTLCommandQueue> queue=[gpu newCommandQueue];
     static id<MTLComputePipelineState> pipes[5];
@@ -77,4 +78,7 @@ extern "C" int drape(const char *source, void **p, const long *bytes, const floa
     if (chip) for (int k : {0,4,8}) memcpy(p[k],buffer[k].contents,bytes[k]);
 #endif
     return chip;
+#ifdef __OBJC__
+    }
+#endif
 }
