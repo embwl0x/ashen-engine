@@ -128,7 +128,7 @@ def fall(panels,seams,home,mat,skin,every,plan,pace,wind,floor,over,begin=None,o
     drag = 1-np.exp(-4/mat.get("weight",1)/rate)
     load = np.array([[0]*4,[min(.1,bend*spare/(weight*pitch**4)),.05/every,12/rate,drag],
                      [.0025+.01*mat.get("thickness",.14),mat.get("friction",.3),floor,.04*mat.get("stretch",.08)],
-                     [n,points.shape[1],min(max(.01,.01*mat.get("thickness",.14)),1.1*pitch),max(.02,2.5*pitch)**2]],"f4")
+                     [n,points.shape[1],min(max(.01,.01*mat.get("thickness",.14)),1.1*pitch),max(.02,2.5*pitch)**2],[9.81*spare,0,0,0]],"f4")
     def share(x): return 1-(1-np.asarray(x))**every
     rows = np.zeros((len(plan),8),"i4")
     for row,(a,b,long,to,slip,*follow) in zip(rows,plan):
@@ -136,8 +136,8 @@ def fall(panels,seams,home,mat,skin,every,plan,pace,wind,floor,over,begin=None,o
     # In a place that moves along, air comes towards whoever goes, and a change of pace throws what does not hold on.
     pace = pace[[row[0]*(row[0]!=row[1]) for row in plan]]
     air = np.zeros((len(rows),2,4),"f4")
-    air[:,0,:2] = wind[rows[:,0]]/rate*drag
-    air[:,0,:3] += [0,0,-9.81*spare]-pace*drag/rate
+    air[:,0,:2] = wind[rows[:,0]]/rate
+    air[:,0,:3] -= pace/rate
     air[:,1,:3] = -np.diff(pace,axis=0,prepend=begin[2] if begin else pace[:1])/rate
     air[:,:,3] = share(.3),1.5e-3*every
     state = np.zeros((4,n,4),"f4")

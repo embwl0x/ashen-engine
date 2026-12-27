@@ -292,6 +292,14 @@ def tailor(w,b,j,head,names):
         out = np.stack([np.stack([np.interp(u*f[-1],f,k) for k in l.T],-1) for f,l in zip(far,line)])
         return center[:,None]+side*out[:,:,:1]*x[:,None]+out[:,:,1:]*y[:,None]
 
+    def hanging(p,center,girth,flare):
+        """Cloth that is wider than where it hangs does not stand out. It hangs in folds, as deep as takes up its width."""
+        way = p-center[:,None]
+        r = np.linalg.norm(way,axis=2).mean(1)
+        many = max(4,round(2*np.pi*r[flare.argmax()]/(9*scale)))
+        deep = 2*r/many*np.sqrt((girth/(2*np.pi*r)-1).clip(0,1.5))*(flare>0)
+        return p+norm(way)*deep[:,None,None]*np.cos(np.linspace(0,2*np.pi*many,p.shape[1]))[None,:,None]
+
     def wrap(q,path,mask,length,opening=0,part=None):
         """A tube of cloth around a path. The width is what the tape says plus the ease, and never much less than above."""
         if length<=0: raise Problem("wear","Give a positive length or legs in cm")
@@ -304,15 +312,16 @@ def tailor(w,b,j,head,names):
         hang = q.get("hang",.55)-.13*q.get("wet",0)
         reach = np.maximum(reach,hang*np.maximum.accumulate(reach[::-1],axis=0)[::-1])
         ease = (q.get("ease",1.05)*(1-.4*q.get("wet",0))+cloth(q).get("thickness",.14))*scale
-        reach = reach+(ease+q.get("flare",0)*scale*drop**1.3)[:,None]
-        girth = reach.mean(1)*2*np.pi
+        flare = q.get("flare",0)*scale*drop**1.3
+        reach = reach+(ease+.4*flare)[:,None]
+        girth = (reach.mean(1)+.6*flare)*2*np.pi
         if "size" in q: girth = np.minimum(girth,q["size"])
         columns = 2*round(max(6,girth.max())/(2*PITCH))+1
         if len(l)*columns*48>=2**31: raise Problem("wear","Cloth exceeds a 2 GB buffer. Split at a seam or shorten length")
         u = np.linspace(0,1,columns)
         if opening: u = (u-.5)*(1-min(.9,opening/girth.min()))+.5
         side = np.radians(q.get("side",0))
-        return ring(center,x,y,reach,u,side),girth,2*np.pi*u+side,drop
+        return hanging(ring(center,x,y,reach,u,side),center,girth,flare),girth,2*np.pi*u+side,drop
 
     def shaft(h,suffix):
         """How far a boot reaches from the shin at some heights, each way: past the heel below, a finger off the leg above."""
@@ -377,9 +386,10 @@ def tailor(w,b,j,head,names):
         wider = np.maximum.reduce([np.roll(np.pad(reach,((9,9),(0,0)),mode="edge"),k,0)[9:-9] for k in range(-9,10,3)])
         reach = gaussian_filter1d(wider,4,axis=0,mode="nearest")
         # What a skirt needs to clear the hips.
-        reach = reach+ease+(q.get("flare",0)*scale*np.clip((waist-heights)/max(1,waist-hem),0,1)**1.3)[:,None]
+        flare = q.get("flare",0)*scale*np.clip((waist-heights)/max(1,waist-hem),0,1)**1.3
+        reach = reach+ease+.4*flare[:,None]
         if q.get("belt"): reach -= (ease-.4)*np.exp(-((heights-waist)/(3*scale))**2)[:,None]
-        girth = reach.mean(1)*2*np.pi
+        girth = (reach.mean(1)+.6*flare)*2*np.pi
         if "size" in q: girth *= q["size"]/girth[-1]
         half = round(girth.max()/(2*PITCH))
         columns = 2*half+1
@@ -387,6 +397,7 @@ def tailor(w,b,j,head,names):
         u = (u-.5)*(1-min(.9,gap/girth.min()))+.5
         p = ring(center,x,y,reach,u)
         weft,warp = sewn(p,girth-gap)
+        p = hanging(p,center,girth,flare)
         barrel = size+np.arange(p.size//3).reshape(p.shape[:2])
         # The holes for the arms start a hand's breadth wide, on the side of the chest however wide the shoulders are.
         edge = p[-1]
@@ -575,6 +586,8 @@ def tailor(w,b,j,head,names):
         weft *= ((1-to)*girths/weft.sum(1)+to)[:,None]
         # An arm needs length to bend.
         warp *= 1+.05*long*(run[1:]<bent)[:,None]
+        # And room below, or a raised arm lifts all of it.
+        warp *= 1+.25*(run[1:]>=bent)[:,None]*np.cos(np.pi*u).clip(-1,1)**2*(abs(u-.5)>.25)
         grid = size+np.arange(g.size//3).reshape(m,n)
         join = [(grid[:,0],LEFT,grid[:,-1],RIGHT)]
         done = 0

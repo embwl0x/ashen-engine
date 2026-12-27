@@ -13,7 +13,7 @@ typedef void (*Step)(float4*,const int4*,const float4*,const int4*,int*,const fl
 extern "C" int drape(const char *source, void **p, const long *bytes, const float4 *load, const int4 *plan, const float4 *air, int stretches,
                      const int *squares, int seams) {
     int n=load[3][0];
-    float4 now[]={air[0],load[1],load[2],load[3],air[1]};
+    float4 now[]={air[0],load[1],load[2],load[3],air[1],load[4]};
     const char *names[]={"fall","pull","sew","keep"};
 #ifdef __OBJC__
     @autoreleasepool {

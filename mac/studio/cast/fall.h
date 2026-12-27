@@ -20,9 +20,9 @@ typedef int int4 __attribute__((vector_size(16)));
     device int *at, device const float4 *skin, device const int *ring, device const float4 *home, device float4 *film, \
     constant float4 *load, constant int4 *tick, AT
 // state: where the points are, now and next in turn, and then where they came from, likewise
-// load: gravity and wind and how much of the way out of the skin cloth goes in a step, bend smooth press drag, gap friction
+// load: how far the wind goes in a step and how much of the way out of the skin cloth goes in a step, bend smooth press drag, gap friction
 // floor give, points of the cloth and of the skin, room between folds and the square of how close on the table two points
-// still count as one place, what a change of pace of the place all is measured from does and how far out of the skin at most
+// still count as one place, what a change of pace of the place all is measured from does and how far out of the skin at most, weight
 // tick: offsets of this and the next state, the first of a list and the count of steps or what to do in a square, the two keys and the steps between them,
 // what an earlier round came to at those keys and how much of that to follow, in thousandths
 
@@ -54,10 +54,17 @@ CALL fall(SHEET) {
     }
     vel+=(mean/float(max(1,sides))-vel)*load[1][1];
     if (tick[1][2]==1) vel+=load[4];
-    float4 fall=load[0], q, old=p;
+    // Air presses on the face of cloth and slips along it.
+    float4 wind=load[0]-vel, face=wind*0.f, q, old=p;
+    {
+        int4 by=beside[3*i];
+        float4 x=(by[1]<0 ? p : state[C+by[1]])-(by[0]<0 ? p : state[C+by[0]]), y=(by[3]<0 ? p : state[C+by[3]])-(by[2]<0 ? p : state[C+by[2]]);
+        face[0]=x[1]*y[2]-x[2]*y[1]; face[1]=x[2]*y[0]-x[0]*y[2]; face[2]=x[0]*y[1]-x[1]*y[0];
+        face/=sqrt(dot3(face,face)+1.e-20f);
+    }
     float drag=load[1][3], limit=load[1][2];
-    fall[3]=0;
-    vel=vel*(1-drag)+fall+push;
+    vel+=wind*(.15f*drag)+face*(.85f*drag*dot3(wind,face))+push;
+    vel[2]-=load[5][0];
     vel[3]=0;
     float speed=sqrt(dot3(vel,vel)+1.e-20f);
     q=p+vel*min(1.f,limit/speed);
