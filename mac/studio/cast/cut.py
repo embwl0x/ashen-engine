@@ -377,8 +377,10 @@ def tailor(w,b,j,head,names):
         low = shoulder-(11.5+.5*q.get("ease",1.05))*scale
         hem = top-q["length"]*scale
         torso = core|(leg&(z>hip-20*scale))
-        far,tape = measured([[0,0,0],[0,0,low]],torso,True,0)
-        heights = np.linspace(hem,low,max(4,round((low-hem)/PITCH)+1))
+        # The line the sleeves are set into dips under the arm.
+        rise = .3*(shoulder-low)
+        far,tape = measured([[0,0,0],[0,0,low+rise]],torso,True,0)
+        heights = np.linspace(hem,low+rise,max(4,round((low+rise-hem)/PITCH)+1))
         center,x,y,reach = tape(heights)
         drop = np.linspace(1,0,len(heights))
         # It falls straight past the waist, and a cut has no bumps.
@@ -404,6 +406,21 @@ def tailor(w,b,j,head,names):
         wide = min(.87*joint,.96*edge[:,0].max())
         f = max(6,int(np.argmax(edge[:,0]>wide)))
         k = max(f+8,int(half-np.argmax(edge[:half][::-1][:,0]>wide)))
+        # A hole is as wide as the arm that goes through it, however deep the chest is.
+        side = f+(k-f+1)//2
+        root = points[arms&(abs(abs(points[:,0])-joint)<2*scale),1]
+        root = round((np.ptp(root)*.5+.5*ease)/PITCH)
+        f,k = max(f,side-root),min(k,side+root)
+        dip = np.clip(1-abs(np.minimum(np.arange(columns),columns-1-np.arange(columns))-side)/(side-f),0,1)
+        dip = rise*dip*dip*(3-2*dip)
+        lower = (hem+(heights-hem)[:,None]*(1-dip/(heights[-1]-hem))-hem)/(heights[1]-heights[0])
+        row = np.minimum(lower.astype(int),len(p)-2)
+        u_ = (lower-row)[:,:,None]
+        cols_ = np.arange(columns)
+        p = p[row,cols_]*(1-u_)+p[row+1,cols_]*u_
+        row,u_ = row[:,:-1],u_[:,:-1,0]
+        weft = np.hypot(weft[row,cols_[:-1]]*(1-u_)+weft[row+1,cols_[:-1]]*u_,np.diff(p[:,:,2],axis=1))
+        warp = sewn(p)[1]
         buttoned = gap<2.5*scale
         seams = [(barrel[:,0],LEFT,barrel[:,-1],RIGHT)] if buttoned else []
         pin = np.zeros(p.shape[:2])
@@ -425,7 +442,10 @@ def tailor(w,b,j,head,names):
         def face(x,h,way):
             d = (cloud[:,0]-x[...,None])**2+(cloud[:,2]-h[...,None])**2
             return way*((way*cloud[:,1]-d/(5*scale)).max(-1)+.4*scale)
-        up = max(8,round((shoulder+5*scale-low)/PITCH))
+        up = max(8,round((shoulder+5*scale-low-rise)/PITCH))
+        # The shoulder seam is one clean line from the neck to the bone.
+        over = np.linspace(nape,tip,24)
+        over = [np.polyfit(over,x,2) for x in ridge(over)]
         t = np.linspace(0,1,up+1)[:,None]
         pieces = {}
         def yoke(name,cols,way):
@@ -439,11 +459,11 @@ def tailor(w,b,j,head,names):
             slope = np.linspace(0,1,across+1)[1:]
             deep = q.get("neck",3)*scale if way<0 else .8*scale
             xs = nape*np.sin(line*np.pi/2)
-            zs,ys = ridge(np.full(1,nape))
+            zs,ys = (np.polyval(x,[nape]) for x in over)
             nz = zs[0]-(zs[0]-(top+1.3*scale-deep))*np.cos(line*np.pi/2)**1.5
             ny = ys[0]+(neck[1]+way*nape-ys[0])*np.cos(line*np.pi/2)
             sx = nape+slope*(tip-nape)
-            sz,sy = ridge(sx)
+            sz,sy = (np.polyval(x,sx) for x in over)
             slopes = np.stack((sx,sy,sz),1)
             curve = np.stack((xs,ny,nz),1)
             if name=="left": curve = np.concatenate((curve,slopes))
@@ -454,7 +474,8 @@ def tailor(w,b,j,head,names):
             out = np.clip((abs(base[:,0])/wide-.55)/.45,0,1)**2
             g[:,:,0] -= np.sign(g[:,:,0])*out*1.7*scale*np.sin(np.pi*t)
             skin_y = face(g[:,:,0],g[:,:,2],way)
-            g[:,:,1] += (way*np.maximum(way*skin_y,way*g[:,:,1])-g[:,:,1])*(1-t**6)*np.minimum(1,8*t)
+            edge = np.concatenate((slope[::-1]*(both or name=="right"),np.zeros(inner),slope*(both or name=="left")))[-n if name=="left" else 0:][:n]
+            g[:,:,1] += (way*np.maximum(way*skin_y,way*g[:,:,1])-g[:,:,1])*(1-t**6)*np.minimum(1,8*t)*(1-edge**2)
             grid = size+np.arange(g.size//3).reshape(g.shape[:2])
             wf,wp = sewn(g)
             wp *= .97
@@ -581,9 +602,10 @@ def tailor(w,b,j,head,names):
         g += last*(hole-g[-1])
         # Straight from the shoulder down, or a hanging arm crumples what lay over its muscles.
         weft,warp = sewn(g,span=30)
-        girths = np.interp(h.mean(1),dense,cut)
-        to = np.clip((run-.6)/.4,0,1)**2
-        weft *= ((1-to)*girths/weft.sum(1)+to)[:,None]
+        # The cap is a bell on the table. Its edge is as long as the hole it is set into, and no thread below it is wider
+        # than the arm needs.
+        weft = np.hypot(np.interp(h.mean(1),dense,cut)[:,None]/(n-1),np.diff(h,axis=1))
+        weft *= 1+(np.linalg.norm(np.diff(hole,axis=0),axis=1).sum()/weft[-1].sum()-1)*np.clip((run-.6)/.4,0,1)[:,None]**2
         # An arm needs length to bend.
         warp *= 1+.05*long*(run[1:]<bent)[:,None]
         # And room below, or a raised arm lifts all of it.

@@ -140,9 +140,9 @@ def fall(panels,seams,home,mat,skin,every,plan,pace,wind,floor,over,begin=None,o
     air[:,0,:3] -= pace/rate
     air[:,1,:3] = -np.diff(pace,axis=0,prepend=begin[2] if begin else pace[:1])/rate
     air[:,:,3] = share(.3),1.5e-3*every
-    state = np.zeros((4,n,4),"f4")
+    state = np.zeros((5,n,4),"f4")
     if begin: state[[2,0]],touching = begin[:2]
-    else: state[...,:3],touching = np.concatenate([p.reshape(-1,3) for p,*_ in panels]),near
+    else: state[:4,:,:3],touching = np.concatenate([p.reshape(-1,3) for p,*_ in panels]),near
     state[...,3] = firm[:,0]
     film = np.zeros((rows[:,3].max()+(0 if onto is None else over+1),n,4),"f4")
     film[0] = state[0]
@@ -262,8 +262,50 @@ def finer(rest,up,p,n,t):
         a,b,na,nb = p[...,e[:,0],:],p[...,e[:,1],:],n[...,e[:,0],:],n[...,e[:,1],:]
         mid = (a+b)*.5
         mid = mid+.25*(((a-b)*na).sum(-1,keepdims=True)*na+((b-a)*nb).sum(-1,keepdims=True)*nb)*.75
-        return np.concatenate((p,mid),-2),np.concatenate((n,norm(na+nb)),-2)
+        return np.concatenate((p,mid),-2),np.concatenate((n,norm(na+nb)*np.minimum(1,np.linalg.norm(na,axis=-1,keepdims=True)*.5+np.linalg.norm(nb,axis=-1,keepdims=True)*.5)),-2)
     return *split(rest,up),*split(p,n)
+
+
+def plain(rest,up):
+    """The body as cloth feels it: without its smallest forms, and with a hollow bridged that a hand would not go into.
+    Gives how far each point of the skin moves out and the matrix that evens out the way it goes."""
+    d,i = cKDTree(rest).query(rest,48,distance_upper_bound=.08)
+    i,n = np.where(d<.08,i,0),len(rest)
+    alike = (d<.08)*np.clip((up[i]*up[:,None]).sum(2)-.2,0,1)
+    w = alike*np.exp(-(d/.025)**2)
+    even = csr_matrix(((w/w.sum(1,keepdims=True)).ravel(),(np.repeat(np.arange(n),48),i.ravel())),shape=(n,n))
+    out = norm(even@up)
+    away = rest[i]-rest[:,None]
+    high = np.einsum("nkj,nj->nk",away,out)
+    side = norm(np.cross(out,np.where(abs(out[:,2:])<.8,[[0,0,1.]],[[1.,0,0]])))
+    x,y = (np.einsum("nkj,nj->nk",away,s)/.04 for s in (side,np.cross(out,side)))
+    # The bowl or dome that fits the skin around a point, but for what is as small as a button.
+    w = alike*np.exp(-(d/.04)**2)*(1-np.exp(-(d/.012)**2))
+    A = np.stack((np.ones_like(x),x,y,x*x,x*y,y*y),2)
+    fit = np.linalg.solve(np.einsum("nki,nk,nkj->nij",A,w,A)+1e-4*np.eye(6),np.einsum("nki,nk,nk->ni",A,w,high)[:,:,None])[:,:,0]
+    off = np.sqrt((w*(np.einsum("nki,ni->nk",A,fit)-high)**2).sum(1)/w.sum(1))
+    lift = fit[:,0].clip(-.012,.012)*np.exp(-(off/.006)**2)
+    # A ball that rolls over the skin does not reach the bottom of a narrow hollow.
+    ball = .07
+    rest_ = np.where(alike>.1,high+np.sqrt((ball**2-(x*x+y*y)*.04**2).clip(0)),0).max(1)-ball
+    return np.where(rest_>.002,np.maximum(lift,rest_.clip(0,.03)),lift)[:,None],even
+
+
+def free(P,N,even,room=.01):
+    """How far each point of the skin may push, at every key. Deep in a crease, as under an arm that hangs, flesh presses
+    from all sides and is folded into itself. It holds cloth there and moves it nowhere."""
+    some = np.unique(np.r_[np.arange(0,len(P),4),len(P)-1])
+    held = []
+    for p,n in zip(P[some],N[some]):
+        d,i = cKDTree(p).query(p,24,distance_upper_bound=.045)
+        near,i = d<.045,np.where(d<.045,i,0)
+        out = ((p[:,None]-p[i])*n[i]).sum(2)
+        aside = np.sqrt((d*d-out*out).clip(0),where=near,out=np.ones_like(d))
+        held.append(even@((1-out/room).clip(0,1)*(1-aside/.03).clip(0)*near*((n[i]*n[:,None]).sum(2)<-.3)).max(1))
+    u = np.interp(np.arange(len(P)),some,np.arange(len(some)))
+    a = np.minimum(u.astype(int),max(0,len(some)-2))
+    held,u = 1-np.minimum(1,2*np.array(held,"f4")),(u-a)[:,None].astype("f4")
+    return (held[a]*(1-u)+held[np.minimum(a+1,len(some)-1)]*u)[:,:,None]
 
 
 def dressing(b,f,keys):
@@ -315,7 +357,14 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
         going[:lead] = going[lead]
         P = P-going
     low = 0 if repeat else P[lead:,:,2].min()
-    rest,up,P,N = finer(b.points,b.normals,P,N,b.triangles)
+    lift,even = plain(b.points,b.normals)
+    def felt(p,n):
+        n = norm(even@n)
+        return (p+lift*n).astype("f4"),n.astype("f4")
+    rest,up = felt(b.points,b.normals)
+    P,N = map(np.stack,zip(*map(felt,P,N)))
+    N = N*free(P,N,even)
+    rest,up,P,N = finer(rest,up,P,N,b.triangles)
     knee = b.joints["calf_l"][2]
     hard = (v[:,12]==-6)&(v[:,2]<knee)&(v[:,9]<len(b.joints))
     for first,*_,over in panels: hard[first:over] = False
@@ -365,6 +414,17 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
             skin.append((x[:,some],y[:,some],np.where(ring<0,-1,ring+m)))
             m += some.sum()
         skin = [np.concatenate(q,-2) for q in zip(*skin)]
+        if not start:
+            # It is held around the body before it falls, never inside it.
+            laid = np.concatenate([q.reshape(-1,3) for q,*_ in grids])
+            for _ in range(4):
+                i = near[0][met]
+                deep = .004-((laid[met]-skin[0][0][i])*skin[1][0][i]).sum(1)
+                laid[met] += (deep.clip(0,.05)*(near[0][met]>=0))[:,None]*skin[1][0][i]
+                d,i = cKDTree(skin[0][0]).query(laid[met],8)
+                i = i[np.arange(len(met)),(d+.08*((skin[1][0][i]*held[:,None,3:6]).sum(2)<0)).argmin(1)]
+                near[0][met] = i
+            grids = [(q.reshape(g[0].shape),*g[1:]) for q,g in zip(np.split(laid,ends[:-1]),grids)]
         film,state = settle(grids,stitched(parts),home,cloth(parts[0][2]),(*skin,near),times,wind,repeat,lead,low,going=None if repeat else going[lead:,0],
                             start=start and start[k][-1],onto=onto and onto[k][-2]-going[-1-OVER:],weave=weave,keep=keep,slip=not any("_flat" in part[2] for part in parts))
         done.append((parts,film+going[lead:],state))

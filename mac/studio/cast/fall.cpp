@@ -68,13 +68,14 @@ extern "C" int drape(const char *source, void **p, const long *bytes, const floa
                                                     (int*)p[6],(float4*)p[7],(float4*)p[8],now,tick,i);
             };
             run(0,n,0,step);
-            run(2,seams,0,0);
-            // Threads have the last word, for in the crook of a knee skin pushes from both sides. They always pull in the
+            // Threads pull after the skin has pushed, for in the crook of a knee it pushes from both sides. They always pull in the
             // same order, or cloth never comes to rest. The slants of one half of the squares take turns with the others.
             auto pull=[&](int k,int what) { run(1,squares[k+1]-squares[k],squares[k],what); };
             if (step%2) pull(2,1), pull(3,1);
             for (int k : {1,0}) pull(k,step%2 ? 2 : 3);
-            if (j==go[2] && go[3]) run(2,seams,0,0), run(3,n,go[3]-1,0);
+            // A seam has the last word, so its two sides have one place and one speed.
+            run(2,seams,0,0);
+            if (j==go[2] && go[3]) run(3,n,go[3]-1,0);
         }
 #ifdef __OBJC__
         if (chip) {

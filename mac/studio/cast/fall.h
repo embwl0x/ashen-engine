@@ -19,7 +19,7 @@ typedef int int4 __attribute__((vector_size(16)));
 #define SHEET device float4 *state, device const int4 *beside, device const float4 *yarn, device const int4 *seam, \
     device int *at, device const float4 *skin, device const int *ring, device const float4 *home, device float4 *film, \
     constant float4 *load, constant int4 *tick, AT
-// state: where the points are, now and next in turn, and then where they came from, likewise
+// state: where the points are, now and next in turn, where they came from, likewise, and how far skin or a fold pushed them
 // load: how far the wind goes in a step and how much of the way out of the skin cloth goes in a step, bend smooth press drag, gap friction
 // floor give, points of the cloth and of the skin, room between folds and the square of how close on the table two points
 // still count as one place, what a change of pace of the place all is measured from does and how far out of the skin at most, weight
@@ -37,7 +37,10 @@ inline float4 bent(float4 d,int pressed) {
 
 CALL fall(SHEET) {
     int n=load[3][0], C=tick[0][0], N=tick[0][1], P=2*n+C;
-    float4 p=state[C+i], vel=p-state[P+i], mean=vel*0.f, push=mean;
+    float4 p=state[C+i], vel=p-state[P+i], mean=vel*0.f, push=mean, out_=state[4*n+i];
+    // What had to be pushed out takes no speed along. Where a seam or a thread held against that, there is none.
+    vel-=out_*clamp(dot3(vel,out_)/(dot3(out_,out_)+1.e-16f),0.f,1.f);
+    out_*=0.f;
     int sides=0;
     // A fold pushes the three points it runs through with one stiffness, that of its middle, so all pushes add up to
     // none. The fourth number of a point says how much stiffer than the cloth alone it is, where that lies double.
@@ -101,6 +104,7 @@ CALL fall(SHEET) {
         slide-=away*dot3(slide,away);
         slide[3]=0; away[3]=0;
         q+=away*out-slide*min(.4f,load[2][1]*out/sqrt(dot3(slide,slide)+1.e-16f));
+        out_+=away*out;
     }
     int m=load[3][1];
     float u=float(tick[1][2])/float(tick[1][3]);
@@ -118,7 +122,7 @@ CALL fall(SHEET) {
     for (int who=0;who<2;++who) {
         int own=3*who*n+i, s=at[own], close=s;
         if (s<0) continue;
-        float4 normal=q*0.f, moved=normal;
+        float4 normal=q*0.f, moved=normal, off=normal;
         float sum=0, depth=0, best=1.e9f;
         for (int j=-1;j<8;++j) {
             int k=j<0 ? s : ring[8*s+j];
@@ -130,20 +134,26 @@ CALL fall(SHEET) {
             sum+=w;
             depth+=w*dot3(d,up);
             normal+=up*w;
+            off+=d*w;
             moved+=(B[2*k]-A[2*k])*w;
         }
         at[own]=close;
         if (best>1.6e-3f) continue;
         normal[3]=0;
-        normal/=sqrt(dot3(normal,normal)+1.e-14f);
+        float push_=sqrt(dot3(normal,normal)+1.e-14f);
+        normal/=push_;
+        // Flesh that is folded into itself pushes nowhere. What it squeezes lies flat on it and goes along.
+        float flat=max(0.f,.8f-push_/sum);
+        q-=(q-old-moved/(sum*float(tick[1][3])))*(.5f*flat);
+        q-=off*=.05f*flat/sum;
+        out_-=off;
         // Flesh gives way a little, and nothing is thrown out at once.
         depth=min((load[2][0]-depth/sum)*load[0][3],load[4][3]);
         if (depth<=0) continue;
         q+=normal*depth;
+        out_+=normal*depth;
         float4 slide=q-old-moved/(sum*float(tick[1][3]));
         slide[3]=0;
-        // It stops what comes in and throws nothing back: what it had to push out takes no speed along.
-        old+=normal*clamp(dot3(slide,normal),0.f,depth);
         slide-=normal*dot3(slide,normal);
         float len=sqrt(dot3(slide,slide)+1.e-16f);
         q-=slide*min(1.f,load[2][1]*(tick[2][0]<0 && tick[2][1] ? .1f : 1.f)*depth/len);
@@ -152,6 +162,7 @@ CALL fall(SHEET) {
     q[3]=p[3];
     state[N+i]=q;
     state[2*n+N+i]=old;
+    state[4*n+i]=out_;
 }
 
 // How far a thread moves the points at its ends, to have the length it was cut to. It gives a little when pulled.
