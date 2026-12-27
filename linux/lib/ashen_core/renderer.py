@@ -28,6 +28,7 @@ from types import SimpleNamespace
 
 import moderngl as gl
 import numpy as np
+from PIL import Image
 
 from gl import create_standalone_context, describe
 from studio.flatten import BATCH, flatten
@@ -62,9 +63,12 @@ ATTRIBUTES = ("point", "normal", "albedo", "finish", "reflection", "emission", "
 LOCAL = " 3f", ("local",)  # for city surfaces and hooks that read in.local
 DATA = " 4f", ("data",)  # the numbers of each copy
 UNITS = dict(shadowMap=0, slopeMap=1, mirrorMap=2, lampMap=16, paintMap=17, litMap=18, depthMap=19, thickMap=20,
-             finishMap=21, normalMap=22, glowMap=23, paletteMap=24, tintMap=27, paintAO=28, pieces=5, curves=6)
+             dataMaps=21, glowMap=23, tintMap=27, pieces=5, curves=6)
 GL_CLAMP_TO_EDGE, GL_MIRRORED_REPEAT = 33071, 33648
-PAINT_MAPS = ("paintMap", "finishMap", "normalMap", "glowMap", "paintAO")
+# A GPU may offer a shader only 16 pictures, so finish, normal and occlusion go up as the layers of one.
+PAINT_MAPS = ("paintMap", "dataMaps", "glowMap")
+# Rows of paint a draw may pick from, as many as the smallest uniform block holds, and where that block is bound.
+PALETTE_ROWS, PALETTE_AT = 340, 3
 
 
 GLASS_UNITS = dict(nearTiles=25, wideTiles=26)
@@ -467,6 +471,14 @@ def _palette(paints, limit):
             for k in group:
                 rows[id(paints[k])] = (len(rows), group[0])
     return rows
+
+
+def _layers(maps):
+    """Data maps as the layers of one texture, all of the largest size. A map that is missing is white."""
+    size = max((a.shape[1::-1] for a in maps if a is not None), key=lambda s: s[0]*s[1], default=(1, 1))
+    layers = [np.full((size[1], size[0], 4), 255, "u1") if a is None else
+              a if a.shape[1::-1] == size else np.asarray(Image.fromarray(a, "RGBA").resize(size, Image.BILINEAR)) for a in maps]
+    return (*size, len(layers)), 4, np.ascontiguousarray(np.stack(layers))
 
 
 def _paint_runs(keys, chosen, starts, sizes):
@@ -896,6 +908,8 @@ class Renderer:
             self.programs[name] = self._keep(program)
             if program.get("CoreView", None) is not None:
                 program["CoreView"].binding = 0
+            if program.get("PaintRows", None) is not None:
+                program["PaintRows"].binding = PALETTE_AT
             _set(program,"skyRows",29)
             _set(program,"skyMap",15)
             for uniform, unit_ in GLASS_UNITS.items():
@@ -944,11 +958,15 @@ class Renderer:
             if paint is None or id(paint) in slots:
                 continue
             keys = slots[id(paint)] = []
-            for i, image in enumerate(paint.pictures):
+            data = (*paint.pictures[1:3], paint.pictures[4] if len(paint.pictures) > 4 else None)
+            # The layers share one sampler, that of the first map there is.
+            first = next((i for i, a in zip((1, 2, 4), data) if a is not None), 1)
+            for i, image in ((0, paint.pictures[0]), (first, data), (3, paint.pictures[3])):
                 key = None
                 if image is not None:
-                    owner = paint if image.flags.writeable else None
-                    base = id(image), i in (0, 3), id(owner)
+                    maps = image if i not in (0, 3) else (image,)
+                    owner = paint if any(a is not None and a.flags.writeable for a in maps) else None
+                    base = tuple(map(id, maps)), i in (0, 3), id(owner)
                     settings = paint.samplers[i]
                     # A single upload needs mipmaps if any slot uses them.
                     if base not in primary or primary[base][2] in (gl.NEAREST, gl.LINEAR):
@@ -1224,7 +1242,7 @@ class Renderer:
         if any(paints):
             owner = np.repeat(np.arange(len(items)), counts)
             if self._batch_paint and len(paints) > 1:
-                palette = _palette(paints, self.ctx.info["GL_MAX_TEXTURE_SIZE"])
+                palette = _palette(paints, PALETTE_ROWS)
             multiple = any(getattr(item.mesh, "map_uv", None) is not None for item, _ in items)
             extra = np.zeros((len(vertices), 11 if multiple else 3), "f4")
             # A swarm repeats the same UV and vertex color rows. Expand
@@ -1488,11 +1506,11 @@ class Renderer:
 
         self._load_paints(geometry.paints)
         if geometry.palette:
-            table = np.empty((len(geometry.palette), 12), "f4")
+            table = np.zeros((PALETTE_ROWS, 12), "f4")
             for paint in geometry.paints:
                 if id(paint) in geometry.palette:
                     table[geometry.palette[id(paint)][0]] = paint.numbers[:12]
-            self._palette = own(ctx.texture((3, len(table)), 4, table, dtype="f4"))
+            self._palette = own(ctx.buffer(table))
         self._vaos = {}
         # ModernGL takes contiguous arrays through the buffer protocol.
         # Keep them until all VAOs succeed so a failed upload can be retried.
@@ -1559,8 +1577,8 @@ class Renderer:
                 uv += uv[2:4]
             rows.value = uv[:rows.array_length]
         maps = self._paints[id(paint)]
-        _set(program, "hasNormalMap", maps[2] is not None)
-        _set(program, "hasAOMap", len(maps) == 5)
+        _set(program, "hasNormalMap", paint.pictures[2] is not None)
+        _set(program, "hasAOMap", len(paint.pictures) == 5)
         _set(program, "paintUnlit", paint.unlit)
         # Perspective interpolation can round even constant vertex alpha
         # slightly down. Keep equal values on the opaque side in both passes.
@@ -1579,8 +1597,11 @@ class Renderer:
 
     def _picture(self, rgba, srgb, sampler):
         # Base and glow store display colors. Finish and normal maps store linear data.
-        texture = self.ctx.texture(rgba.shape[1::-1], 4, np.ascontiguousarray(rgba),
-                                   internal_format=0x8C43 if srgb else 0x8058)
+        if isinstance(rgba, tuple):
+            texture = self.ctx.texture_array(*_layers(rgba))
+        else:
+            texture = self.ctx.texture(rgba.shape[1::-1], 4, np.ascontiguousarray(rgba),
+                                       internal_format=0x8C43 if srgb else 0x8058)
         try:
             self._sampling(texture, sampler)
             return texture
@@ -1596,7 +1617,7 @@ class Renderer:
             minimum = 0
         if maximum not in (gl.NEAREST, gl.LINEAR):
             maximum = 0
-        if isinstance(texture, gl.Texture) and minimum not in (gl.NEAREST, gl.LINEAR):
+        if isinstance(texture, (gl.Texture, gl.TextureArray)) and minimum not in (gl.NEAREST, gl.LINEAR):
             texture.build_mipmaps()
         if GL_CLAMP_TO_EDGE in wraps:
             texture.repeat_x, texture.repeat_y = (mode != GL_CLAMP_TO_EDGE for mode in wraps)
@@ -1989,7 +2010,7 @@ class Renderer:
         if self.lamp_maps is not None:
             self.lamp_maps.use(UNITS["lampMap"])
         if geometry.palette_keys:
-            self._palette.use(UNITS["paletteMap"])
+            self._palette.bind_to_uniform_block(PALETTE_AT)
         light = geometry.light
         behind = ~geometry.glass & ~light
 
