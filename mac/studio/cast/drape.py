@@ -413,8 +413,9 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
         close = any(cKDTree(x).query(y[::7])[0].min()<.12 for x,y in zip(head[0]-going,p))
         for there,(r,u,x,y) in ((True,(rest,up,P,N)),(close,(*crown,head[0]-going,head[1]))):
             near.append(np.full(len(ids),-1))
-            if not there: continue
-            some = cKDTree(held[:,:3]).query(r)[0]<.14 if r is not crown[0] else np.ones(len(r),bool)
+            some = cKDTree(held[:,:3]).query(r)[0]<.14 if r is not crown[0] else np.full(len(r),there)
+            # What a hat hardly touches does not hold it.
+            if some.sum()<8: continue
             ring = beneath(r[some],u[some],reach)
             near[-1][met] = start_on(r[some],u[some])+m
             skin.append((x,y,some,np.where(ring<0,-1,ring+m)))
