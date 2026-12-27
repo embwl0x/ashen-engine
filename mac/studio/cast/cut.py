@@ -15,8 +15,8 @@ from ..matter import recipe
 
 def cloth(q):
     mat = q.get("made","linen")
-    if isinstance(mat,str) and mat in MATTER and mat not in CLOTH: return dict(surface=mat)
-    if isinstance(mat,dict) and (mat.get("like") in MATTER or "piece" in mat or "wish" in mat): return dict(surface=mat)
+    like = mat if isinstance(mat,str) else mat.get("like")
+    if like in MATTER and like not in CLOTH or "piece" in mat or "wish" in mat: return dict(surface=mat)
     cloth = row(mat,CLOTH)
     if cloth.get("weight",1)<=0: raise Problem("wear.made.weight","Give a positive weight, such as 1 for linen")
     if cloth.get("weave",1)<=0: raise Problem("wear.made.weave","Give the thread pitch in mm, such as 1.3")
