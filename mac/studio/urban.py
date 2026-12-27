@@ -1164,25 +1164,27 @@ def pairs(p,n,far,shift,fine):
     # The storeys of a tower share their width and the houses of a street their height. Go along what tells them apart.
     ways = [swept(0),swept(1)]
     cost = [np.bincount(runs[sort],count,runs[-1]+1) for sort,count in ways]
-    out = []
+    found = [np.zeros((2,0),int)]
     for k,(sort,count) in enumerate(ways):
         count = np.where((cost[k]<cost[1-k]) if k else (cost[0]<=cost[1]),1,0)[runs[sort]]*count
-        i = np.repeat(np.arange(len(sort)),count)
-        j = i+1+np.arange(len(i))-np.repeat(np.cumsum(count)-count,count)
-        out.append((sort[i],sort[j]))
-    i,j = np.concatenate(out,1)
-    meet = ((low[i]<high[j])&(low[j]<high[i])).all(1)
-    i,j = i[meet],j[meet]
-    for own in (0,1):                                 # and no edge of either has the two on different sides
-        edge = flat[(i,j)[own]]
-        edge = np.roll(edge,-1,1)-edge
-        out = np.stack((-edge[...,1],edge[...,0]),2)/np.maximum(np.linalg.norm(edge,axis=2,keepdims=True),1e-9)
-        s,t = (np.einsum("nvk,nek->nev",flat[k],out) for k in (i,j))
-        apart = (s.max(2)<t.min(2)+2*fine)|(t.max(2)<s.min(2)+2*fine)
-        meet = ~(apart&(np.linalg.norm(edge,axis=2)>1e-6)).any(1)
-        i,j = i[meet],j[meet]
-    i,j = order[i],order[j]
-    return np.stack((np.minimum(i,j),np.maximum(i,j)))
+        # All the paving of a town lies in one plane. A million at a time, so that a large town needs no more room than a small one.
+        for some in np.split(np.arange(len(sort)),np.flatnonzero(np.diff(np.cumsum(count)>>20))+1):
+            many = count[some]
+            i = np.repeat(some,many)
+            j = i+1+np.arange(len(i))-np.repeat(np.cumsum(many)-many,many)
+            i,j = sort[i],sort[j]
+            meet = ((low[i]<high[j])&(low[j]<high[i])).all(1)
+            i,j = i[meet],j[meet]
+            for own in (0,1):                         # and no edge of either has the two on different sides
+                edge = flat[(i,j)[own]]
+                edge = np.roll(edge,-1,1)-edge
+                out = np.stack((-edge[...,1],edge[...,0]),2)/np.maximum(np.linalg.norm(edge,axis=2,keepdims=True),1e-9)
+                u,v = (np.einsum("nvk,nek->nev",flat[k],out) for k in (i,j))
+                apart = (u.max(2)<v.min(2)+2*fine)|(v.max(2)<u.min(2)+2*fine)
+                meet = ~(apart&(np.linalg.norm(edge,axis=2)>1e-6)).any(1)
+                i,j = i[meet],j[meet]
+            found.append(np.sort((order[i],order[j]),0))
+    return np.concatenate(found,1)
 
 
 def join(parts,reserve=()):
@@ -1689,6 +1691,9 @@ def paths(size,s):
     if "streets" in s: return s["streets"]
     count = s.get("radial",0)
     rows = s.get("rows",1)
+    many,word = (count,"radial") if count else (rows,"rows")
+    room = max(1,int(size*(np.pi if count else 1)/s.get("width",6)))                 # side by side, at the rim for those that leave the middle
+    if many>room: raise ValueError(f"{many} streets do not fit in {size:g} m. Use {word}={room} or fewer, or a larger size")
     lines = {}
     for i in range(count or rows):
         a = i*2*np.pi/(count or 1)
