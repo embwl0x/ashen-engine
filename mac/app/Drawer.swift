@@ -24,9 +24,8 @@ final class Drawer: ObservableObject {
     var open: (Item) -> Void = { _ in }, choose: () -> Void = {}, close: () -> Void = {}
 
     private var works: [Work] = [], aside: [Work] = []
-    private var known: [String: [Item]] = [:]          // what lies in a folder
+    private var known: [String: [Item]] = [:], whole: Set<String> = []          // what lies in a folder, and which are read to the end
     private let queue = DispatchQueue(label: "ashen.drawer", qos: .userInitiated)
-    private static let most = 600                      // in one folder
 
     func set(_ works: [Work], _ aside: [Work]) { self.works = works; self.aside = aside; sort() }
     var hasOthers: Bool { !aside.isEmpty }
@@ -36,7 +35,7 @@ final class Drawer: ObservableObject {
         let own = (Folder.at ?? Folder.watched).map { $0+"/films" }.flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }          // where films are kept beside the takes
         folders = Folder.opened.filter { $0 != own }+[own].compactMap { $0 }
         if case .folder(let f) = place, !folders.contains(f) { place = .made }
-        known = [:]
+        whole = []; known = known.filter { one, _ in folders.contains { one == $0 || one.hasPrefix($0+"/") } }
         fill()
     }
 
@@ -61,26 +60,35 @@ final class Drawer: ObservableObject {
 
     private var search = 0
     private func fill() {
-        let first = here, want = Set([first].compactMap { $0 }+folders).filter { known[$0] == nil }.sorted { a, b in a == first ? b != first : b != first && a < b }
+        let first = here, want = Set([first].compactMap { $0 }+folders).filter { !whole.contains($0) }.sorted { a, b in a == first ? b != first : b != first && a < b }
         search += 1
         reading = !want.isEmpty
         guard reading else { return }
         let mine = search
-        queue.async { [weak self] in
-            func found(_ some: [String: [Item]], last: Bool = false) -> Bool {          // whether somebody still wants it
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            func found(_ some: [String: (items: [Item], all: Bool)], last: Bool = false) -> Bool {          // whether somebody still wants it
                 DispatchQueue.main.sync {
                     guard let self, self.search == mine else { return false }
-                    self.known.merge(some) { _, new in new }
+                    for (folder, one) in some {
+                        if one.all { self.whole.insert(folder) }
+                        if one.all || one.items.count > self.known[folder]?.count ?? -1 { self.known[folder] = one.items }          // a list that is read again does not shrink meanwhile
+                    }
                     if last { self.reading = false }
                     self.sort()
                     return true
                 }
             }
             for folder in want {
-                let items = Drawer.read(folder)
-                guard found([folder: items]) else { return }
-                var inside: [String: [Item]] = [:]
-                for one in items where one.kind == .folder { inside[one.id] = Drawer.read(one.id) }
+                var all: [Item] = [], inside: [String: (items: [Item], all: Bool)] = [:], told = Date()
+                guard Drawer.read(folder, { items, last in all = items; return found([folder: (items, last)]) }) else { return }
+                for one in all where one.kind == .folder {
+                    guard Drawer.read(one.id, { items, last in
+                        inside[one.id] = (items, last)
+                        guard told.timeIntervalSinceNow < -0.3 else { return true }
+                        defer { inside = [:]; told = Date() }
+                        return found(inside)
+                    }) else { return }
+                }
                 guard inside.isEmpty || found(inside) else { return }
             }
             _ = found([:], last: true)
@@ -89,18 +97,23 @@ final class Drawer: ObservableObject {
 
     static func title(_ path: String) -> String { Reader.plain((path as NSString).lastPathComponent) }
 
-    /// What can be opened in one folder.
-    private static func read(_ folder: String) -> [Item] {
-        let names = Reader.list(folder).filter { $0 != "__pycache__" && $0 != "node_modules" }
-        var out = [Item?](repeating: nil, count: min(names.count, most))
-        let newest = names.count <= most ? names : names.sorted { (Reader.stamp(folder+"/"+$0) ?? 0) > (Reader.stamp(folder+"/"+$1) ?? 0) }
-        out.withUnsafeMutableBufferPointer { room in
-            #if compiler(>=5.10)
-            nonisolated(unsafe) let room = room
-            #endif
-            DispatchQueue.concurrentPerform(iterations: room.count) { i in autoreleasepool { room[i] = item(folder+"/"+newest[i]) } }
+    /// What can be opened in one folder, the newest first and some at a time, for as long as somebody wants it.
+    private static func read(_ folder: String, _ found: (_ soFar: [Item], _ last: Bool) -> Bool) -> Bool {
+        var all: [Item] = []
+        let names = Reader.list(folder).filter { $0 != "__pycache__" && $0 != "node_modules" }.map { ($0, Reader.stamp(folder+"/"+$0) ?? 0) }.sorted { $0.1 > $1.1 }.map(\.0)
+        for from in stride(from: 0, to: max(1, names.count), by: 400) {
+            let part = names[from..<min(names.count, from+400)]
+            var out = [Item?](repeating: nil, count: part.count)
+            out.withUnsafeMutableBufferPointer { room in
+                #if compiler(>=5.10)
+                nonisolated(unsafe) let room = room
+                #endif
+                DispatchQueue.concurrentPerform(iterations: room.count) { i in autoreleasepool { room[i] = item(folder+"/"+part[from+i]) } }
+            }
+            all += out.compactMap { $0 }
+            guard found(all, from+400 >= names.count) else { return false }
         }
-        return out.compactMap { $0 }.sorted { $0.date > $1.date }
+        return true
     }
 
     private static func item(_ path: String) -> Item? {
@@ -138,7 +151,25 @@ final class Drawer: ObservableObject {
         return Item(id: take.path, title: work.title, detail: (n > 1 ? "\(n) takes, " : "")+Words.ago(take.date), kind: take.isFilm ? .film : .picture, date: take.date, front: take)
     }
 
+    private var sorting: DispatchWorkItem?, wanted: UInt16?          // and the key that was pressed meanwhile
+
+    /// Away from the main thread, because a year of work is long. Only the newest answer counts.
     private func sort() {
+        sorting?.cancel()
+        let mine = DispatchWorkItem {}, (words, place, here, works, aside, known, was) = (words, place, here, works, aside, known, parts)          // only a mark that both threads may read
+        sorting = mine
+        queue.async { [weak self] in
+            if mine.isCancelled { return }
+            let parts = Drawer.parts(words, place, here, works, aside, known), same = parts == was
+            DispatchQueue.main.async {
+                guard let self, !mine.isCancelled else { return }
+                self.sorting = nil
+                if !same { self.parts = parts }
+                if let key = self.wanted { self.wanted = nil; _ = self.press(key) }
+            }
+        }
+    }
+    private static func parts(_ words: String, _ place: Place, _ here: String?, _ works: [Work], _ aside: [Work], _ known: [String: [Item]]) -> [Part] {
         let asked = words.lowercased().split(whereSeparator: { " -_".contains($0) }).map(String.init), next: [Part]
         func fits(_ text: String) -> Bool { let text = text.lowercased(); return asked.allSatisfy(text.contains) }
         if !asked.isEmpty {
@@ -154,21 +185,20 @@ final class Drawer: ObservableObject {
             case .made: next = Drawer.days(works.map { Drawer.item($0) })
             case .others: next = Drawer.days(aside.map { Drawer.item($0) })
             case .folder:
-                let all = here.flatMap { known[$0] } ?? []
+                let all = (here.flatMap { known[$0] } ?? []).sorted { $0.date > $1.date }
                 next = [Item.Kind.film, .scene, .picture, .folder].map { kind in Part(title: kind.rawValue, items: all.filter { $0.kind == kind }) }
             }
         }
-        let full = next.filter { !$0.items.isEmpty }
-        if full != parts { parts = full }
+        return next.filter { !$0.items.isEmpty }
     }
 
     /// By the day, then by the month.
     private static func days(_ items: [Item]) -> [Part] {
-        let cal = Calendar.current, month = DateFormatter()
+        let cal = Calendar.current
         var out: [Part] = []
         for item in items.sorted(by: { $0.date > $1.date }) {
-            month.setLocalizedDateFormatFromTemplate(cal.isDate(item.date, equalTo: Date(), toGranularity: .year) ? "MMMM" : "MMMM y")
-            let title = cal.isDateInToday(item.date) ? "Today" : cal.isDateInYesterday(item.date) ? "Yesterday" : item.date > Date().addingTimeInterval(-6*86400) ? "This week" : month.string(from: item.date)
+            let title = cal.isDateInToday(item.date) ? "Today" : cal.isDateInYesterday(item.date) ? "Yesterday" : item.date > Date().addingTimeInterval(-6*86400) ? "This week"
+                : Words.date(item.date, cal.isDate(item.date, equalTo: Date(), toGranularity: .year) ? "MMMM" : "MMMM y")
             if out.last?.title == title { out[out.count-1].items.append(item) } else { out.append(Part(title: title, items: [item])) }
         }
         return out
@@ -177,6 +207,7 @@ final class Drawer: ObservableObject {
     // The keys: arrows go from one to the next, Return opens it, Escape goes back one step.
 
     func press(_ key: UInt16) -> Bool {
+        if sorting != nil, [36, 76, 125, 126].contains(key) { wanted = key; return true }          // it is about what comes now
         let all = parts.flatMap(\.items)
         switch key {
         case 53: if !words.isEmpty { words = "" } else if !within.isEmpty { up() } else { close() }

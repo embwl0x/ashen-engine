@@ -392,8 +392,6 @@ struct Shelf {
     static func when(_ date: Date) -> String {
         let hour = Calendar.current.component(.hour, from: date)
         let part = hour < 5 ? "night" : hour < 12 ? "morning" : hour < 18 ? "afternoon" : hour < 22 ? "evening" : "night"
-        let day = DateFormatter()
-        day.setLocalizedDateFormatFromTemplate(Calendar.current.isDate(date, equalTo: Date(), toGranularity: .weekOfYear) ? "EEEE" : "d MMMM")
-        return "Study, \(day.string(from: date)) \(part)"
+        return "Study, \(Words.date(date, Calendar.current.isDate(date, equalTo: Date(), toGranularity: .weekOfYear) ? "EEEE" : "d MMMM")) \(part)"
     }
 }

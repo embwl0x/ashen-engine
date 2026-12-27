@@ -6,13 +6,17 @@ enum Words {
         let s = -date.timeIntervalSinceNow, cal = Calendar.current
         if s < 50 { return "just now" }
         if s < 3570 { let m = max(1, Int((s/60).rounded())); return m == 1 ? "a minute ago" : "\(m) minutes ago" }
-        let f = DateFormatter()
-        f.doesRelativeDateFormatting = false
-        if cal.isDateInToday(date) { f.setLocalizedDateFormatFromTemplate("jmm"); return "today at \(f.string(from: date))" }
-        if cal.isDateInYesterday(date) { f.setLocalizedDateFormatFromTemplate("jmm"); return "yesterday at \(f.string(from: date))" }
-        f.setLocalizedDateFormatFromTemplate(s < 6*86400 ? "EEEE jmm" : cal.isDate(date, equalTo: Date(), toGranularity: .year) ? "d MMMM" : "d MMMM y")
-        return f.string(from: date)
+        if cal.isDateInToday(date) { return "today at \(Words.date(date, "jmm"))" }
+        if cal.isDateInYesterday(date) { return "yesterday at \(Words.date(date, "jmm"))" }
+        return Words.date(date, s < 6*86400 ? "EEEE jmm" : cal.isDate(date, equalTo: Date(), toGranularity: .year) ? "d MMMM" : "d MMMM y")
     }
+
+    private static let shapes = Dictionary(uniqueKeysWithValues: ["jmm", "EEEE jmm", "EEEE", "d MMMM", "d MMMM y", "MMMM", "MMMM y"].map { shape in
+        let f = DateFormatter()                          // each takes long to make, and a library has thousands of dates
+        f.setLocalizedDateFormatFromTemplate(shape)
+        return (shape, f)
+    })
+    static func date(_ date: Date, _ shape: String) -> String { shapes[shape]!.string(from: date) }
 
     static func left(_ s: Double) -> String {
         switch s {
