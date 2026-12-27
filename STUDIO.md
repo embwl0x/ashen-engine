@@ -535,7 +535,7 @@ Put `volumes`, `water` and `weather` beside `objects` in JSON. Both Metal and Op
 
 ### Daylight
 
-Write `"light":{"time":17.5}` or `s.light(time=17.5)`. The sun rises at 6 on +X, passes through −Y at noon and sets at 18 on −X. After dusk come the moon and stars. To place the sun yourself use `sun=(135,12)` for azimuth from +X toward +Y and height in degrees. Or add `real=True` to a direction. See about 40 km on level ground. Try `haze=0` for a clear 80 km, .5 for summer haze or 1 for 5 km. The sun stays on high peaks after the valley falls into shade. Try `clouds=.4` for passing shade or `clouds=1` for overcast. Explicit light settings win.
+Write `"light":{"time":17.5}` or `s.light(time=17.5)`. The sun rises at 6 on +X, passes through −Y at noon and sets at 18 on −X. After dusk come the moon and stars. To place the sun yourself use `sun=(135,12)` for azimuth from +X toward +Y and height in degrees. Or add `real=True` to a direction. See about 70 km on level ground. Try `haze=0` for a clear 200 km, .5 for summer haze or 1 for 5 km. The sun stays on high peaks after the valley falls into shade. Try `clouds=.4` for passing shade or `clouds=1` for overcast. Explicit light settings win.
 
 Fly through a [cloud sea](examples/cloud_sea.py) with `s.light(time=7, clouds=dict(base=240, height=340, cover=.7))`. Or try `"clouds":"cirrus"` and `"clouds":{"like":"storm","base":500}`. Copy a row with `./run.sh agent describe cloud cumulus`. Give the base altitude, thickness (`height`) and patch size (`scale`) in metres. `stretch` widens patches along X. `density` is optical depth through a full column, `detail` breaks up the edges and `wind` moves the bank in XY metres per second.
 

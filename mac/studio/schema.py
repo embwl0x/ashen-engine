@@ -147,7 +147,7 @@ LIGHT = {"exposure":{"anyOf":[number(-6,6),choice("keep it dark")],"description"
          "time": {**number(0,24),"description":"Solar hour. Sunrise 6, noon 12, sunset 18. Sets sun, sky and air. Metal Film follows surfaces across neighbouring frames."},
          "sun": {**array({},2,2),"prefixItems":[number(-3600,3600),number(-90,90)],"description":"Azimuth from +X toward +Y and height (-90 to 90) in degrees. Overrides time."},
          "real": {"type":"boolean","description":"Use daylight with direction. Already on with time or sun."},
-         "haze": {**UNIT,"description":"Daylight visibility. About 80 km at 0, 40 km at .26 (default), 5 km at 1."},
+         "haze": {**UNIT,"description":"Daylight visibility. About 200 km at 0, 70 km at .26 (default), 23 km at .5, 5 km at 1."},
          "direction": array(number(-1, 1)), "power": number(0, 32),
          "area_position":{**XYZ,"description":"Centre of the area light in world metres. Set area_radius above zero."},
          "area_radius":{**number(0,100),"description":"Disk radius in metres. Zero uses the sun. Choose reflections or gi for moving shadows."},
