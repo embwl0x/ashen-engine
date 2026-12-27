@@ -409,6 +409,8 @@ struct CoreRenderer {
     static constexpr int listed = 2097152; // rays meet a list of objects
     static constexpr int glossed = 4194304; // rays that mirror can meet a coat that does too
     static constexpr int shining = 8388608; // light itself, which adds to what is behind it and hides nothing
+    // Where light outshines what is behind it, a film follows the light from frame to frame and not what is behind.
+    bool leads(int kind) const { return kind & shining && kind & day && !(kind & porous) && samples == 1; }
     static constexpr int city = 16777216, matter = 33554432, growth = 67108864, folk = 536870912;
     static constexpr int foliage = 1073741824; // rays can meet leaves
     static constexpr int day = 134217728, solar = 268435456; // day stores faces for the bounce pass, solar also lights mirrors
@@ -453,6 +455,7 @@ struct CoreRenderer {
         macros[@"ASHEN_COAT"] = @(kind & glossed ? 1 : 0);
         macros[@"ASHEN_BEYOND"] = @(kind & beyond ? 1 : 0);
         macros[@"ASHEN_SHINING"] = @(kind & shining ? 1 : 0);
+        macros[@"ASHEN_LEADS"] = @(leads(kind) ? 1 : 0);
         macros[@"ASHEN_SMOKE"] = @(kind & smoky ? 1 : 0);
         macros[@"ASHEN_MANY"] = @(kind & many ? 1 : 0);
         macros[@"ASHEN_NATURE"] = @(kind & nature ? 1 : 0);
@@ -633,7 +636,7 @@ struct CoreRenderer {
             desc.colorAttachments[2].pixelFormat = MTLPixelFormatRGBA16Float;
             desc.colorAttachments[2].writeMask = desc.colorAttachments[1].writeMask;
             desc.colorAttachments[3].pixelFormat = MTLPixelFormatRGBA16Float;
-            desc.colorAttachments[3].writeMask = desc.colorAttachments[1].writeMask;
+            desc.colorAttachments[3].writeMask = !depthOnly && leads(kind) ? MTLColorWriteMaskAll : desc.colorAttachments[1].writeMask;
         }
         desc.depthAttachmentPixelFormat = depthFormat;
         desc.rasterSampleCount = count;

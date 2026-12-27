@@ -4555,6 +4555,9 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
                             , CoreWorld sceneAS [[buffer(2)]]
                             , const device CoreObject *mesh [[buffer(3)]]
 #endif
+#if ASHEN_LEADS
+                            , float4 under [[color(0)]], float4 went [[color(3)]]
+#endif
 #if ASHEN_BEYOND
                             , texture2d<float,access::read> beyond [[texture(3)]]
                             , depth2d<float,access::read> beyondDepth [[texture(4)]]
@@ -5429,6 +5432,10 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     return {float4(rgb,ASHEN_SMOKE ? puff : 1.f-saturate(mark)),
 #if ASHEN_DAY
             hit,receiver,
+#if ASHEN_LEADS
+            // In a film light has to be clearly brighter than what is behind it to take the pixel over.
+            view.adaptation.z==0.f || dot(rgb,float3(.3f,.5f,.2f)) <= 1.5f*dot(under.rgb,float3(.3f,.5f,.2f)) ? went :
+#endif
             // Within one exposure the light asks how far this place has come since the shutter opened, for rays see that moment.
             // The last number is what half the digits lose of it across the surface.
             view.adaptation.z==0.f ? float4(ground-p,dot(ground-p-float3(half3(ground-p)),hit.xyz)) :
