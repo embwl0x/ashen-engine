@@ -6,6 +6,7 @@ from hashlib import sha256
 from io import BytesIO
 from itertools import groupby
 import json
+import linecache
 import os
 from pathlib import Path
 import re
@@ -484,12 +485,18 @@ def own(file):
     return file == "<shot.py>" or os.path.isabs(file) and not any(Path(file).resolve().is_relative_to(place) for place in ENGINE)
 
 
+def at_call(frame):
+    """The part of a line that failed and what follows, so that of several calls on one line the right one is meant."""
+    whole = linecache.getline(frame.filename, frame.lineno).encode()
+    return whole[getattr(frame, "colno", None) or 0:].decode(errors="ignore")
+
+
 def way_in(exc):
-    """The lines of a shot and of what it imports that led to an error, as (file, line, function, code), the shot first."""
+    """The lines of a shot and of what it imports that led to an error, as (file, line, function, code, failing part), the shot first."""
     while exc:
-        lines = [(f.filename, f.lineno, f.name, f.line or "") for f in traceback.extract_tb(exc.__traceback__) if own(f.filename)]
+        lines = [(f.filename, f.lineno, f.name, f.line or "", at_call(f)) for f in traceback.extract_tb(exc.__traceback__) if own(f.filename)]
         if isinstance(exc, SyntaxError) and exc.filename and own(exc.filename):
-            lines.append((exc.filename, exc.lineno, "", (exc.text or "").strip()))
+            lines.append((exc.filename, exc.lineno, "", (exc.text or "").strip(), ""))
         if lines:
             return lines
         exc = exc.__cause__
@@ -523,14 +530,14 @@ def failure(exc):
     if hasattr(exc, "second"):
         result["at"] = exc.second
     if lines := way_in(exc):
-        file, line, _, code = lines[-1]
+        file, line, _, code, part = lines[-1]
         result.update(file=file, line=line, **({"code": code} if code else {}))
         home = os.path.dirname(lines[0][0])
-        told = [f"{os.path.relpath(f, home) if home and Path(f).is_relative_to(home) else f}:{n}{' in '+name if name else ''}: {text}" for f, n, name, text in lines]
+        told = [f"{os.path.relpath(f, home) if home and Path(f).is_relative_to(home) else f}:{n}{' in '+name if name else ''}: {text}" for f, n, name, text, _ in lines]
         told = [one+(f" ({n} times)" if n > 1 else "") for one, same in groupby(told) if (n := len(list(same)))]
         if len(told) > 1:
             result["chain"] = told if len(told) < 9 else [*told[:3], f"{len(told)-7} more", *told[-4:]]
-        used = re.search(r"\bs\.(\w+)\(", code)
+        used = re.search(r"\bs\.(\w+)\(", part or code)
         if used and used[1] in methods() and isinstance(exc,(TypeError,ValueError)):
             result["use"] = {k:v for k,v in method(used[1]).items() if k in ("call","example")}
     elif isinstance(exc, RuntimeError):

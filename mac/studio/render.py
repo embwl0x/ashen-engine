@@ -403,7 +403,7 @@ class Drawing(Work):
         self.said = {k: v for k, v in self.said.items() if k[0]==lo and abs(k[1]-t)*self.plan["sampling_fps"]<4*self.memory+2}
         self.said[lo,t] = getattr(here[0],"titles",())
         self.near = {}
-        after = self.pose_at(min(then,hi)) if t<hi else here
+        after = self.pose_at(max(t,min(then,hi-1.e-5)))                          # at a cut the next view is already another
         self.next_pose = lo,then,after
         return here,after
 
@@ -577,6 +577,7 @@ def lit(shot):
 def planned(shot, action, args, size, wide, frames, fps, resolve_settings=resolve):
     """How a shot is to be drawn: the plan, the settings of the renderer, and whether what it shows stands still."""
     options = dict(args)
+    if action=="render" and hasattr(shot,"find_cuts"): shot.find_cuts()
     if getattr(shot,"places",None) and args.get("quality","film")=="film":
         options.setdefault("subframes",48)            # soft edges of a cut-out add up from many samples
     if args.get("subframes")==1 or args.get("quality")=="standard" and not any(args.get(k) for k in ("subframes","shutter","aperture","focus")):
