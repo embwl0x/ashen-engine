@@ -144,7 +144,8 @@ def called(name, f, skip=()):
     """How something is called, with all it takes, and what it says about itself."""
     given, star = [], False
     for p in inspect.signature(f).parameters.values():
-        if p.name == "self" or p.name in skip:
+        # What is skipped is only ever said by name. Leaving out one that is said by its place would move the rest.
+        if p.name == "self" or p.name in skip and p.kind is p.KEYWORD_ONLY:
             continue
         if p.kind is p.KEYWORD_ONLY and not star:
             given.append("*"); star = True
@@ -198,10 +199,10 @@ def method(name, skip=()):
 
 # What fits in a frame: size at scale one, distance back, height of eye and of target.
 SIZES = {
-    "sphere": ("Ball centred at position, radius 1 m.", 4, 1, 0),
-    "ring": ("Horizontal torus in XY, radius 1 m to the tube centre. Rotate 90 about X to stand it up.", 3, 2, 0),
-    "box": ("1 m cube, position at base centre. Scale is width X, depth Y, height Z.", 2.6, 1.3, .5),
-    "cylinder": ("Upright drum, diameter and height 1 m, position at base centre.", 2.4, 1.3, .5),
+    "sphere": ("Ball centred at pos, radius 1 m. Scale is its radius in metres.", 4, 1, 0),
+    "ring": ("Flat torus in XY centred at pos, radius 1 m to the tube centre. Scale is that radius. Rotate 90 about X to stand it up.", 3, 2, 0),
+    "box": ("1 m cube standing on pos, the centre of its base. Scale is the full size in metres: width X, depth Y, height Z.", 2.6, 1.3, .5),
+    "cylinder": ("Upright drum standing on pos, the centre of its base. Scale is the full size in metres: width X, depth Y, height Z, all 1 at first.", 2.4, 1.3, .5),
     "plant": ("An oak stands 10 m tall, its root at position.", 19, 1.6, 5),
     "terrain": ("2 m square, valley along Y at Z=0. Ridges rise toward X=±1. Look along +Y from inside the tile. Start with Z scale below half the X scale for an open sky.", 13, .62, 2.65),
     "building": ("Stands on position. Use build or break, groups and copies.", 202, 42, 58),
@@ -496,12 +497,77 @@ def filled():
     return dict(car=MOTORS, town=TOWNS, building=STYLES, room=ROOMS, sign=SIGNS, land=LANDS, plant=KINDS, volume=VOLUMES, water=WATERS, weather=WEATHERS)
 
 
-def ask(question, most=4):
-    """The best answers to a question in plain words."""
+@lru_cache(maxsize=1)
+def books():
+    """Every table of filled rows by what its rows are."""
     from .urban import STYLES, TOWNS, ROOMS, ROOFS, PARTS, DISTRICTS, SIGNS, STACK
-    from .schema import WARES, LAID, CITY, TOWN, TOLD, SAID
+    from .schema import WARES, LAID, SKIES, WORLDS, CLOUDS
     from .traffic import FLOW
     from .nature import VOLUMES, WATERS, WEATHERS, VOLUME_BASE, WATER_BASE, WEATHER_BASE
+    from .body import PEOPLE, GRIP, GOALS, RIGS, PACES, PADS, UNDER
+    from .grow import GROUNDS, SEASONS
+    from .matter import ROWS
+    from .act import VERBS
+    from .hair import HAIR
+    return dict(filled(),body=PEOPLE,grip=GRIP,goal=GOALS,building=STYLES,town=TOWNS,room=ROOMS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,stack=STACK,flow=FLOW,ware=WARES,laid=LAID,
+                volume={k:{**VOLUME_BASE,**v} for k,v in VOLUMES.items()},
+                water={k:{**WATER_BASE,**v} for k,v in WATERS.items()},
+                weather={k:{**WEATHER_BASE,**v} for k,v in WEATHERS.items()},
+                ground=GROUNDS,season=SEASONS,sky=SKIES,light=SKIES,world=WORLDS,cloud=CLOUDS,clouds=CLOUDS,made=ROWS,material=ROWS,rig=RIGS,gait=PACES,pad=PADS,under=UNDER,verb=VERBS,hair=HAIR)
+
+
+def props(spec):
+    """The fields of a schema, whichever of its forms it takes."""
+    out = dict(spec.get("properties", {}))
+    for one in spec.get("anyOf", ()):
+        out.update(props(one))
+    return out
+
+
+@lru_cache(maxsize=1)
+def things():
+    """The fields of everything that has a name and fields, from its schema, its rows and its call together."""
+    from .agent import SECTIONS
+    from .direct import Stage
+    from .schema import SCENE, OBJECT, TOWN, CITY, VEHICLE, GROW
+    out = {}
+    def add(name, more):
+        out.setdefault(name, set()).update(more)
+    for title, book in books().items():
+        for row in book.values():
+            add(title, row if isinstance(row, dict) else ())
+    for name, spec in (*SECTIONS.items(), *SCENE["properties"].items(), *OBJECT.items(), ("town", TOWN), ("city", TOWN), ("car", VEHICLE), ("plant", GROW)):
+        add(name, props(spec))
+    add("city", CITY)
+    for name in methods():
+        add(name, (k for k, p in inspect.signature(getattr(Stage, name)).parameters.items() if k != "self" and p.kind not in (p.VAR_KEYWORD, p.VAR_POSITIONAL)))
+    for title, book in books().items():
+        for row in book:
+            if row not in out:                  # a row has the fields of its kind, as in alps.snow
+                out[row] = out[title]
+    return out
+
+
+def unknown(path):
+    """Say so when a path such as town.storeys asks for a field that nothing of that name has."""
+    head, *rest = path.removeprefix("s.").split(".")
+    if rest and rest[0] in books().get(head, ()):      # through a row, as in town.hill.storeys
+        head, *rest = rest
+    known = things().get(head)
+    if not known or not rest or rest[0] in known or rest[0] in books().get(head, ()):
+        return
+    word = rest[0]
+    near = get_close_matches(word, sorted(known), 3, .6)
+    elsewhere = sorted(name for name, fields in things().items() if word in fields and name in (*books(), *methods()))[:3]
+    from .schema import Problem
+    raise Problem("field", f"No field {word} in {head}. "+("Try "+", ".join(near) if near else "It has "+", ".join(sorted(known)))
+                  +(f". {word} is a field of {', '.join(elsewhere)}" if elsewhere else ""))
+
+
+def ask(question, most=4):
+    """The best answers to a question in plain words."""
+    from .urban import TOWNS, ROOMS
+    from .schema import CITY, TOWN, TOLD, SAID
     from .body import PEOPLE, GRIP, GOALS, kit
     if question=="verb" or question.startswith("verb "):
         from .act import VERBS, PACE, read
@@ -524,10 +590,7 @@ def ask(question, most=4):
     if question in ("body","studio.body"):
         from .schema import PHYSIQUE
         return dict(helper("studio.body"),schema=PHYSIQUE,rows=PEOPLE,grips=GRIP,goals=list(GOALS),bones=kit().bones)
-    books = dict(body=PEOPLE,grip=GRIP,goal=GOALS,building=STYLES,town=TOWNS,room=ROOMS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,stack=STACK,flow=FLOW,ware=WARES,laid=LAID,
-                 volume={k:{**VOLUME_BASE,**v} for k,v in VOLUMES.items()},
-                 water={k:{**WATER_BASE,**v} for k,v in WATERS.items()},
-                 weather={k:{**WEATHER_BASE,**v} for k,v in WEATHERS.items()})
+    dotted = re.fullmatch(r"[\w-]+(\.[\w-]+)+", question.strip())      # a path to a field, not words
     where,_,key = question.lower().replace("."," ").partition(" ")
     if where=="room" and not key:
         return dict(python='s.building(style=dict(rooms=["shop","flat"]))',names=list(ROOMS),more="describe room shop")
@@ -542,7 +605,7 @@ def ask(question, most=4):
         else: takes = None
         if takes: return dict(field=key,about=about or takes["description"],takes=rang(takes),json=fields_,
                               python="s.city("+", ".join(f"{k}={v!r}" for k,v in fields_.items())+")")
-    if where=="town" and key not in TOWNS:
+    if where=="town" and key not in TOWNS and not dotted:
         wish = set(re.findall(r"\w+",key))-{"a","the","of","by","on","in","for","with","town"}
         changes = {"wet":dict(wet=True),"rich":dict(wealth=1),"poor":dict(wealth=.18),
                    "dense":dict(density=.94),"neon":dict(neon=.86,technology=.94),"shops":dict(trade=1)}
@@ -556,8 +619,12 @@ def ask(question, most=4):
         name = max(TOWNS,key=score)
         if fields: return dict(use="town",row={**TOWNS[name],**fields})
         if score(name): key = name
-        else: return dict(use="town",row=dict(reasons={key:[0,0]},trades=[key.upper()]))
-    for title,book in books.items():
+        else:
+            # A new word is a new town. A word that is a field, or all but one of a town's, is asked for as a field.
+            if any(key in fields for fields in things().values()) or get_close_matches(key, things()["town"], 1, .8):
+                unknown("town."+key)
+            return dict(use="town",row=dict(reasons={key:[0,0]},trades=[key.upper()]))
+    for title,book in books().items():
         label = key if where==title else question
         if label in book and (where==title or title not in ("ware","laid") and "goods" not in book[label]):      # a shop for music is not music
             return {"name":label,"use":{"building":"style","part":"parts","room":"rooms","block":"blocks"}.get(title,title),"row":book[label]}
@@ -596,6 +663,7 @@ def ask(question, most=4):
         if "wet" in name: row["wet"] = .65
         if "curly" in name: row["curl"] = .7
         return {"hair":row}
+    if dotted: unknown(question.strip())
     known = library()
     wanted = {}
     for w in re.findall(r"[a-z0-9][a-z0-9-]*", question.lower()):

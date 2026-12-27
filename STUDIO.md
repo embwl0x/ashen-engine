@@ -535,7 +535,7 @@ Put `volumes`, `water` and `weather` beside `objects` in JSON. Both Metal and Op
 
 ### Daylight
 
-Write `"light":{"time":17.5}` or `s.light(time=17.5)`. The sun rises at 6 on +X, passes through −Y at noon and sets at 18 on −X. After dusk come the moon and stars. To place the sun yourself use `sun=(135,12)` for azimuth from +X toward +Y and height in degrees. Or add `real=True` to a direction. See about 40 km on level ground. Try `haze=0` for a clear 80 km, .5 for summer haze or 1 for 5 km. The sun stays on high peaks after the valley falls into shade. Try `clouds=.4` for passing shade or `clouds=1` for overcast. Explicit light settings win.
+Write `"light":{"time":17.5}` or `s.light(time=17.5)`. The sun rises at 6 on +X, passes through −Y at noon and sets at 18 on −X. After dusk come the moon and stars. To place the sun yourself use `sun=(135,12)` for azimuth from +X toward +Y and height in degrees. Or add `real=True` to a direction. See about 70 km on level ground. Try `haze=0` for a clear 200 km, .5 for summer haze or 1 for 5 km. The sun stays on high peaks after the valley falls into shade. Try `clouds=.4` for passing shade or `clouds=1` for overcast. Explicit light settings win.
 
 Fly through a [cloud sea](examples/cloud_sea.py) with `s.light(time=7, clouds=dict(base=240, height=340, cover=.7))`. Or try `"clouds":"cirrus"` and `"clouds":{"like":"storm","base":500}`. Copy a row with `./run.sh agent describe cloud cumulus`. Give the base altitude, thickness (`height`) and patch size (`scale`) in metres. `stretch` widens patches along X. `density` is optical depth through a full column, `detail` breaks up the edges and `wind` moves the bank in XY metres per second.
 
@@ -638,11 +638,13 @@ Try `s.land("alps")` or `"inlet":{"shape":"land","land":{"like":"fjord","snow":9
 s.camera((0,-600,410),(0,2500,260),42)
 land = s.land(dict(scale=1400,relief=290,step=64), forms=[
     dict(at=[0,3600],height=1300,radius=2100),
-    dict(path=[[-300,0],[240,800]],height=40,radius=180,mix=True)])
+    dict(path=[[-300,0],[240,800]],level=40,radius=180)])
 s.plant("oak",(0,300,land.at(0,300)["height"]))
 ```
 
-`scale` sets the width of the folds, `relief` their rise in metres and `angle` their direction in degrees. Add a height with `fn(x,y)` on arrays or `picture` (rows from north to south, 0 to 1 over a square of side `scale`, multiplied by `rise`). Python also takes a picture path. Give a peak an `at`, a ridge a `path` and a cut a negative height. A `profile` like `[[0,.6],[.2,1],[1,0]]` gives height fractions at distances in radii. A negative first distance keeps the two sides of a path distinct. Forms follow the given points. Add `bend=.18` to roughen the sides while keeping the middle in place. The default is zero. With `mix=True`, zero holds the given height and one keeps the old ground. Use it for a shelf or pass.
+A row is a start. The `forms` you give join its own, so `alps` above keeps its valley, and `underfoot` joins its own the same way, as do `pieces` on a [ground row](#plants-and-cover). Give `[]` to clear what the row has, or `{"only":[...]}` to use yours alone. If the camera or a thing ends up under the land, `found` says so and how high the ground is there.
+
+`scale` sets the width of the folds, `relief` their rise in metres and `angle` their direction in degrees. Add a height with `fn(x,y)` on arrays or `picture` (rows from north to south, 0 to 1 over a square of side `scale`, multiplied by `rise`). Python also takes a picture path. Give a peak an `at`, a ridge a `path` and a cut a negative height. Its `height` is added to the ground. Give `level` instead and the ground is brought to that height, for a shelf, a pass or the bed of a lake. With `level`, `water` is a height too and lies flat, so `level=-4, water=-.6, radius=150` is a lake. A `profile` like `[[0,.6],[.2,1],[1,0]]` gives distances in radii and how much of the form is there, 1 all of it and 0 none. A negative first distance keeps the two sides of a path distinct. Forms follow the given points. Add `bend=.18` to roughen the sides while keeping the middle in place. The default is zero.
 
 Try `step` for ledges, `spacing` for dunes, `rain`, `ice`, `wind` and `frost` for wear. `sea`, `trees` and `snow` are levels in metres. Give a peak or a ridge in `forms` `spurs=9` for that many sharp ridges down its sides with valleys between. Try `s.land("island")` for all of it: spurs, jungle, beaches and a lagoon. `green` is the steepest slope in degrees that plants hold, `sand` the color of a beach where a shore is gentle, `clear` how many metres down you see into the sea. Try `rivers=1250` for pools and streams fed by that many survey cells. Give `forest` one plant and `underfoot` a list. Use `False` and `[]` to clear them. Ask `land.at(x,y)` for height, normal, slope in degrees, soil, dampness, flow (log of upstream cell count) and whether there is solid ground. The survey extends `reach` metres each way from `center=[0,0]`. Set `center=[x,y]` near the work. Raise `detail` for a finer survey. Both settings can change the ground. Moving the camera, changing the lens or drawing a larger picture only changes how finely the nearby faces show the grain of the rock.
 
@@ -668,7 +670,7 @@ s.plant("willow", height=6, spread=.35, droop=.38, leaf="heart", color="#fa4666"
 
 `height` is metres. For a tree, `trunk` and `spread` are radii in heights, `droop` and `leaf_size` lengths in heights. So a 10 m tree with `trunk=.05` is a metre across at the base. `branching` counts main limbs. Try `s.light(wind=(2,1))` to move the branches, leaves and their shadows.
 
-Run `./run.sh agent describe fir,beech,meadow` and paste a `row`. Change one field with `s.plant({"like":"fir","height":5})`. A list of levels or layers replaces the whole list. In [JSON](examples/copse.json) put the plant row in `kind` and the ground row in `ground` on a solid.
+Run `./run.sh agent describe fir,beech,meadow` and paste a `row`. Change one field with `s.plant({"like":"fir","height":5})`. A list of levels or layers replaces the whole list, and a list of `pieces` joins the row's own. In [JSON](examples/copse.json) put the plant row in `kind` and the ground row in `ground` on a solid.
 
 ```python
 s.plant(dict(height=3, levels=[dict(twist=270,bend=.06,steps=24),

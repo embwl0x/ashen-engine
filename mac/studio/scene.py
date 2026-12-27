@@ -242,7 +242,7 @@ def daylight(light):
     light.setdefault("horizon",tuple(horizon**(1/2.2)))
     light.setdefault("stars",.68*(1-rise(-.19,-.045))*(1-cloud))
     # A black target against the horizon retains 2% contrast at the visibility limit.
-    light.setdefault("fog",.000049+.00072*haze*haze)
+    light.setdefault("fog",.00002+.000745*haze**2.3)
     # The whole frame looks up into the same sky. Keep the long colour chains out of surface shaders.
     top,rim = np.asarray([light["zenith"],light["horizon"]])**2.2
     energy = np.asarray(light["color"])*light["power"]

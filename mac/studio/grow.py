@@ -96,6 +96,18 @@ SITES = os.sysconf("SC_PHYS_PAGES")*os.sysconf("SC_PAGE_SIZE")//1024 if hasattr(
 ROOM = min(1<<24,SITES)
 
 
+# Lists of the things that stand in a place. What is said of them joins what the row has.
+STANDING = ("forms","underfoot","pieces")
+
+
+def added(kept,more):
+    """A row is a start. What is given joins it. [] or False clears it and {"only":[...]} puts its own in its place."""
+    if isinstance(more,dict):
+        if set(more)!={"only"}: raise ValueError('Give a list to add to the row, [] to clear it or {"only":[...]} to use yours alone')
+        return list(more["only"])
+    return [*kept,*more] if more else []
+
+
 def row(kind,table):
     change = dict(kind) if isinstance(kind,dict) else dict(like=kind)
     name = change.pop("like",None)
@@ -104,7 +116,8 @@ def row(kind,table):
     for k,v in change.items():
         if k=="leaf" and isinstance(v,dict) and isinstance(result.get(k),str):
             result[k] = dict(like=result[k])
-        result[k] = {**result[k],**v} if isinstance(result.get(k),dict) and isinstance(v,dict) else v
+        if k in STANDING: result[k] = added(result.get(k,[]),v)
+        else: result[k] = {**result[k],**v} if isinstance(result.get(k),dict) and isinstance(v,dict) else v
     return result
 
 

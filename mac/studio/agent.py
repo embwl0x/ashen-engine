@@ -18,7 +18,7 @@ import traceback
 
 from PIL import Image
 from frame_rates import STUDIO_FPS
-from .ask import ask, method, methods, missing, names, nearest, recipe, shot
+from .ask import ask, method, methods, missing, names, nearest, props, recipe, shot
 from .audio import soundtrack
 from . import film as films, point, sound
 from .crew import command
@@ -32,7 +32,7 @@ from .notice import look, seen
 from .quality import PRESETS, CODECS, OPTIONS, feature_report
 from .render import ROOT, TAKES, SIZE, dimensions, render
 from .scene import Shot, framing, reframe
-from .schema import SCENE, SHAPES, OBJECT, WAY, PERSON, ANIMATED, PERFORMANCE, POINT, Problem, array, choice, number, record, validate
+from .schema import SCENE, SHAPES, OBJECT, WAY, PERSON, PERFORMANCE, POINT, Problem, moving, array, choice, number, record, validate
 from .update import again, changed, notice, use
 
 STORE = TAKES/"scenes"
@@ -412,8 +412,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
         guide = backend.guide(GUIDE) if backend else GUIDE
         return {**guide, "scene": dict(load("start"),light=dict(time=16.5,clouds=.3,reflection_z=0))}
     if action == "schema":
-        return {"schema": SCENE, "point": POINT, "tracks": {**{k: list(fields) for k, fields in ANIMATED.items()},
-                                           "views.ID":list(ANIMATED["camera"]),"objects.ID.person": list(PERFORMANCE)}}
+        return {"schema": SCENE, "point": POINT, "tracks": moving()}
     args = dict(params)
     if script:
         shot = Script(script)
@@ -650,7 +649,7 @@ def within(spec, word):
 
 def answer(text, *, backend=None):
     """The same answer to the same words, from describe, guide --ask, agent call and ashen_guide: a name of something here, or a question."""
-    text = text.strip()
+    text = text.strip().rstrip(".")                           # the end of the sentence it was copied from
     if text == "point":
         return {"description":point.__doc__, "schema":record({**POINT, **TIME},"take","spot"),
                 "example":{"action":"inspect","take":"shot-…","spot":[.5,.5]}}
@@ -735,14 +734,12 @@ def answer(text, *, backend=None):
                 "schema":{**fields, **record({"action":choice(name), **fields["properties"]},
                                 "action", *fields["required"])}}
     holder, at = None, fields
-    for word in rest:
+    for k, word in enumerate(rest):
         if not (found := within(at, word)):
-            if close := get_close_matches(word, at.get("properties",{}), 1):
-                raise Problem("field", f"No field {word}. Try {close[0]}")
-            known, others = ", ".join(at.get("properties",{})), ask(text)
-            if known and not others["answers"]:
-                raise Problem("field","Choose " + known)
-            return {**others, **({"note":f"{name} has no field {word}. It has {known}"} if known else {})}
+            if not (known := props(at)):
+                return ask(text)
+            close = get_close_matches(word, known, 3, .6)
+            raise Problem("field", f"No field {word} in {'.'.join((name, *rest[:k]))}. "+("Try "+", ".join(close) if close else "It has "+", ".join(known)))
         holder, at = found
     return {"field":rest[-1],"required":rest[-1] in (*holder.get("required",()), *holder.get("oneOf",[holder])[-1].get("required",())),"schema":at}
 

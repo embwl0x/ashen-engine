@@ -2,6 +2,7 @@
 import ast
 from contextlib import contextmanager, redirect_stdout
 from functools import lru_cache, partial, partialmethod
+from inspect import signature
 from pathlib import Path
 import re
 import sys
@@ -148,7 +149,7 @@ class Stage:
         Start with s.light("storm") or like="moonlit". Change bodies=[dict(sun=(85,16),radius=8,ring=2,power=.1)].
         Each body casts a shadow in Film on a ray tracing Mac. With time, movies gather looks up to four frames each way.
         Add layers=[dict(level=0,height=2,density=.04)], water=10, ground or aurora in linear RGB. See describe sky.
-        Sunrise at 6, noon at 12, sunset at 18. Higher peaks see it longer. See about 40 km by day, 80 with haze=0 or 5 with haze=1.
+        Sunrise at 6, noon at 12, sunset at 18. Higher peaks see it longer. See about 70 km by day, 200 with haze=0 or 5 with haze=1.
         Try clouds=.4, clouds="cirrus" or clouds=dict(like="cumulus",base=350). See describe cloud.
         Exposure adapts. Lock with exposure=0 or try exposure="keep it dark". Explicit power, linear color, ambient, fog and sky colors win.
         Wind is XY m/s. Air shows beams, about 1 in a hazy room. Softness is the sun radius in degrees."""
@@ -218,6 +219,7 @@ class Stage:
             reflection=0, shadow=True, seed=0, count=None, tube=.035,
             transmission=0, thickness=0, brush=0, splashes=None, traced=True, light=False, drop=None, build=None, breaks=None, sites=None, drinks=None):
         """Place a shape or a Core mesh. Scale by one number or XYZ, rotate in XYZ degrees. Returns the instance.
+        A box or cylinder stands on pos and scale is its full size in metres. A sphere or ring is centred at pos and scale is its radius.
         A solid that stays in its place clears the plants of the land under it.
         With daylight in Metal Film, emission=4 lights nearby surfaces in the solid’s color.
         Try made="copper", made={"like":"granite","wish":"darker and polished"} or made={"piece":"photo.jpg","across":1.2}.
@@ -298,8 +300,12 @@ class Stage:
         """Raise a range. Try hills, plain, valley, desert, canyon, island, alps, coast, brook or falls. Describe one for its row.
         Try {"like":"alps","snow":950} or scale=3600, relief=1800, angle=30 in metres and degrees.
         The survey reaches out from center=[0,0] in metres. Detail sets its fineness for every view.
-        Give forms=[dict(at=[0,3500],height=1700,radius=2500)] or path of XY points. Bend roughens the sides and defaults to zero.
-        Profile pairs give distance in radii and height in shares. With mix=True blend from height to the old surface.
+        Your forms=[dict(at=[0,3500],height=1700,radius=2500)] join the row's own, such as the valley of alps. Give a form at or a path of XY points.
+        forms=[] clears the row's and forms={"only":[...]} uses yours alone. The same goes for underfoot and for pieces of ground.
+        Bend roughens the sides and defaults to zero.
+        height adds to the ground. level=12 brings it to 12 m instead, for a shelf, a pass or a bed.
+        A lake is a form with level=-4, water=-.6: its bed and its surface, both heights in metres.
+        Profile pairs give distance in radii and how much of the form is there, 1 all of it and 0 none.
         Try made="sandstone", step=50 for ledges, spacing=140 for dunes, sea=14 for water or rivers=1250 for streams.
         In a form cut a brook with height=-.6, water=-.15 in metres from the old slope. A sudden drop makes a waterfall.
         Set base in metres for a solid. A form with below=True raises its underside. Describe arch.
@@ -366,6 +372,7 @@ class Stage:
     def ground(self, kind="forest floor", *, on=None, detail=None, size=120, seed=None, name="floor"):
         """Lay ground on a named solid or a new floor. Describe shore to copy its row. Layers go from below up.
         Each takes made, relief and pieces like {"plant":"fern","density":2,"shore":[0.1,0.6]}. Density is per square metre. Shore is metres above s.water().
+        Pieces join the row's own. pieces=[] leaves bare soil and pieces={"only":[...]} uses yours alone.
         Try farmland after s.city(town="hill") or {"fields":60,"crops":["#997938","#647432"]}.
         Fields and furrow are metres. Pieces take plot and wild ranges in 0 to 1, edge in metres and rows=True for furrows.
         Try scree for broken stone. A path with points in XY and width in metres wears a trail. Raise detail for finer relief and more distant pieces."""
@@ -419,6 +426,9 @@ class Stage:
     def mesh(self, vertices, faces, *args, **kwargs):
         """Triangles from XYZ vertices in metres and zero-based index triples, front counterclockwise. Then the arguments of s.add after shape."""
         return self.add(triangles(vertices, faces), *args, **kwargs)
+
+    # What is printed for it says each of those arguments, as s.add has them.
+    mesh.__signature__ = signature(add).replace(parameters=[*list(signature(mesh).parameters.values())[:3], *list(signature(add).parameters.values())[2:]])
 
     def _wares(self):
         """What a shop could sell or a wall carry: every object so far with its colour."""
