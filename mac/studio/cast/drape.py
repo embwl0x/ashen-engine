@@ -1,5 +1,7 @@
 """Lay out flat gores, stitch their common edges and keep the motion of each cut."""
 import ctypes as ct
+import math
+import mmap
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
@@ -22,7 +24,7 @@ METAL = Path(__file__).parents[2]/"metal"
 SOURCE = (METAL/"Fall.h").read_bytes()
 KEY = sha256(SOURCE+(METAL/"Fall.mm").read_bytes()).hexdigest()[:16]
 RATE = 4800                                  # steps in a second of the closest weave. A looser one needs as many times fewer
-KEYS,LONG,OVER = 30,120,12                   # keys in a second, in one stretch of a long move, and while one stretch comes over to the next
+KEYS,LONG,OVER = 30,60,12                    # keys in a second, in one stretch of a long move, and while one stretch comes over to the next
 
 
 def woven(panels,seams,every):
@@ -59,11 +61,21 @@ def spread(back,film):
     return (back@film.transpose(1,0,2).reshape(back.shape[1],-1)).reshape(-1,keys,c).transpose(1,0,2)
 
 
+def pages(count,each):
+    """An array of count things, one after another. It has pages of its own, and the system has them back as soon as nobody
+    needs them. What a body or its clothes do over many keys is too large to leave that to chance."""
+    out = None
+    for k,x in enumerate(each):
+        if out is None: out = np.frombuffer(mmap.mmap(-1,4*count*math.prod(x.shape)),"f4").reshape(count,*x.shape)
+        out[k] = x
+    return out
+
+
 def fall(panels,seams,home,mat,skin,every,plan,pace,wind,floor,over,begin=None,onto=None):
     """Take one sheet through a plan of rows, each from key, to key, seconds, where to keep the end from one, whether cloth
     slips, and maybe which kept keys to follow and how much. begin is the two last places of every point, what each touches
     and the pace and rate of that. Gives what was kept and the same for the end."""
-    points,normals,ring,near = skin
+    body,ring,near = skin
     starts = np.r_[0,np.cumsum([p.shape[0]*p.shape[1] for p,*_ in panels])]
     n,rate = starts[-1],RATE/every
     beside = np.full((n,4),-1)
@@ -111,11 +123,11 @@ def fall(panels,seams,home,mat,skin,every,plan,pace,wind,floor,over,begin=None,o
     drag = 1-np.exp(-4/mat.get("weight",1)/rate)
     load = np.array([[0]*4,[min(.1,bend*spare/(weight*pitch**4)),.05/every,12/rate,drag],
                      [.0025+.01*mat.get("thickness",.14),mat.get("friction",.3),floor,.04*mat.get("stretch",.08)],
-                     [n,points.shape[1],min(max(.01,.01*mat.get("thickness",.14)),1.1*pitch),max(.02,2.5*pitch)**2],[9.81*spare,0,0,0]],"f4")
+                     [n,body.shape[1],min(max(.01,.01*mat.get("thickness",.14)),1.1*pitch),max(.02,2.5*pitch)**2],[9.81*spare,0,0,0]],"f4")
     def share(x): return 1-(1-np.asarray(x))**every
     rows = np.zeros((len(plan),8),"i4")
     for row,(a,b,long,to,slip,*follow) in zip(rows,plan):
-        row[:] = a,b,max(2,np.ceil(long*rate)),to,*((follow[0]*n,follow[1]*n,*share(follow[2:])*1000) if follow else (-1,slip,0,0))
+        row[:] = a,b,max(2,np.ceil(long*rate)),to,*((follow[0]*n,follow[1]*n,*share(follow[2:])*1e6) if follow else (-1,slip,0,0))
     # In a place that moves along, air comes towards whoever goes, and a change of pace throws what does not hold on.
     pace = pace[[row[0]*(row[0]!=row[1]) for row in plan]]
     air = np.zeros((len(rows),2,4),"f4")
@@ -130,13 +142,11 @@ def fall(panels,seams,home,mat,skin,every,plan,pace,wind,floor,over,begin=None,o
     film = np.zeros((rows[:,3].max()+(0 if onto is None else over+1),n,4),"f4")
     film[0] = state[0]
     if onto is not None: film[-over-1:,:,:3] = onto
-    home = home.astype("f4")
-    home[...,3] = share(home[...,3])
     squares = [np.concatenate(q) for q in squares]
     data = [np.ascontiguousarray(a,kind) for a,kind in (
         (state,"f4"),(np.stack((beside,beyond,pressed),1),"i4"),(np.concatenate(squares),"f4"),(joined,"i4"),
         (np.stack([(*touching,np.full(n,-1))]*2),"i4"),
-        (np.pad(np.stack((points,normals),2),((0,0),(0,0),(0,0),(0,1))),"f4"),(ring,"i4"),(home,"f4"),(film,"f4"))]
+        (body,"f4"),(ring,"i4"),(pages(len(home),(np.column_stack((x[:,:3],share(x[:,3]))) for x in home)),"f4"),(film,"f4"))]
     ends = np.r_[0,np.cumsum([len(q) for q in squares])].astype("i4")
     chip = library().ashen_fall(SOURCE if sys.platform=="darwin" else None,(ct.c_void_p*9)(*(a.ctypes.data for a in data)),
                           (ct.c_long*9)(*(a.nbytes for a in data)),load.ctypes.data_as(ct.c_void_p),rows.ctypes.data_as(ct.c_void_p),
@@ -157,18 +167,18 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,res
     """Let a garment fall on a moving body. panels are grids of points at the first key with the lengths of their threads
     along the rows and between them, how many times stiffer each point is than the cloth alone and its place in the pile, and the threads of its looser
     weaves. seams join two lines of points, each with the side it is open to. home holds the
-    places of all points, or of those in met, at every key and how firmly they are held there. skin is points and normals at every key, the
+    places of all points, or of those in met, at every key and how firmly they are held there. skin is points and normals at every key, each with an empty place, the
     neighbours of each, and which ones each stitch starts on: one of what it is worn on and one of the head, or
     none, where a weave needs it. going is where the place all is measured from stands at every key, so somebody may go far.
     Gives the points of the weave at every key and the state they were left in, from which another call can start. The last
     keys come over to those of onto. weave is how loose the cloth is, and keep whether what it does is wanted again. The loosest finds its place on the body and its large folds in
     a fraction of the time, so it goes first and the one that is asked for goes on from there."""
-    points,normals,ring,near = skin
+    body,ring,near = skin
     near = np.array(near)
     keys = len(home)-lead
     def at(some): return some if met is None else np.searchsorted(met,some)
     # As long as the body takes, but no longer than cloth needs to follow when it hardly moves.
-    far = np.linalg.norm(np.diff(points[lead:],axis=0,append=points[lead:lead+1]),axis=2).max(1)
+    far = np.array([np.linalg.norm(body[k,:,0]-body[max(lead,(k+1)%len(body)),:,0],axis=1).max() for k in range(lead,len(body))])
     seconds = np.clip(np.minimum(np.diff(times),far/.5),.012,None)
     pace = np.zeros((lead+keys,3))
     if going is not None and keys>1: pace[lead:-1] = np.diff(going,axis=0)/seconds[:keys-1,None]
@@ -178,13 +188,16 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,res
     # in, which is where the second began.
     loop = repeat and keys>1
     over = max(2,round(.4*keys)) if loop else len(onto)-1 if onto is not None else 0
+    # What parts it from where it comes over to goes away evenly over all these keys, however far that is.
+    u = np.linspace(0,1,over+1)
+    pull = 6*u/((1-u).clip(.02)*(1+2*u))/(RATE*max(1e-9,seconds[keys-1-over:keys-1].sum()))
     def still(k,long,to): return [[k,k,.025,0,slip]]*round(long/.025)+[[k,k,0,to,0]]
     way = []
     for lap in range(1+loop):
         for k in range(keys if loop else keys-1):
             late = k-keys+over+(not loop)
             to = (keys+late+2)*(late>=-1) if loop and not lap else (k+1)%keys+1
-            way.append([lead+k,lead+(k+1)%keys,seconds[k],to,0]+([keys+late,keys+late+1,*(np.array([late,late+1])/over)**4*.3] if over and lap==loop and late>=0 else []))
+            way.append([lead+k,lead+(k+1)%keys,seconds[k],to,0]+([keys+late,keys+late+1,*pull[late:late+2]] if over and lap==loop and late>=0 else []))
     stages = [(weave,way)]
     keep = keep and not start
     if not start:
@@ -195,7 +208,7 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,res
     if keep:
         # The same cut on the same body and move falls the same way, so it falls once.
         name = sha256(repr((KEY,mat,floor,stages)).encode())
-        for a in (*(a for p in panels for a in p[:4]),*(a for a,_,b,_ in seams for a in (a,b)),home,points,normals,ring,near,pace,air): name.update(np.ascontiguousarray(a))
+        for a in (*(a for p in panels for a in p[:4]),*(a for a,_,b,_ in seams for a in (a,b)),home,body,ring,near,pace,air): name.update(np.ascontiguousarray(a))
         folder = clay.held(name.hexdigest()[:20])
         flat = home[lead:,at(woven(panels,seams,weave)[2]),:3]
         def kept():
@@ -211,7 +224,7 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,res
             (last,now),touch,speed = state
             wide = wide[pick]
             state = spread(wide,np.stack((now-(now-last)*(every/used),now))),touch[:,wide.argmax(1).A1],speed
-        film,state = fall(pieces,lines,home[:,at(pick)],mat,(points,normals,ring,near[:,pick]),every,plan,pace,air,floor,over,state,onto)
+        film,state = fall(pieces,lines,home[:,at(pick)],mat,(body,ring,near[:,pick]),every,plan,pace,air,floor,over,state,onto)
         wide,used = back,every
     film = film[:keys]
     if not keep: return film,state
@@ -238,8 +251,8 @@ def beneath(rest,up,reach):
     return -np.sort(-ring,1)
 
 
-def finer(rest,up,p,n,t):
-    """Halve the long edges of a skin on its own curve, so cloth does not feel the corners of the mesh."""
+def finer(rest,t):
+    """What halves the long edges of a skin on its own curve, so cloth does not feel the corners of the mesh."""
     e = np.unique(np.sort(np.concatenate((t[:,[0,1]],t[:,[1,2]],t[:,[2,0]])),1),axis=0)
     e = e[np.linalg.norm(rest[e[:,0]]-rest[e[:,1]],axis=1)>.018]
     def split(p,n):
@@ -247,7 +260,7 @@ def finer(rest,up,p,n,t):
         mid = (a+b)*.5
         mid = mid+.25*(((a-b)*na).sum(-1,keepdims=True)*na+((b-a)*nb).sum(-1,keepdims=True)*nb)*.75
         return np.concatenate((p,mid),-2),np.concatenate((n,norm(na+nb)*np.minimum(1,np.linalg.norm(na,axis=-1,keepdims=True)*.5+np.linalg.norm(nb,axis=-1,keepdims=True)*.5)),-2)
-    return *split(rest,up),*split(p,n)
+    return split
 
 
 def plain(rest,up):
@@ -344,9 +357,12 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
         n = norm(even@n)
         return (p+lift*n).astype("f4"),n.astype("f4")
     rest,up = felt(b.points,b.normals)
-    P,N = map(np.stack,zip(*[felt(f.points-to,f.normals) for f,to in zip(bodies,going)]))
-    N = N*free(P,N)
-    rest,up,P,N = finer(rest,up,P,N,b.triangles)
+    skin_ = pages(len(bodies),(np.stack(felt(f.points-to,f.normals)) for f,to in zip(bodies,going)))
+    P,N = skin_[:,0],skin_[:,1]
+    N *= free(P,N)
+    split = finer(rest,b.triangles)
+    skin_ = pages(len(P),(np.stack(split(*q)) for q in skin_))
+    (rest,up),P,N = split(rest,up),skin_[:,0],skin_[:,1]
     knee = b.joints["calf_l"][2]
     hard = (v[:,12]==-6)&(v[:,2]<knee)&(v[:,9]<len(b.joints))
     for first,*_,over in panels: hard[first:over] = False
@@ -358,8 +374,9 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
         out = np.where(d*d-out*out<.012**2,out,0).max(1).clip(0,.05)
         lift = np.zeros((len(rest),1),"f4")
         lift[foot,0] = out[cKDTree(rest[foot]).query(rest[foot],8)[1]].mean(1)
-        rest,P = rest+lift*up,P+lift*N
-    reach,skinned = (.025,.03,.04)[weave-1],((P+going)[lead:],N[lead:])
+        rest = rest+lift*up
+        P += lift*N
+    reach,skinned = (.025,.03,.04)[weave-1],(P[lead:],N[lead:])
     layers,done,sides = {},[],[]
     for panel in panels: layers.setdefault(panel[2]["_layer"],[]).append(panel)
     for k,(_,parts) in enumerate(sorted(layers.items())):
@@ -400,23 +417,24 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
             some = cKDTree(held[:,:3]).query(r)[0]<.14 if r is not crown[0] else np.ones(len(r),bool)
             ring = beneath(r[some],u[some],reach)
             near[-1][met] = start_on(r[some],u[some])+m
-            skin.append((x[:,some],y[:,some],np.where(ring<0,-1,ring+m)))
+            skin.append((x,y,some,np.where(ring<0,-1,ring+m)))
             m += some.sum()
-        skin = [np.concatenate(q,-2) for q in zip(*skin)]
+        body = pages(len(P),(np.pad(np.concatenate([np.stack((x[k,some],y[k,some]),1) for x,y,some,_ in skin]),((0,0),(0,0),(0,1))) for k in range(len(P))))
+        skin = body,np.concatenate([q[-1] for q in skin])
         if not start:
+            on,out = body[0,:,0,:3],body[0,:,1,:3]
             # It is held around the body before it falls, never inside it.
             for _ in range(4):
                 i = near[0][met]
-                deep = .004-((laid[met]-skin[0][0][i])*skin[1][0][i]).sum(1)
-                laid[met] += (deep.clip(0,.05)*(near[0][met]>=0))[:,None]*skin[1][0][i]
-                d,i = cKDTree(skin[0][0]).query(laid[met],8)
-                i = i[np.arange(len(met)),(d+.08*((skin[1][0][i]*held[:,None,3:6]).sum(2)<0)).argmin(1)]
+                deep = .004-((laid[met]-on[i])*out[i]).sum(1)
+                laid[met] += (deep.clip(0,.05)*(near[0][met]>=0))[:,None]*out[i]
+                d,i = cKDTree(on).query(laid[met],8)
+                i = i[np.arange(len(met)),(d+.08*((out[i]*held[:,None,3:6]).sum(2)<0)).argmin(1)]
                 near[0][met] = i
             grids = [(q.reshape(g[0].shape),*g[1:]) for q,g in zip(np.split(laid,ends[:-1]),grids)]
         film,state = settle(grids,stitched(parts),home,cloth(parts[0][2]),(*skin,near),times,wind,repeat,lead,low,going=None if repeat else going[lead:,0],
                             start=start and start[k][-1],onto=onto and onto[k][-2]-going[-1-OVER:],weave=weave,keep=keep,slip=not any("wound" in part[2] for part in parts),met=met)
-        done.append((parts,film+going[lead:],state))
-        if len(layers)<2: break
+        done.append((parts,film,state))
         own,seams,lie = trimmed(parts,v,weave)
         own,m = v[own],film.shape[1]
         some = np.searchsorted(met,drawn)
@@ -448,13 +466,13 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
             return on+(full*np.maximum(gap*gap/OFF,.006))[:,None]*up
         j = cKDTree(rest).query(own[:,:3])[1]
         some = ((own[:,:3]-rest[j])*up[j]).sum(1)>OFF
-        rest,P = thicker(own[:,:3],rest,up),np.stack([thicker(*q).astype("f4") for q in zip(p,P,N)])
-        own,p,n = own[some],p[:,some],n[:,some]
-        rest,up = np.concatenate((rest,own[:,:3])),np.concatenate((up,own[:,3:6]))
-        P,N = np.concatenate((P,p),1),np.concatenate((N,n),1)
+        skin_ = pages(len(P),(np.stack((np.concatenate((thicker(x,on,out),x[some])),np.concatenate((out,y[some])))) for x,y,on,out in zip(p,n,P,N)))
+        P,N = skin_[:,0],skin_[:,1]
+        rest,up = np.concatenate((thicker(own[:,:3],rest,up),own[some,:3])),np.concatenate((up,own[some,3:6]))
     # From the outside in, so what gives way under a scarf takes along what is under it.
     for k in range(len(sides)-1,0,-1):
         for i,((_,below,_),side) in enumerate(zip(done[:k],sides)): press(below,side,done[k][1],sides[k],.007*weave,*skinned,.002+.004*i)
+    for _,film,_ in done: film += going[lead:]
     return done
 
 
@@ -652,10 +670,10 @@ def worn(made,wear,do,pose,life,duration,wind,t):
         fit = ((p+np.asarray(q.get("offset",0)))*.01+home)@R[:,None].transpose(0,1,3,2)+T[:,None,None]
         mat = cloth(q)
         weft,warp = (np.linalg.norm(np.diff(flat,axis=k),axis=2)*.01 for k in (1,0))
-        points,normals = skin
+        body = pages(n+1,(np.pad(np.stack(q,1),((0,0),(0,0),(0,1))) for q in zip(*skin)))
         home = np.dstack((fit.reshape(n+1,-1,3),np.broadcast_to(pins.ravel(),(n+1,h*w))))
-        near = cKDTree(points[0]).query(home[0,:,:3])[1]
-        points,_ = settle([(fit[0],weft,warp,np.zeros((h,w,2)))],[],home,mat,(points,normals,beneath(points[0],normals[0],.1),(near,np.full(h*w,-1))),np.arange(n+2)*duration/n,wind,floor=-1.e8)
+        near = cKDTree(body[0,:,0,:3]).query(home[0,:,:3])[1]
+        points,_ = settle([(fit[0],weft,warp,np.zeros((h,w,2)))],[],home,mat,(body,beneath(*body[0,:,:,:3].swapaxes(0,1),.1),(near,np.full(h*w,-1))),np.arange(n+2)*duration/n,wind,floor=-1.e8)
         made.panels = np.pad(points.reshape(n+1,-1,3),((1,1),(0,0),(0,0)),mode="edge")
         made.fabric = Fabric(sheet(1,1,w,h)[1],h*w,rounds=1,thickness=mat.get("thickness",.28)*.01)
         made.dressed = key

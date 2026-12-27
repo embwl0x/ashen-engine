@@ -1,6 +1,7 @@
 #include "Fall.h"
 #include <cstdio>
 #include <cstring>
+#include <unistd.h>
 #ifdef __OBJC__
 #import <Metal/Metal.h>
 #endif
@@ -29,8 +30,11 @@ extern "C" int ashen_fall(const char *source, void **p, const long *bytes, const
     id<MTLBuffer> buffer[9];
     bool chip=pipes[3]!=nil;
     for (int k=0;k<9 && chip;++k) {
-        buffer[k]=[gpu newBufferWithLength:max(16l,bytes[k]) options:MTLResourceStorageModeShared];
-        if (buffer[k]) memcpy(buffer[k].contents,p[k],bytes[k]); else chip=false;
+        // The body and the places are large and only read, and have pages of their own. The chip reads them where they lie.
+        long page=getpagesize();
+        if (k==5 || k==7) buffer[k]=[gpu newBufferWithBytesNoCopy:p[k] length:(bytes[k]+page-1)/page*page options:MTLResourceStorageModeShared deallocator:nil];
+        else if ((buffer[k]=[gpu newBufferWithLength:max(16l,bytes[k]) options:MTLResourceStorageModeShared])) memcpy(buffer[k].contents,p[k],bytes[k]);
+        chip=chip && buffer[k];
     }
 #else
     bool chip=false;

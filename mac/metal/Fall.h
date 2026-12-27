@@ -138,7 +138,9 @@ CALL fall(SHEET) {
     if (tick[2][0]>=0) {
         // End the round where it began, without a jump.
         stay=film[tick[2][0]+i]+(film[tick[2][1]+i]-film[tick[2][0]+i])*u;
-        q+=(stay-q)*((tick[2][2]+(tick[2][3]-tick[2][2])*u)*.001f);
+        // It takes over the speed of the other way first. A push that only moved the place would be a blow.
+        float nearer=(tick[2][2]+(tick[2][3]-tick[2][2])*u)*1.e-6f;
+        q+=(p+(film[tick[2][1]+i]-film[tick[2][0]+i])*(1.f/tick[1][3])+(stay-p)*nearer-q)*min(1.f,40*nearer);
     }
     // It follows what it is worn on, and the head on its own, which a raised shoulder comes close to.
     for (int who=0;who<2;++who) {

@@ -233,6 +233,7 @@ def tailor(w,b,j,head,names):
             far = np.pad(warp.mean(1).cumsum(),(1,0))
             layers = layers+(abs(far-far[edge])<q.get("hem",1.3))[:,None]
         keep = keep or (lambda every:(thin(every,0,h-1),thin(every,0,l-1)))
+        y,x = (np.arange(k) for k in p.shape[:2])
         if j:
             # The lens can lose threads without losing the normal at a retained stitch.
             y,x = keep((1,2,3,3)[j])
@@ -243,20 +244,20 @@ def tailor(w,b,j,head,names):
             normal = out.reshape(p.shape)
             for across,edge in [(0,k) for k in q.get("_hems",(0,-1))]+[(1,k) for k in q.get("_sides",())]:
                 # Its edge is as thick as the cloth that ends there. It goes where that goes, so each point knows its row and column.
-                grids = [x.swapaxes(0,across) for x in (p,normal,layers)]
-                line,n,many = (x[edge] for x in grids)
+                grids = [g.swapaxes(0,across) for g in (p,normal,layers)]
+                k = y if across else x
+                line,n,many = (g[edge][k] for g in grids)
                 lip = line-n*cloth(q).get("thickness",.16)*many[:,None]
                 hem = q.get("hem",1.3)
-                turn = hem*norm(grids[0][1 if edge==0 else -2]-line)
+                turn = hem*norm(grids[0][1 if edge==0 else -2][k]-line)
                 patch(np.stack((lip+turn*.53,lip,line)),dye,bone,shade=.82)
                 before = size
                 cord(line+turn+n*.04,.042,dye,bone)
-                k = np.arange(len(line))
                 def on(inside): return np.stack((np.full(len(k),inside*hem/PITCH if edge==0 else len(grids[0])-1-inside*hem/PITCH),k),1)[:,::1-2*across]
                 edges += [on(.53),on(0),on(0),np.repeat(on(1),(size-before)//len(k),0)]
             if q.get("seams",.65):
                 for col in (0,-1) if not closed else (l//4,3*l//4):
-                    cord(p[:,col]+normal[:,col]*.05,.075,dye,bone)
+                    cord(p[y,col]+normal[y,col]*.05,.075,dye,bone)
         for name,label in q.get("sew",{}).items():
             # Edges that share a name are sewn together. The one with more threads is gathered into the other.
             turned = grid[::-1] if "around" in q else grid
