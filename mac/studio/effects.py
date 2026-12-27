@@ -46,7 +46,7 @@ def synth(cue, seed):
         return fell(spikes,np.exp(-1/(length*RATE)))
 
     def voice(hz):
-        return np.sin(tau*hz*pitch*t)
+        return np.sin(tau*hz*pitch*t) if hz*pitch<16000 else 0.
 
     if kind in ("impact","reveal","drum","footstep","thunder"):
         hz = dict(impact=42,reveal=34,drum=83,footstep=118,thunder=32)[kind]
@@ -117,12 +117,12 @@ def synth(cue, seed):
         if kind=="noise":
             sound = .085*noise(min(start,end)*.5, max(start,end)*1.5)
         else:
-            pitch = min(pitch,20000/max(start,end))
+            pitch = min(pitch,15800/max(start,end))
             phase = tau*pitch*t*(start+.5*(end-start)*u)
             sound = .2*np.sin(phase)
             wave = cue.get("wave","sine")
             if wave!="sine":
-                limit = min(32,int(21000/(max(start,end)*pitch)))
+                limit = min(32,int(15900/(max(start,end)*pitch)))
                 for k in range(2,limit+1):
                     if wave!="saw" and not k%2:
                         continue
@@ -137,7 +137,7 @@ def synth(cue, seed):
 
 
 def layer(blocks, cues, level, seed, total):
-    """Mix in sample coordinates, including tails that cross a movement boundary."""
+    """Mix in sample coordinates, including tails that cross a block boundary."""
     events = []
     for i,cue in enumerate(cues):
         at,n = bounds(cue)
@@ -156,11 +156,13 @@ def layer(blocks, cues, level, seed, total):
             fx = synth(cue,seed+1777+i)
             data = fx[lo-start:hi-start]
             # A sound cut off by either end of the film fades there instead of clicking.
-            fade = min(len(data),int(.021*RATE))
-            if hi==total:
-                data[-fade:] *= np.linspace(1,0,fade)[:,None]
-            if start<0==lo:
-                data[:fade] *= np.linspace(0,1,fade)[:,None]
+            fade = int(.021*RATE)
+            if start+n>=total and hi>total-fade:
+                edge = max(lo,total-fade)
+                data[edge-lo:] *= ((total-1-np.arange(edge,hi))/(fade-1))[:,None]
+            if start<0 and lo<fade:
+                edge = min(hi,fade)
+                data[:edge-lo] *= (np.arange(lo,edge)/(fade-1))[:,None]
             block[lo-offset:hi-offset] += data*level
         for start,n,cue,i in events:
             if cue["kind"]!="hush" or start>=end or start+n<=offset or not level:
@@ -170,7 +172,7 @@ def layer(blocks, cues, level, seed, total):
             block[lo-offset:hi-offset] *= (1-.98*np.clip(np.minimum(u,1-u)*5,0,1))[:,None]
         # Round transients above the knee without changing the stereo balance.
         peak = np.max(np.abs(block),axis=1)
-        mask = peak>.84
-        block[mask] *= ((.84+.10*np.tanh((peak[mask]-.84)/.10))/peak[mask])[:,None]
+        mask = peak>.66
+        block[mask] *= ((.66+.14*np.tanh((peak[mask]-.66)/.14))/peak[mask])[:,None]
         yield block
         offset = end
