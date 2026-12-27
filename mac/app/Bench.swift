@@ -167,9 +167,6 @@ final class Draft {
     }
     static func write() { stored = all.values.compactMap(\.line)+stored.filter { all[$0["key"] as? String ?? ""] == nil } }
 
-    /// What is changed in a shot, whether somebody has it open or not.
-    static func hand(of key: String) -> Hand { all[key]?.hand ?? Draft(key).hand }
-
     /// Nobody has it open. What there is a take of begins anew the next time, and what holds nothing is let go.
     func close() {
         changed = nil
@@ -236,6 +233,7 @@ final class Bench: ObservableObject {
     private(set) var over = false
     private var deeper: [String: (inside: [Thing], more: Bool)] = [:]          // what is inside those that did not say all of it
     private var known = false { didSet { settled() } }     // the engine has said what there is at this second
+    private(set) var picking = false { didSet { settled() } }          // and what somebody clicked is not known yet
     private var after: [() -> Void] = []
     private var asking = false                             // the person was asked whether a program may run, and has not said yes
 
@@ -250,7 +248,7 @@ final class Bench: ObservableObject {
     func close() {
         commit()
         over = true
-        settled()
+        callOff()
         stop(); settle?.cancel()
         draft?.close()
     }
@@ -264,10 +262,12 @@ final class Bench: ObservableObject {
         return false
     }
 
-    /// `then` comes when the engine has said which shot this is and what is in it, or that it cannot.
+    /// `then` comes when the engine has said which shot this is, what is in it and what was clicked, or that it cannot. It is
+    /// about this moment, so it does not come when the film moves on, the bench closes or somebody calls it off.
     func ready(_ then: @escaping () -> Void) { after.append(then); settled() }
+    func callOff() { after = [] }
     private func settled() {
-        guard known || trouble != nil || draft == nil || over else { return }
+        guard known && !picking || trouble != nil || draft == nil else { return }
         let all = after
         after = []
         all.forEach { $0() }
@@ -339,11 +339,10 @@ final class Bench: ObservableObject {
                 if answer["other"] as? Bool == true || !draft.hand.isEmpty || stood { self.draw(); return }          // with its own hand, and then the next look
             }
             guard self.draft != nil, let said = answer["things"] as? [[String: Any]], answer["changes"] as? Bool != false else {
-                self.trouble = answer["why"] as? String ?? (answer["things"] == nil ? Bench.why(answer) : "Nothing in this scene can be changed by hand.")
                 self.things = []; self.leave()
+                self.trouble = answer["why"] as? String ?? (answer["things"] == nil ? Bench.why(answer) : "Nothing in this scene can be changed by hand.")
                 return
             }
-            self.known = true
             self.trouble = nil
             let things = said.compactMap(Thing.init)
             if things != self.things { self.things = things }
@@ -354,6 +353,7 @@ final class Bench: ObservableObject {
             // What is picked may have moved, and what it holds may be something else at this second.
             if var p = self.picked { p.box = self.way(to: p.name)?.last?.box; self.picked = p; self.read() }
             self.traced(self.picked)
+            self.known = true
         }
     }
 
@@ -394,6 +394,12 @@ final class Bench: ObservableObject {
     var heading: String { picked.map { p in alone || p.only == nil ? p.title : way(to: p.name)?.last?.title ?? p.title } ?? "" }
     /// The row that is meant: this one copy, or the thing.
     var row: String? { picked.map { alone ? $0.only ?? $0.name : $0.name } }
+    /// Where a row is in the picture.
+    func spot(of row: String?) -> CGPoint? {
+        guard let row else { return nil }
+        if row == self.row, let spot = picked?.spot { return spot }
+        return (row == self.row ? picked?.box : way(to: row)?.last?.box).map { CGPoint(x: $0.midX, y: $0.midY) }
+    }
     var isReady: Bool { known && panel != nil && panel?.row == row }              // the controls are for what is picked and seen
 
     /// Whatever is under the pointer.
@@ -401,10 +407,11 @@ final class Bench: ObservableObject {
         guard draft != nil else { return }
         commit()
         stop()
-        choice += 1; reading = true
+        choice += 1; reading = true; picking = true
         let mine = number, this = choice
         ask(["do": "pick", "spot": [spot.x, spot.y]]) { [weak self] answer, _ in
             guard let self, this == self.choice else { return }
+            defer { self.picking = false }
             self.reading = false
             guard mine == self.number else { return }                            // the picture is another one by now
             guard let name = answer["name"] as? String else { self.leave(); return }
@@ -415,6 +422,7 @@ final class Bench: ObservableObject {
         guard let name, let one = way(to: name)?.last else { return }
         commit()
         choice += 1; reading = false
+        defer { picking = false }
         guard name != picked?.name || !isReady else { return }
         stop()
         take(Picked(name: name, title: one.title, box: one.box, only: nil, spot: nil))
@@ -425,6 +433,7 @@ final class Bench: ObservableObject {
         stop()
         choice += 1; alone = this
         read()
+        picking = false
     }
     private func take(_ one: Picked) {
         problem = nil
@@ -436,7 +445,7 @@ final class Bench: ObservableObject {
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [.announcement: "\(one.title) picked", .priority: NSAccessibilityPriorityLevel.high.rawValue])
         read()
     }
-    func leave() { stop(); choice += 1; picked = nil; panel = nil; reading = false; problem = nil; traced(nil) }
+    func leave() { stop(); choice += 1; picked = nil; panel = nil; reading = false; problem = nil; traced(nil); picking = false }
 
     private func read() {
         guard let row, draft != nil else { return }
@@ -556,6 +565,7 @@ final class Bench: ObservableObject {
         at = time
         moved("second")
         known = false
+        callOff()
         lose()
         draw(quick: true)
     }
@@ -590,8 +600,8 @@ final class Bench: ObservableObject {
     /// Whether what is on the bench is the take that was kept here.
     var isKept: Bool { made != nil && draft?.isKept == true }
 
-    /// Whether what is picked and seen is what a note is about. One about nothing yet is about whatever is picked at its second.
-    func shows(_ note: Note) -> Bool { (note.thing == nil || note.thing == row) && !isLater(note) }
+    /// Whether what is picked and seen is what a note is about.
+    func shows(_ note: Note) -> Bool { note.thing == row && !isLater(note) }
     private func isLater(_ note: Note) -> Bool { note.at.map { abs($0-at) > 1e-3 } ?? false }
-    func about(_ note: Note) -> String { "Your words are about “\(note.title ?? "the whole picture")”"+(isLater(note) ? ", at \(Strip.clock(note.at!))" : "") }
+    func about(_ note: Note) -> String { "Your words are about \(note.title.map { "“\($0)”" } ?? "the whole picture")"+(isLater(note) ? ", at \(Strip.clock(note.at!))" : "") }
 }
