@@ -19,11 +19,11 @@ typedef int int4 __attribute__((vector_size(16)));
 #define SHEET device float4 *state, device const int4 *beside, device const float4 *yarn, device const int4 *seam, \
     device int *at, device const float4 *skin, device const int *ring, device const float4 *home, device float4 *film, \
     constant float4 *load, constant int4 *tick, AT
-// home: where each point is held and how firmly, at every key. At the first one the place on the table, and in the pile
+// home: where each point is held and how firmly, at every key. At the first one the place on the table
 // state: where the points are, now and next in turn, where they came from, likewise, and how far skin or a fold pushed them
 // load: how far the wind goes in a step and how much of the way out of the skin cloth goes in a step, bend smooth press drag, gap friction
 // floor give, points of the cloth and of the skin, room between folds and the square of how close on the table two points
-// still count as one place, what a change of pace of the place all is measured from does and how far out of the skin at most, weight and whether it is wound
+// still count as one place, what a change of pace of the place all is measured from does and how far out of the skin at most, weight
 // tick: offsets of this and the next state, the first of a list and the count of steps or what to do in a square, the two keys and the steps between them,
 // what an earlier round came to at those keys and how much of that to follow, in thousandths
 
@@ -47,7 +47,7 @@ CALL fall(SHEET) {
     // none. The fourth number of a point says how much stiffer than the cloth alone it is, where that lies double.
     float bend=load[1][0];
     // The first row has the four beside a point, the second those behind them, also across a seam, and the third how far it
-    // was pressed out of the line between the ones to its sides and between those above and below.
+    // was pressed out of the line between the ones to its sides and between those above and below, and its place in the pile.
     for (int j=0;j<4;j+=2) {
         int l=beside[3*i][j], r=beside[3*i][j+1], ll=beside[3*i+1][j], rr=beside[3*i+1][j+1];
         if (l>=0) { mean+=state[C+l]-state[P+l]; ++sides; }
@@ -96,9 +96,9 @@ CALL fall(SHEET) {
         near=r; best=k; away=d;
     }
     at[new_+i]=best;
-    float pile=best<0 ? 0 : (table[2]-home[best][2])*load[5][1];
-    if (abs(pile)>5.e-6f) {
-        // What was wound later lies on what was wound before, whichever way they met.
+    int pile=best<0 ? 0 : beside[3*i+2][2]-beside[3*best+2][2];
+    if (pile) {
+        // A collar lies on what it is folded over and a later turn on the ones before, whichever way they met.
         int s=at[i]<0 ? at[3*n+i] : at[i], t=at[best]<0 ? at[3*n+best] : at[best];
         device const float4 *on=skin+2*int(load[3][1])*tick[1][0];
         // Both of a pair go by one direction, and only where they lie on something. What hangs has no outer side.
