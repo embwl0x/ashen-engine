@@ -206,13 +206,11 @@ def recipe(value,cover=0,wear=0,told=False):
 
 def numbered(key,cover,wear,told):
     i,row = _recipe(key,cover,wear)
-    if i not in active or recipes[i]!=row or not told and i not in inner:
+    if i>=len(recipes) or recipes[i]!=row or not told and i not in inner:
         with shelf:
             recipes.extend([None]*(i+1-len(recipes)))
             recipes[i] = row
-            active.add(i)
             if not told: inner.add(i)
-            changes[0] += 1
     return i
 
 
@@ -263,7 +261,7 @@ def invented(key):
 
 
 # A plain town still needs the paving stone and its grout. The inner ones may be in the points of a mesh, where no draw tells them.
-active,inner,changes = {2,13},set(),[1]
+inner = set()
 recipes = [(DEFAULT,0,0)]+[(DEFAULT|d,0,0) for d in ROWS.values()]
 
 
@@ -401,10 +399,6 @@ def mirrors(mat):
             rough = mat.roughness-.55+(d["roughness"] if "roughness" in d else float(source(d["piece"])[1][17,32,0]))
             found |= (rough<.85)+2*(rough<.1)
     return found
-
-
-def maps():
-    return layers(palette(active))
 
 
 def layers(rows):

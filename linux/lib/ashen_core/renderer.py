@@ -1362,7 +1362,8 @@ class Renderer:
         smoky = np.repeat([hasattr(item.mesh, "smoke") for item, _ in items], counts).astype(bool)
         geometry = SimpleNamespace(vertices=vertices, extra=extra, strands=strands, starts=starts, sizes=sizes, casts=casts, light=light, glass=glass, shiny=shiny, untraced=untraced,
                                    smoky=smoky,
-                                   city=city, grow=grow, matter=np.repeat(made,counts) if matter else None, local=local, data=data, nature=nat,
+                                   city=city, grow=grow, matter=np.repeat(made,counts) if matter else None,
+                                   recipes=[m-32 for item,_ in items if (m := getattr(item.material,"matter",0))], local=local, data=data, nature=nat,
                                    paint=paint_keys, paints=paints, palette=palette, palette_keys={k for _, k in palette.values()},
                                    caster_paint=caster_paint, spheres=spheres, sun=sun,
                                    solid=casts & ~tints, tints=tints, shades=casts & (clear < .5))
@@ -2040,8 +2041,9 @@ class Renderer:
         self.slopes.use(1)
         if any(a is not None for a in (geometry.matter,geometry.city,geometry.grow)):
             from studio import matter
-            if getattr(self,"_rows",0)!=matter.changes[0]:
-                pixels,table = matter.maps()
+            rows = matter.palette((*matter.inner,*geometry.recipes))
+            if rows!=getattr(self,"_rows",None):
+                pixels,table = matter.layers(rows)
                 # A border on every tile gives the same repeat through the last visible mip.
                 w = int(np.ceil(np.sqrt(len(pixels))))
                 blocks = np.pad(pixels,((0,w*w-len(pixels)),(32,32),(32,32),(0,0)),mode="wrap")
@@ -2052,7 +2054,7 @@ class Renderer:
                 self._pieces.build_mipmaps(max_level=6)
                 self._curves = ctx.texture((64,len(table)),4,table,dtype="f4")
                 self._matter.callback(self._curves.release)
-                self._rows = matter.changes[0]
+                self._rows = rows
             self._pieces.use(UNITS["pieces"])
             self._curves.use(UNITS["curves"])
         (self.dummy if self.tint_target is None else self.tint).use(UNITS["tintMap"])
