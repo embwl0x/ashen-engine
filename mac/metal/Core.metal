@@ -5421,6 +5421,57 @@ kernel void coreAir(
 }
 #endif
 
+#if ASHEN_LINEAR
+// BEGIN SEEN
+// A lamp is many times as bright as white, so a sliver of it would fill a whole pixel and its edge would jump from one to the
+// next as it moves. The looks at a pixel are averaged as the eye takes them, with little more to gain past white, and only what
+// spreads in the lens is averaged as light.
+inline float3 seenLight(float3 c, float much) {
+    float peak = max(c.r,max(c.g,c.b))*much, over = peak-1.f;
+    return over>0.f ? c*((1.f+1.2f*over/(over+1.2f))/peak) : c;
+}
+inline float3 litAgain(float3 c, float much) {
+    float peak = max(c.r,max(c.g,c.b))*much, over = peak-1.f;
+    return over>0.f ? c*((1.f+1.2f*over/max(1.2f-over,.012f))/peak) : c;
+}
+// One sample of a pixel, with all that was added to their mean or taken from it since.
+inline float3 sampleNow(float3 one, float3 mean, float3 now) {
+    return mix(one*now/max(mean,float3(1.e-9f)),one+now-mean,step(mean,now));
+}
+// END SEEN
+
+kernel void coreIntegrate(texture2d<float,access::read> image [[texture(0)]],
+                          texture2d<float,access::read_write> mean [[texture(1)]],
+                          texture2d<float,access::read_write> light [[texture(2)]],
+#if ASHEN_MANY
+                          texture2d_ms<float,access::read> samples [[texture(3)]],
+#endif
+                          constant CoreView &view [[buffer(1)]], constant CoreView &metered [[buffer(2)]],
+                          uint2 p [[thread_position_in_grid]]) {
+    float4 c = clamp(image.read(p),0.f,65504.f);
+    const float much = metered.weather.w;
+    float4 all = c;
+#if ASHEN_MANY
+    const uint count = samples.get_num_samples();
+    if (max3(c.r,c.g,c.b)*much*float(count)>1.f) {        // otherwise none of them can be past white
+        float3 raw = 0, seen = 0;
+        for (uint k=0;k<count;++k) raw += samples.read(p,k).rgb/float(count);
+        for (uint k=0;k<count;++k) seen += seenLight(sampleNow(samples.read(p,k).rgb,raw,all.rgb),much)/float(count);
+        c.rgb = seen;
+    }
+#else
+    c.rgb = seenLight(c.rgb,much);
+#endif
+    if (view.shutter.z > 0.f) {
+        c = mix(mean.read(p),c,1.f/(view.shutter.z+1.f));
+        all = mix(light.read(p),all,1.f/(view.shutter.z+1.f));
+    }
+    if (view.shutter.z+1.f>=view.shutter.w) c.rgb = clamp(litAgain(c.rgb,much),0.f,65504.f);
+    mean.write(c,p);
+    light.write(all,p);
+}
+#endif
+
 #if ASHEN_FILM
 // A film lights each moment once, with one point in each pixel. Every point knows where its surface goes next, so it
 // also tells about the frames around it: carry the points of all looks to where their surfaces are during this exposure,
@@ -5558,18 +5609,6 @@ kernel void coreStrand(array<texture2d<half>,9> way [[texture(9)]], texture2d<fl
         }
     }
     out.write(float4(best.way,best.near,best.name!=0.h),tile);
-}
-
-// A lamp is many times as bright as white, so a sliver of it would fill a whole pixel and its edge would jump from one to the
-// next as it moves. The looks at a pixel are averaged as the eye takes them, with little more to gain past white, and only what
-// spreads in the lens is averaged as light.
-inline float3 seenLight(float3 c, float much) {
-    const float peak = max3(c.r,c.g,c.b)*much, over = peak-1.f;
-    return over>0.f ? c*((1.f+1.2f*over/(over+1.2f))/peak) : c;
-}
-inline float3 litAgain(float3 c, float much) {
-    const float peak = max3(c.r,c.g,c.b)*much, over = peak-1.f;
-    return over>0.f ? c*((1.f+1.2f*over/max(1.2f-over,.012f))/peak) : c;
 }
 
 kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
@@ -5744,24 +5783,6 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
     light.write(float4(clamp(raw/float(count),0.f,65504.f),alpha),p);
 }
 
-kernel void coreIntegrate(texture2d<float,access::read> image [[texture(0)]],
-                          texture2d<float,access::read_write> mean [[texture(1)]],
-                          texture2d<float,access::read_write> light [[texture(2)]],
-                          constant CoreView &view [[buffer(1)]], constant CoreView &metered [[buffer(2)]],
-                          uint2 p [[thread_position_in_grid]]) {
-    float4 c = clamp(image.read(p),0.f,65504.f);
-    const float much = metered.weather.w;
-    float4 all = c;
-    c.rgb = seenLight(c.rgb,much);
-    if (view.shutter.z > 0.f) {
-        c = mix(mean.read(p),c,1.f/(view.shutter.z+1.f));
-        all = mix(light.read(p),all,1.f/(view.shutter.z+1.f));
-    }
-    if (view.shutter.z+1.f>=view.shutter.w) c.rgb = clamp(litAgain(c.rgb,much),0.f,65504.f);
-    mean.write(c,p);
-    light.write(all,p);
-}
-
 // A log-average meter. Limit the lift so night stays night. It asks for so many places, evenly spread, that a lit window or
 // two passing under them do not turn the whole picture up and down.
 kernel void coreMeter(device CoreView &view [[buffer(1)]],
@@ -5874,21 +5895,23 @@ kernel void coreMarks(texture2d<float> small [[texture(0)]], texture2d<float,acc
 
 // Pack on the GPU. Both layouts use three bytes per output pixel on average.
 // The post hook runs once per output pixel, after optional MetalFX scaling.
+// In film `light` is the glow at every size, otherwise all light as it is.
 inline float3 coreGrade(constant CoreView &view, texture2d<float,access::read> image,
-                        texture2d<float> glow, uint2 xy) {
+                        texture2d<float> light, uint2 xy) {
     float3 color = image.read(xy).rgb;
 #if ASHEN_FILM
-    color = filmFinish(color,view,image,glow,xy);
+    color = filmFinish(color,view,image,light,xy);
 #elif ASHEN_LINEAR
     // Soft halation only from pixels above diffuse white. Evaluate the
     // highlight layer at output resolution, preserving the sharp core.
     float3 bloom = 0;
     int2 size = int2(image.get_width(), image.get_height());
+    const float2 part = float2(light.get_width(),light.get_height())/float2(size);
     for (int i=0; i<20; ++i) {
         float a = float(i)*2.39996323f;
         float r = (float(i)+.5f)*.05f;
         int2 delta = int2(round(float2(cos(a),sin(a))*float(size.y)*.021f*r*r));
-        float3 bright = image.read(uint2(clamp(int2(xy)+delta,int2(0),size-1))).rgb;
+        float3 bright = light.read(uint2((float2(clamp(int2(xy)+delta,int2(0),size-1))+.5f)*part)).rgb;
         bloom += min(bright,float3(8))*smoothstep(1.f,3.f,max(bright.r,max(bright.g,bright.b)));
     }
     color = clamp((color + bloom*.004f)*view.weather.w,float3(0),float3(4096.f));

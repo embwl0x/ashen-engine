@@ -100,7 +100,7 @@ def sections(source, kind=()):
     if "// CORE_DAYLIGHT" in parts["fragment"]:
         from studio.direct import metal_to_glsl
         core = (SOURCE.parent.parent / "mac/metal/Core.metal").read_text()
-        for section, name in (("fragment","DAYLIGHT"),("sky.frag","SKY")):
+        for section, name in (("fragment","DAYLIGHT"),("fragment","SEEN"),("sky.frag","SKY")):
             sky = core.split("// BEGIN "+name)[1].split("// END "+name)[0]
             sky = sky.replace(", constant CoreView &view","").replace("skyRow(view,","skyRow(").replace(",view)",")").replace(",view,",",")
             sky = sky.replace("view.room.w","view.daylight.x").replace("bool mirrored = false","bool mirrored")
@@ -669,7 +669,7 @@ class Renderer:
             # the finish. Keep the original targets if either is custom.
             self._builtin_air = self._builtin_finish and builtin("air.frag")
             if self._linear:
-                if subframes > 1 or not self._builtin_finish:
+                if subframes > 1 or self._samples > 1 or not self._builtin_finish:
                     programs["integrate"] = FILM["integrate"]
                 if self._bloom or not self._builtin_finish:
                     programs["highlights"] = FILM["highlights"]
@@ -700,6 +700,8 @@ class Renderer:
             for name in ("post", "integrate", "highlights"):
                 if name in self.programs:
                     _set(self.programs[name], "coreImage", 3)
+            if "integrate" in self.programs:
+                _set(self.programs["integrate"], "coreSamples", 5)
             _set(self.programs["post"], "glowMap", 4)
             # Shadow depth plus the caster slope of the winning triangle, for as many maps of the sun as a scene asks for.
             self._lamp_side = max(256, shadow_size // 3)
@@ -725,16 +727,18 @@ class Renderer:
                     self.camera_target = self._keep(ctx.framebuffer([self.color], depth))
                     self.resolved = None
                 else:
-                    msaa = self._keep(ctx.renderbuffer((width, height), 4, samples=n, dtype=scene_dtype))
-                    self.camera_target = self._keep(ctx.framebuffer([msaa], depth))
+                    self.msaa = self._keep(ctx.texture((width, height), 4, samples=n, dtype=scene_dtype))
+                    self.camera_target = self._keep(ctx.framebuffer([self.msaa], depth))
                     # Mesa can round 2x up to 4x. Paint coverage and air
                     # depth lookups must include all allocated samples.
                     self._samples = _framebuffer_samples(ctx, self.camera_target)
                     self.resolved = self._keep(ctx.framebuffer([self.color]))
             if "integrate" in programs:
+                _set(self.programs["integrate"], "coverage_", self._samples)
                 self.mean = self._keep(ctx.texture((width, height), 4, dtype="f4"))
-                self.mean.filter = gl.NEAREST, gl.NEAREST
-                self.mean_target = self._keep(ctx.framebuffer([self.mean]))
+                self.light = self._keep(ctx.texture((width, height), 4, dtype="f2"))
+                self.mean.filter = self.light.filter = gl.NEAREST, gl.NEAREST
+                self.mean_target = self._keep(ctx.framebuffer([self.mean, self.light]))
             if "highlights" in programs:
                 half = (max(1, width // 2), max(1, height // 2))
                 self.glow = self._keep(ctx.texture(half, 4, dtype="f2"))
@@ -856,14 +860,16 @@ class Renderer:
         texture.build_mipmaps(max_level=last)
         if not self._area_filter or texture.dtype != "f2":
             return
-        # Some drivers lose an edge when just one dimension is odd (e.g.
-        # 80x45 to 40x22). Replace that level and every level derived from it.
+        # The glow gets smoother levels than a driver makes. For the rest, some
+        # drivers lose an edge when just one dimension is odd (e.g. 80x45 to
+        # 40x22). Replace that level and every level derived from it.
+        glides = texture is getattr(self, "glow", None)
         w, h = texture.size
         levels = []
         for level in range(1, last + 1):
             uneven = (w > 1 and w % 2) or (h > 1 and h % 2)
             w, h = max(1, w//2), max(1, h//2)
-            if uneven or levels:
+            if glides or uneven or levels:
                 levels.append((level, (0, 0, w, h)))
         if not levels:
             return
@@ -889,6 +895,7 @@ class Renderer:
         self._mip_target.use()
         texture.use(3)
         destination = self.programs["highlights"]["glowLevel"]
+        self.programs["highlights"]["glides"].value = glides
         try:
             for level, rect in levels:
                 self.ctx.viewport = rect
@@ -898,6 +905,7 @@ class Renderer:
                 texture.write(self._mip_pixels, level=level)
         finally:
             destination.value = 0
+            self.programs["highlights"]["glides"].value = False
 
     def _keep(self, resource):
         self._resources.callback(resource.release)
@@ -918,7 +926,7 @@ class Renderer:
         if name not in self.programs:
             if vertex is None:
                 vertex, fragment = (PROGRAMS | EXTRA)[name.split()[0]]
-            defines = self._defines | dict(ASHEN_PAINT="paint" in name, ASHEN_MANY=name.startswith("air") and self._samples > 1, ASHEN_TINT=name == "tint")
+            defines = self._defines | dict(ASHEN_PAINT="paint" in name, ASHEN_MANY=name.startswith(("air", "integrate")) and self._samples > 1, ASHEN_TINT=name == "tint")
             defines["ASHEN_MATTER"] = "matter" in name or "land" in name
             defines["ASHEN_LAND"] = "land" in name
             defines["ASHEN_GROW"] = "grow" in name
@@ -928,7 +936,7 @@ class Renderer:
                 defines["ASHEN_SCREEN"] = False
             if name == "post" and self._builtin_finish:
                 defines["ASHEN_TOP_DOWN"] = True
-                if self._linear and self._subframes == 1:
+                if self._linear and self._subframes == self._samples == 1:
                     defines["ASHEN_SINGLE_LINEAR"] = True
             texts = stage_source(self._parts, vertex, defines), stage_source(self._parts, fragment, defines)
             try:
@@ -2227,6 +2235,14 @@ class Renderer:
             self.depth.use(UNITS["depthMap"])
             finished.use()
             self.vaos[air_name].render(vertices=3)
+        # The first look of a picture says how bright white is while the looks are averaged, and their mean how bright it ends up.
+        exposure, adapts = main[18,3], self._film and main[-1,0] and main[-6,3]>0
+        if i == 0:
+            self._white = exposure*self._exposed(image) if adapts else exposure
+        if adapts:
+            main[18,3] = self._white
+            self.view_buffer.write(main.tobytes())
+        light = image
         if "integrate" in programs:
             self.mean_target.use()
             # The first built-in sample covers the whole target. Later
@@ -2237,32 +2253,25 @@ class Renderer:
                 ctx.enable(gl.BLEND)
                 ctx.blend_func = gl.ONE, gl.ONE
             image.use(3)
+            if self.resolved is not None:
+                self.msaa.use(5)
             self.vaos["integrate"].render(vertices=3)
             ctx.disable(gl.BLEND)
-            image = self.mean
+            image, light = self.mean, self.light
         if i + 1 < total:
             return None
-        if self._film and main[-1,0] and main[-6,3]>0:
-            pixels = np.frombuffer(image.read(), image.dtype).reshape(self.height,self.width,4)
-            x,y = ((np.arange(n)+.5)*size//n for n,size in ((384,self.width),(216,self.height)))
-            luma = pixels[y.astype(int)[:,None],x.astype(int),:3] @ [.2126,.7152,.0722]
-            weight = np.exp2(-15*((x/self.width-.5)**2+(y[:,None]/self.height-.46)**2))
-            if not self.depth.samples:
-                depth = np.frombuffer(self.depth.read(), "f4").reshape(self.height,self.width)
-                weight[depth[y.astype(int)[:,None],x.astype(int)] >= 1] *= .06
-            mean = np.average(np.log2(luma.clip(.001,2)),weights=weight)
-            target = np.clip(.61*(np.log2(.15)-mean),-1.55,3.1)
-            main[18,3] *= np.exp2(target)
+        _set(programs["post"], "averagedAt", self._white)
+        if adapts and light is not image:
+            main[18,3] = exposure*self._exposed(light)
             self.view_buffer.write(main.tobytes())
         if hasattr(self, "glow"):
             self.glow_target.use()
-            image.use(3)
+            light.use(3)
             self.vaos["highlights"].render(vertices=3)
-            self._mipmaps(self.glow)
             self.glow.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
-            self.glow.use(4)
-        elif self._film:
-            self.dummy.use(4)
+            self._mipmaps(self.glow)
+        # Film adds the highlights at every size. Without it the finish gathers the light round a pixel itself.
+        (light if not self._film else self.glow if hasattr(self, "glow") else self.dummy).use(4)
         self.output.use()
         image.use(3)
         self.post_vao.render(vertices=3)
@@ -2272,6 +2281,18 @@ class Renderer:
         if not self._builtin_finish:
             _flip_rows(pixels)
         return pixels
+
+    def _exposed(self, image):
+        """How far the eye opens for a picture."""
+        pixels = np.frombuffer(image.read(), image.dtype).reshape(self.height,self.width,4)
+        x,y = ((np.arange(n)+.5)*size//n for n,size in ((384,self.width),(216,self.height)))
+        luma = pixels[y.astype(int)[:,None],x.astype(int),:3] @ [.2126,.7152,.0722]
+        weight = np.exp2(-15*((x/self.width-.5)**2+(y[:,None]/self.height-.46)**2))
+        if not self.depth.samples:
+            depth = np.frombuffer(self.depth.read(), "f4").reshape(self.height,self.width)
+            weight[depth[y.astype(int)[:,None],x.astype(int)] >= 1] *= .06
+        mean = np.average(np.log2(luma.clip(.001,2)),weights=weight)
+        return np.exp2(np.clip(.61*(np.log2(.15)-mean),-1.55,3.1))
 
     def _screen_passes(self):
         for unit_, t in ((5, self.depth), (6, self.direct), (7, self.ambient), (8, self.normals),

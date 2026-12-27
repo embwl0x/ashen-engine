@@ -650,7 +650,7 @@ struct CoreRenderer {
                 if (!tagged) want(jobs, surfaces[0][anyTag], [=] { return pipeline(@"coreGeometry", @"coreSurface", colorFormat, samples); });
                 want(jobs, pack, [=] { return kernel(@"corePack"); });
                 if (scaler) want(jobs, marks, [=] { return kernel(@"coreMarks"); });
-                if (flags & Accumulate) want(jobs, integrate, [=] { return kernel(@"coreIntegrate"); });
+                if (averages()) want(jobs, integrate, [=] { return kernel(@"coreIntegrate", anyTag | (samples > 1 ? many : 0)); });
                 if (flags & Film) want(jobs, highlights, [=] { return kernel(@"coreHighlights"); }), want(jobs, halve, [=] { return kernel(@"coreHalve"); });
                 if (flags & Bounce) want(jobs, filter, [=] { return kernel(@"coreDenoise"); });
                 build(jobs);
@@ -720,7 +720,7 @@ struct CoreRenderer {
             scaler.outputTexture = scaled;
         }
         color = texture(colorFormat, w, h, 1, false, scaler.colorTextureUsage | MTLTextureUsageShaderWrite);
-        if (flags & Accumulate) {
+        if (averages()) {
             average = texture(colorFormat,w,h,1,false,scaler.colorTextureUsage | MTLTextureUsageShaderWrite);
             spill = texture(colorFormat,w,h,1,false,MTLTextureUsageShaderWrite);
         }
@@ -739,10 +739,13 @@ struct CoreRenderer {
             bounceTargets();
         }
         depth = texture(depthFormat, w, h, samples, true);
-        if (samples > 1) msaa = texture(colorFormat, w, h, samples, true);
+        if (samples > 1) msaa = texture(colorFormat, w, h, samples, !(flags & Linear));
         dummy = texture(colorFormat, 1, 1);
         start();
     }
+
+    // Whether several looks or samples of a pixel are averaged as the eye takes them.
+    bool averages() const { return flags & Accumulate || (flags & Linear && samples > 1); }
 
     void bounceTargets() {
         indirect = texture(MTLPixelFormatRGBA16Float, width, height);
@@ -1595,7 +1598,7 @@ struct CoreRenderer {
         attachment.slice = pass.depthAttachment.slice = slice;
         attachment.loadAction = storeDepth ? MTLLoadActionClear : MTLLoadActionDontCare;
         attachment.clearColor = MTLClearColorMake(0, 0, 0, 0);
-        attachment.storeAction = resolve ? MTLStoreActionMultisampleResolve : MTLStoreActionStore;
+        attachment.storeAction = !resolve ? MTLStoreActionStore : flags & Linear ? MTLStoreActionStoreAndMultisampleResolve : MTLStoreActionMultisampleResolve;
         if (resolve) attachment.resolveTexture = resolve;
         if ((flags & Bounce || (daylight && target != mirror)) && target != slopes) {
             auto gi = pass.colorAttachments[1];
@@ -2080,6 +2083,7 @@ struct CoreRenderer {
             [acc setTexture:result atIndex:0];
             [acc setTexture:average atIndex:1];
             [acc setTexture:spill atIndex:2];
+            if (msaa) [acc setTexture:msaa atIndex:3];
             [acc setBuffer:viewed(view) offset:0 atIndex:1];
             [acc setBuffer:metered offset:0 atIndex:2];
             [acc dispatchThreads:MTLSizeMake(width,height,1) threadsPerThreadgroup:MTLSizeMake(16,16,1)];
@@ -2215,7 +2219,7 @@ struct CoreRenderer {
         check(compute, "Could not encode RGB output");
         [compute setComputePipelineState:pack];
         [compute setTexture:result atIndex:0];
-        [compute setTexture:glow ?: dummy atIndex:1];
+        [compute setTexture:glow ?: shines atIndex:1];
         [compute setBuffer:grade offset:0 atIndex:1];
         auto &target = readback[output];
         if (!target) target = [device newBufferWithLength:outWidth * outHeight * 3 options:MTLResourceStorageModeShared];
