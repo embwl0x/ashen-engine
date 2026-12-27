@@ -476,9 +476,9 @@ final class Stage: NSView {
     }
 
     /// What the window shows round a spot, with a ring on it. How it stands is noted now, and it can be drawn elsewhere.
-    func snapshot(_ spot: CGPoint, _ at: Double?, _ take: Take, asSeen: Bool) -> () -> CGImage? {
+    func snapshot(_ spot: CGPoint, _ at: Double?, _ take: Take) -> () -> CGImage? {
         let r = (other?.take?.path == take.path ? other! : pane).layer.frame, v = bounds.intersection(r), wide = min(1600, v.width*scale)
-        let near = asSeen && pane.take?.path == take.path ? pane.closer : nil, f = pane.closerFrame
+        let near = pane.take?.path == take.path ? pane.closer : nil, f = pane.closerFrame
         return { Stage.snapshot(spot, at, take, r, v, wide, near, f.tile, f.near) }
     }
     private static func snapshot(_ spot: CGPoint, _ at: Double?, _ take: Take, _ r: CGRect, _ v: CGRect, _ wide: CGFloat, _ near: CGImage?, _ t: CGRect, _ part: CGRect) -> CGImage? {

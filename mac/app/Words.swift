@@ -25,7 +25,7 @@ enum Words {
         case ..<55: return "about \(Int((s/5).rounded())*5) seconds left"
         case ..<90: return "about a minute left"
         case ..<3300: return "about \(Int((s/60).rounded())) minutes left"
-        default: let h = Int((s/3600).rounded()); return h <= 1 ? "about an hour left" : "about \(h) hours left"
+        default: let h = Int(exactly: (s/3600).rounded()) ?? 0; return h <= 1 ? "about an hour left" : "about \(h) hours left"
         }
     }
 
@@ -64,10 +64,10 @@ enum Words {
     }
 
     /// The line an agent gets when someone points at a picture.
-    static func note(_ says: String, _ take: Take, _ spot: CGPoint, at: Double?, drawn: Bool = false, thing: String? = nil) -> String {
+    static func note(_ says: String, _ take: Take, _ spot: CGPoint, at: Double?, drawn: Bool = false, old: Bool = false, thing: String? = nil) -> String {
         let x = Int((spot.x*Double(take.width)).rounded()), y = Int((spot.y*Double(take.height)).rounded())
         let when = at.map { String(format: ", %.2f seconds in", $0) } ?? ""
-        return "About \(drawn ? "\(take.path) while it was being drawn" : take.media)\(when), at the spot \(Int((spot.x*100).rounded()))% from the left and \(Int((spot.y*100).rounded()))% from the top (pixel \(x), \(y) of \(take.width)x\(take.height))\(thing.map { ", on \($0)" } ?? ""): \(says)"
+        return "About \(drawn ? "\(take.path) while it was being drawn" : old ? "\(take.media) as it was before it was drawn again" : take.media)\(when), at the spot \(Int((spot.x*100).rounded()))% from the left and \(Int((spot.y*100).rounded()))% from the top (pixel \(x), \(y) of \(take.width)x\(take.height))\(thing.map { ", on \($0)" } ?? ""): \(says)"
     }
 
     static func invite(_ folder: String?) -> String {

@@ -10,8 +10,8 @@ enum Place {
         return here.path.contains("/AppTranslocation/") || (try? here.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly == true
     }
 
-    /// Whether the app is on its way to Applications and has nothing more to do here.
-    static func moves(_ asked: String?) -> Bool {
+    /// Whether the app is on its way to Applications. `stay` comes when it did not get there and goes on where it is.
+    static func moves(_ asked: String?, _ stay: @escaping () -> Void) -> Bool {
         guard isPassing else { return false }
         let ask = NSAlert()
         ask.messageText = "Move Ashen to your Applications folder?"
@@ -20,13 +20,21 @@ enum Place {
         ask.addButton(withTitle: "Not Now")
         NSApp.activate(ignoringOtherApps: true)
         guard ask.runModal() == .alertFirstButtonReturn else { return false }
-        do { Update.start(try settle(), opening: asked); return true } catch {
-            let sorry = NSAlert()
-            sorry.messageText = "Ashen could not move"
-            sorry.informativeText = "\((error as? Trouble)?.errorDescription ?? error.localizedDescription) You can drag it to Applications yourself."
-            sorry.runModal()
-            return false
+        DispatchQueue.global(qos: .userInitiated).async {
+            let there = Result { try settle() }
+            DispatchQueue.main.async {
+                switch there {
+                case .success(let app): Update.start(app, opening: asked)
+                case .failure(let error):
+                    let sorry = NSAlert()
+                    sorry.messageText = "Ashen could not move"
+                    sorry.informativeText = "\((error as? Trouble)?.errorDescription ?? error.localizedDescription) You can drag it to Applications yourself."
+                    sorry.runModal()
+                    stay()
+                }
+            }
         }
+        return true
     }
 
     private static func settle() throws -> URL {
@@ -38,10 +46,14 @@ enum Place {
         let to = folder.appendingPathComponent("Ashen.app")
         if disk.fileExists(atPath: to.path) {
             guard let one = Bundle(url: to), one.bundleIdentifier == Bundle.main.bundleIdentifier else { throw Trouble("Another app with this name is in Applications.") }
-            if let its = one.object(forInfoDictionaryKey: "AshenEngine") as? String, its >= Engine.version ?? "" { trust(to); return to }          // it is there already
+            if let its = one.object(forInfoDictionaryKey: "AshenEngine") as? String, its >= Engine.version ?? "" {          // it is there already
+                guard Update.isOurs(to, orSame: true) else { throw Trouble("The Ashen in Applications is not signed like this one, so it stays closed.") }
+                trust(to)
+                return to
+            }
             for app in NSRunningApplication.runningApplications(withBundleIdentifier: one.bundleIdentifier!) where app != .current {
                 app.terminate()
-                for _ in 0..<50 where !app.isTerminated { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
+                for _ in 0..<50 where !app.isTerminated { usleep(100_000) }
                 guard app.isTerminated else { throw Trouble("An older Ashen is still open. Quit it first.") }
             }
         }

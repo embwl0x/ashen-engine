@@ -28,6 +28,7 @@ final class Looks: ObservableObject {
     @Published var settling = false                   // the engine is being put in its place
     @Published var trouble: String?
     @Published var note: Note?                        // about what is on stage
+    @Published var why: String?                       // what the person should know about it: it was not sent, or the film is another one by now
     var write: (String) -> Void = { _ in }, typing: () -> Void = {}
     var words: Binding<String> { Binding(get: { [weak self] in self?.note?.says ?? "" }, set: { [weak self] in self?.write($0) }) }
 
@@ -293,14 +294,18 @@ struct Pointed: View {
     @ObservedObject var face: Looks
     @FocusState private var typing: Bool
     var body: some View {
-        HStack(spacing: 8) {
-            TextField("Tell your agent what to change here", text: face.words)
-                .textFieldStyle(.plain).font(.system(size: 13)).focused($typing).frame(width: 250)
-                .onSubmit(face.send).onExitCommand(perform: face.drop)
-            Send(text: face.words.wrappedValue, act: face.send)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                TextField("Tell your agent what to change here", text: face.words)
+                    .textFieldStyle(.plain).font(.system(size: 13)).focused($typing).frame(width: 250)
+                    .onSubmit(face.send).onExitCommand(perform: face.drop)
+                Send(text: face.words.wrappedValue, act: face.send)
+            }
+            .frame(height: 36)
+            if let why = face.why { Text(why).font(.system(size: 12)).foregroundStyle(.white.opacity(0.78)).fixedSize(horizontal: false, vertical: true).frame(width: 250, alignment: .leading).padding(.bottom, 10) }
         }
-        .padding(.leading, 16).padding(.trailing, 6).frame(height: 36)
-        .glass(Capsule())
+        .padding(.leading, 16).padding(.trailing, 6)
+        .glass(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .onAppear { DispatchQueue.main.async { typing = true; DispatchQueue.main.async(execute: face.typing) } }
     }
 }

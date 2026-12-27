@@ -96,7 +96,7 @@ final class Thumbs {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
-    func key(_ take: Take) -> String { "\(height == Thumbs.height ? "" : "\(height)-")\(String(take.media.hashValueStable, radix: 36))-\(Int(take.date.timeIntervalSince1970*10))" }
+    func key(_ take: Take) -> String { "\(height == Thumbs.height ? "" : "\(height)-")\(String(take.media.hashValueStable, radix: 36))-\(Int(exactly: (take.date.timeIntervalSince1970*10).rounded(.towardZero)) ?? 0)" }
 
     func ready(_ take: Take) -> CGImage? { memory.object(forKey: key(take) as NSString) }
 

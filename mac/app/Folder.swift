@@ -6,20 +6,21 @@ enum Folder {
     /// The Ashen the person chose. What runs is the engine in it.
     static var chosen: String? {
         get { UserDefaults.standard.string(forKey: "engine") }
-        set { UserDefaults.standard.set(newValue, forKey: "engine") }
+        set { UserDefaults.standard.set(newValue, forKey: "engine"); UserDefaults.standard.removeObject(forKey: "folder") }
     }
 
     /// Earlier apps kept one folder, which was watched and could be any that somebody opened. It is still watched. When it is
-    /// the one where the app itself puts its engine, that engine is still the one that runs.
+    /// the one where the app itself puts its engine, that engine is still the one that runs. Any other is kept until the person
+    /// has chosen an engine, because its disk may be away.
+    static var before: String? { UserDefaults.standard.string(forKey: "folder") }
     static func bring() {
-        guard let old = UserDefaults.standard.string(forKey: "folder") else { return }
-        if watched == nil { watched = old }
-        if chosen == nil, main(of: old) == real(Engine.home), isEngine(Engine.home) { chosen = real(Engine.home) }
-        UserDefaults.standard.removeObject(forKey: "folder")
+        guard let before else { return }
+        if watched == nil { watched = before }
+        if chosen == nil, main(of: before) == real(Engine.home), isEngine(Engine.home) { chosen = real(Engine.home) }
     }
 
-    /// A watched Ashen that nobody has said yes or no to, so its engine does not run.
-    static var unanswered: String? { Engine.packed != nil && chosen == nil ? watched.flatMap { isEngine($0) && real($0) != real(Engine.home) ? $0 : nil } : nil }
+    /// An Ashen from before, or one that is watched, that nobody has said yes or no to, so its engine does not run.
+    static var unanswered: String? { Engine.packed != nil && chosen == nil ? [before, watched].compactMap { $0 }.first { isEngine($0) && real($0) != real(Engine.home) } : nil }
 
     /// The one that is watched. That can be any somebody opened, or an agent that works there, and nothing in it runs for that.
     static var watched: String? {

@@ -40,7 +40,10 @@ enum Engine {
     static func isNewest(_ folder: String) -> Bool { version.map { mark(folder) >= $0 && isReady(folder) } ?? false }
 
     /// Whether an app put it there and there is nothing to bring.
-    static func isCurrent(_ folder: String) -> Bool { isOurs(folder) && !isBehind(folder) }
+    static func isCurrent(_ folder: String) -> Bool { isOurs(folder) && isNewest(folder) }
+
+    /// Whether an engine leaves the notes to the agent when it draws for the app. An older one would take them.
+    static func leavesNotes(_ folder: String) -> Bool { (try? String(contentsOfFile: folder+"/mac/studio/listen.py", encoding: .utf8))?.contains("ASHEN_NOTES") == true }
 
     /// Every Ashen on this Mac, the one used last first. Spotlight knows them by a folder each of them has, and the usual places
     /// are looked at without it.

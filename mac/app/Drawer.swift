@@ -143,7 +143,7 @@ final class Drawer: ObservableObject {
         return Item(id: path, title: Reader.plain((path as NSString).lastPathComponent), detail: says.isEmpty ? Words.ago(date) : says.joined(separator: ", "), kind: .folder, date: date, front: front.flatMap { Reader.alone(path+"/"+$0) })
     }
 
-    static func length(_ s: Double) -> String { let n = Int(s.rounded()); return "\(n/60):"+String(format: "%02d", n%60) }
+    static func length(_ s: Double) -> String { let n = Int(exactly: s.rounded()) ?? 0; return "\(n/60):"+String(format: "%02d", n%60) }
 
     // What there is to see: one place, or whatever goes by the words from all of them.
 
@@ -153,6 +153,9 @@ final class Drawer: ObservableObject {
     }
 
     private var sorting: DispatchWorkItem?, wanted: UInt16?          // and the key that was pressed meanwhile
+
+    /// Somebody does something else by now, so the key that waited is not for this.
+    func forget() { wanted = nil }
 
     /// Away from the main thread, because a year of work is long. Only the newest answer counts.
     private func sort() {
