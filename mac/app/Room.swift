@@ -523,7 +523,8 @@ final class Room: NSView, NSMenuItemValidation {
 
     /// Go on with whatever is next, or wait until nothing is drawn and nobody types.
     private func proceed() {
-        guard !changing, !looks.settling, isWanted else { return }
+        guard !changing, !looks.settling else { return }
+        guard isWanted else { return giveUp() }
         if fresh == nil, let step = looks.step, step != .engine, step != .waiting { return }          // one thing at a time
         if fresh == nil, renews, adopts == nil, let one = Folder.unanswered { question(one); return }
         guard let folder = looks.folder else { if fresh != nil { renews = false; change() } else { conclude() }; return }
@@ -531,7 +532,7 @@ final class Room: NSView, NSMenuItemValidation {
         library.drawing { [weak self] busy in
             guard let self else { return }
             self.changing = false
-            guard self.isWanted else { return }
+            guard self.isWanted else { return self.giveUp() }
             guard folder == self.looks.folder else { return self.proceed() }
             if busy || self.pointed != nil || self.bench != nil || Writing.isGoing {
                 if self.fresh == nil { self.looks.release = Engine.newest }
@@ -543,11 +544,14 @@ final class Room: NSView, NSMenuItemValidation {
         }
     }
 
+    /// Nothing can be done now. The card that says it is being done has no way out of its own.
+    private func giveUp() { if looks.step == .engine { conclude() } }
+
     /// Nothing is left to do. All of it is up to date only when the engine that runs is, too.
     private func conclude() {
         if let one = Folder.unanswered { question(one); return }
-        guard let folder = looks.folder else {
-            done((Folder.chosen ?? Folder.before).map { "The Ashen in \(($0 as NSString).abbreviatingWithTildeInPath) is out of reach. Connect its disk and open Ashen again, or set up a new one." } ?? "It has no engine yet. Set one up to make your first film.", title: "The app is up to date")
+        guard let folder = looks.folder, Folder.isEngine(folder) else {
+            done((looks.folder ?? Folder.chosen ?? Folder.before).map { "The Ashen in \(($0 as NSString).abbreviatingWithTildeInPath) is out of reach. Connect its disk and open Ashen again, or set up a new one." } ?? "It has no engine yet. Set one up to make your first film.", title: "The app is up to date")
             return
         }
         guard !Engine.isNewest(folder) else { done(nil); return }
