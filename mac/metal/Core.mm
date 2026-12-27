@@ -1645,9 +1645,11 @@ struct CoreRenderer {
             [e setTexture:image atIndex:2];
             [e setTexture:indirectMS ?: indirect atIndex:4];
             [e setTexture:soft ?: image atIndex:5];
+            [e setTexture:travelMS ?: travel atIndex:6];
+            [e setTexture:shadow atIndex:7];
         }
-        if (!join) [e setBuffer:viewed(view) offset:0 atIndex:1];
-        if (built && !join) {
+        [e setBuffer:viewed(view) offset:0 atIndex:1];
+        if (built) {
             [e setAccelerationStructure:world.tree atBufferIndex:2];
             [e setBuffer:objects.data offset:0 atIndex:3];
             [e useResource:world.tree usage:MTLResourceUsageRead];
@@ -1839,8 +1841,8 @@ struct CoreRenderer {
             if (indirectMS.storageMode == MTLStorageModeMemoryless) indirectMS = texture(MTLPixelFormatRGBA16Float,width,height,samples);
             travel = texture(colorFormat,width,height);
             if (samples>1) travelMS = texture(colorFormat,width,height,samples);
-            // Gather a little over a hundred thousand places per frame.
-            spacing = std::max<unsigned>(flags & Bounce ? 1 : 2, (height+239)/240);
+            // Gather a quarter of a million places per frame.
+            spacing = std::max<unsigned>(flags & Bounce ? 1 : 2, (height+359)/360);
             incoming = texture(colorFormat,(width+spacing-1)/spacing,(height+spacing-1)/spacing,1,false,MTLTextureUsageShaderWrite);
             across = texture(colorFormat,width,incoming.height,1,false,MTLTextureUsageShaderWrite);
         }
