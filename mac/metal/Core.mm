@@ -202,7 +202,7 @@ struct CoreRenderer {
     bool tagged; // the shot's hooks can read the tag
     bool veiled; // the shot's hooks can let light through
     Texture pieces, curves;
-    Texture shadow, slopes, color, depth, msaa, mirror, mirrorDepth, dummy, passed, passedDepth;
+    Texture shadow, slopes, color, depth, msaa, mirror, mirrorDepth, mirrorBounce, dummy, passed, passedDepth;
     Buffer scratch;
     // Finished frames wait here while the host prepares the next ones.
     static constexpr unsigned outputs = 3;
@@ -226,8 +226,9 @@ struct CoreRenderer {
     id<MTLComputePipelineState> meter;
     Texture travel, travelMS;
     struct Look {
-        Texture image, way;                            // what a moment looks like, and where each point of it goes next
+        Texture image, way, soft;                      // what a moment looks like, where each point of it goes next, and how much light came from all around
         Buffer view;
+        bool lit = false;
     };
     Look ring[9];
     id<MTLComputePipelineState> memory, reaching, spreading;
@@ -1437,7 +1438,9 @@ struct CoreRenderer {
             gi.clearColor = MTLClearColorMake(0, 0, 0, 0);
             gi.storeAction = indirectMS ? MTLStoreActionMultisampleResolve : MTLStoreActionStore;
             if (indirectMS) gi.resolveTexture = indirect;
-            if (daylight) {
+            // What bounces in a mirrored view is kept nowhere, but the code of a surface has to write it somewhere.
+            if (target == mirror) gi.texture = mirrorBounce, gi.resolveTexture = nil, gi.storeAction = MTLStoreActionDontCare;
+            else if (daylight) {
                 auto surface = pass.colorAttachments[2];
                 surface.texture = reflectance;
                 surface.loadAction = gi.loadAction;
@@ -1541,7 +1544,7 @@ struct CoreRenderer {
         return made;
     }
 
-    void drawLight(Command cmd, const float *view, Texture image, const unsigned *grid = nullptr, bool join = false) {
+    void drawLight(Command cmd, const float *view, Texture image, const unsigned *grid = nullptr, bool join = false, Texture soft = nil) {
         const int kind = lightKind(grid);
         auto &with = air[join ? ~kind : kind];
         auto e = [cmd computeCommandEncoder];
@@ -1560,6 +1563,7 @@ struct CoreRenderer {
             [e setTexture:grid[3] ? across : incoming atIndex:1];
             [e setTexture:image atIndex:2];
             [e setTexture:indirectMS ?: indirect atIndex:4];
+            [e setTexture:soft ?: image atIndex:5];
         }
         if (!join) [e setBuffer:viewed(view) offset:0 atIndex:1];
         if (built && !join) {
@@ -1783,10 +1787,11 @@ struct CoreRenderer {
             if (!a.image) {
                 a.image = texture(colorFormat,width,height,1,false,MTLTextureUsageShaderWrite);
                 a.way = texture(colorFormat,width,height);
+                a.soft = texture(MTLPixelFormatRG11B10Float,width,height,1,false,MTLTextureUsageShaderWrite);
             }
             direct = direct ?: color;
             combined = a.image; color = count ? direct : a.image; travel = a.way;
-            a.view = viewed(view);
+            a.view = viewed(view); a.lit = count;
         }
         // What stands in a place darkens the picture round its feet, which only rays can tell. Nothing else asks for them then.
         const bool stands = !casting.empty() && std::any_of(drawn.begin(), drawn.end(), [](const Run &r) { return r.kind & scenery; });
@@ -1866,6 +1871,7 @@ struct CoreRenderer {
                 const NSUInteger shrink = flags & Accumulate ? 1 : 2;
                 NSUInteger mw = MAX(1ul, width / shrink), mh = MAX(1ul, height / shrink);
                 mirrorDepth = texture(depthFormat, mw, mh, 1, true);
+                if (flags & Bounce) mirrorBounce = texture(MTLPixelFormatRGBA16Float, mw, mh, 1, true);
                 mirror = texture(colorFormat,mw,mh,1,false,MTLTextureUsageUnknown,true);     // a wet road smears it under any light
             }
             drawView(cmd, reflected, true);
@@ -1888,8 +1894,8 @@ struct CoreRenderer {
             stretch();
             drawLight(cmd,view,across,grid,true);
             stretch();
-            grid[3] = 1;
-            drawLight(cmd,view,combined,grid,true);
+            grid[3] = keep ? 2 : 1;
+            drawLight(cmd,view,combined,grid,true,keep ? ring[int(view[78])].soft : nil);
             result = combined;
         } else if (filter) {
             auto denoise = [cmd computeCommandEncoder];
@@ -1961,6 +1967,7 @@ struct CoreRenderer {
             offsets[k] = {v[76]*width*.5f,-v[77]*height*.5f,0,0};
             [e setTexture:a.image atIndex:k];
             [e setTexture:a.way atIndex:9+k];
+            [e setTexture:a.lit ? a.soft : dummy atIndex:20+k];
         }
         [e setBytes:offsets length:sizeof(offsets) atIndex:2];
         [e setTexture:reached atIndex:18];

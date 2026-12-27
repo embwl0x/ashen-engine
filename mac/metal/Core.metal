@@ -2297,6 +2297,7 @@ kernel void coreGather(constant uint4 &grid [[buffer(0)]],
                        texture2d<float,access::write> output [[texture(2)]],
                        Layers face [[texture(3)]],
                        Layers surface [[texture(4)]],
+                       texture2d<float,access::write> soft [[texture(5)]],
                        uint2 p [[thread_position_in_grid]]) {
     bool last = grid.w>0;
     uint2 end = uint2(direct.get_width(),direct.get_height())-1;
@@ -2308,6 +2309,7 @@ kernel void coreGather(constant uint4 &grid [[buffer(0)]],
     if (last) samples = surface.get_num_samples();
 #endif
     int2 step = last ? int2(0,1) : int2(1,0);
+    const float3 sharp = out.rgb;
     float2 at = (float2(centre)-float2(offset))/float2(stride);
     float3 sum = 0;
     for (uint k=0;k<samples;++k) {
@@ -2335,6 +2337,7 @@ kernel void coreGather(constant uint4 &grid [[buffer(0)]],
         }
         if (last) out.rgb += layer(face,p,k).rgb*sum/float(samples);
     }
+    if (grid.w>1) soft.write(float4(out.rgb-sharp,1),p);
     output.write(out,p);
 }
 #endif
@@ -3074,7 +3077,7 @@ WHOLE inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n
         float beyond = abs(q.y)-(in.data.x>1.5f ? 6.f : 2.35f);
         float fall = smoothstep(-.44f,.45f,beyond)*exp(-max(0.f,beyond)*(q.y>0 ? .29f : .85f));
         float across = exp(-q.x*q.x*.93f)*(1.f-smoothstep(1.3f,2.f,abs(q.x)));
-        base = (q.y>0 ? float3(.46f,.38f,.29f) : float3(.36f,.009f,.003f))*night*fall*across;
+        base *= (q.y>0 ? float3(.46f,.38f,.29f) : float3(.36f,.009f,.003f))*night*fall*across;
         return;
 #endif
         bool bus = in.data.x>1.5f, wagon = in.data.x==1.f;
@@ -3201,7 +3204,14 @@ WHOLE inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n
         float dash = (1.f-smoothstep(.05f,.11f+w,abs(a-3.8f)))*step(.59f,fract(b/7.f));
         float crosswalk = step(abs(b-10.45f),1.62f)*step(.43f,fract(a/.94f))*step(a,7.55f);
         float stop = step(abs(b-13.f),.17f)*step(a,7.64f);
-        float mark = seed<0.f ? 0.f : max(max(stop,crosswalk),step(13.f,b)*max(line,dash)*.17f/max(.17f,w));
+        float mark = max(max(stop,crosswalk),step(13.f,b)*max(line,dash)*.17f/max(.17f,w));
+        if (seed<0.f) {
+            // A street that bends says piece by piece what is painted on it. A lane too narrow for two cars has no lines.
+            int paint = (in.masonry>>16)&15;
+            float side = 1.f-smoothstep(.05f,.09f+w,abs(a+seed+.45f)), middle = (paint&1)*(1.f-smoothstep(.05f,.09f+w,a));
+            float bars = float((paint>>1)&1)*smoothstep(-w,w,abs(fract(a/1.04f)-.5f)*1.04f-.26f)*step(a,-seed-.7f);
+            mark = seed>-2.6f || paint==4 ? 0.f : max(bars,max(side*float(paint!=2),middle)*.14f/max(.14f,w))*(.55f+.6f*grain);
+        }
         float tracks = .78f+.22f*smoothstep(0.f,.39f,abs(track-.81f));
         if (ASHEN_SOLAR && !wet) {
             // Open aggregate traps light. Keep the white stripes and the grit on top.
@@ -3209,7 +3219,7 @@ WHOLE inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n
             base *= tracks*(.53f+.1f*grain+.08f*patch+.28f*grit*(1.f-smoothstep(.01f,.12f,px)));
             rough = .85f;
         } else base *= (.77f+.5f*grain+.24f*patch)*tracks;
-        base = mix(base,a<.52f && b>13.f ? float3(.8f,.45f,.09f) : float3(.63f,.62f,.55f),saturate(mark)*wear*(1.f-smoothstep(.3f,1.8f,px)));
+        base = mix(base,seed>0.f && a<.52f && b>13.f ? float3(.8f,.45f,.09f) : float3(.63f,.62f,.55f),saturate(mark)*wear*(1.f-smoothstep(.3f,1.8f,px)));
         float rain = view.climate.z>0.f ? view.climate.z : wet ? .9f : 0.f;
         if (rain>0.f) {
             // Damp asphalt is dark, and as rough as ever. A film rounds its grain off, so lamps and signs draw long streaks,
@@ -3229,10 +3239,15 @@ WHOLE inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n
         float2 pool = float2(a-6.7f,b-pitch/3.f);
         float lamp = exp(-dot(pool,pool)*.027f);
         // Film lights the street from its lamps and windows. Only the unlit pass paints pools under them.
-        aglow = ASHEN_SOLAR ? float3(0) : night*wear*(warm*step(0.f,seed)*(.009f+.46f*lamp+.061f*exp(-.012f*b*b))+base*.23f)*(wet && ASHEN_TRACE ? .41f : 1.f);
+        aglow = ASHEN_SOLAR ? float3(0) : night*wear*(warm*step(0.f,seed)*(.009f+.46f*lamp+.061f*exp(-.012f*b*b))+base*.23f);
         return;
     }
     base *= wear;
+    // Stone underfoot soaks up the rain and goes dark, whether the town was called wet or the weather made it so.
+    // Its grain stands through the film, or a lamp would gleam over the whole of it at a slant.
+    float soaked = smoothstep(.3f,.8f,n.z)*(snow ? view.climate.z : max(view.climate.z,wet ? .9f : 0.f));
+    if (part==1 || (part>=4 && part<=6)) base *= 1.f-.56f*soaked;
+    if (part==1) rough = .97f;
     if (part==4 || part==5 || (part==6 && (in.masonry>>7))) {
         if (snow) base = mix(base,float3(.79f,.86f,.95f),smoothstep(.12f,.56f,n.z+.18f*(grain-.5f)));
         aglow = base*night*cool*.042f;
@@ -3244,7 +3259,8 @@ WHOLE inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n
         if (mirrorGlass) base = mix(base,float3(.045f,.070f,.081f),.73f);
         float2 tile = q.xy/(part==1 ? 1.48f : 3.47f);
         float2 joint = abs(fract(tile)-.5f);
-        base *= .76f+.25f*patch+.11f*cityDie(floor(tile+.5f));
+        // Slabs come from many carts and are trodden for years. A roof is one sheet.
+        base *= part==1 ? .52f+.27f*patch+.23f*cityDie(floor(tile+.5f))+.2f*grain : .76f+.25f*patch+.11f*cityDie(floor(tile+.5f));
         base *= 1.f-.52f*(1.f-smoothstep(.004f,.019f+px*.24f,min(joint.x,joint.y)))*(1.f-smoothstep(.03f,.35f,px));
         if (snow) base = mix(base,float3(.72f,.76f,.81f)*(.6f+.56f*patch+.12f*grain),smoothstep(.33f,.68f,n.z+.21f*(patch-.5f)));
         aglow = base*night*cool*.042f;
@@ -4100,7 +4116,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         }
         if (close>0.f) n = reliefNormal(n,px,py,close*(slope(relief)+shift));
     }
-    if (view.world.x<0.f || view.climate.z>0.f || view.climate.w>0.f) {
+    if (!ASHEN_SHINING && (view.world.x<0.f || view.climate.z>0.f || view.climate.w>0.f)) {
         float3 q = in.local;
         int part = in.masonry&15;
         float years = in.masonry>>24 ? 0.f : max(0.f,-view.world.x);
@@ -4143,8 +4159,8 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         }
         if (part!=0 && part!=15) {
             float wet = view.climate.z*saturate(n.z+.15f);
-            roughness = mix(roughness,.19f,wet);
-            base = mix(base*(1.f-.28f*wet),float3(.75f,.81f,.91f),view.climate.w*smoothstep(.29f,.82f,n.z+.26f*patch));
+            if (part!=1 && (part!=6 || n.z<.7f)) roughness = mix(roughness,.19f,wet);
+            base = mix(base*(1.f-(part==1 || (part>=4 && part<=6) ? 0.f : .28f)*wet),float3(.75f,.81f,.91f),view.climate.w*smoothstep(.29f,.82f,n.z+.26f*patch));
         }
     }
 #endif
@@ -4514,6 +4530,13 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float gloss = 1.f - roughness;
     float mirrorWeight = max(in.reflection, brush > 0.f || in.reflection > 0.f ? metalness*(.18f+.78f*gloss*gloss) : 0.f);
     mirrorWeight = mix(mirrorWeight,fresnel,transmission);
+#if ASHEN_CITY
+    // A wet road takes the mirrored view here too: few rays through its grain find a sign, and those that do leave dots.
+    const bool straight = mirrorMode >= 0.f;
+    if (pool && road) mirrorWeight = 0.f;
+#else
+    constexpr bool straight = true;
+#endif
     float3 ideal = reflect(-v,facing);
     float3 dx = dfdx(ideal), dy = dfdy(ideal);
     const float grooves = brush > 0.f ? sqrt(coverage) : 1.f;
@@ -4526,7 +4549,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         dy += amount*.15f*cross(ideal,along);
     }
 #if !ASHEN_PAINT
-    if (!unlit && mirrorWeight > .001f) {
+    if (straight && !unlit && mirrorWeight > .001f) {
         float3 refNormal = facing;
         if (pool && !ASHEN_CITY
 #if ASHEN_NATURE
@@ -4581,7 +4604,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #if ASHEN_GI && !ASHEN_DAY
     float3 bounce = 0;
     float diffuseWeight = (1.f-metalness)*(1.f-in.reflection)*(1.f-transmission);
-    if (!unlit && diffuseWeight > .001f && emission < .01f) {
+    if (straight && !unlit && diffuseWeight > .001f && emission < .01f) {
         // Cosine-weighted Fibonacci hemisphere. Screen-stable phase between frames.
         float3 axis = abs(facing.z)<.995f ? float3(0,0,1) : float3(0,1,0);
         float3 tangent = normalize(cross(axis,facing));
@@ -4659,8 +4682,12 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float3 rgb = pow(1.f-exp(-max(radiance, float3(0))), float3(1.f/2.2f));
 #endif
     if (!ASHEN_SOLAR) rgb = mix(ASHEN_SHINING ? float3(0) : view.horizonAndFog.xyz, rgb, exp(-view.horizonAndFog.w * length(eyeVector)));
-#if !ASHEN_TRACE
-    if (pool) {
+#if !ASHEN_TRACE || ASHEN_CITY
+    if (pool
+#if ASHEN_TRACE
+        && road
+#endif
+        ) {
         float t = view.zenithAndTime.w*(1.f+.18f*length(view.climate.xy));
         float2 across = float2(px.x,py.x), along = float2(px.y,py.y);
         float w1 = filteredWave(p.y*4.3f + p.x*.69f + t*1.4f,along*4.3f+across*.69f,coverage);
@@ -5015,6 +5042,7 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
                        array<texture2d<half>,9> way [[texture(9)]],
                        texture2d<float> reach [[texture(18)]],
                        texture2d<float,access::write> out [[texture(19)]],
+                       array<texture2d<float>,9> soft [[texture(20)]],
                        constant int2 &span [[buffer(0)]], constant CoreView &v [[buffer(1)]],
                        constant float4 *offset [[buffer(2)]], uint2 p [[thread_position_in_grid]]) {
     const float2 size = v.viewportAndFlags.xy, here = float2(p)+.5f;
@@ -5095,17 +5123,21 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
                 float2 at;
                 if (!meets(way,k,now,t[c],here,time,pupil,.55f,near,offset,sky,size,v,l,s,at)) continue;
                 // A shadow that has moved on must not come along either: a surface keeps to what is lit round this point of it now.
-                float3 low = 1e9f, high = -1;
+                // Light from all around has no such edges and every look sees other rays of it, so there only a flash is held back.
+                float3 low = 1e9f, high = -1, dim = 1e9f, bright = 0;
                 for (int j=0;j<5;++j) {
                     const float2 q = clamp(there-offset[now].xy+float2(j==1 ? 1 : j==2 ? -1 : 0,j==3 ? 1 : j==4 ? -1 : 0),0.f,size-1.f);
                     const half4 m = way[now].read(uint2(q));
                     if (m.w!=s.name || abs(abs(float(m.z))-s.near)>.12f*s.near) continue;
-                    const float3 beside = float3(image[now].read(uint2(q)).rgb);
+                    const float3 all = float3(image[now].read(uint2(q)).rgb), round = min(all,soft[now].read(uint2(q)).rgb), beside = all-round;
                     low = min(low,beside); high = max(high,beside);
+                    dim = min(dim,round); bright = max(bright,round);
                 }
                 if (high.r<0.f) continue;
                 near = s.near;
-                found = clamp(float3(image[k].read(uint2(at-offset[k].xy)).rgb),low*.92f,high*1.08f+.002f);
+                const uint2 q = uint2(at-offset[k].xy);
+                const float3 all = float3(image[k].read(q).rgb), round = min(all,soft[k].read(q).rgb);
+                found = clamp(all-round,low*.92f,high*1.08f+.002f)+clamp(round,dim*.1f,bright*10.f+.1f);
             }
         }
         sum += found;
