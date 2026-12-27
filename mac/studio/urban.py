@@ -1502,7 +1502,7 @@ def terrain(town,models,ground=None):
     if ground is None and isinstance(town,dict): ground = town.get("ground")
     if callable(ground): return ground
     for key in reversed(models):
-        if (ground is None and hasattr(models[key],"at") and hasattr(models[key],"axes") or
+        if (ground is None and hasattr(models[key],"at") or
             ground is models[key] or isinstance(ground,str) and key==ground): return key
     if ground is not None: raise ValueError("Add the ground first, then give its name or use ground=lambda x,y: .1*x")
 
@@ -1538,7 +1538,7 @@ def city(size=None,height=None,seed=0,traffic=1,wet=False,snow=False,square=Fals
     if "years" in rule and rule.keys()<={"years"}: rule.update(TOWNS["city"])
     # The street stays put. Age the stone in the shader and let the new trees grow in place.
     if rule.get("years",0)<0: rule["years"] = -1
-    if ground and not callable(ground) and hasattr(ground[0],"axes"):
+    if ground and not callable(ground) and hasattr(ground[0],"at"):
         origin = landing(*ground)
         if lens: lens = tuple(lens[0]-origin),lens[1]
         if ground[0].sea is not None: rule["water"] = float(ground[0].sea*ground[2][-1]+ground[1][-1]-origin[-1])
@@ -1917,7 +1917,7 @@ def plots(b,s,lines,edits,ground,seed,size):
     width,step,walk = s.get("width",6),s.get("spacing",11),s.get("kerb",1.35)
     if not growing and "years" in s:
         s["abandoned" if s["years"]<0 else "age"] = min(1,abs(s["years"])/50)
-    surveyed = ground and hasattr(ground[0],"axes")
+    surveyed = ground and hasattr(ground[0],"at")                # a tile of terrain has a grid as well, but nothing to ask between its points
     if ground:
         mesh,offset,matrix,tile = ground
         if surveyed: mesh,top,faces = refine(mesh,offset,matrix,size)
@@ -2765,7 +2765,7 @@ def survey(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,mo
     r = np.random.default_rng(seed)
     b = Blocks(models={k:q for k,*q in models})
     origin = np.zeros(3)
-    if ground and not callable(ground) and hasattr(ground[0],"axes"):
+    if ground and not callable(ground) and hasattr(ground[0],"at"):
         origin = landing(*ground)
         ground = ground[0],tuple(ground[1]-origin),*ground[2:]
     lines = None if "reasons" in s else paths(size,s) if s and not s.get("grid") else None
