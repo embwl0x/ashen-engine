@@ -63,7 +63,7 @@ class Stage:
         self.meshes = {}
         self.covers = []
         self.unaimed = []                               # animals named before the camera
-        self.aimed = None                               # the camera a town was built for
+        self.aimed = None                               # the camera the first town or crowd was cut for
         self.recording = False
         self.sharp = None                               # who the camera keeps sharp, by name
         self.camera((0, -6, 2))
@@ -662,6 +662,7 @@ class Stage:
             for k,one in zip(self.meshes,self.scene.objects):
                 if k==key: return one.position
             raise Problem("toward",f"Add {key} before the crowd")
+        self.aimed = self.aimed or self.view
         parts = crowd.draw(self.t,name,self.view.eye,np.eye(3)[None],np.zeros((1,3)),target,shadow,tag,fov=self.view.fov,pixels=getattr(self,"pixels",1080),aim=self.view.target)
         for i,part in enumerate(parts):
             key = part.known_as if i else name
@@ -748,7 +749,7 @@ class Stage:
         if isinstance(town,dict) and "ground" in town: town = {k:v for k,v in town.items() if k!="ground"}
         pixels = getattr(self,"pixels",1080)
         lens = view(getattr(self,"lenses",{}),name or len(self.meshes),np.subtract(eye,pos),self.view.fov,pixels)
-        self.aimed = self.view
+        self.aimed = self.aimed or self.view
         change = {k:v for k,v in dict(bustle=bustle,people=people,wet=wet,snow=snow).items() if v is not None}
         if isinstance(town,dict) and "years" in town: change["years"] = town["years"]
         self.local.update(change)

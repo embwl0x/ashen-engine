@@ -461,7 +461,7 @@ def tailor(w,b,j,head,names):
 
 
     skull = anchors["head"][0]
-    reach = (b.who["height"]-neck[2])/20.2
+    reach = (b.who["height"]-neck[2])/21
     home = np.array([0,neck[1]-1.5*reach,b.who["height"]-11*reach])
     anchors["head"] = skull,home
     anchors["neck"] = anchors["neck"][0],np.array([0,neck[1],top])
@@ -472,7 +472,18 @@ def tailor(w,b,j,head,names):
             # Cut below the jaw, higher at the nape. Keep face indices for speech.
             h = (p[:,2]-home[2]-.32*(p[:,1]-home[1]))/reach
             keep = h > -11.8
-            t = t[keep[t].all(1)]
+            # Slide the points just below up to the cut, so that a coarse head ends as evenly as a fine one.
+            u,v = np.vstack([t[:,[i,k]] for i in range(3) for k in (i-1,i-2)]).T
+            over = keep[u]&~keep[v]
+            u,v = u[over],v[over]
+            part = (-11.8-h[v])/(h[u]-h[v])
+            order = np.argsort(-part,kind="stable")
+            u,v,part = u[order],v[order],part[order]
+            to = p.copy()
+            to[v] += (p[u]-p[v])*part[:,None]
+            p,last = to,np.zeros(len(p),bool)
+            last[v] = True
+            t = t[(keep|last)[t].all(1)&keep[t].any(1)]
             # Walk the actual boundary. A concave rim can double back in angle.
             edge = np.vstack([t[:,[i,i-2]] for i in range(3)])
             edge = edge[h[edge].min(1)<-8]
