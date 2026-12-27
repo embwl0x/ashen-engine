@@ -210,11 +210,11 @@ def tailor(w,b,j,head,names):
         if sleeve: under += side*arms*np.clip(.2*inside+.15*scale,0,.6*scale)*around(sleeve,24,-22)
         ankle = at["foot"+suffix][2]
         hem = min([waist]+[waist-(waist-ankle)*q["legs"]/85 for q in pants]+[top+(q.get("top",140)-140-q["length"])*scale for q in tops])
-        show |= side&leg&(z<hem+6*scale)&(z>scale*(shoes["shoe"]-2))
+        show |= side&(leg|(main=="foot"+suffix)&(points[:,1]>at["foot"+suffix][1]-scale))&(z<hem+6*scale)&(z>max(ankle-2*scale,scale*(shoes["shoe"]-5)))
         if pants: under += side*leg*np.clip(.2*(z-hem)+.15*scale,0,.6*scale)*(z<hem+12*scale)
         if not shoes["shoe"] or shoes.get("opening"): show |= side&(z<ankle+2*scale)
-        if shoes.get("opening"): show &= ~(side&(points[:,1]<at["foot"+suffix][1]-shoes["opening"]*.6*scale)&(z<ankle))
-        if shoes["shoe"] and not shoes.get("opening"): show &= ~(side&(z<ankle-scale))
+        if shoes.get("opening"): show &= ~(side&(points[:,1]<at["foot"+suffix][1]-(shoes["opening"]*.6+1.5)*scale)&(z<ankle))
+        if shoes["shoe"] and not shoes.get("opening"): show &= ~(side&(z<ankle-2.5*scale))
     # Trim the underlayer before baking, leaving a turn-under inside each cuff.
     t = b.triangles[show[b.triangles].any(1)]
     ids,t = np.unique(t,return_inverse=True)
@@ -842,36 +842,66 @@ def tailor(w,b,j,head,names):
         height = shoes["shoe"]
         sole,heel = shoes.get("sole",1.65 if height else 0),shoes.get("heel",.85 if height else 0)
         dye,rubber = shoes.get("color","#413234"),shoes.get("rubber","#292329")
-        a = np.linspace(0,2*np.pi,(55,55,28,28)[j])[None]
-        u = np.linspace(0,1,(19,19,13,13)[j])[:,None]
+        # From heel to toe, closest where it is round.
+        opening = shoes.get("opening",0)
+        def rounded(a,b,n): return a+(b-a)*(.5-.5*np.cos(np.pi*np.linspace(0,1,n)))
+        n = (33,25,15,13)[j]
+        brink = .05,opening/25+.12
+        u = (np.concatenate((rounded(0,brink[0],3)[:-1],rounded(*brink,n//2+2),rounded(brink[1],1,n//2+2)[1:])) if opening else rounded(0,1,n))[:,None]
+        def end(u,long,left=0): return np.sqrt(1-(1-left)*np.clip(1-u/long,0,1)**2.2)
+        half = .5*np.ptp(foot[:,0])+.6
         y = high[1]+1-u*(np.ptp(foot[:,1])+2.8)
-        x = (low[0]+high[0])*.5
-        r = (.5*np.ptp(foot[:,0])+.6)*np.maximum(.002,1-(2*u-1)**6)**.5*(.86+.15*u)
-        lift = heel*around(u,.37,-.4)+1.18*u**9
-        lift *= np.minimum(1,np.sin(np.pi*u)*8)
+        x = (low[0]+high[0])*.5-d*.1*half*u**3
+        r = half*np.interp(u,[0,.2,.4,.7,.9,1],[.8,.84,.89,1,.95,.86])*end(u,.17)*end(1-u,.24)
+        spring = 1.1*u**7
+        lift = heel*around(u,.37,-.4)+spring
         if sole:
-            patch(xyz(x+r*1.04*np.tanh(3*np.sin(a)),y,lift+sole*(.5-.5*np.tanh(4*np.cos(a)))),rubber,shoe,-6)
+            # One solid piece with a hollow under the arch.
+            wide,tall = np.array([[0,0],[.9,0],[.97,.08],[1,.25],[1,.88],[.97,1],[.9,1],[0,1]]).T
+            wide,tall = np.r_[wide,-wide[-2::-1]],np.r_[tall,tall[-2::-1]]
+            tread = spring+min(heel,1)*.8*around(u,.33,.1)*around(u,.6,-.12)
+            patch(xyz(x+r*1.05*wide,y,tread+(lift+sole-tread)*tall),rubber,shoe,-6)
         if height:
-            high = (.49+.54*around(u,.46,-.28))*ankle[2]*np.maximum(.001,1-(2*u-1)**8)**.5
-            if opening:=shoes.get("opening"): high *= around(u,opening/25,.12)
-            patch(xyz(x+r*np.sin(a),y,lift+.8*sole+high*np.maximum(0,-np.cos(a))),dye,shoe,-6)
             # Trousers go over a boot or into it, never both: a long leg hides the shaft.
-            if not shoes.get("opening") and min([waist]+[waist-(waist-ankle[2])*q["legs"]/85 for q in pants])>.6*height*scale:
-                h = np.linspace(sole+2,max(ankle[2]+1,height*scale),5)[:,None]
-                rad = np.stack([np.interp(a[0],TURN,k,period=2*np.pi) for k in shaft(h[:,0],suffix)])
+            boot = not opening and min([waist]+[waist-(waist-ankle[2])*q["legs"]/85 for q in pants])>.6*height*scale
+            high = ankle[2]*np.interp(u,[0,.25,.44,.66,1],[*([.1,.1,.8] if boot else [.55,.55,.85] if opening else [.8]*3),.52,.44])*end(u,.17,.6)*end(1-u,.2,.3)
+            # Where the foot goes in, the upper ends in a rim and goes down again inside.
+            a = np.linspace(-1,1,(33,25,17,13)[j])[None]
+            hole = 0
+            if opening:
+                hole = .66*np.sqrt(np.clip(1-((2*u-sum(brink))/(brink[1]-brink[0]))**2,0,1))
+                a = np.sign(a)*np.where(abs(a)<.5,abs(a)*2*hole,hole+(abs(a)*2-1)*(1-hole))
+                # That rim is level all around.
+                high = high/np.cos(np.pi/2*hole)**.7
+            up = np.cos(np.pi/2*a)**.7*np.where(abs(a)<hole-.02,.1,1)
+            # The sole stands out a little all around.
+            patch(xyz(x+.95*r*np.sin(np.pi/2*a),y.mean()+.965*(y-y.mean()),lift+.6*sole+high*up),dye,shoe,-6,out=[0,0,1])
+            if boot:
+                top_ = max(ankle[2]+1,height*scale)
+                around_ = np.linspace(0,2*np.pi,(49,41,25,17)[j])
+                # Its rim is rolled in.
+                h,less = np.array([*[(k,0) for k in np.linspace(.6*sole,top_,8)],(top_+.3,.12),(top_+.25,.45),(top_-1,.6)]).T[:,:,None]
+                rad = np.stack([np.interp(around_,TURN,k,period=2*np.pi) for k in shaft(np.minimum(h,top_)[:,0],suffix)])-less
                 # Above the ankle the shaft bends with the shin.
                 axis = ankle+(h-ankle[2])*(knee-ankle)/(knee[2]-ankle[2])
-                boot = xyz(axis[:,:1]+rad*np.sin(a),axis[:,1:2]-rad*np.cos(a),h)
-                bones = -1-bind[0][bind[1].query(boot)[1]]
-                patch(boot,dye,np.where(h>ankle[2]+1,bones,shoe).ravel(),-6)
+                p = xyz(axis[:,:1]+rad*np.sin(around_),axis[:,1:2]-rad*np.cos(around_),h)
+                # Below it stands around the heel of the shoe.
+                close = 1-around(h,.6*ankle[2]+sole,.8*ankle[2])
+                p[:,:,1] += (y[0]-.45-p[:,:,1].max(1,keepdims=True))*close
+                p[:,:,0] += (axis[:,:1]-p[:,:,0])*(1-.9*r[abs(u[:,0]-.2).argmin()]/rad.max(1,keepdims=True))*close
+                bones = -1-bind[0][bind[1].query(p)[1]]
+                patch(p,dye,np.where(h>ankle[2]+(1 if top_>ankle[2]+4 else 99),bones,shoe).ravel(),-6,shade=np.repeat(1-.5*(less[:,0]>.3),p.shape[1]))
             if j<2 and shoes.get("laces"):
                 for i in range(4):
                     for sign in (-1,1):
                         dx = np.linspace(-2.6,2.6,6)
                         h = ankle[1]-11+i*1.65+sign*.34*dx
-                        cord(xyz(x+dx,h,sole+np.interp(h,y[::-1,0],(lift+high)[::-1,0])-.15*dx*dx),.13,shoes.get("rubber","#937d66"),shoe,-5)
+                        cord(xyz(np.interp(h,y[::-1,0],x[::-1,0])+dx,h,.9*sole+np.interp(h,y[::-1,0],(lift+high)[::-1,0])-.15*dx*dx),.13,shoes.get("rubber","#937d66"),shoe,-5)
         for strap in shoes.get("straps",[]):
-            patch(xyz(x+r.max()*np.sin(a),ankle[1]+strap+np.array([[-1],[1]]),sole+ankle[2]*np.maximum(0,-np.cos(a))),dye,shoe,-6)
+            a = np.linspace(-np.pi/2,np.pi/2,(29,25,17,13)[j])
+            some = foot[abs(foot[:,1]-ankle[1]-strap)<1.5]
+            left,right = some[:,0].min(),some[:,0].max()
+            patch(xyz((left+right)*.5+((right-left)*.5+.3)*np.sin(a),ankle[1]+strap+np.array([[-1],[1]]),.8*sole+(some[:,2].max()+.3-.8*sole)*np.cos(a)**.7),dye,shoe,-6)
     def tube(pos,bone,q,steps=count,angle=0):
         # Height, radius, front and back of each ring in the resting pose.
         z,r,f,h,x = np.array(pos).T[:,:,None]
