@@ -388,13 +388,14 @@ def grown(rule):
                 if not index and m==1:
                     walk = np.random.default_rng(seed)
                     k = np.arange(max(3,sides//2))
-                    u_ = np.linspace(0,1,8)[None,:]
-                    heading = k[:,None]*2.4+walk.normal(0,.22,(len(k),8)).cumsum(1)
-                    run = np.cumsum(radial(heading)*walk.uniform(.37,.87,(len(k),1,1)),1)
-                    center = run+up*(1.24*np.exp(-u_*6)-.24*u_)[:,:,None]
-                    angle = np.arange(6)*np.pi/3
-                    rim = np.cross(radial(heading),up)[:,:,None]*np.cos(angle)[:,None]+up*np.sin(angle)[:,None]
-                    roots = path[:,:1,None]+trunk*flare*(center[:,:,None]+rim*(.49-.46*u_)[:,:,None,None])
+                    u_ = np.linspace(0,1,10)[None,:]
+                    heading = k[:,None]*2.4+walk.normal(0,.2,(len(k),10)).cumsum(1)
+                    run = np.cumsum(radial(heading)*walk.uniform(.34,.78,(len(k),1,1)),1)
+                    # It leaves the trunk thick, thins fast and goes under the ground about halfway along.
+                    center = run+up*(.92*np.exp(-u_*4.5)-.42*u_**1.2)[:,:,None]
+                    angle = np.arange(8)*np.pi/4
+                    rim = np.cross(radial(heading),up)[:,:,None]*np.cos(angle)[:,None]+.75*up*np.sin(angle)[:,None]
+                    roots = path[:,:1,None]+trunk*flare*(center[:,:,None]+rim*(.012+.47*(1-u_)**1.8)[:,:,None,None])
                     barked(roots,np.full(len(roots),.3*trunk*flare),
                            np.linalg.norm(np.diff(roots.mean(2),axis=1,prepend=roots.mean(2)[:,:1]),axis=2).cumsum(1))
             # Where each limb starts moves its grain along, so that no two are cut alike.
