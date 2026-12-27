@@ -1,6 +1,6 @@
 """Seek a list of deeds. The path, the fingers and the prop all read the same clock."""
 from copy import copy
-from functools import partial
+from functools import cache, partial
 import hashlib
 import json
 from pathlib import Path
@@ -358,7 +358,7 @@ def costume(key,style,color):
         return np.einsum("ijk,ik->ij",spin,offset[some])+at,np.einsum("ijk,ik->ij",spin,n0[some])
     layers = {}
     for panel in panels: layers.setdefault(panel[2]["_layer"],[]).append(panel)
-    layers = [(sum(z-a for a,z,*_ in parts),*trimmed(parts,v)) for _,parts in sorted(layers.items())]
+    layers = [trimmed(parts,v,WEAVE)[::2] for _,parts in sorted(layers.items())]
     hem = next((np.arange(a,last) for a,_,panel,*_,last in panels if "length" in panel and panel.get("flare")),()) if opts.get("coat") else ()
     home = place[:3]+[0,0,.01*EYES*place[3]]-b.joints["head"]
     if hair:
@@ -376,8 +376,8 @@ def costume(key,style,color):
         delta,dn = play(tick,0,actor)
         pos,n = carry(p)
         n[:len(ids)] = p.normals[ids]
-        for (many,own,lie),off in zip(layers,settled(past,tick,key,style,color) if past and panels else ()):
-            some = own[:many]
+        for (own,lie),off in zip(layers,settled(past,tick,key,style,color) if past and panels else ()):
+            some = own[:len(off)]
             pos[own],n[own] = (q[0] for q in lie((pos[some]+np.einsum("ijk,ik->ij",p.frames[limb[some]],off))[None],n[None,some]))
         close(pos[None],n[None])
         start = int(place[4])
@@ -430,26 +430,32 @@ def glimpse(shown,who,i):
     return shown.moment(who,min(i/KEYS,shown.duration))
 
 
+WEAVE = int(__import__("os").getenv("WEAVE","2"))
+
+
 def hung(past,k,key,style,color):
     """What clothes do in one stretch of a shot, as the way of every stitch off the place where skin alone would take it, seen
-    from its limb. So it fits at any moment in between. Gives where that is kept."""
+    from its limb. So it fits at any moment in between. Gives where that is kept, or how a stretch starts at a key if k is
+    -1 less that key."""
     from .cast import CODE
     from .cast.drape import KEYS, LONG, OVER, stretch
     shown,who = past
     last = max(1,int(np.ceil(shown.duration*KEYS-1e-6)))
-    first,end = k*LONG,min(last,(k+1)*LONG)
+    first,end = (k*LONG,min(last,(k+1)*LONG)) if k>=0 else (-1-k,-1-k)
     early = max(0,first-OVER)
     seen = [q[who] if who in q else None for q in every(partial(glimpse,shown,None if shown.together else who),range(early,end+1))]
     b,(_,_,(v,panels,crown,carry,limb,layers)) = once(player,key),once(costume,key,style,color)
     # Somebody who comes later or leaves sooner stands as he was first or last seen.
     known = [i for i,q in enumerate(seen) if q]
     seen = [seen[min(known,key=lambda j:abs(i-j))] for i in range(len(seen))]
-    name = hashlib.sha256(repr((CODE,HERE,key,style,first-early,end<last)).encode())
-    for (M,T,rows,*more),*rest in seen:
-        name.update(repr((rows,more)).encode())
-        for a in (M,T,*rest): name.update(np.ascontiguousarray(a,"f8"))
-    name = name.hexdigest()[:20]
-    if (clay.held(name)/"size.npy").exists(): return name
+    if k>=0:
+        name = hashlib.sha256(repr((CODE,HERE,WEAVE,key,style,first-early,end<last)).encode())
+        for (M,T,rows,*more),*rest in seen:
+            name.update(repr((rows,more)).encode())
+            for a in (M,T,*rest): name.update(np.ascontiguousarray(a,"f8"))
+        name = name.hexdigest()[:20]
+        if (clay.held(name)/"size.npy").exists(): return name
+    @cache
     def stood(i):
         bones,turn,place,_ = seen[i-early]
         p = b.flesh(*bones)
@@ -457,10 +463,12 @@ def hung(past,k,key,style,color):
         p.joints = {k:turn@x+place for k,x in p.joints.items()}
         return p
     def carried(bodies,ids): return map(np.stack,zip(*(carry(p,ids) for p in bodies)))
-    fell = stretch(b,v,panels,crown,stood,carried,lambda ids:np.array([seen[i-early][3] for i in ids]),k,last)
+    fell = stretch(b,v,panels,crown,stood,carried,lambda ids:np.array([seen[i-early][3] for i in ids]),k,last,WEAVE,
+                   lambda at:once(hung,past,-1-at,key,style,color))
+    if k<0: return [q[1:] for q in fell]
     kept,size = {},[]
-    for n,((many,own,_),(_,film,_)) in enumerate(zip(layers,fell)):
-        ids = own[:many]
+    for n,((own,_),(_,film,_)) in enumerate(zip(layers,fell)):
+        ids = own[:film.shape[1]]
         off = np.empty(film.shape,"f4")
         for i,x in enumerate(film):
             p = stood(first+i)

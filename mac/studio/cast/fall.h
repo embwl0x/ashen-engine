@@ -19,15 +19,17 @@ typedef int int4 __attribute__((vector_size(16)));
 #define SHEET device float4 *state, device const int4 *beside, device const float4 *yarn, device const int4 *seam, \
     device int *at, device const float4 *skin, device const int *ring, device const float4 *home, device float4 *film, \
     constant float4 *load, constant int4 *tick, AT
-// load: gravity and wind drag, bend smooth press drag, gap friction floor give, points of the cloth and of the skin, room between folds and the
-// square of how close on the table two points still count as one place, and what a change of pace of the place all is measured from does
-// tick: offsets of the last, this and next state and the first thread, the two keys and the steps between them,
+// state: where the points are, now and next in turn, and then where they came from, likewise
+// load: gravity and wind and how much of the way out of the skin cloth goes in a step, bend smooth press drag, gap friction
+// floor give, points of the cloth and of the skin, room between folds and the square of how close on the table two points
+// still count as one place, what a change of pace of the place all is measured from does and how far out of the skin at most
+// tick: offsets of this and the next state, the first of a list and the count of steps or what to do in a square, the two keys and the steps between them,
 // what an earlier round came to at those keys and how much of that to follow, in thousandths
 
 inline float dot3(float4 a,float4 b) { return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]; }
 
 CALL fall(SHEET) {
-    int n=load[3][0], P=tick[0][0], C=tick[0][1], N=tick[0][2];
+    int n=load[3][0], C=tick[0][0], N=tick[0][1], P=2*n+C;
     float4 p=state[C+i], vel=p-state[P+i], mean=vel*0.f, push=mean;
     int sides=0;
     // The first row has the four beside a point, the second those behind them, also across a seam.
@@ -41,7 +43,7 @@ CALL fall(SHEET) {
     }
     vel+=(mean/float(max(1,sides))-vel)*load[1][1];
     if (tick[1][2]==1) vel+=load[4];
-    float4 fall=load[0], q;
+    float4 fall=load[0], q, old=p;
     float drag=load[1][3], limit=load[1][2], bend=load[1][0];
     fall[3]=0;
     // Where cloth lies in several layers it bends less. The fourth number of a point says how much.
@@ -77,37 +79,17 @@ CALL fall(SHEET) {
         near=sqrt(near+1.e-14f);
         q+=away*(.3f*(load[3][2]-near)/near);
     }
-    q[3]=p[3];
-    state[N+i]=q;
-}
-
-CALL pull(SHEET) {
-    float4 t=yarn[tick[0][3]+i];
-    int a=tick[0][2]+int(t[0]), b=tick[0][2]+int(t[1]);
-    float4 d=state[b]-state[a];
-    d[3]=0;
-    float len=sqrt(dot3(d,d)+1.e-14f), rest=t[2], over=len-rest;
-    if (over>0) over=max(0.f,over-rest*load[2][3]);
-    d*=.5f*t[3]*over/len;
-    state[a]+=d;
-    state[b]-=d;
-}
-
-CALL touch(SHEET) {
-    int n=load[3][0], m=load[3][1], N=tick[0][2];
+    int m=load[3][1];
     float u=float(tick[1][2])/float(tick[1][3]);
     device const float4 *A=skin+2*m*tick[1][0], *B=skin+2*m*tick[1][1];
-    float4 q=state[N+i], old=state[tick[0][1]+i];
     // The waistband is a ring that sits on the hips. It gives a little when the seat is under strain.
     float4 stay=home[n*tick[1][0]+i], next=home[n*tick[1][1]+i];
     float hold=stay[3];
-    if (hold>0) { stay+=(next-stay)*u; stay=(stay-q)*hold; stay[3]=0; q+=stay; }
+    if (hold>0) q+=(stay+(next-stay)*u-q)*hold;
     if (tick[2][0]>=0) {
         // End the round where it began, without a jump.
         stay=film[tick[2][0]+i]+(film[tick[2][1]+i]-film[tick[2][0]+i])*u;
-        stay=(stay-q)*((tick[2][2]+(tick[2][3]-tick[2][2])*u)*.001f);
-        stay[3]=0;
-        q+=stay;
+        q+=(stay-q)*((tick[2][2]+(tick[2][3]-tick[2][2])*u)*.001f);
     }
     // It follows what it is worn on, the head on its own, which a raised shoulder comes close to, and what lies
     // under that, for clothes are soft and may swing open.
@@ -133,7 +115,7 @@ CALL touch(SHEET) {
         normal[3]=0;
         normal/=sqrt(dot3(normal,normal)+1.e-14f);
         // Flesh gives way a little, and nothing is thrown out at once.
-        depth=min((load[2][0]-depth/sum)*.3f,1.5e-3f);
+        depth=min((load[2][0]-depth/sum)*load[0][3],load[4][3]);
         if (depth<=0) continue;
         q+=normal*depth;
         float4 slide=q-old-moved/(sum*float(tick[1][3]));
@@ -145,19 +127,53 @@ CALL touch(SHEET) {
         q-=slide*min(1.f,load[2][1]*(tick[2][0]<0 && tick[2][1] ? .1f : 1.f)*depth/len);
     }
     q[2]=max(q[2],load[2][2]);
+    q[3]=p[3];
     state[N+i]=q;
-    state[tick[0][1]+i]=old;
+    state[2*n+N+i]=old;
+}
+
+// How far a thread moves the points at its ends, to have the length it was cut to. It gives a little when pulled.
+inline float4 taut(float4 d,float rest,float give) {
+    d[3]=0;
+    float len=sqrt(dot3(d,d)+1.e-14f), over=len-rest;
+    return d*(.5f*(over>0 ? max(0.f,over-rest*give) : over)/len);
+}
+
+// One square of the weave: its two slants, its four threads or both. At an edge it may have only two points.
+CALL pull(SHEET) {
+    int k=2*(tick[0][2]+i), N=tick[0][1], what=tick[0][3];
+    float4 at_=yarn[k], rest=yarn[k+1];
+    int a=int(at_[0]), b=int(at_[1]), c=a+int(at_[2]), d=b+int(at_[2]);
+    float give=load[2][3], soft=at_[3], slant=sqrt((rest[0]+rest[1])*(rest[0]+rest[1])+(rest[2]+rest[3])*(rest[2]+rest[3]))*.5f;
+    device float4 *p=state+N;
+    float4 A=p[a], B=p[b], C=p[c], D=p[d], t;
+    if (soft>0 && what&1) {
+        t=taut(D-A,slant,give)*soft; A+=t; D-=t;
+        t=taut(C-B,slant,give)*soft; B+=t; C-=t;
+    }
+    if (c!=a && what&2) {
+        t=taut(C-A,rest[2],give); A+=t; C-=t;
+        if (b!=a) { t=taut(D-B,rest[3],give); B+=t; D-=t; }
+    }
+    if (b!=a && what&2) {
+        t=taut(B-A,rest[0],give); A+=t; B-=t;
+        if (c!=a) { t=taut(D-C,rest[1],give); C+=t; D-=t; }
+    }
+    p[a]=A;
+    if (b!=a) p[b]=B;
+    if (c!=a) p[c]=C;
+    if (b!=a && c!=a) p[d]=D;
 }
 
 CALL sew(SHEET) {
-    int N=tick[0][2], many=0;
+    int N=tick[0][1], many=0;
     int4 s=seam[i];
     float4 mean=load[0]*0.f;
     for (int j=0;j<4;++j) if (s[j]>=0) { mean+=state[N+s[j]]; ++many; }
     for (int j=0;j<4;++j) if (s[j]>=0) state[N+s[j]]=mean/float(many);
 }
 
-CALL keep(SHEET) { film[int(load[3][0])*tick[0][3]+i]=state[tick[0][2]+i]; }
+CALL keep(SHEET) { film[int(load[3][0])*tick[0][2]+i]=state[tick[0][1]+i]; }
 #ifndef __METAL_VERSION__
 #undef device
 #undef constant

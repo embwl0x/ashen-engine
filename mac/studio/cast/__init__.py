@@ -295,8 +295,12 @@ def level(key):
     # A material's number is this process's own, so what was kept hangs on it.
     w = json.loads(key[0])
     made = [cloth(q|part).get("surface") for q in w["wear"] for part in ({},*q.get("panels",()))]+[w["skin"].get("made")]
-    p,n,s,t = kept((key,[recipe(q) for q in made if q]),"pnst",lambda:posed(*key))
-    return [Figure(a,b,s,t) for a,b in zip(p,n)]
+    def pack():
+        p,n,s,t = posed(*key)
+        size = np.abs(p).max()/32767
+        return np.rint(p/size).astype("i2"),size,np.rint(n*127).astype("i1"),s,t
+    p,size,n,s,t = kept((key,[recipe(q) for q in made if q]),"pznst",pack)
+    return [Figure(a*np.float32(size),b/np.float32(127),s,t) for a,b in zip(p,n)]
 
 
 class Awake:
@@ -407,18 +411,20 @@ def posed(style,move,pace,j,head,seed,shared):
     for a,f in enumerate(frames):
         p[a,:len(bodyids)],n[a,:len(bodyids)] = f.points[bodyids],f.normals[bodyids]
     if panels:
+        # As closely woven as it is seen.
+        weave = (1,2,3,3)[j]
         wind = np.array(w.get("wind",[0,0]))+[0,step/period]
         if actions:
-            parts = [drape.stretch(b,v,panels,crown,frames.__getitem__,lambda bodies,ids:carried(b,v[ids],turned(b,bodies)),lambda i:wind,k,keys-1)
+            parts = [drape.stretch(b,v,panels,crown,frames.__getitem__,lambda bodies,ids:carried(b,v[ids],turned(b,bodies)),lambda i:wind,k,keys-1,weave)
                      for k in range(max(1,-(-(keys-1)//drape.LONG)))]
             layers = [(one[0][0],np.concatenate([q[1][k>0:] for k,q in enumerate(one)])) for one in zip(*parts)]
         else:
             bodies = drape.dressing(b,frames[0],7)
             way = carried(b,v,turned(b,bodies))
             layers = drape.dress(b,v,panels,crown,bodies+frames,lambda ids:[np.concatenate((x[:,ids],y[:,ids])) for x,y in zip(way,(p,n))],
-                                 np.arange(keys+1)*period/keys,wind,True,7)
+                                 np.arange(keys+1)*period/keys,wind,weave,True,7,keep=not shared)
         for one,film,*_ in layers:
-            own,lie = drape.trimmed(one,v)
+            own,_,lie = drape.trimmed(one,v,weave)
             p[:,own],n[:,own] = lie(film,n[:,own[:film.shape[1]]])
     close = neckline(b,bodyids,t,throat,height)
     close(p,n)
@@ -435,8 +441,8 @@ def posed(style,move,pace,j,head,seed,shared):
     if shared:
         surface = v[:,[6,7,8,10,11,12]].copy()
         if j>=2:
-            # Keep pieces apart when two layers would land in one cell.
-            cells = np.where(v[:,2:3]<.1*height,.031,.068) if j==3 else np.where(v[:,2:3]>.8*height,.011,.024)
+            # Keep pieces apart when two layers would land in one cell. Closer by only the skin is that coarse.
+            cells = np.where(v[:,2:3]<.1*height,.031,.068) if j==3 else np.where(np.arange(len(v))[:,None]<len(bodyids),.024,.0005)
             own,_,t = cluster(v[:,:3]+np.column_stack((v[:,6]*4,v[:,12],np.zeros(len(v)))),v[:,3:6],t,cells*height/1.7)
             p,n,surface = p[:,own],n[:,own],surface[own]
         return p,n,surface,t

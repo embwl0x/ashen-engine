@@ -199,13 +199,13 @@ def tailor(w,b,j,head,names):
     if "gloves" in w: rgb[fingers[ids]],k[fingers[ids]] = pigment(w["gloves"]),-6
     add(points[ids],t,rgb,-ids-1,k,n=b.normals[ids])
 
-    def thin(*ends):
-        """The threads that are drawn from afar, with those at the ends of every stretch, so pieces still meet."""
-        return np.unique(np.concatenate([np.rint(np.linspace(a,b,max(2,round((b-a)/(1,2,6,13)[j])+1))).astype(int) for a,b in zip(ends,ends[1:])]))
+    def thin(every,*ends):
+        """One thread in so many, with those at the ends of every stretch, so pieces still meet."""
+        return np.unique(np.concatenate([np.rint(np.linspace(a,b,max(2,round((b-a)/every)+1))).astype(int) for a,b in zip(ends,ends[1:])]))
 
     def cut_panel(p,weft,warp,bone,q,a,pin,closed,seams=(),keep=None,origin=(0,0),faced=0):
         """A piece of cloth where it is put on, with the length of its threads along the rows and between them. faced says
-        how much stiffer it is where it lies in several layers."""
+        how much stiffer it is where it lies in several layers. keep gives the rows and columns of a looser weave."""
         start = size
         fabric(p,bone,q,a,xyz(*np.broadcast_arrays(np.pad(weft.cumsum(1),((0,0),(1,0))),np.pad(warp.mean(1).cumsum(),(1,0))[:,None]),0)[:,:,:2]+origin)
         end = size
@@ -213,9 +213,10 @@ def tailor(w,b,j,head,names):
         if ((p-p.mean(1,keepdims=True)).reshape(-1,3)*out).sum()<0: out *= -1
         h,l = p.shape[:2]
         grid = np.arange(start,end).reshape(h,l)
+        keep = keep or (lambda every:(thin(every,0,h-1),thin(every,0,l-1)))
         if j:
             # The lens can lose threads without losing the normal at a retained stitch.
-            y,x = keep or (thin(0,h-1),thin(0,l-1))
+            y,x = keep((1,2,3,3)[j])
             tri[-1] = grid[y[:,None],x].ravel()[indices(len(y),len(x))].astype("u4")
         if j<2:
             dye = q.get("color","color")
@@ -238,7 +239,7 @@ def tailor(w,b,j,head,names):
                 (many,wa),(few,wb) = sorted((partner.pop(label),(edge,way)),key=lambda e:-len(e[0]))
                 seams = [*seams,(many,wa,few[np.rint(np.linspace(0,len(few)-1,len(many))).astype(int)],wb)]
         if closed: seams = [(grid[:,0],LEFT,grid[:,-1],RIGHT),*seams]
-        panels.append((start,end,dict(q,_weft=weft*.01,_warp=warp*.01,_seams=seams,_faced=np.broadcast_to(faced,(h,l)).astype("f4")),np.broadcast_to(pin,(h,l)).copy(),closed,size))
+        panels.append((start,end,dict(q,_weft=weft*.01,_warp=warp*.01,_seams=seams,_faced=np.broadcast_to(faced,(h,l)).astype("f4"),_threads={every:keep(every) for every in LOOSE}),np.broadcast_to(pin,(h,l)).copy(),closed,size))
         return grid
 
     def measured(path,mask,level=False,part=None,near=7):
@@ -373,9 +374,11 @@ def tailor(w,b,j,head,names):
         across = min(round((tip-nape)/PITCH),f-3,(columns-2*k-3)//2)
         # Front and back keep the same threads where they meet on the shoulder, and the one the sleeve is closed at.
         pit = f+(k-f+1)//2
-        some = np.concatenate((thin(0,f-across),f-thin(0,across),thin(f,pit),thin(pit,k),k+thin(0,across),thin(k+across,half)))
-        some = np.unique(np.concatenate((some,columns-1-some)))
-        cut_panel(p,weft,warp,None,dict(q,_hems=(0,)),2*np.pi*np.broadcast_to(u,p.shape[:2]),pin,False,seams,(thin(0,len(p)-1),some))
+        def some(every):
+            t = partial(thin,every)
+            cols = np.concatenate((t(0,f-across),f-t(0,across),t(f,pit),t(pit,k),k+t(0,across),t(k+across,half)))
+            return np.unique(np.concatenate((cols,columns-1-cols)))
+        cut_panel(p,weft,warp,None,dict(q,_hems=(0,)),2*np.pi*np.broadcast_to(u,p.shape[:2]),pin,False,seams,lambda every:(thin(every,0,len(p)-1),some(every)))
         # The line of the neck and that of the shoulders.
         cloud = np.concatenate((points[core|arms],*[x for k,x in laid if k==0]))
         def ridge(x):
@@ -431,7 +434,7 @@ def tailor(w,b,j,head,names):
             if both:
                 pin[-3:,n//2-5:n//2+6] = .02
                 if not buttoned: pin[-1] = .02
-            cut_panel(g,wf,wp,None,dict(q,_hems=(),seams=0,opening=0),np.broadcast_to(np.where(way<0,0,np.pi),g.shape[:2]),pin,False,join,(thin(0,up),np.flatnonzero(np.isin(cols,some))),(weft[-1,:cols[0]].sum(),warp.mean(1).sum()))
+            cut_panel(g,wf,wp,None,dict(q,_hems=(),seams=0,opening=0),np.broadcast_to(np.where(way<0,0,np.pi),g.shape[:2]),pin,False,join,lambda every:(thin(every,0,up),np.flatnonzero(np.isin(cols,some(every)))),(weft[-1,:cols[0]].sum(),warp.mean(1).sum()))
         c = np.arange(columns)
         yoke("left",c[:f+1],-1)
         yoke("right",c[-f-1:],-1)
@@ -441,17 +444,17 @@ def tailor(w,b,j,head,names):
                 if ("left_" if d>0 else "right_")+"arm" in w.get("missing",[]) or "upperarm"+suffix in b.who.get("missing",[]): continue
                 (fg,fp),(bg,bp) = pieces["left" if d>0 else "right"],pieces["back"]
                 # Around the hole from under the arm: forward, up the front, over the shoulder and down the back.
-                pit = np.arange(f,k+1) if d>0 else columns-1-np.arange(f,k+1)
-                mid = len(pit)//2
-                ways = [(barrel[-1,pit[1:mid+1]][::-1],UP,p[-1,pit[1:mid+1]][::-1]),
+                rim = np.arange(f,k+1) if d>0 else columns-1-np.arange(f,k+1)
+                mid = len(rim)//2
+                ways = [(barrel[-1,rim[1:mid+1]][::-1],UP,p[-1,rim[1:mid+1]][::-1]),
                         (fg[:,-1 if d>0 else 0],RIGHT if d>0 else LEFT,fp[:,-1 if d>0 else 0]),
                         (bg[::-1,0 if d>0 else -1][1:],LEFT if d>0 else RIGHT,bp[::-1,0 if d>0 else -1][1:]),
-                        (barrel[-1,pit[mid:-1]][::-1],UP,p[-1,pit[mid:-1]][::-1])]
+                        (barrel[-1,rim[mid:-1]][::-1],UP,p[-1,rim[mid:-1]][::-1])]
                 hole = np.concatenate([part[2] for part in ways])
                 n1,n2,n3 = np.cumsum([len(part[0]) for part in ways[:3]])
-                stays = np.flatnonzero(np.isin(pit,some))
-                side_a,side_b = stays[stays<=mid],stays[stays>=mid]
-                stay = np.unique(np.concatenate((mid-side_a,n1+thin(0,up),n2-1+up-thin(0,up),n3-1+len(pit)-1-side_b)))
+                def stay(every,rim=rim,mid=mid,ends=(n1,n2,n3)):
+                    stays,rows = np.flatnonzero(np.isin(rim,some(every))),thin(every,0,up)
+                    return np.unique(np.concatenate((mid-stays[stays<=mid],ends[0]+rows,ends[1]-1+up-rows,ends[2]-1+len(rim)-1-stays[stays>=mid])))
                 sleeve_in(q,d,suffix,ways,hole,stay)
         lefthand,righthand,behind = (pieces[k][1] for k in ("left","right","back"))
         laid.extend((0,x.reshape(-1,3)) for x in (p,lefthand,righthand,behind))
@@ -504,7 +507,7 @@ def tailor(w,b,j,head,names):
         # A cuff is buttoned at the wrist. It gives when the arm pulls, and does not run up to the elbow.
         pin = np.zeros((m,n))
         if long: pin[:4] = .0006
-        cut_panel(g,weft,warp,None,dict(q,_hems=(0,),opening=0),np.pi*(2*u-.5)[None]*np.ones((m,1)),pin,False,join,(thin(0,m-1),stay))
+        cut_panel(g,weft,warp,None,dict(q,_hems=(0,),opening=0),np.pi*(2*u-.5)[None]*np.ones((m,1)),pin,False,join,lambda every:(thin(every,0,m-1),stay(every)))
         laid.append((d,g.reshape(-1,3)))
         bind = trunk
 
@@ -894,6 +897,7 @@ def sample(p,offset,y,x):
 
 
 PITCH = .7                                   # cm from thread to thread, which carries a fold two fingers wide
+LOOSE = 2,3                                  # what falls first and what is seen from afar has one thread in so many
 TURN = np.linspace(0,2*np.pi,97)[:-1]
 LEFT,RIGHT,DOWN,UP = range(4)                # the sides of a grid of cloth
 
