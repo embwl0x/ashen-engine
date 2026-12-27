@@ -88,11 +88,21 @@ In Python use `s.bring("fox", (-1, 0, 0), do="wave")`.
 | `wave`, `cheer`, `point` | Lifts one arm, all of them, or one straight ahead |
 | `bow` | Bends forward and comes up again |
 | `walk`, `run` | Steps forward and covers ground. Feet stay where they land. An animal seen from the side goes on all fours. |
-| `hop`, `dance`, `sway` | Moves on the spot |
+| `hop`, `dance`, `sway` | Moves on the spot. [`bpm` keeps it in time with music](#in-time-with-music). |
 | `flap`, `fly` | Beats its wings, on the ground or up in the air |
 | `turn` | Turns by `by` degrees, from −1080 to 1080. Positive turns go counterclockwise from above. Ground already walked stays where it was. |
 
 Moves add up, so a figure can walk and wave. `from` and `to` are seconds. Without them a move lasts the whole shot.
+
+### In time with music
+
+Give `dance`, `sway`, `nod`, `hop` or `cheer` a `bpm`, the beats a minute of the music, and `beat`, a second at which one of the beats falls. Without `beat` that is `from`.
+
+```json
+"do": [{"move": "dance", "bpm": 128, "beat": 0.42, "from": 0, "to": 8}, {"move": "sway", "bpm": 128, "beat": 0.42, "from": 7.6}]
+```
+
+A dance goes down on every beat and a hop lands on every other one. A nod and a cheer go down on every other beat, and one sway from side to side and back takes four. Moves fade in and out over a third of a second, so let one begin a little before the other ends. A list of poses counts from the start of the shot: beat number n falls on `beat + n*60/bpm`.
 
 - `pose` turns single joints in degrees, as in `{"head": [0, 0, 20], "left_arm.1": [0, -30, 0]}`. `joints` in the last answer says how many each limb has. It can also [put a hand or a foot somewhere](SCULPTING.md#put-its-hands-and-feet-somewhere) and go through up to 40 poses.
 - `life` from 0 to 1 sets the breathing. 0 holds the figure still.
