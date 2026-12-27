@@ -140,7 +140,7 @@ def water_sheet(reach=3200.):
         nrm = np.vstack((nrm, np.repeat(nrm[-1:], pad, axis=0)))
     pts.flags.writeable = nrm.flags.writeable = idx.flags.writeable = False
     m = Mesh(pts, nrm)
-    m.corners, m.sea = idx, True
+    m.corners, m.wave_surface = idx, True
     return m
 
 

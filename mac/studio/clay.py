@@ -22,14 +22,14 @@ import numpy as np
 
 from ashen_core import Material
 from .cloth import LIBRARY
-from .sculpt import INK, LEATHER, Figure, rotate
+from .sculpt import DETAIL_EYE, INK, LEATHER, Figure, eye_surface, rotate
 from .shared import drop, trim
 from .wire import seen
 
 SHAPES = ("ball", "limb", "block", "loft", "plate", "wrap", "plane", "web")
 VERBS = {"add": 0, "cut": 1, "keep": 2, "swell": 3, "crease": 3, "rough": 4, "paint": 5}
 GRAINS = {"smooth": 0, "folds": 1, "fine": 2, "plates": 3}
-LOOKS = {"skin": -9., "lip": -9.3, "eye": -10., "hair": -11., "cloth": -12., "leather": LEATHER, "ink": INK}      # below -8.5 the surface is lit as a living thing
+LOOKS = {"skin": -9., "lip": -9.3, "eye": DETAIL_EYE, "hair": -11., "cloth": -12., "leather": LEATHER, "ink": INK}      # below -8.5 the surface is lit as a living thing
 # Views as the direction the eye looks, the way across and the way up.
 VIEWS = {"front": ((0, 1, 0), (1, 0, 0), (0, 0, 1)), "back": ((0, -1, 0), (-1, 0, 0), (0, 0, 1)),
          "right": ((-1, 0, 0), (0, 1, 0), (0, 0, 1)), "left": ((1, 0, 0), (0, -1, 0), (0, 0, 1)),
@@ -105,7 +105,7 @@ def spread(strokes):
 
 
 CUT = hashlib.sha1(Path(__file__).read_bytes()).hexdigest()
-KEPT = Path(tempfile.gettempdir())/"ashen-clay"                         # sculpted parts that have not changed are read back from here
+KEPT = Path(tempfile.gettempdir())/f"ashen-clay-{os.getuid()}"                         # sculpted parts that have not changed are read back from here
 
 
 def held(name):
@@ -120,7 +120,7 @@ def keep(folder, arrays):
     """Write arrays whole or not at all, and drop what was used longest ago once they fill a twentieth of the free disk, 2 to 10 gigabytes."""
     new = None
     try:
-        KEPT.mkdir(exist_ok=True); new = Path(tempfile.mkdtemp(dir=KEPT, prefix="new-"))
+        KEPT.mkdir(mode=0o700, exist_ok=True); new = Path(tempfile.mkdtemp(dir=KEPT, prefix="new-"))
         for k, a in arrays.items(): np.save(new/f"{k}.npy", a)
         sizes = [{q.name: q.stat().st_size for q in some.iterdir()} if some.exists() else {} for some in (folder, new)]
         if sizes[0] == sizes[1]: return shutil.rmtree(new, ignore_errors=True)      # another run was quicker, and somebody may be reading it
@@ -403,7 +403,7 @@ def told(pores=.35, lines=.25, *, oil=1., size=1., freckles=0., age=0., seed=0):
 
 def coat(p, s, cut=None):
     """How each point of a solid part looks, with coordinates that ride on its surface. `cut` is where cloth lay before it hung."""
-    s = s.copy(); own = (s[:, 5] < 0) & (s[:, 5] != LOOKS["eye"]); c = p if cut is None else cut
+    s = s.copy(); own = (s[:, 5] < 0) & ~eye_surface(s[:, 5]); c = p if cut is None else cut
     skin = own & (s[:, 5] > -9.6)                                        # skin finds its own place. A creature's is alike all over, a person's comes with what each place is like
     if skin.any() and not s[skin, 3].any(): s[skin, 3], s[skin, 4] = told()
     own &= ~skin

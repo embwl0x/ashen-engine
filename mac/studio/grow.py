@@ -1499,9 +1499,13 @@ def seen(scene, camera, aspect, height):
     sides = np.array([view[3]+s*view[k] for k in (0,1) for s in (1,-1)])
     sides /= np.linalg.norm(sides[:,:3],axis=1,keepdims=True)
     lens = height*.5*np.linalg.norm(view[1,:3])
+    known = {}
     for i,o in enumerate(list(scene.objects)):
         plant = hasattr(o.mesh,"rule")
         if not plant and not getattr(o,"covered",False): continue
+        # Its place in the scene moves when a sign or a car goes out of sight. A name goes by what it belongs to.
+        own = getattr(o,"known_as",None) or getattr(o,"owner",None) or ""
+        known[own] = nth = known.get(own,-1)+1
         if not hasattr(o,"records"):
             single,o = o,Swarm.of(o,np.eye(3)[None],np.zeros((1,3)))
             o.owner = getattr(single,"owner",None)
@@ -1528,7 +1532,7 @@ def seen(scene, camera, aspect, height):
         # With fixed sites and lens the vertex stage alone stirs the wood.
         reuse = plant and getattr(o,"covered",False) and hasattr(o,"nearest") and not mesh.attachments
         if reuse:
-            stamp = i,height,camera.fov,weather,tuple(getattr(scene,"wind",()))
+            stamp = i,own,nth,height,camera.fov,weather,tuple(getattr(scene,"wind",()))
             if old is keep and o.view.get("stamp")==stamp:
                 scene.objects[i],more = o.view["batch"]
                 scene.objects.extend(more)
@@ -1541,13 +1545,14 @@ def seen(scene, camera, aspect, height):
             if copies and len(spec.order)==o.count: ids = np.asarray(spec.order)
             if weather: key_ = json.dumps(dict(spec,weather=weather))
             many = o.count>1 or copies
-            variants = 8 if many and not spec.get("fill") else 1
+            variants = 8 if (many or o.ids is not None) and not spec.get("fill") else 1
             crowd = getattr(o,"stand",0)
             form = ids%variants
         else:
             trim = 384<triangle_count(mesh)<=50000 and not any(hasattr(mesh,k) for k in ("seen","skin","bones","smoke","alive"))
             if not trim and not hasattr(mesh,"seen"):
-                scene.objects[i] = o.subset(keep)
+                scene.objects[i] = part = o.subset(keep)
+                part.known_as = f"cover.{own}.{nth}.0"
                 continue
             variants = 3
             form = np.searchsorted([5,23],np.linalg.norm(p-camera.eye,axis=1)/np.maximum(.001,o.reach))
@@ -1557,7 +1562,7 @@ def seen(scene, camera, aspect, height):
         for j in range(variants):
             pick = np.flatnonzero(keep & (form==j))
             part = o.subset(pick)
-            part.known_as = f"{'plant' if plant else 'cover'}.{i}.{j}"
+            part.known_as = f"{'plant' if plant else 'cover'}.{own}.{nth}.{j}"
             if reuse: del part.view
             if j: scene.objects.append(part)
             else: scene.objects[i] = part

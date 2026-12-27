@@ -1,18 +1,12 @@
 """Isolated entry point. Run python -I -B gpu [--device cuda:0] core doctor."""
 import argparse
 from functools import partial
-import importlib.util
 from pathlib import Path
 import sys
 
+from bootstrap import borrow, install
+
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def load(name, path):
-    spec = importlib.util.spec_from_file_location(name, ROOT / path)
-    sys.modules[name] = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(sys.modules[name])
-    return sys.modules[name]
 
 
 def main():
@@ -22,13 +16,13 @@ def main():
     parser.add_argument("args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     words = [args.command, *args.args]
-    update = load("studio.update", "mac/studio/update.py")
+    update = borrow("studio.update", "mac/studio/update.py")
     engine = update.bootstrap(words, sys.orig_argv)
     sys.path.insert(0, str(ROOT / "mac"))
-    import ready
-    load("media", "linux/lib/media.py")
-    if sys.platform != "darwin":
-        load("studio.letters", "linux/lib/studio/letters.py")
+    import ready  # noqa: F401  from here on Ashen's own code is kept ready to run
+    install()
+    from studio import crew
+    crew.begin.append(install)                   # a helper gets the same media and fonts
     from backend import Renderer
     renderer = partial(Renderer, device=args.device)
     if args.command == "core":
@@ -36,7 +30,7 @@ def main():
         return core(args.args, renderer_type=renderer)
 
     try:
-        load("linux_encode", "linux/encode.py").ffmpeg()  # puts the one in ASHEN_FFMPEG or imageio-ffmpeg on PATH
+        borrow("linux_encode", "linux/encode.py").ffmpeg()  # puts the one in ASHEN_FFMPEG or imageio-ffmpeg on PATH
     except (RuntimeError, OSError):
         pass
     from studio.agent import main as agent

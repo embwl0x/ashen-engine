@@ -51,7 +51,7 @@ Set `room` to `studio` for close reflections or `hall` for a longer stereo decay
 }
 ```
 
-Speech uses the default installed macOS voice through `say`. Give a line `"voice":"Daniel"` for another one, so that two people can talk. `say -v '?'` lists what is installed. Check `sound.dialogue` in capabilities. A dry run checks the inputs without speaking. The actual sound depends on the installed system voice. The text is saved in the receipt. For a performed voice, bring a local recording with `--clip`.
+Speech uses the default installed macOS voice through `say`. Set `voice` on each line to use different speakers. `say -v '?'` lists what is installed. Check `sound.dialogue` in capabilities. A dry run checks the inputs without speaking. The actual sound depends on the installed system voice. The text is saved in the receipt. For a performed voice, bring a local recording with `--clip`.
 
 - Give up to 32 phrases, each with `at`, `duration` (0.12–30 seconds) and `text` (1–320 printable characters without square brackets). The phrase must fit inside the output. Leave gaps for pauses. Stay near a normal speaking rate. If timing is too far from the synthesized length, the error suggests a duration.
 - Set each phrase's `gain` from 0 to 2. During speech, `duck` lowers the generated music in advance of the line and restores it gradually. The default 0.72 leaves 28% of the music level. Zero leaves it unchanged. This control does not change footstep levels or apply to imported clips.
@@ -60,19 +60,63 @@ Speech uses the default installed macOS voice through `say`. Give a line `"voice
 
 ## Pick a soundtrack
 
-| Setting | What you hear |
+Give a word, combine words or fill in just the fields you care about. The first word has more weight. An unfamiliar word blends the two closest spellings. Check `sound.score.rows` to see what played.
+
+```sh
+./run.sh agent sound 20 --sound-name "Cold Harbour" --soundtrack "neon dread"
+./run.sh agent describe soundtrack neon
+./run.sh agent sound 12 --soundtrack '{"like":"cathedral","key":"Eb","mode":[0,1,5,7],"metre":3,"space":0.9}' --cue 8:reveal
+```
+
+| Start with | What you hear |
 | --- | --- |
-| `auto` | Cinematic music with accents at likely picture cuts. With no detected cuts, an accent lands 70% through the film. |
-| `cinematic` | Strings, brass, choir-like voices, bass and drums. Add your own timed effects. |
-| `ambient` | Slower harmonies without drums or brass. |
-| `tension` | Tighter intervals and faster percussion. |
-| `astra` | [The Tidal Engine](ASTRA.md) arrangement including the flybys and title break. Use 17.5 seconds and the default seed for the original timing. |
-| `effects` | Only the cues, musical parts, dialogue and clips you specify. |
-| `off` | Render silently, including Python shots with a score. Omit all other audio options. |
+| `neon` | A slow Phrygian synth pulse over bass and short drums |
+| `dread` | A drone, close bowed metal tones and a double heartbeat |
+| `cathedral` | Organ chords, choir and a tolling bell |
+| `machine` | Driven bass, struck iron and ticks |
+| `frost` | High glass and strings in a wide space |
+| `requiem` | Felt piano and one low string line |
+| `storm` | Deep drums and brass |
+| `void` | Sub bass and reversed swells |
+| `dawn`, `wonder` | Piano and reed, or bright bells and choir |
+| `chase`, `tender` | Fast broken chords, or a quiet piano line |
+| `cinematic`, `ambient`, `tension` | Full orchestra, slow open fifths, or a fast string pulse |
+| `auto` | A blend from the seed and any known night, town, snow, storm or fast cuts. Adds accents at likely cuts. |
+| `astra` | The fixed [Tidal Engine](ASTRA.md) score. Use 17.5 seconds and its default seed of 633 for the original. |
+| `effects` | Only the cues, parts, speech and clips you give |
+| `off` | Silence, including Python shots with a score. Omit all other audio options. |
 
-A single JSON shot without sound settings is silent unless its world adds wind or rain. These cues come from the draw and can be missing from a dry run. An explicit `wind` or `rain` cue replaces that sound. With no audio direction, `score` uses `auto` and `sound` uses `cinematic`. Providing cues, parts, dialogue or clips alone selects `effects`. Set an explicit soundtrack to layer them over a preset. Use `--music` and `--effects` from 0 to 2 for generated levels. Both default to 1. Set `--sound-seed` to vary the performance, default 633.
+A shot without sound settings is silent unless its world adds wind or rain. These cues can be missing from a dry run. An explicit `wind` or `rain` replaces that sound. By default `score` uses `auto` and `sound` uses `cinematic`. Giving parts, cues, dialogue or clips alone selects `effects`. Name a soundtrack to play music with them. Set `--music` and `--effects` from 0 to 2. Both default to 1.
 
-Automatic accents use changes in small grayscale frames sampled eight times per second. A flash can count as a cut. The engine skips automatic cues within 0.55 seconds of explicit ones. For exact timing, choose `cinematic` and mark the beats yourself. Timelines run from 0.01 to 3600 seconds. Long scores crossfade between movements, so preset themes can recur.
+### Give the film its own theme
+
+The shot name or movie filename without its extension sets `sound_seed`. An unnamed shot uses its revision. A WAV without a name uses its length. Set `sound_name` in a mix or `--sound-name` on the command line to keep a theme across edits. For a multi-shot film, put `sound_name` in the film's `sound` object. An explicit `--sound-seed` wins. The plan and take receipt keep the seed. Use the same name, timing, scene and settings to repeat a score.
+
+The composer writes one timeline. A short tune returns over new chords, turns upside down and stretches out at the main downbeat. Voices enter in stages. The music dips before the hit, fills out and fades at the end. Longer scores change their playing and harmony in sections. Notes and hall reflections continue across audio blocks.
+
+The loudest requested `reveal` sets the downbeat, even with `--effects 0`. Otherwise the strongest detected cut wins. Detection compares small gray frames eight times a second. A flash can count as a cut. If the Mac cannot decode frames, Ashen tries FFmpeg when installed. Otherwise it uses the planned timing. Without a measured strength, the cut nearest 70% wins. With no cuts the seed picks a time. Tempo can bend up to 6%. A short opening bar takes up any larger difference. The receipt gives the requested or chosen `tempo`, actual `bpm`, `downbeat` in seconds and `motif` in scale steps under `score`. Automatic effects skip accents within 0.55 seconds of explicit cues.
+
+Use `./run.sh agent describe soundtrack` for fields. A named row and a custom score use the same controls.
+
+- `like` starts from a word or blend. Omit it to start from `auto`.
+- `key` takes a note such as C or Bb, or 0 to 11 starting at C. Set `mode` to `minor`, `major`, `phrygian`, `locrian`, `harmonic minor`, `whole tone`, `hollow fifths` or rising semitones from 0 through 11 starting at 0.
+- `tempo` is beats per minute, 25 to 240. `metre` is beats per bar, 1 to 12.
+- Set `tension`, `weight`, `warmth`, `dirt`, `space`, `motion` and `light` from 0 to 1. They shape intervals, bass level, softness, drive, hall size, rhythm and brightness.
+- `roles` replaces the players. Each takes a `voice` and a `role`. Choose `drone`, `held` chords, `pulse`, `broken` chords, `motif`, `toll`, `swell` into the next bar or `beat`. Set `register` to a MIDI note near the desired pitch, `gain` for level or `count` for evenly spaced accents per bar on beat, pulse or broken chords.
+
+```json
+{
+  "soundtrack": {
+    "like": "frost",
+    "motion": 0.7,
+    "roles": [
+      {"role":"drone","voice":"organ","register":40},
+      {"role":"motif","voice":{"like":"glass","attack":0.08},"register":70},
+      {"role":"beat","voice":"iron","count":3,"gain":0.6}
+    ]
+  }
+}
+```
 
 ## Direct a mix
 
@@ -111,9 +155,22 @@ Repeat `--cue seconds:kind[:gain]` for simple placements. Choose from 21 cues.
 ./run.sh agent sound 4 --mix '{"parts":[{"voice":"strings","notes":"D3+A3:4 Bb2+F3:2 C3+G3:2"},{"voice":"brass","notes":"- D4 F4 A4:2 G4 E4:2"}]}'
 ```
 
-Each part has a `voice` (`strings`, `brass`, `choir`) and `notes`. Set `at` to offset the part in seconds, `bpm` for tempo (30–300, default 120) and `gain` for level (0–3). Parts play together. Use `--music` to control their combined level.
+Each part has a `voice` and `notes`. Set `at` to offset the part in seconds, `bpm` for tempo (30–300, default 120) and `gain` for level (0–3). Parts play together. Use `--music` to control their combined level.
 
 Separate notes with spaces. Use uppercase A–G and octave 1–7, with optional sharp or flat. One token lasts one beat. Write `F#4:0.5` for half a beat, `D3+A3+F4:2` for a two-beat chord and `-` for a rest. Use up to 16 parts, six pitches per chord and 1024 note events per mix. Each token lasts 0.08 to 12 seconds.
+
+### Shape a voice
+
+Parts and score roles use the same instruments. Start with `strings`, `brass`, `choir`, `bass`, `pulse`, `glass`, `bell`, `felt`, `metal`, `organ`, `reed`, `reverse`, `sub`, `drum`, `iron`, `tick` or `heartbeat`. Use `./run.sh agent describe instrument bell` to see a row. Replace the name with any fields, optionally starting from `like`.
+
+```sh
+./run.sh agent sound 4 --mix '{"parts":[{"voice":{"like":"bell","ratios":[[1,1,1.7],[2.71,0.4,0.6]],"burst":0.1},"notes":"C4:4 Bb3:4"}]}'
+```
+
+- `slope` sets how fast higher partials fade. `odd` keeps odd harmonics only. Each peak in `formants` gives frequency in Hz, width in octaves and gain above the spectral `floor`. Use `ratios` instead for struck sounds. Each triple gives frequency ratio, gain and decay time in seconds.
+- The filter opens from `closed` to `cutoff` in Hz and closes as the note falls. Set `attack`, `hold`, `fall` and `release` in seconds and `sustain` from 0 to 1. Short notes fit the attack and release inside the note. Set `reverse` to true for a swell.
+- `glide`, `vibrato` and `detune` use cents. Set `players` from 1 to 12, stereo `width` from 0 to 1 and `drive` from 0 to 4.
+- `breath` adds steady noise. `burst` adds a short strike. Both run from 0 to 1. A `drop` of 1 starts at twice the written frequency. Set `double` to true for a second stroke in a beat role.
 
 ## Add recordings or revise a movie
 

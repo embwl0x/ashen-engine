@@ -6,7 +6,7 @@ from functools import lru_cache
 import json
 import numpy as np
 
-from .schema import INKS, LIGHTS, PALE, SIGNS, SHOWN, WORN
+from .schema import INKS, LIGHTS, PALE, ROOFTOP, SIGNS, SHOWN, WORN
 from .sculpt import norm, pigment
 
 tint = lru_cache(maxsize=512)(pigment)
@@ -26,13 +26,13 @@ def towards(side,p,axes):
     return int(np.argmax(np.round(out@way,2)*9+size/size.max()+.1*((p+along/2)@way)/np.abs(p).max()))
 
 
-def chosen(rows,local,r):
-    """Of rows with a chance in powers of what a place is like, those that this house has."""
+def chosen(rows,local,r,share):
+    """Of rows with a chance in powers of what a place is like, those that this house has. `share` is how much the town shows at all."""
     out = []
     for q in rows:
         chance = q.get("chance",1)
         if isinstance(chance,dict): chance = np.prod([local[k]**v for k,v in chance.items()])
-        if r.random()<chance*q.get("often",1): out.append({k:v for k,v in q.items() if k not in ("chance","often")})
+        if r.random()<share*chance*q.get("often",1): out.append({k:v for k,v in q.items() if k not in ("chance","often")})
     return out
 
 
@@ -42,7 +42,7 @@ def lines(s,local,seed):
     r = np.random.default_rng([seed,61])
     own = str(r.choice(INKS if r.random()<local["neon"] else PALE))
     out = []
-    for q in chosen(WORN,local,r) if s.get("lights") is None else s["lights"]:
+    for q in chosen(WORN,local,r,s.get("skyline",0)) if s.get("lights") is None else s["lights"]:
         q = {"width":.11,"out":.28,"glow":5,"span":[0,1],"color":own,**row(LIGHTS,q)}
         if isinstance(q["color"],list): q["color"] = q["color"][int(r.integers(len(q["color"])))]
         if r.random()<(q.get("chance",1) if not isinstance(q.get("chance"),dict) else 1): out.append(q)
@@ -146,13 +146,52 @@ def trace(b,marks,at,pixel):
             if pixel<.03: b.tube(TRIM,IRON,[(*(q+at)*[1,1,1]-[0,0,line["width"]*.8 if a[2]==c[2] else 0],line["width"]*.3) for q in (a,c)],4)
 
 
+def furnish(b,s,local,seed,top,axes,at,z,tall,pixel,kept):
+    """What stands on a flat roof with this outline. Everything gets a free place of its own, clear of the house for the stairs."""
+    from .urban import GRASS, SIGN, TRIM, row
+    r = np.random.default_rng([seed,73])
+    rows = [dict(row(ROOFTOP,k)) for k in (ROOFTOP if s.get("rooftop") is None else s["rooftop"])]
+    if s.get("rooftop") is not None: rows = [{**q,"chance":1,"often":1} for q in rows]
+    share = s.get("skyline",0) if s.get("rooftop") is None else 1
+    q = top@axes.T
+    mid,half = (q.max(0)+q.min(0))/2,(q.max(0)-q.min(0))/2-.5
+    round_ = len(top)>6
+    taken = [(np.zeros(2),np.array(kept)/2+.3)]
+    for row_ in rows:
+        many = row_.get("many",1)
+        chance = row_.get("chance",1)
+        if isinstance(chance,dict): chance = np.prod([local[k]**v for k,v in chance.items()])
+        for _ in range(many):
+            size,dice,place = np.array(row_.get("area",[2,2]),float)/2,r.random(),r.uniform(-1,1,(9,2))
+            if dice>=share*chance*row_.get("often",1): continue
+            room = half-size
+            if (room<=0).any(): continue
+            for x in place:
+                x = x*room*(.68 if round_ else 1)
+                if all((abs(x-p)>=size+e).any() for p,e in taken): break
+            else: continue
+            taken.append((x,size))
+            foot = (mid+x)@axes+at
+            if b.way is not None and (np.abs((b.way[:,:2]-foot)@axes.T)<size+1).all(1).any(): continue      # the lens comes by here
+            up = tall*row_["grows"] if "grows" in row_ else 1
+            if 2*max(*size,up*.4)<pixel: continue
+            for form in row_["forms"]:
+                glow = form.get("glow",0)
+                ink = (*np.array(tint(form["color"]))*16777216*glow/1.6,b.dice) if glow else form["color"]
+                kind = SIGN if glow else GRASS if form.get("kind")=="grass" else TRIM
+                for u,v,lo,w,d,h in form.get("boxes",[]):
+                    b.boards((kind,ink),(foot+u*axes[0]+v*axes[1])[None],z+lo+h/2,axes[:1],-axes[1:],np.array([w]),d,h)
+                for path in form.get("tubes",[]):
+                    b.tube(kind,ink,[(*(foot+u*axes[0]+v*axes[1]),z+t*up,max(m,.35*pixel)) for u,v,t,m in path],4 if max(q[3] for q in path)<.2 else 10)
+
+
 def names(s,local,seed,shops):
     """The large signs of a house that nobody asked for: whose they are, what they say and in which neon."""
     r = np.random.default_rng([seed,67])
     known = [t for *_,t in shops if t["lit"] and t.get("name")]
     if not known: return []
     out = []
-    for q in chosen(SHOWN,local,r):
+    for q in chosen(SHOWN,local,r,s.get("skyline",0)):
         t = known[int(r.integers(len(known)))]
         out.append(says(q,t,r))
     return out

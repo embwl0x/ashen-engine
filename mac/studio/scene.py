@@ -686,7 +686,6 @@ class Shot:
                 from .nature import apply_json
                 apply_json(scene, p, time)
             if still: return scene,self.lens(camera)
-            finish(scene.objects, {})
             if self.covers or any(getattr(o.material,"made",None) for o in scene.objects):
                 from .grow import cover
                 cover(scene,self.meshes,self.covers,self.sites,camera["eye"],camera.get("fov",45),getattr(self,"piece_detail",None),self)
@@ -737,7 +736,7 @@ class Shot:
                 rows = scene.passage() if getattr(scene,"passage",None) else None
                 if lens!=opts["lens"] or town!=opts.get("town") or p.get("state")!=opts["state"] or rows is not None and rows is not self.known_way.get(key):
                     opts.update(lens=lens,town=town,state=p.get("state"))
-                    if rows is not None: opts["passage"],self.known_way[key] = np.linalg.solve(turn,(rows[:,1:]-at).T).T,rows
+                    if rows is not None: opts["passage"],self.known_way[key] = np.column_stack((rows[:,0],np.linalg.solve(turn,(rows[:,1:]-at).T).T)),rows
                     mesh = self.meshes[key] = city(**opts)
                     if mesh.land: self.meshes[terrain(town,{k:m for k,m,_ in opts["models"]})] = mesh.land
         shaped, modeled, shown, groups = {}, {}, {}, []
@@ -921,10 +920,12 @@ class Shot:
                         scene.objects[i].part = one.part
 
         scene.objects.extend(groups)
-        for key,host in zip(p["objects"],scene.objects):
-            if key not in self.cities and getattr(host.mesh,"signs",None):
-                from .urban import hang
-                hang(scene,host,time,key)
+        if not getattr(scene,"still",False):
+            finish(scene.objects, {})
+            for key,host in zip(p["objects"],scene.objects):
+                if key not in self.cities and getattr(host.mesh,"signs",None):
+                    from .urban import hang
+                    hang(scene,host,time,key)
         scene.pixels = getattr(self,"piece_detail",None) or 1080
         for key,(i,_) in self.cities.items():
             from .urban import drive

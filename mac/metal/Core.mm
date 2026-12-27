@@ -1530,9 +1530,9 @@ struct CoreRenderer {
                 way.texture = travelMS ?: travel;
                 way.loadAction = gi.loadAction;
                 way.clearColor = gi.clearColor;            // no name: the sky
-                way.storeAction = gi.storeAction;
                 if (travelMS) way.resolveTexture = travel;
                 if (indirectMS) gi.storeAction = MTLStoreActionStoreAndMultisampleResolve;
+                way.storeAction = gi.storeAction;
             }
         }
         pass.depthAttachment.texture = z;
@@ -1633,7 +1633,7 @@ struct CoreRenderer {
         if (grid) {
             [e setBytes:grid length:4*sizeof(unsigned) atIndex:0];
             [e setTexture:reflectance atIndex:3];
-            if (!join) [e setTexture:travel atIndex:4];
+            if (!join) [e setTexture:travelMS ?: travel atIndex:4];
             [e setBuffer:lights ?: objects.data offset:0 atIndex:5];
         }
         [e setTexture:grid ? (indirectMS ?: indirect) : depth atIndex:0];
@@ -1838,7 +1838,7 @@ struct CoreRenderer {
             reflectance = texture(MTLPixelFormatRGBA16Float,width,height,samples);
             if (indirectMS.storageMode == MTLStorageModeMemoryless) indirectMS = texture(MTLPixelFormatRGBA16Float,width,height,samples);
             travel = texture(colorFormat,width,height);
-            if (samples>1) travelMS = texture(colorFormat,width,height,samples,true);
+            if (samples>1) travelMS = texture(colorFormat,width,height,samples);
             // Gather a little over a hundred thousand places per frame.
             spacing = std::max<unsigned>(flags & Bounce ? 1 : 2, (height+239)/240);
             incoming = texture(colorFormat,(width+spacing-1)/spacing,(height+spacing-1)/spacing,1,false,MTLTextureUsageShaderWrite);
@@ -1893,8 +1893,7 @@ struct CoreRenderer {
         const bool other = trace && std::exchange(shaded, shades) != shades;
         aged |= moved || other;
         // The dark under a foot is soft, so where things stood as the shutter opened will do for the whole frame.
-        const bool diffuse = daylight && layout && !sharp && !glass && !(flags & Trace);
-        if (trace && aged && (keep || !(shades || diffuse) || other || !world.tree || worldCount != count || view[19*4+2] < .5f)) {
+        if (trace && aged && (keep || !shades || other || !world.tree || worldCount != count || view[19*4+2] < .5f)) {
             buildWorld(cmd, order, casts, count, shades);
             aged = false;
             stretch();
