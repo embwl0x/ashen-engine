@@ -790,7 +790,7 @@ Run [setup](ONBOARDING.md) on the rendering Mac. In the checkout, `pwd -P` gives
 
 The client starts the process. There is no network listener or background service to start separately. The server speaks [MCP over stdio](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) and handles one call at a time. Configure a timeout long enough for the film or use the CLI for long exports.
 
-When the user watches in the Mac app and points at something, the next answer of any tool has it under `person_watching`. To hear it at once, run `./run.sh agent listen` in the background from a terminal. It waits for notes from this folder and all its git worktrees, ends with the first and prints it as JSON. `--wait 600` ends it after ten minutes without one. Each note is handed over once. A film that is being waited for answers early when there is one and goes on drawing.
+When the user watches in the Mac app and points at something, the next answer of any tool has it under `person_watching`. To hear it at once, run `./run.sh agent listen` in the background from a terminal. It waits for notes from this folder and all its git worktrees, ends with the first and prints it as JSON. `--wait 600` ends it after ten minutes without one. Each note is handed over once. A film that is being waited for answers early when there is one and goes on drawing. `thing` is what the person had picked. For a movie outside `takes/`, `file` is its full path, with the `scene` and `receipt` it came from, or its `take`, where the app found them.
 
 ### First tool calls
 

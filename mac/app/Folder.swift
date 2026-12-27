@@ -15,18 +15,36 @@ enum Folder {
         set { UserDefaults.standard.set(newValue, forKey: "films") }
     }
 
+    /// The folders somebody opened, the last one first. They stay one click away.
+    static var opened: [String] {
+        get { (UserDefaults.standard.stringArray(forKey: "opened") ?? []).filter(FileManager.default.fileExists) }
+        set { UserDefaults.standard.set(Array(newValue.prefix(12)), forKey: "opened") }
+    }
+
     /// Whether a folder holds the engine.
     static func isEngine(_ path: String) -> Bool {
         FileManager.default.fileExists(atPath: path+"/run.sh") && FileManager.default.fileExists(atPath: path+"/mac/studio")
     }
 
+    /// The Ashen a file lies in.
+    static func around(_ path: String) -> String? {
+        var up = URL(fileURLWithPath: path).deletingLastPathComponent()
+        while up.path != "/" { if isEngine(up.path) { return up.path }; up.deleteLastPathComponent() }
+        return nil
+    }
+
     // Worktrees, read from the files git keeps about them.
 
+    /// A path without links on the way, because that is how the system and the engine name it.
+    static func real(_ path: String) -> String {
+        guard let real = realpath(path, nil) else { return path }
+        defer { free(real) }
+        return String(cString: real)
+    }
+
     /// The checkout a worktree belongs to, or the folder itself.
-    /// Without links on the way, because that is how the system and the engine name it.
     static func main(of path: String) -> String {
-        var path = path
-        if let real = realpath(path, nil) { path = String(cString: real); free(real) }
+        let path = real(path)
         guard let link = try? String(contentsOfFile: path+"/.git", encoding: .utf8), link.hasPrefix("gitdir: ") else { return path }
         let admin = link.dropFirst(8).trimmingCharacters(in: .whitespacesAndNewlines)
         guard let r = admin.range(of: "/.git/worktrees/") else { return path }

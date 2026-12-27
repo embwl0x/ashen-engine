@@ -14,6 +14,9 @@ struct Take: Codable, Equatable {
     var source: String?         // the same for two takes of the very same source
     var says: [Int] = []        // the source in small, to tell which takes belong together
     var stamp = 0.0             // when its folder last changed, so it is read once
+    var from: String?           // for one that lies somewhere else: the take it is a copy of
+    var scene: String?          // or, when that is gone, the scene that lies beside it
+    var receipt: String?        // with what says how it was drawn
 
     var url: URL { URL(fileURLWithPath: media) }
     var aspect: Double { width > 0 && height > 0 ? Double(width)/Double(height) : 1 }
@@ -69,6 +72,7 @@ enum Reader {
             return shot(folder, stamp).map { [$0] } ?? []
         }
         let inside = Set(list(folder))
+        if !folder.contains("/takes/"), inside.contains("receipt.json"), let take = shot(folder, stamp) { return [take] }          // one that somebody put elsewhere
         if name.hasPrefix("watch-") {
             guard let look = ["look.jpg", "near.jpg"].first(where: inside.contains) else { return [] }
             return [Take(path: folder, media: folder+"/"+look, kind: .sheet, date: Date(timeIntervalSince1970: stamp), name: "Watched", stamp: stamp)].map(sized)
@@ -81,6 +85,72 @@ enum Reader {
             let film = movies.contains((file as NSString).pathExtension.lowercased())
             return sized(Take(path: path, media: path, kind: film ? .film : .still, date: Date(timeIntervalSince1970: at), name: name, stamp: stamp))
         }
+    }
+
+    /// A movie or a picture that lies somewhere by itself.
+    static func alone(_ file: String) -> Take? {
+        let kind = (file as NSString).pathExtension.lowercased(), name = ((file as NSString).lastPathComponent as NSString).deletingPathExtension
+        guard movies.union(pictures).contains(kind), let at = stamp(file) else { return nil }
+        let take = sized(Take(path: file, media: file, kind: movies.contains(kind) ? .film : .still, date: Date(timeIntervalSince1970: at), name: name, stamp: at))
+        return take.width > 0 ? traced(take) : nil
+    }
+
+    static func weight(_ file: String) -> Int? {
+        var s = stat()
+        return stat(file, &s) == 0 ? Int(s.st_size) : nil
+    }
+
+    /// Whether a file says what is in a scene, and is not a mix, a receipt or a tool.
+    static func isScene(_ file: String) -> Bool {
+        switch (file as NSString).pathExtension.lowercased() {
+        case "json": return json(file)?["objects"] is [String: Any]
+        case "py": return files.contents(atPath: file).map { String(decoding: $0.prefix(400_000), as: UTF8.self).range(of: "(?m)^def build\\(", options: .regularExpression) != nil } ?? false
+        default: return false
+        }
+    }
+
+    /// Where the scene of a movie or a picture is that lies by itself. A receipt beside it names its take. When that take is
+    /// gone, it is the scene in the same folder that the receipt names, or the only one there.
+    static func traced(_ take: Take) -> Take {
+        var take = take
+        let folder = (take.path as NSString).deletingLastPathComponent, inside = list(folder), own = weight(take.path)
+        let rate = take.isFilm ? Pixels.rate(take.media) : 0
+        let receipts = inside.filter { $0.hasSuffix(".json") }.compactMap { name in json(folder+"/"+name).flatMap { $0["action"] is String ? (folder+"/"+name, $0) : nil } }
+        func copied(_ r: [String: Any]) -> Bool { (r["file"] as? String).flatMap(weight).map { $0 == own } ?? false }
+        func alike(_ r: [String: Any]) -> Bool {
+            take.isFilm && r["width"] as? Int == take.width && r["height"] as? Int == take.height && abs((r["seconds"] as? Double ?? -9)-take.seconds) < 0.1 && abs((r["fps"] as? Double ?? 0)-rate) < 0.6
+        }
+        let one = receipts.first { copied($0.1) } ?? receipts.first { alike($0.1) }
+        if let one {
+            take.receipt = one.0
+            let made = ((one.1["file"] as? String ?? "") as NSString).deletingLastPathComponent
+            if made != folder, ["/film.json", "/shot.py", "/scene.json"].contains(where: { files.fileExists(atPath: made+$0) }) { take.from = made; return take }
+        }
+        let scenes = inside.filter { ["py", "json"].contains(($0 as NSString).pathExtension.lowercased()) }.map { folder+"/"+$0 }.filter(isScene)
+        let named = (one?.1["name"] as? String).flatMap { name in scenes.first { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension == name } }
+        take.scene = named ?? (scenes.count == 1 ? scenes[0] : nil)
+        return take
+    }
+
+    static func receipt(_ take: Take) -> [String: Any]? { json(take.receipt ?? (take.from ?? take.path)+"/receipt.json") }
+
+    /// The file a take is drawn from, or a film's list of shots.
+    static func source(_ take: Take) -> String? {
+        take.scene ?? ["/film.json", "/shot.py", "/scene.json"].map { (take.from ?? take.path)+$0 }.first(where: files.fileExists)
+    }
+
+    /// The Python a take is drawn from.
+    static func python(_ take: Take) -> [String] {
+        if let scene = take.scene { return scene.lowercased().hasSuffix(".py") ? [scene] : [] }
+        var take = take
+        take.path = take.from ?? take.path
+        if let doc = json(take.path+"/film.json") {
+            return (doc["shots"] as? [[String: Any]] ?? []).compactMap { $0["scene"] as? String }.filter { $0.lowercased().hasSuffix(".py") }.map { file in
+                let file = (file as NSString).expandingTildeInPath
+                return file.hasPrefix("/") ? file : take.path+"/"+file
+            }
+        }
+        return [take.path+"/shot.py"].filter(files.fileExists)
     }
 
     /// The pictures that were only looked at. Each is called WHEN-NAME.jpg.
@@ -249,7 +319,7 @@ struct Shelf {
         }.sorted { $0.date > $1.date }
     }
 
-    private static func root(_ take: Take) -> Substring { take.path.range(of: "/takes/").map { take.path[..<$0.lowerBound] } ?? "" }
+    static func root(_ take: Take) -> Substring { take.path.range(of: "/takes/").map { take.path[..<$0.lowerBound] } ?? "" }
 
     private mutating func place(_ take: Take) {
         // The small pictures of a film lie behind that film.

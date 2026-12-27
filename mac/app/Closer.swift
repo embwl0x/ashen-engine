@@ -1,8 +1,8 @@
 import CoreGraphics
 import Foundation
 
-/// A part of a take drawn again by the engine, as sharp as the screen, however close somebody goes.
-/// The engine keeps the scene ready while questions come and leaves by itself when none do.
+/// Where the engine answers about a take. Above all it draws a part of one again, as sharp as the screen, however close
+/// somebody goes. The engine keeps the scene ready while questions come and leaves by itself when none do.
 final class Closer {
     struct Ask: Equatable {
         var take: Take, at: Double                     // and the second in its film or scene
@@ -19,12 +19,18 @@ final class Closer {
     private var was: (key: String, image: CGImage)?    // the moment as the take has it
     private let lock = NSLock()
 
-    /// The folder of the engine that made a take, if that engine can draw closer.
-    static func engine(of take: Take) -> String? {
-        guard let r = take.path.range(of: "/takes/") else { return Folder.last.flatMap { able($0) && FileManager.default.fileExists(atPath: take.path+"/film.json") ? $0 : nil } }
-        let root = String(take.path[..<r.lowerBound])
-        guard able(root), !take.isLook else { return nil }
-        return ["/film.json", "/shot.py", "/scene.json"].contains { FileManager.default.fileExists(atPath: take.path+$0) } ? root : nil
+    /// The folder of the engine that answers about a take: the one that made it, or the one somebody watches. `bench` is one
+    /// that can change what is in a scene, and that knows a scene that lies beside its movie.
+    static func engine(of take: Take, bench: Bool = false) -> String? {
+        guard !take.isLook, let source = Reader.source(take) else { return nil }
+        return [Folder.around(source), Folder.last].compactMap { $0 }.first { able($0) && (!(bench || take.scene != nil) || FileManager.default.fileExists(atPath: $0+"/mac/studio/bench.py")) }
+    }
+    /// How the engine is told which take is meant.
+    private static func who(_ take: Take) -> [String: Any] {
+        guard let scene = take.scene else { return ["take": take.from ?? take.path, "media": take.media] }
+        var words: [String: Any] = ["take": take.path, "media": take.media, "scene": scene, "shape": take.aspect]
+        words["receipt"] = take.receipt
+        return words
     }
     static func able(_ root: String) -> Bool { FileManager.default.fileExists(atPath: root+"/mac/studio/closer.py") }
 
@@ -43,33 +49,47 @@ final class Closer {
     private var newest: Int { lock.lock(); defer { lock.unlock() }; return next }
 
     private func draw(_ ask: Ask, _ root: String) -> Answer {
+        let what: [String: Any] = ["at": ask.at, "out": out(), "box": [ask.box.minX, ask.box.minY, ask.box.width, ask.box.height], "size": [Int(ask.size.width), Int(ask.size.height)]]
+        let answer = talk(what.merging(Closer.who(ask.take)) { a, _ in a }, root)
+        guard let file = answer["file"] as? String else { return answer["here"] == nil ? .no : .notHere }
+        return Pixels.picture(file, side: 8192).map { .picture($0) } ?? .no
+    }
+
+    /// Any other question about a take, for the bench. Each is answered, in turn, and an answer with `no` says why there is none.
+    func ask(_ what: [String: Any], about take: Take, _ done: @escaping ([String: Any], CGImage?) -> Void) {
+        queue.async { [self] in
+            var words = what.merging(Closer.who(take)) { a, _ in a }
+            if what["do"] == nil { words["out"] = out() }
+            let answer = Closer.engine(of: take, bench: true).map { talk(words, $0, patience: what["do"] as? String == "keep" ? 900 : 180) } ?? [:]
+            let image = what["do"] == nil ? (answer["file"] as? String).flatMap { Pixels.picture($0, side: 8192) } : nil
+            DispatchQueue.main.async { done(answer, image) }
+        }
+    }
+
+    private func out() -> String { count += 1; return Library.cache.appendingPathComponent("closer-\(count % 2).jpg").path }
+
+    private func talk(_ words: [String: Any], _ root: String, patience: Double = 60) -> [String: Any] {
         for _ in 0..<2 {                                // it may have gone to rest just now
             if run?.isRunning != true || root != self.root { start(root) }
-            guard let questions, let answers else { return .no }
-            count += 1
-            let out = Library.cache.appendingPathComponent("closer-\(count % 2).jpg").path
-            let words: [String: Any] = ["take": ask.take.path, "media": ask.take.media, "at": ask.at, "out": out,
-                                        "box": [ask.box.minX, ask.box.minY, ask.box.width, ask.box.height], "size": [Int(ask.size.width), Int(ask.size.height)]]
+            guard let questions, let answers else { return [:] }
             guard let line = try? JSONSerialization.data(withJSONObject: words), (try? questions.write(contentsOf: line+Data([10]))) != nil else { run = nil; continue }
             var said = Data()
-            let until = Date().addingTimeInterval(60)
+            let until = Date().addingTimeInterval(patience)
             while said.last != 10 {
                 var there = pollfd(fd: answers.fileDescriptor, events: Int16(POLLIN), revents: 0)
                 if poll(&there, 1, Int32(max(0, until.timeIntervalSinceNow)*1000)) < 1 {          // it hangs. The next question gets another one
                     if let run { kill(run.processIdentifier, SIGKILL) }
                     run = nil
-                    return .no
+                    return [:]
                 }
                 let more = answers.availableData
                 if more.isEmpty { break }
                 said += more
             }
             if said.last != 10 { run = nil; continue }
-            let answer = (try? JSONSerialization.jsonObject(with: said)) as? [String: Any] ?? [:]
-            guard answer["file"] != nil else { return answer["here"] == nil ? .no : .notHere }
-            return Pixels.picture(out, side: 8192).map { .picture($0) } ?? .no
+            return (try? JSONSerialization.jsonObject(with: said)) as? [String: Any] ?? [:]
         }
-        return .no
+        return [:]
     }
 
     private func start(_ root: String) {

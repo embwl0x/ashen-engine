@@ -3,8 +3,16 @@ import AppKit
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow!, room: Room!, asked: String?
 
+    /// ASHEN_QUIET=1 is for looking at the window from a script while somebody works: it stays behind every other window and never takes the keyboard.
+    static let quiet = ProcessInfo.processInfo.environment["ASHEN_QUIET"] == "1"
+    private func show() {
+        guard App.quiet else { window.makeKeyAndOrderFront(nil); return }
+        window.level = NSWindow.Level(NSWindow.Level.normal.rawValue-1)
+        window.orderBack(nil)
+    }
+
     func applicationDidFinishLaunching(_ note: Notification) {
-        if Place.moves() { return }
+        if !App.quiet, Place.moves() { return }
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 720), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         window.title = "Ashen"
@@ -23,9 +31,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if !window.setFrameUsingName("Ashen") { window.center() }
         window.setFrameAutosaveName("Ashen")
         menu()
-        window.makeKeyAndOrderFront(nil)
+        show()
         window.makeFirstResponder(room.subviews.first)
         room.open(folder())
+        if let asked, !Folder.isEngine(asked) { room.open(file: asked) }
         room.keepLooking()
     }
 
@@ -39,7 +48,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func application(_ sender: NSApplication, openFiles files: [String]) {
-        if let path = files.first(where: Folder.isEngine) { if room == nil { asked = path } else { room.open(path) } }
+        if let path = files.first { if room == nil { asked = path } else { show(); room.open(file: path) } }
         sender.reply(toOpenOrPrint: .success)
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { room != nil }          // not while it moves
@@ -80,12 +89,14 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 first.insertItem(item, at: 1+n)
             }
         }
-        _ = add("File", [("Watch Another Folder…", #selector(Room.chooseFolder), "o", .command, room), ("Show in Finder", #selector(Room.finder), "r", .command, room), ("", nil, "", [], nil),
+        _ = add("File", [("Open…", #selector(Room.showDrawer), "o", .command, room), ("Watch Another Folder…", #selector(Room.chooseFolder), "o", [.command, .shift], room), ("", nil, "", [], nil),
+                         ("Keep as a New Take", #selector(Room.keep), "s", .command, room), ("Show in Finder", #selector(Room.finder), "r", .command, room), ("", nil, "", [], nil),
                          ("Close", #selector(NSWindow.performClose(_:)), "w", .command, nil)])
-        _ = add("Edit", [("Cut", #selector(NSText.cut(_:)), "x", .command, nil), ("Copy", #selector(NSText.copy(_:)), "c", .command, nil),
+        _ = add("Edit", [("Undo", Selector(("undo:")), "z", .command, nil), ("Redo", Selector(("redo:")), "z", [.command, .shift], nil), ("", nil, "", [], nil), ("Cut", #selector(NSText.cut(_:)), "x", .command, nil), ("Copy", #selector(NSText.copy(_:)), "c", .command, nil),
                          ("Paste", #selector(NSText.paste(_:)), "v", .command, nil), ("Select All", #selector(NSText.selectAll(_:)), "a", .command, nil), ("", nil, "", [], nil),
                          ("Copy This Take", #selector(Room.copyPicture), "c", [.command, .shift], room), ("Copy the Line for Your Agent", #selector(Room.copyInvite), "", [], room)])
-        _ = add("View", [("Go Live", #selector(Room.newest), "l", .command, room), ("Compare With the Take Before", #selector(Room.compare), "d", .command, room), ("", nil, "", [], nil),
+        _ = add("View", [("Go Live", #selector(Room.newest), "l", .command, room), ("Compare With the Take Before", #selector(Room.compare), "d", .command, room),
+                         ("Change Things in the Picture", #selector(Room.adjust), "e", .command, room), ("Other Work", #selector(Room.showOthers), "", [], room), ("", nil, "", [], nil),
                          ("Play or Pause", #selector(Room.playPause), "p", .command, room), ("Sound On or Off", #selector(Room.mute), "", [], room), ("", nil, "", [], nil),
                          ("Closer", #selector(Room.closer), "+", .command, room), ("Farther", #selector(Room.farther), "-", .command, room), ("Whole Picture", #selector(Room.whole), "0", .command, room),
                          ("", nil, "", [], nil), ("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control], nil)])
@@ -97,5 +108,5 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
 let app = NSApplication.shared
 let delegate = App()
 app.delegate = delegate
-app.setActivationPolicy(.regular)
+app.setActivationPolicy(App.quiet ? .accessory : .regular)
 app.run()
