@@ -977,6 +977,21 @@ def tailor(w,b,j,head,names):
         cut_panel(p,weft,warp,None,dict(q,_flat=flat.reshape(-1,3),_round=np.where(p==p[:,-1:] if legs%2 else p==p[:,:1],middle+[0,0,1]*(p-middle),p),_sides=(0,-1),seams=0),np.zeros((m,n)),pin,False,keep=lambda every:(thin(every,0,m-1),thin(every,*held)))
         laid.append((0,p.reshape(-1,3)))
 
+    def snug(line,free,lift):
+        """A line laid on the body and what is worn there, where it is free, and the way out along it."""
+        some = core|arms
+        under = cKDTree(points[some])
+        worn = np.concatenate((points[some],*[x.reshape(-1,3) for _,x in laid]))
+        near = cKDTree(worn)
+        for _ in range(3):
+            out = norm(gaussian_filter1d(b.normals[some][under.query(line,12)[1]].mean(1),3,axis=0,mode="nearest"))
+            off = worn[near.query(line,200)[1]]-line[:,None]
+            high = (off*out[:,None]).sum(2)
+            beside = np.linalg.norm(off-high[:,:,None]*out[:,None],axis=2)
+            high = np.where(beside<2*scale,high,-99).max(1)
+            line = line+out*gaussian_filter1d(np.where(high>-99,high+lift,0),2,mode="nearest")[:,None]*free
+        return line,out
+
     skull = anchors["head"][0]
     reach = (b.who["height"]-neck[2])/20.2
     home = np.array([0,neck[1]-1.5*reach,b.who["height"]-11*reach])
@@ -1058,7 +1073,15 @@ def tailor(w,b,j,head,names):
             if "on" in part and part["on"] not in anchors: raise Problem("wear.panels.on","Attach to "+", ".join(anchors))
             bind = trunk
             joint = anchors[part["on"]][0] if "on" in part else None
-            cut_panel(p*scale,*(np.linalg.norm(np.diff(flat,axis=k),axis=2)*scale for k in (1,0)),joint,piece,np.broadcast_to(u,(h,l)),pin,False)
+            p,sizes = p*scale,[np.linalg.norm(np.diff(flat,axis=k),axis=2)*scale for k in (1,0)]
+            if "press" in piece:
+                # A strap is pulled snug over whatever is worn there, from one end to the other.
+                line,out = snug(gaussian_filter1d(p.mean(0),2,axis=0,mode="nearest"),np.clip(np.minimum(u,1-u)*width/6,0,1)[:,None],max(.2,cloth(piece).get("thickness",.14)+.9-piece["press"]))
+                aside = norm(np.cross(out,np.gradient(line,axis=0)))
+                aside *= np.sign((aside*(p[-1]-p[0])).sum())
+                p = line+(y-y.mean())[:,:,None]*scale*aside
+                sizes[0] = np.broadcast_to(.97*np.linalg.norm(np.diff(p,axis=1),axis=2).mean(0),sizes[0].shape)
+            cut_panel(p,*sizes,joint,piece,np.broadcast_to(u,(h,l)),pin,False)
         if partner: raise Problem("wear.panels.sew","Give each seam twice. Missing a partner for "+", ".join(partner))
         if "span" in q:
             from .drape import mantle

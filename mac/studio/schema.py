@@ -784,7 +784,7 @@ CLOTH_PANEL = record(dict(around={**several(WORD),"minItems":2,"description":"Wr
 GARMENT = {"anyOf":[WORD,record({
     "size":{**POSITIVE,"description":"Finished circumference in cm. Omit to measure the wearer."},
     "wet":{**UNIT,"description":"Water held in cloth from dry to soaked. Adds weight, darkens the dye and softens the folds."},
-    "press":{**CM,"description":"Depth in cm a strap presses into the cloth below it. Try 0.5."},
+    "press":{**CM,"description":"Makes a panel with a path a strap, pulled snug over whatever is worn there, and says how many cm it sinks into that. Try 0.5."},
     "gathers":{**several(UNIT),"description":"Where spare thread folds, in fractions down from the top. Try [0.5,0.9] for the knee and ankle."},
     "hang":{**UNIT,"description":"Least fraction of the width above to keep below."},
     "bare":{"type":"boolean","description":"Wear an open jacket or coat with nothing under it. Otherwise it goes over a tee."},
