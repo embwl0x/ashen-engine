@@ -107,6 +107,9 @@ struct WornRecord { MTLResourceID pictures[wornMost]; float from[wornMost][4], e
 struct Wear { uint64_t set, seen, bind, bones, tone, spare; float middle[2][4]; int kind[4]; };
 static_assert(sizeof(WornRecord) == 8*wornMost + 16*wornMost*(1+wornSteps) + 48*wornSteps + 16 && sizeof(Wear) == 96);
 
+// One stretch of what glows in a mesh: the box round it with its whole sides, and how much of that box is surface.
+struct Glow { simd_float3 middle; simd_float3 side[3]; float share; };
+
 struct Mesh {
     Storage memory;
     id<MTLAccelerationStructure> tree, partition; // poses share the partition of their first draw
@@ -179,6 +182,85 @@ struct Mesh {
             sum += .5*std::hypot(a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]);
         }
         return area = float(sum);
+    }
+    // Where it is, if it glows. A cube, a ball or a straight tube fills its box and is one piece. What bends, branches or
+    // stands apart leaves its box empty, so it is halved until every piece fills its own. The emptiest large one goes first.
+    std::vector<Glow> glowing;
+    const std::vector<Glow> &glows() {
+        if (rest) return rest->glows();
+        if (!glowing.empty()) return glowing;
+        const float *p = static_cast<const float *>(memory.data.contents);
+        const uint32_t *c = corners ? reinterpret_cast<const uint32_t *>(static_cast<const char *>(memory.data.contents) + cornerOffset) : nullptr;
+        auto point = [&](size_t i) { const float *q = p + 3*(c ? c[i] : i); return simd_make_float3(q[0], q[1], q[2]); };
+        struct Piece { std::vector<uint32_t> faces; Glow glow; double empty; simd_double3 centre; };
+        auto fit = [&](Piece &piece) {
+            auto boxed = [&](const simd_float3 *way) {
+                simd_float3 lo = INFINITY, hi = -INFINITY;
+                for (uint32_t f : piece.faces) for (int k = 0; k < 3; ++k) {
+                    const simd_float3 q = point(3*size_t(f)+k), at = {simd_dot(q,way[0]), simd_dot(q,way[1]), simd_dot(q,way[2])};
+                    lo = simd_min(lo,at); hi = simd_max(hi,at);
+                }
+                const simd_float3 m = .5f*(lo+hi), d = hi-lo;
+                piece.glow.middle = way[0]*m.x+way[1]*m.y+way[2]*m.z;
+                for (int k = 0; k < 3; ++k) piece.glow.side[k] = way[k]*d[k];
+                return 2.*(double(d.x)*d.y+double(d.y)*d.z+double(d.z)*d.x);
+            };
+            double all = 0, spread[6] = {};
+            simd_double3 sum = 0;
+            for (int pass = 0; pass < 2; ++pass) {
+                for (uint32_t f : piece.faces) {
+                    const simd_float3 q[3] = {point(3*size_t(f)), point(3*size_t(f)+1), point(3*size_t(f)+2)};
+                    const double size = .5*simd_length(simd_cross(q[1]-q[0],q[2]-q[0]));
+                    if (!pass) { all += size; sum += simd_double((q[0]+q[1]+q[2])/3.f)*size; continue; }
+                    for (const simd_float3 &one : q) {
+                        const simd_double3 d = simd_double(one)-piece.centre;
+                        const double way[6] = {d.x*d.x, d.y*d.y, d.z*d.z, d.x*d.y, d.y*d.z, d.z*d.x};
+                        for (int k = 0; k < 6; ++k) spread[k] += size*way[k];
+                    }
+                }
+                if (!pass) piece.centre = all > 0 ? sum/all : simd_double3{};
+            }
+            const simd_float3 plain[3] = {{1,0,0}, {0,1,0}, {0,0,1}};
+            double box = boxed(plain);
+            if (all < .24*box && piece.faces.size() > 1) {
+                // The ways it spreads, by turning one pair of axes after the other until none lean.
+                double m[3][3] = {{spread[0],spread[3],spread[5]}, {spread[3],spread[1],spread[4]}, {spread[5],spread[4],spread[2]}};
+                simd_double3 way[3] = {{1,0,0}, {0,1,0}, {0,0,1}};
+                for (int turn = 0; turn < 24; ++turn) {
+                    const int i = turn%3 == 2 ? 1 : 0, j = turn%3 == 0 ? 1 : 2;
+                    if (std::abs(m[i][j]) < 1e-14*(m[0][0]+m[1][1]+m[2][2])) continue;
+                    const double a = .5*std::atan2(2*m[i][j],m[j][j]-m[i][i]), co = std::cos(a), si = std::sin(a);
+                    for (int k = 0; k < 3; ++k) { const double x = m[k][i], y = m[k][j]; m[k][i] = co*x-si*y; m[k][j] = si*x+co*y; }
+                    for (int k = 0; k < 3; ++k) { const double x = m[i][k], y = m[j][k]; m[i][k] = co*x-si*y; m[j][k] = si*x+co*y; }
+                    const simd_double3 x = way[i], y = way[j];
+                    way[i] = co*x-si*y; way[j] = si*x+co*y;
+                }
+                const Glow was = piece.glow;
+                const simd_float3 leaning[3] = {simd_float(way[0]), simd_float(way[1]), simd_float(way[2])};
+                const double tight = boxed(leaning);
+                if (tight < box) box = tight; else piece.glow = was;
+            }
+            piece.glow.share = box > 0 ? float(all/box) : 0;
+            piece.empty = all < .24*box && piece.faces.size() > 1 ? box-all : 0;
+        };
+        std::vector<Piece> pieces(1);
+        for (uint32_t f = 0; f < (corners ?: count)/3; ++f) pieces[0].faces.push_back(f);
+        fit(pieces[0]);
+        while (pieces.size() < 64) {
+            auto worst = std::max_element(pieces.begin(),pieces.end(),[](const Piece &a, const Piece &b) { return a.empty < b.empty; });
+            if (!(worst->empty > 0)) break;
+            int longest = 0;
+            for (int k = 1; k < 3; ++k) if (simd_length(worst->glow.side[k]) > simd_length(worst->glow.side[longest])) longest = k;
+            const simd_float3 way = worst->glow.side[longest], centre = simd_float(worst->centre);
+            Piece left, right;
+            for (uint32_t f : worst->faces) (simd_dot((point(3*size_t(f))+point(3*size_t(f)+1)+point(3*size_t(f)+2))/3.f-centre,way) < 0 ? left : right).faces.push_back(f);
+            if (left.faces.empty() || right.faces.empty()) { worst->empty = 0; continue; }
+            fit(left); fit(right);
+            *worst = std::move(left);
+            pieces.push_back(std::move(right));
+        }
+        for (Piece &piece : pieces) glowing.push_back(piece.glow);
+        return glowing;
     }
 };
 
@@ -1660,20 +1742,23 @@ struct CoreRenderer {
         for (NSUInteger i=0;i<count;++i) {
             auto &o = pose[i];
             if (o.turn[7]<=0 || (cast[i]&Untraced) || o.smoke) continue;
-            auto &m = order[i]->shared();
-            m.bounds();
-            auto lo = m.low, hi = m.high;
-            simd_float3 span, centre;
-            for (int k=0;k<3;++k) {
-                const float *a = o.place+4*k;
-                simd_float3 row = {a[0],a[1],a[2]};
-                centre[k] = a[3]+simd_dot(row,(lo+hi)*.5f);
-                span[k] = (hi[k]-lo[k])*std::hypot(o.place[k],o.place[k+4],o.place[k+8]);
+            const simd_float4 ink = {o.albedo[0],o.albedo[1],o.albedo[2],0};
+            auto turned = [&](simd_float3 v) { simd_float3 q; for (int k=0;k<3;++k) q[k] = o.place[4*k]*v.x+o.place[4*k+1]*v.y+o.place[4*k+2]*v.z; return q; };
+            for (const Glow &one : order[i]->glows()) {
+                const simd_float3 centre = turned(one.middle)+simd_make_float3(o.place[3],o.place[7],o.place[11]);
+                simd_float3 side[3];
+                float span[3];
+                int a = 0;
+                for (int k=0;k<3;++k) { side[k] = turned(one.side[k]); span[k] = simd_length(side[k]); if (span[k]>span[a]) a = k; }
+                const float area = .14f*(span[0]*span[1]+span[1]*span[2]+span[2]*span[0])*std::min(1.f,2*one.share);
+                if (!(area>0)) continue;
+                // What is far longer than it is wide shines along all of its length, anything else from its middle.
+                const float wide = std::max(span[(a+1)%3],span[(a+2)%3]);
+                const bool tube = span[a]>3*wide;
+                const simd_float3 end = tube ? side[a]*(.5f*(1-wide/span[a])) : simd_float3{};
+                bulbs.push_back({simd_make_float4(centre-end,tube ? std::min(std::sqrt(area),.65f*wide) : std::sqrt(area)),simd_make_float4(centre+end,float(i+1)),
+                                 ink*(o.turn[7]*area),{0,0,0,-1}});
             }
-            float area = .14f*(span.x*span.y+span.y*span.z+span.z*span.x);
-            simd_float4 ink = {o.albedo[0],o.albedo[1],o.albedo[2],0};
-            if (area>0) bulbs.push_back({simd_make_float4(centre,std::sqrt(area)),simd_make_float4(centre,float(i+1)),
-                                         ink*(o.turn[7]*area),{0,0,0,-1}});
         }
         std::vector<float> now(view+52,view+67);
         now.insert(now.end(),view+84,view+92);

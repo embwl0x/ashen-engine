@@ -27,6 +27,7 @@ from threading import RLock
 from types import SimpleNamespace
 
 import moderngl as gl
+from weakref import WeakKeyDictionary
 import numpy as np
 from PIL import Image
 
@@ -175,6 +176,39 @@ def _lamp_sample(at, looks):
     return u, ball
 
 
+def _shining(mesh, known=WeakKeyDictionary()):
+    """Where a mesh shines from: the middle and the three whole sides of a box round each piece, and how much of that box is
+    surface. What bends, branches or stands apart is halved until every piece fills its box. Core.mm says the same on Metal."""
+    if mesh in known: return known[mesh]
+    p = np.asarray(mesh.positions, float).reshape(-1,3)
+    corners = getattr(mesh,"corners",None)
+    q = p[np.asarray(corners).reshape(-1,3)] if corners is not None and len(corners) else p[:len(p)//3*3].reshape(-1,3,3)
+    size = .5*np.linalg.norm(np.cross(q[:,1]-q[:,0],q[:,2]-q[:,0]),axis=1)
+    def fit(some):
+        def boxed(way):
+            at = q[some].reshape(-1,3)@way.T
+            lo,hi = at.min(0),at.max(0)
+            d = hi-lo
+            return 2*(d[0]*d[1]+d[1]*d[2]+d[2]*d[0]),(lo+hi)/2@way,way*d[:,None]
+        area = size[some].sum()
+        middle = (q[some].mean(1)*size[some,None]).sum(0)/area if area else np.zeros(3)
+        box = boxed(np.eye(3))
+        if area<.24*box[0] and len(some)>1:
+            off = q[some]-middle
+            box = min(box,boxed(np.linalg.eigh(np.einsum("f,fki,fkj->ij",size[some],off,off))[1].T),key=lambda b: b[0])
+        return some,middle,box,area/box[0] if box[0] else 0,box[0]-area if area<.24*box[0] and len(some)>1 else 0
+    pieces = [fit(np.arange(len(q)))]
+    while len(pieces)<64:
+        i = max(range(len(pieces)),key=lambda k: pieces[k][4])
+        some,middle,box,share,empty = pieces[i]
+        if not empty: break
+        left = (q[some].mean(1)-middle)@max(box[2],key=np.linalg.norm)<0
+        if left.all() or not left.any(): pieces[i] = some,middle,box,share,0
+        else: pieces[i:i+1] = fit(some[left]),fit(some[~left])
+    known[mesh] = [(box[1],box[2],share) for _,_,box,share,_ in pieces]
+    return known[mesh]
+
+
 def _town_lamps(scene):
     """The lamps a town throws light with and the dozen that matter to each cell of its plan, as rows of the sky's texture."""
     lamps = np.reshape(getattr(scene,"glows",()),(-1,4,4))
@@ -183,12 +217,15 @@ def _town_lamps(scene):
     for o in scene.objects:
         glow = getattr(getattr(o,"material",None),"emission",0)
         if not glow or not getattr(o,"traced",True) or hasattr(o,"records"): continue
-        # As much light as the sides of its box would send. Metal reads the same box.
-        p = np.asarray(o.mesh.positions)
-        lo,hi = p.min(0),p.max(0)
-        x,y,z = (hi-lo)*np.linalg.norm(o.transform,axis=0)
-        area,mid = .14*(x*y+y*z+z*x),o.position+o.transform@((lo+hi)/2)
-        more.append(((*mid,area**.5),(*mid,0),(*(np.array(o.material.linear_rgb())*glow*area),0),(0,0,0,-1)))
+        for mid,sides,share in _shining(o.mesh):
+            sides,mid = sides@o.transform.T,o.position+o.transform@mid
+            x,y,z = span = np.linalg.norm(sides,axis=1)
+            area = .14*(x*y+y*z+z*x)*min(1,2*share)
+            _,wide,long = np.sort(span)
+            # What is far longer than it is wide shines along all of its length, anything else from its middle.
+            tube = long>3*wide
+            end = sides[span.argmax()]*.5*(1-wide/long) if tube else np.zeros(3)
+            more.append(((*(mid-end),min(area**.5,.65*wide) if tube else area**.5),(*(mid+end),0),(*(np.array(o.material.linear_rgb())*glow*area),0),(0,0,0,-1)))
     lamps = np.concatenate((lamps,np.reshape(more,(-1,4,4))))
     lamps = lamps[lamps[:,2,:3].any(1)]
     if not len(lamps): return ()
