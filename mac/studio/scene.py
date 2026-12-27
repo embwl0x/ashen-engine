@@ -712,14 +712,20 @@ class Shot:
         return self.focused(scene, whole_view(scene, self.lens(camera)), word, time)
 
     def air(self, key, time, wind):
-        """The wind as a figure feels it, in its own frame, and what tells where the scene carries it."""
+        """The wind as a figure feels it, in its own frame, and what tells where the scene carries it and, as `carry.wind`, what it feels at any time."""
+        changes = {k:v for k,v in self.data.get("tracks",{}).items() if k in ("light.wind","world.wind","world.like")}
         if key not in self.carriers:
-            self.carriers[key] = ways.carrier(self,key)
+            carry = self.carriers[key] = ways.carrier(self,key)
+            def blows(t):
+                if not changes: return wind
+                p = pose(dict(self.data,objects={},tracks=changes),min(t,self.data["duration"]),weather=True)
+                return p.get("state",p["light"]).get("wind",[0.,0.])
+            carry.wind = lambda t: np.linalg.solve(carry(t)[0],[*blows(t),0.])
         carry = self.carriers[key]
         if keys := self.data.get("tracks",{}).get("light.wind") or self.data.get("tracks",{}).get("world.wind"):
             from .bones import blown
             wind = blown(lambda t: sample(keys,t,self.data.get("ease")=="smooth"),time)
-        return np.linalg.solve(carry(time)[0],[*wind,0.]) if any(wind) else None, carry if carry.moves else None
+        return np.linalg.solve(carry(time)[0],[*wind,0.]) if any(wind) else None, carry if carry.moves or changes else None
 
     def company(self, key, item, state, wind):
         """The people of a crowd, dressed for the weather."""
