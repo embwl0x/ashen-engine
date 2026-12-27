@@ -172,7 +172,7 @@ FLOW = dict(
               *[["lamp",0,e*5.98,.28,.08,.73,.99] for e in (-1,1)]]),
     boat=dict(speed=2,gap=43,often=1,wide=1.4,seats=[[0,-1,0,180]],hull=[[-.46,-2],[.46,-2],[.69,-1],[.56,1.4],[0,2.6],[-.56,1.4],[-.69,-1]],
               boxes=[["#855135",0,y,1.08,.29,.41,.48] for y in (-1,.1,.95)]),
-    cart=dict(speed=1.5,gap=51,stands=.5,wide=1.8,wheels=[[x,-.19,.59] for x in (-.79,.79)],
+    cart=dict(speed=1.5,gap=51,stands=.5,wide=1.8,long=4.7,wheels=[[x,-.19,.59] for x in (-.79,.79)],
               boxes=[["#845634",0,0,1.39,2.1,.57,.69],["#31291e",0,-.19,1.82,.12,.53,.65],
                      *[["#865535",x,.95,.078,3.42,.52,.61] for x in (-.44,.44)],
                      *[[c,e*.65,0,.08,2.14,z,z+.131] for e in (-1,1) for z,c in zip([.69,.84,.99],["#90582c","#a56935","#a46a40"])],
@@ -180,7 +180,8 @@ FLOW = dict(
                      *[["#976039",0,e*1.02,1.28,.08,z,z+.131] for e in (-1,1) for z in (.69,.84,.99)],
                      *[["#3c3630",x,-1.08,.061,.04,.56,1.13] for x in (-.51,.51)]]),
     # `often` is a vehicle's share of what drives through a street and `stands` of what is parked there, when nobody says.
-    # Those with a motor are as many as the town has of them, and each keeps to streets that are wide enough.
+    # Those with a motor are as many as the town has of them, and each keeps to streets that are wide enough. `long` is the
+    # kerb it takes up, two metres when nobody says.
     scooter=dict(speed=5,gap=42,often=3,stands=2,motor=True,wide=.7,seats=[[0,-.26,.77,180]],hold=[.3,1.0],pedals=[.17,.25,.002,4],who=dict(like="street",carry=[]),paint=["#a33c33","#dcd6c8","#2f5d62","#23262b","#c98f35","#7d8f86","#31476b"],
               wheels=[[0,-.58,.23,.1],[0,.62,.23,.1]],
               tubes=[[[0,-.5,.27],[0,0,.22],[0,.3,.24]],[[0,.62,.23],[0,.5,.55],[0,.37,.98]],[[-.32,.29,1.01],[-.15,.36,1.0],[.15,.36,1.0],[.32,.29,1.01]]],
@@ -191,10 +192,10 @@ FLOW = dict(
                       ["paint",[.34,.62,.13,.44],[.42,.62,.12,.4],[.48,.6,.06,.2]],
                       ["#d8d3c8",[.9,.4,.16,.12],[.97,.42,.22,.2],[1.06,.4,.17,.15],[1.09,.38,.08,.08]]],
               boxes=[["lamp",0,.525,.11,.025,.94,1.02],["lamp",0,-.9,.13,.03,.55,.6]]),
-    car=dict(speed=4,gap=60,often=1.1,stands=1.1,motor=True,wide=1.95,car=STREET,paint=list(PAINTS)),
+    car=dict(speed=4,gap=60,often=1.1,stands=1.1,motor=True,wide=1.95,long=4.9,car=STREET,paint=list(PAINTS)),
     taxi=dict(speed=3,gap=70,often=.5,motor=True,wide=1.9,car="taxi",paint=["#f0a51e"]),
     van=dict(speed=4,gap=90,often=.4,motor=True,wide=1.96,car="van",paint=["#f7f5ed","#a2abb6","#14264d"]),
-    delivery=dict(speed=0,gap=60,stands=.5,motor=True,wide=1.96,car="van",hours=[5,20],paint=["#f7f5ed","#a2abb6"],seats=[[.55,-3.15,0,75]],do="idle",
+    delivery=dict(speed=0,gap=60,stands=.5,motor=True,wide=1.96,car="van",hours=[5,20],paint=["#f7f5ed","#a2abb6"],long=8,seats=[[.62,-3.62,0,214]],do="idle",
               boxes=[["#b48a58",-.35,-2.75,.52,.4,0,.36],["#a67c4c",-.3,-2.72,.4,.34,.36,.63],["#c29a68",.24,-2.7,.42,.38,0,.31]]),
     bicycle=dict(speed=4,gap=38,often=2,stands=2,wide=.6,seats=[[0,-.24,.88,180]],hold=[.16,1.04],pedals=[0,.33,.16,4],who=dict(like="street",carry=[]),wheels=[[0,y,.35] for y in (-.57,.57)],
               tubes=[[[0,-.57,.35],[0,-.24,.82],[0,.39,.84],[0,0,.33],[0,-.57,.35]],
@@ -350,8 +351,13 @@ def usual(b,s,density,seed,priority):
             for k in set(kinds): lanes.setdefault((k,pace),[]).append((length,q,start[kinds==k],waits,own,die[kinds==k]))
         others = [cKDTree(q[:,:2]) for name,_,q,*_ in b.tracks if name!=label]
         n = int(length[-1]/6.5*min(1,density))
-        for i,k in enumerate(deal("stands",stands+.35,n) if stands else ()):
-            at = (i+.5+r.uniform(-.2,.2))/n*length[-1]
+        parked,end = deal("stands",stands+.35,n) if stands else (),0
+        for i,(k,off) in enumerate(zip(parked,r.uniform(-.2,.2,len(parked)))):
+            # Nothing stands in what is before it, nor in whoever unloads that.
+            long = FLOW[k].get("long",2)
+            at = max((i+.5+off)/n*length[-1],end+long/2)
+            if at+long/2>length[-1]: break
+            end = at+long/2+.3
             q = p.copy()
             q[:,:2] -= left*(half-FLOW[k].get("wide",1)/2-.1)
             if any(tree.query([np.interp(at,length,x) for x in q[:,:2].T])[0]<half+3 for tree in others): continue
