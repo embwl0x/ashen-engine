@@ -621,9 +621,8 @@ def house(b,seed,s,xy,turn,z,sight):
                         if len(profile)>1:
                             # Under a low storey it hangs flatter and reaches less far, so that heads stay clear of it and the sign in sight.
                             top,lip = profile[0][0],min(z for z,_ in profile)
-                            over = max(top,2.18/h)
-                            flat = min(1,max(.1,over*h-1.98)/h/(top-lip))
-                            profile = [(over-(top-z)*flat,m*(.4+.6*flat) if i else m) for i,(z,m) in enumerate(profile)]
+                            flat = min(1,max(.1,top*h-1.82)/h/(top-lip))       # the floor lies a step above the pavement
+                            profile = [(top-(top-z)*flat,m*(.4+.6*flat) if i else m) for i,(z,m) in enumerate(profile)]
                         for pos,axis,face,l,size,tint in zip(place,u,v,width,.64+.42*dice(2)[keep],dice(3)[keep]):
                             if len(profile)<2: raise ValueError("Give sag a profile with at least two points")
                             (a,y),(c,t) = profile[:2]
