@@ -573,6 +573,9 @@ def streets(mesh,density,seed,cold,wind):
     return mine[density,seed][1]
 
 
+BROAD = 1.85                                 # metres of a pavement round a block that are walked on
+
+
 def strolling(mesh,density,seed,cold,wind,blocks=None,among=()):
     """Each set of four lamp posts gives one block. Stay between the trees and the shop fronts. Blocks gives the one of each person."""
     posts = next(group for k,group in mesh.street if k=="posts")
@@ -596,7 +599,7 @@ def strolling(mesh,density,seed,cold,wind,blocks=None,among=()):
     angle = np.repeat(90*(corners%4),2)
     spot = np.tile([[half+1.35,half,0],[half+.38,half+1.42,0]],(len(corners),1))
     talk = np.column_stack((np.einsum("nij,nj->ni",ways.spin(angle),spot),angle+np.tile([215,35],len(corners))))
-    item = dict(count=n,path=path+[path[0]],width=1.85,seed=seed)
+    item = dict(count=n,path=path+[path[0]],width=BROAD,seed=seed)
     if cold: item["who"] = "winter"
     return Crowd(item,(offset,talk),wind,among=among)
 

@@ -1,4 +1,5 @@
 """Moving vehicles and walkers on the same centre lines as the paving."""
+from copy import copy
 from functools import lru_cache
 import numpy as np
 from scipy.interpolate import PchipInterpolator
@@ -64,15 +65,16 @@ def wheel(scene,i,kind,metres,path,eye=(0,0,0),fov=45):
     car.lights = lights(kind)
     place = car.records[:,:12].reshape(-1,3,4)
     first = len(scene.objects)
-    drawn(scene,car.known_as or getattr(one,"owner",None) or f"car{i}",getattr(one,"owner",None),[kind],np.zeros(len(place),int),place[:,:,3].copy(),place[:,:,:3].copy(),
+    parts = drawn(scene,car.known_as or getattr(one,"owner",None) or f"car{i}",getattr(one,"owner",None),[kind],np.zeros(len(place),int),place[:,:,3].copy(),place[:,:,:3].copy(),
           car.records[:,24:27],np.arange(len(place)),np.full(len(place),float(metres)),eye,fov,car.material.tag,car.casts_shadow,bool(getattr(scene,"daylight",0)))
-    body = scene.objects.pop(first)
-    car.mesh,car.reach = body.mesh,body.reach
-    car.traced = bool(getattr(scene,"daylight",0))
-    scene.objects[i] = car
     if not hasattr(scene,"drivers"):
         scene.drivers = []
     scene.drivers.append((car,path))
+    # The thing itself becomes the first body. Copies seen from further off have one of their own among the parts.
+    body,car = scene.objects.pop(first),car.subset(parts[0][1])
+    car.mesh,car.reach = body.mesh,body.reach
+    car.traced = bool(getattr(scene,"daylight",0))
+    scene.objects[i] = car
     return car
 
 
@@ -423,51 +425,72 @@ def busiest(b):
 
 @lru_cache(maxsize=6)
 def walkers(mesh,density,seed,cold,wind):
-    """Everybody of the busiest hour, on which pavement each walks and which number each has there."""
-    from .crowd import Crowd,road,streets,strolling
+    """Everybody of the busiest hour, crowd by crowd, with the pavement each walks on and the number each has there. Those
+    of a grid who are only on their way have none."""
+    from .crowd import BROAD,Crowd,road,streets,strolling
     rng = np.random.default_rng(seed)
     counts,room = np.ceil(busiest(mesh)*density),frontage(mesh)[1]/1.35       # no more than have room to walk
     for i,(_,_,beside,*_) in enumerate(mesh.walks if mesh.lines else ()):
         if beside is not None: counts[i] += max(0,counts[beside]-room[beside])       # the rest step down into the road
     counts = np.minimum(counts,room).astype(int)
     n = counts.sum()
-    if not n: return
+    if not n and mesh.lines: return ()
     own = np.repeat(np.arange(len(counts)),counts)
     die = ((np.arange(n)-np.repeat(np.cumsum(counts)-counts,counts))*GOLD+.37)%1
     waiting = lingering(mesh,density,seed,cold,wind)
     among = [waiting[0]] if waiting else []
-    if not mesh.lines: return strolling(mesh,1,seed,cold,wind,own,[*among,streets(mesh,density,seed,cold,wind)]),own,die
-    item = dict(**mesh.walkers,count=int(n),seed=seed)
-    if cold and "cast" not in item: item.setdefault("who","winter")
-    lanes,own_side = [],np.random.default_rng([seed,71]).uniform(-.17,.17,n)
-    first,rows,posts = 0,np.zeros((n,7)),[]
-    for i,((p,room,*_,broad),count) in enumerate(zip(mesh.walks,counts)):
-        if count:
-            files = list(road(p,broad,count,rng))
-            for ids,q,d,a,start,sign,closed in files:
+    # The files of each pavement: who walks in it, its line, how far along that each begins and which way he goes.
+    files,crowds,side = [],[],lambda n: np.random.default_rng([seed,71]).uniform(-.17,.17,n)
+    if mesh.lines:
+        item = dict(**mesh.walkers,count=int(n),seed=seed)
+        if cold and "cast" not in item: item.setdefault("who","winter")
+        lanes,own_side,first = [],side(n),0
+        for i,((p,room,*_,broad),count) in enumerate(zip(mesh.walks,counts)):
+            if not count: continue
+            found = list(road(p,broad,count,rng))
+            for ids,q,d,a,start,sign,closed in found:
                 # Anywhere there is room, so that they bunch and leave gaps and do not queue.
                 slots = max(len(ids),int(d[-1]/.95))
                 start = (np.sort(rng.choice(slots,len(ids),replace=False))+.5+rng.uniform(-.05,.05,len(ids)))*d[-1]/slots
                 way = np.full(len(ids),sign)
-                if len(files)==1 and room:
+                if len(found)==1 and room:
                     # Where only one has room they still come from both ends, and keep to their right.
                     way = np.where(rng.random(len(ids))<.5,1,-1)
                     own_side[first+ids] -= .1
                 lanes.extend((first+ids[way==s],q,d,a,start[way==s],s,closed) for s in (1,-1) if (way==s).any())
-                across = np.stack((np.cos(a),np.sin(a)),1)
-                shift = (q[0,:2]-p[0,:2])@across[0]
-                rows[first+ids] = np.column_stack((np.full(len(ids),i),start,way,np.full(len(ids),d[-1]),
-                                                   np.full(len(ids),shift),shift+way*own_side[first+ids],np.full(len(ids),broad/2)))
-            if waiting:
-                u = np.arange(0,d[-1],.25)
-                far,k = cKDTree(np.stack([np.interp(u,d,v) for v in q[:,:2].T],1)).query(waiting[0].base[:,:2],distance_upper_bound=3)
-                for spot,k in zip(waiting[0].base[far<3,:2],k[far<3]):
-                    side = (spot-[np.interp(u[k],d,v) for v in q[:,:2].T])@[np.interp(u[k],d,v) for v in across.T]
-                    posts.append((i,u[k]/d[-1],shift+side))
+                files.append((i,p,broad,first+ids,q,d,a,start,way))
             first += count
-    people = Crowd(item,wind=wind,files=lanes,among=among)
-    people.aside = passing(people.speed,rows,np.reshape(posts,(-1,3)))
-    return people,own,die
+        crowds = [(Crowd(item,wind=wind,files=lanes,among=among),own,die)]
+    else:
+        # Round the blocks of a grid go those on their way and those who come for the shops, on the same pavement.
+        out = copy(streets(mesh,density,seed,cold,wind))
+        crowds,first,centres = [(out,None,None)],0,blocks(mesh)[0]*[1,1,0]
+        if n: crowds.append((strolling(mesh,1,seed,cold,wind,own,[*among,out]),own,die))
+        for people,*_ in crowds:
+            at,middle = cKDTree(centres).query(people.offset*[1,1,0])[1],np.mean([q for _,q,*_ in people.lanes],0)
+            for ids,q,d,a,start,sign,_ in people.lanes:
+                for i in np.unique(at[ids]):
+                    mine = at[ids]==i
+                    files.append((i,middle+centres[i],BROAD,first+ids[mine],q+centres[i],d,a,start[mine],np.full(mine.sum(),sign)))
+            first += people.count
+        own_side = side(first)
+    rows,posts = np.tile([len(counts),0,0,1.,0,0,0],(first,1)),[]            # whoever is in no file stays as he is
+    for i,p,broad,ids,q,d,a,start,way in files:
+        across = np.stack((np.cos(a),np.sin(a)),1)
+        shift = (q[0,:2]-p[0,:2])@across[0]
+        full = np.ones(len(ids))
+        rows[ids] = np.column_stack((i*full,start,way,d[-1]*full,shift*full,shift+way*own_side[ids],broad/2*full))
+        if waiting:
+            u = np.arange(0,d[-1],.25)
+            far,k = cKDTree(np.stack([np.interp(u,d,v) for v in q[:,:2].T],1)).query(waiting[0].base[:,:2],distance_upper_bound=3)
+            for spot,k in zip(waiting[0].base[far<3,:2],k[far<3]):
+                beside = (spot-[np.interp(u[k],d,v) for v in q[:,:2].T])@[np.interp(u[k],d,v) for v in across.T]
+                posts.append((i,u[k]/d[-1],shift+beside))
+    law,first = lru_cache(maxsize=4)(passing(np.concatenate([c.speed for c,*_ in crowds]),rows,np.reshape(posts,(-1,3)))),0
+    for people,*_ in crowds:
+        people.aside = lambda t,mine=slice(first,first+people.count): law(t)[mine]
+        first += people.count
+    return crowds
 
 
 def passing(speed,rows,posts):
@@ -541,7 +564,6 @@ def lingering(mesh,density,seed,cold,wind):
 
 
 def pavement(scene,host,t,name,seed,eye,fov,pixels=1080):
-    from .crowd import streets
     state = getattr(scene,"world",{})
     share,guests = state.get("people",1),state.get("guests",state.get("people",1))
     if getattr(scene,"still",False) or not (share or guests) or not host.mesh.lines and not any(k=="posts" for k,_ in host.mesh.street): return
@@ -550,13 +572,10 @@ def pavement(scene,host,t,name,seed,eye,fov,pixels=1080):
     def show(people,label,there):
         if people is not None and np.any(there>0): scene.objects.extend(people.draw(t,label,eye,host.transform[None],np.asarray(host.position)[None],None,
                                                       host.casts_shadow,host.material.tag,True,fov,pixels,there))
-    if not host.mesh.lines:
-        if share: show(streets(host.mesh,np.ceil(share),seed,*weather),name,share/np.ceil(share))
-        if not len(host.mesh.draws): return
     town,hour = host.mesh,state.get("hour",19)
-    if made:=walkers(town,many,seed,*weather):
-        people,own,die = made
-        show(people,name if town.lines else name+".guests",die<(stir(town,hour,share,guests)/np.maximum(1e-9,busiest(town)*many))[own])
+    for people,own,die in walkers(town,many,seed,*weather):
+        if own is None: show(people,name,share/many)
+        else: show(people,name if town.lines else name+".guests",die<(stir(town,hour,share,guests)/np.maximum(1e-9,busiest(town)*many))[own])
     if made:=lingering(town,many,seed,*weather):
         people,own,number = made
         show(people,name+".lingering",number<guests*full(hour,*town.draws[own,5:7].T))
@@ -638,12 +657,13 @@ def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
             cars.owner,cars.known_as = name,f"{name}.flow{i}.{j}"
             cars.records[:,30] = -20
             scene.objects.append(cars)
-    loop = mesh.size-16
+    loop,height = mesh.size-16,mesh.street_z or (lambda q: 0)
     lost = max(0,-getattr(scene,"world",{}).get("years",0))
     if lost and mesh.lanes:
         # The parked cars settle into the verge as the tyres go down.
         x,y = np.meshgrid(mesh.roads,mesh.roads[:-1]+mesh.pitch*.41)
         p = np.column_stack((x.ravel()+6.55,y.ravel(),np.full(x.size,-.14*min(1,lost/9))))
+        p[:,2] += height(p[:,:2])
         kinds = STREET[:5]
         drawn(scene,f"{name}.parked",name,kinds,np.arange(len(p))%len(kinds),p@host.transform.T+host.position,host.transform@turns([0,0,1],.13*np.sin(p[:,1])),
               np.tile(pigment("#6d6652"),(len(p),1)),np.arange(len(p)),np.zeros(len(p)),eye,fov,traced=daylight)
@@ -656,6 +676,7 @@ def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
         travel = start if lost else start+way*t*10.5
         along = (travel+loop/2)%loop-loop/2
         at = np.column_stack((np.where(east,along,fixed),np.where(east,fixed,along),np.full(len(east),.015)))
+        at[:,2] += height(at[:,:2])
         ids = np.arange(len(at))+len(at)*np.floor((travel+loop/2)/loop).astype(int)
         if lost:
             at[:,2] -= .14*min(1,lost/9)

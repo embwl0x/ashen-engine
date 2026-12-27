@@ -1164,25 +1164,27 @@ def pairs(p,n,far,shift,fine):
     # The storeys of a tower share their width and the houses of a street their height. Go along what tells them apart.
     ways = [swept(0),swept(1)]
     cost = [np.bincount(runs[sort],count,runs[-1]+1) for sort,count in ways]
-    out = []
+    found = [np.zeros((2,0),int)]
     for k,(sort,count) in enumerate(ways):
         count = np.where((cost[k]<cost[1-k]) if k else (cost[0]<=cost[1]),1,0)[runs[sort]]*count
-        i = np.repeat(np.arange(len(sort)),count)
-        j = i+1+np.arange(len(i))-np.repeat(np.cumsum(count)-count,count)
-        out.append((sort[i],sort[j]))
-    i,j = np.concatenate(out,1)
-    meet = ((low[i]<high[j])&(low[j]<high[i])).all(1)
-    i,j = i[meet],j[meet]
-    for own in (0,1):                                 # and no edge of either has the two on different sides
-        edge = flat[(i,j)[own]]
-        edge = np.roll(edge,-1,1)-edge
-        out = np.stack((-edge[...,1],edge[...,0]),2)/np.maximum(np.linalg.norm(edge,axis=2,keepdims=True),1e-9)
-        s,t = (np.einsum("nvk,nek->nev",flat[k],out) for k in (i,j))
-        apart = (s.max(2)<t.min(2)+2*fine)|(t.max(2)<s.min(2)+2*fine)
-        meet = ~(apart&(np.linalg.norm(edge,axis=2)>1e-6)).any(1)
-        i,j = i[meet],j[meet]
-    i,j = order[i],order[j]
-    return np.stack((np.minimum(i,j),np.maximum(i,j)))
+        # All the paving of a town lies in one plane. A million at a time, so that a large town needs no more room than a small one.
+        for some in np.split(np.arange(len(sort)),np.flatnonzero(np.diff(np.cumsum(count)>>20))+1):
+            many = count[some]
+            i = np.repeat(some,many)
+            j = i+1+np.arange(len(i))-np.repeat(np.cumsum(many)-many,many)
+            i,j = sort[i],sort[j]
+            meet = ((low[i]<high[j])&(low[j]<high[i])).all(1)
+            i,j = i[meet],j[meet]
+            for own in (0,1):                         # and no edge of either has the two on different sides
+                edge = flat[(i,j)[own]]
+                edge = np.roll(edge,-1,1)-edge
+                out = np.stack((-edge[...,1],edge[...,0]),2)/np.maximum(np.linalg.norm(edge,axis=2,keepdims=True),1e-9)
+                u,v = (np.einsum("nvk,nek->nev",flat[k],out) for k in (i,j))
+                apart = (u.max(2)<v.min(2)+2*fine)|(v.max(2)<u.min(2)+2*fine)
+                meet = ~(apart&(np.linalg.norm(edge,axis=2)>1e-6)).any(1)
+                i,j = i[meet],j[meet]
+            found.append(np.sort((order[i],order[j]),0))
+    return np.concatenate(found,1)
 
 
 def join(parts,reserve=()):
@@ -1500,7 +1502,7 @@ def terrain(town,models,ground=None):
     if ground is None and isinstance(town,dict): ground = town.get("ground")
     if callable(ground): return ground
     for key in reversed(models):
-        if (ground is None and hasattr(models[key],"at") and hasattr(models[key],"axes") or
+        if (ground is None and hasattr(models[key],"at") or
             ground is models[key] or isinstance(ground,str) and key==ground): return key
     if ground is not None: raise ValueError("Add the ground first, then give its name or use ground=lambda x,y: .1*x")
 
@@ -1536,7 +1538,7 @@ def city(size=None,height=None,seed=0,traffic=1,wet=False,snow=False,square=Fals
     if "years" in rule and rule.keys()<={"years"}: rule.update(TOWNS["city"])
     # The street stays put. Age the stone in the shader and let the new trees grow in place.
     if rule.get("years",0)<0: rule["years"] = -1
-    if ground and not callable(ground) and hasattr(ground[0],"axes"):
+    if ground and not callable(ground) and hasattr(ground[0],"at"):
         origin = landing(*ground)
         if lens: lens = tuple(lens[0]-origin),lens[1]
         if ground[0].sea is not None: rule["water"] = float(ground[0].sea*ground[2][-1]+ground[1][-1]-origin[-1])
@@ -1689,6 +1691,9 @@ def paths(size,s):
     if "streets" in s: return s["streets"]
     count = s.get("radial",0)
     rows = s.get("rows",1)
+    many,word = (count,"radial") if count else (rows,"rows")
+    room = max(1,int(size*(np.pi if count else 1)/s.get("width",6)))                 # side by side, at the rim for those that leave the middle
+    if many>room: raise ValueError(f"{many} streets do not fit in {size:g} m. Use {word}={room} or fewer, or a larger size")
     lines = {}
     for i in range(count or rows):
         a = i*2*np.pi/(count or 1)
@@ -1912,7 +1917,7 @@ def plots(b,s,lines,edits,ground,seed,size):
     width,step,walk = s.get("width",6),s.get("spacing",11),s.get("kerb",1.35)
     if not growing and "years" in s:
         s["abandoned" if s["years"]<0 else "age"] = min(1,abs(s["years"])/50)
-    surveyed = ground and hasattr(ground[0],"axes")
+    surveyed = ground and hasattr(ground[0],"at")                # a tile of terrain has a grid as well, but nothing to ask between its points
     if ground:
         mesh,offset,matrix,tile = ground
         if surveyed: mesh,top,faces = refine(mesh,offset,matrix,size)
@@ -2760,7 +2765,7 @@ def survey(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,mo
     r = np.random.default_rng(seed)
     b = Blocks(models={k:q for k,*q in models})
     origin = np.zeros(3)
-    if ground and not callable(ground) and hasattr(ground[0],"axes"):
+    if ground and not callable(ground) and hasattr(ground[0],"at"):
         origin = landing(*ground)
         ground = ground[0],tuple(ground[1]-origin),*ground[2:]
     lines = None if "reasons" in s else paths(size,s) if s and not s.get("grid") else None
@@ -3005,7 +3010,7 @@ def drive(scene,host,t,name,seed,eye,fov,pixels=1080):
     mesh = host.mesh
     host.position = host.position+host.transform@mesh.origin
     town = Town(host)
-    host.block,host.corner,host.lane,host.pitch,host.plan = town.block,town.corner,town.lane,town.pitch,town.plan
+    host.block,host.corner,host.lane,host.pitch,host.plan,host.house = town.block,town.corner,town.lane,town.pitch,town.plan,town.house
     scene.towns = {**getattr(scene,"towns",{}),name:town}
     way = host.transform@mesh.origin
     if np.hypot(*way[:2])>1:
@@ -3048,7 +3053,6 @@ def drive(scene,host,t,name,seed,eye,fov,pixels=1080):
             for part in staff(places).draw(t,name,eye,host.transform[None],np.asarray(host.position)[None],None,host.casts_shadow,host.material.tag,True,fov,pixels):
                 part.known_as += f".{shop}"
                 scene.objects.append(part)
-    if not getattr(scene,"still",False): ride(scene,host,t,name,town,daylight,eye,fov,pixels)
     if mesh.street_z:
         for group in scene.objects[first:]:
             if not hasattr(group,"records") or not group.count: continue
@@ -3056,3 +3060,4 @@ def drive(scene,host,t,name,seed,eye,fov,pixels=1080):
             dz = mesh.street_z(((at-host.position)@host.transform)[:,:2])
             at += dz[:,None]*host.transform[:,2]
             group.low,group.high = (at-group.reach[:,None]).min(0),(at+group.reach[:,None]).max(0)
+    if not getattr(scene,"still",False): ride(scene,host,t,name,town,daylight,eye,fov,pixels)
