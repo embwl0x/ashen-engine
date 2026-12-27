@@ -1729,7 +1729,10 @@ def city(size=None,height=None,seed=0,traffic=None,wet=False,snow=False,square=F
     size = size or rule.get("size",120 if town is not None else 720)
     town = once(survey,size,height or rule.get("height",190),seed,traffic,wet or rule.get("wet",False),snow,square,
                 changes,settlement,ground,models)
-    if bare: return town.bare()
+    if bare:
+        mesh = town.bare()
+        mesh.share = share
+        return mesh
     way = np.zeros((0,4)) if passage is None else journey(passage)
     return town.cut(lens,int((state or {}).get("hour",19)),share,way)
 

@@ -642,6 +642,15 @@ class Shot:
         camera = p["camera"] if view=="camera" else p["views"][view]
         return self.flights[view](time)["eye"] if "fly" in camera else camera["eye"]
 
+    def view_at(self,p,time,raw=False):
+        view = self.interval(time)[0]
+        camera = dict(p["camera"] if view=="camera" else p["views"][view])
+        if camera.pop("fly", None) and not raw:
+            turn = camera.get("roll", 0)
+            camera.update(self.flights[view](time))
+            camera["roll"] += turn
+        return camera
+
     def frame(self, time, frozen=None, raw=False, still=False):
         """The scene and the camera at a time. With `still` only the camera counts, and what is only written down is not made."""
         p = pose(self.data, time, weather=True)
@@ -660,12 +669,7 @@ class Shot:
         scene.outdoors = "world" in p
         wind = scene.wind
         scene.lamps = [glow(**{k:v[k] for k in v if k!="show"}) for v in p.get("lamps",{}).values()]
-        view = self.interval(time)[0]
-        camera = dict(p["camera"] if view=="camera" else p["views"][view])
-        if camera.pop("fly", None) and not raw:
-            turn = camera.get("roll", 0)
-            camera.update(self.flights[view](time))
-            camera["roll"] += turn
+        camera = self.view_at(p,time,raw)
         focus = camera.pop("focus",None)
         word = focus if isinstance(focus,str) else None
         scene.focus_m = None if word else focus or None      # false keeps everything sharp

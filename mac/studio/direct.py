@@ -677,6 +677,8 @@ class Stage:
             raise Problem("toward",f"Add {key} before the crowd")
         self.aimed = self.aimed or self.view
         parts = crowd.draw(self.t,name,self.view.eye,np.eye(3)[None],np.zeros((1,3)),target,shadow,tag,fov=self.view.fov,pixels=getattr(self,"pixels",1080),aim=self.view.target)
+        if getattr(self.scene,"still",False):
+            self.scene.crowds = {**getattr(self.scene,"crowds",{}),name:(crowd,parts[0].whole[:crowd.present.sum()])}
         for i,part in enumerate(parts):
             key = part.known_as if i else name
             if key in self.meshes: raise ValueError(f"Duplicate object name {key}")

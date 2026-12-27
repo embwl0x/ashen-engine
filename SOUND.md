@@ -83,10 +83,10 @@ Give a word, combine words or fill in just the fields you care about. The first 
 | `cinematic`, `ambient`, `tension` | Full orchestra, slow open fifths, or a fast string pulse |
 | `auto` | A blend from the seed and any known night, town, snow, storm or fast cuts. Adds accents at likely cuts. |
 | `astra` | The fixed [Tidal Engine](ASTRA.md) score. Use 17.5 seconds and its default seed of 633 for the original. |
-| `effects` | Only the cues, parts, speech and clips you give |
+| `effects` | Scene sound, cues, parts, speech and clips without a score |
 | `off` | Silence, including Python shots with a score. Omit all other audio options. |
 
-A shot without sound settings is silent unless its world adds wind or rain. These cues can be missing from a dry run. An explicit `wind` or `rain` replaces that sound. By default `score` uses `auto` and `sound` uses `cinematic`. Giving parts, cues, dialogue or clips alone selects `effects`. Name a soundtrack to play music with them. Set `--music` and `--effects` from 0 to 2. Both default to 1.
+A shot without sound settings is silent unless its world adds wind or rain. These cues can be missing from a dry run. With `--soundtrack auto` or any soundtrack except `off`, the camera hears passing vehicles, distant traffic, nearby steps, crowd voices, breaking surf and falls, with more wind above the street. Check `plan.sound.cues` in a dry run, set `--effects` for the whole layer or give a cue of the same kind to replace it (zero gain silences it), including `wind` and `rain`. By default `score` uses `auto` and `sound` uses `cinematic`. Giving parts, cues, dialogue or clips alone selects `effects`. Name a soundtrack to play music with them. Set `--music` and `--effects` from 0 to 2. Both default to 1.
 
 ### Give the film its own theme
 

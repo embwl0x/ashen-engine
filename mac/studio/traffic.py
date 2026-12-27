@@ -97,6 +97,24 @@ def beams(scene,lamps,at,turn):
     scene.glows = [*getattr(scene,"glows",()),*rows.reshape(-1,4,4)]
 
 
+def open_lanes(town,paths,fixed,east):
+    roads = [[],[]]
+    for path in paths:
+        p = (np.asarray(path)-town.origin) @ town.turn
+        for axis in (0,1):
+            a = p[:,axis]
+            if len(a)>1:
+                a = a[:-1][abs(np.diff(a))<=abs(np.diff(p[:,1-axis]))]
+            roads[axis].extend(a)
+    keep = np.ones(len(fixed),bool)
+    for axis,a in enumerate(roads):
+        if a:
+            values = np.unique(fixed[east==axis])
+            held = values[(abs(values[:,None]-a)<2.45).any(1)]
+            keep &= (east!=axis)|~np.isin(fixed,held)
+    return keep
+
+
 def reserve(scene):
     if getattr(scene,"world",{}).get("years",0)<0: return
     solar = getattr(scene,"daylight",0)
@@ -114,21 +132,8 @@ def reserve(scene):
     # Keep the lane clear for the whole shot, including the approach to a turn.
     dark = set()
     for town in getattr(scene,"towns",{}).values():
-        roads = [[],[]]
-        for _,path in scene.drivers:
-            p = (np.asarray(path)-town.origin) @ town.turn
-            for axis in (0,1):
-                a = p[:,axis]
-                if len(a)>1:
-                    a = a[:-1][abs(np.diff(a))<=abs(np.diff(p[:,1-axis]))]
-                roads[axis].extend(a)
         for parts,fixed,east,lit in town.traffic:
-            keep = np.ones(len(fixed),bool)
-            for axis,a in enumerate(roads):
-                if a:
-                    values = np.unique(fixed[east==axis])
-                    held = values[(abs(values[:,None]-a)<2.45).any(1)]
-                    keep &= (east!=axis)|~np.isin(fixed,held)
+            keep = open_lanes(town,(path for _,path in scene.drivers),fixed,east)
             if not keep.all():
                 for j,rows in parts: scene.objects[j] = scene.objects[j].subset(keep[rows])
                 dark.update(lit+2*k+j for k in np.flatnonzero(~keep) for j in (0,1))
@@ -683,63 +688,103 @@ def unmet(scene,host,places):
     return ~met(rows,at[None],np.array([0.,1.]),(.35,.35,.35,1.9))
 
 
-def pavement(scene,host,t,name,seed,eye,fov,pixels=1080):
+def on_foot(scene,host,name,seed):
     state = getattr(scene,"world",{})
     share,guests = state.get("people",1),state.get("guests",state.get("people",1))
     if getattr(scene,"still",False) or not (share or guests) or not host.mesh.lines and not any(k=="posts" for k,_ in host.mesh.street): return
     weather = state.get("temperature",20)<9,tuple(state.get("wind",(0,0)))
     many = np.ceil(max(share,guests))
-    def show(people,label,there):
-        if people is not None and np.any(there>0): scene.objects.extend(people.draw(t,label,eye,host.transform[None],np.asarray(host.position)[None],None,
-                                                      host.casts_shadow,host.material.tag,True,fov,pixels,there))
     town,hour = host.mesh,state.get("hour",19)
     for people,own,die in walkers(town,many,seed,*weather):
-        if own is None: show(people,name,share/many)
-        else: show(people,name if town.lines else name+".guests",die<(stir(town,hour,share,guests)/np.maximum(1e-9,busiest(town)*many))[own])
+        if own is None: yield (people,name,share/many)
+        else: yield (people,name if town.lines else name+".guests",die<(stir(town,hour,share,guests)/np.maximum(1e-9,busiest(town)*many))[own])
     if made:=lingering(town,many,seed,*weather):
         people,own,number = made
-        show(people,name+".lingering",(number<guests*full(hour,*town.draws[own,5:7].T))&unmet(scene,host,people.base))
+        yield (people,name+".lingering",(number<guests*full(hour,*town.draws[own,5:7].T))&unmet(scene,host,people.base))
 
 
-def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
+def pavement(scene,host,t,name,seed,eye,fov,pixels=1080):
+    for people,label,there in on_foot(scene,host,name,seed):
+        if people is not None and np.any(there>0): scene.objects.extend(people.draw(t,label,eye,host.transform[None],np.asarray(host.position)[None],None,
+                                                      host.casts_shadow,host.material.tag,True,fov,pixels,there))
+
+
+def flowing(scene,host,t,lens,life):
+    """A row for every vehicle, at one moment or a column of moments. Keep the numbers even for those left out."""
     mesh = host.mesh
-    state = getattr(scene,"world",{})
-    share,guests,wheels,hour = state.get("people",1),state.get("guests",1),mesh.share,state.get("hour",19)
-    lens = (np.asarray(eye)-host.position)@host.transform
     if not hasattr(mesh.pavement,"sizes"): mesh.pavement.sizes = [bulk(q[0],q[-1]) for q in mesh.tracks]
-    sizes = mesh.pavement.sizes
     whole = free(scene,host,mesh.tracks,partial(unhurt,mesh.tracks))
     for i,(pieces,speed,paths,riders,rule) in enumerate(mesh.tracks):
-        at,angle,pitch,ids,there = [],[],[],[],[]
-        travel = []
-        size = sizes[i]
+        if not speed and np.ndim(t): continue
+        size = mesh.pavement.sizes[i]
         def clear(rows):
             out = []
             for length,q,start,waits,*lane in paths:
                 p,way = there_at(length,q,gone(length,start,speed,waits,rows[:,:1]),speed,rows[:,None,1:] if lane else None,size[0])
                 out.append(~met(rows,p,norm(way[...,:2]),size))
             return np.concatenate(out)
+        at,way,laps,travel,there = [],[],[],[],[]
         for length,q,start,waits,*lane in paths:
+            along = gone(length,start,speed,waits,t)
+            lap = np.floor((start+t*speed)/length[-1])
+            p,delta = there_at(length,q,along,speed,lens if lane else None,size[0])
+            at.append(p)
+            way.append(delta)
+            laps.append(lap)
+            travel.append((along-start+length[-1]*lap)*np.sign(speed))
             if lane:
                 own,die = lane
-                life = stir(mesh.pavement,hour,share,guests)[own].sum()/max(1e-9,2*busiest(mesh.pavement)[own].sum())
-                there.extend(die<((life if speed else 1) if wheels is None else wheels)*(full(hour,rule["hours"][0],(rule["hours"][1]-rule["hours"][0])%24 or 24)>0 if "hours" in rule else 1))
-            else: there.extend(np.ones(len(start),bool))
-            along = gone(length,start,speed,waits,t)
-            travel.extend((along-start+length[-1]*np.floor((start+t*speed)/length[-1]))*np.sign(speed))
-            p,delta = there_at(length,q,along,speed,lens if lane else None,size[0])
-            at.extend(p)
-            angle.extend(np.arctan2(-delta[:,0],delta[:,1]))
-            pitch.extend(np.arctan2(delta[:,2],np.linalg.norm(delta[:,:2],axis=1)))
-            ids.extend(np.floor((start+t*speed)/length[-1]))
-        turn = turns([0,0,1],angle)@turns([1,0,0],pitch)
-        at = np.array(at)@host.transform.T+host.position
-        turn = host.transform@turn
-        ids = np.arange(len(at))+len(at)*np.array(ids,int)
-        there = np.array(there,bool)
-        there &= free(scene,host,paths,clear)&(True if whole is True else whole[i])
-        if not there.any(): continue
-        at,turn,ids,travel,number = at[there],turn[there],ids[there],np.array(travel)[there],np.flatnonzero(there)*3+i
+                there.append(die<life(own,rule,speed))
+            else: there.append(np.ones_like(along,bool))
+        keep = np.concatenate(there,-1)&free(scene,host,paths,clear)&(True if whole is True else whole[i])
+        if keep.any():
+            yield i,np.concatenate(at,-2)@host.transform.T+host.position,np.concatenate(way,-2),np.concatenate(laps,-1),np.concatenate(travel,-1),keep
+
+
+def activity(mesh,state):
+    hour = state.get("hour",19)
+    busy = busiest(mesh.pavement)
+    now = stir(mesh.pavement,hour,state.get("people",1),state.get("guests",1))
+    def life(own,rule,speed):
+        share = mesh.share
+        if share is None: share = now[own].sum()/max(1e-9,2*busy[own].sum()) if speed else 1
+        if "hours" in rule:
+            start,end = rule["hours"]
+            share *= full(hour,start,(end-start)%24 or 24)>0
+        return share
+    return life
+
+
+def grid(mesh,east,way,fixed,start,t):
+    loop = mesh.size-16
+    travel = start+way*t*10.5
+    along = (travel+loop/2)%loop-loop/2
+    p = np.stack(np.broadcast_arrays(np.where(east,along,fixed),np.where(east,fixed,along),.015),-1)
+    if mesh.street_z: p[...,2] += mesh.street_z(p.reshape(-1,3)[:,:2]).reshape(along.shape)
+    return p,travel,np.floor((travel+loop/2)/loop).astype(int)
+
+
+def clear_lane(scene,host,group):
+    car,east,way,fixed,start,*_ = group
+    kinds = [[*STREET,"taxi"],["van"],["bus"]][car]
+    def clear(rows):
+        p,_,_ = grid(host.mesh,east,way,fixed,start,rows[:,:1])
+        return ~met(rows,p,np.stack((way*east,way*(1-east)),1),np.max([girth(k) for k in kinds],0))
+    return free(scene,host,group,clear)
+
+
+def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
+    mesh = host.mesh
+    state = getattr(scene,"world",{})
+    lens = (np.asarray(eye)-host.position)@host.transform
+    life = activity(mesh,state) if mesh.tracks else None
+    for i,at,delta,laps,travel,there in flowing(scene,host,t,lens,life):
+        pieces,speed,_,riders,rule = mesh.tracks[i]
+        angle = np.arctan2(-delta[:,0],delta[:,1])
+        pitch = np.arctan2(delta[:,2],np.linalg.norm(delta[:,:2],axis=1))
+        turn = host.transform@(turns([0,0,1],angle)@turns([1,0,0],pitch))
+        ids = np.arange(len(at))+len(at)*laps.astype(int)
+        at,turn,ids,travel,number = at[there],turn[there],ids[there],travel[there],np.flatnonzero(there)*3+i
         if daylight and speed and any("lamp" in box for box in rule.get("boxes",())): beams(scene,(.7,.7,.04,.64,.04,.8),at,turn)
         if "car" in rule:
             kinds = rule["car"] if isinstance(rule["car"],list) else [rule["car"]]
@@ -764,7 +809,7 @@ def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
             cars.owner,cars.known_as = name,f"{name}.flow{i}.{j}"
             cars.records[:,30] = -20
             scene.objects.append(cars)
-    loop,height = mesh.size-16,mesh.street_z or (lambda q: 0)
+    height = mesh.street_z or (lambda q: 0)
     lost = max(0,-getattr(scene,"world",{}).get("years",0))
     if lost and mesh.lanes:
         # The parked cars settle into the verge as the tyres go down.
@@ -782,18 +827,8 @@ def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
             keep = (np.arange(len(start))*.618034+.37)%1<density
             if not keep.any(): continue
             east,way,fixed,start,paint,turn,own = (a[keep] for a in (east,way,fixed,start,paint,turn,own))
-        def clear(rows):
-            _,east,way,fixed,start,*_ = group
-            along = (start+way*rows[:,:1]*10.5+loop/2)%loop-loop/2
-            p = np.stack(np.broadcast_arrays(np.where(east,along,fixed),np.where(east,fixed,along),.015),-1)
-            p[...,2] += height(p.reshape(-1,3)[:,:2]).reshape(along.shape) if mesh.street_z else 0
-            size = np.max([girth(k) for k in kinds],0)
-            return ~met(rows,p,np.stack((way*east,way*(1-east)),1),size)
-        travel = start if lost else start+way*t*10.5
-        along = (travel+loop/2)%loop-loop/2
-        at = np.column_stack((np.where(east,along,fixed),np.where(east,fixed,along),np.full(len(east),.015)))
-        at[:,2] += height(at[:,:2])
-        ids = np.arange(len(at))+len(at)*np.floor((travel+loop/2)/loop).astype(int)
+        at,travel,laps = grid(mesh,east,way,fixed,start,0 if lost else t)
+        ids = np.arange(len(at))+len(at)*laps
         if lost:
             at[:,2] -= .14*min(1,lost/9)
             turn = turn@turns([0,0,1],.17*np.sin(start))
@@ -803,7 +838,7 @@ def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
         yellow = np.array([np.allclose(c,pigment("#ffb52e"),atol=1e-4) for c in paint])
         which = np.where(yellow,len(kinds)-1,np.floor(nth*GOLD*7%1*max(1,len(kinds)-1)).astype(int)) if car==0 else nth*0
         if not lost:
-            keep = np.ones(len(start),bool)&np.broadcast_to(free(scene,host,group,clear),len(group[1]))[own]
+            keep = np.ones(len(start),bool)&np.broadcast_to(clear_lane(scene,host,group),len(group[1]))[own]
             if not keep.any(): continue
             at,turn,paint,ids,travel,which,fixed,east = (a[keep] for a in (at,turn,paint,ids,travel,which,fixed,east))
         parts = drawn(scene,f"{name}.cars{car}",name,kinds,which,at,turn,paint,ids,abs(travel),eye,fov,host.material.tag,host.casts_shadow,daylight)
