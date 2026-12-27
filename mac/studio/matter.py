@@ -196,20 +196,22 @@ def rgb(c):
     return (np.array(list(bytes.fromhex(c[1:])))/255)**2.2
 
 
-def recipe(value,cover=0,wear=0):
-    """The number of a material, the same in all processes of a command. Whatever is made with it hangs on that number."""
+def recipe(value,cover=0,wear=0,told=False):
+    """The number of a material, the same in all processes of a command. Whatever is made with it hangs on that number.
+    One that is told with each thing it covers lies in the table only while that is drawn. Any other stays there."""
     guessed.update(guesses(value))
     # A material that wears all through a film takes 256 steps, each finer than the eye tells apart.
-    return hangs(numbered,json.dumps(value,sort_keys=True),cover,round(wear*256)/256)
+    return hangs(numbered,json.dumps(value,sort_keys=True),cover,round(wear*256)/256,told)
 
 
-def numbered(key,cover,wear):
+def numbered(key,cover,wear,told):
     i,row = _recipe(key,cover,wear)
-    if i not in active or recipes[i]!=row:
+    if i not in active or recipes[i]!=row or not told and i not in inner:
         with shelf:
             recipes.extend([None]*(i+1-len(recipes)))
             recipes[i] = row
             active.add(i)
+            if not told: inner.add(i)
             changes[0] += 1
     return i
 
@@ -260,8 +262,8 @@ def invented(key):
     return d
 
 
-# A plain town still needs the paving stone and its grout.
-active,changes = {2,13},[1]
+# A plain town still needs the paving stone and its grout. The inner ones may be in the points of a mesh, where no draw tells them.
+active,inner,changes = {2,13},set(),[1]
 recipes = [(DEFAULT,0,0)]+[(DEFAULT|d,0,0) for d in ROWS.values()]
 
 

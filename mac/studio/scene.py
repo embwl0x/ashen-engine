@@ -50,8 +50,8 @@ class Surface(Material):
                 if getattr(self,key) is not None:
                     validate(getattr(self,key), MATERIAL[key], key)
             from .matter import recipe
-            cover = recipe(self.top) if self.top else 0
-            object.__setattr__(self, "matter", 32+recipe(self.made,cover,self.wear))
+            cover = recipe(self.top,told=True) if self.top else 0
+            object.__setattr__(self, "matter", 32+recipe(self.made,cover,self.wear,True))
         if not (0<=self.transmission<=1 and 0<=self.brush<=1 and 0<=self.thickness<=.255):
             raise Problem("material","Use transmission and brush in 0..1, thickness in 0..0.255 metres")
 
