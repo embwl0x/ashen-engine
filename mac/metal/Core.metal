@@ -1904,35 +1904,48 @@ WHOLE inline CoreMet firstHit(float3 from, float3 dir, CoreWorld sceneAS, const 
 }
 
 #if ASHEN_DAY
-// Pick a light by power softened by distance, even in a street of windows. `then` leads to where rays see this place.
+// Pick lights by power softened by distance, even in a street of windows. To weigh what one would bring costs next to
+// nothing and to ask whether it is in sight costs a ray, so many are weighed for each that is asked, and the ray goes to
+// one of them by what it would bring here. `then` leads to where rays see this place.
 inline float3 neighbourhood(float3 p, float3 then, float3 n, float2 dice, const device CoreLamp *tree,
-                             CoreWorld world, const device CoreObject *mesh) {
-    float chance = 1.f, u = dice.x;
-    CoreLamp lamp = tree[0];
-    while (lamp.to.w<0.f) {
-        // How near each half comes, not how far its middle is. Else what glows right here is seldom asked, and then far too bright.
-        float3 a = max(abs(lamp.from.xyz-p)-lamp.to.xyz,0.f), b = max(abs(lamp.energy.xyz-p)-lamp.aim.xyz,0.f);
-        float x = lamp.from.w/(.04f+dot(a,a)), y = lamp.energy.w/(.04f+dot(b,b));
-        float cut = clamp(x/max(1.e-12f,x+y),.01f,.99f);
-        bool right = u>=cut;
-        float keep = right ? 1.f-cut : cut;
-        u = (right ? u-cut : u)/keep;
-        chance *= keep;
-        lamp = tree[uint(-lamp.to.w)+uint(right)];
+                             CoreWorld world, const device CoreObject *mesh, int many) {
+    float3 brings = 0, q = 0;
+    float all = 0.f, of = 0.f;
+    for (int i=0;i<many;++i) {
+        float chance = 1.f, u = (float(i)+fract(dice.x*float(many)+float(i)*.7548777f))/float(many);
+        CoreLamp lamp = tree[0];
+        while (lamp.to.w<0.f) {
+            // How near each half comes, not how far its middle is. Else what glows right here is seldom asked, and then far too bright.
+            float3 a = max(abs(lamp.from.xyz-p)-lamp.to.xyz,0.f), b = max(abs(lamp.energy.xyz-p)-lamp.aim.xyz,0.f);
+            float x = lamp.from.w/(.04f+dot(a,a)), y = lamp.energy.w/(.04f+dot(b,b));
+            float cut = clamp(x/max(1.e-12f,x+y),.01f,.99f);
+            bool right = u>=cut;
+            float keep = right ? 1.f-cut : cut;
+            u = (right ? u-cut : u)/keep;
+            chance *= keep;
+            lamp = tree[uint(-lamp.to.w)+uint(right)];
+        }
+        float d2;
+        float3 at = lampPoint(lamp,p,u,fract(dice.y+float(i)*.5698403f),d2), d = (at-p)*rsqrt(max(1.e-10f,dot(at-p,at-p)));
+        float cosine = saturate(dot(n,d));
+        if (cosine<=0.f) continue;
+        if (lamp.to.w>0.f) d2 += lamp.from.w*lamp.from.w;
+        float3 one = lampLight(lamp,d,d2)*(cosine/chance);
+        float weight = dot(one,float3(.3f,.5f,.2f));
+        if (!(weight>0.f)) continue;
+        all += weight;
+        // Each choice needs a number that knows nothing of what is chosen from.
+        if (studioHash(float3(dice*877.f,float(i)+3.f))*all<weight) { brings = one/weight; q = at; of = lamp.to.w; }
     }
-    float d2;
-    float3 q = lampPoint(lamp,p,u,dice.y,d2), d = (q-p)*rsqrt(max(1.e-10f,dot(q-p,q-p)));
-    float cosine = saturate(dot(n,d));
-    if (cosine<=0.f) return 0;
+    if (all<=0.f) return 0;
     float3 share = 1;
-    if (lamp.to.w>0.f) {
+    if (of>0.f) {
         const float3 way = q-p-then;                     // the light stays where it is
         const float far = length(way);
         auto hit = firstHit(p+then,way/max(far,1.e-6f),world,mesh,false,.0006f,share);
-        if (hit.type!=intersection_type::none && hit.distance<far && hit.geometry_id+1!=uint(lamp.to.w)) return 0;
-        d2 += lamp.from.w*lamp.from.w;
+        if (hit.type!=intersection_type::none && hit.distance<far && hit.geometry_id+1!=uint(of)) return 0;
     } else share = emitterRay(p+then,q,world,mesh);
-    return share*lampLight(lamp,d,d2)*(cosine/max(1.e-8f,chance));
+    return share*brings*(all/float(many));
 }
 
 // Round the plane much more finely than its two long axes. In particular, a thin
@@ -1972,96 +1985,114 @@ kernel void coreIndirect(Layers surface [[texture(0)]],
     uint2 p = min(cell*grid.z+grid.xy,uint2(view.viewportAndFlags.xy)-1);
     float4 hit = layer(surface,p);
     float3 sum = 0;
-    if (hit.w!=0 && dot(hit.xyz,hit.xyz)>.8f) {
+    // A pane sees by itself, at every dot of the picture.
+    if (hit.w>0.f && dot(hit.xyz,hit.xyz)>.8f) {
         float2 ndc = (float2(p)+.5f)/view.viewportAndFlags.xy*float2(2,-2)+float2(-1,1);
         float4 at = view.inverseCamera*float4(ndc,0,1);
         float3 eye = view.eyeAndPlane.xyz, n = normalize(hit.xyz);
         float3 from = eye+normalize(at.xyz-eye*at.w)*(abs(hit.w)+layer(face,p).w);
-        const float3 seen = normalize(from-eye);
         const float4 gone = view.adaptation.z==0.f ? layer(back,p) : 0.f;
         const float3 then = gone.xyz+gone.w*n;
-        if (hit.w<0.f) {
-            from += then+n*max(.001f,length(from)*.00001f);
-            float3 dir = reflect(seen,n), share = 1;
-            CoreMet met = firstHit(from,dir,world,mesh,true,.0006f,share);
-            if (met.type == intersection_type::none) sum = coreDaySky(dir,view,true);
-            else {
-                const device CoreObject &o = mesh[met.geometry_id];
-                CoreHit wall = coreHit(o,met.primitive_id,met.triangle_barycentric_coord);
-                float3 point = from+dir*met.distance;
-                float3 normal = dot(wall.normal,dir)>0.f ? -wall.normal : wall.normal;
-                sum = wall.albedo*(o.turn[1].w+coreDaylight(point,normal,corePlainSun(point+normal*.003f,view,shadow),view));
+        float focal = length(float3(view.camera[0].y,view.camera[1].y,view.camera[2].y))*view.viewportAndFlags.y;
+        float pixel = hit.w*2.f/focal;
+        if (view.adaptation.z>0.f) {
+            int start = route(view)+5;
+            float4 a = skyRow(view,start);
+            pixel = INFINITY;
+            for (int j=1;j<int(view.adaptation.z)-5;++j) {
+                float4 b = skyRow(view,start+j);
+                float3 d = b.xyz-a.xyz;
+                float u = saturate(dot(from-a.xyz,d)/max(1.e-9f,dot(d,d)));
+                pixel = min(pixel,distance(from,a.xyz+u*d)*min(a.w,b.w));
+                a = b;
             }
-        } else {
-            float focal = length(float3(view.camera[0].y,view.camera[1].y,view.camera[2].y))*view.viewportAndFlags.y;
-            float pixel = hit.w*2.f/focal;
-            if (view.adaptation.z>0.f) {
-                int start = route(view)+5;
-                float4 a = skyRow(view,start);
-                pixel = INFINITY;
-                for (int j=1;j<int(view.adaptation.z)-5;++j) {
-                    float4 b = skyRow(view,start+j);
-                    float3 d = b.xyz-a.xyz;
-                    float u = saturate(dot(from-a.xyz,d)/max(1.e-9f,dot(d,d)));
-                    pixel = min(pixel,distance(from,a.xyz+u*d)*min(a.w,b.w));
-                    a = b;
-                }
-            }
-            float step = exp2(floor(log2(max(max(.00025f,length(from)*1.e-7f),pixel*3.f))));
-            float2 seed = site(from,n,step,0);
-            float3 sky = 0, lamps = 0;
-            int looks = view.weather.z>0 ? int(view.weather.z) : ASHEN_FOLIAGE || step>.03125f ? 1 : view.room.z<0.f ? 3 : max3(abs(n.x),abs(n.y),abs(n.z))>.999f ? 20 : 9;
-            float rank = view.adaptation.z>0.f ? view.shutter.z : 0.f;
-            const int bulbs = 12;
-            if (view.adaptation.z>0.f) looks = min(looks,3);
-            if (view.room.z<0) for (int j=0;j<bulbs;++j) {
-                float2 u = coreScatter(seed+9.f,float(j)+rank*bulbs);
-                lamps += neighbourhood(from,then,n,float2((j+u.x)/bulbs,u.y),tree,world,mesh)/bulbs;
-            }
-            for (int k=0;k<looks;++k) {
-                float3 q = from+then, m = n, share = 1, light = 0, glow = 0;
-                float2 other = seed;
-                for (int j=0;j<2;++j) {
-                    float2 u = coreScatter(other,j ? 0.f : float(k)+rank*looks);
-                    if (!j) u.x = (float(k)+u.x)/float(looks);
-                    float phi = 6.2831853f*u.y;
-                    float3 x = brushAxis(m), d = m*sqrt(1.f-u.x)+sqrt(u.x)*(cos(phi)*x+sin(phi)*cross(m,x));
-                    CoreMet met = firstHit(q,d,world,mesh,false,.0005f,share);
-                    if (met.type==intersection_type::none) {
-                        if (view.room.w>0) light += share*coreDaySky(d,view)*(view.sunlightAndAmbient.w/.39f)*smoothstep(-.12f,.04f,d.z);
-                        break;
-                    }
-                    const device CoreObject &o = mesh[met.geometry_id];
-                    CoreHit s = coreHit(o,met.primitive_id,met.triangle_barycentric_coord);
-                    float3 finish = coreFinish(o,s.corner.x);
-                    float metal = finish.z<0.f || o.finish.z<0.f ? 0.f : finish.y;
-                    m = dot(s.normal,d)>0.f ? -s.normal : s.normal;
-                    q += d*met.distance;
-#if ASHEN_AMONG
-                    if (o.paint) {
-                        CoreLook look = coreStruck(o,met.primitive_id,met.triangle_barycentric_coord,.05f*met.distance);
-                        s.albedo *= look.color;
-                        metal = look.metal;
-                        if (j) light += share*look.glow; else sky += share*look.glow/float(looks);
-                    }
-#endif
-                    share *= saturate(s.albedo)*((.64f+.32f*smoothstep(0.f,.38f,met.distance))*(1.f-metal));
-                    if (!j) other = site(q,m,step*2.f,1); else q += m*.001f;
-                    float3 beam = view.room.w>0 ? coreBeam(q,view) : view.directionAndPower.w*view.sunlightAndAmbient.xyz;
-                    float3 sun = view.directionAndPower.xyz;
-                    float cosine = dot(m,sun);
-                    if (cosine>0 && any(beam>0.f)) {
-                        light += share*beam*cosine*emitterRay(q,q+sun*20000.f,world,mesh);
-                    }
-                    if (view.room.z<0) glow += share*neighbourhood(q,0.f,m,coreScatter(other,float(j)+5.f),tree,world,mesh);
-                }
-                sky += light/float(looks);
-                lamps += glow/(float(looks)*(1.f+dot(glow,float3(.3f,.5f,.2f))));
-            }
-            sum = sky+lamps;
         }
+        float step = exp2(floor(log2(max(max(.00025f,length(from)*1.e-7f),pixel*3.f))));
+        float2 seed = site(from,n,step,0);
+        float3 sky = 0, lamps = 0;
+        int looks = view.weather.z>0 ? int(view.weather.z) : ASHEN_FOLIAGE || step>.03125f ? 1 : view.room.z<0.f ? 3 : max3(abs(n.x),abs(n.y),abs(n.z))>.999f ? 20 : 9;
+        float rank = view.adaptation.z>0.f ? view.shutter.z : 0.f;
+        const int bulbs = 24;
+        if (view.adaptation.z>0.f) looks = min(looks,3);
+        if (view.room.z<0) for (int j=0;j<bulbs;++j) {
+            float2 u = coreScatter(seed+9.f,float(j)+rank*bulbs);
+            lamps += neighbourhood(from,then,n,float2((j+u.x)/bulbs,u.y),tree,world,mesh,12)/bulbs;
+        }
+        for (int k=0;k<looks;++k) {
+            float3 q = from+then, m = n, share = 1, light = 0, glow = 0;
+            float2 other = seed;
+            for (int j=0;j<2;++j) {
+                float2 u = coreScatter(other,j ? 0.f : float(k)+rank*looks);
+                if (!j) u.x = (float(k)+u.x)/float(looks);
+                float phi = 6.2831853f*u.y;
+                float3 x = brushAxis(m), d = m*sqrt(1.f-u.x)+sqrt(u.x)*(cos(phi)*x+sin(phi)*cross(m,x));
+                CoreMet met = firstHit(q,d,world,mesh,false,.0005f,share);
+                if (met.type==intersection_type::none) {
+                    if (view.room.w>0) light += share*coreDaySky(d,view)*(view.sunlightAndAmbient.w/.39f)*smoothstep(-.12f,.04f,d.z);
+                    break;
+                }
+                const device CoreObject &o = mesh[met.geometry_id];
+                CoreHit s = coreHit(o,met.primitive_id,met.triangle_barycentric_coord);
+                float3 finish = coreFinish(o,s.corner.x);
+                float metal = finish.z<0.f || o.finish.z<0.f ? 0.f : finish.y;
+                m = dot(s.normal,d)>0.f ? -s.normal : s.normal;
+                q += d*met.distance;
+#if ASHEN_AMONG
+                if (o.paint) {
+                    CoreLook look = coreStruck(o,met.primitive_id,met.triangle_barycentric_coord,.05f*met.distance);
+                    s.albedo *= look.color;
+                    metal = look.metal;
+                    if (j) light += share*look.glow; else sky += share*look.glow/float(looks);
+                }
+#endif
+                share *= saturate(s.albedo)*((.64f+.32f*smoothstep(0.f,.38f,met.distance))*(1.f-metal));
+                if (!j) other = site(q,m,step*2.f,1); else q += m*.001f;
+                float3 beam = view.room.w>0 ? coreBeam(q,view) : view.directionAndPower.w*view.sunlightAndAmbient.xyz;
+                float3 sun = view.directionAndPower.xyz;
+                float cosine = dot(m,sun);
+                if (cosine>0 && any(beam>0.f)) {
+                    light += share*beam*cosine*emitterRay(q,q+sun*20000.f,world,mesh);
+                }
+                if (view.room.z<0) glow += share*neighbourhood(q,0.f,m,coreScatter(other,float(j)+5.f),tree,world,mesh,4);
+            }
+            sky += light/float(looks);
+            lamps += glow/(float(looks)*(1.f+dot(glow,float3(.3f,.5f,.2f))));
+        }
+        sum = sky+lamps;
     }
-    incoming.write(float4(min(sum,65504.f),1),cell);
+    incoming.write(float4(min(sum,65504.f),hit.w>=0.f),cell);
+}
+#endif
+
+#if ASHEN_KERNEL
+// What a pane of glass shows from one place in a pixel, along the one way it sends the look on.
+inline float3 mirrored(float2 p, float index, float4 hit, float4 gone, constant CoreView &view, CoreShadow shadow,
+                       CoreWorld world, const device CoreObject *mesh, const device CoreLamp *tree) {
+    const float2 ndc = p/view.viewportAndFlags.xy*float2(2,-2)+float2(-1,1);
+    const float4 at = view.inverseCamera*float4(ndc,0,1);
+    const float3 eye = view.eyeAndPlane.xyz, n = normalize(hit.xyz), seen = normalize(at.xyz-eye*at.w), dir = reflect(seen,n);
+    float3 from = eye+seen*hit.w, share = 1;
+    from += gone.xyz+(gone.w+max(.001f,length(from)*.00001f))*n;
+    CoreMet met = firstHit(from,dir,world,mesh,true,.0006f,share);
+    if (met.type==intersection_type::none) return share*coreDaySky(dir,view,true);
+    const device CoreObject &o = mesh[met.geometry_id];
+    CoreHit wall = coreHit(o,met.primitive_id,met.triangle_barycentric_coord);
+    const float3 point = from+dir*met.distance, normal = dot(wall.normal,dir)>0.f ? -wall.normal : wall.normal;
+    float3 light = o.turn[1].w+coreDaylight(point,normal,corePlainSun(point+normal*.003f,view,shadow),view), glow = 0;
+#if ASHEN_AMONG
+    if (o.paint) {
+        CoreLook look = coreStruck(o,met.primitive_id,met.triangle_barycentric_coord,.002f*met.distance);
+        wall.albedo *= look.color;
+        if (o.paint->way.x>0.f) return share*look.color;
+        glow = look.glow;
+    }
+#endif
+    const int asks = 10;
+    if (view.room.z<0) for (int j=0;j<asks;++j) {
+        const float2 u = coreScatter(floor(p),index+float(4*j)+(view.adaptation.z>0.f ? float(4*asks)*view.shutter.z : 0.f));
+        light += neighbourhood(point+normal*.001f,0.f,normal,float2((float(j)+u.x)/float(asks),u.y),tree,world,mesh,8)/float(asks);
+    }
+    return share*(wall.albedo*light+glow);
 }
 #endif
 #endif
@@ -2446,7 +2477,7 @@ WHOLE inline bool passedBy(CoreLeft left, constant CoreView &view, texture2d<flo
 
 // Reconstruct irradiance along each axis before putting the surface colour back.
 // A dark edge can cross a wall freely. Two walls meeting in a corner stay apart.
-#if ASHEN_DAY && ASHEN_RT
+#if ASHEN_DAY && ASHEN_RT && ASHEN_KERNEL
 kernel void coreGather(constant uint4 &grid [[buffer(0)]],
                        texture2d<float,access::read> direct [[texture(0)]],
                        texture2d<float,access::read> incoming [[texture(1)]],
@@ -2454,7 +2485,12 @@ kernel void coreGather(constant uint4 &grid [[buffer(0)]],
                        Layers face [[texture(3)]],
                        Layers surface [[texture(4)]],
                        texture2d<float,access::write> soft [[texture(5)]],
+                       Layers back [[texture(6)]], CoreShadow shadow [[texture(7)]],
+                       constant CoreView &view [[buffer(1)]], CoreTree placed [[buffer(2)]],
+                       const device CoreObject *mesh [[buffer(3)]], const device CoreLamp *tree [[buffer(5)]],
                        uint2 p [[thread_position_in_grid]]) {
+    CoreQuery search;
+    const CoreWorld world = {placed,&search};
     bool last = grid.w>0;
     uint2 end = uint2(direct.get_width(),direct.get_height())-1;
     uint2 stride = last ? uint2(1,grid.z) : grid.zz, offset = last ? uint2(0,grid.y) : grid.xy;
@@ -2465,16 +2501,45 @@ kernel void coreGather(constant uint4 &grid [[buffer(0)]],
     if (last) samples = surface.get_num_samples();
 #endif
     int2 step = last ? int2(0,1) : int2(1,0);
+    float3 shine = 0, seen = 0;
+    float4 pane = 0, way = 0, bent[2] = {0,0};
     const float3 sharp = out.rgb;
     float2 at = (float2(centre)-float2(offset))/float2(stride);
     float3 sum = 0;
     for (uint k=0;k<samples;++k) {
         float4 here = layer(surface,centre,k);
         if (here.w==0.f) continue;
+        if (here.w<0.f) {
+            if (!last) continue;
+            const float4 own = layer(face,p,k), gone = view.adaptation.z==0.f ? layer(back,p,k) : 0.f;
+            here.w = own.w-here.w;                  // how far off, to the last digit
+            // A bent pane squeezes much of the street into one pixel, so look at it from four places. The pixels beside it say
+            // how it bends.
+            float4 bend[2] = {0,0};
+            for (int a=0;a<2;++a) for (int side=1;side>=-1;side-=2) {
+                const int2 q = int2(p)+side*(a ? int2(0,1) : int2(1,0));
+                if (any(q<0) || any(q>int2(end))) continue;
+                float4 next = layer(surface,uint2(q),k);
+                if (next.w>=0.f || dot(next.xyz,here.xyz)<=.8f) continue;
+                next.w = layer(face,uint2(q),k).w-next.w;
+                if (abs(next.w-here.w)<.015f*here.w) { bend[a] = float(side)*(next-here); break; }
+            }
+            if (any(here!=pane) || any(gone!=way) || any(bend[0]!=bent[0]) || any(bend[1]!=bent[1])) {
+                seen = 0;
+                for (int i=0;i<4;++i) {
+                    const float2 aside = float2(float(i),float((2*i+1)%5))*.25f-.375f;       // no two in one row or column
+                    seen += .25f*mirrored(float2(p)+.5f+aside,float(i),here+aside.x*bend[0]+aside.y*bend[1],gone,view,shadow,world,mesh,tree);
+                }
+            }
+            bent[0] = bend[0]; bent[1] = bend[1];
+            pane = here; way = gone;
+            shine += own.rgb*seen/float(samples);
+            continue;
+        }
         if (any(here!=previous)) {
             previous = here;
-            int count = here.w<0 ? 2 : 10;
-            float width = here.w<0 ? 1.45f : mix(.053f,.023f,smoothstep(.96f,1.f,max3(abs(here.x),abs(here.y),abs(here.z))));
+            const int count = 10;
+            float width = mix(.053f,.023f,smoothstep(.96f,1.f,max3(abs(here.x),abs(here.y),abs(here.z))));
             float mass = 0;
             sum = 0;
             for (int i=-count;i<=count;++i) {
@@ -2493,8 +2558,9 @@ kernel void coreGather(constant uint4 &grid [[buffer(0)]],
         }
         if (last) out.rgb += layer(face,p,k).rgb*sum/float(samples);
     }
-    if (grid.w>1) soft.write(float4(out.rgb-sharp,1),p);
-    output.write(out,p);
+    // A film gathers the light from all around over many looks. What glass shows goes another way than the glass.
+    if (grid.w>1) soft.write(float4(min(out.rgb-sharp,64000.f),1),p);
+    output.write(float4(min(out.rgb+shine,65504.f),out.a),p);
 }
 #endif
 
@@ -5492,12 +5558,24 @@ kernel void coreStrand(array<texture2d<half>,9> way [[texture(9)]], texture2d<fl
     out.write(float4(best.way,best.near,best.name!=0.h),tile);
 }
 
+// A lamp is many times as bright as white, so a sliver of it would fill a whole pixel and its edge would jump from one to the
+// next as it moves. The looks at a pixel are averaged as the eye takes them, with little more to gain past white, and only what
+// spreads in the lens is averaged as light.
+inline float3 seenLight(float3 c, float much) {
+    const float peak = max3(c.r,c.g,c.b)*much, over = peak-1.f;
+    return over>0.f ? c*((1.f+1.2f*over/(over+1.2f))/peak) : c;
+}
+inline float3 litAgain(float3 c, float much) {
+    const float peak = max3(c.r,c.g,c.b)*much, over = peak-1.f;
+    return over>0.f ? c*((1.f+1.2f*over/max(1.2f-over,.012f))/peak) : c;
+}
+
 kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
                        array<texture2d<half>,9> way [[texture(9)]],
                        texture2d<float> reach [[texture(18)]],
                        texture2d<float,access::write> out [[texture(19)]],
                        array<texture2d<float>,9> soft [[texture(20)]], texture2d<float> strands [[texture(29)]],
-                       texture2d_array<float> level [[texture(30)]],
+                       texture2d_array<float> level [[texture(30)]], texture2d<float,access::write> light [[texture(31)]],
                        constant int2 &span [[buffer(0)]], constant CoreView &v [[buffer(1)]],
                        constant float4 *offset [[buffer(2)]], uint2 p [[thread_position_in_grid]]) {
     const float2 size = v.viewportAndFlags.xy, here = float2(p)+.5f;
@@ -5582,7 +5660,8 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
     }
 
     const int count = looks*clamp(int(ceil(max(9.f,2.f*longest)/float(looks))),1,8);
-    float3 sum = 0;
+    const float much = v.weather.w;
+    float3 sum = 0, raw = 0;
     for (int i=0;i<count;++i) {
         int k = i%looks;
         const float time = (fract(.5f+float(i)*.7548777f)-.5f)*l.shutter, a = float(i)*2.3999632f;
@@ -5596,7 +5675,7 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
                 if (all(at-offset[k].xy>=0.f) && all(at-offset[k].xy<size)) s = lookAt(way,k,at,offset,sky); else s.near = 1e9f;
             }
             if (s.name==strand.name && s.near>ground.near && !met) s = lookAt(way,k=now,at=beside,offset,sky);    // it hides what is behind it from this look
-            if (s.near<=strand.near*1.01f) { sum += float3(image[k].read(uint2(at-offset[k].xy)).rgb); continue; }
+            if (s.near<=strand.near*1.01f) { const float3 c = float3(image[k].read(uint2(at-offset[k].xy)).rgb); sum += seenLight(c,much); raw += c; continue; }
         }
         // First what the present look says of this moment and this part of the lens, then the same from look k. That one knows
         // finer edges, but only of what stands there now: an arm may have been elsewhere, and the wall behind it in sight.
@@ -5656,18 +5735,29 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
                 found = clamp(all-round,low*.92f,high*1.08f+.002f)+mix(min(float3(image[now].read(spot).rgb),soft[now].read(spot).rgb),round,even[k]);
             }
         }
-        sum += found;
+        sum += seenLight(found,much);
+        raw += found;
     }
-    out.write(float4(clamp(sum/float(count),0.f,65504.f),alpha),p);
+    out.write(float4(clamp(litAgain(sum/float(count),much),0.f,65504.f),alpha),p);
+    light.write(float4(clamp(raw/float(count),0.f,65504.f),alpha),p);
 }
 
 kernel void coreIntegrate(texture2d<float,access::read> image [[texture(0)]],
                           texture2d<float,access::read_write> mean [[texture(1)]],
-                          constant CoreView &view [[buffer(1)]], uint2 p [[thread_position_in_grid]]) {
+                          texture2d<float,access::read_write> light [[texture(2)]],
+                          constant CoreView &view [[buffer(1)]], constant CoreView &metered [[buffer(2)]],
+                          uint2 p [[thread_position_in_grid]]) {
     float4 c = clamp(image.read(p),0.f,65504.f);
-    if (view.shutter.z > 0.f)
+    const float much = metered.weather.w;
+    float4 all = c;
+    c.rgb = seenLight(c.rgb,much);
+    if (view.shutter.z > 0.f) {
         c = mix(mean.read(p),c,1.f/(view.shutter.z+1.f));
+        all = mix(light.read(p),all,1.f/(view.shutter.z+1.f));
+    }
+    if (view.shutter.z+1.f>=view.shutter.w) c.rgb = clamp(litAgain(c.rgb,much),0.f,65504.f);
     mean.write(c,p);
+    light.write(all,p);
 }
 
 // A log-average meter. Limit the lift so night stays night. It asks for so many places, evenly spread, that a lit window or
@@ -5699,11 +5789,22 @@ kernel void coreHighlights(constant CoreView &view [[buffer(1)]], texture2d<floa
     uint2 limit = uint2(image.get_width(),image.get_height())-1u;
     float3 sum = 0;
     for (uint i=0;i<4;i++) {
-        float3 c = clamp(image.read(min(2u*p+uint2(i&1u,i>>1u),limit)).rgb,0.f,32.f);
+        const uint2 at = uint2((float2(2u*p+uint2(i&1u,i>>1u))+.5f)*(float2(limit+1u)/view.viewportAndFlags.xy));
+        float3 c = clamp(image.read(min(at,limit)).rgb,0.f,32.f);
         float peak = max(c.r,max(c.g,c.b));
         sum += c*(view.room.w>0 ? smoothstep(1.3f,3.6f,peak*view.weather.w) : smoothstep(.40f,1.65f,peak));
     }
     output.write(float4(sum*.25f,1),p);
+}
+
+// Half the size, each place from the sixteen round it. From only the four below, a glow would hop from block to block after a
+// lamp that glides.
+kernel void coreHalve(texture2d<float> from [[texture(0)]], texture2d<float,access::write> to [[texture(1)]],
+                      uint2 p [[thread_position_in_grid]]) {
+    constexpr sampler smooth(coord::normalized, address::clamp_to_edge, filter::linear);
+    const float2 at = (float2(p)+.5f)/float2(to.get_width(),to.get_height()), s = .75f/float2(from.get_width(),from.get_height());
+    to.write(.25f*(from.sample(smooth,at+s)+from.sample(smooth,at-s)+
+                   from.sample(smooth,at+float2(s.x,-s.y))+from.sample(smooth,at+float2(-s.x,s.y))),p);
 }
 
 inline float3 filmFinish(float3 c, constant CoreView &view, texture2d<float,access::read> image,

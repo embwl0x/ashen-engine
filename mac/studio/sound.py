@@ -16,16 +16,18 @@ import media
 from publish import publish
 from . import score, ways
 from .effects import LENGTHS, SURFACES, layer
-from .dialogue import SAY, ROOMS, duck, finish, voiced
+from .dialogue import MISSING, SAY, ROOMS, duck, finish, voiced
 from .machine import Machine
 from .orchestra import INSTRUMENTS, RATE, VOICE, movements, notes
 from .schema import Problem, SEED, array, choice, number, record, validate
 from .sculpt import rotate
 
 STYLES = ("auto",*score.ROWS,"astra","effects","off")
+PATH = {**array({},5,5),"prefixItems":[number(-12,12),number(0,1),number(-1,1),number(0,1e9),number(.5,1.5)]}
 CUE = record(dict(at=number(0,3600), kind=choice(*LENGTHS), duration=number(.02,12),
                   gain=number(0,3), pan=number(-1,1), end_pan=number(-1,1),
                   material=choice(*SURFACES),
+                  path={**array(PATH,1,64),"description":"Motion keys [seconds from at, relative level, pan, distance in metres, pitch ratio]. Time increases. A flyby begins at its first key."},
                   count=number(1,128,"integer"), every=number(.02,3600),
                   attack=number(0,12),release=number(0,12),
                   wave=choice("sine","triangle","square","saw"),
@@ -47,7 +49,7 @@ OPTIONS = {
     "parts": array(PART,1,16),
     "surfaces": {**array(SURFACE,1,64),"description":"Timed changes of floor material for footstep cues, including repeats. Start with at=0."},
     "room": {**choice(*ROOMS),"description":"Reflections on generated music, speech and effects. Default dry."},
-    "dialogue": {**array(LINE,1,32),"description":"Plain text phrases. Each needs at, duration and text. Uses the installed macOS voice."},
+    "dialogue": {**array(LINE,1,32),"description":"Plain text phrases. Each needs at, duration and text. Uses the installed macOS voice, or eSpeak NG on Linux."},
     "duck": {**number(0,1),"description":"How much to lower generated music during dialogue. Default 0.72."},
     "music": {**number(0,2),"description":"Level of the generated music. Default 1."},
     "effects": {**number(0,2),"description":"Level of the generated effects. Default 1."}, "sound_seed": SEED,
@@ -206,7 +208,7 @@ def plan(args, seconds, default="auto", original=False):
             data["dialogue"] = [dict(line,duration=line["duration"]-over) if k==i else other for k,other in enumerate(data["dialogue"])]
     if data.get("dialogue"):
         if not os.access(SAY,os.X_OK):
-            raise Problem("dialogue","Use macOS with an installed speech voice")
+            raise Problem("dialogue",MISSING)
         for i,line in enumerate(data["dialogue"]):
             voiced(line.get("voice"),f"dialogue.{i}.voice")
     previous = -1
@@ -227,6 +229,8 @@ def plan(args, seconds, default="auto", original=False):
                     raise Problem(f"clips.{i}.file","This file has no sound")
             else:
                 kind = item["kind"]
+                if "path" in item and any(a[0]>=b[0] for a,b in zip(item["path"],item["path"][1:])):
+                    raise Problem(f"cues.{i}.path","Give motion keys in increasing time order")
                 if "material" in item and kind!="footstep":
                     raise Problem(f"cues.{i}.material","Use material only for footsteps")
                 if ("hz" in item or "end_hz" in item) and kind not in ("tone","laser","noise"):
@@ -307,7 +311,7 @@ def arrange(spec, cuts=None, parts=None):
     if spec["soundtrack"]=="auto" and spec.get("effects",1):
         points = [at for at in sorted(points) if .28<at<length-.25] or [spec["score"]["downbeat"]]
         for i,at in enumerate(points):
-            if all(abs(at-e["at"])>.55 for e in explicit):
+            if all(abs(at-e["at"])>.55 for e in explicit if "path" not in e):
                 kind = "reveal" if at==spec["score"]["downbeat"] and at>.7 else ("impact","flyby")[i%2]
                 accents.append(dict(at=at,kind=kind,gain=.83))
         spec["automatic_cues"] = accents
@@ -315,6 +319,7 @@ def arrange(spec, cuts=None, parts=None):
     total = round(length*RATE)
     seed = spec["sound_seed"]
     fx = spec.get("effects",1)
+    if not fx: cues = [c for c in cues if "path" not in c]
     written = notes(spec.get("parts",[]),length)
     settings = spec.get("score",{})
     events = score.compose(settings,seed,length,spec["score_cuts"]) if settings and spec.get("music",1) else []

@@ -235,6 +235,8 @@ def add_volume(scene, t, kind=None, pos=(0, 0, 0), size=1., *, like=None, radius
     drop_q = round(min(1., max(0., float(row["drop"]))) * 63.)
     packed_shape = -g_val if is_slab else float(hug_q + (wisp_q << 5) + (lip_q << 10) + (drop_q << 16)) + g_val
     packed_seed = float(int(seed) % 1024) + soot_k
+    if drop_q and not is_slab and sig_v>0:
+        st.setdefault("falls",[]).append((np.asarray(pos)+axis*(.5*v_height/np.linalg.norm(axis)),drop_q/63))
     st["vols"].append(np.array([(*pos, r_base), (*axis, v_height), (sig_v, temp, v_spread, packed_seed), (*albedo, packed_shape)], "f4"))
 
     pwr0 = float(row["power"]) if row["power"] else (12. if temp > .05 and base_name is None else 0.)
@@ -444,6 +446,10 @@ def _sample_bathymetry(scene, z0, cx, cy, water):
     return _depths([obj.mesh.positions for obj in cands], sig, lambda: _depth_grid(cands, z0, ox, oy, span, water))
 
 
+def coast(x):
+    return 1.8 * np.sin(x * .045) + .9 * np.sin(x * .11 + 1.3)
+
+
 def _depth_grid(cands, z0, ox, oy, span, water):
     inv = 31. / span
     xs = np.linspace(ox, ox + span, 32)
@@ -451,8 +457,7 @@ def _depth_grid(cands, z0, ox, oy, span, water):
     gx, gy = np.meshgrid(xs, ys, indexing="xy")
     # Default depth: gentle coastal slope if shore= was given without ground, else deep open water.
     if water["shore"] is not None:
-        coast = 1.8 * np.sin(gx * .045) + .9 * np.sin(gx * .11 + 1.3)
-        u_sea = (gy - water["shore"]) - coast
+        u_sea = (gy - water["shore"]) - coast(gx)
         z_bed = np.where(u_sea >= 0., z0 - water["slope"] * u_sea, z0 - water["slope"] * u_sea * .82)
         depth = (z0 - z_bed).astype("f4")
         default_d = 18.

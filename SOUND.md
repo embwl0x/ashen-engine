@@ -51,7 +51,7 @@ Set `room` to `studio` for close reflections or `hall` for a longer stereo decay
 }
 ```
 
-Speech uses the default installed macOS voice through `say`. Set `voice` on each line to use different speakers. `say -v '?'` lists what is installed. Check `sound.dialogue` in capabilities. A dry run checks the inputs without speaking. The actual sound depends on the installed system voice. The text is saved in the receipt. For a performed voice, bring a local recording with `--clip`.
+Speech uses the default installed macOS voice through `say`. Set `voice` on each line to use different speakers. `say -v '?'` lists what is installed. On Linux it uses [eSpeak NG](https://github.com/espeak-ng/espeak-ng) when `espeak-ng` is installed (`sudo apt install espeak-ng`). There a `voice` is a language such as `en-gb`, its name such as `English (Great Britain)`, or a variant such as `Alicia`, as `espeak-ng --voices` and `espeak-ng --voices=variant` list them. Check `sound.dialogue` in capabilities. A dry run checks the inputs without speaking. The actual sound depends on the installed system voice. The text is saved in the receipt. For a performed voice, bring a local recording with `--clip`.
 
 - Give up to 32 phrases, each with `at`, `duration` (0.12–30 seconds) and `text` (1–320 printable characters without square brackets). The phrase must fit inside the output. Leave gaps for pauses. Stay near a normal speaking rate. If timing is too far from the synthesized length, the error suggests a duration.
 - Set each phrase's `gain` from 0 to 2. During speech, `duck` lowers the generated music in advance of the line and restores it gradually. The default 0.72 leaves 28% of the music level. Zero leaves it unchanged. This control does not change footstep levels or apply to imported clips.
@@ -83,10 +83,10 @@ Give a word, combine words or fill in just the fields you care about. The first 
 | `cinematic`, `ambient`, `tension` | Full orchestra, slow open fifths, or a fast string pulse |
 | `auto` | A blend from the seed and any known night, town, snow, storm or fast cuts. Adds accents at likely cuts. |
 | `astra` | The fixed [Tidal Engine](ASTRA.md) score. Use 17.5 seconds and its default seed of 633 for the original. |
-| `effects` | Only the cues, parts, speech and clips you give |
+| `effects` | Scene sound, cues, parts, speech and clips without a score |
 | `off` | Silence, including Python shots with a score. Omit all other audio options. |
 
-A shot without sound settings is silent unless its world adds wind or rain. These cues can be missing from a dry run. An explicit `wind` or `rain` replaces that sound. By default `score` uses `auto` and `sound` uses `cinematic`. Giving parts, cues, dialogue or clips alone selects `effects`. Name a soundtrack to play music with them. Set `--music` and `--effects` from 0 to 2. Both default to 1.
+A shot without sound settings is silent unless its world adds wind or rain. These cues can be missing from a dry run. With `--soundtrack auto` or any soundtrack except `off`, the camera hears passing vehicles, distant traffic, nearby steps, crowd voices, breaking surf and falls, with more wind above the street. Check `plan.sound.cues` in a dry run, set `--effects` for the whole layer or give a cue of the same kind to replace it (zero gain silences it), including `wind` and `rain`. By default `score` uses `auto` and `sound` uses `cinematic`. Giving parts, cues, dialogue or clips alone selects `effects`. Name a soundtrack to play music with them. Set `--music` and `--effects` from 0 to 2. Both default to 1.
 
 ### Give the film its own theme
 

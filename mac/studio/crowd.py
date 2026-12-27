@@ -392,7 +392,7 @@ class Crowd:
         start[:,self.straight] -= turn[:,:,:,1][:,self.straight]*(t*self.speed[self.straight,None])
         return start,turn,lap
 
-    def detail(self,start,turn,eye,aim,fov,pixels,t=0):
+    def travelled(self,start,turn,t):
         if self.routes:
             # Timed travel lives in the mesh. Measure from where it will be seen.
             start = start.copy()
@@ -400,6 +400,10 @@ class Crowd:
             for ids,path,period in self.routes:
                 at,_ = players.along(path,min(period,max(0,t)))
                 start[ids+copies] += (turn[ids+copies]@(at*self.size[ids])[:,:,None])[...,0]
+        return start
+
+    def detail(self,start,turn,eye,aim,fov,pixels,t=0):
+        start = self.travelled(start,turn,t)
         # A close camera can see a face long after the coat has left the frame.
         scale = self.stature[np.arange(len(start))%self.count]
         up = turn[:,:,2]*scale[:,None]

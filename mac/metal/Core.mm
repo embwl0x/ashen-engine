@@ -231,8 +231,10 @@ struct CoreRenderer {
     MTLPixelFormat colorFormat;
     id<MTLFXSpatialScaler> scaler;
     Texture scaled, indirect, indirectMS, combined;
-    id<MTLComputePipelineState> filter, integrate, highlights, marks;
-    Texture average, glow, reflectance, incoming, across;
+    id<MTLComputePipelineState> filter, integrate, highlights, halve, marks;
+    Texture average, spill, glow, reflectance, incoming, across;
+    std::vector<Texture> glows;     // the same glow at every size
+    Buffer metered;     // the first look of a picture, which says how bright white is
     std::vector<float> weather;
     unsigned spacing = 1;
     Pipeline daySky, natSky[4];
@@ -575,7 +577,7 @@ struct CoreRenderer {
                 want(jobs, pack, [=] { return kernel(@"corePack"); });
                 if (scaler) want(jobs, marks, [=] { return kernel(@"coreMarks"); });
                 if (flags & Accumulate) want(jobs, integrate, [=] { return kernel(@"coreIntegrate"); });
-                if (flags & Film) want(jobs, highlights, [=] { return kernel(@"coreHighlights"); });
+                if (flags & Film) want(jobs, highlights, [=] { return kernel(@"coreHighlights"); }), want(jobs, halve, [=] { return kernel(@"coreHalve"); });
                 if (flags & Bounce) want(jobs, filter, [=] { return kernel(@"coreDenoise"); });
                 build(jobs);
             } catch (const std::exception &e) {
@@ -646,14 +648,18 @@ struct CoreRenderer {
         color = texture(colorFormat, w, h, 1, false, scaler.colorTextureUsage | MTLTextureUsageShaderWrite);
         if (flags & Accumulate) {
             average = texture(colorFormat,w,h,1,false,scaler.colorTextureUsage | MTLTextureUsageShaderWrite);
+            spill = texture(colorFormat,w,h,1,false,MTLTextureUsageShaderWrite);
         }
         if (flags & Film) {
             auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
                          width:(ow+1)/2 height:(oh+1)/2 mipmapped:YES];
             desc.storageMode = MTLStorageModePrivate;
             desc.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+            desc.usage |= MTLTextureUsagePixelFormatView;
             glow = [device newTextureWithDescriptor:desc];
             check(glow, "Could not allocate highlight pyramid");
+            for (NSUInteger k=0;k<glow.mipmapLevelCount;++k)
+                glows.push_back([glow newTextureViewWithPixelFormat:glow.pixelFormat textureType:MTLTextureType2D levels:NSMakeRange(k,1) slices:NSMakeRange(0,1)]);
         }
         if (flags & Bounce) {
             bounceTargets();
@@ -1645,9 +1651,11 @@ struct CoreRenderer {
             [e setTexture:image atIndex:2];
             [e setTexture:indirectMS ?: indirect atIndex:4];
             [e setTexture:soft ?: image atIndex:5];
+            [e setTexture:travelMS ?: travel atIndex:6];
+            [e setTexture:shadow atIndex:7];
         }
-        if (!join) [e setBuffer:viewed(view) offset:0 atIndex:1];
-        if (built && !join) {
+        [e setBuffer:viewed(view) offset:0 atIndex:1];
+        if (built) {
             [e setAccelerationStructure:world.tree atBufferIndex:2];
             [e setBuffer:objects.data offset:0 atIndex:3];
             [e useResource:world.tree usage:MTLResourceUsageRead];
@@ -1839,8 +1847,8 @@ struct CoreRenderer {
             if (indirectMS.storageMode == MTLStorageModeMemoryless) indirectMS = texture(MTLPixelFormatRGBA16Float,width,height,samples);
             travel = texture(colorFormat,width,height);
             if (samples>1) travelMS = texture(colorFormat,width,height,samples);
-            // Gather a little over a hundred thousand places per frame.
-            spacing = std::max<unsigned>(flags & Bounce ? 1 : 2, (height+239)/240);
+            // Gather a quarter of a million places per frame.
+            spacing = std::max<unsigned>(flags & Bounce ? 1 : 2, (height+359)/360);
             incoming = texture(colorFormat,(width+spacing-1)/spacing,(height+spacing-1)/spacing,1,false,MTLTextureUsageShaderWrite);
             across = texture(colorFormat,width,incoming.height,1,false,MTLTextureUsageShaderWrite);
         }
@@ -1986,12 +1994,15 @@ struct CoreRenderer {
             posed = true;
             return;
         } else if (integrate) {
+            if (view[19*4+2] == 0) metered = measured(cmd,view,result,daylight ? indirect : result);
             auto acc = [cmd computeCommandEncoder];
             check(acc, "Could not encode shutter integration");
             [acc setComputePipelineState:integrate];
             [acc setTexture:result atIndex:0];
             [acc setTexture:average atIndex:1];
+            [acc setTexture:spill atIndex:2];
             [acc setBuffer:viewed(view) offset:0 atIndex:1];
+            [acc setBuffer:metered offset:0 atIndex:2];
             [acc dispatchThreads:MTLSizeMake(width,height,1) threadsPerThreadgroup:MTLSizeMake(16,16,1)];
             [acc endEncoding];
             result = average;
@@ -2002,7 +2013,7 @@ struct CoreRenderer {
                 return;
             }
         }
-        finish(cmd,slot,view,result,daylight ? indirect : result,output);
+        finish(cmd,slot,view,result,integrate ? spill : result,daylight ? indirect : result,output);
     }
 
     // One picture of a film from the looks around it.
@@ -2026,6 +2037,7 @@ struct CoreRenderer {
             level = [device newTextureWithDescriptor:desc];
             check(level, "Could not keep the light of the frames around");
         }
+        Buffer seen = measured(cmd,view,now.image,now.way);
         auto e = [cmd computeCommandEncoder];
         [e setComputePipelineState:reaching];
         [e setBuffer:now.view offset:0 atIndex:1];
@@ -2057,12 +2069,34 @@ struct CoreRenderer {
         [e setTexture:level atIndex:30];
         [e setTexture:reached atIndex:18];
         [e setTexture:average atIndex:19];
+        [e setTexture:spill atIndex:31];
+        [e setBuffer:seen offset:0 atIndex:1];
         [e dispatchThreads:MTLSizeMake(width,height,1) threadsPerThreadgroup:MTLSizeMake(16,16,1)];
         [e endEncoding];
-        finish(cmd,slot,view,average,now.way,output);
+        finish(cmd,slot,view,average,spill,now.way,output);
     }
 
-    void finish(Command cmd, Slot &slot, const float *view, Texture result, Texture faces, int output) {
+    void measure(Command cmd, const float *view, Buffer grade, Texture image, Texture faces) {
+        if (view[22*4+3] <= 0 || !(flags & Film)) return;
+        auto e = [cmd computeCommandEncoder];
+        check(e, "Could not measure the light");
+        [e setComputePipelineState:meter];
+        [e setBuffer:grade offset:0 atIndex:1];
+        [e setTexture:image atIndex:0];
+        [e setTexture:faces atIndex:1];
+        const unsigned kept = faces != indirect;
+        [e setBytes:&kept length:sizeof(kept) atIndex:0];
+        [e dispatchThreads:MTLSizeMake(32,1,1) threadsPerThreadgroup:MTLSizeMake(32,1,1)];
+        [e endEncoding];
+    }
+
+    Buffer measured(Command cmd, const float *view, Texture image, Texture faces) {
+        Buffer grade = viewed(view);
+        measure(cmd,view,grade,image,faces);
+        return grade;
+    }
+
+    void finish(Command cmd, Slot &slot, const float *view, Texture result, Texture shines, Texture faces, int output) {
         if (scaler) {
             scaler.colorTexture = result;
             [scaler encodeToCommandBuffer:cmd];
@@ -2081,30 +2115,22 @@ struct CoreRenderer {
         finalView[17*4] = float(outWidth);
         finalView[17*4+1] = float(outHeight);
         finalView[16*4+3] = view[20*4+2]; // POST runs once at the nominal timestamp.
-        if (view[22*4+3] > 0 && flags & Film) {
-            auto e = [cmd computeCommandEncoder];
-            [e setComputePipelineState:meter];
-            [e setBuffer:grade offset:0 atIndex:1];
-            [e setTexture:result atIndex:0];
-            [e setTexture:faces atIndex:1];
-            const unsigned kept = faces != indirect;
-            [e setBytes:&kept length:sizeof(kept) atIndex:0];
-            [e dispatchThreads:MTLSizeMake(32,1,1) threadsPerThreadgroup:MTLSizeMake(32,1,1)];
-            [e endEncoding];
-        }
+        measure(cmd,view,grade,result,faces);
         if (highlights && view[20*4]>0.f) {
             auto bright = [cmd computeCommandEncoder];
             check(bright, "Could not encode highlight separation");
             [bright setComputePipelineState:highlights];
             [bright setBuffer:grade offset:0 atIndex:1];
-            [bright setTexture:result atIndex:0];
+            [bright setTexture:shines atIndex:0];
             [bright setTexture:glow atIndex:1];
             [bright dispatchThreads:MTLSizeMake(glow.width,glow.height,1) threadsPerThreadgroup:MTLSizeMake(16,16,1)];
+            [bright setComputePipelineState:halve];
+            for (size_t k=1;k<glows.size();++k) {
+                [bright setTexture:glows[k-1] atIndex:0];
+                [bright setTexture:glows[k] atIndex:1];
+                [bright dispatchThreads:MTLSizeMake(glows[k].width,glows[k].height,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];
+            }
             [bright endEncoding];
-            auto blur = [cmd blitCommandEncoder];
-            check(blur, "Could not encode highlight pyramid");
-            [blur generateMipmapsForTexture:glow];
-            [blur endEncoding];
         }
         auto compute = [cmd computeCommandEncoder];
         check(compute, "Could not encode RGB output");

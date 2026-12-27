@@ -703,6 +703,8 @@ class Stage:
             raise Problem("toward",f"Add {key} before the crowd")
         self.aimed = self.aimed or self.view
         parts = crowd.draw(self.t,name,self.view.eye,np.eye(3)[None],np.zeros((1,3)),target,shadow,tag,fov=self.view.fov,pixels=getattr(self,"pixels",1080),aim=self.view.target)
+        if getattr(self.scene,"still",False):
+            self.scene.crowds = {**getattr(self.scene,"crowds",{}),name:(crowd,parts[0].whole[:crowd.present.sum()])}
         for i,part in enumerate(parts):
             key = part.known_as if i else name
             if key in self.meshes: raise ValueError(f"Duplicate object name {key}")
@@ -793,9 +795,8 @@ class Stage:
         if isinstance(town,dict) and "years" in town: change["years"] = town["years"]
         self.local.update(change)
         state = self._resolve() if change else self.world()
-        rows = self.scene.passage() if getattr(self.scene,"passage",None) else None
         mesh = city(size,height,seed,traffic,wet,snow,square,blocks,town,ground,self._wares() if town or blocks else (),lens,state,
-                    None if rows is None else rows-[0,*pos],bool(getattr(self.scene,"still",False)))
+                    self.scene.passage(name or f"item{len(self.meshes)}") if hasattr(self.scene,"passage") else None,bool(getattr(self.scene,"still",False)))
         if mesh.land: one.mesh = self.meshes[key] = mesh.land
         host = self.add(mesh,pos=pos,name=name,tag=tag)
         first = len(self.scene.objects)
@@ -1013,8 +1014,11 @@ class Script:
             self.play(stage, time)
         return {k: o for k, o in zip(stage.meshes, stage.scene.objects) if o.mesh.__dict__.get("person")}, getattr(stage.scene, "wind", (0, 0))
 
-    def eye(self, time):
-        return self.frame(time, still=True)[1].eye
+    def look(self, time):
+        """Where the camera is, and each town."""
+        calls = {}
+        scene,camera = self.frame(time, still=True, calls=calls)
+        return camera.eye,{k:(o.position-o.transform@o.mesh.origin,o.transform) for k,o in zip(calls,scene.objects) if hasattr(o.mesh,"pavement")}
 
     def frame(self, time, raw=False, *, calls=None, still=False, aim=None):
         """The scene and the camera at a time. With `still` only the camera counts, and what is only written down is not made."""

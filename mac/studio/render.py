@@ -755,6 +755,10 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
             contacts = footstep_cues(shot.contacts() if isinstance(shot, Script) else shot,count/fps)
             plan["footsteps"] = sum(c["count"] for c in contacts)
             audio_args["cues"] = [*audio_args.get("cues",[]),*contacts]
+        if "soundtrack" in audio_args and audio_args["soundtrack"]!="off":
+            from .soundstage import cues
+            asked = audio_args.get("cues",[])
+            if heard:=cues(shot,count/fps,asked): audio_args["cues"] = [*asked,*heard]
         if audio_args:
             music = sound.plan(audio_args,count/fps)
             if music:

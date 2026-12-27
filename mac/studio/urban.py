@@ -55,27 +55,53 @@ def row(book, value):
     return {**book[base],**fields}
 
 
+def positions(spec,path,spacing):
+    """Where along its wall a sign hangs, as the bay and the metres from the middle. One with a rhythm hangs in many bays."""
+    side = spec.get("side",0)
+    if not 0<=side<len(path): raise ValueError(f"Give sign side from 0 to {len(path)-1} on this wall")
+    length = np.linalg.norm(path[(side+1)%len(path)]-path[side])
+    count = max(1,round(length/spacing))
+    at = spec.get("at","middle")
+    bays = range(0,count,spec["rhythm"]) if "rhythm" in spec else [count//2 if at=="middle" else at]
+    return [(k,spec.get("across",(k+.5)*length/count-length/2 if "rhythm" in spec or "at" in spec else 0)) for k in bays]
+
+
 def free(hung,juts,street):
     """Signs, each where nothing is in its way. One that hangs out over the street goes to the nearest gap between the balconies
-    and the other signs of its shop front, or under the balconies if there is no gap. With no room there either nobody hangs one."""
-    for spec,path,lo,h,*rest in hung:
-        if abs(spec.get("turn",0))==90 and "across" in spec:
-            side = spec.get("side",0)
-            tall,wide = spec.get("height",min(.79,h*.164))/2+.08,spec.get("depth",.074)/2+.12
-            there = [q[1:] for q in juts if q[0]==side]
-            left,right = spec.get("within",np.linalg.norm(path[(side+1)%len(path)]-path[side])*np.array([-.45,.45]))
-            under = min((a for *_,a,_ in there if a>lo+h*.7),default=0)-tall
-            for z in (lo+h*spec.get("up",.79),under):
-                if z-tall<street+2.2: continue
-                near = [(x,w+wide) for x,w,a,c in there if z-tall<c and z+tall>a]
-                gaps = [x for x in (spec["across"],*(x+e*(w+.001) for x,w in near for e in (-1,1)))
-                        if left<=x<=right and all(abs(x-y)>=w for y,w in near)]
+    and the other signs of its house, or under the balconies if there is no gap. With no room there either no shop hangs one.
+    A sign somebody asked for always hangs, out before the balconies beside it, where no rail covers it."""
+    signs = []
+    for spec,path,lo,h,spacing,*rest,asked in sorted(hung,key=lambda q:not q[-1]):
+        if abs(spec.get("turn",0))!=90:
+            yield spec,path,lo,h,spacing,*rest
+            continue
+        side = spec.get("side",0)
+        length = np.linalg.norm(path[(side+1)%len(path)]-path[side])
+        tall,wide = spec.get("height",min(.79,h*.164))/2+.08,spec.get("depth",.074)/2+.12
+        w = spec.get("width",min(4,length/max(1,round(length/spacing))*.82))
+        for k,want in positions(spec,path,spacing):
+            there,others = ([q[1:] for q in v if q[0]==side] for v in (juts,signs))
+            z,out = lo+h*spec.get("up",.79),spec.get("out",.23)
+            if asked:
+                beside = [d for x,v,a,c,d in there if z-tall<c and z+tall>a and abs(want-x)<v+wide+1.2]
+                out,there = max([out,*(d+.1+w/2 for d in beside)]),[]
+            there += others
+            left,right = spec.get("within",length*np.array([-.45,.45]))
+            under = min((a for *_,a,_,_ in there if a>lo+h*.7),default=0)-tall
+            for z in (z,) if asked else (z,under):
+                if not asked and z-tall<street+2.2: continue
+                near = [(x,v+wide) for x,v,a,c,d in there if z-tall<c and z+tall>a and d>out-w/2]
+                gaps = [x for x in (want,*(x+e*(v+.001) for x,v in near for e in (-1,1)))
+                        if (x==want or left<=x<=right) and all(abs(x-y)>=v for y,v in near)]
                 if gaps: break
-            else: continue
-            x = min(gaps,key=lambda x:abs(x-spec["across"]))
-            juts.append((side,x,.7,z-tall,z+tall))
-            spec = {**spec,"across":x,"up":(z-lo)/h}
-        yield spec,path,lo,h,*rest
+            else:
+                if not asked: continue
+                gaps = [want]
+            x = min(gaps,key=lambda x:abs(x-want))
+            signs.append((side,x,.7,z-tall,z+tall,out+w/2))
+            one = {k_:v for k_,v in spec.items() if k_ not in ("rhythm","at")}
+            if isinstance(one.get("back"),list): one["back"] = one["back"][(k+rest[-1])%len(one["back"])]
+            yield {**one,"across":x,"up":(z-lo)/h,"out":out,"width":w},path,lo,h,spacing,*rest
 
 
 def lettering(b,spec,path,lo,h,spacing,r,pixel,number):
@@ -83,22 +109,18 @@ def lettering(b,spec,path,lo,h,spacing,r,pixel,number):
     from .sculpt import Sculpt, rotate
     from .scene import _bulb, Surface
     side = spec.get("side",0)
-    if not 0<=side<len(path): raise ValueError(f"Give sign side from 0 to {len(path)-1} on this wall")
+    places = positions(spec,path,spacing)
     a,c = path[side],path[(side+1)%len(path)]
     u,length = norm(c-a),np.linalg.norm(c-a)
     v = u[::-1]*[1,-1]
     if "fill" in spec: spec = {"width":length*spec["fill"][0],"height":h*spec["fill"][1],**spec}
-    count = max(1,round(length/spacing))
-    bay = length/count
-    at = spec.get("at","middle")
-    positions = range(0,count,spec["rhythm"]) if "rhythm" in spec else [count//2 if at=="middle" else at]
+    bay = length/max(1,round(length/spacing))
     w,height = spec.get("width",min(4,bay*.82)),spec.get("height",min(.79,h*.164))
     if height<pixel: return
     depth,out,glow = spec.get("depth",.074 if height<2 else .22),spec.get("out",.23),spec.get("glow",0)
     turn = rotate(0,0,np.degrees(np.arctan2(*u[::-1]))+spec.get("turn",0))
-    for k in positions:
+    for k,x in places:
         if r.random()>=spec.get("chance",1): continue
-        x = spec.get("across",(k+.5)*bay-length/2 if "rhythm" in spec or "at" in spec else 0)
         pos = np.r_[(a+c)*.5+u*x+v*out,lo+h*spec.get("up",.79)]
         if getattr(b,"way",None) is not None:
             from .lens import CLEAR
@@ -554,17 +576,15 @@ def house(b,seed,s,xy,turn,z,sight):
     rooms = list(tenancy(s,levels,seed)) if lived else []
     def faced(parts): return [dict(q,side=skyline.towards(q["side"],p,axes)) if isinstance(q.get("side"),str) else q for q in parts]
     rules,rooms = faced(rules),[(room,faced(parts),*rest) for room,parts,*rest in rooms]
-    roofline = s["roof"]
-    if isinstance(roofline,str):
-        if roofline not in ROOFS: raise ValueError("Give roof points [height,radius] or try hip")
-        roofline = ROOFS[roofline]
-    flat = False
-    if lived and "stack" not in s and not court and min(roofline[-1][1:])>.75 and len(levels)>2:
+    roofline = roofed(s)
+    level = not court and min(roofline[-1][1:])>.75
+    flat = level and bool(s.get("rooftop"))
+    if lived and "stack" not in s and level and len(levels)>2:
         s["stack"] = [dict(width=min(4,w*.31),depth=min(5,d*.36),storeys=[r.uniform(1.8,3.4)],parts=["vent"],
                       roof="flat",color=r.choice(["#9a8c78","#847b6f","#605950"]),rise=.21,lay=[],chimney=0),
                       ]
-        flat = s.get("skyline",0)>0 or s.get("rooftop") is not None
-        if not flat: s["stack"].append(dict(curve=10,width=1.35,depth=1.35,storeys=[1.7],parts=[],roof="hip",rise=.25,lay=[],
+        flat |= s.get("rooftop") is None and s.get("skyline",0)>0
+        if not flat and s.get("rooftop") is None: s["stack"].append(dict(curve=10,width=1.35,depth=1.35,storeys=[1.7],parts=[],roof="hip",rise=.25,lay=[],
                                             color="#617274",offset=[.24*w,0,heights[-1]+s["rise"]*roofline[-1][0]-z],chance=s.get("technology",.48)))
         if q:=s.get("added"):
             # The plot may have become narrower since somebody thought of building on the roof. Where roofs are not looked after it juts out.
@@ -572,16 +592,17 @@ def house(b,seed,s,xy,turn,z,sight):
     if lived: dyes["cloth"] = AWNING,s.get("awning",r.choice(CLOTH))
     signs = s.get("sign")
     around,local_ = [],None
-    if lived and len(levels) and abandoned<=.5 and (flat or s.get("lights") or s.get("lights") is None or signs is None):
-        local_ = standard(s,levels,seed)
+    if (lived or flat) and len(levels) and abandoned<=.5:
+        local_ = standard(s if lived else dict(s,rooms=None),levels,seed)
         cuts_ = skyline.sections(s,p,axes,heights,max(1,int(pixel*11)))
-        around = [(line,skyline.drawn(line,cuts_,heights,axes)) for line in skyline.lines(s,local_,seed)]
+        around = [(line,skyline.drawn(line,cuts_,heights,axes)) for line in (skyline.lines(s,local_,seed) if lived else ())]
         skyline.trace(b,around,np.array([*xy,0]),pixel)
-        if flat and s.get("rooftop")!=[]:
+        if flat:
             head = cuts_[-1][3]*min(roofline[-1][1:])
             skyline.furnish(b,s,local_,seed,head,axes,np.array(xy,float),heights[-1]+s["rise"]*roofline[-1][0],heights[-1]-heights[0],pixel,
-                            [s["stack"][0].get("width",4),s["stack"][0].get("depth",5)])
-        if signs is None: b.large = skyline.names(s,local_,seed,(shopfronts(seed,s,xy,turn,s["hour"]) or [()])[-1])
+                            [(np.array(q.get("offset",[0,0])[:2],float),np.array([q.get("width",4),q.get("depth",5)])/2+.3)
+                             for q in (dict(like=q) if isinstance(q,str) else q for q in s.get("stack",[]))])
+        if signs is None and lived: b.large = skyline.names(s,local_,seed,(shopfronts(seed,s,xy,turn,s["hour"]) or [()])[-1])
     if signs is None and pixel<SIGNED:
         signs = [dict(side=i,storey=q.get("storey",0)) | row(SIGNS,k)
                  for q in rules for k in q.get("sign",[]) for i in range(len(p))
@@ -590,6 +611,7 @@ def house(b,seed,s,xy,turn,z,sight):
     b.large = []
     leaning = any(s.get(k) for k in ("twist","shift","taper","setbacks"))
     steps_ = skyline.sections(s,p,axes,heights) if leaning and (signs or large) else None
+    hung,juts = [],[]
     for sign in [*(signs or ()),*large]:
         spec = row(SIGNS,sign)
         i = spec["side"] = skyline.towards(spec.get("side",0),p,axes)
@@ -615,7 +637,11 @@ def house(b,seed,s,xy,turn,z,sight):
             k0,k1 = np.searchsorted(heights,(mid-half,mid+half),"right")-1
             spec.setdefault("out",max(.23,.08+max((stands_out(q,mid-half,mid+half,heights[k],levels[k]) for k in range(max(0,k0),min(len(levels),k1+1))
                             for q in rules+(rooms[k][1] if rooms else [])),default=0))+bulge)
-        lettering(b,spec,stood+xy,low_,tall_,spacing,r,pixel,number)
+        if abs(spec.get("turn",0))==90:
+            # What else stands out from this house is known once its storeys are. The house itself keeps its own chances.
+            for _ in positions(spec,p,spacing): r.random()
+            hung.append((spec,stood+xy,low_,tall_,spacing,np.random.default_rng([seed,number,len(hung)]),number,True))
+        else: lettering(b,spec,stood+xy,low_,tall_,spacing,r,pixel,number)
     pitch = np.mean(levels)
     front = s.get("front",{})
     opens = partial(keeps,hour=s["hour"])
@@ -655,7 +681,7 @@ def house(b,seed,s,xy,turn,z,sight):
 
     # A pipe that leaks at some corner of the house wets it from the roof down.
     leak = np.random.default_rng([seed,29]).random(len(p))<.5*age
-    above,hung,juts = {},[],[]
+    above = {}
     f,base = 1,p
     for index,(lo,hi) in enumerate(zip(heights_,heights_[1:])):
         j = stops[index]
@@ -713,12 +739,12 @@ def house(b,seed,s,xy,turn,z,sight):
                         for choice in signs:
                             sign = row(SIGNS,choice)
                             if not opened: sign["glow"] = 0
-                            hung.append((sign,path+xy,low_,h,spacing,r,number))
+                            hung.append((sign,path+xy,low_,h,spacing,r,number,False))
                     if "choices" in room and not n_:
                         widths,counts,shops = lets(s,room,path,seed)
                         course = fitted(shops,np.cumsum(counts)-counts,counts.sum(),seed,PARTS)+rules
                         if "sign" not in s and pixel<SIGNED and not abandoned:
-                            for spec in boarded(shops,widths,counts,seed,local["neon"],age): hung.append((spec,path+xy,low_,h,spacing,r,number*7+spec["tenant"]))
+                            for spec in boarded(shops,widths,counts,seed,local["neon"],age): hung.append((spec,path+xy,low_,h,spacing,r,number*7+spec["tenant"],False))
                         deep = next((q.get("reveal",s["reveal"]) for q in course if any(x[6:7]==["shop"] for x in q.get("boards",[]))),None)
                         if deep is not None and pixel<SEEN and not abandoned:
                             showrooms(b,shops,path+xy,widths,counts,low_,h,min(deep,.24*min(w,d)),min(5.2,.42*min(w,d)),seed,pixel,detailed)
@@ -770,10 +796,14 @@ def house(b,seed,s,xy,turn,z,sight):
                     if b.way is not None and not cut and some(keep): keep[keep] = ~touched(b.way,part,at[keep],along[keep],out[keep],span[keep],low_,h)
                     if part.get("ledge"):
                         ledges |= keep
-                        if hung and not n_ and part.get("boards"):
-                            x,y,t,l,m,n = np.array([q[:6] for q in part["boards"]]).T
-                            juts.extend((*q,low_+h*np.min(t-n/2),low_+h*np.max(t+n/2)) for q in
-                                        zip(ix[keep],((bay+.5)*span-widths[ix]/2)[keep],span[keep]*np.max(abs(x)+l/2)))
+                    # Whatever stands out of the wall is in the way of a sign, a glazed bay as much as a balcony. A balcony is so
+                    # whole, for people stand on it.
+                    if hung and not n_ and some(keep) and part.get("boards"):
+                        x,y,t,l,m,n = np.array([q[:6] for q in part["boards"]]).T
+                        boxes = np.array([abs(x)+l/2,n/2-t,t+n/2,y+m/2]).T
+                        for x,under,top,reach in boxes.max(0)[None] if part.get("ledge") else boxes[boxes[:,3]>.25]:
+                            juts.extend((*q,low_-h*under,low_+h*top,reach) for q in
+                                        zip(ix[keep],((bay+.5)*span-widths[ix]/2)[keep],span[keep]*x))
                     if cut:
                         occupied |= keep
                         if part.get("entry"): doors |= keep
@@ -1014,7 +1044,14 @@ def house(b,seed,s,xy,turn,z,sight):
         section.update(soffit=True,number=number)
         at = np.array(addon.get("offset",[0,0,top+s["rise"]*profile[-1][0]-z]),float)
         for i in range(addon.get("repeat",1)):
-            house(b,r.integers(2**32),section,xy+at[:2]@axes,turn+np.radians(addon.get("turn",0)),z+at[2],
+            own = r.integers(2**32)
+            if way is not None:
+                rel = (np.frombuffer(way).reshape(-1,3)-[*xy,z+at[2]])@np.vstack((np.c_[axes,[0,0]],[0,0,1])).T-[*at[:2],0]
+                high = np.sum(floors(section["storeys"]))+section["rise"]
+                if ((np.abs(rel[:,:2])<np.array([section["width"],section["depth"]])/2+1).all(1)&(rel[:,2]>-1)&(rel[:,2]<high+1)).any():
+                    at += addon.get("step",[0,0,0])
+                    continue                                   # the lens comes by here
+            house(b,own,section,xy+at[:2]@axes,turn+np.radians(addon.get("turn",0)),z+at[2],
                   (pixel,None,None,None,None,None,hour,way))
             at += addon.get("step",[0,0,0])
     return base
@@ -1682,6 +1719,9 @@ def city(size=None,height=None,seed=0,traffic=None,wet=False,snow=False,square=F
     if isinstance(town,dict) and "streets" in town:
         for k in ("extent","towers","skyline"):
             if k not in town: rule.pop(k,None)
+    if isinstance(town,dict) and "height" in town and "towers" not in town: rule.pop("towers",None)
+    for q in (rule,*(blocks or {}).values()):
+        if isinstance(q,dict): skyline.things(q)                       # says what is wrong with a row before anything is built
     # Local names replace the inherited shopfront as a whole, including its pictogram.
     if isinstance(town,dict) and town.get("trades") and "rooms" not in town and rule.get("rooms"):
         rule["rooms"] = ["shop",*rule["rooms"][1:]]
@@ -1729,9 +1769,11 @@ def city(size=None,height=None,seed=0,traffic=None,wet=False,snow=False,square=F
     size = size or rule.get("size",120 if town is not None else 720)
     town = once(survey,size,height or rule.get("height",190),seed,traffic,wet or rule.get("wet",False),snow,square,
                 changes,settlement,ground,models)
-    if bare: return town.bare()
-    way = np.zeros((0,4)) if passage is None else journey(passage)
-    return town.cut(lens,int((state or {}).get("hour",19)),share,way)
+    if bare:
+        mesh = town.bare()
+        mesh.share = share
+        return mesh
+    return town.cut(lens,int((state or {}).get("hour",19)),share,np.zeros((0,4)) if passage is None else passage)
 
 
 def grow(size,s,seed,floor):
@@ -2132,25 +2174,50 @@ def carved(land,offset,turn,size,seed,grade,roads,built_over):
 
 def journey(rows):
     """Where the lens goes, each place once. The last column is 1 where a take begins or ends."""
+    if not len(rows): return rows
     ends = np.r_[True,(np.diff(rows[:,0])<=.005)&(np.linalg.norm(np.diff(rows[:,1:],axis=0),axis=1)>.4)]
     ends |= np.r_[ends[1:],True]
     return np.unique(np.column_stack((np.round(rows[:,1:],1),ends)),axis=0)
 
 
+def roofed(s):
+    """The roof of a house as points of [height, radius], both as shares."""
+    roof = s["roof"]
+    if not isinstance(roof,str): return roof
+    if roof not in ROOFS: raise ValueError("Give roof points [height,radius] or try hip")
+    return ROOFS[roof]
+
+
+def outside(house,way):
+    """How far each place is outside the walls and the roof that a house has at that height. Its court is outside as well."""
+    s = house["s"]
+    p,inside,axes,levels,_ = footprint(s,house["turn"])
+    heights = np.r_[0,np.cumsum(levels)]+s.get("lift",0)
+    parts = skyline.sections(s,p,axes,heights)
+    head,rim = parts[-1][3]@axes.T,[(heights[-1]+s["rise"]*h,np.maximum(.01,[r[0],r[-1]])) for h,*r in roofed(s)]
+    parts += [(a,c,head*f@axes,head*g@axes) for (a,f),(c,g) in zip(rim,rim[1:])]
+    at,up,far = way[:,:2]-house["xy"],way[:,2]-house["z"],np.full(len(way),np.inf)
+    for lo,hi,foot,top in parts:
+        level = (up>min(lo,hi)-.5)&(up<max(lo,hi)+.5)
+        if level.any(): far[level] = np.minimum(far[level],np.minimum(beyond(at[level],foot),beyond(at[level],top)))
+    return np.maximum(far,-beyond(at,inside)) if s.get("court") else far
+
+
 def out_of_the_way(house,way):
     """A house as it is built when the lens goes through where it would stand: as low as leaves three metres under the lens, or not
     at all. None says it may stay as it is. A house where a take begins or ends is meant, and the lens may be in it."""
-    s,xy,turn,z = (house[k] for k in ("s","xy","turn","z"))
-    p,_,_,levels,_ = footprint(s,turn)
-    head = s["rise"]+(3.5 if s.get("roof")=="flat" else 0)
-    top = np.sum(levels)+s.get("lift",0)
-    up = way[:,2]-z
-    far = beyond(way[:,:2]-xy,outline(p))
+    s,up,far = house["s"],way[:,2]-house["z"],outside(house,way)
+    if ((way[:,3]>0)&(far<0)).any(): return
     # High up it flies past, and wants more room beside it than somebody who walks along a wall.
-    hit = (far<np.where(up>6,2,.2))&(up>-.5)&(up<top+head+.5)
-    if not hit.any() or (way[:,3]>0)[(far<0)&(up<top)].any(): return
-    n = int(np.searchsorted(np.cumsum(levels)+s.get("lift",0)+head,up[hit].min()-3,"right"))
-    return dict(house,s=dict(s,storeys=np.asarray(levels)[:n].tolist())) if n else False
+    room,levels = np.where(up>6,2,.2),floors(s["storeys"])
+    if not (far<room).any(): return
+    tops = np.cumsum(levels)+s.get("lift",0)+s["rise"]*max(q[0] for q in roofed(s))
+    while (hit:=far<room).any():
+        levels = levels[:min(len(levels)-1,int(np.searchsorted(tops,up[hit].min()-3,"right")))]
+        if not len(levels): return False
+        house = dict(house,s=dict(s,storeys=np.asarray(levels).tolist()))
+        far = outside(house,way)
+    return house
 
 
 def within(lens,hour,way,at,limit):
@@ -2660,7 +2727,7 @@ def plots(b,s,lines,edits,ground,seed,size):
                 fate = np.random.default_rng([change.get("seed",seed),i,sign+1,j,1])
                 if tall:
                     height = min(plot,26)*fate.uniform(2.6,5)
-                    if "rooms" in fields_: fields_["rooms"] = [fields_["rooms"][0],"office"]
+                    if fields_.get("rooms"): fields_["rooms"] = [fields_["rooms"][0],"office"]
                 elif not (change or growing or grid or civic) and s.get("density",0)>.6 and fate.random()<.14*vary and (gaps:=s.get("gaps",list(GAPS))):
                     style,vary,height = gaps[fate.integers(len(gaps))],0,None
                     if not style: continue
@@ -3013,21 +3080,23 @@ class Survey:
         """How it was looked at so far stays in this process."""
         return {**self.__dict__,"towns":{},"cuts":{},"shone":{},"empty":None,"moved":{}}
 
-    def cut(self,lens,hour,share,way):
+    def cut(self,lens,hour,share,passage):
         """The town as this lens sees it. Only what it asks something new of is drawn, so going back costs nothing.
-        `way` is every place the lens goes to in the film."""
-        asked = lens,hour,share,way.tobytes()
+        `passage` is where the lens is in the film, second by second."""
+        asked = lens,hour,share,passage.tobytes()
         if asked in self.cuts: return self.cuts[asked]
-        jobs,edges,windows,built_ = self.moved.get(asked[-1]) or kept(self.moved,asked[-1],self.cleared(way),4)
+        way = journey(passage)
+        jobs,edges,windows,built_,known,placed = self.moved.get(asked[-1]) or kept(self.moved,asked[-1],self.cleared(way),4)
         way = way[:,:3]
         keys = built_,tuple(look(lens,hour,way) for look,*_ in jobs)
         mesh = self.towns.get(keys) or kept(self.towns,keys,self.drawn(keys[1],jobs),4)
         mesh = copy(mesh)
         mesh.share = share                       # of those who may drive, as somebody said it
+        mesh.passage,mesh.known,mesh.placed = passage,known,placed
         if (hour,built_) not in self.shone:
             # Lamps and lines of light go on at dusk. What shines out of a window comes after them.
             lines,lit = (np.reshape([row for rows in every(partial(beside,hour=hour),what) for row in rows],(-1,4,4)) for what in (edges,windows))
-            self.shone[hour,built_] = np.concatenate((self.glows,lines,lit)),len(self.glows)+len(lines)
+            kept(self.shone,(hour,built_),(np.concatenate((self.glows,lines,lit)),len(self.glows)+len(lines)),8)
         rows,mesh.posts = self.shone[hour,built_]
         mesh.glows = np.concatenate((rows,thrown(mesh.signs)))
         if self.banks or self.wild:
@@ -3048,6 +3117,8 @@ class Survey:
     def cleared(self,way):
         """The houses of the town with those in the way of this film built lower or left out. The rest keep every dice they threw."""
         jobs,edges,windows,moved = list(self.jobs),list(self.edges),list(self.windows),[]
+        known,placed = dict(self.about["known"]),dict(self.about["placed"])
+        address = {id(q):k for k,q in placed.items()}
         if len(way) and self.houses:
             from scipy.spatial import cKDTree
             at,size = np.array([q["xy"] for q in self.houses],float),np.array([max(q["s"]["width"],q["s"]["depth"]) for q in self.houses])
@@ -3057,13 +3128,16 @@ class Survey:
                 if q is None: continue
                 j = self.lots[i]
                 moved.append((int(i),len(q["s"]["storeys"]) if q else 0))
+                if (k:=address.get(id(self.houses[i]))) is not None:
+                    placed[k] = q or dict(self.houses[i],gone=True)
+                    known[k] = dict(known[k],storeys=q["s"]["storeys"] if q else [])
                 if q:
                     jobs[j] = partial(glance,q=shape(q["s"],q["xy"],q["turn"],q["z"])),partial(house,**q),*jobs[j][2:]
                     edges[i],windows[i] = partial(skyline.outlined,**q),partial(throws,**q)
                 else:
                     jobs[j] = nothing,nothing,*jobs[j][2:]
                     edges[i] = windows[i] = None
-        return jobs,[q for q in edges if q],[q for q in windows if q],tuple(moved)
+        return jobs,[q for q in edges if q],[q for q in windows if q],tuple(moved),known,placed
 
     def drawn(self,keys,jobs):
         parts = [copy(part) for part in every(built,[(draw,key,dice,lot,self.models,self.weather) for key,(_,draw,dice,lot) in zip(keys,jobs)])]
@@ -3232,6 +3306,7 @@ class Town:
         q = self.mesh.placed[address]
         p,_,axes,levels,_ = footprint(q["s"],q["turn"])
         foot = q["z"]+q["s"].get("lift",0)
+        high = 0 if q.get("gone") else sum(levels)+q["s"]["rise"]*max(x[0] for x in roofed(q["s"]))
         line = [np.array(self.point(*(x+q["xy"]),foot)) for x in p]
         def wall(side):
             i = skyline.towards(side,p,axes)
@@ -3239,13 +3314,13 @@ class Town:
             u = norm((c-a)[:2])
             return dict(middle=np.round((a+c)/2,2).tolist(),out=np.round([u[1],-u[0]],3).tolist(),width=round(float(np.linalg.norm(c-a)),2))
         return dict(what,at=dict(outline=np.round([x[:2] for x in line],2).tolist(),floor=round(float(line[0][2]),2),
-                                 roof=round(float(line[0][2]+sum(levels)),2),depth=round(float(q["s"]["depth"]),2),
+                                 roof=round(float(line[0][2]+high),2),depth=round(float(q["s"]["depth"]),2),
                                  sides={k:wall(k) for k in skyline.WAYS}))
 
     def about(self,address):
         s = self.mesh.known.get(address)
         if s is None: raise ValueError(f"No house at {address}. Try {next(iter(self.mesh.known),'a town with houses')} or read plan()")
-        levels = floors(s["storeys"])
+        levels = floors(s["storeys"]) if len(np.atleast_1d(s["storeys"])) else []       # nothing stands where the lens goes through
         kind = s.get("balcony") or ""
         return dict(years=round(float(s.get("years",s["age"]*50)),1),wealth=round(float(s.get("wealth",.54)),2),
                     style=dict(wall=s["wall"],color=s["color"],storeys=[round(float(x),2) for x in levels],width=round(float(s["width"]),2),roof=s["roof"],
@@ -3370,6 +3445,7 @@ def dusk(scene):
 def drive(scene,host,t,name,seed,eye,fov,pixels=1080):
     mesh = host.mesh
     host.position = host.position+host.transform@mesh.origin
+    host.passage = getattr(mesh,"passage",None)
     town = Town(host)
     host.block,host.corner,host.lane,host.pitch,host.plan,host.house = town.block,town.corner,town.lane,town.pitch,town.plan,town.house
     scene.towns = {**getattr(scene,"towns",{}),name:town}
@@ -3411,7 +3487,7 @@ def drive(scene,host,t,name,seed,eye,fov,pixels=1080):
     pavement(scene,foot,t,name,seed,eye,fov,pixels)
     if not getattr(scene,"still",False) and getattr(scene,"world",{}).get("people",1):
         for shop,places in mesh.folk:
-            if not (there:=unmet(scene,host,places)).any(): continue
+            if not (there:=unmet(host,places)).any(): continue
             for part in staff(places).draw(t,name,eye,host.transform[None],np.asarray(host.position)[None],None,host.casts_shadow,host.material.tag,True,fov,pixels,there):
                 part.known_as += f".{shop}"
                 scene.objects.append(part)
