@@ -248,6 +248,7 @@ class Drawing(Work):
         self.keys = sorted({t for keys in shot.data.get("tracks",{}).values() for t,_ in keys})
         self.refine = Refinement(shot.data, plan["internal"][1]) if plan["geometry"] == "auto" else None
         self.frozen, self.near, self.laid, self.cut = None, {}, {}, 0.
+        self.memory, self.said = plan.get("neighbours",0), {}
         self.made = dict(settings=settings, size=size, name=name, action=action, reusable=self.reusable, running=running, draft=draft, renderer_type=renderer_type)
         self.renderer = renderer_type(*size, 1024 if name == "draft" else 3072 if max(size) > 2600 else 2048,
                                       source=shot.source if isinstance(shot, Script) else None, **settings)
@@ -383,19 +384,28 @@ class Drawing(Work):
         """Learn how the camera goes between two cuts, before the first picture there."""
         if lo in self.paths:
             return
-        swift = getattr(self.renderer,"surface_light",False) and self.plan.get("subframes",1)>1
-        first = lo if swift else t
+        first = lo if self.memory else t
         self.shot.sites.pop("lenses",None)
         # Where the lens first stands is where the town is cut for, so that comes first. Nothing is made for it unless it is drawn.
         scene,_ = here = self.pose_at(first) if first==t else self.shot.frame(first,still=True)
         self.next_pose = (lo,first,here) if first==t else None
-        lit = swift and (getattr(scene,"daylight",0) or len(getattr(scene,"lamps",())))
         self.paths[lo],self.lenses[lo] = [],{}
-        if lit or self.shot.sites.get("lenses"):
+        if self.memory or self.shot.sites.get("lenses"):
             times = set(np.linspace(lo,hi,2+int((hi-lo)*2))) | {k for k in self.keys if lo<k<hi}
             cameras,self.lenses[lo] = walk(self.shot,times)
-            if lit: self.paths[lo] = [(*v.eye,2*np.tan(np.radians(v.fov/2))/self.plan["internal"][1]) for v in (cameras[k] for k in sorted(times))]
-            if not swift: self.next_pose = None                               # the walk may have found another lens for it
+            if self.memory: self.paths[lo] = [(*v.eye,2*np.tan(np.radians(v.fov/2))/self.plan["internal"][1]) for v in (cameras[k] for k in sorted(times))]
+            if not self.memory: self.next_pose = None                               # the walk may have found another lens for it
+
+    def look(self, lo, hi, t, then):
+        """The poses of a frame and of the one after it, which is the next to be asked for."""
+        self.cut = lo
+        here = self.next_pose[2] if self.next_pose and self.next_pose[:2]==(lo,t) else self.pose_at(t)
+        self.said = {k: v for k, v in self.said.items() if k[0]==lo and abs(k[1]-t)*self.plan["sampling_fps"]<4*self.memory+2}
+        self.said[lo,t] = getattr(here[0],"titles",())
+        self.near = {}
+        after = self.pose_at(min(then,hi)) if t<hi else here
+        self.next_pose = lo,then,after
+        return here,after
 
     def exposure(self, t):
         shot, renderer, pose_at, (w, h) = self.shot, self.renderer, self.pose_at, self.size
@@ -407,20 +417,18 @@ class Drawing(Work):
         self.cut = lo
         self.survey(t,lo,hi)
         self.near = {}
-        ready = self.next_pose and self.next_pose[0]==lo and abs(t-self.next_pose[1])<1.e-10 and self.next_pose[2]
-        if total>1 and getattr(renderer,"surface_light",False):
+        if self.memory:
             fps = self.plan["sampling_fps"]
-            if self.paths[lo]:
-                here = ready or pose_at(t)
-                scene,camera = here
-                if scene.objects and (getattr(scene,"daylight",0) or len(getattr(scene,"lamps",()))):
-                    if preview: self.framed[t] = framing(shot,scene,camera,w/h)
-                    then = max(t,min(hi,(round(t*fps)+1)/fps if abs(t*fps-round(t*fps))<1.e-8 else t+1/fps)) if interval else t
-                    self.near = {}
-                    later = pose_at(then) if then>t else here
-                    self.next_pose = lo,then,later
-                    self.words = getattr(scene,"titles",())
-                    return renderer.shutter(here,later,interval*fps,self.paths[lo])
+            here = round(t*fps)
+            shift = round(t-here/fps,10)                      # frames are counted by film time, also where the film begins elsewhere
+            opens, ends = int(np.ceil((lo-shift)*fps-1e-6)), int(np.ceil((hi-shift)*fps-1e-6))-1
+            first = min(here,max(opens,min(here-self.memory,ends+1-total)))        # the nearest ones, on one side where a cut is near
+            last = max(here,min(ends,first+total-1))
+            looks = [(i,(lo,shift+i/fps),partial(self.look,lo,hi,shift+i/fps,shift+(i+1)/fps)) for i in range(first,last+1)]
+            pixels = renderer.recall(looks,here-first,interval*fps,self.paths[lo])
+            self.words = self.said[lo,shift+here/fps]
+            return pixels
+        ready = self.next_pose and self.next_pose[0]==lo and abs(t-self.next_pose[1])<1.e-10 and self.next_pose[2]
         # Even a straight midpoint can miss a whole gesture between two keys.
         i = bisect_right(self.keys,t-interval/2)
         keyed = i<len(self.keys) and self.keys[i]<t+interval/2
@@ -560,6 +568,12 @@ def contact(pictures, words):
     return sheet
 
 
+def lit(shot):
+    """Whether surfaces take their light from the sky or from lamps, in any shot of the film."""
+    starts = {0.,*(cut["at"] for cut in shot.data.get("cuts",()))}
+    return any(getattr(scene,"daylight",0) or len(getattr(scene,"lamps",())) for scene in (shot.frame(t,still=True)[0] for t in sorted(starts)))
+
+
 def planned(shot, action, args, size, wide, frames, fps, resolve_settings=resolve):
     """How a shot is to be drawn: the plan, the settings of the renderer, and whether what it shows stands still."""
     options = dict(args)
@@ -572,12 +586,16 @@ def planned(shot, action, args, size, wide, frames, fps, resolve_settings=resolv
     elif getattr(shot,"has_focus",False):
         options.setdefault("aperture",6)
     plan, settings = resolve_settings(options,action,size,*wide,frames,fps)
-    if resolve_settings is resolve and "samples" not in args and plan.get("subframes",1)>1 and plan["lighting"]=="raster":
-        from ashen_core.renderer import lights_once   # Metal's alone
-        if lights_once(shot.source if isinstance(shot,Script) else None):
-            plan["samples"] = settings["samples"] = 4 # one picture, so nothing but these smooths an edge
     if "exposure" in args: plan["manual_exposure"] = True
     prepare(shot,plan)
+    if resolve_settings is resolve and "samples" not in args and plan.get("subframes",1)>1 and plan["lighting"]=="raster":
+        remembers = getattr(Renderer,"remembers",None)               # not every renderer can
+        if remembers and "subframes" not in args and remembers(shot.source if isinstance(shot,Script) else None) and lit(shot):
+            # Light is all in one look. A film keeps those of the frames around each, a still takes enough inside one shutter.
+            plan["neighbours"] = around = (2 if size=="draft" else 4) if action=="render" else 0
+            plan["samples"] = settings["samples"] = 1
+            plan["subframes"] = settings["subframes"] = looks = 2*around+1 if around else 8 if size=="draft" else 32
+            plan["scene_samples"] = plan["frames"]*(1 if around else looks)
     if getattr(shot, "soft", False) and "aperture" not in args and plan.get("subframes", 1) > 1:
         plan["aperture"] = "scene"
     if getattr(shot, "has_focus", False) and plan.get("aperture") and "focus" not in args:

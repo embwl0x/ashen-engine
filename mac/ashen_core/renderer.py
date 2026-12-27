@@ -39,6 +39,7 @@ def _library():
     lib.ashen_matter.argtypes = [ptr, ptr, uint, ptr, uint]
     lib.ashen_core_draw.argtypes = [ptr, ptr, ptr, ptr, size, ptr, ptr, ct.c_int, ptr, ptr, ptr, char, size]
     lib.ashen_core_draw.restype = ct.c_int
+    lib.ashen_core_gather.argtypes = [ptr, uint, uint, uint, uint, char, size]
     lib.ashen_core_read.argtypes = [ptr, uint, ptr, char, size]
     lib.ashen_core_read.restype = ct.c_int
     lib.ashen_core_forget.argtypes = [ptr, ct.c_int]
@@ -375,14 +376,15 @@ def blend(x, y, k):
     return lamps
 
 
-def lights_once(source=None):
-    """Whether Film draws a lit picture once and moves it through the shutter, instead of drawing it for every sample."""
-    source = source.encode() if isinstance(source, str) else source
-    return bool((source is None or b"// ASHEN_MOVE" in source and b"// ASHEN_VEILED" not in source) and capabilities()["ray_tracing"])
-
-
 class Renderer:
     """Offscreen Metal renderer. Returns top-down RGB8, or packed P010 for HDR video."""
+
+    @staticmethod
+    def remembers(source=None):
+        """Whether Film can light a moment once and keep it for the frames around it. Not where a shader drops samples, which
+        looks different in each."""
+        source = source.encode() if isinstance(source, str) else source
+        return bool((source is None or b"// ASHEN_MOVE" in source and b"// ASHEN_VEILED" not in source) and capabilities()["ray_tracing"])
 
     def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None,
                  lighting="raster", gi_samples=8, scale="native", hdr=False, exposure=0,
@@ -428,6 +430,7 @@ class Renderer:
         self._paints = {}
         self._gone = []
         self._outputs = [0, 1, 2]
+        self._ring = {}            # the moment each kept look shows
         self._flight = []          # frames under way: how to draw each, the output it goes to and its pixels once they are here
         self._lib = _library()
         if source is None:
@@ -443,8 +446,6 @@ class Renderer:
         if not self._handle:
             raise RuntimeError(name)
         self._release = finalize(self, self._lib.ashen_core_close, self._handle)
-        # A clear hook drops different fragments at each shutter sample.
-        self.surface_light = film and not self._trace and lights_once(source)
         self._device = dict(backend="Metal", name=name, samples=samples, shadow_size=shadow_size,
                             lighting=lighting, gi_samples=self._gi, exposure=exposure,
                             scene_format="RGBA16Float" if linear else "RGBA8Unorm",
@@ -681,20 +682,37 @@ class Renderer:
             return output
         return self._begin(draw)
 
-    def shutter(self, now, later, span, path):
+    def recall(self, looks, before, span, path):
+        """One picture of a film from looks at the frames around it, each its moment and a call for the poses of it and of the
+        one after. `before` of them come first. A look that is still here from the last picture is not taken again."""
+        total = self._subframes
+        if not 0<=before<len(looks)<=total<=9: raise ValueError("Use up to nine looks around a frame")
+        def draw():
+            for number,moment,poses in looks:
+                if self._ring.get(number%total)!=moment:
+                    self._look(*poses(),number%total,span,path)
+                    self._ring[number%total] = moment
+            error = ct.create_string_buffer(4096)
+            if not self._outputs: raise RuntimeError("Collect an earlier frame before starting another")
+            output = self._outputs.pop()
+            if self._lib.ashen_core_gather(self._handle,output,looks[before][0]%total,before,len(looks),error,len(error)):
+                self._outputs.append(output)
+                raise RuntimeError(error.value.decode(errors="replace"))
+            return output
+        return self._begin(draw)
+
+    def _look(self, now, later, slot, span, path):
         """Light the middle of the exposure. The next pose only gives the speed of each vertex."""
         scene, camera = now
         end, view = later
-        def draw():
-            if now is later or scene.objects is end.objects:
-                geometry = self._prepare(self._framed(scene,camera),True)
-            else:
-                geometry = self._pair(scene,end,camera,view,True,motion=True)
-            lens = self._aperture if self._aperture is not None else getattr(scene,"aperture_mm",0)
-            focus = self._focus or getattr(scene,"focus_m",None) or np.linalg.norm(np.subtract(camera.target,camera.eye))
-            travel = np.vstack((view.matrix(self.width/self.height).T, (span,.0005*lens,focus,self._subframes), path))
-            return self._sample(scene,camera,True,0,scene.surface_time,geometry,span,travel=travel)
-        return self._begin(draw)
+        if now is later or scene.objects is end.objects:
+            geometry = self._prepare(self._framed(scene,camera),True)
+        else:
+            geometry = self._pair(scene,end,camera,view,True,motion=True)
+        lens = self._aperture if self._aperture is not None else getattr(scene,"aperture_mm",0)
+        focus = self._focus or getattr(scene,"focus_m",None) or np.linalg.norm(np.subtract(camera.target,camera.eye))
+        travel = np.vstack((view.matrix(self.width/self.height).T, (span,end.surface_time,.0005*lens,focus), path))
+        self._sample(scene,camera,True,slot,scene.surface_time,geometry,travel=travel)
 
     def sweep(self, opening, closing, frame_time, *, within=1, shadows=True):
         """Start a frame from the two poses at either end of its exposure.
@@ -809,7 +827,7 @@ class Renderer:
         color = vector(scene.sun.color, "sun color")
         vp = camera.matrix(self.width / self.height)
         eye = vector(camera.eye, "eye")
-        total = self._subframes if travel is None else 1
+        total = self._subframes
         jitter = np.zeros(2)
         if total > 1:
             # A centred, fixed pattern avoids introducing noise between frames.
@@ -819,7 +837,7 @@ class Renderer:
                 offset = self._offsets[i]
             jitter = 2*np.asarray(offset)/self._internal
             aperture = getattr(scene, "aperture_mm", 0) if self._aperture is None else self._aperture      # a scene can open its own lens
-            if aperture:
+            if aperture and travel is None:
                 # Off-axis thin lens. Translate the pupil and counter-shift
                 # projection so all rays agree on the chosen focal plane.
                 at = i if lens is None else lens
@@ -838,9 +856,8 @@ class Renderer:
         if not np.isfinite([plane, scene.surface_time]).all():
             raise ValueError("reflection_z and surface_time must be finite")
         records, handles, casts, shaded, sun, _, *closing = geometry
-        if not i:
-            self._sunlit, self._parts = None, 0
-        if total==1: self._parts = 1
+        if not i: self._sunlit,self._parts = None,0
+        if travel is not None or total==1: self._parts,self._sunlit = total,None
         elif sun and not self._parts:
             # Draw the shadows again and again through the exposure, each time from another
             # point of the sun and another moment, as often as the size of the scene allows.
@@ -929,7 +946,7 @@ class Renderer:
                 raise RuntimeError("Renderer has been closed")
             self._uploaded = None
             output = -1
-            if i+1==total:
+            if travel is None and i+1==total:
                 if not self._outputs:
                     raise RuntimeError("Collect an earlier frame before starting another")
                 output = self._outputs.pop()
@@ -955,7 +972,7 @@ class Renderer:
                 self._outputs.append(output)
             raise RuntimeError(error.value.decode(errors="replace"))
         # Retain a reference only when a later sample can reuse this pose.
-        if self._packed is geometry or i+1<total:
+        if self._packed is geometry or travel is None and i+1<total:
             self._uploaded = geometry
         return output if output >= 0 else None
 
@@ -1005,6 +1022,7 @@ class Renderer:
                 self._lib.ashen_core_forget(self._handle, shorter)
                 time.sleep(.25*2**tried)
                 self._uploaded = self._geometry_key = self._packed = None
+                self._ring = {}
                 output = frame[0]()
                 frame[2] = self._read(output)
                 self._outputs.append(output)

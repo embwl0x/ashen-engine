@@ -488,14 +488,14 @@ inline void natureSky(float3 ray, constant CoreView &view, thread float3 &sky, t
 
 // BEGIN NATURE_VERT
 #if !ASHEN_GL
-inline float3 natureVertex(const device CoreObject &o, float3 at, thread float3 &normal, float4 data, constant CoreView &view) {
+inline float3 natureVertex(const device CoreObject &o, float3 at, thread float3 &normal, float4 data, constant CoreView &view, float time) {
     float4 hdr = natRow(view, 0);
 #if !ASHEN_MATTER && !ASHEN_GROW
     if (hdr.x>0.f && data.w<-13.8f && data.w>-14.2f) {
         float dist = length(view.eyeAndPlane.xyz-at);
         float vFoot = max(.08f, dist*1.6f/max(view.viewportAndFlags.y, 360.f));
         float fFoam, fCrest, fDep;
-        return natWaterDisplaceEx(at, view.zenithAndTime.w, vFoot, view, false, normal, fFoam, fCrest, fDep);
+        return natWaterDisplaceEx(at, time, vFoot, view, false, normal, fFoam, fCrest, fDep);
     }
 #endif
     // Give roofs, rocks, edges and solid branches real 3D snow pillow thickness when snow settles;
