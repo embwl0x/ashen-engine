@@ -444,9 +444,10 @@ class Shot:
                 self.deeds.append(key)
                 self.meshes[key] = None
             elif item["shape"] == "person":
-                from .person import Person
+                from .person import Person, tall
                 from .locomotion import plan_route
-                route = plan_route(item.get("person",{}),f"objects.{key}.person")
+                item = data["objects"][key] = dict(item,person=tall(item.get("person",{}),item.get("seed",0)))
+                route = plan_route(item["person"],f"objects.{key}.person")
                 if route:
                     self.routes[key] = route
                 figure = Person(item, data["materials"].get(item.get("material"),{}).get("color","#286776"))
