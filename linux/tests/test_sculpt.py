@@ -298,6 +298,40 @@ class Drawing(Sculpted):
         self.assertEqual(count(stage.scene), full)
         self.assertIs(deform.fitted(stage.scene), stage.scene)
 
+    def test_triangles_without_corners_count_too(self):
+        from ashen_core import Mesh, deform
+        stage = self.stage()
+        full = sum(len(o.mesh.corners) for o in stage.scene.objects)//3
+        stage.add(Mesh(np.zeros((3*full, 3), "f4"), np.tile(np.float32([0, 0, 1]), (3*full, 1))), name="loose")
+        with mock.patch.object(deform, "LIMIT", full+full//2):
+            less = deform.fitted(stage.scene)
+        self.assertLessEqual(sum(len(o.mesh.corners) for o in less.objects[:-1])//3, full//2)
+
+    def test_by_day_light_comes_from_the_sky(self):
+        for name, mesh in self.posed().items():
+            if name not in ("skin", "ball", "fur", "collar"): continue
+            with self.subTest(part=name):
+                stage = self.stage({name: mesh})
+                stage.light(time=17.6)
+                stage.lamp((.4, -.5, .3), power=.3, color="#ff4020")
+                image, renderer = self.shoot(stage)
+                self.assertTrue(any(k.startswith("surface life") and k.endswith("day") for k in renderer.programs))
+                self.assertGreater(image.std(), 5)
+
+    def test_closing_lets_go_of_all_points(self):
+        self.assertFalse(self.shoot(self.stage())[1]._kept)
+
+    def test_an_older_shader_draws_what_it_knows(self):
+        import ashen_core
+        source = Path(ashen_core.__file__).parents[2].joinpath("core.glsl").read_text()
+        at = source.index("//// living\n")
+        source = source[:at] + source[source.index("\n//// ", at)+1:]
+        with self.assertRaisesRegex(ValueError, "no section living"):
+            self.shoot(self.stage(), source=source)
+        stage = self.stage({})
+        stage.sphere((0, 0, .1), .05)
+        self.assertGreater(self.shoot(stage, source=source)[0].std(), 5)
+
 
 class Actions(unittest.TestCase):
     def test_only_backends_that_draw_sculptures_offer_them(self):

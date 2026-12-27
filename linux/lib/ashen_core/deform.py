@@ -4,7 +4,7 @@ import ctypes as ct
 
 import numpy as np
 
-from studio.flatten import LIMIT
+from studio.flatten import LIMIT, filled
 
 
 def _cofactors(linear):
@@ -53,9 +53,8 @@ def pose_scene(scene):
 def fitted(scene):
     """Take sculptures in fewer points when they would not fit: all of them as seen from further off."""
     from studio.clay import FINEST
-    many = lambda: sum(len(c)*getattr(o, "count", 1) for o in result.objects if (c := getattr(o.mesh, "corners", None)) is not None)//3
     result, dot = scene, FINEST
-    while many() > LIMIT and any(hasattr(item.mesh, "seen") for item in result.objects) and dot < .1:
+    while sum(map(filled, result.objects)) > 3*LIMIT and any(hasattr(item.mesh, "seen") for item in result.objects) and dot < .1:
         dot *= 2**.5
         result = copy(scene)
         result.objects = [copy(item) for item in scene.objects]
