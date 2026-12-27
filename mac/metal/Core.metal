@@ -514,21 +514,48 @@ kernel void coreFacing(const device CoreBind *bind [[buffer(0)]], const device C
 // A card carries five half widths, transmission, branching depth, lobes and veins.
 inline int leafCode(float z) { return int(round(z*16777216.f)); }
 inline float leafLight(float z) { return z>=.19f ? .38f : float((leafCode(z)>>15)&3)*.24f; }
+inline float leafSpan(int code, float t, float x) {
+    int i = min(5,int(6.f*t)), widths = (code&32767)<<3;
+    float span = mix(float((widths>>(3*i))&7),float((widths>>(3*i+3))&7),6.f*t-float(i))/7.f;
+    return (code&524288)!=0 ? span*(.92f+.19f*cos(32.f*t+.6f*x)) : span;
+}
+// Across a leaf, along it, and how far inside its edge. A card shows the leaves of the shoot it stands for.
 inline float3 blade(float3 f) {
     int code = leafCode(f.z), depth = (code>>17)&3;
     float x = f.x, y = f.y;
     if (depth==3) y -= 2.f*floor(y*.5f+.1f);
-    if (depth==2) {
+    if (depth==1) {
         float edge = .88f-.48f*y*y+.13f*sin(21.f*y+3.f*x)+.09f*sin(39.f*y-4.f*x);
         float holes = sin(35.f*x+21.f*y+3.f*sin(13.f*y))*sin(54.f*y-13.f*x+3.f*sin(9.f*x));
         return float3(x,y,edge-abs(x)+.37f*holes);
     }
+    if (depth==2) {
+        // A shoot is about nine leaves long and three broad. Four sheets of them lie over each other, each leaf turned
+        // out from the wood, fewer toward the rim.
+        float3 best = float3(0.f,0.f,-1.f);
+        for (int k=0; k<4; ++k) {
+            float lean = float(k)*1.7f+.4f;
+            float2 q = float2(1.45f*x,9.f*y)+float2(3.7f*float(k),5.3f*float(k));
+            q = float2(cos(lean)*q.x-sin(lean)*q.y,sin(lean)*q.x+cos(lean)*q.y);
+            float2 cell = floor(q), at = q-cell-.5f;
+            float pick = fract(sin(dot(cell,float2(12.99f,78.23f))+float(k))*437.58f), other = fract(pick*57.31f);
+            // Where the leaf is on the shoot decides whether it is there and which way it points.
+            float2 mid = cell+.5f;
+            mid = float2(cos(lean)*mid.x+sin(lean)*mid.y,cos(lean)*mid.y-sin(lean)*mid.x)-float2(3.7f*float(k),5.3f*float(k));
+            float rim = mid.x*mid.x*.55f+(mid.y*.111f-.47f)*(mid.y*.111f-.47f)*3.9f;
+            if (pick>1.25f-1.2f*rim*rim) continue;
+            float turn = (mid.x>0.f ? -1.f : 1.f)*(.1f+1.9f*other)+lean;
+            float2 l = float2(cos(turn)*at.x+sin(turn)*at.y,cos(turn)*at.y-sin(turn)*at.x);
+            float t = l.y+.5f, over = l.x/(.36f+.06f*other);
+            if (t<=0.f || t>=1.f) continue;
+            float inside = leafSpan(code,t,over)-abs(over);
+            if (inside>0.f) return float3(over,t,inside);
+        }
+        return best;
+    }
     float t = saturate((y-.07f)*1.07527f);
     x += .065f*sin(6.283f*t);
-    int i = min(5,int(6.f*t)), widths = (code&32767)<<3;
-    float span = mix(float((widths>>(3*i))&7),float((widths>>(3*i+3))&7),6.f*t-float(i))/7.f;
-    if ((code&524288)!=0) span *= .92f+.19f*cos(32.f*t+.6f*x);
-    span -= .027f*abs(2.f*fract(24.f*t+.29f*x)-1.f);
+    float span = leafSpan(code,t,x)-.027f*abs(2.f*fract(24.f*t+.29f*x)-1.f);
     return float3(x,t,max(.044f*(1.f-y),span)-abs(x));
 }
 
@@ -4304,7 +4331,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         if (dot(n,v)<0.f) n = -n;
         roughness = (n.z>0.f ? .44f : .71f)*(1.f-.58f*data.w);
         if (in.finish.z < .19f) {
-            if (((leafCode(in.finish.z)>>17)&3)==2) {
+            if (((leafCode(in.finish.z)>>17)&3)==1) {
                 base *= .64f+.29f*in.finish.y+.11f*abs(in.finish.x)+.67f*bed(in.local*18.f,footprint*18.f);
                 roughness = .86f;
             } else {
@@ -4325,6 +4352,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
                 float span = min(.12f,footprint/width)*(1.f-smoothstep(.035f,.35f,width));
                 n = reliefNormal(n,px,py,slope(curve)*span*.85f);
                 roughness = clamp(roughness+.16f*fleck+.33f*smoothstep(.015f,.2f,width),.31f,.93f);
+                if (((leafCode(in.finish.z)>>17)&3)==2) roughness = .86f;     // leaves on a card do not shine as one
             }
         }
     } else if (in.finish.z>=32.f || (in.finish.z>.45f && in.finish.z<.55f) || (in.finish.z>.6f && in.finish.z<.99f)) {

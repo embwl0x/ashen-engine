@@ -14,12 +14,15 @@ from .world import settle, sampler
 
 
 def tree(height, trunk, spread, branching, color, leaf_size, low, shoot, *, length=(1,.8,.52,.08),
-         angle=58, droop=.05, whorl=4, divergence=137.51, sprays=8, forks=14, litter=128, stem=None, limb=None, twig=None, **fields):
+         angle=58, droop=.05, whorl=4, divergence=137.51, sprays=8, forks=14, litter=128, stem=None, limb=None, bough=None, twig=None, **fields):
     return dict(height=height,trunk=trunk,spread=spread,branching=branching,color=color,leaf_size=leaf_size,
                 droop=droop,litter=litter,whorl=whorl,divergence=divergence,levels=[
         dict(length=1,taper=[1.16,.83,.66,.5,.32,.17,.01],wander=.019,steps=32,sides=20,flare=1) | (stem or {}),
         dict(reach=True,at=[low,.99],angle=angle,length=list(length),radius=trunk*.61,
              taper=[1.48,.82,.69,.53,.38,.26,.19,.1,.02],bend=.24,wander=.059,loss=.24,steps=12,sides=7) | (limb or {}),
+        # A broad crown has boughs between its limbs and its twigs.
+        *([dict(at=[.28,.97],angle=52,length=[.36,.3,.2],radius=trunk*.23,taper=[1,.7,.45,.12],vary=.3,bend=.08,
+                wander=.07,light=.1,steps=5,sides=4) | bough] if bough else []),
         dict(count=forks,shorten=True,at=[.17,1],angle=63,length=shoot,radius=shoot*.018,turn=148,wander=.085,
              light=.32,steps=4,sides=3,organ="leaf",sprays=sprays) | (twig or {})
     ],**fields)
@@ -40,10 +43,12 @@ KINDS = {
         dict(count=5,at=[.22,.61],length=.28,angle=85,light=1.4,radius=.059,sides=14,steps=14,taper=[.93,1,1,1,1,1,.97,0])]),
     "avenue":tree(7,.022,.39,25,"#577538",.024,.41,.17,length=[.59,.92,.96,.68,.08],angle=[78,67,49,34],
                 bark="#675348",spacing=.32,grain=.85,forks=17,sprays=12,limb=dict(loss=.045,light=.12,crown=True),twig=dict(light=.24)),
-    "oak":tree(10,.024,.72,21,"#506631",.024,.22,.21,length=[.66,.81,.71,.48,.08],angle=[68,65,59,51],sprays=15,forks=23,
-               bark="#49372b",grain=.84,spacing=.27,leaf="lobed"),
-    "beech":tree(15,.022,.43,26,"#577036",.017,.19,.17,sprays=19,forks=21,angle=[66,59,42],bark="#857e72",made="beech",leaf="round",
-                 spacing=.22,grain=.88,stem=dict(wander=.009),twig=dict(light=.24,turn=174)),
+    "oak":tree(10,.031,.62,12,"#506631",.0205,.37,.17,length=[.88,1,.93,.62,.27],angle=[83,74,62,45,22],sprays=13,forks=9,
+               bark="#49372b",grain=.84,spacing=.27,leaf="lobed",stem=dict(length=.68,wander=.03,taper=[1.16,.83,.74,.66,.55,.4,.2]),
+               limb=dict(at=[.49,.99],light=.2,loss=0,wander=.09),bough=dict(count=13),twig=dict(light=.12,steps=2)),
+    "beech":tree(15,.022,.42,18,"#577036",.0165,.23,.16,length=[.7,.98,1,.72,.3],angle=[74,62,48,24],sprays=15,forks=8,bark="#857e72",made="beech",leaf="round",
+                 spacing=.22,grain=.88,stem=dict(length=.8,wander=.012,taper=[1.16,.83,.72,.6,.46,.3,.12]),
+                 limb=dict(at=[.29,.99],light=.24,loss=0),bough=dict(count=11),twig=dict(light=.16,turn=174,steps=2)),
     "birch":tree(12,.014,.22,24,"#708839",.015,.26,.11,angle=39,droop=.18,sprays=12,
                  bark="#dddbca",made="birch",grain=.95,spacing=.2,stem=dict(wander=.006),limb=dict(wander=.014,bend=.14),twig=dict(wander=.039)),
     "fir":tree(13,.015,.234,85,"#365637",.015,.032,.11,length=[1,.74,.46,.23,.035],angle=91,
@@ -425,8 +430,10 @@ def grown(rule):
                 # Gather a shoot, then a bough, about the same wood as the individual leaves.
                 arm = tip-p
                 wing = norm(np.cross(arm,up+normal(0,.81,arm.shape)))
-                width = size*(min(2.3,np.sqrt(shoots*whorl)*.33) if shoots else .82)
-                cards(p[k],arm[k]+norm(arm[k])*size,wing[k]*width,dye[k],organ,level,2,far)
+                leafy = shoots and l("blade",1)==1
+                width = size*(1.45 if leafy else min(2.3,np.sqrt(shoots*whorl)*.33) if shoots else .82)
+                # From near, the card of a leafy shoot shows its leaves. Needles and fronds stay a soft edge.
+                cards(p[k],arm[k]+norm(arm[k])*size,wing[k]*width,dye[k],organ,level,2 if leafy else 1,far)
                 if pairs and np.any(radius): fine.append(wood.pop())
                 if shoots:
                     # Each fan spans the shoots in one height band, including their overhang.
@@ -436,7 +443,7 @@ def grown(rule):
                     ray = radial(np.arange(len(centre))*2.4)
                     arm = (up+.21*ray)*reach[:,2:]*1.81
                     cards(centre-.53*arm,arm,np.cross(up,ray)*reach*.57,
-                          np.array([dye[b].mean(0) for b in bunches]),organ,level,2,distant)
+                          np.array([dye[b].mean(0) for b in bunches]),organ,level,2 if leafy else 1,distant)
             i = np.repeat(k,nodes*number)
             node = np.arange(len(i))//number%nodes
             phase = np.radians(l("divergence",get("divergence",180 if pairs else 137.51)))
@@ -1424,7 +1431,9 @@ def seen(scene, camera, aspect, height):
                 r[:,:12].reshape(-1,3,4)[:,:,:2] /= np.sqrt(fraction)[:,None,None]
             if far or distant:
                 gather = np.clip(np.floor((dots-32)/7)/8,0,1) if distant else 1
-                unfold = np.clip(np.floor((dots-305)/48 if distant else (dots-6)/5)/10,0,1)
+                # A lone tree has every leaf of its own from where one is a few dots long. Among many, cards do for longer.
+                near = (dots*spec.get("leaf_size",.03)-2)/.7 if o.count==1 and distant and not spec.get("evergreen") else (dots-430)/60 if distant else (dots-6)/5
+                unfold = np.clip(np.floor(near)/10,0,1)
                 r[:,29] = 2*np.floor((gather*max(0,distant-6)+unfold*(far+min(6,distant)))*.5)
                 r[:,35] = distant+2*np.ceil((far*gather**2+wood*(gather==1)+fine*unfold**2)*.5)
                 if distant and spec.get("bare") and o.count>1:

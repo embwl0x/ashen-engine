@@ -121,7 +121,7 @@ def geometry(item):
     rng = np.random.default_rng(item.get("seed", 0))
     if shape == "terrain":
         from .land import land
-        valley = land("valley",seed=item.get("seed",0))
+        valley = land("model",seed=item.get("seed",0))
         # The grid shares vertices. Only the corner count is divisible by three.
         mesh = Mesh.__new__(Mesh)
         mesh.positions,mesh.normals = valley.positions,valley.normals
