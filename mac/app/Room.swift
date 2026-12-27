@@ -477,7 +477,7 @@ final class Room: NSView, NSMenuItemValidation {
             guard let self else { return }
             self.changing = false
             guard folder == self.looks.folder else { return self.proceed() }
-            if busy || self.pointed != nil || self.bench != nil {
+            if busy || self.pointed != nil || self.bench != nil || Writing.isGoing {
                 if self.fresh == nil { self.looks.release = Engine.newest }
                 if !self.held { self.held = true; self.looks.offer = .wait; if !self.unasked { self.looks.step = .waiting; self.card() } }
                 return
@@ -1071,9 +1071,10 @@ final class Room: NSView, NSMenuItemValidation {
         }
         note["pixel"] = [Int((mark.spot.x*Double(take.width)).rounded()), Int((mark.spot.y*Double(take.height)).rounded())]
         let seen = stage.snapshot(mark.spot, drawn == nil ? mark.at : nil, take)
+        Writing.begin()
         notes.async { [weak self] in
             let kept = Reader.keep(own, take), file = Room.leave(note, name, seen, drawn)
-            DispatchQueue.main.async { self?.left(file, line, kept) }
+            DispatchQueue.main.async { Writing.end(); self?.left(file, line, kept) }
         }
         return true
     }
@@ -1093,6 +1094,7 @@ final class Room: NSView, NSMenuItemValidation {
 
     private func left(_ file: String?, _ line: String, _ kept: Bool) {
         refresh(calm: false)
+        if held { proceed() }
         guard let file else { say(kept ? "Copied. Paste it to your agent" : "Copied, but the note could not be kept beside the take"); return }
         sent.append((file, line))
         looks.said = nil; looks.sent = .off
@@ -1103,14 +1105,14 @@ final class Room: NSView, NSMenuItemValidation {
         }
     }
 
-    /// The window closes. What was changed and not kept is written down, and a note that is on its way arrives.
+    /// The app would end, but something is still being written.
+    func wait() { looks.said = "Still saving. Ashen quits when that is done" }
+
+    /// The app ends. What was changed and not kept is written down.
     func end() {
         Draft.write()
         maker?.stop(); maker = nil
-        if bench?.keeping != true { finer.stop() }
-        let done = DispatchSemaphore(value: 0)
-        notes.async { done.signal() }
-        _ = done.wait(timeout: .now()+3)
+        finer.stop()
     }
 
     /// The engine moves a note away when it hands it to an agent.
@@ -1275,6 +1277,7 @@ final class Room: NSView, NSMenuItemValidation {
     @objc func keep() {
         bench?.keep(as: looks.title.hasPrefix("Study, ") ? nil : looks.title) { [weak self] bench, made, why in
             guard let self else { return }
+            if self.held { self.proceed() }
             if let made { bench?.made = made; self.say("Kept as a new take. The old one stays") }
             else if let bench { bench.problem = why } else { self.sorry("The new take could not be made", "\(why ?? "")\n\nWhat you changed waits where you made it.") }
         }

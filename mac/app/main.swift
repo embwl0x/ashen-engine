@@ -42,10 +42,16 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let path = files.first { if room == nil { asked = path } else { if !Folder.isEngine(path) { show() }; room.open(file: path) } }          // which folder to watch may come from a script, and that never brings the window forward
         sender.reply(toOpenOrPrint: .success)
     }
-    func windowWillClose(_ note: Notification) { room?.end() }
+    /// Closing the window ends the app. It stays while something is still being written, so that it can say so.
+    func windowShouldClose(_ window: NSWindow) -> Bool { NSApp.terminate(nil); return false }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard Writing.isGoing else { return .terminateNow }
+        room.wait()
+        Writing.wait { sender.reply(toApplicationShouldTerminate: true) }
+        return .terminateLater
+    }
     func applicationWillTerminate(_ note: Notification) { room?.end() }
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { room.undo }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { room != nil }          // not while it moves
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
     func applicationDidBecomeActive(_ note: Notification) { room?.lookForUpdate() }
     func windowDidChangeOcclusionState(_ note: Notification) { room?.seen(window.occlusionState.contains(.visible)) }
@@ -97,6 +103,20 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.windowsMenu = add("Window", [("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m", .command, nil), ("Zoom", #selector(NSWindow.performZoom(_:)), "", [], nil)])
         NSApp.mainMenu = bar
     }
+}
+
+/// Takes and notes on their way to the disk. The app ends after them, but a helper that hangs holds it only so long.
+enum Writing {
+    private static var count = 0, over: (() -> Void)?
+    private static let most = 120.0                          // seconds
+    static var isGoing: Bool { count > 0 }
+    static func begin() { count += 1 }
+    static func end() { count -= 1; if !isGoing { finish() } }
+    static func wait(_ done: @escaping () -> Void) {
+        over = done
+        DispatchQueue.main.asyncAfter(deadline: .now()+most, execute: finish)
+    }
+    private static func finish() { over?(); over = nil }
 }
 
 let app = NSApplication.shared

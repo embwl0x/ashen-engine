@@ -16,7 +16,7 @@ Click the picture anywhere and write what should change. Your agent gets your wo
 - The picture follows while you move a slider. A large town can take a while to be built again.
 - Hold Option and drag to look around. Scroll to go closer.
 - ⌘Z takes a change back. Each shot of a film has its own changes, and they wait there when you leave, also after you quit.
-- **Keep** (⌘S) makes a new take, a picture of that moment. The one you had stays, and the scene with your changes lies in `takes/` for the next film. You can go on while it is made.
+- **Keep** (⌘S) makes a new take, a picture of that moment. The one you had stays, and the scene with your changes lies in `takes/` for the next film. You can go on while it is made. Quit meanwhile and Ashen finishes the take first, for two minutes at most. What you changed waits if it did not come.
 
 Changing things needs the scene the film was made from. The app finds it by the receipt beside the movie when both belong together, or takes the only scene in the folder. Without one you can still point and write.
 
