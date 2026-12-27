@@ -5,6 +5,7 @@ from functools import lru_cache, partial, partialmethod
 from pathlib import Path
 import re
 import sys
+from time import perf_counter
 
 import numpy as np
 
@@ -14,6 +15,7 @@ from .live import ran
 from .scene import Shot, Surface, bulb, illuminate, world, glow, whole_view
 from .world import geometry, settle, Sparks
 from . import dynamics
+from .crew import each
 from .sculpt import rotate, triangle_count
 from .swarm import Swarm
 from .view import Camera
@@ -749,6 +751,35 @@ def opened(file, text, data, sites):
     return shot
 
 
+def hops(shot, between):
+    """The cuts between two moments. A move gets shorter when looked at for a shorter time, a cut does not."""
+    kept, views = shot.sites.get("lenses"), {}
+    shot.sites["lenses"] = {**(kept or {}), "still": True}                       # nothing is cut anew for these looks
+    def view(t):
+        if t not in views:
+            v = shot.frame(t, still=True)[1]
+            way = np.subtract(v.target, v.eye)
+            views[t] = np.asarray(v.eye, float), way/max(np.linalg.norm(way), 1e-9), np.linalg.norm(way), v.fov
+        return views[t]
+    def far(a, b):
+        (p, d, r, f), (q, e, s, g) = view(a), view(b)
+        return np.linalg.norm(p-q)/max(min(r, s), 1e-6)+np.linalg.norm(d-e)+abs(np.log(f/g))
+    def seek(a, b):
+        whole, lo, hi = far(a, b), a, b
+        if whole < .05:
+            return []
+        while lo < (m := (lo+hi)/2) < hi:
+            lo, hi = (lo, m) if far(lo, m) > far(m, hi) else (m, hi)
+            if far(lo, hi) < .7*whole:
+                return []
+        return [*(seek(a, lo) if lo-a > .01 else []), hi, *(seek(hi, b) if b-hi > .01 else [])]
+    try:
+        return seek(*between)
+    finally:
+        shot.sites.pop("lenses", None)
+        if kept is not None: shot.sites["lenses"] = kept
+
+
 class Script:
     interval = Shot.interval                     # a frame beside a cut is drawn from its own side only
 
@@ -790,6 +821,21 @@ class Script:
         if isinstance(cuts, (list, tuple)) and cuts and all(isinstance(at, (int, float)) for at in cuts):
             self.data["cuts"] = [{"at": float(at), "view": "camera"} for at in sorted(cuts) if 0 < at < self.data["duration"]]
         self.source, self.flights, self.pieces = self.shader(module), {}, {}
+
+    def find_cuts(self):
+        """Find where the camera hops from one view to another, unless the shot says."""
+        if "cuts" not in self.data:
+            end = self.data["duration"]
+            times = np.linspace(0, end, 2+int(end*4)).tolist()
+            spans = list(zip(times, times[1:]))
+            began = perf_counter()
+            found = [hops(self, spans[0])]                                       # whatever stands in the shot is here from now on
+            ready = perf_counter()
+            # Making it elsewhere too is worth that only when the looks still to come would take longer.
+            while (k := len(found)) < len(spans) and (k < 3 or (perf_counter()-ready)*(len(spans)-k)/(k-1) < 2*(ready-began)+.2):
+                found.append(hops(self, spans[k]))
+            found += each(partial(hops, self), spans[k:])
+            self.data["cuts"] = [{"at": at, "view": "camera"} for some in found for at in some if 0 < at < end]
 
     def __reduce__(self):
         return opened, (self.build.__globals__["__file__"], self.text, self.data, {k: v for k, v in self.sites.items() if k == "route"})
