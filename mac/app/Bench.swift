@@ -410,7 +410,11 @@ final class Bench: ObservableObject {
             guard let self, this == self.choice, mine == self.number else { return }          // the next look reads them again
             self.reading = false
             guard let said = answer["fields"] as? [[String: Any]], let name = answer["name"] as? String else { self.panel = nil; self.problem = Bench.why(answer); return }
-            let new = Panel(row: row, name: name, fields: said.compactMap(Field.init))
+            var new = Panel(row: row, name: name, fields: said.compactMap(Field.init))
+            if let now = self.panel, now.row == row {          // the controls stay where they are while somebody works with them
+                let place = Dictionary(now.fields.enumerated().map { ($1.path, $0) }, uniquingKeysWith: { a, _ in a })
+                new.fields = new.fields.enumerated().sorted { (place[$0.element.path] ?? .max, $0.offset) < (place[$1.element.path] ?? .max, $1.offset) }.map(\.element)
+            }
             if new != self.panel { self.panel = new }
         }
     }
