@@ -275,7 +275,7 @@ Shapes include `sphere` and `ring` of radius 1, a unit `box` and `cylinder` that
 
 ### What things are made of
 
-Write `{"made":"granite","top":"snow"}` in a material. Color tints it. Try [three wishes](examples/matter.py).
+Write `{"made":"granite","top":"snow"}` in a material. Color tints it. Try [three wishes](examples/matter.py). Everyday words such as `marble`, `asphalt`, `oak`, `denim` or `brass` work as they are. A word nobody has a row for is drawn as the nearest one, and `stood_in` in the answer says which and how to change it. Something that fits inside one brick, stone or board has no joints.
 
 ```python
 s.add("box", made="granite")
@@ -522,7 +522,7 @@ All three read `s.world()` for wind, rain, wet and snow, run on the GPU on both 
 
 - **Volumes:** `s.volume("campfire", (0, 0, 0))`, `"fire"`, `"inferno"`, `"smoke"`, `"chimney"`, `"steam"`, `"dust"`, `"fog"` or `"falls"`. Or pass fields directly (`radius`, `height`, `sigma`, `heat`, `spread`, `color`, `flow`, `scatter`, `wisp`, `hug`, `soot`, `lip`, `drop`, `slab`, `power`, `fire_color`) — any rising or falling medium works from the same law. Fires light nearby surfaces and melt snow around them.
 - **Water:** `s.water("sea")`, `"storm"`, `"calm"`, `"shore"`, `"lake"` or `"river"`, or set `waves`, `chop`, `gravity`, `slope`, `width`, `flow`, `color`, `roughness`, `metallic`, `foam`, `clarity`, `wakes` and `ripples`. Shore waves measure depth from scene meshes, break in sections, part around rocks and meet `s.ground("shore")` wash foam. Call `s.float(boat)` or `s.float(boat, velocity=(2, 0))` to ride the waves and leave a wake. Setting `metallic=1` and `foam=0` turns the sea to liquid metal.
-- **Weather:** `s.weather("rain")`, `"storm"`, `"drizzle"`, `"snow"` or `"blizzard"`, or set `fall`, `size`, `streak`, `flutter`, `velocity`, `color`, `glow`, `puddles` and `lightning` (for example upward glowing ash or drifting pollen). Rain streaks vary in length and brightness, flash near lamps, wet surfaces with raindrop puddles and run down glass; snow settles with thickness on roofs, rocks and branches. Water stands in the hollows of hard ground and soaks into soft. A solid sheds it: give `drinks=0` to a flat roof with no drain, on `s.box` or in its material. See [Storm Cove](examples/storm_cove.py).
+- **Weather:** `s.weather("rain")`, `"storm"`, `"drizzle"`, `"snow"` or `"blizzard"`, or set `fall`, `size`, `streak`, `flutter`, `velocity`, `color`, `glow`, `puddles` and `lightning` (for example upward glowing ash or drifting pollen). Rain streaks vary in length and brightness, flash near lamps, wet surfaces with raindrop puddles and run down glass; snow settles with thickness on roofs, rocks and branches. Water stands in the hollows of hard ground, on a floor, a roof or a land, mirrors what is around it and soaks into soft. A solid sheds it: give `drinks=0` to a flat roof with no drain, on `s.box` or in its material. See [Storm Cove](examples/storm_cove.py).
 
 ### Daylight
 
@@ -621,7 +621,7 @@ Use `./run.sh agent frame start --subject orb --fill .75` for a static camera fi
 
 ### Land
 
-Try `s.land("alps")` or `"inlet":{"shape":"land","land":{"like":"fjord","snow":940}}` in `objects`. Run `./run.sh agent describe land` for a camera or `./run.sh agent describe alps` for the whole row. As the first object, Python land sets a view if you have yet to choose one.
+Try `s.land("alps")` or `"inlet":{"shape":"land","land":{"like":"fjord","snow":940}}` in `objects`. The lands you can name are `alps`, `valley`, `hills`, `plain`, `desert`, `canyon`, `badlands`, `island`, `coast`, `fjord`, `volcano`, `brook`, `falls` and `arch`. Each is one filled-in row, so `s.land({"like":"desert","spacing":90,"rock":"#d8d2c4"})` is as much a land as they are. Run `./run.sh agent describe land` for a camera or `./run.sh agent describe alps` for the whole row. As the first object, Python land sets a view if you have yet to choose one.
 
 ```python
 s.camera((0,-600,410),(0,2500,260),42)
