@@ -404,7 +404,7 @@ class Shot:
         self.sculptures = {}
         self.models = {}
         self.places = {}
-        self.cities,self.cars,self.crowds = {},{},{}
+        self.cities,self.cars,self.crowds,self.known_way = {},{},{},{}
         self.routes,self.deeds = {},[]
         self.triangles = surveyed = 0
         cache, cost = {}, {}
@@ -624,7 +624,7 @@ class Shot:
             check_axes(dict(data,camera=view,tracks=tracks))
 
     def __reduce__(self):
-        return opened, (self.written, self.data["duration"], {k: v for k, v in self.sites.items() if k == "route"})
+        return opened, (self.written, self.data["duration"], {k: v for k, v in self.sites.items() if k in ("route", "passage")})
 
     def interval(self,time):
         view,lo,hi = "camera",0.,self.data["duration"]
@@ -635,6 +635,13 @@ class Shot:
             view,lo = cut["view"],cut["at"]
         return view,lo,hi
 
+    def eye(self, time):
+        """Where the camera is, without the scene."""
+        view = self.interval(time)[0]
+        p = pose(self.data, time)
+        camera = p["camera"] if view=="camera" else p["views"][view]
+        return self.flights[view](time)["eye"] if "fly" in camera else camera["eye"]
+
     def frame(self, time, frozen=None, raw=False, still=False):
         """The scene and the camera at a time. With `still` only the camera counts, and what is only written down is not made."""
         p = pose(self.data, time, weather=True)
@@ -643,6 +650,9 @@ class Shot:
         inside = next((k for k in self.places if (only := p["objects"][k].get("only")) is None or "room" in np.atleast_1d(only)), None)
         scene = Scene(surface_time=time)
         scene.still = still
+        if not still and not raw:
+            from .lens import passage
+            scene.passage = partial(passage, self)
         if inside:
             told = self.places[inside].sunlight
             inside = dict(told,direction=rotate(*p["objects"][inside].get("rotation",())) @ told["direction"])
@@ -723,8 +733,10 @@ class Shot:
                 at,turn = transform(key)
                 lens = view(self.sites.setdefault("lenses",{}),key,turn.T@np.subtract(camera["eye"],at),camera.get("fov",45),1080)
                 town = item.get("town")
-                if lens!=opts["lens"] or town!=opts.get("town") or p.get("state")!=opts["state"]:
+                rows = scene.passage() if getattr(scene,"passage",None) else None
+                if lens!=opts["lens"] or town!=opts.get("town") or p.get("state")!=opts["state"] or rows is not None and rows is not self.known_way.get(key):
                     opts.update(lens=lens,town=town,state=p.get("state"))
+                    if rows is not None: opts["passage"],self.known_way[key] = np.linalg.solve(turn,(rows[:,1:]-at).T).T,rows
                     mesh = self.meshes[key] = city(**opts)
                     if mesh.land: self.meshes[terrain(town,{k:m for k,m,_ in opts["models"]})] = mesh.land
         shaped, modeled, shown, groups = {}, {}, {}, []

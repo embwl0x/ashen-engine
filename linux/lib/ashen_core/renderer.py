@@ -128,6 +128,7 @@ def stage_source(parts, stage, defines=None):
             return metal_to_glsl(core.split("// BEGIN "+name)[1].split("// END "+name)[0])
         if stage=="surface.frag":
             text = text.replace("// ASHEN_FIELDS", field("MATTER"))
+            if defines.get("ASHEN_CITY"): text = text.replace("// ASHEN_TOWN", field("TOWN"))
             if grow: text = text.replace("// ASHEN_FOLIAGE", field("FOLIAGE"))
         if grow: text = text.replace("// ASHEN_LEAVES", field("LEAVES"))
     nat = defines and defines.get("ASHEN_NATURE")

@@ -767,8 +767,9 @@ class Stage:
         if isinstance(town,dict) and "years" in town: change["years"] = town["years"]
         self.local.update(change)
         state = self._resolve() if change else self.world()
-        mesh = city(size,height,seed,traffic,wet,snow,square,blocks,town,ground,
-                    self._wares() if town or blocks else (),lens,state)
+        rows = self.scene.passage() if getattr(self.scene,"passage",None) else None
+        mesh = city(size,height,seed,traffic,wet,snow,square,blocks,town,ground,self._wares() if town or blocks else (),lens,state,
+                    None if rows is None else rows[:,1:]-pos,bool(getattr(self.scene,"still",False)))
         if mesh.land: one.mesh = self.meshes[key] = mesh.land
         host = self.add(mesh,pos=pos,name=name,tag=tag)
         first = len(self.scene.objects)
@@ -881,7 +882,7 @@ class Script:
             self.data["cuts"] = [{"at": at, "view": "camera"} for some in found for at in some if 0 < at < end]
 
     def __reduce__(self):
-        return opened, (self.build.__globals__["__file__"], self.text, self.data, {k: v for k, v in self.sites.items() if k in ("route","legs","settled","paths")})
+        return opened, (self.build.__globals__["__file__"], self.text, self.data, {k: v for k, v in self.sites.items() if k in ("route","legs","settled","paths","passage")})
 
     @staticmethod
     def shader(module):
@@ -935,12 +936,18 @@ class Script:
             self.build(stage, time)
         return {k: o for k, o in zip(stage.meshes, stage.scene.objects) if o.mesh.__dict__.get("person")}, getattr(stage.scene, "wind", (0, 0))
 
+    def eye(self, time):
+        return self.frame(time, still=True)[1].eye
+
     def frame(self, time, raw=False, *, calls=None, still=False, aim=None):
         """The scene and the camera at a time. With `still` only the camera counts, and what is only written down is not made."""
         stage = Stage(time, self.data["duration"])
         late = aim is None and "late" in self.sites
         stage.scene.still = still or late
         stage.past = lambda name: None if stage.scene.still else (Shown(self,together=True),name)
+        if not stage.scene.still:
+            from .lens import passage
+            stage.scene.passage = partial(passage, self)
         stage.lenses = self.sites.setdefault("lenses",{})
         stage.pixels = getattr(self,"piece_detail",None) or 1080
         cut,built = dict(stage.lenses),dict(getattr(stage.lenses,"built",()))

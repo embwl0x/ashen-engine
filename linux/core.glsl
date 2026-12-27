@@ -951,6 +951,11 @@ void main() {
     // ASHEN_DATA vData = data;
 #if ASHEN_CITY
     vData.w = vFinish.z;
+    if ((int(round(abs(vFinish.z)*128.0))&15)==3) {
+        // A wall whose windows are painted: storeys and bays from corner to corner, and above them whose wall it is and its light.
+        vData.yz = floor(vFinish.xy/vec2(1024,1));
+        vFinish.xy -= vData.yz*vec2(1024,1);
+    }
     vFinish.z = mod(vFinish.z,1.0);
 #endif
 #if ASHEN_PAINT
@@ -1058,6 +1063,8 @@ float cityDie(vec2 id) {
     a += dot(a, a.yzx+33.33);
     return fract((a.x+a.y)*a.z);
 }
+
+// ASHEN_TOWN
 
 // Look past the reveal to the first wall, ceiling or floor the eye meets.
 float cityRoom(vec2 pane, vec3 ray, float dice, float shade) {
@@ -1169,9 +1176,7 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
         return;
     }
     if (part==15) {
-        float level = seed-2.0*floor((seed+.5)*.5);
-        seed = cityDie(vec2(round(seed-level),1));
-        z = level*4.84;
+        z = (seed-2.0*floor((seed+.5)*.5))*4.84;
     }
     float pitch = max(.01, seed*128.0);
     vec2 road = (fract(q.xy/pitch+((code & 64) != 0 ? 0.0 : .5))-.5)*pitch;
@@ -1233,7 +1238,7 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
         if (snow) base = mix(base, vec3(.72, .76, .81)*(.6+.56*mottle+.12*grain), smoothstep(.33, .68, n.z+.21*(mottle-.5)));
         return;
     }
-    if (part == LAMP || part == SIGN) { aglow = base*(part == LAMP ? 7.0 : 1.6)*(.09+night); return; }
+    if (part == LAMP || part == SIGN) { aglow = (part == LAMP ? 7.0 : 1.6)*(.09*min(base,vec3(1.))+base*night); return; }
     if (part == SIGNAL) {
         bool along = vData.x>.5;
         bool go = (fract(view.zenithAndTime.w*10.5/pitch+.25)<.5)==along;
@@ -1252,27 +1257,26 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
     if (part == TRIM || n.z < -.6) return;
 
     bool brick = part==FACE && ((code>>21)&4)!=0, office = part==FACE && ((code>>21)&2)!=0;
-    vec2 size = part==FACE ? vec2(2.2,max(.01,floor(seed)*.01)) : vec2(1.5,1.8);
-    vec2 bay = part==15 ? vec2(vFinish.y,z/4.84) : vec2(vFinish.y*1024.0,(z-5.0)/size.y);
-    if (part==FACE) seed = fract(seed);
-    vec2 id = floor(bay), g = fract(bay)-.5, w = max(fwidth(bay), 1e-4);
+    vec2 size = part==FACE ? max(vec2(.01),vec2(fwidth(u),fwidth(q.z))/max(vec2(1e-6),vec2(1024.0*fwidth(vFinish.y),fwidth(vFinish.x)))) : vec2(1.5,1.8);
+    float who = floor(vFinish.y*.5+.25);
+    vec2 bay = part==15 ? vec2(vFinish.y-2.0*who,z/4.84) : vec2(vFinish.y*1024.0,vFinish.x);
+    vec2 id = floor(bay), g = bay-id-.5, w = max(fwidth(bay), 1e-4);
     vec2 opening = part==15 ? vec2(.478) : max(vec2((code>>7)&127,(code>>14)&127)/254.0,.001);
-    float foot = max(w.x, w.y), fine = 1.0-smoothstep(.066, .23, foot), blur = smoothstep(.28, .72, foot);
-    float salt = round(seed*1031.0)+round(atan(n.y, n.x)*4.0);
-    float dice = cityDie(id+salt), shade = fract(dice*57.3), tone = fract(dice*31.7);
-    float suite = cityDie(vec2(floor(id.x/(office ? 5.0 : 2.0)), id.y)+salt);
-    float busy = (.22+.35*fract(salt*.318))*view.daylight.z;
-    float on = step(mix(suite, dice, office ? .41 : .78), busy);
-    vec3 lamp = mix(vec3(1, .32, .066), cool, office ? .2+.44*fract(salt*.78)+.35*tone : tone*tone*.77);
+    float foot = max(w.x, w.y), fine = 1.0-smoothstep(.066, .23, foot);
+    vec2 blur = part==15 ? vec2(0) : smoothstep(vec2(.45), vec2(1.1), w);
+    float light = vData.z, hour = townHour(night,view.daylight.z);
+    vec2 tenant = part==15 ? vec2(floor(vFinish.x*.5+.25),who) : townWindow(vData.y,id,office,floor(light/4096.0));
+    vec3 habit = townHabits(tenant.y), lamp = townLamp(part==15 ? vAlbedo : townLight(light),habit);
+    float shade = habit.x, dice = habit.z, on = step(tenant.x,hour-.5);
     vec3 ray = vec3(dot(-v, side), -v.z, max(dot(v, n), .035));
     vec2 deep = g+ray.xy*(part==15 ? .015 : office ? .075 : .31)*fine/(size*ray.z);
     vec2 edge = min(w, .45)*.57;
-    vec2 hole = 1.0-smoothstep(opening-edge, opening+edge, abs(g));
-    vec2 inset = 1.0-smoothstep(opening-edge, opening+edge, abs(deep));
+    vec2 hole = mix(1.0-smoothstep(opening-edge, opening+edge, abs(g)), 2.0*opening, blur);
+    vec2 inset = mix(1.0-smoothstep(opening-edge, opening+edge, abs(deep)), vec2(1), blur);
     float pane = hole.x*hole.y*inset.x*inset.y;
-    float room = 1.0;
+    float room = .42;                                      // what the rooms below come to on the whole
     if (fine > 0.0) {
-        room = mix(1.0, cityRoom(clamp(deep/opening, -1.0, 1.0), ray/vec3(opening*size, 3.0+3.0*dice), dice, shade), fine);
+        room = mix(room, cityRoom(clamp(deep/opening, -1.0, 1.0), ray/vec3(opening*size, 3.0+3.0*dice), dice, shade), fine);
         pane *= mix(1.0, smoothstep(.01, .03, abs(deep.x))*(office ? 1.0 : smoothstep(.012, .034, abs(deep.y-.04))), fine);
         vec2 block = vec2(u, z)/(brick ? vec2(.58, .22) : vec2(1.55, .78));
         block.x += .5*step(.5, fract(block.y*.5));
@@ -1281,17 +1285,20 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
     }
     vec3 wall = base*(office ? .52 : 1.0);
     vec3 glass = vec3(.012, .023, .034);
-    float area = 4.0*opening.x*opening.y;
-    float windows = mix(pane, area, blur);
+    float windows = pane;
     base = mix(wall, glass, windows);
     base *= 1.0-.54*(hole.x*hole.y-pane)*fine;
     rough = mix(.8, .28, windows);
     float mirror = (.08+.46*rim)*(office ? 2.15 : .78)*(.24+.76*smoothstep(-.19, .35, reflected.z));
     aglow = sky*mirror*windows*(1.0-.35*night);
-    // Below a pixel keep the light of a group of rooms. No random points to sparkle in motion.
-    vec3 inside = lamp*room*on*(.085+1.82*shade*shade*shade)*pane;
-    vec3 distant = mix(warm, cool, office ? .52 : .17)*area*busy*(.11+.61*mottle);
-    aglow += mix(inside, distant, blur)*(.13+1.19*night);
+    vec3 inside = lamp*room*on;
+    float together = max(blur.x,blur.y);
+    if (together>0.0) {
+        // Nobody can tell one window from the next any more, so a dot gets the light of all it holds.
+        float up = min(1.0,townBusy(vData.y,floor(light/4096.0))*hour/400.0);
+        inside = mix(inside,mix(townLight(light),townOther(townLight(light)),.27)*(.42*.54*up)*townMany(vData.y,bay,w*1.6),together);
+    }
+    aglow += inside*pane*(.18+1.65*night);
 
 }
 #endif
