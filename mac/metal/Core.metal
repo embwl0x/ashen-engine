@@ -3621,6 +3621,7 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
     float salt = saturate(coat2.z*(.8f+pit+.31f*up));
     float patina = max(coat2.y,age.x*age.z);
     float scale = 0.f, tuft = 0.f;
+    float3 cushion = float3(0.f);
     color *= max(.08f,1.f+.76f*die-.24f*rim-.61f*crack-.24f*max(depth,0.f));
     color = mix(color,mortar.xyz*(.68f+.47f*field-.23f*depth),gap);
     if (finish.w+patina+coat2.x>0.f) {
@@ -3644,7 +3645,12 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
     if (moss>0.f) {
         tuft = bed(q*53.f,px*53.f)+.59f*bed(q*224.f,px*224.f);
         moss *= (1.f-age.x)*smoothstep(.76f,1.07f,field+.19f*depth+.63f*gap+age.z+.48f*up+.22f*wet+.32f*tuft+1.12f*bed(q*9.f,px*9.f));
-        color = mix(color,float3(.052f,.081f,.012f)*max(.12f,.91f+field+1.12f*tuft),moss);
+        // Moss stands on what it covers: cushions a centimetre across, dark between and yellow at their tips.
+        float4 broad = bedSlope(q*83.f,px*83.f), small = bedSlope(q*197.f,px*197.f);
+        float clump = broad.x+.5f*small.x;
+        cushion = (broad.yzw*(.0065f*83.f)+small.yzw*(.0065f*.5f*197.f))*moss;
+        float3 green = mix(float3(.052f,.081f,.012f),float3(.115f,.14f,.021f),smoothstep(.05f,.45f,clump));
+        color = mix(color,green*max(.12f,.91f+field+1.12f*tuft+.9f*min(clump,0.f)),moss);
     }
     color = mix(color*(1.f-.52f*wet)*(1.f-.53f*age.x*age.z),float3(.184f,.46f,.398f)*(.89f+field+.27f*depth),patina);
     color = mix(color,float3(.72f,.64f,.48f),coat2.w*saturate(.49f+.51f*up-pit));
@@ -3654,7 +3660,7 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
     m.rough = mix(mix(clamp(rough+.29f*(gap+rust+dust),.055f,1.f),.09f,wet),.88f,max(moss,patina));
     m.metal = age.x*(1.f-rust)*(1.f-gap)*(1.f-patina);
     m.depth = depth+rim;
-    m.slope = tilt*2.f*mean.w+slope(.0026f*moss*(1.f+tuft)-.009f*scale-unit.z*(.23f*rim+.07f*gap));
+    m.slope = tilt*2.f*mean.w*(1.f-.7f*moss)+float2(dot(cushion,qx),dot(cushion,qy))+slope(.0045f*moss-.009f*scale-unit.z*(.23f*rim+.07f*gap));
     return m;
 }
 
