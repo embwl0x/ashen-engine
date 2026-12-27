@@ -326,6 +326,33 @@ def patch(points):
     return np.column_stack((x[inside],y[inside])) if inside.any() else p
 
 
+def grid(receipt, file):
+    """Columns and rows. For older sheets recover the grid from the actual image and the shape of one still."""
+    if receipt.get("sheet"):
+        return receipt["sheet"]
+    from PIL import Image
+    with Image.open(file) as image:
+        w, h = image.size
+    a, b = receipt["plan"]["output"]
+    n = len(receipt["stills"])
+    possible = []
+    for cols in range(1, n+1):
+        rows = -(-n//cols)
+        if w%cols == h%rows == 0 and abs(w//cols*b-h//rows*a) <= a+b:
+            possible.append((cols, rows))
+    if len(possible) != 1: raise ValueError("Open one still beside the sheet")
+    return possible[0]
+
+
+def in_frame(spots, layout):
+    """A row-major cell number and the coordinates within that frame."""
+    cols, rows = layout
+    places = spots*(cols, rows)
+    cell = np.minimum(places.astype(int), [cols-1, rows-1])
+    if np.any(cell != cell[0]): raise ValueError("Point inside one frame of the sheet")
+    return int(cell[0] @ [1,cols]), places-cell
+
+
 def point(take, spot, at=0, to=None, area=None, *, drawing=None, local=True, progress=None):
     """Find the original picture before asking its scene. A missing scene never costs the person their note."""
     from .agent import digest, TAKES
@@ -390,19 +417,18 @@ def point(take, spot, at=0, to=None, area=None, *, drawing=None, local=True, pro
             if not drawing and (not file.is_file() or file.name != Path(receipt["file"]).name and not (action=="render" and file.name in ("film.mp4","film.mov"))):
                 raise ValueError("This picture does not match the take")
             rate = receipt.get("fps",receipt["options"].get("fps",60))
-            if action=="preview":
-                at = receipt["at"]
-            elif action=="board":
+            if action=="board" or action=="preview" and receipt.get("stills"):
                 if drawing:
                     i = round(at*rate)
                 else:
-                    spots *= (3,2)
-                    cell = np.minimum(spots.astype(int), [2,1])
-                    if np.any(cell != cell[0]): raise ValueError("Point inside one frame of the board")
-                    spots -= cell
-                    i = int(cell[0] @ [1,3])
+                    i, spots = in_frame(spots, grid(receipt, file) if action=="preview" else (3,2))
                 result["cell"] = i+1
-                if receipt.get("times"): at = receipt["times"][i]
+                if action=="preview":
+                    if not 0 <= i < len(receipt["stills"]): raise ValueError("Point inside a picture on the sheet")
+                    at = receipt["stills"][i]["at"]
+                elif receipt.get("times"): at = receipt["times"][i]
+            elif action=="preview":
+                at = receipt["at"]
             elif action=="render":
                 k = min(receipt["frames"]-1, int((at+.0005)*rate))
                 result["frame"], at = k, k/rate

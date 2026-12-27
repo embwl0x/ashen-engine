@@ -119,6 +119,7 @@ def bulk(result):
 # A helper.
 
 def serve(link, life):
+    from . import engine, update
     global inside
     inside, link = True, socket.socket(fileno=link)
     signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -151,10 +152,15 @@ def serve(link, life):
             lasts.add(k)
         return k
     try:
+        generation = update.generation()
         for one in hear(link)[1]: one()
         while True:
             forget()
             sys.path[:] = hear(link)[1]
+            if engine is None:
+                engine = update.use()
+                if update.generation() != generation:
+                    return
             files.fresh()
             while len(what := hear(link, change=False)) == 1: files.unpack(*what)
             work, items = what
@@ -170,6 +176,8 @@ def serve(link, life):
                     alone.discard(k)
             work.close()
             del what, work, items
+            engine.__exit__(None, None, None)
+            engine = None
     except Refused:
         say(link, "refused", None)
     except (EOFError, ConnectionError):

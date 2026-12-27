@@ -4,7 +4,7 @@ import Foundation
 struct Running: Equatable {
     var pid: Int32, began: Double, doing: String, folder: String, name: String?, piece: String?
     var frame: Int, frames: Int, fps: Double, width: Int, height: Int, left: Double?
-    var picture: String, pictured: Double          // its newest frame, and when that was drawn
+    var picture: String, pictured: Double, index: Int?          // its newest frame, and when that was drawn
     var progress: Double { frames > 0 ? min(1, Double(frame)/Double(frames)) : 0 }
 }
 
@@ -175,7 +175,9 @@ final class Library {
             from += part.count
             var out = [[Take]](repeating: [], count: part.count)
             out.withUnsafeMutableBufferPointer { room in
+                #if compiler(>=5.10)
                 nonisolated(unsafe) let room = room
+                #endif
                 DispatchQueue.concurrentPerform(iterations: part.count) { i in autoreleasepool { room[i] = Library.read(part[i].0) } }
             }
             var moved = false
@@ -214,10 +216,11 @@ final class Library {
             for file in Reader.list(base) where file.hasSuffix(".json") {
                 guard let d = Reader.json(base+"/"+file), let pid = d["pid"] as? Int, let began = d["began"] as? Double,
                       Library.lives(Int32(pid), since: began) else { continue }
-                let picture = "\(base)/\(pid).jpg"
+                let suffix = (d["picture"] as? Int).map { ".\($0)" } ?? ""
+                let picture = "\(base)/\(pid)\(suffix).jpg"
                 let run = Running(pid: Int32(pid), began: began, doing: d["doing"] as? String ?? "", folder: d["folder"] as? String ?? "", name: d["name"] as? String,
                                   piece: d["piece"] as? String, frame: d["frame"] as? Int ?? 0, frames: d["frames"] as? Int ?? 0, fps: d["fps"] as? Double ?? 0, width: d["width"] as? Int ?? 0,
-                                  height: d["height"] as? Int ?? 0, left: d["left"] as? Double, picture: picture, pictured: Reader.stamp(picture) ?? 0)
+                                  height: d["height"] as? Int ?? 0, left: d["left"] as? Double, picture: picture, pictured: Reader.stamp(picture) ?? 0, index: d["index"] as? Int)
                 now.append(run)
                 if run.doing == "piece" { folders.insert(run.folder) }
             }

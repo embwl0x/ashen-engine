@@ -102,7 +102,6 @@ enum Reader {
                         date: Date(timeIntervalSince1970: at), stamp: stamp)
         take.width = receipt["width"] as? Int ?? 0
         take.height = receipt["height"] as? Int ?? 0
-        if take.kind == .sheet { take.width *= 3; take.height *= 2 }
         take.seconds = receipt["seconds"] as? Double ?? 0
         take.name = receipt["name"] as? String
         if inside.contains("shot.py"), let text = files.contents(atPath: folder+"/shot.py").map({ String(decoding: $0, as: UTF8.self) }) {
@@ -113,7 +112,7 @@ enum Reader {
             (take.called, take.says) = cast(scene)
             take.source = String(take.says.map(String.init).joined(separator: ",").hashValueStable)
         }
-        return take.width > 0 ? take : sized(take)
+        return take.kind == .sheet || take.width == 0 ? sized(take) : take
     }
 
     /// A film with a folder of its own: takes/films/NAME.

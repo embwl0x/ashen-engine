@@ -39,8 +39,8 @@ FEEL.update(happy=FEEL["joy"],angry=FEEL["anger"],scared=FEEL["fear"],sleepy=FEE
 
 
 @cache
-def kit():
-    with np.load(Path(__file__).with_suffix(".npz")) as f:
+def kit(file=Path(__file__).with_suffix(".npz")):
+    with np.load(file) as f:
         b,t,I = f["base"],f["tri"].astype("i4"),f["modes"]*f["scale"]
         # The file is sparse. Dense rows avoid a scatter for each active muscle.
         moves = {}

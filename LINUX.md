@@ -11,12 +11,14 @@ sudo apt install libegl1 libgl1-mesa-dri          # Debian, Ubuntu
 sudo dnf install mesa-libEGL mesa-dri-drivers      # Fedora
 ```
 
-Download the [Linux engine](https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Linux-Engine.tar.gz), 12 MB, or clone the full repository for the original Bridge flight:
+In an existing installation run `./run.sh update`. For a new copy, download the [Linux engine](https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Linux-Engine.tar.gz) into a fresh folder, or clone the full repository for the original Bridge flight. See the [release manifest](https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Mac-App.json) for download sizes in bytes.
 
 ```sh
-curl -fL https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Linux-Engine.tar.gz | tar xz
-cd ashen-engine
-./run.sh setup
+folder="$(mktemp -d ./Ashen.XXXXXXXX)" &&
+curl -fL https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Linux-Engine.tar.gz -o "$folder/engine.tar.gz" &&
+tar xzf "$folder/engine.tar.gz" -C "$folder" &&
+cd "$folder/ashen-engine" &&
+./run.sh setup &&
 ./run.sh agent preview start --quality film
 ```
 
