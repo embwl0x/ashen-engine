@@ -17,12 +17,14 @@ def bounds(cue):
     kind = cue["kind"]
     n = round(cue.get("duration", LENGTHS[kind])*RATE)
     offset = {"flyby":.5, "whoosh":.5, "rise":1}.get(kind,0)
+    if kind=="flyby" and "path" in cue:
+        return round((cue["at"]+cue["path"][0][0])*RATE),n
     return round(cue["at"]*RATE)-round(n*offset), n
 
 
 def synth(cue, seed):
     kind = cue["kind"]
-    _, n = bounds(cue)
+    onset, n = bounds(cue)
     t = np.arange(n)/RATE
     u = t/(n/RATE)
     rng = np.random.default_rng(seed)
@@ -33,9 +35,19 @@ def synth(cue, seed):
         pan, end_pan = -.93, cue.get("end_pan",.93)
     pos = pan+(end_pan-pan)*u
     tau = np.pi*2
+    moving = "path" in cue
+    if moving:
+        keys,level,side,metres,ratio = np.asarray(cue["path"]).T
+        clock = t+(onset/RATE-cue["at"])
+        pos = np.interp(clock,keys,side)
+        # Integrate speed, not pitch times elapsed time. A turn must not jump in phase.
+        speed = np.interp(clock,keys,ratio)
+        travel = np.cumsum(speed)-speed
 
     def noise(lo,hi):
-        a = band(rng.normal(size=n),lo,hi,RATE)
+        count = int(travel[-1])+2 if moving else n
+        a = band(rng.normal(size=count),lo,hi,RATE)
+        if moving: a = np.interp(travel,np.arange(count),a)
         return a/max(1e-7,np.std(a))
 
     def bursts(per_second, length):
@@ -48,9 +60,13 @@ def synth(cue, seed):
     def voice(hz):
         return np.sin(tau*hz*pitch*t) if hz*pitch<16000 else 0.
 
-    if kind in ("impact","reveal","drum","footstep","thunder"):
+    if moving and kind in ("engine","flyby"):
+        phase = tau*69*pitch*travel/RATE
+        sound = .073*noise(44,280)+.045*noise(440,3300)
+        sound += sum(.105*np.sin(i*phase)/i for i in range(1,7))
+    elif kind in ("impact","reveal","drum","footstep","thunder"):
         hz = dict(impact=42,reveal=34,drum=83,footstep=118,thunder=32)[kind]
-        phase = tau*hz*pitch*(t+.032*(1-np.exp(-31*t)))
+        phase = tau*hz*pitch*((travel/RATE if moving else t)+.032*(1-np.exp(-31*t)))
         sound = (.46*np.sin(phase)+.17*np.sin(phase*1.52)+.11*np.sin(phase*2.37))*np.exp(-6*u)
         sound += .126*noise(56,290)*np.exp(-5*u)+.084*noise(480,5200)*np.exp(-64*u)
         if kind=="footstep":
@@ -107,7 +123,7 @@ def synth(cue, seed):
         else:
             wave = .55+.39*np.sin(2.17*t-1.14)+.13*np.sin(4.34*t)
             sound = .064*noise(48,415)*wave+.046*noise(600,6800)*wave**2
-        sound *= np.minimum(1.,np.minimum(u,1-u)*12)
+        if not moving: sound *= np.minimum(1.,np.minimum(u,1-u)*12)
     elif kind=="engine":
         phase = tau*pitch*(45*t+n/RATE*36*u**2)
         sound = .05*noise(40,265)+sum(.16*np.sin(i*phase)/i for i in range(1,8))
@@ -116,6 +132,9 @@ def synth(cue, seed):
         end = cue.get("end_hz",70 if kind=="laser" else start)
         if kind=="noise":
             sound = .085*noise(min(start,end)*.5, max(start,end)*1.5)
+            if moving:
+                # Many overlapping rises and falls, with no single voice out in front.
+                sound *= 1+.26*noise(.8,4)
         else:
             pitch = min(pitch,15800/max(start,end))
             phase = tau*pitch*t*(start+.5*(end-start)*u)
@@ -132,6 +151,17 @@ def synth(cue, seed):
                 sound *= np.exp(-4*u)
     edge = np.clip(np.minimum(t/max(.001,cue.get("attack",.004)),
                               ((n-1)/RATE-t)/max(.001,cue.get("release",.004))),0,1)
+    if moving:
+        air = np.interp(clock,keys,metres)
+        dull = air/(air+8)
+        sound += dull*(fell(sound,.94)*.06-sound)
+        if kind in ("engine","flyby"):
+            # Keep the peak on the pass, even when a low rumble beats against the motor.
+            power = np.cumsum(np.r_[0.,sound**2])
+            j = np.arange(n)
+            lo,hi = np.maximum(0,j-960),np.minimum(n,j+961)
+            sound *= .115/np.sqrt(.0001+(power[hi]-power[lo])/(hi-lo))
+        sound *= np.interp(clock,keys,level)
     wave = sound*edge*cue.get("gain",1)
     return wave[:,None]*np.sqrt(np.stack([1-pos,1+pos],axis=1))
 
@@ -139,7 +169,15 @@ def synth(cue, seed):
 def layer(blocks, cues, level, seed, total):
     """Mix in sample coordinates, including tails that cross a block boundary."""
     events = []
-    for i,cue in enumerate(cues):
+    # The street going by must not change the seed of an accent or a written cue.
+    plain = moving = 0
+    for cue in cues:
+        if "path" in cue:
+            i = 100000+moving
+            moving += 1
+        else:
+            i = plain
+            plain += 1
         at,n = bounds(cue)
         if cue["kind"]=="reveal":
             for kind, delta in (("rise",-.28),("hush",-.32)):
