@@ -303,6 +303,14 @@ float coreExitFresnel(float incident) {
     return .5 * (s * s + p * p);
 }
 
+// What a colour read from an sRGB picture looks like on screen, from 0 to 1. The finish ends in a 2.2 power, not
+// the sRGB curve, so an unlit picture has to be given in its terms to come out as it was: dark tones would come out
+// up to 7 of 255 levels lighter otherwise, 20 as 27.
+vec3 shownAs(vec3 c) {
+    c = max(c, vec3(0.0));
+    return mix(12.92 * c, 1.055 * pow(c, vec3(1.0 / 2.4)) - .055, greaterThan(c, vec3(.0031308)));
+}
+
 // The `base` to give an unlit surface so that `y`, linear and up to 1, is the colour
 // on screen. It undoes the finishing curve, so the surface can match a picture exactly.
 vec3 onScreen(vec3 y) {
@@ -1907,8 +1915,15 @@ void main() {
     } else gl_SampleMask[0] = -1;
 #endif
     if (abs(vFinish.z+7.35)<.01 && coreShuffle(fragIn.position.xy,view.shutter.z)<.84) discard;
-    // A figure brought from a picture keeps the picture's own light.
-    if (vFinish.z < -7.5 && vFinish.z > -8.5 && vFinish.x < .5) { unlit = true; base = onScreen(base); }
+    // A figure or a place brought from a picture keeps the picture's own light. A place reads it from an sRGB
+    // texture. A figure carries it in its vertex colours, which are in the finish's 2.2 power already.
+    if (vFinish.z < -7.5 && vFinish.z > -8.5 && vFinish.x < .5) {
+        unlit = true;
+#if ASHEN_PAINT
+        base = vAlbedo * pow(shownAs(look.rgb), vec3(2.2));
+#endif
+        base = onScreen(base);
+    }
     // ASHEN_DATA vec4 data = vData;
     vec3 climate = vec3(view.daylight.y,view.climate.zw);
 #if ASHEN_CITY
