@@ -18,6 +18,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont, features
 
 from .once import hung, stamp
+from .schema import Unwritten
 
 FONT = "Helvetica Neue Bold"
 FINE = 4                                             # dots across one pixel
@@ -131,7 +132,7 @@ def instead(which, letter):
     for other in dict.fromkeys((*(named[plain(n)] for n in ALIKE if plain(n) in named), *named.values())):
         if draws(other, letter):
             return other
-    raise ValueError(f"No font on this computer draws {letter}. Show it with a picture instead")
+    raise Unwritten(f"No font on this computer draws {letter}. Put one that does in ~/.local/share/fonts, or show it with a picture")
 
 
 _RTL = {"R", "AL", "RLE", "RLO", "RLI"}

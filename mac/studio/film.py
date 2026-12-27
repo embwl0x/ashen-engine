@@ -811,7 +811,7 @@ def finish(film, pieces, state, cues, plan):
 def facts(film, cues):
     """What is known about a film before it is watched."""
     return dict(shots=shown(film), cues=cues, silent=film.doc.get("sound") is False, fade_out=film.doc.get("fade_out", 0),
-                title=film.doc.get("title", film.movie.stem), known=noticed(film))
+                title=film.doc.get("title", film.movie.stem), known=noticed(film), draft=not film.final)
 
 
 def copies(movie, film, media):
