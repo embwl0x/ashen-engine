@@ -264,18 +264,17 @@ final class Room: NSView, NSMenuItemValidation {
 
     private func draw(scene path: String) {
         guard let folder = Folder.engine(for: path) else { say("Set up Ashen first. Then it can draw this scene"); return }
+        guard !path.lowercased().hasSuffix(".py") || Closer.able(folder, bench: true) else { say("The engine here is an older one. Update it, then it can draw this scene"); return }          // and would not ask
         let name = (path as NSString).lastPathComponent
-        allow(path.lowercased().hasSuffix(".py") ? [path] : [], in: folder) { [weak self] yes in
-            guard yes, let self else { return }
-            self.looks.said = "Drawing \(name)… Press Escape to stop"
-            self.maker = Engine.Maker(path, in: folder) { [weak self] made in
-                guard let self else { return }
-                self.maker = nil
-                self.looks.said = nil
-                switch made {
-                case .success(let take): self.open(file: take)
-                case .failure(let error): self.sorry("“\(name)” could not be drawn", error.localizedDescription)
-                }
+        looks.said = "Drawing \(name)… Press Escape to stop"
+        maker = Engine.Maker(path, in: folder) { [weak self] made in
+            guard let self else { return }
+            self.maker = nil
+            self.looks.said = nil
+            switch made {
+            case .success(let take): self.open(file: take)
+            case .failure(let ask as Engine.Asks): self.allow(ask.files, in: folder) { [weak self] yes in if yes { self?.draw(scene: path) } }
+            case .failure(let error): self.sorry("“\(name)” could not be drawn", error.localizedDescription)
             }
         }
     }
@@ -299,7 +298,7 @@ final class Room: NSView, NSMenuItemValidation {
                 guard !strange.isEmpty else { return then(true) }
                 let ask = NSAlert()
                 ask.messageText = strange.count == 1 ? "Run “\((strange[0].path as NSString).lastPathComponent)”?" : "Run \(strange.count) Python files?"
-                ask.informativeText = "This scene is a Python program. It has not run on this Mac yet, or it was changed or moved since. A program can read and change your files. Run it only when you know who wrote it.\n\n"+strange.prefix(6).map { ($0.path as NSString).abbreviatingWithTildeInPath }.joined(separator: "\n")+(strange.count > 6 ? "\nand \(strange.count-6) more" : "")
+                ask.informativeText = "This scene needs Python that has not run on this Mac yet, or that was changed or moved since. A program can read and change your files. Run it only when you know who wrote it.\n\n"+strange.prefix(6).map { ($0.path as NSString).abbreviatingWithTildeInPath }.joined(separator: "\n")+(strange.count > 6 ? "\nand \(strange.count-6) more" : "")
                 ask.addButton(withTitle: "Run It").keyEquivalent = ""
                 ask.addButton(withTitle: "Don’t Run").keyEquivalent = "\u{1b}"
                 ask.beginSheetModal(for: window) { then($0 == .alertFirstButtonReturn && Engine.allow(strange, in: folder)) }

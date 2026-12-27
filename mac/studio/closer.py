@@ -76,8 +76,8 @@ def ours(*files):
     out, strange = [], []
     for file in files:
         try: out.append(Code(str(file), live.asked(file)))
-        except live.NotAsked: strange.append(Path(file).resolve())
-    if strange: raise live.NotAsked(strange)
+        except live.NotAsked as exc: strange += exc.files
+    if strange: raise live.NotAsked(dict.fromkeys(strange))
     return out
 
 

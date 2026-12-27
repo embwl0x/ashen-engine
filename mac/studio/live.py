@@ -6,24 +6,32 @@ go back to it. What a person who watches says about a picture waits in takes/.li
 
 A Python shot is a program. Drawing one from a shell is asking for it. Whoever only looks at a film, such as the Mac app, runs
 only what somebody asked for before: exactly these bytes at exactly this place. takes/.live/allowed has a line for each, the
-SHA-256 of the bytes and the real path."""
+SHA-256 of the bytes and the real path. What a shot imports from its own folder or below is a part of it and has its own line."""
+import ast
 from contextlib import contextmanager
 import fcntl
+from functools import lru_cache
 from hashlib import sha256
+from importlib.machinery import EXTENSION_SUFFIXES, ExtensionFileLoader, FileFinder, SourceFileLoader
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import sys
 import threading
 import time
 
 import numpy as np
 
-FOLDER = Path(__file__).resolve().parents[2]/"takes"/".live"
+from .shared import ENGINE, ROOT
+
+FOLDER = ROOT/"takes"/".live"
 EVERY, SHARE, LONG = .4, .02, 1920           # seconds between two looks, the part of the time they may take, and the longer side of the picture
 PAST = 300                                   # pictures that stay
 ALLOWED = FOLDER/"allowed"
+MODULES = (".py", *EXTENSION_SUFFIXES)       # what a shot can import from beside it
+OWN = (*ENGINE, f"{ROOT/'examples'}{os.sep}", *(os.path.realpath(p)+os.sep for p in (sys.prefix, sys.base_prefix)))
 ASKED = "ASHEN_ASKED"                        # set in the environment where only what somebody asked for before may run
 RAN = {}                                     # what every Python shot of this process says, and the file it is in
 
@@ -111,18 +119,70 @@ def allow(text, path):
         pass
 
 
+def own(path):
+    """Whether a file came with Ashen or with Python."""
+    return path.startswith(OWN)
+
+
+@lru_cache(256)
+def imports(text):
+    """The first names of what a program imports."""
+    try: nodes = [*ast.walk(ast.parse(text))]
+    except (SyntaxError, ValueError): return set()                 # it says so itself when it runs, or it is no Python
+    names = [a.name for n in nodes if isinstance(n, ast.Import) for a in n.names]
+    names += [n.module for n in nodes if isinstance(n, ast.ImportFrom) and not n.level]
+    return {name.split(".")[0] for name in names}
+
+
+def parts(text, path):
+    """A Python shot and all it imports from beside it, by the place where each file lies. A folder counts as a whole."""
+    folder, out, left = Path(path).parent, {path: text}, [text]
+    while left:
+        for name in imports(left.pop()):
+            for file in [*(folder/(name+end) for end in MODULES), *(folder/name).rglob("*")]:
+                if not file.name.endswith(MODULES) or not file.is_file(): continue
+                said, place = opened(file)
+                if place in out or own(place): continue
+                out[place] = said
+                left.append(said)
+    return out
+
+
 def asked(file):
-    """What a Python shot says, read once, if somebody asked for just that before."""
+    """What a Python shot says, read once, if somebody asked for just that before, and for all it imports from beside it."""
     text, path = opened(file)
-    if not allowed(text, path): raise NotAsked([path])
+    if strange := [place for place, said in parts(text, path).items() if not allowed(said, place)]: raise NotAsked(strange)
     return text
+
+
+class Module(SourceFileLoader):
+    """Something a shot imports where people only look. What runs is what somebody asked for, and not what Python kept of it."""
+    def get_code(self, name):
+        path = self.get_filename(name)
+        return self.source_to_code(asked(path), path)
+
+
+class Library(ExtensionFileLoader):
+    def create_module(self, spec):
+        asked(self.path)
+        return super().create_module(spec)
+
+
+def beside(folder):
+    if not os.environ.get(ASKED) or not os.path.isdir(folder) or own(os.path.realpath(folder)+os.sep): raise ImportError
+    return FileFinder(folder, (Library, EXTENSION_SUFFIXES), (Module, [".py"]))
+
+
+sys.path_hooks.insert(0, beside)
 
 
 def script(file):
     """What a Python shot says, read once, by whoever is about to run it. Asking for it allows it, but where people only look
     it has to be allowed already."""
     if os.environ.get(ASKED): text = asked(file)
-    else: allow(*(read := opened(file))); text = read[0]
+    else:
+        text, path = opened(file)
+        for place, said in parts(text, path).items(): allow(said, place)
     RAN.setdefault(sha256(text).digest(), file)
     return text
 
