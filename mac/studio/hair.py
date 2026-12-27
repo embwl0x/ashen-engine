@@ -674,7 +674,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
         p,t,g,lie,low,who,at = body
         dye = np.asarray(h.get("tone",color))*dark[who]*low*(.62 if j<2 else .85)*(1-.48*wet)
         if skin is not None:                                      # it thins out over the last centimetre
-            thin = (smooth_(1.1,-.2,line(p-o,h))*smooth_(.7,.15,cKDTree(mesh[0]).query(p,workers=hands())[0]))[:,None]*.75
+            thin = (smooth_(.8,-.3,line(p-o,h))*smooth_(.5,.1,cKDTree(mesh[0]).query(p,workers=hands())[0]))[:,None]*.75
             dye = dye+(np.asarray(skin)*.8-dye)*thin
         look = np.zeros((len(p),6),"f4")
         look[:,:3],look[:,5] = np.clip(dye,0,.9),-12.45-.35*wet

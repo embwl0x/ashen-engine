@@ -2937,7 +2937,7 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
                 const float x = dot(from,side)+.12f*(die.x-.5f)*dot(from,lie);
                 const float lock = sin(x*7.f+die.y*6.28f);
                 streak += share*((1.f-wide.z)*.34f*lock+(1.f-wide.y)*.3f*sin(x*19.f+die.z*6.28f+lock)+(1.f-wide.x)*.3f*sin(x*47.f+die.x*6.28f+2.f*lock));
-                turned += share*lock*(1.f-wide.z); all_ += share*share;
+                turned += share*(.35f*lock+.65f*sin(x*19.f+die.z*6.28f+lock)*(1.f-wide.y)); all_ += share*share;
             }
             const float even = rsqrt(max(all_,.05f));             // melting makes them fainter where many meet
             base *= max(.25f,1.f+streak*even);
@@ -2947,7 +2947,7 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
             base *= 1.f+fine*.9f*(coreGrain(float3(x*4.5f,y,31.f))-.5f)+broad*.8f*(coreGrain(float3(x*.9f,y*.5f,5.f))-.5f);
         }
     }
-    float rough = .34f-.106f*wet, shift = .045f; const float3 B = float3(rough*rough,rough*rough*.5f,rough*rough*2.f)+.02f;
+    float rough = (body ? .5f : .38f)-.106f*wet, shift = .045f; const float3 B = float3(rough*rough,rough*rough*.5f,rough*rough*2.f)+.02f;
     float3 c = clamp(base,float3(.002f),float3(.96f)), all = c*fill*.55f; float sv = dot(T,v); float3 facing = normalize(v-T*sv);
     const int looks = (ASHEN_SOLAR && view.room.x==0.f && view.lamp.w==0.f) || view.shutter.w > 8.f ? 1 : view.shutter.w > 2.f ? 3 : 8;
     for (int k=0; k<looks; ++k) {
@@ -2967,7 +2967,7 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
         f = glance(cd*.5f); s += bellCurve(B.z,m-4.f*shift)*exp(17.f*cp-16.78f)*(1.f-f)*(1.f-f)*f*pow(c,float3(.8f/cd));
         s += .32f*sqrt(c)*c/max(.05f,sqrt(dot(c,float3(.3f,.59f,.11f))))*saturate((dot(facing,l)+1.f)*.25f);   // what bounces on between strands
         if (in.finish.z < -11.2f) {
-            float shine = in.finish.z < -11.42f ? .088f+.1f*wet : .012f;
+            float shine = in.finish.z < -11.42f ? .03f+.15f*wet : .012f;
             s /= 1.f+s/(shine+(in.finish.z < -11.42f ? .26f : .12f)*sqrt(c));
         }
         all += s*a.light*3.1416f/float(looks);
