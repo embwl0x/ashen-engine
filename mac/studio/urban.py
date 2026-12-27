@@ -2560,7 +2560,7 @@ def plots(b,s,lines,edits,ground,seed,size):
                 a,c = steps(a),steps(c)
         from .matter import recipe
         if not grid or outside:
-            wet = s.get("wet") and not outside and not np.ptp(path[:,2])
+            wet = s.get("wet") and not outside and np.ptp(path[:,2])<.01
             if wet and not canal:
                 # What is painted on asphalt goes with each piece: a dash in the middle, a zebra before a crossing and here and
                 # there along a street, and nothing where two streets meet.
