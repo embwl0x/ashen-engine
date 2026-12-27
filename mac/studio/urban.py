@@ -4,7 +4,6 @@ A town is surveyed once: land, roads, plots, who lives there and the lamps. What
 house is drawn, waits as parts of their own. Each is drawn once for each thing the lens can ask of it, and a town is
 those parts joined to the rest."""
 import json
-from collections import Counter
 from copy import copy
 from functools import lru_cache, partial
 from types import SimpleNamespace
@@ -78,10 +77,12 @@ def lettering(b,spec,path,lo,h,spacing,r,pixel,number):
         text = spec.get("text")
         if isinstance(text,list): text = text[number*1009%len(text)]     # next door takes another word, with no memory of this one
         label = spec.get("name",text or "sign")
-        def add(mesh,material,shift,size=1,both=False):
+        def add(what,mesh,material,shift,size=1,both=False):
             for e in ((1,-1) if both and abs(spec.get("turn",0))==90 else (1,)):
                 face = turn*[e,e,1]
-                b.signs.append((b.marks[-1][2],label,mesh,material,pos+face@shift,face*size))
+                # Named by where it hangs, in decimetres along the wall and up. So it keeps its name whatever else comes or goes.
+                place = f"{side}-{(x+length/2)*10:.0f}-{pos[2]*10:.0f}-{what}"+"-back"*(e<0)
+                b.signs.append((b.marks[-1][2],label,place,mesh,material,pos+face@shift,face*size))
         if spec.get("roof"):
             for x in (-.36,.36):
                 b.tube(TRIM,IRON,[(*(pos[:2]+u*w*x),z,.053) for z in (lo-.22,pos[2])])
@@ -90,17 +91,17 @@ def lettering(b,spec,path,lo,h,spacing,r,pixel,number):
             color = back[(k+number)%len(back)] if isinstance(back,list) else back
             if text or "picture" in spec or "tubes" in spec:
                 b.boards((TRIM,color),pos[None,:2],pos[2],turn[None,:2,0],-turn[None,:2,1],np.array([w]),depth,height)
-            else: add(_bulb("box"),Surface(color,roughness=.32,emission=glow),[0,0,-height/2],[w,depth,height])
+            else: add("board",_bulb("box"),Surface(color,roughness=.32,emission=glow),[0,0,-height/2],[w,depth,height])
         ink = Surface(spec.get("color","#ffe6bc"),emission=glow)
         if text and height>pixel*8:
             from .letters import solid
             letters = solid(text,**{k:spec[k] for k in ("font","spacing") if k in spec},bevel=0,depth=.04)
             p = letters.positions
             size = min(w*.83/max(.01,np.ptp(p[:,0])),height*.68/max(.01,np.ptp(p[:,2])))
-            add(letters,ink,-(p.min(0)+p.max(0))*.5*size-[0,depth/2+.025,0],size,True)
+            add("word",letters,ink,-(p.min(0)+p.max(0))*.5*size-[0,depth/2+.025,0],size,True)
         if "picture" in spec:
             from .pictures import shine
-            add((spec["picture"],w,height,spec.get("speed",1),spec.get("start",0)),Surface(**shine(glow)),[0,-depth/2-.008,-height/2])
+            add("picture",(spec["picture"],w,height,spec.get("speed",1),spec.get("start",0)),Surface(**shine(glow)),[0,-depth/2-.008,-height/2])
         wire = Sculpt()
         for line in spec.get("tubes",[]):
             if spec.get("fault") and r.random()<spec["fault"]: continue
@@ -111,7 +112,7 @@ def lettering(b,spec,path,lo,h,spacing,r,pixel,number):
                     wire.oval([x,0,e*height*.425],spec.get("radius",.036),1,0,steps=8)
         if wire.parts:
             p,n,_ = wire.arrays()
-            add(settle(Mesh(p,n)),ink,[0,-depth/2-.04,0],both=True)
+            add("tubes",settle(Mesh(p,n)),ink,[0,-depth/2-.04,0],both=True)
 
 
 def thrown(signs):
@@ -119,7 +120,7 @@ def thrown(signs):
     would burn out, so the wall beside it gets more than the look of it says: the brighter the tube, the more."""
     from .scene import glow
     out = []
-    for _,_,mesh,look,at,turn in signs:
+    for *_,mesh,look,at,turn in signs:
         if look.emission<=1 or isinstance(mesh,tuple): continue
         lo,hi = np.min(mesh.positions,0),np.max(mesh.positions,0)
         x,y,z = (hi-lo)*np.linalg.norm(turn,axis=0)
@@ -147,8 +148,7 @@ def hang(scene,host,t,name):
         one = scene.add(source.at(t,getattr(scene,"wind",(0,0)),1),Surface("#bcc9d3"),host.position+host.transform@at,scale=1.7)
         one.owner,one.known_as,one.casts_shadow,one.traced = name,f"{name}.steam{i}",False,False
     dim = .22+.78*dusk(scene) if host.mesh.signs and getattr(scene,"daylight",0) else 1     # tubes pale against the sun
-    met = Counter()                                      # by house and word, so a sign keeps its name when another house changes
-    for lot,label,mesh,look,at,turn in host.mesh.signs:
+    for lot,label,place,mesh,look,at,turn in host.mesh.signs:
         if dim<1: look = replace(look,emission=look.emission*dim)
         if lost:
             fade = .21+.79*np.exp(-lost*.024)
@@ -159,8 +159,7 @@ def hang(scene,host,t,name):
         one = Instance(mesh,look,host.position+host.transform@at,host.transform@turn,True)
         scene.objects.append(one)
         one.owner,one.part = name,".".join(filter(None,(lot,str(label))))
-        one.known_as = f"{name}.{one.part}.{met[one.part]}"
-        met[one.part] += 1
+        one.known_as = f"{name}.{one.part}.{place}"
 
 
 def outline(points):
@@ -874,7 +873,7 @@ class Blocks:
         off the wall beside it. The most of its light goes down, so there is a pool under it and dark between it and the next."""
         from .scene import glow
         self.lights.append((*at,*size,turn,power*.03))
-        self.glows.append(glow((*at[:2],at[2]-.24),LIGHT,power*1.5,.5*min(size[:2]),aim=(*at[:2],at[2]-9),spread=122))
+        self.glows.append(glow((*at[:2],at[2]-.24),LIGHT,power*1.5,.5*min(size[:2]),aim=(*at[:2],at[2]-9),spread=112))
 
     def house(self,r,s,xy=(0,0),turn=0,z=0):
         """A house waits until the lens says how finely to draw it. Its dice are thrown now."""

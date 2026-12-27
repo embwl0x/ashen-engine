@@ -3054,7 +3054,7 @@ inline float roadHollow(float3 q, float rut, float gutter, float level, float px
 
 // Snow that is driven and walked on: how much of it still lies on a spot, and how high in metres.
 inline float2 trodden(float3 q, float seed, float across, bool turned, bool road, float px) {
-    float lumps = .012f*coreGrain(q*2.3f)*(1.f-smoothstep(.1f,.5f,px))+.005f*coreGrain(q*13.f)*(1.f-smoothstep(.02f,.09f,px));
+    float lumps = .07f*coreGrain(q*.8f)*(1.f-smoothstep(.3f,1.4f,px))+.03f*coreGrain(q*2.9f)*(1.f-smoothstep(.1f,.4f,px))+.006f*coreGrain(q*13.f)*(1.f-smoothstep(.02f,.09f,px));
     float pitch = max(.01f,seed*128.f);
     float2 grid = abs((fract(q.xy/pitch+(turned ? 0.f : .5f))-.5f)*pitch);
     if (road) {
@@ -3068,7 +3068,7 @@ inline float2 trodden(float3 q, float seed, float across, bool turned, bool road
             still *= 1.f-min(1.f,worn)*(1.f-smoothstep(.03f,.2f+px,d+.09f*(coreGrain(q*5.f)-.5f)));
             ridge = max(ridge,exp(-90.f*(d-.21f)*(d-.21f)));
         }
-        return float2(still,.045f*still+.016f*ridge*still+lumps);
+        return float2(still,.06f*still+.03f*ridge*still+lumps*(.3f+.7f*still));
     }
     float path = smoothstep(.36f,.62f,coreGrain(q*.23f+3.f)), feet = 0.f;
     for (int k=0;k<3;++k) {
@@ -4184,10 +4184,19 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             float2 lies = trodden(q,in.finish.x,in.finish.y,in.masonry&64,part==0,footprint);
             float cover = saturate(view.climate.w*1.6f), fresh = smoothstep(.2f,.9f,lies.x);
             float3 slush = mix(base,float3(.33f,.35f,.38f)*(.7f+.5f*grit),.35f+.4f*patch);
-            base = mix(base,mix(slush,float3(.70f,.77f,.88f)*(.93f+.1f*grit),fresh),cover);
+            // Between the wheels it is grey with what they throw. What lamps leave out keeps the blue of the night sky.
+            float3 white = float3(.66f,.75f,.88f)*(.93f+.1f*grit)*(part==0 ? .72f+.28f*smoothstep(.35f,.7f,patch+.2f*grit) : 1.f);
+            base = mix(base,mix(slush,white,fresh),cover);
+            aglow += base*cityNight(view)*cover*float3(.012f,.026f,.062f);
             roughness = mix(roughness,mix(.45f,.85f,fresh),cover);
             in.reflection *= 1.f-cover;
-            n = reliefNormal(n,px,py,slope(lies.y)*(min(1.f,cover)*(1.f-smoothstep(.02f,.09f,footprint))));
+            const float e = max(.015f,.6f*footprint);
+            float2 rise = float2(trodden(q+float3(e,0,0),in.finish.x,in.finish.y,in.masonry&64,part==0,footprint).y,
+                                 trodden(q+float3(0,e,0),in.finish.x,in.finish.y,in.masonry&64,part==0,footprint).y)-lies.y;
+            rise *= cover*(1.f-smoothstep(.06f,.3f,footprint))/e;
+            rise *= min(1.f,.45f/max(1e-6f,length(rise)));       // snow does not stand steeper
+            n = reliefNormal(n,px,py,float2(dot(rise,dfdx(q.xy)),dot(rise,dfdy(q.xy))));
+            n = normalize(n+v*max(0.f,.02f-dot(n,v)));      // a slope that faces away is hidden behind its own edge
         }
         if (!ground_ && part!=15) {
             float wet = view.climate.z*saturate(n.z+.15f);
