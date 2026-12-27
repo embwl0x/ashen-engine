@@ -1328,11 +1328,21 @@ def stand(rule):
     size = rng.uniform(.62,1.26,(count,1,1))
     way,out = rng.uniform(0,6.283,count),.95*pitch*2**k*rng.random(count)**.62
     foot = np.stack((out*np.cos(way),out*np.sin(way),0*out),1)[:,None]
-    f = np.repeat(f[None],count,0)
-    f[:,:,:3] *= rng.uniform(.72,1.24,(count,1,1))
-    mesh = Figure((p@turn.transpose(0,2,1)*size+foot).reshape(-1,3).astype("f4"),(n@turn.transpose(0,2,1)).reshape(-1,3).astype("f4"),
-                  f.reshape(-1,6).astype("f4"),(ids.ravel()+len(used)*np.arange(count)[:,None]).ravel().astype("u4"))
-    mesh.rule,mesh.cuts,mesh.attachments = tree.rule,(len(mesh.corners)//3,0,0,0),[]
+    tint = rng.uniform(.72,1.24,(count,1,1))
+    # Then the same stand again and again, a quarter of the crowns twice as broad, for where one is no larger than a dot.
+    parts,tiers,corners,first,wide = [],[0],[],0,1
+    while True:
+        dyed = np.repeat(f[None],count,0)
+        dyed[:,:,:3] *= tint[:count]
+        parts.append(((p*[wide,wide,1]@turn[:count].transpose(0,2,1)*size[:count]+foot[:count]).reshape(-1,3),
+                      (n@turn[:count].transpose(0,2,1)).reshape(-1,3),dyed.reshape(-1,6)))
+        corners.append((first+ids.ravel()+len(used)*np.arange(count)[:,None]).ravel())
+        first,wide = first+len(used)*count,2*wide
+        tiers.append(tiers[-1]+len(corners[-1])//3)
+        if not tree.cuts[0] or count<64: break
+        count //= 4
+    mesh = Figure(*(np.concatenate(q).astype("f4") for q in zip(*parts)),np.concatenate(corners).astype("u4"))
+    mesh.rule,mesh.cuts,mesh.tiers,mesh.attachments = tree.rule,(tiers[-1],0,0,0),tiers,[]
     return settle(mesh)
 
 
@@ -1461,8 +1471,11 @@ def seen(scene, camera, aspect, height):
             r[:,28:31] = weather["wet"] if weather else 0,0,-22
             r[:,32:34] = (0,0) if "body" in spec else getattr(scene,"wind",(0,0))
             if crowd:
-                r[:,29],r[:,34:36] = 0,(h,distant)
-                part.drawn = distant*part.count
+                tier = np.clip(np.log2(2.6/np.maximum(1e-3,dots)),0,len(mesh.tiers)-2).astype(int)
+                r[:,29],r[:,34],r[:,35] = np.take(mesh.tiers,tier),h,np.take(mesh.tiers,tier+1)
+                part = part.subset(np.argsort(tier,kind="stable"))
+                part.drawn = int((part.records[:,35]-part.records[:,29]).sum())
+                scene.objects[-1 if j else i] = part
                 continue
             age = max(.0001,getattr(mesh,"age",1))
             r[:,34:36] = h*age**.75,far+wood+fine

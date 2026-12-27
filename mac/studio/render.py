@@ -401,7 +401,12 @@ class Drawing(Work):
             nature_seen(scene, camera)
         if growing:
             from .grow import seen
-            seen(scene,camera,self.size[0]/self.size[1],self.plan["internal"][1])
+            most, whole, high = getattr(type(self.renderer), "most", None), scene.objects, self.plan["internal"][1]
+            while True:                                                        # as finely as the picture shows, or as this renderer can draw
+                scene.objects = list(whole)
+                seen(scene,camera,self.size[0]/self.size[1],high)
+                if not most or high < 24 or sum(drawn(o) for o in scene.objects) <= most: break
+                high *= .75
         if self.refine: self.refine.seen(scene, camera, self.near)
         if getattr(scene, "_static_token", None) is not None:                  # what stands still is laid out once for each way it is cut
             scene._static_token = self.laid.setdefault(tuple(id(o.mesh) for o in scene.objects), object())
