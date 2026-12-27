@@ -1544,8 +1544,8 @@ struct CoreRenderer {
         return e;
     }
 
-    // Split the lights along their longest axis. Each fork gives the two
-    // centres and total powers, so a point can favour its nearest lights.
+    // Split the lights along their longest axis. Each fork gives the middle, half size
+    // and total power of its two boxes, so a point can favour its nearest lights.
     struct Lamp { simd_float4 from, to, energy, aim; };
     static NSUInteger skyRows(const float *sky) { return 11+3*NSUInteger(sky[0])+2*NSUInteger(sky[1])+NSUInteger(sky[40]); }
     // What stands in the air and the way of the camera follow them. Neither changes the light that is remembered.
@@ -1588,12 +1588,11 @@ struct CoreRenderer {
         lights = nil;
         if (bulbs.empty()) return;
         std::vector<Lamp> tree(1);
-        auto divide = [&](auto &self, size_t at, auto a, auto b) -> simd_float4 {
+        auto divide = [&](auto &self, size_t at, auto a, auto b) -> std::pair<simd_float4, simd_float3> {
             simd_float3 lo = INFINITY, hi = -INFINITY;
             float power = 0;
             for (auto i=a;i!=b;++i) {
-                simd_float3 p = .5f*(i->from.xyz+i->to.xyz);
-                lo = simd_min(lo,p); hi = simd_max(hi,p);
+                lo = simd_min(lo,simd_min(i->from.xyz,i->to.xyz)); hi = simd_max(hi,simd_max(i->from.xyz,i->to.xyz));
                 power += simd_reduce_add(i->energy.xyz);
             }
             if (b-a==1) tree[at] = *a;
@@ -1606,9 +1605,9 @@ struct CoreRenderer {
                 size_t child = tree.size();
                 tree.resize(child+2);
                 auto left = self(self,child,a,mid), right = self(self,child+1,mid,b);
-                tree[at] = {left,{0,0,0,-float(child)},right,{}};
+                tree[at] = {left.first,simd_make_float4(left.second,-float(child)),right.first,simd_make_float4(right.second,0)};
             }
-            return simd_make_float4(.5f*(lo+hi),power);
+            return {simd_make_float4(.5f*(lo+hi),power),.5f*(hi-lo)};
         };
         divide(divide,0,bulbs.begin(),bulbs.end());
         lights = [device newBufferWithBytes:tree.data() length:tree.size()*sizeof(Lamp) options:MTLResourceStorageModeShared];
@@ -1634,6 +1633,7 @@ struct CoreRenderer {
         if (grid) {
             [e setBytes:grid length:4*sizeof(unsigned) atIndex:0];
             [e setTexture:reflectance atIndex:3];
+            if (!join) [e setTexture:travel atIndex:4];
             [e setBuffer:lights ?: objects.data offset:0 atIndex:5];
         }
         [e setTexture:grid ? (indirectMS ?: indirect) : depth atIndex:0];

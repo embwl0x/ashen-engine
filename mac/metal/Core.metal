@@ -1858,7 +1858,8 @@ inline float3 neighbourhood(float3 p, float3 n, float2 dice, const device CoreLa
     float chance = 1.f, u = dice.x;
     CoreLamp lamp = tree[0];
     while (lamp.to.w<0.f) {
-        float3 a = lamp.from.xyz-p, b = lamp.energy.xyz-p;
+        // How near each half comes, not how far its middle is. Else what glows right here is seldom asked, and then far too bright.
+        float3 a = max(abs(lamp.from.xyz-p)-lamp.to.xyz,0.f), b = max(abs(lamp.energy.xyz-p)-lamp.aim.xyz,0.f);
         float x = lamp.from.w/(.04f+dot(a,a)), y = lamp.energy.w/(.04f+dot(b,b));
         float cut = clamp(x/max(1.e-12f,x+y),.01f,.99f);
         bool right = u>=cut;
@@ -1910,6 +1911,7 @@ kernel void coreIndirect(Layers surface [[texture(0)]],
                          Layers face [[texture(3)]], constant uint4 &grid [[buffer(0)]],
                          constant CoreView &view [[buffer(1)]], CoreTree placed [[buffer(2)]],
                          const device CoreObject *mesh [[buffer(3)]], const device CoreLamp *tree [[buffer(5)]],
+                         texture2d<float,access::read> back [[texture(4)]],
                          uint2 cell [[thread_position_in_grid]]) {
     CoreQuery search;
     const CoreWorld world = {placed,&search};
@@ -1921,9 +1923,11 @@ kernel void coreIndirect(Layers surface [[texture(0)]],
         float4 at = view.inverseCamera*float4(ndc,0,1);
         float3 eye = view.eyeAndPlane.xyz, n = normalize(hit.xyz);
         float3 from = eye+normalize(at.xyz-eye*at.w)*(abs(hit.w)+layer(face,p).w);
+        const float3 seen = normalize(from-eye);
+        if (view.adaptation.z==0.f) from += back.read(p).xyz;
         if (hit.w<0.f) {
             from += n*max(.001f,length(from)*.00001f);
-            float3 dir = reflect(normalize(from-eye),n), share = 1;
+            float3 dir = reflect(seen,n), share = 1;
             CoreMet met = firstHit(from,dir,world,mesh,true,.0006f,share);
             if (met.type == intersection_type::none) sum = coreDaySky(dir,view,true);
             else {
@@ -5149,8 +5153,13 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     // Alpha carries the mask upside down, so the sky and older shots stay unmarked.
     return {float4(rgb,ASHEN_SMOKE ? puff : 1.f-saturate(mark)),
 #if ASHEN_DAY
-            hit,receiver,float4(((in.later.xy/max(.0001f,in.later.z)*float2(.5f,-.5f)+.5f)*view.viewportAndFlags.xy-in.position.xy),
-                                copysign(in.position.w,hit.w==0.f ? -1.f : 1.f),in.later.w)
+            hit,receiver,
+#if ASHEN_RT
+            // Within one exposure the light asks how far this place has come since the shutter opened, for rays see that moment.
+            view.adaptation.z==0.f ? float4(ground-p,0.f) :
+#endif
+            float4(((in.later.xy/max(.0001f,in.later.z)*float2(.5f,-.5f)+.5f)*view.viewportAndFlags.xy-in.position.xy),
+                   copysign(in.position.w,hit.w==0.f ? -1.f : 1.f),in.later.w)
 #else
             float4(bounce,length(eyeVector))
 #endif
