@@ -16,7 +16,7 @@ Click the picture anywhere and write what should change. Your agent gets your wo
 - The picture follows while you move a slider. A large town can take a while to be built again.
 - Hold Option and drag to look around. Scroll to go closer.
 - ⌘Z takes a change back. Each shot of a film has its own changes, and they wait there when you leave, also after you quit.
-- **Keep** (⌘S) makes a new take, a picture of that moment. The one you had stays, and the scene with your changes lies in `takes/` for the next film. You can go on while it is made.
+- **Keep** (⌘S) makes a new take, a picture of that moment. The one you had stays, and the scene with your changes lies in `takes/` for the next film. When a Python shot reads files beside it, Keep puts those files and the editable script in the new take’s folder. You can go on while it is made.
 
 Changing things needs the scene the film was made from. The app finds it by the receipt beside the movie when both belong together, or takes the only scene in the folder. Without one you can still point and write.
 
@@ -141,8 +141,8 @@ The two 30 fps runs used identical time and subpixel samples and the same genera
 | Packages are damaged, or a file is missing in `.venv-metal` | Run `./run.sh setup`. It checks the packages and makes them new if they do not open. Takes are not touched. Leave hash verification enabled. |
 | `agent`, `halo` or `person` is unknown | Check the repository URL and branch. The current fork includes `mac/studio/quality.py` and `examples/person.json`. Restart the MCP process after updating its checkout. |
 | An update did not finish | Nothing of yours is lost. Read the reason, then run `./run.sh update` again or press **Try Again** in the app. If the computer stopped halfway, the next command in the folder finishes the update first. [What an update keeps](ONBOARDING.md#stay-up-to-date) |
-| An action rejects a flag | [Check the action’s arguments](STUDIO.md#which-arguments-go-where). In particular, omit `--size` and `--codec` on a storyboard. |
-| A Python shot fails | Read `file`, `line` and `chain` in the answer. Repeat with `--at SECOND --dry-run` until it is right. It draws nothing and takes seconds. [Error fields](STUDIO.md#when-something-fails) |
+| An action rejects a flag | [Check the action’s arguments](STUDIO.md#which-arguments-go-where). A storyboard takes `--size`. Save `--codec` for a render. |
+| A Python shot fails | Read `file`, `line` and `chain` in the answer. Try that moment with `./run.sh shot FILE.py preview --at SECOND --dry-run`. It draws nothing and takes seconds. [Error fields](STUDIO.md#when-something-fails) |
 | A scene revision is unavailable | Check which checkout the agent or MCP client uses. For JSON, pass the earlier take’s `scene.json` in the CLI or its contents as the MCP `scene`. For Python use the original script and assets. |
 | Ray tracing, MetalFX or HEVC is unavailable | Read `./run.sh agent capabilities`. Apply the suggested settings when they satisfy the brief. For a basic preview use `./run.sh agent preview start` with default settings. Disclose any requested feature that cannot run. |
 | MCP cannot launch or times out | Run setup first. Use an executable absolute launcher path, `agent` and `serve` as separate arguments, and a timeout long enough for the movie. Check for a completed take before retrying. [MCP guide](STUDIO.md#connecting-an-mcp-client) |

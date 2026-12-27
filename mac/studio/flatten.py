@@ -35,6 +35,15 @@ def visible_ranges(scene):
     return result
 
 
+def dressed(out, surface, records):
+    """The same clothes in each wearer's colours."""
+    rgb = records[:, 32:36].astype("u4")
+    dyes = ((rgb[..., None] >> [16,8,0]) & 255).astype("f4")/255
+    for i in range(4):
+        use = surface[:,0] == -1-i
+        out[:,use] = dyes[:,i:i+1]**2*surface[use,1,None]
+
+
 def _figure(surface):
     """Plain materials for a generated character.
 
@@ -305,12 +314,7 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
             if strands is not None and not hasattr(mesh, "rule") and not hasattr(mesh, "damp"):
                 _strands(chunk, item, pick, surface, strands, start, len(vertices))
             if swarm and count and item.records[0, 30] == -21:
-                rgb = item.records[:, 32:36].astype("u4")
-                dyes = ((rgb[..., None] >> [16,8,0]) & 255).astype("f4")/255
-                out = chunk.reshape(count, -1, width)
-                for i in range(4):
-                    use = selected[:,0] == -1-i
-                    out[:,use,6:9] = dyes[:,i:i+1]**2*selected[use,1,None]
+                dressed(chunk.reshape(count, -1, width)[..., 6:9], selected, item.records)
             if swarm and hasattr(mesh,"rule"):
                 chunk.reshape(count, -1, width)[..., 6:9] *= item.records[:,None,24:27]
         if hasattr(mesh, "smoke"):

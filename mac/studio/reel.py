@@ -143,6 +143,20 @@ def unchanged(files, folder):
 
 # The frames.
 
+def exposure(draw, shot):
+    """A soft edge takes more looks unless the film chose how many."""
+    look = dict(draw["look"])
+    soft, places = getattr(shot, "soft", False), getattr(shot, "places", None)
+    if draw.get("auto") and "subframes" in look:
+        if draw.get("draft"):
+            if soft: look["subframes"] = 16 if places else max(8, look["subframes"])
+        elif places or soft:
+            look["subframes"] = 48 if places else 32
+    if getattr(shot, "has_focus", False) and not soft and look.get("subframes", 4) > 1:
+        look.setdefault("aperture", 6)
+    return look
+
+
 class Layer:
     """Frames of a scene, a Python shot or a movie, by number."""
 
@@ -161,14 +175,8 @@ class Layer:
         from .scene import Shot
         w, h = self.size
         with redirect_stdout(sys.stderr):
-            shot = self.home.run(self.file, draw["source"]) if draw["kind"] == "shot" else Shot(draw["data"],defer=True)
-        look = dict(draw["look"])
-        if getattr(shot, "places", None) and look.get("subframes") == 24:
-            look["subframes"] = 48                                             # as many as the glow round a thing cut from a picture wants
-        elif getattr(shot, "soft", False) and look.get("subframes") in (4, 12, 24):
-            look["subframes"] = 32 if look["subframes"] == 24 else 16 if getattr(shot, "places", None) else max(8, look["subframes"])                   # a soft edge is many sharp ones
-        if getattr(shot, "has_focus", False) and not getattr(shot, "soft", False) and look.get("subframes", 4) > 1:
-            look.setdefault("aperture", 6)
+            shot = self.home.run(self.file, draw["source"]).in_film(draw.get("focus")) if draw["kind"] == "shot" else Shot(draw["data"],defer=True)
+        look = exposure(draw, shot)
         plan, settings = resolve(dict(look, codec=job["codec"]), "render", job["name"], w, h, 1, self.fps)
         shot.data["duration"] = max(shot.data["duration"], self.first+draw.get("seconds", 0))
         if draw.get("free"):
@@ -267,7 +275,7 @@ def glance(words):
     from .notice import look
     from .scene import Shot
     with (home := Home()), redirect_stdout(sys.stderr):
-        shot = home.run(words["file"]) if "file" in words else Shot(words["data"])
+        shot = home.run(words["file"]).in_film(words.get("focus")) if "file" in words else Shot(words["data"])
         end = words["from"]+words["seconds"]
         shot.data["duration"] = max(shot.data["duration"], end)
         found = look(shot, words["aspect"], words["from"], end).get("found", [])

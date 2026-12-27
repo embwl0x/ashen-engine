@@ -1,7 +1,7 @@
 """A part of a take, drawn again as large as someone wants to see it. The Mac app asks for it when a
 person goes closer than the dots of a film. One question a line comes in, one answer a line goes out,
 and the scene stays ready in between."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 import json
 import os
@@ -66,9 +66,10 @@ class Code:
     """A Python shot that somebody asked for: its file and the bytes that were read then. Those are what runs."""
     file: str
     text: bytes
+    focus: tuple = None
 
     def mark(self):
-        return sha256(self.text).hexdigest()[:20]
+        return sha256(self.text + (repr(self.focus).encode() if self.focus else b"")).hexdigest()[:20]
 
 
 def ours(*files):
@@ -91,7 +92,7 @@ def data(text):
 
 def made(what):
     """The shot itself, from Python or from the data of a scene."""
-    return Script(what.file, text=what.text) if isinstance(what, Code) else Shot(what)
+    return Script(what.file, text=what.text).in_film(what.focus) if isinstance(what, Code) else Shot(what)
 
 
 def looked(view):
@@ -125,17 +126,17 @@ def source(take, movie, at, *, point=None, receipt=None, local=True, scene=None,
     A movie that lies outside a take comes with its `scene`, and with its receipt or at least its shape."""
     take = Path(take)
     if not scene and (take/"film.json").is_file():
-        from .film import Film, noted, plan_key, read
+        from .film import Film, plan_key, read, recorded
         doc = data((take/"film.json").read_text())
         scenes = [s["scene"] for s in doc["shots"]]
         code = {str(Path(c.file).resolve()): c for c in ours(*(take/Path(s).expanduser() for s in scenes if isinstance(s, str) and s.lower().endswith(".py")))}
         drawing = read(take/"pieces"/"now.json") if movie is None else {}
-        with live.looking(): film = Film(take, final=drawing["final"] if drawing else Path(movie).name != "draft.mp4", local=local, doc=doc)
+        final, done = (drawing["final"], drawing) if drawing else recorded(take, Path(movie))
+        with live.looking(): film = Film(take, final=final, local=local, doc=doc)
         k = min(film.frames-1, max(0, round(at*film.fps)))
         if point is not None:
             k = min(film.frames-1, int((at+.0005)*film.fps))
-            done = drawing or read(noted(film))
-            if not drawing and Path(movie).name not in {Path(done[w]).name for w in ("movie","share","phone") if w in done}:
+            if not done:
                 raise NotHere("There is no record of drawing this movie")
             if done.get("film") != plan_key(film):
                 raise NotHere("The film has changed since it was drawn")
@@ -150,6 +151,7 @@ def source(take, movie, at, *, point=None, receipt=None, local=True, scene=None,
             raise NotHere("A fade, a blend or a title is on the picture")
         draw, fps = film.draw(shot, film.final), film.fps/shot["speed"]             # frames in a second of the shot
         what = draw["data"] if draw["kind"] != "shot" else code.get(str(Path(draw["file"]).resolve())) or ours(draw["file"])[0]
+        if "focus" in draw: what = replace(what, focus=draw["focus"])
         return shot["name"], what, draw["from"]+(k-shot["start"])/fps, draw["from"]+draw.get("seconds", 0), draw["look"], fps, film.wide/film.high
     receipt = receipt or ({} if scene else json.loads((take/"receipt.json").read_text()))
     if "stills" in receipt:

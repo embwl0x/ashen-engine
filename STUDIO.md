@@ -18,7 +18,7 @@ printf '%s\n' '{"action":"preview","scene":"start"}' | ./run.sh agent call
 For [a scored camera move](examples/lake.request.json), run `./run.sh agent call < examples/lake.request.json`. This request includes a small patch to the built-in scene, a Film render and a chime at 1.6 seconds.
 
 - Pick any of the [18 tools](#all-18-tools). Drop the `ashen_` prefix for `action` and put the arguments beside it. Use `dry_run: true` on a render to inspect cost before exporting.
-- Request size is limited to 1 MiB. As with MCP, pass a scene object, built-in name or saved revision. For local paths, audio clips or Python, use the ordinary CLI.
+- Request size is limited to 1 MiB. As with MCP, pass a scene object, built-in name or saved revision. On Mac, `bring` also reads a local [picture](PICTURES.md) or [model](MODELS.md) by path. Use the ordinary CLI for scene files, audio clips or Python.
 - Exit 0 means success. Open `file` for media and `receipt` for full settings. Reuse `revision` for scene edits and `take` for rescoring a movie. An error returns exit 1 and JSON with `error`, `path` and `message` from the agent command. Launcher failures during installation can occur before JSON is available.
 
 ## Choosing render quality
@@ -250,7 +250,7 @@ Each row lies over the named arguments of that call before it runs, so it takes 
 
 The Mac app writes this table when the user changes a take there and keeps it. The new take lies beside the old one, and its source in `takes/` is one plain file for the user or the agent to go on with. Only that table is written, and a number nobody touched keeps every digit. If the table is put together by code, the app says so and leaves the shot alone. A JSON scene has the changes in its own fields instead.
 
-Review Python before running it, including during a dry run. A trusted script can also come from stdin with `./run.sh shot - board`. Python has the same access as the launching user. The Mac app draws a Python take again for a closer look only when that very file already ran on this Mac. Otherwise it enlarges the picture. A shot can `import` a Python file that lies beside it. In a saved script, use `from pathlib import Path` and `Path(__file__).resolve().parent` to find adjacent assets. Each take saves the top-level script. Retain its original folder and dependencies. Python revision hashes identify the source and cannot be passed as JSON scene IDs.
+Review Python before running it, including during a dry run. A trusted script can also come from stdin with `./run.sh shot - board`. Python has the same access as the launching user. The Mac app draws a Python take again for a closer look only when that very file already ran on this Mac. Otherwise it enlarges the picture. A shot can `import` a Python file that lies beside it. In a saved script, use `from pathlib import Path` and `Path(__file__).resolve().parent` to find adjacent assets. A command-line take saves the top-level script. Retain its original folder and dependencies. [Keep in the Mac app](MAC.md#open-a-film-and-change-it) also saves the files the shot has read beside it. Python revision hashes identify the source and cannot be passed as JSON scene IDs.
 
 Compute motion from time so a single preview matches the same instant in a film. Build static meshes once at module scope. Seed procedural details consistently. For frame `i` starting at zero, use `t = i / fps`. Inspect the last exported sample at `(frames - 1) / fps` using the planned frame count.
 
@@ -804,7 +804,7 @@ For setup alone, call `ashen_capabilities` with `{}` and `ashen_preview` with `{
 | `ashen_render` | `{"scene":"halo","quality":"cinema","dry_run":true}` | On a compatible Mac, expect 180 frames of 1080p60 HEVC HDR. |
 | `ashen_render` | `{"scene":"halo","quality":"cinema"}` | Use `file` and `receipt` to inspect the finished movie. |
 
-The example assumes Cinema support. Apply any required lighting and scale overrides to every draw and the codec only to the render. For an edit, pass `patch` as a JSON object and substitute the returned revision for `halo` on the next call. MCP accepts a scene object, built-in name or revision. `ashen_bring` also reads a local picture or [model file](MODELS.md) by its path. [Pictures in a scene](#letters-and-pictures) are added on the CLI, then used by revision. Other file paths, Python scripts, custom Metal and soundtrack code stay on the CLI.
+The example assumes Cinema support. Apply any required lighting and scale overrides to every draw and the codec only to the render. For an edit, pass `patch` as a JSON object and substitute the returned revision for `halo` on the next call. MCP accepts a scene object, built-in name or revision. On Mac, `ashen_bring` also reads a local picture or [model file](MODELS.md) by its path. [Pictures in a scene](#letters-and-pictures) are added on the CLI, then used by revision. Other file paths, Python scripts, custom Metal and soundtrack code stay on the CLI.
 
 Check `isError` and parse JSON in `content[0].text`. Use `path` and `message` to repair a bad argument. Previews and boards also return a JPEG thumbnail. Movies and receipts stay on the rendering Mac. A client without file access can report the returned path and render metadata. It cannot verify the movie from the path alone.
 

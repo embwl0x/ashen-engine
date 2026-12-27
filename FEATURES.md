@@ -11,7 +11,7 @@
 | A camera that banks round obstacles and reaches places on time | [Camera flight](DIRECTING.md#camera-flight) with `camera.fly` or `s.fly` | [Flight](examples/flight.json) |
 | Fly past a dial as it forms and breaks | [Flights across a cut](DIRECTING.md#camera-flight) | [Orrery](examples/orrery.py) |
 | A note from someone watching in the Mac app | [Listen for a spot and a request](STUDIO.md#what-they-pointed-at) | `./run.sh agent listen --wait 600` |
-| Open any film in the Mac app and change it by hand | [Open a film and change it](MAC.md#open-a-film-and-change-it) | `./run.sh app` |
+| Write notes on any film in the Mac app and change things by hand when you have its Ashen scene | [Open a film and change it](MAC.md#open-a-film-and-change-it) | `./run.sh app` |
 | Several moments on one sheet, or a count before drawing | [Preview](STUDIO.md#look-at-several-moments-at-once) · [Add `--dry-run` to count](STUDIO.md#check-a-shot-without-a-picture) | `./run.sh agent preview halo --at 0,1,2` |
 | A whole film of several shots, with music, titles and copies to share | [One command, repeated](FILMS.md). It draws, joins, scores and watches the film, and says what a person would notice. | `./run.sh agent film lightkeeper` |
 | To know how a movie looks and sounds without playing it | [One picture of the whole movie, and what stands out](FILMS.md#watch-any-movie) | `./run.sh agent watch movie.mp4` |
@@ -121,7 +121,7 @@ Run from the checkout root. Ask for the full schema only when you need exact fie
 
 Agents with local process access can use [one JSON request](STUDIO.md#one-json-request) through `./run.sh agent call`. The [lake example](examples/lake.request.json) contains a complete three-second movie request with sound.
 
-For [MCP over stdio](STUDIO.md#connecting-an-mcp-client), launch `./run.sh agent serve`. Pass a JSON object, built-in name or saved revision. Local files, stdin, Python, custom shaders and audio callbacks require shell access. Review scripts before running them, even for a dry run.
+For [MCP over stdio](STUDIO.md#connecting-an-mcp-client), launch `./run.sh agent serve`. Pass a JSON object, built-in name or saved revision. On Mac, `ashen_bring` also reads local [pictures](PICTURES.md) and [models](MODELS.md) by path. Scene files, stdin, Python, custom shaders and audio callbacks require shell access. Review scripts before running them, even for a dry run.
 
 ## Build and animate
 

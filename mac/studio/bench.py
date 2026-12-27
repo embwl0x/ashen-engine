@@ -571,21 +571,37 @@ def prepared(ready, ask, work):
         text = (json.dumps(scene, indent=2)+"\n").encode()
     (work/"source").write_bytes(text)
     sha = sha256(text).hexdigest()
-    try:
-        with Home():                                                          # by itself, as whoever opens it next will have it
-            if python: fresh = Script(file, text=text)
-            else:
-                fresh = type(shot)(scene)
-                fresh.name = file.stem
-            look = {k: v for k, v in ready.look.items() if k in OPTIONS and k != "codec"}
-            take = render(fresh, "preview", {**look, "at": min(at, fresh.data["duration"]), "size": "hd"}, sha[:20] if python else digest(scene), aside=work)["take"]
-    except (ModuleNotFoundError, FileNotFoundError) as exc:
-        needs = getattr(exc, "name", None) or Path(getattr(exc, "filename", None) or "a file").name
-        raise ValueError(f"This shot needs {needs}, which lies beside it. A copy among the takes cannot find it, so nothing was kept. Ask your agent to put your changes into the shot itself") from None
+    with (home := Home()):
+        if python:
+            original = Path(ready.found[2].file).resolve()
+            fresh = Script(original, text=text)
+        else:
+            fresh = type(shot)(scene)
+        fresh.name = file.stem
+        look = {k: v for k, v in ready.look.items() if k in OPTIONS and k != "codec"}
+        take = render(fresh, "preview", {**look, "at": min(at, fresh.data["duration"]), "size": "hd"}, sha[:20] if python else digest(scene), aside=work)["take"]
+    if python and beside(original, ready.home.files | home.files, work/take):
+        # Keep the editable copy beside the same files as the take's own shot.py.
+        copy = free(work/take/file.name)
+        os.link(work/"source", copy)
+        file = TAKES/take/copy.name
     receipt = work/take/"receipt.json"
     receipt.write_text(receipt.read_text().replace(json.dumps(str(work/take))[1:-1], json.dumps(str(TAKES/take))[1:-1]))
     if not python: save(scene)
     return {"take": str(TAKES/take), "file": str(file), "sha": sha}
+
+
+def beside(original, files, folder):
+    """Keep just the files the shot read beside itself, in the same places."""
+    kept = False
+    for name, look in files.items():
+        path = Path(name)
+        if not look or path == original or not path.is_relative_to(original.parent) or path.suffix == ".pyc" or not path.is_file(): continue
+        to = folder/path.relative_to(original.parent)
+        to.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("rb") as src, to.open("xb") as dst: shutil.copyfileobj(src, dst)
+        kept = True
+    return kept
 
 
 def free(file):
@@ -598,14 +614,14 @@ def settle(note, work):
     said = json.loads(note.read_text())
     source, take, file = work/"source", Path(said["take"]), Path(said["file"])
     if (work/take.name).is_dir():
-        while not (file.exists() and file.samefile(source)):
+        while file.parent != take and not (file.exists() and file.samefile(source)):
             try: os.link(source, file)
             except FileExistsError:                                           # somebody else was quicker with this name
                 said["file"] = str(file := free(file))
                 write(note, said)
         try: os.rename(work/take.name, take)
         except OSError:
-            file.unlink()
+            if file.parent != take: file.unlink()
             raise
     elif not take.is_dir(): raise ValueError("This take was thrown away after it was made")
     for one in (file, take/"shot.py"):

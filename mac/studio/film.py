@@ -375,6 +375,8 @@ class Film:
             except ValueError as exc:
                 raise Problem(path+".scene", f"{file.name}: {exc}") from None
             one.update(kind="shot", file=str(file), longer=start+item.get("seconds", 0) > whole)
+            if "focus" in item or "focus" in self.doc:
+                one["focus"] = item.get("focus", self.doc.get("focus")), "focus" in item
         else:
             try:
                 old = decode(self.find(scene, path+".scene").read_bytes()) if kind == ".json" else load(scene)
@@ -423,8 +425,12 @@ class Film:
             else:
                 look.pop("gi_samples", None)
             look.pop("samples", None)
-        told = ("kind", "file", "data", "from", *(["speed"] if one["speed"] != 1 else []), *(["seconds"] if one.get("longer") else []))      # its length only matters where it runs on past its own end
-        return {k: one[k] for k in told if k in one} | {"look": look} | ({} if final else {"draft": True}) | ({"free": True} if free and look["quality"] == "film" else {})
+        told = ("kind", "file", "data", "focus", "from", *(["speed"] if one["speed"] != 1 else []), *(["seconds"] if one.get("longer") else []))      # its length only matters where it runs on past its own end
+        draw = {k: one[k] for k in told if k in one} | {"look": look}
+        if not final: draw["draft"] = True
+        if "subframes" not in one["look"]: draw["auto"] = True
+        if free and look["quality"] == "film": draw["free"] = True
+        return draw
 
     def check(self):
         """Try what only the full size asks for before anything is drawn, so a draft already says what would stop it."""
@@ -1161,13 +1167,22 @@ def latest(folder):
             return max(drawn, key=lambda f: f.stat().st_mtime)
 
 
+def recorded(folder, movie):
+    """Which run made this movie, even if its usual name was taken."""
+    for size in ("final", "draft"):
+        note = read(folder/"pieces"/f"{size}.json")
+        if movie.name in {Path(note[k]).name for k in ("movie", "share", "phone") if k in note}:
+            return size == "final", note
+    return True, {}
+
+
 def of(movie, seconds):
     """What was known about a movie when it was drawn as a film. It was written down then, so nothing that lies beside
     the movie is run."""
-    for note in (read(movie.parent/"pieces"/f"{size}.json") for size in ("final", "draft")):
-        known = note.get("known")
-        if known and movie.name in {Path(note[k]).name for k in ("movie", "share", "phone") if k in note} and abs(known["shots"][-1]["end"]-seconds) < .2:
-            return known
+    _, note = recorded(movie.parent, movie)
+    known = note.get("known")
+    if known and abs(known["shots"][-1]["end"]-seconds) < .2:
+        return known
 
 
 def look(name, near=None, way="cli"):
@@ -1209,7 +1224,7 @@ def glimpses(film):
     seen. A place made from a picture shows what the picture shows."""
     for s in film.shots:
         if s["kind"] in ("scene", "shot") and "place" not in s:
-            words = {k: s[k] for k in ("file", "data", "from", "seconds") if k in s} | {"aspect": round(film.full["wide"]/film.full["high"], 4)}
+            words = {k: s[k] for k in ("file", "data", "focus", "from", "seconds") if k in s} | {"aspect": round(film.full["wide"]/film.full["high"], 4)}
             told = dict(words, file=short(s["file"], film.folder)) if "file" in s else words
             yield s, words, film.folder/"pieces"/f"seen-{sha256(json.dumps(told, sort_keys=True).encode()).hexdigest()[:20]}.json"
 

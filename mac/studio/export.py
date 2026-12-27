@@ -392,9 +392,17 @@ class Out:
         def moments(t):
             """Times as a file holds them, each one once, and everything as it is then."""
             t = np.minimum(np.unique(np.asarray(t, "f4")).astype(float), long); now = [pose(data, float(q)) for q in t]
-            for q, p in zip(t, now): dynamics.apply_drops(shot.drops, p, float(q))
+            for q, p in zip(t, now):
+                dynamics.apply_drops(shot.drops, p, float(q))
+                if shot.flights:
+                    p["camera"] = shot.view_at(p, q, view="camera")
+                    p["views"] = {v: shot.view_at(p, q, view=v) for v in p.get("views", {})}
             return t, now
-        times, now = moments(np.r_[even, [k[0] for keys in data.get("tracks", {}).values() for k in keys]])
+        keys = [t for row in data.get("tracks", {}).values() for t, _ in row]
+        if shot.flights:
+            keys.extend(cut["at"] for cut in data.get("cuts", ()))
+            for view in (data["camera"], *data.get("views", {}).values()): keys.extend(view.get("fly", {}).get("at", ()))
+        times, now = moments(np.r_[even, keys])
         # Other programs take the short way from one turn to the next, so half a turn or more gets moments between, enough for one that eases in and out.
         turns = lambda p: np.array([*(q.get("rotation", (0, 0, 0)) for kind in ("objects", "groups") for q in p.get(kind, {}).values()), *((q.get("roll", 0), 0, 0) for q in (p["camera"], *p.get("views", {}).values()))], float)
         far = np.array([np.abs(b-a).sum(1).max() for a, b in zip(map(turns, now), map(turns, now[1:]))]); wide = np.flatnonzero(far >= 180)
@@ -416,13 +424,18 @@ class Out:
                 ups = homes[way]
             return ups
         for k, (key, item) in enumerate(first["objects"].items()):
-            shape = item["shape"]; made = shot.meshes[key]; m = first["materials"].get(item["material"], {}); there = [p["objects"][key] for p in now]
+            shape = item["shape"]; material = item.get("material"); there = [p["objects"][key] for p in now]
             if shape in ("sparks", "smoke", "dust", "spray"): self.say(f"{key} is {shape}, which Ashen makes anew for every picture. It stays here."); continue
             grow = [np.broadcast_to(np.asarray(q.get("scale", 1), float), 3)*(q.get("size", 1) if shape == "text" else 1) for q in there]; move, turn, size = axes(there, grow); ups = above(key); begun, skins, steps, whole = len(stage.nodes), len(stage.skins), len(clip.tracks), self.whole
             node = stage.add(key, ups[0], move=tuple(move[0]), turn=tuple(turn[0]), size=tuple(size[0])); track(clip, node, f, stage.nodes[node], move, turn, size)
             if shape in ("sculpture", "figure"):
-                body = shot.sculptures[key] if shape == "sculpture" else made; _, rig = getattr(self, shape)(body, key+"_"+item[shape], node, False); life = item.get("life", body.living if shape == "sculpture" else 1); do = item.get("do") or (); own = item.get("pose")
+                body = shot.sculptures[key] if shape == "sculpture" else shot.meshes[key]; _, rig = getattr(self, shape)(body, key+"_"+item[shape], node, False); life = item.get("life", body.living if shape == "sculpture" else 1); do = item.get("do") or (); own = item.get("pose")
                 if rig and (do or life or own): own = [{**q, "pose": {**(rig.pose or {}), **(q.get("pose") or {})}} for q in own] if isinstance(own, list) else {**(rig.pose or {}), **(own or {})}; rig.play(clip, times, *(np.stack(v) for v in zip(*[rig.stands(float(t), do, life, own or rig.pose, shot.headings.get(key), False) for t in times])))
+            elif key in shot.crowds:
+                part = gathered(shot, key, first, seen)
+                piece = small(stage, fewer([part], self.want), key)
+                stage.nodes[node].mesh = stage.put(key, [piece]); self.whole += len(part[3])//3
+                self.say(f"{key} is a crowd. Everyone comes along as they stand at the start.")
             elif shape == "model":
                 body = shot.models[key]; _, play = self.model(body, key+"_"+item["model"], node, False)
                 if play: play(clip, times, self.turned(body, item, there, times))
@@ -431,23 +444,23 @@ class Out:
                 self.say(f"{key} is a place from a picture. It comes along as it stands at the start.")
                 if shot.places[key].reading.get("flow"): self.say(f"The light that runs along the streaks of {key} is Ashen's own.")
             else:
-                mesh = still(seen[k].mesh); look = item["material"], repr(item.get("glow", 0)) if shape == "picture" else None, id(mesh) if hasattr(mesh, "surface") or shape == "picture" or seen[k].material.transmission else None
+                mesh, m = still(seen[k].mesh), seen[k].material; look = m, id(mesh) if hasattr(mesh, "paint") or m.transmission else None
                 if hasattr(mesh, "surface"):
                     parts = [(mesh.positions, mesh.normals, mesh.surface, mesh.corners, None, None)]
                     piece = small(stage, fewer(parts, self.asked or (FULL if shape == "person" else WANT)), key)
                 else:
-                    if look not in looks: looks[look] = self.shown(mesh, seen[k].material, item, key if shape == "picture" else item["material"])
+                    if look not in looks: looks[look] = self.shown(mesh, m, key if shape == "picture" else material or key)
                     piece = plain(mesh, looks[look]) if (id(mesh), look) not in meshes else None
                 if (id(mesh), look) not in meshes: meshes[id(mesh), look] = stage.put(key, self.panel(mesh, piece, key) if shape == "picture" else [piece])
                 stage.nodes[node].mesh = meshes[id(mesh), look]; self.whole += sum(len(q.f) for q in stage.meshes[meshes[id(mesh), look]][1])
                 if shape == "picture" and Path(item["picture"]).suffix.lower() in MOVIES: self.say(f"{key} plays a movie. It keeps the picture it starts with.")
                 if any(q.get("glow", 0) != item.get("glow", 0) for q in there): self.say(f"The glow of {key} changes during the scene. It keeps how it starts.")
-                if shape == "person": self.say(f"{key} is a person Ashen draws anew for every picture. It comes along as it stands at the start. A sculpture made with --start person has bones and walks.")
+                if shape in ("person", "measured"): self.say(f"{key} is a person Ashen draws anew for every picture. It comes along as it stands at the start. A sculpture made with --start person has bones and walks.")
                 if shape in ("pool", "reeds"): self.say(f"{key} moves with the wind and water of Ashen. It comes along as it is at the start.")
             new = clip.tracks[steps:]; self.whole = whole+(self.whole-whole)*len(ups)
             nodes, skins = slice(begun, len(stage.nodes)), slice(skins, len(stage.skins))
             for up in ups[1:]: clip.tracks += stage.again(nodes, skins, up, new)
-            if any(k.startswith(f"materials.{item['material']}.") for k in data.get("tracks", {})): self.say(f"The material {item['material']} changes during the scene. It keeps how it starts.")
+            if material and any(k.startswith(f"materials.{material}.") for k in data.get("tracks", {})): self.say(f"The material {material} changes during the scene. It keeps how it starts.")
         view = {"wide": 16/9, "square": 1., "portrait": 9/16}[data.get("aspect", "wide")]
         for word, get in [("camera", lambda p: p["camera"]), *((v, lambda p, v=v: p["views"][v]) for v in data.get("views", {}))]:
             eye, at, roll = (np.array([get(p).get(k, d) for p in now], float) for k, d in (("eye", 0), ("target", 0), ("roll", 0))); back = unit(eye-at); right = unit(np.cross(np.where(np.abs(back[:, 2:]) > .999, [0, 1., 0], [0, 0, 1.]), back)); over = np.cross(back, right); a = np.radians(roll)[:, None]; R = np.stack((right*np.cos(a)-over*np.sin(a), right*np.sin(a)+over*np.cos(a), back), 2); move, turn = eye @ TURN.T, quaternions(TURN @ R)
@@ -476,7 +489,7 @@ class Out:
         for some, look in ((~dark, piece.look), (dark, back)): own, f = np.unique(piece.f[some], return_inverse=True); out.append(Piece(piece.p[own], piece.n[own], f.reshape(-1, 3), look, None if look == back else piece.uv[own]))
         return out
 
-    def shown(self, mesh, m, item, name):
+    def shown(self, mesh, m, name):
         """A material of a scene, or a picture on a wall."""
         color = np.array(m.linear_rgb(), float); glow = color*m.emission
         if hasattr(mesh, "paint"):
@@ -489,6 +502,30 @@ class Out:
             p = np.asarray(mesh.positions, float); f = mesh.corners.reshape(-1, 3) if hasattr(mesh, "corners") else np.arange(len(p)).reshape(-1, 3); full = facing(p, f); area = np.linalg.norm(full, axis=1).sum()/2; _, one, at = np.unique(np.round(p/max(np.abs(p).max(), 1e-9)*1e5), axis=0, return_index=True, return_inverse=True); a, b, many, _ = edges(at.reshape(-1)[f], len(one)); p_ = p[one]; rim = np.linalg.norm(p_[a]-p_[b], axis=1)[many == 1].sum()
             sheet = rim**2 > area; thick = float(m.thickness or (.006 if sheet else max(1e-3, abs(np.einsum("ij,ij", p[f[:, 0]], full))/3/max(area, 1e-9)))); color = np.maximum(color, 1e-3)**min(1., thick/.1); thick *= not sheet      # water and ground have no inside
         return self.stage.look(name, (*color, 1.), float(m.roughness*(1-.9*m.reflection)), float(m.metallic), tuple(glow), clear=float(m.transmission), thick=thick, tint=tuple(tint))
+
+
+def gathered(shot, key, first, seen):
+    """The crowd in its own frame. The drawing already holds every copy in world space."""
+    from .flatten import dressed
+    from .scene import placed
+    from .ways import frames
+    R, T = frames(shot.data, key, first); at, turn = placed(first["objects"][key])
+    origin, back = R[0] @ at+T[0], np.linalg.inv(R[0] @ turn)
+    points, normals, colors, corners, start = [], [], [], [], 0
+    for group in seen:
+        if getattr(group, "owner", None) != key or not hasattr(group, "who"): continue
+        mesh = group.mesh
+        for row in group.records[group.who < shot.crowds[key].count]:
+            place = row[:12].reshape(3, 4); A = back @ place[:, :3]
+            p, n = mesh.positions, mesh.normals
+            if hasattr(mesh, "stride"):                     # two keys of a walk, mixed on the chip
+                a, b, u = row[24:27]
+                p, n = ((1-u)*v[int(a):int(a)+mesh.stride]+u*v[int(b):int(b)+mesh.stride] for v in (p, n))
+            ink = mesh.surface[:len(p)].copy()
+            if row[30] == -21: dressed(ink[None, :, :3], mesh.surface[:len(p)], row[None])
+            points.append(p @ A.T+back @ (place[:, 3]-origin)); normals.append(unit(n @ np.linalg.inv(A)))
+            colors.append(ink); corners.append(mesh.corners.astype(np.int64)+start); start += len(p)
+    return np.concatenate(points), np.concatenate(normals), np.concatenate(colors), np.concatenate(corners), None, None
 
 
 def still(mesh):
