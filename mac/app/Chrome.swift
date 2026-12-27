@@ -12,6 +12,7 @@ final class Looks: ObservableObject {
     @Published var sharpening = false
     @Published var film = false
     @Published var playing = false
+    @Published var asking = false                     // somebody is writing about a spot in the picture
     @Published var muted = true
     @Published var comparing = false
     @Published var canCompare = false
@@ -173,6 +174,25 @@ struct Bar: View {
                 .padding(.horizontal, 11).frame(height: 26).background(.white.opacity(on ? 0.16 : 0), in: Capsule()).contentShape(Capsule())
         }
         .buttonStyle(.plain).help(help).accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// A film that stands still says how it goes on. This stays while everything else goes away.
+struct Play: View {
+    @ObservedObject var face: Looks
+    private var there: Bool { face.film && !face.playing && !face.asking && face.found == nil && face.bench == nil && face.step == nil }
+    var body: some View {
+        ZStack {
+            if there {
+                Button(action: face.play) {
+                    Image(systemName: "play.fill").font(.system(size: 24, weight: .semibold)).offset(x: 2).foregroundStyle(.white).frame(width: 64, height: 64).contentShape(Circle())
+                }
+                .buttonStyle(.plain).glass(Circle()).help("Play (Space)").accessibilityLabel("Play")
+                .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            }
+        }
+        .frame(width: 64, height: 64)
+        .animation(.easeOut(duration: 0.18), value: there)
     }
 }
 

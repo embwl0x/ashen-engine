@@ -100,7 +100,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
                           ("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option], nil), ("", nil, "", [], nil),
                           ("Quit Ashen", #selector(NSApplication.terminate(_:)), "q", .command, nil)])
         if Engine.packed != nil {
-            for (n, (name, act)) in [("Check for Updates…", #selector(Room.lookNow)), ("Check Every Day", #selector(Room.lookDaily(_:))), ("Update Without Asking", #selector(Room.updateSilently(_:)))].enumerated() {
+            for (n, (name, act)) in [("Check for Updates…", #selector(Room.lookNow)), ("Check by Itself", #selector(Room.lookDaily(_:))), ("Update Without Asking", #selector(Room.updateSilently(_:)))].enumerated() {
                 let item = NSMenuItem(title: name, action: act, keyEquivalent: "")
                 item.target = room
                 if n > 0 { item.state = (n == 1 ? Update.isDaily : Update.isSilent) ? .on : .off }

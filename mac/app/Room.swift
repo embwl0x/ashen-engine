@@ -29,8 +29,9 @@ final class Dusk: NSView {
 /// The window: the picture, what floats over it, and what follows from what the engine makes.
 final class Room: NSView, NSMenuItemValidation {
     private let library = Library(), stage = Stage(), strip = Strip(), looks = Looks()
-    private var plate: NSView!, name: Float<Name>!, status: Float<Status>!, actions: Float<Actions>!, bar: Float<Bar>!, bubble: Float<Bubble>!
-    private var pointed: Float<Pointed>?, welcome: Float<Welcome>?
+    private var plate: NSView!, name: Float<Name>!, status: Float<Status>!, actions: Float<Actions>!, bar: Float<Bar>!, bubble: Float<Bubble>!, start: Float<Play>!
+    private var pointed: Float<Pointed>? { didSet { if looks.asking != (pointed != nil) { looks.asking = pointed != nil } } }
+    private var welcome: Float<Welcome>?
     private let drawer = Drawer()
     private var opening: Float<DrawerView>?, keys: Any?          // what can be opened, while somebody chooses
     private let spot = CALayer(), dusk = Dusk()
@@ -55,7 +56,7 @@ final class Room: NSView, NSMenuItemValidation {
     private var piece: String?, pictured = 0.0, found: [Found] = []          // what is known about the film on stage
     private var arrived = Date.distantPast, next: Timer?, until = Date.distantPast
     private var clock: Timer?, hide: Timer?, minute: Timer?, ticks: (AVPlayer, Any)?
-    private var bright = false, pointer = false, resume = false
+    private var bright = false, pointer = false, resume = false, unseen = false          // unseen: it played until nobody could see it
     private var wanted: String?                        // what an agent wants to show while somebody writes
     private var sent: [(file: String, line: String, at: Date)] = []                          // notes no agent has taken yet
 
@@ -68,9 +69,9 @@ final class Room: NSView, NSMenuItemValidation {
         addSubview(dusk)
         plate = Room.plate(strip)
         name = Float(rootView: Name(face: looks)); status = Float(rootView: Status(face: looks))
-        actions = Float(rootView: Actions(face: looks)); bar = Float(rootView: Bar(face: looks)); bubble = Float(rootView: Bubble(face: looks))
+        actions = Float(rootView: Actions(face: looks)); bar = Float(rootView: Bar(face: looks)); bubble = Float(rootView: Bubble(face: looks)); start = Float(rootView: Play(face: looks))
         name.touch = false; bubble.touch = false
-        for v in [plate!, name!, status!, actions!, bar!, bubble!] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        for v in [plate!, name!, status!, actions!, bar!, start!, bubble!] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         statusUp = status.bottomAnchor.constraint(equalTo: plate.topAnchor, constant: -10)
         statusDown = status.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12)
         bubbleX = bubble.centerXAnchor.constraint(equalTo: leadingAnchor, constant: 200)
@@ -86,6 +87,7 @@ final class Room: NSView, NSMenuItemValidation {
             bar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 84), bar.topAnchor.constraint(equalTo: topAnchor, constant: 10),
             bar.trailingAnchor.constraint(lessThanOrEqualTo: actions.leadingAnchor, constant: -10),
             statusRight, statusDown,
+            start.centerXAnchor.constraint(equalTo: centerXAnchor), start.bottomAnchor.constraint(equalTo: name.topAnchor, constant: -2),
             bubble.bottomAnchor.constraint(equalTo: name.topAnchor, constant: -4), bubbleX,
             bubble.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12), bubble.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
         ])
@@ -436,7 +438,7 @@ final class Room: NSView, NSMenuItemValidation {
 
     // A newer Ashen: first the app, then the engine. Nothing that is being drawn is disturbed.
 
-    /// Every hour, when the Mac wakes and when somebody comes back to the app. `Update` knows when a day is over.
+    /// When the app opens, and from then on every hour, when the Mac wakes and when somebody comes back to it. `Update` knows when a day is over.
     func keepLooking() {
         looks.update = { [weak self] in self?.update() }
         looks.later = { [weak self] in self?.later() }
@@ -449,12 +451,12 @@ final class Room: NSView, NSMenuItemValidation {
         }
         if renews { looks.step = .engine; card(); if looks.folder == nil { proceed() } }
         else if Folder.before != nil, !Update.isLater, let one = Folder.unanswered { question(one) }          // it was not answered the last time, or its disk was away
-        lookForUpdate()
+        lookForUpdate(opened: true)
     }
 
-    func lookForUpdate() {
+    func lookForUpdate(opened: Bool = false) {
         guard looks.step == nil, fresh == nil, !unasked, !looks.settling, pointed == nil, bench == nil else { return }
-        Update.look { [weak self] found in
+        Update.look(opened: opened) { [weak self] found in
             guard let self, self.looks.step == nil, self.pointed == nil, self.bench == nil else { return }
             if case .same = found, let one = Folder.unanswered { self.question(one); return }
             guard case .newer(let newest) = found else { return }
@@ -779,7 +781,8 @@ final class Room: NSView, NSMenuItemValidation {
         tell()
         listen(nil)
         if bench != nil { put(take) }
-        let plays = take.isFilm && bench == nil && !(back && Note.of(take.path) != nil) && window?.occlusionState.contains(.visible) == true
+        let goes = take.isFilm && bench == nil && !(back && Note.of(take.path) != nil), plays = goes && window?.occlusionState.contains(.visible) == true
+        unseen = goes && !plays
         stage.setAccessibilityLabel("\(looks.title), \(Words.ago(take.date))")
         stage.show(take, way, muted: quiet, plays: plays) { [weak self] there in
             guard let self else { return }
@@ -959,6 +962,7 @@ final class Room: NSView, NSMenuItemValidation {
     @objc func playPause() {
         guard take?.isFilm == true else { return }
         fold()
+        unseen = false
         looks.playing.toggle()
         if !looks.playing { following = false }
         looks.found = nil
@@ -1613,9 +1617,10 @@ final class Room: NSView, NSMenuItemValidation {
         }
     }
 
-    /// Nobody looks, so nothing plays.
+    /// Nobody looks, so nothing plays. It goes on when somebody looks again.
     func seen(_ yes: Bool) {
-        if !yes, looks.playing { looks.playing = false; stage.play(false) }
+        if !yes, looks.playing { looks.playing = false; stage.play(false); unseen = true }
+        else if yes, unseen { unseen = false; if looks.film, !looks.playing, pointed == nil, bench == nil { looks.playing = true; stage.play(true) } }
     }
 
     // What is dropped on the window is opened.

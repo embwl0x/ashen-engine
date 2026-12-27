@@ -71,4 +71,4 @@ Keep using the same folder. When the reply includes `update`, offer the release.
 - For Git, inspect `git status -sb` and `git remote -v` first. The updater requires this repository and a clean fast-forward. Preserve local work if it declines.
 - Restart any [MCP client](STUDIO.md#connecting-an-mcp-client). For a separate install, bring the take’s scene or script and its assets. Revision IDs belong to their installation.
 
-Control daily checks with `./run.sh update off` or `./run.sh update on`. The app has **Check Every Day** and **Update Without Asking** in the Ashen menu.
+The app looks for a new version when it opens and once a day. Turn that off with `./run.sh update off` and on with `./run.sh update on`. The app has **Check by Itself** and **Update Without Asking** in the Ashen menu.

@@ -1,8 +1,8 @@
 import AppKit
 import Security
 
-/// A newer Ashen. This is the only place that goes online, and only in the app people download: once a day it reads a
-/// small file from the newest release. It sends nothing about the person or their work. The menu turns it off.
+/// A newer Ashen. This is the only place that goes online, and only in the app people download: when it opens and once a day it
+/// reads a small file from the newest release. It sends nothing about the person or their work. The menu turns it off.
 enum Update {
     /// What a release says about itself.
     struct Newest: Codable, Equatable { var version: String, name: String?, news: [String]? }
@@ -36,15 +36,15 @@ enum Update {
         return URLSession(configuration: how)
     }()
 
-    /// Whether it is time to look by itself: a day after the last answer, the next day after Later, and an hour after a try that reached nobody.
-    private static var isTime: Bool { isDaily && past("looked", day) && past("later", 0) && past("tried", 3600) }
+    /// Whether it is time to look by itself: when the app opens, a day after the last answer, the next day after Later, and an hour after a try that reached nobody.
+    private static func isTime(_ opened: Bool) -> Bool { isDaily && past("later", 0) && (opened || past("looked", day) && past("tried", 3600)) }
     private static func past(_ key: String, _ wait: Double) -> Bool {
         let now = Date().timeIntervalSince1970, then = memory.double(forKey: key)
         return then > now+2*day || now >= then+wait
     }
 
-    static func look(now: Bool = false, _ done: @escaping (Found) -> Void) {
-        guard let mine = Engine.version, now || isTime else { return }
+    static func look(now: Bool = false, opened: Bool = false, _ done: @escaping (Found) -> Void) {
+        guard let mine = Engine.version, now || isTime(opened) else { return }
         memory.set(Date().timeIntervalSince1970, forKey: "tried")
         var ask = URLRequest(url: URL(string: files+".json")!, cachePolicy: .reloadIgnoringLocalCacheData)
         ask.allowsConstrainedNetworkAccess = now
