@@ -435,7 +435,7 @@ def skinned(F,low,step):
 def mass(mesh,spine,radius,thick,step):
     """All the hair on a head as one closed body: what lies within `radius` of a guide, or within `thick` of the scalp.
     Gives its points, triangles, ways out and nearest guides, and a function that lays points on it."""
-    from scipy.ndimage import map_coordinates
+    from scipy.ndimage import binary_dilation,map_coordinates
     from scipy.sparse import csr_matrix
     fine = max(1,int(np.ceil(np.linalg.norm(np.diff(spine,axis=1),axis=2).max()/.9)))
     K = spine.shape[1]; k = np.linspace(0,K-1,(K-1)*fine+1); i = np.minimum(k.astype(int),K-2); w = k-i
@@ -445,17 +445,25 @@ def mass(mesh,spine,radius,thick,step):
     grown = skin[thick>-.3]
     low = np.minimum(line.min(0),grown.min(0))-2.5*step-1
     n = np.ceil((np.maximum(line.max(0),grown.max(0))+2.5*step+1-low)/step).astype(int)+1
-    q = np.stack(np.meshgrid(*(low[k]+step*np.arange(n[k]) for k in range(3)),indexing="ij"),-1).reshape(-1,3)
     far = 1.2+1.8*step
-    d,a = cKDTree(line).query(q,k=4,distance_upper_bound=far,workers=hands())
+    # Only cells near hair are asked.
+    close = np.zeros(n,bool)
+    close[tuple(((np.concatenate((line,grown))-low)/step+.5).astype(int).T)] = True
+    close = binary_dilation(close,np.ones((3,3,3),bool),iterations=int(np.ceil((max(wide.max(),thick.max())+.3)/step))+1).ravel()
+    q = low+step*np.stack(np.unravel_index(np.flatnonzero(close),n),1)
+    team = hands() if step<1 else 1
+    d,a = cKDTree(line).query(q,k=4,distance_upper_bound=far,workers=team)
     a = np.minimum(a,len(line)-1)
     d = np.where(np.isfinite(d),d-wide[a],far)
-    e,b = cKDTree(skin).query(q,distance_upper_bound=3.2,workers=hands())
+    tree = cKDTree(skin)
+    e,b = tree.query(q,distance_upper_bound=3.2,workers=team)
     b = np.minimum(b,len(skin)-1)
     over = np.where(np.isfinite(e),((q-skin[b])*out[b]).sum(1)-thick[b],far)
     over = np.where((over<-2.4)|(thick[b]<-.3),far,over)
     soft = .28*step+.1
     F = -soft*np.log(np.exp(-np.minimum(d,far)/soft).sum(1)*.6+np.exp(-np.clip(over,-3,far)/soft))
+    F,near = np.full(close.size,far),F
+    F[close] = near
     F = F.reshape(n)
     p,t = skinned(F,low,step)
     edge = np.concatenate((t[:,:2],t[:,1:],t[:,[2,0]]))
@@ -468,11 +476,11 @@ def mass(mesh,spine,radius,thick,step):
         g = np.stack([map_coordinates(s,at,order=1,mode="nearest") for s in slope_],1)
         return map_coordinates(F,at,order=1,mode="nearest").reshape(p.shape[:-1]),norm(g).reshape(p.shape)
     # What lies on the skull itself is never seen.
-    e,b = cKDTree(skin).query(p,workers=hands())
+    e,b = tree.query(p,workers=team)
     keep = (((p-skin[b])*out[b]).sum(1)>-.35)|(e>3)
     t = t[keep[t].any(1)]
     used,t = np.unique(t,return_inverse=True)
-    return p[used],t.reshape(-1,3),feel,share[used][:,used]
+    return p[used],t.reshape(-1,3),feel,share[used][:,used],e[used],team
 
 
 def comb(w,m,j):
@@ -630,21 +638,21 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
             p[...,:2] *= np.maximum(1,rad)**-smooth_(o[2]+trim-6,o[2]+trim-.5,p[...,2:3])
             p[...,2] = np.minimum(p[...,2],o[2]+trim)
         return p
-    dark = np.exp(rng.normal(0,.13 if j<2 else .2,(max(guides,1),1)))            # neighbours differ a little, lock by lock
+    dark = np.exp(np.random.default_rng([seed,47]).normal(0,.13 if j<2 else .2,(max(guides,1),1)))            # neighbours differ a little, lock by lock
     body = None
     if not clay and guides:
         rope = smooth_(.7,1,clump)*(not (bun or gather))
         size = np.minimum((.92+.4*coil)*(1-.4*rope),.12+.22*grow[...,0])*(.12+.88*smooth_(1,.4,u[...,0]))
-        size = size*(.25+.75*np.maximum(smooth_(-.3,2.6,own)[:,None],smooth_(2.5,7,grow[...,0])))*(1-.45*drawn*smooth_(.5,.2,u[...,0]))*np.exp(rng.normal(0,.13,(guides,1)))
+        size = np.maximum(size,.45*(.5,.72,1,1.5)[j])*(.25+.75*np.maximum(smooth_(-.3,2.6,own)[:,None],smooth_(2.5,7,grow[...,0])))*(1-.45*drawn*smooth_(.5,.2,u[...,0]))*np.exp(rng.normal(0,.13,(guides,1)))
         tree = cKDTree(root)
-        far,near = tree.query(mesh[0],k=3,workers=hands())
+        _,near = tree.query(mesh[0],k=3)
         e = line(mesh[0]-o,h)
         full = np.minimum(np.broadcast_to(np.ravel(span),(guides,) if np.size(span)>1 else (1,)).repeat(1 if np.size(span)>1 else guides)[near].mean(1)*.3,.35+.4*volume)
         thick = np.where(aside(mesh[0]-o)&(e>-1.2),full*smooth_(-.3,1.7,e)*(1-.6*rope)*(1-.6*drawn)-.1+(.2+.13*drawn)*(j>1)*smooth_(-.1,.6,e),-.6)
-        p,t,feel,share = mass(mesh,spine,size,thick,(.5,.72,1,1.5)[j])
+        p,t,feel,share,off,team = mass(mesh,spine,size,thick,(.5,.72,1,1.5)[j])
         _,g = feel(p)
         along = norm(np.gradient(spine,axis=1)).reshape(-1,3)
-        d,i = cKDTree(spine.reshape(-1,3)).query(p,k=3,workers=hands())
+        d,i = cKDTree(spine.reshape(-1,3)).query(p,k=3,workers=team)
         lie = (along[i]/(d+.3)[...,None]).sum(1)
         for _ in range(3): lie = norm(lie+share@lie)
         lie = norm(lie-g*(lie*g).sum(1,keepdims=True)*.9)
@@ -688,7 +696,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
         p,t,g,lie,low,who,at = body
         dye = np.asarray(h.get("tone",color))*dark[who]*low*(.62 if j<2 else .85)*(1-.48*wet)
         if skin is not None:                                      # it thins out over the last centimetre
-            thin = (smooth_(.8,-.3,line(p-o,h))*smooth_(.5,.1,cKDTree(mesh[0]).query(p,workers=hands())[0]))[:,None]*.75
+            thin = (smooth_(.8,-.3,line(p-o,h))*smooth_(.5,.1,off))[:,None]*.75
             dye = dye+(np.asarray(skin)*.8-dye)*thin
         look = np.zeros((len(p),6),"f4")
         look[:,:3],look[:,5] = np.clip(dye,0,.9),-12.45-.35*wet

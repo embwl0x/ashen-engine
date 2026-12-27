@@ -2911,8 +2911,10 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
                      , CoreWorld sceneAS, const device CoreObject *mesh, CoreShadow shadow
 #endif
                      ) {
-    float wet = saturate((-in.finish.z-11.45f)/.35f);
-    float3 T = normalize(in.normal), start = p, N = float3(0.f); const bool body = in.finish.z < -12.2f;
+    const bool body = in.finish.z < -12.2f;                                         // and not a lock that lies on it
+    const bool combed = in.finish.z < -11.42f;                                      // on somebody made by numbers, not on a sculpture
+    float wet = saturate((-in.finish.z-(body ? 12.45f : 11.45f))/.35f);
+    float3 T = normalize(in.normal), start = p, N = float3(0.f);
     // The body of the hair shows overlapping locks along the way it lies, and every piece the fibres in it.
     {
         const float3 px = dfdx(p), py = dfdy(p), rx = dfdx(in.local), ry = dfdy(in.local);
@@ -2942,12 +2944,12 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
             const float even = rsqrt(max(all_,.05f));             // melting makes them fainter where many meet
             base *= max(.25f,1.f+streak*even);
             T = normalize(T+.16f*turned*even*normalize(cross(T,v)+1e-6f));
-        } else {
+        } else if (combed) {
             const float x = in.finish.y*1000.f, y = dot(in.local,float3(9.f)), fine = 1.f-smoothstep(.05f,.2f,foot*1000.f), broad = 1.f-smoothstep(.4f,1.6f,foot*1000.f);
             base *= 1.f+fine*.9f*(coreGrain(float3(x*4.5f,y,31.f))-.5f)+broad*.8f*(coreGrain(float3(x*.9f,y*.5f,5.f))-.5f);
         }
     }
-    float rough = (body ? .5f : .38f)-.106f*wet, shift = .045f; const float3 B = float3(rough*rough,rough*rough*.5f,rough*rough*2.f)+.02f;
+    float rough = (body ? .5f : combed ? .38f : .34f)-.106f*wet, shift = .045f; const float3 B = float3(rough*rough,rough*rough*.5f,rough*rough*2.f)+.02f;
     float3 c = clamp(base,float3(.002f),float3(.96f)), all = c*fill*.55f; float sv = dot(T,v); float3 facing = normalize(v-T*sv);
     const int looks = (ASHEN_SOLAR && view.room.x==0.f && view.lamp.w==0.f) || view.shutter.w > 8.f ? 1 : view.shutter.w > 2.f ? 3 : 8;
     for (int k=0; k<looks; ++k) {
@@ -2961,14 +2963,14 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
         float3 l = a.direction; float sl = dot(T,l), vl = dot(v,l), cd = cos(.5f*abs(asin(clamp(sv,-1.f,1.f))-asin(clamp(sl,-1.f,1.f))));
         float3 lp = l-sl*T, vp = v-sv*T; float cp = dot(lp,vp)*rsqrt(dot(lp,lp)*dot(vp,vp)+1e-4f), ch = sqrt(saturate(.5f+.5f*cp)), m = sl+sv;
         // Reflection at the cuticle is white. Only the paths through the fibre take its dye.
-        float3 s = float3(bellCurve(B.x*1.414f*ch+.01f,m+2.f*shift)*(body ? .07f : .11f)*ch*glance(sqrt(saturate(.5f+.5f*vl))));
+        float3 s = float3(bellCurve(B.x*1.414f*ch+.01f,m+2.f*shift)*(body ? .07f : combed ? .11f : .18f)*ch*glance(sqrt(saturate(.5f+.5f*vl))));
         float n1 = 1.19f/cd+.36f*cd, ia = 1.f/n1, h = ch*(1.f+ia*(.6f-.8f*cp)), f = glance(cd*sqrt(saturate(1.f-h*h)));
         s += bellCurve(B.y,m-shift)*exp(-3.65f*cp-3.98f)*(1.f-f)*(1.f-f)*pow(c,float3(.5f*sqrt(saturate(1.f-h*h*ia*ia))/cd));
         f = glance(cd*.5f); s += bellCurve(B.z,m-4.f*shift)*exp(17.f*cp-16.78f)*(1.f-f)*(1.f-f)*f*pow(c,float3(.8f/cd));
         s += .32f*sqrt(c)*c/max(.05f,sqrt(dot(c,float3(.3f,.59f,.11f))))*saturate((dot(facing,l)+1.f)*.25f);   // what bounces on between strands
         if (in.finish.z < -11.2f) {
-            float shine = in.finish.z < -11.42f ? .03f+.15f*wet : .012f;
-            s /= 1.f+s/(shine+(in.finish.z < -11.42f ? .26f : .12f)*sqrt(c));
+            float shine = combed ? .03f+.15f*wet : .012f;
+            s /= 1.f+s/(shine+(combed ? .26f : .12f)*sqrt(c));
         }
         all += s*a.light*3.1416f/float(looks);
     }
