@@ -108,7 +108,7 @@ def identity(w):
     w["face"] = {**{k:round(m[k],4) for k in FACE if k in given or k in ("arch","brow","point","ear","flare")},**{k:v for k,v in given.items() if k in ("eyes","iris")}}
     w["face"].setdefault("eyes",dye(np.array([88,108,112]) if dark<.51 else np.array([96,60,37])*(1.51-.67*dark)))
     w["face"].setdefault("iris",round(rng.uniform(.575,.625),3))
-    w.setdefault("lid",round(rng.uniform(.13,.27)+.06*old-.08*young,3))      # how far the upper lid hangs over the iris at rest
+    w.setdefault("lid",round(rng.uniform(.09,.20)+.06*old-.08*young,3))      # how far the upper lid hangs over the iris at rest
     w["body"] = {k:round(m[k],4) for k in BODY}
     w.setdefault("posture",round(rng.normal(1+6*old,2),2))
     return w

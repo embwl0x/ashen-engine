@@ -18,7 +18,7 @@ b = b.astype(float)
 x,y,z = (b-[0,0,human.EYES]).T
 a,front = abs(x),np.clip((-y-4)/2,0,1)
 near = lambda u,v,r,s: front*np.exp(-((a-u)/r)**4-((z-v)/s)**4)
-care = .004+.10*near(3.2,.3,1.9,1.5)+.07*near(0,-3.8,2.2,1.6)+.09*near(0,-7,3.2,1.5)+.012*near(0,-3,7,9)
+care = .004+.25*near(3.2,.1,1.7,1.1)+.12*near(0,-3.8,2.0,1.4)+.09*near(0,-7,3.2,1.5)+.012*near(0,-3,7,9)
 
 
 def thin(lo,hi,want,care):
@@ -88,7 +88,7 @@ def thin(lo,hi,want,care):
 # The skin, the dark behind lids and lips, the gums, teeth and tongue, the clear front of each eye and its wet rim.
 flat = np.full(len(b),.002)
 old = dict(np.load(path:=Path(head.__file__).with_suffix(".npz")))
-for name,want in (("near",(3300,300,170,170,170,90,90,130)),("faces",(1150,90,0,0,0,58,58,0))):
+for name,want in (("near",(3300,300,170,170,170,90,90,130)),("faces",(1330,90,0,0,0,62,62,0))):
     home,faces = np.full(len(b),-1,"i2"),[]
     ends = (0,11248,14062,17039,19247,21451,(21451,22221),(23021,23791),(24591,24999))
     parts = [e if isinstance(e,tuple) else (e,ends[i+1]) for i,e in enumerate(ends) if e!=21451]

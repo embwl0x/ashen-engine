@@ -2517,7 +2517,7 @@ inline FigureLook figureSurface(float3 base, float3 finish, float3 n, float3 v, 
 #endif
     if (part==1 || part==2) {
         // Wavelength-dependent wrap and a broader secondary specular lobe.
-        float3 wrap = float3(.30f,.20f,.16f);
+        float3 wrap = float3(.24f,.19f,.17f);
         diffuse = saturate((nl+wrap)/(1.f+wrap));
         float grain = coreGrain(float3(uv*3.8f,5.f))-.5f;
         float pore = grain*(1.f-smoothstep(.12f,.6f,footprint));
@@ -2536,7 +2536,7 @@ inline FigureLook figureSurface(float3 base, float3 finish, float3 n, float3 v, 
         // Light creeps a few millimetres into the shadow, red the furthest. The sky lies on the skin as a sheen,
         // which on dark skin is most of what there is to see.
         extra = base*float3(.10f,.028f,.013f)*sun*lit*exp(-40.f*nl*nl)+
-                fill*(.022f+.30f*pow(1.f-saturate(dot(n,v)),4.f))*(.7f+.6f*oil);
+                fill*(.034f+.30f*pow(1.f-saturate(dot(n,v)),4.f))*(.7f+.6f*oil);
     } else if (part==3) {
         float strand = .5f+.5f*sin(uv.x*5.f+4.f*coreGrain(float3(uv*.5f,1)))*
                        (1.f-smoothstep(.32f,1.4f,footprint));
@@ -4599,7 +4599,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #if ASHEN_RT
         if (!unlit && facingLight > -max(.4f,spread) && view.viewportAndFlags.z>0.f)
         {
-            const float3 seen = emitterVisibility(ground,n,light,in.position.xy,view,sceneAS,mesh);
+            const float3 seen = emitterVisibility(ground+((ASHEN_FOLK && !ASHEN_LIFE && in.finish.z > -2.5f && in.finish.z < -.5f) ? .003f : 0.f)*n,n,light,in.position.xy,view,sceneAS,mesh);
             lit = max(seen.r,max(seen.g,seen.b));
             emitter.energy *= seen/max(lit,1e-6f);
         } else
@@ -4963,6 +4963,9 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float4 receiver = 0, hit = 0;
     if (!unlit && !smoke && transmission<1.f && metalness<1.f) {
         float distance = length(eyeVector);
+#if ASHEN_FOLK && !ASHEN_LIFE
+        if (in.finish.z > -2.5f && in.finish.z < -.5f) distance -= .004f;     // clear of the few flat faces a cheek is made of from here
+#endif
         hit = float4(facing,float(half(min(distance,65504.f))));
         receiver = float4((figure ? saturate(base) : diffuse+soft)*throughAir*(crease*(1.f-transmission)*(1.f-in.reflection)),distance-hit.w);
 #if ASHEN_CITY
