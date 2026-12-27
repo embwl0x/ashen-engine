@@ -918,7 +918,9 @@ class Renderer:
             raise ValueError("reflection_z and surface_time must be finite")
         records, handles, casts, shaded, sun, _, names, *closing = geometry
         if not i: self._sunlit,self._parts = None,0
-        if travel is not None or total==1: self._parts,self._sunlit = total,None
+        # Looks that serve several pictures all take the middle of the sun. From another point of it in each, a shadow thrown
+        # far would lie elsewhere in every picture, and its edge would jump.
+        if travel is not None or total==1: self._parts,self._sunlit = 1,None
         elif sun and not self._parts:
             # Draw the shadows again and again through the exposure, each time from another
             # point of the sun and another moment, as often as the size of the scene allows.
