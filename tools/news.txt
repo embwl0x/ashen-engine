@@ -1,6 +1,6 @@
-Studio City 1.1
+Studio City 1.11
+Forearms of figures made from pictures come out straight.
+One Update now also updates an engine in a git folder.
 A large Play button stays on a film that stands still.
 A film goes on when you come back to the window.
 Ashen looks for a new version whenever you open it.
-Fly from a shop door to the skyline in one shot.
-Click a thing in a film to change it.
