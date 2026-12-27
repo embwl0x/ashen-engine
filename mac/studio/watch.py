@@ -8,8 +8,10 @@ import sys
 import numpy as np
 from PIL import Image, ImageDraw
 
+from . import flicker
 from .schema import Problem
 from .shared import font
+from .threads import together
 
 W, H = 240, 135                   # small enough to go through a film quickly, fine enough to see a pop
 WIDE = 1600
@@ -70,41 +72,57 @@ class Reel:
         # A film at 120 frames a second still shows its jumps at 60.
         step = max(1, round(self.fps/60))
         self.bright, self.high, self.low, self.flat = [], [], [], []
-        self.change, self.cells, self.light = [0.], [], []
-        before = kept = None
+        self.change, self.cells = [0.], []
         self.rate = self.fps/step
         # A film that stands still shimmers a little from its compression. Pictures half a second apart tell the difference.
         samples, self.drift = [], []
         times = self.index[1] if self.index else None
         interval = max(1, round(self.rate/2))/self.rate
-        next_sample = -math.inf
-        for i, frame in enumerate(self.frames(w, h, gray=True, **more)):
-            if i % step:
-                continue
-            x = frame.astype(np.float32)
-            self.bright.append(float(x.mean()))
-            self.high.append(float((x > 250).mean()))
-            self.light.append(self.tiles(x, 18, 32))
-            self.low.append(float(np.percentile(x, 96)))
-            if i//step % 6 == 0:
-                self.flat.append(self.empty(x))
-            t = times[i] if times is not None else i/self.fps
-            if t >= next_sample-1e-6:
-                samples.append(i//step)
-                next_sample = t+interval
-                if kept is not None:
-                    self.drift.append(float(np.abs(x-kept).mean()))
-                kept = x
-            if before is not None:
-                d = np.abs(x-before)
-                self.change.append(float(d.mean()))
-                self.cells.append(self.tiles(d))
-            before = x
+
+        def read():
+            """A lamp is too small for this size, so it is read twice as large. Some seconds of that at a time are enough to hold."""
+            large, piece, before, kept, next_sample = [], 50*flicker.EVERY, None, None, -math.inf
+            for i, frame in enumerate(self.frames(2*w, 2*h, gray=True, **more)):
+                if i % step:
+                    continue
+                large.append(frame)
+                if len(large) == piece+flicker.LONG:
+                    yield large
+                    large = large[piece:]
+                x = flicker.halved(frame[None].astype(np.float32))[0]
+                self.bright.append(float(x.mean()))
+                self.high.append(float((x > 250).mean()))
+                self.low.append(float(np.percentile(x, 96)))
+                if i//step % 6 == 0:
+                    self.flat.append(self.empty(x))
+                t = times[i] if times is not None else i/self.fps
+                if t >= next_sample-1e-6:
+                    samples.append(i//step)
+                    next_sample = t+interval
+                    if kept is not None:
+                        self.drift.append(float(np.abs(x-kept).mean()))
+                    kept = x
+                if before is not None:
+                    d = np.abs(x-before)
+                    self.change.append(float(d.mean()))
+                    self.cells.append(self.tiles(d))
+                before = x
+            yield large
+
+        # What was read last is gone through while the next is read.
+        pieces, large, self.restless = read(), None, []
+        while True:
+            coming, seen = together(lambda f: f(), (lambda: next(pieces, None), lambda: large and flicker.flicker(large)))
+            if large:
+                self.restless.append(seen)
+            if coming is None:
+                break
+            large = coming
         if not self.bright:
             raise Problem("film", f"{self.path.name} holds no pictures")
         self.change, self.bright, self.high, self.low = (np.array(a) for a in (self.change, self.bright, self.high, self.low))
         self.cells = np.array([np.zeros((9, 16))]+self.cells, np.float32)
-        self.light = np.array(self.light, np.float32)
+        self.restless = np.concatenate(self.restless)
         self.count = len(self.bright)
         self.times = times[::step] if times is not None else np.arange(self.count)/self.rate
         self.samples = np.asarray(samples)
@@ -171,7 +189,7 @@ def runs(mask):
     return list(zip(edges[::2], edges[1::2]))
 
 
-def pictures(reel, shots, meant, fade_out):
+def pictures(reel, shots, meant, fade_out, draft=False):
     """What stands out in the picture, shot by shot."""
     found, times = [], reel.edges
     # A frame that is not like its neighbours on either side.
@@ -220,16 +238,16 @@ def pictures(reel, shots, meant, fade_out):
                     spot = spots[k]
                     found.append(finding("jump", t, f"Something jumps from one frame to the next {where(spot, 16, 9)} of {name} at {clock(t)}, {t-s['start']:.2f} s into the shot.",
                                          "Let it move or grow over a few frames, or put a cue there if the hit is meant.", shot=name, pair=True))
-            # Light that comes and goes from frame to frame. What passes by goes on in one direction, this comes straight back.
-            if len(inside) > 11:
-                x = reel.light[inside]
-                lone = np.abs(x[1:-1]-np.median((x[:-2], x[1:-1], x[2:]), 0))
-                shaky = ((lone > 1.2).mean(0) > .2) & (lone.mean(0) > .5*np.abs(x[2:]-x[:-2]).mean(0)+.15)
-                if shaky.sum() > 5:
-                    spot = np.unravel_index(int(np.where(shaky, lone.mean(0), 0).argmax()), shaky.shape)
-                    t = times[inside[1+int(lone[:, *spot].argmax())]]
-                    found.append(finding("flicker", t, f"Light flickers from one frame to the next {where(spot, 32, 18)} of {name}, most at {clock(t)}.",
-                                         "Look closer with --near. Small bright things that jitter, random numbers that change per frame or a moving edge finer than a pixel do this. If it is meant to flicker, leave it.", wrong=False, shot=name, pair=True))
+            # Light that comes and goes from frame to frame along the way of what it is on.
+            first, last = -(-lead_in//flicker.EVERY), (tail-1-flicker.LONG)//flicker.EVERY+1
+            for much, most, (k, i, j), (when, *_) in flicker.places(reel.restless[first:max(first, last)])[:3]:
+                if much < flicker.MUCH:
+                    break
+                t0, t, t1 = (times[n*flicker.EVERY] for n in (first+when.start, first+k+flicker.LONG//flicker.EVERY//2, first+when.stop-1+flicker.LONG//flicker.EVERY))
+                down, across = reel.restless.shape[1:]
+                x, y = round((j+1)/(across+1)*reel.size[0]), round((i+1)/(down+1)*reel.size[1])
+                found.append(finding("flicker", t, f"Light flickers from one frame to the next {where((i, j), across, down)} of {name}, around pixel {x},{y}, from {clock(t0)} to {clock(t1)}. It goes up and down again and again, by {most/255:.0%} of full brightness or more.",
+                                     f"Look closer with --near {t:.2f}. Bright things thinner than a pixel, a hard edge or shadow finer than a pixel and random numbers that change per frame do this. Make them thicker or steady, or draw it with more subframes.", wrong=not draft, shot=name, pair=True))
             # Frames that stand still while the rest moves.
             still = d < .012
             if .04 < still.mean() < .8 and np.median(d[~still]) > .35:
@@ -416,7 +434,7 @@ def sheet(path, reel, shots, found, info, cues, title=""):
     timeline(draw, (8, y, WIDE-8, y+graph-8), reel, shots, found, info, cues)
     y += graph
     if pairs:
-        draw.text((8, y), "Look here. Four frames in a row around each jump.", fill=HOT, font=font(15))
+        draw.text((8, y), "Look here. Four frames in a row around each place.", fill=HOT, font=font(15))
         y += label
         for p, row in zip(pairs, around):
             draw.text((8, y+2), f"{p['shot']}  {clock(p['at'])}", fill=INK, font=font(14, p["shot"]))
@@ -477,8 +495,9 @@ def cuts(reel):
     return [i for i in kept[:199] if same[i][1][2] < .62 and same[i][1][4] < min(same[i][0][4], same[i][2][4])-.12]
 
 
-def film(path, look, *, shots=None, cues=(), silent=False, fade_out=0, title="", known=()):
-    """Watch a movie from start to end. Gives the sheet and what stands out, the worst first. `known` was found before."""
+def film(path, look, *, shots=None, cues=(), silent=False, fade_out=0, title="", known=(), draft=False):
+    """Watch a movie from start to end. Gives the sheet and what stands out, the worst first. `known` was found before.
+    A draft has fewer samples, so its light may flicker where the full size does not."""
     path = Path(path)
     reel = Reel(path, shots)
     if not shots:
@@ -486,7 +505,7 @@ def film(path, look, *, shots=None, cues=(), silent=False, fade_out=0, title="",
         shots = [dict(name=f"shot {i+1}" if len(edges) > 2 else path.stem, start=reel.edges[a], end=reel.edges[b], fade=0) for i, (a, b) in enumerate(zip(edges, edges[1:]))]
     heard, info = listen(path, reel, cues, silent)
     meant = [c["at"] for c in cues if c["kind"] not in ("footstep", "rise")]+(info["hits"] if info else [])
-    found = pictures(reel, shots, meant, fade_out)
+    found = pictures(reel, shots, meant, fade_out, draft)
     found = sorted([*map(dict, known), *found, *heard], key=lambda f: (not f["wrong"], f["at"]))
     kinds = {}
     for f in sorted(found, key=lambda f: f["at"]):               # the second of a kind gets a number, so that `fine` can name each
