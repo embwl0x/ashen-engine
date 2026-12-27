@@ -1,6 +1,10 @@
 """How finely towns, hills and actors are cut hangs on the lens. Between two cuts of a film it is learned once how the camera
 goes and where it asks for a new cut, always from the first moment on. So each time has its own lens, whatever was drawn before."""
+from functools import partial
+
 import numpy as np
+
+from .crew import Work, each
 
 LEAP = 16                                    # metres a camera may move before what is near it is cut anew
 
@@ -12,7 +16,19 @@ class Way(dict):
         self.built = dict(built)
 
 
+class Asked(dict):
+    """The lenses while one look is taken by itself. It only notes what is asked for, in order."""
+    def __init__(self):
+        super().__init__()
+        self.asks = []
+
+    def clear(self):
+        super().clear()
+        self.asks.clear()
+
+
 def view(lenses, key, eye, fov, pixels):
+    if isinstance(lenses, Asked): lenses.asks.append((key, eye, fov, pixels))
     # Recut after a move big enough to bring a different block into the foreground.
     lens = tuple(eye), 2*np.tan(np.radians(fov*.5))/pixels
     old = lenses.get(key)
@@ -21,20 +37,49 @@ def view(lenses, key, eye, fov, pixels):
     return lenses.built.setdefault(key, old or lens) if isinstance(lenses, Way) else lens
 
 
+class Looks(Work):
+    """Where the camera of a shot is at one time after another. Nothing is made for it, so every core can take some."""
+    builds = True
+
+    def __init__(self, shot):
+        self.shot = shot
+
+    def __reduce__(self):
+        return type(self), (self.shot,)
+
+    def start(self, time):
+        return partial(self.look, time)
+
+    def look(self, time):
+        """The camera and what it asked of the lenses, or None when something came before the camera and needs the lens from before."""
+        lenses = self.shot.sites["lenses"] = Asked()
+        camera = self.shot.frame(time, still=True)[1]
+        return camera, None if len(lenses) > len({k for k, *_ in lenses.asks}) else lenses.asks
+
+
+class Places(Looks):
+    """The same with the place of each town."""
+    def look(self, time):
+        self.shot.sites["lenses"] = {"still": True}
+        return self.shot.look(time)
+
+
 def walk(shot, times):
     """The camera at each of these times and at some between, where it is fast, and its lenses there with the camera they were made for."""
-    way = shot.sites["lenses"] = Way(shot.sites.get("lenses", {}))
-    cameras, lenses, left, last, settled = {}, {}, sorted(times, reverse=True), None, None
-    while left:
-        t, before = left.pop(), dict(way)
-        camera = shot.frame(t, still=True)[1]
-        if last is not None and t-last > .02 and np.linalg.norm(np.subtract(camera.eye, cameras[last].eye)) > LEAP:
-            way.clear()
-            way.update(before)
-            left += t, (t+last)/2
-            continue
+    way, look = Way(shot.sites.get("lenses", {})), Looks(shot)
+    seen, new = {}, sorted(times)
+    while new:
+        seen.update(zip(new, each(look, new)))
+        rows = sorted(seen)
+        new = [(a+b)/2 for a, b in zip(rows, rows[1:]) if b-a > .02 and np.linalg.norm(np.subtract(seen[b][0].eye, seen[a][0].eye)) > LEAP]
+    shot.sites["lenses"], cameras, lenses, settled = way, {}, {}, None
+    for t in sorted(seen):
+        (camera, asks), before = seen[t], dict(way)
+        if asks is None: camera = shot.frame(t, still=True)[1]
+        else:
+            for ask in asks: view(way, *ask)
         if settled is None or any(way[k] is not before.get(k) for k in way): settled = camera
-        cameras[t], lenses[t], last = camera, (dict(way), settled), t
+        cameras[t], lenses[t] = camera, (dict(way), settled)
     return cameras, lenses
 
 
@@ -49,26 +94,26 @@ def passage(shot, town):
     if "passage" not in shot.sites:
         shot.sites["passage"] = {}                                    # nothing is asked while it is being learned
         kept,end = shot.sites.get("lenses"),shot.data["duration"]
-        shot.sites["lenses"] = {**(kept or {}),"still":True}
         try:
             cuts = np.array([cut["at"] for cut in shot.data.get("cuts",())],float)
             times = np.r_[np.linspace(0,end,2+int(10*end)),cuts,cuts-1e-6,[t for name,keys in shot.data.get("tracks",{}).items() if name.startswith(("camera","views","objects")) for t,*_ in keys]]
-            looks = {t:shot.look(t) for t in np.unique(np.clip(times,0,end)).tolist()}
-            towns = sorted({k for _,at in looks.values() for k in at})
-            def seen(t):
-                eye,at = looks.get(t) or shot.look(t)
+            times,look = np.unique(np.clip(times,0,end)).tolist(),Places(shot)
+            looks = each(look,times)
+            towns = sorted({k for _,at in looks for k in at})
+            def seen(t,look):
+                eye,at = look
                 # A town that is not there at a time is far away.
                 return np.r_[t,np.ravel([np.linalg.solve(at[k][1],np.subtract(eye,at[k][0])) if k in at else np.full(3,1e6) for k in towns])]
-            rows = [seen(t) for t in looks]
-            spans,path = list(zip(rows,rows[1:]))[::-1],[rows[0]]
-            while spans:
-                a,c = spans.pop()
-                if c[0]-a[0]>.004:
-                    m = seen((a[0]+c[0])/2)
-                    if abs(m-(a+c)/2).max()>.03:
-                        spans += (m,c),(a,m)
-                        continue
-                path.append(c)
+            path = [seen(*q) for q in zip(times,looks)]
+            spans = list(zip(path,path[1:]))
+            while spans := [(a,c) for a,c in spans if c[0]-a[0]>.004]:
+                # All that are still open at once, so every core has some.
+                halves = [(a[0]+c[0])/2 for a,c in spans]
+                rows = [seen(*q) for q in zip(halves,each(look,halves))]
+                bent = [(a,m,c) for (a,c),m in zip(spans,rows) if abs(m-(a+c)/2).max()>.03]
+                path += [m for _,m,_ in bent]
+                spans = [q for a,m,c in bent for q in ((a,m),(m,c))]
+            path.sort(key=lambda row: row[0])
         finally:
             shot.sites.pop("lenses",None)
             if kept is not None: shot.sites["lenses"] = kept
