@@ -15,13 +15,13 @@ import ready
 
 from ashen_core import Renderer
 from .crew import Work
-from .once import LIES, hangs
+from .once import LIES, STORE, hangs
 from .quality import resolve
 from .shared import ROOT, long, read, short
 from .titles import over, title
 
 ENGINE = tuple(f"{ROOT/k}{os.sep}" for k in ("mac", "linux", "gpu", "Ashen Core", "Ashen Bridge", ".build"))
-MADE = tuple(os.path.realpath(p)+os.sep for p in (ROOT/".build"/"brought", Path(tempfile.gettempdir())/"ashen-clay", LIES, ready.KEPT))      # what Ashen made of a figure, a sculpture or its own code and can make again
+MADE = tuple(os.path.realpath(p)+os.sep for p in (ROOT/".build"/"brought", STORE, Path(tempfile.gettempdir())/"ashen-clay", LIES, ready.KEPT))      # what Ashen made of a figure, a sculpture or its own code and can make again
 SYSTEM = tuple(str(Path(p).resolve())+os.sep for p in (sys.prefix, sys.base_prefix))+("/dev/", "/proc/", "/sys/", "/System/", "/usr/", "/Library/", "/private/var/db/", *MADE)
 
 
@@ -143,7 +143,7 @@ class Layer:
 
     def open(self, draw, job):
         from .direct import Script
-        from .render import Drawing
+        from .render import Drawing, gathers
         from .scene import Shot
         w, h = self.size
         with redirect_stdout(sys.stderr):
@@ -157,6 +157,9 @@ class Layer:
             look.setdefault("aperture", 6)
         plan, settings = resolve(dict(look, codec=job["codec"]), "render", job["name"], w, h, 1, self.fps)
         shot.data["duration"] = max(shot.data["duration"], self.first+draw.get("seconds", 0))
+        if draw.get("free"):
+            if hasattr(shot, "find_cuts"): shot.find_cuts()
+            gathers(shot, plan, settings, True, draw.get("draft", False))
         self.draw = Drawing(shot, plan, settings, (w, h), job["name"], running=True, draft=draw.get("draft", False))
         self.draw.__enter__()
 

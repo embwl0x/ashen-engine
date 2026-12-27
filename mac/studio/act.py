@@ -561,6 +561,9 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
     # A named contact follows the prop's own axes, even when the shot moves it.
     for row in rows:
         if "beats" in row: row["beats"] = [beat.copy() for beat in row["beats"]]
+        if row.get("thing") in props and (row.get("transport") or "release" in row or
+                any(beat.keys() & {"grasp","carry","swing","offer"} for beat in row.get("beats",()))):
+            props[row["thing"]].moving = True
         for beat in row.get("beats",[row]):
             targets = {}
             for joint,point in beat.get("contacts",{}).items():

@@ -395,7 +395,7 @@ class Shot:
             before = self.triangles
             if item["shape"] == "land":
                 from .land import land
-                mesh = self.meshes[key] = land(item.get("land","alps"),seed=item.get("seed",0),eye=data["camera"]["eye"],fov=data["camera"].get("fov",45))
+                mesh = self.meshes[key] = land(item.get("land","alps"),seed=item.get("seed",0))
                 self.triangles += triangle_count(mesh)
             elif item["shape"] == "plant":
                 mesh = self.meshes[key] = plant(**{k:item[k] for k in (*PLANT,"height","seed") if k in item and k!="age"})
@@ -499,7 +499,7 @@ class Shot:
                         offset = turn @ np.subtract(site.get("position",[0]*3),item.get("position",[0]*3))
                         matrix = turn @ rotate(*site.get("rotation",()))*np.asarray(site.get("scale",1))
                         opts["ground"] = self.meshes[ground],tuple(offset),tuple(matrix.ravel()),site.get("shape")=="terrain"
-                    opts["models"] = tuple(self.meshes.items())
+                    opts["models"] = tuple((k,m,data["materials"].get(data["objects"].get(k,{}).get("material"),{}).get("color","#ffffff")) for k,m in self.meshes.items())
                     if make is city:
                         keys = {k:v for k,v in data.get("tracks",{}).items() if k.startswith(("world.","light."))}
                         opts["state"] = pose(dict(data,tracks=keys),0,weather=True).get("state")
@@ -585,7 +585,7 @@ class Shot:
                 self.flights[name] = through(self, name, view)
         if self.flights:
             self.data = dict(data, flight_eyes=np.vstack([f.eyes for f in self.flights.values()]))
-        if self.covers or any(hasattr(m,"grove") or hasattr(m,"rule") for m in self.meshes.values()):
+        if self.covers or any(hasattr(m,"grove") and any(m.plants) or hasattr(m,"rule") for m in self.meshes.values()):
             times = sorted({*np.linspace(0,data["duration"],2+int(2*data["duration"])),*(t for t,_ in data.get("tracks",{}).get("camera.eye",()))})
             self.sites["route"] = tuple(map(tuple,self.data["flight_eyes"])) if self.flights else tuple(tuple(pose(data,t)["camera"]["eye"]) for t in times)
         if self.words:
@@ -658,7 +658,7 @@ class Shot:
             finish(scene.objects, {})
             if self.covers or any(getattr(o.material,"made",None) for o in scene.objects):
                 from .grow import cover
-                cover(scene,self.meshes,self.covers,self.sites,camera["eye"],camera.get("fov",45),getattr(self,"piece_detail",None))
+                cover(scene,self.meshes,self.covers,self.sites,camera["eye"],camera.get("fov",45),getattr(self,"piece_detail",None),self)
         if self.actions:
             from .pieces import apply
             owners = [*self.meshes, *(o.owner for o in scene.objects[len(self.meshes):])]
@@ -706,7 +706,7 @@ class Shot:
                 if lens!=opts["lens"] or town!=opts.get("town") or p.get("state")!=opts["state"]:
                     opts.update(lens=lens,town=town,state=p.get("state"))
                     mesh = self.meshes[key] = city(**opts)
-                    if mesh.land: self.meshes[terrain(town,dict(opts["models"]))] = mesh.land
+                    if mesh.land: self.meshes[terrain(town,{k:m for k,m,_ in opts["models"]})] = mesh.land
         shaped, modeled, shown, groups = {}, {}, {}, []
         actors,props = {},{}
         for name in self.deeds:
@@ -832,6 +832,7 @@ class Shot:
                 instance.joints = {k:instance.transform @ v+instance.position for k,v in places.items()}
             if item["shape"] == "sculpture" and len(parts) > 1:
                 instance.whole = np.concatenate([m.positions if hasattr(m,"rest") else m.positions[::max(1,len(m.positions)//2000)] for m in parts.values()]) @ instance.transform.T+instance.position
+            if getattr(props.get(key),"moving",False): instance.moving = True
             if getattr(props.get(key),"moved",False):
                 instance.position,instance.transform = props[key].position,props[key].transform
             if key in actors:

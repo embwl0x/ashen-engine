@@ -33,28 +33,85 @@ from time import perf_counter
 from types import FunctionType, ModuleType
 from weakref import WeakValueDictionary
 
+import numpy as np
+
 from . import wire
 from .machine import memory
 
-OURS = (os.path.dirname(os.path.dirname(os.path.abspath(__file__)))+os.sep, sys.base_prefix, sys.prefix)
+ROOT = Path(__file__).resolve().parents[2]
+OURS = (f"{ROOT/"mac"}{os.sep}", f"{ROOT/"linux"}{os.sep}", os.path.dirname(os.path.dirname(os.path.abspath(__file__)))+os.sep, sys.base_prefix, sys.prefix)
+STORE = ROOT/".build"/"once"                 # where lasting() results lie from one command to the next
 LIES = Path(tempfile.gettempdir(), f"ashen-once-{os.getuid()}")
 folder = guard = None                        # where the files lie, and the open file whose bytes stand for what is being made
 filing = False                               # whether others are at work who may want what is made here
 least = 0.                                   # seconds to file and fetch something small, as measured here
 kept, held, room = OrderedDict(), 0, 0       # what this process has, by name, its bytes, and the bytes it filed since it last tidied up
-known = {}                                   # id of each kept value: how its name is told. Its arguments may be others by now
+known = {}                                   # id of each kept value: what is known of it. Its arguments may be others by now
 trunks = []                                  # see packed()
 walked = set()                               # lists of others that this process went through
 shelf, making, trail = threading.RLock(), WeakValueDictionary(), threading.local()     # a lock is there as long as somebody has it or waits
+
+
+@cache
+def code():
+    """Which Ashen this is: what its shapes are made by and made from, and what it calculates with."""
+    import PIL
+    import scipy
+    out = blake2b(f"{sys.version} {np.__version__} {scipy.__version__} {PIL.__version__}".encode(), digest_size=16)
+    for some in ("mac/studio/**/*.py", "mac/studio/**/*.npz", "mac/ashen_core/*.py", "mac/metal/Letters.mm", "linux/lib/**/*.py", "Ashen Core/src/**/*.py"):
+        for file in sorted(ROOT.glob(some)): out.update(file.read_bytes())
+    return out.digest()
+
+
+def lasting(function):
+    """For a function whose results are wanted by the next command too. They lie in a file by their arguments and by all of
+    Ashen's code, so an edit begins anew. A function that opens a file says so with hangs(stamp, path). What a function of
+    the shot itself has a part in is made anew by every command, as only running it tells what it does."""
+    function.lasts = True
+    return function
+
+
+def lasts(function, key):
+    return getattr(function, "lasts", False) and isinstance(key, str) and key[-1] != "x"
+
+
+def stamp(path):
+    with suppress(OSError):
+        s = os.stat(path)
+        return s.st_size, s.st_mtime_ns, s.st_ino, s.st_ctime_ns
+
+
+def stays(key):
+    """Its file for the next command."""
+    return f"{STORE}/{blake2b(key.encode(), digest_size=16, key=code()).hexdigest()}"
+
+
+def mark(key):
+    """What such a file begins with. Goes up when its shape changes."""
+    return b"ashen 1\0"+code()+bytes.fromhex(key)
 
 
 class Kept:
     """A result, the seconds it took, what it hangs on, and the call that makes it, if it lies in a file."""
     def __init__(self, value, took, asked, call=None):
         self.value, self.took, self.asked, self.call, self.packed, self.sealed, self.size = value, took, asked, call, False, False, 0
+        self.key, self.name, self.holds = None, None, set()      # `holds` are the ids of what is kept by itself and that call needs
 
     def told(self):
         return self.value, self.took, self.asked
+
+    def called(self):
+        """What stands for it in the name of whatever is made from it: its key and all it hangs on. A function of the shot
+        may do another thing next time, so what it gave is called by what it is."""
+        if not self.name:
+            self.name = self.key
+            if self.key[-1] == "x":
+                out = blake2b(digest_size=16)
+                raws, rest = wire.words(self.value)
+                for part in (*raws, rest): out.update(part)
+                self.name = out.hexdigest()
+            elif self.asked: self.name += " ".join(sorted(str(name(function, (args, answer))) for (function, args), answer in self.asked.items()))
+        return self.name
 
     def seal(self):
         """Its parts for a file. From now on nobody writes to its arrays. Nothing if it cannot be pickled."""
@@ -66,13 +123,16 @@ class Kept:
         self.size = bytes_of(self.value)
 
 
-def bytes_of(thing):
-    """What something holds that cannot be pickled."""
+def bytes_of(thing, holds=None):
+    """What something holds. What is kept by itself counts there, and is noted in `holds`."""
     size, todo, seen = 0, [thing], set()
     while todo:
         one = todo.pop()
         if id(one) in seen or isinstance(one, (type, ModuleType, FunctionType)): continue
         seen.add(id(one))
+        if id(one) in known:
+            if holds is not None: holds.add(id(one))
+            continue
         size, todo = size+(one.nbytes if hasattr(type(one), "nbytes") else sys.getsizeof(one)), todo+get_referents(one)
     return size
 
@@ -82,22 +142,34 @@ def fits(asked):
 
 
 class Namer(wire.Pickler):
+    foreign = False                              # whether code of the shot itself has a part in it
+
     def reducer_override(self, thing):
         file = type(thing) in (FunctionType, type) and getattr(sys.modules.get(thing.__module__), "__file__", None)
         if file and not file.startswith(OURS):
-            return str, (f"{thing.__qualname__} {file} {os.stat(file).st_mtime_ns}",)        # another shot may have one of the same name
-        return known.get(id(thing), NotImplemented)
+            self.foreign = True
+            what = f"{thing.__qualname__} {file} {os.stat(file).st_mtime_ns}"               # another shot may have one of the same name
+            if type(thing) is type: return str, (what,)
+            # Two that one line made differ in what they say and in what each was given.
+            code = thing.__code__
+            said = [str(getattr(c, "co_code", c)) for c in code.co_consts]
+            return tuple, ([what, code.co_code, code.co_names, said, thing.__defaults__, thing.__kwdefaults__, [c.cell_contents for c in thing.__closure__ or ()]],)
+        if type(thing) is ModuleType: return str, (thing.__name__,)
+        one = known.get(id(thing))
+        return (str, (one.called(),)) if one else NotImplemented
 
 
 def name(function, args):
-    """The same for the same call in every process, or for this process only, or None for what nobody could find again."""
+    """The same for the same call in every process, or for this process only, or None for what nobody could find again. It
+    ends in x if a function of the shot has a part in it."""
     args = tuple(args)
     try:
         out = io.BytesIO()
         pickler = Namer(out, 5)
         pickler.fast = True                                      # equal things look equal, whether or not they are one
         pickler.dump((function, args))
-        return blake2b(out.getbuffer(), digest_size=16).hexdigest()
+        key = blake2b(out.getbuffer(), digest_size=16).hexdigest()
+        return key[:-1]+"x" if pickler.foreign else key
     except Exception:
         with suppress(TypeError):
             hash((function, args))
@@ -153,7 +225,11 @@ class Agreed:
 def hangs(function, *args):
     """function(*args), when what is being made now is only right where that gives the same, such as a number each process
     hands out for itself. Whoever fetches the result asks again, and makes its own if the answer differs."""
-    answer = function(*args)
+    return hung(function(*args), function, *args)
+
+
+def hung(answer, function, *args):
+    """The same for something that was read before, when function(*args) gave this answer."""
     if getattr(trail, "asked", None): trail.asked[-1][function, args] = answer
     return answer
 
@@ -222,7 +298,8 @@ def find(key, function, args, wait=True, tell=True):
             if not free: return None
             one = kept.get(key) or keep(key, fetched(key, (function, *args)) or made(key, (function, *args), tell))
     with shelf:
-        if key in kept: kept.move_to_end(key)
+        for old in (*(known[i].key for i in one.holds if i in known), key):
+            if old in kept: kept.move_to_end(old)
     if getattr(trail, "asked", None): trail.asked[-1].update(one.asked)      # what holds this hangs on the same
     return one.value
 
@@ -239,14 +316,31 @@ def made(key, call, tell):
     value, asked = tracked(*call)
     one = Kept(value, perf_counter()-began, asked)
     parts = one.seal()
+    if parts and one.took > .002 and lasts(call[0], key):
+        with suppress(OSError):
+            if store(key, parts, one.size): return fetched(key, call) or one
     return parts and filing and tell and file(key, one, parts) and fetched(key, call) or one
+
+
+def store(key, parts, size):
+    """Put it where the next command finds it. All of that is a gigabyte at most, and a sixteenth of what the disk has left."""
+    from .shared import trim
+    def room(): return min(shutil.disk_usage(STORE).free/16, 1e9)
+    STORE.mkdir(0o700, parents=True, exist_ok=True)
+    STORE.chmod(0o700)
+    ours = r"[0-9a-f]{32}(\.\d+)?"
+    if size*8 > room(): trim(STORE, room(), size, ours)          # what lies there may be what takes the room
+    if size*8 > room(): return False
+    put(stays(key), parts, mark(key))
+    trim(STORE, room(), size, ours)
+    return True
 
 
 def file(key, one, parts):
     """Put it where others find it, if that is quicker for them than to make it."""
     global room
     if not isinstance(key, str) or one.took <= least or one.size*8 > shutil.disk_usage(folder).free: return False
-    try: put(key, parts)
+    try: put(f"{folder}/{key}", parts)
     except OSError: return False
     room += one.size
     if room > limit()/8:
@@ -262,12 +356,12 @@ def file(key, one, parts):
     return True
 
 
-def put(key, parts):
+def put(path, parts, mark=b""):
     """All of it lies there or nothing."""
-    part = f"{folder}/{key}.{os.getpid()}"
+    part = f"{path}.{os.getpid()}"
     try:
-        wire.lay(*parts, lambda size: wire.whole(part))
-        os.replace(part, f"{folder}/{key}")
+        wire.lay(*parts, lambda size: wire.whole(part), mark)
+        os.replace(part, path)
     except BaseException:
         with suppress(OSError): os.unlink(part)
         raise
@@ -275,15 +369,19 @@ def put(key, parts):
 
 def fetched(key, call):
     """What another process made, if it is right here too."""
-    if not folder or not isinstance(key, str): return None
-    with suppress(FileNotFoundError), open(f"{folder}/{key}", "rb") as f:
-        one = Kept(*wire.read(f.fileno()), call)
+    if not isinstance(key, str): return None
+    stay = call and lasts(call[0], key)
+    if not folder and not stay: return None
+    with suppress(*((Exception,) if stay else (FileNotFoundError,))), open(stays(key) if stay else f"{folder}/{key}", "rb") as f:
+        one = Kept(*wire.read(f.fileno(), mark=mark(key) if stay else b""), call)
         one.size = os.fstat(f.fileno()).st_size
+        if stay:
+            with suppress(OSError): os.utime(f.fileno())         # what is used stays longest
         if fits(one.asked): return one
 
 
-def here(key):
-    return key in kept or folder and isinstance(key, str) and os.path.exists(f"{folder}/{key}")
+def here(key, function):
+    return key in kept or isinstance(key, str) and bool(folder and os.path.exists(f"{folder}/{key}")) or lasts(function, key) and os.path.exists(stays(key))
 
 
 def offered(call):
@@ -311,9 +409,11 @@ def keep(key, one):
     global held
     with shelf:
         if key in kept: return kept[key]
-        kept[key] = one
-        if isinstance(key, str): known[id(one.value)] = str, (key,)
-        if one.call: wire.names[id(one.value)] = again, (key, *one.call)
+        kept[key], one.key = one, key
+        if one.call:
+            wire.names[id(one.value)] = again, (key, *one.call)
+            one.size += bytes_of(one.call[1:], one.holds)        # as long as it is kept, so is what it can be made from again
+        if isinstance(key, str): known[id(one.value)] = one
         held += one.size
         while held > limit() and len(kept) > 1: lose(next(iter(kept)))
         return one
@@ -325,6 +425,7 @@ def lose(key):
         if old := kept.pop(key, None):
             held -= old.size
             known.pop(id(old.value), None), wire.names.pop(id(old.value), None)
+            for other in [k for k, one in kept.items() if id(old.value) in one.holds]: lose(other)     # or it would stay after all
 
 
 def fresh():
@@ -439,7 +540,7 @@ def lend(stop, begin=lambda: None):
                 if not there(): break
                 if perf_counter()-said > .05: said = begin() or perf_counter()
                 with suppress(Exception):                        # whoever asked meets the reason first-hand
-                    if not here(key): find(key, function, args, wait=False) if wanted else leave(key, function, args)
+                    if not here(key, function): find(key, function, args, wait=False) if wanted else leave(key, function, args)
                 if not wanted and not there(): drop(key)
         walked.add(file)
     return True
@@ -448,14 +549,14 @@ def lend(stop, begin=lambda: None):
 def leave(key, function, args):
     """Make a piece that nobody wants twice, for whoever asked to pick up."""
     with alone(key, False) as free:
-        if not free or here(key): return
-        put(key, wire.words(tracked(function, *args)))
+        if not free or here(key, function): return
+        put(f"{folder}/{key}", wire.words(tracked(function, *args)))
 
 
 def begin(key, function, args):
     """The same for whoever asked, if nobody is at it: a list with the piece, or an empty one. An empty file tells the others."""
     with alone(key, False) as free:
-        if not free or here(key): return []
+        if not free or here(key, function): return []
         made = [function(*args)]
         open(f"{folder}/{key}", "xb").close()
         return made

@@ -556,6 +556,14 @@ int ashen_font(int k, double *em) {
     }
 }
 
+// The file a font lies in, for whoever has to know when it changes. Nothing for one without a file.
+void ashen_font_file(int k, char *path, int most) {
+    @autoreleasepool {
+        NSURL *file = CFBridgingRelease(CTFontCopyAttribute(held(k), kCTFontURLAttribute));
+        if (![file getFileSystemRepresentation:path maxLength:most]) *path = 0;
+    }
+}
+
 // Lay out one line. For every glyph `who` gets its font, its number, the first letter it stands for, how many letters,
 // and 1 if it should show something but has no outline. `where` gets its place and the box of its ink.
 int ashen_line(const char *text, int font, double spacing, int most, int32_t *who, double *where, double *wide) {

@@ -70,7 +70,7 @@ class Reel:
         # A film at 120 frames a second still shows its jumps at 60.
         step = max(1, round(self.fps/60))
         self.bright, self.high, self.low, self.flat = [], [], [], []
-        self.change, self.cells = [0.], []
+        self.change, self.cells, self.light = [0.], [], []
         before = kept = None
         self.rate = self.fps/step
         # A film that stands still shimmers a little from its compression. Pictures half a second apart tell the difference.
@@ -84,6 +84,7 @@ class Reel:
             x = frame.astype(np.float32)
             self.bright.append(float(x.mean()))
             self.high.append(float((x > 250).mean()))
+            self.light.append(self.tiles(x, 18, 32))
             self.low.append(float(np.percentile(x, 96)))
             if i//step % 6 == 0:
                 self.flat.append(self.empty(x))
@@ -103,6 +104,7 @@ class Reel:
             raise Problem("film", f"{self.path.name} holds no pictures")
         self.change, self.bright, self.high, self.low = (np.array(a) for a in (self.change, self.bright, self.high, self.low))
         self.cells = np.array([np.zeros((9, 16))]+self.cells, np.float32)
+        self.light = np.array(self.light, np.float32)
         self.count = len(self.bright)
         self.times = times[::step] if times is not None else np.arange(self.count)/self.rate
         self.samples = np.asarray(samples)
@@ -206,6 +208,8 @@ def pictures(reel, shots, meant, fade_out):
             # Fast things are found a little further on and a lamp that flickers leaves every edge in place.
             # What cannot be found again came from nowhere.
             kept = [k for k in kept if (m := same[int(inside[k])][:, 0])[1] < .72 and m[1] < min(m[0], m[2])-.12]
+            # Nor can what comes in over the edge of the picture be found before, and that is no jump.
+            kept = [k for k in kept if whole[k] or (part[k][1:-1, 1:-1]).any()]
             if len(kept) > 6:
                 t = times[inside[kept[0]]]
                 found.append(finding("jump", t, f"The picture jumps {len(kept)} times in {name}, first at {clock(times[min(inside[kept])])}.",
@@ -216,6 +220,16 @@ def pictures(reel, shots, meant, fade_out):
                     spot = spots[k]
                     found.append(finding("jump", t, f"Something jumps from one frame to the next {where(spot, 16, 9)} of {name} at {clock(t)}, {t-s['start']:.2f} s into the shot.",
                                          "Let it move or grow over a few frames, or put a cue there if the hit is meant.", shot=name, pair=True))
+            # Light that comes and goes from frame to frame. What passes by goes on in one direction, this comes straight back.
+            if len(inside) > 11:
+                x = reel.light[inside]
+                lone = np.abs(x[1:-1]-np.median((x[:-2], x[1:-1], x[2:]), 0))
+                shaky = ((lone > 1.2).mean(0) > .2) & (lone.mean(0) > .5*np.abs(x[2:]-x[:-2]).mean(0)+.15)
+                if shaky.sum() > 5:
+                    spot = np.unravel_index(int(np.where(shaky, lone.mean(0), 0).argmax()), shaky.shape)
+                    t = times[inside[1+int(lone[:, *spot].argmax())]]
+                    found.append(finding("flicker", t, f"Light flickers from one frame to the next {where(spot, 32, 18)} of {name}, most at {clock(t)}.",
+                                         "Look closer with --near. Small bright things that jitter, random numbers that change per frame or a moving edge finer than a pixel do this. If it is meant to flicker, leave it.", wrong=False, shot=name, pair=True))
             # Frames that stand still while the rest moves.
             still = d < .012
             if .04 < still.mean() < .8 and np.median(d[~still]) > .35:

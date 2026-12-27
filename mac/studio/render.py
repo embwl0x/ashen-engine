@@ -352,11 +352,16 @@ class Drawing(Work):
             self.weather[scene.surface_time] = (rain if state["temperature"]>0 else 0,
                 min(1,float(np.linalg.norm(state["wind"]))/9),state["snow"],state["wet"],roofs/(1+roofs))
         has_nature = hasattr(scene,"_nature") or bool(rain or state.get("snow") or state.get("wet"))
-        if not self.refine and not growing and not has_nature:
+        lands = [i for i,o in enumerate(scene.objects) if hasattr(o.mesh,"grove")]
+        if not self.refine and not growing and not has_nature and not lands:
             return scene, camera
         objects = scene.objects
         scene = copy(scene)
         scene.objects = list(objects)
+        for i in lands:
+            o = scene.objects[i] = copy(objects[i])
+            eye = np.linalg.solve(o.transform,camera.eye-o.position)
+            o.mesh = o.mesh.view(eye,self.plan["internal"][1],camera.fov)
         if has_nature:
             from .nature import seen as nature_seen
             nature_seen(scene, camera)
@@ -378,7 +383,13 @@ class Drawing(Work):
         return lambda: over(pixels(), words)
 
     def within(self, t):
-        return self.shot.interval(t)[1:] if self.shot.data.get("cuts") else (0., self.duration)
+        if self.shot.data.get("cuts"): return self.shot.interval(t)[1:]
+        lo, hi, reach = 0., self.duration, self.plan.get("shutter_seconds",0)/2
+        if self.action=="preview" and reach and self.plan.get("subframes",1)>1 and hasattr(self.shot,"hops"):
+            for at in self.shot.hops((max(lo,t-reach),min(hi,t+reach))):         # a single picture only asks about its own exposure
+                if at<=t: lo = at
+                else: hi = min(hi,np.nextafter(at,-np.inf))
+        return lo,hi
 
     def survey(self, t, lo, hi):
         """Learn how the camera goes between two cuts, before the first picture there."""
@@ -393,15 +404,17 @@ class Drawing(Work):
         if self.memory or self.shot.sites.get("lenses"):
             times = set(np.linspace(lo,hi,2+int((hi-lo)*2))) | {k for k in self.keys if lo<k<hi}
             cameras,self.lenses[lo] = walk(self.shot,times)
-            if self.memory: self.paths[lo] = [(*v.eye,2*np.tan(np.radians(v.fov/2))/self.plan["internal"][1]) for v in (cameras[k] for k in sorted(times))]
+            if self.memory:
+                path = [(*v.eye,2*np.tan(np.radians(v.fov/2))/self.plan["internal"][1]) for v in (cameras[k] for k in sorted(times))]
+                path = [p for i,p in enumerate(path) if not i or p!=path[i-1]]           # a camera that rests is in one place
+                self.paths[lo] = [path[round(i)] for i in np.linspace(0,len(path)-1,min(256,max(2,len(path))))]
             if not self.memory: self.next_pose = None                               # the walk may have found another lens for it
 
-    def look(self, lo, hi, t, then):
+    def look(self, place, lo, hi, t, then):
         """The poses of a frame and of the one after it, which is the next to be asked for."""
         self.cut = lo
         here = self.next_pose[2] if self.next_pose and self.next_pose[:2]==(lo,t) else self.pose_at(t)
-        self.said = {k: v for k, v in self.said.items() if k[0]==lo and abs(k[1]-t)*self.plan["sampling_fps"]<4*self.memory+2}
-        self.said[lo,t] = getattr(here[0],"titles",())
+        self.said[place] = getattr(here[0],"titles",())                          # stays as long as the look does
         self.near = {}
         after = self.pose_at(max(t,min(then,hi-1.e-5)))                          # at a cut the next view is already another
         self.next_pose = lo,then,after
@@ -421,12 +434,14 @@ class Drawing(Work):
             fps = self.plan["sampling_fps"]
             here = round(t*fps)
             shift = round(t-here/fps,10)                      # frames are counted by film time, also where the film begins elsewhere
-            opens, ends = int(np.ceil((lo-shift)*fps-1e-6)), int(np.ceil((hi-shift)*fps-1e-6))-1
+            opens, ends = int(np.floor((lo-shift)*fps))-1, int(np.ceil((hi-shift)*fps))+1
+            while opens<here and shift+opens/fps<lo: opens += 1                     # a cut may lie a hair beside a frame
+            while ends>here and shift+ends/fps>=hi: ends -= 1
             first = min(here,max(opens,min(here-self.memory,ends+1-total)))        # the nearest ones, on one side where a cut is near
             last = max(here,min(ends,first+total-1))
-            looks = [(i,(lo,shift+i/fps),partial(self.look,lo,hi,shift+i/fps,shift+(i+1)/fps)) for i in range(first,last+1)]
+            looks = [(i,(lo,shift+i/fps),partial(self.look,i%total,lo,hi,shift+i/fps,shift+(i+1)/fps)) for i in range(first,last+1)]
             pixels = renderer.recall(looks,here-first,interval*fps,self.paths[lo])
-            self.words = self.said[lo,shift+here/fps]
+            self.words = self.said[here%total]
             return pixels
         ready = self.next_pose and self.next_pose[0]==lo and abs(t-self.next_pose[1])<1.e-10 and self.next_pose[2]
         # Even a straight midpoint can miss a whole gesture between two keys.
@@ -570,8 +585,23 @@ def contact(pictures, words):
 
 def lit(shot):
     """Whether surfaces take their light from the sky or from lamps, in any shot of the film."""
-    starts = {0.,*(cut["at"] for cut in shot.data.get("cuts",()))}
-    return any(getattr(scene,"daylight",0) or len(getattr(scene,"lamps",())) for scene in (shot.frame(t,still=True)[0] for t in sorted(starts)))
+    ends = [0.,*(cut["at"] for cut in shot.data.get("cuts",())),shot.data["duration"]]
+    times = {t for a,b in zip(ends,ends[1:]) for t in (a,(a+b)/2,b-1e-4*(b-a))}                # a lamp can come on later
+    return any(getattr(scene,"daylight",0) or len(getattr(scene,"lamps",())) for scene in (shot.frame(t,still=True)[0] for t in sorted(times)))
+
+
+def gathers(shot, plan, settings, film, draft, free=True):
+    """Light is all in one look. A film keeps those of the frames around each, a still takes enough inside one shutter.
+    Not if the number of looks is no longer `free` to choose."""
+    remembers = getattr(Renderer,"remembers",None)                   # not every renderer can
+    if plan["lighting"]!="raster" or plan.get("subframes",1)<2 or not remembers or not remembers(getattr(shot,"source",None) if hasattr(shot,"build") else None): return
+    if free and lit(shot):
+        plan["neighbours"] = around = (2 if draft else 4) if film else 0
+        plan["samples"] = settings["samples"] = 1
+        plan["subframes"] = settings["subframes"] = looks = 2*around+1 if around else 8 if draft else 32
+        plan["scene_samples"] = plan["frames"]*(1 if around else looks)
+    elif draft and plan["subframes"]<9:
+        plan["samples"] = settings["samples"] = 4                    # few looks leave the edges to these
 
 
 def planned(shot, action, args, size, wide, frames, fps, resolve_settings=resolve):
@@ -589,14 +619,7 @@ def planned(shot, action, args, size, wide, frames, fps, resolve_settings=resolv
     plan, settings = resolve_settings(options,action,size,*wide,frames,fps)
     if "exposure" in args: plan["manual_exposure"] = True
     prepare(shot,plan)
-    if resolve_settings is resolve and "samples" not in args and plan.get("subframes",1)>1 and plan["lighting"]=="raster":
-        remembers = getattr(Renderer,"remembers",None)               # not every renderer can
-        if remembers and "subframes" not in args and remembers(shot.source if isinstance(shot,Script) else None) and lit(shot):
-            # Light is all in one look. A film keeps those of the frames around each, a still takes enough inside one shutter.
-            plan["neighbours"] = around = (2 if size=="draft" else 4) if action=="render" else 0
-            plan["samples"] = settings["samples"] = 1
-            plan["subframes"] = settings["subframes"] = looks = 2*around+1 if around else 8 if size=="draft" else 32
-            plan["scene_samples"] = plan["frames"]*(1 if around else looks)
+    if resolve_settings is resolve and "samples" not in args: gathers(shot,plan,settings,action=="render",size=="draft","subframes" not in args)
     if getattr(shot, "soft", False) and "aperture" not in args and plan.get("subframes", 1) > 1:
         plan["aperture"] = "scene"
     if getattr(shot, "has_focus", False) and plan.get("aperture") and "focus" not in args:
@@ -743,14 +766,15 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
         elif several:
             dest = directory/"board.jpg"
             stills, pictures = [], []
-            for t, pixels in zip(times, drawn_at(times)):
+            for pixels, t in zip(drawn_at(times), times):              # in this order it runs to its end
                 word = f"{t:.4f}".rstrip("0").rstrip(".")
                 file = directory/f"at-{word}.png"
                 save_png(file, pixels)
-                stills.append({"at": t, "file": str(file), "luma_5_50_95": levels(pixels), "framing": draw.framed[t]})
+                stills.append({"at": t, "file": str(file), "luma_5_50_95": levels(pixels)})
                 picture = Image.fromarray(pixels)
                 picture.thumbnail((1920, 1920))
                 pictures.append(picture)
+            for one in stills: one["framing"] = draw.framed[one["at"]]         # known once all are drawn
             contact(pictures, [f"{Path(s['file']).stem[3:]} s" for s in stills]).save(dest, quality=91)
             report["stills"] = stills
             del report["width"], report["height"]      # those of a still are in the plan, and the sheet has its own

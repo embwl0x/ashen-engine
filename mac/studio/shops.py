@@ -2,7 +2,7 @@
 
 A trade is a row of ROOMS with `goods`: what, how it is laid out and how many to a bay. What is a row of WARES, a vehicle
 of FLOW, an object of the scene or a form written on the spot. A way of laying out is a row of LAID. A name nobody described
-gets its sign, a room and people, and no goods that would belie it.
+gets its sign, people, a till and what any shop could have lying there, so nothing belies it.
 
 The room is real as far as it can be told apart. It hangs on the inside of the wall and brings its own light, worked out
 here for every corner, so it looks the same in a mirror, by any renderer and in every frame."""
@@ -11,38 +11,69 @@ from math import gcd
 import json
 import numpy as np
 
-from .schema import LAID, ROOMS, SIGNS, WARES
+from .schema import LAID, ROOMS, SIGNS, TRADES, WARES
 from .sculpt import norm, pigment
 
 UNIT = np.array([[x,y,z] for z in (0,1) for x,y in ((-.5,-.5),(.5,-.5),(.5,.5),(-.5,.5))])
 SIDES = np.array([[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7],[4,5,6,7],[3,2,1,0]])
-PLAIN = [["chair","floor",2],["picture","wall",2],["lamp","counter",1]]   # a room where nothing says what is sold
 SEEN = .1                                               # metres a pixel, beyond which a window is only bright
 tint = lru_cache(maxsize=512)(pigment)
 
 
 def trade(word):
-    """The whole row of a trade, by its name, by what its sign says or by its fields."""
+    """The whole row of a trade, by its name, by what its sign says or by its fields. Only a room that can sell is one. Any
+    other word is what a sign says."""
     from .urban import row
+    sells = {k:q for k,q in ROOMS.items() if "goods" in q}
     if isinstance(word,str):
-        found = ROOMS.get(word) or next((q for k,q in ROOMS.items() if q.get("goods") and word.casefold() in (k,str(q.get("name")).casefold())),None)
-        return {**(found or ROOMS["shop"]),**({} if word in ROOMS else dict(name=word))}
+        found = sells.get(word) or next((q for k,q in sells.items() if q["goods"] and word.casefold() in (k,str(q.get("name")).casefold())),None)
+        return {**(found or ROOMS["shop"]),**({} if word in sells else dict(name=word))}
     out = row(ROOMS,{"like":"shop",**word})
+    if "goods" not in out: raise ValueError(f"Nothing is sold in {word['like']}. Leave out like, or give goods such as [[\"book\",\"shelf\"]]")
+    out = {**ROOMS["shop"],**out}
     if "name" not in out and out["goods"] and isinstance(out["goods"][0][0],str): out["name"] = out["goods"][0][0].upper()
     return out
 
 
-def leases(choices,words,counts,streets,lot,seed,opened):
+def shuffled(given,others,q):
+    """The trade of the q-th tenant of a town. The given ones come round once in every hand that is dealt, in an order of its own.
+    Between them live a home, a trade of any high street and one that has closed for good."""
+    more = (len(given)+1)//2
+    size = len(given)+more
+    def dealt(hand): return np.random.default_rng([hand%2**31,size,71]).permutation(size)
+    hand,place = divmod(q,size)
+    order = dealt(hand)
+    if order[0]==dealt(hand-1)[-1]: order[[0,-1]] = order[[-1,0]]
+    k = int(order[place])
+    if k<len(given): return given[k]
+    k = hand*more+k-len(given)
+    if k%3==1 or not others: return ROOMS["home"]
+    other = others[k*13%len(others)]
+    return {**other,"hours":[]} if k%3==2 else other
+
+
+def leases(choices,words,counts,streets,lot,seed,opened,only=False):
     """One tenant after the other along the streets, each with as many bays as the trade takes. Who has the corner has it
-    on both streets. Gives [tenant, side, first bay, end, trade]. `choices` naming no trade mean one of `words`."""
+    on both streets. Gives [tenant, side, first bay, end, trade]. `choices` naming no trade mean one of `words`. What was
+    asked for is mixed with what else a street has, unless there is to be nothing `only` that."""
     out,m,sides = [],0,len(counts)
     step = next(k for k in range(max(1,int(len(choices)*.382)),99) if gcd(k,len(choices))==1)
     hop = next(k for k in range(max(1,int(len(words)*.382)),999) if gcd(k,len(words))==1)
+    def told(choice):
+        """What a choice says of itself, where it leaves the trade open. That holds whoever moves in."""
+        t = trade(choice)
+        if t["goods"] or "name" in t: return t,None
+        return t,{**{k:v for k,v in t.items() if v!=ROOMS["shop"].get(k)},**({k:v for k,v in choice.items() if k!="like"} if isinstance(choice,dict) else {})}
+    some = [told(q) for q in choices]
+    given = [t for t,own in some if own is None]
+    ways = [own for _,own in some if own]+[{}]*(not given and words is not TRADES and any(own=={} for _,own in some))
+    given += [{**trade(k),**own} for own in ways for k in words]
+    others = [ROOMS[k] for k in TRADES if ROOMS[k]["name"] not in {t.get("name") for t in given}]
     def rents(m):
+        if given and not only: return shuffled(given,others,lot*2+m)
         # Neighbours take different trades, whichever of the two houses they are in.
-        t = trade(choices[(lot*2+m)*step%len(choices)])
-        if t["goods"] or "name" in t: return t
-        return {**trade(words[(lot*2+m)*hop%len(words)]),**{k:v for k,v in t.items() if v!=ROOMS["shop"].get(k)}}
+        t,own = some[(lot*2+m)*step%len(some)]
+        return t if own is None else {**trade(words[(lot*2+m)*hop%len(words)]),**own}
     for i,n in enumerate(counts):
         if i not in streets: continue
         j = 0
@@ -55,7 +86,7 @@ def leases(choices,words,counts,streets,lot,seed,opened):
     for q in out:
         if q[0]==m and sides>1: q[0],q[4] = 0,out[0][4]           # the last corner closes the ring
         lit = opened(q[4])
-        q[4] = {**q[4],"lit":lit,"shut":not lit and np.random.default_rng([seed,q[0],31]).random()<.6}
+        q[4] = {**q[4],"lit":lit,"shut":not lit and (not q[4]["hours"] or np.random.default_rng([seed,q[0],31]).random()<.6)}
     return out
 
 
@@ -154,10 +185,49 @@ def shaped(name,fine):
 def ware(what,fine,models):
     """A ware ready to be copied. An object of the scene keeps its size and stands on its lowest point."""
     if isinstance(what,str) and what in models and what not in WARES:
-        m = models[what]
+        m,ink = models[what]
         p = np.asarray(m.positions,float)[np.asarray(getattr(m,"corners",np.arange(len(m.positions)))).reshape(-1,3)[:,[0,1,2,2]]]
-        return p-[*(p.reshape(-1,3).max(0)+p.reshape(-1,3).min(0))[:2]*.5,p[...,2].min()],[None]*len(p),["#b7a48c","#8f7f70"]
+        return p-[*(p.reshape(-1,3).max(0)+p.reshape(-1,3).min(0))[:2]*.5,p[...,2].min()],[None]*len(p),[ink]
     return shaped(json.dumps(what),fine)
+
+
+def outlined(q,ink,bands):
+    """A ware as it stands out against the shelf: no more bands from foot to top than hold its shape, each in the color most
+    of it has there. The front is bent a little, so it has a lit and a shaded side as the ware has."""
+    (x0,y0,z0),(x1,y1,z1) = q.reshape(-1,3).min(0),q.reshape(-1,3).max(0)
+    a,c = q.reshape(-1,3),np.roll(q,-1,1).reshape(-1,3)
+    z = np.linspace(z0,z1,33)
+    level = z.clip(z0+(z1-z0)*.002,z1-(z1-z0)*.002)[:,None]
+    sides = np.array([[np.inf]*33,[-np.inf]*33])
+    for k in range(0,len(a),9999):
+        (e,_,foot),(g,_,head) = a[k:k+9999].T,c[k:k+9999].T
+        rise = head-foot
+        f = np.where(rise,(level-foot)/np.where(rise,rise,1),-1)
+        met = (f>=0)&(f<=1)
+        across = e+f*(g-e)
+        sides = np.array([np.minimum(sides[0],np.where(met,across,np.inf).min(1)),np.maximum(sides[1],np.where(met,across,-np.inf).max(1))])
+    met = np.isfinite(sides[0])
+    if met.any(): sides = np.array([np.interp(z,z[met],s[met]) for s in sides])
+    else: sides = np.array([[x0]*33,[x1]*33])                    # it lies flat
+    at = [0,32]
+    while len(at)<=bands:
+        off = abs(sides-[np.interp(z,z[at],s[at]) for s in sides]).max(0)
+        if off.max()<.06*max(x1-x0,z1-z0): break
+        at = sorted((*at,int(off.argmax())))
+    area = abs((q[:,2,0]-q[:,0,0])*(q[:,3,2]-q[:,1,2])-(q[:,2,2]-q[:,0,2])*(q[:,3,0]-q[:,1,0]))
+    foot,head = q[...,2].min(1),q[...,2].max(1)
+    faces,inks = [],[]
+    ym,names = (y0+y1)/2,sorted(set(ink),key=str)
+    which = np.array([names.index(k) for k in ink])
+    for i,k in zip(at,at[1:]):
+        (l0,l1),(r0,r1) = sides[:,[i,k]]
+        shown = area*np.clip(np.minimum(head,z[k])-np.maximum(foot,z[i]),0,None)/np.maximum(1e-9,head-foot)
+        faces += [[(l0,ym,z[i]),((l0+r0)/2,y0,z[i]),((l1+r1)/2,y0,z[k]),(l1,ym,z[k])],[((l0+r0)/2,y0,z[i]),(r0,ym,z[i]),(r1,ym,z[k]),((l1+r1)/2,y0,z[k])]]
+        if not shown.any(): shown = np.linalg.norm(np.cross(q[:,2]-q[:,0],q[:,3]-q[:,1]),axis=1)
+        inks += [names[int(np.bincount(which,shown,len(names)).argmax())]]*2
+    faces.append([(l1,ym,z1),((l1+r1)/2,y0,z1),(r1,ym,z1),((l1+r1)/2,y1,z1)])
+    if len(at)==2: faces = (UNIT*[x1-x0,y1-y0,z1-z0]+[(x0+x1)/2,ym,z0])[SIDES[[0,4]]]      # one band is a box
+    return np.asarray(faces,float),inks[:1]*2 if len(at)==2 else [*inks,inks[-1]]
 
 
 def emblem(t):
@@ -199,7 +269,9 @@ class Run:
     def laid(self):
         """Every way of laying out in this room, once: the row, where it stands and what lies on it."""
         from .urban import row
-        goods = [list(q)+[None]*(3-len(q)) for q in self.t["goods"] or PLAIN]
+        plain = self.t["inside"]
+        goods = [list(q)+[None]*(3-len(q)) for q in self.t["goods"] or plain[np.random.default_rng([*self.seed[:2],9]).integers(len(plain))]]
+        if not goods: return
         if goods[0][1] in ("shelf","table","counter","wall"): goods.insert(0,[goods[0][0],"window",None])
         book = {}
         for what,how,many in goods: book.setdefault(json.dumps(how),[]).append((what,many))
@@ -274,6 +346,8 @@ class Run:
                 else: across = min(across,13)
                 turn = np.radians(lay.get("turn",0))
                 q = q@np.array([[np.cos(turn),np.sin(turn),0],[-np.sin(turn),np.cos(turn),0],[0,0,1]])
+                # Where that cannot be afforded it is its outline, down to a front and a top. A bottle stays a bottle.
+                if across<14: q,ink = outlined(q,ink,int(np.clip(min(size.max()/pixel/3,self.length/pixel/max(1,copies*len(ups))),1,6)))
                 flat = q.reshape(-1,3)
                 size,thick,tall = np.ptp(flat[:,0]),np.ptp(flat[:,1]),flat[:,2].max()
                 gap = max(.02,size*lay.get("gap",1.2))
@@ -289,8 +363,8 @@ class Run:
                 # Its dice are thrown for every place, however few of them are drawn, so nothing changes color on the way there.
                 chance = r.random((len(ups),len(at),5))
                 lump = max(1,int(np.ceil(3*pixel/gap)))              # what is smaller than a few pixels goes together
-                if across<14 or lump>1:                              # a front and a top will do
-                    q = (UNIT*[gap*lump*.9 if lump>1 else size,thick,tall]+[0,flat[:,1].mean(),0])[SIDES[[0,4]]]
+                if lump>1:                                           # a front and a top will do
+                    q = (UNIT*[gap*lump*.9,thick,tall]+[0,flat[:,1].mean(),0])[SIDES[[0,4]]]
                     own,bare,at,chance = np.zeros((2,3)),np.ones(2,bool),at[lump//2::lump],chance[:,lump//2::lump]
                 for k,z in enumerate(ups):
                     keep = chance[k,:,0]<(.94 if many is None and lump==1 else 1)
@@ -346,7 +420,7 @@ def boarded(rents,lengths,counts,seed,neon,age):
         bay,name = lengths[i]/counts[i],t.get("name","")
         at = dict(side=i,across=(j+k)/2*bay-lengths[i]/2,tenant=m,name=name or "sign")
         own = [{**at,"width":min((k-j)*bay*.93,7.5),"text":name,**row(SIGNS,q)} for q in t["sign"]]
-        if m not in met and r.random()<neon:
+        if name and m not in met and r.random()<neon:
             at.update(across=at["across"]+r.uniform(-.3,.3)*(k-j)*bay,up=r.uniform(.98,1.24),fault=age**3*.22)
             if t.get("blade"): own.append({**at,**row(SIGNS,t["blade"][r.integers(len(t["blade"]))])})
             else:
@@ -378,9 +452,11 @@ def shine(rents,p,lengths,counts,low,h):
         if not t["lit"]: continue
         a,c = p[i],p[(i+1)%len(p)]
         u,bay = (c-a)/lengths[i],lengths[i]/counts[i]
-        # Just before the glass, under the head of the window, which keeps it off the wall above.
-        a,c = (np.array([*(a+u*x-np.array([u[1],-u[0]])*.3),low+h*.62]) for x in (j*bay+.4,k*bay-.4))
-        out.append(lamp(a,t["light"],4*(k-j)*t["bright"],.12,to=c))
+        # Just behind the middle of the glass. It shines the way a window does: straight out the most, nothing
+        # along its own wall, so the reveal and the awning are lit and the wall above is left to the signs.
+        way = np.array([u[1],-u[0]])
+        a,c = (np.array([*(a+u*x-way*.3),low+h*.4]) for x in (j*bay+.4,k*bay-.4))
+        out.append(lamp(a,t["light"],4*(k-j)*t["bright"],.12,to=c,aim=(*((a+c)[:2]/2+way),low+h*.4),spread=179))
     return out
 
 
@@ -415,4 +491,4 @@ def rooms(b,rents,p,lengths,counts,low,h,deep,inner,seed,pixel,seen):
         b.baked.append((len(b.faces),ink,light,np.full(len(q),glow(t)[1])))
         b.faces.append((np.dstack((place(q[...,0],q[...,1]),low+.02+q[...,2])),2,"#808080",b.dice))
         people = tuple((*place(np.array(x),np.array(y)).tolist(),float(low+.02),float(np.degrees(np.arctan2(u[1],u[0]))+turn)) for x,y,turn in run.people())
-        if people and pixel<.02: b.folk.append(people)
+        if people and pixel<.02: b.folk.append((f"{b.marks[-1][2]}.shop{i}.{j}",people))      # by its house, side and window

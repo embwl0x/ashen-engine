@@ -15,6 +15,8 @@ import unicodedata
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, features
 
+from .once import hung, stamp
+
 FONT = "Helvetica Neue Bold"
 FINE = 4                                             # dots across one pixel
 FOLDERS = ("/usr/share/fonts", "/usr/local/share/fonts", "~/.local/share/fonts", "~/.fonts")
@@ -28,8 +30,30 @@ def plain(name):
 
 
 @cache
+def _found(path):
+    """A file or folder of fonts as it was when this process first used it. It goes on drawing what it read then."""
+    return stamp(path)
+
+
+@cache
+def folders():
+    """Every folder with fonts. A new font in one may be a better match."""
+    some = {path for folder in map(os.path.expanduser, FOLDERS) for path in (folder, *(root for root, *_ in os.walk(folder)))}
+    for path in some: _found(path)
+    return tuple(some)
+
+
+def noted(text, font):
+    """Whatever is made with these words hangs on the fonts that draw them, which may be others than the one asked for."""
+    from .type_mesh import _runs
+    for path in (*folders(), *{which[0] for words in text.split("\n") for _, which, _ in _runs(words.rstrip(), face(font)) if which}):
+        hung(_found(path), stamp, path)
+
+
+@cache
 def fonts():
     """Every font by the names it goes by, as (file, number in it, style of a variable font), and the full names of each family."""
+    folders()
     named, families = {}, {}
     files = [Path(root, f) for folder in FOLDERS for root, _, some in os.walk(Path(folder).expanduser()) for f in some
              if f.lower().endswith((".ttf", ".otf", ".ttc", ".otc"))]
@@ -203,10 +227,13 @@ def cover(text, font, align, spacing, line, high, fine=FINE):
 
 def solid(text, font=FONT, depth=.12, bevel=.012, align="center", spacing=0, line=1.25):
     from .type_mesh import build
-    return build(text, font, depth, bevel, align, spacing, line, False)
+    mesh = build(text, font, depth, bevel, align, spacing, line, False)
+    noted(text, font)
+    return mesh
 
 
 def singles(text, font=FONT, depth=.12, bevel=.012, align="center", spacing=0, line=1.25):
     from .type_mesh import build
     layout = build(text, font, depth, bevel, align, spacing, line, True)
+    noted(text, font)
     return [(mesh, pivot.copy()) for mesh, pivot in layout]

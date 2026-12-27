@@ -1,9 +1,12 @@
 """Uplift, drainage and cover on one survey shared by the camera and the people in it."""
 import json
+from copy import copy
 from functools import lru_cache
 import numpy as np
 import scipy
 
+from .crew import once, several
+from .once import lasting, stamp, hangs
 from .grow import row, ROOM, GRAVEL, GROUNDS, distance_to, habitat
 from .sculpt import Figure, indices, norm, pigment, xyz
 from .world import settle, sampler
@@ -83,132 +86,52 @@ def drain(z):
 
 
 class Land(Figure):
-    @lru_cache(maxsize=48)
-    def grove(self,index,route,free=None):
-        """The plants of one kind round a flight, as groups of copies: single ones near it, and further off whole stands."""
-        from .grow import plant, debris
-        from .swarm import Swarm, turns
-        from scipy.spatial import cKDTree
-        rng = np.random.default_rng(self.seed+index)
-        piece = self.plants[index]
-        if not isinstance(piece,dict) or "plant" not in piece: piece = dict(plant=piece)
-        tree = plant(piece["plant"],seed=self.seed)
-        spec = tree.rule[2]
-        h = spec.get("height",3)
-        # Sample concentric strips along the flight. A bend can overlap itself, so only
-        # the nearest station plants a given foot. Halve the rate in each dimension.
-        density = piece.get("density",.024 if not index else .63/h**2)
-        if density<0: raise ValueError("Use density=0 or a positive number of plants per square metre")
-        if not density or "shore" in piece and self.water is None: return []
-        pitch = 1/np.sqrt(density)
-        route,sites = np.asarray(self.route or route,float),[]
-        span = pitch*self.lens*(42 if not index else 18)
-        n = max(1,int(4*(span/pitch)**2))
-        for k in range(max(1,int(np.ceil(np.log2(h*(23 if not index else 45 if spec.get("fill") else 7)/pitch))))):
-            radius = span*2**k
-            stations = [route[0]]
-            for a,b in zip(route,route[1:]):
-                steps = int(np.ceil(np.linalg.norm(b-a)/radius))
-                if steps+len(stations)>ROOM: raise ValueError("Split the route at a cut or lower density to fit the survey")
-                stations.extend(np.linspace(a,b,1+steps)[1:])
-            stations = np.asarray(stations)
-            stations = stations[abs(self.at(*stations[:,:2].T)["height"]-stations[:,2])<radius*3]
-            if not len(stations): continue
-            if len(stations)*n>ROOM: raise ValueError("Too many planting sites along the flight. Lower density or split the move at a cut")
-            xy = np.repeat(stations[:,:2],n,axis=0)+rng.uniform(-radius,radius,(len(stations)*n,2))
-            q = np.column_stack((xy,sampler(self.axes,*xy.T)[0](self.positions[:,2])))
-            d,j = cKDTree(stations).query(q)
-            sites.append(q[(d<radius)&(d>=radius*.5 if k else True)&(j==np.arange(len(q))//n)])
-        if not sites: return []
-        p,ring = np.vstack(sites),np.repeat(np.arange(len(sites)),list(map(len,sites)))
-        def bears(p):
-            """What a foot stands on, and whether this plant may stand there."""
-            site = self.at(*p[:,:2].T)
-            lo,hi = piece.get("slope",(0,39))
-            good = (site["slope"]>=lo)&(site["slope"]<=hi)&site["solid"]
-            if self.water is not None:
-                above = p[:,2]-sampler(self.axes,*p[:,:2].T)[0](self.water)
-                a,b = piece.get("shore",(.034,np.inf))
-                good &= (above>=a)&(above<=b)
-            return site,good if free is None else good&free(p)
-        lean = np.zeros((len(p),2),"f4")
-        if tree.cuts[0] or spec.get("fill"):
-            # A foot further off speaks for four times as many trees at each ring, and stands for all of them on the plane
-            # through its ground. Where the ground bends more than that, or some of it bears none, four smaller stands do.
-            done = [(p[ring==0],lean[ring==0],ring[ring==0])]
-            left = p[ring>0],ring[ring>0],np.maximum(0,ring[ring>0]-2)
-            while len(left[0]):
-                q,k,last = left
-                wide = pitch*2.**k[:,None]
-                rim = np.repeat(q,4,axis=0)
-                rim[:,:2] += (wide[:,None]*np.array([[1,0],[-1,0],[0,1],[0,-1]])).reshape(-1,2)
-                rim[:,2] = sampler(self.axes,*rim[:,:2].T)[0](self.positions[:,2])
-                edge = rim[:,2].reshape(-1,4)
-                fit = bears(rim)[1].reshape(-1,4).all(1)&(np.abs(edge.reshape(-1,2,2).mean(2)-q[:,2:]).max(1)<.1*wide[:,0])
-                done.append((q[fit],(edge[:,::2]-edge[:,1::2])[fit]/(2*wide[fit]),k[fit]))
-                go = ~fit&(k>last)                               # smaller than this one would not see it from there
-                q,k,last = np.repeat(q[go],4,axis=0),np.repeat(k[go],4)-1,np.repeat(last[go],4)
-                q[:,:2] += rng.normal(0,.4,(len(q),2))*pitch*2.**(k+1)[:,None]
-                q[:,2] = sampler(self.axes,*q[:,:2].T)[0](self.positions[:,2])
-                done.append((q[k==0],np.zeros((np.sum(k==0),2),"f4"),k[k==0]))
-                left = q[k>0],k[k>0],last[k>0]
-            p,lean,ring = (np.concatenate(v) for v in zip(*done))
-        else: ring = np.zeros(len(p),int)
-        (site,keep),z = bears(p),p[:,2]
-        wet,grade = site["dampness"],site["slope"]
-        high = np.clip((self.line-z)/max(h,.42*self.line),0,1) if not index else 1
-        if not index: keep &= z>(self.sea or 0)+h*.21
-        patch = habitat(p,piece.get("patch",None if index else 2*h),self.seed+index,self.trail,None,piece.get("damp"),wet,None,None,.68)
-        keep &= rng.random(len(p))<high*patch*(1+.59*wet)
-        scale = rng.uniform(*piece.get("size",[.55,1.32]),len(p))*(.44+.56*high)
-        yaw = rng.uniform(0,6.28,keep.sum())
-        turn = turns([0,0,1],yaw)
-        if spec.get("fill"):
-            scale = np.column_stack((scale,scale,scale))
-            scale[:,:2] *= np.where(ring>0,1,np.clip(cKDTree(route).query(p)[0]/(pitch*self.lens*18),1,2.6))[:,None]
-            if self.trail: scale[:,2] *= np.clip(distance_to(self.trail,p)-.35,.12,1)
-        elif spec.get("body",{}).get("fractures"):
-            # The largest fragments roll furthest. Three feet give a resting plane even across a crease.
-            scale = debris(scale,piece.get("size",[.55,1.32]))*(1.2-.012*grade).clip(.46,1.2)
-            scale *= np.clip(.86+.12*site["flow"],.86,1.08)
-            # Large rocks displace smaller ones. Small chips can still lodge between them.
-            j = np.flatnonzero(keep)
-            if len(j)>1:
-                radius = .58*h*spec.get("spread",.56)*scale
-                d,k = cKDTree(p[j]).query(p[j],k=min(len(j),9))
-                near = j[k[:,1:]]
-                keep[j] &= ~((radius[near]>radius[j,None])&(d[:,1:]<radius[near]+radius[j,None])).any(1)
-                turn,yaw = turn[keep[j]],yaw[keep[j]]
-            if "shore" in piece:
-                yaw = np.arctan2(*site["normal"][keep,1::-1].T)+1.57+.31*np.sin(yaw)
-                turn = turns([0,0,1],yaw)
-            foot = p[keep]
-            a = yaw[:,None]+np.arange(3)*2.0944
-            r = (.37*tree.radius*scale[keep])[:,None]
-            x,y = foot[:,0:1]+r*np.cos(a),foot[:,1:2]+r*np.sin(a)
-            z = sampler(self.axes,x,y)[0](self.positions[:,2])
-            q = xyz(x,y,z)-foot[:,None]
-            axis = norm(np.cross(q[:,1]-q[:,0],q[:,2]-q[:,0]))
-            turn = turns(np.cross([0,0,1],axis),np.arccos(axis[:,2].clip(-1,1))) @ turn
-            p[keep,2] = np.minimum(foot[:,2],z.mean(1))-h*scale[keep]*(.09+.32*site["soil"][keep])
-        tint = rng.uniform(.62,1.16,keep.sum())
-        if spec.get("body",{}).get("fractures"): tint *= 1-.51*wet[keep]
-        groups = []
-        for k in range(ring.max(initial=0)+1):
-            pick = ring[keep]==k
-            if not pick.any(): continue
-            many = Swarm(tree,p[keep][pick],turn[pick],scale[keep][pick],color=tint[pick,None]*np.ones(3))
-            if k:
-                # Upright trees on a slope: the plane they stand on leans, and they do not.
-                slant = np.tile(np.eye(3,dtype="f4"),(many.count,1,1))
-                slant[:,2,:2] = lean[keep][pick]
-                many.stand,many.pitch = k,float(pitch)
-                many.placed(slant@many.records[:,:12].reshape(-1,3,4)[:,:,:3],np.eye(4))
-                many.reach = many.reach+1.6*pitch*2**k
-            many.ids,many.view = np.arange(many.count),{}
-            many.nearest = cKDTree(route).query(p[keep][pick]+many.records[:,2:12:4]*h*.5)[0]
-            groups.append(many)
-        return groups
+    bare = clear = None              # the land before a town was cut into it, and what that keeps free of plants
+
+    @lru_cache(maxsize=8)
+    def grove(self,route,plots=()):
+        """The groups of copies of each kind of plant, the forest first."""
+        from .grow import plant
+        # A tree stays where it was before the town came, and grass stands on the ground as it is now.
+        def fills(kind): return plant(kind["plant"] if isinstance(kind,dict) and "plant" in kind else kind,seed=self.seed).rule[2].get("fill")
+        return several([(once,grove,self if self.bare and fills(kind) else self.bare or self,i,route,self.clear,plots) if kind else (list,)
+                        for i,kind in enumerate(self.plants)])
+
+    def view(self,eye,pixels,fov):
+        """Split the nearest faces for the grain of the rock. Keep every point on its original face."""
+        i,j = (round(np.interp(v,a,np.arange(len(a)))) for a,v in zip(self.axes[::-1],eye))
+        cell = max(np.gradient(a)[k] for a,k in zip(self.axes,(j,i)))
+        steps = round(np.clip(12*np.sqrt(pixels/1080*45/fov),3,24))
+        if max(abs(eye[0]-self.axes[1][i]),abs(eye[1]-self.axes[0][j]))>steps*cell: return self
+        return self.close(i,j,round(eye[2]/cell),cell,steps)
+
+    @lru_cache(maxsize=3)
+    def close(self,i,j,height,cell,steps):
+        from .grow import divide
+        face = self.corners.reshape(-1,3)
+        x,y = (np.interp(v,a,np.arange(len(a))) for a,v in zip(self.axes[::-1],self.positions.T))
+        d = np.maximum.reduce((abs(x-i),abs(y-j),abs(self.positions[:,2]/cell-height)))/steps
+        near = (d<1)[face].any(1)
+        if not near.any(): return self
+        # Carry distance along each edge so both its faces agree where to stop.
+        ids = face[near]
+        tri = np.concatenate([a[ids] for a in (self.positions,self.normals,self.surface,d[:,None])],2)
+        def pitch(mid):
+            r = mid[:,:,12]
+            return np.where(r<1,cell*(.085+1.6*r*r),np.inf)
+        q = divide(tri,pitch,13)
+        if len(q)//3+len(face)-len(ids)>ROOM: return self
+        p,n,paint = q[:,:3],q[:,3:6],q[:,6:12]
+        x,y = (np.interp(a,axis,np.arange(len(axis))) for a,axis in zip(p.T,self.axes[::-1]))
+        z = p[:,2]/self.grain
+        grain = xyz(np.sin(7*x+3*y+z),np.cos(6*y-4*x+z),0)
+        n = norm(n+grain*(.12*self.rough*np.clip(1-q[:,12:],0,1)))
+        mesh = copy(self)
+        mesh.positions,mesh.normals,mesh.surface = (np.vstack((a,b.astype("f4"))) for a,b in
+            zip((self.positions,self.normals,self.surface),(p,n,paint)))
+        mesh.corners = np.r_[face[~near].ravel(),len(self.positions)+np.arange(len(q),dtype="u4")]
+        mesh.damp = np.r_[self.damp[~near],paint[::3,3]/.39]
+        return settle(mesh)
 
     def at(self,x,y):
         """Height in metres, the same or the water over it as top, slope in degrees, normal, soil, dampness and log upstream area."""
@@ -221,11 +144,163 @@ class Land(Figure):
                     dampness=sample(self.wet),flow=sample(self.flow),soil=sample(self.soil))
 
 
-def land(kind="alps",*,eye=(0,0,0),pixels=1080,fov=45,seed=0,fn=None,picture=None,**fields):
+@lasting
+def grove(land,index,route,clear=None,plots=()):
+    """The plants of one kind round a flight, as groups of copies: single ones near it, and further off whole stands."""
+    from .grow import plant, debris
+    from .swarm import Swarm, turns
+    from scipy.spatial import cKDTree
+    rng = np.random.default_rng(land.seed+index)
+    piece = land.plants[index]
+    if not isinstance(piece,dict) or "plant" not in piece: piece = dict(plant=piece)
+    tree = plant(piece["plant"],seed=land.seed)
+    spec = tree.rule[2]
+    h = spec.get("height",3)
+    # Sample concentric strips along the flight. A bend can overlap itself, so only
+    # the nearest station plants a given foot. Halve the rate in each dimension.
+    density = piece.get("density",.024 if not index else .63/h**2)
+    if density<0: raise ValueError("Use density=0 or a positive number of plants per square metre")
+    if not density or "shore" in piece and land.water is None: return []
+    pitch = 1/np.sqrt(density)
+    route,sites = np.asarray(land.route or route,float),[]
+    span = pitch*land.detail*(42 if not index else 18)
+    n = max(1,int(4*(span/pitch)**2))
+    for k in range(max(1,int(np.ceil(np.log2(h*(23 if not index else 45 if spec.get("fill") else 7)/pitch))))):
+        radius = span*2**k
+        stations = [route[0]]
+        for a,b in zip(route,route[1:]):
+            steps = int(np.ceil(np.linalg.norm(b-a)/radius))
+            if steps+len(stations)>ROOM: raise ValueError("Split the route at a cut or lower density to fit the survey")
+            stations.extend(np.linspace(a,b,1+steps)[1:])
+        stations = np.asarray(stations)
+        stations = stations[abs(land.at(*stations[:,:2].T)["height"]-stations[:,2])<radius*3]
+        if not len(stations): continue
+        if len(stations)*n>ROOM: raise ValueError("Too many planting sites along the flight. Lower density or split the move at a cut")
+        xy = np.repeat(stations[:,:2],n,axis=0)+rng.uniform(-radius,radius,(len(stations)*n,2))
+        q = np.column_stack((xy,sampler(land.axes,*xy.T)[0](land.positions[:,2])))
+        d,j = cKDTree(stations).query(q)
+        sites.append(q[(d<radius)&(d>=radius*.5 if k else True)&(j==np.arange(len(q))//n)])
+    if not sites: return []
+    if clear:
+        *cut,(over,low,step) = clear
+        near = None if spec.get("fill") else cKDTree(cut[0])
+        def free(p):
+            """Trees and rocks keep away from all that a town has dug. Grass grows up to the kerb and the wall."""
+            q = (p@cut[1].T+cut[2])[:,:2]
+            if near: return near.query(q,distance_upper_bound=3)[0]>1.8
+            i = np.rint((q-low)/step).astype(int)
+            inside = ((i>=0)&(i<over.shape)).all(1)
+            inside[inside] = over[tuple(i[inside].T)]
+            return ~inside
+    p,ring = np.vstack(sites),np.repeat(np.arange(len(sites)),list(map(len,sites)))
+    def bears(p):
+        """What a foot stands on, and whether this plant may stand there."""
+        site = land.at(*p[:,:2].T)
+        lo,hi = piece.get("slope",(0,39))
+        good = (site["slope"]>=lo)&(site["slope"]<=hi)&site["solid"]
+        if land.water is not None:
+            above = p[:,2]-sampler(land.axes,*p[:,:2].T)[0](land.water)
+            a,b = piece.get("shore",(.034,np.inf))
+            good &= (above>=a)&(above<=b)
+        return site,good&free(p) if clear else good
+    lean = np.zeros((len(p),2),"f4")
+    if tree.cuts[0] or spec.get("fill"):
+        # A foot further off speaks for four times as many trees at each ring, and stands for all of them on the plane
+        # through its ground. Where the ground bends more than that, or some of it bears none, four smaller stands do.
+        done = [(p[ring==0],lean[ring==0],ring[ring==0])]
+        left = p[ring>0],ring[ring>0],np.maximum(0,ring[ring>0]-2)
+        while len(left[0]):
+            q,k,last = left
+            wide = pitch*2.**k[:,None]
+            rim = np.repeat(q,4,axis=0)
+            rim[:,:2] += (wide[:,None]*np.array([[1,0],[-1,0],[0,1],[0,-1]])).reshape(-1,2)
+            rim[:,2] = sampler(land.axes,*rim[:,:2].T)[0](land.positions[:,2])
+            edge = rim[:,2].reshape(-1,4)
+            fit = bears(rim)[1].reshape(-1,4).all(1)&(np.abs(edge.reshape(-1,2,2).mean(2)-q[:,2:]).max(1)<.1*wide[:,0])
+            done.append((q[fit],(edge[:,::2]-edge[:,1::2])[fit]/(2*wide[fit]),k[fit]))
+            go = ~fit&(k>last)                               # smaller than this one would not see it from there
+            q,k,last = np.repeat(q[go],4,axis=0),np.repeat(k[go],4)-1,np.repeat(last[go],4)
+            q[:,:2] += rng.normal(0,.4,(len(q),2))*pitch*2.**(k+1)[:,None]
+            q[:,2] = sampler(land.axes,*q[:,:2].T)[0](land.positions[:,2])
+            done.append((q[k==0],np.zeros((np.sum(k==0),2),"f4"),k[k==0]))
+            left = q[k>0],k[k>0],last[k>0]
+        p,lean,ring = (np.concatenate(v) for v in zip(*done))
+    else: ring = np.zeros(len(p),int)
+    (site,keep),z = bears(p),p[:,2]
+    wet,grade = site["dampness"],site["slope"]
+    high = np.clip((land.line-z)/max(h,.42*land.line),0,1) if not index else 1
+    if not index: keep &= z>(land.sea or 0)+h*.21
+    patch = habitat(p,piece.get("patch",None if index else 2*h),land.seed+index,land.trail,None,piece.get("damp"),wet,None,None,.68)
+    keep &= rng.random(len(p))<high*patch*(1+.59*wet)
+    scale = rng.uniform(*piece.get("size",[.55,1.32]),len(p))*(.44+.56*high)
+    yaw = rng.uniform(0,6.28,keep.sum())
+    turn = turns([0,0,1],yaw)
+    if spec.get("fill"):
+        scale = np.column_stack((scale,scale,scale))
+        scale[:,:2] *= np.where(ring>0,1,np.clip(cKDTree(route).query(p)[0]/(pitch*land.detail*18),1,2.6))[:,None]
+        if land.trail: scale[:,2] *= np.clip(distance_to(land.trail,p)-.35,.12,1)
+    elif spec.get("body",{}).get("fractures"):
+        # The largest fragments roll furthest. Three feet give a resting plane even across a crease.
+        scale = debris(scale,piece.get("size",[.55,1.32]))*(1.2-.012*grade).clip(.46,1.2)
+        scale *= np.clip(.86+.12*site["flow"],.86,1.08)
+        # Large rocks displace smaller ones. Small chips can still lodge between them.
+        j = np.flatnonzero(keep)
+        if len(j)>1:
+            radius = .58*h*spec.get("spread",.56)*scale
+            d,k = cKDTree(p[j]).query(p[j],k=min(len(j),9))
+            near = j[k[:,1:]]
+            keep[j] &= ~((radius[near]>radius[j,None])&(d[:,1:]<radius[near]+radius[j,None])).any(1)
+            turn,yaw = turn[keep[j]],yaw[keep[j]]
+        if "shore" in piece:
+            yaw = np.arctan2(*site["normal"][keep,1::-1].T)+1.57+.31*np.sin(yaw)
+            turn = turns([0,0,1],yaw)
+        foot = p[keep]
+        a = yaw[:,None]+np.arange(3)*2.0944
+        r = (.37*tree.radius*scale[keep])[:,None]
+        x,y = foot[:,0:1]+r*np.cos(a),foot[:,1:2]+r*np.sin(a)
+        z = sampler(land.axes,x,y)[0](land.positions[:,2])
+        q = xyz(x,y,z)-foot[:,None]
+        axis = norm(np.cross(q[:,1]-q[:,0],q[:,2]-q[:,0]))
+        turn = turns(np.cross([0,0,1],axis),np.arccos(axis[:,2].clip(-1,1))) @ turn
+        p[keep,2] = np.minimum(foot[:,2],z.mean(1))-h*scale[keep]*(.09+.32*site["soil"][keep])
+    tint = rng.uniform(.62,1.16,keep.sum())
+    if spec.get("body",{}).get("fractures"): tint *= 1-.51*wet[keep]
+    # Clear after choosing every foot and colour so nothing beyond a wall changes.
+    free = np.ones(keep.sum(),bool)
+    if plots:
+        xy = p[keep,:2]
+        width = scale[keep,0] if scale.ndim==2 else scale[keep]
+        margin = width*spec.get("footprint",tree.radius)
+        margin += np.where(ring[keep],pitch*2.**ring[keep]*width,0)
+        for low,high,edges in plots:
+            i = np.flatnonzero(free&(np.maximum(low-xy,xy-high)<=margin[:,None]).all(1))
+            for a,b,c in np.frombuffer(edges,float).reshape(-1,3):
+                if not len(i): break
+                i = i[xy[i,0]*a+xy[i,1]*b+c<=margin[i]]
+            free[i] = False
+    groups = []
+    for k in range(ring.max(initial=0)+1):
+        pick = (ring[keep]==k)&free
+        if not pick.any(): continue
+        many = Swarm(tree,p[keep][pick],turn[pick],scale[keep][pick],color=tint[pick,None]*np.ones(3))
+        if k:
+            # Upright trees on a slope: the plane they stand on leans, and they do not.
+            slant = np.tile(np.eye(3,dtype="f4"),(many.count,1,1))
+            slant[:,2,:2] = lean[keep][pick]
+            many.stand,many.pitch = k,float(pitch)
+            many.placed(slant@many.records[:,:12].reshape(-1,3,4)[:,:,:3],np.eye(4))
+            many.reach = many.reach+1.6*pitch*2**k
+        many.ids,many.view = np.flatnonzero(free[ring[keep]==k]),{}
+        many.nearest = cKDTree(route).query(p[keep][pick]+many.records[:,2:12:4]*h*.5)[0]
+        groups.append(many)
+    return groups
+
+
+def land(kind="alps",*,eye=None,pixels=1080,fov=45,seed=0,fn=None,picture=None,**fields):
     r = BASE|row(kind,LANDS)|fields
     picture = r.pop("picture",picture)
     if min(r["scale"],r["reach"],r["detail"])<=0: raise ValueError("Use positive scale, reach and detail, such as detail=1")
-    n = max(8,round(266*r["detail"]*(pixels/1080*45/fov)**.22))
+    n = max(8,round(266*r["detail"]))
     solid = "base" in r or any(form.get("below") for form in r["forms"])
     faces = (16 if solid else 8)*n*n
     if faces>ROOM: raise ValueError(f"Keep land within {ROOM} triangles on this machine. Try detail={r['detail']*(ROOM/faces)**.5*.95:.3g}")
@@ -235,7 +310,22 @@ def land(kind="alps",*,eye=(0,0,0),pixels=1080,fov=45,seed=0,fn=None,picture=Non
     if "route" in r and (not len(r["route"]) or any(len(p)!=3 for p in r["route"])): raise ValueError("Give route in XYZ metres, such as [[0,-5,2],[0,4,2]]")
     if solid: r.setdefault("base",0)
     if "grass" not in fields: r["grass"] = grown_over(json.dumps(r["underfoot"]),r["grass"])
-    return survey(json.dumps(r),seed,n,tuple(r.get("center",eye[:2])),fn,picture)
+    center = tuple(r.get("center",(0,0)))
+    if fn: fn = once(sampled,fn,r["reach"],r["scale"],n,center)
+    mesh = once(survey,json.dumps(r),seed,n,center,fn,picture)
+    return mesh if eye is None else mesh.view(eye,pixels,fov)
+
+
+def spread(reach,scale,n):
+    """How far from the middle a survey is taken, closest near it."""
+    t = np.linspace(-1,1,2*n+1)
+    inner = min(2.4*scale,.84*reach)
+    return inner*(.48*t+.52*t**3)+(reach-inner)*t**13
+
+
+def sampled(fn,reach,scale,n,center):
+    """The heights a function of the shot gives there. The land is known by them, and not by the function."""
+    return np.asarray(fn(*np.meshgrid(*(spread(reach,scale,n)+c for c in center))),float)
 
 
 def sliced(p, n, f, face, above):
@@ -282,21 +372,20 @@ def grown_over(plants, earth):
     return "#"+"".join(f"{round(255*(12.92*v if v<.0031308 else 1.055*v**(1/2.4)-.055)):02x}" for v in dye.clip(0,1).tolist())
 
 
-@lru_cache(maxsize=4)
-def survey(key,seed,n,center,fn,picture):
+@lasting
+def survey(key,seed,n,center,heights,picture):
     r = json.loads(key)
     rng = np.random.default_rng(seed)
-    t = np.linspace(-1,1,2*n+1)
     reach,scale = r["reach"],r["scale"]
-    inner = min(2.4*scale,.84*reach)
-    span = inner*(.48*t+.52*t**3)+(reach-inner)*t**13
+    span = spread(reach,scale,n)
     axes = [span+c for c in center[::-1]]
     x,y = np.meshgrid(*axes[::-1])
     z,bend = lift(x,y,r,rng)
-    if fn: z += fn(x,y)
+    if heights is not None: z += heights
     if picture:
         if isinstance(picture,str):
             from .pictures import opened
+            hangs(stamp,picture)
             a = np.asarray(opened(picture).convert("L"))/255
         else: a = np.frombuffer(picture[1],"f4").reshape(picture[0])
         z += r.get("rise",scale)*scipy.ndimage.map_coordinates(a,[(.5-y/scale)*(len(a)-1),(.5+x/scale)*(a.shape[1]-1)],order=1,mode="nearest")
@@ -315,8 +404,13 @@ def survey(key,seed,n,center,fn,picture):
         p,h = np.asarray(form.get("profile",[[0,0],[.65,0],[1,1]] if form.get("mix") else [[0,1],[1,0]])).T
         if np.any(np.diff(p)<=0): raise ValueError("Put profile distances in increasing order, such as [[0,1],[1,0]]")
         d = d/radius
-        if p[0]>=0: d = abs(d)
-        h = np.interp(d*np.exp(form.get("bend",.18)*bend),p,h)
+        # Leave the line and its neighbouring samples in place. Roughen the flanks.
+        if warp:=form.get("bend"):
+            cell = np.hypot(*np.gradient(d))
+            free = np.clip(abs(d)/np.maximum(cell,1e-12)-1.5,0,1)
+            distance = d*np.exp(warp*bend*free.astype("f4"))
+        else: distance = d
+        h = np.interp(abs(distance) if p[0]>=0 else distance,p,h)
         amount = form.get("height",0 if form.get("mix") else radius*.7)
         skin = bottom if form.get("below") else z
         if "water" in form:
@@ -398,7 +492,8 @@ def survey(key,seed,n,center,fn,picture):
     tint *= np.maximum(.17,.85-.46*bank+.28*bend+.27*fault*soil)[...,None]
     paint = np.column_stack((tint.reshape(-1,3),wet.ravel()*.39,3+cold.ravel(),-33-soil.ravel())).astype("f4")
     mesh = Land(xyz(x,y,z).reshape(-1,3),normal.reshape(-1,3),paint,indices(len(z),len(z)))
-    mesh.route,mesh.lens,mesh.trail,mesh.bottom = r.get("route"),n/266,r.get("trail"),None
+    mesh.route,mesh.detail,mesh.trail,mesh.bottom = tuple(map(tuple,r.get("route",()))),n/266,r.get("trail"),None
+    mesh.rough,mesh.grain = r["rough"],span[n+1]
     if bottom is not None:
         # At a crossing both skins share the same edge. Omit the empty cells on the other side.
         bottom[[0,-1],:] = z[[0,-1],:]

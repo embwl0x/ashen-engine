@@ -39,7 +39,7 @@ def _library():
     lib.ashen_matter.argtypes = [ptr, ptr, uint, ptr, uint]
     lib.ashen_core_draw.argtypes = [ptr, ptr, ptr, ptr, size, ptr, ptr, ct.c_int, ptr, ptr, ptr, char, size]
     lib.ashen_core_draw.restype = ct.c_int
-    lib.ashen_core_gather.argtypes = [ptr, uint, uint, uint, uint, char, size]
+    lib.ashen_core_gather.argtypes = [ptr, uint, uint, uint, uint, uint, char, size]
     lib.ashen_core_read.argtypes = [ptr, uint, ptr, char, size]
     lib.ashen_core_read.restype = ct.c_int
     lib.ashen_core_forget.argtypes = [ptr, ct.c_int]
@@ -134,6 +134,18 @@ def _finish(mat, casts, alive=0):
             *mat.linear_rgb(), packed if casts else -packed-1,
             mat.roughness, mat.metallic, getattr(mat, "matter", 0) or (-float(alive) if alive else mat.grain), 0,
             0,0,0,0)
+
+
+def _shines(scene):
+    """How strongly everything that gives light shines, each thing in its place."""
+    lamps, glows = (np.asarray(getattr(scene, k, ()), float).reshape(-1, 4, 4)[:, 2, :3].max(1) for k in ("lamps", "glows"))
+    own = [x.records[:, 19].max(initial=0) if hasattr(x, "records") else getattr(x.material, "emission", 0) for x in scene.objects]
+    return lamps, glows, np.array(own, float), np.array([scene.sun.power, scene.ambient, *scene.horizon, *scene.zenith], float)
+
+
+def _flashes(a, b):
+    """Whether some light shines more than twice as strongly in one of two moments. Where the lights themselves differ nobody can say."""
+    return any(len(x) != len(y) or np.any(np.maximum(x, y) > 2*np.minimum(x, y)+.05) for x, y in zip(a, b))
 
 
 def _rays(item):
@@ -689,13 +701,16 @@ class Renderer:
         if not 0<=before<len(looks)<=total<=9: raise ValueError("Use up to nine looks around a frame")
         def draw():
             for number,moment,poses in looks:
-                if self._ring.get(number%total)!=moment:
-                    self._look(*poses(),number%total,span,path)
-                    self._ring[number%total] = moment
+                if self._ring.get(number%total,(None,))[0]!=moment:
+                    now,later = poses()
+                    self._look(now,later,number%total,span,path)
+                    self._ring[number%total] = moment,_shines(now[0])
+            present = self._ring[looks[before][0]%total][1]
+            flashes = sum(1<<k for k,look in enumerate(looks) if _flashes(present,self._ring[look[0]%total][1]))
             error = ct.create_string_buffer(4096)
             if not self._outputs: raise RuntimeError("Collect an earlier frame before starting another")
             output = self._outputs.pop()
-            if self._lib.ashen_core_gather(self._handle,output,looks[before][0]%total,before,len(looks),error,len(error)):
+            if self._lib.ashen_core_gather(self._handle,output,looks[before][0]%total,before,len(looks),flashes,error,len(error)):
                 self._outputs.append(output)
                 raise RuntimeError(error.value.decode(errors="replace"))
             return output
@@ -933,7 +948,7 @@ class Renderer:
 
         main = view(vp, eye, int(reflection))
         reflected = None
-        if reflection and not self._trace:
+        if reflection and (not self._trace or getattr(scene,"wet_road",False)):        # a rough film smears a whole picture, not single rays
             mirror = np.diag([1., 1., -1., 1.])
             mirror[2, 3] = 2 * plane
             mirrored_eye = eye.copy()
