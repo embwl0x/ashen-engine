@@ -1891,11 +1891,76 @@ inline float3 natWetGlassNormal(float3 n, float3 p, float t, float foot, float r
     return n;
 }
 
-// A town and a grown or painted surface take nearly all the room the compiler has, so the weather on them shares one noise.
-#if (ASHEN_MATTER || ASHEN_CITY) && !ASHEN_GL
+// People, a town and a grown or painted surface take nearly all the room the compiler has, so the weather on them
+// shares one noise.
+#if (ASHEN_MATTER || ASHEN_CITY || ASHEN_FOLK) && !ASHEN_GL
 __attribute__((noinline)) static float natGrain(float3 p) { return coreGrain(p); }
 #else
 #define natGrain coreGrain
+#endif
+
+#if !ASHEN_GL && ASHEN_RT && !ASHEN_MATTER
+// Where snow comes to lie, which rays tell. For people and towns they stand in a function of their own, or the weather
+// on them is more than Apple's compiler can build.
+#if ASHEN_FOLK || ASHEN_CITY
+#define NAT_APART __attribute__((noinline))
+#else
+#define NAT_APART WHOLE
+#endif
+struct NatLie { float shelter, corner, ledgeBank; float3 driftPush; };
+NAT_APART static NatLie natLie(float3 p, float3 ground, float3 n, float2 wWind, float driftN, float snowCover,
+                                    CoreWorld sceneAS, const device CoreObject *mesh) {
+    float shelter = 1.f, corner = 0.f, ledgeBank = 0.f;
+    float3 driftPush = 0.f;
+    float2 swirl = (float2(driftN, natGrain(p*1.8f+17.f))-.5f)*.52f;
+    float2 wTilt = float2(-.22f*wWind.x, -.22f*wWind.y);
+    float3 upA = normalize(float3(wTilt.x+.42f+swirl.x, wTilt.y+.24f+swirl.y, 1.f));
+    float3 sVisA = emitterRay(ground+n*.015f, ground+n*.015f+upA*18.f, sceneAS, mesh);
+    float3 upB = normalize(float3(wTilt.x-.38f-swirl.y, wTilt.y-.32f+swirl.x, 1.f));
+    float3 sVisB = emitterRay(ground+n*.015f, ground+n*.015f+upB*18.f, sceneAS, mesh);
+    shelter = .52f*max(sVisA.r, max(sVisA.g, sVisA.b))+.48f*max(sVisB.r, max(sVisB.g, sVisB.b));
+    if (n.z>.28f) {
+        float2 dirs4[4] = {float2(1.f,0.f), float2(-1.f,0.f), float2(0.f,1.f), float2(0.f,-1.f)};
+        float2 wDir = length(wWind)>.05f ? normalize(wWind) : float2(.8f,.2f);
+        for (int c=0; c<4; ++c) {
+            ray cr; cr.origin = ground+n*.015f+float3(0.f,0.f,.05f);
+            cr.direction = float3(dirs4[c], .05f); cr.min_distance = .008f; cr.max_distance = .82f;
+            auto ch = coreMeet(cr, sceneAS);
+            if (ch.type!=intersection_type::none && coreOptics(mesh[ch.geometry_id].albedo.w).x<.1f) {
+                float nearK = 1.f-ch.distance/.82f;
+                corner += nearK*nearK*(.78f+.42f*dot(dirs4[c], wDir));
+                driftPush -= float3(dirs4[c], 0.f)*(nearK*.38f);
+            }
+        }
+        corner = min(corner, 1.6f);
+    } else if (n.z>-.12f) {
+        // Snow banked at wall foot + overhanging roof cornice lip on eaves.
+        ray dr; dr.origin = ground+n*.035f+float3(0.f,0.f,.01f);
+        dr.direction = float3(0.f,0.f,-1.f); dr.min_distance = .005f; dr.max_distance = .30f;
+        auto dh = coreMeet(dr, sceneAS);
+        if (dh.type!=intersection_type::none && coreOptics(mesh[dh.geometry_id].albedo.w).x<.1f) {
+            if (coreHit(mesh[dh.geometry_id], dh.primitive_id, dh.triangle_barycentric_coord).normal.z>.55f) {
+                float bankH = (.15f+.16f*driftN)*min(snowCover, 1.45f);
+                ledgeBank = smoothstep(bankH, bankH*.15f, dh.distance);
+                driftPush = n*.45f;
+            }
+        }
+        if (ledgeBank<.5f && p.z>.8f) {
+            float capReach = (.09f+.09f*driftN)*min(snowCover, 1.45f);
+            float3 roofProbe = ground-n*.05f+float3(0.f,0.f,capReach);
+            ray ur; ur.origin = roofProbe; ur.direction = float3(0.f,0.f,-1.f); ur.min_distance = .002f; ur.max_distance = capReach+.035f;
+            auto uh = coreMeet(ur, sceneAS);
+            if (uh.type!=intersection_type::none && coreHit(mesh[uh.geometry_id], uh.primitive_id, uh.triangle_barycentric_coord).normal.z>.62f) {
+                float3 openTop = emitterRay(roofProbe+float3(0.f,0.f,.03f), roofProbe+float3(0.f,0.f,16.f), sceneAS, mesh);
+                if (max(openTop.r, max(openTop.g, openTop.b))>.45f) {
+                    ledgeBank = max(ledgeBank, smoothstep(capReach, capReach*.20f, capReach-uh.distance+.018f));
+                    driftPush = normalize(n+float3(0.f,0.f,.85f))*.55f;
+                }
+            }
+        }
+    }
+    return {shelter,corner,ledgeBank,driftPush};
+}
 #endif
 
 WHOLE inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, float3 py, float foot, float4 data,
@@ -2015,9 +2080,10 @@ WHOLE inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, fl
     }
 #endif
     float snowCover = view.climate.w, rainWet = view.climate.z;
-    bool road = false;                  // citySurface knows how water lies on one. Only its rings are drawn here
+    bool road = false;                  // citySurface knows how water lies on road and pavement. Only the rings are drawn here
 #if ASHEN_CITY
-    road = (int(round(abs(finishIn.z)*128.f))&15)==0;
+    int part = int(round(abs(finishIn.z)*128.f))&15;
+    road = part<2 || (part==6 && n.z>.7f);
 #endif
     float4 pr2 = natRow(view, 6);
     float puddleCov = fract(pr2.w)*2.f;
@@ -2031,53 +2097,8 @@ WHOLE inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, fl
         // Rounded snow cornice roll right at sharp upper edges (roof eaves, box tops, branches).
         float edgeCurv = saturate(length(fwidth(n))*.024f/max(foot, 1e-4f));
 #if !ASHEN_GL && ASHEN_RT && !ASHEN_MATTER
-        float2 swirl = (float2(driftN, natGrain(p*1.8f+17.f))-.5f)*.52f;
-        float2 wTilt = float2(-.22f*wWind.x, -.22f*wWind.y);
-        float3 upA = normalize(float3(wTilt.x+.42f+swirl.x, wTilt.y+.24f+swirl.y, 1.f));
-        float3 sVisA = emitterRay(ground+n*.015f, ground+n*.015f+upA*18.f, sceneAS, mesh);
-        float3 upB = normalize(float3(wTilt.x-.38f-swirl.y, wTilt.y-.32f+swirl.x, 1.f));
-        float3 sVisB = emitterRay(ground+n*.015f, ground+n*.015f+upB*18.f, sceneAS, mesh);
-        shelter = .52f*max(sVisA.r, max(sVisA.g, sVisA.b))+.48f*max(sVisB.r, max(sVisB.g, sVisB.b));
-        if (n.z>.28f) {
-            float2 dirs4[4] = {float2(1.f,0.f), float2(-1.f,0.f), float2(0.f,1.f), float2(0.f,-1.f)};
-            float2 wDir = length(wWind)>.05f ? normalize(wWind) : float2(.8f,.2f);
-            for (int c=0; c<4; ++c) {
-                ray cr; cr.origin = ground+n*.015f+float3(0.f,0.f,.05f);
-                cr.direction = float3(dirs4[c], .05f); cr.min_distance = .008f; cr.max_distance = .82f;
-                auto ch = coreMeet(cr, sceneAS);
-                if (ch.type!=intersection_type::none && coreOptics(mesh[ch.geometry_id].albedo.w).x<.1f) {
-                    float nearK = 1.f-ch.distance/.82f;
-                    corner += nearK*nearK*(.78f+.42f*dot(dirs4[c], wDir));
-                    driftPush -= float3(dirs4[c], 0.f)*(nearK*.38f);
-                }
-            }
-            corner = min(corner, 1.6f);
-        } else if (n.z>-.12f) {
-            // Snow banked at wall foot + overhanging roof cornice lip on eaves.
-            ray dr; dr.origin = ground+n*.035f+float3(0.f,0.f,.01f);
-            dr.direction = float3(0.f,0.f,-1.f); dr.min_distance = .005f; dr.max_distance = .30f;
-            auto dh = coreMeet(dr, sceneAS);
-            if (dh.type!=intersection_type::none && coreOptics(mesh[dh.geometry_id].albedo.w).x<.1f) {
-                if (coreHit(mesh[dh.geometry_id], dh.primitive_id, dh.triangle_barycentric_coord).normal.z>.55f) {
-                    float bankH = (.15f+.16f*driftN)*min(snowCover, 1.45f);
-                    ledgeBank = smoothstep(bankH, bankH*.15f, dh.distance);
-                    driftPush = n*.45f;
-                }
-            }
-            if (ledgeBank<.5f && p.z>.8f) {
-                float capReach = (.09f+.09f*driftN)*min(snowCover, 1.45f);
-                float3 roofProbe = ground-n*.05f+float3(0.f,0.f,capReach);
-                ray ur; ur.origin = roofProbe; ur.direction = float3(0.f,0.f,-1.f); ur.min_distance = .002f; ur.max_distance = capReach+.035f;
-                auto uh = coreMeet(ur, sceneAS);
-                if (uh.type!=intersection_type::none && coreHit(mesh[uh.geometry_id], uh.primitive_id, uh.triangle_barycentric_coord).normal.z>.62f) {
-                    float3 openTop = emitterRay(roofProbe+float3(0.f,0.f,.03f), roofProbe+float3(0.f,0.f,16.f), sceneAS, mesh);
-                    if (max(openTop.r, max(openTop.g, openTop.b))>.45f) {
-                        ledgeBank = max(ledgeBank, smoothstep(capReach, capReach*.20f, capReach-uh.distance+.018f));
-                        driftPush = normalize(n+float3(0.f,0.f,.85f))*.55f;
-                    }
-                }
-            }
-        }
+        const NatLie lie = natLie(p,ground,n,wWind,driftN,snowCover,sceneAS,mesh);
+        shelter = lie.shelter; corner = lie.corner; ledgeBank = lie.ledgeBank; driftPush = lie.driftPush;
 #endif
         float shelterSoft = smoothstep(.08f, .72f, shelter+.24f*(driftN-.35f));
         float edgeCap = edgeCurv*smoothstep(.05f, .42f, n.z)*.52f;
@@ -2196,6 +2217,10 @@ inline float3 natureCrestLight(float3 light, float3 v, float3 energy, float lit,
 #define NAT_SHADOW if (!unlit && spread<=0.f && lit>0.f) lit *= natureVolumeShadow(p+n*.01f, light, view);
 #define NAT_CREST if (natOcean) radiance += natureCrestLight(light, v, emitter.energy, lit, natFoam, natCrest); const bool water = natOcean ? true : coreWater(roughness);
 #define NAT_UP (natOcean ? n : in.normal)
+#endif
+#if ASHEN_SHINING // light lies on snow, no snow lies on light
+#undef NAT_SURFACE
+#define NAT_SURFACE float natFoam=0.f, natCrest=0.f; bool natOcean=false;
 #endif
 #else
 #define NAT_REFLECT

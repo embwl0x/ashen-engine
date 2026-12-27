@@ -259,8 +259,6 @@ vec3 townLamps(vec3 p, vec3 n) {
         vec3 d = lampPoint(lamp, p, .5, .5, far2) - p;
         float d2 = dot(d, d), near = saturate(1.0 - d2 / 324.0);
         d *= inversesqrt(max(1e-8, d2));
-        // No shadow is looked up. A window sends its light to the side it looks to.
-        if (lamp.aim.w <= -1.0 && dot(lamp.aim.xyz, lamp.aim.xyz) > 0.0) near *= smoothstep(-.1, .3, -dot(d, lamp.aim.xyz));
         sum += lampLight(lamp, d, far2 + lamp.from.w * lamp.from.w) * (saturate(dot(n, d)) * near * near);
     }
     return sum;
@@ -1094,7 +1092,7 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
             float beyond = abs(q.y)-(vData.x > 1.5 ? 6.0 : 2.35);
             float fall = smoothstep(-.44, .45, beyond)*exp(-max(0.0, beyond)*(q.y > 0 ? .29 : .85));
             float across = exp(-q.x*q.x*.93)*(1.0-smoothstep(1.3, 2.0, abs(q.x)));
-            base = (q.y > 0 ? vec3(.46, .38, .29) : vec3(.36, .009, .003))*night*fall*across;
+            base *= (q.y > 0 ? vec3(.46, .38, .29) : vec3(.36, .009, .003))*night*fall*across;
             return;
         }
         bool bus = vData.x>1.5, wagon = vData.x==1.0;
@@ -1203,14 +1201,21 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
         float dash = (1.0-smoothstep(.05, .11+w, abs(a-3.8)))*step(.59, fract(b/7.0));
         float crosswalk = step(abs(b-10.45), 1.62)*step(.43, fract(a/.94))*step(a, 7.55);
         float stop = step(abs(b-13.0), .17)*step(a, 7.64);
-        float mark = seed<0.0 ? 0.0 : max(max(stop, crosswalk), step(13.0, b)*max(line, dash)*.17/max(.17, w));
+        float mark = max(max(stop, crosswalk), step(13.0, b)*max(line, dash)*.17/max(.17, w));
+        if (seed<0.0) {
+            // A street that bends says piece by piece what is painted on it. A lane too narrow for two cars has no lines.
+            int paint = (code>>16)&15;
+            float side = 1.0-smoothstep(.05, .09+w, abs(a+seed+.45)), middle = float(paint&1)*(1.0-smoothstep(.05, .09+w, a));
+            float bars = float((paint>>1)&1)*smoothstep(-w, w, abs(fract(a/1.04)-.5)*1.04-.26)*step(a, -seed-.7);
+            mark = seed>-2.6 || paint==4 ? 0.0 : max(bars, max(side*float(paint!=2), middle)*.14/max(.14, w))*(.55+.6*grain);
+        }
         float tracks = .78+.22*smoothstep(0.0, .39, abs(track-.81));
         if (view.daylight.x>0.0 && !wet) {
             float grit = coreGrain(q*32.0+q.yxz*9.0)-.5;
             base *= tracks*(.53+.1*grain+.08*mottle+.28*grit*(1.0-smoothstep(.01,.12,px)));
             rough = .85;
         } else base *= (.77+.5*grain+.24*mottle)*tracks;
-        base = mix(base, a < .52 && b > 13.0 ? vec3(.8, .45, .09) : vec3(.63, .62, .55), saturate(mark)*wear*(1.0-smoothstep(.3, 1.8, px)));
+        base = mix(base, seed>0.0 && a < .52 && b > 13.0 ? vec3(.8, .45, .09) : vec3(.63, .62, .55), saturate(mark)*wear*(1.0-smoothstep(.3, 1.8, px)));
         float rain = view.climate.z>0.0 ? view.climate.z : wet ? .9 : 0.0;
         if (rain>0.0) {
             // Damp asphalt is dark, and as rough as ever. A film rounds its grain off, so lamps and signs draw long streaks,
@@ -1230,10 +1235,17 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
         return;
     }
     base *= wear;
+    // Stone underfoot soaks up the rain and goes dark, whether the town was called wet or the weather made it so.
+    // Its grain stands through the film, or a lamp would gleam over the whole of it at a slant.
+    if (part == WALK) {
+        base *= 1.0-.56*smoothstep(.3, .8, n.z)*(snow ? view.climate.z : max(view.climate.z, wet ? .9 : 0.0));
+        rough = .97;
+    }
     if (part == WALK || n.z > .6 || part == ROOF) {
         vec2 tile = q.xy/(part == WALK ? 1.48 : 3.47);
         vec2 joint = abs(fract(tile)-.5);
-        base *= .76+.25*mottle+.11*cityDie(floor(tile+.5));
+        // Slabs come from many carts and are trodden for years. A roof is one sheet.
+        base *= part == WALK ? .52+.27*mottle+.23*cityDie(floor(tile+.5))+.2*grain : .76+.25*mottle+.11*cityDie(floor(tile+.5));
         base *= 1.0-.52*(1.0-smoothstep(.004, .019+px*.24, min(joint.x, joint.y)))*(1.0-smoothstep(.03, .35, px));
         if (snow) base = mix(base, vec3(.72, .76, .81)*(.6+.56*mottle+.12*grain), smoothstep(.33, .68, n.z+.21*(mottle-.5)));
         return;

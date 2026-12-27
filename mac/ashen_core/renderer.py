@@ -941,7 +941,7 @@ class Renderer:
 
         main = view(vp, eye, int(reflection))
         reflected = None
-        if reflection and not self._trace:
+        if reflection and (not self._trace or getattr(scene,"wet_road",False)):        # a rough film smears a whole picture, not single rays
             mirror = np.diag([1., 1., -1., 1.])
             mirror[2, 3] = 2 * plane
             mirrored_eye = eye.copy()

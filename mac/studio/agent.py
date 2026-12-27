@@ -65,7 +65,7 @@ ACTIONS = {
     "read": ("Read a scene or revision as JSON.", {}),
     "validate": ("Check structure, camera paths, material references and geometry budget, and look through the shot for what a viewer would notice.", {}),
     "edit": ("Save an immutable scene revision. Use patch to change only selected fields.", {"dry_run":OPTIONS["dry_run"]}),
-    "inspect": ("See the shot without rendering. framing has projected bounds, with joints, foot contacts and active grasps of people. seen has how much of each object shows at this time and what hides it. found says what a viewer would notice over the whole shot, such as a face behind a pillar, a cut-off head or feet above the floor, and what to do. "+point.__doc__, {**TIME, **POINT}),
+    "inspect": ("See the shot without rendering. framing has projected bounds, with joints, foot contacts and active grasps of people. seen has how much of each object shows at this time and what hides it. found says what a viewer would notice over the whole shot, such as a face behind a pillar, a cut-off head or feet above the floor, and what to do. "+point.__doc__, {**TIME, "size": SIZE, **POINT}),
     "frame": ("Save a static camera. Use an object ID or a part of somebody, such as hero.head, eyes, chest, pelvis, left_hand or left_foot, or a limb such as dragon.tail. Keeps named focus and breathing, replacing camera tracks in the new revision.",
               {**TIME, "subject": {"type": "string"}, "fill": number(.05, 1), "dry_run":OPTIONS["dry_run"]}),
     "preview": ("Render one still, or one of each second in at with a sheet of all of them. Default 1280x720. FPS sets shutter timing. found says what a viewer would notice over the whole shot. With dry_run it draws nothing and counts what stands there.", {**TIMES, **QUALITY, **FPS}),
@@ -284,7 +284,7 @@ def inputs(action, script=False, local=False, *, backend=None):
         fields.update(sound.LOCAL)
     required = [] if script or standalone else ["scene"]
     if action == "inspect":
-        return record(TIME) if script else dict(record(fields), oneOf=[{"required":["take","spot"]},{"required":["scene"]}])
+        return record({**TIME, "size": SIZE}) if script else dict(record(fields), oneOf=[{"required":["take","spot"]},{"required":["scene"]}])
     if action=="sound":
         required = ["seconds"]
     elif action in ("sculpt","export","film","watch"):
@@ -419,7 +419,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
             if at > shot.data["duration"]:
                 raise Problem("at", "Choose a time within the shot")
             scene, camera = shot.frame(at)
-            w, h = dimensions(shot.data, "draft")
+            w, h = dimensions(shot.data, args.get("size", "draft"))
             flight = shot.flights.get(shot.interval(at)[1])
             return {**streets(scene), **({"flight":flight.inspect(at,camera)} if flight else {}), "focus_m":scene.focus_m, "triangles": shot.triangles, "framing": framing(shot, scene, camera, w/h),
                     "seen": seen(shot, scene, camera, w/h, at), **look(shot, w/h)}
@@ -437,7 +437,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
         if action == "read":
             return {"scene": data}
         at = args.get("at", 0)
-        w, h = dimensions(data, "draft")
+        w, h = dimensions(data, args.get("size", "draft"))
         info = {"objects": len(shot.meshes), "triangles": shot.triangles, "seconds": data["duration"]}
         if data.get("cuts"):
             info["cuts"] = data["cuts"]
