@@ -5,6 +5,7 @@ from difflib import get_close_matches
 from functools import lru_cache
 from importlib import import_module
 import inspect
+import json
 import math
 from pathlib import Path
 import re
@@ -118,6 +119,7 @@ ALIKE = {"word": "text title", "words": "text title", "letter": "text", "logo": 
          "music": "soundtrack sound score", "audio": "sound soundtrack", "song": "sound soundtrack", "voice": "speech dialogue", "slow-motion": "speed fps", "slowmo": "speed fps",
          "sides": "several folder pictures", "angles": "several folder pictures sides", "turnaround": "several folder pictures sides", "4k": "size", "resolution": "size", "fast": "quality draft", "shake": "camera", "zoom": "fov camera", "join": "film shots", "edit": "film patch",
          "transition": "fade dissolve cut film", "folder": "film pictures", "rain": "spray swarm", "snow": "swarm dust", "particle": "sparks swarm dust", "ocean": "water", "sea": "water",
+         "cyberpunk": "neon city", "futuristic": "neon glass city", "medieval": "timber gothic town", "skyscraper": "skyline city", "downtown": "city", "suburb": "town village", "lake": "land water fjord", "snowcapped": "land alps snow",
          "mirror": "reflection metallic", "color": "material color", "colour": "material color", "sun": "light", "night": "light stars zenith", "shader": "hook material surface metal"}
 PLAIN = set("a an the i to do does how can of in on for and or my me is it its with make want what which use using get have from be that this so at by as add put set "
             "ashen shot scene there some them where you your into out up".split())
@@ -475,7 +477,20 @@ def library():
         if about:
             text = " ".join(about[1].split())
             out.append(("example", f"examples/{file.name}", f"{file.stem} {text}", {"about": short(text, 400), "draw": f"./run.sh shot examples/{file.name} preview --at 1"}))
+    for title, book in filled().items():
+        for name, row in book.items():
+            inside = " ".join(re.findall(r"[a-z]+", json.dumps(row, default=str).lower()))
+            out.append(("row", f"{title} {name}", f"{name} {name} {name} {title} {inside}", {"about": f"A row of {title}: every field of it is open, and a row of your own works the same way.", "more": f"./run.sh agent describe {title} {name}"}))
     return [(kind, name, words(text), answer) for kind, name, text, answer in out]
+
+
+def filled():
+    """The rows that are filled in already, by what they are of. None of these lists is closed."""
+    from .urban import STYLES, TOWNS, ROOMS, SIGNS
+    from .land import LANDS
+    from .nature import VOLUMES, WATERS, WEATHERS
+    from .grow import KINDS
+    return dict(town=TOWNS, building=STYLES, room=ROOMS, sign=SIGNS, land=LANDS, plant=KINDS, volume=VOLUMES, water=WATERS, weather=WEATHERS)
 
 
 def ask(question, most=4):
@@ -598,7 +613,8 @@ def ask(question, most=4):
             per[kind] = per.get(kind, 0)+1
             best.append({"where": "python shot" if kind == "shot" else kind, "name": name, **{k: v for k, v in answer.items() if k != "settings"}})
     if not best:
-        return {"asked": question, "answers": [], "do": "Nothing here is called that. ./run.sh agent describe s lists what a shot can use, ./run.sh agent describe the actions."}
+        return {"asked": question, "answers": [], "do": "Nothing here has that name, and nothing needs one. Say what it is made of: take the row that comes nearest and change its fields, or write your own.",
+                "nearest": {title: list(book) for title, book in filled().items()}, "more": "./run.sh agent describe town neon gives one row. ./run.sh agent describe s lists what a shot can use."}
     return {"asked": question, "answers": best}
 
 
