@@ -384,7 +384,8 @@ def posed(style,move,pace,j,head,seed,shared):
             A = np.array([rotate(*(np.array(g["swing"])*np.sin(a+np.radians(g.get("phase",0))))) for a in np.arange(keys)*2*np.pi/keys])
             extra.append(np.dstack((A,at-A@at)))
     transforms = np.concatenate((np.concatenate((M,T[...,None]),3),np.stack(extra,1)),1).astype("f4")
-    v,t,panels,hair,play,place,bodyids,throat,screen = tailor(person,b,j,head,BONES)
+    # The farthest is cut like the one before it and thinned below. Cut as coarsely as it is seen it would lose its shoulders.
+    v,t,panels,hair,play,place,bodyids,throat,screen = tailor(person,b,min(j,2),head,BONES)
     # All the stitches nearest one skin point share its blend of frames.
     pick = v[:,9].astype(int)
     joints = len(b.joints)

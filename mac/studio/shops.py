@@ -458,11 +458,12 @@ def shine(rents,p,lengths,counts,low,h):
         if not t["lit"]: continue
         a,c = p[i],p[(i+1)%len(p)]
         u,bay = (c-a)/lengths[i],lengths[i]/counts[i]
-        # Just behind the middle of the glass. It shines the way a window does: straight out the most, nothing
-        # along its own wall, so the reveal and the awning are lit and the wall above is left to the signs.
+        # Up in the room, where its lamps hang. Right behind the glass it would burn out every face at the window.
+        # It shines the way a window does: straight out the most, nothing along its own wall, so the reveal and the
+        # awning are lit and the wall above is left to the signs.
         way = np.array([u[1],-u[0]])
-        a,c = (np.array([*(a+u*x-way*.3),low+h*.4]) for x in (j*bay+.4,k*bay-.4))
-        out.append(lamp(a,t["light"],4*(k-j)*t["bright"],.12,to=c,aim=(*((a+c)[:2]/2+way),low+h*.4),spread=179))
+        a,c = (np.array([*(a+u*x-way*1.3),low+h*.62]) for x in (j*bay+.4,k*bay-.4))
+        out.append(lamp(a,t["light"],6*(k-j)*t["bright"],.25,to=c,aim=(*((a+c)[:2]/2+way),low+h*.62),spread=179))
     return out
 
 

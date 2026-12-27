@@ -895,7 +895,7 @@ class Shot:
                 hang(scene,host,time,key)
         for key,(i,_) in self.cities.items():
             from .urban import drive
-            drive(scene,scene.objects[i],time,key,p["objects"][key].get("seed",0),camera["eye"],camera.get("fov",45))
+            drive(scene,scene.objects[i],time,key,p["objects"][key].get("seed",0),camera["eye"],camera.get("fov",45),getattr(self,"piece_detail",None) or 1080)
         if self.cars:
             from .traffic import wheel, reserve
             for key,i in self.cars.items():

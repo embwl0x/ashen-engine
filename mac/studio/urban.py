@@ -2036,7 +2036,7 @@ def plots(b,s,lines,edits,ground,seed,size):
                     return q
                 b.walks.append((walk_edge(sign*(half+walk*.66),.21)[::sign],walk*.66,None,name))
                 # Beside a narrow pavement people walk in the road as well, against what drives there.
-                if sign>0 and walk<3 and half>=3.5 and not canal: b.walks.append((edge(half-.45,level+.012)[::-1],0,len(b.walks)-1,name))
+                if sign>0 and walk<3 and half>=3.5 and not canal: b.walks.append((edge(half-.65,level+.012)[::-1],0,len(b.walks)-1,name))
                 band(edge(near,-1.3 if canal else -.24),walk_edge(near,.21),"#75634d",pave)
                 inner = sign*max(half,half+walk-.18)               # the paving ends at the coping, which is level with it at a crossing
                 band(walk_edge(min(near,inner),.21),walk_edge(max(near,inner),.21),"#93816c" if growing else "#cabb9e",pave)
@@ -2760,7 +2760,7 @@ def dusk(scene):
     return (1-np.clip((sun.direction[2]-.02)/.18,0,1)*np.clip((sun.power-.18)/.94,0,1))*getattr(scene,"world",{}).get("lights",1)
 
 
-def drive(scene,host,t,name,seed,eye,fov):
+def drive(scene,host,t,name,seed,eye,fov,pixels=1080):
     mesh = host.mesh
     host.position = host.position+host.transform@mesh.origin
     town = Town(host)
@@ -2797,13 +2797,13 @@ def drive(scene,host,t,name,seed,eye,fov):
     if hasattr(mesh,"pavement"):
         foot = copy(host)
         foot.mesh = mesh.pavement
-    pavement(scene,foot,t,name,seed,eye,fov)
+    pavement(scene,foot,t,name,seed,eye,fov,pixels)
     if not getattr(scene,"still",False) and getattr(scene,"world",{}).get("people",1):
         for shop,places in mesh.folk:
-            for part in staff(places).draw(t,name,eye,host.transform[None],np.asarray(host.position)[None],None,host.casts_shadow,host.material.tag,True,fov):
+            for part in staff(places).draw(t,name,eye,host.transform[None],np.asarray(host.position)[None],None,host.casts_shadow,host.material.tag,True,fov,pixels):
                 part.known_as += f".{shop}"
                 scene.objects.append(part)
-    ride(scene,host,t,name,town,daylight,eye,fov)
+    ride(scene,host,t,name,town,daylight,eye,fov,pixels)
     if mesh.street_z:
         for group in scene.objects[first:]:
             if not hasattr(group,"records") or not group.count: continue
