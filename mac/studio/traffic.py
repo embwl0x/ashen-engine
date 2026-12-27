@@ -64,15 +64,16 @@ def wheel(scene,i,kind,metres,path,eye=(0,0,0),fov=45):
     car.lights = lights(kind)
     place = car.records[:,:12].reshape(-1,3,4)
     first = len(scene.objects)
-    drawn(scene,car.known_as or getattr(one,"owner",None) or f"car{i}",getattr(one,"owner",None),[kind],np.zeros(len(place),int),place[:,:,3].copy(),place[:,:,:3].copy(),
+    parts = drawn(scene,car.known_as or getattr(one,"owner",None) or f"car{i}",getattr(one,"owner",None),[kind],np.zeros(len(place),int),place[:,:,3].copy(),place[:,:,:3].copy(),
           car.records[:,24:27],np.arange(len(place)),np.full(len(place),float(metres)),eye,fov,car.material.tag,car.casts_shadow,bool(getattr(scene,"daylight",0)))
-    body = scene.objects.pop(first)
-    car.mesh,car.reach = body.mesh,body.reach
-    car.traced = bool(getattr(scene,"daylight",0))
-    scene.objects[i] = car
     if not hasattr(scene,"drivers"):
         scene.drivers = []
     scene.drivers.append((car,path))
+    # The thing itself becomes the first body. Copies seen from further off have one of their own among the parts.
+    body,car = scene.objects.pop(first),car.subset(parts[0][1])
+    car.mesh,car.reach = body.mesh,body.reach
+    car.traced = bool(getattr(scene,"daylight",0))
+    scene.objects[i] = car
     return car
 
 
