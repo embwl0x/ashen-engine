@@ -19,6 +19,7 @@ final class Drawer: ObservableObject {
     @Published private(set) var folders: [String] = []
     @Published private(set) var reading = false
     @Published var at: String?                         // the one the keys are on
+    @Published var typing = false                      // the keyboard is for the search field
     var columns = 1
     let thumbs = Thumbs(260)
     var open: (Item) -> Void = { _ in }, choose: () -> Void = {}, close: () -> Void = {}
@@ -259,6 +260,7 @@ struct DrawerView: View {
         .background { if plain { Color(white: 0.09) } else { Rectangle().fill(.ultraThickMaterial).overlay(Color.black.opacity(0.45)) } }
         .environment(\.colorScheme, .dark)
         .onAppear { DispatchQueue.main.async { typing = true } }
+        .onChange(of: drawer.typing) { typing = $0 }
         .accessibilityElement(children: .contain).accessibilityLabel("Open").accessibilityAddTraits(.isModal)
     }
 

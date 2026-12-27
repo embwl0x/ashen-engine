@@ -624,7 +624,10 @@ final class Room: NSView, NSMenuItemValidation {
     }
 
     /// The keyboard is for what lies in front.
-    private func focus() { window?.makeFirstResponder(looks.step != nil ? news : opening ?? pointed ?? stage) }
+    private func focus() {
+        window?.makeFirstResponder(looks.step != nil ? news : opening ?? pointed ?? stage)
+        drawer.typing = looks.step == nil && opening != nil
+    }
 
     private static func reason(_ error: Error) -> String { error.localizedDescription.trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
 
@@ -640,7 +643,7 @@ final class Room: NSView, NSMenuItemValidation {
         fold()
         news!.touch = true
         addSubview(news!, positioned: .above, relativeTo: nil)
-        window?.makeFirstResponder(news)
+        focus()
     }
 
     private func empty(_ yes: Bool) {
@@ -677,7 +680,7 @@ final class Room: NSView, NSMenuItemValidation {
         else if let now = take, find(now.path) == nil, let newest {                                // someone took it away
             if following { self.newest() } else { show(newest, .arrive) }
         }
-        else if new.isEmpty, following, case .take = on, let now = take, let newest, newest.path != now.path, newest.date > now.date { show(newest, .arrive) }   // made while the app was closed
+        else if new.isEmpty, following, case .take = on, let now = take, let newest, newest.path != now.path, newest.date > now.date { show(newest, .arrive, back: true) }   // made while the app was closed
         else if !new.isEmpty, let fresh = works.flatMap({ $0.takes.prefix(new.count) }).filter({ new.contains($0.path) && !$0.isCheck }).max(by: { $0.date < $1.date }) {
             if following || on == .live(fresh.path) { arrive(fresh) } else { looks.waiting = true }
         }
