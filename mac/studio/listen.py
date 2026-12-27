@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import select
 import signal
 import sys
@@ -14,6 +15,7 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 SAID = Path("takes/.live/said")
 FIRST = 1                                    # seconds that a note is left to who works in the checkout it is about
+WEEK = 7*86400                               # seconds that the pictures of a note stay after they were made
 ENDS = {signal.SIGTERM, signal.SIGINT, *([signal.SIGHUP] if hasattr(signal, "SIGHUP") else [])}
 HOW = ("When a person watches in the Ashen app, run ./run.sh agent listen in the background, while you work and after you are done. "
        "It gives their words, file, second and spot. Read on for what they pointed at and change for where it is written, or only_this for that one copy of a row. "
@@ -87,11 +89,23 @@ def understood(notes):
     return notes
 
 
+def tidy(root=ROOT):
+    """Clear away the pictures of notes that were read, once they are a week old. One that nobody wrote a note to goes too."""
+    try:
+        files = list((root/SAID).iterdir())
+        waits = {f.name.partition(".")[0] for f in files if f.suffix not in (".jpg", ".new")}
+        for file in files:
+            if file.suffix == ".jpg" and re.match(r"\d*", file.name)[0] not in waits and time.time()-file.stat().st_mtime > WEEK: file.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def heard():
     """What the person has said about pictures of this checkout since the last time."""
     out = take(waiting())
     for _, mine, _ in out:
         mine.unlink(missing_ok=True)
+    if out: tidy()
     return understood(out)
 
 
@@ -164,6 +178,7 @@ def hand(notes, **more):
         return 1
     for _, mine, _ in notes:
         mine.unlink(missing_ok=True)
+    for root in {mine.parents[3] for _, mine, _ in notes}: tidy(root)
     return 0
 
 
