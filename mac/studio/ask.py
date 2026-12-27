@@ -205,7 +205,7 @@ SIZES = {
     "plant": ("An oak stands 10 m tall, its root at position.", 19, 1.6, 5),
     "terrain": ("2 m square, valley along Y at Z=0. Ridges rise toward X=±1. Look along +Y from inside the tile. Start with Z scale below half the X scale for an open sky.", 13, .62, 2.65),
     "building": ("Stands on position. Use build or break, groups and copies.", 202, 42, 58),
-    "car": ("4.7 m long, 1.9 m wide. Use along on its position track.", 6, 1.4, .77),
+    "car": ("4.7 m long, 1.9 m wide. kind takes a name or a row of your own, see describe car sports. Use along on its position track.", 6, 1.4, .77),
     "city": ("In JSON give one of town, size, height, traffic, people, wet, snow, square or blocks. Without them it is a small tile of plain towers, 2 m square.", 46, 2.1, 6),
     "sparks": ("Looping 1 s fountain from position toward +Z, about .5 m high. Give it emission.", 1.4, .38, .25),
     "mug": ("Hollow cup, base at position, .16 m high, radius .048 m, handle at +X.", .35, .18, .08),
@@ -490,7 +490,8 @@ def filled():
     from .land import LANDS
     from .nature import VOLUMES, WATERS, WEATHERS
     from .grow import KINDS
-    return dict(town=TOWNS, building=STYLES, room=ROOMS, sign=SIGNS, land=LANDS, plant=KINDS, volume=VOLUMES, water=WATERS, weather=WEATHERS)
+    from .motor import MOTORS
+    return dict(car=MOTORS, town=TOWNS, building=STYLES, room=ROOMS, sign=SIGNS, land=LANDS, plant=KINDS, volume=VOLUMES, water=WATERS, weather=WEATHERS)
 
 
 def ask(question, most=4):

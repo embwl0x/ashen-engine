@@ -499,7 +499,7 @@ class Shot:
             elif item["shape"]=="car":
                 from .traffic import motor
                 self.cars[key] = len(self.meshes)
-                mesh = self.meshes[key] = motor(item.get("kind","car"))
+                mesh = self.meshes[key] = motor(item.get("kind","car"),.22)[1]
                 self.triangles += triangle_count(mesh)
             elif item["shape"]=="building" or item["shape"]=="city" and (CITY.keys() & item.keys() or any(hasattr(m,"axes") for m in self.meshes.values())):
                 from .urban import city, tower, terrain
@@ -822,7 +822,7 @@ class Shot:
             if key in self.cities or item["shape"]=="building":
                 look = Surface("#ffffff")
             if key in self.cars:
-                look = Surface(item.get("color","#ffb52e" if item.get("kind")=="taxi" else "#40546a"))
+                look = Surface(item.get("color","#f0a51e" if item.get("kind")=="taxi" else "#40546a"))
             if item["shape"] == "text":
                 item = dict(item, scale=np.multiply(item.get("scale",1),item.get("size",1)))
             if item["shape"] in ("box","sphere","cylinder","ring"):
@@ -910,9 +910,10 @@ class Shot:
             if key not in self.cities and getattr(host.mesh,"signs",None):
                 from .urban import hang
                 hang(scene,host,time,key)
+        scene.pixels = getattr(self,"piece_detail",None) or 1080
         for key,(i,_) in self.cities.items():
             from .urban import drive
-            drive(scene,scene.objects[i],time,key,p["objects"][key].get("seed",0),camera["eye"],camera.get("fov",45))
+            drive(scene,scene.objects[i],time,key,p["objects"][key].get("seed",0),camera["eye"],camera.get("fov",45),scene.pixels)
         if self.cars:
             from .traffic import wheel, reserve
             for key,i in self.cars.items():
@@ -924,7 +925,7 @@ class Shot:
                     times,path = zip(*keys)
                     k = max(0,np.searchsorted(times,time)-1)
                     metres = np.linalg.norm(np.diff(path[:k+1],axis=0),axis=1).sum()+np.linalg.norm(np.subtract(at,path[k]))
-                wheel(scene,i,item.get("kind","car"),metres,path)
+                wheel(scene,i,item.get("kind","car"),metres,path,camera["eye"],camera.get("fov",45))
             reserve(scene)
 
     def found(self, scene, name):

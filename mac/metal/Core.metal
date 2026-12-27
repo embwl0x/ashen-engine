@@ -2030,8 +2030,14 @@ inline float3 hitLight(CoreMet hit, CoreHit surface, float3 wp, float3 normal, f
     if (glossy && o.finish.z == -20.f && o.surface && view.world.w>0.f) {
         int part = int(round(abs(o.surface[2*surface.corner.x+1].z)*128.f))%16;
         float night = cityNight(view);
+        if (part==13) {
+            int is = int(round(abs(o.surface[2*surface.corner.x+1].z)*128.f))>>7;
+            if (is==5) shine = float3(1.f,.90f,.72f)*(.2f+4.f*night);
+            if (is==6) shine = float3(1.f,.018f,.006f)*(.15f+1.6f*night);
+            if (is==9) shine = surface.albedo*(.2f+1.2f*night);
+        }
         if (part==8 || part==9) shine = surface.albedo*(part==8 ? 2.5f : 1.2f)*(.09f+night);
-        if (part==2) shine = surface.albedo*finish.x*float3(int3(round(finish.y))>>int3(0,5,10)&31)*(view.world.w*(.27f+.73f*night)/31.f);
+        if (part==2) shine = surface.albedo*fmod(finish.x,64.f)*float3(int3(round(finish.y))>>int3(0,5,10)&31)*(view.world.w*(.27f+.73f*night)/31.f);
         if ((part==3 || part==15) && abs(normal.z)<.6f) {
             uint3 i = surface.corner;
             float2 uv = hit.triangle_barycentric_coord;
@@ -3096,6 +3102,24 @@ inline float2 trodden(float3 q, float seed, float across, bool turned, bool road
     return float2(1.f-.5f*path-.2f*feet,.03f*(1.f-feet)*(1.f-.4f*path)+lumps);
 }
 
+// What the glass before a shop shows of the street: the sky over the roofs across and their fronts below, and how much of it.
+// `turn` is the way the window faces, in 64ths of a circle.
+WHOLE inline float4 cityGlass(float3 q, float3 v, float turn, float px, constant CoreView &view) {
+    float a = (turn-1.f)*.0981748f;
+    float3 out = float3(cos(a),sin(a),0.f), d = reflect(-v,out);
+    float facing = saturate(dot(out,v));
+    float3 across = q+d*(13.f/max(.1f,facing));
+    float2 at = float2(dot(across.xy,float2(-out.y,out.x)),across.z);
+    float house = floor(at.x/11.f), die = cityDie(float2(house,7.f));
+    float2 cell = at/float2(2.7f,3.1f), g = abs(fract(cell)-.5f);
+    float panes = mix(step(g.x,.26f)*step(g.y,.28f),.29f,smoothstep(.2f,.7f,2.f*px));
+    float3 up = float3(d.xy,max(.04f,d.z));
+    float3 air = ASHEN_SOLAR ? coreDaySky(up,view) : mix(view.horizonAndFog.xyz,view.zenithAndTime.xyz,sqrt(saturate(d.z)));
+    float3 wall = air*mix(float3(.42f,.33f,.26f),float3(.34f,.36f,.37f),fract(die*31.f))*mix(1.f,.35f,panes);
+    if (at.y<0.f) wall = air*.2f;
+    return float4(mix(wall,air,smoothstep(-.3f,.3f,at.y-9.f-12.f*die)),.07f+.85f*pow(1.f-facing,5.f));
+}
+
 // What a town reads of a point.
 struct CityIn { float3 local, finish, albedo, worldPoint; float4 data; int masonry; float reflection; };
 
@@ -3115,96 +3139,57 @@ WHOLE inline void citySurface(CityIn in, constant CoreView &view, float3 n, floa
     base = in.albedo;
     if (part==2) {
         // A room behind glass brings its own light, worked out where it was built.
-        aglow = base*in.finish.x*float3(int3(round(in.finish.y))>>int3(0,5,10)&31)*(view.world.w*(.27f+.73f*night)/31.f);   // the eye is used to the street by day
+        float turn = floor(in.finish.x/64.f);
+        aglow = base*(in.finish.x-64.f*turn)*float3(int3(round(in.finish.y))>>int3(0,5,10)&31)*(view.world.w*(.27f+.73f*night)/31.f);   // the eye is used to the street by day
         crease = 0.f; rough = .7f;
+        if (turn>0.f) {
+            // Some daylight finds its way in, and the glass in front throws the street back.
+            float4 glass = cityGlass(q,v,turn,px,view);
+            if (ASHEN_SOLAR) aglow += base*coreDaySky(float3(0,0,1),view)*(.09f+.04f*n.z);
+            aglow = mix(aglow,glass.xyz,glass.w);
+        }
         return;
     }
     if (part==13) {
 #if ASHEN_SHINING
-        float beyond = abs(q.y)-(in.data.x>1.5f ? 6.f : 2.35f);
+        float beyond = abs(q.y)-in.data.x;
         float fall = smoothstep(-.44f,.45f,beyond)*exp(-max(0.f,beyond)*(q.y>0 ? .29f : .85f));
         float across = exp(-q.x*q.x*.93f)*(1.f-smoothstep(1.3f,2.f,abs(q.x)));
         base *= (q.y>0 ? float3(.46f,.38f,.29f) : float3(.36f,.009f,.003f))*night*fall*across;
         return;
 #endif
-        bool bus = in.data.x>1.5f, wagon = in.data.x==1.f;
-        float ax = abs(q.x), ay = abs(q.y), wheel = bus ? 3.65f : 1.45f;
-        float r = bus ? .5f : in.data.x>.5f ? .38f : .34f;
-        float hub = length(float2(ay-wheel,z-r))/r;
-        float belt = bus ? 1.20f : in.data.x>.5f ? 1.02f : .94f;
-        // A strip of sky between the buildings travels across the clear coat and glass.
-        float3 ray = reflected+.025f*in.worldPoint;
-        float az = atan2(reflected.x,reflected.y)*3.f+dot(ray.xy,float2(.61f,.39f));
-        float tower = cityDie(float2(floor(az),4.f));
-        float level = reflected.z+.05f*ray.z;
-        float gap = smoothstep(.12f,.18f,level-.65f*tower*tower);
-        float panes = step(.79f,fract(az*8.f))*step(.22f,fract(level*13.f));
-        float3 strip = mix(float3(.035f,.048f,.065f)+warm*night*.19f*panes,sky,gap);
-        if (ASHEN_DAY) strip = 0;
-        rough = ASHEN_DAY ? .14f : .21f;
-        base *= .55f+.45f*smoothstep(-.46f,.44f,n.z);
-        aglow = strip*(.078f+.49f*rim)+night*base*(.075f+.19f*saturate(n.z))*warm;
-        if (ax>.7f && hub<1.04f) {
-            float travel = in.data.z>0.f ? in.data.y : view.zenithAndTime.w*10.5f;
-            float angle = atan2(z-r,q.y-sign(q.y)*wheel)+travel/r;
-            float spoke = cos(7.f*angle+hub*1.3f);
-            float face = mix(step(.2f,spoke),.48f,smoothstep(.012f,.057f,px));
-            float alloy = hub<.16f || (hub>.565f && hub<.635f) ? .47f : .04f+.4f*face;
-            base = float3(hub<.64f ? alloy : .008f+.012f*step(.88f,hub));
-            aglow = base*(.13f+strip*.62f);
-            rough = hub<.64f ? .23f : .77f;
-            return;
+        // A car. Its shape is real, and each face says what it is made of, in the order of studio.motor.
+        int is = (in.masonry>>7)&31;
+        float3 strip = 0.f;
+        if (!ASHEN_DAY) {
+            // Where no ray looks around, a strip of sky between the buildings travels across the clear coat and glass.
+            float3 ray = reflected+.025f*in.worldPoint;
+            float az = atan2(reflected.x,reflected.y)*3.f+dot(ray.xy,float2(.61f,.39f));
+            float tower = cityDie(float2(floor(az),4.f));
+            float level = reflected.z+.05f*ray.z;
+            float panes = step(.79f,fract(az*8.f))*step(.22f,fract(level*13.f));
+            strip = mix(float3(.035f,.048f,.065f)+warm*night*.19f*panes,sky,smoothstep(.12f,.18f,level-.65f*tower*tower));
         }
-        if (in.data.x<0.f && z>1.49f) {
-            base = float3(.95f,.61f,.1f);
-            aglow = warm*(.3f+night);
-            return;
-        }
-        {
-            float t = (z-belt)/(wagon ? .59f : .42f);
-            float end = q.y>0.f ? 1.01f-.72f*t : wagon ? 2.13f-.27f*t : 1.54f-.62f*t;
-            float side = min(end-ay,abs(q.y+.16f)-.068f);
-            float seal = min(max(.71f-.083f*t-ax,side),min(t,1.f-t)*.42f);
-            if (bus) seal = min(min(z-belt,2.58f-z), max(ay-5.7f,1.52f*(abs(fract(q.y/1.52f)-.5f)-.047f)));
-            else seal = min(seal,.91f-ax);
-            float pane = saturate(.5f+seal/max(fwidth(seal),.0001f));
-            base = mix(base,float3(.006f,.012f,.019f),pane);
-            float3 glass = strip*(.23f+.41f*rim)+(bus ? warm*.44f*night : float3(0));
-            aglow = mix(aglow,!bus && seal<.028f ? glass*.12f : glass,pane);
-            rough = mix(rough,.145f,pane);
-            if (ASHEN_DAY && z>.29f) coat.x = mix(.043f,.13f,pane);
-        }
-        if (bus && z<1.16f && z>.8f) base = float3(.73f,.68f,.58f);
-        if (!bus && ax>.81f && abs(z-.85f)<.014f) base *= .18f;
-        if (!bus && ax>.88f && z<.94f) {
-            if (min(abs(q.y+.16f),abs(ay-1.1f))<.009f) base *= .19f;
-            if (min(abs(q.y+.93f),abs(q.y-.06f))<.102f && abs(z-.79f)<.021f) base = float3(.28f);
-            if (in.data.x<0.f && abs(z-.7f)<.064f) base = float3(.02f+.76f*step(.5f,fract((q.y+z)/.13f)));
-        }
-        if (z<.285f || (ax>.76f && hub<1.15f)) { base *= .11f; aglow *= .09f; }
-        if (ay>(bus ? 5.74f : 2.04f)) {
-            bool front = q.y>0.f;
-            float grille = max(ax-.41f-(z-.55f)*.24f,abs(z-.535f)-.145f);
-            if (front && grille<.015f) {
-                base = float3(grille>0.f ? .32f : .006f+.046f*step(.75f,fract(z*31.f)));
-                aglow = strip*(grille>0.f ? .32f : .024f);
-            }
-            if (abs(z-.391f)<.012f || (z<.354f && ax<.69f)) base = float3(.018f);
-            float2 lens = float2(ax-(bus ? .94f : .63f),z-(front ? .6f : .68f)-.19f*(ax-.6f));
-            float edge = max(abs(lens.x)-.173f,abs(lens.y)-.059f);
-            if (edge<.017f) {
-                base = front ? float3(.087f,.11f,.14f) : float3(.42f,.005f,.002f);
-                if (edge>0.f) base = float3(.009f);
-            }
-            float led = min(abs(edge+.014f),length(float2(abs(lens.x)-.078f,lens.y))*.38f);
-            float lamp = mix(1.f-smoothstep(.006f,.02f,led),.53f,smoothstep(.003f,.04f,px));
-            lamp *= 1.f-smoothstep(.0f,.019f+min(.21f,.52f*px),edge);
+        if (is==5 || is==6 || is==7) {
+            aglow = is==5 ? float3(1.f,.90f,.72f)*(.5f+night*11.f) : is==6 ? float3(1.f,.018f,.006f)*(.35f+night*3.2f) : float3(1.f,.3f,.02f)*(.3f+night*3.f);
             // A subpixel headlamp should leave a streak in the wet road without scattered hot pixels.
-            if (view.viewportAndFlags.w<0.f) lamp *= .27f+.73f/(1.f+12.f*px);
-            aglow += lamp*(front ? float3(1,.90f,.72f)*(.84f+night*10.f) : float3(1,.018f,.006f)*(.55f+night*3.f));
-            if (ax<.235f && abs(z-.438f)<.065f) base = float3(.71f,.69f,.62f);
-            if (bus && front && z>2.62f && ax<.91f) aglow += float3(1,.48f,.08f);
+            if (view.viewportAndFlags.w<0.f) aglow *= .27f+.73f/(1.f+12.f*px);
+            rough = .3f;
+            return;
         }
+        if (is==9) { aglow = base*(.3f+1.6f*night); rough = .4f; return; }
+        float shine = is==0 ? .055f : is==1 ? .12f : is==2 ? .5f*max3(base.r,base.g,base.b) : is==8 ? .03f : 0.f;
+        rough = is==0 ? .12f : is==1 ? .06f : is==2 ? .22f : is==3 ? .85f : is==8 ? .35f : .6f;
+        if (is==2) base *= .45f;
+        // The road throws dust and spray at what is low.
+        float low = (1.f-smoothstep(.12f,.62f,z+.15f*coreGrain(q*3.1f)))*(is==1 ? .3f : 1.f);
+        base = mix(base,float3(.075f,.068f,.06f)*(.7f+.6f*coreGrain(q*9.f)),(is==0 || is==8 ? .24f : .05f)*low);
+        shine *= 1.f-.7f*low;
+        rough = mix(rough,.8f,.55f*low);
+        // A clear coat mirrors little from above and nearly all at a slant.
+        if (ASHEN_DAY && shine>.005f) coat.x = (shine+(is==2 ? .3f : .72f)*(1.f-.8f*low)*rim*sqrt(rim))/(1.f+2.3f*rim);
+        aglow = strip*shine*(1.2f+6.f*rim);
+        if (!ASHEN_SOLAR) aglow += night*base*(.075f+.19f*saturate(n.z))*warm;
         return;
     }
     float grain = coreGrain(q*2.1f), patch = coreGrain(q*.146f);
@@ -3919,7 +3904,7 @@ __attribute__((noinline)) static CityLook cityLook(CityIn in, constant CoreView 
     float3 topcoat = 0;
     citySurface(in,view,n,v,base,aglow,roughness,crease,topcoat);
     if (topcoat.z>=1.f) { in.reflection = topcoat.z-1.f; topcoat.z = 0.f; }      // a wet road says how much it mirrors
-    int recipeID = (in.masonry>>7)&31;
+    int recipeID = (in.masonry&15)==13 ? 0 : (in.masonry>>7)&31;     // a car says something else there
     if (recipeID==31) {
         float3 water = in.local*float3(1.2f,6.f,1.f)+view.zenithAndTime.w*.43f;
         n = reliefNormal(n,px,py,slope(.026f*coreGrain(water)+.009f*coreGrain(water*3.f)));

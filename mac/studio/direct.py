@@ -686,8 +686,9 @@ class Stage:
         return host
 
     def car(self, pos=(0,0,0), color=None, *, kind="car", heading=0, along=None, curve=False, name=None, tag=0):
-        """A car, taxi, van or bus facing -Y. Along takes points after pos, reached over the shot.
-        It turns into the bends with curve=True. The lane stays free. Lamps come on with the city."""
+        """A car facing -Y. Its kind is car, taxi, hatch, sports, suv, estate, saloon, van, bus or a row of your own:
+        s.car(kind={"like":"saloon","length":5.2,"height":1.3,"lamps":"round"}). Describe car sports shows every field.
+        Along takes points after pos, reached over the shot. It turns into the bends with curve=True. The lane stays free. Lamps come on with the city."""
         from .traffic import motor, wheel
         from .ways import go, path, check
         road,metres = [pos],0
@@ -697,9 +698,12 @@ class Stage:
             road,far,_,_ = path(way,pos)
             pos,heading = go(way,pos,self.u,1)
             metres = self.u*far[-1]
-        color = color or ("#ffb52e" if kind=="taxi" else "#40546a")
-        self.add(motor(kind),color,pos,rot=(0,0,heading),name=name,tag=tag)
-        car = wheel(self.scene,-1,kind,metres,road)
+        color = color or ("#f0a51e" if kind=="taxi" else "#40546a")
+        self.add(motor(kind,.22)[1],color,pos,rot=(0,0,heading),name=name,tag=tag)
+        self.scene.pixels = getattr(self,"pixels",1080)
+        key,first = next(reversed(self.meshes)),len(self.scene.objects)
+        car = wheel(self.scene,first-1,kind,metres,road,self.view.eye,self.view.fov)
+        for j,part in enumerate(self.scene.objects[first:]): self.meshes[f"{key}.part{j}"] = part.mesh
         car.moving = along is not None
         return car
 
@@ -747,7 +751,8 @@ class Stage:
         if mesh.land: one.mesh = self.meshes[key] = mesh.land
         host = self.add(mesh,pos=pos,name=name,tag=tag)
         first = len(self.scene.objects)
-        drive(self.scene,host,self.t,next(reversed(self.meshes)),seed,self.view.eye,self.view.fov)
+        self.scene.pixels = pixels
+        drive(self.scene,host,self.t,next(reversed(self.meshes)),seed,self.view.eye,self.view.fov,pixels)
         # Keep names in draw order so a camera can focus on what comes after the city.
         for part in self.scene.objects[first:]:
             if part.known_as in self.meshes:

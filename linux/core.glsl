@@ -1094,94 +1094,43 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
     base = vAlbedo;
     if (part == 2) {
         // A room behind glass brings its own light, worked out where it was built.
-        aglow = base*vFinish.x*vec3((ivec3(round(vFinish.y))>>ivec3(0,5,10))&31)*(view.daylight.z*(.27+.73*night)/31.0);
+        aglow = base*mod(vFinish.x,64.0)*vec3((ivec3(round(vFinish.y))>>ivec3(0,5,10))&31)*(view.daylight.z*(.27+.73*night)/31.0);
         crease = 0.0; rough = .7;
         return;
     }
     if (part == VEHICLE) {
         if (shining == 1) {
-            float beyond = abs(q.y)-(vData.x > 1.5 ? 6.0 : 2.35);
+            float beyond = abs(q.y)-vData.x;
             float fall = smoothstep(-.44, .45, beyond)*exp(-max(0.0, beyond)*(q.y > 0 ? .29 : .85));
             float across = exp(-q.x*q.x*.93)*(1.0-smoothstep(1.3, 2.0, abs(q.x)));
             base *= (q.y > 0 ? vec3(.46, .38, .29) : vec3(.36, .009, .003))*night*fall*across;
             return;
         }
-        bool bus = vData.x>1.5, wagon = vData.x==1.0;
-        float ax = abs(q.x), ay = abs(q.y), wheel = bus ? 3.65 : 1.45;
-        float r = bus ? .5 : vData.x>.5 ? .38 : .34;
-        float hub = length(vec2(ay-wheel,z-r))/r;
-        float belt = bus ? 1.20 : vData.x>.5 ? 1.02 : .94;
+        // A car. Its shape is real, and each face says what it is made of, in the order of studio.motor.
+        int is = (code>>7)&31;
         // A strip of sky between the buildings travels across the clear coat and glass.
         vec3 ray = reflected+.025*(vCameraPoint+view.cameraOrigin.xyz);
         float az = atan(reflected.x,reflected.y)*3.0+dot(ray.xy,vec2(.61,.39));
         float tower = cityDie(vec2(floor(az),4.0));
         float level = reflected.z+.05*ray.z;
-        float gap = smoothstep(.12,.18,level-.65*tower*tower);
         float panes = step(.79,fract(az*8.0))*step(.22,fract(level*13.0));
-        vec3 strip = mix(vec3(.035,.048,.065)+warm*night*.19*panes,sky,gap);
-        rough = .21;
-        base *= .55+.45*smoothstep(-.46,.44,n.z);
-        aglow = strip*(.078+.49*rim)+night*base*(.075+.19*saturate(n.z))*warm;
-        if (ax>.7 && hub<1.04) {
-            float travel = vData.z>0.0 ? vData.y : view.zenithAndTime.w*10.5;
-            float angle = atan(z-r,q.y-sign(q.y)*wheel)+travel/r;
-            float spoke = cos(7.0*angle+hub*1.3);
-            float face = mix(step(.2,spoke),.48,smoothstep(.012,.057,px));
-            float alloy = hub<.16 || (hub>.565 && hub<.635) ? .47 : .04+.4*face;
-            base = vec3(hub<.64 ? alloy : .008+.012*step(.88,hub));
-            aglow = base*(.13+strip*.62);
-            rough = hub<.64 ? .23 : .77;
-            return;
-        }
-        if (vData.x<0.0 && z>1.49) {
-            base = vec3(.95,.61,.1);
-            aglow = warm*(.3+night);
-            return;
-        }
-        if (z>belt && z<(bus ? 2.58 : wagon ? 1.61 : 1.36)) {
-            float t = (z-belt)/(wagon ? .59 : .42);
-            float end = q.y>0.0 ? 1.01-.72*t : wagon ? 2.13-.27*t : 1.54-.62*t;
-            float side = min(end-ay,abs(q.y+.16)-.068);
-            float seal = min(max(.71-.083*t-ax,side),min(t,1.0-t)*.42);
-            bool window = bus ? ay>5.7 || abs(fract(q.y/1.52)-.5)>.047 : ax<.91 && seal>0.0;
-            if (window) {
-                base = vec3(.006,.012,.019);
-                aglow = strip*(.23+.41*rim)+(bus ? warm*.44*night : vec3(0));
-                rough = .145;
-                if (!bus && seal<.028) aglow *= .12;
-            }
-        }
-        if (bus && z<1.16 && z>.8) base = vec3(.73,.68,.58);
-        if (!bus && ax>.81 && abs(z-.85)<.014) base *= .18;
-        if (!bus && ax>.88 && z<.94) {
-            if (min(abs(q.y+.16),abs(ay-1.1))<.009) base *= .19;
-            if (min(abs(q.y+.93),abs(q.y-.06))<.102 && abs(z-.79)<.021) base = vec3(.28);
-            if (vData.x<0.0 && abs(z-.7)<.064) base = vec3(.02+.76*step(.5,fract((q.y+z)/.13)));
-        }
-        if (z<.285 || (ax>.76 && hub<1.15)) { base *= .11; aglow *= .09; }
-        if (ay>(bus ? 5.74 : 2.04)) {
-            bool front = q.y>0.0;
-            float grille = max(ax-.41-(z-.55)*.24,abs(z-.535)-.145);
-            if (front && grille<.015) {
-                base = vec3(grille>0.0 ? .32 : .006+.046*step(.75,fract(z*31.0)));
-                aglow = strip*(grille>0.0 ? .32 : .024);
-            }
-            if (abs(z-.391)<.012 || (z<.354 && ax<.69)) base = vec3(.018);
-            vec2 lens = vec2(ax-(bus ? .94 : .63),z-(front ? .6 : .68)-.19*(ax-.6));
-            float edge = max(abs(lens.x)-.173,abs(lens.y)-.059);
-            if (edge<.017) {
-                base = front ? vec3(.087,.11,.14) : vec3(.42,.005,.002);
-                if (edge>0.0) base = vec3(.009);
-            }
-            float led = min(abs(edge+.014),length(vec2(abs(lens.x)-.078,lens.y))*.38);
-            float lamp = mix(1.0-smoothstep(.006,.02,led),.53,smoothstep(.003,.04,px));
-            lamp *= 1.0-smoothstep(.0,.019+min(.21,.52*px),edge);
+        vec3 strip = mix(vec3(.035,.048,.065)+warm*night*.19*panes,sky,smoothstep(.12,.18,level-.65*tower*tower));
+        if (is==5 || is==6 || is==7) {
+            aglow = is==5 ? vec3(1,.90,.72)*(.5+night*11.0) : is==6 ? vec3(1,.018,.006)*(.35+night*3.2) : vec3(1,.3,.02)*(.3+night*3.0);
             // A subpixel headlamp should leave a streak in the wet road without scattered hot pixels.
-            if (view.viewportAndFlags.w<0.0) lamp *= .27+.73/(1.0+12.0*px);
-            aglow += lamp*(front ? vec3(1,.90,.72)*(.84+night*10.0) : vec3(1,.018,.006)*(.55+night*3.0));
-            if (ax<.235 && abs(z-.438)<.065) base = vec3(.71,.69,.62);
-            if (bus && front && z>2.62 && ax<.91) aglow += vec3(1,.48,.08);
+            if (view.viewportAndFlags.w<0.0) aglow *= .27+.73/(1.0+12.0*px);
+            rough = .3;
+            return;
         }
+        if (is==9) { aglow = base*(.3+1.6*night); rough = .4; return; }
+        float gloss = is==0 ? .055 : is==1 ? .12 : is==2 ? .5*max(base.r,max(base.g,base.b)) : is==8 ? .03 : 0.0;
+        rough = is==0 ? .12 : is==1 ? .06 : is==2 ? .22 : is==3 ? .85 : is==8 ? .35 : .6;
+        if (is==2) base *= .45;
+        // The road throws dust and spray at what is low.
+        float low = (1.0-smoothstep(.12,.62,z+.15*coreGrain(q*3.1)))*(is==1 ? .3 : 1.0);
+        base = mix(base,vec3(.075,.068,.06)*(.7+.6*coreGrain(q*9.0)),(is==0 || is==8 ? .24 : .05)*low);
+        rough = mix(rough,.8,.55*low);
+        aglow = strip*gloss*(1.0-.7*low)*(1.2+6.0*rim)+night*base*(.075+.19*saturate(n.z))*warm;
         return;
     }
     float grain = coreGrain(q*2.1), mottle = coreGrain(q*.146);
@@ -1500,7 +1449,7 @@ void main() {
     citySurface(n, v, base, aglow, roughness, crease, mirrors, still);
     bool road = (int(round(vFinish.z*128.0)) & 15) == 0;
     int masonry = int(round(abs(vData.w)*128.0));
-    int id = (masonry>>7)&31;
+    int id = (masonry&15)==13 ? 0 : (masonry>>7)&31;       // a car says something else there
     if (id>0 && id<30 && (masonry&15)!=3 && footprint<.14) {
         if (id==29) id = int(vFinish.x);
         Matter skin = coreMatter(pieces,curves,id,vLocal,footprint,n.z,0.,climate,-1.);
