@@ -2,7 +2,7 @@
 
 [Agent workflow](AGENTS.md) · [Shot reference](STUDIO.md) · [Pictures to figures](PICTURES.md) · [Sculpting](SCULPTING.md) · [Export](#open-it-somewhere-else)
 
-Give Ashen a `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` or `.ply` file from Blender, Maya, 3ds Max, Cinema 4D, a scan, a 3D printing site or a store. It reads the meshes, pictures, bones, clips and face shapes itself. Nothing else needs to be installed and nothing is uploaded. If you can choose, take `.glb`: one file holds everything.
+Use a local `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` or `.ply`. Prefer a `.glb` with embedded textures. Keep external files beside the model.
 
 ## One command
 
@@ -10,7 +10,9 @@ Give Ashen a `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` or `.ply` file from Blender
 ./run.sh agent bring robot.glb
 ```
 
-Look at the sheet in `look`: the model from four sides, then in each of its clips. When `ready` is true, run `next` to film it.
+Replace `robot.glb` with the file path. Check `missing` first. If pictures are missing, use [change](#pictures) to locate them. At this step `next` accepts the model without them.
+
+Open `look` to check the model from four sides, then in each of its clips. Check `size_m` and orientation. When `ready` is true, `next` renders the sample scene. For a custom shot use `use.json` or `use.python` with the saved `model` name, then [board and verify](STUDIO.md#from-a-sentence-to-a-movie).
 
 | Field | What it holds |
 | --- | --- |
@@ -22,9 +24,9 @@ Look at the sheet in `look`: the model from four sides, then in each of its clip
 | `materials` | Which picture went where, by material |
 | `notes` | Anything in the file that Ashen left out |
 
-The model is kept under its file name in `takes/models/` and opens at once from then on. Run `bring` with its name for the same answer again, or with the file after you exported a new version.
+The returned `model` names the copy in `takes/models/`. Run `bring` with its name for the same answer again, or with the file after you exported a new version.
 
-When a newer Ashen, or one on another kind of computer, reads glTF and GLB files in a better way, a model is read again by itself the next time it is used. That takes its original file, unchanged and in the same place. Without the file the model still opens as it was kept.
+Keep the original glTF or GLB unchanged at the same path. Ashen can reread it when the importer changes. Without it, Ashen uses the saved copy.
 
 On Linux, import files and change settings with the [local launcher](LINUX.md#import-a-model). For MCP and `agent call`, use the saved name in place of the path.
 
@@ -60,7 +62,7 @@ Send only what changes. `null` takes a setting back.
 
 ## Use it in a scene
 
-In JSON a model is one object.
+Use the saved model name and actual clip, shape and bone names. In this JSON fragment `floor` is an existing material.
 
 ```json
 "robot": {"shape": "model", "model": "robot", "material": "floor", "position": [0, 0, 0], "rotation": [0, 0, 30],
@@ -85,25 +87,18 @@ s.model("robot", places, heading=angles)                 # N places make a crowd
 
 ## Size and speed
 
-Bones, face shapes and pictures run on the GPU, so big models play as easily as small ones. Measured on an M5 Max with 128 GB:
-
-| Model | Result |
-| --- | --- |
-| 157,000 triangles, 56 bones, sixteen 2K pictures | On the sheet in 3 s. A four-second film at 1080p60 took 1.4 s. |
-| 20 million triangles with 8K pictures | From file to sheet in 9 s with 8 GB of memory |
-| 20 million triangles without pictures, on a Mac busy with other work | From file to sheet in 3 s as `.glb`, 10 s as `.ply`, 19 s as `.obj` and 22 s as `.stl`, with up to 8 GB of memory |
-| Six models with 36 million triangles, up to 120 bones each | A two-second film at 1080p60 with `--quality film` took 7.3 s and 4.8 GB |
+Check `polygons` and `size_m` after import. Use `./run.sh agent board SCENE` with the saved scene ID to check framing through the clip. Large models need more memory, especially with large textures.
 
 The limit of 750,000 triangles for JSON scenes does not count models.
 
 ## Open it somewhere else
 
 ```bash
-./run.sh agent export sam
-./run.sh agent export sam --format usdz --move wave
+./run.sh agent export traveler
+./run.sh agent export traveler --format usdz --move wave
 ```
 
-Give the name of a sculpture, a figure from pictures, a model or a scene, a saved revision or a `.json` file. The answer holds the path of the file in `takes/exports/`, its size, triangles, bones and clips, and one sentence in `left_behind` for each thing that had to stay. The same export again takes the place of its file. Anything else, or a file you changed, is kept, and the new one gets the move, the triangles or a number in its name.
+`traveler` is a [sample sculpture](examples/sculptures/traveler/sculpture.json). Substitute the name of a sculpture, a figure from pictures, a model or a scene, a saved revision or a `.json` file. The answer holds the path of the file in `takes/exports/`, its size, triangles, bones and clips, and one sentence in `left_behind` for each thing that had to stay. The same export again takes the place of its file. Anything else, or a file you changed, is kept, and the new one gets the move, the triangles or a number in its name.
 
 | File | Opens in | Moves |
 | --- | --- | --- |
@@ -113,27 +108,17 @@ Give the name of a sculpture, a figure from pictures, a model or a scene, a save
 | What you export | What comes along |
 | --- | --- |
 | A sculpture | Its shape, colors, roughness and metal in pictures, its hair as strands, its bones, and moves such as walk, wave and fly |
-| A figure from pictures | Its shape and its pictures with the light they were taken in, its bones and moves |
+| A figure from pictures | Its shape, pictures, bones, moves and animated coat or skirt where present |
 | A model | The meshes, pictures, bones, clips and face shapes it came with. A material made to ignore light still does, and holes and picture edges stay as they were set. |
-| A scene | Everything in it, moving as it does there, in one clip. [Groups](STUDIO.md#copies-and-groups) stay groups, and copies share one shape. A screen keeps the picture and the glow it starts with. A `.glb` also holds its cameras and their flights. |
+| A scene | One clip for supported motion. Check `left_behind` for still poses and omissions. [Groups](STUDIO.md#copies-and-groups) stay groups, and copies share one shape. A screen keeps the picture and the glow it starts with. A `.glb` also holds its cameras and their flights. |
 
 - Walk and run stay on the spot, as game engines expect. `metres_per_second` says how fast to move the figure so that its feet do not slide. In a scene it covers the ground itself.
 - Export trims a sculpture or figure to about 100,000 triangles, with as many again for hair. The fine shape stays in a picture. Choose 500 to 20,000,000 with `--triangles 30000`, or take every triangle and strand with `--full`.
 - Skin closed in under clothes is left out, so it can’t come through them when the person moves. To take the clothes off or change them in another program, use `--full`, which keeps it.
 - If two things share a name, say which with `--kind sculpture`, `figure`, `model` or `scene`.
-- Over MCP call `ashen_export` with `{"name": "sam", "format": "usdz"}`.
+- Over MCP call `ashen_export` with `{"name": "traveler", "format": "usdz"}`.
 
-| On an M5 Max | `.glb` | `.usdz` | Time |
-| --- | --- | --- | --- |
-| A sculpted person, 200,000 of 8.4 million triangles | 15 MB | 19 MB | 40 s |
-| The same with `--full` | 415 MB | 589 MB | 2 min |
-| A dragon, 100,000 of 10 million triangles | 17 MB | 19 MB | 80 s |
-| The fox from a picture, 100,000 triangles | 7 MB | 9 MB | 16 s |
-| A scene of simple shapes | under 1 MB | under 1 MB | under 1 s |
-
-The person needs up to 10 GB of memory while the file is made, the dragon 14 GB.
-
-What stays here:
+### What stays in Ashen
 
 - Light inside skin, pores, the shine of hair, brushed lines on metal and your own Metal shaders. Other programs draw the plain surface.
 - The sun, the sky, lamps, sparks, smoke, dust and spray.

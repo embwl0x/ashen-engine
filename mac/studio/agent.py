@@ -649,7 +649,7 @@ def serve(*, backend=None):
 
 def offered(backend):
     """The actions that work here. A backend without the Mac's renderer leaves some out."""
-    return {k: v for k, v in ACTIONS.items() if not backend or k != "bring" and (backend.films or k != "film") and (getattr(backend, "sculptures", False) or k != "sculpt")}
+    return {k: v for k, v in ACTIONS.items() if not backend or (getattr(backend, "models", False) or k != "bring") and (backend.films or k != "film") and (getattr(backend, "sculptures", False) or k != "sculpt")}
 
 
 def members(spec):

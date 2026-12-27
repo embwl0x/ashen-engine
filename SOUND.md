@@ -2,11 +2,12 @@
 
 [Hear the theme](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-sound/Ashen-Theme.wav) · [Watch the scored Bridge flight](https://github.com/embwl0x/ashen-engine/releases/download/mac-studio-sound/Bridge-Scored-1080p60.mp4) · [Recreate the flight](MAC.md#score-the-flight)
 
-Run from the checkout root. Ashen synthesizes music and effects locally at 48 kHz stereo. No samples, network calls or keys are needed. Use `./run.sh agent capabilities` to see the available soundtracks, voices, cues and audio tools under `sound`.
+Run from the engine root. Ashen makes stereo music and effects locally at 48 kHz. Check `sound` in `./run.sh agent capabilities`. `voices` lists instruments. For speech check `dialogue` and the [system voices](#dialogue-and-room-sound).
 
 | Goal | Command |
 | --- | --- |
 | Render a new film with music and accents | `./run.sh agent render halo --soundtrack auto` |
+| Hear a street without music | `./run.sh shot examples/arcade.py render --soundtrack effects` after reviewing the script |
 | Match sound to a character's footsteps | `./run.sh agent render arrival --footsteps` |
 | Walk from stone onto a rug with music and a spoken line | `./run.sh agent call < examples/foley.request.json` |
 | Score a speaking portrait | `./run.sh agent render examples/dialogue.json --mix @examples/dialogue.mix.json --size draft --fps 24` |
@@ -16,7 +17,7 @@ Run from the checkout root. Ashen synthesizes music and effects locally at 48 kH
 | Recreate the Astra soundtrack | `./run.sh agent sound 17.5 --soundtrack astra` |
 | Score the original eight-second Bridge flight | `./run.sh agent score /path/to/bridge.mp4 --mix @examples/bridge_sound.json` |
 
-Everything here works with the standard Mac setup. WAVs use 16-bit PCM. For movies the engine mixes in floating point and encodes AAC at 320 kb/s with the Mac's own encoder. Linux uses the FFmpeg that comes with its setup.
+WAVs use 16-bit PCM. For movies the engine mixes in floating point and encodes AAC at 320 kb/s with the Mac's own encoder. Linux uses the FFmpeg that comes with its setup.
 
 Use the returned `file`. Each run creates a fresh take. The `receipt` keeps the full cue sheet and detected accents under `sound` or `plan.sound`. Replies summarize long lists. Use `--dry-run` to check timings and options before export. Cut detection runs during production.
 
@@ -86,7 +87,13 @@ Give a word, combine words or fill in just the fields you care about. The first 
 | `effects` | Scene sound, cues, parts, speech and clips without a score |
 | `off` | Silence, including Python shots with a score. Omit all other audio options. |
 
-A shot without sound settings is silent unless its world adds wind or rain. For rain or wind alone use `--soundtrack effects` without a cue. Ashen adds them as it draws, so they can be missing from a dry run. With `--soundtrack auto` or any soundtrack except `off`, the camera hears passing vehicles, distant traffic, nearby steps, crowd voices, breaking surf and falls, with more wind above the street. When a Python crowd grows or shrinks, each person is heard by number for as long as they are there. Check `plan.sound.cues` in a dry run, set `--effects` for the whole layer or give a cue of the same kind to replace it (zero gain silences it), including `wind` and `rain`. By default `score` uses `auto` and `sound` uses `cinematic`. Giving parts, cues, dialogue or clips alone selects `effects`. Name a soundtrack to play music with them. Set `--music` and `--effects` from 0 to 2. Both default to 1.
+### Sound from the scene
+
+Use `./run.sh agent render metropolis --soundtrack effects` for street sound without music. Give `--soundtrack auto` for music too. An explicit soundtrack other than `off` lets the renderer follow passing vehicles, distant traffic, crowds, nearby steps, surf and waterfalls. An explicit cue of the same kind replaces that layer. Use gain 0 to mute it.
+
+Wind and rain can sound even without flags. They come from the drawn frames and may be absent from a dry run. Use `--soundtrack off` alone for silence. In [film.json](FILMS.md#write-the-list) use `"sound":false` for silence. There `"sound":{"soundtrack":"off"}` still allows shot cues and dialogue.
+
+`score` defaults to `auto` and `sound` to `cinematic`. Parts, cues, dialogue or clips alone select `effects`. Name a soundtrack for music with them. Set `--music` and `--effects` from 0 to 2. Both default to 1.
 
 ### Give the film its own theme
 
@@ -102,7 +109,7 @@ Use `./run.sh agent describe soundtrack` for fields. A named row and a custom sc
 - `key` takes a note such as C or Bb, or 0 to 11 starting at C. Set `mode` to `minor`, `major`, `phrygian`, `locrian`, `harmonic minor`, `whole tone`, `hollow fifths` or rising semitones from 0 through 11 starting at 0.
 - `tempo` is beats per minute, 25 to 240. `metre` is beats per bar, 1 to 12.
 - Set `tension`, `weight`, `warmth`, `dirt`, `space`, `motion` and `light` from 0 to 1. They shape intervals, bass level, softness, drive, hall size, rhythm and brightness.
-- `roles` replaces the players. Each takes a `voice` and a `role`. Choose `drone`, `held` chords, `pulse`, `broken` chords, `motif`, `toll`, `swell` into the next bar or `beat`. Set `register` to a MIDI note near the desired pitch, `gain` for level or `count` for evenly spaced accents per bar on beat, pulse or broken chords.
+- `roles` replaces the players with 1 to 12 entries. Each takes a `voice` and a `role`. Choose `drone`, `held` chords, `pulse`, `broken` chords, `motif`, `toll`, `swell` into the next bar or `beat`. Set `register` to a MIDI note from 24 to 96, `gain` from 0 to 3 or `count` from 1 to 24 for evenly spaced accents per bar on beat, pulse or broken chords.
 
 ```json
 {
@@ -135,7 +142,7 @@ Pass an inline JSON object or `--mix @file.json`. CLI flags replace matching fie
 }
 ```
 
-Repeat `--cue seconds:kind[:gain]` for simple placements. Choose from 21 cues.
+Repeat `--cue seconds:kind[:gain]` for simple placements. The 21 cue kinds take these controls.
 
 | Family | Kinds |
 | --- | --- |
@@ -148,6 +155,14 @@ Repeat `--cue seconds:kind[:gain]` for simple placements. Choose from 21 cues.
 - Shape sounds with `duration` (0.02–12), `gain` (0–3), `attack`, `release`, `pan` and `end_pan` (−1 left to 1 right). Use `pitch` in semitones (−24 to 24) for pitched components. Sounds that reach past the start or the end of the film fade there.
 - For `tone` and `laser`, use `wave` (`sine`, `triangle`, `square`, `saw`), `hz` and `end_hz` (20–12000) to sweep the pitch. On `noise`, the frequencies set the filter band.
 - Set `count` and `every` to repeat a cue up to 128 times. Allow up to 128 cue entries and 512 placements including repeats, besides the footsteps and impacts the engine adds. Every placement must precede the end.
+
+### Move a sound past the camera
+
+```sh
+./run.sh agent sound 3 --mix '{"cues":[{"kind":"flyby","at":1.5,"duration":2,"path":[[-1,0.2,-1,12,1.1],[0,1,0,2,1],[1,0.2,1,12,0.9]]}]}'
+```
+
+Give up to 64 keys in increasing time order. Each holds seconds relative to `at` (−12 to 12), level (0 to 1), pan (−1 to 1), distance in metres and pitch ratio (0.5 to 1.5). A flyby with a path starts at its first key. In a film, shot `speed` retimes the path with the cue.
 
 ## Compose a theme
 

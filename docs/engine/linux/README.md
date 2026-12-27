@@ -1,26 +1,24 @@
-# Ashen Engine for Linux
+# Ashen for Linux
 
-This folder is the extracted engine. It draws through OpenGL without a display, on a GPU or on the CPU alone. Install the [system packages and uv](LINUX.md#set-up), then run:
+This is the engine folder. Give its path and your film idea to a local agent with [AGENTS.md](AGENTS.md). OpenGL works without a display, even on CPU.
+
+Install [system packages and uv](LINUX.md#set-up) first. Check the ARM64 build tools, C++ compiler for cloth, sculpting and places, and eSpeak NG for spoken lines.
 
 ```sh
 ./run.sh setup
-./run.sh agent preview start --quality film
+./run.sh agent capabilities
+./run.sh agent preview start --size draft
 ```
 
-Open the PNG at `file`. The first setup downloads Python and the locked dependencies, FFmpeg included.
+Setup downloads Python and locked packages including FFmpeg. Check the device, open `file` and read `receipt`. Keep this folder for revisions.
 
-Give `AGENTS.md` to an agent, or try the scenes yourself:
+- [Start a film](AGENTS.md#first-picture) · `./run.sh agent board metropolis` shows six moments. Film is the default. [High](LINUX.md#quality) adds screen-space light.
+- [Places from pictures](PICTURES.md#a-whole-picture-as-a-place) · `./run.sh agent bring citadel`. Outline foreground objects in your own pictures. Figures from pictures need a Mac.
+- [Models](LINUX.md#import-a-model) · `./run.sh agent bring FILE.glb`. [Sculpting](SCULPTING.md) · `./run.sh agent sculpt NAME --start traveler`.
+- [Other ideas](FEATURES.md) · [Linux limits](LINUX.md#what-differs-from-the-mac) · [Optional CUDA](gpu/README.md)
 
-```sh
-./run.sh agent render reverse --quality film
-./run.sh agent preview glass --quality high
-./run.sh shot examples/observatory.py render --quality film --size full
-```
+Linux, CUDA, places from pictures and speech by [nirzaf](https://github.com/nirzaf). Movie colour and X11 support by [qxp1X](https://github.com/qxp1X). Sculpting and stroke colour by [ptyll](https://github.com/ptyll).
 
-`film` gives the same look as the Mac's Film quality. `high` adds reflections, see-through glass and bounced light from what is on screen. `LINUX.md` has [the qualities and their times](LINUX.md#quality) and [what differs from the Mac](LINUX.md#what-differs-from-the-mac). `STUDIO.md` covers scenes, Python shots and MCP. For [model import](LINUX.md#import-a-model), check for `"models": true` in `./run.sh agent capabilities`. Places from a picture and [sculpting](https://github.com/embwl0x/ashen-engine/blob/main/SCULPTING.md) work here. Figures from pictures need a Mac.
+The original Bridge flight needs terrain and textures from the [full repository](https://github.com/embwl0x/ashen-engine).
 
-Movie color and X11 support by [qxp1X](https://github.com/qxp1X). Sculpting by [ptyll](https://github.com/ptyll).
-
-This package has everything but the original Bridge flight, whose terrain and textures are in the [full repository](https://github.com/embwl0x/ashen-engine).
-
-`LICENSE` and `NOTICE` cover this version. Based on Ashen Engine by Nick, copyright 2026. Linux and CUDA rendering by [nirzaf](https://github.com/nirzaf). See the LICENSE.txt, NOTICE and NOTICES.md files under Ashen Core and Ashen Bridge for credits and terms.
+`LICENSE` and `NOTICE` cover this version. Based on Ashen Engine by Nick, copyright 2026. See the LICENSE.txt, NOTICE and NOTICES.md files under Ashen Core and Ashen Bridge for credits and terms.

@@ -1,54 +1,34 @@
-# Ashen on Apple Silicon
+# Ashen · Studio City
 
-Work from the root of [Ashen](https://github.com/embwl0x/ashen-engine). [Setup](ONBOARDING.md) · [Feature index](FEATURES.md) · [Reference](STUDIO.md) · [Troubleshooting](MAC.md#troubleshooting)
+Make the film the user asked for. Choose missing details unless a decision blocks the shot. Work from the folder with `run.sh`. Keep originals and takes local unless asked to share. Review Python and local imports before execution, even for dry runs.
+
+Reuse the user's engine (often `~/Ashen` on Mac). For a new install use [Mac setup](ONBOARDING.md) (ZIP for a terminal) or [Linux setup](https://github.com/embwl0x/ashen-engine/blob/main/LINUX.md) (local `LINUX.md`). Bridge needs the full repository. [Windows](https://github.com/embwl0x/ashen-engine/blob/main/WINDOWS.md) uses separate kits. Check `./run.sh agent capabilities`. Offer an update if the reply includes `update`. For setup alone, show one verified preview, folder, device and limits, then ask “What would you like to see?”
 
 ## First picture
 
-For a new brief on a ready checkout, choose the missing details. Ask only if a decision blocks the shot.
+Commands below follow `./run.sh`. Use the closest starting point. Names are editable examples.
 
-1. Run `./run.sh agent describe object bottle` with the shape you want. It gives size, defaults and two small shots framed for it. Ask for several together with `./run.sh agent describe bottle,s.floor,s.light`. Try `describe s` for all calls, `describe camera.focus` for a field or `describe "how do I make letters glow"`.
-2. Adapt the returned `json` into `takes/idea.json` or `python` into `takes/idea.py`. Metres, Z up, front toward −Y, angles in degrees. Time `t` is seconds, `s.u` goes from 0 to 1. Review Python before running it, including dry runs.
-3. Draw and open the returned `file`. For a first look at a built-in, try `./run.sh agent preview start --size draft`.
+| Wish | Start |
+| --- | --- |
+| Whole place | Adapt [Metropolis](examples/metropolis.json) or [Harbour](examples/harbour.py). `agent describe s.city,s.land,s.world`. A plain JSON city is a 2 m tile. Give it `town` or `size` for streets. |
+| Someone speaking | Copy [mouth keys](examples/dialogue.json) to `takes/idea.json` and [voice mix](examples/dialogue.mix.json) to `takes/voice.json`. Match both timelines. Render with `--mix @takes/voice.json` ([speech](PERFORMANCE.md), eSpeak NG on Linux). |
+| Picture, several sides of one figure, 3D file | `agent bring PICTURE`, `agent bring FOLDER --kind person` or `agent bring FILE.glb`. [Places](PICTURES.md#a-whole-picture-as-a-place) and [models](MODELS.md) on both systems, [figures from pictures](PICTURES.md) on Mac. |
+| Original character or prop | `agent sculpt NAME --start traveler` or `--start blank` · [Sculpt](SCULPTING.md) · [Actions](CHARACTERS.md#deeds) |
+| Several shots | `agent film NAME`, edit [takes/films/NAME/film.json](FILMS.md), rerun for a draft. Even a ready draft needs `agent film NAME --final`. Check the final sheet, findings and audio. Deliver `movie` and sources. |
+| Revision | Recover settings from `receipt.json`. Start from `scene.json`, revision ID or `shot.py` with assets. Change any overriding track. [Save separately](STUDIO.md#edit-without-losing-a-take). |
+| Anything else | [Feature index](FEATURES.md) or `agent describe "how do I make letters glow"` |
 
-| | JSON or built-in name | Trusted Python |
-| --- | --- | --- |
-| Still | `./run.sh agent preview takes/idea.json --size draft` | `./run.sh shot takes/idea.py preview --size draft` |
-| Six moments | `./run.sh agent board takes/idea.json` | `./run.sh shot takes/idea.py board` |
-| Movie | `./run.sh agent render takes/idea.json` | `./run.sh shot takes/idea.py render` |
+For bring, sculpt and film, open `look` when present, follow `do` and review `next` before running it. Repeat until `ready`. Resolve `missing` textures with `change` first. For a ready model, check `notes` and adapt `use`.
 
-Choose preview times within the shot, such as `--at 0,1,2` for two seconds. Look at the board before export. Repeat quality and fps on each draw. Film is the default even at draft size. Movie defaults to 1080p60 H.264 MP4. Add `--dry-run` to plan and check `plan.scene_samples` before a long render.
+## Single shot
+
+1. Try `agent describe object bottle` with the desired shape. Adapt its framed `json` or `python` into `takes/idea.json` or `takes/idea.py`. Animate the subject or add a `camera.eye` track as in [Metropolis](examples/metropolis.json). Metres, Z up, front −Y, degrees. Python `t` is seconds, `s.u` runs from 0 to 1.
+2. For JSON run `agent validate takes/idea.json`, then `agent board takes/idea.json`. For Python use `shot takes/idea.py board`. Open `file`. Check any `found`, framing, motion and contacts. Fix and repeat. For detail replace `board` with `preview` and append `--at SECONDS` within the shot.
+3. Replace `board` with `render`. Expect Film and 1080p60 H.264 by default. Repeat quality and fps on each draw. For [sound](SOUND.md) try `--soundtrack auto`, `--footsteps` or `--impacts`. Plan long draws with `--dry-run` and check `plan.scene_samples`. Even a dry run needs Metal on Mac.
+4. Check exit status or MCP `isError`. [Fix errors](STUDIO.md#when-something-fails). Run `agent watch MOVIE` on the returned `file`, inspect `look` and any `found`, listen and [verify the receipt](STUDIO.md#verify-a-take). Deliver that file and editable source, duration, output and internal sizes, fps and audio status. Report render time separately. If blocked, give source, launch command and what remains unchecked.
 
 ## Other requests
 
-- **Revision** — start from the previous take’s `scene.json` or revision ID, or the working Python script and assets. Recover settings from `receipt.json`. Edit the track when it overrides the field. Save separately and keep the original.
-- **Setup** — reuse the current install. The Mac app gives the path, usually `~/Ashen`. For a new download use the [Mac engine ZIP](ONBOARDING.md#2-get-the-engine) unless the original Bridge assets or full repository are needed. Follow [setup](ONBOARDING.md) through step 3. Verify one preview and its Metal receipt, reusing the installer preview when available. Show the still, checkout path, GPU and limits. Without a brief, stop and ask “What would you like to see?”
-- **Other platforms** — [Linux](LINUX.md) uses the same commands with `--quality film` or `high`, even without a GPU. See [Windows](WINDOWS.md). If unable to render, supply source and a launch command.
-- **Engine improvements** — use the relevant open item or limit in [QUALITY.md](QUALITY.md). All work goes through one core, [`mac/studio/crew.py`](mac/studio/crew.py). Write what is done to one item as a plain function and hand the list to `each`, or to `every` when the results are wanted again. Every free core then takes from it, also inside a single job. Never start processes or threads of your own for speed and never name a number of cores. `linux/tests/test_one_core.py` fails if you do. Record render evidence and limits. Keep useful example sources. Clean up only disposable reviews you created. Keep the original `Ashen Core/` and `Ashen Bridge/` kits intact.
-
-## Choose a route
-
-Prefix commands with `./run.sh`. For bring, sculpt and film, open `look`, follow `do` and run `next` until `ready` is true.
-
-| Need | Start here |
-| --- | --- |
-| Picture, several sides of a figure or a model | `agent bring PICTURE`, `agent bring FOLDER` or `agent bring FILE.glb` · [Pictures](PICTURES.md) · [Models and export](MODELS.md) |
-| Person, creature or prop from scratch | `agent sculpt NAME --start traveler` · [Sculpting and likeness](SCULPTING.md) |
-| A street, shop or town | `agent describe town harbour` · [Towns](STUDIO.md#draw-a-house-or-a-town) · [Crowds](CHARACTERS.md#crowds) |
-| Hills, lakes, woods, plants, daylight or weather | `agent describe s.land,s.plant,s.world` · [Land](STUDIO.md#land) · [Plants](STUDIO.md#plants-and-cover) · [World](STUDIO.md#world) · [Weather](STUDIO.md#fire-water-and-weather) |
-| A person who acts or an animal that moves | `agent describe verb drink` · [Deeds](CHARACTERS.md#deeds) · [Animals](CHARACTERS.md#other-joints) |
-| Walk, gesture, hold or speak | `agent inspect pickup --at 1.45` · [Characters](CHARACTERS.md) · [Movement](MOVEMENT.md) · [Performance](PERFORMANCE.md). Check silhouette, soles, contacts and grasp. |
-| Cuts, camera flights, focus, glass or lighting | [Directing](DIRECTING.md) · [Optics](OPTICS.md) · [Lamps](STUDIO.md#lamps) · [Geometry](STUDIO.md#automatic-geometry) |
-| Copies, wind, water, falling props or things that break | [Copies](STUDIO.md#copies-and-groups) · [Swarms and cloth](STUDIO.md#swarms-and-cloth) · [Dynamics](DYNAMICS.md) |
-| A surface from a name or a photo | `agent describe made granite` · [Materials](STUDIO.md#what-things-are-made-of) |
-| Letters, signs or screens | [Text and pictures](STUDIO.md#letters-and-pictures) · [Titles](FILMS.md#titles) |
-| Meshes or shaders | [Python shots](STUDIO.md#python-shots) · [Custom Metal](STUDIO.md#custom-metal) · [Astra](ASTRA.md) |
-| Several shots | `agent film NAME`, edit `film.json`, finish with `--final` · [Films](FILMS.md) |
-| Sound | Add `--soundtrack auto`, `--cue 2:reveal`, `--footsteps`, `--impacts` or `--mix @FILE` on render. For an existing movie use `agent score MOVIE` · [Sound](SOUND.md) |
-| Viewer on Mac | `app` shows work in progress. Use `show PICTURE "what it is"` for other pictures, and `show PATH` to pull up a film, a take, a scene or a folder when the user wants to see it there. Run `agent listen` in the background while you work and after. It ends when the user points at a spot and says something. `person_watching` has their words, `on` what they pointed at, `change` or `only_this` where it is written. Do that first, then listen again. `agent point TAKE X Y` asks about any spot. |
-| Data only | Pipe [one request](STUDIO.md#one-json-request) to `agent call` or use [MCP](STUDIO.md#connecting-an-mcp-client) with `agent serve`. Use `ashen_guide` with `ask` for the same answers. |
-
-Run `./run.sh agent capabilities` for device and sound support. If an example is missing use `./run.sh update`. Offer it when a reply includes `update`.
-
-## Check and deliver
-
-Check exit status or MCP `isError`. Read [errors](STUDIO.md#when-something-fails) at `path`, or Python `file` and `line`. Run `./run.sh agent watch MOVIE`, open its sheet and check `found`. [Verify the take](STUDIO.md#verify-a-take). Deliver the returned `file`, editable source, duration, output and internal sizes, frame rate and audio status. Report render time separately. Claim only renders you have. Keep takes local unless asked to share them.
+- [Mac viewer](MAC.md#open-a-film-and-change-it) · `app` watches work. `show PATH` opens it. While the user watches, leave `agent listen` running in the background. Act on `person_watching` first, then listen again. Read `on`, `change` and `only_this`. Retry with `agent point TAKE X Y --at S`.
+- [JSON](STUDIO.md#one-json-request) · `agent call` reads stdin. [MCP](STUDIO.md#connecting-an-mcp-client) · `agent serve`, use `ashen_guide` with `ask`.
+- Engine work · Start with the relevant [open limit](QUALITY.md). Pass a plain module function and items to [crew](mac/studio/crew.py) via `each` or `every` for reuse. Never start threads or processes for speed or specify core counts. Record evidence and limits. Keep useful sources and both original kits intact. Clean up only your disposable reviews.
