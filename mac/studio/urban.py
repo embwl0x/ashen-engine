@@ -1021,7 +1021,7 @@ class Blocks:
             edge = norm(np.concatenate((side[:1],side[1:]+side[:-1],side[-1:])))
             around = np.roll(edge,-1,1)
             normals[4*lo:4*hi] = np.stack((edge[:-1],around[:-1],around[1:],edge[1:]),2).reshape(-1,3)
-        laid(p)
+        laid(p,6*len(x))
         n,normals = 6*len(x),normals.reshape(-1,4,3)
         out = SimpleNamespace(box=[a[:n] for a in (p,normals,finish)],face=[a[n:] for a in (p,normals,finish)],
                               starts=offsets-n,marks=self.marks,**{k:getattr(self,k) for k in LISTS})
@@ -1051,58 +1051,81 @@ def built(job):
     b.dice,b.marks = dice,[(0,0,lot)]
     draw(b,sight=sight)
     out = b.arrays(weather)
+    # Neighbours may be as tall and lap at the eaves. The next address is another hair up.
+    for q in (out.box[0],out.face[0]): q[...,2] += 4e-4*(sum(str(lot).encode())%7)
     out.marks = []                                    # its lot was marked where it waits
     return out
 
 
-def laid(p):
+def laid(p,boxes=0):
     """Lift what lies in the plane of an earlier face a hair off it. A sign on a wall would else flicker,
-    and a ray would find now the one and now the other."""
+    and a ray would find now the one and now the other. The first quads are boxes, which grow and stay closed."""
+    if len(p)<2 or len(p)==6==boxes: return p
+    wide = float(abs(p).max())
+    fine,hair = 2e-5+3e-7*wide,max(4e-4,6e-7*wide)     # float32 is coarser far out
     n = np.cross(p[:,2]-p[:,0],p[:,3]-p[:,1]).astype(float)
     n /= np.maximum(np.linalg.norm(n,axis=1,keepdims=True),1e-12)
-    middle = p.mean(1,dtype=float)
-    way = np.floor(n*256+.37).astype(np.int64)@[1,1<<12,1<<24]
-    far = (n*middle).sum(1)
+    far = (n*p.mean(1,dtype=float)).sum(1)
+    found = [pairs(p,n,far,shift,fine) for shift in (.37,.87)]     # what one sorting cuts apart the other keeps together
+    i,j = np.unique(np.concatenate(found,1),axis=1)
+    if not len(i): return p
+    level = np.zeros(len(p),int)
+    for _ in range(64):
+        new = level.copy()
+        np.maximum.at(new,j,level[i]+1)
+        if (new==level).all(): break
+        level = new
+    off = n*(hair*np.where(level<8,level,7+level%2))[:,None]       # a long row that laps like scales goes no higher
+    up = level>0
+    for k in np.unique(np.flatnonzero(up[:boxes])//6):
+        q = slice(6*k,6*k+6)
+        on = abs(np.einsum("fvk,gk->fvg",p[q],n[q])-far[q])<4*fine
+        p[q] += on@off[q]
+    up[:boxes] = False
+    p[up] += off[up][:,None]
+    return p
+
+
+def pairs(p,n,far,shift,fine):
+    """Quads that share some of one plane and face the same way, the earlier first."""
+    way = np.floor(n*256+shift).astype(np.int64)@[1,1<<12,1<<24]
     order = np.lexsort((far,way))
-    runs = np.cumsum(np.r_[0,(np.diff(way[order])!=0)|(np.diff(far[order])>1e-4)])
+    runs = np.cumsum(np.r_[0,(np.diff(way[order])!=0)|(np.diff(far[order])>1e-4+4*fine)])
     order,runs = (a[np.bincount(runs)[runs]>1] for a in (order,runs))
-    if not len(order): return p
+    if not len(order): return np.zeros((2,0),int)
     # One long row, a plane after the other, so everything that shares a stretch of its plane is found at once.
     q,m = p[order].astype(float),n[order]
     first = np.r_[True,np.diff(runs)!=0]
     m = m[np.maximum.accumulate(np.where(first,np.arange(len(m)),0))]
     side = norm(np.cross(np.where(abs(m[:,2:])<.9,[[0,0,1.]],[[1.,0,0]]),m))
     flat = np.stack(((q*side[:,None]).sum(2),(q*np.cross(m,side)[:,None]).sum(2)),2)
-    low,high = flat.min(1),flat.max(1)
-    span = np.ptp(np.r_[low[:,0],high[:,0]])+1
-    a,b = low[:,0]+runs*span+2e-4,high[:,0]+runs*span-2e-4
-    sort = np.argsort(a,kind="stable")
-    count = np.maximum(np.searchsorted(a[sort],b[sort])-np.arange(len(a))-1,0)
-    i = np.repeat(np.arange(len(a)),count)
-    j = i+1+np.arange(len(i))-np.repeat(np.cumsum(count)-count,count)
-    i,j = sort[i],sort[j]
-    meet = (low[i,1]+2e-4<high[j,1])&(low[j,1]+2e-4<high[i,1])
+    low,high = flat.min(1)+fine,flat.max(1)-fine
+    def swept(k):
+        a = low[:,k]+runs*(np.ptp(flat[...,k])+1)
+        sort = np.argsort(a,kind="stable")
+        return sort,np.maximum(np.searchsorted(a[sort],(a+high[:,k]-low[:,k])[sort])-np.arange(len(a))-1,0)
+    # The storeys of a tower share their width and the houses of a street their height. Go along what tells them apart.
+    ways = [swept(0),swept(1)]
+    cost = [np.bincount(runs[sort],count,runs[-1]+1) for sort,count in ways]
+    out = []
+    for k,(sort,count) in enumerate(ways):
+        count = np.where((cost[k]<cost[1-k]) if k else (cost[0]<=cost[1]),1,0)[runs[sort]]*count
+        i = np.repeat(np.arange(len(sort)),count)
+        j = i+1+np.arange(len(i))-np.repeat(np.cumsum(count)-count,count)
+        out.append((sort[i],sort[j]))
+    i,j = np.concatenate(out,1)
+    meet = ((low[i]<high[j])&(low[j]<high[i])).all(1)
     i,j = i[meet],j[meet]
     for own in (0,1):                                 # and no edge of either has the two on different sides
         edge = flat[(i,j)[own]]
         edge = np.roll(edge,-1,1)-edge
         out = np.stack((-edge[...,1],edge[...,0]),2)/np.maximum(np.linalg.norm(edge,axis=2,keepdims=True),1e-9)
         s,t = (np.einsum("nvk,nek->nev",flat[k],out) for k in (i,j))
-        long = np.linalg.norm(edge,axis=2)>1e-6
-        apart = (s.max(2)<t.min(2)+2e-4)|(t.max(2)<s.min(2)+2e-4)
-        meet = ~(apart&long).any(1)
+        apart = (s.max(2)<t.min(2)+2*fine)|(t.max(2)<s.min(2)+2*fine)
+        meet = ~(apart&(np.linalg.norm(edge,axis=2)>1e-6)).any(1)
         i,j = i[meet],j[meet]
     i,j = order[i],order[j]
-    i,j = np.minimum(i,j),np.maximum(i,j)
-    level = np.zeros(len(p),int)
-    for _ in range(8):
-        next_ = level.copy()
-        np.maximum.at(next_,j,level[i]+1)
-        if (next_==level).all(): break
-        level = next_
-    up = np.flatnonzero(level)
-    p[up] += (n[up]*(4e-4*np.minimum(level[up],8))[:,None])[:,None]
-    return p
+    return np.stack((np.minimum(i,j),np.maximum(i,j)))
 
 
 def join(parts,reserve=()):
