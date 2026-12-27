@@ -20,6 +20,7 @@ from weakref import finalize, ref
 
 import numpy as np
 
+from studio import crew
 from .scene import Camera, Scene, Sun, unit, vector, view_matrix
 
 _MAC = Path(__file__).resolve().parents[1]
@@ -30,8 +31,7 @@ _SHADOW_WORK = 6e7                                 # triangles the sun may draw 
 def _failure(error):
     message = error.value.decode(errors="replace")
     if "SubmissionsIgnored" in message:
-        from studio.crew import Refused
-        return Refused("macOS takes no more graphics work from this process. Run the same command again.")
+        return crew.Refused("macOS takes no more graphics work from this process. Run the same command again.")
     return RuntimeError(message)
 
 
@@ -44,7 +44,7 @@ def _library():
     ptr, uint, size, char = ct.c_void_p, ct.c_uint, ct.c_size_t, ct.c_char_p
     lib.ashen_core_create.argtypes = [uint, uint, uint, uint, char, char, size, uint, uint, uint, char]
     lib.ashen_core_create.restype = ptr
-    lib.ashen_matter.argtypes = [ptr, ptr, uint, ptr, uint]
+    lib.ashen_matter.argtypes = [ptr, ptr, uint, ptr, uint, char, size]
     lib.ashen_core_draw.argtypes = [ptr, ptr, ptr, ptr, size, ptr, ptr, ct.c_int, ptr, ptr, ptr, char, size]
     lib.ashen_core_draw.restype = ct.c_int
     lib.ashen_core_gather.argtypes = [ptr, uint, uint, uint, uint, char, size]
@@ -384,6 +384,16 @@ def blend(x, y, k):
     return lamps
 
 
+def _redraw(item):
+    """The poses are already made, including any edits that have not been saved yet."""
+    from studio import matter
+    settings, active, recipes, (method, args, options) = item
+    matter.active.update(active)
+    matter.recipes[:] = recipes
+    with Renderer(**settings) as renderer:
+        return getattr(renderer, method)(*args, **options)()
+
+
 class Renderer:
     """Offscreen Metal renderer. Returns top-down RGB8, or packed P010 for HDR video."""
 
@@ -431,6 +441,9 @@ class Renderer:
         linear = film or self._trace or hdr or scale != "native" or exposure != 0
         flags = int(self._trace) | (2 if self._gi else 0) | (4 if linear else 0) | (8 if hdr else 0)
         flags |= (16 if film else 0) | (32 if subframes>1 else 0)
+        self._settings = dict(width=width, height=height, shadow_size=shadow_size, samples=samples, source=source,
+                              lighting=lighting, gi_samples=gi_samples, scale=scale, hdr=hdr, exposure=exposure,
+                              subframes=subframes, aperture=aperture, focus=focus, bloom=bloom, detail=detail)
         self._lock = RLock()
         self._geometry_key = self._packed = self._uploaded = self._sunlit = None
         self._shadow = shadow_size
@@ -660,7 +673,8 @@ class Renderer:
         """Start a frame of one frozen pose. Collect it like submit()."""
         # With a closed shutter only the camera sample changes. Expand the
         # refined meshes once, without caching across edits or moving poses.
-        def draw():
+        def draw(away=False):
+            if away: return "still", (scene, camera), dict(shadows=shadows)
             geometry = self._prepare(self._framed(scene,camera),shadows)
             for i in range(self._subframes):
                 output = self._sample(scene, camera, shadows, i, scene.surface_time, geometry)
@@ -677,7 +691,10 @@ class Renderer:
         Up to three frames can be under way. Collect them in any order.
         """
         it, taken = iter(poses), []
-        def draw():
+        def draw(away=False):
+            if away:
+                while len(taken) < self._subframes: taken.append(next(it))
+                return "submit", (taken, frame_time), dict(shadows=shadows)
             last = None
             for i in range(self._subframes):
                 if i == len(taken):
@@ -695,7 +712,8 @@ class Renderer:
         one after. `before` of them come first. A look that is still here from the last picture is not taken again."""
         total = self._subframes
         if not 0<=before<len(looks)<=total<=9: raise ValueError("Use up to nine looks around a frame")
-        def draw():
+        def draw(away=False):
+            if away: return "recall", (looks, before, span, path), {}
             for number,moment,poses in looks:
                 if self._ring.get(number%total)!=moment:
                     self._look(*poses(),number%total,span,path)
@@ -731,7 +749,8 @@ class Renderer:
         `within` is the share of the way between them, around its middle, that is exposed.
         """
         (first, a), (last, b) = opening, closing
-        def draw():
+        def draw(away=False):
+            if away: return "sweep", (opening, closing, frame_time), dict(within=within, shadows=shadows)
             geometry = self._pair(first, last, a, b, shadows)
             # Visit the lens in a scattered order. In step with the shutter it
             # would open as time passed and drag the blur to one end.
@@ -963,7 +982,8 @@ class Renderer:
                 finish = records[:,30]
                 if np.any((finish>=32) | ((finish<=-20) & (finish>=-22))):
                     pieces,curves = matter.maps()
-                    if len(pieces)>2048 or len(curves)>16384 or self._lib.ashen_matter(self._handle,pieces.ctypes.data,len(pieces),curves.ctypes.data,len(curves)):
+                    if len(pieces)>2048 or len(curves)>16384 or self._lib.ashen_matter(self._handle,pieces.ctypes.data,len(pieces),curves.ctypes.data,len(curves),error,len(error)):
+                        if error.value: raise _failure(error)
                         raise ValueError("Matter exceeds the Metal texture space. Reuse a piece with a new color or scale")
                     self._rows = len(matter.active)
             status = self._lib.ashen_core_draw(
@@ -987,21 +1007,35 @@ class Renderer:
     def _begin(self, draw):
         """Draw a frame and keep how, until its pixels are here. Returns the function that waits for them."""
         with self._lock:
-            frame = [draw, draw(), None]
+            try: frame = [draw, draw(), None]
+            except crew.Refused:
+                if crew.inside or getattr(crew.current, "job", None): raise
+                return cache(partial(self._elsewhere, draw))
             self._flight.append(frame)
             return partial(self._collect, frame)
+
+    def _elsewhere(self, draw):
+        from studio import matter
+        return crew.elsewhere(_redraw, (self._settings, matter.active, matter.recipes, draw(True)))
 
     def _collect(self, frame):
         with self._lock:
             if not self._release.alive:
                 raise RuntimeError("Renderer has been closed")
             if frame[2] is None:
-                frame[2] = self._read(frame[1])
-                if frame[2] is None:
-                    self._again()
-                else:
-                    self._flight.remove(frame)
-                    self._outputs.append(frame[1])
+                try:
+                    frame[2] = self._read(frame[1])
+                    if frame[2] is None:
+                        self._again()
+                    else:
+                        self._flight.remove(frame)
+                        self._outputs.append(frame[1])
+                except crew.Refused:
+                    if crew.inside or getattr(crew.current, "job", None): raise
+                    if frame[2] is None: frame[2] = self._elsewhere(frame[0])
+                    if frame in self._flight:
+                        self._flight.remove(frame)
+                        self._outputs.append(frame[1])
             return frame[2]
 
     def _read(self, output):

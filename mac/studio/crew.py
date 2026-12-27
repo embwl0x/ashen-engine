@@ -11,7 +11,7 @@ the plain loop raises. A call from inside another one is no different: whoever h
 results one by one and holds few, and `several` takes calls of different functions. Long calls of numpy, SciPy or the chip go
 side by side in threads with together() of threads.py. A library with threads of its own gets as many as hands() says."""
 from collections import deque
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from functools import cache, partial
 from hashlib import blake2b
 import os
@@ -212,6 +212,7 @@ class Helper:
         self.owes = self.last = self.holds = 0                   # items without an answer, those of the last order, bytes
         self.shown = False                                       # whether it has made something, and so holds what that needs
         self.lends = False                                       # whether it is at somebody's list
+        self.undelivered = False
         self.ran = None                                          # how long it had calculated when it was last thought to hang
         trunks = files.packed()
         if trunks is not self.trunks: self.trunks, self.has = trunks, 0
@@ -229,6 +230,53 @@ class Helper:
         if self.process:
             self.process.kill()
             self.process.wait()
+
+
+@contextmanager
+def command():
+    """A server can answer many commands. Each has its own allowance of fresh processes."""
+    try: yield
+    finally:
+        if h := getattr(current, "spare", None): h.end()
+        current.spare, current.tried = None, 0
+
+
+def elsewhere(function, item):
+    """Finish a drawing outside a job. Keep the same helper for the rest of the command."""
+    if not files.folder:
+        files.open_folder()
+        files.filing = False
+    packed = pack(Call(function), [item], folder=files.folder)
+    try:
+        while True:
+            h = getattr(current, "spare", None)
+            if not h:
+                if getattr(current, "tried", 0) == 2:
+                    raise RuntimeError("macOS refused three processes drawing this picture. Try a smaller picture or lower quality.")
+                current.tried = getattr(current, "tried", 0)+1
+                current.spare = h = Helper()
+            try:
+                h.take(None, packed, sys.path, "new")
+                say(h.link, "again", [0])
+                word, *more = hear(h.link)
+            except (OSError, EOFError):
+                h.end()
+                current.spare = None
+                if current.tried == 2: raise
+                continue
+            if word == "refused":
+                h.end()
+                current.spare = None
+                continue
+            if word == "cannot": raise RuntimeError(more[0])
+            batch, _, cpu, spans, _ = more
+            Machine.note(cpu, spans)
+            say(h.link, "rest")
+            (_, state, answer), = batch
+            if state == FAILED: raise RuntimeError(answer)
+            return answer[0]
+    finally:
+        os.close(packed)
 
 
 def helper():
@@ -303,7 +351,6 @@ class Foreman(threading.Thread):
             raise RuntimeError("The process drawing the film stopped answering")
         self.crew.remove(h)
         self.table.give_back(h)
-        if not warm: files.tidy()
         self.table.workers = 1+len(self.crew)-self.away
         self.since, self.rates = None, []
         with suppress(OSError):
@@ -312,6 +359,7 @@ class Foreman(threading.Thread):
                 say(h.link, "rest")
                 return idle.append(h)
         h.end()
+        with suppress(OSError): files.tidy()
 
     def hire(self):
         """One more helper, if its share in what is left is more than its start costs, and as long as there is memory for as
@@ -345,10 +393,33 @@ class Foreman(threading.Thread):
             self.crew.append(h)
             self.table.workers = 1+len(self.crew)-self.away
             return h
-        except Exception:
+        except BaseException:
             if core is not None and (not h or h.seat is None): os.close(core)
             if h: h.end()
             raise
+
+    def renew(self, old):
+        if old is self.job: return self.add(None, fresh=True)
+        self.crew.remove(old)
+        core, old.seat = old.seat, None
+        try:
+            old.end()
+            files.tidy()
+        except BaseException:
+            if core is not None: os.close(core)
+            raise
+        return self.add(core, fresh=True)
+
+    def send(self, h, word, run):
+        try: say(h.link, word, run)
+        except OSError:
+            # A helper that heard nothing can look busy forever.
+            self.table.give_back(h)
+            if h.undelivered: raise                              # the replacement could not hear either
+            self.renew(h).undelivered = True
+            return False
+        h.undelivered = False
+        return True
 
     def replace(self, old, k):
         """A fresh process takes every item the old one still owes, including those begun here."""
@@ -363,16 +434,10 @@ class Foreman(threading.Thread):
             if old is self.job or old.seat is None: raise wrong
             self.table.settle(k, FAILED, wrong)
             return self.part(old)
-        core = None
-        if old is not self.job:
-            core, old.seat = old.seat, None
-            self.crew.remove(old)
-            old.end()
-            files.tidy()
-        h = self.add(core, fresh=True)
+        h = self.renew(old)
         self.table.transfer(old, h, owed)
         h.owes = h.last = len(owed)
-        say(h.link, "again", owed)
+        self.send(h, "again", owed)
 
     def order(self):
         """Something to do for everybody who has none, or has only begun the last. The first item of a helper
@@ -385,7 +450,7 @@ class Foreman(threading.Thread):
             if not run: continue
             h.owes, h.last = h.owes+len(run), len(run)
             if h.owes == h.last: h.spoke = monotonic()
-            with suppress(OSError): say(h.link, "order", run)            # listen() notices one that is gone
+            if not self.send(h, "order", run): break
         Machine.most(sum(h.owes > 0 for h in self.crew))
 
     def listen(self):
@@ -493,7 +558,7 @@ class Job:
         if self.lost is not None: return False
         self.made = self.made or answers(self.work, self.items, self.mine)
         wall, cpu, load, outer = monotonic(), process_time(), loading(), getattr(current, "job", None)
-        if len(self.items) > 1: current.job = self
+        current.job = self if len(self.items) > 1 else outer or self
         try: answer = next(self.made, None)
         finally: current.job = outer
         if answer is None:
@@ -616,7 +681,7 @@ def several(calls):
 
 def within():
     """Whether the cores may all have work already."""
-    return inside or busy.locked() or getattr(current, "job", None)
+    return inside or busy.locked() or ((job := getattr(current, "job", None)) and len(job.items) > 1)
 
 
 def beside(calls):
