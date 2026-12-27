@@ -1323,7 +1323,9 @@ class Renderer:
         if paint_keys is not None:
             light &= paint_keys < 0
         glass, shiny = glass & ~light, shiny & ~light
+        smoky = np.repeat([hasattr(item.mesh, "smoke") for item, _ in items], counts).astype(bool)
         geometry = SimpleNamespace(vertices=vertices, extra=extra, starts=starts, sizes=sizes, casts=casts, light=light, glass=glass, shiny=shiny, untraced=untraced,
+                                   smoky=smoky,
                                    city=city, grow=grow, matter=np.repeat(made,counts) if matter else None, local=local, data=data, nature=nat,
                                    paint=paint_keys, paints=paints, palette=palette, palette_keys={k for _, k in palette.values()},
                                    caster_paint=caster_paint, spheres=spheres, sun=sun,
@@ -1534,9 +1536,9 @@ class Renderer:
                 for base_n, mask in (("surface city",geometry.city), ("surface land",geometry.land), ("surface matter",geometry.matter), ("surface grow",geometry.grow)):
                     if mask is not None:
                         self._vaos[base_n+" nature"] = own(ctx.vertex_array(self._program(base_n+" nature", "surface.vert", "surface.frag"), content, skip_errors=True))
-                if self._screen and (geometry.glass.any() or geometry.light.any()):
+                if self._screen and (geometry.glass.any() or geometry.light.any() or geometry.smoky.any()):
                     self._vaos["surface glass nature"] = own(ctx.vertex_array(self._program("surface glass nature", "surface.vert", "surface.frag"), content, skip_errors=True))
-            if self._screen and (geometry.glass.any() or geometry.light.any()):
+            if self._screen and (geometry.glass.any() or geometry.light.any() or geometry.smoky.any()):
                 self._vaos["surface glass"] = own(ctx.vertex_array(self._program("surface glass"), content, skip_errors=True))
             if geometry.glass.any():
                 for name in ("thick", *(("tint",) if geometry.tints.any() else ())):
@@ -2011,8 +2013,8 @@ class Renderer:
             self.lamp_maps.use(UNITS["lampMap"])
         if geometry.palette_keys:
             self._palette.bind_to_uniform_block(PALETTE_AT)
-        light = geometry.light
-        behind = ~geometry.glass & ~light
+        light, smoky = geometry.light, geometry.smoky
+        behind = ~geometry.glass & ~light & ~smoky
 
         nat_on = main[-2,2] > 0
         sky_name = "sky nature" if nat_on else "sky"
@@ -2048,6 +2050,28 @@ class Renderer:
                 ctx.depth_func = "=="
                 sky_vao.render(vertices=3)
                 ctx.depth_func = "<"
+
+        def mix_puffs(target, size, values, mirror, name="surface"):
+            """Smoke comes over what is solid and mixes itself with it. It hides nothing from depth."""
+            if not smoky.any():
+                return
+            if nat_on:
+                name += " nature"
+            target.use()
+            self.view_buffer.write(values.tobytes())
+            self.view_buffer.bind_to_uniform_block(0)
+            for k, prog in programs.items():
+                if k.startswith("surface"):
+                    _set(prog, "targetSize", size)
+                    _set(prog, "seen", 0)
+                    _set(prog, "shining", 0)
+            mirror.use(2)
+            ctx.enable_only(gl.DEPTH_TEST | gl.BLEND)
+            ctx.blend_func = gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE
+            target.depth_mask = False
+            self._render(name, geometry, smoky)
+            target.depth_mask = True
+            ctx.enable_only(gl.DEPTH_TEST)
 
         def shine(target, size, values, mirror):
             """Light comes last, once everything that can stand in its way has."""
@@ -2092,7 +2116,8 @@ class Renderer:
         mirrored = self.dummy
         if reflected is not None and not sky_only:
             texture, target = self._mirror_target()
-            draw_view(target, texture.size, reflected, self.dummy, ~light)
+            draw_view(target, texture.size, reflected, self.dummy, ~light & ~smoky)
+            mix_puffs(target, texture.size, reflected, self.dummy)
             shine(target, texture.size, reflected, self.dummy)
             texture.build_mipmaps()
             mirrored = texture
@@ -2130,6 +2155,8 @@ class Renderer:
             ctx.copy_framebuffer(seen, target)
             depth.use(UNITS["depthMap"])
             if looking is glass:
+                # Glass shows what is behind it, smoke too.
+                mix_puffs(seen, self._size, main, mirrored, name)
                 if not hasattr(self, "thick_target"):
                     self.thick = self._keep(ctx.texture(self._size, 2, dtype="f4"))
                     self.thick_target = self._keep(ctx.framebuffer([self.thick]))
@@ -2152,6 +2179,8 @@ class Renderer:
             ctx.depth_func = "<"
             if looking is shiny and apart.any():
                 draw_view(target, self._size, main, mirrored, apart, fresh=False)
+        if not sky_only:
+            mix_puffs(target, self._size, main, mirrored, name)
         shine(self.color_target if sky_only else target, self._size, main, mirrored)
         if self.resolved is not None:
             ctx.copy_framebuffer(self.resolved, self.camera_target)

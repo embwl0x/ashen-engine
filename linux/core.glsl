@@ -1332,14 +1332,11 @@ void main() {
     vec3 eyeVector = coreLocalEye() - vCameraPoint;
     vec3 v = normalize(eyeVector);
     bool smoke = ASHEN_CITY == 0 && ASHEN_GROW == 0 && ASHEN_MATTER == 0 && vFinish.z > 1.5;
-    if (smoke) {
-        // Resolve overlapping puffs by stochastic coverage. Stable screen
-        // noise avoids reseeding between frames. Film integrates the layers.
-        float phase = fract(52.982 * fract(dot(floor(fragIn.position.xy), vec2(.06711056, .00583715)))
-                            + vFinish.z + view.shutter.z * .381966);
-        float profile = saturate(dot(n, v));
-        if (phase > .065 * profile * profile) discard;
-    }
+    // A puff is thin air, mixed over what is behind it, never dotted. Its normal is also how far this point
+    // stands from its middle, so it fades out as far from the middle as a ball would, and shows no edge.
+    float off = dot(vNormal, vNormal) - pow(dot(vNormal, v), 2.0);
+    float puff = smoke ? .065 * pow(saturate(1.0 - 2.0 * off), 2.0) : 0.0;
+    if (smoke && puff <= 0.0) discard;
     // City panes already look into the room. Leave the glass ray marcher out of this program.
     vec3 optics = ASHEN_CITY != 0 || figure ? vec3(0.0) : coreOptics(vOptics);
     float transmission = optics.x, brush = optics.y;
@@ -1852,6 +1849,7 @@ void main() {
 #else
     fragColor = vec4(rgb, mask);
 #endif
+    if (smoke) fragColor.a = puff; // the blend reads it and leaves the alpha behind it alone
 }
 
 //// thick.frag
