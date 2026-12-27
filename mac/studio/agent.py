@@ -385,7 +385,10 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
             if params.get("kind") == "person" or not (Path(what).expanduser()/"film.json").is_file() and sides.given(Path(what).expanduser()):
                 from .figures import advance
                 return advance(what, params.get("set"), None, params.get("height"), way, params.get("near"))
-            if way == "cli": return films.advance(what if "/" in what else "./"+what, way=way)
+            if way == "cli":
+                if ran := films.programs(Path(what).expanduser()):       # whoever brings pictures has not asked to run anything
+                    raise Problem("picture", f"This folder holds a film that runs {', '.join(sorted(set(ran)))}. Read that first, then draw it with ./run.sh agent film {shlex.quote(what if '/' in what else './'+what)}")
+                return films.advance(what if "/" in what else "./"+what, way=way)
         if not what: raise Problem("picture", "Pass a picture, a model file such as robot.glb, or the name of one that is here")
         from . import models
         if (kind := re.search(r"\.(usd[acz]?|blend|dae|abc|3ds|3mf|step|stp|max|m[ab]|c4d)$", what, re.I)):

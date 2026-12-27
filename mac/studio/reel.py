@@ -74,9 +74,8 @@ class Home:
 
     def __exit__(self, *problem):
         Home.now, path, known = self.before
-        *trail.asked, asked = trail.asked
-        for (what, args), look in asked.items():                 # a cached result brings the files it read with it
-            if what in (looked, stamp) and not (file := os.path.abspath(args[0])).startswith(SYSTEM): self.files.setdefault(file, look)
+        self.read()
+        trail.asked = trail.asked[:-1]
         self.path = [p for p in sys.path if p not in path]
         sys.path[:] = path
         for name in [n for n in sys.modules if n not in known]:
@@ -84,6 +83,12 @@ class Home:
             if file and not ours(file := os.path.abspath(file)) and not file.startswith(SYSTEM):
                 self.modules[name] = sys.modules.pop(name)
                 self.add(file)
+
+    def read(self, since=0):
+        """The files read so far, past as many as somebody knows. A cached result brings the ones it read with it."""
+        for (what, args), look in [*trail.asked[-1].items()]:
+            if what in (looked, stamp) and not (file := os.path.abspath(args[0])).startswith(SYSTEM): self.files.setdefault(file, look)
+        return [*self.files.items()][since:]
 
     def add(self, path):
         self.files.setdefault(os.path.abspath(path), stamp(path))
@@ -118,7 +123,7 @@ class Home:
             for path, look in {**self.files, **Home.engine}.items():
                 if path in self.told or path.endswith(".pyc") or os.path.isdir(path): continue
                 with suppress(OSError):
-                    if look is None or not os.path.exists(path) and look[1] > Home.began: continue        # it came and went
+                    if (look is None) == os.path.exists(path) and (look is None or look[1] > Home.began): continue        # it came, or came and went
                 self.told[path] = look, mark(path)
             self.count = count
         return self.told
@@ -126,7 +131,7 @@ class Home:
 
 def marks(sources, folder):
     """The same as it is written down. A file that somebody saved meanwhile counts as another, so the next run draws again."""
-    return {short(p, folder): held if look and look == stamp(p) else "changed" for p, (look, held) in sorted(sources.items())}
+    return {short(p, folder): held if look == stamp(p) else "changed" for p, (look, held) in sorted(sources.items())}
 
 
 def stands(note, folder):
@@ -139,6 +144,9 @@ def unchanged(files, folder):
     return all(mark(long(p, folder)) == m for p, m in files.items() if not long(p, folder).startswith(MADE))
 
 
+STAYS = {".live", "scenes", "figures", "sculptures", "models", "places", "films", "exports"}      # what Ashen itself keeps in takes, which a shot finds by its name
+
+
 def along(original, files, folder):
     """Bring the files a shot read beside itself, to the same places in the folder of its take. Gives what the programs among
     them hash to, or None where there is nothing to bring."""
@@ -147,12 +155,13 @@ def along(original, files, folder):
     for name, look in [*files.items()]:
         path = Path(name)
         if not look or path == original or not path.is_relative_to(home) or path.suffix == ".pyc" or not path.is_file(): continue
-        if takes.is_relative_to(home) and path.is_relative_to(takes) and path.parent != takes: continue       # figures and other takes are there anyway
+        if takes.is_relative_to(home) and path.is_relative_to(takes) and ((top := path.relative_to(takes).parts[0]) in STAYS or (takes/top/"receipt.json").is_file()): continue
         to = folder/path.relative_to(home)
         if to.exists(): continue
         to.parent.mkdir(parents=True, exist_ok=True)
         copy(path, to)
-        ran = [*(ran or ()), *(sha256(text).hexdigest() for text in [to.read_bytes()] if path.suffix == ".py" and live.allowed(text, live.opened(path)[1]))]
+        ran = ran or []
+        if path.suffix == ".py" and live.allowed(text := to.read_bytes(), live.opened(path)[1]): ran.append(sha256(text).hexdigest())
     return ran
 
 

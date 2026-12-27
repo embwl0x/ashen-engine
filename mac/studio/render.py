@@ -281,7 +281,7 @@ class Drawing(Work):
         """`running` says that frames are asked for one after another, so each can share its poses with the next. A `draft`
         may be a few pixels off where something curves."""
         self.running, self.draft = (running or draft) and hasattr(renderer_type, "sweep"), draft
-        self.counted = {}
+        self.counted, self.home, self.sent = {}, None, 0
         self.plan, self.size, self.action = plan, size, action
         self.report = {} if report is None else report
         self.reusable = getattr(shot,"static",False) if reusable is None else reusable
@@ -316,20 +316,26 @@ class Drawing(Work):
         return partial(Drawing, **self.made), (self.shot, self.plan)
 
     def open(self):
+        from .reel import Home
+        self.home, self.sent = Home(), 0
+        self.home.__enter__()
         self.__enter__()
 
     def close(self):
         self.__exit__(None, None, None)
+        self.home.__exit__()
 
     def start(self, t):
         pixels = self(t)
         facts = [some.copy() for some in self.facts]
         for some in self.facts: some.clear()
+        read = self.home.read(self.sent) if self.home else []                 # whoever asked hears which files it took
+        self.sent += len(read)
 
         def picture():
             out, count, before = pixels(), self.counts(), self.counted
             self.counted = count
-            return out, facts, {k: v-before.get(k, 0) for k, v in count.items()}
+            return out, facts, {k: v-before.get(k, 0) for k, v in count.items()}, read
         return picture
 
     def counts(self):
@@ -339,8 +345,10 @@ class Drawing(Work):
         """The pixels at each time, whoever draws them. Afterwards the report tells about all of them."""
         total, facts = dict.fromkeys(self.counts(), 0), self.facts
         gathered = [{} for _ in facts]
+        from .reel import Home
         with closing(flow(self, times)) as made:
-            for pixels, more, counts in made:
+            for pixels, more, counts, read in made:
+                for file, look in read: Home.now and Home.now.files.setdefault(file, look)
                 for mine, some in zip(gathered, more): mine.update(some)
                 for k, v in counts.items(): total[k] = total.get(k, 0)+v
                 yield pixels
@@ -860,7 +868,7 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
             report["luma_5_50_95"] = levels(pixels)
     if isinstance(shot, Script) and shot.file and not aside:
         from .reel import Home, along
-        if Home.now and (ran := along(shot.file, Home.now.files, directory)): moved(directory/"shot.py", ran)
+        if Home.now and (ran := along(shot.file, dict(Home.now.read()), directory)): moved(directory/"shot.py", ran)
     report.update(file=str(dest), take=directory.name, machine=machine.told(), elapsed=round(perf_counter()-start, 3))
     receipt = directory/"receipt.json"
     receipt.write_text(json.dumps(report, indent=2)+"\n")

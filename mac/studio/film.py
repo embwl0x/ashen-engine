@@ -97,6 +97,13 @@ def names(shots):
     return out
 
 
+def programs(folder):
+    """The Python files a film in a folder would run."""
+    listed = folder/"film.json"
+    shots = said(listed).get("shots") if listed.is_file() else None
+    return [s["scene"] for s in (shots if isinstance(shots, list) else []) if isinstance(s, dict) and isinstance(s.get("scene"), str) and s["scene"].lower().endswith(".py")]
+
+
 def tell(file):
     """How long a Python shot is, and its shape. Plain values are read from its text. For anything else the shot is asked."""
     told = {"DURATION": 4, "ASPECT": "wide"}
@@ -998,6 +1005,9 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
         now = running(folder)
         if stop and now:
             end(folder, now)
+        if stop and not change:                              # nothing of the film is looked at for this, so none of its shots runs
+            return dict(film=folder.name, folder=str(folder), ready=False, next=go(**({"final": True} if final or now and now.get("final") else {})),
+                        do=("Stopped. Finished pieces are kept" if now else "Nothing was being drawn. Finished pieces are kept")+", so the next run goes on from here.")
         if local and folder == FILMS/name and not listed.exists() and (ROOT/"examples"/name/"film.json").is_file():
             copied(ROOT/"examples"/name, folder, "film.json", "pieces", "*.mp4", "*.jpg")
         if pictures and empty():
