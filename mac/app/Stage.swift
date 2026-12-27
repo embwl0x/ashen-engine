@@ -10,7 +10,7 @@ final class Pane {
     var take: Take?
     var live: (folder: String, second: Double?)?
     private(set) var player: AVPlayer?
-    private var ready: NSKeyValueObservation?, ended: NSObjectProtocol?
+    private var ready: NSKeyValueObservation?, ended: NSObjectProtocol?, cover: CALayer?
 
     init() {
         for l in [picture, screen] {
@@ -93,13 +93,16 @@ final class Pane {
         cover.minificationFilter = .trilinear
         cover.frame = layer.bounds
         layer.addSublayer(cover)
+        self.cover = cover
         CATransaction.begin()
-        CATransaction.setCompletionBlock { [weak self] in self?.screen.isHidden = true; cover.removeFromSuperlayer() }
+        CATransaction.setCompletionBlock { [weak self] in if self?.cover === cover { self?.screen.isHidden = true; self?.uncover() } }          // unless it plays again
         cover.add(.fade(0, 1, 0.9), forKey: nil)
         CATransaction.commit()
     }
 
-    func wake() { screen.isHidden = !screen.isReadyForDisplay }
+    private func uncover() { cover?.removeFromSuperlayer(); cover = nil }
+
+    func wake() { uncover(); screen.isHidden = !screen.isReadyForDisplay }
 
     func stop() {
         ready = nil

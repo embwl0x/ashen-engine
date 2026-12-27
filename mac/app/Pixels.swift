@@ -85,7 +85,7 @@ final class Thumbs {
     private let height: Int
     private let memory = NSCache<NSString, CGImage>()
     private let queue = OperationQueue()
-    private var waiting: [String: Operation] = [:]
+    private var waiting: [String: (work: Operation, who: Int, then: [(CGImage) -> Void])] = [:]          // and how many still want it
     private let folder = Library.cache.appendingPathComponent("thumbs", isDirectory: true)
 
     init(_ height: Int = Thumbs.height) {
@@ -102,7 +102,7 @@ final class Thumbs {
 
     func want(_ take: Take, then: @escaping (CGImage) -> Void) {
         let key = key(take)
-        guard waiting[key] == nil else { return }
+        if let one = waiting[key] { waiting[key] = (one.work, one.who+1, one.then+[then]); return }
         let file = folder.appendingPathComponent(key+".jpg")
         let work = BlockOperation()
         work.addExecutionBlock { [weak work, weak self, height] in
@@ -118,19 +118,20 @@ final class Thumbs {
                 return made
             }
             DispatchQueue.main.async {
-                self?.waiting[key] = nil
+                let all = self?.waiting.removeValue(forKey: key)?.then ?? []
                 guard let image else { return }
                 self?.memory.setObject(image, forKey: key as NSString, cost: image.bytesPerRow*image.height)
-                then(image)
+                all.forEach { $0(image) }
             }
         }
-        waiting[key] = work
+        waiting[key] = (work, 1, [then])
         queue.addOperation(work)
     }
 
     /// It went by before it was made.
     func drop(_ take: Take) {
         let key = key(take)
-        if let work = waiting[key], !work.isExecuting { work.cancel(); waiting[key] = nil }
+        guard let one = waiting[key] else { return }
+        if one.who < 2, !one.work.isExecuting { one.work.cancel(); waiting[key] = nil } else { waiting[key]!.who -= 1 }
     }
 }
