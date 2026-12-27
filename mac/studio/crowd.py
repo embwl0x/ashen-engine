@@ -440,6 +440,9 @@ class Crowd:
                 j,u = np.divmod((period[:,0]*t+period[:,1])*len(poses),1)
                 group.records[:,24],group.records[:,25],group.records[:,26] = j%len(poses)*mesh.stride,(j+1)%len(poses)*mesh.stride,u
                 group.records[:,28] = -1
+                # Rays know a loop by its first key alone, and whoever has walked on from there would lie in his own shade, black.
+                # So they pass him, as they do what throws no shadow. Windows and the sun's shadow still have him.
+                group.records[:,27] = -1
                 radius = mesh.radius
             else:
                 x = np.clip(t/period,0,1)*(len(poses)-1) if phase is None else (t/period+phase)*len(poses)
