@@ -2013,7 +2013,7 @@ kernel void coreIndirect(Layers surface [[texture(0)]],
         float2 seed = site(from,n,step,0);
         float3 sky = 0, lamps = 0;
         int looks = view.weather.z>0 ? int(view.weather.z) : ASHEN_FOLIAGE || step>.03125f ? 1 : view.room.z<0.f ? 3 : max3(abs(n.x),abs(n.y),abs(n.z))>.999f ? 20 : 9;
-        float rank = view.adaptation.z>0.f ? view.shutter.z : 0.f;
+        const float rank = view.shutter.z;
         const int bulbs = 24;
         if (view.adaptation.z>0.f) looks = min(looks,3);
         if (view.room.z<0) for (int j=0;j<bulbs;++j) {
@@ -2089,9 +2089,9 @@ inline float3 mirrored(float2 p, float index, float4 hit, float4 gone, constant 
         glow = look.glow;
     }
 #endif
-    const int asks = 10;
+    const int asks = view.adaptation.z>0.f ? 10 : clamp(int(ceil(20.f/view.shutter.w)),1,10);      // the looks of a still add up
     if (view.room.z<0) for (int j=0;j<asks;++j) {
-        const float2 u = coreScatter(floor(p),index+float(4*j)+(view.adaptation.z>0.f ? float(4*asks)*view.shutter.z : 0.f));
+        const float2 u = coreScatter(floor(p),index+float(4*j)+float(4*asks)*view.shutter.z);
         light += neighbourhood(point+normal*.001f,0.f,normal,float2((float(j)+u.x)/float(asks),u.y),tree,world,mesh,8)/float(asks);
     }
     return share*(wall.albedo*light+glow);
