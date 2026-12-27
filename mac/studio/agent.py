@@ -32,7 +32,7 @@ from .notice import look, seen
 from .quality import PRESETS, CODECS, OPTIONS, feature_report
 from .render import ROOT, TAKES, SIZE, dimensions, render
 from .scene import Shot, framing, reframe
-from .schema import SCENE, SHAPES, OBJECT, WAY, PERSON, ANIMATED, PERFORMANCE, POINT, Problem, array, choice, number, record, validate
+from .schema import SCENE, SHAPES, OBJECT, WAY, PERSON, PERFORMANCE, POINT, Problem, moving, array, choice, number, record, validate
 from .update import again, changed, notice, use
 
 STORE = TAKES/"scenes"
@@ -412,8 +412,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
         guide = backend.guide(GUIDE) if backend else GUIDE
         return {**guide, "scene": dict(load("start"),light=dict(time=16.5,clouds=.3,reflection_z=0))}
     if action == "schema":
-        return {"schema": SCENE, "point": POINT, "tracks": {**{k: list(fields) for k, fields in ANIMATED.items()},
-                                           "views.ID":list(ANIMATED["camera"]),"objects.ID.person": list(PERFORMANCE)}}
+        return {"schema": SCENE, "point": POINT, "tracks": moving()}
     args = dict(params)
     if script:
         shot = Script(script)

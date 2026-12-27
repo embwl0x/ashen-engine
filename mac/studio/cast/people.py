@@ -1,3 +1,5 @@
+from ..schema import FRICTION
+
 # Height, age, build, waist, skin, haircut in cm, clothes, things worn or carried.
 STREET = [
     (166,27,.94,.95,"614739",31,"jacket","bag"),
@@ -30,7 +32,7 @@ def panel(on,rows,**q): return dict(on=on,rows=rows,**q)
 
 
 # Thread pitch in mm, thickness in cm, mass per area relative to linen.
-CLOTH = {name:dict(weave=u,thickness=t,weight=w,stiff=b,stretch=e,friction=.3,shine=g,rib=r,wear=a) for name,u,t,w,b,e,g,r,a in (
+CLOTH = {name:dict(weave=u,thickness=t,weight=w,stiff=b,stretch=e,friction=FRICTION,shine=g,rib=r,wear=a) for name,u,t,w,b,e,g,r,a in (
     ("linen",1.1,.10,1,.23,.06,.09,.08,.16), ("cotton",1.3,.14,1.1,.19,.17,.06,.12,.25),
     ("denim",1.5,.23,1.9,.53,.06,.13,.32,.82), ("knit",3.8,.39,1.4,.12,.61,.05,.85,.31),
     ("wool",2.5,.48,1.7,.48,.19,.04,.23,.19), ("silk",.64,.05,.48,.09,.08,.67,.05,.06),

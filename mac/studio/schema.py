@@ -781,6 +781,7 @@ VEHICLE = {"anyOf":[choice(*MOTORS),record(dict(
     posts=array(number(-20,20),0,24),taper=UNIT,soft=number(0,3),bright={**UNIT,"description":"Chrome. Above .6 it has bumpers of it."},spokes=number(0,40,"integer"),
     doors=number(0,2,"integer"),lamps=choice("slim","round"),sign=choice("TAXI","route"),checks={"type":"boolean"},panes=number(1,24,"integer"),like=choice(*MOTORS)))],
     "description":"A name, or a row in metres such as {\"like\":\"saloon\",\"height\":1.3,\"length\":5.2}. y=0 is between the axles. `cowl` is where the windscreen meets the bonnet, `deck` the length of the boot lid and `posts` where the side glass is divided."}
+FRICTION = .3                                            # cloth on skin, or on the layer beneath
 DYE = {"anyOf":[HEX,several(HEX)],"description":"A colour or colours to pick from."}
 CLOTH_PANEL = record(dict(around={**several(WORD),"minItems":2,"description":"Wrap the skin along joints from top to hem, such as upperarm_l, lowerarm_l, hand_l."},path={**several(XYZ),"minItems":2},length=CM,fall=XYZ,on=WORD,
     outline={**several(XYZ),"minItems":2,"description":"Flat [drop,left,right] rows in cm from 0 down."},
@@ -794,7 +795,7 @@ GARMENT = {"anyOf":[WORD,record({
     "hang":{**UNIT,"description":"Least fraction of the width above to keep below."},
     "bare":{"type":"boolean","description":"Wear an open jacket or coat with nothing under it. Otherwise it goes over a tee."},
     "panels":{**several(CLOTH_PANEL),"description":"Give a panel a path in cm or wrap it around joints. Pair edges with the same name in sew."},
-    "like":WORD,"color":WORD,"made":{"anyOf":[WORD,INVENT,record(dict(like=WORD,weight={"type":"number","minimum":0},stiff=UNIT,stretch=UNIT,friction={**UNIT,"description":"Grip on skin or the layer beneath, from 0 to 1. Defaults to 0.48."},lining=UNIT,shine=UNIT,rib=UNIT,wear={**UNIT,"description":"Fading at edges and over joints."},weave=POSITIVE,thickness=CM,colors=INVENT["properties"]["colors"],scale=INVENT["properties"]["scale"],veins=UNIT))],"description":"A fabric or its fields."},
+    "like":WORD,"color":WORD,"made":{"anyOf":[WORD,INVENT,record(dict(like=WORD,weight={"type":"number","minimum":0},stiff=UNIT,stretch=UNIT,friction={**UNIT,"description":f"Grip on skin or the layer beneath, from 0 to 1. Defaults to {FRICTION}."},lining=UNIT,shine=UNIT,rib=UNIT,wear={**UNIT,"description":"Fading at edges and over joints."},weave=POSITIVE,thickness=CM,colors=INVENT["properties"]["colors"],scale=INVENT["properties"]["scale"],veins=UNIT))],"description":"A fabric or its fields."},
     **{k:CM for k in "top length legs shoe sleeve neck ease flare opening side hem seams collar folds belt stripes trim heel sole radius grip brim pleats cuff".split()},
     "wound":{**array(array(CM,3,4),2,200),"description":"Lay a strip of cloth round the body, for a scarf, turban, shawl or sash. Rows of angle from the front in degrees, height from on in cm, the width it takes up there and maybe the width it is cut there. folds says how often it is folded lengthwise. Past 360 it goes round again, over itself."},
     "hood":{**CM,"description":"How far in cm a hood that is down hangs behind. Give it to a garment with a neck, or wear hood."},
@@ -1014,7 +1015,7 @@ OBJECT = {"land":LAND,**TRANSFORM, **PLANT, "ground":GROUND, "cover":COVER, "mat
           "only": {"anyOf":[{"type":"string"}, array({"type":"string"},1,24)], "description":"What to take out of a place by name, such as person_1, or a list of names. The first one stands on position and the others round it as they were."},
           "without": {**array({"type":"string"},1,24), "description":"Parts of a place to leave out."},
           "blinks": {**array(number(0,3600),0,200), "description":"Seconds at which eyes in a place close. Without it they blink by themselves."},
-          "clip": CLIP, "shapes": {**mapping(number(-2,2),200,r"^.{1,80}$"),"description":"Face shapes of a model by name, 0 to 1."},
+          "clip": CLIP, "shapes": {**mapping(number(-2,2),200,r"^.{1,80}$"),"description":"Amounts of a model's face shapes by name. 0 is off and 1 as the model made it. Up to 2 goes further and below 0 the other way."},
           "do": {"anyOf":[*MOVE["anyOf"], array(MOVE, 1, 12), *ACTS["anyOf"]], "description":"For crowds mix actions by name. For a figure or sculpture: one move, or a list of moves with from and to in seconds. They add up."},
           "pose": {"anyOf":[POSE, array(record({"at":number(0,3600), "hold":{**number(0,3600),"description":"Seconds it stays before it goes on."}, "pose":POSE, "heading":{**number(-1080,1080),"description":"Degrees it has turned by then, counterclockwise from above. Its feet step round."}}, "at", "pose"), 1, 40)],
                    "description":"How a figure or sculpture holds itself, on top of what it does. A joint takes XYZ degrees: arm for its first joint, arm.1 for the next, arm.* to bend it evenly. An arm, a leg or the body can be put somewhere instead: left_arm {\"at\": [30, -30, 120], \"palm\": [0, 0, 1]} brings that hand there, in centimetres as the figure stands: x to the right in front view, y away, z up. A list goes from pose to pose, each reached `at` its second."},
@@ -1080,6 +1081,15 @@ ANIMATED = {"world":WORLD,"camera": {k:v for k,v in CAMERA.items() if k != "fly"
             "materials": {k: v for k, v in MATERIAL.items() if k not in ("color", "made", "top")},
             "lamps": {k: v for k, v in LAMP.items() if k not in ("color","show")}}
 ANIMATED["light"].update(clouds=UNIT,exposure=number(-6,6))
+# What moves only on an object of one kind, by its words after the object's name. NAME is one of the object's own.
+OWN = {"person":{"person."+k:v for k,v in PERFORMANCE.items()},"model":{"shapes.NAME":number(-2,2)},
+       "plant":{k:OBJECT[k] for k in ("age","glow","season")},"picture":{"glow":PANEL["glow"]},"town":{"town.years":CM}}
+
+
+def moving():
+    """Every path a track may move, listed from what track_spec reads."""
+    return {**{k:list(v) for k,v in ANIMATED.items()},"views.ID":list(ANIMATED["camera"]),"groups.ID":list(TRANSFORM),
+            **{("objects.ID with a " if k=="town" else "objects.ID of a ")+k:list(v) for k,v in OWN.items()}}
 
 
 def track_spec(name, data):
@@ -1092,17 +1102,11 @@ def track_spec(name, data):
         return number(.001,10000)                          # a word in focus moves by itself
     if group=="views" and len(parts)==3 and parts[1] in data.get("views",{}) and parts[2] in ANIMATED["camera"]:
         return CAMERA[parts[2]]
-    if group=="objects" and parts[2:]==["town","years"] and isinstance(data["objects"].get(parts[1],{}).get("town"),dict):
-        return CM
-    if (len(parts)==4 and group=="objects" and parts[2]=="person" and parts[3] in PERFORMANCE
-            and data["objects"].get(parts[1],{}).get("shape")=="person"):
-        return PERFORMANCE[parts[3]]
-    if (len(parts)>=4 and group=="objects" and parts[2]=="shapes" and data["objects"].get(parts[1],{}).get("shape")=="model"):
-        return number(-2,2)
-    if len(parts)==3 and group=="objects" and parts[2] in ("age","glow","season") and data["objects"].get(parts[1],{}).get("shape")=="plant":
-        return OBJECT[parts[2]]
-    if len(parts)==3 and group=="objects" and parts[2]=="glow" and data["objects"].get(parts[1],{}).get("shape")=="picture":
-        return PANEL["glow"]
+    if group=="objects" and len(parts)>2:
+        item,said = data.get("objects",{}).get(parts[1],{}),".".join(parts[2:])
+        if len(parts)>3 and parts[2]=="shapes": said = "shapes.NAME"
+        for kind,moves in OWN.items():
+            if (isinstance(item.get("town"),dict) if kind=="town" else item.get("shape")==kind) and said in moves: return moves[said]
     if (group in ANIMATED and parts[-1] in ANIMATED[group]
             and ((group in ("camera", "light") and len(parts) == 2)
                  or (group in ("objects", "materials", "lamps") and len(parts) == 3 and parts[1] in data.get(group,{})))):

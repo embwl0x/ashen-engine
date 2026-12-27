@@ -17,6 +17,7 @@ from scipy.sparse.csgraph import connected_components
 from .. import clay
 from ..cloth import library
 from ..crew import hands
+from ..schema import FRICTION
 from ..sculpt import norm
 from .cut import cloth, LEFT, RIGHT, DOWN, UP, LOOSE
 
@@ -122,7 +123,7 @@ def fall(panels,seams,home,mat,skin,every,plan,pace,wind,floor,over,begin=None,o
     if n*48>=2**31 or home.nbytes>=2**31: raise ValueError("Cloth exceeds a 2 GB buffer. Shorten the shot or split the panel at a seam")
     drag = 1-np.exp(-4/mat.get("weight",1)/rate)
     load = np.array([[0]*4,[min(.1,bend*spare/(weight*pitch**4)),.05/every,12/rate,drag],
-                     [.0025+.01*mat.get("thickness",.14),mat.get("friction",.3),floor,.04*mat.get("stretch",.08)],
+                     [.0025+.01*mat.get("thickness",.14),mat.get("friction",FRICTION),floor,.04*mat.get("stretch",.08)],
                      [n,body.shape[1],min(max(.01,.01*mat.get("thickness",.14)),1.1*pitch),max(.02,2.5*pitch)**2],[9.81*spare,0,0,0]],"f4")
     def share(x): return 1-(1-np.asarray(x))**every
     rows = np.zeros((len(plan),8),"i4")
