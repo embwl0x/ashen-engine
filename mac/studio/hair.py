@@ -551,6 +551,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
         else:
             fade = (1-coil)*smooth_(16,6,length)*smooth_(0,3,length)*.70 if shaved is None else shaved
             long = length*(1-.46*coil)*(1-.50*blunt*(1-top))*(1-.95*fade*smooth_(8,.5,z))
+            if not clay: long = long*(1-.38*(1-blunt)*np.random.default_rng([seed,37]).random(guides)*smooth_(4,14,length))      # ends that were not cut in one line
             # One spiral opens into the part. Below the crown growth follows the fall of the skull.
             spin = np.exp(-((y-4)/3)**2-(x/4)**2)
             way = xyz(side*top*(1.14-.37*sweep)-(y-4)*spin,(y-4)*.13+front*2.4*sweep+x*spin,-1.25+top*(1+.8*front))
@@ -629,7 +630,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
             p[...,:2] *= np.maximum(1,rad)**-smooth_(o[2]+trim-6,o[2]+trim-.5,p[...,2:3])
             p[...,2] = np.minimum(p[...,2],o[2]+trim)
         return p
-    dark = np.exp(rng.normal(0,.13,(max(guides,1),1)))            # neighbours differ a little, lock by lock
+    dark = np.exp(rng.normal(0,.13 if j<2 else .2,(max(guides,1),1)))            # neighbours differ a little, lock by lock
     body = None
     if not clay and guides:
         rope = smooth_(.7,1,clump)*(not (bun or gather))
@@ -639,7 +640,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
         far,near = tree.query(mesh[0],k=3,workers=hands())
         e = line(mesh[0]-o,h)
         full = np.minimum(np.broadcast_to(np.ravel(span),(guides,) if np.size(span)>1 else (1,)).repeat(1 if np.size(span)>1 else guides)[near].mean(1)*.3,.35+.4*volume)
-        thick = np.where(aside(mesh[0]-o)&(e>-1.2),full*smooth_(-.3,1.7,e)*(1-.6*rope)*(1-.6*drawn)-.1,-.6)
+        thick = np.where(aside(mesh[0]-o)&(e>-1.2),full*smooth_(-.3,1.7,e)*(1-.6*rope)*(1-.6*drawn)-.1+(.2+.13*drawn)*(j>1)*smooth_(-.1,.6,e),-.6)
         p,t,feel,share = mass(mesh,spine,size,thick,(.5,.72,1,1.5)[j])
         _,g = feel(p)
         along = norm(np.gradient(spine,axis=1)).reshape(-1,3)
@@ -695,7 +696,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
         n = g if j>1 else lie
         if j>1:
             f.normals = np.repeat(feel(path)[1].reshape(-1,3),2,0).astype("f4")
-            for q,s in ((p,look),(f.positions*100,f.surface)): s[:,3] = 90*np.arctan2(np.abs(q[:,0]),-q[:,1])+30*rng.random()
+            for q,s in ((p,look),(f.positions*100,f.surface)): s[:,3] = (2.9*q[:,0] if drawn or rows else 26*np.arctan2(np.abs(q[:,0]),-q[:,1]))+1.3*np.sin(q@[.9,.7,.25])+.8*np.sin(q@[-1.7,1.1,.3])
         f = Figure(np.vstack((p*.01,f.positions)),np.vstack((n,f.normals)),np.vstack((look,f.surface)),np.concatenate((t.ravel(),f.corners+len(p))).astype("u4"))
         f.alive = 11
     return f

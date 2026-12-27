@@ -2508,10 +2508,10 @@ inline FigureLook figureSurface(float3 base, float3 finish, float3 n, float3 v, 
     } else if (part==3) {
         float w = 1.f-smoothstep(.62f,3.2f,footprint);
         float strand = sin(uv.x*2.6f+1.5f*sin(uv.y*.05f)+coreGrain(float3(uv*.12f,19.f)));
-        float3 along = dfdx(n)*dfdy(uv.x)-dfdy(n)*dfdx(uv.x);
-        float tilt = dot(h,along)*rsqrt(max(dot(along,along),1.e-12f));
-        base *= .86f+.17f*w*strand;
-        spec = (.023f+base*.11f)*exp(-12.f*tilt*tilt)*nh;
+        float3 along = float3(0.f,.3f,-1.f); along -= n*dot(n,along);      // from afar hair falls, and a little to the back
+        float tilt = dot(h,along)*rsqrt(max(dot(along,along),1.e-2f));
+        base *= .86f+.3f*w*strand;
+        spec = (.012f+base*.11f)*exp(-9.f*tilt*tilt)*nh*(1.f+.5f*w*strand);
         extra = (.024f+base*.42f)*rim;
     } else
 #endif
