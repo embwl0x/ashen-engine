@@ -650,19 +650,29 @@ def worn(made,wear,do,pose,life,duration,wind,t):
             R,T = map(np.array,zip(*turns))
             a = np.linspace(0,2*np.pi,9)[:-1]
             points,normals = [],[]
-            for i,l in enumerate(bones.limbs):
-                if l.kind in ("finger","lid","eye"): continue
-                for j in range(len(l.joints)-1):
-                    # A limb as rings of skin, close enough for the cloth to slide along.
-                    line = l.joints[j+1]-l.joints[j]
-                    x = norm(np.cross(line,[.31,.87,.42]))
-                    out = np.cos(a)[:,None]*x+np.sin(a)[:,None]*np.cross(norm(line),x)
-                    u = np.linspace(0,1,max(2,int(np.linalg.norm(line)/.04)))[:,None,None]
-                    r = l.flat*(l.radii[j]+(l.radii[j+1]-l.radii[j])*u)
-                    k = bones.start[i]+j
-                    turn = R[:,k].transpose(0,2,1)
-                    points.append((l.joints[j]+line*u+r*out).reshape(-1,3)@turn+T[:,k,None])
-                    normals.append(np.broadcast_to(out,(len(u),8,3)).reshape(-1,3)@turn)
+            bone = [(l,j,bones.start[i]+j) for i,l in enumerate(bones.limbs) if l.kind not in ("finger","lid","eye") for j in range(len(l.joints)-1)]
+            # The cloth lies on the figure as it is, with its sleeves, and not on its bones.
+            cloud = np.concatenate([np.asarray(m.positions)[::97] for m in made.meshes.values()])
+            def beside(l,j):
+                line = l.joints[j+1]-l.joints[j]
+                u = (cloud-l.joints[j])@line/(line@line)
+                return u,cloud-l.joints[j]-u.clip(0,1)[:,None]*line
+            whose = np.argmin([np.linalg.norm(beside(l,j)[1],axis=1)-l.radii[j] for l,j,_ in bone],0) if bone else ()
+            for one,(l,j,k) in enumerate(bone):
+                # A limb as rings of skin, close enough for the cloth to slide along.
+                line = l.joints[j+1]-l.joints[j]
+                x = norm(np.cross(line,[.31,.87,.42]))
+                out = np.cos(a)[:,None]*x+np.sin(a)[:,None]*np.cross(norm(line),x)
+                u = np.linspace(0,1,max(2,int(np.linalg.norm(line)/.04)))
+                r = (l.flat*(l.radii[j]+(l.radii[j+1]-l.radii[j])*u))[:,None]
+                at_,away = (q[whose==one] for q in beside(l,j))
+                far = away@out.T
+                far *= (far>.8*np.linalg.norm(away,axis=1,keepdims=True))
+                near = abs(at_-u[:,None])*np.linalg.norm(line)<.03
+                r = np.clip((near[:,:,None]*far).max(1,initial=0),r,r+.06)
+                turn = R[:,k].transpose(0,2,1)
+                points.append((l.joints[j]+line*u[:,None,None]+r[:,:,None]*out).reshape(-1,3)@turn+T[:,k,None])
+                normals.append(np.broadcast_to(out,(len(u),8,3)).reshape(-1,3)@turn)
             if points: skin = np.concatenate(points,1),np.concatenate(normals,1)
             R,T = R[:,at],T[:,at]
         else:
