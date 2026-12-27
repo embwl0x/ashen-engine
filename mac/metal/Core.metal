@@ -2297,6 +2297,7 @@ kernel void coreGather(constant uint4 &grid [[buffer(0)]],
                        texture2d<float,access::write> output [[texture(2)]],
                        Layers face [[texture(3)]],
                        Layers surface [[texture(4)]],
+                       texture2d<float,access::write> soft [[texture(5)]],
                        uint2 p [[thread_position_in_grid]]) {
     bool last = grid.w>0;
     uint2 end = uint2(direct.get_width(),direct.get_height())-1;
@@ -2308,6 +2309,7 @@ kernel void coreGather(constant uint4 &grid [[buffer(0)]],
     if (last) samples = surface.get_num_samples();
 #endif
     int2 step = last ? int2(0,1) : int2(1,0);
+    const float3 sharp = out.rgb;
     float2 at = (float2(centre)-float2(offset))/float2(stride);
     float3 sum = 0;
     for (uint k=0;k<samples;++k) {
@@ -2335,6 +2337,7 @@ kernel void coreGather(constant uint4 &grid [[buffer(0)]],
         }
         if (last) out.rgb += layer(face,p,k).rgb*sum/float(samples);
     }
+    if (grid.w>1) soft.write(float4(out.rgb-sharp,1),p);
     output.write(out,p);
 }
 #endif
@@ -5015,6 +5018,7 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
                        array<texture2d<half>,9> way [[texture(9)]],
                        texture2d<float> reach [[texture(18)]],
                        texture2d<float,access::write> out [[texture(19)]],
+                       array<texture2d<float>,9> soft [[texture(20)]],
                        constant int2 &span [[buffer(0)]], constant CoreView &v [[buffer(1)]],
                        constant float4 *offset [[buffer(2)]], uint2 p [[thread_position_in_grid]]) {
     const float2 size = v.viewportAndFlags.xy, here = float2(p)+.5f;
@@ -5095,17 +5099,21 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
                 float2 at;
                 if (!meets(way,k,now,t[c],here,time,pupil,.55f,near,offset,sky,size,v,l,s,at)) continue;
                 // A shadow that has moved on must not come along either: a surface keeps to what is lit round this point of it now.
-                float3 low = 1e9f, high = -1;
+                // Light from all around has no such edges and every look sees other rays of it, so there only a flash is held back.
+                float3 low = 1e9f, high = -1, dim = 1e9f, bright = 0;
                 for (int j=0;j<5;++j) {
                     const float2 q = clamp(there-offset[now].xy+float2(j==1 ? 1 : j==2 ? -1 : 0,j==3 ? 1 : j==4 ? -1 : 0),0.f,size-1.f);
                     const half4 m = way[now].read(uint2(q));
                     if (m.w!=s.name || abs(abs(float(m.z))-s.near)>.12f*s.near) continue;
-                    const float3 beside = float3(image[now].read(uint2(q)).rgb);
+                    const float3 all = float3(image[now].read(uint2(q)).rgb), round = min(all,soft[now].read(uint2(q)).rgb), beside = all-round;
                     low = min(low,beside); high = max(high,beside);
+                    dim = min(dim,round); bright = max(bright,round);
                 }
                 if (high.r<0.f) continue;
                 near = s.near;
-                found = clamp(float3(image[k].read(uint2(at-offset[k].xy)).rgb),low*.92f,high*1.08f+.002f);
+                const uint2 q = uint2(at-offset[k].xy);
+                const float3 all = float3(image[k].read(q).rgb), round = min(all,soft[k].read(q).rgb);
+                found = clamp(all-round,low*.92f,high*1.08f+.002f)+clamp(round,dim*.1f,bright*10.f+.1f);
             }
         }
         sum += found;
