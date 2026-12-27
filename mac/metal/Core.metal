@@ -2555,7 +2555,8 @@ inline FigureLook figureSurface(float3 base, float3 finish, float3 n, float3 v, 
         float occlusion = saturate(1.f+(finish.z+4.f)/.45f);
         float3 sclera = mix(float3(.54f,.50f,.47f),float3(.39f,.21f,.17f),smoothstep(1.23f,2.4f,r));
         base = mix(iris,sclera,smoothstep(.93f-w,1.f+w,r));
-        base *= occlusion*(1.f-.33f*smoothstep(.06f,.86f,uv.y));
+        // The upper lid and its lashes shade the top of an eye, and the whole of one that is only a few pixels wide.
+        base *= occlusion*(1.f-.55f*smoothstep(-.1f,.7f,uv.y))*(1.f-.32f*smoothstep(.12f,.28f,w));
         // Project the emitter onto a convex cornea in iris space. Widen its
         // reflection with the emitter and attenuate when the eye turns away.
         float3 horizontal = brushAxis(v);

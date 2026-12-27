@@ -764,6 +764,9 @@ def body(who=None,*,pixels=1080,head=False):
     t = t.reshape(-1,3)
     v = p[ids]
     w = weights[ids]
+    # Which point each one ends on when the mesh is drawn as from some metres off, and from further. A hand stays a hand.
+    own = np.arange(len(v))
+    coarser = [np.where(ids[at:=np.searchsorted(ids,to[ids]).clip(max=len(ids)-1)]==to[ids],at,own) for to in (k.mid,k.far)]
     parent = kit().parent.tolist()
     legs = {suffix:(s,i*.5,np.zeros(3)) for i,(suffix,s) in enumerate(SIDE)}
     soles = {b:p[(k.v[:,2]<-.69)&(k.v[:,0]*s>0)] for b,s in SIDE}
@@ -815,7 +818,7 @@ def body(who=None,*,pixels=1080,head=False):
         hand = fore-w[:,k.bones.index("lowerarm"+suffix)]
         bands.append((np.flatnonzero((abs(x)>.34)&(x*s>0)),"hand"+suffix,"lowerarm"+suffix,.012*h,0))
         arms[s] = arm>.15,np.flatnonzero(fore>.65),np.flatnonzero(hand>.3)
-    return Body(bands=bands,parent=parent,legs=legs,arms=arms,sitting=(w[:,1]+w[:,3]+w[:,4]>.65)&(z>-.1),fold=fold,around=around,relax=relax,hems=hems,points=v,pixels=pixels,fine=near,neighbours=neighbours,triangles=t,normals=normals(v,t),joints=j,uv=k.uv[ids],weights=w,ring=ring,
+    return Body(coarser=coarser,bands=bands,parent=parent,legs=legs,arms=arms,sitting=(w[:,1]+w[:,3]+w[:,4]>.65)&(z>-.1),fold=fold,around=around,relax=relax,hems=hems,points=v,pixels=pixels,fine=near,neighbours=neighbours,triangles=t,normals=normals(v,t),joints=j,uv=k.uv[ids],weights=w,ring=ring,
                 cloth=k.cloth[ids],who=q,skin=csr_matrix(w),feet=k.v[ids,2]<-.69,soles=soles,soft=soft)
 
 
