@@ -173,8 +173,17 @@ def bend(opening, middle, closing, u, height):
         if ((np.linalg.norm(wrong[:, :2, :3], axis=2)*pixels > away).any() or (wrong[:, 2, :3] > .02*brightest).any()
                 or (np.linalg.norm(wrong[:, 3], axis=1)*pixels > 1).any()):
             return "a lamp moves or flashes"
-    if blinks(*(np.array([s.sun.power, s.ambient, *s.horizon, *s.zenith], float) for s in (a, m, b)), u):
+    if not np.shape(getattr(a, "atmosphere", ())) == np.shape(getattr(m, "atmosphere", ())) == np.shape(getattr(b, "atmosphere", ())):
+        return "the sky changes"
+    # All that a sweep blends, and it knows only the ends. Fog counts by the metre, so it is weighed over a hundred.
+    lights = [np.concatenate([np.ravel(x).astype(float) for x in (s.sun.power, s.sun.color, s.ambient, 100*s.fog, s.horizon, s.zenith,
+              *(getattr(s, k, 0) or 0 for k in ("air", "clouds", "stars", "daylight")), getattr(s, "atmosphere", ()))]) for s in (a, m, b)]
+    if blinks(*lights, u):
         return "the light flashes"
+    if reach(off(a.sun.direction, m.sun.direction, b.sun.direction))*pixels > 1:
+        return "the sun turns sharply"
+    if reach(off(*(getattr(s, "area_position", (0, 0, 0)) for s in (a, m, b))))*pixels > np.linalg.norm(target-eye):
+        return "a lamp moves or flashes"
     for k, (x, y, z) in enumerate(zip(a.objects, m.objects, b.objects)):
         if not hasattr(x, "records") == hasattr(y, "records") == hasattr(z, "records"):
             return f"{called(y, k)} changes its kind"
@@ -272,7 +281,7 @@ class Drawing(Work):
         """`running` says that frames are asked for one after another, so each can share its poses with the next. A `draft`
         may be a few pixels off where something curves."""
         self.running, self.draft = (running or draft) and hasattr(renderer_type, "sweep"), draft
-        self.passed, self.straights = {}, {}
+        self.passed, self.straights, self.heard = {}, {}, {}
         self.paths, self.lenses, self.next_pose = {}, {}, None
         self.weather, self.framed, self.held, self.slow = self.facts = {}, {}, {}, {}             # by the second
         self.counted = {}
@@ -348,7 +357,7 @@ class Drawing(Work):
         if self.frozen is not None:
             return self.seen(*shot.frame(time,self.frozen))
         scene, camera = shot.frame(time)
-        self.words = getattr(scene, "titles", ())
+        self.heard[time] = getattr(scene, "titles", ())
         if self.action=="render":
             for name,obj in zip(shot.meshes,scene.objects):
                 if getattr(obj,"grasps",None):
@@ -416,13 +425,22 @@ class Drawing(Work):
         return scene, camera
 
     def __call__(self, t):
-        self.words = ()
         pixels = self.exposure(t)
-        words = self.words
+        words = self.words if self.memory else self.titles(t)
         if not words:
             return pixels
         from .titles import over
         return lambda: over(pixels(), words)
+
+    def titles(self, t):
+        """The words at the time of the frame itself. Its poses may all lie to either side."""
+        if self.frozen is not None: return ()                                    # only a scene without words stands still
+        self.heard = {k: v for k, v in self.heard.items() if abs(k-t) < .1}
+        before = self.heard.get(max((k for k in self.heard if k <= t), default=None))
+        after = self.heard.get(min((k for k in self.heard if k >= t), default=None))
+        if before is None or before != after:
+            before = self.heard[t] = getattr(self.shot.frame(t, still=True)[0], "titles", ())
+        return before
 
     def within(self, t):
         if self.shot.data.get("cuts"): return self.shot.interval(t)[1:]
@@ -551,7 +569,6 @@ class Drawing(Work):
         step = 1/self.plan["fps"]
         near = self.pose_at(t), *self.halves((t-.5*step, t+.5*step), lo, hi)
         there = [[getattr(o, "known_as", None) for o in scene.objects] for scene, _ in near]
-        self.words = getattr(near[0][0], "titles", ())
         line = there[0] == there[1] == there[2] and self.straight([near[1], near[0], near[2]], self.size[1]) is not None
         self.straights[round(t, 6)] = line
         return cast(near[1:]) if line else None
@@ -584,7 +601,6 @@ class Drawing(Work):
             near, within = [self.pose_at(min(hi, max(lo, t+k))) for k in (-interval/2, 0, interval/2)], 1
             line = self.straight(near, high/3)
             ends = line and line[::2]
-        self.words = getattr(near[1][0], "titles", ())
         if ends:
             return self.renderer.sweep(*ends, t, within=within)
         return self.renderer.submit((near[3*i//total] for i in range(total)), t)

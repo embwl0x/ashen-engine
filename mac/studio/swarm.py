@@ -123,5 +123,7 @@ class Swarm:
             part.balls = self.balls[keep]
         if getattr(self, "ids", None) is not None:
             part.ids = self.ids[keep]
+        else:
+            part.rows = getattr(self, "rows", np.arange(self.count))[keep]      # the place each copy had before any were left out
         part.count = len(part.records)
         return part

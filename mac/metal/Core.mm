@@ -73,8 +73,9 @@ struct Object {
     float place[12], turn[12], albedo[4], finish[4], data[4];
     uint64_t points, normals, surface, smoke, corners, later, wrap, paint, wear;
     uint32_t glows; float upto;
+    uint32_t name, spare[3];
 };
-static_assert(sizeof(Object) == 224);
+static_assert(sizeof(Object) == 240);
 constexpr NSUInteger recordFloats = 36;
 constexpr NSUInteger rowBytes = 3 * sizeof(float);
 constexpr NSUInteger bindBytes = 32, boneBytes = 72 * sizeof(float), joinBytes = 160; // CoreBind, CoreBone and CoreJoin in Core.metal
@@ -1321,7 +1322,7 @@ struct CoreRenderer {
     // Returns false when this pose is already on the GPU. No records means the
     // caller knows that it is. A second set of records and meshes describes the
     // same objects as the shutter closes.
-    bool place(const float *records, Mesh *const *order, const uint8_t *casts, NSUInteger count, bool known,
+    bool place(const float *records, Mesh *const *order, const uint8_t *casts, const uint32_t *names, NSUInteger count, bool known,
                const float *closing, Mesh *const *closingOrder) {
         if (!records && count) {
             if (!known || cast.size() != count) throw std::runtime_error("This pose is no longer on the GPU");
@@ -1354,6 +1355,8 @@ struct CoreRenderer {
             o.paint = m.shared().paint ? m.shared().paint->record.gpuAddress : 0;
             o.wear = m.wear ? m.wear.gpuAddress : 0;
             o.glows = 0; o.upto = 0;
+            o.name = names[i % count];
+            std::memset(o.spare, 0, sizeof(o.spare));
         }
         const NSUInteger sought = flags & Bounce ? seek(next, order, casts, count) : 0;
         if (!closing && known && members == cast && pose.size() == count &&
@@ -1802,7 +1805,7 @@ struct CoreRenderer {
         return false;
     }
 
-    void draw(const float *records, Mesh *const *order, const uint8_t *casts, NSUInteger count,
+    void draw(const float *records, Mesh *const *order, const uint8_t *casts, const uint32_t *names, NSUInteger count,
               const float *view, const float *reflected, int output,
               const float *closing, Mesh *const *closingOrder, const uint8_t *within) {
         // Lamps need rays for their shadows, and metal to see what is around it.
@@ -1849,7 +1852,7 @@ struct CoreRenderer {
             worldCount = 0;
             for (const auto &one : meshes) one.second->fell();
         }
-        const bool moved = place(records, order, casts, count, known, closing, closingOrder);
+        const bool moved = place(records, order, casts, names, count, known, closing, closingOrder);
         if (daylight) sources(view, order, count);
         if (keep) {
             auto &a = ring[int(view[78])];
@@ -2339,12 +2342,12 @@ extern "C" int ashen_matter(void *handle, const uint8_t *pixels, unsigned count,
 }
 
 extern "C" int ashen_core_draw(void *handle, const float *records, void *const *meshes, const uint8_t *casts,
-                              size_t count, const float *view, const float *reflected,
+                              const uint32_t *names, size_t count, const float *view, const float *reflected,
                               int output, const float *closing, void *const *closingMeshes, const uint8_t *within,
                               char *error, size_t length) {
     @autoreleasepool {
         try {
-            static_cast<CoreRenderer *>(handle)->draw(records, reinterpret_cast<Mesh *const *>(meshes), casts,
+            static_cast<CoreRenderer *>(handle)->draw(records, reinterpret_cast<Mesh *const *>(meshes), casts, names,
                                                       count, view, reflected, output, closing,
                                                       reinterpret_cast<Mesh *const *>(closingMeshes), within);
             return 0;

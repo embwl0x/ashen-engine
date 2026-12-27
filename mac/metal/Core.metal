@@ -109,6 +109,7 @@ struct CoreObject {
     const device CoreWear *wear;         // the pictures a figure wears, or null
     uint glows;                          // from the first record on: which objects glow,
     float upto;                          // and the share of the light that they and those before them give
+    uint name;                           // what a film finds it by in the pictures around
 };
 
 // An object has one tag, so the host compiles a shot's hooks once for each tag in
@@ -1232,7 +1233,7 @@ inline float3 coreWorn(const CoreWornAt in, const device CoreWear &wear, float3 
 // A cut carries the next projection followed by the route of its lens.
 inline int route(constant CoreView &v) { return int(3*v.sky.x+2*v.sky.y+v.adaptation.x+v.nature.x); }
 #if ASHEN_DAY
-inline float4 motion(const device CoreObject &o, uint id, uint corner, constant CoreView &v) {
+inline float4 motion(const device CoreObject &o, uint corner, constant CoreView &v) {
     if (v.adaptation.z==0.f) return 0;
     int i = route(v);
     const device CoreObject &end = o.later ? *o.later : o;
@@ -1255,7 +1256,7 @@ inline float4 motion(const device CoreObject &o, uint id, uint corner, constant 
     p = natureVertex(end,p,up,v,t);
 #endif
     float4 q = float4x4(skyRow(v,i),skyRow(v,i+1),skyRow(v,i+2),skyRow(v,i+3))*float4(p,1);
-    return float4(q.xy,q.w,float(as_type<half>(ushort(1024+id%30720))));
+    return float4(q.xy,q.w,float(as_type<half>(ushort(1024+o.name))));
 }
 #endif
 
@@ -1355,7 +1356,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
     float4 clip = view.camera*p;
     return {view.room.w>0 ? clip : coreProject(clip), p.xyz,
 #if ASHEN_DAY
-            motion(o,id,i,view),
+            motion(o,i,view),
 #endif
 #if ASHEN_RT
             s > 0.f || casts ? still : p.xyz,
@@ -1952,7 +1953,7 @@ kernel void coreIndirect(Layers surface [[texture(0)]],
             float3 sky = 0, lamps = 0;
             int looks = view.weather.z>0 ? int(view.weather.z) : ASHEN_FOLIAGE || step>.03125f ? 1 : view.room.z<0.f ? 3 : max3(abs(n.x),abs(n.y),abs(n.z))>.999f ? 20 : 9;
             float rank = view.adaptation.z>0.f ? view.shutter.z : 0.f;
-            int bulbs = view.adaptation.z>0.f ? 3 : 12;
+            const int bulbs = 12;
             if (view.adaptation.z>0.f) looks = min(looks,3);
             if (view.room.z<0) for (int j=0;j<bulbs;++j) {
                 float2 u = coreScatter(seed+9.f,float(j)+rank*bulbs);
@@ -5571,6 +5572,16 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
                     low = min(low,beside); high = max(high,beside);
                 }
                 if (high.r<0.f) continue;
+                // A thin shadow falls between the points of one look. Those before and after it have seen this place too.
+                for (int j=now-1;j<=now+1;j+=2) {
+                    if (j<0 || j>=looks) continue;
+                    const float2 q = there+t[c].gone[j]-offset[j].xy;
+                    if (any(q<0.f) || any(q>=size)) continue;
+                    const half4 m = way[j].read(uint2(q));
+                    if (m.w!=s.name || abs(abs(float(m.z))-s.near)>.12f*s.near) continue;
+                    const float3 all = float3(image[j].read(uint2(q)).rgb), beside = all-min(all,soft[j].read(uint2(q)).rgb);
+                    low = min(low,beside);
+                }
                 near = s.near;
                 const uint2 q = uint2(at-offset[k].xy), spot = uint2(clamp(there-offset[now].xy,0.f,size-1.f));
                 const float3 all = float3(image[k].read(q).rgb), round = min(all,soft[k].read(q).rgb);
