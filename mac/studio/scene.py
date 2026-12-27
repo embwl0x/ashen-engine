@@ -5,6 +5,7 @@ from functools import lru_cache, partial
 from itertools import product
 import json
 import math
+import re
 from weakref import WeakKeyDictionary
 import numpy as np
 
@@ -398,6 +399,20 @@ def check_axes(data):
             direction(near, "$." + field)
 
 
+def built_in_turn(objects):
+    """The names of all objects in their order, but the ground of a town and what hangs on a house before those, whatever they are called."""
+    turn, met = [], set()
+    def add(key):
+        if key in met: return
+        met.add(key)
+        if objects[key]["shape"] in ("city","building"):
+            for k in re.findall(r'"(?:ground|object)": "(.*?)"',json.dumps(objects[key])):
+                if k in objects: add(k)
+        turn.append(key)
+    for key in objects: add(key)
+    return turn
+
+
 class Shot:
     def __init__(self, data, ready=None, apart=(), *, defer=False):
         self.written, self.asking, self.spots, self.carriers = data, [], {}, {}
@@ -416,8 +431,8 @@ class Shot:
         if any(item["shape"] == "plant" for item in data["objects"].values()):
             from .grow import plant, planted
             finish((), {key: planted(**{k:item[k] for k in (*PLANT,"height","seed") if k in item and k!="age"}) for key, item in data["objects"].items() if item["shape"] == "plant"})
-        for key, item in data["objects"].items():
-            before = self.triangles
+        for key in built_in_turn(data["objects"]):
+            item, before = data["objects"][key], self.triangles
             if item["shape"] == "land":
                 from .land import land
                 mesh = self.meshes[key] = land(item.get("land","alps"),seed=item.get("seed",0))
@@ -504,7 +519,7 @@ class Shot:
                 self.triangles += triangle_count(mesh)
             elif item["shape"]=="car":
                 from .traffic import motor
-                self.cars[key] = len(self.meshes)
+                self.cars[key] = list(data["objects"]).index(key)
                 mesh = self.meshes[key] = motor(item.get("kind","car"),.22)[1]
                 self.triangles += triangle_count(mesh)
             elif item["shape"]=="building" or item["shape"]=="city" and CITY.keys() & item.keys():
@@ -533,7 +548,7 @@ class Shot:
                     raise Problem(f"$.objects.{key}",str(e)) from None
                 if make is city:
                     if mesh.land: self.meshes[ground] = mesh.land
-                    self.cities[key] = len(self.meshes)-1,opts
+                    self.cities[key] = list(data["objects"]).index(key),opts
                     self.triangles += mesh.cost
                 else:
                     self.triangles += triangle_count(mesh)
@@ -548,6 +563,7 @@ class Shot:
             if self.triangles-surveyed > 750000:
                 raise Problem("$.objects." + key, "Reduce the scene to 750,000 triangles or fewer")
             cost[key] = self.triangles-before
+        self.meshes = {key:self.meshes[key] for key in data["objects"]}
         # A figure that walks and then turns stays where it walked to.
         turns = {k:data.get("tracks",{}).get(f"objects.{k}.rotation") for k in data["objects"]}
         self.headings = {k:(lambda t, keys=keys: sample(keys,t,data.get("ease")=="smooth")[2]) for k,keys in turns.items() if keys}
