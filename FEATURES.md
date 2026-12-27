@@ -11,6 +11,7 @@
 | A camera that banks round obstacles and reaches places on time | [Camera flight](DIRECTING.md#camera-flight) with `camera.fly` or `s.fly` | [Flight](examples/flight.json) |
 | Fly past a dial as it forms and breaks | [Flights across a cut](DIRECTING.md#camera-flight) | [Orrery](examples/orrery.py) |
 | A note from someone watching in the Mac app | [Listen for a spot and a request](STUDIO.md#what-they-pointed-at) | `./run.sh agent listen --wait 600` |
+| Open any film in the Mac app and change it by hand | [Open a film and change it](MAC.md#open-a-film-and-change-it) | `./run.sh app` |
 | Several moments on one sheet, or a count before drawing | [Preview](STUDIO.md#look-at-several-moments-at-once) · [Add `--dry-run` to count](STUDIO.md#check-a-shot-without-a-picture) | `./run.sh agent preview halo --at 0,1,2` |
 | A whole film of several shots, with music, titles and copies to share | [One command, repeated](FILMS.md). It draws, joins, scores and watches the film, and says what a person would notice. | `./run.sh agent film lightkeeper` |
 | To know how a movie looks and sounds without playing it | [One picture of the whole movie, and what stands out](FILMS.md#watch-any-movie) | `./run.sh agent watch movie.mp4` |

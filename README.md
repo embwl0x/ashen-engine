@@ -181,6 +181,7 @@ The first command renders the arch. The second saves `Bridge-60fps.mp4`, PNGs, s
 | Install Ashen or resume work on a Mac | [Setup](ONBOARDING.md) · [Troubleshooting](MAC.md#troubleshooting) |
 | Direct a film with an agent | [Agent guide](AGENTS.md) · [Plain-text index](llms.txt) · [JSON revisions](STUDIO.md#data-edits-and-agent-tools) · [MCP connection](STUDIO.md#connecting-an-mcp-client) |
 | Watch your agent work in a Mac app | `./run.sh app` |
+| Open a film and change it by hand | [In the Mac app](MAC.md#open-a-film-and-change-it) |
 | Make a film of several shots, or check a finished one | [Film guide](FILMS.md) · `./run.sh agent film lightkeeper` · `./run.sh agent watch movie.mp4` |
 | Score a film or make a WAV | [Sound guide](SOUND.md) · [Write a theme](SOUND.md#compose-a-theme) · [Mix recordings](SOUND.md#add-recordings-or-revise-a-movie) |
 | Shape a landscape and grow a wood | [Land](STUDIO.md#land) · [Plants and cover](STUDIO.md#plants-and-cover) · [Water and weather](STUDIO.md#fire-water-and-weather) |
