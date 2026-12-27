@@ -126,10 +126,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
 /// Takes and notes on their way to the disk. The app ends after them, but a helper that hangs holds it only so long.
 enum Writing {
     private static var count = 0, over: (() -> Void)?
+    static var rests: () -> Void = {}                       // all of it is written, and the app stays
     private static let most = 120.0                          // seconds
     static var isGoing: Bool { count > 0 }
     static func begin() { count += 1 }
-    static func end() { count -= 1; if !isGoing { finish() } }
+    static func end() { count -= 1; if isGoing { return }; if over == nil { rests() } else { finish() } }
     static func wait(_ done: @escaping () -> Void) {
         over = done
         DispatchQueue.main.asyncAfter(deadline: .now()+most, execute: finish)

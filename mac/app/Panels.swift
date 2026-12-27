@@ -243,7 +243,8 @@ private struct Number: View {
     private var text: String { value.map { Value.number($0).text } ?? "" }
     var body: some View {
         Typed(value: text+(unit.isEmpty ? "" : " \(unit)"), title: title, bench: bench) { said in
-            guard let n = Double(said.replacingOccurrences(of: ",", with: ".").prefix { "-+.0123456789".contains($0) }), n.isFinite else { bench.problem = "“\(said)” is not a number"; return false }
+            let bare = said.trimmingCharacters(in: .whitespaces), of = !unit.isEmpty && bare.hasSuffix(unit) ? String(bare.dropLast(unit.count)) : bare
+            guard let n = Double(of.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")), n.isFinite else { bench.problem = "“\(said)” is not a number"; return false }
             done(n)
             return true
         }

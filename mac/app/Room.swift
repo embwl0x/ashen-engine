@@ -440,6 +440,7 @@ final class Room: NSView, NSMenuItemValidation {
     func keepLooking() {
         looks.update = { [weak self] in self?.update() }
         looks.later = { [weak self] in self?.later() }
+        Writing.rests = { [weak self] in if self?.held == true { self?.proceed() } }
         looks.hush = { [weak self] in self?.hush() }
         let hourly = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in self?.lookForUpdate() }
         hourly.tolerance = 300
@@ -523,7 +524,8 @@ final class Room: NSView, NSMenuItemValidation {
 
     /// Go on with whatever is next, or wait until nothing is drawn and nobody types.
     private func proceed() {
-        guard !changing, !looks.settling, isWanted else { return }
+        guard !changing, !looks.settling else { return }
+        guard isWanted else { return giveUp() }
         if fresh == nil, let step = looks.step, step != .engine, step != .waiting { return }          // one thing at a time
         if fresh == nil, renews, adopts == nil, let one = Folder.unanswered { question(one); return }
         guard let folder = looks.folder else { if fresh != nil { renews = false; change() } else { conclude() }; return }
@@ -531,7 +533,7 @@ final class Room: NSView, NSMenuItemValidation {
         library.drawing { [weak self] busy in
             guard let self else { return }
             self.changing = false
-            guard self.isWanted else { return }
+            guard self.isWanted else { return self.giveUp() }
             guard folder == self.looks.folder else { return self.proceed() }
             if busy || self.pointed != nil || self.bench != nil || Writing.isGoing {
                 if self.fresh == nil { self.looks.release = Engine.newest }
@@ -543,11 +545,14 @@ final class Room: NSView, NSMenuItemValidation {
         }
     }
 
+    /// Nothing can be done now. The card that says it is being done has no way out of its own.
+    private func giveUp() { if looks.step == .engine { conclude() } }
+
     /// Nothing is left to do. All of it is up to date only when the engine that runs is, too.
     private func conclude() {
         if let one = Folder.unanswered { question(one); return }
-        guard let folder = looks.folder else {
-            done((Folder.chosen ?? Folder.before).map { "The Ashen in \(($0 as NSString).abbreviatingWithTildeInPath) is out of reach. Connect its disk and open Ashen again, or set up a new one." } ?? "It has no engine yet. Set one up to make your first film.", title: "The app is up to date")
+        guard let folder = looks.folder, Folder.isEngine(folder) else {
+            done((looks.folder ?? Folder.chosen ?? Folder.before).map { "The Ashen in \(($0 as NSString).abbreviatingWithTildeInPath) is out of reach. Connect its disk and open Ashen again, or set up a new one." } ?? "It has no engine yet. Set one up to make your first film.", title: "The app is up to date")
             return
         }
         guard !Engine.isNewest(folder) else { done(nil); return }
@@ -1129,11 +1134,16 @@ final class Room: NSView, NSMenuItemValidation {
         if held { proceed() } else { lookForUpdate() }
     }
 
+    /// What a note is about, as it lies there now.
+    private func now(_ note: Note) -> Take {
+        if case .live = on { return note.take }
+        return [find(note.take.path), take].compactMap { $0 }.first { $0.path == note.take.path } ?? note.take
+    }
+
     /// Say so when the words are about another film or picture than the one that lies there by now.
     private func age() {
         looks.why = looks.note.flatMap { note in
-            let now = find(note.take.path) ?? take
-            return !note.isDrawn && now?.path == note.take.path && now?.media != note.take.media || note.isOld ? "The \(note.take.isFilm ? "film" : "picture") has changed since. Your words are about how it was." : nil
+            !note.isDrawn && now(note).media != note.take.media || note.isOld ? "The \(note.take.isFilm ? "film" : "picture") has changed since. Your words are about how it was." : nil
         }
         DispatchQueue.main.async { [weak self] in self?.settle() }          // the field is another size with it
     }
@@ -1165,24 +1175,28 @@ final class Room: NSView, NSMenuItemValidation {
         let first = note.isEmpty
         note.says = words
         looks.note = words.isEmpty && pointed == nil ? nil : note
-        if note.isEmpty { if !first { toss(note) } } else if first { begun() }
+        if !note.isEmpty { if first { begun() }; return }
+        guard !first else { return }
+        toss(note)
+        guard pointed != nil else { return }
+        let take = now(note)                             // the next word begins another note, about what is there now
+        looks.note = Note(take, note.spot, at: note.at ?? (take.isFilm ? stage.pane.frame : nil))
+        age()
     }
     /// The first word settles what a note is about. What the engine has not said yet is added when it has.
     private func begun() {
         guard let bench, var note = looks.note, note.take.path == bench.take.path else { see(); return }
-        let id = note.id, late = bench.picking
-        func mean() { (note.thing, note.title) = (bench.row, bench.row == nil ? nil : bench.heading) }
+        let id = note.id, click = bench.click
         bench.commit()
         pause()
         if note.take.isFilm { note.at = stage.pane.frame }
-        mean()
+        if let click { if pointed == nil { note.spot = click.spot } } else { (note.thing, note.title) = (bench.row, bench.row == nil ? nil : bench.heading) }
         note.keep()
         looks.note = note
-        still { [weak self] bench in
+        still(seen: true) { [weak self] bench in
             guard let self, let now = self.looks.note, now.id == id else { return }
             note = now
-            if late { mean() }
-            if self.pointed == nil, let spot = bench.spot(of: note.thing) { note.spot = spot }
+            if let click { (note.thing, note.title) = (click.row, click.title) } else if self.pointed == nil, let spot = bench.spot(of: note.thing) { note.spot = spot }
             note.view = bench.view
             note.hand = bench.hand.isEmpty ? nil : try? JSONSerialization.data(withJSONObject: bench.hand)
             note.keep()
@@ -1232,7 +1246,7 @@ final class Room: NSView, NSMenuItemValidation {
     private func send() {
         guard let note = looks.note, !note.isEmpty else { return }
         guard let bench else { post(); return }
-        bench.ready { [weak self] in if self?.looks.note?.id == note.id { self?.post() } }
+        bench.ready(seen: true) { [weak self] in if self?.looks.note?.id == note.id { self?.post() } }
     }
 
     /// Leave the note, away from the main thread. The words are kept until they lie on the disk.
@@ -1267,7 +1281,6 @@ final class Room: NSView, NSMenuItemValidation {
                 Writing.end()
                 guard let self else { return }
                 if let take = self.take { self.library.look(at: take) }
-                if self.held { self.proceed() }
             }
         }
         finish()
@@ -1441,12 +1454,12 @@ final class Room: NSView, NSMenuItemValidation {
         strip.set(time: stage.pane.frame)
     }
     /// What is seen counts: what was typed is taken in, a film rests, and `then` comes when the bench stands at the frame on screen.
-    private func still(_ then: @escaping (Bench) -> Void) {
+    private func still(seen: Bool = false, _ then: @escaping (Bench) -> Void) {
         guard let bench else { return }
         bench.commit()
         pause()
         moment()
-        bench.ready { [weak bench] in bench.map(then) }
+        bench.ready(seen: seen) { [weak bench] in bench.map(then) }
     }
     private func moment() {
         guard let bench, !looks.playing, let take, take.isFilm, stage.pane.take?.path == take.path, bench.take.path == take.path else { return }
@@ -1513,7 +1526,6 @@ final class Room: NSView, NSMenuItemValidation {
             guard bench.canKeep else { self.say("Nothing is changed at this moment"); return }
             bench.keep(as: self.looks.title.hasPrefix("Study, ") ? nil : self.looks.title) { [weak self] bench, made, why in
                 guard let self else { return }
-                if self.held { self.proceed() }
                 if let made { bench?.made = made; self.say("Kept as a new take. The old one stays") }
                 else if let bench { bench.problem = why } else { self.sorry("The new take could not be made", "\(why ?? "")\n\nWhat you changed waits where you made it.") }
             }

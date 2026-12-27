@@ -202,6 +202,8 @@ final class Draft {
 /// never touched.
 final class Bench: ObservableObject {
     struct Picked: Equatable { var name: String, title: String, box: CGRect?, only: String?, spot: CGPoint? }
+    /// A click the engine has not answered yet. The answer belongs to it, also when something else is picked by then.
+    final class Click { let spot: CGPoint; var row: String?, title: String?; init(_ spot: CGPoint) { self.spot = spot } }
     /// The controls, for the row they were made for, and the name the engine gives the row a change is written under.
     struct Panel: Equatable { var row: String, name: String, fields: [Field] }
     typealias Hand = Draft.Hand
@@ -233,8 +235,9 @@ final class Bench: ObservableObject {
     private(set) var over = false
     private var deeper: [String: (inside: [Thing], more: Bool)] = [:]          // what is inside those that did not say all of it
     private var known = false { didSet { settled() } }     // the engine has said what there is at this second
-    private(set) var picking = false { didSet { settled() } }          // and what somebody clicked is not known yet
-    private var after: [() -> Void] = []
+    private var looked = -1 { didSet { settled() } }       // for which picture it has said where everything is
+    private(set) var click: Click? { didSet { settled() } }          // what somebody clicked is not known yet
+    private var after: [(seen: Bool, then: () -> Void)] = []
     private var asking = false                             // the person was asked whether a program may run, and has not said yes
 
     init(_ take: Take, at: Double, engine: Closer, in root: String?) { self.take = take; self.at = at; self.engine = engine; self.root = root }
@@ -263,14 +266,16 @@ final class Bench: ObservableObject {
     }
 
     /// `then` comes when the engine has said which shot this is, what is in it and what was clicked, or that it cannot. It is
-    /// about this moment, so it does not come when the film moves on, the bench closes or somebody calls it off.
-    func ready(_ then: @escaping () -> Void) { after.append(then); settled() }
+    /// about this moment, so it does not come when the film moves on, the bench closes or somebody calls it off. With `seen`
+    /// it also waits until the engine has looked at the last change.
+    func ready(seen: Bool = false, _ then: @escaping () -> Void) { after.append((seen, then)); settled() }
     func callOff() { after = [] }
     private func settled() {
-        guard known && !picking || trouble != nil || draft == nil else { return }
-        let all = after
-        after = []
-        all.forEach { $0() }
+        let none = trouble != nil || draft == nil
+        guard known && click == nil || none else { return }
+        let now = after.filter { !$0.seen || looked == number || none }
+        after.removeAll { !$0.seen || looked == number || none }
+        now.forEach { $0.then() }
     }
 
     // What the person asked to see has a number that grows with everything that changes it: the hand, the camera, the second.
@@ -344,16 +349,17 @@ final class Bench: ObservableObject {
                 return
             }
             self.trouble = nil
-            let things = said.compactMap(Thing.init)
+            let things = said.compactMap(Thing.init), was = self.picked.flatMap { self.way(to: $0.name)?.last?.box }
             if things != self.things { self.things = things }
             if let own = Viewpoint(answer["view"]) { self.own = own }
             self.deeper = self.deeper.filter { self.open.contains($0.key) || !self.words.isEmpty }
             for one in self.deeper.keys { self.load(one, again: true) }
             self.seek()
             // What is picked may have moved, and what it holds may be something else at this second.
-            if var p = self.picked { p.box = self.way(to: p.name)?.last?.box; self.picked = p; self.read() }
+            if var p = self.picked { p.box = self.way(to: p.name)?.last?.box; if p.box != was { p.spot = nil }; self.picked = p; self.read() }
             self.traced(self.picked)
             self.known = true
+            self.looked = mine
         }
     }
 
@@ -391,7 +397,8 @@ final class Bench: ObservableObject {
     // Picking.
 
     /// What the panel is about: the one that was clicked, or all that are like it.
-    var heading: String { picked.map { p in alone || p.only == nil ? p.title : way(to: p.name)?.last?.title ?? p.title } ?? "" }
+    var heading: String { picked.map { heading($0, alone) } ?? "" }
+    private func heading(_ p: Picked, _ alone: Bool) -> String { alone || p.only == nil ? p.title : way(to: p.name)?.last?.title ?? p.title }
     /// The row that is meant: this one copy, or the thing.
     var row: String? { picked.map { alone ? $0.only ?? $0.name : $0.name } }
     /// Where a row is in the picture.
@@ -407,22 +414,24 @@ final class Bench: ObservableObject {
         guard draft != nil else { return }
         commit()
         stop()
-        choice += 1; reading = true; picking = true
+        let click = Click(spot), alone = alone
+        choice += 1; reading = true; self.click = click
         let mine = number, this = choice
         ask(["do": "pick", "spot": [spot.x, spot.y]]) { [weak self] answer, _ in
-            guard let self, this == self.choice else { return }
-            defer { self.picking = false }
+            guard let self else { return }
+            defer { if self.click === click { self.click = nil } }
+            let found = (answer["name"] as? String).map { Picked(name: $0, title: answer["title"] as? String ?? Reader.plain($0), box: Thing.box(answer["box"]), only: answer["only"] as? String, spot: spot) }
+            if let found { click.row = alone ? found.only ?? found.name : found.name; click.title = self.heading(found, alone) }
+            guard this == self.choice else { return }
             self.reading = false
             guard mine == self.number else { return }                            // the picture is another one by now
-            guard let name = answer["name"] as? String else { self.leave(); return }
-            self.take(Picked(name: name, title: answer["title"] as? String ?? Reader.plain(name), box: Thing.box(answer["box"]), only: answer["only"] as? String, spot: spot))
+            if let found { self.take(found) } else { self.leave() }
         }
     }
     func choose(_ name: String?) {
         guard let name, let one = way(to: name)?.last else { return }
         commit()
         choice += 1; reading = false
-        defer { picking = false }
         guard name != picked?.name || !isReady else { return }
         stop()
         take(Picked(name: name, title: one.title, box: one.box, only: nil, spot: nil))
@@ -433,7 +442,6 @@ final class Bench: ObservableObject {
         stop()
         choice += 1; alone = this
         read()
-        picking = false
     }
     private func take(_ one: Picked) {
         problem = nil
@@ -445,7 +453,7 @@ final class Bench: ObservableObject {
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [.announcement: "\(one.title) picked", .priority: NSAccessibilityPriorityLevel.high.rawValue])
         read()
     }
-    func leave() { stop(); choice += 1; picked = nil; panel = nil; reading = false; problem = nil; traced(nil); picking = false }
+    func leave() { stop(); choice += 1; picked = nil; panel = nil; reading = false; problem = nil; traced(nil) }
 
     private func read() {
         guard let row, draft != nil else { return }
@@ -552,7 +560,7 @@ final class Bench: ObservableObject {
     }
     private func calm() {
         settle?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.draw() }
+        let work = DispatchWorkItem { [weak self] in self?.look(); self?.draw() }          // where things are is known sooner than the full picture
         settle = work
         DispatchQueue.main.asyncAfter(deadline: .now()+0.25, execute: work)
     }
@@ -601,7 +609,7 @@ final class Bench: ObservableObject {
     var isKept: Bool { made != nil && draft?.isKept == true }
 
     /// Whether what is picked and seen is what a note is about.
-    func shows(_ note: Note) -> Bool { note.thing == row && !isLater(note) }
+    func shows(_ note: Note) -> Bool { click != nil || note.thing == row && !isLater(note) }
     private func isLater(_ note: Note) -> Bool { note.at.map { abs($0-at) > 1e-3 } ?? false }
     func about(_ note: Note) -> String { "Your words are about \(note.title.map { "“\($0)”" } ?? "the whole picture")"+(isLater(note) ? ", at \(Strip.clock(note.at!))" : "") }
 }
