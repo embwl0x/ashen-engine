@@ -270,6 +270,7 @@ final class Room: NSView, NSMenuItemValidation {
     private func closeDrawer() {
         guard let view = opening else { return }
         opening = nil
+        drawer.forget()
         if let keys { NSEvent.removeMonitor(keys) }
         keys = nil
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.18; view.animator().alphaValue = 0 }, completionHandler: { view.removeFromSuperview() })
@@ -641,6 +642,7 @@ final class Room: NSView, NSMenuItemValidation {
             news = n
         }
         fold()
+        drawer.forget()
         news!.touch = true
         addSubview(news!, positioned: .above, relativeTo: nil)
         focus()

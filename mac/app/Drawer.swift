@@ -154,6 +154,9 @@ final class Drawer: ObservableObject {
 
     private var sorting: DispatchWorkItem?, wanted: UInt16?          // and the key that was pressed meanwhile
 
+    /// Somebody does something else by now, so the key that waited is not for this.
+    func forget() { wanted = nil }
+
     /// Away from the main thread, because a year of work is long. Only the newest answer counts.
     private func sort() {
         sorting?.cancel()
