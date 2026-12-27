@@ -348,6 +348,12 @@ def stretch(b,v,panels,crown,stood,carried,wind,k,last,weave,come=None):
     return run(first,end,start=come(first),onto=come(end) if end<last else None)
 
 
+def nearby(points,at,count):
+    """Keep one column per available neighbour, even for a single point."""
+    k = min(count,len(points))
+    return cKDTree(points).query(at,[1] if k==1 else k,workers=hands())
+
+
 def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,start=None,onto=None):
     """Let all garments fall, one over the other. carried(ids) says where the skin takes stitches at every key. Gives for each
     layer its pieces, which points of their weave are always deep under another layer, all of them at every key and the state
@@ -373,14 +379,13 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
     knee = b.joints["calf_l"][2]
     hard = (v[:,12]==-6)&(v[:,2]<knee)&(v[:,9]<len(b.joints))
     for first,*_,over in panels: hard[first:over] = False
-    if hard.any():
+    if hard.any() and (foot:=rest[:,2]<knee).any():
         # A foot is as large as its shoe.
-        foot = rest[:,2]<knee
-        d,i = cKDTree(v[hard,:3]).query(rest[foot],60,workers=hands())
+        d,i = nearby(v[hard,:3],rest[foot],60)
         out = ((v[hard,:3][i]-rest[foot,None])*up[foot,None]).sum(2)
         out = np.where(d*d-out*out<.012**2,out,0).max(1).clip(0,.05)
         lift = np.zeros((len(rest),1),"f4")
-        lift[foot,0] = out[cKDTree(rest[foot]).query(rest[foot],8,workers=hands())[1]].mean(1)
+        lift[foot,0] = out[nearby(rest[foot],rest[foot],8)[1]].mean(1)
         rest = rest+lift*up
         P += lift*N
     reach,skinned = (.025,.03,.04)[weave-1],(P[lead:],N[lead:])
@@ -412,7 +417,7 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
             home[0,here,:3] = flat[met[here]-e]
         def start_on(rest,up):
             # On the side the cloth looks to.
-            d,i = cKDTree(rest).query(held[:,:3],8,workers=hands())
+            d,i = nearby(rest,held[:,:3],8)
             off = d+.08*((up[i]*held[:,None,3:6]).sum(2)<0)
             return i[np.arange(len(held)),off.argmin(1)]
         near,skin,m = [],[],0
@@ -437,7 +442,7 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
                 i = near[0][met]
                 deep = .004-((laid[met]-on[i])*out[i]).sum(1)
                 laid[met] += (deep.clip(0,.05)*(near[0][met]>=0))[:,None]*out[i]
-                d,i = cKDTree(on).query(laid[met],8,workers=hands())
+                d,i = nearby(on,laid[met],8)
                 i = i[np.arange(len(met)),(d+.08*((out[i]*held[:,None,3:6]).sum(2)<0)).argmin(1)]
                 near[0][met] = i
             grids = [(q.reshape(g[0].shape),*g[1:]) for q,g in zip(np.split(laid,ends[:-1]),grids)]
@@ -465,7 +470,8 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
         own,p,n = own[some],p[:,some],n[:,some]
         # Cloth that lies on something makes it thicker, and gives way to what comes over it the more the closer it lies.
         # So what is worn over it slides on one whole surface. Cloth that stands off is a surface of its own.
-        d,i = cKDTree(own[:,:3]).query(rest,8,workers=hands())
+        if not len(own): continue
+        d,i = nearby(own[:,:3],rest,8)
         away = own[i,:3]-rest[:,None]
         out = (away*up[:,None]).sum(2)
         w = (1-(d*d-out*out).clip(0)/.02**2).clip(0)*(out>-.004)*(out<OFF)*((own[i,3:6]*up[:,None]).sum(2)>-.2)
@@ -604,7 +610,7 @@ def trimmed(parts,v,weave):
         here = np.concatenate([np.stack((np.full(g.size//3,k),np.arange(g.size//3)),1) for k,(g,part) in enumerate(zip(flat,parts)) if not part[2].get("_over")])
         looks = np.concatenate([v[a:b,3:6] for a,b,q,*_ in parts if not q.get("_over")])
         cloud = np.concatenate([g.reshape(-1,3) for g,part in zip(flat,parts) if not part[2].get("_over")])
-        d,i = cKDTree(cloud).query(v[trim,:3],16,workers=hands())
+        d,i = nearby(cloud,v[trim,:3],16)
         # The one it lies on counts, not the one that is as near but over or under that.
         best = i[np.arange(len(i)),(d*d+15*((v[trim,None,:3]-cloud[i])*looks[i]).sum(2)**2).argmin(1)]
         for k,((_,_,q,*_),g) in enumerate(zip(parts,flat)):

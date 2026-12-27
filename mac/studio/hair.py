@@ -496,11 +496,25 @@ def mass(mesh,spine,radius,thick,step):
     return p[used],t.reshape(-1,3),feel,share[used][:,used],e[used],team
 
 
+def clearance(w):
+    return min((g["trim"] for g in w["wear"] if "trim" in g),default=None)
+
+
+def under(p,trim,o=(0,0,EYES)):
+    """Press hair inside the brim, in head coordinates."""
+    if trim is not None:
+        p[...,:2] *= 1-.21*smooth_(o[2]+trim-1,o[2]+trim+2,p[...,2:3])
+        rad = np.hypot(p[...,0]/8.7,(p[...,1]-o[1]-.8)/10.6)[...,None]
+        p[...,:2] *= np.maximum(1,rad)**-smooth_(o[2]+trim-6,o[2]+trim-.5,p[...,2:3])
+        p[...,2] = np.minimum(p[...,2],o[2]+trim)
+    return p
+
+
 def comb(w,m,j):
     """Grow from the measured head after face(w,m,j,add). Return the head bone's mesh or None."""
     from .head import kit
     h,v = w["hair"],m["_vault"]
-    trim = min((g["trim"] for g in w["wear"] if "trim" in g),default=None)
+    trim = clearance(w)
     if trim==0 or h.get("density",1)<=0 or not (h.get("length",8) or h.get("bun") or h.get("locks")): return
     mesh = v,norm(v-[0,.8,EYES+1]),None,kit()[2][:22288]
     # What nobody said follows from who it is, near and far alike: where the part is, how open the forehead, and a fringe on one in eight.
@@ -661,13 +675,6 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
         tone = np.r_[tone,dye*q.get("tone",1)]
         path,wide = np.concatenate((path,p)),np.r_[wide,b]
     if not len(path): return
-    def under(p):
-        if trim is not None:
-            p[...,:2] *= 1-.21*smooth_(o[2]+trim-1,o[2]+trim+2,p[...,2:3])
-            rad = np.hypot(p[...,0]/8.7,(p[...,1]-o[1]-.8)/10.6)[...,None]      # a brim presses down what stands wider than it
-            p[...,:2] *= np.maximum(1,rad)**-smooth_(o[2]+trim-6,o[2]+trim-.5,p[...,2:3])
-            p[...,2] = np.minimum(p[...,2],o[2]+trim)
-        return p
     dark = np.exp(np.random.default_rng([seed,47]).normal(0,.13 if j<2 else .2,(max(guides,1),1)))            # neighbours differ a little, lock by lock
     body = None
     if not clay and guides:
@@ -693,8 +700,12 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
         lie = norm(lie-g*(lie*g).sum(1,keepdims=True)*.9)
         low = (np.clip(feel(p+g*1.1)[0]/1.1,.25,1)*(.82+.18*g[:,2]))[:,None]
         if j>1: low = .45+.55*low            # little light gets down between two locks
-        body = under(p),t,g,lie,low,i[:,0]//steps,(i[:,0]%steps)/(steps-1)
-        if coil>.4 and not (bun or gather or rows) and len(path)==len(pick):
+        body = under(p,trim,o),t,g,lie,low,i[:,0]//steps,(i[:,0]%steps)/(steps-1)
+        custom = len(path)>len(pick)
+        if custom:
+            pick = np.r_[pick,tree.query(path[len(pick):,0])[1]]
+            fly = np.pad(fly,((0,len(path)-len(fly)),(0,0),(0,0)))
+        if coil>.4 and not (bun or gather or rows) and not custom:
             # A tight coil is seen from outside as small loops, wherever on the body its end has come.
             _,g = feel(path[:,-1])
             a = norm(np.cross(g,rng.normal(size=g.shape))); b = np.cross(g,a)
@@ -702,20 +713,23 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
             loop = rng.uniform(.3,.75,(len(path),1,1))*(1-.35*u)
             path = path[:,-1:]-g[:,None]*rng.uniform(0,.5,(len(path),1,1))+loop*(np.cos(turn)*a[:,None]+np.sin(turn)*b[:,None])+a[:,None]*u*.8+g[:,None]*.25*np.sin(2*turn)
         # Every lock lies on the body, and only its ends and what has flown off stand away.
-        if ribs<many: few = slice(math.ceil(len(path)*ribs/many)); path,pick,wide,tone,fly = path[few],pick[few],wide[few],tone[few],fly[few]
+        if ribs<many:
+            count = math.ceil(len(path)*ribs/many)
+            few = np.linspace(0,len(path)-1,count,dtype=int) if custom else slice(count)
+            path,pick,wide,tone,fly = path[few],pick[few],wide[few],tone[few],fly[few]
         if j>1: path = path[:,steps//2:]+0; path[:,0] -= .3*(path[:,1]-path[:,0]); u = u[:,steps//2:]; steps = u.shape[1]     # far away only the ends stand out
         f,g = feel(path)
         rise = (.08+.3*rng.random((len(path),1))+.15*u[...,0])*min(1,.15+length/8)
         path += g*(np.where(f<rise,rise-f,(rise-f)*(.7-.5*u[...,0]))*np.where(fly[...,0],.3,1)*smooth_(0,.2,u[...,0]))[...,None]
         path[:,1:-1] = .25*(path[:,:-2]+path[:,2:])+.5*path[:,1:-1]
-    path = under(path)
+    path = under(path,trim,o)
     if clay: path = clear(clay,path,.035,over)
     ink = np.where(rng.random((len(path),1))<h.get("grey",0),[.5,.47,.42],color)
     # A distant ribbon stands for many fibres of different colours.
     ink += (np.asarray(h.get("tone",color))-ink)*(.48,.64,.8,.94)[j]
     ink = shades(ink,len(path),rng,.17 if clay else .2,.06 if clay else .025)*tone[:,None]
     if streaks: ink *= 1+streaks*(streaked(path[:,0,0:1])-1)
-    if body and len(path)==len(pick): ink *= dark[pick]
+    if body: ink *= dark[pick]
     ink = ink[:,None]*(.31+.56*smooth_(0,.68,u) if clay else .5+.1*smooth_(0,.68,u))*(1-.48*wet)
     width = .011*(56000/ribs)**(.82 if j<2 else .68)*h.get("density",1)*h.get("thickness",1)
     if clay: width = min(width,.075)
@@ -744,6 +758,11 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
         c[len(p):] += np.tile([0,.4],len(q)//2-len(p)//2)[:len(q)-len(p)]
         f = Figure(np.vstack((p*.01,f.positions)),np.vstack((lie,f.normals)),np.vstack((look,f.surface)),np.concatenate((t.ravel(),f.corners+len(p))).astype("u4"))
         f.alive = 11
+    elif not clay:
+        q = f.positions*100
+        out = norm(q-o).astype("f4")
+        c = path[:,0,0].repeat(2*steps)+np.tile([0,.4],len(q)//2)
+    if not clay:
         # Lit as a plain surface it needs its ways out, and where across the hair a point is.
         f.out,f.streak = out,np.column_stack((10*c,10*q[:,2])).astype("f4")
         if j>1: f.normals,f.surface[:,3:5] = f.out,f.streak

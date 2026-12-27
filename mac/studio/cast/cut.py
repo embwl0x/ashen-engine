@@ -189,6 +189,12 @@ def tailor(w,b,j,head,names):
     for q in [q for q in tops if q.get("top",140)>=135][:-1]: q["pressed"] = True
     sides = [(d,"_"+k) for d,k in ((1,"l"),(-1,"r"))]
     z = points[:,2]
+    missing = set(b.who.get("missing",[]))
+    ends = {}
+    for d,suffix in sides:
+        if any(bone+suffix in missing for bone in ("thigh","calf","foot")):
+            limb = leg&(points[:,0]*d>0)
+            ends[suffix] = z[limb].min() if "thigh"+suffix not in missing and limb.any() else None
     sleeve = max([0]+[q.get("sleeve",56) for q in tops if q.get("top",140)>=135])
     depth = max([3]+[q.get("neck",3) for q in tops])
     show = fingers|((z>top-(depth+2)*scale)&(abs(points[:,0])<.57*np.ptp(points[b.ring,0])))
@@ -210,8 +216,14 @@ def tailor(w,b,j,head,names):
         if sleeve: under += side*arms*np.clip(.2*inside+.15*scale,0,.6*scale)*around(sleeve,24,-22)
         ankle = at["foot"+suffix][2]
         hem = min([waist]+[waist-(waist-ankle)*q["legs"]/85 for q in pants]+[top+(q.get("top",140)-140-q["length"])*scale for q in tops])
-        show |= side&(leg|(main=="foot"+suffix)&(points[:,1]>at["foot"+suffix][1]-scale))&(z<hem+6*scale)&(z>max(ankle-2*scale,scale*(shoes["shoe"]-5)))
+        if suffix in ends:
+            if ends[suffix] is None: continue
+            hem = max(hem,ends[suffix])
         if pants: under += side*leg*np.clip(.2*(z-hem)+.15*scale,0,.6*scale)*(z<hem+12*scale)
+        if suffix in ends:
+            show |= side&leg&(z<hem+6*scale)
+            continue
+        show |= side&(leg|(main=="foot"+suffix)&(points[:,1]>at["foot"+suffix][1]-scale))&(z<hem+6*scale)&(z>max(ankle-2*scale,scale*(shoes["shoe"]-5)))
         if not shoes["shoe"] or shoes.get("opening"): show |= side&(z<ankle+2*scale)
         if shoes.get("opening"): show &= ~(side&(points[:,1]<at["foot"+suffix][1]-(shoes["opening"]*.6+1.5)*scale)&(z<ankle))
         if shoes["shoe"] and not shoes.get("opening"): show &= ~(side&(z<ankle-2.5*scale))
@@ -428,7 +440,7 @@ def tailor(w,b,j,head,names):
         if q.get("belt"): reach -= (ease-.4)*np.exp(-((heights-waist)/(3*scale))**2)[:,None]
         girth = (reach.mean(1)+.6*flare)*2*np.pi
         if "size" in q: girth *= q["size"]/girth[-1]
-        half = round(girth.max()/(2*PITCH))
+        half = max(16,round(girth.max()/(2*PITCH)))
         columns = 2*half+1
         u = np.linspace(0,1,columns)
         u = (u-.5)*(1-min(.9,gap/girth.min()))+.5
@@ -439,8 +451,8 @@ def tailor(w,b,j,head,names):
         # The holes for the arms start a hand's breadth wide, on the side of the chest however wide the shoulders are.
         edge = p[-1]
         wide = min((.76 if bare else .87)*joint,.96*edge[:,0].max())
-        f = max(6,int(np.argmax(edge[:,0]>wide)))
-        k = max(f+8,int(half-np.argmax(edge[:half][::-1][:,0]>wide)))
+        f = min(half-10,max(6,int(np.argmax(edge[:,0]>wide))))
+        k = min(half-2,max(f+8,int(half-np.argmax(edge[:half][::-1][:,0]>wide))))
         # A hole is as wide as the arm that goes through it, however deep the chest is.
         side = f+(k-f+1)//2
         root = points[arms&(abs(abs(points[:,0])-joint)<2*scale),1]
@@ -467,7 +479,11 @@ def tailor(w,b,j,head,names):
         if bare:
             tip = min(tip,max(joint-5.5*scale,nape+4*scale))
             shade[-1,f:k+1] = shade[-1,columns-1-k:columns-f] = .6
-        across = min(round((tip-nape)/PITCH),f-3,(columns-2*k-3)//2)
+        # Leave a thread for the shoulder and at least three columns round the back of the neck.
+        if tip-nape<=PITCH/2:
+            tip = min(joint,nape+PITCH)
+            nape = min(nape,tip-PITCH)
+        across = min(max(1,round((tip-nape)/PITCH)),f-3,(columns-2*k-3)//2)
         # Front and back keep the same threads where they meet on the shoulder, and the one the sleeve is closed at.
         pit = f+(k-f+1)//2
         def some(every):
@@ -743,7 +759,7 @@ def tailor(w,b,j,head,names):
             onto(p,r,cols if i%2==0 else wide-1-cols,lift+.1,c,.09)
 
     throat,screen,partner = np.searchsorted(ids,b.ring).tolist(),[],{}
-    legs = [(d,k) for d,k in sides if ("left_" if d>0 else "right_")+"leg" not in w.get("missing",[]) and "thigh"+k not in b.who.get("missing",[])]
+    legs = [(d,k) for d,k in sides if ends.get(k,0) is not None]
     for layer,q in enumerate(pants):
         # Cut each half in one piece from the inseam round the outside. Below the fork its two edges meet each other, above
         # it those of the other half.
@@ -757,6 +773,7 @@ def tailor(w,b,j,head,names):
             ankle,knee,thigh = [at[k+suffix] for k in ("foot","calf","thigh")]
             path = np.array([ankle,knee,[knee[0]+(thigh-knee)[0]*(fork-knee[2])/(thigh-knee)[2],thigh[1],fork]])
             hem = waist-(waist-ankle[2])*q["legs"]/85
+            if suffix in ends: hem = max(hem,ends[suffix])
             _,limb = measured(path,leg&(points[:,0]*d>0),True)
             def length(z): return np.interp(z,path[:,2],np.r_[0,np.linalg.norm(np.diff(path,axis=0),axis=1).cumsum()])
             low = max(hem,ankle[2]+2.5*scale)
@@ -765,7 +782,7 @@ def tailor(w,b,j,head,names):
             drop = np.linspace(hem,fork,n)
             laps = np.where(drop<knee[2],np.interp(drop,[hem,min(knee[2],fork)],[low,min(knee[2],fork)]),drop) if hem<knee[2] else drop
             found = list(limb(length(laps)))
-            if shoes["shoe"] and not shoes.get("opening"):
+            if suffix not in ends and shoes["shoe"] and not shoes.get("opening"):
                 # Over a shoe or the shaft of a boot, not through it.
                 found[3] = np.where((laps<shoes["shoe"]*scale+1)[:,None],np.maximum(found[3],shaft(laps,suffix)+.6),found[3])
             outward = found[3].mean(1)*2*np.pi
@@ -801,9 +818,9 @@ def tailor(w,b,j,head,names):
             pin[-6:] = .003
             grid = size+np.arange(p.shape[0]*p.shape[1]).reshape(p.shape[:2])
             joins = [(grid[:n,0],LEFT,grid[:n,-1],RIGHT)]
-            halves.append((grid,n))
+            halves.append(grid[n-1:])
             laid.append((0,p[p[:,:,2]>hip-20*scale]))
-            if len(halves)==2: joins += [(halves[0][0][n-1:,k],facing,grid[n-1:,k],facing) for k,facing in ((0,LEFT),(-1,RIGHT))]
+            if len(halves)==2: joins += [(halves[0][:,k],facing,halves[1][:,k],facing) for k,facing in ((0,LEFT),(-1,RIGHT))]
             # The band and the facing of the fly.
             layers = np.ones(p.shape[:2])
             layers[-6:] = 3
@@ -833,9 +850,7 @@ def tailor(w,b,j,head,names):
     for q in tops:
         if when(q)<2: cover(q)
     for d,suffix in sides:
-        side = "left_" if d>0 else "right_"
-        bind = surface(arms&(d*points[:,0]>0))
-        if side+"leg" in w.get("missing",[]) or "thigh"+suffix in b.who.get("missing",[]): continue
+        if suffix in ends: continue
         bind = surface((leg|core)&(d*points[:,0]>=0))
         ankle,knee = at["foot"+suffix],at["calf"+suffix]
         shoe = anchors["foot"+suffix][0]

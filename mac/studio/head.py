@@ -385,7 +385,13 @@ def face(w,m,j,add,portrait=False):
         if far:
             # At street distance the scalp carries the body of the cut, strands its outline.
             roots = .54*np.array(hair["tone"])
-            p[take] += growth.norm(home-[0,1,1])*shade[:,None]*min(1.8,hair.get("length",8)*.18)*hair.get("volume",1)
+            lift = growth.norm(home-[0,1,1])*shade[:,None]*min(1.8,hair.get("length",8)*.18)*hair.get("volume",1)
+            if (trim:=growth.clearance(w)) is not None:
+                # The brim can suppress the added volume, never dent the skull.
+                scalp = p[take]
+                allowed = growth.under(scalp+lift,trim)-scalp
+                lift = np.clip(allowed,np.minimum(lift,0),np.maximum(lift,0))
+            p[take] += lift
         rgb += (roots-rgb)*shade[:,None]
         roofed = shade[:,None]
     length,moustache = hair.get("beard",0),hair.get("moustache")

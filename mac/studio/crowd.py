@@ -353,6 +353,8 @@ class Crowd:
                 face = np.degrees(np.arctan2(dx,-dy))
                 for k,angle in zip(chat,face):
                     if "heading" not in change.get(str(k),{}): self.base[k,3] = angle
+        self.routes = [(ids,frames.route,period) for ids,frames,period,phase,_ in self.groups if phase is None]
+        self.timed = {period:None for _,_,period in self.routes}
         self.batches = self.lens = None
         self.look = any(m in ("walk","run","talk") for m in moves) and n>1
 
@@ -390,7 +392,14 @@ class Crowd:
         start[:,self.straight] -= turn[:,:,:,1][:,self.straight]*(t*self.speed[self.straight,None])
         return start,turn,lap
 
-    def detail(self,start,turn,eye,aim,fov,pixels):
+    def detail(self,start,turn,eye,aim,fov,pixels,t=0):
+        if self.routes:
+            # Timed travel lives in the mesh. Measure from where it will be seen.
+            start = start.copy()
+            copies = self.count*np.arange(len(start)//self.count)[:,None]
+            for ids,path,period in self.routes:
+                at,_ = players.along(path,min(period,max(0,t)))
+                start[ids+copies] += (turn[ids+copies]@(at*self.size[ids])[:,:,None])[...,0]
         # A close camera can see a face long after the coat has left the frame.
         scale = self.stature[np.arange(len(start))%self.count]
         up = turn[:,:,2]*scale[:,None]
@@ -418,15 +427,24 @@ class Crowd:
             near = np.clip(.85-abs(off),0,None)*np.clip(1.6-abs(ahead)/2,0,1)*((far[:,2]>-.3)&(far[:,2]<2.4))
             near[np.isin(np.arange(len(near))%self.count,np.arange(self.count)[self.fixed])] = 0
             start = start-turn[:,:,0]*(np.where(off<0,-1,1)*near)[:,None]
-        if lens is not None and self.lens!=pixels:
+        if lens is not None:
+            # Each shot owns its sampled views. The same crowd may also be placed more than once.
+            placement = pixels,R.tobytes(),T.tobytes(),tuple(tuple(target(k)) for k in self.toward if isinstance(k,str))
+        if lens is not None and (self.lens is not lens or self.placement!=placement):
             # Keep the same cut through a camera move. A distant back still casts a shadow.
             def need(t,c):
                 a,b,_ = self.places(t,R,T,target)
-                return self.detail(a.reshape(-1,3),b.reshape(-1,3,3),c["eye"],c["target"],c.get("fov",45),pixels)
+                return self.detail(a.reshape(-1,3),b.reshape(-1,3,3),c["eye"],c["target"],c.get("fov",45),pixels,t)
             self.detail_needed = np.minimum.reduce([need(at,c) for at,c in lens])
-            self.lens = pixels
-        body,head = self.detail_needed if lens is not None else self.detail(start,turn,eye,aim,fov,pixels)
+            self.lens,self.placement = lens,placement
+        body,head = self.detail_needed if lens is not None else self.detail(start,turn,eye,aim,fov,pixels,t)
         level = 4*body+head
+        if self.timed:
+            for period,previous in self.timed.items():
+                first,_ = players.window(t,period)
+                if first!=previous:
+                    self.batches = None
+                    self.timed[period] = first
         if self.batches is None or not np.array_equal(level,self.level):
             self.level = level
             self.batches,loops,asked = [],{},[]
@@ -434,12 +452,12 @@ class Crowd:
                 own = (ids+self.count*np.arange(len(R))[:,None]).ravel()
                 made = callable(frames)
                 levels = level[own] if made else np.maximum(0,body[own]-1)
-                if phase is None: levels[:] = 0
+                first = self.timed[period] if phase is None else 0
                 for k in np.unique(levels):
                     visible = own[levels==k]
                     if made and k%4<2 and all(index%self.count in self.seeds for index in visible):
-                        asked.extend((np.array([index]),frames,(*divmod(k,4),self.seeds[index%self.count]),period,phase,dye) for index in visible)
-                    else: asked.append((visible,frames,divmod(k,4) if made else k,period,phase,dye))
+                        asked.extend((np.array([index]),frames,(*divmod(k,4),self.seeds[index%self.count],first),period,phase,dye) for index in visible)
+                    else: asked.append((visible,frames,(*divmod(k,4),None,first) if made else k,period,phase,dye))
             # Whoever stands near takes far longer than one that may lie on the disk. The crew judges a list by its first, so they are two.
             keys = [frames.key(*seen) for _,frames,seen,*_ in asked if callable(frames)]
             # Whoever soon comes twice as near, goes twice as far or leaves the picture gets ready with many others, not alone
@@ -448,8 +466,8 @@ class Crowd:
             for ids,frames,_,phase,_ in self.groups*(len(keys)>4):
                 if not callable(frames) or phase is None: continue
                 for (a,c),(b,_) in {(tuple(x),tuple(y)) for x,y in zip(near[:,:,ids].reshape(2,-1).T.tolist(),far[:,:,ids].reshape(2,-1).T.tolist())}:
-                    keys += [key for j in range(max(2,a),b+1) for head in range(max(2,c),4) if (key:=frames.key(j,head))[-1] and key not in keys]
-            for far in (True,False): every(players.level,[key for key in keys if key[-1]==far])
+                    keys += [key for j in range(max(2,a),b+1) for head in range(max(2,c),4) if (key:=frames.key(j,head))[6] and key not in keys]
+            for far in (True,False): every(players.level,[key for key in keys if key[6]==far])
             for visible,frames,seen,period,phase,dye in asked:
                 poses = frames(*seen) if callable(frames) else frames[seen]
                 if sys.platform=="darwin" and callable(frames) and not hasattr(poses[0],"parts"):
@@ -521,8 +539,12 @@ class Crowd:
                 group.low,group.high = (start[pick]-reach).min(0),(start[pick]+reach).max(0)
                 out.append(group)
                 continue
-            x = np.clip(t/period,0,1)*(len(poses)-1) if phase is None else (t/period+phase)*len(poses)
-            j,u = divmod(float(x),1)
+            if phase is None:
+                first,x = players.window(t,period)
+                j,u = divmod(x-first,1)
+            else:
+                x = (t/period+phase)*len(poses)
+                j,u = divmod(float(x),1)
             mesh = poses[int(j)%len(poses)]
             act = getattr(poses[0],"awake",None)
             k = pick[0]
@@ -555,7 +577,8 @@ class Crowd:
                     piece.records[:,30] = -11
                     piece.known_as += ".hair"
                     piece.mesh = hair
-                    piece.records[:,32:] = [*hair.wind,.011*np.sin(2*np.pi*x/len(poses)),.006*np.sin(4*np.pi*x/len(poses))]
+                    count = players.last_key(period)+1 if phase is None else len(poses)
+                    piece.records[:,32:] = [*hair.wind,.011*np.sin(2*np.pi*x/count),.006*np.sin(4*np.pi*x/count)]
                     a = heads[int(j)%len(heads)]*(1-u)+heads[(int(j)+1)%len(heads)]*u
                     if spin is not None:
                         a[:,3] += (np.eye(3)-spin)@a[:,:3]@[0,.008,1.51]
