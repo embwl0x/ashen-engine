@@ -519,8 +519,11 @@ final class Room: NSView, NSMenuItemValidation {
         card()
     }
 
-    /// Whether the engine in a folder is to be exchanged. One without a version, or in git, only when the person said so.
-    private func isDue(_ folder: String) -> Bool { adopts == folder ? Engine.isBehind(folder) || Engine.isGit(folder) : Engine.isOurs(folder) && Engine.isBehind(folder) }
+    /// Whether the engine in a folder is to be exchanged. One without a version only when the person said so. The one the person
+    /// chose goes along with every update of the app, in git too, and there it only moves forward.
+    private func isDue(_ folder: String) -> Bool {
+        adopts == folder ? Engine.isBehind(folder) || Engine.isGit(folder) : Engine.isGit(folder) ? renews && Folder.chosen == folder : Engine.isOurs(folder) && Engine.isBehind(folder)
+    }
 
     /// Whether there is anything to go on with. Later says no to all of it.
     private var isWanted: Bool { fresh != nil || renews || looks.folder.map(isDue) == true && looks.folder != spared && (adopts != nil || !Update.isLater) }
@@ -608,12 +611,17 @@ final class Room: NSView, NSMenuItemValidation {
                 }
             } }
             DispatchQueue.main.async { [self] in
+                let adopting = adopts == folder
                 changing = false; renews = false; adopts = nil
                 switch made {
                 case .success(let kept): done(nil, kept)
                 case .failure where given: break
                 case .failure(let error) where Engine.isGit(folder):
                     let place = (folder as NSString).abbreviatingWithTildeInPath
+                    guard adopting else {
+                        done(error is Engine.Unset ? "Your Ashen in \(place) has the new version, but its setup did not finish. The next command there tries again." : "\(Room.reason(error)), so your Ashen in \(place) stays as it is. Ask your agent to bring it up to date.", title: "The app is up to date")
+                        break
+                    }
                     setUp(error is Engine.Unset ? "Your Ashen in \(place) has the new version, but its setup did not finish. The next command there tries again, and" : "\(Room.reason(error)), so your Ashen in \(place) stays as it is and")
                 case .failure(let error):
                     spared = folder
