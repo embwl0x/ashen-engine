@@ -7,13 +7,16 @@
 #include <simd/simd.h>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
 #include <deque>
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -389,17 +392,42 @@ struct CoreRenderer {
         }
         std::call_once(one->done, [&] {
             NSError *error = nil;
-            one->library = [device newLibraryWithSource:shaders options:options error:&error];
+            id<MTLDevice> gpu = device;
+            NSString *words = shaders;
+            one->library = asked(^id(NSError **wrong) { return [gpu newLibraryWithSource:words options:options error:wrong]; }, &error);
             if (!one->library) one->failed = error ? plainly(error.localizedDescription) : "Could not compile Core.metal";
         });
         if (!one->library) throw std::runtime_error(one->failed);
         return one->library;
     }
 
+    // Shaders are built by a service of macOS, and now and then an answer from it never comes. Then the same is asked again,
+    // and the first answer counts. Long ones on a small Mac are not lost, since nobody stops waiting for them.
+    static id asked(id (^make)(NSError **), NSError **error = nullptr) {
+        struct Reply { std::mutex gate; std::condition_variable news; id made; NSError *wrong; bool there = false; };
+        auto reply = std::make_shared<Reply>();
+        std::unique_lock<std::mutex> hold(reply->gate);
+        for (int again = 0; again < 4 && !reply->there; ++again) {
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                @autoreleasepool {
+                    NSError *wrong = nil;
+                    id made = make(&wrong);
+                    std::lock_guard<std::mutex> own(reply->gate);
+                    if (!reply->there) reply->made = made, reply->wrong = wrong, reply->there = true;
+                    reply->news.notify_all();
+                }
+            });
+            reply->news.wait_for(hold, std::chrono::seconds(60), [&] { return reply->there; });
+        }
+        if (error) *error = reply->there ? reply->wrong : [NSError errorWithDomain:@"Ashen" code:1 userInfo:
+            @{NSLocalizedDescriptionKey: @"The shader compiler of macOS did not answer. Run the same command again"}];
+        return reply->made;
+    }
+
     // What has been built is kept on disk under everything that went into it, and serves every later start and every copy of
     // Ashen with the same shader. A file holds the library and the code for this chip, so loading it needs no compiler.
     NSString *cache;
-    struct Kept { id<MTLLibrary> library; id<MTLBinaryArchive> code; NSURL *file; };
+    struct Kept { id<MTLLibrary> library; id<MTLBinaryArchive> code; NSURL *file; id<MTLBinaryArchive> fresh; };
     // `way` is how much of the code its parts share, see SHARED_TRACE. Whichever could be built is kept under the same name.
     Kept kept(NSString *functions, int kind, bool depthOnly, int way = 0, bool compute = false) {
         auto options = recipe(kind, depthOnly, compute);
@@ -428,17 +456,64 @@ struct CoreRenderer {
         return result;
     }
 
-    // Metal checks the full pipeline descriptor on a hit. A miss or a read-only cache still draws.
-    void keep(const Kept &from, MTLRenderPipelineDescriptor *draw, MTLComputePipelineDescriptor *work = nil) {
+    // Metal checks the full pipeline descriptor on a hit. A miss or a read-only cache still draws. False when the compiler
+    // stopped, which it would do again.
+    bool keep(Kept &from, MTLRenderPipelineDescriptor *draw, MTLComputePipelineDescriptor *work, NSError **error) {
         auto saved = from.code;
         if (!saved) {
-            saved = [device newBinaryArchiveWithDescriptor:[MTLBinaryArchiveDescriptor new] error:nullptr];
-            if (!(draw ? [saved addRenderPipelineFunctionsWithDescriptor:draw error:nullptr] : [saved addComputePipelineFunctionsWithDescriptor:work error:nullptr])) return;
-            NSURL *temp = [from.file URLByAppendingPathExtension:NSUUID.UUID.UUIDString];
-            if ([saved serializeToURL:temp error:nullptr]) std::rename(temp.fileSystemRepresentation,from.file.fileSystemRepresentation);
+            id<MTLDevice> gpu = device;
+            saved = asked(^id(NSError **wrong) {
+                auto fresh = [gpu newBinaryArchiveWithDescriptor:[MTLBinaryArchiveDescriptor new] error:wrong];
+                const bool in = draw ? [fresh addRenderPipelineFunctionsWithDescriptor:draw error:wrong] : [fresh addComputePipelineFunctionsWithDescriptor:work error:wrong];
+                return in ? fresh : nil;
+            }, error);
+            if (!saved) return ![(*error).localizedDescription containsString:@"interrupted"];
+            from.fresh = saved;
         }
         if (draw) draw.binaryArchives = @[saved];
         else work.binaryArchives = @[saved];
+        return true;
+    }
+
+    // The largest shaders are close to what Apple's compiler can take, and which form of one is too much for it differs from
+    // chip to chip. The first gets through for nearly all. If it does not, three others are asked for at once. The first in
+    // the list that was built counts and is kept, whichever came first, so every process draws with the same.
+    template <class Make> auto formed(int kind, bool compute, const char *trouble, Make make) -> decltype(make(0).first) {
+        const std::vector<std::vector<int>> asks = !(kind & solar) ? std::vector<std::vector<int>>{{0}}
+            : compute ? std::vector<std::vector<int>>{{0}, {8, 2, 10}}
+            : kind & nature ? std::vector<std::vector<int>>{{0}, {8, 4, 12}, {1, 9, 13}, {2, 3, 5}}
+            : std::vector<std::vector<int>>{{0}, {8, 1, 9}, {2, 3, 10}};
+        NSError *error = nil;
+        for (const auto &ways : asks) {
+            std::vector<decltype(make(0))> made(ways.size());
+            std::vector<NSError *> wrong(ways.size());
+            std::vector<std::string> broken(ways.size());
+            auto *out = made.data();
+            auto *why = wrong.data();
+            auto *what = broken.data();
+            const int *way = ways.data();
+            dispatch_apply(ways.size(), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) {
+                @autoreleasepool {
+                    NSError *no = nil;
+                    try { out[i] = make(way[i], &no); why[i] = no; }
+                    catch (const std::exception &e) { what[i] = e.what(); }
+                }
+            });
+            for (size_t i = 0; i < ways.size(); ++i) {
+                if (made[i].first) {
+                    const Kept &from = made[i].second;
+                    if (from.fresh) {
+                        NSURL *temp = [from.file URLByAppendingPathExtension:NSUUID.UUID.UUIDString];
+                        if ([from.fresh serializeToURL:temp error:nullptr]) std::rename(temp.fileSystemRepresentation, from.file.fileSystemRepresentation);
+                    }
+                    return made[i].first;
+                }
+                if (!broken[i].empty()) throw std::runtime_error(broken[i]); // the source is wrong, and in any other form as well
+                error = wrong[i] ?: error;
+            }
+        }
+        check(nil, trouble, error);
+        return nil;
     }
 
     Pipeline pipeline(NSString *vertex, NSString *fragment, MTLPixelFormat format, NSUInteger count,
@@ -472,19 +547,18 @@ struct CoreRenderer {
         }
         desc.depthAttachmentPixelFormat = depthFormat;
         desc.rasterSampleCount = count;
-        NSError *error = nil;
-        Pipeline result = nil;
-        for (int way : {0, 8, 1, 2, 3, 12, 4, 5, 6, 7}) {
-            if (result || (way && !(kind & solar)) || (way & 4 && !(kind & nature))) continue;
-            const Kept from = kept([NSString stringWithFormat:@"%@-%@-%lu", vertex, fragment, count], kind, depthOnly, way);
-            desc.vertexFunction = [from.library newFunctionWithName:vertex];
-            desc.fragmentFunction = fragment ? [from.library newFunctionWithName:fragment] : nil;
-            desc.binaryArchives = nil;
-            keep(from, desc);
-            result = [device newRenderPipelineStateWithDescriptor:desc error:&error];
-        }
-        check(result, "Could not create Core render pipeline", error);
-        return result;
+        return formed(kind, false, "Could not create Core render pipeline", [&](int way, NSError **error = nullptr) {
+            Kept from = kept([NSString stringWithFormat:@"%@-%@-%lu", vertex, fragment, count], kind, depthOnly, way);
+            MTLRenderPipelineDescriptor *one = [desc copy];
+            one.vertexFunction = [from.library newFunctionWithName:vertex];
+            one.fragmentFunction = fragment ? [from.library newFunctionWithName:fragment] : nil;
+            Pipeline result = nil;
+            id<MTLDevice> gpu = device;
+            NSError *wrong = nil;
+            if (keep(from, one, nil, &wrong)) result = asked(^id(NSError **e) { return [gpu newRenderPipelineStateWithDescriptor:one error:e]; }, &wrong);
+            if (error) *error = wrong;
+            return std::make_pair(result, from);
+        });
     }
 
     // Which code draws the depth of a living surface. If the shot can let light
@@ -791,14 +865,19 @@ struct CoreRenderer {
     }
 
     id<MTLComputePipelineState> kernel(NSString *name, int kind=anyTag) {
-        NSError *error = nil;
-        auto d = [MTLComputePipelineDescriptor new];
-        const Kept from = kept(name, kind, false, 0, true);
-        d.computeFunction = [from.library newFunctionWithName:name];
-        keep(from, nil, d);
-        auto made = [device newComputePipelineStateWithDescriptor:d options:MTLPipelineOptionNone reflection:nullptr error:&error];
-        check(made, "Could not create compute pipeline", error);
-        return made;
+        return formed(kind, true, "Could not create compute pipeline", [&](int way, NSError **error = nullptr) {
+            auto d = [MTLComputePipelineDescriptor new];
+            Kept from = kept(name, kind, false, way, true);
+            d.computeFunction = [from.library newFunctionWithName:name];
+            id<MTLComputePipelineState> made = nil;
+            id<MTLDevice> gpu = device;
+            NSError *wrong = nil;
+            if (keep(from, nil, d, &wrong)) made = asked(^id(NSError **e) {
+                return [gpu newComputePipelineStateWithDescriptor:d options:MTLPipelineOptionNone reflection:nullptr error:e];
+            }, &wrong);
+            if (error) *error = wrong;
+            return std::make_pair(made, from);
+        });
     }
 
     bool late = false;

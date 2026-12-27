@@ -401,7 +401,7 @@ WHOLE inline float3 natWaterDisplaceEx(float3 p0, float t, float foot, constant 
     return p0+disp;
 }
 
-inline float3 natWaterDisplace(float3 p0, float t, float foot, constant CoreView &view,
+WHOLE inline float3 natWaterDisplace(float3 p0, float t, float foot, constant CoreView &view,
                                thread float3 &outNormal, thread float &outFoam, thread float &outCrest, thread float &outDepth) {
     return natWaterDisplaceEx(p0, t, foot, view, true, outNormal, outFoam, outCrest, outDepth);
 }
@@ -457,7 +457,7 @@ inline float3 natLightningBolt(float3 ray, constant CoreView &view) {
     return flash*(float3(1.65f,1.75f,2.05f)*core*vert+float3(.34f,.48f,.92f)*(.12f*exp(-d0/.032f)*vert));
 }
 
-inline void natureSky(float3 ray, constant CoreView &view, thread float3 &sky, thread bool &under) {
+WHOLE inline void natureSky(float3 ray, constant CoreView &view, thread float3 &sky, thread bool &under) {
     under = false;
     float4 hdr = natRow(view, 0), w0 = natRow(view, 1);
     // Submerged camera looking horizontally/downward sees deep Beer-Lambert ocean scatter, never dry sky.
@@ -511,7 +511,7 @@ inline void natureSky(float3 ray, constant CoreView &view, thread float3 &sky, t
 
 // BEGIN NATURE_VERT
 #if !ASHEN_GL
-inline float3 natureVertex(const device CoreObject &o, float3 at, thread float3 &normal, constant CoreView &view, float time) {
+WHOLE inline float3 natureVertex(const device CoreObject &o, float3 at, thread float3 &normal, constant CoreView &view, float time) {
     float4 hdr = natRow(view, 0);
 #if !ASHEN_MATTER && !ASHEN_GROW
     if (hdr.x>0.f && o.finish.w>2.5f) {
@@ -595,7 +595,7 @@ inline float natVolDensityFast(float3 p, float t, float2 wind, float4 v0, float4
 }
 
 // Deterministic analytic ray crossing with the falling-water sheet (6 fixed Newton steps, unclipped residual check).
-inline bool natFallsCross(float3 eye, float3 way, float t0, float t1, float4 v0, float4 v1, float4 v2, float2 wind,
+WHOLE inline bool natFallsCross(float3 eye, float3 way, float t0, float t1, float4 v0, float4 v1, float4 v2, float2 wind,
                           float4 lRow, float lipR, float dropK, thread float &sCross, thread float &sHalf,
                           thread float2 &fwd2, thread float3 &nSheet) {
     float fLen = length(v1.xy);
@@ -655,7 +655,7 @@ inline float natFallsHeightFast(float latPos, float dLayer, float fall, float t,
 }
 
 // Evaluate falling-water sheet optical density, 3D strand normal, self-shadow, groove AO and color at an analytic layer.
-inline float natFallsSheetEval(float3 p, float t, float2 wind, float pixFoot, float4 v0, float4 v1, float4 v2, float4 v3,
+WHOLE inline float natFallsSheetEval(float3 p, float t, float2 wind, float pixFoot, float4 v0, float4 v1, float4 v2, float4 v3,
                                float4 lRow, float lipR, float dropK, float layerSide, float3 nSheet, float3 sunDir,
                                thread float3 &emit, thread float3 &albedo, thread float &g, thread float &airShare,
                                thread float3 &nStrand, thread float &grooveAO, thread float &selfSun) {
@@ -802,7 +802,7 @@ inline float natFallsMistEval(float3 p, float t, float2 wind, float dtStep, floa
 }
 
 // Unified continuous volume law: fire, campfire, inferno, smoke (no cone edge), steam, dust and fog.
-inline float natVolumeField(float3 p, float t, float2 wind, float dtStep, float4 v0, float4 v1, float4 v2, float4 v3, float4 ledgeRow,
+WHOLE inline float natVolumeField(float3 p, float t, float2 wind, float dtStep, float4 v0, float4 v1, float4 v2, float4 v3, float4 ledgeRow,
                             thread float3 &emit, thread float3 &albedo, thread float &g, thread float &airShare) {
     emit = float3(0.f); albedo = v3.xyz; airShare = 1.f;
     if (v3.w<0.f) {
@@ -943,7 +943,7 @@ WHOLE inline bool natVolumeHit(float3 eye, float3 way, float limit, float2 wind,
 }
 
 // Analytic smooth oriented-box + parabolic-sheet / cylinder tightening used only in air-pass volume marching.
-inline bool natVolumeRefine(float3 eye, float3 way, float2 wind, float4 v0, float4 v1, float4 v2, float4 v3,
+WHOLE inline bool natVolumeRefine(float3 eye, float3 way, float2 wind, float4 v0, float4 v1, float4 v2, float4 v3,
                             thread float &t0, thread float &t1) {
     if (v3.w<0.f) return t1>t0;
     float bits = floor(v3.w+5e-4f);
@@ -1042,7 +1042,7 @@ inline float3 natAmbientLight(float3 p, constant CoreView &view) {
     return amb+float3(.45f,.58f,.92f)*(bolt.w*.45f);
 }
 
-inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pixel, float turn, bool mirrored,
+WHOLE inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pixel, float turn, bool mirrored,
                             constant CoreView &view
 #if !ASHEN_GL
                             , CoreShadow shadow
@@ -1450,7 +1450,7 @@ inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pixel, fl
 }
 
 // Reflect GPU volumes (waterfalls via exact analytic sheet crossing with real strands & gaps; fire/smoke via fast march).
-inline void naturePlanarReflect(float3 from, float3 dir, float2 pixel, float turn, constant CoreView &view, thread float3 &reflected) {
+WHOLE inline void naturePlanarReflect(float3 from, float3 dir, float2 pixel, float turn, constant CoreView &view, thread float3 &reflected) {
     float4 hdr = natRow(view, 0);
     int vStart = 8+int(hdr.y+.5f), count = min(int(hdr.z+.5f), 8);
     if (count<=0 || dir.z<=-.02f) return;
@@ -1564,7 +1564,7 @@ WHOLE inline void natureReflect(float3 from, float3 dir, float dist, float dice,
 // BEGIN NATURE_WEATHER
 // 3D depth-occluded rain, snow and custom particles: variable Marshall-Palmer streak lengths and
 // brightness, inverse-square lamp flashing via engine light calls, and distance fade without a second rain haze.
-inline void natWeatherMarch(float3 eye, float3 way, float away, float2 pixel, float turn, bool mirrored,
+WHOLE inline void natWeatherMarch(float3 eye, float3 way, float away, float2 pixel, float turn, bool mirrored,
                             constant CoreView &view
 #if !ASHEN_GL
                             , CoreShadow shadow
@@ -1740,7 +1740,7 @@ inline void natWeatherMarch(float3 eye, float3 way, float away, float2 pixel, fl
     }
 }
 
-inline void natureAir(float3 eye, float3 way, float away, float2 pixel, float turn, constant CoreView &view
+WHOLE inline void natureAir(float3 eye, float3 way, float away, float2 pixel, float turn, constant CoreView &view
 #if !ASHEN_GL
                       , CoreShadow shadow
 #if ASHEN_RT
@@ -1899,9 +1899,9 @@ inline float3 natWetGlassNormal(float3 n, float3 p, float t, float foot, float r
     return n;
 }
 
-// People and a town take nearly all the room the compiler has, so the weather on them shares one noise. On a material of
+// A town takes nearly all the room the compiler has, so the weather on it shares one noise. On people and on a material of
 // many pieces that sharing is what stops it. When a chip sees that otherwise, Core.mm asks again the other way round.
-#if !ASHEN_GL && (ASHEN_CITY || ASHEN_FOLK) == !(ASHEN_WAY & 4)
+#if !ASHEN_GL && ASHEN_CITY == !(ASHEN_WAY & 4)
 __attribute__((noinline)) static float natGrain(float3 p) { return coreGrain(p); }
 #else
 #define natGrain coreGrain

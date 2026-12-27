@@ -323,9 +323,13 @@ inline float3 coreStir(float3 p, float t, float own) {
                   .5f*sin(a.z+2.9f*p.x+3.f*p.y))/1.6f;
 }
 
+// A function that fills in its caller's values gets their addresses, and one that the compiler leaves on its own must not:
+// in a large shader that stops it, see SHARED_TRACE. So each that takes a `thread` reference is WHOLE, taken into its caller.
+#define WHOLE __attribute__((always_inline))
+
 // Where something that hangs is. It is a weight on a string. The string leans as far as gravity, what carries it
 // and the air have it, and stays as long as it is.
-inline void coreHang(CoreBind b, const device CoreBone *bones, uint count, float3 p, float4 q, float4 air, float stir, float3 lag, bool faces,
+WHOLE inline void coreHang(CoreBind b, const device CoreBone *bones, uint count, float3 p, float4 q, float4 air, float stir, float3 lag, bool faces,
                      thread float3 &place, thread float3 &n) {
     const float own = float(b.own)/65535.f, fall = float(b.fall);
     // The end of a long one answers the air a little later.
@@ -406,7 +410,7 @@ inline float coreFold(float3 p, float3 way) {
 // how much of an arm's lift a place near its joint takes
 inline float coreNearJoint(float3 q, float4 joint) { return 1.f-smoothstep(.2f,1.f,distance(q,joint.xyz)/joint.w); }
 
-inline float3 coreJoined(float3 p, float3 rest, uint mark, const device CoreJoin &join, const device float *grids, const device CoreBone *bones, thread float4 &tone) {
+WHOLE inline float3 coreJoined(float3 p, float3 rest, uint mark, const device CoreJoin &join, const device float *grids, const device CoreBone *bones, thread float4 &tone) {
     const uint tag = mark&3u; const float hid = float(mark>>2)/63.f; // how surely no picture shows it, for the other one lay on it
     const device CoreBone &trunk = bones[join.bones.x];
     const int3 n = join.size.xyz; const int many = n.x*n.y*n.z, few = join.size.w;
@@ -724,7 +728,8 @@ inline float4 skyRow(constant CoreView &view, int i) {
 // blocks that moved from run to run. A surface shader with that copy at each call does not get through the compiler.
 // A shared function hands back a value. Never pass it the address of a local: Apple's compiler then stops with
 // "Unable to materialize frameindex", which Metal reports only as an interrupted connection. Where that line lies nobody
-// can foresee, and it differs from chip to chip. When it stops, Core.mm asks again with less of the two shared, or with one search for all rays (8).
+// can foresee, and it differs from chip to chip. When it stops, Core.mm asks for others: with less of the two shared, with one
+// search for all rays (8) or with the noise of the weather shared the other way round (4).
 #if ASHEN_SOLAR && !(ASHEN_WAY & 2)
 #define SHARED_TRACE __attribute__((noinline)) static
 #else
@@ -735,9 +740,6 @@ inline float4 skyRow(constant CoreView &view, int i) {
 #else
 #define SHARED_RAY inline
 #endif
-// Nor may a function that the compiler leaves on its own be handed such an address. One that fills in its caller's
-// values is therefore always taken into the caller.
-#define WHOLE __attribute__((always_inline))
 
 inline float coreGrain(float3 p);
 
@@ -1756,7 +1758,7 @@ inline float3 leafPass(const device CoreObject &o, CoreMet hit, bool glossy) {
 #endif
 
 // What light keeps as it goes straight through one wall of glass. `into` is where the ray went into the solid, or -1.
-inline float3 glassPast(const device CoreObject &o, CoreMet hit, float3 dir, thread float &into) {
+WHOLE inline float3 glassPast(const device CoreObject &o, CoreMet hit, float3 dir, thread float &into) {
     const float wall = coreOptics(o.albedo.w).z;
     const CoreHit s = coreHit(o,hit.primitive_id,hit.triangle_barycentric_coord);
     const float slant = dot(s.normal,dir), from = into;
@@ -1950,7 +1952,7 @@ inline float3 neighbourhood(float3 p, float3 then, float3 n, float2 dice, const 
 
 // Round the plane much more finely than its two long axes. In particular, a thin
 // wall has two addresses. Only these integers choose the origin and the rays.
-inline float2 site(thread float3 &p, thread float3 &n, float step, uint level) {
+WHOLE inline float2 site(thread float3 &p, thread float3 &n, float step, uint level) {
     int3 cell = int3(round(p/step)), axis = int3(round(n*12.f));
     n = normalize(float3(axis));
     float3 centre = float3(cell)*step;
@@ -2832,7 +2834,7 @@ inline float foldLines(float2 at, float2 way, float gap, uint salt) {
 }
 
 // Skin. Light enters at one place and leaves at another, red the furthest.
-inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float3 &base, float3 fill, float emitter, constant CoreView &view
+WHOLE inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float3 &base, float3 fill, float emitter, constant CoreView &view
 #if ASHEN_RT
                      , CoreWorld sceneAS, const device CoreObject *mesh, CoreShadow shadow
 #endif
@@ -2979,7 +2981,7 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
 
 #if ASHEN_LIFE == 2
 // An eye. finish.xy is across and up from its middle, in widths of the iris.
-inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float3 &base, float3 fill, float emitter, constant CoreView &view
+WHOLE inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float3 &base, float3 fill, float emitter, constant CoreView &view
 #if ASHEN_RT
                      , CoreWorld sceneAS, const device CoreObject *mesh, CoreShadow shadow
 #endif
@@ -3042,7 +3044,7 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
 // Hair: a bright glint off the strand, light through it and a coloured second glint from inside.
 inline float bellCurve(float b, float x) { return exp(-.5f*x*x/(b*b))/(2.5066f*b); }
 inline float glance(float c) { return .0465f+.9535f*pow(1.f-c,5.f); }
-inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float3 &base, float3 fill, float emitter, constant CoreView &view
+WHOLE inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float3 &base, float3 fill, float emitter, constant CoreView &view
 #if ASHEN_RT
                      , CoreWorld sceneAS, const device CoreObject *mesh, CoreShadow shadow
 #endif
@@ -3121,7 +3123,7 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
 // between, far off their mean, and the sheen follows the lie at every distance. A strand (19) is lit the same way.
 // Horn (21) holds in the lie the way it grew and, as its length, how far from the root: layers along the growth
 // with rings across it, dull at the root and polished at the tip, and light gets a little way in.
-inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float3 &base, float3 fill, float emitter, constant CoreView &view
+WHOLE inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float3 &base, float3 fill, float emitter, constant CoreView &view
 #if ASHEN_RT
                      , CoreWorld sceneAS, const device CoreObject *mesh, CoreShadow shadow
 #endif
@@ -3223,7 +3225,7 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
 
 #if ASHEN_LIFE == 4
 // Cloth: threads that cross, and a fuzz that catches light at the edge. finish.xy is millimetres.
-inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float3 &base, float3 fill, float emitter, constant CoreView &view
+WHOLE inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float3 &base, float3 fill, float emitter, constant CoreView &view
 #if ASHEN_RT
                      , CoreWorld sceneAS, const device CoreObject *mesh, CoreShadow shadow
 #endif
@@ -5504,7 +5506,7 @@ inline Track follow(array<texture2d<half>,9> way, Seen one, float2 from, int now
 
 // Whether something in a look will be at this pixel at a time of the exposure, for a part of the lens, if it goes like this
 // track. What is met there may go its own way: then look once more, where that would have to be.
-inline bool meets(array<texture2d<half>,9> way, int look, int now, thread const Track &t, float2 here, float time, float2 pupil, float room, float near,
+WHOLE inline bool meets(array<texture2d<half>,9> way, int look, int now, thread const Track &t, float2 here, float time, float2 pupil, float room, float near,
                   constant float4 *offset, float2 sky, float2 size, constant CoreView &v, Lens l, thread Seen &s, thread float2 &source) {
     const float ago = float(look-now);
     source = here-time*t.start.way-pupil*spreads(t.start.near,v,l)+t.gone[look];
