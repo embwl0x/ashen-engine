@@ -1,10 +1,9 @@
 """Isolated entry point. Run python -I -B gpu [--device cuda:0] core doctor."""
 import argparse
 from functools import partial
+import importlib.util
 from pathlib import Path
 import sys
-
-from bootstrap import borrow, install
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -16,8 +15,12 @@ def main():
     parser.add_argument("args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     words = [args.command, *args.args]
-    update = borrow("studio.update", "mac/studio/update.py")
+    # After an update that was cut off, this file and update.py may be all there is of the new engine.
+    spec = importlib.util.spec_from_file_location("studio.update", ROOT / "mac/studio/update.py")
+    sys.modules[spec.name] = update = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(update)
     engine = update.bootstrap(words, sys.orig_argv)
+    from bootstrap import borrow, install
     sys.path.insert(0, str(ROOT / "mac"))
     import ready  # noqa: F401  from here on Ashen's own code is kept ready to run
     install()
