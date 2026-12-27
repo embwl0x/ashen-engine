@@ -147,7 +147,7 @@ final class Stage: NSView {
     private(set) var bench: NSEdgeInsets?                // the room the controls round the picture take
     private var margins = NSEdgeInsetsZero, slide: Timer?, before = (zoom: 1.0, pan: CGPoint.zero)
     private let under = CAShapeLayer(), ring = CAShapeLayer()
-    private var traced: (box: CGRect, line: [CGPoint])?
+    private var traced: CGRect?
     private var pan = CGPoint.zero, dragging = false, down: CGPoint?, hand = CGPoint.zero, tap: DispatchWorkItem?
 
     override init(frame: NSRect) {
@@ -257,8 +257,8 @@ final class Stage: NSView {
         }
     }
 
-    /// Draw a line round something in the picture: its own shape, or the corners of its box.
-    func trace(_ what: (box: CGRect, line: [CGPoint])?) {
+    /// Draw a line round something in the picture.
+    func trace(_ what: CGRect?) {
         traced = what
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -269,17 +269,11 @@ final class Stage: NSView {
 
     private func outline() {
         guard let traced, pane.layer.frame.width > 0 else { under.path = nil; ring.path = nil; return }
-        let r = pane.layer.frame, path = CGMutablePath()
-        if traced.line.count > 2 {
-            path.addLines(between: traced.line.map { CGPoint(x: r.minX+$0.x*r.width, y: r.minY+$0.y*r.height) })
-            path.closeSubpath()
-        } else {
-            let b = CGRect(x: r.minX+traced.box.minX*r.width, y: r.minY+traced.box.minY*r.height, width: traced.box.width*r.width, height: traced.box.height*r.height)
-                .insetBy(dx: -4, dy: -4).intersection(r.insetBy(dx: 2, dy: 2))
-            guard !b.isNull else { under.path = nil; ring.path = nil; return }
-            let k = min(6, b.width/2, b.height/2)
-            path.addRoundedRect(in: b, cornerWidth: k, cornerHeight: k)
-        }
+        let r = pane.layer.frame
+        let b = CGRect(x: r.minX+traced.minX*r.width, y: r.minY+traced.minY*r.height, width: traced.width*r.width, height: traced.height*r.height)
+            .insetBy(dx: -4, dy: -4).intersection(r.insetBy(dx: 2, dy: 2))
+        guard !b.isNull else { under.path = nil; ring.path = nil; return }
+        let k = min(6, b.width/2, b.height/2), path = CGPath(roundedRect: b, cornerWidth: k, cornerHeight: k, transform: nil)
         ring.lineWidth = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 3 : 2
         under.path = path; ring.path = path
     }
@@ -475,22 +469,24 @@ final class Stage: NSView {
         }
     }
 
-    /// What the window shows round a spot, with a ring on it.
-    func snapshot(_ spot: CGPoint, _ at: Double?, _ take: Take) -> CGImage? {
-        let r = (other?.take?.path == take.path ? other! : pane).layer.frame, v = bounds.intersection(r)
+    /// What the window shows round a spot, with a ring on it. How it stands is noted now, and it can be drawn elsewhere.
+    func snapshot(_ spot: CGPoint, _ at: Double?, _ take: Take) -> () -> CGImage? {
+        let r = (other?.take?.path == take.path ? other! : pane).layer.frame, v = bounds.intersection(r), wide = min(1600, v.width*scale)
+        let near = pane.take?.path == take.path ? pane.closer : nil, f = pane.closerFrame
+        return { Stage.snapshot(spot, at, take, r, v, wide, near, f.tile, f.near) }
+    }
+    private static func snapshot(_ spot: CGPoint, _ at: Double?, _ take: Take, _ r: CGRect, _ v: CGRect, _ wide: CGFloat, _ near: CGImage?, _ t: CGRect, _ part: CGRect) -> CGImage? {
         guard v.width > 8, v.height > 8 else { return nil }
-        let wide = min(1600, v.width*scale), k = wide/v.width
+        let k = wide/v.width
         guard let to = CGContext(data: nil, width: Int(wide), height: Int(v.height*k), bitsPerComponent: 8, bytesPerRow: 0, space: Pixels.sRGB, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
         to.interpolationQuality = .high
         func put(_ image: CGImage, _ f: CGRect) { to.draw(image, in: CGRect(x: (f.minX-v.minX)*k, y: Double(to.height)-(f.maxY-v.minY)*k, width: f.width*k, height: f.height*k)) }
         guard let whole = at.map({ Pixels.frame(take.media, at: $0, side: 4096, exact: true) }) ?? Pixels.picture(take.media, side: 4096) else { return nil }
         put(whole, r)
-        if let near = pane.closer, pane.take?.path == take.path {
-            let f = pane.closerFrame
+        if let near {
             to.saveGState()
-            let t = f.tile
             to.clip(to: CGRect(x: (r.minX+t.minX-v.minX)*k, y: Double(to.height)-(r.minY+t.maxY-v.minY)*k, width: t.width*k, height: t.height*k))
-            put(near, f.near.offsetBy(dx: r.minX+t.minX, dy: r.minY+t.minY))
+            put(near, part.offsetBy(dx: r.minX+t.minX, dy: r.minY+t.minY))
             to.restoreGState()
         }
         let p = CGPoint(x: (r.minX+spot.x*r.width-v.minX)*k, y: Double(to.height)-(r.minY+spot.y*r.height-v.minY)*k)

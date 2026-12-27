@@ -65,31 +65,50 @@ final class Library {
         }
     }
 
-    /// Something somebody opened, wherever it lies.
-    func add(_ path: String, _ done: @escaping (Take?) -> Void) {
+    /// What it is that somebody opened.
+    enum Opened { case gone, engine, undrawn, folder, scene, take(Take), nothing }
+
+    /// Find out about something, wherever it lies, and keep it near when it can be shown. A part of a take stands for the take.
+    func find(_ path: String, _ done: @escaping (String, Opened) -> Void) {
         queue.async { [self] in
-            var found: [Take] = takes.values.joined().filter { $0.path == path || $0.media == path }
-            if found.isEmpty {
-                found = Library.read(path)
-                if !found.isEmpty {
-                    for i in found.indices where found[i].from == nil && found[i].path == found[i].media {
-                        // A copy of a take without a receipt beside it is known by its weight.
-                        let own = found[i], weight = Reader.weight(own.media)
-                        let twin = takes.values.joined().first { $0.source != nil && $0.isFilm == own.isFilm && $0.width == own.width && $0.height == own.height && abs($0.seconds-own.seconds) < 0.1 && Reader.weight($0.media) == weight }
-                        if let twin { found[i].from = twin.path; found[i].scene = nil }
-                    }
-                    takes[path] = found
-                    if !roots.contains(where: { path.hasPrefix($0+"/takes/") }) {
-                        guests.insert(path)
-                        watchedFilms.insert(path)
-                        listen()
-                    }
-                    publish([]); save()
+            var path = Folder.real(path)
+            let what = opened(&path)
+            DispatchQueue.main.async { done(path, what) }
+        }
+    }
+    private func opened(_ path: inout String) -> Opened {
+        let there = FileManager.default.fileExists(atPath:)
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isFolder) else { return .gone }
+        if Folder.isEngine(path) { return .engine }
+        if !isFolder.boolValue {
+            let up = (path as NSString).deletingLastPathComponent, name = (path as NSString).lastPathComponent, file = path
+            if there(up+"/receipt.json") || there(up+"/film.json"),
+               ["receipt.json", "film.json", "scene.json", "shot.py", "notes.json"].contains(name) || Library.read(up).contains(where: { $0.path == up && $0.media == file }) { path = up; return opened(&path) }
+            if ["py", "json"].contains((name as NSString).pathExtension.lowercased()) { return .scene }
+        }
+        let asked = path
+        var found: [Take] = takes.values.joined().filter { $0.path == asked || $0.media == asked }
+        if found.isEmpty {
+            found = Library.read(path)
+            if isFolder.boolValue, !found.contains(where: { $0.path == asked }) { return there(path+"/film.json") ? .undrawn : .folder }
+            guard !found.isEmpty else { return .nothing }
+            for i in found.indices where found[i].from == nil && found[i].receipt == nil && found[i].path == found[i].media {
+                // Without a receipt of its own it may be a copy of something that was made here.
+                let own = found[i]
+                if let twin = takes.values.joined().first(where: { $0.isFilm == own.isFilm && $0.width == own.width && $0.height == own.height && Reader.same($0.media, own.media) && Reader.source($0) != nil }) {
+                    found[i].from = twin.path; found[i].scene = nil
                 }
             }
-            let one = found.first { $0.isFilm } ?? found.max { $0.date < $1.date }
-            DispatchQueue.main.async { done(one) }
+            takes[path] = found
+            if !roots.contains(where: { asked.hasPrefix($0+"/takes/") }) {
+                guests.insert(path)
+                watchedFilms.insert(path)
+                listen()
+            }
+            publish([]); save()
         }
+        return (found.first { $0.isFilm } ?? found.max { $0.date < $1.date }).map { .take($0) } ?? .nothing
     }
 
     private func isNear(_ root: String) -> Bool { root == watched || root == home || !roots.contains(root) }
@@ -186,7 +205,7 @@ final class Library {
     static func read(_ folder: String) -> [Take] {
         var isFolder: ObjCBool = false
         guard FileManager.default.fileExists(atPath: folder, isDirectory: &isFolder) else { return [] }
-        if !isFolder.boolValue { return Reader.alone(folder).map { [$0] } ?? [] }
+        if !isFolder.boolValue { return Reader.alone(folder).map { [Reader.traced($0)] } ?? [] }
         let name = (folder as NSString).lastPathComponent, shelf = ((folder as NSString).deletingLastPathComponent as NSString).lastPathComponent
         if name == "past", shelf == ".live" { return Reader.past(folder) }
         if shelf == "films" || FileManager.default.fileExists(atPath: folder+"/film.json") { return Reader.film(folder).map { [$0] } ?? [] }

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// One thing the engine made: a still, a storyboard, a sheet or a film.
@@ -92,12 +93,26 @@ enum Reader {
         let kind = (file as NSString).pathExtension.lowercased(), name = ((file as NSString).lastPathComponent as NSString).deletingPathExtension
         guard movies.union(pictures).contains(kind), let at = stamp(file) else { return nil }
         let take = sized(Take(path: file, media: file, kind: movies.contains(kind) ? .film : .still, date: Date(timeIntervalSince1970: at), name: name, stamp: at))
-        return take.width > 0 ? traced(take) : nil
+        return take.width > 0 ? take : nil
     }
 
     static func weight(_ file: String) -> Int? {
         var s = stat()
         return stat(file, &s) == 0 ? Int(s.st_size) : nil
+    }
+
+    /// Whether two files hold the same picture or movie: as long as each other, with the same first and last megabyte.
+    static func same(_ a: String, _ b: String) -> Bool {
+        guard let n = weight(a), n > 0, n == weight(b) else { return false }
+        func ends(_ file: String) -> Data? {
+            guard let read = FileHandle(forReadingAtPath: file) else { return nil }
+            defer { try? read.close() }
+            let part = 1 << 20
+            guard let first = try? read.read(upToCount: part), (try? read.seek(toOffset: UInt64(max(0, n-part)))) != nil, let last = try? read.read(upToCount: part) else { return nil }
+            return Data(SHA256.hash(data: first+last))
+        }
+        guard let one = ends(a) else { return false }
+        return one == ends(b)
     }
 
     /// Whether a file says what is in a scene, and is not a mix, a receipt or a tool.
@@ -109,26 +124,22 @@ enum Reader {
         }
     }
 
-    /// Where the scene of a movie or a picture is that lies by itself. A receipt beside it names its take. When that take is
-    /// gone, it is the scene in the same folder that the receipt names, or the only one there.
+    /// Where the scene of a movie or a picture is that lies by itself. A receipt beside it counts when the very file it is
+    /// about has the same content. That names the take, or when its sources are gone the scene in the same folder. Without one
+    /// it is the only scene that lies there.
     static func traced(_ take: Take) -> Take {
         var take = take
-        let folder = (take.path as NSString).deletingLastPathComponent, inside = list(folder), own = weight(take.path)
-        let rate = take.isFilm ? Pixels.rate(take.media) : 0
-        let receipts = inside.filter { $0.hasSuffix(".json") }.compactMap { name in json(folder+"/"+name).flatMap { $0["action"] is String ? (folder+"/"+name, $0) : nil } }
-        func copied(_ r: [String: Any]) -> Bool { (r["file"] as? String).flatMap(weight).map { $0 == own } ?? false }
-        func alike(_ r: [String: Any]) -> Bool {
-            take.isFilm && r["width"] as? Int == take.width && r["height"] as? Int == take.height && abs((r["seconds"] as? Double ?? -9)-take.seconds) < 0.1 && abs((r["fps"] as? Double ?? 0)-rate) < 0.6
-        }
-        let one = receipts.first { copied($0.1) } ?? receipts.first { alike($0.1) }
-        if let one {
-            take.receipt = one.0
-            let made = ((one.1["file"] as? String ?? "") as NSString).deletingLastPathComponent
+        let folder = (take.path as NSString).deletingLastPathComponent, inside = list(folder)
+        for name in inside where name.hasSuffix(".json") {
+            guard let receipt = json(folder+"/"+name), receipt["action"] is String, let file = receipt["file"] as? String, same(file, take.media) else { continue }
+            take.receipt = folder+"/"+name
+            let made = (file as NSString).deletingLastPathComponent
             if made != folder, ["/film.json", "/shot.py", "/scene.json"].contains(where: { files.fileExists(atPath: made+$0) }) { take.from = made; return take }
+            break
         }
         let scenes = inside.filter { ["py", "json"].contains(($0 as NSString).pathExtension.lowercased()) }.map { folder+"/"+$0 }.filter(isScene)
-        let named = (one?.1["name"] as? String).flatMap { name in scenes.first { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension == name } }
-        take.scene = named ?? (scenes.count == 1 ? scenes[0] : nil)
+        let name = receipt(take)?["name"] as? String
+        take.scene = scenes.first { take.receipt != nil && (($0 as NSString).lastPathComponent as NSString).deletingPathExtension == name } ?? (scenes.count == 1 ? scenes[0] : nil)
         return take
     }
 
@@ -137,20 +148,6 @@ enum Reader {
     /// The file a take is drawn from, or a film's list of shots.
     static func source(_ take: Take) -> String? {
         take.scene ?? ["/film.json", "/shot.py", "/scene.json"].map { (take.from ?? take.path)+$0 }.first(where: files.fileExists)
-    }
-
-    /// The Python a take is drawn from.
-    static func python(_ take: Take) -> [String] {
-        if let scene = take.scene { return scene.lowercased().hasSuffix(".py") ? [scene] : [] }
-        var take = take
-        take.path = take.from ?? take.path
-        if let doc = json(take.path+"/film.json") {
-            return (doc["shots"] as? [[String: Any]] ?? []).compactMap { $0["scene"] as? String }.filter { $0.lowercased().hasSuffix(".py") }.map { file in
-                let file = (file as NSString).expandingTildeInPath
-                return file.hasPrefix("/") ? file : take.path+"/"+file
-            }
-        }
-        return [take.path+"/shot.py"].filter(files.fileExists)
     }
 
     /// The pictures that were only looked at. Each is called WHEN-NAME.jpg.

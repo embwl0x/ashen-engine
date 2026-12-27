@@ -20,11 +20,6 @@ enum Pixels {
         return (p[kCGImagePropertyPixelWidth] as? Int ?? 0, p[kCGImagePropertyPixelHeight] as? Int ?? 0, 0)
     }
 
-    /// How many frames a movie has in a second.
-    static func rate(_ path: String) -> Double {
-        AVURLAsset(url: URL(fileURLWithPath: path)).tracks(withMediaType: .video).first.map { Double($0.nominalFrameRate) } ?? 0
-    }
-
     /// A picture no larger than `side` dots on its longer side, decoded and ready to show.
     static func picture(_ path: String, side: Int) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }

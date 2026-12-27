@@ -48,9 +48,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func application(_ sender: NSApplication, openFiles files: [String]) {
-        if let path = files.first { if room == nil { asked = path } else { show(); room.open(file: path) } }
+        if let path = files.first { if room == nil { asked = path } else { if !Folder.isEngine(path) { show() }; room.open(file: path) } }          // which folder to watch may come from a script, and that never brings the window forward
         sender.reply(toOpenOrPrint: .success)
     }
+    func windowWillClose(_ note: Notification) { room?.end() }
+    func applicationWillTerminate(_ note: Notification) { room?.end() }
+    func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { room.undo }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { room != nil }          // not while it moves
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
     func applicationDidBecomeActive(_ note: Notification) { room?.lookForUpdate() }

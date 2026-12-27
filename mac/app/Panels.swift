@@ -4,7 +4,6 @@ import SwiftUI
 struct Outline: View {
     static let wide: CGFloat = 230
     @ObservedObject var bench: Bench
-    private static let scene: Set = ["camera", "light", "world"]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -22,10 +21,10 @@ struct Outline: View {
             ScrollViewReader { list in
                 List(selection: Binding(get: { bench.picked?.name }, set: { bench.choose($0) })) {
                     if bench.things.isEmpty {} else if bench.words.isEmpty {
-                        Section("Scene") { ForEach(bench.things.filter { Outline.scene.contains($0.name) }) { Row(bench: bench, thing: $0) } }
-                        Section("Things") { ForEach(bench.things.filter { !Outline.scene.contains($0.name) }) { Row(bench: bench, thing: $0) } }
+                        Section("Scene") { ForEach(bench.things.filter(\.isScene)) { Row(bench: bench, thing: $0) } }
+                        Section("Things") { ForEach(bench.things.filter { !$0.isScene }) { Row(bench: bench, thing: $0) } }
                     } else {
-                        ForEach(bench.things.flatMap { $0.like(bench.words) }) { Label(thing: $0) }
+                        ForEach(bench.like(bench.words)) { Label(thing: $0) }
                     }
                 }
                 .listStyle(.sidebar).scrollContentBackground(.hidden).accessibilityLabel("Things")
@@ -39,9 +38,10 @@ struct Outline: View {
         @ObservedObject var bench: Bench
         let thing: Thing
         var body: some View {
-            if thing.inside.isEmpty { Label(thing: thing) } else {
+            if bench.inside(thing).isEmpty, !bench.hasMore(thing) { Label(thing: thing) } else {
                 DisclosureGroup(isExpanded: Binding(get: { bench.open.contains(thing.name) }, set: { if $0 { bench.open.insert(thing.name) } else { bench.open.remove(thing.name) } })) {
-                    ForEach(thing.inside) { Row(bench: bench, thing: $0) }
+                    ForEach(bench.inside(thing)) { Row(bench: bench, thing: $0) }
+                    if bench.hasMore(thing), !bench.inside(thing).isEmpty { Button("Show More") { bench.load(thing.name) }.buttonStyle(.plain).font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.75)) }
                 } label: { Label(thing: thing) }
             }
         }
@@ -50,7 +50,7 @@ struct Outline: View {
     private struct Label: View {
         let thing: Thing
         @Environment(\.colorSchemeContrast) private var contrast
-        private var away: Bool { thing.box == nil && !Outline.scene.contains(thing.name) }
+        private var away: Bool { thing.box == nil && !thing.isScene }
         var body: some View {
             HStack(spacing: 6) {
                 Text(thing.title).lineLimit(1).truncationMode(.middle).foregroundStyle(.white.opacity(away ? contrast == .increased ? 0.8 : 0.55 : 1))
@@ -125,16 +125,20 @@ struct Controls: View {
             if bench.reading { ProgressView().controlSize(.small) }
         }
         if picked.only != nil {
-            Picker("Change", selection: $bench.alone) { Text("All of them").tag(false); Text("Only this one").tag(true) }
+            Picker("Change", selection: Binding(get: { bench.alone }, set: { bench.only($0) })) { Text("All of them").tag(false); Text("Only this one").tag(true) }
                 .pickerStyle(.segmented).labelsHidden().tint(.white.opacity(0.3))
         }
-        ForEach(bench.fields.prefix(Controls.first)) { Control(bench: bench, field: $0) }
-        if bench.fields.count > Controls.first {
-            DisclosureGroup(isExpanded: $bench.more) {
-                VStack(alignment: .leading, spacing: 16) { ForEach(bench.fields.dropFirst(Controls.first)) { Control(bench: bench, field: $0) } }.padding(.top, 12)
-            } label: { Text("More").font(.system(size: 13, weight: .medium)) }
+        let fields = bench.panel?.fields ?? []
+        Group {
+            ForEach(fields.prefix(Controls.first)) { Control(bench: bench, field: $0) }
+            if fields.count > Controls.first {
+                DisclosureGroup(isExpanded: $bench.more) {
+                    VStack(alignment: .leading, spacing: 16) { ForEach(fields.dropFirst(Controls.first)) { Control(bench: bench, field: $0) } }.padding(.top, 12)
+                } label: { Text("More").font(.system(size: 13, weight: .medium)) }
+            }
         }
-        if bench.fields.isEmpty, !bench.reading, bench.problem == nil { quiet("There is no control for this. Say below what you want changed.") }
+        .disabled(!bench.isReady)                      // they still belong to the row before
+        if bench.isReady, fields.isEmpty, bench.problem == nil { quiet("There is no control for this. Say below what you want changed.") }
     }
 }
 
@@ -145,7 +149,7 @@ private struct Control: View {
     @Environment(\.colorSchemeContrast) private var contrast
 
     private var changed: Bool { bench.isChanged(field) }
-    private func set(_ value: Value) { bench.set(field, value) }
+    private func set(_ value: Value, going: Bool = false) { bench.set(field, value, going: going) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -173,13 +177,13 @@ private struct Control: View {
         switch field.kind {
         case .number:
             HStack(spacing: 10) {
-                Slider(value: Binding(get: { min(field.range.upperBound, max(field.range.lowerBound, field.value.number ?? field.range.lowerBound)) }, set: { set(.number(round($0))) }), in: field.range)
+                Slider(value: Binding(get: { min(field.range.upperBound, max(field.range.lowerBound, field.value.number ?? field.range.lowerBound)) }, set: { set(.number(round($0)), going: true) }), in: field.range, onEditingChanged: { bench.hold($0) })
                     .controlSize(.small).tint(changed ? Ember.colour : .white.opacity(contrast == .increased ? 1 : 0.7)).labelsHidden()
                     .accessibilityLabel(field.title).accessibilityValue(field.value.text+(field.unit.isEmpty ? "" : " \(field.unit)"))
                 Number(value: field.value.number, title: field.title, unit: field.unit) { set(.number(min(field.range.upperBound, max(field.range.lowerBound, $0)))) }.frame(width: 62)
             }
         case .color:
-            ColorPicker(field.title, selection: Binding(get: { Color(nsColor: field.value.colour ?? .gray) }, set: { set(field.value.with(NSColor($0))) }), supportsOpacity: false).labelsHidden()
+            ColorPicker(field.title, selection: Binding(get: { Color(nsColor: field.value.colour ?? .gray) }, set: { set(field.value.with(NSColor($0)), going: true) }), supportsOpacity: false).labelsHidden()
         case .choice:
             Picker(field.title, selection: Binding(get: { field.value.text }, set: { now in if let one = field.choices.first(where: { $0.text == now }) { set(one) } })) {
                 if !field.choices.contains(field.value) { Text(field.value.text.isEmpty ? "Not set" : field.value.text).tag(field.value.text) }

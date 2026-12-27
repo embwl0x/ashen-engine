@@ -14,17 +14,17 @@ final class Closer {
     enum Answer { case picture(CGImage), notHere, no }  // there is none at this moment of a film, or none of this take at all
 
     private let queue = DispatchQueue(label: "ashen.closer", qos: .userInitiated)
-    private var run: Process?, questions: FileHandle?, answers: FileHandle?, root = ""
+    private var run: Process?, questions: Int32 = -1, answers: FileHandle?, pipe: Pipe?, root = ""
     private var next = 0, count = 0
     private var was: (key: String, image: CGImage)?    // the moment as the take has it
     private let lock = NSLock()
 
-    /// The folder of the engine that answers about a take: the one that made it, or the one somebody watches. `bench` is one
-    /// that can change what is in a scene, and that knows a scene that lies beside its movie.
+    /// The folder of the engine that answers about a take. `bench` is one that can change what is in a scene.
     static func engine(of take: Take, bench: Bool = false) -> String? {
-        guard !take.isLook, let source = Reader.source(take) else { return nil }
-        return [Folder.around(source), Folder.last].compactMap { $0 }.first { able($0) && (!(bench || take.scene != nil) || FileManager.default.fileExists(atPath: $0+"/mac/studio/bench.py")) }
+        guard !take.isLook, Reader.source(take) != nil, let folder = Folder.engine(for: take.from ?? take.path) else { return nil }
+        return able(folder, bench: bench || take.scene != nil) ? folder : Folder.last.flatMap { able($0, bench: bench || take.scene != nil) ? $0 : nil }
     }
+    static func able(_ root: String, bench: Bool = false) -> Bool { FileManager.default.fileExists(atPath: root+(bench ? "/mac/studio/bench.py" : "/mac/studio/closer.py")) }
     /// How the engine is told which take is meant.
     private static func who(_ take: Take) -> [String: Any] {
         guard let scene = take.scene else { return ["take": take.from ?? take.path, "media": take.media] }
@@ -32,7 +32,6 @@ final class Closer {
         words["receipt"] = take.receipt
         return words
     }
-    static func able(_ root: String) -> Bool { FileManager.default.fileExists(atPath: root+"/mac/studio/closer.py") }
 
     /// Only the newest question is answered. `no` when it cannot be drawn or no longer looks like the take.
     func ask(_ ask: Ask, _ done: @escaping (Answer) -> Void) {
@@ -55,54 +54,83 @@ final class Closer {
         return Pixels.picture(file, side: 8192).map { .picture($0) } ?? .no
     }
 
-    /// Any other question about a take, for the bench. Each is answered, in turn, and an answer with `no` says why there is none.
-    func ask(_ what: [String: Any], about take: Take, _ done: @escaping ([String: Any], CGImage?) -> Void) {
+    /// Any other question, for the bench. Each is answered, in turn, and an answer with `no` says why there is none.
+    func ask(_ what: [String: Any], about take: Take, in root: String, _ done: @escaping ([String: Any], CGImage?) -> Void) {
         queue.async { [self] in
             var words = what.merging(Closer.who(take)) { a, _ in a }
             if what["do"] == nil { words["out"] = out() }
-            let answer = Closer.engine(of: take, bench: true).map { talk(words, $0, patience: what["do"] as? String == "keep" ? 900 : 180) } ?? [:]
+            let answer = talk(words, root, patience: what["do"] as? String == "keep" ? 900 : 180)
             let image = what["do"] == nil ? (answer["file"] as? String).flatMap { Pixels.picture($0, side: 8192) } : nil
             DispatchQueue.main.async { done(answer, image) }
         }
     }
 
+    /// Nobody waits for it any more. Whatever runs ends, and nothing is asked again.
+    func stop() {
+        lock.lock(); next += 1; over = true; let pid = pid; lock.unlock()
+        if pid > 0 { kill(pid, SIGKILL) }
+    }
+    private var over = false, pid: Int32 = 0           // under the lock, because the queue waits for an answer meanwhile
+    private var isOver: Bool { lock.lock(); defer { lock.unlock() }; return over }
+
     private func out() -> String { count += 1; return Library.cache.appendingPathComponent("closer-\(count % 2).jpg").path }
 
+    /// Ask, and wait for the answer. Asking and answering have one time together, and an engine that hangs is ended. One that
+    /// went to rest just now is started again, and a question that was asked twice is answered with the same thing.
     private func talk(_ words: [String: Any], _ root: String, patience: Double = 60) -> [String: Any] {
-        for _ in 0..<2 {                                // it may have gone to rest just now
+        guard let line = try? JSONSerialization.data(withJSONObject: words)+Data([10]) else { return [:] }
+        let until = Date().addingTimeInterval(patience)
+        for _ in 0..<2 where !isOver {
             if run?.isRunning != true || root != self.root { start(root) }
-            guard let questions, let answers else { return [:] }
-            guard let line = try? JSONSerialization.data(withJSONObject: words), (try? questions.write(contentsOf: line+Data([10]))) != nil else { run = nil; continue }
-            var said = Data()
-            let until = Date().addingTimeInterval(patience)
-            while said.last != 10 {
-                var there = pollfd(fd: answers.fileDescriptor, events: Int16(POLLIN), revents: 0)
-                if poll(&there, 1, Int32(max(0, until.timeIntervalSinceNow)*1000)) < 1 {          // it hangs. The next question gets another one
-                    if let run { kill(run.processIdentifier, SIGKILL) }
-                    run = nil
-                    return [:]
-                }
-                let more = answers.availableData
-                if more.isEmpty { break }
-                said += more
-            }
-            if said.last != 10 { run = nil; continue }
-            return (try? JSONSerialization.jsonObject(with: said)) as? [String: Any] ?? [:]
+            guard let answers else { return [:] }
+            if put(line, until), let said = hear(answers, until) { return (try? JSONSerialization.jsonObject(with: said)) as? [String: Any] ?? [:] }
+            if let run, run.isRunning { kill(run.processIdentifier, SIGKILL) }
+            run = nil
+            if Date() >= until { return [:] }
         }
         return [:]
     }
+    private func wait(_ file: Int32, _ what: Int32, _ until: Date) -> Bool {
+        var there = pollfd(fd: file, events: Int16(what), revents: 0)
+        return poll(&there, 1, Int32(max(0, until.timeIntervalSinceNow)*1000)) > 0
+    }
+    private func put(_ line: Data, _ until: Date) -> Bool {
+        var rest = line[...]
+        while !rest.isEmpty {
+            guard wait(questions, POLLOUT, until) else { return false }
+            let n = rest.withUnsafeBytes { write(questions, $0.baseAddress, $0.count) }
+            if n < 0, errno != EAGAIN, errno != EINTR { return false }
+            rest = rest.dropFirst(max(0, n))
+        }
+        return true
+    }
+    private func hear(_ from: FileHandle, _ until: Date) -> Data? {
+        var said = Data()
+        while said.last != 10 {
+            guard wait(from.fileDescriptor, POLLIN, until) else { return nil }
+            let more = from.availableData
+            if more.isEmpty { return nil }
+            said += more
+        }
+        return said
+    }
 
     private func start(_ root: String) {
-        try? questions?.close()
+        try? pipe?.fileHandleForWriting.close()
         let run = Process(), ask = Pipe(), say = Pipe()
         run.executableURL = URL(fileURLWithPath: root+"/run.sh")
         run.arguments = ["closer"]
         run.currentDirectoryURL = URL(fileURLWithPath: root)
         run.standardInput = ask; run.standardOutput = say; run.standardError = FileHandle.nullDevice
-        fcntl(ask.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        let to = ask.fileHandleForWriting.fileDescriptor
+        _ = fcntl(to, F_SETNOSIGPIPE, 1)
+        _ = fcntl(to, F_SETFL, fcntl(to, F_GETFL) | O_NONBLOCK)          // so that one who does not listen cannot hold us
         self.root = root
-        do { try run.run() } catch { self.run = nil; questions = nil; answers = nil; return }
-        self.run = run; questions = ask.fileHandleForWriting; answers = say.fileHandleForReading
+        self.run = nil; pipe = nil; answers = nil
+        do { try run.run() } catch { return }
+        self.run = run; pipe = ask; questions = to; answers = say.fileHandleForReading
+        lock.lock(); pid = run.processIdentifier; let late = over; lock.unlock()
+        if late { kill(run.processIdentifier, SIGKILL) }
     }
 
     /// What a scene is made of may have changed since the take. Then the take is right and the new picture is not.

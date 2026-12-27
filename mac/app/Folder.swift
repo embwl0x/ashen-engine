@@ -26,11 +26,12 @@ enum Folder {
         FileManager.default.fileExists(atPath: path+"/run.sh") && FileManager.default.fileExists(atPath: path+"/mac/studio")
     }
 
-    /// The Ashen a file lies in.
-    static func around(_ path: String) -> String? {
-        var up = URL(fileURLWithPath: path).deletingLastPathComponent()
-        while up.path != "/" { if isEngine(up.path) { return up.path }; up.deleteLastPathComponent() }
-        return nil
+    /// The one whose engine answers about a file: the watched Ashen, or the worktree of it that the file lies in. No other
+    /// folder ever names a program to run, whatever a receipt says and wherever a scene lies.
+    static func engine(for path: String) -> String? { checkout(of: path) ?? last }
+    static func checkout(of path: String) -> String? {
+        let path = real(path)
+        return last.flatMap { ([$0]+worktrees(of: $0)).filter { path.hasPrefix($0+"/") }.max { $0.count < $1.count } }
     }
 
     // Worktrees, read from the files git keeps about them.
