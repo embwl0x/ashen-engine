@@ -944,6 +944,9 @@ inline float3 townLight(float3 p, constant CoreView &view) {
 // Clip the ray to both faces and the first solid. Step in metres, also when looking down.
 inline CoreAir coreCloud(float3 eye, float3 ray, float farthest, constant CoreView &view, bool mirror) {
     float base = view.bank.x, depth = view.bank.y;
+    // A closed deck goes on to the horizon. Its last part is seen everywhere below.
+    const float closed = smoothstep(.42f,.88f,view.weather.x), low = (base-eye.z)/74000.f;
+    if (closed>0.f && low>0.f) ray.z = max(ray.z,low);
     float dz = abs(ray.z)<.00001f ? .00001f : ray.z;
     float a = (base-eye.z)/dz, b = (base+depth-eye.z)/dz;
     float start = max(0.f,min(a,b)), stop = min(farthest,max(a,b));
@@ -985,7 +988,9 @@ inline CoreAir coreCloud(float3 eye, float3 ray, float farthest, constant CoreVi
         scatter += trans*opacity*mix(view.rimLight.rgb*.72f,light,clear);
         trans *= 1.f-opacity;
     }
-    return CoreAir{scatter,float3(trans)};
+    // Single clouds melt into the haze at the horizon. Cut off, they would end in a ruled line.
+    const float near = mix(1.f-smoothstep(32000.f,78000.f,start),1.f,closed);
+    return CoreAir{scatter*near,float3(mix(1.f,trans,near))};
 }
 // END DAYLIGHT
 
