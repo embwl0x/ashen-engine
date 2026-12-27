@@ -1100,7 +1100,7 @@ OBJECT = {"land":LAND,**TRANSFORM, **PLANT, "ground":GROUND, "cover":COVER, "mat
           "only": {"anyOf":[{"type":"string"}, array({"type":"string"},1,24)], "description":"What to take out of a place by name, such as person_1, or a list of names. The first one stands on position and the others round it as they were."},
           "without": {**array({"type":"string"},1,24), "description":"Parts of a place to leave out."},
           "blinks": {**array(number(0,3600),0,200), "description":"Seconds at which eyes in a place close. Without it they blink by themselves."},
-          "clip": CLIP, "shapes": {**mapping(number(-2,2),200,r"^.{1,80}$"),"description":"Amounts of a model's face shapes by name. 0 is off and 1 as the model made it. Up to 2 goes further and below 0 the other way."},
+          "clip": CLIP, "shapes": {**mapping(number(-2,2),200,r"^.{1,80}$"),"description":"Amounts of a model's face shapes, or of the shapes of a sculpture, by name. 0 is off and 1 as it was made. Up to 2 goes further and below 0 the other way."},
           "do": {"anyOf":[*MOVE["anyOf"], array(MOVE, 1, 12), *ACTS["anyOf"]], "description":"For crowds mix actions by name. For a figure or sculpture: one move, or a list of moves with from and to in seconds. They add up."},
           "pose": {"anyOf":[POSE, array(record({"at":number(0,3600), "hold":{**number(0,3600),"description":"Seconds it stays before it goes on."}, "pose":POSE, "heading":{**number(-1080,1080),"description":"Degrees it has turned by then, counterclockwise from above. Its feet step round."}}, "at", "pose"), 1, 40)],
                    "description":"How a figure or sculpture holds itself, on top of what it does. A joint takes XYZ degrees: arm for its first joint, arm.1 for the next, arm.* to bend it evenly. An arm, a leg or the body can be put somewhere instead: left_arm {\"at\": [30, -30, 120], \"palm\": [0, 0, 1]} brings that hand there, in centimetres as the figure stands: x to the right in front view, y away, z up. A list goes from pose to pose, each reached `at` its second."},
@@ -1120,7 +1120,7 @@ OBJECT = {"land":LAND,**TRANSFORM, **PLANT, "ground":GROUND, "cover":COVER, "mat
 SCATTERED = ("crowd","sparks","city","reeds","dust","smoke","spray")
 USED_BY = {"land":("land",),**dict.fromkeys(ATTACH, ("building",)),**dict.fromkeys(PLANT, ("plant",)), "tube": ("ring",), "count": SCATTERED, "seed": ("land","plant","terrain","person","building",*SCATTERED),
            "physique":("measured",),"goal":("measured",),"person": ("person",), "sculpture": ("sculpture",), "face": ("sculpture",), "figure": ("figure",), "lit": ("figure",),
-           "model": ("model",), "clip": ("model",), "shapes": ("model",), "pose": ("figure","sculpture","model"),
+           "model": ("model",), "clip": ("model",), "shapes": ("model","sculpture"), "pose": ("figure","sculpture","model"),
            "do": ("figure","sculpture","crowd"), "life": ("figure","sculpture","place"), "depth": ("text","picture","building"),
            **dict.fromkeys(("place","only","without","blinks"), ("place",)),
            **dict.fromkeys(LETTERING, ("text",)), **dict.fromkeys(PANEL, ("picture",)), **dict.fromkeys(CITY, ("city",)),
@@ -1171,7 +1171,7 @@ ANIMATED = {"world":WORLD,"camera": {k:v for k,v in CAMERA.items() if k != "fly"
             "lamps": {k: v for k, v in LAMP.items() if k not in ("color","show")}}
 ANIMATED["light"].update(clouds=UNIT,exposure=number(-6,6))
 # What moves only on an object of one kind, by its words after the object's name. NAME is one of the object's own.
-OWN = {"person":{"person."+k:v for k,v in PERFORMANCE.items()},"model":{"shapes.NAME":number(-2,2)},"sculpture":{"face."+k:PERFORMANCE[k] for k in EXPRESSION["properties"] if k!="speech"},
+OWN = {"person":{"person."+k:v for k,v in PERFORMANCE.items()},"model":{"shapes.NAME":number(-2,2)},"sculpture":{"face."+k:PERFORMANCE[k] for k in EXPRESSION["properties"] if k!="speech"}|{"shapes.NAME":number(-2,2)},
        "plant":{k:OBJECT[k] for k in ("age","glow","season")},"picture":{"glow":PANEL["glow"]},"town":{"town.years":CM}}
 
 
