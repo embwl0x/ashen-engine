@@ -1354,11 +1354,13 @@ struct CoreRenderer {
         for (NSUInteger i = 0; i < count; ++i) {
             auto &e = entries[i];
             e = {};
+            e.options = MTLAccelerationStructureInstanceOptionOpaque;
+            // It keeps its place in the order, shrunk to a point. At its size it would stand there as a copy of the first
+            // mesh of all, often the ground, and every ray would look into each of them.
+            if (absent(i)) continue;
             for (int row = 0; row < 3; ++row)
                 for (int column = 0; column < 4; ++column)
                     e.transformationMatrix.columns[column].elements[row] = pose[i].place[row*4+column];
-            e.options = MTLAccelerationStructureInstanceOptionOpaque;
-            if (absent(i)) continue;                   // it keeps its place in the order, and with a mask of 0 no ray meets it
             e.mask = 0xFF;
             Mesh *mesh = order[i];
             if (daylight && pose[i].finish[2]==-22.f) mesh = mesh->prefix(pose[i].data[3]);
