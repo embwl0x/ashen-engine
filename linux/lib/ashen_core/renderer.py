@@ -1055,7 +1055,7 @@ class Renderer:
                 # A later pose can request lower levels. ModernGL changes
                 # the filter when generating them, so restore the first slot.
                 original = picture.texture.filter
-                picture.texture.build_mipmaps()
+                self._smaller(picture.texture, base[1])
                 picture.texture.filter = original
                 picture.mipmaps = True
         bindings = {None: None}
@@ -1691,6 +1691,35 @@ class Renderer:
                 if isinstance(texture, gl.Sampler):
                     self._bound_samplers.append((unit, texture))
 
+    def _smaller(self, texture, srgb):
+        """Fill the smaller copies of a picture. NVIDIA's own sRGB copies lose dark tones a little more at every
+        level, so 6 of 255 ends as 0. Those are drawn here instead, and all others are left to the driver."""
+        texture.build_mipmaps()
+        w, h = texture.size[:2]
+        if not srgb or max(w, h) < 2:
+            return
+        if "smaller" not in self.programs:
+            program = self._program("smaller", "screen.vert", "smaller.frag")
+            program["coreImage"].value = 3
+            self.vaos["smaller"] = self._keep(self.ctx.vertex_array(program, []))
+        with ExitStack() as made:
+            half = max(1, w//2), max(1, h//2)
+            scratch = self.ctx.renderbuffer(half, 4)
+            made.callback(scratch.release)
+            target = self.ctx.framebuffer([scratch])
+            made.callback(target.release)
+            pixels = self.ctx.buffer(bytes(half[0]*half[1]*4))
+            made.callback(pixels.release)
+            with self.ctx.scope(target, gl.NOTHING):
+                texture.use(3)
+                for level in range(1, max(w, h).bit_length()):
+                    w, h = max(1, w//2), max(1, h//2)
+                    target.viewport = 0, 0, w, h
+                    self.programs["smaller"]["level"].value = level-1
+                    self.vaos["smaller"].render(vertices=3)
+                    target.read_into(pixels, viewport=(0, 0, w, h), components=4)
+                    texture.write(pixels, level=level)
+
     def _picture(self, rgba, srgb, sampler):
         # Base and glow store display colors. Finish and normal maps store linear data.
         if isinstance(rgba, tuple):
@@ -1700,6 +1729,10 @@ class Renderer:
                                        internal_format=0x8C43 if srgb else 0x8058)
         try:
             self._sampling(texture, sampler)
+            if texture.filter[0] not in (gl.NEAREST, gl.LINEAR):
+                original = texture.filter
+                self._smaller(texture, srgb)
+                texture.filter = original
             return texture
         except BaseException:
             texture.release()
@@ -1713,8 +1746,6 @@ class Renderer:
             minimum = 0
         if maximum not in (gl.NEAREST, gl.LINEAR):
             maximum = 0
-        if isinstance(texture, (gl.Texture, gl.TextureArray)) and minimum not in (gl.NEAREST, gl.LINEAR):
-            texture.build_mipmaps()
         if GL_CLAMP_TO_EDGE in wraps:
             texture.repeat_x, texture.repeat_y = (mode != GL_CLAMP_TO_EDGE for mode in wraps)
         if GL_MIRRORED_REPEAT in wraps:

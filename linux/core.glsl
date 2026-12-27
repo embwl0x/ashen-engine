@@ -3145,6 +3145,30 @@ void main() {
     nearestDepth = min(min(z.x, z.y), min(z.z, z.w));
 }
 
+//// smaller.frag
+// Half a color picture, for its smaller copies. Drivers may lose dark sRGB tones a little more at every level, down to black.
+out vec4 fragColor;
+uniform sampler2D coreImage;
+uniform int level; // the copy it is made from
+
+void main() {
+    ivec2 size = textureSize(coreImage, level), n = max(size / 2, ivec2(1)), p = ivec2(gl_FragCoord.xy);
+    // Making n pixels of 2n+1 spans parts of three. One pixel stays one.
+    ivec2 odd = (size & 1) * ivec2(greaterThan(size, ivec2(1)));
+    vec2 weight[3] = vec2[3](vec2(n - p * odd), vec2(n), vec2((p + 1) * odd));
+    vec4 sum = vec4(0.0);
+    float all = 0.0;
+    for (int y = 0; y < 2 + odd.y; ++y)
+        for (int x = 0; x < 2 + odd.x; ++x) {
+            float w = weight[x].x * weight[y].y;
+            sum += texelFetch(coreImage, min(2 * p + ivec2(x, y), size - 1), level) * w;
+            all += w;
+        }
+    sum /= all;
+    vec3 c = max(sum.rgb, vec3(0.0));
+    fragColor = vec4(mix(12.92 * c, 1.055 * pow(c, vec3(1.0 / 2.4)) - .055, greaterThan(c, vec3(.0031308))), sum.a);
+}
+
 //// highlights.frag
 // Half-resolution highlights for the film bloom, before the mip chain is built.
 out vec4 fragColor;
