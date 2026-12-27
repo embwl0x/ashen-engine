@@ -2063,6 +2063,54 @@ def bedded(land,surface,positions,offset,matrix,roads):
     return kept,np.vstack((positions,low)).astype(positions.dtype)
 
 
+def eased(land,mesh,ids):
+    """Average the new face normals at coincident corners just along the cut."""
+    p = land.positions
+    changed = ids[(p[ids,2]!=mesh.positions[ids,2]).any(1)]
+    if not len(changed): return
+    a,c,d = p[changed].transpose(1,0,2)
+    q,indices = np.unique(p[changed.ravel()],axis=0,return_inverse=True)
+    normals = np.zeros_like(q)
+    np.add.at(normals,indices,np.repeat(np.cross(c-a,d-a),3,0))
+    land.normals = mesh.normals.copy()
+    land.normals[changed.ravel()] = norm(normals)[indices]
+
+
+@lasting
+def carved(land,offset,turn,size,seed,grade,roads,built_over):
+    """The land with a town cut into it. It is called after what shapes it, so whatever grows on it stays when only the town's
+    lights or shops become others."""
+    mesh,top,faces = refine(land,offset,turn,size)
+    matrix = np.array(turn).reshape(3,3)
+    out,offset = copy(mesh),np.asarray(offset,float)
+    out.positions = mesh.positions.copy()
+    plan = (mesh.positions[top]@matrix.T+offset)[:,:2]
+    changed = np.isfinite(grade)
+    out.positions[top[changed],2] = (grade[changed]-offset[-1])/matrix[2,2]
+    ids = top[faces]
+    dug = [plan[changed]]
+    if changed.any():
+        # Cultivated strips follow the easy ground, fading back to native soil.
+        from scipy.spatial import cKDTree
+        edge = np.hypot(*plan.T)/size
+        rng = np.random.default_rng(seed)
+        seeds = rng.uniform(-size,size,(round(10+(size/30)**2),2))
+        gap,patch = cKDTree(seeds).query(plan+np.sin(plan[:,::-1]*.063)*1.6,2)
+        tilled = np.clip(1.6-edge*1.9,0,1)*np.clip(8*mesh.normals[top,2]-6.9,0,1)
+        shade = rng.uniform(.58,1.32,len(seeds))[patch[:,0]]-.37*np.exp(-.6*(gap[:,1]-gap[:,0]))
+        out.surface = mesh.surface.copy()
+        out.surface[top,:3] *= (1+tilled*(shade-1))[:,None]
+    if roads:
+        mesh,out.positions = bedded(mesh,out.surface,out.positions,offset,matrix,roads)
+        for key in ("surface","corners","damp","normals"): setattr(out,key,getattr(mesh,key))
+        ids = mesh.corners.reshape(-1,3)
+        # No tree or stone stands on a road.
+        dug += [p[open_,:2]+u*norm(np.gradient(p[:,:2],axis=0))[open_][:,::-1]*[-1,1] for p,(w,open_,_) in roads for u in np.arange(-w/2,w/2+1,2)]
+    if changed.any() or roads: out.bare,out.clear = land,(np.vstack(dug),matrix,offset,plan_of(built_over))
+    eased(out,mesh,ids)
+    return settle(out)
+
+
 def within(lens,hour,way,at,limit):
     return not lens or bool(np.linalg.norm(np.subtract(lens[0][:2],at))*lens[1]<limit)
 
@@ -2746,8 +2794,7 @@ def plots(b,s,lines,edits,ground,seed,size):
     if ground:
         # A cut can affect the next triangle, even across duplicated vertices.
         ids = getattr(mesh,"corners",np.arange(len(land))).reshape(-1,3)
-        if surveyed: ids = top[faces]
-        else:
+        if not surveyed:
             corner = np.full(len(land),-1)
             corner[top] = vertex
             faces = corner[ids]
@@ -2760,36 +2807,11 @@ def plots(b,s,lines,edits,ground,seed,size):
                 np.minimum.at(grade,a,grade[c]+run)
                 np.minimum.at(grade,c,grade[a]+run)
             grade[(grade>=raw)&~taken] = np.inf
-        changed = np.isfinite(grade[vertex])
-        land[top[changed],2] = (grade[vertex[changed]]-offset[-1])/matrix[2,2]
-        if surveyed and changed.any():
-            # Cultivated strips follow the easy ground, fading back to native soil.
-            x,y = plan.T
-            edge = np.hypot(x,y)/size
-            rng = np.random.default_rng(seed)
-            seeds = rng.uniform(-size,size,(round(10+(size/30)**2),2))
-            gap,patch = cKDTree(seeds).query(plan+np.sin(plan[:,::-1]*.063)*1.6,2)
-            tilled = np.clip(1.6-edge*1.9,0,1)*np.clip(8*mesh.normals[top,2]-6.9,0,1)
-            shade = rng.uniform(.58,1.32,len(seeds))[patch[:,0]]-.37*np.exp(-.6*(gap[:,1]-gap[:,0]))
-            b.land.surface = mesh.surface.copy()
-            b.land.surface[top,:3] *= (1+tilled*(shade-1))[:,None]
-            b.land.bare,b.land.clear = ground[0],(plan[changed],matrix,offset,plan_of(built_over))
-        if surveyed and beds:
-            mesh,land = bedded(mesh,b.land.surface,land,offset,matrix,list(beds.values()))
-            for key in ("surface","corners","damp","normals"): setattr(b.land,key,getattr(mesh,key))
-            b.land.positions,ids = land,mesh.corners.reshape(-1,3)
-            # No tree or stone stands on a road.
-            on = [p[open_,:2]+u*norm(np.gradient(p[:,:2],axis=0))[open_][:,::-1]*[-1,1] for p,(w,open_,_) in beds.values() for u in np.arange(-w/2,w/2+1,2)]
-            b.land.bare,b.land.clear = ground[0],(np.vstack((plan[changed],*on)),matrix,offset,plan_of(built_over))
-        # Average the new face normals at coincident corners just along the cut.
-        changed = ids[(land[ids,2]!=mesh.positions[ids,2]).any(1)]
-        if len(changed):
-            a,c,d = land[changed].transpose(1,0,2)
-            q,indices = np.unique(land[changed.ravel()],axis=0,return_inverse=True)
-            normals = np.zeros_like(q)
-            np.add.at(normals,indices,np.repeat(np.cross(c-a,d-a),3,0))
-            b.land.normals = mesh.normals.copy()
-            b.land.normals[changed.ravel()] = norm(normals)[indices]
+        if surveyed: b.land = once(carved,ground[0],ground[1],ground[2],size,seed,grade,list(beds.values()),built_over)
+        else:
+            changed = np.isfinite(grade[vertex])
+            land[top[changed],2] = (grade[vertex[changed]]-offset[-1])/matrix[2,2]
+            eased(b.land,mesh,ids)
         if bank.get("pieces"):
             tri = np.column_stack((plan,np.where(np.isfinite(grade),grade,raw)))[faces[~np.isfinite(grade[faces]).all(1)]]
     else:
