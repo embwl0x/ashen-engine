@@ -447,7 +447,8 @@ def tailor(w,b,j,head,names):
             t = partial(thin,every)
             cols = np.concatenate((t(0,f-across),f-t(0,across),t(f,pit),t(pit,k),k+t(0,across),t(k+across,half)))
             return np.unique(np.concatenate((cols,columns-1-cols)))
-        cut_panel(p,weft,warp,None,dict(q,_hems=(0,),_sides=() if buttoned else (0,-1)),2*np.pi*np.broadcast_to(u,p.shape[:2]),pin,False,seams,lambda every:(thin(every,0,len(p)-1),some(every)))
+        cut_panel(p,weft,warp,None,dict(q,_hems=(0,),_sides=() if buttoned else (0,-1)),2*np.pi*np.broadcast_to(u,p.shape[:2]),pin,False,seams,lambda every:(thin(every,0,len(p)-1),some(every)),
+                  layers=1+4*(abs(heights-waist)<.5*q.get("belt",-9)*scale+PITCH)[:,None])
         # The line of the neck and that of the shoulders.
         cloud = np.concatenate((points[core|arms],*[x for k,x in laid if k==0]))
         def ridge(x):
@@ -690,7 +691,7 @@ def tailor(w,b,j,head,names):
                 button(strip[i,strip.shape[1]//2],n[i],norm(strip[i+1,1]-strip[i,1]),q,lift)
         if belt:=q.get("belt"):
             r = np.flatnonzero(abs(p[:,0,2]-waist)<.5*belt*scale+PITCH*.5)
-            onto(p,r,np.arange(p.shape[1]),.35,q.get("buttonsColor","#533428"),k=-6)
+            onto(p,r,np.arange(p.shape[1]),.3+cloth(q).get("thickness",.14),q.get("buttonsColor","#533428"),k=-6)
         for i in range(q.get("pockets",0)):
             wide = p.shape[1]
             cols = np.arange(wide//20,wide//20+max(3,round(13/PITCH)))
