@@ -452,15 +452,17 @@ class Out:
                 self.say(f"{key} is a place from a picture. It comes along as it stands at the start.")
                 if shot.places[key].reading.get("flow"): self.say(f"The light that runs along the streaks of {key} is Ashen's own.")
             else:
-                mesh, m = still(seen[k].mesh), seen[k].material; look = m, id(mesh) if hasattr(mesh, "paint") or m.transmission else None
-                if hasattr(mesh, "surface"):
-                    parts = [(mesh.positions, mesh.normals, mesh.surface, mesh.corners, None, None)]
-                    piece = small(stage, fewer(parts, self.asked or (FULL if shape == "person" else WANT)), key)
-                else:
-                    if look not in looks: looks[look] = self.shown(mesh, m, key if shape == "picture" else material or key)
-                    piece = plain(mesh, looks[look]) if (id(mesh), look) not in meshes else None
-                if (id(mesh), look) not in meshes: meshes[id(mesh), look] = stage.put(key, self.panel(mesh, piece, key) if shape == "picture" else [piece])
-                stage.nodes[node].mesh = meshes[id(mesh), look]; self.whole += sum(len(q.f) for q in stage.meshes[meshes[id(mesh), look]][1])
+                parts = belongings(shot, key, first, seen, k, grow[0]); code = tuple((id(one.mesh), one.material, None if way is None else way.tobytes()) for one, way in parts)
+                if code not in meshes:
+                    pieces, shells = [], []
+                    for one, way in parts:
+                        mesh, m = lying(still(one.mesh), way), one.material; name = key if one is seen[k] else f"{key}_{getattr(one, 'part', None) or 'part'}"; look = m, id(one.mesh) if hasattr(mesh, "paint") or m.transmission else None
+                        if hasattr(mesh, "surface"): shells.append((mesh.positions, mesh.normals, mesh.surface, mesh.corners, None, None)); continue
+                        if look not in looks: looks[look] = self.shown(mesh, m, name if one is not seen[k] or shape == "picture" else material or key)
+                        piece = plain(mesh, looks[look]); pieces += self.panel(mesh, piece, name) if hasattr(mesh, "paint") and hasattr(mesh, "wrap") else [piece]
+                    if shells: pieces.insert(0, small(stage, fewer(shells, self.asked or (FULL if shape == "person" else WANT)), key))
+                    meshes[code] = stage.put(key, pieces)
+                stage.nodes[node].mesh = meshes[code]; self.whole += sum(len(q.f) for q in stage.meshes[meshes[code]][1])
                 if shape == "picture" and Path(item["picture"]).suffix.lower() in MOVIES: self.say(f"{key} plays a movie. It keeps the picture it starts with.")
                 if any(q.get("glow", 0) != item.get("glow", 0) for q in there): self.say(f"The glow of {key} changes during the scene. It keeps how it starts.")
                 if shape in ("person", "measured"): self.say(f"{key} is a person Ashen draws anew for every picture. It comes along as it stands at the start. A sculpture made with --start person has bones and walks.")
@@ -510,6 +512,23 @@ class Out:
             p = np.asarray(mesh.positions, float); f = mesh.corners.reshape(-1, 3) if hasattr(mesh, "corners") else np.arange(len(p)).reshape(-1, 3); full = facing(p, f); area = np.linalg.norm(full, axis=1).sum()/2; _, one, at = np.unique(np.round(p/max(np.abs(p).max(), 1e-9)*1e5), axis=0, return_index=True, return_inverse=True); a, b, many, _ = edges(at.reshape(-1)[f], len(one)); p_ = p[one]; rim = np.linalg.norm(p_[a]-p_[b], axis=1)[many == 1].sum()
             sheet = rim**2 > area; thick = float(m.thickness or (.006 if sheet else max(1e-3, abs(np.einsum("ij,ij", p[f[:, 0]], full))/3/max(area, 1e-9)))); color = np.maximum(color, 1e-3)**min(1., thick/.1); thick *= not sheet      # water and ground have no inside
         return self.stage.look(name, (*color, 1.), float(m.roughness*(1-.9*m.reflection)), float(m.metallic), tuple(glow), clear=float(m.transmission), thick=thick, tint=tuple(tint))
+
+
+def belongings(shot, key, first, seen, k, grow):
+    """What is drawn for a thing, with how it lies in the frame of the thing, or None where it is that frame. Somebody who acts is drawn where the deed takes them."""
+    from .ways import frames
+    R, T = frames(shot.data, key, first); item = first["objects"][key]; own = seen[k]; which = int(getattr(own, "rows", (0,))[0]) if hasattr(own, "records") else 0      # copies are cut as finely as they are seen, and this one is there with all its parts
+    turn = R[which] @ (rotate(*item.get("rotation", ()))*np.asarray(grow, float)); at = R[which] @ np.asarray(item.get("position", (0, 0, 0)), float)+T[which]; parts = []
+    for one in (own,):
+        place = np.c_[one.transform, one.position] if not hasattr(one, "records") else one.records[0, :12].reshape(3, 4).astype(float)
+        way = np.linalg.solve(turn, np.c_[place[:, :3], place[:, 3]-at]); parts.append((one, None if np.abs(way-np.eye(3, 4)).max() < 1e-4 else way.round(6)))
+    return parts
+
+
+def lying(mesh, way):
+    """A mesh turned and shifted within the frame of what it belongs to."""
+    if way is None: return mesh
+    out = copy(mesh); out.positions = (mesh.positions @ way[:, :3].T+way[:, 3]).astype("f4"); out.normals = unit(mesh.normals @ np.linalg.inv(way[:, :3])).astype("f4"); return out
 
 
 def gathered(shot, key, first, seen):
