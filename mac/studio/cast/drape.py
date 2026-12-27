@@ -150,7 +150,7 @@ def fall(panels,seams,home,mat,skin,every,plan,pace,wind,floor,over,begin=None,o
     home = home.astype("f4")
     home[...,3] = share(home[...,3])
     squares = [np.concatenate(q) for q in squares]
-    data = [np.array(a,kind,order="C") for a,kind in (
+    data = [np.ascontiguousarray(a,kind) for a,kind in (
         (state,"f4"),(np.stack((beside,beyond,pressed),1),"i4"),(np.concatenate(squares),"f4"),(joined,"i4"),
         (np.concatenate((touching[0],np.full(2*n,-1),*touching[1:])),"i4"),
         (np.pad(np.stack((points,normals),2),((0,0),(0,0),(0,0),(0,1))),"f4"),(ring,"i4"),(home,"f4"),(film,"f4"))]
@@ -248,7 +248,7 @@ def beneath(rest,up,reach):
     side = norm(np.cross(up,np.where(abs(up[:,2:])<.8,[[0,0,1.]],[[1.,0,0]])))
     away = rest[i]-rest[:,None]
     way = np.arctan2(np.einsum("nkj,nj->nk",away,np.cross(up,side)),np.einsum("nkj,nj->nk",away,side))//(np.pi/4)%8
-    each = np.where(good[:,None]&(way[:,None]==np.arange(8)[:,None]),d[:,None],9).argmin(2)
+    each = np.stack([np.where(good&(way==k),d,9).argmin(1) for k in range(8)],1)
     ring = np.take_along_axis(np.where(good,i,-1),each,1)
     ring[np.take_along_axis(way,each,1)!=np.arange(8)] = -1
     return -np.sort(-ring,1)
@@ -348,21 +348,19 @@ def stretch(b,v,panels,crown,stood,carried,wind,k,last,weave,come=None):
 def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,start=None,onto=None,keep=True):
     """Let all garments fall, one over the other. carried(ids) says where the skin takes stitches at every key. Gives for each
     layer its pieces, the points of their weave at every key and the state they were left in."""
-    P,N = np.stack([f.points for f in bodies]),np.stack([f.normals for f in bodies])
     turn = np.stack([f.frames[list(b.joints).index("head")] for f in bodies]).transpose(0,2,1)
-    head = (crown[0]-b.joints["head"])@turn+np.stack([f.joints["head"] for f in bodies])[:,None],crown[1]@turn
-    going = np.zeros((len(P),1,3))
+    head = [x.astype("f4") for x in ((crown[0]-b.joints["head"])@turn+np.stack([f.joints["head"] for f in bodies])[:,None],crown[1]@turn)]
+    going = np.zeros((len(bodies),1,3),"f4")
     if not repeat:
-        going[:,0,:2] = P[:,:,:2].mean(1)
+        going[:,0,:2] = [f.points[:,:2].mean(0) for f in bodies]
         going[:lead] = going[lead]
-        P = P-going
-    low = 0 if repeat else P[lead:,:,2].min()
+    low = 0 if repeat else min(f.points[:,2].min() for f in bodies[lead:])
     lift,even = plain(b.points,b.normals)
     def felt(p,n):
         n = norm(even@n)
         return (p+lift*n).astype("f4"),n.astype("f4")
     rest,up = felt(b.points,b.normals)
-    P,N = map(np.stack,zip(*map(felt,P,N)))
+    P,N = map(np.stack,zip(*[felt(f.points-to,f.normals) for f,to in zip(bodies,going)]))
     N = N*free(P,N)
     rest,up,P,N = finer(rest,up,P,N,b.triangles)
     knee = b.joints["calf_l"][2]
@@ -374,7 +372,7 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
         d,i = cKDTree(v[hard,:3]).query(rest[foot],60)
         out = ((v[hard,:3][i]-rest[foot,None])*up[foot,None]).sum(2)
         out = np.where(d*d-out*out<.012**2,out,0).max(1).clip(0,.05)
-        lift = np.zeros((len(rest),1))
+        lift = np.zeros((len(rest),1),"f4")
         lift[foot,0] = out[cKDTree(rest[foot]).query(rest[foot],8)[1]].mean(1)
         rest,P = rest+lift*up,P+lift*N
     reach = (.025,.03,.04)[weave-1]
@@ -387,7 +385,7 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
         met = np.unique(np.concatenate((first,drawn)))
         held,home = v[ids[met]],np.zeros((len(P),len(ids),4),"f4")
         p,n = carried(ids[met])
-        p = p-going
+        p = (p-going).astype("f4")
         home[:,met,:3],home[:,:,3] = p,np.concatenate([part[3].ravel() for part in parts])
         ends = np.cumsum([more[-2].size for _,*more in grids])
         if not start: grids = [(q.reshape(*more[-2].shape,3),*more) for q,(_,*more) in zip(np.split(home[0,:,:3].copy(),ends[:-1]),grids)]
@@ -437,7 +435,7 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
         # While it is put on it goes from where it was cut to where it hangs.
         on = p[:lead]+np.linspace(0,1,lead+1)[:-1,None,None]*(film[0]-p[lead])
         p,n = lie(np.concatenate((on,film)).astype("f4"),n)
-        sides.append(n[lead:,:m])
+        sides.append(n[lead:,:m].copy())
         if k==len(layers)-1: break
         # What lies on the skin takes its place, with its collar.
         # Stitches of a seam are in one place and count once.
@@ -461,7 +459,7 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
             return on+(full*np.maximum(gap*gap/OFF,.003))[:,None]*up
         j = cKDTree(rest).query(own[:,:3])[1]
         some = ((own[:,:3]-rest[j])*up[j]).sum(1)>OFF
-        rest,P = thicker(own[:,:3],rest,up),np.stack([thicker(*q) for q in zip(p,P,N)])
+        rest,P = thicker(own[:,:3],rest,up),np.stack([thicker(*q).astype("f4") for q in zip(p,P,N)])
         own,p,n = own[some],p[:,some],n[:,some]
         rest,up = np.concatenate((rest,own[:,:3])),np.concatenate((up,own[:,3:6]))
         P,N = np.concatenate((P,p),1),np.concatenate((N,n),1)
@@ -562,9 +560,9 @@ def trimmed(parts,v,weave):
             m,weights[own] = around(part[2]["_threads"][weave] if weave>1 else whole,piece.shape[1])
             i[own] = first+m
             first += piece.size//3
-        weights = weights[None,:,:,None]
-        local = np.einsum("nkij,nj->nki",F[i],off)
-        looks = np.einsum("nij,nj->ni",F[i[:,0]],v[trim,3:6])
+        weights = weights[None,:,:,None].astype("f4")
+        local = np.einsum("nkij,nj->nki",F[i],off).astype("f4")
+        looks = np.einsum("nij,nj->ni",F[i[:,0]],v[trim,3:6]).astype("f4")
     def lie(film,n):
         if len(film)>16: return tuple(map(np.concatenate,zip(*(lie(film[k:k+16],n[k:k+16]) for k in range(0,len(film),16)))))
         F = frames(film,n)

@@ -40,9 +40,17 @@ extern "C" int drape(const char *source, void **p, const long *bytes, const floa
     for (int tries=3;;) {
     int step=0;
 #ifdef __OBJC__
-    NSMutableArray<id<MTLCommandBuffer>> *sent=[NSMutableArray array];
+    // Some stretches wait ahead, so the chip never does, and no more, for each takes memory.
+    id<MTLCommandBuffer> sent[2]={};
+    NSError *stopped=nil;
+    auto done=[&](int k) { [sent[k] waitUntilCompleted]; if (sent[k].error && !stopped) stopped=sent[k].error; sent[k]=nil; };
 #endif
     for (int s=0;s<stretches;++s) {
+#ifdef __OBJC__
+        @autoreleasepool {
+        done(s%2);
+        if (stopped) break;
+#endif
         now[0]=air[2*s]; now[4]=air[2*s+1];
 #ifdef __OBJC__
         id<MTLCommandBuffer> cmd=chip ? [queue commandBuffer] : nil;
@@ -79,13 +87,13 @@ extern "C" int drape(const char *source, void **p, const long *bytes, const floa
         }
 #ifdef __OBJC__
         if (chip) {
-            [enc endEncoding]; [cmd commit]; [sent addObject:cmd];
+            [enc endEncoding]; [cmd commit]; sent[s%2]=cmd;
+        }
         }
 #endif
     }
 #ifdef __OBJC__
-    NSError *stopped=nil;
-    for (id<MTLCommandBuffer> one in sent) { [one waitUntilCompleted]; if (one.error && !stopped) stopped=one.error; }
+    done(0), done(1);
     if (stopped) {
         chip=--tries>0;
         fprintf(stderr,"Cloth again%s. %s\n",chip ? "" : " on CPU",stopped.localizedDescription.UTF8String);

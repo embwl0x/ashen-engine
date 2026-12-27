@@ -33,6 +33,14 @@ def colour(c):
     return [-1-("color","trousers","accent","hair").index(c),1,0]
 
 
+def seen(v,t,panels):
+    """The points that are drawn, and the place of each among them. Threads that only carried the folds are not."""
+    used = np.ones(len(v),bool)
+    for start,end,*_ in panels: used[start:end] = False
+    used[t] = True
+    return np.flatnonzero(used),used.cumsum()-1
+
+
 def neckline(b,ids,t,seams,height):
     """Finish one acted pose or a whole walk together. Keep the neck closed when the head turns."""
     throat,under = seams
@@ -440,8 +448,8 @@ def tailor(w,b,j,head,names):
             i = high.argmax(1)
             return high.max(1)+.3*scale,cloud[i,1]
         def face(x,h,way):
-            d = (cloud[:,0]-x[...,None])**2+(cloud[:,2]-h[...,None])**2
-            return way*((way*cloud[:,1]-d/(5*scale)).max(-1)+.4*scale)
+            # A row at a time, or a chest takes a gigabyte.
+            return way*(np.stack([(way*cloud[:,1]-((cloud[:,0]-x[:,None])**2+(cloud[:,2]-h[:,None])**2)/(5*scale)).max(1) for x,h in zip(x,h)])+.4*scale)
         up = max(8,round((shoulder+5*scale-low-rise)/PITCH))
         # The shoulder seam is one clean line from the neck to the bone.
         over = np.linspace(nape,tip,24)
@@ -556,7 +564,7 @@ def tailor(w,b,j,head,names):
         rows_ = [top_]
         for i in range(1,h):
             q0 = rows_[-1]+step*norm(out*(.55 if i<3 else .12)+[0,0,-1]+side*front*[.42,0,0])
-            ground = (below[:,2]-((below[:,:2]-q0[:,None,:2])**2).sum(2)/(1.2*scale)).max(1)+.6*scale
+            ground = np.array([(below[:,2]-((below[:,:2]-q)**2).sum(1)/(1.2*scale)).max() for q in q0[:,:2]])+.6*scale
             lift_ = (ground-q0[:,2]).clip(0)[:,None]
             q0 = q0+lift_*[0,0,1]+np.minimum(lift_,step)*out*[1,1,0]*.8
             rows_.append(rows_[-1]+step*norm(q0-rows_[-1]))

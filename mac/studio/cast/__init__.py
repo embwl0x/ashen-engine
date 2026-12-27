@@ -14,7 +14,7 @@ from ..sculpt import Figure, rotate, norm
 from .people import PEOPLE, PATTERN, row, person, garment
 from ..hair import HAIR
 from ..matter import recipe
-from .cut import cloth, neckline, tailor
+from .cut import cloth, neckline, seen, tailor
 from . import drape
 
 
@@ -428,14 +428,10 @@ def posed(style,move,pace,j,head,seed,shared):
             p[:,own],n[:,own] = lie(film,n[:,own[:film.shape[1]]])
     close = neckline(b,bodyids,t,throat,height)
     close(p,n)
-    if j and panels:
-        # Threads that only carried the folds are not drawn from afar.
-        used = np.ones(len(v),bool)
-        for start,end,*_ in panels: used[start:end] = False
-        used[t] = True
-        back = used.cumsum()-1
-        v,p,n,t = v[used],p[:,used],n[:,used],back[t].astype("u4")
-        place[4:] -= (~used[:int(place[4])]).sum()
+    if panels:
+        some,back = seen(v,t,panels)
+        v,p,n,t = v[some],p[:,some],n[:,some],back[t].astype("u4")
+        place[4:] = back[place[4:].astype(int)-1]+1
         close.band = back[close.band]
         if screen: screen = back[screen].tolist()
     if shared:

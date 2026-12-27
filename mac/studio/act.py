@@ -324,19 +324,21 @@ def sewn(key,style,color):
 
 def costume(key,style,color):
     """Gives draw(), which puts the clothes on a body as it stands, where the eyes are in the head, and what cloth needs to fall."""
-    from .cast import neckline
+    from .cast.cut import neckline, seen
     from .cast.drape import trimmed
     from .human import EYES
     b = once(player,key)
     opts = json.loads(style)
     locks = opts.get("locks",0)
     dye,height,(v,t,panels,hair,play,place,ids,throat,_,crown) = once(sewn,key,style,color)
-    close = neckline(b,ids,t,throat,height)
-    ink = v[:,[6,7,8,10,11,12]].copy()
+    some,back = seen(v,t,panels)
+    t = back[t].astype("u4")
+    close = neckline(b,ids,t,(back[throat[0]].tolist() if throat[0] else throat[0],throat[1]),height)
+    ink = v[some][:,[6,7,8,10,11,12]]
     # A single figure uses the iris and hair finishes directly, without the crowd instance tags.
     kind = ink[:,5]
     flesh = (kind<-8)&(kind>-9.5)
-    ink[flesh,3:5] = (v[flesh][:,[0,2]]-.37*v[flesh,1:2])*1000
+    ink[flesh,3:5] = (v[some][flesh][:,[0,2]]-.37*v[some][flesh,1:2])*1000
     ink[:,5] = np.select([(kind<-10.5)&(kind>-12),(kind<-9.5)&(kind>-12),(kind<-9.15)&(kind>-12),flesh],[-3,-4,-2,-1],kind)
     if hair:
         strands = hair.surface.copy()
@@ -359,12 +361,13 @@ def costume(key,style,color):
     layers = {}
     for panel in panels: layers.setdefault(panel[2]["_layer"],[]).append(panel)
     layers = [trimmed(parts,v,WEAVE)[::2] for _,parts in sorted(layers.items())]
-    hem = next((np.arange(a,last) for a,_,panel,*_,last in panels if "length" in panel and panel.get("flare")),()) if opts.get("coat") else ()
+    drawn = [back[own] for own,_ in layers]
+    hem = next((np.unique(back[a:last]) for a,_,panel,*_,last in panels if "length" in panel and panel.get("flare")),()) if opts.get("coat") else ()
     home = place[:3]+[0,0,.01*EYES*place[3]]-b.joints["head"]
     if hair:
         free = strands[:,3:4]**2
         ink = np.vstack((ink,strands))
-        t = np.concatenate((t,hair.corners+len(v)))
+        t = np.concatenate((t,hair.corners+len(some)))
     ink.flags.writeable = t.flags.writeable = False
     woven = np.min(ink[:,5])<-32
     def draw(p,tick,actor,past,target=None,air=None):
@@ -374,13 +377,13 @@ def costume(key,style,color):
             gaze = R.T@norm(target-eyes)
             actor["feel"].update(right=24*np.clip(gaze[0]*2,-1,1),up=24*np.clip(gaze[2]*2,-1,1))
         delta,dn = play(tick,0,actor)
-        pos,n = carry(p)
+        pos,n = carry(p,some)
         n[:len(ids)] = p.normals[ids]
-        for (own,lie),off in zip(layers,settled(past,tick,key,style,color) if past and panels else ()):
-            some = own[:len(off)]
-            pos[own],n[own] = (q[0] for q in lie((pos[some]+np.einsum("ijk,ik->ij",p.frames[limb[some]],off))[None],n[None,some]))
+        for (own,lie),at,off in zip(layers,drawn,settled(past,tick,key,style,color) if past and panels else ()):
+            film = at[:len(off)]
+            pos[at],n[at] = (q[0] for q in lie((pos[film]+np.einsum("ijk,ik->ij",p.frames[limb[own[:len(off)]]],off))[None],n[None,film]))
         close(pos[None],n[None])
-        start = int(place[4])
+        start = back[int(place[4])]
         pos[start:start+len(delta)] += delta@R.T*(.01*place[3])
         n[start:start+len(dn)] += dn@R.T
         if hair:
