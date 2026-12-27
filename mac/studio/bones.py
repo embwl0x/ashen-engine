@@ -61,7 +61,9 @@ class Skeleton:
 
     def bare(self):
         """The bones without the body on them, which is all a move needs and little to hand to another process."""
-        s = Skeleton(); s.__dict__.update({k: v for k, v in self.__dict__.items() if k in ("limbs", "height", "named", "up", "order", "start", "stance", "palms")}); return s
+        s = Skeleton(); s.__dict__.update({k: v for k, v in self.__dict__.items() if k in ("limbs", "height", "named", "up", "order", "start", "stance", "palms")})
+        if getattr(self, "drape", None): s.drape = copy(self.drape); s.drape.s, s.drape.runs = s, {}      # what hangs of it moves with it
+        return s
 
     def __getstate__(self):
         """What it finds out as it moves stays here: it is soon made again, and it may grow while it is being packed."""
