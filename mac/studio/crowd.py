@@ -11,6 +11,7 @@ from scipy.spatial import cKDTree
 
 from . import clay, ways
 from .crew import every, once
+from .once import lasting
 from .schema import Problem
 from . import cast as players
 from .sculpt import Figure, norm, rotate
@@ -106,13 +107,55 @@ def loop(style, move, key):
     return frames,float(period),float(step)
 
 
+def smoothed(d, values, closed, reach=1.):
+    """At any distance along a line, the middle of what lies up to `reach` metres before and behind it. At an end that nothing
+    goes on from, less far."""
+    long = d[-1]
+    q,e = (np.vstack((values[:-1],values[:-1],values)),np.r_[d[:-1]-long,d[:-1],d+long]) if closed else (values,d)
+    area = np.vstack((np.zeros(q.shape[1]),np.cumsum((q[1:]+q[:-1])/2*np.diff(e)[:,None],0)))
+    def upto(x):
+        k = np.clip(np.searchsorted(e,x,"right")-1,0,len(e)-2)
+        x = (x-e[k])[:,None]
+        return area[k]+x*q[k]+.5*x*x*(q[k+1]-q[k])/np.maximum(1e-12,e[k+1]-e[k])[:,None]
+    def at(s):
+        h = np.full(len(s),min(reach,long/8)) if closed else np.minimum(min(reach,long/8),np.minimum(s,long-s))
+        out = np.stack([np.interp(s,d,v) for v in values.T],1)
+        far = h>1e-4                                                  # at its very end a line stays where it is
+        a,b = s[far]-h[far],s[far]+h[far]
+        out[far] = (upto(b)-upto(a))/(b-a)[:,None]
+        return out
+    return at
+
+
+def headed(s, d, way, closed):
+    """Which way a line heads at each place, from the way its pieces head. One that closes goes on where it began."""
+    middle = (d[1:]+d[:-1])/2
+    if closed:
+        whole = 2*np.pi*np.round((way[-1]-way[0])/(2*np.pi))
+        middle,way = np.r_[middle[-1]-d[-1],middle,middle[0]+d[-1]],np.r_[way[-1]-whole,way,way[0]+whole]
+    return np.interp(s,middle,way)
+
+
+def rounded(p, d, heading, closed):
+    """The line people take, and what lies beside it. Nobody turns a corner on the spot, and those who walk left or right of the
+    others come round it at a pace they can walk."""
+    angle = headed(d,d,np.radians(heading),closed)
+    across = np.stack((np.cos(angle),np.sin(angle),angle*0),1)
+    if len(p)<3 or np.ptp(heading)<8: return p,angle,closed,across
+    s = np.linspace(0,d[-1],max(9,int(np.ceil(d[-1]/.15)))+1)
+    on = np.column_stack((smoothed(d,p[:,:2],closed)(s),np.interp(s,d,p[:,2])))        # its height stays that of the ground
+    if closed: on[-1] = on[0]
+    step = np.diff(on,axis=0)
+    way = np.unwrap(np.arctan2(step[:,0],-step[:,1]))
+    way += 2*np.pi*np.round((angle[0]-way[0])/(2*np.pi))
+    return on,headed(s,s,way,closed),closed,smoothed(d,across,closed)(s)
+
+
 def road(points, width, n, rng, blocks=None, together=1):
     """Separate the two streams. Measure each lane along its own bends."""
     line = ways.line(tuple(tuple(p)+((0,) if len(p)==2 else ()) for p in points),True)
     if line is None: raise Problem("path","Give two different points")
-    p, distance, heading, closed = line
-    angle = np.radians(np.interp(distance,(distance[1:]+distance[:-1])/2,heading))
-    across = np.stack((np.cos(angle),np.sin(angle),angle*0),1)
+    p, angle, closed, across = rounded(*line)
     if together>1:
         if together*.76>width: raise Problem("width",f"Give {together} abreast at least {together*.76:.2f} m")
         for group,lane,d,a,start,sign,closed in road(points,width/together,(n+together-1)//together,rng):
@@ -161,21 +204,26 @@ def field(area,n,rng):
     return np.column_stack((xy,np.zeros((n,2))))
 
 
+def dyes(rng,n):
+    return np.stack([rng.choice([int(v,16) for v in palette.split()],n) for palette in COLOURS],1)
+
+
 class Crowd:
-    def __init__(self, item, blocks=None,wind=(0,0)):
+    def __init__(self, item, blocks=None,wind=(0,0),files=None,among=None):
         rng = np.random.default_rng(item.get("seed",0))
         n = self.count = item.get("count",len(item.get("places",())) or 40)
         self.lanes, self.toward = [], {}
         self.base = np.zeros((n,4))
         together = self.together = min(n,item.get("together",1))
-        if "path" in item:
+        if files is not None: self.lanes = files
+        elif "path" in item:
             self.lanes = list(road(item["path"],item.get("width",3.6),n,rng,blocks,together))
         elif "places" in item:
             for i,p in enumerate(item["places"]): self.base[i,:len(p)] = p
         else:
             self.base = field(item.get("area",[[-np.sqrt(n)/2]*2,[np.sqrt(n)/2]*2]),n,rng)
             self.base[:,3] = rng.normal(0,13,n)
-        self.offset = 0
+        self.offset,self.aside,self.beside = 0,None,{}
         actions = np.atleast_1d(item.get("do","walk" if self.lanes else "idle"))
         moves = rng.choice(actions,n).astype(object)
         # A runner would catch the next walker. Keep moving and standing groups in separate lanes.
@@ -192,7 +240,7 @@ class Crowd:
             moves[pairs] = "talk"
         self.size = np.ones((n,3))
         self.stature = np.ones(n)
-        self.dyes = np.stack([rng.choice([int(v,16) for v in palette.split()],n) for palette in COLOURS],1)
+        self.dyes = dyes(rng,n)
         cast = item.get("cast",WARDROBE)
         looks, beats = rng.integers(len(cast),size=n), rng.integers(6,size=n)
         pace = np.zeros(n)
@@ -223,10 +271,20 @@ class Crowd:
         if together>1:
             pace[:] = 1.16
             beats = (np.arange(n)//together)%2
-        self.speed, self.groups = np.zeros(n), []
+        self.speed, self.groups = pace.copy(), []
         groups, change = {}, item.get("except",{})
+        self.fixed = [int(k) for k,v in change.items() if v and "position" in v]
+        self.headings = [int(k) for k,v in change.items() if v and "heading" in v]
+        self.straight = self.fixed if self.lanes else slice(None)
+        self.looks = looks
+        if among is not None:
+            near = [*among,self]
+            moments = [np.concatenate([q.places(t,np.eye(3)[None],np.zeros((1,3)),None)[0][0,:,:2] for q in near]) for t in (0,3,6)]
+            self.looks,self.dyes = once(apart,moments,*(np.concatenate([getattr(q,k) for q in near]) for k in ("looks","dyes")),
+                                        sum(q.count for q in among),item.get("seed",0),"who" in item)
+            looks,self.dyes = self.looks,self.dyes.copy()
         self.present = np.ones(n,bool)
-        self.gaze,self.seeds = {},{}
+        self.gaze,self.seeds,known = {},{},{}
         seed = item.get("seed",0)
         sizes = rng.uniform(.962,1.038,n)
         for i in range(n):
@@ -243,7 +301,13 @@ class Crowd:
                 value = q.get("who",who if "cast" in q else item.get("who",who))
                 if value is who and isinstance(who,dict): value = actor(who)
                 base = int(who) if isinstance(who,int) else i%len(WARDROBE)
-                w,height = players.dressed(value,i,base,self.dyes[i],rng,seed+i)
+                one = value.get("like") if isinstance(value,dict) else value
+                # A numbered person keeps these clothes wherever they stand. In a street only the hair goes with the number.
+                if isinstance(one,int): self.dyes[i,0 if among is None else 3:] = dyes(np.random.default_rng([one,43]),1)[0,0 if among is None else 3:]
+                # All with one number are dressed alike, so a full street dresses each number once.
+                if (number:=value if isinstance(value,int) else None) in known: w,height,self.dyes[i,3] = known[number]
+                else: w,height = players.dressed(value,i,base,self.dyes[i],rng,seed+i)
+                if number is not None: known[number] = w,height,self.dyes[i,3]
                 if "look" in w: self.gaze[i] = w["look"]
                 if cast is WARDROBE and "who" not in item and "who" not in q and "cast" not in q:
                     self.seeds[i] = seed+i
@@ -289,25 +353,33 @@ class Crowd:
                 face = np.degrees(np.arctan2(dx,-dy))
                 for k,angle in zip(chat,face):
                     if "heading" not in change.get(str(k),{}): self.base[k,3] = angle
-        self.fixed = [int(k) for k,v in change.items() if v and "position" in v]
-        self.headings = [int(k) for k,v in change.items() if v and "heading" in v]
-        self.straight = self.fixed if self.lanes else slice(None)
+        self.routes = [(ids,frames.route,period) for ids,frames,period,phase,_ in self.groups if phase is None]
+        self.timed = {period:None for _,_,period in self.routes}
         self.batches = self.lens = None
         self.look = any(m in ("walk","run","talk") for m in moves) and n>1
 
     def __getstate__(self):
         """What it was last drawn with is not part of who they are."""
-        return self.__dict__ | dict(batches=None,lens=None)
+        return self.__dict__ | dict(batches=None,lens=None,beside={})
 
     def places(self,t,R,T,target):
         at, heading = self.base[:,:3].copy(), self.base[:,3].copy()
         lap = np.zeros(self.count,int)
-        for ids,p,d,a,start,sign,closed in self.lanes:
+        across = np.zeros((self.count,2))
+        for j,(ids,p,d,a,start,sign,closed) in enumerate(self.lanes):
             along = start+sign*t*self.speed[ids]
             if not closed: lap[ids] = np.floor(along/d[-1]).astype(int)
             u = along%d[-1]
             at[ids] = np.stack([np.interp(u,d,v) for v in p.T],1)
             heading[ids] = np.degrees(np.interp(u,d,a))+(180 if sign<0 else 0)
+            if callable(self.aside):
+                if j not in self.beside: self.beside[j] = smoothed(d,np.stack((np.cos(a),np.sin(a)),1),closed)
+                across[ids] = sign*self.beside[j](u)
+        if callable(self.aside):
+            # Nobody walks on a line drawn for them. Each keeps to one side of it, further where they pass somebody, and turns that way.
+            side = self.aside(t)
+            at[:,:2] += across*side[:,None]
+            heading += np.degrees(np.arctan2(self.aside(t+.1)-side,.1*self.speed))
         at += self.offset
         at[self.fixed],lap[self.fixed] = self.base[self.fixed,:3],0
         heading[self.headings] = self.base[self.headings,3]
@@ -320,7 +392,18 @@ class Crowd:
         start[:,self.straight] -= turn[:,:,:,1][:,self.straight]*(t*self.speed[self.straight,None])
         return start,turn,lap
 
-    def detail(self,start,turn,eye,aim,fov,pixels):
+    def travelled(self,start,turn,t):
+        if self.routes:
+            # Timed travel lives in the mesh. Measure from where it will be seen.
+            start = start.copy()
+            copies = self.count*np.arange(len(start)//self.count)[:,None]
+            for ids,path,period in self.routes:
+                at,_ = players.along(path,min(period,max(0,t)))
+                start[ids+copies] += (turn[ids+copies]@(at*self.size[ids])[:,:,None])[...,0]
+        return start
+
+    def detail(self,start,turn,eye,aim,fov,pixels,t=0):
+        start = self.travelled(start,turn,t)
         # A close camera can see a face long after the coat has left the frame.
         scale = self.stature[np.arange(len(start))%self.count]
         up = turn[:,:,2]*scale[:,None]
@@ -341,15 +424,31 @@ class Crowd:
     def draw(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080,density=1,aim=None,lens=None):
         start,turn,lap = self.places(t,R,T,target)
         start,turn = start.reshape(-1,3),turn.reshape(-1,3,3)
-        if lens is not None and self.lens!=pixels:
+        if city and self.lanes:
+            # In a town they walk round the camera as round anybody who stands in the way.
+            far = np.asarray(eye)-start
+            ahead,off = -(far*turn[:,:,1]).sum(1),(far*turn[:,:,0]).sum(1)
+            near = np.clip(.85-abs(off),0,None)*np.clip(1.6-abs(ahead)/2,0,1)*((far[:,2]>-.3)&(far[:,2]<2.4))
+            near[np.isin(np.arange(len(near))%self.count,np.arange(self.count)[self.fixed])] = 0
+            start = start-turn[:,:,0]*(np.where(off<0,-1,1)*near)[:,None]
+        if lens is not None:
+            # Each shot owns its sampled views. The same crowd may also be placed more than once.
+            placement = pixels,R.tobytes(),T.tobytes(),tuple(tuple(target(k)) for k in self.toward if isinstance(k,str))
+        if lens is not None and (self.lens is not lens or self.placement!=placement):
             # Keep the same cut through a camera move. A distant back still casts a shadow.
             def need(t,c):
                 a,b,_ = self.places(t,R,T,target)
-                return self.detail(a.reshape(-1,3),b.reshape(-1,3,3),c["eye"],c["target"],c.get("fov",45),pixels)
+                return self.detail(a.reshape(-1,3),b.reshape(-1,3,3),c["eye"],c["target"],c.get("fov",45),pixels,t)
             self.detail_needed = np.minimum.reduce([need(at,c) for at,c in lens])
-            self.lens = pixels
-        body,head = self.detail_needed if lens is not None else self.detail(start,turn,eye,aim,fov,pixels)
+            self.lens,self.placement = lens,placement
+        body,head = self.detail_needed if lens is not None else self.detail(start,turn,eye,aim,fov,pixels,t)
         level = 4*body+head
+        if self.timed:
+            for period,previous in self.timed.items():
+                first,_ = players.window(t,period)
+                if first!=previous:
+                    self.batches = None
+                    self.timed[period] = first
         if self.batches is None or not np.array_equal(level,self.level):
             self.level = level
             self.batches,loops,asked = [],{},[]
@@ -357,21 +456,29 @@ class Crowd:
                 own = (ids+self.count*np.arange(len(R))[:,None]).ravel()
                 made = callable(frames)
                 levels = level[own] if made else np.maximum(0,body[own]-1)
-                if phase is None: levels[:] = 0
+                first = self.timed[period] if phase is None else 0
                 for k in np.unique(levels):
                     visible = own[levels==k]
                     if made and k%4<2 and all(index%self.count in self.seeds for index in visible):
-                        asked.extend((np.array([index]),frames,(*divmod(k,4),self.seeds[index%self.count]),period,phase,dye) for index in visible)
-                    else: asked.append((visible,frames,divmod(k,4) if made else k,period,phase,dye))
+                        asked.extend((np.array([index]),frames,(*divmod(k,4),self.seeds[index%self.count],first),period,phase,dye) for index in visible)
+                    else: asked.append((visible,frames,(*divmod(k,4),None,first) if made else k,period,phase,dye))
             # Whoever stands near takes far longer than one that may lie on the disk. The crew judges a list by its first, so they are two.
             keys = [frames.key(*seen) for _,frames,seen,*_ in asked if callable(frames)]
-            for far in (True,False): every(players.level,[key for key in keys if key[-1]==far])
+            # Whoever soon comes twice as near, goes twice as far or leaves the picture gets ready with many others, not alone
+            # when it is time. For a few that is not worth waking anybody.
+            near,far = (self.detail(start,turn,eye,None,fov,pixels*k).reshape(2,-1,self.count) for k in (2,.5))
+            for ids,frames,_,phase,_ in self.groups*(len(keys)>4):
+                if not callable(frames) or phase is None: continue
+                for (a,c),(b,_) in {(tuple(x),tuple(y)) for x,y in zip(near[:,:,ids].reshape(2,-1).T.tolist(),far[:,:,ids].reshape(2,-1).T.tolist())}:
+                    keys += [key for j in range(max(2,a),b+1) for head in range(max(2,c),4) if (key:=frames.key(j,head))[6] and key not in keys]
+            for far in (True,False): every(players.level,[key for key in keys if key[6]==far])
             for visible,frames,seen,period,phase,dye in asked:
                 poses = frames(*seen) if callable(frames) else frames[seen]
                 if sys.platform=="darwin" and callable(frames) and not hasattr(poses[0],"parts"):
                     loops.setdefault(id(poses),(poses,[],[]))[1].append(visible)
                     loops[id(poses)][2].extend([(1/period,phase)]*len(visible))
                 else: self.batches.append((visible,poses,period,phase,dye))
+            self.clock = np.zeros((len(start),5))
             for poses,ids,times in loops.values():
                 base = poses[0]
                 if not hasattr(base,"loop"):
@@ -381,7 +488,10 @@ class Crowd:
                     base.loop = Figure(p,n,ink,base.corners)
                     base.loop.stride = len(base.positions)
                     base.loop.radius = np.sqrt(np.einsum("ij,ij->i",p,p).max())
-                self.batches.append((np.concatenate(ids),poses,np.asarray(times),0,True))
+                pick = np.concatenate(ids)
+                self.clock[pick,:2] = times
+                self.clock[pick,2:] = len(poses),base.loop.stride,base.loop.radius
+                self.batches.append((pick,poses,None,0,True))
         look,tilt = np.zeros((2,len(start)))
         if self.look:
             # A passing face holds attention while it is ahead and within conversational distance.
@@ -406,44 +516,60 @@ class Crowd:
         ids = np.arange(len(start))+len(start)*lap[own] if self.lanes and not self.lanes[0][-1] else None
         pool = Swarm(self.batches[0][1][0],start,turn,self.size[own],shadow=shadow,traced=False,ids=ids,tag=tag,data=self.dyes[own])
         scale = self.size.max(1)[own]
+        # The keys live on the GPU. Advance every clock in the same pass over the records.
+        rate,phase,count,stride,radius = self.clock.T
+        loop = count>0
+        if loop.any():
+            keys = count[loop]
+            j,u = np.divmod((rate[loop]*t+phase[loop])*keys,1)
+            pool.records[loop,24:27] = np.column_stack((j%keys*stride[loop],(j+1)%keys*stride[loop],u))
+            # Rays know a loop by its first key alone, and whoever has walked on from there would lie in his own shade, black.
+            # So they pass him, as they do what throws no shadow. Windows and the sun's shadow still have him.
+            pool.records[loop,27:31] = [-1,-1,0,-21]
+            pool.reach[loop] = radius[loop]*scale[loop]
+        # A share of them, or one yes or no for each.
+        here = np.asarray(density)[own] if np.ndim(density) else (np.arange(len(start))*.618034+.37)%1<density
+        some = not np.all(here)
         out = []
-        for i,(pick,poses,period,phase,dye) in enumerate(self.batches):
-            if density<1:
-                pick = pick[(pick*.618034+.37)%1<density]
+        for pick,poses,period,phase,dye in self.batches:
+            if some:
+                pick = pick[here[pick]]
                 if not len(pick): continue
             group = pool.subset(pick)
-            if hasattr(poses[0],"loop"):
-                mesh = group.mesh = poses[0].loop
-                if density<1: period = period[(self.batches[i][0]*.618034+.37)%1<density]
-                j,u = np.divmod((period[:,0]*t+period[:,1])*len(poses),1)
-                group.records[:,24],group.records[:,25],group.records[:,26] = j%len(poses)*mesh.stride,(j+1)%len(poses)*mesh.stride,u
-                group.records[:,28] = -1
-                radius = mesh.radius
+            group.owner,group.known_as,group.who = name,f"{name}.batch{pick[0]}",pick
+            if period is None:
+                group.mesh = poses[0].loop
+                reach = group.reach[:,None]
+                group.low,group.high = (start[pick]-reach).min(0),(start[pick]+reach).max(0)
+                out.append(group)
+                continue
+            if phase is None:
+                first,x = players.window(t,period)
+                j,u = divmod(x-first,1)
             else:
-                x = np.clip(t/period,0,1)*(len(poses)-1) if phase is None else (t/period+phase)*len(poses)
+                x = (t/period+phase)*len(poses)
                 j,u = divmod(float(x),1)
-                mesh = poses[int(j)%len(poses)]
-                act = getattr(poses[0],"awake",None)
-                k = pick[0]
-                spin = rotate(tilt[k],0,look[k]) if act and not act.reading and phase is not None and (look[k] or tilt[k]) else None
-                p,n = mesh.positions,mesh.normals
-                if u>1e-6 or act:
-                    b = poses[(int(j)+1)%len(poses)]
-                    p,n = mesh.positions+u*(b.positions-mesh.positions),mesh.normals+u*(b.normals-mesh.normals)
-                    if act: act(p,n,t,int(j)%len(poses),spin,u)
-                # Both keys enclose their linear blend. A gaze or breath can change the extent.
-                radius = mesh.radius if not act and hasattr(mesh,"radius") else np.sqrt(np.einsum("ij,ij->i",p,p).max())
+            mesh = poses[int(j)%len(poses)]
+            act = getattr(poses[0],"awake",None)
+            k = pick[0]
+            spin = rotate(tilt[k],0,look[k]) if act and not act.reading and phase is not None and (look[k] or tilt[k]) else None
+            p,n = mesh.positions,mesh.normals
+            if u>1e-6 or act:
+                b = poses[(int(j)+1)%len(poses)]
+                p,n = mesh.positions+u*(b.positions-mesh.positions),mesh.normals+u*(b.normals-mesh.normals)
+                if act: act(p,n,t,int(j)%len(poses),spin,u)
+            # Both keys enclose their linear blend. A gaze or breath can change the extent.
+            radius = mesh.radius if not act and hasattr(mesh,"radius") else np.sqrt(np.einsum("ij,ij->i",p,p).max())
             reach = radius*scale[pick,None]
             group.reach = reach[:,0].astype("f4")
             group.low,group.high = (start[pick]-reach).min(0),(start[pick]+reach).max(0)
             if dye: group.records[:,30] = -21
-            group.owner, group.known_as, group.who = name,f"{name}.batch{pick[0]}",pick
-            if hasattr(poses[0],"loop"): out.append(group)
-            elif hasattr(poses[0],"parts"):
+            if hasattr(poses[0],"parts"):
                 parts,hair,heads = poses[0].parts
                 for kind,take,ink,corners in parts:
                     piece = group if kind==21 else group.subset(slice(None))
-                    piece.mesh = Figure(p[take],n[take],ink,corners)
+                    piece.mesh = Figure(p[take],n[take],ink.ravel()[:6*len(ink)].reshape(-1,6),corners)
+                    if ink.shape[1]==9: piece.mesh.lying = ink
                     if kind!=21:
                         piece.records = group.records.copy()
                         piece.records[:,30] = -kind
@@ -455,7 +581,8 @@ class Crowd:
                     piece.records[:,30] = -11
                     piece.known_as += ".hair"
                     piece.mesh = hair
-                    piece.records[:,32:] = [*hair.wind,.011*np.sin(2*np.pi*x/len(poses)),.006*np.sin(4*np.pi*x/len(poses))]
+                    count = players.last_key(period)+1 if phase is None else len(poses)
+                    piece.records[:,32:] = [*hair.wind,.011*np.sin(2*np.pi*x/count),.006*np.sin(4*np.pi*x/count)]
                     a = heads[int(j)%len(heads)]*(1-u)+heads[(int(j)+1)%len(heads)]*u
                     if spin is not None:
                         a[:,3] += (np.eye(3)-spin)@a[:,:3]@[0,.008,1.51]
@@ -484,6 +611,36 @@ class Crowd:
         return out
 
 
+@lasting
+def apart(moments,looks,ink,first,seed,clothed):
+    """Give each from the first on a look and dyes unlike those of whoever is near them at one of the moments. The nearer two are,
+    the less they share. Who wears what a costume says differs in dye and in body."""
+    rng = np.random.default_rng([seed,89])
+    pairs = []
+    for at in moments:
+        i,j = np.sort(cKDTree(at).query_pairs(11,output_type="ndarray"),1).T
+        pairs.append((i,j,1/(1+((at[i]-at[j])**2).sum(1)/16)))
+    i,j,w = map(np.concatenate,zip(*pairs))
+    order = np.argsort(j,kind="stable")
+    i,w,ends = i[order],w[order],np.searchsorted(j[order],np.arange(len(looks)+1))
+    wear = [{str(g) for g in p["wear"]} for p in players.PEOPLE]
+    head = np.array([[p["hair"]["length"]/6,2*p["male"],p["height"]*9] for p in players.PEOPLE])
+    like = np.array([[len(a&b)/len(a|b) for b in wear] for a in wear])*.6+.4*np.exp(-np.abs(head[:,None]-head).sum(2))
+    rgb = lambda v: np.stack([v>>k&255 for k in (16,8,0)],-1)/255
+    looks,ink = looks.copy(),ink.copy()
+    seen = rgb(ink[:,:2])
+    for k in range(first,len(looks)):
+        near,close = i[ends[k]:ends[k+1]],w[ends[k]:ends[k+1]]
+        if not len(near): continue
+        tries = dyes(rng,12)
+        hue = np.clip(1-4*np.linalg.norm(rgb(tries[:,:2])[:,None]-seen[near],axis=3),0,1)@[.75,.25]
+        cost = np.tensordot(close,((0 if clothed else like[looks[near]][:,:,None])+hue.T[:,None])**2,1)
+        look,dye = np.unravel_index(np.argmin(cost+rng.uniform(0,.02,cost.shape)),cost.shape)
+        if not clothed: looks[k] = look
+        ink[k],seen[k] = tries[dye],rgb(tries[dye,:2])
+    return looks[first:],ink[first:]
+
+
 def company(options,name,wind):
     """The same people for every frame. `name` keeps two alike crowds apart, which may be seen from different distances."""
     return once(gathered,options,name,wind)
@@ -504,31 +661,35 @@ def streets(mesh,density,seed,cold,wind):
     return mine[density,seed][1]
 
 
-def strolling(mesh,density,seed,cold,wind):
-    """Each set of four lamp posts gives one block. Stay between the trees and the shop fronts."""
+BROAD = 1.85                                 # metres of a pavement round a block that are walked on
+
+
+def strolling(mesh,density,seed,cold,wind,blocks=None,among=()):
+    """Each set of four lamp posts gives one block. Stay between the trees and the shop fronts. Blocks gives the one of each person."""
     posts = next(group for k,group in mesh.street if k=="posts")
     centres = posts.records[::4,3:12:4]
     pitch = round((mesh.size-16)/np.sqrt(len(centres)),5)
-    rng = np.random.default_rng(seed+58)
+    rng = np.random.default_rng(seed+(58 if blocks is None else 61))
     n = max(1,round(len(centres)*pitch*min(.39*density,2.6)))         # no more than have room to walk
     which = np.arange(n)%len(centres)
     rng.shuffle(which)
+    if blocks is not None: which,n = blocks,len(blocks)
     offset = centres[which].copy()
     offset[:,2] = .16
     half = pitch*.5-11
     # Round each corner without cutting through the shops.
     side = [(x,half) for x in np.linspace(2-half,half-2,9)]
     path = [tuple((ways.spin(a)[:2,:2] @ p).tolist()) for a in range(0,-360,-90) for p in side]
-    pairs = np.arange(2*min(n//6,len(centres)*4,round(len(centres)*density*.64)))
+    pairs = np.arange(2*min(n//6,len(centres)*4,round(len(centres)*density*.64)) if blocks is None else 0)
     corners = rng.choice(len(centres)*4,len(pairs)//2,replace=False)
     offset[pairs] = np.repeat(centres[corners//4],2,axis=0)
     offset[pairs,2] = .16
     angle = np.repeat(90*(corners%4),2)
     spot = np.tile([[half+1.35,half,0],[half+.38,half+1.42,0]],(len(corners),1))
     talk = np.column_stack((np.einsum("nij,nj->ni",ways.spin(angle),spot),angle+np.tile([215,35],len(corners))))
-    item = dict(count=n,path=path+[path[0]],width=1.85,seed=seed)
+    item = dict(count=n,path=path+[path[0]],width=BROAD,seed=seed)
     if cold: item["who"] = "winter"
-    return Crowd(item,(offset,talk),wind)
+    return Crowd(item,(offset,talk),wind,among=among)
 
 
 def source(name):

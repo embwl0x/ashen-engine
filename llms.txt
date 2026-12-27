@@ -25,7 +25,7 @@
 
 ## Examples
 
-- For the installed engine, run ./run.sh agent describe to list available examples and fields. Studio Director includes 12 built-in scenes. For older copies, see the side-by-side upgrade steps in ONBOARDING.md.
+- For the installed engine, run ./run.sh agent describe to list available examples and fields. The packaged README gives the release name and built-in scene count. For older copies, see the side-by-side upgrade steps in ONBOARDING.md.
 - [Directing](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/DIRECTING.md) covers reverse and daybreak for camera cuts, focus and SDR/HDR. [Optics](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/OPTICS.md) covers glass and area lights. Try ./run.sh agent describe material transmission.
 - [Movement](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/MOVEMENT.md) covers windwalk for terrain and coat motion. [Performance](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/PERFORMANCE.md) covers dialogue and lip poses. [Dynamics](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/DYNAMICS.md) covers keyfall with --impacts and shallows for water and wind. For speech over moving footsteps run ./run.sh agent call < examples/foley.request.json.
 

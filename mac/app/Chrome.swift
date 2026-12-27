@@ -15,6 +15,8 @@ final class Looks: ObservableObject {
     @Published var muted = true
     @Published var comparing = false
     @Published var canCompare = false
+    @Published var still = false                      // a take is on stage, so there is something to change
+    @Published var bench: Bench?
     @Published var hover: (String, String)?
     @Published var found: Found?
     @Published var said: String?                      // a word that goes away again
@@ -27,6 +29,7 @@ final class Looks: ObservableObject {
     @Published var note = ""
 
     var play: () -> Void = {}, mute: () -> Void = {}, compare: () -> Void = {}, newest: () -> Void = {}
+    var change: () -> Void = {}, keep: () -> Void = {}, undo: () -> Void = {}, redo: () -> Void = {}
     @Published var step: Step?                        // the update, while it has something to say
     @Published var release: Update.Newest?
 
@@ -35,7 +38,7 @@ final class Looks: ObservableObject {
 
     var accept: () -> Void = {}, settle: () -> Void = {}, adopt: () -> Void = {}
     var update: () -> Void = {}, later: () -> Void = {}, hush: () -> Void = {}, again: () -> Void = {}
-    var choose: () -> Void = {}, copy: () -> Void = {}, send: () -> Void = {}, drop: () -> Void = {}
+    var choose: () -> Void = {}, open: () -> Void = {}, copy: () -> Void = {}, send: () -> Void = {}, drop: () -> Void = {}
 }
 
 /// A note on its way. While nobody has taken it, it can be pasted.
@@ -50,6 +53,7 @@ enum Offer: String {
     case ask = "Now ask your agent. Copy the line"
     case wait = "Ashen updates when this is drawn"
     case renew = "Update and Use It"
+    case use = "Use the engine in this folder"
 }
 
 extension View {
@@ -69,10 +73,15 @@ extension View {
 /// What is on stage, or what the pointer is on in the strip.
 struct Name: View {
     @ObservedObject var face: Looks
+    private var title: some View { Text(face.hover?.0 ?? face.title).font(.system(size: 22, weight: .semibold)).tracking(-0.25) }
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(face.hover?.0 ?? face.title).font(.system(size: 22, weight: .semibold)).tracking(-0.25)
-            Text(face.hover?.1 ?? face.when).font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.72)).monospacedDigit()
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                title
+                Text(face.hover?.1 ?? face.when).font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.72)).monospacedDigit()
+            }
+            title.frame(minWidth: 90, idealWidth: 90, maxWidth: .infinity, alignment: .leading)
+            Color.clear.frame(width: 1)
         }
         .foregroundStyle(.white)
         .shadow(color: .black.opacity(0.35), radius: 8)
@@ -93,7 +102,7 @@ struct Status: View {
                 Button(action: { if face.said == nil, sent != nil || !face.sharpening { face.accept() } }) { Text(aside).capsule() }
                     .buttonStyle(.plain).glass(Capsule()).transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
-            if face.bright || does != nil || face.waiting {
+            if face.bright && face.bench == nil || does != nil || face.waiting {
                 Button(action: face.newest) {
                     HStack(spacing: 9) {
                         Ember(alive: does != nil || face.waiting)
@@ -140,24 +149,72 @@ struct Ember: View {
 struct Actions: View {
     @ObservedObject var face: Looks
     var body: some View {
+        HStack(spacing: 8) {
+            if let bench = face.bench { Hand(face: face, bench: bench) } else {
+                Button(action: face.open) {
+                    HStack(spacing: 7) { Image(systemName: "folder").font(.system(size: 12.5, weight: .semibold)); Text("Open").font(.system(size: 13, weight: .medium)) }
+                        .padding(.horizontal, 14).frame(height: 32).contentShape(Capsule())
+                }
+                .buttonStyle(.plain).glass(Capsule()).help("Any film, picture or scene from before, or a file or folder on this Mac")
+            }
+            take
+        }
+        .animation(.easeInOut(duration: 0.2), value: face.bench == nil)
+        .fixedSize()
+    }
+    private var take: some View {
         HStack(spacing: 2) {
             if face.film {
                 mark(face.playing ? "pause.fill" : "play.fill", face.playing ? "Pause" : "Play", face.play)
                 mark(face.muted ? "speaker.slash.fill" : "speaker.wave.2.fill", face.muted ? "Turn the sound on" : "Turn the sound off", face.mute)
             }
-            if face.canCompare {
+            if face.canCompare, face.bench == nil {
                 mark(face.comparing ? "xmark" : "square.split.2x1", face.comparing ? "Stop comparing" : "Compare with the take before", face.compare)
+            }
+            if face.still {
+                if face.bench == nil { mark("slider.horizontal.3", "Change things in this picture", face.change) } else {
+                    Button(action: face.change) { Text("Done").font(.system(size: 13, weight: .medium)).padding(.horizontal, 12).frame(height: 28).contentShape(Rectangle()) }
+                        .buttonStyle(.plain).help("Leave the bench. The take is as it was")
+                }
             }
         }
         .padding(.horizontal, 4).frame(height: 32)
         .glass(Capsule())
-        .opacity(face.film || face.canCompare ? 1 : 0)
+        .opacity(face.film || face.canCompare || face.still ? 1 : 0)
     }
-    private func mark(_ symbol: String, _ words: String, _ act: @escaping () -> Void) -> some View {
-        Button(action: act) {
-            Image(systemName: symbol).font(.system(size: 12.5, weight: .semibold)).frame(width: 32, height: 28).contentShape(Rectangle())
+}
+
+private func mark(_ symbol: String, _ words: String, _ act: @escaping () -> Void) -> some View {
+    Button(action: act) {
+        Image(systemName: symbol).font(.system(size: 12.5, weight: .semibold)).frame(width: 32, height: 28).contentShape(Rectangle())
+    }
+    .buttonStyle(.plain).help(words).accessibilityLabel(words)
+}
+
+/// What a hand did on the bench: one step back, one forward, and a new take of it.
+private struct Hand: View {
+    @ObservedObject var face: Looks
+    @ObservedObject var bench: Bench
+    var body: some View {
+        if bench.view != nil {
+            Button(action: bench.ownCamera) { Text("Back to the Film’s Camera").font(.system(size: 13, weight: .medium)).padding(.horizontal, 14).frame(height: 32).contentShape(Capsule()) }
+                .buttonStyle(.plain).glass(Capsule())
         }
-        .buttonStyle(.plain).help(words).accessibilityLabel(words)
+        HStack(spacing: 2) {
+            mark("arrow.uturn.backward", "Undo", face.undo).disabled(!bench.canUndo).opacity(bench.canUndo ? 1 : 0.4)
+            mark("arrow.uturn.forward", "Redo", face.redo).disabled(!bench.canRedo).opacity(bench.canRedo ? 1 : 0.4)
+        }
+        .padding(.horizontal, 4).frame(height: 32).glass(Capsule())
+        if bench.canKeep || bench.keeping {
+            Button(action: face.keep) {
+                HStack(spacing: 7) {
+                    if bench.keeping { ProgressView().controlSize(.small).environment(\.colorScheme, .light) }
+                    Text(bench.keeping ? "Keeping…" : "Keep").font(.system(size: 13, weight: .semibold)).foregroundStyle(.black.opacity(0.88))
+                }
+                .padding(.horizontal, 16).frame(height: 32).background(.white, in: Capsule())
+            }
+            .buttonStyle(.plain).disabled(bench.keeping).help("Make a new take of it. The one you have stays")
+        }
     }
 }
 
@@ -192,15 +249,23 @@ struct Pointed: View {
             TextField("Tell your agent what to change here", text: $face.note)
                 .textFieldStyle(.plain).font(.system(size: 13)).focused($typing).frame(width: 250)
                 .onSubmit(face.send).onExitCommand(perform: face.drop)
-            Button(action: face.send) {
-                Image(systemName: "arrow.up").font(.system(size: 11, weight: .bold)).foregroundStyle(.black.opacity(0.85))
-                    .frame(width: 24, height: 24).background(.white.opacity(face.note.isEmpty ? 0.3 : 0.95), in: Circle())
-            }
-            .buttonStyle(.plain).disabled(face.note.isEmpty).accessibilityLabel("Send to your agent")
+            Send(text: face.note, act: face.send)
         }
         .padding(.leading, 16).padding(.trailing, 6).frame(height: 36)
         .glass(Capsule())
         .onAppear { DispatchQueue.main.async { typing = true } }
+    }
+}
+
+struct Send: View {
+    let text: String, act: () -> Void
+    private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var body: some View {
+        Button(action: act) {
+            Image(systemName: "arrow.up").font(.system(size: 11, weight: .bold)).foregroundStyle(.black.opacity(0.85))
+                .frame(width: 24, height: 24).background(.white.opacity(empty ? 0.3 : 0.95), in: Circle())
+        }
+        .buttonStyle(.plain).disabled(empty).accessibilityLabel("Send to your agent")
     }
 }
 
@@ -233,15 +298,15 @@ struct Welcome: View {
 
     /// The app brought the engine along. One button puts it down and draws the first film, or brings the Ashen that is here up to date.
     @ViewBuilder private func setup(_ size: Double) -> some View {
-        let old = face.settling ? nil : face.here.first
+        let old = face.settling ? nil : face.here.first, new = old.map { Engine.isCurrent($0.folder) } ?? false
         Text(old == nil ? "Watch your agent\nmake pictures and films." : "Your Ashen is\nalready on this Mac.").font(.system(size: size, weight: .semibold)).tracking(-0.4).lineSpacing(1)
-        Text(face.trouble ?? old.map { "It is in \(short($0.folder))\($0.takes > 0 ? " and has \(takes($0.takes))" : ""). One click brings it up to date and shows here what your agent makes with it. Your takes and your own files stay." }
+        Text(face.trouble ?? old.map { "It is in \(short($0.folder))\($0.takes > 0 ? " and has \(takes($0.takes))" : ""). One click \(new ? "shows" : "brings it up to date and shows") here what your agent makes with it. Your takes and your own files stay." }
              ?? "Ashen puts its film engine in a folder called Ashen in your home folder and draws a first film. Nothing else to install.")
             .font(.system(size: max(14, size*0.44))).foregroundStyle(.white.opacity(0.82)).fixedSize(horizontal: false, vertical: true).frame(maxWidth: max(400, size*13), alignment: .leading).padding(.top, 12)
         Button(action: old == nil ? face.settle : face.adopt) {
             HStack(spacing: 9) {
                 if face.settling || face.looking { ProgressView().controlSize(.small).environment(\.colorScheme, .light) }
-                Text(face.looking ? "Looking for your Ashen…" : old != nil ? "Update and Use It" : !face.settling ? "Set Up Ashen" : face.folder == nil ? "Setting up…" : "Drawing your first film…").font(.system(size: 15, weight: .semibold)).foregroundStyle(.black.opacity(0.88))
+                Text(face.looking ? "Looking for your Ashen…" : old != nil ? new ? "Use It" : "Update and Use It" : !face.settling ? "Set Up Ashen" : face.folder == nil ? "Setting up…" : "Drawing your first film…").font(.system(size: 15, weight: .semibold)).foregroundStyle(.black.opacity(0.88))
             }
             .padding(.horizontal, 24).frame(height: 44).background(.white, in: Capsule())
         }

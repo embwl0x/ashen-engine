@@ -21,8 +21,9 @@ from .audio import soundtrack
 from .crew import Work, flow
 from . import lean, sound
 from .direct import Script
+from .flatten import material_row
 from .lens import walk
-from .live import Live
+from .live import Live, allow, moved, opened
 from .machine import Machine
 from .scene import Shot, framing
 from .schema import Problem
@@ -113,6 +114,34 @@ def joined(crowd, ids, every):
         yield whole
 
 
+def look(o):
+    """What the light finds on a thing, or on each copy of it: what is blended between two poses, and what is taken from one."""
+    if hasattr(o, "records"):
+        r = o.records
+        lit = np.concatenate((r[:, 24:27], r[:, 19:20], r[:, 32:36]), 1)
+        lit[(r[:, 30] == -21) & (r[:, 28] < 0), :3] = 0                    # a walker keeps the keys of its step there
+        return lit, r[:, [15, 23, 27, 28, 29, 30]]
+    mat = o.material
+    r, extra = material_row(mat), [getattr(mat, k, 0) for k in ("transmission", "matter")]
+    return np.array([[*r[:3], r[7]]], float), np.array([[*r[3:7], r[8], *extra]], float)
+
+
+def flashes(x, y, z, u):
+    """Whether the middle one of three looks shows what the other two do not tell of."""
+    if x is y is z or not hasattr(x, "records") and x.material == y.material == z.material:
+        return False
+    (a, p), (m, q), (b, r) = look(x), look(y), look(z)
+    # From 32 up the last is the number of a material, which says nothing about how near two of them are.
+    n = np.array([p[:, -1], q[:, -1], r[:, -1]])
+    return (blinks(a, m, b, u) or ((q < np.minimum(p, r)-.02) | (q > np.maximum(p, r)+.02)).any()
+            or bool(((n.max(0) >= 32) & (n.min(0) != n.max(0))).any()))
+
+
+def blinks(a, m, b, u):
+    top = np.maximum(np.maximum(abs(a), abs(m)), abs(b))
+    return bool((abs(m-(1-u)*a-u*b) > .02*top+.004).any())
+
+
 def bend(opening, middle, closing, u, height):
     """What moves too far off a line between two poses to blend them, or nothing.
 
@@ -144,6 +173,17 @@ def bend(opening, middle, closing, u, height):
         if ((np.linalg.norm(wrong[:, :2, :3], axis=2)*pixels > away).any() or (wrong[:, 2, :3] > .02*brightest).any()
                 or (np.linalg.norm(wrong[:, 3], axis=1)*pixels > 1).any()):
             return "a lamp moves or flashes"
+    if not np.shape(getattr(a, "atmosphere", ())) == np.shape(getattr(m, "atmosphere", ())) == np.shape(getattr(b, "atmosphere", ())):
+        return "the sky changes"
+    # All that a sweep blends, and it knows only the ends. Fog counts by the metre, so it is weighed over a hundred.
+    lights = [np.concatenate([np.ravel(x).astype(float) for x in (s.sun.power, s.sun.color, s.ambient, 100*s.fog, s.horizon, s.zenith,
+              *(getattr(s, k, 0) or 0 for k in ("air", "clouds", "stars", "daylight")), getattr(s, "atmosphere", ()))]) for s in (a, m, b)]
+    if blinks(*lights, u):
+        return "the light flashes"
+    if reach(off(a.sun.direction, m.sun.direction, b.sun.direction))*pixels > 1:
+        return "the sun turns sharply"
+    if reach(off(*(getattr(s, "area_position", (0, 0, 0)) for s in (a, m, b))))*pixels > np.linalg.norm(target-eye):
+        return "a lamp moves or flashes"
     for k, (x, y, z) in enumerate(zip(a.objects, m.objects, b.objects)):
         if not hasattr(x, "records") == hasattr(y, "records") == hasattr(z, "records"):
             return f"{called(y, k)} changes its kind"
@@ -156,6 +196,8 @@ def bend(opening, middle, closing, u, height):
             move = np.column_stack((off(x.transform, y.transform, z.transform),
                                     off(x.position, y.position, z.position)))[None]
             size, place = reach(y.mesh.positions) if np.abs(move[0, :, :3]).max() > 1e-9 else 0, np.asarray(y.position)[None]
+        if flashes(x, y, z, u):
+            return f"{called(y, k)} flashes or changes its look"
         # A thing that sets off or lands in between is early or late along its own way, which only shifts
         # the light within its streak. What leaves that way is what shows.
         way = z.records[:, 3:12:4]-x.records[:, 3:12:4] if hasattr(y, "records") else np.subtract(z.position, x.position, dtype=float)[None]
@@ -168,6 +210,9 @@ def bend(opening, middle, closing, u, height):
             if not p.shape == q.shape == r.shape:
                 return f"{called(y, k)} changes its mesh"
             gap = gap+reach(off(p, q, r) @ y.transform.T)
+            p, q, r = (getattr(o.mesh, "surface", None) for o in (x, y, z))
+            if q is not None and not p is q is r and blinks(*(np.asarray(s, float)[:, :3] for s in (p, q, r)), u):
+                return f"{called(y, k)} flashes or changes its look"
         away = np.maximum(np.linalg.norm(place-eye, axis=1)-size, cm.near)
         # A pixel, and for what draws a long streak across the picture a small part of its length.
         turned = (z.records[:, :12]-x.records[:, :12]).reshape(-1, 3, 4)[:, :, :3] if hasattr(y, "records") else np.subtract(z.transform, x.transform)[None]
@@ -236,23 +281,29 @@ class Drawing(Work):
         """`running` says that frames are asked for one after another, so each can share its poses with the next. A `draft`
         may be a few pixels off where something curves."""
         self.running, self.draft = (running or draft) and hasattr(renderer_type, "sweep"), draft
-        self.passed, self.straights = {}, {}
-        self.paths, self.lenses, self.next_pose = {}, {}, None
-        self.weather, self.framed, self.held, self.slow = self.facts = {}, {}, {}, {}             # by the second
         self.counted = {}
-        self.shot, self.plan, self.size, self.action = shot, plan, size, action
+        self.plan, self.size, self.action = plan, size, action
         self.report = {} if report is None else report
         self.reusable = getattr(shot,"static",False) if reusable is None else reusable
-        self.duration = shot.data["duration"]
-        prepare(shot,plan)
-        self.keys = sorted({t for keys in shot.data.get("tracks",{}).values() for t,_ in keys})
-        self.refine = Refinement(shot.data, plan["internal"][1]) if plan["geometry"] == "auto" else None
-        self.frozen, self.near, self.laid, self.cut = None, {}, {}, 0.
+        self.show(shot)
         self.made = dict(settings=settings, size=size, name=name, action=action, reusable=self.reusable, running=running, draft=draft, renderer_type=renderer_type)
         self.renderer = renderer_type(*size, 1024 if name == "draft" else 3072 if max(size) > 2600 else 2048,
                                       source=shot.source if isinstance(shot, Script) else None, **settings)
         if hasattr(renderer_type, "worked"): self.chip = renderer_type.worked
         self.report["shader"] = self.renderer.shader_sha256
+
+    def show(self, shot):
+        """Draw this shot from here on, or the same one after something in it was changed. What the chip holds stays there."""
+        self.passed, self.straights, self.heard = {}, {}, {}
+        self.paths, self.lenses, self.next_pose = {}, {}, None
+        self.weather, self.framed, self.held, self.slow = self.facts = {}, {}, {}, {}             # by the second
+        self.shot, plan = shot, self.plan
+        self.duration = shot.data["duration"]
+        prepare(shot,plan)
+        self.keys = sorted({t for keys in shot.data.get("tracks",{}).values() for t,_ in keys})
+        self.refine = Refinement(shot.data, plan["internal"][1]) if plan["geometry"] == "auto" else None
+        self.frozen, self.near, self.laid, self.cut = None, {}, {}, 0.
+        self.memory, self.said = plan.get("neighbours",0), {}
 
     def __enter__(self):
         self.renderer.__enter__()
@@ -311,7 +362,7 @@ class Drawing(Work):
         if self.frozen is not None:
             return self.seen(*shot.frame(time,self.frozen))
         scene, camera = shot.frame(time)
-        self.words = getattr(scene, "titles", ())
+        self.heard[time] = getattr(scene, "titles", ())
         if self.action=="render":
             for name,obj in zip(shot.meshes,scene.objects):
                 if getattr(obj,"grasps",None):
@@ -323,6 +374,7 @@ class Drawing(Work):
         if settled: scene.settled = settled
         scene, camera = self.seen(scene, camera)
         if "triangles" not in report:
+            if moved := getattr(scene, "moved", None): report["moved"] = moved
             report.update(triangles=sum(drawn(o) for o in scene.objects),
                           objects=sum(getattr(o,"count",1) for o in scene.objects))
             if info:
@@ -352,51 +404,87 @@ class Drawing(Work):
             self.weather[scene.surface_time] = (rain if state["temperature"]>0 else 0,
                 min(1,float(np.linalg.norm(state["wind"]))/9),state["snow"],state["wet"],roofs/(1+roofs))
         has_nature = hasattr(scene,"_nature") or bool(rain or state.get("snow") or state.get("wet"))
-        if not self.refine and not growing and not has_nature:
+        lands = [i for i,o in enumerate(scene.objects) if hasattr(o.mesh,"grove")]
+        if not self.refine and not growing and not has_nature and not lands:
             return scene, camera
         objects = scene.objects
         scene = copy(scene)
         scene.objects = list(objects)
+        for i in lands:
+            o = scene.objects[i] = copy(objects[i])
+            eye = np.linalg.solve(o.transform,camera.eye-o.position)
+            o.mesh = o.mesh.view(eye,self.plan["internal"][1],camera.fov)
         if has_nature:
             from .nature import seen as nature_seen
             nature_seen(scene, camera)
         if growing:
             from .grow import seen
-            seen(scene,camera,self.size[0]/self.size[1],self.plan["internal"][1])
+            most, whole, high = getattr(type(self.renderer), "most", None), scene.objects, self.plan["internal"][1]
+            while True:                                                        # as finely as the picture shows, or as this renderer can draw
+                scene.objects = list(whole)
+                seen(scene,camera,self.size[0]/self.size[1],high)
+                if not most or high < 24 or sum(drawn(o) for o in scene.objects) <= most: break
+                high *= .75
         if self.refine: self.refine.seen(scene, camera, self.near)
         if getattr(scene, "_static_token", None) is not None:                  # what stands still is laid out once for each way it is cut
             scene._static_token = self.laid.setdefault(tuple(id(o.mesh) for o in scene.objects), object())
         return scene, camera
 
     def __call__(self, t):
-        self.words = ()
         pixels = self.exposure(t)
-        words = self.words
+        words = self.words if self.memory else self.titles(t)
         if not words:
             return pixels
         from .titles import over
         return lambda: over(pixels(), words)
 
+    def titles(self, t):
+        """The words at the time of the frame itself. Its poses may all lie to either side."""
+        if self.frozen is not None: return ()                                    # only a scene without words stands still
+        self.heard = {k: v for k, v in self.heard.items() if abs(k-t) < .1}
+        before = self.heard.get(max((k for k in self.heard if k <= t), default=None))
+        after = self.heard.get(min((k for k in self.heard if k >= t), default=None))
+        if before is None or before != after:
+            before = self.heard[t] = getattr(self.shot.frame(t, still=True)[0], "titles", ())
+        return before
+
     def within(self, t):
-        return self.shot.interval(t)[1:] if self.shot.data.get("cuts") else (0., self.duration)
+        if self.shot.data.get("cuts"): return self.shot.interval(t)[1:]
+        lo, hi, reach = 0., self.duration, self.plan.get("shutter_seconds",0)/2
+        if self.action=="preview" and reach and self.plan.get("subframes",1)>1 and hasattr(self.shot,"hops"):
+            for at in self.shot.hops((max(lo,t-reach),min(hi,t+reach))):         # a single picture only asks about its own exposure
+                if at<=t: lo = at
+                else: hi = min(hi,np.nextafter(at,-np.inf))
+        return lo,hi
 
     def survey(self, t, lo, hi):
         """Learn how the camera goes between two cuts, before the first picture there."""
         if lo in self.paths:
             return
-        swift = getattr(self.renderer,"surface_light",False) and self.plan.get("subframes",1)>1
-        first = lo if swift else t
+        first = lo if self.memory else t
         self.shot.sites.pop("lenses",None)
         # Where the lens first stands is where the town is cut for, so that comes first. Nothing is made for it unless it is drawn.
         scene,_ = here = self.pose_at(first) if first==t else self.shot.frame(first,still=True)
         self.next_pose = (lo,first,here) if first==t else None
-        lit = swift and (getattr(scene,"daylight",0) or len(getattr(scene,"lamps",())))
         self.paths[lo],self.lenses[lo] = [],{}
-        if lit or self.shot.sites.get("lenses"):
+        if self.memory or self.shot.sites.get("lenses"):
             times = set(np.linspace(lo,hi,2+int((hi-lo)*2))) | {k for k in self.keys if lo<k<hi}
             cameras,self.lenses[lo] = walk(self.shot,times)
-            if lit: self.paths[lo] = [(*v.eye,2*np.tan(np.radians(v.fov/2))/self.plan["internal"][1]) for v in (cameras[k] for k in sorted(times))]
-            if not swift: self.next_pose = None                               # the walk may have found another lens for it
+            if self.memory:
+                path = [(*v.eye,2*np.tan(np.radians(v.fov/2))/self.plan["internal"][1]) for v in (cameras[k] for k in sorted(times))]
+                path = [p for i,p in enumerate(path) if not i or p!=path[i-1]]           # a camera that rests is in one place
+                self.paths[lo] = [path[round(i)] for i in np.linspace(0,len(path)-1,min(256,max(2,len(path))))]
+            if not self.memory: self.next_pose = None                               # the walk may have found another lens for it
+
+    def look(self, place, lo, hi, t, then):
+        """The poses of a frame and of the one after it, which is the next to be asked for."""
+        self.cut = lo
+        here = self.next_pose[2] if self.next_pose and self.next_pose[:2]==(lo,t) else self.pose_at(t)
+        self.said[place] = getattr(here[0],"titles",())                          # stays as long as the look does
+        self.near = {}
+        after = self.pose_at(max(t,min(then,hi-1.e-5)))                          # at a cut the next view is already another
+        self.next_pose = lo,then,after
+        return here,after
 
     def exposure(self, t):
         shot, renderer, pose_at, (w, h) = self.shot, self.renderer, self.pose_at, self.size
@@ -408,20 +496,20 @@ class Drawing(Work):
         self.cut = lo
         self.survey(t,lo,hi)
         self.near = {}
-        ready = self.next_pose and self.next_pose[0]==lo and abs(t-self.next_pose[1])<1.e-10 and self.next_pose[2]
-        if total>1 and getattr(renderer,"surface_light",False):
+        if self.memory:
             fps = self.plan["sampling_fps"]
-            if self.paths[lo]:
-                here = ready or pose_at(t)
-                scene,camera = here
-                if scene.objects and (getattr(scene,"daylight",0) or len(getattr(scene,"lamps",()))):
-                    if preview: self.framed[t] = framing(shot,scene,camera,w/h)
-                    then = max(t,min(hi,(round(t*fps)+1)/fps if abs(t*fps-round(t*fps))<1.e-8 else t+1/fps)) if interval else t
-                    self.near = {}
-                    later = pose_at(then) if then>t else here
-                    self.next_pose = lo,then,later
-                    self.words = getattr(scene,"titles",())
-                    return renderer.shutter(here,later,interval*fps,self.paths[lo])
+            here = round(t*fps)
+            shift = round(t-here/fps,10)                      # frames are counted by film time, also where the film begins elsewhere
+            opens, ends = int(np.floor((lo-shift)*fps))-1, int(np.ceil((hi-shift)*fps))+1
+            while opens<here and shift+opens/fps<lo: opens += 1                     # a cut may lie a hair beside a frame
+            while ends>here and shift+ends/fps>=hi: ends -= 1
+            first = min(here,max(opens,min(here-self.memory,ends+1-total)))        # the nearest ones, on one side where a cut is near
+            last = max(here,min(ends,first+total-1))
+            looks = [(i,(lo,shift+i/fps),partial(self.look,i%total,lo,hi,shift+i/fps,shift+(i+1)/fps)) for i in range(first,last+1)]
+            pixels = renderer.recall(looks,here-first,interval*fps,self.paths[lo])
+            self.words = self.said[here%total]
+            return pixels
+        ready = self.next_pose and self.next_pose[0]==lo and abs(t-self.next_pose[1])<1.e-10 and self.next_pose[2]
         # Even a straight midpoint can miss a whole gesture between two keys.
         i = bisect_right(self.keys,t-interval/2)
         keyed = i<len(self.keys) and self.keys[i]<t+interval/2
@@ -487,7 +575,6 @@ class Drawing(Work):
         step = 1/self.plan["fps"]
         near = self.pose_at(t), *self.halves((t-.5*step, t+.5*step), lo, hi)
         there = [[getattr(o, "known_as", None) for o in scene.objects] for scene, _ in near]
-        self.words = getattr(near[0][0], "titles", ())
         line = there[0] == there[1] == there[2] and self.straight([near[1], near[0], near[2]], self.size[1]) is not None
         self.straights[round(t, 6)] = line
         return cast(near[1:]) if line else None
@@ -520,7 +607,6 @@ class Drawing(Work):
             near, within = [self.pose_at(min(hi, max(lo, t+k))) for k in (-interval/2, 0, interval/2)], 1
             line = self.straight(near, high/3)
             ends = line and line[::2]
-        self.words = getattr(near[1][0], "titles", ())
         if ends:
             return self.renderer.sweep(*ends, t, within=within)
         return self.renderer.submit((near[3*i//total] for i in range(total)), t)
@@ -561,9 +647,31 @@ def contact(pictures, words):
     return sheet
 
 
+def lit(shot):
+    """Whether surfaces take their light from the sky or from lamps, in any shot of the film."""
+    ends = [0.,*(cut["at"] for cut in shot.data.get("cuts",())),shot.data["duration"]]
+    times = {t for a,b in zip(ends,ends[1:]) for t in (a,(a+b)/2,b-1e-4*(b-a))}                # a lamp can come on later
+    return any(getattr(scene,"daylight",0) or len(getattr(scene,"lamps",())) for scene in (shot.frame(t,still=True)[0] for t in sorted(times)))
+
+
+def gathers(shot, plan, settings, film, draft, free=True):
+    """Light is all in one look. A film keeps those of the frames around each, a still takes enough inside one shutter.
+    Not if the number of looks is no longer `free` to choose."""
+    remembers = getattr(Renderer,"remembers",None)                   # not every renderer can
+    if plan["lighting"]!="raster" or plan.get("subframes",1)<2 or not remembers or not remembers(getattr(shot,"source",None) if hasattr(shot,"build") else None): return
+    if free and lit(shot):
+        plan["neighbours"] = around = (2 if draft else 4) if film else 0
+        plan["samples"] = settings["samples"] = 1
+        plan["subframes"] = settings["subframes"] = looks = 2*around+1 if around else 8 if draft else 32
+        plan["scene_samples"] = plan["frames"]*(1 if around else looks)
+    elif draft and plan["subframes"]<9:
+        plan["samples"] = settings["samples"] = 4                    # few looks leave the edges to these
+
+
 def planned(shot, action, args, size, wide, frames, fps, resolve_settings=resolve):
     """How a shot is to be drawn: the plan, the settings of the renderer, and whether what it shows stands still."""
     options = dict(args)
+    if action=="render" and hasattr(shot,"find_cuts"): shot.find_cuts()
     if getattr(shot,"places",None) and args.get("quality","film")=="film":
         options.setdefault("subframes",48)            # soft edges of a cut-out add up from many samples
     if args.get("subframes")==1 or args.get("quality")=="standard" and not any(args.get(k) for k in ("subframes","shutter","aperture","focus")):
@@ -573,8 +681,8 @@ def planned(shot, action, args, size, wide, frames, fps, resolve_settings=resolv
     elif getattr(shot,"has_focus",False):
         options.setdefault("aperture",6)
     plan, settings = resolve_settings(options,action,size,*wide,frames,fps)
-    if "exposure" in args: plan["manual_exposure"] = True
     prepare(shot,plan)
+    if resolve_settings is resolve and "samples" not in args: gathers(shot,plan,settings,action=="render",size=="draft","subframes" not in args)
     if getattr(shot, "soft", False) and "aperture" not in args and plan.get("subframes", 1) > 1:
         plan["aperture"] = "scene"
     if getattr(shot, "has_focus", False) and plan.get("aperture") and "focus" not in args:
@@ -619,7 +727,8 @@ def glimpse(shot, **args):
     return picture
 
 
-def render(shot, action, args, revision, *, renderer_type=Renderer, writer=stream, resolve_settings=resolve):
+def render(shot, action, args, revision, *, renderer_type=Renderer, writer=stream, resolve_settings=resolve, aside=None):
+    """Draw a take. Whoever has more to do before it may be seen gives a folder `aside` for it, and moves it when it is done."""
     start = perf_counter()
     size = args.get("size", {"render":"full", "preview":"hd", "board":"draft"}[action])
     w, h = dimensions(shot.data, size)
@@ -647,8 +756,14 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
             contacts = footstep_cues(shot.contacts() if isinstance(shot, Script) else shot,count/fps)
             plan["footsteps"] = sum(c["count"] for c in contacts)
             audio_args["cues"] = [*audio_args.get("cues",[]),*contacts]
+        if "soundtrack" in audio_args and audio_args["soundtrack"]!="off":
+            from .soundstage import cues
+            asked = audio_args.get("cues",[])
+            if heard:=cues(shot,count/fps,asked): audio_args["cues"] = [*asked,*heard]
         if audio_args:
-            music = sound.plan(audio_args,count/fps)
+            outdoors = (isinstance(shot, Script) or "world" in shot.data or "weather" in shot.data
+                        or "wind" in shot.data.get("light",{}) or "light.wind" in shot.data.get("tracks",{}))
+            music = sound.plan(audio_args,count/fps,weather=outdoors)
             if music:
                 plan["sound"] = music
         else:
@@ -662,12 +777,14 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
         if action != "render":                        # all of the work but the drawing, on a tiny target
             with Drawing(shot, plan, settings, (64, 64), "draft", action=action, renderer_type=renderer_type) as draw:
                 out["moments"] = [told(draw, shot, t) for t in times]
+                if hasattr(draw.renderer, "started"): draw.renderer.started()
         return out
     if TAKES.is_symlink():
         raise ValueError("Use a local takes directory")
-    directory = Path(tempfile.mkdtemp(prefix="shot-", dir=TAKES))
+    directory = Path(tempfile.mkdtemp(prefix="shot-", dir=aside or TAKES))
     if isinstance(shot, Script):
         (directory/"shot.py").write_bytes(shot.text)
+        if not aside: allow(*opened(directory/"shot.py"))                # it is running
     else:
         (directory/"scene.json").write_text(json.dumps(shot.written, indent=2)+"\n")
     report = dict(action=action, revision=revision, width=w, height=h, plan=plan, options=args)
@@ -675,7 +792,7 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
     if name:
         report["name"] = name
     with (Machine() as machine,
-          Live(keep=revision == "0"*20, doing=action, folder=str(directory), name=name, width=w, height=h, frames=frames, fps=fps,
+          Live(keep=revision == "0"*20, doing=action, folder=str(TAKES/directory.name), name=name, width=w, height=h, frames=frames, fps=fps,
                revision=revision, at=at, geometry=plan["geometry"]) as live,
           Drawing(shot, plan, settings, (w, h), size, action=action, report=report, reusable=reusable, running=action == "render",
                   renderer_type=renderer_type) as draw):
@@ -690,11 +807,15 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
             with closing(drawn_at([i/fps for i in range(count)])) as ready:
                 writer(dest, lambda t: lambda: next(ready), count, fps, w, h, hdr=settings.get("hdr", False),
                        **({"hevc": True} if codec == "hevc" else {}))
+                for _ in ready: pass                                       # past its last picture it adds up what they told
             weather = draw.weather
             report.update(frames=count, fps=fps, seconds=count/fps, codec=codec)
             if weather and not custom and audio_args.get("soundtrack")!="off":
                 music = sound.outdoors(music,weather,count/fps)
                 if music: plan["sound"] = music
+            if sound.empty(music):
+                music = None
+                plan.pop("sound")
             if music or custom:
                 scored = directory/("scored"+dest.suffix)
                 # Keep a usable movie and receipt if an optional soundtrack fails.
@@ -721,14 +842,15 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
         elif several:
             dest = directory/"board.jpg"
             stills, pictures = [], []
-            for t, pixels in zip(times, drawn_at(times)):
+            for pixels, t in zip(drawn_at(times), times):              # in this order it runs to its end
                 word = f"{t:.4f}".rstrip("0").rstrip(".")
                 file = directory/f"at-{word}.png"
                 save_png(file, pixels)
-                stills.append({"at": t, "file": str(file), "luma_5_50_95": levels(pixels), "framing": draw.framed[t]})
+                stills.append({"at": t, "file": str(file), "luma_5_50_95": levels(pixels)})
                 picture = Image.fromarray(pixels)
                 picture.thumbnail((1920, 1920))
                 pictures.append(picture)
+            for one in stills: one["framing"] = draw.framed[one["at"]]         # known once all are drawn
             contact(pictures, [f"{Path(s['file']).stem[3:]} s" for s in stills]).save(dest, quality=91)
             report["stills"] = stills
             del report["width"], report["height"]      # those of a still are in the plan, and the sheet has its own
@@ -739,10 +861,13 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
             report["framing"] = draw.framed[at]
             report["at"] = at
             report["luma_5_50_95"] = levels(pixels)
+    if isinstance(shot, Script) and shot.file and not aside:
+        from .reel import Home, along
+        if Home.now and (ran := along(shot.file, Home.now.files, directory)): moved(directory/"shot.py", ran)
     report.update(file=str(dest), take=directory.name, machine=machine.told(), elapsed=round(perf_counter()-start, 3))
     receipt = directory/"receipt.json"
     receipt.write_text(json.dumps(report, indent=2)+"\n")
-    result = {k: report[k] for k in ("revision","take","file","elapsed","frames","fps","audio","luma_5_50_95","times")
+    result = {k: report[k] for k in ("revision","take","file","moved","elapsed","frames","fps","audio","luma_5_50_95","times")
               if k in report}
     result["receipt"] = str(receipt)
     if "grasp_summary" in report:

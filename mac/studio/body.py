@@ -553,7 +553,7 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
                     way = chest.T@world.T@hold.basis
                     hand = (1-hold.reach)*norm(lower)-hold.reach*way[:,1]
                     edge = [0,0,1] if hold.reach<.01 else way[:,2]
-            if (direct or deed) and iteration==2: break
+            if iteration==2 and (direct or deed or any("hand"+suffix in r for _,r in rows)): break
             rise = high or np.degrees(np.arccos(np.clip(-upper[2]/a,-1,1)))
             C = rotate(y=-s*max(0,rise-45)*.24,z=-s*max(0,-upper[1]/a)*17)
         R["clavicle"+suffix] = C
@@ -668,7 +668,7 @@ class Body(SimpleNamespace):
                     obj = {k:a*np.asarray(left[key].get(k,0))+b*np.asarray(right[key].get(k,0)) for k in left[key].keys()|right[key].keys()}
                     left[key] = right[key] = obj
         M,T = skeleton(self,u,walk,turn or {},grip,aim or {},rows,ground,do)
-        told = [(w,{k:v for k,v in r.items() if k.startswith(("reach","hand","hold")) or k in ("lap","touch","grasp","seat")}) for w,r in rows]
+        told = [(w,{k:v for k,v in r.items() if k.startswith(("reach","hand","hold")) or k in ("lap","touch","grasp","seat","seat_half")}) for w,r in rows]
         return M,T,told,bool(do),bool(ground),4*np.pi*u if walk else None
 
     def flesh(self,M,T,rows,do=True,ground=True,swing=None):
@@ -680,6 +680,11 @@ class Body(SimpleNamespace):
                 if "seat" not in row: continue
                 h = row["seat"][2]
                 contact = self.sitting
+                if "seat_half" in row:
+                    # A broad cushion also supports the backs of the thighs up to its front edge.
+                    above = np.all(abs(p[:,:2]-row["seat"][:2])<=row["seat_half"],axis=1)
+                    thighs = [list(self.joints).index("thigh"+side) for side,_ in SIDE]
+                    contact = contact | (above & (self.weights[:,thighs].sum(1)>.5))
                 p[contact,2] += np.maximum(0,h-p[contact,2])*weight
         if swing is not None: p[:,2] += self.soft*np.sin(swing-.9)
         j = dict(zip(self.joints,(M@np.array(list(self.joints.values()))[:,:,None])[:,:,0]+T))
@@ -764,6 +769,9 @@ def body(who=None,*,pixels=1080,head=False):
     t = t.reshape(-1,3)
     v = p[ids]
     w = weights[ids]
+    # Which point each one ends on when the mesh is drawn as from some metres off, and from further. A hand stays a hand.
+    own = np.arange(len(v))
+    coarser = [np.where(ids[at:=np.searchsorted(ids,to[ids]).clip(max=len(ids)-1)]==to[ids],at,own) for to in (k.mid,k.far)]
     parent = kit().parent.tolist()
     legs = {suffix:(s,i*.5,np.zeros(3)) for i,(suffix,s) in enumerate(SIDE)}
     soles = {b:p[(k.v[:,2]<-.69)&(k.v[:,0]*s>0)] for b,s in SIDE}
@@ -815,7 +823,7 @@ def body(who=None,*,pixels=1080,head=False):
         hand = fore-w[:,k.bones.index("lowerarm"+suffix)]
         bands.append((np.flatnonzero((abs(x)>.34)&(x*s>0)),"hand"+suffix,"lowerarm"+suffix,.012*h,0))
         arms[s] = arm>.15,np.flatnonzero(fore>.65),np.flatnonzero(hand>.3)
-    return Body(bands=bands,parent=parent,legs=legs,arms=arms,sitting=(w[:,1]+w[:,3]+w[:,4]>.65)&(z>-.1),fold=fold,around=around,relax=relax,hems=hems,points=v,pixels=pixels,fine=near,neighbours=neighbours,triangles=t,normals=normals(v,t),joints=j,uv=k.uv[ids],weights=w,ring=ring,
+    return Body(coarser=coarser,bands=bands,parent=parent,legs=legs,arms=arms,sitting=(w[:,1]+w[:,3]+w[:,4]>.65)&(z>-.1),fold=fold,around=around,relax=relax,hems=hems,points=v,pixels=pixels,fine=near,neighbours=neighbours,triangles=t,normals=normals(v,t),joints=j,uv=k.uv[ids],weights=w,ring=ring,
                 cloth=k.cloth[ids],who=q,skin=csr_matrix(w),feet=k.v[ids,2]<-.69,soles=soles,soft=soft)
 
 

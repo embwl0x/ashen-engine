@@ -8,7 +8,7 @@ import numpy as np
 import warp as wp
 
 from ashen_core.scene import unit, vector
-from studio.flatten import flatten, material_row, swarm_materials
+from studio.flatten import flatten, material_row, plain_finish, swarm_materials
 import kernels
 
 
@@ -27,7 +27,24 @@ def device_for(name):
     return wp.get_device(name)
 
 
+def check_atmosphere(scene):
+    nature = getattr(scene, "_nature", None) or {}
+    world = getattr(scene, "world", None) or {}
+    if nature.get("vols"):
+        raise ValueError("Use OpenGL or Metal for volumes such as fire, smoke and falling water")
+    if nature.get("water"):
+        raise ValueError("Use OpenGL or Metal for moving water and waves")
+    if nature.get("weather") or world.get("rain") or world.get("snow") or world.get("wet"):
+        raise ValueError("Use OpenGL or Metal for weather such as rain, snow and puddles")
+    sky = getattr(scene, "atmosphere", ())
+    if len(sky) > 10 and sky[10,2] > 0:
+        raise ValueError("Use OpenGL or Metal for water, volumes and weather")
+    if len(sky) and (sky[0,0] > 1 or sky[0,1] > 0):
+        raise ValueError("Use OpenGL or Metal for a second sun or moon and for layers of mist")
+
+
 def view_for(scene, camera, aspect):
+    check_atmosphere(scene)
     vp = camera.matrix(aspect)
     view = kernels.View()
     view.eye = wp.vec3(*camera.eye)
@@ -100,9 +117,10 @@ def _materials(objects):
             continue
         out = rows[start:start+size]
         if hasattr(item, "records"):
-            swarm_materials(out.reshape(item.count, -1, 9), item.records)
+            finish = plain_finish(item.material) if getattr(item.material, "matter", 0) else None
+            swarm_materials(out.reshape(item.count, -1, 9), item.records, finish)
         else:
-            out[:] = material_row(item.material)
+            out[:] = material_row(item.material, plain=True)
         # Only the first triangle of each copy needs validation.
         if not np.isfinite(out[::len(item.mesh.positions)//3]).all():
             raise ValueError("Expected finite geometry and materials")

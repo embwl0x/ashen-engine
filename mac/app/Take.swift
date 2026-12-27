@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// One thing the engine made: a still, a storyboard, a sheet or a film.
@@ -14,6 +15,10 @@ struct Take: Codable, Equatable {
     var source: String?         // the same for two takes of the very same source
     var says: [Int] = []        // the source in small, to tell which takes belong together
     var stamp = 0.0             // when its folder last changed, so it is read once
+    var from: String?           // for a copy, or a movie with new sound: the take it was drawn as
+    var movie: String?          // and the file it is there. Without `from` that is gone, or another one by now
+    var scene: String?          // or, when that is gone, the scene that lies beside it
+    var receipt: String?        // with what says how it was drawn
 
     var url: URL { URL(fileURLWithPath: media) }
     var aspect: Double { width > 0 && height > 0 ? Double(width)/Double(height) : 1 }
@@ -69,6 +74,7 @@ enum Reader {
             return shot(folder, stamp).map { [$0] } ?? []
         }
         let inside = Set(list(folder))
+        if !folder.contains("/takes/"), inside.contains("receipt.json"), let take = shot(folder, stamp) { return [take] }          // one that somebody put elsewhere
         if name.hasPrefix("watch-") {
             guard let look = ["look.jpg", "near.jpg"].first(where: inside.contains) else { return [] }
             return [Take(path: folder, media: folder+"/"+look, kind: .sheet, date: Date(timeIntervalSince1970: stamp), name: "Watched", stamp: stamp)].map(sized)
@@ -81,6 +87,80 @@ enum Reader {
             let film = movies.contains((file as NSString).pathExtension.lowercased())
             return sized(Take(path: path, media: path, kind: film ? .film : .still, date: Date(timeIntervalSince1970: at), name: name, stamp: stamp))
         }
+    }
+
+    /// A movie or a picture that lies somewhere by itself.
+    static func alone(_ file: String) -> Take? {
+        let kind = (file as NSString).pathExtension.lowercased(), name = ((file as NSString).lastPathComponent as NSString).deletingPathExtension
+        guard movies.union(pictures).contains(kind), let at = stamp(file) else { return nil }
+        let take = sized(Take(path: file, media: file, kind: movies.contains(kind) ? .film : .still, date: Date(timeIntervalSince1970: at), name: name, stamp: at))
+        return take.width > 0 ? take : nil
+    }
+
+    static func weight(_ file: String) -> Int? {
+        var s = stat()
+        return stat(file, &s) == 0 ? Int(s.st_size) : nil
+    }
+
+    /// Whether two files hold the same picture or movie: as long as each other, with the same first and last megabyte.
+    static func same(_ a: String, _ b: String) -> Bool {
+        guard let n = weight(a), n > 0, n == weight(b) else { return false }
+        func ends(_ file: String) -> Data? {
+            guard let read = FileHandle(forReadingAtPath: file) else { return nil }
+            defer { try? read.close() }
+            let part = 1 << 20
+            guard let first = try? read.read(upToCount: part), (try? read.seek(toOffset: UInt64(max(0, n-part)))) != nil, let last = try? read.read(upToCount: part) else { return nil }
+            return Data(SHA256.hash(data: first+last))
+        }
+        guard let one = ends(a) else { return false }
+        return one == ends(b)
+    }
+
+    /// Whether a file says what is in a scene, and is not a mix, a receipt or a tool.
+    static func isScene(_ file: String) -> Bool {
+        switch (file as NSString).pathExtension.lowercased() {
+        case "json": return json(file)?["objects"] is [String: Any]
+        case "py": return files.contents(atPath: file).map { String(decoding: $0.prefix(400_000), as: UTF8.self).range(of: "(?m)^def build\\(", options: .regularExpression) != nil } ?? false
+        default: return false
+        }
+    }
+
+    /// Where the scene of a movie or a picture is that lies by itself. A receipt beside it counts when the very file it is
+    /// about has the same content. That names the take, or when its sources are gone the scene in the same folder. Without one
+    /// it is the only scene that lies there.
+    static func traced(_ take: Take) -> Take {
+        var take = take
+        let folder = (take.path as NSString).deletingLastPathComponent, inside = list(folder)
+        for name in inside where name.hasSuffix(".json") {
+            guard let receipt = json(folder+"/"+name), receipt["action"] is String, let file = receipt["file"] as? String, same(file, take.media) else { continue }
+            take.receipt = folder+"/"+name
+            let made = (file as NSString).deletingLastPathComponent
+            if receipt["source_film"] is String { sounded(&take, file, receipt) }
+            else if made != folder, ["/film.json", "/shot.py", "/scene.json"].contains(where: { files.fileExists(atPath: made+$0) }) { take.from = made; take.movie = file }
+            if take.from != nil { return take }
+            break
+        }
+        let scenes = inside.filter { ["py", "json"].contains(($0 as NSString).pathExtension.lowercased()) }.map { folder+"/"+$0 }.filter(isScene)
+        let name = receipt(take)?["name"] as? String
+        take.scene = scenes.first { take.receipt != nil && (($0 as NSString).lastPathComponent as NSString).deletingPathExtension == name } ?? (scenes.count == 1 ? scenes[0] : nil)
+        return take
+    }
+
+    /// A movie with new sound shows the picture of another one, as long as that is the one it was made of.
+    private static func sounded(_ take: inout Take, _ file: String, _ receipt: [String: Any]) {
+        guard let film = receipt["source_film"] as? String else { return }
+        take.movie = film
+        guard let then = stamp(film), let now = stamp(file), then < now else { return }
+        let folder = (film as NSString).deletingLastPathComponent
+        guard let made = json(folder+"/receipt.json") else { if files.fileExists(atPath: folder+"/film.json") { take.from = folder }; return }
+        if made["source_film"] is String { sounded(&take, film, made) } else if made["action"] as? String == "render" { take.from = folder }
+    }
+
+    static func receipt(_ take: Take) -> [String: Any]? { json(take.receipt ?? (take.from ?? take.path)+"/receipt.json") }
+
+    /// The file a take is drawn from, or a film's list of shots.
+    static func source(_ take: Take) -> String? {
+        take.scene ?? (take.movie != nil && take.from == nil ? [] : ["/film.json", "/shot.py", "/scene.json"]).map { (take.from ?? take.path)+$0 }.first(where: files.fileExists)
     }
 
     /// The pictures that were only looked at. Each is called WHEN-NAME.jpg.
@@ -102,9 +182,9 @@ enum Reader {
                         date: Date(timeIntervalSince1970: at), stamp: stamp)
         take.width = receipt["width"] as? Int ?? 0
         take.height = receipt["height"] as? Int ?? 0
-        if take.kind == .sheet { take.width *= 3; take.height *= 2 }
         take.seconds = receipt["seconds"] as? Double ?? 0
         take.name = receipt["name"] as? String
+        sounded(&take, take.media, receipt)
         if inside.contains("shot.py"), let text = files.contents(atPath: folder+"/shot.py").map({ String(decoding: $0, as: UTF8.self) }) {
             take.source = String(text.hashValueStable)
             take.called = opening(text)
@@ -113,7 +193,7 @@ enum Reader {
             (take.called, take.says) = cast(scene)
             take.source = String(take.says.map(String.init).joined(separator: ",").hashValueStable)
         }
-        return take.width > 0 ? take : sized(take)
+        return take.kind == .sheet || take.width == 0 ? sized(take) : take
     }
 
     /// A film with a folder of its own: takes/films/NAME.
@@ -250,7 +330,7 @@ struct Shelf {
         }.sorted { $0.date > $1.date }
     }
 
-    private static func root(_ take: Take) -> Substring { take.path.range(of: "/takes/").map { take.path[..<$0.lowerBound] } ?? "" }
+    static func root(_ take: Take) -> Substring { take.path.range(of: "/takes/").map { take.path[..<$0.lowerBound] } ?? "" }
 
     private mutating func place(_ take: Take) {
         // The small pictures of a film lie behind that film.

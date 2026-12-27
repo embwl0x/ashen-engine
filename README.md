@@ -1,5 +1,7 @@
 # Ashen Engine for Apple Silicon
 
+Ashen is an agent-first film engine. You say one sentence and your agent builds the film.
+
 Make short films on a Mac with native Metal rendering, or on [Linux](LINUX.md) with OpenGL. Give a local agent a brief, edit a JSON scene, or write a Python shot with custom Metal shaders and sound. This independent fork of [Nick’s Ashen Engine](https://github.com/nkieswetter/ashen-engine) includes the original Bridge flight.
 
 [**Download Mac DMG**](https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Mac-Engine.dmg) · [**Engine ZIP**](https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Mac-Engine.zip) · [**Agent instructions**](AGENTS.md) · [**Features**](FEATURES.md) · [**Films**](FILMS.md) · [**Sound**](SOUND.md) · [**Mac setup**](ONBOARDING.md) · [**MCP tools**](STUDIO.md#connecting-an-mcp-client) · [**Python shots**](STUDIO.md#python-shots) · [Full source with Bridge](https://github.com/embwl0x/ashen-engine/archive/refs/heads/main.zip)
@@ -28,7 +30,9 @@ The agent checks your Mac, reuses an existing copy or installs Ashen, then rende
 
 The agent can build the scene, check a storyboard and deliver the movie with editable source. For a revision, try “Keep the camera move, make the rings copper and slow the reveal.” Ashen runs locally without a model account or API key.
 
-For a character shot, try “Follow a walker from the side, then move in for a portrait.” Ashen generates [stylized adult characters](CHARACTERS.md) from geometry and motion controls. See [The Crossing](examples/crossing.py) for a tracking shot and [Afterglow](examples/afterglow.py) for a close-up. Both run without external models or motion clips.
+For a character shot, try “Follow a walker from the side, then move in for a portrait.” Your agent can [dress a walker](CHARACTERS.md#dressing-a-walker), [direct a crowd](CHARACTERS.md#crowds) or [give someone a part to play](CHARACTERS.md#deeds). See [The Crossing](examples/crossing.py) for a tracking shot and [Afterglow](examples/afterglow.py) for a close-up. Both run without external models or motion clips.
+
+Try “Follow a tram through a rainy town at dusk.” Start with [streets and shops](STUDIO.md#draw-a-house-or-a-town), set the [hour and weather](STUDIO.md#world) and [fly the camera](DIRECTING.md#camera-flight). In the Mac app, point at the picture and [say what to change](STUDIO.md#what-they-pointed-at).
 
 ## A whole film from one list
 
@@ -41,7 +45,7 @@ For a character shot, try “Follow a walker from the side, then move in for a p
 
 ## Connect any agent with terminal access
 
-The [newest download](https://github.com/embwl0x/ashen-engine/releases/latest) includes [an app that shows every shot while it is drawn](ONBOARDING.md), [hair and clothes that swing](SCULPTING.md#hair-and-clothes-that-move), [a way out to Blender, game engines and the iPhone](MODELS.md#open-it-somewhere-else), [figures made from a few pictures of a person](PICTURES.md#a-person-from-several-pictures), [pictures you can fly through](PICTURES.md#a-whole-picture-as-a-place), [whole films from a list of shots](FILMS.md), [your own 3D models](MODELS.md), [people and creatures sculpted from scratch](SCULPTING.md), [people shaped after a picture](SCULPTING.md#make-it-look-like-a-picture), [pictures that come to life](PICTURES.md), [lamps, spotlights and beams of light](STUDIO.md#lamps), [titles and playing screens](FILMS.md#titles), [wind and bending shapes](STUDIO.md#custom-metal), [swarms and cloth](STUDIO.md#swarms-and-cloth), [camera cuts and focus pulls](DIRECTING.md), [terrain and wind](MOVEMENT.md), [speaking portraits](PERFORMANCE.md), [water and falling props](DYNAMICS.md), [glass and area lights](OPTICS.md) and [dialogue mixing](SOUND.md#dialogue-and-room-sound).
+The [feature index](FEATURES.md) covers [an app that shows every shot while it is drawn](ONBOARDING.md), [hair and clothes that swing](SCULPTING.md#hair-and-clothes-that-move), [a way out to Blender, game engines and the iPhone](MODELS.md#open-it-somewhere-else), [figures made from a few pictures of a person](PICTURES.md#a-person-from-several-pictures), [pictures you can fly through](PICTURES.md#a-whole-picture-as-a-place), [whole films from a list of shots](FILMS.md), [your own 3D models](MODELS.md), [people and creatures sculpted from scratch](SCULPTING.md), [people shaped after a picture](SCULPTING.md#make-it-look-like-a-picture), [pictures that come to life](PICTURES.md), [lamps, spotlights and beams of light](STUDIO.md#lamps), [titles and playing screens](FILMS.md#titles), [wind and bending shapes](STUDIO.md#custom-metal), [swarms and cloth](STUDIO.md#swarms-and-cloth), [camera cuts and focus pulls](DIRECTING.md), [terrain and wind](MOVEMENT.md), [speaking portraits](PERFORMANCE.md), [water and falling props](DYNAMICS.md), [glass and area lights](OPTICS.md) and [dialogue mixing](SOUND.md#dialogue-and-room-sound).
 
 Studio defaults to 1080p60 and supports [up to 120 fps](STUDIO.md#render-at-120-fps). Direct [routes](CHARACTERS.md#direct-a-route), [prop handling](CHARACTERS.md#pick-up-a-prop) and [automatic footsteps](SOUND.md#follow-a-character). See [render checks and current limits](QUALITY.md).
 
@@ -103,7 +107,7 @@ The engine synthesizes stereo WAVs locally. On a Mac, movies with sound, importe
 
 ## Film on Metal
 
-Studio renders with the Film preset by default, at every size. It samples the moving scene four times per frame and blends the light on the GPU. Use it for sweeping landscapes, fine lines, particles and custom shaders. The [mechanical dial](examples/escapement.py) demonstrates a moving focus plane.
+Studio renders with the Film preset by default, at every size. A single shot normally takes four subframes per frame. A [film from a shot list](FILMS.md) starts at 24 for the final draw. With daylight or lamps on a ray tracing Mac, it can [share light between nearby frames](STUDIO.md#fast-motion). Use it for sweeping landscapes, fine lines, particles and custom shaders. The [mechanical dial](examples/escapement.py) demonstrates a moving focus plane.
 
 ```sh
 ./run.sh shot examples/escapement.py board --quality film --aperture 4
@@ -177,8 +181,11 @@ The first command renders the arch. The second saves `Bridge-60fps.mp4`, PNGs, s
 | Install Ashen or resume work on a Mac | [Setup](ONBOARDING.md) · [Troubleshooting](MAC.md#troubleshooting) |
 | Direct a film with an agent | [Agent guide](AGENTS.md) · [Plain-text index](llms.txt) · [JSON revisions](STUDIO.md#data-edits-and-agent-tools) · [MCP connection](STUDIO.md#connecting-an-mcp-client) |
 | Watch your agent work in a Mac app | `./run.sh app` |
+| Open a film and change it by hand | [In the Mac app](MAC.md#open-a-film-and-change-it) |
 | Make a film of several shots, or check a finished one | [Film guide](FILMS.md) · `./run.sh agent film lightkeeper` · `./run.sh agent watch movie.mp4` |
 | Score a film or make a WAV | [Sound guide](SOUND.md) · [Write a theme](SOUND.md#compose-a-theme) · [Mix recordings](SOUND.md#add-recordings-or-revise-a-movie) |
+| Shape a landscape and grow a wood | [Land](STUDIO.md#land) · [Plants and cover](STUDIO.md#plants-and-cover) · [Water and weather](STUDIO.md#fire-water-and-weather) |
+| Build or break an object on cue | [Pieces](DYNAMICS.md) · [Beacon](examples/beacon.json) |
 | Make and animate a person | [Character guide](CHARACTERS.md) · [Body and gesture example](CHARACTERS.md#change-a-build-and-gesture) · [Editable scene](examples/person.json) |
 | Fly through a picture | [A picture as a place](PICTURES.md#a-whole-picture-as-a-place) · `./run.sh agent bring citadel` |
 | Bring a drawing or photo to life | [Picture guide](PICTURES.md) · `./run.sh agent bring fox` |
@@ -201,6 +208,8 @@ Surface measurements come from [ambientCG](https://ambientcg.com/) (CC0 1.0).
 Head shapes for age, sex and weight come from [MakeHuman](https://www.makehumancommunity.org/) (CC0 1.0). The head model uses [ICT-FaceKit](https://github.com/ICT-VGL/ICT-FaceKit) from the USC Institute for Creative Technologies, under the [MIT license](mac/studio/head.LICENSE).
 
 The body mesh, shape targets and rig are from MakeHuman (CC0), gathered in Anny by NAVER LABS Europe.
+
+The [body measurements](CHARACTERS.md#measured-bodies) use height and body mass index curves based on [CDC NHANES 2015–18](https://www.cdc.gov/nchs/data/series/sr_03/sr03-046-508.pdf).
 
 Nick created and directed Ashen Engine and Ashen Reach. This fork is an independent Mac adaptation. Eligible original code is covered by the [Apache License 2.0](Ashen%20Core/LICENSE.txt).
 

@@ -68,10 +68,10 @@ In JSON a model is one object.
           "shapes": {"Smile": 0.7}, "pose": {"Head": [0, 0, 20]}}
 ```
 
-- `clip` is one name, or a list with `from` and `to` in seconds of the scene. `start` is where in the clip it begins, `speed` how fast it runs, `loop` whether it repeats and `blend` how long it takes over from the one before. `"none"` holds the pose it was built in. Without `clip` it plays its first one.
-- `shapes` sets face shapes from 0 to 1. Move one over time with a track such as `"objects.robot.shapes.Smile": [[0, 0], [1, 1]]`.
+- `clip` is one name, or a list of up to 24 clips with `from` and `to` in seconds of the scene. `start` is where in the clip it begins, `speed` runs from −10 to 10 and `loop` repeats it. `blend` takes 0 to 10 seconds to ease in from the last clip, by default 0.3. `"none"` holds the pose it was built in. Without `clip` it plays its first one.
+- `shapes` sets up to 200 face shapes by name. Start with 0 to 1. The limits are −2 and 2. Move one over time with a track such as `"objects.robot.shapes.Smile": [[0, 0], [1, 1]]`.
 - `pose` turns bones in degrees, on top of the clip. It also turns parts without bones, such as a lid or a wheel, by their name.
-- Position, rotation and scale move with [tracks](STUDIO.md#scene-format) as they do for any object. It keeps its own colors, whatever `material` says.
+- Position, rotation and scale move with [tracks](STUDIO.md#scene-format) as they do for any object. It keeps its own colors and pictures unless you give its material a [made](STUDIO.md#what-things-are-made-of) finish.
 
 In Python use [`s.model`](STUDIO.md#python-shots).
 
@@ -115,10 +115,10 @@ Give the name of a sculpture, a figure from pictures, a model or a scene, a save
 | A sculpture | Its shape, colors, roughness and metal in pictures, its hair as strands, its bones, and moves such as walk, wave and fly |
 | A figure from pictures | Its shape and its pictures with the light they were taken in, its bones and moves |
 | A model | The meshes, pictures, bones, clips and face shapes it came with. A material made to ignore light still does, and holes and picture edges stay as they were set. |
-| A scene | Everything in it, moving as it does there, in one clip. [Groups](STUDIO.md#copies-and-groups) stay groups, and copies share one shape. A screen keeps the picture and the glow it starts with. A `.glb` also holds its cameras. |
+| A scene | Everything in it, moving as it does there, in one clip. [Groups](STUDIO.md#copies-and-groups) stay groups, and copies share one shape. A screen keeps the picture and the glow it starts with. A `.glb` also holds its cameras and their flights. |
 
 - Walk and run stay on the spot, as game engines expect. `metres_per_second` says how fast to move the figure so that its feet do not slide. In a scene it covers the ground itself.
-- A sculpture or figure is made lighter by itself: about 100,000 triangles, and as many again for hair. The fine shape stays in a picture. Choose another size with `--triangles 30000`, or take every triangle and strand with `--full`.
+- Export trims a sculpture or figure to about 100,000 triangles, with as many again for hair. The fine shape stays in a picture. Choose 500 to 20,000,000 with `--triangles 30000`, or take every triangle and strand with `--full`.
 - Skin closed in under clothes is left out, so it can’t come through them when the person moves. To take the clothes off or change them in another program, use `--full`, which keeps it.
 - If two things share a name, say which with `--kind sculpture`, `figure`, `model` or `scene`.
 - Over MCP call `ashen_export` with `{"name": "sam", "format": "usdz"}`.
@@ -137,7 +137,7 @@ What stays here:
 
 - Light inside skin, pores, the shine of hair, brushed lines on metal and your own Metal shaders. Other programs draw the plain surface.
 - The sun, the sky, lamps, sparks, smoke, dust and spray.
-- A `person` from a JSON scene, water, reeds and a place from a picture come along as they stand at the start. A sculpture made with `--start person` has bones and walks.
+- A `person` from a JSON scene comes along in its opening pose, including an [animal](CHARACTERS.md#other-joints) made with `person.rig`. Measured people, crowds, water, reeds and a place from a picture also keep their opening pose. A sculpture made with `--start person` has bones and walks.
 - A material that changes during a scene keeps how it starts, and a camera that zooms keeps its first zoom.
 - A `.usdz` has no face shapes and no cameras. A scene where only the camera moves keeps still there. Glass is only see-through there.
 - The move `turn`, which only changes the way a figure faces.

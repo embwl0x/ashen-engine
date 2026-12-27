@@ -1,25 +1,32 @@
 """Small, trusted Python shot interface. Only the local CLI loads scripts."""
 import ast
-from contextlib import contextmanager, redirect_stdout
+from contextlib import contextmanager, redirect_stdout, suppress
 from functools import lru_cache, partial, partialmethod
+from hashlib import sha256
+from inspect import signature
 from pathlib import Path
 import re
 import sys
+from time import perf_counter
 
 import numpy as np
 
 from ashen_core import Mesh, Scene, Sun, triangles
-from .later import Later, Posed, finish
-from .live import ran
-from .scene import Shot, Surface, bulb, illuminate, world, glow, whole_view
+from .act import ALONE, Shown
+from .later import Posed, finish
+from .hand import Door, among, laid_out, part_of, unknown
+from . import live
+from .scene import Shot, Surface, bulb, illuminate, world, glow, whole_view, one_piece
 from .world import geometry, settle, Sparks
 from . import dynamics
+from .crew import each
 from .sculpt import rotate, triangle_count
 from .swarm import Swarm
 from .view import Camera
 
 OWN = {"land":"land","measured":"measured","plant":"plant", "crowd":"crowd", "person": "person", "figure": "bring", "sculpture": "sculpt", "model": "model", "place": "place", "text": "text", "picture": "picture", "city": "city", "building":"building", "car":"car"}      # shapes with a call of their own
 CORE = Path(__file__).resolve().parents[1] / "metal/Core.metal"
+LOOKS = 24                                   # moments of a shot that are looked at for a name in its HAND
 
 
 @lru_cache(maxsize=24)
@@ -49,6 +56,14 @@ class Placed(Posed):
         super().__setattr__(name, value)
 
 
+def called(how):
+    """What a thing is called that was given no name: a word, or a function of the stage and the arguments. See hand.py."""
+    def mark(method):
+        method.called = how
+        return method
+    return mark
+
+
 class Stage:
     def __init__(self, t, duration):
         self.t = t
@@ -57,11 +72,14 @@ class Stage:
         self.scene = Scene(surface_time=t)
         self.scene.actions = {}
         self.sky, self.climate, self.local = {}, None, {}
+        self.unsaid = None                              # what only a hand has said about the sky
         self.first_sun = self.scene.sun = Sun()
         self.meshes = {}
         self.covers = []
         self.unaimed = []                               # animals named before the camera
+        self.aimed = None                               # the camera the first town or crowd was cut for
         self.recording = False
+        self.past = lambda name: ALONE                  # where somebody of this name is found at other moments. None: nobody looks at clothes
         self.sharp = None                               # who the camera keeps sharp, by name
         self.camera((0, -6, 2))
         self.opening = self.view
@@ -71,6 +89,10 @@ class Stage:
             raise AttributeError(name)
         from .ask import missing
         raise AttributeError(missing(name))
+
+    def unnamed(self, kind="item"):
+        """The name of a thing that was given none, by how many are here before it."""
+        return f"{kind}{len(self.meshes)}"
 
     def camera(self, eye, target=(0, 0, 0), fov=45, near=.08, far=250, *, focus=None, roll=0):
         """Look from eye to target in metres, Z up. Vertical fov in degrees. `focus` keeps something sharp while the rest falls soft: what s.add, s.bring or s.person returned, a name
@@ -98,6 +120,7 @@ class Stage:
             from .focus import opened
             self.scene.aperture_mm = opened(self.view, self.scene.focus_m)
 
+    @called("camera")
     def fly(self, eye, to, subject, *, via=(), at=None, clearance=None, bank=1, fov=45, focus=None):
         """Fly from `eye` to the point `to`, keeping a name like "hero.head" or a point in view. Pass through the points in
         via at steady speed or give their seconds in at. Clearance in metres grows with speed unless set.
@@ -131,6 +154,7 @@ class Stage:
             near = (name, joints, detail) if one is not None else near
         raise Problem("s.camera.focus", lacks(*near) if near else f"Nothing here is called {self.sharp}. Give what it looks at a name, as in s.person(name=\"hero\"). There is "+", ".join(dict.fromkeys(k.split(".")[0] for k in self.meshes)))
 
+    @called("camera")
     def orbit(self, radius, azimuth, elevation=15, target=(0, 0, 0), fov=45):
         """Look at target from radius metres away, with everything sharp. Azimuth starts at +X and turns toward +Y. Elevation rises from horizontal. All angles in degrees."""
         self.camera(Camera.orbit(target, radius, azimuth, elevation, fov).eye, target, fov)
@@ -141,9 +165,9 @@ class Stage:
               aurora=None, water=None, exposure=None):
         """Try time=17.5 for late sun, sun=(135,12) for azimuth from +X toward +Y and height in degrees, or real=True with direction.
         Start with s.light("storm") or like="moonlit". Change bodies=[dict(sun=(85,16),radius=8,ring=2,power=.1)].
-        Each body casts a shadow in Film on a ray tracing Mac.
+        Each body casts a shadow in Film on a ray tracing Mac. With time, movies gather looks up to four frames each way.
         Add layers=[dict(level=0,height=2,density=.04)], water=10, ground or aurora in linear RGB. See describe sky.
-        Sunrise at 6, noon at 12, sunset at 18. Higher peaks see it longer. See about 40 km by day, 80 with haze=0 or 5 with haze=1.
+        Sunrise at 6, noon at 12, sunset at 18. Higher peaks see it longer. See about 70 km by day, 200 with haze=0 or 5 with haze=1.
         Try clouds=.4, clouds="cirrus" or clouds=dict(like="cumulus",base=350). See describe cloud.
         Exposure adapts. Lock with exposure=0 or try exposure="keep it dark". Explicit power, linear color, ambient, fog and sky colors win.
         Wind is XY m/s. Air shows beams, about 1 in a hazy room. Softness is the sun radius in degrees."""
@@ -167,6 +191,7 @@ class Stage:
         if hasattr(self.meshes,"record"):
             self.meshes.record(None)
 
+    @called(lambda s,a: f"lamp{len(getattr(s.scene,'lamps',()))}")
     def lamp(self, pos, color="#ffd2a0", power=1, radius=.03, to=None, aim=None, spread=60, air=1, show=False):
         """Light the scene from a glowing ball, or from a tube that ends at `to`.
         Try radius=.05 for a sharp shadow or .2 for a soft pool. In Metal Film use samples=4 for fine edges.
@@ -211,18 +236,26 @@ class Stage:
     def add(self, shape, color="#ffffff", pos=(0, 0, 0), scale=1, rot=(0, 0, 0),
             *, name=None, made=None, top=None, wear=0, tag=0, emission=0, roughness=.55, metallic=0, grain=0,
             reflection=0, shadow=True, seed=0, count=None, tube=.035,
-            transmission=0, thickness=0, brush=0, splashes=None, traced=True, light=False, drop=None, build=None, breaks=None, sites=None):
+            transmission=0, thickness=0, brush=0, splashes=None, traced=True, light=False, drop=None, build=None, breaks=None, sites=None, drinks=None):
         """Place a shape or a Core mesh. Scale by one number or XYZ, rotate in XYZ degrees. Returns the instance.
+        A box or cylinder stands on pos and scale is its full size in metres. A sphere or ring is centred at pos and scale is its radius.
+        A solid that stays in its place clears the plants of the land under it.
         With daylight in Metal Film, emission=4 lights nearby surfaces in the solid’s color.
         Try made="copper", made={"like":"granite","wish":"darker and polished"} or made={"piece":"photo.jpg","across":1.2}.
         Set crystal in metres. Use stain, patina, peel, frost and moss from 0 to 1. Try wish="less rough, more moss".
         Color tints it. Try top="snow", wear=.3. See describe made granite for its whole row.
+        In rain a solid sheds its water. Give drinks=0 to a flat roof with no drain and pools stand on it.
         Give sites=dict(hold=[0,0,.08],kg=3) to guide a deed in local units. A name keeps it in focus. When something replaces it, give that a different name.
         To drop a prop, first add s.floor(), then give drop={"support":"floor"} and a fixed starting pos above it.
         On solids, build=2 lands the last piece at 2 seconds. Or give {"from":0, "to":2, "beat":120} in beats per minute,
         or {"cues":[.5, 1, 2]}. breaks=3 breaks it at 3 seconds, or give {"at":3, "hit":(0, 0, 1)} with the hit in world
         metres. These work on text, swarms, groups and closed models too."""
-        key = name or f"item{len(self.meshes)}"
+        if isinstance(shape, str):
+            from .ask import LIKE
+            if LIKE.get(shape) in dynamics.SHAPES+dynamics.RIGID: shape = LIKE[shape]        # a cube is a box
+        if not isinstance(color,str):                        # numbers in the color's place are where it stands
+            color,pos,scale = "#ffffff",color,pos if np.any(pos) else scale
+        key = name or self.unnamed()
         if key in self.meshes:
             raise ValueError(f"Duplicate object name {key}")
         if splashes is not None:
@@ -252,10 +285,12 @@ class Stage:
             if self.recording:
                 self.data["objects"][key] = item
                 self.drops[key] = path
-        mat = Surface(color, roughness, metallic, grain, reflection, emission, tag,transmission,brush,thickness,made,top,wear)
+        mat = Surface(color, roughness, metallic, grain, reflection, emission, tag,transmission,brush,thickness,made,top,wear,drinks)
         self.meshes[key] = mesh
+        if shape in ("box","sphere","cylinder","ring"): mat = one_piece(mat, mesh, scale)
         instance = self.scene.add(mesh, mat, pos, rot, scale, shadow)
         instance.__class__ = Placed
+        instance.moving = drop is not None or isinstance(shape,str) and (shape in dynamics.SHAPES[1:] or shape=="sparks")
         instance.traced, instance.light = traced and not light, light
         if light:
             instance.casts_shadow = False
@@ -281,26 +316,32 @@ class Stage:
     ring = partialmethod(add, "ring")
 
     def land(self, kind="alps", *, name="land", **fields):
-        """Raise a range. Describe alps, coast, brook or falls for a row.
+        """Raise a range. Try hills, plain, valley, desert, canyon, island, alps, coast, brook or falls. Describe one for its row.
         Try {"like":"alps","snow":950} or scale=3600, relief=1800, angle=30 in metres and degrees.
-        Give forms=[dict(at=[0,3500],height=1700,radius=2500)] or path of XY points.
-        Profile pairs give distance in radii and height in shares. With mix=True blend from height to the old surface.
+        The survey reaches out from center=[0,0] in metres. Detail sets its fineness for every view.
+        Your forms=[dict(at=[0,3500],height=1700,radius=2500)] join the row's own, such as the valley of alps. Give a form at or a path of XY points.
+        forms=[] clears the row's and forms={"only":[...]} uses yours alone. The same goes for underfoot and for pieces of ground.
+        Bend roughens the sides and defaults to zero.
+        height adds to the ground. level=12 brings it to 12 m instead, for a shelf, a pass or a bed.
+        A lake is a form with level=-4, water=-.6: its bed and its surface, both heights in metres.
+        Profile pairs give distance in radii and how much of the form is there, 1 all of it and 0 none.
         Try made="sandstone", step=50 for ledges, spacing=140 for dunes, sea=14 for water or rivers=1250 for streams.
         In a form cut a brook with height=-.6, water=-.15 in metres from the old slope. A sudden drop makes a waterfall.
         Set base in metres for a solid. A form with below=True raises its underside. Describe arch.
         For a path use trail=dict(points=[[0,-5],[1,4]],width=1). Give underfoot plants or dict(plant="grass",density=12).
-        Give route as XYZ points to choose where detail goes along a move.
+        Give route as XYZ points to choose where to plant along a move.
+        Solids that stay in their place clear the plants under them.
         Give fn(x,y) on arrays or picture for height. Ask land.at(x,y) for height, top (the water where there is any), slope, normal, soil, dampness and flow."""
         from .land import land
-        if not self.sky and not self.climate: self.light(time=10)
-        eye,pixels,fov = getattr(self,"lenses",{}).setdefault(("land",name),(self.view.eye,getattr(self,"pixels",1080),self.view.fov))
-        made = fields.pop("made","rock")
-        mesh = land(kind,eye=eye,pixels=pixels,fov=fov,**fields)
+        if (not self.sky or self.sky is self.unsaid) and not self.climate: self.light(**{"time":10,**self.sky})
+        made = fields.pop("made",None)
+        mesh = land(kind,**fields)
         if self.view is self.opening and not self.scene.objects:
             self.camera(*mesh.outlook)
             self.outlook = self.view
-        self.add(mesh,name=name,made=made,roughness=.7)
+        self.add(mesh,name=name,made=made or mesh.made,roughness=.7)
         if mesh.sea is not None: self.scene.reflection_z = mesh.sea
+        for one in mesh.falls: self.volume("falls",**one)
         return mesh
 
     def plant(self, kind="oak", pos=(0,0,0), *, height=None, trunk=None, branching=None, spread=None, droop=None,
@@ -330,6 +371,7 @@ class Stage:
             if hasattr(self.meshes,"record"): self.meshes.record(None)
             return self._resolve()
         return self.scene.world if hasattr(self.scene,"world") else world(None)
+    world.reads = True                                  # called with nothing it only tells
 
     def _resolve(self):
         self.scene.outdoors = self.climate is not None
@@ -346,10 +388,12 @@ class Stage:
             self.local.update(change if isinstance(value,str) or "like" in value else value)
             self._resolve()
         return getattr(self.scene,"season",season("summer"))
+    season.reads = True
 
     def ground(self, kind="forest floor", *, on=None, detail=None, size=120, seed=None, name="floor"):
         """Lay ground on a named solid or a new floor. Describe shore to copy its row. Layers go from below up.
         Each takes made, relief and pieces like {"plant":"fern","density":2,"shore":[0.1,0.6]}. Density is per square metre. Shore is metres above s.water().
+        Pieces join the row's own. pieces=[] leaves bare soil and pieces={"only":[...]} uses yours alone.
         Try farmland after s.city(town="hill") or {"fields":60,"crops":["#997938","#647432"]}.
         Fields and furrow are metres. Pieces take plot and wild ranges in 0 to 1, edge in metres and rows=True for furrows.
         Try scree for broken stone. A path with points in XY and width in metres wears a trail. Raise detail for finer relief and more distant pieces."""
@@ -387,7 +431,7 @@ class Stage:
         scalar or XYZ scales, hex or N×3 linear RGB. Color and emission can vary per copy. Pass made="bark" as in s.add.
         `data` hands up to four numbers of your own for each copy to the hooks, as data.x to data.w, and lights nothing.
         When copies come and go, `ids` with a whole number for each tells which is which, and keeps fast motion fast."""
-        key = name or f"item{len(self.meshes)}"
+        key = name or self.unnamed()
         if key in self.meshes:
             raise ValueError(f"Duplicate object name {key}")
         mesh = shape if isinstance(shape, Mesh) else primitive(shape, seed, count, tube)
@@ -395,7 +439,7 @@ class Stage:
         if isinstance(shape, str) and shape in ("sphere", "ring", "box", "cylinder"):
             crowd.studio_primitive = (shape, tube)
         self.meshes[key] = mesh
-        crowd.known_as = name
+        crowd.known_as,crowd.moving = name,False
         self.scene.objects.append(crowd)
         self._pieces(key,len(self.scene.objects)-1,build,breaks)
         return crowd
@@ -404,10 +448,18 @@ class Stage:
         """Triangles from XYZ vertices in metres and zero-based index triples, front counterclockwise. Then the arguments of s.add after shape."""
         return self.add(triangles(vertices, faces), *args, **kwargs)
 
-    def fresh(self, name, parts):
-        """A name none of these parts has yet. The second of its kind is robot-2."""
-        plain, k = name, 1
-        while any(f"{name}.{part}" in self.meshes for part in parts):
+    # What is printed for it says each of those arguments, as s.add has them.
+    mesh.__signature__ = signature(add).replace(parameters=[*list(signature(mesh).parameters.values())[:3], *list(signature(add).parameters.values())[2:]])
+
+    def _wares(self):
+        """What a shop could sell or a wall carry: every object so far with its colour."""
+        return tuple((k,m,o.material.color) for (k,m),o in zip(self.meshes.items(),self.scene.objects))
+
+    def fresh(self, thing, parts=None):
+        """What is brought in has the name it was made under, unless one of these parts, or any, has that already. The second is robot-2."""
+        name = plain = re.sub(r"[^\w-]+", "-", Path(thing).stem) if isinstance(thing, (str, Path)) else "sculpture"
+        k = 1
+        while any(f"{name}.{part}" in self.meshes for part in parts) if parts else any(key.startswith(name+".") for key in self.meshes):
             k += 1; name = f"{plain}-{k}"
         return name
 
@@ -415,8 +467,8 @@ class Stage:
         """A dressed actor with measured joints. Try wave, folded or a row like dict(hand_l=[.35,-.4,1.3]).
         Give a list of rows with at in seconds. Point a bent knee with knee_l=[1,-1,0].
         See describe goal and describe body. Ground takes x,y in local metres."""
-        from .person import measured
-        mesh = measured(self.t,physique,goal,color,skin,ground)
+        from .person import later, measured
+        mesh = later(self.past(name or self.unnamed()),(measured,None,self.t,physique,goal,color,skin,ground,getattr(self.scene,"wind",(0,0))))
         one = self.add(mesh,pos=pos,rot=(0,0,heading),name=name)
         one.joints = {k:one.transform@v+one.position for k,v in mesh.joints.items()}
         return one
@@ -429,7 +481,7 @@ class Stage:
         For animals give rig="dog", rig=dict(like="dog",kg=26) or your own segments. Try describe rig dog and do=["trot"].
         Write a deed with beats at seconds, hand_l and foot_r in world metres, feel for the face and thing for a named prop.
         Give head=45 or head=dict(like=45,wish=dict(jaw=1.5)) to use a measured head with the same speech keys."""
-        from .person import acting, built, rig
+        from .person import acting, built, later, rig
         from .schema import PERSON, SEED, validate, check_performance, Problem
         settings = {k: v.item() if isinstance(v, np.generic) else v for k,v in settings.items()}
         for key in ("gaze", "mouth", "left_wrist", "right_wrist", "left_fingers", "right_fingers",
@@ -447,7 +499,7 @@ class Stage:
             # An animal's coat is as fine as the lens sees it. Named before the camera, it waits to be built again.
             if "rig" in settings and self.view is self.opening and key not in held: self.unaimed.append((key,pos))
             else: held.setdefault(key,lens)
-            mesh = acted(self.t,settings,seed,color,pos,heading,dict(zip(self.meshes,self.scene.objects)),lens,getattr(self.scene,"wind",(0,0)))
+            mesh = acted(self.past(name or self.unnamed()),self.t,settings,seed,color,pos,heading,dict(zip(self.meshes,self.scene.objects)),lens,getattr(self.scene,"wind",(0,0)))
             one = self.add(mesh,name=name,shadow=shadow,tag=tag)
             one.known = acting
             return one
@@ -466,11 +518,11 @@ class Stage:
             if getattr(obj,"studio_primitive",(None,))[0]!="terrain" and not hasattr(getattr(obj,"mesh",None),"axes"):
                 raise Problem("person.ground","Add a named terrain before this character")
             ground = (obj.mesh,obj.position,obj.transform)
-        key = name or f"item{len(self.meshes)}"
+        key = name or self.unnamed()
         if self.recording:
             self.data["objects"][key] = dict(shape="person", position=pos, rotation=(0,0,heading), person=settings)
-        model = Later((partial(built,ground=ground,position=pos,rotation=rotate(z=heading),wind=getattr(self.scene,"wind",(0,0))),
-                       {"seed":seed},color,self.t,settings,holds))
+        wind = getattr(self.scene,"wind",(0,0))
+        model = later(self.past(key),(partial(built,ground=ground,position=pos,rotation=rotate(z=heading),wind=wind),None,self.t,seed,color,settings,holds,wind))
         one = self.add(model, "#ffffff", pos, rot=(0,0,heading), name=name, shadow=shadow, tag=tag)
         one.known = rig
         return one
@@ -488,7 +540,7 @@ class Stage:
         from .figures import load
         figure = load(figure) if isinstance(figure, str) and not figure.endswith(".json") else bring(figure)
         if self.recording and do:
-            key = name or f"item{len(self.meshes)}"
+            key = name or self.unnamed()
             self.data["objects"][key] = dict(shape="figure", position=pos, rotation=(0,0,heading), scale=scale, do=do, pose=pose)
             self.figures[key] = figure
         mesh = figure.mesh(pose, self.t, life, lit, do, coarse, wind=self.breeze(heading, scale))
@@ -496,6 +548,7 @@ class Stage:
         instance.joints = {k: instance.transform @ p+instance.position for k,p in mesh.joints.items()}
         return instance
 
+    @called(lambda s,a: s.fresh(a["place"]))
     def place(self, place, pos=(0,0,0), only=None, *, without=(), life=1, blinks=None, heading=0, scale=1, name=None, tag=0):
         """Add a picture turned into a place with `./run.sh agent bring PICTURE`, by its name. The camera that took it
         stands at (0, 0, eye) and looks along +y. `only` takes a thing out of it, or a list of them. The first
@@ -514,6 +567,7 @@ class Stage:
             one.position = one.transform @ shift+one.position
         return out
 
+    @called(lambda s,a: s.fresh(a["sculpture"]))
     def sculpt(self, sculpture, pos=(0,0,0), do=(), *, wear=None, pose=None, life=None, heading=0, scale=1, name=None, shadow=True, tag=0, color="#ffffff", **look):
         """Add a sculpture made with `./run.sh agent sculpt NAME`, by its name or as its dictionary. `do`, `pose` and
         `life` move its bones as in `bring`. `tag` can be a dictionary with one for each part. Returns its parts by name,
@@ -521,7 +575,7 @@ class Stage:
         a panel from a bone for the whole shot. Measurements and offset are in cm. Use made="stone" to carve all parts from stone."""
         from .sculpture import build, load
         made = load(sculpture) if isinstance(sculpture, str) else build(sculpture if "parts" in sculpture else {"parts": sculpture})
-        parts, places = made.at(self.t, do, pose, life, wind=self.breeze(heading, scale)); name = name or self.fresh(sculpture if isinstance(sculpture, str) else "sculpture", parts); out = {part: self.add(mesh, color, pos, scale, (0,0,heading), name=f"{name}.{part}", shadow=shadow, tag=tag.get(part, 0) if isinstance(tag, dict) else tag, **look) for part, mesh in parts.items()}
+        parts, places = made.at(self.t, do, pose, life, wind=self.breeze(heading, scale)); name = name or self.fresh(sculpture, parts); out = {part: self.add(mesh, color, pos, scale, (0,0,heading), name=f"{name}.{part}", shadow=shadow, tag=tag.get(part, 0) if isinstance(tag, dict) else tag, **look) for part, mesh in parts.items()}
         if wear is not None:
             from .cast.drape import worn
             air = self.breeze(heading,scale)
@@ -533,6 +587,7 @@ class Stage:
         for one in out.values(): one.joints = {k: one.transform @ p+one.position for k,p in places.items()}
         return out
 
+    @called(lambda s,a: s.fresh(a["model"]))
     def model(self, model, pos=(0,0,0), clip=None, *, shapes=None, pose=None, heading=0, scale=1, color="#ffffff",
               emission=0, name=None, shadow=True, tag=0, build=None, breaks=None, **look):
         """Add a model from a .glb, .gltf, .fbx, .obj, .stl or .ply file, by its path or by the name `./run.sh agent bring FILE` gave it. It
@@ -542,8 +597,9 @@ class Stage:
         each with the places of its `joints`."""
         from .models import load
         made, out = load(model), {}
+        moving = made.moving and clip!="none"
         parts, nodes = made.at(self.t, clip, shapes, pose)
-        name = name or self.fresh(re.sub(r"[^\w-]+", "-", Path(str(model)).stem), [parts[0][0]])
+        name = name or self.fresh(str(model), [parts[0][0]])
         many = np.ndim(pos) == 2
         turn = np.array([rotate(z=float(a)) for a in np.broadcast_to(heading, len(pos))]) if many else rotate(z=heading)
         turn = turn*(np.broadcast_to(np.asarray(scale, float), len(pos))[:, None, None] if many else np.asarray(scale, float))
@@ -556,12 +612,14 @@ class Stage:
                 self.meshes[key] = mesh; self.scene.objects.append(out[part]); continue
             one = out[part] = self.add(mesh, color, pos, name=f"{name}.{part}", shadow=shadow, tag=mark, emission=emission, **look)
             one.transform, one.position = turn @ M[:3, :3], turn @ M[:3, 3]+one.position
+        for one in out.values(): one.model,one.moving = True,moving
         if not many:
             joints = {k: turn @ W[:3, 3]+np.asarray(pos, float) for k, W in zip(made.nodes, nodes)}
             for one in out.values(): one.joints = joints
         self._pieces(name,len(self.scene.objects)-len(parts),build,breaks)
         return out
 
+    @called(lambda s,a: s.unnamed("text" if a.get("letters") else "item"))
     def text(self, text, pos=(0,0,0), size=1, font="Helvetica Neue Bold", *, depth=.12, bevel=.012, align="center",
              spacing=0, line=1.25, letters=False, heading=0, rot=(0,0,0), name=None, **look):
         """Stand solid letters in the scene, in any font on this computer by its name. `size` is the height of a capital
@@ -572,7 +630,7 @@ class Stage:
         settings, turn = dict(font=font, depth=depth, bevel=bevel, align=align, spacing=spacing, line=line), (*rot[:2], rot[2]+heading)
         if not letters:
             return self.add(solid(text, **settings), pos=pos, scale=size, rot=turn, name=name, **look)
-        name = name or f"text{len(self.meshes)}"
+        name = name or self.unnamed("text")
         out = []
         for k, (mesh, middle, char) in enumerate(singles(text, **settings)):
             one = self.add(mesh, pos=pos+rotate(*turn) @ middle*size, scale=size, rot=turn, name=f"{name}.{k}", **look)
@@ -619,6 +677,7 @@ class Stage:
         Cut a dress with wear={"length":98,"flare":17,"pleats":9}. For shoes give shoe, sole and heel in cm.
         Try wear="a long raincoat, too big, soaked" or {"like":"coat","wet":1,"made":"nylon"}. See describe wear raincoat.
         Give made={"weave":1.3,"stiff":.28,"weight":1.1} or {"like":"denim","wear":.6}. See describe fabric denim.
+        Folds settle from spare thread. In made, friction from 0 to 1 holds cloth against the layer below.
         Wrap a sleeve with wear={"panels":[{"around":["lowerarm_l","hand_l"],"gathers":[0.8]}]}. Use hang=1 for a straight fall.
         Hang a flat panel with wear={"panels":[{"path":[[-16,9,136],[16,9,136]],"length":80}]}. See describe wear mantle.
         Give outline rows [drop,left,right] in cm. Use sew={"right":"join"} and sew={"left":"join"} on two panels.
@@ -631,6 +690,7 @@ class Stage:
         Change one with except_={2: {"do":"wave"}, 5:False} (except in JSON). Focus on crowd.2."""
         import json
         from .crowd import company
+        if name=="crowd" and name in self.meshes: name += str(next(i for i in range(2,1000) if f"crowd{i}" not in self.meshes))
         if who is None and cast is None and getattr(self.scene,"world",{}).get("temperature",20)<9: who = "winter"
         options = dict(count=count,area=area,path=path,width=width,places=places,do=do,toward=toward,cast=cast,who=who,together=together,seed=seed)
         options["except"] = except_
@@ -641,7 +701,10 @@ class Stage:
             for k,one in zip(self.meshes,self.scene.objects):
                 if k==key: return one.position
             raise Problem("toward",f"Add {key} before the crowd")
+        self.aimed = self.aimed or self.view
         parts = crowd.draw(self.t,name,self.view.eye,np.eye(3)[None],np.zeros((1,3)),target,shadow,tag,fov=self.view.fov,pixels=getattr(self,"pixels",1080),aim=self.view.target)
+        if getattr(self.scene,"still",False):
+            self.scene.crowds = {**getattr(self.scene,"crowds",{}),name:(crowd,parts[0].whole[:crowd.present.sum()])}
         for i,part in enumerate(parts):
             key = part.known_as if i else name
             if key in self.meshes: raise ValueError(f"Duplicate object name {key}")
@@ -663,7 +726,7 @@ class Stage:
         lens = view(getattr(self,"lenses",{}),look.get("name") or len(self.meshes),rotate(*look.get("rot",())).T@np.subtract(self.view.eye,pos),self.view.fov,pixels)
         if hasattr(self.scene,"world"):
             style = {"hour":int(self.scene.world["hour"]),**(dict(like=style) if isinstance(style,str) else style)}
-        mesh = tower(height,width,depth,style,color,seed,tuple(self.meshes.items()),sign,stack,lens)
+        mesh = tower(height,width,depth,style,color,seed,self._wares(),sign,stack,lens)
         host = self.add(mesh,pos=pos,**look)
         first = len(self.scene.objects)
         hang(self.scene,host,self.t,next(reversed(self.meshes)))
@@ -671,8 +734,9 @@ class Stage:
         return host
 
     def car(self, pos=(0,0,0), color=None, *, kind="car", heading=0, along=None, curve=False, name=None, tag=0):
-        """A car, taxi, van or bus facing -Y. Along takes points after pos, reached over the shot.
-        It turns into the bends with curve=True. The lane stays free. Lamps come on with the city."""
+        """A car facing -Y. Its kind is car, taxi, hatch, sports, suv, estate, saloon, van, bus or a row of your own:
+        s.car(kind={"like":"saloon","length":5.2,"height":1.3,"lamps":"round"}). Describe car sports shows every field.
+        Along takes points after pos, reached over the shot. It turns into the bends with curve=True. The lane stays free. Lamps come on with the city."""
         from .traffic import motor, wheel
         from .ways import go, path, check
         road,metres = [pos],0
@@ -682,16 +746,23 @@ class Stage:
             road,far,_,_ = path(way,pos)
             pos,heading = go(way,pos,self.u,1)
             metres = self.u*far[-1]
-        color = color or ("#ffb52e" if kind=="taxi" else "#40546a")
-        self.add(motor(kind),color,pos,rot=(0,0,heading),name=name,tag=tag)
-        return wheel(self.scene,-1,kind,metres,road)
+        color = color or ("#f0a51e" if kind=="taxi" else "#40546a")
+        self.add(motor(kind,.22)[1],color,pos,rot=(0,0,heading),name=name,tag=tag)
+        self.scene.pixels = getattr(self,"pixels",1080)
+        key,first = next(reversed(self.meshes)),len(self.scene.objects)
+        car = wheel(self.scene,first-1,kind,metres,road,self.view.eye,self.view.fov)
+        for j,part in enumerate(self.scene.objects[first:]): self.meshes[f"{key}.part{j}"] = part.mesh
+        car.moving = along is not None
+        return car
 
-    def city(self, pos=(0,0,0), size=None, height=None, *, town=None, ground=None, seed=0, traffic=1, people=None, wet=None, snow=None, square=False, blocks=None, name=None, tag=0):
+    def city(self, pos=(0,0,0), size=None, height=None, *, town=None, ground=None, seed=0, bustle=None, traffic=None, people=None, wet=None, snow=None, square=False, blocks=None, name=None, tag=0):
         """s.land("fjord"); s.city(town="harbour")
         Try town={"like":"mine","trades":["IRON","SALT"]} or town={"reasons":{"kiln":[0,0]},"hall":"barn"}.
         Try town="neon" after s.world(hour=19,wet=1). Change density, trade, climate, wealth, above, technology, law and years.
-        People and traffic are shares of what is usual: 0 for nobody, 2 for twice as many.
+        The streets fill by themselves with what the hour and the shops bring. bustle=2 makes them twice as full, 0 empties them.
+        Set people or traffic alone to fix that share whatever the hour.
         Try rooms=[["tea","books"],"flat"] in town. For a shop of your own put {"name":"MASKS","goods":[["mask","wall"],["mask","shelf"]]} among them. Describe room masks, ware mask or laid shelf.
+        Homes, closed shops and other trades live between yours. Add only=True to the town for nothing but yours.
         Grade is the rise per metre of road out of town. Try .08. Give rooms from the street up or describe room workshop.
         Ground defaults to the last land. Give its name, the mesh or a function of x and y.
         Describe town harbour to copy the row, object city for fields and flow cart for traffic.
@@ -707,7 +778,7 @@ class Stage:
             else:
                 one = dict(zip(self.meshes,self.scene.objects))[key]
                 ground = one.mesh,tuple(one.position-pos),tuple(one.transform.ravel()),getattr(one,"studio_primitive",(None,))[0]=="terrain"
-                if hasattr(one.mesh,"axes") and self.view is getattr(self,"outlook",None):
+                if hasattr(one.mesh,"at") and hasattr(one.mesh,"positions") and self.view is getattr(self,"outlook",None):
                     centre = landing(*ground)+pos
                     extent = size or row(TOWNS,town).get("size",720 if town is None else 120)
                     a = np.arange(12)*np.pi/6
@@ -719,16 +790,18 @@ class Stage:
         if isinstance(town,dict) and "ground" in town: town = {k:v for k,v in town.items() if k!="ground"}
         pixels = getattr(self,"pixels",1080)
         lens = view(getattr(self,"lenses",{}),name or len(self.meshes),np.subtract(eye,pos),self.view.fov,pixels)
-        change = {k:v for k,v in dict(people=people,wet=wet,snow=snow).items() if v is not None}
+        self.aimed = self.aimed or self.view
+        change = {k:v for k,v in dict(bustle=bustle,people=people,wet=wet,snow=snow).items() if v is not None}
         if isinstance(town,dict) and "years" in town: change["years"] = town["years"]
         self.local.update(change)
         state = self._resolve() if change else self.world()
-        mesh = city(size,height,seed,traffic,wet,snow,square,blocks,town,ground,
-                    tuple(self.meshes.items()) if town or blocks else (),lens,state)
+        mesh = city(size,height,seed,traffic,wet,snow,square,blocks,town,ground,self._wares() if town or blocks else (),lens,state,
+                    self.scene.passage(name or f"item{len(self.meshes)}") if hasattr(self.scene,"passage") else None,bool(getattr(self.scene,"still",False)))
         if mesh.land: one.mesh = self.meshes[key] = mesh.land
         host = self.add(mesh,pos=pos,name=name,tag=tag)
         first = len(self.scene.objects)
-        drive(self.scene,host,self.t,next(reversed(self.meshes)),seed,self.view.eye,self.view.fov)
+        self.scene.pixels = pixels
+        drive(self.scene,host,self.t,next(reversed(self.meshes)),seed,self.view.eye,self.view.fov,pixels)
         # Keep names in draw order so a camera can focus on what comes after the city.
         for part in self.scene.objects[first:]:
             if part.known_as in self.meshes:
@@ -747,6 +820,37 @@ def opened(file, text, data, sites):
     return shot
 
 
+def hops(shot, between, check=None):
+    """The cuts between two moments. A move gets shorter when looked at for a shorter time, a cut does not."""
+    kept, views = shot.sites.get("lenses"), {}
+    shot.sites["lenses"] = {**(kept or {}), "still": True}                       # nothing is cut anew for these looks
+    def view(t):
+        if t not in views:
+            scene, v = shot.frame(t, still=True)
+            if check is not None:
+                check(scene)
+            way = np.subtract(v.target, v.eye)
+            views[t] = np.asarray(v.eye, float), way/max(np.linalg.norm(way), 1e-9), np.linalg.norm(way), v.fov, np.radians(getattr(v, "roll", 0))
+        return views[t]
+    def far(a, b):
+        (p, d, r, f, k), (q, e, s, g, l) = view(a), view(b)
+        return np.linalg.norm(p-q)/max(min(r, s), 1e-6)+np.linalg.norm(d-e)+abs(np.log(f/g))+2*abs(np.sin((k-l)/2))
+    def seek(a, b):
+        whole, lo, hi = far(a, b), a, b
+        if whole < .05:
+            return []
+        while lo < (m := (lo+hi)/2) < hi:
+            lo, hi = (lo, m) if far(lo, m) > far(m, hi) else (m, hi)
+            if far(lo, hi) < .7*whole:
+                return []
+        return [*(seek(a, lo) if lo-a > .01 else []), hi, *(seek(hi, b) if b-hi > .01 else [])]
+    try:
+        return seek(*between)
+    finally:
+        shot.sites.pop("lenses", None)
+        if kept is not None: shot.sites["lenses"] = kept
+
+
 class Script:
     interval = Shot.interval                     # a frame beside a cut is drawn from its own side only
 
@@ -755,15 +859,16 @@ class Script:
         if path in ("-", "<shot.py>"):
             file, filename = None, "<shot.py>"
             self.text = text or sys.stdin.buffer.read()
+            live.RAN.setdefault(sha256(self.text).digest(), None)
         else:
             file = Path(path).resolve(strict=text is None)
             if file.suffix != ".py":
                 raise ValueError("Pass a trusted .py shot")
             filename, self.name = str(file), file.stem
-            self.text = text or file.read_bytes()
+            self.text = live.script(file) if text is None else text
             if str(file.parent) not in sys.path:
                 sys.path.append(str(file.parent))       # a shot can import what lies beside it
-        if text is None: ran(file, self.text)
+        self.file = file
         module = {"__file__": filename, "__name__": "__shot__"}
         tree = ast.parse(self.text, filename)
         with redirect_stdout(sys.stderr):
@@ -771,10 +876,13 @@ class Script:
         self.build = module.get("build")
         # Only calls need extra samples for soft edges. A comment can say how to open the lens.
         calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)]
-        self.places = any(getattr(c.func, "attr", None) == "place" for c in calls)
+        self.calls = {c.func.attr for c in calls if isinstance(c.func, ast.Attribute)}
+        self.fields = {k.arg for c in calls for k in c.keywords}
+        self.places = "place" in self.calls
         self.soft = self.has_focus = any(k.arg == "focus" and not (isinstance(k.value, ast.Constant) and k.value.value in (None, False))
                                          for c in calls for k in c.keywords)
         self.sites = {}
+        self.known, self.plain, self.times, self.close = set(), (None, []), None, False      # the names that calls gave so far, see names() and seek()
         self.score = module.get("score")
         self.soundtrack = module.get("SOUNDTRACK")
         if sound:
@@ -784,13 +892,86 @@ class Script:
         self.data = dict(duration=module.get("DURATION", 4), aspect=module.get("ASPECT", "wide"))
         if not 0 < self.data["duration"] <= 3600 or self.data["aspect"] not in ("wide", "square", "portrait"):
             raise ValueError("Use 0 < DURATION <= 3600 and wide, square or portrait ASPECT")
+        if hand := module.get("HAND"):
+            self.data["hand"] = laid_out(hand)
         cuts = module.get("CUTS")
         if isinstance(cuts, (list, tuple)) and cuts and all(isinstance(at, (int, float)) for at in cuts):
             self.data["cuts"] = [{"at": float(at), "view": "camera"} for at in sorted(cuts) if 0 < at < self.data["duration"]]
         self.source, self.flights, self.pieces = self.shader(module), {}, {}
 
+    def in_film(self, focus):
+        """A shot can change even a focus that the camera sets itself."""
+        if focus:
+            want, chosen = focus
+            if chosen or "focus" not in self.fields:
+                self.lent = not chosen
+                self.data["focus"] = "auto" if want is True else want
+                self.soft = self.has_focus = bool(want)
+        return self
+
+    hops = hops
+
+    def find_cuts(self, check=None):
+        """Find where the camera hops from one view to another, unless the shot says."""
+        if "cuts" not in self.data:
+            end = self.data["duration"]
+            times = np.linspace(0, end, 2+int(end*4)).tolist()
+            spans = list(zip(times, times[1:]))
+            began = perf_counter()
+            look = partial(hops, self, check=check)
+            found = [look(spans[0])]                                       # whatever stands in the shot is here from now on
+            ready = perf_counter()
+            # Making it elsewhere too is worth that only when the looks still to come would take longer.
+            while (k := len(found)) < len(spans) and (k < 3 or (perf_counter()-ready)*(len(spans)-k)/(k-1) < 2*(ready-began)+.2):
+                found.append(look(spans[k]))
+            found += each(look, spans[k:])
+            self.data["cuts"] = [{"at": at, "view": "camera"} for some in found for at in some if 0 < at < end]
+
+    def play(self, stage, t):
+        """Run the shot on this stage. Only when a hand has changed something or somebody looks at it from the bench do its
+        calls go through a door."""
+        hand, look, told = self.data.get("hand"), self.data.get("look"), getattr(stage.meshes, "told", None)
+        if not hand and not look and told is None: return self.build(stage, t)
+        door = Door(stage, hand or {}, told, look, partial(self.names, stage, t))
+        for name in {n for n in door.left() if part_of(n)}-{part_of(name) for name in self.calls}: door.first(name)      # the shot never says anything about its light or its world
+        self.build(door, t)
+        self.known |= door._known
+        if hand and "handed" not in self.sites:
+            self.seek({n for n in door.left() if not among(n, self.known)}, t)
+            self.sites["handed"] = True
+
+    def names(self, stage, t):
+        """What the calls of the shot put on the stage at this moment is called when no hand has changed anything."""
+        if self.plain[0] != t:
+            other = Stage(t, self.data["duration"])
+            other.past, other.scene.still = lambda name: None, True
+            other.lenses, other.pixels = {**self.sites.get("lenses",{}), "still":True}, getattr(stage, "pixels", 1080)
+            door = Door(other)
+            self.build(door, t)
+            self.known |= door._known
+            self.plain = t, door._names
+        return self.plain[1]
+
+    def seek(self, left, t):
+        """Whether these names of a hand belong to something that comes at another moment. The shot is looked at a few times at most,
+        however long it is, and what it spells out itself needs no look."""
+        if not left: return
+        end = self.data["duration"]
+        if self.times is None: self.times, self.close = np.linspace(0, end, min(LOOKS, 2+int(2*end))).tolist(), 2+2*end <= LOOKS
+        for at in sorted(self.times, key=lambda at: abs(at-t)):
+            self.times.remove(at)
+            with suppress(Exception): self.names(None, at)       # a shot can be fine at one moment and not at another
+            if not (left := {n for n in left if not among(n, self.known)}): return
+        tree = ast.parse(self.text)
+        said = {n.value for one in tree.body if not (isinstance(one, (ast.Assign, ast.AnnAssign)) and "HAND" in (getattr(q, "id", "") for q in getattr(one, "targets", None) or [one.target]))
+                for n in ast.walk(one) if isinstance(n, ast.Constant) and isinstance(n.value, str) and any(c.isalpha() for c in n.value)}
+        for name in sorted(left):
+            head = name.removeprefix("objects.").split(".")[0]
+            if head in said or any(head.startswith(q) for q in said if len(q) > 1) or not self.close and re.fullmatch(r"(item|text)\d+", head): continue
+            unknown(name, self.known)
+
     def __reduce__(self):
-        return opened, (self.build.__globals__["__file__"], self.text, self.data, {k: v for k, v in self.sites.items() if k == "route"})
+        return opened, (self.build.__globals__["__file__"], self.text, self.data, {k: v for k, v in self.sites.items() if k in ("route","legs","settled","paths","passage","handed")})
 
     @staticmethod
     def shader(module):
@@ -798,7 +979,7 @@ class Script:
         hooks = ("COMMON", "SKY", "MOVE", "MATERIAL", "SURFACE", "POST")
         if not any(module.get(name) for name in hooks):
             return None
-        shader = CORE.read_text().replace("// CORE_NATURE", (CORE.parent / "Nature.metal").read_text())
+        shader = CORE.read_text().replace("// CORE_NATURE", (CORE.parent / "Nature.metal").read_text()).replace("// CORE_FOLDS", (CORE.parent / "Folds.metal").read_text())
         for name in hooks:
             body = module.get(name, "")
             if not body:
@@ -822,47 +1003,99 @@ class Script:
     def contacts(self):
         """Read the cast, drop paths and listening position once, only for automatic sound."""
         stage = Stage(0, self.data["duration"])
-        stage.recording = True
+        stage.recording,stage.past = True,lambda name: None
         stage.data = dict(self.data, objects={})
         stage.drops = dynamics.Drops(stage.data)
         stage.sculptures, stage.figures, stage.headings = {}, {}, {}
         with redirect_stdout(sys.stderr):
-            self.build(stage, 0)
+            self.play(stage, 0)
         stage.data["camera"] = vars(stage.view)
         stage.meshes.update(stage.figures)
         # Each cut may start a flight or go back to an ordinary camera.
         stage.flights = {"camera":lambda t: vars(self.frame(t)[1])}
         return stage
 
-    def frame(self, time, raw=False, *, calls=None, still=False):
+    def moment(self, who, time):
+        """Everybody at another time, only written down, and the wind."""
+        stage = Stage(time, self.data["duration"])
+        stage.past = lambda name: None
+        stage.lenses, stage.scene.still = {**self.sites.get("lenses",{}), "still": True}, True
+        stage.pixels = getattr(self,"piece_detail",None) or 1080
+        with redirect_stdout(sys.stderr):
+            self.play(stage, time)
+        return {k: o for k, o in zip(stage.meshes, stage.scene.objects) if o.mesh.__dict__.get("person")}, getattr(stage.scene, "wind", (0, 0))
+
+    def look(self, time):
+        """Where the camera is, and each town."""
+        calls = {}
+        scene,camera = self.frame(time, still=True, calls=calls)
+        return camera.eye,{k:(o.position-o.transform@o.mesh.origin,o.transform) for k,o in zip(calls,scene.objects) if hasattr(o.mesh,"pavement")}
+
+    def frame(self, time, raw=False, *, calls=None, still=False, aim=None):
         """The scene and the camera at a time. With `still` only the camera counts, and what is only written down is not made."""
         stage = Stage(time, self.data["duration"])
-        stage.scene.still = still
+        late = aim is None and "late" in self.sites
+        stage.scene.still = still or late
+        stage.past = lambda name: None if stage.scene.still else (Shown(self,together=True),name)
+        if not stage.scene.still:
+            from .lens import passage
+            stage.scene.passage = partial(passage, self)
         stage.lenses = self.sites.setdefault("lenses",{})
         stage.pixels = getattr(self,"piece_detail",None) or 1080
+        cut,built = dict(stage.lenses),dict(getattr(stage.lenses,"built",()))
+        if aim: stage.view = aim
         if calls is not None:
             stage.meshes = calls
         try:
             with redirect_stdout(sys.stderr):
-                self.build(stage, time)
+                self.play(stage, time)
                 if stage.unaimed:
                     for key,pos in stage.unaimed: stage.lenses[key] = np.subtract(stage.view.eye,pos),stage.pixels,stage.view.fov
-                    return self.frame(time,raw,calls=calls,still=still)
+                    return self.frame(time,raw,calls=calls,still=still,aim=aim)
+                if aim is None and (late or stage.aimed not in (None,stage.view) and not stage.flight):
+                    # The camera came after the town. Its cars go round the lens and its houses are cut for it, so build it once more,
+                    # and from the next time on only look for the camera first.
+                    self.sites["late"] = True
+                    for now,before in ((stage.lenses,cut),(getattr(stage.lenses,"built",{}),built)):
+                        now.clear()
+                        now.update(before)
+                    if calls is not None: calls.clear()
+                    return self.frame(time,raw,calls=calls,still=still,aim=stage.view)
+                from .grow import automatic
                 if not still: finish(stage.scene.objects,stage.meshes)
-                if not still and "route" not in self.sites and (any(hasattr(m,"grove") and not m.route or not self.data.get("cuts") and hasattr(m,"rule") for m in stage.meshes.values())
-                        or stage.covers or any(getattr(o,"floor",False) and getattr(o.material,"made",None) for o in stage.scene.objects)):
+                if not still and "route" not in self.sites and (any(hasattr(m,"grove") and any(m.plants) and not m.route or not self.data.get("cuts") and hasattr(m,"rule") for m in stage.meshes.values())
+                        or stage.covers or any(automatic(k,o) for k,o in zip(stage.meshes,stage.scene.objects))):
                     # Keep all feet fixed for the shot, including bends between the two ends.
                     eyes = []
                     for t in np.linspace(0,stage.duration,2+int(stage.duration*2)):
                         sample = Stage(t,stage.duration)
+                        sample.past = lambda name: None
                         # Only the eye is wanted here. Keep every town and hill as this frame cut it.
                         sample.lenses,sample.pixels,sample.scene.still = {**stage.lenses,"still":True},stage.pixels,True
-                        self.build(sample,t)
+                        self.play(sample,t)
                         eyes.append(tuple(sample.view.eye))
                         if sample.flight:
                             eyes.extend(map(tuple,[*sample.flight[0]["via"],sample.flight[0]["to"]]))
                             break
-                    self.sites["route"] = tuple(p for i,p in enumerate(eyes) if not i or p!=eyes[i-1])
+                    starts = [cut["at"] for cut in self.data.get("cuts",())] if not sample.flight else []
+                    when = np.linspace(0,stage.duration,2+int(stage.duration*2))
+                    first = {int(np.searchsorted(when,at)) for at in starts}
+                    keep = [i for i,p in enumerate(eyes) if not i or i in first or p!=eyes[i-1]]
+                    self.sites["route"] = tuple(eyes[i] for i in keep)
+                    self.sites["legs"] = tuple(k for k,i in enumerate(keep) if i and i in first)
+                if not still and "settled" not in self.sites and any(hasattr(m,"grove") and any(m.plants) for m in stage.meshes.values()):
+                    # What stands in one place all through the shot, whichever frame is drawn first.
+                    from .grow import places
+                    casts,paths = [],{name:[] for name,o in zip(stage.meshes,stage.scene.objects) if hasattr(o.mesh,"grove")}
+                    for t in (0,.3*stage.duration,.62*stage.duration,stage.duration):
+                        sample = Stage(t,stage.duration)
+                        sample.lenses,sample.pixels,sample.scene.still = {**stage.lenses,"still":True},stage.pixels,True
+                        self.play(sample,t)
+                        casts.append({(name,row.tobytes()) for name,o in zip(sample.meshes,sample.scene.objects) for row in places(o)})
+                        for name,o in zip(sample.meshes,sample.scene.objects):
+                            if name in paths: paths[name].append((tuple(sample.view.eye),places(o)))
+                    self.sites["settled"] = set.intersection(*casts)
+                    self.sites["paths"] = {name:path for name,path in paths.items() if len(path)==4 and any(not np.array_equal(path[0][1],q[1]) for q in path)}
                 if not self.data.get("cuts"): stage.scene.plant_eyes = self.sites.get("route")
                 if not still and hasattr(stage.scene,"drivers"):
                     from .traffic import reserve
@@ -882,7 +1115,8 @@ class Script:
                     if lo not in self.flights:
                         def sample(t):
                             other = Stage(t, self.data["duration"])
-                            self.build(other, t)
+                            other.past = lambda name: None
+                            self.play(other, t)
                             if not other.flight:
                                 raise ValueError("Call s.fly throughout this cut")
                             return other.scene, other.meshes, other.flight[0]["subject"]
@@ -894,6 +1128,9 @@ class Script:
                 if stage.scene.actions:
                     from .pieces import apply
                     apply(self,stage.scene,stage.view)
+                own = stage.sharp or getattr(stage.scene, "focus_m", None) is not None
+                if "focus" in self.data and not self.data.get("look") and not (own and getattr(self, "lent", False)):
+                    stage.camera(**vars(stage.view), focus=self.data["focus"])
                 stage.focused()
         except Exception as problem:
             problem.second = round(float(time), 4)           # a shot can be fine at one moment and not at another

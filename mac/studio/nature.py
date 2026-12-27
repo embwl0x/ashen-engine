@@ -7,9 +7,15 @@ import numpy as np
 from ashen_core import Mesh
 
 
+def _color(value):
+    if isinstance(value,str): return value
+    from .glb import eight, srgb
+    return "#"+eight(srgb(value)).tobytes().hex()
+
+
 def _surface(color, **kw):
     from .scene import Surface
-    return Surface(color, **kw)
+    return Surface(_color(color), **kw)
 
 
 def _glow(*a, **kw):
@@ -70,7 +76,8 @@ EMPTY_CORNERS.flags.writeable = False
 # JSON schema blocks imported by schema.py (one mechanism per class).
 _NUM = {"type": "number"}
 _POS = {"type": "number", "minimum": 0}
-_COL = {"anyOf": [{"type": "string", "pattern": "^#[a-fA-F0-9]{3,6}$"}, {"type": "array", "items": _POS, "minItems": 3, "maxItems": 3}]}
+_COL = {"anyOf": [{"type": "string", "pattern": "^#(?:[a-fA-F0-9]{3}){1,2}$"}, {"type": "array", "items": _POS, "minItems": 3, "maxItems": 3}],
+        "description": "Give a colour like #acf, #aaccee or three nonnegative linear RGB numbers"}
 _XYZ = {"type": "array", "items": _NUM, "minItems": 3, "maxItems": 3}
 _XY = {"type": "array", "items": _NUM, "minItems": 2, "maxItems": 2}
 VOLUME_SPEC = {"type": "object", "properties": {
@@ -133,7 +140,7 @@ def water_sheet(reach=3200.):
         nrm = np.vstack((nrm, np.repeat(nrm[-1:], pad, axis=0)))
     pts.flags.writeable = nrm.flags.writeable = idx.flags.writeable = False
     m = Mesh(pts, nrm)
-    m.corners = idx
+    m.corners, m.wave_surface = idx, True
     return m
 
 
@@ -178,6 +185,18 @@ def water_surface(x, y, t, water):
         dzy += s * ky_d
     n = np.array([-dzx, -dzy, 1.], float)
     return z, n / max(1e-6, float(np.linalg.norm(n)))
+
+
+def add_falls(scene, t, falls, turns, places):
+    """Give each ledge its sheet of water, both to see and to hear."""
+    for fall in falls:
+        x, y, _ = fall["flow"]
+        across = np.array([-y, x, 0.])/np.hypot(x, y)
+        for turn, at in zip(turns, places):
+            width, height = np.linalg.norm(turn @ across), np.linalg.norm(turn[:, 2])
+            # The time to fall grows as the square root of the drop.
+            flow = turn @ fall["flow"]/np.sqrt(height)
+            add_volume(scene, t, "falls", size=(width, width, height), **dict(fall, pos=turn @ fall["pos"]+at, flow=flow))
 
 
 def add_volume(scene, t, kind=None, pos=(0, 0, 0), size=1., *, like=None, radius=None, height=None,
@@ -228,6 +247,8 @@ def add_volume(scene, t, kind=None, pos=(0, 0, 0), size=1., *, like=None, radius
     drop_q = round(min(1., max(0., float(row["drop"]))) * 63.)
     packed_shape = -g_val if is_slab else float(hug_q + (wisp_q << 5) + (lip_q << 10) + (drop_q << 16)) + g_val
     packed_seed = float(int(seed) % 1024) + soot_k
+    if drop_q and not is_slab and sig_v>0:
+        st.setdefault("falls",[]).append((np.asarray(pos)+axis*(.5*v_height/np.linalg.norm(axis)),drop_q/63))
     st["vols"].append(np.array([(*pos, r_base), (*axis, v_height), (sig_v, temp, v_spread, packed_seed), (*albedo, packed_shape)], "f4"))
 
     pwr0 = float(row["power"]) if row["power"] else (12. if temp > .05 and base_name is None else 0.)
@@ -238,7 +259,7 @@ def add_volume(scene, t, kind=None, pos=(0, 0, 0), size=1., *, like=None, radius
         flick = 1. + .11 * math.sin(7.3 * t + s1) + .07 * math.sin(13.7 * t + s2) + .04 * math.sin(22.9 * t + s3)
         sway = r_base * .07 * np.array([math.sin(5.1 * t + s2), math.cos(6.3 * t + s1), .4 * math.sin(9.1 * t + s3)])
         up = axis / max(float(np.linalg.norm(axis)), 1e-6)
-        f_col = row["fire_color"]
+        f_col = _color(row["fire_color"])
         lamps.append(_glow(pos + up * (.24 * v_height if soot_k > .7 else .20 * v_height) + sway, f_col, emit_power * flick, min(9.5, max(.16, .65 * r_base)), air=.12))
         if soot_k > .7 and len(lamps) < 64:
             lamps.append(_glow(pos + up * (.48 * v_height) + sway * 1.4, f_col, .38 * emit_power * flick, min(9.5, max(.32, 1.15 * r_base)), air=.38))
@@ -343,7 +364,9 @@ def add_weather(scene, t, kind=None, amount=None, *, like=None, fall=None, size=
     # Synchronise into scene.world when a preset implies rain/snow/wetness, without duplicating state.
     w = getattr(scene, "world", None)
     rain_world = float(w.get("rain", 0.)) if w else 0.
-    amt = (1. if amount is None else float(amount)) if (base_name is not None or fall is not None or velocity is not None or color is not None) else max(rain_world, 1.)
+    if amount is None:
+        amount = 1. if any(v is not None for v in (base_name, fall, velocity, color)) else max(rain_world, 1.)
+    amt = float(amount)
     if base_name in ("snow", "blizzard"):
         _ensure_world(scene, temperature=-4., snow=max(float((w or {}).get("snow", 0.)), min(1.5, amt * (.95 if base_name == "snow" else 1.35))),
                       rain=max(rain_world, amt * (.8 if base_name == "snow" else 1.3)))
@@ -356,8 +379,6 @@ def add_weather(scene, t, kind=None, amount=None, *, like=None, fall=None, size=
     rgb = _surface(row["color"]).linear_rgb() if isinstance(row["color"], str) else tuple(float(x) for x in row["color"])
     vel = tuple(float(x) for x in row["velocity"])
     pud = float(row["puddles"]) * min(1.35, max(amt, 0.) ** .8)
-    if pud > .05 and scene.reflection_z is None:
-        scene.reflection_z = 0.0
     _state(scene)["weather"] = dict(
         fall=max(0., fall_v), size=max(.0003, float(row["size"])), streak=max(0., float(row["streak"])),
         flutter=max(0., float(row["flutter"])), vel=vel, color=rgb, glow=max(0., float(row["glow"])),
@@ -439,6 +460,10 @@ def _sample_bathymetry(scene, z0, cx, cy, water):
     return _depths([obj.mesh.positions for obj in cands], sig, lambda: _depth_grid(cands, z0, ox, oy, span, water))
 
 
+def coast(x):
+    return 1.8 * np.sin(x * .045) + .9 * np.sin(x * .11 + 1.3)
+
+
 def _depth_grid(cands, z0, ox, oy, span, water):
     inv = 31. / span
     xs = np.linspace(ox, ox + span, 32)
@@ -446,8 +471,7 @@ def _depth_grid(cands, z0, ox, oy, span, water):
     gx, gy = np.meshgrid(xs, ys, indexing="xy")
     # Default depth: gentle coastal slope if shore= was given without ground, else deep open water.
     if water["shore"] is not None:
-        coast = 1.8 * np.sin(gx * .045) + .9 * np.sin(gx * .11 + 1.3)
-        u_sea = (gy - water["shore"]) - coast
+        u_sea = (gy - water["shore"]) - coast(gx)
         z_bed = np.where(u_sea >= 0., z0 - water["slope"] * u_sea, z0 - water["slope"] * u_sea * .82)
         depth = (z0 - z_bed).astype("f4")
         default_d = 18.
@@ -678,6 +702,11 @@ def seen(scene, camera):
                 lamps.append(_glow((bdir[0] * 180., bdir[1] * 180., max(65., bdir[2] * 260.)), "#cfe2ff", 85000. * flash, 8.5, air=.08))
                 scene.lamps = lamps
 
+    if wx and wx["puddles"] > .05 and scene.reflection_z is None:
+        # Pools stand level with the floor, so one mirrored view shows what is in all of them. Rays find it in those higher up.
+        floor = next((o for o in scene.objects if getattr(o, "floor", False)), None)
+        if floor is not None: scene.reflection_z = float(floor.position[2]+(floor.mesh.positions @ floor.transform[2]).max())
+
     if snow_w > .05:
         _add_roof_snow_caps(scene, snow_w)
     bathy_pack = None
@@ -848,14 +877,18 @@ def stage_volume(self, kind=None, pos=(0, 0, 0), size=1., *, like=None, radius=N
     return None
 
 
-def stage_water(self, kind=None, z=0., size=120, color=None, *, like=None, waves=None, chop=None,
+def stage_water(self, kind=None, z=None, size=None, color=None, *, like=None, waves=None, chop=None,
                 gravity=None, shore=None, slope=None, width=None, flow=None, wakes=(), ripples=(),
                 roughness=None, metallic=None, foam=None, clarity=None, tag=0, name=None, **kwargs):
     """GPU ocean, lake, river, storm sea or shore waves at z, or a flat mirror floor when roughness >= 0.1 or tag != 0.
     Reads wind from s.world() and ground depth from scene meshes so surf breaks in sections and parts around rocks.
     Describe water storm or describe water shore for a row."""
     if isinstance(kind, (int, float)):
+        if z is not None:
+            color, size = color if size is None else size, z
         z, kind = float(kind), None
+    if z is None: z = 0.
+    if size is None: size = 120
     wants_gpu = (isinstance(kind, (str, dict)) or like is not None or
                  any(v is not None for v in (waves, chop, gravity, shore, slope, width, flow, foam, clarity)) or
                  bool(wakes or ripples) or
@@ -863,14 +896,14 @@ def stage_water(self, kind=None, z=0., size=120, color=None, *, like=None, waves
                   (self.climate is not None or self.sky.get("time") is not None or self.sky.get("sun") is not None or bool(self.covers))))
     if not wants_gpu:
         self.scene.reflection_z = float(z)
-        return self.add("box", color or "#072439", (0, 0, float(z) - .05), (size, size, .05),
+        return self.add("box", _color(color if color is not None else "#072439"), (0, 0, float(z) - .05), (size, size, .05),
                         reflection=1, shadow=False, roughness=roughness if roughness is not None else .55,
                         metallic=metallic or 0, tag=tag, name=name, **kwargs)
     mesh, surf = add_water(self.scene, self.t, kind, z, like=like, waves=waves, chop=chop, gravity=gravity,
                            shore=shore, slope=slope, width=width, flow=flow, wakes=wakes, ripples=ripples,
                            color=color, roughness=roughness, metallic=metallic, foam=foam, clarity=clarity)
     inst = self.swarm(mesh, [(0., 0., float(z))], color=surf.color, roughness=surf.roughness, metallic=surf.metallic,
-                      reflection=1., shadow=False, tag=tag, data=[(0., 0., 0., -14.)], name=name)
+                      reflection=1., shadow=False, tag=tag, name=name)
     inst._nature_tag = "water"
     return inst
 
@@ -891,6 +924,9 @@ def stage_weather(self, kind=None, amount=None, *, like=None, fall=None, size=No
                 lightning=lightning, seed=seed)
 
 
+stage_volume.called = "volume"                               # it puts nothing among the objects
+
+
 def apply_json(scene, p, t):
     """Apply JSON volumes, water and weather sections onto a Core Scene."""
     if "water" in p:
@@ -899,8 +935,8 @@ def apply_json(scene, p, t):
         mesh, surf = add_water(scene, t, w)
         z0 = _state(scene)["water"]["z"]
         inst = Swarm(mesh, [(0., 0., z0)], color=surf.color, roughness=surf.roughness, metallic=surf.metallic,
-                     reflection=1., shadow=False, data=[(0., 0., 0., -14.)])
-        inst._nature_tag = "water"
+                     reflection=1., shadow=False)
+        inst._nature_tag, inst.owner = "water", "$.water"
         scene.objects.append(inst)
     for item in (p.get("volumes") or {}).values():
         add_volume(scene, t, item)

@@ -1,4 +1,4 @@
-# Ashen Engine for Apple Silicon · Studio Director
+# Ashen Engine for Apple Silicon
 
 Start with `AGENTS.md` for an agent or `ONBOARDING.md` for manual setup. This folder is already the extracted engine. Check the prerequisites in step 1, then go to step 3.
 

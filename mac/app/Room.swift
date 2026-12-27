@@ -27,14 +27,18 @@ final class Dusk: NSView {
 }
 
 /// The window: the picture, what floats over it, and what follows from what the engine makes.
-final class Room: NSView {
+final class Room: NSView, NSMenuItemValidation {
     private let library = Library(), stage = Stage(), strip = Strip(), looks = Looks()
     private var plate: NSView!, name: Float<Name>!, status: Float<Status>!, actions: Float<Actions>!, bubble: Float<Bubble>!
     private var pointed: Float<Pointed>?, welcome: Float<Welcome>?
+    private let drawer = Drawer()
+    private var opening: Float<DrawerView>?, keys: Any?          // what can be opened, while somebody chooses
     private let spot = CALayer(), dusk = Dusk()
-    private var bubbleX: NSLayoutConstraint!, statusUp: NSLayoutConstraint!, statusDown: NSLayoutConstraint!
+    private var bubbleX: NSLayoutConstraint!, nameLeft: NSLayoutConstraint!, statusRight: NSLayoutConstraint!, statusUp: NSLayoutConstraint!, statusDown: NSLayoutConstraint!
 
-    private var works: [Work] = [], runs: [Running] = [], films: [Drawing] = []
+    private var works: [Work] = [], aside: [Work] = [], far = 0, others = false          // aside: what other worktrees made, and whether it lies open
+    private var bench: Bench?, sides: [NSView] = [], before: (path: String, following: Bool, playing: Bool, beside: Take?)?
+    private var runs: [Running] = [], films: [Drawing] = []
     private enum On: Equatable { case nothing, take(String), live(String) }
     private var on = On.nothing, take: Take?, beside: Take?
     private var news: Float<News>?, fresh: URL?, stop: () -> Void = {}                                          // the update and what it brought
@@ -43,6 +47,10 @@ final class Room: NSView {
     private var copiedFor: String?                     // the folder whose line was copied
     private var following = true { didSet { if looks.live != following { looks.live = following }; if following { looks.waiting = false } } }
     private let finer = Closer()
+    private var maker: Engine.Maker?, opened = 0             // who draws the first picture of a scene, and how many things were opened
+    private let notes = DispatchQueue(label: "ashen.notes", qos: .userInitiated)
+    private let plain = UndoManager()
+    var undo: UndoManager { bench?.draft?.undo ?? plain }          // each shot has its own way back
     private var look: DispatchWorkItem?, asked: Closer.Ask?, quiet: DispatchWorkItem?
     private var piece: String?, pictured = 0.0
     private var arrived = Date.distantPast, next: Timer?, until = Date.distantPast
@@ -55,6 +63,8 @@ final class Room: NSView {
         super.init(frame: frame)
         wantsLayer = true
         addSubview(stage)
+        stage.menu = NSMenu()                                                    // on a right-click
+        stage.menu?.addItem(withTitle: "Show in Finder", action: #selector(finder), keyEquivalent: "").target = self
         addSubview(dusk)
         plate = Room.plate(strip)
         name = Float(rootView: Name(face: looks)); status = Float(rootView: Status(face: looks))
@@ -65,13 +75,15 @@ final class Room: NSView {
         statusDown = status.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12)
         bubbleX = bubble.centerXAnchor.constraint(equalTo: leadingAnchor, constant: 200)
         bubbleX.priority = .defaultHigh
+        nameLeft = name.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 26)
+        statusRight = status.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12)
         NSLayoutConstraint.activate([
             plate.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12), plate.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             plate.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12), plate.heightAnchor.constraint(equalToConstant: Strip.high+14),
-            name.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 26), name.bottomAnchor.constraint(equalTo: plate.topAnchor, constant: -10),
+            nameLeft, name.bottomAnchor.constraint(equalTo: plate.topAnchor, constant: -10),
             name.trailingAnchor.constraint(lessThanOrEqualTo: status.leadingAnchor, constant: -12),
             actions.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12), actions.topAnchor.constraint(equalTo: topAnchor, constant: 10),
-            status.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12), statusDown,
+            statusRight, statusDown,
             bubble.bottomAnchor.constraint(equalTo: name.topAnchor, constant: -4), bubbleX,
             bubble.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12), bubble.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
         ])
@@ -108,21 +120,24 @@ final class Room: NSView {
         return old
     }
 
-    override func layout() { super.layout(); stage.frame = bounds; dusk.frame = CGRect(x: 0, y: max(0, bounds.height-300), width: bounds.width, height: min(300, bounds.height)) }
+    override func layout() { fitBench(); super.layout(); stage.frame = bounds; dusk.frame = CGRect(x: 0, y: max(0, bounds.height-300), width: bounds.width, height: min(300, bounds.height)) }
 
     private func wire() {
-        library.changed = { [weak self] works, new in self?.changed(works, new) }
-        library.live = { [weak self] runs, films in self?.live(runs, films) }
+        library.changed = { [weak self] works, aside, new in self?.changed(works, aside, new) }
+        library.live = { [weak self] runs, films, far in self?.live(runs, films, far) }
         stage.pointed = { [weak self] spot, p in self?.point(spot, p) }
-        stage.framed = { [weak self] in self?.settle(); self?.nearer() }
+        stage.framed = { [weak self] in self?.settle(); self?.nearer(); self?.moment() }
+        stage.turned = { [weak self] x, y in self?.bench?.turn(x*0.35, y*0.3) }
+        stage.neared = { [weak self] by in self?.bench?.closer(by) }
         library.taken = { [weak self] in self?.taken() }
         library.edited = { [weak self] name in self?.edited(name) }
         stage.finished = { [weak self] in self?.looks.playing = false; self?.strip.set(time: 0) }
         strip.picked = { [weak self] take, both in
             guard let self else { return }
-            if both || (self.beside != nil && take.path != self.take?.path) { self.lay(beside: take) } else { self.choose(take) }
+            if self.bench == nil, both || (self.beside != nil && take.path != self.take?.path) { self.lay(beside: take) } else { self.choose(take) }
         }
         strip.growing = { [weak self] g in self?.unpoint(); self?.following = true; self?.watch(g.id) }
+        strip.toggled = { [weak self] in self?.showOthers() }
         strip.scrub = { [weak self] t, kind in self?.scrub(t, kind) }
         strip.hovered = { [weak self] h in
             guard let self, self.looks.hover?.0 != h?.0 || self.looks.hover?.1 != h?.1 else { return }
@@ -132,6 +147,10 @@ final class Room: NSView {
         looks.mute = { [weak self] in self?.mute() }
         looks.compare = { [weak self] in self?.compare() }
         looks.newest = { [weak self] in self?.newest() }
+        looks.change = { [weak self] in self?.adjust() }
+        looks.keep = { [weak self] in self?.keep() }
+        looks.undo = { [weak self] in self?.undo.undo() }
+        looks.redo = { [weak self] in self?.undo.redo() }
         looks.choose = { [weak self] in self?.chooseFolder() }
         looks.copy = { [weak self] in Room.copy(Words.invite(self?.looks.folder)) }
         looks.settle = { [weak self] in self?.setUp() }
@@ -139,28 +158,166 @@ final class Room: NSView {
         looks.accept = { [weak self] in self?.accept() }
         looks.send = { [weak self] in self?.send() }
         looks.drop = { [weak self] in self?.leave() }
+        looks.open = { [weak self] in self?.showDrawer() }
+        drawer.choose = { [weak self] in self?.chooseFile() }
+        drawer.close = { [weak self] in self?.closeDrawer() }
+        drawer.open = { [weak self] item in
+            guard let self else { return }
+            if item.kind == .folder { self.drawer.enter(item.id); return }
+            self.closeDrawer()
+            self.open(file: item.id)
+        }
     }
 
     // The folder.
 
-    func open(_ folder: String?) {
-        guard let folder else { empty(true); search(); return }
+    /// Begin with the Ashen the person chose and with the folder that is watched, when that is another one.
+    func open(watching folder: String?) {
+        looks.folder = Folder.engine
+        if looks.folder == nil { empty(true); search() }
+        if let folder = folder ?? looks.folder { follow(folder) } else { Folder.watched = nil }
+    }
+
+    /// The person says that this is their Ashen. Its engine is the one that runs from now on.
+    private func use(_ folder: String) {
         let home = Folder.main(of: folder)
-        Folder.last = home
+        Folder.chosen = home
         looks.folder = home
+        follow(folder)
+    }
+
+    /// Show what is made in an Ashen folder.
+    private func follow(_ folder: String) {
+        Folder.watched = Folder.main(of: folder)
+        leaveBench()
         on = .nothing; take = nil; following = true
-        library.open(home)
+        library.open(folder)
     }
 
     @objc func chooseFolder() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true; panel.canChooseFiles = false
         panel.prompt = "Watch"
-        panel.message = "Choose the folder where Ashen lives. It is the one with run.sh in it."
+        panel.message = "Choose the folder where Ashen lives. It is the one with run.sh in it. The app works with the engine in it from then on."
         panel.beginSheetModal(for: window!) { [weak self] answer in
             guard answer == .OK, let path = panel.url?.path else { return }
             guard let self, Folder.isEngine(path) else { self?.say("That folder has no Ashen in it"); return }
-            if self.looks.folder == nil, Engine.packed != nil, let one = Engine.there(path) { self.found([one]+self.looks.here.filter { $0.folder != one.folder }) } else { self.stage.clear(); self.open(path) }
+            if self.looks.folder == nil, Engine.packed != nil, let one = Engine.there(path), !Engine.isCurrent(one.folder) {
+                self.looks.here = [one]+self.looks.here.filter { $0.folder != one.folder }
+            } else { self.stage.clear(); self.use(path) }
+        }
+    }
+
+    @objc func chooseFile() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.allowedContentTypes = [.movie, .image, .pythonScript, .json]
+        panel.prompt = "Open"
+        panel.message = "Choose a movie, a picture or a scene, or a folder to see everything in it."
+        panel.beginSheetModal(for: window!) { [weak self] answer in
+            if answer == .OK, let path = panel.url?.path { panel.orderOut(nil); self?.open(file: path) }
+        }
+    }
+
+    // What can be opened lies over the room until somebody takes something or goes back.
+
+    /// ⌘O shows what is here and in the folders somebody opened. A second time it asks the Mac.
+    @objc func showDrawer() {
+        guard looks.step == nil else { return }
+        guard opening == nil, Folder.watched != nil else { chooseFile(); return }
+        unpoint()
+        if looks.playing { playPause() }
+        drawer.set(works, aside)
+        drawer.refresh()
+        let view = Float(rootView: DrawerView(drawer: drawer))
+        view.solid = true; view.sizingOptions = []
+        view.frame = bounds; view.autoresizingMask = [.width, .height]
+        opening = view
+        addSubview(view)
+        view.alphaValue = 0
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.2; view.animator().alphaValue = 1 }
+        window?.standardWindowButton(.closeButton)?.superview?.animator().alphaValue = 1
+        keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, event.window === self.window, self.window?.attachedSheet == nil, event.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return event }
+            return self.drawer.press(event.keyCode) ? nil : event
+        }
+    }
+    private func closeDrawer() {
+        guard let view = opening else { return }
+        opening = nil
+        if let keys { NSEvent.removeMonitor(keys) }
+        keys = nil
+        NSAnimationContext.runAnimationGroup({ $0.duration = 0.18; view.animator().alphaValue = 0 }, completionHandler: { view.removeFromSuperview() })
+        window?.makeFirstResponder(stage)
+        chrome(true)
+    }
+
+    /// Whatever somebody names: an Ashen folder is watched, a take, a film or a movie is shown, any other folder shows what is
+    /// in it, and a scene gets its first picture. When more than one is named, the last one counts.
+    func open(file path: String) {
+        maker?.stop(); maker = nil
+        opened += 1
+        let mine = opened
+        library.find(path) { [weak self] path, what in
+            guard let self, mine == self.opened else { return }
+            switch what {
+            case .gone: self.say("That is not there any more")
+            case .engine: self.stage.clear(); self.follow(path)
+            case .undrawn: self.say("This film has not been drawn yet. Ask your agent for it")
+            case .nothing: self.say("Ashen cannot open that")
+            case .scene: self.closeDrawer(); self.draw(scene: path)
+            case .folder:
+                if self.opening == nil { self.showDrawer() }
+                self.drawer.show(path)
+            case .take(let take):
+                self.closeDrawer()
+                self.empty(false)
+                self.choose(take)
+            }
+        }
+    }
+
+    private func draw(scene path: String) {
+        guard let folder = Folder.engine(for: path) else { say("Set up Ashen first. Then it can draw this scene"); return }
+        guard !path.lowercased().hasSuffix(".py") || Closer.able(folder, bench: true) else { say("The engine here is an older one. Update it, then it can draw this scene"); return }          // and would not ask
+        let name = (path as NSString).lastPathComponent
+        looks.said = "Drawing \(name)… Press Escape to stop"
+        maker = Engine.Maker(path, in: folder) { [weak self] made in
+            guard let self else { return }
+            self.maker = nil
+            self.looks.said = nil
+            switch made {
+            case .success(let take): self.open(file: take)
+            case .failure(let ask as Engine.Asks): self.allow(ask.files, in: folder) { [weak self] yes in if yes { self?.draw(scene: path) } }
+            case .failure(let error): self.sorry("“\(name)” could not be drawn", error.localizedDescription)
+            }
+        }
+    }
+    private func sorry(_ title: String, _ why: String) {
+        guard let window else { return }
+        let sorry = NSAlert()
+        sorry.messageText = title
+        sorry.informativeText = why
+        sorry.beginSheetModal(for: window)
+    }
+
+    /// Python runs only when the person said yes to this very program. Each is read once, and that is what the question, the
+    /// yes and the engine are about.
+    private func allow(_ files: [String], in folder: String, _ then: @escaping (Bool) -> Void) {
+        let mine = opened
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let read = files.map(Engine.script), scripts = read.compactMap { $0 }, strange = scripts.filter { !Engine.isAllowed($0, in: folder) }
+            DispatchQueue.main.async {
+                guard let self, let window = self.window, mine == self.opened else { return then(false) }
+                guard scripts.count == files.count else { self.say("A program of this scene cannot be read"); return then(false) }
+                guard !strange.isEmpty else { return then(true) }
+                let ask = NSAlert()
+                ask.messageText = strange.count == 1 ? "Run “\((strange[0].path as NSString).lastPathComponent)”?" : "Run \(strange.count) Python files?"
+                ask.informativeText = "This scene needs Python that has not run on this Mac yet, or that was changed or moved since. A program can read and change your files. Run it only when you know who wrote it.\n\n"+strange.prefix(6).map { ($0.path as NSString).abbreviatingWithTildeInPath }.joined(separator: "\n")+(strange.count > 6 ? "\nand \(strange.count-6) more" : "")
+                ask.addButton(withTitle: "Run It").keyEquivalent = ""
+                ask.addButton(withTitle: "Don’t Run").keyEquivalent = "\u{1b}"
+                ask.beginSheetModal(for: window) { then($0 == .alertFirstButtonReturn && Engine.allow(strange, in: folder)) }
+            }
         }
     }
 
@@ -173,22 +330,18 @@ final class Room: NSView {
             DispatchQueue.main.async { [self] in
                 looks.looking = false
                 guard looks.folder == nil, !looks.settling else { return }
-                found(here)
+                looks.here = here
             }
         }
     }
 
-    /// The first one is used at once when there is nothing to bring. Otherwise the person decides.
-    private func found(_ here: [Engine.Here]) {
-        if let one = here.first, Engine.isOurs(one.folder), !Engine.isBehind(one.folder) { open(one.folder) } else { looks.here = here }
-    }
-
     /// Use an Ashen that is here already, and first bring it up to date.
     private func adopt(_ folder: String) {
+        if Engine.isCurrent(folder) { use(folder); return }
         looks.step = .engine
         card()
         adopts = Folder.main(of: folder); renews = true
-        open(folder)
+        use(folder)
     }
 
     /// Put down the engine the app carries and draw the first film with it. `why` says why an Ashen that is here was left as it is.
@@ -201,7 +354,7 @@ final class Room: NSView {
                 switch made {
                 case .success(let folder):
                     if let why { done("\(why) a new one is in \((folder as NSString).abbreviatingWithTildeInPath).", title: "A new Ashen is ready") }
-                    open(folder)
+                    use(folder)
                     Engine.first(in: folder) { [weak self] well in
                         self?.looks.settling = false
                         if !well { self?.say("The first film did not finish. Ask your agent for one") }
@@ -218,7 +371,7 @@ final class Room: NSView {
     /// The next thing worth doing: the line for the agent while there is only the first film.
     private func suggest() {
         let folder = looks.folder
-        let next: Offer? = held ? .wait : folder.map { Engine.isBehind($0) && !Engine.isOurs($0) } == true ? .renew : Engine.packed != nil && works.count == 1 && works[0].takes.count == 1 && folder != copiedFor ? .ask : nil
+        let next: Offer? = held ? .wait : folder == nil && Folder.watched != nil ? .use : folder.map { Engine.isBehind($0) && !Engine.isOurs($0) } == true ? .renew : Engine.packed != nil && works.count == 1 && works[0].takes.count == 1 && folder != copiedFor ? .ask : nil
         if looks.offer != next { looks.offer = next }
         proceed()
     }
@@ -226,12 +379,13 @@ final class Room: NSView {
     private func accept() {
         if looks.sent == .waits, let line = sent.last?.line { Room.copy(line); say("Copied. Paste it to your agent"); return }
         if looks.sent != nil { return }
+        if looks.offer == .use, let one = Folder.watched { use(one); return }
         guard let folder = looks.folder else { return }
         switch looks.offer {
         case .ask: copyInvite(); copiedFor = folder; suggest()
         case .wait: looks.step = .waiting; card()
         case .renew: adopts = folder; spared = nil; proceed()
-        case nil: break
+        case .use, nil: break
         }
     }
 
@@ -252,9 +406,9 @@ final class Room: NSView {
     }
 
     func lookForUpdate() {
-        guard looks.step == nil, fresh == nil, !unasked, !looks.settling, pointed == nil else { return }
+        guard looks.step == nil, fresh == nil, !unasked, !looks.settling, pointed == nil, bench == nil else { return }
         Update.look { [weak self] found in
-            guard let self, self.looks.step == nil, self.pointed == nil, case .newer(let newest) = found else { return }
+            guard let self, self.looks.step == nil, self.pointed == nil, self.bench == nil, case .newer(let newest) = found else { return }
             self.looks.release = newest
             if Update.isSilent { self.updateQuietly() } else { self.looks.step = .news; self.card() }
         }
@@ -323,7 +477,7 @@ final class Room: NSView {
             guard let self else { return }
             self.changing = false
             guard folder == self.looks.folder else { return self.proceed() }
-            if busy || self.pointed != nil {
+            if busy || self.pointed != nil || self.bench != nil || Writing.isGoing {
                 if self.fresh == nil { self.looks.release = Engine.newest }
                 if !self.held { self.held = true; self.looks.offer = .wait; if !self.unasked { self.looks.step = .waiting; self.card() } }
                 return
@@ -436,12 +590,19 @@ final class Room: NSView {
 
     // What the engine made.
 
-    private func changed(_ works: [Work], _ new: Set<String>) {
-        self.works = works
+    private func changed(_ works: [Work], _ aside: [Work], _ new: Set<String>) {
+        self.works = works; self.aside = aside
+        if opening != nil { drawer.set(works, aside) }
+        if aside.isEmpty { others = false }
         suggest()
+        if mark != nil || bench != nil {
+            if bench?.keeping != true, !new.subtracting([bench?.made ?? ""]).isEmpty { looks.waiting = true }
+            refresh(calm: false)
+            return
+        }
         let newest = works.first?.front
         empty(newest == nil && growing().isEmpty)
-        if let now = take, let fresh = find(now.path), fresh.date != now.date, case .take = on { show(fresh, .swap) }      // drawn again in the same place
+        if let now = take, let fresh = find(now.path), fresh.date != now.date || fresh.media != now.media, case .take = on { show(fresh, .swap) }      // drawn again in the same place
         else if case .nothing = on, let newest { show(newest, .arrive) }
         else if let now = take, find(now.path) == nil, let newest {                                // someone took it away
             if following { self.newest() } else { show(newest, .arrive) }
@@ -454,9 +615,36 @@ final class Room: NSView {
     }
 
     private func find(_ path: String) -> Take? {
-        for w in works { if let t = w.takes.first(where: { $0.path == path }) { return t } }
+        for w in works+aside { if let t = w.takes.first(where: { $0.path == path }) { return t } }
         return nil
     }
+
+    // The menu: what can be done now.
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(adjust):
+            item.title = bench == nil ? "Change Things in the Picture" : "Done Changing Things"
+            return looks.still || bench != nil
+        case #selector(keep): return bench?.canKeep == true
+        case #selector(finder): return take != nil
+        case #selector(showOthers): item.state = others ? .on : .off; return !aside.isEmpty
+        case #selector(compare): return bench == nil && looks.canCompare
+        case #selector(whole): item.title = bench == nil ? "Whole Picture" : "The Film’s Own Camera"
+        default: break
+        }
+        return true
+    }
+
+    // What the other worktrees made lies behind one entry in the strip.
+
+    @objc func showOthers() {
+        guard !aside.isEmpty else { return }
+        others.toggle()
+        refresh(calm: false)
+        chrome(true)
+    }
+    private var shown: [Work] { others ? aside+works : works }
 
     /// New takes come one at a time. When many come at once the last one is the one to see, and one that is thrown away at once is not seen.
     private func arrive(_ take: Take, settled: Bool = false) {
@@ -479,12 +667,14 @@ final class Room: NSView {
 
     private func show(_ take: Take, _ way: Stage.Way, muted: Bool = true) {
         unpoint()
+        bench?.close()
         let quiet = muted || UserDefaults.standard.bool(forKey: "muted")
         self.take = take
         on = .take(take.path)
         lay(beside: nil)
-        looks.title = works.first { $0.takes.contains { $0.path == take.path } }?.title ?? take.name.map(Reader.plain) ?? ""
+        looks.title = (works+aside).first { $0.takes.contains { $0.path == take.path } }?.title ?? take.name.map(Reader.plain) ?? ""
         looks.film = take.isFilm
+        looks.still = true
         forget()
         stage.reaches = Closer.engine(of: take) != nil
         looks.muted = quiet
@@ -492,13 +682,15 @@ final class Room: NSView {
         looks.found = nil
         tell()
         listen(nil)
-        let plays = take.isFilm && window?.occlusionState.contains(.visible) == true
+        if bench != nil { put(take) }
+        let plays = take.isFilm && bench == nil && window?.occlusionState.contains(.visible) == true
         stage.setAccessibilityLabel("\(looks.title), \(Words.ago(take.date))")
         stage.show(take, way, muted: quiet, plays: plays) { [weak self] there in
             guard let self else { return }
-            if !there { self.looks.film = false; self.say("This take cannot be opened"); return }
+            if !there { self.looks.film = false; self.looks.still = false; self.leaveBench(); self.say("This take cannot be opened"); return }
+            if take.isFilm { self.listen(self.stage.pane.player) }
+            self.begin()
             guard take.isFilm else { return }
-            self.listen(self.stage.pane.player)
             if plays { self.looks.playing = true; self.stage.play(true) }
         }
         refresh(calm: false)
@@ -506,18 +698,22 @@ final class Room: NSView {
 
     private func refresh(calm: Bool) {
         let path: String? = switch on { case .take(let p): p; case .live(let p): "live:"+p; case .nothing: nil }
-        strip.set(works: works, live: growing(), on: path, beside: beside?.path, found: take.map(Reader.found) ?? [], calm: calm)
+        strip.set(works: works, aside: aside, others: others, far: far, live: growing(), on: path, beside: beside?.path, found: take.map(Reader.found) ?? [], calm: calm)
         looks.canCompare = beside != nil || (take.map { t in (works.first { $0.takes.contains { $0.path == t.path } }?.takes.count ?? 0) > 1 } ?? false)
     }
 
     private func choose(_ take: Take) {
         following = false
-        guard take.path != self.take?.path || beside != nil else { return }
+        library.watch(take)
+        if others, aside.contains(where: { $0.takes.contains { $0.path == take.path } }) { others = false }
+        guard take.path != self.take?.path || take.date != self.take?.date || beside != nil else { refresh(calm: false); return }
         show(take, .step, muted: false)
     }
 
     @objc func newest() {
         unpoint()
+        before = nil
+        leaveBench()
         following = true
         until = .distantPast
         if stage.zoom > 1 { stage.zoom(to: 1) }
@@ -526,6 +722,7 @@ final class Room: NSView {
     }
 
     func step(_ by: Int) {
+        let works = shown
         guard let take, let w = works.firstIndex(where: { $0.takes.contains { $0.path == take.path } }), let i = works[w].takes.firstIndex(where: { $0.path == take.path }) else { newest(); return }
         if works[w].takes.indices.contains(i+by) { choose(works[w].takes[i+by]) }
         else if works.indices.contains(w+by), let t = by > 0 ? works[w+by].front : works[w+by].takes.last { choose(t) }
@@ -533,6 +730,7 @@ final class Room: NSView {
     }
 
     func leap(_ by: Int) {
+        let works = shown
         guard let take, let w = works.firstIndex(where: { $0.takes.contains { $0.path == take.path } }), works.indices.contains(w+by) else { return }
         choose(works[w+by].front)
         chrome(true)
@@ -553,8 +751,8 @@ final class Room: NSView {
         }
     }
 
-    private func live(_ runs: [Running], _ films: [Drawing]) {
-        self.runs = runs; self.films = films
+    private func live(_ runs: [Running], _ films: [Drawing], _ far: Int) {
+        self.runs = runs; self.films = films; self.far = far
         let all = growing()
         if all.isEmpty && works.isEmpty == false { empty(false) }
         if following, Date() > until || { if case .live = on { return true }; return false }() {
@@ -562,7 +760,7 @@ final class Room: NSView {
             else if let g = all.last { picture(g.id) }
             else if case .live(let path) = on {                          // it ended. Its take comes in a moment, unless it was stopped
                 DispatchQueue.main.asyncAfter(deadline: .now()+2) { [weak self] in
-                    guard let self, self.on == .live(path), !self.growing().contains(where: { $0.id == "live:"+path }) else { return }
+                    guard let self, self.mark == nil, self.on == .live(path), !self.growing().contains(where: { $0.id == "live:"+path }) else { return }
                     if let t = self.find(path) ?? self.works.first?.front { self.show(t, .arrive) }
                 }
             }
@@ -599,15 +797,18 @@ final class Room: NSView {
         let first = on != .live(path)
         piece = run.piece; pictured = run.pictured
         if first {
+            before = nil; leaveBench()                    // what is on it is not what comes on stage now
             unpoint(); lay(beside: nil); listen(nil)
             take = nil
             on = .live(path)
             looks.title = growing().first { $0.id == id }?.title ?? ""
-            looks.film = false; looks.playing = false; looks.found = nil
+            looks.film = false; looks.still = false; looks.playing = false; looks.found = nil
             tell()
             empty(false)
         }
-        stage.show(frame: run.picture, size: CGSize(width: run.width, height: run.height), first: first)
+        let start = films.first { $0.folder == path }?.parts.first { $0.key == run.piece }?.start ?? 0
+        let second = run.index.flatMap { run.fps > 0 ? Double(start+$0)/run.fps : nil }
+        stage.show(frame: run.picture, folder: path, second: second, size: CGSize(width: run.width, height: run.height), first: first)
     }
 
     private func say() {
@@ -700,7 +901,7 @@ final class Room: NSView {
         look?.cancel(); look = nil
         guard case .take = on, let take, stage.pane.take?.path == take.path else { return }
         if stage.zoom > 1.02, following { following = false }
-        guard stage.reaches, !looks.playing, let close = stage.close() else { if asked != nil { forget() }; return }
+        guard bench == nil, stage.reaches, !looks.playing, let close = stage.close() else { if asked != nil { forget() }; return }
         let work = DispatchWorkItem { [weak self] in
             guard let self, let ask = self.question(take, close.box, close.size), ask != self.asked else { return }
             self.asked = ask
@@ -726,12 +927,23 @@ final class Room: NSView {
     private func question(_ take: Take, _ box: CGRect, _ size: CGSize) -> Closer.Ask? {
         let all = CGRect(x: 0, y: 0, width: 1, height: 1)
         if take.isFilm { return Closer.Ask(take: take, at: stage.pane.frame, tile: all, box: box, size: size) }
-        guard let receipt = Reader.json(take.path+"/receipt.json") else { return nil }
-        guard let times = receipt["times"] as? [Double], times.count == 6 else { return Closer.Ask(take: take, at: receipt["at"] as? Double ?? 0, tile: all, box: box, size: size) }
-        // A storyboard is six pictures. The one in the middle of the window is drawn closer.
-        let i = min(2, max(0, Int(box.midX*3))), j = min(1, max(0, Int(box.midY*2)))
-        let tile = CGRect(x: Double(i)/3, y: Double(j)/2, width: 1.0/3, height: 0.5)
-        return Closer.Ask(take: take, at: times[j*3+i], tile: tile, box: CGRect(x: (box.minX-tile.minX)*3, y: (box.minY-tile.minY)*2, width: box.width*3, height: box.height*2), size: size)
+        guard let receipt = Reader.receipt(take) else { return nil }
+        let times: [Double], columns: Int, rows: Int
+        if let stills = receipt["stills"] as? [[String: Any]] {
+            guard let grid = receipt["sheet"] as? [Int], grid.count == 2, grid.allSatisfy({ $0 > 0 && $0 <= stills.count }) else { return nil }
+            (columns, rows) = (grid[0], grid[1])
+            times = stills.compactMap { $0["at"] as? Double }
+            guard times.count == stills.count else { return nil }
+        } else if let board = receipt["times"] as? [Double], board.count == 6 {
+            (columns, rows, times) = (3, 2, board)
+        } else {
+            return Closer.Ask(take: take, at: receipt["at"] as? Double ?? 0, tile: all, box: box, size: size)
+        }
+        let w = 1.0/Double(columns), h = 1.0/Double(rows)
+        let i = min(columns-1, max(0, Int(box.midX/w))), j = min(rows-1, max(0, Int(box.midY/h)))
+        guard times.indices.contains(j*columns+i) else { return nil }
+        let tile = CGRect(x: Double(i)*w, y: Double(j)*h, width: w, height: h)
+        return Closer.Ask(take: take, at: times[j*columns+i], tile: tile, box: CGRect(x: (box.minX-tile.minX)/w, y: (box.minY-tile.minY)/h, width: box.width/w, height: box.height/h), size: size)
     }
 
     private func edited(_ name: String) {
@@ -746,6 +958,7 @@ final class Room: NSView {
     // Two takes side by side.
 
     @objc func compare() {
+        guard bench == nil else { return }
         if beside != nil { lay(beside: nil); refresh(calm: false); return }
         guard let take, let w = works.first(where: { $0.takes.contains { $0.path == take.path } }), let i = w.takes.firstIndex(where: { $0.path == take.path }) else { return }
         // The one before it, or for the oldest the one after.
@@ -765,7 +978,13 @@ final class Room: NSView {
     // Pointing at something.
 
     private func point(_ at: CGPoint, _ p: CGPoint) {
-        if pointed != nil || at.x < 0 { let busy = pointed != nil; leave(); if busy || at.x < 0 { return } }
+        if at.x < 0 { bench?.leave() }                   // beside the picture there is nothing
+        if pointed != nil || at.x < 0 { leave(); return }
+        if let bench {
+            window?.makeFirstResponder(stage)
+            bench.pick(at)
+            if !narrow { return }                        // without room for the controls there are still words
+        }
         guard looks.step == nil, let pane = stage.pane(at: p) else { return }
         var second: Double?, drawn: CGImage?
         if pane.take == nil { (drawn, second) = hold() }
@@ -786,14 +1005,13 @@ final class Room: NSView {
         settle()
         spot.add(CAAnimation.fade(0, 1, 0.2), forKey: "in")
         window?.makeFirstResponder(field)
-        window?.makeKey()
+        if !App.quiet { window?.makeKey() }
     }
 
     /// Keep the frame that is being drawn now where it is, and say at which second of the film it stands.
     private func hold() -> (CGImage?, Double?) {
-        guard case .live(let path) = on, let frame = stage.pause() else { return (nil, nil) }
-        let run = runs.first { $0.folder == path && $0.piece == piece }, start = films.first { $0.folder == path }?.parts.first { $0.key == piece }?.start ?? 0
-        return (frame, run.flatMap { $0.fps > 0 && $0.frame > 0 ? Double(start+$0.frame-1)/$0.fps : nil })
+        guard case .live(let path) = on else { return (nil, nil) }
+        return stage.pause(path)
     }
 
     /// That frame as a take. It is written down only when there is something to say about it.
@@ -805,7 +1023,9 @@ final class Room: NSView {
     /// Done with pointing. What was being drawn goes on.
     private func leave() {
         let drawn = mark?.drawn != nil
+        let deferred = mark != nil && !drawn
         unpoint()
+        if deferred { changed(works, aside, []) }
         guard drawn, case .live(let path) = on else { return }
         if growing().contains(where: { $0.id == "live:"+path }) { following = true; watch("live:"+path) } else { newest() }
     }
@@ -825,35 +1045,74 @@ final class Room: NSView {
         if let pointed { pointed.removeFromSuperview(); self.pointed = nil; window?.makeFirstResponder(stage); if held { proceed() } else { lookForUpdate() } }
     }
 
-    private func send() {
-        let says = looks.note.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let mark, !says.isEmpty else { return }
+    private typealias Mark = (spot: CGPoint, at: Double?, take: Take, drawn: CGImage?)
+
+    private func send() { if let mark, send(looks.note, mark) { leave() } }
+
+    /// Leave a note about a spot, and say what became of it. How everything stands is noted here, and what takes time is done
+    /// away from the main thread.
+    private func send(_ words: String, _ mark: Mark) -> Bool {
+        let says = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !says.isEmpty else { return false }
         var take = mark.take
-        let said = place(for: take), name = said+"/\(Int(Date().timeIntervalSince1970*1000))"
-        try? FileManager.default.createDirectory(atPath: said, withIntermediateDirectories: true)
-        if let frame = mark.drawn {
-            take.media = name+"-frame.jpg"
-            try? Pixels.jpeg(frame)?.write(to: URL(fileURLWithPath: take.media))
-        }
-        let line = Words.note(says, take, mark.spot, at: mark.at, drawn: mark.drawn != nil)
+        let home = Folder.desk(for: take.path) ?? "", said = home+"/takes/.live/said", name = said+"/\(Int(Date().timeIntervalSince1970*1000))", drawn = mark.drawn
+        if drawn != nil { take.media = name+"-frame.jpg" }
+        let here = bench.map { $0.said } ?? [:], thing = here["thing"] as? String
+        let line = Words.note(says, take, mark.spot, at: mark.at, drawn: drawn != nil, thing: thing.map { (bench?.heading ?? "")+($0.contains(", ") ? "" : " (\($0))") })
         Room.copy(line)
         var note: [String: Any] = ["says": says, "spot": [(mark.spot.x*1e4).rounded()/1e4, (mark.spot.y*1e4).rounded()/1e4], "when": ISO8601DateFormatter().string(from: Date())]
-        if mark.drawn == nil { note["file"] = (take.media as NSString).lastPathComponent }
         if let at = mark.at { note["at"] = (at*1000).rounded()/1000 }
-        let kept = Reader.keep(note, take)
-        if mark.drawn != nil { note["drawing"] = take.path }
-        let file = tell(agent: note, take, name)
-        leave()
+        note.merge(here) { a, _ in a }
+        var own = note                                   // the one that stays beside the take
+        if drawn == nil { own["file"] = (take.media as NSString).lastPathComponent } else { note["drawing"] = take.path }
+        note["file"] = take.media
+        if !take.path.hasPrefix(home+"/takes/"), let scene = Reader.source(take) {          // it lies somewhere else, so say where it was made
+            note["scene"] = scene; note["take"] = take.from; note["receipt"] = take.scene == nil ? nil : take.receipt
+        }
+        note["pixel"] = [Int((mark.spot.x*Double(take.width)).rounded()), Int((mark.spot.y*Double(take.height)).rounded())]
+        let seen = stage.snapshot(mark.spot, drawn == nil ? mark.at : nil, take)
+        Writing.begin()
+        notes.async { [weak self] in
+            let kept = Reader.keep(own, take), file = Room.leave(note, name, seen, drawn)
+            DispatchQueue.main.async { Writing.end(); self?.left(file, line, kept) }
+        }
+        return true
+    }
+
+    /// Put a note where the engine finds it, with a picture of what the person saw, or leave nothing at all.
+    private static func leave(_ note: [String: Any], _ name: String, _ seen: () -> CGImage?, _ drawn: CGImage?) -> String? {
+        var note = note
+        try? FileManager.default.createDirectory(atPath: (name as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        func put(_ image: CGImage?, _ file: String) -> Bool { image.flatMap(Pixels.jpeg).map { (try? $0.write(to: URL(fileURLWithPath: file))) != nil } ?? false }
+        let whole = drawn == nil || put(drawn, name+"-frame.jpg")
+        if put(seen(), name+".jpg") { note["seen"] = name+".jpg" }          // the ring is where the person pointed
+        if whole, let data = try? JSONSerialization.data(withJSONObject: note, options: [.withoutEscapingSlashes]),
+           (try? data.write(to: URL(fileURLWithPath: name+".json"), options: .atomic)) != nil { return name+".json" }
+        for end in [".jpg", "-frame.jpg"] { try? FileManager.default.removeItem(atPath: name+end) }
+        return nil
+    }
+
+    private func left(_ file: String?, _ line: String, _ kept: Bool) {
         refresh(calm: false)
-        if let file {
-            sent.append((file, line))
-            looks.said = nil; looks.sent = .off
-            DispatchQueue.main.asyncAfter(deadline: .now()+1.8) { [weak self] in          // whoever listens has it by then
-                guard let self else { return }
-                self.taken()
-                if self.looks.sent == .off, !self.sent.isEmpty { self.looks.sent = .waits; self.chrome(true, for: 7) }
-            }
-        } else { say(kept ? "Copied. Paste it to your agent" : "Copied, but the note could not be kept beside the take") }
+        if held { proceed() }
+        guard let file else { say(kept ? "Copied. Paste it to your agent" : "Copied, but the note could not be kept beside the take"); return }
+        sent.append((file, line))
+        looks.said = nil; looks.sent = .off
+        DispatchQueue.main.asyncAfter(deadline: .now()+1.8) { [weak self] in          // whoever listens has it by then
+            guard let self else { return }
+            self.taken()
+            if self.looks.sent == .off, !self.sent.isEmpty { self.looks.sent = .waits; self.chrome(true, for: 7) }
+        }
+    }
+
+    /// The app would end, but something is still being written.
+    func wait() { looks.said = "Still saving. Ashen quits when that is done" }
+
+    /// The app ends. What was changed and not kept is written down.
+    func end() {
+        Draft.write()
+        maker?.stop(); maker = nil
+        finer.stop()
     }
 
     /// The engine moves a note away when it hands it to an agent.
@@ -866,24 +1125,6 @@ final class Room: NSView {
             guard let self, self.looks.sent == .here else { return }
             self.looks.sent = self.sent.isEmpty ? nil : .waits
         }
-    }
-
-    /// Where the engine picks up what is said about a take: in the checkout it is from, or in the Ashen folder for a film that lies somewhere else.
-    private func place(for take: Take) -> String {
-        (take.path.range(of: "/takes/").map { String(take.path[..<$0.lowerBound]) } ?? Folder.last.map(Folder.main) ?? "")+"/takes/.live/said"
-    }
-
-    /// Leave a note there for an agent, with a picture of what the person saw.
-    private func tell(agent note: [String: Any], _ take: Take, _ name: String) -> String? {
-        var note = note
-        note["file"] = take.media
-        note["pixel"] = [Int((mark!.spot.x*Double(take.width)).rounded()), Int((mark!.spot.y*Double(take.height)).rounded())]
-        if let image = stage.snapshot(mark!.spot, mark!.drawn == nil ? mark!.at : nil, take), let data = Pixels.jpeg(image), (try? data.write(to: URL(fileURLWithPath: name+".jpg"))) != nil {
-            note["seen"] = name+".jpg"                  // the dot is where the person pointed
-        }
-        guard let data = try? JSONSerialization.data(withJSONObject: note, options: [.withoutEscapingSlashes]),
-              (try? data.write(to: URL(fileURLWithPath: name+".json"), options: .atomic)) != nil else { return nil }
-        return name+".json"
     }
 
     static func copy(_ words: String) {
@@ -902,7 +1143,145 @@ final class Room: NSView {
     @objc func finder() { if let take { NSWorkspace.shared.activateFileViewerSelecting([take.url]) } }
     @objc func closer() { stage.zoom(to: stage.zoom*1.5) }
     @objc func farther() { stage.zoom(to: stage.zoom/1.5) }
-    @objc func whole() { stage.zoom(to: 1) }
+    @objc func whole() { if let bench { bench.ownCamera() } else { stage.zoom(to: 1) } }
+
+    // The bench: the same window with what is in the scene on its left and what can be changed on its right.
+
+    @objc func adjust() {
+        if bench != nil { leaveBench(); return }
+        guard let take, case .take = on, looks.step == nil, welcome == nil else { say("There is nothing to change yet"); return }
+        unpoint()
+        before = (take.path, following, looks.playing, beside)
+        following = false
+        lay(beside: nil)
+        forget()
+        if looks.playing { looks.playing = false; stage.play(false); strip.set(time: stage.pane.frame) }
+        looks.found = nil
+        put(take)
+        begin()
+        chrome(true)
+        window?.makeFirstResponder(stage)
+    }
+
+    /// Lay a take on the bench, with a panel on either side.
+    private func put(_ take: Take) {
+        let new = bench == nil, one = Bench(take, at: 0, engine: finer, in: Closer.engine(of: take, bench: true))
+        bench = one; looks.bench = one
+        one.traced = { [weak self] p in self?.stage.trace(p?.box.flatMap { $0.width*$0.height > 0.9 ? nil : $0 }) }
+        one.show = { [weak self] image, quick in
+            guard let self, !self.looks.playing, let ask = self.all(of: take, quick) else { return }
+            self.stage.pane.closer(image, ask, softly: !quick)
+        }
+        one.size = { [weak self] quick in self?.all(of: take, quick)?.size ?? CGSize(width: 640, height: 360) }
+        one.again = { [weak self] in self?.bench?.trouble = nil; self?.begin() }
+        one.allow = { [weak self] scripts, done in
+            guard let self, let folder = Closer.engine(of: take, bench: true) else { return done(false) }
+            self.allow(scripts, in: folder, done)
+        }
+        one.send = { [weak self, weak one] in
+            guard let self, let one else { return }
+            let p = one.picked, spot = p?.spot ?? p?.box.map { CGPoint(x: $0.midX, y: $0.midY) } ?? CGPoint(x: 0.5, y: 0.5)
+            if self.send(one.note, (spot, take.isFilm ? self.stage.pane.frame : nil, take, nil)) { one.note = "" }
+        }
+        let old = sides
+        sides = [Room.plate(side(Outline(bench: one))), Room.plate(side(Controls(bench: one)))]
+        for (i, v) in sides.enumerated() {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(v, positioned: .above, relativeTo: status)
+            NSLayoutConstraint.activate([
+                v.topAnchor.constraint(equalTo: topAnchor, constant: 52), v.bottomAnchor.constraint(equalTo: plate.topAnchor, constant: -10),
+                v.widthAnchor.constraint(equalToConstant: i == 0 ? Outline.wide : Controls.wide),
+                i == 0 ? v.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12) : v.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            ])
+            if new { v.alphaValue = 0; NSAnimationContext.runAnimationGroup { $0.duration = 0.3; $0.timingFunction = CAAnimation.calm; v.animator().alphaValue = 1 } }
+        }
+        old.forEach { $0.removeFromSuperview() }
+        room = nil
+        fitBench()
+        window?.recalculateKeyViewLoop()
+    }
+    private func side(_ view: some View) -> NSView { let f = Float(rootView: view); f.sizingOptions = []; f.solid = true; return f }
+
+    /// Ask the engine what is in the scene, when there is one and it may run.
+    private func begin() {
+        guard let bench, let take, bench.take.path == take.path else { return }
+        guard Reader.source(take) != nil else { bench.trouble = "This \(take.isFilm ? "film" : "picture") came without the scene it was made from. You can still say what you want changed."; return }
+        if take.kind == .still, Reader.receipt(take) == nil { bench.trouble = "Nobody noted which second of the film this picture shows. You can still say what you want changed, or open the film itself."; return }
+        guard let at = second(of: take) else { bench.trouble = "This is a sheet of several pictures. Open one picture or a film to change things in it."; return }
+        guard looks.folder != nil else { bench.trouble = "Set up Ashen first. Then you can change things here."; return }
+        guard Closer.engine(of: take, bench: true) != nil else { bench.trouble = "The Ashen this was made with is an older one. Update it, then try again."; return }
+        bench.start(at: at)
+    }
+
+    /// The second a take shows. A sheet has several.
+    private func second(of take: Take) -> Double? {
+        if take.isFilm { return stage.pane.frame }
+        guard take.kind == .still, let receipt = Reader.receipt(take), receipt["times"] == nil, receipt["stills"] == nil else { return nil }
+        return receipt["at"] as? Double ?? 0
+    }
+    private func moment() {
+        guard let bench, !looks.playing, let take, take.isFilm, stage.pane.take?.path == take.path, bench.take.path == take.path else { return }
+        bench.move(to: stage.pane.frame)
+    }
+
+    /// The whole picture, as large as it stands in the window or small while something moves.
+    private func all(of take: Take, _ quick: Bool) -> Closer.Ask? {
+        guard stage.pane.take?.path == take.path else { return nil }
+        let all = CGRect(x: 0, y: 0, width: 1, height: 1), r = stage.fit(stage.pane.size).size, dots = window?.backingScaleFactor ?? 2
+        let k = min(dots, (quick ? 640 : 3400)/max(1, max(r.width, r.height)))
+        return Closer.Ask(take: take, at: bench?.at ?? 0, tile: all, box: all, size: CGSize(width: r.width*k, height: r.height*k))
+    }
+
+    private var room: NSEdgeInsets?, narrow = false
+
+    /// The panels need room. In a small window the picture keeps it.
+    private func fitBench() {
+        guard bench != nil else { return }
+        let tall = bounds.height >= 420, right = tall && bounds.width >= 660, left = tall && bounds.width >= 920
+        let next = NSEdgeInsets(top: right ? 52 : 0, left: left ? Outline.wide+26 : right ? 14 : 0, bottom: right ? 138 : 0, right: right ? Controls.wide+26 : 0)
+        guard room == nil || !NSEdgeInsetsEqual(room!, next) else { return }
+        room = next; narrow = !right
+        if right, pointed != nil { bench?.note = looks.note; unpoint() }          // there is a place for words now
+        sides[0].isHidden = !left; sides[1].isHidden = !right
+        nameLeft.constant = left ? Outline.wide+28 : 26
+        statusRight.constant = right ? -(Controls.wide+24) : -12
+        stage.bench(next)
+    }
+
+    /// Everything is as it was before, except when a new take was kept. Then that one is on stage.
+    private func leaveBench() {
+        guard let bench else { return }
+        let kept = bench.isKept ? bench.made : nil, waits = bench.canKeep, keeping = bench.keeping
+        bench.close()
+        self.bench = nil; looks.bench = nil
+        room = nil; narrow = false
+        nameLeft.constant = 26; statusRight.constant = -12
+        stage.pane.closer(nil)
+        stage.bench(nil)
+        for v in sides { NSAnimationContext.runAnimationGroup({ $0.duration = 0.22; v.animator().alphaValue = 0 }, completionHandler: { v.removeFromSuperview() }) }
+        sides = []
+        window?.makeFirstResponder(stage)
+        guard let was = before else { return }
+        before = nil
+        if let kept { open(file: kept); return }
+        if keeping { say("The new take comes as soon as it is drawn") } else if waits { say("What you changed waits here until you come back") }
+        if was.path == take?.path {
+            if let other = was.beside { lay(beside: other) }
+            following = was.following
+            if was.playing { looks.playing = true; stage.play(true) }
+        }
+        changed(works, aside, [])
+        if held { proceed() }
+    }
+
+    @objc func keep() {
+        bench?.keep(as: looks.title.hasPrefix("Study, ") ? nil : looks.title) { [weak self] bench, made, why in
+            guard let self else { return }
+            if self.held { self.proceed() }
+            if let made { bench?.made = made; self.say("Kept as a new take. The old one stays") }
+            else if let bench { bench.problem = why } else { self.sorry("The new take could not be made", "\(why ?? "")\n\nWhat you changed waits where you made it.") }
+        }
+    }
 
     // The controls come with the pointer and go with it.
 
@@ -929,7 +1308,7 @@ final class Room: NSView {
             c.timingFunction = CAAnimation.calm
             c.allowsImplicitAnimation = true
             for v in [plate!, name!, actions!, bubble!, dusk] { v.animator().alphaValue = bright ? 1 : 0 }
-            lights?.animator().alphaValue = bright || welcome != nil ? 1 : 0
+            lights?.animator().alphaValue = bright || welcome != nil || opening != nil ? 1 : 0
             layoutSubtreeIfNeeded()
         }
     }
@@ -939,7 +1318,7 @@ final class Room: NSView {
         guard let window else { return }
         let p = convert(window.mouseLocationOutsideOfEventStream, from: nil)
         let over = pointer && [plate!, actions!].contains { $0.frame.insetBy(dx: -6, dy: -6).contains(p) }
-        if over || pointed != nil || looks.found != nil { chrome(true) } else {
+        if over || pointed != nil || looks.found != nil || bench != nil { chrome(true) } else {
             chrome(false)
             if window.styleMask.contains(.fullScreen), pointer { NSCursor.setHiddenUntilMouseMoves(true) }
         }
@@ -957,12 +1336,14 @@ final class Room: NSView {
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {
         case 49: playPause()
+        case 123...126 where bench != nil && event.modifierFlags.contains(.option):
+            bench?.turn(event.keyCode == 123 ? -6 : event.keyCode == 124 ? 6 : 0, event.keyCode == 126 ? 5 : event.keyCode == 125 ? -5 : 0)
         case 123: step(-1)
         case 124: step(1)
         case 126: leap(-1)
         case 125: leap(1)
         case 53:
-            if pointed != nil { leave() } else if beside != nil { compare() } else if stage.zoom > 1 { whole() } else { super.keyDown(with: event) }
+            if let maker { maker.stop(); self.maker = nil; looks.said = nil } else if pointed != nil { leave() } else if beside != nil { compare() } else if bench?.picked != nil { bench?.leave() } else if bench != nil { adjust() } else if stage.zoom > 1 { whole() } else { super.keyDown(with: event) }
         case 115: newest()
         default:
             switch event.charactersIgnoringModifiers {
@@ -978,13 +1359,15 @@ final class Room: NSView {
         if !yes, looks.playing { looks.playing = false; stage.play(false) }
     }
 
-    // A folder dropped on the window is the one to watch.
+    // What is dropped on the window is opened.
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { dropped(sender) == nil ? [] : .link }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         guard let path = dropped(sender) else { return false }
-        stage.clear(); open(path); return true
+        DispatchQueue.main.async { self.open(file: path) }          // a question may follow, and whoever dropped it is waiting
+        return true
     }
     private func dropped(_ sender: NSDraggingInfo) -> String? {
-        (sender.draggingPasteboard.readObjects(forClasses: [NSURL.self]) as? [URL])?.first.map(\.path).flatMap { Folder.isEngine($0) ? $0 : nil }
+        guard looks.step == nil, let url = (sender.draggingPasteboard.readObjects(forClasses: [NSURL.self]) as? [URL])?.first else { return nil }
+        return url.hasDirectoryPath || Reader.movies.union(Reader.pictures).union(["py", "json"]).contains(url.pathExtension.lowercased()) ? url.path : nil
     }
 }

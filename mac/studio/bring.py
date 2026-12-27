@@ -28,7 +28,7 @@ from ashen_core import Material
 from .bones import BIND, SPAN, Bent, Limb, Skeleton, outer, smooth, told
 from .crew import each, hands
 from .likeness import Lens, Light, Place, Warp, agree, borders, edge, fit, seen
-from .once import reads
+from .once import reads, stamp
 from .pictures import narrow
 from .sculpt import Figure
 from .shared import said, trim, whole
@@ -364,7 +364,7 @@ class Brought(Skeleton):
 
 @reads
 @lru_cache(maxsize=8)
-def _brought(text, base):
+def _brought(text, base, *files):
     return Brought(json.loads(text), base)
 
 
@@ -373,4 +373,4 @@ def bring(reading):
     base = Path(".")
     if isinstance(reading, (str, Path)):
         file = Path(reading); base, reading = file.resolve().parent, said(file)
-    return _brought(json.dumps(reading), str(base))
+    return _brought(json.dumps(reading), str(base), *(stamp(base/reading[k]) for k in ("picture", "cut") if k in reading))

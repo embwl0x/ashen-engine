@@ -11,7 +11,7 @@ WAITING = {"mac/encode.py", "mac/ashen_core/ordered_v1.py", "mac/studio/live.py"
 # These start Python once more for something that goes on by itself: a film, a look for news, a shot asked for its length.
 ASIDE = {"mac/studio/film.py", "mac/studio/listen.py", "mac/studio/update.py"}
 POOLS = {"ThreadPoolExecutor", "ProcessPoolExecutor", "InterpreterPoolExecutor", "ThreadPool", "Pool", "Process", "Thread", "Timer",
-         "start_new_thread", "start_joinable_thread", "to_thread", "run_in_executor", "fork", "forkpty"}
+         "start_new_thread", "start_joinable_thread", "to_thread", "run_in_executor", "forkpty"}
 COUNTS = {"cpu_count", "process_cpu_count", "sched_getaffinity", "cores", "seats"}
 
 
@@ -21,8 +21,8 @@ def faults(source):
             asked = {a.name for a in node.names} if (getattr(node, "module", "") or "").split(".")[-1] in ("machine", "os") else set()
             if asked & COUNTS: yield node.lineno, "counts the cores itself"
             names = {a.name.split(".")[0] for a in node.names} | {(getattr(node, "module", "") or "").split(".")[0]}
-            if names & (POOLS | {"multiprocessing"}): yield node.lineno, "starts workers of its own"
-        if isinstance(node, ast.Attribute) and node.attr in POOLS: yield node.lineno, "starts workers of its own"
+            if names & (POOLS | {"multiprocessing", "fork"}): yield node.lineno, "starts workers of its own"
+        if isinstance(node, ast.Attribute) and (node.attr in POOLS or node.attr == "fork" and getattr(node.value, "id", "") == "os"): yield node.lineno, "starts workers of its own"
         if isinstance(node, ast.Attribute) and node.attr == "executable": yield node.lineno, "starts another Python"
         if isinstance(node, ast.Attribute) and node.attr in COUNTS: yield node.lineno, "counts the cores itself"
         if isinstance(node, ast.keyword) and node.arg in ("workers", "max_workers", "n_jobs"):

@@ -7,14 +7,15 @@ from hashlib import blake2b
 from importlib.machinery import FileFinder, SourceFileLoader
 import marshal
 import os
+import re
 from pathlib import Path
 import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
 OURS = tuple(f"{ROOT/name}{os.sep}" for name in ("mac", "linux", "gpu"))   # Python and its packages lie in the same folder
-KEPT = str(Path.home()/"Library/Caches/Ashen/python" if sys.platform == "darwin"
-           else Path(os.environ.get("XDG_CACHE_HOME") or Path.home()/".cache")/"ashen/python")
+KEPT = str(Path.home()/"Library/Caches/Ashen/bytecode" if sys.platform == "darwin"
+           else Path(os.environ.get("XDG_CACHE_HOME") or Path.home()/".cache")/"ashen/bytecode")
 DAYS = 30                                             # unused for this long, it goes
 
 
@@ -64,6 +65,8 @@ def tidy(done=[]):
         done.append(True)
         for entry in os.scandir(KEPT):
             with suppress(OSError):                   # another process may tidy at the same time
+                if not re.fullmatch(r"[0-9a-f]{32}(?:\.\d+)?", entry.name) or not entry.is_file(follow_symlinks=False):
+                    continue
                 if time.time()-entry.stat().st_mtime > 86400*DAYS:
                     os.unlink(entry.path)
 

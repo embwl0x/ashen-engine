@@ -1,3 +1,4 @@
+import CryptoKit
 import AppleArchive
 import Foundation
 import System
@@ -34,6 +35,9 @@ enum Engine {
         guard packed != nil, let version, !isGit(folder), disk.isWritableFile(atPath: folder) else { return false }
         return mark(folder) < version || mark(folder) == version && !isReady(folder)
     }
+
+    /// Whether an app put it there and there is nothing to bring.
+    static func isCurrent(_ folder: String) -> Bool { isOurs(folder) && !isBehind(folder) }
 
     /// Every Ashen on this Mac, the one used last first. Spotlight knows them by a folder each of them has, and the usual places
     /// are looked at without it.
@@ -144,6 +148,72 @@ enum Engine {
             throw error
         }
         return folder
+    }
+
+    // Python is a program, so it runs only when the person said yes to exactly these bytes in exactly this place. The engine
+    // names what wants a yes, also what a scene imports from beside it. What was asked about is what is written down, and the
+    // engine runs nothing else.
+
+    struct Script { var path: String, line: String }
+
+    /// Read a program once: what the yes will be about.
+    static func script(_ path: String) -> Script? {
+        let file = Darwin.open(path, O_RDONLY)
+        guard file >= 0 else { return nil }
+        let read = FileHandle(fileDescriptor: file, closeOnDealloc: true)
+        var name = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard let bytes = try? read.readToEnd() ?? Data(), fcntl(file, F_GETPATH, &name) == 0 else { return nil }
+        let real = String(cString: name)
+        guard !real.contains("\n") else { return nil }
+        return Script(path: real, line: SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()+" "+real)
+    }
+    private static func book(_ folder: String) -> String { folder+"/takes/.live/allowed" }
+    static func isAllowed(_ script: Script, in folder: String) -> Bool {
+        disk.contents(atPath: book(folder)).map { String(decoding: $0, as: UTF8.self).split(separator: "\n").contains { $0 == script.line } } ?? false
+    }
+    static func allow(_ scripts: [Script], in folder: String) -> Bool {
+        try? disk.createDirectory(atPath: folder+"/takes/.live", withIntermediateDirectories: true)
+        let file = Darwin.open(book(folder), O_WRONLY | O_APPEND | O_CREAT, 0o644)
+        guard file >= 0 else { return false }
+        defer { close(file) }
+        return scripts.allSatisfy { one in Data((one.line+"\n").utf8).withUnsafeBytes { write(file, $0.baseAddress, $0.count) == $0.count } }
+    }
+
+    /// The programs a scene is made of that nobody has said yes to.
+    struct Asks: Error { var files: [String] }
+
+    /// One picture of a scene that has none yet. It ends by itself after ten minutes, and at once when nobody wants it any more.
+    final class Maker {
+        private let run = Process()
+        private var done: ((Result<String, Error>) -> Void)?
+
+        init(_ scene: String, in folder: String, _ done: @escaping (Result<String, Error>) -> Void) {
+            self.done = done
+            let say = Pipe()
+            run.executableURL = URL(fileURLWithPath: folder+"/run.sh")
+            run.arguments = scene.lowercased().hasSuffix(".py") ? ["shot", scene, "preview"] : ["agent", "preview", scene]
+            run.environment = ProcessInfo.processInfo.environment.merging(["ASHEN_ASKED": "1"]) { _, new in new }
+            run.currentDirectoryURL = URL(fileURLWithPath: folder)
+            run.standardInput = FileHandle.nullDevice
+            run.standardOutput = say
+            run.standardError = FileHandle.nullDevice
+            do { try run.run() } catch { DispatchQueue.main.async { self.end(.failure(error)) }; return }
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let said = String(decoding: say.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                DispatchQueue.main.async { self?.end(Maker.read(said)) }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now()+600) { [weak self] in self?.end(.failure(Trouble("It was not ready after ten minutes, so it was stopped."))) }
+        }
+        private static func read(_ said: String) -> Result<String, Error> {
+            let from = said.firstIndex(of: "{").map { said[$0...] } ?? ""
+            let answer = (try? JSONSerialization.jsonObject(with: Data(from.utf8))) as? [String: Any] ?? [:]
+            if answer["error"] == nil, let file = answer["file"] as? String { return .success((file as NSString).deletingLastPathComponent) }
+            if let files = answer["asks"] as? [String], !files.isEmpty { return .failure(Asks(files: files)) }
+            let why = answer["message"] as? String ?? "The engine did not say why."          // of a mistake it names the scene and the line
+            return .failure(Trouble((answer["line"] as? Int).map { "There is a mistake in line \($0) of the scene. Your agent can put it right.\n\n\(why)" } ?? why))
+        }
+        private func end(_ made: Result<String, Error>) { let done = done; stop(); done?(made) }
+        func stop() { done = nil; run.end() }
     }
 
     /// The first film, so that there is something to watch at once. `done` hears whether it worked.

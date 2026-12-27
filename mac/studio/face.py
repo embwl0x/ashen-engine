@@ -16,8 +16,8 @@ FACE = dict(depth=(1,.04,.05),width=(1,.04,.054),jaw=(.988,.072,.087),length=(1,
     bite=(1,.05,.23),angle=(1,.23,.25),chin=(1,.16,.17),chinWidth=(1,.24,.22),chinFront=(1,.2,.22),
     asymmetry=(0,0,.14),full=(.28,-.08,.24),mouth=(1,.07,.115),lips=(1,-.13,.26),smile=(0,0,.17),
     ear=(1,.066,.08),flare=(1,0,.23),point=(0,0,.15),brow=(1,.47,.23),arch=(1,-.34,.29))
-BODY = dict(shoulders=(.94,.11,.044),hips=(1,-.035,.05),arms=(1,.02,.036),legs=(1,0,.041),
-            muscle=(.18,.46,.15),belly=(.16,.14,.18),bust=(1,-1,.15))
+BODY = dict(shoulders=(.94,.11,.044),hips=(1,-.035,.05),arms=(1,.02,.036),legs=(1.03,.018,.035),
+            muscle=(.38,.2,.14),belly=(.16,.14,.18),bust=(1,-1,.15))
 BOOK = FACE | BODY
 A = np.eye(len(BOOK))
 A[:5,:5] = np.linalg.cholesky(R)
@@ -95,7 +95,8 @@ def identity(w):
     mel = skin.setdefault("melanin",round(rng.uniform(.06,.93),3))
     def dye(rgb): return "#%02x%02x%02x"%tuple(np.clip(rgb,0,255).astype(int))
     if "color" not in skin:
-        skin["color"] = dye(np.array([251,219,197])*np.exp(-mel*np.array([1.36,1.65,1.72])-blood*np.array([.04,.23,.23])))
+        # Along the measured colours of skin: a little redder and yellower at the middle than at either end.
+        skin["color"] = dye(np.array([199,174,160])*np.exp(-mel*np.array([.14,.65,1.16])-mel*mel*np.array([.82,.50,.05])-(blood-.5)*np.array([-.03,.09,.07])))
     dark = rng.uniform(.2,.85)+.57*mel
     hair.setdefault("color",dye(np.array([224,177,120])*np.exp(-dark*np.array([2.76,2.96,2.79]))+12))
     hair.setdefault("grey",round(np.clip((old-.21+rng.normal(0,.08))*1.16,0,1),3))
@@ -106,7 +107,8 @@ def identity(w):
     m = draw(seed,age,male,weight,given)
     w["face"] = {**{k:round(m[k],4) for k in FACE if k in given or k in ("arch","brow","point","ear","flare")},**{k:v for k,v in given.items() if k in ("eyes","iris")}}
     w["face"].setdefault("eyes",dye(np.array([88,108,112]) if dark<.51 else np.array([96,60,37])*(1.51-.67*dark)))
-    w["face"].setdefault("iris",round(rng.uniform(.61,.72),3))
+    w["face"].setdefault("iris",round(rng.uniform(.575,.625),3))
+    w.setdefault("lid",round(rng.uniform(.09,.20)+.06*old-.08*young,3))      # how far the upper lid hangs over the iris at rest
     w["body"] = {k:round(m[k],4) for k in BODY}
     w.setdefault("posture",round(rng.normal(1+6*old,2),2))
     return w

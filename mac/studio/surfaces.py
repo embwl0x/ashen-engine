@@ -163,15 +163,23 @@ def raised(mesh,code,size,up,eye,reach):
     p,n = q[:,:3].copy(),norm(q[:,3:])
     fade = np.clip(1-np.linalg.norm(p-eye,axis=1)/reach,0,1)
     mask = fade>0
-    plane = np.abs(n[mask]).argmax(1)
     v = p[mask]
-    uv = np.stack((np.where(plane==0,v[:,1],v[:,0]),np.where(plane==2,v[:,1],v[:,2])),1)
+    # The three sides pass into each other as the shader blends them. Picking one for each corner leaves a row of teeth.
+    lean = np.abs(n[mask])
+    weight = np.maximum(0,lean-.52*lean.max(1,keepdims=True))
+    sides = [(weight[:,k]/weight.sum(1),v[:,axes]) for k,axes in enumerate(([1,2],[0,2],[0,1]))]
     if isinstance(d["piece"],str) and "." in d["piece"] and np.allclose(norm(mesh.positions),norm(mesh.normals),atol=.0001):
-        uv = v[:,[0,2]]*(1.45/(1+abs(v[:,1])/np.linalg.norm(v,axis=1)))[:,None]
-    h = displacement(d,uv)
+        sides = [(np.ones(len(v)),v[:,[0,2]]*(1.45/(1+abs(v[:,1])/np.linalg.norm(v,axis=1)))[:,None])]
+    def height(law):
+        total = np.zeros(len(v))
+        for share,uv in sides:
+            some = share>0
+            if some.any(): total[some] += share[some]*displacement(law,uv[some])
+        return total
+    h = height(d)
     if cap:
         share = np.clip((n[mask]@up-.37)*3,0,1)
-        h += share*(.014+displacement(recipes[cap][0],uv)-h)
+        h += share*(.014+height(recipes[cap][0])-h)
     p[mask] += n[mask]*(np.clip(h,-.06*min(size),.06*min(size))*np.minimum(1,2*fade[mask]))[:,None]
     result = Mesh(p/size,n*size)
     result.flat = (q[:,:3]/size).astype("f4")

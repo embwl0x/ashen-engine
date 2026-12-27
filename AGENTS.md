@@ -16,7 +16,7 @@ For a new brief on a ready checkout, choose the missing details. Ask only if a d
 | Six moments | `./run.sh agent board takes/idea.json` | `./run.sh shot takes/idea.py board` |
 | Movie | `./run.sh agent render takes/idea.json` | `./run.sh shot takes/idea.py render` |
 
-Use `--at 0,1.5,3` on preview for selected moments. Look at the board before export. Repeat quality and fps on each draw. Film is the default even at draft size. Movie defaults to 1080p60 H.264 MP4. Add `--dry-run` to plan and check `plan.scene_samples` before a long render.
+Choose preview times within the shot, such as `--at 0,1,2` for two seconds. Look at the board before export. Repeat quality and fps on each draw. Film is the default even at draft size. Movie defaults to 1080p60 H.264 MP4. Add `--dry-run` to plan and check `plan.scene_samples` before a long render.
 
 ## Other requests
 
@@ -33,9 +33,13 @@ Prefix commands with `./run.sh`. For bring, sculpt and film, open `look`, follow
 | --- | --- |
 | Picture, several sides of a figure or a model | `agent bring PICTURE`, `agent bring FOLDER` or `agent bring FILE.glb` · [Pictures](PICTURES.md) · [Models and export](MODELS.md) |
 | Person, creature or prop from scratch | `agent sculpt NAME --start traveler` · [Sculpting and likeness](SCULPTING.md) |
+| A street, shop or town | `agent describe town harbour` · [Towns](STUDIO.md#draw-a-house-or-a-town) · [Crowds](CHARACTERS.md#crowds) |
+| Hills, lakes, woods, plants, daylight or weather | `agent describe s.land,s.plant,s.world` · [Land](STUDIO.md#land) · [Plants](STUDIO.md#plants-and-cover) · [World](STUDIO.md#world) · [Weather](STUDIO.md#fire-water-and-weather) |
+| A person who acts or an animal that moves | `agent describe verb drink` · [Deeds](CHARACTERS.md#deeds) · [Animals](CHARACTERS.md#other-joints) |
 | Walk, gesture, hold or speak | `agent inspect pickup --at 1.45` · [Characters](CHARACTERS.md) · [Movement](MOVEMENT.md) · [Performance](PERFORMANCE.md). Check silhouette, soles, contacts and grasp. |
-| Cuts, focus, glass or lighting | [Directing](DIRECTING.md) · [Optics](OPTICS.md) · [Lamps](STUDIO.md#lamps) · [Geometry](STUDIO.md#automatic-geometry) |
-| Many copies, wind, water or falling props | [Copies](STUDIO.md#copies-and-groups) · [Swarms and cloth](STUDIO.md#swarms-and-cloth) · [Dynamics](DYNAMICS.md) |
+| Cuts, camera flights, focus, glass or lighting | [Directing](DIRECTING.md) · [Optics](OPTICS.md) · [Lamps](STUDIO.md#lamps) · [Geometry](STUDIO.md#automatic-geometry) |
+| Copies, wind, water, falling props or things that break | [Copies](STUDIO.md#copies-and-groups) · [Swarms and cloth](STUDIO.md#swarms-and-cloth) · [Dynamics](DYNAMICS.md) |
+| A surface from a name or a photo | `agent describe made granite` · [Materials](STUDIO.md#what-things-are-made-of) |
 | Letters, signs or screens | [Text and pictures](STUDIO.md#letters-and-pictures) · [Titles](FILMS.md#titles) |
 | Meshes or shaders | [Python shots](STUDIO.md#python-shots) · [Custom Metal](STUDIO.md#custom-metal) · [Astra](ASTRA.md) |
 | Several shots | `agent film NAME`, edit `film.json`, finish with `--final` · [Films](FILMS.md) |

@@ -4,7 +4,7 @@
 
 Use the [Mac DMG](https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Mac-Engine.dmg) for guided setup or the [Mac engine ZIP](https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Mac-Engine.zip) for Studio, Core, MCP, Python shots and sound. Choose the full repository for the original Bridge demo, Windows kits or development on the latest branch.
 
-**Returning to a working Mac?** Open the existing checkout. Run `./run.sh agent capabilities` there and continue with [the brief](AGENTS.md#turn-a-brief-into-a-film). If the user asked to verify setup, [check a preview](#3-build-locally-and-verify-metal) first.
+**Returning to a working Mac?** Open the existing checkout. Run `./run.sh agent capabilities` there and continue with [the brief](AGENTS.md#first-picture). If the user asked to verify setup, [check a preview](#3-build-locally-and-verify-metal) first.
 
 ## 1. Find the Mac and check the tools
 
@@ -18,7 +18,7 @@ command -v git
 command -v uv
 ```
 
-Expect `Darwin arm64` and paths to the tools. If you see `Darwin x86_64`, check `sysctl -in sysctl.proc_translated`. A result of `1` means the process is running under Rosetta. Reopen a native terminal on that Mac. Intel Macs are unsupported. The renderer needs macOS 13 or later, which `sw_vers -productVersion` shows.
+Expect `Darwin arm64` and paths to the tools. If you see `Darwin x86_64`, check `sysctl -in sysctl.proc_translated`. A result of `1` means the process is running under Rosetta. Reopen a native terminal on that Mac. Intel Macs are unsupported. The packaged app runs on macOS 13 or later without developer tools. Check with `sw_vers -productVersion`. To build the renderer from source use the macOS 13 SDK or later (Xcode 14 or newer). Building the viewer also requires Swift 5.9 or later (Xcode 15 or newer).
 
 Install only missing prerequisites within the user's permissions. If the shell cannot find an existing uv installation, check `$HOME/.local/bin` and `/opt/homebrew/bin` first.
 
@@ -47,7 +47,7 @@ Keep the same shell for these commands or use the actual path printed by the ins
 
 ## 2. Get the engine
 
-Both downloads contain the same engine, 12 scenes and agent guides. If you already extracted the ZIP, go to [step 3](#3-build-locally-and-verify-metal).
+Both downloads contain the same engine, built-in scenes and agent guides. The packaged README gives the release name and scene count. If you already extracted the ZIP, go to [step 3](#3-build-locally-and-verify-metal).
 
 **Disk image.** Open `Ashen-Mac-Engine.dmg`, drag Ashen to Applications and open it. Opened straight from the disk image, it offers to move there itself. Choose **Set Up Ashen**. The app puts the engine in `~/Ashen` with its own Python and the renderer already built, and draws a first film while you watch. Nothing from step 1 is needed and it works offline. If there is an Ashen on the Mac already, from a ZIP, the older installer or Git, the app finds it instead. **Update and Use It** brings it up to date where it is. Takes and your own files stay, and the engine files it replaces go to `kept/before`. A Git checkout only moves forward when nothing is open in it. Otherwise it stays as it is and a new engine goes to `~/Ashen`. When a newer release is out, the app says what is new. **Update** exchanges the app and then the engine, after anything that is being drawn has finished. **Later** asks again the next day. See [Stay up to date](#stay-up-to-date).
 
@@ -55,19 +55,20 @@ An agent works in `~/Ashen` like in any other checkout. Check `./run.sh agent ca
 
 **Reuse an existing installation.** If the folder contains `run.sh`, `mac/studio/quality.py` and `examples/person.json`, continue to step 3. Keep existing takes and edits. A release ZIP has no Git history. For a Git checkout, check `git status -sb` and `git remote -v` before updating it.
 
-**Upgrading from Studio 120 or earlier?** Check `./run.sh agent describe` for the installed examples. Studio Director includes `reverse`, `windwalk` and `dialogue`. If the installed release lacks a requested control, run `./run.sh update`. A folder from before that command needs the app from the disk image above once, which brings an Ashen you already have up to date. Takes, saved revisions and files you added stay. Files of the old engine that differ from the new one go to `kept/before/`, with your edits in them, and so does anything you added inside `mac/`. Restart your MCP client. To keep the earlier version too, extract into a fresh folder and bring over the take’s `scene.json` or `shot.py` and any local assets.
+**Upgrading from Studio 120 or earlier?** Check `./run.sh agent describe` for the installed examples. If the installed release lacks a requested control, run `./run.sh update`. A folder from before that command needs the app from the disk image above once, which brings an Ashen you already have up to date. Takes, saved revisions and files you added stay. Files of the old engine that differ from the new one go to `kept/before/`, with your edits in them, and so does anything you added inside `mac/`. Restart your MCP client. To keep the earlier version too, extract into a fresh folder and bring over the take’s `scene.json` or `shot.py` and any local assets.
 
 <a id="stay-up-to-date"></a>
-**Stay up to date.** `./run.sh update` gets the newest release for a ZIP, the Mac app’s `~/Ashen` or a Linux package, and says what is new. It waits until nothing is being drawn, and a render that starts meanwhile waits for it. Takes, saved revisions and files you added stay. If you edited a file that came with Ashen, your edit stays too, unless the release changed that file as well. Then the new one goes in and yours moves to `kept/`, as does a file or folder of yours where the release has one of its own and a package you installed into Ashen’s Python. If it is cut off halfway, the next command in the folder finishes it. A folder with `.git` is left to Git: a clean checkout of this repository moves forward to the release, and any other is left as it is and you read what to do. Restart your MCP client afterward.
+**Stay up to date.** `./run.sh update` gets the newest release for a ZIP, the Mac app’s `~/Ashen` or a Linux package, and says what is new. It waits until nothing is being drawn, and a render that starts meanwhile waits for it. Takes, saved revisions and files you added stay. If you edited a file that came with Ashen, your edit stays too, unless the release changed that file as well. Then the new one goes in and yours moves to `kept/`, as does a file or folder of yours where the release has one of its own and a package you installed into Ashen’s Python. If it is cut off halfway, the next command in the folder finishes it. On a Mac a download that does not carry the signature of Ashen’s maker is thrown away. A folder with `.git` is left to Git: a clean checkout of this repository moves forward to the release, and any other is left as it is and you read what to do. Restart your MCP client afterward.
 
 Once a day at most Ashen looks at the newest release in the background. When there is one, `update` in the answer of `agent capabilities` or a finished render names it. It sends nothing about you or your work. Turn this off with `./run.sh update off` or in the app with **Ashen › Check Every Day**, and on again with `./run.sh update on`. **Update Without Asking** in the same menu lets the app do it by itself.
 
-**New Mac film or sound project.** Download and extract the [Mac engine ZIP](https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Mac-Engine.zip), or run these commands in a writable folder of your own. Stop if a command fails.
+**New Mac film or sound project.** For an existing installation run `./run.sh update` there. For a new copy, extract into a fresh folder. Download the [Mac engine ZIP](https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Mac-Engine.zip), or run these commands in a writable folder of your own. Stop if a command fails.
 
 ```sh
-curl -fL https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Mac-Engine.zip -o Ashen-Mac-Engine.zip
-unzip -oq Ashen-Mac-Engine.zip
-cd ashen-engine
+folder="$(mktemp -d ./Ashen.XXXXXXXX)" &&
+curl -fL https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Mac-Engine.zip -o "$folder/engine.zip" &&
+unzip -q "$folder/engine.zip" -d "$folder" &&
+cd "$folder/ashen-engine"
 ```
 
 The archive includes the editable demos, agent guides, native source, launcher and dependency lock. Finished videos, audio previews and Bridge artwork are separate. If the executable bit is missing after extraction, use `chmod +x run.sh`.
@@ -106,7 +107,7 @@ If the preview failed, report the failing step and use [troubleshooting](MAC.md#
 
 ## 4. Make the requested film
 
-When the user gives you an idea, choose a technique from the [feature index](FEATURES.md) and follow the [shot workflow](AGENTS.md#turn-a-brief-into-a-film). If they already gave you a brief during setup, continue with it immediately.
+When the user gives you an idea, choose a technique from the [feature index](FEATURES.md) and follow the [shot workflow](AGENTS.md#first-picture). If they already gave you a brief during setup, continue with it immediately.
 
 For a requested demo, the three-second [Halo](examples/halo.json) camera move uses the default raster renderer and produces a silent 1080p60 MP4.
 

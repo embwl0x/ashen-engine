@@ -11,12 +11,14 @@ sudo apt install libegl1 libgl1-mesa-dri          # Debian, Ubuntu
 sudo dnf install mesa-libEGL mesa-dri-drivers      # Fedora
 ```
 
-Download the [Linux engine](https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Linux-Engine.tar.gz), 12 MB, or clone the full repository for the original Bridge flight:
+In an existing installation run `./run.sh update`. For a new copy, download the [Linux engine](https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Linux-Engine.tar.gz) into a fresh folder, or clone the full repository for the original Bridge flight. See the [release manifest](https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Mac-App.json) for download sizes in bytes.
 
 ```sh
-curl -fL https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Linux-Engine.tar.gz | tar xz
-cd ashen-engine
-./run.sh setup
+folder="$(mktemp -d ./Ashen.XXXXXXXX)" &&
+curl -fL https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Linux-Engine.tar.gz -o "$folder/engine.tar.gz" &&
+tar xzf "$folder/engine.tar.gz" -C "$folder" &&
+cd "$folder/ashen-engine" &&
+./run.sh setup &&
 ./run.sh agent preview start --quality film
 ```
 
@@ -26,15 +28,15 @@ On aarch64 the launcher builds ModernGL and glcontext from their pinned source r
 
 ### Cloth and strands
 
-Install a C++17 compiler for shots that use `studio.cloth` (`sudo apt install g++` on Debian or Ubuntu, `sudo dnf install gcc-c++` on Fedora). Try [Standard](examples/standard.py), a windblown banner above a field of stones.
+Install a C++17 compiler for shots with dressed people and for shots that use `studio.cloth` (`sudo apt install g++` on Debian or Ubuntu, `sudo dnf install gcc-c++` on Fedora). Try [Standard](examples/standard.py), a windblown banner above a field of stones.
 
 ```sh
 ./run.sh shot examples/standard.py preview --quality film --size 320x180 --at 2.2
 ```
 
-The `cloth.status` field in `./run.sh agent capabilities` reports `cached` for an existing solver or `build_on_use` when a compiler is on PATH. For `compiler_required`, install the compiler above. For `source_unavailable`, check that `mac/metal/Cloth.cpp` and `linux/native/simd/simd.h` are readable. This check does not compile or load the solver.
+The `cloth.status` field in `./run.sh agent capabilities` reports `cached` for an existing solver or `build_on_use` when a compiler is on PATH. For `compiler_required`, install the compiler above. For `source_unavailable`, check that `mac/metal/Cloth.cpp`, `mac/metal/Fall.mm`, `mac/metal/Fall.h` and `linux/native/simd/simd.h` are readable. This check does not compile or load the solver.
 
-The first cloth step builds the CPU solver in `.build/` with `g++` or `clang++`. Later runs reuse it until the solver, vector header or CPU architecture changes. Other shots need no extra setup. The Linux test suite exercises the build and needs the compiler.
+The first cloth step or dressed person builds the CPU solver in `.build/` with `g++` or `clang++`. Later runs reuse it until a solver, the vector header or the CPU architecture changes. Other shots need no extra setup. The Linux test suite exercises the build and needs the compiler.
 
 ### Environment variables
 
@@ -72,6 +74,8 @@ The launcher translates a subset of Metal in `COMMON`, `SKY`, `MOVE`, `MATERIAL`
 
 Try `./run.sh agent board growth`. OpenGL uses the same [plants and cover](STUDIO.md#plants-and-cover) as Metal. Both cut the leaf outlines in the picture and its shadows and move them with the wind. Keep groves small here as OpenGL expands the triangles of each copy.
 
+[Land](STUDIO.md#land) can carry woods and streets. Try `./run.sh agent preview examples/inlet.json --size draft`. OpenGL also draws [fire, waves and weather](STUDIO.md#fire-water-and-weather).
+
 ### City, flight and pieces
 
 [Daylight](STUDIO.md#daylight) uses the same sky rows, bodies and layers on OpenGL. The first body casts shadows. OpenGL estimates light in shade from the open sky.
@@ -106,7 +110,7 @@ OpenGL draws base color, roughness, metallic, occlusion, normal and glow maps. S
 ./run.sh agent watch movie.mp4
 ```
 
-[Films](FILMS.md) are made as on the Mac: the same list of shots, answers, sheet and `--stop`. A finished film draws 24 subframes a frame, which takes long without a GPU. Put `"look": {"subframes": 8}` in `film.json` for about a third of the time.
+[Films](FILMS.md) use the same shot list, sheet and `--stop` as on the Mac. At full size Film starts at 24 subframes per frame. This can be slow without a GPU. Put `"look": {"subframes": 8}` in `film.json` for about a third of the time.
 
 Titles use the fonts in `/usr/share/fonts`, `/usr/local/share/fonts`, `~/.local/share/fonts` and `~/.fonts`, by name. A name close to one you have is an error that lists the close ones. A font with nothing like it here, such as Futura from a film made on a Mac, is replaced by a plain one such as Liberation Sans or DejaVu Sans, and a line on stderr says so (for a film, in `pieces/log.txt`). A computer with no fonts uses the one Pillow carries, which has English letters only. For Arabic and Hebrew titles, the engine orders each line before adding letter spacing. Arabic letters in the same word and font stay joined. Arabic, Hebrew and Indic titles need FriBidi: `sudo apt install libfribidi0`.
 
@@ -121,7 +125,7 @@ Use the JSON shape `text` or Python's `s.text` for letters that stand in the sce
 
 Edit `objects.type.text` in [Solid letters](examples/solid-letters.json). Capitals stand on the baseline facing −Y. The depth, bevel and spacing are fractions of capital height. [Titles](examples/titles.py) uses `letters=True` to animate each shaped cluster around its own center.
 
-The launcher installs pinned HarfBuzz Python bindings and Shapely. Solid letters use outline fonts from the same folders as titles. Fonts and line widths can differ from the Mac. For mixed writing directions, install FriBidi (`sudo apt install libfribidi0` on Debian or Ubuntu). Each line takes its direction from the first strong character. Numbers keep their reading order and the objects returned by `s.text(..., letters=True)` stay in source order. Without FriBidi, use separate objects for different directions. Set `bevel` to zero to reduce triangle count or keep thin strokes sharp.
+The launcher installs pinned HarfBuzz Python bindings and Shapely. Solid letters use outline fonts from the same folders as titles. A shop sign in a script that no font here has, such as 茶 without a Japanese font, stays a lit board, and a line on stderr says which letter is missing. `sudo apt install fonts-noto-cjk` brings Chinese, Japanese and Korean. Fonts and line widths can differ from the Mac. For mixed writing directions, install FriBidi (`sudo apt install libfribidi0` on Debian or Ubuntu). Each line takes its direction from the first strong character. Numbers keep their reading order and the objects returned by `s.text(..., letters=True)` stay in source order. Without FriBidi, use separate objects for different directions. Set `bevel` to zero to reduce triangle count or keep thin strokes sharp.
 
 ## Quality
 
@@ -145,7 +149,7 @@ For a named subject such as `"focus": "hero"` or `"focus": "auto"`, leave out `-
 
 `--subframes`, `--shutter`, `--aperture`, `--focus`, `--bloom`, `--detail` and `--exposure` work as on the Mac. `--lighting reflections` or `--lighting gi` with `--gi-samples N` choose the screen-space passes directly. On a Mac the same names trace rays. Here they can only use what is on screen: a reflection of something off-screen or hidden behind another object falls back to the sky, and a bounce only comes from visible surfaces. Rough surfaces spread what they show as on the Mac, reading a blurred copy of the image to keep the noise low. Paint mirrors nothing until its material has some `reflection`. A `SURFACE` hook works on the finished color, as on the Mac: a color it sets outright stays exact, and a tint or glow is applied over the occlusion and reflections. Glass looks the same in high as in film. It bends the picture behind it using the measured depth of the mesh, so use closed shapes with outward normals. The material’s `thickness` controls absorption independently of that depth.
 
-With raster lighting, `--samples` requests 1, 2 or 4 spatial samples per pixel. The driver can round up, for example from 2 to 4 on Mesa llvmpipe. Check `device.samples` in the receipt for the actual count. High and Reflections use one depth and normal per pixel. Increase `--subframes` to smooth edges in those modes.
+With raster lighting, `--samples` requests 1, 2 or 4 spatial samples per pixel. The default is 1 for draft or at least 12 subframes, otherwise 4. The driver can round up, for example from 2 to 4 on Mesa llvmpipe. Check `device.samples` in the receipt for the actual count. High and Reflections use one depth and normal per pixel. Increase `--subframes` to smooth edges in those modes.
 
 ## Render times
 
@@ -170,10 +174,10 @@ Bridge setup (terrain, visibility and shadow maps) takes about 12 seconds per ta
 - Set sun power to zero or its colour to black to remove the disk and halo from the sky and reflections. The disk takes the colour of its light. It fades below a power of one and keeps its brightness above that, while direct light grows stronger.
 - Lamp shadows come from shadow maps instead of rays. A spotlight takes one map and any other lamp six, and 48 fit at a time. When a scene needs more, the lamps take turns, several times in each frame, so use `--subframes 24` or more for many bulbs. With the built-in shader, above-average lights can use spare maps to stay on every turn. Changing the active set during an exposure can still affect lights that take turns. The weakest lamps that get no turn cast no shadow. Spread a spotlight up to 120 degrees to keep it at one map. The sun shines through glass in its colour, as on the Mac. Lamps shine through clear glass without taking its colour.
 - High stands in for cinema with screen-space passes, so mirrors, glass and lit rooms look different from the Mac's traced rays. Metal and mirrors there also reflect clouds, stars and a custom sky. Smoke, lamp bulbs and anything with `traced=False` show in metal and glass in high. In standard and film they show through glass but not in metal, as on the Mac.
-- `./run.sh agent film` and `watch` work as on the Mac. The [NVIDIA backend](gpu/README.md) draws single shots only.
-- [Turning a picture into a figure or place](PICTURES.md) and [sculpting](SCULPTING.md) still need the Mac. [Saving a scene](MODELS.md#open-it-somewhere-else) as `.glb` or `.usdz` does not. A place built on a Mac with the same version of Ashen draws here once its folder is copied to `takes/places`, with `life` 0 if something in it moves. Things you add to it throw no shadow on it here.
+- `./run.sh agent film` and `watch` work as on the Mac. Spoken dialogue reads each line with eSpeak NG instead of the Mac's `say`. Install it with `sudo apt install espeak-ng` or `sudo dnf install espeak-ng`, check `sound.dialogue` in `./run.sh agent capabilities`, and give voices by the names [SOUND.md](SOUND.md#dialogue-and-room-sound) lists for Linux. The [NVIDIA backend](gpu/README.md) draws single shots only.
+- [A whole picture becomes a place](PICTURES.md#a-whole-picture-as-a-place) here as on the Mac, with the same painting of hidden parts, compiled with g++ or clang++ on first use into `.build/`. The Mac also finds people and things in the picture by itself with Apple's Vision, which Linux lacks, so `./run.sh agent bring PICTURE` starts with no outlines here. Draw round each thing that stands in front, as the first step asks. The places that come with Ashen, such as `citadel`, already have theirs. [Turning a picture into a figure](PICTURES.md) and [sculpting](SCULPTING.md) still need the Mac. [Saving a scene](MODELS.md#open-it-somewhere-else) as `.glb` or `.usdz` does not. A place built on a Mac with the same version of Ashen draws here once its folder is copied to `takes/places`, with `life` 0 if something in it moves. Things you add to it throw no shadow on it here.
 - Swarms become ordinary triangles, up to 8 million in a scene.
-- Check `./run.sh agent capabilities` before importing a [3D model](MODELS.md) or running a cloth shot such as [Standard](examples/standard.py). Look for `"models": true` for imports and `cloth.status` for the solver. If the corresponding field is absent, that feature is unavailable in this Linux build.
+- Check `./run.sh agent capabilities` before importing a [3D model](MODELS.md) or running a cloth shot such as [Standard](examples/standard.py). Look for `"models": true` for imports, `"places": true` for places from a picture and `cloth.status` for the solver. If the corresponding field is absent, that feature is unavailable in this Linux build.
 - The MCP server identifies itself as `ashen-opengl`. Check the device and sample counts with `./run.sh agent capabilities`. Studio renders SDR at native resolution with the standard, film and high presets and `--geometry auto` or `--geometry original`. Ray-traced lighting, the cinema and master presets, HDR and MetalFX are Metal only; high is the closest Linux setting.
 - Plan a movie without rendering frames with `./run.sh agent render start --size 4k --fps 60 --dry-run`.
 - For Core scenes and shots on an NVIDIA CUDA worker there is also the separate Warp backend in [gpu/README.md](gpu/README.md). It does not render Bridge.

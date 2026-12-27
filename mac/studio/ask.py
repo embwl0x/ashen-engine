@@ -5,14 +5,37 @@ from difflib import get_close_matches
 from functools import lru_cache
 from importlib import import_module
 import inspect
+import json
 import math
 from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parents[2]
 
+# Scene fragments used by both the JSON shot and its Python example.
+EFFECTS = {
+    "weather":dict(weather="storm"),
+    "water":dict(water="sea"),
+    "volume":dict(volumes=dict(fire=dict(like="campfire",position=[-.7,0,0]))),
+    "group":dict(materials=dict(finish=dict(color="#456680")),objects=dict(assembly={"build":1, "break":1.5,
+        "objects":dict(block=dict(shape="box",material="finish"))})),
+}
+
+
+def effect(name, scene):
+    if name=="group":
+        group = scene["objects"]["assembly"]
+        block = group["objects"]["block"]
+        color = scene["materials"][block["material"]]["color"]
+        return f'with s.group(build={group["build"]}, breaks={group["break"]}): s.add("{block["shape"]}", "{color}")'
+    if name=="volume":
+        return f's.volume({scene["volumes"]["fire"]!r})'
+    return f's.{name}({scene[name]!r})'
+
+
 # One line that works for everything a Python shot can call. s is the shot and t the time in seconds.
 EXAMPLES = {
+    **{name:effect(name,scene) for name,scene in EFFECTS.items()},
     "camera": "s.camera((0, -5+t, 1.6), (0, 0, 1), 40)",
     "box": 's.box("#456680")',
     "cylinder": 's.cylinder("#456680")',
@@ -23,7 +46,6 @@ EXAMPLES = {
     "light": "s.light(time=17.5)",
     "lamp": 's.lamp((1, -1, 2.4), "#ffb070", 12, aim=(0, 0, 1), spread=50, show=True)',
     "add": 's.add("sphere", "#d8a24a", (0, 0, 1), .5, roughness=.2, metallic=1)',
-    "group": 'with s.group(build=1, breaks=2): s.add("box")',
     "swarm": 's.swarm("sphere", [(x, y, .1) for x in range(-5, 6) for y in range(12)], scale=.1, color="#7fd0ff", emission=2)',
     "mesh": 's.mesh([(0, 0, 0), (1, 0, 0), (0, 0, 1)], [(0, 1, 2)], "#ffffff")',
     "crowd": 's.crowd(24, who="winter", path=[[-7,0],[7,0]])',
@@ -37,9 +59,6 @@ EXAMPLES = {
     "title": 's.title("Chapter one", "bottom left", .04)',
     "picture": 's.picture("examples/places/citadel/picture.png", (0, 1, .5), 1.6, glow=1)',
     "floor": 's.floor("#8a8f96")',
-    "water": 's.water("sea")',
-    "volume": 's.volume("campfire", (0, 0, 0))',
-    "weather": 's.weather("storm")',
     "float": 's.float(boat)',
     "city": 's.land("fjord"); s.city(town="harbour")',
     "building": 's.building(height=120, style="glass", seed=3)',
@@ -94,8 +113,11 @@ def build(s, t):
 SHOT = {
     "DURATION": "How long the shot lasts, in seconds. DURATION = 6",
     "ASPECT": 'wide, square or portrait. ASPECT = "wide"',
-    "CUTS": "The seconds at which the camera cuts to another view. Motion blur then stays on its own side. CUTS = [2, 4.5]",
+    "CUTS": "Movies find camera cuts by themselves. Name the seconds only when the scene changes and the camera stays. CUTS = [2, 4.5]",
     "build": "def build(s, t): draws one moment. It runs for every sample, so make everything from t and nothing from the last frame.",
+    "HAND": 'Changes laid over the shot by name, before any call runs. HAND = {"town": {"neon": .6}, "tube-1, tube-2": {"color": "#00c0ff"}, "light": {"haze": .2}, "crowd.12": False}. '
+            "A name is what name= says, or camera, light, world, or item3 as the stage counts what has no name. A comma goes between several names and * stands for any part of one. "
+            "Something you called light yourself is objects.light. What HAND sets stays still where the script moves it.",
     "COMMON": "Metal functions the other hooks can call.",
     "SKY": "Metal that paints the sky.",
     "MOVE": "Metal that bends the points of copies on the graphics card, as wind does to grass. tag tells objects apart, data has the numbers a swarm gave each copy.",
@@ -118,6 +140,7 @@ ALIKE = {"word": "text title", "words": "text title", "letter": "text", "logo": 
          "music": "soundtrack sound score", "audio": "sound soundtrack", "song": "sound soundtrack", "voice": "speech dialogue", "slow-motion": "speed fps", "slowmo": "speed fps",
          "sides": "several folder pictures", "angles": "several folder pictures sides", "turnaround": "several folder pictures sides", "4k": "size", "resolution": "size", "fast": "quality draft", "shake": "camera", "zoom": "fov camera", "join": "film shots", "edit": "film patch",
          "transition": "fade dissolve cut film", "folder": "film pictures", "rain": "spray swarm", "snow": "swarm dust", "particle": "sparks swarm dust", "ocean": "water", "sea": "water",
+         "cyberpunk": "neon city", "futuristic": "neon glass city", "medieval": "timber gothic town", "skyscraper": "skyline city", "downtown": "city", "suburb": "town village", "lake": "land water fjord", "snowcapped": "land alps snow",
          "mirror": "reflection metallic", "color": "material color", "colour": "material color", "sun": "light", "night": "light stars zenith", "shader": "hook material surface metal"}
 PLAIN = set("a an the i to do does how can of in on for and or my me is it its with make want what which use using get have from be that this so at by as add put set "
             "ashen shot scene there some them where you your into out up".split())
@@ -142,7 +165,8 @@ def called(name, f, skip=()):
     """How something is called, with all it takes, and what it says about itself."""
     given, star = [], False
     for p in inspect.signature(f).parameters.values():
-        if p.name == "self" or p.name in skip:
+        # What is skipped is only ever said by name. Leaving out one that is said by its place would move the rest.
+        if p.name == "self" or p.name in skip and p.kind is p.KEYWORD_ONLY:
             continue
         if p.kind is p.KEYWORD_ONLY and not star:
             given.append("*"); star = True
@@ -182,9 +206,7 @@ def method(name, skip=()):
         from .schema import SHAPES
         out["shapes"] = [k for k in SHAPES if k not in special]
     if name in ("floor","water","text","mesh","swarm","title"):
-        from .swarm import Swarm
-        from .titles import title
-        source = {"swarm": Swarm, "title": title}.get(name, Stage.add)
+        source = passed(name)
         skip = {"shape","tube","seed","count","splashes","drop"}
         if name != "mesh": skip.update(("pos","scale","rot"))
         if name == "water": skip.update(("shadow","reflection"))
@@ -196,14 +218,14 @@ def method(name, skip=()):
 
 # What fits in a frame: size at scale one, distance back, height of eye and of target.
 SIZES = {
-    "sphere": ("Ball centred at position, radius 1 m.", 4, 1, 0),
-    "ring": ("Horizontal torus in XY, radius 1 m to the tube centre. Rotate 90 about X to stand it up.", 3, 2, 0),
-    "box": ("1 m cube, position at base centre. Scale is width X, depth Y, height Z.", 2.6, 1.3, .5),
-    "cylinder": ("Upright drum, diameter and height 1 m, position at base centre.", 2.4, 1.3, .5),
+    "sphere": ("Ball centred at pos, radius 1 m. Scale is its radius in metres.", 4, 1, 0),
+    "ring": ("Flat torus in XY centred at pos, radius 1 m to the tube centre. Scale is that radius. Rotate 90 about X to stand it up.", 3, 2, 0),
+    "box": ("1 m cube standing on pos, the centre of its base. Scale is the full size in metres: width X, depth Y, height Z.", 2.6, 1.3, .5),
+    "cylinder": ("Upright drum standing on pos, the centre of its base. Scale is the full size in metres: width X, depth Y, height Z, all 1 at first.", 2.4, 1.3, .5),
     "plant": ("An oak stands 10 m tall, its root at position.", 19, 1.6, 5),
     "terrain": ("2 m square, valley along Y at Z=0. Ridges rise toward X=±1. Look along +Y from inside the tile. Start with Z scale below half the X scale for an open sky.", 13, .62, 2.65),
     "building": ("Stands on position. Use build or break, groups and copies.", 202, 42, 58),
-    "car": ("4.7 m long, 1.9 m wide. Use along on its position track.", 6, 1.4, .77),
+    "car": ("4.7 m long, 1.9 m wide. kind takes a name or a row of your own, see describe car sports. Use along on its position track.", 6, 1.4, .77),
     "city": ("In JSON give one of town, size, height, traffic, people, wet, snow, square or blocks. Without them it is a small tile of plain towers, 2 m square.", 46, 2.1, 6),
     "sparks": ("Looping 1 s fountain from position toward +Z, about .5 m high. Give it emission.", 1.4, .38, .25),
     "mug": ("Hollow cup, base at position, .16 m high, radius .048 m, handle at +X.", .35, .18, .08),
@@ -274,14 +296,15 @@ def recipe(name):
         material.update(color="#274249")
         line = 's.add("terrain", "#274249", (0,6,-.8), (24,30,9), seed=14)'
         extra = EXAMPLES["water"]
+        scene.update(EFFECTS["water"])
     if kind == "city":
         item.update(seed=8,wet=True,blocks={"1,1":"park"})
         scene["light"] = dict(time=18.4)
     if kind in ("building","city"):
-        from .urban import STYLES,TOWNS,ROOMS,ROOFS,PARTS,DISTRICTS,SIGNS,STACK
+        from .urban import STYLES,TOWNS,ROOMS,ROOFS,PARTS,DISTRICTS,SIGNS,LIGHTS,ROOFTOP,STACK
         from .schema import WARES,LAID
         from .traffic import FLOW
-        out["rows"] = {k:list(v) for k,v in dict(building=STYLES,town=TOWNS,room=ROOMS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,stack=STACK,flow=FLOW,ware=WARES,laid=LAID).items()}
+        out["rows"] = {k:list(v) for k,v in dict(building=STYLES,town=TOWNS,room=ROOMS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,lights=LIGHTS,rooftop=ROOFTOP,stack=STACK,flow=FLOW,ware=WARES,laid=LAID).items()}
     if kind=="building": item.update(height=120,style="glass",seed=3)
     if kind=="car": item.update(color="#be1b15")
     if kind == "ring": material.update(color="#d8a24a", metallic=.9)
@@ -317,7 +340,8 @@ def recipe(name):
         if name=="fly":
             scene["objects"] = dict(hero=scene["objects"].pop("subject"))
             scene["camera"] = dict(eye=(-8,-9,3),target=target,fov=45,fly=dict(to=(6,3,2),subject="hero",via=[(-2,-6,2)],at=[1.5]))
-        if name not in ("mesh","add","swarm"): extra = EXAMPLES["add"]
+        if name in EFFECTS: scene.update(EFFECTS[name])
+        if name not in ("mesh","add","swarm","group"): extra = EXAMPLES["add"]
         if name=="lamp": scene["lamps"] = dict(key=dict(position=[1,-1,2.4],color="#ffb070",power=12,aim=target,spread=50,show=True))
         if name=="light": scene["light"] = dict(time=17.5)
         if name=="orbit": scene["tracks"] = {"camera.eye":[[2,{"around":target,"turn":24}]]}
@@ -350,20 +374,20 @@ def recipe(name):
         scene["camera"] = dict(eye=eye,target=target,fov=42)
         scene["objects"]["subject"] = dict(shape="plant",kind="fir",cover=dict(on="base",count=500,seed=3))
         scene["materials"].pop("finish")
-        extra = 's.floor("#384453")'
+        extra = ""
+    if name=="float":
+        extra = 's.water("lake")\n    boat = s.box("#d8a24a", scale=(.6,1,.2))'
+        out["alternative"] = "Python only. Use s.float after s.water to follow the waves."
     if name=="fly": extra = extra[:-1]+', name="hero")'
     camera = "" if name in ("camera","orbit","fly") else f"s.camera({eye}, {target}, {scene['camera']['fov']})"
     light = "" if name=="light" else f's.light(time={scene["light"]["time"]})'
     grounded = name=="cover" or kind in ("plant","car","building","mug","carrier","bottle","key","box","cylinder","person","measured","crowd","sculpture","figure","reeds","text")
-    wet = name=="water" or kind=="terrain"
-    if grounded or name=="floor" or wet:
-        scene["objects"]["base"] = dict(shape="box",material="base",position=[0,0,-.05],scale=[120,120,.05],casts_shadow=not wet)
+    if grounded or name=="floor":
+        scene["objects"]["base"] = dict(shape="box",material="base",position=[0,0,-.05],scale=[120,120,.05],casts_shadow=True)
         scene["materials"]["base"] = dict(color="#384453" if grounded else "#8a8f96",roughness=.55)
-        if wet:
-            scene["materials"]["base"] = dict(color="#072439",reflection=1,roughness=.55)
-            scene["light"]["reflection_z"] = 0
     lines = [camera, light, 's.floor("#384453")' if grounded else "", extra, line]
-    out.update(example=line, json=scene, python="DURATION = 2\ndef build(s, t):"+"".join("\n    "+q for q in lines if q))
+    if name!="float": out["json"] = scene
+    out.update(example=line, python="DURATION = 2\ndef build(s, t):"+"".join("\n    "+q for q in lines if q))
     return out
 
 
@@ -375,6 +399,14 @@ def rang(schema):
     if "minimum" in schema:
         return f"{schema['minimum']} to {schema.get('maximum', 'any')}"
     return schema.get("type", "")
+
+
+def passed(name):
+    """What takes the settings that a call of a shot only passes on."""
+    from .direct import Stage
+    from .swarm import Swarm
+    from .titles import title
+    return {"swarm": Swarm, "title": title}.get(name, Stage.add)
 
 
 def methods():
@@ -475,15 +507,94 @@ def library():
         if about:
             text = " ".join(about[1].split())
             out.append(("example", f"examples/{file.name}", f"{file.stem} {text}", {"about": short(text, 400), "draw": f"./run.sh shot examples/{file.name} preview --at 1"}))
+    for title, book in filled().items():
+        for name, row in book.items():
+            inside = " ".join(re.findall(r"[a-z]+", json.dumps(row, default=str).lower()))
+            out.append(("row", f"{title} {name}", f"{name} {name} {name} {title} {inside}", {"about": f"A row of {title}: every field of it is open, and a row of your own works the same way.", "more": f"./run.sh agent describe {title} {name}"}))
     return [(kind, name, words(text), answer) for kind, name, text, answer in out]
+
+
+def filled():
+    """The rows that are filled in already, by what they are of. None of these lists is closed."""
+    from .urban import STYLES, TOWNS, ROOMS, SIGNS
+    from .land import LANDS
+    from .nature import VOLUMES, WATERS, WEATHERS
+    from .grow import KINDS
+    from .motor import MOTORS
+    return dict(car=MOTORS, town=TOWNS, building=STYLES, room=ROOMS, sign=SIGNS, land=LANDS, plant=KINDS, volume=VOLUMES, water=WATERS, weather=WEATHERS)
+
+
+@lru_cache(maxsize=1)
+def books():
+    """Every table of filled rows by what its rows are."""
+    from .urban import STYLES, TOWNS, ROOMS, ROOFS, PARTS, DISTRICTS, SIGNS, LIGHTS, ROOFTOP, STACK
+    from .schema import WARES, LAID, SKIES, WORLDS, CLOUDS
+    from .traffic import FLOW
+    from .nature import VOLUMES, WATERS, WEATHERS, VOLUME_BASE, WATER_BASE, WEATHER_BASE
+    from .body import PEOPLE, GRIP, GOALS, RIGS, PACES, PADS, UNDER
+    from .grow import GROUNDS, SEASONS
+    from .matter import ROWS
+    from .act import VERBS
+    from .hair import HAIR
+    def presets(base, rows):
+        return {name:{k:v for k,v in {**base,**row}.items() if v is not None} for name,row in rows.items()}
+    return dict(filled(),body=PEOPLE,grip=GRIP,goal=GOALS,building=STYLES,town=TOWNS,room=ROOMS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,lights=LIGHTS,rooftop=ROOFTOP,stack=STACK,flow=FLOW,ware=WARES,laid=LAID,
+                volume=presets(VOLUME_BASE,VOLUMES), water=presets(WATER_BASE,WATERS), weather=presets(WEATHER_BASE,WEATHERS),
+                ground=GROUNDS,season=SEASONS,sky=SKIES,light=SKIES,world=WORLDS,cloud=CLOUDS,clouds=CLOUDS,made=ROWS,material=ROWS,rig=RIGS,gait=PACES,pad=PADS,under=UNDER,verb=VERBS,hair=HAIR)
+
+
+def props(spec):
+    """The fields of a schema, whichever of its forms it takes."""
+    out = dict(spec.get("properties", {}))
+    for one in spec.get("anyOf", ()):
+        out.update(props(one))
+    return out
+
+
+@lru_cache(maxsize=1)
+def things():
+    """The fields of everything that has a name and fields, from its schema, its rows and its call together."""
+    from .agent import SECTIONS
+    from .direct import Stage
+    from .schema import SCENE, OBJECT, TOWN, CITY, VEHICLE, GROW
+    out = {}
+    def add(name, more):
+        out.setdefault(name, set()).update(more)
+    for title, book in books().items():
+        for row in book.values():
+            add(title, row if isinstance(row, dict) else ())
+    for name, spec in (*SECTIONS.items(), *SCENE["properties"].items(), *OBJECT.items(), ("town", TOWN), ("city", TOWN), ("car", VEHICLE), ("plant", GROW)):
+        add(name, props(spec))
+    add("city", CITY)
+    for name in methods():
+        add(name, (k for k, p in inspect.signature(getattr(Stage, name)).parameters.items() if k != "self" and p.kind not in (p.VAR_KEYWORD, p.VAR_POSITIONAL)))
+    for title, book in books().items():
+        for row in book:
+            if row not in out:                  # a row has the fields of its kind, as in alps.snow
+                out[row] = out[title]
+    return out
+
+
+def unknown(path):
+    """Say so when a path such as town.storeys asks for a field that nothing of that name has."""
+    head, *rest = path.removeprefix("s.").split(".")
+    if rest and rest[0] in books().get(head, ()):      # through a row, as in town.hill.storeys
+        head, *rest = rest
+    known = things().get(head)
+    if not known or not rest or rest[0] in known or rest[0] in books().get(head, ()):
+        return
+    word = rest[0]
+    near = get_close_matches(word, sorted(known), 3, .6)
+    elsewhere = sorted(name for name, fields in things().items() if word in fields and name in (*books(), *methods()))[:3]
+    from .schema import Problem
+    raise Problem("field", f"No field {word} in {head}. "+("Try "+", ".join(near) if near else "It has "+", ".join(sorted(known)))
+                  +(f". {word} is a field of {', '.join(elsewhere)}" if elsewhere else ""))
 
 
 def ask(question, most=4):
     """The best answers to a question in plain words."""
-    from .urban import STYLES, TOWNS, ROOMS, ROOFS, PARTS, DISTRICTS, SIGNS, STACK
-    from .schema import WARES, LAID
-    from .traffic import FLOW
-    from .nature import VOLUMES, WATERS, WEATHERS, VOLUME_BASE, WATER_BASE, WEATHER_BASE
+    from .urban import TOWNS, ROOMS
+    from .schema import CITY, TOWN, TOLD, SAID
     from .body import PEOPLE, GRIP, GOALS, kit
     if question=="verb" or question.startswith("verb "):
         from .act import VERBS, PACE, read
@@ -506,16 +617,22 @@ def ask(question, most=4):
     if question in ("body","studio.body"):
         from .schema import PHYSIQUE
         return dict(helper("studio.body"),schema=PHYSIQUE,rows=PEOPLE,grips=GRIP,goals=list(GOALS),bones=kit().bones)
-    books = dict(body=PEOPLE,grip=GRIP,goal=GOALS,building=STYLES,town=TOWNS,room=ROOMS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,stack=STACK,flow=FLOW,ware=WARES,laid=LAID,
-                 volume={k:{**VOLUME_BASE,**v} for k,v in VOLUMES.items()},
-                 water={k:{**WATER_BASE,**v} for k,v in WATERS.items()},
-                 weather={k:{**WEATHER_BASE,**v} for k,v in WEATHERS.items()})
+    dotted = re.fullmatch(r"[\w-]+(\.[\w-]+)+", question.strip())      # a path to a field, not words
     where,_,key = question.lower().replace("."," ").partition(" ")
     if where=="room" and not key:
         return dict(python='s.building(style=dict(rooms=["shop","flat"]))',names=list(ROOMS),more="describe room shop")
     if where=="town" and not key:
         return dict(python='s.land("fjord"); s.city(town="harbour")',more="describe town harbour",names=list(TOWNS))
-    if where=="town" and key not in TOWNS:
+    if where in ("town","city") and (dotted or key not in TOWNS):
+        # A field of the town itself, or of the city it stands in.
+        if where=="city" and key in SAID: about,value,takes,fields_ = "",SAID[key],CITY[key],{key:SAID[key]}
+        elif key in TOLD:
+            (about,value),takes = TOLD[key],TOWN["anyOf"][1]["properties"][key]
+            fields_ = {"town":{key:value} if key=="like" else {"like":"village",key:value}}
+        else: takes = None
+        if takes is not None: return dict(field=key,about=about or takes["description"],takes=rang(takes),json=fields_,
+                              python="s.city("+", ".join(f"{k}={v!r}" for k,v in fields_.items())+")")
+    if where=="town" and key not in TOWNS and not dotted:
         wish = set(re.findall(r"\w+",key))-{"a","the","of","by","on","in","for","with","town"}
         changes = {"wet":dict(wet=True),"rich":dict(wealth=1),"poor":dict(wealth=.18),
                    "dense":dict(density=.94),"neon":dict(neon=.86,technology=.94),"shops":dict(trade=1)}
@@ -529,8 +646,12 @@ def ask(question, most=4):
         name = max(TOWNS,key=score)
         if fields: return dict(use="town",row={**TOWNS[name],**fields})
         if score(name): key = name
-        else: return dict(use="town",row=dict(reasons={key:[0,0]},trades=[key.upper()]))
-    for title,book in books.items():
+        else:
+            # A new word is a new town. A word that is a field, or all but one of a town's, is asked for as a field.
+            if any(key in fields for fields in things().values()) or get_close_matches(key, things()["town"], 1, .8):
+                unknown("town."+key)
+            return dict(use="town",row=dict(reasons={key:[0,0]},trades=[key.upper()]))
+    for title,book in books().items():
         label = key if where==title else question
         if label in book and (where==title or title not in ("ware","laid") and "goods" not in book[label]):      # a shop for music is not music
             return {"name":label,"use":{"building":"style","part":"parts","room":"rooms","block":"blocks"}.get(title,title),"row":book[label]}
@@ -560,8 +681,7 @@ def ask(question, most=4):
     if field=="wear" and any(x in PATTERN for x in name.replace(","," ").split()): return {"wear":garment(name)}
     if rows:={k:v[name] for k,v in patterns.items() if name in v}: return rows
     if where=="who" and name.isdigit():
-        from .cast import resolved
-        return {"who":resolved(person(int(name),0),int(name))}
+        return {"who":person(int(name),0)}
     if (where=="who" and name=="person") or name in sculpture.names():
         if q:=portrait(name): return {"who":q}
     if (where=="hair" or set(name.split()) & {"wet","curly","hair","haircut"}) and (cut:=next((k for k in HAIR if re.search(r"\b"+re.escape(k)+r"\b",name)),None)):
@@ -569,6 +689,7 @@ def ask(question, most=4):
         if "wet" in name: row["wet"] = .65
         if "curly" in name: row["curl"] = .7
         return {"hair":row}
+    if dotted: unknown(question.strip())
     known = library()
     wanted = {}
     for w in re.findall(r"[a-z0-9][a-z0-9-]*", question.lower()):
@@ -598,7 +719,8 @@ def ask(question, most=4):
             per[kind] = per.get(kind, 0)+1
             best.append({"where": "python shot" if kind == "shot" else kind, "name": name, **{k: v for k, v in answer.items() if k != "settings"}})
     if not best:
-        return {"asked": question, "answers": [], "do": "Nothing here is called that. ./run.sh agent describe s lists what a shot can use, ./run.sh agent describe the actions."}
+        return {"asked": question, "answers": [], "do": "Nothing here has that name, and nothing needs one. Say what it is made of: take the row that comes nearest and change its fields, or write your own.",
+                "nearest": {title: list(book) for title, book in filled().items()}, "more": "./run.sh agent describe town neon gives one row. ./run.sh agent describe s lists what a shot can use."}
     return {"asked": question, "answers": best}
 
 
@@ -618,11 +740,17 @@ def nearest(name):
     return near[0] if near else None
 
 
+@lru_cache(maxsize=256)
 def missing(name):
     """What to say when a shot calls something s does not have."""
     near = nearest(name)
     if not near:
-        near = next((q["name"][2:] for q in ask(name.replace("_", " "), 6)["answers"] if q["name"].startswith("s.") and q["name"][2:] in methods()), "add")
+        answer = ask(name.replace("_", " "), 6)
+        if line := answer.get("python") or answer.get("walk"):
+            return f"s has no {name}. Try {line.split('; ')[-1]}"
+        if answer.get("use") in methods():
+            return f"s has no {name}. Try s.{answer['use']}({answer['name']!r})"
+        near = next((q["name"][2:] for q in answer.get("answers",()) if q["name"].startswith("s.") and q["name"][2:] in methods()), "add")
     line = {"run": 's.person(motion="run")', "walk": 's.person(motion="walk")',
             "wind": 's.light(wind=(2,0))', "fog": 's.light(fog=.03)'}.get(name) or recipe(near)["example"]
     return f"s has no {name}. Try {line}"

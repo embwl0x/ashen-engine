@@ -4,6 +4,15 @@
 #if ASHEN_NATURE
 
 // BEGIN NATURE_COMMON
+#if ASHEN_GL
+#define WHOLE                  // of Core.metal, which GL does not read
+#endif
+// The sea is a plain surface. What grows, wears pictures, is a person or a town is compiled without its waves.
+#if ASHEN_GL || !(ASHEN_MATTER || ASHEN_GROW || ASHEN_FOLK || ASHEN_CITY || ASHEN_PAINT || ASHEN_WORN)
+#define NAT_SEA 1
+#else
+#define NAT_SEA 0
+#endif
 inline int natBase(constant CoreView &view) {
     return 3*int(view.sky.x+.5f)+2*int(view.sky.y+.5f)+int(view.adaptation.x+.5f);
 }
@@ -36,8 +45,25 @@ inline float natBathyAt(float2 xy, constant CoreView &view, int bStart, float4 b
     return mix(mix(d00, d10, f.x), mix(d01, d11, f.x), f.y);
 }
 
+// Lists that never change stand out here. On the stack of a function each is an address, and Apple's compiler stops where
+// a large shader walks one: "Unable to materialize frameindex".
+#if ASHEN_GL
+#define FIXED const
+#else
+#define FIXED constant /* where Metal keeps them */
+#endif
+FIXED float2 natWaveWay[6] = {float2(-.38f,.925f), float2(.26f,.966f), float2(-.16f,.987f), float2(.48f,.877f), float2(-.62f,.785f), float2(.11f,.994f)};
+FIXED float natWaveLong[6] = {34.f, 21.f, 13.5f, 8.2f, 4.9f, 2.8f};
+FIXED float natWaveTall[6] = {.34f, .25f, .17f, .11f, .08f, .05f};
+FIXED float natSheetAt[3] = {.18f, .50f, .82f};
+FIXED float natSheetSide[3] = {1.f, 0.f, -1.f};
+FIXED float natRainCell[4] = {.36f, .86f, 2.05f, 4.90f};
+FIXED float natRainNear[4] = {.40f, 2.4f, 7.6f, 20.5f};
+FIXED float natRainFar[4] = {3.2f, 9.6f, 25.0f, 62.0f};
+FIXED float natDropSize[3] = {18.f, 34.f, 56.f};
+
 // Local water depth (positive underwater, negative on land/rocks) and its horizontal gradient.
-inline float natDepth(float2 xy, constant CoreView &view, thread float2 &gradD) {
+WHOLE inline float natDepth(float2 xy, constant CoreView &view, thread float2 &gradD) {
     float4 hdr = natRow(view, 0);
     gradD = float2(0.f);
     if ((int(hdr.w+.5f)&1)==0) return 30.f;
@@ -52,7 +78,7 @@ inline float natDepth(float2 xy, constant CoreView &view, thread float2 &gradD) 
 }
 
 // Exact falling-water sheet centerline XY and ledge kinematics at height z (branchless, zero inner loop).
-inline float2 natFallsKinematics(float z, float4 v0, float4 v1, float2 wind, float4 lRow, float dropK, float2 fwd2,
+WHOLE inline float2 natFallsKinematics(float z, float4 v0, float4 v1, float2 wind, float4 lRow, float dropK, float2 fwd2,
                                  thread float &ledgePush, thread float &ledgeAerate, thread float &ledgeSplit) {
     float H = max(v1.w, .05f);
     float fall = max(v0.z-z, 0.f);
@@ -80,7 +106,7 @@ inline float2 natFallsKinematics(float z, float4 v0, float4 v1, float2 wind, flo
 
 // Continuous GPU water surface: 6 directional Gerstner swells, bathymetry shoaling and sectional
 // breaking, rock wave-parting with leeward V-shadow, Kelvin wakes, dispersive ripples, shore wash and plunge pools.
-inline float3 natWaterDisplaceEx(float3 p0, float t, float foot, constant CoreView &view, bool needFoam,
+WHOLE inline float3 natWaterDisplaceEx(float3 p0, float t, float foot, constant CoreView &view, bool needFoam,
                                  thread float3 &outNormal, thread float &outFoam, thread float &outCrest, thread float &outDepth) {
     float4 hdr = natRow(view, 0), w0 = natRow(view, 1), w1 = natRow(view, 2);
     float hs = hdr.x, chop = w0.x, z0 = w0.y, grav = max(w0.z, .2f), foamScale = w0.w;
@@ -90,9 +116,6 @@ inline float3 natWaterDisplaceEx(float3 p0, float t, float foot, constant CoreVi
     float fl = length(flow);
     float2 ahead = fl>1e-4f ? flow/fl : float2(0.f, -1.f);
     float2 right = float2(-ahead.y, ahead.x);
-    float2 dirs[6] = {float2(-.38f,.925f), float2(.26f,.966f), float2(-.16f,.987f), float2(.48f,.877f), float2(-.62f,.785f), float2(.11f,.994f)};
-    float wlens[6] = {34.f, 21.f, 13.5f, 8.2f, 4.9f, 2.8f};
-    float wts[6]   = {.34f, .25f, .17f, .11f, .08f, .05f};
     float lscale = max(.45f, sqrt(max(.25f, hs)));
 
     float2 gradD = float2(0.f);
@@ -181,10 +204,10 @@ inline float3 natWaterDisplaceEx(float3 p0, float t, float foot, constant CoreVi
     float jacobian = 0.f;
     // Keep wave vector kd spatially constant inside dot(kd, p0.xy) so rock/shore refraction never folds triangles into black shards.
     for (int i=0; i<6; ++i) {
-        float2 kd = dirs[i].x*right+dirs[i].y*ahead;
-        float k = 6.2831853f/(wlens[i]*lscale);
+        float2 kd = natWaveWay[i].x*right+natWaveWay[i].y*ahead;
+        float k = 6.2831853f/(natWaveLong[i]*lscale);
         float filt = 1.f/(1.f+1.9f*(k*foot)*(k*foot));
-        float amp = .52f*hs*wts[i]*shoal*filt*mix(rockShadow, 1.f, .25f*float(i)/5.f);
+        float amp = .52f*hs*natWaveTall[i]*shoal*filt*mix(rockShadow, 1.f, .25f*float(i)/5.f);
         float om = sqrt(grav*k);
         float shallowLag = nearBed ? .95f*log(1.f+max(0.f, 2.4f*hs-outDepth))*smoothstep(-.05f, .35f, depth) : 0.f;
         float ph = k*dot(kd, p0.xy)-om*t+float(i)*1.71f-shallowLag-rockPhase;
@@ -269,7 +292,7 @@ inline float3 natWaterDisplaceEx(float3 p0, float t, float foot, constant CoreVi
     // and outward-drifting thinning foam rafts).
     // Select nearest active falling volume in a tiny branchless scan so Metal never unrolls heavy pool math.
     float plungeFoam = 0.f;
-    int nVolsP = min(int(hdr.z+.5f), 8);
+    int nVolsP = min(int(hdr.z+.5f), 16);
     if (nVolsP>0) {
         int vStartP = 8+int(hdr.y+.5f);
         int bestVi = -1;
@@ -378,7 +401,7 @@ inline float3 natWaterDisplaceEx(float3 p0, float t, float foot, constant CoreVi
     return p0+disp;
 }
 
-inline float3 natWaterDisplace(float3 p0, float t, float foot, constant CoreView &view,
+WHOLE inline float3 natWaterDisplace(float3 p0, float t, float foot, constant CoreView &view,
                                thread float3 &outNormal, thread float &outFoam, thread float &outCrest, thread float &outDepth) {
     return natWaterDisplaceEx(p0, t, foot, view, true, outNormal, outFoam, outCrest, outDepth);
 }
@@ -434,7 +457,7 @@ inline float3 natLightningBolt(float3 ray, constant CoreView &view) {
     return flash*(float3(1.65f,1.75f,2.05f)*core*vert+float3(.34f,.48f,.92f)*(.12f*exp(-d0/.032f)*vert));
 }
 
-inline void natureSky(float3 ray, constant CoreView &view, thread float3 &sky, thread bool &under) {
+WHOLE inline void natureSky(float3 ray, constant CoreView &view, thread float3 &sky, thread bool &under) {
     under = false;
     float4 hdr = natRow(view, 0), w0 = natRow(view, 1);
     // Submerged camera looking horizontally/downward sees deep Beer-Lambert ocean scatter, never dry sky.
@@ -488,26 +511,28 @@ inline void natureSky(float3 ray, constant CoreView &view, thread float3 &sky, t
 
 // BEGIN NATURE_VERT
 #if !ASHEN_GL
-inline float3 natureVertex(const device CoreObject &o, float3 at, thread float3 &normal, float4 data, constant CoreView &view) {
+WHOLE inline float3 natureVertex(const device CoreObject &o, uint i, float3 at, thread float3 &normal, constant CoreView &view, float time) {
     float4 hdr = natRow(view, 0);
 #if !ASHEN_MATTER && !ASHEN_GROW
-    if (hdr.x>0.f && data.w<-13.8f && data.w>-14.2f) {
+    if (hdr.x>0.f && o.finish.w>2.5f) {
         float dist = length(view.eyeAndPlane.xyz-at);
         float vFoot = max(.08f, dist*1.6f/max(view.viewportAndFlags.y, 360.f));
         float fFoam, fCrest, fDep;
-        return natWaterDisplaceEx(at, view.zenithAndTime.w, vFoot, view, false, normal, fFoam, fCrest, fDep);
+        return natWaterDisplaceEx(at, time, vFoot, view, false, normal, fFoam, fCrest, fDep);
     }
 #endif
     // Give roofs, rocks, edges and solid branches real 3D snow pillow thickness when snow settles;
-    // skip alpha-cutout leaf/needle cards (o.finish.z < 0.25 under ASHEN_GROW) so they never detach from stems.
-    bool eligible = o.finish.z>=0.f && !o.smoke && (coreOptics(o.albedo.w).x<.05f) && !(data.w<-13.5f);
+    // skip alpha-cutout leaf/needle cards (under 0.25 in a plant) so they never detach from stems.
 #if ASHEN_GROW
-    eligible = eligible && o.finish.z>=.25f;
+    bool solid = coreFinish(o,i).z>=.25f;
+#else
+    bool solid = o.finish.z>=0.f;
 #endif
+    bool eligible = solid && !o.smoke && (coreOptics(o.albedo.w).x<.05f) && o.finish.w<2.5f;
     if (eligible && view.climate.w>.01f) {
         float lift = natSnowLift(at, normal, view);
 #if ASHEN_GROW
-        lift *= .55f;
+        lift *= .2f;                       // a twig holds about a centimetre
 #endif
         // Soft rounded snow blanket that thickens upward and bulges/sags slightly over roof eaves and bevels.
         float eaveBand = smoothstep(.06f, .35f, normal.z)*(1.f-smoothstep(.58f, .92f, normal.z));
@@ -572,7 +597,7 @@ inline float natVolDensityFast(float3 p, float t, float2 wind, float4 v0, float4
 }
 
 // Deterministic analytic ray crossing with the falling-water sheet (6 fixed Newton steps, unclipped residual check).
-inline bool natFallsCross(float3 eye, float3 way, float t0, float t1, float4 v0, float4 v1, float4 v2, float2 wind,
+WHOLE inline bool natFallsCross(float3 eye, float3 way, float t0, float t1, float4 v0, float4 v1, float4 v2, float2 wind,
                           float4 lRow, float lipR, float dropK, thread float &sCross, thread float &sHalf,
                           thread float2 &fwd2, thread float3 &nSheet) {
     float fLen = length(v1.xy);
@@ -632,7 +657,7 @@ inline float natFallsHeightFast(float latPos, float dLayer, float fall, float t,
 }
 
 // Evaluate falling-water sheet optical density, 3D strand normal, self-shadow, groove AO and color at an analytic layer.
-inline float natFallsSheetEval(float3 p, float t, float2 wind, float pixFoot, float4 v0, float4 v1, float4 v2, float4 v3,
+WHOLE inline float natFallsSheetEval(float3 p, float t, float2 wind, float pixFoot, float4 v0, float4 v1, float4 v2, float4 v3,
                                float4 lRow, float lipR, float dropK, float layerSide, float3 nSheet, float3 sunDir,
                                thread float3 &emit, thread float3 &albedo, thread float &g, thread float &airShare,
                                thread float3 &nStrand, thread float &grooveAO, thread float &selfSun) {
@@ -657,7 +682,8 @@ inline float natFallsSheetEval(float3 p, float t, float2 wind, float pixFoot, fl
     if (abs(rx)>1.16f) return 0.f;
 
     // Exact Lagrangian gravitational free-fall time from the lip: strictly monotonic in fall (zero stationary points).
-    float vLip = max(abs(v1.z), 3.6f);
+    float vLip = max(abs(v1.z), .8f);
+    float thin = max(1.f, .26f/v0.w); // Thin water tears sooner, and foam hides what is behind it however thin.
     float gEff = 9.81f*(.45f+.55f*dropK);
     float fallPos = max(fall, 0.f);
     float vFall = sqrt(vLip*vLip+2.f*gEff*fallPos);
@@ -666,7 +692,7 @@ inline float natFallsSheetEval(float3 p, float t, float2 wind, float pixFoot, fl
     float zOut  = (tDrop*1.32f-t)*(vLip*.68f);
     float zWarp = (tDrop*.90f-t)*(vLip*.48f);
 
-    float rScale = max(.22f, v0.w*.92f);
+    float rScale = max(.05f, v0.w*.92f);
     float hf = 1.f/(1.f+pow(pixFoot/(rScale*.45f), 2.f));
     float hfFine = 1.f/(1.f+pow(pixFoot/(rScale*.14f), 2.f));
 
@@ -730,11 +756,11 @@ inline float natFallsSheetEval(float3 p, float t, float2 wind, float pixFoot, fl
     float frontRelief = saturate(.44f+.48f*layerSide);
     float packetCrest = saturate((.56f*packets+.44f*filStrand)*frontRelief*(.42f+.58f*smoothstep(.16f, .86f, waterThick))+localLedge*.36f);
     float strandPace = .38f+1.18f*(.52f*packets+.24f*ropes+.24f*filStrand)+.65f*localLedge;
-    float airBody = saturate(1.f-exp(-tDrop*dropK*(1.95f*strandPace)));
+    float airBody = saturate(1.f-exp(-tDrop*dropK*(1.95f*sqrt(thin)*strandPace)));
 
     // Little air: clear water darkening rock slightly behind it. More air: the same water turns white.
     float clearSigma = .38f*waterThick;
-    float foamSigma  = v2.x*(.34f+.96f*airBody)*waterThick;
+    float foamSigma  = v2.x*thin*(.34f+.96f*airBody)*waterThick;
     float sig = mix(clearSigma, foamSigma, smoothstep(.04f, .52f, airBody))*smoothstep(.004f, .055f, waterThick);
 
     airShare = min(.98f, airBody);
@@ -778,7 +804,7 @@ inline float natFallsMistEval(float3 p, float t, float2 wind, float dtStep, floa
 }
 
 // Unified continuous volume law: fire, campfire, inferno, smoke (no cone edge), steam, dust and fog.
-inline float natVolumeField(float3 p, float t, float2 wind, float dtStep, float4 v0, float4 v1, float4 v2, float4 v3, float4 ledgeRow,
+WHOLE inline float natVolumeField(float3 p, float t, float2 wind, float dtStep, float4 v0, float4 v1, float4 v2, float4 v3, float4 ledgeRow,
                             thread float3 &emit, thread float3 &albedo, thread float &g, thread float &airShare) {
     emit = float3(0.f); albedo = v3.xyz; airShare = 1.f;
     if (v3.w<0.f) {
@@ -891,7 +917,7 @@ inline float natVolumeField(float3 p, float t, float2 wind, float dtStep, float4
 }
 
 // Branchless compact AABB for volumes (keeps coreSurface shadow probes lean for Metal compiler).
-inline bool natVolumeHit(float3 eye, float3 way, float limit, float2 wind, float4 v0, float4 v1, float4 v2, float4 v3,
+WHOLE inline bool natVolumeHit(float3 eye, float3 way, float limit, float2 wind, float4 v0, float4 v1, float4 v2, float4 v3,
                          thread float &t0, thread float &t1) {
     float3 bmin, bmax; bool slab = v3.w<0.f;
     if (slab) {
@@ -919,7 +945,7 @@ inline bool natVolumeHit(float3 eye, float3 way, float limit, float2 wind, float
 }
 
 // Analytic smooth oriented-box + parabolic-sheet / cylinder tightening used only in air-pass volume marching.
-inline bool natVolumeRefine(float3 eye, float3 way, float2 wind, float4 v0, float4 v1, float4 v2, float4 v3,
+WHOLE inline bool natVolumeRefine(float3 eye, float3 way, float2 wind, float4 v0, float4 v1, float4 v2, float4 v3,
                             thread float &t0, thread float &t1) {
     if (v3.w<0.f) return t1>t0;
     float bits = floor(v3.w+5e-4f);
@@ -1018,7 +1044,7 @@ inline float3 natAmbientLight(float3 p, constant CoreView &view) {
     return amb+float3(.45f,.58f,.92f)*(bolt.w*.45f);
 }
 
-inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pixel, float turn, bool mirrored,
+WHOLE inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pixel, float turn, bool mirrored,
                             constant CoreView &view
 #if !ASHEN_GL
                             , CoreShadow shadow
@@ -1028,12 +1054,12 @@ inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pixel, fl
 #endif
                             , thread float3 &scatter, thread float &trans) {
     float4 hdr = natRow(view, 0);
-    int vStart = 8+int(hdr.y+.5f), count = min(int(hdr.z+.5f), 8);
+    int vStart = 8+int(hdr.y+.5f), count = min(int(hdr.z+.5f), 16);
     if (count<=0) return;
     float t = view.zenithAndTime.w, cap = min(away, 2500.f);
     float2 wind = view.climate.xy;
-    int plumeIds[8], nPlumes = 0, slabIds[8], nSlabs = 0, fallIds[8], nFalls = 0;
-    float pT0[8], pT1[8], sT0[8], sT1[8], fT0[8], fT1[8];
+    int plumeIds[16], nPlumes = 0, slabIds[16], nSlabs = 0, fallIds[16], nFalls = 0;
+    float pT0[16], pT1[16], sT0[16], sT1[16], fT0[16], fT1[16];
     for (int i=0; i<count; ++i) {
         float t0, t1;
         float4 v0 = natRow(view, vStart+4*i), v1 = natRow(view, vStart+4*i+1), v2 = natRow(view, vStart+4*i+2), v3 = natRow(view, vStart+4*i+3);
@@ -1098,7 +1124,8 @@ inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pixel, fl
         float3 mBase = float3(cBot+wind*.10f, v0.z-H);
         float wBot = v0.w*lipR*(1.f+.18f*lSb)+v2.z*pow(H, .82f)*.38f;
         float tBot = v0.w*(.48f/sqrt(4.2f)+.32f+.24f*lAb)+v2.z*pow(H, .78f)*(.18f+.24f*dropK);
-        float3 mRad = float3(max(wBot*1.70f, 1.6f), max(tBot*2.6f+1.8f, 2.2f), max(.32f*H, 2.1f));
+        float low = min(1.f, H/6.5f); // A small fall throws up a small mist.
+        float3 mRad = float3(max(wBot*1.70f, 1.6f*low), max(tBot*2.6f+1.8f*low, 2.2f*low), max(.32f*H, 2.1f*low));
         float3 mCtr = mBase+float3(0.f, 0.f, .30f*mRad.z);
         float3 oc = eye-mCtr;
         float3 oE = float3(dot(oc.xy, latB)/mRad.x, dot(oc.xy, fwdB)/mRad.y, oc.z/mRad.z);
@@ -1152,14 +1179,12 @@ inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pixel, fl
             float sideSign = dot(way.xy, fwd2)<0.f ? 1.f : -1.f;
             float pixFoot = sCross/max(camFy, 180.f);
             float probe = max(.36f, 1.55f*v0.w);
-            float lFrac[3] = {.18f, .50f, .82f};
-            float lPar[3]  = {1.f, 0.f, -1.f};
             for (int layer=0; layer<3 && trans>.03f; ++layer) {
-                float sL = mix(sEnter, sExit, lFrac[layer]);
+                float sL = mix(sEnter, sExit, natSheetAt[layer]);
                 float dL = (1.f/3.f)*depthSpan;
                 float3 pL = eye+way*sL;
                 float3 emit, alb, nStrand; float g, airS, grooveAO, selfSun;
-                float lSide = lPar[layer]*sideSign;
+                float lSide = natSheetSide[layer]*sideSign;
                 float sig = natFallsSheetEval(pL, t, wind, pixFoot, v0, v1, v2, v3, lRow, lipR, dropK, lSide, nSheet, src.direction,
                                               emit, alb, g, airS, nStrand, grooveAO, selfSun);
                 if (sig<=1e-4f && max(emit.r, max(emit.g, emit.b))<=1e-4f) continue;
@@ -1427,9 +1452,9 @@ inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pixel, fl
 }
 
 // Reflect GPU volumes (waterfalls via exact analytic sheet crossing with real strands & gaps; fire/smoke via fast march).
-inline void naturePlanarReflect(float3 from, float3 dir, float2 pixel, float turn, constant CoreView &view, thread float3 &reflected) {
+WHOLE inline void naturePlanarReflect(float3 from, float3 dir, float2 pixel, float turn, constant CoreView &view, thread float3 &reflected) {
     float4 hdr = natRow(view, 0);
-    int vStart = 8+int(hdr.y+.5f), count = min(int(hdr.z+.5f), 8);
+    int vStart = 8+int(hdr.y+.5f), count = min(int(hdr.z+.5f), 16);
     if (count<=0 || dir.z<=-.02f) return;
     float t = view.zenithAndTime.w;
     float2 wind = view.climate.xy;
@@ -1499,10 +1524,10 @@ inline void naturePlanarReflect(float3 from, float3 dir, float2 pixel, float tur
 }
 
 #if !ASHEN_GL && ASHEN_RT
-inline void natureReflect(float3 from, float3 dir, float dist, float dice, constant CoreView &view,
+WHOLE inline void natureReflect(float3 from, float3 dir, float dist, float dice, constant CoreView &view,
                           CoreShadow shadow, CoreWorld sceneAS, const device CoreObject *mesh, thread float3 &endLight) {
     float4 hdr = natRow(view, 0);
-    int vStart = 8+int(hdr.y+.5f), count = min(int(hdr.z+.5f), 8);
+    int vStart = 8+int(hdr.y+.5f), count = min(int(hdr.z+.5f), 16);
     if (count<=0) return;
     float t = view.zenithAndTime.w, cap = min(dist, 2500.f);
     float2 wind = view.climate.xy;
@@ -1541,7 +1566,7 @@ inline void natureReflect(float3 from, float3 dir, float dist, float dice, const
 // BEGIN NATURE_WEATHER
 // 3D depth-occluded rain, snow and custom particles: variable Marshall-Palmer streak lengths and
 // brightness, inverse-square lamp flashing via engine light calls, and distance fade without a second rain haze.
-inline void natWeatherMarch(float3 eye, float3 way, float away, float2 pixel, float turn, bool mirrored,
+WHOLE inline void natWeatherMarch(float3 eye, float3 way, float away, float2 pixel, float turn, bool mirrored,
                             constant CoreView &view
 #if !ASHEN_GL
                             , CoreShadow shadow
@@ -1575,9 +1600,6 @@ inline void natWeatherMarch(float3 eye, float3 way, float away, float2 pixel, fl
     bool stratStreak = streakK>.25f && nSub>1;
     float subGain = stratStreak ? float(nSub) : 1.f;
     // Four distance bands to 62 m: keeps 1080p60 storm fast while rain fades smoothly into the base rain fog.
-    float cBase[4] = {.36f, .86f, 2.05f, 4.90f};
-    float sStarts[4] = {.40f, 2.4f, 7.6f, 20.5f};
-    float sEnds[4] = {3.2f, 9.6f, 25.0f, 62.0f};
     float prob = saturate((.44f+.22f*streakK)*min(amt, 2.2f));
     float3 sw = float3(abs(way.x)<1e-6f ? (way.x<0.f ? -1e-6f : 1e-6f) : way.x,
                        abs(way.y)<1e-6f ? (way.y<0.f ? -1e-6f : 1e-6f) : way.y,
@@ -1586,9 +1608,9 @@ inline void natWeatherMarch(float3 eye, float3 way, float away, float2 pixel, fl
     int3 stepDir = int3(way.x>=0.f ? 1 : -1, way.y>=0.f ? 1 : -1, way.z>=0.f ? 1 : -1);
 
     for (int lvl=0; lvl<4 && trans>.03f; ++lvl) {
-        float s0 = sStarts[lvl], s1 = min(sEnds[lvl], away);
+        float s0 = natRainNear[lvl], s1 = min(natRainFar[lvl], away);
         if (s1<=s0) continue;
-        float cs = cBase[lvl]*(1.f-.14f*streakK);
+        float cs = natRainCell[lvl]*(1.f-.14f*streakK);
         float3 cs3 = float3(cs, cs, cs*(1.f+2.4f*streakK));
         float3 vel = float3(baseVel.xy+wind*(.82f+.33f*streakK), baseVel.z*(1.f+.10f*float(lvl)));
         float speed = max(length(vel), .05f);
@@ -1665,7 +1687,7 @@ inline void natWeatherMarch(float3 eye, float3 way, float away, float2 pixel, fl
                     }
 #endif
                     if (shelter>.05f) {
-                        float bandFade = smoothstep(s0*.85f, s0*1.18f, sHit)*(lvl==3 ? (1.f-smoothstep(48.f, 66.f, sHit)) : (1.f-smoothstep(sEnds[lvl]*.76f, sEnds[lvl], sHit)));
+                        float bandFade = smoothstep(s0*.85f, s0*1.18f, sHit)*(lvl==3 ? (1.f-smoothstep(48.f, 66.f, sHit)) : (1.f-smoothstep(natRainFar[lvl]*.76f, natRainFar[lvl], sHit)));
                         alpha *= shelter*bandFade;
                         if (alpha>.0018f) {
                             // Keep faint silvery sky rim scatter on rain even between lightning flashes at dusk/night.
@@ -1720,7 +1742,7 @@ inline void natWeatherMarch(float3 eye, float3 way, float away, float2 pixel, fl
     }
 }
 
-inline void natureAir(float3 eye, float3 way, float away, float2 pixel, float turn, constant CoreView &view
+WHOLE inline void natureAir(float3 eye, float3 way, float away, float2 pixel, float turn, constant CoreView &view
 #if !ASHEN_GL
                       , CoreShadow shadow
 #if ASHEN_RT
@@ -1856,9 +1878,8 @@ inline float3 natWetGlassNormal(float3 n, float3 p, float t, float foot, float r
 
     // Contact-angle droplets with C2-smooth domes (slope -> 0 at rim) and smooth lens scale:
     // eliminates square-crumb lamp breakup while keeping glossy round refracting raindrops.
-    float scalesG[3] = {18.f, 34.f, 56.f};
     for (int dk=0; dk<3; ++dk) {
-        float sc = scalesG[dk];
+        float sc = natDropSize[dk];
         float fadeD = 1.f-smoothstep(.0020f, .011f, foot*sc*.24f);
         if (fadeD<=.005f) continue;
         float2 guv = float2(uG, yG)*sc+float(dk)*19.7f, dc = floor(guv);
@@ -1880,8 +1901,82 @@ inline float3 natWetGlassNormal(float3 n, float3 p, float t, float foot, float r
     return n;
 }
 
-inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, float3 py, float foot, float4 data,
-                          float3 finishIn, bool figure, bool smoke, float transmission, float mirrorMode, float lies,
+// A town takes nearly all the room the compiler has, so the weather on it shares one noise. On people and on a material of
+// many pieces that sharing is what stops it. When a chip sees that otherwise, Core.mm asks again the other way round.
+#if !ASHEN_GL && ASHEN_CITY == !(ASHEN_WAY & 4)
+__attribute__((noinline)) static float natGrain(float3 p) { return coreGrain(p); }
+#else
+#define natGrain coreGrain
+#endif
+
+#if !ASHEN_GL && ASHEN_RT && !ASHEN_MATTER
+// Where snow comes to lie, which rays tell. For people and towns they stand in a function of their own, or the weather
+// on them is more than Apple's compiler can build.
+#if ASHEN_FOLK || ASHEN_CITY
+#define NAT_APART __attribute__((noinline))
+#else
+#define NAT_APART WHOLE
+#endif
+struct NatLie { float shelter, corner, ledgeBank; float3 driftPush; };
+NAT_APART static NatLie natLie(float3 p, float3 ground, float3 n, float2 wWind, float driftN, float snowCover,
+                                    CoreWorld sceneAS, const device CoreObject *mesh) {
+    float shelter = 1.f, corner = 0.f, ledgeBank = 0.f;
+    float3 driftPush = 0.f;
+    float2 swirl = (float2(driftN, natGrain(p*1.8f+17.f))-.5f)*.52f;
+    float2 wTilt = float2(-.22f*wWind.x, -.22f*wWind.y);
+    float3 upA = normalize(float3(wTilt.x+.42f+swirl.x, wTilt.y+.24f+swirl.y, 1.f));
+    float3 sVisA = emitterRay(ground+n*.015f, ground+n*.015f+upA*18.f, sceneAS, mesh);
+    float3 upB = normalize(float3(wTilt.x-.38f-swirl.y, wTilt.y-.32f+swirl.x, 1.f));
+    float3 sVisB = emitterRay(ground+n*.015f, ground+n*.015f+upB*18.f, sceneAS, mesh);
+    shelter = .52f*max(sVisA.r, max(sVisA.g, sVisA.b))+.48f*max(sVisB.r, max(sVisB.g, sVisB.b));
+    if (n.z>.28f) {
+        float2 wDir = length(wWind)>.05f ? normalize(wWind) : float2(.8f,.2f);
+        for (int c=0; c<4; ++c) {
+            // Worked out, not looked up: a list on the stack is an address, which stops Apple's compiler here.
+            const float side = c%2 ? -1.f : 1.f;
+            const float2 along = c < 2 ? float2(side,0.f) : float2(0.f,side);
+            ray cr; cr.origin = ground+n*.015f+float3(0.f,0.f,.05f);
+            cr.direction = float3(along, .05f); cr.min_distance = .008f; cr.max_distance = .82f;
+            auto ch = coreMeet(cr, sceneAS);
+            if (ch.type!=intersection_type::none && coreOptics(mesh[ch.geometry_id].albedo.w).x<.1f) {
+                float nearK = 1.f-ch.distance/.82f;
+                corner += nearK*nearK*(.78f+.42f*dot(along, wDir));
+                driftPush -= float3(along, 0.f)*(nearK*.38f);
+            }
+        }
+        corner = min(corner, 1.6f);
+    } else if (n.z>-.12f) {
+        // Snow banked at wall foot + overhanging roof cornice lip on eaves.
+        ray dr; dr.origin = ground+n*.035f+float3(0.f,0.f,.01f);
+        dr.direction = float3(0.f,0.f,-1.f); dr.min_distance = .005f; dr.max_distance = .30f;
+        auto dh = coreMeet(dr, sceneAS);
+        if (dh.type!=intersection_type::none && coreOptics(mesh[dh.geometry_id].albedo.w).x<.1f) {
+            if (coreHit(mesh[dh.geometry_id], dh.primitive_id, dh.triangle_barycentric_coord).normal.z>.55f) {
+                float bankH = (.15f+.16f*driftN)*min(snowCover, 1.45f);
+                ledgeBank = smoothstep(bankH, bankH*.15f, dh.distance);
+                driftPush = n*.45f;
+            }
+        }
+        if (ledgeBank<.5f && p.z>.8f) {
+            float capReach = (.09f+.09f*driftN)*min(snowCover, 1.45f);
+            float3 roofProbe = ground-n*.05f+float3(0.f,0.f,capReach);
+            ray ur; ur.origin = roofProbe; ur.direction = float3(0.f,0.f,-1.f); ur.min_distance = .002f; ur.max_distance = capReach+.035f;
+            auto uh = coreMeet(ur, sceneAS);
+            if (uh.type!=intersection_type::none && coreHit(mesh[uh.geometry_id], uh.primitive_id, uh.triangle_barycentric_coord).normal.z>.62f) {
+                float3 openTop = emitterRay(roofProbe+float3(0.f,0.f,.03f), roofProbe+float3(0.f,0.f,16.f), sceneAS, mesh);
+                if (max(openTop.r, max(openTop.g, openTop.b))>.45f) {
+                    ledgeBank = max(ledgeBank, smoothstep(capReach, capReach*.20f, capReach-uh.distance+.018f));
+                    driftPush = normalize(n+float3(0.f,0.f,.85f))*.55f;
+                }
+            }
+        }
+    }
+    return {shelter,corner,ledgeBank,driftPush};
+}
+#endif
+
+WHOLE inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, float3 py, float foot,
+                          float3 finishIn, bool figure, bool smoke, float transmission, float mirrorMode, float lies, float holds,
                           constant CoreView &view
 #if !ASHEN_GL && ASHEN_RT
                           , CoreWorld sceneAS, const device CoreObject *mesh
@@ -1889,12 +1984,13 @@ inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, float3 p
                           , thread float3 &n, thread float3 &base, thread float &roughness, thread float &metalness,
                           thread float &refl, thread bool &unlit, thread float &oceanFoam, thread float &oceanCrest, thread bool &isOcean) {
     float4 hdr = natRow(view, 0), w0 = natRow(view, 1), w1 = natRow(view, 2);
-    isOcean = hdr.x>0.f && data.w<-13.8f && data.w>-14.2f;
+    isOcean = bool(NAT_SEA) && hdr.x>0.f && holds>2.5f;
+    if (holds>2.5f) holds = 0.f;
     oceanFoam = 0.f; oceanCrest = 0.f;
     float oceanDepth = 30.f;
     bool underWater = view.viewportAndFlags.w>=0.f && hdr.x>0.f && view.eyeAndPlane.z<w0.y-.005f;
 
-#if ASHEN_GL || (!ASHEN_MATTER && !ASHEN_GROW)
+#if NAT_SEA
     if (isOcean) {
         float3 wNorm = n;
         if (foot<3.5f) {
@@ -1959,14 +2055,14 @@ inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, float3 p
         if (oceanFoam>.005f) {
             float2 fp = p.xy-wf*.42f*t;
             float2 fpR = float2(fp.x*.8f-fp.y*.6f, fp.x*.6f+fp.y*.8f);
-            float n1 = coreGrain(float3(fp*2.6f, .32f*t));
-            float n2 = coreGrain(float3(fpR*6.4f+7.3f, .48f*t));
+            float n1 = natGrain(float3(fp*2.6f, .32f*t));
+            float n2 = natGrain(float3(fpR*6.4f+7.3f, .48f*t));
             float lace = .58f*n1+.42f*n2;
             oceanFoam = saturate(oceanFoam*smoothstep(.24f, .78f, lace+.34f*oceanFoam));
         }
         float bedShare = saturate(w1.w)*(1.f-metalness)*smoothstep(.08f, .35f, hdr.x)*smoothstep(0.f, .18f, oceanDepth);
         if (oceanDepth<3.2f && bedShare>.01f) {
-            float3 sandBed = float3(.24f,.185f,.125f)*(.88f+.24f*coreGrain(float3(p.xy*1.6f, 3.f)));
+            float3 sandBed = float3(.24f,.185f,.125f)*(.88f+.24f*natGrain(float3(p.xy*1.6f, 3.f)));
             float3 transW = exp(-float3(.48f,.17f,.13f)*max(oceanDepth, .02f)*1.45f);
             base = mix(base, sandBed, transW*bedShare*(1.f-oceanFoam));
         }
@@ -1997,71 +2093,31 @@ inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, float3 p
     }
 #endif
     float snowCover = view.climate.w, rainWet = view.climate.z;
+    bool road = false;                  // citySurface knows how water and snow lie on road and pavement. Only the rings are drawn here
+#if ASHEN_CITY
+    int part = int(round(abs(finishIn.z)*128.f))&15;
+    road = part<2 || (part==6 && n.z>.7f);
+#endif
     float4 pr2 = natRow(view, 6);
     float puddleCov = fract(pr2.w)*2.f;
     float2 wWind = view.climate.xy;
 
     // Settled snow: thick rounded caps on roofs, ledges, edges and branches, corner drifts, and fire-melt clearings.
-    if (snowCover>.001f && !isOcean && !figure && transmission<.05f) {
-        float driftN = .54f*coreGrain(p*1.05f+float3(4.1f,2.3f,0.f))+.30f*coreGrain(p*3.2f+11.f)+.16f*coreGrain(p*10.5f+23.f);
+    if (snowCover>.001f && !road && !isOcean && !figure && transmission<.05f) {
+        float driftN = .54f*natGrain(p*1.05f+float3(4.1f,2.3f,0.f))+.30f*natGrain(p*3.2f+11.f)+.16f*natGrain(p*10.5f+23.f);
         float shelter = 1.f, corner = 0.f, ledgeBank = 0.f;
         float3 driftPush = float3(0.f);
         // Rounded snow cornice roll right at sharp upper edges (roof eaves, box tops, branches).
         float edgeCurv = saturate(length(fwidth(n))*.024f/max(foot, 1e-4f));
 #if !ASHEN_GL && ASHEN_RT && !ASHEN_MATTER
-        float2 swirl = (float2(driftN, coreGrain(p*1.8f+17.f))-.5f)*.52f;
-        float2 wTilt = float2(-.22f*wWind.x, -.22f*wWind.y);
-        float3 upA = normalize(float3(wTilt.x+.42f+swirl.x, wTilt.y+.24f+swirl.y, 1.f));
-        float3 sVisA = emitterRay(ground+n*.015f, ground+n*.015f+upA*18.f, sceneAS, mesh);
-        float3 upB = normalize(float3(wTilt.x-.38f-swirl.y, wTilt.y-.32f+swirl.x, 1.f));
-        float3 sVisB = emitterRay(ground+n*.015f, ground+n*.015f+upB*18.f, sceneAS, mesh);
-        shelter = .52f*max(sVisA.r, max(sVisA.g, sVisA.b))+.48f*max(sVisB.r, max(sVisB.g, sVisB.b));
-        if (n.z>.28f) {
-            float2 dirs4[4] = {float2(1.f,0.f), float2(-1.f,0.f), float2(0.f,1.f), float2(0.f,-1.f)};
-            float2 wDir = length(wWind)>.05f ? normalize(wWind) : float2(.8f,.2f);
-            for (int c=0; c<4; ++c) {
-                ray cr; cr.origin = ground+n*.015f+float3(0.f,0.f,.05f);
-                cr.direction = float3(dirs4[c], .05f); cr.min_distance = .008f; cr.max_distance = .82f;
-                auto ch = coreMeet(cr, sceneAS);
-                if (ch.type!=intersection_type::none && coreOptics(mesh[ch.geometry_id].albedo.w).x<.1f) {
-                    float nearK = 1.f-ch.distance/.82f;
-                    corner += nearK*nearK*(.78f+.42f*dot(dirs4[c], wDir));
-                    driftPush -= float3(dirs4[c], 0.f)*(nearK*.38f);
-                }
-            }
-            corner = min(corner, 1.6f);
-        } else if (n.z>-.12f) {
-            // Snow banked at wall foot + overhanging roof cornice lip on eaves.
-            ray dr; dr.origin = ground+n*.035f+float3(0.f,0.f,.01f);
-            dr.direction = float3(0.f,0.f,-1.f); dr.min_distance = .005f; dr.max_distance = .30f;
-            auto dh = coreMeet(dr, sceneAS);
-            if (dh.type!=intersection_type::none && coreOptics(mesh[dh.geometry_id].albedo.w).x<.1f) {
-                if (coreHit(mesh[dh.geometry_id], dh.primitive_id, dh.triangle_barycentric_coord).normal.z>.55f) {
-                    float bankH = (.15f+.16f*driftN)*min(snowCover, 1.45f);
-                    ledgeBank = smoothstep(bankH, bankH*.15f, dh.distance);
-                    driftPush = n*.45f;
-                }
-            }
-            if (ledgeBank<.5f && p.z>.8f) {
-                float capReach = (.09f+.09f*driftN)*min(snowCover, 1.45f);
-                float3 roofProbe = ground-n*.05f+float3(0.f,0.f,capReach);
-                ray ur; ur.origin = roofProbe; ur.direction = float3(0.f,0.f,-1.f); ur.min_distance = .002f; ur.max_distance = capReach+.035f;
-                auto uh = coreMeet(ur, sceneAS);
-                if (uh.type!=intersection_type::none && coreHit(mesh[uh.geometry_id], uh.primitive_id, uh.triangle_barycentric_coord).normal.z>.62f) {
-                    float3 openTop = emitterRay(roofProbe+float3(0.f,0.f,.03f), roofProbe+float3(0.f,0.f,16.f), sceneAS, mesh);
-                    if (max(openTop.r, max(openTop.g, openTop.b))>.45f) {
-                        ledgeBank = max(ledgeBank, smoothstep(capReach, capReach*.20f, capReach-uh.distance+.018f));
-                        driftPush = normalize(n+float3(0.f,0.f,.85f))*.55f;
-                    }
-                }
-            }
-        }
+        const NatLie lie = natLie(p,ground,n,wWind,driftN,snowCover,sceneAS,mesh);
+        shelter = lie.shelter; corner = lie.corner; ledgeBank = lie.ledgeBank; driftPush = lie.driftPush;
 #endif
         float shelterSoft = smoothstep(.08f, .72f, shelter+.24f*(driftN-.35f));
         float edgeCap = edgeCurv*smoothstep(.05f, .42f, n.z)*.52f;
 #if ASHEN_GROW
         // Thick clumped snow pads resting on upper boughs and shelves with dark green shadowed undersides.
-        float boughPad = .70f*coreGrain(p*.95f+float3(2.1f,7.3f,4.9f))+.30f*coreGrain(p*2.8f+11.f);
+        float boughPad = .70f*natGrain(p*.95f+float3(2.1f,7.3f,4.9f))+.30f*natGrain(p*2.8f+11.f);
         float snowMask = shelterSoft*smoothstep(.34f, .76f, n.z)*smoothstep(.46f, .72f, boughPad+.24f*n.z)*saturate(snowCover*1.20f);
 #else
         float topSnow = smoothstep(.22f, .48f, n.z+.18f*edgeCurv)*smoothstep(.40f-.14f*min(snowCover,1.4f), .66f-.10f*min(snowCover,1.4f), n.z+.34f*corner+.24f*(driftN-.45f)+edgeCap);
@@ -2074,8 +2130,8 @@ inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, float3 p
         for (int vi=0; vi<nVols && snowMask>.001f; ++vi) {
             float4 v0 = natRow(view, vStart+4*vi), v2 = natRow(view, vStart+4*vi+2);
             if (v2.y>.05f) {
-                float3 warpP = p+(float3(coreGrain(p*1.25f+3.1f), coreGrain(p*1.25f+19.7f), 0.f)-.5f)*(v0.w*1.65f)
-                                +(float3(coreGrain(p*3.4f+7.3f), coreGrain(p*3.4f+29.1f), 0.f)-.5f)*(v0.w*.72f);
+                float3 warpP = p+(float3(natGrain(p*1.25f+3.1f), natGrain(p*1.25f+19.7f), 0.f)-.5f)*(v0.w*1.65f)
+                                +(float3(natGrain(p*3.4f+7.3f), natGrain(p*3.4f+29.1f), 0.f)-.5f)*(v0.w*.72f);
                 float rMelt = v0.w*(2.45f+1.40f*v2.y), df = length(warpP-v0.xyz);
                 float keep = smoothstep(rMelt*.62f, rMelt*1.14f, df);
                 meltWet = max(meltWet, (1.f-keep)*smoothstep(rMelt*1.28f, rMelt*.72f, df));
@@ -2087,12 +2143,12 @@ inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, float3 p
             roughness = mix(roughness, .14f, .62f*meltWet);
         }
         if (snowMask>.005f) {
-            float fine = (coreGrain(p*26.f)-.5f)*(1.f-smoothstep(.04f,.22f,foot*26.f));
-            float sparkle = smoothstep(.78f,.96f,coreGrain(p*95.f+v*.4f))*(1.f-smoothstep(.015f,.07f,foot*20.f));
+            float fine = (natGrain(p*26.f)-.5f)*(1.f-smoothstep(.04f,.22f,foot*26.f));
+            float sparkle = smoothstep(.78f,.96f,natGrain(p*95.f+v*.4f))*(1.f-smoothstep(.015f,.07f,foot*20.f));
             float3 pillowN = normalize(mix(n, normalize(float3(0.f,0.f,1.f)+driftPush), (.48f+.22f*edgeCurv)*snowMask*saturate(.32f+corner+ledgeBank+edgeCurv)));
             float eS = max(.015f, .4f*foot);
-            float dX = coreGrain((p+float3(eS,0.f,0.f))*1.6f)-coreGrain(p*1.6f);
-            float dY = coreGrain((p+float3(0.f,eS,0.f))*1.6f)-coreGrain(p*1.6f);
+            float dX = natGrain((p+float3(eS,0.f,0.f))*1.6f)-natGrain(p*1.6f);
+            float dY = natGrain((p+float3(0.f,eS,0.f))*1.6f)-natGrain(p*1.6f);
             pillowN = normalize(pillowN-float3(dX,dY,0.f)*(.022f*snowMask/eS));
             n = normalize(mix(n, pillowN, snowMask));
             float3 coatRgb = (pr2.r+pr2.g+pr2.b)>1e-4f ? pr2.rgb : float3(.86f,.91f,.97f);
@@ -2112,7 +2168,7 @@ inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, float3 p
             n = natWetGlassNormal(n, p, t, foot, rainWet);
             roughness = max(roughness, .048f*saturate(rainWet));
 #endif
-        } else if (isOcean) {
+        } else if (isOcean || (refl>.99f && coreWater(roughness))) { // water gets no wetter. Rain rings it
             if (rainRate>.01f) {
                 float2 rg = natRainRingsGrad(p.xy, t, foot, rainRate)*(1.f-.8f*oceanFoam);
                 n = normalize(n-float3(rg.x, rg.y, 0.f));
@@ -2128,18 +2184,26 @@ inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, float3 p
 #endif
             float wetS = saturate(rainWet*(.22f+.78f*rShelter)*saturate(n.z*.65f+.65f));
             float porousK = saturate((roughness-.18f)*1.4f)*(1.f-metalness);
-            base *= mix(1.f, .44f+.28f*(1.f-porousK), wetS*porousK);
-            roughness = mix(roughness, .11f, .68f*wetS);
-            if (lies>.5f) refl = max(refl, .22f*wetS);
-            if (puddleCov>.01f && n.z>.92f && rShelter>.15f) {
-                float pNoise = .66f*coreGrain(float3(p.xy*.24f,5.1f))+.34f*coreGrain(float3(p.xy*.85f+13.f,2.7f));
-                float thresh = .63f-.22f*min(puddleCov, 1.35f);
-                float dampRim = smoothstep(thresh-.08f, thresh, pNoise)*smoothstep(.92f,.985f,n.z)*rShelter;
-                float pud = smoothstep(thresh, thresh+.028f, pNoise)*smoothstep(.92f,.985f,n.z)*rShelter;
-                if (dampRim>.01f) base *= (1.f-.26f*dampRim*(1.f-pud));
-                if (pud>.01f) {
-                    float2 rg = rainRate>.01f ? natRainRingsGrad(p.xy, t, foot, rainRate)*1.25f : float2(0.f);
-                    n = normalize(mix(n, normalize(float3(-rg.x, -rg.y, 1.f)), pud*.98f));
+            float pud = road ? 1.f-smoothstep(.03f,.12f,roughness) : 0.f;
+            // Water stands on hard ground, in its low places. Things drain, and litter, moss and sand drink it.
+            float drinks = holds>.5f ? saturate(2.f-holds) : 0.f;
+            if (!road) {
+                base *= mix(1.f, .44f+.28f*(1.f-porousK), wetS*porousK);
+                roughness = mix(roughness, .11f, .68f*wetS);
+                roughness = max(roughness, .42f*drinks*wetS); // where it soaks in, it gleams in specks and not as a sheet
+                if (lies>.5f) refl = max(refl, .22f*wetS*(1.f-drinks));
+                if (puddleCov>.01f && holds>1.02f && n.z>.92f && rShelter>.15f) {
+                    float pNoise = .66f*natGrain(float3(p.xy*.24f,5.1f))+.34f*natGrain(float3(p.xy*.85f+13.f,2.7f));
+                    float thresh = .63f-.22f*min(puddleCov, 1.35f)+.36f*(2.f-holds);
+                    float dampRim = smoothstep(thresh-.08f, thresh, pNoise)*smoothstep(.92f,.985f,n.z)*rShelter;
+                    pud = smoothstep(thresh, thresh+.028f, pNoise)*smoothstep(.92f,.985f,n.z)*rShelter;
+                    if (dampRim>.01f) base *= (1.f-.26f*dampRim*(1.f-pud));
+                }
+            }
+            if (pud>.01f) {
+                float2 rg = rainRate>.01f ? natRainRingsGrad(p.xy, t, foot, rainRate)*1.25f : float2(0.f);
+                n = normalize(mix(n, normalize(float3(-rg.x, -rg.y, 1.f)), pud*.98f));
+                if (!road) {
                     base = mix(base, base*.46f, pud);
                     roughness = mix(roughness, .018f, pud);
                     refl = mix(refl, .91f, pud);
@@ -2159,16 +2223,20 @@ inline float3 natureCrestLight(float3 light, float3 v, float3 energy, float lit,
 #if !ASHEN_GL
 #if ASHEN_RT
 #define NAT_REFLECT if (glossy && !inside) natureReflect(from, dir, found ? hit.distance : 2500.f, dice, view, shadow, sceneAS, mesh, endL);
-#define NAT_SURFACE float natFoam=0.f, natCrest=0.f; bool natOcean=false; natureSurface(p, ground, v, px, py, footprint, data, in.finish, figure, smoke, transmission, mirrorMode, in.lies, view, sceneAS, mesh, n, base, roughness, metalness, in.reflection, unlit, natFoam, natCrest, natOcean); pool = pool || (mirrorMode>0.f && in.reflection>0.f && in.lies>.5f);
+#define NAT_SURFACE float natFoam=0.f, natCrest=0.f; bool natOcean=false; natureSurface(p, ground, v, px, py, footprint, in.finish, figure, smoke, transmission, mirrorMode, in.lies, in.holds, view, sceneAS, mesh, n, base, roughness, metalness, in.reflection, unlit, natFoam, natCrest, natOcean); pool = pool || (mirrorMode>0.f && in.reflection>0.f && in.lies>.5f);
 #define NAT_AIR c.rgb = natureAirPass(depth, at, ndc, eye, view, shadow, sceneAS, mesh, c.rgb);
 #else
 #define NAT_REFLECT
-#define NAT_SURFACE float natFoam=0.f, natCrest=0.f; bool natOcean=false; natureSurface(p, p, v, px, py, footprint, data, in.finish, figure, smoke, transmission, mirrorMode, in.lies, view, n, base, roughness, metalness, in.reflection, unlit, natFoam, natCrest, natOcean); pool = pool || (mirrorMode>0.f && in.reflection>0.f && in.lies>.5f);
+#define NAT_SURFACE float natFoam=0.f, natCrest=0.f; bool natOcean=false; natureSurface(p, p, v, px, py, footprint, in.finish, figure, smoke, transmission, mirrorMode, in.lies, in.holds, view, n, base, roughness, metalness, in.reflection, unlit, natFoam, natCrest, natOcean); pool = pool || (mirrorMode>0.f && in.reflection>0.f && in.lies>.5f);
 #define NAT_AIR c.rgb = natureAirPass(depth, at, ndc, eye, view, shadow, c.rgb);
 #endif
 #define NAT_SHADOW if (!unlit && spread<=0.f && lit>0.f) lit *= natureVolumeShadow(p+n*.01f, light, view);
 #define NAT_CREST if (natOcean) radiance += natureCrestLight(light, v, emitter.energy, lit, natFoam, natCrest); const bool water = natOcean ? true : coreWater(roughness);
 #define NAT_UP (natOcean ? n : in.normal)
+#endif
+#if ASHEN_SHINING // light lies on snow, no snow lies on light
+#undef NAT_SURFACE
+#define NAT_SURFACE float natFoam=0.f, natCrest=0.f; bool natOcean=false;
 #endif
 #else
 #define NAT_REFLECT

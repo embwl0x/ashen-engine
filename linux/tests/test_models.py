@@ -205,7 +205,7 @@ class ImportedModels(unittest.TestCase):
             self.assertFalse(x.flags.writeable)
         with Renderer(64, 36, 128, 1) as r:
             r._load_paints([a, b])
-            self.assertEqual(len(r._pictures), 4)
+            self.assertEqual(len(r._pictures), 3)       # finish, relief and shading go up as one
 
     def test_legacy_map_copies_share_before_budgeting(self):
         from studio import paint
@@ -917,7 +917,7 @@ class ImportedModels(unittest.TestCase):
         self.assertEqual(paints[2].pictures[4].shape[:2], (4,8))
         with Renderer(192,108,128,1) as r:
             r._load_paints([paints[1]])
-            self.assertEqual(len(r._pictures), 4)
+            self.assertEqual(len(r._pictures), 3)       # finish, relief and shading go up as one
             self.assertEqual(len(r._samplers), 1)
             frames = [r.render(*s.frame(.35)).astype(int) for s in shots + shots[:1]]
             self.assertEqual(r.ctx.error, "GL_NO_ERROR")

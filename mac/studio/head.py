@@ -7,7 +7,7 @@ import numpy as np
 
 from . import clay, human, hair as growth
 from .crew import once
-from .sculpt import pigment, rotate
+from .sculpt import DETAIL_EYE, EYE, pigment, rotate
 
 # Multi-PIE 68. The first point on each cornea is its forward pole.
 L = [1225,1888,1052,367,1719,1722,2199,1447,966,3661,4390,3927,3924,2608,3272,4088,3443,
@@ -39,13 +39,13 @@ FEEL.update(happy=FEEL["joy"],angry=FEEL["anger"],scared=FEEL["fear"],sleepy=FEE
 
 
 @cache
-def kit():
-    with np.load(Path(__file__).with_suffix(".npz")) as f:
+def kit(file=Path(__file__).with_suffix(".npz")):
+    with np.load(file) as f:
         b,t,I = f["base"],f["tri"].astype("i4"),f["modes"]*f["scale"]
         # The file is sparse. Dense rows avoid a scatter for each active muscle.
         moves = {}
         for k in f.files[6:]:
-            if k in ("growth","ages"): continue
+            if k in ("growth","ages","near","faces","kept"): continue
             row = f[k]
             moves[k] = np.zeros_like(b)
             moves[k][row[:,0]] = row[:,1:]/4000
@@ -187,10 +187,8 @@ def surface():
 @cache
 def creases():
     x,y,z = (kit()[0]-[0,0,human.EYES]).T
-    lines = .14*np.cos(6*z+.15*x*x+.47*np.sin(x*1.3+z))*np.exp(-((z-4.3)/1.32)**2-(x/5)**4)
-    lines += .095*np.cos(10*z+.65*x*x)*np.exp(-((abs(x)-5.1)/.95)**2-(z/.85)**2)
-    lines += .09*np.exp(-((z+1.47-.18*(abs(x)-3)**2)/.23)**2-((abs(x)-3)/1.53)**4)
-    lines += .30*np.exp(-((abs(x)-2.17+.43*(z+5.4))/.31)**2-((z+5.7)/1.94)**2)
+    # The skin shader draws the lines. Only the fold beside the nose is deep enough to be a shape.
+    lines = .30*np.exp(-((abs(x)-2.17+.43*(z+5.4))/.31)**2-((z+5.7)/1.94)**2)
     return (lines*np.clip((-y-2)/3,0,1)).astype("f4")
 
 
@@ -243,7 +241,8 @@ def expression(w,t):
         q.update(jawOpen=(.24*a+.25*jaw)*(1-seal),mouthPress=.48*seal,mouthFunnel=.68*r,mouthPucker=.39*r,
                  mouthUpperUp=.42*e,mouthLowerDown=.24*e,mouthStretch=.21*e,tongue=l)
     for k,v in dict(mouthSmile=smile,mouthFrown=-smile,browInnerUp=brow,browOuterUp=brow,browDown=-brow).items(): q.setdefault(k,max(0,v))
-    q.setdefault("eyeBlink",.074+.926*max(blink,q.pop("blink",0))-.07*q.get("eyeWide",0))
+    lid = w.get("lid",.074)
+    q.setdefault("eyeBlink",lid+(1-lid)*max(blink,q.pop("blink",0))-.07*q.get("eyeWide",0))
     return q
 
 
@@ -286,32 +285,43 @@ def motion(w,p,t,lead=0):
 
 @cache
 def cut(j,inside):
-    from .cast import cluster
+    """The points and triangles of a head: all of them, or those that hold its outline, lids and lips from there."""
     b,_,t,_ = kit()
-    # Keep the outside and the clear front of each eye. Never weld eyelids to
-    # corneas or upper to lower teeth, even when a cell spans the whole mouth.
-    take = np.r_[0:(21451 if inside else 14062),21451:22221,23021:23791,24591:(24999 if j<2 else 24591)]
+    if j:
+        t = detail("near" if j<2 else "faces").astype("i4")
+        if not inside: t = t[((t<14062)|(t>=21451)).all(1)]
+        take,t = np.unique(t,return_inverse=True)
+        return take,t.reshape(-1,3)
+    take = np.r_[0:(21451 if inside else 14062),21451:22221,23021:23791,24591:24999]
     slot = np.full(len(b),-1,"i4")
     slot[take] = np.arange(len(take))
     t = slot[t]
-    t = t[t.min(1)>=0]
-    if not j: return take,t
-    p = b[take].copy()
-    x,y,z = (p-[0,0,human.EYES]).T
-    a = abs(x)
-    seam = (take<11248)&(y<-5)&(((a<3.3)&(abs(z+7)<1.15))|((abs(a-3)<2)&(abs(z)<1))|((a<2)&(abs(z+4)<1)))
-    groups = np.searchsorted([11248,14062,17039,19247,21451,23021,24591],take,side="right")
-    cell = (0,.71,1.66,3.72)[j]
-    if j==1:
-        p[seam,0] = 900+take[seam]
-        p[(take>=17039)&(take<21451)] *= 2
-    elif j==2:
-        p[seam] *= [2,1.2,2.4]
-        p[seam&(z<-5)&(z>-6.96),1] += 40
-        p[take>=21451] *= 2
-    p[:,0] += 64*groups
-    ids,_,t = cluster(p,clay.normals(b[take],t),t,cell)
-    return take[ids],t.reshape(-1,3)
+    return take,t[t.min(1)>=0]
+
+
+@cache
+def share():
+    """What each point of the far head stands for: the mean over the points of the full one that went to it."""
+    from scipy.sparse import csr_matrix
+    b,_,t,_ = kit()
+    to = detail("kept").astype(int)
+    rows = np.flatnonzero(to>=0)
+    a,c,d = b[t].transpose(1,0,2)
+    size = np.bincount(t.ravel(),np.linalg.norm(np.cross(c-a,d-a),axis=1).repeat(3),len(b))[rows]+1e-6
+    own,at = np.unique(to[rows],return_inverse=True)
+    return rows,csr_matrix((size/np.bincount(at,size)[at],(at,np.arange(len(rows)))),dtype="f4")
+
+
+@cache
+def lashed():
+    """Where the lashes of the upper lid darken its rim."""
+    from scipy.spatial import cKDTree
+    b = kit()[0]
+    x,y,z = (b[:11248]-[0,0,human.EYES]).T
+    lid = np.concatenate([L[36:40],L[42:46]])
+    line = np.vstack([b[ids] for ids in np.split(lid,2)])
+    line = np.vstack([np.stack([np.interp(np.linspace(0,3,25),np.arange(4),v) for v in row.T],1) for row in np.split(line,2)])
+    return np.exp(-(cKDTree(line).query(b[:11248])[0]/.17)**2)*(y<-5)
 
 
 class Play:
@@ -344,15 +354,22 @@ def face(w,m,j,add,portrait=False):
                 raise Problem("who."+k,"Give increasing times in seconds starting at zero or later")
     b,_,tris,_ = kit()
     p = shape(w,m)
+    acting = any(k in w for k in ("feel","speech","mouth","together"))
+    if j>1 and not acting:
+        # Nobody that far off is asked what the face does, so it keeps one look of its own, with the eyes open.
+        p += motion(w,p,(2-.81*w["seed"])%(3.18+.31*(w["seed"]%6)))
     # Cut the hat and comb for this vault.
     vault = p[:11248]-[0,0,human.EYES]
     cap = vault[(vault[:,2]>2)&(abs(b[:11248,0])<7.64)]
     m.update(width=np.ptp(cap[:,0])/14.6,depth=np.ptp(cap[:,1])/18.6,forehead=cap[:,2].max()/10.8,slope=1)
     ridge = (vault[:,2]>.3)&(vault[:,2]<2.6)&(abs(vault[:,0])<5)
-    m.update(_vault=p[:11248],spacing=(p[21451,0]-p[23021,0])/6.7,_brow=vault[ridge,1].min())     # glasses sit in front of these eyes
+    m.update(_vault=p[:11248],_bare=p[:11248].copy(),spacing=(p[21451,0]-p[23021,0])/6.7,_brow=vault[ridge,1].min())     # glasses sit in front of these eyes
     hair,skin = w["hair"],w["skin"]
-    acting = any(k in w for k in ("feel","speech","mouth","together"))
-    take,t = cut(j,j<2 and (acting or portrait))
+    j = min(j,2)
+    far = j>1
+    take,t = cut(j,not far and (acting or portrait))
+    # From afar every point left wears the mean of what went to it, so the whole head is coloured first.
+    if far: own,(take,mean) = take,share()
     home = b[take]-[0,0,human.EYES]
     x,y,z = home.T
     a,base = abs(x),pigment(skin["color"])
@@ -365,19 +382,26 @@ def face(w,m,j,add,portrait=False):
         edge = growth.line(p[take]-[0,0,human.EYES],hair)
         cover = shade = human.smooth_(.3,2.8,edge)*min(.96,hair.get("density",1))*(z>-8)*growth.aside(home)
         roots = np.minimum(rgb,np.array(ink)*.65+rgb*.36*hair["grey"])
-        if j>=2:
+        if far:
             # At street distance the scalp carries the body of the cut, strands its outline.
             roots = .54*np.array(hair["tone"])
-            p[take] += growth.norm(home-[0,1,1])*shade[:,None]*min(1.8,hair.get("length",8)*.18)*hair.get("volume",1)
+            lift = growth.norm(home-[0,1,1])*shade[:,None]*min(1.8,hair.get("length",8)*.18)*hair.get("volume",1)
+            if (trim:=growth.clearance(w)) is not None:
+                # The brim can suppress the added volume, never dent the skull.
+                scalp = p[take]
+                allowed = growth.under(scalp+lift,trim)-scalp
+                lift = np.clip(allowed,np.minimum(lift,0),np.maximum(lift,0))
+            p[take] += lift
         rgb += (roots-rgb)*shade[:,None]
+        roofed = shade[:,None]
     length,moustache = hair.get("beard",0),hair.get("moustache")
     beard = max(hair["stubble"],.8 if length else 0)
     color = pigment(hair["beardColor"]) if "beardColor" in hair else np.array(ink)
     shadow = np.maximum(beard,(.95 if moustache else 0)*(z>-6.6)*(a<2.7))*growth.shaved(home)
     rgb += (np.minimum(color,rgb)*.42-rgb*[.59,.48,.38])*shadow[:,None]*(1-.42*hair["grey"])
     kind -= .108*shadow
-    old,blood = m["age"],skin["blood"]
-    dark = 1-np.clip(base[0]/.85,0,1)
+    old,blood = m["age"],skin["blood"]*(1 if portrait else .6)
+    dark,deep = 1-np.clip(base[0]/np.array([.85,.45]),0,1)     # blood shows less and less through melanin
     shadow = np.exp(-((z+.77)/1.03)**2-((a-3.19)/1.86)**4)*(y<-5)
     fold = np.exp(-((a-2.21+.46*(z+5.4))/.26)**2-((z+5.7)/1.94)**2)*(y<-5)
     # Light dies away along the nasal passage, behind the rim of the nostril.
@@ -387,40 +411,29 @@ def face(w,m,j,add,portrait=False):
     # The forehead and bridge catch both sun and shine. Lids and ears show the blood beneath.
     oil = np.maximum(np.exp(-(a/4.7)**4-((z-4)/2.65)**2),np.exp(-(a/1.46)**2-((z+2.6)/2.3)**2))*(y<-5)
     bone = np.exp(-((a-4.5)/1.9)**2-((z+2.2)/1.4)**2)*(y<-4)
-    flush = .79*bone+.54*shadow+.93*np.exp(-((a-7.68)/1.05)**2-((z+1)/3)**2-((y-1)/2.6)**2)+np.exp(-(a/1.63)**2-((z+3.37)/1.29)**2)*(y<-7)
-    rgb *= np.exp(np.outer(flush*blood,[.20+.14*dark,-.29,-.17])-np.outer((bone+oil)*old,[.09,.17,.24]))
+    flush = .55*bone+.54*shadow+.93*np.exp(-((a-7.68)/1.05)**2-((z+1)/3)**2-((y-1)/2.6)**2)+np.exp(-(a/1.63)**2-((z+3.37)/1.29)**2)*(y<-7)
+    rgb *= np.exp(np.outer(flush*blood*(1-.72*deep),[.20+.14*dark,-.29,-.17])-np.outer((bone+oil)*old,[.09,.17,.24]))
     kind += .41*oil
     # Blend across the vermilion border. The lower lip reflects more sky.
     d = (a/2.54)**2+((z+7+.12*np.exp(-((a-.66)/.49)**2))/.96)**2
     lip = human.smooth_(1.38,.52,d)*human.smooth_(-8.74,-9.6,y)
-    dye = base*[.99+.21*dark,.74-.22*blood,.78-.12*blood]
+    red = np.array([.99+.21*dark,.74-.22*blood,.78-.12*blood])
+    dye = base*(red+(np.array([.92,.70,.77])-red)*min(1,1.5*deep))
     lipcolor = pigment(skin["makeup"]) if "makeup" in skin else dye
     rgb += (lipcolor*(.84+.24*human.smooth_(-6.7,-7.42,z))[:,None]-rgb)*lip[:,None]
     kind += (-9.19-.14*np.exp(-((z+6.98)/.35)**2)-kind)*lip
-    shade = np.exp(-((z-growth.brow(a,m))/(.22+.125*m["brow"]+.12*j))**2-((a-3.22)/2.01)**6)*(y<-4)
+    shade = np.exp(-((z-growth.brow(a,m))/(.22+.125*m["brow"]+.12*(j==1)))**2-((a-3.22)/2.01)**6)*(y<-4)
     rgb += (np.minimum(hair["tone"],.44*rgb)-rgb)*(.93*shade[:,None])
     def whiskers(n):
         if not (length or moustache): return []
         from scipy.spatial import cKDTree
         f = growth.beard(None,(p[:11248],n,None,tris[:22288]),color,length=length,moustache=moustache,grey=hair["grey"],
-                         count=max(1,int((5100,1550,280,58)[j]*max(.48,beard))),seed=w["seed"],
-                         width=.015*(2.1,5,18,65)[j])
+                         count=max(1,int((5100,1550,280)[j]*max(.48,beard))),seed=w["seed"],
+                         width=.015*(2.1,5,18)[j])
         if not len(f.positions): return []
         add(f.positions*100,f.corners,f.surface[:,:3],2,-11.4,f.surface[:,3:5],f.normals)
         step = 12 if max(length,moustache or 0)<.6 else 24
         return np.repeat(cKDTree(p[:11248]).query(f.positions[::step]*100)[1],step)
-    if j>=2:
-        rgb *= (1-.34*np.exp(-((a-3.12)/1.7)**4-(z/.86)**2)*(y<-5))[:,None]
-        # The eye is a few pixels across. Give it the same shadow and a soft limbus.
-        eye = take>=21451
-        iris = np.exp(-((a[eye]-3.26)/w["face"]["iris"])**4)
-        rgb[eye] = .52*(base+[.07,.07,.08])*(1-.76*iris[:,None])
-        rgb[~outer&~eye] = .24*base
-        rgb *= (1-.59*np.exp(-((z+7)/.23)**2-(a/2.33)**4)*(y<-8))[:,None]
-        if "ink" not in hair and hair.get("length",8): rgb[outer&(cover>.5)] = [-4,.54,0]     # the crowd dyes it per person
-        add(p[take],t,rgb,(False,[136,147,151],[1,2,2]),kind)
-        if length or moustache: take = np.r_[take,whiskers(growth.norm(p[:11248]-[0,0,human.EYES]))].astype(int)
-        return Play(w,p,take) if acting else None
     if spots:=skin.get("spots",old*.28): rgb *= 1-spots*human.smooth_(.76,.96,human.grain(home/.27,w["seed"]))[:,None]
     if scar:=skin.get("scar"):
         d = ((x-scar[0]+.28*(z-scar[1]))/.13)**2+((z-scar[1])/max(.01,scar[2]))**2
@@ -435,11 +448,24 @@ def face(w,m,j,add,portrait=False):
     kind[take>=11248] = -9.3
     rgb[(take>=19247)&(take<21451)] *= .34
     eye = (take>=21451)&(take<24591)
-    kind[eye],rgb[eye] = (-10 if portrait else -10.2),pigment(w["face"]["eyes"])
+    kind[eye],rgb[eye] = (EYE-.24 if far else DETAIL_EYE if portrait else DETAIL_EYE-.2),pigment(w["face"]["eyes"])
     uv = np.zeros((len(take),2),"f4")
+    if hair.get("length",8): uv[:,:1] = 3.4*roofed     # skin the hair above keeps from shining
     pole = np.where(take[eye]<23021,21451,23021)
     uv[eye] = (p[take[eye]]-p[pole])[:,[0,2]]/w["face"]["iris"]
     p[take[eye],1] += .154
+    if far:
+        rgb[outer] *= (1-.62*lashed()[take[outer]])[:,None]
+        normals = clay.normals(p[:11248],tris[:22288])
+        n = np.zeros((len(take),3))
+        n[outer],n[~outer] = normals[take[outer]],[0,-1,0]
+        n[eye] = growth.norm(p[take[eye]]-p[pole]-[0,1.21,0])
+        at = np.searchsorted(take,own)
+        rgb,n = mean@rgb,growth.norm(mean@n)
+        if "ink" not in hair and hair.get("length",8): rgb[(own<11248)&(mean@cover>.5)] = [-4,.54,0]     # the crowd dyes it per person
+        add(p[own],t,rgb,(False,[136,147,151],[1,2,2]),kind[at],uv[at],n)
+        if length or moustache: own = np.r_[own,whiskers(normals)].astype(int)
+        return Play(w,p,own) if acting else None
     rest = p[take]
     n = clay.normals(rest,t)
     neutral = clay.normals(p[:11248],tris[:22288]).astype("f4") if j else n[:11248].astype("f4")
@@ -565,7 +591,7 @@ def join(top,bottom):
 
 def sculpt(doc,out,body):
     from .whole import shows
-    w = doc["who"].copy()
+    w = dict(doc["who"],lid=.074)
     w["_photos"] = [q["points"] for k,q in (doc.get("match") or {}).items() if shows(k,q)=="face" and q.get("points")]
     for q in doc["parts"].values():
         if "eye" in q: w["face"] = w["face"]|dict(eyes=q["color"],iris=q["iris"])

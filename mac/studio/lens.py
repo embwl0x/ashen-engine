@@ -36,3 +36,53 @@ def walk(shot, times):
         if settled is None or any(way[k] is not before.get(k) for k in way): settled = camera
         cameras[t], lenses[t], last = camera, (dict(way), settled), t
     return cameras, lenses
+
+
+CLEAR = .5                                   # metres that whatever moves or is parked in a town keeps from the lens
+PASS = .2                                    # and somebody who drives and steers round it, who may have a parked car on the other side
+
+
+def passage(shot, town):
+    """Every place the lens is in through the whole film as somebody in this town sees it, wherever the town itself goes. Rows of a
+    second and a point, close enough together that nothing slips through between two of them. Learned once, from looks at the camera
+    alone: every tenth of a second, at each cut and key, and halved wherever it does not go straight."""
+    if "passage" not in shot.sites:
+        shot.sites["passage"] = {}                                    # nothing is asked while it is being learned
+        kept,end = shot.sites.get("lenses"),shot.data["duration"]
+        shot.sites["lenses"] = {**(kept or {}),"still":True}
+        try:
+            cuts = np.array([cut["at"] for cut in shot.data.get("cuts",())],float)
+            times = np.r_[np.linspace(0,end,2+int(10*end)),cuts,cuts-1e-6,[t for name,keys in shot.data.get("tracks",{}).items() if name.startswith(("camera","views","objects")) for t,*_ in keys]]
+            looks = {t:shot.look(t) for t in np.unique(np.clip(times,0,end)).tolist()}
+            towns = sorted({k for _,at in looks.values() for k in at})
+            def seen(t):
+                eye,at = looks.get(t) or shot.look(t)
+                # A town that is not there at a time is far away.
+                return np.r_[t,np.ravel([np.linalg.solve(at[k][1],np.subtract(eye,at[k][0])) if k in at else np.full(3,1e6) for k in towns])]
+            rows = [seen(t) for t in looks]
+            spans,path = list(zip(rows,rows[1:]))[::-1],[rows[0]]
+            while spans:
+                a,c = spans.pop()
+                if c[0]-a[0]>.004:
+                    m = seen((a[0]+c[0])/2)
+                    if abs(m-(a+c)/2).max()>.03:
+                        spans += (m,c),(a,m)
+                        continue
+                path.append(c)
+        finally:
+            shot.sites.pop("lenses",None)
+            if kept is not None: shot.sites["lenses"] = kept
+        path = np.array(path)
+        long = np.diff(path[:,0])
+        far = np.linalg.norm(np.diff(path[:,1:],axis=0).reshape(len(long),-1,3),axis=2).max(1,initial=0)
+        far[long<=.004] = 0                                           # over a cut it goes nowhere
+        steps = np.maximum(1,np.ceil(np.maximum(long*20,far/.4))).astype(int)
+        path = np.vstack([*(a+(c-a)*np.arange(n)[:,None]/n for a,c,n in zip(path,path[1:],steps)),path[-1:]])
+        shot.sites["passage"] = {k:path[:,[0,*range(3*i+1,3*i+4)]] for i,k in enumerate(towns)}
+    return shot.sites["passage"].get(town)
+
+
+def past(host):
+    """The passage by this town, or nothing when there is no film."""
+    rows = getattr(host,"passage",None)
+    return np.zeros((0,4)) if rows is None else rows

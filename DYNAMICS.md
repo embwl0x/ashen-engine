@@ -11,9 +11,11 @@ Put `"build": 2` on a solid, text, copies, a group or a model with a closed mesh
  "build":{"from":0,"to":2,"beat":120},"break":{"at":3,"hit":[0.4,0,1]}}
 ```
 
-`beat` is beats per minute, counted back from the last landing. For exact seconds give `"build":{"cues":[0.5,1,1.75]}`. The blow runs out from `hit` in world metres. Give a thin pane a material with `transmission`. For a tower put the windows and floors in the same group so they fall together. Try [Beacon](examples/beacon.json) with `./run.sh agent render beacon --size draft --impacts` to hear the landings.
+Set `beat` from 1 to 600 beats per minute, counted back from the last landing. Or give up to 128 landing times in increasing order after zero, as in `"build":{"cues":[0.5,1,1.75]}`. The blow runs out from `hit` in world metres. Give a thin pane a material with `transmission`. For a tower put the windows and floors in the same group so they fall together. Try [Beacon](examples/beacon.json) with `./run.sh agent render beacon --size draft --impacts` to hear the landings.
 
 In Python use `s.add("sphere", "#bd6941", (0,0,1), .5, build=2, breaks=3)`. The same two arguments work on `s.mesh`, `s.text`, `s.swarm` and `s.model`, or around several calls with `with s.group(build=2, breaks=3):`.
+
+Put `build` and `break` on the group or on its parts. A group that builds or breaks takes care of all its parts.
 
 Pieces take their shape and placement at the last landing or the blow. They settle on a level floor and can overlap one another. Open shells may leave gaps.
 
@@ -27,7 +29,7 @@ Pieces take their shape and placement at the last landing or the blow. They sett
 ./run.sh agent render examples/keyfall.json --size draft --fps 60 --impacts
 ```
 
-The parameter `impacts` is a boolean on JSON movie requests. The cue times follow the drop automatically. Combine with music or omit the flag for silent video. Check `framing.key.drop` for the current phase, position, velocity, time of rest and each contact's time and normal impulse. `plan.sound.cues` in the render receipt lists the synthesized click and thump at each audible contact. They sound [from where the contact is in the picture](SOUND.md#follow-a-character), and quieter in a wide shot.
+The parameter `impacts` is a boolean on JSON movie requests. The cue times follow the drop automatically. For silence use `--soundtrack off` on its own. Check `framing.key.drop` for the current phase, position, velocity, time of rest and each contact's time and normal impulse. `plan.sound.cues` in the render receipt lists the synthesized click and thump at each audible contact. They sound [from where the contact is in the picture](SOUND.md#follow-a-character), and quieter in a wide shot.
 
 Set `drop` on an object in the scene. This fragment assumes a material named `brass` and an object named `desk`.
 
@@ -40,13 +42,13 @@ Set `drop` on an object in the scene. This fragment assumes a material named `br
 | Field | Meaning |
 | --- | --- |
 | `support` | Required ID of a stationary, unrotated box. Its top face supports the drop. |
-| `at` | Release time in seconds. Default 0. The object waits at its initial transform before release. |
-| `velocity` | Initial XYZ velocity in m/s. Default zero. |
-| `mass` | Kilograms, default 0.12. Changes the momentum transferred and impact sound level. Gravity accelerates all masses equally. |
+| `at` | Release time in seconds, before the end of the shot. Default 0. The object waits at its initial transform before release. |
+| `velocity` | Initial XYZ velocity in m/s, −30 to 30 on each axis. Default zero. |
+| `mass` | 0.001 to 500 kg, default 0.12. Changes the momentum transferred and impact sound level. Gravity accelerates all masses equally. |
 | `restitution` | Fraction of normal speed retained on rebound, 0–0.85. Default 0.26. A rebound slower than 0.055 m/s settles onto the surface. |
 | `friction` | Coulomb friction coefficient, 0.01–2. Default 0.4. Slows tangential motion on each hit and through the final slide. |
 
-A `key`, `box`, `cylinder`, `sphere`, `ring`, `bottle`, `mug` or `carrier` can drop. Choose initial rotation and scale before the fall. The engine calculates the support height from the lowest transformed vertex. Each arc is evaluated directly at the requested time, including motion-blur samples. The model keeps orientation fixed and assumes a flat, sharp-edged support. The footprint must fit from first contact until it rests or the shot ends. Widen the support if the engine reports an edge crossing. Tumbling, rolling, other obstacles and body-to-body collisions are outside this model.
+A `key`, `box`, `cylinder`, `sphere`, `ring`, `bottle`, `mug` or `carrier` can drop. Set position, rotation and scale once. Leave off their tracks. The engine calculates the support height from the lowest transformed vertex. Each arc is evaluated directly at the requested time, including motion-blur samples. The model keeps orientation fixed and assumes a flat, sharp-edged support. The footprint must fit from first contact until it rests or the shot ends. Widen the support if the engine reports an edge crossing. Tumbling, rolling, other obstacles and body-to-body collisions are outside this model.
 
 ## Walk into shallow water
 
@@ -57,6 +59,8 @@ A `key`, `box`, `cylinder`, `sphere`, `ring`, `bottle`, `mug` or `carrier` can d
 ./run.sh agent board examples/shallows.json
 ./run.sh agent render examples/shallows.json --size draft --fps 24
 ```
+
+For waves, wakes and floating boats see [open water](STUDIO.md#fire-water-and-weather).
 
 Use a `pool` with its center at the waterline. The default patch spans 3 × 3 m. Set `light.reflection_z` to its height and give it a reflective material. Position a `spray` emitter at the same center, with the same scale. Set `casts_shadow` to false on both. Use a separate bright material for the droplets.
 
@@ -72,7 +76,7 @@ Set `light.wind` to an XY vector in metres per second. Positive X carries airbor
 | --- | --- |
 | `reeds` | Tapered strips rooted over a one-metre square. XY scale changes coverage. Z scale changes height. Gusts bend the tips downwind. |
 | `dust` | Small moving specks over a scaled source volume. Try warm, slightly emissive grains in backlight. |
-| `smoke` | A widening plume of rising particles. Use Film to smooth the dithered edges and a muted grey material. Scale enlarges the whole plume. It is mostly air, so it casts no shadow and shows in water but not in metal or glass. |
+| `smoke` | A widening plume of rising particles. For a cloud with depth try [a volume](STUDIO.md#fire-water-and-weather) with `s.volume("smoke")`. Scale enlarges the whole plume. It is mostly air, so it casts no shadow and shows in water but not in metal or glass. |
 | `spray` | A pool's droplets, with wind drift increasing through each flight. |
 
 For Python, set wind before adding effects. Explicit contact times let a shot coordinate water with custom geometry.

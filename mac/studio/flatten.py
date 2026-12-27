@@ -5,11 +5,43 @@ OpenGL and Warp take one packed row per corner instead: position, normal,
 albedo, finish, reflection, emission and tag. A swarm becomes one copy after
 another.
 """
+from copy import copy
+
 import numpy as np
 
 BATCH = 16384  # corners per batch of temporary transforms and normal lengths
-EYE = -4  # studio.sculpt surface kinds are negative. An eye runs down to -4.45.
 LIMIT = 8_000_000  # triangles, about 1.5 GB of rows
+
+
+def visible_ranges(scene):
+    """Group copies with the same visible triangle range before counting or packing."""
+    if not any(hasattr(o, "drawn") for o in scene.objects):
+        return scene
+    result = copy(scene)
+    result.objects = []
+    for o in scene.objects:
+        if not hasattr(o, "drawn"):
+            result.objects.append(o)
+            continue
+        ranges, level = np.unique(o.records[:, [29,35]].astype(int), axis=0, return_inverse=True)
+        for k, (start, end) in enumerate(ranges):
+            if start == end:
+                continue
+            part = o.subset(level.ravel() == k)
+            part.records[:,35] = part.records[:,34]*np.linalg.norm(part.records[:,2:12:4], axis=1)
+            part.mesh = copy(o.mesh)
+            part.mesh.corners = o.mesh.corners[3*start:3*end]
+            result.objects.append(part)
+    return result
+
+
+def dressed(out, surface, records):
+    """The same clothes in each wearer's colours."""
+    rgb = records[:, 32:36].astype("u4")
+    dyes = ((rgb[..., None] >> [16,8,0]) & 255).astype("f4")/255
+    for i in range(4):
+        use = surface[:,0] == -1-i
+        out[:,use] = dyes[:,i:i+1]**2*surface[use,1,None]
 
 
 def _figure(surface):
@@ -22,7 +54,8 @@ def _figure(surface):
     out = np.array(surface, "f4")
     kind = out[:, 5]
     figure = kind < 0
-    eye = figure & (np.round(kind) == EYE)
+    from .sculpt import eye_surface
+    eye = eye_surface(kind)
     radius = np.hypot(out[eye, 3], out[eye, 4])[:, None]
     colour = np.where(radius < .38, (.003, .002, .005), out[eye, :3])
     out[eye, :3] = np.where(radius > .97, (.54, .50, .47), colour)
@@ -30,8 +63,53 @@ def _figure(surface):
     return out
 
 
-def material_row(mat):
+def _mean_finish(d):
+    """Use the same dye and measured defaults as the material atlas."""
+    from .matter import rgb, source
+    if "color" not in d or "roughness" not in d:
+        curve = source(d["piece"])[1]
+    color = rgb(d["color"]) if "color" in d else curve[18,3,:3]
+    rough = d["roughness"] if "roughness" in d else float(curve[17,32,0])
+    return color*d.get("dye",1), rough, d["metal"]
+
+
+def _plant(surface):
+    """Leaves carry blade coordinates, stems and painted branches carry recipe numbers."""
+    from .matter import recipes
+    out = np.array(surface, "f4")
+    kind = out[:, 5]
+    stem = kind >= 32
+    painted = (kind == .5) & (out[:, 4] >= 32)
+    code = np.where(stem, kind, np.where(painted, out[:, 4], 0))
+    out[:, 3:] = .57, 0, 0
+    for number in np.unique(code[stem | painted]):
+        tint, rough, metal = _mean_finish(recipes[round(number)-32][0])
+        use = code == number
+        out[use, :3] *= tint
+        out[use, 3:5] = rough, metal
+    return out
+
+
+def plain_finish(mat):
+    """Reduce a recipe to the uniform finish a triangle renderer can carry."""
+    from .matter import recipes
+    d, cover, wear = recipes[mat.matter-32]
+    if cover or wear:
+        raise ValueError("Use OpenGL or Metal for material layers and wear")
+    if isinstance(d["piece"], tuple) or "." in d["piece"] or d.get("colors") or d["lay"] in ("laid","heap"):
+        raise ValueError("Use OpenGL or Metal for mixed, pictured or patterned materials")
+    effects = ("through", "moss", "wet", "dust", "rust", "years", "patina", "stain", "peel", "frost", "burn", "bleach")
+    if effect := next((k for k in effects if d[k]), None):
+        raise ValueError(f"Use OpenGL or Metal for the {effect} material effect")
+    tint, rough, metal = _mean_finish(d)
+    return tint, min(1.,max(.05,mat.roughness+rough-.55)), max(mat.metallic,metal), mat.grain, d["glow"]
+
+
+def material_row(mat, plain=False):
     """The nine values shared by every corner of a plain object."""
+    if plain and getattr(mat, "matter", 0):
+        tint, rough, metal, grain, glow = plain_finish(mat)
+        return (*(mat.linear_rgb()*tint), rough, metal, grain, mat.reflection, mat.emission+glow, mat.tag)
     return (*mat.linear_rgb(), mat.roughness, mat.metallic, mat.grain, mat.reflection,
             getattr(mat, "emission", 0), getattr(mat, "tag", 0))
 
@@ -52,14 +130,32 @@ def _single(chunk, item, pick, optics):
     _finish(chunk, item, optics)
 
 
+def holds(item):
+    """What rain finds. 0 is a thing, which drains. On ground, 1 plus how well water stands there."""
+    if (said := getattr(item, "holds", None)) is not None:
+        return 1+said                                  # a ground layer says
+    mat = item.material
+    if getattr(item.mesh, "wave_surface", False):
+        return 3.                                      # water that has waves
+    drinks, made = getattr(mat, "drinks", None), getattr(mat, "made", None)
+    if drinks is None and isinstance(made, dict): drinks = made.get("drinks")
+    if drinks is not None:
+        return 2.-drinks                               # its maker says, so it takes rain as ground does
+    ground = (getattr(item, "floor", False) or getattr(item, "owner", None) == "floor" or hasattr(item.mesh, "grove")
+              or getattr(item, "studio_primitive", (None,))[0] == "terrain")
+    return 2. if ground else 0.                        # bare floors, land and terrain are hard
+
+
 def _finish(chunk, item, optics):
     mat = item.material
-    chunk[:, 6:15] = material_row(mat)
+    chunk[:, 6:15] = material_row(mat, plain=not optics)
     if optics:
         # How much light passes, brushing and wall thickness, packed as in a Metal record.
         packed = (round(getattr(mat, "transmission", 0)*255) + 256*round(getattr(mat, "brush", 0)*255)
                   + 65536*round(getattr(mat, "thickness", 0)*1000))
         chunk[:, 15] = packed if item.casts_shadow else -packed-1
+        if not getattr(mat, "emission", 0):           # what does not glow says here what rain finds
+            chunk[:, 13] = -holds(item)
         if getattr(item.mesh, "alive", 0):            # a layer of a place keeps the light of its picture
             chunk[:, 11] = -item.mesh.alive
 
@@ -75,16 +171,23 @@ def _copies(chunk, items, pick, optics):
     _finish(chunk, items[0], optics)
 
 
-def swarm_materials(out, rows):
+def swarm_materials(out, rows, finish=None):
     """Broadcast each record's material over corners or triangles."""
     out[..., :3] = rows[:, None, 24:27]
-    out[..., 3:6] = np.minimum(rows[:, None, 28:31], 1)   # more grain than that is smoke, which has a mesh of its own
     out[..., 6:9] = rows[:, None, 15:24:4]
+    if finish is None:
+        out[..., 3:6] = np.minimum(rows[:, None, 28:31], 1)
+    else:
+        tint, rough, metal, grain, glow = finish
+        out[..., :3] *= tint
+        out[..., 3:6] = rough, metal, grain
+        out[..., 7] += glow
 
 
 def _swarm(chunk, item, pick, optics):
     """Place every copy from its record. See studio.swarm for the layout."""
     r, mesh = item.records, item.mesh
+    finish = plain_finish(item.material) if not optics and getattr(item.material, "matter", 0) else None
     copies = chunk.reshape(item.count, -1, chunk.shape[1])
     points, normals = mesh.positions[pick], mesh.normals[pick]
     # Keep each copy intact, even if a single mesh exceeds the target.
@@ -103,13 +206,40 @@ def _swarm(chunk, item, pick, optics):
         out[..., 3:6] = directions
         # Assemble the material once per copy before broadcasting to corners.
         material = np.empty((len(rows), 1, 9+optics), "f4")
-        swarm_materials(material, rows)
+        swarm_materials(material, rows, finish)
         if optics:
             material[:, 0, 9] = rows[:, 27]
+            material[:, 0, 7] = np.where(rows[:, 19], rows[:, 19], -rows[:, 31])
         out[..., 6:15+optics] = material
 
 
-def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=False):
+def _strands(chunk, item, pick, surface, strands, start, total):
+    """Keep the flat edges for shadows. Turn about the transformed centre line for the camera."""
+    kind = surface[:, 5]
+    hair = ((np.abs(kind+11.35) < .5) | (kind == -19)) & (surface[:, 4] != 0)
+    if not hair.any():
+        return
+    if not strands:
+        strands.append(np.zeros((total, 3), 'f4'))
+    offsets = strands[0][start:start+len(chunk)]
+    use = hair[pick]
+    tangent = item.mesh.normals[hair]
+    axis = np.where(abs(tangent[:, 2:]) < .95, np.float32([0,0,1]), np.float32([0,1,0]))
+    side = np.cross(tangent, axis)
+    _normalize(side)
+    indices = np.cumsum(hair)[pick][use]-1
+    turns = item.records[:, :12].reshape(-1,3,4)[:, :, :3] if hasattr(item, "records") else [item.transform]
+    rows = chunk.reshape(len(turns), -1, chunk.shape[1])
+    for out, delta, turn in zip(rows, offsets.reshape(len(turns), -1, 3), turns):
+        across = side @ turn.T
+        delta[use] = (across*surface[hair, 4:5])[indices]
+        out[use, 10] *= np.linalg.norm(across, axis=1)[indices]
+        along = np.asarray(tangent @ turn.T, "f4")
+        _normalize(along)
+        out[use, 3:6] = along[indices]
+
+
+def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=False, strands=None):
     """Return (vertices, casters).
 
     local adds three columns with each corner's position in its own mesh.
@@ -117,10 +247,13 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
     optics is for a renderer with all of Core.metal's surfaces, such as OpenGL.
     It adds a column for glass and brushed metal, keeps the skin, hair and eyes
     of a generated character and draws smoke. Otherwise characters get plain
-    materials and smoke is left out.
+    materials and smoke is left out. Pass an empty list as strands to receive
+    a buffer of world-space edge offsets only if there are ribbons.
     """
     own = 15+optics
     width = own+4*data+4*matter+3*local
+    if not optics:
+        scene = visible_ranges(scene)
     items = [item for item in scene.objects if optics or not hasattr(item.mesh, "smoke")]
     if not optics and any(getattr(item.mesh, "paint", None) for item in items):
         raise RuntimeError("Pictures need the Metal or the OpenGL renderer")
@@ -170,15 +303,18 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
             _single(chunk, item, pick, optics)
         code = getattr(item.material, "matter", 0) if matter else 0
         if hasattr(mesh, "surface") and not code:
-            surface = np.asarray(mesh.surface, "f4") if optics else _figure(mesh.surface)
-            chunk.reshape(count, -1, width)[..., 6:12] = surface[pick]
+            surface = np.asarray(mesh.surface, "f4")
+            if optics:
+                selected = surface[pick]
+            elif hasattr(mesh, "rule"):
+                selected = _plant(surface[pick])
+            else:
+                selected = _figure(surface)[pick]
+            chunk.reshape(count, -1, width)[..., 6:12] = selected
+            if strands is not None and not hasattr(mesh, "rule") and not hasattr(mesh, "damp"):
+                _strands(chunk, item, pick, surface, strands, start, len(vertices))
             if swarm and count and item.records[0, 30] == -21:
-                rgb = item.records[:, 32:36].astype("u4")
-                dyes = ((rgb[..., None] >> [16,8,0]) & 255).astype("f4")/255
-                out = chunk.reshape(count, -1, width)
-                for i in range(4):
-                    use = surface[pick,0] == -1-i
-                    out[:,use,6:9] = dyes[:,i:i+1]**2*surface[pick[use],1,None]
+                dressed(chunk.reshape(count, -1, width)[..., 6:9], selected, item.records)
             if swarm and hasattr(mesh,"rule"):
                 chunk.reshape(count, -1, width)[..., 6:9] *= item.records[:,None,24:27]
         if hasattr(mesh, "smoke"):
@@ -197,12 +333,14 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
             block[...,3] = code
         if local:
             chunk.reshape(count, -1, width)[..., -3:] = getattr(mesh,"flat",mesh.positions)[pick]
-        if code and hasattr(mesh,"damp"):
+        if code and hasattr(mesh,"surface"):
             dust = mesh.surface[pick]
-            chunk[:,6:9] *= 1-.59*dust[:,3:4]
-            chunk[:,9] -= .34*dust[:,3]
-            chunk[:,10:12] = dust[:,[5,4]]
-            chunk[:,-3:] = dust[:,:3]
+            copies = chunk.reshape(count, -1, width)
+            if hasattr(mesh,"damp"):
+                copies[...,6:9] *= 1-.59*dust[:,3:4]
+                copies[...,9] -= .34*dust[:,3]
+            copies[...,10:12] = dust[:,[5,4]]
+            copies[...,-3:] = dust[:,:3]
         start = end
     _normalize(vertices[pending:, 3:6])
     casters = None

@@ -6,6 +6,7 @@ stays the same costs nothing from one frame to the next."""
 import ctypes as ct
 from difflib import get_close_matches
 from functools import cache, lru_cache
+import os
 import re
 
 import numpy as np
@@ -14,10 +15,12 @@ from PIL import Image, ImageDraw
 from ashen_core import Mesh
 from .cloth import LIBRARY
 from .crew import once
+from .once import hung, stamp
 from .world import settle
 
 FONT = "Helvetica Neue Bold"
 FINE = 4                                             # dots across one pixel of a title
+FOLDERS = ("/System/Library/Fonts", "/Library/Fonts", os.path.expanduser("~/Library/Fonts"))      # a new font may be a better match
 
 
 @cache
@@ -27,6 +30,7 @@ def _native():
     lib, ptr, real = ct.CDLL(str(LIBRARY)), ct.c_void_p, ct.c_double
     lib.ashen_fonts.argtypes, lib.ashen_fonts.restype = [], ct.c_char_p
     lib.ashen_font.argtypes = [ct.c_int, ct.POINTER(real)]
+    lib.ashen_font_file.argtypes, lib.ashen_font_file.restype = [ct.c_int, ct.c_char_p, ct.c_int], None
     lib.ashen_line.argtypes = [ct.c_char_p, ct.c_int, real, ct.c_int, ptr, ptr, ct.POINTER(real)]
     lib.ashen_letters.argtypes, lib.ashen_letters.restype = [ct.c_int, ptr, ptr, real, real, ptr], None
     lib.ashen_letters_take.argtypes, lib.ashen_letters_take.restype = [ptr]*3, None
@@ -38,6 +42,7 @@ def plain(name):
     return re.sub(r"^(sfpro(display|text)|sanfrancisco)", "sfpro", re.sub(r"[\W_]+", "", name.lower()))
 
 
+@cache
 def fonts():
     """Every font on this Mac by the names it goes by, and the full names of each family."""
     rows = [r.split("\t") for r in _native().ashen_fonts().decode().splitlines()]
@@ -54,7 +59,8 @@ def fonts():
 @cache
 def face(name):
     """Open a font by the name a person would type. Returns its number, and its own size when capitals are 1 high."""
-    named, families = once(fonts)
+    for path in FOLDERS: _found(path)
+    named, families = fonts()
     want = plain(name)
     if want not in named:
         family = max((f for f in families if f and want.startswith(f)), key=len, default=None)
@@ -62,6 +68,25 @@ def face(name):
         raise ValueError(f"No font called {name} on this Mac. "+("Close to it: "+", ".join(near[:12]) if near else "Font Book lists the ones you have"))
     em = ct.c_double()
     return _native().ashen_font(named[want], em), em.value
+
+
+@cache
+def _found(path):
+    """A file or folder of fonts as it was when this process first used it. It goes on drawing what it read then."""
+    return stamp(path)
+
+
+@cache
+def _file(number):
+    path = ct.create_string_buffer(4096)
+    _native().ashen_font_file(number, path, len(path))
+    return os.fsdecode(path.value)
+
+
+def noted(text, font, *rest):
+    """Whatever is made with these words hangs on the fonts that draw them, which may be others than the one asked for."""
+    for path in (*FOLDERS, *{_file(own) for some, *_ in lay(text, font, *rest) for own, *_ in some}):
+        if path: hung(_found(path), stamp, path)
 
 
 @lru_cache(maxsize=256)
@@ -92,6 +117,7 @@ def lay(text, font, align, spacing, line):
 
 class Letters(Mesh):
     """A closed mesh whose triangles share corners."""
+    read = True                                    # its side toward -y is there to be read
 
     def __init__(self, positions, normals, corners):
         self.positions, self.normals, self.corners = positions, normals, corners
@@ -128,6 +154,7 @@ def checked(text, font, depth, bevel, align, spacing, line):
 def singles(text, font=FONT, depth=.12, bevel=.012, align="center", spacing=0, line=1.25):
     """Every letter as its own mesh around its own middle, and where that middle goes, for capitals one metre high."""
     text, font, depth, bevel, *rest = checked(text, font, depth, bevel, align, spacing, line)
+    noted(text, font, *rest)
     return [(cast(glyphs, depth, bevel), middle, char) for g,b,char in lay(text, font, *rest) for glyphs,middle in [around(g,b)]]
 
 
@@ -156,7 +183,9 @@ def _solid(text, font, depth, bevel, *rest):
 
 def solid(text, font=FONT, depth=.12, bevel=.012, align="center", spacing=0, line=1.25):
     """The whole text as one mesh, for capitals one metre high: standing on z = 0 and read from -y."""
-    return _solid(*checked(text, font, depth, bevel, align, spacing, line))
+    text, font, depth, bevel, *rest = checked(text, font, depth, bevel, align, spacing, line)
+    noted(text, font, *rest)
+    return _solid(text, font, depth, bevel, *rest)
 
 
 def cover(text, font, align, spacing, line, high):

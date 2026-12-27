@@ -16,8 +16,22 @@ TRIAL = os.environ.get("ASHEN_CREW")         # "4+4,8" tries how work would be s
 def asked(name, kind=ct.c_uint64):
     value, size = kind(), ct.c_size_t(ct.sizeof(kind))
     if sys.platform != "darwin" or ct.CDLL(None).sysctlbyname(name.encode(), ct.byref(value), ct.byref(size), None, 0):
-        return 0
+        return None
     return value.value
+
+
+@cache
+def host():
+    return ct.CDLL(None).mach_host_self()
+
+
+def free_pages():
+    """HOST_VM_INFO counts speculative pages as free. Leave those out."""
+    stats = (ct.c_uint*15)()
+    count = ct.c_uint(len(stats))
+    if ct.CDLL(None).host_statistics(host(), 2, stats, ct.byref(count)):
+        return 0
+    return max(0, stats[0]-stats[14])
 
 
 def groups(name):
@@ -50,7 +64,8 @@ def memory():
         whole = int(float(TRIAL.split(",")[1])*2**30)
         return whole, whole*2//3
     if whole := asked("hw.memsize"):
-        return whole, whole*asked("kern.memorystatus_level", ct.c_int)//100
+        level = asked("kern.memorystatus_level", ct.c_int)
+        return whole, whole*level//100 if level is not None else free_pages()*mmap.PAGESIZE
     has = {k: int(v.split()[0])*1024 for k, v in (line.split(":") for line in open("/proc/meminfo"))}
     whole, free = has["MemTotal"], has["MemAvailable"]
     for place, most in groups("memory.max"):

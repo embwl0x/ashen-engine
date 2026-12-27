@@ -79,7 +79,7 @@ The last answer gives a line for each kind of shot in `use`. In JSON a figure is
 
 In Python use `s.bring("fox", (-1, 0, 0), do="wave")`.
 
-`can` lists the moves a figure has. They depend on its limbs.
+`can` lists the moves a figure has. They depend on its limbs. Give `do` up to 12 moves with `from` and `to` in seconds. Overlapping moves add up.
 
 | Move | What it does |
 | --- | --- |
@@ -90,11 +90,11 @@ In Python use `s.bring("fox", (-1, 0, 0), do="wave")`.
 | `walk`, `run` | Steps forward and covers ground. Feet stay where they land. An animal seen from the side goes on all fours. |
 | `hop`, `dance`, `sway` | Moves on the spot |
 | `flap`, `fly` | Beats its wings, on the ground or up in the air |
-| `turn` | Turns by `by` degrees, counterclockwise from above. Ground already walked stays where it was. |
+| `turn` | Turns by `by` degrees, from −1080 to 1080. Positive turns go counterclockwise from above. Ground already walked stays where it was. |
 
 Moves add up, so a figure can walk and wave. `from` and `to` are seconds. Without them a move lasts the whole shot.
 
-- `pose` turns single joints in degrees, as in `{"head": [0, 0, 20], "left_arm.1": [0, -30, 0]}`. `joints` in the last answer says how many each limb has. It can also [put a hand or a foot somewhere](SCULPTING.md#put-its-hands-and-feet-somewhere) and go through a list of poses.
+- `pose` turns single joints in degrees, as in `{"head": [0, 0, 20], "left_arm.1": [0, -30, 0]}`. `joints` in the last answer says how many each limb has. It can also [put a hand or a foot somewhere](SCULPTING.md#put-its-hands-and-feet-somewhere) and go through up to 40 poses.
 - `life` from 0 to 1 sets the breathing. 0 holds the figure still.
 - Loose hair and a long coat on [a person from several pictures](#a-person-from-several-pictures) trail, swing and [feel the wind](SCULPTING.md#hair-and-clothes-that-move) by themselves.
 - `lit: true` lights the figure with the scene. By default it keeps the light in the picture.
@@ -247,9 +247,9 @@ All points are `[x, y]` in pixels of the picture, read off the ruler. Send only 
 
 `does` says how a thing lives: `breathe`, `look`, `blink`, `float`, `sway`, `flutter` and `glow`. People breathe and look around by themselves. For `blink` send the two corners of each eye, as in `{"person_1": {"does": ["breathe", "look", "blink"], "eyes": [[[415, 346], [428, 349]], [[446, 341], [468, 334]]]}}`. For `flutter` outline what is loose with `loose`, such as hair or a coat.
 
-`camera` chooses the move: `push`, `pull`, `drift`, `orbit`, `rise`, `into` or `still`, as in `{"camera": {"move": "orbit", "look": "person_1", "seconds": 8}}`. The view is as wide as the picture allows.
+Set `camera` to `push`, `pull`, `drift`, `orbit`, `rise`, `into` or `still`. Try `{"camera": {"move": "orbit", "look": "person_1", "seconds": 8}}`. Set `strength` from 0 to 5 and `close` from 0 to 1. Pick `wide`, `portrait` or `square` for `aspect`.
 
-In a scene a place is one object, and a [film](FILMS.md) takes its scene as a shot. `only` takes things out of the picture and stands them somewhere else.
+In a scene a place is one object, and a [film](FILMS.md) takes its scene as a shot. `only` takes one name or a list of up to 24. The first stands at `position`. The others keep their places around it. `without` lists up to 24 to leave out. Give `blinks` up to 200 times in seconds or leave it out for natural blinks.
 
 ```json
 "city": {"shape": "place", "place": "citadel", "material": "floor"},

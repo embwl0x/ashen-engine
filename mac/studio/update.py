@@ -13,7 +13,7 @@ and what stepped aside is looked at last, so what somebody saves meanwhile count
 
 Once a day at most, the answer of a render starts a look at the newest release in the background, and a later answer says
 what it found. It sends nothing about the person or their work. `./run.sh update off` turns that off, here and in the app."""
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import contextmanager, nullcontext, redirect_stdout, suppress
 import hashlib
 import json
 import os
@@ -33,6 +33,7 @@ OFF = Path.home()/".config"/"ashen"/"updates-off"
 APP, LIST, NEXT, NEW, MARK = ".ashen-app", ".ashen-files", ".ashen-next", ".ashen-new-", ".ashen-update"
 MADE = (".python", ".venv-metal", ".build/ashen.dylib", ".build/compiler.key")     # what setup makes, and what the Mac app brings ready
 FIRST = ("mac/studio/update.py", "run.sh")                   # they finish an exchange that was cut off
+ENTRY = (*FIRST, "gpu/__main__.py")                         # CUDA is only in the Linux package
 # In a Python nobody added to, beside its packages: what is there, and the folders that others put things into as well.
 PLAIN = re.compile(r"BUILD|installed\.lock|pyvenv\.cfg|CACHEDIR\.TAG|\.gitignore|\.lock|\.temp|cpython-[^/]*|share/man/man1/python[\d.]*"
                    r"|bin/((python|pip|pydoc|idle)[\d.]*(-config)?|activate(\.[a-z]+\d?|_this\.py)?|(deactivate|pydoc)\.bat)|include/python3[^/]*/([^/]+\.h|cpython|internal)"
@@ -40,6 +41,9 @@ PLAIN = re.compile(r"BUILD|installed\.lock|pyvenv\.cfg|CACHEDIR\.TAG|\.gitignore
                    r"|(%s)(\.py)?|site-packages/(README\.txt|_virtualenv\.(py|pth))))" % "|".join(sys.stdlib_module_names))
 OPEN = re.compile(r"bin|include(/python3[^/]*)?|share(/man(/man1)?)?|lib(/pkgconfig|/python3[^/]*(/site-packages)?)?")
 OURS = re.compile(r"(https?://([^/@]+@)?|(ssh://)?git@)github\.com[:/](embwl0x|nkieswetter)/ashen-engine(\.git)?/?", re.I)
+# Who signs the Mac app of a release. The app asks the same of a newer one.
+SIGNED = ('identifier "io.github.embwl0x.ashen" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists'
+          ' and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "874CVT94G2"')
 DAY = 86400
 
 
@@ -134,6 +138,13 @@ def notice():
 
 # Who works with the engine. The system lets go of these locks when the last process that has them ends, however it ends.
 
+def generation():
+    with suppress(OSError):
+        return (ROOT/".build"/"engine.lock").read_text().strip()
+    return ""
+
+
+LAUNCHER = None
 STARTED = os.environ.pop("ASHEN_STARTED", None)              # what engine.lock said when run.sh began
 HELD = os.environ.get("ASHEN_HELD")                          # the Ashen that whoever started this works with
 LOCKS = []
@@ -163,6 +174,18 @@ def locks():
     return [f.fileno() for f in LOCKS if not f.closed]
 
 
+def bootstrap(words, launcher):
+    """Start a direct Python launcher before importing any replaceable modules."""
+    global STARTED, LAUNCHER
+    LAUNCHER = launcher
+    STARTED = generation()
+    if (ROOT/NEXT/MARK).is_file():
+        with redirect_stdout(sys.stderr):
+            if recover(): raise SystemExit(1)
+        again(words)
+    return use(words)
+
+
 def use(words=None):
     """Hold on to the engine here until this is closed, so that nobody exchanges it meanwhile. A command gives its words, and
     starts again when the engine is no longer the one it began with."""
@@ -187,7 +210,7 @@ def changed():
     if STARTED is None:
         return False
     with suppress(OSError):
-        return (ROOT/NEXT/MARK).is_file() or (ROOT/".build"/"engine.lock").read_text().strip() != STARTED
+        return (ROOT/NEXT/MARK).is_file() or generation() != STARTED
     return False
 
 
@@ -195,6 +218,8 @@ def again(words):
     os.environ.pop("ASHEN_HELD", None)
     if HELD:
         os.environ["ASHEN_HELD"] = HELD
+    if LAUNCHER:
+        os.execv(sys.executable, LAUNCHER)
     os.execv(ROOT/"run.sh", ["run.sh", *words])
 
 
@@ -314,7 +339,7 @@ def exchange(folder):
     def leave(path, last=False):
         """Step aside. There is no moment without run.sh, nor without the list."""
         there, to = folder/path, aside/path
-        if last or path not in (*FIRST, LIST, APP) or there.is_dir() and not there.is_symlink():
+        if last or path not in (*ENTRY, LIST, APP) or there.is_dir() and not there.is_symlink():
             return move(there, to)
         make(to.parent)
         undo.append(lambda: back(to, there))
@@ -375,8 +400,8 @@ def exchange(folder):
     try:
         make(aside)
         if new:
-            for path in FIRST:
-                place(path)
+            for path in ENTRY:
+                if path in new: place(path)
             gone = [path for path in old if path not in new and not linked(path) and digest(folder/path) == old[path]]
             for path in gone:                                 # the release has no such file any more
                 leave(path, last=True)
@@ -548,15 +573,19 @@ def get(newest):
             with open(work/"package", "rb") as file:
                 if hashlib.file_digest(file, "sha256").hexdigest() != sums[package]:
                     raise Stop("The download is not complete or not the release")
-            if mac:                                           # with its own Python and the renderer already built
-                steps = [["aa", "extract", "-i", work/"package", "-d", work/"app"], ["aa", "extract", "-i", work/"app"/"Ashen.app"/"Contents"/"Resources"/"Engine.aar", "-d", work/"ashen-engine"]]
-            else:
-                steps = [["tar", "-xzf", work/"package", "-C", work]]
-            for step in steps:
+            def unpack(*step):
                 if "-d" in step:
                     step[-1].mkdir()
                 if subprocess.run(step, stdin=subprocess.DEVNULL).returncode:
                     raise Stop("The download could not be opened"+room())
+            if mac:                                           # with its own Python and the renderer already built
+                app = work/"app"/"Ashen.app"
+                unpack("aa", "extract", "-i", work/"package", "-d", work/"app")
+                if subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", "--all-architectures", "-R="+SIGNED, app], stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+                    raise Stop("The download is not signed by the maker of Ashen, so it was thrown away")
+                unpack("aa", "extract", "-i", app/"Contents"/"Resources"/"Engine.aar", "-d", work/"ashen-engine")
+            else:
+                unpack("tar", "-xzf", work/"package", "-C", work)
             fresh = work/"ashen-engine"
             if version(fresh) != newest["version"]:
                 raise Stop("The download is another version than the release says")
@@ -576,6 +605,16 @@ def why(exc, folder):
     return f"{exc.strerror}: {os.path.relpath(exc.filename, folder)}" if named else str(exc)
 
 
+def recover():
+    try:
+        with updating(ROOT) as done:
+            told(done)
+        return 0
+    except (Stop, OSError) as exc:
+        print(f"{why(exc, ROOT)}. Run ./run.sh update and try again.")
+        return 3
+
+
 def main(words):
     if words[:1] == ["--look"]:
         look()
@@ -589,13 +628,7 @@ def main(words):
             return 1
     if words == ["--finish"]:                                 # every command, when an exchange was cut off
         sys.stderr = sys.stdout                               # run.sh hides what a Python says that cannot even start
-        try:
-            with updating(ROOT) as done:
-                told(done)
-            return 0
-        except (Stop, OSError) as exc:
-            print(f"An update of this folder was cut off and cannot be finished yet. {why(exc, ROOT)}. Put that right, then run the same command again.")
-            return 3
+        return recover()
     if words in (["off"], ["on"]):
         OFF.parent.mkdir(parents=True, exist_ok=True)
         OFF.touch() if words == ["off"] else OFF.unlink(missing_ok=True)

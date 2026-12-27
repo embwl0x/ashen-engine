@@ -538,7 +538,7 @@ class Flight:
         self.seconds = round(perf_counter()-start,3)
 
     def __call__(self,t):
-        a = self.line(t)
+        a = self.line(max(self.line.x[0], min(t, self.line.x[-1])))       # another view can be on screen before or after this flight
         return dict(eye=tuple(a[:3]),target=tuple(a[3:6]),roll=float(a[6]))
 
     def inspect(self,t,camera):
