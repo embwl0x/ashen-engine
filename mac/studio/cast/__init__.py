@@ -289,8 +289,9 @@ class Loop:
         self.far = json.dumps(plainly(w,pace)),move,pace
 
     def key(self,j,head,seed=None):
-        """What level() needs. Far away people who dress alike ask for the same."""
+        """What level() needs. Far away people who dress alike ask for the same, and there one head does for all distances."""
         far = j>=1 and head>=2 and not self.alone
+        if far and j>=2: head = 2
         return (*(self.far if far else self.own),int(j),int(head),None if far or seed is None else int(seed),far)
 
     def __call__(self,*seen): return once(level,self.key(*seen))

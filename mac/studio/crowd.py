@@ -436,7 +436,7 @@ class Crowd:
             for ids,frames,_,phase,_ in self.groups*(len(keys)>4):
                 if not callable(frames) or phase is None: continue
                 for (a,c),(b,_) in {(tuple(x),tuple(y)) for x,y in zip(near[:,:,ids].reshape(2,-1).T.tolist(),far[:,:,ids].reshape(2,-1).T.tolist())}:
-                    keys += [key for j in range(max(1,a),b+1) for head in range(max(2,c),4) if (key:=frames.key(j,head))[-1] and key not in keys]
+                    keys += [key for j in range(max(2,a),b+1) for head in range(max(2,c),4) if (key:=frames.key(j,head))[-1] and key not in keys]
             for far in (True,False): every(players.level,[key for key in keys if key[-1]==far])
             for visible,frames,seen,period,phase,dye in asked:
                 poses = frames(*seen) if callable(frames) else frames[seen]
