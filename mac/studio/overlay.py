@@ -163,6 +163,7 @@ class Laid:
         own = made.rest.worn.seen["own"][:, 0]; own[:, 3] = 0; k = np.float32(170/self.figure.height); p, n = made.rest.positions*k, made.rest.normals; even = made.coat.even; most = even[-3*STEPS:-3*STEPS+3, 3].astype("f4"); names = [a for a in self.names if not a.startswith("over-")]; light = lambda c: np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4).astype("f4"); bare = lambda c: -most*np.log(1-np.minimum(c/most, .97))
         dark = even.copy(); dark[-3*STEPS:, :3] = 0; made.coat.even = dark; plain = self.drawn(names); made.coat.even = even; much = np.zeros(len(p), "f4")
         some = np.arange(0, len(p), 6); far, at = cKDTree(np.c_[p[some], 1.5*n[some]]).query(np.c_[p, 1.5*n], 4, workers=hands())
+        parts = self.hanging()
         for r in range(rounds):
             seen = self.drawn(names)
             def told(a):
@@ -170,8 +171,26 @@ class Laid:
             up, down = np.zeros(len(p), "f4"), np.zeros(len(p), "f4")
             for i, a, b in together(told, names): up[i] += a; down[i] += b
             a, b = up[some], down[some]; tree_ = cKDTree(np.c_[p[some], 1.5*n[some]]); d, j = tree_.query(np.c_[p[some], 1.5*n[some]], 48, workers=hands()); w = np.exp(-(d/1.2)**2)
-            step = np.log2(((a[j]*w).sum(1)+.02)/((b[j]*w).sum(1)+.02)); w = np.exp(-(far/.6)**2)+1e-6; much = np.clip(much+((step[at]*w).sum(1)/w.sum(1)), -2, 1.25); own[:, 3] = np.round(32*much)
+            step = np.log2(((a[j]*w).sum(1)+.02)/((b[j]*w).sum(1)+.02)); w = np.exp(-(far/.6)**2)+1e-6; much = np.clip(much+self.evenly(parts, np.minimum(up, down)+1e-6, (step[at]*w).sum(1)/w.sum(1)), -2, 1.25); own[:, 3] = np.round(32*much)
         return own[:, 3].copy()
+
+    def hanging(self):
+        """The forearms and the hands, each with how much of every spot is of it. No two pictures have an arm hang in one place, so what lies under a spot of it in a picture is as often its sleeve or its edge, and no light of that very spot."""
+        f = self.figure; w, bone = f.bind["weight"]/65535., f.bind["bone"]; alone = (f.rest.worn.seen["own"][:, 2:, 0] == -127).all(1) if f.rest.worn.seen["own"].shape[1] > 2 else np.zeros(len(w), bool); out = []
+        for l in f.limbs:
+            if "arm" not in l.name: continue
+            a, b = f.start[f.named[l.name]]+1, f.start[f.named[l.name]+1]; much = (w*((bone >= a) & (bone < b))).sum(1)
+            for m in (np.where(alone, 0, much), np.where(alone, much, 0)):
+                i = np.flatnonzero(m > 0)
+                if len(i): out.append((i, m[i].astype("f4")))
+        return out
+
+    @staticmethod
+    def evenly(parts, much, step):
+        """One step for all of a part, the one its pictures ask for on the whole."""
+        flat = step.ndim == 1; step = step[:, None] if flat else step
+        for i, w in parts: c = much[i]*w; step[i] += w[:, None]*((step[i]*c[:, None]).sum(0)/max(float(c.sum()), 1e-6)-step[i])
+        return step[:, 0] if flat else step
 
     def crisped(self):
         """How much the detail of the pictures has to be raised for the figure to show as much of it as they do, for what a spot wears was mostly taken from another side."""
@@ -204,7 +223,7 @@ class Laid:
         """How the light of every spot goes with the side it is seen from. A throat lies in the shadow of the jaw from the side and is lit from the front, and one light for both is wrong twice. What it wears then, or None where that brings nothing."""
         made = self.figure; seen = made.rest.worn.seen; k = np.float32(170/self.figure.height); p, n = made.rest.positions*k, made.rest.normals; names = [a for a in self.names if not a.startswith("over-") and abs(self.views[a].turn[1][2]) < .5]
         if len(names) < 6 or seen.shape[1] < 2: return None
-        _, told, patch = self.shining(made, p, n, names, fine, reach); ways = {}; held = seen["own"][:, 1].copy(); was = getattr(made.coat, "swing", 0); K = 5; up = np.triu_indices(K); swing = np.zeros((len(p), 4), "f4"); best = None; tint = 64*(1+256+65536)
+        _, told, patch = self.shining(made, p, n, names, fine, reach); parts = self.hanging(); ways = {}; held = seen["own"][:, 1].copy(); was = getattr(made.coat, "swing", 0); K = 5; up = np.triu_indices(K); swing = np.zeros((len(p), 4), "f4"); best = None; tint = 64*(1+256+65536)
         for a in names: e = -self.views[a].turn[1][:2]; e = e/np.linalg.norm(e); ways[a] = np.array([1, e[0], e[1], e[0]**2-e[1]**2, 2*e[0]*e[1]])
         def solve(V, w, all_):
             A = np.zeros((len(V), K, K)); A[:, up[0], up[1]] = V[:, :len(up[0])]; A = np.maximum(A, A.transpose(0, 2, 1))+np.minimum(A, A.transpose(0, 2, 1))*(1-np.eye(K)); sure = A[:, 0, 0].copy(); A[:, range(K), range(K)] += ridge*np.r_[.3, 1, 1, 1, 1]*sure[:, None]+.002*w[:, None]+1e-6; return np.linalg.solve(A, V[:, len(up[0]):, None])[:, 1:, 0]
@@ -217,6 +236,7 @@ class Laid:
             if r == 0: first = off
             if r == rounds: break
             swing = np.clip(swing+patch(np.ones(len(p), "f4"), sums, solve), -1, 1)
+            for i, w in parts: swing[i] *= 1-w[:, None]
         self.swings = round(first, 4), round(best[0], 4); good = best[0] < first
         seen["own"][:, 1] = np.round(127*best[1]) if good else held; made.coat.swing = self.figure.coat.swing = tint if good else was; return (seen["own"][:, 1].copy(), tint) if good else None
 
@@ -224,7 +244,7 @@ class Laid:
         """How light and what colour every spot is, put right by what is seen: the figure is drawn from every camera and held against its picture, and a throat that came out as light as the face over it gets its own shade back. What it wears and its colours, or None where nothing is off."""
         made = self.figure; seen, look = made.rest.worn.seen, made.rest.surface; k = np.float32(170/self.figure.height); p, n = made.rest.positions*k, made.rest.normals; names = [a for a in self.names if not a.startswith("over-")]; light = lambda c: np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4).astype("f4")
         first = seen["see"].copy(), look[:, :3].copy(); see, tone = seen["see"].astype("f4"), first[1].copy(); best = None; self.off = []; hue, bright = np.zeros((len(p), 3), "f4"), np.zeros((len(p), 1), "f4")
-        thin, told, patch = self.shining(made, p, n, names)
+        thin, told, patch = self.shining(made, p, n, names); parts = self.hanging()
         for r in range(rounds+1):
             drawn = self.drawn(names)
             total, much, apart = np.zeros((len(p), 3), "f4"), np.zeros(len(p), "f4"), np.zeros(len(p), "f4")
@@ -233,7 +253,7 @@ class Laid:
             if best is None or off < best[0]: best = off, seen["see"].copy(), look[:, :3].copy()
             if r == rounds: break
             mean = total.mean(1)/np.maximum(much, 1e-3); apart = np.maximum(apart/np.maximum(much, 1e-3)-mean**2, 0); step *= (mean**2+.002)[:, None]/(mean**2+.002+2*apart)[:, None]      # no two pictures have the feet in one spot, and where they do not agree what is painted stays
-            step = patch(np.minimum(much, 1.), step); step[thin] = step[thin].mean(1, keepdims=True); step = .7*np.clip(step, -.5, .5);      # cloth has the backdrop in it, whose color is not its own
+            step = self.evenly(parts, np.minimum(much, 1.), patch(np.minimum(much, 1.), step)); step[thin] = step[thin].mean(1, keepdims=True); step = .7*np.clip(step, -.5, .5);      # cloth has the backdrop in it, whose color is not its own
             mean = step.mean(1, keepdims=True); hue = np.clip(hue+step-mean, -.2, .2)      # in what is nearly black a trace of another color would grow into a stain
             see = np.clip(see*np.exp(mean), 0, 255); bright = bright+mean; tone = first[1]*np.exp(bright+hue); tone /= np.maximum(tone.max(1, keepdims=True)/.97, 1); self.put(made, see, tone)
         self.put(made, best[1], best[2]); return None if best[0] >= self.off[0] else (best[1], best[2])
@@ -332,11 +352,11 @@ class Laid:
         return best
 
     def everything(self, wide=320, across=6, most=36):
-        """Every part of the body on every picture that shows it, beside the same of the figure, the least alike first."""
+        """Every part of the body on every picture that shows it, beside the same of the figure and its bare shape, the least alike first. Paint hides a crooked arm."""
         spots = self.places(); some = self.names; self.last = self.drawn(some); box = lambda n, a: [*(int(q) for q in self.views[n](spots[a])), int((14 if a in self.above else 20)*np.exp(self.views[n].v[3]))]; every = [(n, a, box(n, a)) for n, them in zip(some, together(lambda n: self.shows(n, spots), some)) for a in them if n in (self.head if a in self.above else self.body) and not (re.search(r"bare|no.?arms", n.lower()) and a.split()[-1] in ("shoulder", "arm", "elbow", "forearm", "wrist", "hand"))]
-        far = together(lambda q: self.apart(q[0], q[2]), every); self.ranked = sorted(((round(f, 3), *q) for f, q in zip(far, every)), key=lambda q: -q[0]); some = self.ranked[:most]; page = Image.new("RGB", (across*wide, wide*-(-2*len(some)//across))); d = ImageDraw.Draw(page)
+        far = together(lambda q: self.apart(q[0], q[2]), every); self.ranked = sorted(((round(f, 3), *q) for f, q in zip(far, every)), key=lambda q: -q[0]); some = self.ranked[:most]; clay = self.drawn(list(dict.fromkeys(n for _, n, *_ in some)), clay=True); page = Image.new("RGB", (across*wide, wide*-(-3*len(some)//across))); d = ImageDraw.Draw(page)
         for i, (f, n, a, (x, y, w)) in enumerate(some):
-            for j, q in enumerate((self.picture(n), self.last[n][0])): at = ((2*i+j) % across*wide, (2*i+j)//across*wide); page.paste(Image.fromarray(q).crop((int(x-w/2), int(y-w/2), int(x+w/2), int(y+w/2))).resize((wide-(4 if j else 0), wide-4), Image.LANCZOS), at); word = (f"{i+1}. {a} {f:.2f}", Path(n).stem[:22])[j]; d.text((at[0]+8, at[1]+6), word, font=font(18, word), fill=(255, 225, 120), stroke_width=3, stroke_fill="black", anchor="la")
+            for j, q in enumerate((self.picture(n), self.last[n][0], clay[n][0])): at = ((3*i+j) % across*wide, (3*i+j)//across*wide); page.paste(Image.fromarray(q).crop((int(x-w/2), int(y-w/2), int(x+w/2), int(y+w/2))).resize((wide-(4 if j == 2 else 0), wide-4), Image.LANCZOS), at); word = (f"{i+1}. {a} {f:.2f}", Path(n).stem[:22], "its shape")[j]; d.text((at[0]+8, at[1]+6), word, font=font(18, word), fill=(255, 225, 120), stroke_width=3, stroke_fill="black", anchor="la")
         return page, list(dict.fromkeys(n for _, n, *_ in some))
 
     def closer(self, near):

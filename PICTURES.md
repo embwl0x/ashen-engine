@@ -162,7 +162,7 @@ Look at any place yourself with `./run.sh agent bring FOLDER --near 'front-0 jaw
 | The figure before, its shape before | What your last change did, from the very same camera |
 | Which picture painted it | Which of your pictures to draw again or leave out. `painted` holds the same as numbers. |
 
-Use `./run.sh agent bring FOLDER --near everything` to compare parts, least alike first. Follow `parts[].closer` for up to 12 details. After `--near`, `next` returns to the main sheet. Run `next` there to film the figure.
+Use `./run.sh agent bring FOLDER --near everything` to compare parts, least alike first: the picture, the figure and its bare shape. Paint can hide a lumpy arm that shows once the figure moves, so check the shapes too. Follow `parts[].closer` for up to 12 details. After `--near`, `next` returns to the main sheet. Run `next` there to film the figure.
 
 ### Look right from every side
 
