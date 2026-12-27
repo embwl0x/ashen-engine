@@ -427,11 +427,11 @@ def keep(key, one):
 def inner(one, thing, way=""):
     """The ground under a town is called after the town. Reading through it again takes longer than most of what is made with it."""
     for k, part in list(thing.items() if type(thing) is dict else getattr(thing, "__dict__", {}).items()):
-        if type(part) is dict and not way and len(part) < 64: inner(one, part, f".{k}")
+        if type(part) is dict and not way and len(part) < 64: inner(one, part, f"/{k!r}")
         elif hasattr(part, "__dict__") and not isinstance(part, (type, ModuleType, FunctionType)) and id(part) not in known and id(part) not in within:
-            within[id(part)] = one, f"{way}.{k}"
+            within[id(part)] = one, f"{way}/{k!r}"
             one.parts.append(id(part))
-            inner(one, part, f"{way}.{k}")
+            inner(one, part, f"{way}/{k!r}")
 
 
 def lose(key):

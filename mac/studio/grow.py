@@ -255,7 +255,7 @@ def grown(rule):
         if depth==3:
             f = np.tile(f,(len(p),1,1))
             f[:,:,1] += 2*np.arange(len(p))[:,None]
-        if clumps:
+        if clumps and depth==2:
             f = np.tile(f,(len(p),1,1))
             f[:,:,1] += 8*(1+np.arange(len(p))%5)[:,None]
         add(q,n[:,None]+level.get("fold",.38)*norm(q-(p+.39*a)[:,None]),tint,[0,1,2,1,3,2],f,to)
@@ -1048,7 +1048,7 @@ def plots(land,position,inverse,cast,before=()):
     out = []
     for i,(mesh,rows) in enumerate(cast):
         old = before[i] if i<len(before) else (None,)*3
-        if old[0] is mesh and old[1]==rows:
+        if old[0] is mesh and old[1]==rows and not mesh.positions.flags.writeable:
             out.append(old)
             continue
         m = np.frombuffer(rows).reshape(-1,3,4).copy()
@@ -1063,7 +1063,7 @@ def automatic(name,o):
 
 
 def route(shot):
-    """The active eye on both sides of every cut."""
+    """The active eye on both sides of every cut, the moment of each, and where a new view begins."""
     from .scene import pose
     data = shot.data
     times = set(np.linspace(0,data["duration"],2+int(2*data["duration"])))
@@ -1075,15 +1075,25 @@ def route(shot):
         keys = data.get("tracks",{}).get(key+".eye",())
         stops = shot.flights[view].line.x if view in shot.flights else (t for t,_ in keys)
         times.update(t for t in stops if shot.interval(t)[0]==view)
-    eyes = []
-    for t in sorted(times):
+    eyes,times = [],sorted(times)
+    for t in times:
         view = shot.interval(t)[0]
         if view in shot.flights: eye = shot.flights[view](t)["eye"]
         else:
             p = pose(data,t)
             eye = (p["camera"] if view=="camera" else p["views"][view])["eye"]
         eyes.append(tuple(eye))
-    return tuple(eyes)
+    starts = {cut["at"] for cut in data.get("cuts",())}
+    return tuple(eyes),times,tuple(i for i,t in enumerate(times) if i and t in starts)
+
+
+def rode(path,k):
+    """The eyes of a shot as a land saw them that moves meanwhile. `path` has each eye and the places of the land then."""
+    out = []
+    for eye,rows in path:
+        m = rows[min(k,len(rows)-1)]
+        out.append(tuple(np.linalg.inv(m[:,:3])@np.subtract(eye,m[:,3])))
+    return tuple(out)
 
 
 def planted_on(group,turn,at,inverse,eyes):
@@ -1104,6 +1114,7 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
     from .scene import Surface, bounds, corners
     from .schema import Problem
     from .swarm import Swarm
+    from .ways import carrier
     labeled = [*names, *(getattr(o,"owner",None) for o in scene.objects[len(names):])]
     objects = list(scene.objects)
     extras = []
@@ -1111,7 +1122,7 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
     def outlook():
         if stations not in cache:
             if not shot: return (tuple(eye),)
-            cache[stations] = route(shot)
+            cache[stations],_,cache["legs"] = route(shot)
         return cache[stations]
     def find(name):
         indices = [i for i,k in enumerate(labeled) if k and (k==name or k.startswith(name+"."))]
@@ -1138,13 +1149,22 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
                 turn,at = placement[:,:3],placement[:,3]
                 inverse = np.linalg.inv(turn)
                 moved = at.any() or not np.array_equal(turn,np.eye(3))
-                local = tuple(map(tuple,(eyes-at)@inverse.T)) if moved and not o.mesh.route else eyes
-                world = np.asarray(eyes)@turn.T+at if moved and o.mesh.route else eyes
+                local = o.mesh.route or cache.get(("rode",name,k))
+                if not local:
+                    path = cache.get("paths",{}).get(name)
+                    if shot and shot.data.get("tracks") and (where:=carrier(shot,name)).moves:
+                        # Copies keep their places round the first.
+                        near = np.linalg.inv(np.vstack((places(o)[0],[0,0,0,1])))@np.vstack((placement,[0,0,0,1]))
+                        path = [(eye,[(np.column_stack(where(t))@near)]*(k+1)) for eye,t in zip(*route(shot)[:2])]
+                    if path: local = cache["rode",name,k] = rode(path,k)
+                    else: local = tuple(map(tuple,(eyes-at)@inverse.T)) if moved else eyes
+                world = np.asarray(local)@turn.T+at if moved else eyes
+                legs = () if o.mesh.route or len(local)!=len(eyes) else cache.get("legs",())
                 here = o.mesh,placement.tobytes()
                 last = cache.get(("grove",name,k),(None,)*5)
                 stood = plots(o.mesh,at,inverse,still,last[2] if last[0] is here[0] and last[1]==here[1] else ())
                 taken = tuple(p for *_,some in stood for p in some)
-                if last[0] is not here[0] or last[1]!=here[1] or last[3]!=(local,taken): last = *here,stood,(local,taken),o.mesh.grove(local,taken)
+                if last[0] is not here[0] or last[1]!=here[1] or last[3]!=(local,taken): last = *here,stood,(local,taken),o.mesh.grove(local,taken,legs)
                 else: last = *here,stood,*last[3:]
                 cache["grove",name,k] = last
                 for i,groups in enumerate(last[4]):
@@ -1505,7 +1525,7 @@ def seen(scene, camera, aspect, height):
             key_,seed,spec = mesh.rule
             ids = o.ids if o.ids is not None else np.arange(o.count)
             copies = isinstance(spec,Planting) and not getattr(o,"covered",False)
-            if copies: ids = np.asarray(spec.order)
+            if copies and len(spec.order)==o.count: ids = np.asarray(spec.order)
             if weather: key_ = json.dumps(dict(spec,weather=weather))
             many = o.count>1 or copies
             variants = 8 if many and not spec.get("fill") else 1

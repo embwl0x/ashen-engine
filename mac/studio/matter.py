@@ -199,28 +199,32 @@ def rgb(c):
 def recipe(value,cover=0,wear=0):
     """The number of a material, the same in all processes of a command. Whatever is made with it hangs on that number."""
     guessed.update(guesses(value))
-    return hangs(numbered,json.dumps(value,sort_keys=True),cover,wear)
+    # A material that wears all through a film takes 256 steps, each finer than the eye tells apart.
+    return hangs(numbered,json.dumps(value,sort_keys=True),cover,round(wear*256)/256)
 
 
 def numbered(key,cover,wear):
-    i = _recipe(key,cover,wear)
-    active.add(i)
+    i,row = _recipe(key,cover,wear)
+    if i not in active or recipes[i]!=row:
+        with shelf:
+            recipes.extend([None]*(i+1-len(recipes)))
+            recipes[i] = row
+            active.add(i)
+            changes[0] += 1
     return i
 
 
 def _recipe(key,cover,wear):
     value = json.loads(key)
-    if not cover and not wear and isinstance(value,str) and value in ROWS: return list(ROWS).index(value)+1
+    if not cover and not wear and isinstance(value,str) and value in ROWS: return (i:=list(ROWS).index(value)+1),recipes[i]
     line = json.dumps([key,cover,wear],default=lambda v: v.item())
     if line not in invents.places:
         source(once(invented,key).get("piece","split"))
-    i = len(ROWS)+1+invents.place(line)
-    while (n:=len(recipes))<=i:
-        one,*rest = json.loads(invents.lines[n-len(ROWS)-1])
-        row = DEFAULT|once(invented,one)
-        with shelf:
-            if len(recipes)==n: recipes.append((row,*rest))
-    return i
+    n = invents.place(line)
+    # The chip has room for 16384 rows. What changes with every frame goes round in the upper ones, and what a shot
+    # begins with keeps its place below.
+    if n>=2048: n = 2048+(n-2048)%8192
+    return len(ROWS)+1+n,(DEFAULT|once(invented,key),cover,wear)
 
 
 invents = Agreed("matter")
@@ -257,7 +261,7 @@ def invented(key):
 
 
 # A plain town still needs the paving stone and its grout.
-active = {2,13}
+active,changes = {2,13},[1]
 recipes = [(DEFAULT,0,0)]+[(DEFAULT|d,0,0) for d in ROWS.values()]
 
 
