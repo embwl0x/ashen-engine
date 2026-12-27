@@ -496,10 +496,18 @@ def posed(style,move,pace,j,head,seed,shared):
         if j<2: return [(p,n,surface,t)]
         # Keep pieces apart when two layers would land in one cell. Closer by only skin and shoes are that coarse. A strip that
         # is sewn on is narrower than any cell.
-        cells = np.where((np.arange(len(v))<len(bodyids))|(v[:,12]==-6)&(v[:,2]<.1*height),.024,.0005)[:,None]
+        # Skin goes to the points the body itself keeps from there, or a hand would fall apart into shards.
+        skin = np.flatnonzero(np.arange(len(v))<len(bodyids))
+        mine = (-1-v[skin,9]).astype(int)
+        row_ = np.full(len(b.points),-1)
+        row_[mine] = skin
+        shoe = np.where((v[:,12]==-6)&(v[:,2]<.1*height),.024,.0005)[:,None]
         out = []
-        for cells in (cells,np.where(v[:,2:3]<.1*height,.031,.068)):
-            own,_,corners = cluster(v[:,:3]+np.column_stack((v[:,6]*4,v[:,12],np.zeros(len(v)))),v[:,3:6],t,cells*height/1.7)
+        for cells,to in zip((shoe,np.where(v[:,2:3]<.1*height,.031,.068)),b.coarser):
+            goal = np.arange(len(v))
+            goal[skin] = np.where((at:=row_[to[mine]])<0,skin,at)
+            cells[skin] = .0005
+            own,_,corners = cluster(v[:,:3]+np.column_stack((v[:,6]*4,v[:,12],np.zeros(len(v)))),v[:,3:6],goal[t],cells*height/1.7)
             out.append((p[:,own],n[:,own],surface[own],corners))
         return out
     kinds = np.where((v[:,12]<-8.5)&(v[:,12]>-12),np.rint(-v[:,12]),21).astype(int)
