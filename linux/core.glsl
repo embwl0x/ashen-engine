@@ -1031,13 +1031,16 @@ uniform sampler2D paintMap, glowMap;
 uniform sampler2DArray dataMaps; // finish, normal and occlusion
 uniform vec4 dataWrap[3];        // what each does past its edge, across and up: xy 1 it is mirrored, zw 1 it ends
 
-// One sampler reads all layers and repeats them, so what a layer does past its own edge is worked out here.
-vec3 dataAt(int layer, vec2 at) {
+// One sampler reads all layers. Where they do not end alike it repeats them, and what each does past its own edge is worked
+// out here, on each of the two levels by itself, as a sampler does.
+vec4 dataAt(int layer, vec2 at, float bias) {
     vec4 way = dataWrap[layer];
+    float level = max(textureQueryLod(dataMaps, at).x + bias, 0.0);
+    if (way == vec4(0)) return texture(dataMaps, vec3(at, layer), bias);
     at = mix(at, 1.0 - abs(2.0 * fract(.5 * at) - 1.0), way.xy);
-    vec2 edge = .5 / vec2(textureSize(dataMaps, 0).xy);
-    at = mix(at, clamp(at, edge, 1.0 - edge), way.xy + way.zw);
-    return vec3(at, layer);
+    vec2 low = .5 * exp2(floor(level)) / vec2(textureSize(dataMaps, 0).xy), high = .5 * exp2(ceil(level)) / vec2(textureSize(dataMaps, 0).xy);
+    return mix(textureLod(dataMaps, vec3(mix(at, clamp(at, min(low, .5), max(1.0 - low, .5)), way.xy + way.zw), layer), floor(level)),
+               textureLod(dataMaps, vec3(mix(at, clamp(at, min(high, .5), max(1.0 - high, .5)), way.xy + way.zw), layer), ceil(level)), fract(level));
 }
 uniform bool hasNormalMap, paintUnlit;
 uniform bool separateAO, hasAOMap;
@@ -1412,11 +1415,11 @@ void main() {
         look = textureGrad(paintMap, interpolateAtCentroid(vWrap), dFdx(vWrap)*scale, dFdy(vWrap)*scale)
                * pigment * interpolateAtCentroid(vInk);
     } else look = texture(paintMap, vWrap, bias) * pigment * vInk;
-    vec3 finish = texture(dataMaps, dataAt(0, vFinishUV), bias).rgb;
+    vec3 finish = dataAt(0, vFinishUV, bias).rgb;
     roughness = clamp(finish.r * matter.x, .03, 1.0);
     metalness = finish.g * matter.y;
-    if (hasAOMap) finish.b = texture(dataMaps, dataAt(2, separateAO ? vAO : vFinishUV), bias).b;
-    else if (separateAO) finish.b = texture(dataMaps, dataAt(0, vAO), bias).b;
+    if (hasAOMap) finish.b = dataAt(2, separateAO ? vAO : vFinishUV, bias).b;
+    else if (separateAO) finish.b = dataAt(0, vAO, bias).b;
     crease = mix(1.0, finish.b, matter.z);
     aglow = texture(glowMap, vGlowUV, bias).rgb * mapLight.rgb;
     if (paintUnlit) {
@@ -1431,7 +1434,7 @@ void main() {
     // Thin things have one surface for both sides. Turn it to whoever looks.
     if (dot(n, facet) < 0.0) n = -n;
     if (hasNormalMap) {
-        vec3 bump = texture(dataMaps, dataAt(1, vNormalUV), bias).rgb * 2.0 - 1.0;
+        vec3 bump = dataAt(1, vNormalUV, bias).rgb * 2.0 - 1.0;
         bump.y *= -matter.w;  // image rows point down
         vec2 ux = dFdx(vNormalUV), uy = dFdy(vNormalUV);
         vec3 a = cross(py, n), b = cross(n, px);

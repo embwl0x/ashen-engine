@@ -504,6 +504,12 @@ def _palette(paints, limit):
     return rows
 
 
+def _ends(paint):
+    """What finish, normal and occlusion all do past their edges, or None where one does something else."""
+    ways = {tuple(paint.samplers[i][:2]) for i in (1, 2, 4) if i < len(paint.pictures) and paint.pictures[i] is not None}
+    return ways.pop() if len(ways) == 1 else None
+
+
 def _layers(maps):
     """Data maps as the layers of one texture, all of the largest size. A map that is missing is white."""
     size = max((a.shape[1::-1] for a in maps if a is not None), key=lambda s: s[0]*s[1], default=(1, 1))
@@ -999,7 +1005,7 @@ class Renderer:
                 continue
             keys = slots[id(paint)] = []
             data = (*paint.pictures[1:3], paint.pictures[4] if len(paint.pictures) > 4 else None)
-            # The layers share the filter of the first map there is. The shader takes each past its own edge.
+            # The layers share the filter of the first map there is. Where they do not end alike the shader takes each past its own edge.
             first = next((i for i, a in zip((1, 2, 4), data) if a is not None), 1)
             for i, image in ((0, paint.pictures[0]), (first, data if any(a is not None for a in data) else None), (3, paint.pictures[3])):
                 key = None
@@ -1007,7 +1013,7 @@ class Renderer:
                     maps = image if i not in (0, 3) else (image,)
                     owner = paint if any(a is not None and a.flags.writeable for a in maps) else None
                     base = tuple(map(id, maps)), i in (0, 3), id(owner)
-                    settings = paint.samplers[i] if i in (0, 3) else (10497, 10497, *paint.samplers[i][2:])
+                    settings = paint.samplers[i] if i in (0, 3) else (*(_ends(paint) or (10497, 10497)), *paint.samplers[i][2:])
                     # A single upload needs mipmaps if any slot uses them.
                     if base not in primary or primary[base][2] in (gl.NEAREST, gl.LINEAR):
                         primary[base] = settings
@@ -1621,7 +1627,7 @@ class Renderer:
             rows.value = uv[:rows.array_length]
         maps = self._paints[id(paint)]
         if "dataWrap" in program:
-            edges = [paint.samplers[i][:2] if i < len(paint.samplers) else () for i in (1, 2, 4)]
+            edges = [paint.samplers[i][:2] if i < len(paint.samplers) and not _ends(paint) else () for i in (1, 2, 4)]
             program["dataWrap"].value = [tuple(float(way == kind) for kind in (GL_MIRRORED_REPEAT, GL_CLAMP_TO_EDGE) for way in edge) or (0.,)*4
                                          for edge in edges]
         _set(program, "hasNormalMap", paint.pictures[2] is not None)
