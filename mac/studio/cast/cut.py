@@ -400,9 +400,11 @@ def tailor(w,b,j,head,names):
         """Front and back, sewn at the shoulders, with sleeves set into the holes between them."""
         ease = (q.get("ease",1.05)*(1-.3*q.get("wet",0))+.4)*scale
         gap = q.get("opening",0)*scale
-        # The seam ends on the bone, a little inside the joint. A lowered arm takes it further out.
+        # The seam ends on the bone, a little inside the joint. A lowered arm takes it further out. With no sleeve to hold it
+        # there it ends where the shoulder still slopes to the neck, and its edge is cut short so it lies on the skin.
+        bare = q.get("sleeve",56)<=0
         joint = abs(at["upperarm_l"][0])
-        tip = joint-2.2*scale
+        tip = joint-3.2*scale
         # The holes for the arms end a little below the armpit, where the skin between arm and chest looks down.
         pit = points[(abs(abs(points[:,0])-joint)<6*scale)&(z>shoulder-22*scale)&(z<shoulder)&(b.normals[:,2]<-.6),2]
         low = np.median(pit)-(1.6+.5*q.get("ease",1.05))*scale
@@ -456,6 +458,7 @@ def tailor(w,b,j,head,names):
         seams = [(barrel[:,0],LEFT,barrel[:,-1],RIGHT)] if buttoned else []
         pin = np.zeros(p.shape[:2])
         nape = np.ptp(points[b.ring,0])*.5+(1.2+.22*max(0,q.get("neck",3)-3))*scale
+        if bare: tip = min(tip,max(joint-5.5*scale,nape+4*scale))
         across = min(round((tip-nape)/PITCH),f-3,(columns-2*k-3)//2)
         # Front and back keep the same threads where they meet on the shoulder, and the one the sleeve is closed at.
         pit = f+(k-f+1)//2
@@ -503,7 +506,7 @@ def tailor(w,b,j,head,names):
             g = base+(curve-base)*t[:,:,None]
             # Cut in a little between chest and shoulder, where the arm needs room.
             out = np.clip((abs(base[:,0])/wide-.55)/.45,0,1)**2
-            g[:,:,0] -= np.sign(g[:,:,0])*out*1.7*scale*np.sin(np.pi*t)
+            g[:,:,0] -= np.sign(g[:,:,0])*out*(4 if bare else 1.7)*scale*np.sin(np.pi*t)
             skin_y = face(g[:,:,0],g[:,:,2],way)
             edge = np.concatenate((slope[::-1]*(both or name=="right"),np.zeros(inner),slope*(both or name=="left")))[-n if name=="left" else 0:][:n]
             g[:,:,1] += (way*np.maximum(way*skin_y,way*g[:,:,1])-g[:,:,1])*(1-t**6)*np.minimum(1,8*t)*(1-edge**2)
@@ -523,7 +526,22 @@ def tailor(w,b,j,head,names):
             if both:
                 pin[-3:,n//2-5:n//2+6] = .02
                 if not buttoned: pin[-1] = .02
-            cut_panel(g,wf,wp,None,dict(q,_hems=(),_sides=() if both or buttoned else (0,) if name=="left" else (-1,),seams=0,opening=0),np.broadcast_to(np.where(way<0,0,np.pi),g.shape[:2]),pin,False,join,lambda every:(thin(every,0,up),np.flatnonzero(np.isin(cols,some(every)))),(weft[-1,:cols[0]].sum(),warp.mean(1).sum()))
+            # The edge of the armhole is folded to this side and stitched down. It shows where the shoulder ends.
+            folds = [side+np.arange(3) for side,here in ((0,name!="left"),(n-3,name!="right")) if here]
+            if bare: wp *= 1-.24*np.exp(-(np.min([abs(np.arange(n)-some_[1]) for some_ in folds],0)*PITCH/(3*scale))**2)
+            layers = np.ones(g.shape[:2])
+            layers[:,folds] = 2
+            if not q.get("collar"):
+                # A band holds the neck together. The back is pulled straight, so what is longer there than from strap to strap
+                # lets them slide off the shoulders.
+                round_ = edge==0
+                along = round_[1:]&round_[:-1]
+                wf[-3:,along] *= 2*nape/wf[-1,along].sum() if both else .95
+                layers[-3:,round_] = 3
+            cut_panel(g,wf,wp,None,dict(q,_hems=(),_sides=() if both or buttoned else (0,) if name=="left" else (-1,),seams=0,opening=0),np.broadcast_to(np.where(way<0,0,np.pi),g.shape[:2]),pin,False,join,lambda every:(thin(every,0,up),np.flatnonzero(np.isin(cols,some(every)))),(weft[-1,:cols[0]].sum(),warp.mean(1).sum()),layers=layers)
+            if j<3:
+                for some_ in folds: onto(g,np.arange(up+1),some_,.16,q.get("color","color"))
+                panels[-1] = (*panels[-1][:-1],size)
         c = np.arange(columns)
         yoke("left",c[:f+1],-1)
         yoke("right",c[-f-1:],-1)
@@ -598,7 +616,7 @@ def tailor(w,b,j,head,names):
         base = size+np.arange(n)
         weft,warp = sewn(fall)
         # Its outer edge is cut long enough to lie flat, or it stands up.
-        weft = weft*(1+(0 if q.get("hood") else .07)*np.linspace(0,1,h)[:,None])
+        weft = weft*(1+(0 if q.get("hood") else .14)*np.linspace(0,1,h)[:,None])
         cut_panel(fall,weft,warp,None,dict(plain|q.get("_hood",{}),_over=True,_pile=1,_hems=(-1,),_sides=(0,-1)),np.zeros((h,n)),np.zeros((h,n)),False,[(grid[-1],UP,base,DOWN)],lambda every:(thin(every,0,h//2,h-1),cols(every)),layers=2)
         laid.append((0,fall.reshape(-1,3)))
         return stand
@@ -617,7 +635,7 @@ def tailor(w,b,j,head,names):
         center,x,y,reach = tape(np.minimum(dense,far-12*scale))
         center += (np.maximum(0,dense-far+12*scale)[:,None]+np.minimum(0,dense)[:,None])*np.cross(x,y)
         flesh = reach.mean(1)*2*np.pi
-        biceps = flesh[np.argmin(abs(dense-(far-11*scale)))]+2*np.pi*(q.get("ease",1.05)*.75+.3)*scale
+        biceps = flesh[np.argmin(abs(dense-(far-11*scale)))]+2*np.pi*(q.get("ease",1.05)*.45+.4)*scale
         cut = biceps*np.interp(dense,[0,arm[0],far-10*scale],[.66,.84,1])
         cut = np.maximum(cut,flesh+(4 if cloth(q).get("stretch",0)<.4 and not q.get("pressed") else 2)*scale)
         band = q.get("cuff",0)*scale*long
@@ -639,7 +657,7 @@ def tailor(w,b,j,head,names):
         # The cap is a bell on the table. Its edge is as long as the hole it is set into, and no thread below it is wider
         # than the arm needs.
         weft = np.hypot(np.interp(h.mean(1),dense,cut)[:,None]/(n-1),np.diff(h,axis=1))
-        weft *= 1+(np.linalg.norm(np.diff(hole,axis=0),axis=1).sum()/weft[-1].sum()-1)*np.clip((run-.6)/.4,0,1)[:,None]**2
+        weft *= 1+(np.linalg.norm(np.diff(hole,axis=0),axis=1).sum()/weft[-1].sum()-1)*np.clip((run-.8)/.2,0,1)[:,None]**2
         # An arm needs length to bend.
         warp *= 1+.05*long*(run[1:]<bent)[:,None]
         # And room below, or a raised arm lifts all of it. Outside it is cut for an arm that hangs, or it stands up as a puff.
