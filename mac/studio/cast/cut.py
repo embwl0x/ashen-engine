@@ -160,6 +160,8 @@ def tailor(w,b,j,head,names):
     shoes = next(q for q in reversed(wear) if "shoe" in q)
     pants = [q for q in wear if "legs" in q]
     tops = [q for q in wear if "length" in q and "span" not in q]
+    # What is worn under something else is pressed against the body.
+    for q in tops[:-1]: q["ease"],q["pressed"] = min(.2,q.get("ease",1.05)),True
     sides = [(d,"_"+k) for d,k in ((1,"l"),(-1,"r"))]
     z = points[:,2]
     sleeve = max([0]+[q.get("sleeve",56) for q in tops if q.get("top",140)>=135])
@@ -473,12 +475,12 @@ def tailor(w,b,j,head,names):
         cuff = far*(1-q.get("sleeve",56)/56)
         long = q.get("sleeve",56)>45
         dense = np.linspace(cuff,ends.max()+1,120)
-        center,x,y,reach = tape(np.minimum(dense,far-4*scale))
-        center += (np.maximum(0,dense-far+4*scale)[:,None]+np.minimum(0,dense)[:,None])*np.cross(x,y)
+        center,x,y,reach = tape(np.minimum(dense,far-12*scale))
+        center += (np.maximum(0,dense-far+12*scale)[:,None]+np.minimum(0,dense)[:,None])*np.cross(x,y)
         flesh = reach.mean(1)*2*np.pi
         biceps = flesh[np.argmin(abs(dense-(far-11*scale)))]+2*np.pi*(q.get("ease",1.05)*.75+.3)*scale
         cut = biceps*np.interp(dense,[0,arm[0],far-10*scale],[.66,.84,1])
-        cut = np.maximum(cut,flesh+(4 if cloth(q).get("stretch",0)<.4 else 2)*scale)
+        cut = np.maximum(cut,flesh+(4 if cloth(q).get("stretch",0)<.4 and not q.get("pressed") else 2)*scale)
         if long: cut = np.where(dense<cuff+5*scale,np.maximum(flesh+4.5*scale,.6*biceps),cut)
         n = len(hole)
         u = np.linspace(0,1,n)
@@ -490,7 +492,7 @@ def tailor(w,b,j,head,names):
         bent = np.clip((elbow-cuff)/(np.median(ends)-cuff),.05,.9)
         h = np.where(run[:,None]<bent,cuff+(elbow-cuff)*run[:,None]/bent,elbow+(ends-elbow)*(run[:,None]-bent)/(1-bent))
         g = np.stack([np.stack([np.interp(h[:,i],dense,table[:,i,axis]) for axis in range(3)],1) for i in range(n)],1)
-        last = np.clip((run-bent)/(1-bent),0,1)[:,None,None]**4
+        last = np.clip((run-bent)/(1-bent),0,1)[:,None,None]**2
         g += last*(hole-g[-1])
         # Straight from the shoulder down, or a hanging arm crumples what lay over its muscles.
         weft,warp = sewn(g,span=30)

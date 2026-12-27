@@ -354,12 +354,17 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
         film,state = settle(grids,stitched(parts),home,cloth(parts[0][2]),(*skin,near),times,wind,repeat,lead,low,going=None if repeat else going[lead:,0],
                             start=start and start[k][-1],onto=onto and onto[k][-2]-going[-1-OVER:],weave=weave,keep=keep)
         done.append((parts,film+going[lead:],state))
-        if k==len(layers)-1: break
-        # What lies on the skin takes its place, with its collar.
+        if len(layers)<2: break
         own,seams,lie = trimmed(parts,v,weave)
         own,m = v[own],film.shape[1]
         some = np.searchsorted(met,drawn)
-        p,n = lie(np.concatenate((p[:lead,some],film)),n[:,some])
+        p,n = p[:,some],n[:,some]
+        # While it is put on it goes from where it was cut to where it hangs.
+        on = p[:lead]+np.linspace(0,1,lead+1)[:-1,None,None]*(film[0]-p[lead])
+        p,n = lie(np.concatenate((on,film)).astype("f4"),n)
+        for _,below,_ in done[:-1]: press(below,done[-1][1],n[lead:,:m])
+        if k==len(layers)-1: break
+        # What lies on the skin takes its place, with its collar.
         # Stitches of a seam are in one place and count once.
         some = np.ones(len(own),bool)
         for a,_,b,_ in seams: some[b] = False
@@ -381,6 +386,21 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
         rest,up = np.concatenate((rest[shown],own[:,:3])),np.concatenate((up[shown],own[:,3:6]))
         P,N = np.concatenate((P[:,shown],p),1),np.concatenate((N[:,shown],n),1)
     return done
+
+
+def press(below,film,n):
+    """Lay cloth flat under what is worn over it, at every key."""
+    for k in range(0,len(film),8):
+        here = slice(k,k+8)
+        d,i = cKDTree(film[here][len(film[here])//2]).query(below[here][len(film[here])//2],6,distance_upper_bound=.05)
+        some = np.flatnonzero(d[:,-1]<.05)
+        i = i[some]
+        off = below[here][:,some,None]-film[here][:,i]
+        out = (off*n[here][:,i]).sum(-1,keepdims=True)
+        # Only where it is covered, not beside the edge.
+        w = np.exp(-((off-out*n[here][:,i])**2).sum(-1,keepdims=True)/.01**2)+1e-9
+        depth = ((out+.003)*w).sum(2)/w.sum(2)*(w.max(2)>.3)
+        below[here,some] -= depth.clip(0,.02)*norm((n[here][:,i]*w).sum(2))
 
 
 def stitched(parts):
