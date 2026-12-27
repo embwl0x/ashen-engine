@@ -27,11 +27,12 @@ SYSTEM = tuple(str(Path(p).resolve())+os.sep for p in (sys.prefix, sys.base_pref
 # What something was made from.
 
 def mark(path, known={}):
-    """What a file holds, read again only when its stamp changes."""
+    """What a file or a folder holds, read again only when its stamp changes."""
     look = stamp(path)
     if look is None: return None
-    if os.path.isdir(path): return "folder"
     key = path, look
+    if key not in known and os.path.isdir(path):
+        known[key] = sha256("\0".join(sorted(os.listdir(path))).encode(errors="surrogateescape")).hexdigest()[:20]      # what lies in it
     if key not in known:
         with open(path, "rb") as file:
             known[key] = sha256(file.read()).hexdigest()[:20] if look[0] < 1 << 28 else f"{look[0]}:{look[1]}"
@@ -163,7 +164,7 @@ class Home:
                 file = getattr(m, "__file__", None)
                 if file and ours(file := os.path.abspath(file)): Home.engine.setdefault(file, stamp(file))
             for path, look in {**self.files, **Home.engine}.items():
-                if path in self.told or path.endswith(".pyc") or os.path.isdir(path): continue
+                if path in self.told or path.endswith(".pyc"): continue
                 with suppress(OSError):
                     if look and look[1] > Home.began and not os.path.exists(path): continue        # it came and went
                 self.told[path] = look, mark(path)
