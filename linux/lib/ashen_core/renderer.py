@@ -1272,7 +1272,7 @@ class Renderer:
         palette = {}
         paint_keys = caster_paint = None
         glass = clear > 0
-        mirroring = np.repeat([getattr(item.material, "matter", 0) > 0 and mirrors(item.material) > 0 for item, _ in items], counts)
+        mirroring = np.repeat([getattr(item.material, "matter", 0) > 0 and mirrors(item.material) > 0 for item, _ in items], counts).astype(bool)
         shiny = (first[:, 11] >= 0) & ((first[:, 10] > 0) | mirroring | (first[:, 12] > 0) | self._anywhere) & ~glass
         if any(paints):
             owner = np.repeat(np.arange(len(items)), counts)

@@ -315,4 +315,4 @@ def singles(text, font=FONT, depth=.12, bevel=.012, align="center", spacing=0, l
     from .type_mesh import build
     layout = build(text, font, depth, bevel, align, spacing, line, True)
     noted(text, font)
-    return [(mesh, pivot.copy()) for mesh, pivot in layout]
+    return [(mesh, pivot.copy(), char) for mesh, pivot, char in layout]

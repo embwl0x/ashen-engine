@@ -97,7 +97,7 @@ def _layout(text, font, align, spacing, line):
     height = primary.get_glyph_extents(primary.get_nominal_glyph(ord("H")) or 0)
     em = primary.face.upem / height.y_bearing if height and height.y_bearing > 0 else 1.4
     for row, words in enumerate(text.split("\n")):
-        placed, x = [], 0.
+        placed, begins, x = [], [], 0.
         for start, which, chars, direction in _visual_runs(words.rstrip(), own):
             f = _font(which)
             scale = em / f.face.upem
@@ -111,6 +111,7 @@ def _layout(text, font, align, spacing, line):
             hb.shape(f, buf, {"liga": False, "clig": False} if spacing else {})
             pairs = zip(buf.glyph_infos, buf.glyph_positions)
             for cluster, group in groupby(pairs, lambda pair: pair[0].cluster):
+                begins.append(start + cluster)
                 glyphs, advance = [], 0
                 for info, pos in group:
                     glyphs.append((info.codepoint, advance + pos.x_offset, pos.y_offset))
@@ -121,8 +122,9 @@ def _layout(text, font, align, spacing, line):
                 x += advance*scale + spacing
         shift = -(x-spacing) * {"left": 0, "center": .5, "right": 1}[align]
         # Position in HarfBuzz visual order, then animate in source order.
-        for _, shape, at in sorted(placed, key=lambda item: item[0]):
-            yield shape, at + shift, -row*line*em
+        for begin, shape, at in sorted(placed, key=lambda item: item[0]):
+            end = min((b for b in begins if b > begin), default=len(words))
+            yield shape, at + shift, -row*line*em, words[begin:end].strip()
 
 
 def _cap(shape, y, back=False):
@@ -205,13 +207,13 @@ def build(text, font, depth, bevel, align, spacing, line, separate):
     layout = _layout(text, font, align, spacing, line)
     if not separate:
         # A single object must still fuse touching letters before extrusion.
-        batches = _batches([translate(shape, x, z) for shape, x, z in layout])
-        layout = ((shape, 0, 0) for shape in batches)
+        batches = _batches([translate(shape, x, z) for shape, x, z, _ in layout])
+        layout = ((shape, 0, 0, "") for shape in batches)
     result, total = [], 0
-    for shape, x, z in layout:
+    for shape, x, z, char in layout:
         if separate:
             mesh, dx, dz = _letter(shape, depth, bevel)
-            result.append((mesh, np.array([x + dx, 0., z + dz])))
+            result.append((mesh, np.array([x + dx, 0., z + dz]), char))
         else:
             mesh = _extrude(shape, depth, bevel)
             result.append(mesh)
