@@ -5558,12 +5558,24 @@ kernel void coreStrand(array<texture2d<half>,9> way [[texture(9)]], texture2d<fl
     out.write(float4(best.way,best.near,best.name!=0.h),tile);
 }
 
+// A lamp is many times as bright as white, so a sliver of it would fill a whole pixel and its edge would jump from one to the
+// next as it moves. The looks at a pixel are averaged as the eye takes them, with little more to gain past white, and only what
+// spreads in the lens is averaged as light.
+inline float3 seenLight(float3 c, float much) {
+    const float peak = max3(c.r,c.g,c.b)*much, over = peak-1.f;
+    return over>0.f ? c*((1.f+1.2f*over/(over+1.2f))/peak) : c;
+}
+inline float3 litAgain(float3 c, float much) {
+    const float peak = max3(c.r,c.g,c.b)*much, over = peak-1.f;
+    return over>0.f ? c*((1.f+1.2f*over/max(1.2f-over,.012f))/peak) : c;
+}
+
 kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
                        array<texture2d<half>,9> way [[texture(9)]],
                        texture2d<float> reach [[texture(18)]],
                        texture2d<float,access::write> out [[texture(19)]],
                        array<texture2d<float>,9> soft [[texture(20)]], texture2d<float> strands [[texture(29)]],
-                       texture2d_array<float> level [[texture(30)]],
+                       texture2d_array<float> level [[texture(30)]], texture2d<float,access::write> light [[texture(31)]],
                        constant int2 &span [[buffer(0)]], constant CoreView &v [[buffer(1)]],
                        constant float4 *offset [[buffer(2)]], uint2 p [[thread_position_in_grid]]) {
     const float2 size = v.viewportAndFlags.xy, here = float2(p)+.5f;
@@ -5648,7 +5660,8 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
     }
 
     const int count = looks*clamp(int(ceil(max(9.f,2.f*longest)/float(looks))),1,8);
-    float3 sum = 0;
+    const float much = v.weather.w;
+    float3 sum = 0, raw = 0;
     for (int i=0;i<count;++i) {
         int k = i%looks;
         const float time = (fract(.5f+float(i)*.7548777f)-.5f)*l.shutter, a = float(i)*2.3999632f;
@@ -5662,7 +5675,7 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
                 if (all(at-offset[k].xy>=0.f) && all(at-offset[k].xy<size)) s = lookAt(way,k,at,offset,sky); else s.near = 1e9f;
             }
             if (s.name==strand.name && s.near>ground.near && !met) s = lookAt(way,k=now,at=beside,offset,sky);    // it hides what is behind it from this look
-            if (s.near<=strand.near*1.01f) { sum += float3(image[k].read(uint2(at-offset[k].xy)).rgb); continue; }
+            if (s.near<=strand.near*1.01f) { const float3 c = float3(image[k].read(uint2(at-offset[k].xy)).rgb); sum += seenLight(c,much); raw += c; continue; }
         }
         // First what the present look says of this moment and this part of the lens, then the same from look k. That one knows
         // finer edges, but only of what stands there now: an arm may have been elsewhere, and the wall behind it in sight.
@@ -5722,18 +5735,29 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
                 found = clamp(all-round,low*.92f,high*1.08f+.002f)+mix(min(float3(image[now].read(spot).rgb),soft[now].read(spot).rgb),round,even[k]);
             }
         }
-        sum += found;
+        sum += seenLight(found,much);
+        raw += found;
     }
-    out.write(float4(clamp(sum/float(count),0.f,65504.f),alpha),p);
+    out.write(float4(clamp(litAgain(sum/float(count),much),0.f,65504.f),alpha),p);
+    light.write(float4(clamp(raw/float(count),0.f,65504.f),alpha),p);
 }
 
 kernel void coreIntegrate(texture2d<float,access::read> image [[texture(0)]],
                           texture2d<float,access::read_write> mean [[texture(1)]],
-                          constant CoreView &view [[buffer(1)]], uint2 p [[thread_position_in_grid]]) {
+                          texture2d<float,access::read_write> light [[texture(2)]],
+                          constant CoreView &view [[buffer(1)]], constant CoreView &metered [[buffer(2)]],
+                          uint2 p [[thread_position_in_grid]]) {
     float4 c = clamp(image.read(p),0.f,65504.f);
-    if (view.shutter.z > 0.f)
+    const float much = metered.weather.w;
+    float4 all = c;
+    c.rgb = seenLight(c.rgb,much);
+    if (view.shutter.z > 0.f) {
         c = mix(mean.read(p),c,1.f/(view.shutter.z+1.f));
+        all = mix(light.read(p),all,1.f/(view.shutter.z+1.f));
+    }
+    if (view.shutter.z+1.f>=view.shutter.w) c.rgb = clamp(litAgain(c.rgb,much),0.f,65504.f);
     mean.write(c,p);
+    light.write(all,p);
 }
 
 // A log-average meter. Limit the lift so night stays night. It asks for so many places, evenly spread, that a lit window or
@@ -5765,11 +5789,22 @@ kernel void coreHighlights(constant CoreView &view [[buffer(1)]], texture2d<floa
     uint2 limit = uint2(image.get_width(),image.get_height())-1u;
     float3 sum = 0;
     for (uint i=0;i<4;i++) {
-        float3 c = clamp(image.read(min(2u*p+uint2(i&1u,i>>1u),limit)).rgb,0.f,32.f);
+        const uint2 at = uint2((float2(2u*p+uint2(i&1u,i>>1u))+.5f)*(float2(limit+1u)/view.viewportAndFlags.xy));
+        float3 c = clamp(image.read(min(at,limit)).rgb,0.f,32.f);
         float peak = max(c.r,max(c.g,c.b));
         sum += c*(view.room.w>0 ? smoothstep(1.3f,3.6f,peak*view.weather.w) : smoothstep(.40f,1.65f,peak));
     }
     output.write(float4(sum*.25f,1),p);
+}
+
+// Half the size, each place from the sixteen round it. From only the four below, a glow would hop from block to block after a
+// lamp that glides.
+kernel void coreHalve(texture2d<float> from [[texture(0)]], texture2d<float,access::write> to [[texture(1)]],
+                      uint2 p [[thread_position_in_grid]]) {
+    constexpr sampler smooth(coord::normalized, address::clamp_to_edge, filter::linear);
+    const float2 at = (float2(p)+.5f)/float2(to.get_width(),to.get_height()), s = .75f/float2(from.get_width(),from.get_height());
+    to.write(.25f*(from.sample(smooth,at+s)+from.sample(smooth,at-s)+
+                   from.sample(smooth,at+float2(s.x,-s.y))+from.sample(smooth,at+float2(-s.x,s.y))),p);
 }
 
 inline float3 filmFinish(float3 c, constant CoreView &view, texture2d<float,access::read> image,
