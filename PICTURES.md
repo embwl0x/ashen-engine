@@ -188,6 +188,8 @@ The last round shows the figure with its arms up, once from ahead and once from 
 
 Leave one out with `null` if you like the figure better without it.
 
+A view is drawn over the figure your whole pictures made. Take one of those away and the views drawn with it do not count until it is back. `better` says so and tells you how to have them drawn again.
+
 ### Give what they carry a shape of its own
 
 If a pouch looks flat or swells the hip, mark its face in two or more pictures. The returned command is called `carries`. Use `worn` inside `--set`. Measure on the saved copies in `takes/figures/NAME/around`. Ashen converts them to JPEG and limits the long side to 2048 pixels. Use their names from `sides`.

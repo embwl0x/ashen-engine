@@ -155,6 +155,16 @@ def clear(p, paths):
     return far
 
 
+def hanging(joints):
+    """The way each arm hangs, from the shoulder to beyond the hand. A picture drawn without arms says nothing of what lies there."""
+    return [np.array([*(a := [np.array(joints[f"{s}_{j}_joint"], float) for j in ("shoulder_1", "forearm", "hand")]), a[2]+20*(a[2]-a[1])/np.linalg.norm(a[2]-a[1])]) for s in ("left", "right") if all(f"{s}_{j}_joint" in joints for j in ("shoulder_1", "forearm", "hand"))]
+
+
+def shared(p, *some):
+    """Which points all of some pictures can speak of: not the arms, for one drawn without them."""
+    return np.all([clear(p, q.lost) >= 9 for q in some if q.lost], 0) if any(q.lost for q in some) else np.ones(len(p), bool)
+
+
 def handless(q, view, hip):
     """Where a picture without arms knows better than the one it was drawn over. A hand held before the hips blurs where they end, and what the pictures did not agree on there was the hand."""
     if abs(view.turn[1][0]) < .7: return 1.
@@ -200,7 +210,7 @@ def eased(pictures, views, sure, grid, known, near=None, limit=None, rounds=3, w
         cloud = grid.skin(shell(grid.both(list(known.values()))))
         if len(cloud) < 100: raise Problem("set", "These pictures do not fit together as one figure. Look at each side in `sides`: 0 from the front, 90 facing the right edge of the picture, -90 the left, 180 from behind. Leave out a page that shows several views at once")
         def one(k):
-            q, v = pictures[k], views[k]; size = np.exp(v.v[3]); q.solid = solid(q, v); at, rim, way, e = edges(q, v, cloud, near); flat = np.abs(way[:, 0]); a, d, w = v(cloud[at]), -e*np.sign(way[:, 0]), flat**2/(1+(e/2.5)**2)
+            q, v = pictures[k], views[k]; size = np.exp(v.v[3]); q.solid = solid(q, v); some = cloud[shared(cloud, q)]; at, rim, way, e = edges(q, v, some, near); flat = np.abs(way[:, 0]); a, d, w = v(some[at]), -e*np.sign(way[:, 0]), flat**2/(1+(e/2.5)**2)
             if k in sure: m, px, trust = sure[k]; f = v(m); a, d, w = np.concatenate((a, f)), np.r_[d, (px-q.on(f))[:, 0]/size], np.r_[w, 3*trust]      # the face stays where it is
             y, x = np.mgrid[8:q.tall+16:16, 8:q.wide+16:16]; g = np.stack((x.ravel(), y.ravel()), 1); z = np.exp(-(((g[:, None, 0]-a[None, :, 0])/size/wide)**2+((g[:, None, 1]-a[None, :, 1])/size/tall)**2)/2)*w; s = (z @ d)/(z.sum(1)+3)*size
             old = np.zeros((*x.shape, 2)) if q.shift is None else q.shift; new = old.copy(); new[..., 0] += gaussian_filter(s.reshape(x.shape), 1.)
@@ -490,7 +500,7 @@ def settled(pictures, views, sure, grid, known, tell, limit=None, rounds=3, wide
         F = gaussian_filter(shell(grid.both(list(known.values()))).reshape(grid.n), .8); order = sorted(pictures, key=lambda k: side_now(views[k])); pairs = [(a, b) for a, b in zip(order, order[1:]+order[:1]) if abs(turned(side_now(views[b])-side_now(views[a]))) < 62]
         first = sorted({k for q in pairs for k in q}); shots = [(views[k], pictures[k], max(1, round(max(pictures[k].rgb.shape[:2])/wide))) for k in first]; met = {k: (*hit, step) for k, hit, (*_, step) in zip(first, traced(partial(grid.sample, F), shots, True, together), shots)}      # what a picture shows of the solid serves both its neighbours
         def one(q):
-            a, b = q; P, u, w, sure_, g = matched(pictures, views, a, b, *met[a]); i = np.flatnonzero(sure_ > .25); i = i[np.random.default_rng(0).permutation(len(i))[:1500]]; return a, b, P[i], u[i], w[i], g[i], sure_[i]
+            a, b = q; P, u, w, sure_, g = matched(pictures, views, a, b, *met[a]); i = np.flatnonzero((sure_ > .25) & shared(P, pictures[a], pictures[b])); i = i[np.random.default_rng(0).permutation(len(i))[:1500]]; return a, b, P[i], u[i], w[i], g[i], sure_[i]
         both = [*pairs, *[(b, a) for a, b in pairs]]; tracks = [t for t in together(one, both) if len(t[2]) > 40]
         if len(tracks) < 2: return err, known, out
         some = {k: views[k] for k in pictures if any(k in t[:2] for t in tracks)}; new, err, X = agreed(pictures, some, start, tracks, sure); ends = np.cumsum([0]+[len(t[2]) for t in tracks]); out = [(*t, X[a:b]) for t, a, b in zip(tracks, ends, ends[1:])]; views.update(new); known = dict(zip(pictures, together(lambda k: grid.known(k, pictures[k], views[k]), pictures)))
@@ -605,7 +615,7 @@ def around(pictures, tell=lambda *a: None):
         q = pictures[k]
         v = View([*seen_from(q.side), np.log(size[k]), 0, 0], far[k], [0, 0, TALL/2] if k in whole else high); own = q.mask > .5; top = v([[0, 0, TALL]])[0]; y, x = np.nonzero(own); m = (y > np.percentile(y, 25)) & (y < np.percentile(y, 75)) if k in whole else y < q.rows[0]+.6*(TALL-low)*size[k]; return View([*v.v[:4], float(np.median(x[m])), float(q.rows[0]-top[1])], v.far, v.mid)
     named = {k: by_name(k) for k in pictures}; wide = max(np.ptp(np.flatnonzero((q.mask > .5).any(0)))/size[k] for k, q in whole.items())*.62; coarse = Grid([-wide, -wide, -3], [wide, wide, TALL+6], 1.)
-    true = exact(whole, named, coarse, tell) or {}; held = dict(true)
+    true = exact({k: q for k, q in whole.items() if not q.bare}, named, coarse, tell) or {}; held = dict(true)
     if true and close:
         F = coarse.held(whole, true); up = coarse.skin(F); near = up[up[:, 2] > low]; g = Grid([*(near.min(0)[:2]-3), low-2], near.max(0)+4, .5); held.update(exact(close, named, g, tell, low+4, coarse.sample(F.reshape(coarse.n), g.at)-1.5-99*smooth(low+5, low+11, g.at[:, 2]), up) or {})
     # where no name does, the face says best where they were taken from
@@ -643,7 +653,10 @@ def around(pictures, tell=lambda *a: None):
                 if k in whole and k not in held: v = View([*seen_from(side_now(views[k])), *views[k].v[3:]], 6*TALL, [0, 0, TALL/2]); views[k] = View([*v.v[:4], *(v.v[4:]+np.average(marks[k]-v(face), axis=0, weights=trust[k]))], v.far, v.mid)
     views.update(held)
     for k in pictures: views.setdefault(k, named[k])
-    joints = stood(whole, views, sure, tell); views.update(held); learn = lambda grid, some: dict(zip(some, together(lambda k: grid.known(k, some[k], views[k]), some)))
+    joints = stood(whole, views, sure, tell); views.update(held)
+    for q in whole.values():                                           # one without its arms, and the picture it was drawn over is not here
+        if q.bare and joints: q.lost = hanging(joints)
+    learn = lambda grid, some: dict(zip(some, together(lambda k: grid.known(k, some[k], views[k]), some)))
     def follow(some, grid, limit=None):                                 # nothing to move, only what the pictures have in common
         for k, q in some.items(): q.solid = solid(q, views[k])
         err, _, tracks = settled(some, dict(views), sure, grid, learn(grid, some), tell, limit, rounds=1); return err, learn(grid, some), tracks
@@ -668,7 +681,7 @@ def around(pictures, tell=lambda *a: None):
     for k, o in twins.items():                                         # one without its arms was drawn over another: same camera, and it says nothing of the arms
         q, n = every_[k], pictures[o]; views[k], q.shift, q.give, q.floor = views[o], n.shift, n.give, n.floor; q.solid = solid(q, views[k])
         if joints and q.give is not None: q.give = q.give*handless(q, views[k], np.array(joints["root"], float))
-        if joints: q.lost = [np.array([*(a := [np.array(joints[f"{s}_{j}_joint"], float) for j in ("shoulder_1", "forearm", "hand")]), a[2]+20*(a[2]-a[1])/np.linalg.norm(a[2]-a[1])]) for s in ("left", "right") if all(f"{s}_{j}_joint" in joints for j in ("shoulder_1", "forearm", "hand"))]
+        if joints: q.lost = hanging(joints)
     out["twins"] = twins; return out
 
 
