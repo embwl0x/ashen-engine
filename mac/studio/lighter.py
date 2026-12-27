@@ -3,6 +3,7 @@
 A sculpture has a point every millimetre. Other programs want a tenth of that and a picture.
 `thin` leaves out the points that tell the least, `unwrap` lays the surface flat in one square,
 and `Sheet` paints there what the full surface shows: colour, finish and the fine shape."""
+from copy import copy
 from functools import cached_property
 
 import numpy as np
@@ -11,7 +12,8 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
-from .crew import each, hands
+from .crew import each, every, hands
+from .once import lasting
 from .schema import Problem
 from .threads import batches, together
 
@@ -112,6 +114,32 @@ def thinned(p, f, want, weight, even, held, Q=None, share=None):
         np.add.at(Q, go[moved], Q[moved]); f = go[f]; f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 0] != f[:, 2])]
         if turn % 3 == 2: _, one, back, twice = np.unique(np.sort(f, 1) @ MIX, return_index=True, return_inverse=True, return_counts=True); f = f[twice[back] == 1] if twice.max() > 1 else f      # two that lie back to back hold nothing between them
     return f, Q
+
+
+FAR = (96, 800), (44, 320), (18, 96)                                    # up to so many dots high, this many triangles show all there is to see
+
+
+@lasting
+def simpler(of):
+    """The corners of a figure in at most about so many triangles. They hold for every pose, as no point moves."""
+    p, corners, want = of; return np.asarray(thin(p, corners, want), "u4").ravel()
+
+
+def afar(scene, camera, high, most, count):
+    """People in as many triangles as their size in the picture can show, for a renderer that lays out each of them by itself
+    and can draw `most`. When that is still too much, those who are nearer follow."""
+    lens = high*.5/np.tan(np.radians(camera.fov)/2); whole = scene.objects
+    some = {i: lens*o.reach/np.maximum(np.linalg.norm(o.records[:, 3:12:4]-camera.eye, axis=1), .01) for i, o in enumerate(whole) if hasattr(o, "form") and hasattr(o, "records") and o.count}
+    for ease in (1, 1.5, 2.25, 3.4, 5, 7.6):
+        level = {i: (dots[:, None] < [d*ease for d, _ in FAR]).sum(1) for i, dots in some.items()}
+        need = [(i, k) for i, own in level.items() for k in np.unique(own) if k]; made = dict(zip(need, every(simpler, [(whole[i].form.positions, whole[i].form.corners, FAR[k-1][1]) for i, k in need]))); scene.objects = []
+        for i, o in enumerate(whole):
+            for k in np.unique(level[i]) if i in level else ():
+                part = o.subset(on := np.flatnonzero(level[i] == k)); part.who = o.who[on]
+                if k: part.known_as = f"{o.known_as}.{k}"; part.mesh = copy(o.mesh); part.mesh.corners = made[i, k]
+                scene.objects.append(part)
+            if i not in level: scene.objects.append(o)
+        if sum(map(count, scene.objects)) <= most: break
 
 
 def charts(p, f, over):

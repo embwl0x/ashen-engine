@@ -537,6 +537,7 @@ class Crowd:
                 if not len(pick): continue
             group = pool.subset(pick)
             group.owner,group.known_as,group.who = name,f"{name}.batch{pick[0]}",pick
+            if not hasattr(poses[0],"parts"): group.form = poses[0]              # all its poses have the same corners
             if period is None:
                 group.mesh = poses[0].loop
                 reach = group.reach[:,None]
