@@ -4336,8 +4336,23 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     } else if (in.finish.z>=32.f || (in.finish.z>.45f && in.finish.z<.55f) || (in.finish.z>.6f && in.finish.z<.99f)) {
         bool stem = in.finish.z>=32.f, painted = in.finish.z<.55f;
         int id = stem ? int(round(in.finish.z))-32 : painted ? int(round(in.finish.y))-32 : in.finish.z<.8f ? 1 : 9;
-        float3 q = stem ? float3(in.finish.x,0.f,in.finish.y) : in.local;
+        float3 q = in.local;
+        float seam = 0.f, girth = 0.f;
+        if (stem) {
+            // A stem packs its radius, in whole units of 2 mm, and the way round it. Its bark is cut flat and wrapped
+            // once round, and over the last tenth passes into the piece the round began with, so that no joint shows.
+            float units = floor(in.finish.x/8.f), turn = in.finish.x-8.f*units-.5f;
+            q = float3(turn*units*.002f,0.f,in.finish.y);
+            girth = units*.012566f;
+            seam = smoothstep(5.65f,6.2832f,turn);
+        }
         Matter skin = coreMatter(pieces,curves,id,q,footprint,n.z,0.f,climate,-1.f);
+        for (int k=0; k<(seam>0.f ? 1 : 0); ++k) {
+            Matter first = coreMatter(pieces,curves,id,q-float3(girth,0.f,0.f),footprint,n.z,0.f,climate,-1.f);
+            skin.color = mix(skin.color,first.color,seam); skin.glow = mix(skin.glow,first.glow,seam);
+            skin.rough = mix(skin.rough,first.rough,seam); skin.metal = mix(skin.metal,first.metal,seam);
+            skin.slope = mix(skin.slope,first.slope,seam);
+        }
         base = skin.color*(stem ? in.albedo : painted ? float3(1.f) : base/ROW(id,1).xyz);
         roughness = skin.rough; metalness = skin.metal; aglow += skin.glow;
         n = reliefNormal(n,px,py,skin.slope);
