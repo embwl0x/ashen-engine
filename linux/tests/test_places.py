@@ -102,6 +102,10 @@ class BringOnLinux(unittest.TestCase):
                 agent.act("bring", {"picture": "fox"}, local=True, backend=backend)
             with self.assertRaisesRegex(Problem, "Picture reconstruction needs a Mac"):
                 agent.act("bring", {"model": "fox"}, local=True, backend=backend)
+            sides = Path(tmp)/"sides"; sides.mkdir(); Image.new("RGB", (64, 96), "red").save(sides/"front-0.png")
+            with self.assertRaisesRegex(Problem, "several pictures needs a Mac"):
+                agent.act("bring", {"picture": str(sides)}, local=True, backend=backend)
+            self.assertFalse((Path(tmp)/"figures"/"sides").exists())
 
 
 if __name__ == "__main__":
