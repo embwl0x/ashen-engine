@@ -84,11 +84,14 @@ final class Room: NSView, NSMenuItemValidation {
             name.trailingAnchor.constraint(lessThanOrEqualTo: status.leadingAnchor, constant: -12),
             actions.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12), actions.topAnchor.constraint(equalTo: topAnchor, constant: 10),
             bar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 84), bar.topAnchor.constraint(equalTo: topAnchor, constant: 10),
+            bar.trailingAnchor.constraint(lessThanOrEqualTo: actions.leadingAnchor, constant: -10),
             statusRight, statusDown,
             bubble.bottomAnchor.constraint(equalTo: name.topAnchor, constant: -4), bubbleX,
             bubble.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12), bubble.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
         ])
         name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        bar.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)          // the first to go without words
+        actions.setContentCompressionResistancePriority(.defaultLow+1, for: .horizontal)
         for v in [plate!, name!, actions!, bar!, bubble!, dusk] { v.alphaValue = 0 }
         spot.frame = CGRect(x: 0, y: 0, width: 16, height: 16)
         spot.cornerRadius = 8; spot.borderWidth = 2; spot.borderColor = .white
@@ -122,7 +125,6 @@ final class Room: NSView, NSMenuItemValidation {
     }
 
     override func layout() {
-        if looks.narrow != (bounds.width < 700) { looks.narrow.toggle() }
         fitBench(); super.layout(); stage.frame = bounds; dusk.frame = CGRect(x: 0, y: max(0, bounds.height-300), width: bounds.width, height: min(300, bounds.height))
     }
 

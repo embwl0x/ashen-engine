@@ -17,7 +17,6 @@ final class Looks: ObservableObject {
     @Published var canCompare = false
     @Published var still = false                      // a take is on stage, so there is something to change
     @Published var bench: Bench?
-    @Published var narrow = false                     // the window has room for the signs only
     @Published var hover: (String, String)?
     @Published var found: Found?
     @Published var said: String?                      // a word that goes away again
@@ -155,18 +154,21 @@ struct Ember: View {
 struct Bar: View {
     @ObservedObject var face: Looks
     var body: some View {
+        ViewThatFits(in: .horizontal) { row(words: true); row(words: false) }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private func row(words: Bool) -> some View {
         HStack(spacing: 2) {
-            place("Live", "See what your agent makes as it makes it", on: face.live, face.newest) { Ember(alive: face.status != nil || face.waiting) }
-            place("Library", "Every film, picture and scene made here", face.browse) { Image(systemName: "square.grid.2x2").font(.system(size: 11.5, weight: .semibold)) }
-            place("Open…", "A film, a picture, a scene or a folder on this Mac", face.open) { Image(systemName: "folder").font(.system(size: 11.5, weight: .semibold)) }
+            place("Live", "See what your agent makes as it makes it", on: face.live, words, face.newest) { Ember(alive: face.status != nil || face.waiting) }
+            place("Library", "Every film, picture and scene made here", words, face.browse) { Image(systemName: "square.grid.2x2").font(.system(size: 11.5, weight: .semibold)) }
+            place("Open…", "A film, a picture, a scene or a folder on this Mac", words, face.open) { Image(systemName: "folder").font(.system(size: 11.5, weight: .semibold)) }
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 3).frame(height: 32).glass(Capsule())
         .fixedSize()
     }
-    private func place(_ name: String, _ help: String, on: Bool = false, _ act: @escaping () -> Void, @ViewBuilder _ sign: () -> some View) -> some View {
+    private func place(_ name: String, _ help: String, on: Bool = false, _ words: Bool, _ act: @escaping () -> Void, @ViewBuilder _ sign: () -> some View) -> some View {
         Button(action: act) {
-            HStack(spacing: 6) { sign(); if !face.narrow { Text(name).font(.system(size: 13, weight: on ? .semibold : .medium)) } }
+            HStack(spacing: 6) { sign(); if words { Text(name).font(.system(size: 13, weight: on ? .semibold : .medium)) } }
                 .padding(.horizontal, 11).frame(height: 26).background(.white.opacity(on ? 0.16 : 0), in: Capsule()).contentShape(Capsule())
         }
         .buttonStyle(.plain).help(help).accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : [])
@@ -176,14 +178,21 @@ struct Bar: View {
 struct Actions: View {
     @ObservedObject var face: Looks
     var body: some View {
-        HStack(spacing: 8) {
-            if let bench = face.bench { Hand(face: face, bench: bench) }
-            take
+        ViewThatFits(in: .horizontal) { ForEach(Room.allCases, id: \.self, content: row) }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .animation(.easeInOut(duration: 0.2), value: face.bench == nil)
+    }
+    /// What has words when there is room, what has a sign when there is less, and signs close together.
+    enum Room: CaseIterable { case words, fewer, signs, close }
+    private func row(_ room: Room) -> some View {
+        HStack(spacing: room == .close ? 5 : 8) {
+            if let bench = face.bench { Hand(face: face, bench: bench, room: room) }
+            take(room)
         }
-        .animation(.easeInOut(duration: 0.2), value: face.bench == nil)
+        .environment(\.close, room == .close)
         .fixedSize()
     }
-    private var take: some View {
+    private func take(_ room: Room) -> some View {
         HStack(spacing: 2) {
             if face.film {
                 mark(face.playing ? "pause.fill" : "play.fill", face.playing ? "Pause" : "Play", face.play)
@@ -194,46 +203,64 @@ struct Actions: View {
             }
             if face.still {
                 if face.bench == nil { mark("slider.horizontal.3", "Change things in this picture", face.change) } else {
-                    Button(action: face.change) { Text("Done").font(.system(size: 13, weight: .medium)).padding(.horizontal, 12).frame(height: 28).contentShape(Rectangle()) }
-                        .buttonStyle(.plain).help("Leave the bench. The take is as it was")
+                    if room == .words || room == .fewer {
+                        Button(action: face.change) { Text("Done").font(.system(size: 13, weight: .medium)).padding(.horizontal, 12).frame(height: 28).contentShape(Rectangle()) }
+                            .buttonStyle(.plain).help("Leave the bench. The take is as it was")
+                    } else { mark("xmark", "Done", face.change) }
                 }
             }
         }
-        .padding(.horizontal, 4).frame(height: 32)
+        .padding(.horizontal, room == .close ? 2 : 4).frame(height: 32)
         .glass(Capsule())
         .opacity(face.film || face.canCompare || face.still ? 1 : 0)
     }
 }
 
-private func mark(_ symbol: String, _ words: String, _ act: @escaping () -> Void) -> some View {
-    Button(action: act) {
-        Image(systemName: symbol).font(.system(size: 12.5, weight: .semibold)).frame(width: 32, height: 28).contentShape(Rectangle())
+private struct Close: EnvironmentKey { static let defaultValue = false }
+private extension EnvironmentValues { var close: Bool { get { self[Close.self] } set { self[Close.self] = newValue } } }
+
+private struct Mark: View {
+    let symbol: String, words: String, act: () -> Void
+    @Environment(\.close) private var close
+    var body: some View {
+        Button(action: act) {
+            Image(systemName: symbol).font(.system(size: 12.5, weight: .semibold)).frame(width: close ? 26 : 32, height: 28).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(words).accessibilityLabel(words)
     }
-    .buttonStyle(.plain).help(words).accessibilityLabel(words)
 }
+private func mark(_ symbol: String, _ words: String, _ act: @escaping () -> Void) -> some View { Mark(symbol: symbol, words: words, act: act) }
 
 /// What a hand did on the bench: one step back, one forward, and a new take of it.
 private struct Hand: View {
     @ObservedObject var face: Looks
     @ObservedObject var bench: Bench
+    let room: Actions.Room
+    private var side: CGFloat { room == .close ? 2 : 4 }
     var body: some View {
         if bench.view != nil {
-            Button(action: bench.ownCamera) { Text("Back to the Film’s Camera").font(.system(size: 13, weight: .medium)).padding(.horizontal, 14).frame(height: 32).contentShape(Capsule()) }
-                .buttonStyle(.plain).glass(Capsule())
+            if room == .words {
+                Button(action: bench.ownCamera) { Text("Back to the Film’s Camera").font(.system(size: 13, weight: .medium)).padding(.horizontal, 14).frame(height: 32).contentShape(Capsule()) }
+                    .buttonStyle(.plain).glass(Capsule())
+            } else { mark("video", "Back to the Film’s Camera", bench.ownCamera).padding(.horizontal, side).frame(height: 32).glass(Capsule()) }
         }
         HStack(spacing: 2) {
             mark("arrow.uturn.backward", "Undo", face.undo).disabled(!bench.canUndo).opacity(bench.canUndo ? 1 : 0.4)
             mark("arrow.uturn.forward", "Redo", face.redo).disabled(!bench.canRedo).opacity(bench.canRedo ? 1 : 0.4)
         }
-        .padding(.horizontal, 4).frame(height: 32).glass(Capsule())
+        .padding(.horizontal, side).frame(height: 32).glass(Capsule())
         if bench.canKeep || bench.keeping {
+            let words = room == .words || room == .fewer
             Button(action: face.keep) {
                 HStack(spacing: 7) {
                     if bench.keeping { ProgressView().controlSize(.small).environment(\.colorScheme, .light) }
-                    Text(bench.keeping ? "Keeping…" : "Keep").font(.system(size: 13, weight: .semibold)).foregroundStyle(.black.opacity(0.88))
+                    else if !words { Image(systemName: "checkmark").font(.system(size: 12.5, weight: .bold)) }
+                    if words { Text(bench.keeping ? "Keeping…" : "Keep").font(.system(size: 13, weight: .semibold)) }
                 }
-                .padding(.horizontal, 16).frame(height: 32).background(.white, in: Capsule())
+                .foregroundStyle(.black.opacity(0.88))
+                .padding(.horizontal, words ? 16 : 8).frame(height: 32).background(.white, in: Capsule())
             }
+            .accessibilityLabel(bench.keeping ? "Keeping" : "Keep")
             .buttonStyle(.plain).disabled(bench.keeping).help("Make a new take of it. The one you have stays")
         }
     }
