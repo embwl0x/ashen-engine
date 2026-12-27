@@ -298,8 +298,9 @@ def level(key):
     def pack():
         p,n,s,t = posed(*key)
         size = np.abs(p).max()/32767
-        return np.rint(p/size).astype("i2"),size,np.rint(n*127).astype("i1"),s,t
+        return np.rint(p/size).astype("i2"),size,np.rint(n*127).astype("i1"),s,t.astype("u2" if len(s)<2**16 else "u4")
     p,size,n,s,t = kept((key,[recipe(q) for q in made if q]),"pznst",pack)
+    t = t.astype("u4")
     return [Figure(a*np.float32(size),b/np.float32(127),s,t) for a,b in zip(p,n)]
 
 
@@ -437,8 +438,11 @@ def posed(style,move,pace,j,head,seed,shared):
     if shared:
         surface = v[:,[6,7,8,10,11,12]].copy()
         if j>=2:
-            # Keep pieces apart when two layers would land in one cell. Closer by only the skin is that coarse.
-            cells = np.where(v[:,2:3]<.1*height,.031,.068) if j==3 else np.where(np.arange(len(v))[:,None]<len(bodyids),.024,.0005)
+            # Keep pieces apart when two layers would land in one cell. Closer by only skin and shoes are that coarse, and what is sewn on half as much.
+            cells = np.where(v[:,2:3]<.1*height,.031,.068)
+            if j==2:
+                cells = np.where((np.arange(len(v))<len(bodyids))|(v[:,12]==-6)&(v[:,2]<.1*height),.024,.0005)[:,None]
+                for _,end,*_,last in panels: cells[back[end-1]+1:back[last-1]+1] = .012
             own,_,t = cluster(v[:,:3]+np.column_stack((v[:,6]*4,v[:,12],np.zeros(len(v)))),v[:,3:6],t,cells*height/1.7)
             p,n,surface = p[:,own],n[:,own],surface[own]
         return p,n,surface,t
