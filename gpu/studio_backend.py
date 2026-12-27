@@ -1,10 +1,18 @@
 """Connect Warp to Studio without probing Metal on a headless worker."""
 from functools import partial
 
+from studio.flatten import plain_finish
 from studio.headless import HeadlessStudio
 from studio.render import render
-from backend import Renderer, device_for
+from backend import Renderer, check_atmosphere, device_for
 from video import stream
+
+
+def check_scene(scene):
+    check_atmosphere(scene)
+    for item in scene.objects:
+        if getattr(item.material, "matter", 0):
+            plain_finish(item.material)
 
 
 class WarpStudio(HeadlessStudio):
@@ -18,11 +26,29 @@ class WarpStudio(HeadlessStudio):
     def render(self, shot, action, args, revision):
         if getattr(shot, "cities", None):
             raise ValueError("Use the OpenGL or Metal renderer for a city with streets and rooms")
+        # Reuse the camera survey for movies. A script can introduce effects later,
+        # so the renderer also checks each actual view before drawing it.
+        data = shot.data
+        recipes = bool(getattr(shot, "fields", set()) & {"made", "top", "wear"} or
+                       any(m.keys() & {"made", "top", "wear"} for m in data.get("materials", {}).values()))
+        nature = (getattr(shot, "calls", set()) & {"volume", "water", "weather", "world", "season", "land"}
+                  or data.keys() & {"volumes", "water", "weather", "world", "season"})
+        if hasattr(shot, "find_cuts") and action == "render" and "cuts" not in data:
+            shot.find_cuts(check_scene if recipes else check_atmosphere)
+        elif nature or recipes:
+            at = args.get("at", 0)
+            times = at if isinstance(at, list) else [at]
+            if action == "render":
+                times = [0, *(cut["at"] for cut in data.get("cuts", ()))]
+            for t in times:
+                check_scene(shot.frame(t, raw=True, still=True)[0])
         return render(shot, action, args, revision, renderer_type=partial(Renderer, device=self.device),
-                      writer=stream, resolve_settings=self.resolve)
+                      writer=stream, resolve_settings=partial(self.resolve, recipes=recipes))
 
-    def resolve(self, args, action, size, w, h, frames, fps):
+    def resolve(self, args, action, size, w, h, frames, fps, *, recipes=False):
         plan, settings = super().resolve(args, action, size, w, h, frames, fps)
+        if recipes:
+            plan["materials"] = "Recipes use average color and finish. Use OpenGL or Metal for texture and relief"
         settings["reuse_meshes"] = args.get("reuse", True)
         return plan, settings
 

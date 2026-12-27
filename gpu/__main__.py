@@ -21,6 +21,7 @@ def borrow(name, path):
 # Movies and sound go through FFmpeg here, as they do on any Linux machine, and titles use its fonts.
 borrow("media", "lib/media.py")
 if sys.platform != "darwin":
+    borrow("studio.layout", "lib/studio/layout.py")
     borrow("studio.letters", "lib/studio/letters.py")
 
 

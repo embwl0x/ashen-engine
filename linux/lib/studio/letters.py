@@ -45,8 +45,8 @@ def folders():
 
 def noted(text, font):
     """Whatever is made with these words hangs on the fonts that draw them, which may be others than the one asked for."""
-    from .type_mesh import _runs
-    for path in (*folders(), *{which[0] for words in text.split("\n") for _, which, _ in _runs(words.rstrip(), face(font)) if which}):
+    from .layout import font_runs
+    for path in (*folders(), *{which[0] for words in text.split("\n") for _, which, _ in font_runs(words.rstrip(), face(font), instead) if which}):
         hung(_found(path), stamp, path)
 
 
@@ -150,10 +150,10 @@ def _parts(words, own, spacing):
         if not rtl or len(parts) < 2:
             return parts
 
-    from .type_mesh import _visual_runs
+    from .layout import visual_runs
     override = "\u202d" in words or "\u202e" in words
     parts = []
-    for _, which, chars, direction in _visual_runs(words, own):
+    for _, which, chars, direction in visual_runs(words, own, instead):
         # Pillow shapes each piece separately. Keep cursive words intact, and
         # pass the resolved direction even for a lone mirrored bracket.
         pieces = []
@@ -169,7 +169,7 @@ def _parts(words, own, spacing):
                 pieces.append(c)
             if not mark:
                 cursive = kind == "AL"
-        # Without FriBidi, _visual_runs accepts only a single RTL run here.
+        # Without FriBidi, visual_runs accepts only a single RTL run here.
         if direction != "ltr":
             pieces.reverse()
         if override:

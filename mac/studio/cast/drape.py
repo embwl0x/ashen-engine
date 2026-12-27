@@ -236,8 +236,11 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,res
     if not keep: return film,state
     off = film-flat
     size = np.abs(off).max()/32767
-    clay.keep(folder,dict(film=np.rint(off/size).astype("i2"),size=size,**{} if loop else dict(zip(("state","touch","pace"),state))))
-    return kept()
+    try:
+        clay.keep(folder,dict(film=np.rint(off/size).astype("i2"),size=size,**{} if loop else dict(zip(("state","touch","pace"),state))))
+        return kept()
+    except (OSError,ValueError,EOFError):
+        return film,state
 
 
 # Cloth this far off a body is no longer pressed to it by what is worn over it.

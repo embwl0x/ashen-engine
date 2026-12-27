@@ -845,6 +845,7 @@ flat out int recipe;
 in vec3 point;
 in vec3 pointError;
 in vec3 normal;
+in vec3 strandOffset;
 in vec3 albedo;
 in vec3 finish;
 in float reflection;
@@ -912,12 +913,10 @@ void main() {
         tint = albedo;
         glow = emission;
     }
-    // Keep fine locks visible edge on. The signed half width runs across the strand.
-    if (abs(finish.z+11.35)<.5) at += finish.y*normalize(cross(facing,view.eyeAndPlane.xyz-at)+vec3(1e-15));
-    // A strand of a coat turns about its own line, which its normal runs along.
-    if (finish.z == -19.0) {
-        vec3 side = normalize(cross(facing,abs(facing.z)<.95 ? vec3(0,0,1) : vec3(0,1,0)));
-        at += finish.y*(normalize(cross(facing,view.eyeAndPlane.xyz-at)+vec3(1e-15))-side);
+    // Turn both edges about the same centre. Shadows still use the flat ribbon.
+    if (abs(finish.z+11.35)<.5 || finish.z == -19.0) {
+        at -= strandOffset;
+        at += finish.y*normalize(cross(facing,view.eyeAndPlane.xyz-at)+vec3(1e-15));
     }
     vCameraPoint = at - view.cameraOrigin.xyz;
     // Only distant poses bind the low bits. Add them after subtracting the origin.
