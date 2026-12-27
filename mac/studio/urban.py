@@ -1115,6 +1115,7 @@ def built(job):
 def laid(p):
     """Lift what lies in the plane of an earlier face a hair off it. A sign on a wall would else flicker,
     and a ray would find now the one and now the other."""
+    if not len(p): return p
     n = np.cross(p[:,2]-p[:,0],p[:,3]-p[:,1]).astype(float)
     n /= np.maximum(np.linalg.norm(n,axis=1,keepdims=True),1e-12)
     middle = p.mean(1,dtype=float)
