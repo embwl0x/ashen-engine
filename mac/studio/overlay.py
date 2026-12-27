@@ -316,8 +316,32 @@ class Laid:
         for i, (word, a) in enumerate(tiles): row.paste(Image.fromarray(a).crop((int(x-w/2), int(y-w/2), int(x+w/2), int(y+w/2))).resize((wide-4, wide-4), Image.LANCZOS), (i*wide+2, 2)); d.text((i*wide+10, wide-12), word, font=font(20), fill="white", stroke_width=3, stroke_fill="black", anchor="lb")
         page = Image.new("RGB", (4*wide, 2*wide)); page.paste(top, (0, 0)); page.paste(row, (0, wide)); return page
 
+    def shows(self, n, spots, reach=5.):
+        """The places a picture shows, with nothing much before them and not cut off by its edge."""
+        v = self.views[n]; k = self.figure.height/170; p = self.figure.rest.positions[::3]/k; u = v(p)/np.exp(v.v[3])/.6; c = np.floor(u-u.min(0)).astype(int); wide = c[:, 0].max()+1; at = c[:, 1]*wide+c[:, 0]; deep = (p-v.mid) @ v.turn[1]; front = np.full(at.max()+1, 1e9); np.minimum.at(front, at, deep); clear = deep < front[at]+1.5; toward = self.figure.rest.normals[::3] @ v.eye > .3; tree = cKDTree(p); w, h = self.size[self.names.index(n)]; out = []
+        for a, q in spots.items():
+            i = np.array(tree.query_ball_point(q, reach), int); i = i[toward[i]] if len(i) else i; x, y = v(q); r = reach*np.exp(v.v[3])
+            if len(i) > 40 and clear[i].mean() > .6 and -.2*r < x < w+.2*r and r < y+.6*r and y+.6*r < h: out.append(a)
+        return out
+
+    def apart(self, n, box, dots=88):
+        """How unlike a place looks on its picture and on the figure: 0 for the same, 1 for nothing in common. A little out of place is no difference, and neither is a little lighter."""
+        x, y, w = box; crop = lambda q: np.asarray(Image.fromarray(q).crop((int(x-w/2), int(y-w/2), int(x+w/2), int(y+w/2))).resize((dots, dots), Image.BOX), "f4")/255; g, b = self.last[n]; a, g = (gaussian_filter((crop(q) @ GREY)*(m := crop(o.astype("u1")*255)), .8)+.25*m for q, o in ((self.picture(n), self.own[n]), (g, b))); a, g = (q-gaussian_filter(q, 14) for q in (a, g)); r = 7; mid = a[r:-r, r:-r]; best = 9.
+        for i in range(-r, r+1):
+            for j in range(-r, r+1): q = g[r+i:dots-r+i, r+j:dots-r+j]; best = min(best, float(((mid-q)**2).mean()/((mid**2).mean()+(q**2).mean()+.0008)))
+        return best
+
+    def everything(self, wide=320, across=6, most=36):
+        """Every part of the body on every picture that shows it, beside the same of the figure, the least alike first."""
+        spots = self.places(); some = self.names; self.last = self.drawn(some); box = lambda n, a: [*(int(q) for q in self.views[n](spots[a])), int((14 if a in self.above else 20)*np.exp(self.views[n].v[3]))]; every = [(n, a, box(n, a)) for n, them in zip(some, together(lambda n: self.shows(n, spots), some)) for a in them if n in (self.head if a in self.above else self.body) and not (re.search(r"bare|no.?arms", n.lower()) and a.split()[-1] in ("shoulder", "arm", "elbow", "forearm", "wrist", "hand"))]
+        far = together(lambda q: self.apart(q[0], q[2]), every); self.ranked = sorted(((round(f, 3), *q) for f, q in zip(far, every)), key=lambda q: -q[0]); some = self.ranked[:most]; page = Image.new("RGB", (across*wide, wide*-(-2*len(some)//across))); d = ImageDraw.Draw(page)
+        for i, (f, n, a, (x, y, w)) in enumerate(some):
+            for j, q in enumerate((self.picture(n), self.last[n][0])): at = ((2*i+j) % across*wide, (2*i+j)//across*wide); page.paste(Image.fromarray(q).crop((int(x-w/2), int(y-w/2), int(x+w/2), int(y+w/2))).resize((wide-(4 if j else 0), wide-4), Image.LANCZOS), at); word = (f"{i+1}. {a} {f:.2f}", Path(n).stem[:22])[j]; d.text((at[0]+8, at[1]+6), word, font=font(18, word), fill=(255, 225, 120), stroke_width=3, stroke_fill="black", anchor="la")
+        return page, list(dict.fromkeys(n for _, n, *_ in some))
+
     def closer(self, near):
         """A place by name, in one picture or in those that see it best, as large as the page allows."""
+        if str(near).lower().strip() in ("everything", "all"): return self.everything()
         spots = self.places(); words = str(near).lower().strip(); more = {m: q for m, q in {"face": ("eyes", "chin"), "head": ("hair", "chin"), "brows": ("eyes", "eyes"), "jaw": ("left jaw", "right jaw")}.items() if all(a in spots for a in q)}; stems = {Path(n).stem.lower(): n for n in self.names}; one = next((stems[s] for s in sorted(stems, key=len, reverse=True) if words.startswith(s)), None) or next((n for s, n in stems.items() if len(words.split()[0]) > 1 and s.startswith(words.split()[0])), None) if words and words not in spots and words not in more else None      # `left hand` is a place, also beside a picture called left-90
         place = words[len(Path(one).stem):].strip() if one and words.startswith(Path(one).stem.lower()) else " ".join(words.split()[1:]) if one else words
         if (place or not one) and place not in spots and place not in more: raise Problem("near", f"Name a picture, a place, or both, such as '{Path(self.names[0]).stem} {next(iter(spots))}'. Places: {', '.join([*spots, *more])}")

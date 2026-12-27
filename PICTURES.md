@@ -154,6 +154,8 @@ Look at any place yourself with `./run.sh agent bring FOLDER --near 'front-0 jaw
 | The figure before, its shape before | What your last change did, from the very same camera |
 | Which picture painted it | Which of your pictures to draw again or leave out. `painted` holds the same as numbers. |
 
+A figure can look right as a whole and still have a cuff in the wrong place. `--near everything` puts every part of the body beside every picture that shows it, on one sheet, the least alike first. Look through it before you call a figure done.
+
 ### Look right from every side
 
 Pictures of one character never agree to the last centimetre. An arm is a little longer in one, a jaw a little wider in the next. One solid can only lie between them. Ashen keeps the shift that is left for each picture, and the figure leans into the shift of the side the camera sees. Half way between two pictures it takes half of each. It does so for every part of the body by itself, so a turned head follows the pictures of a turned head. Nothing has to be set.
