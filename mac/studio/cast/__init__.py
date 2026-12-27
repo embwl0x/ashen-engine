@@ -490,9 +490,9 @@ def posed(style,move,pace,j,head,seed,shared):
     if shared:
         surface = v[:,[6,7,8,10,11,12]].copy()
         if j<2: return [(p,n,surface,t)]
-        # Keep pieces apart when two layers would land in one cell. Closer by only skin and shoes are that coarse, and what is sewn on half as much.
+        # Keep pieces apart when two layers would land in one cell. Closer by only skin and shoes are that coarse. A strip that
+        # is sewn on is narrower than any cell.
         cells = np.where((np.arange(len(v))<len(bodyids))|(v[:,12]==-6)&(v[:,2]<.1*height),.024,.0005)[:,None]
-        for _,end,*_,last in panels: cells[back[end-1]+1:back[last-1]+1] = .012
         out = []
         for cells in (cells,np.where(v[:,2:3]<.1*height,.031,.068)):
             own,_,corners = cluster(v[:,:3]+np.column_stack((v[:,6]*4,v[:,12],np.zeros(len(v)))),v[:,3:6],t,cells*height/1.7)

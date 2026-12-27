@@ -560,6 +560,15 @@ def trimmed(parts,v,weave):
     pieces,seams,pick,_ = woven(grids,stitched(parts),weave)
     ids = ids[pick]
     trim = np.concatenate([np.arange(b,over) for _,b,*_,over in parts])
+    # A seam is one line, whatever the pieces on its two sides know of it.
+    sewn = np.unique(np.concatenate([x for a,_,b,_ in seams for x in (a,b)]+[[]]).astype(int))
+    if len(sewn):
+        a,b = (np.searchsorted(sewn,np.concatenate([q[k] for q in seams])) for k in (0,2))
+        _,label = connected_components(csr_matrix((np.ones(len(a)),(a,b)),shape=(len(sewn),)*2),directed=False)
+        one = csr_matrix((1/np.bincount(label)[label],(label,np.arange(len(sewn)))),dtype="f4")
+    def close(p):
+        if len(sewn): p[:,sewn] = (one@p[:,sewn].transpose(1,0,2).reshape(len(sewn),-1))[label].reshape(len(sewn),len(p),-1).transpose(1,0,2)
+        return p
     def frames(p,n):
         """Along the rows, across them and out of the cloth, at every point."""
         x,up = np.empty((2,*n.shape),"f4")
@@ -570,8 +579,7 @@ def trimmed(parts,v,weave):
             x[:,here] = (dx:=np.gradient(grid,axis=2)).reshape(len(p),-1,3)
             normal = np.cross(dx,np.gradient(grid,axis=1)).reshape(len(p),-1,3)
             up[:,here] = normal if (normal*n[:,here]).sum()>0 else -normal
-        up = norm(up)
-        for a,_,b,_ in seams: up[:,a] = up[:,b] = norm(up[:,a]+up[:,b])
+        up = norm(close(norm(up)))
         x = norm(x-(x*up).sum(-1,keepdims=True)*up)
         return np.stack((x,np.cross(up,x),up),-2)
     if len(trim):
@@ -620,6 +628,7 @@ def trimmed(parts,v,weave):
         looks = np.einsum("nij,nj->ni",F[i[:,0]],v[trim,3:6]).astype("f4")
     def lie(film,n):
         if len(film)>16: return tuple(map(np.concatenate,zip(*(lie(film[k:k+16],n[k:k+16]) for k in range(0,len(film),16)))))
+        film = close(np.array(film))
         F = frames(film,n)
         if not len(trim): return film,F[:,:,2]
         return (np.concatenate((film,((film[:,i]+np.einsum("fnkij,nki->fnkj",F[:,i],local))*weights).sum(2)),1),

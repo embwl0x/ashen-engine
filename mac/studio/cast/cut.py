@@ -157,6 +157,7 @@ def tailor(w,b,j,head,names):
             fade += np.exp(-((z-hip)/10)**2)*np.maximum(0,-np.cos(a))
         shade += mat.get("wear",.22)*fade
         if q.get("opening"): shade[:,[0,-1]] *= .62
+        shade = shade*q.get("_shade",1)
         if stripes:=q.get("stripes"): shade += .33*np.cos(z*np.pi/stripes)
         if "surface" in mat:
             k = -32-recipe(mat["surface"])
@@ -407,7 +408,7 @@ def tailor(w,b,j,head,names):
         tip = joint-3.2*scale
         # The holes for the arms end a little below the armpit, where the skin between arm and chest looks down.
         pit = points[(abs(abs(points[:,0])-joint)<6*scale)&(z>shoulder-22*scale)&(z<shoulder)&(b.normals[:,2]<-.6),2]
-        low = np.median(pit)-(1.6+.5*q.get("ease",1.05))*scale
+        low = np.median(pit)-(1.6+.5*q.get("ease",1.05)+1.5*bare)*scale
         hem = top-q["length"]*scale
         torso = core|(leg&(z>hip-20*scale))
         # The line the sleeves are set into dips under the arm.
@@ -436,16 +437,19 @@ def tailor(w,b,j,head,names):
         barrel = size+np.arange(p.size//3).reshape(p.shape[:2])
         # The holes for the arms start a hand's breadth wide, on the side of the chest however wide the shoulders are.
         edge = p[-1]
-        wide = min(.87*joint,.96*edge[:,0].max())
+        wide = min((.76 if bare else .87)*joint,.96*edge[:,0].max())
         f = max(6,int(np.argmax(edge[:,0]>wide)))
         k = max(f+8,int(half-np.argmax(edge[:half][::-1][:,0]>wide)))
         # A hole is as wide as the arm that goes through it, however deep the chest is.
         side = f+(k-f+1)//2
         root = points[arms&(abs(abs(points[:,0])-joint)<2*scale),1]
         root = round((np.ptp(root)*.5+.5*ease)/PITCH)
+        # Without a sleeve its edge lies on the chest and the back, inside of the arm.
+        if bare: root = max(root,side-np.argmax(edge[:,0]>joint))
         f,k = max(f,side-root),min(k,side+root)
         dip = np.clip(1-abs(np.minimum(np.arange(columns),columns-1-np.arange(columns))-side)/(side-f),0,1)
-        dip = rise*dip*dip*(3-2*dip)
+        # Round like a hole. A corner would stand out over the arm.
+        dip = rise*dip*(2-dip)
         lower = (hem+(heights-hem)[:,None]*(1-dip/(heights[-1]-hem))-hem)/(heights[1]-heights[0])
         row = np.minimum(lower.astype(int),len(p)-2)
         u_ = (lower-row)[:,:,None]
@@ -458,7 +462,10 @@ def tailor(w,b,j,head,names):
         seams = [(barrel[:,0],LEFT,barrel[:,-1],RIGHT)] if buttoned else []
         pin = np.zeros(p.shape[:2])
         nape = np.ptp(points[b.ring,0])*.5+(1.2+.22*max(0,q.get("neck",3)-3))*scale
-        if bare: tip = min(tip,max(joint-5.5*scale,nape+4*scale))
+        shade = np.ones(p.shape[:2])
+        if bare:
+            tip = min(tip,max(joint-5.5*scale,nape+4*scale))
+            shade[-1,f:k+1] = shade[-1,columns-1-k:columns-f] = .6
         across = min(round((tip-nape)/PITCH),f-3,(columns-2*k-3)//2)
         # Front and back keep the same threads where they meet on the shoulder, and the one the sleeve is closed at.
         pit = f+(k-f+1)//2
@@ -466,7 +473,7 @@ def tailor(w,b,j,head,names):
             t = partial(thin,every)
             cols = np.concatenate((t(0,f-across),f-t(0,across),t(f,pit),t(pit,k),k+t(0,across),t(k+across,half)))
             return np.unique(np.concatenate((cols,columns-1-cols)))
-        cut_panel(p,weft,warp,None,dict(q,_hems=(0,),_sides=() if buttoned else (0,-1)),2*np.pi*np.broadcast_to(u,p.shape[:2]),pin,False,seams,lambda every:(thin(every,0,len(p)-1),some(every)),
+        cut_panel(p,weft,warp,None,dict(q,_hems=(0,),_shade=shade,_sides=() if buttoned else (0,-1)),2*np.pi*np.broadcast_to(u,p.shape[:2]),pin,False,seams,lambda every:(thin(every,0,len(p)-1),some(every)),
                   layers=1+4*(abs(heights-waist)<.5*q.get("belt",-9)*scale+PITCH)[:,None])
         # The line of the neck and that of the shoulders.
         cloud = np.concatenate((points[core|arms],*[x for k,x in laid if k==0]))
@@ -488,25 +495,27 @@ def tailor(w,b,j,head,names):
             n = len(cols)
             both = name=="back"
             inner = n-(1+both)*across
-            line = np.linspace(-1 if both else 0 if buttoned else np.arcsin(min(.9,gap/2/nape))*2/np.pi,1,inner)
+            def round_(line):
+                deep = q.get("neck",3)*scale if way<0 else .8*scale
+                zs,ys = (np.polyval(x,[nape]) for x in over)
+                bow = np.cos(line*np.pi/2)
+                return np.stack((nape*np.sin(line*np.pi/2),ys[0]+(neck[1]+way*nape-ys[0])*bow,zs[0]-(zs[0]-(top+1.3*scale-deep))*bow**1.5),1)
+            # Its threads go up evenly spaced all along the neck and on to the bone.
+            def evenly(way_,line,count):
+                long = np.pad(np.linalg.norm(np.diff(way_(line),axis=0),axis=1).cumsum(),(1,0))
+                return np.interp(np.linspace(0,long[-1],count),long,line)
+            line = np.linspace(-1 if both else 0 if buttoned else np.arcsin(min(.9,gap/2/nape))*2/np.pi,1,400)
             if name=="right": line = line[::-1]*-1
-            slope = np.linspace(0,1,across+1)[1:]
-            deep = q.get("neck",3)*scale if way<0 else .8*scale
-            xs = nape*np.sin(line*np.pi/2)
-            zs,ys = (np.polyval(x,[nape]) for x in over)
-            nz = zs[0]-(zs[0]-(top+1.3*scale-deep))*np.cos(line*np.pi/2)**1.5
-            ny = ys[0]+(neck[1]+way*nape-ys[0])*np.cos(line*np.pi/2)
-            sx = nape+slope*(tip-nape)
-            sz,sy = (np.polyval(x,sx) for x in over)
-            slopes = np.stack((sx,sy,sz),1)
-            curve = np.stack((xs,ny,nz),1)
+            curve = round_(evenly(round_,line,inner))
+            def side_(line): return np.stack((sx:=nape+line*(tip-nape),*(np.polyval(x,sx) for x in over[::-1])),1)
+            slope = evenly(side_,np.linspace(0,1,100),across+1)[1:]
+            slopes = side_(slope)
             if name=="left": curve = np.concatenate((curve,slopes))
             elif name=="right": curve = np.concatenate(((slopes*[-1,1,1])[::-1],curve))
             else: curve = np.concatenate((slopes[::-1],curve[::-1],slopes*[-1,1,1]))
             g = base+(curve-base)*t[:,:,None]
-            # Cut in a little between chest and shoulder, where the arm needs room.
-            out = np.clip((abs(base[:,0])/wide-.55)/.45,0,1)**2
-            g[:,:,0] -= np.sign(g[:,:,0])*out*(4 if bare else 1.7)*scale*np.sin(np.pi*t)
+            # Narrower between chest and shoulder, where the arm needs room, by as much all the way across.
+            g[:,:,0] *= 1-(2.6 if bare else 1.7)*scale/wide*np.sin(np.pi*t)
             skin_y = face(g[:,:,0],g[:,:,2],way)
             edge = np.concatenate((slope[::-1]*(both or name=="right"),np.zeros(inner),slope*(both or name=="left")))[-n if name=="left" else 0:][:n]
             g[:,:,1] += (way*np.maximum(way*skin_y,way*g[:,:,1])-g[:,:,1])*(1-t**6)*np.minimum(1,8*t)*(1-edge**2)
@@ -526,22 +535,19 @@ def tailor(w,b,j,head,names):
             if both:
                 pin[-3:,n//2-5:n//2+6] = .02
                 if not buttoned: pin[-1] = .02
-            # The edge of the armhole is folded to this side and stitched down. It shows where the shoulder ends.
-            folds = [side+np.arange(3) for side,here in ((0,name!="left"),(n-3,name!="right")) if here]
-            if bare: wp *= 1-.24*np.exp(-(np.min([abs(np.arange(n)-some_[1]) for some_ in folds],0)*PITCH/(3*scale))**2)
-            layers = np.ones(g.shape[:2])
-            layers[:,folds] = 2
-            if not q.get("collar"):
-                # A band holds the neck together. The back is pulled straight, so what is longer there than from strap to strap
-                # lets them slide off the shoulders.
-                round_ = edge==0
-                along = round_[1:]&round_[:-1]
-                wf[-3:,along] *= 2*nape/wf[-1,along].sum() if both else .95
-                layers[-3:,round_] = 3
-            cut_panel(g,wf,wp,None,dict(q,_hems=(),_sides=() if both or buttoned else (0,) if name=="left" else (-1,),seams=0,opening=0),np.broadcast_to(np.where(way<0,0,np.pi),g.shape[:2]),pin,False,join,lambda every:(thin(every,0,up),np.flatnonzero(np.isin(cols,some(every)))),(weft[-1,:cols[0]].sum(),warp.mean(1).sum()),layers=layers)
-            if j<3:
-                for some_ in folds: onto(g,np.arange(up+1),some_,.16,q.get("color","color"))
-                panels[-1] = (*panels[-1][:-1],size)
+            # The edge of the armhole is folded in and stitched down. It shows where the shoulder ends.
+            holes = [at for at,here in ((0,name!="left"),(n-1,name!="right")) if here]
+            shade = np.ones(g.shape[:2])
+            shade[:,holes] = .6
+            if bare:
+                # Bound short it lies on the skin. A band holds the neck together too. The back is pulled straight, so what is
+                # longer there than from strap to strap lets them slide off the shoulders.
+                wp *= 1-.24*np.exp(-(np.min([abs(np.arange(n)-at) for at in holes],0)*PITCH/(3*scale))**2)
+                along = np.minimum(1-edge[1:],1-edge[:-1])
+                short = 1-2*nape/wf[-1,(edge[1:]==0)&(edge[:-1]==0)].sum() if both else .05
+                wf *= 1-short*along*np.clip(1.5*t-.5,0,1)**2
+            sides_ = [k for k,here in ((0,name=="left" and not buttoned or bare and name!="left"),(-1,name=="right" and not buttoned or bare and name!="right")) if here]
+            cut_panel(g,wf,wp,None,dict(q,_hems=(),_sides=sides_,_shade=shade,seams=0,opening=0),np.broadcast_to(np.where(way<0,0,np.pi),g.shape[:2]),pin,False,join,lambda every:(thin(every,0,up),np.flatnonzero(np.isin(cols,some(every)))),(weft[-1,:cols[0]].sum(),warp.mean(1).sum()))
         c = np.arange(columns)
         yoke("left",c[:f+1],-1)
         yoke("right",c[-f-1:],-1)
@@ -670,7 +676,7 @@ def tailor(w,b,j,head,names):
             join.append((grid[-1,done:done+len(line)],UP,line,facing))
             done += len(line)
         cuffed = h.mean(1)<cuff+band
-        cut_panel(g,weft,warp,None,dict(q,_hems=(0,),hem=.5 if band else q.get("hem",1.3),opening=0),np.pi*(2*u-.5)[None]*np.ones((m,1)),np.zeros((m,n)),False,join,lambda every:(thin(every,0,m-1),stay(every)),
+        cut_panel(g,weft,warp,None,dict(q,_hems=(0,),_shade=np.where(np.arange(m)<m-1,1,.6)[:,None],hem=.5 if band else q.get("hem",1.3),opening=0),np.pi*(2*u-.5)[None]*np.ones((m,1)),np.zeros((m,n)),False,join,lambda every:(thin(every,0,m-1),stay(every)),
                   layers=1+2*cuffed[:,None])
         if band and j<3:
             c = q.get("color","color")
