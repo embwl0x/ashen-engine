@@ -24,7 +24,7 @@ METAL = Path(__file__).parents[2]/"metal"
 SOURCE = (METAL/"Fall.h").read_bytes()
 KEY = sha256(SOURCE+(METAL/"Fall.mm").read_bytes()).hexdigest()[:16]
 RATE = 4800                                  # steps in a second of the closest weave. A looser one needs as many times fewer
-KEYS,LONG,OVER = 30,60,12                    # keys in a second, in one stretch of a long move, and while one stretch comes over to the next
+KEYS,LONG,OVER = 30,120,12                   # keys in a second, in one stretch of a long move, and while one stretch comes over to the next
 
 
 def woven(panels,seams,every):
