@@ -275,6 +275,7 @@ def plain(rest,up):
     i,n = np.where(d<.08,i,0),len(rest)
     alike = (d<.08)*np.clip((up[i]*up[:,None]).sum(2)-.2,0,1)
     w = alike*np.exp(-(d/.025)**2)
+    w[:,0] += 1e-9                                                # a point always counts itself, also at the tip of a fold
     even = csr_matrix(((w/w.sum(1,keepdims=True)).ravel(),(np.repeat(np.arange(n),48),i.ravel())),shape=(n,n))
     out = norm(even@up)
     away = rest[i]-rest[:,None]
@@ -285,7 +286,7 @@ def plain(rest,up):
     w = alike*np.exp(-(d/.04)**2)*(1-np.exp(-(d/.012)**2))
     A = np.stack((np.ones_like(x),x,y,x*x,x*y,y*y),2)
     fit = np.linalg.solve(np.einsum("nki,nk,nkj->nij",A,w,A)+1e-4*np.eye(6),np.einsum("nki,nk,nk->ni",A,w,high)[:,:,None])[:,:,0]
-    off = np.sqrt((w*(np.einsum("nki,ni->nk",A,fit)-high)**2).sum(1)/w.sum(1))
+    off = np.sqrt((w*(np.einsum("nki,ni->nk",A,fit)-high)**2).sum(1)/w.sum(1).clip(1e-9))
     lift = fit[:,0].clip(-.012,.012)*np.exp(-(off/.006)**2)
     # A ball that rolls over the skin does not reach the bottom of a narrow hollow.
     ball = .07
