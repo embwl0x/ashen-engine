@@ -11,6 +11,7 @@ FAR = 15.                                          # how far one looks out for a
 CLOSE = .3                                         # what stands so near before letters covers them from every side
 MANY = 40                                          # points on a thing
 _near = WeakKeyDictionary()
+_told = WeakKeyDictionary()                        # what was found for a thing, as long as it and all round it stand still
 
 
 class Near:
@@ -140,6 +141,21 @@ def walled(eye, ones):
 def stuck(one, others, reach, found, front=False):
     """The share of a thing that is stuck in others, which of them holds most of it, and the shortest way out of there.
     `reach` has the boxes of the others, `found` its spots."""
+    p, _ = found
+    round_it = (reach[0] <= p.max(0)+FAR).all(1) & (reach[1] >= p.min(0)-FAR).all(1)
+    others, reach = [others[k] for k in np.flatnonzero(round_it) if others[k] is not one], [r[round_it] for r in reach]
+    reach = reach if len(others) == len(reach[0]) else boxes(others)
+    stands = lambda o: (id(o.mesh), o.records.tobytes() if hasattr(o, "records") else (np.asarray(o.transform).tobytes(), np.asarray(o.position).tobytes()))
+    key, told = (front, stands(one), *map(stands, others)), _told.setdefault(one.mesh, {})
+    if key not in told:
+        if len(told) > 500:
+            told.clear()
+        told[key] = search(one, others, reach, found, front)
+    share, k, way = told[key]
+    return share, None if k is None else others[k], way
+
+
+def search(one, others, reach, found, front):
     p, out = found
     first, back, who = looks(p, FAR*out, one, others, reach)
     held = back | front & (first < CLOSE)
@@ -153,4 +169,4 @@ def stuck(one, others, reach, found, front=False):
         some = np.isfinite(d) & (behind | front)
         far.append(d[some].max(initial=0) or np.inf)
     k = int(np.argmin(far))
-    return float(held.mean()), others[np.bincount(who[held]).argmax()], ways[k]*(far[k]+.1 if np.isfinite(far[k]) else 0)
+    return float(held.mean()), int(np.bincount(who[held]).argmax()), ways[k]*(far[k]+.1 if np.isfinite(far[k]) else 0)

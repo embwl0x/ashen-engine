@@ -473,7 +473,8 @@ class Moment:
     def stuck(self):
         """What is there to be read and stands inside of something or right behind it, and what is partly in the walls of a town."""
         out, lens = {}, self.lens
-        solid = {name: [one for one, clear in t.ones if not clear] for name, t in self.things.items()}
+        passes = lambda one: hasattr(one.mesh, "axes") or hasattr(one, "records") and (getattr(one.mesh, "alive", 0) or hasattr(one.mesh, "stride"))     # who walks or drives by is no wall
+        solid = {name: [one for one, clear in t.ones if not clear and not passes(one)] for name, t in self.things.items()}
         towns = self.towns
         every = {False: [(name, one) for name in towns for one in solid[name]], True: [(name, one) for name, ones in solid.items() for one in ones]}
         among = {}
