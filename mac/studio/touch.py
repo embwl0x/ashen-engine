@@ -24,6 +24,8 @@ ASK = {"clothes": "Make the shoulders, the collar, the chest and the upper arms 
        "hair": "Make the hair clean: fine crisp strands that run one way, each bun, braid or curl one whole shape, no smears and no patches. The outline of the hair stays. Leave the face and the clothes exactly as they are.",
        "arm": "The arm is up, and the shoulder, the armpit, the upper arm and the side below the armpit are only a blur, because no picture shows them. Draw what is really there. On clothes: one clear seam round the arm where the sleeve is sewn on, the seam under the sleeve, the side seam, and folds that pull from the armpit up along the sleeve and down along the side. On bare skin: a plain, clean armpit, and the edge of the clothes beside it whole. No blur, no smears, no torn or doubled edges. The outline stays. Leave the face, the hair, the collar and the hands exactly as they are."}
 
+FADE = 5.                                        # centimetres over which what a picture with the arms up shows gives way to the others
+
 
 def camera(here, name):
     """The camera a picture was drawn over, by the name it was saved under."""
@@ -109,7 +111,11 @@ def raised(name, figure, here, names, tell=lambda *a: None):
         spot = (np.clip(at, 0, .9999)*256).astype(int); clear = smooth(1.5, 4.5, rim[spot[:, 1], spot[:, 0]])      # the light along its outline belongs to that view
         w = free*smooth(.25, .6, faces)*clear; m = np.flatnonzero(inside & (near > 0) & (side == -np.sign(c["side"])) & (deep > front[cell]-6)); there = np.c_[at[m]/c["size"], deep[m]]; about = w[m][cKDTree(there).query(there, 40, workers=hands())[1]].mean(1)      # in the crease between the two it shows what lies round it
         W[m, j] = np.maximum(w[m], smooth(.05, .35, about))*near[m]; seen["at"][:, j] = np.round((np.clip(at, -.5, 1.5)+.5)/2*65535); dark = np.where(new < .0031308, new*12.92, 1.055*np.maximum(new, 1e-9)**(1/2.4)-.055); coats.append(np.dstack((np.round(dark*255), np.full((S, S), 255))).astype("u1")); start.append([c["side"], c["size"]*S, S, S])
-    much = W.max(1); seen["face"] = np.round(255*W**3/np.maximum((W**3).sum(1, keepdims=True), 1e-6)*np.minimum(much/.25, 1)[:, None]); tell("raised", int((much > 0).sum()), "points"); return SimpleNamespace(pictures=coats, start=np.array(start, "f4"), seen=seen)
+    much = np.minimum(W.max(1)/.25, 1); like = np.c_[p, 3*figure.rest.normals]      # where they end and others show the cloth too, the one turns into the other bit by bit. In a crease no other does
+    for part in (tag == 1, tag > 1):
+        on, off = (np.flatnonzero(part & q) for q in (much > 0, (much <= 0) & (far.min(1) < 30) & (hid < .1)))
+        if len(on) and len(off): much[on] *= np.maximum(smooth(0, FADE, cKDTree(like[off]).query(like[on], 12, workers=hands())[0].mean(1)), smooth(.1, .4, hid[on]))
+    seen["face"] = np.round(255*W**3/np.maximum((W**3).sum(1, keepdims=True), 1e-6)*much[:, None]); tell("raised", int((much > 0).sum()), "points"); return SimpleNamespace(pictures=coats, start=np.array(start, "f4"), seen=seen)
 
 
 def keep(here, more, code):
