@@ -2807,6 +2807,7 @@ inline FigureLook figureSurface(float3 base, float3 finish, float3 n, float3 v, 
 struct Arrival { float3 direction, light, target; };                     // where light comes from, how much gets here and the place on the lamp
 
 // Light on its way to a point. One lamp is drawn in proportion to what each would give.
+// By day and without rays each kind takes one draw a sample: Apple's compiler stops at a loop of them there.
 inline Arrival coming(float3 p, float3 n, float wrap, float4 dice, constant CoreView &view) {
     CoreEmitter e = coreEmitter(p,view);
     float3 way = e.direction, target = p+way*20000.f, axis = way;
@@ -3088,7 +3089,7 @@ WHOLE inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread
     // What light an eye gets without the sun has mostly touched skin on its way.
     fill = mix(fill,dot(fill,float3(.3f,.59f,.11f))*float3(1.10f,.97f,.90f),.62f);
     if (in.finish.z < -10.1f) base *= .89f-.40f*smoothstep(-.6f,.4f,uv.y);
-    const int looks = (ASHEN_SOLAR && view.room.x==0.f && view.lamp.w==0.f) || view.shutter.w > 8.f ? 1 : view.shutter.w > 2.f ? 4 : 12;
+    const int looks = (ASHEN_SOLAR && (!ASHEN_RT || (view.room.x==0.f && view.lamp.w==0.f))) || view.shutter.w > 8.f ? 1 : view.shutter.w > 2.f ? 4 : 12;
     float3 all = base*fill*mix(.85f,1.f,edge); float3 bowl = normalize(F-.42f*(X*at.x+Z*at.y));
     for (int j=0; j<looks; ++j) {
         float4 dice = lampDice(in.position.xy,j,looks,view);
@@ -3169,7 +3170,7 @@ WHOLE inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread
     }
     float rough = (body ? .5f : combed ? .38f : .34f)-.106f*wet, shift = .045f; const float3 B = float3(rough*rough,rough*rough*.5f,rough*rough*2.f)+.02f;
     float3 c = clamp(base,float3(.002f),float3(.96f)), all = c*fill*.55f; float sv = dot(T,v); float3 facing = normalize(v-T*sv);
-    const int looks = (ASHEN_SOLAR && view.room.x==0.f && view.lamp.w==0.f) || view.shutter.w > 8.f ? 1 : view.shutter.w > 2.f ? 3 : 8;
+    const int looks = (ASHEN_SOLAR && (!ASHEN_RT || (view.room.x==0.f && view.lamp.w==0.f))) || view.shutter.w > 8.f ? 1 : view.shutter.w > 2.f ? 3 : 8;
     for (int k=0; k<looks; ++k) {
         float4 dice = lampDice(in.position.xy,k,looks,view);
 #if ASHEN_RT
@@ -3271,7 +3272,7 @@ WHOLE inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread
     const float nv = max(dot(m,v),.02f), rim = pow(1.f-saturate(dot(m,v)),3.f);
     // A tuft stands up from the skin, so what shines is tilted from the lie.
     const float3 T1 = normalize(T+m*.25f+1e-6f), T2 = normalize(T-m*.12f+1e-6f);
-    const int looks = (ASHEN_SOLAR && view.room.x==0.f && view.lamp.w==0.f) || view.shutter.w > 8.f ? 1 : view.shutter.w > 2.f ? 3 : 8;
+    const int looks = (ASHEN_SOLAR && (!ASHEN_RT || (view.room.x==0.f && view.lamp.w==0.f))) || view.shutter.w > 8.f ? 1 : view.shutter.w > 2.f ? 3 : 8;
     float3 all = base*fill*(1.f+.25f*rim*coat)*(1.f-.12f*coat); // hairs shade one another
     for (int k=0; k<looks; ++k) {
         float4 dice = lampDice(in.position.xy,k,looks,view);
@@ -3313,7 +3314,7 @@ WHOLE inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread
     float2 uv = in.finish.xy*4.2f; float foot = max(length(dfdx(uv)),length(dfdy(uv))), near = 1.f-smoothstep(.4f,1.1f,foot);
     float2 wave = float2(sin(uv.x),sin(uv.y)); float over = sin(uv.x*.5f)*sin(uv.y*.5f) > 0.f ? abs(wave.x) : abs(wave.y), slub = (coreGrain(float3(uv*float2(.08f,.9f),3.f))-.5f)*(1.f-smoothstep(.4f,1.3f,foot));
     float3 m = bumped(n,p,near*.00006f*over+.00004f*slub); base *= 1.f-near*.24f*(1.f-over)+.10f*slub;
-    const int looks = (ASHEN_SOLAR && view.room.x==0.f && view.lamp.w==0.f) || view.shutter.w > 8.f ? 1 : view.shutter.w > 2.f ? 3 : 8; float3 all = base*fill; float edge = pow(1.f-saturate(dot(n,v)),3.f);
+    const int looks = (ASHEN_SOLAR && (!ASHEN_RT || (view.room.x==0.f && view.lamp.w==0.f))) || view.shutter.w > 8.f ? 1 : view.shutter.w > 2.f ? 3 : 8; float3 all = base*fill; float edge = pow(1.f-saturate(dot(n,v)),3.f);
     for (int k=0; k<looks; ++k) {
         float4 dice = lampDice(in.position.xy,k,looks,view);
 #if ASHEN_RT

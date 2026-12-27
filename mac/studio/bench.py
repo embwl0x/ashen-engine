@@ -27,7 +27,7 @@ from .schema import BARE, LIFE, MATERIAL, OBJECT, PERSON, TOLD, TRANSFORM
 WORDS = {"fov": "Lens", "pos": "Place", "position": "Place", "rot": "Turn", "rotation": "Turn", "heading": "Turn", "eye": "Where it stands",
          "target": "What it looks at", "roll": "Lean", "emission": "Glow", "metallic": "Metal", "transmission": "Clearness", "scale": "Size",
          "like": "Kind", "kind": "Kind", "made": "Made of", "top": "On top", "bustle": "Life in the streets", "add": "Shape", "swarm": "Many",
-         "color": "Colour", "azimuth": "Way round", "elevation": "Height", "radius": "Radius", "shadow": "Casts a shadow", "casts_shadow": "Casts a shadow"}
+         "color": "Color", "azimuth": "Way round", "elevation": "Height", "radius": "Radius", "shadow": "Casts a shadow", "casts_shadow": "Casts a shadow"}
 PAIRS = {"sun": ("way round", "height")}
 BOOKS = {"style": "building", "town": "town", "parts": "part", "rooms": "room", "blocks": "block", "top": "made"}
 UNITS = (("metres per second", "m/s"), ("m/s", "m/s"), ("degrees", "°"), ("metres", "m"), ("seconds", "s"), ("kg", "kg"), (" cm", "cm"))

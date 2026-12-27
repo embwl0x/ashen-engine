@@ -251,7 +251,8 @@ class Ready:
                 look.update(subframes=1, shutter=0)
             elif look.get("quality", "film") == "film":
                 look["subframes"] = max(16, look.get("subframes", 0), 48 if getattr(shot, "places", None) else 32 if getattr(shot, "soft", False) else 0)
-            if getattr(shot, "has_focus", False) and not getattr(shot, "soft", False):
+            if quick: look.pop("aperture", None); look.pop("focus", None)      # one look has everything sharp
+            elif getattr(shot, "has_focus", False) and not getattr(shot, "soft", False):
                 look.setdefault("aperture", 6)
             plan, settings = resolve(look, "closer", "full", *size, 1, self.fps)
             plan["internal"] = [round(self.high*size[0]/size[1]), self.high]

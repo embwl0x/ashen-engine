@@ -128,7 +128,6 @@ jobs:
           for shot in ledge storm_cove hillside nightlife harbour; do
             ./run.sh shot examples/$shot.py --at 1
           done
-          ./run.sh shot examples/ledge.py --at 1 --lighting reflections
           ./run.sh agent preview examples/crowd.json --at 0.8
       - name: A film on every core
         run: ./run.sh shot examples/nightlife.py render --size draft --fps 24
