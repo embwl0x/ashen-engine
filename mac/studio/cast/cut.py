@@ -357,9 +357,9 @@ def tailor(w,b,j,head,names):
         p = ring(center,x,y,reach,u)
         weft,warp = sewn(p,girth-gap)
         barrel = size+np.arange(p.size//3).reshape(p.shape[:2])
-        # The holes for the arms start a hand's breadth wide.
+        # The holes for the arms start a hand's breadth wide, on the side of the chest however wide the shoulders are.
         edge = p[-1]
-        wide = .87*joint
+        wide = min(.87*joint,.96*edge[:,0].max())
         f = max(6,int(np.argmax(edge[:,0]>wide)))
         k = max(f+8,int(half-np.argmax(edge[:half][::-1][:,0]>wide)))
         buttoned = gap<2.5*scale
