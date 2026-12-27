@@ -213,6 +213,29 @@ class Drawing(Sculpted):
                 self.assertGreater(image.std(), 5)
                 self.assertEqual(renderer.ctx, None)
 
+    def test_a_sculpture_stands_in_a_place(self):
+        # Layers of a place are cut out of their picture, so their shadows need its colours. Those of a sculpture do not.
+        from PIL import Image
+        from studio import places
+        picture = np.full((108, 192, 3), 150, "u1")
+        picture[54:] = 90
+        picture[35:75, 75:115] = 190, 30, 25
+        reading = {"horizon": 54, "fov": 40., "eye": 1.6, "floor": [[0, 55], [192, 55]], "far": 60, "camera": {"move": "push", "look": "block"},
+                   "things": {"block": {"outline": [[75, 35], [115, 35], [116, 55], [115, 75], [75, 75], [74, 55]]}}}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(places, "HOME", Path(tmp)):
+            here = Path(tmp)/"stand"
+            here.mkdir()
+            Image.fromarray(picture).save(here/"picture.png")
+            (here/"reading.json").write_text(json.dumps(reading))
+            stage, alone = self.stage(), self.stage({})
+            for s in (stage, alone):
+                s.place("stand", (0, 3, -1.6))
+            image, renderer = self.shoot(stage)
+            empty = self.shoot(alone)[0]
+        self.assertIn("caster paint", renderer.programs)
+        self.assertEqual(sorted(k for k in renderer.programs if "life" in k), [f"surface life {k}" for k in (1, 2, 3, 4)])
+        self.assertGreater(np.count_nonzero(np.abs(image-empty).max(2) > 20), 1000)
+
     def test_too_many_triangles_become_fewer(self):
         from ashen_core import deform
         stage = self.stage()
