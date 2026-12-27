@@ -390,6 +390,17 @@ def palette(numbers):
     return rows
 
 
+def mirrors(mat):
+    """Whether what a thing is made of shows its surroundings: 1 as metal does, 3 when it is polished too."""
+    i,found = getattr(mat,"matter",0)-32,0
+    while i>0:
+        d,i,_ = recipes[i]
+        if max(d["metal"],mat.metallic)>.3:
+            rough = mat.roughness-.55+(d["roughness"] if "roughness" in d else float(source(d["piece"])[1][17,32,0]))
+            found |= (rough<.85)+2*(rough<.1)
+    return found
+
+
 def maps():
     return layers(palette(active))
 

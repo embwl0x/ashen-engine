@@ -17,7 +17,7 @@ for "gi", one diffuse bounce. Glass goes over the result just as in film.
 """
 from contextlib import ExitStack
 from copy import copy
-from functools import lru_cache
+from functools import cache, lru_cache
 from hashlib import sha256
 import importlib.util
 from math import gcd
@@ -32,6 +32,7 @@ from PIL import Image
 
 from gl import create_standalone_context, describe
 from studio.flatten import BATCH, LIMIT, flatten, visible_ranges
+from studio.matter import mirrors
 from .scene import Camera, Scene, unit, vector, view_matrix
 
 # How the sun's maps follow the camera is worked out in one place, for the Mac and here.
@@ -1170,12 +1171,18 @@ class Renderer:
                 return obj
             buffer = own(self.ctx.buffer(vertices))
             correction = [(own(self.ctx.buffer(errors)), "3f", "pointError")] if errors is not None else []
-            inputs = {"surface city": (buffer, VERTEX+DATA[0]+LOCAL[0], *ATTRIBUTES, *DATA[1], *LOCAL[1]),
-                      "caster": (buffer, f"3f {vertices.strides[0]-12}x", "point")}
-            vaos = {name: own(self.ctx.vertex_array(self._program(name), [fields]+correction, skip_errors=True))
-                    for name, fields in inputs.items()}
+            surface = buffer, VERTEX+DATA[0]+LOCAL[0], *ATTRIBUTES, *DATA[1], *LOCAL[1]
+            caster = buffer, f"3f {vertices.strides[0]-12}x", "point"
+            kept = resources.pop_all()
+
+            @cache
+            def drawn(name):
+                """Its corners as a pass reads them. Which passes there are hangs on the rest of the scene."""
+                out = self.ctx.vertex_array(self._program(name), [caster if name == "caster" else surface]+correction, skip_errors=True)
+                kept.callback(out.release)
+                return out
             return SimpleNamespace(first=vertices[starts], bounds=_bounds(vertices, starts), corrected=errors is not None,
-                                   vaos=vaos, resources=resources.pop_all())
+                                   drawn=drawn, resources=kept)
 
     def _geometry(self, scene, shadows, camera=None, view=None):
         # Only immutable Studio geometry gets a token, as on the Mac. Every other
@@ -1265,7 +1272,8 @@ class Renderer:
         palette = {}
         paint_keys = caster_paint = None
         glass = clear > 0
-        shiny = (first[:, 11] >= 0) & ((first[:, 10] > 0) | (first[:, 12] > 0) | self._anywhere) & ~glass
+        made = np.repeat([getattr(item.material, "matter", 0) > 0 and mirrors(item.material) > 0 for item, _ in items], counts)
+        shiny = (first[:, 11] >= 0) & ((first[:, 10] > 0) | made | (first[:, 12] > 0) | self._anywhere) & ~glass
         if any(paints):
             owner = np.repeat(np.arange(len(items)), counts)
             if self._batch_paint and len(paints) > 1:
@@ -1671,7 +1679,7 @@ class Renderer:
             for batch in reversed(geometry.batches):
                 start = end-len(batch.first)
                 for first, count in _runs(chosen[start:end], geometry.starts[start:end]-geometry.starts[start], geometry.sizes[start:end]):
-                    batch.vaos["surface city" if name.startswith("surface") else name].render(vertices=count, first=first)
+                    batch.drawn(("surface city nature" if "nature" in name else "surface city") if name.startswith("surface") else name).render(vertices=count, first=first)
                 chosen[start:end] = False
                 end = start
             if not chosen.any(): return

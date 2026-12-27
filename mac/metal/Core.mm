@@ -564,7 +564,8 @@ struct CoreRenderer {
     // Which code draws the depth of a living surface. If the shot can let light
     // through, that code has to drop the same pixels as the one that lights it.
     bool depthFirst(int kind) const { return alive(kind) || (!veiled && (kind & growth) && !(kind & shining)); }
-    int depthKind(const Run &run, int add) const { return (veiled ? run.kind | (add & porous) : anyTag + alive(run.kind)*living + (run.kind & growth) + (add & porous)) | (daylight && !(add & porous) ? day : 0); }
+    // Snow on a branch moves its surface, so its depth has to know of the weather too.
+    int depthKind(const Run &run, int add) const { return (run.kind & growth ? added & nature : 0) | (veiled ? run.kind | (add & porous) : anyTag + alive(run.kind)*living + (run.kind & growth) + (add & porous)) | (daylight && !(add & porous) ? day : 0); }
 
     // Whatever is about to be drawn with and has not been built is asked for at once, so the wait is that of the slowest.
     using Jobs = std::map<const void *, std::function<void()>>; // by where it goes, so nothing is asked for twice
@@ -1178,7 +1179,7 @@ struct CoreRenderer {
         meshes.erase(it);
     }
 
-    enum Flags : uint8_t { Casts = 1, Untraced = 2, Unseen = 4, Shines = 8 };
+    enum Flags : uint8_t { Casts = 1, Untraced = 2, Unseen = 4, Shines = 8, Metal = 16, Polished = 32 };
 
     // As many shadow maps of the sun as the scene has asked for so far.
     void sunMaps(NSUInteger levels) {
@@ -1428,8 +1429,8 @@ struct CoreRenderer {
             if (end && (m.count != order[i-count]->count || m.detail != order[i-count]->detail))
                 throw std::runtime_error("A mesh changed its layout during the exposure");
             if (!end) {
-                members[i] = 16*m.name + casts[i];
-                layout = layout && (cast[i]==members[i] || (m.rest && pose[i].corners && pose[i].corners==m.shared().memory.data.gpuAddress+m.cornerOffset && casts[i]==(cast[i]&15)));
+                members[i] = 64*m.name + casts[i];
+                layout = layout && (cast[i]==members[i] || (m.rest && pose[i].corners && pose[i].corners==m.shared().memory.data.gpuAddress+m.cornerOffset && casts[i]==(cast[i]&63)));
             }
             const uint64_t base = m.memory.data.gpuAddress, block = m.count*rowBytes;
             o.points = base;
@@ -1908,8 +1909,8 @@ struct CoreRenderer {
                 const float *o = records + recordFloats*i;
                 plants |= o[30] == -22.f;
                 glass |= clears(o[27]) && device.supportsRaytracingFromRender;
-                metal |= (o[29] > .3f && o[28] < .85f && o[30] > -.5f) || clears(o[27]); // or glass
-                sharp |= (o[29] > .3f && o[28] < .1f && o[30] > -.5f) || clears(o[27]); // shows in film what mirrors show
+                metal |= casts[i] & Metal || (o[29] > .3f && o[28] < .85f && o[30] > -.5f) || clears(o[27]); // or glass
+                sharp |= casts[i] & Polished || (o[29] > .3f && o[28] < .1f && o[30] > -.5f) || clears(o[27]); // shows in film what mirrors show
                 wet += o[15] > 0 && !(casts[i] & Untraced);
                 // Rain leaves pools on ground that holds them, and a pool mirrors as a coat does.
                 const bool pools = rain && o[31] > 1.02f && o[19] <= 0;
@@ -2112,7 +2113,7 @@ struct CoreRenderer {
         if (!stranding) stranding = kernel(@"coreStrand");
         if (!reach) for (__strong Texture *t : {&reach,&reached,&strands}) *t = texture(MTLPixelFormatRGBA16Float,(width+15)/16,(height+15)/16,1,false,MTLTextureUsageShaderWrite);
         if (!level) {
-            auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float width:reach.width height:reach.height mipmapped:NO];
+            auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:reach.width height:reach.height mipmapped:NO];
             desc.textureType = MTLTextureType2DArray;
             desc.arrayLength = 9;
             desc.storageMode = MTLStorageModePrivate;

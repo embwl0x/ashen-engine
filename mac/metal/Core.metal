@@ -1151,7 +1151,7 @@ inline float3 studioSky(float3 rgb, float3 ray, float2 span, constant CoreView &
 // END SKY
 #if ASHEN_NATURE
 inline void natureSky(float3 ray, constant CoreView &view, thread float3 &sky, thread bool &under);
-inline float3 natureVertex(const device CoreObject &o, float3 at, thread float3 &normal, constant CoreView &view, float time);
+inline float3 natureVertex(const device CoreObject &o, uint i, float3 at, thread float3 &normal, constant CoreView &view, float time);
 #endif
 // The `base` to give an unlit surface so that `y`, linear and up to 1, is the colour
 // on screen. It undoes the finishing curve, so the surface can match a picture exactly.
@@ -1303,7 +1303,7 @@ inline float4 motion(const device CoreObject &o, uint corner, constant CoreView 
 #endif
 #if ASHEN_NATURE
     float3 up = coreNormal(end,corner);
-    p = natureVertex(end,p,up,v,t);
+    p = natureVertex(end,corner,p,up,v,t);
 #endif
     float4 q = float4x4(skyRow(v,i),skyRow(v,i+1),skyRow(v,i+2),skyRow(v,i+3))*float4(p,1);
     return float4(q.xy,q.w,float(as_type<half>(ushort(1024+o.name))));
@@ -1377,7 +1377,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
 #endif
     const float3 stood = at;
 #if ASHEN_NATURE
-    at = natureVertex(o, at, normal, view, view.zenithAndTime.w);
+    at = natureVertex(o, i, at, normal, view, view.zenithAndTime.w);
 #endif
 #if ASHEN_GROW
     data.w = o.finish.x;
@@ -5595,12 +5595,12 @@ kernel void coreStrand(array<texture2d<half>,9> way [[texture(9)]], texture2d<fl
     Seen best = {0,0,0};
     for (int l=0;l<span.y;++l) {
         const int k = (span.x+l)%span.y;
-        float sum = 0;
+        float3 sum = 0;
         for (int y=-6;y<10;++y) for (int x=-6;x<10;++x) {
-            const float c = dot(soft[k].read(uint2(clamp(float2(tile*16)+12.f*float2(x,y)+2.f,0.f,size-1.f))).rgb,float3(.3f,.5f,.2f));
+            const float3 c = soft[k].read(uint2(clamp(float2(tile*16)+12.f*float2(x,y)+2.f,0.f,size-1.f))).rgb;
             sum += c/(1.f+c);
         }
-        level.write(sum/256.f+.01f,tile,k);
+        level.write(float4(sum/256.f+.01f,1),tile,k);
         for (int y=0;y<16;++y) for (int x=0;x<16;++x) {
             const float2 at = float2(tile*16)+float2(x,y)+.5f+offset[k].xy;
             if (any(at-offset[k].xy>=size)) continue;
@@ -5694,10 +5694,10 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
     // A flash or a lamp that goes out stays in its own frame, wherever it is what lights this place.
     float even[9];
     constexpr sampler across(filter::linear);
-    const float lies = level.sample(across,here/16.f/float2(level.get_width(),level.get_height()),uint(now)).r;
+    const float3 lies = level.sample(across,here/16.f/float2(level.get_width(),level.get_height()),uint(now)).rgb;
     for (int k=0;k<looks;++k) {
-        const float g = lies/level.sample(across,here/16.f/float2(level.get_width(),level.get_height()),uint(k)).r;
-        even[k] = offset[k].z>0.f ? smoothstep(3.5f,2.5f,max(g,1.f/g)) : 1.f;
+        const float3 g = lies/level.sample(across,here/16.f/float2(level.get_width(),level.get_height()),uint(k)).rgb, far = max(g,1.f/g);
+        even[k] = offset[k].z>0.f ? smoothstep(3.5f,2.5f,max3(far.r,far.g,far.b)) : 1.f;
     }
 
     const int count = looks*clamp(int(ceil(max(9.f,2.f*longest)/float(looks))),1,8);

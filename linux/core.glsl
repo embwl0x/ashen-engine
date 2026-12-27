@@ -896,7 +896,7 @@ void main() {
     } else if (view.climate.w > .01 && finish.z >= 0.0 && (int(optics < 0.0 ? -1.0 - optics : optics) & 255) < 12 && emission > -2.5) {
 #if ASHEN_GROW
         if (finish.z >= .25) {
-            float lift = natSnowLift(at, facing) * .55;
+            float lift = natSnowLift(at, facing) * .2;
             at += normalize(vec3(0.0, 0.0, 1.0) + .28 * facing) * lift;
         }
 #else

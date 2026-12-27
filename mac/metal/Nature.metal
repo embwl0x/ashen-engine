@@ -292,7 +292,7 @@ WHOLE inline float3 natWaterDisplaceEx(float3 p0, float t, float foot, constant 
     // and outward-drifting thinning foam rafts).
     // Select nearest active falling volume in a tiny branchless scan so Metal never unrolls heavy pool math.
     float plungeFoam = 0.f;
-    int nVolsP = min(int(hdr.z+.5f), 8);
+    int nVolsP = min(int(hdr.z+.5f), 16);
     if (nVolsP>0) {
         int vStartP = 8+int(hdr.y+.5f);
         int bestVi = -1;
@@ -511,7 +511,7 @@ WHOLE inline void natureSky(float3 ray, constant CoreView &view, thread float3 &
 
 // BEGIN NATURE_VERT
 #if !ASHEN_GL
-WHOLE inline float3 natureVertex(const device CoreObject &o, float3 at, thread float3 &normal, constant CoreView &view, float time) {
+WHOLE inline float3 natureVertex(const device CoreObject &o, uint i, float3 at, thread float3 &normal, constant CoreView &view, float time) {
     float4 hdr = natRow(view, 0);
 #if !ASHEN_MATTER && !ASHEN_GROW
     if (hdr.x>0.f && o.finish.w>2.5f) {
@@ -522,15 +522,17 @@ WHOLE inline float3 natureVertex(const device CoreObject &o, float3 at, thread f
     }
 #endif
     // Give roofs, rocks, edges and solid branches real 3D snow pillow thickness when snow settles;
-    // skip alpha-cutout leaf/needle cards (o.finish.z < 0.25 under ASHEN_GROW) so they never detach from stems.
-    bool eligible = o.finish.z>=0.f && !o.smoke && (coreOptics(o.albedo.w).x<.05f) && o.finish.w<2.5f;
+    // skip alpha-cutout leaf/needle cards (under 0.25 in a plant) so they never detach from stems.
 #if ASHEN_GROW
-    eligible = eligible && o.finish.z>=.25f;
+    bool solid = coreFinish(o,i).z>=.25f;
+#else
+    bool solid = o.finish.z>=0.f;
 #endif
+    bool eligible = solid && !o.smoke && (coreOptics(o.albedo.w).x<.05f) && o.finish.w<2.5f;
     if (eligible && view.climate.w>.01f) {
         float lift = natSnowLift(at, normal, view);
 #if ASHEN_GROW
-        lift *= .55f;
+        lift *= .2f;                       // a twig holds about a centimetre
 #endif
         // Soft rounded snow blanket that thickens upward and bulges/sags slightly over roof eaves and bevels.
         float eaveBand = smoothstep(.06f, .35f, normal.z)*(1.f-smoothstep(.58f, .92f, normal.z));
@@ -1052,12 +1054,12 @@ WHOLE inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pix
 #endif
                             , thread float3 &scatter, thread float &trans) {
     float4 hdr = natRow(view, 0);
-    int vStart = 8+int(hdr.y+.5f), count = min(int(hdr.z+.5f), 8);
+    int vStart = 8+int(hdr.y+.5f), count = min(int(hdr.z+.5f), 16);
     if (count<=0) return;
     float t = view.zenithAndTime.w, cap = min(away, 2500.f);
     float2 wind = view.climate.xy;
-    int plumeIds[8], nPlumes = 0, slabIds[8], nSlabs = 0, fallIds[8], nFalls = 0;
-    float pT0[8], pT1[8], sT0[8], sT1[8], fT0[8], fT1[8];
+    int plumeIds[16], nPlumes = 0, slabIds[16], nSlabs = 0, fallIds[16], nFalls = 0;
+    float pT0[16], pT1[16], sT0[16], sT1[16], fT0[16], fT1[16];
     for (int i=0; i<count; ++i) {
         float t0, t1;
         float4 v0 = natRow(view, vStart+4*i), v1 = natRow(view, vStart+4*i+1), v2 = natRow(view, vStart+4*i+2), v3 = natRow(view, vStart+4*i+3);
@@ -1452,7 +1454,7 @@ WHOLE inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pix
 // Reflect GPU volumes (waterfalls via exact analytic sheet crossing with real strands & gaps; fire/smoke via fast march).
 WHOLE inline void naturePlanarReflect(float3 from, float3 dir, float2 pixel, float turn, constant CoreView &view, thread float3 &reflected) {
     float4 hdr = natRow(view, 0);
-    int vStart = 8+int(hdr.y+.5f), count = min(int(hdr.z+.5f), 8);
+    int vStart = 8+int(hdr.y+.5f), count = min(int(hdr.z+.5f), 16);
     if (count<=0 || dir.z<=-.02f) return;
     float t = view.zenithAndTime.w;
     float2 wind = view.climate.xy;
@@ -1525,7 +1527,7 @@ WHOLE inline void naturePlanarReflect(float3 from, float3 dir, float2 pixel, flo
 WHOLE inline void natureReflect(float3 from, float3 dir, float dist, float dice, constant CoreView &view,
                           CoreShadow shadow, CoreWorld sceneAS, const device CoreObject *mesh, thread float3 &endLight) {
     float4 hdr = natRow(view, 0);
-    int vStart = 8+int(hdr.y+.5f), count = min(int(hdr.z+.5f), 8);
+    int vStart = 8+int(hdr.y+.5f), count = min(int(hdr.z+.5f), 16);
     if (count<=0) return;
     float t = view.zenithAndTime.w, cap = min(dist, 2500.f);
     float2 wind = view.climate.xy;

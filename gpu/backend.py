@@ -39,6 +39,8 @@ def check_atmosphere(scene):
     sky = getattr(scene, "atmosphere", ())
     if len(sky) > 10 and sky[10,2] > 0:
         raise ValueError("Use OpenGL or Metal for water, volumes and weather")
+    if len(sky) and (sky[0,0] > 1 or sky[0,1] > 0):
+        raise ValueError("Use OpenGL or Metal for a second sun or moon and for layers of mist")
 
 
 def view_for(scene, camera, aspect):

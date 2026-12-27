@@ -10,7 +10,7 @@ from copy import copy
 from dataclasses import replace
 from functools import cache, lru_cache, partial
 from hashlib import blake2b, sha256
-from itertools import product
+from itertools import pairwise, product
 import os
 from pathlib import Path
 import shutil
@@ -146,10 +146,15 @@ def _finish(mat, casts, alive=0, holds=0.):
 
 
 def _shines(scene):
-    """How strongly everything that gives light shines, each thing in its place."""
-    lamps, glows = (np.asarray(getattr(scene, k, ()), float).reshape(-1, 4, 4)[:, 2, :3].max(1) for k in ("lamps", "glows"))
-    own = [x.records[:, 19].max(initial=0) if hasattr(x, "records") else getattr(x.material, "emission", 0) for x in scene.objects]
-    return lamps, glows, np.array(own, float), np.array([scene.sun.power, scene.ambient, *scene.horizon, *scene.zenith], float)
+    """How strongly everything that gives light shines and in what colour, each thing in its place."""
+    lamps, glows = (np.asarray(getattr(scene, k, ()), float).reshape(-1, 4, 4)[:, 2, :3].ravel() for k in ("lamps", "glows"))
+    def own(x):
+        if hasattr(x, "records"):
+            r = x.records[x.records[:, 19] > 0]
+            return *(r[:, 19:20]*r[:, 24:27]).max(0, initial=0), r[:, 19].max(initial=0)
+        glow = getattr(x.material, "emission", 0)
+        return *(glow*np.array(x.material.linear_rgb()) if glow else (0, 0, 0)), glow
+    return lamps, glows, np.array([own(x) for x in scene.objects], float).ravel(), np.array([*np.multiply(scene.sun.color, scene.sun.power), scene.ambient, *scene.horizon, *scene.zenith], float)
 
 
 def _flashes(a, b):
@@ -158,8 +163,11 @@ def _flashes(a, b):
 
 
 def _rays(item):
-    """Bit 0 casts a sun shadow, bit 1 hides the object from traced rays. Bit 2 is for copies only rays can meet, bit 3 for light."""
-    return bool(item.casts_shadow) + 2*(not getattr(item, "traced", True)) + 8*bool(getattr(item, "light", False))
+    """Bit 0 casts a sun shadow, bit 1 hides the object from traced rays. Bit 2 is for copies only rays can meet, bit 3 for
+    light, and the next two for a material that mirrors."""
+    made = getattr(getattr(item, "material", None), "matter", 0)
+    if made: from studio.matter import mirrors
+    return bool(item.casts_shadow) + 2*(not getattr(item, "traced", True)) + 8*bool(getattr(item, "light", False)) + 16*(mirrors(item.material) if made else 0)
 
 
 def _wear(renderer, handle, worn, turned, seen=None):
@@ -284,8 +292,16 @@ class _Moved:
         return True
 
 
-def _count(mesh):
-    return len(getattr(mesh, "rest", mesh).positions)
+def _detail(mesh):
+    """What each vertex of a mesh brings besides its place and normal."""
+    return next((getattr(mesh, name) for name in ("wrap", "lying", "surface", "smoke") if hasattr(mesh, name)), None)
+
+
+def _layout(mesh):
+    """How a mesh lies on the chip. Only between two that lie alike does each vertex have a way to go."""
+    mesh = getattr(mesh, "rest", mesh)
+    more = _detail(mesh)
+    return len(mesh.positions), 0 if more is None else 1 if more.ndim == 1 else more.shape[1]
 
 
 def _sun_matrix(low, high, direction):
@@ -555,7 +571,7 @@ class Renderer:
         key = id(mesh)
         bent = hasattr(mesh, "bones")
         arrays = None if bent else (mesh.positions, mesh.normals,
-                  next((getattr(mesh, name) for name in ("wrap", "lying", "surface", "smoke") if hasattr(mesh, name)), None),
+                  _detail(mesh),
                   getattr(mesh, "corners", None))
         entry = self._meshes.get(key)
         if entry is not None:
@@ -751,6 +767,7 @@ class Renderer:
         total = self._subframes
         if not 0<=before<len(looks)<=total<=9: raise ValueError("Use up to nine looks around a frame")
         if self._device["samples"]!=1: raise ValueError("Looks around a frame need samples=1")
+        if any(b[0]!=a[0]+1 for a,b in pairwise(looks)): raise ValueError("Number the looks around a frame one after another")
         def draw(away=False):
             if away: return "recall", (looks, before, span, path), {}
             for number,moment,poses in looks:
@@ -864,16 +881,17 @@ class Renderer:
             if motion and here is not None and there is not None and not np.array_equal(here,there):
                 _, before, after = np.intersect1d(here,there,assume_unique=True,return_indices=True)
                 part = copy(x)
+                if _layout(x.mesh)==_layout(y.mesh): part.mesh = y.mesh
                 part.records = x.records.copy()
                 part.records[before] = y.records[after]
                 ends[i] = y = part
-            if motion and (getattr(x,"count",1)!=getattr(y,"count",1) or _count(x.mesh)!=_count(y.mesh)
-                    or hasattr(x,"records")!=hasattr(y,"records") or hasattr(x.mesh,"surface")!=hasattr(y.mesh,"surface")
+            if motion and (getattr(x,"count",1)!=getattr(y,"count",1) or _layout(x.mesh)!=_layout(y.mesh)
+                    or hasattr(x,"records")!=hasattr(y,"records")
                     or (here is None)!=(there is None)):
                 ends[i] = y = x
             if hasattr(x, "records") != hasattr(y, "records") or getattr(x, "count", 1) != getattr(y, "count", 1):
                 raise ValueError("Objects may not change count during a swept exposure")
-            if _count(x.mesh) != _count(y.mesh) or hasattr(x.mesh, "surface") != hasattr(y.mesh, "surface"):
+            if _layout(x.mesh) != _layout(y.mesh):
                 raise ValueError("Meshes may not change layout during a swept exposure")
             if not motion and getattr(getattr(x.mesh, "rest", x.mesh), "paint", None) is not getattr(getattr(y.mesh, "rest", y.mesh), "paint", None):
                 raise ValueError("Pictures may not change during a swept exposure")
