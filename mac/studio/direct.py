@@ -481,7 +481,7 @@ class Stage:
         For animals give rig="dog", rig=dict(like="dog",kg=26) or your own segments. Try describe rig dog and do=["trot"].
         Write a deed with beats at seconds, hand_l and foot_r in world metres, feel for the face and thing for a named prop.
         Give head=45 or head=dict(like=45,wish=dict(jaw=1.5)) to use a measured head with the same speech keys."""
-        from .person import acting, built, later, rig
+        from .person import acting, built, later, rig, tall
         from .schema import PERSON, SEED, validate, check_performance, Problem
         settings = {k: v.item() if isinstance(v, np.generic) else v for k,v in settings.items()}
         for key in ("gaze", "mouth", "left_wrist", "right_wrist", "left_fingers", "right_fingers",
@@ -520,7 +520,7 @@ class Stage:
             ground = (obj.mesh,obj.position,obj.transform)
         key = name or self.unnamed()
         if self.recording:
-            self.data["objects"][key] = dict(shape="person", position=pos, rotation=(0,0,heading), person=settings)
+            self.data["objects"][key] = dict(shape="person", position=pos, rotation=(0,0,heading), person=tall(settings,seed))
         wind = getattr(self.scene,"wind",(0,0))
         model = later(self.past(key),(partial(built,ground=ground,position=pos,rotation=rotate(z=heading),wind=wind),None,self.t,seed,color,settings,holds,wind))
         one = self.add(model, "#ffffff", pos, rot=(0,0,heading), name=name, shadow=shadow, tag=tag)

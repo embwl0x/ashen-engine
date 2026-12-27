@@ -444,8 +444,8 @@ def blend(x, y, k):
 def _redraw(item):
     """The poses are already made, including any edits that have not been saved yet."""
     from studio import matter
-    settings, active, recipes, (method, args, options) = item
-    matter.active.update(active)
+    settings, inner, recipes, (method, args, options) = item
+    matter.inner.update(inner)
     matter.recipes[:] = recipes
     with Renderer(**settings) as renderer:
         return getattr(renderer, method)(*args, **options)()
@@ -1068,14 +1068,16 @@ class Renderer:
                     raise RuntimeError("Collect an earlier frame before starting another")
                 output = self._outputs.pop()
             from studio import matter
-            if getattr(self,"_rows",0)!=matter.changes[0] and len(records):
-                finish = records[:,30]
-                if np.any((finish>=32) | ((finish<=-20) & (finish>=-22))):
-                    pieces,curves = matter.maps()
+            finish = records[:,30]
+            if np.any((finish>=32) | ((finish<=-20) & (finish>=-22))):
+                seen = [np.flatnonzero(np.bincount(f[f>=32].astype(int)-32)) for f in (finish,*(end[:,30] for end in closing[:1]))]
+                rows = matter.palette((*matter.inner,*np.concatenate(seen).tolist()))
+                if rows!=getattr(self,"_rows",None):
+                    pieces,curves = matter.layers(rows)
                     if len(pieces)>2048 or len(curves)>16384 or self._lib.ashen_matter(self._handle,pieces.ctypes.data,len(pieces),curves.ctypes.data,len(curves),error,len(error)):
                         if error.value: raise _failure(error)
                         raise ValueError("Matter exceeds the Metal texture space. Reuse a piece with a new color or scale")
-                    self._rows = matter.changes[0]
+                    self._rows = rows
             status = self._lib.ashen_core_draw(
                 self._handle, None if known and (closing or i and hasattr(scene,"wood")) else records.ctypes.data,
                 None if handles is None else handles.ctypes.data,
@@ -1106,7 +1108,7 @@ class Renderer:
 
     def _elsewhere(self, draw):
         from studio import matter
-        return crew.elsewhere(_redraw, (self._settings, matter.active, matter.recipes, draw(True)))
+        return crew.elsewhere(_redraw, (self._settings, matter.inner, matter.recipes, draw(True)))
 
     def _collect(self, frame):
         with self._lock:

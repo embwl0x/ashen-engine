@@ -565,10 +565,8 @@ def grown(rule):
         timber = (mesh.surface[:,5]>=.25)&~rings
         mesh.surface[timber,3] *= 1-.58*wet
     if made:=get("made"):
-        from .scene import Surface
-        look = Surface("#ffffff",made=made)
         mask = (mesh.surface[:,5]>=.25)&~rings
-        mesh.surface[mask] = [1,1,1,0,look.matter,.5]
+        mesh.surface[mask] = [1,1,1,0,32+recipe(made),.5]
     mesh.cuts = tuple(sum(len(q[3]) for q in group)//3 for group in (distant,far,wood,fine))
     mesh.radius = np.linalg.norm(mesh.positions[:,:2],axis=1).max()
     mesh.rule = key,seed,spec

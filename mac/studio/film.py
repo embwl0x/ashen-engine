@@ -590,7 +590,9 @@ def heard(film):
                 at = c["at"]+j*c.get("every", 0)-(0 if c in made else s["from"])
                 if 0 <= at < s["seconds"]:
                     # A shot's cues were checked with the shot. As `Made` they do not count towards what one list may hold.
-                    long_ = {"duration": min(12, c["duration"]/s["speed"])} if "duration" in c else {}
+                    # What moves is heard for as long as its way takes.
+                    long_ = {"duration": c["duration"]/s["speed"] if "path" in c else min(12, c["duration"]/s["speed"])} if "duration" in c else {}
+                    if "path" in c: long_["path"] = [[k/s["speed"], *how] for k, *how in c["path"]]
                     cues.append(sound.Made({k: v for k, v in c.items() if k not in ("count", "every")}, **long_, at=min(round(at/s["speed"]+s["start"]/film.fps, 5), film.lasts-.001), exact=c not in made))
     return sorted(cues, key=lambda c: c["at"])
 

@@ -310,10 +310,10 @@ def add_water(scene, t, kind=None, z=0., *, like=None, waves=None, chop=None, gr
             wk_list.append((float(pos[0]), float(pos[1]), ang, -spd))
     for rp in ripples:
         rx, ry = float(rp[0]), float(rp[1])
-        t0 = float(rp[2]) if len(rp) > 2 else -999.
+        t0 = float(rp[2]) if len(rp) > 2 else -1e9
         amp = float(rp[3]) if len(rp) > 3 else 1.
         if len(wk_list) < 8:
-            wk_list.append((rx, ry, -abs(t0) if t0 >= 0 else -999., max(.05, amp)))
+            wk_list.append((rx, ry, -abs(t0) if t0 >= 0 else -1e9, max(.05, amp)))
     st["wakes"] = wk_list[:8]
     st["water"] = dict(
         waves=max(.005, float(row["waves"])), chop=max(0., float(row["chop"])), z=float(z),
@@ -784,7 +784,7 @@ def seen(scene, camera):
                 w_lim = max(r0 * lip_r * 1.35, 1.2)
                 f_lim = max(fl * math.sqrt(max(H, .5) * .204) + 3.2, 2.5)
                 l_cands = []
-                l_sig = [float(x0), float(y0), float(z0), float(H), float(w_lim), float(f_lim)]
+                l_sig = [float(x0), float(y0), float(z0), float(H), float(w_lim), float(f_lim), *fwd.tolist()]
                 for obj in scene.objects:
                     if getattr(obj, "unseen", False) or getattr(obj, "_nature_tag", None) in ("water", "snowcap") or hasattr(obj, "records"):
                         continue
