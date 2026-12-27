@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import sys
 from time import perf_counter
 
 import numpy as np
@@ -500,7 +501,7 @@ def kinds(name):
     out = {}
 
     def sculpted(o):
-        if not clay.LIBRARY.exists(): raise Problem("name", "Exporting a sculpture needs an Apple Silicon Mac, after ./run.sh setup. Models and scenes made of shapes export here")
+        if sys.platform != "linux" and not clay.LIBRARY.exists(): raise Problem("name", "Exporting a sculpture needs an Apple Silicon Mac, after ./run.sh setup. Models and scenes made of shapes export here")
         o.sculpture(sculpture.load(name), name)
     if name in sculpture.names(): out["sculpture"] = sculpted
     if name in figures.names(): out["figure"] = lambda o: o.figure(figures.load(name), name)

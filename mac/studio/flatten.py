@@ -82,6 +82,18 @@ def swarm_materials(out, rows):
     out[..., 6:9] = rows[:, None, 15:24:4]
 
 
+def _rows(item, width, optics):
+    """The material of an item, or of each copy in a swarm, as it goes into every corner."""
+    out = np.zeros((getattr(item, "count", 1), width), "f4")
+    if hasattr(item, "records"):
+        swarm_materials(out[:, None, 6:], item.records)
+        if optics:
+            out[:, 15] = item.records[:, 27]
+    else:
+        _finish(out, item, optics)
+    return out
+
+
 def _swarm(chunk, item, pick, optics):
     """Place every copy from its record. See studio.swarm for the layout."""
     r, mesh = item.records, item.mesh
@@ -109,7 +121,7 @@ def _swarm(chunk, item, pick, optics):
         out[..., 6:15+optics] = material
 
 
-def flatten(scene, shadows=True, local=False, optics=False):
+def flatten(scene, shadows=True, local=False, optics=False, fill=None):
     """Return (vertices, casters).
 
     local adds three columns with each corner's position in its own mesh.
@@ -117,13 +129,16 @@ def flatten(scene, shadows=True, local=False, optics=False):
     It adds a column for glass and brushed metal, keeps the skin, hair and eyes
     of a generated character and draws smoke. Otherwise characters get plain
     materials and smoke is left out.
+    fill can make the rows and lay out some items faster. It gets the rows,
+    where those of an item start and end, the item and one row per copy with
+    its material. False leaves the item to this function.
     """
     width = 15+optics+3*local
     items = [item for item in scene.objects if optics or not hasattr(item.mesh, "smoke")]
     if not optics and any(getattr(item.mesh, "paint", None) for item in items):
         raise RuntimeError("Pictures need the Metal or the OpenGL renderer")
     if any(hasattr(item.mesh, "rest") for item in items):
-        raise ValueError("Sculptures, figures, models and places that move are drawn on a Mac. Everything else in this scene can be drawn here, and so can a place with life 0")
+        raise ValueError("Figures from pictures and places that move are drawn on a Mac, and sculptures and models that move also with OpenGL on Linux. Everything else in this scene can be drawn here, and so can a place with life 0")
     if not items:
         return np.empty((0, width), "f4"), None
     corners = [getattr(item.mesh, "corners", None) for item in items]
@@ -131,7 +146,7 @@ def flatten(scene, shadows=True, local=False, optics=False):
     if sum(sizes) > 3*LIMIT:
         raise ValueError(f"This scene has {sum(sizes)//3:,} triangles and this renderer draws up to {LIMIT:,}. "
                          "Use fewer or simpler copies, or render it on a Mac")
-    vertices = np.empty((sum(sizes), width), "f4")
+    vertices = fill.rows(sum(sizes), width) if fill else np.empty((sum(sizes), width), "f4")
     start = pending = 0
     stop = 0
     while stop < len(items):
@@ -156,6 +171,9 @@ def flatten(scene, shadows=True, local=False, optics=False):
             count = stop-i
         end = start + size*(stop-i)
         chunk = vertices[start:end]
+        if fill and stop == i+1 and fill(vertices, start, end, item, _rows(item, width, optics)):
+            start = end
+            continue
         if swarm:
             # Normalize consecutive single objects together. A swarm already
             # normalizes its directions while they are contiguous in cache.

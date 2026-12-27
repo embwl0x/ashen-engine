@@ -504,6 +504,7 @@ class Renderer:
         self._uploads = ExitStack()
         self._geometry_key = self._packed = self._loaded = self._sunlit = self._lamplit = self._seen = None
         self._turns = (None,)                            # the maps each lamp needs, and which lamps share them
+        self._rows = {}                                  # memory that a moving sculpture fills again with every pose
         self._paints = {}
         self._pictures = {}
         self._samplers = {}
@@ -1017,10 +1018,13 @@ class Renderer:
         key = stamp, shadows
         if stamp is not None and self._geometry_key == key:
             return self._packed
+        from .deform import Spread, fitted, pose_scene
+        if any(hasattr(item.mesh, "seen") for item in scene.objects):
+            scene = fitted(scene)
         if any(hasattr(item.mesh, "rest") for item in scene.objects):
-            from .deform import pose_scene
             scene = pose_scene(scene)
-        vertices = flatten(scene, False, self._local, optics=True)[0]
+        fill = Spread(scene, self._rows)
+        vertices = flatten(scene, False, self._local, optics=True, fill=fill)[0]
         items = [(item, getattr(item, "count", 1)) for item in scene.objects]
         each = [len(getattr(item.mesh, "corners", None) if getattr(item.mesh, "corners", None) is not None else item.mesh.positions) for item, _ in items]
         # A part is one object, or one copy in a swarm.

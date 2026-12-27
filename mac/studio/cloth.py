@@ -13,6 +13,9 @@ from .sculpt import Figure
 
 LIBRARY = Path(__file__).resolve().parents[2] / ".build/ashen.dylib"
 PTR = ct.c_void_p
+# What Linux compiles the first time it is needed: the sources, then the headers from linux/native they use.
+NATIVE = {"cloth": (("mac/metal/Cloth.cpp",), ("simd/simd.h",)),
+          "sculpting": (("mac/metal/Clay.cpp", "linux/native/bend.cpp"), ("simd/simd.h", "dispatch/dispatch.h"))}
 
 
 class _Step(ct.Structure):
@@ -24,26 +27,26 @@ class _Step(ct.Structure):
                [("steps", ct.c_int)]
 
 
-def _linux_build():
+def _linux_build(name):
     """Resolve the same inputs and cache key for discovery and compilation."""
     import hashlib
     import platform
     import shutil
 
     root = LIBRARY.parents[1]
-    source = root / "mac/metal/Cloth.cpp"
     include = root / "linux/native"
-    header = include / "simd/simd.h"
-    key = hashlib.sha256(source.read_bytes() + header.read_bytes()).hexdigest()[:16]
-    target = LIBRARY.parent / f"cloth-{platform.machine()}-{key}.so"
+    sources, headers = NATIVE[name]
+    sources = [root / k for k in sources]
+    key = hashlib.sha256(b"".join(k.read_bytes() for k in (*sources, *(include / h for h in headers)))).hexdigest()[:16]
+    target = LIBRARY.parent / f"{name}-{platform.machine()}-{key}.so"
     compiler = shutil.which("g++") or shutil.which("clang++")
-    return source, include, target, compiler
+    return sources, include, target, compiler
 
 
-def linux_status():
+def linux_status(name="cloth"):
     """Inspect prerequisites without compiling or loading native code."""
     try:
-        _, _, target, compiler = _linux_build()
+        _, _, target, compiler = _linux_build(name)
     except OSError:
         return {"status": "source_unavailable"}
     if target.is_file():
@@ -53,23 +56,23 @@ def linux_status():
     return {"status": "compiler_required"}
 
 
-def _linux_library():
-    """Compile only when a shot first steps cloth. Other Studio tools share LIBRARY."""
+def _linux_library(name="cloth"):
+    """Compile only when a shot first steps cloth or sculpts. Other Studio tools share LIBRARY."""
     import subprocess
     import tempfile
 
-    source, include, target, compiler = _linux_build()
+    sources, include, target, compiler = _linux_build(name)
     if not target.is_file():
         if not compiler:
-            raise RuntimeError("Linux cloth needs a C++17 compiler. Install g++ or clang++ and retry")
+            raise RuntimeError(f"Linux {name} needs a C++17 compiler. Install g++ or clang++ and retry")
         target.parent.mkdir(parents=True, exist_ok=True)
         # Concurrent shots must never open a partially linked library.
         with tempfile.TemporaryDirectory(dir=target.parent) as work:
-            output = Path(work) / "cloth.so"
-            build = subprocess.run([compiler, "-std=c++17", "-O3", "-fPIC", "-shared",
-                                    "-I", include, source, "-o", output], capture_output=True, text=True)
+            output = Path(work) / f"{name}.so"
+            build = subprocess.run([compiler, "-std=c++17", "-O3", "-fPIC", "-shared", "-pthread",
+                                    "-I", include, *sources, "-o", output], capture_output=True, text=True)
             if build.returncode:
-                raise RuntimeError(f"Could not build Linux cloth with {compiler}. {build.stderr.strip()}")
+                raise RuntimeError(f"Could not build Linux {name} with {compiler}. {build.stderr.strip()}")
             output.replace(target)
     return target
 

@@ -355,7 +355,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
         from .figures import advance
         return advance(params["picture"], params.get("set"), params.get("kind"), params.get("height"), way, params.get("near"))
     if action == "sculpt":
-        if backend: raise Problem("action", "Sculpt on a Mac. This backend does not draw sculptures yet")
+        if backend and not getattr(backend, "sculptures", False): raise Problem("action", "Sculpt on a Mac or with the Linux OpenGL launcher. This backend does not draw sculptures")
         from .sculpture import advance
         return advance(params["sculpture"], params.get("set"), params.get("start"), params.get("near"), params.get("move"), way)
     if action == "export":
@@ -538,7 +538,7 @@ def serve(*, backend=None):
 
 def offered(backend):
     """The actions that work here. A backend without the Mac's renderer leaves some out."""
-    return {k: v for k, v in ACTIONS.items() if not backend or k not in ("bring", "sculpt") and (backend.films or k != "film")}
+    return {k: v for k, v in ACTIONS.items() if not backend or k != "bring" and (backend.films or k != "film") and (getattr(backend, "sculptures", False) or k != "sculpt")}
 
 
 def within(spec, word):
