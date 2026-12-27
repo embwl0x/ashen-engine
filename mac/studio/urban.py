@@ -1742,17 +1742,89 @@ def way_out(p,floor,water,length,grade,grid):
     rise = abs(z[c]-z[a])/run
     earth = z[(a+c)//2]-.5*(z[a]+z[c])
     earth[run<step*3] = 0
-    price = run*(1+18*rise**2+750*np.maximum(0,rise-grade)**2+9*(np.minimum(z[a],z[c])<water))
-    price += np.minimum(8*earth**2,run*np.where(earth>0,7,4))
+    price = run*(1+60*rise**2+6000*np.maximum(0,rise-.7*grade)**2+9*(np.minimum(z[a],z[c])<water))
+    price += np.minimum(8*earth**2,run*np.where(earth>0,34,18))
+    # It goes on the way its street was going and turns further out.
+    price += 5*step*abs(y.ravel()[a]-y.ravel()[c])*np.exp(-np.linalg.norm(xy[a]-p,axis=1)/70)
     start = nodes[len(y)//2,0]
     cost,prev = dijkstra(csr_matrix((price,(a,c)),shape=(len(z),)*2),directed=False,indices=start,return_predecessors=True)
-    # Beyond the last houses take a pass, without forcing the road to gain a summit.
-    path = [np.argmin(cost+(7*(n-x.ravel())+.36*abs(y.ravel()))*step)]
+    # It only has to get away from here, so it takes the valley or a pass rather than the summit.
+    # And the last farm wants a level, dry yard.
+    from scipy.ndimage import maximum_filter,minimum_filter
+    lie = (maximum_filter(z.reshape(x.shape),3)-minimum_filter(z.reshape(x.shape),3)).ravel()/step
+    path = [np.argmin(cost+(7*np.maximum(0,n-np.hypot(x,y).ravel())+.36*abs(y.ravel()))*step+np.where(z<water+1,1e6,4000*np.maximum(0,lie-.2)))]
     while path[-1]!=start: path.append(prev[path[-1]])
     if len(path)==1: path.insert(0,start+1)
     q = xy[path[::-1]]
-    for _ in range(4): q[1:-1] += .22*np.diff(q,n=2,axis=0)
+    far = np.r_[0,np.cumsum(np.linalg.norm(np.diff(q,axis=0),axis=1))]
+    q = np.column_stack([np.interp(np.linspace(0,far[-1],2+int(far[-1]/9)),far,a) for a in q.T])
+    # Ease the corners and move each stretch up or down the slope until the ground is where the road wants to be.
+    from scipy.ndimage import gaussian_filter1d
+    for _ in range(40):
+        q[1:-1] += .22*np.diff(q,n=2,axis=0)
+        h = floor(q)
+        lean = np.column_stack([(floor(q+e)-floor(q-e))/8 for e in np.eye(2)*4])
+        shift = lean*((gaussian_filter1d(h,4,mode="nearest")-h)/(.03+(lean**2).sum(1)))[:,None]
+        q[1:-1] += (shift*np.minimum(.5,1.5/np.maximum(1e-9,np.linalg.norm(shift,axis=1)))[:,None])[1:-1]
     return q.tolist()
+
+
+def met(way,ways):
+    """A road out of town as far as the first other road it comes to, and where that is. None when it meets none."""
+    for i,p in enumerate(way):
+        for name,other in ways.items():
+            k = np.linalg.norm(np.subtract(other,p),axis=1).argmin()
+            if 0<k and i and np.linalg.norm(np.subtract(other[k],p))<16: return [*way[:i],other[k]],(name,other[k])
+    return way,None
+
+
+def bedded(land,surface,positions,offset,matrix,roads):
+    """Let the ground give way to the roads out of town. It is split finely enough to hold them, cut back above them and filled
+    below, at the slope loose earth stands at. Where it falls too far away it stays, and the road crosses on a bridge."""
+    from scipy.spatial import cKDTree
+    from .grow import divide
+    path = np.concatenate([p for p,_ in roads])
+    half = np.concatenate([np.where(open_,w/2+.7,-1) for p,(w,open_,_) in roads])
+    # How far out on a bridge each sample lies. The bank falls away under it from its first pier.
+    into = np.concatenate([np.linalg.norm(p[:,None,:2]-p[None,~over,:2],axis=2).min(1) if over.any() and not over.all() else over*99.
+                           for p,(_,_,over) in roads])
+    out = np.concatenate([np.linalg.norm(p[:,:2]-p[0,:2],axis=1) for p,_ in roads])
+    near = cKDTree(path[:,:2])
+    faces = land.corners.reshape(-1,3)
+    world = np.column_stack((positions@matrix.T+offset,land.normals,surface,land.positions[:,2]))
+    middle = world[faces,:2].mean(1)
+    size = np.linalg.norm(world[faces,:2]-middle[:,None],axis=2).max(1)
+    some_ = near.query(middle)[0]<size+17+half.max()      # nothing on the rim of these may move
+    def pitch(mid):
+        q = mid.reshape(-1,mid.shape[2])
+        far,k = near.query(q[:,:2])
+        return np.maximum(1.5+out[k]*.0016,(far-9)*.55).reshape(mid.shape[:2])
+    q = divide(world[faces[some_]].astype(float),pitch,world.shape[1])
+    far,k = near.query(q[:,:2])
+    # Between two samples of a road its bed goes on straight.
+    way = np.array([np.gradient(path[:,i]) for i in range(3)]).T
+    way[1:-1][np.linalg.norm(np.diff(path[:,:2],axis=0),axis=1)[1:]>30] = 0
+    along = np.clip(((q[:,:2]-path[k,:2])*way[k,:2]).sum(1)/np.maximum(1e-9,(way[k,:2]**2).sum(1)),-.5,.5)
+    level = path[k,2]+along*way[k,2]-.07
+    side = np.maximum(0,np.linalg.norm(q[:,:2]-path[k,:2]-along[:,None]*way[k,:2],axis=1)-half[k])
+    # Where a hillside goes on and on a bank gets steeper, so that it always comes to an end at the ground.
+    steep = .2*np.maximum(0,side-3)**2
+    foot = level-side*.62-steep-1.4*into[k]-4*np.maximum(0,5-out[k])
+    z = np.where((half[k]>0)&(far<16+half[k]),np.clip(q[:,2],np.minimum(foot,level),level+side*.95+steep),q[:,2])
+    moved = z-q[:,2]
+    kept = copy(land)
+    n = len(land.positions)
+    low = (np.column_stack((q[:,:2],z))-offset)@np.linalg.inv(matrix).T
+    before = low.copy(); before[:,2] = q[:,12]
+    earth = np.clip(abs(moved)*1.4,0,.8)[:,None]
+    paint = q[:,6:12].copy()
+    paint[:,:3] += (np.array([.17,.125,.08])*(.75+.5*np.sin(q[:,:1]*1.7+q[:,1:2]*.9)**2)-paint[:,:3])*earth
+    kept.positions = np.vstack((land.positions,before)).astype("f4")
+    kept.normals = np.vstack((land.normals,q[:,3:6])).astype("f4")
+    kept.surface = np.vstack((surface,paint)).astype("f4")
+    kept.corners = np.r_[faces[~some_].ravel(),n+np.arange(len(q),dtype="u4")].astype("u4")
+    kept.damp = kept.surface[kept.corners[::3],3]/.39
+    return kept,np.vstack((positions,low)).astype(positions.dtype)
 
 
 def within(lens,hour,at,limit):
@@ -1875,7 +1947,7 @@ def plots(b,s,lines,edits,ground,seed,size):
     if not grid and not gates:
         gates = {k:np.asarray(p[-1][:2] if np.any(p[-1][:2]) else p[0][:2]) for k,p in lines.items()}
     if gates: exits = cKDTree(list(gates.values()))
-    approaches,banks = {},[]
+    approaches,banks,joins,beds,hilly = {},[],{},{},False
     climb = s.get("grade",.14)
     if climb<=0: raise ValueError("Give a positive grade, such as .08 for an eight percent climb")
     if (surveyed or not ground) and gates:
@@ -1885,9 +1957,10 @@ def plots(b,s,lines,edits,ground,seed,size):
             label = str(k)+" road"
             if label in lines: continue
             run = max(1250,4*size)
-            lines[label] = (way_out(p,floor,s.get("water",-np.inf),run,climb,grid) if ground or field_fn or s.get("relief") or s.get("incline")
-                            else [p,p+norm(p)*run])
-            approaches[label] = None
+            hilly = ground or field_fn or s.get("relief") or s.get("incline")
+            way = way_out(p,floor,s.get("water",-np.inf),run,climb,grid) if hilly else [p,p+norm(p)*run]
+            if hilly: way,joins[label] = met(way,{k:lines[k] for k in approaches})
+            lines[label],approaches[label] = way,None
 
     tree = cKDTree(plan)
     raw = world[top[first],2] if ground else floor(plan)
@@ -2006,6 +2079,11 @@ def plots(b,s,lines,edits,ground,seed,size):
             low = np.minimum.accumulate((low+limit)[::-1])[::-1]-limit
             high = np.maximum.accumulate((high-limit)[::-1])[::-1]+limit
             bed[:] = np.clip((low+high)*.5,bed[0]-limit,bed[0]+limit)
+            if joins.get(name):
+                # It comes in level with the road it joins.
+                other = beds[joins[name][0]][0]
+                end,left_ = other[np.linalg.norm(other[:,:2]-joins[name][1],axis=1).argmin(),2],limit[-1]-limit
+                bed[:] = np.clip(bed,end-left_,end+left_)
             walk = 0
         others = [q for road,q in crossings.items() if road!=name]
         obstacles = np.vstack(others) if others else np.empty((0,2))
@@ -2069,6 +2147,10 @@ def plots(b,s,lines,edits,ground,seed,size):
                 for k in np.unique(paint):
                     on = paint==k
                     b.faces.append((np.stack((a[:-1],a[1:],c[1:],c[:-1]),1)[on],ROAD+wear+int(k)*2**16,road,-half))
+            elif outside and hilly:
+                # Out of town it is tarmac with a line where many motors drive, else gravel with two worn tracks.
+                tar = s.get("motor",s.get("technology",.5))>.6
+                b.faces.append((np.stack((a[:-1],a[1:],c[1:],c[:-1]),1),ROAD+wear+(5-4*tar)*2**16,"#4b4b4c" if tar else "#80705a",-half))
             else: band(a,c,road,WATER if canal else COURSE+128*recipe("granite")+wear)
         for k in (0,-1):
             end = np.array([a[k],c[k]])
@@ -2077,6 +2159,8 @@ def plots(b,s,lines,edits,ground,seed,size):
         if outside:
             # Where the rock clears a lorry, keep the hill and line the bore.
             deep = z>path[:,2]+5.6
+            over = path[:,2]-z>5
+            beds[name] = path.copy(),(width,~deep,over)
             approaches[name] = np.vstack((a[~deep],c[~deep]))
             if deep.any():
                 for q,t in ((edge(-half,0),edge(-half,4.7)),(edge(-half,4.7),edge(half,4.7)),(edge(half,4.7),edge(half,0))):
@@ -2094,18 +2178,29 @@ def plots(b,s,lines,edits,ground,seed,size):
                     line = [(*((1-t)*last+t*pt),4.88+(1-t)*base+t*h-2.4*t*(1-t),.024) for t in np.linspace(0,1,8)]
                     b.tube(TRIM,IRON,line,3)
                 last,base = pt,h
+            if surveyed:
+                # Where the ground falls too far away for a bank it is a bridge, with a deck you can see from below and a wall to each side.
+                over = (over[:-1]|over[1:])&~(deep[:-1]|deep[1:])
+                if over.any():
+                    for sign in (-1,1):
+                        sides = [edge(sign*u,h) for u,h in ((half-.3,.1),(half-.3,.95),(half,.95),(half,-.7),(-half,-.7))]
+                        for q,t in zip(sides,sides[1:]):
+                            q,t = (q,t) if sign<0 else (t,q)
+                            b.faces.append((np.stack((q[:-1],q[1:],t[1:],t[:-1]),1)[over],pave,"#8a8071",b.dice))
             for sign in (-1,1):
                 rim = edge(sign*half,.098)
                 fill = np.clip(rim[:,2]-floor(rim),-2,2)
                 bank = edge(sign*(half+.8+abs(fill)*1.65),0)
                 bank[:,2] = np.clip(floor(bank)-.18,rim[:,2]-2.2,rim[:,2]+2)
                 bank[path[:,2]-z>2] = rim[path[:,2]-z>2]-[0,0,.48]
-                band(rim[::sign],bank[::sign],"#77703e",GRASS)
+                if not surveyed: band(rim[::sign],bank[::sign],"#77703e",GRASS)
                 if not ground: banks.append(b.faces[-1][0])
-                for k in np.searchsorted(samples,np.cumsum(r.uniform(16,43,round(size**.5)))):
-                    if k>=len(path) or r.random()>np.exp(-samples[k]/66): continue
+                # Farms stand along the way, fewer the further out. Where the road goes no further it ends at the last one.
+                last = len(path)-1 if hilly and sign>0 and not joins.get(name) else -1
+                for k in (*np.searchsorted(samples,np.cumsum(r.uniform(16,43,round(size**.5)))),last):
+                    if k<0 or k>=len(path) or k!=last and r.random()>np.exp(-samples[k]/66): continue
                     if abs(z[k]-path[k,2])>1.8: continue
-                    pt = path[k,:2]+left[k]*sign*(half+r.uniform(8,26))
+                    pt = path[k,:2]+left[k]*sign*(half+r.uniform(8,26)) if k!=last else path[-1,:2]+left[-1,::-1]*[1,-1]*8
                     pad = floor((pt+rect(9,9)))
                     if pad.min()<s.get("water",-np.inf) or np.ptp(pad)>4: continue
                     yard = s.get("edge") or ["timber","barn","adobe"]
@@ -2433,6 +2528,13 @@ def plots(b,s,lines,edits,ground,seed,size):
             b.land.surface = mesh.surface.copy()
             b.land.surface[top,:3] *= (1+tilled*(shade-1))[:,None]
             b.land.bare,b.land.clear = ground[0],(plan[changed],matrix,offset,plan_of(built_over))
+        if surveyed and beds:
+            mesh,land = bedded(mesh,b.land.surface,land,offset,matrix,list(beds.values()))
+            for key in ("surface","corners","damp","normals"): setattr(b.land,key,getattr(mesh,key))
+            b.land.positions,ids = land,mesh.corners.reshape(-1,3)
+            # No tree or stone stands on a road.
+            on = [p[open_,:2]+u*norm(np.gradient(p[:,:2],axis=0))[open_][:,::-1]*[-1,1] for p,(w,open_,_) in beds.values() for u in np.arange(-w/2,w/2+1,2)]
+            b.land.bare,b.land.clear = ground[0],(np.vstack((plan[changed],*on)),matrix,offset,plan_of(built_over))
         # Average the new face normals at coincident corners just along the cut.
         changed = ids[(land[ids,2]!=mesh.positions[ids,2]).any(1)]
         if len(changed):
@@ -2879,6 +2981,10 @@ def drive(scene,host,t,name,seed,eye,fov,pixels=1080):
     town = Town(host)
     host.block,host.corner,host.lane,host.pitch,host.plan = town.block,town.corner,town.lane,town.pitch,town.plan
     scene.towns = {**getattr(scene,"towns",{}),name:town}
+    way = host.transform@mesh.origin
+    if np.hypot(*way[:2])>1:
+        way = " and ".join(f"{abs(v):.0f} m toward {'-+'[int(v>0)]}{axis}" for v,axis in zip(way,"XY") if abs(v)>=.5)
+        scene.moved = {**getattr(scene,"moved",{}),name:f"The place given for this town lies in the sea. It stands on the nearest level shore, {way} from there."}
     daylight = bool(getattr(scene,"daylight",0))
     if not daylight and scene.fog==.009: scene.fog = .00068
     lost = max(0,-getattr(scene,"world",{}).get("years",0))
