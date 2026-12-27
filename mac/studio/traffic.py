@@ -1,6 +1,7 @@
 """Moving vehicles and walkers on the same centre lines as the paving."""
 from functools import lru_cache
 import numpy as np
+from scipy.interpolate import PchipInterpolator
 from scipy.spatial import cKDTree
 from ashen_core import Mesh
 from .sculpt import norm, pigment
@@ -209,16 +210,31 @@ def vehicles(rule):
     for i,coat in enumerate(coats or ["#8d3a34"]):
         shell = Blocks()
         for color,*rings in rule.get("shells",[]):
-            # Rounded rings of height, place along, width and length, one above the other.
-            a = ring(16,1)
+            # Rings of height, place along, width and length, one above the other. One skin runs through them all and closes
+            # at both ends over a rounded edge.
+            a = ring(24,1)
             a = a*(np.abs(a)**4).sum(1,keepdims=True)**-.25
-            for (z,y,w,l),(top,v,p,q) in zip(rings,rings[1:]):
-                shell.loft(TRIM,coat if color=="paint" else color,0,0,a*[w/2,l/2]+[0,y],a*[p/2,q/2]+[0,v],z,top)
+            rows = np.array(rings,float)
+            rows = PchipInterpolator(range(len(rows)),rows)(np.linspace(0,len(rows)-1,1+3*(len(rows)-1)))
+            bow = np.linspace(0,np.pi/2,4)[1:]
+            for end,up in ((0,-1),(-1,1)):
+                r = min(.03,*rows[end,2:]/8)
+                rim = rows[end]+np.column_stack((up*r*np.sin(bow),0*bow,*[2*r*(np.cos(bow)-1)]*2))
+                rim = np.vstack((rim,rim[-1]*[1,1,.4,.4],rim[-1]*[1,1,0,0]))
+                rows = np.vstack((rows,rim) if up>0 else (rim[::-1],rows))
+            z,y,w,l = rows.T[:,:,None]
+            skin = np.stack((a[:,0]*w/2,y+a[:,1]*l/2,np.broadcast_to(z,(len(rows),len(a)))),2)
+            on = np.roll(skin,-1,1)
+            shell.smooth.append((len(shell.faces),len(shell.faces)+1,len(a)))
+            shell.faces.append((np.stack((skin[:-1],on[:-1],on[1:],skin[1:]),2).reshape(-1,4,3),TRIM,coat if color=="paint" else color,shell.dice))
         if shell.faces: pieces.append((shell.mesh(0),None,(i,max(1,len(coats)))))
     body = Blocks()
     for color,*box in rule.get("boxes",[]):
         body.box(*{"pane":(PANE,"#354249"),"lamp":(LAMP,LIGHT) if rule.get("speed",3) else (TRIM,"#cbc6b6")}.get(color,(TRIM,color)),*box)
-    for path in rule.get("tubes",[]): body.tube(TRIM,IRON,[(*p,.026) for p in path])
+    def bent(blocks,ink,path,n):
+        blocks.smooth.append((len(blocks.faces),len(blocks.faces)+1,n))
+        blocks.tube(TRIM,ink,path,n)
+    for path in rule.get("tubes",[]): bent(body,IRON,[(*p,.026) for p in path],8)
     if "hull" in rule:
         hull = np.array(rule["hull"])
         body.loft(TRIM,"#82412b",0,0,hull*.81,hull,-.22,.39)
@@ -228,7 +244,7 @@ def vehicles(rule):
         if r<=0: raise ValueError("Give a wheel as [x,y,positive radius] in metres")
         thick = tyre[0]/2 if tyre else .047*r
         hub,q = Blocks(),ring(32,r-thick)
-        hub.tube(TRIM,"#1b1a1b",[(0,*v,thick) for v in [*q,q[0]]])
+        bent(hub,"#1b1a1b",[(0,*v,thick) for v in [*q,q[0]]],10 if tyre else 6)
         if tyre:                                        # a fat tyre sits on a dished rim and not on spokes
             for e in (-1,1): hub.tube(TRIM,"#a7a8a6",[(0,0,0,r-1.6*thick),(e*.5*thick,0,0,r-1.6*thick),(e*.9*thick,0,0,.3*r),(e*.9*thick,0,0,.001)],20)
         hub.tube(TRIM,IRON,[(-.12*r,0,0,.11*r),(.12*r,0,0,.11*r)])
