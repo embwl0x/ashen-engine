@@ -174,7 +174,7 @@ def along(original, files, folder):
     for name, look in [*files.items()]:
         path = Path(name)
         if not look or path == original or not path.is_relative_to(home) or path.suffix == ".pyc" or not path.is_file(): continue
-        if takes.is_relative_to(home) and path.is_relative_to(takes) and ((top := path.relative_to(takes).parts[0]) in STAYS or TAKE.fullmatch(top) and (takes/top/"receipt.json").is_file()): continue
+        if takes.is_relative_to(home) and path.is_relative_to(takes) and ((top := path.relative_to(takes).parts[0]) in STAYS or TAKE.fullmatch(top) and "action" in read(takes/top/"receipt.json")): continue
         to = folder/path.relative_to(home)
         if to.exists(): continue
         to.parent.mkdir(parents=True, exist_ok=True)
