@@ -84,7 +84,40 @@ ROWS = dict(
     wax=row("smooth",.17,"#ffc275",relief=.08,through=.58,roughness=.32,contrast=.13),
     clay=row("cast",.27,"#a15437",relief=.32,wet=.86),
     frost=row("snow",.09,"#deeffb",crystal=.001,roughness=.42,through=.22),
-    oil=row("smooth",.43,"#403622",relief=.014,roughness=.08,contrast=.28))
+    oil=row("smooth",.43,"#403622",relief=.014,roughness=.08,contrast=.28),
+    # Colour, roughness and the spread of light and dark are measured from photographs where there are any.
+    asphalt=row("sand",.3,"#55534f",crystal=.005,roughness=.74,contrast=2.4,relief=.6,stain=.3,also="tarmac asfalt bitumen road pavement blacktop"),
+    gravel=row("litter",.22,"#85847a",crystal=.009,roughness=.6,relief=5,contrast=1.4,also="pebbles shingle grit rubble ballast"),
+    marble=row("smooth",1.2,colors=["#e9e6df","#cbc9c5","#777c84"],veins=.55,contrast=.2,roughness=.14,relief=.03,also="alabaster onyx quartz"),
+    slate=row("bed",1.2,"#535759","along",roughness=.5,contrast=.6,relief=1.1,cracks=.22,also="shale flagstone schist"),
+    mud=row("soil",1.6,"#4f3b2c",roughness=.6,wet=.45,contrast=.6,relief=2.5,drinks=.6,also="clay_soil muck mire swamp"),
+    terracotta=row("fired",.2,"#b0603c",roughness=.82,contrast=.5,relief=.25,drinks=.6,also="earthenware pottery ceramic pot"),
+    tile=row("smooth",1,"#dcd8cf","laid",unit=[.2,.2],joint=.004,mortar="#9b968c",roughness=.14,contrast=.2,relief=.04,also="porcelain mosaic"),
+    chalk=row("cast",.4,"#eeebe2",roughness=.95,contrast=.35,relief=.8,drinks=1,also="gypsum powder"),
+    steel=row("grain",.6,"#b4b8bc",metal=1,roughness=.3,contrast=.1,relief=.02,also="metal stainless titanium nickel"),
+    iron=row("cast",.4,"#6a645e",metal=.85,roughness=.55,contrast=.6,relief=.4,rust=.12,also="wrought pewter lead tin"),
+    gold=row("smooth",.3,"#ffd36b",metal=1,roughness=.2,contrast=.06,relief=.03,also="golden gilt"),
+    brass=row("smooth",.3,"#d9b465",metal=1,roughness=.3,contrast=.12,relief=.03,also="bronze"),
+    aluminium=row("sand",.3,"#d2d5d8",metal=1,roughness=.45,contrast=.5,relief=.02,also="aluminum alloy zinc silver"),
+    chrome=row("smooth",.3,"#e9edf0",metal=1,roughness=.04,contrast=0,relief=0,also="mirror polished_metal"),
+    plastic=row("smooth",.5,"#c8ccd0",roughness=.34,contrast=.02,relief=.01,also="acrylic vinyl resin nylon polymer"),
+    rubber=row("cast",.12,"#262626",roughness=.82,contrast=.4,relief=.2,also="tyre tire foam neoprene silicone"),
+    paper=row("cast",.06,"#ece8de",roughness=.92,contrast=.2,relief=.1,through=.25,drinks=1,also="cardboard card parchment book"),
+    linen=row("weave",.14,"#c6bca6",roughness=.9,contrast=1.4,through=.08,drinks=1,also="cotton canvas burlap hessian sacking flax"),
+    wool=row("weave",.22,"#a39a8c",roughness=1,contrast=2.4,relief=2,drinks=1,also="felt knit fleece tweed carpet rug"),
+    velvet=row("sand",.05,"#5a1730",roughness=.97,contrast=1.6,relief=.3,drinks=1,also="suede plush"),
+    silk=row("weave",.05,"#b8324a",roughness=.28,contrast=.4,relief=.1,through=.12,also="satin chiffon"),
+    denim=row("weave",.09,"#4a5e7e",roughness=.85,contrast=3.5,angle=45,drinks=1,also="jeans twill"),
+    bamboo=row("grain",.47,"#c8a45c","laid",unit=[.9,.045],joint=.002,roughness=.35,contrast=.8,mortar="#6a5128",drinks=.2,also="cane rattan wicker"),
+    oak=row("grain",.47,"#a47c52","laid",unit=[2.2,.12],joint=.002,roughness=.45,contrast=1.15,mortar="#3b2a1c",drinks=.3,also="timber planks parquet ash_wood"),
+    walnut=row("grain",.47,"#5b3c28","laid",unit=[2.4,.14],joint=.002,roughness=.36,contrast=1.6,mortar="#23160e",drinks=.3,also="mahogany teak ebony rosewood"),
+    straw=row("grain",.4,"#c5a257",roughness=.65,cracks=.4,contrast=2.6,relief=5,drinks=.8,also="thatch hay reed"))
+# What people call the older rows.
+for name,also in dict(earth="dirt soil ground",grass="turf lawn",snow="powder_snow",cloth="fabric textile",wood="lumber plank",
+                      stone="cobble masonry",rock="boulder cliff",rust="corroded",paint="painted enamel lacquer",
+                      plaster="stucco render drywall",concrete="cement",leather="hide",skin="flesh",sand="dune beach",
+                      leaf="leaves foliage",ice="glacier glass crystal",basalt="coal charcoal obsidian",bark="cork",wax="ivory soap candle",
+                      limestone="bone",oil="water liquid").items(): ROWS[name]["also"] = also
 DEFAULT = row() | dict(relief=1,contrast=1,metal=0,angle=0,range=0,cracks=0,veins=0,glow=0,
                        moss=0,wet=0,dust=0,rust=0,years=0,through=0,joint=.01,mortar="#847965",grout="concrete",
                        crystal=0,patina=0,stain=0,peel=0,frost=0,burn=0,rise=0,bleach=0,drinks=0)
@@ -102,8 +135,9 @@ def resolve(value):
     from .schema import Problem
     d = dict(like=value) if isinstance(value,str) else dict(value)
     name = d.pop("like",None)
-    if name and name not in ROWS: raise Problem("made.like",f"Unknown matter {name}. Try describe made or give piece and across")
+    if name and name not in ROWS: name = nearest(name)
     d = DEFAULT | ROWS.get(name,{}) | d
+    d.pop("also",None)
     if d["across"]<=0: raise Problem("made.across","Give the width in metres, such as 1.2")
     if "colors" in d:
         d.setdefault("color",d["colors"][0])
@@ -127,12 +161,40 @@ def resolve(value):
     return d
 
 
+def nearest(word):
+    """The row that comes nearest in meaning to a word that has none."""
+    from difflib import get_close_matches
+    known = {w.replace("_"," "):name for name,d in ROWS.items() for w in d.get("also","").split()} | {name:name for name in ROWS}
+    said = str(word).lower().replace("_"," ").replace("-"," ").strip()
+    # The last word names the stuff: white marble, mossy slate.
+    for w in (said,*reversed(said.split())):
+        for one in (w,w.removesuffix("s")):
+            if one in known: return known[one]
+    # A longer word that holds one we know, such as cobblestones.
+    if inside := [w for w in known if len(w)>3 and w in said]: return known[max(inside,key=len)]
+    for w in (said,*reversed(said.split())):
+        if near := get_close_matches(w,known,1,.82): return known[near[0]]
+    return "plaster"
+
+
+def guesses(value):
+    """The words in a material that had no row of their own, and the row each was drawn as."""
+    if isinstance(value,str): return {value:nearest(value)} if value not in ROWS else {}
+    if not isinstance(value,dict): return {}
+    return {k:v for key in ("like","mix") if key in value for k,v in guesses(value[key]).items()}
+
+
+# Filled as shots are built, and told with their answer.
+guessed = {}
+
+
 def rgb(c):
     return (np.array(list(bytes.fromhex(c[1:])))/255)**2.2
 
 
 def recipe(value,cover=0,wear=0):
     """The number of a material, the same in all processes of a command. Whatever is made with it hangs on that number."""
+    guessed.update(guesses(value))
     return hangs(numbered,json.dumps(value,sort_keys=True),cover,wear)
 
 

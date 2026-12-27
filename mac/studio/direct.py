@@ -12,7 +12,7 @@ import numpy as np
 from ashen_core import Mesh, Scene, Sun, triangles
 from .later import Later, Posed, finish
 from .live import ran
-from .scene import Shot, Surface, bulb, illuminate, world, glow, whole_view
+from .scene import Shot, Surface, bulb, illuminate, world, glow, whole_view, one_piece
 from .world import geometry, settle, Sparks
 from . import dynamics
 from .crew import each
@@ -226,6 +226,9 @@ class Stage:
         On solids, build=2 lands the last piece at 2 seconds. Or give {"from":0, "to":2, "beat":120} in beats per minute,
         or {"cues":[.5, 1, 2]}. breaks=3 breaks it at 3 seconds, or give {"at":3, "hit":(0, 0, 1)} with the hit in world
         metres. These work on text, swarms, groups and closed models too."""
+        if isinstance(shape, str):
+            from .ask import LIKE
+            if LIKE.get(shape) in dynamics.SHAPES+dynamics.RIGID: shape = LIKE[shape]        # a cube is a box
         key = name or f"item{len(self.meshes)}"
         if key in self.meshes:
             raise ValueError(f"Duplicate object name {key}")
@@ -258,6 +261,7 @@ class Stage:
                 self.drops[key] = path
         mat = Surface(color, roughness, metallic, grain, reflection, emission, tag,transmission,brush,thickness,made,top,wear,drinks)
         self.meshes[key] = mesh
+        if shape in ("box","sphere","cylinder","ring"): mat = one_piece(mat, mesh, scale)
         instance = self.scene.add(mesh, mat, pos, rot, scale, shadow)
         instance.__class__ = Placed
         instance.moving = drop is not None or isinstance(shape,str) and (shape in dynamics.SHAPES[1:] or shape=="sparks")
@@ -286,7 +290,7 @@ class Stage:
     ring = partialmethod(add, "ring")
 
     def land(self, kind="alps", *, name="land", **fields):
-        """Raise a range. Describe alps, coast, brook or falls for a row.
+        """Raise a range. Try hills, plain, valley, desert, canyon, island, alps, coast, brook or falls. Describe one for its row.
         Try {"like":"alps","snow":950} or scale=3600, relief=1800, angle=30 in metres and degrees.
         The survey reaches out from center=[0,0] in metres. Detail sets its fineness for every view.
         Give forms=[dict(at=[0,3500],height=1700,radius=2500)] or path of XY points. Bend roughens the sides and defaults to zero.
@@ -300,12 +304,12 @@ class Stage:
         Give fn(x,y) on arrays or picture for height. Ask land.at(x,y) for height, top (the water where there is any), slope, normal, soil, dampness and flow."""
         from .land import land
         if not self.sky and not self.climate: self.light(time=10)
-        made = fields.pop("made","rock")
+        made = fields.pop("made",None)
         mesh = land(kind,**fields)
         if self.view is self.opening and not self.scene.objects:
             self.camera(*mesh.outlook)
             self.outlook = self.view
-        self.add(mesh,name=name,made=made,roughness=.7)
+        self.add(mesh,name=name,made=made or mesh.made,roughness=.7)
         if mesh.sea is not None: self.scene.reflection_z = mesh.sea
         for one in mesh.falls: self.volume("falls",**one)
         return mesh

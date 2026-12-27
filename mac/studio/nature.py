@@ -356,8 +356,6 @@ def add_weather(scene, t, kind=None, amount=None, *, like=None, fall=None, size=
     rgb = _surface(row["color"]).linear_rgb() if isinstance(row["color"], str) else tuple(float(x) for x in row["color"])
     vel = tuple(float(x) for x in row["velocity"])
     pud = float(row["puddles"]) * min(1.35, max(amt, 0.) ** .8)
-    if pud > .05 and scene.reflection_z is None:
-        scene.reflection_z = 0.0
     _state(scene)["weather"] = dict(
         fall=max(0., fall_v), size=max(.0003, float(row["size"])), streak=max(0., float(row["streak"])),
         flutter=max(0., float(row["flutter"])), vel=vel, color=rgb, glow=max(0., float(row["glow"])),
@@ -677,6 +675,11 @@ def seen(scene, camera):
             if flash > .01 and len(lamps) < 64:
                 lamps.append(_glow((bdir[0] * 180., bdir[1] * 180., max(65., bdir[2] * 260.)), "#cfe2ff", 85000. * flash, 8.5, air=.08))
                 scene.lamps = lamps
+
+    if wx and wx["puddles"] > .05 and scene.reflection_z is None:
+        # Pools stand level with the floor, so one mirrored view shows what is in all of them. Rays find it in those higher up.
+        floor = next((o for o in scene.objects if getattr(o, "floor", False)), None)
+        if floor is not None: scene.reflection_z = float(floor.position[2]+(floor.mesh.positions @ floor.transform[2]).max())
 
     if snow_w > .05:
         _add_roof_snow_caps(scene, snow_w)

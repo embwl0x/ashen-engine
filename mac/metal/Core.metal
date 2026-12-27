@@ -514,21 +514,60 @@ kernel void coreFacing(const device CoreBind *bind [[buffer(0)]], const device C
 // A card carries five half widths, transmission, branching depth, lobes and veins.
 inline int leafCode(float z) { return int(round(z*16777216.f)); }
 inline float leafLight(float z) { return z>=.19f ? .38f : float((leafCode(z)>>15)&3)*.24f; }
+inline float leafSpan(int code, float t, float x) {
+    int i = min(5,int(6.f*t)), widths = (code&32767)<<3;
+    float span = mix(float((widths>>(3*i))&7),float((widths>>(3*i+3))&7),6.f*t-float(i))/7.f;
+    return (code&524288)!=0 ? span*(.92f+.19f*cos(32.f*t+.6f*x)) : span;
+}
+// Across a leaf, along it, and how far inside its edge. A card shows the leaves of the shoot it stands for.
 inline float3 blade(float3 f) {
     int code = leafCode(f.z), depth = (code>>17)&3;
     float x = f.x, y = f.y;
     if (depth==3) y -= 2.f*floor(y*.5f+.1f);
-    if (depth==2) {
+    if (depth==1) {
         float edge = .88f-.48f*y*y+.13f*sin(21.f*y+3.f*x)+.09f*sin(39.f*y-4.f*x);
         float holes = sin(35.f*x+21.f*y+3.f*sin(13.f*y))*sin(54.f*y-13.f*x+3.f*sin(9.f*x));
         return float3(x,y,edge-abs(x)+.37f*holes);
     }
+    if (depth==2 && (code&32767)==9947) {
+        // A bough of needles, told by their widths: they stand off the wood on both sides, leaning to the tip, each
+        // as long as it happens to be and all shorter toward the end. Two sheets lean differently, so no comb shows.
+        float side = x<0.f ? -1.f : 1.f, off = abs(x);
+        float2 u = float2(8.f,10.5f)*y-float2(2.4f,4.8f)*off+.5f*side+float2(0.f,.37f);
+        float2 pick = fract(floor(u)*float2(.618f,.755f)+float2(.27f,.41f)*side);
+        float2 reach = (.5f+.5f*pick)*(1.f-.6f*y*y)*smoothstep(0.f,.16f,y+.06f);
+        float2 here = min(reach-off,.24f+.16f*fract(pick*7.f)-abs(fract(u)-.5f));
+        int k = here.y>here.x ? 1 : 0;
+        float wood = .08f*(1.f-y)-off;
+        return float3((fract(u[k])-.5f)*2.6f,here[k]>wood ? off/max(reach[k],.01f) : y,max(here[k],wood));
+    }
+    if (depth==2) {
+        // A shoot is about nine leaves long and three broad. Four sheets of them lie over each other, each leaf turned
+        // out from the wood, fewer toward the rim.
+        float3 best = float3(0.f,0.f,-1.f);
+        for (int k=0; k<4; ++k) {
+            float lean = float(k)*1.7f+.4f;
+            float2 q = float2(1.45f*x,9.f*y)+float2(3.7f*float(k),5.3f*float(k));
+            q = float2(cos(lean)*q.x-sin(lean)*q.y,sin(lean)*q.x+cos(lean)*q.y);
+            float2 cell = floor(q), at = q-cell-.5f;
+            float pick = fract(sin(dot(cell,float2(12.99f,78.23f))+float(k))*437.58f), other = fract(pick*57.31f);
+            // Where the leaf is on the shoot decides whether it is there and which way it points.
+            float2 mid = cell+.5f;
+            mid = float2(cos(lean)*mid.x+sin(lean)*mid.y,cos(lean)*mid.y-sin(lean)*mid.x)-float2(3.7f*float(k),5.3f*float(k));
+            float rim = mid.x*mid.x*.55f+(mid.y*.111f-.47f)*(mid.y*.111f-.47f)*3.9f;
+            if (pick>1.25f-1.2f*rim*rim) continue;
+            float turn = (mid.x>0.f ? -1.f : 1.f)*(.1f+1.9f*other)+lean;
+            float2 l = float2(cos(turn)*at.x+sin(turn)*at.y,cos(turn)*at.y-sin(turn)*at.x);
+            float t = l.y+.5f, over = l.x/(.36f+.06f*other);
+            if (t<=0.f || t>=1.f) continue;
+            float inside = leafSpan(code,t,over)-abs(over);
+            if (inside>0.f) return float3(over,t,inside);
+        }
+        return best;
+    }
     float t = saturate((y-.07f)*1.07527f);
     x += .065f*sin(6.283f*t);
-    int i = min(5,int(6.f*t)), widths = (code&32767)<<3;
-    float span = mix(float((widths>>(3*i))&7),float((widths>>(3*i+3))&7),6.f*t-float(i))/7.f;
-    if ((code&524288)!=0) span *= .92f+.19f*cos(32.f*t+.6f*x);
-    span -= .027f*abs(2.f*fract(24.f*t+.29f*x)-1.f);
+    float span = leafSpan(code,t,x)-.027f*abs(2.f*fract(24.f*t+.29f*x)-1.f);
     return float3(x,t,max(.044f*(1.f-y),span)-abs(x));
 }
 
@@ -3608,6 +3647,7 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
     float salt = saturate(coat2.z*(.8f+pit+.31f*up));
     float patina = max(coat2.y,age.x*age.z);
     float scale = 0.f, tuft = 0.f;
+    float3 cushion = float3(0.f);
     color *= max(.08f,1.f+.76f*die-.24f*rim-.61f*crack-.24f*max(depth,0.f));
     color = mix(color,mortar.xyz*(.68f+.47f*field-.23f*depth),gap);
     if (finish.w+patina+coat2.x>0.f) {
@@ -3631,7 +3671,12 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
     if (moss>0.f) {
         tuft = bed(q*53.f,px*53.f)+.59f*bed(q*224.f,px*224.f);
         moss *= (1.f-age.x)*smoothstep(.76f,1.07f,field+.19f*depth+.63f*gap+age.z+.48f*up+.22f*wet+.32f*tuft+1.12f*bed(q*9.f,px*9.f));
-        color = mix(color,float3(.052f,.081f,.012f)*max(.12f,.91f+field+1.12f*tuft),moss);
+        // Moss stands on what it covers: cushions a centimetre across, dark between and yellow at their tips.
+        float4 broad = bedSlope(q*83.f,px*83.f), small = bedSlope(q*197.f,px*197.f);
+        float clump = broad.x+.5f*small.x;
+        cushion = (broad.yzw*(.0065f*83.f)+small.yzw*(.0065f*.5f*197.f))*moss;
+        float3 green = mix(float3(.052f,.081f,.012f),float3(.115f,.14f,.021f),smoothstep(.05f,.45f,clump));
+        color = mix(color,green*max(.12f,.91f+field+1.12f*tuft+.9f*min(clump,0.f)),moss);
     }
     color = mix(color*(1.f-.52f*wet)*(1.f-.53f*age.x*age.z),float3(.184f,.46f,.398f)*(.89f+field+.27f*depth),patina);
     color = mix(color,float3(.72f,.64f,.48f),coat2.w*saturate(.49f+.51f*up-pit));
@@ -3641,7 +3686,7 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
     m.rough = mix(mix(clamp(rough+.29f*(gap+rust+dust),.055f,1.f),.09f,wet),.88f,max(moss,patina));
     m.metal = age.x*(1.f-rust)*(1.f-gap)*(1.f-patina);
     m.depth = depth+rim;
-    m.slope = tilt*2.f*mean.w+slope(.0026f*moss*(1.f+tuft)-.009f*scale-unit.z*(.23f*rim+.07f*gap));
+    m.slope = tilt*2.f*mean.w*(1.f-.7f*moss)+float2(dot(cushion,qx),dot(cushion,qy))+slope(.0045f*moss-.009f*scale-unit.z*(.23f*rim+.07f*gap));
     return m;
 }
 
@@ -3696,7 +3741,9 @@ inline float joint(float3 p) {
     return .5f*(sqrt(second)-sqrt(first)) + .05f*(1.f-smoothstep(0.f,.3f,sqrt(third)-sqrt(first)));
 }
 inline Matter outcrop(Matter m, float3 p, float span, float3 dye, float area, float radius, float up) {
-    float soil = saturate(radius-1.f);
+    // Bare ground has no tufts or hay to mottle it, and keeps an even colour.
+    float grows = radius>3.f ? .15f : 1.f;
+    float soil = saturate(radius-(radius>3.f ? 4.f : 1.f));
     float3 x = dfdx(p), y = dfdy(p);
     float3 strata = float3(p.xy,p.z+.17f*p.x-.07f*p.y);
     float fold = bed(strata*float3(.001f,.001f,.004f),span*.004f);
@@ -3730,16 +3777,18 @@ inline Matter outcrop(Matter m, float3 p, float span, float3 dye, float area, fl
     // Snow lies or it does not. What was a haze between the two is how likely it is.
     float torn = ragged(float3(strata.xy,strata.z*1.8f),span);
     snow = smoothstep(.36f,.64f,snow+.62f*torn*smoothstep(0.f,.3f,snow));
-    float stain = .86f+.42f*fold+.35f*band+.27f*seam+.47f*grit.x+.3f*torn*(1.f-soil);
+    float stain = .86f+(.42f*fold+.35f*band+.27f*seam+.47f*grit.x+.3f*torn*(1.f-soil))*mix(1.f,grows,soil);
     float face = max(.14f,1.f+.51f*flakes+.76f*shelf-.65f*split);
     float turf = bed(p*7.f,span*7.f)+bed(p*39.f,span*39.f);
     float hay = bed(p*.067f,span*.067f)+bed(p*.016f,span*.016f);
-    float field = max(.18f,.98f+.81f*flakes+.71f*turf+.53f*hay);
+    float field = max(.18f,.98f+(.81f*flakes+.71f*turf+.53f*hay)*grows);
     m.rough = mix(m.rough,.86f+.12f*turf,soil);
     m.color = mix(dye*max(.19f,stain)*mix(face,field,soil)*(.32f+2.7f*m.color),
                   float3(.72f,.82f,.99f)*(.85f+.38f*seam+.22f*band+.19f*grit.x),snow);
     m.slope = mix(m.slope+float2(dot(x,g),dot(y,g))*.58f+clamp(slope(relief),-span,span),
                   slope(turf)*.009f+slope(flakes)*.065f,soil)*(1.f-.78f*snow);
+    // Wind draws bare sand into ripples.
+    if (grows<1.f) m.slope += slope(.011f*sin(14.f*dot(p.xy,float2(.9f,.43f))+7.f*bed(p*.8f,span*.8f))*fades(span*3.f))*soil*(1.f-snow);
     return m;
 }
 
@@ -3817,7 +3866,9 @@ inline Matter deposits(Matter m, float3 p, float span, float3 dye, float area, f
         m.color = mix(m.color*(1.f-.42f*wet),float3(.046f,.098f,.113f),.72f*film);
         m.rough *= 1.f-.4f*wet-.34f*film;
         float lace = bed(p*68.f+float3(0,0,time*2.f),span*68.f)+.65f*grit;
-        float foam = (1.f-smoothstep(.001f,.011f,abs(lip-.002f)))*smoothstep(-.24f,.21f,lace);
+        // The line of froth is a centimetre wide. From far off a pixel holds only its share of it.
+        float wide = max(.011f,span);
+        float foam = (1.f-smoothstep(.001f,wide,abs(lip-.002f)))*(.012f/(wide+.001f))*smoothstep(-.24f,.21f,lace);
         m.color = mix(m.color,float3(.72f,.78f,.76f)*(.78f+grit),foam);
         m.slope += float2(dfdx(film),dfdy(film))*.0017f;
     }
@@ -4156,7 +4207,8 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float coverage = max(1.f,view.shutter.w);
     float footprint = sqrt(max(dot(px,px),dot(py,py))/coverage);
 #if !ASHEN_SOLID
-    if (mirrorMode < 0.f && (p.z < view.eyeAndPlane.w + .002f || (in.reflection > 0.f && in.lies > .5f)))
+    // The mirrored picture reaches a little under the water, or the sky shows along every shore in it.
+    if (mirrorMode < 0.f && (p.z < view.eyeAndPlane.w + .002f - 2.f*(abs(px.z)+abs(py.z)) || (in.reflection > 0.f && in.lies > .5f)))
         discard_fragment();
 #endif
     float3 n = normalize(in.normal);
@@ -4327,7 +4379,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         if (dot(n,v)<0.f) n = -n;
         roughness = (n.z>0.f ? .44f : .71f)*(1.f-.58f*data.w);
         if (in.finish.z < .19f) {
-            if (((leafCode(in.finish.z)>>17)&3)==2) {
+            if (((leafCode(in.finish.z)>>17)&3)==1) {
                 base *= .64f+.29f*in.finish.y+.11f*abs(in.finish.x)+.67f*bed(in.local*18.f,footprint*18.f);
                 roughness = .86f;
             } else {
@@ -4348,6 +4400,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
                 float span = min(.12f,footprint/width)*(1.f-smoothstep(.035f,.35f,width));
                 n = reliefNormal(n,px,py,slope(curve)*span*.85f);
                 roughness = clamp(roughness+.16f*fleck+.33f*smoothstep(.015f,.2f,width),.31f,.93f);
+                if (((leafCode(in.finish.z)>>17)&3)==2) roughness = .86f;     // leaves on a card do not shine as one
             }
         }
     } else if (in.finish.z>=32.f || (in.finish.z>.45f && in.finish.z<.55f) || (in.finish.z>.6f && in.finish.z<.99f)) {

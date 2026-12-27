@@ -1809,6 +1809,7 @@ struct CoreRenderer {
         if (records || !count) {
             plants = metal = coated = glass = sharp = false;
             wet = 0;
+            const bool rain = view[natureCount] > 0 && view[natureCount-10] > .05f; // wet, in the climate
             for (NSUInteger i = 0; i < count; ++i) {
                 const float *o = records + recordFloats*i;
                 plants |= o[30] == -22.f;
@@ -1816,7 +1817,9 @@ struct CoreRenderer {
                 metal |= (o[29] > .3f && o[28] < .85f && o[30] > -.5f) || clears(o[27]); // or glass
                 sharp |= (o[29] > .3f && o[28] < .1f && o[30] > -.5f) || clears(o[27]); // shows in film what mirrors show
                 wet += o[15] > 0 && !(casts[i] & Untraced);
-                coated |= o[15] > 0 && (!reflected || rises(*order[i], o, view[12*4+3]));
+                // Rain leaves pools on ground that holds them, and a pool mirrors as a coat does.
+                const bool pools = rain && o[31] > 1.02f && o[19] <= 0;
+                coated |= (o[15] > 0 || pools) && (!reflected || rises(*order[i], o, view[12*4+3]));
                 if (const Paint *paint = order[i]->shared().paint) { // a model or a picture brings its own finish
                     const float *of = static_cast<const PaintRecord *>(paint->record.contents)->numbers;
                     metal |= of[5] > .3f && of[4] < .85f;
