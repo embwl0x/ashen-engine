@@ -317,6 +317,9 @@ def run(action, params, *args, **how):
 
 
 def watched(action, params, *args, **how):
+    if args and args[0] or how.get("script"):                               # what a shot reads beside itself comes along with its take
+        from .reel import Home
+        with Home(): return act(action, params, *args, **how)
     if action not in ("sculpt", "bring", "watch") or not isinstance(params, dict):
         return act(action, params, *args, **how)
     what = next((params[k] for k in ("sculpture", "model", "picture", "movie") if isinstance(params.get(k), str)), None)

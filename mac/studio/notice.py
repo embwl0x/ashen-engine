@@ -791,7 +791,7 @@ def said(shot, parts, seen, see, called, every):
                     ground = called[f["on"]]
                     tell(f"{name} is under {ground} {when}, out of anybody's sight.", f"Raise {name} by {f['off']:.1f} m, or ask {ground}.at(x, y) for the height to stand it on.")
                 elif kind == "stuck":
-                    f, lot = max(facts, key=lambda f: f["share"]), key[2][len(key[1])+1:].split(".")
+                    f, lot = max(facts, key=lambda f: f["share"]), (key[2] or "")[len(key[1])+1:].split(".")
                     on, much, among = called[f["on"]], f"{100*f['share']:.0f}%", next((g for g in held if g[0] == f["on"] and not f["read"]), None)
                     to = f"by {f['way']}" if any(f["way"]) else "to a place that is free"
                     if key in told:

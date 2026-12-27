@@ -16,7 +16,7 @@ from ashen_core import Renderer
 from .crew import Work
 from .once import LIES, STORE, hangs, stamp, trail
 from .quality import resolve
-from .shared import ENGINE, ROOT, long, read, short
+from .shared import ENGINE, ROOT, copy, long, read, short
 from .titles import over, title
 
 MADE = tuple(os.path.realpath(p)+os.sep for p in (ROOT/".build"/"brought", STORE, LIES.with_name(f"ashen-clay-{os.getuid()}"), LIES, ready.KEPT))      # what Ashen made of a figure, a sculpture or its own code and can make again
@@ -137,6 +137,23 @@ def stands(note, folder):
 
 def unchanged(files, folder):
     return all(mark(long(p, folder)) == m for p, m in files.items() if not long(p, folder).startswith(MADE))
+
+
+def along(original, files, folder):
+    """Bring the files a shot read beside itself, to the same places in the folder of its take. Gives what the programs among
+    them hash to, or None where there is nothing to bring."""
+    from . import live
+    home, takes, ran = original.parent, ROOT/"takes", None
+    for name, look in [*files.items()]:
+        path = Path(name)
+        if not look or path == original or not path.is_relative_to(home) or path.suffix == ".pyc" or not path.is_file(): continue
+        if takes.is_relative_to(home) and path.is_relative_to(takes) and path.parent != takes: continue       # figures and other takes are there anyway
+        to = folder/path.relative_to(home)
+        if to.exists(): continue
+        to.parent.mkdir(parents=True, exist_ok=True)
+        copy(path, to)
+        ran = [*(ran or ()), *(sha256(text).hexdigest() for text in [to.read_bytes()] if path.suffix == ".py" and live.allowed(text, live.opened(path)[1]))]
+    return ran
 
 
 # The frames.

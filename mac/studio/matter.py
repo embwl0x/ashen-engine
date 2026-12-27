@@ -393,8 +393,8 @@ def palette(numbers):
 def mirrors(mat):
     """Whether what a thing is made of shows its surroundings: 1 as metal does, 3 when it is polished too."""
     i,found = getattr(mat,"matter",0)-32,0
-    while i>0:
-        d,i,_ = recipes[i]
+    if i<=0: return 0
+    for d,*_ in (recipes[k] for k in (i,recipes[i][1]) if k):             # it and what lies over it, as the shader has them
         if max(d["metal"],mat.metallic)>.3:
             rough = mat.roughness-.55+(d["roughness"] if "roughness" in d else float(source(d["piece"])[1][17,32,0]))
             found |= (rough<.85)+2*(rough<.1)

@@ -2,6 +2,7 @@
 
 From a point on the surface of a thing one looks straight out. Whoever sees the back of a wall there is inside of what the
 wall belongs to, and that point can never be seen."""
+from hashlib import blake2b
 from weakref import WeakKeyDictionary
 
 import numpy as np
@@ -146,7 +147,7 @@ def stuck(one, others, reach, found, covered=None):
     round_it = (reach[0] <= p.max(0)+FAR).all(1) & (reach[1] >= p.min(0)-FAR).all(1)
     near = [k for k in np.flatnonzero(round_it) if others[k] is not one]
     others, reach = [others[k] for k in near], [r[near] for r in reach]
-    stands = lambda o: (id(o.mesh), o.records.tobytes() if hasattr(o, "records") else (np.asarray(o.transform).tobytes(), np.asarray(o.position).tobytes()))
+    stands = lambda o: (id(o.mesh), blake2b(o.records[:, :12].tobytes(), digest_size=16).digest() if hasattr(o, "records") else (np.asarray(o.transform).tobytes(), np.asarray(o.position).tobytes()))
     key, told = (front, stands(one), *map(stands, others)), _told.setdefault(one.mesh, {})
     if key not in told:
         if len(told) > 500:

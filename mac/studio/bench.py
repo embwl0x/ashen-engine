@@ -556,7 +556,7 @@ def prepared(ready, ask, work):
     """Make the source and the take in this folder."""
     from .agent import TAKES, digest, save
     from .quality import OPTIONS
-    from .reel import Home
+    from .reel import Home, along
     from .render import render
     ready.find(ask)
     with ready.home: shot, at, _ = ready.open({**ask, "view": None})
@@ -580,7 +580,8 @@ def prepared(ready, ask, work):
         fresh.name = file.stem
         look = {k: v for k, v in ready.look.items() if k in OPTIONS and k != "codec"}
         take = render(fresh, "preview", {**look, "at": min(at, fresh.data["duration"]), "size": "hd"}, sha[:20] if python else digest(scene), aside=work)["take"]
-    if python and beside(original, ready.home.files | home.files, work/take):
+    parts = along(original, ready.home.files | home.files, work/take) if python else None
+    if parts is not None:
         # Keep the editable copy beside the same files as the take's own shot.py.
         copy = free(work/take/file.name)
         os.link(work/"source", copy)
@@ -588,20 +589,7 @@ def prepared(ready, ask, work):
     receipt = work/take/"receipt.json"
     receipt.write_text(receipt.read_text().replace(json.dumps(str(work/take))[1:-1], json.dumps(str(TAKES/take))[1:-1]))
     if not python: save(scene)
-    return {"take": str(TAKES/take), "file": str(file), "sha": sha}
-
-
-def beside(original, files, folder):
-    """Keep just the files the shot read beside itself, in the same places."""
-    kept = False
-    for name, look in files.items():
-        path = Path(name)
-        if not look or path == original or not path.is_relative_to(original.parent) or path.suffix == ".pyc" or not path.is_file(): continue
-        to = folder/path.relative_to(original.parent)
-        to.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("rb") as src, to.open("xb") as dst: shutil.copyfileobj(src, dst)
-        kept = True
-    return kept
+    return {"take": str(TAKES/take), "file": str(file), "ran": [sha, *(parts or ())]}
 
 
 def free(file):
@@ -626,6 +614,5 @@ def settle(note, work):
     elif not take.is_dir(): raise ValueError("This take was thrown away after it was made")
     for one in (file, take/"shot.py"):
         with suppress(OSError):
-            text, place = live.opened(one)
-            if one.suffix == ".py" and sha256(text).hexdigest() == said["sha"]: live.allow(text, place)      # it is what ran here, with other numbers in one table
+            if one.suffix == ".py": live.moved(one, said["ran"])              # it is what ran here, with other numbers in one table
     return {k: said[k] for k in ("take", "file")}

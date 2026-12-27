@@ -102,7 +102,7 @@ static_assert(sizeof(PaintRecord) == 112);
 
 // Pictures taken all round a figure. CoreWorn, CoreSeen and CoreWear in Core.metal.
 constexpr int wornMost = 44, wornSteps = 12;
-struct Worn { std::vector<Texture> pictures; Buffer record; float reach = 0; }; // reach: how wide the light along its outline is, in metres of its own
+struct Worn { std::vector<Texture> pictures; Buffer record; float reach = 0; bool glows = false; }; // reach: how wide the light along its outline is, in metres of its own
 struct WornRecord { MTLResourceID pictures[wornMost]; float from[wornMost][4], even[(wornMost+3)*wornSteps][4]; int rings[4]; };
 struct Wear { uint64_t set, seen, bind, bones, tone, spare; float middle[2][4]; int kind[4]; };
 static_assert(sizeof(WornRecord) == 8*wornMost + 16*wornMost*(1+wornSteps) + 48*wornSteps + 16 && sizeof(Wear) == 96);
@@ -1010,7 +1010,8 @@ struct CoreRenderer {
         std::memcpy(record.from, from, count*sizeof(record.from[0]));
         std::memcpy(record.even, even, (count+(rings[1] ? 3 : 0))*wornSteps*sizeof(record.even[0]));
         std::memcpy(record.rings, rings, sizeof(record.rings));
-        if (rings[1]) worn->reach = 2.4f*1e-6f*std::max(1, rings[2]);
+        worn->reach = 2.4f*1e-6f*std::max(1, rings[2]);
+        worn->glows = rings[1];
         Filled filled;
         for (int k = 0; k < count; ++k) {
             const NSUInteger w = sizes[2*k], h = sizes[2*k+1];
@@ -1787,9 +1788,13 @@ struct CoreRenderer {
     // How far the figures that wear pictures reach from their outline, for the light along it.
     void drawOutline(Command cmd, const float *view) {
         float reach = 0;
-        for (const Run &run : drawn) if (const Worn *worn = run.mesh->shared().worn; worn && worn->reach > 0) {
+        bool sheer = false;
+        std::vector<Run> figures;
+        for (const Run &run : drawn) if (const auto &one = run.mesh->shared(); one.worn && (one.worn->glows || one.sheer)) { // thin cloth asks what stands under it, also where no light runs along
             const float *row = &pose[run.first].place[0]; // a scaled figure has a wider one
-            reach = std::max(reach, worn->reach*std::sqrt(row[0]*row[0] + row[4]*row[4] + row[8]*row[8]));
+            reach = std::max(reach, one.worn->reach*std::sqrt(row[0]*row[0] + row[4]*row[4] + row[8]*row[8]));
+            sheer = sheer || one.sheer;
+            figures.push_back(run);
         }
         outlined = reach > 0;
         if (!outlined) return;
@@ -1800,9 +1805,6 @@ struct CoreRenderer {
             standing = pipeline(@"coreGeometry", nil, MTLPixelFormatInvalid, 1);
             uncovered = pipeline(@"coreUncovered", nil, MTLPixelFormatInvalid, 1);
         }
-        bool sheer = false;
-        std::vector<Run> figures;
-        for (const Run &run : drawn) if (const Worn *worn = run.mesh->shared().worn; worn && worn->reach > 0) { figures.push_back(run); sheer = sheer || run.mesh->shared().sheer; }
         if (sheer && !underDepth) underDepth = texture(depthFormat, width, height);
         Buffer from = viewed(view);
         for (int under = 0; under < (sheer ? 2 : 1); ++under) { // once more without thin cloth

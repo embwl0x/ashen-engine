@@ -157,7 +157,7 @@ def lettering(b,spec,path,lo,h,spacing,r,pixel,number):
                 letters = solid(text,**how,bevel=0,depth=.04)
             except Unwritten as problem:                                     # one sign nobody can write is no reason to have no town
                 blank(str(problem))
-                words = False
+                words,spec = False,{**spec,"back":spec.get("back") or "#1c1a19"}
         far = text and not words
         if back:=spec.get("back"):
             color = back[(k+number)%len(back)] if isinstance(back,list) else back

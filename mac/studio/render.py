@@ -23,7 +23,7 @@ from . import lean, sound
 from .direct import Script
 from .flatten import material_row
 from .lens import walk
-from .live import Live, allow, opened
+from .live import Live, allow, moved, opened
 from .machine import Machine
 from .scene import Shot, framing
 from .schema import Problem
@@ -861,6 +861,9 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
             report["framing"] = draw.framed[at]
             report["at"] = at
             report["luma_5_50_95"] = levels(pixels)
+    if isinstance(shot, Script) and shot.file and not aside:
+        from .reel import Home, along
+        if Home.now and (ran := along(shot.file, Home.now.files, directory)): moved(directory/"shot.py", ran)
     report.update(file=str(dest), take=directory.name, machine=machine.told(), elapsed=round(perf_counter()-start, 3))
     receipt = directory/"receipt.json"
     receipt.write_text(json.dumps(report, indent=2)+"\n")

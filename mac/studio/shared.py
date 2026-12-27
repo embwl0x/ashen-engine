@@ -56,6 +56,14 @@ def put(path, what, **how):
             what.save(new, **how)
 
 
+def copy(path, to):
+    """A copy that takes no room of its own where the disk can do that."""
+    if sys.platform == "darwin":
+        import ctypes
+        if ctypes.CDLL(None).clonefile(os.fsencode(Path(path).resolve()), os.fsencode(to), 0) == 0: return
+    Path(path).copy(to)
+
+
 def read(path):
     """JSON that Ashen can make again. What is missing or broken counts as empty."""
     try:
