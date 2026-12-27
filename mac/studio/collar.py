@@ -169,6 +169,7 @@ def leaf(pictures, views, c, tell=lambda *a: None):
                     out.append(L[n].says(q*[f, 1, 1]+mid+(0 if held is None else held[i]), blur, False))
         return out
     first = lambda *k: np.r_[1.2, 3.4, 2.5, k, .1, -.2, -3.8, 2., .3, -3.8, 0, 0]; wide = c.far[18]; before = c.mid[1]-c.far[36]
-    tries = [first(x, y, z) for x in np.arange(wide-.9, wide+2.2, .4) for y in np.arange(before-1.5, c.mid[1]+1, .5) for z in np.arange(c.edge[180]-3, c.edge[0]+.5, .5)]; p0 = max(tries, key=lambda p: np.mean([o.mean() for o in says(p, .35)])); x = np.r_[p0, np.zeros(3*len(some))]; hold = np.array([.7, .5, .7, .6, .6, .6, 4.8, 2.4, 2.4, 3, 1.8, 1.8])
+    # its corner in front lies between a leaf's height under the back of the collar and just over the front of it. In one that rises steeply the first of these is the higher one
+    tries = [first(x, y, z) for x in np.arange(wide-.9, wide+2.2, .4) for y in np.arange(before-1.5, c.mid[1]+1, .5) for z in np.arange(*sorted((c.edge[180]-3, c.edge[0]+.5)), .5)]; p0 = max(tries, key=lambda p: np.mean([o.mean() for o in says(p, .35)])); x = np.r_[p0, np.zeros(3*len(some))]; hold = np.array([.7, .5, .7, .6, .6, .6, 4.8, 2.4, 2.4, 3, 1.8, 1.8])
     for blur in blurs: x = least_squares(lambda x: np.r_[np.concatenate([1-o for o in says(x[:14], blur, x[14:].reshape(-1, 3))]), (x[:12]-p0[:12])*hold, 4*x[12:14], 14*x[14:]], x, max_nfev=25, x_scale=np.r_[np.full(12, .2), .1, .1, np.full(3*len(some), .05)]).x
     good = float(np.mean([o.mean() for o in says(x[:14], .1, x[14:].reshape(-1, 3))])); a, k, b, t = x[:12].reshape(4, 3); tell("a collar that stands", round(good, 2), "ridge", a.round(1), "corner", k.round(1), "edge", b.round(1), "fold", t.round(1)); return (a, k, b, t, x[12:14]) if good > .45 else None
