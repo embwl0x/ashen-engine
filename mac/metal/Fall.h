@@ -99,7 +99,7 @@ CALL fall(SHEET) {
     at[new_+2*n+i]=best;
     int pile=best<0 ? 0 : beside[3*i+2][2]-beside[3*best+2][2];
     if (pile) {
-        // A collar lies on what it is folded over and a later turn on the ones before, whichever way they met.
+        // A collar lies on what it is folded over, whichever way they met.
         int s=at[was+i], t=at[was+best];
         if (s<0) s=at[was+n+i];
         if (t<0) t=at[was+n+best];

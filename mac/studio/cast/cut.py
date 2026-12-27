@@ -918,7 +918,7 @@ def tailor(w,b,j,head,names):
         far = np.r_[0,np.linalg.norm(np.diff(lay(way,over+.5*legs*thick,plain,0),axis=0),axis=2).mean(1).cumsum()]
         m,n = (max(6,round(l/PITCH)+1) for l in (far[-1],way[:,3].max()))
         t,u = np.linspace(0,far[-1],m),np.linspace(0,1,n)
-        way,over,turn = np.stack([np.interp(t,far,k) for k in way.T],1),np.interp(t,far,over),np.interp(t,far,turn)
+        way,over = np.stack([np.interp(t,far,k) for k in way.T],1),np.interp(t,far,over)
         p = lay(way,over,*section(way,u))
         # Where it goes round it may be tucked in or sewn on. Its ends hang free.
         pin = np.zeros((m,n))
@@ -927,13 +927,12 @@ def tailor(w,b,j,head,names):
         pin[np.ix_(around_,held)] = .1
         held = np.unique((0,*held,n-1))
         flat = xyz(*np.broadcast_arrays((u-.5)*way[:,3:],t[:,None],0.))
-        pile = np.minimum((u*legs).astype(int),legs-1)+legs*np.rint(turn)[:,None]
         weft = np.repeat(way[:,3:]/(n-1),n-1,1)
         # It is pulled snug.
         warp = np.full((m-1,n),.92*far[-1]/(m-1))
         # The right side of the last lap is the one that shows.
-        if legs%2<1: p,flat,pile,pin,warp,held = *(x[:,::-1] for x in (p,flat,pile,pin,warp)),n-1-held[::-1]
-        cut_panel(p,weft,warp,None,dict(q,_flat=flat.reshape(-1,3),_pile=pile,_round=np.where(p==p[:,-1:] if legs%2 else p==p[:,:1],middle+[0,0,1]*(p-middle),p),_sides=(0,-1),seams=0),np.zeros((m,n)),pin,False,keep=lambda every:(thin(every,0,m-1),thin(every,*held)))
+        if legs%2<1: p,flat,pin,warp,held = *(x[:,::-1] for x in (p,flat,pin,warp)),n-1-held[::-1]
+        cut_panel(p,weft,warp,None,dict(q,_flat=flat.reshape(-1,3),_round=np.where(p==p[:,-1:] if legs%2 else p==p[:,:1],middle+[0,0,1]*(p-middle),p),_sides=(0,-1),seams=0),np.zeros((m,n)),pin,False,keep=lambda every:(thin(every,0,m-1),thin(every,*held)))
         laid.append((0,p.reshape(-1,3)))
 
     skull = anchors["head"][0]

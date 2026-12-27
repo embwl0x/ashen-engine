@@ -375,7 +375,7 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
         laid[met] = p[0]
         # Two places of one cloth meet when they are far apart on the table, however close it was laid.
         for (*_,q,_,_,_),e in zip(parts,ends):
-            if q.get("_pile") is None: continue
+            if "wound" not in q and "_pile" not in q: continue
             here = slice(*np.searchsorted(met,(e-q["_faced"][:,:,0].size,e)))
             if "wound" in q:
                 flat = q["_flat"]*.01
