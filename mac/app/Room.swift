@@ -365,7 +365,7 @@ final class Room: NSView, NSMenuItemValidation {
 
     /// Use an Ashen that is here already, and first bring it up to date.
     private func adopt(_ folder: String) {
-        if Engine.isCurrent(folder) { use(folder); return }
+        if Engine.isCurrent(folder) { use(folder); if looks.step != nil { done(nil) }; return }
         looks.step = .engine
         card()
         adopts = Folder.main(of: folder); renews = true
@@ -437,7 +437,9 @@ final class Room: NSView, NSMenuItemValidation {
     func lookForUpdate() {
         guard looks.step == nil, fresh == nil, !unasked, !looks.settling, pointed == nil, bench == nil else { return }
         Update.look { [weak self] found in
-            guard let self, self.looks.step == nil, self.pointed == nil, self.bench == nil, case .newer(let newest) = found else { return }
+            guard let self, self.looks.step == nil, self.pointed == nil, self.bench == nil else { return }
+            if case .same = found, let one = Folder.unanswered { self.question(one); return }
+            guard case .newer(let newest) = found else { return }
             self.looks.release = newest
             if Update.isSilent { self.updateQuietly() } else { self.looks.step = .news; self.card() }
         }
@@ -450,7 +452,10 @@ final class Room: NSView, NSMenuItemValidation {
             guard let self, self.looks.step == nil else { return }
             switch found {
             case .newer(let newest): self.looks.release = newest; self.looks.step = .news
-            case .same: self.looks.release = Engine.newest; self.looks.step = .done(nil)
+            case .same:
+                self.spared = nil
+                if self.isWanted { self.proceed() } else { self.conclude() }
+                return
             case .nobody:
                 self.looks.again = { [weak self] in self?.looks.step = nil; self?.lookNow() }
                 self.looks.step = .failed("The download page is out of reach", "Check your internet connection. The Ashen you have keeps working.")
@@ -503,7 +508,8 @@ final class Room: NSView, NSMenuItemValidation {
     private func proceed() {
         guard !changing, !looks.settling, isWanted else { return }
         if fresh == nil, let step = looks.step, step != .engine, step != .waiting { return }          // one thing at a time
-        guard let folder = looks.folder else { if fresh != nil { renews = false; change() } else { done(nil) }; return }
+        if fresh == nil, renews, adopts == nil, let one = Folder.unanswered { question(one); return }
+        guard let folder = looks.folder else { if fresh != nil { renews = false; change() } else { conclude() }; return }
         changing = true
         library.drawing { [weak self] busy in
             guard let self else { return }
@@ -516,10 +522,24 @@ final class Room: NSView, NSMenuItemValidation {
                 return
             }
             if self.held { self.held = false; self.suggest(); return }
-            if self.fresh != nil { self.change() } else if self.isDue(folder) { self.renew(folder) } else if Engine.isOurs(folder) { self.done(nil) } else {
-                self.done(Engine.isBehind(folder) ? "The engine in this folder is an older one. Choose Update and Use It to bring it up to date." : "This folder has an engine of its own. Your agent updates it with ./run.sh update.", title: "The app is up to date")
-            }
+            if self.fresh != nil { self.change() } else if self.isDue(folder) { self.renew(folder) } else { self.conclude() }
         }
+    }
+
+    /// Nothing is left to do. All of it is up to date only when the engine that runs is, too.
+    private func conclude() {
+        if let one = Folder.unanswered { question(one); return }
+        guard let folder = looks.folder, !Engine.isNewest(folder) else { done(nil); return }
+        done(Engine.isGit(folder) ? "This folder has an engine of its own. Your agent updates it with ./run.sh update." : Engine.isBehind(folder) ? "The engine in this folder is an older one. Choose Update and Use It to bring it up to date."
+             : "The engine in \((folder as NSString).abbreviatingWithTildeInPath) is an older one, and Ashen may not change it there.", title: "The app is up to date")
+    }
+
+    /// Nothing in a folder runs before the person says so, also when an earlier app worked with it.
+    private func question(_ folder: String) {
+        renews = false
+        looks.again = { [weak self] in self?.adopt(folder) }
+        looks.step = .adopt(folder)
+        card()
     }
 
     private func done(_ words: String?, _ kept: Engine.Kept? = nil, title: String = "You are up to date") {

@@ -9,12 +9,17 @@ enum Folder {
         set { UserDefaults.standard.set(newValue, forKey: "engine") }
     }
 
-    /// Earlier apps kept one folder, which was watched and could be any that somebody opened. It is still watched, and no more.
+    /// Earlier apps kept one folder, which was watched and could be any that somebody opened. It is still watched. When it is
+    /// the one where the app itself puts its engine, that engine is still the one that runs.
     static func bring() {
         guard let old = UserDefaults.standard.string(forKey: "folder") else { return }
         if watched == nil { watched = old }
+        if chosen == nil, main(of: old) == real(Engine.home), isEngine(Engine.home) { chosen = real(Engine.home) }
         UserDefaults.standard.removeObject(forKey: "folder")
     }
+
+    /// A watched Ashen that nobody has said yes or no to, so its engine does not run.
+    static var unanswered: String? { Engine.packed != nil && chosen == nil ? watched.flatMap { isEngine($0) && real($0) != real(Engine.home) ? $0 : nil } : nil }
 
     /// The one that is watched. That can be any somebody opened, or an agent that works there, and nothing in it runs for that.
     static var watched: String? {
@@ -57,9 +62,9 @@ enum Folder {
         return up.path == "/" ? nil : up.path
     }()
 
-    /// The one that runs: the Ashen the person chose, or the one this app was built in. No other folder ever names a program
-    /// to run, whoever opens it, whatever a receipt says and wherever a scene lies.
-    static var engine: String? { [chosen, own, Engine.packed == nil ? Engine.home : nil].compactMap { $0 }.first(where: isEngine) }
+    /// The one that runs: the Ashen the person chose, the one this app was built in, or the one where an app puts its own. No
+    /// other folder ever names a program to run, whoever opens it, whatever a receipt says and wherever a scene lies.
+    static var engine: String? { [chosen, own, real(Engine.home)].compactMap { $0 }.first(where: isEngine) }
     /// The one whose engine answers about a file: that one, or the worktree of it that the file lies in.
     static func engine(for path: String) -> String? { checkout(of: path, in: [chosen, own]) ?? engine }
     /// The one where a note about a file waits for the agent that works there.

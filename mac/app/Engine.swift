@@ -36,6 +36,9 @@ enum Engine {
         return mark(folder) < version || mark(folder) == version && !isReady(folder)
     }
 
+    /// Whether an engine is the one this app carries, or a newer one.
+    static func isNewest(_ folder: String) -> Bool { version.map { mark(folder) >= $0 && isReady(folder) } ?? false }
+
     /// Whether an app put it there and there is nothing to bring.
     static func isCurrent(_ folder: String) -> Bool { isOurs(folder) && !isBehind(folder) }
 
