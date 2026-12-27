@@ -18,7 +18,7 @@ from PIL import Image
 from ashen_core import Renderer, save_png
 from encode import stream
 from .audio import soundtrack
-from .crew import Work, flow
+from .crew import flow
 from . import lean, sound
 from .direct import Script
 from .flatten import material_row
@@ -28,6 +28,7 @@ from .machine import Machine
 from .scene import Shot, framing
 from .schema import Problem
 from .quality import resolve
+from .reel import Reader, heard
 from .sculpt import triangle_count
 from .surfaces import Refinement
 
@@ -269,9 +270,10 @@ def prepare(shot, plan):
         shot.piece_detail = height
     elif not hasattr(shot,"flights") or shot.actions and shot.piece_detail!=height:
         shot.direct(height)
+    else: shot.piece_detail = height
 
 
-class Drawing(Work):
+class Drawing(Reader):
     """One shot at one size. Call it with a time to start a frame, and call what it gives back for the pixels.
     A picture hangs on its time alone, so it is the same in any process and whatever was drawn before. What is remembered
     from one frame to the next only saves work. For the crew it gives each picture with what the film tells about that moment."""
@@ -281,7 +283,7 @@ class Drawing(Work):
         """`running` says that frames are asked for one after another, so each can share its poses with the next. A `draft`
         may be a few pixels off where something curves."""
         self.running, self.draft = (running or draft) and hasattr(renderer_type, "sweep"), draft
-        self.counted, self.home, self.sent = {}, None, 0
+        self.counted = {}
         self.plan, self.size, self.action = plan, size, action
         self.report = {} if report is None else report
         self.reusable = getattr(shot,"static",False) if reusable is None else reusable
@@ -316,27 +318,27 @@ class Drawing(Work):
         return partial(Drawing, **self.made), (self.shot, self.plan)
 
     def open(self):
-        from .reel import Home
-        self.home, self.sent = Home(), 0
-        self.home.__enter__()
+        super().open()
         self.__enter__()
 
     def close(self):
         self.__exit__(None, None, None)
-        self.home.__exit__()
+        super().close()
 
     def start(self, t):
         pixels = self(t)
         facts = [some.copy() for some in self.facts]
         for some in self.facts: some.clear()
-        read = self.home.read(self.sent) if self.home else []                 # whoever asked hears which files it took
-        self.sent += len(read)
+        read = self.read()                                                    # whoever asked hears which files it took
 
         def picture():
             out, count, before = pixels(), self.counts(), self.counted
             self.counted = count
             return out, facts, {k: v-before.get(k, 0) for k, v in count.items()}, read
         return picture
+
+    def take(self, item, answer):
+        return answer                                    # pictures() hears what comes with it
 
     def counts(self):
         return {k: v for k, v in self.renderer.device.items() if k in ("geometry_packs", "geometry_reuses", "acceleration_builds", "ray_pass_frames")}
@@ -345,10 +347,9 @@ class Drawing(Work):
         """The pixels at each time, whoever draws them. Afterwards the report tells about all of them."""
         total, facts = dict.fromkeys(self.counts(), 0), self.facts
         gathered = [{} for _ in facts]
-        from .reel import Home
         with closing(flow(self, times)) as made:
             for pixels, more, counts, read in made:
-                for file, look in read: Home.now and Home.now.files.setdefault(file, look)
+                heard(read)
                 for mine, some in zip(gathered, more): mine.update(some)
                 for k, v in counts.items(): total[k] = total.get(k, 0)+v
                 yield pixels

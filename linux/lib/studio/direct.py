@@ -94,7 +94,7 @@ def opened(file, text, data, sites):
 
 class Script(_metal.Script):
     def __reduce__(self):
-        return opened, super().__reduce__()[1]
+        return opened, *super().__reduce__()[1:]
 
     @staticmethod
     def shader(module):

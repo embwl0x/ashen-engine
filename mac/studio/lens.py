@@ -1,10 +1,9 @@
 """How finely towns, hills and actors are cut hangs on the lens. Between two cuts of a film it is learned once how the camera
 goes and where it asks for a new cut, always from the first moment on. So each time has its own lens, whatever was drawn before."""
-from functools import partial
-
 import numpy as np
 
-from .crew import Work, each
+from .crew import each
+from .reel import Reader
 
 LEAP = 16                                    # metres a camera may move before what is near it is cut anew
 
@@ -16,19 +15,33 @@ class Way(dict):
         self.built = dict(built)
 
 
-class Asked(dict):
-    """The lenses while one look is taken by itself. It only notes what is asked for, in order."""
-    def __init__(self):
-        super().__init__()
+class Asked(Way):
+    """The lenses while one look is taken by itself. It notes what is asked for, in order, for whoever puts the looks together."""
+    def __init__(self, built=()):
+        super().__init__(built)
         self.asks = []
 
-    def clear(self):
-        super().clear()
-        self.asks.clear()
+
+def undo(lenses):
+    """A call that brings back the lenses as they are now."""
+    held, built, asks = dict(lenses), dict(getattr(lenses, "built", ())), list(getattr(lenses, "asks", ()))
+
+    def back():
+        lenses.clear()
+        lenses.update(held)
+        if isinstance(lenses, Way): lenses.built = built
+        if isinstance(lenses, Asked): lenses.asks = asks
+    return back
+
+
+def hold(lenses, key, eye, fov, pixels):
+    """Whoever acts keeps the lens they were first seen with."""
+    if isinstance(lenses, Asked): lenses.asks.append((hold, key, eye, fov, pixels))
+    return lenses.setdefault(key, (eye, pixels, fov))
 
 
 def view(lenses, key, eye, fov, pixels):
-    if isinstance(lenses, Asked): lenses.asks.append((key, eye, fov, pixels))
+    if isinstance(lenses, Asked): lenses.asks.append((view, key, eye, fov, pixels))
     # Recut after a move big enough to bring a different block into the foreground.
     lens = tuple(eye), 2*np.tan(np.radians(fov*.5))/pixels
     old = lenses.get(key)
@@ -37,36 +50,33 @@ def view(lenses, key, eye, fov, pixels):
     return lenses.built.setdefault(key, old or lens) if isinstance(lenses, Way) else lens
 
 
-class Looks(Work):
-    """Where the camera of a shot is at one time after another. Nothing is made for it, so every core can take some."""
+class Looks(Reader):
+    """Where the camera of a shot is at one time after another, and what it asked of the lenses, while everything stands as it was
+    cut for these. Nothing is made for it, so every core can take some."""
     builds = True
 
-    def __init__(self, shot):
-        self.shot = shot
+    def __init__(self, shot, lenses):
+        self.shot, self.lenses = shot, lenses
 
     def __reduce__(self):
-        return type(self), (self.shot,)
+        return type(self), (self.shot, self.lenses)
 
-    def start(self, time):
-        return partial(self.look, time)
-
-    def look(self, time):
-        """The camera and what it asked of the lenses, or None when something came before the camera and needs the lens from before."""
-        lenses = self.shot.sites["lenses"] = Asked()
-        camera = self.shot.frame(time, still=True)[1]
-        return camera, None if len(lenses) > len({k for k, *_ in lenses.asks}) else lenses.asks
+    def function(self, time):
+        lenses = self.shot.sites["lenses"] = Asked(self.lenses)
+        return self.shot.frame(time, still=True)[1], lenses.asks
 
 
 class Places(Looks):
-    """The same with the place of each town."""
-    def look(self, time):
-        self.shot.sites["lenses"] = {"still": True}
+    """The camera with the place of each town."""
+    def function(self, time):
+        self.shot.sites["lenses"] = {**self.lenses, "still": True}
         return self.shot.look(time)
 
 
 def walk(shot, times):
     """The camera at each of these times and at some between, where it is fast, and its lenses there with the camera they were made for."""
-    way, look = Way(shot.sites.get("lenses", {})), Looks(shot)
+    way = Way(shot.sites.get("lenses", {}))
+    look = Looks(shot, dict(way.built))
     seen, new = {}, sorted(times)
     while new:
         seen.update(zip(new, each(look, new)))
@@ -75,9 +85,7 @@ def walk(shot, times):
     shot.sites["lenses"], cameras, lenses, settled = way, {}, {}, None
     for t in sorted(seen):
         (camera, asks), before = seen[t], dict(way)
-        if asks is None: camera = shot.frame(t, still=True)[1]
-        else:
-            for ask in asks: view(way, *ask)
+        for ask, *what in asks: ask(way, *what)
         if settled is None or any(way[k] is not before.get(k) for k in way): settled = camera
         cameras[t], lenses[t] = camera, (dict(way), settled)
     return cameras, lenses
@@ -97,8 +105,11 @@ def passage(shot, town):
         try:
             cuts = np.array([cut["at"] for cut in shot.data.get("cuts",())],float)
             times = np.r_[np.linspace(0,end,2+int(10*end)),cuts,cuts-1e-6,[t for name,keys in shot.data.get("tracks",{}).items() if name.startswith(("camera","views","objects")) for t,*_ in keys]]
-            times,look = np.unique(np.clip(times,0,end)).tolist(),Places(shot)
-            looks = each(look,times)
+            times = np.unique(np.clip(times,0,end)).tolist()
+            held = shot.sites["lenses"] = {**(kept or {}),"still":True}
+            looks = [shot.look(times[0])]                             # what had no lens yet has one from here on, the same for all looks
+            look = Places(shot,held)
+            looks += each(look,times[1:])
             towns = sorted({k for _,at in looks for k in at})
             def seen(t,look):
                 eye,at = look

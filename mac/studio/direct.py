@@ -502,11 +502,14 @@ class Stage:
         validate(seed, SEED, "seed")
         if "do" in settings or "rig" in settings:
             from .act import acted
+            from .lens import hold
             key,held = ("actor",name or len(self.meshes)),getattr(self,"lenses",{})
-            lens = held.get(key) or (np.subtract(self.view.eye,pos),getattr(self,"pixels",1080),self.view.fov)
+            seen = np.subtract(self.view.eye,pos),self.view.fov,getattr(self,"pixels",1080)
             # An animal's coat is as fine as the lens sees it. Named before the camera, it waits to be built again.
-            if "rig" in settings and self.view is self.opening and key not in held: self.unaimed.append((key,pos))
-            else: held.setdefault(key,lens)
+            if "rig" in settings and self.view is self.opening and key not in held:
+                self.unaimed.append((key,pos))
+                lens = seen[0],seen[2],seen[1]
+            else: lens = hold(held,key,*seen)
             mesh = acted(self.past(name or self.unnamed()),self.t,settings,seed,color,pos,heading,dict(zip(self.meshes,self.scene.objects)),lens,getattr(self.scene,"wind",(0,0)))
             one = self.add(mesh,name=name,shadow=shadow,tag=tag)
             one.known = acting
@@ -961,7 +964,8 @@ class Script:
             # Making it elsewhere too is worth that only when the looks still to come would take longer.
             while (k := len(found)) < len(spans) and (k < 3 or (perf_counter()-ready)*(len(spans)-k)/(k-1) < 2*(ready-began)+.2):
                 found.append(look(spans[k]))
-            found += each(look, spans[k:])
+            from .reel import Reader
+            found += each(Reader(look), spans[k:])
             self.data["cuts"] = [{"at": at, "view": "camera"} for some in found for at in some if 0 < at < end]
 
     def play(self, stage, t):
@@ -1031,7 +1035,9 @@ class Script:
             unknown(name, self.known)
 
     def __reduce__(self):
-        return opened, (self.build.__globals__["__file__"], self.text, self.data, {k: v for k, v in self.sites.items() if k in ("route","legs","settled","paths","passage","handed")})
+        # The detail and the flights come from whoever draws it, so all look at the same shot and nobody plans a flight again.
+        return (opened, (self.build.__globals__["__file__"], self.text, self.data, {k: v for k, v in self.sites.items() if k in ("route","legs","settled","paths","passage","handed")}),
+                {k: v for k, v in vars(self).items() if k in ("piece_detail","flights")})
 
     @staticmethod
     def shader(module):
@@ -1103,7 +1109,8 @@ class Script:
             stage.scene.passage = partial(passage, self)
         stage.lenses = self.sites.setdefault("lenses",{})
         stage.pixels = getattr(self,"piece_detail",None) or 1080
-        cut,built = dict(stage.lenses),dict(getattr(stage.lenses,"built",()))
+        from .lens import hold, undo
+        back = undo(stage.lenses)
         if aim: stage.view = aim
         stage.foretold = sky
         if calls is not None:
@@ -1112,16 +1119,14 @@ class Script:
             with redirect_stdout(sys.stderr):
                 self.play(stage, time)
                 if stage.unaimed:
-                    for key,pos in stage.unaimed: stage.lenses[key] = np.subtract(stage.view.eye,pos),stage.pixels,stage.view.fov
+                    for key,pos in stage.unaimed: hold(stage.lenses,key,np.subtract(stage.view.eye,pos),stage.view.fov,stage.pixels)
                     return self.frame(time,raw,calls=calls,still=still,aim=aim)
                 if aim is None and (late or stage.aimed not in (None,stage.view) and not stage.flight
                                     or stage.town is not None and abs(stage.world()["hour"]-stage.town)>1e-6):
                     # The camera or the light came after the town. Its lamps, shops and people go by the hour, its cars go round the lens and its houses are cut for it, so build it once more,
                     # and from the next time on only look for the camera first.
                     self.sites["late"] = True
-                    for now,before in ((stage.lenses,cut),(getattr(stage.lenses,"built",{}),built)):
-                        now.clear()
-                        now.update(before)
+                    back()
                     if calls is not None: calls.clear()
                     return self.frame(time,raw,calls=calls,still=still,aim=stage.view,sky=(stage.climate,stage.sky))
                 from .grow import automatic

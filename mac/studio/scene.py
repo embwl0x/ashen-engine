@@ -672,7 +672,9 @@ class Shot:
             check_axes(dict(data,camera=view,tracks=tracks))
 
     def __reduce__(self):
-        return opened, (self.written, self.data["duration"], {k: v for k, v in self.sites.items() if k in ("route", "passage")})
+        # What direct() found out goes along, so nobody plans the same flights again or draws at another detail.
+        return opened, (self.written, self.data["duration"], {k: v for k, v in self.sites.items() if k in ("route", "passage")},
+                        {k: v for k, v in vars(self).items() if k in ("piece_detail", "flights", "crowd_views", "attention")}, self.data.get("flight_eyes"))
 
     def interval(self,time):
         view,lo,hi = "camera",0.,self.data["duration"]
@@ -798,6 +800,7 @@ class Shot:
         for name in self.deeds:
             entry = p["objects"][name]
             from .act import acted
+            from .lens import hold
             from types import SimpleNamespace
             if not props:
                 for k,v in p["objects"].items():
@@ -807,7 +810,7 @@ class Shot:
             pos = entry.get("position",[0,0,0])
             lens = None
             if camera:
-                lens = self.sites.setdefault("lenses",{}).setdefault(("actor",name),(np.subtract(camera["eye"],pos),getattr(self,"piece_detail",None) or 1080,camera.get("fov",45)))
+                lens = hold(self.sites.setdefault("lenses",{}),("actor",name),np.subtract(camera["eye"],pos),camera.get("fov",45),getattr(self,"piece_detail",None) or 1080)
             actors[name] = acted(None if getattr(scene,"still",False) else (Shown(self),name),time,entry["person"],entry.get("seed",0),materials.get(entry.get("material"),Surface("#286776")).color,
                                  pos,entry.get("rotation",[0,0,0])[2],props,lens,wind)
         def target(name):
@@ -1102,10 +1105,12 @@ def corners(mesh):
     return box
 
 
-def opened(written, duration, sites):
+def opened(written, duration, sites, known, eyes):
     """A shot as it is, in another process."""
     shot = Shot(written, defer=True)
     shot.data["duration"] = duration
+    if eyes is not None: shot.data = dict(shot.data, flight_eyes=eyes)
+    vars(shot).update(known)
     shot.sites.update(sites)
     return shot
 

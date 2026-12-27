@@ -5,15 +5,16 @@ Every object is laid on its own small picture of distances, with numpy alone, so
 Comparing the pictures tells how much of each object is seen and what stands in front of it. A thing is only said
 when it lasts and when it is about what the shot is about. Glass, smoke, dust and water hide nothing."""
 from collections import Counter
-from functools import partial, reduce
+from functools import reduce
 import re
 from weakref import WeakKeyDictionary
 
 import numpy as np
 
 from . import ways
-from .crew import Work, each
+from .crew import each
 from .focus import spot
+from .reel import Reader
 from .scene import crate
 from .watch import clock, finding, runs
 from .within import boxes, spots, stuck, walled
@@ -660,7 +661,7 @@ def halt(shot, start, end):
     return good, bad, why
 
 
-class Moments(Work):
+class Moments(Reader):
     """What is there to be seen in a shot at one time after another. No town is cut anew for this, so whoever looks sees the same."""
     builds = True
 
@@ -671,8 +672,8 @@ class Moments(Work):
     def __reduce__(self):
         return Moments, (self.shot, self.aspect, self.shot.sites["lenses"])
 
-    def start(self, item):
-        return partial(self.see, *item)
+    def function(self, item):
+        return self.see(*item)
 
     def see(self, time, look=True):
         """The facts of a moment, or only whether it can be drawn."""

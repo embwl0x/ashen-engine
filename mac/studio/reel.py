@@ -57,6 +57,41 @@ def looked(path):
     return look
 
 
+class Reader(Work):
+    """A look at one item after another, by a function or by a class of this kind. What it reads in another process counts for
+    whoever asked, so a film is drawn again when any of it changes."""
+    home, sent = None, 0
+
+    def __init__(self, function):
+        self.function = function
+
+    def open(self):
+        self.home, self.sent = Home(), 0
+        self.home.__enter__()
+
+    def close(self):
+        self.home.__exit__()
+
+    def read(self):
+        """The files it took since the last answer."""
+        new = self.home.read(self.sent) if self.home else []
+        self.sent += len(new)
+        return new
+
+    def start(self, item):
+        return lambda: (self.function(item), self.read())
+
+    def take(self, item, answer):
+        answer, read = answer
+        heard(read)
+        return answer
+
+
+def heard(read):
+    """Another process read these files for the shot that lives here now."""
+    for file, look in read: Home.now and Home.now.files.setdefault(file, look)
+
+
 class Home:
     """Where one shot lives: the modules that lie beside it, where it looks for them, and all the files read for it."""
     now, engine, began = None, {}, time.time_ns()
