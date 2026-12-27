@@ -201,7 +201,7 @@ class Rig:
             long = getattr(m, AROUND[move]) if isinstance(AROUND[move], str) else AROUND[move]; rounds = max(1, round(1.6/long)) if move in ("flap", "fly", "hop") else 1; long *= rounds; first = np.ceil(4/long)*long; times = np.linspace(0, long, max(3, int(np.ceil(long*RATE))+1)); do = [{"move": move}]; at = first+times
         elif move == "idle": long = 8.; times = np.linspace(0, long, int(long*RATE)+1); do = (); at = times
         else: long = ONCE[move]; do = [{"move": move, "from": .1, "to": long-.3}]; times = at = np.linspace(0, long, int(np.ceil(long*RATE))+1)
-        return float(long), times, (do, at, [float(np.sin(np.pi*t/long)**2)**.5 if move == "idle" else 0. for t in at])
+        return float(long), times, (do, at, partial(waking, long) if move == "idle" else 0.)
 
     def play(self, clip, times, P, R):
         M, L = self.locals(P, R); times = times.astype("f4")
@@ -217,11 +217,16 @@ class Rig:
         return out
 
 
+def waking(long, t):
+    """How much a body that only stands is alive at a time: not at all at the ends of its clip, which meet."""
+    return float(abs(np.sin(np.pi*t/long)))
+
+
 def stands(s, loose, joints, t, do=(), life=0., pose=None, heading=None, stay=True):
-    """Every bone at a time as a turn and a place. A clip that will be played over and over stays on the spot."""
-    late = None
-    if len(loose) and (do or isinstance(pose, list)): late, _, R, T = s.trailing(t, do, pose, life, heading); late = late[1]
-    else: R, T = s.standing(t, do, pose, life, heading)
+    """Every bone at a time as a turn and a place. A clip that will be played over and over stays on the spot. `life` may be a function of time."""
+    late = None; now = life(t) if callable(life) else life
+    if len(loose) and (do or isinstance(pose, list)): late, _, R, T = s.trailing(t, do, pose, now, heading); late = late[1]
+    else: R, T = s.standing(t, do, pose, now, heading)
     went = np.array([*getattr(s.mover, "went", np.zeros(3))[:2], 0.])*stay; own = np.arange(len(R)); R, T = R.copy(), T-went
     if len(loose):
         Q, q = R[loose], T[loose]
@@ -235,7 +240,7 @@ def stands(s, loose, joints, t, do=(), life=0., pose=None, heading=None, stay=Tr
 
 def course(s, loose, joints, pose, run):
     """Every bone at each time of a move. The times of one move share most of their work, so it stays in one hand."""
-    do, times, lives = run; return tuple(np.stack(v) for v in zip(*[stands(s, loose, joints, t, do, life, pose) for t, life in zip(times, lives)]))
+    do, times, life = run; return tuple(np.stack(v) for v in zip(*[stands(s, loose, joints, t, do, life, pose) for t in times]))
 
 
 def shares(w):
