@@ -43,7 +43,7 @@ READY = {"body": human.body, "suit": human.suit, "shirt": human.shirt, "tank": h
 GROWN = ("hair", "brows", "lashes", "beard", "fur")
 CODE, FIT = (hashlib.sha1(b"".join(Path(q).read_bytes() for q in made)).hexdigest() for made in ((__file__, features.__file__, head.__file__, *(m.__file__ for m in (bones_, clay_, faces, human, rig, strands)), ROOT/"mac/metal/Clay.cpp"), (match_.__file__,)))      # what is kept is made again when any of these says something else
 PROBE = np.stack(np.meshgrid(np.linspace(-40, 40, 9), np.linspace(-20, 20, 7), np.linspace(0, 190, 24), indexing="ij"), -1).reshape(-1, 3)      # where a change of shape is looked at to know it again
-PLAIN = {"look", "color", "from", "worn", "slack", "stiff", "gap", "grow", "on", "length", "part", "wave", "sweep", "volume", "count", "lie", "width", "vane", "spread", "curl", "bun", "ponytail", "locks", "loose", "drawn", "streaks",
+PLAIN = {"look", "color", "from", "worn", "slack", "stiff", "gap", "grow", "on", "length", "part", "wave", "sweep", "volume", "count", "lie", "width", "vane", "spread", "curl", "bun", "ponytail", "locks", "guides", "loose", "drawn", "streaks",
          "eye", "lids", "size", "iris", "gaze", "pupil", "mirror", "roughness", "metalness", "grain", "finest", "coarse", "whole"}
 FEATURES = {"mouth", "lips", "curve", "teeth", "blink", "brow"}      # settings of what a face moves. Strokes may still go by these names
 SKINS = (*LOOKS, "matte", "metal", "gloss")
@@ -226,7 +226,9 @@ def settings(n, p):
     if (v := p.get("bun")) and not all(fits(b, (4,)) for b in (v if isinstance(v, list) and isinstance(v[0], list) else [v])): raise Problem(f"set.{n}.bun", "Give a bun as [x, y, z, size], or several in a list")
     for i, v in enumerate(p.get("locks") or ()):
         if not isinstance(v, list) or len(v) < 2 or not all(fits(q, (3,), (4,)) for q in v) or v[0][:3] == v[-1][:3]: raise Problem(f"set.{n}.locks[{i}]", "A lock is a line of two or more points [x, y, z, radius] from root to tip")
-    if p.get("grow") == "hair" and p.get("length", 1) == 0 and not any(p.get(k) for k in ("bun", "ponytail", "locks", "drawn")): raise Problem(f"set.{n}.length", "Hair of no length is no hair. Give it a length, or take the part away with null")
+    for i, v in enumerate(p.get("guides") or ()):
+        if not isinstance(v, list) or len(v) < 2 or not all(fits(q, (3,)) for q in v) or any(a == b for a, b in zip(v, v[1:])): raise Problem(f"set.{n}.guides[{i}]", "A guide is a line of two or more points [x, y, z] from root to tip")
+    if p.get("grow") == "hair" and p.get("length", 1) == 0 and not any(p.get(k) for k in ("bun", "ponytail", "locks", "guides", "drawn")): raise Problem(f"set.{n}.length", "Hair of no length is no hair. Give it a length, or take the part away with null")
 
 
 def expand(doc):
@@ -590,7 +592,7 @@ def shaped(text, n, sheets):
         elif p["grow"] == "beard": f = strands.beard(c, c.raw(on), ink, o, **pick)
         elif p["grow"] == "hair":
             if who: pick.update(roots,seed=who["seed"],pitch=14/(1+3*max(0,who["hair"]["curl"])**3))
-            f = strands.hair(c, c.raw(on, finest=.12), ink, o, over=over(parts, n), sheets=sheets, **pick, **{k: p[k] for k in ("part", "wave", "sweep", "volume", "bun", "ponytail", "locks", "loose", "streaks", "width") if k in p})
+            f = strands.hair(c, c.raw(on, finest=.12), ink, o, over=over(parts, n), sheets=sheets, **pick, **{k: p[k] for k in ("part", "wave", "sweep", "volume", "bun", "ponytail", "locks", "guides", "loose", "streaks", "width") if k in p})
         else: f = getattr(strands, p["grow"])(c, ink, o, part=on, **({"thick": 1+.45*m["male"], "volume": p.get("volume", 1.), "count": int(p.get("count", 600*p.get("volume", 1.))), "width": p.get("width", .0098)} if p["grow"] == "brows" else {"long": p.get("length", 1.)*(1-.35*m["male"])}))
         q = flat(f)
     else:
