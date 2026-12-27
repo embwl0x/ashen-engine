@@ -46,8 +46,8 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,res
     """Let a garment fall on a moving body. panels are grids of points at the first key with the lengths of their threads
     along the rows and between them, and how many times stiffer each point is than the cloth alone. seams join two lines of points, each with the side it is open to. home holds the
     places of all points at every key and how firmly they are held there. skin is points and normals at every key, the
-    neighbours of each, and which ones each stitch starts on: one of what it is worn on, of the head and of the bare
-    body, or none. going is where the place all is measured from stands at every key, so somebody may go far.
+    neighbours of each, and which ones each stitch starts on: one of what it is worn on, of the head and of what
+    lies under that, or none. going is where the place all is measured from stands at every key, so somebody may go far.
     Gives the points at every key and the state they were left in, from which another call can start. The last keys come
     over to those of onto."""
     points,normals,ring,near = skin
@@ -239,7 +239,7 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,repeat=False,lead=0,start=N
         d,i = cKDTree(rest).query(rest,8)
         lift = lift[i].mean(1)
         rest,P = rest+lift*up,P+lift*N
-    bare = rest,up,P,N
+    under = rest,up,P,N
     layers,done = {},[]
     for panel in panels: layers.setdefault(panel[2]["_layer"],[]).append(panel)
     for k,(_,parts) in enumerate(sorted(layers.items())):
@@ -253,7 +253,7 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,repeat=False,lead=0,start=N
             return i[np.arange(len(ids)),off.argmin(1)]
         near,skin,m = [],[],0
         close = any(cKDTree(x).query(y[::7])[0].min()<.12 for x,y in zip(head[0]-going,p))
-        for there,(r,u,x,y) in ((True,(rest,up,P,N)),(close,(*crown,head[0]-going,head[1])),(k>0,bare)):
+        for there,(r,u,x,y) in ((True,(rest,up,P,N)),(close,(*crown,head[0]-going,head[1])),(k>0,under)):
             near.append(np.full(len(ids),-1))
             if not there: continue
             some = cKDTree(v[ids,:3]).query(r)[0]<(.14 if r is not crown[0] else 9)
@@ -286,6 +286,7 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,repeat=False,lead=0,start=N
         n = np.stack([norm(around@x) for x in n])
         d,i = cKDTree(own[:,:3]).query(rest)
         away = own[i,:3]-rest
+        under = rest,up,P,N
         keep = ~((d<.05)&((away*up).sum(1)>-.004)&((own[i,3:6]*up).sum(1)>-.2))
         rest,up = np.concatenate((rest[keep],own[:,:3])),np.concatenate((up[keep],own[:,3:6]))
         P,N = np.concatenate((P[:,keep],p),1),np.concatenate((N[:,keep],n),1)

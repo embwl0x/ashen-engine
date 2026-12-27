@@ -109,8 +109,8 @@ CALL touch(SHEET) {
         stay[3]=0;
         q+=stay;
     }
-    // It follows what it is worn on, the head on its own, which a raised shoulder comes close to, and the body under the
-    // other clothes, which are soft and could let it through.
+    // It follows what it is worn on, the head on its own, which a raised shoulder comes close to, and what lies
+    // under that, for clothes are soft and may swing open.
     for (int side=0;side<3;++side) {
         int own=side ? (2+side)*n+i : i, s=at[own], close=s;
         if (s<0) continue;
