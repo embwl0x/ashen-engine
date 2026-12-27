@@ -533,6 +533,8 @@ def failure(exc):
         result["message"] = "".join(traceback.format_exception_only(exc)).partition(": ")[2].strip()[:3000] or result["message"]
     if hasattr(exc, "second"):
         result["at"] = exc.second
+    if hasattr(exc, "files"):                                             # Python that waits for a yes
+        result["asks"] = exc.files
     if lines := way_in(exc):
         file, line, _, code, part = lines[-1]
         result.update(file=file, line=line, **({"code": code} if code else {}))

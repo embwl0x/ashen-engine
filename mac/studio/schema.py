@@ -14,6 +14,10 @@ class Problem(ValueError):
         super().__init__(message)
 
 
+class Single(dict):
+    """A field that speaks of single ones of many, each by the name it has in the picture, such as one house of a town."""
+
+
 def number(lo, hi, kind="number"):
     return {"type": kind, "minimum": lo, "maximum": hi}
 
@@ -943,7 +947,7 @@ CITY = {
     "town":TOWN,
     "bustle": {**number(0,4),"description":"One number for how full the streets are, on foot and on wheels. 1 is what the hour and the shops bring, 2 twice that, 0 empties them."},
     "people": {**number(0,2),"description":"People on the pavement whatever the hour, from 0 to 2."},
-    "blocks": {"type":"object","additionalProperties":BLOCK,"description":'Changes by column,row from the centre. East and north are positive. Use 0,0 for one block. Skip zero on larger grids unless square is true. Try {"1,1":"park","-1,1":{"kind":"houses","style":"brick"}}.'},
+    "blocks": Single({"type":"object","additionalProperties":BLOCK,"description":'Changes by column,row from the centre. East and north are positive. Use 0,0 for one block. Skip zero on larger grids unless square is true. Try {"1,1":"park","-1,1":{"kind":"houses","style":"brick"}}.'}),
     "size": {**METRES,"description":"Width of the city in metres. Default 720."},
     "height": {**METRES,"description":"Height of the skyline in metres. Default 190."},
     "traffic": {"anyOf":[number(0,2),{"type":"boolean"}],"description":"Moving cars and buses, from 0 for empty streets to 2 for rush hour. Default 1."},
@@ -1079,7 +1083,7 @@ LAND = either("Try alps, brook, falls or a row. Describe land brook for a stream
     underfoot=joining(either("A plant or a piece with plant, density, size, slope and shore.",PLANT["kind"],PIECE)),center=PAIR,picture=series(series(UNIT,2),2))))
 OBJECT = {"land":LAND,**TRANSFORM, **PLANT, "ground":GROUND, "cover":COVER, "material": {"type": "string", "pattern": ID},
           "copies": {"anyOf":[COPIES, array(COPIES,1,3)], "description":"Say a thing once and how it repeats: {\"count\": 7, \"step\": [0, 3.4, 0]} is a row, {\"count\": 12, \"around\": [0, 0, 0]} a ring, {\"count\": 40, \"along\": [[6, 0, 0], [6, 9, 0]]} a path. The first copy, 0, stands as written. A list repeats again what the one before made: a row of rows is a grid. Hundreds cost little."},
-          "except": {**mapping({"anyOf":[{"type":"object"},{"type":"boolean","enum":[False]}],"description":"Fields for this copy, or false to leave it out"},128,r"^\d+(\.\d+)*$"), "description":"Override position, heading, do, cast or toward for one crowd member. For copies give object fields, by number from 0: {\"3\": {\"material\": \"red\"}, \"5\": false}. false leaves a copy out. In a list of copies the number is 2.0, the last way last. Write a copy as if it were the first one. Tracks move one copy as objects.NAME.3.position."},
+          "except": Single({**mapping({"anyOf":[{"type":"object"},{"type":"boolean","enum":[False]}],"description":"Fields for this copy, or false to leave it out"},128,r"^\d+(\.\d+)*$"), "description":"Override position, heading, do, cast or toward for one crowd member. For copies give object fields, by number from 0: {\"3\": {\"material\": \"red\"}, \"5\": false}. false leaves a copy out. In a list of copies the number is 2.0, the last way last. Write a copy as if it were the first one. Tracks move one copy as objects.NAME.3.position."}),
           "objects": {**mapping({},128,minimum=1), "description":"A group: named objects that belong together, instead of shape and material. The position, rotation, scale and copies of the group hold for all of them. A part is called GROUP.PART, and GROUP.3.PART in one copy."},
           "shape": {**choice(*SHAPES), "description":"Use describe object NAME for size, axes, defaults and a shot in JSON and Python. A floor is a box with its top at zero."}, "casts_shadow": {"type": "boolean"},
           "seed": SEED, "tube": number(.002, .99), "count": {**number(1,10000,"integer"),"description":"Up to 10000 people in a crowd, 4000 for other shapes."}, **CROWD,
@@ -1116,7 +1120,10 @@ USED_BY = {"land":("land",),**dict.fromkeys(ATTACH, ("building",)),**dict.fromke
            "size": ("text","city"), "glow": ("picture","plant"), "height": ("picture","plant","city","building"), "width": ("picture","building","crowd"),
            **{k:("crowd",) for k in CROWD}, "color": ("building","car","plant"), "kind": ("car","plant"), "style": ("building",),
            "drop": dynamics.RIGID, "splashes": ("pool","spray")}
-thing = {**record(OBJECT), "oneOf": [{"required":["objects"]}, {"required":["shape"],"anyOf":[{"required":["material"]},{"properties":{"shape":choice("building","car","crowd","plant","land","measured","person")}}]}]}
+MEANS = {"land":LAND,"ground":GROUND,"plant":PLANT["kind"],"car":VEHICLE}               # what the word kind takes for each
+OWN_LOOK = ("crowd","plant","land","measured","person")                                 # these wear no material, and the ones after them can do without
+BARE = ("building","car",*OWN_LOOK)
+thing = {**record(OBJECT), "oneOf": [{"required":["objects"]}, {"required":["shape"],"anyOf":[{"required":["material"]},{"properties":{"shape":choice(*BARE)}}]}]}
 WORLDS = {
     "clear evening":dict(hour=17.8,wind=[1,.3]),
     "after rain":dict(hour=18.2,since=.35,clouds=.46,wind=[1.4,.3]),
@@ -1294,12 +1301,12 @@ def check(data, where=None, apart=()):
             check_crowd(item,path)
         elif "count" in item:
             validate(item["count"],number(1,4000,"integer"),path+".count")
-        if "material" not in item and item["shape"] not in ("crowd","plant","land","measured","person"):
-            if item["shape"] not in ("building","car"):
+        if "material" not in item and item["shape"] not in OWN_LOOK:
+            if item["shape"] not in BARE:
                 raise Problem(path+".material","Missing required field")
             data["objects"][name] = item = dict(item,material=next(iter(data["materials"])))
         if "kind" in item:
-            validate(item["kind"],PLANT["kind"] if item["shape"]=="plant" else VEHICLE,path+".kind")
+            validate(item["kind"],MEANS["plant" if item["shape"]=="plant" else "car"],path+".kind")
         if "material" in item and item["material"] not in data["materials"]:
             raise Problem(path + ".material", "Choose " + ", ".join(data["materials"]))
         if item["shape"]=="city":

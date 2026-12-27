@@ -40,10 +40,8 @@ def mark(path, known={}):
 
 def script(path):
     """The bytes every helper will run, with the stamp from before the read."""
-    from .live import ran
-    file = Path(path)
-    look, text = stamp(file), file.read_bytes()
-    ran(file, text)
+    from . import live
+    look, text = stamp(path), live.script(path)
     return text, (look, sha256(text).hexdigest()[:20])
 
 

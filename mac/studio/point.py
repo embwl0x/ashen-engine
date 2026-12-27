@@ -11,9 +11,11 @@ import sys
 
 import numpy as np
 
-from . import closer, hand
+from . import closer, hand as hands
 from .direct import Script
+from .hand import both, laid_out, written
 from .notice import AIR
+from .reel import Home
 from .scene import Shot
 from .surfaces import Refinement
 
@@ -29,7 +31,7 @@ class Calls(dict):
 
     def record(self, key):
         f = sys._getframe(1)
-        while f.f_globals["__name__"] in (Script.__module__, __name__, hand.__name__):
+        while f.f_globals["__name__"] in (Script.__module__, __name__, hands.__name__):
             f = f.f_back
         self.lines[key] = dict(file=f.f_code.co_filename, line=f.f_lineno)
 
@@ -149,7 +151,8 @@ def describe(shot, calls, key, one, i, vertex, q, faces, near, start, towns=()):
     if crowd:                                          # crowd.12 is one person, for the lens and for except
         name = whole = f"{key}.{one.who[i]}"
         if calls is not None and (own := next((n for n,c in calls.told.items() if c["call"]=="crowd" and key in c["keys"]), None)):
-            info["only_this"] = f'HAND["{own}.{one.who[i]}"]'
+            info["one"] = f"{own}.{one.who[i]}"
+            info["only_this"] = f'HAND["{info["one"]}"]'
     if (part := getattr(one, "part", None)) and key!=getattr(one,"known_as",None):
         name += "."+part
     if regions := getattr(mesh, "regions", None):
@@ -212,6 +215,7 @@ def describe(shot, calls, key, one, i, vertex, q, faces, near, start, towns=()):
         if item.get("shape")=="person" and look.get("surface") in item.get("person",{}):
             field += "."+look["surface"]
         change = (path+"."+field).rstrip(".")
+        if any(w[0].isdigit() for w in whole.split(".")): info["one"] = whole
         for override in reversed(list(re.finditer(r"\.except\.\d+(?:\.\d+)*", path))):
             here = shot.written                        # an override may have inherited this field
             for word in re.findall(r"\d+(?:\.\d+)*|[a-z][\w-]*", change):
@@ -288,6 +292,7 @@ def pick(shot, at, aspect, height, look, spots, area, seen=None):
                 d = depth*rays[k]
                 hit.update(world=(eye+d).round(5).tolist(), distance=round(float(np.linalg.norm(d)),5))
                 if seen: hit["owner"] = key
+                else: hit.pop("one",None)
                 if key in towns and one.owner == key and not getattr(one,"part",None):
                     town = towns[key]
                     plots = getattr(mesh,"plots",{})
@@ -298,7 +303,10 @@ def pick(shot, at, aspect, height, look, spots, area, seen=None):
                         hit["name"] = f"{key} street {block}"
                     elif block:
                         hit["name"] = f"{key} block {mesh.names.get(block,block)}"
-                        if calls is not None: hit["only_this"] = f'HAND["{key}.{block}"]'
+                        if calls is not None:
+                            whose = next((n for n,c in calls.told.items() if key in c["keys"]),key)
+                            hit["only_this"] = f'HAND["{whose}.{block}"]'
+                            if seen: hit["one"] = f"{whose}.{block}"
                         else: hit["only_this"] = f'{hit["change"]}.blocks["{block}"]'
                     else:
                         hit["name"] = key+" street"
@@ -378,11 +386,12 @@ def in_frame(spots, layout):
     return int(cell[0] @ [1,cols]), places-cell
 
 
-def point(take, spot, at=0, to=None, area=None, *, drawing=None, local=True, progress=None, source=None, scene=None, receipt=None):
+def point(take, spot, at=0, to=None, area=None, *, drawing=None, local=True, progress=None, source=None, scene=None, receipt=None, hand=None, view=None):
     """Find the original picture before asking its scene. A missing scene never costs the person their note. A picture that
-    lies somewhere else comes with the `source` take it was made in, or with its scene and receipt."""
-    from .agent import digest, TAKES
-    from .film import FILMS, latest, mark, read
+    lies somewhere else comes with the `source` take it was made in, or with its scene and receipt. Who pointed at it in the
+    bench saw it with the changes of a `hand` on it, and maybe from a `view` of their own."""
+    from .agent import TAKES
+    from .film import FILMS, latest, read
     from PIL import Image
     result = dict(spot=spot, at=at, on=[])
     try:
@@ -472,22 +481,27 @@ def point(take, spot, at=0, to=None, area=None, *, drawing=None, local=True, pro
         result["at"] = at
         shape = None
         if scene and not receipt:
-            width, height = measure(file)
+            width, height = measure(file)                      # as finely as it was drawn, as far as anyone can tell
             shape = width/height
         name, what, t, until, look, fps, aspect = closer.source(folder, file, at, point=result, receipt=receipt, local=local, scene=scene, shape=shape)
         if name:
             height = result.pop("height")
             result["scene_at"] = round(t,6)
-        elif receipt and receipt["revision"] != (mark(what) if isinstance(what,str) else digest(what)):
+        elif receipt and receipt["revision"] != closer.told(what):
             raise ValueError("The scene changed since the picture was drawn")
         if "cell" in result: result["in_frame"] = spots[0].round(6).tolist()
         if progress: progress({**result, "why":"The scene did not answer in time for the note"})
-        shot = Script(what) if isinstance(what,str) else Shot(what)
-        if name:
-            shot.data["duration"] = max(shot.data["duration"],until)
-        elif action=="board":
-            t = result["at"] = float(np.linspace(0,max(0,shot.data["duration"]-1/rate),6)[i])
-        result.update(pick(shot, t, aspect, height, look, spots, area))
+        with Home():
+            shot = closer.made(what)
+            if hand:
+                if isinstance(shot,Script): shot.data["hand"] = both(shot.data.get("hand",{}),laid_out(hand))
+                else: shot = Shot(written(shot.written,hand))
+            if view: shot.data["look"] = closer.looked(view)
+            if name:
+                shot.data["duration"] = max(shot.data["duration"],until)
+            elif action=="board":
+                t = result["at"] = float(np.linspace(0,max(0,shot.data["duration"]-1/rate),6)[i])
+            result.update(pick(shot, t, aspect, height, look, spots, area))
     except Exception as exc:
         result["why"] = str(exc) if isinstance(exc, ValueError) and not isinstance(exc, json.JSONDecodeError) else "There is no usable scene for this picture"
     return result
@@ -499,4 +513,4 @@ def explain():
         if "file" in note and "spot" in note:
             def give(result):
                 print(json.dumps([i,result]), flush=True)
-            give(point(note["file"], progress=give, **{k:note[k] for k in ("spot","at","drawing","to","area","scene","receipt") if k in note}, source=note.get("take")))
+            give(point(note["file"], progress=give, **{k:note[k] for k in ("spot","at","drawing","to","area","scene","receipt","hand","view") if k in note}, source=note.get("take")))
