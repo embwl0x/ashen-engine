@@ -24,7 +24,7 @@ from scipy.spatial import cKDTree
 
 from . import bones as bones_, clay as clay_, human, match as match_, rig, hair as strands, whole as whole_
 from .bones import BIND, Bent, Binding, lumps, outer, smooth, told
-from .clay import LOOKS, VERBS, VIEWS, Clay, Skin, held, keep, normals, pieces, read as fetch
+from .clay import LOOKS, VERBS, VIEWS, Clay, Skin, held, keep, normals, pieces, sound, read as fetch
 from .crew import each, hands
 from .figures import font
 from .moves import listed
@@ -34,7 +34,7 @@ from .schema import Problem
 from .threads import batches, together
 from . import face as features, head
 from .sculpt import Figure, indices, rotate
-from .shared import alone, put, said
+from .shared import alone, drop, put, said
 
 ROOT = Path(__file__).resolve().parents[2]
 HOME, SHIPPED = ROOT/"takes/sculptures", ROOT/"examples/sculptures"
@@ -553,7 +553,7 @@ def _build(text, seen=()):
     doc = json.loads(text); parts, m, who, called, whole = planned(text); out = {}; new = []
     names = [n for n in layers(parts, parts) if not who or "eye" not in parts[n] and parts[n].get("grow") not in ("lashes", "brows", "hair")]
     for n in names:
-        try: out[n] = tuple(fetch(held(called[n])/f"{k}.npy") for k in "pqsic")
+        try: out[n] = sound(kept := held(called[n]), tuple(fetch(kept/f"{k}.npy") for k in "pqsic"))
         except (OSError, ValueError, EOFError): new.append(n)
     for n in new:                                                        # a shell takes all cores by itself, and is kept for all that starts from it
         p = parts[n]
@@ -591,14 +591,14 @@ class Sculpture:
         ball = lambda p: [(np.array(p["eye"], float)*[k, 1, 1], p.get("size", 1.24)) for k in ((1, -1) if p.get("mirror") else (1,))] if "eye" in p else ()
         fuller = doc.get("flesh") and bones; girth = binds = None
         if fuller:                                                       # thinner or fuller around the same bones
-            frame = rig.skeleton(json.loads(json.dumps(bones)), .01, 0, stance, palms); girth = match_.Girth([(l.name, np.asarray(l.joints, float)*100) for l in frame.limbs], frame.start); binds = self.bonded(key)
+            frame = rig.skeleton(json.loads(json.dumps(bones)), .01, 0, stance, palms); girth = match_.Girth([(l.name, np.asarray(l.joints, float)*100) for l in frame.limbs], frame.start); binds = self.bonded(key, frame.start[-1])
         if self.push or fuller:                                          # what came of the same points and the same changes is read back
             told_ = json.dumps([CODE, Path(match_.__file__).stat().st_mtime_ns, {k: v for k, v in doc.items() if k != "parts"}, {n: q for n, q in bones.items()} if fuller else 0], sort_keys=True, default=float).encode()+(self.push(PROBE).tobytes() if self.push else b"")
             def final(n, q):
                 part = doc["parts"].get(n, {}); h = hashlib.sha1(told_+json.dumps([n, {k: part.get(k) for k in ("eye", "size", "mirror", "whole", "on", "grow")}], default=float).encode())
                 for a in (q[0], q[1], q[2][:1], q[3], *([binds[n]["bone"], binds[n]["weight"]] if fuller else ())): h.update(np.ascontiguousarray(a))
                 kept = held(h.hexdigest()[:20])
-                try: return (*(fetch(kept/f"{k}.npy") for k in "pn"), *q[2:])
+                try: return sound(kept, (*(fetch(kept/f"{k}.npy") for k in "pn"), *q[2:]))
                 except (OSError, ValueError, EOFError): pass
                 if self.push: q = pushed(q, self.push, ball(part), part.get("whole"), lumps(q[3], len(q[0])) if doc.get("proportions") and part.get("on") and not part.get("grow") else None)
                 if fuller: q = (girth(q[0], binds[n], doc["flesh"]), *q[1:])
@@ -611,15 +611,20 @@ class Sculpture:
         self.living = float(any(q.get("as") == "head" for q in bones.values()))
         if bones: self.bones = rig.skeleton(bones, .01, self.lift, stance, palms)
 
-    def bonded(self, key):
+    def bonded(self, key, count):
+        """The places of all points on so many bones."""
         kept = held(hashlib.sha1((key+"bones").encode()).hexdigest()[:20])
-        try: return {n: fetch(kept/f"{n}.npy") for n in self.made}
-        except (OSError, ValueError, EOFError): got = bound(self.doc, self.made); keep(kept, got); return got
+        try:
+            got = {n: fetch(kept/f"{n}.npy") for n in self.made}
+            if all(b.dtype == BIND and b.shape == (len(q[0]),) and b["bone"].max(initial=0) < count for b, q in zip(got.values(), self.made.values())): return got
+            drop(kept)
+        except (OSError, ValueError, EOFError): pass
+        got = bound(self.doc, self.made); keep(kept, got); return got
 
     def hung(self):
         """Tell every part which bones move its points, and find the few points that show how far it reaches."""
         if hasattr(self, "hangs"): return
-        got = self.bonded(self.key); self.hangs = any(b["loose"].max(initial=0) > 0 for b in got.values())
+        got = self.bonded(self.key, self.bones.start[-1]); self.hangs = any(b["loose"].max(initial=0) > 0 for b in got.values())
         for n, f in self.meshes.items():
             def tie(own, b=got[n]):
                 b = b[own].copy(); b["middle"] = ((self.push(b["middle"]) if self.push else b["middle"])+[0, 0, self.lift])*np.float32(.01); b["fall"] *= np.float16(.01); b.setflags(write=False); return b

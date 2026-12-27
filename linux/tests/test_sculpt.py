@@ -102,6 +102,28 @@ extern "C" int spread(int n) {
                 with self.subTest(free=free, items=items), mock.patch.object(threads, "held", lambda _: nullcontext(free)):
                     self.assertEqual(library.spread(items), most)
 
+    def test_a_damaged_kept_part_is_made_again(self):
+        from studio import clay
+        made = self.clay({"add": "ball", "at": [0, 0, 0], "size": 3})
+        first = made.raw("thing")
+        for name, change in (("i", lambda a: np.where(a == 5, a.max()+1, a)), ("p", lambda a: a[:-1])):
+            with self.subTest(file=name):
+                file = max(clay.KEPT.glob(f"*/{name}.npy"), key=lambda f: f.stat().st_mtime_ns)
+                np.save(file, change(np.load(file)))
+                for a, b in zip(first, made.raw("thing")):
+                    np.testing.assert_array_equal(a, b)
+                self.assertTrue(np.array_equal(np.load(file), first["pqsi".index(name)]))
+
+    def test_strokes_that_cannot_be_built_say_so(self):
+        from studio.clay import Clay
+        ball, rows = {"add": "ball", "at": [0, 0, 0], "size": 5}, [[0, 2, -2, 2], [9, 2, -2, 2]]
+        for stroke, says in (({**ball, "color": [1, 0]}, "three numbers"), ({**ball, "color": [1, 0, float("nan")]}, "three numbers"),
+                             ({"add": "loft", "rows": rows, "per": 1}, "per from 2"), ({"add": "loft", "rows": [rows[0], rows[0]]}, "two or more heights")):
+            with self.subTest(stroke=stroke), self.assertRaisesRegex(ValueError, says):
+                self.clay(stroke)
+        with self.assertRaisesRegex(ValueError, "Set its coarse to"):
+            Clay({"thing": {"look": "matte", "coarse": .001, "strokes": [ball]}})
+
     def test_a_compiler_is_needed_once(self):
         from studio import cloth
         source = cloth.LIBRARY.parents[1]

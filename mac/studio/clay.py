@@ -24,6 +24,7 @@ import numpy as np
 from ashen_core import Material
 from .cloth import LIBRARY, _linux_library
 from .once import LIES
+from .machine import memory
 from .sculpt import DETAIL_EYE, INK, LEATHER, Figure, eye_surface, rotate
 from .shared import drop, trim
 from .threads import Library
@@ -140,6 +141,14 @@ def read(file):
         return np.frombuffer(seen(f.fileno()), kind, math.prod(shape), f.tell()).reshape(shape, order="F" if turned else "C")
 
 
+def sound(folder, got, of=0):
+    """A kept part whose arrays belong together: points, normals, looks and corners, then where cloth lay or which of `of`
+    points it took. C and the chip follow them without a look, so one that is damaged goes, to be made again."""
+    p, n, s, i, *more = got; m = len(p); whole = p.shape == n.shape == (m, 3) and s.shape == (m, 6) and i.shape == (len(i)//3*3,) and i.dtype == "u4" and i.max(initial=0) < m
+    for a in more: whole = whole and (a.shape == (m,) and a.dtype.kind in "iu" and 0 <= a.min() and a.max() < of if of else a.shape in ((0, 3), (m, 3)))
+    if whole: return got
+    drop(folder); raise ValueError("A kept part is damaged")
+
 
 class Clay:
     """A sculpture ready to be meshed. `parts` is the dictionary described above."""
@@ -171,7 +180,9 @@ class Clay:
             order.append(n)
         for n in self.names: visit(n)
         for n in order:
-            q = parts[n]; self.bases[n] = np.r_[self.tint(q.get("color", "#b8b0a8")), self.finish(q)].astype("f4")
+            q = parts[n]
+            try: self.bases[n] = np.r_[self.tint(q.get("color", "#b8b0a8")), self.finish(q)].astype("f4")
+            except ValueError as e: raise ValueError(f"{n}: {e}") from e
             try: opened = spread(q["strokes"])
             except (KeyError, TypeError, IndexError) as e: raise ValueError(f"{n}: a group of strokes is missing or misreads {e}") from e
             for k, s in enumerate(opened):
@@ -179,9 +190,14 @@ class Clay:
                 try: self.stroke(n, s)
                 except (KeyError, TypeError, IndexError) as e: raise ValueError(f"{n}, {called}: {json.dumps(s, default=str)[:160]} is missing or misreads {e}") from e
                 except ValueError as e: raise ValueError(f"{n}, {called}: {e}") from e
+        for n, q in parts.items():
+            if "coarse" in q and self.boxes[n][0, 0] <= self.boxes[n][1, 0]: self.grid(n)
 
     @staticmethod
-    def tint(c): return Material(c).linear_rgb() if isinstance(c, str) else np.asarray(c, float)
+    def tint(c):
+        if isinstance(c, str): return Material(c).linear_rgb()
+        if (a := np.asarray(c, float)).shape != (3,) or not np.isfinite(a).all(): raise ValueError(f"A color is #rrggbb or three numbers, not {c}")
+        return a
 
     @staticmethod
     def finish(q):
@@ -220,7 +236,9 @@ class Clay:
         elif shape == "loft":
             from scipy.interpolate import PchipInterpolator
             from scipy.ndimage import gaussian_filter1d
-            t = np.array([[*r, *([0., s.get("square", 2.)][len(r)-4:])] for r in s["rows"]], float); t = t[np.argsort(t[:, 0])]; n = int(s.get("per", 160)); z = np.linspace(t[0, 0], t[-1, 0], n)
+            t = np.array([[*r, *([0., s.get("square", 2.)][len(r)-4:])] for r in s["rows"]], float); t = t[np.argsort(t[:, 0])]; n = int(s.get("per", 160))
+            if n < 2 or not np.isfinite(t).all() or not np.float32(t[0, 0]) < np.float32(t[-1, 0]): raise ValueError("A loft needs rows at two or more heights, and per from 2")
+            z = np.linspace(t[0, 0], t[-1, 0], n)
             data = PchipInterpolator(t[:, 0], t[:, 1:])(z); data = gaussian_filter1d(data, s.get("smooth", 2.5), axis=0, mode="nearest") if s.get("smooth", 2.5) else data
             data[:, 0] = np.maximum(data[:, 0], .01); data[:, 2] = np.maximum(data[:, 2], data[:, 1]+.02); data[:, 4] = np.clip(data[:, 4], 1.2, 12)
             a[:3] = z[0], z[-1], s.get("round", 0.); least = .5*min(t[:, 1].max(), (t[:, 3]-t[:, 2]).max()/2)
@@ -308,15 +326,22 @@ class Clay:
             t[on] += np.maximum(d[go]*.7, .004)
         return p+look*where[:, None]
 
-    def raw(self, part, coarse=None, finest=None):
-        """Vertices in centimetres, normals, looks and corners."""
-        rows, data = self.packed(); lo, hi = self.boxes[part]
+    def grid(self, part, coarse=None, finest=None):
+        """The box a part is meshed in, and its largest and smallest cells."""
+        lo, hi = self.boxes[part]
         if lo[0] > hi[0]: raise ValueError(f"{part} has no shape to show. Start it with an add")
         size = float((hi-lo).max()); coarse = coarse or min(size/36, float(self.parts[part].get("coarse", 1e9))); layer = [abs(s.get("out", 0)) for s in self.parts[part]["strokes"] if s.get("add") == "wrap" and not s.get("own")]     # a layer hides what is finer than itself
         finest = finest or max(size/1800, float(self.parts[part].get("finest", min(layer) if layer else 0)))/self.fine; lo, hi = lo-coarse*2, hi+coarse*2
-        box = np.r_[lo, hi].astype("f4"); cells = np.array([coarse, finest], "f4"); n = np.zeros(2, "i8"); L = _native()
+        # It begins with blocks of 8 cells a side. Each holds a list of all strokes, twice while they are sorted out.
+        need = np.ceil((hi-lo)/(8*coarse)).prod()*2*(80+40*len(self.names)+12*len(self.rows)); room = memory()[1]/2
+        if need > room: more = coarse*1.1*(need/room)**(1/3); unit = 10.**(math.floor(math.log10(more))-1); raise ValueError(f"{part} is {size:.3g} cm large, and cells of {coarse:g} cm would fill the memory. Set its coarse to {math.ceil(more/unit)*unit:.3g} or more, or make it smaller")
+        return np.r_[lo, hi].astype("f4"), np.array([coarse, finest], "f4")
+
+    def raw(self, part, coarse=None, finest=None):
+        """Vertices in centimetres, normals, looks and corners."""
+        rows, data = self.packed(); box, cells = self.grid(part, coarse, finest); n = np.zeros(2, "i8"); L = _native()
         kept = held(hashlib.sha1((self.key()+part+repr((box.tolist(), cells.tolist(), Path(L._name).stat().st_mtime_ns))).encode()).hexdigest()[:20])
-        try: return tuple(np.load(kept/f"{k}.npy") for k in "pqsi")
+        try: return sound(kept, tuple(np.load(kept/f"{k}.npy") for k in "pqsi"))
         except (OSError, ValueError, EOFError): pass
         L.ashen_clay(_at(rows), len(rows), _at(data), len(self.names), self.names.index(part), _at(self.bases[part]), _at(box), _at(cells), _at(n))
         if n[0] == 0: raise ValueError(f"{part} came out empty. A cut or keep takes all of it away")
@@ -452,7 +477,7 @@ class Skin(Figure):
             h = hashlib.sha1(repr((dot, self.lift.tolist(), CUT)).encode())
             for a in (self.raw, self.normals, self.look, self.corners, *(() if self.cut is None else (self.cut,))): h.update(np.ascontiguousarray(a))
             kept = held(h.hexdigest()[:20])
-            try: q = tuple(read(kept/f"{k}.npy") for k in "pnsio")
+            try: q = sound(kept, tuple(read(kept/f"{k}.npy") for k in "pnsio"), len(self.raw))
             except (OSError, ValueError, EOFError): q = merged(self, dot); keep(kept, dict(zip("pnsio", q)))
         if q is None: return self
         out = Figure(*q[:4]); out.own = q[4]
