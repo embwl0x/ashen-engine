@@ -161,7 +161,7 @@ def tailor(w,b,j,head,names):
     pants = [q for q in wear if "legs" in q]
     tops = [q for q in wear if "length" in q and "span" not in q]
     # What is worn under something else is pressed against the body.
-    for q in tops[:-1]: q["ease"],q["pressed"] = min(.2,q.get("ease",1.05)),True
+    for q in [q for q in tops if q.get("top",140)>=135][:-1]: q["ease"],q["pressed"] = min(.2,q.get("ease",1.05)),True
     sides = [(d,"_"+k) for d,k in ((1,"l"),(-1,"r"))]
     z = points[:,2]
     sleeve = max([0]+[q.get("sleeve",56) for q in tops if q.get("top",140)>=135])
@@ -307,7 +307,8 @@ def tailor(w,b,j,head,names):
         foot = points[(points[:,0]*d>0)&(z<ankle[2]+1.4*scale),0]
         limb = measured([ankle,knee],leg&(points[:,0]*d>0),True)[1](h-ankle[2])[3]
         u = around(h,14,8)[:,None]
-        return (.43*np.ptp(foot)+.52)*(1-u)+(limb+1.2*scale)*u
+        heel = (.43*np.ptp(foot)+.52)*(1+.14*np.cos(TURN)**2)
+        return heel*(1-u)+(gaussian_filter1d(limb,4,axis=1,mode="wrap")+1.2*scale)*u
 
     def spanned(reach):
         """Cloth goes straight from one height to the next that carries it."""
@@ -663,6 +664,7 @@ def tailor(w,b,j,head,names):
             begin = top+(q["top"]-140)*scale
             p,girth,a,drop = wrap(dict(q,hang=q.get("hang",.86)),[[0,0,h] for h in np.linspace(min(hip-5*scale,begin-1),begin,6)],core|(leg&(z>hip-8*scale)),q["length"]*scale,gap,0)
             make(q,p,girth,a,drop,not gap)
+            laid.append((0,p[p[:,:,2]>hip-20*scale]))
             q["_front"],q["_neck"] = [p[:,k] for k in (-3,0,2)],p[-1]
         else: p = bodice(q)
         c = q.get("color","color")
