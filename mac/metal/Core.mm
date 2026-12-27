@@ -433,7 +433,9 @@ struct CoreRenderer {
     // Ashen with the same shader. A file holds the library and the code for this chip, so loading it needs no compiler.
     NSString *cache;
     struct Kept { id<MTLLibrary> library; id<MTLBinaryArchive> code; NSURL *file; id<MTLBinaryArchive> fresh; };
-    // `way` is how much of the code its parts share, see SHARED_TRACE. Whichever could be built is kept under the same name.
+    // `way` is how much of the code its parts share, see SHARED_TRACE. Whichever could be built is kept under the same name,
+    // and the first that is asked for looks there. People get through with one search for all rays.
+    static int firstWay(int kind, bool compute) { return kind & solar && kind & folk && !compute ? 8 : 0; }
     Kept kept(NSString *functions, int kind, bool depthOnly, int way = 0, bool compute = false) {
         auto options = recipe(kind, depthOnly, compute);
         NSMutableString *words = [NSMutableString stringWithFormat:@"%lu %d", (unsigned long)options.languageVersion, options.preserveInvariance];
@@ -446,7 +448,7 @@ struct CoreRenderer {
         auto d = [MTLBinaryArchiveDescriptor new];
         d.url = result.file;
         result.code = [device newBinaryArchiveWithDescriptor:d error:nullptr];
-        if (result.code && !way) result.library = [device newLibraryWithURL:result.file error:nullptr];
+        if (result.code && way == firstWay(kind, compute)) result.library = [device newLibraryWithURL:result.file error:nullptr];
         if (result.library) utimes(result.file.fileSystemRepresentation, nullptr); // what was used longest ago goes first
         else {
             if (way) {
@@ -485,6 +487,7 @@ struct CoreRenderer {
     // the list that was built counts and is kept, whichever came first, so every process draws with the same.
     template <class Make> auto formed(int kind, bool compute, const char *trouble, Make make) -> decltype(make(0).first) {
         const std::vector<std::vector<int>> asks = !(kind & solar) ? std::vector<std::vector<int>>{{0}}
+            : firstWay(kind, compute) ? std::vector<std::vector<int>>{{firstWay(kind, compute)}, {0, 4, 12}, {1, 9, 13}, {2, 3, 5}}
             : compute ? std::vector<std::vector<int>>{{0}, {8, 2, 10}}
             : kind & nature ? std::vector<std::vector<int>>{{0}, {8, 4, 12}, {1, 9, 13}, {2, 3, 5}}
             : std::vector<std::vector<int>>{{0}, {8, 1, 9}, {2, 3, 10}};

@@ -329,6 +329,14 @@ inline float3 coreStir(float3 p, float t, float own) {
 // in a large shader that stops it, see SHARED_TRACE. So each that takes a `thread` reference is WHOLE, taken into its caller.
 #define WHOLE __attribute__((always_inline))
 
+// How far a place goes from one pixel to the next. A function of its own runs without the helper pixels round the edge of
+// a triangle: what it compares there is wrong, and so is what it hands back to them, which drew every triangle as a bright
+// line. So whoever calls one measures first, with `apart`, whose `whole` is 0 for the pixels that have such a helper beside
+// them, and gives the helpers a value of their own for what comes back.
+struct Step { float3 x, y; float whole; };
+inline Step stepOf(float3 q) { return {dfdx(q),dfdy(q),1.f}; }
+inline Step apart(float3 q) { return {dfdx(q),dfdy(q),quad_all(!simd_is_helper_thread()) ? 1.f : 0.f}; }
+
 // Where something that hangs is. It is a weight on a string. The string leans as far as gravity, what carries it
 // and the air have it, and stays as long as it is.
 WHOLE inline void coreHang(CoreBind b, const device CoreBone *bones, uint count, float3 p, float4 q, float4 air, float stir, float3 lag, bool faces,
@@ -3467,14 +3475,14 @@ WHOLE inline float4 cityGlass(float3 q, float3 v, float turn, float px, constant
 }
 
 // What a town reads of a point.
-struct CityIn { float3 local, finish, albedo, worldPoint; float4 data; int masonry; float reflection; };
+struct CityIn { float3 local, finish, albedo, worldPoint; float4 data; int masonry; float reflection; Step along; float4 bays; };
 
 WHOLE inline void citySurface(CityIn in, constant CoreView &view, float3 n, float3 v,
                         thread float3 &base, thread float3 &aglow, thread float &rough, thread float &crease,
                         thread float3 &coat) {
     float3 q = in.local;
     float z = q.z, seed = in.finish.x, night = cityNight(view);
-    float px = max(length(dfdx(q)),length(dfdy(q)));
+    float px = max(length(in.along.x),length(in.along.y));
     float3 warm = float3(1,.51f,.21f), cool = float3(.71f,.86f,1);
     float3 reflected = reflect(-v,n);
     float3 sky = mix(view.horizonAndFog.xyz,view.zenithAndTime.xyz,sqrt(saturate(reflected.z)));
@@ -3672,10 +3680,11 @@ WHOLE inline void citySurface(CityIn in, constant CoreView &view, float3 n, floa
     if (part==10) { base *= .55f+.45f*step(.5f,fract(u*2.7f)); return; }
     if (part==6 || n.z<-.6f) return;
     float2 size = float2(1.5f,1.8f);
-    if (part==3) size = max(.01f,float2(fwidth(u),fwidth(z))/max(1e-6f,float2(1024.f*fwidth(in.finish.y),fwidth(in.finish.x))));
+    const float2 wide = abs(in.bays.yx)+abs(in.bays.wz);     // of the numbers of the bay and the storey
+    if (part==3) size = max(.01f,float2(abs(dot(in.along.x,side))+abs(dot(in.along.y,side)),abs(in.along.x.z)+abs(in.along.y.z))/max(1e-6f,float2(1024.f,1.f)*wide));
     float who = floor(in.finish.y*.5f+.25f);
     float2 bay = paneOnly ? float2(in.finish.y-2.f*who,level) : float2(in.finish.y*1024.f,in.finish.x);
-    float2 id = floor(bay), g = bay-id-.5f, w = max(fwidth(bay),1e-4f);
+    float2 id = floor(bay), g = bay-id-.5f, w = max(float2(paneOnly ? 1.f : 1024.f,1.f)*wide,1e-4f);
     float2 opening = paneOnly ? float2(.478f) : max(in.data.xy,.001f);
     float foot = max(w.x,w.y), fine = 1.f-smoothstep(.066f,.23f,foot);
     // Across and up on their own: along a street the bays of a wall run together long before its storeys do.
@@ -3732,7 +3741,14 @@ WHOLE inline void citySurface(CityIn in, constant CoreView &view, float3 n, floa
     float block = cityDie(float2(floor(other.x/27.f),salt));
     float cover = 1.f-smoothstep(-2.f,2.f,other.y-25.f-128.f*block*block);
     float2 rows = other/float2(2.6f,3.85f);
-    float show = 1.f-smoothstep(.21f,.72f,max(fwidth(rows).x,fwidth(rows).y));
+    float2 span = 0.f;                                       // how far apart two pixels see over there
+    for (int k=0; k<2; ++k) {
+        const float3 go = k ? in.along.y : in.along.x, turned = (v*dot(v,go)-go)/max(.001f,length(view.eyeAndPlane.xyz-in.worldPoint));
+        const float reach = 34.f/max(.14f,dot(reflected,n)), more = dot(turned,n);
+        const float3 moved = go+(2.f*more*n-turned)*reach-reflected*(dot(reflected,n) > .14f ? reach*reach/34.f*more : 0.f);
+        span += abs(float2(dot(moved,side),moved.z));
+    }
+    float show = 1.f-smoothstep(.21f,.72f,max(span.x/2.6f,span.y/3.85f));
     float lit = step(.74f,cityDie(floor(rows)))*step(abs(fract(rows.x)-.5f),.32f)*step(abs(fract(rows.y)-.5f),.30f);
     float3 opposite = float3(.066f,.095f,.14f)*(.32f+block)+warm*mix(.1f,lit,show)*(.41f+night);
     aglow = base*street+mix(sky,opposite,cover)*mirror*windows*(1.f-.35f*night);
@@ -3851,13 +3867,13 @@ inline Grain printPiece(PIECES, float4 spec, float2 uv, float px, bool whole) {
     return Grain{ink,grain};
 }
 
-inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edge, float3 weather, float tile, float water, float3 dyed) {
+inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edge, float3 weather, float tile, float water, float3 dyed, Step along) {
     // Water from 0 to 1 says how much of it reaches a wall that sheds its paint by itself. Below zero nobody knows.
     // What is painted another color says by how much. Rust keeps its own under any paint, and dust is never brighter than itself.
     float4 spec = ROW(id,0), dye = ROW(id,1), mean = ROW(id,2), unit = ROW(id,3);
     float4 mortar = ROW(id,4), age = ROW(id,5), coat = ROW(id,6), axis = ROW(id,7);
     float4 finish = ROW(id,15), coat2 = ROW(id,16), local = ROW(id,17);
-    float3 qx = dfdx(q), qy = dfdy(q);
+    const float3 qx = along.x, qy = along.y;
     float3 face = abs(cross(qx,qy));
     float3 weight = max(float3(0.f),face-.52f*max(face.x,max(face.y,face.z)));
     weight /= max(1e-22f,weight.x+weight.y+weight.z);
@@ -4046,8 +4062,11 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
     m.rough = mix(mix(clamp(rough+.29f*(gap+rust+dust),.055f,1.f),.09f,wet),.88f,max(moss,patina));
     m.metal = age.x*(1.f-rust)*(1.f-gap)*(1.f-patina);
     m.depth = depth+rim;
-    m.slope = (tilt*2.f*mean.w+swell)*(1.f-.7f*moss)+float2(dot(cushion,qx),dot(cushion,qy))+slope(.0045f*moss-.009f*scale-unit.z*(.23f*rim+.07f*gap));
+    m.slope = (tilt*2.f*mean.w+swell)*(1.f-.7f*moss)+float2(dot(cushion,qx),dot(cushion,qy))+along.whole*slope(.0045f*moss-.009f*scale-unit.z*(.23f*rim+.07f*gap));
     return m;
+}
+inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edge, float3 weather, float tile, float water, float3 dyed) {
+    return coreMatter(pieces,curves,id,q,px,up,edge,weather,tile,water,dyed,stepOf(q));
 }
 
 // Two conformal discs meet on the rim. A large mark can cross a pole without a pinch.
@@ -4056,19 +4075,22 @@ inline float3 photograph(float3 q, float radial) {
     return float3(q.x,0.f,q.z)*(1.45f/(1.f+abs(q.y)/max(.00001f,length(q))));
 }
 
-inline Matter strata(PIECES, float3 q, float px, int code, float3 tint, float up, float edge, float3 weather) {
+inline Matter strata(PIECES, float3 q, float px, int code, float3 tint, float up, float edge, float3 weather, Step along) {
     int id = code-32, cover = int(ROW(id,6).w);
-    Matter m = coreMatter(pieces,curves,id,q,px,up,edge,weather,-1.f,-1.f,float3(1.f));
+    Matter m = coreMatter(pieces,curves,id,q,px,up,edge,weather,-1.f,-1.f,float3(1.f),along);
     m.color *= tint; m.glow *= tint;
     if (cover>0) {
         float drift = .46f*bed(q*.37f,px*.37f)+.36f*bed(q*3.7f,px*3.7f)+.31f*bed(q*24.f,px*24.f);
         float amount = smoothstep(.39f,.69f,up+drift+.23f*m.depth);
-        Matter snow = coreMatter(pieces,curves,cover,q,px,up,edge,weather,-1.f,-1.f,float3(1.f));
+        Matter snow = coreMatter(pieces,curves,cover,q,px,up,edge,weather,-1.f,-1.f,float3(1.f),along);
         m.color = mix(m.color,snow.color,amount); m.glow = mix(m.glow,snow.glow,amount);
         m.rough = mix(m.rough,snow.rough,amount); m.metal = mix(m.metal,snow.metal,amount);
-        m.slope = mix(m.slope,snow.slope,amount)+slope(amount)*.0017f;
+        m.slope = mix(m.slope,snow.slope,amount)+along.whole*slope(amount)*.0017f;
     }
     return m;
+}
+inline Matter strata(PIECES, float3 q, float px, int code, float3 tint, float up, float edge, float3 weather) {
+    return strata(pieces,curves,q,px,code,tint,up,edge,weather,stepOf(q));
 }
 
 // A slope that turns from the lens is hidden by what rises before it. It shows no further than edge on.
@@ -4253,8 +4275,9 @@ inline Matter streamed(Matter m, float3 dye, float3 run, float rush) {
 // END MATTER
 #if ASHEN_FOLK
 // People's cloth is kept on its own. Taken into the surface it was more than Apple's compiler can build for people among others.
-__attribute__((noinline)) static Matter folkCloth(PIECES, float3 q, float px, int code, float3 tint, float up, float3 weather) {
-    return strata(pieces,curves,q,px,code,tint,up,0.f,weather);
+__attribute__((noinline)) static Matter folkCloth(PIECES, float3 q, float px, int code, float3 tint, float up, float3 weather, Step along, bool whole) {
+    along.whole = whole ? 1.f : 0.f;                         // on its own, or the compiler stops at some of them
+    return strata(pieces,curves,q,px,code,tint,up,0.f,weather,along);
 }
 #endif
 #endif
@@ -4351,7 +4374,7 @@ __attribute__((noinline)) static CityLook cityLook(CityIn in, constant CoreView 
     int recipeID = (in.masonry&15)==13 ? 0 : (in.masonry>>7)&31;     // a car says something else there
     if (recipeID==31) {
         float3 water = in.local*float3(1.2f,6.f,1.f)+view.zenithAndTime.w*.43f;
-        n = reliefNormal(n,px,py,slope(.026f*coreGrain(water)+.009f*coreGrain(water*3.f)));
+        n = reliefNormal(n,px,py,in.along.whole*slope(.026f*coreGrain(water)+.009f*coreGrain(water*3.f)));
         roughness = .13f;
         base = in.albedo*(.55f+.63f*coreGrain(water));
     } else if (recipeID<30 && (recipeID>0 || (in.masonry&15)==4 || (in.masonry&15)==5)) {
@@ -4414,10 +4437,12 @@ __attribute__((noinline)) static CityLook cityLook(CityIn in, constant CoreView 
         }
         if (recipeID>0 && close>0.f) {
             int address = recipeID==29 ? int(data.x) : recipeID;
-            float3 local = (part==12 || (part==6 && in.finish.y>.5f)) ? q.zxy : q;
             float water = in.finish.x>=2.f ? in.finish.x-2.f : n.z<-.5f ? .5f : .22f;
             float3 own = ROW(address,1).xyz, plain = recipeID==29 ? float3(.46f) : max(float3(.035f),own);
-            Matter skin = coreMatter(pieces,curves,address,local,footprint,n.z,0.f,float3(55.f*age,climate.yz),cut,water,base/plain);
+            const bool laid = part==12 || (part==6 && in.finish.y>.5f);
+            const Step along = laid ? Step{in.along.x.zxy,in.along.y.zxy,in.along.whole} : in.along;
+            const float3 local = laid ? q.zxy : q;
+            Matter skin = coreMatter(pieces,curves,address,local,footprint,n.z,0.f,float3(55.f*age,climate.yz),cut,water,base/plain,along);
             base *= mix(float3(1.f),skin.color/plain,close);
             float peel = ROW(address,16).x;
             if (peel>0.f && age>0.f) {
@@ -4432,7 +4457,7 @@ __attribute__((noinline)) static CityLook cityLook(CityIn in, constant CoreView 
             metalness = skin.metal;
             shift = skin.slope;
         }
-        if (close>0.f) n = seenFrom(reliefNormal(n,px,py,close*(slope(relief)+shift)),v);
+        if (close>0.f) n = seenFrom(reliefNormal(n,px,py,close*(in.along.whole*slope(relief)+shift)),v);
     }
     if (!ASHEN_SHINING && (view.world.x<0.f || view.climate.z>0.f || view.climate.w>0.f)) {
         float3 q = in.local;
@@ -4483,7 +4508,7 @@ __attribute__((noinline)) static CityLook cityLook(CityIn in, constant CoreView 
                                  trodden(q+float3(0,e,0),in.finish.x,in.finish.y,in.masonry&64,part==0,footprint).y)-lies.y;
             rise *= cover*(1.f-smoothstep(.06f,.3f,footprint))/e;
             rise *= min(1.f,.45f/max(1e-6f,length(rise)));       // snow does not stand steeper
-            n = reliefNormal(n,px,py,float2(dot(rise,dfdx(q.xy)),dot(rise,dfdy(q.xy))));
+            n = reliefNormal(n,px,py,float2(dot(rise,in.along.x.xy),dot(rise,in.along.y.xy)));
             n = normalize(n+v*max(0.f,.02f-dot(n,v)));      // a slope that faces away is hidden behind its own edge
         }
         if (!ground_ && part!=15) {
@@ -4734,9 +4759,10 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #if ASHEN_CITY
     metalness = 0.f;
     float3 topcoat = 0;
-    const CityLook town = cityLook({in.local,in.finish,in.albedo,in.worldPoint,in.data,in.masonry,in.reflection},view,n,v,px,py,footprint,climate,
+    const CityLook town = cityLook({in.local,in.finish,in.albedo,in.worldPoint,in.data,in.masonry,in.reflection,
+                                    apart(in.local),float4(dfdx(in.finish.xy),dfdy(in.finish.xy))},view,n,v,px,py,footprint,climate,
                                    pieces,curves,base,aglow,roughness,crease);
-    base = town.base; n = town.n; aglow = town.aglow; topcoat = town.coat; roughness = town.rough; metalness = town.metal;
+    base = town.base; n = simd_is_helper_thread() ? normalize(in.normal) : town.n; aglow = town.aglow; topcoat = town.coat; roughness = town.rough; metalness = town.metal;
     crease = town.crease; in.reflection = town.reflection;
 #endif
 #if ASHEN_MATTER
@@ -4845,7 +4871,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     if (abs(in.finish.z+7.35f)<.01f && coreShuffle(in.position.xy,view.shutter.z)<.84f) discard_fragment();
     if (in.finish.z < -32.f) {
         float3 cloth = float3(in.finish.x,0.f,in.finish.y)*.001f;
-        Matter made = folkCloth(pieces,curves,cloth,footprint,int(round(-in.finish.z)),base,n.z,climate);
+        Matter made = folkCloth(pieces,curves,cloth,footprint,int(round(-in.finish.z)),base,n.z,climate,stepOf(cloth),quad_all(!simd_is_helper_thread()));
         n = seenFrom(reliefNormal(n,px,py,made.slope),v);
         base = made.color;
         aglow = made.glow;
