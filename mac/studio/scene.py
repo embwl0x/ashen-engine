@@ -735,7 +735,7 @@ class Shot:
                 rows = scene.passage() if getattr(scene,"passage",None) else None
                 if lens!=opts["lens"] or town!=opts.get("town") or p.get("state")!=opts["state"] or rows is not None and rows is not self.known_way.get(key):
                     opts.update(lens=lens,town=town,state=p.get("state"))
-                    if rows is not None: opts["passage"],self.known_way[key] = np.linalg.solve(turn,(rows[:,1:]-at).T).T,rows
+                    if rows is not None: opts["passage"],self.known_way[key] = np.column_stack((rows[:,0],np.linalg.solve(turn,(rows[:,1:]-at).T).T)),rows
                     mesh = self.meshes[key] = city(**opts)
                     if mesh.land: self.meshes[terrain(town,{k:m for k,m,_ in opts["models"]})] = mesh.land
         shaped, modeled, shown, groups = {}, {}, {}, []

@@ -406,6 +406,10 @@ def shape(s,xy,turn,z):
             bool(s.get("twist") or s.get("shift") or s.get("taper")),bool(s.get("rooms")),bool(s.get("parts") or s.get("rooms")))
 
 
+def nothing(*_,**__):
+    """What stands on a plot that is kept free."""
+
+
 def glance(lens,hour,way,q):
     return (*sight(lens,hour,*q),passing(way,*q[:3]))
 
@@ -559,9 +563,12 @@ def house(b,seed,s,xy,turn,z,sight):
         s["stack"] = [dict(width=min(4,w*.31),depth=min(5,d*.36),storeys=[r.uniform(1.8,3.4)],parts=["vent"],
                       roof="flat",color=r.choice(["#9a8c78","#847b6f","#605950"]),rise=.21,lay=[],chimney=0),
                       ]
-        flat = True
-        # The plot may have become narrower since somebody thought of building on the roof.
-        if q:=s.get("added"): s["stack"][0] = dict(q,width=min(q["width"],w*.86),depth=min(q["depth"],d*.86))
+        flat = s.get("skyline",0)>0 or s.get("rooftop") is not None
+        if not flat: s["stack"].append(dict(curve=10,width=1.35,depth=1.35,storeys=[1.7],parts=[],roof="hip",rise=.25,lay=[],
+                                            color="#617274",offset=[.24*w,0,heights[-1]+s["rise"]*roofline[-1][0]-z],chance=s.get("technology",.48)))
+        if q:=s.get("added"):
+            # The plot may have become narrower since somebody thought of building on the roof. Where roofs are not looked after it juts out.
+            s["stack"][0] = dict(q,width=min(q["width"],w*.86),depth=min(q["depth"],d*.86)) if s.get("skyline",0) else q
     if lived: dyes["cloth"] = AWNING,s.get("awning",r.choice(CLOTH))
     signs = s.get("sign")
     around,local_ = [],None
@@ -1039,7 +1046,7 @@ class Blocks:
         self.walls,self.lit = [],[]
         self.signs,self.kept,self.roofs,self.lights,self.steam = [],[],[],[],[]
         self.roots,self.folk,self.glows,self.windows,self.edges,self.houses = [],[],[],[],[],[]
-        self.known,self.placed = {},{}
+        self.known,self.placed,self.lots,self.feet = {},{},[],[]
         self.boxes, self.faces, self.dice = [], [], .5
         self.trees,self.posts,self.grove,self.tracks,self.walks = [],[],[],[],[]
 
@@ -1119,11 +1126,12 @@ class Blocks:
         cut = len(self.boxes),len(self.faces),len(self.marks),*(len(getattr(self,k)) for k in LISTS)
         self.waits.append((cut,(look,draw,self.dice,self.marks[-1][2])))
 
-    def lamp(self,at,size,turn,power):
+    def lamp(self,at,size,turn,power,post=None):
         """A street lamp. Its glass is bright to look at and throws little sideways, or it would wash the color of every sign
         off the wall beside it. The most of its light goes down, so there is a pool under it and dark between it and the next."""
         from .scene import glow
         self.lights.append((*at,*size,turn,power*.03))
+        self.feet.append(tuple(at[:2] if post is None else post))
         self.glows.append(glow((*at[:2],at[2]-.24),LIGHT,power*1.5,.5*min(size[:2]),aim=(*at[:2],at[2]-9),spread=112))
 
     def house(self,r,s,xy=(0,0),turn=0,z=0):
@@ -1134,6 +1142,7 @@ class Blocks:
         self.windows.append(partial(throws,**what))
         self.edges.append(partial(skyline.outlined,**what))
         self.houses.append(what)
+        self.lots.append(len(self.waits))
         self.later(partial(glance,q=shape(s,xy,turn,z)),partial(house,**what))
 
     def mesh(self, weather):
@@ -1669,8 +1678,10 @@ def landing(mesh,offset,turn,tile):
 
 def city(size=None,height=None,seed=0,traffic=None,wet=False,snow=False,square=False,blocks=None,town=None,ground=None,models=(),lens=None,state=None,passage=None,bare=False):
     rule = row(TOWNS,town)
-    # Whoever draws the streets draws all of them, unless they say how far the town reaches.
-    if isinstance(town,dict) and "streets" in town and "extent" not in town: rule.pop("extent",None)
+    # Whoever draws the streets draws the town. What its row would build around and above them has to be said.
+    if isinstance(town,dict) and "streets" in town:
+        for k in ("extent","towers","skyline"):
+            if k not in town: rule.pop(k,None)
     # Local names replace the inherited shopfront as a whole, including its pictogram.
     if isinstance(town,dict) and town.get("trades") and "rooms" not in town and rule.get("rooms"):
         rule["rooms"] = ["shop",*rule["rooms"][1:]]
@@ -1686,7 +1697,7 @@ def city(size=None,height=None,seed=0,traffic=None,wet=False,snow=False,square=F
     if ground and not callable(ground) and hasattr(ground[0],"at"):
         origin = landing(*ground)
         if lens: lens = tuple(lens[0]-origin),lens[1]
-        if passage is not None: passage = passage-origin
+        if passage is not None: passage = passage-[0,*origin]
         if ground[0].sea is not None: rule["water"] = float(ground[0].sea*ground[2][-1]+ground[1][-1]-origin[-1])
         elif "water" in rule and not (isinstance(town,dict) and "water" in town): rule.pop("water")
         if town is None: rule.update(TOWNS["city"])
@@ -1719,7 +1730,7 @@ def city(size=None,height=None,seed=0,traffic=None,wet=False,snow=False,square=F
     town = once(survey,size,height or rule.get("height",190),seed,traffic,wet or rule.get("wet",False),snow,square,
                 changes,settlement,ground,models)
     if bare: return town.bare()
-    way = np.zeros((0,3)) if passage is None else np.unique(np.round(passage,1),axis=0)
+    way = np.zeros((0,4)) if passage is None else journey(passage)
     return town.cut(lens,int((state or {}).get("hour",19)),share,way)
 
 
@@ -2069,6 +2080,29 @@ def bedded(land,surface,positions,offset,matrix,roads):
     kept.corners = np.r_[faces[~some_].ravel(),n+np.arange(len(q),dtype="u4")].astype("u4")
     kept.damp = kept.surface[kept.corners[::3],3]/.39
     return kept,np.vstack((positions,low)).astype(positions.dtype)
+
+
+def journey(rows):
+    """Where the lens goes, each place once. The last column is 1 where a take begins or ends."""
+    ends = np.r_[True,(np.diff(rows[:,0])<=.005)&(np.linalg.norm(np.diff(rows[:,1:],axis=0),axis=1)>.4)]
+    ends |= np.r_[ends[1:],True]
+    return np.unique(np.column_stack((np.round(rows[:,1:],1),ends)),axis=0)
+
+
+def out_of_the_way(house,way):
+    """A house as it is built when the lens goes through where it would stand: as low as leaves three metres under the lens, or not
+    at all. None says it may stay as it is. A house where a take begins or ends is meant, and the lens may be in it."""
+    s,xy,turn,z = (house[k] for k in ("s","xy","turn","z"))
+    p,_,_,levels,_ = footprint(s,turn)
+    head = s["rise"]+(3.5 if s.get("roof")=="flat" else 0)
+    top = np.sum(levels)+s.get("lift",0)
+    up = way[:,2]-z
+    far = beyond(way[:,:2]-xy,outline(p))
+    # High up it flies past, and wants more room beside it than somebody who walks along a wall.
+    hit = (far<np.where(up>6,2,.2))&(up>-.5)&(up<top+head+.5)
+    if not hit.any() or (way[:,3]>0)[(far<0)&(up<top)].any(): return
+    n = int(np.searchsorted(np.cumsum(levels)+s.get("lift",0)+head,up[hit].min()-3,"right"))
+    return dict(house,s=dict(s,storeys=np.asarray(levels)[:n].tolist())) if n else False
 
 
 def within(lens,hour,way,at,limit):
@@ -2491,7 +2525,7 @@ def plots(b,s,lines,edits,ground,seed,size):
                 along = max(.33,walk-.94-broad*(1-1/abreast)/2)
                 b.walks.append((walk_edge(sign*(half+along),.21)[::sign],along,None,name,broad))
                 # Beside a narrow pavement people walk in the road as well, against what drives there.
-                if sign>0 and walk<1.5 and half>=3.5 and not canal: b.walks.append((edge(half-.65,level+.012)[::-1],0,len(b.walks)-1,name,.7))
+                if sign>0 and walk<3 and half>=3.5 and not canal: b.walks.append((edge(half-.65,level+.012)[::-1],0,len(b.walks)-1,name,.7))
                 band(edge(near,-1.3 if canal else -.24),walk_edge(near,.21),"#75634d",pave)
                 inner = sign*max(half,half+walk-.18)               # the paving ends at the coping, which is level with it at a crossing
                 band(walk_edge(min(near,inner),.21),walk_edge(max(near,inner),.21),"#93816c" if growing else "#cabb9e",pave)
@@ -2571,7 +2605,7 @@ def plots(b,s,lines,edits,ground,seed,size):
                 civic = growing and hall and not change and np.linalg.norm(mid[:2]-s["centre"])<step*2 and style!=""
                 if civic: style,height = hall,None
                 # Whoever names the style of one house gets that house, and whoever gives its years, money or variation its history.
-                share = s.get("towers",0 if "height" in s else .24*s.get("density",0)*s.get("technology",0)*s.get("trade",0))
+                share = s.get("towers",0)
                 tall = not (change or growing or grid or civic) and share and plot>max(12,np.quantile(np.diff(bounds),1-share))
                 if tall: style = "skyline"
                 vary = change.get("variation",0 if civic or "style" in alone and not alone.keys()&{"years","wealth"} else s.get("variation",.5))
@@ -2892,7 +2926,7 @@ def lantern(b,post,u,away,z,technology):
     if technology>.6:
         pole([(0,0,.085),(0,.5,.075),(0,4.7,.05),(-.12,5.15,.045),(-.5,5.38,.04),(-1.25,5.45,.035)])
         b.boards((TRIM,IRON),(post-away*1.5)[None],z+5.47,u[None],-away[None],np.array([.24]),.72,.07)
-        b.lamp((*(post-away*1.5),z+5.4),(.17,.6,.035),turn,5)
+        b.lamp((*(post-away*1.5),z+5.4),(.17,.6,.035),turn,5,post)
         return
     pole([(0,0,.11),(0,.35,.09),(0,.42,.05),(0,3.2,.04),(0,3.38,.1),(0,3.42,.12)])
     b.lamp((*post,z+3.43),(.2,.2,.34),turn,5)
@@ -2943,7 +2977,8 @@ class Survey:
         self.jobs = [job for _,job in b.waits]
         self.reserve,self.banks = getattr(b,"reserve",()),b.banks
         self.glows,self.windows,self.edges,self.shone = np.reshape(b.glows,(-1,4,4)),b.windows,b.edges,{}
-        self.towns,self.cuts,self.empty = {},{},None
+        self.houses,self.lots = b.houses,b.lots
+        self.towns,self.cuts,self.empty,self.moved = {},{},None,{}
 
     def bare(self):
         """The streets without their houses, for whoever only asks where the camera is."""
@@ -2954,22 +2989,24 @@ class Survey:
 
     def __getstate__(self):
         """How it was looked at so far stays in this process."""
-        return {**self.__dict__,"towns":{},"cuts":{},"shone":{},"empty":None}
+        return {**self.__dict__,"towns":{},"cuts":{},"shone":{},"empty":None,"moved":{}}
 
     def cut(self,lens,hour,share,way):
         """The town as this lens sees it. Only what it asks something new of is drawn, so going back costs nothing.
         `way` is every place the lens goes to in the film."""
         asked = lens,hour,share,way.tobytes()
         if asked in self.cuts: return self.cuts[asked]
-        keys = tuple(look(lens,hour,way) for look,*_ in self.jobs)
-        mesh = self.towns.get(keys) or kept(self.towns,keys,self.drawn(keys),4)
+        jobs,edges,windows,built_ = self.moved.get(asked[-1]) or kept(self.moved,asked[-1],self.cleared(way),4)
+        way = way[:,:3]
+        keys = built_,tuple(look(lens,hour,way) for look,*_ in jobs)
+        mesh = self.towns.get(keys) or kept(self.towns,keys,self.drawn(keys[1],jobs),4)
         mesh = copy(mesh)
         mesh.share = share                       # of those who may drive, as somebody said it
-        if hour not in self.shone:
+        if (hour,built_) not in self.shone:
             # Lamps and lines of light go on at dusk. What shines out of a window comes after them.
-            lines,lit = (np.reshape([row for rows in every(partial(beside,hour=hour),what) for row in rows],(-1,4,4)) for what in (self.edges,self.windows))
-            self.shone[hour] = np.concatenate((self.glows,lines,lit)),len(self.glows)+len(lines)
-        rows,mesh.posts = self.shone[hour]
+            lines,lit = (np.reshape([row for rows in every(partial(beside,hour=hour),what) for row in rows],(-1,4,4)) for what in (edges,windows))
+            self.shone[hour,built_] = np.concatenate((self.glows,lines,lit)),len(self.glows)+len(lines)
+        rows,mesh.posts = self.shone[hour,built_]
         mesh.glows = np.concatenate((rows,thrown(mesh.signs)))
         if self.banks or self.wild:
             if self.banks:
@@ -2986,8 +3023,28 @@ class Survey:
         if len(way): mesh.street = [(name,clearing(group,way) if name in ("trees","grove") else group) for name,group in mesh.street]
         return kept(self.cuts,asked,mesh,8)
 
-    def drawn(self,keys):
-        parts = [copy(part) for part in every(built,[(draw,key,dice,lot,self.models,self.weather) for key,(_,draw,dice,lot) in zip(keys,self.jobs)])]
+    def cleared(self,way):
+        """The houses of the town with those in the way of this film built lower or left out. The rest keep every dice they threw."""
+        jobs,edges,windows,moved = list(self.jobs),list(self.edges),list(self.windows),[]
+        if len(way) and self.houses:
+            from scipy.spatial import cKDTree
+            at,size = np.array([q["xy"] for q in self.houses],float),np.array([max(q["s"]["width"],q["s"]["depth"]) for q in self.houses])
+            near = cKDTree(way[:,:2]).query(at)[0]<.75*size+3
+            for i in np.flatnonzero(near):
+                q = out_of_the_way(self.houses[i],way)
+                if q is None: continue
+                j = self.lots[i]
+                moved.append((int(i),len(q["s"]["storeys"]) if q else 0))
+                if q:
+                    jobs[j] = partial(glance,q=shape(q["s"],q["xy"],q["turn"],q["z"])),partial(house,**q),*jobs[j][2:]
+                    edges[i],windows[i] = partial(skyline.outlined,**q),partial(throws,**q)
+                else:
+                    jobs[j] = nothing,nothing,*jobs[j][2:]
+                    edges[i] = windows[i] = None
+        return jobs,[q for q in edges if q],[q for q in windows if q],tuple(moved)
+
+    def drawn(self,keys,jobs):
+        parts = [copy(part) for part in every(built,[(draw,key,dice,lot,self.models,self.weather) for key,(_,draw,dice,lot) in zip(keys,jobs)])]
         for i,part in enumerate(parts): part.job = i
         mesh = join([q for pair in zip(self.parts,parts) for q in pair]+self.parts[-1:],self.reserve)
         mesh.__dict__.update(self.about,pavement=self)
@@ -3120,7 +3177,7 @@ def survey(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,mo
     town.wild = s.get("years",0)<0 and ([q for _,_,q,*_ in b.tracks] if lines else
         [np.array([[x,y,0] if axis else [y,x,0] for y in (-size/2,size/2)]) for x in roads for axis in (0,1)],
         s.get("width",6)/2 if lines else 8)
-    town.walks,town.walkers,town.lines,town.draws = b.walks,s.get("walkers",{}),lines,b.draws
+    town.walks,town.walkers,town.lines,town.draws,town.feet = b.walks,s.get("walkers",{}),lines,b.draws,np.reshape(b.feet,(-1,2))
     # The pavement builder derives pitch from the number of occupied blocks.
     town.size = 16+pitch*np.sqrt(len(b.posts)/4) if b.limit and not lines else size
     return town

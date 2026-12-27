@@ -531,7 +531,7 @@ def lingering(mesh,density,seed,cold,wind):
     from .crowd import Crowd
     near,_ = frontage(mesh)
     r = np.random.default_rng([seed,83])
-    lamps = cKDTree(np.vstack((mesh.glows[:,0,:2],[1e9,1e9])))
+    posts = cKDTree(np.vstack((mesh.feet,[1e9,1e9])))
     places,own,number = [],[],[]
     for i in np.flatnonzero((near>=0)&(mesh.draws[:,8]>0)):
         x,y,nx,ny,width,*_,stay = mesh.draws[i]
@@ -548,7 +548,7 @@ def lingering(mesh,density,seed,cold,wind):
             many = min(n-j,2 if r.random()<.45 or room<1.4 else 3)
             at = line[k,:2]+np.array([nx,ny])*(room-.45)+np.array([-ny,nx])*along
             along += (1.7 if along<0 else -1.7)*(1+j//4)
-            if lamps.query(at)[0]>.75 and not (places and np.min(np.hypot(*(np.array(places)[:,:2]-at).T))<.75):     # nor in the next shop's group
+            if posts.query(at)[0]>.75 and not (places and np.min(np.hypot(*(np.array(places)[:,:2]-at).T))<.75):     # nor in the next shop's group
                 turn = r.uniform(0,2*np.pi)
                 if room<1.4: turn = np.arctan2(-ny,-nx)+.1*(turn-np.pi)     # along a narrow pavement, so that others can pass
                 for e in range(many):
@@ -615,7 +615,7 @@ def gone(length,start,speed,waits,t):
         to = (crossing-along)/speed
         period = gap/abs(pace)
         after = ((t+to)-(other-.26*gap)/pace+period/2)%period-period/2
-        clear = min(period*.45,3.4/abs(speed)+3.4/abs(pace))
+        clear = min(period*.45,2.4/abs(speed)+2.4/abs(pace))
         delay = np.where(abs(after)<clear,clear-after,0)
         # Hold short of the crossing, then take up the lost time before the loop ends.
         room = (length[-1]-crossing if speed>0 else crossing)/abs(speed)
@@ -624,9 +624,21 @@ def gone(length,start,speed,waits,t):
     return along
 
 
-def there_at(length,q,along,speed):
+def there_at(length,q,along,speed,lens=None,half=0):
     a,p,c = (np.stack([np.interp(along+d,length,x) for x in q.T],-1) for d in (-.4,0,.4))
+    if lens is not None and speed: a,p,c = (aside(v,c-a,lens,half) for v in (a,p,c))
     return p,(c-a)*(1 if speed>=0 else -1)
+
+
+def aside(p,way,lens,half):
+    """Where somebody who drives at p really is: they steer round the camera as round somebody in the road."""
+    from .lens import CLEAR
+    ahead = norm(way[...,:2])
+    far = lens[...,:2]-p[...,:2]
+    along,off = (far*ahead).sum(-1),far[...,0]*ahead[...,1]-far[...,1]*ahead[...,0]
+    near = np.clip(1.25-np.abs(along)/11,0,1)
+    more = (lens[...,2]-p[...,2]<3)*np.where(off<0,-1,1)*np.maximum(0,half+CLEAR+.02-np.abs(off))*near*near*(3-2*near)
+    return p-np.stack((ahead[...,1]*more,-ahead[...,0]*more,0*more),-1)
 
 
 def unhurt(tracks,rows):
@@ -693,15 +705,18 @@ def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
     mesh = host.mesh
     state = getattr(scene,"world",{})
     share,guests,wheels,hour = state.get("people",1),state.get("guests",1),mesh.share,state.get("hour",19)
+    lens = (np.asarray(eye)-host.position)@host.transform
+    if not hasattr(mesh.pavement,"sizes"): mesh.pavement.sizes = [bulk(q[0],q[-1]) for q in mesh.tracks]
+    sizes = mesh.pavement.sizes
     whole = free(scene,host,mesh.tracks,partial(unhurt,mesh.tracks))
     for i,(pieces,speed,paths,riders,rule) in enumerate(mesh.tracks):
         at,angle,pitch,ids,there = [],[],[],[],[]
         travel = []
+        size = sizes[i]
         def clear(rows):
-            size = bulk(pieces,rule)
             out = []
-            for length,q,start,waits,*_ in paths:
-                p,way = there_at(length,q,gone(length,start,speed,waits,rows[:,:1]),speed)
+            for length,q,start,waits,*lane in paths:
+                p,way = there_at(length,q,gone(length,start,speed,waits,rows[:,:1]),speed,rows[:,None,1:] if lane else None,size[0])
                 out.append(~met(rows,p,norm(way[...,:2]),size))
             return np.concatenate(out)
         for length,q,start,waits,*lane in paths:
@@ -712,7 +727,7 @@ def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
             else: there.extend(np.ones(len(start),bool))
             along = gone(length,start,speed,waits,t)
             travel.extend((along-start+length[-1]*np.floor((start+t*speed)/length[-1]))*np.sign(speed))
-            p,delta = there_at(length,q,along,speed)
+            p,delta = there_at(length,q,along,speed,lens if lane else None,size[0])
             at.extend(p)
             angle.extend(np.arctan2(-delta[:,0],delta[:,1]))
             pitch.extend(np.arctan2(delta[:,2],np.linalg.norm(delta[:,:2],axis=1)))

@@ -368,7 +368,8 @@ ROOM["anyOf"][1]["properties"]["bays"] = {"type":"object","propertyNames":{"patt
 LINES = dict(like=WORD,up=series(UNIT,1),across=series(UNIT,1),every=number(1,2147483647,"integer"),storey=SEED,span=array(UNIT,2,2),side=SIDE,
              color=either("A colour or colours to pick from",HEX,series(HEX,1)),glow=number(0,100),width=METRES,out=DISTANCE,chance=UNIT)
 AFTER = record(dict(like=WORD,many=number(1,100,"integer"),area=array(METRES,2,2),forms=FORMS,grows={**UNIT,"description":"Height as a share of the house, for forms one metre high."},often=UNIT,chance=either("A chance or powers of what the place is like",UNIT,{"type":"object","additionalProperties":POSITIVE})))
-LIFE = dict(rooftop={**series(either("What stands on the roof by name or as a row. Try describe rooftop tank.",WORD,AFTER)),"description":"What stands on a flat roof, [] for none. When nobody says it follows technology, wealth, density and height."},
+LIFE = dict(skyline={**UNIT,"description":"How much a place shows above the street by itself: lines of light, large signs and what stands on its roofs."},
+            rooftop={**series(either("What stands on the roof by name or as a row. Try describe rooftop tank.",WORD,AFTER)),"description":"What stands on a flat roof, [] for none. When nobody says it follows technology, wealth, density and height."},
             lights={**series(either("Lines of light by name or by their fields. Try describe lights edges.",WORD,record(LINES))),"description":"Lines of light on a house, [] for none. When nobody says they follow neon, technology and height."},
             rooms=series(either("One use or a choice for this floor",ROOM,series(ROOM,1))),hour=number(0,24),wealth=POSITIVE,above=POSITIVE,density=UNIT,trade=UNIT,neon=UNIT,climate=UNIT,law=UNIT,technology=UNIT)
 HOME = dict(width=8,depth=9,storeys=[3.3,3],bay=2.6,wall="plaster",frame="wood",tiles="brick",
@@ -392,7 +393,7 @@ TOWNS = dict(city=dict(size=720,height=190,grid=True),village=dict(style="timber
 
 # Locations are metres from the centre. A point or a whole waterfront can earn its own streets.
 TOWNS.update(
-    neon=dict(extent=130,style="concrete",streets={"arcade":[[0,-60],[0,60],[7,78],[30,88]]},width=8,kerb=2,spacing=13,lamps=True,
+    neon=dict(extent=130,towers=.24,skyline=1,style="concrete",streets={"arcade":[[0,-60],[0,60],[7,78],[30,88]]},width=8,kerb=2,spacing=13,lamps=True,
               rooms=[["tea","books","bar","bakery"],["flat","hotel","office"],"flat"],density=.94,technology=.94,trade=1,neon=1,wet=True,wealth=.22,above=1,climate=.8,years=38,paving="#303039"),
     block=dict(grid=True,size=88,style="brick",height=15,bank="meadow",trees=True),
     hill=dict(size=240,bank=dict(like="grass",pieces=[
@@ -940,7 +941,7 @@ TOLD = dict(
     avoid=("Circles the streets keep out of, as [x, y, radius] in metres.",[[20,0,8]]),
     periods=("What was built from a given year of the town on: years with a building style.",{"80":"brick","206":"glass"}),
     extent=("How far the town is built: a radius in metres or an outline of [x, y] points. Side and cross streets fill it, and nothing stands beyond.",90),
-    towers=("Which share of the plots, the widest first, carries a tower. Without it density, technology and trade decide.",.1),
+    towers=("Which share of the plots, the widest first, carries a tower. The neon town has .24, the others none until you say so.",.1),
     size=("How far the town and its land reach across, in metres. 120 when nobody says.",160),
     height=("How tall the houses are in metres, roof and all. The style decides when nobody says.",18),
     years=("How long ago the street was built, in years. It wears walls and paving. Below zero it has stood empty that long.",40),
@@ -954,8 +955,9 @@ TOLD = dict(
     trade=("How much of the street floor is shops, from 0 to 1.",1),
     technology=("How much of the houses is machines, from 0 to 1: air conditioners, wires, aerials, motors in the street.",.9),
     neon=("How often a shop hangs out a lit sign, from 0 to 1. Lines of light and large signs on tall houses follow it as well.",1),
-    rooftop=("What stands on flat roofs, by name or as rows of your own, [] for none. Without it technology, wealth, density and height decide.",["units","garden","mast"]),
-    lights=("Lines of light on every house, by name or as rows of your own, [] for none. Without it neon, technology and height decide.",["edges","crown"]),
+    skyline=("How much the town shows above the street by itself, from 0 to 1: lines of light, large signs and what stands on the roofs. Neon, technology, trade, wealth and height decide where. The neon town has 1.",1),
+    rooftop=("What stands on flat roofs, by name or as rows of your own, [] for none. Without it skyline decides.",["units","garden","mast"]),
+    lights=("Lines of light on every house, by name or as rows of your own, [] for none. Without it skyline decides.",["edges","crown"]),
     climate=("How hot it is all year, from 0 to 1. .61 when nobody says. Heat brings shutters, balconies and coolers.",.9),
     law=("How strictly building is regulated, from 0 to 1. .35 when nobody says.",.8),
     hour=("The hour of the day from 0 to 24, for what is open. s.world(hour=) sets it for the light as well.",22),

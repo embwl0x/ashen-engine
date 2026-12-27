@@ -26,13 +26,13 @@ def towards(side,p,axes):
     return int(np.argmax(np.round(out@way,2)*9+size/size.max()+.1*((p+along/2)@way)/np.abs(p).max()))
 
 
-def chosen(rows,local,r):
-    """Of rows with a chance in powers of what a place is like, those that this house has."""
+def chosen(rows,local,r,share):
+    """Of rows with a chance in powers of what a place is like, those that this house has. `share` is how much the town shows at all."""
     out = []
     for q in rows:
         chance = q.get("chance",1)
         if isinstance(chance,dict): chance = np.prod([local[k]**v for k,v in chance.items()])
-        if r.random()<chance*q.get("often",1): out.append({k:v for k,v in q.items() if k not in ("chance","often")})
+        if r.random()<share*chance*q.get("often",1): out.append({k:v for k,v in q.items() if k not in ("chance","often")})
     return out
 
 
@@ -42,7 +42,7 @@ def lines(s,local,seed):
     r = np.random.default_rng([seed,61])
     own = str(r.choice(INKS if r.random()<local["neon"] else PALE))
     out = []
-    for q in chosen(WORN,local,r) if s.get("lights") is None else s["lights"]:
+    for q in chosen(WORN,local,r,s.get("skyline",0)) if s.get("lights") is None else s["lights"]:
         q = {"width":.11,"out":.28,"glow":5,"span":[0,1],"color":own,**row(LIGHTS,q)}
         if isinstance(q["color"],list): q["color"] = q["color"][int(r.integers(len(q["color"])))]
         if r.random()<(q.get("chance",1) if not isinstance(q.get("chance"),dict) else 1): out.append(q)
@@ -152,6 +152,7 @@ def furnish(b,s,local,seed,top,axes,at,z,tall,pixel,kept):
     r = np.random.default_rng([seed,73])
     rows = [dict(row(ROOFTOP,k)) for k in (ROOFTOP if s.get("rooftop") is None else s["rooftop"])]
     if s.get("rooftop") is not None: rows = [{**q,"chance":1,"often":1} for q in rows]
+    share = s.get("skyline",0) if s.get("rooftop") is None else 1
     q = top@axes.T
     mid,half = (q.max(0)+q.min(0))/2,(q.max(0)-q.min(0))/2-.5
     round_ = len(top)>6
@@ -162,7 +163,7 @@ def furnish(b,s,local,seed,top,axes,at,z,tall,pixel,kept):
         if isinstance(chance,dict): chance = np.prod([local[k]**v for k,v in chance.items()])
         for _ in range(many):
             size,dice,place = np.array(row_.get("area",[2,2]),float)/2,r.random(),r.uniform(-1,1,(9,2))
-            if dice>=chance*row_.get("often",1): continue
+            if dice>=share*chance*row_.get("often",1): continue
             room = half-size
             if (room<=0).any(): continue
             for x in place:
@@ -170,9 +171,10 @@ def furnish(b,s,local,seed,top,axes,at,z,tall,pixel,kept):
                 if all((abs(x-p)>=size+e).any() for p,e in taken): break
             else: continue
             taken.append((x,size))
+            foot = (mid+x)@axes+at
+            if b.way is not None and (np.abs((b.way[:,:2]-foot)@axes.T)<size+1).all(1).any(): continue      # the lens comes by here
             up = tall*row_["grows"] if "grows" in row_ else 1
             if 2*max(*size,up*.4)<pixel: continue
-            foot = (mid+x)@axes+at
             for form in row_["forms"]:
                 glow = form.get("glow",0)
                 ink = (*np.array(tint(form["color"]))*16777216*glow/1.6,b.dice) if glow else form["color"]
@@ -189,7 +191,7 @@ def names(s,local,seed,shops):
     known = [t for *_,t in shops if t["lit"] and t.get("name")]
     if not known: return []
     out = []
-    for q in chosen(SHOWN,local,r):
+    for q in chosen(SHOWN,local,r,s.get("skyline",0)):
         t = known[int(r.integers(len(known)))]
         out.append(says(q,t,r))
     return out
