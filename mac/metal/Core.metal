@@ -530,15 +530,16 @@ inline float3 blade(float3 f) {
         return float3(x,y,edge-abs(x)+.37f*holes);
     }
     if (depth==2 && (code&32767)==9947) {
-        // A bough of needles, told by their widths: they stand off the wood on both sides, leaning to the tip, each
-        // as long as it happens to be and all shorter toward the end. Two sheets lean differently, so no comb shows.
+        // A bough of needles, told by their widths. Twigs stand off its wood on both sides, leaning to the tip, and each
+        // is a brush of needles. Two sheets lean differently, so no comb shows.
         float side = x<0.f ? -1.f : 1.f, off = abs(x);
-        float2 u = float2(8.f,10.5f)*y-float2(2.4f,4.8f)*off+.5f*side+float2(0.f,.37f);
-        float2 pick = fract(floor(u)*float2(.618f,.755f)+float2(.27f,.41f)*side);
-        float2 reach = (.5f+.5f*pick)*(1.f-.6f*y*y)*smoothstep(0.f,.16f,y+.06f);
-        float2 here = min(reach-off,.24f+.16f*fract(pick*7.f)-abs(fract(u)-.5f));
+        float2 u = float2(12.f,15.f)*y-float2(5.2f,8.4f)*off+.5f*side+float2(0.f,.37f);
+        float2 pick = fract(floor(u)*float2(.618f,.755f)+float2(.27f,.41f)*side), mid = abs(fract(u)-.5f);
+        float2 reach = (.45f+.55f*pick)*(1.f-.62f*y*y)*smoothstep(0.f,.16f,y+.06f);
+        float2 brush = abs(fract(float2(23.f,26.f)*off-1.7f*mid+7.f*pick)-.5f)*2.f;
+        float2 here = min(reach-off,(.17f+.33f*brush)*saturate(2.6f-2.4f*off/max(reach,float2(.01f)))-mid);
         int k = here.y>here.x ? 1 : 0;
-        float wood = .08f*(1.f-y)-off;
+        float wood = .05f*(1.f-y)-off;
         return float3((fract(u[k])-.5f)*2.6f,here[k]>wood ? off/max(reach[k],.01f) : y,max(here[k],wood));
     }
     if (depth==2) {
