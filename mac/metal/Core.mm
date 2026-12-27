@@ -1893,8 +1893,7 @@ struct CoreRenderer {
         const bool other = trace && std::exchange(shaded, shades) != shades;
         aged |= moved || other;
         // The dark under a foot is soft, so where things stood as the shutter opened will do for the whole frame.
-        const bool diffuse = daylight && layout && !sharp && !glass && !(flags & Trace);
-        if (trace && aged && (keep || !(shades || diffuse) || other || !world.tree || worldCount != count || view[19*4+2] < .5f)) {
+        if (trace && aged && (keep || !shades || other || !world.tree || worldCount != count || view[19*4+2] < .5f)) {
             buildWorld(cmd, order, casts, count, shades);
             aged = false;
             stretch();

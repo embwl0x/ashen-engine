@@ -742,6 +742,7 @@ class Renderer:
         one after. `before` of them come first. A look that is still here from the last picture is not taken again."""
         total = self._subframes
         if not 0<=before<len(looks)<=total<=9: raise ValueError("Use up to nine looks around a frame")
+        if self._device["samples"]!=1: raise ValueError("Looks around a frame need samples=1")
         def draw(away=False):
             if away: return "recall", (looks, before, span, path), {}
             for number,moment,poses in looks:

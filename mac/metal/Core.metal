@@ -1926,8 +1926,10 @@ inline float3 neighbourhood(float3 p, float3 then, float3 n, float2 dice, const 
     if (cosine<=0.f) return 0;
     float3 share = 1;
     if (lamp.to.w>0.f) {
-        auto hit = firstHit(p+then,d,world,mesh,false,.0006f,share);
-        if (hit.type!=intersection_type::none && hit.distance<length(q-p) && hit.geometry_id+1!=uint(lamp.to.w)) return 0;
+        const float3 way = q-p-then;                     // the light stays where it is
+        const float far = length(way);
+        auto hit = firstHit(p+then,way/max(far,1.e-6f),world,mesh,false,.0006f,share);
+        if (hit.type!=intersection_type::none && hit.distance<far && hit.geometry_id+1!=uint(lamp.to.w)) return 0;
         d2 += lamp.from.w*lamp.from.w;
     } else share = emitterRay(p+then,q,world,mesh);
     return share*lampLight(lamp,d,d2)*(cosine/max(1.e-8f,chance));
