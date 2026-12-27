@@ -2,6 +2,7 @@
 import ast
 from contextlib import contextmanager, redirect_stdout
 from functools import lru_cache, partial, partialmethod
+from inspect import signature
 from pathlib import Path
 import re
 import sys
@@ -216,6 +217,7 @@ class Stage:
             reflection=0, shadow=True, seed=0, count=None, tube=.035,
             transmission=0, thickness=0, brush=0, splashes=None, traced=True, light=False, drop=None, build=None, breaks=None, sites=None, drinks=None):
         """Place a shape or a Core mesh. Scale by one number or XYZ, rotate in XYZ degrees. Returns the instance.
+        A box or cylinder stands on pos and scale is its full size in metres. A sphere or ring is centred at pos and scale is its radius.
         A solid that stays in its place clears the plants of the land under it.
         With daylight in Metal Film, emission=4 lights nearby surfaces in the solid’s color.
         Try made="copper", made={"like":"granite","wish":"darker and polished"} or made={"piece":"photo.jpg","across":1.2}.
@@ -421,6 +423,9 @@ class Stage:
     def mesh(self, vertices, faces, *args, **kwargs):
         """Triangles from XYZ vertices in metres and zero-based index triples, front counterclockwise. Then the arguments of s.add after shape."""
         return self.add(triangles(vertices, faces), *args, **kwargs)
+
+    # What is printed for it says each of those arguments, as s.add has them.
+    mesh.__signature__ = signature(add).replace(parameters=[*list(signature(mesh).parameters.values())[:3], *list(signature(add).parameters.values())[2:]])
 
     def _wares(self):
         """What a shop could sell or a wall carry: every object so far with its colour."""

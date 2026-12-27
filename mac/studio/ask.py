@@ -144,7 +144,8 @@ def called(name, f, skip=()):
     """How something is called, with all it takes, and what it says about itself."""
     given, star = [], False
     for p in inspect.signature(f).parameters.values():
-        if p.name == "self" or p.name in skip:
+        # What is skipped is only ever said by name. Leaving out one that is said by its place would move the rest.
+        if p.name == "self" or p.name in skip and p.kind is p.KEYWORD_ONLY:
             continue
         if p.kind is p.KEYWORD_ONLY and not star:
             given.append("*"); star = True
@@ -198,10 +199,10 @@ def method(name, skip=()):
 
 # What fits in a frame: size at scale one, distance back, height of eye and of target.
 SIZES = {
-    "sphere": ("Ball centred at position, radius 1 m.", 4, 1, 0),
-    "ring": ("Horizontal torus in XY, radius 1 m to the tube centre. Rotate 90 about X to stand it up.", 3, 2, 0),
-    "box": ("1 m cube, position at base centre. Scale is width X, depth Y, height Z.", 2.6, 1.3, .5),
-    "cylinder": ("Upright drum, diameter and height 1 m, position at base centre.", 2.4, 1.3, .5),
+    "sphere": ("Ball centred at pos, radius 1 m. Scale is its radius in metres.", 4, 1, 0),
+    "ring": ("Flat torus in XY centred at pos, radius 1 m to the tube centre. Scale is that radius. Rotate 90 about X to stand it up.", 3, 2, 0),
+    "box": ("1 m cube standing on pos, the centre of its base. Scale is the full size in metres: width X, depth Y, height Z.", 2.6, 1.3, .5),
+    "cylinder": ("Upright drum standing on pos, the centre of its base. Scale is the full size in metres: width X, depth Y, height Z, all 1 at first.", 2.4, 1.3, .5),
     "plant": ("An oak stands 10 m tall, its root at position.", 19, 1.6, 5),
     "terrain": ("2 m square, valley along Y at Z=0. Ridges rise toward X=±1. Look along +Y from inside the tile. Start with Z scale below half the X scale for an open sky.", 13, .62, 2.65),
     "building": ("Stands on position. Use build or break, groups and copies.", 202, 42, 58),
