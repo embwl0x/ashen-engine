@@ -42,6 +42,7 @@ def plain(name):
     return re.sub(r"^(sfpro(display|text)|sanfrancisco)", "sfpro", re.sub(r"[\W_]+", "", name.lower()))
 
 
+@cache
 def fonts():
     """Every font on this Mac by the names it goes by, and the full names of each family."""
     rows = [r.split("\t") for r in _native().ashen_fonts().decode().splitlines()]
@@ -59,7 +60,7 @@ def fonts():
 def face(name):
     """Open a font by the name a person would type. Returns its number, and its own size when capitals are 1 high."""
     for path in FOLDERS: _found(path)
-    named, families = once(fonts)
+    named, families = fonts()
     want = plain(name)
     if want not in named:
         family = max((f for f in families if f and want.startswith(f)), key=len, default=None)

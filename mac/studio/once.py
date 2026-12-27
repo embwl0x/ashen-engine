@@ -41,7 +41,8 @@ from .machine import memory
 ROOT = Path(__file__).resolve().parents[2]
 OURS = (f"{ROOT/"mac"}{os.sep}", f"{ROOT/"linux"}{os.sep}", os.path.dirname(os.path.dirname(os.path.abspath(__file__)))+os.sep, sys.base_prefix, sys.prefix)
 STORE = ROOT/".build"/"once"                 # where lasting() results lie from one command to the next
-LIES = Path(tempfile.gettempdir(), f"ashen-once-{os.getuid()}")
+try: LIES = Path(tempfile.gettempdir(), f"ashen-once-{os.getuid()}")
+except FileNotFoundError: LIES = Path(f"/tmp/ashen-once-{os.getuid()}")            # nothing can be written now. Whoever has to says so
 folder = guard = None                        # where the files lie, and the open file whose bytes stand for what is being made
 filing = False                               # whether others are at work who may want what is made here
 least = 0.                                   # seconds to file and fetch something small, as measured here
@@ -153,9 +154,8 @@ class Namer(wire.Pickler):
             what = f"{thing.__qualname__} {file} {os.stat(file).st_mtime_ns}"               # another shot may have one of the same name
             if type(thing) is type: return str, (what,)
             # Two that one line made differ in what they say and in what each was given.
-            code = thing.__code__
-            said = [str(getattr(c, "co_code", c)) for c in code.co_consts]
-            return tuple, ([what, code.co_code, code.co_names, said, thing.__defaults__, thing.__kwdefaults__, [c.cell_contents for c in thing.__closure__ or ()]],)
+            def said(c): return [c.co_code, c.co_names, *map(said, c.co_consts)] if hasattr(c, "co_code") else repr(c)
+            return tuple, ([what, said(thing.__code__), thing.__defaults__, thing.__kwdefaults__, [c.cell_contents for c in thing.__closure__ or ()]],)
         if type(thing) is ModuleType: return str, (thing.__name__,)
         if one := known.get(id(thing)): return str, (one.called(),)
         one, way = within.get(id(thing), (None, ""))

@@ -22,6 +22,7 @@ import numpy as np
 
 from ashen_core import Material
 from .cloth import LIBRARY
+from .once import LIES
 from .sculpt import DETAIL_EYE, INK, LEATHER, Figure, eye_surface, rotate
 from .shared import drop, trim
 from .wire import seen
@@ -105,7 +106,7 @@ def spread(strokes):
 
 
 CUT = hashlib.sha1(Path(__file__).read_bytes()).hexdigest()
-KEPT = Path(tempfile.gettempdir())/f"ashen-clay-{os.getuid()}"                         # sculpted parts that have not changed are read back from here
+KEPT = LIES.with_name(f"ashen-clay-{os.getuid()}")                         # sculpted parts that have not changed are read back from here
 
 
 def held(name):

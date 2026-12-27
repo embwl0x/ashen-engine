@@ -266,6 +266,9 @@ def elsewhere(function, item):
             try:
                 h.take(None, packed, sys.path, "new")
                 say(h.link, "again", [0])
+                while not select.select([h.link], [], [], 10)[0]:
+                    if h.ran == (now := ran(h.process.pid)): raise EOFError      # it hangs
+                    h.ran = now
                 word, *more = hear(h.link)
             except (OSError, EOFError):
                 h.end()

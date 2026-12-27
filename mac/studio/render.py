@@ -774,6 +774,7 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
         if action != "render":                        # all of the work but the drawing, on a tiny target
             with Drawing(shot, plan, settings, (64, 64), "draft", action=action, renderer_type=renderer_type) as draw:
                 out["moments"] = [told(draw, shot, t) for t in times]
+                if hasattr(draw.renderer, "started"): draw.renderer.started()
         return out
     if TAKES.is_symlink():
         raise ValueError("Use a local takes directory")

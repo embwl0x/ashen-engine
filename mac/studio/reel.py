@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import sys
-import tempfile
 import time
 
 import numpy as np
@@ -21,7 +20,7 @@ from .shared import ROOT, long, read, short
 from .titles import over, title
 
 ENGINE = tuple(f"{ROOT/k}{os.sep}" for k in ("mac", "linux", "gpu", "Ashen Core", "Ashen Bridge", ".build"))
-MADE = tuple(os.path.realpath(p)+os.sep for p in (ROOT/".build"/"brought", STORE, Path(tempfile.gettempdir())/"ashen-clay", LIES, ready.KEPT))      # what Ashen made of a figure, a sculpture or its own code and can make again
+MADE = tuple(os.path.realpath(p)+os.sep for p in (ROOT/".build"/"brought", STORE, LIES.with_name(f"ashen-clay-{os.getuid()}"), LIES, ready.KEPT))      # what Ashen made of a figure, a sculpture or its own code and can make again
 SYSTEM = tuple(str(Path(p).resolve())+os.sep for p in (sys.prefix, sys.base_prefix))+("/dev/", "/proc/", "/sys/", "/System/", "/usr/", "/Library/", "/private/var/db/", *MADE)
 
 
@@ -78,7 +77,7 @@ class Home:
         Home.now, path, known = self.before
         *trail.asked, asked = trail.asked
         for (what, args), look in asked.items():                 # a cached result brings the files it read with it
-            if what is looked: self.files.setdefault(args[0], look)
+            if what in (looked, stamp) and not (file := os.path.abspath(args[0])).startswith(SYSTEM): self.files.setdefault(file, look)
         self.path = [p for p in sys.path if p not in path]
         sys.path[:] = path
         for name in [n for n in sys.modules if n not in known]:

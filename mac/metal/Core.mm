@@ -36,7 +36,7 @@ struct Worked {
     static Worked &shared() { static auto *one = new Worked; return *one; }
     void add(double from, double to) {
         std::lock_guard<std::mutex> hold(gate);
-        if (!spans.empty() && from <= spans.back().second) spans.back().second = std::max(to, spans.back().second);
+        if (!spans.empty() && from >= spans.back().first && from <= spans.back().second) spans.back().second = std::max(to, spans.back().second);
         else spans.emplace_back(from, to);
         if (spans.size() > 65536) spans.clear();       // nobody asks
     }
@@ -508,9 +508,9 @@ struct CoreRenderer {
                     }
                     return made[i].first;
                 }
-                if (!broken[i].empty()) throw std::runtime_error(broken[i]); // the source is wrong, and in any other form as well
                 error = wrong[i] ?: error;
             }
+            for (const auto &one : broken) if (!one.empty()) throw std::runtime_error(one); // the source is wrong, and in any other form as well
         }
         check(nil, trouble, error);
         return nil;
@@ -938,7 +938,7 @@ struct CoreRenderer {
 
     // Copies and smaller sizes of pictures. Later work on this queue waits for them by itself.
     using Filled = std::vector<std::pair<Buffer, Texture>>;
-    void fill(const Filled &pictures) {
+    void fill(Filled pictures) {                       // its own, for upload() may do this again later
         upload(^(id<MTLBlitCommandEncoder> e) {
             for (const auto &[from, t] : pictures) {
                 [e copyFromBuffer:from sourceOffset:0 sourceBytesPerRow:4*t.width sourceBytesPerImage:from.length sourceSize:MTLSizeMake(t.width,t.height,1)
@@ -2494,6 +2494,19 @@ extern "C" int ashen_core_read(void *handle, unsigned output, unsigned char *rgb
             const int status = static_cast<CoreRenderer *>(handle)->read(output, rgb, said);
             if (status) std::snprintf(error, length, "%s", said.c_str());
             return status;
+        } catch (const std::exception &e) {
+            std::snprintf(error, length, "%s", e.what());
+            return -1;
+        }
+    }
+}
+
+// Wait until what every shot draws with is built.
+extern "C" int ashen_core_started(void *handle, char *error, size_t length) {
+    @autoreleasepool {
+        try {
+            static_cast<CoreRenderer *>(handle)->started();
+            return 0;
         } catch (const std::exception &e) {
             std::snprintf(error, length, "%s", e.what());
             return -1;

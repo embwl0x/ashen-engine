@@ -82,6 +82,7 @@ def _library():
     lib.ashen_mesh_matches.restype = ct.c_int
     lib.ashen_mesh_bounds.argtypes = [ptr, ptr, ptr, size, ptr]
     lib.ashen_mesh_bounds.restype = None
+    lib.ashen_core_started.argtypes = [ptr, char, size]
     lib.ashen_core_close.argtypes = [ptr]
     lib.ashen_core_close.restype = None
     lib.ashen_core_features.argtypes = [char, size]
@@ -505,6 +506,13 @@ class Renderer:
         if film:
             self._device.update(subframes=subframes, aperture_mm=aperture or 0,
                                 focus_m=focus or "target", bloom=self._bloom, detail=detail)
+
+    def started(self):
+        """Wait until the shader is built, or say what is wrong in it."""
+        with self._lock:
+            error = ct.create_string_buffer(4096)
+            if self._lib.ashen_core_started(self._handle, error, len(error)):
+                raise _failure(error)
 
     @property
     def width(self):
