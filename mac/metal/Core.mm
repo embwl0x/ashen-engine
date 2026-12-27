@@ -471,7 +471,8 @@ struct CoreRenderer {
         desc.rasterSampleCount = count;
         NSError *error = nil;
         Pipeline result = nil;
-        for (int way = 0; !result && way < (kind & solar ? 4 : 1); ++way) {
+        for (int way : {0, 8, 1, 2, 3, 12, 4, 5, 6, 7}) {
+            if (result || (way && !(kind & solar)) || (way & 4 && !(kind & nature))) continue;
             const Kept from = kept([NSString stringWithFormat:@"%@-%@-%lu", vertex, fragment, count], kind, depthOnly, way);
             desc.vertexFunction = [from.library newFunctionWithName:vertex];
             desc.fragmentFunction = fragment ? [from.library newFunctionWithName:fragment] : nil;
@@ -486,7 +487,7 @@ struct CoreRenderer {
     // Which code draws the depth of a living surface. If the shot can let light
     // through, that code has to drop the same pixels as the one that lights it.
     bool depthFirst(int kind) const { return alive(kind) || (!veiled && (kind & growth) && !(kind & shining)); }
-    int depthKind(const Run &run, int add) const { return (veiled ? run.kind | (add & porous) : anyTag + alive(run.kind)*living + (run.kind & growth)) | (daylight && !(add & porous) ? day : 0); }
+    int depthKind(const Run &run, int add) const { return (veiled ? run.kind | (add & porous) : anyTag + alive(run.kind)*living + (run.kind & growth) + (add & porous)) | (daylight && !(add & porous) ? day : 0); }
 
     // Whatever is about to be drawn with and has not been built is asked for at once, so the wait is that of the slowest.
     using Jobs = std::map<const void *, std::function<void()>>; // by where it goes, so nothing is asked for twice
@@ -520,7 +521,7 @@ struct CoreRenderer {
             want(jobs, surfaces[reflected][kind], [=] { return pipeline(@"coreGeometry", @"coreSurface", colorFormat, count, kind); });
             if (!depthFirst(run.kind)) continue;
             const int under = depthKind(run, reflected ? porous : 0);
-            want(jobs, hidden[reflected][under], [=] { return pipeline(@"coreGeometry", veiled ? @"coreSurface" : under & growth ? @"leafDepth" : nil, colorFormat, count, under, true); });
+            want(jobs, hidden[reflected][under], [=] { return pipeline(@"coreGeometry", veiled ? @"coreSurface" : under & (growth | porous) ? @"leafDepth" : nil, colorFormat, count, under, true); });
         }
     }
 

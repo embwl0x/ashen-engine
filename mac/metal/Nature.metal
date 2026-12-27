@@ -45,6 +45,23 @@ inline float natBathyAt(float2 xy, constant CoreView &view, int bStart, float4 b
     return mix(mix(d00, d10, f.x), mix(d01, d11, f.x), f.y);
 }
 
+// Lists that never change stand out here. On the stack of a function each is an address, and Apple's compiler stops where
+// a large shader walks one: "Unable to materialize frameindex".
+#if ASHEN_GL
+#define FIXED const
+#else
+#define FIXED constant
+#endif
+FIXED float2 natWaveWay[6] = {float2(-.38f,.925f), float2(.26f,.966f), float2(-.16f,.987f), float2(.48f,.877f), float2(-.62f,.785f), float2(.11f,.994f)};
+FIXED float natWaveLong[6] = {34.f, 21.f, 13.5f, 8.2f, 4.9f, 2.8f};
+FIXED float natWaveTall[6] = {.34f, .25f, .17f, .11f, .08f, .05f};
+FIXED float natSheetAt[3] = {.18f, .50f, .82f};
+FIXED float natSheetSide[3] = {1.f, 0.f, -1.f};
+FIXED float natRainCell[4] = {.36f, .86f, 2.05f, 4.90f};
+FIXED float natRainNear[4] = {.40f, 2.4f, 7.6f, 20.5f};
+FIXED float natRainFar[4] = {3.2f, 9.6f, 25.0f, 62.0f};
+FIXED float natDropSize[3] = {18.f, 34.f, 56.f};
+
 // Local water depth (positive underwater, negative on land/rocks) and its horizontal gradient.
 WHOLE inline float natDepth(float2 xy, constant CoreView &view, thread float2 &gradD) {
     float4 hdr = natRow(view, 0);
@@ -99,9 +116,6 @@ WHOLE inline float3 natWaterDisplaceEx(float3 p0, float t, float foot, constant 
     float fl = length(flow);
     float2 ahead = fl>1e-4f ? flow/fl : float2(0.f, -1.f);
     float2 right = float2(-ahead.y, ahead.x);
-    float2 dirs[6] = {float2(-.38f,.925f), float2(.26f,.966f), float2(-.16f,.987f), float2(.48f,.877f), float2(-.62f,.785f), float2(.11f,.994f)};
-    float wlens[6] = {34.f, 21.f, 13.5f, 8.2f, 4.9f, 2.8f};
-    float wts[6]   = {.34f, .25f, .17f, .11f, .08f, .05f};
     float lscale = max(.45f, sqrt(max(.25f, hs)));
 
     float2 gradD = float2(0.f);
@@ -190,10 +204,10 @@ WHOLE inline float3 natWaterDisplaceEx(float3 p0, float t, float foot, constant 
     float jacobian = 0.f;
     // Keep wave vector kd spatially constant inside dot(kd, p0.xy) so rock/shore refraction never folds triangles into black shards.
     for (int i=0; i<6; ++i) {
-        float2 kd = dirs[i].x*right+dirs[i].y*ahead;
-        float k = 6.2831853f/(wlens[i]*lscale);
+        float2 kd = natWaveWay[i].x*right+natWaveWay[i].y*ahead;
+        float k = 6.2831853f/(natWaveLong[i]*lscale);
         float filt = 1.f/(1.f+1.9f*(k*foot)*(k*foot));
-        float amp = .52f*hs*wts[i]*shoal*filt*mix(rockShadow, 1.f, .25f*float(i)/5.f);
+        float amp = .52f*hs*natWaveTall[i]*shoal*filt*mix(rockShadow, 1.f, .25f*float(i)/5.f);
         float om = sqrt(grav*k);
         float shallowLag = nearBed ? .95f*log(1.f+max(0.f, 2.4f*hs-outDepth))*smoothstep(-.05f, .35f, depth) : 0.f;
         float ph = k*dot(kd, p0.xy)-om*t+float(i)*1.71f-shallowLag-rockPhase;
@@ -1163,14 +1177,12 @@ inline void natVolumesMarch(float3 eye, float3 way, float away, float2 pixel, fl
             float sideSign = dot(way.xy, fwd2)<0.f ? 1.f : -1.f;
             float pixFoot = sCross/max(camFy, 180.f);
             float probe = max(.36f, 1.55f*v0.w);
-            float lFrac[3] = {.18f, .50f, .82f};
-            float lPar[3]  = {1.f, 0.f, -1.f};
             for (int layer=0; layer<3 && trans>.03f; ++layer) {
-                float sL = mix(sEnter, sExit, lFrac[layer]);
+                float sL = mix(sEnter, sExit, natSheetAt[layer]);
                 float dL = (1.f/3.f)*depthSpan;
                 float3 pL = eye+way*sL;
                 float3 emit, alb, nStrand; float g, airS, grooveAO, selfSun;
-                float lSide = lPar[layer]*sideSign;
+                float lSide = natSheetSide[layer]*sideSign;
                 float sig = natFallsSheetEval(pL, t, wind, pixFoot, v0, v1, v2, v3, lRow, lipR, dropK, lSide, nSheet, src.direction,
                                               emit, alb, g, airS, nStrand, grooveAO, selfSun);
                 if (sig<=1e-4f && max(emit.r, max(emit.g, emit.b))<=1e-4f) continue;
@@ -1586,9 +1598,6 @@ inline void natWeatherMarch(float3 eye, float3 way, float away, float2 pixel, fl
     bool stratStreak = streakK>.25f && nSub>1;
     float subGain = stratStreak ? float(nSub) : 1.f;
     // Four distance bands to 62 m: keeps 1080p60 storm fast while rain fades smoothly into the base rain fog.
-    float cBase[4] = {.36f, .86f, 2.05f, 4.90f};
-    float sStarts[4] = {.40f, 2.4f, 7.6f, 20.5f};
-    float sEnds[4] = {3.2f, 9.6f, 25.0f, 62.0f};
     float prob = saturate((.44f+.22f*streakK)*min(amt, 2.2f));
     float3 sw = float3(abs(way.x)<1e-6f ? (way.x<0.f ? -1e-6f : 1e-6f) : way.x,
                        abs(way.y)<1e-6f ? (way.y<0.f ? -1e-6f : 1e-6f) : way.y,
@@ -1597,9 +1606,9 @@ inline void natWeatherMarch(float3 eye, float3 way, float away, float2 pixel, fl
     int3 stepDir = int3(way.x>=0.f ? 1 : -1, way.y>=0.f ? 1 : -1, way.z>=0.f ? 1 : -1);
 
     for (int lvl=0; lvl<4 && trans>.03f; ++lvl) {
-        float s0 = sStarts[lvl], s1 = min(sEnds[lvl], away);
+        float s0 = natRainNear[lvl], s1 = min(natRainFar[lvl], away);
         if (s1<=s0) continue;
-        float cs = cBase[lvl]*(1.f-.14f*streakK);
+        float cs = natRainCell[lvl]*(1.f-.14f*streakK);
         float3 cs3 = float3(cs, cs, cs*(1.f+2.4f*streakK));
         float3 vel = float3(baseVel.xy+wind*(.82f+.33f*streakK), baseVel.z*(1.f+.10f*float(lvl)));
         float speed = max(length(vel), .05f);
@@ -1676,7 +1685,7 @@ inline void natWeatherMarch(float3 eye, float3 way, float away, float2 pixel, fl
                     }
 #endif
                     if (shelter>.05f) {
-                        float bandFade = smoothstep(s0*.85f, s0*1.18f, sHit)*(lvl==3 ? (1.f-smoothstep(48.f, 66.f, sHit)) : (1.f-smoothstep(sEnds[lvl]*.76f, sEnds[lvl], sHit)));
+                        float bandFade = smoothstep(s0*.85f, s0*1.18f, sHit)*(lvl==3 ? (1.f-smoothstep(48.f, 66.f, sHit)) : (1.f-smoothstep(natRainFar[lvl]*.76f, natRainFar[lvl], sHit)));
                         alpha *= shelter*bandFade;
                         if (alpha>.0018f) {
                             // Keep faint silvery sky rim scatter on rain even between lightning flashes at dusk/night.
@@ -1867,9 +1876,8 @@ inline float3 natWetGlassNormal(float3 n, float3 p, float t, float foot, float r
 
     // Contact-angle droplets with C2-smooth domes (slope -> 0 at rim) and smooth lens scale:
     // eliminates square-crumb lamp breakup while keeping glossy round refracting raindrops.
-    float scalesG[3] = {18.f, 34.f, 56.f};
     for (int dk=0; dk<3; ++dk) {
-        float sc = scalesG[dk];
+        float sc = natDropSize[dk];
         float fadeD = 1.f-smoothstep(.0020f, .011f, foot*sc*.24f);
         if (fadeD<=.005f) continue;
         float2 guv = float2(uG, yG)*sc+float(dk)*19.7f, dc = floor(guv);
@@ -1891,9 +1899,9 @@ inline float3 natWetGlassNormal(float3 n, float3 p, float t, float foot, float r
     return n;
 }
 
-// People, a town and a grown or painted surface take nearly all the room the compiler has, so the weather on them
-// shares one noise.
-#if !ASHEN_GL && (ASHEN_MATTER || ASHEN_CITY || ASHEN_FOLK)
+// People and a town take nearly all the room the compiler has, so the weather on them shares one noise. On a material of
+// many pieces that sharing is what stops it. When a chip sees that otherwise, Core.mm asks again the other way round.
+#if !ASHEN_GL && (ASHEN_CITY || ASHEN_FOLK) == !(ASHEN_WAY & 4)
 __attribute__((noinline)) static float natGrain(float3 p) { return coreGrain(p); }
 #else
 #define natGrain coreGrain
@@ -1920,16 +1928,18 @@ NAT_APART static NatLie natLie(float3 p, float3 ground, float3 n, float2 wWind, 
     float3 sVisB = emitterRay(ground+n*.015f, ground+n*.015f+upB*18.f, sceneAS, mesh);
     shelter = .52f*max(sVisA.r, max(sVisA.g, sVisA.b))+.48f*max(sVisB.r, max(sVisB.g, sVisB.b));
     if (n.z>.28f) {
-        float2 dirs4[4] = {float2(1.f,0.f), float2(-1.f,0.f), float2(0.f,1.f), float2(0.f,-1.f)};
         float2 wDir = length(wWind)>.05f ? normalize(wWind) : float2(.8f,.2f);
         for (int c=0; c<4; ++c) {
+            // Worked out, not looked up: a list on the stack is an address, which stops Apple's compiler here.
+            const float side = c%2 ? -1.f : 1.f;
+            const float2 along = c < 2 ? float2(side,0.f) : float2(0.f,side);
             ray cr; cr.origin = ground+n*.015f+float3(0.f,0.f,.05f);
-            cr.direction = float3(dirs4[c], .05f); cr.min_distance = .008f; cr.max_distance = .82f;
+            cr.direction = float3(along, .05f); cr.min_distance = .008f; cr.max_distance = .82f;
             auto ch = coreMeet(cr, sceneAS);
             if (ch.type!=intersection_type::none && coreOptics(mesh[ch.geometry_id].albedo.w).x<.1f) {
                 float nearK = 1.f-ch.distance/.82f;
-                corner += nearK*nearK*(.78f+.42f*dot(dirs4[c], wDir));
-                driftPush -= float3(dirs4[c], 0.f)*(nearK*.38f);
+                corner += nearK*nearK*(.78f+.42f*dot(along, wDir));
+                driftPush -= float3(along, 0.f)*(nearK*.38f);
             }
         }
         corner = min(corner, 1.6f);

@@ -670,13 +670,13 @@ inline float4 skyRow(constant CoreView &view, int i) {
 // blocks that moved from run to run. A surface shader with that copy at each call does not get through the compiler.
 // A shared function hands back a value. Never pass it the address of a local: Apple's compiler then stops with
 // "Unable to materialize frameindex", which Metal reports only as an interrupted connection. Where that line lies nobody
-// can foresee, and it differs from chip to chip. When it stops, Core.mm asks again with less of the two shared.
-#if ASHEN_SOLAR && ASHEN_WAY < 2
+// can foresee, and it differs from chip to chip. When it stops, Core.mm asks again with less of the two shared, or with one search for all rays (8).
+#if ASHEN_SOLAR && !(ASHEN_WAY & 2)
 #define SHARED_TRACE __attribute__((noinline)) static
 #else
 #define SHARED_TRACE inline
 #endif
-#if ASHEN_SOLAR && ASHEN_WAY % 2 == 0 && !ASHEN_KERNEL
+#if ASHEN_SOLAR && !(ASHEN_WAY & 1) && !ASHEN_KERNEL
 #define SHARED_RAY __attribute__((noinline)) static
 #else
 #define SHARED_RAY inline
@@ -1442,11 +1442,10 @@ inline float coreVisibility(float4 lightClip, float dice, constant CoreView &vie
     float2 f = fract(xy);
     float2 left = .5f*(1.f-f)*(1.f-f);
     float2 right = .5f*f*f;
-    float2 weights[3] = {left, 1.f-left-right, right};
     float sum = 0;
     for (int j = -1; j <= 1; ++j) {
         for (int i = -1; i <= 1; ++i) {
-            float weight = weights[i+1].x * weights[j+1].y;
+            float weight = (i < 0 ? left.x : i > 0 ? right.x : 1.f-left.x-right.x) * (j < 0 ? left.y : j > 0 ? right.y : 1.f-left.y-right.y);
             int2 pixel = center + int2(i, j);
             if (any(pixel < 0) || any(pixel >= dimensions)) {
                 sum += weight;
@@ -1623,6 +1622,31 @@ struct CoreMet { intersection_type type; uint geometry_id, primitive_id; float d
 
 // What a ray meets first. It goes through a query: an intersector inside the loops
 // below left small blocks of wrong pixels on the GPU, other ones in every run.
+// Every place that sends a ray has a search of its own, which is quick and takes room. In the largest shaders they share this one.
+#if ASHEN_WAY & 8
+__attribute__((noinline)) static CoreMet coreSeek(float3 from, float3 dir, float2 reach, CoreWorld world) {
+    ray r; r.origin = from; r.direction = dir; r.min_distance = reach.x; r.max_distance = reach.y;
+    intersection_params how;
+    how.assume_geometry_type(geometry_type::triangle);
+    how.force_opacity(forced_opacity::opaque);
+#if ASHEN_KERNEL
+    thread CoreQuery &q = *world.search;
+    q.reset(r,world.tree,how);
+#else
+    CoreQuery q;
+    q.reset(r,world,how);
+#endif
+    q.next();
+#if ASHEN_COPIES
+    const uint object = q.get_committed_instance_id();
+#else
+    const uint object = q.get_committed_geometry_id();
+#endif
+    return {q.get_committed_intersection_type(),object,q.get_committed_primitive_id(),
+            q.get_committed_distance(),q.get_committed_triangle_barycentric_coord()};
+}
+inline CoreMet coreMeet(ray r, CoreWorld world) { return coreSeek(r.origin,r.direction,float2(r.min_distance,r.max_distance),world); }
+#else
 inline CoreMet coreMeet(ray r, CoreWorld world) {
     intersection_params how;
     how.assume_geometry_type(geometry_type::triangle);
@@ -1643,6 +1667,7 @@ inline CoreMet coreMeet(ray r, CoreWorld world) {
     return {q.get_committed_intersection_type(),object,q.get_committed_primitive_id(),
             q.get_committed_distance(),q.get_committed_triangle_barycentric_coord()};
 }
+#endif
 
 struct CoreHit {
     uint3 corner;
@@ -4195,10 +4220,20 @@ __attribute__((noinline)) static CityLook cityLook(CityIn in, constant CoreView 
 }
 #endif
 
+#if ASHEN_GROW || (ASHEN_LIFE && !ASHEN_SOLID)
+// Cut all the holes before shading. In a wood dozens of leaves can cover the same pixel. What stands in water ends at
+// it in the mirrored picture, here as in coreSurface, or its lower part hides what the water shows.
+fragment void leafDepth(CoreVaryings in [[stage_in]]
+#if !ASHEN_SOLID
+                        , constant CoreView &view [[buffer(1)]]
+#endif
+                        ) {
 #if ASHEN_GROW
-// Cut all the holes before shading. In a wood dozens of leaves can cover the same pixel.
-fragment void leafDepth(CoreVaryings in [[stage_in]]) {
     if (in.finish.z < .19f && cutLeaf(in.finish,fwidth(in.finish.xy)) <= 0.f) discard_fragment();
+#endif
+#if !ASHEN_SOLID
+    if (view.viewportAndFlags.w < 0.f && in.worldPoint.z < view.eyeAndPlane.w + .002f - 2.f*(abs(dfdx(in.worldPoint.z))+abs(dfdy(in.worldPoint.z)))) discard_fragment();
+#endif
 }
 #endif
 #if !ASHEN_KERNEL                                                // a kernel holds its rays another way and has no use for this
