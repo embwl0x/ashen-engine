@@ -773,6 +773,78 @@ float lampSeen(int i, vec3 p, vec3 n, vec2 dice, int taps) {
 // `fill` is the light from all around. It comes back in the colours of the surface, for later passes to shade.
 // One light on its way to a point, drawn in proportion to what each would give, and how much of it arrives.
 struct Arrival { vec3 direction, light; };
+#ifdef ASHEN_LIFELIKE
+in float vOpen;
+bool fromSun = false;       // whether the light that arriving() drew last is the sun
+vec3 sunHere = vec3(1.0);   // what of the sun leaves the surface here, red from the furthest around
+vec3 sunBehind = vec3(0.0); // and what comes through from the far side
+
+// Look around in the sun's map at what stands before this place, and how deep it is.
+void lookToSun(vec4 lightClip, vec3 n, vec3 base) {
+    float side = float(sunSide()), deep = sunDeep(), z = lightClip.z * .5 + .5;
+    int level = coreLevel(lightClip.xy, 8.0 / side, 0.0);
+    vec2 at = (lightClip.xy * view.level[level].xy + view.level[level].zw) * .5 + .5;
+    if (view.viewportAndFlags.z <= 0.0 || z < 0.0 || any(greaterThan(abs(at - .5), vec2(.5)))) return;
+    vec2 dots = side * view.level[level].xy / sunAcross(); // in a metre
+    // The surface itself falls away from the sun beside this place.
+    vec3 X = normalize(vec3(view.sunMatrix[0].x, view.sunMatrix[1].x, view.sunMatrix[2].x));
+    vec3 Y = normalize(vec3(view.sunMatrix[0].y, view.sunMatrix[1].y, view.sunMatrix[2].y));
+    float facing = dot(n, view.directionAndPower.xyz);
+    vec2 fall = vec2(dot(n, X), dot(n, Y)) / max(facing, .25) * smoothstep(0.0, .35, facing);
+#if ASHEN_LIFE == 3
+    const float REACH = .007;
+    vec3 thick = 60.0 - 45.0 * log(clamp(base, vec3(.002), vec3(.96)));
+#else
+    const float REACH = .014;
+    const vec3 apart = vec3(.0017, .00080, .00046); // as far as the Mac's rays wander
+#endif
+    vec3 here = vec3(0.0), behind = vec3(0.0), whole = vec3(0.0);
+    float open = 0.0;
+    float grazed = .003 * (1.0 - smoothstep(0.0, .45, abs(facing))); // here a dot of the map hides its neighbour
+    float turn = 2.399963 * view.shutter.z;
+    for (int i = 0; i < 24; ++i) {
+        float t = (float(i) + .5) / 24.0, step_ = pow(t, .6), r = REACH * t * step_, a = turn + float(i) * 2.399963;
+        // Coarse maps need wider steps. What counts is the middle of the dot that was read.
+        vec2 d = (r * dots + 1.8 * t) * vec2(cos(a), sin(a));
+        ivec2 dot_ = clamp(ivec2(at * side + d), ivec2(0), ivec2(int(side) - 1));
+        float below = (z - sunDepth(dot_, level)) * deep + dot(fall, (vec2(dot_) + .5 - at * side) / dots), under = max(0.0, below);
+#if ASHEN_LIFE == 3
+        here += exp(-max(0.0, under - .001) * thick);
+        whole += 1.0;
+#else
+        vec3 share = step_ * (.25 * exp(-r / apart) / apart + .75 * exp(-r / (3.0 * apart)) / (3.0 * apart));
+        // main() lifted the place by 1.4 mm to keep it clear of itself.
+        float through = max(0.0, below + .0014), dd = -through * through * 1e6;
+        float lit = 1.0 - smoothstep(.0009, .008, under - grazed);
+        here += share * lit;
+        open += lit / 24.0;
+        // Beside its outline nothing stands before a round place. That is open air and no thin skin.
+        if (below > -.0021) behind += share * (vec3(.233, .455, .649) * exp(dd / .0064) + vec3(.1, .336, .344) * exp(dd / .0484) + vec3(.118, .198, 0.0) * exp(dd / .187)
+                           + vec3(.113, .007, .007) * exp(dd / .567) + vec3(.358, .004, 0.0) * exp(dd / 1.99) + vec3(.078, 0.0, 0.0) * exp(dd / 7.41));
+        whole += share;
+#endif
+    }
+    sunHere = here / whole;
+#if ASHEN_LIFE == 1
+    // A single hole between strands finer than a dot of the map is no gap in the hair.
+    sunHere *= smoothstep(.02, .22, open);
+#endif
+    sunBehind = behind / whole;
+}
+
+// The light from all around keeps its strength and takes the colours of the sky, more of them on the side of the sun.
+vec3 fromAround(vec3 n) {
+    const vec3 seen = vec3(.2126, .7152, .0722);
+    vec3 plain = mix(vec3(.50, .43, .39), vec3(.81, .94, 1.13), .5 + .5 * n.z);
+    vec3 low = coreLinear(view.horizonAndFog.xyz), high = coreLinear(view.zenithAndTime.xyz);
+    vec3 sky = mix(low, high, .40 + .30 * n.z), sun = view.sunlightAndAmbient.xyz * min(1.0, view.directionAndPower.w);
+    float toward = view.lamp.w > 0.0 ? 0.0 : saturate(.5 + .5 * dot(n, view.directionAndPower.xyz));
+    sky += .5 * low * toward * toward;
+    vec3 ground = .35 * (sky + sun * saturate(view.directionAndPower.z));
+    vec3 all = mix(ground, sky, .5 + .5 * n.z) + .03;
+    return view.sunlightAndAmbient.w * dot(plain, seen) * mix(vec3(1.0), all / dot(all, seen), .8) * mix(.8, 1.2, toward);
+}
+#endif
 Arrival arriving(vec3 p, vec3 n, float wrap, vec4 dice, vec3 facet, CoreEmitter e, float lit, float pass) {
     vec3 way = e.direction, light = e.energy;
     int from = -1;
@@ -800,6 +872,15 @@ Arrival arriving(vec3 p, vec3 n, float wrap, vec4 dice, vec3 facet, CoreEmitter 
             kept = share;
         } else d = saturate((d * total - share) / max(1e-9, total - share));
     }
+#ifdef ASHEN_LIFELIKE
+    fromSun = from < 0;
+#if ASHEN_LIFE == 1 || ASHEN_LIFE == 3
+    if (fromSun && view.lamp.w <= 0.0) {
+        lit = 1.0; // the surface takes sunHere instead
+        pass = 0.0;
+    } else fromSun = false;
+#endif
+#endif
     float seen = from < 0 ? lit : kept > 0.0 ? lampSeen(from, p, facet, turns ? dice.yx : dice.wx, 6) : 0.0;
     return Arrival(way, light * (turns ? -dice.w : total / max(kept, 1e-9)) * mix(pass * smoothstep(-.5, 0.0, dot(normalize(coreLocalEye() - p), way)), 1.0, seen));
 }
@@ -939,7 +1020,13 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
     height *= .001;
     // light that wanders under pale skin softens its relief
     float hue = max(base.r, 1e-3), pale = smoothstep(.06, .45, hue), show = 1.0 + .5 * pale;
+#ifdef ASHEN_LIFELIKE
+    // Up close the shine breaks up on fine uneven skin, long before the color does.
+    float grit = fine * dry * (.6 * (coreGrain(own * 3.1 + 7.0) - .5) + .4 * (coreGrain(own * 6.7 + 3.0) - .5));
+    vec3 nd = bumped(n, p, height * .8 * show), ns = bumped(n, p, (height * 1.9 + .00009 * grit + .00006 * mid * dry * (coreGrain(own * 1.35 + 37.0) - .5)) * show);
+#else
     vec3 nd = bumped(n, p, height * .8 * show), ns = bumped(n, p, height * 1.35 * show);
+#endif
     // Colour comes from blood below and from melanin above it, each in its own patches.
     float slow = coreGrain(own * .13) - .5, blotch = coreGrain(own * .42 + 11.0) - .5, dust = coreGrain(own * 1.25 + 23.0) - .5;
     float blood = (.16 * slow + .22 * blotch * (1.0 - smoothstep(1.0, 4.0, foot)) + .16 * dust * mid) * (.35 + .65 * pale) * (1.0 + .2 * old), ink = .10 * (coreGrain(own * .21 + 41.0) - .5) * (1.0 + .4 * old) + .07 * dust * mid;
@@ -974,11 +1061,32 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
     float nv = max(dot(n, v), .02);
     // Oil gathers where pores are open and lies in patches. The down of a face catches light that grazes it.
     float film = saturate((.055 + .71 * saturate(open * 1.1) + .16 * coreGrain(own * .06 + 61.0)) * oily * (.35 + 1.15 * coreGrain(own * .8 + 71.0)) * (1.0 - .7 * pit * fine)), gloss = .145 + .09 * far + .06 * coreGrain(own * .3 + 83.0);
+#ifdef ASHEN_LIFELIKE
+    // Oil lies thick in one place and is gone in the next, and what it leaves is dull.
+    float smear = smoothstep(.30, .72, .6 * coreGrain(own * .55 + 101.0) + .4 * coreGrain(own * 1.7 + 113.0));
+    film *= mix(.35, 1.8, smear);
+    gloss *= mix(1.25, .85, smear);
+#endif
     float hairs = coreGrain(home * vec3(6.5, 6.5, .45)), down = .075 * dry * pow(1.0 - nv, 2.8) * mix(.7, .35 + .8 * smoothstep(.35, .85, hairs), fine);
+#ifdef ASHEN_LIFELIKE
+    // How far light wraps round a place depends on how tightly the place is curved. Red forgets the relief first.
+    vec3 bend_ = fwidth(n), reach_ = fwidth(p);
+    float curved = min(length(bend_) / max(length(reach_), 1e-7), 200.0);
+    vec3 round_ = clamp(vec3(.0051, .0024, .0014) * curved, vec3(.10, .045, .03), vec3(.32, .15, .09));
+    vec3 nr = normalize(mix(nd, n, .75)), ng = normalize(mix(nd, n, .30));
+#endif
     for (int k = 0; k < looks; ++k) {
         vec4 dice = lampDice(pixel, k, looks);
         Arrival s = arriving(p, ns, .4, dice, facet, emitter, lit, 0.0);
+#ifdef ASHEN_LIFELIKE
+        {
+            vec3 c = vec3(dot(nr, s.direction), dot(ng, s.direction), dot(nd, s.direction));
+            scattered += s.light * saturate((c + round_) / (1.0 + round_)) / (1.0 + round_) * (fromSun ? sunHere : vec3(1.0));
+            if (fromSun) s.light *= dot(sunHere, vec3(.25, .5, .25));
+        }
+#else
         scattered += s.light * saturate((dot(nd, s.direction) + soft) / (1.0 + soft)) / (1.0 + soft);
+#endif
         float nl = saturate(dot(ns, s.direction));
         if (nl <= 0.0) continue;
         vec3 h = normalize(v + s.direction);
@@ -990,7 +1098,16 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
     float covered = smoothstep(1.95, 3.75, place.x);
     base *= 1.0 - .35 * covered;
     shine *= 1.0 - .9 * covered;
+#ifdef ASHEN_LIFELIKE
+    // Thin places glow when the sun stands behind them.
+    float turned = -dot(n, emitter.direction);
+    scattered += float(looks) * emitter.energy * sunBehind * saturate(.3 + turned) * smoothstep(0.0, .35, turned);
+#endif
     fill *= base;
+#if defined(ASHEN_LIFELIKE) && !ASHEN_SCREEN
+    // No occlusion pass follows here, so the edges of a face mirror less.
+    fill += .5 * vOpen * (.028 + .22 * pow(1.0 - saturate(dot(ns, v)), 5.0)) * coreAround(reflect(-v, ns), mix(.6, .4, wet));
+#endif
 #if ASHEN_SCREEN
     // The Mac traces what skin mirrors. Here it is the sky and the ground, as far as the occlusion pass leaves them open.
     fill += .5 * (.028 + .60 * pow(1.0 - saturate(dot(ns, v)), 5.0)) * coreAround(reflect(-v, ns), mix(.6, .4, wet));
@@ -1000,6 +1117,23 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
 #endif
 
 #if ASHEN_LIFE == 2
+#ifdef ASHEN_LIFELIKE
+uniform sampler2D eyeMap, eyeFill; // what stands before the face, and in the screen-space modes the light from all around on it
+uniform mat4 eyeView;
+uniform bool eyeSees;
+
+// What a wet eye mirrors: the scene in front of it, and the sky and the ground outside that picture.
+vec3 eyeMirrors(vec3 dir) {
+    vec3 seen = coreAround(dir, .1);
+    vec4 at = eyeView * vec4(dir, 0.0); // everything counts as far away
+    if (!eyeSees || at.w <= 0.0) return seen;
+    vec2 uv = at.xy / at.w;
+    float inside = 1.0 - smoothstep(.85, 1.0, max(abs(uv.x), abs(uv.y)));
+    uv = uv * .5 + .5;
+    vec3 there = min(texture(eyeMap, uv).rgb + texture(eyeFill, uv).rgb, vec3(16.0));
+    return mix(seen, there, inside);
+}
+#endif
 // An eye. finish.xy is across and up from its middle, in widths of the iris.
 vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec3 p, vec3 facet, inout vec3 base, inout vec3 fill, CoreEmitter emitter, float lit) {
     vec2 uv = finish.xy, ux = dFdx(uv), uy = dFdy(uv);
@@ -1029,10 +1163,18 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
     base = mix(iris, white, edge);
     // The lids and lashes keep most of the light off the top of an eye and out of its corners.
     float lidded = 1.0 - .74 * smoothstep(-.15, .62, uv.y), corner = 1.0 - .5 * smoothstep(1.05, 2.2, abs(uv.x));
+#ifdef ASHEN_LIFELIKE
+    // vOpen is how far the lids are. They shade the eye, and tears stand along the lower one in a narrow rounded line.
+    float under = smoothstep(.0002, .0034, vOpen), low = 1.0 - smoothstep(-.5, .1, uv.y);
+    base *= mix(1.0, mix(.30, 1.0, under), mix(.7, 1.0, edge)) * mix(1.0, corner, .6 * edge) * mix(.62, 1.0, lidded);
+    float tears = low * (1.0 - smoothstep(.0005, .0017, vOpen));
+    n = bumped(n, p, .00045 * tears * tears);
+#else
     base *= mix(mix(1.0, lidded, .75), .62 * lidded * corner, edge);
+    if (finish.z < -10.1) base *= .89 - .40 * smoothstep(-.6, .4, uv.y);
+#endif
     // What light an eye gets without the sun has mostly touched skin on its way.
     fill = mix(fill, dot(fill, vec3(.3, .59, .11)) * vec3(1.10, .97, .90), .62);
-    if (finish.z < -10.1) base *= .89 - .40 * smoothstep(-.6, .4, uv.y);
     vec3 bent = bumped(n, p, .00005 * coreGrain(vec3(uv * 3.0, 71.0)));
     int looks = onlySun() || view.shutter.w > 8.0 ? 1 : view.shutter.w > 2.0 ? 4 : 12;
     vec3 all = vec3(0.0);
@@ -1059,7 +1201,9 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
         float along = dot(q, back), off = length(q - back * along);
         if (along > 0.0 && off < wide) all += f * lamp.energy.rgb / max(1e-4, wide * wide) * (1.0 - smoothstep(.8, 1.0, off / wide)) * lampSeen(i, p, facet, vec2(.5), 4);
     }
-#if ASHEN_SCREEN
+#ifdef ASHEN_LIFELIKE
+    fill += f * eyeMirrors(back) * mix(.15, 1.0, max(under, tears));
+#elif ASHEN_SCREEN
     fill += f * coreAround(back, .1);
 #endif
     float spot = .048 + .4 * emitter.spread, blur = spot * spot + .45 * w * w;
@@ -1147,9 +1291,17 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
         // what bounces on between strands
         s += .32 * sqrt(c) * c / max(.05, sqrt(dot(c, vec3(.3, .59, .11)))) * saturate((dot(facing, l) + 1.0) * .25);
         if (finish.z < -11.2) s /= 1.0 + s / ((combed ? .03 + .15 * wet : .012) + (combed ? .26 : .12) * sqrt(c));
+#ifdef ASHEN_LIFELIKE
+        if (fromSun) a.light *= sunHere;
+#endif
         all += s * a.light * 3.1416 / float(looks);
     }
+#ifdef ASHEN_LIFELIKE
+    // Light that got deep into a lock passed many strands and took their colour each time.
+    fill *= pow(c, vec3(1.35 - .45 * vOpen)) * .85;
+#else
     fill *= c * .55;
+#endif
     return all;
 }
 #endif
@@ -1297,6 +1449,11 @@ in vec4 still; // skin: where it is on the body at rest. Hair: the middle of the
 #if ASHEN_LIFE == 1
 out vec3 vStill;
 #endif
+#ifdef ASHEN_LIFELIKE
+#if ASHEN_LIFE
+out float vOpen; // how much of the light from all around finds its way here
+#endif
+#endif
 #if ASHEN_LIFE == 3
 // A strand is a flat ribbon in the shadow maps and turns to face the eye when it is drawn.
 vec3 strandPoint(vec3 along) {
@@ -1335,6 +1492,13 @@ void main() {
 #endif
 #if ASHEN_LIFE == 1
     vStill = still.xyz;
+#endif
+#ifdef ASHEN_LIFELIKE
+#if ASHEN_LIFE == 3
+    vOpen = finish.x;
+#elif ASHEN_LIFE
+    vOpen = still.w;
+#endif
 #endif
     vLies = normal.z > .9 && abs(point.z - view.eyeAndPlane.w) < .06 ? 1.0 : 0.0;
 #if ASHEN_NATURE
@@ -1795,6 +1959,10 @@ void main() {
     }
 #endif
     float lit = coreVisibility(lightClip, coreShuffle(fragIn.position.yx + 5.0, view.shutter.z));
+#if defined(ASHEN_LIFELIKE) && (ASHEN_LIFE == 1 || ASHEN_LIFE == 3)
+    lookToSun(lightClip, normalize(vNormal), vAlbedo);
+    lit = dot(sunHere, vec3(1.0 / 3.0));
+#else
     if (figure && view.viewportAndFlags.z > 0.0) {
         // Smooth the contact transition over the cheek and under the eyebrows.
         float side = float(sunSide()), deep = sunDeep();
@@ -1810,6 +1978,7 @@ void main() {
         }
         lit = 1.0 - cover * (1.0 / 24.0);
     }
+#endif
     float mirrorMode = view.viewportAndFlags.w;
     bool pool = vReflection > 0.0 && mirrorMode != 0.0 && vLies > .5; // it shows the mirrored view, and has ripples
     vec3 p = vWorldPoint;
@@ -2119,7 +2288,14 @@ void main() {
     }
 #if ASHEN_LIFE
     if (!unlit) {
+#ifdef ASHEN_LIFELIKE
+        ambient = ASHEN_SOLAR > 0 ? coreDaylight(p, n, 0.0) : fromAround(n);
+#if ASHEN_LIFE != 2
+        ambient *= vOpen;
+#endif
+#else
         ambient = ASHEN_SOLAR > 0 ? coreDaylight(p, n, 0.0) : view.sunlightAndAmbient.w * sky;
+#endif
         direct = living(vFinish, vNormal, vLocal, fragIn.position.xy, n, v, vCameraPoint, facet, base, ambient, emitter, lit);
         sheen = vec3(0.0);
     }
@@ -2362,6 +2538,9 @@ void main() {
         gAmbient = vec4(ambient, length(eyeVector));
         gNormal = vec4(dot(n, facet) < 0.0 ? -n : n, figure ? 1.0 : water && coat > 0.0 ? 0.0 : clamp(roughness, 0.0, 1.0));
         gMaterial = vec4(base, metalness);
+#if defined(ASHEN_LIFELIKE) && ASHEN_LIFE && ASHEN_LIFE != 2
+        gMaterial.rgb *= vOpen; // light that bounced here has the same way in
+#endif
         gMirror = pool ? vec4(coreLinear(reflected), mirrorWeight) : vec4(share_, 0.0, 0.0, -coat);
         gHook = vec4(rgb - lean * drawn, 0.0);
         gLean = vec4(lean, crease);
