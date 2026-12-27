@@ -75,8 +75,8 @@ def closed(tuck,band,blend,mean,tri,p,n):
 def tailor(w,b,j,head,names):
     from ..head import cut as traced, face
     from ..hair import comb
-    # Legs first, and a scarf before what hangs open over it. The rest goes on in the order it is listed.
-    def when(g): return 0 if "legs" in g else 1 if g.get("folds") or "length" in g and g.get("opening",0)<2.5 else 2
+    # Legs first, what hangs open over what is closed, and a scarf at the end. The rest goes on in the order it is listed.
+    def when(g): return 0 if "legs" in g else 3 if g.get("folds") else 1 if "length" in g and g.get("opening",0)<2.5 else 2
     wear,skin = [dict(g,_layer=i) for i,g in enumerate(sorted(w["wear"],key=when))],w["skin"]
     m = dict(human.MEASURES,male=w["male"],build=w["build"],waist=w["waist"],
              blood=skin["blood"]) | w.get("measures",{}) | w["body"] | w["face"]
@@ -299,6 +299,15 @@ def tailor(w,b,j,head,names):
         if opening: u = (u-.5)*(1-min(.9,opening/girth.min()))+.5
         side = np.radians(q.get("side",0))
         return ring(center,x,y,reach,u,side),girth,2*np.pi*u+side,drop
+
+    def shaft(h,suffix):
+        """How far a boot reaches from the shin at some heights, each way: past the heel below, a finger off the leg above."""
+        d = 1 if suffix=="_l" else -1
+        ankle,knee = at["foot"+suffix],at["calf"+suffix]
+        foot = points[(points[:,0]*d>0)&(z<ankle[2]+1.4*scale),0]
+        limb = measured([ankle,knee],leg&(points[:,0]*d>0),True)[1](h-ankle[2])[3]
+        u = around(h,14,8)[:,None]
+        return (.43*np.ptp(foot)+.52)*(1-u)+(limb+1.2*scale)*u
 
     def spanned(reach):
         """Cloth goes straight from one height to the next that carries it."""
@@ -567,7 +576,9 @@ def tailor(w,b,j,head,names):
         for i in range(q.get("pockets",0)):
             wide = p.shape[1]
             cols = np.arange(wide//20,wide//20+max(3,round(13/PITCH)))
-            r = np.flatnonzero(abs(p[:,0,2]-waist+(9 if not belt else 11)*scale+16*(i//2))<7*scale)
+            # Below the waist, but a short jacket has them above its hem.
+            middle = max(waist-(9 if not belt else 11)*scale-16*(i//2),p[0,0,2]+(11+16*(i//2))*scale)
+            r = np.flatnonzero(abs(p[:,0,2]-middle)<7*scale)
             onto(p,r,cols if i%2==0 else wide-1-cols,lift+.1,c,.09)
 
     throat,screen,partner = np.searchsorted(ids,b.ring).tolist(),[],{}
@@ -595,9 +606,7 @@ def tailor(w,b,j,head,names):
             found = list(limb(length(laps)))
             if shoes["shoe"] and not shoes.get("opening"):
                 # Over a shoe or the shaft of a boot, not through it.
-                foot = points[(points[:,0]*d>0)&(z<ankle[2]+1.4*scale),0]
-                shaft = (.5*np.ptp(foot)+.6)*(.86+.67*around(laps,14,8))+1.2
-                found[3] = np.where((laps<shoes["shoe"]*scale+1)[:,None],np.maximum(found[3],shaft[:,None]),found[3])
+                found[3] = np.where((laps<shoes["shoe"]*scale+1)[:,None],np.maximum(found[3],shaft(laps,suffix)+.6),found[3])
             outward = found[3].mean(1)*2*np.pi
             # The seat hangs over the top of the thigh. A leg is cut to the thigh.
             outward = np.minimum(outward,1.04*np.interp(fork-9*scale,drop,outward))
@@ -689,12 +698,12 @@ def tailor(w,b,j,head,names):
             # Trousers go over a boot or into it, never both: a long leg hides the shaft.
             if not shoes.get("opening") and min([waist]+[waist-(waist-ankle[2])*q["legs"]/85 for q in pants])>.6*height*scale:
                 h = np.linspace(sole+2,max(ankle[2]+1,height*scale),5)[:,None]
-                rad = r.max()*(.86+.67*around(h,14,8))
+                rad = np.stack([np.interp(a[0],TURN,k,period=2*np.pi) for k in shaft(h[:,0],suffix)])
                 # Above the ankle the shaft bends with the shin.
                 axis = ankle+(h-ankle[2])*(knee-ankle)/(knee[2]-ankle[2])
-                shaft = xyz(axis[:,:1]+rad*np.sin(a),axis[:,1:2]-rad*1.14*np.cos(a),h)
-                bones = -1-bind[0][bind[1].query(shaft)[1]]
-                patch(shaft,dye,np.where(h>ankle[2]+1,bones,shoe).ravel(),-6)
+                boot = xyz(axis[:,:1]+rad*np.sin(a),axis[:,1:2]-rad*np.cos(a),h)
+                bones = -1-bind[0][bind[1].query(boot)[1]]
+                patch(boot,dye,np.where(h>ankle[2]+1,bones,shoe).ravel(),-6)
             if j<2 and shoes.get("laces"):
                 for i in range(4):
                     for sign in (-1,1):

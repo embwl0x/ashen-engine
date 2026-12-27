@@ -399,7 +399,7 @@ def press(below,film,n):
         out = (off*n[here][:,i]).sum(-1,keepdims=True)
         # Only where it is covered, not beside the edge.
         w = np.exp(-((off-out*n[here][:,i])**2).sum(-1,keepdims=True)/.01**2)+1e-9
-        depth = ((out+.003)*w).sum(2)/w.sum(2)*(w.max(2)>.3)
+        depth = ((out+.005)*w).sum(2)/w.sum(2)*(w.max(2)>.3)
         below[here,some] -= depth.clip(0,.02)*norm((n[here][:,i]*w).sum(2))
 
 
