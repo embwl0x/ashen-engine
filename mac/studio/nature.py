@@ -7,9 +7,15 @@ import numpy as np
 from ashen_core import Mesh
 
 
+def _color(value):
+    if isinstance(value,str): return value
+    from .glb import eight, srgb
+    return "#"+eight(srgb(value)).tobytes().hex()
+
+
 def _surface(color, **kw):
     from .scene import Surface
-    return Surface(color, **kw)
+    return Surface(_color(color), **kw)
 
 
 def _glow(*a, **kw):
@@ -70,7 +76,8 @@ EMPTY_CORNERS.flags.writeable = False
 # JSON schema blocks imported by schema.py (one mechanism per class).
 _NUM = {"type": "number"}
 _POS = {"type": "number", "minimum": 0}
-_COL = {"anyOf": [{"type": "string", "pattern": "^#[a-fA-F0-9]{3,6}$"}, {"type": "array", "items": _POS, "minItems": 3, "maxItems": 3}]}
+_COL = {"anyOf": [{"type": "string", "pattern": "^#(?:[a-fA-F0-9]{3}){1,2}$"}, {"type": "array", "items": _POS, "minItems": 3, "maxItems": 3}],
+        "description": "Give a colour like #acf, #aaccee or three nonnegative linear RGB numbers"}
 _XYZ = {"type": "array", "items": _NUM, "minItems": 3, "maxItems": 3}
 _XY = {"type": "array", "items": _NUM, "minItems": 2, "maxItems": 2}
 VOLUME_SPEC = {"type": "object", "properties": {
@@ -238,7 +245,7 @@ def add_volume(scene, t, kind=None, pos=(0, 0, 0), size=1., *, like=None, radius
         flick = 1. + .11 * math.sin(7.3 * t + s1) + .07 * math.sin(13.7 * t + s2) + .04 * math.sin(22.9 * t + s3)
         sway = r_base * .07 * np.array([math.sin(5.1 * t + s2), math.cos(6.3 * t + s1), .4 * math.sin(9.1 * t + s3)])
         up = axis / max(float(np.linalg.norm(axis)), 1e-6)
-        f_col = row["fire_color"]
+        f_col = _color(row["fire_color"])
         lamps.append(_glow(pos + up * (.24 * v_height if soot_k > .7 else .20 * v_height) + sway, f_col, emit_power * flick, min(9.5, max(.16, .65 * r_base)), air=.12))
         if soot_k > .7 and len(lamps) < 64:
             lamps.append(_glow(pos + up * (.48 * v_height) + sway * 1.4, f_col, .38 * emit_power * flick, min(9.5, max(.32, 1.15 * r_base)), air=.38))
@@ -851,14 +858,18 @@ def stage_volume(self, kind=None, pos=(0, 0, 0), size=1., *, like=None, radius=N
     return None
 
 
-def stage_water(self, kind=None, z=0., size=120, color=None, *, like=None, waves=None, chop=None,
+def stage_water(self, kind=None, z=None, size=None, color=None, *, like=None, waves=None, chop=None,
                 gravity=None, shore=None, slope=None, width=None, flow=None, wakes=(), ripples=(),
                 roughness=None, metallic=None, foam=None, clarity=None, tag=0, name=None, **kwargs):
     """GPU ocean, lake, river, storm sea or shore waves at z, or a flat mirror floor when roughness >= 0.1 or tag != 0.
     Reads wind from s.world() and ground depth from scene meshes so surf breaks in sections and parts around rocks.
     Describe water storm or describe water shore for a row."""
     if isinstance(kind, (int, float)):
+        if z is not None:
+            color, size = color if size is None else size, z
         z, kind = float(kind), None
+    if z is None: z = 0.
+    if size is None: size = 120
     wants_gpu = (isinstance(kind, (str, dict)) or like is not None or
                  any(v is not None for v in (waves, chop, gravity, shore, slope, width, flow, foam, clarity)) or
                  bool(wakes or ripples) or
@@ -866,7 +877,7 @@ def stage_water(self, kind=None, z=0., size=120, color=None, *, like=None, waves
                   (self.climate is not None or self.sky.get("time") is not None or self.sky.get("sun") is not None or bool(self.covers))))
     if not wants_gpu:
         self.scene.reflection_z = float(z)
-        return self.add("box", color or "#072439", (0, 0, float(z) - .05), (size, size, .05),
+        return self.add("box", _color(color if color is not None else "#072439"), (0, 0, float(z) - .05), (size, size, .05),
                         reflection=1, shadow=False, roughness=roughness if roughness is not None else .55,
                         metallic=metallic or 0, tag=tag, name=name, **kwargs)
     mesh, surf = add_water(self.scene, self.t, kind, z, like=like, waves=waves, chop=chop, gravity=gravity,
@@ -903,7 +914,7 @@ def apply_json(scene, p, t):
         z0 = _state(scene)["water"]["z"]
         inst = Swarm(mesh, [(0., 0., z0)], color=surf.color, roughness=surf.roughness, metallic=surf.metallic,
                      reflection=1., shadow=False)
-        inst._nature_tag = "water"
+        inst._nature_tag, inst.owner = "water", "$.water"
         scene.objects.append(inst)
     for item in (p.get("volumes") or {}).values():
         add_volume(scene, t, item)

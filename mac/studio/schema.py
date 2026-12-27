@@ -3,7 +3,7 @@ import difflib
 import math
 import re
 from . import dynamics, ways, face
-from .grow import KINDS, GROUNDS, SEASONS
+from .grow import KINDS, GROUNDS, SEASONS, Planting
 from .motor import MOTORS
 from .nature import VOLUME_SPEC, WATER_SPEC, WEATHER_SPEC
 
@@ -1173,6 +1173,7 @@ def check(data, where=None, apart=()):
     if isinstance(data.get("light"),str): data = dict(data,light={"like":data["light"]})
     if data.get("light",{}).get("like","earth") not in SKIES:
         raise Problem("$.light.like","Start from "+", ".join(SKIES)+" or leave out like to write your own")
+    written = data
     data = ways.lay(data, apart)
     data["objects"] = dict(data["objects"])
     laid, paths, said = (data.get(k,{}) for k in ("layout","paths","said"))
@@ -1235,6 +1236,21 @@ def check(data, where=None, apart=()):
             else:
                 validate(val, spec, path + "[1]")
             previous = time
+    for name,(_,order) in data.get("origins",{}).items():
+        item = data["objects"].get(name)
+        if not item or item["shape"]!="plant": continue
+        # A group repeats the whole row of its child, including gaps left by exceptions.
+        sizes,part = [],written
+        for word in name.split("."):
+            if word.isdigit(): continue
+            part = part.get("objects",{}).get(word,{})
+            if copies:=part.get("copies"):
+                sizes.append(math.prod(w["count"] for w in (copies if isinstance(copies,list) else [copies])))
+        if all(len(ids)==size for ids,size in zip(order,sizes)): continue
+        ids = [0]
+        for rows,size in zip(order,sizes):
+            ids = [i*size+j for i in ids for j in rows]
+        data["objects"][name] = dict(item,kind=Planting(item.get("kind","oak"),ids))
     dynamics.check(data)
     moving = {k:v for k,v in data.get("tracks",{}).items() if not k.startswith("world.") and any(isinstance(x,dict) for _,x in v)}
     if moving: data = dict(data,tracks={**data["tracks"],**ways.tracks(dict(data,tracks=moving),where)})

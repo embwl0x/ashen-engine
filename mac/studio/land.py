@@ -1,7 +1,6 @@
 """Uplift, drainage and cover on one survey shared by the camera and the people in it."""
 import json
 from copy import copy
-from functools import lru_cache
 import numpy as np
 import scipy
 
@@ -104,7 +103,6 @@ class Land(Figure):
     sandy = False
     bare = clear = None              # the land before a town was cut into it, and what that keeps free of plants
 
-    @lru_cache(maxsize=8)
     def grove(self,route,plots=()):
         """The groups of copies of each kind of plant, the forest first."""
         from .grow import plant
@@ -119,9 +117,8 @@ class Land(Figure):
         cell = max(np.gradient(a)[k] for a,k in zip(self.axes,(j,i)))
         steps = round(np.clip(12*np.sqrt(pixels/1080*45/fov),3,24))
         if max(abs(eye[0]-self.axes[1][i]),abs(eye[1]-self.axes[0][j]))>steps*cell: return self
-        return self.close(i,j,round(eye[2]/cell),cell,steps)
+        return once(Land.close,self,i,j,round(eye[2]/cell),cell,steps)
 
-    @lru_cache(maxsize=3)
     def close(self,i,j,height,cell,steps):
         from .grow import divide
         face = self.corners.reshape(-1,3)
@@ -175,7 +172,6 @@ def grove(land,index,route,clear=None,plots=()):
     # Sample concentric strips along the flight. A bend can overlap itself, so only
     # the nearest station plants a given foot. Halve the rate in each dimension.
     density = piece.get("density",.024 if not index else .63/h**2)
-    if density<0: raise ValueError("Use density=0 or a positive number of plants per square metre")
     if not density or "shore" in piece and land.water is None: return []
     pitch = 1/np.sqrt(density)
     route,sites = np.asarray(land.route or route,float),[]
@@ -245,7 +241,7 @@ def grove(land,index,route,clear=None,plots=()):
     (site,keep),z = bears(p),p[:,2]
     wet,grade = site["dampness"],site["slope"]
     high = np.clip((land.line-z)/max(h,.42*land.line),0,1) if not index else 1
-    if not index: keep &= z>(land.sea or 0)+h*.21
+    if not index and land.sea is not None: keep &= z>land.sea+h*.21
     patch = habitat(p,piece.get("patch",None if index else 2*h),land.seed+index,land.trail,None,piece.get("damp"),wet,None,None,.68)
     # Little but palms roots in the sand of a beach.
     earth = np.clip(3*site["soil"],0,1) if index and land.sandy and "body" not in spec else 1
@@ -327,7 +323,10 @@ def land(kind="alps",*,eye=None,pixels=1080,fov=45,seed=0,fn=None,picture=None,*
         picture = a.shape,a.tobytes()
     if "route" in r and (not len(r["route"]) or any(len(p)!=3 for p in r["route"])): raise ValueError("Give route in XYZ metres, such as [[0,-5,2],[0,4,2]]")
     if solid: r.setdefault("base",0)
-    if "grass" not in fields: r["grass"] = grown_over(json.dumps(r["underfoot"]),r["grass"])
+    for piece in (r["forest"],*r["underfoot"]):
+        if isinstance(piece,dict) and piece.get("density",0)<0:
+            raise ValueError("Use density=0 or a positive number of plants per square metre")
+    if "grass" not in fields: r["grass"] = once(grown_over,json.dumps(r["underfoot"]),r["grass"])
     center = tuple(r.get("center",(0,0)))
     if fn: fn = once(sampled,fn,r["reach"],r["scale"],n,center)
     mesh = once(survey,json.dumps(r),seed,n,center,fn,picture)
@@ -366,7 +365,6 @@ def sliced(p, n, f, face, above):
     return p.astype("f4"),n.astype("f4"),f.astype("f4"),np.concatenate(ids).astype("u4")
 
 
-@lru_cache(maxsize=16)
 def grown_over(plants, earth):
     """The colour of earth under what grows on it, as an eye far above the blades sees the two."""
     from .grow import plant
@@ -381,8 +379,8 @@ def grown_over(plants, earth):
         area = np.linalg.norm(np.cross(b-a,c-a),axis=1)*.5
         dye = (tuft.surface[tuft.corners[::3],:3]*area[:,None]).sum(0)/max(1e-9,area.sum())
         leaves.append((area.sum()*piece.get("density",.63/spec.get("height",3)**2),dye))
-    if not leaves: return earth
     whole = sum(a for a,_ in leaves)
+    if not whole: return earth
     dye = sum(a*c for a,c in leaves)/whole
     # Half of a leaf's face turns away, and what lies between the blades is in their shade.
     hidden = 1-np.exp(-.5*whole)
@@ -627,7 +625,7 @@ def survey(key,seed,n,center,heights,picture):
     if sea is not None: soil *= np.clip((z-sea-.5-.6*np.clip(fault,-.8,1))/1.3,0,1)
     line = max(1,scale*.093)
     # By a lake or the sea the trees come down to where the ground floods, further in one bay than in the next.
-    dry = np.clip((z-3)/19,0,1) if sea is None else np.clip((z-sea-.7-.9*np.maximum(0,bend+.5*fault))/1.6,0,1)
+    dry = 1 if sea is None else np.clip((z-sea-.7-.9*np.maximum(0,bend+.5*fault))/1.6,0,1)
     wood = np.clip((r["trees"]-z)/line+.36*bend+wet,0,1)*soil*dry
     if not r["forest"]: wood.fill(0)
     if trail:=r.get("trail"):

@@ -124,9 +124,21 @@ def season(value):
     return state
 
 
+class Planting(dict):
+    """The original copy numbers travel with the row but are not part of the shared mesh key."""
+    def __init__(self,kind,order):
+        super().__init__(kind if isinstance(kind,dict) else dict(like=kind))
+        self.order = order
+
+
 def plant(kind="oak", **fields):
     mesh = planted(kind,**fields)
-    return mesh.made() if type(mesh) is Later else mesh
+    if type(mesh) is Later: mesh = mesh.made()
+    if isinstance(kind,Planting):
+        mesh = copy(mesh)
+        key,seed,spec = mesh.rule
+        mesh.rule = key,seed,Planting(spec,kind.order)
+    return mesh
 
 
 def planted(kind="oak", *, seed=0, age=1, **fields):
@@ -979,7 +991,6 @@ def scatter(ground, barriers, radius, *, count=500, slope=(0,60), height=(-1e9,1
     return p[j],turn*scale[j,None,None],tint,j if density is None else (dice[j,0]*2**34).astype(np.int64)
 
 
-@lru_cache(maxsize=64)
 def footprints(land,mesh,places):
     """The outline of each solid that touches the ground, in metres on this land."""
     from scipy.spatial import ConvexHull, QhullError
@@ -1007,7 +1018,7 @@ def places(o):
     return np.array(o.records[:,:12].reshape(-1,3,4) if hasattr(o,"records") else np.column_stack((o.transform,o.position))[None],float)
 
 
-def plots(ground,scene,names,requests,shot,settled):
+def plots(land,position,inverse,scene,names,requests,shot,settled):
     """Read the whole cast before planting, whichever came first."""
     from .ways import carrier
     from .dynamics import SHAPES
@@ -1017,7 +1028,6 @@ def plots(ground,scene,names,requests,shot,settled):
     else:
         skip.update(k for parts,_ in getattr(scene,"actions",{}).values() for k in parts)
     out = []
-    inverse = np.linalg.inv(ground.transform)
     for i,(key,o) in enumerate(zip(names,scene.objects)):
         if key in skip or i in skip or hasattr(o.mesh,"grove") or hasattr(o.mesh,"land"): continue
         if shot:
@@ -1030,9 +1040,50 @@ def plots(ground,scene,names,requests,shot,settled):
         m = places(o)
         if settled is not None: m = m[[(key,row.tobytes()) in settled for row in m]]
         if not len(m): continue
-        m[:,:,3] -= ground.position
-        out.extend(footprints(ground.mesh,o.mesh,(inverse@m).tobytes()))
+        m[:,:,3] -= position
+        out.extend(once(footprints,land,o.mesh,(inverse@m).tobytes()))
     return tuple(out)
+
+
+def automatic(name,o):
+    return (name and not hasattr(o,"records") and getattr(o.material,"made",None) is not None and
+            (getattr(o,"floor",False) or name in ("land","floor") or getattr(o,"studio_primitive",(None,))[0]=="terrain"))
+
+
+def route(shot):
+    """The active eye on both sides of every cut."""
+    from .scene import pose
+    data = shot.data
+    times = set(np.linspace(0,data["duration"],2+int(2*data["duration"])))
+    for cut in data.get("cuts",()):
+        times.add(cut["at"])
+        if cut["at"]: times.add(np.nextafter(cut["at"],0))
+    for view in ("camera",*data.get("views",{})):
+        key = "camera" if view=="camera" else "views."+view
+        keys = data.get("tracks",{}).get(key+".eye",())
+        stops = shot.flights[view].line.x if view in shot.flights else (t for t,_ in keys)
+        times.update(t for t in stops if shot.interval(t)[0]==view)
+    eyes = []
+    for t in sorted(times):
+        view = shot.interval(t)[0]
+        if view in shot.flights: eye = shot.flights[view](t)["eye"]
+        else:
+            p = pose(data,t)
+            eye = (p["camera"] if view=="camera" else p["views"][view])["eye"]
+        eyes.append(tuple(eye))
+    return tuple(eyes)
+
+
+def planted_on(group,turn,at,inverse,eyes):
+    group.records = group.records.copy()
+    place,normal = group.records[:,:24].reshape(-1,2,3,4).transpose(1,0,2,3)
+    place[:] = turn@place
+    place[:,:,3] += at
+    normal[:,:,:3] = inverse.T@normal[:,:,:3]
+    group.reach = group.reach*float(np.linalg.norm(turn,2))
+    p,r = place[:,:,3],group.reach[:,None]
+    group.low,group.high = (p-r).min(0),(p+r).max(0)
+    group.nearest = distance(p+place[:,:,2]*group.mesh.rule[2].get("height",3)*.5,eyes)
 
 
 def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=None):
@@ -1044,6 +1095,12 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
     labeled = [*names, *(getattr(o,"owner",None) for o in scene.objects[len(names):])]
     objects = list(scene.objects)
     extras = []
+    stations = "cut_route" if shot and shot.data.get("cuts") else "route"
+    def outlook():
+        if stations not in cache:
+            if not shot: return (tuple(eye),)
+            cache[stations] = route(shot)
+        return cache[stations]
     def find(name):
         indices = [i for i,k in enumerate(labeled) if k and (k==name or k.startswith(name+"."))]
         if not indices: raise Problem("cover", f"Nothing called {name}. Give the name of an object")
@@ -1062,24 +1119,22 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
                 water.known_as = f"{name}.{water.part}"  # the shutter matches land and water separately
                 extras.append(water)
             if name in explicit or not any(o.mesh.plants): continue
-            route = o.mesh.route or cache.setdefault("route",(tuple(eye),))
-            if shot: taken = plots(o,scene,names,requests,shot,None)
-            else:
-                # What stays in its place is the same in every frame.
-                known,key = cache.setdefault("taken",{}),(name,o.mesh,o.position.tobytes(),o.transform.tobytes())
-                if key not in known: known[key] = plots(o,scene,names,requests,None,cache.get("settled",frozenset()))
-                taken = known[key]
-            for i,groups in enumerate(o.mesh.grove(route,taken)):
-                for group in map(copy,groups):
-                    group.owner,group.part = name,"forest" if not i else f"underfoot.{i-1}"
-                    if o.position.any() or not np.array_equal(o.transform,np.eye(3)):
-                        group.records = group.records.copy()
-                        group.records[:,3:12:4] = group.records[:,3:12:4]@o.transform.T+o.position
-                        group.placed(np.broadcast_to(o.transform,(group.count,3,3)),np.eye(4))
-                    extras.append(group)
+            eyes = o.mesh.route or outlook()
+            settled = None if shot else cache.get("settled",frozenset())
+            for placement in places(o):
+                turn,at = placement[:,:3],placement[:,3]
+                inverse = np.linalg.inv(turn)
+                moved = at.any() or not np.array_equal(turn,np.eye(3))
+                local = tuple(map(tuple,(eyes-at)@inverse.T)) if moved and not o.mesh.route else eyes
+                world = np.asarray(eyes)@turn.T+at if moved and o.mesh.route else eyes
+                taken = plots(o.mesh,at,inverse,scene,names,requests,shot,settled)
+                for i,groups in enumerate(o.mesh.grove(local,taken)):
+                    for group in map(copy,groups):
+                        group.owner,group.part = name,"forest" if not i else f"underfoot.{i-1}"
+                        if moved: planted_on(group,turn,at,inverse,world)
+                        extras.append(group)
             continue
-        if made is None or not name or name in explicit or hasattr(o,"records"): continue
-        if getattr(o,"floor",False) or name in ("land","floor") or getattr(o,"studio_primitive",(None,))[0]=="terrain":
+        if name not in explicit and automatic(name,o):
             layer = GROUNDS.get(made) if isinstance(made,str) else None
             if layer is None:
                 layer = dict(made=made,relief=.004,pieces=[dict(plant=dict(GRAVEL,height=.003),density=13)])
@@ -1113,7 +1168,7 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
                 ground.mesh,scene.objects[base].mesh = cache["split",on]
             detail = spec.get("detail",1)*np.sqrt((pixels or 720)/(1750*np.tan(np.radians(fov)/2)))
             if detail<=0: raise ValueError("Use positive ground detail, such as 1")
-            anchor = cache.setdefault("route",(tuple(eye),))
+            anchor = outlook()
             from .matter import resolve
             layers = spec.get("layers",[spec])
             if not layers: raise ValueError("Give a ground layer, such as layers=[dict(made='earth')]")
@@ -1235,9 +1290,9 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
                 many = Swarm.of(o,turn,p)
                 many.records[:,24:27] *= tint
                 many.ids,many.view = j,{}
-                if "route" in cache and hasattr(o.mesh,"rule"):
+                if stations in cache and hasattr(o.mesh,"rule"):
                     h = o.mesh.rule[2].get("height",3)
-                    many.nearest = distance(many.records[:,3:12:4]+many.records[:,2:12:4]*h*.5,cache["route"])
+                    many.nearest = distance(many.records[:,3:12:4]+many.records[:,2:12:4]*h*.5,cache[stations])
                 saved[i] = state,many
             if hasattr(o,"studio_primitive"): many.studio_primitive = o.studio_primitive
             many.owner,many.covered = labeled[i],True
@@ -1398,7 +1453,7 @@ def seen(scene, camera, aspect, height):
         if not hasattr(o,"records"):
             single,o = o,Swarm.of(o,np.eye(3)[None],np.zeros((1,3)))
             o.owner = getattr(single,"owner",None)
-            if route:=getattr(scene,"plant_eyes",None):
+            if (route:=getattr(scene,"plant_eyes",None)) and not isinstance(o.mesh.rule[2],Planting):
                 o.nearest = distance(o.records[:,3:12:4]+o.records[:,2:12:4]*o.mesh.rule[2].get("height",3)*.5,route)
         if not o.count: continue
         p = o.records[:,3:12:4]
@@ -1429,10 +1484,14 @@ def seen(scene, camera, aspect, height):
             start = len(scene.objects)
         if plant:
             key_,seed,spec = mesh.rule
+            ids = o.ids if o.ids is not None else np.arange(o.count)
+            copies = isinstance(spec,Planting) and not getattr(o,"covered",False)
+            if copies: ids = np.asarray(spec.order)
             if weather: key_ = json.dumps(dict(spec,weather=weather))
-            variants = 8 if o.count>1 and not spec.get("fill") else 1
+            many = o.count>1 or copies
+            variants = 8 if many and not spec.get("fill") else 1
             crowd = getattr(o,"stand",0)
-            form = (o.ids if o.ids is not None else np.arange(o.count))%variants
+            form = ids%variants
         else:
             trim = 384<triangle_count(mesh)<=50000 and not any(hasattr(mesh,k) for k in ("seen","skin","bones","smoke","alive"))
             if not trim and not hasattr(mesh,"seen"):
@@ -1464,7 +1523,7 @@ def seen(scene, camera, aspect, height):
             mesh,r,h = part.mesh,part.records,spec.get("height",3)
             d = o.nearest[pick] if hasattr(o,"nearest") else np.linalg.norm(r[:,3:12:4]+r[:,2:12:4]*h*.5-camera.eye,axis=1)
             dots = lens*(h*np.linalg.norm(r[:,2:12:4],axis=1))/np.maximum(.001,d)
-            if o.count==1 and not getattr(o,"covered",False) and mesh.cuts[2] and not spec.get("fill"):
+            if not many and not getattr(o,"covered",False) and mesh.cuts[2] and not spec.get("fill"):
                 turn = r[0,:12].reshape(3,4)
                 reach = 2**round(np.log2(.003*lens))
                 eye = (camera.eye-turn[:,3])@turn[:,:3]/np.maximum(1e-12,(turn[:,:3]**2).sum(0))
@@ -1491,12 +1550,12 @@ def seen(scene, camera, aspect, height):
                 gather = np.clip(np.floor((dots-32)/7)/8,0,1) if distant else 1
                 # A lone tree has every leaf of its own from where one is a few dots long. Among many, cards do for longer.
                 size = spec.get("leaf_size",.03)
-                near = (dots*size-2)/.7 if o.count==1 and distant and not spec.get("evergreen") else (dots*max(.015,size)-6.4)/.9 if distant else (dots-6)/5
+                near = (dots*size-2)/.7 if not many and distant and not spec.get("evergreen") else (dots*max(.015,size)-6.4)/.9 if distant else (dots-6)/5
                 unfold = np.clip(np.floor(near)/10,0,1)
                 r[:,29] = 2*np.floor((gather*max(0,distant-6)+unfold*(far+min(6,distant)))*.5)
                 r[:,35] = distant+2*np.ceil((far*gather**2+wood*(gather==1)+fine*unfold**2)*.5)
-                if distant and spec.get("bare") and o.count>1:
-                    bare = ((part.ids if part.ids is not None else pick)*.61803399)%1<spec["bare"]
+                if distant and spec.get("bare") and many:
+                    bare = (ids[pick]*.61803399)%1<spec["bare"]
                     r[bare,29],r[bare,35] = distant-6,distant
                     bare &= dots>180
                     r[bare,29],r[bare,35] = distant+far,distant+far+wood
