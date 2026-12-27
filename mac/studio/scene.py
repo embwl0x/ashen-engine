@@ -685,7 +685,6 @@ class Shot:
                 from .nature import apply_json
                 apply_json(scene, p, time)
             if still: return scene,self.lens(camera)
-            finish(scene.objects, {})
             if self.covers or any(getattr(o.material,"made",None) for o in scene.objects):
                 from .grow import cover
                 cover(scene,self.meshes,self.covers,self.sites,camera["eye"],camera.get("fov",45),getattr(self,"piece_detail",None),self)
@@ -920,10 +919,12 @@ class Shot:
                         scene.objects[i].part = one.part
 
         scene.objects.extend(groups)
-        for key,host in zip(p["objects"],scene.objects):
-            if key not in self.cities and getattr(host.mesh,"signs",None):
-                from .urban import hang
-                hang(scene,host,time,key)
+        if not getattr(scene,"still",False):
+            finish(scene.objects, {})
+            for key,host in zip(p["objects"],scene.objects):
+                if key not in self.cities and getattr(host.mesh,"signs",None):
+                    from .urban import hang
+                    hang(scene,host,time,key)
         scene.pixels = getattr(self,"piece_detail",None) or 1080
         for key,(i,_) in self.cities.items():
             from .urban import drive

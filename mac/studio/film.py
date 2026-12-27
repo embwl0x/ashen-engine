@@ -4,7 +4,7 @@ second look costs only what is new and a stopped film goes on where it was."""
 import ast
 from contextlib import closing, redirect_stdout, suppress
 from functools import cached_property
-from itertools import chain
+from itertools import chain, count
 import fcntl
 from hashlib import sha256
 import json
@@ -26,8 +26,9 @@ from ashen_core import Renderer
 from . import listen, live, sound
 from .crew import each, flow
 from .machine import Machine
+from .once import stamp
 from .quality import CODECS, OPTIONS, PRESETS, resolve
-from .reel import Reel, glance, lettered, mark, marks, stands
+from .reel import Home, Reel, glance, lettered, mark, marks, script, stands, unchanged
 from .render import SIZE, dimensions
 from .schema import Problem, array, choice, number, record, validate
 from .shared import NEW, alone, copied, hold, long, put, read, said, short, slug, taken
@@ -293,11 +294,27 @@ class Film:
         want = doc.get("sound")
         self.heard = [self.find(want, "film.sound")] if isinstance(want, str) else [self.find(c["file"], f"film.sound.clips[{k}].file") for k, c in enumerate(want.get("clips", []))] if isinstance(want, dict) else []
         stem = self.folder.resolve().name
-        whole = self.folder/(stem+(".mov" if codec == "prores" else ".mp4"))
-        small_ones = {word: self.folder/f"{stem}-{word}.mp4" for word in ("share", "phone")}
-        self.movie, self.copies = (whole, small_ones) if final else (self.folder/"draft.mp4", {})
-        self.sheet = self.folder/("look-final.jpg" if final else "look.jpg")
-        self.apart(self.movie, whole, *small_ones.values(), self.sheet)
+        known = read(self.folder/".made.json").get("outputs", {})
+        self.roles, self.published = {}, {}
+        used = set()
+
+        def output(role, name):
+            base = self.folder/name
+            for k in count(1):
+                file = base if k == 1 else base.with_stem(f"{base.stem}-{k}")
+                key = unicodedata.normalize("NFC", file.name).casefold()
+                if key not in used and available(file, role, known):
+                    used.add(key)
+                    self.roles[file] = role
+                    return file
+
+        draft = output("draft", "draft.mp4")
+        whole = output("final", stem+(".mov" if codec == "prores" else ".mp4"))
+        small_ones = {word: output(word, f"{stem}-{word}.mp4") for word in ("share", "phone")}
+        self.movie, self.copies = (whole, small_ones) if final else (draft, {})
+        self.sheet = output("look-final", "look-final.jpg") if final else output("look", "look.jpg")
+        self.near = output("near", "near.jpg")
+        self.apart(*self.roles)
         for f in self.uses:
             if f.resolve().is_relative_to(work := (self.folder/"pieces").resolve()) and re.fullmatch(NOTES, f.resolve().relative_to(work).parts[0], re.I):
                 raise Problem("film", f"Ashen keeps notes of its own in {f}, and the film uses that file. Give yours another place")
@@ -513,11 +530,10 @@ def drawn(film, pieces, progress):
         tasks.append(dict(p.task, start=p.start, layers=[dict(l, draw=draws.index(one)) for l, one in zip(p.task["layers"], p.job["draws"])]))
     for one in draws:                                 # everybody runs the script as it is now
         if one["kind"] == "shot":
-            one["text"] = Path(one["file"]).read_bytes()
-            live.ran(Path(one["file"]), one["text"])
+            one["source"] = script(one["file"])
     reel, looks = Reel(dict(size=[film.wide, film.high], name=film.size, fps=film.fps, codec=film.codec), draws, tasks), unseen(film)
     items = [[(n, i) for i in range(p.frames)] for n, p in enumerate(pieces)]
-    with closing(flow(reel, [*items[0], *looks.values(), *chain(*items[1:])])) as frames:
+    with closing(reel), closing(flow(reel, [*items[0], *looks.values(), *chain(*items[1:])])) as frames:
         for n, p in enumerate(pieces):
             began, sources = time.time(), {}
 
@@ -585,14 +601,15 @@ def bare(cues):
 
 def planned(film, cues):
     """The film's sound, checked: the plan of a mix, a score(t), or None for a silent film."""
+    film.audio = Home()
+    for file in film.heard: film.audio.add(file)
     want, spoken = film.doc.get("sound"), lines(film)
     if want is False or (want is None and not (cues or spoken)):
         return None
     if isinstance(want, str) and Path(want).suffix.lower() == ".py":
-        from .direct import Script
         file = film.heard[0]
-        with redirect_stdout(sys.stderr):
-            score = Script(file, sound=True).score
+        with film.audio, redirect_stdout(sys.stderr):
+            score = film.audio.run(file, sound=True).score
         if not callable(score):
             raise Problem("film.sound", f"Define score(t) in {file.name}")
         return score
@@ -607,7 +624,8 @@ def planned(film, cues):
         options["dialogue"] = [*options.get("dialogue", []), *spoken]
     if options["soundtrack"] == "effects" and not any(options.get(k) for k in ("cues", "clips", "parts", "dialogue")):
         return None
-    spec = sound.plan(options, film.lasts)
+    with film.audio:
+        spec = sound.plan(options, film.lasts)
     return dict(spec, seconds=film.seconds, cues=sorted(spec["cues"], key=lambda c: c["at"]))
 
 
@@ -671,12 +689,25 @@ def free(file):
     print(f"{file} was there and nothing says that Ashen made it. It is kept as {aside.name}.", file=sys.stderr, flush=True)
 
 
-def publish(fresh, to):
+def fingerprint(file, role):
+    if not file.is_symlink() and (look := stamp(file)):
+        return [role, *look]
+
+
+def available(file, role, known):
+    return not os.path.lexists(file) or bool(known.get(file.name) and known[file.name] == fingerprint(file, role))
+
+
+def publish(fresh, to, film):
     """Put something finished into the folder of a film."""
     with alone(to.parent/"pieces"/"made"):
-        free(to)
-        own(to.parent, to.name)
+        known = read(to.parent/".made.json").get("outputs", {})
+        role = film.roles[to]
+        if not available(to, role, known):
+            raise Problem("film", f"{to.name} changed. Run the film again to use another name")
         os.replace(fresh, to)
+        known[to.name] = film.published[to.name] = fingerprint(to, role)
+        own(to.parent, to.name, outputs=known)
     return str(to)
 
 
@@ -752,11 +783,12 @@ def finish(film, pieces, state, cues, plan):
     import media
     from . import watch
     movie, work = film.movie, film.folder/"pieces"
-    with redirect_stdout(sys.stderr):
+    with film.audio, redirect_stdout(sys.stderr):
         blocks = track(film, plan, cues)
         fresh = work/WORK/movie.name
         media.join([p.file for p in pieces], fresh, blocks)
-    files = dict(movie=publish(fresh, movie))
+    inputs = marks(film.audio.sources(), film.folder) if plan is not None else {}
+    files = dict(movie=publish(fresh, movie, film), audio=inputs)
     if film.final:
         state["doing"] = "making copies"
         write(work/"now.json", state)
@@ -765,7 +797,7 @@ def finish(film, pieces, state, cues, plan):
     write(work/"now.json", state)
     known = facts(film, cues)
     told_ = watch.film(movie, work/WORK/film.sheet.name, **known)
-    return {**files, **told_, "look": publish(work/WORK/film.sheet.name, film.sheet), "known": known}
+    return {**files, **told_, "look": publish(work/WORK/film.sheet.name, film.sheet, film), "known": known, "published": film.published}
 
 
 def facts(film, cues):
@@ -792,7 +824,7 @@ def copies(movie, film, media):
                 if exc.path != "megabytes":
                     raise
                 continue
-            made[word] = publish(fresh, to)
+            made[word] = publish(fresh, to, film)
             break
     return made
 
@@ -809,8 +841,6 @@ def begin(film, key):
     work, run, final = film.folder/"pieces", os.urandom(6).hex(), film.final
     lock = hold(work/"lead.lock", film.folder.name, 20)
     try:
-        for out in (film.movie, film.sheet, *film.copies.values()):
-            free(out)
         write(work/"last.json", {"run": run})
         for old in (noted(film), work/"now.json"):
             old.unlink(missing_ok=True)
@@ -857,8 +887,14 @@ def end(folder, now):
 def current(film):
     """What came of a film, if it is drawn and nothing it was made from has changed since."""
     done = read(noted(film))
-    if (done.get("film") == plan_key(film) and "movie" in done and film.movie.is_file() and all(p.good() for p in film.pieces())
-            and max((f.stat().st_mtime for f in film.heard), default=0) <= film.movie.stat().st_mtime):
+    if done.get("film") != plan_key(film) or "movie" not in done: return
+    for key in ("movie", "look", "share", "phone"):
+        if key not in done: continue
+        file = film.folder/Path(done[key]).name
+        role = film.roles.get(file)
+        if not role or not file.is_file() or done.get("published", {}).get(file.name) != fingerprint(file, role): return
+    if (film.movie.name == Path(done["movie"]).name and "audio" in done and unchanged(done["audio"], film.folder)
+            and all(p.good() for p in film.pieces())):
         return done
 
 
@@ -1015,12 +1051,11 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
         shot = next((s for s in answer["shots"] if s["name"] == near), None)
         if shot is None and second(str(near)) is None:
             raise Problem("near", "Give a second of the film or a shot: "+", ".join(s["name"] for s in answer["shots"]))
-        look = folder/"near.jpg"
-        film.apart(look)
+        look = film.near
         fresh = work/f"{NEW}{os.urandom(6).hex()}-near.jpg"
         try:
             watch.close(movie, fresh, shot=shot, at=None if shot else second(str(near)))
-            publish(fresh, look)
+            publish(fresh, look, film)
         finally:
             fresh.unlink(missing_ok=True)
         return dict(answer, look=str(look), do="Look at the picture, change what is wrong and run next.", next=go(**more))

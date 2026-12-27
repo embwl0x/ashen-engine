@@ -119,14 +119,21 @@ def dots(source):
     return np.asarray(im)
 
 
+def asset(source, kind):
+    """Register the file even when its pixels are already here."""
+    from .once import hangs
+    from .reel import looked
+    path = Path(source).expanduser()
+    if not path.is_file():
+        raise ValueError(f"No {kind} at {source}")
+    return path, (str(path.resolve()), hangs(looked, str(path.absolute())))
+
+
 def held(source, roughness, metallic):
     """The same file, image or array goes up once. One that was drawn on since goes up again."""
     if isinstance(source, (str, Path)):
-        path = Path(source).expanduser()
-        if not path.is_file():
-            raise ValueError(f"No picture at {source}")
-        state = path.stat()
-        key = str(path.resolve()), state.st_mtime_ns, state.st_size, roughness, metallic
+        path, key = asset(source, "picture")
+        key = *key, roughness, metallic
         if key not in _files:
             try:
                 rgba = dots(opened(path))
@@ -157,7 +164,6 @@ class Reel:
 
     def __init__(self, path):
         import media
-        with open(path, "rb"): pass             # a film notes what Python opens, to draw a shot again when it changes
         self.kept, self.want = OrderedDict(), 0
         # FFmpeg already indexes each timestamp. Reuse that index for both
         # the cache and the decoder when a movie changes frame rate.
@@ -198,10 +204,7 @@ def playing(source, t):
     """The picture a movie shows at a second. Any other picture stays what it is."""
     if not isinstance(source, (str, Path)) or Path(source).suffix.lower() not in MOVIES:
         return source
-    path = Path(source).expanduser()
-    if not path.is_file():
-        raise ValueError(f"No movie at {source}")
-    key = str(path.resolve()), path.stat().st_mtime_ns
+    path, key = asset(source, "movie")
     if key not in _reels:
         for old in [k for k in _reels if k[0] == key[0]]+list(_reels)[:-15]:        # the same movie before it changed, and the longest unused
             if old in _reels: _reels.pop(old).frames.close()

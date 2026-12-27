@@ -1,6 +1,6 @@
 """The frames of a film, drawn from its shots by whoever has a hand free. Two shots in one process see nothing of one another,
 and with each frame comes what its shots were made from, so a film draws again only what somebody changed."""
-from contextlib import redirect_stdout, suppress
+from contextlib import closing, redirect_stdout, suppress
 from functools import partial
 from hashlib import sha256
 import json
@@ -15,7 +15,7 @@ import ready
 
 from ashen_core import Renderer
 from .crew import Work
-from .once import LIES, STORE, hangs
+from .once import LIES, STORE, hangs, stamp, trail
 from .quality import resolve
 from .shared import ROOT, long, read, short
 from .titles import over, title
@@ -27,23 +27,24 @@ SYSTEM = tuple(str(Path(p).resolve())+os.sep for p in (sys.prefix, sys.base_pref
 
 # What something was made from.
 
-def stamp(path):
-    with suppress(OSError, ValueError):
-        s = os.stat(path)
-        return s.st_size, s.st_mtime_ns
-
-
 def mark(path, known={}):
-    """What a file holds, read again only when its size or date moved."""
-    try:
-        s = os.stat(path)
-    except OSError:
-        return None
-    key = path, s.st_size, s.st_mtime_ns
+    """What a file holds, read again only when its stamp changes."""
+    look = stamp(path)
+    if look is None: return None
+    key = path, look
     if key not in known:
         with open(path, "rb") as file:
-            known[key] = sha256(file.read()).hexdigest()[:20] if s.st_size < 1 << 28 else f"{s.st_size}:{s.st_mtime_ns}"
+            known[key] = sha256(file.read()).hexdigest()[:20] if look[0] < 1 << 28 else f"{look[0]}:{look[1]}"
     return known[key]
+
+
+def script(path):
+    """The bytes every helper will run, with the stamp from before the read."""
+    from .live import ran
+    file = Path(path)
+    look, text = stamp(file), file.read_bytes()
+    ran(file, text)
+    return text, (look, sha256(text).hexdigest()[:20])
 
 
 def ours(path):
@@ -53,27 +54,33 @@ def ours(path):
 
 def looked(path):
     """What a file looks like. Whoever asks reads it, or has something that was made from it."""
-    if Home.now: Home.now.add(path)
-    return stamp(path)
+    look = stamp(path)
+    if Home.now: Home.now.files.setdefault(os.path.abspath(path), look)
+    return look
 
 
 class Home:
     """Where one shot lives: the modules that lie beside it, where it looks for them, and all the files read for it."""
-    now, engine, wrote, began = None, {}, set(), time.time_ns()
+    now, engine, began = None, {}, time.time_ns()
 
     def __init__(self):
         self.path, self.modules, self.files, self.told, self.count = [], {}, {}, {}, None
+        self.wrote = set()
         if not Home.engine:
             Home.engine[os.path.abspath(__file__)] = stamp(__file__)
             sys.addaudithook(Home.notice)
 
     def __enter__(self):
         self.before, Home.now = (Home.now, sys.path[:], set(sys.modules)), self
+        trail.asked = [*getattr(trail, "asked", ()), {}]
         sys.path.extend(self.path)
         sys.modules.update(self.modules)
 
     def __exit__(self, *problem):
         Home.now, path, known = self.before
+        *trail.asked, asked = trail.asked
+        for (what, args), look in asked.items():                 # a cached result brings the files it read with it
+            if what is looked: self.files.setdefault(args[0], look)
         self.path = [p for p in sys.path if p not in path]
         sys.path[:] = path
         for name in [n for n in sys.modules if n not in known]:
@@ -85,6 +92,11 @@ class Home:
     def add(self, path):
         self.files.setdefault(os.path.abspath(path), stamp(path))
 
+    def run(self, path, source=None, **options):
+        from .direct import Script
+        text, self.told[os.path.abspath(path)] = source or script(path)
+        return Script(path, text=text, **options)
+
     @staticmethod
     def notice(event, args):
         """Python opens a file, loads a library or gives a file another name."""
@@ -94,10 +106,10 @@ class Home:
         path = os.path.abspath(os.fsdecode(path))
         mode, flags = args[1:3] if event == "open" else (None, 0)
         if event == "os.rename" or (any(c in mode for c in "wax+") if isinstance(mode, str) else (flags or 0) & (os.O_WRONLY | os.O_RDWR)):
-            Home.wrote.add(path)                                 # what this process made is nobody's source
+            if Home.now: Home.now.wrote.add(path)
         elif ours(path):
             Home.engine.setdefault(path, stamp(path))
-        elif Home.now and not path.startswith(SYSTEM) and not os.path.realpath(path).startswith(SYSTEM):
+        elif Home.now and path not in Home.now.wrote and not path.startswith(SYSTEM) and not os.path.realpath(path).startswith(SYSTEM):
             hangs(looked, path)
 
     def sources(self):
@@ -108,7 +120,7 @@ class Home:
                 file = getattr(m, "__file__", None)
                 if file and ours(file := os.path.abspath(file)): Home.engine.setdefault(file, stamp(file))
             for path, look in {**self.files, **Home.engine}.items():
-                if path in self.told or path in Home.wrote or path.endswith(".pyc") or os.path.isdir(path): continue
+                if path in self.told or path.endswith(".pyc") or os.path.isdir(path): continue
                 with suppress(OSError):
                     if look is None or not os.path.exists(path) and look[1] > Home.began: continue        # it came and went
                 self.told[path] = look, mark(path)
@@ -118,13 +130,17 @@ class Home:
 
 def marks(sources, folder):
     """The same as it is written down. A file that somebody saved meanwhile counts as another, so the next run draws again."""
-    return {short(p, folder): held if look == stamp(p) else "changed" for p, (look, held) in sorted(sources.items())}
+    return {short(p, folder): held if look and look == stamp(p) else "changed" for p, (look, held) in sorted(sources.items())}
 
 
 def stands(note, folder):
     """Whether what a note was written about still stands: all that it was made from is as it was."""
     files = read(note).get("from")
-    return bool(files) and all(mark(long(p, folder)) == m for p, m in files.items() if not long(p, folder).startswith(MADE))
+    return bool(files) and unchanged(files, folder)
+
+
+def unchanged(files, folder):
+    return all(mark(long(p, folder)) == m for p, m in files.items() if not long(p, folder).startswith(MADE))
 
 
 # The frames.
@@ -136,18 +152,18 @@ class Layer:
         self.first, self.size, self.file, self.home = draw["from"], job["size"], draw.get("file"), Home()
         self.fps = job["fps"]/draw.get("speed", 1)                             # frames in a second of the shot
         self.movie, self.draw, self.next = draw["kind"] == "movie", None, None
+        self.frames = None
         self.under, self.over = 0, False                                       # frames begun and not finished, and whether no more will come
         with self.home:
-            if self.file: looked(self.file)
+            if self.movie: looked(self.file)
             if not self.movie: self.open(draw, job)
 
     def open(self, draw, job):
-        from .direct import Script
         from .render import Drawing, gathers
         from .scene import Shot
         w, h = self.size
         with redirect_stdout(sys.stderr):
-            shot = Script(draw["file"], text=draw["text"]) if draw["kind"] == "shot" else Shot(draw["data"],defer=True)
+            shot = self.home.run(self.file, draw["source"]) if draw["kind"] == "shot" else Shot(draw["data"],defer=True)
         look = dict(draw["look"])
         if getattr(shot, "places", None) and look.get("subframes") == 24:
             look["subframes"] = 48                                             # as many as the glow round a thing cut from a picture wants
@@ -166,6 +182,9 @@ class Layer:
     def close(self):
         """It goes with its last frame."""
         self.over = True
+        if self.frames is not None:
+            self.frames.close()
+            self.frames = None
         if self.draw and not self.under: self.draw.__exit__(None, None, None)
 
     def __call__(self, k):
@@ -173,6 +192,7 @@ class Layer:
             if not self.movie:
                 return self.draw(self.first+k/self.fps)
             if k != self.next:
+                if self.frames is not None: self.frames.close()
                 self.frames = self.film(k)
             self.next = k+1
             image = next(self.frames)
@@ -194,8 +214,9 @@ class Layer:
         if index is not None:
             yield from media.frames(self.file, *full, at=times(), index=index, crop=(x, y, w, h), lookahead=True)
             return
-        for image in media.frames(self.file, *full, at=times()):
-            yield np.ascontiguousarray(image[y:y+h, x:x+w])
+        with closing(media.frames(self.file, *full, at=times())) as frames:
+            for image in frames:
+                yield np.ascontiguousarray(image[y:y+h, x:x+w])
 
 
 class Reel(Work):
@@ -245,11 +266,10 @@ class Reel(Work):
 
 def glance(words):
     """Look through one shot for what a person would notice. Gives also what the shot was made from."""
-    from .direct import Script
     from .notice import look
     from .scene import Shot
     with (home := Home()), redirect_stdout(sys.stderr):
-        shot = Script(words["file"]) if "file" in words else Shot(words["data"])
+        shot = home.run(words["file"]) if "file" in words else Shot(words["data"])
         end = words["from"]+words["seconds"]
         shot.data["duration"] = max(shot.data["duration"], end)
         found = look(shot, words["aspect"], words["from"], end).get("found", [])

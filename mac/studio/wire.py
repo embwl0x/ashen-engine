@@ -13,6 +13,7 @@ import weakref
 
 HEAD = struct.Struct("<QQ40s")               # where the words begin, where they end, and which piece this is if it has to say so
 names = {}                                   # id of a thing that other processes can look up: how to get it there
+fallback = None                              # a sandbox may allow temporary files but deny shared memory
 
 
 class Pickler(pickle.Pickler):
@@ -73,7 +74,8 @@ def read(file, change=False, mark=b""):
 
 def pack(*what, folder=None):
     """A file without a name that holds this. In a folder it may be large: when memory gets scarce the system can drop it."""
-    raws, rest = words(what)
+    global fallback
+    folder = folder or fallback
     if folder:
         file, name = tempfile.mkstemp(dir=folder)
         os.unlink(name)
@@ -82,7 +84,11 @@ def pack(*what, folder=None):
     else:
         import _posixshmem
         name = "/ashen-"+os.urandom(8).hex()
-        file = _posixshmem.shm_open(name, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            file = _posixshmem.shm_open(name, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+        except PermissionError:
+            fallback = tempfile.gettempdir()
+            return pack(*what, folder=fallback)
         _posixshmem.shm_unlink(name)
 
     def room(size):
@@ -91,7 +97,7 @@ def pack(*what, folder=None):
         os.ftruncate(file, size)
         return mmap.mmap(file, size, trackfd=False)
     try:
-        lay(raws, rest, room)
+        lay(*words(what), room)
     except BaseException:
         os.close(file)
         raise

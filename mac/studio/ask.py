@@ -527,17 +527,10 @@ def books():
     from .matter import ROWS
     from .act import VERBS
     from .hair import HAIR
-<<<<<<< HEAD
-    return dict(filled(),body=PEOPLE,grip=GRIP,goal=GOALS,building=STYLES,town=TOWNS,room=ROOMS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,lights=LIGHTS,stack=STACK,flow=FLOW,ware=WARES,laid=LAID,
-                volume={k:{**VOLUME_BASE,**v} for k,v in VOLUMES.items()},
-                water={k:{**WATER_BASE,**v} for k,v in WATERS.items()},
-                weather={k:{**WEATHER_BASE,**v} for k,v in WEATHERS.items()},
-=======
     def presets(base, rows):
         return {name:{k:v for k,v in {**base,**row}.items() if v is not None} for name,row in rows.items()}
-    return dict(filled(),body=PEOPLE,grip=GRIP,goal=GOALS,building=STYLES,town=TOWNS,room=ROOMS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,stack=STACK,flow=FLOW,ware=WARES,laid=LAID,
+    return dict(filled(),body=PEOPLE,grip=GRIP,goal=GOALS,building=STYLES,town=TOWNS,room=ROOMS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,lights=LIGHTS,stack=STACK,flow=FLOW,ware=WARES,laid=LAID,
                 volume=presets(VOLUME_BASE,VOLUMES), water=presets(WATER_BASE,WATERS), weather=presets(WEATHER_BASE,WEATHERS),
->>>>>>> r8/fix-ask
                 ground=GROUNDS,season=SEASONS,sky=SKIES,light=SKIES,world=WORLDS,cloud=CLOUDS,clouds=CLOUDS,made=ROWS,material=ROWS,rig=RIGS,gait=PACES,pad=PADS,under=UNDER,verb=VERBS,hair=HAIR)
 
 

@@ -432,7 +432,9 @@ class Out:
                 if shot.places[key].reading.get("flow"): self.say(f"The light that runs along the streaks of {key} is Ashen's own.")
             else:
                 mesh = still(seen[k].mesh); look = item["material"], repr(item.get("glow", 0)) if shape == "picture" else None, id(mesh) if hasattr(mesh, "surface") or shape == "picture" or seen[k].material.transmission else None
-                if hasattr(mesh, "surface"): piece = small(stage, [(mesh.positions, mesh.normals, mesh.surface, mesh.corners, None, None)], self.asked or (FULL if shape == "person" else WANT), key)
+                if hasattr(mesh, "surface"):
+                    parts = [(mesh.positions, mesh.normals, mesh.surface, mesh.corners, None, None)]
+                    piece = small(stage, fewer(parts, self.asked or (FULL if shape == "person" else WANT)), key)
                 else:
                     if look not in looks: looks[look] = self.shown(mesh, seen[k].material, item, key if shape == "picture" else item["material"])
                     piece = plain(mesh, looks[look]) if (id(mesh), look) not in meshes else None
