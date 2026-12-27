@@ -188,7 +188,7 @@ def performance(b,w,move,u):
             if "hold" in g: aim[side] = [(d*x,-y,z) for x,y,z in g["hold"]]+[(0,0,1)]
             elif g.get("reading"): aim[side] = [(d*.18,-.55,-1),(-d*.54,-1,1.15),(-d*.27,-.46,.85),(-d,0,0)]
             else: aim[side] = [(d*.32,0,-1),(d*.07,-.08,-1),(0,0,-1),(0,-1,0)]
-    track = w.get("pose",{})
+    track,goal = w.get("pose",{}),{}
     if isinstance(track,list):
         from ..bones import between_poses
         first,last,h = between_poses(track,u*track[-1]["at"])
@@ -199,12 +199,17 @@ def performance(b,w,move,u):
         track = blend(first["pose"],last["pose"]) if last else first["pose"]
     for name,v in track.items():
         k = BONES.get(name,name)
-        if isinstance(v,dict) and ("at" in v or "offset" in v):
+        if isinstance(v,dict) and "at" in v and k[:5] in ("pelvi","thigh","calf_","foot_"):
+            # A seat or a foothold is a place in the world, and the joints between work it out.
+            goal["seat" if k[0]=="p" else "foot"+k[-2:]] = np.array(v["at"])*.01
+        elif isinstance(v,dict) and "at" in v and "seat" in goal:
+            goal["hand"+k[-2:]],goal["fingers"+k[-2:]] = np.array(v["at"])*.01,v.get("fingers",[0,-1,0])
+        elif isinstance(v,dict) and ("at" in v or "offset" in v):
             target = np.array(v["at"])*.01-b.joints[k] if "at" in v else np.array(v["offset"])
             d = 1 if k.endswith("_l") else -1
             aim[k[-1]] = [target+[.12*d,.18,-.2],target-[.12*d,.18,-.2],v.get("fingers",[0,-1,0]),[0,0,1]]
         else: turn[k] = v.get("turn",[0]*3) if isinstance(v,dict) else v
-    f = b.pose(u,walk=walk,turn=turn,aim=aim,grip=grip,do=dict(run=1,lean=9) if move=="run" else None)
+    f = b.pose(u,walk=walk,turn=turn,aim=aim,grip=grip,do=goal or (dict(run=1,lean=9) if move=="run" else None))
     for k,g in held.items():
         # Bring the finger pads onto the prop in its own moving frame.
         from ..direct import primitive

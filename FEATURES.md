@@ -91,6 +91,7 @@
 | Streets worn between destinations, plots filling over years and yards | [Harbour](examples/harbour.py) · [Houses and towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe town harbour` |
 | Shop windows, signs, roof additions and streets cut into hills | [Shopfront](examples/shopfront.json) · [Houses and towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe sign blade` |
 | Recessed doors, tiled roofs, weathered streets and traffic on curves | [Guild Lane](examples/guild.py) · [Houses and towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe flow cart` |
+| Streets that fill and empty with the hour and the shops, on foot and on wheels | [Nightlife](examples/nightlife.py) · [Houses and towns](STUDIO.md#draw-a-house-or-a-town) | `./run.sh agent describe city bustle` |
 | Your own houses, roof profiles, streets and canals | [Houses and towns](STUDIO.md#draw-a-house-or-a-town) · [Lanterns](examples/lanterns.json) | `./run.sh agent describe building timber` |
 | A city with moving traffic, lit rooms and wet or snowy streets | [City](STUDIO.md#city) · [Metropolis](examples/metropolis.json) | `./run.sh agent board metropolis` |
 | A park beside the avenue, a tower that rises and a car you drive | [City blocks](STUDIO.md#city) · [Aurora Drive](examples/aurora-drive.json) | `./run.sh agent board examples/aurora-drive.json` |
