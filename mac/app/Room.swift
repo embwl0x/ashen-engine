@@ -1134,11 +1134,16 @@ final class Room: NSView, NSMenuItemValidation {
         if held { proceed() } else { lookForUpdate() }
     }
 
+    /// What a note is about, as it lies there now.
+    private func now(_ note: Note) -> Take {
+        if case .live = on { return note.take }
+        return [find(note.take.path), take].compactMap { $0 }.first { $0.path == note.take.path } ?? note.take
+    }
+
     /// Say so when the words are about another film or picture than the one that lies there by now.
     private func age() {
         looks.why = looks.note.flatMap { note in
-            let now = find(note.take.path) ?? take
-            return !note.isDrawn && now?.path == note.take.path && now?.media != note.take.media || note.isOld ? "The \(note.take.isFilm ? "film" : "picture") has changed since. Your words are about how it was." : nil
+            !note.isDrawn && now(note).media != note.take.media || note.isOld ? "The \(note.take.isFilm ? "film" : "picture") has changed since. Your words are about how it was." : nil
         }
         DispatchQueue.main.async { [weak self] in self?.settle() }          // the field is another size with it
     }
@@ -1170,24 +1175,28 @@ final class Room: NSView, NSMenuItemValidation {
         let first = note.isEmpty
         note.says = words
         looks.note = words.isEmpty && pointed == nil ? nil : note
-        if note.isEmpty { if !first { toss(note) } } else if first { begun() }
+        if !note.isEmpty { if first { begun() }; return }
+        guard !first else { return }
+        toss(note)
+        guard pointed != nil else { return }
+        let take = now(note)                             // the next word begins another note, about what is there now
+        looks.note = Note(take, note.spot, at: note.at ?? (take.isFilm ? stage.pane.frame : nil))
+        age()
     }
     /// The first word settles what a note is about. What the engine has not said yet is added when it has.
     private func begun() {
         guard let bench, var note = looks.note, note.take.path == bench.take.path else { see(); return }
-        let id = note.id, late = bench.picking
-        func mean() { (note.thing, note.title) = (bench.row, bench.row == nil ? nil : bench.heading) }
+        let id = note.id, click = bench.click
         bench.commit()
         pause()
         if note.take.isFilm { note.at = stage.pane.frame }
-        mean()
+        if let click { if pointed == nil { note.spot = click.spot } } else { (note.thing, note.title) = (bench.row, bench.row == nil ? nil : bench.heading) }
         note.keep()
         looks.note = note
-        still { [weak self] bench in
+        still(seen: true) { [weak self] bench in
             guard let self, let now = self.looks.note, now.id == id else { return }
             note = now
-            if late { mean() }
-            if self.pointed == nil, let spot = bench.spot(of: note.thing) { note.spot = spot }
+            if let click { (note.thing, note.title) = (click.row, click.title) } else if self.pointed == nil, let spot = bench.spot(of: note.thing) { note.spot = spot }
             note.view = bench.view
             note.hand = bench.hand.isEmpty ? nil : try? JSONSerialization.data(withJSONObject: bench.hand)
             note.keep()
@@ -1237,7 +1246,7 @@ final class Room: NSView, NSMenuItemValidation {
     private func send() {
         guard let note = looks.note, !note.isEmpty else { return }
         guard let bench else { post(); return }
-        bench.ready { [weak self] in if self?.looks.note?.id == note.id { self?.post() } }
+        bench.ready(seen: true) { [weak self] in if self?.looks.note?.id == note.id { self?.post() } }
     }
 
     /// Leave the note, away from the main thread. The words are kept until they lie on the disk.
@@ -1445,12 +1454,12 @@ final class Room: NSView, NSMenuItemValidation {
         strip.set(time: stage.pane.frame)
     }
     /// What is seen counts: what was typed is taken in, a film rests, and `then` comes when the bench stands at the frame on screen.
-    private func still(_ then: @escaping (Bench) -> Void) {
+    private func still(seen: Bool = false, _ then: @escaping (Bench) -> Void) {
         guard let bench else { return }
         bench.commit()
         pause()
         moment()
-        bench.ready { [weak bench] in bench.map(then) }
+        bench.ready(seen: seen) { [weak bench] in bench.map(then) }
     }
     private func moment() {
         guard let bench, !looks.playing, let take, take.isFilm, stage.pane.take?.path == take.path, bench.take.path == take.path else { return }
