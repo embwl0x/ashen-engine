@@ -3,6 +3,7 @@ Part is X at the brow. Sweep carries hair back, volume lifts it, shaved shortens
 Twist into ropes with clump, comb back in rows with rows, or tie at ponytail [x,y,z].
 Wet flattens and gathers. Loose lets strands escape. Beard and moustache are lengths too. Stubble runs from 0 to 1."""
 from functools import cache
+import math
 import os
 import numpy as np
 from scipy.spatial import cKDTree
@@ -495,6 +496,8 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
     coil = smooth_(.63,1.27,curl)
     gather = ponytail or ([0,10,157] if braid else None)
     many = count or round((7600,1260,108,23)[j]*(1+2*smooth_(5,0,length)/(1+j)**2))
+    ribs = many
+    if not clay: many = max(many,480)                            # the body needs its guides however few locks are drawn
     steps = 26 if count or clay else (5,4,3,3)[j]+round((length*(.59+curl*.51+braid)+8*bool(bun))/(j+1)**2)
     if steps<2 or steps*many>ROOM:
         from .schema import Problem
@@ -654,6 +657,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
             loop = rng.uniform(.3,.75,(len(path),1,1))*(1-.35*u)
             path = path[:,-1:]-g[:,None]*rng.uniform(0,.5,(len(path),1,1))+loop*(np.cos(turn)*a[:,None]+np.sin(turn)*b[:,None])+a[:,None]*u*.8+g[:,None]*.25*np.sin(2*turn)
         # Every lock lies on the body, and only its ends and what has flown off stand away.
+        if ribs<many: few = slice(math.ceil(len(path)*ribs/many)); path,pick,wide,tone,fly = path[few],pick[few],wide[few],tone[few],fly[few]
         if j>1: path = path[:,steps//2:]+0; path[:,0] -= .3*(path[:,1]-path[:,0]); u = u[:,steps//2:]; steps = u.shape[1]     # far away only the ends stand out
         f,g = feel(path)
         rise = (.08+.3*rng.random((len(path),1))+.15*u[...,0])*min(1,.15+length/8)
@@ -668,7 +672,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
     if streaks: ink *= 1+streaks*(streaked(path[:,0,0:1])-1)
     if body and len(path)==len(pick): ink *= dark[pick]
     ink = ink[:,None]*(.31+.56*smooth_(0,.68,u) if clay else .58+.25*smooth_(0,.68,u))*(1-.48*wet)
-    width = .011*(56000/many)**(.82 if j<2 else .68)*h.get("density",1)*h.get("thickness",1)
+    width = .011*(56000/ribs)**(.82 if j<2 else .68)*h.get("density",1)*h.get("thickness",1)
     if clay: width = min(width,.075)
     f = ribbons(path,width*wide*rng.uniform(.68,1.35,len(wide)),ink,taper=(.12 if bun or gather else .52,1,.94,.64,.03+.44*blunt),
                 flat=feel(path)[1] if body and j>1 else None)
