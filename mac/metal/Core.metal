@@ -1953,7 +1953,7 @@ kernel void coreIndirect(Layers surface [[texture(0)]],
             float3 sky = 0, lamps = 0;
             int looks = view.weather.z>0 ? int(view.weather.z) : ASHEN_FOLIAGE || step>.03125f ? 1 : view.room.z<0.f ? 3 : max3(abs(n.x),abs(n.y),abs(n.z))>.999f ? 20 : 9;
             float rank = view.adaptation.z>0.f ? view.shutter.z : 0.f;
-            int bulbs = view.adaptation.z>0.f ? 3 : 12;
+            const int bulbs = 12;
             if (view.adaptation.z>0.f) looks = min(looks,3);
             if (view.room.z<0) for (int j=0;j<bulbs;++j) {
                 float2 u = coreScatter(seed+9.f,float(j)+rank*bulbs);
