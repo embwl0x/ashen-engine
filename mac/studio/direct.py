@@ -296,7 +296,9 @@ class Stage:
         """Raise a range. Try hills, plain, valley, desert, canyon, island, alps, coast, brook or falls. Describe one for its row.
         Try {"like":"alps","snow":950} or scale=3600, relief=1800, angle=30 in metres and degrees.
         The survey reaches out from center=[0,0] in metres. Detail sets its fineness for every view.
-        Give forms=[dict(at=[0,3500],height=1700,radius=2500)] or path of XY points. Bend roughens the sides and defaults to zero.
+        Your forms=[dict(at=[0,3500],height=1700,radius=2500)] join the row's own, such as the valley of alps. Give a form at or a path of XY points.
+        forms=[] clears the row's and forms={"only":[...]} uses yours alone. The same goes for underfoot and for pieces of ground.
+        Bend roughens the sides and defaults to zero.
         Profile pairs give distance in radii and height in shares. With mix=True blend from height to the old surface.
         Try made="sandstone", step=50 for ledges, spacing=140 for dunes, sea=14 for water or rivers=1250 for streams.
         In a form cut a brook with height=-.6, water=-.15 in metres from the old slope. A sudden drop makes a waterfall.
@@ -364,6 +366,7 @@ class Stage:
     def ground(self, kind="forest floor", *, on=None, detail=None, size=120, seed=None, name="floor"):
         """Lay ground on a named solid or a new floor. Describe shore to copy its row. Layers go from below up.
         Each takes made, relief and pieces like {"plant":"fern","density":2,"shore":[0.1,0.6]}. Density is per square metre. Shore is metres above s.water().
+        Pieces join the row's own. pieces=[] leaves bare soil and pieces={"only":[...]} uses yours alone.
         Try farmland after s.city(town="hill") or {"fields":60,"crops":["#997938","#647432"]}.
         Fields and furrow are metres. Pieces take plot and wild ranges in 0 to 1, edge in metres and rows=True for furrows.
         Try scree for broken stone. A path with points in XY and width in metres wears a trail. Raise detail for finer relief and more distant pieces."""

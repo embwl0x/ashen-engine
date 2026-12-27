@@ -6,7 +6,7 @@ import scipy
 
 from .crew import once, several
 from .once import lasting, stamp, hangs
-from .grow import row, ROOM, GRAVEL, GROUNDS, distance_to, habitat
+from .grow import row, added, STANDING, ROOM, GRAVEL, GROUNDS, distance_to, habitat
 from .sculpt import Figure, indices, norm, pigment, xyz
 from .world import settle, sampler
 
@@ -313,7 +313,8 @@ def grove(land,index,route,clear=None,plots=(),legs=()):
 
 
 def land(kind="alps",*,eye=None,pixels=1080,fov=45,seed=0,fn=None,picture=None,**fields):
-    r = BASE|row(kind,LANDS)|fields
+    r = BASE|row(kind,LANDS)
+    r |= {k:added(r[k],v) if k in STANDING else v for k,v in fields.items()}
     picture = r.pop("picture",picture)
     if min(r["scale"],r["reach"],r["detail"])<=0: raise ValueError("Use positive scale, reach and detail, such as detail=1")
     n = max(8,round(266*r["detail"]))

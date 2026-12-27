@@ -282,6 +282,11 @@ def either(about,*specs):
     return {"anyOf":list(specs),"description":about}
 
 
+def joining(item):
+    """A list that joins the one a row has, or one that stands in its place. See grow.added."""
+    return either('A list joins what the row has. Give [] to clear that or {"only":[...]} to use yours alone.',series(item),record(dict(only=series(item))))
+
+
 PHYSIQUE = record(dict(legs=series(array({"type":"number"},2,2)),like=WORD,seed={"type":"integer","minimum":0},shift={"type":"object","additionalProperties":XYZ},sex=UNIT,muscle=UNIT,proportions=UNIT,ancestry=array({"type":"number","minimum":0}),missing=series(WORD),**dict.fromkeys("age height weight bmi waist shoulder inseam shoe arms hump".split(),{"type":"number"})))
 HOLD = record(dict(center=XYZ,half=XYZ,radius={"type":"number","minimum":0}),"center")
 GOAL = record(dict(like=WORD,route=series(PERSON["properties"]["route"]["items"],1),period={"type":"number","exclusiveMinimum":0},
@@ -974,7 +979,7 @@ TRAIL = record({"points":array(array(number(-3.4e38,3.4e38),2,2),2,2147483647),"
 LAYER = {"type":"object","properties":{"made":MATERIAL["made"],"path":TRAIL,"fields":{**POSITIVE,"description":"Field width in metres, as in farmland."},
          "furrow":{**POSITIVE,"description":"Spacing in metres, by default .68."},"crops":series(HEX,1),"drinks":{**UNIT,"description":"How much of the rain soaks away. Water stands where it is 0."},"relief":number(0,3.4e38),"pieces":array(PIECE,0,2147483647)},
          "description":"Relief in metres. Set wave for ripples or cells for hexagons. A path wears a strip through the layer. Each piece takes plant or object and density."}
-GROUND = {"anyOf":[choice(*GROUNDS),{"type":"object","properties":{**LAYER["properties"],"like":choice(*GROUNDS),"layers":array(LAYER,1,2147483647)}}],
+GROUND = {"anyOf":[choice(*GROUNDS),{"type":"object","properties":{**LAYER["properties"],"pieces":joining(PIECE),"like":choice(*GROUNDS),"layers":array(LAYER,1,2147483647)}}],
           "description":"Try farmland or a row with fields in metres and crops in hex. Give like, detail and layers from below. Each has made, relief and pieces with plant or object, density per square metre, size, patch, slope, height, near, away, damp, shade, path or shore in metres above water."}
 DISTANCE = {"anyOf":[{"type":"string"},array({"type":"string"},1,128),mapping(number(0,10000),128)],
             "description":"A name, list of names or names with distances in metres."}
@@ -987,8 +992,8 @@ FORM = record(dict(water={"type":"number","description":"Water level in metres f
 LAND = either("Try alps, brook, falls or a row. Describe land brook for a stream bed in metres.",WORD,record(dict(like=WORD,
     **dict.fromkeys("base reach scale relief angle rough rain ice frost wind trees snow sea step spacing detail rise rivers clear green".split(),{"type":"number"}),
     rock=HEX,grass=HEX,wood=HEX,sand=HEX,forest=either("A plant or false",WORD,GROW,{"type":"boolean","enum":[False]}),
-    forms=series(FORM),trail=TRAIL,route=series(array({"type":"number"},3,3),1),
-    underfoot=series(either("A plant or a piece with plant, density, size, slope and shore.",PLANT["kind"],PIECE)),center=PAIR,picture=series(series(UNIT,2),2))))
+    forms=joining(FORM),trail=TRAIL,route=series(array({"type":"number"},3,3),1),
+    underfoot=joining(either("A plant or a piece with plant, density, size, slope and shore.",PLANT["kind"],PIECE)),center=PAIR,picture=series(series(UNIT,2),2))))
 OBJECT = {"land":LAND,**TRANSFORM, **PLANT, "ground":GROUND, "cover":COVER, "material": {"type": "string", "pattern": ID},
           "copies": {"anyOf":[COPIES, array(COPIES,1,3)], "description":"Say a thing once and how it repeats: {\"count\": 7, \"step\": [0, 3.4, 0]} is a row, {\"count\": 12, \"around\": [0, 0, 0]} a ring, {\"count\": 40, \"along\": [[6, 0, 0], [6, 9, 0]]} a path. The first copy, 0, stands as written. A list repeats again what the one before made: a row of rows is a grid. Hundreds cost little."},
           "except": {**mapping({"anyOf":[{"type":"object"},{"type":"boolean","enum":[False]}],"description":"Fields for this copy, or false to leave it out"},128,r"^\d+(\.\d+)*$"), "description":"Override position, heading, do, cast or toward for one crowd member. For copies give object fields, by number from 0: {\"3\": {\"material\": \"red\"}, \"5\": false}. false leaves a copy out. In a list of copies the number is 2.0, the last way last. Write a copy as if it were the first one. Tracks move one copy as objects.NAME.3.position."},

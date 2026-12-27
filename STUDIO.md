@@ -631,6 +631,8 @@ land = s.land(dict(scale=1400,relief=290,step=64), forms=[
 s.plant("oak",(0,300,land.at(0,300)["height"]))
 ```
 
+A row is a start. The `forms` you give join its own, so `alps` above keeps its valley, and `underfoot` joins its own the same way, as do `pieces` on a [ground row](#plants-and-cover). Give `[]` to clear what the row has, or `{"only":[...]}` to use yours alone. If the camera or a thing ends up under the land, `found` says so and how high the ground is there.
+
 `scale` sets the width of the folds, `relief` their rise in metres and `angle` their direction in degrees. Add a height with `fn(x,y)` on arrays or `picture` (rows from north to south, 0 to 1 over a square of side `scale`, multiplied by `rise`). Python also takes a picture path. Give a peak an `at`, a ridge a `path` and a cut a negative height. A `profile` like `[[0,.6],[.2,1],[1,0]]` gives height fractions at distances in radii. A negative first distance keeps the two sides of a path distinct. Forms follow the given points. Add `bend=.18` to roughen the sides while keeping the middle in place. The default is zero. With `mix=True`, zero holds the given height and one keeps the old ground. Use it for a shelf or pass.
 
 Try `step` for ledges, `spacing` for dunes, `rain`, `ice`, `wind` and `frost` for wear. `sea`, `trees` and `snow` are levels in metres. Give a peak or a ridge in `forms` `spurs=9` for that many sharp ridges down its sides with valleys between. Try `s.land("island")` for all of it: spurs, jungle, beaches and a lagoon. `green` is the steepest slope in degrees that plants hold, `sand` the color of a beach where a shore is gentle, `clear` how many metres down you see into the sea. Try `rivers=1250` for pools and streams fed by that many survey cells. Give `forest` one plant and `underfoot` a list. Use `False` and `[]` to clear them. Ask `land.at(x,y)` for height, normal, slope in degrees, soil, dampness, flow (log of upstream cell count) and whether there is solid ground. The survey extends `reach` metres each way from `center=[0,0]`. Set `center=[x,y]` near the work. Raise `detail` for a finer survey. Both settings can change the ground. Moving the camera, changing the lens or drawing a larger picture only changes how finely the nearby faces show the grain of the rock.
@@ -657,7 +659,7 @@ s.plant("willow", height=6, spread=.35, droop=.38, leaf="heart", color="#fa4666"
 
 `height` is metres. For a tree, `trunk` and `spread` are radii in heights, `droop` and `leaf_size` lengths in heights. So a 10 m tree with `trunk=.05` is a metre across at the base. `branching` counts main limbs. Try `s.light(wind=(2,1))` to move the branches, leaves and their shadows.
 
-Run `./run.sh agent describe fir,beech,meadow` and paste a `row`. Change one field with `s.plant({"like":"fir","height":5})`. A list of levels or layers replaces the whole list. In [JSON](examples/copse.json) put the plant row in `kind` and the ground row in `ground` on a solid.
+Run `./run.sh agent describe fir,beech,meadow` and paste a `row`. Change one field with `s.plant({"like":"fir","height":5})`. A list of levels or layers replaces the whole list, and a list of `pieces` joins the row's own. In [JSON](examples/copse.json) put the plant row in `kind` and the ground row in `ground` on a solid.
 
 ```python
 s.plant(dict(height=3, levels=[dict(twist=270,bend=.06,steps=24),
