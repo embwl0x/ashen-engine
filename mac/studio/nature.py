@@ -882,6 +882,7 @@ def stage_water(self, kind=None, z=None, size=None, color=None, *, like=None, wa
                 roughness=None, metallic=None, foam=None, clarity=None, tag=0, name=None, **kwargs):
     """GPU ocean, lake, river, storm sea or shore waves at z, or, without a name or a wave of its own, a flat mirror floor when roughness >= 0.1 or tag != 0.
     Reads wind from s.world() and ground depth from scene meshes so surf breaks in sections and parts around rocks.
+    Over the sea of a land put it a centimetre higher, and wakes=[(x,y,vx,vy)] draws the wake of a boat there.
     Describe water storm or describe water shore for a row."""
     if isinstance(kind, (int, float)):
         if z is not None:

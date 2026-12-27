@@ -72,7 +72,7 @@ class Reel:
         # A film at 120 frames a second still shows its jumps at 60.
         step = max(1, round(self.fps/60))
         self.bright, self.high, self.low, self.flat = [], [], [], []
-        self.change, self.cells = [0.], []
+        self.change, self.cells, self.odd = [0.], [], []
         self.rate = self.fps/step
         # A film that stands still shimmers a little from its compression. Pictures half a second apart tell the difference.
         samples, self.drift = [], []
@@ -81,7 +81,7 @@ class Reel:
 
         def read():
             """A lamp is too small for this size, so it is read twice as large. Some seconds of that at a time are enough to hold."""
-            large, piece, before, kept, next_sample = [], 50*flicker.EVERY, None, None, -math.inf
+            large, piece, before, first, kept, next_sample = [], 50*flicker.EVERY, None, None, None, -math.inf
             for i, frame in enumerate(self.frames(2*w, 2*h, gray=True, **more)):
                 if i % step:
                     continue
@@ -106,7 +106,9 @@ class Reel:
                     d = np.abs(x-before)
                     self.change.append(float(d.mean()))
                     self.cells.append(self.tiles(d))
-                before = x
+                    if first is not None:                 # how far the one between them is from both
+                        self.odd.append(self.tiles(np.abs(before-.5*(first+x))))
+                first, before = before, x
             yield large
 
         # What was read last is gone through while the next is read.
@@ -122,6 +124,8 @@ class Reel:
             raise Problem("film", f"{self.path.name} holds no pictures")
         self.change, self.bright, self.high, self.low = (np.array(a) for a in (self.change, self.bright, self.high, self.low))
         self.cells = np.array([np.zeros((9, 16))]+self.cells, np.float32)
+        blank = [np.zeros((9, 16))]
+        self.odd = np.array(blank+self.odd+blank if self.odd else blank*len(self.bright), np.float32)
         self.restless = np.concatenate(self.restless)
         self.count = len(self.bright)
         self.times = times[::step] if times is not None else np.arange(self.count)/self.rate
@@ -165,6 +169,13 @@ class Reel:
             four = [frames[k].astype(np.float32) for k in steps[i]]
             out[i] = np.sort([[found_again(a, b, *p) for p in places] for a, b in zip(four, four[1:])], 1)
         return out
+
+    def alone(self, k, spot):
+        """How much better the two frames beside a frame know each other there than either knows it."""
+        h, w = self.shape
+        a, b, c = (f.astype(np.float32) for f in self.frames(w, h, at=self.times[[k-1, k, k+1]], gray=True))
+        y, x = (spot[0]+.5)*h/9, (spot[1]+.5)*w/16
+        return found_again(a, c, y, x)-max(found_again(a, b, y, x), found_again(b, c, y, x))
 
     def empty(self, x):
         """The share of the picture with nothing in it."""
@@ -238,6 +249,19 @@ def pictures(reel, shots, meant, fade_out, draft=False):
                     spot = spots[k]
                     found.append(finding("jump", t, f"Something jumps from one frame to the next {where(spot, 16, 9)} of {name} at {clock(t)}, {t-s['start']:.2f} s into the shot.",
                                          "Let it move or grow over a few frames, or put a cue there if the hit is meant.", shot=name, pair=True))
+            # One frame that is not like the two beside it, while those are like each other: a picture that broke.
+            odd = reel.odd[inside]
+            stray = np.where(allowed[inside][:, None, None], 0, odd/(reel.usual(reel.odd)[inside]+1.5))[:, 1:-1, 1:-1]
+            broken = []
+            for k in np.argsort(-stray.reshape(len(inside), -1).max(1))[:12]:
+                i, j = np.unravel_index(int(stray[k].argmax()), stray[k].shape)
+                if stray[k, i, j] < 2.4 or not 0 < inside[k] < reel.count-1: break
+                if reel.alone(int(inside[k]), (i+1, j+1)) > .12: broken.append((float(times[inside[k]]), (i+1, j+1)))
+            if broken:
+                t, spot = broken[0]
+                more = f" So do {len(broken)-1} more, at "+", ".join(clock(q) for q, _ in sorted(broken[1:])) if broken[1:] else ""
+                found.append(finding("odd frame", t, f"One frame {where(spot, 16, 9)} of {name} at {clock(t)} is unlike the frames before and after it.{more}.".replace("..", "."),
+                                     f"Look closer with --near {t:.2f}. Where nothing in the shot does this, draw that shot with \"look\":{{\"subframes\":4,\"samples\":2}}, which takes every frame by itself.", shot=name, pair=True))
             # Light that comes and goes from frame to frame along the way of what it is on.
             first, last = -(-lead_in//flicker.EVERY), (tail-1-flicker.LONG)//flicker.EVERY+1
             for much, most, (k, i, j), (when, *_) in flicker.places(reel.restless[first:max(first, last)])[:3]:

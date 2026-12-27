@@ -3467,6 +3467,22 @@ def dusk(scene):
     return (1-np.clip((sun.direction[2]-.02)/.18,0,1)*np.clip((sun.power-.18)/.94,0,1))*getattr(scene,"world",{}).get("lights",1)
 
 
+def shore(scene,at):
+    """Where a town by the water stands and where that water begins, in the metres of the shot."""
+    told = " Its middle is at ("+", ".join(f"{v:.0f}" for v in at)+")."
+    land = next((o for o in scene.objects if hasattr(o.mesh,"at") and hasattr(o.mesh,"positions")),None)
+    if land is None: return told
+    a,r = np.meshgrid(np.arange(48)*np.pi/24,np.arange(4,400,4.),indexing="ij")
+    p = np.stack((at[0]+r*np.sin(a),at[1]-r*np.cos(a)),-1).reshape(-1,2)
+    own = (np.column_stack((p,np.full(len(p),at[2])))-land.position)@np.linalg.inv(land.transform).T
+    here = land.mesh.at(*own[:,:2].T)
+    deep = here["top"]-here["height"]>.5
+    if not deep.any(): return told
+    k = np.argmin(np.where(deep,r.ravel(),np.inf))
+    level = (land.transform@[*own[k,:2],here["top"][k]]+land.position)[2]
+    return told+f" The nearest water begins at ({p[k,0]:.0f}, {p[k,1]:.0f}) and lies at {level:.1f} m. For any other place ask the land: s.land(...).mesh.at(x, y)."
+
+
 def drive(scene,host,t,name,seed,eye,fov,pixels=1080):
     mesh = host.mesh
     host.position = host.position+host.transform@mesh.origin
@@ -3477,7 +3493,7 @@ def drive(scene,host,t,name,seed,eye,fov,pixels=1080):
     way = host.transform@mesh.origin
     if np.hypot(*way[:2])>1:
         way = " and ".join(f"{abs(v):.0f} m toward {'-+'[int(v>0)]}{axis}" for v,axis in zip(way,"XY") if abs(v)>=.5)
-        scene.moved = {**getattr(scene,"moved",{}),name:f"The place given for this town lies in the sea. It stands on the nearest level shore, {way} from there."}
+        scene.moved = {**getattr(scene,"moved",{}),name:f"The place given for this town lies in the sea. It stands on the nearest level shore, {way} from there.{shore(scene,host.position)}"}
     daylight = bool(getattr(scene,"daylight",0))
     if not daylight and scene.fog==.009: scene.fog = .00068
     lost = max(0,-getattr(scene,"world",{}).get("years",0))

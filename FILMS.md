@@ -133,6 +133,7 @@ They lie on the finished picture, sharp at any size. `place` is `center`, `top`,
 | Finding | What it means |
 | --- | --- |
 | `jump` | Something pops from one frame to the next where no cue marks a hit |
+| `odd frame` | One frame is unlike the frames before and after it, while those are like each other |
 | `flicker` | A lamp, a wall, a shadow or a thin bright line gets brighter and darker again from one frame to the next, over and over. It says where, from when to when and by how much. In a draft it is only a hint, as the full size has more samples. |
 | `stutter`, `still` | Frames repeat, or nothing moves for two seconds |
 | `black`, `dark`, `bright`, `empty` | The camera sees nothing, or too little, or a burnt or bare picture |

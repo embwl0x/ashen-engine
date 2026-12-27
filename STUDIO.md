@@ -102,7 +102,7 @@ Inspect the board for motion and the full-size PNG for detail. For this shot, ex
 | --- | --- | --- |
 | `inspect` | `--at`, `--size` | Projected bounds, how much of each object shows and [what a viewer would notice](#what-a-viewer-would-notice), without drawing |
 | `frame` (JSON only) | `--at`, required `--subject`, `--fill` from 0.05 to 1 (default 0.75), `--dry-run` | Static camera revision |
-| `preview` | `--at`, `--size`, `--fps` | One PNG, or [several and a sheet](#look-at-several-moments-at-once). FPS sets shutter timing. |
+| `preview` | `--at`, `--size`, `--fps` | One PNG, or [several and a sheet](#look-at-several-moments-at-once). FPS sets shutter timing. While you look for a place or a pose, `--size draft` is several times quicker. |
 | `board` | `--size`, `--fps` | JPEG with six frames, draft by default |
 | `render` | `--size`, `--fps`, `--codec`, [sound](SOUND.md) | Movie |
 
@@ -232,7 +232,7 @@ The Metal renderer requires macOS 13 or later. MetalFX spatial scaling also requ
 
 ### Fast motion
 
-Try `s.light(time=16.5)` or `"light":{"time":16.5}`. Film on a ray tracing Mac draws [one view per movie frame](examples/sidewalk.py). It lights each frame once and carries what it shows to the frames around it, up to nine in the same cut or five at draft size. Motion blur, an open lens and smooth edges come from those. Lamps also enable this. Leave both `--samples` and `--subframes` unset to share frames. Next to a cut it takes more frames from the other side. Quick shadows, reflections and falling water can still soften. For fast spokes or fine rain try `--subframes 32 --samples 1` to draw each exposure on its own.
+Try `s.light(time=16.5)` or `"light":{"time":16.5}`. Film on a ray tracing Mac draws [one view per movie frame](examples/sidewalk.py). It lights each frame once and carries what it shows to the frames around it, up to nine in the same cut or five at draft size. Motion blur, an open lens and smooth edges come from those. Lamps also enable this. Leave both `--samples` and `--subframes` unset to share frames. Next to a cut it takes more frames from the other side. Quick shadows, reflections and falling water can still soften. `./run.sh agent watch MOVIE` names a single frame that is unlike its neighbours. For fast spokes or fine rain try `--subframes 32 --samples 1` to draw each exposure on its own.
 
 A still takes 32 looks inside one shutter, or 8 at draft size. The receipt gives the count in `plan.subframes` and for a movie the frames kept on each side in `plan.neighbours`.
 

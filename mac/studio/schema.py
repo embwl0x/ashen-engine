@@ -1140,7 +1140,7 @@ WORLDS = {
 WORLD = dict(like=WORD,hour=LIGHT["time"],day=ANGLE,latitude=number(-90,90),longitude=ANGLE,tilt=ANGLE,
              sky={"anyOf":[record(LIGHT),WORD],"description":"A sky name or the fields of light."},
              wind=LIGHT["wind"],clouds=UNIT,haze=UNIT,temperature=ANGLE,rain=UNIT,since=POSITIVE,
-             years=ANGLE,garland=series(HEX,1),bustle={**number(0,4),"description":"How full every town's streets are, on foot and on wheels. 1 is what the hour and the shops bring, 2 twice that, 0 empties them."},people=POSITIVE,traffic=POSITIVE,lights=POSITIVE,**dict.fromkeys(SEASONS["summer"],UNIT))
+             years=ANGLE,garland=series(HEX,1),bustle={**number(0,4),"description":"How full every town's streets are, on foot and on wheels. 1 is what the hour and the shops bring, 2 twice that, 0 empties them."},people=POSITIVE,traffic=POSITIVE,lights={**POSITIVE,"description":"How many windows are lit and how bright the street lamps burn, by themselves after the hour. Give 0 to 1, or keys such as [[0,0],[8,1]] to light a town window by window at dusk."},**dict.fromkeys(SEASONS["summer"],UNIT))
 SCENE = record({
     "world":{"anyOf":[WORD,dict(record(WORLD),additionalProperties={})],
              "description":"One place and time. Try storm, or give hour, day, wind, temperature, rain, years and your own fields. Describe world storm for a row."},

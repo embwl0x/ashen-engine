@@ -252,7 +252,7 @@ class Refinement:
         across, depth, ask = np.linalg.norm(m[1, :3])*self.height/2, m[3], {}
         for k, obj in enumerate(scene.objects):
             code = getattr(obj.material,"matter",0)
-            if code and not hasattr(obj,"records") and not hasattr(obj.mesh,"surface") and not getattr(obj,"floor",False) and not hasattr(obj.mesh,"wrap"):
+            if code and hasattr(obj.mesh,"normals") and not hasattr(obj,"records") and not hasattr(obj.mesh,"surface") and not getattr(obj,"floor",False) and not hasattr(obj.mesh,"wrap"):
                 size = np.linalg.norm(obj.transform,axis=0)
                 turn = obj.transform/size
                 eye = (camera.eye-obj.position)@turn

@@ -527,7 +527,7 @@ class Stopped(BaseException):
     pass
 
 
-def drawn(film, pieces, progress):
+def drawn(film, pieces, progress, came=lambda: None):
     """Draw what is missing, as one run of frames that every core takes from, and write it down piece by piece."""
     from encode import stream
     draws, tasks = [], []
@@ -547,6 +547,7 @@ def drawn(film, pieces, progress):
             def picture():
                 pixels, files = next(frames)
                 sources.update(agreed((sources, files)))
+                came()
                 return pixels
             p.file.with_suffix(".json").unlink(missing_ok=True)
             new = p.file.parent/WORK/p.file.name
@@ -746,18 +747,24 @@ def lead(folder, final, local, run):
                      parts=[dict(key=p.key, shot=p.shot, start=p.start, frames=p.frames, done=all(p.key != q.key for q in todo)) for p in pieces])
         write(work/"now.json", state)
 
-        came = [0]
+        came = [0, 0.]
+
+        def one():
+            """A picture is in. Every few seconds whoever asks hears how many and how long the rest takes."""
+            came[0] += 1
+            if time.time()-came[1] < 3: return
+            came[1] = time.time()
+            state.update(frames=[came[0], frames], left=round((came[1]-state["began"])/came[0]*(frames-came[0])))
+            write(work/"now.json", state)
 
         def progress(piece):
             state["drawn"] += 1
             for part in state["parts"]:
                 part["done"] |= part["key"] == piece.key
-            came.append(came[-1]+piece.frames)
-            state["left"] = round((time.time()-state["began"])/came[-1]*(frames-came[-1]))
             write(work/"now.json", state)
 
         if todo:
-            drawn(film, todo, progress)
+            drawn(film, todo, progress, one)
         state.update(doing="joining", left=0)
         write(work/"now.json", state)
         result = finish(film, pieces, state, cues, plan)
@@ -1109,7 +1116,7 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
     if not done:
         now = running(folder) or {}
         left = now.get("left")
-        drawing = dict(doing=now.get("doing", "starting"), drawn=now.get("drawn", 0), of=now.get("new", 0), **({"seconds_left": left} if left else {}))
+        drawing = dict(doing=now.get("doing", "starting"), drawn=now.get("drawn", 0), of=now.get("new", 0), **({"frames": "%d of %d" % tuple(now["frames"])} if "frames" in now else {}), **({"seconds_left": left} if left else {}))
         about = f", about {max(1, round(left/60))} min left" if left else ""
         if older:
             return dict(answer, drawing=drawing, do=f"The full size is being drawn as the film was before its last change{about}. It is left to finish{' for whoever waits for it' if waited else ''}, and after that next draws the change. To draw the change now, run stop first.",
