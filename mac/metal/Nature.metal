@@ -1891,7 +1891,8 @@ inline float3 natWetGlassNormal(float3 n, float3 p, float t, float foot, float r
     return n;
 }
 
-// A town and a grown or painted surface take nearly all the room the compiler has, so the weather on them shares one noise.
+// People, a town and a grown or painted surface take nearly all the room the compiler has, so the weather on them
+// shares one noise.
 #if (ASHEN_MATTER || ASHEN_CITY || ASHEN_FOLK) && !ASHEN_GL
 __attribute__((noinline)) static float natGrain(float3 p) { return coreGrain(p); }
 #else
@@ -1899,9 +1900,9 @@ __attribute__((noinline)) static float natGrain(float3 p) { return coreGrain(p);
 #endif
 
 #if !ASHEN_GL && ASHEN_RT && !ASHEN_MATTER
-// Where snow comes to lie, which rays tell. For people they stand in a function of their own, or the weather on them is
-// more than Apple's compiler can build.
-#if ASHEN_FOLK
+// Where snow comes to lie, which rays tell. For people and towns they stand in a function of their own, or the weather
+// on them is more than Apple's compiler can build.
+#if ASHEN_FOLK || ASHEN_CITY
 #define NAT_APART __attribute__((noinline))
 #else
 #define NAT_APART WHOLE
