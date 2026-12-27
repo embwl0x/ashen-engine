@@ -557,7 +557,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
             run = long[:,None,None]*u
             bend = np.minimum(.31+1.15*top[:,None,None],run/8.8)
             lift = puff*(.48+.69*top[:,None,None])*(1-np.exp(-.54*run))*(1-.82*bool(rows))
-            if not clay: lift = lift*(.4+.6*smooth_(0,5,line(root-o,h)))[:,None,None]
+            if not clay: lift = lift*(.3+.5*smooth_(0,5,line(root-o,h)))[:,None,None]
             path = root[:,None]+way[:,None]*8.8*np.sin(bend)+out[:,None]*(lift-8.8*(1-np.cos(bend)))
             drop = smooth_(3,15,run)
             path[:,:,2] -= (np.maximum(0,run-8.8*bend)+drop*top[:,None,None]*5)[:,:,0]
@@ -628,7 +628,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
     body = None
     if not clay and guides:
         rope = smooth_(.7,1,clump)*(not (bun or gather))
-        size = np.minimum((1.12+.25*coil)*(1-.45*rope),.12+.22*grow[...,0])*(.3+.7*smooth_(1,.45,u[...,0]))
+        size = np.minimum((.92+.4*coil)*(1-.4*rope),.12+.22*grow[...,0])*(.12+.88*smooth_(1,.4,u[...,0]))
         size = size*(.25+.75*np.maximum(smooth_(-.3,2.6,own)[:,None],smooth_(2.5,7,grow[...,0])))*np.exp(rng.normal(0,.13,(guides,1)))
         tree = cKDTree(root)
         far,near = tree.query(mesh[0],k=3,workers=hands())
@@ -658,7 +658,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
     ink = shades(ink,len(path),rng,.17 if clay else .2)*tone[:,None]
     if streaks: ink *= 1+streaks*(streaked(path[:,0,0:1])-1)
     if body and len(path)==len(pick): ink *= dark[pick]
-    ink = ink[:,None]*(.31+.56*smooth_(0,.68,u) if clay else .55+.4*smooth_(0,.68,u))*(1-.48*wet)
+    ink = ink[:,None]*(.31+.56*smooth_(0,.68,u) if clay else .58+.25*smooth_(0,.68,u))*(1-.48*wet)
     width = .011*(56000/many)**(.82 if j<2 else .68)*h.get("density",1)*h.get("thickness",1)
     if clay: width = min(width,.075)
     f = ribbons(path,width*wide*rng.uniform(.68,1.35,len(wide)),ink,taper=(.12 if bun or gather else .52,1,.94,.64,.03+.44*blunt),
@@ -674,7 +674,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
         p,t,g,lie,low,who,at = body
         dye = np.asarray(h.get("tone",color))*dark[who]*low*(.62 if j<2 else .85)*(1-.48*wet)
         if skin is not None:                                      # it thins out over the last centimetre
-            thin = (smooth_(1.1,-.2,line(p-o,h))*smooth_(1.2,.4,cKDTree(mesh[0]).query(p,workers=hands())[0]))[:,None]*.75
+            thin = (smooth_(1.1,-.2,line(p-o,h))*smooth_(.7,.15,cKDTree(mesh[0]).query(p,workers=hands())[0]))[:,None]*.75
             dye = dye+(np.asarray(skin)*.8-dye)*thin
         look = np.zeros((len(p),6),"f4")
         look[:,:3],look[:,5] = np.clip(dye,0,.9),-12.45-.35*wet
