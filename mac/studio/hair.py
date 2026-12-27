@@ -3,8 +3,10 @@ Part is X at the brow. Sweep carries hair back, volume lifts it, shaved shortens
 Twist into ropes with clump, comb back in rows with rows, or tie at ponytail [x,y,z].
 Wet flattens and gathers. Loose lets strands escape. Beard and moustache are lengths too. Stubble runs from 0 to 1."""
 from functools import cache
+import json
 import math
 import os
+from zlib import crc32
 import numpy as np
 from scipy.spatial import cKDTree
 
@@ -432,17 +434,28 @@ def skinned(F,low,step):
     return low+step*(cell+at/total[:,None]),np.concatenate(tri)
 
 
+def across(p,t,g,lie,part):
+    """How far across the hair each point of its body is: a number that changes from strand to strand and never along one."""
+    from scipy.sparse import csr_matrix,identity
+    from scipy.sparse.linalg import splu
+    side = np.cross(g,lie)*np.tanh(1.5*(p[:,0:1]-part))           # both ways from the part, to meet behind
+    a,b = np.concatenate((t[:,:2],t[:,1:],t[:,[2,0]])).T
+    d = p[b]-p[a]; along = ((d*(lie[a]+lie[b])).sum(1)/2)**2; w = .15+2*along/np.maximum((d*d).sum(1),1e-9)
+    G = csr_matrix((np.r_[-w,w],(np.tile(np.arange(len(a)),2),np.r_[a,b])),shape=(len(a),len(p)))
+    return splu((G.T@G+1e-4*identity(len(p))).tocsc()).solve(G.T@(w*(d*(side[a]+side[b])).sum(1)/2))
+
+
 def mass(mesh,spine,radius,thick,step):
     """All the hair on a head as one closed body: what lies within `radius` of a guide, or within `thick` of the scalp.
     Gives its points, triangles, ways out and nearest guides, and a function that lays points on it."""
-    from scipy.ndimage import binary_dilation,map_coordinates
+    from scipy.ndimage import binary_dilation,gaussian_filter,map_coordinates
     from scipy.sparse import csr_matrix
     fine = max(1,int(np.ceil(np.linalg.norm(np.diff(spine,axis=1),axis=2).max()/.9)))
     K = spine.shape[1]; k = np.linspace(0,K-1,(K-1)*fine+1); i = np.minimum(k.astype(int),K-2); w = k-i
     line = (spine[:,i]*(1-w)[:,None]+spine[:,i+1]*w[:,None]).reshape(-1,3)
     wide = (radius[:,i]*(1-w)+radius[:,i+1]*w).ravel()
     skin,out = mesh[0],mesh[1]
-    grown = skin[thick>-.3]
+    grown = skin[thick>-.9]
     low = np.minimum(line.min(0),grown.min(0))-2.5*step-1
     n = np.ceil((np.maximum(line.max(0),grown.max(0))+2.5*step+1-low)/step).astype(int)+1
     far = 1.2+1.8*step
@@ -459,12 +472,12 @@ def mass(mesh,spine,radius,thick,step):
     e,b = tree.query(q,distance_upper_bound=3.2,workers=team)
     b = np.minimum(b,len(skin)-1)
     over = np.where(np.isfinite(e),((q-skin[b])*out[b]).sum(1)-thick[b],far)
-    over = np.where((over<-2.4)|(thick[b]<-.3),far,over)
+    over = np.where((over<-2.4)|(thick[b]<-.9),far,over)
     soft = .28*step+.1
     F = -soft*np.log(np.exp(-np.minimum(d,far)/soft).sum(1)*.6+np.exp(-np.clip(over,-3,far)/soft))
     F,near = np.full(close.size,far),F
     F[close] = near
-    F = F.reshape(n)
+    F = gaussian_filter(F.reshape(n),.55,truncate=3)              # no single holes, and no crumbs
     p,t = skinned(F,low,step)
     edge = np.concatenate((t[:,:2],t[:,1:],t[:,[2,0]]))
     share = csr_matrix((np.ones(2*len(edge)),(np.r_[edge[:,0],edge[:,1]],np.r_[edge[:,1],edge[:,0]])),shape=(len(p),)*2)
@@ -490,6 +503,14 @@ def comb(w,m,j):
     trim = min((g["trim"] for g in w["wear"] if "trim" in g),default=None)
     if trim==0 or h.get("density",1)<=0 or not (h.get("length",8) or h.get("bun") or h.get("locks")): return
     mesh = v,norm(v-[0,.8,EYES+1]),None,kit()[2][:22288]
+    # What nobody said follows from who it is, near and far alike: where the part is, how open the forehead, and a fringe on one in eight.
+    dice = np.random.default_rng(crc32(json.dumps([w["age"],round(w["height"],3),w["male"],h["length"],h.get("curl")]).encode())).random(5)
+    old = float(np.clip((w["age"]-25)/45,0,1))
+    fringe = dice[0]<.125 and not any(k in h for k in ("part","sweep","recession","hairline","rows","bun","ponytail")) and not h.get("braid") and h["length"]>5
+    own = dict(part=.4,sweep=.1,recession=-1.1) if fringe else dict(
+        part=float(np.select([dice[1]<.4,dice[1]<.75],[-3.2+dice[2],2.2+dice[2]],.8*dice[2]-.4)),sweep=.35+.6*float(dice[3]),
+        recession=.35+.35*float(dice[4])+(w["male"]>.5)*old*1.5*float(dice[2]))
+    h = own|h
     if "ink" not in h: h = dict(h,ink=[1,1,1],tone=[1,1,1],grey=0)     # the crowd dyes it per person
     f = hair(None,mesh,h["ink"],seed=w["seed"],j=j,trim=trim,skin=pigment(w["skin"]["color"]) if "ink" in w["hair"] else None,**{k:v for k,v in h.items() if k!="color"})
     if f is not None: f.wind = w.get("wind",[0,0])
@@ -517,6 +538,8 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
     edge = line(r-o,h)
     x,y,z = (r-o).T
     split = x-part*np.clip((5-y)/12,0,1)+.09*np.sin(2*y)
+    rope = smooth_(.7,1,clump)*(not (bun or gather))
+    full = max(smooth_(3,16,length),coil,rope)                   # what is short lies close
     drawn = bool(bun or gather)                                  # drawn back, it starts sparse and fine at the line
     keep = rng.random(many)<smooth_(-.62,.19+1.2*drawn,edge)*(1-.8*np.exp(-(split/.13)**2)*smooth_(2,-3,y)*smooth_(2,7,length))
     if not length and not bun: keep[:] = False
@@ -569,7 +592,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
             run = long[:,None,None]*u
             bend = np.minimum(.31+1.15*top[:,None,None],run/8.8)
             lift = puff*(.48+.69*top[:,None,None])*(1-np.exp(-.54*run))*(1-.82*bool(rows))
-            if not clay: lift = lift*(.3+.5*smooth_(0,5,line(root-o,h)))[:,None,None]
+            if not clay: lift = lift*((.3+.5*smooth_(0,5,line(root-o,h)))*(.35+.65*full)*(.6+.4*top))[:,None,None]
             path = root[:,None]+way[:,None]*8.8*np.sin(bend)+out[:,None]*(lift-8.8*(1-np.cos(bend)))
             drop = smooth_(3,15,run)
             path[:,:,2] -= (np.maximum(0,run-8.8*bend)+drop*top[:,None,None]*5)[:,:,0]
@@ -646,15 +669,14 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
     dark = np.exp(np.random.default_rng([seed,47]).normal(0,.13 if j<2 else .2,(max(guides,1),1)))            # neighbours differ a little, lock by lock
     body = None
     if not clay and guides:
-        rope = smooth_(.7,1,clump)*(not (bun or gather))
-        size = np.minimum((.92+.4*coil)*(1-.4*rope),.12+.22*grow[...,0])*(.12+.88*smooth_(1,.4,u[...,0]))
+        size = np.minimum((.92+.4*coil)*(1-.4*rope)*(.5+.5*full),.12+.22*grow[...,0])*(.12+.88*smooth_(1,.4,u[...,0]))
         size = size*(.25+.75*np.maximum(smooth_(-.3,2.6,own)[:,None],smooth_(2.5,7,grow[...,0])))*(1-.45*drawn*smooth_(.5,.2,u[...,0]))*np.exp(rng.normal(0,.13,(guides,1)))
         if not bun: size = size-.42*(1-.7*blunt)*smooth_(.66,.97,u[...,0])          # the body ends before its locks do
         tree = cKDTree(root)
         _,near = tree.query(mesh[0],k=3)
         e = line(mesh[0]-o,h)
-        full = np.minimum(np.broadcast_to(np.ravel(span),(guides,) if np.size(span)>1 else (1,)).repeat(1 if np.size(span)>1 else guides)[near].mean(1)*.3,.35+.4*volume)
-        thick = np.where(aside(mesh[0]-o)&(e>-1.2),full*smooth_(-.3,1.7,e)*(1-.6*rope)*(1-.6*drawn)-.1+(.2+.13*drawn)*(j>1)*smooth_(-.1,.6,e),-.6)
+        deep = np.minimum(np.broadcast_to(np.ravel(span),(guides,) if np.size(span)>1 else (1,)).repeat(1 if np.size(span)>1 else guides)[near].mean(1)*.3,(.35+.4*volume)*(.5+.5*full))
+        thick = np.where(aside(mesh[0]-o)&(e>-1.2),deep*smooth_(-.3,1.7+2*(1-full),e)*(1-.6*rope)*(1-.6*drawn)-.1+(.2+.13*drawn)*(j>1)*smooth_(-.1,.6,e)-.7*smooth_(.1,-.5,e),-1)
         p,t,feel,share,off,team = mass(mesh,spine,size,thick,(.5,.72,1,1.5)[j])
         _,g = feel(p)
         along = norm(np.gradient(spine,axis=1)).reshape(-1,3)
@@ -709,10 +731,12 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
         look[:,3] = at*np.clip((1.59-p[:,2]*.01)/.17,0,1)*(0 if bun else .95)
         out = np.vstack((g,np.repeat(feel(path)[1].reshape(-1,3),2,0))).astype("f4")
         q = np.vstack((p,f.positions*100))
-        across = (2.9*q[:,0] if drawn or rows else 26*np.arctan2(np.abs(q[:,0]),-q[:,1]))+1.3*np.sin(q@[.9,.7,.25])+.8*np.sin(q@[-1.7,1.1,.3])
+        c = across(p,t,g,lie,part)
+        c = np.r_[c,c[cKDTree(p).query(path[:,len(u[0])//2])[1]].repeat(2*steps)]+0*q[:,0]
+        c[len(p):] += np.tile([0,.4],len(q)//2-len(p)//2)[:len(q)-len(p)]
         f = Figure(np.vstack((p*.01,f.positions)),np.vstack((lie,f.normals)),np.vstack((look,f.surface)),np.concatenate((t.ravel(),f.corners+len(p))).astype("u4"))
         f.alive = 11
         # Lit as a plain surface it needs its ways out, and where across the hair a point is.
-        f.out,f.streak = out,np.column_stack((across,0*across)).astype("f4")
+        f.out,f.streak = out,np.column_stack((10*c,10*q[:,2])).astype("f4")
         if j>1: f.normals,f.surface[:,3:5] = f.out,f.streak
     return f

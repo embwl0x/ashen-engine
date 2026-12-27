@@ -2506,12 +2506,14 @@ inline FigureLook figureSurface(float3 base, float3 finish, float3 n, float3 v, 
         spec = (.008f+gloss*(.042f+base*.09f))*pow(nh,9.f+47.f*gloss)*(.5f+.5f*exp(-14.f*tilt*tilt));
         extra = rim*(base*.27f+.011f)*(1.f-gloss*.65f);
     } else if (part==3) {
-        float w = 1.f-smoothstep(.62f,3.2f,footprint);
-        float strand = sin(uv.x*2.6f+1.5f*sin(uv.y*.05f)+coreGrain(float3(uv*.12f,19.f)));
+        // Millimetres across the hair and down it. Locks, strands and fibres, each as fine as a dot allows, no two alike.
+        const float3 grown = float3(coreGrain(float3(uv.x*.07f,uv.y*.005f,3.f)),coreGrain(float3(uv.x*.19f,uv.y*.009f,19.f)),coreGrain(float3(uv.x*.7f,uv.y*.02f,47.f)))-.5f;
+        const float3 shown = 1.f-smoothstep(float3(7.f,3.f,.8f),float3(18.f,8.f,2.6f),float3(footprint));
+        const float w = shown.y, strand = dot(grown*shown,float3(.7f,1.3f,1.3f));
         float3 along = float3(0.f,.3f,-1.f); along -= n*dot(n,along);      // from afar hair falls, and a little to the back
         float tilt = dot(h,along)*rsqrt(max(dot(along,along),1.e-2f));
-        base *= .86f+.3f*w*strand;
-        spec = (.012f+base*.11f)*exp(-9.f*tilt*tilt)*nh*(1.f+.5f*w*strand);
+        base *= max(.3f,1.f+strand);
+        spec = (.012f+base*.11f)*exp(-9.f*tilt*tilt)*nh*max(.2f,1.f+1.6f*strand);
         extra = (.024f+base*.42f)*rim;
     } else
 #endif
