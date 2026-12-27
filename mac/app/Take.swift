@@ -15,7 +15,8 @@ struct Take: Codable, Equatable {
     var source: String?         // the same for two takes of the very same source
     var says: [Int] = []        // the source in small, to tell which takes belong together
     var stamp = 0.0             // when its folder last changed, so it is read once
-    var from: String?           // for one that lies somewhere else: the take it is a copy of
+    var from: String?           // for a copy, or a movie with new sound: the take it was drawn as
+    var movie: String?          // and the file it is there. Without `from` that is gone, or another one by now
     var scene: String?          // or, when that is gone, the scene that lies beside it
     var receipt: String?        // with what says how it was drawn
 
@@ -134,7 +135,9 @@ enum Reader {
             guard let receipt = json(folder+"/"+name), receipt["action"] is String, let file = receipt["file"] as? String, same(file, take.media) else { continue }
             take.receipt = folder+"/"+name
             let made = (file as NSString).deletingLastPathComponent
-            if made != folder, ["/film.json", "/shot.py", "/scene.json"].contains(where: { files.fileExists(atPath: made+$0) }) { take.from = made; return take }
+            if receipt["source_film"] is String { sounded(&take, file, receipt) }
+            else if made != folder, ["/film.json", "/shot.py", "/scene.json"].contains(where: { files.fileExists(atPath: made+$0) }) { take.from = made; take.movie = file }
+            if take.from != nil { return take }
             break
         }
         let scenes = inside.filter { ["py", "json"].contains(($0 as NSString).pathExtension.lowercased()) }.map { folder+"/"+$0 }.filter(isScene)
@@ -143,11 +146,21 @@ enum Reader {
         return take
     }
 
+    /// A movie with new sound shows the picture of another one, as long as that is the one it was made of.
+    private static func sounded(_ take: inout Take, _ file: String, _ receipt: [String: Any]) {
+        guard let film = receipt["source_film"] as? String else { return }
+        take.movie = film
+        guard let then = stamp(film), let now = stamp(file), then < now else { return }
+        let folder = (film as NSString).deletingLastPathComponent
+        guard let made = json(folder+"/receipt.json") else { if files.fileExists(atPath: folder+"/film.json") { take.from = folder }; return }
+        if made["source_film"] is String { sounded(&take, film, made) } else if made["action"] as? String == "render" { take.from = folder }
+    }
+
     static func receipt(_ take: Take) -> [String: Any]? { json(take.receipt ?? (take.from ?? take.path)+"/receipt.json") }
 
     /// The file a take is drawn from, or a film's list of shots.
     static func source(_ take: Take) -> String? {
-        take.scene ?? ["/film.json", "/shot.py", "/scene.json"].map { (take.from ?? take.path)+$0 }.first(where: files.fileExists)
+        take.scene ?? (take.movie != nil && take.from == nil ? [] : ["/film.json", "/shot.py", "/scene.json"]).map { (take.from ?? take.path)+$0 }.first(where: files.fileExists)
     }
 
     /// The pictures that were only looked at. Each is called WHEN-NAME.jpg.
@@ -171,6 +184,7 @@ enum Reader {
         take.height = receipt["height"] as? Int ?? 0
         take.seconds = receipt["seconds"] as? Double ?? 0
         take.name = receipt["name"] as? String
+        sounded(&take, take.media, receipt)
         if inside.contains("shot.py"), let text = files.contents(atPath: folder+"/shot.py").map({ String(decoding: $0, as: UTF8.self) }) {
             take.source = String(text.hashValueStable)
             take.called = opening(text)

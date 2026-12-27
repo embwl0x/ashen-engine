@@ -27,7 +27,7 @@ final class Closer {
     static func able(_ root: String, bench: Bool = false) -> Bool { FileManager.default.fileExists(atPath: root+(bench ? "/mac/studio/bench.py" : "/mac/studio/closer.py")) }
     /// How the engine is told which take is meant.
     private static func who(_ take: Take) -> [String: Any] {
-        guard let scene = take.scene else { return ["take": take.from ?? take.path, "media": take.media] }
+        guard let scene = take.scene else { return ["take": take.from ?? take.path, "media": take.movie ?? take.media] }
         var words: [String: Any] = ["take": take.path, "media": take.media, "scene": scene, "shape": take.aspect]
         words["receipt"] = take.receipt
         return words
