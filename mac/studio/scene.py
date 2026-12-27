@@ -304,6 +304,11 @@ def bulb(position, color="#ffd2a0", power=1, radius=.03, to=None, **_):
     return _bulb("cylinder" if long > 1e-6 else "sphere"),Surface(color,emission=min(12,.5+power)),a,turn
 
 
+def placed(prop):
+    """Where a thing stands, and its axes."""
+    return np.asarray(prop.get("position",[0,0,0])),rotate(*prop.get("rotation",()))*np.asarray(prop.get("scale",1))
+
+
 def pose(data, time, *, weather=False):
     if not 0 <= time <= data["duration"]:
         raise Problem("at", f"Choose seconds from 0 to {data['duration']}")
@@ -404,7 +409,7 @@ class Shot:
         self.sculptures = {}
         self.models = {}
         self.places = {}
-        self.cities,self.cars,self.crowds,self.known_way = {},{},{},{}
+        self.cities,self.cars,self.crowds = {},{},{}
         self.routes,self.deeds = {},[]
         self.triangles = surveyed = 0
         cache, cost = {}, {}
@@ -635,12 +640,12 @@ class Shot:
             view,lo = cut["view"],cut["at"]
         return view,lo,hi
 
-    def eye(self, time):
-        """Where the camera is, without the scene."""
+    def look(self, time):
+        """Where the camera is, and each town, without the scene."""
         view = self.interval(time)[0]
         p = pose(self.data, time)
         camera = p["camera"] if view=="camera" else p["views"][view]
-        return self.flights[view](time)["eye"] if "fly" in camera else camera["eye"]
+        return self.flights[view](time)["eye"] if "fly" in camera else camera["eye"],{k:placed(p["objects"][k]) for k in self.cities}
 
     def frame(self, time, frozen=None, raw=False, still=False):
         """The scene and the camera at a time. With `still` only the camera counts, and what is only written down is not made."""
@@ -719,10 +724,7 @@ class Shot:
     def stand(self, scene, p, time, wind, only=None, camera=None):
         """Put everything into a scene as it is posed at a moment, or only one thing."""
         materials = {k: Surface(**({"roughness":.55} | m if "made" in m else m)) for k, m in p["materials"].items()}
-        def transform(name):
-            prop = p["objects"][name]
-            matrix = rotate(*prop.get("rotation",()))*np.asarray(prop.get("scale",1))
-            return np.asarray(prop.get("position",[0,0,0])),matrix
+        def transform(name): return placed(p["objects"][name])
         if camera is None: camera = p["camera"]
         if self.cities and not only:
             from .lens import view
@@ -732,10 +734,10 @@ class Shot:
                 at,turn = transform(key)
                 lens = view(self.sites.setdefault("lenses",{}),key,turn.T@np.subtract(camera["eye"],at),camera.get("fov",45),1080)
                 town = item.get("town")
-                rows = scene.passage() if getattr(scene,"passage",None) else None
-                if lens!=opts["lens"] or town!=opts.get("town") or p.get("state")!=opts["state"] or rows is not None and rows is not self.known_way.get(key):
+                rows = scene.passage(key) if hasattr(scene,"passage") else None
+                if lens!=opts["lens"] or town!=opts.get("town") or p.get("state")!=opts["state"] or rows is not None and rows is not opts.get("passage"):
                     opts.update(lens=lens,town=town,state=p.get("state"))
-                    if rows is not None: opts["passage"],self.known_way[key] = np.column_stack((rows[:,0],np.linalg.solve(turn,(rows[:,1:]-at).T).T)),rows
+                    if rows is not None: opts["passage"] = rows
                     mesh = self.meshes[key] = city(**opts)
                     if mesh.land: self.meshes[terrain(town,{k:m for k,m,_ in opts["models"]})] = mesh.land
         shaped, modeled, shown, groups = {}, {}, {}, []

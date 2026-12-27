@@ -146,17 +146,26 @@ def trace(b,marks,at,pixel):
             if pixel<.03: b.tube(TRIM,IRON,[(*(q+at)*[1,1,1]-[0,0,line["width"]*.8 if a[2]==c[2] else 0],line["width"]*.3) for q in (a,c)],4)
 
 
+def things(s):
+    """The rows of what stands on a roof when somebody said so."""
+    from .urban import row
+    out = []
+    for q in s.get("rooftop") or ():
+        out.append({**row(ROOFTOP,q),"chance":1,"often":1,**(q if isinstance(q,dict) else {})})
+        if not out[-1].get("forms"): raise ValueError(f"Give forms to what stands on the roof, or like with a name such as {next(iter(ROOFTOP))}")
+    return out
+
+
 def furnish(b,s,local,seed,top,axes,at,z,tall,pixel,kept):
-    """What stands on a flat roof with this outline. Everything gets a free place of its own, clear of the house for the stairs."""
-    from .urban import GRASS, SIGN, TRIM, row
+    """What stands on a flat roof with this outline. Everything gets a free place of its own, clear of what is built there, given as middles and half sizes."""
+    from .urban import GRASS, SIGN, TRIM
     r = np.random.default_rng([seed,73])
-    rows = [dict(row(ROOFTOP,k)) for k in (ROOFTOP if s.get("rooftop") is None else s["rooftop"])]
-    if s.get("rooftop") is not None: rows = [{**q,"chance":1,"often":1} for q in rows]
+    rows = list(ROOFTOP.values()) if s.get("rooftop") is None else things(s)
     share = s.get("skyline",0) if s.get("rooftop") is None else 1
     q = top@axes.T
     mid,half = (q.max(0)+q.min(0))/2,(q.max(0)-q.min(0))/2-.5
     round_ = len(top)>6
-    taken = [(np.zeros(2),np.array(kept)/2+.3)]
+    taken = [(np.array(p)-mid,e) for p,e in kept]
     for row_ in rows:
         many = row_.get("many",1)
         chance = row_.get("chance",1)
@@ -177,10 +186,10 @@ def furnish(b,s,local,seed,top,axes,at,z,tall,pixel,kept):
             if 2*max(*size,up*.4)<pixel: continue
             for form in row_["forms"]:
                 glow = form.get("glow",0)
-                ink = (*np.array(tint(form["color"]))*16777216*glow/1.6,b.dice) if glow else form["color"]
+                ink = (*np.array(tint(form.get("color","#7a7f82")))*16777216*glow/1.6,b.dice) if glow else form.get("color","#7a7f82")
                 kind = SIGN if glow else GRASS if form.get("kind")=="grass" else TRIM
                 for u,v,lo,w,d,h in form.get("boxes",[]):
-                    b.boards((kind,ink),(foot+u*axes[0]+v*axes[1])[None],z+lo+h/2,axes[:1],-axes[1:],np.array([w]),d,h)
+                    b.boards((kind,ink),(foot+u*axes[0]+v*axes[1])[None],z+(lo+h/2)*up,axes[:1],-axes[1:],np.array([w]),d,h*up)
                 for path in form.get("tubes",[]):
                     b.tube(kind,ink,[(*(foot+u*axes[0]+v*axes[1]),z+t*up,max(m,.35*pixel)) for u,v,t,m in path],4 if max(q[3] for q in path)<.2 else 10)
 
