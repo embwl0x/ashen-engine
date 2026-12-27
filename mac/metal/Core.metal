@@ -3545,8 +3545,9 @@ inline Grain printPiece(PIECES, float4 spec, float2 uv, float px, bool whole) {
     return Grain{ink,grain};
 }
 
-inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edge, float3 weather, float tile, float water) {
+inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edge, float3 weather, float tile, float water, float3 dyed) {
     // Water from 0 to 1 says how much of it reaches a wall that sheds its paint by itself. Below zero nobody knows.
+    // What is painted another color says by how much. Rust, dust, moss and snow lie on top and keep their own.
     float4 spec = ROW(id,0), dye = ROW(id,1), mean = ROW(id,2), unit = ROW(id,3);
     float4 mortar = ROW(id,4), age = ROW(id,5), coat = ROW(id,6), axis = ROW(id,7);
     float4 finish = ROW(id,15), coat2 = ROW(id,16), local = ROW(id,17);
@@ -3674,7 +3675,7 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
         }
         patina *= smoothstep(.43f,.87f,patina+1.43f*drip+field+.27f*depth+.16f*edge);
     }
-    color = mix(color,float3(.28f,.061f,.014f),rust);
+    color = mix(color*dyed,float3(.28f,.061f,.014f),rust);
     color = mix(color,float3(.29f,.22f,.15f),dust);
     if (moss>0.f) {
         tuft = bed(q*53.f,px*53.f)+.59f*bed(q*224.f,px*224.f);
@@ -3706,12 +3707,12 @@ inline float3 photograph(float3 q, float radial) {
 
 inline Matter strata(PIECES, float3 q, float px, int code, float3 tint, float up, float edge, float3 weather) {
     int id = code-32, cover = int(ROW(id,6).w);
-    Matter m = coreMatter(pieces,curves,id,q,px,up,edge,weather,-1.f,-1.f);
+    Matter m = coreMatter(pieces,curves,id,q,px,up,edge,weather,-1.f,-1.f,float3(1.f));
     m.color *= tint; m.glow *= tint;
     if (cover>0) {
         float drift = .46f*bed(q*.37f,px*.37f)+.36f*bed(q*3.7f,px*3.7f)+.31f*bed(q*24.f,px*24.f);
         float amount = smoothstep(.39f,.69f,up+drift+.23f*m.depth);
-        Matter snow = coreMatter(pieces,curves,cover,q,px,up,edge,weather,-1.f,-1.f);
+        Matter snow = coreMatter(pieces,curves,cover,q,px,up,edge,weather,-1.f,-1.f,float3(1.f));
         m.color = mix(m.color,snow.color,amount); m.glow = mix(m.glow,snow.glow,amount);
         m.rough = mix(m.rough,snow.rough,amount); m.metal = mix(m.metal,snow.metal,amount);
         m.slope = mix(m.slope,snow.slope,amount)+slope(amount)*.0017f;
@@ -4048,9 +4049,10 @@ __attribute__((noinline)) static CityLook cityLook(CityIn in, constant CoreView 
             int address = recipeID==29 ? int(data.x) : recipeID;
             float3 local = (part==12 || (part==6 && in.finish.y>.5f)) ? q.zxy : q;
             float water = in.finish.x>=2.f ? in.finish.x-2.f : n.z<-.5f ? .5f : .22f;
-            Matter skin = coreMatter(pieces,curves,address,local,footprint,n.z,0.f,float3(55.f*age,climate.yz),cut,water);
-            float3 own = ROW(address,1).xyz, tint = skin.color/(recipeID==29 ? float3(.46f) : max(float3(.035f),own));
-            base *= mix(float3(1.f),tint,close);
+            float3 own = ROW(address,1).xyz;
+            Matter skin = coreMatter(pieces,curves,address,local,footprint,n.z,0.f,float3(55.f*age,climate.yz),cut,water,
+                                     base/(recipeID==29 ? float3(.46f) : max(float3(.035f),own)));
+            base = mix(base,skin.color,close);
             float peel = ROW(address,16).x;
             if (peel>0.f && age>0.f) {
                 Shed off = shed(q,face,water,age*(.5f+.6f*peel),footprint);
@@ -4424,9 +4426,9 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             girth = units*.012566f;
             seam = smoothstep(5.65f,6.2832f,turn);
         }
-        Matter skin = coreMatter(pieces,curves,id,q,footprint,n.z,0.f,climate,-1.f,-1.f);
+        Matter skin = coreMatter(pieces,curves,id,q,footprint,n.z,0.f,climate,-1.f,-1.f,float3(1.f));
         for (int k=0; k<(seam>0.f ? 1 : 0); ++k) {
-            Matter first = coreMatter(pieces,curves,id,q-float3(girth,0.f,0.f),footprint,n.z,0.f,climate,-1.f,-1.f);
+            Matter first = coreMatter(pieces,curves,id,q-float3(girth,0.f,0.f),footprint,n.z,0.f,climate,-1.f,-1.f,float3(1.f));
             skin.color = mix(skin.color,first.color,seam); skin.glow = mix(skin.glow,first.glow,seam);
             skin.rough = mix(skin.rough,first.rough,seam); skin.metal = mix(skin.metal,first.metal,seam);
             skin.slope = mix(skin.slope,first.slope,seam);
