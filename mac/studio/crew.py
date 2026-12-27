@@ -122,7 +122,7 @@ def serve(link, life):
     global inside
     inside, link = True, socket.socket(fileno=link)
     signal.signal(signal.SIGINT, signal.SIG_IGN)
-    os.nice(10)                                                  # windows and whoever asked come first
+    with suppress(PermissionError): os.nice(10)                  # windows and whoever asked come first, where allowed
     gone = threading.Thread(target=lambda: (os.read(life, 1), files.clear(), os._exit(1)), daemon=True)     # who asked died
     gone.start()
     orders, cpu, since = deque(), 0., 0.

@@ -834,7 +834,7 @@ class Script:
             if file.suffix != ".py":
                 raise ValueError("Pass a trusted .py shot")
             filename, self.name = str(file), file.stem
-            self.text = text or file.read_bytes()
+            self.text = file.read_bytes() if text is None else text
             if str(file.parent) not in sys.path:
                 sys.path.append(str(file.parent))       # a shot can import what lies beside it
         if text is None: ran(file, self.text)

@@ -1,27 +1,17 @@
 """Isolated entry point. Run python -I -B gpu [--device cuda:0] core doctor."""
 import argparse
 from functools import partial
-import importlib.util
 from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "mac"))
 import ready  # noqa: E402, F401  from here on Ashen's own code is kept ready to run
+from bootstrap import borrow, install
 
-
-def borrow(name, path):
-    """Load a module of the Linux engine in place of the Mac's of that name."""
-    spec = importlib.util.spec_from_file_location(name, ROOT / "linux" / path)
-    sys.modules[name] = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(sys.modules[name])
-    return sys.modules[name]
-
-
-# Movies and sound go through FFmpeg here, as they do on any Linux machine, and titles use its fonts.
-borrow("media", "lib/media.py")
-if sys.platform != "darwin":
-    borrow("studio.letters", "lib/studio/letters.py")
+install()
+from studio import crew
+crew.begin.append(install)
 
 
 def main():
