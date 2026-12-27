@@ -53,6 +53,29 @@ def row(book, value):
     return {**book[base],**fields}
 
 
+def free(hung,juts,street):
+    """Signs, each where nothing is in its way. One that hangs out over the street goes to the nearest gap between the balconies
+    and the other signs of its shop front, or under the balconies if there is no gap. With no room there either nobody hangs one."""
+    for spec,path,lo,h,*rest in hung:
+        if abs(spec.get("turn",0))==90 and "across" in spec:
+            side = spec.get("side",0)
+            tall,wide = spec.get("height",min(.79,h*.164))/2+.08,spec.get("depth",.074)/2+.12
+            there = [q[1:] for q in juts if q[0]==side]
+            left,right = spec.get("within",np.linalg.norm(path[(side+1)%len(path)]-path[side])*np.array([-.45,.45]))
+            under = min((a for *_,a,_ in there if a>lo+h*.7),default=0)-tall
+            for z in (lo+h*spec.get("up",.79),under):
+                if z-tall<street+2.2: continue
+                near = [(x,w+wide) for x,w,a,c in there if z-tall<c and z+tall>a]
+                gaps = [x for x in (spec["across"],*(x+e*(w+.001) for x,w in near for e in (-1,1)))
+                        if left<=x<=right and all(abs(x-y)>=w for y,w in near)]
+                if gaps: break
+            else: continue
+            x = min(gaps,key=lambda x:abs(x-spec["across"]))
+            juts.append((side,x,.7,z-tall,z+tall))
+            spec = {**spec,"across":x,"up":(z-lo)/h}
+        yield spec,path,lo,h,*rest
+
+
 def lettering(b,spec,path,lo,h,spacing,r,pixel,number):
     from ashen_core import Mesh
     from .sculpt import Sculpt, rotate
@@ -500,7 +523,7 @@ def house(b,seed,s,xy,turn,z,sight):
 
     # A pipe that leaks at some corner of the house wets it from the roof down.
     leak = np.random.default_rng([seed,29]).random(len(p))<.5*age
-    above = {}
+    above,hung,juts = {},[],[]
     f,base = 1,p
     for index,(lo,hi) in enumerate(zip(heights_,heights_[1:])):
         j = stops[index]
@@ -558,12 +581,12 @@ def house(b,seed,s,xy,turn,z,sight):
                         for choice in signs:
                             sign = row(SIGNS,choice)
                             if not opened: sign["glow"] = 0
-                            lettering(b,sign,path+xy,low_,h,spacing,r,pixel,number)
+                            hung.append((sign,path+xy,low_,h,spacing,r,number))
                     if "choices" in room and not n_:
                         widths,counts,shops = lets(s,room,path,seed)
                         course = fitted(shops,np.cumsum(counts)-counts,counts.sum(),seed,PARTS)+rules
                         if "sign" not in s and pixel<SIGNED and not abandoned:
-                            for spec in boarded(shops,widths,counts,seed,local["neon"],age): lettering(b,spec,path+xy,low_,h,spacing,r,pixel,number*7+spec["tenant"])
+                            for spec in boarded(shops,widths,counts,seed,local["neon"],age): hung.append((spec,path+xy,low_,h,spacing,r,number*7+spec["tenant"]))
                         deep = next((q.get("reveal",s["reveal"]) for q in course if any(x[6:7]==["shop"] for x in q.get("boards",[]))),None)
                         if deep is not None and pixel<SEEN and not abandoned:
                             showrooms(b,shops,path+xy,widths,counts,low_,h,min(deep,.24*min(w,d)),min(5.2,.42*min(w,d)),seed,pixel,detailed)
@@ -611,7 +634,12 @@ def house(b,seed,s,xy,turn,z,sight):
                             if not rooms or not chance.keys()<=local.keys(): raise ValueError("Give a chance from 0 to 1 or room factors such as density and age")
                             chance = np.prod([local[key]**v for key,v in chance.items()])
                         keep &= dice(0)<chance
-                    if part.get("ledge"): ledges |= keep
+                    if part.get("ledge"):
+                        ledges |= keep
+                        if hung and not n_ and part.get("boards"):
+                            x,y,t,l,m,n = np.array([q[:6] for q in part["boards"]]).T
+                            juts.extend((*q,low_+h*np.min(t-n/2),low_+h*np.max(t+n/2)) for q in
+                                        zip(ix[keep],((bay+.5)*span-widths[ix]/2)[keep],span[keep]*np.max(abs(x)+l/2)))
                     if cut:
                         occupied |= keep
                         if part.get("entry"): doors |= keep
@@ -752,6 +780,7 @@ def house(b,seed,s,xy,turn,z,sight):
                 above[n_] = wetted
         # Damp reaches the first storey. Only rooted climbers reach higher.
         if not index and s.get("years",1)<0: start_face = len(b.faces)
+    for sign in free(hung,juts,heights[0]): lettering(b,*sign[:-1],pixel,sign[-1])
     # Draw the same section round every outline, including the eaves of the court.
     # A fascia closes the shadow below the overhang. It ends where the roof begins, under the lip of the first course.
     spread = 1+2*s["eaves"]/np.array([w,d])
@@ -2062,9 +2091,13 @@ def plots(b,s,lines,edits,ground,seed,size):
                     q = edge(x,z)
                     q[open_,2] = path[open_,2]+.096
                     return q
-                b.walks.append((walk_edge(sign*(half+walk*.66),.21)[::sign],walk*.66,None,name))
+                # They keep clear of what stands before the houses, which is .6 m deep, and leave the kerb to lamps and trees.
+                broad = max(.7,walk-1.3)
+                abreast = max(1,int(broad/.81))
+                along = max(.33,walk-.94-broad*(1-1/abreast)/2)
+                b.walks.append((walk_edge(sign*(half+along),.21)[::sign],along,None,name,broad))
                 # Beside a narrow pavement people walk in the road as well, against what drives there.
-                if sign>0 and walk<3 and half>=3.5 and not canal: b.walks.append((edge(half-.65,level+.012)[::-1],0,len(b.walks)-1,name))
+                if sign>0 and walk<3 and half>=3.5 and not canal: b.walks.append((edge(half-.65,level+.012)[::-1],0,len(b.walks)-1,name,.7))
                 band(edge(near,-1.3 if canal else -.24),walk_edge(near,.21),"#75634d",pave)
                 inner = sign*max(half,half+walk-.18)               # the paving ends at the coping, which is level with it at a crossing
                 band(walk_edge(min(near,inner),.21),walk_edge(max(near,inner),.21),"#93816c" if growing else "#cabb9e",pave)
@@ -2281,7 +2314,7 @@ def plots(b,s,lines,edits,ground,seed,size):
                 for t in np.arange(.1,growth,.14):
                     pt = center-away*(d/2+.14)+u*w*(.45-((t+b.dice)*3.7)%.9)
                     b.weeds.append((*pt,z,b.dice*7,(.37+.86*t)*growth,0))
-                post = mid[:2]+away*(half+walk*.46)+u*w*.44
+                post = mid[:2]+away*(half+min(walk*.46,.35))+u*w*.44
                 if s.get("trees",grid) and j%2==0:
                     b.trees.append((*post,z,r.random()*6,r.uniform(.74,1.28),0))
                 elif s.get("lamps"):

@@ -421,7 +421,7 @@ def boarded(rents,lengths,counts,seed,neon,age):
         at = dict(side=i,across=(j+k)/2*bay-lengths[i]/2,tenant=m,name=name or "sign")
         own = [{**at,"width":min((k-j)*bay*.93,7.5),"text":name,**row(SIGNS,q)} for q in t["sign"]]
         if name and m not in met and r.random()<neon:
-            at.update(across=at["across"]+r.uniform(-.3,.3)*(k-j)*bay,up=r.uniform(.98,1.24),fault=age**3*.22)
+            at.update(within=(j*bay-lengths[i]/2+.3,k*bay-lengths[i]/2-.3),across=at["across"]+r.uniform(-.3,.3)*(k-j)*bay,up=r.uniform(.98,1.24),fault=age**3*.22)
             if t.get("blade"): own.append({**at,**row(SIGNS,t["blade"][r.integers(len(t["blade"]))])})
             else:
                 lines,ink = emblem(t),t.get("ink",t["light"])
