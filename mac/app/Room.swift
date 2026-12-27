@@ -52,7 +52,7 @@ final class Room: NSView, NSMenuItemValidation {
     private let plain = UndoManager()
     var undo: UndoManager { bench?.draft?.undo ?? plain }          // each shot has its own way back
     private var look: DispatchWorkItem?, asked: Closer.Ask?, quiet: DispatchWorkItem?
-    private var piece: String?, pictured = 0.0
+    private var piece: String?, pictured = 0.0, found: [Found] = []          // what is known about the film on stage
     private var arrived = Date.distantPast, next: Timer?, until = Date.distantPast
     private var clock: Timer?, hide: Timer?, minute: Timer?, ticks: (AVPlayer, Any)?
     private var bright = false, pointer = false, resume = false
@@ -134,6 +134,11 @@ final class Room: NSView, NSMenuItemValidation {
         stage.turned = { [weak self] x, y in self?.bench?.turn(x*0.35, y*0.3) }
         stage.neared = { [weak self] by in self?.bench?.closer(by) }
         library.taken = { [weak self] in self?.taken() }
+        library.found = { [weak self] take, all in
+            guard let self, take.path == self.take?.path, all != self.found else { return }
+            self.found = all
+            self.refresh(calm: true)
+        }
         library.edited = { [weak self] name in self?.edited(name) }
         stage.finished = { [weak self] in self?.looks.playing = false; self?.strip.set(time: 0) }
         strip.picked = { [weak self] take, both in
@@ -186,6 +191,7 @@ final class Room: NSView, NSMenuItemValidation {
 
     /// The person says that this is their Ashen. Its engine is the one that runs from now on.
     private func use(_ folder: String) {
+        _ = ask()
         let home = Folder.main(of: folder)
         Folder.chosen = home
         looks.folder = home
@@ -208,9 +214,17 @@ final class Room: NSView, NSMenuItemValidation {
         panel.beginSheetModal(for: window!) { [weak self] answer in
             guard answer == .OK, let path = panel.url?.path else { return }
             guard let self, Folder.isEngine(path) else { self?.say("That folder has no Ashen in it"); return }
-            if self.looks.folder == nil, Engine.packed != nil, let one = Engine.there(path), !Engine.isCurrent(one.folder) {
-                self.looks.here = [one]+self.looks.here.filter { $0.folder != one.folder }
-            } else { self.stage.clear(); self.use(path) }
+            guard self.looks.folder == nil, Engine.packed != nil else { self.stage.clear(); self.use(path); return }
+            let mine = self.ask()
+            self.looks.looking = true
+            DispatchQueue.global(qos: .userInitiated).async {
+                let one = Engine.there(path).flatMap { Engine.isCurrent($0.folder) ? nil : $0 }
+                DispatchQueue.main.async {
+                    self.looks.looking = false
+                    guard mine == self.opened, self.looks.folder == nil else { return }
+                    if let one { self.looks.here = [one]+self.looks.here.filter { $0.folder != one.folder } } else { self.stage.clear(); self.use(path) }
+                }
+            }
         }
     }
 
@@ -231,8 +245,7 @@ final class Room: NSView, NSMenuItemValidation {
 
     /// What was made here and what lies in the folders somebody opened.
     @objc func showDrawer() {
-        guard looks.step == nil else { return }
-        guard opening == nil, Folder.watched != nil else { chooseFile(); return }
+        guard looks.step == nil, opening == nil else { return }
         unpoint()
         if looks.playing { playPause() }
         drawer.set(works, aside)
@@ -246,7 +259,7 @@ final class Room: NSView, NSMenuItemValidation {
         NSAnimationContext.runAnimationGroup { $0.duration = 0.2; view.animator().alphaValue = 1 }
         stay(true)
         keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, event.window === self.window, self.window?.attachedSheet == nil, event.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return event }
+            guard let self, self.looks.step == nil, event.window === self.window, self.window?.attachedSheet == nil, event.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return event }
             return self.drawer.press(event.keyCode) ? nil : event
         }
     }
@@ -256,16 +269,22 @@ final class Room: NSView, NSMenuItemValidation {
         if let keys { NSEvent.removeMonitor(keys) }
         keys = nil
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.18; view.animator().alphaValue = 0 }, completionHandler: { view.removeFromSuperview() })
-        window?.makeFirstResponder(stage)
+        focus()
         chrome(true)
+    }
+
+    /// Somebody asks for something else. What was asked for before that does not come any more, however late it is ready.
+    private func ask() -> Int {
+        maker?.stop(); maker = nil
+        looks.making = nil
+        opened += 1
+        return opened
     }
 
     /// Whatever somebody names: an Ashen folder is watched, a take, a film or a movie is shown, any other folder shows what is
     /// in it, and a scene gets its first picture. When more than one is named, the last one counts.
     func open(file path: String) {
-        maker?.stop(); maker = nil
-        opened += 1
-        let mine = opened
+        let mine = ask()
         library.find(path) { [weak self] path, what in
             guard let self, mine == self.opened else { return }
             switch what {
@@ -277,6 +296,7 @@ final class Room: NSView, NSMenuItemValidation {
             case .folder:
                 if self.opening == nil { self.showDrawer() }
                 self.drawer.show(path)
+            case .take(let take) where take.isLook && self.following: self.empty(false); self.arrive(take)          // one more picture on the way
             case .take(let take):
                 self.closeDrawer()
                 self.empty(false)
@@ -289,11 +309,11 @@ final class Room: NSView, NSMenuItemValidation {
         guard let folder = Folder.engine(for: path) else { say("Set up Ashen first. Then it can draw this scene"); return }
         guard !path.lowercased().hasSuffix(".py") || Closer.able(folder, bench: true) else { say("The engine here is an older one. Update it, then it can draw this scene"); return }          // and would not ask
         let name = (path as NSString).lastPathComponent
-        looks.said = "Drawing \(name)… Press Escape to stop"
+        looks.making = "Drawing \(name)… Press Escape to stop"
         maker = Engine.Maker(path, in: folder) { [weak self] made in
             guard let self else { return }
             self.maker = nil
-            self.looks.said = nil
+            self.looks.making = nil
             switch made {
             case .success(let take): self.open(file: take)
             case .failure(let ask as Engine.Asks): self.allow(ask.files, in: folder) { [weak self] yes in if yes { self?.draw(scene: path) } }
@@ -324,7 +344,7 @@ final class Room: NSView, NSMenuItemValidation {
                 ask.informativeText = "This scene needs Python that has not run on this Mac yet, or that was changed or moved since. A program can read and change your files. Run it only when you know who wrote it.\n\n"+strange.prefix(6).map { ($0.path as NSString).abbreviatingWithTildeInPath }.joined(separator: "\n")+(strange.count > 6 ? "\nand \(strange.count-6) more" : "")
                 ask.addButton(withTitle: "Run It").keyEquivalent = ""
                 ask.addButton(withTitle: "Don’t Run").keyEquivalent = "\u{1b}"
-                ask.beginSheetModal(for: window) { then($0 == .alertFirstButtonReturn && Engine.allow(strange, in: folder)) }
+                ask.beginSheetModal(for: window) { then($0 == .alertFirstButtonReturn && mine == self.opened && Engine.allow(strange, in: folder)) }
             }
         }
     }
@@ -362,6 +382,7 @@ final class Room: NSView, NSMenuItemValidation {
                 switch made {
                 case .success(let folder):
                     if let why { done("\(why) a new one is in \((folder as NSString).abbreviatingWithTildeInPath).", title: "A new Ashen is ready") }
+                    guard why != nil || looks.folder == nil else { looks.settling = false; return }          // another one was chosen meanwhile
                     use(folder)
                     Engine.first(in: folder) { [weak self] well in
                         self?.looks.settling = false
@@ -426,7 +447,7 @@ final class Room: NSView, NSMenuItemValidation {
         if unasked { stop(); stop = {}; unasked = false }
         guard looks.step == nil else { return }
         Update.look(now: true) { [weak self] found in
-            guard let self else { return }
+            guard let self, self.looks.step == nil else { return }
             switch found {
             case .newer(let newest): self.looks.release = newest; self.looks.step = .news
             case .same: self.looks.release = Engine.newest; self.looks.step = .done(nil)
@@ -475,15 +496,19 @@ final class Room: NSView, NSMenuItemValidation {
     /// Whether the engine in a folder is to be exchanged. One without a version, or in git, only when the person said so.
     private func isDue(_ folder: String) -> Bool { adopts == folder ? Engine.isBehind(folder) || Engine.isGit(folder) : Engine.isOurs(folder) && Engine.isBehind(folder) }
 
+    /// Whether there is anything to go on with. Later says no to all of it.
+    private var isWanted: Bool { fresh != nil || renews || looks.folder.map(isDue) == true && looks.folder != spared }
+
     /// Go on with whatever is next, or wait until nothing is drawn and nobody types.
     private func proceed() {
-        guard !changing, !looks.settling, fresh != nil || renews || looks.folder.map(isDue) == true && looks.folder != spared else { return }
+        guard !changing, !looks.settling, isWanted else { return }
         if fresh == nil, let step = looks.step, step != .engine, step != .waiting { return }          // one thing at a time
         guard let folder = looks.folder else { if fresh != nil { renews = false; change() } else { done(nil) }; return }
         changing = true
         library.drawing { [weak self] busy in
             guard let self else { return }
             self.changing = false
+            guard self.isWanted else { return }
             guard folder == self.looks.folder else { return self.proceed() }
             if busy || self.pointed != nil || self.bench != nil || Writing.isGoing {
                 if self.fresh == nil { self.looks.release = Engine.newest }
@@ -562,8 +587,11 @@ final class Room: NSView, NSMenuItemValidation {
     private func hush() {
         looks.step = nil
         news?.touch = false
-        window?.makeFirstResponder(stage)
+        focus()
     }
+
+    /// The keyboard is for what lies in front.
+    private func focus() { window?.makeFirstResponder(looks.step != nil ? news : opening ?? pointed ?? stage) }
 
     private static func reason(_ error: Error) -> String { error.localizedDescription.trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
 
@@ -592,7 +620,7 @@ final class Room: NSView, NSMenuItemValidation {
             chrome(false)
         } else if !yes, let w = welcome {
             welcome = nil
-            stay(true)
+            chrome(true)
             NSAnimationContext.runAnimationGroup({ $0.duration = 0.8; w.animator().alphaValue = 0 }, completionHandler: { w.removeFromSuperview() })
         }
     }
@@ -658,6 +686,7 @@ final class Room: NSView, NSMenuItemValidation {
     /// New takes come one at a time. When many come at once the last one is the one to see, and one that is thrown away at once is not seen.
     private func arrive(_ take: Take, settled: Bool = false) {
         next?.invalidate(); next = nil
+        if on == .take(take.path), self.take == take { return }
         // With several agents at work the stage stays with one piece of work until that rests.
         let same = self.take == nil || works.first { w in w.takes.contains { $0.path == take.path } }?.takes.contains { $0.path == self.take?.path } == true
         let mine = on == .live(take.path), wait = mine ? 0 : max(settled || take.isLook ? 0 : 0.5, (take.isLook ? 0.4 : same ? 1.5 : 7)-Date().timeIntervalSince(arrived))
@@ -678,14 +707,20 @@ final class Room: NSView, NSMenuItemValidation {
         unpoint()
         bench?.close()
         let quiet = muted || UserDefaults.standard.bool(forKey: "muted")
+        if take.path != self.take?.path { found = [] }
         self.take = take
+        library.look(at: take)
         on = .take(take.path)
         lay(beside: nil)
         looks.title = (works+aside).first { $0.takes.contains { $0.path == take.path } }?.title ?? take.name.map(Reader.plain) ?? ""
         looks.film = take.isFilm
         looks.still = true
         forget()
-        stage.reaches = Closer.engine(of: take) != nil
+        stage.reaches = false
+        DispatchQueue.global(qos: .userInitiated).async {
+            let can = Closer.engine(of: take) != nil
+            DispatchQueue.main.async { [weak self] in if self?.take == take { self?.stage.reaches = can; self?.nearer() } }
+        }
         looks.muted = quiet
         looks.playing = false
         looks.found = nil
@@ -707,7 +742,7 @@ final class Room: NSView, NSMenuItemValidation {
 
     private func refresh(calm: Bool) {
         let path: String? = switch on { case .take(let p): p; case .live(let p): "live:"+p; case .nothing: nil }
-        strip.set(works: works, aside: aside, others: others, far: far, live: growing(), on: path, beside: beside?.path, found: take.map(Reader.found) ?? [], calm: calm)
+        strip.set(works: works, aside: aside, others: others, far: far, live: growing(), on: path, beside: beside?.path, found: take == nil ? [] : found, calm: calm)
         looks.canCompare = beside != nil || (take.map { t in (works.first { $0.takes.contains { $0.path == t.path } }?.takes.count ?? 0) > 1 } ?? false)
     }
 
@@ -726,6 +761,7 @@ final class Room: NSView, NSMenuItemValidation {
         following = true
         until = .distantPast
         if stage.zoom > 1 { stage.zoom(to: 1) }
+        if Folder.watched == nil, looks.folder == nil { stage.clear(); take = nil; on = .nothing; refresh(calm: false); empty(true); return }          // there is no agent yet, and here is how to get one
         if let g = growing().last { watch(g.id) } else if let t = works.first?.front, on != .take(t.path) || beside != nil { show(t, .arrive) }
         strip.reveal(true)
     }
@@ -1102,7 +1138,7 @@ final class Room: NSView, NSMenuItemValidation {
     }
 
     private func left(_ file: String?, _ line: String, _ kept: Bool) {
-        refresh(calm: false)
+        if let take { library.look(at: take) }
         if held { proceed() }
         guard let file else { say(kept ? "Copied. Paste it to your agent" : "Copied, but the note could not be kept beside the take"); return }
         sent.append((file, line))
@@ -1299,7 +1335,7 @@ final class Room: NSView, NSMenuItemValidation {
         let whole = window?.styleMask.contains(.fullScreen) == true, on: CGFloat = yes || !whole ? 1 : 0
         NSAnimationContext.runAnimationGroup { c in
             c.duration = yes ? 0.22 : 0.5
-            bar.animator().alphaValue = welcome == nil ? on : 0
+            bar.animator().alphaValue = on
             window?.standardWindowButton(.closeButton)?.superview?.animator().alphaValue = welcome != nil || opening != nil ? 1 : on
         }
     }
@@ -1307,8 +1343,8 @@ final class Room: NSView, NSMenuItemValidation {
     func chrome(_ yes: Bool, for seconds: Double = 2.4) {
         hide?.invalidate()
         stay(yes)
+        if yes { hide = .scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in self?.rest() } }
         if yes, welcome == nil, looks.step == nil, !works.isEmpty || !growing().isEmpty {
-            hide = .scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in self?.rest() }
             if bright { return }
             bright = true; looks.bright = true
             tell()
@@ -1361,7 +1397,7 @@ final class Room: NSView, NSMenuItemValidation {
         case 126: leap(-1)
         case 125: leap(1)
         case 53:
-            if let maker { maker.stop(); self.maker = nil; looks.said = nil } else if pointed != nil { leave() } else if beside != nil { compare() } else if bench?.picked != nil { bench?.leave() } else if bench != nil { adjust() } else if stage.zoom > 1 { whole() } else { super.keyDown(with: event) }
+            if maker != nil { _ = ask() } else if pointed != nil { leave() } else if beside != nil { compare() } else if bench?.picked != nil { bench?.leave() } else if bench != nil { adjust() } else if stage.zoom > 1 { whole() } else { super.keyDown(with: event) }
         case 115: newest()
         default:
             switch event.charactersIgnoringModifiers {

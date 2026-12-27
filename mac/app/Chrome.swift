@@ -21,6 +21,7 @@ final class Looks: ObservableObject {
     @Published var hover: (String, String)?
     @Published var found: Found?
     @Published var said: String?                      // a word that goes away again
+    @Published var making: String?                    // the scene that gets its first picture
     @Published var sent: Sent?                        // what became of the note for the agent
     @Published var folder: String?
     @Published var copied = false
@@ -97,10 +98,10 @@ struct Status: View {
     private var does: String? { face.status ?? face.edited.map { "Changing \($0)" } }
     var body: some View {
         let sent = face.sent == .waits && !face.bright ? nil : face.sent?.rawValue        // it stays, but out of the way
-        let aside = face.said ?? sent ?? (face.sharpening ? "Drawing this closer…" : face.offer == .wait || face.live && does == nil ? face.offer?.rawValue : nil)
+        let aside = face.said ?? face.making ?? sent ?? (face.sharpening ? "Drawing this closer…" : face.offer == .wait || face.live && does == nil ? face.offer?.rawValue : nil)
         HStack(spacing: 8) {
             if let aside {
-                Button(action: { if face.said == nil, sent != nil || !face.sharpening { face.accept() } }) { Text(aside).capsule() }
+                Button(action: { if face.said == nil, face.making == nil, sent != nil || !face.sharpening { face.accept() } }) { Text(aside).capsule() }
                     .buttonStyle(.plain).glass(Capsule()).transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
             if does != nil || face.waiting {
