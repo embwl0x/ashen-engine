@@ -33,7 +33,8 @@ jobs:
         run: ./run.sh core render meridian --time 2.5 --width 640 --height 360 --output takes/meridian.png
       - name: Every built-in scene
         run: |
-          for scene in start halo person arrival pickup windwalk dialogue keyfall shallows glass reverse daybreak; do
+          scenes=$(./run.sh agent describe | .venv-linux/bin/python -I -B -c 'import json,sys; print(*json.load(sys.stdin)["examples"])')
+          for scene in $scenes; do
             ./run.sh agent preview "$scene" --at 0.8
           done
       - name: Linux engine package

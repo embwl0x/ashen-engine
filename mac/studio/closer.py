@@ -91,13 +91,17 @@ def source(take, movie, at, *, point=None, receipt=None, local=True):
         return shot["name"], draw.get("file") or draw["data"], draw["from"]+(k-shot["start"])/fps, draw["from"]+draw.get("seconds", 0), draw["look"], fps, film.wide/film.high
     receipt = receipt or json.loads((take/"receipt.json").read_text())
     if "stills" in receipt:
-        raise NotHere("A sheet of chosen moments. Each has a still of its own beside it")
+        if point is None and not receipt.get("sheet"):
+            raise NotHere("Open a single still to look closer")
+        width, height = receipt["plan"]["output"]
+    else:
+        width, height = receipt["width"], receipt["height"]
     file = take/"shot.py"
     if file.is_file():
         if not local:
             raise NotHere("Ask about Python shots on the command line")
         ours(file)
-    return "", str(file) if file.is_file() else json.loads((take/"scene.json").read_text()), at, at, receipt["options"], receipt.get("fps", 60), receipt["width"]/receipt["height"]
+    return "", str(file) if file.is_file() else json.loads((take/"scene.json").read_text()), at, at, receipt["options"], receipt.get("fps", 60), width/height
 
 
 class Ready:

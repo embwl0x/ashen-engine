@@ -1,5 +1,5 @@
 """What is being drawn right now, for anyone who wants to watch. While it runs, a render keeps
-takes/.live/PID.json with how far it is and PID.jpg with its newest frame. Both go when it ends.
+takes/.live/PID.json with how far it is and PID.STAMP.jpg with its newest frame. Both go when it ends.
 One that was killed leaves its number behind, and the next render clears it away.
 A picture that was only drawn to look at once stays a while in takes/.live/past, so that a person can
 go back to it. What a person who watches says about a picture waits in takes/.live/said, see listen.py."""
@@ -112,6 +112,7 @@ class Live:
         self.keep = keep                             # nobody else keeps this picture
         self.about = dict(pid=os.getpid(), began=round(time.time(), 3), frame=0, **{k: v for k, v in about.items() if v is not None})
         self.file, self.newest, self.first, self.next = FOLDER/f"{os.getpid()}.json", None, None, 0
+        self.picture = None
         self.wake, self.over, self.gone, self.thread = threading.Event(), False, False, None
 
     def __enter__(self):
@@ -139,11 +140,12 @@ class Live:
             self.gone = True
             Live.now = self.outer
             try:
-                if self.keep and not problem[0] and self.file.with_suffix(".jpg").exists():
-                    remember(self.file.with_suffix(".jpg"), self.about.get("name"))
+                if self.keep and not problem[0] and self.picture:
+                    remember(self.picture, self.about.get("name"))
             except OSError:
                 pass
-            for file in (self.file.with_suffix(".jpg"), self.file):
+            for file in (self.picture, self.file):
+                if file is None: continue
                 try:
                     if self.outer and file == self.file:
                         self.outer.write()
@@ -171,7 +173,7 @@ class Live:
         elif (gone := self.about["frame"]-1) and "frames" in self.about:
             self.about["left"] = round((now-self.first)/gone*(self.about["frames"]-gone-1), 1)
         if self.thread and now >= self.next and not self.wake.is_set():
-            self.newest = pixels
+            self.newest = self.about["frame"]-1, pixels
             self.wake.set()
 
     def say(self, **more):
@@ -186,7 +188,8 @@ class Live:
             self.next = float("inf")                 # no other frame until this one is done
             self.wake.clear()                        # before anything is read, so that what comes meanwhile wakes it again
             start = time.time()
-            pixels, self.newest = self.newest, None
+            index, pixels = self.newest or (None, None)
+            self.newest = None
             if self.over and (pixels is None or not self.keep):
                 return
             try:
@@ -198,9 +201,17 @@ class Live:
                         if pixels is not None:
                             fresh.unlink()
                         return
+                    previous = self.picture
                     if pixels is not None:
-                        os.replace(fresh, self.file.with_suffix(".jpg"))
+                        # A decoder reading an older report can never open a newer frame under the same name.
+                        stamp = time.time_ns()
+                        picture = self.file.with_suffix(f".{stamp}.jpg")
+                        os.replace(fresh, picture)
+                        self.picture = picture
+                        self.about.update(picture=stamp, index=index)
                     self.write()
+                    if previous and previous != self.picture:
+                        previous.unlink(missing_ok=True)
             except Exception:
                 pass
             if self.over:

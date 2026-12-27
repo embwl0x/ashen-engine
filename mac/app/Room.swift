@@ -439,9 +439,14 @@ final class Room: NSView {
     private func changed(_ works: [Work], _ new: Set<String>) {
         self.works = works
         suggest()
+        if mark != nil {
+            if !new.isEmpty { looks.waiting = true }
+            refresh(calm: false)
+            return
+        }
         let newest = works.first?.front
         empty(newest == nil && growing().isEmpty)
-        if let now = take, let fresh = find(now.path), fresh.date != now.date, case .take = on { show(fresh, .swap) }      // drawn again in the same place
+        if let now = take, let fresh = find(now.path), fresh.date != now.date || fresh.media != now.media, case .take = on { show(fresh, .swap) }      // drawn again in the same place
         else if case .nothing = on, let newest { show(newest, .arrive) }
         else if let now = take, find(now.path) == nil, let newest {                                // someone took it away
             if following { self.newest() } else { show(newest, .arrive) }
@@ -562,7 +567,7 @@ final class Room: NSView {
             else if let g = all.last { picture(g.id) }
             else if case .live(let path) = on {                          // it ended. Its take comes in a moment, unless it was stopped
                 DispatchQueue.main.asyncAfter(deadline: .now()+2) { [weak self] in
-                    guard let self, self.on == .live(path), !self.growing().contains(where: { $0.id == "live:"+path }) else { return }
+                    guard let self, self.mark == nil, self.on == .live(path), !self.growing().contains(where: { $0.id == "live:"+path }) else { return }
                     if let t = self.find(path) ?? self.works.first?.front { self.show(t, .arrive) }
                 }
             }
@@ -607,7 +612,9 @@ final class Room: NSView {
             tell()
             empty(false)
         }
-        stage.show(frame: run.picture, size: CGSize(width: run.width, height: run.height), first: first)
+        let start = films.first { $0.folder == path }?.parts.first { $0.key == run.piece }?.start ?? 0
+        let second = run.index.flatMap { run.fps > 0 ? Double(start+$0)/run.fps : nil }
+        stage.show(frame: run.picture, folder: path, second: second, size: CGSize(width: run.width, height: run.height), first: first)
     }
 
     private func say() {
@@ -727,11 +734,22 @@ final class Room: NSView {
         let all = CGRect(x: 0, y: 0, width: 1, height: 1)
         if take.isFilm { return Closer.Ask(take: take, at: stage.pane.frame, tile: all, box: box, size: size) }
         guard let receipt = Reader.json(take.path+"/receipt.json") else { return nil }
-        guard let times = receipt["times"] as? [Double], times.count == 6 else { return Closer.Ask(take: take, at: receipt["at"] as? Double ?? 0, tile: all, box: box, size: size) }
-        // A storyboard is six pictures. The one in the middle of the window is drawn closer.
-        let i = min(2, max(0, Int(box.midX*3))), j = min(1, max(0, Int(box.midY*2)))
-        let tile = CGRect(x: Double(i)/3, y: Double(j)/2, width: 1.0/3, height: 0.5)
-        return Closer.Ask(take: take, at: times[j*3+i], tile: tile, box: CGRect(x: (box.minX-tile.minX)*3, y: (box.minY-tile.minY)*2, width: box.width*3, height: box.height*2), size: size)
+        let times: [Double], columns: Int, rows: Int
+        if let stills = receipt["stills"] as? [[String: Any]] {
+            guard let grid = receipt["sheet"] as? [Int], grid.count == 2, grid.allSatisfy({ $0 > 0 && $0 <= stills.count }) else { return nil }
+            (columns, rows) = (grid[0], grid[1])
+            times = stills.compactMap { $0["at"] as? Double }
+            guard times.count == stills.count else { return nil }
+        } else if let board = receipt["times"] as? [Double], board.count == 6 {
+            (columns, rows, times) = (3, 2, board)
+        } else {
+            return Closer.Ask(take: take, at: receipt["at"] as? Double ?? 0, tile: all, box: box, size: size)
+        }
+        let w = 1.0/Double(columns), h = 1.0/Double(rows)
+        let i = min(columns-1, max(0, Int(box.midX/w))), j = min(rows-1, max(0, Int(box.midY/h)))
+        guard times.indices.contains(j*columns+i) else { return nil }
+        let tile = CGRect(x: Double(i)*w, y: Double(j)*h, width: w, height: h)
+        return Closer.Ask(take: take, at: times[j*columns+i], tile: tile, box: CGRect(x: (box.minX-tile.minX)/w, y: (box.minY-tile.minY)/h, width: box.width/w, height: box.height/h), size: size)
     }
 
     private func edited(_ name: String) {
@@ -791,9 +809,8 @@ final class Room: NSView {
 
     /// Keep the frame that is being drawn now where it is, and say at which second of the film it stands.
     private func hold() -> (CGImage?, Double?) {
-        guard case .live(let path) = on, let frame = stage.pause() else { return (nil, nil) }
-        let run = runs.first { $0.folder == path && $0.piece == piece }, start = films.first { $0.folder == path }?.parts.first { $0.key == piece }?.start ?? 0
-        return (frame, run.flatMap { $0.fps > 0 && $0.frame > 0 ? Double(start+$0.frame-1)/$0.fps : nil })
+        guard case .live(let path) = on else { return (nil, nil) }
+        return stage.pause(path)
     }
 
     /// That frame as a take. It is written down only when there is something to say about it.
@@ -805,7 +822,9 @@ final class Room: NSView {
     /// Done with pointing. What was being drawn goes on.
     private func leave() {
         let drawn = mark?.drawn != nil
+        let deferred = mark != nil && !drawn
         unpoint()
+        if deferred { changed(works, []) }
         guard drawn, case .live(let path) = on else { return }
         if growing().contains(where: { $0.id == "live:"+path }) { following = true; watch("live:"+path) } else { newest() }
     }

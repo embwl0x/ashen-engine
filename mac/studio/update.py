@@ -13,7 +13,7 @@ and what stepped aside is looked at last, so what somebody saves meanwhile count
 
 Once a day at most, the answer of a render starts a look at the newest release in the background, and a later answer says
 what it found. It sends nothing about the person or their work. `./run.sh update off` turns that off, here and in the app."""
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import contextmanager, nullcontext, redirect_stdout, suppress
 import hashlib
 import json
 import os
@@ -33,6 +33,7 @@ OFF = Path.home()/".config"/"ashen"/"updates-off"
 APP, LIST, NEXT, NEW, MARK = ".ashen-app", ".ashen-files", ".ashen-next", ".ashen-new-", ".ashen-update"
 MADE = (".python", ".venv-metal", ".build/ashen.dylib", ".build/compiler.key")     # what setup makes, and what the Mac app brings ready
 FIRST = ("mac/studio/update.py", "run.sh")                   # they finish an exchange that was cut off
+ENTRY = (*FIRST, "gpu/__main__.py")                         # CUDA is only in the Linux package
 # In a Python nobody added to, beside its packages: what is there, and the folders that others put things into as well.
 PLAIN = re.compile(r"BUILD|installed\.lock|pyvenv\.cfg|CACHEDIR\.TAG|\.gitignore|\.lock|\.temp|cpython-[^/]*|share/man/man1/python[\d.]*"
                    r"|bin/((python|pip|pydoc|idle)[\d.]*(-config)?|activate(\.[a-z]+\d?|_this\.py)?|(deactivate|pydoc)\.bat)|include/python3[^/]*/([^/]+\.h|cpython|internal)"
@@ -134,6 +135,13 @@ def notice():
 
 # Who works with the engine. The system lets go of these locks when the last process that has them ends, however it ends.
 
+def generation():
+    with suppress(OSError):
+        return (ROOT/".build"/"engine.lock").read_text().strip()
+    return ""
+
+
+LAUNCHER = None
 STARTED = os.environ.pop("ASHEN_STARTED", None)              # what engine.lock said when run.sh began
 HELD = os.environ.get("ASHEN_HELD")                          # the Ashen that whoever started this works with
 LOCKS = []
@@ -163,6 +171,18 @@ def locks():
     return [f.fileno() for f in LOCKS if not f.closed]
 
 
+def bootstrap(words, launcher):
+    """Start a direct Python launcher before importing any replaceable modules."""
+    global STARTED, LAUNCHER
+    LAUNCHER = launcher
+    STARTED = generation()
+    if (ROOT/NEXT/MARK).is_file():
+        with redirect_stdout(sys.stderr):
+            if recover(): raise SystemExit(1)
+        again(words)
+    return use(words)
+
+
 def use(words=None):
     """Hold on to the engine here until this is closed, so that nobody exchanges it meanwhile. A command gives its words, and
     starts again when the engine is no longer the one it began with."""
@@ -187,7 +207,7 @@ def changed():
     if STARTED is None:
         return False
     with suppress(OSError):
-        return (ROOT/NEXT/MARK).is_file() or (ROOT/".build"/"engine.lock").read_text().strip() != STARTED
+        return (ROOT/NEXT/MARK).is_file() or generation() != STARTED
     return False
 
 
@@ -195,6 +215,8 @@ def again(words):
     os.environ.pop("ASHEN_HELD", None)
     if HELD:
         os.environ["ASHEN_HELD"] = HELD
+    if LAUNCHER:
+        os.execv(sys.executable, LAUNCHER)
     os.execv(ROOT/"run.sh", ["run.sh", *words])
 
 
@@ -314,7 +336,7 @@ def exchange(folder):
     def leave(path, last=False):
         """Step aside. There is no moment without run.sh, nor without the list."""
         there, to = folder/path, aside/path
-        if last or path not in (*FIRST, LIST, APP) or there.is_dir() and not there.is_symlink():
+        if last or path not in (*ENTRY, LIST, APP) or there.is_dir() and not there.is_symlink():
             return move(there, to)
         make(to.parent)
         undo.append(lambda: back(to, there))
@@ -375,8 +397,8 @@ def exchange(folder):
     try:
         make(aside)
         if new:
-            for path in FIRST:
-                place(path)
+            for path in ENTRY:
+                if path in new: place(path)
             gone = [path for path in old if path not in new and not linked(path) and digest(folder/path) == old[path]]
             for path in gone:                                 # the release has no such file any more
                 leave(path, last=True)
@@ -576,6 +598,16 @@ def why(exc, folder):
     return f"{exc.strerror}: {os.path.relpath(exc.filename, folder)}" if named else str(exc)
 
 
+def recover():
+    try:
+        with updating(ROOT) as done:
+            told(done)
+        return 0
+    except (Stop, OSError) as exc:
+        print(f"{why(exc, ROOT)}. Run ./run.sh update and try again.")
+        return 3
+
+
 def main(words):
     if words[:1] == ["--look"]:
         look()
@@ -589,13 +621,7 @@ def main(words):
             return 1
     if words == ["--finish"]:                                 # every command, when an exchange was cut off
         sys.stderr = sys.stdout                               # run.sh hides what a Python says that cannot even start
-        try:
-            with updating(ROOT) as done:
-                told(done)
-            return 0
-        except (Stop, OSError) as exc:
-            print(f"An update of this folder was cut off and cannot be finished yet. {why(exc, ROOT)}. Put that right, then run the same command again.")
-            return 3
+        return recover()
     if words in (["off"], ["on"]):
         OFF.parent.mkdir(parents=True, exist_ok=True)
         OFF.touch() if words == ["off"] else OFF.unlink(missing_ok=True)
