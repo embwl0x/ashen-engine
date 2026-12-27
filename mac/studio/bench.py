@@ -12,13 +12,14 @@ import numpy as np
 
 from . import hand as hands, live, point
 from .direct import Script, Stage
-from .schema import OBJECT, PERSON, TOLD, Problem
+from .schema import LIFE, OBJECT, PERSON, TOLD, Problem
 
 # Where the word in a shot is not the one a person uses.
 WORDS = {"fov": "Lens", "pos": "Place", "position": "Place", "rot": "Turn", "rotation": "Turn", "heading": "Turn", "eye": "Where it stands",
          "target": "What it looks at", "roll": "Lean", "emission": "Glow", "metallic": "Metal", "transmission": "Clearness", "scale": "Size",
          "like": "Kind", "kind": "Kind", "made": "Made of", "top": "On top", "bustle": "Life in the streets", "add": "Shape", "swarm": "Many",
          "color": "Colour", "azimuth": "Way round", "elevation": "Height", "radius": "Radius", "shadow": "Casts a shadow", "casts_shadow": "Casts a shadow"}
+PAIRS = {"sun": ("way round", "height")}
 BOOKS = {"style": "building", "town": "town", "parts": "part", "rooms": "room", "blocks": "block", "top": "made"}
 UNITS = (("metres per second", "m/s"), ("m/s", "m/s"), ("degrees", "°"), ("metres", "m"), ("seconds", "s"), ("kg", "kg"), (" cm", "cm"))
 MOST = 200                                   # things in one answer
@@ -111,44 +112,56 @@ def grouped(entries):
     return done
 
 
-def house(town, key, address, seen):
+def plot(town, key, address, seen):
     """A plot of a town as a box in the picture."""
     p, size = town.mesh.sites[address]
     known = town.mesh.known.get(address) or {}
     high = known.get("height") or 12
     corners = np.array([[x, y, z] for x in (-size/2, size/2) for y in (-size/2, size/2) for z in (0, high)])+p
-    return entry(f"{key}.{address}", "house" if known else "block", called=title(town.mesh.names.get(address, address)), box=boxed(corners @ town.turn.T+town.origin, seen))
+    return entry(f"{key}.{address}", "house" if known else "block", called=address_of(town.mesh, address), box=boxed(corners @ town.turn.T+town.origin, seen))
 
 
-def inside_town(town, key, seen, name):
+def address_of(mesh, address):
+    """arcade+2 as a person says it. A street runs from its first point, so a plus is on its left."""
+    if name := mesh.names.get(address): return title(name)
+    parts = re.fullmatch(r"(.+?)([+-])(\d*)", address)
+    if not parts: return f"Block {address}"
+    street, side, number = parts.groups()
+    return f"{title(street)} {number or 'all'}, {'left' if side == '+' else 'right'}"
+
+
+def inside_town(seen, one, town, key, name):
     """The streets of a town with their houses, and who is in them."""
     mesh, streets = town.mesh, {}
     for address in mesh.sites:
-        streets.setdefault(re.sub(r"[+-]?\d+$", "", address) or "blocks" if mesh.lines else "blocks", []).append(address)
+        streets.setdefault(re.sub(r"[+-]\d*$", "", address) if mesh.lines else "blocks", []).append(address)
     if name != key:
-        some = streets.get(name[len(key)+1:], ())
-        return [house(town, key, a, seen) for a in sorted(some, key=lambda a: (not known(mesh, a), a))[:MOST]]
-    out = [entry(f"{key}.{street}", "street" if mesh.lines else "blocks", count=len(some)) for street, some in streets.items()]
-    for word, called in (("traffic", "Traffic"), ("people", "People")):
-        out.append(entry(f"{key}.{word}", word, called=called, count=0))
-    return out
+        return [plot(town, key, a, seen) for a in streets.get(name[len(key)+1:], ())][:MOST]
+    people, cars = set(), {}
+    for k in one["keys"]:
+        o = seen.objects.get(k)
+        if hasattr(o, "who"): people |= {(re.sub(r"batch\d+", "", k), w) for w in o.who}
+        elif ".flow" in k: cars[k.rpartition(".")[0]] = max(cars.get(k.rpartition(".")[0], 0), o.count)
+    return [entry(f"{key}.{street}", "street" if mesh.lines else "blocks", called=title(street), count=len(some)) for street, some in streets.items()]+[
+        entry(f"{key}.traffic", "traffic", called="Traffic", count=sum(cars.values())), entry(f"{key}.people", "people", called="People", count=len(people))]
 
 
-def known(mesh, address):
-    return address in mesh.known
+def town_of(seen, name):
+    towns = getattr(seen.scene, "towns", {})
+    return next((towns[k] for k in seen.told[name]["keys"] if k in towns), None) if name in seen.told else None
 
 
 def python_things(ready, ask, seen):
-    out, towns, name = [], getattr(seen.scene, "towns", {}), ask.get("name")
+    out, name = [], ask.get("name")
     for key, one in seen.told.items():
         if name and name != key and not name.startswith(key+"."): continue
         kind, given = one["call"], one["given"]
         parts = [seen.objects[k] for k in one["keys"] if k in seen.objects]
         if kind == "add": kind = given["shape"] if isinstance(given.get("shape"), str) else "shape"
         inside, count, box = [], 1, None
-        town = next((towns[k] for k in one["keys"] if k in towns), None)
+        town = town_of(seen, key)
         if town:
-            inside, count = inside_town(town, key, seen, name or key), len(town.mesh.known) or len(town.mesh.sites)
+            inside, count = inside_town(seen, one, town, key, name or key), len(town.mesh.known) or len(town.mesh.sites)
         elif kind == "crowd" and parts:
             count = int(max((max(o.who)+1 for o in parts if hasattr(o, "who") and len(o.who)), default=0))
             if name == key: inside = [entry(f"{key}.{i}", "person", called=f"Person {i}") for i in range(min(count, MOST))]
@@ -219,6 +232,8 @@ def pick(ready, ask):
     if isinstance(shot, Script):
         name = seen.owner.get(key) or max((n for n in seen.told if key.startswith(n+".")), key=len, default=key)
         only = hit["only_this"][6:-2] if hit.get("only_this") else None               # out of HAND["town.arcade+2"]
+        if town := town_of(seen, name):                                       # the sign of a shop is called after its house
+            only = only or next((f"{name}.{a}" for a in town.mesh.sites if key.startswith(f"{name}.{a}.")), None)
     else:
         change = hit["change"]
         name = change[2:] if change.startswith("$.") and not change.startswith("$.objects.") else key
@@ -228,7 +243,7 @@ def pick(ready, ask):
             found = re.match(words, re.sub(r"\.(objects|except)(?=\.)", "", hit["only_this"].removeprefix("$.objects.")))
             only = found[0] if found and found[0] != name else None
     said = title(name.rpartition(".")[2]) if not name.startswith("item") else title(called(seen, name))
-    if only: said = title(only[len(name)+1:]) if seen.told and not only.rpartition(".")[2].isdigit() else f"{said} {'.'.join(re.findall(r'\d+', only[len(name.split('.')[0]):]))}"
+    if only: said = address_of(town.mesh, only[len(name)+1:]) if seen.told and town else f"{said} {'.'.join(re.findall(r'\d+', only[len(name.split('.')[0]):]))}"
     return {"name": name, "title": said, "box": hit["box"], "only": only}
 
 
@@ -251,10 +266,12 @@ def nice(x):
     return next(k*ten for k in (1, 2, 2.5, 5, 10) if k*ten >= x*(1-1e-9))
 
 
-def reach(value, spec, usual):
+def reach(value, spec, usual, unit=None):
     """From where to where a slider goes. Where the schema leaves more room than anyone can aim in, it goes by the value there is."""
     lo, hi = spec.get("minimum"), spec.get("maximum")
     size = max(abs(value or 0), abs(usual or 0))
+    if unit == "°" and (lo is None or hi is None or hi-lo > 400): lo, hi = (-180, 180) if abs(value or 0) <= 180 else (min(0, value), 360)
+    elif value is None and not size and (lo is None or hi is None): return None, None, None              # nothing says how far it goes
     if lo is None or hi is None or hi-lo > 400:
         most = nice(4*size) or 1
         low, high = (-most if value is not None and value < 0 or lo is None and not size else 0), most
@@ -264,18 +281,19 @@ def reach(value, spec, usual):
     return lo, hi, step
 
 
-def words_for(key, name, spec, call):
-    """What is said about a field: by its schema, by the town, or in the call itself."""
+def words_for(key, name, spec, call, inside=False):
+    """What is said about a field: by its schema, by the town, or in the call itself. `inside` a row only what names it as a
+    field counts, since the same word may mean something else there."""
     if about := spec.get("description"): return about
     if name == "town" and key in TOLD: return TOLD[key][0]
-    if about := OBJECT.get(key, {}).get("description") or PERSON["properties"].get(key, {}).get("description"): return about
+    if not inside and (about := OBJECT.get(key, {}).get("description") or PERSON["properties"].get(key, {}).get("description")): return about
     if call:
         for line in re.split(r"(?<=[.])\s+", " ".join((inspect.getdoc(call) or "").split())):
-            if re.search(rf"\b{re.escape(key)}\b", line, re.I): return line.replace("`", "")
+            if re.search(rf"\b{re.escape(key)}\b"+(r"[\"']?\s*[=:]" if inside else ""), line, re.I): return line.replace("`", "")
     return ""
 
 
-def field(path, key, value, spec, usual, about, book):
+def field(path, key, value, spec, usual, about, book, measured=True):
     """One field as something to set, or None when it takes more than one hand can hold."""
     value = hands.plain(value)
     given, every = value if value is not None else hands.plain(usual), list(forms(spec))
@@ -294,11 +312,12 @@ def field(path, key, value, spec, usual, about, book):
         example = TOLD.get(key, (0, None))[1]
         example = example if type(example) in (int, float) else None
         if isinstance(given, float) and q.get("type") == "integer": q = {**q, "type": "number"}
-        lo, hi, step = reach(given, q, usual if type(usual) in (int, float) else example)
-        unit = "°" if key in ("fov", "heading", "roll", "azimuth", "elevation") else next((u for word, u in UNITS if word in " "+about.split(". ")[0]), None)
+        unit = "°" if key in ("fov", "heading", "roll", "azimuth", "elevation") else next((u for word, u in UNITS if measured and word in " "+about.split(". ")[0]), None)
+        lo, hi, step = reach(given, q, usual if type(usual) in (int, float) else example, unit)
+        if lo is None: return None
         return {**out, "type": "number", "low": lo, "high": hi, "step": step, "unit": unit}
     if listed and len(given) == 3 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in given):
-        return {**out, "value": list(given), "type": "place", "unit": "°" if key in ("rot", "rotation") else "m"}
+        return {**out, "value": list(given), "type": "place", "unit": "°" if key in ("rot", "rotation") else None if "share" in about else "m"}
     if isinstance(given, str) or given is None and any(q.get("type") == "string" for q in every):
         return {**out, "type": "choice", "choices": [*dict.fromkeys([*([given] if given else []), *choices])]} if choices and (given is None or len(str(given)) < 40) else {**out, "type": "text"} if given is not None else None
     if given is None and any(q.get("type") == "array" and q.get("minItems") == 3 == q.get("maxItems") for q in every) and key in ("position", "target", "aim", "to"):
@@ -328,12 +347,14 @@ def fields_of(name, given, moves, scene=False):
         found = re.search(rf"\b{re.escape(key)}\b", told)
         return found.start() if found else len(told)
     def put(tier, path, key, value, spec, usual, whose, book):
-        about = words_for(key, whose, spec, call)
+        about = words_for(key, whose, spec, call, whose != name)
+        measured = spec.get("description") or whose == "town" and key in TOLD         # what a sentence of the call measures may be something else
         if path.split(".")[0] in moves or path in moves: about = (about.rstrip()+" The shot moves this. Set here, it stays still.").strip()
         if isinstance(value, (list, tuple)) and len(value) == 2 and all(type(v) in (int, float) for v in value):
             for i, v in enumerate(value):
-                if one := field(f"{path}.{i}", key, v, {}, None, about, ()): rows.append((tier, place(key), len(rows), {**one, "title": f"{one['title']}, {('first', 'second')[i]}"}))
-        elif one := field(path, key, value, spec, usual, about, book): rows.append((tier, place(key), len(rows), one))
+                each = [*spec.get("prefixItems", ()), {}, {}][i] or spec.get("items") or {}
+                if one := field(f"{path}.{i}", key, v, each, None, about, (), measured): rows.append((tier, place(key), len(rows), {**one, "title": f"{one['title']}, {PAIRS.get(key, ('across', 'along'))[i]}"}))
+        elif one := field(path, key, value, spec, usual, about, book, measured): rows.append((tier, place(key), len(rows), one))
     for key, (usual, spec) in own.items():
         if key in ("name", "seed", "tag", "traced", "clip", "sites") and key not in given: continue
         if key == "name": continue
@@ -389,18 +410,23 @@ def fields(ready, ask):
         if whole is None:
             raise ValueError(f"Nothing here is called {name}")
         one, moves = seen.told[whole], moving(ready, seen, whole)
+        if whole == "world": one = {**one, "given": {**{k: v for k, v in getattr(seen.scene, "world", {}).items() if k in hands.takes("world")}, **one["given"]}}
         if "*" not in name and whole != name:                                 # one of many
             word = name[len(whole)+1:]
             holds = next((k for k in hands.ONES if k in hands.takes(one["call"])), None)
-            town = next((getattr(seen.scene, "towns", {}).get(k) for k in one["keys"] if k in getattr(seen.scene, "towns", {})), None)
+            town = town_of(seen, whole)
             if holds and (town is None or word in town.mesh.sites):
-                return {"name": name, "title": title(word) if town else f"{title(whole)} {word}", "fields": single(one, holds, word, town)}
+                return {"name": name, "title": address_of(town.mesh, word) if town else f"{title(whole)} {word}", "fields": single(one, holds, word, town)}
             rows = fields_of(one["call"], one["given"], moves)
             first = {"people": ("people", "bustle"), "traffic": ("traffic", "bustle", "flow")}.get(word, ())
             rows.sort(key=lambda q: first.index(q["path"]) if q["path"] in first else len(first))
             return {"name": whole, "title": title(word), "fields": rows}
         group = title(name.rstrip("*-_ ")) if "*" in name else title(called(seen, name)) if name.startswith("item") else title(name)
-        return {"name": name, "title": group, "fields": fields_of(one["call"], one["given"], moves)}
+        rows = fields_of(one["call"], one["given"], moves)
+        if "*" in name:                                                       # one place for all of them would pile them up
+            some = [q["given"] for n, q in seen.told.items() if fnmatchcase(n, name)]
+            rows = [q for q in rows if q["type"] != "place" or len({repr(hands.plain(g.get(q["path"]))) for g in some}) == 1]
+        return {"name": name, "title": group, "fields": rows}
     return json_fields(shot, name)
 
 
@@ -422,7 +448,7 @@ def single(one, holds, word, town):
             row, whole = settled(value, book_of("", "style"))
             if f := field(k, k, row.get("like"), {"type": "string"}, None, "What the house is built like.", book_of("", "style")): rows.append((0, f))
             for key, inner in props(STYLE).items():
-                if key != "like" and (f := field(f"style.{key}", key, whole.get(key), inner, None, words_for(key, "town", inner, None), book_of("", key))):
+                if key != "like" and (f := field(f"style.{key}", key, whole.get(key), inner, None, words_for(key, "town" if key in LIFE else "style", inner, None, True), book_of("", key))):
                     rows.append((0 if key in (now.get("style") or given.get("style") or {}) else 2, f))
         elif f := field(k, k, value, q, None, words_for(k, "town" if town else "", q, None), book_of("", k)): rows.append((0 if k in given else 1, f))
     return [f for _, f in sorted(rows, key=lambda q: q[0])]
@@ -456,8 +482,9 @@ def keep(ready, ask):
     from .render import render
     shot, at, _ = ready.open({**ask, "view": None})
     hand, python = ask.get("hand") or {}, isinstance(shot, Script)
-    word = re.sub(r"[^\w-]+", "-", str(ask.get("name") or Path(getattr(ready.first, "name", None) or Path(ask["take"]).name).stem)).strip("-") or "shot"
-    word = re.sub(r"-\d+$", "", word) if not ask.get("name") else word
+    kept = Path(ask.get("receipt") or Path(ask["take"])/"receipt.json")
+    known = json.loads(kept.read_text()).get("name") if kept.is_file() else None
+    word = re.sub(r"[^\w-]+", "-", str(ask.get("name") or known or Path(ask.get("scene") or ready.key[4] or "shot").stem)).strip("-") or "shot"
     ending = ".py" if python else ".json"
     file = next(f for f in (TAKES/f"{word}{'' if k == 1 else f'-{k}'}{ending}" for k in range(1, 100000)) if not f.exists())
     if python:

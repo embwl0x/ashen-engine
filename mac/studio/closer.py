@@ -127,7 +127,7 @@ class Ready:
 
     def __init__(self):
         self.key = self.shot = self.sheet = self.moves = None
-        self.draws, self.high = {}, 0
+        self.draws, self.high, self.owed = {}, 0, False
 
     def close(self):
         for draw in self.draws.values(): draw.__exit__(None, None, None)
@@ -147,14 +147,17 @@ class Ready:
             self.look, self.fps, self.shape, self.until = look, fps, shape, until
             self.key, self.hand, self.view = key, {}, None
             self.shot.data["duration"] = max(self.shot.data["duration"], until)
-        if (hand := ask.get("hand") or {}) != self.hand: self.lay(hand)
+        hand, quick = ask.get("hand") or {}, bool(ask.get("quick"))
+        if hand != self.hand or self.owed and not quick: self.lay(hand, quick)
         if (view := ask.get("view")) != self.view: self.turn(view)
         return self.shot, min(at, self.shot.data["duration"]), (w, h)
 
-    def lay(self, hand):
-        """Lay another table over the shot. The way of the camera is learned again only if the camera is what changed."""
+    def lay(self, hand, quick=False):
+        """Lay another table over the shot. The way of the camera is learned again only if the camera is what changed, and
+        while a slider still moves that is owed until the full picture."""
         old, self.hand, self.sheet, self.moves = self.hand, None, None, None
-        moved = old is None or old.get("camera") != hand.get("camera")
+        moved = self.owed or old is None or old.get("camera") != hand.get("camera")
+        self.owed, moved = moved and quick, moved and not quick
         shot = self.shot
         if isinstance(shot, Script):
             shot.data["hand"] = both(self.own, laid_out(hand))
@@ -162,7 +165,7 @@ class Ready:
             shot.sites.clear()
             shot.sites.update(kept)
             shot.pieces.clear()
-            if moved: shot.flights.clear()
+            if moved or self.owed: shot.flights.clear()
         else:
             shot = self.shot = Shot(written(self.first.written, hand)) if hand else self.first
             shot.data["duration"] = max(shot.data["duration"], self.until)
@@ -181,14 +184,14 @@ class Ready:
         self.view, self.sheet = view, None
 
     def drawing(self, size, quick=False):
-        """Whoever draws the shot at this size. A quick picture has fewer looks, all at one moment."""
+        """Whoever draws the shot at this size. A quick picture is a single look."""
         key = *size, quick
         if key not in self.draws:
             for old in [k for k in self.draws if k[2] == quick]: self.draws.pop(old).__exit__(None, None, None)
             shot = self.shot
             look = {k: v for k, v in self.look.items() if k in OPTIONS and k not in ("codec", "scale")}
             if quick:
-                look.update(subframes=4, shutter=0)
+                look.update(subframes=1, shutter=0)
             elif look.get("quality", "film") == "film":
                 look["subframes"] = max(16, look.get("subframes", 0), 48 if getattr(shot, "places", None) else 32 if getattr(shot, "soft", False) else 0)
             if getattr(shot, "has_focus", False) and not getattr(shot, "soft", False):
@@ -231,6 +234,11 @@ def main():
                         said = {"file": ask["out"]}
             except NotHere as exc:
                 said = {"no": str(exc), "here": True}
+            except FileNotFoundError as exc:
+                ready.close()
+                said = {"no": f"{Path(exc.filename or 'The scene').name} is not there. This picture needs it to be drawn again"}
+            except NotADirectoryError:
+                said = {"no": "This movie came without its scene, so there is nothing to draw again"}
             except Exception as exc:
                 if not isinstance(exc, ValueError): ready.close()              # a wrong value is taken back, and the scene stays
                 said = {"no": str(exc) or type(exc).__name__}

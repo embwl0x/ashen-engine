@@ -148,7 +148,8 @@ def describe(shot, calls, key, one, i, vertex, q, faces, near, start, towns=()):
     crowd = hasattr(one,"who") and key not in towns
     if crowd:                                          # crowd.12 is one person, for the lens and for except
         name = whole = f"{key}.{one.who[i]}"
-        if calls is not None: info["only_this"] = f'HAND["{name}"]'
+        if calls is not None and (own := next((n for n,c in calls.told.items() if c["call"]=="crowd" and key in c["keys"]), None)):
+            info["only_this"] = f'HAND["{own}.{one.who[i]}"]'
     if (part := getattr(one, "part", None)) and key!=getattr(one,"known_as",None):
         name += "."+part
     if regions := getattr(mesh, "regions", None):
