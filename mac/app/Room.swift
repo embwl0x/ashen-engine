@@ -440,6 +440,7 @@ final class Room: NSView, NSMenuItemValidation {
     func keepLooking() {
         looks.update = { [weak self] in self?.update() }
         looks.later = { [weak self] in self?.later() }
+        Writing.rests = { [weak self] in if self?.held == true { self?.proceed() } }
         looks.hush = { [weak self] in self?.hush() }
         let hourly = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in self?.lookForUpdate() }
         hourly.tolerance = 300
@@ -1271,7 +1272,6 @@ final class Room: NSView, NSMenuItemValidation {
                 Writing.end()
                 guard let self else { return }
                 if let take = self.take { self.library.look(at: take) }
-                if self.held { self.proceed() }
             }
         }
         finish()
@@ -1517,7 +1517,6 @@ final class Room: NSView, NSMenuItemValidation {
             guard bench.canKeep else { self.say("Nothing is changed at this moment"); return }
             bench.keep(as: self.looks.title.hasPrefix("Study, ") ? nil : self.looks.title) { [weak self] bench, made, why in
                 guard let self else { return }
-                if self.held { self.proceed() }
                 if let made { bench?.made = made; self.say("Kept as a new take. The old one stays") }
                 else if let bench { bench.problem = why } else { self.sorry("The new take could not be made", "\(why ?? "")\n\nWhat you changed waits where you made it.") }
             }
