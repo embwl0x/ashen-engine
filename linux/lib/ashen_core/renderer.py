@@ -2246,9 +2246,9 @@ class Renderer:
         # The first look of a picture says how bright white is while the looks are averaged, and their mean how bright it ends up.
         exposure, adapts = main[18,3], self._film and main[-1,0] and main[-6,3]>0
         if i == 0:
-            self._white = exposure*self._exposed(image) if adapts else exposure
+            self._averaged_at = exposure*self._exposed(image) if adapts else exposure
         if adapts:
-            main[18,3] = self._white
+            main[18,3] = self._averaged_at
             self.view_buffer.write(main.tobytes())
         light = image
         if "integrate" in programs:
@@ -2268,7 +2268,7 @@ class Renderer:
             image, light = self.mean, self.light
         if i + 1 < total:
             return None
-        _set(programs["post"], "averagedAt", self._white)
+        _set(programs["post"], "averagedAt", self._averaged_at)
         if adapts and light is not image:
             main[18,3] = exposure*self._exposed(light)
             self.view_buffer.write(main.tobytes())

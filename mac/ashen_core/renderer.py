@@ -156,12 +156,15 @@ def _shines(scene):
             return *(r[:, 19:20]*r[:, 24:27]).max(0, initial=0), r[:, 19].max(initial=0)
         glow = getattr(x.material, "emission", 0)
         return *(glow*np.array(x.material.linear_rgb()) if glow else (0, 0, 0)), glow
-    return lamps, glows, np.array([own(x) for x in scene.objects], float).ravel(), np.array([*np.multiply(scene.sun.color, scene.sun.power), scene.ambient, *scene.horizon, *scene.zenith], float)
+    each = [(r[:, 19:20]*r[:, 24:27]).ravel() for r in (x.records for x in scene.objects if hasattr(x, "records")) if r[:, 19].any()]
+    return (lamps, glows, np.array([own(x) for x in scene.objects], float).ravel(), np.array([*np.multiply(scene.sun.color, scene.sun.power), scene.ambient, *scene.horizon, *scene.zenith], float)), each
 
 
 def _flashes(a, b):
-    """Whether some light shines more than twice as strongly in one of two moments. Where the lights themselves differ nobody can say."""
-    return any(len(x) != len(y) or np.any(np.maximum(x, y) > 2*np.minimum(x, y)+.05) for x, y in zip(a, b))
+    """Whether some light shines more than twice as strongly in one of two moments. Where the lights themselves differ nobody can say,
+    but the copies in a swarm come and go, and then only the brightest of them counts."""
+    far = lambda x, y: np.any(np.maximum(x, y) > 2*np.minimum(x, y)+.05)
+    return any(len(x) != len(y) or far(x, y) for x, y in zip(a[0], b[0])) or any(len(x) == len(y) and far(x, y) for x, y in zip(a[1], b[1]))
 
 
 def _rays(item):
@@ -534,6 +537,7 @@ class Renderer:
     def started(self):
         """Wait until the shader is built, or say what is wrong in it."""
         with self._lock:
+            if not self._release.alive: raise RuntimeError("Renderer has been closed")
             error = ct.create_string_buffer(4096)
             if self._lib.ashen_core_started(self._handle, error, len(error)):
                 raise _failure(error)
@@ -584,6 +588,7 @@ class Renderer:
         entry = self._meshes.get(key)
         if entry is not None:
             if entry.current(self, arrays):
+                if isinstance(entry, _Posed): entry.rest.posed = ref(entry)
                 return entry
             self._lib.ashen_mesh_release(self._handle, entry.handle)
             del self._meshes[key]
@@ -593,13 +598,14 @@ class Renderer:
         entry.watch = ref(mesh, lambda _: gone.append((key, entry_ref())))
         entry_ref = ref(entry)
         self._meshes[key] = entry
+        if isinstance(entry, _Posed): entry.rest.posed = entry_ref
         return entry
 
     def bent(self, rest):
         """Points and normals of a body as the last picture had it, bent by its bones, in the order it has at rest."""
         with self._lock:
             up = self._meshes.get(id(rest))
-            one = next((e for e in self._meshes.values() if isinstance(e, _Posed) and e.rest is up), None) if up else None
+            one = getattr(up, "posed", lambda: None)()
             if one is None: raise ValueError("No picture of this body has been drawn yet")
             out = np.empty((2, up.count, 3), "f4")
             self._lib.ashen_mesh_read(one.handle, out.ctypes.data)

@@ -903,6 +903,7 @@ class Script:
         if focus:
             want, chosen = focus
             if chosen or "focus" not in self.fields:
+                self.lent = not chosen
                 self.data["focus"] = "auto" if want is True else want
                 self.soft = self.has_focus = bool(want)
         return self
@@ -1126,7 +1127,8 @@ class Script:
                 if stage.scene.actions:
                     from .pieces import apply
                     apply(self,stage.scene,stage.view)
-                if "focus" in self.data and not self.data.get("look"):
+                own = stage.sharp or getattr(stage.scene, "focus_m", None) is not None
+                if "focus" in self.data and not self.data.get("look") and not (own and getattr(self, "lent", False)):
                     stage.camera(**vars(stage.view), focus=self.data["focus"])
                 stage.focused()
         except Exception as problem:
