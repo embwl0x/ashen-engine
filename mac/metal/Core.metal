@@ -545,25 +545,30 @@ inline float3 blade(float3 f) {
     }
     if (depth==2) {
         // A shoot is about nine leaves long and three broad. Four sheets of them lie over each other, each leaf turned
-        // out from the wood, fewer toward the rim.
+        // out from the wood, fewer toward the rim. A whole clump of shoots, from afar, is as broad as it is long, and each
+        // draws its lots from a number of its own above 8.
+        float lot = floor(y*.125f);
+        y -= 8.f*lot;
+        float2 many = lot>0.f ? float2(4.5f,9.f) : float2(1.45f,9.f);
         float3 best = float3(0.f,0.f,-1.f);
         for (int k=0; k<4; ++k) {
             float lean = float(k)*1.7f+.4f;
-            float2 q = float2(1.45f*x,9.f*y)+float2(3.7f*float(k),5.3f*float(k));
+            float2 q = many*float2(x,y)+float2(3.7f*float(k),5.3f*float(k));
             q = float2(cos(lean)*q.x-sin(lean)*q.y,sin(lean)*q.x+cos(lean)*q.y);
             float2 cell = floor(q), at = q-cell-.5f;
-            float pick = fract(sin(dot(cell,float2(12.99f,78.23f))+float(k))*437.58f), other = fract(pick*57.31f);
+            float pick = fract(sin(dot(cell,float2(12.99f,78.23f))+float(k)+5.7f*lot)*437.58f), other = fract(pick*57.31f);
             // Where the leaf is on the shoot decides whether it is there and which way it points.
             float2 mid = cell+.5f;
             mid = float2(cos(lean)*mid.x+sin(lean)*mid.y,cos(lean)*mid.y-sin(lean)*mid.x)-float2(3.7f*float(k),5.3f*float(k));
-            float rim = mid.x*mid.x*.55f+(mid.y*.111f-.47f)*(mid.y*.111f-.47f)*3.9f;
-            if (pick>1.25f-1.2f*rim*rim) continue;
+            mid /= many;
+            float rim = mid.x*mid.x*1.156f+(mid.y-.47f)*(mid.y-.47f)*3.9f;
+            if (pick>(lot>0.f ? .74f-1.1f*rim*rim : 1.25f-1.2f*rim*rim)) continue;
             float turn = (mid.x>0.f ? -1.f : 1.f)*(.1f+1.9f*other)+lean;
             float2 l = float2(cos(turn)*at.x+sin(turn)*at.y,cos(turn)*at.y-sin(turn)*at.x);
             float t = l.y+.5f, over = l.x/(.36f+.06f*other);
             if (t<=0.f || t>=1.f) continue;
             float inside = leafSpan(code,t,over)-abs(over);
-            if (inside>0.f) return float3(over,t,inside);
+            if (inside>0.f) return float3(over,lot>0.f ? other : t,inside);
         }
         return best;
     }
@@ -584,7 +589,7 @@ inline float3 breeze(float3 p, float rise, float2 wind, float time, float3 f) {
     float crown = sin(dot(p.xy,float2(.28f,.17f))-1.7f*time);
     float limb = sin(dot(p,float3(.92f,.41f,1.4f))-3.4f*time);
     float sail = rise*rise*(.027f+.018f*crown+.006f*limb);
-    if (f.z<.25f) sail += .0014f*rise*f.y*sin(dot(p,float3(7,9,6))+10.f*time);
+    if (f.z<.25f) sail += .0014f*rise*min(f.y,1.f)*sin(dot(p,float3(7,9,6))+10.f*time);
     return float3(sail*wind/(3.f+length(wind)),0.f);
 }
 // END LEAVES
@@ -4502,6 +4507,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
                 float grain = bed(in.local*89.f,footprint*89.f)+.62f*bed(in.local*401.f,footprint*401.f);
                 float fleck = bed(in.local*16.f,footprint*16.f);
                 base *= (.65f+.32f*t+.15f*x+.11f*clamp(leaf.x,-1.f,1.f)+.37f*grain+.45f*fleck);
+                if (in.finish.y>7.9f && ((leafCode(in.finish.z)>>17)&3)==2) base *= .42f+1.1f*t;   // here t is the lot of the leaf
                 base += float3(.082f,.075f,.017f)*(rib+.53f*net)*fine;
                 float turn = sin(5.f*leaf.y+2.f*leaf.x);
                 n = normalize(n+.18f*fine*float3(turn,-turn,.2f));

@@ -221,7 +221,7 @@ def grown(rule):
         coat[:,:,:,4] = along[:,:,None]
         coat[:,:,:,5] = 32+wood_id
 
-    def cards(p,a,b,tint,shape,level,depth=0,to=wood):
+    def cards(p,a,b,tint,shape,level,depth=0,to=wood,clumps=False):
         if shape=="none" or not len(p): return
         if isinstance(shape,dict): level,shape = {**level,**shape},shape.get("like","round")
         outline = level.get("outline")
@@ -243,6 +243,9 @@ def grown(rule):
         if depth==3:
             f = np.tile(f,(len(p),1,1))
             f[:,:,1] += 2*np.arange(len(p))[:,None]
+        if clumps:
+            f = np.tile(f,(len(p),1,1))
+            f[:,:,1] += 8*(1+np.arange(len(p))%5)[:,None]
         add(q,n[:,None]+level.get("fold",.38)*norm(q-(p+.39*a)[:,None]),tint,[0,1,2,1,3,2],f,to)
 
     def feathers(path,size,tint,shape,level):
@@ -476,7 +479,7 @@ def grown(rule):
                     # No two clumps are alike, and those below leave the trunk to be seen.
                     size_ = np.random.default_rng(seed+7).uniform(.62,1.12,(len(centre),1))*np.clip(1+.7*face[:,2:],.5,1)
                     arm = arm*size_
-                    cards(centre-(.5+.12*np.minimum(0,face[:,2:]))*arm,arm,across*.76*breadth*size_,w@dye[k]*(1+.22*face[:,2:]),organ,level,drawn,distant)
+                    cards(centre-(.5+.12*np.minimum(0,face[:,2:]))*arm,arm,across*.76*breadth*size_,w@dye[k]*(.72+.3*face[:,2:]),organ,level,drawn,distant,True)
                 elif shoots:
                     # Each fan spans the shoots in one height band, including their overhang.
                     bunches = np.array_split(k[np.argsort(tip[k,2])],max(1,round(len(k)**.34)))
