@@ -2912,15 +2912,20 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
 #endif
                      ) {
     float wet = saturate((-in.finish.z-11.45f)/.35f);
-    float3 T = normalize(in.normal);
+    float3 T = normalize(in.normal), start = p, N = float3(0.f); const bool body = in.finish.z < -12.2f;
     // The body of the hair shows overlapping locks along the way it lies, and every piece the fibres in it.
     {
         const float3 px = dfdx(p), py = dfdy(p), rx = dfdx(in.local), ry = dfdy(in.local);
         const float foot = max(length(rx),length(ry))/sqrt(max(1.f,view.shutter.w));
         float2 at = float2(in.finish.y,dot(in.local,float3(1.f))*.4f)*1000.f; float die = 0.f, deep = 1.f;
-        if (in.finish.z < -12.2f) {
+        if (body) {
             const float a = dot(px,px), b = dot(px,py), c = dot(py,py), u = dot(T,px), w = dot(T,py), det = max(a*c-b*b,1e-30f);
             const float3 lie = normalize(rx*((c*u-b*w)/det)+ry*((a*w-b*u)/det)+1e-9f), up = normalize(cross(rx,ry)+1e-20f), side = cross(up,lie);
+            // Its own shape is that of a head, which is smoother than its triangles.
+            const float3 away = normalize(in.local-float3(0.f,.012f,clamp(in.local.z,1.45f,1.61f)));
+            const float ru = dot(away,rx), rw = dot(away,ry), ra = dot(rx,rx), rb = dot(rx,ry), rc = dot(ry,ry), rd = max(ra*rc-rb*rb,1e-30f);
+            float3 out = normalize(cross(px,py)+1e-20f); if (dot(out,v) < 0.f) out = -out;
+            N = normalize(px*((rc*ru-rb*rw)/rd)+py*((ra*rw-rb*ru)/rd)+out*(abs(dot(away,up))+.35f)); start += out*.006f;
             const float size = .016f; const float3 q = in.local/size, low = floor(q-.5f);
             float best = -9.f, off = 0.f;
             for (uint i=0u; i<8u; ++i) {
@@ -2936,8 +2941,8 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
             base *= mix(.8f,deep,shown);
             T = normalize(T+shown*.42f*(die-.5f)*normalize(cross(T,v)+1e-6f));
         }
-        const float fine = 1.f-smoothstep(.15f,.6f,foot*1000.f), broad = 1.f-smoothstep(.5f,2.f,foot*1000.f);
-        base *= 1.f+fine*.9f*(coreGrain(float3(at.x*4.5f,at.y,die*31.f))-.5f)+broad*.6f*(coreGrain(float3(at.x*1.3f,at.y,die*17.f+5.f))-.5f);
+        const float fine = 1.f-smoothstep(.05f,.2f,foot*1000.f), broad = 1.f-smoothstep(.5f,1.8f,foot*1000.f);
+        base *= 1.f+fine*.9f*(coreGrain(float3(at.x*4.5f,at.y,die*31.f))-.5f)+broad*.6f*(coreGrain(float3(at.x*.55f,at.y*.5f,die*17.f+5.f))-.5f);
     }
     float rough = .34f-.106f*wet, shift = .045f; const float3 B = float3(rough*rough,rough*rough*.5f,rough*rough*2.f)+.02f;
     float3 c = clamp(base,float3(.002f),float3(.96f)), all = c*fill*.55f; float sv = dot(T,v); float3 facing = normalize(v-T*sv);
@@ -2945,10 +2950,11 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
     for (int k=0; k<looks; ++k) {
         float4 dice = lampDice(in.position.xy,k,looks,view);
 #if ASHEN_RT
-        Arrival a = arriving(p,facing,2.f,dice,view,sceneAS,mesh);
+        Arrival a = arriving(start,facing,2.f,dice,view,sceneAS,mesh);
 #else
-        Arrival a = arriving(p,facing,2.f,dice,view); a.light *= mix(.25f*smoothstep(-.5f,0.f,dot(v,a.direction)),1.f,emitter); // little of what a lock lets through goes straight on
+        Arrival a = arriving(start,facing,2.f,dice,view); a.light *= mix(.25f*smoothstep(-.5f,0.f,dot(v,a.direction)),1.f,emitter); // little of what a lock lets through goes straight on
 #endif
+        if (body) a.light *= saturate((dot(N,a.direction)+.4f)/1.2f);
         float3 l = a.direction; float sl = dot(T,l), vl = dot(v,l), cd = cos(.5f*abs(asin(clamp(sv,-1.f,1.f))-asin(clamp(sl,-1.f,1.f))));
         float3 lp = l-sl*T, vp = v-sv*T; float cp = dot(lp,vp)*rsqrt(dot(lp,lp)*dot(vp,vp)+1e-4f), ch = sqrt(saturate(.5f+.5f*cp)), m = sl+sv;
         // Reflection at the cuticle is white. Only the paths through the fibre take its dye.

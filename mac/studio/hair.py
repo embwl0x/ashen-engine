@@ -557,6 +557,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
             run = long[:,None,None]*u
             bend = np.minimum(.31+1.15*top[:,None,None],run/8.8)
             lift = puff*(.48+.69*top[:,None,None])*(1-np.exp(-.54*run))*(1-.82*bool(rows))
+            if not clay: lift = lift*(.4+.6*smooth_(0,5,line(root-o,h)))[:,None,None]
             path = root[:,None]+way[:,None]*8.8*np.sin(bend)+out[:,None]*(lift-8.8*(1-np.cos(bend)))
             drop = smooth_(3,15,run)
             path[:,:,2] -= (np.maximum(0,run-8.8*bend)+drop*top[:,None,None]*5)[:,:,0]
@@ -565,6 +566,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
             X += np.sign(X)*smooth_(-1,-7,Y)*smooth_(7,2,Z)*np.maximum(0,7-abs(X))*drop[:,:,0]
             Y += np.sign(Y)*smooth_(-10,-16,Z)*np.maximum(0,10-abs(Y))
             Y -= np.exp(-((Y+1.7)/1.5)**2-((Z-1)/2.3)**2)*smooth_(0,2,run[:,:,0])*.68
+            if not clay: Y += .5*np.maximum(0,1.5-Y)*smooth_(-1,-9,Z)          # what is long falls behind the jaw
             path = xyz(X,Y,Z)+o
             path += coil*(root[:,None]+out[:,None]*run-path)
             if rows:
@@ -632,7 +634,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
         far,near = tree.query(mesh[0],k=3,workers=hands())
         e = line(mesh[0]-o,h)
         full = np.minimum(np.broadcast_to(np.ravel(span),(guides,) if np.size(span)>1 else (1,)).repeat(1 if np.size(span)>1 else guides)[near].mean(1)*.3,.35+.4*volume)
-        thick = np.where(aside(mesh[0]-o)&(e>-1.2),full*smooth_(-.2,2.4,e)*(1-.6*rope)-.1,-.6)
+        thick = np.where(aside(mesh[0]-o)&(e>-1.2),full*smooth_(-.3,1.7,e)*(1-.6*rope)-.1,-.6)
         p,t,feel,share = mass(mesh,spine,size,thick,(.5,.72,1.1,1.6)[j])
         _,g = feel(p)
         along = norm(np.gradient(spine,axis=1)).reshape(-1,3)
