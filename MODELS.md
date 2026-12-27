@@ -138,6 +138,7 @@ What stays here:
 - Light inside skin, pores, the shine of hair, brushed lines on metal and your own Metal shaders. Other programs draw the plain surface.
 - The sun, the sky, lamps, sparks, smoke, dust and spray.
 - A `person` from a JSON scene comes along in its opening pose, including an [animal](CHARACTERS.md#other-joints) made with `person.rig`. Measured people, crowds, water, reeds and a place from a picture also keep their opening pose. A sculpture made with `--start person` has bones and walks.
+- A building comes with its signs and a car with its glass and wheels, which do not roll there. The plants, lamps, cars and people that fill a town or a landscape in many copies stay here.
 - A material that changes during a scene keeps how it starts, and a camera that zooms keeps its first zoom.
 - A `.usdz` has no face shapes and no cameras. A scene where only the camera moves keeps still there. Glass is only see-through there.
 - The move `turn`, which only changes the way a figure faces.

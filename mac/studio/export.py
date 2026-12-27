@@ -452,7 +452,7 @@ class Out:
                 self.say(f"{key} is a place from a picture. It comes along as it stands at the start.")
                 if shot.places[key].reading.get("flow"): self.say(f"The light that runs along the streaks of {key} is Ashen's own.")
             else:
-                parts = belongings(shot, key, first, seen, k, grow[0]); code = tuple((id(one.mesh), one.material, None if way is None else way.tobytes()) for one, way in parts)
+                parts, many = belongings(shot, key, first, seen, k, grow[0]); code = tuple((id(one.mesh), one.material, None if way is None else way.tobytes()) for one, way in parts)
                 if code not in meshes:
                     pieces, shells = [], []
                     for one, way in parts:
@@ -463,6 +463,8 @@ class Out:
                     if shells: pieces.insert(0, small(stage, fewer(shells, self.asked or (FULL if shape == "person" else WANT)), key))
                     meshes[code] = stage.put(key, pieces)
                 stage.nodes[node].mesh = meshes[code]; self.whole += sum(len(q.f) for q in stage.meshes[meshes[code]][1])
+                if many: self.say(f"Around {key} Ashen sets {many:,} smaller things in many copies, such as plants, lamps, cars or people. They stay here.")
+                if shape == "car" and np.ptp(move, axis=0).max() > .01: self.say(f"The wheels of {key} turn as it drives only in Ashen.")
                 if shape == "picture" and Path(item["picture"]).suffix.lower() in MOVIES: self.say(f"{key} plays a movie. It keeps the picture it starts with.")
                 if any(q.get("glow", 0) != item.get("glow", 0) for q in there): self.say(f"The glow of {key} changes during the scene. It keeps how it starts.")
                 if shape in ("person", "measured"): self.say(f"{key} is a person Ashen draws anew for every picture. It comes along as it stands at the start. A sculpture made with --start person has bones and walks.")
@@ -515,14 +517,27 @@ class Out:
 
 
 def belongings(shot, key, first, seen, k, grow):
-    """What is drawn for a thing, with how it lies in the frame of the thing, or None where it is that frame. Somebody who acts is drawn where the deed takes them."""
+    """All that is drawn for a thing, such as a building with its signs or a car with its glass and wheels, each with how it lies in the
+    frame of the thing, or None where it is that frame. Then how many more there are in swarms of many copies."""
     from .ways import frames
     R, T = frames(shot.data, key, first); item = first["objects"][key]; own = seen[k]; which = int(getattr(own, "rows", (0,))[0]) if hasattr(own, "records") else 0      # copies are cut as finely as they are seen, and this one is there with all its parts
-    turn = R[which] @ (rotate(*item.get("rotation", ()))*np.asarray(grow, float)); at = R[which] @ np.asarray(item.get("position", (0, 0, 0)), float)+T[which]; parts = []
-    for one in (own,):
-        place = np.c_[one.transform, one.position] if not hasattr(one, "records") else one.records[0, :12].reshape(3, 4).astype(float)
+    turn = R[which] @ (rotate(*item.get("rotation", ()))*np.asarray(grow, float)); at = R[which] @ np.asarray(item.get("position", (0, 0, 0)), float)+T[which]; parts, many = [], 0
+    for one in (own, *seen[len(first["objects"]):]):
+        name = str(getattr(one, "owner", None))
+        if one is not own and name != key:
+            if name.startswith(key+".") and name not in first["objects"]: many += len(getattr(one, "records", (0,)))
+            continue
+        rows = getattr(one, "records", None); row = 0
+        if rows is not None and one is not own:
+            ids = getattr(one, "ids", None); row = which
+            if item["shape"] == "car":
+                if which not in ids: continue
+                row = int(np.flatnonzero(ids == which)[0])
+            elif ids is not None or hasattr(one, "who") or len(rows) != len(R): many += len(rows); continue
+        if ".steam" in (getattr(one, "known_as", None) or ""): many += 1; continue
+        place = np.c_[one.transform, one.position] if rows is None else rows[row, :12].reshape(3, 4).astype(float)
         way = np.linalg.solve(turn, np.c_[place[:, :3], place[:, 3]-at]); parts.append((one, None if np.abs(way-np.eye(3, 4)).max() < 1e-4 else way.round(6)))
-    return parts
+    return parts, many
 
 
 def lying(mesh, way):
