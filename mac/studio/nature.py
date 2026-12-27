@@ -784,7 +784,7 @@ def seen(scene, camera):
                 w_lim = max(r0 * lip_r * 1.35, 1.2)
                 f_lim = max(fl * math.sqrt(max(H, .5) * .204) + 3.2, 2.5)
                 l_cands = []
-                l_sig = [float(x0), float(y0), float(z0), float(H), float(w_lim), float(f_lim)]
+                l_sig = [float(x0), float(y0), float(z0), float(H), float(w_lim), float(f_lim), *fwd.tolist()]
                 for obj in scene.objects:
                     if getattr(obj, "unseen", False) or getattr(obj, "_nature_tag", None) in ("water", "snowcap") or hasattr(obj, "records"):
                         continue
