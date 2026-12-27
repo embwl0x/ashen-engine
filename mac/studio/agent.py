@@ -32,7 +32,7 @@ from .notice import look, seen
 from .quality import PRESETS, CODECS, OPTIONS, feature_report
 from .render import ROOT, TAKES, SIZE, dimensions, render
 from .scene import Shot, framing, reframe
-from .schema import SCENE, SHAPES, OBJECT, WAY, PERSON, PERFORMANCE, POINT, Problem, moving, array, choice, number, record, validate
+from .schema import SCENE, SHAPES, OBJECT, WAY, PERSON, PERFORMANCE, POINT, Problem, moving, published, array, choice, number, record, validate
 from .update import again, changed, notice, use
 
 STORE = TAKES/"scenes"
@@ -129,7 +129,7 @@ GUIDE = {
     "animate": {"tracks": {"camera.eye": [[0,[1,-8,3]], [4,[-2,-5,1]]]}},
     "ways": "A key can say how it gets there. Orbit: {\"camera.eye\": [[8,{\"around\":[0,0,1]}]]}. Go with something: {\"camera.target\": [[8,{\"follow\":\"hero\"}]]}. Fly a path: [6,{\"along\":[[4,0,1],[4,9,2]],\"curve\":true}]. See describe way.",
     "copies": "Say a thing once: \"copies\": {\"count\":7,\"step\":[0,3.4,0]} for a row, around for a ring, along for a path, a list for a grid. A group is an object with objects in it. \"except\": {\"3\": {\"material\":\"red\"}} changes one copy, a track objects.NAME.3.position moves it. See describe object copies.",
-    "patch": {"objects": {"orb": {"position": [0,0,1.5]}}, "tracks": {"camera.eye": {"4": [-2,-5,2]}}},
+    "patch": {"objects": {"orb": {"position": [0,0,1.5]}}, "tracks": {"camera.eye": [[0,[1,-7,2.1]], [4,[-2,-5,2]]]}},
     "bounds": "Boxes are normalized left/top/right/bottom, 0..1 is on screen. inspect also gives seen, how much of each object shows and what hides it. validate, inspect, preview and board answer with found when a viewer would notice something, such as a hidden face. No found means nothing stood out.",
     "quality": "Sizes draft, hd, full or 4k. Film is the default at every size, for boards and previews too. Standard is the faster single pass. Quick for MetalFX ray drafts, cinema for native GI + HDR (4 subframes), master for 8. Set dry_run=true to plan. On preview and board it also builds the moments, so an error shows without a picture.",
     "geometry": "Automatic smooth curves and bevels on Studio primitives. Choose geometry=original for facets. Check receipt.geometry for refinement and budget limits.",
@@ -412,7 +412,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
         guide = backend.guide(GUIDE) if backend else GUIDE
         return {**guide, "scene": dict(load("start"),light=dict(time=16.5,clouds=.3,reflection_z=0))}
     if action == "schema":
-        return {"schema": SCENE, "point": POINT, "tracks": moving()}
+        return {"schema": published(SCENE), "point": POINT, "tracks": moving()}
     args = dict(params)
     if script:
         shot = Script(script)
@@ -636,15 +636,62 @@ def offered(backend):
     return {k: v for k, v in ACTIONS.items() if not backend or k not in ("bring", "sculpt") and (backend.films or k != "film")}
 
 
+def members(spec):
+    # Groups hold scene objects. The validator checks them as it lays out the group.
+    return SECTIONS["object"] if spec is OBJECT["objects"] else spec.get("additionalProperties")
+
+
 def within(spec, word):
-    """What a word stands for inside a schema, with the record that holds it. An object, a view or a place in a list goes by any name."""
+    """Follow a field through every possible row, including rows in lists."""
     if word in spec.get("properties", {}):
-        return spec, spec["properties"][word]
-    if inner := spec.get("additionalProperties"):
-        return spec, inner
+        yield spec, spec["properties"][word]
+    elif inner := members(spec):
+        yield spec, inner
     if "items" in spec:
-        return (spec, spec["items"]) if word.isdigit() else within(spec["items"], word)
-    return next((q for one in spec.get("anyOf", ()) if (q := within(one, word))), None)
+        if word.isdecimal():
+            prefix = spec.get("prefixItems", ())
+            yield spec, prefix[int(word)] if prefix and int(word)<len(prefix) else spec["items"]
+        else:
+            yield from within(spec["items"], word)
+    for one in spec.get("anyOf", ()):
+        yield from within(one, word)
+
+
+def outline(spec, path):
+    """One level of fields, keeping ranges and choices at the leaves."""
+    fields = {}
+    def shallow(q):
+        fields.update(q.get("properties", {}))
+        out = {k:v for k,v in q.items() if k not in ("properties","additionalProperties","anyOf","items","prefixItems")}
+        for key in ("anyOf","prefixItems"):
+            if key in q:
+                out[key] = [shallow(v) for v in q[key]]
+        if "items" in q:
+            out["items"] = shallow(q["items"])
+        if members(q):
+            key = "0" if q.get("propertyNames",{}).get("pattern","").startswith(r"^\d") else "ID"
+            out["values"] = f"describe {path}.{key}"
+        return out
+    result = {"schema":shallow(spec)}
+    if fields:
+        result.update(fields=list(fields),more="describe "+path+".FIELD")
+    return result
+
+
+def lookup(spec, name, rest):
+    path = name
+    for word in rest:
+        found = list(within(spec, word))
+        if not found:
+            if not (known := props(spec)):
+                return
+            close = get_close_matches(word, known, 3, .6)
+            raise Problem("field", f"No field {word} in {path}. "+("Try "+", ".join(close) if close else "It has "+", ".join(known)))
+        branches = list({id(q):q for _,q in found}.values())
+        spec = branches[0] if len(branches)==1 else {"anyOf":branches}
+        path += "."+word
+    required = all(word in holder.get("required",()) for holder,_ in found)
+    return {"field":word,"required":required,**outline(spec,path)}
 
 
 def answer(text, *, backend=None):
@@ -666,6 +713,18 @@ def answer(text, *, backend=None):
         if word in SHAPES: return {"note":missing(word), **recipe(word)}
         raise Problem("name",missing(word))
     from .grow import KINDS, GROUNDS, SEASONS
+    from .schema import ACTS, CHANGE, TOLD, CITY, SAID
+    # A dotted path asks for fields. A space can select a preset or a shape recipe.
+    if re.fullmatch(r"[\w-]+(?:\.[\w-]+)+",text):
+        name,*rest = text.split(".")
+        spec = SECTIONS.get(name) or SCENE["properties"].get(name) or OBJECT.get(name)
+        if name=="city": spec = record(CITY)
+        if name=="volume": spec = SCENE["properties"]["volumes"]["additionalProperties"]
+        if spec and next(within(spec, rest[0]),None) and (result := lookup(spec,name,rest)):
+            if len(rest)==1 and (name=="town" and rest[0] in TOLD or name=="city" and rest[0] in SAID):
+                result.update(ask(text))
+            return result
+
     from .land import LANDS
     from .matter import ROWS,resolve
     name = text.replace("."," ").removeprefix("material ").removeprefix("made ")
@@ -674,36 +733,35 @@ def answer(text, *, backend=None):
     for field,rows in (("land",LANDS),("plant",KINDS),("ground",GROUNDS),("season",SEASONS)):
         word = text.removeprefix(field+" ").removeprefix(field+".").replace("_"," ")
         if word in rows:
-            return {"row":rows[word],"python":f"s.{field}({rows[word]!r})"}
+            result = {"row":rows[word],"python":f"s.{field}({rows[word]!r})"}
+            if word==text:
+                from .cast.people import WHO
+                if word in WHO:
+                    return {"who":WHO[word], "use":field, **result, "more":f"describe who {word} or describe {field} {word}"}
+            return result
     from .motor import MOTORS
     word = text.removeprefix("car ").removeprefix("car.")
     if word in MOTORS and text != "car":
         from .schema import VEHICLE
-        return {"row":MOTORS[word],"python":f's.car(kind={{"like":"{word}","height":{round(MOTORS[word]["height"]*.93,2)}}})',"schema":VEHICLE}
+        return {"row":MOTORS[word],"python":f's.car(kind={{"like":"{word}","height":{round(MOTORS[word]["height"]*.93,2)}}})',**outline(VEHICLE,"object.kind")}
     from .schema import SKIES, WORLDS, CLOUDS, LIGHT
-    if text=="world": return {**recipe("world"),"schema":SCENE["properties"]["world"]}
+    if text=="world": return {**recipe("world"),**outline(SCENE["properties"]["world"],"world")}
     label = text.lower().removeprefix("world ").removeprefix("world.")
     if label in WORLDS and (text.startswith(("world ","world.")) or label not in SKIES):
-        from .scene import world
-        settings = world(label)
+        settings = WORLDS[label]
         return {"row":settings,"python":f"s.world({settings!r})"}
     row = text.replace("."," ").removeprefix("sky ").removeprefix("light ")
     if row in SKIES: return {"light":SKIES[row]}
-    if row in ("cloud","clouds"): return {"clouds":CLOUDS,"schema":LIGHT["clouds"]}
+    if row in ("cloud","clouds"): return {"clouds":CLOUDS,**outline(LIGHT["clouds"],"light.clouds")}
     cloud = row.removeprefix("clouds ").removeprefix("cloud ")
     if cloud in CLOUDS: return {"clouds":CLOUDS[cloud]}
-    if text=="sky": return {"skies":SKIES,"schema":SCENE["properties"]["light"]}
+    if text=="sky": return {"skies":SKIES,**outline(SCENE["properties"]["light"],"light")}
     if text in ("made","wear","top"):
         text = "material."+text
     words = text.split()
     name, *rest = text.replace(" ",".").split(".") if len(words) in (1,2) else [""]
     if not rest and name not in SECTIONS and name not in ACTIONS and name in (*SHAPES,*methods()):
         return recipe(name)
-    if name=="crowd" and rest:
-        from .schema import ACTS,CHANGE
-        if rest[0] in ("do","except"):
-            return {"path":"objects.ID."+rest[0],"schema":ACTS if rest[0]=="do" else CHANGE}
-        name = "object"
     if name in ("render","score","sound") and len(rest)==1 and rest[0] in SOUND_FLAGS:
         return SOUND_FLAGS[rest[0]]
     if name in ("object","shape") and len(rest)==1:
@@ -718,30 +776,23 @@ def answer(text, *, backend=None):
             raise Problem("shape", "Choose "+", ".join(SHAPES))
     if name in SECTIONS or name in ACTIONS:
         fields = SECTIONS[name] if name in SECTIONS else inputs(name, backend=backend)
+    elif name=="crowd" and rest:
+        fields = record({**OBJECT, "do":ACTS, "except":{**OBJECT["except"],"additionalProperties":CHANGE}})
     elif rest and name in ("volume", "water", "weather") and "row" in (got := ask(text)):
         return got
     elif rest and name in SCENE["properties"]:                            # a field by its path in a scene, such as views.detail.focus
-        fields, rest = SCENE, [name,*rest]
+        fields = SCENE["properties"][name]
     else:
         return ask(text)
     if not rest:
         if name=="person":
-            return {"path":"objects.ID.person", "schema":fields,"animatable":list(PERFORMANCE)}
+            return {"path":"objects.ID.person", **outline(fields,name),"animatable":list(PERFORMANCE)}
         if name in SECTIONS:
             about = {"about":"One shot in the list of a film, see FILMS.md. For a Python shot use describe s"} if name=="shot" else {}
-            return {"section":name,**about,"schema":fields}
-        return {"description":ACTIONS[name][0],
-                "schema":{**fields, **record({"action":choice(name), **fields["properties"]},
-                                "action", *fields["required"])}}
-    holder, at = None, fields
-    for k, word in enumerate(rest):
-        if not (found := within(at, word)):
-            if not (known := props(at)):
-                return ask(text)
-            close = get_close_matches(word, known, 3, .6)
-            raise Problem("field", f"No field {word} in {'.'.join((name, *rest[:k]))}. "+("Try "+", ".join(close) if close else "It has "+", ".join(known)))
-        holder, at = found
-    return {"field":rest[-1],"required":rest[-1] in (*holder.get("required",()), *holder.get("oneOf",[holder])[-1].get("required",())),"schema":at}
+            return {"section":name,**about,**outline(fields,name)}
+        action = record({"action":choice(name), **fields["properties"]},"action", *fields["required"])
+        return {"description":ACTIONS[name][0],**outline({**fields, **action},name)}
+    return lookup(fields,name,rest) or ask(text)
 
 
 def direct_request(argv, *, backend=None):
