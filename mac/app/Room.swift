@@ -171,11 +171,24 @@ final class Room: NSView, NSMenuItemValidation {
 
     // The folder.
 
-    func open(_ folder: String?) {
-        guard let folder else { empty(true); search(); return }
+    /// Begin with the Ashen the person chose and with the folder that is watched, when that is another one.
+    func open(watching folder: String?) {
+        looks.folder = Folder.engine
+        if looks.folder == nil { empty(true); search() }
+        if let folder = folder ?? looks.folder { follow(folder) } else { Folder.watched = nil }
+    }
+
+    /// The person says that this is their Ashen. Its engine is the one that runs from now on.
+    private func use(_ folder: String) {
         let home = Folder.main(of: folder)
-        Folder.last = home
+        Folder.chosen = home
         looks.folder = home
+        follow(folder)
+    }
+
+    /// Show what is made in an Ashen folder.
+    private func follow(_ folder: String) {
+        Folder.watched = Folder.main(of: folder)
         leaveBench()
         on = .nothing; take = nil; following = true
         library.open(folder)
@@ -185,11 +198,13 @@ final class Room: NSView, NSMenuItemValidation {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true; panel.canChooseFiles = false
         panel.prompt = "Watch"
-        panel.message = "Choose the folder where Ashen lives. It is the one with run.sh in it."
+        panel.message = "Choose the folder where Ashen lives. It is the one with run.sh in it. The app works with the engine in it from then on."
         panel.beginSheetModal(for: window!) { [weak self] answer in
             guard answer == .OK, let path = panel.url?.path else { return }
             guard let self, Folder.isEngine(path) else { self?.say("That folder has no Ashen in it"); return }
-            if self.looks.folder == nil, Engine.packed != nil, let one = Engine.there(path) { self.found([one]+self.looks.here.filter { $0.folder != one.folder }) } else { self.stage.clear(); self.open(path) }
+            if self.looks.folder == nil, Engine.packed != nil, let one = Engine.there(path), !Engine.isCurrent(one.folder) {
+                self.looks.here = [one]+self.looks.here.filter { $0.folder != one.folder }
+            } else { self.stage.clear(); self.use(path) }
         }
     }
 
@@ -209,7 +224,7 @@ final class Room: NSView, NSMenuItemValidation {
     /// ⌘O shows what is here and in the folders somebody opened. A second time it asks the Mac.
     @objc func showDrawer() {
         guard looks.step == nil else { return }
-        guard opening == nil, looks.folder != nil else { chooseFile(); return }
+        guard opening == nil, Folder.watched != nil else { chooseFile(); return }
         unpoint()
         if looks.playing { playPause() }
         drawer.set(works, aside)
@@ -247,7 +262,7 @@ final class Room: NSView, NSMenuItemValidation {
             guard let self, mine == self.opened else { return }
             switch what {
             case .gone: self.say("That is not there any more")
-            case .engine: self.stage.clear(); self.open(path)
+            case .engine: self.stage.clear(); self.follow(path)
             case .undrawn: self.say("This film has not been drawn yet. Ask your agent for it")
             case .nothing: self.say("Ashen cannot open that")
             case .scene: self.closeDrawer(); self.draw(scene: path)
@@ -315,22 +330,18 @@ final class Room: NSView, NSMenuItemValidation {
             DispatchQueue.main.async { [self] in
                 looks.looking = false
                 guard looks.folder == nil, !looks.settling else { return }
-                found(here)
+                looks.here = here
             }
         }
     }
 
-    /// The first one is used at once when there is nothing to bring. Otherwise the person decides.
-    private func found(_ here: [Engine.Here]) {
-        if let one = here.first, Engine.isOurs(one.folder), !Engine.isBehind(one.folder) { open(one.folder) } else { looks.here = here }
-    }
-
     /// Use an Ashen that is here already, and first bring it up to date.
     private func adopt(_ folder: String) {
+        if Engine.isCurrent(folder) { use(folder); return }
         looks.step = .engine
         card()
         adopts = Folder.main(of: folder); renews = true
-        open(folder)
+        use(folder)
     }
 
     /// Put down the engine the app carries and draw the first film with it. `why` says why an Ashen that is here was left as it is.
@@ -343,7 +354,7 @@ final class Room: NSView, NSMenuItemValidation {
                 switch made {
                 case .success(let folder):
                     if let why { done("\(why) a new one is in \((folder as NSString).abbreviatingWithTildeInPath).", title: "A new Ashen is ready") }
-                    open(folder)
+                    use(folder)
                     Engine.first(in: folder) { [weak self] well in
                         self?.looks.settling = false
                         if !well { self?.say("The first film did not finish. Ask your agent for one") }
@@ -360,7 +371,7 @@ final class Room: NSView, NSMenuItemValidation {
     /// The next thing worth doing: the line for the agent while there is only the first film.
     private func suggest() {
         let folder = looks.folder
-        let next: Offer? = held ? .wait : folder.map { Engine.isBehind($0) && !Engine.isOurs($0) } == true ? .renew : Engine.packed != nil && works.count == 1 && works[0].takes.count == 1 && folder != copiedFor ? .ask : nil
+        let next: Offer? = held ? .wait : folder == nil && Folder.watched != nil ? .use : folder.map { Engine.isBehind($0) && !Engine.isOurs($0) } == true ? .renew : Engine.packed != nil && works.count == 1 && works[0].takes.count == 1 && folder != copiedFor ? .ask : nil
         if looks.offer != next { looks.offer = next }
         proceed()
     }
@@ -368,12 +379,13 @@ final class Room: NSView, NSMenuItemValidation {
     private func accept() {
         if looks.sent == .waits, let line = sent.last?.line { Room.copy(line); say("Copied. Paste it to your agent"); return }
         if looks.sent != nil { return }
+        if looks.offer == .use, let one = Folder.watched { use(one); return }
         guard let folder = looks.folder else { return }
         switch looks.offer {
         case .ask: copyInvite(); copiedFor = folder; suggest()
         case .wait: looks.step = .waiting; card()
         case .renew: adopts = folder; spared = nil; proceed()
-        case nil: break
+        case .use, nil: break
         }
     }
 
@@ -1043,7 +1055,7 @@ final class Room: NSView, NSMenuItemValidation {
         let says = words.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !says.isEmpty else { return false }
         var take = mark.take
-        let home = Folder.engine(for: take.path) ?? "", said = home+"/takes/.live/said", name = said+"/\(Int(Date().timeIntervalSince1970*1000))", drawn = mark.drawn
+        let home = Folder.desk(for: take.path) ?? "", said = home+"/takes/.live/said", name = said+"/\(Int(Date().timeIntervalSince1970*1000))", drawn = mark.drawn
         if drawn != nil { take.media = name+"-frame.jpg" }
         let here = bench.map { $0.said } ?? [:], thing = here["thing"] as? String
         let line = Words.note(says, take, mark.spot, at: mark.at, drawn: drawn != nil, thing: thing.map { (bench?.heading ?? "")+($0.contains(", ") ? "" : " (\($0))") })
@@ -1194,6 +1206,7 @@ final class Room: NSView, NSMenuItemValidation {
         guard Reader.source(take) != nil else { bench.trouble = "This \(take.isFilm ? "film" : "picture") came without the scene it was made from. You can still say what you want changed."; return }
         if take.kind == .still, Reader.receipt(take) == nil { bench.trouble = "Nobody noted which second of the film this picture shows. You can still say what you want changed, or open the film itself."; return }
         guard let at = second(of: take) else { bench.trouble = "This is a sheet of several pictures. Open one picture or a film to change things in it."; return }
+        guard looks.folder != nil else { bench.trouble = "Set up Ashen first. Then you can change things here."; return }
         guard Closer.engine(of: take, bench: true) != nil else { bench.trouble = "The Ashen this was made with is an older one. Update it, then try again."; return }
         bench.start(at: at)
     }

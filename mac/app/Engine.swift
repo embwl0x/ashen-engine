@@ -36,6 +36,9 @@ enum Engine {
         return mark(folder) < version || mark(folder) == version && !isReady(folder)
     }
 
+    /// Whether an app put it there and there is nothing to bring.
+    static func isCurrent(_ folder: String) -> Bool { isOurs(folder) && !isBehind(folder) }
+
     /// Every Ashen on this Mac, the one used last first. Spotlight knows them by a folder each of them has, and the usual places
     /// are looked at without it.
     static func here() -> [Here] {

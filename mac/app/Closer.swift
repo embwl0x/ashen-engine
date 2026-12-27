@@ -22,7 +22,7 @@ final class Closer {
     /// The folder of the engine that answers about a take. `bench` is one that can change what is in a scene.
     static func engine(of take: Take, bench: Bool = false) -> String? {
         guard !take.isLook, Reader.source(take) != nil, let folder = Folder.engine(for: take.from ?? take.path) else { return nil }
-        return able(folder, bench: bench || take.scene != nil) ? folder : Folder.last.flatMap { able($0, bench: bench || take.scene != nil) ? $0 : nil }
+        return able(folder, bench: bench || take.scene != nil) ? folder : Folder.engine.flatMap { able($0, bench: bench || take.scene != nil) ? $0 : nil }
     }
     static func able(_ root: String, bench: Bool = false) -> Bool { FileManager.default.fileExists(atPath: root+(bench ? "/mac/studio/bench.py" : "/mac/studio/closer.py")) }
     /// How the engine is told which take is meant.

@@ -33,18 +33,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu()
         show()
         window.makeFirstResponder(room.subviews.first)
-        room.open(folder())
+        room.open(watching: [asked, Folder.watched].compactMap { $0 }.first(where: Folder.isEngine))
         if let asked, !Folder.isEngine(asked) { room.open(file: asked) }
         room.keepLooking()
-    }
-
-    /// The Ashen folder: the one it was opened with, the last one, or the one this app lives in.
-    private func folder() -> String? {
-        var tries = [asked, Folder.last].compactMap { $0 }
-        var up = Bundle.main.bundleURL.deletingLastPathComponent()
-        if Engine.packed == nil { tries.append(Engine.home) }          // the app people download asks which one they want
-        while up.path != "/" { tries.append(up.path); up.deleteLastPathComponent() }
-        return tries.first(where: Folder.isEngine)
     }
 
     func application(_ sender: NSApplication, openFiles files: [String]) {

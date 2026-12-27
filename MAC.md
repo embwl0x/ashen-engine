@@ -20,7 +20,9 @@ Click the picture anywhere and write what should change. Your agent gets your wo
 
 Changing things needs the scene the film was made from. The app finds it by the receipt beside the movie when both belong together, or takes the only scene in the folder. Without one you can still point and write.
 
-The strip shows the takes of this folder. What your agent makes in other worktrees of it waits behind **Other work**. ⌘R shows what is open in the Finder.
+Opening another Ashen folder, or `./run.sh app` in it, shows what is made there. The app goes on drawing with its own engine, not the one in that folder. **File › Watch Another Folder…** makes the engine in a folder the one the app works with.
+
+The strip shows the takes of the folder you watch. What your agent makes in other worktrees of it waits behind **Other work**. ⌘R shows what is open in the Finder.
 
 ## Bridge
 
