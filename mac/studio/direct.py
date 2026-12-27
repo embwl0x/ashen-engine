@@ -868,6 +868,7 @@ class Script:
             self.text = live.script(file) if text is None else text
             if str(file.parent) not in sys.path:
                 sys.path.append(str(file.parent))       # a shot can import what lies beside it
+        self.file = file
         module = {"__file__": filename, "__name__": "__shot__"}
         tree = ast.parse(self.text, filename)
         with redirect_stdout(sys.stderr):

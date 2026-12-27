@@ -148,6 +148,12 @@ def parts(text, path):
     return out
 
 
+def moved(file, ran):
+    """Allow a shot that was copied, and what lies beside it, as far as it is what ran before. `ran` has what that hashes to."""
+    for place, said in parts(*opened(file)).items():
+        if sha256(said).hexdigest() in ran: allow(said, place)
+
+
 def asked(file):
     """What a Python shot says, read once, if somebody asked for just that before, and for all it imports from beside it."""
     text, path = opened(file)
