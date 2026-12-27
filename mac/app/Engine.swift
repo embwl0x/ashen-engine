@@ -146,6 +146,43 @@ enum Engine {
         return folder
     }
 
+    // Python is a program, so one that never ran on this Mac runs only when the person says so. The engine notes each that ran.
+
+    private static func note(_ file: String, in folder: String) -> String? {
+        var s = stat()
+        guard stat(file, &s) == 0 else { return nil }
+        return "\(folder)/takes/.live/ran/\(s.st_ino)-\(s.st_mtimespec.tv_sec*1_000_000_000+s.st_mtimespec.tv_nsec)"
+    }
+    static func hasRun(_ file: String, in folder: String) -> Bool { note(file, in: folder).map(disk.fileExists) ?? true }
+    static func trust(_ file: String, in folder: String) {
+        guard let note = note(file, in: folder) else { return }
+        try? disk.createDirectory(atPath: (note as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        disk.createFile(atPath: note, contents: nil)
+    }
+
+    /// One picture of a scene that has none yet. `done` gets the take, or what went wrong.
+    static func draw(_ scene: String, in folder: String, _ done: @escaping (Result<String, Error>) -> Void) {
+        let run = Process(), say = Pipe()
+        run.executableURL = URL(fileURLWithPath: folder+"/run.sh")
+        run.arguments = scene.lowercased().hasSuffix(".py") ? ["shot", scene, "preview"] : ["agent", "preview", scene]
+        run.currentDirectoryURL = URL(fileURLWithPath: folder)
+        run.standardInput = FileHandle.nullDevice
+        run.standardOutput = say
+        run.standardError = FileHandle.nullDevice
+        DispatchQueue.global(qos: .userInitiated).async {
+            let made = Result { () throws -> String in
+                try run.run()
+                let said = String(decoding: say.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                run.waitUntilExit()
+                let from = said.firstIndex(of: "{").map { said[$0...] } ?? ""
+                let answer = (try? JSONSerialization.jsonObject(with: Data(from.utf8))) as? [String: Any] ?? [:]
+                guard let file = answer["file"] as? String else { throw Trouble(answer["message"] as? String ?? "The engine did not say why.") }
+                return (file as NSString).deletingLastPathComponent
+            }
+            DispatchQueue.main.async { done(made) }
+        }
+    }
+
     /// The first film, so that there is something to watch at once. `done` hears whether it worked.
     static func first(in folder: String, _ done: @escaping (Bool) -> Void) {
         let run = Process()

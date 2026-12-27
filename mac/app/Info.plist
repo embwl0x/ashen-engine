@@ -23,6 +23,16 @@
 		<key>CFBundleTypeRole</key><string>Viewer</string>
 		<key>LSHandlerRank</key><string>None</string>
 		<key>LSItemContentTypes</key><array><string>public.folder</string></array>
+	</dict><dict>
+		<key>CFBundleTypeName</key><string>Movie</string>
+		<key>CFBundleTypeRole</key><string>Viewer</string>
+		<key>LSHandlerRank</key><string>Alternate</string>
+		<key>LSItemContentTypes</key><array><string>public.movie</string></array>
+	</dict><dict>
+		<key>CFBundleTypeName</key><string>Ashen scene</string>
+		<key>CFBundleTypeRole</key><string>Viewer</string>
+		<key>LSHandlerRank</key><string>Alternate</string>
+		<key>LSItemContentTypes</key><array><string>public.python-script</string><string>public.json</string></array>
 	</dict></array>
 </dict>
 </plist>

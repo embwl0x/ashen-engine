@@ -2,7 +2,7 @@ import Foundation
 
 /// A render that is running now, from takes/.live.
 struct Running: Equatable {
-    var pid: Int32, began: Double, doing: String, folder: String, name: String?, piece: String?
+    var root: String, pid: Int32, began: Double, doing: String, folder: String, name: String?, piece: String?
     var frame: Int, frames: Int, fps: Double, width: Int, height: Int, left: Double?
     var picture: String, pictured: Double, index: Int?          // its newest frame, and when that was drawn
     var progress: Double { frames > 0 ? min(1, Double(frame)/Double(frames)) : 0 }
@@ -11,20 +11,23 @@ struct Running: Equatable {
 /// A film that is being drawn now, from its pieces/now.json.
 struct Drawing: Equatable {
     struct Part: Equatable { var key: String, shot: String, start: Int, frames: Int, done: Bool }
-    var folder: String, title: String, doing: String, left: Double?, noted: Double
+    var root: String, folder: String, title: String, doing: String, left: Double?, noted: Double
     var parts: [Part], shots: [String], frames: Int, width: Int, height: Int
 }
 
 /// Everything under one Ashen folder and the worktrees that belong to it. Lives on its own queue
 /// and tells the main thread what changed. It only ever reads.
+///
+/// Many may work in worktrees at once. What is made there is near only in the one somebody watches: the one Ashen was
+/// opened with, or the one they last picked a take from. The others are told apart, and nothing they do comes by itself.
 final class Library {
-    var changed: (([Work], Set<String>) -> Void)?          // the works, and the takes that are new since the last time
-    var live: (([Running], [Drawing]) -> Void)?
+    var changed: (([Work], [Work], Set<String>) -> Void)?  // the works, those of the other worktrees, and the near takes that are new since the last time
+    var live: (([Running], [Drawing], Int) -> Void)?       // and how many are drawn in the other worktrees
     var taken: (() -> Void)?                               // something moved where the notes for the agent wait
     var edited: ((String) -> Void)?                        // the name of a file somebody just changed
 
     private let queue = DispatchQueue(label: "ashen.library", qos: .userInitiated)
-    private var home = "", roots: [String] = [], stream: FSEventStreamRef?
+    private var home = "", roots: [String] = [], watched: String?, stream: FSEventStreamRef?
     private var takes: [String: [Take]] = [:]              // by the folder they were read from
     private var known = false, saving = false
     private var runs: [Running] = [], films: [Drawing] = []
@@ -40,6 +43,8 @@ final class Library {
     func open(_ path: String) {
         queue.async { [self] in
             home = Folder.main(of: path)
+            let own = Folder.real(path)
+            watched = own == home ? nil : own
             takes = [:]; known = false
             let file = index
             if let data = try? Data(contentsOf: file), let old = try? PropertyListDecoder().decode([String: [Take]].self, from: data) { takes = old }
@@ -47,6 +52,40 @@ final class Library {
             find()
         }
     }
+
+    /// Go along with the worktree a take is from, when it is from one.
+    func watch(_ take: Take) {
+        queue.async { [self] in
+            let root = String(Shelf.root(take))
+            guard root != watched, roots.dropFirst().contains(root) else { return }
+            watched = root
+            publish([])
+            tellLive()
+        }
+    }
+
+    /// Something somebody opened by its name, wherever it lies. What is from elsewhere stays with the rest from then on.
+    func add(_ path: String, _ done: @escaping (Take?) -> Void) {
+        queue.async { [self] in
+            var found: [Take] = takes.values.joined().filter { $0.path == path || $0.media == path }
+            if found.isEmpty {
+                found = Library.read(path)
+                if !found.isEmpty {
+                    takes[path] = found
+                    if !roots.contains(where: { path.hasPrefix($0+"/takes/") }) {
+                        Folder.films = Folder.films.filter { $0 != path }+[path]
+                        watchedFilms.insert(path)
+                        listen()
+                    }
+                    publish([]); save()
+                }
+            }
+            let one = found.first { $0.isFilm } ?? found.max { $0.date < $1.date }
+            DispatchQueue.main.async { done(one) }
+        }
+    }
+
+    private func isNear(_ root: String) -> Bool { root == watched || root == home || !roots.contains(root) }
 
     private var index: URL { Library.cache.appendingPathComponent("index-\(home.hashValueStable).plist") }
 
@@ -117,6 +156,7 @@ final class Library {
         guard ["py", "json", "metal", "mm", "md"].contains((name as NSString).pathExtension), !name.hasPrefix("."), !["receipt.json", "notes.json", "now.json"].contains(name),
               !(path.contains("/takes/") && name.hasSuffix(".json") && name != "film.json"),          // the engine keeps its own books there
               !path.contains("/takes/shot-"), !path.contains("/takes/.live"), !path.contains("/takes/scenes/"), !path.contains("/pieces/"),
+              isNear(roots.filter({ path.hasPrefix($0+"/") }).max { $0.count < $1.count } ?? ""),
               let at = Reader.stamp(path), Date().timeIntervalSince1970-at < 5, touched.0 != path || at > touched.1 else { return }
         touched = (path, at)
         DispatchQueue.main.async { self.edited?(name) }
@@ -136,7 +176,10 @@ final class Library {
         if any { publish(new); save() }
     }
 
-    private static func read(_ folder: String) -> [Take] {
+    static func read(_ folder: String) -> [Take] {
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: folder, isDirectory: &isFolder) else { return [] }
+        if !isFolder.boolValue { return Reader.alone(folder).map { [$0] } ?? [] }
         let name = (folder as NSString).lastPathComponent, shelf = ((folder as NSString).deletingLastPathComponent as NSString).lastPathComponent
         if name == "past", shelf == ".live" { return Reader.past(folder) }
         if shelf == "films" || FileManager.default.fileExists(atPath: folder+"/film.json") { return Reader.film(folder).map { [$0] } ?? [] }
@@ -190,8 +233,15 @@ final class Library {
     }
 
     private func publish(_ new: Set<String>) {
-        let works = Shelf.works(takes.values.flatMap { $0 })
-        DispatchQueue.main.async { self.changed?(works, new) }
+        let other = Set(roots.filter { !isNear($0) })
+        var near: [Take] = [], far: [Take] = []
+        for take in takes.values.joined() { if other.contains(String(Shelf.root(take))) { far.append(take) } else { near.append(take) } }
+        if near.isEmpty, watched == nil, let newest = far.max(by: { $0.date < $1.date }) {          // all there is was made in worktrees
+            watched = String(Shelf.root(newest))
+            return publish(new)
+        }
+        let works = Shelf.works(near), others = Shelf.works(far), fresh = new.intersection(near.map(\.path))
+        DispatchQueue.main.async { self.changed?(works, others, fresh) }
     }
 
     private func save() {
@@ -218,7 +268,7 @@ final class Library {
                       Library.lives(Int32(pid), since: began) else { continue }
                 let suffix = (d["picture"] as? Int).map { ".\($0)" } ?? ""
                 let picture = "\(base)/\(pid)\(suffix).jpg"
-                let run = Running(pid: Int32(pid), began: began, doing: d["doing"] as? String ?? "", folder: d["folder"] as? String ?? "", name: d["name"] as? String,
+                let run = Running(root: root, pid: Int32(pid), began: began, doing: d["doing"] as? String ?? "", folder: d["folder"] as? String ?? "", name: d["name"] as? String,
                                   piece: d["piece"] as? String, frame: d["frame"] as? Int ?? 0, frames: d["frames"] as? Int ?? 0, fps: d["fps"] as? Double ?? 0, width: d["width"] as? Int ?? 0,
                                   height: d["height"] as? Int ?? 0, left: d["left"] as? Double, picture: picture, pictured: Reader.stamp(picture) ?? 0, index: d["index"] as? Int)
                 now.append(run)
@@ -237,14 +287,15 @@ final class Library {
             var shots: [String] = []
             for p in parts where !shots.contains(p.shot) { shots.append(p.shot) }
             let size = d["size"] as? [Int] ?? [1280, 720]
-            drawing.append(Drawing(folder: folder, title: doc?["title"] as? String ?? Reader.plain((folder as NSString).lastPathComponent), doing: d["doing"] as? String ?? "",
+            let root = roots.first { folder.hasPrefix($0+"/takes/") } ?? now.first { $0.folder == folder }?.root ?? ""
+            drawing.append(Drawing(root: root, folder: folder, title: doc?["title"] as? String ?? Reader.plain((folder as NSString).lastPathComponent), doing: d["doing"] as? String ?? "",
                                    left: d["left"] as? Double, noted: Reader.stamp(folder+"/pieces/now.json") ?? 0, parts: parts, shots: shots,
                                    frames: parts.map { $0.start+$0.frames }.max() ?? 0, width: size[0], height: size.count > 1 ? size[1] : 720))
             heed(Int32(pid))
         }
         now.sort { $0.began < $1.began }
         now.forEach { heed($0.pid) }
-        let outside = Set(drawing.map(\.folder)).filter { f in !roots.contains { f.hasPrefix($0+"/takes/") } }
+        let outside = Set(drawing.filter { d in isNear(d.root) && !roots.contains { d.folder.hasPrefix($0+"/takes/") } }.map(\.folder))
         if !outside.isSubset(of: watchedFilms) {
             watchedFilms.formUnion(outside)
             Folder.films = Array(Set(Folder.films).union(outside))
@@ -253,9 +304,15 @@ final class Library {
         if now != runs || drawing != films {
             let ended = Set(films.map(\.folder)).subtracting(drawing.map(\.folder))
             runs = now; films = drawing
-            DispatchQueue.main.async { self.live?(now, drawing) }
+            tellLive()
             if !ended.isEmpty { read(ended) }
         }
+    }
+
+    private func tellLive() {
+        let near = runs.filter { isNear($0.root) }, drawn = films.filter { isNear($0.root) }
+        let far = runs.filter { !isNear($0.root) && $0.piece == nil }.count+films.count-drawn.count
+        DispatchQueue.main.async { self.live?(near, drawn, far) }
     }
 
     /// Whether anything is being drawn at this moment.

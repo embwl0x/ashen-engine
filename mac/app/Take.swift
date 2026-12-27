@@ -69,6 +69,7 @@ enum Reader {
             return shot(folder, stamp).map { [$0] } ?? []
         }
         let inside = Set(list(folder))
+        if !folder.contains("/takes/"), inside.contains("receipt.json"), let take = shot(folder, stamp) { return [take] }          // one that somebody put elsewhere
         if name.hasPrefix("watch-") {
             guard let look = ["look.jpg", "near.jpg"].first(where: inside.contains) else { return [] }
             return [Take(path: folder, media: folder+"/"+look, kind: .sheet, date: Date(timeIntervalSince1970: stamp), name: "Watched", stamp: stamp)].map(sized)
@@ -81,6 +82,25 @@ enum Reader {
             let film = movies.contains((file as NSString).pathExtension.lowercased())
             return sized(Take(path: path, media: path, kind: film ? .film : .still, date: Date(timeIntervalSince1970: at), name: name, stamp: stamp))
         }
+    }
+
+    /// A movie or a picture that lies somewhere by itself.
+    static func alone(_ file: String) -> Take? {
+        let kind = (file as NSString).pathExtension.lowercased(), name = ((file as NSString).lastPathComponent as NSString).deletingPathExtension
+        guard movies.union(pictures).contains(kind), let at = stamp(file) else { return nil }
+        let take = sized(Take(path: file, media: file, kind: movies.contains(kind) ? .film : .still, date: Date(timeIntervalSince1970: at), name: name, stamp: at))
+        return take.width > 0 ? take : nil
+    }
+
+    /// The Python a take is drawn from.
+    static func python(_ take: Take) -> [String] {
+        if let doc = json(take.path+"/film.json") {
+            return (doc["shots"] as? [[String: Any]] ?? []).compactMap { $0["scene"] as? String }.filter { $0.lowercased().hasSuffix(".py") }.map { file in
+                let file = (file as NSString).expandingTildeInPath
+                return file.hasPrefix("/") ? file : take.path+"/"+file
+            }
+        }
+        return [take.path+"/shot.py"].filter(files.fileExists)
     }
 
     /// The pictures that were only looked at. Each is called WHEN-NAME.jpg.
@@ -249,7 +269,7 @@ struct Shelf {
         }.sorted { $0.date > $1.date }
     }
 
-    private static func root(_ take: Take) -> Substring { take.path.range(of: "/takes/").map { take.path[..<$0.lowerBound] } ?? "" }
+    static func root(_ take: Take) -> Substring { take.path.range(of: "/takes/").map { take.path[..<$0.lowerBound] } ?? "" }
 
     private mutating func place(_ take: Take) {
         // The small pictures of a film lie behind that film.
