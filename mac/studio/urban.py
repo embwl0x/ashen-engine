@@ -3,15 +3,16 @@
 A town is surveyed once: land, roads, plots, who lives there and the lamps. What the lens decides, mostly how finely a
 house is drawn, waits as parts of their own. Each is drawn once for each thing the lens can ask of it, and a town is
 those parts joined to the rest."""
-import colorsys,json
+import colorsys,json,os,sys,tempfile
 from copy import copy
-from functools import lru_cache, partial
+from functools import cache, lru_cache, partial
 from types import SimpleNamespace
+from zlib import crc32
 import numpy as np
 from .crew import every, once
 from .once import lasting
 from . import skyline
-from .schema import LIGHTS, ROOFTOP
+from .schema import LIGHTS, ROOFTOP, Unwritten
 from .traffic import lanes, pavement, ride, ring, routes, unmet
 
 from .sculpt import Figure, norm, pigment, triangle_count
@@ -151,7 +152,12 @@ def lettering(b,spec,path,lo,h,spacing,r,pixel,number):
                 p = solid(text,**how,bevel=0,depth=.04).positions
                 return min(w*.83/max(.01,np.ptp(p[:,0])),height*.68/max(.01,np.ptp(p[:,2])))
             # On a sign that is taller than wide the letters stand one under the other, where that makes them larger.
-            if height>1.4*w and len(text)>1 and "\n" not in text and fit(tall:="\n".join(text.replace(" ","")))>1.2*fit(text): text = tall
+            try:
+                if height>1.4*w and len(text)>1 and "\n" not in text and fit(tall:="\n".join(text.replace(" ","")))>1.2*fit(text): text = tall
+                letters = solid(text,**how,bevel=0,depth=.04)
+            except Unwritten as problem:                                     # one sign nobody can write is no reason to have no town
+                blank(str(problem))
+                words = False
         far = text and not words
         if back:=spec.get("back"):
             color = back[(k+number)%len(back)] if isinstance(back,list) else back
@@ -161,7 +167,6 @@ def lettering(b,spec,path,lo,h,spacing,r,pixel,number):
             else: add("board",_bulb("box"),Surface(color,roughness=.32,emission=glow),[0,0,-height/2],[w,depth,height])
         ink = Surface(spec.get("color","#ffe6bc"),emission=glow)
         if words:
-            letters = solid(text,**how,bevel=0,depth=.04)
             p = letters.positions
             size = min(w*.83/max(.01,np.ptp(p[:,0])),height*.68/max(.01,np.ptp(p[:,2])))
             add("word",letters,ink,-(p.min(0)+p.max(0))*.5*size-[0,depth/2+.025,0],size,True)
@@ -179,6 +184,15 @@ def lettering(b,spec,path,lo,h,spacing,r,pixel,number):
         if wire.parts:
             p,n,_ = wire.arrays()
             add("tubes",settle(Mesh(p,n)),ink,[0,-depth/2-.04,0],both=True)
+
+
+@cache
+def blank(problem):
+    """Say why a sign shows no words, once for all who draw this film."""
+    try: os.close(os.open(os.path.join(tempfile.gettempdir(),f"ashen-blank-{os.getpgid(0)}-{crc32(problem.encode()):x}"),os.O_CREAT|os.O_EXCL))
+    except FileExistsError: return
+    except OSError: pass
+    print(f"{problem}. Until then the signs that say it are lit boards.",file=sys.stderr)
 
 
 def thrown(signs):

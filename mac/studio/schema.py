@@ -8,6 +8,10 @@ from .motor import MOTORS
 from .nature import VOLUME_SPEC, WATER_SPEC, WEATHER_SPEC
 
 
+class Unwritten(ValueError):
+    """No font on this computer has a letter."""
+
+
 class Problem(ValueError):
     def __init__(self, path, message):
         self.path = path
