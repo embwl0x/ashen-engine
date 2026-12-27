@@ -3053,7 +3053,6 @@ def drive(scene,host,t,name,seed,eye,fov,pixels=1080):
             for part in staff(places).draw(t,name,eye,host.transform[None],np.asarray(host.position)[None],None,host.casts_shadow,host.material.tag,True,fov,pixels):
                 part.known_as += f".{shop}"
                 scene.objects.append(part)
-    if not getattr(scene,"still",False): ride(scene,host,t,name,town,daylight,eye,fov,pixels)
     if mesh.street_z:
         for group in scene.objects[first:]:
             if not hasattr(group,"records") or not group.count: continue
@@ -3061,3 +3060,4 @@ def drive(scene,host,t,name,seed,eye,fov,pixels=1080):
             dz = mesh.street_z(((at-host.position)@host.transform)[:,:2])
             at += dz[:,None]*host.transform[:,2]
             group.low,group.high = (at-group.reach[:,None]).min(0),(at+group.reach[:,None]).max(0)
+    if not getattr(scene,"still",False): ride(scene,host,t,name,town,daylight,eye,fov,pixels)

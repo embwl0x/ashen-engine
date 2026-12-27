@@ -639,12 +639,13 @@ def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
             cars.owner,cars.known_as = name,f"{name}.flow{i}.{j}"
             cars.records[:,30] = -20
             scene.objects.append(cars)
-    loop = mesh.size-16
+    loop,height = mesh.size-16,mesh.street_z or (lambda q: 0)
     lost = max(0,-getattr(scene,"world",{}).get("years",0))
     if lost and mesh.lanes:
         # The parked cars settle into the verge as the tyres go down.
         x,y = np.meshgrid(mesh.roads,mesh.roads[:-1]+mesh.pitch*.41)
         p = np.column_stack((x.ravel()+6.55,y.ravel(),np.full(x.size,-.14*min(1,lost/9))))
+        p[:,2] += height(p[:,:2])
         kinds = STREET[:5]
         drawn(scene,f"{name}.parked",name,kinds,np.arange(len(p))%len(kinds),p@host.transform.T+host.position,host.transform@turns([0,0,1],.13*np.sin(p[:,1])),
               np.tile(pigment("#6d6652"),(len(p),1)),np.arange(len(p)),np.zeros(len(p)),eye,fov,traced=daylight)
@@ -657,6 +658,7 @@ def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
         travel = start if lost else start+way*t*10.5
         along = (travel+loop/2)%loop-loop/2
         at = np.column_stack((np.where(east,along,fixed),np.where(east,fixed,along),np.full(len(east),.015)))
+        at[:,2] += height(at[:,:2])
         ids = np.arange(len(at))+len(at)*np.floor((travel+loop/2)/loop).astype(int)
         if lost:
             at[:,2] -= .14*min(1,lost/9)
