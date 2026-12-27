@@ -289,7 +289,7 @@ class Stage:
     ring = partialmethod(add, "ring")
 
     def land(self, kind="alps", *, name="land", **fields):
-        """Raise a range. Describe alps, coast, brook or falls for a row.
+        """Raise a range. Try hills, plain, valley, desert, canyon, island, alps, coast, brook or falls. Describe one for its row.
         Try {"like":"alps","snow":950} or scale=3600, relief=1800, angle=30 in metres and degrees.
         The survey reaches out from center=[0,0] in metres. Detail sets its fineness for every view.
         Give forms=[dict(at=[0,3500],height=1700,radius=2500)] or path of XY points. Bend roughens the sides and defaults to zero.
