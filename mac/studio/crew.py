@@ -104,9 +104,11 @@ def answers(work, items, more):
             try: return k, DONE, finish()
             except Exception as problem: wrong = problem
         return k, FAILED, wrong
-    while (k := more(not begun)) is not None or begun:
-        if k is None or len(begun) == work.ahead: yield oldest()
-        if k is None: continue
+    while True:
+        if len(begun) == work.ahead or (k := more(not begun)) is None and begun:       # nobody is asked for what cannot be begun yet
+            yield oldest()
+            continue
+        if k is None: return
         try: begun.append((k, work.start(items[k]), None))
         except Refused as problem: yield k, FAILED, problem
         except Exception as problem: begun.append((k, None, problem))

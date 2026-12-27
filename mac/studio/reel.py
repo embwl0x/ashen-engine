@@ -136,6 +136,15 @@ class Home:
         return self.told
 
 
+def agreed(some):
+    """The files of several who read them. Where two saw one differ it counts as one that no file looks like."""
+    out = {}
+    for sources in some:
+        for path, held in sources.items():
+            if out.setdefault(path, held) != held: out[path] = 0, None
+    return out
+
+
 def marks(sources, folder):
     """The same as it is written down. A file that somebody saved meanwhile counts as another, so the next run draws again."""
     return {short(p, folder): held if look == stamp(p) else "changed" for p, (look, held) in sorted(sources.items())}
@@ -165,7 +174,7 @@ def along(original, files, folder):
     for name, look in [*files.items()]:
         path = Path(name)
         if not look or path == original or not path.is_relative_to(home) or path.suffix == ".pyc" or not path.is_file(): continue
-        if takes.is_relative_to(home) and path.is_relative_to(takes) and ((top := path.relative_to(takes).parts[0]) in STAYS or TAKE.fullmatch(top)): continue
+        if takes.is_relative_to(home) and path.is_relative_to(takes) and ((top := path.relative_to(takes).parts[0]) in STAYS or TAKE.fullmatch(top) and (takes/top/"receipt.json").is_file()): continue
         to = folder/path.relative_to(home)
         if to.exists(): continue
         to.parent.mkdir(parents=True, exist_ok=True)
@@ -293,7 +302,7 @@ class Reel(Work):
 
         def picture():
             try:
-                return finish(), {p: q for l in layers for p, q in l.home.sources().items()}
+                return finish(), agreed(l.home.sources() for l in layers)
             finally:
                 for l in layers:
                     l.under -= 1

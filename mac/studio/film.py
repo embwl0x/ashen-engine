@@ -29,7 +29,7 @@ from .effects import LENGTHS
 from .machine import Machine
 from .once import stamp
 from .quality import CODECS, OPTIONS, PRESETS, resolve
-from .reel import Home, Reel, glance, lettered, mark, marks, script, stands, unchanged
+from .reel import Home, Reel, agreed, glance, lettered, mark, marks, script, stands, unchanged
 from .render import SIZE, dimensions
 from .schema import Problem, array, choice, number, record, validate
 from .shared import NEW, alone, copied, hold, long, put, read, said, short, slug, taken
@@ -546,8 +546,7 @@ def drawn(film, pieces, progress):
 
             def picture():
                 pixels, files = next(frames)
-                for file, held in files.items():
-                    if sources.setdefault(file, held) != held: sources[file] = 0, None          # two of them saw it differ, and no file looks like that
+                sources.update(agreed((sources, files)))
                 return pixels
             p.file.with_suffix(".json").unlink(missing_ok=True)
             new = p.file.parent/WORK/p.file.name
@@ -958,6 +957,7 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
     """Take a film one step further. Every answer has the same fields. Without `begins` it only says how the film stands."""
     from .agent import merge, second
     local = way == "cli"
+    if stop and change: raise Problem("stop", "Stop the film first, then change it with set")
     listing = isinstance((change or {}).get("shots"), list)
     folder = place(name, local, listing)
     given = gallery(name, listing) if local else None
@@ -999,7 +999,7 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
         now = running(folder)
         if stop and now:
             end(folder, now)
-        if stop and not change:                              # nothing of the film is looked at for this, so none of its shots runs
+        if stop:                                             # nothing of the film is looked at for this, so none of its shots runs
             return dict(film=folder.name, folder=str(folder), ready=False, next=go(**({"final": True} if final or now and now.get("final") else {})),
                         do=("Stopped. Finished pieces are kept" if now else "Nothing was being drawn. Finished pieces are kept")+", so the next run goes on from here.")
         if local and folder == FILMS/name and not listed.exists() and (ROOT/"examples"/name/"film.json").is_file():
@@ -1018,7 +1018,7 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
             write(listed, doc)
         else:
             film = Film(folder, final, local)
-        if film.shots and near is None and not stop:
+        if film.shots and near is None:
             soon = time.time()+2
             while (waited := taken(work/"wanted.lock", shared=True)) and not now and begins and time.time() < soon:
                 time.sleep(.05)                               # a full size was just finished, and whoever waited for it reads what came of it
@@ -1051,9 +1051,6 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
     if left_out:
         answer["left_out"] = left_out[:20]
     more = {"final": True} if final else {}
-    if stop:
-        more = {"final": True} if final or now and now.get("final") else {}
-        return dict(answer, do=("Stopped. Finished pieces are kept" if now else "Nothing was being drawn. Finished pieces are kept")+", so the next run goes on from here.", next=go(**more))
     if not film.shots:
         ways = "Have pictures? Pass their folder, ./run.sh agent film FOLDER, and every one becomes a living shot. Otherwise write" if sys.platform == "darwin" else "Write"
         return dict(answer, do=f"{ways} the shots as JSON scenes or Python files in {folder}, then list them with set. `example` shows two. "

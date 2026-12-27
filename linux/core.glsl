@@ -1038,7 +1038,7 @@ vec4 dataAt(int layer, vec2 at, float bias) {
     float level = max(textureQueryLod(dataMaps, at).x + bias, 0.0);
     if (way == vec4(0)) return texture(dataMaps, vec3(at, layer), bias);
     at = mix(at, 1.0 - abs(2.0 * fract(.5 * at) - 1.0), way.xy);
-    vec2 low = .5 * exp2(floor(level)) / vec2(textureSize(dataMaps, 0).xy), high = .5 * exp2(ceil(level)) / vec2(textureSize(dataMaps, 0).xy);
+    vec2 low = .5 / vec2(textureSize(dataMaps, int(level)).xy), high = .5 / vec2(textureSize(dataMaps, int(ceil(level))).xy);
     return mix(textureLod(dataMaps, vec3(mix(at, clamp(at, min(low, .5), max(1.0 - low, .5)), way.xy + way.zw), layer), floor(level)),
                textureLod(dataMaps, vec3(mix(at, clamp(at, min(high, .5), max(1.0 - high, .5)), way.xy + way.zw), layer), ceil(level)), fract(level));
 }
