@@ -1815,8 +1815,10 @@ def bedded(land,surface,positions,offset,matrix,roads):
     faces = land.corners.reshape(-1,3)
     world = np.column_stack((positions@matrix.T+offset,land.normals,surface,land.positions[:,2]))
     middle = world[faces,:2].mean(1)
-    size = np.linalg.norm(world[faces,:2]-middle[:,None],axis=2).max(1)
-    some_ = near.query(middle)[0]<size+17+half.max()      # nothing on the rim of these may move
+    reach = np.linalg.norm(world[faces,:2]-middle[:,None],axis=2).max(1)+17+half.max()      # nothing on the rim of these may move
+    some_ = np.zeros(len(faces),bool)
+    for pick in (reach<40,reach>=40):          # the many small faces need not look far for a road
+        if pick.any(): some_[pick] = near.query(middle[pick],distance_upper_bound=reach[pick].max())[0]<reach[pick]
     def pitch(mid):
         q = mid.reshape(-1,mid.shape[2])
         far,k = near.query(q[:,:2])
