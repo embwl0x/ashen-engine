@@ -440,7 +440,10 @@ def walkers(mesh,density,seed,cold,wind):
     """Everybody of the busiest hour, on which pavement each walks and which number each has there."""
     from .crowd import Crowd,road,strolling
     rng = np.random.default_rng(seed)
-    counts = np.minimum(np.ceil(busiest(mesh)*density),frontage(mesh)[1]/.9).astype(int)       # no more than have room to walk
+    counts,room = np.ceil(busiest(mesh)*density),frontage(mesh)[1]/1.35       # no more than have room to walk
+    for i,(_,_,beside,_) in enumerate(mesh.walks if mesh.lines else ()):
+        if beside is not None: counts[i] += max(0,counts[beside]-room[beside])       # the rest step down into the road
+    counts = np.minimum(counts,room).astype(int)
     n = counts.sum()
     if not n: return
     own = np.repeat(np.arange(len(counts)),counts)
@@ -451,9 +454,13 @@ def walkers(mesh,density,seed,cold,wind):
     people = Crowd(item,wind=wind)
     people.lanes = []
     first = 0
-    for (p,*_),count in zip(mesh.walks,counts):
+    for (p,reach,*_),count in zip(mesh.walks,counts):
         if count:
-            for ids,*lane in road(p,.7,count,rng): people.lanes.append((first+ids,*lane))
+            for ids,q,d,a,start,sign,closed in road(p,max(.7,reach/.66-1.3),count,rng):
+                # Anywhere there is room, so that they bunch and leave gaps and do not queue.
+                slots = max(len(ids),int(d[-1]/.95))
+                start = (np.sort(rng.choice(slots,len(ids),replace=False))+.5+rng.uniform(-.05,.05,len(ids)))*d[-1]/slots
+                people.lanes.append((first+ids,q,d,a,start,sign,closed))
             first += count
     return people,own,die
 

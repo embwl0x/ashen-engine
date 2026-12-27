@@ -618,10 +618,16 @@ def house(b,seed,s,xy,turn,z,sight):
                     if "object" in part and some(keep): b.objects(part,place,u,v,low_,width,h)
                     profile = part.get("profile",[])
                     if "sag" in part:
+                        if len(profile)>1:
+                            # Under a low storey it hangs flatter and reaches less far, so that heads stay clear of it and the sign in sight.
+                            top,lip = profile[0][0],min(z for z,_ in profile)
+                            over = max(top,2.18/h)
+                            flat = min(1,max(.1,over*h-1.98)/h/(top-lip))
+                            profile = [(over-(top-z)*flat,m*(.4+.6*flat) if i else m) for i,(z,m) in enumerate(profile)]
                         for pos,axis,face,l,size,tint in zip(place,u,v,width,.64+.42*dice(2)[keep],dice(3)[keep]):
                             if len(profile)<2: raise ValueError("Give sag a profile with at least two points")
                             (a,y),(c,t) = profile[:2]
-                            section = [(a+(c-a)*i-4*i*(1-i)*part["sag"]/h,(y+(t-y)*i)*size) for i in np.linspace(0,1,7)]
+                            section = [(a+(c-a)*i-4*i*(1-i)*part["sag"]*flat/h,(y+(t-y)*i)*size) for i in np.linspace(0,1,7)]
                             section.extend((z,m*size) for z,m in profile[2:])
                             q = np.array([[(*(pos+axis*l*.48*e+face*m),low_+h*z) for e in (-1,1)] for z,m in section])
                             b.faces.append((np.stack((q[:-1,0],q[:-1,1],q[1:,1],q[1:,0]),1),AWNING,
