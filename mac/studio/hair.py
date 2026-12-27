@@ -643,7 +643,8 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
     if not clay and guides:
         rope = smooth_(.7,1,clump)*(not (bun or gather))
         size = np.minimum((.92+.4*coil)*(1-.4*rope),.12+.22*grow[...,0])*(.12+.88*smooth_(1,.4,u[...,0]))
-        size = np.maximum(size,.45*(.5,.72,1,1.5)[j])*(.25+.75*np.maximum(smooth_(-.3,2.6,own)[:,None],smooth_(2.5,7,grow[...,0])))*(1-.45*drawn*smooth_(.5,.2,u[...,0]))*np.exp(rng.normal(0,.13,(guides,1)))
+        size = size*(.25+.75*np.maximum(smooth_(-.3,2.6,own)[:,None],smooth_(2.5,7,grow[...,0])))*(1-.45*drawn*smooth_(.5,.2,u[...,0]))*np.exp(rng.normal(0,.13,(guides,1)))
+        if not bun: size = size-.42*(1-.7*blunt)*smooth_(.66,.97,u[...,0])          # the body ends before its locks do
         tree = cKDTree(root)
         _,near = tree.query(mesh[0],k=3)
         e = line(mesh[0]-o,h)

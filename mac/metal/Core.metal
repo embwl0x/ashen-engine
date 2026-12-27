@@ -2963,7 +2963,7 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
         float3 l = a.direction; float sl = dot(T,l), vl = dot(v,l), cd = cos(.5f*abs(asin(clamp(sv,-1.f,1.f))-asin(clamp(sl,-1.f,1.f))));
         float3 lp = l-sl*T, vp = v-sv*T; float cp = dot(lp,vp)*rsqrt(dot(lp,lp)*dot(vp,vp)+1e-4f), ch = sqrt(saturate(.5f+.5f*cp)), m = sl+sv;
         // Reflection at the cuticle is white. Only the paths through the fibre take its dye.
-        float3 s = float3(bellCurve(B.x*1.414f*ch+.01f,m+2.f*shift)*(body ? .07f : combed ? .11f : .18f)*ch*glance(sqrt(saturate(.5f+.5f*vl))));
+        float3 s = float3(bellCurve(B.x*1.414f*ch+.01f,m+2.f*shift)*(body ? .1f : combed ? .11f : .18f)*ch*glance(sqrt(saturate(.5f+.5f*vl))));
         float n1 = 1.19f/cd+.36f*cd, ia = 1.f/n1, h = ch*(1.f+ia*(.6f-.8f*cp)), f = glance(cd*sqrt(saturate(1.f-h*h)));
         s += bellCurve(B.y,m-shift)*exp(-3.65f*cp-3.98f)*(1.f-f)*(1.f-f)*pow(c,float3(.5f*sqrt(saturate(1.f-h*h*ia*ia))/cd));
         f = glance(cd*.5f); s += bellCurve(B.z,m-4.f*shift)*exp(17.f*cp-16.78f)*(1.f-f)*(1.f-f)*f*pow(c,float3(.8f/cd));
