@@ -179,10 +179,12 @@ def _lamp_sample(at, looks):
 def _shining(mesh, known=WeakKeyDictionary()):
     """Where a mesh shines from: the middle and the three whole sides of a box round each piece, and how much of that box is
     surface. What bends, branches or stands apart is halved until every piece fills its box. Core.mm says the same on Metal."""
-    if mesh in known: return known[mesh]
-    p = np.asarray(mesh.positions, float).reshape(-1,3)
-    corners = getattr(mesh,"corners",None)
-    q = p[np.asarray(corners).reshape(-1,3)] if corners is not None and len(corners) else p[:len(p)//3*3].reshape(-1,3,3)
+    mesh = getattr(mesh,"rest",mesh)                     # what bones bend shines as it stands at rest
+    p,corners = shape = [np.asarray(() if a is None else a) for a in (mesh.positions,getattr(mesh,"corners",None))]
+    # A shot may write other points into a mesh it keeps, or give it other arrays. What nobody can write to is the same while it is there.
+    if mesh in known and all(a is b or np.array_equal(a,b) for a,b in zip(shape,known[mesh][0])): return known[mesh][1]
+    p = p.astype(float).reshape(-1,3)
+    q = p[corners.reshape(-1,3)] if len(corners) else p[:len(p)//3*3].reshape(-1,3,3)
     size = .5*np.linalg.norm(np.cross(q[:,1]-q[:,0],q[:,2]-q[:,0]),axis=1)
     def fit(some):
         def boxed(way):
@@ -205,8 +207,9 @@ def _shining(mesh, known=WeakKeyDictionary()):
         left = (q[some].mean(1)-middle)@max(box[2],key=np.linalg.norm)<0
         if left.all() or not left.any(): pieces[i] = some,middle,box,share,0
         else: pieces[i:i+1] = fit(some[left]),fit(some[~left])
-    known[mesh] = [(box[1],box[2],share) for _,_,box,share,_ in pieces]
-    return known[mesh]
+    pieces = [(box[1],box[2],share) for _,_,box,share,_ in pieces]
+    known[mesh] = [a.copy() if a.flags.writeable else a for a in shape],pieces
+    return pieces
 
 
 def _town_lamps(scene):

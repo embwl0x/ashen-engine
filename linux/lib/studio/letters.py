@@ -46,10 +46,15 @@ def folders():
     return tuple(some)
 
 
-def noted(text, font):
-    """Whatever is made with these words hangs on the fonts that draw them, which may be others than the one asked for."""
-    for path in (*folders(), *{which[0] for words in text.split("\n") for _, which, _ in _runs(words.rstrip(), face(font)) if which}):
+def made(text, font, *how):
+    """Solid words. Whatever is made with them hangs on the fonts that draw them, which may be others than the one asked for,
+    and on the folders first: where no font has a letter, whoever does without the words does so until a new font comes."""
+    from .type_mesh import build
+    for path in folders(): hung(_found(path), stamp, path)
+    out = build(text, font, *how)
+    for path in {which[0] for words in text.split("\n") for _, which, _ in _runs(words.rstrip(), face(font)) if which}:
         hung(_found(path), stamp, path)
+    return out
 
 
 @cache
@@ -306,14 +311,8 @@ def cover(text, font, align, spacing, line, high, fine=FINE):
 
 
 def solid(text, font=FONT, depth=.12, bevel=.012, align="center", spacing=0, line=1.25):
-    from .type_mesh import build
-    mesh = build(text, font, depth, bevel, align, spacing, line, False)
-    noted(text, font)
-    return mesh
+    return made(text, font, depth, bevel, align, spacing, line, False)
 
 
 def singles(text, font=FONT, depth=.12, bevel=.012, align="center", spacing=0, line=1.25):
-    from .type_mesh import build
-    layout = build(text, font, depth, bevel, align, spacing, line, True)
-    noted(text, font)
-    return [(mesh, pivot.copy(), char) for mesh, pivot, char in layout]
+    return [(mesh, pivot.copy(), char) for mesh, pivot, char in made(text, font, depth, bevel, align, spacing, line, True)]
