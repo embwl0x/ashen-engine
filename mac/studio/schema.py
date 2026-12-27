@@ -4,6 +4,7 @@ import math
 import re
 from . import dynamics, ways, face
 from .grow import KINDS, GROUNDS, SEASONS
+from .motor import MOTORS
 from .nature import VOLUME_SPEC, WATER_SPEC, WEATHER_SPEC
 
 
@@ -706,6 +707,14 @@ def several(item):
 
 
 WORD, CM = {"type":"string"}, number(-10000,10000)
+TWO = array(number(0,100),2,2)
+VEHICLE = {"anyOf":[choice(*MOTORS),record(dict(
+    **{k:METRES for k in ("length","width","height","wheel","axles")},**{k:number(-20,20) for k in ("nose","low","cowl","deck","lean")},
+    bonnet={**TWO,"description":"Height at the nose and at the glass."},boot={**TWO,"description":"Height at the end and at the glass."},
+    belt={**TWO,"description":"Height of the line under the windows, in front and behind."},screens={**TWO,"description":"How far the front and rear glass run back and forward. Short is steep."},
+    posts=array(number(-20,20),0,24),taper=UNIT,soft=number(0,3),bright={**UNIT,"description":"Chrome. Above .6 it has bumpers of it."},spokes=number(0,40,"integer"),
+    doors=number(0,2,"integer"),lamps=choice("slim","round"),sign=choice("TAXI","route"),checks={"type":"boolean"},panes=number(1,24,"integer"),like=choice(*MOTORS)))],
+    "description":"A name, or a row in metres such as {\"like\":\"saloon\",\"height\":1.3,\"length\":5.2}. y=0 is between the axles. `cowl` is where the windscreen meets the bonnet, `deck` the length of the boot lid and `posts` where the side glass is divided."}
 DYE = {"anyOf":[HEX,several(HEX)],"description":"A colour or colours to pick from."}
 CLOTH_PANEL = record(dict(around={**several(WORD),"minItems":2,"description":"Wrap the skin along joints from top to hem, such as upperarm_l, lowerarm_l, hand_l."},path={**several(XYZ),"minItems":2},length=CM,fall=XYZ,on=WORD,
     outline={**several(XYZ),"minItems":2,"description":"Flat [drop,left,right] rows in cm from 0 down."},
@@ -769,7 +778,7 @@ CROWD = {
     "toward": {"anyOf":[SPOT,{"type":"string"}],"description":"Face a point or named object."},
     "cast": {**array(ACTOR,1,32),"description":"Omit for 24 sculpted adults. Mix numbers 0 to 23, person settings and names of sculptures or models. Try [0,6,17] for a bag, phone and backpack."}}
 FLOW = either("A vehicle or its parts. See describe flow cart.",WORD,record(dict(
-    like=WORD,street=WORD,across=CM,speed=CM,gap=METRES,boxes=series(array({},7,7)),shells=series(array({},3,12)),wheels=series(array(CM,3,4)),hold=XY,car=WORD,paint=several(HEX),do=WORD,
+    like=WORD,street=WORD,across=CM,speed=CM,gap=METRES,boxes=series(array({},7,7)),shells=series(array({},3,12)),wheels=series(array(CM,3,4)),hold=XY,car=either("A kind of car or several to choose from.",VEHICLE,series(VEHICLE,1)),paint=several(HEX),do=WORD,
     often=number(0,100),stands=number(0,100),motor={"type":"boolean"},wide=METRES,hours=array(CM,2,2),
     seats=series(array(CM,3,4)),pedals=either("Crank or [] to park",array(CM,4,4),array(CM,0,0)),who=WHO,hull=OUTLINE,tubes=series(series(XYZ,2)))))
 DRAW = either("Place a draw at XY or along a line of XY pairs.",XY,series(XY,2))
@@ -836,7 +845,6 @@ COVER = {**record({"on":{"type":"string"},"count":number(1,2147483647,"integer")
                    "height":array(number(-1e9,1e9),2,2),"size":array(number(.001,100),2,2),"seed":SEED,
                    "lean":UNIT,"clumps":UNIT,"near":DISTANCE,"away":DISTANCE},"on"),
          "description":"Scatter copies on a named surface. Try count sites, slope in degrees, height in world metres. Lean 1 follows the slope. Plants mix eight forms. High on a mountain trees thin out."}
-MOTORS = ("car","taxi","van","bus")
 PAIR = array({"type":"number"},2,2)
 FORM = record(dict(water={"type":"number","description":"Water level in metres from the slope before the cut. Try height=-.6 and water=-.15."},at=PAIR,path=series(PAIR,2),profile=series(PAIR,2),mix={"type":"boolean"},below={"type":"boolean","description":"Shape the underside above base."},radius=POSITIVE,height={"type":"number"},bend={"type":"number"}))
 LAND = either("Try alps, brook, falls or a row. Describe land brook for a stream bed in metres.",WORD,record(dict(like=WORD,
@@ -863,7 +871,7 @@ OBJECT = {"land":LAND,**TRANSFORM, **PLANT, "ground":GROUND, "cover":COVER, "mat
                    "description":"How a figure or sculpture holds itself, on top of what it does. A joint takes XYZ degrees: arm for its first joint, arm.1 for the next, arm.* to bend it evenly. An arm, a leg or the body can be put somewhere instead: left_arm {\"at\": [30, -30, 120], \"palm\": [0, 0, 1]} brings that hand there, in centimetres as the figure stands: x to the right in front view, y away, z up. A list goes from pose to pose, each reached `at` its second."},
           "life": {**UNIT, "description":"How much a figure or sculpture with bones breathes, blinks and shifts while it stands. 0 holds it still."},
           "lit": {"type":"boolean", "description":"Light a figure with the scene instead of showing the picture's own light."},
-          **ATTACH, "style": STYLE, "color": MATERIAL["color"], "kind": {**PLANT["kind"],"anyOf":[choice(*KINDS,*MOTORS),GROW]},
+          **ATTACH, "style": STYLE, "color": MATERIAL["color"], "kind": {**PLANT["kind"],"anyOf":[choice(*KINDS,*MOTORS),GROW,VEHICLE["anyOf"][1]]},
           **LETTERING, **PANEL, **{k:v for k,v in CITY.items() if k not in ("size","height")},
           "depth": {**number(0,100), "description":"For text a share of size, default 0.12. For a picture metres, default 0.004. For a building the style gives the default."},
           "break": {"anyOf":[number(0,60),record({"at":number(0,60),"hit":XYZ},"at")],
@@ -1062,7 +1070,7 @@ def check(data, where=None, apart=()):
                 raise Problem(path+".material","Missing required field")
             data["objects"][name] = item = dict(item,material=next(iter(data["materials"])))
         if "kind" in item:
-            validate(item["kind"],PLANT["kind"] if item["shape"]=="plant" else choice(*MOTORS),path+".kind")
+            validate(item["kind"],PLANT["kind"] if item["shape"]=="plant" else VEHICLE,path+".kind")
         if "material" in item and item["material"] not in data["materials"]:
             raise Problem(path + ".material", "Choose " + ", ".join(data["materials"]))
         if item["shape"]=="city":

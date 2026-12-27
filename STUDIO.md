@@ -307,6 +307,15 @@ s.building(middle, height=58, seed=3, build=1.62)
 s.car(town.lane("north",-16,outer=True), "#d61016", along=[town.lane("north",30,outer=True)])
 ```
 
+A car is `car`, `taxi`, `hatch`, `sports`, `suv`, `estate`, `saloon`, `van` or `bus`, each a row of numbers in metres. Change any of them for a car of your own. Doors, glass, lamps and wheels follow the new shape, and close by it is cut more finely.
+
+```python
+s.car(kind={"like":"saloon", "length":5.3, "height":1.28, "bonnet":[.8,.9], "bright":1})
+s.car((3,0,0), "#e8e4d8", kind={"like":"van", "length":5.8, "height":2.5, "panes":3, "posts":[-1.6,-.4,.6]})
+```
+
+See `agent describe car sports` for every field. In a town a stream takes them too, such as `flow=[{"like":"car","car":["saloon","estate"]}]`. In JSON it is `"shape":"car","kind":{…}`.
+
 Choose `park`, `square` for paving, `empty` for bare ground, `houses`, `offices` or `towers`. Or give fields as in `{"kind":"offices","height":40,"style":"stone","color":"#ac9072","seed":7}`. Run `./run.sh agent inspect examples/aurora-drive.json` for street centres, pitch, lane and pavement offsets and the middle and free width of each named block. Stand on the pavement at `town.corner("1,1","sw")`. Use sw, se, nw or ne. Give `lane` a direction, metres along the street and optionally the street centre across it. With a central square it defaults to the first street east or north. `town.plan()` gives the same numbers as inspect.
 
 In [Aurora Drive](examples/aurora-drive.json) a `building` rises on the empty block. It takes `build`, `break`, groups and copies. Give height, width and depth in metres or leave them to the style. Add a sign with [text](#letters-and-pictures). Drive a `car` with [along](#ways-to-move) on its position. Its lane stays clear for the shot. Choose kind car, taxi, van or bus. Both shapes take their own `color`.
@@ -372,7 +381,7 @@ Give a town one `style` or a list to mix. Set `spacing` in metres or `plots` per
 
 Without points, use `rows` parallel streets, `radial` spokes, `winding` metres of bend or `terrace` metres of rise per row. Generated streets start at `0`. Give `ground` the name of an earlier terrain or mesh with a single upper surface. The street cuts the ground and sets level footings. Give `extend` in metres past the last plot, `water` as the level of a water surface you added and `edge=["barn",""]` to mix barns and gaps into the ends. At the waterline `shore=["pier","",""]` leaves gaps between jetties. Give your own styles or `[]` to keep the street unchanged. Set `width`, `kerb` in metres, `paving` in hex, `lamps`, `trams` or `canal` to true and `trees` to a plant name or its settings. On named streets and rows, `years=40` weathers the frontage and paving. Try `years=0` for new or `years=-40` for forty years empty. Negative years turn off lights and let trees through the road. People thin out over twelve years unless you set `people` yourself. Use `s.cover` on the surrounding ground with the town in `away`.
 
-Streets fill by themselves. Some people are on their way home, as many as the hour sends out. The rest come for the shops that are open, so a street of bars is crowded at ten in the evening and empty at five in the morning. A trade says so with `hours`, `people` for its guests and `linger` for those who stand before its door. See `agent describe room bar`. Bicycles, scooters, a taxi and vans that unload come with them, each only where the street is wide enough. `motor` in the town says how many of them have an engine. `s.city(bustle=2)` makes all of it twice as full and `bustle=0` empties it. Set `people` or `traffic` to fix one of them whatever the hour. Start from [Nightlife](examples/nightlife.py).
+Streets fill by themselves. Some people are on their way home, as many as the hour sends out. The rest come for the shops that are open, so a street of bars is crowded at ten in the evening and empty at five in the morning. A trade says so with `hours`, `people` for its guests and `linger` for those who stand before its door. See `agent describe room bar`. Cars, bicycles, scooters, a taxi and vans that unload come with them, each only where the street is wide enough. `motor` in the town says how many of them have an engine. `s.city(bustle=2)` makes all of it twice as full and `bustle=0` empties it. Set `people` or `traffic` to fix one of them whatever the hour. Start from [Nightlife](examples/nightlife.py).
 
 Try `walkers={"who":"winter"}` in the town to choose who walks. To choose what drives as well, give the town `flow="cart"`, `flow={"like":"boat","street":"mill","speed":2}` or a list. Use negative speed to reverse, `across` in metres to the left and `gap` for spacing. Traffic sets density. Later streams wait for earlier ones at crossings. Tight queues can still overlap. A flow of your own replaces the usual traffic. Add `seats=[[0,-0.24,0.4,180]]` for a rider in local XYZ and degrees. Choose a `who` as for a crowd.
 

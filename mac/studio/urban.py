@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import numpy as np
 from .crew import every, once
 from .once import lasting
-from .traffic import CARS, lanes, pavement, ride, ring, routes
+from .traffic import lanes, pavement, ride, ring, routes
 
 from .sculpt import Figure, norm, pigment, triangle_count
 from .swarm import Swarm, turns
@@ -2357,7 +2357,7 @@ class Survey:
         # Studio counts a swarm once against its geometry budget. The receipt counts every copy.
         mesh.cost = triangle_count(mesh)+sum(triangle_count(group.mesh) for _,group in mesh.street)
         mesh.cost += sum(triangle_count(model) for pieces,*_ in mesh.tracks for model,*_ in pieces)
-        mesh.cost += sum(triangle_count(CARS[row[0]])+2 for row in mesh.lanes)
+        mesh.cost += 5000*len(mesh.lanes)                           # a car some way off
         return mesh
 
     def scatter(self,lens):

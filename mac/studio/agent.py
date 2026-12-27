@@ -673,6 +673,11 @@ def answer(text, *, backend=None):
         word = text.removeprefix(field+" ").removeprefix(field+".").replace("_"," ")
         if word in rows:
             return {"row":rows[word],"python":f"s.{field}({rows[word]!r})"}
+    from .motor import MOTORS
+    word = text.removeprefix("car ").removeprefix("car.")
+    if word in MOTORS and text != "car":
+        from .schema import VEHICLE
+        return {"row":MOTORS[word],"python":f's.car(kind={{"like":"{word}","height":{round(MOTORS[word]["height"]*.93,2)}}})',"schema":VEHICLE}
     from .schema import SKIES, WORLDS, CLOUDS, LIGHT
     if text=="world": return {**recipe("world"),"schema":SCENE["properties"]["world"]}
     label = text.lower().removeprefix("world ").removeprefix("world.")
