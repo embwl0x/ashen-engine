@@ -6,6 +6,10 @@ struct Running: Equatable {
     var frame: Int, frames: Int, fps: Double, width: Int, height: Int, left: Double?
     var picture: String, pictured: Double, index: Int?          // its newest frame, and when that was drawn
     var progress: Double { frames > 0 ? min(1, Double(frame)/Double(frames)) : 0 }
+
+    /// A number as the engine writes them. Anybody can write into such a file, and what no count can be is none.
+    static func count(_ said: Any?) -> Int? { (said as? Int).flatMap { 0...Int(Int32.max) ~= $0 ? $0 : nil } }
+    static func seconds(_ said: Any?) -> Double? { (said as? Double).flatMap { abs($0) < 1e9 ? $0 : nil } }
 }
 
 /// A film that is being drawn now, from its pieces/now.json.
@@ -290,33 +294,34 @@ final class Library {
         for root in roots {
             let base = root+"/takes/.live"
             for file in Reader.list(base) where file.hasSuffix(".json") {
-                guard let d = Reader.json(base+"/"+file), let pid = d["pid"] as? Int, let began = d["began"] as? Double,
+                guard let d = Reader.json(base+"/"+file), let pid = Running.count(d["pid"]), let began = d["began"] as? Double,
                       Library.lives(Int32(pid), since: began) else { continue }
                 let suffix = (d["picture"] as? Int).map { ".\($0)" } ?? ""
                 let picture = "\(base)/\(pid)\(suffix).jpg"
                 let run = Running(root: root, pid: Int32(pid), began: began, doing: d["doing"] as? String ?? "", folder: d["folder"] as? String ?? "", name: d["name"] as? String,
-                                  piece: d["piece"] as? String, frame: d["frame"] as? Int ?? 0, frames: d["frames"] as? Int ?? 0, fps: d["fps"] as? Double ?? 0, width: d["width"] as? Int ?? 0,
-                                  height: d["height"] as? Int ?? 0, left: d["left"] as? Double, picture: picture, pictured: Reader.stamp(picture) ?? 0, index: d["index"] as? Int)
+                                  piece: d["piece"] as? String, frame: Running.count(d["frame"]) ?? 0, frames: Running.count(d["frames"]) ?? 0, fps: d["fps"] as? Double ?? 0, width: Running.count(d["width"]) ?? 0,
+                                  height: Running.count(d["height"]) ?? 0, left: Running.seconds(d["left"]), picture: picture, pictured: Reader.stamp(picture) ?? 0, index: Running.count(d["index"]))
                 now.append(run)
                 if run.doing == "piece" { folders.insert(run.folder) }
             }
             for name in Reader.list(root+"/takes/films") { folders.insert(root+"/takes/films/"+name) }
         }
         for folder in folders.union(watchedFilms) {
-            guard let d = Reader.json(folder+"/pieces/now.json"), let pid = d["pid"] as? Int, let began = d["began"] as? Double,
+            guard let d = Reader.json(folder+"/pieces/now.json"), let pid = Running.count(d["pid"]), let began = d["began"] as? Double,
                   Library.lives(Int32(pid), since: began) else { continue }
             let doc = Reader.json(folder+"/film.json")
             let parts = (d["parts"] as? [[String: Any]] ?? []).compactMap { p -> Drawing.Part? in
-                guard let key = p["key"] as? String, let start = p["start"] as? Int, let frames = p["frames"] as? Int else { return nil }
+                guard let key = p["key"] as? String, let start = Running.count(p["start"]), let frames = Running.count(p["frames"]) else { return nil }
                 return .init(key: key, shot: p["shot"] as? String ?? "", start: start, frames: frames, done: p["done"] as? Bool ?? false)
             }
             var shots: [String] = []
             for p in parts where !shots.contains(p.shot) { shots.append(p.shot) }
-            let size = d["size"] as? [Int] ?? [1280, 720]
+            let size = (d["size"] as? [Any])?.compactMap(Running.count) ?? [1280, 720]
+            guard size.count == 2, size.allSatisfy({ $0 > 0 }) else { continue }
             let root = roots.first { folder.hasPrefix($0+"/takes/") } ?? now.first { $0.folder == folder }?.root ?? ""
             drawing.append(Drawing(root: root, folder: folder, title: doc?["title"] as? String ?? Reader.plain((folder as NSString).lastPathComponent), doing: d["doing"] as? String ?? "",
-                                   left: d["left"] as? Double, noted: Reader.stamp(folder+"/pieces/now.json") ?? 0, parts: parts, shots: shots,
-                                   frames: parts.map { $0.start+$0.frames }.max() ?? 0, width: size[0], height: size.count > 1 ? size[1] : 720))
+                                   left: Running.seconds(d["left"]), noted: Reader.stamp(folder+"/pieces/now.json") ?? 0, parts: parts, shots: shots,
+                                   frames: parts.map { $0.start+$0.frames }.max() ?? 0, width: size[0], height: size[1]))
             heed(Int32(pid))
         }
         now.sort { $0.began < $1.began }
