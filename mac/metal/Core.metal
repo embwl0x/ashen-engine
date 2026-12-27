@@ -1171,6 +1171,17 @@ inline float3 studioSky(float3 rgb, float3 ray, float2 span, constant CoreView &
 inline void natureSky(float3 ray, constant CoreView &view, thread float3 &sky, thread bool &under);
 inline float3 natureVertex(const device CoreObject &o, uint i, float3 at, thread float3 &normal, constant CoreView &view, float time);
 #endif
+// A colour read from an sRGB picture, in the terms of the finish. That ends in a 2.2 power and not in the sRGB curve,
+// so dark tones would come out up to 8 of 255 levels lighter than in the picture. HDR ends in a curve of its own.
+inline float3 inFinish(float3 c) {
+#if ASHEN_PQ
+    return c;
+#else
+    c = max(c,0.f);
+    return pow(select(1.055f*pow(c,1.f/2.4f)-.055f,12.92f*c,c <= .0031308f),2.2f);
+#endif
+}
+
 // The `base` to give an unlit surface so that `y`, linear and up to 1, is the colour
 // on screen. It undoes the finishing curve, so the surface can match a picture exactly.
 inline float3 onScreen(float3 y, constant CoreView &view) {
@@ -4699,13 +4710,19 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
     }
 #elif !ASHEN_FOLK && !ASHEN_CITY && !ASHEN_GROW // people, houses and plants shine by themselves and never show a plain colour
-    if (in.finish.z < -7.5f && in.finish.z > -8.5f && in.finish.x < .5f) { unlit = true; base = onScreen(base,view); }
+    if (in.finish.z < -7.5f && in.finish.z > -8.5f && in.finish.x < .5f) {
+        unlit = true;
+#if ASHEN_PAINT
+        base = in.albedo*inFinish(look.color); // a figure carries its colours in its corners, and those are in these terms already
+#endif
+        base = onScreen(base,view);
+    }
 #endif
 #if ASHEN_PLACE
     // Light that runs along a streak is its own, and so is a layer that glows.
     if (in.finish.x < .2f) {
         const float own = paint.flow.x > 0.f ? saturate(1.6f*paint.flow.x*paint.finish.sample(coreWrap,in.wrap,bias(finer)).x) : 0.f;
-        base = mix(placeLight(base,in.finish.x*(.5f/.19f)/view.weather.w,ground,level_,lit,in.lightClip.xyz,in.position.xy,view
+        base = mix(placeLight(base,inFinish(float3(in.finish.x*(.5f/.19f))).x/view.weather.w,ground,level_,lit,in.lightClip.xyz,in.position.xy,view
 #if ASHEN_RT
                               ,sceneAS,mesh
 #endif
