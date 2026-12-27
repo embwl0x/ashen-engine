@@ -64,7 +64,7 @@ struct CorePaint {
 
 // A figure that wears pictures taken all round it. Seen from where a picture was taken it is that picture,
 // and in between the nearest two share it.
-constant int coreWornMost = 40, coreWornSteps = 12;
+constant int coreWornMost = 44, coreWornSteps = 12;
 constant float coreGlow = 2.4f; // how many centimetres in from an outline its light reaches, in steps that are finest at its edge
 struct CoreSeen {            // where a vertex lies on one picture
     packed_ushort2 at;       // -.5 to 1.5 of its width and height
@@ -84,15 +84,16 @@ struct CoreWorn {
 };
 struct CoreBind;
 struct CoreBone;
+struct CoreCloth { packed_float4 tone; float up; }; // the colour of the cloth where an arm goes over into the trunk, how much a vertex takes on of it, and how far up the arm beside it is
 struct CoreWear {            // one mesh in one pose
     const device CoreWorn *set;
     const device CoreSeen *seen;
     const device CoreBind *bind;   // which bones have turned it since the pictures were taken, or null
     const device CoreBone *bones;
-    const device float4 *tone;     // the colour of the cloth where an arm goes over into the trunk and how much every vertex takes on of it, or null
+    const device CoreCloth *tone;  // or null
     uint2 spare;
     float4 middle[2];        // of the head and of the trunk, and in w how much its limbs have moved
-    int4 kind;               // nothing, whether it has the features of a face, pictures in the set
+    int4 kind;               // nothing, whether it has the features of a face, pictures in the set, the ones for raised arms last
 };
 
 // A mesh stays on the GPU in its own coordinates. A pose is only a list of
@@ -426,7 +427,7 @@ kernel void coreBend(const device packed_float3 *points [[buffer(0)]], const dev
                      constant bool &faces [[buffer(7)]],
                      const device CoreJoin &join [[buffer(8)]], const device float *grids [[buffer(9)]],
                      const device uchar *tags [[buffer(10)]], constant bool &joins [[buffer(11)]],
-                     device float4 *tones [[buffer(12)]],
+                     device CoreCloth *tones [[buffer(12)]],
                      constant uint &all [[buffer(13)]], uint i [[thread_position_in_grid]]) {
     const CoreBind b = bind[i];
     uint count = all;
@@ -460,7 +461,8 @@ kernel void coreBend(const device packed_float3 *points [[buffer(0)]], const dev
     if (joins) {
         float4 tone = 0.f;
         if (tags[i]) place = coreJoined(place,p,tags[i],join,grids,bones,tone);
-        tones[i] = float4(tone.xyz*tone.w,tone.w);
+        const uint beside = distance(p,join.joint[0].xyz) < distance(p,join.joint[1].xyz) ? 1 : 2;
+        tones[i] = {float4(tone.xyz*tone.w,tone.w),tags[i] ? bones[join.bones[beside]].swell.w : 0.f};
     }
     bent[i] = place;
     turned[i] = n;
@@ -1172,8 +1174,26 @@ inline CoreWornAt coreWornAt(const device CoreObject &o, uint facet, float3 wher
     return out;
 }
 
+// What a place wears as an arm goes up: the broad colour of its cloth, and before that what pictures with the arms up show.
+inline float4 coreRaised(const device CoreObject &o, uint facet, float3 where, float each) {
+    constexpr sampler smooth(filter::linear,mip_filter::linear,address::clamp_to_edge,max_anisotropy(4));
+    const device CoreWear &wear = *o.wear; const device CoreWorn &set = *wear.set;
+    if (!wear.tone) return 0.f;
+    const uint3 corner = uint3(o.corners[3*facet],o.corners[3*facet+1],o.corners[3*facet+2]);
+    float4 cloth = 0.f, sum = 0.f; float up = 0.f;
+    for (int c=0; c<3; ++c) { const device CoreCloth &q = wear.tone[corner[c]]; cloth += where[c]*float4(q.tone); up += where[c]*q.up; }
+    cloth.w = saturate(cloth.w);
+    if (up > 0.f) for (int k=set.count.x; k<wear.kind.z; ++k) {
+        float2 spot = 0.f; float much = 0.f;
+        for (int c=0; c<3; ++c) { const device CoreSeen &q = wear.seen[corner[c]*uint(wear.kind.z)+uint(k)]; much += where[c]*float(q.share)/255.f; spot += where[c]*float2(ushort2(q.at)); }
+        if (much > 0.f) sum += much*float4(set.picture[k].sample(smooth,spot/65535.f*2.f-.5f,level(log2(max(1.f,each*set.from[k].y)))).rgb,1.f);
+    }
+    const float w = up*saturate(sum.w), both = 1.f-(1.f-cloth.w)*(1.f-w);
+    return both > 0.f ? float4((cloth.xyz*(1.f-w)+sum.xyz/max(sum.w,1e-4f)*w)/both,both) : float4(0.f);
+}
+
 // The colour of a point as its pictures show it.
-inline float3 coreWorn(const CoreWornAt in, const device CoreWear &wear, float3 base, float slant, float each, float2 deep_) { // each: how many centimetres of it one dot of the screen covers
+inline float3 coreWorn(const CoreWornAt in, const device CoreWear &wear, float3 base, float4 over, float slant, float each, float2 deep_) { // each: how many centimetres of it one dot of the screen covers
     constexpr sampler smooth(filter::linear,mip_filter::linear,address::clamp_to_edge,max_anisotropy(4));
     const device CoreWorn &set = *wear.set;
     // The light along the outline of a picture moves on to the outline that shows from here.
@@ -1203,10 +1223,11 @@ inline float3 coreWorn(const CoreWornAt in, const device CoreWear &wear, float3 
     const float3 worn = sum.rgb/max(sum.w,1e-3f), told = base*dot(worn,float3(1.f))/max(dot(base,float3(1.f)),1e-3f);
     const float known = in.own ? 0.f : saturate(sum.w)*(1.f-smoothstep(0.f,1.f,in.plain));
     float3 own = mix(base,mix(worn,told,max(brink/max(sum.w,1e-3f),saturate(5.f*abs(log(max(dim/max(sum.w,1e-3f),1e-2f)))-.5f))),known); own *= min(1.f,.97f/max(max(own.x,max(own.y,own.z)),1e-3f)); // all of it together, or a shine turns green
+    own = mix(own,over.xyz,over.w);
     if (set.count.y) {
         const device float4 *dark = set.even+set.count.x*coreWornSteps, *half_ = dark+coreWornSteps, *light = half_+coreWornSteps; const float3 full = float3(dark[0].w,dark[1].w,dark[2].w); float3 best = own;
         const float how = log(max((own.x+own.y+own.z)/3.f,1e-3f)), to_half = saturate((how-log(.03f))/log(.13f/.03f)), to_light = saturate((how-log(.13f))/log(.38f/.13f));
-        const float3 bare = -full*log(1.f-min(own/full,.97f)); const float strand = mix(1.f,clamp(pow((fine+.02f)/(broad+.02f),2.f),.25f,1.7f),known);
+        const float3 bare = -full*log(1.f-min(own/full,.97f)); const float strand = mix(1.f,clamp(pow((fine+.02f)/(broad+.02f),2.f),.25f,1.7f),known*(1.f-over.w));
         for (int k=0; k<2; ++k) { // the outline of all of it, and closer that of one part before another
             const float in_ = deep_[k]*(k ? 1.8f : 1.f), to = float(coreWornSteps-1)*sqrt(in_/coreGlow), on = k ? .8f : 1.f; const int low = min(int(to),coreWornSteps-2);
             const float part = to-float(low); if (in_ >= coreGlow) continue;
@@ -4004,11 +4025,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         const uint a = who.corners[3*facet], b = who.corners[3*facet+1], c = who.corners[3*facet+2];
         const CoreWornAt at_ = coreWornAt(who,facet,on); const float4 edges = outline.sample(sampler(filter::linear),in.position.xy/view.viewportAndFlags.xy);
         const float unit = max(1.f,float(who.wear->set->count.z))*1e-6f; const float2 deep = mirrorMode < 0.f ? float2(9.f) : (at_.sheer > 0.f ? edges.xy : edges.zw)*length(float3(who.turn[0].x,who.turn[1].x,who.turn[2].x))/unit;
-        base = coreWorn(at_,*who.wear,coreAlbedo(who,a)*on.x+coreAlbedo(who,b)*on.y+coreAlbedo(who,c)*on.z,1.f-abs(dot(n,v)),step/unit,deep);
-        if (who.wear->tone) {
-            const device float4 *tone = who.wear->tone; const float4 cloth = on.x*tone[a]+on.y*tone[b]+on.z*tone[c];
-            base = base*(1.f-saturate(cloth.w))+cloth.xyz;
-        }
+        base = coreWorn(at_,*who.wear,coreAlbedo(who,a)*on.x+coreAlbedo(who,b)*on.y+coreAlbedo(who,c)*on.z,coreRaised(who,facet,on,step/unit),1.f-abs(dot(n,v)),step/unit,deep);
         float part = at_.sheer > 0.f ? at_.sheer : 1.f;
         if (at_.sheer > 0.f) { // thin cloth covers only some of the samples, and the figure shows in the others
             const uint total = get_num_samples(); const float die = coreShuffle(in.position.xy,view.shutter.z); const uint first = uint(fract(die*float(total)*7.f)*float(total))%total;

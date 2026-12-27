@@ -108,6 +108,7 @@ def sided(here, name):
 
 
 def key(here, reading):
+    reading = {**reading, "around": {n: a for n, a in reading["around"].items() if n not in touch.posed(here, reading["around"])}}      # an arm that goes up changes nothing of how it stands
     h = sha256(json.dumps([VERSION, reading["around"], *filter(None, [reading.get("worn")])], sort_keys=True).encode()); [h.update((here/"around"/n).read_bytes()) for n in sorted(reading["around"])]; [h.update(json.dumps(c).encode()) for n in sorted(reading["around"]) if (c := touch.camera(here, n))]; return h.hexdigest()
 
 
@@ -120,7 +121,7 @@ def load(here, reading, tell=lambda *a: None):
     if (old := here/"before"/"worn.npz").is_file():                      # the one before, when the pictures are as they were then
         with np.load(old) as z: same = str(z["key"]) == code
         if same: swapped(here); return load(here, reading, tell)
-    names = sorted(reading["around"]); some = dict(zip(names, together(lambda n: around.Picture(here/"around"/n, reading["around"][n]), names)))
+    names = sorted({*reading["around"]}-{*touch.posed(here, reading["around"])}); some = dict(zip(names, together(lambda n: around.Picture(here/"around"/n, reading["around"][n]), names)))
     for n, q in some.items():
         if (c := touch.camera(here, n)): q.over, q.side, q.tip = c, float(c["side"]), float(c["tip"])
     empty = [n for n, q in some.items() if q.empty]
@@ -180,6 +181,7 @@ def kept(here, z, reading):
     out = {k: z[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "piece")}; out["skin"] = int(z["skin"]); out["crisp"] = float(z["crisp"]) if "crisp" in z else 0.; out["limbs"] = [Limb(q["name"], dict(on=q["on"]), np.array(q["joints"]), np.array(q["radii"])) for q in json.loads(str(z["limbs"]))]
     figure = Around(dict(out=out, coats=together(lambda p: np.asarray(Image.open(p)), sorted(here.glob("coat-*.png"))), bind=z["bind"], **(dict(join=(z["join"].tobytes(), z["tags"])) if "join" in z else {}), cloth={k[6:]: z[k] for k in z.files if k.startswith("cloth.")} if hasattr(z, "files") else None, bare=any(re.search(r"bare|no.?arms", q["name"], re.I) for q in json.loads(str(z["pictures"])))), reading.get("height", 1.7)); figure.pictures = json.loads(str(z["pictures"])); chin = float(z["chin"]) if "chin" in z else np.nan; figure.chin = chin if chin == chin else None
     figure.wears = json.loads(str(z["wears"])) if "wears" in z else None
+    figure.coat.raised = touch.kept(here, len(out["p"]), touch.told(here, str(z["key"]), touch.posed(here, reading["around"]))) if figure.rest.join is not None else None
     if (here/"lean.npz").is_file():
         with np.load(here/"lean.npz") as d: figure.lean = lean.Lean({k: d[k] for k in d.files if k != "names"}, figure)
     return figure
@@ -275,7 +277,9 @@ def advance(source, change=None, height=None, way="cli", ask=None, tell=lambda *
         laid = overlay.Laid(here, name, figure); im, some = laid.closer(near); put(here/"near.png", im); share = getattr(laid, "share", None)
         words = "Look at it: your picture, the figure from the same place, half of each, and both outlines, yellow for the picture and red for the figure. Lines that do not meet in the third show what is off."+(" Below them is its shape without paint. What is wrong there is shape, and what is wrong only above is paint, which comes from the pictures in the last field."+(" The two between are the figure before the last change." if (here/"before"/"worn.npz").is_file() else "") if share else f" Name one picture too, such as '{Path(some[0]).stem} {near}', to see the shape without paint, the figure before and which picture painted what.")
         return dict(step="a closer look", do=words, change=say(set=dict([min(answer["sides"].items())])), next=say(), ready=True, **{**answer, "look": str(here/"near.png")}, pictures=some, **({"painted": share} if share else {}))
-    fits = fitted(here, name, figure, say); put(sheet, beside(name, figure, here, liked)); better = []; odd = at_odds(flat); out = bool(figure.stance.get("turns")); arms = any("arm" in l.name for l in figure.limbs); near = [q for q in flat if q["close"]]
+    fits = fitted(here, name, figure, say)
+    if touch.lift(here, name, load(here, reading), key(here, reading), reading["around"], tell): figure = load(here, reading)
+    put(sheet, beside(name, figure, here, liked)); better = []; odd = at_odds(flat); out = bool(figure.stance.get("turns")); arms = any("arm" in l.name for l in figure.limbs); near = [q for q in flat if q["close"]]
     wide = {c: [a for a, w in gaps(flat, c) if w > WIDEST][:3] for c in (False, True)}
     if odd: better.append(dict(why=f"{', '.join(q['save_as'] for q in odd)} {'does' if len(odd) == 1 else 'do'} not show the same as the pictures beside {'it' if len(odd) == 1 else 'them'}, so a seam can show where they meet. Have {'it' if len(odd) == 1 else 'them'} drawn again to match, or leave {'it' if len(odd) == 1 else 'them'} out with null.", pictures=odd))
     if arms and not out: better.append(dict(why="The arms hang against the body, so what is behind them is guessed when they lift. Have the whole figure drawn anew with the arms held out, and put these in place of the whole pictures you have.", pictures=to_draw(ROUND)))

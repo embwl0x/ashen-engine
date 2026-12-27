@@ -97,7 +97,7 @@ struct PaintRecord { MTLResourceID pictures[4]; float numbers[20]; };
 static_assert(sizeof(PaintRecord) == 112);
 
 // Pictures taken all round a figure. CoreWorn, CoreSeen and CoreWear in Core.metal.
-constexpr int wornMost = 40, wornSteps = 12;
+constexpr int wornMost = 44, wornSteps = 12;
 struct Worn { std::vector<Texture> pictures; Buffer record; float reach = 0; }; // reach: how wide the light along its outline is, in metres of its own
 struct WornRecord { MTLResourceID pictures[wornMost]; float from[wornMost][4], even[(wornMost+3)*wornSteps][4]; int rings[4]; };
 struct Wear { uint64_t set, seen, bind, bones, tone, spare; float middle[2][4]; int kind[4]; };
@@ -758,7 +758,7 @@ struct CoreRenderer {
         mesh->bones = count;
         mesh->boneOffset = (2*rest->count*rowBytes + 255) / 256 * 256;
         mesh->toneOffset = mesh->boneOffset + (count*boneBytes + 255) / 256 * 256;
-        mesh->memory = reserve(rest->join ? mesh->toneOffset + rest->count*4*sizeof(float) : mesh->boneOffset + count*boneBytes);
+        mesh->memory = reserve(rest->join ? mesh->toneOffset + rest->count*5*sizeof(float) : mesh->boneOffset + count*boneBytes);
         std::memcpy(static_cast<char *>(mesh->memory.data.contents) + mesh->boneOffset, bones, count*boneBytes);
         Mesh *key = mesh.get();
         meshes.emplace(key, std::move(mesh));
@@ -828,7 +828,7 @@ struct CoreRenderer {
 
     // Pictures taken all round a figure, 8-bit RGBA with the distance to the outline in the last.
     Worn *addWorn(const uint8_t *const *pixels, const unsigned *sizes, int count, const float *from, const float *even, const int *rings) {
-        if (count < 1 || count > wornMost) throw std::runtime_error("A figure can wear 1 to 40 pictures");
+        if (count < 1 || count > wornMost) throw std::runtime_error("A figure can wear 1 to 44 pictures");
         auto worn = std::make_unique<Worn>();
         WornRecord record = {};
         std::memcpy(record.from, from, count*sizeof(record.from[0]));
@@ -2224,6 +2224,12 @@ extern "C" void *ashen_mesh_move(void *handle, void *rest, const float *bones, s
             return nullptr;
         }
     }
+}
+
+// Points and normals of a mesh as the last picture had them, bent by its bones.
+extern "C" void ashen_mesh_read(void *mesh, float *out) {
+    const auto &m = *static_cast<Mesh *>(mesh);
+    std::memcpy(out, m.memory.data.contents, 2*m.count*rowBytes);
 }
 
 extern "C" void ashen_mesh_release(void *handle, void *mesh) {

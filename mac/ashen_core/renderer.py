@@ -67,6 +67,8 @@ def _library():
     lib.ashen_mesh_skin.restype = ct.c_int
     lib.ashen_mesh_move.argtypes = [ptr, ptr, ptr, size, ptr, size, char, size]
     lib.ashen_mesh_move.restype = ptr
+    lib.ashen_mesh_read.argtypes = [ptr, ptr]
+    lib.ashen_mesh_read.restype = None
     lib.ashen_mesh_release.argtypes = [ptr, ptr]
     lib.ashen_mesh_release.restype = None
     lib.ashen_mesh_matches.argtypes = [ptr, ptr, ptr, ptr, ptr]
@@ -142,11 +144,12 @@ def _rays(item):
 
 def _wear(renderer, handle, worn, turned, seen=None):
     """Lay the pictures of a figure on a mesh, or tell a pose of it how far head and trunk have turned."""
-    error, turned, kind = ct.create_string_buffer(1024), np.ascontiguousarray(turned, "f4"), np.array([worn.cut, worn.features, len(worn.set.pictures), 0], np.int32)
+    more = getattr(worn.set, "raised", None)             # pictures it wears only as an arm goes up
+    error, turned, kind = ct.create_string_buffer(1024), np.ascontiguousarray(turned, "f4"), np.array([worn.cut, worn.features, len(worn.set.pictures)+(0 if more is None else len(more.pictures)), 0], np.int32)
     if turned.shape != (4, 4):
         raise ValueError("A figure that wears pictures needs the middle and the turn of its head and its trunk")
     if seen is not None:
-        seen = np.ascontiguousarray(seen)
+        seen = np.ascontiguousarray(seen if more is None else np.concatenate((seen, more.seen), 1))
         if seen.dtype.itemsize != 10 or seen.ndim != 2 or seen.shape[1] != kind[2]:
             raise ValueError("Every vertex needs its place on every picture")
     if renderer._lib.ashen_mesh_wear(renderer._handle, handle, renderer._worn(worn.set), None if seen is None else seen.ctypes.data,
@@ -506,6 +509,16 @@ class Renderer:
         self._meshes[key] = entry
         return entry
 
+    def bent(self, rest):
+        """Points and normals of a body as the last picture had it, bent by its bones, in the order it has at rest."""
+        with self._lock:
+            up = self._meshes.get(id(rest))
+            one = next((e for e in self._meshes.values() if isinstance(e, _Posed) and e.rest is up), None) if up else None
+            if one is None: raise ValueError("No picture of this body has been drawn yet")
+            out = np.empty((2, up.count, 3), "f4")
+            self._lib.ashen_mesh_read(one.handle, out.ctypes.data)
+            return out
+
     def _paint(self, paint):
         """Pictures go up once and leave with the last thing they cover."""
         key = id(paint)
@@ -530,9 +543,11 @@ class Renderer:
         """The pictures a figure wears go up once and leave with it."""
         key = id(coat)
         if key not in self._paints:
-            pictures = [np.ascontiguousarray(a, "u1") for a in coat.pictures]
+            more = getattr(coat, "raised", None); start, even = coat.start, coat.even
+            if more is not None: start, even = np.concatenate((start, more.start)), np.concatenate((even, np.zeros((len(more.pictures)*12, 4), "f4")))
+            pictures = [np.ascontiguousarray(a, "u1") for a in (*coat.pictures, *(more.pictures if more is not None else ()))]
             pixels, sizes = (ct.c_void_p*len(pictures))(*[a.ctypes.data for a in pictures]), (ct.c_uint*(2*len(pictures)))(*[n for a in pictures for n in a.shape[1::-1]])
-            start, even, rings, error = np.ascontiguousarray(coat.start, "f4"), np.ascontiguousarray(coat.even, "f4"), np.array(coat.rings, np.int32), ct.create_string_buffer(1024)
+            start, even, rings, error = np.ascontiguousarray(start, "f4"), np.ascontiguousarray(even, "f4"), np.array(coat.rings, np.int32), ct.create_string_buffer(1024)
             handle = self._lib.ashen_worn_create(self._handle, pixels, sizes, len(pictures), start.ctypes.data, even.ctypes.data, rings.ctypes.data, error, len(error))
             if not handle:
                 raise RuntimeError(error.value.decode(errors="replace"))

@@ -31,7 +31,7 @@ from .schema import Problem
 from .sculpt import Figure
 from .threads import batches, together
 
-MOST = 40                                        # pictures a figure can wear: coreWornMost in Core.metal and wornMost in Core.mm
+MOST = 40                                        # pictures a figure can wear. Four more show raised arms: coreWornMost in Core.metal and wornMost in Core.mm
 TALL = 170.                                      # it is worked on at this height, in centimetres
 WORDS = {"front": 0, "back": 180, "behind": 180, "rear": 180, "right": 90, "left": -90}
 MARKS = np.isin(eyes.PART, [i for i, n in enumerate(eyes.NAMES) if n not in ("contour", "left_pupil", "right_pupil")])
