@@ -180,6 +180,8 @@ The last round shows the figure with its arms up, once from ahead and once from 
 
 Leave one out with `null` if you like the figure better without it.
 
+A view is drawn over the figure your whole pictures made. Take one of those away and the views drawn with it do not count until it is back. `better` says so and tells you how to have them drawn again.
+
 ### Give what they carry a shape of its own
 
 A pouch, a holster, a sword or a radio that hangs on a body swells the hip or the back in the outlines, and the figure wears it like a print. Mark its face in two or three pictures and it becomes a solid thing with sides and edges. The body under it is as slim as it is, and each is painted by the picture that shows it best.

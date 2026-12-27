@@ -108,14 +108,19 @@ def sided(here, name):
     return shown(Path(name).stem)
 
 
+def counted(here, reading):
+    """The set without the touch-ups that rest on a whole picture which is gone. They count again when it is back."""
+    return {**reading, "around": {n: a for n, a in reading["around"].items() if not touch.gone(here, n, reading["around"])}}
+
+
 def key(here, reading):
-    reading = {**reading, "around": {n: a for n, a in reading["around"].items() if n not in touch.posed(here, reading["around"])}}      # an arm that goes up changes nothing of how it stands
+    reading = counted(here, reading); reading = {**reading, "around": {n: a for n, a in reading["around"].items() if n not in touch.posed(here, reading["around"])}}      # an arm that goes up changes nothing of how it stands
     h = sha256(json.dumps([VERSION, reading["around"], *filter(None, [reading.get("worn")])], sort_keys=True).encode()); [h.update((here/"around"/n).read_bytes()) for n in sorted(reading["around"])]; [h.update(json.dumps(c).encode()) for n in sorted(reading["around"]) if (c := touch.camera(here, n))]; return h.hexdigest()
 
 
 def load(here, reading, tell=lambda *a: None):
     """The figure of a folder, made once and kept."""
-    code, file = key(here, reading), here/"worn.npz"
+    reading = counted(here, reading); code, file = key(here, reading), here/"worn.npz"
     if file.is_file():
         with np.load(file) as z:
             if str(z["key"]) == code: return kept(here, z, reading)
@@ -256,6 +261,7 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
     path = Path(source).expanduser(); fresh = path.is_dir(); here = local(HOME/name); file = here/"reading.json"; say = lambda **q: ask("bring", picture=name, **q); reading = known(name)
     if not fresh and reading and Path(reading.get("from", "")).is_dir(): path = Path(reading["from"]); fresh = bool(pictures_in(path))      # by its name, with what has come into its folder since
     if link := next((p for p in (here/"around", here/"over") if p.is_symlink()), None): raise Problem("figure", f"{link} is a link, and Ashen writes its own pictures there. Put a real folder in its place")
+    if reading: touch.dated(here, reading["around"])
     if fresh:
         old = (reading or {}).get("around", {}); out = (reading or {}).get("without", []); files = pictures_in(path)
         if not files: raise Problem("picture", f"There are no pictures in {path.name}. Put a PNG, JPEG or WebP of each side in it, named by side, such as front-0.jpg, right-90.jpg and back-180.jpg")
@@ -295,7 +301,7 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
         if parts: tale = "Look at all of it: each part of the body on your picture and beside it on the figure, the least alike first, with how unlike they are, from 0 to 1. Mind what is another shape, doubled, cut off or missing. A hand held another way in one picture is no fault. `parts` has a `closer` look at each."
         return dict(step="a closer look", do=tale, change=say(set=dict([min(answer["sides"].items())])), next=say(), ready=True, **{**answer, "look": str(here/"near.png")}, pictures=some, **({"painted": share} if share else {}), **({"parts": [dict(place=a, picture=n, unlike=f, closer=say(near=f"{Path(n).stem} {a}")) for f, n, a, _ in parts[:12]]} if parts else {}))
     fits = fitted(here, name, figure, say)
-    if touch.lift(here, name, load(here, reading), key(here, reading), reading["around"], tell): figure = load(here, reading)
+    if touch.lift(here, name, load(here, reading), key(here, reading), counted(here, reading)["around"], tell): figure = load(here, reading)
     put(sheet, beside(name, figure, here, liked)); better = []; odd = at_odds(flat); out = bool(figure.stance.get("turns")); arms = any("arm" in l.name for l in figure.limbs); near = [q for q in flat if q["close"]]
     wide = {c: [a for a, w in gaps(flat, c) if w > WIDEST][:3] for c in (False, True)}
     if odd: better.append(dict(why=f"{', '.join(q['save_as'] for q in odd)} {'does' if len(odd) == 1 else 'do'} not show the same as the pictures beside {'it' if len(odd) == 1 else 'them'}, so a seam can show where they meet. Have {'it' if len(odd) == 1 else 'them'} drawn again to match, or leave {'it' if len(odd) == 1 else 'them'} out with null.", pictures=odd))
@@ -305,7 +311,9 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
     elif wide[True]: better.append(dict(why="Nobody has seen these sides of the head.", pictures=to_draw(wide[True], True)))
     elif halfway := between(flat): better.append(dict(why="The head is sharpest where a picture saw it straight on. One more in each of these gaps fills in what lies between.", pictures=halfway))
     if out and (bare := armless(flat, names)): better.append(dict(why="In a side view the arm hides the hip. The same picture without arms shows what is behind it.", pictures=bare))
-    if near and not odd and (views := touch.wanted(name, figure, reading, here)): better.insert(0, dict(why="This makes the biggest difference. Where many pictures meet, hair and clothes come out smeared. Ashen has drawn the figure as it is now from its own cameras, one picture for each `over`. Look at them. Have an image tool draw each one again as `draw` says, in this order, giving it the picture in `over` to draw on. Save it in the folder under `save_as` and run `next` with bring again. The face stays as it is.", pictures=views))
+    if idle := {n: q for n in reading["around"] if (q := touch.gone(here, n, reading["around"]))}:
+        lost = sorted({n for q in idle.values() for n in q}); one = len(idle) == 1; better.insert(0, dict(why=f"{'A touch-up was' if one else f'{len(idle)} touch-ups were'} drawn with {' and '.join(lost)}, which {'is' if len(lost) == 1 else 'are'} gone, and {'does' if one else 'do'} not count without {'it' if len(lost) == 1 else 'them'}. Put {'it' if len(lost) == 1 else 'them'} back and {'it counts' if one else 'they count'} again. Or take the touch-up{'' if one else 's'} out of the folder and run `next` to have {'it' if one else 'them'} drawn again.", touch_ups=sorted(idle)))
+    elif near and not odd and (views := touch.wanted(name, figure, reading, here)): better.insert(0, dict(why="This makes the biggest difference. Where many pictures meet, hair and clothes come out smeared. Ashen has drawn the figure as it is now from its own cameras, one picture for each `over`. Look at them. Have an image tool draw each one again as `draw` says, in this order, giving it the picture in `over` to draw on. Save it in the folder under `save_as` and run `next` with bring again. The face stays as it is.", pictures=views))
     from .agent import save
     from .figures import stage
     lead = liked[0]; scene = save(dict(stage(name, figure, [{"do": [{"move": lead, "from": .5, "to": 3.5}]}], aspect="square"), duration=4)); notes = figure.report["notes"]

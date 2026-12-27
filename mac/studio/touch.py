@@ -29,7 +29,26 @@ FADE = 5.                                        # centimetres over which what a
 
 def camera(here, name):
     """The camera a picture was drawn over, by the name it was saved under."""
-    file = here/"over"/(Path(name).stem+".json"); return json.loads(file.read_text()) if file.is_file() else None
+    file = here/"over"/(Path(name).stem+".json"); return {k: v for k, v in json.loads(file.read_text()).items() if k != "with"} if file.is_file() else None
+
+
+def stands(here):
+    """The whole pictures the figure is made from, as it says itself, or None when it does not."""
+    if not (here/"worn.npz").is_file() or not (here/"overlay.npz").is_file(): return None
+    with np.load(here/"worn.npz") as w, np.load(here/"overlay.npz") as o:
+        if str(w["key"]) != str(o["key"]): return None
+        close = {q["name"] for q in json.loads(str(w["pictures"])) if q["close"]}; return [n for n in json.loads(str(o["names"])) if n not in close]
+
+
+def dated(here, names):
+    """One from before a touch-up said which whole pictures it was drawn with has those of the figure that wears it."""
+    old = {f: c for n in names if (f := here/"over"/(Path(n).stem+".json")).is_file() and "with" not in (c := json.loads(f.read_text()))}
+    if old and (on := stands(here)): [put(f, json.dumps({**c, "with": on})) for f, c in old.items()]
+
+
+def gone(here, name, names):
+    """The whole pictures a touch-up was drawn with that are not there any more. Without them the body lies elsewhere, and what was drawn over it does not fit."""
+    file = here/"over"/(Path(name).stem+".json"); return [n for n in json.loads(file.read_text()).get("with", []) if n not in names] if file.is_file() else []
 
 
 def posed(here, names):
@@ -61,13 +80,13 @@ def wanted(name, figure, reading, here):
     if getattr(figure, "chin", None) is None or "head" not in figure.named: return []
     have = {Path(n).stem for n in (*reading["around"], *reading["without"])}; made = load(name); k = made.height/170; todo = next((left for some in rounds(figure, made.limbs[made.named["head"]].joints.mean(0)[:2]/k) if (left := [v for v in some if START+v[0] not in have])), [])
     if not todo: return []
-    rest, mover = made.stance, made.mover; was = mover.stance; (here/"over").mkdir(exist_ok=True); out = []
+    on = stands(here); rest, mover = made.stance, made.mover; was = mover.stance; (here/"over").mkdir(exist_ok=True); out = []
     level = [(n, a) for n, a in reading["around"].items() if not n.startswith(START)]
     edge = np.asarray(Image.open(here/"around"/min(level, key=lambda q: abs(q[1]))[0]).convert("RGB").resize((64, 64)), float)[:12, [*range(8), *range(56, 64)]]/255; back = (np.median(edge, (0, 1))**2.2).round(4).tolist()      # before the backdrop of its own pictures
     try:
         for what, c, ask in todo:
             up = "pose" in c; made.stance = mover.stance = was if up else {"turns": {}}      # its arms where they were in the pictures
-            stem = START+what; guide = here/"over"/f"{stem}.jpg"; put(guide, glimpse(Shot(seen_from(name, figure, c, back)[0]), at=c["pose"]["at"] if up else 0, size="1024x1024", quality="film"), quality=95); put(here/"over"/f"{stem}.json", json.dumps({**c, "back": back} if up else c))
+            stem = START+what; guide = here/"over"/f"{stem}.jpg"; put(guide, glimpse(Shot(seen_from(name, figure, c, back)[0]), at=c["pose"]["at"] if up else 0, size="1024x1024", quality="film"), quality=95); put(here/"over"/f"{stem}.json", json.dumps({**c, **({"back": back} if up else {}), **({"with": on} if on else {})}))
             near = [n for n, _ in sorted(level, key=lambda q: abs((q[1]-c["side"]+180) % 360-180))[:2]]; first = f" Give it the same seams and folds as {out[-1]['save_as']}, drawn just before, which I give you too." if up and out and out[-1]["side"]*c["side"] > 0 else ""
             out.append(dict(side=c["side"], save_as=f"{stem}.jpg", over=str(guide.resolve()), draw=f"Draw {guide.name} again from exactly the same camera, with everything at the same place and the same size. {ASK[ask]} Take the look from {' and '.join(near)}, which I give you as well.{first} The same light and brightness, no bright rim round the figure, the same plain backdrop."))
     finally: made.stance, mover.stance = rest, was
