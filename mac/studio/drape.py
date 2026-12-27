@@ -84,6 +84,11 @@ def cloth(d, x, pull):
     return Cloth(np.concatenate((x, pull)), np.concatenate((d["links"], np.c_[np.arange(n), n+np.arange(n)])), faces=d["faces"], freedom=np.r_[np.where(d["held"], 0, 1), np.zeros(n)], give=np.r_[d["give"], np.full(n, SOFT)], weight=HEAVY*wide/n, damping=.3, grip=.12)
 
 
+def unscaled(C):
+    """A turn that also stretches, taken apart into both: the turn, and the stretch before it."""
+    w, V = np.linalg.eigh(C.T @ C); S = ((V*np.sqrt(w)) @ V.T).round(6); return C @ np.linalg.inv(S), S
+
+
 def lengths(c, d): c.rest[:len(d["links"])] = np.linalg.norm(d["knots"][d["links"][:, 0]]-d["knots"][d["links"][:, 1]], axis=1); c.rest[len(d["links"]):] = 0; return c
 
 
@@ -122,11 +127,15 @@ class Drape:
         """The knots at a time, in the figure's own frame."""
         air = None if wind is None else tuple(np.asarray(wind, float).round(3)) if not callable(wind) else wind; key = json.dumps([do, pose, life]), heading, carry, air; run = self.runs.setdefault(key, dict(frames=[], cloth=None)); last = int(np.floor(t*RATE))+2+BEFORE//2; s = self.s; frames = run["frames"]
 
+        size = max(np.linalg.det(unscaled(carry(u)[0])[1]) for u in (0., np.inf))**(1/3) if carry else 1.      # as large as it is at the start or at the end
+
+        def carried(u): C, c = carry(u); return unscaled(C)[0], np.asarray(c)/size      # the cloth lives in the metres of the figure, and is drawn as large as the figure is
+
         def stands(k):
             R, T = s.standing(k/RATE, do, pose, life, heading)
             if carry:
-                if k >= 0: C, c = carry(k/RATE)
-                else: (C, a), (_, b) = carry(0.), carry(-k/RATE); c = 2*np.asarray(a)-b      # it was already on its way when the scene began
+                if k >= 0: C, c = carried(k/RATE)
+                else: (C, a), (_, b) = carried(0.), carried(-k/RATE); c = 2*a-b      # it was already on its way when the scene began
                 R, T = C @ R, T @ C.T+c
             return R, T
         while len(frames) <= last:
@@ -135,8 +144,8 @@ class Drape:
                 h = s.start[s.order[0]]; R, T = stands(k); A, a = self.placed(np.repeat(R[h][None], len(R), 0), np.repeat(T[h][None], len(R), 0)); c = lengths(cloth(self.d, (self.d["knots"] @ R[h].T+T[h]).astype("f4"), A[self.many:]), self.d); c.pins, c.bodies = A, a; run["cloth"] = c
                 for i in range(BEFORE//2): u = float(smooth(0, 1, (i+1)/(.6*BEFORE//2))); c.step(0, 1/RATE, pins=(A+(pins-A)*u).astype("f4"), bodies=(a+(bodies-a)*u).astype("f4"), steps=20); c.v *= .92
                 run["hip"] = pins[self.many:]
-            c, n = run["cloth"], self.many; c.step(k/RATE, 1/RATE, pins=pins, bodies=bodies, wind=(0, 0, 0) if air is None else (carry(max(k, 0)/RATE)[0] @ np.asarray(air) if carry else air), steps=20)
+            c, n = run["cloth"], self.many; c.step(k/RATE, 1/RATE, pins=pins, bodies=bodies, wind=(0, 0, 0) if air is None else (carried(max(k, 0)/RATE)[0] @ np.asarray(air) if carry else air), steps=20)
             go = (pins[n:]-run["hip"])*RATE; run["hip"] = pins[n:]; c.v[:n] = go+(c.v[:n]-go)*np.float32(np.exp(-CALM/RATE)); frames.append(c.p[:n].copy())
         x = between(frames, t*RATE+BEFORE//2).astype(float)
-        if carry: C, c = carry(t); x = (x-c) @ np.asarray(C)
+        if carry: C, c = carried(t); x = (x-c) @ C
         return x
