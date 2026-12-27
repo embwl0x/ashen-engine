@@ -54,6 +54,18 @@ class Surface(Material):
             raise Problem("material","Use transmission and brush in 0..1, thickness in 0..0.255 metres")
 
 
+def one_piece(look, mesh, scale):
+    """A thing that fits into one piece of what it is laid in is one piece of it: a stone by a fire is not a wall of stones."""
+    if not getattr(look,"matter",0): return look
+    from .matter import recipes
+    d = recipes[look.matter-32][0]
+    if d["lay"]!="laid": return look
+    across, down, _ = np.sort(np.ptp(mesh.positions,axis=0)*np.abs(scale))[::-1]
+    long, broad = sorted(d["unit"],reverse=True)
+    if across>1.1*long or down>1.5*broad: return look
+    return replace(look,made=(dict(like=look.made) if isinstance(look.made,str) else dict(look.made))|{"lay":"free"})
+
+
 def pictured(bright=1., life=1., takes=0.):
     """The finish of a picture that keeps its own light. How metallic it is says how much light runs along its streaks, and how
     rough how it takes a shadow, see `Place.takes`."""
@@ -813,6 +825,8 @@ class Shot:
                 look = Surface(item.get("color","#ffb52e" if item.get("kind")=="taxi" else "#40546a"))
             if item["shape"] == "text":
                 item = dict(item, scale=np.multiply(item.get("scale",1),item.get("size",1)))
+            if item["shape"] in ("box","sphere","cylinder","ring"):
+                look = one_piece(look, mesh, item.get("scale",1))
             instance = scene.add(mesh, look,
                                  **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item})
             instance.owner = key

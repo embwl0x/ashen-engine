@@ -12,7 +12,7 @@ import numpy as np
 from ashen_core import Mesh, Scene, Sun, triangles
 from .later import Later, Posed, finish
 from .live import ran
-from .scene import Shot, Surface, bulb, illuminate, world, glow, whole_view
+from .scene import Shot, Surface, bulb, illuminate, world, glow, whole_view, one_piece
 from .world import geometry, settle, Sparks
 from . import dynamics
 from .crew import each
@@ -258,6 +258,7 @@ class Stage:
                 self.drops[key] = path
         mat = Surface(color, roughness, metallic, grain, reflection, emission, tag,transmission,brush,thickness,made,top,wear,drinks)
         self.meshes[key] = mesh
+        if shape in ("box","sphere","cylinder","ring"): mat = one_piece(mat, mesh, scale)
         instance = self.scene.add(mesh, mat, pos, rot, scale, shadow)
         instance.__class__ = Placed
         instance.moving = drop is not None or isinstance(shape,str) and (shape in dynamics.SHAPES[1:] or shape=="sparks")
