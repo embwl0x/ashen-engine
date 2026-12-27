@@ -31,10 +31,14 @@ class Library(ct.CDLL):
             def __call__(call, *args):
                 nonlocal calls
                 with door:
-                    calls += 1
-                    more = taken.enter_context(held(cores()))
-                    crew(more)
-                    taken.callback(crew, -more)
+                    try:
+                        more = taken.enter_context(held(cores()))
+                        crew(more)
+                        taken.callback(crew, -more)
+                        calls += 1
+                    except BaseException:
+                        if not calls: taken.close()
+                        raise
                 try: return super().__call__(*args)
                 finally:
                     with door:

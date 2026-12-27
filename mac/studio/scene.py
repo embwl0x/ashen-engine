@@ -163,10 +163,14 @@ def world(value, light=None, season=None, t=0, tracks=None, local=None):
 
 def outdoors(light):
     """The light of a town, which always stands under a real sky. Where nobody names an hour, the height of its light tells it."""
-    if light.get("real") or {"time","sun","bodies"} & light.keys(): return light
-    x,y,z = direction(light.get("direction",Sun.direction),"light.direction")
-    return {**light,"sun":[math.degrees(math.atan2(y,x)),math.degrees(math.asin(z))],
-            "time":(18-12/math.pi*math.asin(min(1,max(-1,z/.8660254))))%24}
+    from .grow import row
+    told = row(light,SKIES)
+    if told.get("time") is not None or told.get("bodies") is not None: return light
+    sun = told.get("sun")
+    if sun is None:
+        x,y,z = direction(told.get("direction",Sun.direction),"light.direction")
+        sun = [math.degrees(math.atan2(y,x)),math.degrees(math.asin(z))]
+    return {**light,"sun":sun,"time":(18-12/math.pi*math.asin(min(1,max(-1,math.sin(math.radians(sun[1]))/.8660254))))%24}
 
 
 def illuminate(s, light, state=None, inside=None):
@@ -343,7 +347,8 @@ def pose(data, time, *, weather=False):
     if not weather: return out
     value = out.get("world")
     local = {}
-    if value is None and any(item["shape"]=="city" for item in out["objects"].values()): out["light"] = outdoors(out["light"])
+    shapes = {item["shape"] for item in out["objects"].values()}
+    if value is None and "city" in shapes and (out["light"] or "place" not in shapes): out["light"] = outdoors(out["light"])      # a room from a picture has its own
     for item in out["objects"].values():
         if item["shape"]!="city": continue
         local.update({k:item[k] for k in ("wet","snow","people","bustle") if k in item})

@@ -76,7 +76,7 @@ class Stage:
         self.scene = Scene(surface_time=t)
         self.scene.actions = {}
         self.sky, self.climate, self.local = {}, None, {}
-        self.town = False
+        self.town = self.foretold = None                # the hour a town was built for, and the sky of the whole shot where that came later
         self.unsaid = None                              # what only a hand has said about the sky
         self.first_sun = self.scene.sun = Sun()
         self.meshes = {}
@@ -381,7 +381,7 @@ class Stage:
 
     def _resolve(self):
         self.scene.outdoors = self.climate is not None
-        if self.town and self.climate is None: self.sky = outdoors(self.sky)
+        if self.town is not None and self.climate is None: self.sky = outdoors(self.sky)
         state = world(self.climate,self.sky,t=self.t,local=self.local)
         illuminate(self.scene,self.sky,state)
         return state
@@ -807,8 +807,13 @@ class Stage:
         change = {k:v for k,v in dict(bustle=bustle,people=people,wet=wet,snow=snow).items() if v is not None}
         if isinstance(town,dict) and "years" in town: change["years"] = town["years"]
         self.local.update(change)
-        self.town, told = True, self.sky
-        state = self._resolve() if change or (self.climate is None and outdoors(told) is not told) else self.world()
+        roomy = self.scene.sun is not self.first_sun and not self.sky                  # a room from a picture has its own light
+        self.town = None if roomy else 12
+        state = self._resolve() if change or self.town is not None and self.climate is None and outdoors(self.sky) is not self.sky else self.world()
+        if self.foretold:
+            state = world(*self.foretold,t=self.t,local=self.local)
+            illuminate(self.scene,self.foretold[1],state)
+        self.town = self.town and state["hour"]
         mesh = city(size,height,seed,traffic,wet,snow,square,blocks,town,ground,self._wares() if town or blocks else (),lens,state,
                     self.scene.passage(name or f"item{len(self.meshes)}") if hasattr(self.scene,"passage") else None,bool(getattr(self.scene,"still",False)))
         if mesh.land: one.mesh = self.meshes[key] = mesh.land
@@ -1068,7 +1073,7 @@ class Script:
         scene,camera = self.frame(time, still=True, calls=calls)
         return camera.eye,{k:(o.position-o.transform@o.mesh.origin,o.transform) for k,o in zip(calls,scene.objects) if hasattr(o.mesh,"pavement")}
 
-    def frame(self, time, raw=False, *, calls=None, still=False, aim=None):
+    def frame(self, time, raw=False, *, calls=None, still=False, aim=None, sky=None):
         """The scene and the camera at a time. With `still` only the camera counts, and what is only written down is not made."""
         stage = Stage(time, self.data["duration"])
         late = aim is None and "late" in self.sites
@@ -1081,6 +1086,7 @@ class Script:
         stage.pixels = getattr(self,"piece_detail",None) or 1080
         cut,built = dict(stage.lenses),dict(getattr(stage.lenses,"built",()))
         if aim: stage.view = aim
+        stage.foretold = sky
         if calls is not None:
             stage.meshes = calls
         try:
@@ -1089,15 +1095,16 @@ class Script:
                 if stage.unaimed:
                     for key,pos in stage.unaimed: stage.lenses[key] = np.subtract(stage.view.eye,pos),stage.pixels,stage.view.fov
                     return self.frame(time,raw,calls=calls,still=still,aim=aim)
-                if aim is None and (late or stage.aimed not in (None,stage.view) and not stage.flight):
-                    # The camera came after the town. Its cars go round the lens and its houses are cut for it, so build it once more,
+                if aim is None and (late or stage.aimed not in (None,stage.view) and not stage.flight
+                                    or stage.town is not None and abs(stage.world()["hour"]-stage.town)>1e-6):
+                    # The camera or the light came after the town. Its lamps, shops and people go by the hour, its cars go round the lens and its houses are cut for it, so build it once more,
                     # and from the next time on only look for the camera first.
                     self.sites["late"] = True
                     for now,before in ((stage.lenses,cut),(getattr(stage.lenses,"built",{}),built)):
                         now.clear()
                         now.update(before)
                     if calls is not None: calls.clear()
-                    return self.frame(time,raw,calls=calls,still=still,aim=stage.view)
+                    return self.frame(time,raw,calls=calls,still=still,aim=stage.view,sky=(stage.climate,stage.sky))
                 from .grow import automatic
                 if not still: finish(stage.scene.objects,stage.meshes)
                 if not still and "route" not in self.sites and (any(hasattr(m,"grove") and any(m.plants) and not m.route or not self.data.get("cuts") and hasattr(m,"rule") for m in stage.meshes.values())

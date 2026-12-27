@@ -1482,6 +1482,7 @@ class Renderer:
             _set(self.programs["caster grow"],"windTime",scene.surface_time)
             if not i and any(getattr(scene,"wind",())): self._sunlit = self._lamplit = None
         light, levels = self._draw_sun(scene, camera, eye, geometry, i, sun)
+        self._own = i, total
         lamps, shade, shades, look = self._draw_lamps(lamps, area, geometry, i)
 
         sky = getattr(scene,"atmosphere",())
@@ -1529,7 +1530,8 @@ class Renderer:
             # Subtract before the float32 upload, including for the reflected eye.
             values[AT.eye] = (*(position - origin), plane - origin[2])
             # Keep the world-space lamp slots for custom hooks.
-            values[AT.area, :3] = area[:3] - origin
+            values[AT.area] = (*(area[:3] - origin), self._own[0])
+            values[AT.sun-1, 3] = self._own[1]
             if shades[1]:
                 values[AT.near_shade:AT.sun, :3] = shade[:, :3] - origin
             if len(lamps):
@@ -1986,6 +1988,7 @@ class Renderer:
         mine = steady + sorted(sets[turn])
         alike = [j for j in range(total) if j*parts//total % len(sets) == turn]
         share = total/len(alike)
+        self._own = alike.index(i), len(alike)
         lamps, maps = lamps[mine+left].copy(), maps[mine]
         lamps[len(steady):len(mine), 2, :3] *= share
         # Each sample of a steady lamp needs a place of its own, whichever turn it falls in.

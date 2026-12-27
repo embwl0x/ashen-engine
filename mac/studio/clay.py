@@ -144,7 +144,7 @@ def read(file):
 def sound(folder, got, of=0):
     """A kept part whose arrays belong together: points, normals, looks and corners, then where cloth lay or which of `of`
     points it took. C and the chip follow them without a look, so one that is damaged goes, to be made again."""
-    p, n, s, i, *more = got; m = len(p); whole = p.shape == n.shape == (m, 3) and s.shape == (m, 6) and i.shape == (len(i)//3*3,) and i.dtype == "u4" and i.max(initial=0) < m
+    p, n, s, i, *more = got; m = len(p) if p.ndim else 0; whole = i.ndim == 1 and p.shape == n.shape == (m, 3) and s.shape == (m, 6) and i.shape == (len(i)//3*3,) and i.dtype == "u4" and i.max(initial=0) < m
     for a in more: whole = whole and (a.shape == (m,) and a.dtype.kind in "iu" and 0 <= a.min() and a.max() < of if of else a.shape in ((0, 3), (m, 3)))
     if whole: return got
     drop(folder); raise ValueError("A kept part is damaged")

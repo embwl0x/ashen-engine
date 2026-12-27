@@ -4872,7 +4872,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     if (in.finish.z < -32.f) {
         float3 cloth = float3(in.finish.x,0.f,in.finish.y)*.001f;
         Matter made = folkCloth(pieces,curves,cloth,footprint,int(round(-in.finish.z)),base,n.z,climate,stepOf(cloth),quad_all(!simd_is_helper_thread()));
-        n = seenFrom(reliefNormal(n,px,py,made.slope),v);
+        n = seenFrom(reliefNormal(n,px,py,simd_is_helper_thread() ? float2(0) : made.slope),v);
         base = made.color;
         aglow = made.glow;
         roughness = made.rough;
@@ -4880,7 +4880,9 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         figure = false;
     }
 #endif
+    const float3 dry = n;
     NAT_SURFACE
+    if (simd_is_helper_thread()) n = dry;
 #if ASHEN_CITY
     // Pavements, steps and sills drain to the gutter. They shine, but water stands only on roads and roofs.
     const bool road = (in.masonry&15)==0;

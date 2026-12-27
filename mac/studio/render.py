@@ -414,7 +414,7 @@ class Drawing(Work):
                 min(1,float(np.linalg.norm(state["wind"]))/9),state["snow"],state["wet"],roofs/(1+roofs))
         has_nature = hasattr(scene,"_nature") or bool(rain or state.get("snow") or state.get("wet"))
         lands = [i for i,o in enumerate(scene.objects) if hasattr(o.mesh,"grove")]
-        if not self.refine and not growing and not has_nature and not lands:
+        if not self.refine and not growing and not has_nature and not lands and not (most and sum(map(drawn, scene.objects)) > most):
             return scene, camera
         objects = scene.objects
         scene = copy(scene)
@@ -434,10 +434,10 @@ class Drawing(Work):
                 seen(scene,camera,self.size[0]/self.size[1],high)
                 if not most or high < 24 or sum(drawn(o) for o in scene.objects) <= most: break
                 high *= .75
+        if self.refine: self.refine.seen(scene, camera, self.near)             # goes by the place of each thing in the list
         if most and sum(map(drawn, scene.objects)) > most:
             from .lighter import afar
             afar(scene, camera, self.plan["internal"][1], most, drawn)
-        if self.refine: self.refine.seen(scene, camera, self.near)
         if getattr(scene, "_static_token", None) is not None:                  # what stands still is laid out once for each way it is cut
             scene._static_token = self.laid.setdefault(tuple(id(o.mesh) for o in scene.objects), object())
         return scene, camera

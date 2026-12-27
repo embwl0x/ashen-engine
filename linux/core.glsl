@@ -88,9 +88,9 @@ layout(std140) uniform CoreView {
     mat4 localCamera;
     mat4 inverseLocalCamera;
     vec4 localEyeAndPlane;
-    vec4 localArea;
+    vec4 localArea;        // w = which of the looks at just these lamps this is
     vec4 localLampEnds[128]; // two camera-relative endpoints per lamp
-    vec4 localShade[65];
+    vec4 localShade[65];   // the last w = how many looks those lamps get
     vec4 localSunOffset;
     vec4 climate, calendar;
     vec4 sky, groundLight, aurora, dome, rimLight, beam, skyUp, airLight, bank, drift, adaptation, daylight;
@@ -821,11 +821,11 @@ bool onlySun() { return ASHEN_SOLAR > 0 && view.room.x == 0.0 && view.lamp.w <= 
 vec4 lampDice(vec2 pixel, int k, int looks) {
     vec4 dice = lifeDice(pixel, view.shutter.z * float(looks) + float(k));
 #if ASHEN_SOLAR
-    int j = int(view.shutter.z) * looks + k, count = int(view.room.x) + 1, total = int(view.shutter.w) * looks, i = j % count;
+    int j = int(view.localArea.w) * looks + k, count = int(view.room.x) + 1, total = int(view.localShade[64].w) * looks, i = j % count;
     if (count <= total) {
         float visits = float((total - i + count - 1) / count);
         dice.zw = vec2(float(i) + (float(j / count) + .5) / visits, -float(total) / visits);
-    } else dice.z = (float(k) + (view.shutter.z + dice.z) / view.shutter.w) / float(looks);
+    } else dice.z = (float(k) + (view.localArea.w + dice.z) / view.localShade[64].w) / float(looks);
 #endif
     return dice;
 }
