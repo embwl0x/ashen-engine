@@ -69,7 +69,8 @@ def positions(spec,path,spacing):
 def free(hung,juts,street):
     """Signs, each where nothing is in its way. One that hangs out over the street goes to the nearest gap between the balconies
     and the other signs of its house, or under the balconies if there is no gap. With no room there either no shop hangs one.
-    A sign somebody asked for always hangs. It goes along to a gap or out before the balconies, whichever is nearer."""
+    A sign somebody asked for always hangs, out before the balconies beside it, where no rail covers it."""
+    signs = []
     for spec,path,lo,h,spacing,*rest,asked in sorted(hung,key=lambda q:not q[-1]):
         if abs(spec.get("turn",0))!=90:
             yield spec,path,lo,h,spacing,*rest
@@ -79,22 +80,25 @@ def free(hung,juts,street):
         tall,wide = spec.get("height",min(.79,h*.164))/2+.08,spec.get("depth",.074)/2+.12
         w = spec.get("width",min(4,length/max(1,round(length/spacing))*.82))
         for k,want in positions(spec,path,spacing):
-            there = [q[1:] for q in juts if q[0]==side]
+            there,others = ([q[1:] for q in v if q[0]==side] for v in (juts,signs))
+            z,out = lo+h*spec.get("up",.79),spec.get("out",.23)
+            if asked:
+                beside = [d for x,v,a,c,d in there if z-tall<c and z+tall>a and abs(want-x)<v+wide+1.2]
+                out,there = max([out,*(d+.1+w/2 for d in beside)]),[]
+            there += others
             left,right = spec.get("within",length*np.array([-.45,.45]))
             under = min((a for *_,a,_,_ in there if a>lo+h*.7),default=0)-tall
-            z,out,gaps = lo+h*spec.get("up",.79),spec.get("out",.23),[]
             for z in (z,) if asked else (z,under):
                 if not asked and z-tall<street+2.2: continue
-                near = [(x,v+wide,d) for x,v,a,c,d in there if z-tall<c and z+tall>a and d>out-w/2]
-                gaps = [x for x in (want,*(x+e*(v+.001) for x,v,_ in near for e in (-1,1)))
-                        if (x==want or left<=x<=right) and all(abs(x-y)>=v for y,v,_ in near)]
+                near = [(x,v+wide) for x,v,a,c,d in there if z-tall<c and z+tall>a and d>out-w/2]
+                gaps = [x for x in (want,*(x+e*(v+.001) for x,v in near for e in (-1,1)))
+                        if (x==want or left<=x<=right) and all(abs(x-y)>=v for y,v in near)]
                 if gaps: break
-            x = min(gaps,key=lambda x:abs(x-want),default=None)
-            if asked:
-                before = max((d for y,v,d in near if abs(want-y)<v),default=0)+.1+w/2
-                if x is None or before-out<abs(x-want): x,out = want,max(out,before)
-            elif x is None: continue
-            juts.append((side,x,.7,z-tall,z+tall,out+w/2))
+            else:
+                if not asked: continue
+                gaps = [want]
+            x = min(gaps,key=lambda x:abs(x-want))
+            signs.append((side,x,.7,z-tall,z+tall,out+w/2))
             one = {k_:v for k_,v in spec.items() if k_ not in ("rhythm","at")}
             if isinstance(one.get("back"),list): one["back"] = one["back"][(k+rest[-1])%len(one["back"])]
             yield {**one,"across":x,"up":(z-lo)/h,"out":out,"width":w},path,lo,h,spacing,*rest
