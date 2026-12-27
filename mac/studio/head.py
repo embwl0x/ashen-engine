@@ -7,7 +7,7 @@ import numpy as np
 
 from . import clay, human, hair as growth
 from .crew import once
-from .sculpt import pigment, rotate
+from .sculpt import DETAIL_EYE, EYE, pigment, rotate
 
 # Multi-PIE 68. The first point on each cornea is its forward pole.
 L = [1225,1888,1052,367,1719,1722,2199,1447,966,3661,4390,3927,3924,2608,3272,4088,3443,
@@ -448,7 +448,7 @@ def face(w,m,j,add,portrait=False):
     kind[take>=11248] = -9.3
     rgb[(take>=19247)&(take<21451)] *= .34
     eye = (take>=21451)&(take<24591)
-    kind[eye],rgb[eye] = (-4.24 if far else -10 if portrait else -10.2),pigment(w["face"]["eyes"])
+    kind[eye],rgb[eye] = (EYE-.24 if far else DETAIL_EYE if portrait else DETAIL_EYE-.2),pigment(w["face"]["eyes"])
     uv = np.zeros((len(take),2),"f4")
     if hair.get("length",8): uv[:,:1] = 3.4*roofed     # skin the hair above keeps from shining
     pole = np.where(take[eye]<23021,21451,23021)

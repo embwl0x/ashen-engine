@@ -9,6 +9,12 @@ from ashen_core import Material, Mesh
 # The negative grain channel selects a built-in surface in Core.metal. The other
 # two finish components carry continuous local coordinates for the shader.
 SKIN, LIP, HAIR, EYE, FABRIC, LEATHER, INK = range(-1, -8, -1)
+DETAIL_EYE = -10
+
+
+def eye_surface(kind):
+    """Both generations of eyes store iris coordinates in the two finish channels."""
+    return (np.round(kind) == EYE) | (np.abs(kind-DETAIL_EYE) < .45)
 
 
 @lru_cache(maxsize=128)

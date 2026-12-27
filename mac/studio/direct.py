@@ -793,13 +793,15 @@ def opened(file, text, data, sites):
     return shot
 
 
-def hops(shot, between):
+def hops(shot, between, check=None):
     """The cuts between two moments. A move gets shorter when looked at for a shorter time, a cut does not."""
     kept, views = shot.sites.get("lenses"), {}
     shot.sites["lenses"] = {**(kept or {}), "still": True}                       # nothing is cut anew for these looks
     def view(t):
         if t not in views:
-            v = shot.frame(t, still=True)[1]
+            scene, v = shot.frame(t, still=True)
+            if check is not None:
+                check(scene)
             way = np.subtract(v.target, v.eye)
             views[t] = np.asarray(v.eye, float), way/max(np.linalg.norm(way), 1e-9), np.linalg.norm(way), v.fov, np.radians(getattr(v, "roll", 0))
         return views[t]
@@ -846,7 +848,9 @@ class Script:
         self.build = module.get("build")
         # Only calls need extra samples for soft edges. A comment can say how to open the lens.
         calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)]
-        self.places = any(getattr(c.func, "attr", None) == "place" for c in calls)
+        self.calls = {c.func.attr for c in calls if isinstance(c.func, ast.Attribute)}
+        self.fields = {k.arg for c in calls for k in c.keywords}
+        self.places = "place" in self.calls
         self.soft = self.has_focus = any(k.arg == "focus" and not (isinstance(k.value, ast.Constant) and k.value.value in (None, False))
                                          for c in calls for k in c.keywords)
         self.sites = {}
@@ -866,19 +870,20 @@ class Script:
 
     hops = hops
 
-    def find_cuts(self):
+    def find_cuts(self, check=None):
         """Find where the camera hops from one view to another, unless the shot says."""
         if "cuts" not in self.data:
             end = self.data["duration"]
             times = np.linspace(0, end, 2+int(end*4)).tolist()
             spans = list(zip(times, times[1:]))
             began = perf_counter()
-            found = [hops(self, spans[0])]                                       # whatever stands in the shot is here from now on
+            look = partial(hops, self, check=check)
+            found = [look(spans[0])]                                       # whatever stands in the shot is here from now on
             ready = perf_counter()
             # Making it elsewhere too is worth that only when the looks still to come would take longer.
             while (k := len(found)) < len(spans) and (k < 3 or (perf_counter()-ready)*(len(spans)-k)/(k-1) < 2*(ready-began)+.2):
-                found.append(hops(self, spans[k]))
-            found += each(partial(hops, self), spans[k:])
+                found.append(look(spans[k]))
+            found += each(look, spans[k:])
             self.data["cuts"] = [{"at": at, "view": "camera"} for some in found for at in some if 0 < at < end]
 
     def __reduce__(self):
