@@ -196,6 +196,9 @@ struct CoreVaryings {
     float4 lightClip [[centroid_perspective]];
     float3 local; // the mesh's own coordinates
     float lies;   // 1 where it lies in the mirror plane, before a MOVE hook raises waves on it
+#if ASHEN_NATURE
+    float holds;  // what rain finds
+#endif
     float4 data [[flat]];
 #if ASHEN_CITY
     int masonry [[flat]];
@@ -1258,6 +1261,14 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
         emission = mix(emission,end.turn[1].w,s);
     }
     const float lies = normal.z > .9f && abs(at.z-view.eyeAndPlane.w) < .06f ? 1.f : 0.f;
+#if ASHEN_NATURE
+    // What rain finds, as holds of studio.flatten says it. A glowing thing has another number in that slot, and the
+    // earth that lies on land drinks.
+    float holds = o.turn[1].w > 0.f ? 0.f : o.finish.w;
+#if ASHEN_MATTER
+    if (soil.z <= -32.f && holds > 1.f) holds = 1.f+(holds-1.f)*(1.f-saturate(-33.f-soil.z));
+#endif
+#endif
 #if ASHEN_GROW
     at = blown(o,i,at,view.zenithAndTime.w);
     if (coreFinish(o,i).z != .5f) albedo *= o.albedo.xyz;
@@ -1319,6 +1330,9 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
             o.turn[0].w,
 #endif
             emission, o.turn[2].w, o.albedo.w, view.sunMatrix * float4(casts ? stood : at, 1), float3(o.points[i]), lies,
+#if ASHEN_NATURE
+            holds,
+#endif
 #if ASHEN_CITY
             recipeData, masonry | (kept ? 1<<24 : 0)
 #else

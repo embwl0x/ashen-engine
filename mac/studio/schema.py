@@ -164,7 +164,7 @@ MATTER = list(ROWS)
 INVENT = record(dict(like=choice(*MATTER),piece={"type":"string","description":"JPEG or PNG, or bed, split, furrow, smooth, soil, litter, sand, snow, cast, fired, grain, oxide, weave or hide."},across={"type":"number","exclusiveMinimum":0},
     lay=choice("free","along","laid"),unit=array({"type":"number","minimum":.000001},2,2),joint=POSITIVE,mortar=HEX,grout=choice(*MATTER),color=HEX,angle=ANGLE,
     crystal=POSITIVE,rise=number(-1,1),relief=POSITIVE,contrast=POSITIVE,years=POSITIVE,scale=number(.01,1000),colors=array(HEX,2,4),glow=number(0,16),
-    **dict.fromkeys("roughness metal cracks moss wet dust rust range through veins patina stain peel frost burn bleach".split(),UNIT)))
+    **dict.fromkeys("roughness metal cracks moss wet dust rust range through veins patina stain peel frost burn bleach drinks".split(),UNIT)))
 INVENT = record(dict(INVENT["properties"],wish={"type":"string"},mix={"anyOf":[choice(*MATTER),INVENT],"description":"Give a second name or piece and its fields."},share=UNIT))
 MADE = {"anyOf":[choice(*MATTER),INVENT], "description":'Try "granite", {"like":"granite","wish":"mossy and old"} or {"piece":"photo.jpg","across":1.2} in metres. Try describe made granite. Give more or less with a field. Wishes include '+", ".join(WISH)+'.'}
 MATERIAL = {"color": HEX,
@@ -831,7 +831,7 @@ TOWN["anyOf"][1]["properties"]["bank"] = either("Ground name or a row of plants 
     record(dict(like=WORD,made=MADE,detail=METRES,pieces=series(PIECE))))
 TRAIL = record({"points":array(array(number(-3.4e38,3.4e38),2,2),2,2147483647),"width":METRES},"points")
 LAYER = {"type":"object","properties":{"made":MATERIAL["made"],"path":TRAIL,"fields":{**POSITIVE,"description":"Field width in metres, as in farmland."},
-         "furrow":{**POSITIVE,"description":"Spacing in metres, by default .68."},"crops":series(HEX,1),"relief":number(0,3.4e38),"pieces":array(PIECE,0,2147483647)},
+         "furrow":{**POSITIVE,"description":"Spacing in metres, by default .68."},"crops":series(HEX,1),"drinks":{**UNIT,"description":"How much of the rain soaks away. Water stands where it is 0."},"relief":number(0,3.4e38),"pieces":array(PIECE,0,2147483647)},
          "description":"Relief in metres. Set wave for ripples or cells for hexagons. A path wears a strip through the layer. Each piece takes plant or object and density."}
 GROUND = {"anyOf":[choice(*GROUNDS),{"type":"object","properties":{**LAYER["properties"],"like":choice(*GROUNDS),"layers":array(LAYER,1,2147483647)}}],
           "description":"Try farmland or a row with fields in metres and crops in hex. Give like, detail and layers from below. Each has made, relief and pieces with plant or object, density per square metre, size, patch, slope, height, near, away, damp, shade, path or shore in metres above water."}

@@ -125,14 +125,14 @@ def _store():
 
 
 @lru_cache(maxsize=4096)
-def _finish(mat, casts, alive=0):
+def _finish(mat, casts, alive=0, holds=0.):
     """Material fields in record order, colour in linear light."""
     packed = (round(getattr(mat, 'transmission', 0)*255)
               + 256*round(getattr(mat, 'brush', 0)*255)
               + 65536*round(getattr(mat, 'thickness', 0)*1000))
     return (mat.reflection, getattr(mat, 'emission', 0), getattr(mat, 'tag', 0),
             *mat.linear_rgb(), packed if casts else -packed-1,
-            mat.roughness, mat.metallic, getattr(mat, "matter", 0) or (-float(alive) if alive else mat.grain), 0,
+            mat.roughness, mat.metallic, getattr(mat, "matter", 0) or (-float(alive) if alive else mat.grain), holds,
             0,0,0,0)
 
 
@@ -577,7 +577,8 @@ class Renderer:
         grid = records[:, :12].reshape(count, 3, 4)
         grid[:, :, :3] = turns
         grid[:, :, 3] = places
-        finish = np.array([_finish(item.material, item.casts_shadow, getattr(item.mesh, "alive", 0)) for item in items], "f4")
+        from studio.flatten import holds
+        finish = np.array([_finish(item.material, item.casts_shadow, getattr(item.mesh, "alive", 0), holds(item)) for item in items], "f4")
         grid = records[:, 12:24].reshape(count, 3, 4)
         grid[:, :, :3] = np.linalg.inv(turns).transpose(0, 2, 1)
         grid[:, :, 3] = finish[:, :3]
