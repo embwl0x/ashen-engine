@@ -672,13 +672,18 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
     body = None
     if not clay and guides:
         size = np.minimum((.92+.4*coil)*(1-.4*rope)*(.5+.5*full),.12+.22*grow[...,0])*(.12+.88*smooth_(1,.4,u[...,0]))
-        size = size*(.25+.75*np.maximum(smooth_(-.3,2.6,own)[:,None],smooth_(2.5,7,grow[...,0])))*(1-.45*drawn*smooth_(.5,.2,u[...,0]))*np.exp(rng.normal(0,.13,(guides,1)))
+        size = size*(.25+.75*np.maximum(smooth_(-.3,2.6,own)[:,None],smooth_(4,11,grow[...,0])))*(1-.45*drawn*smooth_(.5,.2,u[...,0]))*np.exp(rng.normal(0,.13,(guides,1)))
         if not bun: size = size-.42*(1-.7*blunt)*smooth_(.66,.97,u[...,0])          # the body ends before its locks do
         tree = cKDTree(root)
         _,near = tree.query(mesh[0],k=3)
         e = line(mesh[0]-o,h)
+        if not drawn and not rows and coil<.4 and length>4 and sweep>.2:                 # the part opens a notch in the line and runs back from it
+            x,y,_ = (mesh[0]-o).T
+            gap = np.exp(-((x-part*np.clip((5-y)/12,0,1))/.9)**2)*smooth_(5,-1,y)
+            e = e-1.5*gap*smooth_(-3,-7,y)
+        else: gap = 0
         deep = np.minimum(np.broadcast_to(np.ravel(span),(guides,) if np.size(span)>1 else (1,)).repeat(1 if np.size(span)>1 else guides)[near].mean(1)*.3,(.35+.4*volume)*(.5+.5*full))
-        thick = np.where(aside(mesh[0]-o)&(e>-1.2),deep*smooth_(-.3,1.7+2*(1-full),e)*(1-.6*rope)*(1-.6*drawn)-.1+(.2+.13*drawn)*(j>1)*smooth_(-.1,.6,e)-.7*smooth_(.1,-.5,e),-1)
+        thick = np.where(aside(mesh[0]-o)&(e>-1.2),deep*(1-.75*gap)*smooth_(-.3,2.6+1.4*(1-full),e)*(1-.6*rope)*(1-.6*drawn)-.1+(.2+.13*drawn)*(j>1)*smooth_(-.1,.6,e)-.7*smooth_(.1,-.5,e),-1)
         p,t,feel,share,off,team = mass(mesh,spine,size,thick,(.5,.72,1,1.5)[j])
         _,g = feel(p)
         along = norm(np.gradient(spine,axis=1)).reshape(-1,3)
@@ -686,7 +691,8 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
         lie = (along[i]/(d+.3)[...,None]).sum(1)
         for _ in range(3): lie = norm(lie+share@lie)
         lie = norm(lie-g*(lie*g).sum(1,keepdims=True)*.9)
-        low = (np.clip(feel(p+g*1.1)[0]/1.1,.25,1)*(.82+.18*g[:,2]))[:,None]            # little light gets down between two locks
+        low = (np.clip(feel(p+g*1.1)[0]/1.1,.25,1)*(.82+.18*g[:,2]))[:,None]
+        if j>1: low = .45+.55*low            # little light gets down between two locks
         body = under(p),t,g,lie,low,i[:,0]//steps,(i[:,0]%steps)/(steps-1)
         if coil>.4 and not (bun or gather or rows) and len(path)==len(pick):
             # A tight coil is seen from outside as small loops, wherever on the body its end has come.
