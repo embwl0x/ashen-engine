@@ -3521,22 +3521,27 @@ def drive(scene,host,t,name,seed,eye,fov,pixels=1080):
         scene.objects.append(part)
     if lost and hasattr(mesh,"wild"): wild(scene,host,t,name,lost,daylight)
     hang(scene,host,t,name)
-    town.traffic,first,foot = [],len(scene.objects),host
+    town.traffic,foot = [],host
     if hasattr(mesh,"pavement"):
         foot = copy(host)
         foot.mesh = mesh.pavement
-    pavement(scene,foot,t,name,seed,eye,fov,pixels)
+    from .crowd import at_once
+    # Everybody in the town is asked for at once: those on foot, those in the shops and those who ride.
+    folk = [(one,"") for one in pavement(scene,foot,t,name,seed,eye,fov,pixels)]
     if not getattr(scene,"still",False) and getattr(scene,"world",{}).get("people",1):
         for shop,places in mesh.folk:
             if not (there:=unmet(host,places)).any(): continue
-            for part in staff(places).draw(t,name,eye,host.transform[None],np.asarray(host.position)[None],None,host.casts_shadow,host.material.tag,True,fov,pixels,there):
-                part.known_as += f".{shop}"
-                scene.objects.append(part)
+            folk.append((staff(places).drawing(t,name,eye,host.transform[None],np.asarray(host.position)[None],None,host.casts_shadow,host.material.tag,True,fov,pixels,there),f".{shop}"))
+    aboard = [] if getattr(scene,"still",False) else ride(scene,host,t,name,town,daylight,eye,fov,pixels)
+    shown = at_once([one for one,_ in folk+aboard])
+    for (_,what),parts in zip(folk+aboard,shown):
+        for part in parts: part.known_as += what
+    walking,riding = ([part for parts in some for part in parts] for some in (shown[:len(folk)],shown[len(folk):]))
+    scene.objects += walking+riding                              # the traffic knows its cars by their numbers here
     if mesh.street_z:
-        for group in scene.objects[first:]:
+        for group in walking:
             if not hasattr(group,"records") or not group.count: continue
             at = group.records[:,3:12:4]
             dz = mesh.street_z(((at-host.position)@host.transform)[:,:2])
             at += dz[:,None]*host.transform[:,2]
             group.low,group.high = (at-group.reach[:,None]).min(0),(at+group.reach[:,None]).max(0)
-    if not getattr(scene,"still",False): ride(scene,host,t,name,town,daylight,eye,fov,pixels)

@@ -531,9 +531,11 @@ class Foreman(threading.Thread):
 
     def weigh(self):
         """Whether the last helper makes anything faster: a second with it, one without and one with it again. When less than
-        half of its share was missed it goes, and the one before it is next. Otherwise that is asked again, ever later."""
+        half of its share was missed it goes, and the one before it is next. Otherwise that is asked again, ever later.
+        Only the chip can be so full. What needs the cores alone goes faster with every one of them, and where one piece takes
+        ten times as long as another such a count says nothing."""
         n, now = len(self.crew), monotonic()
-        if not n or self.crew[-1].seat is None or not all(h.holds for h in self.crew) or not self.table.free or len({id(q) for q in self.table.with_.values()}) > 1:
+        if not n or not any(one.chip for one in self.table.kinds.values()) or self.crew[-1].seat is None or not all(h.holds for h in self.crew) or not self.table.free or len({id(q) for q in self.table.with_.values()}) > 1:
             self.since, self.rates = None, []
             return
         if len(self.rates) == 1 and self.crew[-1].owes: return

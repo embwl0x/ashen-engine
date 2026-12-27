@@ -758,9 +758,10 @@ def on_foot(scene,host,name,seed):
 
 
 def pavement(scene,host,t,name,seed,eye,fov,pixels=1080):
+    """Those on foot, as drawings for crowd.at_once()."""
     for people,label,there in on_foot(scene,host,name,seed):
-        if people is not None and np.any(there>0): scene.objects.extend(people.draw(t,label,eye,host.transform[None],np.asarray(host.position)[None],None,
-                                                      host.casts_shadow,host.material.tag,True,fov,pixels,there))
+        if people is not None and np.any(there>0): yield people.drawing(t,label,eye,host.transform[None],np.asarray(host.position)[None],None,
+                                                                        host.casts_shadow,host.material.tag,True,fov,pixels,there)
 
 
 def flowing(host,t,life,lens=None):
@@ -816,6 +817,8 @@ def clear_lane(host,group):
 
 
 def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
+    """Puts everything on wheels into the scene. Gives who rides, as drawings for crowd.at_once() and what to call them."""
+    aboard = []
     mesh = host.mesh
     life = activity(mesh,getattr(scene,"world",{})) if mesh.tracks else None
     for i,at,delta,laps,travel,there in flowing(host,t,life,(np.asarray(eye)-host.position)@host.transform):
@@ -836,9 +839,7 @@ def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
         for k,people in enumerate(riders):
             mine = number%len(riders)==k
             if not mine.any(): continue
-            for part in people.draw(t,name,eye,turn[mine],at[mine],None,host.casts_shadow,host.material.tag,True,fov,pixels):
-                part.known_as += f".riders{i}.{k}"
-                scene.objects.append(part)
+            aboard.append((people.drawing(t,name,eye,turn[mine],at[mine],None,host.casts_shadow,host.material.tag,True,fov,pixels),f".riders{i}.{k}"))
         for j,(body,axle,(coat,coats)) in enumerate(pieces):
             mine = number%coats==coat
             if not mine.any(): continue
@@ -896,3 +897,4 @@ def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
         beam.owner, beam.known_as = name, f"{name}.lights{car}"
         parts.append((len(scene.objects),np.arange(len(at))))
         scene.objects.append(beam)
+    return aboard

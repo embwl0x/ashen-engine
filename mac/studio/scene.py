@@ -803,13 +803,19 @@ class Shot:
         def target(name):
             if name not in p["objects"]: raise Problem("toward",f"No object called {name}")
             return self.where(name,time)
+        def drawing(key,item):
+            mesh,(R,T),(at,turn) = self.meshes[key],ways.frames(self.data,key,p),transform(key)
+            if state:=p.get("state"): mesh = self.company(key,item,state,wind)
+            return mesh.drawing(time,key,camera["eye"],R @ turn,R @ at+T,target,item.get("casts_shadow",True),fov=camera.get("fov",45),pixels=getattr(self,"piece_detail",None) or 1080,aim=camera["target"],lens=getattr(self,"crowd_views",None))
+        crowds = {}
         for key, item in p["objects"].items() if only is None else [(only,p["objects"][only])]:
             mesh = self.meshes[key]
             if key in self.crowds:
-                R,T = ways.frames(self.data,key,p)
-                at,turn = transform(key)
-                if state:=p.get("state"): mesh = self.company(key,item,state,wind)
-                first,*rest = mesh.draw(time,key,camera["eye"],R @ turn,R @ at+T,target,item.get("casts_shadow",True),fov=camera.get("fov",45),pixels=getattr(self,"piece_detail",None) or 1080,aim=camera["target"],lens=getattr(self,"crowd_views",None))
+                if not crowds:                                       # all of them say at once whom they need
+                    from .crowd import at_once
+                    all_ = [k for k in p["objects"] if k in self.crowds and only in (None,k)]
+                    crowds = dict(zip(all_,at_once([drawing(k,p["objects"][k]) for k in all_])))
+                first,*rest = crowds[key]
                 if only is not None: return first
                 scene.objects.append(first)
                 groups.extend(rest)

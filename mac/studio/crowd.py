@@ -208,6 +208,21 @@ def dyes(rng,n):
     return np.stack([rng.choice([int(v,16) for v in palette.split()],n) for palette in COLOURS],1)
 
 
+def at_once(drawings):
+    """What each Crowd.drawing() gives. All say first whom they need, so the crew makes everybody as one list and not
+    a few for one crowd after another. Those far away lie on the disk more often, and the crew judges a list by its first."""
+    keys = dict.fromkeys(key for one in drawings for key in next(one,()) if key)
+    # Two sizes of somebody far away are made together, so the second comes last, when the first is there, and nobody waits for it.
+    first = {(*key[:3],min(key[3],2),*key[4:]):key for key in reversed(keys)}
+    keys = [*(first := dict.fromkeys(reversed(first.values()))),*(key for key in keys if key not in first)]
+    for far in (True,False): every(players.level,[key for key in keys if key[6]==far])
+    out = []
+    for one in drawings:
+        try: next(one)
+        except StopIteration as end: out.append(end.value)
+    return out
+
+
 class Crowd:
     def __init__(self, item, blocks=None,wind=(0,0),files=None,among=None):
         rng = np.random.default_rng(item.get("seed",0))
@@ -421,7 +436,10 @@ class Crowd:
         body = np.searchsorted([-1340,-405,-96],-dots(.96,1.19))
         return np.stack((body,np.searchsorted([-1050,-370,-96],-dots(1.55,.42)/(scale**.5))))
 
-    def draw(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080,density=1,aim=None,lens=None):
+    def draw(self,*where,**how):
+        return at_once([self.drawing(*where,**how)])[0]
+
+    def drawing(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080,density=1,aim=None,lens=None):
         start,turn,lap = self.places(t,R,T,target)
         start,turn = start.reshape(-1,3),turn.reshape(-1,3,3)
         if city and self.lanes:
@@ -449,9 +467,9 @@ class Crowd:
                 if first!=previous:
                     self.batches = None
                     self.timed[period] = first
-        if self.batches is None or not np.array_equal(level,self.level):
-            self.level = level
-            self.batches,loops,asked = [],{},[]
+        def wanted():
+            """Who is seen, by which poses and how finely."""
+            asked = []
             for ids,frames,period,phase,dye in self.groups:
                 own = (ids+self.count*np.arange(len(R))[:,None]).ravel()
                 made = callable(frames)
@@ -462,7 +480,6 @@ class Crowd:
                     if made and k%4<2 and all(index%self.count in self.seeds for index in visible):
                         asked.extend((np.array([index]),frames,(*divmod(k,4),self.seeds[index%self.count],first),period,phase,dye) for index in visible)
                     else: asked.append((visible,frames,(*divmod(k,4),None,first) if made else k,period,phase,dye))
-            # Whoever stands near takes far longer than one that may lie on the disk. The crew judges a list by its first, so they are two.
             keys = [frames.key(*seen) for _,frames,seen,*_ in asked if callable(frames)]
             # Whoever soon comes twice as near, goes twice as far or leaves the picture gets ready with many others, not alone
             # when it is time. For a few that is not worth waking anybody.
@@ -471,8 +488,13 @@ class Crowd:
                 if not callable(frames) or phase is None: continue
                 for (a,c),(b,_) in {(tuple(x),tuple(y)) for x,y in zip(near[:,:,ids].reshape(2,-1).T.tolist(),far[:,:,ids].reshape(2,-1).T.tolist())}:
                     keys += [key for j in range(max(2,a),b+1) for head in range(max(2,c),4) if (key:=frames.key(j,head))[6] and key not in keys]
-            for far in (True,False): every(players.level,[key for key in keys if key[6]==far])
-            for visible,frames,seen,period,phase,dye in asked:
+            return asked,keys
+        old = lambda: self.batches is None or not np.array_equal(level,self.level)
+        yield wanted()[1] if old() else ()
+        if old():                                                    # the same crowd may stand in two places, and the other came first
+            self.level = level
+            self.batches,loops = [],{}
+            for visible,frames,seen,period,phase,dye in wanted()[0]:
                 poses = frames(*seen) if callable(frames) else frames[seen]
                 if sys.platform=="darwin" and callable(frames) and not hasattr(poses[0],"parts"):
                     loops.setdefault(id(poses),(poses,[],[]))[1].append(visible)
