@@ -138,12 +138,15 @@ CALL touch(SHEET) {
         q+=normal*depth;
         float4 slide=q-old-moved/(sum*float(tick[1][3]));
         slide[3]=0;
+        // It stops what comes in and throws nothing back: what it had to push out takes no speed along.
+        old+=normal*clamp(dot3(slide,normal),0.f,depth);
         slide-=normal*dot3(slide,normal);
         float len=sqrt(dot3(slide,slide)+1.e-16f);
         q-=slide*min(1.f,load[2][1]*(tick[2][0]<0 && tick[2][1] ? .1f : 1.f)*depth/len);
     }
     q[2]=max(q[2],load[2][2]);
     state[N+i]=q;
+    state[tick[0][1]+i]=old;
 }
 
 CALL sew(SHEET) {

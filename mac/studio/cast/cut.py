@@ -719,8 +719,8 @@ def tailor(w,b,j,head,names):
             a = np.arctan2(p[:,:,0],.8-p[:,:,1])%(2*np.pi)
         p = attach(p)
         if q.get("on")=="neck" and q.get("folds"):
-            # It is wound around the neck over what is worn there. The first turn stays there, the others fall.
-            cloud = np.concatenate((points[core|arms],*[x for k,x in laid if k==0]))
+            # It lies on the shoulders and what is worn there. The first turn stays there, the others fall.
+            cloud = np.concatenate((points[(core|arms)&(points[:,2]<top)],*[x for k,x in laid if k==0]))
             cloud = cloud[cloud[:,2]>p[:,:,2].min()-5]
             d = ((p[:,:,None,:2]-cloud[:,:2])**2).sum(3)
             up = ((cloud[:,2]-2*d).max(2)+.8-p[:,:,2]).max(0).clip(0)
