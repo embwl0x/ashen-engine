@@ -232,7 +232,7 @@ struct CoreRenderer {
     };
     Look ring[9];
     id<MTLComputePipelineState> memory, reaching, spreading, stranding;
-    Texture reach, reached, strands, direct;
+    Texture reach, reached, strands, level, direct;
     bool daylight = false;
     unsigned builds = 0, tracedFrames = 0;
     std::unordered_map<Mesh *, std::unique_ptr<Mesh>> meshes;
@@ -1948,6 +1948,15 @@ struct CoreRenderer {
         if (!spreading) spreading = kernel(@"coreSpread");
         if (!stranding) stranding = kernel(@"coreStrand");
         if (!reach) for (__strong Texture *t : {&reach,&reached,&strands}) *t = texture(MTLPixelFormatRGBA16Float,(width+15)/16,(height+15)/16,1,false,MTLTextureUsageShaderWrite);
+        if (!level) {
+            auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float width:reach.width height:reach.height mipmapped:NO];
+            desc.textureType = MTLTextureType2DArray;
+            desc.arrayLength = 9;
+            desc.storageMode = MTLStorageModePrivate;
+            desc.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+            level = [device newTextureWithDescriptor:desc];
+            check(level, "Could not keep the light of the frames around");
+        }
         auto e = [cmd computeCommandEncoder];
         [e setComputePipelineState:reaching];
         [e setBuffer:now.view offset:0 atIndex:1];
@@ -1971,10 +1980,12 @@ struct CoreRenderer {
         [e setBytes:offsets length:sizeof(offsets) atIndex:2];
         [e setComputePipelineState:stranding];
         [e setTexture:strands atIndex:1];
+        [e setTexture:level atIndex:2];
         [e dispatchThreads:MTLSizeMake(reach.width,reach.height,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];
         [e setComputePipelineState:memory];
         for (int k=0;k<9;++k) [e setTexture:(k < looks ? ring[(centre-before+count+k)%count] : now).image atIndex:k];
         [e setTexture:strands atIndex:29];
+        [e setTexture:level atIndex:30];
         [e setTexture:reached atIndex:18];
         [e setTexture:average atIndex:19];
         [e dispatchThreads:MTLSizeMake(width,height,1) threadsPerThreadgroup:MTLSizeMake(16,16,1)];

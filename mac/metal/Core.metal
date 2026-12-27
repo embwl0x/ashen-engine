@@ -5050,13 +5050,21 @@ inline bool fine(array<texture2d<half>,9> way, int k, float2 at, Seen s, constan
 }
 
 // How the nearest thing goes that is finer than the points of a look, for each tile of 16 pixels. Any one look may miss it.
+// Beside that how much light from all around lies here in each look, to tell a flash from what is only chance.
 kernel void coreStrand(array<texture2d<half>,9> way [[texture(9)]], texture2d<float,access::write> out [[texture(1)]],
+                       array<texture2d<float>,9> soft [[texture(20)]], texture2d_array<float,access::write> level [[texture(2)]],
                        constant int2 &span [[buffer(0)]], constant CoreView &v [[buffer(1)]], constant float4 *offset [[buffer(2)]],
                        uint2 tile [[thread_position_in_grid]]) {
     const float2 size = v.viewportAndFlags.xy;
     Seen best = {0,0,0};
     for (int l=0;l<span.y;++l) {
         const int k = (span.x+l)%span.y;
+        float sum = 0;
+        for (int y=-6;y<10;++y) for (int x=-6;x<10;++x) {
+            const float c = dot(soft[k].read(uint2(clamp(float2(tile*16)+12.f*float2(x,y)+2.f,0.f,size-1.f))).rgb,float3(.3f,.5f,.2f));
+            sum += c/(1.f+c);
+        }
+        level.write(sum/256.f+.01f,tile,k);
         for (int y=0;y<16;++y) for (int x=0;x<16;++x) {
             const float2 at = float2(tile*16)+float2(x,y)+.5f+offset[k].xy;
             if (any(at-offset[k].xy>=size)) continue;
@@ -5072,6 +5080,7 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
                        texture2d<float> reach [[texture(18)]],
                        texture2d<float,access::write> out [[texture(19)]],
                        array<texture2d<float>,9> soft [[texture(20)]], texture2d<float> strands [[texture(29)]],
+                       texture2d_array<float> level [[texture(30)]],
                        constant int2 &span [[buffer(0)]], constant CoreView &v [[buffer(1)]],
                        constant float4 *offset [[buffer(2)]], uint2 p [[thread_position_in_grid]]) {
     const float2 size = v.viewportAndFlags.xy, here = float2(p)+.5f;
@@ -5146,6 +5155,15 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
     Track line, wall;
     if (wire) line = follow(way,strand,passes,now,looks,offset,sky,size), wall = follow(way,ground,beside,now,looks,offset,sky,size);
 
+    // A flash or a lamp that goes out stays in its own frame.
+    float even[9];
+    constexpr sampler across(filter::linear);
+    const float lies = level.sample(across,here/16.f/float2(level.get_width(),level.get_height()),uint(now)).r;
+    for (int k=0;k<looks;++k) {
+        const float g = lies/level.sample(across,here/16.f/float2(level.get_width(),level.get_height()),uint(k)).r;
+        even[k] = smoothstep(3.5f,2.5f,max(g,1.f/g));
+    }
+
     const int count = looks*clamp(int(ceil(max(9.f,2.f*longest)/float(looks))),1,8);
     float3 sum = 0;
     for (int i=0;i<count;++i) {
@@ -5195,21 +5213,20 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
                 float2 at;
                 if (!meets(way,k,now,t[c],here,time,pupil,.55f,near,offset,sky,size,v,l,s,at)) continue;
                 // A shadow that has moved on must not come along either: a surface keeps to what is lit round this point of it now.
-                // Light from all around has no such edges and every look sees other rays of it, so there only a flash is held back.
-                float3 low = 1e9f, high = -1, dim = 1e9f, bright = 0;
+                // Light from all around has no such edges and every look sees other rays of it.
+                float3 low = 1e9f, high = -1;
                 for (int j=0;j<5;++j) {
                     const float2 q = clamp(there-offset[now].xy+float2(j==1 ? 1 : j==2 ? -1 : 0,j==3 ? 1 : j==4 ? -1 : 0),0.f,size-1.f);
                     const half4 m = way[now].read(uint2(q));
                     if (m.w!=s.name || abs(abs(float(m.z))-s.near)>.12f*s.near) continue;
-                    const float3 all = float3(image[now].read(uint2(q)).rgb), round = min(all,soft[now].read(uint2(q)).rgb), beside = all-round;
+                    const float3 all = float3(image[now].read(uint2(q)).rgb), beside = all-min(all,soft[now].read(uint2(q)).rgb);
                     low = min(low,beside); high = max(high,beside);
-                    dim = min(dim,round); bright = max(bright,round);
                 }
                 if (high.r<0.f) continue;
                 near = s.near;
-                const uint2 q = uint2(at-offset[k].xy);
+                const uint2 q = uint2(at-offset[k].xy), spot = uint2(clamp(there-offset[now].xy,0.f,size-1.f));
                 const float3 all = float3(image[k].read(q).rgb), round = min(all,soft[k].read(q).rgb);
-                found = clamp(all-round,low*.92f,high*1.08f+.002f)+clamp(round,dim*.1f,bright*10.f+.1f);
+                found = clamp(all-round,low*.92f,high*1.08f+.002f)+mix(min(float3(image[now].read(spot).rgb),soft[now].read(spot).rgb),round,even[k]);
             }
         }
         sum += found;
