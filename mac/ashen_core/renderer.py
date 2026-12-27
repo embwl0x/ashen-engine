@@ -27,6 +27,14 @@ RECORD = 36                                        # numbers that say how one ob
 _SHADOW_WORK = 6e7                                 # triangles the sun may draw for one frame
 
 
+def _failure(error):
+    message = error.value.decode(errors="replace")
+    if "SubmissionsIgnored" in message:
+        from studio.crew import Refused
+        return Refused("macOS takes no more graphics work from this process. Run the same command again.")
+    return RuntimeError(message)
+
+
 @cache
 def _library():
     dylib = _MAC.parent / ".build/ashen.dylib"
@@ -42,8 +50,8 @@ def _library():
     lib.ashen_core_gather.argtypes = [ptr, uint, uint, uint, uint, char, size]
     lib.ashen_core_read.argtypes = [ptr, uint, ptr, char, size]
     lib.ashen_core_read.restype = ct.c_int
-    lib.ashen_core_forget.argtypes = [ptr, ct.c_int]
-    lib.ashen_core_forget.restype = None
+    lib.ashen_core_forget.argtypes = [ptr, ct.c_int, char, size]
+    lib.ashen_core_forget.restype = ct.c_int
     lib.ashen_mesh_create.argtypes = [ptr, ptr, ptr, ptr, ptr, uint, size, size, char, size]
     lib.ashen_mesh_create.restype = ptr
     lib.ashen_mesh_bind.argtypes = [ptr, ptr, ptr, ct.c_int, char, size]
@@ -152,7 +160,7 @@ def _wear(renderer, handle, worn, turned, seen=None):
             raise ValueError("Every vertex needs its place on every picture")
     if renderer._lib.ashen_mesh_wear(renderer._handle, handle, renderer._worn(worn.set), None if seen is None else seen.ctypes.data,
                                      turned.ctypes.data, kind.ctypes.data, error, len(error)):
-        raise RuntimeError(error.value.decode(errors="replace"))
+        raise _failure(error)
 
 
 class _Upload:
@@ -174,7 +182,7 @@ class _Upload:
             renderer._handle, *self._pointers(), detail, self.count,
             0 if corners is None else len(corners), error, len(error))
         if not self.handle:
-            raise RuntimeError(error.value.decode(errors="replace"))
+            raise _failure(error)
         if hasattr(mesh, "wrap"):
             self.paint = renderer._paint(mesh.paint)
             renderer._lib.ashen_mesh_paint(self.handle, self.paint)
@@ -211,14 +219,14 @@ class _Posed:
             if len(mesh.bind) != rest.count or mesh.bind.dtype.itemsize != 32 or mesh.bind["bone"].max(initial=0) >= len(self.bones):
                 raise ValueError("Every vertex needs a place on the bones")
             if lib.ashen_mesh_bind(renderer._handle, rest.handle, np.ascontiguousarray(mesh.bind).ctypes.data, getattr(mesh, "alive", 0) != 11, error, len(error)):
-                raise RuntimeError(error.value.decode(errors="replace"))
+                raise _failure(error)
             join = getattr(mesh.rest, "join", None)
             if join is not None and lib.ashen_mesh_join(renderer._handle, rest.handle, join[0], len(join[0]), np.ascontiguousarray(join[1], "u1").ctypes.data, error, len(error)):
-                raise RuntimeError(error.value.decode(errors="replace"))
+                raise _failure(error)
             rest.bound = mesh.bind
         self.handle = lib.ashen_mesh_pose(renderer._handle, rest.handle, self.bones.ctypes.data, len(self.bones), error, len(error))
         if not self.handle:
-            raise RuntimeError(error.value.decode(errors="replace"))
+            raise _failure(error)
         if getattr(mesh.rest, "worn", None) is not None:
             _wear(renderer, self.handle, mesh.rest.worn, getattr(mesh, "turned", mesh.rest.worn.still))
         # The light only needs to know how far the body reaches.
@@ -245,7 +253,7 @@ class _Moved:
             if lib.ashen_mesh_skin(renderer._handle, rest.handle, None if skin is None else skin.ctypes.data,
                                    0 if skin is None else skin.shape[1]//2, None if looks is None else looks.ctypes.data,
                                    0 if looks is None else len(looks), error, len(error)):
-                raise RuntimeError(error.value.decode(errors="replace"))
+                raise _failure(error)
             rest.bound, rest.looks = mesh.skin, mesh.shapes
             rest.most = 0 if skin is None else int(skin[:, :skin.shape[1]//2].max(initial=0))
         bones = np.empty((0, 3, 4), "f4") if mesh.bones is None else np.ascontiguousarray(mesh.bones, "f4")
@@ -255,7 +263,7 @@ class _Moved:
         self.handle = lib.ashen_mesh_move(renderer._handle, rest.handle, bones.ctypes.data, len(bones),
                                           moves.ctypes.data, len(moves), error, len(error))
         if not self.handle:
-            raise RuntimeError(error.value.decode(errors="replace"))
+            raise _failure(error)
         self.reach = np.ascontiguousarray(mesh.positions, "f4")
         self.address, self.count, self.triangles = self.reach.ctypes.data, len(self.reach), rest.triangles
 
@@ -444,7 +452,7 @@ class Renderer:
                                                    source, info, len(info), width, height, flags, bytes(cache))
         name = info.value.decode(errors="replace")
         if not self._handle:
-            raise RuntimeError(name)
+            raise _failure(info)
         self._release = finalize(self, self._lib.ashen_core_close, self._handle)
         self._device = dict(backend="Metal", name=name, samples=samples, shadow_size=shadow_size,
                             lighting=lighting, gi_samples=self._gi, exposure=exposure,
@@ -528,7 +536,7 @@ class Renderer:
             numbers, error = np.array([*paint.numbers, paint.unlit, edge, paint.cutoff >= 0, 0], "f4"), ct.create_string_buffer(1024)
             handle = self._lib.ashen_paint_create(self._handle, pixels, sizes, numbers.ctypes.data, error, len(error))
             if not handle:
-                raise RuntimeError(error.value.decode(errors="replace"))
+                raise _failure(error)
             gone = self._gone
             self._paints[key] = handle, ref(paint, lambda _: gone.append((key, None)))
         return self._paints[key][0]
@@ -542,7 +550,7 @@ class Renderer:
             start, even, rings, error = np.ascontiguousarray(coat.start, "f4"), np.ascontiguousarray(coat.even, "f4"), np.array(coat.rings, np.int32), ct.create_string_buffer(1024)
             handle = self._lib.ashen_worn_create(self._handle, pixels, sizes, len(pictures), start.ctypes.data, even.ctypes.data, rings.ctypes.data, error, len(error))
             if not handle:
-                raise RuntimeError(error.value.decode(errors="replace"))
+                raise _failure(error)
             gone = self._gone
             self._paints[key] = handle, ref(coat, lambda _: gone.append((key, None))), self._lib.ashen_worn_release
         return self._paints[key][0]
@@ -697,7 +705,7 @@ class Renderer:
             output = self._outputs.pop()
             if self._lib.ashen_core_gather(self._handle,output,looks[before][0]%total,before,len(looks),error,len(error)):
                 self._outputs.append(output)
-                raise RuntimeError(error.value.decode(errors="replace"))
+                raise _failure(error)
             return output
         return self._begin(draw)
 
@@ -970,7 +978,7 @@ class Renderer:
         if status:
             if output >= 0:
                 self._outputs.append(output)
-            raise RuntimeError(error.value.decode(errors="replace"))
+            raise _failure(error)
         # Retain a reference only when a later sample can reuse this pose.
         if self._packed is geometry or travel is None and i+1<total:
             self._uploaded = geometry
@@ -1002,12 +1010,17 @@ class Renderer:
                else np.empty((self.height, self.width, 3), np.uint8))
         error = ct.create_string_buffer(4096)
         status = self._lib.ashen_core_read(self._handle, output, rgb.ctypes.data, error, len(error))
-        if status < 0:
-            raise RuntimeError(error.value.decode(errors="replace"))
+        if status < 0 or status and b"SubmissionsIgnored" in error.value:
+            raise _failure(error)
         if status:
             self._stopped = status, error.value.decode(errors="replace")
             return None
         return rgb
+
+    def _forget(self, shorter):
+        error = ct.create_string_buffer(4096)
+        if self._lib.ashen_core_forget(self._handle, shorter, error, len(error)):
+            raise _failure(error)
 
     def _again(self):
         """Everything still under way was drawn on top of what was stopped, so it is all drawn once more, one frame at a time."""
@@ -1019,7 +1032,7 @@ class Renderer:
                 if tried == 5:
                     raise RuntimeError(f"macOS stopped the graphics chip five times over one frame. Close other heavy work and draw it again. It said: {said}")
                 shorter = shorter or tried > 1 or status == 2     # stopped twice, or too long: send it in shorter stretches
-                self._lib.ashen_core_forget(self._handle, shorter)
+                self._forget(shorter)
                 time.sleep(.25*2**tried)
                 self._uploaded = self._geometry_key = self._packed = None
                 self._ring = {}
@@ -1030,5 +1043,5 @@ class Renderer:
                     break
             self._device["redrawn"] = self._device.get("redrawn", 0)+1
         if shorter:
-            self._lib.ashen_core_forget(self._handle, False)
+            self._forget(False)
             self._uploaded = self._geometry_key = self._packed = None

@@ -210,7 +210,30 @@ struct CoreRenderer {
     Command pending[outputs];
     uint64_t until[outputs];   // the last draw that went into each
     // Every buffer not yet seen to have ended well, in order. An upload remembers what to send again.
-    struct Sent { uint64_t serial; Command cmd; void (^upload)(id<MTLBlitCommandEncoder>); };
+    inline static std::atomic<bool> refused{false};    // macOS refuses the whole process
+    static dispatch_time_t deadline() { return dispatch_time(DISPATCH_TIME_NOW, 600 * NSEC_PER_SEC); }
+    struct Sent {
+        uint64_t serial;
+        Command cmd;
+        void (^upload)(id<MTLBlitCommandEncoder>);
+        dispatch_group_t done = dispatch_group_create();
+
+        void commit() {
+            auto group = done;
+            dispatch_group_enter(group);
+            [cmd addCompletedHandler:^(Command result) {
+                if ([result.error.localizedDescription containsString:@"SubmissionsIgnored"]) refused = true;
+                dispatch_group_leave(group);
+            }];
+            [cmd commit];
+        }
+
+        void wait() const {
+            bool late = dispatch_group_wait(done, deadline());
+            if (refused) throw std::runtime_error("SubmissionsIgnored");
+            if (late) throw std::runtime_error("The graphics chip did not answer for ten minutes");
+        }
+    };
     std::deque<Sent> sent;
     bool split = false;        // send each stretch of a sample by itself, for a frame that was cut off twice
     NSUInteger width, height, samples, outWidth, outHeight;
@@ -795,8 +818,8 @@ struct CoreRenderer {
         check(e, "Could not encode pictures");
         encode(e);
         [e endEncoding];
-        [cmd commit];
         sent.push_back({serial+1, cmd, encode});
+        sent.back().commit();
     }
 
     // Up to four pictures of 8-bit RGBA, with every smaller size of each made here.
@@ -1662,8 +1685,8 @@ struct CoreRenderer {
             if (whole && result.status == MTLCommandBufferStatusError && event.signaledValue < mine) event.signaledValue = mine;
             dispatch_semaphore_signal(gate);
         }];
-        [cmd commit];
         sent.push_back({mine, cmd, nil});
+        sent.back().commit();
     }
 
     // Wait for one finished frame and copy it out. 0: here it is. It, or something it was drawn on top of, was stopped by
@@ -1674,15 +1697,14 @@ struct CoreRenderer {
         if (broken) throw std::runtime_error("An earlier sample of this film failed on the GPU");
         for (; !sent.empty() && sent.front().serial <= until[output]; sent.pop_front()) {
             Command one = sent.front().cmd;
-            [one waitUntilCompleted];
+            sent.front().wait();
             if (one.status == MTLCommandBufferStatusCompleted) continue;
             NSString *why = one.error.localizedDescription;
-            said = why.UTF8String;
+            said = why.UTF8String ?: "Core Metal command failed";
             if ([why containsString:@"ImpactingInteractivity"] || [why containsString:@"InnocentVictim"]) return 1;
             if (one.error.code == MTLCommandBufferErrorTimeout) return 2;
             broken = true;
-            check(nil, [why containsString:@"SubmissionsIgnored"] ? "macOS takes no more graphics work from this run after the errors before it. Run the same command again"
-                                                                 : "Core Metal command failed", one.error);
+            throw std::runtime_error(said);
         }
         pending[output] = nil;
         copy(reinterpret_cast<char *>(rgb), readback[output].contents, outWidth * outHeight * 3);
@@ -1695,7 +1717,7 @@ struct CoreRenderer {
         std::deque<Sent> lost;
         lost.swap(sent);
         for (const Sent &one : lost) {
-            [one.cmd waitUntilCompleted];
+            one.wait();
             if (one.upload && one.cmd.status != MTLCommandBufferStatusCompleted) upload(one.upload);
         }
         for (auto &frame : pending) frame = nil;
@@ -1706,19 +1728,26 @@ struct CoreRenderer {
         split = shorter;
     }
 
+    static void acquire(dispatch_semaphore_t gate) {
+        if (dispatch_semaphore_wait(gate, deadline()))
+            throw std::runtime_error(refused ? "SubmissionsIgnored" : "The graphics chip did not free a slot for ten minutes");
+    }
+
     // Wait for a free slot, and return it if encoding throws before a commit.
     struct Slot {
         dispatch_semaphore_t gate;
         bool held = true;
-        Slot(dispatch_semaphore_t s) : gate(s) { dispatch_semaphore_wait(gate, DISPATCH_TIME_FOREVER); }
+        Slot(dispatch_semaphore_t s) : gate(s) { acquire(gate); }
         ~Slot() { if (held) dispatch_semaphore_signal(gate); }
     };
 
     ~CoreRenderer() {
         // Drain work that still reads or fills our memory.
         dispatch_group_wait(starting, DISPATCH_TIME_FOREVER);
-        for (long i = 0; i < inFlight; ++i) dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
-        for (long i = 0; i < inFlight; ++i) dispatch_semaphore_signal(slots);
+        auto until = deadline();
+        long held = 0;
+        while (held < inFlight && !dispatch_semaphore_wait(slots, until)) ++held;
+        while (held--) dispatch_semaphore_signal(slots);
     }
 
     // Whether light goes through a thing, from its packed optics.
@@ -1805,7 +1834,7 @@ struct CoreRenderer {
         // A stretch ends here and the next begins, when the frame has to go to the chip in short ones.
         auto stretch = [&] {
             if (!split) return;
-            dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
+            acquire(slots);
             submit(cmd, false);
             cmd = [queue commandBuffer];
             check(cmd, "No Metal command buffer");
@@ -1852,9 +1881,9 @@ struct CoreRenderer {
             // What a new renderer saw first differed from every later picture of the same moment, unless its first maps of
             // the sun had left the chip before the camera's passes were written down. No order among passes did that.
             if (!std::exchange(begun, true)) {
-                dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
+                acquire(slots);
                 submit(cmd, false);
-                [cmd waitUntilCompleted];
+                sent.back().wait();
                 cmd = [queue commandBuffer];
                 check(cmd, "No Metal command buffer");
             }
@@ -2273,8 +2302,16 @@ extern "C" int ashen_core_gather(void *handle, unsigned output, unsigned centre,
     }
 }
 
-extern "C" void ashen_core_forget(void *handle, int shorter) {
-    @autoreleasepool { static_cast<CoreRenderer *>(handle)->forget(shorter); }
+extern "C" int ashen_core_forget(void *handle, int shorter, char *error, size_t length) {
+    @autoreleasepool {
+        try {
+            static_cast<CoreRenderer *>(handle)->forget(shorter);
+            return 0;
+        } catch (const std::exception &e) {
+            std::snprintf(error, length, "%s", e.what());
+            return -1;
+        }
+    }
 }
 
 // 1 or 2: macOS stopped the frame and `error` says what it said. Forget, and draw it again.

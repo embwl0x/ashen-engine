@@ -99,6 +99,12 @@ class Table:
             else: self.came += 1
             self.news.notify_all()
 
+    def transfer(self, old, new, owed):
+        """A new worker takes the place of the old one."""
+        with self.news:
+            if old in self.with_: self.with_[new] = self.with_.pop(old)
+            for k in owed: self.who[k] = new
+
     def give_back(self, worker):
         with self.news:
             if one := self.with_.pop(worker, None): one.at -= 1
@@ -116,8 +122,8 @@ class Table:
             if wait and k not in self.answers: self.news.wait(.1)
             if k in self.answers: return self.who[k], self.answers.pop(k)
 
-    def mend(self, k):
-        """What failed elsewhere was done after all."""
+    def mend(self, k, owner=DONE):
+        """What failed elsewhere was done after all, or somebody took it over."""
         with self.news:
-            self.who[k] = DONE
+            self.who[k] = owner
             self.stop = next((j for j in range(k, len(self.who)) if self.who[j] == FAILED), len(self.who))
