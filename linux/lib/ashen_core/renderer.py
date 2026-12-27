@@ -480,7 +480,7 @@ def _mirror(texture, wraps):
         target = texture._glo  # ModernGL exposes the sampler name only here.
     else:
         texture.use()
-        target = 0x0DE1  # GL_TEXTURE_2D
+        target = 0x8C1A if isinstance(texture, gl.TextureArray) else 0x0DE1  # GL_TEXTURE_2D_ARRAY, GL_TEXTURE_2D
     for axis, mode in zip((0x2802, 0x2803), wraps):  # GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T
         if mode == GL_MIRRORED_REPEAT:
             parameter(target, axis, GL_MIRRORED_REPEAT)
@@ -1001,7 +1001,7 @@ class Renderer:
             data = (*paint.pictures[1:3], paint.pictures[4] if len(paint.pictures) > 4 else None)
             # The layers share one sampler, that of the first map there is.
             first = next((i for i, a in zip((1, 2, 4), data) if a is not None), 1)
-            for i, image in ((0, paint.pictures[0]), (first, data), (3, paint.pictures[3])):
+            for i, image in ((0, paint.pictures[0]), (first, data if any(a is not None for a in data) else None), (3, paint.pictures[3])):
                 key = None
                 if image is not None:
                     maps = image if i not in (0, 3) else (image,)
@@ -1017,6 +1017,7 @@ class Renderer:
         self._release_paints(primary, needed)
         if slots and self._white is None:
             self._white = self._keep(self.ctx.texture((1, 1), 4, bytes([255])*4))
+            self._white_layers = self._keep(self.ctx.texture_array(*_layers((None, None, None))))
         # Keep references to the identity keys and publish bindings only
         # after every upload succeeds. A retry can reuse completed uploads.
         for base, settings in primary.items():
@@ -1632,7 +1633,7 @@ class Renderer:
         for uniform, texture in zip(PAINT_MAPS, maps):
             if uniform in program:
                 unit = UNITS[uniform]
-                (texture or self._white).use(unit)
+                (texture or (self._white_layers if uniform == PAINT_MAPS[1] else self._white)).use(unit)
                 if isinstance(texture, gl.Sampler):
                     self._bound_samplers.append((unit, texture))
 
