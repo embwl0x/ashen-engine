@@ -1184,8 +1184,8 @@ final class Room: NSView, NSMenuItemValidation {
         guard let note = looks.note, let pointed else { return }
         let p = stage.place(of: note.spot, in: note.take), s = pointed.frame.size
         spot.position = p
-        let right = p.x+20+s.width < bounds.width-12
-        pointed.setFrameOrigin(NSPoint(x: right ? p.x+20 : max(12, p.x-20-s.width), y: min(bounds.height-s.height-12, max(52, p.y-s.height/2))))
+        let right = p.x+20+s.width < bounds.width-12, beside = right || p.x-20-s.width >= 12          // without room on either side it stands under the dot
+        pointed.setFrameOrigin(NSPoint(x: right ? p.x+20 : max(12, p.x-20-s.width), y: min(bounds.height-s.height-12, max(52, beside ? p.y-s.height/2 : p.y+18))))
     }
 
     /// Send what was written. On the bench it is about what is seen, unless something else was settled before.

@@ -330,15 +330,21 @@ struct Welcome: View {
                 }
                 LinearGradient(stops: [.init(color: .black.opacity(0.66), location: 0), .init(color: .black.opacity(0.4), location: 0.42), .init(color: .clear, location: 0.72)], startPoint: .bottom, endPoint: .top)
                 if short { Color.black.opacity(0.3) }            // the words reach up to the sun
-                VStack(alignment: .leading, spacing: 0) {
-                    if Engine.packed != nil, face.folder == nil || face.settling { setup(size) } else { ask(size) }
-                }
-                .foregroundStyle(.white)
-                .padding(.leading, max(36, room.size.width*0.055)).padding(.bottom, max(36, room.size.height*0.09)).padding(.trailing, 30)
+                ViewThatFits(in: .vertical) { words(size); ScrollView(showsIndicators: false) { words(size) } }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .padding(.leading, max(36, room.size.width*0.055)).padding(.bottom, short ? 20 : max(36, room.size.height*0.09)).padding(.trailing, 30)
+                    .padding(.top, 52)                   // the bar stands above them
             }
         }
         .ignoresSafeArea()
         .disabled(face.step != nil)                      // Return is for the card in front
+    }
+
+    private func words(_ size: Double) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if Engine.packed != nil, face.folder == nil || face.settling { setup(size) } else { ask(size) }
+        }
+        .foregroundStyle(.white)
     }
 
     private func short(_ folder: String) -> String { (folder as NSString).abbreviatingWithTildeInPath }
