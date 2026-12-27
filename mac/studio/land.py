@@ -16,10 +16,10 @@ BASE = dict(scale=3600,relief=1850,reach=60000,angle=17,rough=.64,rain=.67,ice=.
             underfoot=[dict(plant=GRAVEL,density=18,size=[.4,2.3]),*GROUNDS["meadow"]["pieces"],
                 dict(plant=dict(like="boulder",height=.51),density=4,size=[.15,3.6],slope=[10,54]),*GROUNDS["shore"]["pieces"]])
 TROUGH = dict(path=[[500,-100000],[-430,-2900],[0,0],[230,1450],[-810,4250],[-3450,6650]],radius=2700,
-              profile=[[0,0],[.05,.001],[.16,.023],[.4,.29],[.76,.78],[1,1]],mix=True,bend=.35)
+              level=0,profile=[[0,1],[.05,.999],[.16,.977],[.4,.71],[.76,.22],[1,0]],bend=.35)
 LANDS = {k:BASE|v for k,v in {
     "model":dict(scale=1.2,relief=.79,reach=1,center=[0,0],base=-.01,detail=.24,underfoot=[],forest=False,
-                  forms=[dict(TROUGH,path=[[0,-2],[0,2]],radius=1,bend=.12,profile=[[0,0],[.14,0],[.46,.52],[1,1]])]),
+                  forms=[dict(TROUGH,path=[[0,-2],[0,2]],radius=1,bend=.12,profile=[[0,1],[.14,1],[.46,.48],[1,0]])]),
     "hills":dict(scale=760,reach=16000,relief=110,rough=.17,ice=0,frost=.05,snow=4000,trees=66,rock="#7d7460",grass="#7c8a42",
                  forest=dict(like="oak",litter=0)),
     "plain":dict(scale=2100,reach=20000,relief=5,rough=.12,ice=0,frost=.03,snow=4000,trees=-1,forest=False,grass="#8f9150"),
@@ -534,7 +534,11 @@ def survey(key,seed,n,center,heights,picture):
             gap = np.hypot(x-a-u*f,y-b-v*f)
             if len(path)>1: round_,run = np.where(gap<=abs(d),(run+f*np.hypot(u,v))/radius,round_),run+np.hypot(u,v)
             d = np.where(gap<=abs(d),np.copysign(gap,(x-a)*v-(y-b)*u),d)
-        p,h = np.asarray(form.get("profile",[[0,0],[.65,0],[1,1]] if form.get("mix") else [[0,1],[1,0]])).T
+        # A form is added to the ground or brought to a level, and its profile says how much of it is there. The older
+        # mix counts the other way, 0 for the given height and 1 for the old ground.
+        flat,mix = "level" in form,form.get("mix")
+        if flat and (mix or "height" in form): raise ValueError("Give a form level, the height the ground is brought to, or height, what is added to it")
+        p,h = np.asarray(form.get("profile",[[0,0],[.65,0],[1,1]] if mix else [[0,1],[.65,1],[1,0]] if flat else [[0,1],[1,0]])).T
         if np.any(np.diff(p)<=0): raise ValueError("Put profile distances in increasing order, such as [[0,1],[1,0]]")
         d = d/radius
         # Leave the line and its neighbouring samples in place. Roughen the flanks.
@@ -558,13 +562,14 @@ def survey(key,seed,n,center,heights,picture):
             # As deep as its sides can stand: about half as deep as it is wide.
             most = .62*2*np.pi*far/spurs*radius/max(1e-9,abs(form.get("height",radius*.7)))*valley
             h = h-deep_*most/np.maximum(1e-9,deep_+most)*1.25
-        amount = form.get("height",0 if form.get("mix") else radius*.7)
+        amount = form.get("height",0 if mix else radius*.7)
         skin = bottom if form.get("below") else z
         if "water" in form:
             # The water follows the old slope across the cut, even where it falls.
             level = scipy.ndimage.gaussian_filter(z,.65)+form["water"]-np.maximum(0,abs(d)-1)*radius
             water = level if water is None else np.maximum(water,level)
-        skin[:] = amount+(skin-amount)*h if form.get("mix") else skin+amount*h
+        if flat: skin[:] = skin+(form["level"]-skin)*h
+        else: skin[:] = amount+(skin-amount)*h if mix else skin+amount*h
     if step:=r.get("step"):
         layer = z/step+.38*bend+.15*np.sin(z/step*1.74+bend)
         z += step*(.62+.22*np.tanh(bend*3))*(np.clip((layer%1-.38)*4.2,0,1)-layer%1)

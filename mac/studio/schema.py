@@ -988,7 +988,9 @@ COVER = {**record({"on":{"type":"string"},"count":number(1,2147483647,"integer")
                    "lean":UNIT,"clumps":UNIT,"near":DISTANCE,"away":DISTANCE},"on"),
          "description":"Scatter copies on a named surface. Try count sites, slope in degrees, height in world metres. Lean 1 follows the slope. Plants mix eight forms. High on a mountain trees thin out."}
 PAIR = array({"type":"number"},2,2)
-FORM = record(dict(water={"type":"number","description":"Water level in metres from the slope before the cut. Try height=-.6 and water=-.15."},at=PAIR,path=series(PAIR,2),profile=series(PAIR,2),mix={"type":"boolean"},below={"type":"boolean","description":"Shape the underside above base."},radius=POSITIVE,height={"type":"number"},bend={"type":"number"},spurs={**POSITIVE,"description":"Ridges with valleys between them down the flanks, counted once round a peak. Try 9."}))
+FORM = record(dict(water={"type":"number","description":"Water level in metres from the slope before the cut. Try height=-.6 and water=-.15."},at=PAIR,path=series(PAIR,2),profile={**series(PAIR,2),"description":"Pairs of distance in radii and how much of the form is there, 1 all of it and 0 none."},
+    level={"type":"number","description":"Height in metres that the ground is brought to, instead of a height added to it."},
+    mix={"type":"boolean","description":"Older than level. Its profile counts the other way, 0 for height and 1 for the old ground."},below={"type":"boolean","description":"Shape the underside above base."},radius=POSITIVE,height={"type":"number"},bend={"type":"number"},spurs={**POSITIVE,"description":"Ridges with valleys between them down the flanks, counted once round a peak. Try 9."}))
 LAND = either("Try alps, brook, falls or a row. Describe land brook for a stream bed in metres.",WORD,record(dict(like=WORD,
     **dict.fromkeys("base reach scale relief angle rough rain ice frost wind trees snow sea step spacing detail rise rivers clear green".split(),{"type":"number"}),
     rock=HEX,grass=HEX,wood=HEX,sand=HEX,forest=either("A plant or false",WORD,GROW,{"type":"boolean","enum":[False]}),
