@@ -19,6 +19,10 @@ KEPT = str(Path.home()/"Library/Caches/Ashen/bytecode" if sys.platform == "darwi
 DAYS = 30                                             # unused for this long, it goes
 
 
+# Work is spread by crew.py and threads.py. A library that starts threads of its own takes cores nobody gave it, and the
+# threads of OpenBLAS end whenever a program is started: what they were calculating is then waited for without end.
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+
 spent, since = 0., None                               # seconds that loading took, and when the present module began
 
 
