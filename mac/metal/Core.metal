@@ -2516,9 +2516,8 @@ inline FigureLook figureSurface(float3 base, float3 finish, float3 n, float3 v, 
     } else
 #endif
     if (part==1 || part==2) {
-        if (ASHEN_SOLAR) extra += base*sun*float3(.34f,.076f,.023f)*lit*rim*saturate(.28f-nl);
         // Wavelength-dependent wrap and a broader secondary specular lobe.
-        float3 wrap = float3(.38f,.22f,.16f);
+        float3 wrap = float3(.30f,.20f,.16f);
         diffuse = saturate((nl+wrap)/(1.f+wrap));
         float grain = coreGrain(float3(uv*3.8f,5.f))-.5f;
         float pore = grain*(1.f-smoothstep(.12f,.6f,footprint));
@@ -2534,7 +2533,10 @@ inline FigureLook figureSurface(float3 base, float3 finish, float3 n, float3 v, 
         float sheen = 1.f/(1.f+9.f*spread*spread);
         spec = float3(.026f*pow(nh,28.f)+(part==2?.094f:.048f)*sheen*pow(nh,145.f*sheen))*
                (1.f+pore)*(.68f+.64f*oil);
-        extra = base*(.14f*rim+float3(.18f,.043f,.02f)*pow(saturate(-nl),3.f)*rim)*sun;
+        // Light creeps a few millimetres into the shadow, red the furthest. The sky lies on the skin as a sheen,
+        // which on dark skin is most of what there is to see.
+        extra = base*float3(.10f,.028f,.013f)*sun*lit*exp(-40.f*nl*nl)+
+                fill*(.022f+.30f*pow(1.f-saturate(dot(n,v)),4.f))*(.7f+.6f*oil);
     } else if (part==3) {
         float strand = .5f+.5f*sin(uv.x*5.f+4.f*coreGrain(float3(uv*.5f,1)))*
                        (1.f-smoothstep(.32f,1.4f,footprint));
