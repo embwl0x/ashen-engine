@@ -3229,7 +3229,7 @@ WHOLE inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n
         float2 pool = float2(a-6.7f,b-pitch/3.f);
         float lamp = exp(-dot(pool,pool)*.027f);
         // Film lights the street from its lamps and windows. Only the unlit pass paints pools under them.
-        aglow = ASHEN_SOLAR ? float3(0) : night*wear*(warm*step(0.f,seed)*(.009f+.46f*lamp+.061f*exp(-.012f*b*b))+base*.23f)*(wet && ASHEN_TRACE ? .41f : 1.f);
+        aglow = ASHEN_SOLAR ? float3(0) : night*wear*(warm*step(0.f,seed)*(.009f+.46f*lamp+.061f*exp(-.012f*b*b))+base*.23f);
         return;
     }
     base *= wear;
@@ -4514,6 +4514,13 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float gloss = 1.f - roughness;
     float mirrorWeight = max(in.reflection, brush > 0.f || in.reflection > 0.f ? metalness*(.18f+.78f*gloss*gloss) : 0.f);
     mirrorWeight = mix(mirrorWeight,fresnel,transmission);
+#if ASHEN_CITY
+    // A wet road takes the mirrored view here too: few rays through its grain find a sign, and those that do leave dots.
+    const bool straight = mirrorMode >= 0.f;
+    if (pool && road) mirrorWeight = 0.f;
+#else
+    constexpr bool straight = true;
+#endif
     float3 ideal = reflect(-v,facing);
     float3 dx = dfdx(ideal), dy = dfdy(ideal);
     const float grooves = brush > 0.f ? sqrt(coverage) : 1.f;
@@ -4526,7 +4533,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         dy += amount*.15f*cross(ideal,along);
     }
 #if !ASHEN_PAINT
-    if (!unlit && mirrorWeight > .001f) {
+    if (straight && !unlit && mirrorWeight > .001f) {
         float3 refNormal = facing;
         if (pool && !ASHEN_CITY
 #if ASHEN_NATURE
@@ -4581,7 +4588,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #if ASHEN_GI && !ASHEN_DAY
     float3 bounce = 0;
     float diffuseWeight = (1.f-metalness)*(1.f-in.reflection)*(1.f-transmission);
-    if (!unlit && diffuseWeight > .001f && emission < .01f) {
+    if (straight && !unlit && diffuseWeight > .001f && emission < .01f) {
         // Cosine-weighted Fibonacci hemisphere. Screen-stable phase between frames.
         float3 axis = abs(facing.z)<.995f ? float3(0,0,1) : float3(0,1,0);
         float3 tangent = normalize(cross(axis,facing));
@@ -4659,8 +4666,12 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float3 rgb = pow(1.f-exp(-max(radiance, float3(0))), float3(1.f/2.2f));
 #endif
     if (!ASHEN_SOLAR) rgb = mix(ASHEN_SHINING ? float3(0) : view.horizonAndFog.xyz, rgb, exp(-view.horizonAndFog.w * length(eyeVector)));
-#if !ASHEN_TRACE
-    if (pool) {
+#if !ASHEN_TRACE || ASHEN_CITY
+    if (pool
+#if ASHEN_TRACE
+        && road
+#endif
+        ) {
         float t = view.zenithAndTime.w*(1.f+.18f*length(view.climate.xy));
         float2 across = float2(px.x,py.x), along = float2(px.y,py.y);
         float w1 = filteredWave(p.y*4.3f + p.x*.69f + t*1.4f,along*4.3f+across*.69f,coverage);

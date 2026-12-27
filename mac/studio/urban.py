@@ -2550,8 +2550,10 @@ def drive(scene,host,t,name,seed,eye,fov):
     daylight = bool(getattr(scene,"daylight",0))
     if not daylight and scene.fog==.009: scene.fog = .00068
     lost = max(0,-getattr(scene,"world",{}).get("years",0))
-    if mesh.wet and scene.reflection_z is None:
-        scene.reflection_z = float(host.position[2]+(.098 if mesh.lines else 0))
+    if mesh.wet:
+        level = float(host.position[2]+(.098 if mesh.lines else 0))
+        if scene.reflection_z is None: scene.reflection_z = level
+        scene.wet_road = getattr(scene,"wet_road",False) or abs(scene.reflection_z-level)<.06
     moved = np.any(host.position) or not np.array_equal(host.transform,np.eye(3))
     for label,group in mesh.street:
         part = copy(group)
