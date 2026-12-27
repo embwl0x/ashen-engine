@@ -40,6 +40,12 @@
 #ifndef ASHEN_NATURE
 #define ASHEN_NATURE 0
 #endif
+#ifndef ASHEN_FOLK
+#define ASHEN_FOLK 0 // the weather asks about people and pictures that are worn
+#endif
+#ifndef ASHEN_WORN
+#define ASHEN_WORN 0
+#endif
 #define ASHEN_GL 1
 
 // A lamp is a glowing capsule. A point has both ends in one place.
