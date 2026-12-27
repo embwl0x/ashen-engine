@@ -107,13 +107,43 @@ def loop(style, move, key):
     return frames,float(period),float(step)
 
 
+def smoothed(d, values, closed, reach=1.):
+    """At any distance along a line, the middle of what lies up to `reach` metres before and behind it. At an end that nothing
+    goes on from, less far."""
+    long = d[-1]
+    q,e = (np.vstack((values[:-1],values[:-1],values)),np.r_[d[:-1]-long,d[:-1],d+long]) if closed else (values,d)
+    area = np.vstack((np.zeros(q.shape[1]),np.cumsum((q[1:]+q[:-1])/2*np.diff(e)[:,None],0)))
+    def upto(x):
+        k = np.clip(np.searchsorted(e,x,"right")-1,0,len(e)-2)
+        x = (x-e[k])[:,None]
+        return area[k]+x*q[k]+.5*x*x*(q[k+1]-q[k])/np.maximum(1e-12,e[k+1]-e[k])[:,None]
+    def at(s):
+        h = np.maximum(1e-3,np.full(len(s),min(reach,long/4)) if closed else np.minimum(reach,np.minimum(s,long-s)))
+        a,b = (s-h,s+h) if closed else (np.maximum(0,s-h),np.minimum(long,s+h))
+        return (upto(b)-upto(a))/(b-a)[:,None]
+    return at
+
+
+def rounded(p, d, heading, closed):
+    """The line people take, and what lies beside it. Nobody turns a corner on the spot, and those who walk left or right of the
+    others come round it at a pace they can walk."""
+    angle = np.radians(np.interp(d,(d[1:]+d[:-1])/2,heading))
+    across = np.stack((np.cos(angle),np.sin(angle),angle*0),1)
+    if len(p)<3 or np.ptp(heading)<8: return p,angle,closed,across
+    s = np.linspace(0,d[-1],max(9,int(np.ceil(d[-1]/.15)))+1)
+    on = np.column_stack((smoothed(d,p[:,:2],closed)(s),np.interp(s,d,p[:,2])))        # its height stays that of the ground
+    if closed: on[-1] = on[0]
+    step = np.diff(on,axis=0)
+    way = np.unwrap(np.arctan2(step[:,0],-step[:,1]))
+    way += 2*np.pi*np.round((angle[0]-way[0])/(2*np.pi))
+    return on,np.interp(s,(s[1:]+s[:-1])/2,way),closed,smoothed(d,across,closed)(s)
+
+
 def road(points, width, n, rng, blocks=None, together=1):
     """Separate the two streams. Measure each lane along its own bends."""
     line = ways.line(tuple(tuple(p)+((0,) if len(p)==2 else ()) for p in points),True)
     if line is None: raise Problem("path","Give two different points")
-    p, distance, heading, closed = line
-    angle = np.radians(np.interp(distance,(distance[1:]+distance[:-1])/2,heading))
-    across = np.stack((np.cos(angle),np.sin(angle),angle*0),1)
+    p, angle, closed, across = rounded(*line)
     if together>1:
         if together*.76>width: raise Problem("width",f"Give {together} abreast at least {together*.76:.2f} m")
         for group,lane,d,a,start,sign,closed in road(points,width/together,(n+together-1)//together,rng):
@@ -181,7 +211,7 @@ class Crowd:
         else:
             self.base = field(item.get("area",[[-np.sqrt(n)/2]*2,[np.sqrt(n)/2]*2]),n,rng)
             self.base[:,3] = rng.normal(0,13,n)
-        self.offset,self.aside = 0,None
+        self.offset,self.aside,self.beside = 0,None,{}
         actions = np.atleast_1d(item.get("do","walk" if self.lanes else "idle"))
         moves = rng.choice(actions,n).astype(object)
         # A runner would catch the next walker. Keep moving and standing groups in separate lanes.
@@ -316,22 +346,25 @@ class Crowd:
 
     def __getstate__(self):
         """What it was last drawn with is not part of who they are."""
-        return self.__dict__ | dict(batches=None,lens=None)
+        return self.__dict__ | dict(batches=None,lens=None,beside={})
 
     def places(self,t,R,T,target):
         at, heading = self.base[:,:3].copy(), self.base[:,3].copy()
         lap = np.zeros(self.count,int)
-        for ids,p,d,a,start,sign,closed in self.lanes:
+        across = np.zeros((self.count,2))
+        for j,(ids,p,d,a,start,sign,closed) in enumerate(self.lanes):
             along = start+sign*t*self.speed[ids]
             if not closed: lap[ids] = np.floor(along/d[-1]).astype(int)
             u = along%d[-1]
             at[ids] = np.stack([np.interp(u,d,v) for v in p.T],1)
             heading[ids] = np.degrees(np.interp(u,d,a))+(180 if sign<0 else 0)
+            if callable(self.aside):
+                if j not in self.beside: self.beside[j] = smoothed(d,np.stack((np.cos(a),np.sin(a)),1),closed)
+                across[ids] = sign*self.beside[j](u)
         if callable(self.aside):
             # Nobody walks on a line drawn for them. Each keeps to one side of it, further where they pass somebody, and turns that way.
             side = self.aside(t)
-            a = np.radians(heading)
-            at[:,:2] += np.stack((np.cos(a),np.sin(a)),1)*side[:,None]
+            at[:,:2] += across*side[:,None]
             heading += np.degrees(np.arctan2(self.aside(t+.1)-side,.1*self.speed))
         at += self.offset
         at[self.fixed],lap[self.fixed] = self.base[self.fixed,:3],0
