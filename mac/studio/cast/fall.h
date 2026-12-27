@@ -28,26 +28,36 @@ typedef int int4 __attribute__((vector_size(16)));
 
 inline float dot3(float4 a,float4 b) { return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]; }
 
+// How far cloth is bent beyond what was pressed into it, which is given in micrometres.
+inline float4 bent(float4 d,int pressed) {
+    float rest=float(pressed)*1.e-6f;
+    d[3]=0;
+    return d*(1-rest/max(sqrt(dot3(d,d)+1.e-16f),.5f*rest+1.e-8f));
+}
+
 CALL fall(SHEET) {
     int n=load[3][0], C=tick[0][0], N=tick[0][1], P=2*n+C;
     float4 p=state[C+i], vel=p-state[P+i], mean=vel*0.f, push=mean;
     int sides=0;
-    // The first row has the four beside a point, the second those behind them, also across a seam.
+    // A fold pushes the three points it runs through with one stiffness, that of its middle, so all pushes add up to
+    // none. The fourth number of a point says how much stiffer than the cloth alone it is, where that lies double.
+    float bend=load[1][0];
+    // The first row has the four beside a point, the second those behind them, also across a seam, and the third how far it
+    // was pressed out of the line between the ones to its sides and between those above and below.
     for (int j=0;j<4;j+=2) {
-        int l=beside[2*i][j], r=beside[2*i][j+1], ll=beside[2*i+1][j], rr=beside[2*i+1][j+1];
+        int l=beside[3*i][j], r=beside[3*i][j+1], ll=beside[3*i+1][j], rr=beside[3*i+1][j+1];
         if (l>=0) { mean+=state[C+l]-state[P+l]; ++sides; }
         if (r>=0) { mean+=state[C+r]-state[P+r]; ++sides; }
-        if (l>=0 && r>=0) push+=(state[C+l]+state[C+r]-p*2.f)*2.f;
-        if (ll>=0) push-=state[C+ll]+p-state[C+l]*2.f;
-        if (rr>=0) push-=state[C+rr]+p-state[C+r]*2.f;
+        if (l>=0 && r>=0) push+=bent(state[C+l]+state[C+r]-p*2.f,beside[3*i+2][j/2])*(2.f*min(.1f,bend*(1+p[3])));
+        if (ll>=0) push-=bent(state[C+ll]+p-state[C+l]*2.f,beside[3*l+2][j/2])*min(.1f,bend*(1+state[C+l][3]));
+        if (rr>=0) push-=bent(state[C+rr]+p-state[C+r]*2.f,beside[3*r+2][j/2])*min(.1f,bend*(1+state[C+r][3]));
     }
     vel+=(mean/float(max(1,sides))-vel)*load[1][1];
     if (tick[1][2]==1) vel+=load[4];
     float4 fall=load[0], q, old=p;
-    float drag=load[1][3], limit=load[1][2], bend=load[1][0];
+    float drag=load[1][3], limit=load[1][2];
     fall[3]=0;
-    // Where cloth lies in several layers it bends less. The fourth number of a point says how much.
-    vel=vel*(1-drag)+fall+push*min(.1f,bend*(1+p[3]));
+    vel=vel*(1-drag)+fall+push;
     vel[3]=0;
     float speed=sqrt(dot3(vel,vel)+1.e-20f);
     q=p+vel*min(1.f,limit/speed);
@@ -59,11 +69,11 @@ CALL fall(SHEET) {
     for (int j=0;j<11;++j) {
         int k;
         if (j<1) k=mate;
-        else if (j<5) k=mate<0 ? -1 : beside[2*mate][j-1];
+        else if (j<5) k=mate<0 ? -1 : beside[3*mate][j-1];
         else if (j<9) {
-            int b=beside[2*i][j-5];
+            int b=beside[3*i][j-5];
             k=b<0 ? -1 : at[own+b];
-            if (k>=0) k=beside[2*k][(j-5)^1];
+            if (k>=0) k=beside[3*k][(j-5)^1];
         }
         else k=int(((unsigned int)(i)*2654435761u+(unsigned int)(pace*2+j)*1597334677u)>>7)%n;
         if (k<0) continue;
