@@ -215,10 +215,11 @@ Nick created and directed Ashen Engine and Ashen Reach. This fork is an independ
 
 What embw_l0x added is under the [Apache License 2.0](LICENSE) too. Use it, change it and sell what you make with it. If you share the code, pass on the license and the [notice](NOTICE). The films and pictures you make are yours.
 
-The Linux version is the work of two contributors:
+The Linux version is the work of three contributors:
 
 - [nirzaf](https://github.com/nirzaf) brought Ashen to Linux and NVIDIA CUDA, and added its Film and High quality, 3D models, solid letters and cloth.
 - [qxp1X](https://github.com/qxp1X) made movies keep their color with FFmpeg 8 and got X11 displays working.
+- [ptyll](https://github.com/ptyll) brought sculpting to Linux, with skin, eyes, hair and cloth lit as on the Mac. Everywhere, they made the color of one stroke stay on that stroke.
 
 Their code is copyright of its authors.
 

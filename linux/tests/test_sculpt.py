@@ -153,11 +153,13 @@ class Drawing(Sculpted):
         one.position, one.casts_shadow = np.array([.3, -.2, .1]), False
         turns = np.stack([np.eye(3), np.diag([-1., -1, 1])*1.5])
         stage.scene.objects.append(Swarm.of(one, turns, np.array([[1., 0, 0], [0, 1, 0]])))
-        scene = pose_scene(SimpleNamespace(objects=[o for o in stage.scene.objects if not hasattr(o, "records")]))
-        for local in (False, True):
-            plain = flatten(scene, False, local, optics=True)[0]
-            native = flatten(scene, False, local, optics=True, fill=Spread(scene, {}))[0]
-            np.testing.assert_allclose(native, plain, atol=2e-6)
+        stage.scene.objects[-1].records[:, 32:36] = .7, -3, 0, 11
+        scene = pose_scene(stage.scene)
+        for more in ({}, {"local": True}, {"data": True, "matter": True}, {"local": True, "data": True, "matter": True}):
+            with self.subTest(**more):
+                plain = flatten(scene, False, optics=True, **more)[0]
+                native = flatten(scene, False, optics=True, fill=Spread(scene, {}), **more)[0]
+                np.testing.assert_allclose(native, plain, atol=2e-6)
 
     def test_each_look_has_its_own_light(self):
         from ashen_core.deform import bent

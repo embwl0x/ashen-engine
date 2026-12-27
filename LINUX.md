@@ -28,15 +28,15 @@ On aarch64 the launcher builds ModernGL and glcontext from their pinned source r
 
 ### Cloth and strands
 
-Install a C++17 compiler for shots with dressed people and for shots that use `studio.cloth` (`sudo apt install g++` on Debian or Ubuntu, `sudo dnf install gcc-c++` on Fedora). Try [Standard](examples/standard.py), a windblown banner above a field of stones.
+Install a C++17 compiler for [sculptures](SCULPTING.md), for shots with dressed people and for shots that use `studio.cloth` (`sudo apt install g++` on Debian or Ubuntu, `sudo dnf install gcc-c++` on Fedora). Try [Standard](examples/standard.py), a windblown banner above a field of stones.
 
 ```sh
 ./run.sh shot examples/standard.py preview --quality film --size 320x180 --at 2.2
 ```
 
-The `cloth.status` field in `./run.sh agent capabilities` reports `cached` for an existing solver or `build_on_use` when a compiler is on PATH. For `compiler_required`, install the compiler above. For `source_unavailable`, check that `mac/metal/Cloth.cpp`, `mac/metal/Fall.mm`, `mac/metal/Fall.h` and `linux/native/simd/simd.h` are readable. This check does not compile or load the solver.
+The `cloth.status` field in `./run.sh agent capabilities` reports `cached` for an existing solver or `build_on_use` when a compiler is on PATH. For `compiler_required`, install the compiler above. For `source_unavailable`, check that `mac/metal/Cloth.cpp`, `mac/metal/Fall.mm`, `mac/metal/Fall.h` and `linux/native/simd/simd.h` are readable. This check does not compile or load the solver. `sculpting.status` says the same for sculptures, whose sources are `mac/metal/Clay.cpp`, `linux/native/bend.cpp`, `linux/native/simd/simd.h` and `linux/native/dispatch/dispatch.h`.
 
-The first cloth step or dressed person builds the CPU solver in `.build/` with `g++` or `clang++`. Later runs reuse it until a solver, the vector header or the CPU architecture changes. Other shots need no extra setup. The Linux test suite exercises the build and needs the compiler.
+The first cloth step or dressed person builds the CPU solver in `.build/` with `g++` or `clang++`, and the first sculpture its own library. Later runs reuse them until their sources or the CPU architecture change. Other shots need no extra setup. The Linux test suite exercises the build and needs the compiler.
 
 ### Environment variables
 
@@ -186,4 +186,4 @@ Bridge setup (terrain, visibility and shadow maps) takes about 12 seconds per ta
 
 ## Who made it
 
-[nirzaf](https://github.com/nirzaf) brought Ashen to Linux and NVIDIA CUDA ([pull request 3](https://github.com/embwl0x/ashen-engine/pull/3)) and added Film and High quality ([4](https://github.com/embwl0x/ashen-engine/pull/4)), then [much more](https://github.com/embwl0x/ashen-engine/pulls?q=is%3Apr+author%3Anirzaf+is%3Amerged): 3D models, solid letters, cloth, steadier lamps and faster drawing. [qxp1X](https://github.com/qxp1X) made movies keep their color tags with FFmpeg 8 ([5](https://github.com/embwl0x/ashen-engine/pull/5)) and got X11 displays working ([6](https://github.com/embwl0x/ashen-engine/pull/6)). To help, read the [contributing guide](CONTRIBUTING.md).
+[nirzaf](https://github.com/nirzaf) brought Ashen to Linux and NVIDIA CUDA ([pull request 3](https://github.com/embwl0x/ashen-engine/pull/3)) and added Film and High quality ([4](https://github.com/embwl0x/ashen-engine/pull/4)), then [much more](https://github.com/embwl0x/ashen-engine/pulls?q=is%3Apr+author%3Anirzaf+is%3Amerged): 3D models, solid letters, cloth, steadier lamps and faster drawing. [qxp1X](https://github.com/qxp1X) made movies keep their color tags with FFmpeg 8 ([5](https://github.com/embwl0x/ashen-engine/pull/5)) and got X11 displays working ([6](https://github.com/embwl0x/ashen-engine/pull/6)). [ptyll](https://github.com/ptyll) brought sculpting to Linux ([52](https://github.com/embwl0x/ashen-engine/pull/52)) and made the color of a stroke stay on that stroke ([53](https://github.com/embwl0x/ashen-engine/pull/53)). To help, read the [contributing guide](CONTRIBUTING.md).

@@ -844,12 +844,12 @@ SkinCell skinCell(vec3 p) {
 
 in vec3 vStill;
 // Skin. Light enters at one place and leaves at another, red the furthest.
-vec3 living(vec3 finish, vec3 along, vec2 pixel, vec3 n, vec3 v, vec3 p, vec3 facet, inout vec3 base, inout vec3 fill, CoreEmitter emitter, float lit) {
+vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec3 p, vec3 facet, inout vec3 base, inout vec3 fill, CoreEmitter emitter, float lit) {
     // What this place is like, and the whole numbers that hold for the whole body. told() in clay.py packs them.
     uvec2 whole = uvec2(max(finish.xy, 0.0) * .25);
     vec2 place = finish.xy - 4.0 * vec2(whole);
-    float open = place.x, lined = place.y, oily = float(whole.x & 15u) * (2.0 / 15.0), size = float(whole.x >> 4u & 15u) * (2.0 / 15.0), freckled = float(whole.x >> 8u & 15u) / 15.0, old = float(whole.y & 15u) / 15.0;
-    float wet = smoothstep(.22, .62, (-finish.z - 9.0) * 2.5), sun = saturate((finish.z + 9.0) * 2.4);
+    float tone = -finish.z - 9.0, wet = smoothstep(.14, .31, tone), sun = saturate(-tone * 2.4), beard = smoothstep(0.0, .11, tone) * (1.0 - smoothstep(.11, .17, tone));
+    float open = (place.x < 1.95 ? place.x : .35) * (.49 + 2.35 * sun), lined = place.y + .29 * sun + .48 * wet, oily = float(whole.x & 15u) * (2.0 / 15.0), size = float(whole.x >> 4u & 15u) * (2.0 / 15.0), freckled = float(whole.x >> 8u & 15u) / 15.0, old = float(whole.y & 15u) / 15.0;
     // millimetres on the body at rest, and nobody has the marks of another
     vec3 home = vStill * 1000.0, own = vec3(dot(home, vec3(.36, .48, -.8)), dot(home, vec3(-.8, .6, 0.0)), dot(home, vec3(.48, .64, .6))) + float(whole.y >> 4u) * vec3(37.7, 91.3, 53.9);
     float foot = max(length(dFdx(home)), length(dFdy(home))) / min(2.0, sqrt(max(1.0, view.shutter.w)));
@@ -866,7 +866,7 @@ vec3 living(vec3 finish, vec3 along, vec2 pixel, vec3 n, vec3 v, vec3 p, vec3 fa
             SkinCell hole = skinCell(own * 1.32 + bend * .35);
             float wide = (.10 + .20 * hole.dice) * (.55 + .65 * open) * size * 1.32;
             pit = (1.0 - smoothstep(wide * .25, wide, hole.near)) * smoothstep(.02, .30, open * (.55 + hole.dice));
-            height -= fine * dry * (.017 * (1.0 + .9 * old) * furrow + .095 * min(open * size, 1.6) * (.4 + .6 * hole.dice) * pit);
+            height -= fine * dry * (.017 * (1.0 + .9 * old) * furrow + .060 * min(open * size, 1.6) * (.4 + .6 * hole.dice) * pit);
             height += fine * dry * .007 * (coreGrain(home * 7.0) - .5);
         }
         vec3 way = home * vec3(.13, .13, 1.05) + bend * vec3(.7, .7, 1.5);
@@ -896,7 +896,16 @@ vec3 living(vec3 finish, vec3 along, vec2 pixel, vec3 n, vec3 v, vec3 p, vec3 fa
             height -= wet * lined * (mid * .085 * c * (1.0 + .5 * old) + fine * .030 * d);
         }
     }
-    if (broad > 0.0) height += broad * dry * (.055 + .05 * old) * (coreGrain(home * .42) - .5);
+    // The vertex colour already includes the average beard. Resolve the shafts only in close-up.
+    if (beard * mid > 0.0) {
+        vec3 q = home * vec3(1.0, 1.0, .22);
+        float stalk = smoothstep(.62, .93, coreGrain(q * 5.1 + coreGrain(home * .91)));
+        float tuft = coreGrain(q * .86) - .5;
+        float contrast = beard * (fine * fine * (stalk - .06) + mid * .27 * tuft);
+        height += .085 * contrast;
+        base *= exp(-contrast * vec3(.92, .78, .67));
+    }
+    if (broad > 0.0) height += broad * dry * (.04 + .055 * old) * (coreGrain(home * .42) - .5);
     height *= .001;
     // light that wanders under pale skin softens its relief
     float hue = max(base.r, 1e-3), pale = smoothstep(.06, .45, hue), show = 1.0 + .5 * pale;
@@ -935,7 +944,7 @@ vec3 living(vec3 finish, vec3 along, vec2 pixel, vec3 n, vec3 v, vec3 p, vec3 fa
     vec3 scattered = vec3(0.0), shine = vec3(0.0);
     float nv = max(dot(n, v), .02);
     // Oil gathers where pores are open and lies in patches. The down of a face catches light that grazes it.
-    float film = saturate((.10 + .55 * saturate(open * 1.1) + .16 * coreGrain(own * .06 + 61.0)) * oily * (.35 + 1.15 * coreGrain(own * .8 + 71.0)) * (1.0 - .7 * pit * fine)), gloss = .145 + .09 * far + .06 * coreGrain(own * .3 + 83.0);
+    float film = saturate((.055 + .71 * saturate(open * 1.1) + .16 * coreGrain(own * .06 + 61.0)) * oily * (.35 + 1.15 * coreGrain(own * .8 + 71.0)) * (1.0 - .7 * pit * fine)), gloss = .145 + .09 * far + .06 * coreGrain(own * .3 + 83.0);
     float hairs = coreGrain(home * vec3(6.5, 6.5, .45)), down = .075 * dry * pow(1.0 - nv, 2.8) * mix(.7, .35 + .8 * smoothstep(.35, .85, hairs), fine);
     for (int k = 0; k < looks; ++k) {
         vec4 dice = lifeDice(pixel, at + float(k));
@@ -945,9 +954,13 @@ vec3 living(vec3 finish, vec3 along, vec2 pixel, vec3 n, vec3 v, vec3 p, vec3 fa
         if (nl <= 0.0) continue;
         vec3 h = normalize(v + s.direction);
         float nh = saturate(dot(ns, h)), f = .028 + .972 * pow(1.0 - saturate(dot(v, h)), 5.0);
-        shine += s.light * nl * f * mix(.72 * lobe(nh, nv, nl, .33 + .08 * far) + film * lobe(nh, nv, nl, gloss), lobe(nh, nv, nl, .10 + .08 * far) * .34 + .5 * lobe(nh, nv, nl, .26), wet);
+        shine += s.light * nl * f * mix((.58 + .12 * sun) * lobe(nh, nv, nl, .38 + .08 * far) + film * lobe(nh, nv, nl, gloss + .04 * (1.0 - sun)), lobe(nh, nv, nl, .10 + .08 * far) * .34 + .5 * lobe(nh, nv, nl, .26), wet);
         shine += s.light * nl * down * (.4 + .6 * pow(saturate(1.0 - dot(v, -s.direction) * -.5 - .5), 2.0));
     }
+    // under hair little light comes in and none shines back
+    float covered = smoothstep(1.95, 3.75, place.x);
+    base *= 1.0 - .35 * covered;
+    shine *= 1.0 - .9 * covered;
     fill *= base;
 #if ASHEN_SCREEN
     // The Mac traces what skin mirrors. Here it is the sky and the ground, as far as the occlusion pass leaves them open.
@@ -959,27 +972,19 @@ vec3 living(vec3 finish, vec3 along, vec2 pixel, vec3 n, vec3 v, vec3 p, vec3 fa
 
 #if ASHEN_LIFE == 2
 // An eye. finish.xy is across and up from its middle, in widths of the iris.
-vec3 living(vec3 finish, vec3 along, vec2 pixel, vec3 n, vec3 v, vec3 p, vec3 facet, inout vec3 base, inout vec3 fill, CoreEmitter emitter, float lit) {
+vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec3 p, vec3 facet, inout vec3 base, inout vec3 fill, CoreEmitter emitter, float lit) {
     vec2 uv = finish.xy, ux = dFdx(uv), uy = dFdy(uv);
     float foot = max(length(ux), length(uy)) / sqrt(max(1.0, view.shutter.w)), far = length(uv);
     // The eye's own axes, read back from how its coordinates run over the surface.
     vec3 px = dFdx(p), py = dFdy(p), r1 = cross(py, n), r2 = cross(n, px);
     float det = dot(px, r1);
     det = abs(det) < 1e-18 ? 1e-18 : det;
-    vec3 gx = (r1 * ux.x + r2 * uy.x) / det, gz = (r1 * ux.y + r2 * uy.y) / det;
-    float P = dot(gx, gz), D = dot(gz, gz) - dot(gx, gx), a2 = .5 * (D + sqrt(D * D + 4.0 * P * P));
-    float a = sqrt(max(a2, 0.0)) * (uv.x < 0.0 ? -1.0 : 1.0), b = sqrt(max(a2 - D, 0.0)) * (uv.y < 0.0 ? -1.0 : 1.0), k = max(sqrt(dot(gx, gx) + a2), 1e-6);
-    vec3 X = normalize(gx + n * a), Z = normalize(gz + n * b - X * dot(gz + n * b, X)), F = cross(X, Z);
-    // Look through the clear front at the iris lying behind it.
-    vec2 at = uv;
-    vec3 down = refract(-v, n, 1.0 / 1.336);
-    if (far < 1.02 && foot < .25) {
-        float t = .46 * max(0.0, 1.0 - far * far) / max(.25, -dot(down, F));
-        at = uv + t * vec2(dot(down, X), dot(down, Z));
-    }
+    vec3 X = normalize((r1 * ux.x + r2 * uy.x) / det), Z = normalize((r1 * ux.y + r2 * uy.y) / det), F = normalize(n - .46 * (uv.x * X + uv.y * Z));
+    // Refract toward the pole. The depth goes to zero at the limbus.
+    vec2 at = uv + .31 * max(0.0, 1.0 - far * far) * vec2(dot(n - v, X), dot(n - v, Z));
     float r = length(at), w = clamp(foot, .012, .3), sharp = 1.0 - smoothstep(.03, .2, foot);
     vec2 dir = at / max(r, 1e-4);
-    float pupil = .34, ring = .50 + .05 * (coreGrain(vec3(dir * 3.0, 2.0)) - .5);
+    float pupil = .48 - .19 * smoothstep(.2, 3.5, dot(fill + emitter.energy, vec3(.3, .59, .11))), ring = .50 + .05 * (coreGrain(vec3(dir * 3.0, 2.0)) - .5);
     float strands = .5 * coreGrain(vec3(dir * 13.0, r * 1.7)) + .3 * coreGrain(vec3(dir * 29.0, r * 2.3 + 5.0)) + .2 * coreGrain(vec3(dir * 61.0, r * 3.1 + 9.0));
     vec3 iris = base * (1.0 + sharp * 1.45 * (strands - .5));
     iris *= mix(1.18, .92, smoothstep(ring - .05, ring + .06, r));
@@ -993,9 +998,12 @@ vec3 living(vec3 finish, vec3 along, vec2 pixel, vec3 n, vec3 v, vec3 p, vec3 fa
     white *= mix(vec3(.80, .86, .95), vec3(1.0), smoothstep(.98, 1.25, far));
     float edge = smoothstep(.93 - w * .5, 1.05 + w * .5, far);
     base = mix(iris, white, edge);
-    // The lids and lashes keep most of the light off the top of an eye and far of its corners.
-    float lidded = 1.0 - .70 * smoothstep(-.25, .70, uv.y), corner = 1.0 - .5 * smoothstep(1.05, 2.2, abs(uv.x));
-    base *= mix(mix(1.0, lidded, .6), .80 * lidded * corner, edge);
+    // The lids and lashes keep most of the light off the top of an eye and out of its corners.
+    float lidded = 1.0 - .74 * smoothstep(-.15, .62, uv.y), corner = 1.0 - .5 * smoothstep(1.05, 2.2, abs(uv.x));
+    base *= mix(mix(1.0, lidded, .75), .62 * lidded * corner, edge);
+    // What light an eye gets without the sun has mostly touched skin on its way.
+    fill = mix(fill, dot(fill, vec3(.3, .59, .11)) * vec3(1.10, .97, .90), .62);
+    if (finish.z < -10.1) base *= .89 - .40 * smoothstep(-.6, .4, uv.y);
     vec3 bent = bumped(n, p, .00005 * coreGrain(vec3(uv * 3.0, 71.0)));
     int looks = view.shutter.w > 8.0 ? 1 : view.shutter.w > 2.0 ? 4 : 12;
     float at_ = view.shutter.z * float(looks);
@@ -1026,6 +1034,13 @@ vec3 living(vec3 finish, vec3 along, vec2 pixel, vec3 n, vec3 v, vec3 p, vec3 fa
 #if ASHEN_SCREEN
     fill += f * coreAround(back, .1);
 #endif
+    float spot = .048 + .4 * emitter.spread, blur = spot * spot + .45 * w * w;
+    all += .58 * emitter.energy * (spot * spot / blur) * exp((saturate(dot(n, normalize(.59 * emitter.direction + v))) - 1.0) * 3.0 / blur) * lidded;
+    if (finish.z < -10.1) {
+        vec3 least = 1.0 / (1.0 + (all + fill) * smoothstep(.025, .26, foot) * 3.0);
+        all *= least;
+        fill *= least;
+    }
     return all;
 }
 #endif
@@ -1038,9 +1053,49 @@ float bellCurve(float b, float x) {
 float glance(float c) {
     return .0465 + .9535 * pow(1.0 - c, 5.0);
 }
-vec3 living(vec3 finish, vec3 along, vec2 pixel, vec3 n, vec3 v, vec3 p, vec3 facet, inout vec3 base, inout vec3 fill, CoreEmitter emitter, float lit) {
-    vec3 T = normalize(along);
-    float rough = .34, shift = .045;
+vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec3 p, vec3 facet, inout vec3 base, inout vec3 fill, CoreEmitter emitter, float lit) {
+    bool body = finish.z < -12.2;    // and not a lock that lies on it
+    bool combed = finish.z < -11.42; // on somebody made by numbers, not on a sculpture
+    float wet = saturate((-finish.z - (body ? 12.45 : 11.45)) / .35);
+    vec3 T = normalize(along), start = p, N = vec3(0.0), rx = dFdx(local), ry = dFdy(local);
+    float foot = max(length(rx), length(ry)) / sqrt(max(1.0, view.shutter.w));
+    // The body of the hair shows overlapping locks along the way it lies, and every piece the fibres in it.
+    if (body) {
+        vec3 px = dFdx(p), py = dFdy(p);
+        float a = dot(px, px), b = dot(px, py), c = dot(py, py), u = dot(T, px), w = dot(T, py), det = max(a * c - b * b, 1e-30);
+        vec3 lie = normalize(rx * ((c * u - b * w) / det) + ry * ((a * w - b * u) / det) + 1e-9), up = normalize(cross(rx, ry) + 1e-20), side = cross(up, lie);
+        // Its own shape is that of a head, which is smoother than its triangles.
+        vec3 away = normalize(local - vec3(0.0, .012, clamp(local.z, 1.45, 1.61)));
+        float ru = dot(away, rx), rw = dot(away, ry), ra = dot(rx, rx), rb = dot(rx, ry), rc = dot(ry, ry), rd = max(ra * rc - rb * rb, 1e-30);
+        vec3 outward = normalize(cross(px, py) + 1e-20);
+        if (dot(outward, v) < 0.0) outward = -outward;
+        N = normalize(px * ((rc * ru - rb * rw) / rd) + py * ((ra * rw - rb * ru) / rd) + outward * (abs(dot(away, up)) + .35));
+        start += outward * (.004 + .014 * lifeDice(pixel + 3.0, view.shutter.z).z);
+        vec3 q = local / .016, low = floor(q - .5);
+        // Streaks run along the lie. Each cell brings its own and they melt into one another.
+        vec3 wide = smoothstep(vec3(.10, .25, .6), vec3(.4, 1.0, 2.4), vec3(foot * 1000.0));
+        float streak = 0.0, turned = 0.0, all_ = 0.0;
+        for (uint i = 0u; i < 8u; ++i) {
+            vec3 cell = low + vec3(uvec3(i & 1u, i >> 1u & 1u, i >> 2u));
+            uvec3 k = uvec3(ivec3(cell));
+            uint h = k.x * 73856093u ^ k.y * 19349663u ^ k.z * 83492791u;
+            h ^= h >> 15u;
+            h *= 2246822519u;
+            h ^= h >> 13u;
+            vec3 from = q - cell - .5, die = vec3(uvec3(h & 1023u, h >> 10u & 1023u, h >> 20u & 1023u)) / 1023.0, near = saturate(1.0 - abs(from));
+            float share = near.x * near.y * near.z, x = dot(from, side) + .12 * (die.x - .5) * dot(from, lie), lock = sin(x * 7.0 + die.y * 6.28);
+            streak += share * ((1.0 - wide.z) * .34 * lock + (1.0 - wide.y) * .3 * sin(x * 19.0 + die.z * 6.28 + lock) + (1.0 - wide.x) * .3 * sin(x * 47.0 + die.x * 6.28 + 2.0 * lock));
+            turned += share * (.35 * lock + .65 * sin(x * 19.0 + die.z * 6.28 + lock) * (1.0 - wide.y));
+            all_ += share * share;
+        }
+        float even = inversesqrt(max(all_, .05)); // melting makes them fainter where many meet
+        base *= max(.25, 1.0 + streak * even);
+        T = normalize(T + .16 * turned * even * normalize(cross(T, v) + 1e-6));
+    } else if (combed) {
+        float x = finish.y * 1000.0, y = dot(local, vec3(9.0)), fine = 1.0 - smoothstep(.05, .2, foot * 1000.0), broad = 1.0 - smoothstep(.4, 1.6, foot * 1000.0);
+        base *= 1.0 + fine * .9 * (coreGrain(vec3(x * 4.5, y, 31.0)) - .5) + broad * .8 * (coreGrain(vec3(x * .9, y * .5, 5.0)) - .5);
+    }
+    float rough = (body ? .5 : combed ? .38 : .34) - .106 * wet, shift = .045;
     vec3 B = vec3(rough * rough, rough * rough * .5, rough * rough * 2.0) + .02;
     vec3 c = clamp(base, vec3(.002), vec3(.96)), all = vec3(0.0);
     float sv = dot(T, v);
@@ -1050,18 +1105,21 @@ vec3 living(vec3 finish, vec3 along, vec2 pixel, vec3 n, vec3 v, vec3 p, vec3 fa
     for (int k = 0; k < looks; ++k) {
         vec4 dice = lifeDice(pixel, at + float(k));
         // little of what a lock lets through goes straight on
-        Arrival a = arriving(p, facing, 2.0, dice, vec3(0.0), emitter, lit, .25);
+        Arrival a = arriving(start, facing, 2.0, dice, vec3(0.0), emitter, lit, .25);
+        if (body) a.light *= saturate((dot(N, a.direction) + .4) / 1.2);
         vec3 l = a.direction;
         float sl = dot(T, l), vl = dot(v, l), cd = cos(.5 * abs(asin(clamp(sv, -1.0, 1.0)) - asin(clamp(sl, -1.0, 1.0))));
         vec3 lp = l - sl * T, vp = v - sv * T;
         float cp = dot(lp, vp) * inversesqrt(dot(lp, lp) * dot(vp, vp) + 1e-4), ch = sqrt(saturate(.5 + .5 * cp)), m = sl + sv;
-        vec3 s = vec3(bellCurve(B.x * 1.414 * ch + .01, m + 2.0 * shift) * .25 * ch * glance(sqrt(saturate(.5 + .5 * vl))) * (finish.z < -11.2 ? .25 : .80)) * mix(vec3(1.0), sqrt(c) / max(.05, max(sqrt(c.r), max(sqrt(c.g), sqrt(c.b)))), .65);
+        // Reflection at the cuticle is white. Only the paths through the fibre take its dye.
+        vec3 s = vec3(bellCurve(B.x * 1.414 * ch + .01, m + 2.0 * shift) * (body ? .1 : combed ? .11 : .18) * ch * glance(sqrt(saturate(.5 + .5 * vl))));
         float n1 = 1.19 / cd + .36 * cd, ia = 1.0 / n1, h = ch * (1.0 + ia * (.6 - .8 * cp)), f = glance(cd * sqrt(saturate(1.0 - h * h)));
         s += bellCurve(B.y, m - shift) * exp(-3.65 * cp - 3.98) * (1.0 - f) * (1.0 - f) * pow(c, vec3(.5 * sqrt(saturate(1.0 - h * h * ia * ia)) / cd));
         f = glance(cd * .5);
         s += bellCurve(B.z, m - 4.0 * shift) * exp(17.0 * cp - 16.78) * (1.0 - f) * (1.0 - f) * f * pow(c, vec3(.8 / cd));
         // what bounces on between strands
         s += .32 * sqrt(c) * c / max(.05, sqrt(dot(c, vec3(.3, .59, .11)))) * saturate((dot(facing, l) + 1.0) * .25);
+        if (finish.z < -11.2) s /= 1.0 + s / ((combed ? .03 + .15 * wet : .012) + (combed ? .26 : .12) * sqrt(c));
         all += s * a.light * 3.1416 / float(looks);
     }
     fill *= c * .55;
@@ -1071,7 +1129,7 @@ vec3 living(vec3 finish, vec3 along, vec2 pixel, vec3 n, vec3 v, vec3 p, vec3 fa
 
 #if ASHEN_LIFE == 4
 // Cloth: threads that cross, and a fuzz that catches light at the edge. finish.xy is millimetres.
-vec3 living(vec3 finish, vec3 along, vec2 pixel, vec3 n, vec3 v, vec3 p, vec3 facet, inout vec3 base, inout vec3 fill, CoreEmitter emitter, float lit) {
+vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec3 p, vec3 facet, inout vec3 base, inout vec3 fill, CoreEmitter emitter, float lit) {
     vec2 uv = finish.xy * 4.2;
     float foot = max(length(dFdx(uv)), length(dFdy(uv))), near = 1.0 - smoothstep(.4, 1.1, foot);
     vec2 wave = vec2(sin(uv.x), sin(uv.y));
@@ -2024,15 +2082,17 @@ void main() {
         sheen *= crease;
 #endif
     }
+#if ASHEN_LIFE
+    if (!unlit) {
+        ambient = view.sunlightAndAmbient.w * sky;
+        direct = living(vFinish, vNormal, vLocal, fragIn.position.xy, n, v, vCameraPoint, facet, base, ambient, emitter, lit);
+        sheen = vec3(0.0);
+    }
+#else
     if (figure) {
         direct = figureSurface(base, vFinish, n, v, light, lit, emitter.energy, spread, vLocal);
         ambient = view.sunlightAndAmbient.w * sky * base * crease;
         sheen = vec3(0.0);
-    }
-#if ASHEN_LIFE
-    if (!unlit) {
-        ambient = view.sunlightAndAmbient.w * sky;
-        direct = living(vFinish, vNormal, fragIn.position.xy, n, v, vCameraPoint, facet, base, ambient, emitter, lit);
     }
 #endif
     vec3 through = vec3(0.0), dir = -v, facing = dot(n, v) < 0.0 ? -n : n;

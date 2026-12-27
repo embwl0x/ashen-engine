@@ -150,7 +150,7 @@ class Spread:
     def __call__(self, vertices, start, end, item, row):
         """Fill the rows from start to end. False leaves them to flatten."""
         mesh, wide = item.mesh, vertices.shape[1]
-        if not sculpted(mesh):
+        if not sculpted(mesh) or getattr(item.material, "matter", 0):
             return False
         from studio.clay import _at, _native
         count = getattr(item, "count", 1)

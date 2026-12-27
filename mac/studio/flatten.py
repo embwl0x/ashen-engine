@@ -184,7 +184,7 @@ def swarm_materials(out, rows, finish=None):
         out[..., 7] += glow
 
 
-def _rows(item, width, optics):
+def _rows(item, width, optics, data):
     """The material of an item, or of each copy in a swarm, as it goes into every corner."""
     out = np.zeros((getattr(item, "count", 1), width), "f4")
     if hasattr(item, "records"):
@@ -193,6 +193,8 @@ def _rows(item, width, optics):
         if optics:
             out[:, 15] = r[:, 27]
             out[:, 13] = np.where(r[:, 19], r[:, 19], -r[:, 31])
+        if data:
+            out[:, 15+optics:19+optics] = r[:, 32:36]
     else:
         _finish(out, item, optics)
     return out
@@ -308,7 +310,7 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
             count = stop-i
         end = start + size*(stop-i)
         chunk = vertices[start:end]
-        if fill and stop == i+1 and fill(vertices, start, end, item, _rows(item, width, optics)):
+        if fill and stop == i+1 and fill(vertices, start, end, item, _rows(item, width, optics, data)):
             start = end
             continue
         if swarm:
@@ -322,6 +324,7 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
         else:
             _single(chunk, item, pick, optics)
         code = getattr(item.material, "matter", 0) if matter else 0
+        rest = getattr(mesh,"still",getattr(mesh,"flat",mesh.positions))      # what is painted on a sculpture moves along with it
         if hasattr(mesh, "surface") and not code:
             surface = np.asarray(mesh.surface, "f4")
             if optics:
@@ -349,11 +352,11 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
             axes = item.records[:,:12].reshape(count,3,4)[:,:,:3] if swarm else np.broadcast_to(item.transform,(count,3,3))
             at = own+4*data
             block = chunk.reshape(count,-1,width)[...,at:at+4]
-            block[...,:3] = getattr(mesh,"flat",mesh.positions)[pick]*np.linalg.norm(axes,axis=1)[:,None,:]
+            block[...,:3] = rest[pick]*np.linalg.norm(axes,axis=1)[:,None,:]
             block[...,3] = code
         if local:
-            chunk.reshape(count, -1, width)[..., -3:] = getattr(mesh,"flat",mesh.positions)[pick]
-        if code and hasattr(mesh,"surface"):
+            chunk.reshape(count, -1, width)[..., -3:] = rest[pick]
+        if code and hasattr(mesh,"surface") and (mesh.surface[:,5] <= -32).any():      # else these are its own colours
             dust = mesh.surface[pick]
             copies = chunk.reshape(count, -1, width)
             if hasattr(mesh,"damp"):

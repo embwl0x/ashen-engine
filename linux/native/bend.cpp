@@ -1,6 +1,6 @@
-// Bones bend a sculpture and its corners are laid out before OpenGL draws it. Translated from coreBend, coreHang, coreFaces and
-// coreFacing in mac/metal/Core.metal, which do the same on the GPU. Figures from pictures also join
-// their arms to the trunk there. A sculpture never does.
+// Bones bend a sculpture and its corners are laid out before OpenGL draws it. Translated from coreBend, coreHang and
+// coreFacing in mac/metal/Core.metal, which do the same on the GPU. Figures from pictures also join their arms to the
+// trunk there. A sculpture never does.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -188,8 +188,9 @@ extern "C" void ashen_bend(const float *points, const float *normals, const Bind
 }
 
 // Lay a sculpture out as flatten.py does, one row for each corner: point, normal, colour and finish, then what its
-// material gives all of it. `place` and `turn` hold the rows that take points and normals into the scene. `still` gets
-// what the look of skin and hair needs on top, as said in deform.py.
+// material and its copy give all of it, and last the point at rest where the row has room for it. `place` and `turn`
+// hold the rows that take points and normals into the scene. `still` gets what the look of skin and hair needs on top,
+// as said in deform.py.
 extern "C" void ashen_spread(const float *points, const float *normals, const float *surface, const float *rest, const uint32_t *corners, int64_t n,
                              const float (*place)[4], const float (*turn)[4], const float *row, int64_t wide, float *out, float *still, int kind) {
     blocks(n, [&](int64_t i) {
@@ -207,8 +208,8 @@ extern "C" void ashen_spread(const float *points, const float *normals, const fl
         put(o, {simd_dot(at(place[0]), p)+place[0][3], simd_dot(at(place[1]), p)+place[1][3], simd_dot(at(place[2]), p)+place[2][3]});
         put(o+3, facing);
         std::copy(surface+2*k, surface+2*k+6, o+6);
-        std::copy(row+12, row+16, o+12);
-        if (wide > 16) put(o+16, p);
+        std::copy(row+12, row+wide, o+12);
+        if (wide%4 == 3) put(o+wide-3, at(rest+k));
         if (!still) return;
         float *s = still+4*i;
         s[0] = s[1] = s[2] = s[3] = 0.f;

@@ -1261,7 +1261,8 @@ class Renderer:
         matter = any(made)
         plants = any(hasattr(item,"drawn") for item in moving)
         nat = len(getattr(scene,"atmosphere",())) > 11 and float(scene.atmosphere[10,2]) > 0
-        local, data = self._local or streets or plants or matter, self._data or streets or matter or plants or nat
+        combed = any(alive(o.mesh) == 3 and (o.mesh.surface[:,5] < -11.42).any() for o in moving)     # hair with streaks of its own
+        local, data = self._local or streets or plants or matter or combed, self._data or streets or matter or plants or nat
         strands, fill = [], Spread(scene, self._kept)
         vertices = flatten(scene, False, local, optics=True, data=data, matter=matter, strands=strands, fill=fill)[0]
         batches = []
