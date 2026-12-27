@@ -5526,6 +5526,16 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
                     low = min(low,beside); high = max(high,beside);
                 }
                 if (high.r<0.f) continue;
+                // A thin shadow falls between the points of one look. Those before and after it have seen this place too.
+                for (int j=now-1;j<=now+1;j+=2) {
+                    if (j<0 || j>=looks) continue;
+                    const float2 q = there+t[c].gone[j]-offset[j].xy;
+                    if (any(q<0.f) || any(q>=size)) continue;
+                    const half4 m = way[j].read(uint2(q));
+                    if (m.w!=s.name || abs(abs(float(m.z))-s.near)>.12f*s.near) continue;
+                    const float3 all = float3(image[j].read(uint2(q)).rgb), beside = all-min(all,soft[j].read(uint2(q)).rgb);
+                    low = min(low,beside);
+                }
                 near = s.near;
                 const uint2 q = uint2(at-offset[k].xy), spot = uint2(clamp(there-offset[now].xy,0.f,size-1.f));
                 const float3 all = float3(image[k].read(q).rgb), round = min(all,soft[k].read(q).rgb);
