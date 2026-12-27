@@ -35,6 +35,12 @@ class Calls(dict):
             f = f.f_back
         self.lines[key] = dict(file=f.f_code.co_filename, line=f.f_lineno)
 
+    def grown(self, name, parts):
+        """What a call put here got these parts later, such as the signs of a building. They come from the same line."""
+        self.lines.update({part: dict(self.lines[name]) for part in parts})
+        for one in self.told.values():
+            if name in one["keys"]: one["keys"][(i := one["keys"].index(name)+1):i] = parts
+
     def __setitem__(self, key, mesh):
         if key not in self: self.record(key)
         super().__setitem__(key, mesh)

@@ -1,6 +1,7 @@
 """Small, trusted Python shot interface. Only the local CLI loads scripts."""
 import ast
 from contextlib import contextmanager, redirect_stdout, suppress
+from copy import deepcopy
 from functools import lru_cache, partial, partialmethod
 from hashlib import sha256
 from inspect import signature
@@ -13,7 +14,7 @@ import numpy as np
 
 from ashen_core import Mesh, Scene, Sun, triangles
 from .act import ALONE, Shown
-from .later import Posed, finish
+from .later import Later, Posed, finish
 from .hand import Door, among, laid_out, part_of, unknown
 from . import live
 from .scene import Shot, Surface, bulb, illuminate, outdoors, world, glow, whole_view, one_piece
@@ -83,6 +84,9 @@ class Stage:
         self.covers = []
         self.unaimed = []                               # animals named before the camera
         self.bare = []                                  # buildings whose signs are not up yet
+        self.ahead = None                               # makes all the buildings the shot has yet to name, too
+        self.counted = True                             # whether anybody asks for the names of what is here
+        self._seats = 0                                 # how many things so far are cut for the lens
         self.aimed = None                               # the camera the first town or crowd was cut for
         self.recording = False
         self.past = lambda name: ALONE                  # where somebody of this name is found at other moments. None: nobody looks at clothes
@@ -98,8 +102,14 @@ class Stage:
         raise AttributeError(missing(name))
 
     def unnamed(self, kind="item"):
-        """The name of a thing that was given none, by how many are here before it."""
+        """The name of a thing that was given none, by how many are here before it, the signs of a building among them."""
+        if self.counted: self.hang()
         return f"{kind}{len(self.meshes)}"
+
+    def _seat(self, name):
+        """What the lens of a thing goes by. It is the same whether or not anything hangs on a building yet."""
+        self._seats += 1
+        return name or self._seats
 
     def camera(self, eye, target=(0, 0, 0), fov=45, near=.08, far=250, *, focus=None, roll=0):
         """Look from eye to target in metres, Z up. Vertical fov in degrees. `focus` keeps something sharp while the rest falls soft: what s.add, s.bring or s.person returned, a name
@@ -423,6 +433,7 @@ class Stage:
         Slope is degrees from level, height world Z metres, size a scale range. Lean 0 stands upright, 1 follows
         the slope. Clumps 0 to 1 leaves larger clearings. Near and away take names or a dict of names to metres."""
         from .schema import COVER,validate
+        self.hang()
         things = list(thing.values()) if isinstance(thing,dict) else list(thing) if isinstance(thing,(list,tuple)) else [thing]
         keys = [k for k,o in zip(self.meshes,self.scene.objects) if any(o is x or isinstance(x,str) and (k==x or k.startswith(x+".")) for x in things)]
         if not keys: return self.ground(thing,on=on,seed=seed)
@@ -503,7 +514,7 @@ class Stage:
         if "do" in settings or "rig" in settings:
             from .act import acted
             from .lens import hold
-            key,held = ("actor",name or len(self.meshes)),getattr(self,"lenses",{})
+            key,held = ("actor",self._seat(name)),getattr(self,"lenses",{})
             seen = np.subtract(self.view.eye,pos),self.view.fov,getattr(self,"pixels",1080)
             # An animal's coat is as fine as the lens sees it. Named before the camera, it waits to be built again.
             if "rig" in settings and self.view is self.opening and key not in held:
@@ -740,7 +751,7 @@ class Stage:
         from .lens import view
         from .urban import tower
         pixels = getattr(self,"pixels",1080)
-        lens = view(getattr(self,"lenses",{}),look.get("name") or len(self.meshes),rotate(*look.get("rot",())).T@np.subtract(self.view.eye,pos),self.view.fov,pixels)
+        lens = view(getattr(self,"lenses",{}),self._seat(look.get("name")),rotate(*look.get("rot",())).T@np.subtract(self.view.eye,pos),self.view.fov,pixels)
         if hasattr(self.scene,"world"):
             style = {"hour":int(self.scene.world["hour"]),**(dict(like=style) if isinstance(style,str) else style)}
         mesh = tower(height,width,depth,style,color,seed,self._wares(),sign,stack,lens)
@@ -753,19 +764,28 @@ class Stage:
         """Put up the signs, steam and light of every building that was only written down, each right after its building."""
         from .urban import hang
         if not self.bare: return
-        bare,self.bare = {id(host):name for name,host in self.bare},[]
-        old,names,shown,where = self.scene.objects[:],list(self.meshes),{},[0]
-        self.scene.objects.clear()
-        for name,one in zip(names,old):
-            self.scene.objects.append(one)
-            shown[name] = self.meshes[name]
-            if id(one) in bare:
-                first = len(self.scene.objects)
+        if self.ahead and any(type(host.mesh) is Later and type(host.mesh.ready()) is Later for _,host in self.bare):
+            ahead,self.ahead = self.ahead,None
+            ahead()
+        bare,self.bare = self.bare,[]
+        finish([host for _,host in bare],{})
+        objects,names,hosts,parts = self.scene.objects,list(self.meshes),{id(host):name for name,host in bare},{}
+        # Whatever stands before the first of them stays as it is. Some objects, such as snow on a roof, have no name.
+        first = next(i for i in reversed(range(len(objects))) if objects[i] is bare[0][1])
+        old,where = objects[first:],[first]
+        del objects[first:]
+        for one in old:
+            objects.append(one)
+            if name := hosts.get(id(one)):
                 hang(self.scene,one,self.t,name)
-                shown.update((part.known_as,part.mesh) for part in self.scene.objects[first:])
-            where.append(len(self.scene.objects))
-        self.meshes.clear(); self.meshes.update(shown)
-        self.scene.actions.update({k:(range(where[q.start],where[q.stop]),*more) for k,(q,*more) in self.scene.actions.items()})
+                parts[name] = {part.known_as:part.mesh for part in objects[where[-1]+1:]}
+            where.append(len(objects))
+        if twice := next((k for some in parts.values() for k in some if k in self.meshes),None): raise ValueError(f"Duplicate object name {twice}")
+        for name in names[names.index(bare[0][0]):]:
+            dict.update(self.meshes,{name:self.meshes.pop(name),**parts.get(name,{})})         # past Calls, which knows where it was called
+            if parts.get(name) and hasattr(self.meshes,"grown"): self.meshes.grown(name,list(parts[name]))
+        def now(i): return i if i<first else where[i-first]
+        self.scene.actions.update({k:(range(now(q.start),now(q.stop)),*more) for k,(q,*more) in self.scene.actions.items()})
 
     def car(self, pos=(0,0,0), color=None, *, kind="car", heading=0, along=None, curve=False, name=None, tag=0):
         """A car facing -Y. Its kind is car, taxi, hatch, sports, suv, estate, saloon, van, bus or a row of your own:
@@ -823,7 +843,7 @@ class Stage:
                     eye = centre+[0,-extent*.42,2]
         if isinstance(town,dict) and "ground" in town: town = {k:v for k,v in town.items() if k!="ground"}
         pixels = getattr(self,"pixels",1080)
-        lens = view(getattr(self,"lenses",{}),name or len(self.meshes),np.subtract(eye,pos),self.view.fov,pixels)
+        lens = view(getattr(self,"lenses",{}),self._seat(name),np.subtract(eye,pos),self.view.fov,pixels)
         self.aimed = self.aimed or self.view
         change = {k:v for k,v in dict(bustle=bustle,people=people,wet=wet,snow=snow).items() if v is not None}
         if isinstance(town,dict) and "years" in town: change["years"] = town["years"]
@@ -836,7 +856,7 @@ class Stage:
             illuminate(self.scene,self.foretold[1],state)
         self.town = self.town and state["hour"]
         mesh = city(size,height,seed,traffic,wet,snow,square,blocks,town,ground,self._wares() if town or blocks else (),lens,state,
-                    self.scene.passage(name or f"item{len(self.meshes)}") if hasattr(self.scene,"passage") else None,bool(getattr(self.scene,"still",False)))
+                    self.scene.passage(name or self.unnamed()) if hasattr(self.scene,"passage") else None,bool(getattr(self.scene,"still",False)))
         if mesh.land: one.mesh = self.meshes[key] = mesh.land
         host = self.add(mesh,pos=pos,name=name,tag=tag)
         first = len(self.scene.objects)
@@ -972,15 +992,31 @@ class Script:
         """Run the shot on this stage. Only when a hand has changed something or somebody looks at it from the bench do its
         calls go through a door."""
         stage.airs = self.air
+        stage.ahead = partial(self.together, stage, t, stage.view)
         hand, look, told = self.data.get("hand"), self.data.get("look"), getattr(stage.meshes, "told", None)
-        if not hand and not look and told is None: return self.build(stage, t)
+        if not hand and not look and told is None:
+            self.build(stage, t)
+            stage.ahead = None
+            return
         door = Door(stage, hand or {}, told, look, partial(self.names, stage, t))
         for name in {n for n in door.left() if part_of(n)}-{part_of(name) for name in self.calls}: door.first(name)      # the shot never says anything about its light or its world
         self.build(door, t)
+        stage.ahead = None                                             # nothing more comes
         self.known |= door._known
         if hand and "handed" not in self.sites:
             self.seek({n for n in door.left() if not among(n, self.known)}, t)
             self.sites["handed"] = True
+
+    def together(self, stage, t, view):
+        """Make all the buildings of this moment, also those the shot has yet to name on this stage. Something without a name is
+        counted after the signs of every building before it. One building after another would be made alone for that."""
+        other = Stage(t, self.data["duration"])
+        other.view, other.foretold, other.counted, other.hang = view, stage.foretold, False, lambda: None
+        other.past, other.scene.still, other.sought = lambda name: None, True, True
+        other.lenses, other.pixels = deepcopy(getattr(stage, "lenses", {})), getattr(stage, "pixels", 1080)
+        look = self.data.get("look")
+        with suppress(Exception), redirect_stdout(sys.stderr): self.build(Door(other, look=look) if look else other, t)
+        with suppress(Exception): finish([host for _, host in other.bare], {})          # what is wrong is said where it is written
 
     def air(self, key, now):
         """What tells the wind a figure of the shot feels at any time. The shot is played as far as the figure for each. One that
@@ -1010,6 +1046,7 @@ class Script:
             other = Stage(t, self.data["duration"])
             other.past, other.scene.still, other.sought = lambda name: None, True, True      # nobody asks what blows on anyone
             other.lenses, other.pixels = {**self.sites.get("lenses",{}), "still":True}, getattr(stage, "pixels", 1080)
+            other.ahead = partial(self.together, other, t, other.view)
             door = Door(other)
             self.build(door, t)
             self.known |= door._known
@@ -1111,6 +1148,8 @@ class Script:
         stage.pixels = getattr(self,"piece_detail",None) or 1080
         from .lens import hold, undo
         back = undo(stage.lenses)
+        # A look at the camera alone asks for no names, unless a hand goes by them or a flight has yet to be planned among all there is.
+        stage.counted = not still or calls is not None or bool(self.data.get("hand")) or "fly" in self.calls and self.interval(time)[1] not in self.flights
         if aim: stage.view = aim
         stage.foretold = sky
         if calls is not None:
@@ -1120,6 +1159,7 @@ class Script:
                 self.play(stage, time)
                 if stage.unaimed:
                     for key,pos in stage.unaimed: hold(stage.lenses,key,np.subtract(stage.view.eye,pos),stage.view.fov,stage.pixels)
+                    if calls is not None: calls.clear()
                     return self.frame(time,raw,calls=calls,still=still,aim=aim)
                 if aim is None and (late or stage.aimed not in (None,stage.view) and not stage.flight
                                     or stage.town is not None and abs(stage.world()["hour"]-stage.town)>1e-6):

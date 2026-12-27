@@ -207,6 +207,7 @@ class Door:
 
     def _call(self, name, method, /, *args, **given):
         stage, bound = self._stage, self._bound(name, args, given)
+        if self._told is not None: stage.hang()                                    # so what comes last is of this call
         before, here = len(stage.meshes), len(self._names)
         whose, counted = self._name(name, bound) if bound is not None else ("", False)
         own = whose
