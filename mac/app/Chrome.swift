@@ -17,6 +17,7 @@ final class Looks: ObservableObject {
     @Published var canCompare = false
     @Published var still = false                      // a take is on stage, so there is something to change
     @Published var bench: Bench?
+    @Published var narrow = false                     // the window has room for the signs only
     @Published var hover: (String, String)?
     @Published var found: Found?
     @Published var said: String?                      // a word that goes away again
@@ -38,7 +39,7 @@ final class Looks: ObservableObject {
 
     var accept: () -> Void = {}, settle: () -> Void = {}, adopt: () -> Void = {}
     var update: () -> Void = {}, later: () -> Void = {}, hush: () -> Void = {}, again: () -> Void = {}
-    var choose: () -> Void = {}, open: () -> Void = {}, copy: () -> Void = {}, send: () -> Void = {}, drop: () -> Void = {}
+    var choose: () -> Void = {}, open: () -> Void = {}, browse: () -> Void = {}, copy: () -> Void = {}, send: () -> Void = {}, drop: () -> Void = {}
 }
 
 /// A note on its way. While nobody has taken it, it can be pasted.
@@ -102,7 +103,7 @@ struct Status: View {
                 Button(action: { if face.said == nil, sent != nil || !face.sharpening { face.accept() } }) { Text(aside).capsule() }
                     .buttonStyle(.plain).glass(Capsule()).transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
-            if face.bright && face.bench == nil || does != nil || face.waiting {
+            if does != nil || face.waiting {
                 Button(action: face.newest) {
                     HStack(spacing: 9) {
                         Ember(alive: does != nil || face.waiting)
@@ -146,17 +147,34 @@ struct Ember: View {
     }
 }
 
+/// The three places a picture comes from: what the agent does now, what was made before, and the rest of the Mac.
+/// It stays while everything else goes away, so nobody has to know that it is there.
+struct Bar: View {
+    @ObservedObject var face: Looks
+    var body: some View {
+        HStack(spacing: 2) {
+            place("Live", "See what your agent makes as it makes it", on: face.live, face.newest) { Ember(alive: face.status != nil || face.waiting) }
+            place("Library", "Every film, picture and scene made here", face.browse) { Image(systemName: "square.grid.2x2").font(.system(size: 11.5, weight: .semibold)) }
+            place("Open…", "A film, a picture, a scene or a folder on this Mac", face.open) { Image(systemName: "folder").font(.system(size: 11.5, weight: .semibold)) }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 3).frame(height: 32).glass(Capsule())
+        .fixedSize()
+    }
+    private func place(_ name: String, _ help: String, on: Bool = false, _ act: @escaping () -> Void, @ViewBuilder _ sign: () -> some View) -> some View {
+        Button(action: act) {
+            HStack(spacing: 6) { sign(); if !face.narrow { Text(name).font(.system(size: 13, weight: on ? .semibold : .medium)) } }
+                .padding(.horizontal, 11).frame(height: 26).background(.white.opacity(on ? 0.16 : 0), in: Capsule()).contentShape(Capsule())
+        }
+        .buttonStyle(.plain).help(help).accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
 struct Actions: View {
     @ObservedObject var face: Looks
     var body: some View {
         HStack(spacing: 8) {
-            if let bench = face.bench { Hand(face: face, bench: bench) } else {
-                Button(action: face.open) {
-                    HStack(spacing: 7) { Image(systemName: "folder").font(.system(size: 12.5, weight: .semibold)); Text("Open").font(.system(size: 13, weight: .medium)) }
-                        .padding(.horizontal, 14).frame(height: 32).contentShape(Capsule())
-                }
-                .buttonStyle(.plain).glass(Capsule()).help("Any film, picture or scene from before, or a file or folder on this Mac")
-            }
+            if let bench = face.bench { Hand(face: face, bench: bench) }
             take
         }
         .animation(.easeInOut(duration: 0.2), value: face.bench == nil)

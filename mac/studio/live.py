@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -79,10 +80,24 @@ def remember(picture, name):
         old.unlink(missing_ok=True)
 
 
+def pull(path):
+    """Open a film, a take, a scene or a folder in the Mac app, in the one that runs if one does. It never comes over what somebody does."""
+    if sys.platform != "darwin": raise SystemExit("The app that shows this is for the Mac. Here it is: "+str(path))
+    def said(*words): return subprocess.run(words, capture_output=True, text=True)
+    name = "io.github.embwl0x.ashen"
+    runs = re.search(r'(?:bundle path|"LSBundlePath")="([^"]+)"', "".join(said("lsappinfo", "info", "-only", "bundlepath", one).stdout for one in said("lsappinfo", "find", "bundleid="+name).stdout.split()))
+    ways = [("-a", runs[1])] if runs else [("-b", name)]
+    built = ROOT/".build/Ashen.app"
+    if not runs and built.is_dir(): ways.insert(0, ("-a", str(built)))
+    if not any(said("open", "-g", *way, str(path)).returncode == 0 for way in ways):
+        raise SystemExit("Ashen.app is not on this Mac yet. Start it with ./run.sh app, then show this again")
+
+
 def show(file, name=None):
-    """Any picture an agent looks at, for the person who watches."""
-    from PIL import Image
+    """What an agent wants the person at the app to see. A picture goes to the ones it looked at, and anything else is opened."""
     file = Path(file).expanduser().resolve(strict=True)
+    if file.is_dir() or file.suffix.lower() in (".mp4", ".mov", ".m4v", ".py", ".json"): return pull(file)
+    from PIL import Image
     with Image.open(file) as image:
         image = image.convert("RGB")
     image.thumbnail((3840, 3840))

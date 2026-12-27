@@ -90,7 +90,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 first.insertItem(item, at: 1+n)
             }
         }
-        _ = add("File", [("Open…", #selector(Room.showDrawer), "o", .command, room), ("Watch Another Folder…", #selector(Room.chooseFolder), "o", [.command, .shift], room), ("", nil, "", [], nil),
+        _ = add("File", [("Open…", #selector(Room.chooseFile), "o", .command, room), ("Library", #selector(Room.showDrawer), "l", [.command, .shift], room), ("Watch Another Folder…", #selector(Room.chooseFolder), "o", [.command, .shift], room), ("", nil, "", [], nil),
                          ("Keep as a New Take", #selector(Room.keep), "s", .command, room), ("Show in Finder", #selector(Room.finder), "r", .command, room), ("", nil, "", [], nil),
                          ("Close", #selector(NSWindow.performClose(_:)), "w", .command, nil)])
         _ = add("Edit", [("Undo", Selector(("undo:")), "z", .command, nil), ("Redo", Selector(("redo:")), "z", [.command, .shift], nil), ("", nil, "", [], nil), ("Cut", #selector(NSText.cut(_:)), "x", .command, nil), ("Copy", #selector(NSText.copy(_:)), "c", .command, nil),

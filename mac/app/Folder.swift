@@ -34,6 +34,9 @@ enum Folder {
         set { UserDefaults.standard.set(Array(newValue.prefix(12)), forKey: "opened") }
     }
 
+    /// Where the films of the watched Ashen are kept, or else its takes.
+    static var work: String? { watched.flatMap { home in [home+"/films", home+"/takes", home].first(where: FileManager.default.fileExists) } }
+
     /// Whether a folder holds the engine.
     static func isEngine(_ path: String) -> Bool {
         FileManager.default.fileExists(atPath: path+"/run.sh") && FileManager.default.fileExists(atPath: path+"/mac/studio")

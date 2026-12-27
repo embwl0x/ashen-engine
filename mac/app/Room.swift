@@ -29,7 +29,7 @@ final class Dusk: NSView {
 /// The window: the picture, what floats over it, and what follows from what the engine makes.
 final class Room: NSView, NSMenuItemValidation {
     private let library = Library(), stage = Stage(), strip = Strip(), looks = Looks()
-    private var plate: NSView!, name: Float<Name>!, status: Float<Status>!, actions: Float<Actions>!, bubble: Float<Bubble>!
+    private var plate: NSView!, name: Float<Name>!, status: Float<Status>!, actions: Float<Actions>!, bar: Float<Bar>!, bubble: Float<Bubble>!
     private var pointed: Float<Pointed>?, welcome: Float<Welcome>?
     private let drawer = Drawer()
     private var opening: Float<DrawerView>?, keys: Any?          // what can be opened, while somebody chooses
@@ -68,9 +68,9 @@ final class Room: NSView, NSMenuItemValidation {
         addSubview(dusk)
         plate = Room.plate(strip)
         name = Float(rootView: Name(face: looks)); status = Float(rootView: Status(face: looks))
-        actions = Float(rootView: Actions(face: looks)); bubble = Float(rootView: Bubble(face: looks))
+        actions = Float(rootView: Actions(face: looks)); bar = Float(rootView: Bar(face: looks)); bubble = Float(rootView: Bubble(face: looks))
         name.touch = false; bubble.touch = false
-        for v in [plate!, name!, status!, actions!, bubble!] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        for v in [plate!, name!, status!, actions!, bar!, bubble!] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         statusUp = status.bottomAnchor.constraint(equalTo: plate.topAnchor, constant: -10)
         statusDown = status.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12)
         bubbleX = bubble.centerXAnchor.constraint(equalTo: leadingAnchor, constant: 200)
@@ -83,12 +83,13 @@ final class Room: NSView, NSMenuItemValidation {
             nameLeft, name.bottomAnchor.constraint(equalTo: plate.topAnchor, constant: -10),
             name.trailingAnchor.constraint(lessThanOrEqualTo: status.leadingAnchor, constant: -12),
             actions.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12), actions.topAnchor.constraint(equalTo: topAnchor, constant: 10),
+            bar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 84), bar.topAnchor.constraint(equalTo: topAnchor, constant: 10),
             statusRight, statusDown,
             bubble.bottomAnchor.constraint(equalTo: name.topAnchor, constant: -4), bubbleX,
             bubble.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12), bubble.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
         ])
         name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        for v in [plate!, name!, actions!, bubble!, dusk] { v.alphaValue = 0 }
+        for v in [plate!, name!, actions!, bar!, bubble!, dusk] { v.alphaValue = 0 }
         spot.frame = CGRect(x: 0, y: 0, width: 16, height: 16)
         spot.cornerRadius = 8; spot.borderWidth = 2; spot.borderColor = .white
         spot.backgroundColor = CGColor(srgbRed: 1, green: 0.66, blue: 0.3, alpha: 0.9)
@@ -120,7 +121,10 @@ final class Room: NSView, NSMenuItemValidation {
         return old
     }
 
-    override func layout() { fitBench(); super.layout(); stage.frame = bounds; dusk.frame = CGRect(x: 0, y: max(0, bounds.height-300), width: bounds.width, height: min(300, bounds.height)) }
+    override func layout() {
+        if looks.narrow != (bounds.width < 700) { looks.narrow.toggle() }
+        fitBench(); super.layout(); stage.frame = bounds; dusk.frame = CGRect(x: 0, y: max(0, bounds.height-300), width: bounds.width, height: min(300, bounds.height))
+    }
 
     private func wire() {
         library.changed = { [weak self] works, aside, new in self?.changed(works, aside, new) }
@@ -158,7 +162,8 @@ final class Room: NSView, NSMenuItemValidation {
         looks.accept = { [weak self] in self?.accept() }
         looks.send = { [weak self] in self?.send() }
         looks.drop = { [weak self] in self?.leave() }
-        looks.open = { [weak self] in self?.showDrawer() }
+        looks.open = { [weak self] in self?.chooseFile() }
+        looks.browse = { [weak self] in self?.showDrawer() }
         drawer.choose = { [weak self] in self?.chooseFile() }
         drawer.close = { [weak self] in self?.closeDrawer() }
         drawer.open = { [weak self] item in
@@ -176,6 +181,7 @@ final class Room: NSView, NSMenuItemValidation {
         looks.folder = Folder.engine
         if looks.folder == nil { empty(true); search() }
         if let folder = folder ?? looks.folder { follow(folder) } else { Folder.watched = nil }
+        stay(false)
     }
 
     /// The person says that this is their Ashen. Its engine is the one that runs from now on.
@@ -214,14 +220,16 @@ final class Room: NSView, NSMenuItemValidation {
         panel.allowedContentTypes = [.movie, .image, .pythonScript, .json]
         panel.prompt = "Open"
         panel.message = "Choose a movie, a picture or a scene, or a folder to see everything in it."
+        panel.directoryURL = Folder.work.map { URL(fileURLWithPath: $0) }
         panel.beginSheetModal(for: window!) { [weak self] answer in
-            if answer == .OK, let path = panel.url?.path { panel.orderOut(nil); self?.open(file: path) }
+            guard answer == .OK, let path = panel.url?.path else { return }
+            panel.orderOut(nil); self?.open(file: path)
         }
     }
 
     // What can be opened lies over the room until somebody takes something or goes back.
 
-    /// ⌘O shows what is here and in the folders somebody opened. A second time it asks the Mac.
+    /// What was made here and what lies in the folders somebody opened.
     @objc func showDrawer() {
         guard looks.step == nil else { return }
         guard opening == nil, Folder.watched != nil else { chooseFile(); return }
@@ -236,7 +244,7 @@ final class Room: NSView, NSMenuItemValidation {
         addSubview(view)
         view.alphaValue = 0
         NSAnimationContext.runAnimationGroup { $0.duration = 0.2; view.animator().alphaValue = 1 }
-        window?.standardWindowButton(.closeButton)?.superview?.animator().alphaValue = 1
+        stay(true)
         keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, event.window === self.window, self.window?.attachedSheet == nil, event.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return event }
             return self.drawer.press(event.keyCode) ? nil : event
@@ -584,6 +592,7 @@ final class Room: NSView, NSMenuItemValidation {
             chrome(false)
         } else if !yes, let w = welcome {
             welcome = nil
+            stay(true)
             NSAnimationContext.runAnimationGroup({ $0.duration = 0.8; w.animator().alphaValue = 0 }, completionHandler: { w.removeFromSuperview() })
         }
     }
@@ -1285,8 +1294,19 @@ final class Room: NSView, NSMenuItemValidation {
 
     // The controls come with the pointer and go with it.
 
+    /// The bar at the top and the window's own buttons go only when the picture has the whole screen to itself.
+    private func stay(_ yes: Bool) {
+        let whole = window?.styleMask.contains(.fullScreen) == true, on: CGFloat = yes || !whole ? 1 : 0
+        NSAnimationContext.runAnimationGroup { c in
+            c.duration = yes ? 0.22 : 0.5
+            bar.animator().alphaValue = welcome == nil ? on : 0
+            window?.standardWindowButton(.closeButton)?.superview?.animator().alphaValue = welcome != nil || opening != nil ? 1 : on
+        }
+    }
+
     func chrome(_ yes: Bool, for seconds: Double = 2.4) {
         hide?.invalidate()
+        stay(yes)
         if yes, welcome == nil, looks.step == nil, !works.isEmpty || !growing().isEmpty {
             hide = .scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in self?.rest() }
             if bright { return }
@@ -1300,7 +1320,6 @@ final class Room: NSView, NSMenuItemValidation {
             minute?.invalidate(); minute = nil
             looks.hover = nil; looks.found = nil
         }
-        let lights = window?.standardWindowButton(.closeButton)?.superview
         statusDown.isActive = false; statusUp.isActive = false
         (bright ? statusUp : statusDown)?.isActive = true
         NSAnimationContext.runAnimationGroup { c in
@@ -1308,7 +1327,6 @@ final class Room: NSView, NSMenuItemValidation {
             c.timingFunction = CAAnimation.calm
             c.allowsImplicitAnimation = true
             for v in [plate!, name!, actions!, bubble!, dusk] { v.animator().alphaValue = bright ? 1 : 0 }
-            lights?.animator().alphaValue = bright || welcome != nil || opening != nil ? 1 : 0
             layoutSubtreeIfNeeded()
         }
     }
@@ -1317,7 +1335,7 @@ final class Room: NSView, NSMenuItemValidation {
     private func rest() {
         guard let window else { return }
         let p = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        let over = pointer && [plate!, actions!].contains { $0.frame.insetBy(dx: -6, dy: -6).contains(p) }
+        let over = pointer && [plate!, actions!, bar!].contains { $0.frame.insetBy(dx: -6, dy: -6).contains(p) }
         if over || pointed != nil || looks.found != nil || bench != nil { chrome(true) } else {
             chrome(false)
             if window.styleMask.contains(.fullScreen), pointer { NSCursor.setHiddenUntilMouseMoves(true) }

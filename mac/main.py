@@ -80,7 +80,7 @@ def main(args):
         return closer()
     elif command == "show":
         if not rest:
-            raise SystemExit("Usage: ./run.sh show PICTURE [what it is]")
+            raise SystemExit("Usage: ./run.sh show PICTURE, FILM or FOLDER [what it is]")
         from studio.live import show
         show(rest[0], " ".join(rest[1:]))
     elif command == "core":

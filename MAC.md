@@ -8,7 +8,7 @@ Run `./run.sh app` to watch a shot. `./run.sh agent listen` waits for one note. 
 
 ## Open a film and change it
 
-**Open** in the Mac app (⌘O) shows everything made here, back to the first day, and finds a film by its name. **Choose a File or Folder…** takes a movie, a picture, a scene or a folder from anywhere on the Mac. Dropping it on the window does the same. A folder shows its films, scenes and pictures, and stays in the list for next time. A Python scene is a program, so one that has not run on this Mac asks first. The Python files it imports from beside it belong to that. It asks again when one of them is new, or was changed or moved. While a scene is drawn for the first time, Escape stops it.
+The bar at the top of the Mac app has three places. **Live** goes along with what your agent makes. **Library** (⇧⌘L) shows everything made here, back to the first day, and finds a film by its name. **Open…** (⌘O) is the Finder window, beginning where the Ashen you watch keeps its films or takes, for a movie, a picture, a scene or a folder from anywhere on the Mac. Dropping it on the window does the same. Or tell your agent which one you want to see, and it opens there with `./run.sh show FILE`. A folder shows its films, scenes and pictures, and stays in the list for next time. A Python scene is a program, so one that has not run on this Mac asks first. The Python files it imports from beside it belong to that. It asks again when one of them is new, or was changed or moved. While a scene is drawn for the first time, Escape stops it.
 
 Click the picture anywhere and write what should change. Your agent gets your words with the spot, the second and what you saw. To change it with your own hands, press ⌘E or the button with the sliders.
 

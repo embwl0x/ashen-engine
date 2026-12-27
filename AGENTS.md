@@ -44,7 +44,7 @@ Prefix commands with `./run.sh`. For bring, sculpt and film, open `look`, follow
 | Meshes or shaders | [Python shots](STUDIO.md#python-shots) · [Custom Metal](STUDIO.md#custom-metal) · [Astra](ASTRA.md) |
 | Several shots | `agent film NAME`, edit `film.json`, finish with `--final` · [Films](FILMS.md) |
 | Sound | Add `--soundtrack auto`, `--cue 2:reveal`, `--footsteps`, `--impacts` or `--mix @FILE` on render. For an existing movie use `agent score MOVIE` · [Sound](SOUND.md) |
-| Viewer on Mac | `app` shows work in progress. Use `show PICTURE "what it is"` for other pictures. Run `agent listen` in the background while you work and after. It ends when the user points at a spot and says something. `person_watching` has their words, `on` what they pointed at, `change` or `only_this` where it is written. Do that first, then listen again. `agent point TAKE X Y` asks about any spot. |
+| Viewer on Mac | `app` shows work in progress. Use `show PICTURE "what it is"` for other pictures, and `show PATH` to pull up a film, a take, a scene or a folder when the user wants to see it there. Run `agent listen` in the background while you work and after. It ends when the user points at a spot and says something. `person_watching` has their words, `on` what they pointed at, `change` or `only_this` where it is written. Do that first, then listen again. `agent point TAKE X Y` asks about any spot. |
 | Data only | Pipe [one request](STUDIO.md#one-json-request) to `agent call` or use [MCP](STUDIO.md#connecting-an-mcp-client) with `agent serve`. Use `ashen_guide` with `ask` for the same answers. |
 
 Run `./run.sh agent capabilities` for device and sound support. If an example is missing use `./run.sh update`. Offer it when a reply includes `update`.
