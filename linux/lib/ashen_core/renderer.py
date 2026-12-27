@@ -1413,8 +1413,9 @@ class Renderer:
 
         sky = getattr(scene,"atmosphere",())
         if len(sky) and getattr(scene,"daylight",0) and len(rows:=_town_lamps(scene)):
+            town = len(sky)-10                       # where the lamps of a town begin, counted from one, behind the rows of the weather
             sky = np.vstack((sky,rows))
-            sky[10,2] = len(sky)-11-len(rows)+1
+        else: town = 0
         if len(sky)>11:
             n = len(sky)-11
             height = (n+1023)//1024
@@ -1435,7 +1436,7 @@ class Renderer:
             state = getattr(scene,"world",{})
             values[AT.sun+1:AT.sun+3] = [(*state.get("wind",(0,0)),state.get("wet",0),state.get("snow",0)),
                                          (state.get("hour",12),state.get("day",172),state.get("temperature",20),state.get("rain",0))]
-            values[-1] = getattr(scene,"daylight",0),state.get("years",0),state.get("lights",1),state.get("wet",0)
+            values[-1] = getattr(scene,"daylight",0),state.get("years",0),state.get("lights",1),town
             if len(sky): values[-12:-1] = sky[:11]
             values[AT.room] = len(lamps), getattr(scene, "air", 0), look, self._air_order[i]
             values[AT.level:AT.lamps] = levels
