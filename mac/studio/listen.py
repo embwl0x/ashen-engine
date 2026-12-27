@@ -78,9 +78,14 @@ def take(files):
         mine = file.with_suffix(f".{os.getpid()}")
         try:
             os.replace(file, mine)
+        except OSError:
+            continue
+        try:
             out.append((json.loads(mine.read_text()), mine))
             HELD.append(mine)
-        except (OSError, ValueError):
+        except OSError:
+            back(mine)
+        except ValueError:
             pass
     return out
 
@@ -137,6 +142,12 @@ def given():
     HELD.clear()
 
 
+def unsaid():
+    """The answer went out without the notes, so they wait for the next."""
+    for mine in HELD: back(mine)
+    HELD.clear()
+
+
 def near(path):
     while not path.is_dir():
         path = path.parent
@@ -176,6 +187,7 @@ def wait(seconds=None):
         try:
             left = None if end is None else max(0, end-time.monotonic())
             now, soon, due = time.time(), None, []
+            if any(file for root in all for file in (root/SAID).glob("*.[0-9]*")): soon = 2      # whoever has it can end without a word
             for root in all:
                 for file in waiting(root):
                     try:
@@ -200,7 +212,7 @@ def hand(notes, **more):
     try:
         print(json.dumps({"person_watching": understood(notes, 60), **more}, separators=(",", ":")), flush=True)
     except OSError:
-        for mine in HELD: back(mine)
+        unsaid()
         os.dup2(os.open(os.devnull, os.O_WRONLY), 1)          # nobody reads it any more
         return 1
     given()

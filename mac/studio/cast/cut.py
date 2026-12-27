@@ -118,7 +118,7 @@ def tailor(w,b,j,head,names):
         if n is None: n = clay.normals(p,t.reshape(-1,3))
         if (none := ~n.any(1)).any():         # at a corner sewn flat no triangle has a side, so it takes that of the point beside it
             n = n.copy()
-            n[none] = n[~none][cKDTree(p[~none]).query(p[none])[1]]
+            n[none] = (0,0,1) if none.all() else n[~none][cKDTree(p[~none]).query(p[none])[1]]
         if out is not None and (n*out).sum()<0: n = -n
         x,y,z = p.T
         if uv is None: uv = np.column_stack((x+.37*y,z-.57*y))*10

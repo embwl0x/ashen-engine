@@ -23,7 +23,7 @@ from .audio import soundtrack
 from . import film as films, point, sound
 from .crew import command
 from .direct import Script
-from .listen import HOW, given, heard
+from .listen import HOW, given, heard, unsaid
 from .live import RAN, Live
 from .machine import Machine
 from .matter import guessed
@@ -539,6 +539,7 @@ def in_hook(message):
 
 
 def failure(exc):
+    unsaid()
     result = {"error": type(exc).__name__, "path": getattr(exc, "path", None) or "$", "message": str(exc)[:3000]}
     if isinstance(exc, (NameError, AttributeError, ImportError)):         # with what Python thinks was meant
         result["message"] = "".join(traceback.format_exception_only(exc)).partition(": ")[2].strip()[:3000] or result["message"]

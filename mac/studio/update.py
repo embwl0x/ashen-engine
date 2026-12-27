@@ -455,13 +455,13 @@ def added(env, pins):
             package = record.parent.name.removesuffix(".dist-info")
             if plain(package) in ours or package.rpartition("-")[0] == "pip":
                 site = record.parent.parent.relative_to(home)
-                known |= {os.path.normpath(site/path.strip('"')): sha for path, sha, _ in (line.rsplit(",", 2) for line in record.read_text().splitlines())}
+                known |= {os.path.normpath(site/path.strip('"')): sha for path, sha, *_ in (line.rsplit(",", 2) for line in record.read_text(errors="replace").splitlines() if line.count(",") > 1)}
         folders = {str(at) for path in known for at in Path(path).parents}
 
         def same(there, path):
-            """As its package brought it. That says it of what people write in. A library is signed again for the app."""
+            """As its package brought it. A library is signed again for the app, so its package cannot say it of that."""
             how, _, sha = known[path].partition("=")
-            return there.suffix != ".py" or how != "sha256" or base64.urlsafe_b64encode(hashlib.sha256(there.read_bytes()).digest()).decode().rstrip("=") == sha
+            return there.suffix in (".so", ".dylib") or how != "sha256" or there.is_file() and base64.urlsafe_b64encode(hashlib.sha256(there.read_bytes()).digest()).decode().rstrip("=") == sha
 
         def look(at):
             for there in sorted(at.iterdir()):
