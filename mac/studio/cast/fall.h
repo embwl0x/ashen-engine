@@ -65,7 +65,7 @@ CALL fall(SHEET) {
     // that one, asks its neighbours for theirs and tries two at random, so a meeting found once spreads along the fold.
     int pace=tick[0][3], own=(1+pace%2)*n, new_=(2-pace%2)*n, mate=at[own+i], best=-1;
     float4 table=home[i], away=vel*0.f;
-    float near=1.6e-3f;
+    float near=1.6e-3f, gap=load[3][2];
     for (int j=0;j<11;++j) {
         int k;
         if (j<1) k=mate;
@@ -85,9 +85,15 @@ CALL fall(SHEET) {
         near=r; best=k; away=d;
     }
     at[new_+i]=best;
-    if (best>=0 && near<load[3][2]*load[3][2]) {
+    if (best>=0 && near<gap*gap) {
         near=sqrt(near+1.e-14f);
-        q+=away*(.3f*(load[3][2]-near)/near);
+        away/=near;
+        float out=.3f*(gap-near);
+        // It holds on to itself as it does to what it lies on.
+        float4 slide=p-state[P+i]-state[C+best]+state[P+best];
+        slide-=away*dot3(slide,away);
+        slide[3]=0; away[3]=0;
+        q+=away*out-slide*min(.4f,load[2][1]*out/sqrt(dot3(slide,slide)+1.e-16f));
     }
     int m=load[3][1];
     float u=float(tick[1][2])/float(tick[1][3]);
@@ -102,8 +108,8 @@ CALL fall(SHEET) {
         q+=(stay-q)*((tick[2][2]+(tick[2][3]-tick[2][2])*u)*.001f);
     }
     // It follows what it is worn on, and the head on its own, which a raised shoulder comes close to.
-    for (int side=0;side<2;++side) {
-        int own=3*side*n+i, s=at[own], close=s;
+    for (int who=0;who<2;++who) {
+        int own=3*who*n+i, s=at[own], close=s;
         if (s<0) continue;
         float4 normal=q*0.f, moved=normal;
         float sum=0, depth=0, best=1.e9f;

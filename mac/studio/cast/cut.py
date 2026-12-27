@@ -2,9 +2,8 @@
 from functools import partial
 
 import numpy as np
-from scipy.ndimage import gaussian_filter1d, maximum_filter1d
+from scipy.ndimage import gaussian_filter1d, map_coordinates, maximum_filter1d
 from scipy.spatial import cKDTree
-from scipy.ndimage import gaussian_filter
 from scipy.sparse import csr_matrix
 
 from .. import clay, human, body
@@ -21,6 +20,7 @@ def cloth(q):
     cloth = row(mat,CLOTH)
     if cloth.get("weight",1)<=0: raise Problem("wear.made.weight","Give a positive weight, such as 1 for linen")
     if cloth.get("weave",1)<=0: raise Problem("wear.made.weave","Give the thread pitch in mm, such as 1.3")
+    cloth["weight"] = cloth.get("weight",1)*q.get("layers",1)
     wet = q.get("wet",0)
     if wet: cloth.update(weight=cloth.get("weight",1)*(1+wet),stiff=cloth.get("stiff",.35)*(1-.42*wet),shine=.23+.38*wet)
     return cloth
@@ -76,7 +76,7 @@ def tailor(w,b,j,head,names):
     from ..head import cut as traced, face
     from ..hair import comb
     # Legs first, what hangs open over what is closed, and a scarf at the end. The rest goes on in the order it is listed.
-    def when(g): return 0 if "legs" in g else 3 if g.get("folds") else 1 if "length" in g and g.get("opening",0)<2.5 else 2
+    def when(g): return 0 if "legs" in g else 3 if "wound" in g or g.get("folds") else 1 if "length" in g and g.get("opening",0)<2.5 else 2
     wear,skin = [dict(g,_layer=i) for i,g in enumerate(sorted(w["wear"],key=when))],w["skin"]
     m = dict(human.MEASURES,male=w["male"],build=w["build"],waist=w["waist"],
              blood=skin["blood"]) | w.get("measures",{}) | w["body"] | w["face"]
@@ -212,7 +212,7 @@ def tailor(w,b,j,head,names):
         fabric(p,bone,q,a,xyz(*np.broadcast_arrays(np.pad(weft.cumsum(1),((0,0),(1,0))),np.pad(warp.mean(1).cumsum(),(1,0))[:,None]),0)[:,:,:2]+origin)
         end = size
         out = rows[-1][:,3:6]
-        if ((p-p.mean(1,keepdims=True)).reshape(-1,3)*out).sum()<0: out *= -1
+        if ((p-q.get("_round",p.mean(1,keepdims=True))).reshape(-1,3)*out).sum()<0: out *= -1
         h,l = p.shape[:2]
         grid = np.arange(start,end).reshape(h,l)
         # A hem is folded double. What is n times as thick bends n*n*n times as hard.
@@ -803,17 +803,83 @@ def tailor(w,b,j,head,names):
             p = PchipInterpolator(distance,p)(np.linspace(0,distance[-1],max(4,round(distance[-1]/pitch)+1)))
             a = np.arctan2(p[:,:,0],.8-p[:,:,1])%(2*np.pi)
         p = attach(p)
-        if q.get("on")=="neck" and q.get("folds"):
-            # It lies on the shoulders and what is worn there. The first turn stays there, the others fall.
-            cloud = np.concatenate((points[(core|arms)&(points[:,2]<top)],*[x for k,x in laid if k==0]))
-            cloud = cloud[cloud[:,2]>p[:,:,2].min()-5]
-            d = ((p[:,:,None,:2]-cloud[:,:2])**2).sum(3)
-            up = ((cloud[:,2]-2*d).max(2)+.8-p[:,:,2]).max(0).clip(0)
-            p[:,:,2] += gaussian_filter1d(maximum_filter1d(up[1:],9,mode="wrap"),2,mode="wrap")[np.arange(len(up))-1]
         for panel in ([p,p[:,::-1]*[-1,1,1]] if q.get("mirror") else [p]):
             if folds:=q.get("folds"): make(q|dict(gathers=np.linspace(.8,.2,int(np.ceil(folds)))),panel,None,a,np.linspace(1,0,len(p)),not gap,bone)
             else: fabric(panel,bone,q,a)
 
+    def wound(q):
+        """A strip of cloth laid round the body along a way of angles, heights, the width it takes up there and maybe the
+        width it is cut there. It is folded lengthwise, each turn lies over the ones before, and friction holds it."""
+        if q.get("on") not in anchors: raise Problem("wear.on","Attach to "+", ".join(anchors))
+        way = np.array([(*r,q.get("width",r[2]))[:4] for r in q["wound"]],float)
+        if way[:,2:].min()<=0: raise Problem("wear.wound","Give widths above 0")
+        middle,legs = anchors[q["on"]][1],int(q.get("folds",0))+1
+        from scipy.interpolate import PchipInterpolator
+        way = PchipInterpolator(np.arange(len(way)),way*[np.pi/180,*[reach if q["on"]=="head" else scale]*3])(np.linspace(0,len(way)-1,40*len(way)))
+        thick = max(1.1,cloth(q).get("thickness",.16)+.1)
+        # How far everything reaches from the middle each way at any height, with what is worn there.
+        low = way[:,1].min()-way[:,2].max()
+        cloud = np.concatenate((points[core|leg|arms&(points[:,2]>shoulder-12*scale)],crown[0]*100,*[x.reshape(-1,3) for k,x in laid if k==0]))-middle
+        out = cloud[:,:1]*np.sin(TURN)-cloud[:,1:2]*np.cos(TURN)
+        aside = cloud[:,:1]*np.cos(TURN)+cloud[:,1:2]*np.sin(TURN)
+        out = np.where(out>0,out-aside**2/(8*scale),0)
+        field = np.stack([(out-(cloud[:,2:]-l)**2/(7*scale)).max(0) for l in np.arange(low,way[:,1].max()+way[:,2].max()+1)]).clip(1)
+        field = gaussian_filter1d(gaussian_filter1d(field,1.5,axis=0),2,axis=1,mode="wrap")
+        field = np.concatenate((field,field[:,:1]),1)
+        def far_out(a,h): return map_coordinates(field,[h-low,a%(2*np.pi)/TURN[1]],order=1,mode="nearest")
+        def lay(way,over,down,out):
+            """The strip at some fractions down from its upper edge, each some way out. On a shoulder it lies, it does not stand."""
+            a,h,wide,_ = way.T
+            r = far_out(a,h)
+            go = norm(np.stack((np.gradient(a)*r,np.gradient(h)),1))*(1 if a[-1]>a[0] else -1)
+            a,h = a-.5*wide*go[:,1]/r,h+.5*wide*go[:,0]
+            r = far_out(a,h)
+            line = [(a,h,r)]
+            for _ in range(16):
+                step = wide/16
+                step = step/np.sqrt(1+((far_out(a+step*go[:,1]/r,h-step*go[:,0])-r)/step)**2)
+                a,h = a+step*go[:,1]/r,h-step*go[:,0]
+                r = far_out(a,h)
+                line.append((a,h,r))
+            k = np.minimum((down*16).astype(int),15)
+            line = np.array(line)
+            a,h,r = np.moveaxis(line[k]+(line[k+1]-line[k])*(down*16-k)[:,None,None],1,0).transpose(0,2,1)
+            r = r+over[:,None]+out
+            return xyz(r*np.sin(a),-r*np.cos(a),h)+middle
+        def section(way,u):
+            # Laps that lie on each other. What is wider than its place stands out in the middle.
+            wide,cut = way[:,2:].T
+            v = u*legs%1
+            bulge = 2/np.pi*wide*np.sqrt((cut/legs/wide-1).clip(0,2))
+            return abs((u*legs+1)%2-1),u*legs*thick+bulge[:,None]*np.sin(np.pi*v)
+        plain = np.linspace(0,1,9)
+        rest_ = 0*way[:,0]
+        line = lay(way,rest_,plain,0)[:,4]
+        far = np.r_[0,np.linalg.norm(np.diff(line,axis=0),axis=1).cumsum()]
+        wide = way[:,2]
+        met = (np.linalg.norm(line[:,None]-line,axis=2)<.45*(wide[:,None]+wide))&(far[:,None]-far>2*wide[:,None])
+        # Each turn goes over the ones before.
+        over = (np.diff(met.astype(int),axis=1,prepend=0)>0).sum(1)*(section(way,np.linspace(0,1,40*legs))[1].max(1)+.4)
+        over = gaussian_filter1d(maximum_filter1d(over,9).astype(float),6)+.5*thick
+        far = np.r_[0,np.linalg.norm(np.diff(lay(way,over+.5*legs*thick,plain,0),axis=0),axis=2).mean(1).cumsum()]
+        m,n = (max(6,round(l/PITCH)+1) for l in (far[-1],way[:,3].max()))
+        t,u = np.linspace(0,far[-1],m),np.linspace(0,1,n)
+        way,over = np.stack([np.interp(t,far,k) for k in way.T],1),np.interp(t,far,over)
+        p = lay(way,over,*section(way,u))
+        # Where it goes round it may be tucked in or sewn on. Its ends hang free.
+        pin = np.zeros((m,n))
+        around_ = abs(np.gradient(way[:,1]))<.7*far[-1]/(m-1)
+        held = np.rint(np.asarray(q.get("pins",[]))*(n-1)).astype(int)
+        pin[np.ix_(around_,held)] = .1
+        held = np.unique((0,*held,n-1))
+        flat = xyz(*np.broadcast_arrays((u-.5)*way[:,3:],t[:,None],0.))
+        weft = np.repeat(way[:,3:]/(n-1),n-1,1)
+        # It is pulled snug, and a cord may draw in its lower edge.
+        warp = np.full((m-1,n),.92*far[-1]/(m-1))*(1-(1-q.get("drawn",1))*np.exp(-((1-u)*way[:,3].max()/scale/5)**2))
+        # The right side of the last lap is the one that shows.
+        if legs%2<1: p,flat,pin,warp,held = *(x[:,::-1] for x in (p,flat,pin,warp)),n-1-held[::-1]
+        cut_panel(p,weft,warp,None,dict(q,_flat=flat.reshape(-1,3),_round=np.where(p==p[:,-1:] if legs%2 else p==p[:,:1],middle+[0,0,1]*(p-middle),p),_sides=(0,-1),seams=0),np.zeros((m,n)),pin,False,keep=lambda every:(thin(every,0,m-1),thin(every,*held)))
+        laid.append((0,p.reshape(-1,3)))
 
     skull = anchors["head"][0]
     reach = (b.who["height"]-neck[2])/20.2
@@ -905,6 +971,9 @@ def tailor(w,b,j,head,names):
             pin = np.zeros(p.shape[:2])
             pin[0] = 1
             cut_panel(p,*(np.linalg.norm(np.diff(flat,axis=k),axis=2)*scale for k in (1,0)),anchors["chest"][0],q,np.zeros(p.shape[:2]),pin,False)
+        if "wound" in q:
+            bind = trunk
+            wound(q)
         if not any(k in q for k in ("rows","shape","sculpture","cord","lens")): continue
         if q.get("on") not in anchors:
             raise Problem("who.wear.on","Attach to "+", ".join(anchors))

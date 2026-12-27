@@ -128,7 +128,7 @@ def fall(panels,seams,home,mat,skin,every,plan,pace,wind,floor,over,begin=None,o
     drag = 1-np.exp(-4/mat.get("weight",1)/rate)
     load = np.array([[0]*4,[min(.1,bend*spare/(weight*pitch**4)),.05/every,12/rate,drag],
                      [.0025+.01*mat.get("thickness",.14),mat.get("friction",.3),floor,.04*mat.get("stretch",.08)],
-                     [n,points.shape[1],min(.01,1.1*pitch),max(.02,2.5*pitch)**2]],"f4")
+                     [n,points.shape[1],min(max(.01,.01*mat.get("thickness",.14)),1.1*pitch),max(.02,2.5*pitch)**2]],"f4")
     def share(x): return 1-(1-np.asarray(x))**every
     rows = np.zeros((len(plan),8),"i4")
     for row,(a,b,long,to,slip,*follow) in zip(rows,plan):
@@ -170,7 +170,7 @@ def fall(panels,seams,home,mat,skin,every,plan,pace,wind,floor,over,begin=None,o
     return film,(data[0][[2+steps%2,steps%2]],data[4].reshape(4,n)[[0,3]],pace[-1:])
 
 
-def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,rest=.4,going=None,start=None,onto=None,weave=1,keep=True):
+def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,rest=.4,going=None,start=None,onto=None,weave=1,keep=True,slip=True):
     """Let a garment fall on a moving body. panels are grids of points at the first key with the lengths of their threads
     along the rows and between them, how many times stiffer each point is than the cloth alone, and the threads of its looser
     weaves. seams join two lines of points, each with the side it is open to. home holds the
@@ -194,7 +194,7 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,res
     # in, which is where the second began.
     loop = repeat and keys>1
     over = max(2,round(.4*keys)) if loop else len(onto)-1 if onto is not None else 0
-    def still(k,long,to): return [[k,k,.025,0,1]]*round(long/.025)+[[k,k,0,to,0]]
+    def still(k,long,to): return [[k,k,.025,0,slip]]*round(long/.025)+[[k,k,0,to,0]]
     way = []
     for lap in range(1+loop):
         for k in range(keys if loop else keys-1):
@@ -205,9 +205,9 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,res
     keep = keep and not start
     if not start:
         # Whoever puts something on tugs it into place, so it slips until then.
-        put = [[k,k+1,.2,0,1] for k in range(lead)]+still(lead,rest,1)
+        put = [[k,k+1,.2,0,slip] for k in range(lead)]+still(lead,rest,1)
         here = keys-over if loop else 0
-        stages = [(LOOSE[-1],put+way[:here]),(weave,still(lead+here,.15,keys+1 if loop else 1)+way[here:])] if weave<LOOSE[-1] and len(panels[0])>4 else [(weave,put+way)]
+        stages = [(LOOSE[-1],put+way[:here]),(weave,still(lead+here,.15,keys+1 if loop else 1)+way[here:])] if weave<LOOSE[-1] and len(panels[0])>4 and slip else [(weave,put+way)]
     if keep:
         # The same cut on the same body and move falls the same way, so it falls once.
         name = sha256(repr((KEY,mat,floor,stages)).encode())
@@ -341,7 +341,14 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
         p = p-going
         home[:,met,:3],home[:,:,3] = p,np.concatenate([part[3].ravel() for part in parts])
         ends = np.cumsum([more[-2].size for _,*more in grids])
-        if not start: grids = [(q.reshape(*more[-2].shape,3),*more) for q,(_,*more) in zip(np.split(home[0,:,:3],ends[:-1]),grids)]
+        if not start: grids = [(q.reshape(*more[-2].shape,3),*more) for q,(_,*more) in zip(np.split(home[0,:,:3].copy(),ends[:-1]),grids)]
+        # Two places of one cloth meet when they are far apart on the table, however close it was laid.
+        for (*_,q,_,_,_),e in zip(parts,ends):
+            if "_flat" in q:
+                here = slice(e-len(q["_flat"]),e)
+                home[0,here,:3] = q["_flat"]*.01
+                # Whoever winds it holds it until it lies.
+                home[1:lead,here,3] = np.maximum(home[1:lead,here,3],.02)
         def start_on(rest,up):
             # On the side the cloth looks to.
             d,i = cKDTree(rest).query(held[:,:3],8)
@@ -359,7 +366,7 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
             m += some.sum()
         skin = [np.concatenate(q,-2) for q in zip(*skin)]
         film,state = settle(grids,stitched(parts),home,cloth(parts[0][2]),(*skin,near),times,wind,repeat,lead,low,going=None if repeat else going[lead:,0],
-                            start=start and start[k][-1],onto=onto and onto[k][-2]-going[-1-OVER:],weave=weave,keep=keep)
+                            start=start and start[k][-1],onto=onto and onto[k][-2]-going[-1-OVER:],weave=weave,keep=keep,slip=not any("_flat" in part[2] for part in parts))
         done.append((parts,film+going[lead:],state))
         if len(layers)<2: break
         own,seams,lie = trimmed(parts,v,weave)
