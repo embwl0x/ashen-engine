@@ -474,7 +474,8 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
                 return {**info, **({"camera": data["camera"]} if action == "frame" else {})}
             return {**info, "revision": rev, "file": str(STORE/(rev+".json"))}
     draw = backend.render if backend else render
-    out = draw(shot, action, args, rev)
+    with sound.for_picture(getattr(shot,"name",None) or rev,shot.data):
+        out = draw(shot, action, args, rev)
     if action in ("preview", "board") and not args.get("dry_run"):
         w, h = dimensions(shot.data, args.get("size", "draft"))
         out.update(look(shot, w/h))
@@ -705,6 +706,11 @@ def answer(text, *, backend=None):
         if rest[0] in ("do","except"):
             return {"path":"objects.ID."+rest[0],"schema":ACTS if rest[0]=="do" else CHANGE}
         name = "object"
+    if name in ("soundtrack","instrument") and len(rest)<=1:
+        rows = sound.score.ROWS if name=="soundtrack" else sound.INSTRUMENTS
+        if rest and rest[0] in rows:
+            return dict(name=rest[0],fields=rows[rest[0]])
+        return dict(rows=list(rows),schema=sound.score.FIELDS if name=="soundtrack" else sound.VOICE)
     if name in ("render","score","sound") and len(rest)==1 and rest[0] in SOUND_FLAGS:
         return SOUND_FLAGS[rest[0]]
     if name in ("object","shape") and len(rest)==1:
@@ -853,7 +859,8 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         parser.add_argument("--exposure", type=float, help="Exposure in stops, -6 to 6")
     parser.add_argument("--dry-run", action="store_true", default=None, help="Show the resolved plan without rendering. preview and board also build their moments and count what stands there")
     parser.add_argument("--at", type=seconds, help="A second. preview also takes several, such as 0.5,2,3.25, and answers with a still of each and one sheet")
-    parser.add_argument("--soundtrack", choices=sound.STYLES,help=sound.OPTIONS["soundtrack"]["description"])
+    parser.add_argument("--sound-name", help="Film name to use for the music")
+    parser.add_argument("--soundtrack", help=sound.OPTIONS["soundtrack"]["description"])
     for key, info in SOUND_FLAGS.items():
         parser.add_argument("--"+key, action="store" if key=="mix" else "append", help=info["about"])
     parser.add_argument("--music", type=float, help="Music level 0 to 2")
@@ -865,6 +872,8 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         if action=="point":
             action = "inspect"
         film = called = None
+        if args.get("soundtrack","").lstrip().startswith("{"):
+            args["soundtrack"] = decode(args["soundtrack"])
         if "mix" in args:
             raw = args.pop("mix")
             settings = decode(Path(raw[1:]).read_bytes() if raw.startswith("@") else raw)
