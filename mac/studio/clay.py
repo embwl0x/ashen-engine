@@ -26,6 +26,7 @@ from .cloth import LIBRARY, _linux_library
 from .once import LIES
 from .sculpt import DETAIL_EYE, INK, LEATHER, Figure, eye_surface, rotate
 from .shared import drop, trim
+from .threads import Library
 from .wire import seen
 
 SHAPES = ("ball", "limb", "block", "loft", "plate", "wrap", "plane", "web")
@@ -43,7 +44,7 @@ STROKE = np.dtype([("mode", "i4"), ("shape", "i4"), ("group", "i4"), ("other", "
 
 @cache
 def _native():
-    if sys.platform == "linux": return ct.CDLL(str(_linux_library("sculpting")))
+    if sys.platform == "linux": return Library(_linux_library("sculpting"))
     if not LIBRARY.exists():
         raise RuntimeError("Sculpting needs the Mac renderer. Run ./run.sh setup on an Apple Silicon Mac")
     return ct.CDLL(str(LIBRARY))

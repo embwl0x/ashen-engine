@@ -1,7 +1,9 @@
 """Sculptures on Linux: the shapes, the bones and the looks of what is sculpted."""
+from contextlib import nullcontext
 from copy import copy
 import json
 from pathlib import Path
+import shutil
 from types import SimpleNamespace
 import tempfile
 import unittest
@@ -72,6 +74,33 @@ class Shapes(Sculpted):
             again = self.clay(*strokes).raw("thing")
         for a, b in zip(first, again):
             np.testing.assert_array_equal(a, b)
+
+    def test_threads_follow_the_free_cores(self):
+        import ctypes as ct
+        import subprocess
+        from studio import cloth, threads
+        source = Path(__file__).resolve().parents[1]/"native/dispatch"
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "loop.cpp").write_text("""#include "dispatch.h"
+#include <chrono>
+#include <set>
+extern "C" int spread(int n) {
+    struct Seen { std::mutex door; std::set<std::thread::id> who; } seen;
+    dispatch_apply_f(n, nullptr, &seen, [](void *at, size_t) {
+        auto &s = *static_cast<Seen *>(at);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        std::lock_guard<std::mutex> lock(s.door);
+        s.who.insert(std::this_thread::get_id());
+    });
+    return int(seen.who.size());
+}""")
+            made = Path(tmp, "loop.so")
+            subprocess.run([shutil.which("c++") or "g++", "-std=c++17", "-shared", "-fPIC", "-pthread", f"-I{source}", str(Path(tmp, "loop.cpp")), "-o", str(made)], check=True)
+            self.assertEqual(ct.CDLL(str(made)).spread(100), 1)
+            library = threads.Library(made)
+            for free, items, most in ((0, 100, 1), (3, 100, 4), (3, 1, 1), (3, 2, 2)):
+                with self.subTest(free=free, items=items), mock.patch.object(threads, "held", lambda _: nullcontext(free)):
+                    self.assertEqual(library.spread(items), most)
 
     def test_a_compiler_is_needed_once(self):
         from studio import cloth

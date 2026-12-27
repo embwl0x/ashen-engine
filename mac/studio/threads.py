@@ -2,8 +2,11 @@
 Whatever runs in Python itself goes through crew.py. Each thread but the first holds a core that nobody has, as a helper does, so
 threads that start threads, and other runs beside this one, share what is left."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+import ctypes as ct
+from threading import Lock
 
-from .machine import held
+from .machine import cores, held
 
 
 def together(work, items, most=None):
@@ -12,6 +15,32 @@ def together(work, items, most=None):
     with held(min(len(items), most or len(items))-1) as more:
         if not more: return [work(i) for i in items]
         with ThreadPoolExecutor(1+more) as pool: return list(pool.map(work, items))
+
+
+class Library(ct.CDLL):
+    """A library compiled with linux/native/dispatch, whose loops run in threads of its own. While any call into it goes on,
+    it holds the cores that nobody has, and all its loops share them."""
+
+    def __init__(self, path):
+        super().__init__(str(path))
+        door, taken, calls, crew = Lock(), ExitStack(), 0, self.ashen_crew
+
+        class Call(self._FuncPtr):
+            _flags_, _restype_ = self._FuncPtr._flags_, self._FuncPtr._restype_
+
+            def __call__(call, *args):
+                nonlocal calls
+                with door:
+                    calls += 1
+                    more = taken.enter_context(held(cores()))
+                    crew(more)
+                    taken.callback(crew, -more)
+                try: return super().__call__(*args)
+                finally:
+                    with door:
+                        calls -= 1
+                        if not calls: taken.close()
+        self._FuncPtr = Call
 
 
 def batches(n, size=50000):
