@@ -19,6 +19,7 @@ import unicodedata
 from .schema import Problem
 
 ROOT = Path(__file__).resolve().parents[2]
+ENGINE = tuple(f"{ROOT/k}{os.sep}" for k in ("mac", "linux", "gpu", "Ashen Core", "Ashen Bridge", ".build"))
 NEW = ".new-"
 _mine = threading.local()
 

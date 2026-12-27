@@ -8,7 +8,7 @@ Run `./run.sh app` to watch a shot. `./run.sh agent listen` waits for one note. 
 
 ## Open a film and change it
 
-**Open** in the Mac app (⌘O) shows everything made here, back to the first day, and finds a film by its name. **Choose a File or Folder…** takes a movie, a picture, a scene or a folder from anywhere on the Mac. Dropping it on the window does the same. A folder shows its films, scenes and pictures, and stays in the list for next time. A Python scene is a program, so one that has not run on this Mac asks first. It asks again when the file was changed or moved. While a scene is drawn for the first time, Escape stops it.
+**Open** in the Mac app (⌘O) shows everything made here, back to the first day, and finds a film by its name. **Choose a File or Folder…** takes a movie, a picture, a scene or a folder from anywhere on the Mac. Dropping it on the window does the same. A folder shows its films, scenes and pictures, and stays in the list for next time. A Python scene is a program, so one that has not run on this Mac asks first. The Python files it imports from beside it belong to that. It asks again when one of them is new, or was changed or moved. While a scene is drawn for the first time, Escape stops it.
 
 Click the picture anywhere and write what should change. Your agent gets your words with the spot, the second and what you saw. To change it with your own hands, press ⌘E or the button with the sliders.
 
@@ -16,11 +16,13 @@ Click the picture anywhere and write what should change. Your agent gets your wo
 - The picture follows while you move a slider. A large town can take a while to be built again.
 - Hold Option and drag to look around. Scroll to go closer.
 - ⌘Z takes a change back. Each shot of a film has its own changes, and they wait there when you leave, also after you quit.
-- **Keep** (⌘S) makes a new take, a picture of that moment. The one you had stays, and the scene with your changes lies in `takes/` for the next film. When a Python shot reads files beside it, Keep puts those files and the editable script in the new take’s folder. You can go on while it is made.
+- **Keep** (⌘S) makes a new take, a picture of that moment. The one you had stays, and the scene with your changes lies in `takes/` for the next film. When a Python shot reads files beside it, Keep puts those files and the editable script in the new take’s folder. You can go on while it is made. Quit meanwhile and Ashen finishes the take first, for two minutes at most. What you changed waits if it did not come.
 
 Changing things needs the scene the film was made from. The app finds it by the receipt beside the movie when both belong together, or takes the only scene in the folder. Without one you can still point and write.
 
-The strip shows the takes of this folder. What your agent makes in other worktrees of it waits behind **Other work**. ⌘R shows what is open in the Finder.
+Opening another Ashen folder, or `./run.sh app` in it, shows what is made there. The app goes on drawing with its own engine, not the one in that folder. **File › Watch Another Folder…** makes the engine in a folder the one the app works with.
+
+The strip shows the takes of the folder you watch. What your agent makes in other worktrees of it waits behind **Other work**. ⌘R shows what is open in the Finder.
 
 ## Bridge
 

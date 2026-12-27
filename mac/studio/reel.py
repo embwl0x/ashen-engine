@@ -16,10 +16,9 @@ from ashen_core import Renderer
 from .crew import Work
 from .once import LIES, STORE, hangs, stamp, trail
 from .quality import resolve
-from .shared import ROOT, long, read, short
+from .shared import ENGINE, ROOT, long, read, short
 from .titles import over, title
 
-ENGINE = tuple(f"{ROOT/k}{os.sep}" for k in ("mac", "linux", "gpu", "Ashen Core", "Ashen Bridge", ".build"))
 MADE = tuple(os.path.realpath(p)+os.sep for p in (ROOT/".build"/"brought", STORE, LIES.with_name(f"ashen-clay-{os.getuid()}"), LIES, ready.KEPT))      # what Ashen made of a figure, a sculpture or its own code and can make again
 SYSTEM = tuple(str(Path(p).resolve())+os.sep for p in (sys.prefix, sys.base_prefix))+("/dev/", "/proc/", "/sys/", "/System/", "/usr/", "/Library/", "/private/var/db/", *MADE)
 

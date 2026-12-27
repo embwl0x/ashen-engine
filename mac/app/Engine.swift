@@ -36,6 +36,9 @@ enum Engine {
         return mark(folder) < version || mark(folder) == version && !isReady(folder)
     }
 
+    /// Whether an app put it there and there is nothing to bring.
+    static func isCurrent(_ folder: String) -> Bool { isOurs(folder) && !isBehind(folder) }
+
     /// Every Ashen on this Mac, the one used last first. Spotlight knows them by a folder each of them has, and the usual places
     /// are looked at without it.
     static func here() -> [Here] {
@@ -147,8 +150,9 @@ enum Engine {
         return folder
     }
 
-    // Python is a program, so it runs only when the person said yes to exactly these bytes in exactly this place. What was
-    // asked about is what is written down, and the engine runs nothing else.
+    // Python is a program, so it runs only when the person said yes to exactly these bytes in exactly this place. The engine
+    // names what wants a yes, also what a scene imports from beside it. What was asked about is what is written down, and the
+    // engine runs nothing else.
 
     struct Script { var path: String, line: String }
 
@@ -174,6 +178,9 @@ enum Engine {
         defer { close(file) }
         return scripts.allSatisfy { one in Data((one.line+"\n").utf8).withUnsafeBytes { write(file, $0.baseAddress, $0.count) == $0.count } }
     }
+
+    /// The programs a scene is made of that nobody has said yes to.
+    struct Asks: Error { var files: [String] }
 
     /// One picture of a scene that has none yet. It ends by itself after ten minutes, and at once when nobody wants it any more.
     final class Maker {
@@ -201,11 +208,12 @@ enum Engine {
             let from = said.firstIndex(of: "{").map { said[$0...] } ?? ""
             let answer = (try? JSONSerialization.jsonObject(with: Data(from.utf8))) as? [String: Any] ?? [:]
             if answer["error"] == nil, let file = answer["file"] as? String { return .success((file as NSString).deletingLastPathComponent) }
+            if let files = answer["asks"] as? [String], !files.isEmpty { return .failure(Asks(files: files)) }
             let why = answer["message"] as? String ?? "The engine did not say why."          // of a mistake it names the scene and the line
             return .failure(Trouble((answer["line"] as? Int).map { "There is a mistake in line \($0) of the scene. Your agent can put it right.\n\n\(why)" } ?? why))
         }
         private func end(_ made: Result<String, Error>) { let done = done; stop(); done?(made) }
-        func stop() { done = nil; if run.isRunning { kill(run.processIdentifier, SIGKILL) } }
+        func stop() { done = nil; run.end() }
     }
 
     /// The first film, so that there is something to watch at once. `done` hears whether it worked.

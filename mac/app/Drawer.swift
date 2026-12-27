@@ -33,7 +33,7 @@ final class Drawer: ObservableObject {
 
     /// Look at the folders again.
     func refresh() {
-        let own = Folder.last.map { $0+"/films" }.flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }          // where films are kept beside the takes
+        let own = Folder.watched.map { $0+"/films" }.flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }          // where films are kept beside the takes
         folders = Folder.opened.filter { $0 != own }+[own].compactMap { $0 }
         if case .folder(let f) = place, !folders.contains(f) { place = .made }
         known = [:]

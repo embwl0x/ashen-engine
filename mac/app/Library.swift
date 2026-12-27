@@ -6,6 +6,10 @@ struct Running: Equatable {
     var frame: Int, frames: Int, fps: Double, width: Int, height: Int, left: Double?
     var picture: String, pictured: Double, index: Int?          // its newest frame, and when that was drawn
     var progress: Double { frames > 0 ? min(1, Double(frame)/Double(frames)) : 0 }
+
+    /// A number as the engine writes them. Anybody can write into such a file, and what no count can be is none.
+    static func count(_ said: Any?) -> Int? { (said as? Int).flatMap { 0...Int(Int32.max) ~= $0 ? $0 : nil } }
+    static func seconds(_ said: Any?) -> Double? { (said as? Double).flatMap { abs($0) < 1e9 ? $0 : nil } }
 }
 
 /// A film that is being drawn now, from its pieces/now.json.
@@ -89,26 +93,30 @@ final class Library {
         }
         let asked = path
         var found: [Take] = takes.values.joined().filter { $0.path == asked || $0.media == asked }
-        if found.isEmpty {
-            found = Library.read(path)
+        if found.isEmpty || guests.contains(asked) {       // nobody but the person says that what lies elsewhere is still the same
+            found = guest(path)
             if isFolder.boolValue, !found.contains(where: { $0.path == asked }) { return there(path+"/film.json") ? .undrawn : .folder }
             guard !found.isEmpty else { return .nothing }
-            for i in found.indices where found[i].from == nil && found[i].receipt == nil && found[i].path == found[i].media {
-                // Without a receipt of its own it may be a copy of something that was made here.
-                let own = found[i]
-                if let twin = takes.values.joined().first(where: { $0.isFilm == own.isFilm && $0.width == own.width && $0.height == own.height && Reader.same($0.media, own.media) && Reader.source($0) != nil }) {
-                    found[i].from = twin.path; found[i].scene = nil
-                }
-            }
             takes[path] = found
-            if !roots.contains(where: { asked.hasPrefix($0+"/takes/") }) {
-                guests.insert(path)
+            if !roots.contains(where: { asked.hasPrefix($0+"/takes/") }), guests.insert(path).inserted {
                 watchedFilms.insert(path)
                 listen()
             }
             publish([]); save()
         }
         return (found.first { $0.isFilm } ?? found.max { $0.date < $1.date }).map { .take($0) } ?? .nothing
+    }
+
+    /// What lies elsewhere. Without a receipt of its own it may be a copy of something that was made here.
+    private func guest(_ path: String) -> [Take] {
+        Library.read(path).map { own in
+            guard own.from == nil, own.receipt == nil, own.path == own.media, let twin = takes.values.joined().first(where: {
+                $0.path != own.path && $0.isFilm == own.isFilm && $0.width == own.width && $0.height == own.height && Reader.same($0.media, own.media) && Reader.source($0) != nil
+            }) else { return own }
+            var take = own
+            take.from = twin.from ?? twin.path; take.movie = twin.movie ?? twin.media; take.scene = nil
+            return take
+        }
     }
 
     private func isNear(_ root: String) -> Bool { root == watched || root == home || !roots.contains(root) }
@@ -142,7 +150,7 @@ final class Library {
         var dirty = Set<String>(), running = false, trees = false, notes = false
         for path in paths {
             if path.hasPrefix(Folder.trees(of: home)) { trees = trees || path.hasSuffix("/gitdir"); continue }
-            if let film = watchedFilms.first(where: { path.hasPrefix($0+"/") }) {
+            if let film = watchedFilms.first(where: { path == $0 || path.hasPrefix($0+"/") }) {
                 running = true
                 if !path.contains("/pieces/") { dirty.insert(film) }
                 continue
@@ -193,8 +201,8 @@ final class Library {
     private func read(_ folders: Set<String>) {
         var new = Set<String>(), any = false
         for folder in folders {
-            let before = takes[folder] ?? [], now = Library.read(folder)
-            if before == now { continue }
+            let stays = guests.contains(folder), before = takes[folder] ?? [], now = stays ? guest(folder) : Library.read(folder)
+            if before == now || stays && now.isEmpty && FileManager.default.fileExists(atPath: folder) { continue }          // it may be half written
             any = true
             takes[folder] = now.isEmpty ? nil : now
             for take in now where before.first(where: { $0.path == take.path })?.date != take.date { new.insert(take.path) }
@@ -228,6 +236,8 @@ final class Library {
                         let folder = "\(base)/\(name)/\(one)"
                         here.append((folder, 0))
                     }
+                } else if name.hasPrefix("score-") {          // it is about a movie that lies in another folder
+                    here.append((base+"/"+name, 0))
                 } else if let at = Reader.stamp(base+"/"+name) { here.append((base+"/"+name, at)) }
             }
         }
@@ -290,33 +300,34 @@ final class Library {
         for root in roots {
             let base = root+"/takes/.live"
             for file in Reader.list(base) where file.hasSuffix(".json") {
-                guard let d = Reader.json(base+"/"+file), let pid = d["pid"] as? Int, let began = d["began"] as? Double,
+                guard let d = Reader.json(base+"/"+file), let pid = Running.count(d["pid"]), let began = d["began"] as? Double,
                       Library.lives(Int32(pid), since: began) else { continue }
                 let suffix = (d["picture"] as? Int).map { ".\($0)" } ?? ""
                 let picture = "\(base)/\(pid)\(suffix).jpg"
                 let run = Running(root: root, pid: Int32(pid), began: began, doing: d["doing"] as? String ?? "", folder: d["folder"] as? String ?? "", name: d["name"] as? String,
-                                  piece: d["piece"] as? String, frame: d["frame"] as? Int ?? 0, frames: d["frames"] as? Int ?? 0, fps: d["fps"] as? Double ?? 0, width: d["width"] as? Int ?? 0,
-                                  height: d["height"] as? Int ?? 0, left: d["left"] as? Double, picture: picture, pictured: Reader.stamp(picture) ?? 0, index: d["index"] as? Int)
+                                  piece: d["piece"] as? String, frame: Running.count(d["frame"]) ?? 0, frames: Running.count(d["frames"]) ?? 0, fps: d["fps"] as? Double ?? 0, width: Running.count(d["width"]) ?? 0,
+                                  height: Running.count(d["height"]) ?? 0, left: Running.seconds(d["left"]), picture: picture, pictured: Reader.stamp(picture) ?? 0, index: Running.count(d["index"]))
                 now.append(run)
                 if run.doing == "piece" { folders.insert(run.folder) }
             }
             for name in Reader.list(root+"/takes/films") { folders.insert(root+"/takes/films/"+name) }
         }
         for folder in folders.union(watchedFilms) {
-            guard let d = Reader.json(folder+"/pieces/now.json"), let pid = d["pid"] as? Int, let began = d["began"] as? Double,
+            guard let d = Reader.json(folder+"/pieces/now.json"), let pid = Running.count(d["pid"]), let began = d["began"] as? Double,
                   Library.lives(Int32(pid), since: began) else { continue }
             let doc = Reader.json(folder+"/film.json")
             let parts = (d["parts"] as? [[String: Any]] ?? []).compactMap { p -> Drawing.Part? in
-                guard let key = p["key"] as? String, let start = p["start"] as? Int, let frames = p["frames"] as? Int else { return nil }
+                guard let key = p["key"] as? String, let start = Running.count(p["start"]), let frames = Running.count(p["frames"]) else { return nil }
                 return .init(key: key, shot: p["shot"] as? String ?? "", start: start, frames: frames, done: p["done"] as? Bool ?? false)
             }
             var shots: [String] = []
             for p in parts where !shots.contains(p.shot) { shots.append(p.shot) }
-            let size = d["size"] as? [Int] ?? [1280, 720]
+            let size = (d["size"] as? [Any])?.compactMap(Running.count) ?? [1280, 720]
+            guard size.count == 2, size.allSatisfy({ $0 > 0 }) else { continue }
             let root = roots.first { folder.hasPrefix($0+"/takes/") } ?? now.first { $0.folder == folder }?.root ?? ""
             drawing.append(Drawing(root: root, folder: folder, title: doc?["title"] as? String ?? Reader.plain((folder as NSString).lastPathComponent), doing: d["doing"] as? String ?? "",
-                                   left: d["left"] as? Double, noted: Reader.stamp(folder+"/pieces/now.json") ?? 0, parts: parts, shots: shots,
-                                   frames: parts.map { $0.start+$0.frames }.max() ?? 0, width: size[0], height: size.count > 1 ? size[1] : 720))
+                                   left: Running.seconds(d["left"]), noted: Reader.stamp(folder+"/pieces/now.json") ?? 0, parts: parts, shots: shots,
+                                   frames: parts.map { $0.start+$0.frames }.max() ?? 0, width: size[0], height: size[1]))
             heed(Int32(pid))
         }
         now.sort { $0.began < $1.began }

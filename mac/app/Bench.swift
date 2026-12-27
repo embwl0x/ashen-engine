@@ -156,7 +156,7 @@ final class Draft {
 
     private static var stored: [[String: Any]] {
         get { UserDefaults.standard.array(forKey: "drafts") as? [[String: Any]] ?? [] }
-        set { UserDefaults.standard.set(Array(newValue.prefix(60)), forKey: "drafts") }
+        set { UserDefaults.standard.set(newValue, forKey: "drafts") }
     }
     func save() {
         let rest = Draft.stored.filter { $0["key"] as? String != key }, data = canKeep ? try? JSONSerialization.data(withJSONObject: hand) : nil
@@ -179,13 +179,17 @@ final class Draft {
         let now = hand, id = pending ?? UUID().uuidString
         pending = id
         save()
+        Writing.begin()
         engine.ask(["do": "keep", "id": id, "name": name ?? NSNull(), "at": at, "hand": now, "shot": key], about: take, in: root) { answer, _ in
             self.keeping = false
             if !answer.isEmpty, self.pending == id { self.pending = nil }
-            guard let made = answer["take"] as? String else { return done(nil, Bench.why(answer)) }
-            self.kept = now
-            if self.changed == nil { self.close() } else { self.save() }
-            done(made, nil)
+            let made = answer["take"] as? String
+            if made != nil {
+                self.kept = now
+                if self.changed == nil { self.close() } else { self.save() }
+            }
+            Writing.end()
+            done(made, made == nil ? Bench.why(answer) : nil)
         }
     }
 }

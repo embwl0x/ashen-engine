@@ -53,6 +53,7 @@ enum Offer: String {
     case ask = "Now ask your agent. Copy the line"
     case wait = "Ashen updates when this is drawn"
     case renew = "Update and Use It"
+    case use = "Use the engine in this folder"
 }
 
 extension View {
@@ -297,15 +298,15 @@ struct Welcome: View {
 
     /// The app brought the engine along. One button puts it down and draws the first film, or brings the Ashen that is here up to date.
     @ViewBuilder private func setup(_ size: Double) -> some View {
-        let old = face.settling ? nil : face.here.first
+        let old = face.settling ? nil : face.here.first, new = old.map { Engine.isCurrent($0.folder) } ?? false
         Text(old == nil ? "Watch your agent\nmake pictures and films." : "Your Ashen is\nalready on this Mac.").font(.system(size: size, weight: .semibold)).tracking(-0.4).lineSpacing(1)
-        Text(face.trouble ?? old.map { "It is in \(short($0.folder))\($0.takes > 0 ? " and has \(takes($0.takes))" : ""). One click brings it up to date and shows here what your agent makes with it. Your takes and your own files stay." }
+        Text(face.trouble ?? old.map { "It is in \(short($0.folder))\($0.takes > 0 ? " and has \(takes($0.takes))" : ""). One click \(new ? "shows" : "brings it up to date and shows") here what your agent makes with it. Your takes and your own files stay." }
              ?? "Ashen puts its film engine in a folder called Ashen in your home folder and draws a first film. Nothing else to install.")
             .font(.system(size: max(14, size*0.44))).foregroundStyle(.white.opacity(0.82)).fixedSize(horizontal: false, vertical: true).frame(maxWidth: max(400, size*13), alignment: .leading).padding(.top, 12)
         Button(action: old == nil ? face.settle : face.adopt) {
             HStack(spacing: 9) {
                 if face.settling || face.looking { ProgressView().controlSize(.small).environment(\.colorScheme, .light) }
-                Text(face.looking ? "Looking for your Ashen…" : old != nil ? "Update and Use It" : !face.settling ? "Set Up Ashen" : face.folder == nil ? "Setting up…" : "Drawing your first film…").font(.system(size: 15, weight: .semibold)).foregroundStyle(.black.opacity(0.88))
+                Text(face.looking ? "Looking for your Ashen…" : old != nil ? new ? "Use It" : "Update and Use It" : !face.settling ? "Set Up Ashen" : face.folder == nil ? "Setting up…" : "Drawing your first film…").font(.system(size: 15, weight: .semibold)).foregroundStyle(.black.opacity(0.88))
             }
             .padding(.horizontal, 24).frame(height: 44).background(.white, in: Capsule())
         }

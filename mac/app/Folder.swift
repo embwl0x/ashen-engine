@@ -3,10 +3,16 @@ import Foundation
 /// Which folders the app may look into, and how it remembers them. Every folder comes from here, so this is the
 /// one place to keep a bookmark instead of a path.
 enum Folder {
-    /// The Ashen folder the person chose last.
-    static var last: String? {
+    /// The Ashen the person chose. What runs is the engine in it.
+    static var chosen: String? {
         get { UserDefaults.standard.string(forKey: "folder") }
         set { UserDefaults.standard.set(newValue, forKey: "folder") }
+    }
+
+    /// The one that is watched. That can be any somebody opened, or an agent that works there, and nothing in it runs for that.
+    static var watched: String? {
+        get { UserDefaults.standard.string(forKey: "watched") }
+        set { UserDefaults.standard.set(newValue, forKey: "watched") }
     }
 
     /// Films that were drawn outside that folder.
@@ -26,12 +32,24 @@ enum Folder {
         FileManager.default.fileExists(atPath: path+"/run.sh") && FileManager.default.fileExists(atPath: path+"/mac/studio")
     }
 
-    /// The one whose engine answers about a file: the watched Ashen, or the worktree of it that the file lies in. No other
-    /// folder ever names a program to run, whatever a receipt says and wherever a scene lies.
-    static func engine(for path: String) -> String? { checkout(of: path) ?? last }
-    static func checkout(of path: String) -> String? {
+    /// The Ashen this app was built in, when nobody downloaded it.
+    private static let own: String? = {
+        guard Engine.packed == nil else { return nil }
+        var up = Bundle.main.bundleURL.deletingLastPathComponent()
+        while up.path != "/", !isEngine(up.path) { up.deleteLastPathComponent() }
+        return up.path == "/" ? nil : up.path
+    }()
+
+    /// The one that runs: the Ashen the person chose, or the one this app was built in. No other folder ever names a program
+    /// to run, whoever opens it, whatever a receipt says and wherever a scene lies.
+    static var engine: String? { [chosen, own, Engine.packed == nil ? Engine.home : nil].compactMap { $0 }.first(where: isEngine) }
+    /// The one whose engine answers about a file: that one, or the worktree of it that the file lies in.
+    static func engine(for path: String) -> String? { checkout(of: path, in: [chosen, own]) ?? engine }
+    /// The one where a note about a file waits for the agent that works there.
+    static func desk(for path: String) -> String? { checkout(of: path, in: [watched]) ?? watched }
+    private static func checkout(of path: String, in some: [String?]) -> String? {
         let path = real(path)
-        return last.flatMap { ([$0]+worktrees(of: $0)).filter { path.hasPrefix($0+"/") }.max { $0.count < $1.count } }
+        return some.compactMap { $0.map(main) }.flatMap { [$0]+worktrees(of: $0) }.filter { path.hasPrefix($0+"/") }.max { $0.count < $1.count }
     }
 
     // Worktrees, read from the files git keeps about them.
