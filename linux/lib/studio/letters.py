@@ -152,8 +152,9 @@ def _script(char):
     return buf.script
 
 
-def _runs(words, own, choose=instead):
+def _runs(words, own, choose=None):
     """Split on font or script changes, with marks and punctuation kept in context."""
+    choose = choose or instead
     script = which = None
     start = 0
     for i, char in enumerate(words):
