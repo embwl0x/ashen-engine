@@ -231,8 +231,8 @@ struct CoreRenderer {
         bool lit = false;
     };
     Look ring[9];
-    id<MTLComputePipelineState> memory, reaching, spreading;
-    Texture reach, reached, direct;
+    id<MTLComputePipelineState> memory, reaching, spreading, stranding;
+    Texture reach, reached, strands, direct;
     bool daylight = false;
     unsigned builds = 0, tracedFrames = 0;
     std::unordered_map<Mesh *, std::unique_ptr<Mesh>> meshes;
@@ -521,7 +521,7 @@ struct CoreRenderer {
         Jobs jobs;
         if (daylight) {
             want(jobs, daySky, [=] { return pipeline(@"coreBackground", @"coreSky", colorFormat, samples, anyTag | day); });
-            if (integrate && !(flags & Trace)) want(jobs, memory, [=] { return kernel(@"coreMemory"); }), want(jobs, reaching, [=] { return kernel(@"coreReach"); }), want(jobs, spreading, [=] { return kernel(@"coreSpread"); });
+            if (integrate && !(flags & Trace)) want(jobs, memory, [=] { return kernel(@"coreMemory"); }), want(jobs, reaching, [=] { return kernel(@"coreReach"); }), want(jobs, spreading, [=] { return kernel(@"coreSpread"); }), want(jobs, stranding, [=] { return kernel(@"coreStrand"); });
             const int kind = lightKind(true);
             if (built) want(jobs, air[kind], [=] { return kernel(@"coreIndirect", kind); });        // nothing stands in an empty view
             if (built) want(jobs, air[~kind], [=] { return kernel(@"coreGather", kind); });
@@ -1946,7 +1946,8 @@ struct CoreRenderer {
         if (!memory) memory = kernel(@"coreMemory");
         if (!reaching) reaching = kernel(@"coreReach");
         if (!spreading) spreading = kernel(@"coreSpread");
-        if (!reach) for (__strong Texture *t : {&reach,&reached}) *t = texture(MTLPixelFormatRGBA16Float,(width+15)/16,(height+15)/16,1,false,MTLTextureUsageShaderWrite);
+        if (!stranding) stranding = kernel(@"coreStrand");
+        if (!reach) for (__strong Texture *t : {&reach,&reached,&strands}) *t = texture(MTLPixelFormatRGBA16Float,(width+15)/16,(height+15)/16,1,false,MTLTextureUsageShaderWrite);
         auto e = [cmd computeCommandEncoder];
         [e setComputePipelineState:reaching];
         [e setBuffer:now.view offset:0 atIndex:1];
@@ -1957,7 +1958,6 @@ struct CoreRenderer {
         [e setTexture:reach atIndex:0];
         [e setTexture:reached atIndex:1];
         [e dispatchThreads:MTLSizeMake(reach.width,reach.height,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];
-        [e setComputePipelineState:memory];
         const int count = int(view[79]), span[] = {before,looks};
         [e setBytes:span length:sizeof(span) atIndex:0];
         simd_float4 offsets[9];
@@ -1965,11 +1965,16 @@ struct CoreRenderer {
             auto &a = k < looks ? ring[(centre-before+count+k)%count] : now;
             const float *v = static_cast<const float *>(a.view.contents);
             offsets[k] = {v[76]*width*.5f,-v[77]*height*.5f,0,0};
-            [e setTexture:a.image atIndex:k];
             [e setTexture:a.way atIndex:9+k];
             [e setTexture:a.lit ? a.soft : dummy atIndex:20+k];
         }
         [e setBytes:offsets length:sizeof(offsets) atIndex:2];
+        [e setComputePipelineState:stranding];
+        [e setTexture:strands atIndex:1];
+        [e dispatchThreads:MTLSizeMake(reach.width,reach.height,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];
+        [e setComputePipelineState:memory];
+        for (int k=0;k<9;++k) [e setTexture:(k < looks ? ring[(centre-before+count+k)%count] : now).image atIndex:k];
+        [e setTexture:strands atIndex:29];
         [e setTexture:reached atIndex:18];
         [e setTexture:average atIndex:19];
         [e dispatchThreads:MTLSizeMake(width,height,1) threadsPerThreadgroup:MTLSizeMake(16,16,1)];

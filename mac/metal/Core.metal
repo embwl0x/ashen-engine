@@ -5038,11 +5038,40 @@ inline bool meets(array<texture2d<half>,9> way, int look, int now, thread const 
     return false;
 }
 
+// Whether what stands here in a look is finer than a pixel or two: on both sides of it, some way across, something else shows.
+inline bool fine(array<texture2d<half>,9> way, int k, float2 at, Seen s, constant float4 *offset, float2 sky, float2 size) {
+    for (int j=0;j<4;++j) {
+        const float2 aside = float2(j==1 ? 0 : 2,j==0 ? 0 : j==3 ? -2 : 2);
+        const float2 a = clamp(at-aside,offset[k].xy,size-.5f+offset[k].xy), b = clamp(at+aside,offset[k].xy,size-.5f+offset[k].xy);
+        const Seen u = lookAt(way,k,a,offset,sky), v = lookAt(way,k,b,offset,sky);
+        if (u.name!=s.name && v.name!=s.name && max(u.near,v.near)<=s.near*1.002f) return true;
+    }
+    return false;
+}
+
+// How the nearest thing goes that is finer than the points of a look, for each tile of 16 pixels. Any one look may miss it.
+kernel void coreStrand(array<texture2d<half>,9> way [[texture(9)]], texture2d<float,access::write> out [[texture(1)]],
+                       constant int2 &span [[buffer(0)]], constant CoreView &v [[buffer(1)]], constant float4 *offset [[buffer(2)]],
+                       uint2 tile [[thread_position_in_grid]]) {
+    const float2 size = v.viewportAndFlags.xy;
+    Seen best = {0,0,0};
+    for (int l=0;l<span.y;++l) {
+        const int k = (span.x+l)%span.y;
+        for (int y=0;y<16;++y) for (int x=0;x<16;++x) {
+            const float2 at = float2(tile*16)+float2(x,y)+.5f+offset[k].xy;
+            if (any(at-offset[k].xy>=size)) continue;
+            const Seen s = lookAt(way,k,at,offset,0);
+            if (s.name!=0.h && s.near>best.near && s.name!=best.name && fine(way,k,at,s,offset,0,size)) best = s;
+        }
+    }
+    out.write(float4(best.way,best.near,best.name!=0.h),tile);
+}
+
 kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
                        array<texture2d<half>,9> way [[texture(9)]],
                        texture2d<float> reach [[texture(18)]],
                        texture2d<float,access::write> out [[texture(19)]],
-                       array<texture2d<float>,9> soft [[texture(20)]],
+                       array<texture2d<float>,9> soft [[texture(20)]], texture2d<float> strands [[texture(29)]],
                        constant int2 &span [[buffer(0)]], constant CoreView &v [[buffer(1)]],
                        constant float4 *offset [[buffer(2)]], uint2 p [[thread_position_in_grid]]) {
     const float2 size = v.viewportAndFlags.xy, here = float2(p)+.5f;
@@ -5085,12 +5114,55 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
         }
     }
 
+    // A wire or a far railing falls between the points of one look and shows in the next. Where one passes, every look has its
+    // say, so the wire is as strong as the share of them that saw it.
+    Seen strand = own, ground = own;
+    float2 beside = here;
+    for (int j=0;j<4;++j) {
+        const float2 q = clamp(here+float2(j&1 ? 1.5f : -1.5f,j&2 ? 1.5f : -1.5f),.5f,size-.5f);
+        const Seen s = lookAt(way,now,q,offset,sky);
+        if (s.near<ground.near) { ground = s; beside = q; }
+    }
+    bool wire = ground.name!=own.name && fine(way,now,here,own,offset,sky,size);
+    float2 passes = here;
+    // It may go another way than what is behind it. The tiles round here know how such things go.
+    for (int j=0;j<5 && !wire;++j) {
+        float2 goes = ground.way;
+        if (j) {
+            const float4 one = strands.read(uint2(clamp((here+float2(j&1 ? 8 : -8,j&2 ? 8 : -8))/16.f,0.f,float2(strands.get_width(),strands.get_height())-1.f)));
+            if (one.w==0.f) continue;
+            goes = one.xy;
+        }
+        for (int i=1;i<2*looks && !wire;++i) {
+            const int k = now+(i&1 ? (i+1)/2 : -i/2);
+            if (k<0 || k>=looks) continue;
+            const float2 at = here+float(k-now)*goes;
+            if (any(at-offset[k].xy<0.f) || any(at-offset[k].xy>=size)) continue;
+            strand = lookAt(way,k,at,offset,sky);
+            passes = at-float(k-now)*strand.way;
+            wire = strand.name!=ground.name && strand.near>=own.near && all(abs(passes-here)<.6f) && fine(way,k,at,strand,offset,sky,size);
+        }
+    }
+    Track line, wall;
+    if (wire) line = follow(way,strand,passes,now,looks,offset,sky,size), wall = follow(way,ground,beside,now,looks,offset,sky,size);
+
     const int count = looks*clamp(int(ceil(max(9.f,2.f*longest)/float(looks))),1,8);
     float3 sum = 0;
     for (int i=0;i<count;++i) {
-        const int k = i%looks;
+        int k = i%looks;
         const float time = (fract(.5f+float(i)*.7548777f)-.5f)*l.shutter, a = float(i)*2.3999632f;
         const float2 pupil = l.open>0.f ? float2(cos(a),sin(a))*sqrt((float(i)+.5f)/float(count)) : float2(0);
+        if (wire) {
+            Seen s;
+            float2 at;
+            const bool met = meets(way,k,now,line,here,time,pupil,.5f,-1.f,offset,sky,size,v,l,s,at);
+            if (!met) {
+                at = here-time*ground.way-pupil*spreads(ground.near,v,l)+wall.gone[k];
+                if (all(at-offset[k].xy>=0.f) && all(at-offset[k].xy<size)) s = lookAt(way,k,at,offset,sky); else s.near = 1e9f;
+            }
+            if (s.name==strand.name && s.near>ground.near && !met) s = lookAt(way,k=now,at=beside,offset,sky);    // it hides what is behind it from this look
+            if (s.near<=strand.near*1.01f) { sum += float3(image[k].read(uint2(at-offset[k].xy)).rgb); continue; }
+        }
         // First what the present look says of this moment and this part of the lens, then the same from look k. That one knows
         // finer edges, but only of what stands there now: an arm may have been elsewhere, and the wall behind it in sight.
         const float2 rests = here-time*own.way-pupil*spreads(own.near,v,l);
