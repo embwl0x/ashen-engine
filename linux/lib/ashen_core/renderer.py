@@ -480,7 +480,7 @@ def _mirror(texture, wraps):
         target = texture._glo  # ModernGL exposes the sampler name only here.
     else:
         texture.use()
-        target = 0x8C1A if isinstance(texture, gl.TextureArray) else 0x0DE1  # GL_TEXTURE_2D_ARRAY, GL_TEXTURE_2D
+        target = 0x0DE1  # GL_TEXTURE_2D
     for axis, mode in zip((0x2802, 0x2803), wraps):  # GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T
         if mode == GL_MIRRORED_REPEAT:
             parameter(target, axis, GL_MIRRORED_REPEAT)
@@ -999,7 +999,7 @@ class Renderer:
                 continue
             keys = slots[id(paint)] = []
             data = (*paint.pictures[1:3], paint.pictures[4] if len(paint.pictures) > 4 else None)
-            # The layers share one sampler, that of the first map there is.
+            # The layers share the filter of the first map there is. The shader takes each past its own edge.
             first = next((i for i, a in zip((1, 2, 4), data) if a is not None), 1)
             for i, image in ((0, paint.pictures[0]), (first, data if any(a is not None for a in data) else None), (3, paint.pictures[3])):
                 key = None
@@ -1007,7 +1007,7 @@ class Renderer:
                     maps = image if i not in (0, 3) else (image,)
                     owner = paint if any(a is not None and a.flags.writeable for a in maps) else None
                     base = tuple(map(id, maps)), i in (0, 3), id(owner)
-                    settings = paint.samplers[i]
+                    settings = paint.samplers[i] if i in (0, 3) else (10497, 10497, *paint.samplers[i][2:])
                     # A single upload needs mipmaps if any slot uses them.
                     if base not in primary or primary[base][2] in (gl.NEAREST, gl.LINEAR):
                         primary[base] = settings
@@ -1619,6 +1619,10 @@ class Renderer:
                 uv += uv[2:4]
             rows.value = uv[:rows.array_length]
         maps = self._paints[id(paint)]
+        if "dataWrap" in program:
+            edges = [paint.samplers[i][:2] if i < len(paint.samplers) else () for i in (1, 2, 4)]
+            program["dataWrap"].value = [tuple(float(way == kind) for kind in (GL_MIRRORED_REPEAT, GL_CLAMP_TO_EDGE) for way in edge) or (0.,)*4
+                                         for edge in edges]
         _set(program, "hasNormalMap", paint.pictures[2] is not None)
         _set(program, "hasAOMap", len(paint.pictures) == 5)
         _set(program, "paintUnlit", paint.unlit)

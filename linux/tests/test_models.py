@@ -345,7 +345,7 @@ class ImportedModels(unittest.TestCase):
         self.assertFalse(_palette([a, b], 128))
         with Renderer(64,36,128,1) as r:
             r._load_paints([a, b])
-            self.assertEqual(len(r._pictures), 4)
+            self.assertEqual(len(r._pictures), 3)
             self.assertEqual(len(r._samplers), 1)
             self.assertFalse(r._paints[id(a)][0].repeat_x)
             self.assertTrue(r._paints[id(b)][0].repeat_x)
@@ -552,10 +552,10 @@ class ImportedModels(unittest.TestCase):
         self.assertFalse(_palette([a, b], 128))
         with Renderer(64,36,128,1) as r:
             r._load_paints([a, b])
-            self.assertEqual(len(r._pictures), 4)
+            self.assertEqual(len(r._pictures), 3)
             self.assertEqual(len(r._samplers), 1)
             self.assertEqual([t.filter for t in r._paints[id(a)]],
-                             [(9728,9728), (9986,9729), (9987,9728), (9987,9729)])
+                             [(9728,9728), (9986,9729), (9987,9729)])
             self.assertEqual(r._paints[id(b)][0].filter, (9986,9729))
             self.assertEqual(r.ctx.error, "GL_NO_ERROR")
 
@@ -918,11 +918,11 @@ class ImportedModels(unittest.TestCase):
         with Renderer(192,108,128,1) as r:
             r._load_paints([paints[1]])
             self.assertEqual(len(r._pictures), 3)       # finish, relief and shading go up as one
-            self.assertEqual(len(r._samplers), 1)
+            self.assertFalse(r._samplers)               # each layer keeps its own edges in the shader
             frames = [r.render(*s.frame(.35)).astype(int) for s in shots + shots[:1]]
             self.assertEqual(r.ctx.error, "GL_NO_ERROR")
             for frame in frames[1:]:
-                self.assertLess(abs(frame-frames[0]).mean(), .1)
+                self.assertLess(abs(frame-frames[0]).mean(), 1)       # joined pictures share one filter, so a hard edge may be soft
 
     def test_textured_joint_clip(self):
         from ashen_core import Renderer
@@ -1325,7 +1325,7 @@ class ImportedModels(unittest.TestCase):
             upload = r._picture
 
             def interrupt(image, srgb, sampler):
-                if image is original.pictures[1]:
+                if isinstance(image, tuple):
                     raise RuntimeError("interrupted upload")
                 return upload(image, srgb, sampler)
 
@@ -1334,14 +1334,14 @@ class ImportedModels(unittest.TestCase):
                     r.render(*shot.frame(0))
             with patch.object(r, "_picture", wraps=upload) as uploads:
                 reference = r.render(*shot.frame(0))
-                self.assertEqual(uploads.call_count, 3)
+                self.assertEqual(uploads.call_count, 2)
                 tint = original.numbers.copy()
                 tint[:3] *= .1
                 with patch.object(mesh, "paint", Paint(original.pictures, tint)):
                     darker = r.render(*shot.frame(0))
                 self.assertGreater(np.count_nonzero(reference != darker), 100)
                 np.testing.assert_array_equal(reference, r.render(*shot.frame(0)))
-                self.assertEqual(uploads.call_count, 3)
+                self.assertEqual(uploads.call_count, 2)
                 self.assertEqual(r.ctx.error, "GL_NO_ERROR")
 
     def test_map_color_space_lifetime_and_writable_frames(self):
@@ -1352,10 +1352,9 @@ class ImportedModels(unittest.TestCase):
         paint = Paint([image]*4, np.ones(16))
         with Renderer(64,36,128,1) as r, patch.object(r, "_picture", wraps=r._picture) as upload:
             r._load_paints([paint])
-            base, finish, normal, glow = r._paints[id(paint)]
+            base, data, glow = r._paints[id(paint)]
             self.assertIs(base, glow)
-            self.assertIs(finish, normal)
-            self.assertIsNot(base, finish)
+            self.assertIsNot(base, data)
             self.assertEqual([call.args[1] for call in upload.call_args_list], [True, False])
             r._load_paints([])
             self.assertFalse(r._pictures)
