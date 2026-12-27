@@ -1326,7 +1326,7 @@ void main() {
     // At a few kilometres both faces of a sheet of water can land at the same depth.
     if (view.daylight.x>0. && mirrorMode>0. && vReflection>0. && vNormal.z<-.9 && coreLocalEye().z>plane && vCameraPoint.z<plane)
         discard;
-    if (mirrorMode < 0.0 && (vCameraPoint.z <= plane + 1e-6 * abs(plane) || pool))
+    if (mirrorMode < 0.0 && (vCameraPoint.z <= plane + 1e-6 * abs(plane) - 2.0 * (abs(px.z) + abs(py.z)) || pool))
         discard;
     vec3 n = normalize(vNormal);
     vec3 eyeVector = coreLocalEye() - vCameraPoint;

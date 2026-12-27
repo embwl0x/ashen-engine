@@ -3821,7 +3821,9 @@ inline Matter deposits(Matter m, float3 p, float span, float3 dye, float area, f
         m.color = mix(m.color*(1.f-.42f*wet),float3(.046f,.098f,.113f),.72f*film);
         m.rough *= 1.f-.4f*wet-.34f*film;
         float lace = bed(p*68.f+float3(0,0,time*2.f),span*68.f)+.65f*grit;
-        float foam = (1.f-smoothstep(.001f,.011f,abs(lip-.002f)))*smoothstep(-.24f,.21f,lace);
+        // The line of froth is a centimetre wide. From far off a pixel holds only its share of it.
+        float wide = max(.011f,span);
+        float foam = (1.f-smoothstep(.001f,wide,abs(lip-.002f)))*(.012f/(wide+.001f))*smoothstep(-.24f,.21f,lace);
         m.color = mix(m.color,float3(.72f,.78f,.76f)*(.78f+grit),foam);
         m.slope += float2(dfdx(film),dfdy(film))*.0017f;
     }
@@ -4130,7 +4132,8 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float coverage = max(1.f,view.shutter.w);
     float footprint = sqrt(max(dot(px,px),dot(py,py))/coverage);
 #if !ASHEN_SOLID
-    if (mirrorMode < 0.f && (p.z < view.eyeAndPlane.w + .002f || (in.reflection > 0.f && in.lies > .5f)))
+    // The mirrored picture reaches a little under the water, or the sky shows along every shore in it.
+    if (mirrorMode < 0.f && (p.z < view.eyeAndPlane.w + .002f - 2.f*(abs(px.z)+abs(py.z)) || (in.reflection > 0.f && in.lies > .5f)))
         discard_fragment();
 #endif
     float3 n = normalize(in.normal);
