@@ -3096,7 +3096,10 @@ inline float2 trodden(float3 q, float seed, float across, bool turned, bool road
     return float2(1.f-.5f*path-.2f*feet,.03f*(1.f-feet)*(1.f-.4f*path)+lumps);
 }
 
-WHOLE inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, float3 v,
+// What a town reads of a point.
+struct CityIn { float3 local, finish, albedo, worldPoint; float4 data; int masonry; float reflection; };
+
+WHOLE inline void citySurface(CityIn in, constant CoreView &view, float3 n, float3 v,
                         thread float3 &base, thread float3 &aglow, thread float &rough, thread float &crease,
                         thread float3 &coat) {
     float3 q = in.local;
@@ -3875,6 +3878,157 @@ struct CoreVeilResult {
 #if ASHEN_HIDDEN
 #define CoreSurfaceResult void // only which pixels a see-through surface drops
 #endif
+#if ASHEN_CITY
+// A town's surface is the longest thing its shader does: the walls, what they are made of, age, rain and snow. It is a
+// function of its own, which leaves the shader that calls it room to grow. Only values go in and come back.
+struct CityLook { float3 base, n, aglow, coat; float rough, metal, crease, reflection; };
+
+__attribute__((noinline)) static CityLook cityLook(CityIn in, constant CoreView &view, float3 n, float3 v, float3 px, float3 py, float footprint,
+                                                   float3 climate, PIECES, float3 base, float3 aglow, float roughness, float crease) {
+    const float4 data = in.data;
+    float metalness = 0.f;
+    float3 topcoat = 0;
+    citySurface(in,view,n,v,base,aglow,roughness,crease,topcoat);
+    if (topcoat.z>=1.f) { in.reflection = topcoat.z-1.f; topcoat.z = 0.f; }      // a wet road says how much it mirrors
+    int recipeID = (in.masonry>>7)&31;
+    if (recipeID==31) {
+        float3 water = in.local*float3(1.2f,6.f,1.f)+view.zenithAndTime.w*.43f;
+        n = reliefNormal(n,px,py,slope(.026f*coreGrain(water)+.009f*coreGrain(water*3.f)));
+        roughness = .13f;
+        base = in.albedo*(.55f+.63f*coreGrain(water));
+    } else if (recipeID<30 && (recipeID>0 || (in.masonry&15)==4 || (in.masonry&15)==5)) {
+        int part = in.masonry&15;
+        float lost = in.masonry>>24 ? 0.f : max(0.f,-view.world.x);
+        float age = max(float((in.masonry>>12)&15)/15.f,saturate(lost*.024f));
+        float broken = max(float((in.masonry>>16)&15)/15.f,saturate(lost*.014f));
+        float close = 1.f-smoothstep(.054f,.14f,footprint);
+        float3 q = in.local;
+        float3 side = normalize(float3(-n.y,n.x,0)+1e-6f);
+        float2 face = float2(dot(q,side),q.z);
+        float relief = 0.f, cut = -1.f;
+        float2 shift = 0.f;
+        // Measure up the pitch, so the laps stay parallel to the eaves on a hip.
+        if (part==5 && in.finish.y==0.f && footprint>=.12f) {
+            base *= .38f;
+        } else if (part==5 && in.finish.y==0.f) {
+            // Rounded setts and the dirt between them. Break the row before cutting the joints.
+            float grit = coreGrain(q*52.f)-.5f;
+            float2 uv = (q.xy+.012f*grit+.025f*coreGrain(q*3.f))/float2(.23f,.142f);
+            uv.x += cityDie(float2(floor(uv.y),1));
+            float die = cityDie(floor(uv));
+            cut = die;
+            float2 edge = abs(fract(uv)-.5f);
+            float gap = max(edge.x,edge.y)+.17f*min(edge.x,edge.y);
+            float fade = 1.f-smoothstep(.01f,.12f,footprint);
+            float top = 1.f-smoothstep(.39f,.55f,gap);
+            float dirt = coreGrain(q*1.3f);
+            base *= mix(.42f,.24f+top*(.18f+.27f*die+.14f*grit),fade)*(.67f+.57f*dirt);
+            base *= mix(float3(.84f,.89f,.97f),float3(1.f,.91f,.76f),dirt);
+            relief = fade*(.011f*top+.006f*die+.002f*grit);
+            roughness = .71f-.28f*top+.19f*grit;
+        } else if ((part==4 || part==5) && footprint>=.2f) {
+            base *= .89f;
+        } else if (part==4 || part==5) {
+            int rule = int(round(in.finish.y));
+            float2 unit = exp2((float2(rule&4095,rule>>12)-2048.f)/64.f);
+            bool sheet = (rule>>12)==0;
+            unit.y = sheet ? 8.f : unit.y;
+            if (part==4) face.y /= max(.04f,length(n.xy));
+            float detail = 1.f-smoothstep(.13f,.68f,footprint/min(unit.x,unit.y));
+            float grit = coreGrain(q*33.f)-.5f;
+            float2 uv = (face+.003f*grit+.009f*coreGrain(q*2.f))/unit;
+            uv.x += sheet ? 0.f : .5f*floor(uv.y);
+            float die = cityDie(floor(uv));
+            cut = die;
+            float2 tile = fract(uv);
+            float2 gap = min(tile,1.f-tile)*unit;
+            float joint = 1.f-smoothstep(.002f,.009f+footprint*.38f,sheet ? gap.x : min(gap.x,gap.y));
+            float lip = sheet ? 0.f : exp(-tile.y*7.f);
+            float wave = cos(tile.x*6.283185f);
+            float lost = smoothstep(1.f,1.06f,die+.45f*broken);
+            float shade = .71f+.4f*die+.16f*grit-.46f*joint-.36f*lip-.64f*lost;
+            base *= mix(.89f,max(.09f,shade),detail);
+            relief = detail*(sheet ? .018f*joint : .005f*(die-joint)-.011f*tile.y-.024f*lost+.002f*wave);
+            if (part==4) {
+                float damp = coreGrain(q*1.7f)+grit*.24f+.28f*lip-.3f*dot(n,view.directionAndPower.xyz);
+                base = mix(base,float3(.066f,.089f,.017f)*(.9f+grit),age*smoothstep(.53f,.9f,damp));
+            }
+        }
+        if (recipeID>0 && close>0.f) {
+            int address = recipeID==29 ? int(data.x) : recipeID;
+            float3 local = (part==12 || (part==6 && in.finish.y>.5f)) ? q.zxy : q;
+            Matter skin = coreMatter(pieces,curves,address,local,footprint,n.z,0.f,float3(55.f*age,climate.yz),cut);
+            float3 tint = skin.color/(recipeID==29 ? float3(.46f) : max(float3(.035f),ROW(address,1).xyz));
+            base *= mix(float3(1.f),tint,close);
+            aglow += skin.glow;
+            roughness = mix(roughness,skin.rough,close);
+            metalness = skin.metal;
+            shift = skin.slope;
+        }
+        if (close>0.f) n = reliefNormal(n,px,py,close*(slope(relief)+shift));
+    }
+    if (!ASHEN_SHINING && (view.world.x<0.f || view.climate.z>0.f || view.climate.w>0.f)) {
+        float3 q = in.local;
+        int part = in.masonry&15;
+        float years = in.masonry>>24 ? 0.f : max(0.f,-view.world.x);
+        float ruin = saturate(years/46.f), rooted = saturate(years/185.f);
+        float patch = coreGrain(q*.63f), grit = coreGrain(q*12.f);
+        if (view.world.x<0.f) aglow = 0.f;
+        if (part==13 || part==11 || part==8 || part==9 || part==10) {
+            float scale = smoothstep(.77f,1.21f,patch+.28f*grit+.51f*ruin);
+            base = mix(base,float3(.19f,.057f,.019f)*(.25f+grit),scale*ruin);
+            roughness = mix(roughness,.87f,scale*ruin);
+            topcoat *= 1.f-ruin;
+        }
+        if (part==0 || part==1 || part==5) {
+            float2 seam = abs(fract(q.xy*.24f+.17f*patch+.033f*grit)-.5f);
+            float crack = 1.f-smoothstep(.004f,.023f+footprint*.17f,min(seam.x,seam.y));
+            float soil = smoothstep(.63f,1.02f,patch+.22f*grit+.43f*rooted+.25f*crack);
+            base = mix(base,float3(.088f,.119f,.026f)*(.22f+1.23f*grit),ruin*soil);
+            base *= 1.f-ruin*(.22f+.68f*crack);
+            float pool = ruin*(1.f-smoothstep(.26f,.32f,patch+.07f*grit));
+            roughness = mix(roughness,.058f,pool);
+            if (years>0.f) {
+                in.reflection *= pool;
+                roughness = mix(.82f,.12f,pool);
+                topcoat.y = pool;
+            }
+        } else if (years>0.f && part!=13 && part!=7) {
+            float drip = coreGrain(q*float3(1.7f,1.7f,.32f)+1.4f*patch+.28f*grit);
+            float vine = smoothstep(.86f,1.06f,drip+.24f*patch+.19f*grit+.28f*rooted);
+            base = mix(base*(1.f-.38f*ruin),float3(.057f,.124f,.019f)*(.24f+1.47f*grit),vine*ruin);
+            topcoat *= 1.f-ruin;
+        }
+        const bool ground_ = part<2 || (part==6 && n.z>.7f);
+        if (ground_ && view.climate.w>0.f) {
+            // What is pressed goes grey and wet and lets the stone through. A slope in it catches the lamp beside it.
+            float2 lies = trodden(q,in.finish.x,in.finish.y,in.masonry&64,part==0,footprint);
+            float cover = saturate(view.climate.w*1.6f), fresh = smoothstep(.2f,.9f,lies.x);
+            float3 slush = mix(base,float3(.33f,.35f,.38f)*(.7f+.5f*grit),.35f+.4f*patch);
+            // Between the wheels it is grey with what they throw. What lamps leave out keeps the blue of the night sky.
+            float3 white = float3(.66f,.75f,.88f)*(.93f+.1f*grit)*(part==0 ? .72f+.28f*smoothstep(.35f,.7f,patch+.2f*grit) : 1.f);
+            base = mix(base,mix(slush,white,fresh),cover);
+            aglow += base*cityNight(view)*cover*float3(.012f,.026f,.062f);
+            roughness = mix(roughness,mix(.45f,.85f,fresh),cover);
+            in.reflection *= 1.f-cover;
+            const float e = max(.015f,.6f*footprint);
+            float2 rise = float2(trodden(q+float3(e,0,0),in.finish.x,in.finish.y,in.masonry&64,part==0,footprint).y,
+                                 trodden(q+float3(0,e,0),in.finish.x,in.finish.y,in.masonry&64,part==0,footprint).y)-lies.y;
+            rise *= cover*(1.f-smoothstep(.06f,.3f,footprint))/e;
+            rise *= min(1.f,.45f/max(1e-6f,length(rise)));       // snow does not stand steeper
+            n = reliefNormal(n,px,py,float2(dot(rise,dfdx(q.xy)),dot(rise,dfdy(q.xy))));
+            n = normalize(n+v*max(0.f,.02f-dot(n,v)));      // a slope that faces away is hidden behind its own edge
+        }
+        if (!ground_ && part!=15) {
+            float wet = view.climate.z*saturate(n.z+.15f);
+            roughness = mix(roughness,.19f,wet);
+            base = mix(base*(1.f-(part>=4 && part<=6 ? 0.f : .28f)*wet),float3(.75f,.81f,.91f),view.climate.w*smoothstep(.29f,.82f,n.z+.26f*patch));
+        }
+    }
+    return {base,n,aglow,topcoat,roughness,metalness,crease,in.reflection};
+}
+#endif
+
 #if ASHEN_GROW
 // Cut all the holes before shading. In a wood dozens of leaves can cover the same pixel.
 fragment void leafDepth(CoreVaryings in [[stage_in]]) {
@@ -4081,143 +4235,10 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #if ASHEN_CITY
     metalness = 0.f;
     float3 topcoat = 0;
-    citySurface(in,view,n,v,base,aglow,roughness,crease,topcoat);
-    if (topcoat.z>=1.f) { in.reflection = topcoat.z-1.f; topcoat.z = 0.f; }      // a wet road says how much it mirrors
-    int recipeID = (in.masonry>>7)&31;
-    if (recipeID==31) {
-        float3 water = in.local*float3(1.2f,6.f,1.f)+view.zenithAndTime.w*.43f;
-        n = reliefNormal(n,px,py,slope(.026f*coreGrain(water)+.009f*coreGrain(water*3.f)));
-        roughness = .13f;
-        base = in.albedo*(.55f+.63f*coreGrain(water));
-    } else if (recipeID<30 && (recipeID>0 || (in.masonry&15)==4 || (in.masonry&15)==5)) {
-        int part = in.masonry&15;
-        float lost = in.masonry>>24 ? 0.f : max(0.f,-view.world.x);
-        float age = max(float((in.masonry>>12)&15)/15.f,saturate(lost*.024f));
-        float broken = max(float((in.masonry>>16)&15)/15.f,saturate(lost*.014f));
-        float close = 1.f-smoothstep(.054f,.14f,footprint);
-        float3 q = in.local;
-        float3 side = normalize(float3(-n.y,n.x,0)+1e-6f);
-        float2 face = float2(dot(q,side),q.z);
-        float relief = 0.f, cut = -1.f;
-        float2 shift = 0.f;
-        // Measure up the pitch, so the laps stay parallel to the eaves on a hip.
-        if (part==5 && in.finish.y==0.f && footprint>=.12f) {
-            base *= .38f;
-        } else if (part==5 && in.finish.y==0.f) {
-            // Rounded setts and the dirt between them. Break the row before cutting the joints.
-            float grit = coreGrain(q*52.f)-.5f;
-            float2 uv = (q.xy+.012f*grit+.025f*coreGrain(q*3.f))/float2(.23f,.142f);
-            uv.x += cityDie(float2(floor(uv.y),1));
-            float die = cityDie(floor(uv));
-            cut = die;
-            float2 edge = abs(fract(uv)-.5f);
-            float gap = max(edge.x,edge.y)+.17f*min(edge.x,edge.y);
-            float fade = 1.f-smoothstep(.01f,.12f,footprint);
-            float top = 1.f-smoothstep(.39f,.55f,gap);
-            float dirt = coreGrain(q*1.3f);
-            base *= mix(.42f,.24f+top*(.18f+.27f*die+.14f*grit),fade)*(.67f+.57f*dirt);
-            base *= mix(float3(.84f,.89f,.97f),float3(1.f,.91f,.76f),dirt);
-            relief = fade*(.011f*top+.006f*die+.002f*grit);
-            roughness = .71f-.28f*top+.19f*grit;
-        } else if ((part==4 || part==5) && footprint>=.2f) {
-            base *= .89f;
-        } else if (part==4 || part==5) {
-            int rule = int(round(in.finish.y));
-            float2 unit = exp2((float2(rule&4095,rule>>12)-2048.f)/64.f);
-            bool sheet = (rule>>12)==0;
-            unit.y = sheet ? 8.f : unit.y;
-            if (part==4) face.y /= max(.04f,length(n.xy));
-            float detail = 1.f-smoothstep(.13f,.68f,footprint/min(unit.x,unit.y));
-            float grit = coreGrain(q*33.f)-.5f;
-            float2 uv = (face+.003f*grit+.009f*coreGrain(q*2.f))/unit;
-            uv.x += sheet ? 0.f : .5f*floor(uv.y);
-            float die = cityDie(floor(uv));
-            cut = die;
-            float2 tile = fract(uv);
-            float2 gap = min(tile,1.f-tile)*unit;
-            float joint = 1.f-smoothstep(.002f,.009f+footprint*.38f,sheet ? gap.x : min(gap.x,gap.y));
-            float lip = sheet ? 0.f : exp(-tile.y*7.f);
-            float wave = cos(tile.x*6.283185f);
-            float lost = smoothstep(1.f,1.06f,die+.45f*broken);
-            float shade = .71f+.4f*die+.16f*grit-.46f*joint-.36f*lip-.64f*lost;
-            base *= mix(.89f,max(.09f,shade),detail);
-            relief = detail*(sheet ? .018f*joint : .005f*(die-joint)-.011f*tile.y-.024f*lost+.002f*wave);
-            if (part==4) {
-                float damp = coreGrain(q*1.7f)+grit*.24f+.28f*lip-.3f*dot(n,view.directionAndPower.xyz);
-                base = mix(base,float3(.066f,.089f,.017f)*(.9f+grit),age*smoothstep(.53f,.9f,damp));
-            }
-        }
-        if (recipeID>0 && close>0.f) {
-            int address = recipeID==29 ? int(data.x) : recipeID;
-            float3 local = (part==12 || (part==6 && in.finish.y>.5f)) ? q.zxy : q;
-            Matter skin = coreMatter(pieces,curves,address,local,footprint,n.z,0.f,float3(55.f*age,climate.yz),cut);
-            float3 tint = skin.color/(recipeID==29 ? float3(.46f) : max(float3(.035f),ROW(address,1).xyz));
-            base *= mix(float3(1.f),tint,close);
-            aglow += skin.glow;
-            roughness = mix(roughness,skin.rough,close);
-            metalness = skin.metal;
-            shift = skin.slope;
-        }
-        if (close>0.f) n = reliefNormal(n,px,py,close*(slope(relief)+shift));
-    }
-    if (!ASHEN_SHINING && (view.world.x<0.f || view.climate.z>0.f || view.climate.w>0.f)) {
-        float3 q = in.local;
-        int part = in.masonry&15;
-        float years = in.masonry>>24 ? 0.f : max(0.f,-view.world.x);
-        float ruin = saturate(years/46.f), rooted = saturate(years/185.f);
-        float patch = coreGrain(q*.63f), grit = coreGrain(q*12.f);
-        if (view.world.x<0.f) aglow = 0.f;
-        if (part==13 || part==11 || part==8 || part==9 || part==10) {
-            float scale = smoothstep(.77f,1.21f,patch+.28f*grit+.51f*ruin);
-            base = mix(base,float3(.19f,.057f,.019f)*(.25f+grit),scale*ruin);
-            roughness = mix(roughness,.87f,scale*ruin);
-            topcoat *= 1.f-ruin;
-        }
-        if (part==0 || part==1 || part==5) {
-            float2 seam = abs(fract(q.xy*.24f+.17f*patch+.033f*grit)-.5f);
-            float crack = 1.f-smoothstep(.004f,.023f+footprint*.17f,min(seam.x,seam.y));
-            float soil = smoothstep(.63f,1.02f,patch+.22f*grit+.43f*rooted+.25f*crack);
-            base = mix(base,float3(.088f,.119f,.026f)*(.22f+1.23f*grit),ruin*soil);
-            base *= 1.f-ruin*(.22f+.68f*crack);
-            float pool = ruin*(1.f-smoothstep(.26f,.32f,patch+.07f*grit));
-            roughness = mix(roughness,.058f,pool);
-            if (years>0.f) {
-                in.reflection *= pool;
-                roughness = mix(.82f,.12f,pool);
-                topcoat.y = pool;
-            }
-        } else if (years>0.f && part!=13 && part!=7) {
-            float drip = coreGrain(q*float3(1.7f,1.7f,.32f)+1.4f*patch+.28f*grit);
-            float vine = smoothstep(.86f,1.06f,drip+.24f*patch+.19f*grit+.28f*rooted);
-            base = mix(base*(1.f-.38f*ruin),float3(.057f,.124f,.019f)*(.24f+1.47f*grit),vine*ruin);
-            topcoat *= 1.f-ruin;
-        }
-        const bool ground_ = part<2 || (part==6 && n.z>.7f);
-        if (ground_ && view.climate.w>0.f) {
-            // What is pressed goes grey and wet and lets the stone through. A slope in it catches the lamp beside it.
-            float2 lies = trodden(q,in.finish.x,in.finish.y,in.masonry&64,part==0,footprint);
-            float cover = saturate(view.climate.w*1.6f), fresh = smoothstep(.2f,.9f,lies.x);
-            float3 slush = mix(base,float3(.33f,.35f,.38f)*(.7f+.5f*grit),.35f+.4f*patch);
-            // Between the wheels it is grey with what they throw. What lamps leave out keeps the blue of the night sky.
-            float3 white = float3(.66f,.75f,.88f)*(.93f+.1f*grit)*(part==0 ? .72f+.28f*smoothstep(.35f,.7f,patch+.2f*grit) : 1.f);
-            base = mix(base,mix(slush,white,fresh),cover);
-            aglow += base*cityNight(view)*cover*float3(.012f,.026f,.062f);
-            roughness = mix(roughness,mix(.45f,.85f,fresh),cover);
-            in.reflection *= 1.f-cover;
-            const float e = max(.015f,.6f*footprint);
-            float2 rise = float2(trodden(q+float3(e,0,0),in.finish.x,in.finish.y,in.masonry&64,part==0,footprint).y,
-                                 trodden(q+float3(0,e,0),in.finish.x,in.finish.y,in.masonry&64,part==0,footprint).y)-lies.y;
-            rise *= cover*(1.f-smoothstep(.06f,.3f,footprint))/e;
-            rise *= min(1.f,.45f/max(1e-6f,length(rise)));       // snow does not stand steeper
-            n = reliefNormal(n,px,py,float2(dot(rise,dfdx(q.xy)),dot(rise,dfdy(q.xy))));
-            n = normalize(n+v*max(0.f,.02f-dot(n,v)));      // a slope that faces away is hidden behind its own edge
-        }
-        if (!ground_ && part!=15) {
-            float wet = view.climate.z*saturate(n.z+.15f);
-            roughness = mix(roughness,.19f,wet);
-            base = mix(base*(1.f-(part>=4 && part<=6 ? 0.f : .28f)*wet),float3(.75f,.81f,.91f),view.climate.w*smoothstep(.29f,.82f,n.z+.26f*patch));
-        }
-    }
+    const CityLook town = cityLook({in.local,in.finish,in.albedo,in.worldPoint,in.data,in.masonry,in.reflection},view,n,v,px,py,footprint,climate,
+                                   pieces,curves,base,aglow,roughness,crease);
+    base = town.base; n = town.n; aglow = town.aglow; topcoat = town.coat; roughness = town.rough; metalness = town.metal;
+    crease = town.crease; in.reflection = town.reflection;
 #endif
 #if ASHEN_MATTER
     float span = max(length(px),length(py))*.76f;
