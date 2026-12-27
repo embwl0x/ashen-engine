@@ -144,6 +144,11 @@ def parted(m):
     return m["smile"] >= .25 and m["open"] > .05
 
 
+def lipline(m):
+    """Where the lips meet, from a corner to the middle, from the eyes."""
+    k = m["smile"]; a, b = np.array([[2.5, -9.0, -6.14], [1.6, -9.74, -6.33], [.6, -10.18, -6.40], [0, -10.22, -6.47]]), np.array([[3.0, -8.1, -5.73], [2.1, -9.5, -6.3], [.7, -10.2, -6.7], [0, -10.28, -6.76]]); return (a*(1-k)+b*k).tolist()
+
+
 def gap(glad, much=1.):
     """The opening between the lips of a smile, seen from the front."""
     k = glad; w = k**.35; top = [[2.6*w+.1, -6.42+.52*k], [1.7*w, -6.52+.26*k], [.7*w, -6.55+.2*k], [0, -6.6+.18*k]]; low = [[.7*w, -6.62-.52*k], [1.7*w, -6.60-.14*k]]      # it is wide before it is high

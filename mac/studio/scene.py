@@ -483,7 +483,7 @@ class Shot:
                 try:
                     poses = item.get("pose")
                     for q in poses if isinstance(poses,list) else [{"pose":poses}]:
-                        made.at(0, item.get("do"), q["pose"], item.get("life"))
+                        made.at(0, item.get("do"), q["pose"], item.get("life"), face=self.said(key))
                 except ValueError as e:
                     raise Problem(f"$.objects.{key}", str(e)) from None
             elif item["shape"] == "model":
@@ -595,7 +595,7 @@ class Shot:
             for keys in by_way:
                 keys.fill()
             self.check_views()
-        moving = any(made.bones and (data["objects"][k].get("do") or isinstance(data["objects"][k].get("pose"),list) or data["objects"][k].get("life",made.living))
+        moving = any(made.bones and (data["objects"][k].get("do") or isinstance(data["objects"][k].get("pose"),list) or data["objects"][k].get("life",made.living) or self.said(k))
                      for k,made in self.sculptures.items()) or any(
                          made.moving and data["objects"][k].get("clip") != "none" for k,made in self.models.items())
         moving = moving or any(made.moving and data["objects"][k].get("life",1) for k,made in self.places.items())
@@ -758,6 +758,14 @@ class Shot:
             wind = blown(lambda t: sample(keys,t,self.data.get("ease")=="smooth"),time)
         return np.linalg.solve(carry(time)[0],[*wind,0.]) if any(wind) else None, carry if carry.moves or changes else None
 
+    def said(self, key):
+        """All that the face of a sculpture is asked for in this shot, in its object and in tracks."""
+        face = dict(self.data["objects"][key].get("face",{}))
+        for name, keys in self.data.get("tracks",{}).items():
+            if name.startswith(f"objects.{key}.face."):
+                face.setdefault(name.rsplit(".",1)[1], keys[0][1])
+        return face or None
+
     def company(self, key, item, state, wind):
         """The people of a crowd, dressed for the weather."""
         from .crowd import company
@@ -826,7 +834,7 @@ class Shot:
                 mesh = mesh.mesh(item.get("pose"),time,item.get("life",1),item.get("lit",False),item.get("do"),self.coarse,self.headings.get(key),*self.air(key,time,wind))
             if item["shape"] == "sculpture":
                 made = self.sculptures[key]
-                parts, places = shaped[key] = made.at(time,item.get("do"),item.get("pose"),item.get("life"),self.headings.get(key),*self.air(key,time,wind))
+                parts, places = shaped[key] = made.at(time,item.get("do"),item.get("pose"),item.get("life"),self.headings.get(key),*self.air(key,time,wind),face=item.get("face"))
                 mesh = parts[made.main]
             if item["shape"] in dynamics.SHAPES:
                 mesh = dynamics.animate(mesh,item,time,wind)

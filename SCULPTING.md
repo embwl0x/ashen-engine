@@ -223,7 +223,8 @@ Move several strokes together with `{"strokes": [...], "at": [...], "turn": [...
 | Part | Fields |
 | --- | --- |
 | Sculpted | Strokes, `color` and `look`: `skin`, `lip`, `cloth`, `leather`, `matte`, `metal`, `gloss`. For glass, set an [object with `transmission`](OPTICS.md) in the scene beside it. |
-| Eyes | `{"eye": [x, y, z], "size": 1.2, "iris": 0.6, "color": "#5a7078", "mirror": true}`. They bring their own lids. `lids` runs from 0 for none to 1 for shut. |
+| Eyes | `{"eye": [x, y, z], "size": 1.2, "iris": 0.6, "color": "#5a7078", "mirror": true}`. They bring their own lids. `lids` runs from 0 for none to 1 for shut. With `"blink": true` the lids [close](#let-it-speak). |
+| Mouth | `{"mouth": [x, y, z], "size": 2.2, "on": "head"}` cuts a mouth that [speaks](#let-it-speak) into the skin of `head`, with teeth and a tongue. `size` is half its width. |
 | Fur | `{"grow": "fur", "on": "hide", "length": 4}`. It takes the colors painted under it and stays clear of eyes, nose and claws. `lie` is the direction it falls. For feathers give `vane` across the shaft in cm. Try `{"grow":"fur","on":"wing","length":6,"vane":1.2,"width":0.08}`. |
 | Fixed to another part | `"on": "belt"` on a part with strokes. Each piece keeps its shape and rides on the spot it touches: pouches, buttons, badges. |
 | Cloth | Strokes for the cut of a garment and `"worn": ["skin", "shirt", "jeans"]`. It is hung on those parts and folds by itself. Name every garment under it, or that one shows through. A loose coat also needs a `hold` over each shoulder, or it slides down. |
@@ -269,6 +270,35 @@ A list goes from pose to pose. Each is reached `at` its second, stays for `hold`
          {"at": 1.8, "hold": 1, "heading": 35, "pose": {"right_arm": {"at": [-22, -52, 138], "fingers": [0, -1, 0.1], "palm": [0.7, 0, -0.6], "grip": {"index": 0, "rest": 0.9}}}},
          {"at": 4, "pose": {}}]
 ```
+
+## Let it speak
+
+Give it a mouth. For a person that is `{"mouth": {"mouth": true, "on": "skin"}}`, which opens the lips it has. For anything else say where the middle of the lips is:
+
+```json
+{"mouth": {"mouth": [0, -7, 41], "size": 2.2, "on": "head", "lips": 0.6, "color": "#b0564c"},
+ "eyes": {"eye": [2.7, -5.9, 47.5], "size": 1.7, "mirror": true, "on": "head", "blink": true},
+ "brows": {"brow": [2.7, -7.4, 50.6], "size": 1.7, "on": "head", "line": {"add": "limb", "path": [[1.2, -7.7, 50.3, 0.35], [4.4, -6.5, 50.4, 0.2]], "mirror": true}}}
+```
+
+The mouth lies on the skin and takes its slope. `lips` swells them, `color` paints them, `curve` lifts the corners and `"teeth": 0` leaves only the tongue. Keep about one `size` of skin free below it for the chin. `blink` lets eyes with lids close, and a part with a `brow`, the middle of the left one, moves as a brow. A person with a mouth has both already.
+
+Then tell its `face` what to do, with the names and measures a [`person`](PERFORMANCE.md#speak-a-line) has:
+
+```json
+{"shape": "sculpture", "sculpture": "hero", "do": "idle",
+ "face": {"speech": [{"at": 0.2, "sound": "rest"}, {"at": 0.35, "sound": "M"}, {"at": 0.5, "sound": "A"}, {"at": 0.9, "sound": "A"}, {"at": 1.1, "sound": "rest"}], "smile": 0.3}}
+```
+
+| Field | What it does |
+| --- | --- |
+| `speech` | Mouth poses at their seconds: `rest`, `M` for M, B and P, `F` for F and V, `A`, `E` also for I, `O`, `U`, `L` also for TH, `S` and `T`. Up to 1,024. Send a vowel twice to hold it, as in singing. |
+| `mouth` | Opening, rounding, teeth and tongue from 0 to 1 instead of `speech` |
+| `smile`, `smirk` | From -1 to 1 |
+| `gaze`, `blink` | Where the eyes look, right and up, and how far the lids are shut. Without them the eyes live by themselves. |
+| `brow`, `brow_left`, `brow_right` | From -1, a frown, to 1 |
+
+All but `speech` can have tracks, such as `objects.hero.face.blink`. In Python use `s.sculpt("hero", face={"speech": keys, "smile": .3})`. The shape is made once and bones move the skin from there. `agent export` takes it along.
 
 ## Use it in a scene
 

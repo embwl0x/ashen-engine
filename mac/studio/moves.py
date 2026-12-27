@@ -154,7 +154,7 @@ class Mover:
         rng = lambda n, k: np.random.default_rng([n+1000, 7, k]).uniform(-1, 1, 2); n = int(np.floor(t/1.7)); k = float(ease(.42, .47, t/1.7-n)); g = (rng(n, 2)*(1-k)+rng(n+1, 2)*k)*[5., 2.2]*much
         for e in self.eyes: add(turn, e, spin(UP*g[0]) @ spin(self.side*g[1]))
         n = int(np.floor(t/2.9)); shut = max(float(ease(0, .07, u)*(1-ease(.10, .24, u))) for u in (t-(k+.5+.38*rng(k, 3)[0])*2.9 for k in (n-1, n, n+1)))
-        for e in self.lids: add(turn, e, spin(-self.side*46*shut*min(1, much)))
+        for e in self.lids: add(turn, e, spin(-self.side*self.limb(e).shut*shut*min(1, much)))
         a, b = np.sin(.53*t+.6), np.sin(.31*t+2.); return np.array([.010*a, .004*b, (-.0003 if self.stance.get("straight") else -.0015)*(1+a)])*much
 
     # ---- all of it together -------------------------------------------------------------------------
