@@ -440,13 +440,10 @@ class Drawing(Work):
 
     def titles(self, t):
         """The words at the time of the frame itself. Its poses may all lie to either side."""
-        if self.frozen is not None: return ()                                    # only a scene without words stands still
+        if self.frozen is not None or not isinstance(self.shot, Script): return ()  # only a script has words, and one that stands still has none
         self.heard = {k: v for k, v in self.heard.items() if abs(k-t) < .1}
-        before = self.heard.get(max((k for k in self.heard if k <= t), default=None))
-        after = self.heard.get(min((k for k in self.heard if k >= t), default=None))
-        if before is None or before != after:
-            before = self.heard[t] = getattr(self.shot.frame(t, still=True)[0], "titles", ())
-        return before
+        if t not in self.heard: self.heard[t] = getattr(self.shot.frame(t, still=True)[0], "titles", ())
+        return self.heard[t]
 
     def within(self, t):
         if self.shot.data.get("cuts"): return self.shot.interval(t)[1:]

@@ -1,5 +1,6 @@
 """Put the shot's steps and targets on the same skeleton as the cast."""
 from functools import partial
+import json
 from math import sin,cos,pi,sqrt
 
 import numpy as np
@@ -8,7 +9,7 @@ from . import movement
 from .act import ALONE, Shown, casting, costume, player
 from .later import Later
 from .once import once
-from .body import SIDE
+from .body import SIDE, sample
 from .locomotion import Pose, cycle_seconds, plan_route, travelled
 from .portrait import mouth_at
 from .sculpt import norm,rotate
@@ -115,6 +116,12 @@ def later(past,call):
     """Write somebody down. call is a function, None for his past, the time and what else it takes."""
     if past is ALONE: past = Shown(call=call,duration=call[2]),None
     return Later((call[0],past,*call[2:]),person=True)
+
+
+def tall(opts,seed):
+    """The settings of a person with the height of the body that is walking, for whoever counts the steps without it."""
+    if not opts.keys()&{"who","physique"}: return opts
+    return dict(opts,height=sample(json.loads(casting(opts,seed)[0]))[0]["height"]*.01)
 
 
 def built(past,t,*args,still=False,**fields):

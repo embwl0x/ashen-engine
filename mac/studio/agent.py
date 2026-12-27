@@ -384,7 +384,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
             from . import sides
             if params.get("kind") == "person" or not (Path(what).expanduser()/"film.json").is_file() and sides.given(Path(what).expanduser()):
                 from .figures import advance
-                return advance(what, params.get("set"), None, params.get("height"), way)
+                return advance(what, params.get("set"), None, params.get("height"), way, params.get("near"))
             if way == "cli": return films.advance(what if "/" in what else "./"+what, way=way)
         if not what: raise Problem("picture", "Pass a picture, a model file such as robot.glb, or the name of one that is here")
         from . import models

@@ -64,6 +64,10 @@ def called(how):
     return mark
 
 
+class Felt(BaseException):
+    """Ends a look at a shot that only asks what wind a figure feels."""
+
+
 class Stage:
     def __init__(self, t, duration):
         self.t = t
@@ -80,6 +84,7 @@ class Stage:
         self.aimed = None                               # the camera the first town or crowd was cut for
         self.recording = False
         self.past = lambda name: ALONE                  # where somebody of this name is found at other moments. None: nobody looks at clothes
+        self.airs = self.sought = None                  # what tells the wind a figure of some name feels at any time, and the one a look at the shot is for
         self.sharp = None                               # who the camera keeps sharp, by name
         self.camera((0, -6, 2))
         self.opening = self.view
@@ -481,7 +486,7 @@ class Stage:
         For animals give rig="dog", rig=dict(like="dog",kg=26) or your own segments. Try describe rig dog and do=["trot"].
         Write a deed with beats at seconds, hand_l and foot_r in world metres, feel for the face and thing for a named prop.
         Give head=45 or head=dict(like=45,wish=dict(jaw=1.5)) to use a measured head with the same speech keys."""
-        from .person import acting, built, later, rig
+        from .person import acting, built, later, rig, tall
         from .schema import PERSON, SEED, validate, check_performance, Problem
         settings = {k: v.item() if isinstance(v, np.generic) else v for k,v in settings.items()}
         for key in ("gaze", "mouth", "left_wrist", "right_wrist", "left_fingers", "right_fingers",
@@ -520,7 +525,7 @@ class Stage:
             ground = (obj.mesh,obj.position,obj.transform)
         key = name or self.unnamed()
         if self.recording:
-            self.data["objects"][key] = dict(shape="person", position=pos, rotation=(0,0,heading), person=settings)
+            self.data["objects"][key] = dict(shape="person", position=pos, rotation=(0,0,heading), person=tall(settings,seed))
         wind = getattr(self.scene,"wind",(0,0))
         model = later(self.past(key),(partial(built,ground=ground,position=pos,rotation=rotate(z=heading),wind=wind),None,self.t,seed,color,settings,holds,wind))
         one = self.add(model, "#ffffff", pos, rot=(0,0,heading), name=name, shadow=shadow, tag=tag)
@@ -530,6 +535,12 @@ class Stage:
     def breeze(self, heading, scale):
         """The wind in the frame of something that is turned."""
         wind = getattr(self.scene,"wind",(0,0)); return (rotate(z=heading).T @ [*wind,0.])/np.mean(scale) if any(wind) else None
+
+    def _air(self, key, heading, scale):
+        """The wind as a figure feels it, and what tells it for any time, as in `Shot.air`."""
+        wind = self.breeze(heading, scale)
+        if self.sought == key: raise Felt(wind)
+        return (None, None) if self.sought else (wind, self.airs(key, wind) if self.airs and wind is not None else None)
 
     def bring(self, figure, pos=(0,0,0), do=(), *, pose=None, life=1, lit=False, heading=0, scale=1,
               coarse=False, name=None, shadow=True, tag=0):
@@ -543,7 +554,7 @@ class Stage:
             key = name or self.unnamed()
             self.data["objects"][key] = dict(shape="figure", position=pos, rotation=(0,0,heading), scale=scale, do=do, pose=pose)
             self.figures[key] = figure
-        mesh = figure.mesh(pose, self.t, life, lit, do, coarse, wind=self.breeze(heading, scale))
+        wind, carry = self._air(name or self.unnamed(), heading, scale); mesh = figure.mesh(pose, self.t, life, lit, do, coarse, wind=wind, carry=carry)
         instance = self.add(mesh, "#ffffff", pos, scale, (0,0,heading), name=name, shadow=shadow, tag=tag)
         instance.joints = {k: instance.transform @ p+instance.position for k,p in mesh.joints.items()}
         return instance
@@ -897,7 +908,7 @@ class Script:
         cuts = module.get("CUTS")
         if isinstance(cuts, (list, tuple)) and cuts and all(isinstance(at, (int, float)) for at in cuts):
             self.data["cuts"] = [{"at": float(at), "view": "camera"} for at in sorted(cuts) if 0 < at < self.data["duration"]]
-        self.source, self.flights, self.pieces = self.shader(module), {}, {}
+        self.source, self.flights, self.pieces, self.airs = self.shader(module), {}, {}, {}
 
     def in_film(self, focus):
         """A shot can change even a focus that the camera sets itself."""
@@ -930,6 +941,7 @@ class Script:
     def play(self, stage, t):
         """Run the shot on this stage. Only when a hand has changed something or somebody looks at it from the bench do its
         calls go through a door."""
+        stage.airs = self.air
         hand, look, told = self.data.get("hand"), self.data.get("look"), getattr(stage.meshes, "told", None)
         if not hand and not look and told is None: return self.build(stage, t)
         door = Door(stage, hand or {}, told, look, partial(self.names, stage, t))
@@ -940,11 +952,33 @@ class Script:
             self.seek({n for n in door.left() if not among(n, self.known)}, t)
             self.sites["handed"] = True
 
+    def air(self, key, now):
+        """What tells the wind a figure of the shot feels at any time. The shot is played as far as the figure for each. One that
+        comes later or leaves sooner feels what it did when it was first or last there, or `now` if it is there too briefly to be found."""
+        if key not in self.airs:
+            end = self.data["duration"]
+
+            @lru_cache(maxsize=None)
+            def felt(t):
+                stage = Stage(t, end)
+                stage.sought, stage.past, stage.scene.still = key, lambda name: None, True
+                stage.lenses, stage.pixels = {**self.sites.get("lenses",{}), "still": True}, getattr(self,"piece_detail",None) or 1080
+                try:
+                    with redirect_stdout(sys.stderr): self.play(stage, t)
+                except Felt as air: return np.zeros(3) if air.args[0] is None else air.args[0]
+            def carry(t): return np.eye(3), np.zeros(3)
+            def wind(t):
+                looks = min(t, end), *sorted(np.linspace(0, end, 2+int(end*4)).tolist(), key=lambda at: abs(at-t))
+                return next((air for at in looks if (air := felt(at)) is not None), now)
+            carry.moves, carry.wind = False, wind
+            self.airs[key] = carry
+        return self.airs[key]
+
     def names(self, stage, t):
         """What the calls of the shot put on the stage at this moment is called when no hand has changed anything."""
         if self.plain[0] != t:
             other = Stage(t, self.data["duration"])
-            other.past, other.scene.still = lambda name: None, True
+            other.past, other.scene.still, other.sought = lambda name: None, True, True      # nobody asks what blows on anyone
             other.lenses, other.pixels = {**self.sites.get("lenses",{}), "still":True}, getattr(stage, "pixels", 1080)
             door = Door(other)
             self.build(door, t)

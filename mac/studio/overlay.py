@@ -342,10 +342,9 @@ class Laid:
     def closer(self, near):
         """A place by name, in one picture or in those that see it best, as large as the page allows."""
         if str(near).lower().strip() in ("everything", "all"): return self.everything()
-        spots = self.places(); words = str(near).lower().strip(); stems = {Path(n).stem.lower(): n for n in self.names}; one = next((stems[s] for s in sorted(stems, key=len, reverse=True) if words.startswith(s)), None) or next((n for s, n in stems.items() if len(words.split()[0]) > 1 and s.startswith(words.split()[0])), None) if words else None
+        spots = self.places(); words = str(near).lower().strip(); more = {m: q for m, q in {"face": ("eyes", "chin"), "head": ("hair", "chin"), "brows": ("eyes", "eyes"), "jaw": ("left jaw", "right jaw")}.items() if all(a in spots for a in q)}; stems = {Path(n).stem.lower(): n for n in self.names}; one = next((stems[s] for s in sorted(stems, key=len, reverse=True) if words.startswith(s)), None) or next((n for s, n in stems.items() if len(words.split()[0]) > 1 and s.startswith(words.split()[0])), None) if words and words not in spots and words not in more else None      # `left hand` is a place, also beside a picture called left-90
         place = words[len(Path(one).stem):].strip() if one and words.startswith(Path(one).stem.lower()) else " ".join(words.split()[1:]) if one else words
-        more = {"face": ("eyes", "chin"), "head": ("hair", "chin"), "brows": ("eyes", "eyes"), "jaw": ("left jaw", "right jaw")}
-        if place and place not in spots and place not in more: raise Problem("near", f"Name a picture, a place, or both, such as '{Path(self.names[0]).stem} {next(iter(spots))}'. Places: {', '.join([*spots, *(m for m in more if all(a in spots for a in more[m]))])}")
+        if (place or not one) and place not in spots and place not in more: raise Problem("near", f"Name a picture, a place, or both, such as '{Path(self.names[0]).stem} {next(iter(spots))}'. Places: {', '.join([*spots, *more])}")
         at = lambda n: self.views[n](np.mean([spots[a] for a in more[place]], 0) if place in more else spots[place])
         if one and not place: w, h = self.size[self.names.index(one)]; some = [(one, [int(w/2), int(h/2), int(max(w, h))])]
         else:

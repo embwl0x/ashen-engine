@@ -277,7 +277,7 @@ WHOLE inline float3 natWaterDisplaceEx(float3 p0, float t, float foot, constant 
             }
         } else {
             float r = length(rel);
-            float tau = wk.z<-500.f ? (t+fract(wk.x*.17f+wk.y*.31f)*2.8f - 2.8f*floor((t+fract(wk.x*.17f+wk.y*.31f)*2.8f)/2.8f)) : (t+wk.z);
+            float tau = wk.z<-1e8f ? (t+fract(wk.x*.17f+wk.y*.31f)*2.8f - 2.8f*floor((t+fract(wk.x*.17f+wk.y*.31f)*2.8f)/2.8f)) : (t+wk.z);
             if (tau>0.f && r<22.f) {
                 float front = 1.35f*tau;
                 float env = exp(-pow((r-front*.82f)/(.34f+.22f*tau),2.f))*smoothstep(front+.25f,front-.12f,r)*exp(-tau*.36f)/(1.f+.45f*r+10.f*foot*foot);
