@@ -3695,16 +3695,18 @@ inline float ragged(float3 p, float span) {
 // flat ground, showed its lines and read as weaving.
 inline float joint(float3 p) {
     float3 low = floor(p-.5f);
-    float first = 9.f, second = 9.f;
+    float first = 9.f, second = 9.f, third = 9.f;
     for (int k=0; k<8; ++k) {
         float3 at = low+float3(float(k&1),float((k>>1)&1),float(k>>2));
         uint3 i = uint3(int3(at));
         float3 d = at+.5f+.9f*stoneHash(uint4(i.x+317u*i.y+12582917u*i.z)+uint4(0u,2654435769u,1013904242u,3664627755u)).xyz-p;
         float r = dot(d,d);
+        third = min(third,max(second,r));
         second = min(second,max(first,r));
         first = min(first,r);
     }
-    return .5f*(sqrt(second)-sqrt(first));
+    // Where three or more blocks meet, the joint thins, or the corners gather into dark stars.
+    return .5f*(sqrt(second)-sqrt(first)) + .05f*(1.f-smoothstep(0.f,.3f,sqrt(third)-sqrt(first)));
 }
 inline Matter outcrop(Matter m, float3 p, float span, float3 dye, float area, float radius, float up) {
     float soil = saturate(radius-1.f);
