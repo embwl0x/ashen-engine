@@ -2079,6 +2079,10 @@ WHOLE inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, fl
     }
 #endif
     float snowCover = view.climate.w, rainWet = view.climate.z;
+    bool road = false;                  // citySurface knows how water lies on one. Only its rings are drawn here
+#if ASHEN_CITY
+    road = (int(round(abs(finishIn.z)*128.f))&15)==0;
+#endif
     float4 pr2 = natRow(view, 6);
     float puddleCov = fract(pr2.w)*2.f;
     float2 wWind = view.climate.xy;
@@ -2165,18 +2169,23 @@ WHOLE inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, fl
 #endif
             float wetS = saturate(rainWet*(.22f+.78f*rShelter)*saturate(n.z*.65f+.65f));
             float porousK = saturate((roughness-.18f)*1.4f)*(1.f-metalness);
-            base *= mix(1.f, .44f+.28f*(1.f-porousK), wetS*porousK);
-            roughness = mix(roughness, .11f, .68f*wetS);
-            if (lies>.5f) refl = max(refl, .22f*wetS);
-            if (puddleCov>.01f && n.z>.92f && rShelter>.15f) {
-                float pNoise = .66f*natGrain(float3(p.xy*.24f,5.1f))+.34f*natGrain(float3(p.xy*.85f+13.f,2.7f));
-                float thresh = .63f-.22f*min(puddleCov, 1.35f);
-                float dampRim = smoothstep(thresh-.08f, thresh, pNoise)*smoothstep(.92f,.985f,n.z)*rShelter;
-                float pud = smoothstep(thresh, thresh+.028f, pNoise)*smoothstep(.92f,.985f,n.z)*rShelter;
-                if (dampRim>.01f) base *= (1.f-.26f*dampRim*(1.f-pud));
-                if (pud>.01f) {
-                    float2 rg = rainRate>.01f ? natRainRingsGrad(p.xy, t, foot, rainRate)*1.25f : float2(0.f);
-                    n = normalize(mix(n, normalize(float3(-rg.x, -rg.y, 1.f)), pud*.98f));
+            float pud = road ? 1.f-smoothstep(.03f,.12f,roughness) : 0.f;
+            if (!road) {
+                base *= mix(1.f, .44f+.28f*(1.f-porousK), wetS*porousK);
+                roughness = mix(roughness, .11f, .68f*wetS);
+                if (lies>.5f) refl = max(refl, .22f*wetS);
+                if (puddleCov>.01f && n.z>.92f && rShelter>.15f) {
+                    float pNoise = .66f*natGrain(float3(p.xy*.24f,5.1f))+.34f*natGrain(float3(p.xy*.85f+13.f,2.7f));
+                    float thresh = .63f-.22f*min(puddleCov, 1.35f);
+                    float dampRim = smoothstep(thresh-.08f, thresh, pNoise)*smoothstep(.92f,.985f,n.z)*rShelter;
+                    pud = smoothstep(thresh, thresh+.028f, pNoise)*smoothstep(.92f,.985f,n.z)*rShelter;
+                    if (dampRim>.01f) base *= (1.f-.26f*dampRim*(1.f-pud));
+                }
+            }
+            if (pud>.01f) {
+                float2 rg = rainRate>.01f ? natRainRingsGrad(p.xy, t, foot, rainRate)*1.25f : float2(0.f);
+                n = normalize(mix(n, normalize(float3(-rg.x, -rg.y, 1.f)), pud*.98f));
+                if (!road) {
                     base = mix(base, base*.46f, pud);
                     roughness = mix(roughness, .018f, pud);
                     refl = mix(refl, .91f, pud);

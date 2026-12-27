@@ -1551,11 +1551,18 @@ using namespace metal::raytracing;
 // The geometry index of a hit is the object's place in the draw order. With many copies
 // of a mesh the structure lists objects instead, and that place is the instance index.
 #if ASHEN_COPIES
-typedef instance_acceleration_structure CoreWorld;
+typedef instance_acceleration_structure CoreTree;
 typedef intersection_query<triangle_data,instancing> CoreQuery;
 #else
-typedef primitive_acceleration_structure CoreWorld;
+typedef primitive_acceleration_structure CoreTree;
 typedef intersection_query<triangle_data> CoreQuery;
+#endif
+// A kernel has one search for all its rays. With one for every place that sends some, a kernel with several of them
+// lost a few rays now and then, other ones in every run.
+#if ASHEN_KERNEL
+struct CoreWorld { CoreTree tree; thread CoreQuery *search; };
+#else
+typedef CoreTree CoreWorld;
 #endif
 struct CoreMet { intersection_type type; uint geometry_id, primitive_id; float distance; float2 triangle_barycentric_coord; };
 
@@ -1565,8 +1572,13 @@ inline CoreMet coreMeet(ray r, CoreWorld world) {
     intersection_params how;
     how.assume_geometry_type(geometry_type::triangle);
     how.force_opacity(forced_opacity::opaque);
+#if ASHEN_KERNEL
+    thread CoreQuery &q = *world.search;
+    q.reset(r,world.tree,how);
+#else
     CoreQuery q;
     q.reset(r,world,how);
+#endif
     q.next();
 #if ASHEN_COPIES
     const uint object = q.get_committed_instance_id();
@@ -1806,12 +1818,15 @@ using Layers = texture2d<float,access::read>;
 inline float4 layer(Layers a, uint2 p, uint k=0) { return a.read(p); }
 #endif
 
+#if ASHEN_KERNEL
 kernel void coreIndirect(Layers surface [[texture(0)]],
                          texture2d<float,access::write> incoming [[texture(1)]], CoreShadow shadow [[texture(2)]],
                          Layers face [[texture(3)]], constant uint4 &grid [[buffer(0)]],
-                         constant CoreView &view [[buffer(1)]], CoreWorld world [[buffer(2)]],
+                         constant CoreView &view [[buffer(1)]], CoreTree placed [[buffer(2)]],
                          const device CoreObject *mesh [[buffer(3)]], const device CoreLamp *tree [[buffer(5)]],
                          uint2 cell [[thread_position_in_grid]]) {
+    CoreQuery search;
+    const CoreWorld world = {placed,&search};
     uint2 p = min(cell*grid.z+grid.xy,uint2(view.viewportAndFlags.xy)-1);
     float4 hit = layer(surface,p);
     float3 sum = 0;
@@ -1903,6 +1918,7 @@ kernel void coreIndirect(Layers surface [[texture(0)]],
     }
     incoming.write(float4(min(sum,65504.f),1),cell);
 }
+#endif
 #endif
 
 // Small glowing things are sought by drawing a point on one of them, and big ones are found by
@@ -3025,6 +3041,14 @@ inline float cityRoom(float2 pane, float3 ray, float dice, float shade) {
     return mix(room*(1.35f-.67f*hit.z),.46f+.07f*sin(pane.y*39.f),blind);
 }
 
+// How far a spot of a road lies below what is round it, in millimetres: the ruts wheels have pressed, the gutter the crown
+// drains to, and where it has sunk. Rain fills it from below, so one number says whether a spot is dark, has a film or is a pool.
+inline float roadHollow(float3 q, float rut, float gutter, float level, float px) {
+    float sunk = 15.f*(coreGrain(q*.19f)-.5f)*(1.f-smoothstep(1.f,4.f,px))+7.f*(coreGrain(q*.83f+7.f)-.5f)*(1.f-smoothstep(.2f,.9f,px));
+    float hollow = sunk+3.4f*exp(-9.f*rut*rut)+4.6f*smoothstep(.87f,.99f,gutter);
+    return hollow+2.1f*(coreGrain(q*9.f)-.5f)*(1.f-smoothstep(.02f,.09f,px))-90.f*max(0.f,.9995f-level);
+}
+
 WHOLE inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, float3 v,
                         thread float3 &base, thread float3 &aglow, thread float &rough, thread float &crease,
                         thread float3 &coat) {
@@ -3186,17 +3210,20 @@ WHOLE inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n
             rough = .85f;
         } else base *= (.77f+.5f*grain+.24f*patch)*tracks;
         base = mix(base,a<.52f && b>13.f ? float3(.8f,.45f,.09f) : float3(.63f,.62f,.55f),saturate(mark)*wear*(1.f-smoothstep(.3f,1.8f,px)));
-        if (wet) {
-            base *= .59f;
-            rough = (.108f+.12f*patch+.086f*grain)*(ASHEN_TRACE ? .41f : 1.f);
-            if (ASHEN_SOLAR && !ASHEN_TRACE) {
-                // Wheel ruts and gutter lows hold water after the crown has drained.
-                float rut = exp(-8.f*abs(track-.81f));
-                float gutter = seed<0.f ? abs(in.finish.y) : a/8.f;
-                float damp = .38f*patch+.19f*grain+.26f*coreGrain(q*float3(.96f,.37f,1.f))+.2f*rut+.22f*smoothstep(.78f,.98f,gutter);
-                rough = mix(.35f,.048f,smoothstep(.47f,.73f,damp));
-                coat.y = smoothstep(.35f,.56f,damp);
-            }
+        float rain = view.climate.z>0.f ? view.climate.z : wet ? .9f : 0.f;
+        if (rain>0.f) {
+            // Damp asphalt is dark, and as rough as ever. A film rounds its grain off, so lamps and signs draw long streaks,
+            // and where water stands over the grain it is still.
+            float deep = roadHollow(q,track-.81f,seed<0.f ? abs(in.finish.y) : a/8.f,n.z,px)-11.6f+7.4f*rain;
+            float stones = (coreGrain(q*34.f)-.5f)*(1.f-smoothstep(.006f,.03f,px))+.6f*(coreGrain(q*5.3f)-.5f)*(1.f-smoothstep(.05f,.2f,px));
+            deep += 1.8f*stones;
+            float damp = saturate(rain*2.4f+.09f*deep), film = damp*saturate(rain*1.6f)*mix(.4f*rain,1.f,smoothstep(-9.f,-1.5f,deep)), pool = smoothstep(-.4f,1.6f+2.f*px,deep);
+            base *= mix(1.f,.52f,damp)*mix(1.f,.7f,pool)*(1.f+1.1f*stones);
+            rough = mix(mix(.82f,.27f+.15f*stones,film),.03f,pool);
+            // Water mirrors little from above and nearly all at a slant. Between rough stones much of it is lost.
+            float nv = saturate(dot(n,v)), much = .02f+.98f*pow(1.f-nv,5.f);
+            coat.y = max(pool,film*(.55f+.9f*stones));
+            coat.z = 1.f+saturate(much/coreCoat(1.f,nv))*coat.y;
         }
         if (snow) base = mix(base,float3(.59f,.62f,.66f),smoothstep(.51f,.89f,.50f*patch+.18f*grain+.38f*smoothstep(.12f,.76f,abs(track-.81f))+.48f*step(7.45f,a)));
         float2 pool = float2(a-6.7f,b-pitch/3.f);
@@ -3794,6 +3821,7 @@ fragment void leafDepth(CoreVaryings in [[stage_in]]) {
     if (in.finish.z < .19f && cutLeaf(in.finish,fwidth(in.finish.xy)) <= 0.f) discard_fragment();
 }
 #endif
+#if !ASHEN_KERNEL                                                // a kernel holds its rays another way and has no use for this
 fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
                             constant CoreView &view [[buffer(1)]],
                             CoreShadow shadow [[texture(0)]],
@@ -3994,6 +4022,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     metalness = 0.f;
     float3 topcoat = 0;
     citySurface(in,view,n,v,base,aglow,roughness,crease,topcoat);
+    if (topcoat.z>=1.f) { in.reflection = topcoat.z-1.f; topcoat.z = 0.f; }      // a wet road says how much it mirrors
     int recipeID = (in.masonry>>7)&31;
     if (recipeID==31) {
         float3 water = in.local*float3(1.2f,6.f,1.f)+view.zenithAndTime.w*.43f;
@@ -4096,7 +4125,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
                 in.reflection *= pool;
                 roughness = mix(.82f,.12f,pool);
                 topcoat.y = pool;
-            } else if (part==0) in.reflection *= saturate(view.climate.z*1.3f);
+            }
         } else if (years>0.f && part!=13 && part!=7) {
             float drip = coreGrain(q*float3(1.7f,1.7f,.32f)+1.4f*patch+.28f*grit);
             float vine = smoothstep(.86f,1.06f,drip+.24f*patch+.19f*grit+.28f*rooted);
@@ -4221,7 +4250,8 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     NAT_SURFACE
 #if ASHEN_CITY
     // Pavements, steps and sills drain to the gutter. They shine, but water stands only on roads and roofs.
-    if (int part = in.masonry&15; part!=0 && part!=7) in.reflection = min(in.reflection,.24f);
+    const bool road = (in.masonry&15)==0;
+    if (!road && (in.masonry&15)!=7) in.reflection = min(in.reflection,.24f);
 #endif
     // ASHEN_MATERIAL
 #if ASHEN_SHINING
@@ -4307,8 +4337,15 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #if ASHEN_CITY && ASHEN_SOLAR
     if ((int(round(in.finish.z*128.f))&31)==0) face = .009f;
 #endif
-    const float wide = min(1.f,max(roughness*roughness*roughness*roughness,2e-5f)+min(.18f,2.f*variance));
+    float wide = min(1.f,max(roughness*roughness*roughness*roughness,2e-5f)+min(.18f,2.f*variance));
+#if ASHEN_CITY
+    // The mirrored view shows the lamps and walls already.
+    const bool shown = pool && road;
+    if (shown) wide = 1.f;
+    const float3 mirrored = shown ? float3(0) : coreMirrored(face,roughness,saturate(abs(dot(n,v))));
+#else
     const float3 mirrored = coreMirrored(face,roughness,saturate(abs(dot(n,v))));
+#endif
     const float share_ = figure ? 0.f : metalness;
     float3 around = float3(0);
     float3 radiance = view.sunlightAndAmbient.w*sky*base*crease
@@ -4653,11 +4690,24 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             // Pre-filter across the streak. Integrate along it without rolling dice per pixel.
             constexpr sampler streak(filter::linear, mip_filter::linear, address::clamp_to_edge);
             float width = roughness*roughness*.028f;
+            int reach = 6;
+#if ASHEN_CITY
+            // A wet road smears a light towards whoever looks, over all the slants its grain has, most of it near the middle.
+            if (road) { width = roughness*roughness*.16f; reach = 12; }
+#endif
             float lod = max(.65f,log2(width*float(mirror.get_height())*1.24f+1.f));
             float weight = 0;
-            for (int k=-6;k<=6;++k) {
+            for (int k=-reach;k<=reach;++k) {
                 float w = 7.f-abs(float(k));
+#if ASHEN_CITY
+                if (road) w = 1.f/(6.f+float(k*k));
+                float3 seen = mirror.sample(streak,uv+float2(0,width*float(k)),level(lod)).rgb;
+                // A lamp is far brighter than a picture can show it, and only a streak that spreads it thin tells.
+                if (road) seen *= 1.f+saturate(roughness*6.f-.4f)*2.2f*clamp(max3(seen.r,seen.g,seen.b)-.6f,0.f,6.f);
+                reflected += w*seen;
+#else
                 reflected += w*mirror.sample(streak,uv+float2(0,width*float(k)),level(lod)).rgb;
+#endif
                 weight += w;
             }
             reflected /= weight;
@@ -4677,16 +4727,24 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         float grazing = 1.f - abs(dot(n,v));
         float film = in.reflection * (.20f+.79f*grazing*grazing), amount = film;
 #if ASHEN_CITY && ASHEN_SOLAR
-        if (int(round(in.finish.z*128.f))&16) amount *= topcoat.y;
+        if ((in.masonry&16) && !road) amount *= topcoat.y;
 #endif
         if (ASHEN_SOLAR && !water) {
             // The foot meets its image. Blur grows with the gap, not with distance to the camera.
             float4 near = mirror.sample(linearClamp,uv,level(0));
             float contact = 1.f-smoothstep(.006f,.11f,near.a);
+#if ASHEN_CITY
+            contact *= topcoat.y;
+#endif
             reflected = mix(reflected,pow(max(near.rgb,0.f),1.f/2.2f),contact);
             amount = max(mix(amount,film,.48f),.52f*contact);
             rgb *= 1.f-.53f*(1.f-smoothstep(.004f,.033f,near.a));
         }
+#if ASHEN_CITY
+        if (road) // what a road mirrors adds up as light does
+            rgb = pow(mix(pow(max(rgb,0.f),2.2f),pow(max(reflected,0.f),2.2f),amount*clearSky),1.f/2.2f);
+        else
+#endif
         rgb = mix(rgb, reflected, amount*clearSky);
     }
 #endif
@@ -4727,10 +4785,12 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
 #endif
 }
+#endif
 
 // Dust in the air shows the light on its way: beams under a lamp, shafts of sun past
 // a window frame. Each sample looks at one place on the way for every light. The
 // places move along through the exposure and add up to the whole beam.
+#if ASHEN_KERNEL
 kernel void coreAir(
 #if ASHEN_MANY
                     depth2d_ms<float,access::read> depth [[texture(0)]],
@@ -4741,10 +4801,14 @@ kernel void coreAir(
                     CoreShadow shadow [[texture(2)]],
                     constant CoreView &view [[buffer(1)]],
 #if ASHEN_RT
-                    CoreWorld sceneAS [[buffer(2)]], const device CoreObject *mesh [[buffer(3)]],
+                    CoreTree placed [[buffer(2)]], const device CoreObject *mesh [[buffer(3)]],
 #endif
                     uint2 at [[thread_position_in_grid]]) {
     if (at.x >= image.get_width() || at.y >= image.get_height()) return;
+#if ASHEN_RT
+    CoreQuery search;
+    const CoreWorld sceneAS = {placed,&search};
+#endif
     const float thick = .03f*view.room.y;
     const float2 size = view.viewportAndFlags.xy, ndc = (float2(at)+.5f)/size*float2(2.f,-2.f)+float2(-1.f,1.f);
     const int looks = view.shutter.w > 8.f ? 1 : view.shutter.w > 2.f ? 4 : 16;
@@ -4839,6 +4903,7 @@ kernel void coreAir(
     NAT_AIR
     image.write(c,at);
 }
+#endif
 
 #if ASHEN_FILM
 // A film lights each moment once, with one point in each pixel. Every point knows where its surface goes next, so it

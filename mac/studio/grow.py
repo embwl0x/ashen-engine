@@ -7,6 +7,7 @@ from functools import lru_cache, partial
 import numpy as np
 
 from .crew import every, once
+from .once import lasting
 from .later import Later
 from .sculpt import Figure, norm, pigment, triangle_count, xyz
 from .world import settle
@@ -151,6 +152,7 @@ def growing(mesh, age):
     return settle(m)
 
 
+@lasting
 def grown(rule):
     """A plant from what kind it is, as text, and its seed."""
     key,seed = rule
@@ -688,6 +690,7 @@ def soiled(layer,weather):
     return Surface(layer.get("color","#ffffff"),made=layer.get("made","earth"),top="snow" if weather["snow"] else None)
 
 
+@lasting
 def surface(m,turn,place,layer,eye,detail,weather,water,sun,seed):
     """Split the nearest faces again. Keep the pitch of the relief fixed in world space."""
     farm = "fields" in layer
@@ -941,9 +944,8 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None):
                 extras.append(water)
             if name in explicit: continue
             route = cache.setdefault("route",(tuple(eye),))
-            for i,kind in enumerate(o.mesh.plants):
-                if not kind: continue
-                for group in map(copy,o.mesh.grove(i,route)):
+            for i,groups in enumerate(o.mesh.grove(route)):
+                for group in map(copy,groups):
                     group.owner,group.part = name,"forest" if not i else f"underfoot.{i-1}"
                     if o.position.any() or not np.array_equal(o.transform,np.eye(3)):
                         group.records = group.records.copy()
@@ -1162,6 +1164,7 @@ def reduced(points, indices, want):
     return order
 
 
+@lasting
 def stand(rule):
     """4**k plants round one foot, each the few triangles it has from afar, for where a plant is only some dots high."""
     from .swarm import turns

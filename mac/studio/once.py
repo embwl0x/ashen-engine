@@ -33,10 +33,13 @@ from time import perf_counter
 from types import FunctionType, ModuleType
 from weakref import WeakValueDictionary
 
+import numpy as np
+
 from . import wire
 from .machine import memory
 
 OURS = (os.path.dirname(os.path.dirname(os.path.abspath(__file__)))+os.sep, sys.base_prefix, sys.prefix)
+STORE = Path(__file__).resolve().parents[2]/".build"/"once"        # where lasting() results lie from one command to the next
 LIES = Path(tempfile.gettempdir(), f"ashen-once-{os.getuid()}")
 folder = guard = None                        # where the files lie, and the open file whose bytes stand for what is being made
 filing = False                               # whether others are at work who may want what is made here
@@ -46,6 +49,34 @@ known = {}                                   # id of each kept value: how its na
 trunks = []                                  # see packed()
 walked = set()                               # lists of others that this process went through
 shelf, making, trail = threading.RLock(), WeakValueDictionary(), threading.local()     # a lock is there as long as somebody has it or waits
+
+
+def told():
+    """Which code this is: all of Ashen's own, read as the process begins, and what it calculates with."""
+    out = blake2b(f"{sys.version} {np.__version__}".encode(), digest_size=16)
+    for file in sorted([*STORE.parents[1].glob("mac/studio/**/*.py"), *STORE.parents[1].glob("mac/ashen_core/*.py")]): out.update(file.read_bytes())
+    return out.digest()
+
+
+code = told()
+
+
+def lasting(function):
+    """For a function whose results are wanted by the next command too. They lie in a file by their arguments and by all of
+    Ashen's code, so an edit begins anew. A function that opens a file says so with hangs(stamp, path)."""
+    function.lasts = True
+    return function
+
+
+def stamp(path):
+    with suppress(OSError):
+        s = os.stat(path)
+        return s.st_size, s.st_mtime_ns
+
+
+def stays(key):
+    """Its file for the next command."""
+    return f"{STORE}/{blake2b(key.encode(), digest_size=16, key=code).hexdigest()}"
 
 
 class Kept:
@@ -239,6 +270,15 @@ def made(key, call, tell):
     value, asked = tracked(*call)
     one = Kept(value, perf_counter()-began, asked)
     parts = one.seal()
+    if parts and one.took > .002 and isinstance(key, str) and getattr(call[0], "lasts", False):
+        from .shared import trim
+        with suppress(OSError):
+            STORE.mkdir(parents=True, exist_ok=True)
+            room = min(shutil.disk_usage(STORE).free/16, 2e9)
+            if one.size*8 < room:
+                put(stays(key), parts)
+                trim(STORE, room)
+                return fetched(key, call) or one
     return parts and filing and tell and file(key, one, parts) and fetched(key, call) or one
 
 
@@ -246,7 +286,7 @@ def file(key, one, parts):
     """Put it where others find it, if that is quicker for them than to make it."""
     global room
     if not isinstance(key, str) or one.took <= least or one.size*8 > shutil.disk_usage(folder).free: return False
-    try: put(key, parts)
+    try: put(f"{folder}/{key}", parts)
     except OSError: return False
     room += one.size
     if room > limit()/8:
@@ -262,12 +302,12 @@ def file(key, one, parts):
     return True
 
 
-def put(key, parts):
+def put(path, parts):
     """All of it lies there or nothing."""
-    part = f"{folder}/{key}.{os.getpid()}"
+    part = f"{path}.{os.getpid()}"
     try:
         wire.lay(*parts, lambda size: wire.whole(part))
-        os.replace(part, f"{folder}/{key}")
+        os.replace(part, path)
     except BaseException:
         with suppress(OSError): os.unlink(part)
         raise
@@ -275,15 +315,18 @@ def put(key, parts):
 
 def fetched(key, call):
     """What another process made, if it is right here too."""
-    if not folder or not isinstance(key, str): return None
-    with suppress(FileNotFoundError), open(f"{folder}/{key}", "rb") as f:
+    if not isinstance(key, str): return None
+    lasts = call and getattr(call[0], "lasts", False)
+    if not folder and not lasts: return None
+    with suppress(*((Exception,) if lasts else (FileNotFoundError,))), open(stays(key) if lasts else f"{folder}/{key}", "rb") as f:
         one = Kept(*wire.read(f.fileno()), call)
         one.size = os.fstat(f.fileno()).st_size
+        if lasts: os.utime(f.fileno())                           # what is used stays longest
         if fits(one.asked): return one
 
 
 def here(key):
-    return key in kept or folder and isinstance(key, str) and os.path.exists(f"{folder}/{key}")
+    return key in kept or isinstance(key, str) and (folder and os.path.exists(f"{folder}/{key}") or os.path.exists(stays(key)))
 
 
 def offered(call):
@@ -449,7 +492,7 @@ def leave(key, function, args):
     """Make a piece that nobody wants twice, for whoever asked to pick up."""
     with alone(key, False) as free:
         if not free or here(key): return
-        put(key, wire.words(tracked(function, *args)))
+        put(f"{folder}/{key}", wire.words(tracked(function, *args)))
 
 
 def begin(key, function, args):

@@ -1022,6 +1022,7 @@ class Renderer:
             size = (max(1, self.width // 2), max(1, self.height // 2))
             texture = self._keep(self.ctx.texture(size, 4, dtype=self._scene_dtype))
             texture.repeat_x = texture.repeat_y = False
+            texture.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
             depth = self._keep(self.ctx.depth_renderbuffer(size))
             self._mirror = texture, self._keep(self.ctx.framebuffer([texture], depth))
         return self._mirror
@@ -2072,6 +2073,7 @@ class Renderer:
             texture, target = self._mirror_target()
             draw_view(target, texture.size, reflected, self.dummy, ~light)
             shine(target, texture.size, reflected, self.dummy)
+            texture.build_mipmaps()
             mirrored = texture
         # The screen-space passes find what opaque metal and mirrors show. Glass always looks at the picture without it.
         glass, shiny = geometry.glass, geometry.shiny & (not self._screen)

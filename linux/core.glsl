@@ -1061,7 +1061,15 @@ float cityRoom(vec2 pane, vec3 ray, float dice, float shade) {
     return mix(room*(1.35-.67*hit.z), .46+.07*sin(pane.y*39.0), blind);
 }
 
-void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float rough, inout float crease) {
+// How far a spot of a road lies below what is round it, in millimetres: the ruts wheels have pressed, the gutter the crown
+// drains to, and where it has sunk. Rain fills it from below, so one number says whether a spot is dark, has a film or is a pool.
+float roadHollow(vec3 q, float rut, float gutter, float level, float px) {
+    float sunk = 15.0*(coreGrain(q*.19)-.5)*(1.0-smoothstep(1.0,4.0,px))+7.0*(coreGrain(q*.83+7.0)-.5)*(1.0-smoothstep(.2,.9,px));
+    float hollow = sunk+3.4*exp(-9.0*rut*rut)+4.6*smoothstep(.87,.99,gutter);
+    return hollow+2.1*(coreGrain(q*9.0)-.5)*(1.0-smoothstep(.02,.09,px))-90.0*max(0.0,.9995-level);
+}
+
+void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float rough, inout float crease, inout float mirrors) {
     const int ROAD = 0, WALK = 1, FACE = 3, LAID = 4, COURSE = 5, TRIM = 6, ROOF = 7;
     const int LAMP = 8, SIGN = 9, AWNING = 10, SIGNAL = 11, DOOR = 12, VEHICLE = 13;
     vec3 q = vLocal;
@@ -1203,9 +1211,20 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
             rough = .85;
         } else base *= (.77+.5*grain+.24*mottle)*tracks;
         base = mix(base, a < .52 && b > 13.0 ? vec3(.8, .45, .09) : vec3(.63, .62, .55), saturate(mark)*wear*(1.0-smoothstep(.3, 1.8, px)));
-        if (wet) {
-            base *= .59;
-            rough = .108 + .12*mottle + .086*grain;
+        float rain = view.climate.z>0.0 ? view.climate.z : wet ? .9 : 0.0;
+        if (rain>0.0) {
+            // Damp asphalt is dark, and as rough as ever. A film rounds its grain off, so lamps and signs draw long streaks,
+            // and where water stands over the grain it is still.
+            float deep = roadHollow(q,(seed<0.0 ? abs(abs(seed*vFinish.y)+.5*seed) : track)-.81,seed<0.0 ? abs(vFinish.y) : a/8.0,n.z,px)-11.6+7.4*rain;
+            float stones = (coreGrain(q*34.0)-.5)*(1.0-smoothstep(.006,.03,px))+.6*(coreGrain(q*5.3)-.5)*(1.0-smoothstep(.05,.2,px));
+            deep += 1.8*stones;
+            float damp = saturate(rain*2.4+.09*deep), film = damp*saturate(rain*1.6)*mix(.4*rain,1.0,smoothstep(-9.0,-1.5,deep)), pool = smoothstep(-.4,1.6+2.0*px,deep);
+            base *= mix(1.0,.52,damp)*mix(1.0,.7,pool)*(1.0+1.1*stones);
+            rough = mix(mix(.82,.27+.15*stones,film),.03,pool);
+            // Water mirrors little from above and nearly all at a slant. Between rough stones much of it is lost.
+            float nv = saturate(dot(n,v)), much = .02+.98*pow(1.0-nv,5.0);
+            mirrors = max(pool,film*(.55+.9*stones));
+            mirrors *= saturate(much/(.20+.79*pow(1.0-nv,2.0)));
         }
         if (snow) base = mix(base, vec3(.59, .62, .66), smoothstep(.51, .89, .50*mottle+.18*grain+.38*smoothstep(.12, .76, abs(track-.81))+.48*step(7.45, a)));
         return;
@@ -1454,7 +1473,9 @@ void main() {
     vec3 climate = vec3(view.daylight.yw,view.climate.w);
 #if ASHEN_CITY
     metalness = 0.0;
-    citySurface(n, v, base, aglow, roughness, crease);
+    float mirrors = vReflection;
+    citySurface(n, v, base, aglow, roughness, crease, mirrors);
+    bool road = (int(round(vFinish.z*128.0)) & 15) == 0;
     int masonry = int(round(abs(vData.w)*128.0));
     int id = (masonry>>7)&31;
     if (id>0 && id<30 && (masonry&15)!=3 && footprint<.14) {
@@ -1497,11 +1518,17 @@ void main() {
 #endif
 #if ASHEN_NATURE
     float natFoam = 0.0, natCrest = 0.0, natRefl = vReflection; bool natOcean = false;
+#if ASHEN_CITY
+    natRefl = mirrors;
+#endif
     natureSurface(p, p, v, px, py, footprint, vData, vFinish, figure, smoke, transmission, mirrorMode, vLies,
                   n, base, roughness, metalness, natRefl, unlit, natFoam, natCrest, natOcean);
     pool = pool || (mirrorMode > 0.0 && natRefl > 0.0 && vLies > .5);
 #else
     float natRefl = vReflection;
+#if ASHEN_CITY
+    natRefl = mirrors;
+#endif
 #endif
     // ASHEN_MATERIAL
     // Light adds to the picture, so a share of it is simply less of it. No pixel is dropped.
@@ -1564,6 +1591,9 @@ void main() {
 #endif
     float wide = min(1.0, max(roughness * roughness * roughness * roughness, 2e-5) + min(.18, 2.0 * variance));
     vec3 mirrored = coreMirrored(face, roughness, saturate(abs(dot(n, v))));
+#if ASHEN_CITY
+    if (road && pool) { wide = 1.0; mirrored = vec3(0.0); } // the mirrored view shows the lamps and walls already
+#endif
     vec3 around = surroundings * crease;
 #if ASHEN_PAINT
     float share_ = 1.0;
@@ -1751,6 +1781,19 @@ void main() {
             if (natOcean) naturePlanarReflect(p, reflect(-v, up), gl_FragCoord.xy, view.shutter.z, reflected);
 #endif
         }
+#if ASHEN_CITY
+        else if (road) {
+            // A wet road smears a light towards whoever looks, over all the slants its grain has, most of it near the middle.
+            float width = roughness*roughness*.16, weight = 0.0, lod = max(0.0, log2(width*float(textureSize(mirrorMap,0).y)*1.24+1.0));
+            for (int k = -12; k <= 12; ++k) {
+                float w = 1.0/(6.0+float(k*k));
+                vec3 seen = textureLod(mirrorMap, clamp(uv+vec2(0.0,width*float(k)), vec2(.002), vec2(.998)), lod).rgb;
+                reflected += w*seen*(1.0+saturate(roughness*6.0-.4)*2.2*clamp(max(seen.r,max(seen.g,seen.b))-.6, 0.0, 6.0));
+                weight += w;
+            }
+            reflected /= weight;
+        }
+#endif
         else {
             // A wet or polished floor lies still and blurs what it shows, more so along the view.
             int taps = view.shutter.w > 8.0 ? 6 : view.shutter.w > 2.0 ? 12 : 32;
@@ -1770,10 +1813,17 @@ void main() {
         if (view.daylight.x>0. && !water) {
             vec4 close = textureLod(mirrorMap,uv,0.);
             float contact = 1.-smoothstep(.006,.11,close.a);
+#if ASHEN_CITY
+            if (road) contact *= saturate(mirrorWeight*2.0);
+#endif
             reflected = mix(reflected,coreGamma(close.rgb),contact);
             mirrorWeight = max(mirrorWeight,.52*contact);
             rgb *= 1.-.53*(1.-smoothstep(.004,.033,close.a));
         }
+#if ASHEN_CITY
+        if (road) rgb = coreGamma(mix(coreLinear(rgb), coreLinear(reflected), mirrorWeight)); // what a road mirrors adds up as light does
+        else
+#endif
         rgb = mix(rgb, reflected, mirrorWeight);
     }
     float mark = 0.0; // a mask the finishing hook can read, with clean edges

@@ -407,6 +407,10 @@ class Stage:
         """Triangles from XYZ vertices in metres and zero-based index triples, front counterclockwise. Then the arguments of s.add after shape."""
         return self.add(triangles(vertices, faces), *args, **kwargs)
 
+    def _wares(self):
+        """What a shop could sell or a wall carry: every object so far with its colour."""
+        return tuple((k,m,o.material.color) for (k,m),o in zip(self.meshes.items(),self.scene.objects))
+
     def fresh(self, name, parts):
         """A name none of these parts has yet. The second of its kind is robot-2."""
         plain, k = name, 1
@@ -667,7 +671,7 @@ class Stage:
         lens = view(getattr(self,"lenses",{}),look.get("name") or len(self.meshes),rotate(*look.get("rot",())).T@np.subtract(self.view.eye,pos),self.view.fov,pixels)
         if hasattr(self.scene,"world"):
             style = {"hour":int(self.scene.world["hour"]),**(dict(like=style) if isinstance(style,str) else style)}
-        mesh = tower(height,width,depth,style,color,seed,tuple(self.meshes.items()),sign,stack,lens)
+        mesh = tower(height,width,depth,style,color,seed,self._wares(),sign,stack,lens)
         host = self.add(mesh,pos=pos,**look)
         first = len(self.scene.objects)
         hang(self.scene,host,self.t,next(reversed(self.meshes)))
@@ -696,6 +700,7 @@ class Stage:
         Try town="neon" after s.world(hour=19,wet=1). Change density, trade, climate, wealth, above, technology, law and years.
         People and traffic are shares of what is usual: 0 for nobody, 2 for twice as many.
         Try rooms=[["tea","books"],"flat"] in town. For a shop of your own put {"name":"MASKS","goods":[["mask","wall"],["mask","shelf"]]} among them. Describe room masks, ware mask or laid shelf.
+        Homes, closed shops and other trades live between yours. Add only=True to the town for nothing but yours.
         Grade is the rise per metre of road out of town. Try .08. Give rooms from the street up or describe room workshop.
         Ground defaults to the last land. Give its name, the mesh or a function of x and y.
         Describe town harbour to copy the row, object city for fields and flow cart for traffic.
@@ -728,7 +733,7 @@ class Stage:
         self.local.update(change)
         state = self._resolve() if change else self.world()
         mesh = city(size,height,seed,traffic,wet,snow,square,blocks,town,ground,
-                    tuple(self.meshes.items()) if town or blocks else (),lens,state)
+                    self._wares() if town or blocks else (),lens,state)
         if mesh.land: one.mesh = self.meshes[key] = mesh.land
         host = self.add(mesh,pos=pos,name=name,tag=tag)
         first = len(self.scene.objects)

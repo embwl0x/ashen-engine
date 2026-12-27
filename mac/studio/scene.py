@@ -498,7 +498,7 @@ class Shot:
                         offset = turn @ np.subtract(site.get("position",[0]*3),item.get("position",[0]*3))
                         matrix = turn @ rotate(*site.get("rotation",()))*np.asarray(site.get("scale",1))
                         opts["ground"] = self.meshes[ground],tuple(offset),tuple(matrix.ravel()),site.get("shape")=="terrain"
-                    opts["models"] = tuple(self.meshes.items())
+                    opts["models"] = tuple((k,m,data["materials"].get(data["objects"].get(k,{}).get("material"),{}).get("color","#ffffff")) for k,m in self.meshes.items())
                     if make is city:
                         keys = {k:v for k,v in data.get("tracks",{}).items() if k.startswith(("world.","light."))}
                         opts["state"] = pose(dict(data,tracks=keys),0,weather=True).get("state")
@@ -705,7 +705,7 @@ class Shot:
                 if lens!=opts["lens"] or town!=opts.get("town") or p.get("state")!=opts["state"]:
                     opts.update(lens=lens,town=town,state=p.get("state"))
                     mesh = self.meshes[key] = city(**opts)
-                    if mesh.land: self.meshes[terrain(town,dict(opts["models"]))] = mesh.land
+                    if mesh.land: self.meshes[terrain(town,{k:m for k,m,_ in opts["models"]})] = mesh.land
         shaped, modeled, shown, groups = {}, {}, {}, []
         actors,props = {},{}
         for name in self.deeds:
