@@ -2,16 +2,16 @@
 
 [Agent workflow](AGENTS.md) · [Shot reference](STUDIO.md) · [Characters](CHARACTERS.md)
 
-Give Ashen a drawing or photo. Everything runs on the Mac. Nothing is uploaded and no other model is used.
+Use the local path to a drawing or photo. Mac and Linux OpenGL can build a place. Making a moving figure from pictures needs a Mac.
 
 | The picture shows | It becomes | Try |
 | --- | --- | --- |
-| A whole scene | [A place](#a-whole-picture-as-a-place) the camera flies through, with the people in it alive | `./run.sh agent bring citadel` |
-| Many pictures, for one video | [A film](FILMS.md#make-a-video-from-a-folder-of-pictures) with every picture as a shot | `./run.sh agent film FOLDER` |
-| One figure on a plain backdrop | A solid figure that walks, waves and dances, as described below | `./run.sh agent bring fox` |
-| The same person from several sides | [A figure that matches every picture](#a-person-from-several-pictures) and moves | `./run.sh agent bring FOLDER` |
+| A whole scene | [A place](#a-whole-picture-as-a-place) the camera flies through, with the people in it alive | `./run.sh agent bring PICTURE --kind place` |
+| Many pictures, for one video | [A film](FILMS.md#make-a-video-from-a-folder-of-pictures) with up to 200 pictures | `./run.sh agent film FOLDER` |
+| One figure on a plain backdrop | A solid figure that walks, waves and dances, as described below | `./run.sh agent bring PICTURE` |
+| The same person from several sides | [One jointed figure](#a-person-from-several-pictures) and moves | `./run.sh agent bring FOLDER` |
 
-The engine chooses by looking at the backdrop. Add `--kind place` or `--kind person` to choose yourself.
+For one picture, Ashen looks at the backdrop. Choose explicitly with `--kind place`, `person`, `animal` or `thing`. For a flat print or screen use [s.picture](STUDIO.md#letters-and-pictures).
 
 For a person who holds up in a close-up from every side, use [several pictures](#a-person-from-several-pictures). With one picture, [shape a sculpture after it](SCULPTING.md#make-it-look-like-a-picture) instead. That takes the face and the [whole figure](SCULPTING.md#the-whole-figure). For a finished 3D model, [bring in its file](MODELS.md).
 
@@ -21,7 +21,7 @@ For a person who holds up in a close-up from every side, use [several pictures](
 ./run.sh agent bring PICTURE
 ```
 
-Every run answers with the same fields. Look at the picture in `look`, do what `do` says, then run `next`. Stop when `ready` is true.
+On Mac open `look`, follow `do` and check the corrections in `next`. Once `ready` is true, `next` films the example. For the user’s shot [place the figure](#use-it-in-a-scene) and [check the movie](STUDIO.md#verify-a-take).
 
 | Field | What it holds |
 | --- | --- |
@@ -111,13 +111,21 @@ The engine sees one side. The front and a turned view follow the picture closely
 
 ## A person from several pictures
 
+On Mac put views of one person in a folder without `film.json`. Name them by side. A folder without side names can start a film. Ask for a figure explicitly.
+
 ```bash
-./run.sh agent bring FOLDER
+./run.sh agent bring FOLDER --kind person
 ```
 
-Put pictures of one person or character from different sides in a folder and pass the folder. Ashen works out the shape, wears your pictures on it and gives it joints. From each side you photographed or drew, it looks like that picture. The figure is one solid thing in one coat of color, so nothing jumps or changes as a camera goes round it. A person gets a real face in the round, with its nose, cheeks and jaw fitted to all your pictures at once. A set of eight takes about a minute and a half on an M5 Max. Thirty with close pictures of the head take up to five minutes, and about six with views drawn over.
+Use 4 to 40 pictures, excluding redraws. Start with eight. Keep feet apart, arms out at 45 degrees and palms forward on a plain backdrop. Match the pose and clothing in every view. Add close views of the head from the front, halfway round and beside.
 
-The sheet in `look` shows your pictures, the figure from the same sides under them, the head large under its close pictures, the arms raised as seen from all round, and the figure in motion.
+| Change | Add to the command |
+| --- | --- |
+| Height in metres | `--height 1.75` |
+| Correct a side in degrees | `--set '{"back.jpg":180}'`. Use negative angles for the left. |
+| Leave out a view | `--set '{"back.jpg":null}'`. Give its angle to restore it. |
+
+Check the angles on `look`. Compare the head, raised arms and moving figure with the originals.
 
 Name each picture by its side, in degrees.
 
@@ -137,7 +145,7 @@ Name each picture by its side, in degrees.
 
 ### See where it differs from your pictures
 
-Every answer lays the figure over your own pictures, drawn from the exact camera each one was taken with.
+Use the fitted camera for each picture to compare the outlines.
 
 | Field | What it tells |
 | --- | --- |
@@ -154,7 +162,7 @@ Look at any place yourself with `./run.sh agent bring FOLDER --near 'front-0 jaw
 | The figure before, its shape before | What your last change did, from the very same camera |
 | Which picture painted it | Which of your pictures to draw again or leave out. `painted` holds the same as numbers. |
 
-A figure can look right as a whole and still have a cuff in the wrong place. `--near everything` puts every part of the body beside every picture that shows it, on one sheet, the least alike first. Look through it before you call a figure done.
+Use `./run.sh agent bring FOLDER --near everything` to compare parts, least alike first. Follow `parts[].closer` for up to 12 details. After `--near`, `next` returns to the main sheet. Run `next` there to film the figure.
 
 ### Look right from every side
 
@@ -176,13 +184,13 @@ Where many pictures meet, no two agree on every strand and seam. Once the figure
 
 First come two rounds of three views. The second is drawn over the first, so front, sides and back show the same seams. Each view counts only at the heights it was asked for and never on the face.
 
-The last round shows the figure with its arms up, once from ahead and once from behind for each arm. No other picture shows a shoulder and an armpit like that, so without this round they are a soft blur. With it a jacket gets its seams and folds there, and a bare armpit is clean skin beside a whole edge of the shirt. The figure wears these four only as an arm goes up. With the arms down nothing changes, and adding them takes seconds.
+The last round shows the figure with its arms up, once from ahead and once from behind for each arm. No other picture shows a shoulder and an armpit like that, so without this round they are a soft blur. With it a jacket gets its seams and folds there, and a bare armpit is clean skin beside a whole edge of the shirt. The figure wears these four only as an arm goes up. Their contribution fades as the arm lowers.
 
 Leave one out with `null` if you like the figure better without it.
 
 ### Give what they carry a shape of its own
 
-A pouch, a holster, a sword or a radio that hangs on a body swells the hip or the back in the outlines, and the figure wears it like a print. Mark its face in two or three pictures and it becomes a solid thing with sides and edges. The body under it is as slim as it is, and each is painted by the picture that shows it best.
+If a pouch looks flat or swells the hip, mark its face in two or more pictures. The returned command is called `carries`. Use `worn` inside `--set`. Measure on the saved copies in `takes/figures/NAME/around`. Ashen converts them to JPEG and limits the long side to 2048 pixels. Use their names from `sides`.
 
 ```bash
 ./run.sh agent bring FOLDER --set '{"worn": [{"name": "pouch", "deep": 3, "seen": {"right-90.jpg": [[420, 574], [472, 579], [464, 644], [417, 639]], "right-45.jpg": [[327, 575], [362, 578], [349, 640], [318, 636]]}}]}'
@@ -197,32 +205,23 @@ A pouch, a holster, a sword or a radio that hangs on a body swells the hip or th
 
 Mark it in every picture that shows its face, from the front half and from beside at least. The same name again changes a row, and `{"name": "pouch", "seen": null}` takes it away. It moves with the part of the body it hangs on.
 
-| Need | Do |
-| --- | --- |
-| At least | 4 sides. 8 is a good start and 40 the most, views drawn over not counted. |
-| The best stance | Upright, both arms straight and held out at 45 degrees, palms to the front, feet apart, the same in every picture |
-| The best backdrop | Plain and unlike the clothes, with no floor, ring or shadow |
-| A side that was read wrong | `--set '{"back.jpg": 180}'` in degrees, minus for the left. `null` leaves a picture out. |
-| The right size | `--height 1.75` in metres |
-| A picture that does not match the others | Ashen names it in `better`. Have it drawn again with the words given there, or leave it out with `null`. |
-| A folder that became a film | `--kind person` |
+### Check the figure in motion
 
-- An image tool turns people less than it is asked to. Ashen measures the real angle of each picture and shows it on the sheet. Pictures taken or rendered at exactly the named angles are used at those angles. A side view that still shows both eyes is not a full side view, whatever its name says, and Ashen goes by the face. When the two side views disagree about how high the camera stood, Ashen takes both as level.
-- The same pictures make the same figure every time on the same Mac. Add close pictures of the head from the front, halfway round and beside for a clear jaw and free ears. Ashen finds the edge of the face in each of them. It ends the cheeks before the ears and the chin before the neck, then draws the light along the jaw where the pictures have it.
-- To change one thing, have the tool edit a picture you have instead of drawing a new one. That keeps the angle and the face.
-- A badge or pocket on one sleeve belongs in every picture that shows this sleeve, and at the same height.
+Check the shoulders with arms raised. Ashen straightens the arms before painting them. Arms tight against the body in every view can look thick when lifted.
 
-Use it like any other figure, with the moves in the table above. Everything stays on your Mac. The figure and its pictures are kept in `takes/figures`.
-
-The sheet shows the head large under your close pictures and the arms raised from four sides. Those views show a fault first. A raised arm flows into the shoulder. The [views with the arms up](#clean-up-hair-and-clothes) give it seams and folds there. On a bare shoulder the edge of the shirt stays sharp. A coat or skirt hangs as thin cloth of its own, open where the pictures show it open, with separate legs behind it. Where the pictures show the legs through it, the cloth is see-through. The hips and thighs then follow the pictures from every side, and the cloth falls from the belt around them. The pictures from behind decide the seat, and the cloth closes smoothly where the legs meet. When the figure moves, a coat or skirt moves as real cloth. The hips hold its upper edge, the legs push it, and it trails, folds, swings past and comes to rest. A slit stays open. This works by itself for every figure with a coat or skirt. A file for [another program](MODELS.md#open-it-somewhere-else) and a film drawn on Linux show the cloth solid. The other program gets the same moving cloth in every clip. Where a collar stands open, the neck goes on down to the throat behind it. A shirt collar inside a jacket becomes a folded piece of its own when at least three close pictures from the front half show it. A ponytail that hangs free of the neck is a piece of its own and swings with the head. With six or more close pictures of the head, buns stand clear of it as round shapes with a gap between them. Loose curls against the backdrop become fine locks that move with the hair they grow from. Glasses become a pair of their own when close pictures show them, with real eyes behind the lenses. Ears stand off the head as far as the front picture shows them. Where a close side view shows the edge of an ear clearly, the ear is a shape of its own that no lock or glasses arm is painted across. Each close picture has light of its own, so Ashen evens them out into the light most of them agree on. Under the chin, where no picture looks, the skin is plain. Close pictures of the head also keep the hair clean from above. A person with 8 evenly spaced sides comes out round between them. What nobody photographed goes on from what is next to it, such as the ribs under a raised arm. With few pictures, small marks can show on top of the shoulder straps and where long hair hid the back of a shirt. Views drawn over take most of them away. Pigtails and hair that rests on the back stay part of the body. Fingers move as one hand, and the face keeps the expression of the pictures. Arms that hang against the body in every picture come out thick when they lift, so hold them out. Light that changes from picture to picture leaves patches, most of all on smooth white things such as a robot.
+- Check the coat or skirt from both sides as the figure turns. The cloth hangs from the belt and moves with the legs and wind. The pictures determine openings and transparency. [Exported clips](MODELS.md#open-it-somewhere-else) keep the cloth motion with solid fabric.
+- Check the collar, ears and glasses in the close views. For a folded shirt collar inside a jacket use at least three close views from the front half. For separate buns use at least six close views. A free ponytail can swing. Pigtails and hair resting on the back stay on the body.
+- Check seams at the chin, shoulder and back. Missing areas take nearby colour. Uneven lighting can leave patches. Fingers move together and the face keeps its expression.
 
 ## A whole picture as a place
 
 ```bash
-./run.sh agent bring PICTURE
+./run.sh agent bring PICTURE --kind place
 ```
 
-The same command, repeated in the same way. The engine works out where the camera stood, gives everything its distance, paints in what was hidden behind it and past the frame, and flies a camera through. From where the picture was taken it is the picture again.
+Use a file path or try `./run.sh agent bring citadel --kind place`. Open `look`, read `do` and repeat with `next`. To correct the reading use `--set` with a row below. For scale use `--set '{"eye":1.6}'` for a camera 1.6 metres above the floor.
+
+On Linux OpenGL the first build needs `g++` or `clang++` with C++17. The Mac can detect people, faces and outlines. On Linux mark foreground objects and eyes by hand. Use the sheet's pixel ruler.
 
 | Step | What you do |
 | --- | --- |
@@ -258,7 +257,7 @@ In a scene a place is one object, and a [film](FILMS.md) takes its scene as a sh
 
 In Python use `s.place("citadel")` or `s.place("citadel", (0, 40, 0), only="cathedral")`.
 
-A person, a model or anything else you add to a place stands in it. It throws its shadow on the floor and the walls of the picture, the floor gets darker where a foot or a box touches it, and [lamps](STUDIO.md#lamps) light the picture too. Where nothing stands in the way, the picture stays as it was.
+Added objects can cast shadows on the floor and walls. [Lamps](STUDIO.md#lamps) light the picture too.
 
 ```json
 "city": {"shape": "place", "place": "citadel", "material": "floor"},

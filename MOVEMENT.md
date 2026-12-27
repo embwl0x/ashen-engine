@@ -10,20 +10,26 @@ Start from [Windwalk](examples/windwalk.json). The walker crosses the slope with
 ./run.sh agent render examples/windwalk.json --size hd --fps 60 --footsteps
 ```
 
-A JSON scene goes in the request's `scene` field. When using MCP, pass the scene object or a saved revision. File paths work on the local CLI.
+Open the board and check `found`. At 1.25 s in Windwalk, `framing.hero.balance.stance` lists the right foot. Compare the sole with the slope there. For a different build, inspect the same turn again.
 
 ## Change the movement
 
 | Field | Meaning |
 | --- | --- |
-| `objects.hero.person.ground` | ID of a `terrain` tile or [land](STUDIO.md#land). Keep the path on solid ground. Its sampled triangle heights set the standing surface. Position the figure in XY, keep both objects upright and rotate only around Z. |
+| `objects.hero.person.ground` | ID of a `terrain` tile or [land](STUDIO.md#land). Keep the path on solid ground. The surface under each foot sets its height. Position the figure in XY, keep both objects upright and rotate only around Z. |
 | `objects.hero.person.load_kg` | 0–35. Positive values add a backpack and a compensating lean. The load also affects recovery. |
 | `objects.hero.person.pushes` | Up to 16 entries such as `{"at":1.12,"impulse":[48,-12]}`. Time is in seconds. The horizontal impulse is in world X and Y, each −60 to 60 N·s. The upper body deflects, counterbalances and settles. |
 | `objects.hero.person.coat` | 0–1. With the default outfit, zero keeps the short jacket. Positive values lengthen the coat and add boots. |
 | `objects.hero.person.locks` | 0–1. On a cut with hair, a positive value ties it back and sets its length to `10 + 38 × locks` cm. |
 | `light.wind` | World XY velocity in m/s. Positive X blows toward +X. Animate this with a light track. It moves the hair and clothes of [sculptures and figures](SCULPTING.md#hair-and-clothes-that-move) too. |
 
-Use the existing [route controls](CHARACTERS.md#direct-a-route) for distances, tempo and turns. The ground must extend under both shoes throughout the shot. A terrain tile spans −1 to 1 on each horizontal axis before scaling. Try a small Z scale and move the walker off the flat center line to see changes in foot pitch. Avoid combining terrain with stairs, a fixed incline or treadmill movement. The route endpoint in validation excludes the sampled terrain elevation. Inspect the actual soles for placement.
+### Walk on a landscape
+
+In Python add the land before the walker. For example, call `s.land("plain", name="field")` then `s.person(name="hero", ground="field", route=[dict(walk=2)])`. For JSON put `"ground":"field"` inside `objects.hero.person`. Run `./run.sh agent validate SCENE` to check the route. Changing `who` or `physique` can change the walker’s height and step count. Use centimetres for `who.height` on a person and metres for `person.height`.
+
+### Walk on a terrain tile
+
+Use the [route controls](CHARACTERS.md#direct-a-route) for distances, tempo and turns. The ground must extend under both shoes throughout the shot. A terrain tile spans −1 to 1 on each horizontal axis before scaling. Try a small Z scale and move the walker off the flat center line to see changes in foot pitch. Avoid combining terrain with stairs, a fixed incline or treadmill movement. The route endpoint in validation excludes the sampled terrain elevation. Inspect the actual soles for placement.
 
 In [Python](STUDIO.md#python-shots), add the named terrain before the character. Read `hero.balance` and `hero.joints` from the returned instance.
 

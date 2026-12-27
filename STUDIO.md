@@ -2,11 +2,26 @@
 
 [Install on Mac](ONBOARDING.md) · [Feature index](FEATURES.md) · [Quality](#choosing-render-quality) · [Characters](CHARACTERS.md) · [Python](#python-shots) · [JSON edits](#data-edits-and-agent-tools) · [MCP](#connecting-an-mcp-client) · [Output](#output)
 
-Use the checkout root for all commands. Relative paths start there even when you launch the script from another directory. Choose JSON for editable scenes, Python for custom geometry or audio callbacks, and MCP for a local tool connection. For more than one shot, [make a film](FILMS.md). These interfaces use Core. [Bridge](MAC.md#bridge) has its own commands and renderer.
+Tell the agent “Film a wet city street at dusk for five seconds with street sounds.” The agent can use the [Mac](ONBOARDING.md) or [Linux](LINUX.md) engine. Run commands at its root. Relative paths start there.
+
+## From a sentence to a movie
+
+1. Run `./run.sh agent describe object city`. Save the returned `json` as `takes/idea.json`. For the street above set `duration` to `5`. For a moving camera try the [Python street shot](#draw-a-house-or-a-town). Use metres, Z up, front toward −Y, degrees and seconds. Names like `harbour` fill in settings. Copy a row with `./run.sh agent describe town harbour` and change any field.
+2. Run `./run.sh agent board takes/idea.json`. Open `file`, check [found](#what-a-viewer-would-notice) and fix unintended problems. Use `./run.sh agent preview takes/idea.json --at 0 --size hd` to check detail.
+3. Run `./run.sh agent render takes/idea.json --soundtrack effects` for 1080p60 with [street sound](SOUND.md). Repeat quality and fps on each draw. For a long draw add `--dry-run` first and check `plan.scene_samples`. For trusted Python replace `agent ACTION takes/idea.json` with `shot takes/idea.py ACTION`.
+4. [Verify the take](#verify-a-take) and deliver the movie and editable source. For changes [resume the take](#edit-without-losing-a-take).
+
+| The user wants | Start with |
+| --- | --- |
+| A town or a landscape | [Streets and shops](#draw-a-house-or-a-town) · [Land and falls](#land) · [Weather](#fire-water-and-weather) · [Flight](DIRECTING.md#camera-flight) |
+| A talking person | [Mouth and voice](PERFORMANCE.md) · [Actions](CHARACTERS.md#deeds) |
+| A thing from a file | [Picture](PICTURES.md) · [Model](MODELS.md) · [Sculpt from scratch](SCULPTING.md) |
+| Several shots | [Film list](FILMS.md) |
+| A change in the Mac app | [Notes](#what-they-pointed-at) · [Bench](#mac-bench) |
 
 ## One JSON request
 
-An agent that can launch a local process can use Ashen directly. After setup, run the absolute path to `run.sh` with arguments `agent` and `call`. Write one UTF-8 JSON object to stdin and close it. Read one JSON result from stdout. Progress goes to stderr. No socket, plugin, API key or persistent process is needed. If `./run.sh help` lacks this command, use the ordinary CLI on that installation.
+Send one UTF-8 JSON object to `./run.sh agent call` and close stdin. Read one result on stdout and progress on stderr.
 
 ```sh
 ./run.sh agent describe
@@ -18,12 +33,14 @@ printf '%s\n' '{"action":"preview","scene":"start"}' | ./run.sh agent call
 For [a scored camera move](examples/lake.request.json), run `./run.sh agent call < examples/lake.request.json`. This request includes a small patch to the built-in scene, a Film render and a chime at 1.6 seconds.
 
 - Pick any of the [18 tools](#all-18-tools). Drop the `ashen_` prefix for `action` and put the arguments beside it. Use `dry_run: true` on a render to inspect cost before exporting.
-- Request size is limited to 1 MiB. As with MCP, pass a scene object, built-in name or saved revision. On Mac, `bring` also reads a local [picture](PICTURES.md) or [model](MODELS.md) by path. Use the ordinary CLI for scene files, audio clips or Python.
+- Request size is limited to 1 MiB. As with MCP, pass a scene object, built-in name or saved revision. Use the local CLI to import [pictures](PICTURES.md) and [models](MODELS.md) by path. Use the ordinary CLI for scene files, audio clips or Python.
 - Exit 0 means success. Open `file` for media and `receipt` for full settings. Reuse `revision` for scene edits and `take` for rescoring a movie. An error returns exit 1 and JSON with `error`, `path` and `message` from the agent command. Launcher failures during installation can occur before JSON is available.
 
 ## Choosing render quality
 
-Check `./run.sh agent capabilities` on the rendering Mac. Start with `--quality film --size 4k --fps 60 --codec h264` for a shareable 4K60 movie. Film is the default at every size. Boards and previews take their own samples. Pass `--quality standard` for a faster single pass. Use `--codec hdr` for an HDR display or `--codec prores` for SDR editing.
+Run `./run.sh agent capabilities`. Linux OpenGL defaults to `--quality film`. Use `--quality high` to add screen-space occlusion, reflections and one diffuse bounce. Use `standard` for a single pass. See [sculpting on Linux](SCULPTING.md#sculpt-on-linux).
+
+On Mac, use Film for a first board. Pass `--quality standard` for a single pass. The table gives Mac defaults. Traced effects require `ray_tracing`.
 
 | Quality | Lighting | Internal dimensions | Default film |
 | --- | --- | --- | --- |
@@ -108,7 +125,9 @@ Give `preview` up to 12 times in seconds, separated by commas. Times that round 
 ./run.sh shot examples/meadow.py preview --at 0,4.5 --dry-run
 ```
 
-A dry run of `preview` or `board` builds every moment it would draw, compiles the shader hooks and stops there. It answers with the error, or with `moments`. Each lists `objects`, `copies` and `triangles` at that second and names the five `heaviest`. Names come from `name=` in Python, so give one to whatever is large. A dry run of `render` returns the plan alone. It can still call Python `build` to find cuts, light or sound cues.
+On Mac even a render plan needs a Metal device. For JSON use `./run.sh agent validate start` to check a scene without drawing.
+
+A dry run of `preview` or `board` builds every moment it would draw, compiles the shader hooks and stops there. It answers with the error, or with `moments`. Each lists `objects`, `copies` and `triangles` at that second and names the five `heaviest`. Names come from `name=` in Python, so give one to whatever is large. A dry run of `render` gives the plan without a movie. It can still call Python `build` to find cuts, light or sound cues.
 
 ### When something fails
 
@@ -126,13 +145,19 @@ An error in a Python shot also has:
 
 ### What a viewer would notice
 
-Ashen looks through the whole shot for you. `validate`, `inspect`, `preview` and `board` answer with `found` when something stands out. Each entry has `what` it is, how to `fix` it and `at`, a second to look at:
+`validate`, `inspect`, `preview` and `board` sample the shot for problems. In `found` read `what`, `fix` and `at` (seconds).
 
 ```json
 {"what": "hero's face is hidden behind pillar from 1.2 to 2.0 s.", "fix": "Move the camera or pillar.", "at": 1.6}
 ```
 
-It speaks up when a person, a face, a busy hand or the thing the camera looks at is hidden, when the frame cuts through a head, when the subject is tiny or never in the picture, when the camera is inside an object or right behind one, when feet hang above the floor or sink into it, when a nearby solid covers part of a sign or picture from the camera, when a thing you placed is partly inside a town, and when the shot cannot be drawn to its end, as when somebody walks off their ground. The shot is about whoever or whatever `focus` names or the camera looks at, and about people. No `found` means nothing stood out. Some faults are meant, such as a hero stepping out from behind a door. Leave those.
+Check hidden faces and hands, cut-off heads, tiny or missing subjects, feet above or below the floor and cameras inside walls or below ground. A shot that fails partway through can also give a time to inspect. Keep deliberate effects.
+
+#### Find a sign, car or camera stuck in a building
+
+Run `./run.sh agent validate examples/lanterns.json`, then `./run.sh agent inspect examples/lanterns.json --at 1` with the reported second. For trusted Python use `./run.sh shot examples/arcade.py inspect --at 1`. Read `found[].what` and `fix`. Move the named sign along the wall (`across`), up a floor (`storey`) or farther out (`out`). For a car, change the position or the track that drives it. For a buried object use [land.at](#land). Check again from the film camera.
+
+Ashen samples visible signs, letters and pictures against nearby solids and placed objects against towns. It skips small or offscreen details, passing traffic and backs of signs. This can miss overlaps. Open the board even when `found` is absent.
 
 `inspect` also returns `seen` for the time in `--at`: the share of each object's part in the frame that is `visible`, what it is mostly `hidden_by`, and the same for a person's head and hands. A head or hand that is outside the frame is left out.
 
@@ -140,9 +165,11 @@ Glass, smoke, dust, spray and water hide nothing. Pictures with clear parts, pla
 
 ### What they pointed at
 
-Run `./run.sh agent listen` in the background while the Mac app shows the shot. It returns once, even during a draw. Start it again after each note.
+On the Mac, `./run.sh app` follows live work. Use `./run.sh show PATH` for a take, movie, scene or folder. Use `./run.sh show still.png "Street at dusk"` to leave a labelled picture for the app even when it is closed. Run `./run.sh agent listen` in the background while the user watches. It waits across this checkout and its worktrees. Use `--wait 0` to poll or `--wait 600` to wait up to ten minutes for a note.
 
-When a person leaves a note, read `on` in `person_watching`. Ask the same question yourself with a take ID, film name or file. Use fractions across and down from the top left. Try the fourth lamp in [Bays](examples/bays.json).
+Read every entry of `person_watching` on ordinary replies too. A note goes to one reader. Start listening again after each reply from `listen`. Read `says`, `file`, `spot` and, when present, `at`. Open `seen` if present for the marked picture. Respect `thing`, `hand` (edits) and `view` (where the user looked from). Check `on` for hits. A plain movie can have no scene to query.
+
+Ask about a spot with a take ID, film name or file. Use fractions across and down from the top left. Try the fourth lamp in [Bays](examples/bays.json).
 
 ```sh
 ./run.sh agent preview examples/bays.json --size draft
@@ -152,11 +179,35 @@ When a person leaves a note, read `on` in `person_watching`. Ask the same questi
 
 The first hit is `bay.3.light`. Follow its `change` to `$.objects.bay.objects.light.material` or to `only_this`, `$.objects.bay.except.3.objects.light.material`, to [change just that copy](#copies-and-groups). Python gives the file and line that put it there. Check `tracks`, `camera_tracks` and `cut` before editing. `world` and `distance` are metres, `box` the left, top, right and bottom of the part in the frame. Sky has no distance.
 
-For a movie give seconds. Read `shot`, `shot_at` and `scene_at` for a film. On a board or watch sheet point into the whole picture. `cell` counts from one in reading order, movie `frame` from zero. A second spot answers under `there`. To cover a patch use `--area '[[0.6,0.3],[0.8,0.3],[0.8,0.6],[0.6,0.6]]'`. It samples inside the outline and puts the largest shares first. The Mac app sends one spot.
+For a movie give seconds. Read `shot`, `shot_at` and `scene_at` for a film. On a board or watch sheet point into the whole picture. `cell` counts from one in reading order, movie `frame` from zero. A second spot answers under `there`. To cover a patch use `--area '[[0.6,0.3],[0.8,0.3],[0.8,0.6],[0.6,0.6]]'`. It samples inside the outline and puts the largest shares first. A click in the Mac app sends one spot.
 
-MCP uses `ashen_inspect` with `{"take":"TAKE","spot":[0.68,0.45],"at":0.5}` and optional `to` or `area`. Use the CLI for files and Python. Read up to three hits through glass or smoke. These are the surfaces at that instant, before blur, reflection, refraction or custom shaders. If the scene is missing or changed, read `why`. A town can give a street address and a crowd can name one walker. Notes wait at most two seconds for names. For a slow shot ask again with `point`.
+MCP uses `ashen_inspect` with `{"take":"TAKE","spot":[0.68,0.45],"at":0.5}` and optional `to` or `area`. Use the CLI for files and Python. Read up to three hits through glass or smoke. These are the surfaces at that instant, before blur, reflection, refraction or custom shaders. If the scene is missing or changed, read `why`. A town can give a street address and a crowd can name one walker. Ordinary replies allow 1.8 seconds for names, `listen` allows 60. On timeout repeat `point` with the original time and spot. Use `seen` to check whether the user changed the view.
+
+### Mac bench
+
+The user can press ⌘E to edit and ⌘S to keep a new still with its source. The agent can use the same bench through `./run.sh closer` on Mac. Send one JSON object per line on stdin and read one reply per line. To list a scene’s objects try
+
+```sh
+printf '%s\n' '{"take":"examples","scene":"examples/start.json","at":0,"do":"things"}' | ./run.sh closer
+```
+
+For a movie take use its folder name for `NAME`. Keep the process open for successive requests.
+
+```jsonl
+{"take":"takes/NAME","at":0,"do":"things"}
+{"take":"takes/NAME","at":0,"do":"pick","spot":[0.5,0.5]}
+{"take":"takes/NAME","at":0,"do":"fields","name":"camera"}
+```
+
+- `things` lists names and the camera `view`. To expand a group send its `name` and a zero-based `from` while `more` is true. `pick` gives the name at a spot. Ask `fields` for that name to get paths, values, units and choices.
+- For a film use its folder as `take` and the movie path as `media`. Choose a time inside one scene, clear of fades, titles and blends.
+- Send the returned `shot` with the full [hand](#change-a-shot-by-name) on each edit. For example add `"hand":{"camera":{"fov":40}}`. To preview, omit `do` and supply `"box":[0,0,1,1],"size":[960,540],"out":"takes/check.jpg"` with a fresh path. The box gives left, top, width and height as fractions.
+- To save, send `"do":"keep"` with the same take, time, shot and hand. Set a unique `id` (1 to 80 letters, digits or dashes) and reuse it on retry. The reply gives the new `take` and editable `file`. A temporary `view` stays out of the saved camera. Render the source for a movie.
+- Check `no` or `why`. If `asks` lists Python files, review them and let the user approve them in the app. If `other` is true, get the right shot before applying edits.
 
 ### Overrides and planning
+
+The presets and sample defaults below are for Mac. On Linux use `standard`, `film` or `high` and omit `--scale`. Linux uses one edge sample with screen-space lighting. Raster defaults to four, or one at draft size or from 12 subframes up.
 
 | CLI flag | MCP field | Values |
 | --- | --- | --- |
@@ -177,7 +228,7 @@ MCP uses `ashen_inspect` with `{"take":"TAKE","spot":[0.68,0.45],"at":0.5}` and 
 
 Explicit flags override the preset. Adding any of the six Film controls to another preset enables Film finishing while retaining the chosen lighting, scale and codec. MSAA covers triangle edges within a draw. Subframes sample movement. Repeat quality settings on each draw. Scene revisions store the scene independently of render options. A dry run returns a plan without saving a take or revision. Treat every Python dry run as running the shot. The actual render checks the requested encoder.
 
-The native renderer requires macOS 13 or later. MetalFX spatial scaling also requires a compatible GPU. Ray modes require Metal ray tracing in render passes. The hardware HEVC probe checks availability at 1080p. The final profile and size must also be supported. The engine reports an error when a requested mode is unavailable. Check `suggested_render` from the capability report for alternatives.
+The Metal renderer requires macOS 13 or later. MetalFX spatial scaling also requires a compatible GPU. Ray modes require Metal ray tracing in render passes. The hardware HEVC probe checks availability at 1080p. The final profile and size must also be supported. The engine reports an error when a requested mode is unavailable. Check `suggested_render` from the capability report for alternatives.
 
 ### Fast motion
 
@@ -202,13 +253,13 @@ For [custom Metal](#custom-metal), work out in Python what is the same for the w
 
 ### Several renders at once
 
-On a Mac, start as many renders as you like, from one agent or from several. All Ashen processes of one user take turns on the graphics chip, so the screen and other apps stay usable and nothing needs to be limited by hand. Four or five at once finish soonest. More than that share the same speed, and each one needs its own memory.
+A single draw can use all free cores. Ashen shares work within a shot and across jobs. On Mac, draws take turns on the GPU. Each job needs its own memory. A Python shot must give the same result for each `t` even when frames arrive out of order. Avoid counters and other changing globals.
 
-Every command uses all the cores your computer has to spare, for one still as well as for a film, and a scene never has to say so. Work lies in one list and whichever core is free takes the next piece, a frame, a person, a house or a sound. Other processes help only where that is faster and the memory allows it. They run at low priority and end with the command, or a minute after its last call in `agent serve`. The frames come out the same. In the receipt `machine` says how many cores were at work on average (`cores`), the most helpers at once (`helpers`) and, when measured, the share of time the graphics chip had work (`chip`). A Python shot must give the same frame for the same `t`, whatever came before. Helpers draw frames out of order, so one that counts or remembers in a global comes out wrong.
+In a receipt, `machine.cores` gives average cores used, `helpers` the peak helper count and `chip`, when measured, the fraction of time the GPU had work.
 
 ### What the renderer computes
 
-The camera pass rasterizes triangles. Reflections trace secondary rays on metal and reflective surfaces. GI adds one diffuse bounce with a depth and color filter. Sun shadows use up to six shadow maps, fine near the camera and wide far away, as soft as `softness` makes the sun. Lamp shadows are traced. Thin reflected details can shimmer, and low sample counts can show noise.
+On a ray tracing Mac the camera pass rasterizes triangles. Reflections trace secondary rays on metal and reflective surfaces. GI adds one diffuse bounce with a depth and color filter. Sun shadows use up to six shadow maps, fine near the camera and wide far away, as soft as `softness` makes the sun. Lamp shadows are traced. Thin reflected details can shimmer, and low sample counts can show noise.
 
 Secondary rays see Core materials, emission and the environment gradient. They do not re-run custom shaders. A procedural sky alone has no triangles to trace. `shadow=False` in Python excludes an object from the sun shadow map. In JSON use `casts_shadow`.
 
@@ -250,7 +301,7 @@ HAND = {"planet": {"color": "#c0392b"}, "item2": {"emission": 3}, "light": {"tim
 
 Each row lies over the named arguments of that call before it runs, so it takes every field the call takes. A row inside a row is merged, as in `{"town": {"air": {"fog": 1}}}`. A name is what `name=` says, or `camera`, `light` and `world`. A thing without a name is `item` and the number of things that stood there before it, so the ring above is `item2`. The parts of a car or of single letters count too, and lamps count from `lamp0`. `"tube-1, tube-2"` changes two at once and `"tube-*"` every name that begins so. The row that names fewer things wins. Something you called `light` yourself is `objects.light`. `"crowd.12"` is one person and `"town.arcade+2"` one house, and `False` takes either away. What `HAND` sets stays still where the script moves it. An unknown name or field gives an error with the nearest one. `./run.sh agent describe HAND` tells the same.
 
-The Mac app writes this table when the user changes a take there and keeps it. The new take lies beside the old one, and its source in `takes/` is one plain file for the user or the agent to go on with. A tuple stays a tuple. If a key appears twice, Keep changes the last entry, the one Python reads. Comments and numbers left alone keep their spelling. If the table is put together by code, the app says so and leaves the shot alone. A JSON scene has the changes in its own fields instead.
+The Mac app writes this table when the user changes a take there and keeps it. Use the new editable source in `takes/`. When Python needs files beside it, Keep puts the source with those files in the take folder. A tuple stays a tuple. If a key appears twice, Keep changes the last entry, the one Python reads. Comments and numbers left alone keep their spelling. If the table is put together by code, the app says so and leaves the shot alone. A JSON scene has the changes in its own fields instead.
 
 Review Python before running it, including during a dry run. A trusted script can also come from stdin with `./run.sh shot - board`. Python has the same access as the launching user. The Mac app draws a Python take again for a closer look only when that very file already ran on this Mac, and so did every file it imports from its own folder or below. Otherwise it enlarges the picture. A shot can `import` a Python file that lies beside it. In a saved script, use `from pathlib import Path` and `Path(__file__).resolve().parent` to find adjacent assets. A take saves the script with the files it has read from its own folder, so it can be drawn and [changed](MAC.md#open-a-film-and-change-it) again when that folder is gone. What lies anywhere else stays there. Python revision hashes identify the source and cannot be passed as JSON scene IDs.
 
@@ -262,15 +313,15 @@ Compute motion from time so a single preview matches the same instant in a film.
 | `CUTS` | Seldom needed. A movie finds where the camera hops to another view and draws each frame from its own side of the cut. Name the seconds yourself, as in `[2, 4.5]`, when the scene changes and the camera stays, or for a view shorter than a quarter of a second. |
 | `build(s,t)` | Build one frame at time t in seconds. `s.u` goes from 0 at the start of the shot to 1 at its end, and `s.duration` is its length in seconds. Use `s.scene` for Core access and `s.view` for the current camera. |
 | `s.camera(eye,target=(0,0,0),fov=45,near=.08,far=250,*,focus=None,roll=0)`, `s.orbit(radius,azimuth,elevation=15,target=(0,0,0),fov=45)` | Metres, Z up, angles in degrees, vertical FOV. The default camera looks at the origin. `roll` leans it to the right, as an aircraft does in a right turn. For `focus` give metres, a point, what `s.add` or `s.person` returned, or a name such as `"hero"` or `"hero.left_hand"`. `False` keeps everything sharp. A scene larger than 250 metres is seen to its end without a setting. A `far` of your own cuts it off there. |
-| `s.light(direction,power,color,ambient,fog,horizon,zenith,clouds,stars,wind,area_position,area_radius,air,softness,*,time,sun,real,haze,like,bodies,layers,aurora,ground,water,exposure)` | [Daylight](#daylight) sets the sky and air. Direction points toward the sun. Linear sun color, sky RGB, stars and cloud cover from 0 to 1. Clouds also take a name or row. The disk in the sky takes the color of the light, so a pale blue light with a power under 1 is a moon. `air` is dust that shows [beams of light](#lamps). `softness` is how wide the sun is in degrees, .27 like the real one. `wind` moves [particles and reeds](DYNAMICS.md#share-a-breeze), and an `area_radius` above 0 replaces the sun with a [round lamp](OPTICS.md) at `area_position`. Use keyword arguments to change individual settings. |
+| `s.light(direction,power,color,ambient,fog,horizon,zenith,clouds,stars,wind,area_position,area_radius,air,softness,*,time,sun,real,haze,like,bodies,layers,ground,aurora,water,exposure)` | [Daylight](#daylight) sets the sky and air. Direction points toward the sun. Linear sun color, sky RGB, stars and cloud cover from 0 to 1. Clouds also take a name or row. The disk in the sky takes the color of the light, so a pale blue light with a power under 1 is a moon. `air` is dust that shows [beams of light](#lamps). `softness` is how wide the sun is in degrees, .27 like the real one. `wind` moves [particles and reeds](DYNAMICS.md#share-a-breeze), and an `area_radius` above 0 replaces the sun with a [round lamp](OPTICS.md) at `area_position`. Use keyword arguments to change individual settings. |
 | `s.add(shape,color="#ffffff",pos=(0,0,0),scale=1,rot=(0,0,0),*,name=None,roughness=.55,...)` | Supply a Core Mesh or a shape name. Give a hex color or use [`made`](#what-things-are-made-of). Scale is scalar or XYZ. Rotate about X then Y then Z. Returns the Core instance. |
 | `s.crowd(400, path=[[-75,0],[75,0]], width=11)` | [Crowds](CHARACTERS.md#crowds) on a path, in an area or at places you give. |
 | `s.measured("wave", physique="athlete")` | Set [hand, foot and gaze targets](CHARACTERS.md#measured-bodies) on a measured body. |
 | `s.person(motion="walk", name="hero")` | Dress and direct one person. [Character controls and movement](CHARACTERS.md) |
-| `s.bring(figure,pos=(0,0,0),do=(),*,heading=0,scale=1)` | Add a figure [brought in from a picture](PICTURES.md) by its name. Takes the same `do`, `pose`, `life` and `lit` as a JSON scene, with `heading` in degrees. |
-| `s.model(model,pos=(0,0,0),clip=None,*,heading=0,scale=1)` | Add a [model](MODELS.md) by its name, or by the path of its `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` or `.ply` file. Takes `clip`, `shapes`, `pose`, `heading` and `scale`. N positions make a crowd. Returns its parts by name, each with the places of its `joints`. |
-| `s.place(place,pos=(0,0,0),only=None,*,without=(),life=1)` | Add a [picture turned into a place](PICTURES.md#a-whole-picture-as-a-place) by its name. `only` takes one thing or a list out of it, `without` leaves some out, `life` from 0 to 1 sets how much it moves and `blinks` lists seconds. The same place can stand in a shot more than once. |
-| `s.sculpt(sculpture,pos=(0,0,0),do=(),*,wear=None,heading=0,scale=1)` | Add a [sculpture](SCULPTING.md) by its name, or straight from a dictionary of parts. Takes `do`, `pose`, `life`, `heading` and `scale` like `s.bring`. A second one of the same name becomes `cup-2` unless you give it a `name`. |
+| `s.bring(figure,pos=(0,0,0),do=(),*,pose=None,life=1,lit=False,heading=0,scale=1,...)` | Add a figure [brought in from a picture](PICTURES.md) by its name. Takes the same `do`, `pose`, `life` and `lit` as a JSON scene, with `heading` in degrees. |
+| `s.model(model,pos=(0,0,0),clip=None,*,shapes=None,pose=None,heading=0,scale=1,...)` | Add a [model](MODELS.md) by its name, or by the path of its `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` or `.ply` file. Takes `clip`, `shapes`, `pose`, `heading` and `scale`. N positions make a crowd. Returns its parts by name, each with the places of its `joints`. |
+| `s.place(place,pos=(0,0,0),only=None,*,without=(),life=1,blinks=None,...)` | Add a [picture turned into a place](PICTURES.md#a-whole-picture-as-a-place) by its name. `only` takes one thing or a list out of it, `without` leaves some out, `life` from 0 to 1 sets how much it moves and `blinks` lists seconds. The same place can stand in a shot more than once. |
+| `s.sculpt(sculpture,pos=(0,0,0),do=(),*,wear=None,pose=None,life=None,heading=0,scale=1,...)` | Add a [sculpture](SCULPTING.md) by its name, or straight from a dictionary of parts. Takes `do`, `pose`, `life`, `heading` and `scale` like `s.bring`. A second one of the same name becomes `cup-2` unless you give it a `name`. |
 | `s.text("ASHEN",pos=(0,0,0),size=1,font="Helvetica Neue Bold",*,depth=.12,...)` | Stand [solid letters](#letters-and-pictures) in the scene in any font on the computer. |
 | `s.picture("poster.png",pos=(0,0,0),width=1,glow=0,*,corner=0,...)` | Stand a [picture](#letters-and-pictures) in the scene as a print, a cut-out logo or a screen. A movie plays. |
 | `s.title("ASHEN","bottom left",.05,opacity=1)` | Lay [words on the finished picture](FILMS.md#titles). |
@@ -278,7 +329,7 @@ Compute motion from time so a single preview matches the same instant in a film.
 | `s.plant("oak",pos,age=s.u)` · `s.cover(thing,on="land")` | [Grow a tree or cover a hillside](#plants-and-cover). Give cover one placed thing, its name or its parts. |
 | `s.swarm(shape,positions,rotation=None,scale=1,color="#ffffff",*,emission=0,...)` | Draw one mesh thousands of times from NumPy arrays. Positions are N×3. Rotation can be N×3×3 (`turns(axis, angle)` from `studio.swarm` makes them, with angles in radians). Scale is a number, a tuple `(x, y, z)` for all copies, or an array with a number or XYZ for each. Color and emission can vary per copy too, colors are then linear RGB. The other material options are those of `s.add`, one value for all copies. `data` hands [numbers of your own](#numbers-for-each-copy) to the hooks. Copies with `shadow=False` are skipped when they are outside the frame, unless a `MOVE` hook could bring them in. When copies come and go, give `ids`, a whole number of its own for each, so that [fast motion stays fast](#fast-motion). Python only. |
 | `s.volume(kind=None,pos=(0,0,0),size=1,...)` | GPU fire, smoke, steam, dust, ground fog or waterfall. [Fire, water and weather](#fire-water-and-weather). |
-| `s.water(kind,z=0,...)`, `s.float(obj)` | GPU ocean, shore surf, lake or river waves that part around rocks, plus floating objects. [Fire, water and weather](#fire-water-and-weather). |
+| `s.water(kind=None,z=None,...)`, `s.float(obj,sink=True,velocity=None)` | GPU ocean, shore surf, lake or river waves that part around rocks, plus floating objects. [Fire, water and weather](#fire-water-and-weather). |
 | `s.weather(kind=None,amount=None,...)` | GPU 3D rain, snow, lightning, puddles and wet glass, sharing `s.world()`. [Fire, water and weather](#fire-water-and-weather). |
 | `s.lamp(pos,color="#ffd2a0",power=1,radius=.03,to=None,aim=None,spread=60,air=1,show=False)` | [Light the scene](#lamps) from a glowing ball, from a tube that ends at `to`, or from a spotlight pointed at `aim`. Positions and radius in metres. For more than 64 see [lamps](#lamps). A larger radius gives softer shadows. `show=True` adds the bulb itself. |
 | `s.floor(color=None,z=0,size=120,*,name="floor")` | A level square 120 metres across, top at zero. Change `z`, `size` or the finish. For a landing use `s.add("key", pos=(0,0,1), drop={"support":"floor"})`. [The last step](examples/last_step.py) uses both `--impacts` and `--footsteps`. |
@@ -343,28 +394,45 @@ Set `traffic` and `people` from 0 to 2. Leave them out for streets that fill wit
 
 Give the city its own object outside groups. In JSON one of `town`, `size`, `height`, `traffic`, `people`, `bustle`, `wet`, `snow`, `square` or `blocks` asks for this city. A plain `{"shape":"city","material":"stone"}`, also with `scale` and `count`, stays the two-metre tile of towers it always was. See `agent describe object city` or `agent describe s.city`.
 
-On a terrain tile named `hill`, use `s.city(ground="hill")` or set `"town":{"like":"city","ground":"hill"}` in JSON. Put the ground first. JSON objects load in name order. A land needs no name here. If the centre falls in the sea, the town looks for a dry shore.
+In Python build the land first. `s.city(town="harbour")` uses the last land. For `ground` pass a land, its name or a function of x and y. In JSON name the land explicitly with `"town":{"like":"harbour","ground":"hills"}` so Ashen builds `hills` first. A town centred at sea looks for a level shore. Check `moved` in the reply and receipt for the shift.
 
 #### Draw a house or a town
 
+For a moving street shot adapt [Arcade](examples/arcade.py). Save this as `takes/street.py` and run `./run.sh shot takes/street.py board` after review.
+
+```python
+DURATION = 5
+
+def build(s, t):
+    s.camera((1.5,-39+2.6*t,1.68), (5.8,-28+2.6*t,3.65), 49)
+    s.world(hour=19.2, wet=1, haze=.23)
+    s.city(town="neon", seed=8)
+```
+
+For a harbour call `land = s.land("fjord")` before `s.city(town="harbour")`. For eye level add the camera height to `land.at(x,y)["height"]` on [land](#land). Check [walls and signs](#find-a-sign-car-or-camera-stuck-in-a-building) before filming.
+
 Write `s.building(style="timber")` or `s.city(town="village")`. In JSON put the same `style` on a building or `town` on a city. Try [Lanterns](examples/lanterns.json). Run `./run.sh agent describe building timber`, `describe town village`, `describe town.streets` for one field, `describe part window`, `describe roof hip` or `describe block park`. Paste the returned `row` or change just one thing with `{"like":"timber","roof":"thatch"}`. The names are in `describe object building` and `describe object city`.
+
+##### Shops and signs
 
 Try [the night arcade](examples/arcade.py) with `s.world(hour=19,wet=1)` and `s.city(town="neon")`. Give the town, plot or building style `rooms=["shop",{"like":"flat","hours":[18,2]}]`. Start at the street. The last use repeats upstairs. Set `bays={"0":"stair"}` in a room to change the first bay on each wall. Try `describe room flat` or make a use with `{"bay":3,"light":"#ffd260","parts":["slot","vent"]}`. Give `rooms=[]` for the building's own parts alone.
 
 Try `s.city(town={"like":"neon","rooms":[["tea","books"],"flat"]})`. Each address takes one of the choices on that floor. A shop is one tenant with one sign and one room, however many windows it takes. Its row says what it sells: `{"name":"MASKS","goods":[["mask","wall"],["mask","shelf"]]}`. Each of the `goods` is a ware, how it lies and how many to a window. It can lie in the `window`, on a `shelf`, `table`, `counter`, `wall` or `floor`, or be `hung`. Run `./run.sh agent describe room masks`, `describe ware mask` or `describe laid shelf` to copy one. Put your own mesh by its name in place of the ware, or draw it with `turned`, `cut`, `boxes` and `tubes` as in [Copper](examples/copper.json). A row may also take `wide` in windows, `people`, `hours`, `light`, `bright`, `walls`, `ink` for the neon and `tubes` to draw it. Without tubes the neon draws the first ware. A mesh of your own keeps its colour. A shop with only a name, such as `{"name":"KITES"}`, gets boxes, parcels, folded things and a till. Give `inside` to choose others. In a street your shops are mixed with homes, closed shops and other trades. Set `"only":true` in the town for nothing but yours. Closed shops let their shutters down, and `"hours":[]` closes one for good. Try [Mask Street](examples/masks.py).
 
-At night the shop windows, signs and lamps of a town throw their light on the street in their own colour. You do not need `lamps`. Give `sign` for the wall and `blade` for a choice of hanging signs. Set `neon=1` in the town to hang one every time. A turn of 90 puts letters and tubes on both faces. In [Copper](examples/copper.json) each line of tubing has a `fault` chance of going dark.
+At night windows, signs and lamps light the street automatically. If a sign stays blank, check stderr. When a font cannot draw the letters, Ashen keeps the lit board. Try a font that covers the text. Give `sign` for the wall and `blade` for a choice of hanging signs. Set `neon=1` in the town to hang one every time. A turn of 90 puts letters and tubes on both faces. In [Copper](examples/copper.json) each line of tubing has a `fault` chance of going dark.
 
 Set `trade`, `density`, `technology`, `neon`, `climate` (heat) and `law` from 0 to 1. For more money upstairs try `wealth=.2,above=1`. A room part can take `chance={"technology":1,"age":.5}` to multiply technology by the square root of age. Try `need` for little money or `freedom` for little regulation. A part puts `plant` or `steam` at [across, out, up] like a board. Use `"ground":true` on a part that needs pavement under it. Give a room `stock=[["planter"],["bench"],[]]` to choose what each tenant puts outside. The `gallery` chance favours balconies in dense streets with few restrictions or many signs.
 
-Make both from scratch in five lines.
+##### Draw a street and its houses
+
+Set the camera before the town so it can choose detail for the view.
 
 ```python
+s.camera((-32,1,3), (0,5,4), 52)
 house = dict(storeys=[3.8,3], wall="plaster", roof="hip", parts=["window","door","shutter"])
 lane = dict(style=house, width=4, trees="birch", streets={"mill":[[-36,0],[0,5],[36,-2]]})
 s.floor(made="stone")
 s.city(town=lane, blocks={"mill+1":{"name":"inn","style":"timber"}})
-s.camera((-32,1,3), (0,5,4), 52)
 ```
 
 Give `footprint` as XY corners in metres around the building's position, first edge first, counterclockwise. A rectangle starts at the front, facing −Y. Or give `curve` as the number of sides of an oval. Add a `court` as a share of the outline or another outline. `storeys` takes heights in metres or a count. `setbacks={"2":.7}` pulls the third floor in to 70%. `lift` raises the house on posts. `height` fits the whole building including the roof. Draw a roof from eave to ridge with `roof=[[0,1],[.7,.8],[1,0]]`. Each pair gives shares of `rise` and radius. Add a third number for a different radius front to back. `eaves` is the overhang in metres.
@@ -381,9 +449,9 @@ Hang a sign on a `side` and `storey` or set `roof=true`. Measure `across` from t
 
 `bay` is the desired width in metres. The bays share the face evenly. Try `{"like":"balcony","side":0,"storey":1,"rhythm":2,"chance":0.7}`. Side, storey and `at` (bay) count from zero. Or use `"at":"middle"`. Give an earlier mesh by name with `{"object":"crest","size":1,"up":0.8,"out":0.15}`. It takes the shape centred and scaled to that longest side in metres. Give it a `color`. To draw a part, give `boards`. Each row is centre across from the bay middle, out from the wall, up from the sill of the floor, then width, depth and height. Across and up use shares of the bay and floor. Out and depth are metres. A seventh entry can be a colour, an eighth the lean in degrees. For round things add `turned`. Each row gives across, out, base height share, colour and a section of height and radius pairs in metres. Add a colour to a point to tint the band below it. Give a profile `sag` in metres to hang cloth.
 
-Write `s.land("fjord"); s.city(town="harbour")`. The last land sets the heights and sea level. A pin in the sea moves to the nearest level shore, and `moved` in the answer and the receipt says how far and which way. Give `s.city` another `ground` by name, land object or function of x and y. In JSON put the name in `town.ground`.
+##### Grow a town around roads, work and water
 
-Try [the climb from a bath house](examples/spring_road.py) or [a harbour without land](examples/harbour.py). Ask `agent describe town` for names or `agent describe town iron` for a row. Write `town={"like":"mine","trades":["IRON","SALT"]}` to name shops in your own words, or give whole rows as above. A `hall` takes a building style by the strongest draw.
+Try [the climb from a bath house](examples/spring_road.py) or [a harbour without land](examples/harbour.py). Ask `agent describe town` for names or `agent describe town mine` for a row. Write `town={"like":"mine","trades":["IRON","SALT"]}` to name shops in your own words, or give whole rows as above. A `hall` takes a building style by the strongest draw.
 
 ```python
 s.city(town=dict(hall="barn",trades=["IRON","NETS"],reasons={"forge":[0,0],"quay":{"at":[[-40,-20],[40,-16]],"weight":2}},
@@ -403,6 +471,8 @@ Give a town one `style` or a list to mix. Set `spacing` in metres or `plots` per
 Without points, use `rows` parallel streets, `radial` spokes, `winding` metres of bend or `terrace` metres of rise per row. Generated streets start at `0`. Give `ground` the name of an earlier terrain or mesh with a single upper surface. The street cuts the ground and sets level footings. Give `extend` in metres past the last plot, `water` as the level of a water surface you added and `edge=["barn",""]` to mix barns and gaps into the ends. At the waterline `shore=["pier","",""]` leaves gaps between jetties. Give your own styles or `[]` to keep the street unchanged. Set `width`, `kerb` in metres, `paving` in hex, `lamps`, `trams` or `canal` to true and `trees` to a plant name or its settings. On named streets and rows, `years=40` weathers the frontage and paving. Try `years=0` for new or `years=-40` for forty years empty. Negative years turn off lights and let trees through the road. People thin out over twelve years unless you set `people` yourself. Use `s.cover` on the surrounding ground with the town in `away`.
 
 No two neighbours are the same house. Each plot has its own width, owner, money and year, and from these follow storeys, wall, colour, windows, balconies, roof, wear and what was changed since. The town's style is the middle of it. Push it with one number, `s.city(town={"like":"neon","variation":1})` for no two alike or `0` for one builder. Say what became of one house with `blocks={"arcade-4":{"years":70,"wealth":.1}}`, or name its `style` and it is built exactly so. `town.house("arcade-4")` tells what stands there. Its `at` gives the outline, the depth, the height of the roof and the middle of each wall, so you can fix something to it. Walls are called `street`, `back`, `left` and `right` as somebody in the street sees the house, or by the compass, as in `sign=[{"like":"wall","side":"northwest","text":"HOTEL"}]`. Now and then a plot holds something else, chosen from `gaps`, by itself a parking deck, a shrine or steps. Give `gaps=[]` for none. `extent` says how far a town is built, as a radius in metres or as an outline, so `town={"like":"city","extent":45}` is a block and its street without a list of empty plots. `towers` is the share of plots that carry a tower, and `skyline` how much a town shows above the street, as lines of light, large signs and things on its roofs. The neon town has both by itself. Say them when you draw its streets yourself. Name `lights` or `rooftop` to choose them, for the town or for one house. A house in the way of the camera is built lower or left out for the whole film. Start from [Neighbours](examples/neighbours.py).
+
+##### Walkers and traffic
 
 Streets fill by themselves. Some people are on their way home, as many as the hour sends out. The rest come for the shops that are open, so a street of bars is crowded at ten in the evening and empty at five in the morning. A trade says so with `hours`, `people` for its guests and `linger` for those who stand before its door. See `agent describe room bar`. Cars, bicycles, scooters, a taxi and vans that unload come with them, each only where the street is wide enough. `motor` in the town says how many of them have an engine. `s.city(bustle=2)` makes all of it twice as full and `bustle=0` empties it. Set `people` or `traffic` to fix one of them whatever the hour. Start from [Nightlife](examples/nightlife.py).
 
@@ -543,9 +613,19 @@ Put `volumes`, `water` and `weather` beside `objects` in JSON. Both Metal and Op
 
 `"volumes":{"hearth":{"like":"campfire","position":[0,2,0]}}` adds a fire. Use up to 16 volumes per frame. Copy any starter row with `./run.sh agent describe volume campfire`, `./run.sh agent describe water shore` or `./run.sh agent describe weather storm`, and edit any field to invent something new.
 
-- **Volumes** `s.volume("campfire", (0, 0, 0))`, `"fire"`, `"inferno"`, `"smoke"`, `"chimney"`, `"steam"`, `"dust"`, `"fog"` or `"falls"`. Or pass fields directly (`radius`, `height`, `density`, `sigma`, `heat`, `spread`, `color`, `flow`, `scatter`, `wisp`, `hug`, `soot`, `lip`, `drop`, `slab`, `power`, `fire_color`). Fires light nearby surfaces and melt snow around them.
-- **Water** `s.water("sea")`, `"storm"`, `"calm"`, `"shore"`, `"lake"` or `"river"`, or set `waves`, `chop`, `gravity`, `slope`, `width`, `flow`, `color`, `roughness`, `metallic`, `foam`, `clarity`, `wakes` and `ripples`. Shore waves follow the depth of the water, break in sections and part around rocks. Use `s.ground("shore")` for foam on the bank. Give up to eight wakes and ripples together. A wake takes `[x,y,vx,vy]` with speed above 0.05 m/s. A ripple takes `[x,y]` with optional start second and strength. In Python call `s.float(boat)` or `s.float(boat, velocity=(2, 0))` to ride the waves and leave a wake. Setting `metallic=1` and `foam=0` turns the sea to liquid metal.
-- **Weather** `s.weather("rain")`, `"storm"`, `"downpour"`, `"snow"` or `"blizzard"`, or set `amount`, `fall`, `size`, `streak`, `flutter`, `velocity`, `color`, `glow`, `puddles` and `lightning` (for example upward glowing ash or drifting pollen). The particle rate is `fall` times `amount`. Set `amount` to zero to stop the particles. Rain streaks vary in length and brightness, flash near lamps, wet surfaces with raindrop puddles and run down glass. Snow settles with thickness on roofs, rocks and branches. Water stands in the hollows of hard ground, on a floor, a roof or a land, mirrors what is around it and soaks into soft. A solid sheds it. Give `drinks=0` to a flat roof with no drain, on `s.box` or in its material. See [Storm Cove](examples/storm_cove.py).
+#### Fire and smoke
+
+Use `s.volume("campfire",(0,0,0))` for a fire that lights nearby surfaces. Try `"smoke"`, `"steam"`, `"dust"` or `"fog"`. Adjust `radius`, `height`, `density`, `heat`, `color` and `flow`. Count waterfalls in the 16 volumes.
+
+#### Waves and wakes
+
+Use `s.water("lake",z=0,ripples=[[0,0,1.5,1]])` for a ripple at 1.5 seconds. Give up to eight ripples and wakes together. A ripple takes `[x,y,start,strength]`. Omit the last two to repeat. A wake takes `[x,y,vx,vy]` above 0.05 m/s. After adding water, move the boat in the shot and use `s.float(boat,velocity=(2,0))` to ride the waves and leave a wake.
+
+Use `s.water("shore")` with `s.ground("shore")` for foam on the bank. Set XY `flow`, `chop`, `foam` and `clarity`. `waves` sets the height for plain water or `"sea"` and multiplies it for other names. For a flat mirror use `s.water(z=0,roughness=.55)` alone.
+
+#### Rain, snow and puddles
+
+Use `s.world(hour=17,rain=.7,temperature=-2,wind=(3,1))`. Rain turns to snow at freezing. Set `wet` for a wet street without rain. For explicit weather try `s.weather("storm",amount=.5,lightning=False)`. The particle rate is `fall` times `amount`. Set `lightning` separately. Give a flat roof `drinks=0` on `s.box` or its material to hold puddles. See [Storm Cove](examples/storm_cove.py).
 
 ### Daylight
 
@@ -597,27 +677,17 @@ Give a solid `emission=4` to light what is near it. See [Lanterns](examples/lant
 
 Set `light.air` to about 1 for a hazy room and the beams show. A lamp's own `air` sets how much that one shows. The sun draws shafts through windows the same way.
 
-Try `radius=.05` for a [passing shadow](examples/lamplight.py). Increase it for softer light. Small bulbs cast a fine shadow per pixel. Wide tubes share their light between neighbouring patches.
-
-[Meadow](examples/meadow.py) plants 60,000 still blades once and lets `MOVE` blow them about. Its six seconds render in 15 seconds at 1080p60 on the M5 Max, with 24 motion samples per frame and an open lens.
-
-```sh
-./run.sh shot examples/meadow.py render --quality film --aperture 16 --subframes 24 --size full --fps 60
-```
-
 ## Data edits and agent tools
 
 Run `./run.sh agent describe` to list built-ins and schema sections. For example, `./run.sh agent describe light area_radius` returns one field, and a path such as `camera.focus` or `views.detail.focus` does the same. A question in plain words works too: `./run.sh agent describe "how do I make letters glow"`. `./run.sh agent guide --ask` and `ashen_guide` with `ask` give the same answers to the same words. MCP clients can use `ashen_guide` for the short list and `ashen_schema` for the scene and track targets.
 
 For additional examples see [cuts, focus and geometry reuse](DIRECTING.md), [terrain, hair and coat](MOVEMENT.md), [speaking faces](PERFORMANCE.md), [impacts, splashes and wind](DYNAMICS.md), [transmission, brushed metal and lighting](OPTICS.md) and [room sound](SOUND.md#dialogue-and-room-sound).
 
-Use `start` for a [gold sphere above water](examples/start.json), `halo` for the [mirrored corridor](examples/halo.json), `person` for an [editable character](examples/person.json) or `arrival` for a [walk, turn and sit](examples/arrival.json). The CLI also accepts a path ending in `.json` or `-` for JSON on stdin. Run `./run.sh agent guide` for a compact example.
-
-Use [routes](CHARACTERS.md#direct-a-route) to chain actions. Check `routes` in the validation result for timing. To add footsteps, pipe `{"action":"render","scene":"arrival","footsteps":true}` to `./run.sh agent call`. For MCP send the same fields without `action` to `ashen_render`.
-
-Use `pickup` for the [mug scene](examples/pickup.json). The procedural `mug` and `carrier` shapes are 0.16 m tall with a base at Z = 0. Animate the prop and set [timed grasps](CHARACTERS.md#pick-up-a-prop) on the person. For MCP try `ashen_inspect` with `{"scene":"pickup","at":1.45}`. Check the active hand's `held` flag during the hold and `grasp_summary` after the render.
+The CLI also accepts a path ending in `.json` or `-` for JSON on stdin.
 
 ### Edit without losing a take
+
+Start with the old take’s `scene.json` or revision. For Python copy `shot.py` with its adjacent files and review them. Keep the original. Read `receipt.json` for the original size, fps, look and sound. Repeat the settings on the new draw. Where a track drives the field, edit its keys.
 
 This example changes the sphere to blue and adds a camera move. Save the revision returned by the first command. Use that ID as `SCENE` on the next call.
 
@@ -641,16 +711,16 @@ Use `./run.sh agent frame start --subject orb --fill .75` for a static camera fi
 - Tracks use dotted property names such as `objects.orb.position` and ordered pairs of seconds and values. Set `"ease":"smooth"` for easing. Linear interpolation is the default. Values hold outside the key range. A track overrides the static field.
 - On a plant you can also track `age`, `glow` and `season`. Try `objects.sign.glow` for a picture, `objects.face.shapes.Smile` for a model or `objects.city.town.years` for a town given as a row.
 - Ask `agent schema` for ranges and `agent validate SCENE` for timing and references. A JSON shot lasts 0.1 to 60 seconds. Allow 1 MiB per request, 64 materials, 128 objects and 128 tracks. A track takes 2 to 128 keys, or one [way](#ways-to-move).
-- The 128 objects include group parts and copies with their own changes. A row of identical copies counts once. The 750,000 triangle check covers base meshes. It skips cities, land, plants, characters and imported models. Use a [dry board](#check-a-shot-without-a-picture) to count what the camera will draw.
+- The 128 objects include group parts and copies with their own changes. A row of identical copies counts once. The 750,000 triangle check covers base meshes. It skips cities, land, plants, characters and imported models. Use a [dry board](#check-a-shot-without-a-picture) to count triangles. Linux limits a flattened scene to 8,000,000 triangles. Reduce copies or simplify their meshes.
 - Framing boxes are normalized left, top, right and bottom edges. Coordinates outside 0 to 1 indicate cropping. An object crossing the camera plane may lack a box. Read `found` for hidden faces and other [faults a viewer would notice](#what-a-viewer-would-notice), and inspect the preview for composition.
 
 ### Land
 
-Try `s.land("alps")` or `"inlet":{"shape":"land","land":{"like":"fjord","snow":940}}` in `objects`. The lands you can name are `alps`, `valley`, `hills`, `plain`, `desert`, `canyon`, `badlands`, `island`, `coast`, `fjord`, `volcano`, `brook`, `falls` and `arch`. Each is one filled-in row, so `s.land({"like":"desert","spacing":90,"rock":"#d8d2c4"})` is as much a land as they are. Run `./run.sh agent describe land` for a camera or `./run.sh agent describe alps` for the whole row. As the first object, Python land sets a view if you have yet to choose one.
+Try `s.land("alps")` or `"inlet":{"shape":"land","land":{"like":"fjord","snow":940}}` in `objects`. Names such as `alps`, `hills`, `desert`, `canyon`, `island`, `brook` and `falls` are starting points. Change any field with `s.land({"like":"desert","spacing":90,"rock":"#d8d2c4"})`. Run `./run.sh agent describe land` for a camera or `./run.sh agent describe alps` for the whole row. As the first object, Python land sets a view if you have yet to choose one.
 
 ```python
 s.camera((0,-600,410),(0,2500,260),42)
-land = s.land(dict(scale=1400,relief=290,step=64), forms=[
+land = s.land(dict(like="alps",scale=1400,relief=290,step=64), forms=[
     dict(at=[0,3600],height=1300,radius=2100),
     dict(path=[[-300,0],[240,800]],level=40,radius=180)])
 s.plant("oak",(0,300,land.at(0,300)["height"]))
@@ -664,7 +734,11 @@ Try `step` for ledges, `spacing` for dunes, `rain`, `ice`, `wind` and `frost` fo
 
 A solid resting on the land or set into it clears the plants under its footprint with a margin for their width, if it stays in one place all through the shot. The engine uses the convex outline, so gaps and courtyards clear too. Add it before or after the land. Things in the air and things that move leave the plants alone.
 
+#### Streams, lakes and waterfalls
+
 Cut a [brook](examples/brook.py) with `s.land("brook")`. On any form set `height=-.6, water=-.15` to dig 60 cm and run water 15 cm below the old slope. For a [waterfall](examples/ledge.py) try `s.land("falls")` or `{"shape":"land","land":"falls"}`. Each drop on each copy counts toward the 16 volumes in a frame. The first path raises the lip. The second carries water across it. Any lip over 40 cm throws a sheet that runs clear at the edge, tears into strands and turns white as it takes in air. Its width, speed and mist follow from the ledge. `land.at(x,y)["top"]` is the height of the water there. Give a piece `shore=[-.12,.22]` for the band from 12 cm under water to 22 cm above it. Metal Film sees the bed through shallow water.
+
+#### Arches and paths
 
 Try [a rock gate](examples/rock-gate.py) with `s.land("arch")`. Set `base` in metres for the underside. Give a form `below=True` to lift or hollow it. Where the two sides meet, the rock ends. For a floating shelf try `s.land(dict(scale=40, relief=2, base=8, forms=[dict(radius=20, height=18)]))`. Walk the top with `s.person(ground="land")`.
 
@@ -777,7 +851,7 @@ Plain keys and ways mix in one track. `[[0, [0, -6, 2]], [4, {"around": [0, 0, 1
 
 ## Connecting an MCP client
 
-Run [setup](ONBOARDING.md) on the rendering Mac. In the checkout, `pwd -P` gives the absolute directory. Append `/run.sh` and use that path in your client's local stdio configuration. The executable and the client must have access to the same checkout. Use the client's own configuration format if it differs from this example.
+After [Mac](ONBOARDING.md) or [Linux](LINUX.md) setup run `pwd -P` in the checkout. Append `/run.sh` and use that absolute path in the client’s local stdio configuration.
 
 ```json
 {
@@ -790,13 +864,13 @@ Run [setup](ONBOARDING.md) on the rendering Mac. In the checkout, `pwd -P` gives
 }
 ```
 
-The client starts the process. There is no network listener or background service to start separately. The server speaks [MCP over stdio](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) and handles one call at a time. Configure a timeout long enough for the film or use the CLI for long exports.
+The client starts the server. It handles one call at a time. Configure a timeout long enough for the film or use the CLI for long exports.
 
-When the user watches in the Mac app and points at something, the next answer of any tool has it under `person_watching`. To hear it at once, run `./run.sh agent listen` in the background from a terminal. It waits for notes from this folder and all its git worktrees, ends with the first and prints it as JSON. `--wait 600` ends it after ten minutes without one. Each note is handed over once. A film that is being waited for answers early when there is one and goes on drawing. `thing` is what the person had picked, `hand` what they had changed, and `view` where they had put the camera. For a movie outside `takes/`, `file` is its full path, with the `scene` and `receipt` it came from, or its `take`, where the app found them.
+On Mac check [person_watching](#what-they-pointed-at) on each reply. A film can return early for a note while drawing continues.
 
 ### First tool calls
 
-For setup alone, call `ashen_capabilities` with `{}` and `ashen_preview` with `{"scene":"start"}`. Show the thumbnail. A client with local file access can also open the PNG and verify the Metal receipt. For a requested Cinema film, the following example uses Halo.
+For setup alone, call `ashen_capabilities` with `{}` and `ashen_preview` with `{"scene":"start"}`. Show the thumbnail. A client with local file access can also open the PNG and verify the device in the receipt. For a requested Cinema film, the following example uses Halo.
 
 | Call | Arguments | Check |
 | --- | --- | --- |
@@ -822,7 +896,7 @@ The CLI column follows `./run.sh agent`. Replace `SCENE` with a built-in name, r
 | `ashen_read` | `read SCENE` | Scene document |
 | `ashen_validate` | `validate SCENE` | Semantic checks, triangle count and duration |
 | `ashen_edit` | `edit SCENE --patch @changes.json` | Saved revision and JSON path |
-| `ashen_bring` | `bring FILE` | A [3D model](MODELS.md) with its pictures, bones and clips, a whole picture turned into a [place to fly through](PICTURES.md#a-whole-picture-as-a-place), or one figure turned into a [solid one that moves](PICTURES.md). Repeat with `next` until `ready`. |
+| `ashen_bring` | `bring FILE` | A [model](MODELS.md), a [place from a picture](PICTURES.md#a-whole-picture-as-a-place) or on Mac a [moving figure](PICTURES.md). Import files with the CLI. Check `missing` before `next`. |
 | `ashen_sculpt` | `sculpt NAME` | A person, creature or thing [sculpted from plain strokes](SCULPTING.md). Send `set` until it looks right and `move` to see it walk, wave or fly. |
 | `ashen_export` | `export NAME` | A sculpture, a figure from pictures, a model or a scene as a [`.glb` or `.usdz` file](MODELS.md#open-it-somewhere-else) for Blender, a game engine, a web page or an iPhone, with its bones and moves. |
 | `ashen_inspect` | `inspect SCENE --at 1` | Projected bounds, how much of each object shows and [what a viewer would notice](#what-a-viewer-would-notice), without drawing |
@@ -831,7 +905,7 @@ The CLI column follows `./run.sh agent`. Replace `SCENE` with a built-in name, r
 | `ashen_preview` | `preview SCENE --at 1` | One PNG and framing summary, or [several and a sheet](#look-at-several-moments-at-once) |
 | `ashen_board` | `board SCENE` | Six moments in reading order |
 | `ashen_render` | `render SCENE` | Movie from scene data. Add `soundtrack` for [music and effects](SOUND.md). |
-| `ashen_film` | `film NAME` | A [whole film](FILMS.md) from a list of shots, with sound, titles and copies to share. Repeat with `next` until `ready`. |
+| `ashen_film` | `film NAME` | A [whole film](FILMS.md). Review the draft even if `ready` is true. Send `final:true` for full size. |
 | `ashen_watch` | `watch MOVIE` | One picture of a whole movie and a list of what a person would notice |
 | `ashen_sound` | `sound SECONDS` | Stereo WAV, with optional musical parts and timed cues |
 | `ashen_score` | `score TAKE` | New soundtrack for a movie, using the returned `take`. The local CLI also accepts a path. |
@@ -842,7 +916,7 @@ The CLI column follows `./run.sh agent`. Replace `SCENE` with a built-in name, r
 | --- | --- |
 | `--size` / `size` | `draft` 640 × 360, `hd` 1280 × 720, `full` 1920 × 1080, `4k` 3840 × 2160, or exact even pixels such as `1080x1350`, 64 to 8192 a side |
 | `--fps` / `fps` | 24, 25, 30, 50, 60 (default) or 120 |
-| `--codec` / `codec` | `h264` SDR MP4, `hevc` SDR MP4 at about 60% of the size, `prores` SDR ProRes 422 MOV, `hdr` HEVC Main 10 MP4 |
+| `--codec` / `codec` | `h264` SDR MP4, `hevc` SDR MP4, `prores` SDR ProRes 422 MOV, on Mac `hdr` HEVC Main 10 MP4 |
 
 Portrait swaps dimensions. Square uses the shorter side. Exact pixels are taken as they are. Stills default to HD. Boards use six draft frames. Films default to 1080p60. Frame count rounds to the nearest whole frame, starting at time zero. See [sample counts](#overrides-and-planning) in the plan.
 
@@ -860,17 +934,19 @@ Use 120 fps for fast motion or footage you plan to slow down in an editor. Each 
 
 For Python, add `--fps 120` to `./run.sh shot FILE.py render`. For a single JSON request, pipe `{"action":"render","scene":"halo","fps":120}` to `./run.sh agent call`. MCP `ashen_render` takes the same fields without `action`.
 
-Check `plan.frames` and, for Film, `plan.scene_samples`. At the same settings 120 fps doubles the frame count and scene draws versus 60 fps. Render time depends on the scene and Mac. A dry run plans the shot without opening an encoder. Confirm the chosen codec on a short export. Full-speed viewing needs a player and display capable of 120 Hz.
+Check `plan.frames` and, for Film, `plan.scene_samples`. Check the plan again when changing fps. Frame rounding and shared samples can affect the count. A dry run plans the shot without opening an encoder. Confirm the chosen codec on a short export. Full-speed viewing needs a player and display capable of 120 Hz.
 
 ### Verify a take
 
-1. Check the exit status or tool result. Open the returned `file` on the rendering Mac. A CLI scene error returns a nonzero exit and a JSON error. Launcher and build failures may appear on stderr.
+1. Check the exit status or tool result. Open the returned `file`. For a movie run `./run.sh agent watch MOVIE` with that path, open the sheet and review `found`. A CLI scene error returns a nonzero exit and a JSON error. Launcher and build failures may appear on stderr.
 2. Read the `receipt`. Check `device.name`, `device.backend`, `plan`, `frames`, `fps`, `seconds` and `codec` for a movie. Compare `device.internal_size` with `device.output_size`. For ray modes, `device.ray_pass_frames` counts geometry passes, including each subframe, and `device.acceleration_builds` counts scene builds. `device.redrawn`, where there is one, counts frames that macOS stopped under load and Ashen drew again.
 3. Check the file itself when possible. If FFprobe is available, replace the path below with the returned movie. Inspect the first, middle and last moments. Report whether the film has audio.
 
 ```sh
 ffprobe -v error -show_entries stream=codec_name,width,height,avg_frame_rate,nb_frames,duration,channels,color_transfer,color_primaries "takes/NAME/film.mp4"
 ```
+
+Give the user the movie and editable source with its assets. Report duration, output and internal sizes, fps and audio. Give render time separately.
 
 Find the editable `scene.json` or `shot.py` beside the render receipt. For a film with audio, deliver the returned `file` (`scored.mp4` or `scored.mov`). The original `film.mp4` or `film.mov` stays silent. To change the music without redrawing, use [agent score](SOUND.md#add-recordings-or-revise-a-movie) with the silent film. To reapply a Python shot’s soundtrack, keep the original render receipt alongside the movie and run `./run.sh shot FILE.py score --film takes/NAME/film.mp4`.
 

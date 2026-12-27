@@ -2,7 +2,11 @@
 
 [Agent workflow](AGENTS.md) · [Shot reference](STUDIO.md) · [Pictures to figures](PICTURES.md) · [Your own models](MODELS.md) · [Characters](CHARACTERS.md)
 
-Say what a thing is made of and Ashen builds it solid: a person with skin, hair and clothes, a dragon, a bear with fur, a robot, a cup. Then it stands, walks, waves or flies. A sculpture is a short JSON document of named parts and strokes. No other model, scan or download is used.
+Build a person, animal or prop from named parts and strokes in JSON. Sculpt in centimetres, then place it in a scene in metres. For a film, check both the shape and the motion.
+
+## Sculpt on Linux
+
+Use [Linux OpenGL](LINUX.md) and the same commands as on Mac. Check `sculpting.status` in `./run.sh agent capabilities`. For `compiler_required` install `g++` or `clang++` with C++17. `build_on_use` means the first sculpt builds the helper. `cached` means it is ready. Try `./run.sh agent sculpt study --start traveler`, then `./run.sh agent sculpt study --move walk`. Use `--quality high` on the scene for screen-space lighting.
 
 ## One command, repeated
 
@@ -10,7 +14,7 @@ Say what a thing is made of and Ashen builds it solid: a person with skin, hair 
 ./run.sh agent sculpt NAME
 ```
 
-Every run answers with the same fields. Open the sheet in `look`, do what `do` says, then send `change` with your own numbers. Stop when it looks right.
+Choose a new name. Use `--start` only on the first call. Open `look` and follow `do`. Read `next` before running it. It can suggest an edit or a render. Inspect a move from `can` before filming. Use [the saved sculpture](#use-it-in-a-scene) in the user’s shot.
 
 | Field | What it holds |
 | --- | --- |
@@ -20,8 +24,8 @@ Every run answers with the same fields. Open the sheet in `look`, do what `do` s
 | `change` | A line that works, filled in with a stroke of yours |
 | `closer` | The same sheet up close on one part |
 | `can`, `move` | What it can do, and the line that shows it doing one of them |
-| `next` | The line that films it |
-| `ready` | True when nothing is loose or wasted |
+| `next` | The next action, including a sample render once ready |
+| `ready` | The current check passed. Review the sheet for fit and likeness. |
 
 Over MCP call `ashen_sculpt` with `{"sculpture":"NAME"}`. The sheet comes back as an image. `./run.sh agent call` takes `{"action":"sculpt","sculpture":"NAME"}`.
 
@@ -30,12 +34,10 @@ Over MCP call `ashen_sculpt` with `{"sculpture":"NAME"}`. The sheet comes back a
 ## Start with a person
 
 ```bash
-./run.sh agent sculpt sam --start person
+./run.sh agent sculpt actor --start person
 ```
 
-The answer is a dressed adult woman, right from every side. Say who it is.
-
-These people are ready to begin from. Each one has a face, a build and hair of their own.
+These names copy editable starting shapes. A finished sculpture of your own works too.
 
 | `--start` | Who you get |
 | --- | --- |
@@ -49,10 +51,10 @@ These people are ready to begin from. Each one has a face, a build and hair of t
 
 To start with a [walker](CHARACTERS.md#crowds), try `./run.sh agent sculpt study --start person --set '{"who":45}'`. It takes the walker’s build, skin, eyes and hair.
 
-Begin from any finished sculpture the same way. `--start traveler` copies a person in a jacket, vest, belt, trousers and laced boots, and `--start sam` copies one of your own. The copy is yours to change and the first one stays as it is.
+`--start traveler` copies a person in a jacket, vest, belt, trousers and laced boots, and `--start actor` copies one of your own. The copy is yours to change and the first one stays as it is.
 
 ```bash
-./run.sh agent sculpt sam --set '{"measures": {"jaw": 1.0, "lips": 1.2, "age": 0.3}, "hair": {"color": "#6b4a30", "ponytail": null, "length": 40}, "skin": {"color": "#a8714f"}, "shirt": {"color": "#2f4d63"}}'
+./run.sh agent sculpt actor --set '{"measures": {"jaw": 1.0, "lips": 1.2, "age": 0.3}, "hair": {"color": "#6b4a30", "ponytail": null, "length": 40}, "skin": {"color": "#a8714f"}, "shirt": {"color": "#2f4d63"}}'
 ```
 
 | Part | What to send |
@@ -79,7 +81,7 @@ A person's skin needs no settings. Pores open on the nose and cheeks, lips and k
 | `oil` | 1 is usual, 0 is dry and powdered, 1.6 shines on the nose, cheeks and forehead |
 
 ```bash
-./run.sh agent sculpt sam --near face --set '{"measures": {"age": 0.8, "oil": 0.7}, "hair": {"color": "#8d8882"}}'
+./run.sh agent sculpt actor --near face --set '{"measures": {"age": 0.8, "oil": 0.7}, "hair": {"color": "#8d8882"}}'
 ```
 
 Colors painted from [a picture](#make-it-look-like-a-picture) replace the colors here. The pores and lines stay.
@@ -89,10 +91,10 @@ Colors painted from [a picture](#make-it-look-like-a-picture) replace the colors
 `shift` sends a named place so many centimetres from where it is. Everything between the places follows smoothly, on both sides, with the eyes, brows, hair and glasses.
 
 ```bash
-./run.sh agent sculpt sam --near face --set '{"shift": {"chin": [0, -0.3, 0.2], "left eye outer": [0.2, 0, 0.1]}}'
+./run.sh agent sculpt actor --near face --set '{"shift": {"chin": [0, -0.3, 0.2], "left eye outer": [0.2, 0, 0.1]}}'
 ```
 
-x runs to the figure's left, y away and z up, so a chin that comes forward has a negative y. The places are the forehead, the top, tip, base and sides of the nose, the corners, top and bottom of each eye, the inner end, peak and outer end of each brow, the corners of the mouth, the top and bottom of the lips, the chin and the top and bottom of each ear. Run `./run.sh agent sculpt sam --near words` to list their names under `shift places`. On anything else name your own with [`spots`](#anything-else). Send a place again to replace its shift, or `null` to take it back.
+x runs to the figure's left, y away and z up, so a chin that comes forward has a negative y. The places are the forehead, the top, tip, base and sides of the nose, the corners, top and bottom of each eye, the inner end, peak and outer end of each brow, the corners of the mouth, the top and bottom of the lips, the chin and the top and bottom of each ear. Run `./run.sh agent sculpt actor --near words` to list their names under `shift places`. On anything else name your own with [`spots`](#anything-else). Send a place again to replace its shift, or `null` to take it back.
 
 A few tenths of a centimetre change who somebody is. Look at the front and the side after each change.
 
@@ -101,7 +103,7 @@ A few tenths of a centimetre change who somebody is. Look at the front and the s
 Start a person, then name a picture. The answer lays the picture and your sculpture side by side and says what to do next, until the two agree.
 
 ```bash
-./run.sh agent sculpt sam --set '{"match": {"face": {"picture": "face.jpg"}}}'
+./run.sh agent sculpt actor --set '{"match": {"face": {"picture": "face.jpg"}}}'
 ```
 
 | Step | What to send in `match`, under the name you gave the picture |
@@ -124,7 +126,7 @@ Ashen works out how the head is turned in the picture and shapes the sculpture u
 A picture of the whole person goes under the name `body`. The steps are the same: mark, outline, paint. Give the face a close picture of its own as `face`.
 
 ```bash
-./run.sh agent sculpt sam --set '{"match": {"body": {"picture": "standing.jpg"}}}'
+./run.sh agent sculpt actor --set '{"match": {"body": {"picture": "standing.jpg"}}}'
 ```
 
 | Step | What to send in `match`, under `body` |
@@ -144,7 +146,7 @@ Ashen reads the pose from the joints, sizes the head, trunk, arms and legs to ma
 One picture cannot show how deep a body is. If you have the same person in the same stance from the side or the back, such as the views of a character sheet, add each as a picture of its own. `same` names the first one and `from` says which side of the figure it shows.
 
 ```bash
-./run.sh agent sculpt sam --set '{"match": {"profile": {"picture": "right.jpg", "same": "body", "from": "right"}}}'
+./run.sh agent sculpt actor --set '{"match": {"profile": {"picture": "right.jpg", "same": "body", "from": "right"}}}'
 ```
 
 `from` is `front`, `right`, `back`, `left` or degrees round to the figure's right, such as 45. Four marked joints are enough in such a picture. Draw its outline the same way: seen from the side, the lines for `body` and the legs set the chest, back, shins and calves. All views shape one figure and each one paints the side it sees.
@@ -160,7 +162,7 @@ It works for anything, not only people. Name places on your own sculpture with `
 For a region without a named place, push what is already there. A push takes hold of an egg `at` a place with `size`, lets go over `soft` centimetres, and moves, grows or turns what it holds. Skin, eyes, hair, glasses, clothes and bones all follow, and nothing is built again.
 
 ```bash
-./run.sh agent sculpt sam --near face --set '{"push": {"eyes": {"at": [3.1, -8, 156.8], "size": [2.2, 3, 1.5], "soft": 1.9, "grow": 1.2, "mirror": true},
+./run.sh agent sculpt actor --near face --set '{"push": {"eyes": {"at": [3.1, -8, 156.8], "size": [2.2, 3, 1.5], "soft": 1.9, "grow": 1.2, "mirror": true},
   "chin": {"at": [0, -8, 145], "size": 2, "soft": 3, "move": [0, 0, 0.6]}}}'
 ```
 
@@ -212,7 +214,9 @@ The [traveler](examples/sculptures/traveler/sculpture.json) shows clothes built 
 | `width`, `strength` | How far it fades and how strongly it acts |
 | `color`, `look` | Changes them for this stroke only |
 
-A group sets several strokes in place together: `{"strokes": [...], "at": [...], "turn": [...], "scale": 1, "mirror": true}`.
+In the [cup](#start-with-anything-else), add `"color":"#f1ba54"` inside `handle` to colour that stroke alone. When editing with `--set`, resend the complete handle stroke, including its path.
+
+Move several strokes together with `{"strokes": [...], "at": [...], "turn": [...], "scale": 1, "mirror": true}`.
 
 ### What a part can be
 
@@ -227,7 +231,7 @@ A group sets several strokes in place together: `{"strokes": [...], "at": [...],
 ## Make it move
 
 ```bash
-./run.sh agent sculpt sam --move walk
+./run.sh agent sculpt actor --move walk
 ```
 
 The sheet then shows the bones in yellow and four moments of the move. `next` films it. `can` lists what this one does. The [moves](PICTURES.md#use-it-in-a-scene) are the same as for a figure from a picture, and they add up.
@@ -279,7 +283,7 @@ In Python use `s.sculpt("dragon", (0, 0, 0), do="walk", heading=40)`. `do`, `pos
 
 From far away a sculpture is drawn with fewer triangles than up close, so a crowd stays quick and a close-up keeps every pore. `--geometry original` always draws all of them.
 
-Draw people and fur with `--quality cinema --lighting gi --subframes 16` for the closest look at skin, eyes and hair. Pores show when a face fills most of the picture, in every preset. A light from the side brings them out. On Linux use `--quality high --subframes 16` instead, which [works without rays](LINUX.md#what-differs-from-the-mac).
+On a ray tracing Mac try `--quality cinema --subframes 16` for skin, eyes and hair. On Linux try `--quality high --subframes 16`. For a Mac without rays use `--quality film`. Use side light to check skin detail.
 
 ### Hair and clothes that move
 
@@ -303,7 +307,7 @@ In Python call `s.light(wind=(4, 1))` before `s.sculpt`. A bun stays put and onl
 ## Limits
 
 - Feet meet level ground at the height the sculpture stands on. For stairs, seats, props and speech use a [procedural character](CHARACTERS.md).
-- The first build of a new shape takes a few seconds, fine scales and dressed people 20 to 30. Its bones take a few more the first time it moves. After that both are kept and open at once.
+- Ashen caches the shape and bones after building them.
 - [Matching a picture](#make-it-look-like-a-picture) shapes a face, a whole person or any sculpture with named places. It reads a standing pose. For someone sitting, lying or in the air, set the `pose` yourself.
 - Clothes made of strokes, like the traveler's, are cut for one body. They follow `shift`, `push`, `proportions` and `flesh`. After a change of `measures` look for places where they no longer fit.
 - Sculptures are saved in `takes/sculptures/NAME`.

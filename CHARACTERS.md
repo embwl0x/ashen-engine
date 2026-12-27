@@ -1,12 +1,21 @@
 # Direct a character
 
-Write `s.person()` or put `{"shape":"person"}` in objects. The figure wears a jacket, jeans and shoes. Give `who` a measured build, `head` a face and `wear` a cut. These work with or without deeds. In JSON put them inside `person`. A crowd takes `who` on the object itself. A [measured pose](#measured-bodies) and a [crowd](#crowds) use the same bones and tailor.
+Start with `s.person(name="hero")` or put `"hero":{"shape":"person"}` in `objects`. In JSON put the controls inside `objects.hero.person`. A crowd takes `who` on the object itself.
+
+| For this shot | Use |
+| --- | --- |
+| A character acting with named props | [Deeds](#deeds) or [timed grasps](#pick-up-a-prop) for a prop the agent animates |
+| A walk with exact distances | [Route](#direct-a-route) and [foot contacts](MOVEMENT.md#what-to-inspect) |
+| A talking close-up | [Frame the head](#frame-a-portrait), then time [mouth and voice](PERFORMANCE.md) |
+| A particular person | [Body](#measured-bodies), [face](#faces-and-feelings) and [clothes](#dressing-a-walker) |
+| A street full of people | [Crowd](#crowds) or [town walkers](STUDIO.md#walkers-and-traffic) |
+| An animal | [Other joints](#other-joints) |
 
 [Walking scene](examples/person.json) · [Walk to a bench](examples/arrival.json) · [Point and open a hand](examples/gesture.request.json) · [Close-up](examples/afterglow.py) · [Tracking shot](examples/crossing.py) · [Export settings](STUDIO.md#output)
 
 ## Deeds
 
-Name the props first, as in [Interval](examples/interval.py). Give a person the list. In JSON put the same list in `objects.hero.person.do`.
+Name the props first, as in [Interval](examples/interval.py). After reviewing that script run `./run.sh shot examples/interval.py board`. The first line below needs its stool and cup. Give a person the list. In JSON put the same list in `objects.hero.person.do`.
 
 ```python
 s.person(do=["walk to the stool","sit","drink from the cup","stand up","wave"])
@@ -14,7 +23,7 @@ s.person(who=dict(age=60), wear="raincoat", do=[{"like":"drink","thing":"cup","h
 s.person(verbs={"vow":{"reach_r":[.24,-.41,-.08],"fingers_r":[.9,0,.43],"lean":7}}, do=["slowly vow"])
 ```
 
-Run `./run.sh agent describe verb` for the rows or `describe verb drink` for one to paste. A misspelt verb in plain words uses the closest spelling and returns `read_as`. Try “in a hurry”, “tired” or “angry”. `by` is a finish time in the shot. `seconds` sets the length. For a sequence inside a deed give `beats` with `at` in seconds from its start and [body goals](#measured-bodies). Use `touch=1` to reach the grip, `grasp=1` to curl, `carry=1` to lift, `sip=1` to bring the rim to the mouth, `tilt` or `swing` in degrees. End with the original position to set it back. A release uses `velocity` in local metres per second and stops at floor height.
+Verb names supply editable settings. Run `./run.sh agent describe verb` for the rows or `describe verb drink` for one to paste. A misspelt verb in plain words uses the closest spelling and returns `read_as`. Try “in a hurry”, “tired” or “angry”. `by` is a finish time in the shot. `seconds` sets the length. For a sequence inside a deed give `beats` with `at` in seconds from its start and [body goals](#measured-bodies). Use `touch=1` to reach the grip, `grasp=1` to curl, `carry=1` to lift, `sip=1` to bring the rim to the mouth, `tilt` or `swing` in degrees. End with the original position to set it back. A release uses `velocity` in local metres per second and stops at floor height.
 
 The mesh gives a flat seat, rim and grip. Override with `sites` on the object or in `s.add`. Give local XYZ points for `seat`, `opening`, `hold`, `hold_l`, `hold_r`, `hinge` or a point of your own named by `site`. Give `radius` for the grip, `rim` for the opening, `kg` to suggest two hands and `rungs` for a ladder from low to high. For “dance in hold” give both people the same `meet` point in world metres. For a shared lift use “move” then “help” with a pair of named `handles` each.
 
@@ -26,7 +35,7 @@ A contact can name a point on a moving prop. For example try `dict(at=.7, contac
 
 ### Other joints
 
-Try [a hound](examples/hound.py), a [six-legged walker](examples/paces.py) or [two animals that do not exist](examples/creatures.py). The rows are `dog`, `cat`, `horse`, `heron`, `lizard`, `beetle` and `whale`. Run `./run.sh agent describe rig dog` for the whole row. Name a segment under `segments` to change just that part.
+Try [a hound](examples/hound.py), a [six-legged walker](examples/paces.py) or [two animals that do not exist](examples/creatures.py). Start from `dog`, `cat`, `horse`, `heron`, `lizard`, `beetle` and `whale`. Run `./run.sh agent describe rig dog` for the whole row. Name a segment under `segments` to change just that part.
 
 ```python
 s.person(rig="dog", do=["trot"])
@@ -100,9 +109,9 @@ s.crowd(400, path=[[-75,0],[75,0]], width=11)
 {"shape":"crowd","count":400,"area":[[-10,0],[10,20]],"do":"cheer","toward":[0,-20,1]}
 ```
 
-Choose one of `path`, `area` and `places`. A path fills in lanes. Allow about a metre across per lane and a metre along per walker. End on the first point for a circuit. On an open path put the ends out of sight. An area spaces people between opposite XY corners. In JSON `count` defaults to 40 or the length of `places`. Use up to 10,000 people. A path takes 2 to 128 XY or XYZ points. For seats give `places`, one `[x,y,z,heading]` each. Heading 0 faces −Y. `toward` can name an object.
+For a street that fills by itself try `s.city(town={"like":"neon","walkers":{"who":"winter"}})`. To direct a separate crowd choose one of `path`, `area` and `places`. A path fills in lanes. Allow about a metre across per lane and a metre along per walker. End on the first point for a circuit. On an open path put the ends out of sight. An area spaces people between opposite XY corners. In JSON `count` defaults to 40 or the length of `places`. Use up to 10,000 people. A path takes 2 to 128 XY or XYZ points. For seats give `places`, one `[x,y,z,heading]` each. Heading 0 faces −Y. `toward` can name an object.
 
-Try [a winter street](examples/folk.json) or write `s.crowd(20, who="winter")`. Run `./run.sh agent describe who` for names, `describe winter`, `describe coat` or `describe who 4` for the rows and `describe crowd.who` for fields. A list deals its rows in turn. Give the same fields to everyone outside `mix`. Try `"who":{"like":"street","age":[60,85]}` or `"who":["street","raincoat"]`.
+Try [a winter street](examples/folk.json) or write `s.crowd(20, area=[[-5,0],[5,8]], who="winter")`. A name fills in measurements, clothes and colours that the agent can change. Run `./run.sh agent describe who` for names, `describe winter`, `describe coat` or `describe who 4` for the rows and `describe crowd.who` for fields. A list deals its rows in turn. Give the same fields to everyone outside `mix`. Try `"who":{"like":"street","age":[60,85]}` or `"who":["street","raincoat"]`.
 
 For [one face](examples/faces.json) try `s.crowd(places=[[0,0]], who=45)`. Keep the number and change a few things with `"who":{"like":45,"age":62,"face":{"jaw":"wide"}}`. Age draws the lines a face gets from what it does, and they deepen while it does it. Try `"feel":"surprise"` at 60. The chin follows the jaw unless you give both. Get the editable row with `./run.sh agent describe who 45`. Give the same row to `./run.sh agent sculpt study --start person --set '{"who":45}'` to work on the head by hand or match a picture.
 
@@ -201,7 +210,7 @@ Run from the checkout root after [setup](ONBOARDING.md).
 
 Keep the preview's revision ID. Pass it in place of `person` for the next edit, board or film. `inspect` returns world coordinates under `framing.hero.joints` and the gait's left and right stance flags under `framing.hero.contacts`. The preview receipt also contains these values. Look at the soles in the image to confirm contact with the set.
 
-Use `./run.sh agent describe person stride` to request a single range. On earlier builds without `describe`, use `./run.sh agent schema` or MCP `ashen_schema` and check which fields are installed.
+Use `./run.sh agent describe person stride` to request a single range. Check `found` for [hidden faces, hands and feet off the floor](STUDIO.md#what-a-viewer-would-notice).
 
 For [MCP](STUDIO.md#connecting-an-mcp-client), call `ashen_preview` with
 
@@ -209,7 +218,7 @@ For [MCP](STUDIO.md#connecting-an-mcp-client), call `ashen_preview` with
 {"scene":"person","at":1,"size":"hd","patch":{"objects":{"hero":{"person":{"smile":0.7}}}}}
 ```
 
-Use `ashen_read` to recover the editable scene, `ashen_schema` for the fields and `ashen_inspect` for pose data. The same 18 tools handle characters and ordinary scenes.
+Use `ashen_read` to recover the editable scene, `ashen_schema` for the fields and `ashen_inspect` for pose data.
 
 ### Frame a portrait
 
@@ -284,7 +293,7 @@ The [arrival scene](examples/arrival.json) uses this list inside `objects.hero.p
 {"route":[{"walk":1.5},{"turn":90},{"sit":0.45},{"wait":0.6},{"stand":true}]}
 ```
 
-Read `routes.hero` from validation before setting camera keys. The example takes 6.3 seconds and ends at `[0,-1.5,0]` relative to the initial placement, facing +X. Its initial position is `[0,1.5,0]`, so it stops at the world origin. The report gives the final stance center, heading change, step count, seated state and `cut_short` if the requested duration ends early. Inspect `framing.hero.gait` for the current action, zero-based segment, heading and fraction seated.
+Read `routes.hero` from validation before setting camera keys. Recheck after changing `who` or `physique`. The walker’s measured height affects the step count. The example takes 6.3 seconds and ends at `[0,-1.5,0]` relative to the initial placement, facing +X. Its initial position is `[0,1.5,0]`, so it stops at the world origin. The report gives the final stance center, heading change, step count, seated state and `cut_short` if the requested duration ends early. Inspect `framing.hero.gait` for the current action, zero-based segment, heading and fraction seated.
 
 | Move | Direction and placement |
 | --- | --- |
@@ -295,7 +304,7 @@ Read `routes.hero` from validation before setting camera keys. The example takes
 | `{"wait":0.6}` | Hold for this many seconds, seated or standing. |
 | `{"stand":true}` | Rise from a seat before walking, turning or sitting again. |
 
-The route controls stepping. Omit `run`, `phase`, `in_place` and `incline` when using one. Tempo affects movement and leaves waits in seconds. Build matching floors, stairs and seats separately. For a continuous uphill walk at 12°, set `motion` to `walk`, `incline` to 12 and use a 0.1 m thick box with rotation `[-12,0,0]` and base position `[0,0,-0.102234]`. The top surface then crosses the origin.
+The route controls stepping. Omit `motion`, `phase`, `in_place` and `incline` when using one. Tempo affects movement and leaves waits in seconds. Build matching floors, stairs and seats separately. For a continuous uphill walk at 12°, set `motion` to `walk`, `incline` to 12 and use a 0.1 m thick box with rotation `[-12,0,0]` and base position `[0,0,-0.102234]`. The top surface then crosses the origin.
 
 ### Inspect a hand
 
@@ -379,10 +388,10 @@ This example keeps the existing walk timing. The character opens the right hand 
 ./run.sh shot examples/crossing.py render --size 4k --fps 60 --codec h264
 ```
 
-**Afterglow** coordinates gaze, blinking, a head turn and a smile against a procedural night sky. **The Crossing** tracks the same character over a reflective salt flat. Both use native raster resolution and silent video. [Inspect the take](STUDIO.md#verify-a-take) before delivery.
+**Afterglow** coordinates gaze, blinking, a head turn and a smile against a procedural night sky. **The Crossing** tracks the same character over a reflective salt flat. Add [sound](SOUND.md) as needed. [Inspect the take](STUDIO.md#verify-a-take) before delivery.
 
 ### Current limits
 
-The rig samples a named land or terrain tile and responds to directed pushes along the authored path. Extreme builds and poses can still produce intersections. Review contact, coat and hair from the side and mid-turn. Mouth poses and audio need separate timing. Skin and eye shading are approximate. Photoreal people remain a [development goal](QUALITY.md). To start from a drawing or photo of somebody, [bring in a picture](PICTURES.md).
+The rig samples a named land or terrain tile and responds to directed pushes along the authored path. Extreme builds and poses can still produce intersections. Review contact, coat and hair from the side and mid-turn. Mouth poses and audio need separate timing. Skin and eye shading are approximate. To start from a drawing or photo of somebody, [bring in a picture](PICTURES.md).
 
 The [JSON budget](STUDIO.md#scene-format) counts the set separately from the moving body. Use `./run.sh agent board person --dry-run` to count the triangles at six moments.

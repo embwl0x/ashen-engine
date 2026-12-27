@@ -1,6 +1,6 @@
 # Pieces, drops, shallow water and wind
 
-All examples use built-in geometry in metres. Start at the engine root after [Mac setup](ONBOARDING.md). The CLI, JSON requests and MCP share the same scene fields. Use `./run.sh agent schema` to check the installed controls.
+Use `build` and `break` to assemble or shatter things. Use `drop` for a prop landing intact. For open water, rain or snow see [water and weather](STUDIO.md#fire-water-and-weather).
 
 ## Build and break
 
@@ -15,7 +15,7 @@ Set `beat` from 1 to 600 beats per minute, counted back from the last landing. O
 
 In Python use `s.add("sphere", "#bd6941", (0,0,1), .5, build=2, breaks=3)`. The same two arguments work on `s.mesh`, `s.text`, `s.swarm` and `s.model`, or around several calls with `with s.group(build=2, breaks=3):`.
 
-Put `build` and `break` on the group or on its parts. A group that builds or breaks takes care of all its parts.
+For one event put `build` and `break` on the group. For separate events put them on its parts.
 
 Pieces take their shape and placement at the last landing or the blow. They settle on a level floor and can overlap one another. Open shells may leave gaps.
 
@@ -29,7 +29,7 @@ Pieces take their shape and placement at the last landing or the blow. They sett
 ./run.sh agent render examples/keyfall.json --size draft --fps 60 --impacts
 ```
 
-The parameter `impacts` is a boolean on JSON movie requests. The cue times follow the drop automatically. For silence use `--soundtrack off` on its own. Check `framing.key.drop` for the current phase, position, velocity, time of rest and each contact's time and normal impulse. `plan.sound.cues` in the render receipt lists the synthesized click and thump at each audible contact. They sound [from where the contact is in the picture](SOUND.md#follow-a-character), and quieter in a wide shot.
+The first impact in Keyfall is near 0.308 s. At 0.34 s `framing.key.drop.phase` is `bounce`. Use `"impacts":true` in a render request. For silence use `--soundtrack off` on its own. Check `framing.key.drop` for the current phase, position, velocity, time of rest and each contact's time and normal impulse. `plan.impact_cues` counts generated cues. `plan.sound.cues` in the render receipt lists the synthesized click and thump at each audible contact. They sound [from where the contact is in the picture](SOUND.md#follow-a-character), and quieter in a wide shot.
 
 Set `drop` on an object in the scene. This fragment assumes a material named `brass` and an object named `desk`.
 
@@ -60,7 +60,7 @@ A `key`, `box`, `cylinder`, `sphere`, `ring`, `bottle`, `mug` or `carrier` can d
 ./run.sh agent render examples/shallows.json --size draft --fps 24
 ```
 
-For waves, wakes and floating boats see [open water](STUDIO.md#fire-water-and-weather).
+For a ring timed to a dropped prop, use its first `impacts` entry. On [open water](STUDIO.md#fire-water-and-weather) try `s.water("lake", ripples=[[0,0,.308,1]])`. Replace XY and the start second with the contact point and time.
 
 Use a `pool` with its center at the waterline. The default patch spans 3 × 3 m. Set `light.reflection_z` to its height and give it a reflective material. Position a `spray` emitter at the same center, with the same scale. Set `casts_shadow` to false on both. Use a separate bright material for the droplets.
 
@@ -76,7 +76,7 @@ Set `light.wind` to an XY vector in metres per second. Positive X carries airbor
 | --- | --- |
 | `reeds` | Tapered strips rooted over a one-metre square. XY scale changes coverage. Z scale changes height. Gusts bend the tips downwind. |
 | `dust` | Small moving specks over a scaled source volume. Try warm, slightly emissive grains in backlight. |
-| `smoke` | A widening plume of rising particles. For a cloud with depth try [a volume](STUDIO.md#fire-water-and-weather) with `s.volume("smoke")`. Scale enlarges the whole plume. It is mostly air, so it casts no shadow and shows in water but not in metal or glass. |
+| `smoke` | A widening plume of rising particles. For a cloud with depth try [a volume](STUDIO.md#fire-water-and-weather) with `s.volume("smoke")`. Scale enlarges the whole plume. It casts no shadow. Its visibility in reflections and through glass depends on the renderer. |
 | `spray` | A pool's droplets, with wind drift increasing through each flight. |
 
 For Python, set wind before adding effects. Explicit contact times let a shot coordinate water with custom geometry.
