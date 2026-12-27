@@ -784,19 +784,24 @@ CLOTH_PANEL = record(dict(around={**several(WORD),"minItems":2,"description":"Wr
 GARMENT = {"anyOf":[WORD,record({
     "size":{**POSITIVE,"description":"Finished circumference in cm. Omit to measure the wearer."},
     "wet":{**UNIT,"description":"Water held in cloth from dry to soaked. Adds weight, darkens the dye and softens the folds."},
-    "press":{**CM,"description":"Depth in cm a strap presses into the cloth below it. Try 0.5."},
+    "press":{**CM,"description":"Makes a panel with a path a strap, pulled snug over whatever is worn there, and says how many cm it sinks into that. Try 0.5."},
     "gathers":{**several(UNIT),"description":"Where spare thread folds, in fractions down from the top. Try [0.5,0.9] for the knee and ankle."},
     "hang":{**UNIT,"description":"Least fraction of the width above to keep below."},
+    "bare":{"type":"boolean","description":"Wear an open jacket or coat with nothing under it. Otherwise it goes over a tee."},
     "panels":{**several(CLOTH_PANEL),"description":"Give a panel a path in cm or wrap it around joints. Pair edges with the same name in sew."},
-    "like":WORD,"color":WORD,"made":{"anyOf":[WORD,INVENT,record(dict(like=WORD,weight={"type":"number","minimum":0},stiff=UNIT,stretch=UNIT,lining=UNIT,shine=UNIT,rib=UNIT,wear={**UNIT,"description":"Fading at edges and over joints."},weave=POSITIVE,thickness=CM,colors=INVENT["properties"]["colors"],scale=INVENT["properties"]["scale"],veins=UNIT))],"description":"A fabric or its fields."},
-    **{k:CM for k in "top length legs shoe sleeve neck ease flare opening side hem seams collar folds belt stripes trim heel sole radius grip brim pleats".split()},
+    "like":WORD,"color":WORD,"made":{"anyOf":[WORD,INVENT,record(dict(like=WORD,weight={"type":"number","minimum":0},stiff=UNIT,stretch=UNIT,friction={**UNIT,"description":"Grip on skin or the layer beneath, from 0 to 1. Defaults to 0.48."},lining=UNIT,shine=UNIT,rib=UNIT,wear={**UNIT,"description":"Fading at edges and over joints."},weave=POSITIVE,thickness=CM,colors=INVENT["properties"]["colors"],scale=INVENT["properties"]["scale"],veins=UNIT))],"description":"A fabric or its fields."},
+    **{k:CM for k in "top length legs shoe sleeve neck ease flare opening side hem seams collar folds belt stripes trim heel sole radius grip brim pleats cuff".split()},
+    "wound":{**array(array(CM,3,4),2,200),"description":"Lay a strip of cloth round the body, for a scarf, turban, shawl or sash. Rows of angle from the front in degrees, height from on in cm, the width it takes up there and maybe the width it is cut there. folds says how often it is folded lengthwise. Past 360 it goes round again, over itself."},
+    "hood":{**CM,"description":"How far in cm a hood that is down hangs behind. Give it to a garment with a neck, or wear hood."},
+    "width":{**POSITIVE,"description":"Width in cm of a wound strip, which its folds take up."},
+    "layers":{**number(1,100),"description":"How many times the cloth lies double, with what stiffens it. It gets as much thicker and far stiffer."},
     "span":{**number(.01,10000),"description":"Width of a loose back panel in cm. Try cape."},
     "gap":several(CM),"buttonsColor":WORD,"rubber":WORD,"straps":several(CM),"cord":{**several(XYZ),"minItems":2},"lens":array(CM,2,2),
     "buttons":{"type":"integer","minimum":0},"pockets":{"type":"integer","minimum":0},"laces":{"type":"boolean"},
     "on":WORD,"hold":{**array(XYZ),"description":"Upper arm, forearm and fingers, each [out,forward,up]."},"reading":{"type":"boolean"},"swing":XYZ,"phase":CM,"tube":number(.002,.99),"offset":XYZ,"turn":XYZ,"mirror":{"type":"boolean"},"shape":WORD,"sculpture":WORD,
     "scale":{"anyOf":[XYZ,CM],"description":"One scale or XYZ."},"rows":array(array(CM,4,5),2,10000)
 })],"description":"Try a long raincoat, too big, soaked or give measurements in cm. Give length from the shoulders, legs from waist, shoe height or panels."}
-CLOTH_PANEL["properties"].update({k:GARMENT["anyOf"][1]["properties"][k] for k in ("made","color","wet","ease","flare","opening","side","pleats","hang","size","folds","gathers")})
+CLOTH_PANEL["properties"].update({k:GARMENT["anyOf"][1]["properties"][k] for k in ("made","color","wet","ease","flare","opening","side","pleats","hang","size","folds","gathers","layers")})
 MEASURE = {"anyOf":[{"type":"number"},choice("low","small","short","narrow","thin","high","large","long","wide","full")],
            "description":"A number or low/high, narrow/wide, short/long, small/large or thin/full."}
 FEEL = either("Try tired but amused, {like:joy,smile:0.6} or describe feel",WORD,

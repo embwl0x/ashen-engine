@@ -363,7 +363,7 @@ def face(w,m,j,add,portrait=False):
     cap = vault[(vault[:,2]>2)&(abs(b[:11248,0])<7.64)]
     m.update(width=np.ptp(cap[:,0])/14.6,depth=np.ptp(cap[:,1])/18.6,forehead=cap[:,2].max()/10.8,slope=1)
     ridge = (vault[:,2]>.3)&(vault[:,2]<2.6)&(abs(vault[:,0])<5)
-    m.update(_vault=p[:11248],spacing=(p[21451,0]-p[23021,0])/6.7,_brow=vault[ridge,1].min())     # glasses sit in front of these eyes
+    m.update(_vault=p[:11248],_bare=p[:11248].copy(),spacing=(p[21451,0]-p[23021,0])/6.7,_brow=vault[ridge,1].min())     # glasses sit in front of these eyes
     hair,skin = w["hair"],w["skin"]
     j = min(j,2)
     far = j>1

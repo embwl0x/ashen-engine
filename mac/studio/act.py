@@ -1,17 +1,25 @@
 """Seek a list of deeds. The path, the fingers and the prop all read the same clock."""
-from functools import partial
+from copy import copy
+from functools import cache, partial
+import hashlib
 import json
+from pathlib import Path
 import re
 from types import SimpleNamespace
 from weakref import WeakKeyDictionary
 
 import numpy as np
 
+from . import clay
 from .body import GOALS, SIDE, body, goals
 from .later import Later
-from .once import once
+from .crew import every, once
 from .locomotion import ease, plan_route, treads
 from .sculpt import Figure, Sculpt, norm, rotate, pigment
+from .shared import drop
+
+ALONE = "in no shot"                           # the past of what stands in no shot
+HERE = hashlib.sha1(Path(__file__).read_bytes()).hexdigest()
 
 VERBS = {
     "walk":dict(approach=.38), "run":dict(approach=.48,run=1,lean=9,speed=1.8),
@@ -315,22 +323,28 @@ def sewn(key,style,color):
     return dye,w["height"],tailor(w,b,1,0 if opts.get("_close") else 1,BONES)
 
 
+def ways(p):
+    """How every joint is turned, and the ground, which is not."""
+    return np.concatenate((p.frames,np.eye(3)[None]))
+
+
 def costume(key,style,color):
-    """Stitches follow the skin at the cuff, rigid pieces follow a joint."""
-    from .cast import neckline
+    """Gives draw(), which puts the clothes on a body as it stands, where the eyes are in the head, and what cloth needs to fall."""
+    from .cast.cut import neckline, seen
+    from .cast.drape import layered, trimmed
     from .human import EYES
     b = once(player,key)
     opts = json.loads(style)
     locks = opts.get("locks",0)
-    dye,height,(v,t,panels,hair,play,place,ids,throat,_) = once(sewn,key,style,color)
-    panels = [(a,z,q,pin.copy(),*more) for a,z,q,pin,*more in panels]             # hanging them holds them at their seams
-    throat = throat[0],throat[1],panels,throat[3]
-    close = neckline(b,ids,t,throat,height)
-    ink = v[:,[6,7,8,10,11,12]].copy()
+    dye,height,(v,t,panels,hair,play,place,ids,throat,_,crown) = once(sewn,key,style,color)
+    some,back = seen(v,t,panels)
+    t = back[t].astype("u4")
+    close = neckline(b,ids,t,(back[throat[0]].tolist() if throat[0] else throat[0],throat[1]),height)
+    ink = v[some][:,[6,7,8,10,11,12]]
     # A single figure uses the iris and hair finishes directly, without the crowd instance tags.
     kind = ink[:,5]
     flesh = (kind<-8)&(kind>-9.5)
-    ink[flesh,3:5] = (v[flesh][:,[0,2]]-.37*v[flesh,1:2])*1000
+    ink[flesh,3:5] = (v[some][flesh][:,[0,2]]-.37*v[some][flesh,1:2])*1000
     ink[:,5] = np.select([(kind<-10.5)&(kind>-12),(kind<-9.5)&(kind>-12),(kind<-9.15)&(kind>-12),flesh],[-3,-4,-2,-1],kind)
     if hair:
         strands = hair.surface.copy()
@@ -338,56 +352,44 @@ def costume(key,style,color):
     for i,c in enumerate(dye):
         mask = ink[:,0]==-1-i
         ink[mask,:3] = pigment(f"#{c:06x}")*ink[mask,1:2]
+    # Stitches follow the skin at the cuff, rigid pieces follow a joint. The joints come first, then the ground, and the skin from the end.
+    joints = np.array(list(b.joints.values()))
     bone = v[:,9].astype(int)
-    soft = np.flatnonzero(bone<0)
-    hard = np.flatnonzero(bone>=0)
-    at = -bone[soft]-1
-    weights = b.skin[at]
-    rest = np.array(list(b.joints.values()))
-    offset = v[:,:3].copy()
-    offset[soft] -= b.points[at]
-    rigid = np.minimum(bone[hard],len(rest))
-    offset[hard] -= np.vstack((rest,[0,0,0]))[rigid]
+    bone = np.where(bone<0,bone,np.minimum(bone,len(joints)))
+    offset = np.ascontiguousarray(v[:,:3]-np.concatenate((joints,[[0,0,0]],b.points[::-1]))[bone],"f4")
+    n0 = np.ascontiguousarray(v[:,3:6],"f4")
+    limb = np.where(bone<0,b.weights.argmax(1)[-1-bone],bone)
+    def carry(p,some=slice(None)):
+        """Where joints and skin take the stitches of a pose."""
+        spin = np.concatenate((ways(p),(b.skin@p.frames.reshape(-1,9)).reshape(-1,3,3)[::-1])).astype("f4")[bone[some]]
+        at = np.concatenate((list(p.joints.values()),[[0,0,0]],p.points[::-1]))[bone[some]]
+        return np.einsum("ijk,ik->ij",spin,offset[some])+at,np.einsum("ijk,ik->ij",spin,n0[some])
+    layers = [trimmed(parts,v,WEAVE)[::2] for parts in layered(panels)]
+    drawn = [back[own] for own,_ in layers]
+    hem = next((np.unique(back[a:last]) for a,_,panel,*_,last in panels if "length" in panel and panel.get("flare")),()) if opts.get("coat") else ()
     home = place[:3]+[0,0,.01*EYES*place[3]]-b.joints["head"]
-    hem = []
-    if opts.get("coat"):
-        for a,end,panel,pin,closed,last in panels:
-            if "length" in panel and panel.get("flare"):
-                hem = np.arange(a,last)
-                drop = np.clip((b.joints["pelvis"][2]-v[hem,2]+.04)/(.38*opts["coat"]+.07),0,1)**2
-                break
     if hair:
         free = hair.surface[:,3:4]**2
         ink = np.vstack((ink,strands))
-        t = np.concatenate((t,hair.corners+len(v)))
+        t = np.concatenate((t,hair.corners+len(some)))
     ink.flags.writeable = t.flags.writeable = False
-    n0 = np.ascontiguousarray(v[:,3:6],"f4")
-    offset = np.ascontiguousarray(offset,"f4")
     woven = np.min(ink[:,5])<-32
-    def draw(p,tick,actor,target=None,air=None):
+    def draw(p,tick,actor,past,target=None,air=None):
         R = p.frames[list(b.joints).index("head")]
         eyes = p.joints["head"]+R@home
         if target is not None:
             gaze = R.T@norm(target-eyes)
             actor["feel"].update(right=24*np.clip(gaze[0]*2,-1,1),up=24*np.clip(gaze[2]*2,-1,1))
         delta,dn = play(tick,0,actor)
-        spin = np.empty((len(v),3,3),"f4")
-        spin[soft] = (weights@p.frames.reshape(-1,9)).reshape(-1,3,3)
-        spin[hard] = np.vstack((p.frames,np.eye(3)[None]))[rigid]
-        pos = np.einsum("ijk,ik->ij",spin,offset)
-        pos[soft] += p.points[at]
-        pos[hard] += np.vstack((list(p.joints.values()),[0,0,0]))[rigid]
-        n = np.einsum("ijk,ik->ij",spin,n0)
+        pos,n = carry(p,some)
         n[:len(ids)] = p.normals[ids]
+        for (own,lie),at,off in zip(layers,drawn,settled(past,tick,key,style,color) if past and panels else ()):
+            film = at[:len(off)]
+            pos[at],n[at] = (q[0] for q in lie((pos[film]+np.einsum("ijk,ik->ij",ways(p)[limb[own[:len(off)]]],off))[None],n[None,film]))
         close(pos[None],n[None])
-        for a,_,panel,*_ in panels:
-            for edge,src,weight in panel.get("_stitch",[]):
-                pos[a+edge] = (pos[src]*weight[:,:,None]).sum(1)
-        start = int(place[4])
+        start = back[int(place[4])]
         pos[start:start+len(delta)] += delta@R.T*(.01*place[3])
         n[start:start+len(dn)] += dn@R.T
-        if len(hem) and air is not None:
-            pos[hem,:2] += drop[:,None]*air*.013
         if hair:
             shift = eyes-R[:,2]*(.01*EYES*place[3])
             R = R.astype("f4")
@@ -400,7 +402,111 @@ def costume(key,style,color):
         if hair and locks: mesh.marks["hair_tip"] = tips[tips[:,2].argmin()]
         if woven: mesh.alive = 21
         return mesh,eyes
-    return draw,home
+    return draw,home,(v,panels,crown,carry,limb,layers)
+
+
+class Shown:
+    """A shot in which somebody can be looked up at any moment. In another process it is opened again, but only if it is asked.
+    What stands in no shot does at all times what it was written down to do. Some shots tell of everybody at once."""
+    def __init__(self,shot=None,written=(),call=None,duration=0,together=False):
+        self.shot,self.written,self.call,self.duration,self.together = shot,written,call,shot.data["duration"] if shot else duration,together
+
+    def __reduce__(self):
+        return Shown,(None,self.written or (self.shot and self.shot.__reduce__()),self.call,self.duration,self.together)
+
+    def moment(self,who,t):
+        """For each person the bones, turn and place, and the wind."""
+        if self.call:
+            made,wind = {who:SimpleNamespace(mesh=SimpleNamespace(call=(*self.call[:2],t,*self.call[3:])),transform=np.eye(3),position=np.zeros(3))},self.call[-1]
+        else:
+            if not self.shot: self.shot = once(self.written[0],*self.written[1])
+            made,wind = self.shot.moment(who,t)
+        out = {}
+        for k,one in made.items():
+            call = one.mesh.call
+            M,T,rows,*more = call[0](*call[1:],still=True)
+            # The touch of a finger moves no cloth.
+            rows = [(w,{a:x for a,x in row.items() if not a.startswith("hold")}) for w,row in rows]
+            turn = one.transform/np.linalg.norm(one.transform,axis=0)
+            out[k] = (M,T,rows,*more),turn,np.asarray(one.position,float),np.asarray(wind,float)[:2]
+        return out
+
+
+def glimpse(shown,who,i):
+    from .cast.drape import KEYS
+    return shown.moment(who,min(i/KEYS,shown.duration))
+
+
+WEAVE = 2
+
+
+def hung(past,k,key,style,color):
+    """What clothes do in one stretch of a shot, as the way of every stitch off the place where skin alone would take it, seen
+    from its limb. So it fits at any moment in between. Gives where that is kept, or how a stretch starts at a key if k is
+    -1 less that key."""
+    from .cast import CODE
+    from .cast.drape import KEYS, LONG, OVER, stretch
+    shown,who = past
+    last = max(1,int(np.ceil(shown.duration*KEYS-1e-6)))
+    first,end = (k*LONG,min(last,(k+1)*LONG)) if k>=0 else (-1-k,-1-k)
+    early = max(0,first-OVER)
+    seen = [q[who] if who in q else None for q in every(partial(glimpse,shown,None if shown.together else who),range(early,end+1))]
+    b,(_,_,(v,panels,crown,carry,limb,layers)) = once(player,key),once(costume,key,style,color)
+    # Somebody who comes later or leaves sooner stands as he was first or last seen.
+    known = [i for i,q in enumerate(seen) if q]
+    if not known:
+        # He may be there at no key of this stretch, or only between two.
+        found = (glimpse(shown,None if shown.together else who,i) for step in (1,1/8,1/32) for i in sorted(np.arange(0,last+step,step),key=lambda i:abs(i-first)))
+        seen,known = [next(q[who] for q in found if who in q)]*len(seen),range(len(seen))
+    seen = [seen[min(known,key=lambda j:abs(i-j))] for i in range(len(seen))]
+    if k>=0:
+        name = hashlib.sha256(repr((CODE,HERE,WEAVE,key,style,first-early,end<last)).encode())
+        for (M,T,rows,*more),*rest in seen:
+            name.update(repr((rows,more)).encode())
+            for a in (M,T,*rest): name.update(np.ascontiguousarray(a,"f8"))
+        name = name.hexdigest()[:20]
+        if (clay.held(name)/"size.npy").exists(): return name
+    @cache
+    def stood(i):
+        bones,turn,place,_ = seen[i-early]
+        p = b.flesh(*bones)
+        p.points,p.normals,p.frames = p.points@turn.T+place,p.normals@turn.T,turn@p.frames
+        p.joints = {k:turn@x+place for k,x in p.joints.items()}
+        return p
+    def carried(bodies,ids): return map(np.stack,zip(*(carry(p,ids) for p in bodies)))
+    fell = stretch(b,v,panels,crown,stood,carried,lambda ids:np.array([seen[i-early][3] for i in ids]),k,last,WEAVE,
+                   lambda at:once(hung,past,-1-at,key,style,color))
+    if k<0: return [q[2:] for q in fell]
+    kept,size = {},[]
+    for n,((own,_),(_,_,film,_)) in enumerate(zip(layers,fell)):
+        ids = own[:film.shape[1]]
+        off = np.empty(film.shape,"f4")
+        for i,x in enumerate(film):
+            p = stood(first+i)
+            off[i] = np.einsum("ikj,ik->ij",ways(p)[limb[ids]],x-carry(p,ids)[0])
+        size.append(abs(off).max()/32767)
+        kept[f"layer{n}"] = np.rint(off/size[-1]).astype("i2")
+    clay.keep(clay.held(name),dict(kept,size=np.array(size)))
+    return name
+
+
+def settled(past,t,key,style,color):
+    """How far each layer of cloth lies off the skin at a moment."""
+    from .cast.drape import KEYS, LONG
+    last = max(1,int(np.ceil(past[0].duration*KEYS-1e-6)))
+    t = np.clip(t,0,past[0].duration)
+    i = min(int(t*KEYS),last-1)
+    ends = i/KEYS,min((i+1)/KEYS,past[0].duration)
+    u = np.clip((t-ends[0])/max(1e-9,ends[1]-ends[0]),0,1)
+    call = past,i//LONG,key,style,color
+    i %= LONG
+    for again in range(3):
+        # What lay unused for long may be gone, also while it is read.
+        folder = clay.held(hung(*call) if again else once(hung,*call))
+        try: return [(off[i]*(1-u)+off[i+1]*u)*size for n,size in enumerate(clay.read(folder/"size.npy")) for off in [clay.read(folder/f"layer{n}.npy")]]
+        except (OSError,ValueError,EOFError):
+            if again==2: raise
+            drop(folder)
 
 
 def casting(settings,seed):
@@ -432,20 +538,25 @@ def casting(settings,seed):
     return key,json.dumps(style)
 
 
-def acted(t,settings,seed,color,pos,heading,props,lens,wind):
+def acted(past,t,settings,seed,color,pos,heading,props,lens,wind):
     """Somebody who does something. Who names no other thing hangs on none, and is only written down. Who does may move it,
     and the next line may ask where it is now, so the bones move at once and the body round them is written down."""
     plain = lambda q: json.dumps(q,default=str).replace("_"," ")
     said = plain(settings)
     if "rig" in settings or any(plain(k)[1:-1] in said for k in props):
+        if past is ALONE:
+            call = perform,None,t,settings,seed,color,pos,heading,{k:copy(v) for k,v in props.items()},lens,wind
+            past = Shown(call=call,duration=t),None
         made = act(t,settings,seed,color,pos,heading,props,lens,wind)
-        return Later((clad,*made)) if type(made) is tuple else made
-    return Later((perform,t,settings,seed,color,pos,heading,{},lens,wind))
+        return Later((clad,past,*made),person=True) if type(made) is tuple else made
+    call = t,settings,seed,color,pos,heading,{},lens,wind
+    if past is ALONE: past = Shown(call=(perform,None,*call),duration=t),None
+    return Later((perform,past,*call),person=True)
 
 
-def perform(*args):
+def perform(past,*args,still=False):
     made = act(*args)
-    return clad(*made) if type(made) is tuple else made
+    return clad(past,*made,still=still) if type(made) is tuple else made
 
 
 def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
@@ -786,9 +897,10 @@ def bar(center,radius,axes,points):
     return np.linalg.norm((points-center)@axes[:,:2],axis=1)-radius
 
 
-def clad(key,style,color,bones,t,actor,look,wind,gripped,cups,deed,planted):
+def clad(past,key,style,color,bones,t,actor,look,wind,gripped,cups,deed,planted,still=False):
     """The body and the clothes of somebody whose bones stand already."""
-    b,(dress,_) = once(player,key),once(costume,key,style,color)
+    if still: return bones
+    b,(dress,*_) = once(player,key),once(costume,key,style,color)
     p = b.flesh(*bones)
     report = {}
     if gripped:
@@ -809,7 +921,7 @@ def clad(key,style,color,bones,t,actor,look,wind,gripped,cups,deed,planted):
     if report:
         from .clay import normals
         p.normals = normals(p.points,p.triangles)
-    mesh,eyes = dress(p,t,actor,look,wind)
+    mesh,eyes = dress(p,t,actor,past,look,wind)
     # Intersect a horizontal plane with the inside of the moving rim. Overflow lowers the plane.
     for position,M,radius,opening in cups:
         a = np.linspace(0,2*np.pi,65)
