@@ -5668,14 +5668,15 @@ kernel void coreIntegrate(texture2d<float,access::read> image [[texture(0)]],
     mean.write(c,p);
 }
 
-// A small log-average meter. Limit the lift so night stays night.
+// A log-average meter. Limit the lift so night stays night. It asks for so many places, evenly spread, that a lit window or
+// two passing under them do not turn the whole picture up and down.
 kernel void coreMeter(device CoreView &view [[buffer(1)]],
                       texture2d<float,access::read> image [[texture(0)]], texture2d<float,access::read> faces [[texture(1)]],
                       constant uint &kept [[buffer(0)]], uint i [[thread_index_in_threadgroup]]) {
     if (view.skyUp.w<0.f) return;
     float sum = 0, mass = 0;
-    for (int j=0;j<18;++j) {
-        float2 uv = (float2(i,j)+.5f)/float2(32,18), d = uv-float2(.5f,.54f);
+    for (int j=0;j<18*144;++j) {
+        float2 uv = (float2(i,j/144)+(float2(j%12,j/12%12)+.5f)/12.f)/float2(32,18), d = uv-float2(.5f,.54f);
         float w = exp2(-15.f*dot(d,d));
         float4 face = faces.read(uint2(uv*float2(faces.get_width(),faces.get_height())));
         if (face.w==0.f || (kept && face.z<0.f)) w *= .06f;   // sky, or what shines by itself

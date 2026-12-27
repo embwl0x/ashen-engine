@@ -2244,7 +2244,7 @@ class Renderer:
             return None
         if self._film and main[-1,0] and main[-6,3]>0:
             pixels = np.frombuffer(image.read(), image.dtype).reshape(self.height,self.width,4)
-            x,y = ((np.arange(n)+.5)*size//n for n,size in ((32,self.width),(18,self.height)))
+            x,y = ((np.arange(n)+.5)*size//n for n,size in ((384,self.width),(216,self.height)))
             luma = pixels[y.astype(int)[:,None],x.astype(int),:3] @ [.2126,.7152,.0722]
             weight = np.exp2(-15*((x/self.width-.5)**2+(y[:,None]/self.height-.46)**2))
             if not self.depth.samples:
