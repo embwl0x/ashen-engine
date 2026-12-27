@@ -452,9 +452,11 @@ def shine(rents,p,lengths,counts,low,h):
         if not t["lit"]: continue
         a,c = p[i],p[(i+1)%len(p)]
         u,bay = (c-a)/lengths[i],lengths[i]/counts[i]
-        # Just before the glass, under the head of the window, which keeps it off the wall above.
-        a,c = (np.array([*(a+u*x-np.array([u[1],-u[0]])*.3),low+h*.62]) for x in (j*bay+.4,k*bay-.4))
-        out.append(lamp(a,t["light"],4*(k-j)*t["bright"],.12,to=c))
+        # Just before the glass, under the head of the window. That and the awning keep it off the walls above, on both sides
+        # of the street, which are left to the signs.
+        way = np.array([u[1],-u[0]])
+        a,c = (np.array([*(a+u*x-way*.3),low+h*.62]) for x in (j*bay+.4,k*bay-.4))
+        out.append(lamp(a,t["light"],4*(k-j)*t["bright"],.12,to=c,aim=(*((a+c)[:2]/2-way),low+h*.62-1.2),spread=150))
     return out
 
 

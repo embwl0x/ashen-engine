@@ -113,6 +113,20 @@ def lettering(b,spec,path,lo,h,spacing,r,pixel,number):
             add(settle(Mesh(p,n)),ink,[0,-depth/2-.04,0],both=True)
 
 
+def thrown(signs):
+    """What bright signs throw, from just before their faces. A picture shows a tube far darker than it is, or its color
+    would burn out, so the wall beside it gets more than the look of it says: the brighter the tube, the more."""
+    from .scene import glow
+    out = []
+    for _,_,mesh,look,at,turn in signs:
+        if look.emission<=1 or isinstance(mesh,tuple): continue
+        lo,hi = np.min(mesh.positions,0),np.max(mesh.positions,0)
+        x,y,z = (hi-lo)*np.linalg.norm(turn,axis=0)
+        area = .14*(x*y+y*z+z*x)
+        out.append(glow(at+turn@((lo+hi)/2)-turn[:,1]/np.linalg.norm(turn[:,1])*(.2+y/2),look.color,area*look.emission**2,area**.5))
+    return np.reshape(out,(-1,4,4))
+
+
 def hang(scene,host,t,name):
     if len(rows:=getattr(host.mesh,"glows",())):
         # What it throws goes with the lamps of the street, however finely the house is drawn.
@@ -855,7 +869,7 @@ class Blocks:
         and dark between it and the next."""
         from .scene import glow
         self.lights.append((*at,*size,turn,power*.1))
-        self.glows.append(glow((*at[:2],at[2]-.24),LIGHT,power*2.2,.5*min(size[:2]),aim=(*at[:2],at[2]-9),spread=164))
+        self.glows.append(glow((*at[:2],at[2]-.24),LIGHT,power*1.5,.5*min(size[:2]),aim=(*at[:2],at[2]-9),spread=164))
 
     def house(self,r,s,xy=(0,0),turn=0,z=0):
         """A house waits until the lens says how finely to draw it. Its dice are thrown now."""
@@ -1071,7 +1085,7 @@ def raised(asked,models,seen):
     limits = np.cumsum(floors(rule["storeys"]))+rule.get("lift",0)
     level = mesh.positions[mesh.corners.reshape(-1,3),2].mean(1)-mesh.normals[mesh.corners[::3],2]*.01
     mesh.course = np.searchsorted(limits,level)
-    mesh.glows = np.reshape(throws(seed,rule,(0,0),0,0,rule.get("hour",19)),(-1,4,4))
+    mesh.glows = np.concatenate((np.reshape(throws(seed,rule,(0,0),0,0,rule.get("hour",19)),(-1,4,4)),thrown(mesh.signs)))
     return mesh
 
 
@@ -1763,7 +1777,7 @@ def plots(b,s,lines,edits,ground,seed,size):
             q[:,2] += up
             return q
         def band(a,c,color,kind=ROOF):
-            b.faces.append((np.stack((a[:-1],a[1:],c[1:],c[:-1]),1),kind,color,-half if kind%16==ROAD else b.dice))
+            b.faces.append((np.stack((a[:-1],a[1:],c[1:],c[:-1]),1),kind,color,b.dice))
         level = .018 if canal else .098
         wear = (round(max(s.get("age",0),s.get("abandoned",0))*15)<<12)+(round(max(s.get("grown",0),s.get("abandoned",0))*15)<<20)
         pave = TRIM+128*2+wear
@@ -1785,7 +1799,16 @@ def plots(b,s,lines,edits,ground,seed,size):
         from .matter import recipe
         if not grid or outside:
             wet = s.get("wet") and not outside and not np.ptp(path[:,2])
-            band(a,c,road,WATER if canal else ROAD+wear if wet else COURSE+128*recipe("granite")+wear)
+            if wet and not canal:
+                # What is painted on asphalt goes with each piece: a dash in the middle, a zebra before a crossing and here and
+                # there along a street, and nothing where two streets meet.
+                mid = (samples[1:]+samples[:-1])/2
+                gap = nearby.query((path[1:,:2]+path[:-1,:2])/2)[0]-half if len(obstacles) else (mid-30)%60+1.2
+                paint = np.where(gap<1.2,4,np.where(gap<4.2,2,mid%9<3))
+                for k in np.unique(paint):
+                    on = paint==k
+                    b.faces.append((np.stack((a[:-1],a[1:],c[1:],c[:-1]),1)[on],ROAD+wear+int(k)*2**16,road,-half))
+            else: band(a,c,road,WATER if canal else COURSE+128*recipe("granite")+wear)
         for k in (0,-1):
             end = np.array([a[k],c[k]])
             if k and np.array_equal(a[-2,:2],a[-1,:2]): end[:,2] = np.minimum(end[:,2],[a[-2,2],c[-2,2]])     # the last stair has a face of its own
@@ -2268,7 +2291,7 @@ class Survey:
         if hour not in self.shone:
             lit = [row for rows in every(partial(beside,hour=hour),self.windows) for row in rows]
             self.shone[hour] = np.concatenate((self.glows,np.reshape(lit,(-1,4,4))))
-        mesh.glows = self.shone[hour]
+        mesh.glows = np.concatenate((self.shone[hour],thrown(mesh.signs)))
         if self.banks or self.wild:
             if self.banks:
                 banks = self.scatter(lens)
@@ -2377,7 +2400,7 @@ def survey(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,mo
     for x,y,_,a in b.posts if s.get("lamps",True) else ():
         for u in (-pitch/6,pitch/6):
             q = [x,y]+np.array([u,pitch/2-6.69])@np.array([[np.cos(a),np.sin(a)],[-np.sin(a),np.cos(a)]])
-            b.lamp((*q,6.375+(b.street_z(q)[0] if b.street_z else 0)),(.41,.81,.165),a,15)
+            b.lamp((*q,6.375+(b.street_z(q)[0] if b.street_z else 0)),(.41,.81,.165),a,8)
     street = []
     if b.lights:
         from .scene import _bulb

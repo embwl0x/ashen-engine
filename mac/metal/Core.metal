@@ -3201,7 +3201,14 @@ WHOLE inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n
         float dash = (1.f-smoothstep(.05f,.11f+w,abs(a-3.8f)))*step(.59f,fract(b/7.f));
         float crosswalk = step(abs(b-10.45f),1.62f)*step(.43f,fract(a/.94f))*step(a,7.55f);
         float stop = step(abs(b-13.f),.17f)*step(a,7.64f);
-        float mark = seed<0.f ? 0.f : max(max(stop,crosswalk),step(13.f,b)*max(line,dash)*.17f/max(.17f,w));
+        float mark = max(max(stop,crosswalk),step(13.f,b)*max(line,dash)*.17f/max(.17f,w));
+        if (seed<0.f) {
+            // A street that bends says piece by piece what is painted on it. A lane too narrow for two cars has no lines.
+            int paint = (in.masonry>>16)&15;
+            float side = 1.f-smoothstep(.05f,.09f+w,abs(a+seed+.45f)), middle = (paint&1)*(1.f-smoothstep(.05f,.09f+w,a));
+            float bars = float((paint>>1)&1)*smoothstep(-w,w,abs(fract(a/1.04f)-.5f)*1.04f-.26f)*step(a,-seed-.7f);
+            mark = seed>-2.6f || paint==4 ? 0.f : max(bars,max(side*float(paint!=2),middle)*.14f/max(.14f,w))*(.55f+.6f*grain);
+        }
         float tracks = .78f+.22f*smoothstep(0.f,.39f,abs(track-.81f));
         if (ASHEN_SOLAR && !wet) {
             // Open aggregate traps light. Keep the white stripes and the grit on top.
@@ -3209,7 +3216,7 @@ WHOLE inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n
             base *= tracks*(.53f+.1f*grain+.08f*patch+.28f*grit*(1.f-smoothstep(.01f,.12f,px)));
             rough = .85f;
         } else base *= (.77f+.5f*grain+.24f*patch)*tracks;
-        base = mix(base,a<.52f && b>13.f ? float3(.8f,.45f,.09f) : float3(.63f,.62f,.55f),saturate(mark)*wear*(1.f-smoothstep(.3f,1.8f,px)));
+        base = mix(base,seed>0.f && a<.52f && b>13.f ? float3(.8f,.45f,.09f) : float3(.63f,.62f,.55f),saturate(mark)*wear*(1.f-smoothstep(.3f,1.8f,px)));
         float rain = view.climate.z>0.f ? view.climate.z : wet ? .9f : 0.f;
         if (rain>0.f) {
             // Damp asphalt is dark, and as rough as ever. A film rounds its grain off, so lamps and signs draw long streaks,
@@ -3244,7 +3251,8 @@ WHOLE inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n
         if (mirrorGlass) base = mix(base,float3(.045f,.070f,.081f),.73f);
         float2 tile = q.xy/(part==1 ? 1.48f : 3.47f);
         float2 joint = abs(fract(tile)-.5f);
-        base *= .76f+.25f*patch+.11f*cityDie(floor(tile+.5f));
+        // Slabs come from many carts and are trodden for years. A roof is one sheet.
+        base *= part==1 ? .52f+.27f*patch+.23f*cityDie(floor(tile+.5f))+.2f*grain : .76f+.25f*patch+.11f*cityDie(floor(tile+.5f));
         base *= 1.f-.52f*(1.f-smoothstep(.004f,.019f+px*.24f,min(joint.x,joint.y)))*(1.f-smoothstep(.03f,.35f,px));
         if (snow) base = mix(base,float3(.72f,.76f,.81f)*(.6f+.56f*patch+.12f*grain),smoothstep(.33f,.68f,n.z+.21f*(patch-.5f)));
         aglow = base*night*cool*.042f;
@@ -4100,7 +4108,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         }
         if (close>0.f) n = reliefNormal(n,px,py,close*(slope(relief)+shift));
     }
-    if (view.world.x<0.f || view.climate.z>0.f || view.climate.w>0.f) {
+    if (!ASHEN_SHINING && (view.world.x<0.f || view.climate.z>0.f || view.climate.w>0.f)) {
         float3 q = in.local;
         int part = in.masonry&15;
         float years = in.masonry>>24 ? 0.f : max(0.f,-view.world.x);
@@ -4142,9 +4150,9 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             aglow += cover*.09f;
         }
         if (part!=0 && part!=15) {
-            float wet = view.climate.z*saturate(n.z+.15f);
+            float wet = view.climate.z*saturate(n.z+.15f); // stone underfoot soaks it up and goes dark
             roughness = mix(roughness,.19f,wet);
-            base = mix(base*(1.f-.28f*wet),float3(.75f,.81f,.91f),view.climate.w*smoothstep(.29f,.82f,n.z+.26f*patch));
+            base = mix(base*(1.f-(part==1 || part==4 || part==5 ? .56f : .28f)*wet),float3(.75f,.81f,.91f),view.climate.w*smoothstep(.29f,.82f,n.z+.26f*patch));
         }
     }
 #endif

@@ -2197,6 +2197,10 @@ inline float3 natureCrestLight(float3 light, float3 v, float3 energy, float lit,
 #define NAT_CREST if (natOcean) radiance += natureCrestLight(light, v, emitter.energy, lit, natFoam, natCrest); const bool water = natOcean ? true : coreWater(roughness);
 #define NAT_UP (natOcean ? n : in.normal)
 #endif
+#if ASHEN_SHINING // light lies on snow, no snow lies on light
+#undef NAT_SURFACE
+#define NAT_SURFACE float natFoam=0.f, natCrest=0.f; bool natOcean=false;
+#endif
 #else
 #define NAT_REFLECT
 #define NAT_SURFACE
