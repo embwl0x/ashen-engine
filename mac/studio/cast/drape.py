@@ -170,11 +170,11 @@ def fall(panels,seams,home,mat,skin,every,plan,pace,wind,floor,over,begin=None,o
     return film,(data[0][[2+steps%2,steps%2]],data[4].reshape(4,n)[[0,3]],pace[-1:])
 
 
-def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,rest=.4,going=None,start=None,onto=None,weave=1,keep=True,slip=True):
+def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,rest=.4,going=None,start=None,onto=None,weave=1,keep=True,slip=True,met=None):
     """Let a garment fall on a moving body. panels are grids of points at the first key with the lengths of their threads
     along the rows and between them, how many times stiffer each point is than the cloth alone, and the threads of its looser
     weaves. seams join two lines of points, each with the side it is open to. home holds the
-    places of all points at every key and how firmly they are held there. skin is points and normals at every key, the
+    places of all points, or of those in met, at every key and how firmly they are held there. skin is points and normals at every key, the
     neighbours of each, and which ones each stitch starts on: one of what it is worn on and one of the head, or
     none, where a weave needs it. going is where the place all is measured from stands at every key, so somebody may go far.
     Gives the points of the weave at every key and the state they were left in, from which another call can start. The last
@@ -183,6 +183,7 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,res
     points,normals,ring,near = skin
     near = np.array(near)
     keys = len(home)-lead
+    def at(some): return some if met is None else np.searchsorted(met,some)
     # As long as the body takes, but no longer than cloth needs to follow when it hardly moves.
     far = np.linalg.norm(np.diff(points[lead:],axis=0,append=points[lead:lead+1]),axis=2).max(1)
     seconds = np.clip(np.minimum(np.diff(times),far/.5),.012,None)
@@ -213,7 +214,7 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,res
         name = sha256(repr((KEY,mat,floor,stages)).encode())
         for a in (*(a for p in panels for a in p[:4]),*(a for a,_,b,_ in seams for a in (a,b)),home,points,normals,ring,near,pace,air): name.update(np.ascontiguousarray(a))
         folder = clay.held(name.hexdigest()[:20])
-        flat = home[lead:,woven(panels,seams,weave)[2],:3]
+        flat = home[lead:,at(woven(panels,seams,weave)[2]),:3]
         def kept():
             film = flat+clay.read(folder/"film.npy")*clay.read(folder/"size.npy")
             return film.astype("f4"),None if loop else [clay.read(folder/f"{k}.npy") for k in ("state","touch","pace")]
@@ -227,7 +228,7 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,res
             (last,now),touch,speed = state
             wide = wide[pick]
             state = spread(wide,np.stack((now-(now-last)*(every/used),now))),touch[:,wide.argmax(1).A1],speed
-        film,state = fall(pieces,lines,home[:,pick],mat,(points,normals,ring,near[:,pick]),every,plan,pace,air,floor,over,state,onto)
+        film,state = fall(pieces,lines,home[:,at(pick)],mat,(points,normals,ring,near[:,pick]),every,plan,pace,air,floor,over,state,onto)
         wide,used = back,every
     film = film[:keys]
     if not keep: return film,state
@@ -383,17 +384,18 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
         # The threads that meet something. The others are nowhere.
         first,drawn = (woven(grids,[],every)[2] for every in (LOOSE[-1],weave))
         met = np.unique(np.concatenate((first,drawn)))
-        held,home = v[ids[met]],np.zeros((len(P),len(ids),4),"f4")
+        held,home = v[ids[met]],np.empty((len(P),len(met),4),"f4")
         p,n = carried(ids[met])
         p = (p-going).astype("f4")
-        home[:,met,:3],home[:,:,3] = p,np.concatenate([part[3].ravel() for part in parts])
+        home[:,:,:3],home[:,:,3] = p,np.concatenate([part[3].ravel() for part in parts])[met]
         ends = np.cumsum([more[-2].size for _,*more in grids])
-        if not start: grids = [(q.reshape(*more[-2].shape,3),*more) for q,(_,*more) in zip(np.split(home[0,:,:3].copy(),ends[:-1]),grids)]
+        laid = np.zeros((len(ids),3),"f4")
+        laid[met] = p[0]
         # Two places of one cloth meet when they are far apart on the table, however close it was laid.
         for (*_,q,_,_,_),e in zip(parts,ends):
             if "_flat" in q:
-                here = slice(e-len(q["_flat"]),e)
-                home[0,here,:3] = q["_flat"]*.01
+                here = slice(*np.searchsorted(met,(e-len(q["_flat"]),e)))
+                home[0,here,:3] = q["_flat"][met[here]-e]*.01
                 # Whoever winds it holds it until it lies.
                 home[1:lead,here,3] = np.maximum(home[1:lead,here,3],.02)
         def start_on(rest,up):
@@ -414,7 +416,6 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
         skin = [np.concatenate(q,-2) for q in zip(*skin)]
         if not start:
             # It is held around the body before it falls, never inside it.
-            laid = np.concatenate([q.reshape(-1,3) for q,*_ in grids])
             for _ in range(4):
                 i = near[0][met]
                 deep = .004-((laid[met]-skin[0][0][i])*skin[1][0][i]).sum(1)
@@ -425,7 +426,7 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
             grids = [(q.reshape(g[0].shape),*g[1:]) for q,g in zip(np.split(laid,ends[:-1]),grids)]
         wound = any("_flat" in part[2] for part in parts)
         film,state = settle(grids,stitched(parts),home,dict(cloth(parts[0][2]),wound=int(wound)),(*skin,near),times,wind,repeat,lead,low,going=None if repeat else going[lead:,0],
-                            start=start and start[k][-1],onto=onto and onto[k][-2]-going[-1-OVER:],weave=weave,keep=keep,slip=not wound)
+                            start=start and start[k][-1],onto=onto and onto[k][-2]-going[-1-OVER:],weave=weave,keep=keep,slip=not wound,met=met)
         done.append((parts,film+going[lead:],state))
         if len(layers)<2: break
         own,seams,lie = trimmed(parts,v,weave)
