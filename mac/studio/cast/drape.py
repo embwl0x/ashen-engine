@@ -291,7 +291,7 @@ def plain(rest,up):
     return np.where(rest_>.002,np.maximum(lift,rest_.clip(0,.03)),lift)[:,None],even
 
 
-def free(P,N,even,room=.01):
+def free(P,N,deep=.01):
     """How far each point of the skin may push, at every key. Deep in a crease, as under an arm that hangs, flesh presses
     from all sides and is folded into itself. It holds cloth there and moves it nowhere."""
     some = np.unique(np.r_[np.arange(0,len(P),4),len(P)-1])
@@ -301,7 +301,7 @@ def free(P,N,even,room=.01):
         near,i = d<.045,np.where(d<.045,i,0)
         out = ((p[:,None]-p[i])*n[i]).sum(2)
         aside = np.sqrt((d*d-out*out).clip(0),where=near,out=np.ones_like(d))
-        held.append(even@((1-out/room).clip(0,1)*(1-aside/.03).clip(0)*near*((n[i]*n[:,None]).sum(2)<-.3)).max(1))
+        held.append(((-out/deep).clip(0,1)*(1-aside/.03).clip(0)*near*((n[i]*n[:,None]).sum(2)<-.3)).max(1))
     u = np.interp(np.arange(len(P)),some,np.arange(len(some)))
     a = np.minimum(u.astype(int),max(0,len(some)-2))
     held,u = 1-np.minimum(1,2*np.array(held,"f4")),(u-a)[:,None].astype("f4")
@@ -363,7 +363,7 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
         return (p+lift*n).astype("f4"),n.astype("f4")
     rest,up = felt(b.points,b.normals)
     P,N = map(np.stack,zip(*map(felt,P,N)))
-    N = N*free(P,N,even)
+    N = N*free(P,N)
     rest,up,P,N = finer(rest,up,P,N,b.triangles)
     knee = b.joints["calf_l"][2]
     hard = (v[:,12]==-6)&(v[:,2]<knee)&(v[:,9]<len(b.joints))

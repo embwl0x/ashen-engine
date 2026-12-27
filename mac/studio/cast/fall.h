@@ -143,7 +143,7 @@ CALL fall(SHEET) {
         float push_=sqrt(dot3(normal,normal)+1.e-14f);
         normal/=push_;
         // Flesh that is folded into itself pushes nowhere. What it squeezes lies flat on it and goes along.
-        float flat=max(0.f,.8f-push_/sum);
+        float flat=max(0.f,.8f-push_/sum)*max(0.f,1-best/6.e-4f);
         q-=(q-old-moved/(sum*float(tick[1][3])))*(.5f*flat);
         q-=off*=.05f*flat/sum;
         out_-=off;
