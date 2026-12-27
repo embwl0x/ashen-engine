@@ -32,7 +32,7 @@ Glass, mirrors, water and polished metal show each other as they are. Metal roug
 
 ## Move a soft light
 
-For most scenes a [lamp](STUDIO.md#lamps) is simpler: up to 64 of them, round, long or aimed, with shadows in every preset. The area light below takes the place of the sun.
+Use up to 64 individual [lamps](STUDIO.md#lamps), round, long or aimed. With daylight, Film on a ray tracing Mac shares diffuse light from larger sets. The area light below takes the place of the sun.
 
 Use this patch on a shot at least two seconds long. Distances are in metres. Move the light to suit the subject's height.
 

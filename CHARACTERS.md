@@ -1,6 +1,6 @@
 # Direct a character
 
-Write `s.person()` or put `{"shape":"person"}` in objects. The figure wears a jacket, jeans and shoes. Give `who` a measured build, `head` a face and `wear` a cut. These work with or without deeds. A [measured pose](#measured-bodies) and a [crowd](#crowds) use the same bones and tailor.
+Write `s.person()` or put `{"shape":"person"}` in objects. The figure wears a jacket, jeans and shoes. Give `who` a measured build, `head` a face and `wear` a cut. These work with or without deeds. In JSON put them inside `person`. A crowd takes `who` on the object itself. A [measured pose](#measured-bodies) and a [crowd](#crowds) use the same bones and tailor.
 
 [Walking scene](examples/person.json) · [Walk to a bench](examples/arrival.json) · [Point and open a hand](examples/gesture.request.json) · [Close-up](examples/afterglow.py) · [Tracking shot](examples/crossing.py) · [Export settings](STUDIO.md#output)
 
@@ -18,11 +18,11 @@ Run `./run.sh agent describe verb` for the rows or `describe verb drink` for one
 
 The mesh gives a flat seat, rim and grip. Override with `sites` on the object or in `s.add`. Give local XYZ points for `seat`, `opening`, `hold`, `hold_l`, `hold_r`, `hinge` or a point of your own named by `site`. Give `radius` for the grip, `rim` for the opening, `kg` to suggest two hands and `rungs` for a ladder from low to high. For “dance in hold” give both people the same `meet` point in world metres. For a shared lift use “move” then “help” with a pair of named `handles` each.
 
-Give `who` (or `physique`) a [body](#measured-bodies) and `wear` a [pattern](#dressing-a-walker) or a list, inside first. The default is a work jacket, jeans and shoes. Give a deed or beat `feel="joy"`. Give the deed [speech](#direct-a-performance) in seconds from its start. Try `s.person(gravity=1.62, do=["jump"])`. Age, weight, `tired`, `limp` and `impaired` change the timing or the effort of keeping balance. Give the last three as shares from 0 to 1 on the deed.
+Give `who` (or `physique`) a [body](#measured-bodies). Its measurements take the place of the separate build settings. Give `wear` a [pattern](#dressing-a-walker) or a list, inside first. The default is a work jacket, jeans and shoes. Give a deed or beat `feel="joy"`. Give the deed [speech](#direct-a-performance) in seconds from its start. Try `s.person(gravity=1.62, do=["jump"])`. Age, weight, `tired`, `limp` and `impaired` change the timing or the effort of keeping balance. Give the last three as shares from 0 to 1 on the deed.
 
 For a heavy pot give `sites=dict(kg=18)` on the prop and `do=["take the pot",dict(route=[dict(walk=.65)])]` on the person. Watch the pause as the hands take the weight and the shorter steps that follow.
 
-A contact can name a point on a moving prop. For example try `dict(at=.7, contacts=dict(hand_l="rail.edge"))` in the beats. Use `handle`, `rim`, `edge`, `seat` or your own point. This takes the wrist there. To close fingers round a bar give the deed `thing="bar", hand="both"` and its beats `touch=1, grasp=1`. Keep props within reach and leave the route clear. Inspect `framing.hero.deed`, `joints` and `grasps`. A held wrist can still miss the surface with a finger. `pads_mm` gives the nearest signed distance from each fingertip to the prop triangles, thumb first. Negative means inside.
+A contact can name a point on a moving prop. For example try `dict(at=.7, contacts=dict(hand_l="rail.edge"))` in the beats. Use `handle`, `rim`, `edge`, `seat` or your own point. This takes the wrist there. To close fingers round a bar give the deed `thing="bar", hand="both"` and its beats `touch=1, grasp=1`. Keep props within reach and leave the route clear. Inspect `framing.hero.deed`, `joints` and `grasps`. A held wrist can still miss the surface with a finger. `pads_mm` gives the nearest signed distance from each fingertip to the prop triangles, thumb first. Negative means inside. For a filmed hold, `grasp_summary` keeps the largest gap and deepest crossing in `gap_mm` and `depth_mm` when the pads were measured.
 
 ### Other joints
 
@@ -82,6 +82,8 @@ For the mesh itself use `from studio.body import body`, then `b = body("athlete"
 
 The smooth suit covers the trunk and limbs. `head=True` adds a fitting head. Leave it off to get the neck edge at `b.points[b.ring]`. Pass the next ring of points round the neck to `b.join(ring)`. The result gives points, triangles and normals in metres. The rest body and each pose also give `joints`, `weights` in joint order, `uv` and `distance(points)` to the nearest tangent plane for close cloth.
 
+Use centimetres for `person.who.height` and `person.physique.height`. The separate `person.height` and a crowd walker’s `who.height` are in metres.
+
 Set height, waist at the second spine joint, shoulder between joints, inseam and shoe from heel to toe in cm. Weight in kg fits the whole rest volume at one kg per litre before removing limbs. A bent pose changes standing height. Try `hump=8`, `shift={"hand_l":[0,0,-3]}` in cm or `missing=["calf_r"]`. Give `pose` turns like `turn={"upperarm_l":[0,-136,0]}` in degrees. A grip is five curls from thumb to little finger. It leaves the prop to you.
 
 Give `pixels` the tallest projection in the shot, about 120 for a distant walker. For matching distant meshes use `walk = walkers(people)` from `studio.body`. `walk(phases)` poses the line in place on level ground and returns points and normals. It keeps fingers with the hand. `stride(people)` bakes a loop instead. A crowd fits its clothes to this same body.
@@ -98,7 +100,7 @@ s.crowd(400, path=[[-75,0],[75,0]], width=11)
 {"shape":"crowd","count":400,"area":[[-10,0],[10,20]],"do":"cheer","toward":[0,-20,1]}
 ```
 
-A path fills in lanes. Allow about a metre across per lane and a metre along per walker. End on the first point for a circuit. On an open path put the ends out of sight. An area spaces people between opposite XY corners. For seats give `places`, one `[x,y,z,heading]` each. Heading 0 faces −Y. `toward` can name an object.
+Choose one of `path`, `area` and `places`. A path fills in lanes. Allow about a metre across per lane and a metre along per walker. End on the first point for a circuit. On an open path put the ends out of sight. An area spaces people between opposite XY corners. In JSON `count` defaults to 40 or the length of `places`. Use up to 10,000 people. A path takes 2 to 128 XY or XYZ points. For seats give `places`, one `[x,y,z,heading]` each. Heading 0 faces −Y. `toward` can name an object.
 
 Try [a winter street](examples/folk.json) or write `s.crowd(20, who="winter")`. Run `./run.sh agent describe who` for names, `describe winter`, `describe coat` or `describe who 4` for the rows and `describe crowd.who` for fields. A list deals its rows in turn. Give the same fields to everyone outside `mix`. Try `"who":{"like":"street","age":[60,85]}` or `"who":["street","raincoat"]`.
 
@@ -129,6 +131,10 @@ Try `who=dict(hair="bob")`, [move the part](examples/parting.json) with `hair={"
 Lengths are cm. Give `part` across the brow, `sweep` to comb it back, `volume` for lift, `shaved` for shorter sides and `blunt` to level the ends. Raise `curl` from 0 for straight to 1.2 for coils. Raise `clump` toward 1 for ropes. Give `rows` for ridges, `loose` for strays and `wet` from 0 to 1. Tie at `ponytail=[0,10,161]` or `bun=[0,8,165,4]` with a radius. Give `beard` and `moustache` in cm. For a close shave use `"hair":{"like":"cropped","stubble":0.7}`. Up close the shadow breaks into short hairs.
 
 ### Dressing a walker
+
+Try `s.person(wear=["robe","sash","turban","shoes"])`. A scarf, shawl, sash or turban wraps over earlier turns. Give a top `hood=27` in cm to let the hood hang down its back.
+
+Run `./run.sh agent describe wear scarf` to copy the cut. Each `wound` row gives degrees from the front, height from the named joint in cm and width after folding. Add a fourth number for the cut width. Go past 360 for another turn.
 
 Start anywhere, even `"who":{"age":12,"weight":"thin","face":{"point":4}}`. Most widths and lengths are near 1. Try `narrow` or `wide`, `low` or `high`. Eye tilt is a slope and ear point is in cm. Try `sex` or `male` from 0 to 1. For `weight` give kg above 2, or a build from −1 to 1. Omit height to let a child grow. In `skin` give `melanin`, `blood` and `spots` from 0 to 1, a lip colour in `makeup` or a `scar` at [x,z,half length] in cm from eye level. An explicit colour sets the base. In `hair` try `{"hairline":0.3,"recession":0.6,"density":0.8,"thickness":1.1,"grey":0.4,"stubble":0.6}`. Give `look` a point in the scene and try `hurry` at 0.5 for a quicker step.
 
@@ -170,13 +176,13 @@ s.crowd(places=[[0,3]], who=dict(wear=["jeans","shirt",dict(like="coat",opening=
         moves=[{"move":"walk","to":3},{"move":"turn","from":1.8,"to":2.8,"by":160}]))
 ```
 
-Every garment is cut flat in cm, sewn at its seams and falls on the moving body, with threads about 7 mm apart that keep their length. So its folds are born, travel and go with the leg or the arm. `ease` is the room in the cut and `length` or `legs` past the body gives a break over the shoe. For more grip on the layer beneath, try `"made":{"like":"wool","friction":0.6}` as in [Downpour](examples/downpour.json). Friction, stretch and lining run from 0 to 1. Friction starts at 0.3. What a cut, body, move and wind settle to is kept on disk, so it falls once. Farther away the same cloth draws with fewer triangles. Cloth can still cross itself in a deep bend. A single `person` wears the folds it settled to standing.
+Clothes are cut flat in cm and sewn at the seams. The cloth settles on the body. Folds follow the arm or leg. `ease` is the room in the cut and `length` or `legs` past the body gives a break over the shoe. For more grip on the layer beneath, try `"made":{"like":"wool","friction":0.6}` as in [Downpour](examples/downpour.json). Friction, stretch and lining run from 0 to 1. Friction starts at 0.3. What a cut, body, move and wind settle to is kept on disk, so it falls once. Farther away the same cloth draws with fewer triangles. Check a deep bend from the side. Cloth can still cross itself.
 
 On a sculpture hang a back panel with `s.sculpt("dragon",do="fly",wear="cape")`. Try `wear={"span":28,"length":56}`. Span is the top width in cm. The last joint of the trunk carries the top. Give `on` to choose another bone. See [a flying cape](examples/mantle.py).
 
 Put `ASHEN_FIT=1` before a draw to see which pieces came from disk. On a new cut it reports the deepest sampled crossing in mm against the tapered shapes around the bones, before packing or smoothing.
 
-Omit both `who` and `cast` for street clothes. Change `seed` for a new mix. Try the [walk past the shops](examples/pavement.json) or choose `cast=[0,6,17]` for a bag, phone and backpack. Mix numbers [0 to 23](mac/studio/cast/people.py), person settings and names of sculptures or models. Ashen keeps the reduced loops of imported characters on disk.
+Choose `who` or `cast`. Omit both for street clothes. Change `seed` for a new mix. Try the [walk past the shops](examples/pavement.json) or choose `cast=[0,6,17]` for a bag, phone and backpack. Mix numbers [0 to 23](mac/studio/cast/people.py), person settings and names of sculptures or models. Ashen keeps the reduced loops of imported characters on disk.
 
 Mix `walk`, `run`, `idle`, `talk`, `cheer`, `clap`, `dance`, `wave` and `sit` in a list, or give just one. Walkers, runners and people standing still need separate lanes. In an area, people who talk turn to the nearest speaker. A sculpture needs the move, a model a clip named for it.
 
@@ -257,8 +263,8 @@ The figure starts at ground height and faces −Y. A 90° heading turns it towar
 | `gaze`, `blink` | Pair of horizontal and vertical iris offsets from −0.65 to 0.65. Positive moves toward local +X and up. Blink 0 opens, 1 closes. Omit either control to keep its automatic motion. |
 | `smile`, `brow` | −1 to 1. Raise mouth corners or brows with positive values. `brow_left` and `brow_right` move one brow alone and add to `brow`. |
 | `twist` | Turn the shoulders −60° to 60° over planted feet. The hips follow by a third and the arms swing with the shoulders. `left_wrist` and `right_wrist` offsets do not turn. Turning the whole object instead slides the feet. |
-| `tailored` | Sloped shoulders, a low collar and a shaped neck. |
-| `left_wrist`, `right_wrist` | XYZ offsets from the respective shoulder in local metres at nominal height. Each axis accepts −1 to 1. Reach clamps to 0.075–0.569 m before overall height scaling. Omit for the normal arm swing. |
+| `tailored` | Choose the `jacket` cut in place of the short work jacket. `coat` or an explicit `wear` takes precedence. |
+| `left_wrist`, `right_wrist` | XYZ offsets from the respective shoulder in local metres at nominal height. Each axis accepts −1 to 1. The rig scales the reach to the measured arm. A 0.571 m offset asks for one arm length. Omit for the normal arm swing. |
 | `left_grip`, `right_grip` | Keyframe each hand from 0 (open) to 1 (curled). Fingers bend at three joints and the thumb folds in. Defaults are 0.21 for idle or walk and 0.64 for run. |
 | `left_fingers`, `right_fingers` | Five curls from 0 to 1 in thumb, index, middle, ring, little order. A list overrides that side's grip. Try `[0.7,0,0.82,0.89,0.95]` for a pointing hand. |
 | `left_palm`, `right_palm` | Local rotation offsets in degrees around X, Y, Z, each −120 to 120. Z twists around the wrist. Both palm and finger controls accept tracks. |
@@ -353,8 +359,8 @@ This example keeps the existing walk timing. The character opens the right hand 
 ### Timing and placement
 
 - At default settings, a walk travels 1.16 m in 1.04 s and a run travels 1.82 m in 0.72 s. Multiply distance by `height / 1.75 × leg_length × stride` and divide the period by `tempo`. Adding another translation track adds to the travel. For a tracking camera, follow the pelvis or adjust the camera keys when changing speed.
-- Continuous walks and runs report `framing.hero.gait` or Python `hero.gait`. Read `cycle_seconds` and `travel_m` before extra object transforms. For a timed footstep, start at `first_left_s` or `first_right_s` and repeat every cycle within the film. An idle figure reports only its motion. For a JSON render, [add footsteps automatically](SOUND.md#follow-a-character).
-- Use `left_heel`, `left_toe`, `left_sole` and their right-side equivalents to check level ground. The sole marker follows the lowest point on the curved shoe, so it moves from heel to toe as the shoe rolls. During flat stance a planted shoe should stay put. Both feet can leave the ground in a run.
+- Continuous walks and runs report `framing.hero.gait` or Python `hero.gait`. Read `cycle_seconds` and `travel_m` before extra object transforms. For a timed footstep, start at `first_left_s` or `first_right_s` and repeat every cycle within the film. An idle figure reports only its motion. For a JSON or Python shot, [add footsteps automatically](SOUND.md#follow-a-character).
+- Use `left_heel`, `left_toe`, `left_sole` and their right-side equivalents to check level ground. The sole marker follows the lowest point on the posed foot. Check the shoe itself in the picture. During flat stance a planted shoe should stay put. Both feet can leave the ground in a run.
 - `joints` includes `eyes` (one aim point), `head`, `chest`, `pelvis` and left and right `shoulder`, `elbow`, `wrist`, `hip`, `knee` and `ankle`, for example `left_wrist`. Use the eyes to frame a close-up. In Python `s.add("sphere", "#cc3333", scale=.05, **hero.at("head", (0, 0, .15)))` fixes a prop to a joint, so it moves and turns with it. The offset is in metres along the body part. A camera locked to eye height will inherit the bounce of each step.
 - Keyframe `look`, `nod`, `gaze`, `blink`, `smile`, `brow`, either wrist or either grip. A smile lifts the cheeks and narrows the eyes. The eyelids follow vertical gaze. A quick glance takes about 0.3 s and a turn of the head past 45° closer to 0.8 s, so give wide turns time or start them with `twist`. Put tracks at the scene root. The example walk already animates `look`, so change its track to redirect the face. Try the eyes leading the head by a few frames.
 
@@ -377,6 +383,6 @@ This example keeps the existing walk timing. The character opens the right hand 
 
 ### Current limits
 
-The rig samples a named terrain tile and responds to directed pushes along the authored path. Extreme builds and poses can still produce intersections. Review contact, coat and hair from the side and mid-turn. Mouth poses and audio need separate timing. Skin and eye shading are approximate. Photoreal people remain a [development goal](QUALITY.md). To start from a drawing or photo of somebody, [bring in a picture](PICTURES.md).
+The rig samples a named land or terrain tile and responds to directed pushes along the authored path. Extreme builds and poses can still produce intersections. Review contact, coat and hair from the side and mid-turn. Mouth poses and audio need separate timing. Skin and eye shading are approximate. Photoreal people remain a [development goal](QUALITY.md). To start from a drawing or photo of somebody, [bring in a picture](PICTURES.md).
 
-The example walking scene uses about 110,000 triangles before automatic geometry refinement. The 750,000-triangle [JSON budget](STUDIO.md#scene-format) includes the set. Run `agent validate` on the whole scene. Python can build larger scenes at a cost in memory and render time.
+The [JSON budget](STUDIO.md#scene-format) counts the set separately from the moving body. Use `./run.sh agent board person --dry-run` to count the triangles at six moments.

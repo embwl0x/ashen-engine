@@ -22,13 +22,13 @@ Use the returned `file`. Each run creates a fresh take. The `receipt` keeps the 
 
 ## Follow a character
 
-Try `./run.sh shot examples/last_step.py render --size draft --footsteps --impacts`. In Python, automatic sounds take the cast, routes, starting positions and camera from second zero. Keep them present then. Use `--cue` for events you animate yourself. Both paths take `--soundtrack`, `--cue` and `--mix`.
+Try `./run.sh shot examples/last_step.py render --size draft --footsteps --impacts`. In Python, automatic sounds take the cast, routes and starting positions from second zero. Keep them present then. Use `--cue` for events you animate yourself. Both paths take `--soundtrack`, `--cue` and `--mix`.
 
-Use `--footsteps` on a JSON or Python render or `"footsteps":true` in a render request. Ashen places a synthesized step at each landing in a continuous walk, run or [route](CHARACTERS.md#direct-a-route). Sculptures and figures that `walk`, `run` or `turn` with `do` are heard too. Left and right feet differ a little in pitch, turns are softer and pauses are silent. Use `--soundtrack ambient` to include music. A [world](STUDIO.md#world) adds wind and rain, with a lower patter near roofs, and gives steps a crunch on snow or a splash on wet ground. Use `--soundtrack off` for silence.
+Use `--footsteps` on a JSON or Python render or `"footsteps":true` in a render request. Ashen places a synthesized step at each landing in a continuous walk, run or [route](CHARACTERS.md#direct-a-route). Sculptures and figures that `walk`, `run` or `turn` with `do` are heard too. Left and right feet differ a little in pitch, turns are softer and pauses are silent. Use `--soundtrack ambient` to include music. A [world](STUDIO.md#world) adds wind and rain, with a lower patter near roofs, and gives steps a crunch on snow or a splash on wet ground. For silence use `--soundtrack off` alone.
 
 Every step and every [impact](DYNAMICS.md#drop-a-prop) is heard from where the camera is at that moment, after cuts, groups and copies. A foot that lands on the left of the picture sounds from the left. In a shot of a whole person or closer, steps have their full level. In a wider shot they get quieter, down to a tenth, and never go silent. Copies that move in step land up to 50 ms apart, the same way each time.
 
-Use `--dry-run` to check `plan.footsteps` and `plan.sound.cues`, which has one entry with `at`, `pan` and `gain` for each step. Generated sounds do not count toward the limit of 128 cues and 512 sounds. The timing follows the rig. For Python or an existing movie, supply timed `footstep` cues explicitly.
+Use `--dry-run` to check `plan.footsteps` and `plan.sound.cues`, which has one entry with `at`, `pan` and `gain` for each step. Generated sounds do not count toward the limit of 128 cues and 512 sounds. The timing follows the rig. For a Python shot inside `film.json` or an existing movie, give timed `footstep` cues.
 
 ### Change floors during a walk
 
@@ -70,7 +70,7 @@ Speech uses the default installed macOS voice through `say`. Give a line `"voice
 | `effects` | Only the cues, musical parts, dialogue and clips you specify. |
 | `off` | Render silently, including Python shots with a score. Omit all other audio options. |
 
-A plain JSON render is silent. With no audio direction, `score` uses `auto` and `sound` uses `cinematic`. Providing cues, parts, dialogue or clips alone selects `effects`. Set an explicit soundtrack to layer them over a preset. Use `--music` and `--effects` from 0 to 2 for generated levels. Both default to 1. Set `--sound-seed` to vary the performance, default 633.
+A single JSON shot without sound settings is silent unless its world adds wind or rain. These cues come from the draw and can be missing from a dry run. An explicit `wind` or `rain` cue replaces that sound. With no audio direction, `score` uses `auto` and `sound` uses `cinematic`. Providing cues, parts, dialogue or clips alone selects `effects`. Set an explicit soundtrack to layer them over a preset. Use `--music` and `--effects` from 0 to 2 for generated levels. Both default to 1. Set `--sound-seed` to vary the performance, default 633.
 
 Automatic accents use changes in small grayscale frames sampled eight times per second. A flash can count as a cut. The engine skips automatic cues within 0.55 seconds of explicit ones. For exact timing, choose `cinematic` and mark the beats yourself. Timelines run from 0.01 to 3600 seconds. Long scores crossfade between movements, so preset themes can recur.
 

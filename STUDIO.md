@@ -83,8 +83,8 @@ Inspect the board for motion and the full-size PNG for detail. For this shot, ex
 
 | Action | Action-specific flags | Result |
 | --- | --- | --- |
-| `inspect` | `--at` | Projected bounds, how much of each object shows and [what a viewer would notice](#what-a-viewer-would-notice), without drawing |
-| `frame` (JSON only) | `--at`, required `--subject`, optional `--fill` | Static camera revision |
+| `inspect` | `--at`, `--size` | Projected bounds, how much of each object shows and [what a viewer would notice](#what-a-viewer-would-notice), without drawing |
+| `frame` (JSON only) | `--at`, required `--subject`, `--fill` from 0.05 to 1 (default 0.75), `--dry-run` | Static camera revision |
 | `preview` | `--at`, `--size`, `--fps` | One PNG, or [several and a sheet](#look-at-several-moments-at-once). FPS sets shutter timing. |
 | `board` | `--size`, `--fps` | JPEG with six frames, draft by default |
 | `render` | `--size`, `--fps`, `--codec`, [sound](SOUND.md) | Movie |
@@ -93,7 +93,7 @@ Use seconds for `--at`. `preview` also takes a list of them. For JSON scenes, `-
 
 ### Look at several moments at once
 
-Give `preview` up to 12 seconds with commas between them. The scene is made ready once, so this takes far less time than a preview for each.
+Give `preview` up to 12 times in seconds, separated by commas. Times that round to the same four decimal places share a still. The scene is made ready once, so this takes far less time than a preview for each.
 
 ```sh
 ./run.sh agent preview halo --at 0.5,1.5,2.75
@@ -108,7 +108,7 @@ Give `preview` up to 12 seconds with commas between them. The scene is made read
 ./run.sh shot examples/meadow.py preview --at 0,4.5 --dry-run
 ```
 
-A dry run of `preview` or `board` builds every moment it would draw, compiles the shader hooks and stops there. It answers with the error, or with `moments`: how many `objects`, `copies` and `triangles` stand in the scene at each second, and the five `heaviest` by name. Names come from `name=` in Python, so give one to whatever is large. A dry run of `render` returns the plan alone.
+A dry run of `preview` or `board` builds every moment it would draw, compiles the shader hooks and stops there. It answers with the error, or with `moments`. Each lists `objects`, `copies` and `triangles` at that second and names the five `heaviest`. Names come from `name=` in Python, so give one to whatever is large. A dry run of `render` returns the plan alone. It can still call Python `build` to find cuts, light or sound cues.
 
 ### When something fails
 
@@ -134,9 +134,11 @@ It speaks up when a person, a face, a busy hand or the thing the camera looks at
 
 `inspect` also returns `seen` for the time in `--at`: the share of each object's part in the frame that is `visible`, what it is mostly `hidden_by`, and the same for a person's head and hands. A head or hand that is outside the frame is left out.
 
-Glass, smoke, dust, spray and water hide nothing. Pictures with clear parts, places made from a picture and surfaces with a `tag` that a `MATERIAL` or `MOVE` hook changes are taken as see-through too. It does not judge light, color, words on the picture or blur. A pass shorter than half a second is left out. When a scene is heavy or has very many cuts it looks less often and says so in `looked`. Python shots work the same with `inspect`, `preview` and `board`. Names from `s.add` make its sentences easier to read.
+Glass, smoke, dust, spray and water hide nothing. Pictures with clear parts, places made from a picture and surfaces with a `tag` that a `MATERIAL` or `MOVE` hook changes are taken as see-through too. It does not judge light, color, words on the picture or blur. It checks up to 48 moments. Brief faults can slip through. Read `looked` if it missed a cut or stopped early. Python shots work the same with `inspect`, `preview` and `board`. Names from `s.add` make its sentences easier to read.
 
 ### What they pointed at
+
+Run `./run.sh agent listen` in the background while the Mac app shows the shot. It returns once, even during a draw. Start it again after each note.
 
 When a person leaves a note, read `on` in `person_watching`. Ask the same question yourself with a take ID, film name or file. Use fractions across and down from the top left. Try the fourth lamp in [Bays](examples/bays.json).
 
@@ -150,7 +152,7 @@ The first hit is `bay.3.light`. Follow its `change` to `$.objects.bay.objects.li
 
 For a movie give seconds. Read `shot`, `shot_at` and `scene_at` for a film. On a board or watch sheet point into the whole picture. `cell` counts from one in reading order, movie `frame` from zero. A second spot answers under `there`. To cover a patch use `--area '[[0.6,0.3],[0.8,0.3],[0.8,0.6],[0.6,0.6]]'`. It samples inside the outline and puts the largest shares first. The Mac app sends one spot.
 
-MCP uses `ashen_inspect` with `{"take":"TAKE","spot":[0.68,0.45],"at":0.5}` and optional `to` or `area`. Use the CLI for files and Python. Read up to three hits through glass or smoke. These are the surfaces at that instant, before blur, reflection, refraction or custom shaders. If the scene is missing or changed, read `why`. Notes wait at most two seconds for names. For a slow shot ask again with `point`.
+MCP uses `ashen_inspect` with `{"take":"TAKE","spot":[0.68,0.45],"at":0.5}` and optional `to` or `area`. Use the CLI for files and Python. Read up to three hits through glass or smoke. These are the surfaces at that instant, before blur, reflection, refraction or custom shaders. If the scene is missing or changed, read `why`. A town can give a street address and a crowd can name one walker. Notes wait at most two seconds for names. For a slow shot ask again with `point`.
 
 ### Overrides and planning
 
@@ -158,7 +160,7 @@ MCP uses `ashen_inspect` with `{"take":"TAKE","spot":[0.68,0.45],"at":0.5}` and 
 | --- | --- | --- |
 | `--quality` | `quality` | `film`, `standard`, `quick`, `cinema`, `master` |
 | `--geometry` | `geometry` | `auto` (default) or `original` to preserve the base mesh |
-| `--subframes` | `subframes` | 1–128 shutter samples per output frame. Film uses 4, 8 with an open aperture, or 32 when the scene opens the lens itself. With daylight see [fast motion](#fast-motion). |
+| `--subframes` | `subframes` | 1–128 shutter samples per output frame. Film normally uses 4. A positive `--aperture` normally gives 8. For scene focus see [directing](DIRECTING.md#keep-one-clock-across-shots). For daylight or lamps see [fast motion](#fast-motion). |
 | `--shutter` | `shutter` | 0–360 degrees. Positive angles need at least two subframes. Film uses 180°, other presets use 0°. |
 | `--aperture` | `aperture` | 0–150 mm opening diameter. Without it a camera with `focus` chooses its own, and 0 keeps everything sharp. Positive values need at least two subframes. |
 | `--focus` | `focus` | 0.001–10,000 metres along the camera axis. Requires an open aperture. Defaults to target distance. |
@@ -168,16 +170,16 @@ MCP uses `ashen_inspect` with `{"take":"TAKE","spot":[0.68,0.45],"at":0.5}` and 
 | `--gi-samples` | `gi_samples` | 1 to 64 diffuse rays with `gi` only |
 | `--scale` | `scale` | `native`, `quality` (75%), `performance` (50%) |
 | `--exposure` | `exposure` | −6 to +6 stops |
-| `--samples` | `samples` | 1, 2 or 4 samples along edges. Defaults to 4. Drafts, more than 8 subframes and Metal Film with daylight or lamps take 1, as many looks smooth an edge too. |
+| `--samples` | `samples` | 1, 2 or 4 samples along edges. Quick uses 2. Other presets start at 4, or 1 at draft size or above 8 subframes. Metal Film can adjust this. Check `plan.samples`. |
 | `--dry-run` | `dry_run` | Set to true for a plan on preview, board or render, to [check a shot without a picture](#check-a-shot-without-a-picture), or to check an edit or a reframe without saving it |
 
-Explicit flags override the preset. Adding any of the six Film controls to another preset enables Film finishing while retaining the chosen lighting, scale and codec. MSAA covers triangle edges within a draw. Subframes sample movement. Repeat quality settings on each draw. Scene revisions store the scene independently of render options. A dry run returns a plan without saving a take or revision. Python still executes top-level code, and `build` too for `preview` and `board`. The actual render checks the requested encoder.
+Explicit flags override the preset. Adding any of the six Film controls to another preset enables Film finishing while retaining the chosen lighting, scale and codec. MSAA covers triangle edges within a draw. Subframes sample movement. Repeat quality settings on each draw. Scene revisions store the scene independently of render options. A dry run returns a plan without saving a take or revision. Treat every Python dry run as running the shot. The actual render checks the requested encoder.
 
 The native renderer requires macOS 13 or later. MetalFX spatial scaling also requires a compatible GPU. Ray modes require Metal ray tracing in render passes. The hardware HEVC probe checks availability at 1080p. The final profile and size must also be supported. The engine reports an error when a requested mode is unavailable. Check `suggested_render` from the capability report for alternatives.
 
 ### Fast motion
 
-Try `s.light(time=16.5)` or `"light":{"time":16.5}`. Film on a ray tracing Mac draws [one view per movie frame](examples/sidewalk.py). It lights each frame once and carries what it shows to the frames around it, up to nine in the same cut or five at draft size. Motion blur, an open lens and smooth edges come from those. Lamps, planted woods and materials with `made` can use this too. Next to a cut it takes more frames from the other side. Quick shadows, reflections and falling water can still soften. For fast spokes or fine rain try `--subframes 32 --samples 1` to draw each exposure on its own.
+Try `s.light(time=16.5)` or `"light":{"time":16.5}`. Film on a ray tracing Mac draws [one view per movie frame](examples/sidewalk.py). It lights each frame once and carries what it shows to the frames around it, up to nine in the same cut or five at draft size. Motion blur, an open lens and smooth edges come from those. Lamps also enable this. Leave both `--samples` and `--subframes` unset to share frames. Next to a cut it takes more frames from the other side. Quick shadows, reflections and falling water can still soften. For fast spokes or fine rain try `--subframes 32 --samples 1` to draw each exposure on its own.
 
 A still takes 32 looks inside one shutter, or 8 at draft size. The receipt gives the count in `plan.subframes` and for a movie the frames kept on each side in `plan.neighbours`.
 
@@ -200,7 +202,7 @@ For [custom Metal](#custom-metal), work out in Python what is the same for the w
 
 On a Mac, start as many renders as you like, from one agent or from several. All Ashen processes of one user take turns on the graphics chip, so the screen and other apps stay usable and nothing needs to be limited by hand. Four or five at once finish soonest. More than that share the same speed, and each one needs its own memory.
 
-Every command uses all the cores your computer has to spare, for one still as well as for a film, and a scene never has to say so. Work lies in one list and whichever core is free takes the next piece, a frame, a person, a house or a sound. Other processes help only where that is faster and the memory allows it. They run at low priority and end with the command, or a minute after its last call in `agent serve`. The frames come out the same. In the receipt `machine` says how many cores were at work on average (`cores`), the most helpers at once (`helpers`) and the share of the time the graphics chip had work (`chip`). A Python shot must give the same frame for the same `t`, whatever came before. Helpers draw frames out of order, so one that counts or remembers in a global comes out wrong.
+Every command uses all the cores your computer has to spare, for one still as well as for a film, and a scene never has to say so. Work lies in one list and whichever core is free takes the next piece, a frame, a person, a house or a sound. Other processes help only where that is faster and the memory allows it. They run at low priority and end with the command, or a minute after its last call in `agent serve`. The frames come out the same. In the receipt `machine` says how many cores were at work on average (`cores`), the most helpers at once (`helpers`) and, when measured, the share of time the graphics chip had work (`chip`). A Python shot must give the same frame for the same `t`, whatever came before. Helpers draw frames out of order, so one that counts or remembers in a global comes out wrong.
 
 ### What the renderer computes
 
@@ -245,33 +247,36 @@ Compute motion from time so a single preview matches the same instant in a film.
 | `DURATION`, `ASPECT` | Defaults are 4 seconds and wide. Portrait and square are available as `"portrait"` and `"square"`. |
 | `CUTS` | Seldom needed. A movie finds where the camera hops to another view and draws each frame from its own side of the cut. Name the seconds yourself, as in `[2, 4.5]`, when the scene changes and the camera stays, or for a view shorter than a quarter of a second. |
 | `build(s,t)` | Build one frame at time t in seconds. `s.u` goes from 0 at the start of the shot to 1 at its end, and `s.duration` is its length in seconds. Use `s.scene` for Core access and `s.view` for the current camera. |
-| `s.camera(eye,target,fov,near=.08,far=250,*,focus=None,roll=0)`, `s.orbit(radius,azimuth,elevation,target,fov)` | Metres, Z up, angles in degrees, vertical FOV. The default camera looks at the origin. `roll` leans it to the right, as an aircraft does in a right turn. `focus` keeps something sharp while the rest falls soft: metres, a point, what `s.add` or `s.person` returned, or a name such as `"hero"` or `"hero.left_hand"`. `False` keeps everything sharp. A scene larger than 250 metres is seen to its end without a setting. A `far` of your own cuts it off there. |
+| `s.camera(eye,target=(0,0,0),fov=45,near=.08,far=250,*,focus=None,roll=0)`, `s.orbit(radius,azimuth,elevation=15,target=(0,0,0),fov=45)` | Metres, Z up, angles in degrees, vertical FOV. The default camera looks at the origin. `roll` leans it to the right, as an aircraft does in a right turn. For `focus` give metres, a point, what `s.add` or `s.person` returned, or a name such as `"hero"` or `"hero.left_hand"`. `False` keeps everything sharp. A scene larger than 250 metres is seen to its end without a setting. A `far` of your own cuts it off there. |
 | `s.light(direction,power,color,ambient,fog,horizon,zenith,clouds,stars,wind,area_position,area_radius,air,softness,*,time,sun,real,haze,like,bodies,layers,aurora,ground,water,exposure)` | [Daylight](#daylight) sets the sky and air. Direction points toward the sun. Linear sun color, sky RGB, stars and cloud cover from 0 to 1. Clouds also take a name or row. The disk in the sky takes the color of the light, so a pale blue light with a power under 1 is a moon. `air` is dust that shows [beams of light](#lamps). `softness` is how wide the sun is in degrees, .27 like the real one. `wind` moves [particles and reeds](DYNAMICS.md#share-a-breeze), and an `area_radius` above 0 replaces the sun with a [round lamp](OPTICS.md) at `area_position`. Use keyword arguments to change individual settings. |
-| `s.add(shape,color,pos,scale,rot,*,name=None,roughness=.55,...)` | Supply a Core Mesh or a shape name. Give a hex color or use [`made`](#what-things-are-made-of). Scale is scalar or XYZ. Rotate about X then Y then Z. Returns the Core instance. |
+| `s.add(shape,color="#ffffff",pos=(0,0,0),scale=1,rot=(0,0,0),*,name=None,roughness=.55,...)` | Supply a Core Mesh or a shape name. Give a hex color or use [`made`](#what-things-are-made-of). Scale is scalar or XYZ. Rotate about X then Y then Z. Returns the Core instance. |
 | `s.crowd(400, path=[[-75,0],[75,0]], width=11)` | [Crowds](CHARACTERS.md#crowds) on a path, in an area or at places you give. |
-| `s.person(motion="walk", name="hero")` | Add a procedural adult character. [Character controls and movement](CHARACTERS.md) |
-| `s.bring(figure,pos,do="wave",*,heading=0,scale=1)` | Add a figure [brought in from a picture](PICTURES.md) by its name. Takes the same `do`, `pose`, `life` and `lit` as a JSON scene, with `heading` in degrees. |
-| `s.model(model,pos,clip="Walk",*,heading=0,scale=1)` | Add a [model](MODELS.md) by its name, or by the path of its `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` or `.ply` file. Takes `clip`, `shapes`, `pose`, `heading` and `scale`. N positions make a crowd. Returns its parts by name, each with the places of its `joints`. |
-| `s.place(place,pos,only="person_1",*,without=(),life=1)` | Add a [picture turned into a place](PICTURES.md#a-whole-picture-as-a-place) by its name. `only` takes one thing or a list out of it, `without` leaves some out, `life` from 0 to 1 sets how much it moves and `blinks` lists seconds. The same place can stand in a shot more than once. |
-| `s.sculpt(name,pos,do="walk",*,heading=0,scale=1)` | Add a [sculpture](SCULPTING.md) by its name, or straight from a dictionary of parts. Takes `do`, `pose`, `life`, `heading` and `scale` like `s.bring`. A second one of the same name becomes `cup-2` unless you give it a `name`. |
-| `s.text("ASHEN",pos,size,font="Futura Bold",*,depth=.12,...)` | Stand [solid letters](#letters-and-pictures) in the scene in any font on the computer. |
-| `s.picture("poster.png",pos,width,glow=0,*,corner=0,...)` | Stand a [picture](#letters-and-pictures) in the scene as a print, a cut-out logo or a screen. A movie plays. |
+| `s.measured("wave", physique="athlete")` | Set [hand, foot and gaze targets](CHARACTERS.md#measured-bodies) on a measured body. |
+| `s.person(motion="walk", name="hero")` | Dress and direct one person. [Character controls and movement](CHARACTERS.md) |
+| `s.bring(figure,pos=(0,0,0),do=(),*,heading=0,scale=1)` | Add a figure [brought in from a picture](PICTURES.md) by its name. Takes the same `do`, `pose`, `life` and `lit` as a JSON scene, with `heading` in degrees. |
+| `s.model(model,pos=(0,0,0),clip=None,*,heading=0,scale=1)` | Add a [model](MODELS.md) by its name, or by the path of its `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` or `.ply` file. Takes `clip`, `shapes`, `pose`, `heading` and `scale`. N positions make a crowd. Returns its parts by name, each with the places of its `joints`. |
+| `s.place(place,pos=(0,0,0),only=None,*,without=(),life=1)` | Add a [picture turned into a place](PICTURES.md#a-whole-picture-as-a-place) by its name. `only` takes one thing or a list out of it, `without` leaves some out, `life` from 0 to 1 sets how much it moves and `blinks` lists seconds. The same place can stand in a shot more than once. |
+| `s.sculpt(sculpture,pos=(0,0,0),do=(),*,wear=None,heading=0,scale=1)` | Add a [sculpture](SCULPTING.md) by its name, or straight from a dictionary of parts. Takes `do`, `pose`, `life`, `heading` and `scale` like `s.bring`. A second one of the same name becomes `cup-2` unless you give it a `name`. |
+| `s.text("ASHEN",pos=(0,0,0),size=1,font="Helvetica Neue Bold",*,depth=.12,...)` | Stand [solid letters](#letters-and-pictures) in the scene in any font on the computer. |
+| `s.picture("poster.png",pos=(0,0,0),width=1,glow=0,*,corner=0,...)` | Stand a [picture](#letters-and-pictures) in the scene as a print, a cut-out logo or a screen. A movie plays. |
 | `s.title("ASHEN","bottom left",.05,opacity=1)` | Lay [words on the finished picture](FILMS.md#titles). |
 | `s.mesh(vertices,faces,color,...)` | Indexed triangles with zero-based indices. Use [Core constructors](Ashen%20Core/API.md#constructors-and-limits) for custom smooth normals, revolved profiles, prisms and other reusable meshes. |
 | `s.plant("oak",pos,age=s.u)` · `s.cover(thing,on="land")` | [Grow a tree or cover a hillside](#plants-and-cover). Give cover one placed thing, its name or its parts. |
-| `s.swarm(shape,positions,rotation,scale,color,*,emission=0,...)` | Draw one mesh thousands of times from NumPy arrays. Positions are N×3. Rotation can be N×3×3 (`turns(axis, angle)` from `studio.swarm` makes them, with angles in radians). Scale is a number, a tuple `(x, y, z)` for all copies, or an array with a number or XYZ for each. Color and emission can vary per copy too, colors are then linear RGB. The other material options are those of `s.add`, one value for all copies. `data` hands [numbers of your own](#numbers-for-each-copy) to the hooks. Copies with `shadow=False` are skipped when they are outside the frame, unless a `MOVE` hook could bring them in. When copies come and go, give `ids`, a whole number of its own for each, so that [fast motion stays fast](#fast-motion). Python only. |
-| `s.volume(kind,pos,size=1,...)` | GPU fire, smoke, steam, dust, ground fog or waterfall. [Fire, water and weather](#fire-water-and-weather). |
+| `s.swarm(shape,positions,rotation=None,scale=1,color="#ffffff",*,emission=0,...)` | Draw one mesh thousands of times from NumPy arrays. Positions are N×3. Rotation can be N×3×3 (`turns(axis, angle)` from `studio.swarm` makes them, with angles in radians). Scale is a number, a tuple `(x, y, z)` for all copies, or an array with a number or XYZ for each. Color and emission can vary per copy too, colors are then linear RGB. The other material options are those of `s.add`, one value for all copies. `data` hands [numbers of your own](#numbers-for-each-copy) to the hooks. Copies with `shadow=False` are skipped when they are outside the frame, unless a `MOVE` hook could bring them in. When copies come and go, give `ids`, a whole number of its own for each, so that [fast motion stays fast](#fast-motion). Python only. |
+| `s.volume(kind=None,pos=(0,0,0),size=1,...)` | GPU fire, smoke, steam, dust, ground fog or waterfall. [Fire, water and weather](#fire-water-and-weather). |
 | `s.water(kind,z=0,...)`, `s.float(obj)` | GPU ocean, shore surf, lake or river waves that part around rocks, plus floating objects. [Fire, water and weather](#fire-water-and-weather). |
-| `s.weather(kind,amount=None,...)` | GPU 3D rain, snow, lightning, puddles and wet glass, sharing `s.world()`. [Fire, water and weather](#fire-water-and-weather). |
-| `s.lamp(pos,color,power,radius,to=None,aim=None,spread=60,air=1,show=False)` | [Light the scene](#lamps) from a glowing ball, from a tube that ends at `to`, or from a spotlight pointed at `aim`. Positions and radius in metres. For more than 64 see [lamps](#lamps). A larger radius gives softer shadows. `show=True` adds the bulb itself. |
-| `s.floor("#8a8f96")` | A level square 120 metres across, top at zero. Change `z`, `size` or the finish. For a landing use `s.add("key", pos=(0,0,1), drop={"support":"floor"})`. [The last step](examples/last_step.py) uses both `--impacts` and `--footsteps`. |
+| `s.weather(kind=None,amount=None,...)` | GPU 3D rain, snow, lightning, puddles and wet glass, sharing `s.world()`. [Fire, water and weather](#fire-water-and-weather). |
+| `s.lamp(pos,color="#ffd2a0",power=1,radius=.03,to=None,aim=None,spread=60,air=1,show=False)` | [Light the scene](#lamps) from a glowing ball, from a tube that ends at `to`, or from a spotlight pointed at `aim`. Positions and radius in metres. For more than 64 see [lamps](#lamps). A larger radius gives softer shadows. `show=True` adds the bulb itself. |
+| `s.floor(color=None,z=0,size=120,*,name="floor")` | A level square 120 metres across, top at zero. Change `z`, `size` or the finish. For a landing use `s.add("key", pos=(0,0,1), drop={"support":"floor"})`. [The last step](examples/last_step.py) uses both `--impacts` and `--footsteps`. |
 | `s.box()`, `s.sphere()`, `s.ring()`, `s.cylinder()` | As in `s.add`, starting with color. |
 | `s.city(seed=4, wet=True)` | [A city in metres](#city), with moving traffic. |
-| `s.water(z=0,size=120)` | Add water with small waves. Give it a `roughness` for a still, wet or polished floor instead, from 0 for a mirror to about .5 for damp stone. Use one height per shot. |
+| `s.water(z=0,size=120,roughness=.55)` | A flat reflective floor. With daylight, a world or plant cover, plain `s.water()` can make waves. Use `s.water("lake")` to ask for them. Keep one reflection height per shot. |
 | `SOUNDTRACK` | Optional preset name or [mix dictionary](SOUND.md). For example, `SOUNDTRACK = "astra"`. |
 | `score(t)` | Optional NumPy function receiving a vector of absolute sample times at 48 kHz in blocks of up to one second. Return mono or N×2 stereo in −1 to 1. The movie gets it as AAC and its picture stays untouched. |
 
-Shapes include `sphere` and `ring` of radius 1, a unit `box` and `cylinder` that stand on their position, a two-metre `terrain` or `city` tile, where `terrain` is a valley that rises toward x = −1 and x = 1 and ends in steep sides, and ballistic `sparks`. Set `tube` on rings, `count` on cities or sparks, and `seed` on procedural shapes. What stands after `*` in the table goes by its name, as in `roll=15`. Material options include `metallic`, `roughness`, `grain`, `reflection`, `emission`, `transmission`, `thickness`, `brush` and `shadow`. Pass `traced=False` to keep an object out of reflections, bounced light and traced shadows. Traced geometry that stands still is prepared once, so leaving out small moving parts saves time on every frame. Give subjects a `name` for inspection and a numeric `tag` to distinguish surfaces in Metal.
+Shapes include `sphere` and `ring` of radius 1, a unit `box` and `cylinder` that stand on their position, a two-metre `terrain` or `city` tile, where `terrain` is a valley that rises toward x = −1 and x = 1 and ends in steep sides, and ballistic `sparks`. In Python `s.add("cube", (1,0,0))` puts a box at that point. `ball` also works for `sphere`. In JSON use `box` and `sphere`.
+
+Set `tube` on rings, `count` on cities or sparks, and `seed` on procedural shapes. What stands after `*` in the table goes by its name, as in `roll=15`. Material options include `metallic`, `roughness`, `grain`, `reflection`, `emission`, `transmission`, `thickness`, `brush` and `shadow`. Pass `traced=False` to keep an object out of reflections, bounced light and traced shadows. Traced geometry that stands still is prepared once, so leaving out small moving parts saves time on every frame. Give subjects a `name` for inspection and a numeric `tag` to distinguish surfaces in Metal.
 
 ### What things are made of
 
@@ -286,7 +291,7 @@ s.add(mesh, made={"piece":"photo.jpg","across":1.2})
 
 Run `./run.sh agent describe made granite` for the whole row, `describe material made` for the fields. Give a square view of the surface and its width in metres. Ashen evens the light and guesses height from brightness. Blend in another name or piece with `{"like":"granite","mix":"basalt","share":0.3}`.
 
-`lay` is `free` for soil, `along` to keep the grain, `laid` for pieces in rows or `heap` for loose pieces, no two of a shape. `unit` is the size of a piece in metres, `round` from 0 to 1 how far it bulges and `shift` how far each row moves on. So `{"like":"cobble","unit":[0.38,0.19],"moss":0.25}` is a dry stone wall, `{"like":"leather","lay":"heap","round":0.5}` a hide of pads and `logs` or `bamboo` rows of poles. Try `{"piece":"cast","lay":"laid","unit":[0.3,0.2],"joint":0.012}`. Pick the `grout` by name and its `mortar` color in hex. Set `angle` in degrees or `range` to 1 to see the same grain at several sizes. World wet, snow and years reach into hollows. Add `wear` from 0 to 1 for older edges.
+`lay` is `free` for soil, `along` to keep the grain, `laid` for pieces in rows or `heap` for loose pieces, no two of a shape. `unit` is the size of a piece in metres, `round` from 0 to 1 how far it bulges and `shift` how far each row moves on. So `{"like":"cobble","unit":[0.38,0.19],"moss":0.25}` is a dry stone wall, `{"like":"leather","lay":"heap","round":0.5}` a hide of pads and `logs` or `bamboo` rows of poles. Try `{"piece":"cast","lay":"laid","unit":[0.3,0.2],"joint":0.012}`. Pick the `grout` by name and its `mortar` color in hex. Set `angle` in degrees or `range` to 1 to see the same grain at several sizes. World wet, snow and years reach into hollows. Track `materials.wall.wear` from 0 to 1 to age a wall. Keep `made`, `top` and `color` fixed in JSON.
 
 Set `crystal` in metres. For rain trails, bare patches and blue-green copper try `stain`, `peel` and `patina` from 0 to 1. Try `"wish":"sun bleached and salty"` or `"wish":"less rough, more moss"`. Use `rise=-1` to wet or burn from below, 1 from above. The change crosses local Z zero. For examples ask for copper, weave, peach, wax, clay, frost or oil with `describe made`.
 
@@ -298,7 +303,7 @@ Put `{"shape":"city","material":"stone","seed":4,"wet":true}` in objects, or wri
 
 Street centres run along x = 0 and y = 0, measured from the city’s position. Look from `[0,-46,2.1]` to `[0,0,6]` at 38 degrees. At the default width (`size` 720) the next street is 70.4 metres away. The skyline reaches about 190 metres (`height`).
 
-Count blocks from the middle, east first, then north. Skip zero on both axes. With `square` true (size 196 or more), include zero. The middle block `0,0` starts as open paving. Change just the addresses you name.
+Count blocks from the middle, east first, then north. Skip zero on both axes on the usual grid. A grid 76 to under 136 metres wide has just `0,0`. With `square` true and `size` at least 196, the middle block starts as open paving. Change just the addresses you name.
 
 ```python
 town = s.city(seed=8, blocks={"-1,1":"park", "1,1":"empty"})
@@ -318,11 +323,13 @@ See `agent describe car sports` for every field. In a town a stream takes them t
 
 Choose `park`, `square` for paving, `empty` for bare ground, `houses`, `offices` or `towers`. Or give fields as in `{"kind":"offices","height":40,"style":"stone","color":"#ac9072","seed":7}`. Run `./run.sh agent inspect examples/aurora-drive.json` for street centres, pitch, lane and pavement offsets and the middle and free width of each named block. Stand on the pavement at `town.corner("1,1","sw")`. Use sw, se, nw or ne. Give `lane` a direction, metres along the street and optionally the street centre across it. With a central square it defaults to the first street east or north. `town.plan()` gives the same numbers as inspect.
 
-In [Aurora Drive](examples/aurora-drive.json) a `building` rises on the empty block. It takes `build`, `break`, groups and copies. Give height, width and depth in metres or leave them to the style. Add a sign with [text](#letters-and-pictures). Drive a `car` with [along](#ways-to-move) on its position. Its lane stays clear for the shot. Choose kind car, taxi, van or bus. Both shapes take their own `color`.
+In [Aurora Drive](examples/aurora-drive.json) a `building` rises on the empty block. It takes `build`, `break`, groups and copies. Give height, width and depth in metres or leave them to the style. Add a sign with [text](#letters-and-pictures). Drive a `car` with [along](#ways-to-move) on its position. Its lane stays clear for the shot. Both shapes take their own `color`.
 
-Set `traffic` and `people` from 0 to 2. Both start at 1 in fair daylight. People walk round the blocks and talk at corners. A low or dim sun lights the rooms and shop signs. Rain fills a road from its low places. Put `wet` in the world from 0 to 1, such as `s.world(hour=20,wet=.4)`. At .15 the asphalt is dark, at .45 lights and signs draw streaks on it, and near 1 water stands in the ruts, the gutter and wherever the road has sunk. `snow` leaves tracks in it and snow on the bare branches. The city uses the default fog more sparingly and takes the mirror plane at street level if it is free.
+Set `traffic` and `people` from 0 to 2. Leave them out for streets that fill with the hour and the shops. `bustle` runs from 0 to 4. Walkers pass on the right and make room at corners. A low or dim sun lights the rooms and shop signs. Rain fills a road from its low places. Put `wet` in the world from 0 to 1, such as `s.world(hour=20,wet=.4)`. At .15 the asphalt is dark, at .45 lights and signs draw streaks on it, and near 1 water stands in the ruts, the gutter and wherever the road has sunk. `snow` leaves tracks in it and snow on the bare branches. The city uses the default fog more sparingly and takes the mirror plane at street level if it is free.
 
-Give the city its own object outside groups. In JSON one of `town`, `size`, `height`, `traffic`, `people`, `wet`, `snow`, `square` or `blocks` asks for this city. A plain `{"shape":"city"}`, also with `scale` and `count`, stays the two-metre tile of towers it always was. See `agent describe object city` or `agent describe s.city`.
+Give the city its own object outside groups. In JSON one of `town`, `size`, `height`, `traffic`, `people`, `bustle`, `wet`, `snow`, `square` or `blocks` asks for this city. A plain `{"shape":"city","material":"stone"}`, also with `scale` and `count`, stays the two-metre tile of towers it always was. See `agent describe object city` or `agent describe s.city`.
+
+On a terrain tile named `hill`, use `s.city(ground="hill")` or set `"town":{"like":"city","ground":"hill"}` in JSON. Put the ground first. JSON objects load in name order. A land needs no name here. If the centre falls in the sea, the town looks for a dry shore.
 
 #### Draw a house or a town
 
@@ -377,7 +384,7 @@ Try `s.city(town="block")` for one block at `0,0`. On flat ground its roads stan
 
 Track `objects.place.town.years` from 5 to 400 on a city named place with `"town":{"like":"hill"}`. Streets come first. `population` allows a home per four people. Give `homes` directly for a farm or block. More `wealth` builds higher and renews sooner. Set `periods={"80":"brick","206":"glass"}` for new work, `corner` and `back` for special styles, `roofs` and `caps` for shapes and colours. Give `yard` in metres and `parking=true` for spaces and bins. Replace a street by name in `streets`. Paint nearby plots with `through=[{"line":[[-38,0],[38,0]],"set":{"style":"adobe"}}]`. Edits in `blocks` take precedence.
 
-Give a town one `style` or a list to mix. Set `spacing` in metres or `plots` per side. Give `streets` by name in XY or XYZ. Looking along the points, `mill+` is the left bank, `mill-` the right. Use `sides=[1]` for the left alone. Change one plot with `mill+0`. On the traffic grid use `1,1/0`. A click gives the address. `town.plan()` shows the layout.
+Give a town one `style` or a list to mix. Set `spacing` in metres or `plots` per side. Give `streets` by name in XY or XYZ. Looking along the points, `mill+` is the left bank, `mill-` the right. Use `sides=[1]` for the left alone. Change one plot with `mill+0`. On the traffic grid use `1,1/0`. A click gives the address. On named streets, `inspect` gives the layout and house details under `cities.NAME.blocks`. Try `./run.sh agent describe town.grade` for a field and its units.
 
 Without points, use `rows` parallel streets, `radial` spokes, `winding` metres of bend or `terrace` metres of rise per row. Generated streets start at `0`. Give `ground` the name of an earlier terrain or mesh with a single upper surface. The street cuts the ground and sets level footings. Give `extend` in metres past the last plot, `water` as the level of a water surface you added and `edge=["barn",""]` to mix barns and gaps into the ends. At the waterline `shore=["pier","",""]` leaves gaps between jetties. Give your own styles or `[]` to keep the street unchanged. Set `width`, `kerb` in metres, `paving` in hex, `lamps`, `trams` or `canal` to true and `trees` to a plant name or its settings. On named streets and rows, `years=40` weathers the frontage and paving. Try `years=0` for new or `years=-40` for forty years empty. Negative years turn off lights and let trees through the road. People thin out over twelve years unless you set `people` yourself. Use `s.cover` on the surrounding ground with the town in `away`.
 
@@ -518,11 +525,13 @@ Track `world.hour` like a camera field. In Python give `hour=[[0,12],[3,18]]` or
 
 ### Fire, water and weather
 
-All three read `s.world()` for wind, rain, wet and snow, run on the GPU on both Mac and Linux, and work in JSON (`volumes`, `water`, `weather`) and Python (`s.volume`, `s.water`, `s.weather`, `s.float`). Copy any starter row with `./run.sh agent describe volume campfire`, `./run.sh agent describe water shore` or `./run.sh agent describe weather storm`, and edit any field to invent something new.
+Put `volumes`, `water` and `weather` beside `objects` in JSON. Both Metal and OpenGL draw them. In Python use `s.volume`, `s.water` and `s.weather`. They share wind and weather with `s.world()`.
 
-- **Volumes:** `s.volume("campfire", (0, 0, 0))`, `"fire"`, `"inferno"`, `"smoke"`, `"chimney"`, `"steam"`, `"dust"`, `"fog"` or `"falls"`. Or pass fields directly (`radius`, `height`, `sigma`, `heat`, `spread`, `color`, `flow`, `scatter`, `wisp`, `hug`, `soot`, `lip`, `drop`, `slab`, `power`, `fire_color`) — any rising or falling medium works from the same law. Fires light nearby surfaces and melt snow around them.
-- **Water:** `s.water("sea")`, `"storm"`, `"calm"`, `"shore"`, `"lake"` or `"river"`, or set `waves`, `chop`, `gravity`, `slope`, `width`, `flow`, `color`, `roughness`, `metallic`, `foam`, `clarity`, `wakes` and `ripples`. Shore waves measure depth from scene meshes, break in sections, part around rocks and meet `s.ground("shore")` wash foam. Call `s.float(boat)` or `s.float(boat, velocity=(2, 0))` to ride the waves and leave a wake. Setting `metallic=1` and `foam=0` turns the sea to liquid metal.
-- **Weather:** `s.weather("rain")`, `"storm"`, `"drizzle"`, `"snow"` or `"blizzard"`, or set `fall`, `size`, `streak`, `flutter`, `velocity`, `color`, `glow`, `puddles` and `lightning` (for example upward glowing ash or drifting pollen). Rain streaks vary in length and brightness, flash near lamps, wet surfaces with raindrop puddles and run down glass; snow settles with thickness on roofs, rocks and branches. Water stands in the hollows of hard ground, on a floor, a roof or a land, mirrors what is around it and soaks into soft. A solid sheds it: give `drinks=0` to a flat roof with no drain, on `s.box` or in its material. See [Storm Cove](examples/storm_cove.py).
+`"volumes":{"hearth":{"like":"campfire","position":[0,2,0]}}` adds a fire. Use up to 16 volumes per frame. Copy any starter row with `./run.sh agent describe volume campfire`, `./run.sh agent describe water shore` or `./run.sh agent describe weather storm`, and edit any field to invent something new.
+
+- **Volumes** `s.volume("campfire", (0, 0, 0))`, `"fire"`, `"inferno"`, `"smoke"`, `"chimney"`, `"steam"`, `"dust"`, `"fog"` or `"falls"`. Or pass fields directly (`radius`, `height`, `density`, `sigma`, `heat`, `spread`, `color`, `flow`, `scatter`, `wisp`, `hug`, `soot`, `lip`, `drop`, `slab`, `power`, `fire_color`). Fires light nearby surfaces and melt snow around them.
+- **Water** `s.water("sea")`, `"storm"`, `"calm"`, `"shore"`, `"lake"` or `"river"`, or set `waves`, `chop`, `gravity`, `slope`, `width`, `flow`, `color`, `roughness`, `metallic`, `foam`, `clarity`, `wakes` and `ripples`. Shore waves follow the depth of the water, break in sections and part around rocks. Use `s.ground("shore")` for foam on the bank. Give up to eight wakes and ripples together. A wake takes `[x,y,vx,vy]` with speed above 0.05 m/s. A ripple takes `[x,y]` with optional start second and strength. In Python call `s.float(boat)` or `s.float(boat, velocity=(2, 0))` to ride the waves and leave a wake. Setting `metallic=1` and `foam=0` turns the sea to liquid metal.
+- **Weather** `s.weather("rain")`, `"storm"`, `"downpour"`, `"snow"` or `"blizzard"`, or set `amount`, `fall`, `size`, `streak`, `flutter`, `velocity`, `color`, `glow`, `puddles` and `lightning` (for example upward glowing ash or drifting pollen). Rain streaks vary in length and brightness, flash near lamps, wet surfaces with raindrop puddles and run down glass. Snow settles with thickness on roofs, rocks and branches. Water stands in the hollows of hard ground, on a floor, a roof or a land, mirrors what is around it and soaks into soft. A solid sheds it. Give `drinks=0` to a flat roof with no drain, on `s.box` or in its material. See [Storm Cove](examples/storm_cove.py).
 
 ### Daylight
 
@@ -607,16 +616,18 @@ This example changes the sphere to blue and adds a camera move. Save the revisio
 ./run.sh agent render SCENE --size full --fps 60 --codec h264
 ```
 
-The 20-character ID names a local revision under `takes/scenes/`. Pass it as the scene with a new `--patch` or `--patch @changes.json` to create another revision. Patches merge objects, replace whole arrays and remove keys with JSON null. Keys of a track can also change one at a time, named by their second. `{"tracks":{"camera.eye":{"2":[1,-7,3],"4":null}}}` sets the key at 2 seconds, adds it if there is none, and removes the one at 4. The rest stay. The same works for cuts, as in `{"cuts":{"1.2":{"view":"camera"}}}`, also in a scene that has none yet. When the last key goes, the track or the list of cuts goes with it. Earlier revisions remain available. Use `edit` to save without drawing. To resume in another checkout, pass the take’s `scene.json` as the scene.
+The 20-character ID names a local revision under `takes/scenes/`. Pass it as the scene with a new `--patch` or `--patch @changes.json` to create another revision. Patches merge objects, replace whole arrays and remove keys with JSON null. Keys of a track can also change one at a time, named by their second. `{"tracks":{"camera.eye":{"2":[1,-7,3],"4":null}}}` sets the key at 2 seconds, adds it if there is none, and removes the one at 4. The rest stay. Cuts, `speech` and `pushes` take the same edits by second. Try `{"cuts":{"1.2":{"view":"camera"}}}` even on a scene without cuts. When the last key goes, the track or the list of cuts goes with it. Earlier revisions remain available. Use `edit` to save without drawing. To resume in another checkout, pass the take’s `scene.json` as the scene.
 
 Use `./run.sh agent frame start --subject orb --fill .75` for a static camera fitted to the subject. A subject can be a part of somebody, such as [`hero.head`](CHARACTERS.md#frame-a-portrait). This replaces camera animation in the new revision only. For animated framing, edit the camera track instead.
 
 ### Scene format
 
-- Use the string `"1"` for `version`. Include `duration` in seconds, a camera with `eye` and `target`, named materials and named objects. Coordinates use metres with Z up. Angles are degrees. Give each material a hex `color`, [`made`](#what-things-are-made-of) or both. Each object names a shape and a material. A building, car or plant can leave out the material.
+- Use the string `"1"` for `version`. Include `duration` in seconds, a camera with `eye` and `target`, named materials and named objects. Coordinates use metres with Z up. Angles are degrees. Give each material a hex `color`, [`made`](#what-things-are-made-of) or both. Give each object a shape and material, or group its parts under `objects`. `building`, `car`, `plant`, `land`, `person`, `measured` and `crowd` can omit the material. The scene still needs at least one.
 - Use `wide`, `portrait` or `square` for `aspect`. Use XYZ arrays for position, rotation and scale. Set a seed on procedural shapes to repeat a result.
 - Tracks use dotted property names such as `objects.orb.position` and ordered pairs of seconds and values. Set `"ease":"smooth"` for easing. Linear interpolation is the default. Values hold outside the key range. A track overrides the static field.
-- For exact field names and ranges, request `schema`. Run `validate` for timeline and material checks. The data interface allows 1 MiB, 128 named objects, 750,000 triangles and up to 60 seconds per film. Towns, land and plants do not count, as they are built only as finely as the camera can see. A row of copies counts once toward both limits. A copy with its own `except` or track counts as one more object.
+- On a plant you can also track `age`, `glow` and `season`. Try `objects.sign.glow` for a picture, `objects.face.shapes.Smile` for a model or `objects.city.town.years` for a town given as a row.
+- Ask `agent schema` for ranges and `agent validate SCENE` for timing and references. A JSON shot lasts 0.1 to 60 seconds. Allow 1 MiB per request, 64 materials, 128 objects and 128 tracks. A track takes 2 to 128 keys, or one [way](#ways-to-move).
+- The 128 objects include group parts and copies with their own changes. A row of identical copies counts once. The 750,000 triangle check covers base meshes. It skips cities, land, plants, characters and imported models. Use a [dry board](#check-a-shot-without-a-picture) to count what the camera will draw.
 - Framing boxes are normalized left, top, right and bottom edges. Coordinates outside 0 to 1 indicate cropping. An object crossing the camera plane may lack a box. Read `found` for hidden faces and other [faults a viewer would notice](#what-a-viewer-would-notice), and inspect the preview for composition.
 
 ### Land
@@ -649,7 +660,7 @@ Stand one tree with `s.plant("oak")` or `{"shape":"plant","kind":"oak"}`. Its ro
 
 Turn the whole wood with `s.season("autumn")` or [`"season":"autumn"` on the scene](examples/leaf-fall.json). Try `spring`, `summer`, `winter`, `rain` or `{"like":"spring","wet":1}`. Read `s.season()` for `bud`, `turn`, `fall`, `snow` and `wet`, each from 0 to 1. On a plant row give `autumn` a hex colour or set `evergreen` to 1 to keep the leaves.
 
-Start with `oak`, `birch`, `fir`, `pine`, `palm`, `willow`, `dead`, `bush`, `fern`, `grass`, `flowers`, `mushroom`, `vine` or `coral`. The same call makes a `boulder`, `slab`, `cliff` or `crystal`. Give another `seed` for a different individual.
+Start with `oak`, `birch`, `beech`, `avenue`, `fir`, `spruce`, `pine`, `bamboo`, `cactus`, `palm`, `willow`, `dead`, `bush`, `fern`, `grass`, `flowers`, `mushroom`, `vine` or `coral`. Try `./run.sh agent describe plant.bamboo` for the plant. The same call makes a `boulder`, `slab`, `cliff` or `crystal`. Give another `seed` for a different individual.
 
 ```python
 s.plant("willow", height=6, spread=.35, droop=.38, leaf="heart", color="#fa4666", glow=2)
@@ -685,7 +696,7 @@ Lay `s.ground("farmland")` by itself or after [a hill town](examples/farmland.py
 
 Run `./run.sh agent describe farmland` for the pieces. A layer with `fields` gets those pieces unless you give your own list or `pieces=[]`. Each field draws one number from 0 to 1. Use `plot=[0,.5]` to plant about half the fields, `rows=True` to follow the furrows or `rows=6` for an orchard. Use `edge=[0,1]` for the first metre inside a boundary. High, steep or damp land and ground far from the streets favour `wild=[.5,1]`.
 
-On a [sloping bank](examples/shore.py) try `s.water()` and `s.ground("shore",on="bank")`. Give a piece `"shore":[0.1,0.3]` to keep it 10 to 30 cm above water. Foam washes up the bank and the sand dries behind it. Raise the water and the wet strip, foam and reeds move uphill. Describe `shore` for the whole row. Change one field with `s.ground({"like":"shore","relief":.03},on="bank")`.
+On a [sloping bank](examples/shore.py) try `s.light(time=7.1)`, `s.water()` and `s.ground("shore",on="bank")`. Give a piece `"shore":[0.1,0.3]` to keep it 10 to 30 cm above water. Foam washes up the bank and the sand dries behind it. Raise the water and the wet strip, foam and reeds move uphill. Describe `shore` for the whole row. Change one field with `s.ground({"like":"shore","relief":.03},on="bank")`.
 
 For a forest, name the ground `land`. It can be any single solid, including your own mesh.
 
@@ -701,7 +712,7 @@ s.cover(s.plant("fir"), on="land", count=60000, slope=(0,35), height=(2,190), cl
 
 `count` is how many sites to try. `slope` is degrees from level, `height` here is world Z, `size` a range of scales. Raise `clumps` toward 1 for more clearings. Copies stand upright. Set `lean` to 1 to follow the slope. Ashen varies turn, size and brightness, mixes eight forms of each plant and draws fewer leaves in the distance.
 
-[Walk through birches](examples/birches.json) with `./run.sh agent render birches`. Lay twigs, litter and saplings with `s.ground("forest floor")`. On a mountain trees favour hollows and grow smaller near the upper height limit. Use `{"like":"fir","shelter":false}` to keep their size. Try `s.cover("meadow")` on its own or add `on="land"`. On a ribbon level set `heads=.2` for one stalk in five to go to seed. A ground path presses the grass down and clears trees in later covers. A walk in `do` and a car following `along` leave tracks in grass through the shot.
+[Walk through birches](examples/birches.json) with `./run.sh agent render examples/birches.json`. Lay twigs, litter and saplings with `s.ground("forest floor")`. On a mountain trees favour hollows and grow smaller near the upper height limit. Use `{"like":"fir","shelter":false}` to keep their size. Try `s.cover("meadow")` on its own or add `on="land"`. On a ribbon level set `heads=.2` for one stalk in five to go to seed. A ground path presses the grass down and clears trees in later covers. A walk in `do` and a car following `along` leave tracks in grass through the shot.
 
 Put `cover` on a rock, model, sculpture or whole [group](#copies-and-groups) too. Start with one, without `copies`. Place its feet at local Z zero. Copies in one cover leave room at the foot. Crowns can overlap. Separate covers can meet.
 
@@ -709,7 +720,7 @@ Keep close to a path with `near={"path":3}` or clear of a house with `away={"hou
 
 ### Copies and groups
 
-Write a thing once and say how it repeats. The first copy, number 0, stands as written.
+Write a thing once and say how it repeats. This works on plants and land too. The first copy, number 0, stands as written. Give up to three ways in a list. Multiply their counts and keep the total at or below 4,000.
 
 | Write | Get |
 | --- | --- |
@@ -733,7 +744,7 @@ A group holds named objects in `objects` instead of a shape and a material. Its 
 }
 ```
 
-Write an exception as if its copy were the first one. In a list of copies the number is `2.0`, with the last way last. Use the same names everywhere. `bay` is all of it, `bay.light` the light in every copy, `bay.3.light` one of them. A track named `objects.bay.3.position` moves one copy, and `agent frame SCENE --subject bay.3.light` frames it. Copies of a thing draw together, so hundreds cost little. Things that fall, splash, hold a prop or walk on a terrain stay outside groups and copies.
+Write an exception as if its copy were the first one. In a list of copies the number is `2.0`, with the last way last. Use the same names everywhere. `bay` is all of it, `bay.light` the light in every copy, `bay.3.light` one of them. A track named `objects.bay.3.position` moves one copy, and `agent frame SCENE --subject bay.3.light` frames it. Copies of a thing draw together, so hundreds cost little. Keep `place`, detailed cities, `drop`, `splashes`, `person.grasp` and `person.ground` outside groups and copies. Keep pools, spray, reeds, dust and smoke aligned with the world. Use `"face":false` on bends.
 
 ### Ways to move
 
@@ -817,9 +828,9 @@ The CLI column follows `./run.sh agent`. Replace `SCENE` with a built-in name, r
 | `--fps` / `fps` | 24, 25, 30, 50, 60 (default) or 120 |
 | `--codec` / `codec` | `h264` SDR MP4, `hevc` SDR MP4 at about 60% of the size, `prores` SDR ProRes 422 MOV, `hdr` HEVC Main 10 MP4 |
 
-Portrait swaps dimensions. Square uses the shorter side. Exact pixels are taken as they are. Stills default to HD. Boards use six draft frames. Films default to 1080p60. Frame count rounds to the nearest whole frame, starting at time zero. The quick preset uses two samples. Other presets default to one for draft and four for larger sizes.
+Portrait swaps dimensions. Square uses the shorter side. Exact pixels are taken as they are. Stills default to HD. Boards use six draft frames. Films default to 1080p60. Frame count rounds to the nearest whole frame, starting at time zero. See [sample counts](#overrides-and-planning) in the plan.
 
-All four codecs require hardware encoding. SDR movies use RGB8 input. HDR keeps RGBA16Float scene light through scaling, applies a highlight roll-off toward 1,000 nits with a 203-nit reference white, converts to Rec.2020 PQ and writes video-range 10-bit 4:2:0. Playback depends on the display and player.
+H.264 and HEVC need hardware encoding on Mac. ProRes uses the CPU when the chip has no ProRes encoder. SDR movies use RGB8 input. HDR keeps RGBA16Float scene light through scaling, applies a highlight roll-off toward 1,000 nits with a 203-nit reference white, converts to Rec.2020 PQ and writes video-range 10-bit 4:2:0. Playback depends on the display and player.
 
 ### Render at 120 fps
 
