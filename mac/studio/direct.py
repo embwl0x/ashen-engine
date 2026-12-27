@@ -702,11 +702,12 @@ class Stage:
         car.moving = moving or along is not None
         return car
 
-    def city(self, pos=(0,0,0), size=None, height=None, *, town=None, ground=None, seed=0, traffic=1, people=None, wet=None, snow=None, square=False, blocks=None, name=None, tag=0):
+    def city(self, pos=(0,0,0), size=None, height=None, *, town=None, ground=None, seed=0, bustle=None, traffic=1, people=None, wet=None, snow=None, square=False, blocks=None, name=None, tag=0):
         """s.land("fjord"); s.city(town="harbour")
         Try town={"like":"mine","trades":["IRON","SALT"]} or town={"reasons":{"kiln":[0,0]},"hall":"barn"}.
         Try town="neon" after s.world(hour=19,wet=1). Change density, trade, climate, wealth, above, technology, law and years.
-        People and traffic are shares of what is usual: 0 for nobody, 2 for twice as many.
+        The streets fill by themselves with what the hour and the shops bring. bustle=2 makes them twice as full, 0 empties them.
+        Set people or traffic alone to fix that share whatever the hour.
         Try rooms=[["tea","books"],"flat"] in town. For a shop of your own put {"name":"MASKS","goods":[["mask","wall"],["mask","shelf"]]} among them. Describe room masks, ware mask or laid shelf.
         Homes, closed shops and other trades live between yours. Add only=True to the town for nothing but yours.
         Grade is the rise per metre of road out of town. Try .08. Give rooms from the street up or describe room workshop.
@@ -736,7 +737,7 @@ class Stage:
         if isinstance(town,dict) and "ground" in town: town = {k:v for k,v in town.items() if k!="ground"}
         pixels = getattr(self,"pixels",1080)
         lens = view(getattr(self,"lenses",{}),name or len(self.meshes),np.subtract(eye,pos),self.view.fov,pixels)
-        change = {k:v for k,v in dict(people=people,wet=wet,snow=snow).items() if v is not None}
+        change = {k:v for k,v in dict(bustle=bustle,people=people,wet=wet,snow=snow).items() if v is not None}
         if isinstance(town,dict) and "years" in town: change["years"] = town["years"]
         self.local.update(change)
         state = self._resolve() if change else self.world()

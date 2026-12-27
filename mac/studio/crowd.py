@@ -412,15 +412,18 @@ class Crowd:
         ids = np.arange(len(start))+len(start)*lap[own] if self.lanes and not self.lanes[0][-1] else None
         pool = Swarm(self.batches[0][1][0],start,turn,self.size[own],shadow=shadow,traced=False,ids=ids,tag=tag,data=self.dyes[own])
         scale = self.size.max(1)[own]
+        # A share of them, or one yes or no for each.
+        here = np.asarray(density)[own] if np.ndim(density) else (np.arange(len(start))*.618034+.37)%1<density
+        some = not np.all(here)
         out = []
         for i,(pick,poses,period,phase,dye) in enumerate(self.batches):
-            if density<1:
-                pick = pick[(pick*.618034+.37)%1<density]
+            if some:
+                pick = pick[here[pick]]
                 if not len(pick): continue
             group = pool.subset(pick)
             if hasattr(poses[0],"loop"):
                 mesh = group.mesh = poses[0].loop
-                if density<1: period = period[(self.batches[i][0]*.618034+.37)%1<density]
+                if some: period = period[here[self.batches[i][0]]]
                 j,u = np.divmod((period[:,0]*t+period[:,1])*len(poses),1)
                 group.records[:,24],group.records[:,25],group.records[:,26] = j%len(poses)*mesh.stride,(j+1)%len(poses)*mesh.stride,u
                 group.records[:,28] = -1

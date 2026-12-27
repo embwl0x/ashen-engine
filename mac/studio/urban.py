@@ -250,14 +250,36 @@ def lets(s,room,path,seed):
     return widths,counts,leases(room["choices"],s.get("trades") or TRADES,counts,streets,s["number"],seed,partial(keeps,hour=s["hour"]),s.get("only",False))
 
 
-def throws(seed,s,xy,turn,z,hour):
-    """The light the shop windows of a house throw on the street, whoever looks: a tube along each shop, behind the glass line."""
+def shopfronts(seed,s,xy,turn,hour):
+    """The street floor of a house, whoever looks: its outline, how long and how divided its walls are, how high it is and its shops."""
     s = dict(s,hour=hour)
     s.setdefault("number",seed)
-    if s.get("soffit") or s.get("abandoned",0)>.5 or not s.get("rooms",any(q.get("cut") and not q.get("entry") for q in fittings(s["parts"]))): return []
+    if s.get("soffit") or s.get("abandoned",0)>.5 or not s.get("rooms",any(q.get("cut") and not q.get("entry") for q in fittings(s["parts"]))): return
     p,_,_,levels,_ = footprint(s,turn)
     widths,counts,shops = lets(s,next(tenancy(s,levels,seed))[0],p,seed)
-    return shine(shops,p+xy,widths,counts,z,levels[0])
+    return p+xy,widths,counts,levels[0],shops
+
+
+def throws(seed,s,xy,turn,z,hour):
+    """The light its shop windows throw on the street: a tube along each shop, behind the glass line."""
+    if front:=shopfronts(seed,s,xy,turn,hour):
+        p,widths,counts,h,shops = front
+        return shine(shops,p,widths,counts,z,h)
+    return []
+
+
+def draws(house):
+    """What a house brings to the street: for each shop the middle of its front, the way it faces, its width, when it opens and
+    for how long, how many are in it and how many of them stand before the door."""
+    out = []
+    if front:=shopfronts(*(house[k] for k in ("seed","s","xy","turn")),12):
+        p,widths,counts,_,shops = front
+        for _,i,j,k,t in shops:
+            if not t["hours"]: continue
+            a,c = t["hours"]
+            u,bay = (p[(i+1)%len(p)]-p[i])/widths[i],widths[i]/counts[i]
+            out.append((*(p[i]+u*(j+k)*bay/2),u[1],-u[0],(k-j)*bay,a,(c-a)%24 or 24,t["people"],t["linger"]))
+    return out
 
 
 def footprint(s,turn):
@@ -788,7 +810,7 @@ class Blocks:
         self.models,self.marks,self.sites = models or {},[(0,0,"")],{}
         self.smooth,self.rounded,self.baked = [],[],[]
         self.signs,self.kept,self.roofs,self.lights,self.steam = [],[],[],[],[]
-        self.roots,self.folk,self.glows,self.windows = [],[],[],[]
+        self.roots,self.folk,self.glows,self.windows,self.houses = [],[],[],[],[]
         self.fronts = [(0,0,0,0,0,0)]
         self.boxes, self.faces, self.dice = [], [], .5
         self.trees,self.posts,self.grove,self.tracks,self.walks = [],[],[],[],[]
@@ -881,6 +903,7 @@ class Blocks:
         if "years" in s: s["abandoned" if s["years"]<0 else "age"] = min(1,abs(s["years"])/50)     # the street asks after this
         what = dict(seed=r.integers(2**32),s=dict(s,number=s.get("lot",len(self.waits))),xy=xy,turn=turn,z=z)
         self.windows.append(partial(throws,**what))
+        self.houses.append(what)
         self.later(partial(glance,q=shape(s,xy,turn,z)),partial(house,**what))
 
     def mesh(self, weather):
@@ -1282,7 +1305,7 @@ def city(size=None,height=None,seed=0,traffic=1,wet=False,snow=False,square=Fals
     # Only meshes named by a part can change this street as the cast moves.
     changes,settlement = json.dumps(blocks or {}),json.dumps(rule)
     models = tuple(q for q in models if json.dumps(q[0]) in changes+settlement)
-    if state and state["years"]>=0 and rule and not rule.get("grid"): traffic *= state["traffic"]
+    if state and state["years"]>=0 and rule and (rule.get("flow") or rule.get("trams")) and not rule.get("grid"): traffic *= state["traffic"]
     size = size or rule.get("size",120 if town is not None else 720)
     town = once(survey,size,height or rule.get("height",190),seed,traffic,wet or rule.get("wet",False),snow,square,
                 changes,settlement,ground,models)
@@ -1877,7 +1900,7 @@ def plots(b,s,lines,edits,ground,seed,size):
             b.loft(pave,"#a99376",*path[0,:2],ring(12,radius),ring(12,radius),path[0,2]-1,path[0,2]+.115)
         if s.get("trams"):
             for k in (-.74,.74): band(edge(k-.047,.109),edge(k+.047,.109),IRON)
-        b.tracks.append((name,samples,edge(0,level+.012),left))
+        b.tracks.append((name,samples,edge(0,level+.012),left,half,walk))
         count = int(length/15) if grid else s.get("plots",int(length/step))
         for sign in ((-1,) if grid else (-1,1)):
             previous = None
@@ -1892,7 +1915,9 @@ def plots(b,s,lines,edits,ground,seed,size):
                     q = edge(x,z)
                     q[open_,2] = path[open_,2]+.096
                     return q
-                b.walks.append(walk_edge(sign*(half+walk*.66),.21)[::sign])
+                b.walks.append((walk_edge(sign*(half+walk*.66),.21)[::sign],walk*.66,None,name))
+                # Beside a narrow pavement people walk in the road as well, against what drives there.
+                if sign>0 and walk<3 and half>=3.5 and not canal: b.walks.append((edge(half-.45,level+.012)[::-1],0,len(b.walks)-1,name))
                 band(edge(near,-1.3 if canal else -.24),walk_edge(near,.21),"#75634d",pave)
                 inner = sign*max(half,half+walk-.18)               # the paving ends at the coping, which is level with it at a crossing
                 band(walk_edge(min(near,inner),.21),walk_edge(max(near,inner),.21),"#93816c" if growing else "#cabb9e",pave)
@@ -2326,7 +2351,7 @@ class Survey:
         if mesh.weeds and self.vine: mesh.street.append(stand("weeds",self.vine,mesh.weeds,mesh.tufts))
         # Studio counts a swarm once against its geometry budget. The receipt counts every copy.
         mesh.cost = triangle_count(mesh)+sum(triangle_count(group.mesh) for _,group in mesh.street)
-        mesh.cost += sum(triangle_count(model) for pieces,*_ in mesh.tracks for model,_ in pieces)
+        mesh.cost += sum(triangle_count(model) for pieces,*_ in mesh.tracks for model,*_ in pieces)
         mesh.cost += sum(triangle_count(CARS[row[0]])+2 for row in mesh.lanes)
         return mesh
 
@@ -2437,19 +2462,20 @@ def survey(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,mo
         # Traffic loops need an unbroken street. Keep short streets for walkers.
         cars = [(car,*(a[keep] for a in group)) for car,*group in cars if (keep:=abs(group[2])<pitch/2+8).any()]
     changes = json.loads(changes)
+    b.draws = np.array([row for rows in every(draws,b.houses) for row in rows]).reshape(-1,9)
     names = {k:v["name"] for k,v in changes.items() if isinstance(v,dict) and "name" in v}
     for key in sites:
         parent = key.rstrip("0123456789") if lines else key.split("/")[0]
         if parent in names: names.setdefault(key,names[parent]+key[len(parent):])
     town = Survey(b,weather,seed,dict(land=settle(b.land) if ground and not callable(ground) else None,origin=origin,street_z=b.street_z,
         roads=roads,pitch=pitch,centers=centers,sites=sites,lines=lines,lanes=cars,walks=b.walks,walkers=s.get("walkers",{}),
-        tracks=list(routes(b,s,traffic)) if lines and s.get("years",0)>=0 else [],
+        tracks=list(routes(b,s,traffic,seed)) if lines and s.get("years",0)>=0 else [],
         addresses=list(changes),names=names,size=size,wet=wet or snow or s.get("canal",False)))
     town.street,town.vine = street,tree(dict(kind="vine",height=2.7,leaf_size=.082,branching=39))
-    town.wild = s.get("years",0)<0 and ([q for _,_,q,_ in b.tracks] if lines else
+    town.wild = s.get("years",0)<0 and ([q for _,_,q,*_ in b.tracks] if lines else
         [np.array([[x,y,0] if axis else [y,x,0] for y in (-size/2,size/2)]) for x in roads for axis in (0,1)],
         s.get("width",6)/2 if lines else 8)
-    town.walks,town.walkers,town.lines = b.walks,s.get("walkers",{}),lines
+    town.walks,town.walkers,town.lines,town.draws = b.walks,s.get("walkers",{}),lines,b.draws
     # The pavement builder derives pitch from the number of occupied blocks.
     town.size = 16+pitch*np.sqrt(len(b.posts)/4) if b.limit else size
     return town
@@ -2633,7 +2659,7 @@ def drive(scene,host,t,name,seed,eye,fov):
             for part in staff(places).draw(t,name,eye,host.transform[None],np.asarray(host.position)[None],None,host.casts_shadow,host.material.tag,True,fov):
                 part.known_as += f".{shop}"
                 scene.objects.append(part)
-    ride(scene,host,t,name,town,daylight)
+    ride(scene,host,t,name,town,daylight,eye,fov)
     if mesh.street_z:
         for group in scene.objects[first:]:
             if not hasattr(group,"records") or not group.count: continue
