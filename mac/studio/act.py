@@ -430,7 +430,7 @@ def glimpse(shown,who,i):
     return shown.moment(who,min(i/KEYS,shown.duration))
 
 
-WEAVE = int(__import__("os").getenv("WEAVE","2"))
+WEAVE = 2
 
 
 def hung(past,k,key,style,color):

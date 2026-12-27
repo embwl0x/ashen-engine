@@ -12,7 +12,7 @@ typedef void (*Step)(float4*,const int4*,const float4*,const int4*,int*,const fl
 // The chip gets one stretch at a time and has room for others in between.
 extern "C" int drape(const char *source, void **p, const long *bytes, const float4 *load, const int4 *plan, const float4 *air, int stretches,
                      const int *squares, int seams) {
-    int n=load[3][0], step=0;
+    int n=load[3][0];
     float4 now[]={air[0],load[1],load[2],load[3],air[1]};
     const char *names[]={"fall","pull","sew","keep"};
 #ifdef __OBJC__
@@ -36,6 +36,12 @@ extern "C" int drape(const char *source, void **p, const long *bytes, const floa
     bool chip=false;
 #endif
     Step works[]={fall,pull,sew,keep};
+    // macOS may stop work on the chip, whoever was at fault. What comes after it is worth nothing then, so all is done again.
+    for (int tries=3;;) {
+    int step=0;
+#ifdef __OBJC__
+    NSMutableArray<id<MTLCommandBuffer>> *sent=[NSMutableArray array];
+#endif
     for (int s=0;s<stretches;++s) {
         now[0]=air[2*s]; now[4]=air[2*s+1];
 #ifdef __OBJC__
@@ -72,15 +78,23 @@ extern "C" int drape(const char *source, void **p, const long *bytes, const floa
         }
 #ifdef __OBJC__
         if (chip) {
-            [enc endEncoding]; [cmd commit];
-            if (s==stretches-1) { [cmd waitUntilCompleted]; if (cmd.error) return -1; }
+            [enc endEncoding]; [cmd commit]; [sent addObject:cmd];
         }
 #endif
     }
 #ifdef __OBJC__
+    NSError *stopped=nil;
+    for (id<MTLCommandBuffer> one in sent) { [one waitUntilCompleted]; if (one.error && !stopped) stopped=one.error; }
+    if (stopped) {
+        chip=--tries>0;
+        fprintf(stderr,"Cloth again%s. %s\n",chip ? "" : " on CPU",stopped.localizedDescription.UTF8String);
+        for (int k : {0,4,8}) if (chip) memcpy(buffer[k].contents,p[k],bytes[k]);
+        continue;
+    }
     if (chip) for (int k : {0,4,8}) memcpy(p[k],buffer[k].contents,bytes[k]);
 #endif
     return chip;
+    }
 #ifdef __OBJC__
     }
 #endif

@@ -153,7 +153,7 @@ def fall(panels,seams,home,mat,skin,every,plan,pace,wind,floor,over,begin=None,o
                           (ct.c_long*9)(*(a.nbytes for a in data)),load.ctypes.data_as(ct.c_void_p),rows.ctypes.data_as(ct.c_void_p),
                           air.ctypes.data_as(ct.c_void_p),len(rows),ends.ctypes.data_as(ct.c_void_p),len(joined))
     film = data[8][...,:3]
-    if chip<0 or not np.isfinite(film).all(): raise ValueError("The cloth came apart. Give it a weight and lengths a body can wear")
+    if not np.isfinite(film).all(): raise ValueError("The cloth came apart. Give it a weight and lengths a body can wear")
     steps = rows[:,2].sum()
     if os.getenv("ASHEN_FIT"):
         long = np.concatenate(squares[:2])
