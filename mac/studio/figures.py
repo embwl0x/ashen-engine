@@ -380,6 +380,7 @@ def advance(source, change=None, kind=None, height=None, way="cli", near=None):
         first, *rest = q.items(); return f"./run.sh agent {action} {shlex.quote(str(first[1]))}"+"".join(f" --{k} {shlex.quote(v if isinstance(v, str) else json.dumps(v))}" for k, v in rest)
     patience = 30 if way == "mcp" else 600
     if path.is_dir() or not fresh and (HOME/source/"reading.json").is_file() and "around" in said(HOME/source/"reading.json"):
+        if sys.platform == "linux": raise Problem("picture", "A figure from several pictures needs a Mac, which finds the figure in each picture by itself. Here bring in one picture at a time")
         from .sides import advance
         here = HOME/slug(path.resolve().name, "figure") if path.is_dir() else HOME/source
         with alone(local(here), patience): mended(here); return advance(source, change, height, way, ask)
