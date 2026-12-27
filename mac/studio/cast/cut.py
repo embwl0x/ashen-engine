@@ -75,7 +75,9 @@ def closed(tuck,band,blend,mean,tri,p,n):
 def tailor(w,b,j,head,names):
     from ..head import cut as traced, face
     from ..hair import comb
-    wear,skin = [dict(g,_layer=i) for i,g in enumerate(sorted(w["wear"],key=lambda g:"legs" not in g))],w["skin"]
+    # Legs first, and a scarf before what hangs open over it. The rest goes on in the order it is listed.
+    def when(g): return 0 if "legs" in g else 1 if g.get("folds") or "length" in g and g.get("opening",0)<2.5 else 2
+    wear,skin = [dict(g,_layer=i) for i,g in enumerate(sorted(w["wear"],key=when))],w["skin"]
     m = dict(human.MEASURES,male=w["male"],build=w["build"],waist=w["waist"],
              blood=skin["blood"]) | w.get("measures",{}) | w["body"] | w["face"]
     m["age"] = np.clip((w["age"]-34)/51,0,1)
@@ -638,8 +640,9 @@ def tailor(w,b,j,head,names):
                     seat = np.flatnonzero(abs(p[:,0,2]-(band-13*scale-k*15*scale))<6.5*scale)
                     onto(p,seat,np.arange(round(.68*columns),round(.68*columns+13*scale/PITCH)),.12,dye,.05)
                 panels[-1] = (*panels[-1][:-1],size)
-    bind = trunk
-    for q in tops:
+    def cover(q):
+        nonlocal bind
+        bind = trunk
         gap = q.get("opening",0)
         if q.get("top",140)<135:
             begin = top+(q["top"]-140)*scale
@@ -650,6 +653,8 @@ def tailor(w,b,j,head,names):
         c = q.get("color","color")
         trimmings(q,p,c)
         panels[-1] = (*panels[-1][:-1],size)
+    for q in tops:
+        if when(q)<2: cover(q)
     for d,suffix in sides:
         side = "left_" if d>0 else "right_"
         bind = surface(arms&(d*points[:,0]>0))
@@ -776,6 +781,7 @@ def tailor(w,b,j,head,names):
     swing = len(joints)
     portrait_end = size
     for q in sorted(wear,key=lambda q:q.get("on")!="head"):
+        if any(q is k for k in tops) and when(q)==2: cover(q)
         for part in q.get("panels",[]):
             piece = q|part
             if chain:=part.get("around"):
@@ -801,8 +807,8 @@ def tailor(w,b,j,head,names):
             u,y = np.linspace(0,1,l),np.linspace(0,depth[-1],h)[:,None]
             x = np.interp(y,depth,left)*(1-u)+np.interp(y,depth,right)*u
             flat = xyz(x*(1+piece.get("ease",0)/width),y,0)[:,:,:2]
-            top = np.stack([np.interp(u*width,distance,k) for k in path.T],1)
-            p = top+(x-width*u)[:,:,None]*(path[-1]-path[0])/width
+            brink = np.stack([np.interp(u*width,distance,k) for k in path.T],1)
+            p = brink+(x-width*u)[:,:,None]*(path[-1]-path[0])/width
             p += y[:,:,None]*np.asarray(part.get("fall",[0,0,-1]))
             # Only a plate keeps its place. Cloth hangs from its pins.
             pin = np.full((h,l),.29*cloth(piece).get("stiff",.35)**6)
