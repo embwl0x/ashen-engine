@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from zlib import crc32
 import numpy as np
 from .crew import every, once
+from .later import Later
 from .once import lasting
 from . import skyline
 from .schema import LIGHTS, ROOFTOP, Unwritten
@@ -1540,6 +1541,7 @@ def design(style,r,height=None,span=None,past=None):
 
 
 def tower(height=None,width=None,depth=None,style="glass",color=None,seed=0,models=(),sign=None,stack=None,lens=None):
+    """One building, only written down, so that all of a frame are made together."""
     settings = dict(like=style) if isinstance(style,str) else dict(style)
     if sign is not None: settings["sign"] = sign
     if stack is not None: settings["stack"] = stack
@@ -1548,10 +1550,10 @@ def tower(height=None,width=None,depth=None,style="glass",color=None,seed=0,mode
     asked = height,width,depth,style,color,seed
     rule,_,_ = planned(*asked)
     seen = glance(lens,rule.get("hour",19),(),shape(rule,(0,0),0,0))
-    return raised(asked,tuple(q for q in models if json.dumps(q[0]) in style),seen)
+    return Later((once,raised,asked,tuple(q for q in models if json.dumps(q[0]) in style),seen))
 
 
-@lru_cache(maxsize=32)
+@lru_cache(maxsize=1024)
 def planned(height,width,depth,style,color,seed):
     """What one building is, whatever looks at it: its row filled in and its dice."""
     r = np.random.default_rng(seed)
@@ -1561,7 +1563,7 @@ def planned(height,width,depth,style,color,seed):
     return rule,dice,r.integers(2**32)
 
 
-@lru_cache(maxsize=32)
+@lasting
 def raised(asked,models,seen):
     from .pictures import movie
     rule,dice,seed = planned(*asked)

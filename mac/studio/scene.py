@@ -441,7 +441,7 @@ class Shot:
         self.cities,self.cars,self.crowds = {},{},{}
         self.routes,self.deeds = {},[]
         self.triangles = surveyed = 0
-        cache, cost = {}, {}
+        cache, cost, raised = {}, {}, {}
         if any(item["shape"] == "plant" for item in data["objects"].values()):
             from .grow import plant, planted
             finish((), {key: planted(**{k:item[k] for k in (*PLANT,"height","seed") if k in item and k!="age"}) for key, item in data["objects"].items() if item["shape"] == "plant"})
@@ -566,7 +566,7 @@ class Shot:
                     self.cities[key] = list(data["objects"]).index(key),opts
                     self.triangles += mesh.cost
                 else:
-                    self.triangles += triangle_count(mesh)
+                    raised[key] = mesh                       # only written down yet
             else:
                 signature = (item["shape"],item.get("seed"),item.get("count"),item.get("tube"),
                              repr(item.get("splashes")))
@@ -578,6 +578,16 @@ class Shot:
             if self.triangles-surveyed > 750000:
                 raise Problem("$.objects." + key, "Reduce the scene to 750,000 triangles or fewer")
             cost[key] = self.triangles-before
+        try: finish([],raised)                               # all buildings together, on all cores
+        except ValueError:
+            for key,mesh in raised.items():
+                try: mesh.made()
+                except ValueError as e: raise Problem(f"$.objects.{key}",str(e)) from None
+            raise
+        for key,mesh in raised.items():
+            self.meshes[key],cost[key] = mesh,triangle_count(mesh)
+            self.triangles += cost[key]
+            if self.triangles-surveyed>750000: raise Problem("$.objects."+key,"Reduce the scene to 750,000 triangles or fewer")
         self.meshes = {key:self.meshes[key] for key in data["objects"]}
         # A figure that walks and then turns stays where it walked to.
         turns = {k:data.get("tracks",{}).get(f"objects.{k}.rotation") for k in data["objects"]}

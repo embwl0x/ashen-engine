@@ -82,6 +82,7 @@ class Stage:
         self.meshes = {}
         self.covers = []
         self.unaimed = []                               # animals named before the camera
+        self.bare = []                                  # buildings whose signs are not up yet
         self.aimed = None                               # the camera the first town or crowd was cut for
         self.recording = False
         self.past = lambda name: ALONE                  # where somebody of this name is found at other moments. None: nobody looks at clothes
@@ -734,17 +735,34 @@ class Stage:
         Give rooms from the street up, such as rooms=["shop",{"like":"flat","hours":[18,2]}]. A shop is rooms=[{"name":"MASKS","goods":[["mask","wall"]]}]. Describe room flat for parts and light.
         Describe building timber, part shop, sign bulbs or stack bridge for rows. Omit dimensions to use the style's own."""
         from .lens import view
-        from .urban import tower, hang
+        from .urban import tower
         pixels = getattr(self,"pixels",1080)
         lens = view(getattr(self,"lenses",{}),look.get("name") or len(self.meshes),rotate(*look.get("rot",())).T@np.subtract(self.view.eye,pos),self.view.fov,pixels)
         if hasattr(self.scene,"world"):
             style = {"hour":int(self.scene.world["hour"]),**(dict(like=style) if isinstance(style,str) else style)}
         mesh = tower(height,width,depth,style,color,seed,self._wares(),sign,stack,lens)
         host = self.add(mesh,pos=pos,**look)
-        first = len(self.scene.objects)
-        hang(self.scene,host,self.t,next(reversed(self.meshes)))
-        for part in self.scene.objects[first:]: self.meshes[part.known_as] = part.mesh
+        self.bare.append((next(reversed(self.meshes)),host))
+        if self.scene.actions and next(reversed(self.scene.actions))==self.bare[-1][0]: self.hang()      # its own pieces are counted now
         return host
+
+    def hang(self):
+        """Put up the signs, steam and light of every building that was only written down, each right after its building."""
+        from .urban import hang
+        if not self.bare: return
+        bare,self.bare = {id(host):name for name,host in self.bare},[]
+        old,names,shown,where = self.scene.objects[:],list(self.meshes),{},[0]
+        self.scene.objects.clear()
+        for name,one in zip(names,old):
+            self.scene.objects.append(one)
+            shown[name] = self.meshes[name]
+            if id(one) in bare:
+                first = len(self.scene.objects)
+                hang(self.scene,one,self.t,name)
+                shown.update((part.known_as,part.mesh) for part in self.scene.objects[first:])
+            where.append(len(self.scene.objects))
+        self.meshes.clear(); self.meshes.update(shown)
+        self.scene.actions.update({k:(range(where[q.start],where[q.stop]),*more) for k,(q,*more) in self.scene.actions.items()})
 
     def car(self, pos=(0,0,0), color=None, *, kind="car", heading=0, along=None, curve=False, name=None, tag=0):
         """A car facing -Y. Its kind is car, taxi, hatch, sports, suv, estate, saloon, van, bus or a row of your own:
@@ -1051,6 +1069,7 @@ class Script:
         stage.sculptures, stage.figures, stage.headings = {}, {}, {}
         with redirect_stdout(sys.stderr):
             self.play(stage, 0)
+        stage.hang()
         stage.data["camera"] = vars(stage.view)
         stage.meshes.update(stage.figures)
         # Each cut may start a flight or go back to an ordinary camera.
@@ -1106,7 +1125,9 @@ class Script:
                     if calls is not None: calls.clear()
                     return self.frame(time,raw,calls=calls,still=still,aim=stage.view,sky=(stage.climate,stage.sky))
                 from .grow import automatic
-                if not still: finish(stage.scene.objects,stage.meshes)
+                if not still:
+                    finish(stage.scene.objects,stage.meshes)
+                    stage.hang()
                 if not still and "route" not in self.sites and (any(hasattr(m,"grove") and any(m.plants) and not m.route or not self.data.get("cuts") and hasattr(m,"rule") for m in stage.meshes.values())
                         or stage.covers or any(automatic(k,o) for k,o in zip(stage.meshes,stage.scene.objects))):
                     # Keep all feet fixed for the shot, including bends between the two ends.
@@ -1135,6 +1156,7 @@ class Script:
                         sample = Stage(t,stage.duration)
                         sample.lenses,sample.pixels,sample.scene.still = {**stage.lenses,"still":True},stage.pixels,True
                         self.play(sample,t)
+                        sample.hang()
                         casts.append({(name,row.tobytes()) for name,o in zip(sample.meshes,sample.scene.objects) for row in places(o)})
                         for name,o in zip(sample.meshes,sample.scene.objects):
                             if name in paths: paths[name].append((tuple(sample.view.eye),places(o)))
@@ -1161,6 +1183,7 @@ class Script:
                             other = Stage(t, self.data["duration"])
                             other.past = lambda name: None
                             self.play(other, t)
+                            other.hang()
                             if not other.flight:
                                 raise ValueError("Call s.fly throughout this cut")
                             return other.scene, other.meshes, other.flight[0]["subject"]
