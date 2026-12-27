@@ -622,8 +622,9 @@ def tailor(w,b,j,head,names):
         weft *= 1+(np.linalg.norm(np.diff(hole,axis=0),axis=1).sum()/weft[-1].sum()-1)*np.clip((run-.6)/.4,0,1)[:,None]**2
         # An arm needs length to bend.
         warp *= 1+.05*long*(run[1:]<bent)[:,None]
-        # And room below, or a raised arm lifts all of it.
-        warp *= 1+.25*(run[1:]>=bent)[:,None]*np.cos(np.pi*u).clip(-1,1)**2*(abs(u-.5)>.25)
+        # And room below, or a raised arm lifts all of it. Outside it is cut for an arm that hangs, or it stands up as a puff.
+        below = np.cos(2*np.pi*u)
+        warp *= 1+(run[1:]>=bent)[:,None]*below*np.where(below>0,.25,.08)
         grid = size+np.arange(g.size//3).reshape(m,n)
         join = [(grid[:,0],LEFT,grid[:,-1],RIGHT)]
         done = 0
