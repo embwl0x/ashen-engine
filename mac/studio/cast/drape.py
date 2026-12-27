@@ -1,12 +1,10 @@
 """Lay out flat gores, stitch their common edges and keep the motion of each cut."""
 import ctypes as ct
-from functools import cache, partial
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
 import os
-import subprocess
 import sys
-import tempfile
 
 import numpy as np
 from scipy.spatial import cKDTree
@@ -15,29 +13,13 @@ from scipy.sparse import csr_matrix, kron, block_diag
 from scipy.sparse.csgraph import connected_components
 
 from .. import clay
+from ..cloth import library
 from ..sculpt import norm
 from .cut import cloth, LEFT, RIGHT, DOWN, UP, LOOSE
 
-HERE = Path(__file__).parent
-BUILD = HERE.parents[2]/".build"
-SOURCE = (HERE/"fall.h").read_bytes()
-KEY = sha256(SOURCE+(HERE/"fall.cpp").read_bytes()).hexdigest()[:16]
-
-
-@cache
-def native():
-    lib = BUILD/f"fall-{sys.platform}-{KEY}.so"
-    if not lib.exists():
-        BUILD.mkdir(exist_ok=True)
-        metal = ["-x","objective-c++","-fobjc-arc","-framework","Metal","-framework","Foundation"] if sys.platform=="darwin" else []
-        with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
-            target = Path(tmp)/lib.name
-            subprocess.run(["c++","-std=c++17","-O3","-shared","-fPIC",*metal,HERE/"fall.cpp","-o",target],check=True)
-            target.replace(lib)
-    lib = ct.CDLL(str(lib))
-    return lib
-
-
+METAL = Path(__file__).parents[2]/"metal"
+SOURCE = (METAL/"Fall.h").read_bytes()
+KEY = sha256(SOURCE+(METAL/"Fall.mm").read_bytes()).hexdigest()[:16]
 RATE = 4800                                  # steps in a second of the closest weave. A looser one needs as many times fewer
 KEYS,LONG,OVER = 30,120,12                   # keys in a second, in one stretch of a long move, and while one stretch comes over to the next
 
@@ -152,10 +134,10 @@ def fall(panels,seams,home,mat,skin,every,plan,pace,wind,floor,over,begin=None,o
     squares = [np.concatenate(q) for q in squares]
     data = [np.ascontiguousarray(a,kind) for a,kind in (
         (state,"f4"),(np.stack((beside,beyond,pressed),1),"i4"),(np.concatenate(squares),"f4"),(joined,"i4"),
-        (np.concatenate((touching[0],np.full(2*n,-1),*touching[1:])),"i4"),
+        (np.stack([(*touching,np.full(n,-1))]*2),"i4"),
         (np.pad(np.stack((points,normals),2),((0,0),(0,0),(0,0),(0,1))),"f4"),(ring,"i4"),(home,"f4"),(film,"f4"))]
     ends = np.r_[0,np.cumsum([len(q) for q in squares])].astype("i4")
-    chip = native().drape(SOURCE if sys.platform=="darwin" else None,(ct.c_void_p*9)(*(a.ctypes.data for a in data)),
+    chip = library().ashen_fall(SOURCE if sys.platform=="darwin" else None,(ct.c_void_p*9)(*(a.ctypes.data for a in data)),
                           (ct.c_long*9)(*(a.nbytes for a in data)),load.ctypes.data_as(ct.c_void_p),rows.ctypes.data_as(ct.c_void_p),
                           air.ctypes.data_as(ct.c_void_p),len(rows),ends.ctypes.data_as(ct.c_void_p),len(joined))
     film = data[8][...,:3]
@@ -167,7 +149,7 @@ def fall(panels,seams,home,mat,skin,every,plan,pace,wind,floor,over,begin=None,o
         a,b = long[:,:2].astype(int).T
         off = np.linalg.norm(film[:,a]-film[:,b],axis=2)/long[:,4]-1
         print("Metal" if chip else "CPU",n,"points",steps,"steps, threads off by",np.percentile(off*100,[1,50,99,99.9]).round(2),"percent",file=sys.stderr)
-    return film,(data[0][[2+steps%2,steps%2]],data[4].reshape(4,n)[[0,3]],pace[-1:])
+    return film,(data[0][[2+steps%2,steps%2]],data[4][steps%2,:2],pace[-1:])
 
 
 def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,rest=.4,going=None,start=None,onto=None,weave=1,keep=True,slip=True,met=None):

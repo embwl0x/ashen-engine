@@ -21,6 +21,7 @@ typedef int int4 __attribute__((vector_size(16)));
     constant float4 *load, constant int4 *tick, AT
 // home: where each point is held and how firmly, at every key. At the first one the place on the table
 // state: where the points are, now and next in turn, where they came from, likewise, and how far skin or a fold pushed them
+// at: what each point touches of the skin, of the head and of the cloth, as it was and as it becomes, in turn
 // load: how far the wind goes in a step and how much of the way out of the skin cloth goes in a step, bend smooth press drag, gap friction
 // floor give, points of the cloth and of the skin, room between folds and the square of how close on the table two points
 // still count as one place, what a change of pace of the place all is measured from does and how far out of the skin at most, weight
@@ -74,7 +75,7 @@ CALL fall(SHEET) {
     q=p+vel*min(1.f,limit/speed);
     // Cloth meets itself. Each point keeps an eye on the nearest one that is not beside it on the table. It looks around
     // that one, asks its neighbours for theirs and tries two at random, so a meeting found once spreads along the fold.
-    int pace=tick[0][3], own=(1+pace%2)*n, new_=(2-pace%2)*n, mate=at[own+i], best=-1;
+    int pace=tick[0][3], was=3*n*(pace%2), new_=3*n*((pace+1)%2), own=was+2*n, mate=at[own+i], best=-1;
     float4 table=home[i], away=vel*0.f;
     float near=1.6e-3f, gap=load[3][2];
     for (int j=0;j<11;++j) {
@@ -95,11 +96,13 @@ CALL fall(SHEET) {
         if (dot3(t,t)<load[3][3]) continue;
         near=r; best=k; away=d;
     }
-    at[new_+i]=best;
+    at[new_+2*n+i]=best;
     int pile=best<0 ? 0 : beside[3*i+2][2]-beside[3*best+2][2];
     if (pile) {
         // A collar lies on what it is folded over and a later turn on the ones before, whichever way they met.
-        int s=at[i]<0 ? at[3*n+i] : at[i], t=at[best]<0 ? at[3*n+best] : at[best];
+        int s=at[was+i], t=at[was+best];
+        if (s<0) s=at[was+n+i];
+        if (t<0) t=at[was+n+best];
         device const float4 *on=skin+2*int(load[3][1])*tick[1][0];
         // Both of a pair go by one direction, and only where they lie on something. What hangs has no outer side.
         float4 up=s<0 || t<0 ? p*0.f : (on[2*s+1]+on[2*t+1])*(pile>0 ? 1.f : -1.f), far=s<0 ? p : p-on[2*s];
@@ -139,7 +142,8 @@ CALL fall(SHEET) {
     }
     // It follows what it is worn on, and the head on its own, which a raised shoulder comes close to.
     for (int who=0;who<2;++who) {
-        int own=3*who*n+i, s=at[own], close=s;
+        int s=at[was+who*n+i], close=s;
+        at[new_+who*n+i]=s;
         if (s<0) continue;
         float4 normal=q*0.f, moved=normal, off=normal;
         float sum=0, depth=0, best=1.e9f;
@@ -156,7 +160,7 @@ CALL fall(SHEET) {
             off+=d*w;
             moved+=(B[2*k]-A[2*k])*w;
         }
-        at[own]=close;
+        at[new_+who*n+i]=close;
         if (best>1.6e-3f) continue;
         normal[3]=0;
         float push_=sqrt(dot3(normal,normal)+1.e-14f);
