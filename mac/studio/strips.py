@@ -62,7 +62,7 @@ def found(path, wrist, elbow, start, p, arc, ref, side, pictures, views, tell=la
     For each picture: its strip, the arm of the solid there and the arm of the picture there, by how far down, and what of the wrist it paints."""
     end = wrist+4; a = np.arange(start, end, STEP); bins = ((arc-start)/STEP).astype(int); inside = (bins >= 0) & (bins < len(a)); low = (a > elbow-3) & (a < wrist+3); t = np.clip((a-elbow)/(wrist-elbow), -.4, 1.3); base, lines, down = {}, {}, {}
     def solid(s, view, q):
-        c = s.of(q.on(view(p[inside])), arc[inside]); lo, hi = np.full(len(a), 99.), np.full(len(a), -99.); np.minimum.at(lo, bins[inside], c); np.maximum.at(hi, bins[inside], c); ok = hi-lo > 1; v = np.where(ok, 1., 0); return even(a, np.where(ok, (lo+hi)/2, np.nan), v, .3), even(a, np.where(ok, (hi-lo)/2, np.nan), v, .15)
+        c = s.of(q.on(view(p[inside])), arc[inside]); lo, hi = np.full(len(a), 99.), np.full(len(a), -99.); np.minimum.at(lo, bins[inside], c); np.maximum.at(hi, bins[inside], c); ok = hi-lo > 1; v = np.where(ok, 1., 0); return ok.any() and (even(a, np.where(ok, (lo+hi)/2, np.nan), v, .3), even(a, np.where(ok, (hi-lo)/2, np.nan), v, .15))
     def down_it(k):                                # how light it is from the shoulder down, a sleeve, its rolled end, skin, a strap, how much is drawn there, and where it steps in
         s, (mid, half) = base[k][0], lines[k]; x = look(pictures[k].rgb.mean(2), s.at(a[:, None], mid[:, None]+half[:, None]*np.linspace(-.6, .6, 13))); x = np.stack((np.median(x, 1), 2*np.sqrt(np.abs(np.gradient(gaussian_filter1d(x, .1/STEP, axis=0), axis=0)).mean(1)), half)); return gaussian_filter1d(x, .25/STEP)-gaussian_filter1d(x, 3/STEP, mode="nearest")
     def fit(k, model):
@@ -74,15 +74,17 @@ def found(path, wrist, elbow, start, p, arc, ref, side, pictures, views, tell=la
                 best = max(best, (much-.01*abs(d)-.015*abs(e), float(d), float(e)))
         return best
     for k, q in pictures.items():
-        s = Strip(path, q, views[k], end); base[k] = s, *solid(s, views[k], q); got = sides(s, q, a, *base[k][1:]); ok = np.isfinite(got[:, 0]); known = ok & (a > elbow-6)
+        s = Strip(path, q, views[k], end)
+        if not (on := solid(s, views[k], q)): continue      # it sees the arm from its end
+        base[k] = s, *on; got = sides(s, q, a, *base[k][1:]); ok = np.isfinite(got[:, 0]); known = ok & (a > elbow-6)
         if known.sum() > .8*(a > elbow-6).sum(): lines[k] = even(a, got[:, 0], ok, .3), even(a, got[:, 1], ok, .1)
     if ref not in lines: return {}
     clear = set(lines)
     for k, q in pictures.items():                  # before the body no backdrop shows. There it is where a line of light runs down both of its edges, not far from where its joints are
-        if k in lines: continue
+        if k in lines or k not in base: continue
         s, mid, half = base[k]; at = [q.body.get(f"{side}_{n}_joint") for n in ("forearm", "hand")]
         if any(v is None for v in at): continue
-        x0, y0 = (float(s.of(np.array(v, float)[None], np.array([d]))[0]-np.interp(d, a, mid)) for v, d in zip(at, (elbow, wrist))); x0, y0 = np.clip((x0, y0), -4, 4); g = q.rgb.mean(2); g = gaussian_filter(g, .12*s.size)-gaussian_filter(g, .5*s.size); g = np.clip(g/np.percentile(g, 97), -1, 1); best = (-9,)
+        x0, y0 = (float(s.of(np.array(v, float)[None], np.array([d]))[0]-np.interp(d, a, mid)) for v, d in zip(at, (elbow, wrist))); x0, y0 = np.clip((x0, y0), -4, 4); g = q.rgb.mean(2); g = gaussian_filter(g, .12*s.size)-gaussian_filter(g, .5*s.size); g = np.clip(g/max(np.percentile(g, 97), 1e-6), -1, 1); best = (-9,)
         for spread, sizes in ((np.arange(-2, 2.1, .4), (.85, 1., 1.15)), (np.arange(-.3, .31, .15), (.92, .96, 1., 1.04, 1.08)), (np.arange(-.1, .11, .05), (.98, 1., 1.02))):
             _, x1, y1, z1 = best if len(best) > 1 else (0, x0, y0, 1.)
             for x in spread+x1:
@@ -90,6 +92,7 @@ def found(path, wrist, elbow, start, p, arc, ref, side, pictures, views, tell=la
                     for z in sizes:
                         m, h = (mid+x+(y-x)*t)[low], (half*z1*z)[low]; l, r = (look(g, s.at(a[low], m+w*h)).mean() for w in (-1, 1)); e = min(l, r)+.3*max(l, r)-.03*(abs(x-x0)+abs(y-y0))
                         if e > best[0]: best = e, x, y, z1*z
+        if len(best) < 4: continue
         e, x, y, z = best
         if e > .2:                                 # and from there along both edges, little by little
             m, h, o = mid+x+(y-x)*t, half*z, np.arange(-1.5, 1.51, .1); l, r = (gaussian_filter1d(look(g, s.at(a[:, None], (m+w*h)[:, None]+o)), .5/STEP, axis=0) for w in (-1, 1)); l, r = (np.where(np.isfinite(v), v, 0) for v in (l, r)); off = o[cheapest(1.5-np.minimum(l, r)-.3*np.maximum(l, r)+.05*np.abs(o), .06)]
@@ -104,7 +107,7 @@ def found(path, wrist, elbow, start, p, arc, ref, side, pictures, views, tell=la
     tell("sleeve", {k[:9]: (round(e[0], 2), round(e[1], 1), round(e[2], 1), round(float((lines[k][0]-base[k][1])[low].mean()), 1)) for k, e in down.items()})
     good = {k: (a, base[k], lines[k], goes(k)) for k in down if down[k][0] > (.4 if k in clear else .25)}      # one before the body has its two edges to go by as well
     if only: return {k: (*v, k in clear) for k, v in good.items()}
-    share, more = agree(good, [k for k in good if k in clear], path, wrist, p, arc, pictures, views, tell); tell("wrist", {k[:9]: [round(float(v[0]-wrist), 1), *(round(float(np.degrees(np.median(x)))) for x in v[2:])] for k, v in share.items()})
+    share, more = agree(good, [k for k in good if k in clear], path, wrist, p, arc, pictures, views, tell) if ((arc > wrist-4) & (arc < wrist+.5)).any() else ({}, {}); tell("wrist", {k[:9]: [round(float(v[0]-wrist), 1), *(round(float(np.degrees(np.median(x)))) for x in v[2:])] for k, v in share.items()})
     return {k: (*v[:3], v[3]+more.get(k, (0,))[0]*np.clip((a-wrist+12)/8, 0, 1), more.get(k, (0., 1., 0., 0., None))[1:], share.get(k)) for k, v in good.items()}
 
 
@@ -118,11 +121,11 @@ def agree(good, clear, path, wrist, p, arc, pictures, views, tell=lambda *a: Non
     the same, and from where down the arm and from where to where round it each of them has it. What is worn
     round an arm goes straight round it, and that tells how far each picture has the arm leaning to the eye. One with the arm before the body
     is first moved up or down to where it meets the others best, for no backdrop tells how far down it a place is. All that comes second."""
-    down, one, two = about(path); full = 2*np.pi; ring = np.radians(np.arange(0, 360, 3.)); out, face = around_there(path, p, arc, wrist, ring); far = np.arange(wrist-7, wrist+3, .1); see, show, at, more, worn, laid = {}, {}, {}, {}, {}, {}
+    down, one, two = about(path); full = 2*np.pi; ring = np.radians(np.arange(0, 360, 3.)); out, face = around_there(path, p, arc, wrist, ring); far = np.arange(wrist-7, wrist+3, .1); grey = {k: pictures[k].rgb.mean(2) for k in good}; see, show, at, more, worn, laid = {}, {}, {}, {}, {}, {}
     def seen(k, d=0., lean=1., slope=0., aside=0.):
         a, (s, _, half), _, to = good[k]; q, view = pictures[k], views[k]; u = q.on(view(path[2][None])); _, l = view.line(u); l = l[0]/np.linalg.norm(l[0]); see[k] = -(face@l)/np.sqrt(max(1-(l@down)**2, 1e-6)); at[k] = np.angle((np.exp(1j*ring)*np.clip(see[k], 0, 1)**4).sum()); right = np.cross(l, down); right *= np.sign(np.diff(s.of(q.on(view(path[2]+np.array([[0.], [1]])*right)), np.array([wrist, wrist])))[0])/np.linalg.norm(right)
         way = np.array([np.interp(wrist, s.a, v) for v in s.across.T])@[[0, -1], [1, 0]]; x = out@right; x = 2*(x-x.min())/np.ptp(x)-1; low = ((q.on(view(path[2]+out))-u)@way)/s.size/np.interp(wrist, s.a, s.short)      # what of an arm is nearer lies lower or higher than its middle where it leans to the eye
-        laid[k] = np.stack((lean*low+slope*np.interp(wrist-1, a, half)*x, .97*x+aside)); g = look(q.rgb.mean(2), there(good[k], (np.interp(far, a, to)+d)[:, None]+laid[k][0], laid[k][1])); return g-np.median(g[30:42, see[k] > .5])
+        laid[k] = np.stack((lean*low+slope*np.interp(wrist-1, a, half)*x, .97*x+aside)); g = look(grey[k], there(good[k], (np.interp(far, a, to)+d)[:, None]+laid[k][0], laid[k][1])); return g-np.median(g[30:42, see[k] > .5])
     def seam(i, j):
         """The line down between two where they differ least."""
         way = np.arange(at[i], at[i]+(at[j]-at[i]) % full, ring[1])
@@ -220,6 +223,7 @@ class Tube:
         self.ok, self.sees = False, {}; path = self.path = hand.path; self.elbow, self.wrist = np.linalg.norm(path[1]-path[0]), np.linalg.norm(np.diff(path[:3], axis=0), axis=1).sum(); self.down, self.one, self.two = about(path)
         at = np.r_[0, np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))]; far = np.arange(hand.root, self.wrist+3.5, STEP); turn = self.TURN[::2]; out = np.arange(0, 9, .1); mid = np.stack([np.interp(far, at, path[:, j]) for j in range(3)], 1); way = np.cos(turn)[:, None]*self.one+np.sin(turn)[:, None]*self.two
         q = mid[:, None, None]+out[:, None]*way[:, None]; q = q.reshape(-1, 3); gone = hand.rough(q).reshape(len(far), len(turn), len(out)) > 0; r = np.where(gone.any(2), out[gone.argmax(2)], np.nan); ok = np.isfinite(r) & (r > .5); p = (mid[:, None]+r[..., None]*way)[ok]; arc = np.broadcast_to(far[:, None], r.shape)[ok]
+        if len(pictures) < 4 or not len(p): return
         got = found(path, self.wrist, self.elbow, hand.root, p, arc, hand.k, hand.name.split("_")[0], pictures, views, tell, True)
         if len(got) < 4 or hand.k not in got: return
         a = self.a = np.arange(self.elbow-3, self.wrist+3, STEP); bone = path[2]+(a-self.wrist)[:, None]*self.down; edges, angles, trust, lean = [], [], [], {}
@@ -235,6 +239,7 @@ class Tube:
             fine = np.abs(ends-round_@self.rim) < 1.2; ends = np.where(fine, ends, round_@self.rim)
         tell("rim", self.cloth, self.rim.round(2).tolist(), np.round(ends, 1).tolist())
         begins = self.rim[0]+2 if self.cloth else self.elbow+2; skin = (a > begins) & (a < self.wrist-2)      # a forearm is straight, so where its skin runs says how a picture holds it
+        if skin.sum() < 1/STEP: return                       # a sleeve down to the wrist leaves none of it to go by
         for j in range(0, len(E), 2): m = (E[j]-E[j+1])/2; f = np.polyfit(a[skin]-self.wrist, m[skin], 1); line = np.polyval(f, a-self.wrist); E[j] -= line; E[j+1] += line
         k = list(got).index(hand.k); m = (np.array(edges[2*k])-np.array(edges[2*k+1]))/2; self.off = np.polyfit(a[skin]-self.wrist, m[skin], 1); self.right = lean[hand.k]
         skin = self.told(E, a, np.where(a[None] > np.where(self.cloth, ends+.5, -np.inf)[:, None], 1., np.nan), angles, trust); self.covers = []

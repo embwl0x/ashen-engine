@@ -99,7 +99,11 @@ class Laid:
             tag, many = label(m); size = np.bincount(tag.ravel(), minlength=many+1)/s**2
             for i in np.argsort(-size[1:])[:4]+1:
                 if size[i] < least: continue
-                y, x = np.nonzero(tag == i); q = np.array([x.mean(), y.mean()]); out.append(dict(kind=kind, picture=n, place=self.called(n, q*H, spots), size=float(size[i]), off=float(np.quantile(np.abs(much[y, x]), .8)), sign=float(np.sign(np.median(much[y, x]))), near=[int(q[0]*H), int(q[1]*H), int(max(14*s, 2.2*max(np.ptp(x), np.ptp(y)))*H)]))
+                y, x = np.nonzero(tag == i); q = np.array([x.mean(), y.mean()]); place = self.called(n, q*H, spots); off = float(np.quantile(np.abs(much[y, x]), .8))
+                if kind == "line" and place.split()[-1] in ("elbow", "forearm", "wrist", "hand"):      # an arm hangs a little otherwise in every picture: what it has too much on one side and too little on the other is how it is held, and no width
+                    j, i_ = (slice(max(0, int(c-9*s)), int(c+9*s)) for c in q[::-1]); extra, gone = (b & ~a)[j, i_].sum(), (a & ~b)[j, i_].sum(); off *= abs(float(extra)-gone)/max(extra+gone, 1)
+                    if off < LEAST["line"]: continue
+                out.append(dict(kind=kind, picture=n, place=place, size=float(size[i]), off=off, sign=float(np.sign(np.median(much[y, x]))), near=[int(q[0]*H), int(q[1]*H), int(max(14*s, 2.2*max(np.ptp(x), np.ptp(y)))*H)]))
         solid_ = lambda m: gaussian_filter(m.astype(float), .3*s) > .5       # a hair is thinner than this
         more, less = solid_(b & ~a & inn), solid_(a & ~b & inn); gathered(more & (gaussian_filter((A > LEAST["line"]*s).astype(float), .2*s) > .3), A/s, "line", .25); gathered(less & (gaussian_filter((B > LEAST["line"]*s).astype(float), .2*s) > .3), -B/s, "line", .25)
         both = a & b; soft = gaussian_filter(both.astype(float), .5*s)+1e-3; ya, yb = (gaussian_filter((c @ GREY)*both, .5*s)/soft for c in (rgb, g)); d = (yb-ya); deep = both & (distance_transform_edt(both) > .5*s); fit["light"] = float(np.abs(d[both]).mean()) if both.any() else 0.
