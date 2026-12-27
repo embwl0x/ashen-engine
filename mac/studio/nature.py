@@ -905,6 +905,9 @@ def stage_weather(self, kind=None, amount=None, *, like=None, fall=None, size=No
                 lightning=lightning, seed=seed)
 
 
+stage_volume.called = "volume"                               # it puts nothing among the objects
+
+
 def apply_json(scene, p, t):
     """Apply JSON volumes, water and weather sections onto a Core Scene."""
     if "water" in p:

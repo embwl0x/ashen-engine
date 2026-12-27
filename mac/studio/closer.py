@@ -10,16 +10,18 @@ import select
 
 import numpy as np
 
-from . import live
+from . import bench, live
 from .direct import Script
+from .hand import both, laid_out, written
 from .quality import OPTIONS, resolve
-from .render import Drawing, dimensions
+from .render import Drawing
 from .scene import Shot
 from .surfaces import Refinement
 from .update import changed, use
 from .view import Camera
 
 REST = 40                                    # seconds without a question until this ends
+LONG = 600                                   # and after a question of somebody who is changing something
 
 
 @dataclass(frozen=True)
@@ -37,7 +39,21 @@ class Part(Camera):
 
 
 class Closer(Drawing):
-    box, shape = (0, 0, 1, 1), 1.
+    box, shape, quick = (0, 0, 1, 1), 1., False
+
+    def survey(self, t, lo, hi):
+        """Somebody who looks around has no way to learn. A town is cut anew once he stands still far from where it was cut for."""
+        if not self.shot.data.get("look"): return super().survey(t, lo, hi)
+        self.next_pose = None
+        if lenses := self.shot.sites.get("lenses"): self.shot.sites["lenses"] = {**{k: v for k, v in lenses.items() if k != "still"}, **({"still": True} if self.quick else {})}
+
+    def pose_at(self, time):
+        if not self.shot.data.get("look"): return super().pose_at(time)
+        learned, self.lenses = self.lenses, {}
+        try:
+            return super().pose_at(time)
+        finally:
+            self.lenses = learned
 
     def seen(self, scene, camera):
         return super().seen(scene, Part(**vars(camera), box=self.box, shape=self.shape))
@@ -105,36 +121,89 @@ def source(take, movie, at, *, point=None, receipt=None, local=True):
 
 
 class Ready:
-    """The scene of the last question."""
-    key = draw = None
+    """The scene of the last question, with what a hand changed in it, and a renderer for each size it is asked for in."""
+
+    def __init__(self):
+        self.key = self.shot = self.sheet = self.moves = None
+        self.draws, self.high = {}, 0
 
     def close(self):
-        if self.draw:
-            self.draw.__exit__(None, None, None)
-        self.key = self.draw = None
+        for draw in self.draws.values(): draw.__exit__(None, None, None)
+        self.__init__()
 
-    def __call__(self, ask):
-        name, what, at, until, look, fps, shape = source(ask["take"], ask["media"], ask["at"])
-        w, h = (max(64, min(4096, int(v)//2*2)) for v in ask["size"])
-        fine = 2**min(3, max(0, round(-np.log2(max(1e-3, ask["box"][3])))))      # round things get more sides the closer they are
-        key = ask["take"], ask["media"], name, w, h, fine
-        if key != self.key:
+    def open(self, ask):
+        """The shot this is about, as the hand has it, and the second in it. Only what changed is made again."""
+        name, what, at, until, look, fps, shape = source(ask["take"], ask.get("media"), ask["at"])
+        key = ask["take"], ask.get("media"), name, os.stat(what).st_mtime_ns if isinstance(what, str) else json.dumps(what, sort_keys=True)
+        w, h = (max(64, min(4096, int(v)//2*2)) for v in ask.get("size") or (1400, 1400/shape))
+        if key != self.key or not ask.get("quick") and h > 1.25*self.high:
             self.close()
-            shot = Script(what) if isinstance(what, str) else Shot(what)
-            look = {k: v for k, v in look.items() if k in OPTIONS and k not in ("codec", "scale")}
-            if look.get("quality", "film") == "film":
+            self.shot = self.first = Script(what) if isinstance(what, str) else Shot(what)
+            self.own, self.high = self.shot.data.get("hand", {}), max(1080, 0 if ask.get("quick") else h)      # as finely as in the film, at any size
+            self.look, self.fps, self.shape, self.until = look, fps, shape, until
+            self.key, self.hand, self.view = key, {}, None
+            self.shot.data["duration"] = max(self.shot.data["duration"], until)
+        if (hand := ask.get("hand") or {}) != self.hand: self.lay(hand)
+        if (view := ask.get("view")) != self.view: self.turn(view)
+        return self.shot, min(at, self.shot.data["duration"]), (w, h)
+
+    def lay(self, hand):
+        """Lay another table over the shot. The way of the camera is learned again only if the camera is what changed."""
+        old, self.hand, self.sheet, self.moves = self.hand, None, None, None
+        moved = old is None or old.get("camera") != hand.get("camera")
+        shot = self.shot
+        if isinstance(shot, Script):
+            shot.data["hand"] = both(self.own, laid_out(hand))
+            kept = {} if moved else {k: v for k, v in shot.sites.items() if k in ("lenses", "passage", "route", "legs", "late")}
+            shot.sites.clear()
+            shot.sites.update(kept)
+            shot.pieces.clear()
+            if moved: shot.flights.clear()
+        else:
+            shot = self.shot = Shot(written(self.first.written, hand)) if hand else self.first
+            shot.data["duration"] = max(shot.data["duration"], self.until)
+            self.view = None
+        for draw in self.draws.values():
+            ways = draw.paths, draw.lenses
+            draw.show(shot)
+            if not moved: draw.paths, draw.lenses = ways
+        self.hand = hand
+
+    def turn(self, view):
+        """Look from somewhere else, or through the film's own camera again."""
+        self.shot.data.pop("look", None)
+        if view: self.shot.data["look"] = dict(eye=tuple(map(float, view["eye"])), target=tuple(map(float, view["target"])), fov=float(view["fov"]))
+        for draw in self.draws.values(): draw.next_pose, draw.frozen = None, None
+        self.view, self.sheet = view, None
+
+    def drawing(self, size, quick=False):
+        """Whoever draws the shot at this size. A quick picture has fewer looks, all at one moment."""
+        key = *size, quick
+        if key not in self.draws:
+            for old in [k for k in self.draws if k[2] == quick]: self.draws.pop(old).__exit__(None, None, None)
+            shot = self.shot
+            look = {k: v for k, v in self.look.items() if k in OPTIONS and k not in ("codec", "scale")}
+            if quick:
+                look.update(subframes=4, shutter=0)
+            elif look.get("quality", "film") == "film":
                 look["subframes"] = max(16, look.get("subframes", 0), 48 if getattr(shot, "places", None) else 32 if getattr(shot, "soft", False) else 0)
             if getattr(shot, "has_focus", False) and not getattr(shot, "soft", False):
                 look.setdefault("aperture", 6)
-            plan, settings = resolve(look, "closer", "full", w, h, 1, fps)
-            shot.data["duration"] = max(shot.data["duration"], until)
-            draw = Closer(shot, plan, settings, (w, h), action="closer", reusable=False)
-            if draw.refine:
-                draw.refine = Refinement(shot.data, h*fine)
+            plan, settings = resolve(look, "closer", "full", *size, 1, self.fps)
+            plan["internal"] = [round(self.high*size[0]/size[1]), self.high]
+            draw = Closer(shot, plan, settings, size, action="closer", reusable=False)
             draw.__enter__()
-            self.key, self.draw = key, draw
-        self.draw.box, self.draw.shape = tuple(ask["box"]), shape
-        return self.draw.start(min(at, self.draw.duration))()
+            for other in self.draws.values(): draw.paths, draw.lenses = other.paths, other.lenses
+            self.draws[key] = draw
+        return self.draws[key]
+
+    def __call__(self, ask):
+        shot, at, size = self.open(ask)
+        draw = self.drawing(size, bool(ask.get("quick")))
+        fine = 2**min(3, max(0, round(-np.log2(max(1e-3, ask["box"][3])))))      # round things get more sides the closer they are
+        if draw.refine and draw.refine.height != self.high*fine: draw.refine = Refinement(shot.data, self.high*fine)
+        draw.box, draw.shape, draw.quick = tuple(ask["box"]), self.shape, bool(ask.get("quick"))
+        return draw.start(at)()[0]
 
 
 def main():
@@ -142,19 +211,24 @@ def main():
     ready, out, asks = Ready(), os.fdopen(os.dup(1), "w"), os.fdopen(os.dup(0))
     os.dup2(2, 1)                                                              # a shot may print, or read what is typed
     os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
+    rest = REST
     try:
-        while select.select([asks], [], [], REST)[0] and (line := asks.readline()):
+        while select.select([asks], [], [], rest)[0] and (line := asks.readline()):
             ask = json.loads(line)
+            rest = LONG if ask.keys() & {"do", "hand", "view", "quick"} else REST
             try:
                 with use():
                     if changed():                                              # the app asks the new engine
                         break
-                    Image.fromarray(ready(ask)).save(ask["out"], "JPEG", quality=95, subsampling=0)
-                said = {"file": ask["out"]}
+                    if do := ask.get("do"):
+                        said = bench.answer(ready, do, ask)
+                    else:
+                        Image.fromarray(ready(ask)).save(ask["out"], "JPEG", quality=95, subsampling=0)
+                        said = {"file": ask["out"]}
             except NotHere as exc:
                 said = {"no": str(exc), "here": True}
             except Exception as exc:
-                ready.close()
+                if not isinstance(exc, ValueError): ready.close()              # a wrong value is taken back, and the scene stays
                 said = {"no": str(exc) or type(exc).__name__}
             print(json.dumps(said), file=out, flush=True)
     finally:

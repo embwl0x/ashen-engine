@@ -281,24 +281,29 @@ class Drawing(Work):
         """`running` says that frames are asked for one after another, so each can share its poses with the next. A `draft`
         may be a few pixels off where something curves."""
         self.running, self.draft = (running or draft) and hasattr(renderer_type, "sweep"), draft
+        self.counted = {}
+        self.plan, self.size, self.action = plan, size, action
+        self.report = {} if report is None else report
+        self.reusable = getattr(shot,"static",False) if reusable is None else reusable
+        self.show(shot)
+        self.made = dict(settings=settings, size=size, name=name, action=action, reusable=self.reusable, running=running, draft=draft, renderer_type=renderer_type)
+        self.renderer = renderer_type(*size, 1024 if name == "draft" else 3072 if max(size) > 2600 else 2048,
+                                      source=shot.source if isinstance(shot, Script) else None, **settings)
+        if hasattr(renderer_type, "worked"): self.chip = renderer_type.worked
+        self.report["shader"] = self.renderer.shader_sha256
+
+    def show(self, shot):
+        """Draw this shot from here on, or the same one after something in it was changed. What the chip holds stays there."""
         self.passed, self.straights, self.heard = {}, {}, {}
         self.paths, self.lenses, self.next_pose = {}, {}, None
         self.weather, self.framed, self.held, self.slow = self.facts = {}, {}, {}, {}             # by the second
-        self.counted = {}
-        self.shot, self.plan, self.size, self.action = shot, plan, size, action
-        self.report = {} if report is None else report
-        self.reusable = getattr(shot,"static",False) if reusable is None else reusable
+        self.shot, plan = shot, self.plan
         self.duration = shot.data["duration"]
         prepare(shot,plan)
         self.keys = sorted({t for keys in shot.data.get("tracks",{}).values() for t,_ in keys})
         self.refine = Refinement(shot.data, plan["internal"][1]) if plan["geometry"] == "auto" else None
         self.frozen, self.near, self.laid, self.cut = None, {}, {}, 0.
         self.memory, self.said = plan.get("neighbours",0), {}
-        self.made = dict(settings=settings, size=size, name=name, action=action, reusable=self.reusable, running=running, draft=draft, renderer_type=renderer_type)
-        self.renderer = renderer_type(*size, 1024 if name == "draft" else 3072 if max(size) > 2600 else 2048,
-                                      source=shot.source if isinstance(shot, Script) else None, **settings)
-        if hasattr(renderer_type, "worked"): self.chip = renderer_type.worked
-        self.report["shader"] = self.renderer.shader_sha256
 
     def __enter__(self):
         self.renderer.__enter__()

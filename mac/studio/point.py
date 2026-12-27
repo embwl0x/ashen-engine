@@ -3,6 +3,7 @@ spot: [X,Y] and at. Across and down from the top left, 0 to 1. On a board or wat
 the whole picture. Read on from the lens back, change for the source, only_this for one copy of a row, and tracks for what moves it.
 Give to for a second spot, or area as a list of points round a patch, largest things first."""
 from collections import Counter
+from copy import copy
 import json
 from pathlib import Path
 import re
@@ -10,7 +11,7 @@ import sys
 
 import numpy as np
 
-from . import closer
+from . import closer, hand
 from .direct import Script
 from .notice import AIR
 from .scene import Shot
@@ -18,13 +19,17 @@ from .surfaces import Refinement
 
 
 class Calls(dict):
-    """Where each name entered the stage, past s.person, s.mesh and the other helpers."""
+    """Where each name entered the stage, past s.person, s.mesh and the other helpers, and what each thing was called with."""
     def __init__(self):
-        self.lines = {}
+        self.lines, self.told = {}, {}
+
+    def clear(self):
+        super().clear()
+        self.told.clear()
 
     def record(self, key):
         f = sys._getframe(1)
-        while f.f_globals["__name__"] in (Script.__module__, __name__):
+        while f.f_globals["__name__"] in (Script.__module__, __name__, hand.__name__):
             f = f.f_back
         self.lines[key] = dict(file=f.f_code.co_filename, line=f.f_lineno)
 
@@ -143,6 +148,7 @@ def describe(shot, calls, key, one, i, vertex, q, faces, near, start, towns=()):
     crowd = hasattr(one,"who") and key not in towns
     if crowd:                                          # crowd.12 is one person, for the lens and for except
         name = whole = f"{key}.{one.who[i]}"
+        if calls is not None: info["only_this"] = f'HAND["{name}"]'
     if (part := getattr(one, "part", None)) and key!=getattr(one,"known_as",None):
         name += "."+part
     if regions := getattr(mesh, "regions", None):
@@ -223,21 +229,27 @@ def describe(shot, calls, key, one, i, vertex, q, faces, near, start, towns=()):
     return dict(name=name, change=change, material=look, **info)
 
 
-def pick(shot, at, aspect, height, look, spots, area):
-    calls = Calls() if isinstance(shot, Script) else None
-    shot.piece_detail = height if look.get("geometry")!="original" else None
-    scene, camera = shot.frame(at, calls=calls) if calls is not None else shot.frame(at)
+def pick(shot, at, aspect, height, look, spots, area, seen=None):
+    """What lies under the spots. Somebody who has the scene already gives it as `seen`, and is told whose each thing is."""
+    if seen:
+        calls, scene, camera, meshes = seen.calls, copy(seen.scene), seen.camera, dict(seen.meshes)
+        scene.objects = [copy(one) for one in scene.objects]
+    else:
+        calls = Calls() if isinstance(shot, Script) else None
+        shot.piece_detail = height if look.get("geometry")!="original" else None
+        scene, camera = shot.frame(at, calls=calls) if calls is not None else shot.frame(at)
+        meshes = shot.meshes
     data = shot.data
-    for name, one in zip(shot.meshes, scene.objects):
+    for name, one in zip(meshes, scene.objects):
         one.owner = name
         if calls is None and hasattr(one,"records") and not getattr(one,"covered",False):
             one.ids = np.arange(one.count)
     if any(hasattr(one.mesh,"rule") for one in scene.objects):
-        from .grow import seen
-        seen(scene,camera,aspect,height)
+        from .grow import seen as grown
+        grown(scene,camera,aspect,height)
     if look.get("geometry") != "original":
         fine = Refinement(data, height)
-        fine.apply(scene, shot.meshes)
+        fine.apply(scene, meshes)
         fine.seen(scene, camera, {})
     m = camera.matrix(aspect).astype(float)
     screen = np.stack(((m[0]+m[3])/2, (m[3]-m[1])/2, m[3]))[:,:3]
@@ -274,6 +286,7 @@ def pick(shot, at, aspect, height, look, spots, area):
                 hit = details[i,region].copy()
                 d = depth*rays[k]
                 hit.update(world=(eye+d).round(5).tolist(), distance=round(float(np.linalg.norm(d)),5))
+                if seen: hit["owner"] = key
                 if key in towns and one.owner == key and not getattr(one,"part",None):
                     town = towns[key]
                     plots = getattr(mesh,"plots",{})
@@ -284,7 +297,8 @@ def pick(shot, at, aspect, height, look, spots, area):
                         hit["name"] = f"{key} street {block}"
                     elif block:
                         hit["name"] = f"{key} block {mesh.names.get(block,block)}"
-                        if calls is None: hit["only_this"] = f'{hit["change"]}.blocks["{block}"]'
+                        if calls is not None: hit["only_this"] = f'HAND["{key}.{block}"]'
+                        else: hit["only_this"] = f'{hit["change"]}.blocks["{block}"]'
                     else:
                         hit["name"] = key+" street"
                 layers[k].append((depth, clear, hit))

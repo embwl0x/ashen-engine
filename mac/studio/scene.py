@@ -666,6 +666,7 @@ class Shot:
             turn = camera.get("roll", 0)
             camera.update(self.flights[view](time))
             camera["roll"] += turn
+        if look := self.data.get("look"): camera = dict(look)              # somebody looks around, and the film's own camera waits
         focus = camera.pop("focus",None)
         word = focus if isinstance(focus,str) else None
         scene.focus_m = None if word else focus or None      # false keeps everything sharp
