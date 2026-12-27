@@ -1078,6 +1078,7 @@ class Blocks:
             edge = norm(np.concatenate((side[:1],side[1:]+side[:-1],side[-1:])))
             around = np.roll(edge,-1,1)
             normals[4*lo:4*hi] = np.stack((edge[:-1],around[:-1],around[1:],edge[1:]),2).reshape(-1,3)
+        laid(p)
         n,normals = 6*len(x),normals.reshape(-1,4,3)
         out = SimpleNamespace(box=[a[:n] for a in (p,normals,finish)],face=[a[n:] for a in (p,normals,finish)],
                               starts=offsets-n,marks=self.marks,**{k:getattr(self,k) for k in LISTS})
@@ -1109,6 +1110,56 @@ def built(job):
     out = b.arrays(weather)
     out.marks = []                                    # its lot was marked where it waits
     return out
+
+
+def laid(p):
+    """Lift what lies in the plane of an earlier face a hair off it. A sign on a wall would else flicker,
+    and a ray would find now the one and now the other."""
+    n = np.cross(p[:,2]-p[:,0],p[:,3]-p[:,1]).astype(float)
+    n /= np.maximum(np.linalg.norm(n,axis=1,keepdims=True),1e-12)
+    middle = p.mean(1,dtype=float)
+    way = np.floor(n*256+.37).astype(np.int64)@[1,1<<12,1<<24]
+    far = (n*middle).sum(1)
+    order = np.lexsort((far,way))
+    runs = np.cumsum(np.r_[0,(np.diff(way[order])!=0)|(np.diff(far[order])>1e-4)])
+    order,runs = (a[np.bincount(runs)[runs]>1] for a in (order,runs))
+    if not len(order): return p
+    # One long row, a plane after the other, so everything that shares a stretch of its plane is found at once.
+    q,m = p[order].astype(float),n[order]
+    first = np.r_[True,np.diff(runs)!=0]
+    m = m[np.maximum.accumulate(np.where(first,np.arange(len(m)),0))]
+    side = norm(np.cross(np.where(abs(m[:,2:])<.9,[[0,0,1.]],[[1.,0,0]]),m))
+    flat = np.stack(((q*side[:,None]).sum(2),(q*np.cross(m,side)[:,None]).sum(2)),2)
+    low,high = flat.min(1),flat.max(1)
+    span = np.ptp(np.r_[low[:,0],high[:,0]])+1
+    a,b = low[:,0]+runs*span+2e-4,high[:,0]+runs*span-2e-4
+    sort = np.argsort(a,kind="stable")
+    count = np.maximum(np.searchsorted(a[sort],b[sort])-np.arange(len(a))-1,0)
+    i = np.repeat(np.arange(len(a)),count)
+    j = i+1+np.arange(len(i))-np.repeat(np.cumsum(count)-count,count)
+    i,j = sort[i],sort[j]
+    meet = (low[i,1]+2e-4<high[j,1])&(low[j,1]+2e-4<high[i,1])
+    i,j = i[meet],j[meet]
+    for own in (0,1):                                 # and no edge of either has the two on different sides
+        edge = flat[(i,j)[own]]
+        edge = np.roll(edge,-1,1)-edge
+        out = np.stack((-edge[...,1],edge[...,0]),2)/np.maximum(np.linalg.norm(edge,axis=2,keepdims=True),1e-9)
+        s,t = (np.einsum("nvk,nek->nev",flat[k],out) for k in (i,j))
+        long = np.linalg.norm(edge,axis=2)>1e-6
+        apart = (s.max(2)<t.min(2)+2e-4)|(t.max(2)<s.min(2)+2e-4)
+        meet = ~(apart&long).any(1)
+        i,j = i[meet],j[meet]
+    i,j = order[i],order[j]
+    i,j = np.minimum(i,j),np.maximum(i,j)
+    level = np.zeros(len(p),int)
+    for _ in range(8):
+        next_ = level.copy()
+        np.maximum.at(next_,j,level[i]+1)
+        if (next_==level).all(): break
+        level = next_
+    up = np.flatnonzero(level)
+    p[up] += (n[up]*(4e-4*np.minimum(level[up],8))[:,None])[:,None]
+    return p
 
 
 def join(parts,reserve=()):

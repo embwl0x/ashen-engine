@@ -56,6 +56,11 @@ def holds(item):
     """What rain finds. 0 is a thing, which drains. On ground, 1 plus how well water stands there."""
     if (said := getattr(item, "holds", None)) is not None:
         return 1+said                                  # a ground layer says
+    mat = item.material
+    drinks, made = getattr(mat, "drinks", None), getattr(mat, "made", None)
+    if drinks is None and isinstance(made, dict): drinks = made.get("drinks")
+    if drinks is not None:
+        return 2.-drinks                               # its maker says, so it takes rain as ground does
     ground = (getattr(item, "floor", False) or getattr(item, "owner", None) == "floor" or hasattr(item.mesh, "grove")
               or getattr(item, "studio_primitive", (None,))[0] == "terrain")
     return 2. if ground else 0.                        # bare floors, land and terrain are hard

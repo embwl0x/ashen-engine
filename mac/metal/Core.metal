@@ -3682,16 +3682,18 @@ inline float ragged(float3 p, float span) {
 // flat ground, showed its lines and read as weaving.
 inline float joint(float3 p) {
     float3 low = floor(p-.5f);
-    float first = 9.f, second = 9.f;
+    float first = 9.f, second = 9.f, third = 9.f;
     for (int k=0; k<8; ++k) {
         float3 at = low+float3(float(k&1),float((k>>1)&1),float(k>>2));
         uint3 i = uint3(int3(at));
         float3 d = at+.5f+.9f*stoneHash(uint4(i.x+317u*i.y+12582917u*i.z)+uint4(0u,2654435769u,1013904242u,3664627755u)).xyz-p;
         float r = dot(d,d);
+        third = min(third,max(second,r));
         second = min(second,max(first,r));
         first = min(first,r);
     }
-    return .5f*(sqrt(second)-sqrt(first));
+    // Where three or more blocks meet, the joint thins, or the corners gather into dark stars.
+    return .5f*(sqrt(second)-sqrt(first)) + .05f*(1.f-smoothstep(0.f,.3f,sqrt(third)-sqrt(first)));
 }
 inline Matter outcrop(Matter m, float3 p, float span, float3 dye, float area, float radius, float up) {
     float soil = saturate(radius-1.f);
@@ -3822,6 +3824,12 @@ inline Matter deposits(Matter m, float3 p, float span, float3 dye, float area, f
     return m;
 }
 // END MATTER
+#if ASHEN_FOLK
+// People's cloth is kept on its own. Taken into the surface it was more than Apple's compiler can build for people among others.
+__attribute__((noinline)) static Matter folkCloth(PIECES, float3 q, float px, int code, float3 tint, float up, float3 weather) {
+    return strata(pieces,curves,q,px,code,tint,up,0.f,weather);
+}
+#endif
 #endif
 
 inline float3 coreLamps(float3 radiance, float3 p, float3 ground, float3 n, float3 v, float2 pixel,
@@ -4345,8 +4353,23 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     } else if (in.finish.z>=32.f || (in.finish.z>.45f && in.finish.z<.55f) || (in.finish.z>.6f && in.finish.z<.99f)) {
         bool stem = in.finish.z>=32.f, painted = in.finish.z<.55f;
         int id = stem ? int(round(in.finish.z))-32 : painted ? int(round(in.finish.y))-32 : in.finish.z<.8f ? 1 : 9;
-        float3 q = stem ? float3(in.finish.x,0.f,in.finish.y) : in.local;
+        float3 q = in.local;
+        float seam = 0.f, girth = 0.f;
+        if (stem) {
+            // A stem packs its radius, in whole units of 2 mm, and the way round it. Its bark is cut flat and wrapped
+            // once round, and over the last tenth passes into the piece the round began with, so that no joint shows.
+            float units = floor(in.finish.x/8.f), turn = in.finish.x-8.f*units-.5f;
+            q = float3(turn*units*.002f,0.f,in.finish.y);
+            girth = units*.012566f;
+            seam = smoothstep(5.65f,6.2832f,turn);
+        }
         Matter skin = coreMatter(pieces,curves,id,q,footprint,n.z,0.f,climate,-1.f,-1.f);
+        for (int k=0; k<(seam>0.f ? 1 : 0); ++k) {
+            Matter first = coreMatter(pieces,curves,id,q-float3(girth,0.f,0.f),footprint,n.z,0.f,climate,-1.f,-1.f);
+            skin.color = mix(skin.color,first.color,seam); skin.glow = mix(skin.glow,first.glow,seam);
+            skin.rough = mix(skin.rough,first.rough,seam); skin.metal = mix(skin.metal,first.metal,seam);
+            skin.slope = mix(skin.slope,first.slope,seam);
+        }
         base = skin.color*(stem ? in.albedo : painted ? float3(1.f) : base/ROW(id,1).xyz);
         roughness = skin.rough; metalness = skin.metal; aglow += skin.glow;
         n = reliefNormal(n,px,py,skin.slope);
@@ -4365,7 +4388,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     if (abs(in.finish.z+7.35f)<.01f && coreShuffle(in.position.xy,view.shutter.z)<.84f) discard_fragment();
     if (in.finish.z < -32.f) {
         float3 cloth = float3(in.finish.x,0.f,in.finish.y)*.001f;
-        Matter made = strata(pieces,curves,cloth,footprint,int(round(-in.finish.z)),base,n.z,0.f,climate);
+        Matter made = folkCloth(pieces,curves,cloth,footprint,int(round(-in.finish.z)),base,n.z,climate);
         n = reliefNormal(n,px,py,made.slope);
         base = made.color;
         aglow = made.glow;

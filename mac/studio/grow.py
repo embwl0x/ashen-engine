@@ -187,18 +187,31 @@ def grown(rule):
         to.append((p.reshape(-1,3),norm(n).reshape(-1,3),f.reshape(-1,6),
                    (np.arange(rows)[:,None]*w+np.ravel(faces)).ravel()))
 
-    def shell(q,paint,finish=None,flat=0,n=None,to=wood):
+    def shell(q,paint,finish=None,flat=0,n=None,to=wood,seam=False):
         m,l,w,_ = q.shape
         if n is None and not flat:
             n = norm(np.cross(np.roll(q,-1,2)-np.roll(q,1,2),np.gradient(q,axis=1)))
             for end,axis in ((0,-up),(-1,up)): n[:,end] = np.where(n[:,end].any(2,keepdims=True),n[:,end],axis)
+        # A second set of the first corners, for numbers that run once round and must not run back.
+        if seam: q,n,w = np.concatenate((q,q[:,:,:1]),2),np.concatenate((n,n[:,:,:1]),2),w+1
         i = np.arange((l-1)*w)
+        if seam: i = i[i%w<w-1]
         j = i-i%w+(i+1)%w
         if flat:
             p = q.reshape(m,-1,3)[:,np.stack((i,j,j+w,i+w),1)].reshape(-1,4,3)
             n = norm(np.cross(p[:,2]-p[:,0],p[:,3]-p[:,1]))
             add(p,n[:,None]+.12*norm(p-p.mean(1,keepdims=True)),paint*rand(.71,1.37,(len(p),1)),[0,1,2,0,2,3],finish)
         else: add(q.reshape(m,-1,3),n,paint,np.stack((i,j,i+w,j,j+w,i+w),1),finish,to)
+
+    def barked(q,radius,along,n=None):
+        """Bark on a tube. Each corner carries the radius, in whole units of 2 mm, and the way round, so the grain closes on itself."""
+        m,l,w,_ = q.shape
+        shell(q,bark,n=n,seam=True)
+        coat = wood[-1][2].reshape(m,l,w+1,6)
+        coat[:,:,:,:3] = 1
+        coat[:,:,:,3] = 8*np.maximum(1,np.round(500*radius))[:,None,None]+.5+np.arange(w+1)*2*np.pi/w
+        coat[:,:,:,4] = along[:,:,None]
+        coat[:,:,:,5] = 32+wood_id
 
     def cards(p,a,b,tint,shape,level,depth=0,to=wood):
         if shape=="none" or not len(p): return
@@ -376,17 +389,13 @@ def grown(rule):
                     center = run+up*(1.24*np.exp(-u_*6)-.24*u_)[:,:,None]
                     angle = np.arange(6)*np.pi/3
                     rim = np.cross(radial(heading),up)[:,:,None]*np.cos(angle)[:,None]+up*np.sin(angle)[:,None]
-                    shell(path[:,:1,None]+trunk*flare*(center[:,:,None]+rim*(.49-.46*u_)[:,:,None,None]),bark)
-                n = None
-            shell(q,bark,n=None if l("reach") else n)
-            # Unroll the grain along each limb and fold it back around the far half.
-            coat = wood[-1][2].reshape(m,steps+1,sides,6)
+                    roots = path[:,:1,None]+trunk*flare*(center[:,:,None]+rim*(.49-.46*u_)[:,:,None,None])
+                    barked(roots,np.full(len(roots),.3*trunk*flare),
+                           np.linalg.norm(np.diff(roots.mean(2),axis=1,prepend=roots.mean(2)[:,:1]),axis=2).cumsum(1))
+            # Where each limb starts moves its grain along, so that no two are cut alike.
             along = np.linalg.norm(np.diff(path,axis=1,prepend=path[:,:1]),axis=2).cumsum(1)
-            coat[:,:,:,:3] = 1
-            coat[:,:,:,3] = np.minimum(a,2*np.pi-a)*radius[:,:1,None]+path[:,:1,:1]
-            coat[:,:,:,4] = along[:,:,None]+path[:,:1,2:]
-            coat[:,:,:,5] = 32+wood_id
-            if flare: wood[-1][2][:,:3] *= (1-.72*np.exp(-np.maximum(0,q[...,2])/max(.001,1.5*trunk))).reshape(-1,1)
+            barked(q,radius[:,0],along+path[:,:1,2]+path[:,:1,0],None if l("reach") else n)
+            if flare: wood[-1][2][:,:3] *= (1-.72*np.exp(-np.maximum(0,q[...,2])/max(.001,1.5*trunk))).reshape(m,steps+1,sides)[:,:,np.r_[:sides,0]].reshape(-1,1)
         if organ=="leaf": organ = leaf
         if organ is None or organ=="none": continue
         if isinstance(organ,str) and organ not in (*OUTLINES,"cap","fruit"): organ = dict(object=organ)
@@ -470,7 +479,9 @@ def grown(rule):
     scale = h/max(.001,p[:,2].max())
     mesh = Figure(p*scale,np.concatenate(n),np.concatenate(f),order.astype("u4"))
     rings = mesh.surface[:,5]>=32
-    mesh.surface[rings,3:5] *= scale
+    units = np.floor(mesh.surface[rings,3]/8)
+    mesh.surface[rings,3] += 8*(np.maximum(1,np.round(units*scale))-units)
+    mesh.surface[rings,4] *= scale
     if snow or wet:
         load = snow*np.clip(2*mesh.normals[:,2:3]-.17,0,1)
         mesh.surface[:,:3] = mesh.surface[:,:3]*(1-.36*wet)*(1-load)+load*[.79,.85,.91]
@@ -1295,7 +1306,13 @@ def rind(mesh,eye,reach):
     near = fade>0
     if not near.any(): return mesh
     d = recipes[round(coat[0,5])-32][0]
-    h = displacement(d,coat[near,3:5])
+    # Cut and wrapped as the shader does it.
+    units = np.floor(coat[near,3]/8)
+    turn = coat[near,3]-8*units-.5
+    at = np.stack((turn*units*.002,coat[near,4]),1)
+    seam = np.clip((turn-5.65)/.6332,0,1)
+    seam = seam*seam*(3-2*seam)
+    h = displacement(d,at)*(1-seam)+displacement(d,at-np.stack((units*.012566,0*units),1))*seam
     p[near] += n[near]*(np.clip(h,-.009,.009)*fade[near])[:,None]
     m = copy(mesh)
     m.positions,m.normals,m.surface = (np.vstack((x,y)) for x,y in zip((mesh.positions,mesh.normals,mesh.surface),(p,n,coat)))

@@ -1019,9 +1019,10 @@ uniform vec2 targetSize;
 #if ASHEN_PAINT
 in vec2 vWrap, vFinishUV, vNormalUV, vGlowUV, vAO;
 in vec4 vInk;
-uniform sampler2D paletteMap;
+layout(std140) uniform PaintRows { vec4 paintRows[1020]; }; // three for each paint a draw may pick
 uniform bool usePalette;
-uniform sampler2D paintMap, finishMap, normalMap, glowMap, paintAO;
+uniform sampler2D paintMap, glowMap;
+uniform sampler2DArray dataMaps; // finish, normal and occlusion
 uniform bool hasNormalMap, paintUnlit;
 uniform bool separateAO, hasAOMap;
 uniform vec4 paintColor, paintMatter, paintLight;
@@ -1360,9 +1361,9 @@ void main() {
     if (usePalette) {
         // The built-in program uses the flat tag for a material row.
         int row = int(vTag);
-        pigment = texelFetch(paletteMap, ivec2(0, row), 0);
-        matter = texelFetch(paletteMap, ivec2(1, row), 0);
-        mapLight = texelFetch(paletteMap, ivec2(2, row), 0);
+        pigment = paintRows[3*row];
+        matter = paintRows[3*row+1];
+        mapLight = paintRows[3*row+2];
     }
     float bias = -.5 * log2(clamp(view.shutter.w, 1.0, 8.0));
     // At an MSAA silhouette the center may lie outside the triangle and
@@ -1374,11 +1375,11 @@ void main() {
         look = textureGrad(paintMap, interpolateAtCentroid(vWrap), dFdx(vWrap)*scale, dFdy(vWrap)*scale)
                * pigment * interpolateAtCentroid(vInk);
     } else look = texture(paintMap, vWrap, bias) * pigment * vInk;
-    vec3 finish = texture(finishMap, vFinishUV, bias).rgb;
+    vec3 finish = texture(dataMaps, vec3(vFinishUV, 0.0), bias).rgb;
     roughness = clamp(finish.r * matter.x, .03, 1.0);
     metalness = finish.g * matter.y;
-    if (hasAOMap) finish.b = texture(paintAO, separateAO ? vAO : vFinishUV, bias).b;
-    else if (separateAO) finish.b = texture(finishMap, vAO, bias).b;
+    if (hasAOMap) finish.b = texture(dataMaps, vec3(separateAO ? vAO : vFinishUV, 2.0), bias).b;
+    else if (separateAO) finish.b = texture(dataMaps, vec3(vAO, 0.0), bias).b;
     crease = mix(1.0, finish.b, matter.z);
     aglow = texture(glowMap, vGlowUV, bias).rgb * mapLight.rgb;
     if (paintUnlit) {
@@ -1393,7 +1394,7 @@ void main() {
     // Thin things have one surface for both sides. Turn it to whoever looks.
     if (dot(n, facet) < 0.0) n = -n;
     if (hasNormalMap) {
-        vec3 bump = texture(normalMap, vNormalUV, bias).xyz * 2.0 - 1.0;
+        vec3 bump = texture(dataMaps, vec3(vNormalUV, 1.0), bias).xyz * 2.0 - 1.0;
         bump.y *= -matter.w;  // image rows point down
         vec2 ux = dFdx(vNormalUV), uy = dFdy(vNormalUV);
         vec3 a = cross(py, n), b = cross(n, px);
