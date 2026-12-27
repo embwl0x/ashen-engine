@@ -3837,6 +3837,12 @@ inline Matter deposits(Matter m, float3 p, float span, float3 dye, float area, f
     return m;
 }
 // END MATTER
+#if ASHEN_FOLK
+// People's cloth is kept on its own. Taken into the surface it was more than Apple's compiler can build for people among others.
+__attribute__((noinline)) static Matter folkCloth(PIECES, float3 q, float px, int code, float3 tint, float up, float3 weather) {
+    return strata(pieces,curves,q,px,code,tint,up,0.f,weather);
+}
+#endif
 #endif
 
 inline float3 coreLamps(float3 radiance, float3 p, float3 ground, float3 n, float3 v, float2 pixel,
@@ -4350,7 +4356,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     if (abs(in.finish.z+7.35f)<.01f && coreShuffle(in.position.xy,view.shutter.z)<.84f) discard_fragment();
     if (in.finish.z < -32.f) {
         float3 cloth = float3(in.finish.x,0.f,in.finish.y)*.001f;
-        Matter made = strata(pieces,curves,cloth,footprint,int(round(-in.finish.z)),base,n.z,0.f,climate);
+        Matter made = folkCloth(pieces,curves,cloth,footprint,int(round(-in.finish.z)),base,n.z,climate);
         n = reliefNormal(n,px,py,made.slope);
         base = made.color;
         aglow = made.glow;
