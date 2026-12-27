@@ -156,7 +156,7 @@ final class Draft {
 
     private static var stored: [[String: Any]] {
         get { UserDefaults.standard.array(forKey: "drafts") as? [[String: Any]] ?? [] }
-        set { UserDefaults.standard.set(Array(newValue.prefix(60)), forKey: "drafts") }
+        set { UserDefaults.standard.set(newValue, forKey: "drafts") }
     }
     func save() {
         let rest = Draft.stored.filter { $0["key"] as? String != key }, data = canKeep ? try? JSONSerialization.data(withJSONObject: hand) : nil
