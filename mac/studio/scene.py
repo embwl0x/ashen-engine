@@ -146,9 +146,9 @@ def world(value, light=None, season=None, t=0, tracks=None, local=None):
     years = state.get("years",0)
     busy = float(np.interp(hour,[0,3,6,8,18,21,24],[.29,.055,.22,1,1,.73,.29]))
     # `bustle` makes a town fuller or emptier as a whole. Who only goes home follows the hour, a shop's guests its opening hours.
-    # Lamps and windows go by the hour alone.
+    # Lamps and windows go by the hour. An empty street keeps them, and people who are out late light more of them.
     usual = (1-.62*precipitation)*max(0,1+min(0,years)/12)**2
-    out,awake = state.get("bustle",1)*usual,state.get("people",busy*usual)
+    out,awake = state.get("bustle",1)*usual,max(busy*usual,state.get("people",0))
     people = state.get("people",busy*out)
     state["guests"],state["wheels"] = state.get("people",out),state.get("traffic",1)
     state.update(hour=hour,day=day,latitude=lat,temperature=temp,years=years,people=people,wet=wet,snow=snow,

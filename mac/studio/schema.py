@@ -840,7 +840,7 @@ CROWD = {
     "cast": {**array(ACTOR,1,32),"description":"Omit for 24 sculpted adults. Mix numbers 0 to 23, person settings and names of sculptures or models. Try [0,6,17] for a bag, phone and backpack."}}
 FLOW = either("A vehicle or its parts. See describe flow cart.",WORD,record(dict(
     like=WORD,street=WORD,across=CM,speed=CM,gap=METRES,boxes=series(array({},7,7)),shells=series(array({},3,12)),wheels=series(array(CM,3,4)),hold=XY,car=either("A kind of car or several to choose from.",VEHICLE,series(VEHICLE,1)),paint=several(HEX),do=WORD,
-    often=number(0,100),stands=number(0,100),motor={"type":"boolean"},wide=METRES,hours=array(CM,2,2),
+    often=number(0,100),stands=number(0,100),motor={"type":"boolean"},wide=METRES,long=METRES,hours=array(CM,2,2),
     seats=series(array(CM,3,4)),pedals=either("Crank or [] to park",array(CM,4,4),array(CM,0,0)),who=WHO,hull=OUTLINE,tubes=series(series(XYZ,2)))))
 DRAW = either("Place a draw at XY or along a line of XY pairs.",XY,series(XY,2))
 TOWN = either("A settlement name or fields. Try describe town harbour.",WORD,
