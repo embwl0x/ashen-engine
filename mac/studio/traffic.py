@@ -24,7 +24,7 @@ def drawn(scene,label,owner,kinds,which,at,turn,paint,ids,travel,eye,fov,tag=0,s
     """Cars at these places, each cut as finely as it is seen, on wheels that have rolled as far as it went.
     Gives where each part lies among the scene's objects and which of the cars it belongs to."""
     out,which = [],np.asarray(which)
-    seen = np.linalg.norm(at-np.asarray(eye),axis=1)*2*np.tan(np.radians(fov)/2)/(getattr(scene,"pixels",None) or 1080)
+    seen = np.linalg.norm(at-np.asarray(eye),axis=1)*2*np.tan(np.radians(fov)/2)/getattr(scene,"pixels",1080)
     level = np.searchsorted([.005,.02],seen)
     size = np.cbrt(np.abs(np.linalg.det(turn)))
     turn = turn/size[:,None,None]
@@ -417,6 +417,7 @@ def walkers(mesh,density,seed,cold,wind):
     if cold and "cast" not in item: item.setdefault("who","winter")
     people = Crowd(item,wind=wind)
     people.lanes = []
+    people.aside = np.random.default_rng([seed,71]).uniform(-.17,.17,n)
     first = 0
     for (p,reach,*_),count in zip(mesh.walks,counts):
         if count:
@@ -467,7 +468,7 @@ def lingering(mesh,density,seed,cold,wind):
     return Crowd(item,wind=wind),np.array(own),np.array(number)
 
 
-def pavement(scene,host,t,name,seed,eye,fov):
+def pavement(scene,host,t,name,seed,eye,fov,pixels=1080):
     from .crowd import streets
     state = getattr(scene,"world",{})
     share,guests = state.get("people",1),state.get("guests",state.get("people",1))
@@ -476,7 +477,7 @@ def pavement(scene,host,t,name,seed,eye,fov):
     many = np.ceil(max(share,guests))
     def show(people,label,there):
         if people is not None and np.any(there>0): scene.objects.extend(people.draw(t,label,eye,host.transform[None],np.asarray(host.position)[None],None,
-                                                      host.casts_shadow,host.material.tag,True,fov,density=there))
+                                                      host.casts_shadow,host.material.tag,True,fov,pixels,there))
     if not host.mesh.lines:
         if share: show(streets(host.mesh,np.ceil(share),seed,*weather),name,share/np.ceil(share))
         if not len(host.mesh.draws): return
@@ -489,7 +490,7 @@ def pavement(scene,host,t,name,seed,eye,fov):
         show(people,name+".lingering",number<guests*full(hour,*town.draws[own,5:7].T))
 
 
-def ride(scene,host,t,name,town,daylight,eye,fov):
+def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
     mesh = host.mesh
     state = getattr(scene,"world",{})
     share,guests,wheels,hour = state.get("people",1),state.get("guests",1),state.get("wheels",1),state.get("hour",19)
@@ -551,7 +552,7 @@ def ride(scene,host,t,name,town,daylight,eye,fov):
         for k,people in enumerate(riders):
             mine = number%len(riders)==k
             if not mine.any(): continue
-            for part in people.draw(t,name,eye,turn[mine],at[mine],None,host.casts_shadow,host.material.tag,True,fov):
+            for part in people.draw(t,name,eye,turn[mine],at[mine],None,host.casts_shadow,host.material.tag,True,fov,pixels):
                 part.known_as += f".riders{i}.{k}"
                 scene.objects.append(part)
         for j,(body,axle,(coat,coats)) in enumerate(pieces):

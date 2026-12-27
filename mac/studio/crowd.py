@@ -179,7 +179,7 @@ class Crowd:
         else:
             self.base = field(item.get("area",[[-np.sqrt(n)/2]*2,[np.sqrt(n)/2]*2]),n,rng)
             self.base[:,3] = rng.normal(0,13,n)
-        self.offset = 0
+        self.offset = self.aside = 0
         actions = np.atleast_1d(item.get("do","walk" if self.lanes else "idle"))
         moves = rng.choice(actions,n).astype(object)
         # A runner would catch the next walker. Keep moving and standing groups in separate lanes.
@@ -314,6 +314,10 @@ class Crowd:
             u = along%d[-1]
             at[ids] = np.stack([np.interp(u,d,v) for v in p.T],1)
             heading[ids] = np.degrees(np.interp(u,d,a))+(180 if sign<0 else 0)
+        if np.any(self.aside):
+            # Nobody walks on a line drawn for them. Each keeps a little to one side of it.
+            a = np.radians(heading)
+            at[:,:2] += np.stack((np.cos(a),np.sin(a)),1)*np.reshape(self.aside,(-1,1))
         at += self.offset
         at[self.fixed],lap[self.fixed] = self.base[self.fixed,:3],0
         heading[self.headings] = self.base[self.headings,3]
@@ -347,6 +351,13 @@ class Crowd:
     def draw(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080,density=1,aim=None,lens=None):
         start,turn,lap = self.places(t,R,T,target)
         start,turn = start.reshape(-1,3),turn.reshape(-1,3,3)
+        if city and self.lanes:
+            # In a town they walk round the camera as round anybody who stands in the way.
+            far = np.asarray(eye)-start
+            ahead,off = -(far*turn[:,:,1]).sum(1),(far*turn[:,:,0]).sum(1)
+            near = np.clip(.85-abs(off),0,None)*np.clip(1.6-abs(ahead)/2,0,1)*((far[:,2]>-.3)&(far[:,2]<2.4))
+            near[np.isin(np.arange(len(near))%self.count,np.arange(self.count)[self.fixed])] = 0
+            start = start-turn[:,:,0]*(np.where(off<0,-1,1)*near)[:,None]
         if lens is not None and self.lens!=pixels:
             # Keep the same cut through a camera move. A distant back still casts a shadow.
             def need(t,c):

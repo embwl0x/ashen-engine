@@ -750,7 +750,7 @@ class Stage:
         host = self.add(mesh,pos=pos,name=name,tag=tag)
         first = len(self.scene.objects)
         self.scene.pixels = pixels
-        drive(self.scene,host,self.t,next(reversed(self.meshes)),seed,self.view.eye,self.view.fov)
+        drive(self.scene,host,self.t,next(reversed(self.meshes)),seed,self.view.eye,self.view.fov,pixels)
         # Keep names in draw order so a camera can focus on what comes after the city.
         for part in self.scene.objects[first:]:
             if part.known_as in self.meshes:

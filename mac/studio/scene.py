@@ -893,9 +893,10 @@ class Shot:
             if key not in self.cities and getattr(host.mesh,"signs",None):
                 from .urban import hang
                 hang(scene,host,time,key)
+        scene.pixels = getattr(self,"piece_detail",None) or 1080
         for key,(i,_) in self.cities.items():
             from .urban import drive
-            drive(scene,scene.objects[i],time,key,p["objects"][key].get("seed",0),camera["eye"],camera.get("fov",45))
+            drive(scene,scene.objects[i],time,key,p["objects"][key].get("seed",0),camera["eye"],camera.get("fov",45),scene.pixels)
         if self.cars:
             from .traffic import wheel, reserve
             for key,i in self.cars.items():

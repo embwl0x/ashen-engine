@@ -2037,7 +2037,7 @@ inline float3 hitLight(CoreMet hit, CoreHit surface, float3 wp, float3 normal, f
             if (is==9) shine = surface.albedo*(.2f+1.2f*night);
         }
         if (part==8 || part==9) shine = surface.albedo*(part==8 ? 2.5f : 1.2f)*(.09f+night);
-        if (part==2) shine = surface.albedo*finish.x*float3(int3(round(finish.y))>>int3(0,5,10)&31)*(view.world.w*(.27f+.73f*night)/31.f);
+        if (part==2) shine = surface.albedo*fmod(finish.x,64.f)*float3(int3(round(finish.y))>>int3(0,5,10)&31)*(view.world.w*(.27f+.73f*night)/31.f);
         if ((part==3 || part==15) && abs(normal.z)<.6f) {
             uint3 i = surface.corner;
             float2 uv = hit.triangle_barycentric_coord;
@@ -3102,6 +3102,24 @@ inline float2 trodden(float3 q, float seed, float across, bool turned, bool road
     return float2(1.f-.5f*path-.2f*feet,.03f*(1.f-feet)*(1.f-.4f*path)+lumps);
 }
 
+// What the glass before a shop shows of the street: the sky over the roofs across and their fronts below, and how much of it.
+// `turn` is the way the window faces, in 64ths of a circle.
+WHOLE inline float4 cityGlass(float3 q, float3 v, float turn, float px, constant CoreView &view) {
+    float a = (turn-1.f)*.0981748f;
+    float3 out = float3(cos(a),sin(a),0.f), d = reflect(-v,out);
+    float facing = saturate(dot(out,v));
+    float3 across = q+d*(13.f/max(.1f,facing));
+    float2 at = float2(dot(across.xy,float2(-out.y,out.x)),across.z);
+    float house = floor(at.x/11.f), die = cityDie(float2(house,7.f));
+    float2 cell = at/float2(2.7f,3.1f), g = abs(fract(cell)-.5f);
+    float panes = mix(step(g.x,.26f)*step(g.y,.28f),.29f,smoothstep(.2f,.7f,2.f*px));
+    float3 up = float3(d.xy,max(.04f,d.z));
+    float3 air = ASHEN_SOLAR ? coreDaySky(up,view) : mix(view.horizonAndFog.xyz,view.zenithAndTime.xyz,sqrt(saturate(d.z)));
+    float3 wall = air*mix(float3(.42f,.33f,.26f),float3(.34f,.36f,.37f),fract(die*31.f))*mix(1.f,.35f,panes);
+    if (at.y<0.f) wall = air*.2f;
+    return float4(mix(wall,air,smoothstep(-.3f,.3f,at.y-9.f-12.f*die)),.07f+.85f*pow(1.f-facing,5.f));
+}
+
 // What a town reads of a point.
 struct CityIn { float3 local, finish, albedo, worldPoint; float4 data; int masonry; float reflection; };
 
@@ -3121,8 +3139,15 @@ WHOLE inline void citySurface(CityIn in, constant CoreView &view, float3 n, floa
     base = in.albedo;
     if (part==2) {
         // A room behind glass brings its own light, worked out where it was built.
-        aglow = base*in.finish.x*float3(int3(round(in.finish.y))>>int3(0,5,10)&31)*(view.world.w*(.27f+.73f*night)/31.f);   // the eye is used to the street by day
+        float turn = floor(in.finish.x/64.f);
+        aglow = base*(in.finish.x-64.f*turn)*float3(int3(round(in.finish.y))>>int3(0,5,10)&31)*(view.world.w*(.27f+.73f*night)/31.f);   // the eye is used to the street by day
         crease = 0.f; rough = .7f;
+        if (turn>0.f) {
+            // Some daylight finds its way in, and the glass in front throws the street back.
+            float4 glass = cityGlass(q,v,turn,px,view);
+            if (ASHEN_SOLAR) aglow += base*coreDaySky(float3(0,0,1),view)*(.09f+.04f*n.z);
+            aglow = mix(aglow,glass.xyz,glass.w);
+        }
         return;
     }
     if (part==13) {
