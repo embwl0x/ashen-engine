@@ -46,7 +46,8 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,res
     """Let a garment fall on a moving body. panels are grids of points at the first key with the lengths of their threads
     along the rows and between them, and how many times stiffer each point is than the cloth alone. seams join two lines of points, each with the side it is open to. home holds the
     places of all points at every key and how firmly they are held there. skin is points and normals at every key, the
-    neighbours of each, and which ones each stitch starts on, one of the body and one of the head or none. going is where the place all is measured from stands at every key, so somebody may go far.
+    neighbours of each, and which ones each stitch starts on: one of what it is worn on, of the head and of the bare
+    body, or none. going is where the place all is measured from stands at every key, so somebody may go far.
     Gives the points at every key and the state they were left in, from which another call can start. The last keys come
     over to those of onto."""
     points,normals,ring,near = skin
@@ -120,7 +121,7 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,res
     state[...,:3] = np.concatenate([p.reshape(-1,3) for p,*_ in panels])
     state[...,3] = np.concatenate([faced.ravel() for *_,faced in panels])
     film = np.zeros((keys+over+1,n,4),"f4")
-    mates = np.concatenate((near[0],np.full(2*n,-1),near[1]))
+    mates = np.concatenate((near[0],np.full(2*n,-1),*near[1:]))
     if start: state[:2],mates[:2*n],mates[3*n:],film[0] = start[0],*np.split(start[1],[2*n]),start[0][1]
     if onto is not None: film[keys:,:,:3] = onto
     threads = [np.concatenate(t) for t in threads]
@@ -147,18 +148,23 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,res
         print("Metal" if chip else "CPU",n,"points",plan[:,2].sum(),"steps, threads off by",np.percentile(off*100,[1,50,99,99.9]).round(2),"percent",file=sys.stderr)
     # Three states and two lists of mates take turns, so put the last ones where a new count begins.
     done = plan[:,2].sum()
-    state = [data[0].reshape(3,n,4)[[done%3,(done+1)%3]],np.concatenate([data[4][k*n:][:n] for k in (0,1+done%2,3)]),go[-1:]]
+    state = [data[0].reshape(3,n,4)[[done%3,(done+1)%3]],np.concatenate([data[4][k*n:][:n] for k in (0,1+done%2,3,4)]),go[-1:]]
     if not start: clay.keep(folder,dict(film=film,**dict(zip(("state","mates","go"),state))))
     return film,state
 
 
 def beneath(rest,up,reach):
-    """The neighbours of each point of a surface, on the same side of it."""
-    k = min(24,len(rest))
-    d,i = cKDTree(rest).query(rest,k)
-    good = ((up[i]*up[:,None]).sum(2)>.2)&(i!=np.arange(len(rest))[:,None])&(d<reach)
-    order = np.argsort(~good,axis=1,kind="stable")[:,:8]
-    return np.where(np.take_along_axis(good,order,1),np.take_along_axis(i,order,1),-1)
+    """The neighbours of each point of a surface, on the same side of it: the nearest one each way, so that whatever
+    slides over it finds a way on, also where pieces lie double."""
+    d,i = cKDTree(rest).query(rest,min(48,len(rest)))
+    good = ((up[i]*up[:,None]).sum(2)>.2)&(d>.002)&(d<reach)
+    side = norm(np.cross(up,np.where(abs(up[:,2:])<.8,[[0,0,1.]],[[1.,0,0]])))
+    away = rest[i]-rest[:,None]
+    way = np.arctan2(np.einsum("nkj,nj->nk",away,np.cross(up,side)),np.einsum("nkj,nj->nk",away,side))//(np.pi/4)%8
+    each = np.where(good[:,None]&(way[:,None]==np.arange(8)[:,None]),d[:,None],9).argmin(2)
+    ring = np.take_along_axis(np.where(good,i,-1),each,1)
+    ring[np.take_along_axis(way,each,1)!=np.arange(8)] = -1
+    return -np.sort(-ring,1)
 
 
 def finer(rest,up,p,n,t):
@@ -233,25 +239,29 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,repeat=False,lead=0,start=N
         d,i = cKDTree(rest).query(rest,8)
         lift = lift[i].mean(1)
         rest,P = rest+lift*up,P+lift*N
+    bare = rest,up,P,N
     layers,done = {},[]
     for panel in panels: layers.setdefault(panel[2]["_layer"],[]).append(panel)
     for k,(_,parts) in enumerate(sorted(layers.items())):
         ids = np.concatenate([np.arange(a,b) for a,b,*_ in parts])
         p,n = carried(ids)
         p = p-going
-        keep = cKDTree(v[ids,:3]).query(rest)[0]<.14
         def start_on(rest,up):
             # On the side the cloth looks to.
             d,i = cKDTree(rest).query(v[ids,:3],8)
             off = d+.08*((up[i]*v[ids,None,3:6]).sum(2)<0)
             return i[np.arange(len(ids)),off.argmin(1)]
-        body,m = (rest[keep],up[keep]),keep.sum()
-        near = start_on(*body),np.full(len(ids),-1)
-        skin = [P[:,keep],N[:,keep],beneath(*body,.07)]
-        if any(cKDTree(x).query(y[::7])[0].min()<.12 for x,y in zip(head[0]-going,p)):
-            near = near[0],start_on(*crown)+m
-            ring = beneath(*crown,.07)
-            skin = [np.concatenate(q,-2) for q in zip(skin,(head[0]-going,head[1],np.where(ring<0,-1,ring+m)))]
+        near,skin,m = [],[],0
+        close = any(cKDTree(x).query(y[::7])[0].min()<.12 for x,y in zip(head[0]-going,p))
+        for there,(r,u,x,y) in ((True,(rest,up,P,N)),(close,(*crown,head[0]-going,head[1])),(k>0,bare)):
+            near.append(np.full(len(ids),-1))
+            if not there: continue
+            some = cKDTree(v[ids,:3]).query(r)[0]<(.14 if r is not crown[0] else 9)
+            ring = beneath(r[some],u[some],.025)
+            near[-1] = start_on(r[some],u[some])+m
+            skin.append((x[:,some],y[:,some],np.where(ring<0,-1,ring+m)))
+            m += some.sum()
+        skin = [np.concatenate(q,-2) for q in zip(*skin)]
         pin = np.concatenate([part[3].ravel() for part in parts])
         home = np.concatenate((p,np.broadcast_to(pin[None,:,None],(len(p),len(ids),1))),2).astype("f4")
         sizes = np.cumsum([0]+[part[3].size for part in parts])
@@ -394,7 +404,7 @@ def worn(made,wear,do,pose,life,duration,wind,t):
         points,normals = skin
         home = np.dstack((fit.reshape(n+1,-1,3),np.broadcast_to(pins.ravel(),(n+1,h*w))))
         near = cKDTree(points[0]).query(home[0,:,:3])[1]
-        points,_ = settle([(fit[0],weft,warp,np.zeros((h,w)))],[],home,mat,(points,normals,beneath(points[0],normals[0],.1),(near,np.full(h*w,-1))),np.arange(n+2)*duration/n,wind,floor=-1.e8)
+        points,_ = settle([(fit[0],weft,warp,np.zeros((h,w)))],[],home,mat,(points,normals,beneath(points[0],normals[0],.1),(near,*np.full((2,h*w),-1))),np.arange(n+2)*duration/n,wind,floor=-1.e8)
         made.panels = np.pad(points.reshape(n+1,-1,3),((1,1),(0,0),(0,0)),mode="edge")
         made.fabric = Fabric(sheet(1,1,w,h)[1],h*w,rounds=1,thickness=mat.get("thickness",.28)*.01)
         made.dressed = key

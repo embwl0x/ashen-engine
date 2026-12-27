@@ -109,10 +109,11 @@ CALL touch(SHEET) {
         stay[3]=0;
         q+=stay;
     }
-    // It follows the body and what is worn on it, and the head on its own, which a raised shoulder comes close to.
-    for (int side=0;side<2;++side) {
-        int s=at[3*n*side+i], close=s;
-        if (s<0) break;
+    // It follows what it is worn on, the head on its own, which a raised shoulder comes close to, and the body under the
+    // other clothes, which are soft and could let it through.
+    for (int side=0;side<3;++side) {
+        int own=side ? (2+side)*n+i : i, s=at[own], close=s;
+        if (s<0) continue;
         float4 normal=q*0.f, moved=normal;
         float sum=0, depth=0, best=1.e9f;
         for (int j=-1;j<8;++j) {
@@ -127,7 +128,7 @@ CALL touch(SHEET) {
             normal+=up*w;
             moved+=(B[2*k]-A[2*k])*w;
         }
-        at[3*n*side+i]=close;
+        at[own]=close;
         if (best>1.6e-3f) continue;
         normal[3]=0;
         normal/=sqrt(dot3(normal,normal)+1.e-14f);
