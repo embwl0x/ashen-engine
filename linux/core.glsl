@@ -168,6 +168,7 @@ vec4 skyRow(int i) {
 }
 
 // CORE_DAYLIGHT
+// CORE_SEEN
 #if ASHEN_NATURE
 // CORE_NATURE_COMMON
 #endif
@@ -2619,11 +2620,32 @@ void main() {
 }
 
 //// integrate.frag
-// Film: each subframe adds its share of the running mean (additive blending).
-out vec4 fragColor;
+// Film: each subframe adds its share of the running means (additive blending). One is what the eye sees of the picture,
+// the other the light that spreads in the lens.
+layout(location=0) out vec4 fragColor;
+layout(location=1) out vec4 fragLight;
 uniform sampler2D coreImage;
+#if ASHEN_MANY
+uniform sampler2DMS coreSamples;
+uniform int coverage_; // samples a pixel
+#endif
 void main() {
-    fragColor = clamp(texelFetch(coreImage, ivec2(gl_FragCoord.xy), 0), 0.0, 65504.0) / max(view.shutter.w, 1.0);
+    ivec2 at = ivec2(gl_FragCoord.xy);
+    vec4 c = clamp(texelFetch(coreImage, at, 0), 0.0, 65504.0);
+    float share = 1.0 / max(view.shutter.w, 1.0), much = view.weather.w;
+    fragLight = c * share;
+#if ASHEN_MANY
+    float count = float(coverage_);
+    if (max(c.r, max(c.g, c.b)) * much * count > 1.0) { // otherwise none of them can be past white
+        vec3 raw = vec3(0.0), seen = vec3(0.0);
+        for (int k = 0; k < coverage_; ++k) raw += texelFetch(coreSamples, at, k).rgb / count;
+        for (int k = 0; k < coverage_; ++k) seen += seenLight(sampleNow(texelFetch(coreSamples, at, k).rgb, raw, c.rgb), much) / count;
+        c.rgb = seen;
+    }
+#else
+    c.rgb = seenLight(c.rgb, much);
+#endif
+    fragColor = c * share;
 }
 
 //// nearest.frag
@@ -2644,8 +2666,15 @@ void main() {
 out vec4 fragColor;
 uniform sampler2D coreImage;
 uniform int glowLevel; // zero extracts highlights, later levels reduce them
+uniform bool glides;   // from the sixteen round a place, or a glow would hop from block to block after a lamp that glides
 
 vec3 glowTap(ivec2 at) {
+    if (glides) {
+        float lod = float(glowLevel - 1);
+        vec2 one = 1.0 / vec2(textureSize(coreImage, glowLevel - 1)), uv = vec2(at) * one;
+        return .25 * (textureLod(coreImage, uv, lod).rgb + textureLod(coreImage, uv + one, lod).rgb +
+                      textureLod(coreImage, uv + vec2(one.x, 0.0), lod).rgb + textureLod(coreImage, uv + vec2(0.0, one.y), lod).rgb);
+    }
     vec3 c = texelFetch(coreImage, at, max(glowLevel - 1, 0)).rgb;
     if (glowLevel > 0) return c;
     c = clamp(c, 0.0, 32.0);
@@ -2684,14 +2713,17 @@ layout(origin_upper_left) in vec4 gl_FragCoord;
 in vec2 ndc;
 out vec4 fragColor;
 uniform sampler2D coreImage;
-uniform sampler2D glowMap;
+uniform sampler2D glowMap; // in film the highlights at every size, otherwise all light as it is
+uniform float averagedAt; // the exposure the mean was taken at
 
-// With one linear sample, apply the integration clamp directly on read.
-// The half-float scene converts to float exactly, including for detail taps.
+// The mean is unfolded on read. With one linear sample there is none, only the
+// clamp. The half-float scene converts to float exactly, including for detail taps.
 vec4 coreSample(ivec2 at) {
     vec4 c = texelFetch(coreImage, at, 0);
 #ifdef ASHEN_SINGLE_LINEAR
     return clamp(c, 0.0, 65504.0);
+#elif ASHEN_LINEAR
+    return vec4(litAgain(c.rgb, averagedAt), c.a);
 #else
     return c;
 #endif
@@ -2756,7 +2788,7 @@ vec3 coreGrade(ivec2 g) {
         float a = float(i) * 2.39996323;
         float r = (float(i) + .5) * .05;
         ivec2 delta = ivec2(round(vec2(cos(a), sin(a)) * float(size.y) * .021 * r * r));
-        vec3 bright = coreSample(clamp(g + delta, ivec2(0), size - 1)).rgb;
+        vec3 bright = clamp(texelFetch(glowMap, clamp(g + delta, ivec2(0), size - 1), 0).rgb, 0.0, 65504.0);
         bloom += min(bright, vec3(8.0)) * smoothstep(1.0, 3.0, max(bright.r, max(bright.g, bright.b)));
     }
     c = clamp((c + bloom * .004) * view.weather.w, vec3(0.0), vec3(4096.0));

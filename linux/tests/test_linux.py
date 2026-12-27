@@ -1151,7 +1151,7 @@ class FilmTargets(unittest.TestCase):
             with self.subTest(size=(w, h)), Renderer(w, h, 128, 1, source=source, subframes=2, bloom=.4) as r:
                 image = r.render(s.scene, s.view, shadows=False)
                 np.testing.assert_array_equal(image, r.render(s.scene, s.view, shadows=False))
-                expected = np.frombuffer(r.mean.read(), "f4")[::4].mean()
+                expected = np.frombuffer(r.light.read(), "f2")[::4].mean(dtype=float)
                 self.assertGreater(expected, 0)
                 x, y = r.glow.size
                 for level in range(max(x, y).bit_length()):
