@@ -2053,7 +2053,7 @@ class Around(Skeleton):
     """A figure from pictures all round it, ready to move."""
 
     def __init__(self, made, height=1.7):
-        k = height/TALL; o = made["out"]; piece = np.concatenate((o["piece"], np.full(len(o["p"])-o["skin"], 3))); piece[len(piece)-int(o["rings"][3]):] = 4; self.whole = bool((o["piece"] == 5).any()); self.string([Limb(l.name, dict(on=l.on), l.joints*k, l.radii*k) for l in o["limbs"]], height); self.scale = k
+        k = height/TALL; o = made["out"]; piece = np.concatenate((o["piece"], np.full(len(o["p"])-o["skin"], 3))); piece[len(piece)-int(o["rings"][3]):] = 4; self.whole = bool((o["piece"] == 5).any()); self.string([Limb(l.name, {"on": l.on, "as": l.kind, "goes": l.goes}, l.joints*k, l.radii*k) for l in o["limbs"]], height); self.scale = k
         c = self.coat = Coat(); c.pictures, c.start, c.even, c.rings = made["coats"], o["start"], o["even"], np.array([*o["rings"][:2], round(1e6*k), round(1e3*float(o.get("crisp", 0)))]); c.swing = int(o.get("swing", 0)); p = o["p"]*np.float32(k); s = np.zeros((len(p), 6), "f4"); s[:, :3] = np.clip(o["colour"], 0, .97); s[:, 5] = -8
         self.rest = Figure(p, o["n"], s, o["f"].reshape(-1).astype("u4")); self.rest.alive = 0; [q.setflags(write=False) for q in (self.rest.positions, self.rest.normals, s, self.rest.corners)]
         self.still = np.array([[0, 0, .9*height, 0], [0, 0, .6*height, 0], [0, 0, 0, 1], [0, 0, 0, 1]], "f4"); self.rest.worn = SimpleNamespace(set=c, seen=o["seen"], cut=-1, features=0, still=self.still); self.skins = [dict(f=o["f"])]*2
@@ -2069,7 +2069,7 @@ class Around(Skeleton):
 
     def resized(self, made, p):
         """What was kept in metres of the height it was made at, in metres of this one. How far the middles of the limbs lie apart in it tells that height."""
-        b = made["bind"]; one = np.flatnonzero((b["weight"] == 65535).any(1) & (b["bone"].max(1) < self.start[-1])); A, B = (np.concatenate([l.joints[q] for l in self.limbs]) for q in (slice(-1), slice(1, None))); j = b["bone"][one, b["weight"][one].argmax(1)]; v = B[j]-A[j]
+        b = made["bind"]; one = np.flatnonzero((b["weight"] == 65535).any(1) & (b["bone"].max(1) < self.start[-1])); A, B = (np.concatenate([l.joints[q] if len(l.joints) > 1 else l.joints for l in self.limbs]) for q in (slice(-1), slice(1, None))); j = b["bone"][one, b["weight"][one].argmax(1)]; v = B[j]-A[j]
         now = A[j]+np.clip(((p[one]-A[j])*v).sum(1)/np.maximum((v*v).sum(1), 1e-9), 0, 1)[:, None]*v; was = float((b["middle"][one]*now).sum()/max((now*now).sum(), 1e-9))
         if not len(one) or abs(was-1) < 1e-4: return made
         made = dict(made, bind=b.copy()); k = np.float32(1/was); made["bind"]["middle"] *= k; made["bind"]["fall"] *= k
@@ -2210,5 +2210,5 @@ class Around(Skeleton):
         turns[1, 3] = np.round(up[0]*100)+.99*up[1]
         still = np.ones(len(R), bool)
         for l in self.limbs:
-            if l.name in self.stance["turns"]: i = self.named[l.name]; still[self.start[i]:self.start[i+1]] = False      # arms that hang since they were taken: what they hid is left out for good
+            if l.name in self.stance["turns"] or l.kind in ("eye", "lid"): i = self.named[l.name]; still[self.start[i]:self.start[i+1]] = False      # arms that hang since they were taken: what they hid is left out for good
         swing = max((R[still].transpose(0, 2, 1) @ R[bones[1]]).trace(axis1=1, axis2=2).min(), -1); turns[0, 3] = smooth(.05, .2, np.arccos(np.clip((swing-1)/2, -1, 1))); out.turned = turns; return out

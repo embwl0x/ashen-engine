@@ -298,7 +298,7 @@ struct CoreBone {
     float4 swell;      // x breathes the body out from its middle. For an upper arm y is how broadly it goes over into the trunk and z how far its shoulder has gone up
     float4 air;        // the wind it feels, and the time
     float4 round[2];   // the body around it at rest: both ends and how thick it is there
-    float4 shape;      // x how flat that is, y how much the air stirs by itself, z how much thicker a garment under another one makes it
+    float4 shape;      // x how flat that is, y how much the air stirs by itself, z how much thicker a garment under another one makes it, w for what turns in a socket, as an eye does, the bone that holds it and one
 };
 
 inline float3 coreTurn(float4 q, float3 v) { float3 t = 2.f*cross(q.xyz,v); return v+q.w*t+cross(q.xyz,t); }
@@ -491,7 +491,10 @@ kernel void coreBend(const device packed_float3 *points [[buffer(0)]], const dev
                      constant uint &all [[buffer(13)]], uint i [[thread_position_in_grid]]) {
     const CoreBind b = bind[i];
     uint count = all;
-    const float3 p = coreLean(bones,count,points[i]), middle = b.middle;
+    // What turns in a socket leans as the place it has come to, so it stays in there. All else leans as where it was at rest.
+    uint seat = 0;
+    for (int k = 0; k < 4; ++k) if (b.weight[k]) seat = max(seat,uint(bones[b.bone[k]].shape.w));
+    const float3 p = seat ? float3(points[i]) : coreLean(bones,count,points[i]), middle = b.middle;
     const float own = float(b.own)/65535.f, fall = float(b.fall);
     const bool hangs = b.loose > 0.f && fall > 0.f;
     // A long lock swings slowly and a short one fast. What holds it is that far above it.
@@ -517,6 +520,11 @@ kernel void coreBend(const device packed_float3 *points [[buffer(0)]], const dev
     }
     q = normalize(q);
     float3 place = at+coreTurn(q,p-middle)*(1.f+swell), n = coreTurn(q,normals[i]);
+    if (seat) {
+        const device CoreBone &o = bones[seat-1];
+        const float3 out = place-float3(o.now[0].w,o.now[1].w,o.now[2].w), rest = o.now[0].xyz*out.x+o.now[1].xyz*out.y+o.now[2].xyz*out.z;
+        place += coreTurn(o.turn,coreLean(bones,count,rest)-rest);
+    }
     if (hangs) coreHang(b,bones,count,p,q,air,stir,lag,faces,place,n);
     if (joins) {
         float4 tone = 0.f;

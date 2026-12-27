@@ -85,6 +85,7 @@ In Python use `s.bring("fox", (-1, 0, 0), do="wave")`.
 | --- | --- |
 | `idle` | Stands and breathes |
 | `look`, `nod` | Turns or nods the head |
+| `blink`, `wink`, `glance` | Shuts both eyes or one from `from` to `to`, or turns the eyes `by` degrees, to its left above nought. For figures with [eyes that move](#eyes-that-move). |
 | `wave`, `cheer`, `point` | Lifts one arm, all of them, or one straight ahead |
 | `bow` | Bends forward and comes up again |
 | `walk`, `run` | Steps forward and covers ground. Feet stay where they land. An animal seen from the side goes on all fours. |
@@ -153,6 +154,16 @@ Name each picture by its side, in degrees.
 **Only one or two pictures?** Begin with those. The answer lists the sides that are missing under `pictures`, each with words for an image tool in `draw` and a file name in `save_as`. Give your image tool the words and your own pictures, save what it makes in the same folder and run `next`.
 
 **Already good?** `ready` is true once the figure can move. `better` then lists what would improve it most, in the same form: a picture that does not match the ones beside it, a side nobody has seen, close pictures of the head, a head halfway between two others, or a side view without arms. Add some and run the same line again.
+
+### Eyes that move
+
+Where a picture from the front shows two open eyes, a figure from several pictures gets eyeballs behind its lids. They wear the paint of that picture. It then blinks and glances by itself while `life` is above 0. A sharp close view of the face from the front gives the best eyes.
+
+```python
+s.bring("NAME", do=[{"move": "glance", "from": 1, "to": 2, "by": 20}, {"move": "wink", "from": 3, "to": 3.5}])
+```
+
+For full control give `pose` the limbs `left_eye`, `right_eye`, `left_lid` and `right_lid`. A lid turns about its first axis. A figure made earlier gets its eyes the next time you run `bring` with its name.
 
 ### See where it differs from your pictures
 
