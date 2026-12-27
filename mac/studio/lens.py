@@ -110,7 +110,7 @@ def passage(shot, town):
             looks = [shot.look(times[0])]                             # what had no lens yet has one from here on, the same for all looks
             look = Places(shot,held)
             looks += each(look,times[1:])
-            towns = sorted({k for _,at in looks for k in at})
+            towns = list(dict.fromkeys(k for _,at in looks for k in at))
             def seen(t,look):
                 eye,at = look
                 # A town that is not there at a time is far away.

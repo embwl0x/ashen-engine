@@ -846,7 +846,8 @@ class Stage:
                     eye = centre+[0,-extent*.42,2]
         if isinstance(town,dict) and "ground" in town: town = {k:v for k,v in town.items() if k!="ground"}
         pixels = getattr(self,"pixels",1080)
-        lens = view(getattr(self,"lenses",{}),self._seat(name),np.subtract(eye,pos),self.view.fov,pixels)
+        seat = self._seat(name)
+        lens = view(getattr(self,"lenses",{}),seat,np.subtract(eye,pos),self.view.fov,pixels)
         self.aimed = self.aimed or self.view
         change = {k:v for k,v in dict(bustle=bustle,people=people,wet=wet,snow=snow).items() if v is not None}
         if isinstance(town,dict) and "years" in town: change["years"] = town["years"]
@@ -859,9 +860,10 @@ class Stage:
             illuminate(self.scene,self.foretold[1],state)
         self.town = self.town and state["hour"]
         mesh = city(size,height,seed,traffic,wet,snow,square,blocks,town,ground,self._wares() if town or blocks else (),lens,state,
-                    self.scene.passage(name or self.unnamed()) if hasattr(self.scene,"passage") else None,bool(getattr(self.scene,"still",False)))
+                    self.scene.passage(seat) if hasattr(self.scene,"passage") else None,bool(getattr(self.scene,"still",False)))
         if mesh.land: one.mesh = self.meshes[key] = mesh.land
         host = self.add(mesh,pos=pos,name=name,tag=tag)
+        host.seat = seat
         first = len(self.scene.objects)
         self.scene.pixels = pixels
         drive(self.scene,host,self.t,next(reversed(self.meshes)),seed,self.view.eye,self.view.fov,pixels)
@@ -1134,10 +1136,9 @@ class Script:
         return {k: o for k, o in zip(stage.meshes, stage.scene.objects) if o.mesh.__dict__.get("person")}, getattr(stage.scene, "wind", (0, 0))
 
     def look(self, time):
-        """Where the camera is, and each town."""
-        calls = {}
-        scene,camera = self.frame(time, still=True, calls=calls)
-        return camera.eye,{k:(o.position-o.transform@o.mesh.origin,o.transform) for k,o in zip(calls,scene.objects) if hasattr(o.mesh,"pavement")}
+        """Where the camera is, and each town by its seat."""
+        scene,camera = self.frame(time, still=True)
+        return camera.eye,{o.seat:(o.position-o.transform@o.mesh.origin,o.transform) for o in scene.objects if hasattr(o,"seat")}
 
     def frame(self, time, raw=False, *, calls=None, still=False, aim=None, sky=None):
         """The scene and the camera at a time. With `still` only the camera counts, and what is only written down is not made."""
@@ -1162,6 +1163,7 @@ class Script:
             with redirect_stdout(sys.stderr):
                 self.play(stage, time)
                 if stage.unaimed:
+                    back()                                   # what else was cut for the lens so far may have been cut for the opening view
                     for key,pos in stage.unaimed: hold(stage.lenses,key,np.subtract(stage.view.eye,pos),stage.view.fov,stage.pixels)
                     if calls is not None: calls.clear()
                     return self.frame(time,raw,calls=calls,still=still,aim=aim)

@@ -5,6 +5,7 @@ Every object is laid on its own small picture of distances, with numpy alone, so
 Comparing the pictures tells how much of each object is seen and what stands in front of it. A thing is only said
 when it lasts and when it is about what the shot is about. Glass, smoke, dust and water hide nothing."""
 from collections import Counter
+from contextlib import suppress
 from functools import reduce
 import re
 from weakref import WeakKeyDictionary
@@ -14,6 +15,7 @@ import numpy as np
 from . import ways
 from .crew import each
 from .focus import spot
+from .lens import Looks
 from .reel import Reader
 from .scene import crate
 from .watch import clock, finding, runs
@@ -717,7 +719,12 @@ def through(shot, aspect, start, end, out, last=False):
     parts = [(*shots[i], int(n)) for i, n in zip(*np.unique(plan, return_counts=True))]
     every = len(parts) == len(shots)
     times = [(i, a+(b-a)*(k+.5)/n) for i, (a, b, n) in enumerate(parts) for k in range(n)]
-    moments = Moments(shot, aspect)
+    # What has no lens yet gets the one it has where it comes first, so whoever takes a moment sees it cut the same.
+    held = {**shot.sites.get("lenses", {}), "still": True}
+    with suppress(Exception):                         # what is wrong the moments say themselves
+        for _, asks in each(Looks(shot, held), sorted(t for _, t in times)):
+            for ask, *what in asks: ask(held, *what)
+    moments = Moments(shot, aspect, held)
     looks = [dict(one, part=i) for (i, _), one in zip(times, each(moments, [*([(max(start, end-1/60), False)] if last else []), *((t,) for _, t in times)])[last:])]
     called = {k: name for one in reversed(looks) for k, name in one["called"].items()}
     if found := said(shot, parts, looks, moments.see, called, every):

@@ -33,7 +33,7 @@ def sample(shot,t):
         if key in shot.cities:
             opts = shot.cities[key][1]
             mesh = city(**dict(opts,town=item.get("town"),state=p.get("state"),bare=True))
-            scene.towns[key] = Town(SimpleNamespace(mesh=mesh,position=at[0]+turn[0]@mesh.origin,transform=turn[0]))
+            scene.towns[key] = Town(SimpleNamespace(mesh=mesh,seat=key,position=at[0]+turn[0]@mesh.origin,transform=turn[0]))
         elif key in shot.cars:
             keys = p.get("tracks",{}).get(f"objects.{key}.position")
             drivers.append((at,[x for _,x in keys] if keys else at[:1]))
@@ -185,7 +185,7 @@ class Listener:
     def street(self,name,towns,states):
         mesh = towns[0].mesh
         # The same passage of the lens as in the picture, so the same cars stay, each on the same side.
-        host = SimpleNamespace(mesh=mesh,passage=lens.passage(self.shot,name)-[0,*mesh.origin])
+        host = SimpleNamespace(mesh=mesh,passage=lens.passage(self.shot,towns[0].seat)-[0,*mesh.origin])
         origin,turn = (np.array([getattr(v,k) for v in towns]) for k in ("origin","turn"))
         def world(p): return p@turn.transpose(0,2,1)+origin[:,None]
         t = self.t[:,None]

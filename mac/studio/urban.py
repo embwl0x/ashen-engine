@@ -3325,7 +3325,7 @@ def survey(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,mo
 class Town:
     def __init__(self,host):
         self.mesh,self.pitch = host.mesh,host.mesh.pitch
-        self.origin,self.turn = host.position,host.transform
+        self.origin,self.turn,self.seat = host.position,host.transform,getattr(host,"seat",None)
         self.free = self.pitch-25
 
     def point(self,x,y,z):
