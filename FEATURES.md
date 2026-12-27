@@ -138,7 +138,7 @@ For [MCP over stdio](STUDIO.md#connecting-an-mcp-client), launch `./run.sh agent
 | [Custom Metal](STUDIO.md#custom-metal) | `COMMON` for helpers, `SKY` for the background, `MOVE` to bend meshes on the GPU, `MATERIAL` for textures, see-through and unlit surfaces, `SURFACE` for tagged effects and `POST` for screen effects. Traced hits use Core materials. |
 | [Music and sound](SOUND.md) | Add `--soundtrack auto` on render. Use `agent sound` for a WAV or `agent score` to revise audio without redrawing. Compose with three synthesized voices, place 21 kinds of cues or use local clips. [Python shots](STUDIO.md#python-shots) can supply samples through `score(t)`. |
 
-JSON supports up to 60 seconds, 128 objects, 64 materials, 750,000 triangles, not counting models or copies, and 1 MiB per scene. Python shots accept durations up to 3,600 seconds. A [film](FILMS.md) joins up to 200 shots. Rendering is offline. [Measured timings](MAC.md#performance-on-the-m5-max)
+JSON supports up to 60 seconds, 128 objects, 64 materials, 750,000 triangles, not counting towns, land, plants, models or copies, and 1 MiB per scene. Python shots accept durations up to 3,600 seconds. A [film](FILMS.md) joins up to 200 shots. Rendering is offline. [Measured timings](MAC.md#performance-on-the-m5-max)
 
 ## Direct, revise and deliver
 

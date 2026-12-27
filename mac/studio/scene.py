@@ -538,7 +538,7 @@ class Shot:
                     cache[signature] = settle(geometry(item))
                 mesh = self.meshes[key] = cache[signature]
                 self.triangles += len(getattr(mesh,"corners",mesh.normals))//3
-            if item["shape"] in ("land","plant"): surveyed += self.triangles-before  # budgeted by the survey or grower
+            if item["shape"] in ("land","plant","city"): surveyed += self.triangles-before  # as fine as the lens can see, whatever their size
             if self.triangles-surveyed > 750000:
                 raise Problem("$.objects." + key, "Reduce the scene to 750,000 triangles or fewer")
             cost[key] = self.triangles-before
