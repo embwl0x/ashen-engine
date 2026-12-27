@@ -25,7 +25,7 @@ MOTORS = {
     "saloon": dict(CAR,length=4.75,width=1.72,height=1.42,axles=2.70,nose=.86,bonnet=[.84,.95],cowl=.74,screens=[.60,.54],posts=[-.10],boot=[.90,.96],deck=.92,
                    belt=[.90,.93],soft=.45,lean=.13,lamps="round",bright=1,spokes=0,taper=.07,wheel=.32),
     "van": dict(CAR,length=4.95,width=1.94,height=1.93,axles=3.0,nose=.92,bonnet=[.95,1.16],cowl=1.10,screens=[.78,.16],boot=[1.12,1.2],deck=0,belt=[1.1,1.16],
-                wheel=.34,low=.2,lean=.10,posts=[.12],panes=1,taper=.09,spokes=0,bright=.1,soft=.8),
+                wheel=.34,low=.2,lean=.10,posts=[.12],panes=1,doors=1,taper=.07,spokes=0,bright=.1,soft=.42),
     "bus": dict(CAR,length=12,width=2.55,height=3.05,axles=5.9,nose=2.72,wheel=.48,low=.32,bonnet=[1.05,1.12],cowl=5.42,screens=[.26,.10],boot=[1.4,1.4],deck=0,
                 belt=[1.12,1.12],lean=.04,posts=[*np.arange(-4.75,5,1.52).round(2).tolist()],doors=0,taper=.03,spokes=0,bright=0,soft=.6,sign="route"),
 }
@@ -464,6 +464,16 @@ def made(words,step):
             z = float(belt(np.array([y]))[0])-.115
             x = float(b.wide(np.array([y]))[0])
             for e in (-1,1): skin.blob((e*(x+.006),y,z),(.03,.19,.026),PAINT if s["bright"]<.6 else METAL,chrome)
+    if s.get("panes") and s["posts"]:
+        # Behind the last window the side is blind: a sliding door, the rail it runs on, a strip that takes the knocks, and two doors at the back.
+        lead,rear = max(s["posts"])-.06,b.axles[0]+1.32*R
+        blind = lambda c,n,i: (i==PAINT)&(np.abs(n[:,0])>.3)
+        groove(lambda p: both(.06,lead-p[:,1],p[:,1]-rear,p[:,2]-low-.12,b.H-.24-p[:,2]),blind)
+        groove(lambda p: both(.05,rear-.10-p[:,1],p[:,1]-back-.22,p[:,2]-belt(p[:,1])-.05,b.H-.27-p[:,2]),blind)
+        skin.cut(lambda p: both(.012,rear-p[:,1],p[:,1]-back-.18,.018-np.abs(p[:,2]-belt(p[:,1])+.02)),blind,ink=DARK,dye=black,push=.012,rim=DARK,shade=black)
+        skin.cut(lambda p: both(.03,front-.95-p[:,1],p[:,1]-back-.12,.055-np.abs(p[:,2]-.56),np.min([np.hypot(p[:,1]-a,p[:,2]-R) for a in b.axles],0)-1.28*R),blind,ink=DARK,dye=(.03,.03,.032),push=-.012,rim=DARK,shade=black)
+        groove(lambda p: both(.05,.86*half-np.abs(p[:,0]),p[:,2]-low-.24,b.H-.13-p[:,2]),lambda c,n,i: behind(c,n,i)&(n[:,1]<-.3))
+        skin.cut(lambda p: .006-np.abs(p[:,0]),lambda c,n,i: (c[:,1]<back+.3)&(n[:,1]<-.3)&(c[:,2]>low+.24)&(c[:,2]<b.H-.13)&((i==PAINT)|(i==GLASS)),ink=RUBBER,dye=seal,push=.009,rim=RUBBER,shade=seal)
     if big:
         for y0 in (b.front-.85,b.axles[0]+2.6):                        # folding doors on the side of the kerb
             for off in (0,.6):

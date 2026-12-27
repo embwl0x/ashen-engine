@@ -769,7 +769,7 @@ class Stage:
         state = self._resolve() if change else self.world()
         rows = self.scene.passage() if getattr(self.scene,"passage",None) else None
         mesh = city(size,height,seed,traffic,wet,snow,square,blocks,town,ground,self._wares() if town or blocks else (),lens,state,
-                    None if rows is None else rows[:,1:]-pos,bool(getattr(self.scene,"still",False)))
+                    None if rows is None else rows-[0,*pos],bool(getattr(self.scene,"still",False)))
         if mesh.land: one.mesh = self.meshes[key] = mesh.land
         host = self.add(mesh,pos=pos,name=name,tag=tag)
         first = len(self.scene.objects)
