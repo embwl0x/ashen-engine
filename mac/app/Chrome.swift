@@ -28,7 +28,9 @@ final class Looks: ObservableObject {
     @Published var offer: Offer?                      // the one thing worth doing next
     @Published var settling = false                   // the engine is being put in its place
     @Published var trouble: String?
-    @Published var note = ""
+    @Published var note: Note?                        // about what is on stage
+    var write: (String) -> Void = { _ in }, typing: () -> Void = {}
+    var words: Binding<String> { Binding(get: { [weak self] in self?.note?.says ?? "" }, set: { [weak self] in self?.write($0) }) }
 
     var play: () -> Void = {}, mute: () -> Void = {}, compare: () -> Void = {}, newest: () -> Void = {}
     var change: () -> Void = {}, keep: () -> Void = {}, undo: () -> Void = {}, redo: () -> Void = {}
@@ -265,14 +267,14 @@ struct Pointed: View {
     @FocusState private var typing: Bool
     var body: some View {
         HStack(spacing: 8) {
-            TextField("Tell your agent what to change here", text: $face.note)
+            TextField("Tell your agent what to change here", text: face.words)
                 .textFieldStyle(.plain).font(.system(size: 13)).focused($typing).frame(width: 250)
                 .onSubmit(face.send).onExitCommand(perform: face.drop)
-            Send(text: face.note, act: face.send)
+            Send(text: face.words.wrappedValue, act: face.send)
         }
         .padding(.leading, 16).padding(.trailing, 6).frame(height: 36)
         .glass(Capsule())
-        .onAppear { DispatchQueue.main.async { typing = true } }
+        .onAppear { DispatchQueue.main.async { typing = true; DispatchQueue.main.async(execute: face.typing) } }
     }
 }
 

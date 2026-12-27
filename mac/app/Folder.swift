@@ -68,7 +68,7 @@ enum Folder {
     /// The one whose engine answers about a file: that one, or the worktree of it that the file lies in.
     static func engine(for path: String) -> String? { checkout(of: path, in: [chosen, own]) ?? engine }
     /// The one where a note about a file waits for the agent that works there.
-    static func desk(for path: String) -> String? { checkout(of: path, in: [watched]) ?? watched }
+    static func desk(for path: String, in home: String) -> String { checkout(of: path, in: [home]) ?? home }
     private static func checkout(of path: String, in some: [String?]) -> String? {
         let path = real(path)
         return some.compactMap { $0.map(main) }.flatMap { [$0]+worktrees(of: $0) }.filter { path.hasPrefix($0+"/") }.max { $0.count < $1.count }

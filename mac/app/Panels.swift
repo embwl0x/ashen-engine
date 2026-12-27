@@ -70,6 +70,7 @@ struct Outline: View {
 struct Controls: View {
     static let wide: CGFloat = 290, first = 6
     @ObservedObject var bench: Bench
+    @ObservedObject var face: Looks
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
@@ -103,7 +104,8 @@ struct Controls: View {
                 }
             }
             .animation(.easeInOut(duration: 0.2), value: bench.slow)
-            Say(prompt: "Say what you want changed here", text: $bench.note, send: bench.send)
+            if let note = face.note, !bench.shows(note) { quiet(bench.about(note)).padding(.horizontal, 24).padding(.top, 8) }
+            Say(prompt: "Say what you want changed here", text: face.words, send: face.send, drop: face.drop)
                 .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .padding(10)
         }
@@ -180,7 +182,7 @@ private struct Control: View {
                 Slider(value: Binding(get: { min(field.range.upperBound, max(field.range.lowerBound, field.value.number ?? field.range.lowerBound)) }, set: { set(.number(round($0)), going: true) }), in: field.range, onEditingChanged: { bench.hold($0) })
                     .controlSize(.small).tint(changed ? Ember.colour : .white.opacity(contrast == .increased ? 1 : 0.7)).labelsHidden()
                     .accessibilityLabel(field.title).accessibilityValue(field.value.text+(field.unit.isEmpty ? "" : " \(field.unit)"))
-                Number(value: field.value.number, title: field.title, unit: field.unit) { set(.number(min(field.range.upperBound, max(field.range.lowerBound, $0)))) }.frame(width: 62)
+                Number(value: field.value.number, title: field.title, unit: field.unit, bench: bench) { set(.number(min(field.range.upperBound, max(field.range.lowerBound, $0)))) }.frame(width: 62)
             }
         case .color:
             ColorPicker(field.title, selection: Binding(get: { Color(nsColor: field.value.colour ?? .gray) }, set: { set(field.value.with(NSColor($0)), going: true) }), supportsOpacity: false).labelsHidden()
@@ -193,12 +195,12 @@ private struct Control: View {
         case .switch:
             Toggle(field.title, isOn: Binding(get: { field.value == .yes(true) }, set: { set(.yes($0)) })).toggleStyle(.switch).controlSize(.small).tint(changed ? Ember.colour : .white.opacity(0.45)).labelsHidden()
         case .text:
-            Typed(value: field.value.text, title: field.title) { set(.words($0)) }
+            Typed(value: field.value.text, title: field.title, bench: bench) { set(.words($0)) }
         case .place:
             HStack(spacing: 8) {
                 ForEach(Array(["Across", "Along", "Up"].enumerated()), id: \.offset) { i, name in
                     VStack(alignment: .leading, spacing: 3) {
-                        Number(value: field.value.many.flatMap { $0.indices.contains(i) ? $0[i] : nil }, title: "\(field.title), \(name.lowercased())", unit: "") { now in
+                        Number(value: field.value.many.flatMap { $0.indices.contains(i) ? $0[i] : nil }, title: "\(field.title), \(name.lowercased())", unit: "", bench: bench) { now in
                             var all = field.value.many ?? [0, 0, 0]
                             if all.indices.contains(i) { all[i] = now; set(.many(all)) }
                         }
@@ -216,29 +218,29 @@ private struct Control: View {
     }
 }
 
-/// A box that is typed into. It counts when Return is pressed or the cursor leaves.
+/// A box that is typed into. It counts when Return is pressed, the cursor leaves, or the bench takes in what stands there.
 private struct Typed: View {
-    let value: String, title: String
+    let value: String, title: String, bench: Bench
     let done: (String) -> Void
     @State private var now = ""
     @FocusState private var here: Bool
     var body: some View {
-        TextField(title, text: $now).textFieldStyle(.plain).font(.system(size: 13)).labelsHidden().focused($here)
+        TextField(title, text: Binding(get: { now }, set: { new in guard new != now else { return }; now = new; bench.typed = new == value ? nil : { done(new) } })).textFieldStyle(.plain).font(.system(size: 13)).labelsHidden().focused($here)
             .padding(.horizontal, 8).frame(height: 24).background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .onAppear { now = value }
             .onChange(of: value) { now = $0 }
-            .onChange(of: here) { if !$0, now != value { done(now) } }
-            .onSubmit { if now != value { done(now) } }
+            .onChange(of: here) { if !$0 { bench.commit() } }
+            .onSubmit { bench.commit() }
             .accessibilityLabel(title)
     }
 }
 
 private struct Number: View {
-    let value: Double?, title: String, unit: String
+    let value: Double?, title: String, unit: String, bench: Bench
     let done: (Double) -> Void
     private var text: String { value.map { Value.number($0).text } ?? "" }
     var body: some View {
-        Typed(value: text+(unit.isEmpty ? "" : " \(unit)"), title: title) { said in
+        Typed(value: text+(unit.isEmpty ? "" : " \(unit)"), title: title, bench: bench) { said in
             if let n = Double(said.replacingOccurrences(of: ",", with: ".").prefix { "-+.0123456789".contains($0) }) { done(n) }
         }
         .monospacedDigit()
@@ -249,11 +251,11 @@ private struct Number: View {
 struct Say: View {
     let prompt: String
     @Binding var text: String
-    let send: () -> Void
+    let send: () -> Void, drop: () -> Void
     var body: some View {
         HStack(alignment: .bottom, spacing: 8) {
             TextField(prompt, text: $text, axis: .vertical).lineLimit(1...5).textFieldStyle(.plain).font(.system(size: 13)).padding(.vertical, 10)
-                .tint(Ember.colour).accessibilityLabel(prompt).onSubmit(send)
+                .tint(Ember.colour).accessibilityLabel(prompt).onSubmit(send).onExitCommand(perform: drop)
             Send(text: text, act: send).padding(.bottom, 6)
         }
         .padding(.leading, 14).padding(.trailing, 6)
