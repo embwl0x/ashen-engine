@@ -3,8 +3,16 @@ import AppKit
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow!, room: Room!, asked: String?
 
+    /// ASHEN_QUIET=1 is for looking at the window from a script while somebody works: it stays behind every other window and never takes the keyboard.
+    static let quiet = ProcessInfo.processInfo.environment["ASHEN_QUIET"] == "1"
+    private func show() {
+        guard App.quiet else { window.makeKeyAndOrderFront(nil); return }
+        window.level = NSWindow.Level(NSWindow.Level.normal.rawValue-1)
+        window.orderBack(nil)
+    }
+
     func applicationDidFinishLaunching(_ note: Notification) {
-        if Place.moves() { return }
+        if !App.quiet, Place.moves() { return }
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 720), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         window.title = "Ashen"
@@ -23,7 +31,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if !window.setFrameUsingName("Ashen") { window.center() }
         window.setFrameAutosaveName("Ashen")
         menu()
-        window.makeKeyAndOrderFront(nil)
+        show()
         window.makeFirstResponder(room.subviews.first)
         room.open(folder())
         if let asked, !Folder.isEngine(asked) { room.open(file: asked) }
@@ -40,7 +48,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func application(_ sender: NSApplication, openFiles files: [String]) {
-        if let path = files.first { if room == nil { asked = path } else { window.makeKeyAndOrderFront(nil); room.open(file: path) } }
+        if let path = files.first { if room == nil { asked = path } else { show(); room.open(file: path) } }
         sender.reply(toOpenOrPrint: .success)
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { room != nil }          // not while it moves
@@ -100,5 +108,5 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
 let app = NSApplication.shared
 let delegate = App()
 app.delegate = delegate
-app.setActivationPolicy(.regular)
+app.setActivationPolicy(App.quiet ? .accessory : .regular)
 app.run()

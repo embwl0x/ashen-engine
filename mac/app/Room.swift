@@ -59,6 +59,8 @@ final class Room: NSView, NSMenuItemValidation {
         super.init(frame: frame)
         wantsLayer = true
         addSubview(stage)
+        stage.menu = NSMenu()                                                    // on a right-click
+        stage.menu?.addItem(withTitle: "Show in Finder", action: #selector(finder), keyEquivalent: "").target = self
         addSubview(dusk)
         plate = Room.plate(strip)
         name = Float(rootView: Name(face: looks)); status = Float(rootView: Status(face: looks))
@@ -605,6 +607,7 @@ final class Room: NSView, NSMenuItemValidation {
             item.title = bench == nil ? "Change Things in the Picture" : "Done Changing Things"
             return looks.still || bench != nil
         case #selector(keep): return bench?.canKeep == true
+        case #selector(finder): return take != nil
         case #selector(showOthers): item.state = others ? .on : .off; return !aside.isEmpty
         case #selector(compare): return bench == nil && looks.canCompare
         case #selector(whole): item.title = bench == nil ? "Whole Picture" : "The Film’s Own Camera"
@@ -980,7 +983,7 @@ final class Room: NSView, NSMenuItemValidation {
         settle()
         spot.add(CAAnimation.fade(0, 1, 0.2), forKey: "in")
         window?.makeFirstResponder(field)
-        window?.makeKey()
+        if !App.quiet { window?.makeKey() }
     }
 
     /// Keep the frame that is being drawn now where it is, and say at which second of the film it stands.

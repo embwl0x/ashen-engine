@@ -176,7 +176,10 @@ enum Engine {
                 run.waitUntilExit()
                 let from = said.firstIndex(of: "{").map { said[$0...] } ?? ""
                 let answer = (try? JSONSerialization.jsonObject(with: Data(from.utf8))) as? [String: Any] ?? [:]
-                guard let file = answer["file"] as? String else { throw Trouble(answer["message"] as? String ?? "The engine did not say why.") }
+                guard answer["error"] == nil, let file = answer["file"] as? String else {           // of a mistake it names the scene and the line
+                    let why = answer["message"] as? String ?? "The engine did not say why."
+                    throw Trouble((answer["line"] as? Int).map { "There is a mistake in line \($0) of the scene. Your agent can put it right.\n\n\(why)" } ?? why)
+                }
                 return (file as NSString).deletingLastPathComponent
             }
             DispatchQueue.main.async { done(made) }
