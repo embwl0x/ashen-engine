@@ -994,14 +994,14 @@ class Renderer:
                     raise RuntimeError("Collect an earlier frame before starting another")
                 output = self._outputs.pop()
             from studio import matter
-            if getattr(self,"_rows",0)!=len(matter.active) and len(records):
+            if getattr(self,"_rows",0)!=matter.changes[0] and len(records):
                 finish = records[:,30]
                 if np.any((finish>=32) | ((finish<=-20) & (finish>=-22))):
                     pieces,curves = matter.maps()
                     if len(pieces)>2048 or len(curves)>16384 or self._lib.ashen_matter(self._handle,pieces.ctypes.data,len(pieces),curves.ctypes.data,len(curves),error,len(error)):
                         if error.value: raise _failure(error)
                         raise ValueError("Matter exceeds the Metal texture space. Reuse a piece with a new color or scale")
-                    self._rows = len(matter.active)
+                    self._rows = matter.changes[0]
             status = self._lib.ashen_core_draw(
                 self._handle, None if known and (closing or i and hasattr(scene,"wood")) else records.ctypes.data,
                 None if handles is None else handles.ctypes.data,

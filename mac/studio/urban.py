@@ -1502,7 +1502,7 @@ def terrain(town,models,ground=None):
     if ground is None and isinstance(town,dict): ground = town.get("ground")
     if callable(ground): return ground
     for key in reversed(models):
-        if (ground is None and hasattr(models[key],"at") or
+        if (ground is None and hasattr(models[key],"at") and hasattr(models[key],"positions") or
             ground is models[key] or isinstance(ground,str) and key==ground): return key
     if ground is not None: raise ValueError("Add the ground first, then give its name or use ground=lambda x,y: .1*x")
 
@@ -1524,7 +1524,7 @@ def landing(mesh,offset,turn,tile):
     return m@[x,y,z]+offset
 
 
-def city(size=None,height=None,seed=0,wet=False,snow=False,square=False,blocks=None,town=None,ground=None,models=(),lens=None,state=None):
+def city(size=None,height=None,seed=0,traffic=None,wet=False,snow=False,square=False,blocks=None,town=None,ground=None,models=(),lens=None,state=None):
     rule = row(TOWNS,town)
     # Local names replace the inherited shopfront as a whole, including its pictogram.
     if isinstance(town,dict) and town.get("trades") and "rooms" not in town and rule.get("rooms"):
@@ -1558,15 +1558,17 @@ def city(size=None,height=None,seed=0,wet=False,snow=False,square=False,blocks=N
     changes,settlement = json.dumps(blocks or {}),json.dumps(rule)
     models = tuple(q for q in models if json.dumps(q[0]) in changes+settlement)
     # The survey has room for all who may drive. Each frame leaves out who does not.
-    traffic,said = 1,(state or {}).get("wheels")
+    said = traffic if traffic is not None else (state or {}).get("wheels")
+    own = bool(rule) and (rule.get("flow") or rule.get("trams")) and not rule.get("grid")
+    traffic,share = 1,None
     if said is not None:
         if said<0: raise ValueError("Use traffic=0 or a positive traffic density")
-        traffic = int(np.ceil(said))
-    elif state and state["years"]>=0 and rule and (rule.get("flow") or rule.get("trams")) and not rule.get("grid"): traffic = state["traffic"]
+        traffic,share = (said,1) if own else (int(np.ceil(said)),said/max(1,np.ceil(said)))
+    elif state and state["years"]>=0 and own: traffic = state["traffic"]
     size = size or rule.get("size",120 if town is not None else 720)
     town = once(survey,size,height or rule.get("height",190),seed,traffic,wet or rule.get("wet",False),snow,square,
                 changes,settlement,ground,models)
-    return town.cut(lens,int((state or {}).get("hour",19)))
+    return town.cut(lens,int((state or {}).get("hour",19)),share)
 
 
 def grow(size,s,seed,floor):
@@ -2702,12 +2704,13 @@ class Survey:
         """How it was looked at so far stays in this process."""
         return {**self.__dict__,"towns":{},"cuts":{},"shone":{}}
 
-    def cut(self,lens,hour):
+    def cut(self,lens,hour,share=None):
         """The town as this lens sees it. Only what it asks something new of is drawn, so going back costs nothing."""
-        if (lens,hour) in self.cuts: return self.cuts[lens,hour]
+        if (lens,hour,share) in self.cuts: return self.cuts[lens,hour,share]
         keys = tuple(look(lens,hour) for look,*_ in self.jobs)
         mesh = self.towns.get(keys) or kept(self.towns,keys,self.drawn(keys),4)
         mesh = copy(mesh)
+        mesh.share = share                       # of those who may drive, as somebody said it
         if hour not in self.shone:
             lit = [row for rows in every(partial(beside,hour=hour),self.windows) for row in rows]
             self.shone[hour] = np.concatenate((self.glows,np.reshape(lit,(-1,4,4))))
@@ -2723,7 +2726,7 @@ class Survey:
                 if mesh.roots:
                     q = np.asarray(mesh.roots)
                     mesh.wild.append(("ivy",tree(dict(kind="vine",height=3,branching=54)),q[:,:3],turns([0,0,1],q[:,3]*6.28),q[:,4],q[:,3]*24))
-        return kept(self.cuts,(lens,hour),mesh,8)
+        return kept(self.cuts,(lens,hour,share),mesh,8)
 
     def drawn(self,keys):
         parts = [copy(part) for part in every(built,[(draw,key,dice,lot,self.models,self.weather) for key,(_,draw,dice,lot) in zip(keys,self.jobs)])]

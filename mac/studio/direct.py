@@ -739,7 +739,7 @@ class Stage:
             else:
                 one = dict(zip(self.meshes,self.scene.objects))[key]
                 ground = one.mesh,tuple(one.position-pos),tuple(one.transform.ravel()),getattr(one,"studio_primitive",(None,))[0]=="terrain"
-                if hasattr(one.mesh,"at") and self.view is getattr(self,"outlook",None):
+                if hasattr(one.mesh,"at") and hasattr(one.mesh,"positions") and self.view is getattr(self,"outlook",None):
                     centre = landing(*ground)+pos
                     extent = size or row(TOWNS,town).get("size",720 if town is None else 120)
                     a = np.arange(12)*np.pi/6
@@ -752,11 +752,11 @@ class Stage:
         pixels = getattr(self,"pixels",1080)
         lens = view(getattr(self,"lenses",{}),name or len(self.meshes),np.subtract(eye,pos),self.view.fov,pixels)
         self.aimed = self.view
-        change = {k:v for k,v in dict(bustle=bustle,people=people,traffic=traffic,wet=wet,snow=snow).items() if v is not None}
+        change = {k:v for k,v in dict(bustle=bustle,people=people,wet=wet,snow=snow).items() if v is not None}
         if isinstance(town,dict) and "years" in town: change["years"] = town["years"]
         self.local.update(change)
         state = self._resolve() if change else self.world()
-        mesh = city(size,height,seed,wet,snow,square,blocks,town,ground,
+        mesh = city(size,height,seed,traffic,wet,snow,square,blocks,town,ground,
                     self._wares() if town or blocks else (),lens,state)
         if mesh.land: one.mesh = self.meshes[key] = mesh.land
         host = self.add(mesh,pos=pos,name=name,tag=tag)
@@ -870,7 +870,7 @@ class Script:
             self.data["cuts"] = [{"at": at, "view": "camera"} for some in found for at in some if 0 < at < end]
 
     def __reduce__(self):
-        return opened, (self.build.__globals__["__file__"], self.text, self.data, {k: v for k, v in self.sites.items() if k in ("route","settled")})
+        return opened, (self.build.__globals__["__file__"], self.text, self.data, {k: v for k, v in self.sites.items() if k in ("route","legs","settled","paths")})
 
     @staticmethod
     def shader(module):
@@ -967,17 +967,25 @@ class Script:
                         if sample.flight:
                             eyes.extend(map(tuple,[*sample.flight[0]["via"],sample.flight[0]["to"]]))
                             break
-                    self.sites["route"] = tuple(p for i,p in enumerate(eyes) if not i or p!=eyes[i-1])
+                    starts = [cut["at"] for cut in self.data.get("cuts",())] if not sample.flight else []
+                    when = np.linspace(0,stage.duration,2+int(stage.duration*2))
+                    first = {int(np.searchsorted(when,at)) for at in starts}
+                    keep = [i for i,p in enumerate(eyes) if not i or i in first or p!=eyes[i-1]]
+                    self.sites["route"] = tuple(eyes[i] for i in keep)
+                    self.sites["legs"] = tuple(k for k,i in enumerate(keep) if i and i in first)
                 if not still and "settled" not in self.sites and any(hasattr(m,"grove") and any(m.plants) for m in stage.meshes.values()):
                     # What stands in one place all through the shot, whichever frame is drawn first.
                     from .grow import places
-                    casts = []
+                    casts,paths = [],{name:[] for name,o in zip(stage.meshes,stage.scene.objects) if hasattr(o.mesh,"grove")}
                     for t in (0,.3*stage.duration,.62*stage.duration,stage.duration):
                         sample = Stage(t,stage.duration)
                         sample.lenses,sample.pixels,sample.scene.still = {**stage.lenses,"still":True},stage.pixels,True
                         self.build(sample,t)
                         casts.append({(name,row.tobytes()) for name,o in zip(sample.meshes,sample.scene.objects) for row in places(o)})
+                        for name,o in zip(sample.meshes,sample.scene.objects):
+                            if name in paths: paths[name].append((tuple(sample.view.eye),places(o)))
                     self.sites["settled"] = set.intersection(*casts)
+                    self.sites["paths"] = {name:path for name,path in paths.items() if len(path)==4 and any(not np.array_equal(path[0][1],q[1]) for q in path)}
                 if not self.data.get("cuts"): stage.scene.plant_eyes = self.sites.get("route")
                 if not still and hasattr(stage.scene,"drivers"):
                     from .traffic import reserve

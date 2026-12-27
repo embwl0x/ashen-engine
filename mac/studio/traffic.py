@@ -584,7 +584,7 @@ def pavement(scene,host,t,name,seed,eye,fov,pixels=1080):
 def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
     mesh = host.mesh
     state = getattr(scene,"world",{})
-    share,guests,wheels,hour = state.get("people",1),state.get("guests",1),state.get("wheels"),state.get("hour",19)
+    share,guests,wheels,hour = state.get("people",1),state.get("guests",1),mesh.share,state.get("hour",19)
     lens = (np.asarray(eye)-host.position)@host.transform
     for i,(pieces,speed,paths,riders,rule) in enumerate(mesh.tracks):
         at,angle,pitch,ids,there = [],[],[],[],[]
@@ -593,7 +593,7 @@ def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
             if lane:
                 own,die = lane
                 life = stir(mesh.pavement,hour,share,guests)[own].sum()/max(1e-9,2*busiest(mesh.pavement)[own].sum())
-                there.extend(die<((life if speed else 1) if wheels is None else wheels/max(1,np.ceil(wheels)))*(full(hour,rule["hours"][0],(rule["hours"][1]-rule["hours"][0])%24 or 24)>0 if "hours" in rule else 1))
+                there.extend(die<((life if speed else 1) if wheels is None else wheels)*(full(hour,rule["hours"][0],(rule["hours"][1]-rule["hours"][0])%24 or 24)>0 if "hours" in rule else 1))
             else: there.extend(np.ones(len(start),bool))
             along = (start+t*speed)%length[-1]
             for crossing,other,pace,gap in waits:
@@ -668,8 +668,7 @@ def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
         drawn(scene,f"{name}.parked",name,kinds,np.arange(len(p))%len(kinds),p@host.transform.T+host.position,host.transform@turns([0,0,1],.13*np.sin(p[:,1])),
               np.tile(pigment("#6d6652"),(len(p),1)),np.arange(len(p)),np.zeros(len(p)),eye,fov,traced=daylight)
     for car,east,way,fixed,start,paint,turn in mesh.lanes:
-        state = getattr(scene,"world",{})
-        density = state.get("traffic",1)/max(1,np.ceil(state.get("wheels") or 1))
+        density = getattr(scene,"world",{}).get("traffic",1) if mesh.share is None else mesh.share
         if not lost and density<1:
             keep = (np.arange(len(start))*.618034+.37)%1<density
             if not keep.any(): continue

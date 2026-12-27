@@ -103,12 +103,12 @@ class Land(Figure):
     sandy = False
     bare = clear = None              # the land before a town was cut into it, and what that keeps free of plants
 
-    def grove(self,route,plots=()):
+    def grove(self,route,plots=(),legs=()):
         """The groups of copies of each kind of plant, the forest first."""
         from .grow import plant
         # A tree stays where it was before the town came, and grass stands on the ground as it is now.
         def fills(kind): return plant(kind["plant"] if isinstance(kind,dict) and "plant" in kind else kind,seed=self.seed).rule[2].get("fill")
-        return several([(once,grove,self if self.bare and fills(kind) else self.bare or self,i,route,self.clear,plots) if kind else (list,)
+        return several([(once,grove,self if self.bare and fills(kind) else self.bare or self,i,route,self.clear,plots,legs) if kind else (list,)
                         for i,kind in enumerate(self.plants)])
 
     def view(self,eye,pixels,fov):
@@ -158,7 +158,7 @@ class Land(Figure):
 
 
 @lasting
-def grove(land,index,route,clear=None,plots=()):
+def grove(land,index,route,clear=None,plots=(),legs=()):
     """The plants of one kind round a flight, as groups of copies: single ones near it, and further off whole stands."""
     from .grow import plant, debris
     from .swarm import Swarm, turns
@@ -179,11 +179,13 @@ def grove(land,index,route,clear=None,plots=()):
     n = max(1,int(4*(span/pitch)**2))
     for k in range(max(1,int(np.ceil(np.log2(h*(23 if not index or h>1.8 and "body" not in spec else 45 if spec.get("fill") else 7)/pitch))))):
         radius = span*2**k
-        stations = [route[0]]
-        for a,b in zip(route,route[1:]):
-            steps = int(np.ceil(np.linalg.norm(b-a)/radius))
-            if steps+len(stations)>ROOM: raise ValueError("Split the route at a cut or lower density to fit the survey")
-            stations.extend(np.linspace(a,b,1+steps)[1:])
+        stations = []
+        for leg in np.split(route,legs):
+            stations.append(leg[0])
+            for a,b in zip(leg,leg[1:]):
+                steps = int(np.ceil(np.linalg.norm(b-a)/radius))
+                if steps+len(stations)>ROOM: raise ValueError("Split the route at a cut or lower density to fit the survey")
+                stations.extend(np.linspace(a,b,1+steps)[1:])
         stations = np.asarray(stations)
         stations = stations[abs(land.at(*stations[:,:2].T)["height"]-stations[:,2])<radius*3]
         if not len(stations): continue

@@ -331,7 +331,7 @@ def pose(data, time, *, weather=False):
     local = {}
     for item in out["objects"].values():
         if item["shape"]!="city": continue
-        local.update({k:item[k] for k in ("wet","snow","people","bustle","traffic") if k in item})
+        local.update({k:item[k] for k in ("wet","snow","people","bustle") if k in item})
         if isinstance(town:=item.get("town"),dict) and "years" in town: local["years"] = town["years"]
     if value is not None or local or "season" in out or {"time","like","wind"} & out["light"].keys():
         out["state"] = world(value,out["light"],out.get("season"),time,data.get("tracks"),local)
@@ -506,7 +506,7 @@ class Shot:
                 from .urban import city, tower, terrain
                 make,fields = (tower,("height","width","depth","style","color","sign","stack")) if item["shape"]=="building" else (city,CITY)
                 try:
-                    opts = {k:item[k] for k in ("seed",*fields) if k in item and k not in ("people","bustle","traffic")}
+                    opts = {k:item[k] for k in ("seed",*fields) if k in item and k not in ("people","bustle")}
                     town = item.get("town")
                     camera = data["camera"]
                     eye = rotate(*item.get("rotation",())).T @ np.subtract(camera["eye"],item.get("position",[0]*3))
