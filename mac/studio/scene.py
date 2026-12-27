@@ -803,7 +803,7 @@ class Shot:
                 if "glow" in item: look = replace(look,emission=item["glow"])
             elif item["shape"]=="land":
                 look = materials.get(item.get("material"))
-                if not look or not look.matter: look = Surface(made="rock",roughness=.7)
+                if not look or not look.matter: look = Surface(made=mesh.made,roughness=.7)
             else:
                 look = materials[item["material"]]
             if item["shape"] == "place":

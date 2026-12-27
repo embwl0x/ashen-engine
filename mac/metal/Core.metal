@@ -3739,7 +3739,9 @@ inline float joint(float3 p) {
     return .5f*(sqrt(second)-sqrt(first)) + .05f*(1.f-smoothstep(0.f,.3f,sqrt(third)-sqrt(first)));
 }
 inline Matter outcrop(Matter m, float3 p, float span, float3 dye, float area, float radius, float up) {
-    float soil = saturate(radius-1.f);
+    // Bare ground has no tufts or hay to mottle it, and keeps an even colour.
+    float grows = radius>3.f ? .15f : 1.f;
+    float soil = saturate(radius-(radius>3.f ? 4.f : 1.f));
     float3 x = dfdx(p), y = dfdy(p);
     float3 strata = float3(p.xy,p.z+.17f*p.x-.07f*p.y);
     float fold = bed(strata*float3(.001f,.001f,.004f),span*.004f);
@@ -3773,16 +3775,18 @@ inline Matter outcrop(Matter m, float3 p, float span, float3 dye, float area, fl
     // Snow lies or it does not. What was a haze between the two is how likely it is.
     float torn = ragged(float3(strata.xy,strata.z*1.8f),span);
     snow = smoothstep(.36f,.64f,snow+.62f*torn*smoothstep(0.f,.3f,snow));
-    float stain = .86f+.42f*fold+.35f*band+.27f*seam+.47f*grit.x+.3f*torn*(1.f-soil);
+    float stain = .86f+(.42f*fold+.35f*band+.27f*seam+.47f*grit.x+.3f*torn*(1.f-soil))*mix(1.f,grows,soil);
     float face = max(.14f,1.f+.51f*flakes+.76f*shelf-.65f*split);
     float turf = bed(p*7.f,span*7.f)+bed(p*39.f,span*39.f);
     float hay = bed(p*.067f,span*.067f)+bed(p*.016f,span*.016f);
-    float field = max(.18f,.98f+.81f*flakes+.71f*turf+.53f*hay);
+    float field = max(.18f,.98f+(.81f*flakes+.71f*turf+.53f*hay)*grows);
     m.rough = mix(m.rough,.86f+.12f*turf,soil);
     m.color = mix(dye*max(.19f,stain)*mix(face,field,soil)*(.32f+2.7f*m.color),
                   float3(.72f,.82f,.99f)*(.85f+.38f*seam+.22f*band+.19f*grit.x),snow);
     m.slope = mix(m.slope+float2(dot(x,g),dot(y,g))*.58f+clamp(slope(relief),-span,span),
                   slope(turf)*.009f+slope(flakes)*.065f,soil)*(1.f-.78f*snow);
+    // Wind draws bare sand into ripples.
+    if (grows<1.f) m.slope += slope(.011f*sin(14.f*dot(p.xy,float2(.9f,.43f))+7.f*bed(p*.8f,span*.8f))*fades(span*3.f))*soil*(1.f-snow);
     return m;
 }
 

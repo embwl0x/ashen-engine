@@ -26,7 +26,7 @@ LANDS = {k:BASE|v for k,v in {
     "plain":dict(scale=2100,reach=20000,relief=5,rough=.12,ice=0,frost=.03,snow=4000,trees=-1,forest=False,grass="#8f9150"),
     "valley":dict(scale=2300,reach=30000,relief=640,ice=.5,snow=4000,trees=520,forms=[dict(TROUGH,radius=1500)]),
     "desert":dict(scale=1500,reach=20000,relief=16,rough=.1,ice=0,frost=0,rain=0,wind=1,snow=9000,trees=-1,forest=False,spacing=170,
-                  rock="#c9985f",grass="#d3a56c",underfoot=[]),
+                  rock="#c9985f",grass="#d3a56c",underfoot=[],made="sand"),
     "canyon":dict(scale=1300,reach=16000,relief=190,step=38,rain=.5,wind=.6,ice=0,snow=9000,trees=-1,forest=False,underfoot=[GRAVEL],
                   rock="#b5653f",grass="#c08a5c",forms=[dict(path=[[420,-9000],[-160,-700],[0,0],[190,620],[-330,1700],[260,9000]],radius=330,
                   height=-330,bend=.4,profile=[[0,1],[.22,.97],[.36,.62],[.6,.5],[.72,.14],[1,0]])]),
@@ -501,10 +501,12 @@ def survey(key,seed,n,center,heights,picture):
     tint = pigment(r["rock"])+(pigment(r["grass"])-pigment(r["rock"]))*soil[...,None]
     tint += (pigment(r["wood"])-tint)*wood[...,None]
     tint *= np.maximum(.17,.85-.46*bank+.28*bend+.27*fault*soil)[...,None]
-    paint = np.column_stack((tint.reshape(-1,3),wet.ravel()*.39,3+cold.ravel(),-33-soil.ravel())).astype("f4")
+    # Where it never rains nothing greens the soil. The ground says so with three more.
+    paint = np.column_stack((tint.reshape(-1,3),wet.ravel()*.39,3+cold.ravel(),-33-soil.ravel()-3*(r["rain"]<=0))).astype("f4")
     mesh = Land(xyz(x,y,z).reshape(-1,3),normal.reshape(-1,3),paint,indices(len(z),len(z)))
     mesh.route,mesh.detail,mesh.trail,mesh.bottom = tuple(map(tuple,r.get("route",()))),n/266,r.get("trail"),None
     mesh.rough,mesh.grain = r["rough"],span[n+1]
+    mesh.made = r.get("made","rock")
     if bottom is not None:
         # At a crossing both skins share the same edge. Omit the empty cells on the other side.
         bottom[[0,-1],:] = z[[0,-1],:]

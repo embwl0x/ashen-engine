@@ -304,12 +304,12 @@ class Stage:
         Give fn(x,y) on arrays or picture for height. Ask land.at(x,y) for height, top (the water where there is any), slope, normal, soil, dampness and flow."""
         from .land import land
         if not self.sky and not self.climate: self.light(time=10)
-        made = fields.pop("made","rock")
+        made = fields.pop("made",None)
         mesh = land(kind,**fields)
         if self.view is self.opening and not self.scene.objects:
             self.camera(*mesh.outlook)
             self.outlook = self.view
-        self.add(mesh,name=name,made=made,roughness=.7)
+        self.add(mesh,name=name,made=made or mesh.made,roughness=.7)
         if mesh.sea is not None: self.scene.reflection_z = mesh.sea
         for one in mesh.falls: self.volume("falls",**one)
         return mesh
