@@ -201,7 +201,7 @@ class Rig:
             long = getattr(m, AROUND[move]) if isinstance(AROUND[move], str) else AROUND[move]; rounds = max(1, round(1.6/long)) if move in ("flap", "fly", "hop") else 1; long *= rounds; first = np.ceil(4/long)*long; times = np.linspace(0, long, max(3, int(np.ceil(long*RATE))+1)); do = [{"move": move}]; at = first+times
         elif move == "idle": long = 8.; times = np.linspace(0, long, int(long*RATE)+1); do = (); at = times
         else: long = ONCE[move]; do = [{"move": move, "from": .1, "to": long-.3}]; times = at = np.linspace(0, long, int(np.ceil(long*RATE))+1)
-        return float(long), times, (do, at, [float(np.sin(np.pi*t/long)**2)**.5 if move == "idle" else 0. for t in at])
+        return float(long), times, (do, at, partial(waking, long) if move == "idle" else 0.)
 
     def play(self, clip, times, P, R):
         M, L = self.locals(P, R); times = times.astype("f4")
@@ -217,11 +217,16 @@ class Rig:
         return out
 
 
+def waking(long, t):
+    """How much a body that only stands is alive at a time: not at all at the ends of its clip, which meet."""
+    return float(abs(np.sin(np.pi*t/long)))
+
+
 def stands(s, loose, joints, t, do=(), life=0., pose=None, heading=None, stay=True):
-    """Every bone at a time as a turn and a place. A clip that will be played over and over stays on the spot."""
-    late = None
-    if len(loose) and (do or isinstance(pose, list)): late, _, R, T = s.trailing(t, do, pose, life, heading); late = late[1]
-    else: R, T = s.standing(t, do, pose, life, heading)
+    """Every bone at a time as a turn and a place. A clip that will be played over and over stays on the spot. `life` may be a function of time."""
+    late = None; now = life(t) if callable(life) else life
+    if len(loose) and (do or isinstance(pose, list)): late, _, R, T = s.trailing(t, do, pose, now, heading); late = late[1]
+    else: R, T = s.standing(t, do, pose, now, heading)
     went = np.array([*getattr(s.mover, "went", np.zeros(3))[:2], 0.])*stay; own = np.arange(len(R)); R, T = R.copy(), T-went
     if len(loose):
         Q, q = R[loose], T[loose]
@@ -235,7 +240,7 @@ def stands(s, loose, joints, t, do=(), life=0., pose=None, heading=None, stay=Tr
 
 def course(s, loose, joints, pose, run):
     """Every bone at each time of a move. The times of one move share most of their work, so it stays in one hand."""
-    do, times, lives = run; return tuple(np.stack(v) for v in zip(*[stands(s, loose, joints, t, do, life, pose) for t, life in zip(times, lives)]))
+    do, times, life = run; return tuple(np.stack(v) for v in zip(*[stands(s, loose, joints, t, do, life, pose) for t in times]))
 
 
 def shares(w):
@@ -447,15 +452,19 @@ class Out:
                 self.say(f"{key} is a place from a picture. It comes along as it stands at the start.")
                 if shot.places[key].reading.get("flow"): self.say(f"The light that runs along the streaks of {key} is Ashen's own.")
             else:
-                mesh, m = still(seen[k].mesh), seen[k].material; look = m, id(mesh) if hasattr(mesh, "paint") or m.transmission else None
-                if hasattr(mesh, "surface"):
-                    parts = [(mesh.positions, mesh.normals, mesh.surface, mesh.corners, None, None)]
-                    piece = small(stage, fewer(parts, self.asked or (FULL if shape == "person" else WANT)), key)
-                else:
-                    if look not in looks: looks[look] = self.shown(mesh, m, key if shape == "picture" else material or key)
-                    piece = plain(mesh, looks[look]) if (id(mesh), look) not in meshes else None
-                if (id(mesh), look) not in meshes: meshes[id(mesh), look] = stage.put(key, self.panel(mesh, piece, key) if shape == "picture" else [piece])
-                stage.nodes[node].mesh = meshes[id(mesh), look]; self.whole += sum(len(q.f) for q in stage.meshes[meshes[id(mesh), look]][1])
+                parts, many = belongings(shot, key, first, seen, k, grow[0]); code = tuple((id(one.mesh), one.material, None if way is None else way.tobytes()) for one, way in parts)
+                if code not in meshes:
+                    pieces, shells = [], []
+                    for one, way in parts:
+                        mesh, m = lying(still(one.mesh), way), one.material; name = key if one is seen[k] else f"{key}_{getattr(one, 'part', None) or 'part'}"; look = m, id(one.mesh) if hasattr(mesh, "paint") or m.transmission else None
+                        if hasattr(mesh, "surface"): shells.append((mesh.positions, mesh.normals, mesh.surface, mesh.corners, None, None)); continue
+                        if look not in looks: looks[look] = self.shown(mesh, m, name if one is not seen[k] or shape == "picture" else material or key)
+                        piece = plain(mesh, looks[look]); pieces += self.panel(mesh, piece, name) if hasattr(mesh, "paint") and hasattr(mesh, "wrap") else [piece]
+                    if shells: pieces.insert(0, small(stage, fewer(shells, self.asked or (FULL if shape == "person" else WANT)), key))
+                    meshes[code] = stage.put(key, pieces)
+                stage.nodes[node].mesh = meshes[code]; self.whole += sum(len(q.f) for q in stage.meshes[meshes[code]][1])
+                if many: self.say(f"Around {key} Ashen sets {many:,} smaller things in many copies, such as plants, lamps, cars or people. They stay here.")
+                if shape == "car" and np.ptp(move, axis=0).max() > .01: self.say(f"The wheels of {key} turn as it drives only in Ashen.")
                 if shape == "picture" and Path(item["picture"]).suffix.lower() in MOVIES: self.say(f"{key} plays a movie. It keeps the picture it starts with.")
                 if any(q.get("glow", 0) != item.get("glow", 0) for q in there): self.say(f"The glow of {key} changes during the scene. It keeps how it starts.")
                 if shape in ("person", "measured"): self.say(f"{key} is a person Ashen draws anew for every picture. It comes along as it stands at the start. A sculpture made with --start person has bones and walks.")
@@ -505,6 +514,36 @@ class Out:
             p = np.asarray(mesh.positions, float); f = mesh.corners.reshape(-1, 3) if hasattr(mesh, "corners") else np.arange(len(p)).reshape(-1, 3); full = facing(p, f); area = np.linalg.norm(full, axis=1).sum()/2; _, one, at = np.unique(np.round(p/max(np.abs(p).max(), 1e-9)*1e5), axis=0, return_index=True, return_inverse=True); a, b, many, _ = edges(at.reshape(-1)[f], len(one)); p_ = p[one]; rim = np.linalg.norm(p_[a]-p_[b], axis=1)[many == 1].sum()
             sheet = rim**2 > area; thick = float(m.thickness or (.006 if sheet else max(1e-3, abs(np.einsum("ij,ij", p[f[:, 0]], full))/3/max(area, 1e-9)))); color = np.maximum(color, 1e-3)**min(1., thick/.1); thick *= not sheet      # water and ground have no inside
         return self.stage.look(name, (*color, 1.), float(m.roughness*(1-.9*m.reflection)), float(m.metallic), tuple(glow), clear=float(m.transmission), thick=thick, tint=tuple(tint))
+
+
+def belongings(shot, key, first, seen, k, grow):
+    """All that is drawn for a thing, such as a building with its signs or a car with its glass and wheels, each with how it lies in the
+    frame of the thing, or None where it is that frame. Then how many more there are in swarms of many copies."""
+    from .ways import frames
+    R, T = frames(shot.data, key, first); item = first["objects"][key]; own = seen[k]; which = int(getattr(own, "rows", (0,))[0]) if hasattr(own, "records") else 0      # copies are cut as finely as they are seen, and this one is there with all its parts
+    turn = R[which] @ (rotate(*item.get("rotation", ()))*np.asarray(grow, float)); at = R[which] @ np.asarray(item.get("position", (0, 0, 0)), float)+T[which]; parts, many = [], 0
+    for one in (own, *seen[len(first["objects"]):]):
+        name = str(getattr(one, "owner", None))
+        if one is not own and name != key:
+            if name.startswith(key+".") and name not in first["objects"]: many += len(getattr(one, "records", (0,)))
+            continue
+        rows = getattr(one, "records", None); row = 0
+        if rows is not None and one is not own:
+            ids = getattr(one, "ids", None); row = which
+            if item["shape"] == "car":
+                if which not in ids: continue
+                row = int(np.flatnonzero(ids == which)[0])
+            elif ids is not None or hasattr(one, "who") or len(rows) != len(R): many += len(rows); continue
+        if ".steam" in (getattr(one, "known_as", None) or ""): many += 1; continue
+        place = np.c_[one.transform, one.position] if rows is None else rows[row, :12].reshape(3, 4).astype(float)
+        way = np.linalg.solve(turn, np.c_[place[:, :3], place[:, 3]-at]); parts.append((one, None if np.abs(way-np.eye(3, 4)).max() < 1e-4 else way.round(6)))
+    return parts, many
+
+
+def lying(mesh, way):
+    """A mesh turned and shifted within the frame of what it belongs to."""
+    if way is None: return mesh
+    out = copy(mesh); out.positions = (mesh.positions @ way[:, :3].T+way[:, 3]).astype("f4"); out.normals = unit(mesh.normals @ np.linalg.inv(way[:, :3])).astype("f4"); return out
 
 
 def gathered(shot, key, first, seen):

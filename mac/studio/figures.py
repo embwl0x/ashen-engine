@@ -392,9 +392,11 @@ def advance(source, change=None, kind=None, height=None, way="cli", near=None):
     patience = 30 if way == "mcp" else 600
     if path.is_dir() or not fresh and (HOME/source/"reading.json").is_file() and "around" in said(HOME/source/"reading.json"):
         if sys.platform == "linux": raise Problem("picture", "A figure from several pictures needs a Mac, which finds the figure in each picture by itself. Here bring in one picture at a time")
-        from .sides import advance
-        here = HOME/slug(path.resolve().name, "figure") if path.is_dir() else HOME/source
-        with alone(local(here), patience): mended(here); return advance(source, change, height, way, ask, near=near)
+        from .sides import advance, called
+        while True:
+            name = called(path) if path.is_dir() else source
+            with alone(local(HOME/name), patience):
+                if not path.is_dir() or name == called(path): mended(HOME/name); return advance(source, name, change, height, way, ask, near=near)      # another folder of that name may have come first
     if fresh and not path.is_file(): raise Problem("picture", f"No picture at {source}")
     from . import places                                              # a whole scene becomes a place, one plain figure a figure
     whole = im = None

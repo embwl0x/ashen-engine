@@ -61,7 +61,9 @@ class Skeleton:
 
     def bare(self):
         """The bones without the body on them, which is all a move needs and little to hand to another process."""
-        s = Skeleton(); s.__dict__.update({k: v for k, v in self.__dict__.items() if k in ("limbs", "height", "named", "up", "order", "start", "stance", "palms")}); return s
+        s = Skeleton(); s.__dict__.update({k: v for k, v in self.__dict__.items() if k in ("limbs", "height", "named", "up", "order", "start", "stance", "palms")})
+        if getattr(self, "drape", None): s.drape = copy(self.drape); s.drape.s, s.drape.runs = s, {}      # what hangs of it moves with it
+        return s
 
     def __getstate__(self):
         """What it finds out as it moves stays here: it is soon made again, and it may grow while it is being packed."""
@@ -137,7 +139,7 @@ class Skeleton:
         """How far whatever hangs loose lags behind each bone, for short, middling and long things, and the air each bone feels.
         A thing swings on its bone like a weight on a spring, and only a change of pace shows. `wind` blows in the figure's own
         frame, in metres a second. `carry` tells where a scene that moves the figure has it at any time, as a turn and a place."""
-        key = json.dumps([do, pose, life]), heading, carry; seen = self.__dict__.setdefault("_seen", {}).setdefault(key, {}); n = int(np.floor(t*60)); f = t*60-n
+        carry = carry if carry and carry.moves else None; key = json.dumps([do, pose, life]), heading, carry; seen = self.__dict__.setdefault("_seen", {}).setdefault(key, {}); n = int(np.floor(t*60)); f = t*60-n
         w = np.c_[SWINGS*f, np.zeros(3)]+np.c_[np.zeros(3), SWINGS*(1-f)]; v = np.r_[DRAG*f, 0]+np.r_[0, DRAG*(1-f)]      # the newest sample comes first, and gains as t nears it
 
         def placed(k):

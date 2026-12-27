@@ -5,6 +5,7 @@
 The names say which side each picture shows, such as `front.jpg`, `right-90.jpg` or `back_left_135.png`. Ashen works out
 the rest, says which side it has not seen and hands over the words to have that picture drawn."""
 from hashlib import sha256
+from itertools import chain, count, islice
 import json
 from pathlib import Path
 import re
@@ -144,7 +145,7 @@ def load(here, reading, tell=lambda *a: None):
 
 def swapped(here):
     """The figure and the one before it change places. The file that names the coats goes first and comes last."""
-    old = here/"before"; old.mkdir(exist_ok=True); names = lambda at: [p.name for p in (at/"worn.npz", at/"overlay.npz", at/"lean.npz", at/"fit.json", *sorted(at.glob("coat-*.png"))) if p.is_file()]; mine, theirs = names(here), names(old); aside = here/"aside"; aside.mkdir(exist_ok=True)
+    old = here/"before"; old.mkdir(exist_ok=True); names = lambda at: [p.name for p in (at/"worn.npz", at/"overlay.npz", at/"lean.npz", at/"fit.json", at/"overlay.png", *sorted(at.glob("coat-*.png"))) if p.is_file()]; mine, theirs = names(here), names(old); aside = here/"aside"; aside.mkdir(exist_ok=True)
     for n in mine: (here/n).replace(aside/n)
     for n in reversed(theirs): (old/n).replace(here/n)
     for n in mine: (aside/n).replace(old/n)
@@ -154,7 +155,8 @@ def swapped(here):
 def fitted(here, name, figure, say):
     """How well it lies over its pictures, what is off, and whether it was better before."""
     if not (here/"overlay.npz").is_file(): return {}
-    file, page = here/"fit.json", here/"overlay.png"; now = said(file) if file.is_file() and page.is_file() else None
+    file, page = here/"fit.json", here/"overlay.png"; now = said(file) if file.is_file() else None
+    if now and not page.is_file(): laid = overlay.Laid(here, name, figure); laid.last = laid.drawn(sorted({q["picture"] for q in now["found"]})) if now["found"] else {}; put(page, laid.page(now["found"]))      # one kept before its page was kept with it
     if now is None:
         laid = overlay.Laid(here, name, figure)
         shades, even, glow = laid.relit(), laid.lit(), laid.rimmed()
@@ -235,13 +237,23 @@ def beside(name, figure, here, moves):
     return page
 
 
-def advance(source, change=None, height=None, way="cli", ask=None, tell=lambda *a: None, near=None):
+def known(name):
+    """What is written down of a figure from several pictures, with its paths as they are now."""
+    from .figures import HOME
+    file = HOME/name/"reading.json"; return moved(said(file), INSIDE, HERE) if file.is_file() else None
+
+
+def called(path):
+    """The name of the figure of a folder: the one it has, or the first that is free. Another folder of the same name keeps its own."""
+    from .figures import HOME
+    whole = str(path.resolve()); base = slug(path.resolve().name, "figure"); names = [*islice(chain((base, f"{base[:33]}-around"), (f"{base[:30]}-around-{i}" for i in count(2))), 3+sum(1 for _ in HOME.glob("*/reading.json")))]; has = {n: known(n) for n in names}
+    return next((n for n in names if has[n] and "around" in has[n] and has[n].get("from") == whole), None) or next(n for n in names if has[n] is None)
+
+
+def advance(source, name, change=None, height=None, way="cli", ask=None, tell=lambda *a: None, near=None):
     """Take a folder of pictures, or the figure made of it, one step further."""
     from .figures import HOME
-    path = Path(source).expanduser(); fresh = path.is_dir(); name = slug(path.resolve().name, "figure") if fresh else source; here = local(HOME/name); file = here/"reading.json"; say = lambda **q: ask("bring", picture=name, **q)
-    known = lambda: moved(said(file), INSIDE, HERE) if file.is_file() else None; reading = known()
-    if fresh and (reading is None or "around" not in reading or reading.get("from") != str(path.resolve())):
-        if reading is not None: name = f"{name[:33]}-around"; here = local(HOME/name); file = here/"reading.json"; reading = known()
+    path = Path(source).expanduser(); fresh = path.is_dir(); here = local(HOME/name); file = here/"reading.json"; say = lambda **q: ask("bring", picture=name, **q); reading = known(name)
     if not fresh and reading and Path(reading.get("from", "")).is_dir(): path = Path(reading["from"]); fresh = bool(pictures_in(path))      # by its name, with what has come into its folder since
     if link := next((p for p in (here/"around", here/"over") if p.is_symlink()), None): raise Problem("figure", f"{link} is a link, and Ashen writes its own pictures there. Put a real folder in its place")
     if fresh:
@@ -250,7 +262,7 @@ def advance(source, change=None, height=None, way="cli", ask=None, tell=lambda *
         names = {re.sub(r"[^A-Za-z0-9_.-]+", "-", p.stem)+".jpg": p for p in files}; (here/"around").mkdir(parents=True, exist_ok=True)
         def bring_in(n):
             p, to = names[n], here/"around"/n
-            if to.is_file() and to.stat().st_mtime >= p.stat().st_mtime: return
+            if reading and to.is_file() and to.stat().st_mtime >= p.stat().st_mtime: return
             try: im = opened(p).convert("RGBA")
             except Exception: raise Problem("picture", f"{p.name} is damaged, or not a picture Ashen can read. Put a PNG, JPEG or WebP in its place, or take it out of the folder") from None
             im = Image.alpha_composite(Image.new("RGBA", im.size, "black"), im).convert("RGB"); im.thumbnail((2048, 2048), Image.LANCZOS); put(to, im, quality=96, subsampling=0)
