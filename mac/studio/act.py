@@ -322,6 +322,11 @@ def sewn(key,style,color):
     return dye,w["height"],tailor(w,b,1,0 if opts.get("_close") else 1,BONES)
 
 
+def ways(p):
+    """How every joint is turned, and the ground, which is not."""
+    return np.concatenate((p.frames,np.eye(3)[None]))
+
+
 def costume(key,style,color):
     """Gives draw(), which puts the clothes on a body as it stands, where the eyes are in the head, and what cloth needs to fall."""
     from .cast.cut import neckline, seen
@@ -355,7 +360,7 @@ def costume(key,style,color):
     limb = np.where(bone<0,b.weights.argmax(1)[-1-bone],bone)
     def carry(p,some=slice(None)):
         """Where joints and skin take the stitches of a pose."""
-        spin = np.concatenate((p.frames,np.eye(3)[None],(b.skin@p.frames.reshape(-1,9)).reshape(-1,3,3)[::-1])).astype("f4")[bone[some]]
+        spin = np.concatenate((ways(p),(b.skin@p.frames.reshape(-1,9)).reshape(-1,3,3)[::-1])).astype("f4")[bone[some]]
         at = np.concatenate((list(p.joints.values()),[[0,0,0]],p.points[::-1]))[bone[some]]
         return np.einsum("ijk,ik->ij",spin,offset[some])+at,np.einsum("ijk,ik->ij",spin,n0[some])
     layers = [trimmed(parts,v,WEAVE)[::2] for parts in layered(panels)]
@@ -379,7 +384,7 @@ def costume(key,style,color):
         n[:len(ids)] = p.normals[ids]
         for (own,lie),at,off in zip(layers,drawn,settled(past,tick,key,style,color) if past and panels else ()):
             film = at[:len(off)]
-            pos[at],n[at] = (q[0] for q in lie((pos[film]+np.einsum("ijk,ik->ij",p.frames[limb[own[:len(off)]]],off))[None],n[None,film]))
+            pos[at],n[at] = (q[0] for q in lie((pos[film]+np.einsum("ijk,ik->ij",ways(p)[limb[own[:len(off)]]],off))[None],n[None,film]))
         close(pos[None],n[None])
         start = back[int(place[4])]
         pos[start:start+len(delta)] += delta@R.T*(.01*place[3])
@@ -448,6 +453,10 @@ def hung(past,k,key,style,color):
     b,(_,_,(v,panels,crown,carry,limb,layers)) = once(player,key),once(costume,key,style,color)
     # Somebody who comes later or leaves sooner stands as he was first or last seen.
     known = [i for i,q in enumerate(seen) if q]
+    if not known:
+        # He may be there at no key of this stretch, or only between two.
+        found = (glimpse(shown,None if shown.together else who,i) for step in (1,1/8,1/32) for i in sorted(np.arange(0,last+step,step),key=lambda i:abs(i-first)))
+        seen,known = [next(q[who] for q in found if who in q)]*len(seen),range(len(seen))
     seen = [seen[min(known,key=lambda j:abs(i-j))] for i in range(len(seen))]
     if k>=0:
         name = hashlib.sha256(repr((CODE,HERE,WEAVE,key,style,first-early,end<last)).encode())
@@ -473,7 +482,7 @@ def hung(past,k,key,style,color):
         off = np.empty(film.shape,"f4")
         for i,x in enumerate(film):
             p = stood(first+i)
-            off[i] = np.einsum("ikj,ik->ij",p.frames[limb[ids]],x-carry(p,ids)[0])
+            off[i] = np.einsum("ikj,ik->ij",ways(p)[limb[ids]],x-carry(p,ids)[0])
         size.append(abs(off).max()/32767)
         kept[f"layer{n}"] = np.rint(off/size[-1]).astype("i2")
     clay.keep(clay.held(name),dict(kept,size=np.array(size)))

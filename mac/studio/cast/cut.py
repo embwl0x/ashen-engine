@@ -97,7 +97,7 @@ def tailor(w,b,j,head,names):
     from ..head import cut as traced, face
     from ..hair import comb
     # Legs first, what hangs open over what is closed, and a scarf at the end. The rest goes on in the order it is listed.
-    def when(g): return 0 if "legs" in g else 3 if "wound" in g or g.get("folds") else 1 if "length" in g and g.get("opening",0)<2.5 else 2
+    def when(g): return 0 if "legs" in g else 1+(g.get("opening",0)>=2.5) if "length" in g else 3 if "wound" in g or g.get("folds") else 2
     hoods = [g for g in w["wear"] if "hood" in g and "length" not in g]
     wear,skin = [dict(g,_layer=i) for i,g in enumerate(sorted((g for g in w["wear"] if g not in hoods),key=when))],w["skin"]
     m = dict(human.MEASURES,male=w["male"],build=w["build"],waist=w["waist"],
@@ -195,7 +195,7 @@ def tailor(w,b,j,head,names):
     if not sleeve: show |= core&(z>shoulder-5*scale)
     # An open jacket covers no chest, and a closed top slides up over the belly when the arms go up.
     covered = any(q.get("top",140)>=135 and q.get("opening",0)<2.5 for q in tops)
-    belly = core&(z>waist-8*scale)&(z<(waist+16*scale if covered else np.inf))
+    belly = core&(z>waist-8*scale)&(z<(max(waist+16*scale,top+(8-min(q["length"] for q in tops))*scale) if covered else np.inf))
     show |= belly
     show[b.ring] = True
     under = belly*covered*.5*scale
@@ -409,7 +409,8 @@ def tailor(w,b,j,head,names):
         # The holes for the arms end a little below the armpit, where the skin between arm and chest looks down.
         pit = points[(abs(abs(points[:,0])-joint)<6*scale)&(z>shoulder-22*scale)&(z<shoulder)&(b.normals[:,2]<-.6),2]
         low = np.median(pit)-(1.6+.5*q.get("ease",1.05)+1.5*bare)*scale
-        hem = top-q["length"]*scale
+        # However short it is, a hand's breadth is left below the armpits.
+        hem = min(top-q["length"]*scale,low-8*scale)
         torso = core|(leg&(z>hip-20*scale))
         # The line the sleeves are set into dips under the arm.
         rise = .3*(shoulder-low)

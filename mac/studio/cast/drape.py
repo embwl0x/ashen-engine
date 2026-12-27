@@ -224,6 +224,11 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,res
             (last,now),touch,speed = state
             wide = wide[pick]
             state = spread(wide,np.stack((now-(now-last)*(every/used),now))),touch[:,wide.argmax(1).A1],speed
+        if state:
+            # The head is there only when it is close, so what a stretch before touched may be gone, or new.
+            last,touch,speed = state
+            here = near[:,pick]
+            state = last,np.where((here<0)|(touch<0),here,touch).astype("i4"),speed
         film,state = fall(pieces,lines,home[:,at(pick)],mat,(body,ring,near[:,pick]),every,plan,pace,air,floor,over,state,onto)
         wide,used = back,every
     film = film[:keys]
@@ -239,7 +244,7 @@ OFF = .05
 def beneath(rest,up,reach):
     """The neighbours of each point of a surface, on the same side of it: the nearest one each way, so that whatever
     slides over it finds a way on, also where pieces lie double."""
-    d,i = cKDTree(rest).query(rest,min(48,len(rest)),distance_upper_bound=reach,workers=hands())
+    d,i = cKDTree(rest).query(rest,1+np.arange(min(48,len(rest))),distance_upper_bound=reach,workers=hands())
     d,i = d[:,:(d<reach).sum(1).max()],i[:,:(d<reach).sum(1).max()]%len(rest)
     good = ((up[i]*up[:,None]).sum(2)>.2)&(d>.002)&(d<reach)
     side = norm(np.cross(up,np.where(abs(up[:,2:])<.8,[[0,0,1.]],[[1.,0,0]])))
@@ -420,6 +425,8 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
             near[-1][met] = start_on(r[some],u[some])+m
             skin.append((x,y,some,np.where(ring<0,-1,ring+m)))
             m += some.sum()
+        # What hangs far from anybody has nothing to touch, as if a few points of the body were all there is.
+        if not skin: skin.append((P,N,np.arange(len(rest))<9,np.full((9,8),-1)))
         body = pages(len(P),(np.pad(np.concatenate([np.stack((x[k,some],y[k,some]),1) for x,y,some,_ in skin]),((0,0),(0,0),(0,1))) for k in range(len(P))))
         skin = body,np.concatenate([q[-1] for q in skin])
         if not start:
@@ -712,6 +719,10 @@ def worn(made,wear,do,pose,life,duration,wind,t):
         else:
             R,T = np.tile(np.eye(3),(n+1,1,1)),np.zeros((n+1,3))
             home = [0,0,made.height]
+            # What has no bones stands still, and the cloth lies on it as it is.
+            some = [(np.asarray(m.positions),np.asarray(m.normals)) for m in made.meshes.values()]
+            step = 1+sum(len(q) for q,_ in some)//6000
+            skin = [np.broadcast_to(np.concatenate(q)[::step],(n+1,-(-sum(map(len,q))//step),3)) for q in zip(*some)]
         fit = ((p+np.asarray(q.get("offset",0)))*.01+home)@R[:,None].transpose(0,1,3,2)+T[:,None,None]
         mat = cloth(q)
         weft,warp = (np.linalg.norm(np.diff(flat,axis=k),axis=2)*.01 for k in (1,0))

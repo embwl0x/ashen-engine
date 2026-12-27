@@ -475,7 +475,7 @@ def posed(style,move,pace,j,head,seed,shared):
         p[a,:len(bodyids)],n[a,:len(bodyids)] = f.points[bodyids],f.normals[bodyids]
     if panels:
         # As closely woven as it is seen.
-        weave,hung = j+1,min(2,j+1)
+        weave,hung = min(3,j+1),min(2,j+1)
         deep = np.zeros(len(v),bool)
         for parts,(film,size,under) in zip(drape.layered(panels),once(folds,*own,hung)):
             film = drape.taken(parts,v,hung,weave,film*size+p[:,drape.picked(parts,v,hung)])
