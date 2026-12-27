@@ -507,7 +507,7 @@ def tailor(w,b,j,head,names):
         # Far away the hair is part of the figure. Everybody with this cut shares it and brings a dye.
         c = hair.surface[:,:3]
         if "ink" not in w["hair"]: c = np.column_stack((np.full(len(c),-4),c.mean(1),0*c[:,0]))
-        portrait(hair.positions*100,hair.corners.reshape(-1,3),c,skull,-3,n=hair.normals)
+        portrait(hair.positions*100,hair.corners.reshape(-1,3),c,skull,-3,hair.surface[:,3:5],hair.normals)
         hair = None
     swing = len(joints)
     portrait_end = size
