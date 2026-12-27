@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import json,re
 
-from .once import Agreed,hangs,shelf
+from .once import Agreed,hangs,shelf,stamp
 
 FILE = Path(__file__).with_suffix(".npz")
 
@@ -196,8 +196,14 @@ active = {2,13}
 recipes = [(DEFAULT,0,0)]+[(DEFAULT|d,0,0) for d in ROWS.values()]
 
 
-@cache
 def source(key):
+    """The patch of a piece, or of a picture as it is now."""
+    def seen(k): return tuple(map(seen,k)) if isinstance(k,tuple) else hangs(stamp,k) if isinstance(k,str) and Path(k).suffix else None
+    return _source(key,seen(key))
+
+
+@cache
+def _source(key,_):
     from .schema import Problem
     try:
         with np.load(FILE) as data: return piece(data,key)
