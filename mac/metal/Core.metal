@@ -3066,6 +3066,36 @@ inline float roadHollow(float3 q, float rut, float gutter, float level, float px
     return hollow+2.1f*(coreGrain(q*9.f)-.5f)*(1.f-smoothstep(.02f,.09f,px))-90.f*max(0.f,.9995f-level);
 }
 
+// Snow that is driven and walked on: how much of it still lies on a spot, and how high in metres.
+inline float2 trodden(float3 q, float seed, float across, bool turned, bool road, float px) {
+    float lumps = .07f*coreGrain(q*.8f)*(1.f-smoothstep(.3f,1.4f,px))+.03f*coreGrain(q*2.9f)*(1.f-smoothstep(.1f,.4f,px))+.006f*coreGrain(q*13.f)*(1.f-smoothstep(.02f,.09f,px));
+    float pitch = max(.01f,seed*128.f);
+    float2 grid = abs((fract(q.xy/pitch+(turned ? 0.f : .5f))-.5f)*pitch);
+    if (road) {
+        // No two cars keep the same line, so each wheel has a few ruts beside each other with a ridge between.
+        float a = seed<0.f ? abs(seed*across) : min(grid.x,grid.y), still = 1.f, ridge = 0.f;
+        for (int k=0;k<3;++k) {
+            float b = a+.55f*(coreGrain(q*.045f+17.f*float(k))-.5f)+.06f*(coreGrain(q*.9f+5.f*float(k))-.5f);
+            float d = abs((seed<0.f ? abs(b+.5f*seed) : abs(fract(b/3.8f)-.5f)*3.8f)-.81f);
+            // The first line is driven all night. The others are a car or two, half snowed under again.
+            float worn = k ? .75f*smoothstep(.42f,.6f,coreGrain(q*.08f+29.f*float(k))) : .8f+.35f*coreGrain(q*.6f);
+            still *= 1.f-min(1.f,worn)*(1.f-smoothstep(.03f,.2f+px,d+.09f*(coreGrain(q*5.f)-.5f)));
+            ridge = max(ridge,exp(-90.f*(d-.21f)*(d-.21f)));
+        }
+        return float2(still,.06f*still+.03f*ridge*still+lumps*(.3f+.7f*still));
+    }
+    float path = smoothstep(.36f,.62f,coreGrain(q*.23f+3.f)), feet = 0.f;
+    for (int k=0;k<3;++k) {
+        float2 u = (q.xy+float2(.31f,.17f)*float(k))/.43f, id = floor(u), at = (fract(u)-.5f)*.43f;
+        float die = cityDie(id+31.f*float(k)), turn = (seed>0.f && grid.y<grid.x ? 1.5707963f : 0.f)+.7f*(fract(die*7.f)-.5f);
+        at += .07f*(float2(fract(die*13.f),fract(die*29.f))-.5f);
+        at = float2(cos(turn)*at.x+sin(turn)*at.y,cos(turn)*at.y-sin(turn)*at.x)/float2(.05f+px,.14f+px);
+        feet = max(feet,step(fract(die*5.f),.06f+.6f*path)*(1.f-smoothstep(.5f,1.2f,length(at))));
+    }
+    feet *= 1.f-smoothstep(.05f,.2f,px);
+    return float2(1.f-.5f*path-.2f*feet,.03f*(1.f-feet)*(1.f-.4f*path)+lumps);
+}
+
 WHOLE inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n, float3 v,
                         thread float3 &base, thread float3 &aglow, thread float &rough, thread float &crease,
                         thread float3 &coat) {
@@ -3249,7 +3279,7 @@ WHOLE inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n
             coat.y = max(pool,film*(.55f+.9f*stones));
             coat.z = 1.f+saturate(much/coreCoat(1.f,nv))*coat.y;
         }
-        if (snow) base = mix(base,float3(.59f,.62f,.66f),smoothstep(.51f,.89f,.50f*patch+.18f*grain+.38f*smoothstep(.12f,.76f,abs(track-.81f))+.48f*step(7.45f,a)));
+        if (snow && view.climate.w<=0.f) base = mix(base,float3(.59f,.62f,.66f),smoothstep(.51f,.89f,.50f*patch+.18f*grain+.38f*smoothstep(.12f,.76f,abs(track-.81f))+.48f*step(7.45f,a)));
         float2 pool = float2(a-6.7f,b-pitch/3.f);
         float lamp = exp(-dot(pool,pool)*.027f);
         // Film lights the street from its lamps and windows. Only the unlit pass paints pools under them.
@@ -4162,19 +4192,30 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             base = mix(base*(1.f-.38f*ruin),float3(.057f,.124f,.019f)*(.24f+1.47f*grit),vine*ruin);
             topcoat *= 1.f-ruin;
         }
-        if (part==0 && view.climate.w>0.f) {
-            float a = min(abs(q.x),abs(q.y));
-            float trail = abs(abs(fract(a/3.8f)-.5f)*3.8f-.81f);
-            float cover = smoothstep(.18f,.64f,trail+.34f*patch+.15f*grit)*view.climate.w;
-            base = mix(base,float3(.72f,.77f,.87f)*(.68f+.43f*grit),cover);
-            roughness = mix(roughness,.76f,cover);
+        const bool ground_ = part<2 || (part==6 && n.z>.7f);
+        if (ground_ && view.climate.w>0.f) {
+            // What is pressed goes grey and wet and lets the stone through. A slope in it catches the lamp beside it.
+            float2 lies = trodden(q,in.finish.x,in.finish.y,in.masonry&64,part==0,footprint);
+            float cover = saturate(view.climate.w*1.6f), fresh = smoothstep(.2f,.9f,lies.x);
+            float3 slush = mix(base,float3(.33f,.35f,.38f)*(.7f+.5f*grit),.35f+.4f*patch);
+            // Between the wheels it is grey with what they throw. What lamps leave out keeps the blue of the night sky.
+            float3 white = float3(.66f,.75f,.88f)*(.93f+.1f*grit)*(part==0 ? .72f+.28f*smoothstep(.35f,.7f,patch+.2f*grit) : 1.f);
+            base = mix(base,mix(slush,white,fresh),cover);
+            aglow += base*cityNight(view)*cover*float3(.012f,.026f,.062f);
+            roughness = mix(roughness,mix(.45f,.85f,fresh),cover);
             in.reflection *= 1.f-cover;
-            aglow += cover*.09f;
+            const float e = max(.015f,.6f*footprint);
+            float2 rise = float2(trodden(q+float3(e,0,0),in.finish.x,in.finish.y,in.masonry&64,part==0,footprint).y,
+                                 trodden(q+float3(0,e,0),in.finish.x,in.finish.y,in.masonry&64,part==0,footprint).y)-lies.y;
+            rise *= cover*(1.f-smoothstep(.06f,.3f,footprint))/e;
+            rise *= min(1.f,.45f/max(1e-6f,length(rise)));       // snow does not stand steeper
+            n = reliefNormal(n,px,py,float2(dot(rise,dfdx(q.xy)),dot(rise,dfdy(q.xy))));
+            n = normalize(n+v*max(0.f,.02f-dot(n,v)));      // a slope that faces away is hidden behind its own edge
         }
-        if (part!=0 && part!=15) {
+        if (!ground_ && part!=15) {
             float wet = view.climate.z*saturate(n.z+.15f);
-            if (part!=1 && (part!=6 || n.z<.7f)) roughness = mix(roughness,.19f,wet);
-            base = mix(base*(1.f-(part==1 || (part>=4 && part<=6) ? 0.f : .28f)*wet),float3(.75f,.81f,.91f),view.climate.w*smoothstep(.29f,.82f,n.z+.26f*patch));
+            roughness = mix(roughness,.19f,wet);
+            base = mix(base*(1.f-(part>=4 && part<=6 ? 0.f : .28f)*wet),float3(.75f,.81f,.91f),view.climate.w*smoothstep(.29f,.82f,n.z+.26f*patch));
         }
     }
 #endif
@@ -5064,13 +5105,21 @@ inline bool fine(array<texture2d<half>,9> way, int k, float2 at, Seen s, constan
 }
 
 // How the nearest thing goes that is finer than the points of a look, for each tile of 16 pixels. Any one look may miss it.
+// Beside that how much light from all around lies here in each look, to tell a flash from what is only chance.
 kernel void coreStrand(array<texture2d<half>,9> way [[texture(9)]], texture2d<float,access::write> out [[texture(1)]],
+                       array<texture2d<float>,9> soft [[texture(20)]], texture2d_array<float,access::write> level [[texture(2)]],
                        constant int2 &span [[buffer(0)]], constant CoreView &v [[buffer(1)]], constant float4 *offset [[buffer(2)]],
                        uint2 tile [[thread_position_in_grid]]) {
     const float2 size = v.viewportAndFlags.xy;
     Seen best = {0,0,0};
     for (int l=0;l<span.y;++l) {
         const int k = (span.x+l)%span.y;
+        float sum = 0;
+        for (int y=-6;y<10;++y) for (int x=-6;x<10;++x) {
+            const float c = dot(soft[k].read(uint2(clamp(float2(tile*16)+12.f*float2(x,y)+2.f,0.f,size-1.f))).rgb,float3(.3f,.5f,.2f));
+            sum += c/(1.f+c);
+        }
+        level.write(sum/256.f+.01f,tile,k);
         for (int y=0;y<16;++y) for (int x=0;x<16;++x) {
             const float2 at = float2(tile*16)+float2(x,y)+.5f+offset[k].xy;
             if (any(at-offset[k].xy>=size)) continue;
@@ -5086,6 +5135,7 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
                        texture2d<float> reach [[texture(18)]],
                        texture2d<float,access::write> out [[texture(19)]],
                        array<texture2d<float>,9> soft [[texture(20)]], texture2d<float> strands [[texture(29)]],
+                       texture2d_array<float> level [[texture(30)]],
                        constant int2 &span [[buffer(0)]], constant CoreView &v [[buffer(1)]],
                        constant float4 *offset [[buffer(2)]], uint2 p [[thread_position_in_grid]]) {
     const float2 size = v.viewportAndFlags.xy, here = float2(p)+.5f;
@@ -5160,6 +5210,15 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
     Track line, wall;
     if (wire) line = follow(way,strand,passes,now,looks,offset,sky,size), wall = follow(way,ground,beside,now,looks,offset,sky,size);
 
+    // A flash or a lamp that goes out stays in its own frame.
+    float even[9];
+    constexpr sampler across(filter::linear);
+    const float lies = level.sample(across,here/16.f/float2(level.get_width(),level.get_height()),uint(now)).r;
+    for (int k=0;k<looks;++k) {
+        const float g = lies/level.sample(across,here/16.f/float2(level.get_width(),level.get_height()),uint(k)).r;
+        even[k] = smoothstep(3.5f,2.5f,max(g,1.f/g));
+    }
+
     const int count = looks*clamp(int(ceil(max(9.f,2.f*longest)/float(looks))),1,8);
     float3 sum = 0;
     for (int i=0;i<count;++i) {
@@ -5209,21 +5268,20 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
                 float2 at;
                 if (!meets(way,k,now,t[c],here,time,pupil,.55f,near,offset,sky,size,v,l,s,at)) continue;
                 // A shadow that has moved on must not come along either: a surface keeps to what is lit round this point of it now.
-                // Light from all around has no such edges and every look sees other rays of it, so there only a flash is held back.
-                float3 low = 1e9f, high = -1, dim = 1e9f, bright = 0;
+                // Light from all around has no such edges and every look sees other rays of it.
+                float3 low = 1e9f, high = -1;
                 for (int j=0;j<5;++j) {
                     const float2 q = clamp(there-offset[now].xy+float2(j==1 ? 1 : j==2 ? -1 : 0,j==3 ? 1 : j==4 ? -1 : 0),0.f,size-1.f);
                     const half4 m = way[now].read(uint2(q));
                     if (m.w!=s.name || abs(abs(float(m.z))-s.near)>.12f*s.near) continue;
-                    const float3 all = float3(image[now].read(uint2(q)).rgb), round = min(all,soft[now].read(uint2(q)).rgb), beside = all-round;
+                    const float3 all = float3(image[now].read(uint2(q)).rgb), beside = all-min(all,soft[now].read(uint2(q)).rgb);
                     low = min(low,beside); high = max(high,beside);
-                    dim = min(dim,round); bright = max(bright,round);
                 }
                 if (high.r<0.f) continue;
                 near = s.near;
-                const uint2 q = uint2(at-offset[k].xy);
+                const uint2 q = uint2(at-offset[k].xy), spot = uint2(clamp(there-offset[now].xy,0.f,size-1.f));
                 const float3 all = float3(image[k].read(q).rgb), round = min(all,soft[k].read(q).rgb);
-                found = clamp(all-round,low*.92f,high*1.08f+.002f)+clamp(round,dim*.1f,bright*10.f+.1f);
+                found = clamp(all-round,low*.92f,high*1.08f+.002f)+mix(min(float3(image[now].read(spot).rgb),soft[now].read(spot).rgb),round,even[k]);
             }
         }
         sum += found;

@@ -100,7 +100,7 @@ ACTIONS = {
               "near":{"anyOf":[{"type":"string"},number(0,36000)],"description":"Look closer: a shot by name, or a second of the film."},
               "wait":{**number(0,3600),"description":"Seconds to wait for it before answering. It goes on drawing either way."},
               "stop":{"type":"boolean","description":"Stop drawing. Finished pieces are kept."}}),
-    "watch": ("Watch any movie from start to end. Answers with one picture of the whole film and a list of what a person would notice: jumps, black or still stretches, sound that clips or misses its mark.",
+    "watch": ("Watch any movie from start to end. Answers with one picture of the whole film and a list of what a person would notice: jumps, flicker, black or still stretches, sound that clips or misses its mark.",
               {"movie":{"type":"string","description":"A take ID, a film by name, or on the command line the path of a movie."},
                "near":{"anyOf":[{"type":"string","pattern":SECOND},number(0,36000)],"description":"A second of the movie to look at closely, such as 35.9, nine frames in a row."}}),
     "score": ("Score a previous movie by take ID without redrawing. Existing sound is mixed unless replace_audio=true.",

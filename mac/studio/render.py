@@ -352,11 +352,16 @@ class Drawing(Work):
             self.weather[scene.surface_time] = (rain if state["temperature"]>0 else 0,
                 min(1,float(np.linalg.norm(state["wind"]))/9),state["snow"],state["wet"],roofs/(1+roofs))
         has_nature = hasattr(scene,"_nature") or bool(rain or state.get("snow") or state.get("wet"))
-        if not self.refine and not growing and not has_nature:
+        lands = [i for i,o in enumerate(scene.objects) if hasattr(o.mesh,"grove")]
+        if not self.refine and not growing and not has_nature and not lands:
             return scene, camera
         objects = scene.objects
         scene = copy(scene)
         scene.objects = list(objects)
+        for i in lands:
+            o = scene.objects[i] = copy(objects[i])
+            eye = np.linalg.solve(o.transform,camera.eye-o.position)
+            o.mesh = o.mesh.view(eye,self.plan["internal"][1],camera.fov)
         if has_nature:
             from .nature import seen as nature_seen
             nature_seen(scene, camera)

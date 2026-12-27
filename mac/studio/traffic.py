@@ -109,17 +109,39 @@ def wheel(scene,i,kind,metres,path):
     return car
 
 
+def beams(scene,kinds,at,turn):
+    """The two bars of light of each car, white ahead and red behind. They are lamps of the street, so a dry road shows
+    them, water does not, and whoever walks in front of a car is lit by it."""
+    from .urban import dusk
+    if not len(at) or not (night:=dusk(scene)): return
+    long = np.where(np.asarray(kinds)==2,6.02,2.37)
+    rows = np.zeros((len(at),2,4,4))
+    for k,(sign,high,wide,color,aim,cone) in enumerate(((1,.64,.62,(26,22,16),(0,1,-.07),46),(-1,.8,.66,(1.5,.03,.01),(0,-1,-.6),150))):
+        for j,e in enumerate((-1,1)):
+            rows[:,k,j,:3] = at+(turn@np.stack((np.full(len(at),e*wide),sign*(long+.1),np.full(len(at),high)),1)[:,:,None])[:,:,0]
+        rows[:,k,0,3] = .07
+        rows[:,k,2] = [*(night*np.array(color)),0]
+        rows[:,k,3,:3] = turn@norm(np.array(aim,float))
+        rows[:,k,3,3] = np.cos(np.radians(cone)/2)
+    scene.glows = [*getattr(scene,"glows",()),*rows.reshape(-1,4,4)]
+
+
 def reserve(scene):
     if getattr(scene,"world",{}).get("years",0)<0: return
+    solar = getattr(scene,"daylight",0)
     for car,_ in scene.drivers:
         rows = car.records[:,:12].reshape(-1,3,4)
         at = rows[:,:,3].copy()
+        if solar:
+            beams(scene,car.records[:,32],at,rows[:,:,:3])
+            continue
         at[:,2] += .01
         beam = Swarm(POOL,at,rows[:,:,:3],light=True,data=car.records[:,32],tag=car.material.tag)
         beam.records[:,30] = -20
         beam.owner = "headlights"
         scene.objects.append(beam)
     # Keep the lane clear for the whole shot, including the approach to a turn.
+    dark = set()
     for town in getattr(scene,"towns",{}).values():
         roads = [[],[]]
         for _,path in scene.drivers:
@@ -129,7 +151,7 @@ def reserve(scene):
                 if len(a)>1:
                     a = a[:-1][abs(np.diff(a))<=abs(np.diff(p[:,1-axis]))]
                 roads[axis].extend(a)
-        for i,fixed,east in town.traffic:
+        for i,fixed,east,lit in town.traffic:
             keep = np.ones(len(fixed),bool)
             for axis,a in enumerate(roads):
                 if a:
@@ -137,8 +159,10 @@ def reserve(scene):
                     held = values[(abs(values[:,None]-a)<2.45).any(1)]
                     keep &= (east!=axis)|~np.isin(fixed,held)
             if not keep.all():
-                for j in (i,i+1):
+                for j in (i,i+1)[:1 if solar else 2]:
                     scene.objects[j] = scene.objects[j].subset(keep)
+                dark.update(lit+2*k+j for k in np.flatnonzero(~keep) for j in (0,1))
+    if solar and dark: scene.glows = [row for k,row in enumerate(scene.glows) if k not in dark]
 
 
 _quad = np.float32([[-2,-10,0],[2,-10,0],[2,16,0],[-2,-10,0],[2,16,0],[-2,16,0]])
@@ -367,11 +391,12 @@ def ride(scene,host,t,name,town,daylight):
         cars.owner, cars.known_as = name, f"{name}.cars{car}"
         scene.objects.append(cars)
         if lost: continue
-        town.traffic.append((len(scene.objects)-1,fixed,east))
-        # Pools are light only. The reflected view already sees the headlamps.
-        # A wet road is dark and throws most of it on, away from the car.
-        soaked = host.mesh.wet and not getattr(scene,"world",{}).get("snow")
-        beam = Swarm(POOL,at,turn,light=True,ids=ids,color="#a6a6a6" if soaked else "#ffffff",
+        town.traffic.append((len(scene.objects)-1,fixed,east,len(getattr(scene,"glows",()))))
+        if daylight:
+            beams(scene,np.full(len(at),car),at,turn)
+            continue
+        # Without the sky's own light there are no lamps in the street either. Lay their pools on the road.
+        beam = Swarm(POOL,at,turn,light=True,ids=ids,
                      data=car,tag=host.material.tag)
         beam.records[:,30] = -20
         beam.owner, beam.known_as = name, f"{name}.lights{car}"
