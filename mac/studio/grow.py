@@ -56,11 +56,14 @@ KINDS = {
     "pine":tree(16,.016,.22,47,"#536f39",.015,.48,.088,angle=78,sprays=4,forks=8,spacing=.42,**SPIRE),
     "willow":tree(10,.043,.51,18,"#667638",.022,.33,.19,angle=61,droop=.37,leaf="blade",whorl=3,spacing=.64,twig=dict(hang=.47,width=.18),sprays=26,forks=22),
     "dead":tree(8,.04,.43,12,"#796555",.01,.26,.17,leaf="none",litter=0),
-    "bush":tree(1.3,.028,.69,18,"#658030",.046,.024,.18,sprays=3,spacing=.44,litter=0),
+    "bush":tree(1.3,.017,.62,7,"#658030",.04,.12,.2,angle=[66,58,50],sprays=6,forks=11,spacing=.44,litter=0,
+                stem=dict(count=8,angle=[4,58],length=[1,.94,.8],vary=.18,scatter=.05,bend=.16,wander=.05,sides=7,steps=12,taper=[1,.8,.55,.3,.04]),
+                limb=dict(length=[.4,.55,.45,.2],radius=.009,light=.35,crown=True),twig=dict(light=.5)),
     "coral":tree(1,.088,.63,14,"#f56c50",.04,.11,.24,leaf="none",bark="#f56c50",litter=0,twig=dict(radius=.028)),
-    "palm":dict(evergreen=1,height=9,trunk=.024,spread=.42,branching=19,droop=.32,color="#568435",leaf_size=.093,
-        leaf="blade",bark="#8c704c",spacing=.31,litter=96,levels=[dict(length=.86,bend=.17,taper=[1.3,.82,.85],steps=32),
-        dict(at=1,reach=True,angle=43,gravity=1.25,taper=.06,organ="leaf",pairs=51,width=.14)]),
+    "palm":dict(evergreen=1,height=11,trunk=.0125,spread=.38,branching=24,droop=.32,color="#5f8436",leaf_size=.066,
+        leaf="blade",bark="#8d7f6b",spacing=.42,litter=60,levels=[dict(length=.8,bend=.17,taper=[1.9,1.12,1,.95,.9,.86,.8],steps=32,sides=12),
+        dict(at=1,length=[.27,.38,.42,.42,.38],angle=[12,38,62,84,112],gravity=.46,vary=.1,radius=.0034,taper=.1,steps=10,sides=4,
+             organ="leaf",pairs=62,width=.085)]),
     "fern":dict(footprint=.26,height=.65,trunk=.005,spread=1.1,branching=13,droop=.46,color="#679b35",leaf_size=.148,
         leaf="blade",spacing=.63,bark="#778337",levels=[dict(angle=33,gravity=.58,organ="leaf",pairs=33,width=.108)]),
     "flowers":dict(footprint=.088,height=.51,trunk=.007,spread=.44,branching=13,droop=.12,color="#ffb753",leaf_size=.095,
@@ -241,6 +244,20 @@ def grown(rule):
             f = np.tile(f,(len(p),1,1))
             f[:,:,1] += 2*np.arange(len(p))[:,None]
         add(q,n[:,None]+level.get("fold",.38)*norm(q-(p+.39*a)[:,None]),tint,[0,1,2,1,3,2],f,to)
+
+    def feathers(path,size,tint,shape,level):
+        """Fronds from afar: two sheets that hang from the stem and follow its arch."""
+        q = path[:,np.unique(np.r_[0:path.shape[1]-1:2,path.shape[1]-1])]
+        t = np.linspace(0,1,q.shape[1])
+        wing = norm(np.cross(np.gradient(q,axis=1),up))*size*1.05
+        q = np.stack((q-wing-up*size*.62,q,q+wing-up*size*.62),2)
+        n = np.stack((up-.8*norm(wing),np.broadcast_to(up,wing.shape),up+.8*norm(wing)),2)
+        widths = OUTLINES.get(shape if isinstance(shape,str) else "blade",OUTLINES["blade"])[0]
+        code = sum(int(w)<<(3*i) for i,w in enumerate(widths))+(round(3*np.clip(level.get("through",.55),0,1))<<15)+(1<<17)
+        f = np.stack(np.broadcast_arrays(np.array([-1.,0,1]),t[:,None],code/16777216),2).reshape(-1,3)
+        i = np.arange((len(t)-1)*3)
+        i = i[i%3<2]
+        add(q.reshape(len(q),-1,3),n,tint,np.stack((i,i+1,i+3,i+1,i+4,i+3),1),np.tile(f,(len(q),1,1)),far)
 
     def body(p,b,r,paint,rise=1):
         w = b.get("cut",16)
@@ -435,9 +452,32 @@ def grown(rule):
                 drawn = 2 if leafy or organ=="needle" else 1
                 width = size*(1.45 if leafy else min(2.3,np.sqrt(shoots*whorl)*.33) if shoots else .82)
                 # From near, the card of a shoot shows its leaves or needles. Fronds stay a soft edge.
-                cards(p[k],arm[k]+norm(arm[k])*size,wing[k]*width,dye[k],organ,level,drawn,far)
+                if pairs: feathers(path[k],size,dye[k],organ,level)
+                else: cards(p[k],arm[k]+norm(arm[k])*size,wing[k]*width,dye[k],organ,level,drawn,far)
                 if pairs and np.any(radius): fine.append(wood.pop())
-                if shoots:
+                if shoots and organ!="needle":
+                    # Clumps all round a rounded crown, each facing out from it, so light and outline are those of the tree.
+                    q = tip[k]
+                    low,high = np.percentile(q,[6,95],axis=0)
+                    mid,wide = (low+high)*.5,(high-low)*.5+.02
+                    m_ = np.arange(26)
+                    z = 1-(2*m_+1)/26
+                    way = np.sqrt(1-z*z)[:,None]*radial(m_*2.39996)+up*z[:,None]
+                    away = (q-mid)/wide
+                    own = (norm(away)@way.T).argmax(1)
+                    w = ((away**2).sum(1)**1.5+.02)*(own==m_[:,None])
+                    w = w[w.sum(1)>0]/w.sum(1)[w.sum(1)>0][:,None]
+                    centre = w@q
+                    face = norm(norm((centre-mid)/wide/wide)*[1,1,.6]+.001*up)
+                    across = norm(np.cross(up,face))
+                    rise = np.cross(face,across)
+                    breadth = (wide[0]+wide[1])*.5
+                    arm = rise*1.5*np.hypot(wide[2]*rise[:,2:],breadth*np.hypot(rise[:,:1],rise[:,1:2]))
+                    # No two clumps are alike, and those below leave the trunk to be seen.
+                    size_ = np.random.default_rng(seed+7).uniform(.62,1.12,(len(centre),1))*np.clip(1+.7*face[:,2:],.5,1)
+                    arm = arm*size_
+                    cards(centre-(.5+.12*np.minimum(0,face[:,2:]))*arm,arm,across*.76*breadth*size_,w@dye[k]*(1+.22*face[:,2:]),organ,level,drawn,distant)
+                elif shoots:
                     # Each fan spans the shoots in one height band, including their overhang.
                     bunches = np.array_split(k[np.argsort(tip[k,2])],max(1,round(len(k)**.34)))
                     centre = np.array([tip[b].mean(0) for b in bunches])
@@ -1434,7 +1474,8 @@ def seen(scene, camera, aspect, height):
             if far or distant:
                 gather = np.clip(np.floor((dots-32)/7)/8,0,1) if distant else 1
                 # A lone tree has every leaf of its own from where one is a few dots long. Among many, cards do for longer.
-                near = (dots*spec.get("leaf_size",.03)-2)/.7 if o.count==1 and distant and not spec.get("evergreen") else (dots-430)/60 if distant else (dots-6)/5
+                size = spec.get("leaf_size",.03)
+                near = (dots*size-2)/.7 if o.count==1 and distant and not spec.get("evergreen") else (dots*max(.015,size)-6.4)/.9 if distant else (dots-6)/5
                 unfold = np.clip(np.floor(near)/10,0,1)
                 r[:,29] = 2*np.floor((gather*max(0,distant-6)+unfold*(far+min(6,distant)))*.5)
                 r[:,35] = distant+2*np.ceil((far*gather**2+wood*(gather==1)+fine*unfold**2)*.5)

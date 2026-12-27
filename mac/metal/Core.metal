@@ -525,9 +525,10 @@ inline float3 blade(float3 f) {
     float x = f.x, y = f.y;
     if (depth==3) y -= 2.f*floor(y*.5f+.1f);
     if (depth==1) {
-        float edge = .88f-.48f*y*y+.13f*sin(21.f*y+3.f*x)+.09f*sin(39.f*y-4.f*x);
-        float holes = sin(35.f*x+21.f*y+3.f*sin(13.f*y))*sin(54.f*y-13.f*x+3.f*sin(9.f*x));
-        return float3(x,y,edge-abs(x)+.37f*holes);
+        // A frond: leaflets off both sides of its stem, leaning to the tip and parting toward their ends.
+        float off = abs(x), row = 27.f*y-5.5f*off+(x<0.f ? .5f : 0.f), pick = fract(floor(row)*.618f);
+        float reach = min(1.f,.35f+5.f*y)*(1.f-.93f*y*y*y)*(.8f+.2f*pick);
+        return float3((fract(row)-.5f)*2.f,off,max(min(reach-off,.56f-.34f*off-abs(fract(row)-.5f)),.035f-off));
     }
     if (depth==2 && (code&32767)==9947) {
         // A bough of needles, told by their widths. Twigs stand off its wood on both sides, leaning to the tip, and each
@@ -3803,8 +3804,9 @@ inline float joint(float3 p) {
 }
 inline Matter outcrop(Matter m, float3 p, float span, float3 dye, float area, float radius, float up) {
     // Bare ground has no tufts or hay to mottle it, and keeps an even colour.
-    float grows = radius>3.f ? .15f : 1.f;
-    float soil = saturate(radius-(radius>3.f ? 4.f : 1.f));
+    // From 1 to 2 it is how much soil lies on the rock, up to 3 how much of that is the sand of a beach.
+    float grows = radius>3.5f ? .15f : 1.f-.85f*saturate(radius-2.f);
+    float soil = saturate(radius-(radius>3.5f ? 4.f : 1.f));
     float3 x = dfdx(p), y = dfdy(p);
     float3 strata = float3(p.xy,p.z+.17f*p.x-.07f*p.y);
     float fold = bed(strata*float3(.001f,.001f,.004f),span*.004f);
@@ -3849,7 +3851,7 @@ inline Matter outcrop(Matter m, float3 p, float span, float3 dye, float area, fl
     m.slope = mix(m.slope+float2(dot(x,g),dot(y,g))*.58f+clamp(slope(relief),-span,span),
                   slope(turf)*.009f+slope(flakes)*.065f,soil)*(1.f-.78f*snow);
     // Wind draws bare sand into ripples.
-    if (grows<1.f) m.slope += slope(.011f*sin(14.f*dot(p.xy,float2(.9f,.43f))+7.f*bed(p*.8f,span*.8f))*fades(span*3.f))*soil*(1.f-snow);
+    if (grows<1.f) m.slope += (1.f-grows)*1.176f*slope(.011f*sin(14.f*dot(p.xy,float2(.9f,.43f))+7.f*bed(p*.8f,span*.8f))*fades(span*3.f))*soil*(1.f-snow);
     return m;
 }
 
@@ -3933,6 +3935,18 @@ inline Matter deposits(Matter m, float3 p, float span, float3 dye, float area, f
         m.color = mix(m.color,float3(.72f,.78f,.76f)*(.78f+grit),foam);
         m.slope += float2(dfdx(film),dfdy(film))*.0017f;
     }
+    return m;
+}
+// The skin of a stream, a lake or the sea: its waves, how much of its bed one sees and the foam where it rushes.
+inline float3 streaming(float3 p, float depth, float rush, float span, float time, float facing) {
+    float3 q = p*float3(6.f,5.f,1.3f)+float3(0.f,.69f,3.2f)*time;
+    float wave = bed(q,span*6.f)+.51f*bed(q*3.1f,span*18.f)+.34f*bed(q*8.f,span*48.f);
+    return float3(wave,exp(-4.f*max(0.f,depth)/max(.36f,facing)),smoothstep(.23f,1.15f,rush*(.85f+.84f*wave)+.38f*wave));
+}
+inline Matter streamed(Matter m, float3 dye, float3 run, float rush) {
+    m.color = mix(mix(float3(.009f,.034f,.038f),dye*(1.f+.42f*run.x),run.y),float3(.62f,.71f,.72f)*(1.f+.39f*run.x),run.z);
+    m.rough = .18f+.54f*run.z;
+    m.slope = slope(run.x)*(.011f+.024f*min(rush,1.f));
     return m;
 }
 // END MATTER
@@ -4399,20 +4413,16 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float3 here = ROW(in.recipe-32,0).z>1.f ? photograph(in.metres,in.radial) : in.metres;
     Matter rock = strata(pieces,curves,here,span,in.recipe,base,n.z,edge,climate);
     if (in.deposit.w>=5.f) {
-        float depth = in.deposit.w-6.f, rush = in.grainRadius;
-        float time = view.zenithAndTime.w;
-        float3 q = p*float3(6.f,5.f,1.3f)+float3(0,.69f,3.2f)*time;
-        float wave = bed(q,span*6.f)+.51f*bed(q*3.1f,span*18.f)+.34f*bed(q*8.f,span*48.f);
-        float foam = smoothstep(.23f,1.15f,rush*(.85f+.84f*wave)+.38f*wave);
-        float through = exp(-4.f*max(0.f,depth)/max(.36f,abs(dot(n,v))));
-        rock.color = mix(mix(float3(.009f,.034f,.038f),in.deposit.rgb*(1.f+.42f*wave),through),float3(.62f,.71f,.72f)*(1.f+.39f*wave),foam);
+        const float depth = in.deposit.w-6.f, time = view.zenithAndTime.w;
+        const float3 run = streaming(p,depth,in.grainRadius,span,time,abs(dot(n,v)));
+        const float through = run.y, foam = run.z;
+        rock = streamed(rock,in.deposit.rgb,run,in.grainRadius);
         if (in.albedo.x>0.f) {
             // Over a lip the skin parts in strands, and the falling sheet takes them on.
             float3 strand = float3(dot(in.local.xy,float2(n.y,-n.x))*7.f,time*1.7f,in.local.z*.6f);
             if (in.albedo.x > .5f+.55f*bed(strand,span*7.f)+.3f*bed(strand*3.7f,span*26.f)+.2f*coreShuffle(in.position.xy,view.shutter.z)) discard_fragment();
         }
-        rock.rough = pool ? .55f : .18f+.54f*foam;
-        rock.slope = slope(wave)*(.011f+.024f*min(rush,1.f));
+        if (pool) rock.rough = .55f;
         transmission *= (1.f-foam)*exp(-1.63f*depth);
         in.reflection *= (1.f-.81f*through)*(1.f-foam);
     } else if (in.deposit.w>1.f) {

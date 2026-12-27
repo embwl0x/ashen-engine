@@ -213,10 +213,11 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
             block[...,3] = code
         if local:
             chunk.reshape(count, -1, width)[..., -3:] = getattr(mesh,"flat",mesh.positions)[pick]
-        if code and hasattr(mesh,"damp"):
+        if code and hasattr(mesh,"surface"):
             dust = mesh.surface[pick]
-            chunk[:,6:9] *= 1-.59*dust[:,3:4]
-            chunk[:,9] -= .34*dust[:,3]
+            if hasattr(mesh,"damp"):
+                chunk[:,6:9] *= 1-.59*dust[:,3:4]
+                chunk[:,9] -= .34*dust[:,3]
             chunk[:,10:12] = dust[:,[5,4]]
             chunk[:,-3:] = dust[:,:3]
         start = end

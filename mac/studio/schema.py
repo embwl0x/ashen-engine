@@ -983,10 +983,10 @@ COVER = {**record({"on":{"type":"string"},"count":number(1,2147483647,"integer")
                    "lean":UNIT,"clumps":UNIT,"near":DISTANCE,"away":DISTANCE},"on"),
          "description":"Scatter copies on a named surface. Try count sites, slope in degrees, height in world metres. Lean 1 follows the slope. Plants mix eight forms. High on a mountain trees thin out."}
 PAIR = array({"type":"number"},2,2)
-FORM = record(dict(water={"type":"number","description":"Water level in metres from the slope before the cut. Try height=-.6 and water=-.15."},at=PAIR,path=series(PAIR,2),profile=series(PAIR,2),mix={"type":"boolean"},below={"type":"boolean","description":"Shape the underside above base."},radius=POSITIVE,height={"type":"number"},bend={"type":"number"}))
+FORM = record(dict(water={"type":"number","description":"Water level in metres from the slope before the cut. Try height=-.6 and water=-.15."},at=PAIR,path=series(PAIR,2),profile=series(PAIR,2),mix={"type":"boolean"},below={"type":"boolean","description":"Shape the underside above base."},radius=POSITIVE,height={"type":"number"},bend={"type":"number"},spurs={**POSITIVE,"description":"Ridges with valleys between them down the flanks, counted once round a peak. Try 9."}))
 LAND = either("Try alps, brook, falls or a row. Describe land brook for a stream bed in metres.",WORD,record(dict(like=WORD,
-    **dict.fromkeys("base reach scale relief angle rough rain ice frost wind trees snow sea step spacing detail rise rivers".split(),{"type":"number"}),
-    rock=HEX,grass=HEX,wood=HEX,forest=either("A plant or false",WORD,GROW,{"type":"boolean","enum":[False]}),
+    **dict.fromkeys("base reach scale relief angle rough rain ice frost wind trees snow sea step spacing detail rise rivers clear green".split(),{"type":"number"}),
+    rock=HEX,grass=HEX,wood=HEX,sand=HEX,forest=either("A plant or false",WORD,GROW,{"type":"boolean","enum":[False]}),
     forms=series(FORM),trail=TRAIL,route=series(array({"type":"number"},3,3),1),
     underfoot=series(either("A plant or a piece with plant, density, size, slope and shore.",PLANT["kind"],PIECE)),center=PAIR,picture=series(series(UNIT,2),2))))
 OBJECT = {"land":LAND,**TRANSFORM, **PLANT, "ground":GROUND, "cover":COVER, "material": {"type": "string", "pattern": ID},

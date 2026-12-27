@@ -1491,6 +1491,13 @@ void main() {
     float edge = saturate(length(fwidth(n))*.019/max(span,1e-6))+.84*(1.0-smoothstep(.01,.49,p.z));
     vec3 here = ROW(max(0,recipe-32),0).z>1. ? photograph(metres,radial) : metres;
     Matter rock = strata(pieces,curves,here,span,max(32,recipe),base,n.z,edge,climate);
+    float seaCoat = 1.0;
+    if (vFinish.z >= 5.0) {
+        vec3 run = streaming(p,vFinish.z-6.0,grainRadius,span,view.zenithAndTime.w,abs(dot(n,v)));
+        rock = streamed(rock,vLocal,run,grainRadius);
+        transmission *= (1.0-run.z)*exp(-1.63*(vFinish.z-6.0));
+        seaCoat = (1.0-.81*run.y)*(1.0-run.z);
+    } else
 #if ASHEN_LAND
     rock = outcrop(rock,metres,span,vLocal*base,vFinish.z,grainRadius,n.z);
 #else
@@ -1503,12 +1510,17 @@ void main() {
         n = seenFrom(reliefNormal(n,px,py,rock.slope),v);
     }
 #endif
+#if ASHEN_MATTER
+#define SEA_COAT seaCoat
+#else
+#define SEA_COAT 1.0
+#endif
 #if ASHEN_GROW
     data.w = 0.0;
     // ASHEN_FOLIAGE
 #endif
 #if ASHEN_NATURE
-    float natFoam = 0.0, natCrest = 0.0, natRefl = vReflection; bool natOcean = false;
+    float natFoam = 0.0, natCrest = 0.0, natRefl = vReflection*SEA_COAT; bool natOcean = false;
 #if ASHEN_CITY
     natRefl = mirrors;
 #endif
@@ -1516,7 +1528,7 @@ void main() {
                   n, base, roughness, metalness, natRefl, unlit, natFoam, natCrest, natOcean);
     pool = pool || (mirrorMode > 0.0 && natRefl > 0.0 && vLies > .5);
 #else
-    float natRefl = vReflection;
+    float natRefl = vReflection*SEA_COAT;
 #if ASHEN_CITY
     natRefl = mirrors;
 #endif
