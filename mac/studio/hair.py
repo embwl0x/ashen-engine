@@ -509,7 +509,7 @@ def comb(w,m,j):
     fringe = dice[0]<.125 and not any(k in h for k in ("part","sweep","recession","hairline","rows","bun","ponytail")) and not h.get("braid") and h["length"]>5
     own = dict(part=.4,sweep=.1,recession=-1.1) if fringe else dict(
         part=float(np.select([dice[1]<.4,dice[1]<.75],[-3.2+dice[2],2.2+dice[2]],.8*dice[2]-.4)),sweep=.35+.6*float(dice[3]),
-        recession=.35+.35*float(dice[4])+(w["male"]>.5)*old*1.5*float(dice[2]))
+        hairline=.55,recession=.45+.35*float(dice[4])+(w["male"]>.5)*old*1.5*float(dice[2]))
     h = own|h
     if "ink" not in h: h = dict(h,ink=[1,1,1],tone=[1,1,1],grey=0)     # the crowd dyes it per person
     f = hair(None,mesh,h["ink"],seed=w["seed"],j=j,trim=trim,skin=pigment(w["skin"]["color"]) if "ink" in w["hair"] else None,**{k:v for k,v in h.items() if k!="color"})
@@ -601,6 +601,8 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
             X += np.sign(X)*smooth_(-1,-7,Y)*smooth_(7,2,Z)*np.maximum(0,7-abs(X))*drop[:,:,0]
             Y += np.sign(Y)*smooth_(-10,-16,Z)*np.maximum(0,10-abs(Y))
             Y -= np.exp(-((Y+1.7)/1.5)**2-((Z-1)/2.3)**2)*smooth_(0,2,run[:,:,0])*.68
+            if not clay and sweep>.2:                             # off the face, unless it is a fringe
+                X += np.sign(X)*smooth_(-2,-6,Y)*smooth_(7.6,5.4,Z)*np.maximum(0,7-abs(X))*smooth_(0,2.5,run[:,:,0])
             if not clay: Y += .5*np.maximum(0,1.5-Y)*smooth_(-1,-9,Z)          # what is long falls behind the jaw
             path = xyz(X,Y,Z)+o
             path += coil*(root[:,None]+out[:,None]*run-path)
