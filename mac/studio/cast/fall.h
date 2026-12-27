@@ -91,10 +91,9 @@ CALL fall(SHEET) {
         stay=film[tick[2][0]+i]+(film[tick[2][1]+i]-film[tick[2][0]+i])*u;
         q+=(stay-q)*((tick[2][2]+(tick[2][3]-tick[2][2])*u)*.001f);
     }
-    // It follows what it is worn on, the head on its own, which a raised shoulder comes close to, and what lies
-    // under that, for clothes are soft and may swing open.
-    for (int side=0;side<3;++side) {
-        int own=side ? (2+side)*n+i : i, s=at[own], close=s;
+    // It follows what it is worn on, and the head on its own, which a raised shoulder comes close to.
+    for (int side=0;side<2;++side) {
+        int own=3*side*n+i, s=at[own], close=s;
         if (s<0) continue;
         float4 normal=q*0.f, moved=normal;
         float sum=0, depth=0, best=1.e9f;
