@@ -59,7 +59,7 @@ printf '%s\n' '{"action":"preview","scene":"reverse","at":1.2}' | ./run.sh agent
 
 ## Render on Linux
 
-The Linux launcher renders Core, Studio and Bridge headlessly through OpenGL and EGL. It can use a GPU or Mesa llvmpipe on the CPU. Install the [Linux prerequisites](LINUX.md#set-up), download the [Linux engine](https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Linux-Engine.tar.gz) and run `./run.sh setup`. It makes [whole films](FILMS.md) too, with lamps, beams of light, metal, glass and titles, and draws [your own 3D models](LINUX.md#import-a-model), [solid letters](LINUX.md#solid-letters) and [cloth in the wind](LINUX.md#cloth-and-strands). Turning pictures into figures or places and sculpting need a Mac. `--quality film`, the default, gives the Mac's film look and `--quality high` adds screen-space occlusion, reflections and bounce light ([Linux quality](LINUX.md#quality)). For Core and Studio on NVIDIA workers, see the [CUDA guide](gpu/README.md). The Mac launcher continues to use Metal.
+The Linux launcher renders Core, Studio and Bridge headlessly through OpenGL and EGL. It can use a GPU or Mesa llvmpipe on the CPU. Install the [Linux prerequisites](LINUX.md#set-up), download the [Linux engine](https://github.com/embwl0x/ashen-engine/releases/latest/download/Ashen-Linux-Engine.tar.gz) and run `./run.sh setup`. It makes [whole films](FILMS.md) too, with lamps, beams of light, metal, glass and titles, and draws [your own 3D models](LINUX.md#import-a-model), [sculptures](SCULPTING.md), [solid letters](LINUX.md#solid-letters) and [cloth in the wind](LINUX.md#cloth-and-strands). Turning pictures into figures needs a Mac. `--quality film`, the default, gives the Mac's film look and `--quality high` adds screen-space occlusion, reflections and bounce light ([Linux quality](LINUX.md#quality)). For Core and Studio on NVIDIA workers, see the [CUDA guide](gpu/README.md). The Mac launcher continues to use Metal.
 
 ## Manual setup
 
@@ -215,10 +215,11 @@ Nick created and directed Ashen Engine and Ashen Reach. This fork is an independ
 
 What embw_l0x added is under the [Apache License 2.0](LICENSE) too. Use it, change it and sell what you make with it. If you share the code, pass on the license and the [notice](NOTICE). The films and pictures you make are yours.
 
-The Linux version is the work of two contributors:
+The Linux version is the work of three contributors:
 
 - [nirzaf](https://github.com/nirzaf) brought Ashen to Linux and NVIDIA CUDA, and added its Film and High quality, 3D models, solid letters and cloth.
 - [qxp1X](https://github.com/qxp1X) made movies keep their color with FFmpeg 8 and got X11 displays working.
+- [ptyll](https://github.com/ptyll) brought sculpting to Linux, with skin, eyes, hair and cloth lit as on the Mac. Everywhere, they made the color of one stroke stay on that stroke.
 
 Their code is copyright of its authors.
 

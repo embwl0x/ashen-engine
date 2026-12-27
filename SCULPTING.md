@@ -279,7 +279,7 @@ In Python use `s.sculpt("dragon", (0, 0, 0), do="walk", heading=40)`. `do`, `pos
 
 From far away a sculpture is drawn with fewer triangles than up close, so a crowd stays quick and a close-up keeps every pore. `--geometry original` always draws all of them.
 
-Draw people and fur with `--quality cinema --lighting gi --subframes 16` for the closest look at skin, eyes and hair. Pores show when a face fills most of the picture, in every preset. A light from the side brings them out.
+Draw people and fur with `--quality cinema --lighting gi --subframes 16` for the closest look at skin, eyes and hair. Pores show when a face fills most of the picture, in every preset. A light from the side brings them out. On Linux use `--quality high --subframes 16` instead, which [works without rays](LINUX.md#what-differs-from-the-mac).
 
 ### Hair and clothes that move
 

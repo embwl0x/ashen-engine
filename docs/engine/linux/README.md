@@ -17,9 +17,9 @@ Give `AGENTS.md` to an agent, or try the scenes yourself:
 ./run.sh shot examples/observatory.py render --quality film --size full
 ```
 
-`film` gives the same look as the Mac's Film quality. `high` adds reflections, see-through glass and bounced light from what is on screen. `LINUX.md` has [the qualities and their times](LINUX.md#quality) and [what differs from the Mac](LINUX.md#what-differs-from-the-mac). `STUDIO.md` covers scenes, Python shots and MCP. For [model import](LINUX.md#import-a-model), check for `"models": true` in `./run.sh agent capabilities`. Places from a picture work here. Figures from pictures and sculpting need a Mac.
+`film` gives the same look as the Mac's Film quality. `high` adds reflections, see-through glass and bounced light from what is on screen. `LINUX.md` has [the qualities and their times](LINUX.md#quality) and [what differs from the Mac](LINUX.md#what-differs-from-the-mac). `STUDIO.md` covers scenes, Python shots and MCP. For [model import](LINUX.md#import-a-model), check for `"models": true` in `./run.sh agent capabilities`. Places from a picture and [sculpting](https://github.com/embwl0x/ashen-engine/blob/main/SCULPTING.md) work here. Figures from pictures need a Mac.
 
-Movie color and X11 support by [qxp1X](https://github.com/qxp1X).
+Movie color and X11 support by [qxp1X](https://github.com/qxp1X). Sculpting by [ptyll](https://github.com/ptyll).
 
 This package has everything but the original Bridge flight, whose terrain and textures are in the [full repository](https://github.com/embwl0x/ashen-engine).
 

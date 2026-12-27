@@ -37,7 +37,7 @@ OPTIONS["gi_samples"] = {**number(1, 64, "integer"), "description": "Bounce rays
 def feature_report():
     from .cloth import linux_status
     return {**capabilities(), "codecs": CODECS, "presets": list(PRESETS), "frame_rates": list(STUDIO_FPS),
-            "cloth": linux_status(), "suggested_render": {"quality": "high", "codec": "h264"},
+            "cloth": linux_status(), "sculpting": linux_status("sculpting"), "suggested_render": {"quality": "high", "codec": "h264"},
             "lighting": ["raster", "reflections", "gi"], "lighting_method": "screen space"}
 
 

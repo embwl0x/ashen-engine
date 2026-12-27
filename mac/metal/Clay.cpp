@@ -170,20 +170,21 @@ inline float either(const Scene &c, const Tape &t, const Use &use, V p, float &g
     float v = shape(c, t, use, p, gain), other; return paired(c.s[use.i]) ? std::min(v, shape(c, t, use, V{-p.x, p.y, p.z}, other)) : v;
 }
 
+inline void tinge(float *look, const float *to, float u) { for (int k = 0; k < 6; ++k) look[k] = k < 5 ? mixf(look[k], to[k], u) : u > .5f ? to[k] : look[k]; }
+
 float field(const Scene &c, const Tape &t, int group, V p, float *look) {
-    float d = 1e3f;
+    float d = 1e3f, plain[6]; bool tinted = false; if (look) memcpy(plain, look, sizeof plain);      // plain: the look without any stroke's own
     for (const Use &use : t.of[group]) {
         const ClayStroke &s = c.s[use.i]; float gain; float v = either(c, t, use, p, gain);
         switch (s.mode) {
         case ADD:
             if (look && s.shape == WRAP && s.tint == 2) {                // a group sculpted alone brings its own colours
-                float own[6]; memcpy(own, s.look, sizeof own); field(c, t, s.other, p, own); float u = s.blend > 0 ? clamp1(.5f+.5f*(d-v)/s.blend) : d > v;
-                for (int k = 0; k < 6; ++k) look[k] = k < 5 ? mixf(look[k], own[k], u) : u > .5f ? own[k] : look[k];
+                float own[6]; memcpy(own, s.look, sizeof own); field(c, t, s.other, p, own); tinge(look, own, s.blend > 0 ? clamp1(.5f+.5f*(d-v)/s.blend) : d > v); tinted = true;
             } else
-            if (look && s.tint) { float u = s.blend > 0 ? clamp1(.5f+.5f*(d-v)/s.blend) : d > v; for (int k = 0; k < 6; ++k) look[k] = k < 5 ? mixf(look[k], s.look[k], u) : u > .5f ? s.look[k] : look[k]; }
+            if (look && (s.tint || tinted)) { tinge(look, s.tint ? s.look : plain, s.blend > 0 ? clamp1(.5f+.5f*(d-v)/s.blend) : d > v); tinted = true; }
             d = join(d, v, s.blend); break;
         case CUT:
-            if (look && s.tint) { float u = s.blend > 0 ? clamp1(.5f-.5f*(d+v)/s.blend) : -v > d; for (int k = 0; k < 6; ++k) look[k] = k < 5 ? mixf(look[k], s.look[k], u) : u > .5f ? s.look[k] : look[k]; }
+            if (look && s.tint) { tinge(look, s.look, s.blend > 0 ? clamp1(.5f-.5f*(d+v)/s.blend) : -v > d); tinted = true; }
             d = -join(-d, v, s.blend); break;
         case KEEP: d = -join(-d, -v, s.blend); break;
         case SWELL: {
@@ -199,7 +200,7 @@ float field(const Scene &c, const Tape &t, int group, V p, float *look) {
             d -= s.amount*gain*n*(1-x*x)*(1-x*x); break;
         }
         default:
-            if (look) { float u = gain*s.amount*soft(.5f-v/s.width); for (int k = 0; k < 6; ++k) look[k] = k < 5 ? mixf(look[k], s.look[k], u) : u > .5f && s.look[5] <= 0 ? s.look[k] : look[k]; }
+            if (look) for (float *w : {look, plain}) { float u = gain*s.amount*soft(.5f-v/s.width); for (int k = 0; k < 6; ++k) w[k] = k < 5 ? mixf(w[k], s.look[k], u) : u > .5f && s.look[5] <= 0 ? s.look[k] : w[k]; }
         }
     }
     return d;
