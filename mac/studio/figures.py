@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 import re
 import shlex
+import sys
 from zipfile import is_zipfile
 
 import numpy as np
@@ -379,6 +380,7 @@ def advance(source, change=None, kind=None, height=None, way="cli", near=None):
         first, *rest = q.items(); return f"./run.sh agent {action} {shlex.quote(str(first[1]))}"+"".join(f" --{k} {shlex.quote(v if isinstance(v, str) else json.dumps(v))}" for k, v in rest)
     patience = 30 if way == "mcp" else 600
     if path.is_dir() or not fresh and (HOME/source/"reading.json").is_file() and "around" in said(HOME/source/"reading.json"):
+        if sys.platform == "linux": raise Problem("picture", "A figure from several pictures needs a Mac, which finds the figure in each picture by itself. Here bring in one picture at a time")
         from .sides import advance
         here = HOME/slug(path.resolve().name, "figure") if path.is_dir() else HOME/source
         with alone(local(here), patience): mended(here); return advance(source, change, height, way, ask)
@@ -408,6 +410,7 @@ def step(name, room, whole, im, change, kind, height, way, near, ask):
         if height: raise Problem("height", "A place takes its scale from set eye, the metres from the floor to the camera")
         return places.advance(room, change, way, ask, whole if fresh else None, near)
     if near is not None: raise Problem("near", "Only a place and a sculpture have a closer look")
+    if sys.platform == "linux": raise Problem("kind", "A figure from a picture is built and drawn on a Mac. On Linux a picture becomes a place: run this again with --kind place for a whole scene a camera flies through")
     if not fresh and not (here/"reading.json").is_file(): shipped = folder(name); here.mkdir(parents=True, exist_ok=True); [put(here/k, (shipped/k).read_bytes()) for k in ("picture.png", "reading.json")]
     if fresh and not own.is_file(): stands_out(np.asarray(im, float)/255); here.mkdir(parents=True, exist_ok=True); put(here/"picture.png", im)
     rgba, file = picture(here), here/"reading.json"; new = not file.is_file() or kind and said(file).get("kind") != kind
