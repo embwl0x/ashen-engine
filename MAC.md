@@ -18,7 +18,7 @@ Click the picture anywhere and write what should change. Your agent gets your wo
 - ⌘Z takes a change back. Each shot of a film has its own changes, and they wait there when you leave, also after you quit.
 - **Keep** (⌘S) makes a new take, a picture of that moment. The one you had stays, and the scene with your changes lies in `takes/` for the next film. When a Python shot reads files beside it, Keep puts those files and the editable script in the new take’s folder. You can go on while it is made. Quit meanwhile and Ashen finishes the take first, for two minutes at most. What you changed waits if it did not come.
 
-Changing things needs the scene the film was made from. The app finds it by the receipt beside the movie when both belong together, or takes the only scene in the folder. Without one you can still point and write.
+Changing things needs the scene the film was made from. The app finds it by the receipt beside the movie when both belong together, or takes the only scene in the folder. Without one you can still point and write, as you can where a fade, a blend or a title is on the picture.
 
 Opening another Ashen folder, or `./run.sh app` in it, shows what is made there. The app goes on drawing with its own engine, not the one in that folder. The one exception is a worktree of the Ashen you chose, listed in that Ashen’s own `.git`: what lies in it is drawn by its engine. **File › Watch Another Folder…** makes the engine in a folder the one the app works with. After an update of the app, a card asks before it brings an Ashen outside `~/Ashen` up to date and uses it. When its disk is away, the card comes once it is back.
 
@@ -114,7 +114,7 @@ Frames with ray reflections or GI spend most of their time tracing rays, so shot
 
 ### Halo
 
-With native Cinema, `./run.sh agent render halo --quality cinema --size full --fps 60 --codec h264` took **186.10 seconds** for three seconds of 1080p60 SDR footage. Automatic geometry refined all 87 objects from 99,044 to 259,604 triangles. Metal reused one acceleration structure for 720 ray passes over 180 frames. The six-frame Cinema board took 1.23 seconds.
+With native Cinema, `./run.sh agent render halo --quality cinema --size full --fps 60 --codec h264` took **186.10 seconds** for three seconds of 1080p60 SDR footage. Automatic geometry refined the scene from 99,044 to 259,604 triangles. Metal reused one acceleration structure for 720 ray passes over 180 frames. The six-frame Cinema board took 1.23 seconds.
 
 At 1.5 seconds, the native 4K Cinema preview took 4.16 seconds and used 382,036 triangles. Check the [full-size frame](https://github.com/embwl0x/ashen-engine/blob/main/docs/halo-cinema.webp) before planning a long shot. For quick lighting decisions, start with `--quality quick`.
 
@@ -144,7 +144,7 @@ The two 30 fps runs used identical time and subpixel samples and the same genera
 | `agent`, `halo` or `person` is unknown | Check the repository URL and branch. The current fork includes `mac/studio/quality.py` and `examples/person.json`. Restart the MCP process after updating its checkout. |
 | An update did not finish | Nothing of yours is lost. Read the reason, then run `./run.sh update` again or press **Try Again** in the app. If the computer stopped halfway, the next command in the folder finishes the update first. [What an update keeps](ONBOARDING.md#stay-up-to-date) |
 | An action rejects a flag | [Check the action’s arguments](STUDIO.md#which-arguments-go-where). A storyboard takes `--size`. Save `--codec` for a render. |
-| A Python shot fails | Read `file`, `line` and `chain` in the answer. Try that moment with `./run.sh shot FILE.py preview --at SECOND --dry-run`. It draws nothing and takes seconds. [Error fields](STUDIO.md#when-something-fails) |
+| A Python shot fails | Read `file`, `line` and `chain` in the answer. Try that moment with `./run.sh shot FILE.py preview --at SECOND --dry-run`. It builds the scene without drawing it, which a large one can take a while for. [Error fields](STUDIO.md#when-something-fails) |
 | A scene revision is unavailable | Check which checkout the agent or MCP client uses. For JSON, pass the earlier take’s `scene.json` in the CLI or its contents as the MCP `scene`. For Python use the original script and assets. |
 | Ray tracing, MetalFX or HEVC is unavailable | Read `./run.sh agent capabilities`. Apply the suggested settings when they satisfy the brief. For a basic preview use `./run.sh agent preview start` with default settings. Disclose any requested feature that cannot run. |
 | MCP cannot launch or times out | Run setup first. Use an executable absolute launcher path, `agent` and `serve` as separate arguments, and a timeout long enough for the movie. Check for a completed take before retrying. [MCP guide](STUDIO.md#connecting-an-mcp-client) |
@@ -152,7 +152,7 @@ The two 30 fps runs used identical time and subpixel samples and the same genera
 | The score fails | Locate the silent film and receipt. Fix the score, then [rescore the take](STUDIO.md#output). |
 | Bridge MP4 encoding fails | Run `./run.sh encode takes/NAME` on a completed Bridge take. This command expects the original PNG sequence and receipt. |
 
-Ashen keeps the shaders it has built in `~/Library/Caches/Ashen/shaders`, up to 1.5 GB, and its own code ready to run in `~/Library/Caches/Ashen/python`, so that later starts are quick. The parts of sculptures wait in `ashen-clay` in the temporary folder, which hold a twentieth of the free disk, at least 2 GB and at most 10. You can delete all three at any time.
+Ashen keeps the shaders it has built in `~/Library/Caches/Ashen/shaders`, up to 1.5 GB, and its own code ready to run in `~/Library/Caches/Ashen/bytecode`, so that later starts are quick. The parts of sculptures wait in a folder whose name begins with `ashen-clay` in the temporary folder. They take a twentieth of the free disk, at least 2 GB and at most 10. You can delete all three at any time.
 
 ## Code map
 
