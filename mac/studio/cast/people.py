@@ -183,8 +183,8 @@ def part(shape,offset,scale,color="#363438",**q):
 
 
 WHO.update(
-    wheelchair=dict(do="sit",wear=["jeans","tee","shoes",part("box",[0,-6,34],[.45,.44,.04]),
-        part("box",[0,15,34],[.45,.04,.51]),part("box",[0,-46,1],[.38,.18,.02]),
+    wheelchair=dict(do="sit",wear=["jeans","tee","shoes",part("box",[0,-6,34],[.45,.44,.04],support="seat"),
+        part("box",[0,15,34],[.45,.04,.51]),part("box",[0,-46,1],[.38,.18,.02],support="feet"),
         *[part("ring",[s*26,0,31],.295,turn=[0,90,0],tube=.055) for s in (-1,1)],
         *[part("ring",[s*19,-31,8],.07,turn=[0,90,0],tube=.15) for s in (-1,1)]]),
     cart=dict(do="walk",wear=OUTFIT["work"],pose={s+"_arm":{"at":[x*21,-42,99],"fingers":[0,-1,0]} for s,x in (("left",1),("right",-1))},

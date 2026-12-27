@@ -553,7 +553,7 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None):
                     way = chest.T@world.T@hold.basis
                     hand = (1-hold.reach)*norm(lower)-hold.reach*way[:,1]
                     edge = [0,0,1] if hold.reach<.01 else way[:,2]
-            if (direct or deed) and iteration==2: break
+            if iteration==2 and (direct or deed or any("hand"+suffix in r for _,r in rows)): break
             rise = high or np.degrees(np.arccos(np.clip(-upper[2]/a,-1,1)))
             C = rotate(y=-s*max(0,rise-45)*.24,z=-s*max(0,-upper[1]/a)*17)
         R["clavicle"+suffix] = C
@@ -668,7 +668,7 @@ class Body(SimpleNamespace):
                     obj = {k:a*np.asarray(left[key].get(k,0))+b*np.asarray(right[key].get(k,0)) for k in left[key].keys()|right[key].keys()}
                     left[key] = right[key] = obj
         M,T = skeleton(self,u,walk,turn or {},grip,aim or {},rows,ground,do)
-        told = [(w,{k:v for k,v in r.items() if k.startswith(("reach","hand","hold")) or k in ("lap","touch","grasp","seat")}) for w,r in rows]
+        told = [(w,{k:v for k,v in r.items() if k.startswith(("reach","hand","hold")) or k in ("lap","touch","grasp","seat","seat_half")}) for w,r in rows]
         return M,T,told,bool(do),bool(ground),4*np.pi*u if walk else None
 
     def flesh(self,M,T,rows,do=True,ground=True,swing=None):
@@ -680,6 +680,11 @@ class Body(SimpleNamespace):
                 if "seat" not in row: continue
                 h = row["seat"][2]
                 contact = self.sitting
+                if "seat_half" in row:
+                    # A broad cushion also supports the backs of the thighs up to its front edge.
+                    above = np.all(abs(p[:,:2]-row["seat"][:2])<=row["seat_half"],axis=1)
+                    thighs = [list(self.joints).index("thigh"+side) for side,_ in SIDE]
+                    contact = contact | (above & (self.weights[:,thighs].sum(1)>.5))
                 p[contact,2] += np.maximum(0,h-p[contact,2])*weight
         if swing is not None: p[:,2] += self.soft*np.sin(swing-.9)
         j = dict(zip(self.joints,(M@np.array(list(self.joints.values()))[:,:,None])[:,:,0]+T))
