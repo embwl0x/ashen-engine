@@ -1064,6 +1064,8 @@ def tailor(w,b,j,head,names):
         if "wound" in q:
             bind = trunk
             wound(q)
+            # The folds were those of the strip. What it is wound round is a cap.
+            q = {k:v for k,v in q.items() if k not in ("wound","folds")}
         if not any(k in q for k in ("rows","shape","sculpture","cord","lens")): continue
         if q.get("on") not in anchors:
             raise Problem("who.wear.on","Attach to "+", ".join(anchors))
