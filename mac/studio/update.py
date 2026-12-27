@@ -41,6 +41,9 @@ PLAIN = re.compile(r"BUILD|installed\.lock|pyvenv\.cfg|CACHEDIR\.TAG|\.gitignore
                    r"|(%s)(\.py)?|site-packages/(README\.txt|_virtualenv\.(py|pth))))" % "|".join(sys.stdlib_module_names))
 OPEN = re.compile(r"bin|include(/python3[^/]*)?|share(/man(/man1)?)?|lib(/pkgconfig|/python3[^/]*(/site-packages)?)?")
 OURS = re.compile(r"(https?://([^/@]+@)?|(ssh://)?git@)github\.com[:/](embwl0x|nkieswetter)/ashen-engine(\.git)?/?", re.I)
+# Who signs the Mac app of a release. The app asks the same of a newer one.
+SIGNED = ('identifier "io.github.embwl0x.ashen" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists'
+          ' and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "874CVT94G2"')
 DAY = 86400
 
 
@@ -570,15 +573,19 @@ def get(newest):
             with open(work/"package", "rb") as file:
                 if hashlib.file_digest(file, "sha256").hexdigest() != sums[package]:
                     raise Stop("The download is not complete or not the release")
-            if mac:                                           # with its own Python and the renderer already built
-                steps = [["aa", "extract", "-i", work/"package", "-d", work/"app"], ["aa", "extract", "-i", work/"app"/"Ashen.app"/"Contents"/"Resources"/"Engine.aar", "-d", work/"ashen-engine"]]
-            else:
-                steps = [["tar", "-xzf", work/"package", "-C", work]]
-            for step in steps:
+            def unpack(*step):
                 if "-d" in step:
                     step[-1].mkdir()
                 if subprocess.run(step, stdin=subprocess.DEVNULL).returncode:
                     raise Stop("The download could not be opened"+room())
+            if mac:                                           # with its own Python and the renderer already built
+                app = work/"app"/"Ashen.app"
+                unpack("aa", "extract", "-i", work/"package", "-d", work/"app")
+                if subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", "--all-architectures", "-R="+SIGNED, app], stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+                    raise Stop("The download is not signed by the maker of Ashen, so it was thrown away")
+                unpack("aa", "extract", "-i", app/"Contents"/"Resources"/"Engine.aar", "-d", work/"ashen-engine")
+            else:
+                unpack("tar", "-xzf", work/"package", "-C", work)
             fresh = work/"ashen-engine"
             if version(fresh) != newest["version"]:
                 raise Stop("The download is another version than the release says")
