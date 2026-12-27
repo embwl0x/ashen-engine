@@ -151,6 +151,7 @@ def validate(value, spec, path="$"):
 UNIT = number(0, 1)
 XYZ = array(number(-10000, 10000))
 COLOR = array(number(0, 8))
+HEX = {"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"}
 SEED = number(0, 2147483647, "integer")
 FLY = {**record({
     "to": XYZ, "subject": {"type":"string","description":"Keep a moving name such as hero or hero.head in the middle instead of target."},
@@ -177,11 +178,16 @@ LAYER = record(dict(level=ANGLE,height={**ANGLE,"minimum":.00001},density=POSITI
 SPAN = {**ANGLE,"minimum":.00001}
 CLOUD = record(dict(like={"type":"string"},base=ANGLE,height=SPAN,scale=SPAN,stretch=SPAN,density=POSITIVE,
                     cover=UNIT,detail=UNIT,wind=array(ANGLE,2,2)))
+PANEL = record(dict(toward={**XYZ,"description":"Direction from the scene to the middle of the panel."},
+                    size={**array(number(.1,360),2,2),"description":"Width and height in degrees, up to 360 by 180."},
+                    turn={**ANGLE,"description":"Degrees it is turned about its middle."},
+                    color=HEX,power={**number(0,1000),"description":"How bright it is. 0 for a black flag. Default 1."}),"toward","size")
 LIGHT = {"exposure":{"anyOf":[number(-6,6),choice("keep it dark")],"description":"Stops from -6 to 6 to lock exposure, or keep it dark to adapt one stop lower."},
          "like":{"type":"string","description":"Start with "+", ".join(SKIES)+". Try describe sky storm for the row."},
          "bodies":{"type":"array","items":BODY,"description":"Replace the sun. Give sun [azimuth,elevation], radius and tilt in degrees, linear color, power, glow and outer ring in radii. Each casts a shadow in Film on a ray tracing Mac. [] for dark."},
          "layers":{"type":"array","items":LAYER,"description":"Air thickest at level, thinning over height metres. Give linear color and density per metre."},
          "ground":{**array(POSITIVE),"description":"Linear light rising from the ground."},
+         "panels":{"type":"array","items":PANEL,"maxItems":16,"description":"Soft boxes and black flags seen only in what shines: metal, eyes, skin, leather. They light nothing, so keep the lamps. A later one covers those before it. Linux only."},
          "aurora":{**array(POSITIVE),"description":"Linear color and brightness of drifting curtains."},
          "water":{**POSITIVE,"description":"Water up to this Z in metres. 0 for air."},
          "time": {**number(0,24),"description":"Solar hour. Sunrise 6, noon 12, sunset 18. Sets sun, sky and air. Metal Film follows surfaces across neighbouring frames."},
@@ -199,7 +205,6 @@ LIGHT = {"exposure":{"anyOf":[number(-6,6),choice("keep it dark")],"description"
          "softness": {**number(0,20),"description":"Width of the sun in degrees. Wider gives softer shadows, 0.27 is the real one."}}
 TRANSFORM = {"position": XYZ, "rotation": array(number(-36000, 36000)),
              "scale": array(number(.001, 500))}
-HEX = {"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"}
 from .matter import ROWS, WISH
 MATTER = list(ROWS)
 NAMED = {"type":"string","examples":MATTER}              # any word: one with no row of its own takes the nearest

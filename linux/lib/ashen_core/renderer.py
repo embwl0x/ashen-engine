@@ -345,6 +345,26 @@ def _position_errors(items, each, vertices):
     return errors
 
 
+def _panels(panels):
+    """Three rows a panel: way and half its width, up and half its height, light. Angles in radians."""
+    rows = []
+    for panel in panels:
+        way = vector(panel["toward"], "toward")
+        if not np.any(way):
+            raise ValueError("Point a panel some way other than (0, 0, 0)")
+        way = way / np.linalg.norm(way)
+        side = np.cross(way, (0, 0, 1) if abs(way[2]) < .999 else (0, 1, 0))
+        up = np.cross(side / np.linalg.norm(side), way)
+        turn = np.radians(panel.get("turn", 0))
+        up = np.cos(turn) * up + np.sin(turn) * np.cross(way, up)
+        wide, high = np.radians(panel["size"]) / 2
+        color = panel.get("color", (1, 1, 1))
+        rows += (*way, wide), (*up, high), (*(np.asarray(color) * panel.get("power", 1)), 0)
+    if len(rows) > 48 or not np.isfinite(rows).all():
+        raise ValueError("Use up to 16 panels with finite settings")
+    return np.array(rows, "f4").reshape(-1, 4)
+
+
 def _set(program, name, value):
     # The GLSL compiler drops uniforms that a shot's hooks leave unused.
     member = program.get(name, None)
@@ -687,6 +707,7 @@ class Renderer:
                 raise ValueError(f"This OpenGL device allows at most {ctx.max_samples} samples")
             self._work = _SHADOW_WORK / (16 if describe(ctx.info)[1] else 1)  # a processor draws far fewer triangles
             self._defines, self.programs = defines, {}
+            self._panelled = False
             self._builtin_lighting = self._parts == default
             self._builtin_sky = builtin(*PROGRAMS["sky"])
             # A Python shot supplies the complete source even for a sky-only
@@ -1491,6 +1512,7 @@ class Renderer:
         lamps = np.asarray(getattr(scene, "lamps", ()), "f4").reshape(-1, 4, 4)
         if len(lamps) > LAMPS or not np.isfinite(lamps).all():
             raise ValueError(f"Use up to {LAMPS} lamps with finite settings")
+        self._panels = _panels(getattr(scene, "panels", ()))
         # Keep the original endpoints through shadow selection and reordering
         # when the camera grid origin can differ from zero.
         if len(lamps) and (np.abs(eye) >= 8).any():
@@ -1604,9 +1626,10 @@ class Renderer:
         # The built-in panorama is world-aligned. Only clouds and custom
         # shaders can make it depend on position, time or subframe jitter.
         sky_key = None
-        if self._screen and self._builtin_sky and not len(sky) and not getattr(scene, "clouds", 0):
+        if (self._screen or len(self._panels)) and self._builtin_sky and not len(sky) and not getattr(scene, "clouds", 0):
             sky_key = (tuple(direction), tuple(horizon), tuple(zenith), getattr(scene, "stars", 0),
-                       tuple(color), scene.sun.power, total, main[-1,0])
+                       tuple(color), scene.sun.power, total, main[-1,0],
+                       (scene.ambient, self._panels.tobytes()) if len(self._panels) else None)
         return self._draw(geometry, main, reflected, i, total, sky_key, before)
 
     def _load(self, geometry):
@@ -2268,22 +2291,21 @@ class Renderer:
             for k in variants:
                 _set(programs[k], "shining", 0)
 
-        if geometry.eyes:
-            pictures, target = self._eye_target()
-            if before is not None:
-                # No eye may look at this picture while it is drawn.
-                self._eye_uniforms(None)
-                draw_view(target, (EYE_SIDE, EYE_SIDE), before, self.dummy, behind & ~light & ~smoky)
-                for picture in pictures:
-                    picture.build_mipmaps()
-                self._before = before
-            for picture, unit in zip(pictures, EYE_UNITS.values()):
-                picture.use(unit)
-            self._eye_uniforms(self._before if hasattr(self, "_before") else None)
+        panels = self._panels
+        if len(panels) or self._panelled:
+            for k, prog in programs.items():
+                if not k.startswith("sky"):  # it paints them
+                    _set(prog, "panelled", float(len(panels) > 0))
+            for k in {"sky", sky_name}:
+                _set(programs[k], "panelCount", len(panels) // 3)
+                if len(panels):
+                    _set(programs[k], "panels", [tuple(p) for p in np.vstack((panels, np.zeros((48-len(panels), 4))))])
+            self._panelled = len(panels) > 0
         # Trace a missed reflection into one panorama. Drawing every orbit inside every
         # glass ray exceeds the shader budget of some OpenGL drivers.
-        panorama = self._screen or main[-1,0]>0
-        if panorama and not sky_only and (sky_key is None or self._sky_key != sky_key):
+        panorama = self._screen or main[-1,0]>0 or self._panelled
+
+        def surround():
             if not hasattr(self,"sky_target"): self._panorama()
             self._sky_key = None
             self.sky_target.use()
@@ -2295,6 +2317,29 @@ class Renderer:
             _set(programs["sky"], "panorama", 0)
             self.sky_panorama.build_mipmaps()
             self._sky_key = sky_key
+
+        around = panorama and not sky_only and (sky_key is None or self._sky_key != sky_key)
+        if around and self._panelled:
+            # What stands before an eye mirrors the panels as well.
+            surround()
+            self.sky_panorama.use(15)
+            around = False
+        if geometry.eyes:
+            pictures, target = self._eye_target()
+            if before is not None:
+                # No eye may look at this picture while it is drawn.
+                self._eye_uniforms(None)
+                _set(programs[sky_name], "panorama", 2 if self._panelled else 0)
+                draw_view(target, (EYE_SIDE, EYE_SIDE), before, self.dummy, behind & ~light & ~smoky)
+                _set(programs[sky_name], "panorama", 0)
+                for picture in pictures:
+                    picture.build_mipmaps()
+                self._before = before
+            for picture, unit in zip(pictures, EYE_UNITS.values()):
+                picture.use(unit)
+            self._eye_uniforms(self._before if hasattr(self, "_before") else None)
+        if around:
+            surround()
         (self.sky_panorama if panorama and not sky_only else self.dummy).use(15)
         mirrored = self.dummy
         if reflected is not None and not sky_only:

@@ -187,6 +187,7 @@ def illuminate(s, light, state=None, inside=None):
     for k,v in dict(clouds=0,stars=0,wind=(0,0),area_position=(0,0,0),area_radius=0,air=0,softness=.27,
                     ambient=Scene.ambient,fog=Scene.fog,horizon=Scene.horizon,zenith=Scene.zenith).items():
         setattr(s,k,light.get(k,v))
+    s.panels = [{**p, "color": Material(p.get("color", "#ffffff")).linear_rgb()} for p in light.get("panels", ())]
     if "reflection_z" in light: s.reflection_z = light["reflection_z"]
 
 
