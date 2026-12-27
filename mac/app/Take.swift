@@ -59,15 +59,19 @@ enum Reader {
         return Double(s.st_mtimespec.tv_sec) + Double(s.st_mtimespec.tv_nsec)/1e9
     }
 
-    static func list(_ path: String) -> [String] {
-        guard let dir = opendir(path) else { return [] }
+    static func list(_ path: String) -> [String] { names(path) ?? [] }
+    /// `nil` when nobody can say what is in there.
+    static func names(_ path: String) -> [String]? {
+        guard let dir = opendir(path) else { return nil }
         defer { closedir(dir) }
         var out: [String] = []
+        errno = 0
         while let entry = readdir(dir) {
             let name = withUnsafePointer(to: &entry.pointee.d_name) { $0.withMemoryRebound(to: CChar.self, capacity: 1024) { String(cString: $0) } }
             if !name.hasPrefix(".") { out.append(name) }
+            errno = 0
         }
-        return out
+        return errno == 0 ? out : nil
     }
 
     static func json(_ path: String) -> [String: Any]? {
@@ -171,15 +175,16 @@ enum Reader {
         take.scene ?? (take.movie != nil && take.from == nil ? [] : ["/film.json", "/shot.py", "/scene.json"]).map { (take.from ?? take.path)+$0 }.first(where: files.fileExists)
     }
 
-    /// The pictures that were only looked at. Each is called WHEN-NAME.jpg.
+    /// The pictures that were only looked at. Each is called WHEN-NAME.jpg, and one from a time that has not come is none of them.
     static func past(_ folder: String) -> [Take] {
         list(folder).compactMap { look(folder+"/"+$0) }
     }
     static func look(_ path: String) -> Take? {
         let file = (path as NSString).lastPathComponent
-        guard file.hasSuffix(".jpg"), let dash = file.firstIndex(of: "-"), let ms = Double(file[..<dash]) else { return nil }
-        let name = String(file[file.index(after: dash)...].dropLast(4))
-        return sized(Take(path: path, media: path, kind: .still, date: Date(timeIntervalSince1970: ms/1000), name: name == "look" ? "Looks" : name, stamp: ms/1000))
+        guard file.hasSuffix(".jpg"), let dash = file.firstIndex(of: "-"), let ms = Int(file[..<dash]), ms > 0 else { return nil }
+        let at = Double(ms)/1000, name = String(file[file.index(after: dash)...].dropLast(4))
+        guard at < Date().timeIntervalSince1970+86400 else { return nil }
+        return sized(Take(path: path, media: path, kind: .still, date: Date(timeIntervalSince1970: at), name: name == "look" ? "Looks" : name, stamp: at))
     }
 
     private static func shot(_ folder: String, _ stamp: Double) -> Take? {

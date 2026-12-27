@@ -383,7 +383,7 @@ final class Strip: NSView {
         return cell.x+CGFloat(min(1, t/take.seconds))*cell.wide-scroller.contentView.bounds.minX
     }
 
-    static func clock(_ s: Double) -> String { String(format: "%d:%02d", Int(s.rounded())/60, Int(s.rounded())%60) }
+    static func clock(_ s: Double) -> String { Drawer.length(s) }
 
     // Hands.
 

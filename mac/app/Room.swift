@@ -1274,7 +1274,8 @@ final class Room: NSView, NSMenuItemValidation {
             var waits = Set<String>(), gone = Set<String>()
             for file in all {
                 let folder = (file as NSString).deletingLastPathComponent, stem = ((file as NSString).lastPathComponent as NSString).deletingPathExtension+"."
-                let ends = Reader.list(folder).filter { $0.hasPrefix(stem) }.map { $0.dropFirst(stem.count) }
+                guard let names = Reader.names(folder) else { waits.insert(file); continue }          // its disk may be away
+                let ends = names.filter { $0.hasPrefix(stem) }.map { $0.dropFirst(stem.count) }
                 if ends.contains("json") { waits.insert(file) } else if !ends.contains(where: { Int($0) != nil }) { gone.insert(file) }
             }
             DispatchQueue.main.async { [weak self] in

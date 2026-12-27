@@ -25,7 +25,7 @@ enum Words {
         case ..<55: return "about \(Int((s/5).rounded())*5) seconds left"
         case ..<90: return "about a minute left"
         case ..<3300: return "about \(Int((s/60).rounded())) minutes left"
-        default: let h = Int((s/3600).rounded()); return h <= 1 ? "about an hour left" : "about \(h) hours left"
+        default: let h = Int(exactly: (s/3600).rounded()) ?? 0; return h <= 1 ? "about an hour left" : "about \(h) hours left"
         }
     }
 
