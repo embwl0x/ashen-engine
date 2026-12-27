@@ -1856,16 +1856,16 @@ struct CoreRenderer {
             }
         }
         if (reflected) {
-            if (!mirror || (added & solar && mirror.mipmapLevelCount==1)) {
+            if (!mirror) {
                 // Film settles the jagged edges of a reflection over its samples,
                 // so it can afford every pixel. Single frames stay at half size.
                 const NSUInteger shrink = flags & Accumulate ? 1 : 2;
                 NSUInteger mw = MAX(1ul, width / shrink), mh = MAX(1ul, height / shrink);
                 mirrorDepth = texture(depthFormat, mw, mh, 1, true);
-                mirror = texture(colorFormat,mw,mh,1,false,MTLTextureUsageUnknown,added & solar);
+                mirror = texture(colorFormat,mw,mh,1,false,MTLTextureUsageUnknown,true);     // a wet road smears it under any light
             }
             drawView(cmd, reflected, true);
-            if (added & solar && mirror.mipmapLevelCount>1) {
+            if (mirror.mipmapLevelCount>1) {
                 auto blur = [cmd blitCommandEncoder];
                 [blur generateMipmapsForTexture:mirror];
                 [blur endEncoding];
