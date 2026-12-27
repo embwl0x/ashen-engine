@@ -5,6 +5,7 @@ The [three-second scene](examples/dialogue.json) mouths “Meet me at the lake,�
 ```sh
 ./run.sh agent describe person speech
 ./run.sh agent inspect examples/dialogue.json --at 0.55
+./run.sh agent preview dialogue --at 0.55,0.99,1.31,1.84 --size draft
 ./run.sh agent board examples/dialogue.json
 ./run.sh agent render examples/dialogue.json --mix @examples/dialogue.mix.json --size draft --fps 24
 ```
@@ -14,6 +15,8 @@ The [three-second scene](examples/dialogue.json) mouths “Meet me at the lake,�
 Give the person `"head":45` or write `s.person(head=45, speech=keys)` for a [measured head](CHARACTERS.md#faces-and-feelings). A walker takes the same `speech` keys in `who`. See [a short answer](examples/answer.json). In [a reply](examples/reply.json) the line is “We’ll meet by the lake.” Use `U` for W and `M` for B and P. The lips lead the jaw. The example is silent.
 
 In `objects.hero.person.speech`, place keys at the **centers** of the mouth poses. Times are seconds from the beginning of the shot, in strictly increasing order. Use up to 128 keys. The engine eases between poses and holds the first and last outside the keyed interval. Start and end with `rest` for a silent lead-in and tail.
+
+To move a line with a [deed](CHARACTERS.md), put `speech` on the deed. Count seconds from its start. Give the deed or a beat a `feel` such as `"joy"`.
 
 ```json
 {"speech":[{"at":0,"sound":"rest"},{"at":0.18,"sound":"M"},
@@ -29,7 +32,7 @@ In `objects.hero.person.speech`, place keys at the **centers** of the mouth pose
 | `F`, `S` | Show teeth in a narrow opening |
 | `L`, `T` | Lift the tongue behind the upper teeth |
 
-Use the same list in Python with `s.person(speech=keys)`. For manual animation, `mouth` overrides the speech list with four numbers from 0 to 1 in opening, rounding, visible teeth and tongue elevation order. Key `smirk` from −1 to 1 to lift the right or left corner respectively, with smaller changes to that cheek, lid and brow. Both fields support scene tracks. Keep the same seed, jaw width and styling across camera cuts.
+Use the same list in Python with `s.person(speech=keys)`. For manual animation, `mouth` overrides the speech list with four numbers from 0 to 1 in opening, rounding, visible teeth and tongue elevation order. Key `smirk` from −1 to 1 to lift the right or left corner respectively. Both fields support scene tracks. Keep the same seed, jaw width and styling across camera cuts.
 
 ## Review timing and light
 
