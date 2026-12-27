@@ -1532,7 +1532,7 @@ def seen(scene, camera, aspect, height):
         # With fixed sites and lens the vertex stage alone stirs the wood.
         reuse = plant and getattr(o,"covered",False) and hasattr(o,"nearest") and not mesh.attachments
         if reuse:
-            stamp = i,height,camera.fov,weather,tuple(getattr(scene,"wind",()))
+            stamp = i,own,nth,height,camera.fov,weather,tuple(getattr(scene,"wind",()))
             if old is keep and o.view.get("stamp")==stamp:
                 scene.objects[i],more = o.view["batch"]
                 scene.objects.extend(more)
@@ -1545,13 +1545,14 @@ def seen(scene, camera, aspect, height):
             if copies and len(spec.order)==o.count: ids = np.asarray(spec.order)
             if weather: key_ = json.dumps(dict(spec,weather=weather))
             many = o.count>1 or copies
-            variants = 8 if many and not spec.get("fill") else 1
+            variants = 8 if (many or o.ids is not None) and not spec.get("fill") else 1
             crowd = getattr(o,"stand",0)
             form = ids%variants
         else:
             trim = 384<triangle_count(mesh)<=50000 and not any(hasattr(mesh,k) for k in ("seen","skin","bones","smoke","alive"))
             if not trim and not hasattr(mesh,"seen"):
-                scene.objects[i] = o.subset(keep)
+                scene.objects[i] = part = o.subset(keep)
+                part.known_as = f"cover.{own}.{nth}.0"
                 continue
             variants = 3
             form = np.searchsorted([5,23],np.linalg.norm(p-camera.eye,axis=1)/np.maximum(.001,o.reach))
