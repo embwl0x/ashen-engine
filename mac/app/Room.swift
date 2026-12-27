@@ -320,7 +320,10 @@ final class Room: NSView, NSMenuItemValidation {
 
     private func draw(scene path: String) {
         guard let folder = Folder.engine(for: path) else { say("Set up Ashen first. Then it can draw this scene"); return }
-        guard !path.lowercased().hasSuffix(".py") || Closer.able(folder, bench: true) else { say("The engine here is an older one. Update it, then it can draw this scene"); return }          // and would not ask
+        guard Engine.leavesNotes(folder) else {
+            if looks.step == nil, folder == looks.folder, Engine.packed != nil, Engine.isBehind(folder) || Engine.isGit(folder) { question(folder) } else { say("The engine here is an older one. Update it, then it can draw this scene") }
+            return
+        }
         let name = (path as NSString).lastPathComponent
         looks.making = "Drawing \(name)… Press Escape to stop"
         maker = Engine.Maker(path, in: folder) { [weak self] made in
