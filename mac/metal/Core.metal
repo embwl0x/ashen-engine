@@ -3084,15 +3084,15 @@ inline float2 trodden(float3 q, float seed, float across, bool turned, bool road
 
 // What the glass before a shop shows of the street: the sky over the roofs across and their fronts below, and how much of it.
 // `turn` is the way the window faces, in 64ths of a circle.
-WHOLE inline float4 cityGlass(float3 q, float3 v, float turn, constant CoreView &view) {
+WHOLE inline float4 cityGlass(float3 q, float3 v, float turn, float px, constant CoreView &view) {
     float a = (turn-1.f)*.0981748f;
     float3 out = float3(cos(a),sin(a),0.f), d = reflect(-v,out);
     float facing = saturate(dot(out,v));
     float3 across = q+d*(13.f/max(.1f,facing));
     float2 at = float2(dot(across.xy,float2(-out.y,out.x)),across.z);
     float house = floor(at.x/11.f), die = cityDie(float2(house,7.f));
-    float2 cell = at/float2(2.7f,3.1f), g = abs(fract(cell)-.5f), w = fwidth(cell);
-    float panes = mix(step(g.x,.26f)*step(g.y,.28f),.29f,smoothstep(.2f,.7f,max(w.x,w.y)));
+    float2 cell = at/float2(2.7f,3.1f), g = abs(fract(cell)-.5f);
+    float panes = mix(step(g.x,.26f)*step(g.y,.28f),.29f,smoothstep(.2f,.7f,2.f*px));
     float3 up = float3(d.xy,max(.04f,d.z));
     float3 air = ASHEN_SOLAR ? coreDaySky(up,view) : mix(view.horizonAndFog.xyz,view.zenithAndTime.xyz,sqrt(saturate(d.z)));
     float3 wall = air*mix(float3(.42f,.33f,.26f),float3(.34f,.36f,.37f),fract(die*31.f))*mix(1.f,.35f,panes);
@@ -3121,7 +3121,7 @@ WHOLE inline void citySurface(CoreVaryings in, constant CoreView &view, float3 n
         crease = 0.f; rough = .7f;
         if (turn>0.f) {
             // Some daylight finds its way in, and the glass in front throws the street back.
-            float4 glass = cityGlass(q,v,turn,view);
+            float4 glass = cityGlass(q,v,turn,px,view);
             if (ASHEN_SOLAR) aglow += base*coreDaySky(float3(0,0,1),view)*(.09f+.04f*n.z);
             aglow = mix(aglow,glass.xyz,glass.w);
         }
