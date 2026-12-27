@@ -424,7 +424,8 @@ def acted(style,move,pace,seed):
 @lasting
 def folds(style,move,pace,seed,weave):
     """How the clothes of a person fall through a whole move, off the place where skin alone would take them. They hang once,
-    and whoever looks from further away takes his stitches from the same folds. Gives one film for each layer of cloth."""
+    and whoever looks from further away takes his stitches from the same folds. Gives for each layer of cloth one film and what
+    nobody sees of it."""
     w = json.loads(style)
     person = w if seed is None else dict(w,seed=seed)
     b,frames,_,transforms = once(acted,style,move,pace,seed)
@@ -434,16 +435,16 @@ def folds(style,move,pace,seed,weave):
     if w.get("moves"):
         parts = [drape.stretch(b,v,panels,crown,frames.__getitem__,lambda bodies,ids:carried(b,v[ids],turned(b,bodies)),lambda i:wind,k,keys-1,weave)
                  for k in range(max(1,-(-(keys-1)//drape.LONG)))]
-        layers = [(one[0][0],np.concatenate([q[1][k>0:] for k,q in enumerate(one)])) for one in zip(*parts)]
+        layers = [(one[0][0],np.all([q[1] for q in one],0),np.concatenate([q[2][k>0:] for k,q in enumerate(one)])) for one in zip(*parts)]
     else:
         bodies = drape.dressing(b,frames[0],7)
         layers = drape.dress(b,v,panels,crown,bodies+frames,lambda ids:carried(b,v[ids],np.concatenate((turned(b,bodies),transforms[:,:len(b.joints)]))),
                              np.arange(keys+1)*period/keys,wind,weave,True,7)
     out = []
-    for parts,film,*_ in layers:
+    for parts,deep,film,*_ in layers:
         off = film-carried(b,v[drape.picked(parts,v,weave)],transforms)[0]
         size = abs(off).max()/32767
-        out.append((np.rint(off/size).astype("i2"),np.float32(size)))
+        out.append((np.rint(off/size).astype("i2"),np.float32(size),deep))
     return out
 
 
@@ -475,13 +476,16 @@ def posed(style,move,pace,j,head,seed,shared):
     if panels:
         # As closely woven as it is seen.
         weave,hung = j+1,min(2,j+1)
-        for parts,(film,size) in zip(drape.layered(panels),once(folds,*own,hung)):
+        deep = np.zeros(len(v),bool)
+        for parts,(film,size,under) in zip(drape.layered(panels),once(folds,*own,hung)):
             film = drape.taken(parts,v,hung,weave,film*size+p[:,drape.picked(parts,v,hung)])
+            deep[drape.picked(parts,v,weave)] = drape.taken(parts,v,hung,weave,under[None,:,None].astype("f4"))[0,:,0]>.99
             own,_,lie = drape.trimmed(parts,v,weave)
             p[:,own],n[:,own] = lie(film,n[:,own[:film.shape[1]]])
     close = neckline(b,bodyids,t,throat,height)
     close(p,n)
     if panels:
+        t = t.reshape(-1,3)[~deep[t.reshape(-1,3)].all(1)].ravel()
         some,back = seen(v,t,panels)
         v,p,n,t = v[some],p[:,some],n[:,some],back[t].astype("u4")
         place[4:] = back[place[4:].astype(int)-1]+1

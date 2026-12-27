@@ -466,9 +466,9 @@ def hung(past,k,key,style,color):
     def carried(bodies,ids): return map(np.stack,zip(*(carry(p,ids) for p in bodies)))
     fell = stretch(b,v,panels,crown,stood,carried,lambda ids:np.array([seen[i-early][3] for i in ids]),k,last,WEAVE,
                    lambda at:once(hung,past,-1-at,key,style,color))
-    if k<0: return [q[1:] for q in fell]
+    if k<0: return [q[2:] for q in fell]
     kept,size = {},[]
-    for n,((own,_),(_,film,_)) in enumerate(zip(layers,fell)):
+    for n,((own,_),(_,_,film,_)) in enumerate(zip(layers,fell)):
         ids = own[:film.shape[1]]
         off = np.empty(film.shape,"f4")
         for i,x in enumerate(film):

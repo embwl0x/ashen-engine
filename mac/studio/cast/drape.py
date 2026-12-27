@@ -344,7 +344,8 @@ def stretch(b,v,panels,crown,stood,carried,wind,k,last,weave,come=None):
 
 def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,start=None,onto=None):
     """Let all garments fall, one over the other. carried(ids) says where the skin takes stitches at every key. Gives for each
-    layer its pieces, the points of their weave at every key and the state they were left in."""
+    layer its pieces, which points of their weave are always deep under another layer, all of them at every key and the state
+    they were left in."""
     turn = np.stack([f.frames[list(b.joints).index("head")] for f in bodies]).transpose(0,2,1)
     head = [x.astype("f4") for x in ((crown[0]-b.joints["head"])@turn+np.stack([f.joints["head"] for f in bodies])[:,None],crown[1]@turn)]
     going = np.zeros((len(bodies),1,3),"f4")
@@ -434,7 +435,7 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
             grids = [(q.reshape(g[0].shape),*g[1:]) for q,g in zip(np.split(laid,ends[:-1]),grids)]
         film,state = settle(grids,stitched(parts),home,cloth(parts[0][2]),(*skin,near),times,wind,repeat,lead,low,going=None if repeat else going[lead:,0],
                             start=start and start[k][-1],onto=onto and onto[k][-2]-going[-1-OVER:],weave=weave,keep=False,slip=not any("wound" in part[2] for part in parts),met=met)
-        done.append((parts,film,state))
+        done.append([parts,np.zeros(len(drawn),bool),film,state])
         own,seams,lie = trimmed(parts,v,weave)
         own,m = v[own],film.shape[1]
         some = np.searchsorted(met,drawn)
@@ -471,19 +472,22 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
         rest,up = np.concatenate((thicker(own[:,:3],rest,up),own[some,:3])),np.concatenate((up,own[some,3:6]))
     # From the outside in, so what gives way under a scarf takes along what is under it.
     for k in range(len(sides)-1,0,-1):
-        for i,((_,below,_),side) in enumerate(zip(done[:k],sides)): press(below,side,done[k][1],sides[k],.007*weave,*skinned,.002+.004*i)
-    for _,film,_ in done: film += going[lead:]
+        for i,(one,side) in enumerate(zip(done[:k],sides)): one[1] = one[1]|press(one[2],side,done[k][2],sides[k],.007*weave,*skinned,.002+.004*i)
+    for _,_,film,_ in done: film += going[lead:]
     return done
 
 
 def press(below,side,film,n,pitch,skin,out_of,room):
     """Lay cloth flat under what is worn over it, at every key. What is next to a covered place goes along with it, but leaves
-    room over the skin for what is under it."""
+    room over the skin for what is under it. Gives what is always covered, and so is all around it."""
     d,near = cKDTree(own := np.hstack((below[0],.05*side[0]))).query(own,24,distance_upper_bound=.05,workers=hands())
     near,along = np.where(d<.05,near,0),(1-d/.05).clip(0)
     # Cloth slides over the skin, but never to where that faces another way.
     on = cKDTree(skin[0]).query(below[0],workers=hands())[1]
-    for under,lower in zip(below,zip(side,film,n,skin,out_of)): lowered(under,*lower,on,near,along,pitch,room)
+    deep = np.all([lowered(under,*lower,on,near,along,pitch,room) for under,lower in zip(below,zip(side,film,n,skin,out_of))],0)
+    # In a crease a few of them look another way. An edge has as many on this side as on that.
+    for share in (.7,.7,.85): deep = deep[near].mean(1)>share
+    return deep
 
 
 def lowered(under,back,over,up,body,out,on,near,along,pitch,room):
@@ -508,6 +512,7 @@ def lowered(under,back,over,up,body,out,on,near,along,pitch,room):
         w = np.exp(-((off-high*up[i])**2).sum(-1,keepdims=True)/pitch**2)*((up[i]*back[some,None]).sum(-1,keepdims=True)>0)+1e-9
         depth = ((high+.005)*w).sum(1)/w.sum(1)*(w.max(1)>.3)
         under[some] -= depth.clip(0,.04)*norm((up[i]*w).sum(1))
+        if look==3: return np.bincount(some[w.max(1)[:,0]>.3],minlength=len(under))>0
         if look!=2: continue
         step = under-first
         far = np.linalg.norm(step,axis=1)[near]*along
