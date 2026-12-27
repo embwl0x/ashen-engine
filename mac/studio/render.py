@@ -306,6 +306,8 @@ class Drawing(Reader):
         self.refine = Refinement(shot.data, plan["internal"][1]) if plan["geometry"] == "auto" else None
         self.frozen, self.near, self.laid, self.cut = None, {}, {}, 0.
         self.memory, self.said = plan.get("neighbours",0), {}
+        # Keep a rolling exposure on one worker for several whole windows.
+        self.sequence = max(1, 16*self.memory) if self.action == "render" else 0
 
     def __enter__(self):
         self.renderer.__enter__()
@@ -315,7 +317,11 @@ class Drawing(Reader):
         return self.renderer.__exit__(*problem)
 
     def __reduce__(self):
-        return partial(Drawing, **self.made), (self.shot, self.plan)
+        # A helper starting halfway through a cut can use the camera survey already
+        # made here. Its pose cache and GPU slots still belong to it alone.
+        paths = {lo: path for lo, path in self.paths.copy().items() if path} if self.memory else {}
+        survey = dict(paths=paths, lenses={lo: self.lenses[lo] for lo in paths})
+        return partial(Drawing, **self.made), (self.shot, self.plan), survey
 
     def open(self):
         super().open()

@@ -255,7 +255,9 @@ For [custom Metal](#custom-metal), work out in Python what is the same for the w
 
 A single draw can use all free cores. Ashen shares work within a shot and across jobs. On Mac, draws take turns on the GPU. Each job needs its own memory. A Python shot must give the same result for each `t` even when frames arrive out of order. Avoid counters and other changing globals.
 
-In a receipt, `machine.cores` gives average cores used, `helpers` the peak helper count and `chip`, when measured, the fraction of time the GPU had work.
+In a receipt, `machine.cores` gives average CPU cores used, `helpers` the peak helper count across all stages, and `frame_helpers` the peak assigned to the frame queue alongside the main process. When available, `chip` is the fraction of time the GPU had work.
+
+Ashen can distribute camera surveys, scene construction and independent frames across the available cores. With motion blur, each worker takes consecutive frames to reuse nearby views. The scheduler compares recent GPU activity with the cost of drawing those views again in another process. On Mac, the encoder receives frames in order after parallel conversion of large images. Memory limits still apply. A busy GPU can limit export speed even when CPU cores are free.
 
 ### What the renderer computes
 

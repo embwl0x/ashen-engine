@@ -264,9 +264,9 @@ struct Mesh {
     }
 };
 
-// Split a large copy or scan over the performance cores.
+// Give Dispatch independent ranges. It sizes the pool for the machine and current load.
 template <class Body> void spread(size_t count, size_t grain, const Body &body) {
-    const size_t parts = std::min<size_t>(8, (count + grain - 1) / grain);
+    const size_t parts = (count + grain - 1) / grain;
     if (parts < 2) { body(size_t(0), size_t(0), count); return; }
     const Body *work = &body;
     dispatch_apply(parts, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) {
@@ -1520,32 +1520,42 @@ struct CoreRenderer {
         const NSUInteger total = closing ? 2*count : count;
         std::vector<Object> next(total);
         std::vector<uint64_t> members(count);
-        for (NSUInteger i = 0; i < total; ++i) {
-            const bool end = i >= count;
-            auto &o = next[i];
-            std::memcpy(&o, end ? closing + recordFloats*(i-count) : records + recordFloats*i, recordFloats*sizeof(float));
-            const Mesh &m = end ? *closingOrder[i-count] : *order[i];
-            if (end && (m.count != order[i-count]->count || m.detail != order[i-count]->detail))
-                throw std::runtime_error("A mesh changed its layout during the exposure");
-            if (!end) {
-                members[i] = 64*m.name + casts[i];
-                layout = layout && (cast[i]==members[i] || (m.rest && pose[i].corners && pose[i].corners==m.shared().memory.data.gpuAddress+m.cornerOffset && casts[i]==(cast[i]&63)));
+        // Each range owns its pose records. Combine the flags and report errors on the calling thread.
+        std::atomic<bool> changed{false}, invalid{false};
+        spread(total, 1024, [&](size_t, size_t a, size_t b) {
+            bool same = layout;
+            for (NSUInteger i = a; i < b; ++i) {
+                const bool end = i >= count;
+                auto &o = next[i];
+                std::memcpy(&o, end ? closing + recordFloats*(i-count) : records + recordFloats*i, recordFloats*sizeof(float));
+                const Mesh &m = end ? *closingOrder[i-count] : *order[i];
+                if (end && (m.count != order[i-count]->count || m.detail != order[i-count]->detail)) {
+                    invalid.store(true, std::memory_order_relaxed);
+                    return;
+                }
+                if (!end) {
+                    members[i] = 64*m.name + casts[i];
+                    same = same && (cast[i]==members[i] || (m.rest && pose[i].corners && pose[i].corners==m.shared().memory.data.gpuAddress+m.cornerOffset && casts[i]==(cast[i]&63)));
+                }
+                const uint64_t base = m.memory.data.gpuAddress, block = m.count*rowBytes;
+                o.points = base;
+                o.normals = base + block;
+                const uint64_t shared = m.shared().memory.data.gpuAddress;
+                o.surface = m.detail >= 6 ? shared + 2*block : 0;
+                o.smoke = m.detail == 1 ? shared + 2*block : 0;
+                o.corners = m.corners ? shared + m.cornerOffset : 0;
+                o.later = 0;
+                o.wrap = m.detail == 3 ? shared + 2*block : m.detail == 6 ? shared : m.detail == 9 ? shared + 4*block : 0; // or a figure's points at rest
+                o.paint = m.shared().paint ? m.shared().paint->record.gpuAddress : 0;
+                o.wear = m.wear ? m.wear.gpuAddress : 0;
+                o.glows = 0; o.upto = 0;
+                o.name = names[i % count];
+                std::memset(o.spare, 0, sizeof(o.spare));
             }
-            const uint64_t base = m.memory.data.gpuAddress, block = m.count*rowBytes;
-            o.points = base;
-            o.normals = base + block;
-            const uint64_t shared = m.shared().memory.data.gpuAddress;
-            o.surface = m.detail >= 6 ? shared + 2*block : 0;
-            o.smoke = m.detail == 1 ? shared + 2*block : 0;
-            o.corners = m.corners ? shared + m.cornerOffset : 0;
-            o.later = 0;
-            o.wrap = m.detail == 3 ? shared + 2*block : m.detail == 6 ? shared : m.detail == 9 ? shared + 4*block : 0; // or a figure's points at rest
-            o.paint = m.shared().paint ? m.shared().paint->record.gpuAddress : 0;
-            o.wear = m.wear ? m.wear.gpuAddress : 0;
-            o.glows = 0; o.upto = 0;
-            o.name = names[i % count];
-            std::memset(o.spare, 0, sizeof(o.spare));
-        }
+            if (!same) changed.store(true, std::memory_order_relaxed);
+        });
+        if (invalid) throw std::runtime_error("A mesh changed its layout during the exposure");
+        layout = layout && !changed;
         const NSUInteger sought = flags & Bounce ? seek(next, order, casts, count) : 0;
         if (!closing && known && members == cast && pose.size() == count &&
             (!count || !std::memcmp(next.data(), pose.data(), count*sizeof(Object)))) return false;
@@ -1556,11 +1566,14 @@ struct CoreRenderer {
         if (!count) return true;
         recycle(objects);
         objects = reserve(total*sizeof(Object));
-        if (closing)
-            for (NSUInteger i = 0; i < count; ++i)
+        auto *destination = static_cast<Object *>(objects.data.contents);
+        const uint64_t address = objects.data.gpuAddress;
+        spread(total, 2048, [&](size_t, size_t a, size_t b) {
+            if (closing) for (size_t i = a; i < b && i < count; ++i)
                 if (closingOrder[i] != order[i] || std::memcmp(&pose[i], &pose[count + i], recordFloats*sizeof(float)))
-                    pose[i].later = objects.data.gpuAddress + (count + i)*sizeof(Object);
-        std::memcpy(objects.data.contents, pose.data(), total*sizeof(Object));
+                    pose[i].later = address + (count + i)*sizeof(Object);
+            std::memcpy(destination + a, pose.data() + a, (b - a)*sizeof(Object));
+        });
         // Keep the draw order. It settles ties between coplanar surfaces.
         auto extend = [&](std::vector<Run> &runs, NSUInteger i, int kind) {
             if (!runs.empty() && runs.back().first + runs.back().count == i && order[i-1] == order[i]
@@ -2561,26 +2574,51 @@ extern "C" int ashen_mesh_matches(void *mesh, const float *points, const float *
 // Bounds of each turned mesh around its own origin, for fitting the light.
 extern "C" void ashen_mesh_bounds(const float *const *points, const size_t *counts, const float *turns,
                                   size_t objects, float *result) {
-    for (size_t k = 0; k < objects; ++k, turns += 9, result += 6) {
-        const float *source = points[k], *m = turns;
+    // Scan small meshes together and split large ones across the same queue.
+    constexpr size_t grain = 32768;
+    struct Part { size_t mesh, first; simd_float3 low, high; };
+    auto scan = [&](size_t k, size_t a, size_t b, simd_float3 &lo, simd_float3 &hi) {
+        const float *source = points[k], *m = turns + 9*k;
         const simd_float3 x = {m[0], m[3], m[6]}, y = {m[1], m[4], m[7]}, z = {m[2], m[5], m[8]};
-        simd_float3 low[8], high[8];
-        for (int j = 0; j < 8; ++j) { low[j] = INFINITY; high[j] = -INFINITY; }
-        spread(counts[k], 65536, [&](size_t part, size_t a, size_t b) {
-            simd_float3 lo = INFINITY, hi = -INFINITY;
-            for (size_t i = a; i < b; ++i) {
-                const simd_float3 p = x*source[3*i] + y*source[3*i+1] + z*source[3*i+2];
-                lo = simd_min(lo, p);
-                hi = simd_max(hi, p);
-            }
-            low[part] = lo;
-            high[part] = hi;
-        });
-        for (int j = 1; j < 8; ++j) {
-            low[0] = simd_min(low[0], low[j]);
-            high[0] = simd_max(high[0], high[j]);
+        lo = INFINITY;
+        hi = -INFINITY;
+        for (size_t i = a; i < b; ++i) {
+            const simd_float3 p = x*source[3*i] + y*source[3*i+1] + z*source[3*i+2];
+            lo = simd_min(lo, p);
+            hi = simd_max(hi, p);
         }
-        for (int j = 0; j < 3; ++j) { result[j] = low[0][j]; result[j+3] = high[0][j]; }
+    };
+    auto save = [&](size_t k, simd_float3 lo, simd_float3 hi) {
+        for (int j = 0; j < 3; ++j) { result[6*k+j] = lo[j]; result[6*k+j+3] = hi[j]; }
+    };
+    size_t total = 0;
+    for (size_t k = 0; k < objects; ++k) total += counts[k];
+    if (total <= grain) {
+        for (size_t k = 0; k < objects; ++k) {
+            simd_float3 lo, hi;
+            scan(k, 0, counts[k], lo, hi);
+            save(k, lo, hi);
+        }
+        return;
+    }
+    std::vector<Part> parts;
+    parts.reserve(objects + total/grain);
+    for (size_t k = 0; k < objects; ++k)
+        for (size_t i = 0; i < counts[k]; i += grain) parts.push_back({k, i, {}, {}});
+    spread(parts.size(), 1, [&](size_t, size_t a, size_t b) {
+        for (size_t i = a; i < b; ++i) {
+            Part &p = parts[i];
+            scan(p.mesh, p.first, std::min(counts[p.mesh], p.first + grain), p.low, p.high);
+        }
+    });
+    size_t i = 0;
+    for (size_t k = 0; k < objects; ++k) {
+        simd_float3 lo = INFINITY, hi = -INFINITY;
+        for (; i < parts.size() && parts[i].mesh == k; ++i) {
+            lo = simd_min(lo, parts[i].low);
+            hi = simd_max(hi, parts[i].high);
+        }
+        save(k, lo, hi);
     }
 }
 

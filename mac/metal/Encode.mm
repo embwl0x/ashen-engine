@@ -6,6 +6,7 @@
 #import <VideoToolbox/VideoToolbox.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 
@@ -21,6 +22,22 @@ struct Batch {
         for (auto p : pixels) if (p) CVPixelBufferRelease(p);
     }
 };
+
+// The encoder takes frames in order. Within a frame each band owns separate rows.
+// Keep small conversions local and leave the concurrency of larger ones to Dispatch.
+template<class Body> bool bands(size_t rows, size_t bytesPerRow, const Body &body) {
+    constexpr size_t grain = 1 << 20;
+    const size_t parts = std::min(rows, (rows*bytesPerRow+grain-1)/grain);
+    if (parts < 2) return body(0, rows);
+    std::atomic<bool> ok{true};
+    auto result = &ok;
+    const Body *work = &body;
+    dispatch_apply(parts, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) {
+        const size_t first = rows*i/parts;
+        if (!(*work)(first, rows*(i+1)/parts-first)) result->store(false);
+    });
+    return ok.load();
+}
 
 NSURL *fileURL(const char *path) {
     return [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
@@ -188,10 +205,15 @@ NSString *encode(AVAssetWriter *writer, const char *const *paths, int count, int
                             const size_t rows = size_t(height) >> plane;
                             auto dst = static_cast<unsigned char *>(CVPixelBufferGetBaseAddressOfPlane(pixel, plane));
                             converted = dst && stride>=row && CVPixelBufferGetHeightOfPlane(pixel,plane)==rows;
-                            for (size_t y=0; converted && y<rows; ++y) {
-                                std::memcpy(dst + y*stride, rgb, row);
-                                rgb += row;
-                            }
+                            if (!converted) break;
+                            const auto src = rgb;
+                            converted = bands(rows, row, [=](size_t first, size_t count) {
+                                if (stride == row) std::memcpy(dst+first*row, src+first*row, count*row);
+                                else for (size_t y=first; y<first+count; ++y)
+                                    std::memcpy(dst+y*stride, src+y*row, row);
+                                return true;
+                            });
+                            rgb += row*rows;
                         }
                         CVBufferSetAttachment(pixel,kCVImageBufferColorPrimariesKey,
                             kCVImageBufferColorPrimaries_ITU_R_2020,kCVAttachmentMode_ShouldPropagate);
@@ -200,13 +222,13 @@ NSString *encode(AVAssetWriter *writer, const char *const *paths, int count, int
                         CVBufferSetAttachment(pixel,kCVImageBufferYCbCrMatrixKey,
                             kCVImageBufferYCbCrMatrix_ITU_R_2020,kCVAttachmentMode_ShouldPropagate);
                     } else {
-                        vImage_Buffer src = {const_cast<unsigned char *>(rgb), vImagePixelCount(height),
-                                             vImagePixelCount(width), size_t(width)*3};
-                        vImage_Buffer dst = {CVPixelBufferGetBaseAddress(pixel), vImagePixelCount(height),
-                                             vImagePixelCount(width), CVPixelBufferGetBytesPerRow(pixel)};
-                        auto status = vImageConvert_RGB888toBGRA8888(&src, nullptr, 255, &dst,
-                                                                     false, kvImageNoFlags);
-                        converted = status == kvImageNoError;
+                        const size_t row = size_t(width)*3, stride = CVPixelBufferGetBytesPerRow(pixel);
+                        auto base = static_cast<unsigned char *>(CVPixelBufferGetBaseAddress(pixel));
+                        converted = base && stride >= size_t(width)*4 && bands(height, stride, [=](size_t first, size_t count) {
+                            vImage_Buffer src = {const_cast<unsigned char *>(rgb+first*row), count, vImagePixelCount(width), row};
+                            vImage_Buffer dst = {base+first*stride, count, vImagePixelCount(width), stride};
+                            return vImageConvert_RGB888toBGRA8888(&src, nullptr, 255, &dst, false, kvImageDoNotTile) == kvImageNoError;
+                        });
                     }
                     CVPixelBufferUnlockBaseAddress(pixel, 0);
                     if (!converted) return @"Unexpected video buffer format or conversion failure.";

@@ -1,5 +1,6 @@
 """Thousands of copies of one mesh, placed from arrays instead of one by one."""
 from copy import copy
+from weakref import ref
 
 import numpy as np
 
@@ -7,6 +8,21 @@ from ashen_core import Material
 from .flatten import holds
 from .scene import Surface
 from .schema import Problem
+
+
+def radius(points, known={}):
+    """The same immutable vertices serve many groups and poses. Keep only a weak reference to them."""
+    key = id(points)
+    if points.flags.writeable:
+        known.pop(key, None)
+        return np.linalg.norm(points, axis=1).max()
+    if (old := known.get(key)) and old[0]() is points and old[1] == points.shape:
+        return old[2]
+    value = np.linalg.norm(points, axis=1).max()
+    def gone(which):
+        if known.get(key, (None,))[0] is which: known.pop(key, None)
+    known[key] = ref(points, gone), points.shape, value
+    return value
 
 
 def turns(axis, angle):
@@ -72,7 +88,7 @@ class Swarm:
             raise Problem("s.swarm.data", f"Give one finite number, or an array with 1 to 4 of them for each of the {n} copies")
         r[:, 32:32+(own.shape[1] if own.ndim else 1)] = own
         # A sphere around each copy is close enough to aim the shadow map.
-        reach = np.linalg.norm(mesh.positions, axis=1).max()*size.max(axis=1, keepdims=True) if n else np.zeros((0, 1))
+        reach = radius(mesh.positions)*size.max(axis=1, keepdims=True) if n else np.zeros((0, 1))
         self.reach = np.asarray(reach[:, 0], "f4")
         self.low, self.high = ((p-reach).min(axis=0), (p+reach).max(axis=0)) if n else (np.zeros(3),)*2
         self.position, self.transform = np.zeros(3), np.eye(3)
@@ -109,7 +125,7 @@ class Swarm:
         whole = turn @ own[:3, :3]
         place[:, :, 3] += (turn @ own[:3, 3]).astype("f4")
         place[:, :, :3], normal[:, :, :3] = whole, np.linalg.inv(whole).transpose(0, 2, 1)
-        reach = np.linalg.norm(self.mesh.positions, axis=1).max()*np.linalg.norm(whole, axis=(1, 2))
+        reach = radius(self.mesh.positions)*np.linalg.norm(whole, axis=(1, 2))
         self.reach = reach.astype("f4")
         if self.count:
             self.low, self.high = (place[:, :, 3]-reach[:, None]).min(0), (place[:, :, 3]+reach[:, None]).max(0)

@@ -312,6 +312,8 @@ class Reel(Work):
 
     def __init__(self, job, draws, pieces):
         self.job, self.draws, self.pieces, self.layers = job, draws, pieces, {}
+        # Seeking a movie or rebuilding neighbouring exposures at every frame is expensive.
+        self.sequence = max(1, round(job["fps"])) if any(d.get("free") or d["kind"] == "movie" for d in draws) else 1
         if hasattr(Renderer, "worked"): self.chip = Renderer.worked
 
     def __reduce__(self):

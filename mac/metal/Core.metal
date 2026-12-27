@@ -1978,6 +1978,7 @@ WHOLE inline CoreMet firstHit(float3 from, float3 dir, CoreWorld sceneAS, const 
     r.direction = dir;
     r.min_distance = near;
     r.max_distance = most;
+    if (most <= near) return {intersection_type::none,0,0,0.f,float2(0)};
     auto hit = coreMeet(r,sceneAS);
 #if ASHEN_AMONG || ASHEN_GLASS || ASHEN_FOLIAGE
     // A ray goes on through a hole in a leaf, and now and then through gauze. One that
@@ -2004,6 +2005,7 @@ WHOLE inline CoreMet firstHit(float3 from, float3 dir, CoreWorld sceneAS, const 
             share *= glassPast(o,hit,dir,into);
         }
         r.min_distance = hit.distance+.00035f;
+        if (r.min_distance >= most) { hit.type = intersection_type::none; break; }
         hit = coreMeet(r,sceneAS);
     }
 #endif

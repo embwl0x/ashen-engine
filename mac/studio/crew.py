@@ -53,6 +53,7 @@ class Refused(RuntimeError):
 class Work:
     """What is done for one item after another: a function, or a class of this kind when that needs more. It is pickled once,
     with all the items, for every helper."""
+    sequence = 0                             # for movies, the preferred number of consecutive frames per worker
     ahead = 1                                # how many items are under way at once, when starting one only sets something going
     builds = False                           # whether the first item also makes what all the others need
 
@@ -341,6 +342,7 @@ class Foreman(threading.Thread):
         self.job, self.table, self.packed = job, job.table, None
         self.crew, self.most, self.looked, self.over = [], cores()-1, 0., False
         self.failures, self.wrong, self.away = {}, None, False
+        self.recheck = 0.
         self.longest = 0.                                        # seconds between two words of a helper, at most, so far
         self.since, self.rates, self.pause = None, [], 1         # see weigh
 
@@ -392,17 +394,25 @@ class Foreman(threading.Thread):
         much as the others hold. Until one of them has shown that, it is what whoever asked holds, who does the same."""
         n, shown = len(self.crew), [h.holds for h in self.crew if h.shown]
         lists = sum(int(name.split("-")[-1]) for name in files.posted())/1000/(n+1)
-        worth = max(self.job.worth(), lists) > start()
+        worth = self.job.wants_help(lists)
+        # A renderer can grow by gigabytes between opening a shot and returning
+        # its first frame. Measure that before opening another on the same GPU.
+        gpu_bound = self.job.chip > 0 and (self.table.sequence > 1 or self.job.chip >= self.job.cpu)
+        if self.table.sequence and (gpu_bound or self.away) and n > len(shown):
+            worth = False
         worth = worth and all(h.owes or h.lends or monotonic()-h.taken < start(h.kind) for h in self.crew)
         if not worth and (not n or monotonic()-self.looked < .1): return
         self.looked = monotonic()
         total, free = memory()
-        most = total*6//10-weight()                              # for all of them. What they hold grows with the work
+        own = weight()
+        most = total*6//10-own                                   # for all of them. What they hold grows with the work
         if n and self.crew[-1].seat is not None and (free < total//10 or sum(h.holds for h in self.crew) > most):       # rather one less than a machine that swaps
-            self.most = n-1
+            self.recheck = monotonic()+max(1., self.job.pace())
             self.part(self.crew[-1])
             return
-        size = max(shown, default=weight())
+        if monotonic() < self.recheck: return
+        size = max(shown, default=own)
+        if self.table.sequence: size = max(size, own)
         room = min(free-total//10, most-sum(shown))-size*(n-len(shown))
         if n >= self.most or room < size or not worth or (core := seat()) is None: return
         try: self.add(core)
@@ -470,6 +480,7 @@ class Foreman(threading.Thread):
         is wanted only when it can be ready."""
         if self.job.work.builds and not self.job.count and self.job.lost is None: return  # they came for a list, and nobody knows yet what an item costs
         for h in self.crew[:-1] if len(self.rates) == 1 else self.crew:
+            if self.table.sequence > 1 and h.owes >= self.job.work.ahead: continue
             if h.owes > h.last or h.owes and not h.holds: continue
             if h.owes >= self.job.work.ahead and h.owes*self.table.pace(h) > .1: continue        # nothing waits behind something long
             run = self.table.claim(h, self.job.pace(), start(h.kind) if self.job.count and not h.holds else 0, stay=h.owes > 0)
@@ -477,13 +488,16 @@ class Foreman(threading.Thread):
             h.owes, h.last, h.left = h.owes+len(run), len(run), monotonic()+SLICE
             if h.owes == h.last: h.spoke = monotonic()
             if not self.send(h, "order", run): break
+        Machine.most(sum(h.owes > 0 for h in self.crew), frames=bool(self.table.sequence))
+        # The short time slice for independent tasks would break every slow
+        # exposure run apart before it had finished warming its first frame.
+        if self.table.sequence > 1: return
         waits = any(h.holds and not h.owes for h in self.crew)
         if waits and self.job.run and self.job.left < monotonic(): self.job.leave()              # it takes longer than was thought
         elif (waits or self.job.idle) and (deep := [h for h in self.queued() if h.left < monotonic()]):
             h = max(deep, key=lambda h: h.owes)
             h.left = None
             self.send(h, "leave", ())
-        Machine.most(sum(h.owes > 0 for h in self.crew))
 
     def queued(self):
         """Helpers that may have items they have not begun, and can be asked for them."""
@@ -514,7 +528,7 @@ class Foreman(threading.Thread):
             if word != "made": continue
             batch, wall, cpu, spans, holds = more
             if not h.holds: starts[h.kind] = max(0., monotonic()-h.taken-wall)
-            self.table.timed(h, batch[0][0], len(batch), wall, union(spans))
+            self.job.timed(h, batch[0][0], len(batch), wall, spans)
             self.longest, h.spoke, h.holds = max(self.longest, monotonic()-h.spoke), monotonic(), holds
             h.shown = True
             h.owes -= len(batch)
@@ -534,6 +548,7 @@ class Foreman(threading.Thread):
         half of its share was missed it goes, and the one before it is next. Otherwise that is asked again, ever later.
         Only the chip can be so full. What needs the cores alone goes faster with every one of them, and where one piece takes
         ten times as long as another such a count says nothing."""
+        if self.table.sequence: return  # a short pause measures the cost of breaking up runs and waiting for earlier frames
         n, now = len(self.crew), monotonic()
         if not n or not any(one.chip for one in self.table.kinds.values()) or self.crew[-1].seat is None or not all(h.holds for h in self.crew) or not self.table.free or len({id(q) for q in self.table.with_.values()}) > 1:
             self.since, self.rates = None, []
@@ -559,8 +574,9 @@ class Job:
 
     def __init__(self, work, items, flowing=False):
         self.work, self.items = work if isinstance(work, Work) else Call(work), items
-        self.table, self.flowing = Table(len(items), [self.work.kin(x) for x in items], self.work.builds), flowing
+        self.table, self.flowing = Table(len(items), [self.work.kin(x) for x in items], self.work.builds, self.work.sequence), flowing
         if flowing: self.table.window = cores()                  # until a result has shown how much many of them hold
+        self.recent = deque(maxlen=self.table.sequence)        # completed GPU intervals, across every frame worker
         self.heaviest = 1
         self.made = self.foreman = self.lost = None
         self.path = sys.path[:]                                  # where what the items need is found
@@ -569,7 +585,10 @@ class Job:
         self.count, self.wall, self.began = 0, 0., monotonic()-loading()   # items timed here, and the seconds they took
         self.cpu, self.chip, self.built = 0., 0., 0.             # on this core, on the chip, and for what all of them need
         self.door, self.bell = threading.Lock(), None
-        if not self.asked and not self.work.builds:              # the first item may be a long one, and then so are the others
+        # Inside a frame there can be thousands of small lists. Time their first
+        # item directly instead of scheduling a timer for every list. make() can
+        # still recruit the crew as soon as that item is complete.
+        if not self.asked and not self.work.builds and not getattr(current, "job", None):
             self.bell = threading.Timer(2*start()/(len(items)-1), self.call)
             self.bell.daemon = True
             self.bell.start()
@@ -582,10 +601,41 @@ class Job:
         """Seconds of an item that others could take over. While the chip works, or something else is waited for, nobody can."""
         return min(self.cpu, max(0., self.wall-self.chip))/self.count if self.count else self.pace()
 
-    def worth(self):
-        """Seconds that one more pair of hands would save, before it is there."""
-        if self.work.builds and not self.count: return 0.
-        return self.table.best(self.pace(), part=self.cost()/self.pace())[0]
+    def timed(self, worker, k, count, wall, spans):
+        with self.table.news:
+            self.table.timed(worker, k, count, wall, union(spans))
+            if self.table.sequence > 1: self.recent.append(spans)
+
+    def occupancy(self):
+        """Use completed GPU work, counting overlapping queues once. Reconsider as the shot changes."""
+        spans = [span for batch in self.recent for span in batch]
+        if not spans: return 0.
+        # The first frame can include a whole exposure window. Wait for normal frames.
+        if len(self.recent) <= self.work.ahead: return 1.
+        length = max(end for _, end in spans)-min(start for start, _ in spans)
+        return union(spans)/length if length > 0 else 0.
+
+    def wants_help(self, extra=0.):
+        """Independent frames can fill all free cores. For other work, compare the
+        time saved with startup. Extra is the share of a nested list."""
+        if extra > start(): return True
+        if self.work.builds and not self.count: return False
+        with self.table.news:
+            if self.table.sequence:
+                end = min(self.table.stop, self.table.at+self.table.window)
+                if not any(self.table.next(one, end) for one in self.table.kinds.values()): return False
+                # First-frame setup includes building shared assets. Charging
+                # that to every worker can keep a whole CPU-bound shot serial.
+                if self.table.sequence == 1: return self.table.free >= self.work.ahead
+                # The idle part of a run must pay for redrawing its neighbours.
+                # Another shot has no such overlap, nor do CPU-only tasks.
+                gain, kind = self.table.best(self.pace())
+                if gain <= start() or kind is None: return False
+                if kind.at and (load := self.occupancy()):
+                    run = min(self.table.sequence, min(kind.free, self.table.window)/(kind.at+1))
+                    if run*(1-load) <= load*self.table.sequence/8: return False
+                return True
+            return self.table.best(self.pace(), part=self.cost()/self.pace())[0] > start()
 
     def mine(self, wait):
         with self.table.news:
@@ -623,7 +673,7 @@ class Job:
         else:
             self.count, self.wall, self.cpu, self.chip = self.count+1, self.wall+wall, self.cpu+cpu, self.chip+union(spans)
         self.weigh(answer[2])
-        self.table.timed(self, answer[0], 1, wall, union(spans))
+        self.timed(self, answer[0], 1, wall, spans)
         self.table.settle(*answer)
         if not self.asked and self.count: self.call()
         return True
@@ -643,7 +693,7 @@ class Job:
         """Ask for help, if a second pair of hands would save more than its start costs. `more` is how many seconds a loop
         within an item still takes."""
         with self.door:
-            if self.lost is None and (self.asked or max(self.worth(), more/2) < start()): return
+            if self.lost is None and (self.asked or not self.wants_help(more/2)): return
             if self.foreman: return
             if not busy.acquire(blocking=False):
                 if self.lost is not None: raise Refused("Could not start a fresh process to draw this frame")
@@ -698,7 +748,10 @@ class Job:
 def each(work, items):
     """[work(x) for x in items], only sooner."""
     if within() and not isinstance(work, Work): return beside([(work, x) for x in items])
-    job = Job(work, list(items))
+    items = list(items)
+    if not items: return []
+    if len(items) == 1 and not isinstance(work, Work): return [work(items[0])]
+    job = Job(work, items)
     try:
         return [job.result(k) for k in range(len(job.items))]
     finally:
@@ -715,7 +768,7 @@ def several(calls):
     if within(): return beside(calls)
     out, names = {}, [files.name(args[0], args[1:]) if f is once else None for f, *args in calls]
     new = {key or n: call for n, (key, call) in enumerate(zip(names, calls)) if not (files.here(key, call[1] if call[0] is once else call[0]) if key else call[0] is once)}
-    try: made = each(files.offered, new.values())
+    try: made = each(files.offered, new.values()) if new else ()
     except Exception:                                            # one that only this process can name comes last, and may have been the first to fail
         if any(f is once and key is None for key, (f, *_) in zip(names, calls)):
             for f, *args in calls: f(*args)
@@ -728,7 +781,9 @@ def several(calls):
 
 def within():
     """Whether the cores may all have work already."""
-    return inside or busy.locked() or ((job := getattr(current, "job", None)) and len(job.items) > 1)
+    # While a shot needs no other renderer, its CPU work can still use every free core.
+    job = getattr(current, "job", None)
+    return inside or busy.locked() or (job and len(job.items) > 1 and not job.table.sequence)
 
 
 def beside(calls):

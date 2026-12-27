@@ -139,6 +139,7 @@ class Machine:
 
     def __enter__(self):
         self.began, self.cpu, self.spans, self.helpers = monotonic(), process_time(), [], 0
+        self.frame_helpers = 0
         self.accounts.append(self)
         return self
 
@@ -153,11 +154,13 @@ class Machine:
             one.spans.extend(spans)
 
     @classmethod
-    def most(cls, helpers):
-        for one in cls.accounts: one.helpers = max(one.helpers, helpers)
+    def most(cls, helpers, frames=False):
+        for one in cls.accounts:
+            one.helpers = max(one.helpers, helpers)
+            if frames: one.frame_helpers = max(one.frame_helpers, helpers)
 
     def told(self):
         """How many cores were at work on average, the most helpers at once, and the part of the time the chip had work."""
         wall = monotonic()-self.began
-        out = {"cores": round((process_time()-self.cpu)/wall, 1), "helpers": self.helpers}
+        out = {"cores": round((process_time()-self.cpu)/wall, 1), "helpers": self.helpers, "frame_helpers": self.frame_helpers}
         return {**out, "chip": round(union(self.spans, self.began)/wall, 2)} if self.spans else out
