@@ -2917,7 +2917,6 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
     {
         const float3 px = dfdx(p), py = dfdy(p), rx = dfdx(in.local), ry = dfdy(in.local);
         const float foot = max(length(rx),length(ry))/sqrt(max(1.f,view.shutter.w));
-        float2 at = float2(in.finish.y,dot(in.local,float3(1.f))*.4f)*1000.f; float die = 0.f, deep = 1.f;
         if (body) {
             const float a = dot(px,px), b = dot(px,py), c = dot(py,py), u = dot(T,px), w = dot(T,py), det = max(a*c-b*b,1e-30f);
             const float3 lie = normalize(rx*((c*u-b*w)/det)+ry*((a*w-b*u)/det)+1e-9f), up = normalize(cross(rx,ry)+1e-20f), side = cross(up,lie);
@@ -2927,22 +2926,26 @@ inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread float
             float3 out = normalize(cross(px,py)+1e-20f); if (dot(out,v) < 0.f) out = -out;
             N = normalize(px*((rc*ru-rb*rw)/rd)+py*((ra*rw-rb*ru)/rd)+out*(abs(dot(away,up))+.35f)); start += out*.006f;
             const float size = .016f; const float3 q = in.local/size, low = floor(q-.5f);
-            float best = -9.f, off = 0.f;
+            // Streaks run along the lie. Each cell brings its own and they melt into one another.
+            const float3 wide = smoothstep(float3(.10f,.25f,.6f),float3(.4f,1.f,2.4f),float3(foot*1000.f));
+            float streak = 0.f, turned = 0.f, all_ = 0.f;
             for (uint i=0u; i<8u; ++i) {
                 const float3 cell = low+float3(i&1u,i>>1u&1u,i>>2u); uint3 k = uint3(int3(cell)); uint h = k.x*73856093u^k.y*19349663u^k.z*83492791u;
                 h ^= h>>15u; h *= 2246822519u; h ^= h>>13u;
-                const float3 from = q-cell-.5f-(float3(h&1023u,h>>10u&1023u,h>>20u&1023u)/1023.f-.5f)*.8f;
-                const float s = dot(from,lie), r = float(h>>7u&255u)/255.f, x = dot(from,side)+.16f*(r-.5f)*s, order = r-.35f*s;
-                const float wide = .62f*sqrt(saturate(1.f-s*s*.7f));
-                if (abs(x) < wide && order > best) { best = order; off = x/wide; die = r; at = float2(x,s*.12f)*size*1000.f; deep = s; }
+                const float3 from = q-cell-.5f, die = float3(h&1023u,h>>10u&1023u,h>>20u&1023u)/1023.f;
+                const float3 near_ = saturate(1.f-abs(from)); const float share = near_.x*near_.y*near_.z;
+                const float x = dot(from,side)+.12f*(die.x-.5f)*dot(from,lie);
+                const float lock = sin(x*7.f+die.y*6.28f);
+                streak += share*((1.f-wide.z)*.34f*lock+(1.f-wide.y)*.3f*sin(x*19.f+die.z*6.28f+lock)+(1.f-wide.x)*.3f*sin(x*47.f+die.x*6.28f+2.f*lock));
+                turned += share*lock*(1.f-wide.z); all_ += share*share;
             }
-            const float shown = 1.f-smoothstep(.12f,.5f,foot/size);
-            deep = best < -5.f ? .5f : mix(1.f,.45f,off*off*off*off)*(.86f+.14f*deep)*(.85f+.3f*die);
-            base *= mix(.8f,deep,shown);
-            T = normalize(T+shown*.42f*(die-.5f)*normalize(cross(T,v)+1e-6f));
+            const float even = rsqrt(max(all_,.05f));             // melting makes them fainter where many meet
+            base *= max(.25f,1.f+streak*even);
+            T = normalize(T+.16f*turned*even*normalize(cross(T,v)+1e-6f));
+        } else {
+            const float x = in.finish.y*1000.f, y = dot(in.local,float3(9.f)), fine = 1.f-smoothstep(.05f,.2f,foot*1000.f), broad = 1.f-smoothstep(.4f,1.6f,foot*1000.f);
+            base *= 1.f+fine*.9f*(coreGrain(float3(x*4.5f,y,31.f))-.5f)+broad*.8f*(coreGrain(float3(x*.9f,y*.5f,5.f))-.5f);
         }
-        const float fine = 1.f-smoothstep(.05f,.2f,foot*1000.f), broad = 1.f-smoothstep(.5f,1.8f,foot*1000.f);
-        base *= 1.f+fine*.9f*(coreGrain(float3(at.x*4.5f,at.y,die*31.f))-.5f)+broad*.6f*(coreGrain(float3(at.x*.55f,at.y*.5f,die*17.f+5.f))-.5f);
     }
     float rough = .34f-.106f*wet, shift = .045f; const float3 B = float3(rough*rough,rough*rough*.5f,rough*rough*2.f)+.02f;
     float3 c = clamp(base,float3(.002f),float3(.96f)), all = c*fill*.55f; float sv = dot(T,v); float3 facing = normalize(v-T*sv);

@@ -635,7 +635,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
         e = line(mesh[0]-o,h)
         full = np.minimum(np.broadcast_to(np.ravel(span),(guides,) if np.size(span)>1 else (1,)).repeat(1 if np.size(span)>1 else guides)[near].mean(1)*.3,.35+.4*volume)
         thick = np.where(aside(mesh[0]-o)&(e>-1.2),full*smooth_(-.3,1.7,e)*(1-.6*rope)-.1,-.6)
-        p,t,feel,share = mass(mesh,spine,size,thick,(.5,.72,1.1,1.6)[j])
+        p,t,feel,share = mass(mesh,spine,size,thick,(.5,.72,1,1.5)[j])
         _,g = feel(p)
         along = norm(np.gradient(spine,axis=1)).reshape(-1,3)
         d,i = cKDTree(spine.reshape(-1,3)).query(p,k=3,workers=hands())
@@ -645,8 +645,9 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
         low = (np.clip(feel(p+g*1.1)[0]/1.1,.25,1)*(.82+.18*g[:,2]))[:,None]            # little light gets down between two locks
         body = under(p),t,g,lie,low,i[:,0]//steps,(i[:,0]%steps)/(steps-1)
         # Every lock lies on the body, and only its ends and what has flown off stand away.
+        if j>1: path = path[:,steps//2:]+0; path[:,0] -= .3*(path[:,1]-path[:,0]); u = u[:,steps//2:]; steps = u.shape[1]     # far away only the ends stand out
         f,g = feel(path)
-        rise = (.03+.17*u[...,0])*min(1,length/6)
+        rise = (.08+.3*rng.random((len(path),1))+.15*u[...,0])*min(1,.15+length/8)
         path += g*(np.where(f<rise,rise-f,(rise-f)*(.7-.5*u[...,0]))*np.where(fly[...,0],.3,1)*smooth_(0,.2,u[...,0]))[...,None]
         path[:,1:-1] = .25*(path[:,:-2]+path[:,2:])+.5*path[:,1:-1]
     path = under(path)
@@ -654,10 +655,10 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
     ink = np.where(rng.random((len(path),1))<h.get("grey",0),[.5,.47,.42],color)
     # A distant ribbon stands for many fibres of different colours.
     ink += (np.asarray(h.get("tone",color))-ink)*(.48,.64,.8,.94)[j]
-    ink = shades(ink,len(path),rng,.17 if clay else .1)*tone[:,None]
+    ink = shades(ink,len(path),rng,.17 if clay else .2)*tone[:,None]
     if streaks: ink *= 1+streaks*(streaked(path[:,0,0:1])-1)
     if body and len(path)==len(pick): ink *= dark[pick]
-    ink = ink[:,None]*(.31+.56*smooth_(0,.68,u) if clay else .62+.25*smooth_(0,.68,u))*(1-.48*wet)
+    ink = ink[:,None]*(.31+.56*smooth_(0,.68,u) if clay else .55+.4*smooth_(0,.68,u))*(1-.48*wet)
     width = .011*(56000/many)**(.82 if j<2 else .68)*h.get("density",1)*h.get("thickness",1)
     if clay: width = min(width,.075)
     f = ribbons(path,width*wide*rng.uniform(.68,1.35,len(wide)),ink,taper=(.12 if bun or gather else .52,1,.94,.64,.03+.44*blunt),
@@ -671,7 +672,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
         f.surface[:,5] = -11.45-.35*wet
     if body:
         p,t,g,lie,low,who,at = body
-        dye = np.asarray(h.get("tone",color))*dark[who]*low*.8*(1-.48*wet)
+        dye = np.asarray(h.get("tone",color))*dark[who]*low*(.62 if j<2 else .85)*(1-.48*wet)
         if skin is not None:                                      # it thins out over the last centimetre
             thin = (smooth_(1.1,-.2,line(p-o,h))*smooth_(1.2,.4,cKDTree(mesh[0]).query(p,workers=hands())[0]))[:,None]*.75
             dye = dye+(np.asarray(skin)*.8-dye)*thin
