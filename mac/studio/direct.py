@@ -998,14 +998,13 @@ class Script:
         """Run the shot on this stage. Only when a hand has changed something or somebody looks at it from the bench do its
         calls go through a door."""
         stage.airs = self.air
-        stage.ahead = partial(self.together, stage, t, stage.view)
+        stage.ahead = partial(self.together, stage, t, stage.view, self.data.get("hand"))
         hand, look, told = self.data.get("hand"), self.data.get("look"), getattr(stage.meshes, "told", None)
         if not hand and not look and told is None:
             self.build(stage, t)
             stage.ahead = None
             return
-        door = Door(stage, hand or {}, told, look, partial(self.names, stage, t))
-        for name in {n for n in door.left() if part_of(n)}-{part_of(name) for name in self.calls}: door.first(name)      # the shot never says anything about its light or its world
+        door = self.door(stage, t, hand, told, look)
         self.build(door, t)
         stage.ahead = None                                             # nothing more comes
         self.known |= door._known
@@ -1013,7 +1012,12 @@ class Script:
             self.seek({n for n in door.left() if not among(n, self.known)}, t)
             self.sites["handed"] = True
 
-    def together(self, stage, t, view):
+    def door(self, stage, t, hand, told, look):
+        door = Door(stage, hand or {}, told, look, partial(self.names, stage, t))
+        for name in {n for n in door.left() if part_of(n)}-{part_of(name) for name in self.calls}: door.first(name)      # the shot never says anything about its light or its world
+        return door
+
+    def together(self, stage, t, view, hand=None):
         """Make all the buildings of this moment, also those the shot has yet to name on this stage. Something without a name is
         counted after the signs of every building before it. One building after another would be made alone for that."""
         other = Stage(t, self.data["duration"])
@@ -1021,7 +1025,7 @@ class Script:
         other.past, other.scene.still, other.sought = lambda name: None, True, True
         other.lenses, other.pixels = deepcopy(getattr(stage, "lenses", {})), getattr(stage, "pixels", 1080)
         look = self.data.get("look")
-        with suppress(Exception), redirect_stdout(sys.stderr): self.build(Door(other, look=look) if look else other, t)
+        with suppress(Exception), redirect_stdout(sys.stderr): self.build(self.door(other, t, hand, None, look) if hand or look else other, t)
         with suppress(Exception): finish([host for _, host in other.bare], {})          # what is wrong is said where it is written
 
     def air(self, key, now):
@@ -1078,9 +1082,9 @@ class Script:
             unknown(name, self.known)
 
     def __reduce__(self):
-        # The detail and the flights come from whoever draws it, so all look at the same shot and nobody plans a flight again.
+        # The detail, the focus of the film and the flights come from whoever draws it, so all look at the same shot and nobody plans a flight again.
         return (opened, (self.build.__globals__["__file__"], self.text, self.data, {k: v for k, v in self.sites.items() if k in ("route","legs","settled","paths","passage","handed")}),
-                {k: v for k, v in vars(self).items() if k in ("piece_detail","flights")})
+                {k: v for k, v in vars(self).items() if k in ("piece_detail","flights","counts","lent","soft","has_focus")})
 
     @staticmethod
     def shader(module):
