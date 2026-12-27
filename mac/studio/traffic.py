@@ -1,4 +1,5 @@
 """Moving vehicles and walkers on the same centre lines as the paving."""
+from collections import OrderedDict
 from copy import copy
 from functools import lru_cache
 import numpy as np
@@ -563,6 +564,58 @@ def lingering(mesh,density,seed,cold,wind):
     return Crowd(item,wind=wind,among=()),np.array(own),np.array(number)
 
 
+_free = OrderedDict()
+
+
+def free(scene,host,bodies,find):
+    """Which of these bodies of a town stay clear of the lens through the whole film. Whoever does not is left out from its first
+    moment to its last, so nothing comes or goes. Asked once for each film."""
+    from .lens import past
+    rows = past(scene,host)
+    if not len(rows): return True
+    held = scene.passage(),bodies
+    known = *(id(q) for q in held),host.position.tobytes(),host.transform.tobytes()
+    if known not in _free:
+        _free[known] = find(rows),held                          # held, so that no other thing gets its number
+        if len(_free)>64: _free.popitem(last=False)
+    return _free[known][0]
+
+
+def met(rows,at,ahead,size):
+    """Whether the lens comes within reach of each of these bodies. `at` and `ahead` are where they are and point at each row of
+    the passage. `size` is half a width, how far they go to the front and back, and their height."""
+    from .lens import CLEAR
+    way = rows[:,None,1:]-at
+    along = (way[...,:2]*ahead).sum(-1)
+    aside = way[...,0]*ahead[...,1]-way[...,1]*ahead[...,0]
+    wide,front,back,high = np.asarray(size,float).T
+    return ((abs(aside)<wide+CLEAR)&(along<front+CLEAR)&(along>-back-CLEAR)&(way[...,2]>-CLEAR)&(way[...,2]<high+CLEAR)).any(0)
+
+
+def girth(kind):
+    s = row(kind)
+    front = s["axles"]/2+s["nose"]
+    return s["width"]/2+.12,front,s["length"]-front,s["height"]
+
+
+def bulk(pieces,rule):
+    """How much room a vehicle of a stream takes, with whoever rides it."""
+    sizes = [girth(k) for k in (rule["car"] if isinstance(rule.get("car"),list) else [rule["car"]])] if "car" in rule else []
+    for mesh,axle,_ in pieces:
+        p = mesh.positions+(axle[:2]+axle[-1:] if axle and len(axle)==3 else axle[:3] if axle else [0,0,0])
+        sizes.append((abs(p[:,0]).max(),p[:,1].max(),-p[:,1].min(),p[:,2].max()))
+    for x,y,z,*_ in rule.get("seats",[]): sizes.append((abs(x)+.35,y+.4,.4-y,z+1.8))
+    return np.max(sizes,0)
+
+
+def unmet(scene,host,places):
+    """Which of those who stand somewhere are in nobody's way."""
+    from .lens import past
+    rows,at = past(scene,host),np.asarray(places,float)[:,:3]
+    if not len(rows): return np.ones(len(at),bool)
+    return ~met(rows,at[None],np.array([0.,1.]),(.35,.35,.35,1.9))
+
+
 def pavement(scene,host,t,name,seed,eye,fov,pixels=1080):
     state = getattr(scene,"world",{})
     share,guests = state.get("people",1),state.get("guests",state.get("people",1))
@@ -578,50 +631,49 @@ def pavement(scene,host,t,name,seed,eye,fov,pixels=1080):
         else: show(people,name if town.lines else name+".guests",die<(stir(town,hour,share,guests)/np.maximum(1e-9,busiest(town)*many))[own])
     if made:=lingering(town,many,seed,*weather):
         people,own,number = made
-        show(people,name+".lingering",number<guests*full(hour,*town.draws[own,5:7].T))
+        show(people,name+".lingering",(number<guests*full(hour,*town.draws[own,5:7].T))&unmet(scene,host,people.base))
 
 
 def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
     mesh = host.mesh
     state = getattr(scene,"world",{})
     share,guests,wheels,hour = state.get("people",1),state.get("guests",1),mesh.share,state.get("hour",19)
-    lens = (np.asarray(eye)-host.position)@host.transform
+    def gone(length,start,speed,waits,t):
+        """How far along its street each one is, at one time or at a column of them. It holds short of a crossing where it gives way."""
+        along = (start+t*speed)%length[-1]
+        for crossing,other,pace,gap in waits:
+            to = (crossing-along)/speed
+            period = gap/abs(pace)
+            after = ((t+to)-(other-.26*gap)/pace+period/2)%period-period/2
+            clear = min(period*.45,2.4/abs(speed)+2.4/abs(pace))
+            delay = np.where(abs(after)<clear,clear-after,0)
+            # Hold short of the crossing, then take up the lost time before the loop ends.
+            room = (length[-1]-crossing if speed>0 else crossing)/abs(speed)
+            wait = np.clip(min(4/abs(speed),room*.6)-to,0,delay)*np.clip((room+to)/max(.01,room*.65),0,1)
+            along -= speed*wait
+        return along
+    def there_at(length,q,along,speed):
+        a,p,c = (np.stack([np.interp(along+d,length,x) for x in q.T],-1) for d in (-.4,0,.4))
+        return p,(c-a)*(1 if speed>=0 else -1)
     for i,(pieces,speed,paths,riders,rule) in enumerate(mesh.tracks):
         at,angle,pitch,ids,there = [],[],[],[],[]
         travel = []
+        def clear(rows):
+            size = bulk(pieces,rule)
+            out = []
+            for length,q,start,waits,*_ in paths:
+                p,way = there_at(length,q,gone(length,start,speed,waits,rows[:,:1]),speed)
+                out.append(~met(rows,p,norm(way[...,:2]),size))
+            return np.concatenate(out)
         for length,q,start,waits,*lane in paths:
             if lane:
                 own,die = lane
                 life = stir(mesh.pavement,hour,share,guests)[own].sum()/max(1e-9,2*busiest(mesh.pavement)[own].sum())
                 there.extend(die<((life if speed else 1) if wheels is None else wheels)*(full(hour,rule["hours"][0],(rule["hours"][1]-rule["hours"][0])%24 or 24)>0 if "hours" in rule else 1))
             else: there.extend(np.ones(len(start),bool))
-            along = (start+t*speed)%length[-1]
-            for crossing,other,pace,gap in waits:
-                to = (crossing-along)/speed
-                period = gap/abs(pace)
-                after = ((t+to)-(other-.26*gap)/pace+period/2)%period-period/2
-                clear = min(period*.45,2.4/abs(speed)+2.4/abs(pace))
-                delay = np.where(abs(after)<clear,clear-after,0)
-                # Hold short of the crossing, then take up the lost time before the loop ends.
-                room = (length[-1]-crossing if speed>0 else crossing)/abs(speed)
-                wait = np.clip(min(4/abs(speed),room*.6)-to,0,delay)*np.clip((room+to)/max(.01,room*.65),0,1)
-                along -= speed*wait
+            along = gone(length,start,speed,waits,t)
             travel.extend((along-start+length[-1]*np.floor((start+t*speed)/length[-1]))*np.sign(speed))
-            a,p,c = np.array([np.interp([along-.4,along,along+.4],length,x) for x in q.T]).transpose(1,2,0)
-            if lane:
-                # Whoever drives steers round the camera as round somebody in the road. Nothing is parked where it stands.
-                ahead = norm((c-a)[:,:2])
-                far = lens[:2]-p[:,:2]
-                beside,off = (far*ahead).sum(1),far[:,0]*ahead[:,1]-far[:,1]*ahead[:,0]
-                need,long = rule.get("wide",1)/2+.55,2.9 if "car" in rule else 1.2
-                low = lens[2]-p[:,2]<3
-                if speed:
-                    for v in (a,p,c):
-                        u = ((lens[:2]-v[:,:2])*ahead).sum(1)
-                        near = np.clip(1.25-np.abs(u)/11,0,1)
-                        v[:,:2] -= np.column_stack((ahead[:,1],-ahead[:,0]))*(low*np.where(off<0,-1,1)*np.maximum(0,need-np.abs(off))*near*near*(3-2*near))[:,None]
-                else: there[len(there)-len(p):] = np.array(there[len(there)-len(p):])&~(low&(np.abs(off)<need)&(np.abs(beside)<long+.5))
-            delta = (c-a)*(1 if speed>=0 else -1)
+            p,delta = there_at(length,q,along,speed)
             at.extend(p)
             angle.extend(np.arctan2(-delta[:,0],delta[:,1]))
             pitch.extend(np.arctan2(delta[:,2],np.linalg.norm(delta[:,:2],axis=1)))
@@ -631,6 +683,7 @@ def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
         turn = host.transform@turn
         ids = np.arange(len(at))+len(at)*np.array(ids,int)
         there = np.array(there,bool)
+        there &= free(scene,host,paths,clear)
         if not there.any(): continue
         at,turn,ids,travel,number = at[there],turn[there],ids[there],np.array(travel)[there],np.flatnonzero(there)*3+i
         if daylight and speed and any("lamp" in box for box in rule.get("boxes",())): beams(scene,(.7,.7,.04,.64,.04,.8),at,turn)
@@ -667,12 +720,21 @@ def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
         kinds = STREET[:5]
         drawn(scene,f"{name}.parked",name,kinds,np.arange(len(p))%len(kinds),p@host.transform.T+host.position,host.transform@turns([0,0,1],.13*np.sin(p[:,1])),
               np.tile(pigment("#6d6652"),(len(p),1)),np.arange(len(p)),np.zeros(len(p)),eye,fov,traced=daylight)
-    for car,east,way,fixed,start,paint,turn in mesh.lanes:
+    for group in mesh.lanes:
+        car,east,way,fixed,start,paint,turn = group
+        own = np.arange(len(start))
         density = getattr(scene,"world",{}).get("traffic",1) if mesh.share is None else mesh.share
         if not lost and density<1:
             keep = (np.arange(len(start))*.618034+.37)%1<density
             if not keep.any(): continue
-            east,way,fixed,start,paint,turn = (a[keep] for a in (east,way,fixed,start,paint,turn))
+            east,way,fixed,start,paint,turn,own = (a[keep] for a in (east,way,fixed,start,paint,turn,own))
+        def clear(rows):
+            _,east,way,fixed,start,*_ = group
+            along = (start+way*rows[:,:1]*10.5+loop/2)%loop-loop/2
+            p = np.stack(np.broadcast_arrays(np.where(east,along,fixed),np.where(east,fixed,along),.015),-1)
+            p[...,2] += height(p.reshape(-1,3)[:,:2]).reshape(along.shape) if mesh.street_z else 0
+            size = np.max([girth(k) for k in kinds],0)
+            return ~met(rows,p,np.stack((way*east,way*(1-east)),1),size)
         travel = start if lost else start+way*t*10.5
         along = (travel+loop/2)%loop-loop/2
         at = np.column_stack((np.where(east,along,fixed),np.where(east,fixed,along),np.full(len(east),.015)))
@@ -683,9 +745,13 @@ def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
             turn = turn@turns([0,0,1],.17*np.sin(start))
         at, turn = at @ host.transform.T+host.position, host.transform @ turn
         kinds = [[*STREET,"taxi"],["van"],["bus"]][car]
-        own = np.arange(len(start))
+        nth = np.arange(len(start))
         yellow = np.array([np.allclose(c,pigment("#ffb52e"),atol=1e-4) for c in paint])
-        which = np.where(yellow,len(kinds)-1,np.floor(own*GOLD*7%1*max(1,len(kinds)-1)).astype(int)) if car==0 else own*0
+        which = np.where(yellow,len(kinds)-1,np.floor(nth*GOLD*7%1*max(1,len(kinds)-1)).astype(int)) if car==0 else nth*0
+        if not lost:
+            keep = np.ones(len(start),bool)&np.broadcast_to(free(scene,host,group,clear),len(group[1]))[own]
+            if not keep.any(): continue
+            at,turn,paint,ids,travel,which,fixed,east = (a[keep] for a in (at,turn,paint,ids,travel,which,fixed,east))
         parts = drawn(scene,f"{name}.cars{car}",name,kinds,which,at,turn,paint,ids,abs(travel),eye,fov,host.material.tag,host.casts_shadow,daylight)
         if lost: continue
         lit = len(getattr(scene,"glows",()))

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import numpy as np
 from .crew import every, once
 from .once import lasting
-from .traffic import lanes, pavement, ride, ring, routes
+from .traffic import lanes, pavement, ride, ring, routes, unmet
 
 from .sculpt import Figure, norm, pigment, triangle_count
 from .swarm import Swarm, turns
@@ -97,6 +97,9 @@ def lettering(b,spec,path,lo,h,spacing,r,pixel,number):
         if r.random()>=spec.get("chance",1): continue
         x = spec.get("across",(k+.5)*bay-length/2 if "rhythm" in spec or "at" in spec else 0)
         pos = np.r_[(a+c)*.5+u*x+v*out,lo+h*spec.get("up",.79)]
+        if getattr(b,"way",None) is not None:
+            from .lens import CLEAR
+            if (abs((b.way-pos)@turn)<np.array([w,depth,height])/2+CLEAR).all(1).any(): continue
         text = spec.get("text")
         if isinstance(text,list): text = text[number*1009%len(text)]     # next door takes another word, with no memory of this one
         label = spec.get("name",text or "sign")
@@ -381,8 +384,15 @@ def shape(s,xy,turn,z):
             bool(s.get("twist") or s.get("shift") or s.get("taper")),bool(s.get("rooms")),bool(s.get("parts") or s.get("rooms")))
 
 
-def glance(lens,hour,q):
-    return sight(lens,hour,*q)
+def glance(lens,hour,way,q):
+    return (*sight(lens,hour,*q),passing(way,*q[:3]))
+
+
+def passing(way,xy,z,size):
+    """Where the lens goes by this house in the whole film, near enough to touch what stands or hangs before its walls."""
+    if not len(way): return None
+    near = way[(np.linalg.norm(way[:,:2]-xy,axis=1)<.75*size+3)&(way[:,2]>z-1)]
+    return near.tobytes() if len(near) else None
 
 
 def sight(lens,hour,xy,z,size,walls,out,floor,resolution,moving,rooms,lived):
@@ -424,6 +434,20 @@ def standing(part,board,bay,h):
     return min(y+m/2,sorted((l*bay,m,n*h))[1])
 
 
+def touched(way,part,at,u,v,span,low,h):
+    """Whether the lens comes within reach of a part on each of these bays. What lies flat on the wall is wall."""
+    from .lens import CLEAR
+    boxes = [(x-l/2,x+l/2,y-m/2,y+m/2,t-n/2,t+n/2) for x,y,t,l,m,n,*_ in part.get("boards",[])]
+    if part.get("profile"): boxes.append((-.5,.5,0,1.1*max(q[1] for q in part["profile"]),min(q[0] for q in part["profile"])-.1,max(q[0] for q in part["profile"])))
+    if "object" in part: boxes.append((-.5,.5,0,part.get("out",.2)+part.get("size",1),0,part.get("up",.5)+part.get("size",1)/h))
+    if not boxes or max(q[3] for q in boxes)<.3: return np.zeros(len(at),bool)
+    a,_,c,_,e,_ = np.min(boxes,0)
+    _,b,_,d,_,f = np.max(boxes,0)
+    rel = way[:,None,:2]-at
+    x,y,z = (rel*u).sum(-1),(rel*v).sum(-1),way[:,None,2]-low
+    return ((x>a*span-CLEAR)&(x<b*span+CLEAR)&(y>c-CLEAR)&(y<d+CLEAR)&(z>e*h-CLEAR)&(z<f*h+CLEAR)).any(0)
+
+
 # House drawing asks these by the hundred thousand, where .any() and np.roll spend most of their time on ceremony.
 some = np.count_nonzero
 def onward(a):
@@ -433,7 +457,8 @@ def onward(a):
 def house(b,seed,s,xy,turn,z,sight):
     """Draw one house as finely as `sight` asks. It depends on nothing else, so it can be drawn anywhere at any time."""
     s = dict(s)
-    pixel,near,front,low,high,ground,hour = sight
+    pixel,near,front,low,high,ground,hour,way = sight
+    b.way = None if way is None else np.frombuffer(way).reshape(-1,3)
     near,front = (None if q is None else np.frombuffer(q,bool) for q in (near,front))
     p,inside,axes,levels,resolution = footprint(s,turn)
     w,d,court,wing = s["width"],s["depth"],s.get("court"),s.get("wings",0)
@@ -670,6 +695,7 @@ def house(b,seed,s,xy,turn,z,sight):
                             if not rooms or not chance.keys()<=local.keys(): raise ValueError("Give a chance from 0 to 1 or room factors such as density and age")
                             chance = np.prod([local[key]**v for key,v in chance.items()])
                         keep &= dice(0)<chance
+                    if b.way is not None and not cut and some(keep): keep[keep] = ~touched(b.way,part,at[keep],along[keep],out[keep],span[keep],low_,h)
                     if part.get("ledge"):
                         ledges |= keep
                         if hung and not n_ and part.get("boards"):
@@ -917,7 +943,7 @@ def house(b,seed,s,xy,turn,z,sight):
         at = np.array(addon.get("offset",[0,0,top+s["rise"]*profile[-1][0]-z]),float)
         for i in range(addon.get("repeat",1)):
             house(b,r.integers(2**32),section,xy+at[:2]@axes,turn+np.radians(addon.get("turn",0)),z+at[2],
-                  (pixel,None,None,None,None,None,hour))
+                  (pixel,None,None,None,None,None,hour,way))
             at += addon.get("step",[0,0,0])
     return base
 
@@ -1386,7 +1412,7 @@ def tower(height=None,width=None,depth=None,style="glass",color=None,seed=0,mode
     style = json.dumps(settings)
     asked = height,width,depth,style,color,seed
     rule,_,_ = planned(*asked)
-    seen = sight(lens,rule.get("hour",19),*shape(rule,(0,0),0,0))
+    seen = glance(lens,rule.get("hour",19),(),shape(rule,(0,0),0,0))
     return raised(asked,tuple(q for q in models if json.dumps(q[0]) in style),seen)
 
 
@@ -1573,7 +1599,7 @@ def landing(mesh,offset,turn,tile):
     return m@[x,y,z]+offset
 
 
-def city(size=None,height=None,seed=0,traffic=None,wet=False,snow=False,square=False,blocks=None,town=None,ground=None,models=(),lens=None,state=None):
+def city(size=None,height=None,seed=0,traffic=None,wet=False,snow=False,square=False,blocks=None,town=None,ground=None,models=(),lens=None,state=None,passage=None,bare=False):
     rule = row(TOWNS,town)
     # Local names replace the inherited shopfront as a whole, including its pictogram.
     if isinstance(town,dict) and town.get("trades") and "rooms" not in town and rule.get("rooms"):
@@ -1590,6 +1616,7 @@ def city(size=None,height=None,seed=0,traffic=None,wet=False,snow=False,square=F
     if ground and not callable(ground) and hasattr(ground[0],"at"):
         origin = landing(*ground)
         if lens: lens = tuple(lens[0]-origin),lens[1]
+        if passage is not None: passage = passage-origin
         if ground[0].sea is not None: rule["water"] = float(ground[0].sea*ground[2][-1]+ground[1][-1]-origin[-1])
         elif "water" in rule and not (isinstance(town,dict) and "water" in town): rule.pop("water")
         if town is None: rule.update(TOWNS["city"])
@@ -1617,7 +1644,9 @@ def city(size=None,height=None,seed=0,traffic=None,wet=False,snow=False,square=F
     size = size or rule.get("size",120 if town is not None else 720)
     town = once(survey,size,height or rule.get("height",190),seed,traffic,wet or rule.get("wet",False),snow,square,
                 changes,settlement,ground,models)
-    return town.cut(lens,int((state or {}).get("hour",19)),share)
+    if bare: return town.bare()
+    way = np.zeros((0,3)) if passage is None else np.unique(np.round(passage,1),axis=0)
+    return town.cut(lens,int((state or {}).get("hour",19)),share,way)
 
 
 def grow(size,s,seed,floor):
@@ -1914,7 +1943,7 @@ def bedded(land,surface,positions,offset,matrix,roads):
     return kept,np.vstack((positions,low)).astype(positions.dtype)
 
 
-def within(lens,hour,at,limit):
+def within(lens,hour,way,at,limit):
     return not lens or bool(np.linalg.norm(np.subtract(lens[0][:2],at))*lens[1]<limit)
 
 
@@ -2725,6 +2754,14 @@ def stand(name,model,places,ids=None):
     return name,group
 
 
+def clearing(group,way):
+    from .lens import CLEAR
+    at = group.records[:,3:12:4]
+    rel = way[:,None]-at
+    keep = ~((np.linalg.norm(rel[...,:2],axis=-1)<CLEAR+.3)&(rel[...,2]>-1)&(rel[...,2]<4)).any(0)
+    return group if keep.all() else group.subset(keep)
+
+
 def fresh(group):
     """A town cut anew remembers nothing of how the last one was looked at."""
     out = copy(group)
@@ -2747,16 +2784,25 @@ class Survey:
         self.jobs = [job for _,job in b.waits]
         self.reserve,self.banks = getattr(b,"reserve",()),b.banks
         self.glows,self.windows,self.shone = np.reshape(b.glows,(-1,4,4)),b.windows,{}
-        self.towns,self.cuts = {},{}
+        self.towns,self.cuts,self.empty = {},{},None
+
+    def bare(self):
+        """The streets without their houses, for whoever only asks where the camera is."""
+        if self.empty is None:
+            self.empty = join(self.parts,self.reserve)
+            self.empty.__dict__.update(self.about,pavement=self,street=[],share=None,glows=(),posts=0,wild=[],cost=0)
+        return copy(self.empty)
 
     def __getstate__(self):
         """How it was looked at so far stays in this process."""
-        return {**self.__dict__,"towns":{},"cuts":{},"shone":{}}
+        return {**self.__dict__,"towns":{},"cuts":{},"shone":{},"empty":None}
 
-    def cut(self,lens,hour,share=None):
-        """The town as this lens sees it. Only what it asks something new of is drawn, so going back costs nothing."""
-        if (lens,hour,share) in self.cuts: return self.cuts[lens,hour,share]
-        keys = tuple(look(lens,hour) for look,*_ in self.jobs)
+    def cut(self,lens,hour,share,way):
+        """The town as this lens sees it. Only what it asks something new of is drawn, so going back costs nothing.
+        `way` is every place the lens goes to in the film."""
+        asked = lens,hour,share,way.tobytes()
+        if asked in self.cuts: return self.cuts[asked]
+        keys = tuple(look(lens,hour,way) for look,*_ in self.jobs)
         mesh = self.towns.get(keys) or kept(self.towns,keys,self.drawn(keys),4)
         mesh = copy(mesh)
         mesh.share = share                       # of those who may drive, as somebody said it
@@ -2775,7 +2821,9 @@ class Survey:
                 if mesh.roots:
                     q = np.asarray(mesh.roots)
                     mesh.wild.append(("ivy",tree(dict(kind="vine",height=3,branching=54)),q[:,:3],turns([0,0,1],q[:,3]*6.28),q[:,4],q[:,3]*24))
-        return kept(self.cuts,(lens,hour,share),mesh,8)
+        # A tree with its trunk in the way was never planted.
+        if len(way): mesh.street = [(name,clearing(group,way) if name in ("trees","grove") else group) for name,group in mesh.street]
+        return kept(self.cuts,asked,mesh,8)
 
     def drawn(self,keys):
         parts = [copy(part) for part in every(built,[(draw,key,dice,lot,self.models,self.weather) for key,(_,draw,dice,lot) in zip(keys,self.jobs)])]
@@ -3107,7 +3155,8 @@ def drive(scene,host,t,name,seed,eye,fov,pixels=1080):
     pavement(scene,foot,t,name,seed,eye,fov,pixels)
     if not getattr(scene,"still",False) and getattr(scene,"world",{}).get("people",1):
         for shop,places in mesh.folk:
-            for part in staff(places).draw(t,name,eye,host.transform[None],np.asarray(host.position)[None],None,host.casts_shadow,host.material.tag,True,fov,pixels):
+            if not (there:=unmet(scene,host,places)).any(): continue
+            for part in staff(places).draw(t,name,eye,host.transform[None],np.asarray(host.position)[None],None,host.casts_shadow,host.material.tag,True,fov,pixels,there):
                 part.known_as += f".{shop}"
                 scene.objects.append(part)
     if mesh.street_z:
