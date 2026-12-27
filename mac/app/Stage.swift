@@ -317,7 +317,7 @@ final class Stage: NSView {
             fresh.size = CGSize(width: max(1, take.width), height: max(1, take.height))
             fresh.picture.contents = image
             if take.isFilm {
-                fresh.load(take, muted: muted) { [weak self, weak fresh] in fresh?.rest(); self?.finished?() }
+                fresh.load(take, muted: muted) { [weak self, weak fresh] in fresh?.rest(); if let self, self.pane === fresh { self.finished?() } }
                 if let first {                                       // the film begins where it begins, and its poster waits below
                     let cover = CALayer()
                     cover.contents = first

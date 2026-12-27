@@ -12,6 +12,7 @@ final class Looks: ObservableObject {
     @Published var sharpening = false
     @Published var film = false
     @Published var playing = false
+    @Published var stands = false                     // the film on stage is there, and whether it plays is settled
     @Published var asking = false                     // somebody is writing about a spot in the picture
     @Published var muted = true
     @Published var comparing = false
@@ -180,7 +181,7 @@ struct Bar: View {
 /// A film that stands still says how it goes on. This stays while everything else goes away.
 struct Play: View {
     @ObservedObject var face: Looks
-    private var there: Bool { face.film && !face.playing && !face.asking && face.found == nil && face.bench == nil && face.step == nil }
+    private var there: Bool { face.film && face.stands && !face.playing && !face.asking && face.found == nil && face.bench == nil && face.step == nil }
     var body: some View {
         ZStack {
             if there {

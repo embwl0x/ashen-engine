@@ -209,6 +209,7 @@ final class Room: NSView, NSMenuItemValidation {
         Folder.watched = Folder.main(of: folder)
         leaveBench()
         on = .nothing; take = nil; following = true
+        nothing()
         library.open(folder)
     }
 
@@ -662,7 +663,11 @@ final class Room: NSView, NSMenuItemValidation {
         focus()
     }
 
+    /// No take is on stage, so there is nothing to play or to change.
+    private func nothing() { looks.film = false; looks.still = false; looks.playing = false; looks.stands = false; looks.found = nil; unseen = false }
+
     private func empty(_ yes: Bool) {
+        if yes { nothing() }
         if yes, welcome == nil {
             let w = Float(rootView: Welcome(face: looks))
             w.sizingOptions = []
@@ -781,15 +786,16 @@ final class Room: NSView, NSMenuItemValidation {
         tell()
         listen(nil)
         if bench != nil { put(take) }
-        let goes = take.isFilm && bench == nil && !(back && Note.of(take.path) != nil), plays = goes && window?.occlusionState.contains(.visible) == true
-        unseen = goes && !plays
+        let goes = take.isFilm && bench == nil && !(back && Note.of(take.path) != nil)
+        unseen = false; looks.stands = false
         stage.setAccessibilityLabel("\(looks.title), \(Words.ago(take.date))")
-        stage.show(take, way, muted: quiet, plays: plays) { [weak self] there in
+        stage.show(take, way, muted: quiet, plays: goes && isSeen) { [weak self] there in
             guard let self else { return }
             if !there { self.looks.film = false; self.looks.still = false; self.leaveBench(); self.say("This take cannot be opened"); return }
             if take.isFilm { self.listen(self.stage.pane.player) }
             self.begin()
-            if plays { self.looks.playing = true; self.stage.play(true) }
+            if goes, self.bench == nil { if self.isSeen { self.looks.playing = true; self.stage.play(true) } else { self.unseen = true } }
+            self.looks.stands = true
             if back { self.back(true) }
         }
         refresh(calm: false)
@@ -903,7 +909,7 @@ final class Room: NSView, NSMenuItemValidation {
             take = nil
             on = .live(path)
             looks.title = growing().first { $0.id == id }?.title ?? ""
-            looks.film = false; looks.still = false; looks.playing = false; looks.found = nil
+            nothing()
             tell()
             empty(false)
         }
@@ -977,7 +983,7 @@ final class Room: NSView, NSMenuItemValidation {
     }
 
     private func scrub(_ t: Double, _ kind: NSEvent.EventType) {
-        if kind == .leftMouseDown { following = false; resume = looks.playing; stage.play(false); looks.playing = false; fold() }
+        if kind == .leftMouseDown { following = false; unseen = false; resume = looks.playing; stage.play(false); looks.playing = false; fold() }
         forget()
         stage.seek(t)
         strip.set(time: t)
@@ -1071,7 +1077,7 @@ final class Room: NSView, NSMenuItemValidation {
         guard other?.path != beside?.path else { return }
         beside = other
         looks.comparing = other != nil
-        if other != nil { following = false; stage.divide(at: 0.5); if take?.isFilm == true { looks.playing = false; stage.play(false) } }
+        if other != nil { following = false; unseen = false; stage.divide(at: 0.5); if take?.isFilm == true { looks.playing = false; stage.play(false) } }
         stage.compare(other)
         tell()
         if other != nil { refresh(calm: false) }
@@ -1452,6 +1458,7 @@ final class Room: NSView, NSMenuItemValidation {
         return receipt["at"] as? Double ?? 0
     }
     private func pause() {
+        unseen = false
         guard looks.playing else { return }
         looks.playing = false
         stage.play(false)
@@ -1617,6 +1624,7 @@ final class Room: NSView, NSMenuItemValidation {
         }
     }
 
+    private var isSeen: Bool { window?.occlusionState.contains(.visible) == true }
     /// Nobody looks, so nothing plays. It goes on when somebody looks again.
     func seen(_ yes: Bool) {
         if !yes, looks.playing { looks.playing = false; stage.play(false); unseen = true }
