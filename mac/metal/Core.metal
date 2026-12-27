@@ -234,7 +234,7 @@ struct CoreVaryings {
 #if ASHEN_DAY
     float4 later;
 #endif
-#if ASHEN_RT
+#if ASHEN_RT || ASHEN_DAY
     float3 still; // where it was as the shutter opened, which is the moment that rays see
 #endif
     float3 normal;
@@ -1335,7 +1335,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
     const bool strand = o.surface && abs(float3(o.surface[2*i+1]).z+19.f) < .5f;
     if (strand) at = strandPoint(o,i,view,normal);
 #endif
-#if ASHEN_RT
+#if ASHEN_RT || ASHEN_DAY
     const float3 still = at;
 #endif
     if (s > 0.f) {
@@ -1410,7 +1410,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
 #if ASHEN_DAY
             motion(o,i,view),
 #endif
-#if ASHEN_RT
+#if ASHEN_RT || ASHEN_DAY
             s > 0.f || casts ? still : p.xyz,
 #endif
             normal, albedo,
@@ -1904,8 +1904,8 @@ WHOLE inline CoreMet firstHit(float3 from, float3 dir, CoreWorld sceneAS, const 
 }
 
 #if ASHEN_DAY
-// Pick a light by power softened by distance, even in a street of windows.
-inline float3 neighbourhood(float3 p, float3 n, float2 dice, const device CoreLamp *tree,
+// Pick a light by power softened by distance, even in a street of windows. `then` leads to where rays see this place.
+inline float3 neighbourhood(float3 p, float3 then, float3 n, float2 dice, const device CoreLamp *tree,
                              CoreWorld world, const device CoreObject *mesh) {
     float chance = 1.f, u = dice.x;
     CoreLamp lamp = tree[0];
@@ -1926,10 +1926,10 @@ inline float3 neighbourhood(float3 p, float3 n, float2 dice, const device CoreLa
     if (cosine<=0.f) return 0;
     float3 share = 1;
     if (lamp.to.w>0.f) {
-        auto hit = firstHit(p,d,world,mesh,false,.0006f,share);
+        auto hit = firstHit(p+then,d,world,mesh,false,.0006f,share);
         if (hit.type!=intersection_type::none && hit.distance<length(q-p) && hit.geometry_id+1!=uint(lamp.to.w)) return 0;
         d2 += lamp.from.w*lamp.from.w;
-    } else share = emitterRay(p,q,world,mesh);
+    } else share = emitterRay(p+then,q,world,mesh);
     return share*lampLight(lamp,d,d2)*(cosine/max(1.e-8f,chance));
 }
 
@@ -1963,7 +1963,7 @@ kernel void coreIndirect(Layers surface [[texture(0)]],
                          Layers face [[texture(3)]], constant uint4 &grid [[buffer(0)]],
                          constant CoreView &view [[buffer(1)]], CoreTree placed [[buffer(2)]],
                          const device CoreObject *mesh [[buffer(3)]], const device CoreLamp *tree [[buffer(5)]],
-                         texture2d<float,access::read> back [[texture(4)]],
+                         Layers back [[texture(4)]],
                          uint2 cell [[thread_position_in_grid]]) {
     CoreQuery search;
     const CoreWorld world = {placed,&search};
@@ -1976,9 +1976,10 @@ kernel void coreIndirect(Layers surface [[texture(0)]],
         float3 eye = view.eyeAndPlane.xyz, n = normalize(hit.xyz);
         float3 from = eye+normalize(at.xyz-eye*at.w)*(abs(hit.w)+layer(face,p).w);
         const float3 seen = normalize(from-eye);
-        if (view.adaptation.z==0.f) from += back.read(p).xyz;
+        const float4 gone = view.adaptation.z==0.f ? layer(back,p) : 0.f;
+        const float3 then = gone.xyz+gone.w*n;
         if (hit.w<0.f) {
-            from += n*max(.001f,length(from)*.00001f);
+            from += then+n*max(.001f,length(from)*.00001f);
             float3 dir = reflect(seen,n), share = 1;
             CoreMet met = firstHit(from,dir,world,mesh,true,.0006f,share);
             if (met.type == intersection_type::none) sum = coreDaySky(dir,view,true);
@@ -2013,10 +2014,10 @@ kernel void coreIndirect(Layers surface [[texture(0)]],
             if (view.adaptation.z>0.f) looks = min(looks,3);
             if (view.room.z<0) for (int j=0;j<bulbs;++j) {
                 float2 u = coreScatter(seed+9.f,float(j)+rank*bulbs);
-                lamps += neighbourhood(from,n,float2((j+u.x)/bulbs,u.y),tree,world,mesh)/bulbs;
+                lamps += neighbourhood(from,then,n,float2((j+u.x)/bulbs,u.y),tree,world,mesh)/bulbs;
             }
             for (int k=0;k<looks;++k) {
-                float3 q = from, m = n, share = 1, light = 0, glow = 0;
+                float3 q = from+then, m = n, share = 1, light = 0, glow = 0;
                 float2 other = seed;
                 for (int j=0;j<2;++j) {
                     float2 u = coreScatter(other,j ? 0.f : float(k)+rank*looks);
@@ -2050,7 +2051,7 @@ kernel void coreIndirect(Layers surface [[texture(0)]],
                     if (cosine>0 && any(beam>0.f)) {
                         light += share*beam*cosine*emitterRay(q,q+sun*20000.f,world,mesh);
                     }
-                    if (view.room.z<0) glow += share*neighbourhood(q,m,coreScatter(other,float(j)+5.f),tree,world,mesh);
+                    if (view.room.z<0) glow += share*neighbourhood(q,0.f,m,coreScatter(other,float(j)+5.f),tree,world,mesh);
                 }
                 sky += light/float(looks);
                 lamps += glow/(float(looks)*(1.f+dot(glow,float3(.3f,.5f,.2f))));
@@ -4421,7 +4422,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float mirrorMode = view.viewportAndFlags.w;
     bool pool = mirrorMode > 0.f && in.reflection > 0.f && in.lies > .5f; // it shows the mirrored view, and has ripples
     float3 p = in.worldPoint;
-#if ASHEN_RT
+#if ASHEN_RT || ASHEN_DAY
     const float3 ground = in.still; // where its rays start
 #else
     const float3 ground = p;
@@ -5211,10 +5212,9 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     return {float4(rgb,ASHEN_SMOKE ? puff : 1.f-saturate(mark)),
 #if ASHEN_DAY
             hit,receiver,
-#if ASHEN_RT
             // Within one exposure the light asks how far this place has come since the shutter opened, for rays see that moment.
-            view.adaptation.z==0.f ? float4(ground-p,0.f) :
-#endif
+            // The last number is what half the digits lose of it across the surface.
+            view.adaptation.z==0.f ? float4(ground-p,dot(ground-p-float3(half3(ground-p)),hit.xyz)) :
             float4(((in.later.xy/max(.0001f,in.later.z)*float2(.5f,-.5f)+.5f)*view.viewportAndFlags.xy-in.position.xy),
                    copysign(in.position.w,hit.w==0.f ? -1.f : 1.f),in.later.w)
 #else
