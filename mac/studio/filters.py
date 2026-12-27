@@ -4,13 +4,21 @@ from functools import cache
 from importlib.machinery import EXTENSION_SUFFIXES, ExtensionFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
+from threading import Lock
 
 import numpy as np
 import scipy
 
 
-@cache
+loading = Lock()
+
+
 def loop():
+    with loading: return loaded()                         # half loaded it answers without its loop, and several threads want it at once
+
+
+@cache
+def loaded():
     file = next(p for s in EXTENSION_SUFFIXES if (p := Path(scipy.__file__).parent/"signal"/f"_sosfilt{s}").is_file())
     loader = ExtensionFileLoader("scipy.signal._sosfilt", str(file))
     module = module_from_spec(spec_from_loader(loader.name, loader))
