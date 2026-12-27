@@ -90,7 +90,11 @@ class Land(Figure):
     @lru_cache(maxsize=8)
     def grove(self,route):
         """The groups of copies of each kind of plant, the forest first."""
-        return several([(once,grove,self.bare or self,i,route,self.clear) if kind else (list,) for i,kind in enumerate(self.plants)])
+        from .grow import plant
+        # A tree stays where it was before the town came, and grass stands on the ground as it is now.
+        def fills(kind): return plant(kind["plant"] if isinstance(kind,dict) and "plant" in kind else kind,seed=self.seed).rule[2].get("fill")
+        return several([(once,grove,self if self.bare and fills(kind) else self.bare or self,i,route,self.clear) if kind else (list,)
+                        for i,kind in enumerate(self.plants)])
 
     def at(self,x,y):
         """Height in metres, the same or the water over it as top, slope in degrees, normal, soil, dampness and log upstream area."""
@@ -141,8 +145,16 @@ def grove(land,index,route,clear=None):
         sites.append(q[(d<radius)&(d>=radius*.5 if k else True)&(j==np.arange(len(q))//n)])
     if not sites: return []
     if clear:
-        near = cKDTree(clear[0])
-        def free(p): return near.query((p@clear[1].T+clear[2])[:,:2],distance_upper_bound=3)[0]>1.8
+        *cut,(over,low,step) = clear
+        near = None if spec.get("fill") else cKDTree(cut[0])
+        def free(p):
+            """Trees and rocks keep away from all that a town has dug. Grass grows up to the kerb and the wall."""
+            q = (p@cut[1].T+cut[2])[:,:2]
+            if near: return near.query(q,distance_upper_bound=3)[0]>1.8
+            i = np.rint((q-low)/step).astype(int)
+            inside = ((i>=0)&(i<over.shape)).all(1)
+            inside[inside] = over[tuple(i[inside].T)]
+            return ~inside
     p,ring = np.vstack(sites),np.repeat(np.arange(len(sites)),list(map(len,sites)))
     def bears(p):
         """What a foot stands on, and whether this plant may stand there."""

@@ -2015,9 +2015,10 @@ WHOLE inline void natureSurface(float3 p, float3 ground, float3 v, float3 px, fl
     }
 #endif
     float snowCover = view.climate.w, rainWet = view.climate.z;
-    bool road = false;                  // citySurface knows how water lies on one. Only its rings are drawn here
+    bool road = false;                  // citySurface knows how water lies on road and pavement. Only the rings are drawn here
 #if ASHEN_CITY
-    road = (int(round(abs(finishIn.z)*128.f))&15)==0;
+    int part = int(round(abs(finishIn.z)*128.f))&15;
+    road = part<2 || (part==6 && n.z>.7f);
 #endif
     float4 pr2 = natRow(view, 6);
     float puddleCov = fract(pr2.w)*2.f;
@@ -2196,6 +2197,10 @@ inline float3 natureCrestLight(float3 light, float3 v, float3 energy, float lit,
 #define NAT_SHADOW if (!unlit && spread<=0.f && lit>0.f) lit *= natureVolumeShadow(p+n*.01f, light, view);
 #define NAT_CREST if (natOcean) radiance += natureCrestLight(light, v, emitter.energy, lit, natFoam, natCrest); const bool water = natOcean ? true : coreWater(roughness);
 #define NAT_UP (natOcean ? n : in.normal)
+#endif
+#if ASHEN_SHINING // light lies on snow, no snow lies on light
+#undef NAT_SURFACE
+#define NAT_SURFACE float natFoam=0.f, natCrest=0.f; bool natOcean=false;
 #endif
 #else
 #define NAT_REFLECT
