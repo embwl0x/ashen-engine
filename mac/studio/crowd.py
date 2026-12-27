@@ -118,16 +118,28 @@ def smoothed(d, values, closed, reach=1.):
         x = (x-e[k])[:,None]
         return area[k]+x*q[k]+.5*x*x*(q[k+1]-q[k])/np.maximum(1e-12,e[k+1]-e[k])[:,None]
     def at(s):
-        h = np.maximum(1e-3,np.full(len(s),min(reach,long/4)) if closed else np.minimum(reach,np.minimum(s,long-s)))
-        a,b = (s-h,s+h) if closed else (np.maximum(0,s-h),np.minimum(long,s+h))
-        return (upto(b)-upto(a))/(b-a)[:,None]
+        h = np.full(len(s),min(reach,long/8)) if closed else np.minimum(min(reach,long/8),np.minimum(s,long-s))
+        out = np.stack([np.interp(s,d,v) for v in values.T],1)
+        far = h>1e-4                                                  # at its very end a line stays where it is
+        a,b = s[far]-h[far],s[far]+h[far]
+        out[far] = (upto(b)-upto(a))/(b-a)[:,None]
+        return out
     return at
+
+
+def headed(s, d, way, closed):
+    """Which way a line heads at each place, from the way its pieces head. One that closes goes on where it began."""
+    middle = (d[1:]+d[:-1])/2
+    if closed:
+        whole = 2*np.pi*np.round((way[-1]-way[0])/(2*np.pi))
+        middle,way = np.r_[middle[-1]-d[-1],middle,middle[0]+d[-1]],np.r_[way[-1]-whole,way,way[0]+whole]
+    return np.interp(s,middle,way)
 
 
 def rounded(p, d, heading, closed):
     """The line people take, and what lies beside it. Nobody turns a corner on the spot, and those who walk left or right of the
     others come round it at a pace they can walk."""
-    angle = np.radians(np.interp(d,(d[1:]+d[:-1])/2,heading))
+    angle = headed(d,d,np.radians(heading),closed)
     across = np.stack((np.cos(angle),np.sin(angle),angle*0),1)
     if len(p)<3 or np.ptp(heading)<8: return p,angle,closed,across
     s = np.linspace(0,d[-1],max(9,int(np.ceil(d[-1]/.15)))+1)
@@ -136,7 +148,7 @@ def rounded(p, d, heading, closed):
     step = np.diff(on,axis=0)
     way = np.unwrap(np.arctan2(step[:,0],-step[:,1]))
     way += 2*np.pi*np.round((angle[0]-way[0])/(2*np.pi))
-    return on,np.interp(s,(s[1:]+s[:-1])/2,way),closed,smoothed(d,across,closed)(s)
+    return on,headed(s,s,way,closed),closed,smoothed(d,across,closed)(s)
 
 
 def road(points, width, n, rng, blocks=None, together=1):
