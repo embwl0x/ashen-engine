@@ -1,7 +1,7 @@
 """Moving vehicles and walkers on the same centre lines as the paving."""
 from collections import OrderedDict
 from copy import copy
-from functools import lru_cache
+from functools import lru_cache, partial
 import numpy as np
 from scipy.interpolate import PchipInterpolator
 from scipy.spatial import cKDTree
@@ -363,7 +363,7 @@ def usual(b,s,density,seed,priority):
             end = at+long/2+.3
             q = p.copy()
             q[:,:2] -= left*(half-FLOW[k].get("wide",1)/2-.1)
-            if any(tree.query([np.interp(at,length,x) for x in q[:,:2].T])[0]<half+3 for tree in others): continue
+            if any(tree.query([np.interp(at,length,x) for x in q[:,:2].T])[0]<half+walk+4+long/2 for tree in others): continue
             lanes.setdefault((k,0),[]).append((length,q,np.array([at]),[],own,np.zeros(1)))
     for (kind,pace),paths in sorted(lanes.items()):
         rule = dict(FLOW[kind],speed=pace)
@@ -608,6 +608,61 @@ def bulk(pieces,rule):
     return np.max(sizes,0)
 
 
+def gone(length,start,speed,waits,t):
+    """How far along its street each one is, at one time or at a column of them. It holds short of a crossing where it gives way."""
+    along = (start+t*speed)%length[-1]
+    for crossing,other,pace,gap in waits:
+        to = (crossing-along)/speed
+        period = gap/abs(pace)
+        after = ((t+to)-(other-.26*gap)/pace+period/2)%period-period/2
+        clear = min(period*.45,3.4/abs(speed)+3.4/abs(pace))
+        delay = np.where(abs(after)<clear,clear-after,0)
+        # Hold short of the crossing, then take up the lost time before the loop ends.
+        room = (length[-1]-crossing if speed>0 else crossing)/abs(speed)
+        wait = np.clip(min(4/abs(speed),room*.6)-to,0,delay)*np.clip((room+to)/max(.01,room*.65),0,1)
+        along -= speed*wait
+    return along
+
+
+def there_at(length,q,along,speed):
+    a,p,c = (np.stack([np.interp(along+d,length,x) for x in q.T],-1) for d in (-.4,0,.4))
+    return p,(c-a)*(1 if speed>=0 else -1)
+
+
+def unhurt(tracks,rows):
+    """Which vehicles of each stream never drive into another in the whole film. They give way at crossings, and one that would
+    touch another all the same is left out. The one that is there at quieter hours has the right to stay."""
+    when = rows[::5,:1]
+    points,wide,owner,die,first = [],[],[],[],0
+    for pieces,speed,paths,riders,rule in tracks:
+        if speed:
+            half,front,back,_ = bulk(pieces,rule)
+            along = np.linspace(half-back,front-half,max(1,int(np.ceil((front+back)/(2*half)))))
+        for length,q,start,waits,*lane in paths:
+            if speed:
+                p,way = there_at(length,q,gone(length,start,speed,waits,when),speed)
+                points.append((p[:,:,None]+norm(way)[:,:,None]*along[:,None]).reshape(len(when),-1,3))
+                wide.append(np.full(len(start)*len(along),half))
+                owner.append(np.repeat(np.arange(len(start))+first,len(along)))
+            die.append(lane[1] if lane else np.zeros(len(start)))
+            first += len(start)
+    kept = np.ones(first,bool)
+    if points:
+        points,wide,owner,die = np.concatenate(points,1),np.concatenate(wide),np.concatenate(owner),np.concatenate(die)
+        clash = set()
+        for p in points:
+            a,c = cKDTree(p).query_pairs(2*wide.max(),output_type="ndarray").T
+            hit = (owner[a]!=owner[c])&(np.linalg.norm(p[a]-p[c],axis=1)<wide[a]+wide[c])
+            clash.update(zip(owner[a[hit]].tolist(),owner[c[hit]].tolist()))
+        order = np.lexsort((np.arange(first),die)).argsort()
+        others = {}
+        for a,c in clash:
+            a,c = sorted((a,c),key=lambda k:order[k])
+            others.setdefault(c,set()).add(a)                    # who comes later gives up its place
+        for k in sorted(others,key=lambda k:order[k]): kept[k] = not any(kept[j] for j in others[k])
+    return np.split(kept,np.cumsum([sum(len(q[2]) for q in paths) for _,_,paths,*_ in tracks])[:-1]) if tracks else []
+
+
 def unmet(scene,host,places):
     """Which of those who stand somewhere are in nobody's way."""
     from .lens import past
@@ -638,23 +693,7 @@ def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
     mesh = host.mesh
     state = getattr(scene,"world",{})
     share,guests,wheels,hour = state.get("people",1),state.get("guests",1),mesh.share,state.get("hour",19)
-    def gone(length,start,speed,waits,t):
-        """How far along its street each one is, at one time or at a column of them. It holds short of a crossing where it gives way."""
-        along = (start+t*speed)%length[-1]
-        for crossing,other,pace,gap in waits:
-            to = (crossing-along)/speed
-            period = gap/abs(pace)
-            after = ((t+to)-(other-.26*gap)/pace+period/2)%period-period/2
-            clear = min(period*.45,2.4/abs(speed)+2.4/abs(pace))
-            delay = np.where(abs(after)<clear,clear-after,0)
-            # Hold short of the crossing, then take up the lost time before the loop ends.
-            room = (length[-1]-crossing if speed>0 else crossing)/abs(speed)
-            wait = np.clip(min(4/abs(speed),room*.6)-to,0,delay)*np.clip((room+to)/max(.01,room*.65),0,1)
-            along -= speed*wait
-        return along
-    def there_at(length,q,along,speed):
-        a,p,c = (np.stack([np.interp(along+d,length,x) for x in q.T],-1) for d in (-.4,0,.4))
-        return p,(c-a)*(1 if speed>=0 else -1)
+    whole = free(scene,host,mesh.tracks,partial(unhurt,mesh.tracks))
     for i,(pieces,speed,paths,riders,rule) in enumerate(mesh.tracks):
         at,angle,pitch,ids,there = [],[],[],[],[]
         travel = []
@@ -683,7 +722,7 @@ def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
         turn = host.transform@turn
         ids = np.arange(len(at))+len(at)*np.array(ids,int)
         there = np.array(there,bool)
-        there &= free(scene,host,paths,clear)
+        there &= free(scene,host,paths,clear)&(True if whole is True else whole[i])
         if not there.any(): continue
         at,turn,ids,travel,number = at[there],turn[there],ids[there],np.array(travel)[there],np.flatnonzero(there)*3+i
         if daylight and speed and any("lamp" in box for box in rule.get("boxes",())): beams(scene,(.7,.7,.04,.64,.04,.8),at,turn)

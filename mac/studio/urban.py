@@ -1669,6 +1669,8 @@ def landing(mesh,offset,turn,tile):
 
 def city(size=None,height=None,seed=0,traffic=None,wet=False,snow=False,square=False,blocks=None,town=None,ground=None,models=(),lens=None,state=None,passage=None,bare=False):
     rule = row(TOWNS,town)
+    # Whoever draws the streets draws all of them, unless they say how far the town reaches.
+    if isinstance(town,dict) and "streets" in town and "extent" not in town: rule.pop("extent",None)
     # Local names replace the inherited shopfront as a whole, including its pictogram.
     if isinstance(town,dict) and town.get("trades") and "rooms" not in town and rule.get("rooms"):
         rule["rooms"] = ["shop",*rule["rooms"][1:]]
@@ -2489,7 +2491,7 @@ def plots(b,s,lines,edits,ground,seed,size):
                 along = max(.33,walk-.94-broad*(1-1/abreast)/2)
                 b.walks.append((walk_edge(sign*(half+along),.21)[::sign],along,None,name,broad))
                 # Beside a narrow pavement people walk in the road as well, against what drives there.
-                if sign>0 and walk<3 and half>=3.5 and not canal: b.walks.append((edge(half-.65,level+.012)[::-1],0,len(b.walks)-1,name,.7))
+                if sign>0 and walk<1.5 and half>=3.5 and not canal: b.walks.append((edge(half-.65,level+.012)[::-1],0,len(b.walks)-1,name,.7))
                 band(edge(near,-1.3 if canal else -.24),walk_edge(near,.21),"#75634d",pave)
                 inner = sign*max(half,half+walk-.18)               # the paving ends at the coping, which is level with it at a crossing
                 band(walk_edge(min(near,inner),.21),walk_edge(max(near,inner),.21),"#93816c" if growing else "#cabb9e",pave)
@@ -2717,14 +2719,13 @@ def plots(b,s,lines,edits,ground,seed,size):
                 if s.get("trees",grid) and j%2==0:
                     b.trees.append((*post,z,r.random()*6,r.uniform(.74,1.28),0))
                 elif s.get("lamps"):
+                    high = 4.75 if rule.get("technology",0)>.6 and width>5 else 4.0
                     if rule.get("technology",0) and previous is not None and np.linalg.norm(post-previous[:2])<2*step:
-                        line = np.linspace(previous,[*post,z+4.04],10)
+                        line = np.linspace(previous,[*post,z+high],10)
                         line[:,2] -= np.sin(np.linspace(0,np.pi,len(line)))*.47
                         b.tube(TRIM,IRON,[(*pt,.021) for pt in line],4)
-                    previous = [*post,z+4.04]
-                    b.box(TRIM,IRON,*post,.115,.115,z,z+3.48)
-                    b.lamp((*post,z+3.47),(.33,.33,.51),0,5)
-                    b.box(TRIM,IRON,*post,.47,.47,z+3.98,z+4.08)
+                    previous = [*post,z+high]
+                    lantern(b,post,u,away,z,rule.get("technology",0) if width>5 else 0)
     if surveyed and "water" in s and s.get("shore"):
         # Follow the actual waterline, including stretches with no street at the edge.
         sea = s["water"]
@@ -2881,6 +2882,23 @@ def plots(b,s,lines,edits,ground,seed,size):
         if "water" in s: b.box(WATER,"#205565",0,0,side*26,side*26,s["water"]-.1,s["water"])
     if bank.get("pieces") and tri.size: b.banks = bank,tri.reshape(-1,3,3),s.get("water"),seed
     return sites,{k:v for k,v in lines.items() if k not in approaches}
+
+
+def lantern(b,post,u,away,z,technology):
+    """A lamp at the kerb. Where much is machines an arm holds a flat lamp over the road. Elsewhere it is a glass between four bars
+    under a cap."""
+    def pole(path): b.tube(TRIM,IRON,[(*(post+away*y),z+t,r) for y,t,r in path],6)
+    turn = np.arctan2(*u[::-1])
+    if technology>.6:
+        pole([(0,0,.085),(0,.5,.075),(0,4.7,.05),(-.12,5.15,.045),(-.5,5.38,.04),(-1.25,5.45,.035)])
+        b.boards((TRIM,IRON),(post-away*1.5)[None],z+5.47,u[None],-away[None],np.array([.24]),.72,.07)
+        b.lamp((*(post-away*1.5),z+5.4),(.17,.6,.035),turn,5)
+        return
+    pole([(0,0,.11),(0,.35,.09),(0,.42,.05),(0,3.2,.04),(0,3.38,.1),(0,3.42,.12)])
+    b.lamp((*post,z+3.43),(.2,.2,.34),turn,5)
+    for x in (-.115,.115):
+        for y in (-.115,.115): b.tube(TRIM,IRON,[(*(post+u*x+away*y),z+3.42,.012),(*(post+u*x*1.25+away*y*1.25),z+3.8,.012)],4)
+    pole([(0,3.79,.22),(0,3.9,.13),(0,3.95,.05),(0,4.06,.015)])
 
 
 def stand(name,model,places,ids=None):
