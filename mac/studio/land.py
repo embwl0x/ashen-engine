@@ -390,6 +390,119 @@ def grown_over(plants, earth):
     return "#"+"".join(f"{round(255*(12.92*v if v<.0031308 else 1.055*v**(1/2.4)-.055)):02x}" for v in dye.clip(0,1).tolist())
 
 
+def brink(z,water,axes):
+    """A stream thins as it nears the edge it falls over, and only a skin of it goes across."""
+    from scipy.ndimage import gaussian_filter,maximum_filter,minimum_filter
+    from scipy.spatial import cKDTree
+    dy,dx = np.gradient(water,*axes)
+    wet,high = water>z,maximum_filter(water,15)
+    tall = high-minimum_filter(water,15)
+    lip = wet&(np.hypot(dx,dy)>1.25)&(high-water<.25*tall)
+    if not lip.any(): return water
+    x,y = np.meshgrid(*axes[::-1])
+    away,near = cKDTree(np.column_stack((x[lip],y[lip]))).query(np.column_stack((x[wet],y[wet])))
+    skin = np.minimum((water-z)[wet],.14+.13*away)
+    # The pool under the wall is close to the edge too, and stays as deep as it is.
+    above = water[wet]>(water-.4*tall)[lip][near]
+    thin = water.copy()
+    thin[wet] = np.where(above,z[wet]+skin,water[wet])
+    return np.where(wet&(thin<water),np.clip(gaussian_filter(thin,1.2),z+.05,water),water)
+
+
+def carved(mesh,z,axes,r,seed):
+    """Rock on a steep face. A survey has one height at each place, so a wall is a few long triangles. Here it gets rows
+    of its own, and beds and joints that stand out and fall back as they go up. All of it follows from the place alone,
+    so faces keep their edges in common."""
+    from scipy.ndimage import maximum_filter,minimum_filter,gaussian_filter,map_coordinates
+    from .grow import divide
+    from .threads import batches,together
+    cell = np.maximum.outer(*(np.gradient(a) for a in axes))
+    high,low = maximum_filter(z,9),minimum_filter(z,9)
+    soft = gaussian_filter(z,1.5)
+    dy,dx = np.gradient(soft,*axes)
+    steep = np.hypot(dx,dy)
+    sure = np.clip((steep-1.7)/1.4,0,1)*np.clip((high-low)/(4*cell)-1,0,1)
+    face = mesh.corners.reshape(-1,3)
+    take = (sure.ravel()[face]>0).any(1)
+    if not take.any(): return mesh
+    tri = np.concatenate([a[face[take]] for a in (mesh.positions,mesh.normals,mesh.surface)],2)
+    def at(q,*fields):
+        sample = sampler(axes,q[...,0],q[...,1])[0]
+        return [sample(f.ravel()) for f in fields]
+    # As fine as the wall asks, and never more faces than the survey itself has.
+    p,q,o = tri[:,:,:3].transpose(1,0,2)
+    area = np.linalg.norm(np.cross(q-p,o-p),axis=1)/2
+    step = cell.ravel()[face[take]].min(1)
+    most = min(len(face),ROOM-len(face))
+    coarse = max(1.5,(4.2*(area/step**2).sum()/max(1,most))**.5)
+    def pitch(mid):
+        step,here = at(mid,cell,sure)
+        return coarse*step/np.clip(4*here,1e-9,1)  # it fades in, or a sliver beside even ground is cut for ever
+    try: q = divide(tri,pitch,3)
+    except ValueError: return mesh
+    points,own = np.unique(q[:,:3],axis=0,return_inverse=True)
+    own = own.ravel()
+    grid = np.random.default_rng(seed+11).standard_normal((32,32,32)).astype("f4")
+    def noise(*p): return 2.9*map_coordinates(grid,p,order=3,mode="grid-wrap",prefilter=False)
+    def shape(some):
+        p = points[some].astype(float)
+        x,y,h = p.T
+        top,foot,here,step,gx,gy,mild = at(p,high,low,sure,cell,dx,dy,soft)
+        bed = np.maximum(min(r["scale"]*.043,3.7),5*step)
+        tall = np.maximum(1e-6,top-foot)
+        rise = np.clip(np.minimum(h-foot,top-h)/(.13*tall),0,1)
+        hold = rise*rise*(3-2*rise)*here
+        layer = (h+.17*x-.07*y)/bed+.5*noise(.12*x/bed,.12*y/bed,.2*h/bed)
+        part = layer-np.floor(layer)
+        # A ledge is as wide as the faces that draw it can follow.
+        wide = np.clip(3.2*coarse*step/bed,.24,.8)
+        turn = np.clip((part-1+wide)/wide,0,1)
+        layer = np.floor(layer)+turn*turn*(3-2*turn)
+        out = .42*noise(.36*x/bed,.36*y/bed,.83*layer)+.2*np.tanh(3*noise(.8*x/bed,.8*y/bed+7,.21*h/bed))\
+             +.5*noise(.11*x/bed+3,.11*y/bed,.13*h/bed)-.62
+        out *= bed*np.minimum(1,tall/(6*bed))*hold
+        lean = np.maximum(1e-9,np.hypot(gx,gy))
+        way = np.column_stack((-gx,-gy))/lean[:,None]
+        # The squares of the survey leave a wall in steps. Each point goes to where the even slope has its height.
+        out += here*np.clip((mild-h)/np.maximum(lean,1),-1.6*step,1.6*step)
+        spot = np.column_stack((x+way[:,0]*out,y+way[:,1]*out))
+        # A fall has worn back what stood in its way.
+        for fall in mesh.falls:
+            swift = np.hypot(*fall["flow"][:2])
+            run = np.array(fall["flow"][:2])/swift
+            q,half = spot-fall["pos"][:2],fall["lip"]*fall["radius"]
+            free = swift*np.sqrt(.204*np.maximum(0,fall["pos"][2]-h))
+            free -= np.minimum(1.3*fall["radius"],.3*np.maximum(0,fall["pos"][2]-h))
+            beside = np.clip((1.5-abs(q@[-run[1],run[0]])/half)/.45,0,1)
+            back = np.clip(q@run-free,0,.12*fall["height"])*beside*beside*(3-2*beside)*here
+            spot -= back[:,None]*run
+        return np.column_stack((spot,h)),hold
+    points,hold = (np.concatenate(v) for v in zip(*together(shape,batches(len(points),60000))))
+    a,b,c = points[own.reshape(-1,3)].transpose(1,0,2)
+    flat = np.cross(b-a,c-a)
+    new = np.zeros_like(points)
+    for k in range(3): np.add.at(new,own.reshape(-1,3)[:,k],flat)
+    share = np.clip(5*hold,0,1)[own,None]
+    start = len(mesh.positions)
+    mesh.whole = start,mesh.corners,mesh.damp
+    mesh.positions = np.vstack((mesh.positions,points[own])).astype("f4")
+    mesh.normals = np.vstack((mesh.normals,norm(q[:,3:6]*(1-share)+norm(new)[own]*share))).astype("f4")
+    mesh.surface = np.vstack((mesh.surface,q[:,6:12])).astype("f4")
+    mesh.corners = np.r_[face[~take].ravel(),start+np.arange(len(q))].astype("u4")
+    mesh.damp = np.r_[mesh.damp[~take],q[::3,9]/.39].astype("f4")
+    return mesh
+
+
+def uncarved(mesh):
+    """The land as it was surveyed, one height at each place, for what builds on it."""
+    if not getattr(mesh,"whole",None): return mesh
+    start,corners,damp = mesh.whole
+    plain = copy(mesh)
+    plain.positions,plain.normals,plain.surface = (a[:start] for a in (mesh.positions,mesh.normals,mesh.surface))
+    plain.corners,plain.damp,plain.whole = corners,damp,None
+    return settle(plain)
+
+
 @lasting
 def survey(key,seed,n,center,heights,picture):
     r = json.loads(key)
@@ -502,6 +615,7 @@ def survey(key,seed,n,center,heights,picture):
         water = level if water is None else np.maximum(water,level)
         z -= .19*pitch*river
     if sea is not None: water = np.full_like(z,sea) if water is None else np.maximum(water,sea)
+    if water is not None and any("water" in form for form in r["forms"]): water = brink(z,water,axes)
     dy,dx = np.gradient(z,*axes)
     normal,steep_ = norm(xyz(-dx,-dy,1)),np.hypot(dx,dy)
     bank = np.clip(hollow/np.maximum(pitch,scale*.006),-1,1)
@@ -578,7 +692,7 @@ def survey(key,seed,n,center,heights,picture):
     rise = .29*max(0,z.max()-3*r["relief"])
     start = max(z[n,i],sea if sea is not None else -np.inf)+.04*scale
     mesh.outlook = ((a+span[i],b,start+rise),(a,b+scale,.19*z.max()+rise)) if bottom is None else (
-        (a+.52*scale,b-1.8*scale,start*.35),(a,b,.5*z.max()))
+        (a+.52*scale,b-1.8*scale,max(start*.35,(sea if sea is not None else -np.inf)+.06*scale)),(a,b,.5*z.max()))
     mesh.water,mesh.stream,mesh.falls = (None if water is None else water.ravel()),None,[]
     if water is not None:
         # The same triangles above and below give a continuous, slanting waterline.
@@ -625,7 +739,7 @@ def survey(key,seed,n,center,heights,picture):
                     edge = high-min(.08*H,.12)
                     rim = own&(abs(water-edge)<.12*H)
                     at = xyz(x[rim],y[rim],water[rim])
-                    along,start = at[:,:2]@side,np.median(at[:,:2]@way)
+                    along,start = at[:,:2]@side,np.quantile((at[:,:2]@way)[at[:,2]>=np.quantile(at[:,2],.5)],.8)
                     half = max(.12,.42*np.ptp(along))
                     # It leaves as fast as it must to clear the rock below.
                     under = own&(water<edge-.2*H)
@@ -637,13 +751,13 @@ def survey(key,seed,n,center,heights,picture):
                     calm[binary_dilation(own,iterations=9)&(water>edge-.6*H)] = .12        # smooth and dark until it lets go
                     drop[own&(water>low+.4*H)] = 0
                     near = own.ravel()[ids.reshape(-1,3)].any(1)
-                    held.append((ids.reshape(-1,3)[near],edge,min(.4*H,.6),low+.02*H))
+                    held.append((ids.reshape(-1,3)[near],edge,min(.4*H,.2),low+min(.02*H,.12)))
                     ids = ids.reshape(-1,3)[~near].ravel()
                 # Breakers spread over the pool, further than the small ripples at the lip.
                 impact = scipy.ndimage.gaussian_filter(np.clip(drop,0,3),8)
                 froth = (froth+3*impact)*scipy.ndimage.gaussian_filter(calm,2)
                 mesh.surface[:z.size,3] = np.maximum(mesh.surface[:z.size,3],.64*np.minimum(1,impact.ravel()*3))
-            paint = np.column_stack((dye.reshape(-1,3),np.zeros(z.size),6+(deep/r["clear"]).clip(0,4).ravel(),-32-froth.ravel())).astype("f4")
+            paint = np.column_stack((dye.reshape(-1,3),np.zeros(z.size),6+(deep/r["clear"]).clip(0,4).ravel(),-32-np.minimum(.86,froth).ravel())).astype("f4")
             points,normal = points.reshape(-1,3),normal.reshape(-1,3)
             for face,edge,over,pool in held:
                 points,normal,paint,more = sliced(points,normal,paint,face,pool-points[:,2])
@@ -659,4 +773,5 @@ def survey(key,seed,n,center,heights,picture):
             mesh.stream = settle(Figure(points,normal,paint,ids))
     mesh.damp = mesh.wet[mesh.corners[::3]%z.size] if bottom is None else np.tile(mesh.wet[top[:,0]%z.size],2)
     mesh.plants,mesh.line,mesh.seed = [r["forest"],*r["underfoot"]],r["trees"],seed
+    if bottom is None: mesh = carved(mesh,z,axes,r,seed)
     return settle(mesh)

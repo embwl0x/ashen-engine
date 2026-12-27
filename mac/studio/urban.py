@@ -1706,6 +1706,8 @@ def refine(mesh,offset,turn,size):
     # Keep the mountain survey and its boundary vertices. Only the cells in town
     # need to hold a wheel or a doorstep. Interpolate the rock and soil there too.
     from scipy.spatial import Delaunay
+    from .land import uncarved
+    mesh = uncarved(mesh)
     matrix = np.array(turn).reshape(3,3)
     mid = np.linalg.solve(matrix,-np.array(offset))
     radius = (size*.72+38)/np.linalg.norm(matrix[:2,:2],axis=0)
