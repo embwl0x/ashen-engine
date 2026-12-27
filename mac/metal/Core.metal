@@ -1972,12 +1972,12 @@ inline float3 lampBounce(float3 p, float3 n, CoreWorld sceneAS, const device Cor
 
 // The same for a ray that looks for light. `near` is where it starts to look, and `share` loses what glass on the way takes.
 WHOLE inline CoreMet firstHit(float3 from, float3 dir, CoreWorld sceneAS, const device CoreObject *mesh, bool glossy,
-                       float near, thread float3 &share) {
+                       float near, thread float3 &share, float most = 3000.f) {
     ray r;
     r.origin = from;
     r.direction = dir;
     r.min_distance = near;
-    r.max_distance = 3000.f;
+    r.max_distance = most;
     auto hit = coreMeet(r,sceneAS);
 #if ASHEN_AMONG || ASHEN_GLASS || ASHEN_FOLIAGE
     // A ray goes on through a hole in a leaf, and now and then through gauze. One that
@@ -2049,7 +2049,7 @@ inline float3 neighbourhood(float3 p, float3 then, float3 n, float2 dice, const 
     if (of>0.f) {
         const float3 way = q-p-then;                     // the light stays where it is
         const float far = length(way);
-        auto hit = firstHit(p+then,way/max(far,1.e-6f),world,mesh,false,.0006f,share);
+        auto hit = firstHit(p+then,way/max(far,1.e-6f),world,mesh,false,.0006f,share,far);
         if (hit.type!=intersection_type::none && hit.distance<far && hit.geometry_id+1!=uint(of)) return 0;
     } else share = emitterRay(p+then,q,world,mesh);
     return share*brings*(all/float(many));
