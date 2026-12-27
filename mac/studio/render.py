@@ -23,7 +23,7 @@ from . import sound
 from .direct import Script
 from .flatten import material_row
 from .lens import walk
-from .live import Live
+from .live import Live, allow, opened
 from .machine import Machine
 from .scene import Shot, framing
 from .schema import Problem
@@ -726,7 +726,8 @@ def glimpse(shot, **args):
     return picture
 
 
-def render(shot, action, args, revision, *, renderer_type=Renderer, writer=stream, resolve_settings=resolve):
+def render(shot, action, args, revision, *, renderer_type=Renderer, writer=stream, resolve_settings=resolve, aside=None):
+    """Draw a take. Whoever has more to do before it may be seen gives a folder `aside` for it, and moves it when it is done."""
     start = perf_counter()
     size = args.get("size", {"render":"full", "preview":"hd", "board":"draft"}[action])
     w, h = dimensions(shot.data, size)
@@ -772,9 +773,10 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
         return out
     if TAKES.is_symlink():
         raise ValueError("Use a local takes directory")
-    directory = Path(tempfile.mkdtemp(prefix="shot-", dir=TAKES))
+    directory = Path(tempfile.mkdtemp(prefix="shot-", dir=aside or TAKES))
     if isinstance(shot, Script):
         (directory/"shot.py").write_bytes(shot.text)
+        if not aside: allow(*opened(directory/"shot.py"))                # it is running
     else:
         (directory/"scene.json").write_text(json.dumps(shot.written, indent=2)+"\n")
     report = dict(action=action, revision=revision, width=w, height=h, plan=plan, options=args)
@@ -782,7 +784,7 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
     if name:
         report["name"] = name
     with (Machine() as machine,
-          Live(keep=revision == "0"*20, doing=action, folder=str(directory), name=name, width=w, height=h, frames=frames, fps=fps,
+          Live(keep=revision == "0"*20, doing=action, folder=str(TAKES/directory.name), name=name, width=w, height=h, frames=frames, fps=fps,
                revision=revision, at=at, geometry=plan["geometry"]) as live,
           Drawing(shot, plan, settings, (w, h), size, action=action, report=report, reusable=reusable, running=action == "render",
                   renderer_type=renderer_type) as draw):

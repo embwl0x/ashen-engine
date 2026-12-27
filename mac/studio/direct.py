@@ -1,7 +1,8 @@
 """Small, trusted Python shot interface. Only the local CLI loads scripts."""
 import ast
-from contextlib import contextmanager, redirect_stdout
+from contextlib import contextmanager, redirect_stdout, suppress
 from functools import lru_cache, partial, partialmethod
+from hashlib import sha256
 from inspect import signature
 from pathlib import Path
 import re
@@ -13,8 +14,8 @@ import numpy as np
 from ashen_core import Mesh, Scene, Sun, triangles
 from .act import ALONE, Shown
 from .later import Posed, finish
-from .hand import Door, laid_out
-from .live import ran
+from .hand import Door, among, laid_out, part_of, unknown
+from . import live
 from .scene import Shot, Surface, bulb, illuminate, world, glow, whole_view, one_piece
 from .world import geometry, settle, Sparks
 from . import dynamics
@@ -25,6 +26,7 @@ from .view import Camera
 
 OWN = {"land":"land","measured":"measured","plant":"plant", "crowd":"crowd", "person": "person", "figure": "bring", "sculpture": "sculpt", "model": "model", "place": "place", "text": "text", "picture": "picture", "city": "city", "building":"building", "car":"car"}      # shapes with a call of their own
 CORE = Path(__file__).resolve().parents[1] / "metal/Core.metal"
+LOOKS = 24                                   # moments of a shot that are looked at for a name in its HAND
 
 
 @lru_cache(maxsize=24)
@@ -70,8 +72,7 @@ class Stage:
         self.scene = Scene(surface_time=t)
         self.scene.actions = {}
         self.sky, self.climate, self.local = {}, None, {}
-        self.unsaid = self.sky                          # the sky as long as the shot has said nothing about it
-        self.placed = 0                                 # how many calls of the shot have put something here
+        self.unsaid = None                              # what only a hand has said about the sky
         self.first_sun = self.scene.sun = Sun()
         self.meshes = {}
         self.covers = []
@@ -90,9 +91,8 @@ class Stage:
         raise AttributeError(missing(name))
 
     def unnamed(self, kind="item"):
-        """The name of a thing that was given none, by its place among the calls. What else comes with a town or a car does not
-        count, so it is the same at every moment and whatever a hand changes."""
-        return f"{kind}{self.placed}"
+        """The name of a thing that was given none, by how many are here before it."""
+        return f"{kind}{len(self.meshes)}"
 
     def camera(self, eye, target=(0, 0, 0), fov=45, near=.08, far=250, *, focus=None, roll=0):
         """Look from eye to target in metres, Z up. Vertical fov in degrees. `focus` keeps something sharp while the rest falls soft: what s.add, s.bring or s.person returned, a name
@@ -333,7 +333,7 @@ class Stage:
         Solids that stay in their place clear the plants under them.
         Give fn(x,y) on arrays or picture for height. Ask land.at(x,y) for height, top (the water where there is any), slope, normal, soil, dampness and flow."""
         from .land import land
-        if self.sky is self.unsaid and not self.climate: self.light(**{"time":10,**self.sky})
+        if (not self.sky or self.sky is self.unsaid) and not self.climate: self.light(**{"time":10,**self.sky})
         made = fields.pop("made",None)
         mesh = land(kind,**fields)
         if self.view is self.opening and not self.scene.objects:
@@ -494,7 +494,7 @@ class Stage:
         validate(seed, SEED, "seed")
         if "do" in settings or "rig" in settings:
             from .act import acted
-            key,held = ("actor",name or self.placed),getattr(self,"lenses",{})
+            key,held = ("actor",name or len(self.meshes)),getattr(self,"lenses",{})
             lens = held.get(key) or (np.subtract(self.view.eye,pos),getattr(self,"pixels",1080),self.view.fov)
             # An animal's coat is as fine as the lens sees it. Named before the camera, it waits to be built again.
             if "rig" in settings and self.view is self.opening and key not in held: self.unaimed.append((key,pos))
@@ -721,7 +721,7 @@ class Stage:
         from .lens import view
         from .urban import tower, hang
         pixels = getattr(self,"pixels",1080)
-        lens = view(getattr(self,"lenses",{}),look.get("name") or self.placed,rotate(*look.get("rot",())).T@np.subtract(self.view.eye,pos),self.view.fov,pixels)
+        lens = view(getattr(self,"lenses",{}),look.get("name") or len(self.meshes),rotate(*look.get("rot",())).T@np.subtract(self.view.eye,pos),self.view.fov,pixels)
         if hasattr(self.scene,"world"):
             style = {"hour":int(self.scene.world["hour"]),**(dict(like=style) if isinstance(style,str) else style)}
         mesh = tower(height,width,depth,style,color,seed,self._wares(),sign,stack,lens)
@@ -787,7 +787,7 @@ class Stage:
                     eye = centre+[0,-extent*.42,2]
         if isinstance(town,dict) and "ground" in town: town = {k:v for k,v in town.items() if k!="ground"}
         pixels = getattr(self,"pixels",1080)
-        lens = view(getattr(self,"lenses",{}),name or self.placed,np.subtract(eye,pos),self.view.fov,pixels)
+        lens = view(getattr(self,"lenses",{}),name or len(self.meshes),np.subtract(eye,pos),self.view.fov,pixels)
         self.aimed = self.aimed or self.view
         change = {k:v for k,v in dict(bustle=bustle,people=people,wet=wet,snow=snow).items() if v is not None}
         if isinstance(town,dict) and "years" in town: change["years"] = town["years"]
@@ -858,15 +858,15 @@ class Script:
         if path in ("-", "<shot.py>"):
             file, filename = None, "<shot.py>"
             self.text = text or sys.stdin.buffer.read()
+            live.RAN.setdefault(sha256(self.text).digest(), None)
         else:
             file = Path(path).resolve(strict=text is None)
             if file.suffix != ".py":
                 raise ValueError("Pass a trusted .py shot")
             filename, self.name = str(file), file.stem
-            self.text = file.read_bytes() if text is None else text
+            self.text = live.script(file) if text is None else text
             if str(file.parent) not in sys.path:
                 sys.path.append(str(file.parent))       # a shot can import what lies beside it
-        if text is None: ran(file, self.text)
         module = {"__file__": filename, "__name__": "__shot__"}
         tree = ast.parse(self.text, filename)
         with redirect_stdout(sys.stderr):
@@ -880,6 +880,7 @@ class Script:
         self.soft = self.has_focus = any(k.arg == "focus" and not (isinstance(k.value, ast.Constant) and k.value.value in (None, False))
                                          for c in calls for k in c.keywords)
         self.sites = {}
+        self.known, self.plain, self.times, self.close = set(), (None, []), None, False      # the names that calls gave so far, see names() and seek()
         self.score = module.get("score")
         self.soundtrack = module.get("SOUNDTRACK")
         if sound:
@@ -915,27 +916,50 @@ class Script:
             self.data["cuts"] = [{"at": at, "view": "camera"} for some in found for at in some if 0 < at < end]
 
     def play(self, stage, t):
-        """Run the shot on this stage, with what a hand changed laid over its calls."""
-        hand = self.data.get("hand", {})
-        door = Door(stage, hand, getattr(stage.meshes, "told", None), self.data.get("look"))
-        for name in hand:
-            if name not in self.calls and not (name == "camera" and self.calls & {"orbit", "fly"}): door.first(name)        # the shot never says anything about its light or its world
+        """Run the shot on this stage. Only when a hand has changed something or somebody looks at it from the bench do its
+        calls go through a door."""
+        hand, look, told = self.data.get("hand"), self.data.get("look"), getattr(stage.meshes, "told", None)
+        if not hand and not look and told is None: return self.build(stage, t)
+        door = Door(stage, hand or {}, told, look, partial(self.names, stage, t))
+        for name in {n for n in door.left() if part_of(n)}-{part_of(name) for name in self.calls}: door.first(name)      # the shot never says anything about its light or its world
         self.build(door, t)
-        if hand and "handed" not in self.sites and (left := door.left()):
+        self.known |= door._known
+        if hand and "handed" not in self.sites:
+            self.seek({n for n in door.left() if not among(n, self.known)}, t)
             self.sites["handed"] = True
-            for at in sorted(np.linspace(0, self.data["duration"], 2+int(2*self.data["duration"])), key=lambda at: abs(at-t)):
-                other = Stage(at, self.data["duration"])
-                other.past, other.scene.still = lambda name: None, True
-                other.lenses, other.pixels = {**self.sites.get("lenses",{}), "still":True}, getattr(stage, "pixels", 1080)
-                more = Door(other, hand)
-                self.build(more, at)
-                if not (left := left & more.left()): break
-            else:
-                del self.sites["handed"]
-                door.unknown(min(left))
+
+    def names(self, stage, t):
+        """What the calls of the shot put on the stage at this moment is called when no hand has changed anything."""
+        if self.plain[0] != t:
+            other = Stage(t, self.data["duration"])
+            other.past, other.scene.still = lambda name: None, True
+            other.lenses, other.pixels = {**self.sites.get("lenses",{}), "still":True}, getattr(stage, "pixels", 1080)
+            door = Door(other)
+            self.build(door, t)
+            self.known |= door._known
+            self.plain = t, door._names
+        return self.plain[1]
+
+    def seek(self, left, t):
+        """Whether these names of a hand belong to something that comes at another moment. The shot is looked at a few times at most,
+        however long it is, and what it spells out itself needs no look."""
+        if not left: return
+        end = self.data["duration"]
+        if self.times is None: self.times, self.close = np.linspace(0, end, min(LOOKS, 2+int(2*end))).tolist(), 2+2*end <= LOOKS
+        for at in sorted(self.times, key=lambda at: abs(at-t)):
+            self.times.remove(at)
+            with suppress(Exception): self.names(None, at)       # a shot can be fine at one moment and not at another
+            if not (left := {n for n in left if not among(n, self.known)}): return
+        tree = ast.parse(self.text)
+        said = {n.value for one in tree.body if not (isinstance(one, (ast.Assign, ast.AnnAssign)) and "HAND" in (getattr(q, "id", "") for q in getattr(one, "targets", None) or [one.target]))
+                for n in ast.walk(one) if isinstance(n, ast.Constant) and isinstance(n.value, str) and any(c.isalpha() for c in n.value)}
+        for name in sorted(left):
+            head = name.removeprefix("objects.").split(".")[0]
+            if head in said or any(head.startswith(q) for q in said if len(q) > 1) or not self.close and re.fullmatch(r"(item|text)\d+", head): continue
+            unknown(name, self.known)
 
     def __reduce__(self):
-        return opened, (self.build.__globals__["__file__"], self.text, self.data, {k: v for k, v in self.sites.items() if k in ("route","legs","settled","paths","passage")})
+        return opened, (self.build.__globals__["__file__"], self.text, self.data, {k: v for k, v in self.sites.items() if k in ("route","legs","settled","paths","passage","handed")})
 
     @staticmethod
     def shader(module):

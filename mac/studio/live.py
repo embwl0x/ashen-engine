@@ -2,12 +2,19 @@
 takes/.live/PID.json with how far it is and PID.STAMP.jpg with its newest frame. Both go when it ends.
 One that was killed leaves its number behind, and the next render clears it away.
 A picture that was only drawn to look at once stays a while in takes/.live/past, so that a person can
-go back to it. What a person who watches says about a picture waits in takes/.live/said, see listen.py."""
+go back to it. What a person who watches says about a picture waits in takes/.live/said, see listen.py.
+
+A Python shot is a program. Drawing one from a shell is asking for it. Whoever only looks at a film, such as the Mac app, runs
+only what somebody asked for before: exactly these bytes at exactly this place. takes/.live/allowed has a line for each, the
+SHA-256 of the bytes and the real path."""
+from contextlib import contextmanager
+import fcntl
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import threading
 import time
 
@@ -16,7 +23,17 @@ import numpy as np
 FOLDER = Path(__file__).resolve().parents[2]/"takes"/".live"
 EVERY, SHARE, LONG = .4, .02, 1920           # seconds between two looks, the part of the time they may take, and the longer side of the picture
 PAST = 300                                   # pictures that stay
+ALLOWED = FOLDER/"allowed"
+ASKED = "ASHEN_ASKED"                        # set in the environment where only what somebody asked for before may run
 RAN = {}                                     # what every Python shot of this process says, and the file it is in
+
+
+class NotAsked(ValueError):
+    """Python that nobody on this Mac has asked for. `files` are the ones that want a yes."""
+    def __init__(self, files):
+        self.files = [str(f) for f in files]
+        names = ", ".join(Path(f).name for f in self.files)
+        super().__init__(f"{names} {'has' if len(self.files) == 1 else 'have'} not run on this Mac since {'it' if len(self.files) == 1 else 'they'} came here or changed")
 
 
 def alive(pid):
@@ -32,6 +49,7 @@ def alive(pid):
 def sweep():
     """Clear away what a killed render left."""
     try:
+        shutil.rmtree(FOLDER/"ran", ignore_errors=True)            # what an older Ashen noted here says too little
         for file in FOLDER.iterdir():
             pid = file.name.partition(".")[0]
             if pid.isdigit() and not alive(int(pid)):
@@ -63,24 +81,60 @@ def show(file, name=None):
     remember(fresh, name or file.stem)
 
 
-def script(file):
-    """The name under which a Python shot that ran here is noted. A copy of it, wherever it comes from, has another number
-    on this disk, and one that was changed has another date."""
-    s = os.stat(file)
-    return FOLDER/"ran"/f"{s.st_ino}-{s.st_mtime_ns}"
+def opened(file):
+    """What a file holds and where it really lies, both from opening it once."""
+    with open(file, "rb") as f:
+        text = f.read()
+        if hasattr(fcntl, "F_GETPATH"): return text, os.fsdecode(fcntl.fcntl(f.fileno(), fcntl.F_GETPATH, bytes(1024)).partition(b"\0")[0])
+        return text, os.readlink(f"/proc/self/fd/{f.fileno()}")
 
 
-def ran(file, text):
-    """Note that a Python shot ran here because somebody asked for it. Only then does going closer run it again."""
-    RAN.setdefault(sha256(text).digest(), file)
-    if file is None:                             # it came in through a pipe
-        return
+def line(text, path):
+    """The line that allows these bytes at this place, or nothing for a path that would be two lines."""
+    return b"" if "\n" in path else f"{sha256(text).hexdigest()} ".encode()+os.fsencode(path)
+
+
+def allowed(text, path):
     try:
-        note = script(file)
-        note.parent.mkdir(parents=True, exist_ok=True)
-        note.touch()
+        return bool(one := line(text, path)) and one in ALLOWED.read_bytes().split(b"\n")
+    except OSError:
+        return False
+
+
+def allow(text, path):
+    """Somebody asked for this program."""
+    try:
+        if allowed(text, path) or not (one := line(text, path)): return
+        FOLDER.mkdir(parents=True, exist_ok=True)
+        with open(ALLOWED, "ab", buffering=0) as file: file.write(one+b"\n")
     except OSError:
         pass
+
+
+def asked(file):
+    """What a Python shot says, read once, if somebody asked for just that before."""
+    text, path = opened(file)
+    if not allowed(text, path): raise NotAsked([path])
+    return text
+
+
+def script(file):
+    """What a Python shot says, read once, by whoever is about to run it. Asking for it allows it, but where people only look
+    it has to be allowed already."""
+    if os.environ.get(ASKED): text = asked(file)
+    else: allow(*(read := opened(file))); text = read[0]
+    RAN.setdefault(sha256(text).digest(), file)
+    return text
+
+
+@contextmanager
+def looking():
+    """In here, and in every process that starts in here, nothing runs that nobody asked for."""
+    before = os.environ.get(ASKED)
+    os.environ[ASKED] = "1"
+    try: yield
+    finally:
+        if before is None: del os.environ[ASKED]
 
 
 def shown(pixels):
@@ -123,8 +177,6 @@ class Live:
             (FOLDER/"said").mkdir(parents=True, exist_ok=True)      # who listens watches this one, and not every picture that passes
             sweep()
             self.write()
-            if "folder" in self.about and (shot := Path(self.about["folder"])/"shot.py").is_file() and sha256(text := shot.read_bytes()).digest() in RAN:
-                ran(shot, text)                      # the take's own copy of a script that is running
             self.thread = threading.Thread(target=self.run, daemon=True)
             self.thread.start()
         except Exception:

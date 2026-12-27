@@ -2217,12 +2217,12 @@ def plots(b,s,lines,edits,ground,seed,size):
         mesh,offset,matrix,tile = ground
         if surveyed: mesh,top,faces = refine(mesh,offset,matrix,size)
         from .movement import Footing
-        # Cut streets into a private copy of the survey.
-        b.land = copy(mesh)
-        b.land.positions = mesh.positions.copy()
+        if not surveyed:                                         # streets are cut into a private copy. What was surveyed is cut by carved()
+            b.land = copy(mesh)
+            b.land.positions = mesh.positions.copy()
         matrix = np.array(matrix).reshape(3,3)
         if matrix[2,2]<=0 or np.linalg.norm(matrix[:2,2])>1e-6: raise ValueError("Keep ground upright and rotate it about Z")
-        land = b.land.positions
+        land = mesh.positions if surveyed else b.land.positions
         world = land@matrix.T+offset
         if surveyed:
             inverse = np.linalg.inv(matrix[:2,:2])
