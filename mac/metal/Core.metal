@@ -3873,7 +3873,7 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
     float4 spec = ROW(id,0), dye = ROW(id,1), mean = ROW(id,2), unit = ROW(id,3);
     float4 mortar = ROW(id,4), age = ROW(id,5), coat = ROW(id,6), axis = ROW(id,7);
     float4 finish = ROW(id,15), coat2 = ROW(id,16), local = ROW(id,17);
-    const float3 qx = along.x, qy = along.y;
+    float3 qx = along.x, qy = along.y;
     float3 face = abs(cross(qx,qy));
     float3 weight = max(float3(0.f),face-.52f*max(face.x,max(face.y,face.z)));
     weight /= max(1e-22f,weight.x+weight.y+weight.z);

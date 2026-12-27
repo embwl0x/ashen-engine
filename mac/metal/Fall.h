@@ -23,8 +23,8 @@ typedef int int4 __attribute__((vector_size(16)));
 // state: where the points are, now and next in turn, where they came from, likewise, and how far skin or a fold pushed them
 // at: what each point touches of the skin, of the head and of the cloth, as it was and as it becomes, in turn
 // load: how far the wind goes in a step and how much of the way out of the skin cloth goes in a step, bend smooth press drag, gap friction
-// floor give, points of the cloth and of the skin, room between folds and the square of how close on the table two points
-// still count as one place, what a change of pace of the place all is measured from does and how far out of the skin at most, weight
+// how far out of the skin at most and give, points of the cloth and of the skin, room between folds and the square of how close on the table two points
+// still count as one place, what a change of pace of the place all is measured from does and how high the floor is there, weight
 // tick: offsets of this and the next state, the first of a list and the count of steps or what to do in a square, the two keys and the steps between them,
 // what an earlier round came to at those keys and how much of that to follow, in thousandths
 
@@ -58,7 +58,7 @@ CALL fall(SHEET) {
         if (rr>=0) push-=bent(state[C+rr]+p-state[C+r]*2.f,beside[3*r+2][j/2])*min(.1f,bend*(1+state[C+r][3]));
     }
     vel+=(mean/float(max(1,sides))-vel)*load[1][1];
-    if (tick[1][2]==1) vel+=load[4];
+    if (tick[1][2]==1) { vel+=load[4]; vel[3]=0; }
     // Air presses on the face of cloth and slips along it.
     float4 wind=load[0]-vel, face=wind*0.f, q, old=p;
     {
@@ -173,7 +173,7 @@ CALL fall(SHEET) {
         q-=off*=.05f*flat/sum;
         out_-=off;
         // Flesh gives way a little, and nothing is thrown out at once.
-        depth=min((load[2][0]-depth/sum)*load[0][3],load[4][3]);
+        depth=min((load[2][0]-depth/sum)*load[0][3],load[2][2]);
         if (depth<=0) continue;
         q+=normal*depth;
         out_+=normal*depth;
@@ -183,7 +183,7 @@ CALL fall(SHEET) {
         float len=sqrt(dot3(slide,slide)+1.e-16f);
         q-=slide*min(1.f,load[2][1]*(tick[2][0]<0 && tick[2][1] ? .1f : 1.f)*depth/len);
     }
-    q[2]=max(q[2],load[2][2]);
+    q[2]=max(q[2],load[4][3]+load[0][2]*float(tick[1][2]));
     q[3]=p[3];
     state[N+i]=q;
     state[2*n+N+i]=old;

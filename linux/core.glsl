@@ -1438,6 +1438,8 @@ flat in int recipe;
 // ASHEN_LEAVES
 #endif
 #if ASHEN_MATTER || ASHEN_GROW || ASHEN_CITY
+struct Step { vec3 x, y; float whole; };         // as in Core.metal. Here every function has its helper pixels
+Step stepOf(vec3 q) { return Step(dFdx(q),dFdy(q),1.); }
 uniform sampler2D pieces;
 uniform sampler2D curves;
 // ASHEN_FIELDS

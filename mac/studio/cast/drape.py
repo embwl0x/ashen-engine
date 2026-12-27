@@ -123,7 +123,7 @@ def fall(panels,seams,home,mat,skin,every,plan,pace,wind,floor,over,begin=None,o
     if n*48>=2**31 or home.nbytes>=2**31: raise ValueError("Cloth exceeds a 2 GB buffer. Shorten the shot or split the panel at a seam")
     drag = 1-np.exp(-4/mat.get("weight",1)/rate)
     load = np.array([[0]*4,[min(.1,bend*spare/(weight*pitch**4)),.05/every,12/rate,drag],
-                     [.0025+.01*mat.get("thickness",.14),mat.get("friction",FRICTION),floor,.04*mat.get("stretch",.08)],
+                     [.0025+.01*mat.get("thickness",.14),mat.get("friction",FRICTION),1.5e-3*every,.04*mat.get("stretch",.08)],
                      [n,body.shape[1],min(max(.01,.01*mat.get("thickness",.14)),1.1*pitch),max(.02,2.5*pitch)**2],[9.81*spare,0,0,0]],"f4")
     def share(x): return 1-(1-np.asarray(x))**every
     rows = np.zeros((len(plan),8),"i4")
@@ -135,7 +135,7 @@ def fall(panels,seams,home,mat,skin,every,plan,pace,wind,floor,over,begin=None,o
     air[:,0,:2] = wind[rows[:,0]]/rate
     air[:,0,:3] -= pace/rate
     air[:,1,:3] = -np.diff(pace,axis=0,prepend=begin[2] if begin else pace[:1])/rate
-    air[:,:,3] = share(.3),1.5e-3*every
+    air[:,0,3],air[:,1,3] = share(.3),floor[rows[:,0]]
     state = np.zeros((5,n,4),"f4")
     if begin: state[[2,0]],touching = begin[:2]
     else: state[:4,:,:3],touching = np.concatenate([p.reshape(-1,3) for p,*_ in panels]),near
@@ -185,6 +185,7 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,res
     if going is not None and keys>1: pace[lead:-1] = np.diff(going,axis=0)/seconds[:keys-1,None]
     pace[:lead] = pace[lead]
     air = np.pad(np.broadcast_to(wind,(keys,2)),((lead,0),(0,0)),mode="edge")
+    floor = np.broadcast_to(np.float32(floor),lead+keys)
     # A loop goes round twice. No two rounds fold alike, so the last part of the second one comes over to how the first came
     # in, which is where the second began.
     loop = repeat and keys>1
@@ -208,8 +209,8 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,res
         stages = [(LOOSE[-1],put+way[:here]),(weave,still(lead+here,.15,keys+1 if loop else 1)+way[here:])] if weave<LOOSE[-1] and len(panels[0])>4 and slip else [(weave,put+way)]
     if keep:
         # The same cut on the same body and move falls the same way, so it falls once.
-        name = sha256(repr((KEY,mat,floor,stages)).encode())
-        for a in (*(a for p in panels for a in p[:4]),*(a for a,_,b,_ in seams for a in (a,b)),home,body,ring,near,pace,air): name.update(np.ascontiguousarray(a))
+        name = sha256(repr((KEY,mat,stages)).encode())
+        for a in (*(a for p in panels for a in p[:4]),*(a for a,_,b,_ in seams for a in (a,b)),home,body,ring,near,pace,air,floor): name.update(np.ascontiguousarray(a))
         folder = clay.held(name.hexdigest()[:20])
         flat = home[lead:,at(woven(panels,seams,weave)[2]),:3]
         def kept():
@@ -322,7 +323,8 @@ def dressing(b,f,keys):
     joints = np.array(list(b.joints.values()))
     to = np.array(list(f.joints.values()))
     face = Rotation.from_euler("z",np.arctan2(M[0,1,0]-M[0,0,1],M[0,0,0]+M[0,1,1])).as_matrix()
-    shift = (to[0]-face@joints[0])*[1,1,0]
+    shift = to[0]-face@joints[0]
+    shift[2] = f.points[:,2].min()-b.points[:,2].min()
     local = Rotation.from_matrix([(M[h] if h>=0 else face).T@R for R,h in zip(M,b.parent)]).as_rotvec()
     way = []
     for u in np.arange(keys)/keys:
@@ -366,9 +368,9 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
     head = [x.astype("f4") for x in ((crown[0]-b.joints["head"])@turn+np.stack([f.joints["head"] for f in bodies])[:,None],crown[1]@turn)]
     going = np.zeros((len(bodies),1,3),"f4")
     if not repeat:
-        going[:,0,:2] = [f.points[:,:2].mean(0) for f in bodies]
+        going[:,0] = [f.points.mean(0) for f in bodies]
         going[:lead] = going[lead]
-    low = 0 if repeat else min(f.points[:,2].min() for f in bodies[lead:])
+    low = np.zeros(len(bodies)) if repeat else min(f.points[:,2].min() for f in bodies[lead:])-going[:,0,2]
     lift,even = plain(b.points,b.normals)
     def felt(p,n):
         n = norm(even@n)
