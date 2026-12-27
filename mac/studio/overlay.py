@@ -50,7 +50,7 @@ class Laid:
 
     def drawn(self, names, most=1344, other=None, clay=False):
         """The figure from the cameras of these pictures, and where it covers the backdrop. One draw for all of them: nothing but the camera moves. `other` stands in for it, and as `clay` it shows its shape and no paint."""
-        from .figures import load, stage
+        from .figures import stage
         from .quality import resolve
         from .render import Drawing
         from .scene import Shot
@@ -61,7 +61,7 @@ class Laid:
         plan = stage(self.name, self.figure, [{"life": 0}], aspect="square", duration=at[-1]+1); plan["objects"].pop("ground"); plan["camera"] = {"eye": keys["eye"][0][1], "target": keys["target"][0][1], "fov": keys["fov"][0][1]}
         plan["light"] = {"direction": [0, -.6, .7], "power": .05, "ambient": .03, "fog": 0, "clouds": 0, "horizon": [0, 0, 0], "zenith": [0, 0, 0]}; plan["tracks"] = {**{f"camera.{a}": q for a, q in keys.items()}, **{f"light.{a}": q for a, q in back.items()}}
         if clay: plan["light"].update(power=2.2, ambient=.22); plan["tracks"]["light.direction"] = [[t, (self.views[names[i % K]].turn.T @ [-.55, -.75, .6]).tolist()] for i, t in enumerate(at)]
-        made = other or load(self.name)
+        made = other or self.figure
         thin = (made.rest.worn.seen["own"][:, 0, 2] > 0).any()
         if clay: made = copy(made); made.rest = copy(made.rest); look = np.zeros_like(made.rest.surface); look[:, :3] = .5; look[:, 3] = .8; look.setflags(write=False); made.rest.surface = look; made.rest.worn = None
         mover = made.mover; rest = made.stance, mover.stance; S = int(min(most, self.size.max())); options = {"quality": "film", "subframes": 2, "shutter": 0, "samples": 4, "bloom": 0, "detail": 0}; how, settings = resolve(options, "preview", "hd", S, S, 1, 60); out = {}      # as a film shows it, or thin cloth looks darker than it will
@@ -132,8 +132,7 @@ class Laid:
 
     def lit(self, rounds=5):
         """The light along its outline, put right by what is seen: drawn, held against the pictures step by step in from the edge, and corrected. The new table, or None where nothing glows or it was right."""
-        from .figures import load
-        made = load(self.name)
+        made = self.figure
         if not made.coat.rings[1]: return None
         even = made.coat.even; first = even[-3*STEPS:].reshape(3, STEPS, 4).copy(); now = first; most = first[0, :3, 3]; bare = lambda c: -most*np.log(1-np.minimum(c/most, .97)); light = lambda c: np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4)
         level = [n for n in self.names if not n.startswith("over-") and abs(self.views[n].turn[1][2]) < .3]; some = [[n for n in level if (n in self.close) == near] for near in (True, False)]; some = [[q[i] for i in np.unique(np.linspace(0, len(q)-1, min(4, len(q))).round().astype(int))] for q in some]
@@ -159,8 +158,7 @@ class Laid:
 
     def rimmed(self, rounds=2):
         """How strong the light along the outline is at every spot, put right by what is seen. A pale boot shines far more along its edge than the dark cloth over it. In steps of 32 for twice as much, or None where nothing glows."""
-        from .figures import load
-        made = load(self.name)
+        made = self.figure
         if not made.coat.rings[1]: return None
         own = made.rest.worn.seen["own"]; own[..., 3] = 0; k = np.float32(170/self.figure.height); p, n = made.rest.positions*k, made.rest.normals; even = made.coat.even; most = even[-3*STEPS:-3*STEPS+3, 3].astype("f4"); names = [a for a in self.names if not a.startswith("over-")]; light = lambda c: np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4).astype("f4"); bare = lambda c: -most*np.log(1-np.minimum(c/most, .97))
         dark = even.copy(); dark[-3*STEPS:, :3] = 0; made.coat.even = dark; plain = self.drawn(names); made.coat.even = even; much = np.zeros(len(p), "f4")
@@ -177,8 +175,7 @@ class Laid:
 
     def crisped(self):
         """How much the detail of the pictures has to be raised for the figure to show as much of it as they do, for what a spot wears was mostly taken from another side."""
-        from .figures import load
-        coat = load(self.name).coat; level = [n for n in self.names if not n.startswith("over-") and abs(self.views[n].turn[1][2]) < .3]; names = [q[i] for near in (True, False) if (q := [n for n in level if (n in self.close) == near]) for i in np.unique(np.linspace(0, len(q)-1, min(3, len(q))).round().astype(int))]
+        coat = self.figure.coat; level = [n for n in self.names if not n.startswith("over-") and abs(self.views[n].turn[1][2]) < .3]; names = [q[i] for near in (True, False) if (q := [n for n in level if (n in self.close) == near]) for i in np.unique(np.linspace(0, len(q)-1, min(3, len(q))).round().astype(int))]
         def kept_(much):
             coat.rings[3] = round(1000*much); drawn = self.drawn(names)
             def told(n):
@@ -188,8 +185,7 @@ class Laid:
 
     def relit(self, rounds=3):
         """How light and what colour every spot is, put right by what is seen: the figure is drawn from every camera and held against its picture, and a throat that came out as light as the face over it gets its own shade back. What it wears and its colours, or None where nothing is off."""
-        from .figures import load
-        made = load(self.name); seen, look = made.rest.worn.seen, made.rest.surface; k = np.float32(170/self.figure.height); p, n = made.rest.positions*k, made.rest.normals; names = [a for a in self.names if not a.startswith("over-")]; light = lambda c: np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4).astype("f4")
+        made = self.figure; seen, look = made.rest.worn.seen, made.rest.surface; k = np.float32(170/self.figure.height); p, n = made.rest.positions*k, made.rest.normals; names = [a for a in self.names if not a.startswith("over-")]; light = lambda c: np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4).astype("f4")
         thin, cut = seen["own"][:, 0, 2] > 0, seen["own"][:, 0, 0] > 0; first = seen["see"].copy(), look[:, :3].copy(); see, tone = seen["see"].astype("f4"), first[1].copy(); best = None; self.off = []; hue, bright = np.zeros((len(p), 3), "f4"), np.zeros((len(p), 1), "f4")
         def spots(a):
             """Which places a picture shows, where, and how squarely. Thin cloth hides nothing, and counts where nothing lies behind it. The cut side of a collar is in none."""
@@ -200,8 +196,8 @@ class Laid:
         def broad(step, much): W = np.bincount(cell, much); V = np.stack([np.bincount(cell, much*step[:, j]) for j in range(3)], 1); w = (W[near]*wide).sum(1); V = (V[near]*wide[..., None]).sum(1)/np.maximum(w, 1e-6)[:, None]*np.clip(w/(many_[near]*wide).sum(1)/.3, 0, 1)[:, None]; return (V[to]*fine[..., None]).sum(1).astype("f4")
         for r in range(rounds+1):
             drawn = self.drawn(names)
-            def told(a):
-                s = np.exp(self.views[a].v[3]); g, b = drawn[a]; H = max(1, int(.12*s)); q, g = light(self.picture(a)[::H, ::H]/255.), light(g[::H, ::H]/255.); both = (self.own[a] & b)[::H, ::H]; s = s/H; deep = distance_transform_edt(both) > .9*s; soft = lambda c: gaussian_filter(c*deep, .55*s); many = soft(np.ones(deep.shape, "f4")); step = np.stack([np.log((soft(q[..., j])+.004*many+1e-6)/(soft(g[..., j])+.004*many+1e-6)) for j in range(3)], -1); i, u, square = where[a]; at = [u[:, 1]/H-.5, u[:, 0]/H-.5]
+            def told(a):      # what is three times as bright or as dark is another thing, as a shirt beside a bare shoulder, and no light
+                s = np.exp(self.views[a].v[3]); g, b = drawn[a]; H = max(1, int(.12*s)); q, g = light(self.picture(a)[::H, ::H]/255.), light(g[::H, ::H]/255.); both = (self.own[a] & b)[::H, ::H]; s = s/H; deep = distance_transform_edt(both) > .9*s; fine_ = [gaussian_filter(c.mean(2), .1*s)+.004 for c in (q, g)]; deep = deep & (np.abs(np.log(fine_[0]/fine_[1])) < 1); soft = lambda c: gaussian_filter(c*deep, .55*s); many = soft(np.ones(deep.shape, "f4")); step = np.stack([np.log((soft(q[..., j])+.004*many+1e-6)/(soft(g[..., j])+.004*many+1e-6)) for j in range(3)], -1); i, u, square = where[a]; at = [u[:, 1]/H-.5, u[:, 0]/H-.5]
                 return i, square**2*np.clip(map_coordinates(many, at, order=1, mode="nearest")*2, 0, 1), np.stack([map_coordinates(step[..., j], at, order=1, mode="nearest") for j in range(3)], 1)
             total, much, apart = np.zeros((len(p), 3), "f4"), np.zeros(len(p), "f4"), np.zeros(len(p), "f4")
             for i, w, step in together(told, names): step = np.clip(step, -1.2, 1.2); total[i] += w[:, None]*step; much[i] += w; apart[i] += w*step.mean(1)**2
