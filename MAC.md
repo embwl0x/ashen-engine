@@ -8,7 +8,7 @@ Run `./run.sh app` to watch a shot. `./run.sh agent listen` waits for one note. 
 
 ## Open a film and change it
 
-**Open** in the Mac app (⌘O) shows everything made here, back to the first day, and finds a film by its name. **Choose a File or Folder…** takes a movie, a picture, a scene or a folder from anywhere on the Mac. Dropping it on the window does the same. A folder shows its films, scenes and pictures, and stays in the list for next time. A Python scene that never ran on this Mac asks first.
+**Open** in the Mac app (⌘O) shows everything made here, back to the first day, and finds a film by its name. **Choose a File or Folder…** takes a movie, a picture, a scene or a folder from anywhere on the Mac. Dropping it on the window does the same. A folder shows its films, scenes and pictures, and stays in the list for next time. A Python scene is a program, so one that has not run on this Mac asks first. It asks again when the file was changed or moved.
 
 Click the picture anywhere and write what should change. Your agent gets your words with the spot, the second and what you saw. To change it with your own hands, press ⌘E or the button with the sliders.
 
