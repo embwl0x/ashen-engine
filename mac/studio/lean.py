@@ -3,7 +3,7 @@
 Pictures of one character, drawn or taken one after another, never agree to the last centimetre. One solid can only lie
 between them, so it looks a little wrong from every side. What is left between its outline and that of a picture is kept as a
 small shift of the places round it. Looked at from there it takes that shift, from halfway to the next picture half of each.
-A part of the body goes by the side it shows itself, so a turned head leans as a head does."""
+A part of the body goes by the side it shows itself, so a turned head leans as a head does. Arms do not lean."""
 from copy import copy
 
 import numpy as np
@@ -103,6 +103,7 @@ class Lean:
         bones = figure.start[-1]; at = np.stack(np.unravel_index(self.on, self.n), 1)*self.step+self.low; p, b = figure.rest.positions[::9], figure.bind[::9]; near = cKDTree(p).query(at, 24, workers=hands())[1]; self.of = np.zeros((len(at), bones), "f4"); held = b["bone"] < bones
         for c in range(4): w = b["weight"][near, c]*held[near, c]; np.add.at(self.of, (np.arange(len(at))[:, None], np.minimum(b["bone"][near, c], bones-1)), w)
         bare = self.of.sum(1) < 1; self.of[bare, figure.start[figure.order[0]]] = 1; self.of /= self.of.sum(1, keepdims=True); self.used = np.flatnonzero(self.of.max(0) > 0); self.of = self.of[:, self.used]; self.mid = (self.of.T @ at)/self.of.sum(0)[:, None]; self.most = self.shift.shape[1]
+        arms = [i for l in figure.limbs if "arm" in l.name for i in range(*figure.start[figure.named[l.name]:][:2])]; self.of[:, np.isin(self.used, arms)] = 0      # an arm hangs otherwise in every picture. What is left between two of them there is how it was held and not its shape, and would bend it
 
     def toward(self, R, T, eye):
         """How far every place shifts, at rest, for an eye in the figure's own frame."""

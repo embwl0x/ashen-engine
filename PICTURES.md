@@ -166,7 +166,7 @@ Use `./run.sh agent bring FOLDER --near everything` to compare parts, least alik
 
 ### Look right from every side
 
-Pictures of one character never agree to the last centimetre. An arm is a little longer in one, a jaw a little wider in the next. One solid can only lie between them. Ashen keeps the shift that is left for each picture, and the figure leans into the shift of the side the camera sees. Half way between two pictures it takes half of each. It does so for every part of the body by itself, so a turned head follows the pictures of a turned head. Nothing has to be set.
+Pictures of one character never agree to the last centimetre. An arm is a little longer in one, a jaw a little wider in the next. One solid can only lie between them. Ashen keeps the shift that is left for each picture, and the figure leans into the shift of the side the camera sees. Half way between two pictures it takes half of each. Arms are left out, for they hang a little otherwise in every picture. It does so for every part of the body by itself, so a turned head follows the pictures of a turned head. Nothing has to be set.
 
 What a figure wears was often taken from another side, and there it shows less of its folds and seams. Ashen measures how much of the detail is lost and raises it by that.
 
