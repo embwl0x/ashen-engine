@@ -76,10 +76,11 @@ def alone(film, k):
     return not (task["dim"] or any(l["fade"] for l in task["layers"]) or any(first <= i < last for first, last, _ in (w["show"] for w in task.get("words", ()))))
 
 
-def source(take, movie, at, *, point=None, receipt=None, local=True):
-    """The shot a take shows at a second: what to draw it from, its second in there, how long it runs, its look, its rate and its shape."""
+def source(take, movie, at, *, point=None, receipt=None, local=True, scene=None, shape=None):
+    """The shot a take shows at a second: what to draw it from, its second in there, how long it runs, its look, its rate and its shape.
+    A movie that lies outside a take comes with its `scene`, and with its receipt or at least its shape."""
     take = Path(take)
-    if (take/"film.json").is_file():
+    if not scene and (take/"film.json").is_file():
         from .film import Film, noted, plan_key, read
         doc = json.loads((take/"film.json").read_text())
         scenes = [s["scene"] for s in doc["shots"]]
@@ -105,19 +106,20 @@ def source(take, movie, at, *, point=None, receipt=None, local=True):
             raise NotHere("A fade, a blend or a title is on the picture")
         draw, fps = film.draw(shot, film.final), film.fps/shot["speed"]             # frames in a second of the shot
         return shot["name"], draw.get("file") or draw["data"], draw["from"]+(k-shot["start"])/fps, draw["from"]+draw.get("seconds", 0), draw["look"], fps, film.wide/film.high
-    receipt = receipt or json.loads((take/"receipt.json").read_text())
+    receipt = receipt or ({} if scene else json.loads((take/"receipt.json").read_text()))
     if "stills" in receipt:
         if point is None and not receipt.get("sheet"):
             raise NotHere("Open a single still to look closer")
         width, height = receipt["plan"]["output"]
     else:
-        width, height = receipt["width"], receipt["height"]
-    file = take/"shot.py"
-    if file.is_file():
+        width, height = (receipt["width"], receipt["height"]) if receipt else (shape or 16/9, 1)
+    file = Path(scene) if scene else take/"shot.py"
+    python = file.suffix == ".py" and file.is_file()
+    if python:
         if not local:
             raise NotHere("Ask about Python shots on the command line")
         ours(file)
-    return "", str(file) if file.is_file() else json.loads((take/"scene.json").read_text()), at, at, receipt["options"], receipt.get("fps", 60), width/height
+    return "", str(file) if python else json.loads((file if scene else take/"scene.json").read_text()), at, at, receipt.get("options", {}), receipt.get("fps", 60), width/height
 
 
 class Ready:
@@ -133,8 +135,10 @@ class Ready:
 
     def open(self, ask):
         """The shot this is about, as the hand has it, and the second in it. Only what changed is made again."""
-        name, what, at, until, look, fps, shape = source(ask["take"], ask.get("media"), ask["at"])
-        key = ask["take"], ask.get("media"), name, os.stat(what).st_mtime_ns if isinstance(what, str) else json.dumps(what, sort_keys=True)
+        beside = ask.get("scene"), ask.get("receipt")
+        receipt = json.loads(Path(beside[1]).read_text()) if all(beside) else None
+        name, what, at, until, look, fps, shape = source(ask["take"], ask.get("media"), ask["at"], scene=beside[0], receipt=receipt, shape=ask.get("shape"))
+        key = ask["take"], ask.get("media"), *beside, name, os.stat(what).st_mtime_ns if isinstance(what, str) else json.dumps(what, sort_keys=True)
         w, h = (max(64, min(4096, int(v)//2*2)) for v in ask.get("size") or (1400, 1400/shape))
         if key != self.key or not ask.get("quick") and h > 1.25*self.high:
             self.close()

@@ -358,6 +358,16 @@ def grid(receipt, file):
     return possible[0]
 
 
+def measure(file):
+    """Width and height of a picture or a movie."""
+    if file.suffix.lower() in (".mp4", ".mov", ".m4v"):
+        import media
+        about = media.info(file)
+        return about["width"], about["height"]
+    from PIL import Image
+    with Image.open(file) as image: return image.size
+
+
 def in_frame(spots, layout):
     """A row-major cell number and the coordinates within that frame."""
     cols, rows = layout
@@ -367,26 +377,30 @@ def in_frame(spots, layout):
     return int(cell[0] @ [1,cols]), places-cell
 
 
-def point(take, spot, at=0, to=None, area=None, *, drawing=None, local=True, progress=None):
-    """Find the original picture before asking its scene. A missing scene never costs the person their note."""
+def point(take, spot, at=0, to=None, area=None, *, drawing=None, local=True, progress=None, source=None, scene=None, receipt=None):
+    """Find the original picture before asking its scene. A missing scene never costs the person their note. A picture that
+    lies somewhere else comes with the `source` take it was made in, or with its scene and receipt."""
     from .agent import digest, TAKES
     from .film import FILMS, latest, mark, read
     from PIL import Image
     result = dict(spot=spot, at=at, on=[])
     try:
-        file = Path(drawing or take).expanduser()
+        if drawing or Path(take).expanduser().resolve().is_relative_to(TAKES.resolve()): source = scene = None
+        if source: scene = None                                # the picture of that take shows the same
+        if (source or scene) and not local: raise ValueError("Ask about movies outside takes on the command line")
+        file = Path(drawing or source or take).expanduser()
         if len(file.parts)==1 and (not local or not file.exists()):
             file = (TAKES/file if (TAKES/file).is_dir() else FILMS/file)
         file = file.resolve()
         folder = file if file.is_dir() else file.parent
         if not local and not folder.is_relative_to(TAKES):
             raise ValueError("Choose a local take ID")
-        receipt = read(folder/"receipt.json")
+        receipt = json.loads(Path(receipt).read_text()) if scene and receipt else {} if scene else read(folder/"receipt.json")
         if file.is_dir() and not drawing:
             file = (folder/Path(receipt["file"]).name if receipt.get("file") else
                     latest(folder) or next(folder.glob("*.jpg"), folder))
         spots = patch(area) if area else np.array([spot, to] if to else [spot], float)
-        if file.name=="sheet.png":
+        if file.name=="sheet.png" and not scene:
             with Image.open(file) as image:
                 for i,(x,y,w,h,label) in enumerate(json.loads(image.info.get("cells","[]"))):
                     part = (spots*image.size-[x,y])/[w,h]
@@ -394,7 +408,7 @@ def point(take, spot, at=0, to=None, area=None, *, drawing=None, local=True, pro
                         result.update(cell=i+1, view=label, in_frame=part[0].round(6).tolist())
                         break
             raise ValueError("This is a work sheet without a saved scene")
-        if not drawing and file.suffix.lower() == ".jpg" and file.name != "board.jpg":
+        if not (drawing or scene) and file.suffix.lower() == ".jpg" and file.name != "board.jpg":
             with Image.open(file) as image:
                 cells = json.loads(image.info.get("comment", b"{}"))
                 spots *= image.size
@@ -420,15 +434,15 @@ def point(take, spot, at=0, to=None, area=None, *, drawing=None, local=True, pro
                 if live.get("folder") == str(folder) and "revision" in live:
                     receipt = dict(live, action=live["doing"], options={"geometry": live["geometry"]})
                     break
-        while receipt.get("action")=="score" and receipt.get("source_film"):
-            source = Path(receipt["source_film"]).resolve()
-            if not local and not source.is_relative_to(TAKES) or source.stat().st_mtime_ns >= file.stat().st_mtime_ns:
+        while not scene and receipt.get("action")=="score" and receipt.get("source_film"):
+            film = Path(receipt["source_film"]).resolve()
+            if not local and not film.is_relative_to(TAKES) or film.stat().st_mtime_ns >= file.stat().st_mtime_ns:
                 raise ValueError("The original movie is outside takes or changed after scoring")
-            file, folder, receipt = source, source.parent, read(source.parent/"receipt.json")
+            file, folder, receipt = film, film.parent, read(film.parent/"receipt.json")
         height = receipt.get("plan",{}).get("internal",[0,receipt.get("height")])[1]
+        action = receipt.get("action")
         if receipt:
-            action = receipt["action"]
-            if not drawing and (not file.is_file() or file.name != Path(receipt["file"]).name and not (action=="render" and file.name in ("film.mp4","film.mov"))):
+            if not (drawing or scene) and (not file.is_file() or file.name != Path(receipt["file"]).name and not (action=="render" and file.name in ("film.mp4","film.mov"))):
                 raise ValueError("This picture does not match the take")
             rate = receipt.get("fps",receipt["options"].get("fps",60))
             if action=="board" or action=="preview" and receipt.get("stills"):
@@ -443,23 +457,27 @@ def point(take, spot, at=0, to=None, area=None, *, drawing=None, local=True, pro
                 elif receipt.get("times"): at = receipt["times"][i]
             elif action=="preview":
                 at = receipt["at"]
-            elif action=="render":
+            elif action=="render" or scene and action=="score":
                 k = min(receipt["frames"]-1, int((at+.0005)*rate))
                 result["frame"], at = k, k/rate
             else:
                 raise ValueError("There is no scene for this take")
-        elif not (folder/"film.json").is_file():
+        elif not scene and not (folder/"film.json").is_file():
             raise ValueError("There is no saved scene for this picture")
         elif drawing:
             if not read(folder/"pieces"/"now.json"):
                 raise ValueError("This drawing of the film has ended")
             file = None
         result["at"] = at
-        name, what, t, until, look, fps, aspect = closer.source(folder, file, at, point=result, receipt=receipt, local=local)
+        shape = None
+        if scene and not receipt:
+            width, height = measure(file)
+            shape = width/height
+        name, what, t, until, look, fps, aspect = closer.source(folder, file, at, point=result, receipt=receipt, local=local, scene=scene, shape=shape)
         if name:
             height = result.pop("height")
             result["scene_at"] = round(t,6)
-        elif receipt["revision"] != (mark(what) if isinstance(what,str) else digest(what)):
+        elif receipt and receipt["revision"] != (mark(what) if isinstance(what,str) else digest(what)):
             raise ValueError("The scene changed since the picture was drawn")
         if "cell" in result: result["in_frame"] = spots[0].round(6).tolist()
         if progress: progress({**result, "why":"The scene did not answer in time for the note"})
@@ -480,4 +498,4 @@ def explain():
         if "file" in note and "spot" in note:
             def give(result):
                 print(json.dumps([i,result]), flush=True)
-            give(point(note["file"], progress=give, **{k:note[k] for k in ("spot","at","drawing","to","area") if k in note}))
+            give(point(note["file"], progress=give, **{k:note[k] for k in ("spot","at","drawing","to","area","scene","receipt") if k in note}, source=note.get("take")))
