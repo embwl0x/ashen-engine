@@ -352,7 +352,9 @@ def recipe(name):
         scene["camera"] = dict(eye=eye,target=target,fov=42)
         scene["objects"]["subject"] = dict(shape="plant",kind="fir",cover=dict(on="base",count=500,seed=3))
         scene["materials"].pop("finish")
-        extra = 's.floor("#384453")'
+        extra = ""
+    if name=="float":
+        extra = 's.water("lake")\n    boat = s.box("#d8a24a", scale=(.6,1,.2))'
     if name=="fly": extra = extra[:-1]+', name="hero")'
     camera = "" if name in ("camera","orbit","fly") else f"s.camera({eye}, {target}, {scene['camera']['fov']})"
     light = "" if name=="light" else f's.light(time={scene["light"]["time"]})'

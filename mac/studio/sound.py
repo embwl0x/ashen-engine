@@ -131,22 +131,32 @@ def outdoors(spec,weather,seconds):
             cues.append(cue)
     if not cues: return spec
     if not (spec or {}).get("surfaces"):
-        for c in cues:
-            if c["kind"]!="footstep" or "material" in c: continue
-            if np.interp(c["at"],t,snow)>.05: c["material"] = "snow"
-            elif np.interp(c["at"],t,wet)>.6: c["material"] = "water"
+        sounds = cues
+        cues = []
+        for c in sounds:
+            if c["kind"]!="footstep" or "material" in c:
+                cues.append(c)
+                continue
+            for step in repeats(c):
+                if np.interp(step["at"],t,snow)>.05: step["material"] = "snow"
+                elif np.interp(step["at"],t,wet)>.6: step["material"] = "water"
+                cues.append(Made(step))
     return plan(dict(spec or {},cues=cues),seconds)
+
+
+def repeats(c):
+    one = dict(c)
+    count,every = one.pop("count",1),one.pop("every",0)
+    for j in range(count): yield dict(one,at=c["at"]+j*every)
 
 
 def placements(spec):
     """Resolve a surface at each actual contact, even in a repeated cue."""
     for c in spec.get("cues",[]):
-        for j in range(c.get("count",1)):
-            at = c["at"]+j*c.get("every",0)
-            item = dict(c,at=at)
+        for item in repeats(c):
             if item["kind"]=="footstep" and "material" not in item:
                 for change in spec.get("surfaces",[]):
-                    if change["at"]>at+1e-9:
+                    if change["at"]>item["at"]+1e-9:
                         break
                     item["material"] = change["material"]
             yield item

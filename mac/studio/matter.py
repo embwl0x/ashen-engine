@@ -1,10 +1,9 @@
 """A small piece, its size in metres and how it lies."""
-from functools import cache
 from pathlib import Path
 import numpy as np
 import json,re
 
-from .once import Agreed,hangs,shelf,stamp
+from .once import Agreed,hangs,once,shelf,stamp
 
 FILE = Path(__file__).with_suffix(".npz")
 
@@ -204,28 +203,27 @@ def recipe(value,cover=0,wear=0):
 def numbered(key,cover,wear):
     i = _recipe(key,cover,wear)
     active.add(i)
-    d = recipes[i][0]
-    if d["lay"] in ("laid","heap"): active.add(list(ROWS).index(d["grout"])+1)
     return i
 
 
-@cache
 def _recipe(key,cover,wear):
     value = json.loads(key)
     if not cover and not wear and isinstance(value,str) and value in ROWS: return list(ROWS).index(value)+1
-    source(invented(key).get("piece","split"))
-    i = len(ROWS)+1+invents.place(json.dumps([key,cover,wear],default=lambda v: v.item()))
-    with shelf:
-        while len(recipes)<=i:
-            one,*rest = json.loads(invents.lines[len(recipes)-len(ROWS)-1])
-            recipes.append((DEFAULT|invented(one),*rest))
+    line = json.dumps([key,cover,wear],default=lambda v: v.item())
+    if line not in invents.places:
+        source(once(invented,key).get("piece","split"))
+    i = len(ROWS)+1+invents.place(line)
+    while (n:=len(recipes))<=i:
+        one,*rest = json.loads(invents.lines[n-len(ROWS)-1])
+        row = DEFAULT|once(invented,one)
+        with shelf:
+            if len(recipes)==n: recipes.append((row,*rest))
     return i
 
 
 invents = Agreed("matter")
 
 
-@cache
 def invented(key):
     """Everything about a material that somebody describes."""
     from .schema import INVENT,Problem,validate
@@ -264,10 +262,9 @@ recipes = [(DEFAULT,0,0)]+[(DEFAULT|d,0,0) for d in ROWS.values()]
 def source(key):
     """The patch of a piece, or of a picture as it is now."""
     def seen(k): return tuple(map(seen,k)) if isinstance(k,tuple) else hangs(stamp,k) if isinstance(k,str) and Path(k).suffix else None
-    return _source(key,seen(key))
+    return once(_source,key,seen(key))
 
 
-@cache
 def _source(key,_):
     from .schema import Problem
     try:
@@ -375,12 +372,28 @@ def raised(d,q):
     return np.interp(h,np.arange(64),table[0,:,3])*size*d["relief"]-depth
 
 
+def palette(numbers):
+    """Keep the addresses in the draw, including what lies over and between the pieces."""
+    rows,todo = {},[2,13,*numbers]
+    while todo:
+        i = todo.pop()
+        if i in rows: continue
+        d,cover,_ = rows[i] = recipes[i]
+        if cover: todo.append(cover)
+        if d["lay"] in ("laid","heap"): todo.append(list(ROWS).index(d["grout"])+1)
+    return rows
+
+
 def maps():
+    return layers(palette(active))
+
+
+def layers(rows):
     """Two layers per piece. Curves count from the foot of the table, recipes from the head."""
     pieces,atlas,curves = {},[],[]
-    table = np.zeros((len(recipes),64,4),"f4")
-    for i in sorted(active):
-        d,cover,wear = recipes[i]
+    table = np.zeros((max(rows)+1,64,4),"f4")
+    for i in sorted(rows):
+        d,cover,wear = rows[i]
         key = d["piece"]
         if key not in pieces:
             g,t = source(key)
