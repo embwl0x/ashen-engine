@@ -12,6 +12,7 @@
 // passes (ambient occlusion, reflections and one diffuse bounce), a surface with
 // a picture on it and a depth with several samples a pixel. ASHEN_TINT is the pass
 // that draws glass from the sun, to find what the light keeps on its way through.
+// ASHEN_LIFE picks how a sculpture is lit: 1 skin, 2 an eye, 3 hair, 4 cloth.
 #version 410 core
 #ifndef ASHEN_LINEAR
 #define ASHEN_LINEAR 0
@@ -30,6 +31,9 @@
 #endif
 #ifndef ASHEN_TINT
 #define ASHEN_TINT 0
+#endif
+#ifndef ASHEN_LIFE
+#define ASHEN_LIFE 0
 #endif
 
 // A lamp is a glowing capsule. A point has both ends in one place.
@@ -626,6 +630,344 @@ float lampSeen(int i, vec3 p, vec3 n, vec2 dice, int taps) {
     return 1.0;
 }
 
+//// living
+// The surfaces of a sculpture, translated from living in mac/metal/Core.metal. A Mac follows rays into the skin and past
+// each strand. Here the shadow maps say what arrives, and light wraps round the skin as it does on a Mac without rays.
+// `fill` is the light from all around. It comes back in the colours of the surface, for later passes to shade.
+// One light on its way to a point, drawn in proportion to what each would give, and how much of it arrives.
+struct Arrival { vec3 direction, light; };
+Arrival arriving(vec3 p, vec3 n, float wrap, vec4 dice, vec3 facet, CoreEmitter e, float lit, float pass) {
+    vec3 way = e.direction, light = e.energy;
+    int from = -1;
+    if (view.lamp.w > 0.0) {
+        vec3 u = brushAxis(way), v = cross(way, u);
+        float a = 6.2831853 * dice.x;
+        way = normalize(view.localArea.xyz + view.lamp.w * sqrt(dice.y) * (cos(a) * u + sin(a) * v) - p);
+    }
+    float total = dot(light, vec3(.3, .5, .2)) * saturate(dot(n, way) + wrap), kept = total, d = dice.z;
+    for (int i = 0; i < int(view.room.x); ++i) {
+        CoreLamp lamp = view.lamps[i];
+        lamp.from.xyz = view.localLampEnds[2 * i].xyz;
+        lamp.to.xyz = view.localLampEnds[2 * i + 1].xyz;
+        float far2;
+        vec3 l = lampPoint(lamp, p, dice.x, dice.y, far2) - p, to = l * inversesqrt(dot(l, l)), w = lampLight(lamp, to, far2);
+        float share = dot(w, vec3(.3, .5, .2)) * saturate(dot(n, to) + wrap);
+        total += share;
+        if (d * total <= share) {
+            d = saturate(d * total / max(share, 1e-9));
+            way = to;
+            light = w;
+            from = i;
+            kept = share;
+        } else d = saturate((d * total - share) / max(1e-9, total - share));
+    }
+    float seen = from < 0 ? lit : kept > 0.0 ? lampSeen(from, p, facet, dice.wx, 6) : 0.0;
+    return Arrival(way, light * (total / max(kept, 1e-9)) * mix(pass * smoothstep(-.5, 0.0, dot(normalize(coreLocalEye() - p), way)), 1.0, seen));
+}
+
+vec4 lifeDice(vec2 pixel, float index) {
+    uvec4 h = uvec4(uint(pixel.x), uint(pixel.y), uint(pixel.x) ^ 0x9e37u, uint(pixel.y) + 0x7f4au) * 1664525u + 1013904223u;
+    h += h.yzxy * h.wxyz;
+    h ^= h >> 16u;
+    h += h.yzxy * h.wxyz;
+    h ^= h >> 16u;
+    // evenly spread in all eight choices at once
+    return fract(vec4(h & 0xffffffu) / 16777216.0 + index * vec4(.9216, .8494, .7828, .7214));
+}
+
+// GGX with its shadowing, times pi
+float lobe(float nh, float nv, float nl, float a) {
+    float a2 = a * a, d = nh * nh * (a2 - 1.0) + 1.0, k = a * .5;
+    return a2 / (d * d) * .25 / ((nv * (1.0 - k) + k) * (nl * (1.0 - k) + k));
+}
+
+// a height in metres turns the normal
+vec3 bumped(vec3 n, vec3 p, float height) {
+    vec3 px = dFdx(p), py = dFdy(p), r1 = cross(py, n), r2 = cross(n, px);
+    float det = dot(px, r1);
+    vec3 g = sign(det) * (dFdx(height) * r1 + dFdy(height) * r2);
+    vec3 m = abs(det) * n - g;
+    return dot(m, m) > 0.0 ? normalize(m) : n; // a triangle seen on edge has no slope to speak of
+}
+
+#if ASHEN_LIFE == 1
+// The nearest of the points scattered through space, one to a unit cube, how far the next one is, and two numbers of its own.
+struct SkinCell { float near, next, dice, other; };
+SkinCell skinCell(vec3 p) {
+    vec3 low = floor(p - .5);
+    SkinCell c = SkinCell(9.0, 9.0, 0.0, 0.0);
+    for (uint i = 0u; i < 8u; ++i) {
+        vec3 at = low + vec3(uvec3(i & 1u, i >> 1u & 1u, i >> 2u));
+        uvec3 k = uvec3(ivec3(at));
+        uint h = k.x * 73856093u ^ k.y * 19349663u ^ k.z * 83492791u;
+        h ^= h >> 15u;
+        h *= 2246822519u;
+        h ^= h >> 13u;
+        h *= 3266489917u;
+        h ^= h >> 16u;
+        uint g = h * 1664525u + 1013904223u;
+        g ^= g >> 14u;
+        vec3 d = at + .5 + (vec3(uvec3(h & 1023u, h >> 10u & 1023u, h >> 20u & 1023u)) / 1023.0 - .5) * .82 - p;
+        float far = dot(d, d);
+        if (far < c.near) c = SkinCell(far, c.near, float(g & 4095u) / 4095.0, float(g >> 12u & 4095u) / 4095.0);
+        else c.next = min(c.next, far);
+    }
+    c.near = sqrt(c.near);
+    c.next = sqrt(c.next);
+    return c;
+}
+
+in vec3 vStill;
+// Skin. Light enters at one place and leaves at another, red the furthest.
+vec3 living(vec3 finish, vec3 along, vec2 pixel, vec3 n, vec3 v, vec3 p, vec3 facet, inout vec3 base, inout vec3 fill, CoreEmitter emitter, float lit) {
+    // What this place is like, and the whole numbers that hold for the whole body. told() in clay.py packs them.
+    uvec2 whole = uvec2(max(finish.xy, 0.0) * .25);
+    vec2 place = finish.xy - 4.0 * vec2(whole);
+    float open = place.x, lined = place.y, oily = float(whole.x & 15u) * (2.0 / 15.0), size = float(whole.x >> 4u & 15u) * (2.0 / 15.0), freckled = float(whole.x >> 8u & 15u) / 15.0, old = float(whole.y & 15u) / 15.0;
+    float wet = smoothstep(.22, .62, (-finish.z - 9.0) * 2.5), sun = saturate((finish.z + 9.0) * 2.4);
+    // millimetres on the body at rest, and nobody has the marks of another
+    vec3 home = vStill * 1000.0, own = vec3(dot(home, vec3(.36, .48, -.8)), dot(home, vec3(-.8, .6, 0.0)), dot(home, vec3(.48, .64, .6))) + float(whole.y >> 4u) * vec3(37.7, 91.3, 53.9);
+    float foot = max(length(dFdx(home)), length(dFdy(home))) / min(2.0, sqrt(max(1.0, view.shutter.w)));
+    // Pores, the net of furrows between them and the creases that movement leaves. Each goes before it is too small to see.
+    float fine = 1.0 - smoothstep(.07, .34, foot), mid = 1.0 - smoothstep(.22, .9, foot), broad = 1.0 - smoothstep(.8, 3.0, foot);
+    float height = 0.0, pit = 0.0, crease = 0.0, net_ = 0.0;
+    float dry = 1.0 - wet;
+    if (mid > 0.0) {
+        vec3 bend = vec3(coreGrain(home * .45), coreGrain(home * .45 + 31.0), coreGrain(home * .45 + 67.0)) - .5;
+        if (fine > 0.0) {
+            SkinCell net = skinCell((home + bend * .5) * 2.3 + bend.zxy * .6);
+            float furrow = 1.0 - smoothstep(0.0, .52, net.next - net.near);
+            net_ = furrow - .4;
+            SkinCell hole = skinCell(own * 1.32 + bend * .35);
+            float wide = (.10 + .20 * hole.dice) * (.55 + .65 * open) * size * 1.32;
+            pit = (1.0 - smoothstep(wide * .25, wide, hole.near)) * smoothstep(.02, .30, open * (.55 + hole.dice));
+            height -= fine * dry * (.017 * (1.0 + .9 * old) * furrow + .095 * min(open * size, 1.6) * (.4 + .6 * hole.dice) * pit);
+            height += fine * dry * .007 * (coreGrain(home * 7.0) - .5);
+        }
+        vec3 way = home * vec3(.13, .13, 1.05) + bend * vec3(.7, .7, 1.5);
+        float a = 1.0 - abs(2.0 * coreGrain(way) - 1.0), b = 1.0 - abs(2.0 * coreGrain(way * 2.3 + 19.0) - 1.0);
+        a *= a;
+        a *= a;
+        b *= b;
+        b *= b;
+        crease = dry * lined * (a * a * (.35 + 1.1 * old) + .45 * b * b * (.5 + old));
+        height -= mid * .060 * crease;
+        // folds over a joint
+        if (lined > .8) {
+            float d = 1.0 - abs(2.0 * coreGrain(way * .42 + 43.0) - 1.0);
+            d *= d;
+            d *= d * d;
+            d *= dry * smoothstep(.8, 1.25, lined);
+            crease = max(crease, d);
+            height -= .16 * d * (1.0 + old);
+        }
+        // lips crease from the mouth outward
+        if (wet > 0.0) {
+            vec3 up = home * vec3(1.15, .25, .16) + bend * .55;
+            float c = 1.0 - abs(2.0 * coreGrain(up) - 1.0), d = 1.0 - abs(2.0 * coreGrain(up * vec3(2.4, 2.0, 2.2) + 7.0) - 1.0);
+            c *= c * c;
+            d *= d * d;
+            crease = max(crease, wet * lined * c);
+            height -= wet * lined * (mid * .085 * c * (1.0 + .5 * old) + fine * .030 * d);
+        }
+    }
+    if (broad > 0.0) height += broad * dry * (.055 + .05 * old) * (coreGrain(home * .42) - .5);
+    height *= .001;
+    // light that wanders under pale skin softens its relief
+    float hue = max(base.r, 1e-3), pale = smoothstep(.06, .45, hue), show = 1.0 + .5 * pale;
+    vec3 nd = bumped(n, p, height * .8 * show), ns = bumped(n, p, height * 1.35 * show);
+    // Colour comes from blood below and from melanin above it, each in its own patches.
+    float slow = coreGrain(own * .13) - .5, blotch = coreGrain(own * .42 + 11.0) - .5, dust = coreGrain(own * 1.25 + 23.0) - .5;
+    float blood = (.16 * slow + .22 * blotch * (1.0 - smoothstep(1.0, 4.0, foot)) + .16 * dust * mid) * (.35 + .65 * pale) * (1.0 + .2 * old), ink = .10 * (coreGrain(own * .21 + 41.0) - .5) * (1.0 + .4 * old) + .07 * dust * mid;
+    ink += dry * (.19 * pit * fine + .05 * fine * net_ + .10 * mid * crease * (.4 + old));
+    blood += .22 * wet * mid * crease + .10 * pit * fine;
+    float marks = 1.0 - smoothstep(.9, 3.2, foot);
+    if (marks * dry > 0.0) {
+        float ragged = .55 * (coreGrain(own * 1.9 + 5.0) - .5);
+        if (freckled > 0.0) for (int k = 0; k < 2; ++k) {
+            float per = k > 0 ? .62 : .33;
+            SkinCell s = skinCell(own * per + float(k) * 17.0);
+            float chance = freckled * (.08 + 1.3 * sun * sun) * (.6 + 1.1 * coreGrain(own * .09 + 3.0)), wide = (.15 + .34 * s.dice * s.dice) * (.8 + .4 * freckled);
+            ink += marks * (s.other < chance ? 1.0 : 0.0) * (.22 + .62 * fract(s.dice * 7.0)) * (1.0 - smoothstep(.30, 1.0, (s.near + ragged * .30) / wide)) * (.45 + .55 * pale);
+        }
+        if (old > .3) {
+            float smear = coreGrain(own * .55 + 13.0) - .5;
+            SkinCell s = skinCell(own * .115 + 29.0);
+            ink += marks * (s.other < (old - .3) * 1.0 * sun ? 1.0 : 0.0) * (.10 + .24 * fract(s.dice * 5.0)) * (1.0 - smoothstep(.55, 1.0, (s.near + ragged * .14 + smear * .26) / (.08 + .36 * s.dice * s.dice)));
+        }
+        // a mole here and there
+         {
+            SkinCell s = skinCell(own * .055 + 53.0);
+            ink += marks * (s.other < .05 + .06 * sun ? 1.0 : 0.0) * (.5 + .7 * s.dice) * (1.0 - smoothstep(.6, 1.0, (s.near + ragged * .02) / (.035 + .035 * s.dice)));
+        }
+    }
+    base *= exp(-blood * vec3(.10, .74, .60) - ink * vec3(.46, .76, 1.0));
+    int looks = view.shutter.w > 8.0 ? 2 : view.shutter.w > 2.0 ? 5 : 12;
+    float at = view.shutter.z * float(looks);
+    vec3 soft = vec3(.36, .20, .14);
+    // pores too small to see still spread the shine
+    float far = 1.0 - fine;
+    vec3 scattered = vec3(0.0), shine = vec3(0.0);
+    float nv = max(dot(n, v), .02);
+    // Oil gathers where pores are open and lies in patches. The down of a face catches light that grazes it.
+    float film = saturate((.10 + .55 * saturate(open * 1.1) + .16 * coreGrain(own * .06 + 61.0)) * oily * (.35 + 1.15 * coreGrain(own * .8 + 71.0)) * (1.0 - .7 * pit * fine)), gloss = .145 + .09 * far + .06 * coreGrain(own * .3 + 83.0);
+    float hairs = coreGrain(home * vec3(6.5, 6.5, .45)), down = .075 * dry * pow(1.0 - nv, 2.8) * mix(.7, .35 + .8 * smoothstep(.35, .85, hairs), fine);
+    for (int k = 0; k < looks; ++k) {
+        vec4 dice = lifeDice(pixel, at + float(k));
+        Arrival s = arriving(p, ns, .4, dice, facet, emitter, lit, 0.0);
+        scattered += s.light * saturate((dot(nd, s.direction) + soft) / (1.0 + soft)) / (1.0 + soft);
+        float nl = saturate(dot(ns, s.direction));
+        if (nl <= 0.0) continue;
+        vec3 h = normalize(v + s.direction);
+        float nh = saturate(dot(ns, h)), f = .028 + .972 * pow(1.0 - saturate(dot(v, h)), 5.0);
+        shine += s.light * nl * f * mix(.72 * lobe(nh, nv, nl, .33 + .08 * far) + film * lobe(nh, nv, nl, gloss), lobe(nh, nv, nl, .10 + .08 * far) * .34 + .5 * lobe(nh, nv, nl, .26), wet);
+        shine += s.light * nl * down * (.4 + .6 * pow(saturate(1.0 - dot(v, -s.direction) * -.5 - .5), 2.0));
+    }
+    fill *= base;
+#if ASHEN_SCREEN
+    // The Mac traces what skin mirrors. Here it is the sky and the ground, as far as the occlusion pass leaves them open.
+    fill += .5 * (.028 + .60 * pow(1.0 - saturate(dot(ns, v)), 5.0)) * coreAround(reflect(-v, ns), mix(.6, .4, wet));
+#endif
+    return base * scattered / float(looks) + shine / float(looks);
+}
+#endif
+
+#if ASHEN_LIFE == 2
+// An eye. finish.xy is across and up from its middle, in widths of the iris.
+vec3 living(vec3 finish, vec3 along, vec2 pixel, vec3 n, vec3 v, vec3 p, vec3 facet, inout vec3 base, inout vec3 fill, CoreEmitter emitter, float lit) {
+    vec2 uv = finish.xy, ux = dFdx(uv), uy = dFdy(uv);
+    float foot = max(length(ux), length(uy)) / sqrt(max(1.0, view.shutter.w)), far = length(uv);
+    // The eye's own axes, read back from how its coordinates run over the surface.
+    vec3 px = dFdx(p), py = dFdy(p), r1 = cross(py, n), r2 = cross(n, px);
+    float det = dot(px, r1);
+    det = abs(det) < 1e-18 ? 1e-18 : det;
+    vec3 gx = (r1 * ux.x + r2 * uy.x) / det, gz = (r1 * ux.y + r2 * uy.y) / det;
+    float P = dot(gx, gz), D = dot(gz, gz) - dot(gx, gx), a2 = .5 * (D + sqrt(D * D + 4.0 * P * P));
+    float a = sqrt(max(a2, 0.0)) * (uv.x < 0.0 ? -1.0 : 1.0), b = sqrt(max(a2 - D, 0.0)) * (uv.y < 0.0 ? -1.0 : 1.0), k = max(sqrt(dot(gx, gx) + a2), 1e-6);
+    vec3 X = normalize(gx + n * a), Z = normalize(gz + n * b - X * dot(gz + n * b, X)), F = cross(X, Z);
+    // Look through the clear front at the iris lying behind it.
+    vec2 at = uv;
+    vec3 down = refract(-v, n, 1.0 / 1.336);
+    if (far < 1.02 && foot < .25) {
+        float t = .46 * max(0.0, 1.0 - far * far) / max(.25, -dot(down, F));
+        at = uv + t * vec2(dot(down, X), dot(down, Z));
+    }
+    float r = length(at), w = clamp(foot, .012, .3), sharp = 1.0 - smoothstep(.03, .2, foot);
+    vec2 dir = at / max(r, 1e-4);
+    float pupil = .34, ring = .50 + .05 * (coreGrain(vec3(dir * 3.0, 2.0)) - .5);
+    float strands = .5 * coreGrain(vec3(dir * 13.0, r * 1.7)) + .3 * coreGrain(vec3(dir * 29.0, r * 2.3 + 5.0)) + .2 * coreGrain(vec3(dir * 61.0, r * 3.1 + 9.0));
+    vec3 iris = base * (1.0 + sharp * 1.45 * (strands - .5));
+    iris *= mix(1.18, .92, smoothstep(ring - .05, ring + .06, r));
+    iris = mix(iris, iris * vec3(1.4, .95, .55) + vec3(.006, .0025, 0), .5 * (1.0 - smoothstep(ring - .10, ring + .10, r)));
+    iris *= 1.0 + sharp * .35 * smoothstep(.62, .8, coreGrain(vec3(at * 7.0, 19.0))) * (1.0 - smoothstep(.75, .9, r));
+    iris *= 1.0 - .86 * smoothstep(.76, 1.0, r);
+    iris = mix(vec3(.0015), iris, smoothstep(pupil - .5 * w - .015, pupil + .5 * w + .02, r));
+    float veins = smoothstep(.80, 1.0, 1.0 - abs(coreGrain(vec3(uv * vec2(1.1, 3.2) + 2.0 * coreGrain(vec3(uv * 1.3, 3.0)), 7.0)) - .5) * 5.0) * smoothstep(1.25, 2.0, far) * sharp;
+    vec3 white = mix(vec3(.59, .54, .50), vec3(.60, .37, .31), smoothstep(1.45, 2.15, abs(uv.x)) * .75);
+    white = mix(white, vec3(.60, .24, .20), .33 * veins);
+    white *= mix(vec3(.80, .86, .95), vec3(1.0), smoothstep(.98, 1.25, far));
+    float edge = smoothstep(.93 - w * .5, 1.05 + w * .5, far);
+    base = mix(iris, white, edge);
+    // The lids and lashes keep most of the light off the top of an eye and far of its corners.
+    float lidded = 1.0 - .70 * smoothstep(-.25, .70, uv.y), corner = 1.0 - .5 * smoothstep(1.05, 2.2, abs(uv.x));
+    base *= mix(mix(1.0, lidded, .6), .80 * lidded * corner, edge);
+    vec3 bent = bumped(n, p, .00005 * coreGrain(vec3(uv * 3.0, 71.0)));
+    int looks = view.shutter.w > 8.0 ? 1 : view.shutter.w > 2.0 ? 4 : 12;
+    float at_ = view.shutter.z * float(looks);
+    vec3 all = vec3(0.0);
+    vec3 bowl = normalize(F - .42 * (X * at.x + Z * at.y));
+    for (int j = 0; j < looks; ++j) {
+        vec4 dice = lifeDice(pixel, at_ + float(j));
+        Arrival s = arriving(p, n, .3, dice, facet, emitter, lit, 0.0);
+        vec3 soft = vec3(.30, .20, .15);
+        vec3 onWhite = saturate((dot(n, s.direction) + soft) / (1.0 + soft)) / (1.0 + soft);
+        float onIris = saturate(dot(bowl, s.direction)) * 1.15;
+        all += base * s.light * mix(vec3(onIris), onWhite, edge) / float(looks);
+    }
+    fill *= base * mix(.85, 1.0, edge);
+    // A wet mirror: it shows the lights and, where later passes shade it, the sky and the ground.
+    all += lit * emitter.energy * .03 * lobe(saturate(dot(n, normalize(v + emitter.direction))), max(dot(n, v), .02), max(dot(n, emitter.direction), .02), .05) * saturate(dot(n, emitter.direction));
+    vec3 m = edge > .5 ? bent : n, back = reflect(-v, m);
+    float f = .026 + .974 * pow(1.0 - saturate(dot(m, v)), 5.0);
+    for (int i = 0; i < int(view.room.x); ++i) {
+        CoreLamp lamp = view.lamps[i];
+        lamp.from.xyz = view.localLampEnds[2 * i].xyz;
+        lamp.to.xyz = view.localLampEnds[2 * i + 1].xyz;
+        float far2, wide = lamp.from.w;
+        vec3 q = lampPoint(lamp, p, .5, .5, far2) - p;
+        float along = dot(q, back), off = length(q - back * along);
+        if (along > 0.0 && off < wide) all += f * lamp.energy.rgb / max(1e-4, wide * wide) * (1.0 - smoothstep(.8, 1.0, off / wide)) * lampSeen(i, p, facet, vec2(.5), 4);
+    }
+#if ASHEN_SCREEN
+    fill += f * coreAround(back, .1);
+#endif
+    return all;
+}
+#endif
+
+#if ASHEN_LIFE == 3
+// Hair: a bright glint off the strand, light through it and a coloured second glint from inside.
+float bellCurve(float b, float x) {
+    return exp(-.5 * x * x / (b * b)) / (2.5066 * b);
+}
+float glance(float c) {
+    return .0465 + .9535 * pow(1.0 - c, 5.0);
+}
+vec3 living(vec3 finish, vec3 along, vec2 pixel, vec3 n, vec3 v, vec3 p, vec3 facet, inout vec3 base, inout vec3 fill, CoreEmitter emitter, float lit) {
+    vec3 T = normalize(along);
+    float rough = .34, shift = .045;
+    vec3 B = vec3(rough * rough, rough * rough * .5, rough * rough * 2.0) + .02;
+    vec3 c = clamp(base, vec3(.002), vec3(.96)), all = vec3(0.0);
+    float sv = dot(T, v);
+    vec3 facing = normalize(v - T * sv);
+    int looks = view.shutter.w > 8.0 ? 1 : view.shutter.w > 2.0 ? 3 : 8;
+    float at = view.shutter.z * float(looks);
+    for (int k = 0; k < looks; ++k) {
+        vec4 dice = lifeDice(pixel, at + float(k));
+        // little of what a lock lets through goes straight on
+        Arrival a = arriving(p, facing, 2.0, dice, vec3(0.0), emitter, lit, .25);
+        vec3 l = a.direction;
+        float sl = dot(T, l), vl = dot(v, l), cd = cos(.5 * abs(asin(clamp(sv, -1.0, 1.0)) - asin(clamp(sl, -1.0, 1.0))));
+        vec3 lp = l - sl * T, vp = v - sv * T;
+        float cp = dot(lp, vp) * inversesqrt(dot(lp, lp) * dot(vp, vp) + 1e-4), ch = sqrt(saturate(.5 + .5 * cp)), m = sl + sv;
+        vec3 s = vec3(bellCurve(B.x * 1.414 * ch + .01, m + 2.0 * shift) * .25 * ch * glance(sqrt(saturate(.5 + .5 * vl))) * (finish.z < -11.2 ? .25 : .80)) * mix(vec3(1.0), sqrt(c) / max(.05, max(sqrt(c.r), max(sqrt(c.g), sqrt(c.b)))), .65);
+        float n1 = 1.19 / cd + .36 * cd, ia = 1.0 / n1, h = ch * (1.0 + ia * (.6 - .8 * cp)), f = glance(cd * sqrt(saturate(1.0 - h * h)));
+        s += bellCurve(B.y, m - shift) * exp(-3.65 * cp - 3.98) * (1.0 - f) * (1.0 - f) * pow(c, vec3(.5 * sqrt(saturate(1.0 - h * h * ia * ia)) / cd));
+        f = glance(cd * .5);
+        s += bellCurve(B.z, m - 4.0 * shift) * exp(17.0 * cp - 16.78) * (1.0 - f) * (1.0 - f) * f * pow(c, vec3(.8 / cd));
+        // what bounces on between strands
+        s += .32 * sqrt(c) * c / max(.05, sqrt(dot(c, vec3(.3, .59, .11)))) * saturate((dot(facing, l) + 1.0) * .25);
+        all += s * a.light * 3.1416 / float(looks);
+    }
+    fill *= c * .55;
+    return all;
+}
+#endif
+
+#if ASHEN_LIFE == 4
+// Cloth: threads that cross, and a fuzz that catches light at the edge. finish.xy is millimetres.
+vec3 living(vec3 finish, vec3 along, vec2 pixel, vec3 n, vec3 v, vec3 p, vec3 facet, inout vec3 base, inout vec3 fill, CoreEmitter emitter, float lit) {
+    vec2 uv = finish.xy * 4.2;
+    float foot = max(length(dFdx(uv)), length(dFdy(uv))), near = 1.0 - smoothstep(.4, 1.1, foot);
+    vec2 wave = vec2(sin(uv.x), sin(uv.y));
+    float over = sin(uv.x * .5) * sin(uv.y * .5) > 0.0 ? abs(wave.x) : abs(wave.y), slub = (coreGrain(vec3(uv * vec2(.08, .9), 3.0)) - .5) * (1.0 - smoothstep(.4, 1.3, foot));
+    vec3 m = bumped(n, p, near * .00006 * over + .00004 * slub);
+    base *= 1.0 - near * .24 * (1.0 - over) + .10 * slub;
+    int looks = view.shutter.w > 8.0 ? 1 : view.shutter.w > 2.0 ? 3 : 8;
+    float at = view.shutter.z * float(looks);
+    vec3 all = vec3(0.0);
+    float edge = pow(1.0 - saturate(dot(n, v)), 3.0);
+    for (int k = 0; k < looks; ++k) {
+        vec4 dice = lifeDice(pixel, at + float(k));
+        Arrival a = arriving(p, m, 0.0, dice, facet, emitter, lit, 0.0);
+        float nl = saturate(dot(m, a.direction)), nh = saturate(dot(m, normalize(v + a.direction)));
+        all += a.light * nl * (base * (1.0 + .9 * edge) + .03 * lobe(nh, max(dot(n, v), .02), nl, .55) + .05 * edge * sqrt(max(base, 0.0))) / float(looks);
+    }
+    fill *= base;
+    return all;
+}
+#endif
+
 //// screen.vert
 out vec2 ndc;
 void main() {
@@ -762,6 +1104,23 @@ in vec4 glowAndAO;
 out vec2 vWrap, vFinishUV, vNormalUV, vGlowUV, vAO;
 out vec4 vInk;
 #endif
+#if ASHEN_LIFE
+in vec4 still; // skin: where it is on the body at rest. Hair: the middle of the strand and half its width, negative on one edge
+#endif
+#if ASHEN_LIFE == 1
+out vec3 vStill;
+#endif
+#if ASHEN_LIFE == 3
+// A strand is a flat ribbon in the shadow maps and turns to face the eye when it is drawn.
+vec3 strandPoint(vec3 along) {
+    vec3 at = still.xyz - view.cameraOrigin.xyz;
+    // From afar a strand is drawn at least most of a pixel wide, so it stays a line and not a row of dots.
+    float w = (view.localCamera * vec4(at, 1.0)).w;
+    float pixel = 2.0 * w / (length(vec3(view.camera[0][1], view.camera[1][1], view.camera[2][1])) * view.viewportAndFlags.y);
+    float wide = still.w * clamp(.30 * pixel / max(abs(still.w), 1e-7), 1.0, 2.6);
+    return still.xyz + normalize(cross(along, view.localEyeAndPlane.xyz - at)) * wide;
+}
+#endif
 out vec3 vCameraPoint;
 out vec3 vNormal;
 out vec3 vAlbedo;
@@ -778,6 +1137,12 @@ centroid out vec4 vLightClip;
 void main() {
     vec3 at = point, facing = normal, tint = albedo;
     float glow = emission;
+#if ASHEN_LIFE == 3
+    at = strandPoint(normal);
+#endif
+#if ASHEN_LIFE == 1
+    vStill = still.xyz;
+#endif
     vLies = normal.z > .9 && abs(point.z - view.eyeAndPlane.w) < .06 ? 1.0 : 0.0;
     {
         // Attributes are read-only. Give a hook copies under the same names.
@@ -922,6 +1287,9 @@ void main() {
     vec3 n = normalize(vNormal);
     vec3 eyeVector = coreLocalEye() - vCameraPoint;
     vec3 v = normalize(eyeVector);
+#if ASHEN_LIFE == 3
+    n = normalize(v - n * dot(v, n)); // round, so it faces whoever looks
+#endif
     bool smoke = vFinish.z > 1.5;
     if (smoke) {
         // Resolve overlapping puffs by stochastic coverage. Stable screen
@@ -1100,6 +1468,12 @@ void main() {
         ambient = view.sunlightAndAmbient.w * sky * base * crease;
         sheen = vec3(0.0);
     }
+#if ASHEN_LIFE
+    if (!unlit) {
+        ambient = view.sunlightAndAmbient.w * sky;
+        direct = living(vFinish, vNormal, fragIn.position.xy, n, v, vCameraPoint, facet, base, ambient, emitter, lit);
+    }
+#endif
     vec3 through = vec3(0.0), dir = -v, facing = dot(n, v) < 0.0 ? -n : n;
     if (transmission > 0.0) {
         // Tint an environment ray, keeping the silhouette and view-dependent rim.
@@ -1133,7 +1507,7 @@ void main() {
     // single picture has no other samples to lean on and tests every lamp.
     int draws = view.shutter.w > 8.0 ? 1 : view.shutter.w > 2.0 ? 4 : 0, looks = draws > 0 ? 1 : 8;
     vec3 seen_ = reflect(-v, facing);
-    for (int k = 0; k < (unlit ? 0 : max(draws, looks)); ++k) {
+    for (int k = 0; k < (unlit || ASHEN_LIFE > 0 ? 0 : max(draws, looks)); ++k) {
         // Each look sees another point of the lamp, which adds up to a soft light.
         float at = view.room.z * float(max(draws, looks)) + float(k), total = 0.0, chance = 0.0;
         float dice = coreShuffle(fragIn.position.xy + vec2(31.0, 17.0), at);

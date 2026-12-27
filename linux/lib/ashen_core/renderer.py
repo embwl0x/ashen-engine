@@ -46,7 +46,7 @@ FILM = {"integrate": ("screen.vert", "integrate.frag"), "highlights": ("screen.v
 SCREEN = {"light": ("screen.vert", "light.frag"), "ao": ("screen.vert", "ao.frag"), "ssr": ("screen.vert", "ssr.frag"),
           "gi": ("screen.vert", "gi.frag"), "compose": ("screen.vert", "compose.frag")}
 LOOKING = "thickness", "trace", "ground", "looking"  # what a surface needs to look at the picture without it
-SHARED = {"ssr.frag": ("trace",), "gi.frag": ("trace",), "compose.frag": ("trace", "ground"), "air.frag": ("shadows",), "surface.frag": ("shadows", *LOOKING)}
+SHARED = {"ssr.frag": ("trace",), "gi.frag": ("trace",), "compose.frag": ("trace", "ground"), "air.frag": ("shadows",), "surface.frag": ("shadows", "living", *LOOKING)}
 LAMPS, ROW, ROWS = 64, 8, 6  # lamps in a scene, and the lamp maps in one picture
 # Where CoreView keeps what follows the Metal rows it starts with. From `origin` on it is relative to the camera.
 AT = SimpleNamespace(room=22, level=23, lamps=29, shade=29 + 4 * LAMPS)
@@ -83,7 +83,7 @@ def sections(source, kind=()):
             lines.append(line)
     if name:
         parts[name] = "\n".join(lines) + "\n"
-    missing = {"prelude", "fragment", "shadows", *LOOKING} | {s for pair in (*PROGRAMS.values(), *EXTRA.values()) for s in pair}
+    missing = {"prelude", "fragment", "shadows", "living", *LOOKING} | {s for pair in (*PROGRAMS.values(), *EXTRA.values()) for s in pair}
     if "screen" in kind:
         missing |= {s for pair in SCREEN.values() for s in pair}
     if "film" in kind:
@@ -103,6 +103,8 @@ def stage_source(parts, stage, defines=None):
     if stage.endswith(".frag"):
         text += parts["fragment"]
     for name in SHARED.get(stage, ()):
+        if name == "living" and not (defines and defines["ASHEN_LIFE"]):
+            continue
         if not (name in LOOKING and stage == "surface.frag" and defines and defines["ASHEN_SCREEN"]):
             text += parts[name]
     return text + parts[stage]
@@ -294,6 +296,12 @@ def _bounds(vertices, starts):
             if split:
                 op(previous, out[first], out=out[first])
     return low, high
+
+
+def alive(mesh):
+    """Which code lights a surface: 1 for skin, 2 for an eye, 3 for hair and 4 for cloth, or 0 for all others."""
+    kind = getattr(mesh, "alive", 0)
+    return int(kind) - 8 if 9 <= kind <= 12 else 0
 
 
 def _runs(chosen, starts, sizes, most=0, eligible=None):
@@ -504,7 +512,7 @@ class Renderer:
         self._uploads = ExitStack()
         self._geometry_key = self._packed = self._loaded = self._sunlit = self._lamplit = self._seen = None
         self._turns = (None,)                            # the maps each lamp needs, and which lamps share them
-        self._rows = {}                                  # memory that a moving sculpture fills again with every pose
+        self._rows, self._refilled = {}, {}              # memory that a moving sculpture fills again with every pose
         self._paints = {}
         self._pictures = {}
         self._samplers = {}
@@ -536,6 +544,7 @@ class Renderer:
             self._resources.callback(self._lamp_resources.close)
             self.lamp_maps = None
             self._resources.callback(self._uploads.close)
+            self._resources.callback(lambda: [buffer.release() for buffer in self._refilled.values()])
             limit = ctx.info["GL_MAX_TEXTURE_SIZE"]
             self._shadow = shadow_size = min(shadow_size, limit // 3)      # three of its maps lie side by side
             if max(width, height) > limit:
@@ -796,11 +805,13 @@ class Renderer:
 
     def _program(self, name, vertex=None, fragment=None):
         """One pass's program, built when a scene needs it. "surface paint" is the surface with a picture on it
-        and "surface glass" the one film draws glass with, for the screen-space modes."""
+        and "surface glass" the one film draws glass with, for the screen-space modes. "surface life 1" to 4 are the skin,
+        the eyes, the hair and the cloth of a sculpture."""
         if name not in self.programs:
             if vertex is None:
                 vertex, fragment = (PROGRAMS | EXTRA)[name.split()[0]]
-            defines = self._defines | dict(ASHEN_PAINT="paint" in name, ASHEN_MANY=name == "air" and self._samples > 1, ASHEN_TINT=name == "tint")
+            defines = self._defines | dict(ASHEN_PAINT="paint" in name, ASHEN_MANY=name == "air" and self._samples > 1, ASHEN_TINT=name == "tint",
+                                              ASHEN_LIFE=int(name[-1]) if "life" in name else 0)
             if name == "surface glass":
                 defines["ASHEN_SCREEN"] = False
             if name == "post" and self._builtin_finish:
@@ -1119,6 +1130,11 @@ class Renderer:
                                    paint=paint_keys, paints=paints, palette=palette, palette_keys={k for _, k in palette.values()},
                                    caster_paint=caster_paint, spheres=spheres, sun=sun,
                                    solid=casts & ~tints, tints=tints, shades=casts & (clear < .5))
+        geometry.life = geometry.still = None
+        if any(alive(item.mesh) for item, _ in items):
+            geometry.life = np.repeat([alive(item.mesh) if paint is None else 0 for (item, _), paint in zip(items, paints)],
+                                      [n if size else 0 for (_, n), size in zip(items, each)])
+            geometry.still = fill.still
         geometry.errors = _position_errors(items, each, vertices)
         geometry.corrected = geometry.errors is not None
         self._geometry_key, self._packed = key, geometry if stamp is not None else None
@@ -1272,7 +1288,7 @@ class Renderer:
         # Keep them until all VAOs succeed so a failed upload can be retried.
         vertices, extra = geometry.vertices, geometry.extra
         if len(vertices):
-            buffer = own(ctx.buffer(vertices))
+            buffer = own(ctx.buffer(vertices)) if geometry.life is None else self._refill("vertices", vertices)
             # GLSL can optimise out any input unused by the shot (e.g. tag
             # without a SURFACE hook). Keep its slot in the packed stride.
             layout, names = (VERTEX+LOCAL[0], ATTRIBUTES+LOCAL[1]) if self._local else (VERTEX, ATTRIBUTES)
@@ -1288,6 +1304,10 @@ class Renderer:
                 uv_buffer = own(ctx.buffer(extra))
                 multiple = extra.shape[1] == 11
                 _set(self._program("surface paint"), "separateUV", multiple)
+            if geometry.life is not None:
+                still = self._refill("still", geometry.still), "4f", "still"
+                for kind in np.unique(geometry.life[geometry.life > 0]):
+                    inputs[f"surface life {kind}"] = inputs["surface"] + [still]
             for name, content in inputs.items():
                 content += correction
                 self._vaos[name] = own(ctx.vertex_array(self._program(name), content, skip_errors=True))
@@ -1300,9 +1320,20 @@ class Renderer:
                     self._vaos[name+" paint"] = own(ctx.vertex_array(self._program(name+" paint"), content+[(uv_buffer, *fields)], skip_errors=True))
         # A cached pose reuses these GPU buffers. Only the draw ranges,
         # materials and lighting bounds are needed on the CPU from here.
-        geometry.vertices = geometry.extra = geometry.palette = None
+        geometry.vertices = geometry.extra = geometry.still = geometry.palette = None
         self._loaded = geometry
         geometry.errors = None
+
+    def _refill(self, name, rows):
+        """A sculpture that moves brings as many rows with every pose. Writing over them takes a third of a new buffer's time."""
+        buffer = self._refilled.get(name)
+        if buffer is None or buffer.size != rows.nbytes:
+            if buffer is not None:
+                buffer.release()
+            buffer = self._refilled[name] = self.ctx.buffer(rows)
+        else:
+            buffer.write(rows)
+        return buffer
 
     def _bind_paint(self, name, paint):
         program = self._program(name+" paint")
@@ -1384,6 +1415,11 @@ class Renderer:
             if bridgeable is not None:
                 # Even a culled cutout must never fill a gap as solid geometry.
                 bridgeable = bridgeable & plain
+        if name == "surface" and geometry.life is not None:
+            for kind in np.unique(geometry.life[chosen & (geometry.life > 0)]):
+                for first, count in _runs(chosen & (geometry.life == kind), geometry.starts, geometry.sizes):
+                    self._vaos[f"surface life {kind}"].render(vertices=count, first=first)
+            chosen = chosen & (geometry.life == 0)
         limit = 48 if bridgeable is not None else 0
         for first, count in _runs(chosen, geometry.starts, geometry.sizes, limit, bridgeable):
             self._vaos[name].render(vertices=count, first=first)
@@ -1714,7 +1750,7 @@ class Renderer:
         def draw_view(target, size, values, mirror, chosen, *, seen=0, fresh=True, name="surface"):
             target.use()
             self.view_buffer.write(values.tobytes())
-            for k in ("sky", "surface", "surface paint", "surface glass"):
+            for k in ("sky", "surface", "surface paint", "surface glass", *(f"surface life {n}" for n in range(1, 5))):
                 if k in programs:
                     _set(programs[k], "targetSize", size)
                     _set(programs[k], "seen", seen)
