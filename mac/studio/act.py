@@ -16,6 +16,7 @@ from .later import Later
 from .crew import every, once
 from .locomotion import ease, plan_route, treads
 from .sculpt import Figure, Sculpt, norm, rotate, pigment
+from .shared import drop
 
 ALONE = "in no shot"                           # the past of what stands in no shot
 HERE = hashlib.sha1(Path(__file__).read_bytes()).hexdigest()
@@ -498,15 +499,14 @@ def settled(past,t,key,style,color):
     ends = i/KEYS,min((i+1)/KEYS,past[0].duration)
     u = np.clip((t-ends[0])/max(1e-9,ends[1]-ends[0]),0,1)
     call = past,i//LONG,key,style,color
-    folder = clay.held(once(hung,*call))
-    # What lay unused for long may be gone.
-    if not (folder/"size.npy").exists(): folder = clay.held(hung(*call))
     i %= LONG
-    out = []
-    for n,size in enumerate(clay.read(folder/"size.npy")):
-        off = clay.read(folder/f"layer{n}.npy")
-        out.append((off[i]*(1-u)+off[i+1]*u)*size)
-    return out
+    for again in range(3):
+        # What lay unused for long may be gone, also while it is read.
+        folder = clay.held(hung(*call) if again else once(hung,*call))
+        try: return [(off[i]*(1-u)+off[i+1]*u)*size for n,size in enumerate(clay.read(folder/"size.npy")) for off in [clay.read(folder/f"layer{n}.npy")]]
+        except (OSError,ValueError,EOFError):
+            if again==2: raise
+            drop(folder)
 
 
 def casting(settings,seed):

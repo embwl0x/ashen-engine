@@ -23,7 +23,7 @@ import numpy as np
 from ashen_core import Material
 from .cloth import LIBRARY
 from .sculpt import INK, LEATHER, Figure, rotate
-from .shared import trim
+from .shared import drop, trim
 from .wire import seen
 
 SHAPES = ("ball", "limb", "block", "loft", "plate", "wrap", "plane", "web")
@@ -122,7 +122,9 @@ def keep(folder, arrays):
     try:
         KEPT.mkdir(exist_ok=True); new = Path(tempfile.mkdtemp(dir=KEPT, prefix="new-"))
         for k, a in arrays.items(): np.save(new/f"{k}.npy", a)
-        if folder.exists(): shutil.rmtree(folder)                       # it was asked for before, so what is there is broken
+        sizes = [{q.name: q.stat().st_size for q in some.iterdir()} if some.exists() else {} for some in (folder, new)]
+        if sizes[0] == sizes[1]: return shutil.rmtree(new, ignore_errors=True)      # another run was quicker, and somebody may be reading it
+        if sizes[0]: drop(folder)                                       # what is there is broken
         new.rename(folder); trim(KEPT, min(max(shutil.disk_usage(KEPT).free/20, 2e9), 1e10))
     except OSError: new and shutil.rmtree(new, ignore_errors=True)      # the disk is full, or another run was quicker
 
