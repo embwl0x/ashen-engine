@@ -11,9 +11,10 @@ import sys
 
 import numpy as np
 
-from .crew import each
+from .crew import each, every, once
 from .glb import TURN, Piece, apart, eight, linear, quaternions, srgb
 from .lighter import Sheet, facing, unit
+from .once import lasting
 from .threads import together
 
 PLAIN = sys.platform == "linux"
@@ -585,7 +586,7 @@ class Drawn:
             near = max(min(q.tall, 2.5)/1500, .6/max(q.size, 1e-6))/max(np.linalg.norm(q.W[0, :, 2]), 1e-9)
             if q.soft: k, few, some, w, full, _, (p, _) = q.seen; jobs[key] = p, some, near, few, np.searchsorted(k, w), full
             else: m = q.o.mesh; P = np.asarray(m.positions).reshape(-1, m.stride, 3); some = np.random.default_rng(1).permutation(m.stride)[:1500]; at = np.linspace(0, len(P)-1, min(len(P), 40)).astype(int); jobs[key] = P[0], some, near, P[:, some], at, P[at]
-        self.bones = dict(zip(jobs, each(boned, list(jobs.values())))); self.flows, self.off = {}, {}
+        self.bones = dict(zip(jobs, every(boned, list(jobs.values())))); self.flows, self.off = {}, {}
         for q in (q for some in self.things.values() for q in some if q.o is not None and q.soft and not q.rig and (q.series, q.id, q.piece) in jobs):
             key = q.series, q.id, q.piece; own, much, R, T, _ = self.bones[key]; k, few, _, w, full, _, (p, _) = q.seen; at = np.searchsorted(k, w); miss = lambda a, b: float(np.quantile(np.sqrt(((a-b)**2).sum(2)).max(0), .99))
             bones = miss(np.stack([np.einsum("nk,nkc->nc", much, np.einsum("nkij,nj->nki", R[i][own], p)+T[i][own]) for i in at]), full)
@@ -609,7 +610,7 @@ class Drawn:
     def surface(self, part, group):
         """The pieces one mesh is made of, each with where its points came from."""
         from .scene import Surface
-        o, row, name = part.o, part.row, part.own if not part.piece else f"{part.own}_{part.piece}"; mesh, m = combed(o.mesh) if hasattr(o.mesh, "rest") else o.mesh, getattr(o, "material", None); place = part.W[np.flatnonzero(part.k == part.at)[0]]; from .export import finish, fewer, plain, small
+        o, row, name = part.o, part.row, part.own if not part.piece else f"{part.own}_{part.piece}"; mesh, m = combed(o.mesh) if hasattr(o.mesh, "rest") else o.mesh, getattr(o, "material", None); place = part.W[np.flatnonzero(part.k == part.at)[0]]; from .export import finish, laid, plain, taken
         if part.soft and not part.rig and not hasattr(mesh, "corners"): full = part.seen[4]; mesh = copy(mesh); mesh.ways = np.einsum("knc,kcj->nj", full, np.random.default_rng(3).normal(size=(len(full), 3, 3)))/max(np.abs(full).max(), 1e-9)*1e5      # points that lie on each other now may part, and at every moment each adds its own share
         if mesh.__dict__.get("stride") or part.form[1]:
             k = mesh.stride; first = 0; mesh = Bare(positions=mesh.positions[first:first+k], normals=mesh.normals[first:first+k], surface=mesh.surface[:k], corners=mesh.corners); row = row.copy(); row[24:27] = 0
@@ -625,7 +626,7 @@ class Drawn:
         tall = size*np.ptp(mesh.positions, axis=0).max(); f = np.asarray(mesh.corners).reshape(-1, 3) if hasattr(mesh, "corners") else np.arange(len(mesh.positions)).reshape(-1, 3)
         if more is not None and hasattr(mesh, "corners") and (more[:, 5] < -4.5).any() and (row[30] == -21 or -13.5 < row[30] < 32): mesh = Bare(positions=mesh.positions, normals=mesh.normals, surface=more, corners=shown(mesh.positions, unit(mesh.normals), more[:, 5], f)); f = mesh.corners
         if -13.5 < row[30] < 32 and more is not None and (more[:, 5] < 0).mean() > .5:                # somebody, with skin, hair and cloth
-            piece = small(self.stage, fewer([(mesh.positions, unit(mesh.normals), more[:, :6], f, np.arange(len(mesh.positions))[:, None].repeat(4, 1), np.zeros((len(mesh.positions), 4)))], 1 << 62), name); return [(piece.p @ TURN, piece.n @ TURN, piece.f, piece.look, piece.uv, None, piece.bones[:, 0])]
+            piece = taken(self.stage, once(laid, [(mesh.positions, unit(mesh.normals), more[:, :6], f, np.arange(len(mesh.positions))[:, None].repeat(4, 1), np.zeros((len(mesh.positions), 4)))], 1 << 62), name); return [(piece.p @ TURN, piece.n @ TURN, piece.f, piece.look, piece.uv, None, piece.bones[:, 0])]
         if row[30] == -21 and tall < 200:                                 # somebody far off
             from .flatten import dressed
             ink = np.array(mesh.surface[:, :3], "f4"); dressed(ink[None], mesh.surface, row[None].astype("f4")); return [(mesh.positions, unit(mesh.normals), f, self.look("cloth", rough=.85), None, np.clip(ink, 0, 1).astype("f4"), np.arange(len(mesh.positions)))]
@@ -749,6 +750,7 @@ class Drawn:
         return whole
 
 
+@lasting
 def boned(job):
     """Bones for one thing that bends: its points at rest, some of them at every moment, and all of them at a few."""
     p, some, near, few, at, full = job; few, some, whole = few.astype(float), p[some].astype(float), p.astype(float); steps = np.unique(np.linspace(0, len(few)-1, min(len(few), 48)).astype(int)); R, T, error = fitted(some, few[steps], near, BONES); own, much = held(some, few[steps], R, T)

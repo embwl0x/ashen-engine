@@ -4,6 +4,7 @@ A sculpture or a figure from pictures gets a size other programs like, with its 
 pictures, its bones, and every move it can do as a clip. A model leaves the way it came. A scene takes everything in it
 along, moving as it does. What another program cannot show is said in a sentence."""
 from copy import copy
+from dataclasses import replace
 from functools import partial
 from hashlib import sha256
 from itertools import count
@@ -23,10 +24,11 @@ from scipy.spatial.transform import Rotation
 
 from ashen_core import Material
 from . import glb, home, usd
-from .crew import each, hands
+from .crew import each, every, hands, once
 from .glb import TURN, Clip, Piece, Stage, apart, eight, linear, quaternions, srgb
 from .faces import performed
 from .lighter import Sheet, edges, facing, thin, told, unit
+from .once import lasting
 from .pictures import DARK, MOVIES
 from .render import TAKES
 from .schema import Problem
@@ -130,6 +132,16 @@ def worn(F):
         light = seen["see"][:, k].astype("f4")/255; w = share[i, k]; shown = np.where(weight == 1, (light[spot[i, 0]]+light[spot[i, 1]])/2, light[spot[i]].mean(1)); a = c.pictures[k]; dots = np.stack([map_coordinates(linear(a[..., b]/255.) if b < 3 else a[..., 3]/255., [u[:, 1]-.5, u[:, 0]-.5], order=1, mode="nearest") for b in range(4)], 1)
         edge = dots[:, 3]*2-1; deep = np.clip(edge*np.abs(edge)*13-.5, 0, even.shape[1]-1); low = np.minimum(deep.astype(int), even.shape[1]-2); lift = even[k, low, :3]+(even[k, low+1, :3]-even[k, low, :3])*(deep-low)[:, None]; total[i] += (w*shown)[:, None]*dots[:, :3]*lift; much[i] += w; dim[i] += w*shown
     coat = total/np.maximum(much, 1e-3)[:, None]; said = ink*(coat.sum(1)/np.maximum(ink.sum(1), 1e-3))[:, None]; coat += (said-coat)*np.clip(4-4*dim/np.maximum(much, 1e-3), 0, 1)[:, None]; return at, face, np.minimum(ink+(coat-ink)*np.where(lost, 0, np.clip(much, 0, 1))[:, None], .97).astype("f4")
+
+
+def laid(parts, want, roots=None):
+    """fewer() and small() of one body, with its looks. The same body is laid out once, however often its world is built."""
+    own = Stage(); return small(own, fewer(parts, want), "", roots=roots), own.looks
+
+
+def taken(stage, made, name):
+    """That in a stage, under a name."""
+    piece, looks = made; at = len(stage.looks); stage.looks += [replace(q, name=name) for q in looks]; return replace(piece, look=piece.look+at)
 
 
 def tresses(stage, parts, want, name, wide=2048):
@@ -308,7 +320,7 @@ class Out:
             solid = together(left, zip(solid, outside([(*q[:2], q[3]) for q in solid])))
             solid = [q for q in solid if len(q[3])]
         many = sum(len(q[3])//3 for q in solid); locks = sum(len(S.meshes[n].corners)//3 for n in S.meshes if S.doc["parts"].get(n, {}).get("grow")); grown = [q for q in hair if len(q[0]) > 200000]; roots = tuple(np.concatenate([v[k] for v in [(q[0][::points(q[2])], q[2][::points(q[2]), :3]) for q in grown]]) for k in (0, 1)) if grown else None; full = self.asked == FULL; want = self.asked or WANT+(STRANDS if hair else 0); mine = FULL if full else min(locks, max(want//2, want-many)); jobs = []
-        if solid: thinned = fewer(solid, FULL if full else max(500, want-mine)); jobs.append(("", lambda own: small(own, thinned, name, roots=roots)))
+        if solid: jobs.append(("", lambda own: taken(own, once(laid, solid, FULL if full else max(500, want-mine), roots), name)))
         if hair: jobs.append(("_hair", lambda own: tresses(own, hair, mine, name+"_hair")))
         def made(job): word, make = job; own = Stage(); return word, make(own), own.looks
         *done, played = together(lambda job: job(), [*(partial(made, job) for job in jobs), rig.clips if rig and clips else list])      # neither the hair nor the moves wait for the skin
@@ -608,11 +620,12 @@ def developed(c, day):
     return np.maximum(out, 0)**(1/2.2)
 
 
-def undeveloped(picture, day):
+@lasting
+def undeveloped(of):
     """Linear light from a finished picture. What is all white had about as much as the finish can still tell apart."""
-    y = np.clip(np.asarray(picture, "f8")/255, 0, .992); c = y**2.2
+    picture, day = of; y = np.clip(np.asarray(picture, "f8")/255, 0, .992); c = y**2.2
     for _ in range(40): c = np.minimum(c*(np.maximum(y, 1e-4)/np.maximum(developed(c, day), 1e-4))**1.8, 60)
-    return c
+    return c.astype("f4")
 
 
 def opened(shot, data):
@@ -621,11 +634,11 @@ def opened(shot, data):
     from .scene import Shot
     if "objects" not in data:
         if not getattr(shot.frame(0)[0], "daylight", 0): return 0.
-        a, b = (undeveloped(np.asarray(im.convert("RGB").resize((160, 90))), True) for im in glimpses([(shot, dict(size="draft", quality="film", bloom=0, **q)) for q in ({}, {"exposure": 0})])); fits = (a > .02) & (b > .02) & (a < 3) & (b < 3)
+        a, b = every(undeveloped, [(np.asarray(im.convert("RGB").resize((160, 90))), True) for im in glimpses([(shot, dict(size="draft", quality="film", bloom=0, **q)) for q in ({}, {"exposure": 0})])]); fits = (a > .02) & (b > .02) & (a < 3) & (b < 3)
         return round(float(np.log2(np.median(a[fits]/b[fits]))), 3) if fits.sum() > 100 else 0.
     if "exposure" in data.get("light", {}): return float(data["light"]["exposure"]) if not isinstance(data["light"]["exposure"], str) else -1.
     still = {**shot.written, "light": {**data.get("light", {}), "exposure": 0}}; day = bool(getattr(shot.frame(0)[0], "daylight", 0))
-    a, b = (undeveloped(np.asarray(im.convert("RGB").resize((160, 90))), d) for im, d in zip(glimpses([(q, dict(size="draft", quality="film", bloom=0)) for q in (Shot(shot.written), Shot(still))]), (day, True))); fits = (a > .02) & (b > .02) & (a < 3) & (b < 3)
+    a, b = every(undeveloped, [(np.asarray(im.convert("RGB").resize((160, 90))), d) for im, d in zip(glimpses([(q, dict(size="draft", quality="film", bloom=0)) for q in (Shot(shot.written), Shot(still))]), (day, True))]); fits = (a > .02) & (b > .02) & (a < 3) & (b < 3)
     return round(float(np.log2(np.median(a[fits]/b[fits]))), 3) if fits.sum() > 100 else 0.
 
 
@@ -643,7 +656,7 @@ def round_about(data, tall=512, over=None):
             return scene, view
     base = {"version": "1", "duration": 1, "aspect": "square", "materials": {"m": {"color": "#000000"}}, "objects": {"m": {"shape": "box", "material": "m", "scale": [.001]*3, "position": [0, 0, -9000], "casts_shadow": False}}, **{k: data[k] for k in ("world", "season") if k in data}, "light": {**data.get("light", {}), "exposure": 0}}
     shots = [(Shot({**base, "camera": {"eye": [0, 0, 2], "target": [d[0], d[1]+1e-4*(d[2] != 0), 2+d[2]], "fov": 90}}), dict(size="draft", quality="film", bloom=0)) for d in SIDES]
-    day = bool(getattr(shots[0][0].frame(0)[0], "daylight", 0)); faces = np.stack([undeveloped(im.convert("RGB"), day) for im in glimpses(shots)]).astype("f4"); wide = faces.shape[1]
+    day = bool(getattr(shots[0][0].frame(0)[0], "daylight", 0)); faces = np.stack(every(undeveloped, [(np.asarray(im.convert("RGB")), day) for im in glimpses(shots)])); wide = faces.shape[1]
     a, b = (np.arange(2*tall)+.5)/(2*tall)*2*np.pi-np.pi, np.pi/2-(np.arange(tall)+.5)/tall*np.pi; way = np.stack((-np.cos(b)[:, None]*np.sin(a), -np.cos(b)[:, None]*np.cos(a), np.repeat(np.sin(b)[:, None], 2*tall, 1)), -1); out = np.zeros((tall, 2*tall, 3), "f4")      # the middle looks to the front, -y, as one who stands inside sees it
     for d, face in zip(np.array(SIDES, float), faces):
         front = unit((d+[0, 1e-4*(d[2] != 0), 0])[None])[0]; right = unit(np.cross(front, (0, 0, 1.))[None])[0]; up = np.cross(right, front); deep = way @ front; x, y = way @ right/np.maximum(deep, 1e-9), way @ up/np.maximum(deep, 1e-9); own = (deep > 0) & (np.abs(x) <= 1.0005) & (np.abs(y) <= 1.0005); u, v = (x[own]+1)/2*wide-.5, (1-y[own])/2*wide-.5
