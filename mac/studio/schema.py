@@ -1171,7 +1171,7 @@ SCENE = record({
                "description":"Keys [second, value] by dotted name, such as camera.eye or objects.orb.position. A point can also go by a way: [8, {\"around\": [0, 0, 1]}] orbits until second 8, [8, {\"follow\": \"hero\"}] goes with hero, [6, {\"along\": [[4, 0, 1], [4, 9, 2]]}] flies a path. It begins at the key before, or at second 0 from the field itself. See describe way. A patch changes single keys by their second: {\"tracks\": {\"camera.eye\": {\"2\": [1, -8, 3], \"4\": null}}}."}
 }, "version", "duration", "camera", "materials", "objects")
 
-ANIMATED = {"world":WORLD,"camera": {k:v for k,v in CAMERA.items() if k != "fly"}, "light": {k:v for k,v in LIGHT.items() if k not in ("real","like","bodies","layers")}, "objects": TRANSFORM,
+ANIMATED = {"world":WORLD,"camera": {k:v for k,v in CAMERA.items() if k != "fly"}, "light": {k:v for k,v in LIGHT.items() if k not in ("real","like","bodies","layers","panels")}, "objects": TRANSFORM,
             "materials": {k: v for k, v in MATERIAL.items() if k not in ("color", "made", "top")},
             "lamps": {k: v for k, v in LAMP.items() if k not in ("color","show")}}
 ANIMATED["light"].update(clouds=UNIT,exposure=number(-6,6))
