@@ -4639,6 +4639,7 @@ inline float coreMarked(const device CoreObject &o, float3 local, float3 side, f
         const float dot_ = .5f*(abs(dot(across,e))+abs(dot(down,e))), length_ = .5f*(abs(dot(across,dir))+abs(dot(down,dir)));
         // The load is never even: a scratch swells, thins and skips, a dent is a little out of round and a chip has corners.
         const float w0 = m.from.w;
+        if (far>max(max(3.2f*w0+4.f*dot_,m.face.w),m.time.w)) continue;
         const bool drawn = whole>3.f*w0;
         float w = w0, hold = 1.f;
         if (drawn) {
@@ -4673,7 +4674,7 @@ inline float coreMarked(const device CoreObject &o, float3 local, float3 side, f
         float split = 0.f;
         if (reach>1.5f*w0 && far<reach && gone>=whole) {
             const float3 a = normalize(cross(m.face.xyz,abs(m.face.x)<.7f ? float3(1,0,0) : float3(0,1,0))), b = cross(m.face.xyz,a);
-            const float many = 5.f+floor(5.f*fract(seed*3.77f)), bends = .22f*(coreGrain(float3(e*2.f+far/(.21f*reach)))-.5f)+.24f*(coreGrain(q/(.07f*reach)+seed)-.5f);
+            const float many = 5.f+floor(5.f*fract(seed*3.77f)), bends = .22f*(coreGrain(float3(e*2.f+far/(.21f*reach)))-.5f)+.14f*(coreGrain(q/(.07f*reach)+seed)-.5f);
             const float turnOf = (atan2(dot(e,b),dot(e,a))*.15915494f+.5f)*many+bends, ray = floor(turnOf);
             const float2 own = fract(float2(sin(fmod(ray+many,many)*12.9898f+seed*7.f),cos(fmod(ray+many,many)*7.233f+seed*3.f))*437.58f);
             const float away = abs(turnOf-ray-.25f-.5f*own.x)*6.2831853f/many*far, ends = reach*(.35f+.65f*own.y);
@@ -4696,7 +4697,7 @@ inline float coreMarked(const device CoreObject &o, float3 local, float3 side, f
         const float spread = m.face.w*saturate(.25f+age/.1f)*(.35f+1.1f*coreGrain(e*4.3f+along/(.4f*m.face.w)+seed));
         float dusty = 0.f;
         if (m.dust.w>0.f && far<spread) {
-            const float thin = m.dust.w*exp(-3.f*far/spread)*(1.f-far/spread)*(.2f+1.6f*coreGrain(q/(.13f*m.face.w)+seed));
+            const float thin = m.dust.w*exp(-3.f*far/spread)*(1.f-far/spread)*(.45f+1.2f*coreGrain(q/(.13f*m.face.w)+seed));
             const float fine = saturate(.00016f/max(dot_,1e-7f)), grain = coreGrain(q*5200.f+seed)*.6f+coreGrain(q*1500.f+seed)*.4f;
             dusty = mix(thin,smoothstep(.74f-.7f*thin,.98f-.6f*thin,grain)*(.45f+.55f*thin),fine*(1.f-.5f*thin));
             base = mix(base,m.dust.rgb,dusty);

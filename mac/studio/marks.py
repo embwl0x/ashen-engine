@@ -186,7 +186,7 @@ class Marks:
         order = np.argsort(np.concatenate(told)[:,0],kind="stable")
         self.told, m = np.concatenate(told)[order], np.concatenate(rows)[order]
         # A grid of short lists, so a pixel only looks at what lies near it.
-        pad = np.maximum.reduce((2.2*m[:,3],m[:,11],m[:,27]))[:,None]+1e-4+.01*np.abs(m[:,8:11])                  # relief may lift the surface that much
+        pad = np.maximum.reduce((3.2*m[:,3],m[:,11],m[:,27]))[:,None]+1e-4+.01*np.abs(m[:,8:11])                  # relief may lift the surface that much
         a, b = np.minimum(m[:,:3],m[:,:3]+m[:,4:7])-pad, np.maximum(m[:,:3],m[:,:3]+m[:,4:7])+pad
         low, span = a.min(0), np.ptp(np.concatenate((a,b)),axis=0)
         cell = max(span.max()/96,float(np.median(b-a))*.5,1e-4)
