@@ -182,7 +182,8 @@ class Cloth:
     def record(self, seconds, *, wind=(0, 0, 0), pins=None, bodies=None, skin=None, rate=60, steps=24, settle=1.):
         """Run the whole motion once and return a function of time.
 
-        wind, pins, bodies and skin are values or functions of time. The cloth first
+        wind, pins, bodies and skin are values or functions of time, asked for before the
+        cloth moves, so they cannot follow the cloth itself. Use step for that. The cloth first
         moves for `settle` seconds under the opening conditions. The recording
         uses evenly spaced intervals at least as frequent as `rate`, including
         the exact end time. Poses outside the recording hold the nearest end.
