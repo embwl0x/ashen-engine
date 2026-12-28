@@ -281,7 +281,7 @@ inline float3 rounded(const device CoreObject &o, uint triangle, float2 uv, floa
 }
 
 // One pass over the picture: a path for every pixel. The sums hold light that a body scatters, light that its face mirrors,
-// the colours those two were multiplied with, what the surface is like and what shines by itself.
+// the colours those two were multiplied with, what the surface is like and what comes to the eye without resting anywhere.
 kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d<uint,access::read> where [[texture(1)]],
                      texture2d<uint,access::read> what [[texture(2)]], texture2d<uint,access::read> facing [[texture(3)]],
                      texture2d_array<float,access::read_write> sums [[texture(4)]],
@@ -298,7 +298,7 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
     const float4 shown = own.read(pixel);
     float3 lights = shown.rgb, soft = 0.f, shine = 0.f, tint = 0.f, glint = 0.f;      // what the five sums take
     float4 like = 0.f;
-    float coarse = 0.f, seen = 0.f;
+    float coarse = 0.f, seen = 0.f, through = 0.f;        // whether it is seen in glass or a mirror
     if (q.w) {
         const uint4 w = where.read(pixel);
         const float2 last = float2(as_type<half2>(q.w));
@@ -308,7 +308,7 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
         Stop s;
         s.base = float3(rg*rg,br.x*br.x); s.rough = br.y; s.n = bitsFace(w.w); s.face = bitsFace(facing.read(pixel).x); s.round = bitsFace(facing.read(pixel).y); s.own = 0.f;
         s.metal = shares.x; s.clear = shares.y; s.mirror = shares.z; s.thin = shares.w; s.wall = last.x; s.flesh = last.y>1.5f;
-        Dice dice = {dealt(pixel.x+dealt(pixel.y+0x4d2bu)),pass.x,0u};
+        Dice dice = {dealt(pixel.x+dealt(pixel.y+0x4d2bu)),pass.x/2u+(pass.x&1u)*((pass.y+1u)/2u),0u};        // each half is even by itself
         float3 way = p-view.eyeAndPlane.xyz;
         float far = length(way);
         way /= max(far,1e-6f);
@@ -328,7 +328,7 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
             const float fog = exp(-view.horizonAndFog.w*far);
             lights = lights*fog+shown.a*(1.f-fog)*pow(max(view.horizonAndFog.xyz,0.f),2.2f); face *= fog;
         }
-        like = float4(s.n,far);
+        like = float4(s.n,far); seen = 1.f;
         for (int turn=0;turn<64;++turn) {
             const float3 v = -way;
             const bool behind = dot(s.face,v)<0.f;
@@ -376,11 +376,11 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
                 s.n = faced(s.n,v);
                 const float nv = max(dot(s.n,v),1e-3f);
                 Sends to;
-                to.wide = max(s.rough*s.rough,rested ? .09f : 0.f);
-                if (to.wide<.003f) to.wide = 0.f;
+                const float smooth = s.rough*s.rough;
+                to.wide = rested ? max(smooth,.09f) : smooth<.01f ? 0.f : smooth;
                 to.thin = s.thin;
                 to.face = mix(float3(s.mirror),s.base,s.metal);
-                const float2 kept = keeps(sqrt(to.wide),nv);
+                const float2 kept = keeps(sqrt(max(to.wide,smooth)),nv);
                 to.more = 1.f+to.face*(1.f/max(.05f,kept.x+kept.y)-1.f);
                 const float3 off = min((to.face*kept.x+kept.y)*to.more,1.f);
                 to.body = s.base*(1.f-s.metal)*(1.f-min((s.mirror*kept.x+kept.y)*(1.f+s.mirror*(1.f/max(.05f,kept.x+kept.y)-1.f)),1.f));
@@ -418,7 +418,7 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
                 }
                 if (to.wide==0.f && polished) {
                     face *= off; body *= off;
-                    l = reflect(way,s.n);
+                    l = reflect(way,smooth<.0005f ? s.n : grain(s.n,v,smooth,rolled(dice)));
                     if (dot(l,s.face)<=0.f) l = reflect(way,s.face);
                     p += s.face*step;
                     turned = true;
@@ -428,8 +428,9 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
                     const bool first = !rested;
                     if (first) {
                         tint = face*to.body; glint = face*(to.wide>0.f ? off*(often>0.f ? 1.f : 0.f) : 0.f);
-                        coarse = s.rough; seen = 1.f;
-                        like = float4(m,like.w+(turn ? run : 0.f));
+                        coarse = s.rough;
+                        through = turned ? 1.f : 0.f;
+                        like = float4(m,like.w+(turned ? run : 0.f));
                         rested = true;
                     }
                     const float4 chances = float4(rolled(dice),rolled(dice));
@@ -559,20 +560,20 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
                 if (t<0.f || t>=along || (asked && bent)) continue;
                 const float area = lampWide(now), all = run+t;
                 const float3 light = lampAims(now,way)*(M_PI_F/area*(asked ? chance/(chance+all*all/area) : 1.f));
-                soft += body*light; shine += face*light;
+                soft += body*light; if (rested) shine += face*light; else lights += face*light;
             }
             if (!rested) {
                 if (view.room.w>0.f) {
                     const CoreAir air = coreAerial(p,p+way*min(along,3000.f),view);
-                    if (found) { shine += face*air.light; face *= air.through; }
+                    if (found) { lights += face*air.light; face *= air.through; }
                 } else if (found) {
                     const float fog = exp(-view.horizonAndFog.w*along);
-                    shine += face*(1.f-fog)*pow(max(view.horizonAndFog.xyz,0.f),2.2f); face *= fog;
+                    lights += face*(1.f-fog)*pow(max(view.horizonAndFog.xyz,0.f),2.2f); face *= fog;
                 }
             }
             if (!found) {
                 const float3 sky = above(way,mirrors,asked,view);
-                soft += body*sky; shine += face*sky;
+                soft += body*sky; if (rested) shine += face*sky; else lights += face*sky;
                 break;
             }
             run += met.distance; total += met.distance;
@@ -590,16 +591,16 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
                 if (asked && o.finish.w>0.f && glows>0) share = bent ? 0.f : chance/(chance+glowChance(o,coreHit(o,met.primitive_id,met.triangle_barycentric_coord).corner,way,run));
                 light += s.base*(o.turn[1].w*share);
             }
-            soft += body*light; shine += face*light;
+            soft += body*light; if (rested) shine += face*light; else lights += face*light;
         }
-        if (!rested) { glint = face; }
     }
     // A number that is none would stay for ever.
-    if (!all(isfinite(soft+shine))) { soft = 0.f; shine = 0.f; }
+    if (!all(isfinite(soft+shine+lights))) { soft = 0.f; shine = 0.f; lights = 0.f; }
     const bool begins = pass.x==0u;
     const float a = brightness(soft), b = brightness(shine);
-    const float4 adds[6] = {float4(soft,a*a),float4(shine,b*b),float4(tint,seen),float4(glint,coarse),like,float4(lights,shown.a)};
-    for (uint k=0;k<6;++k) sums.write(begins ? adds[k] : sums.read(pixel,k)+adds[k],pixel,k);
+    const float even = pass.x&1u ? 0.f : 1.f;                   // half of the paths once more, for coreSettle
+    const float4 adds[8] = {float4(soft,a*a),float4(shine,b*b),float4(tint,seen),float4(glint,coarse),like,float4(lights,shown.a),float4(soft*even,through),float4(shine*even,0.f)};
+    for (uint k=0;k<8;++k) sums.write(begins ? adds[k] : sums.read(pixel,k)+adds[k],pixel,k);
 }
 
 // Someone between two steps of a walk, for the tree of rays.
@@ -608,74 +609,86 @@ kernel void coreStride(const device packed_float3 *steps [[buffer(0)]], constant
     out[i] = mix(float3(steps[i+uint(between.x)]),float3(steps[i+uint(between.y)]),between.z);
 }
 
-// What noise is left is taken out of the light alone. The colours come back afterwards, so no texture is lost. First each
-// kind of light is told apart from its colour, then five times places ever further off that lie on the same face and are as
-// bright as chance allows share theirs, and at last all is put together. The longer the exposure, the less there is to share.
-kernel void coreSettle(texture2d<float,access::read> softIn [[texture(0)]], texture2d<float,access::read> shineIn [[texture(1)]],
-                       texture2d<float,access::write> softOut [[texture(2)]], texture2d<float,access::write> shineOut [[texture(3)]],
+// What noise is left is taken out of the light alone. The colours come back afterwards, so no texture is lost. The paths are
+// kept as two halves, and each tells which places the other may share light with, so that no noise judges itself. First
+// light is told apart from its colour, then places ever further off that lie on the same face and are as bright as chance
+// allows share theirs, and at last all is put together. The longer the exposure, the less there is to share.
+kernel void coreSettle(texture2d_array<float,access::read> from [[texture(0)]], texture2d_array<float,access::write> to [[texture(1)]],
+                       texture2d<float,access::write> image [[texture(2)]], texture2d<float,access::write> stands [[texture(3)]],
                        texture2d_array<float,access::read> sums [[texture(4)]], constant uint4 &pass [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {
-    const float n = float(pass.x);
+    const float n = float(pass.x), one = ceil(.5f*n), other = n-one;
     const int2 end = int2(sums.get_width(),sums.get_height())-1;
     const float4 tint = sums.read(p,2)/n, glint = sums.read(p,3)/n;
+    const float3 inks[2] = {max(tint.rgb,.02f*brightness(tint.rgb)+1e-6f),max(glint.rgb,.02f*brightness(glint.rgb)+1e-6f)};
+    const float much[2] = {brightness(tint.rgb),brightness(glint.rgb)};
     if (pass.y==0u) {
-        for (int k=0;k<2;++k) {
-            const float4 sum = sums.read(p,k)/n;
-            const float3 ink = k ? glint.rgb : tint.rgb;
-            const float mean = brightness(sum.rgb), all = brightness(ink);
-            const float4 out = all>1e-5f ? float4(min(sum.rgb/max(ink,.02f*all+1e-6f),60000.f),min(sqrt(max(0.f,sum.w-mean*mean)/n)/all,60000.f)) : float4(0.f);
-            if (k) shineOut.write(out,p); else softOut.write(out,p);
+        for (uint k=0;k<2;++k) {
+            const float4 all = sums.read(p,k), half_ = sums.read(p,k+6u);
+            const float mean = brightness(all.rgb)/n, off = sqrt(2.f*max(0.f,all.w/n-mean*mean)/n)/max(much[k],1e-5f);
+            for (uint h=0;h<2;++h) {
+                const float3 light = h ? (all.rgb-half_.rgb)/other : half_.rgb/one;
+                to.write(much[k]>1e-5f ? min(float4(light/inks[k],off),60000.f) : float4(0.f),p,k+2u*h);
+            }
         }
         return;
     }
-    const float4 soft = softIn.read(p), shine = shineIn.read(p);
-    if (pass.y==6u) {
-        const float4 light = sums.read(p,5)/n, a = sums.read(p,0)/n, b = sums.read(p,1)/n;
-        // Where a colour is too dark to divide by, what was measured stays.
-        const float3 da = max(tint.rgb,.02f*brightness(tint.rgb)+1e-6f), db = max(glint.rgb,.02f*brightness(glint.rgb)+1e-6f);
-        const float3 one = brightness(tint.rgb)>1e-5f ? soft.rgb*da : a.rgb, two = brightness(glint.rgb)>1e-5f ? shine.rgb*db : b.rgb;
-        softOut.write(float4(clamp(light.rgb+one+two,0.f,65000.f),1.f),p);
-        shineOut.write(float4(0.f,0.f,0.f,tint.w),p);        // where something stands, for the meter
+    if (pass.y==7u) {
+        const float4 light = sums.read(p,5)/n;
+        float3 out = light.rgb;
+        for (uint k=0;k<2;++k)
+            // Where a colour is too dark to divide by, what was measured stays.
+            out += much[k]>1e-5f ? .5f*(from.read(p,k).rgb+from.read(p,k+2u).rgb)*inks[k] : sums.read(p,k).rgb/n;
+        image.write(float4(clamp(out,0.f,65000.f),1.f),p);
+        stands.write(float4(0.f,0.f,0.f,tint.w),p);             // where something stands, for the meter
         return;
     }
     const float4 here = sums.read(p,4)/n;
-    if (here.w<=0.f) { softOut.write(soft,p); shineOut.write(shine,p); return; }
+    float4 now[4];
+    for (uint k=0;k<4;++k) now[k] = from.read(p,k);
+    if (here.w<=0.f) { for (uint k=0;k<4;++k) to.write(now[k],p,k); return; }
     const float3 facing = normalize(here.xyz+1e-9f);
+    const float via = sums.read(p,6).w/n;                            // how much of it is seen in glass or a mirror
     float2 slope = 0.f;
+    // A dot that holds two surfaces is like neither. It may share with whatever is right beside it.
+    float mixed = smoothstep(.1f,.25f,1.f-length(here.xyz));
     for (int a=0;a<2;++a) {
-        const int2 one = a ? int2(0,1) : int2(1,0);
-        const float x = sums.read(uint2(min(int2(p)+one,end)),4).w/n-here.w, y = here.w-sums.read(uint2(max(int2(p)-one,0)),4).w/n;
+        const int2 step = a ? int2(0,1) : int2(1,0);
+        const float x = sums.read(uint2(min(int2(p)+step,end)),4).w/n-here.w, y = here.w-sums.read(uint2(max(int2(p)-step,0)),4).w/n;
         slope[a] = abs(x)<abs(y) ? x : y;
+        mixed = max(mixed,smoothstep(.4f,.8f,abs(x-y)/(abs(x)+abs(y)+1e-9f))*smoothstep(.002f,.008f,abs(slope[a])/here.w));
     }
-    float2 chance = 0.f;                                 // how far off by chance each may be, from the nine round here
+    mixed *= pass.y<3u ? 1.f : 0.f;
+    float4 spread = 0.f, bright;                                 // of the four, how far off by chance and how bright
     float mass = 0.f;
+    const int stride = 1<<(pass.y-1u);
     for (int y=-1;y<=1;++y) for (int x=-1;x<=1;++x) {
         const uint2 q = uint2(clamp(int2(p)+int2(x,y),0,end));
         const float w = (x ? .5f : 1.f)*(y ? .5f : 1.f);
-        const float2 d = float2(softIn.read(q).w,shineIn.read(q).w);
-        chance += w*d*d; mass += w;
+        for (uint k=0;k<4;++k) { const float4 a = from.read(q,k); spread[k] += w*a.w*a.w; }
+        mass += w;
     }
-    chance = 2.5f*sqrt(chance/mass)+1e-5f;
-    const int stride = 1<<(pass.y-1u);
+    spread /= mass;
+    for (uint k=0;k<4;++k) bright[k] = brightness(now[k].rgb);
     const float wide = mix(.7f,40.f,smoothstep(.08f,.5f,glint.w/max(tint.w,1e-3f)));      // a mirror keeps what it shows
-    const float bright = brightness(soft.rgb), gleam = brightness(shine.rgb);
-    float4 sum = 0.f, sum2 = 0.f;
-    float2 all = 0.f;
-    const float tap[3] = {.375f,.25f,.0625f};
+    float4 sum[4] = {float4(0.f),float4(0.f),float4(0.f),float4(0.f)}, all = 0.f;
+    const float tap[3] = {1.f,.6666667f,.1666667f};
     for (int y=-2;y<=2;++y) for (int x=-2;x<=2;++x) {
         const int2 d = int2(x,y)*stride, q = int2(p)+d;
         if (any(q<0) || any(q>end)) continue;
-        const float4 there = sums.read(uint2(q),4)/n, a = softIn.read(uint2(q)), b = shineIn.read(uint2(q));
+        const float4 there = sums.read(uint2(q),4)/n;
         if (there.w<=0.f) continue;
-        const bool own = x==0 && y==0;
-        const float off = abs(there.w-here.w-dot(slope,float2(d)))/(.004f*here.w+.6f*length(slope*float2(d)));
-        const float same = own ? 1.f : tap[abs(x)]*tap[abs(y)]/.140625f*exp(-off), turned = saturate(dot(facing,normalize(there.xyz+1e-9f)));
-        const float2 w = own ? float2(1.f) : same*pow(turned,float2(64.f,256.f))*float2(exp(-abs(brightness(a.rgb)-bright)/chance.x),
-                                                         exp(-abs(brightness(b.rgb)-gleam)/chance.y-length_squared(float2(d))/(2.f*wide*wide)));
-        sum += float4(a.rgb*w.x,a.w*a.w*w.x*w.x); sum2 += float4(b.rgb*w.y,b.w*b.w*w.y*w.y);
-        all += w;
+        const float2 t = float2(there.w,sums.read(uint2(q),6).w/n);
+        const float off = abs(t.x-here.w-dot(slope,float2(d)))/((.004f+.1f*via)*here.w+.6f*length(slope*float2(d)))*(1.f-.95f*mixed)+8.f*abs(t.y-via);
+        const float same = tap[abs(x)]*tap[abs(y)]*exp(-off), turned = saturate(dot(facing,normalize(there.xyz+1e-9f)));
+        const float2 w = same*pow(turned,float2(64.f,256.f)*(1.f-.9f*max(via,mixed)))*float2(1.f,exp(-length_squared(float2(d))/(2.f*wide*wide)));
+        float4 a[4], far;
+        for (uint k=0;k<4;++k) { a[k] = from.read(uint2(q),k); far[k] = brightness(a[k].rgb)-bright[k]; far[k] = far[k]*far[k]/(4.f*(spread[k]+a[k].w*a[k].w)+1e-9f); }
+        // What is likely by one half is let in for the other.
+        const float4 share = w.xyxy*exp(-far.zwxy);
+        for (uint k=0;k<4;++k) sum[k] += float4(a[k].rgb*share[k],a[k].w*a[k].w*share[k]*share[k]);
+        all += share;
     }
-    softOut.write(float4(sum.rgb/all.x,sqrt(sum.w)/all.x),p);
-    shineOut.write(float4(sum2.rgb/all.y,sqrt(sum2.w)/all.y),p);
+    for (uint k=0;k<4;++k) to.write(float4(sum[k].rgb/all[k],sqrt(sum[k].w)/all[k]),p,k);
 }
 #endif
 #endif

@@ -342,7 +342,7 @@ struct CoreRenderer {
     std::map<int, id<MTLComputePipelineState>> walk;   // what carries light along paths, and what it goes by
     id<MTLComputePipelineState> settle, strider;
     std::vector<std::unique_ptr<Mesh>> strides;        // who walks, as he stands now
-    Texture facts[3], sums, even[4];
+    Texture facts[3], sums, even[2], filled;
     bool recipes = false;
     bool daylight = false;
     unsigned builds = 0, tracedFrames = 0;
@@ -877,12 +877,15 @@ struct CoreRenderer {
             for (int i = 0; i < 3; ++i) facts[i] = texture(i < 2 ? MTLPixelFormatRGBA32Uint : MTLPixelFormatRG32Uint, w, h);
             auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:w height:h mipmapped:NO];
             desc.textureType = MTLTextureType2DArray;
-            desc.arrayLength = 6;
+            desc.arrayLength = 8;
             desc.storageMode = MTLStorageModePrivate;
             desc.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
             sums = [device newTextureWithDescriptor:desc];
             check(sums, "No room for the paths of light. Choose a smaller size.");
-            for (Texture __strong &one : even) one = texture(MTLPixelFormatRGBA16Float, w, h, 1, false, MTLTextureUsageShaderWrite);
+            desc.pixelFormat = MTLPixelFormatRGBA16Float;
+            desc.arrayLength = 4;
+            for (Texture __strong &one : even) one = [device newTextureWithDescriptor:desc], check(one, "No room for the paths of light. Choose a smaller size.");
+            filled = texture(MTLPixelFormatRGBA16Float, w, h, 1, false, MTLTextureUsageShaderWrite);
             combined = texture(colorFormat, w, h, 1, false, scaler.colorTextureUsage | MTLTextureUsageShaderWrite);
         }
         depth = texture(depthFormat, w, h, samples, true);
@@ -2007,12 +2010,12 @@ struct CoreRenderer {
     }
 
     // One path for every pixel of a band, and at the end what all of them say together.
-    void carry(Command cmd, Buffer from, unsigned number, unsigned top, unsigned high) {
+    void carry(Command cmd, Buffer from, unsigned number, unsigned all, unsigned top, unsigned high) {
         auto e = [cmd computeCommandEncoder];
         check(e, "Could not encode light transport");
         const int kind = pathKind();
         [e setComputePipelineState:walk[kind]];
-        const unsigned pass[] = {number, 0, 0, top};
+        const unsigned pass[] = {number, all, 0, top};
         [e setBytes:pass length:sizeof(pass) atIndex:0];
         [e setBuffer:from offset:0 atIndex:1];
         [e setTexture:color atIndex:0];
@@ -2034,10 +2037,12 @@ struct CoreRenderer {
         check(e, "Could not encode the picture of all paths");
         [e setComputePipelineState:settle];
         [e setTexture:sums atIndex:4];
-        for (unsigned step = 0; step < 7; ++step) {
-            const unsigned pass[] = {all, step, 0, 0}, into = step%2 ? 2 : 0;
+        [e setTexture:combined atIndex:2];
+        [e setTexture:filled atIndex:3];
+        for (unsigned step = 0; step < 8; ++step) {
+            const unsigned pass[] = {all, step, 0, 0};
             [e setBytes:pass length:sizeof(pass) atIndex:0];
-            for (int i = 0; i < 2; ++i) [e setTexture:even[2-into+i] atIndex:i], [e setTexture:step == 6 && !i ? combined : even[into+i] atIndex:i+2];
+            for (int i = 0; i < 2; ++i) [e setTexture:even[(step+i+1)%2] atIndex:i];
             [e dispatchThreads:MTLSizeMake(width, height, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
         }
         [e endEncoding];
@@ -2433,7 +2438,7 @@ struct CoreRenderer {
                     cmd = [queue commandBuffer];
                     check(cmd, "No Metal command buffer");
                 }
-                carry(cmd, from, each*looks + i/bands, i%bands*high, high);
+                carry(cmd, from, each*looks + i/bands, all, i%bands*high, high);
             }
             if (output < 0) {
                 submit(cmd, slot);
@@ -2441,7 +2446,7 @@ struct CoreRenderer {
                 return;
             }
             share(cmd, all);
-            finish(cmd, slot, view, combined, combined, even[1], output);
+            finish(cmd, slot, view, combined, combined, filled, output);
             return;
         }
         if (keep) {
