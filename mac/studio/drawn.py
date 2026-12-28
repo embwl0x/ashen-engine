@@ -374,7 +374,7 @@ class Dress:
         if isinstance(self.flat, Told): color, rough, shine = self.flat.told(p, n, more, f, row); rich = np.zeros(T, bool)
         else:
             base, done, bump, glow = self.flat(p[c], n[c], None if more is None else (more[0], more[1][c]), k.repeat(3)*3+np.tile([0, 1, 2], T), uv, stood(row, place), size)
-            if size_:
+            if np.any(size_):
                 some = [(y+j, x+i) for i in (0, 1, 2) for j in (0, 1, 2) if i+j < 3]; most = lambda *pictures: np.max([np.ptp([a[q].astype(int) for q in some], 0).max(1) for a in pictures], 0); dots = np.linalg.norm(facing(p, f), axis=1)/2*size_**2
                 rich = (dots > 24) & (most(base, glow) > 40) | (dots > 400) & (most(base, glow, done, bump) > 8)
             else: rich = np.zeros(T, bool)
@@ -592,7 +592,10 @@ class Drawn:
             from .flatten import dressed
             ink = np.array(mesh.surface[:, :3], "f4"); dressed(ink[None], mesh.surface, row[None].astype("f4")); return [(mesh.positions, unit(mesh.normals), f, self.look("cloth", rough=.85), None, np.clip(ink, 0, 1).astype("f4"), np.arange(len(mesh.positions)))]
         a, b, c = (mesh.positions[f[:, k]] for k in range(3)); dots = np.linalg.norm(np.cross(b-a, c-a), axis=1).sum()/2*size**2; still = all(q.still and not self.walks(q) for q in group or ())
-        return self.dress.pictured(name, mesh, row, place) if still and dots > 40*len(f) and tall > 60 else self.dress.inked(name, mesh, row, place, size if tall > 30 else 0.)
+        if still and dots > 40*len(f) and tall > 60: return self.dress.pictured(name, mesh, row, place)
+        if still and np.abs(mesh.positions).max() > 4:                    # its parts stand far from its middle, as the lamps of a crossing do, so each triangle is measured where it is
+            size = np.max([self.dress.lens.dots((a+b+c)/3 @ W[:, :3].T+W[:, 3])[0]*np.linalg.norm(W[:, 2]) for W in (q.W[0] for q in group)], 0); tall = 31
+        return self.dress.inked(name, mesh, row, place, size if tall > 30 else 0.)
 
     def look(self, name, **q):
         """A material that many share."""
