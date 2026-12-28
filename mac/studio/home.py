@@ -223,18 +223,17 @@ class Back:
         own = {i: path for path, nodes in found.items() for i in nodes}; inner = set(self.said["inner"])
         whose, twins, taken = {}, [], set()
         # A child may survive only in the copy. Claim it before choosing the original.
+        def claim(i, key):                                      # with what of the group came along. What is in it twice is one more copy
+            parts = {key: i}; taken.add(i); twins.append((i, parts))
+            for j in stage.under(i):
+                if j in own and j not in taken and (child := own[j].partition(".")[2]).startswith(key+"."):
+                    if child in parts: claim(j, child)
+                    else: parts[child] = j; taken.add(j)
         for path in sorted(found, key=lambda p: p.count(".")):
             nodes = [i for i in found[path] if i not in taken]
             if not nodes: continue
             nodes.sort(key=lambda i: (stage.nodes[i].name != self.said["sent"][path]["node"], i)); whose[path] = nodes[0]
-            kind, _, key = path.partition(".")
-            for i in nodes[1:]:
-                parts = {key: i}
-                if kind == "groups":
-                    for j in stage.under(i):
-                        if j in own and (child := own[j].partition(".")[2]).startswith(key+"."): parts[child] = j
-                    taken.update(parts.values())
-                twins.append((i, parts))
+            for i in nodes[1:]: claim(i, path.partition(".")[2])
         if not self.foreign:
             shot = Shot(self.said["scene"]); laid = shot.data; self.light = laid.get("light", {}); now = [pose(laid, float(t)) for t in times]; [apply_drops(shot.drops, p, float(t)) for p, t in zip(now, times)] if shot.drops else None
             for path, i in whose.items():

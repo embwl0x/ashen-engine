@@ -72,7 +72,7 @@ The first takes a JSON scene, makes a folder, `takes/links/NAME`, and says how t
 - Any number of programs can share one link. When two change the same place of the same thing, the last one counts. What one takes away stays away.
 - If Ashen cannot take a change, check `wrong` in `changed`. Correct the edit and send it again.
 - A thing of Ashen’s that you hang under something else there moves with it. In Ashen it stays in its own group.
-- Unity was tried in version 6000.7 with the Universal Render Pipeline, and Unreal in version 5.9, both without a window. Other render pipelines and versions were not tried. Unreal sends shapes, cameras and lamps. A character of your own with bones stays there, and so does a dent in your own mesh that keeps its size and its number of triangles, unless the mesh allows CPU access.
+- Unity was tried in version 6000.7 with the Universal Render Pipeline, and Unreal in version 5.9, both without a window. Other render pipelines and versions were not tried. Unreal sends shapes, cameras and lamps. A character of your own with bones stays there, and so does a dent in your own mesh that keeps its size and its number of triangles, unless the mesh allows CPU access. Patches with stepped edges on a face in Unity are its shadow map. Shorten Max Distance or raise the resolution of the shadows in the URP asset.
 - The scene as it stands is always in `takes/links/NAME/scene.json`. Render that.
 
 ## What stays in Ashen

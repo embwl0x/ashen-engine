@@ -164,7 +164,7 @@ public sealed class Ashen : MonoBehaviour
             int kWorld = now.Int("world");
             if (kWorld != on || world == null || !world.root) {
                 if (asked != kWorld) { asked = kWorld; wait = n + (due ? 1 : 0); }
-                if ((on > 0 && wait > seen) || dirty > 0 || stuck || made > seen) return false;
+                if (on > 0 && (wait > seen || stuck) || dirty > 0 || made > seen) return false;
                 var fresh = new World();
                 try {
                     await fresh.Load(Path.Combine(theirs, $"world-{kWorld}.glb"));
@@ -187,13 +187,14 @@ public sealed class Ashen : MonoBehaviour
                 } finally { fresh?.Clear(); }
             }
             var things = now.At("things");
-            foreach (var (key, row) in world.known) {
+            // What hangs on something else now stays where Ashen says, so its new parent goes first.
+            foreach (var (key, row) in world.known.OrderBy(p => p.Value.Depth).ToArray()) {
                 if (row.first == null || !row.Alive(world.root)) continue;
-                var told = things.At(key);
+                var told = things.At(key); var stands = row.Where();
                 foreach (var (field, first) in row.first) {
                     if (edits.ContainsKey((key, field)) || row.Playing(field)) continue;
                     float[] value = told.ContainsKey(field) ? told.Floats(field) : first;
-                    if (Apart(value, row.was[field], field is "color" or "hue" ? .006f : .0001f)) row.Set(field, value);
+                    if (Apart(value, stands[field], field is "color" or "hue" ? .006f : .0001f)) row.Set(field, value);
                 }
             }
             if (now.TryGetValue("look", out var look) && drawn != Convert.ToDouble(look)) {
@@ -262,6 +263,9 @@ public sealed class Ashen : MonoBehaviour
         }
         public bool Alive(Transform root) => paint || node && node.IsChildOf(root);
         public bool Playing(string field) => moves.Contains(field);
+        public int Depth { get { int n = 0; for (var t = node; t; t = t.parent) n++; return n; } }
+        // Seen from a camera or a lamp, too, all is as in the file.
+        static Quaternion Facing(Transform t) => t && (t.GetComponent<Camera>() || t.GetComponent<Light>()) ? Back : Quaternion.identity;
         public void Remember(bool brought)
         {
             if (brought && node) parent = node.parent;
@@ -282,7 +286,8 @@ public sealed class Ashen : MonoBehaviour
             bool other = frame && frame != node.parent;
             var p = other ? frame.InverseTransformPoint(node.position) : node.localPosition;
             var r = other ? Quaternion.Inverse(frame.rotation) * node.rotation : node.localRotation;
-            var v = Place(p, camera || lamp ? r * Back : r);
+            var from = Quaternion.Inverse(Facing(frame ? frame : node.parent));
+            var v = Place(from * p, from * (camera || lamp ? r * Back : r));
             if (camera) v["fov"] = new[] { camera.fieldOfView * Mathf.Deg2Rad };
             else if (lamp) { v["power"] = new[] { Glow(lamp.intensity) * Mathf.PI }; v["hue"] = RGB(lamp.color.linear); }
             else { var s = other ? (frame.worldToLocalMatrix * node.localToWorldMatrix).lossyScale : node.localScale; v["size"] = new[] { s.x, s.y, s.z }; }
@@ -296,13 +301,16 @@ public sealed class Ashen : MonoBehaviour
             bool other = parent && parent != node.parent;
             switch (field) {
                 case "move":
-                    var p = new Vector3(-a[0], a[1], a[2]);
+                    var p = Facing(parent ? parent : node.parent) * new Vector3(-a[0], a[1], a[2]);
                     if (other) node.position = parent.TransformPoint(p); else node.localPosition = p; break;
                 case "turn": Rotate(Turn(a)); break;
                 case "size":
                     var s = new Vector3(a[0], a[1], a[2]);
-                    node.localScale = other ? (node.parent.worldToLocalMatrix * parent.localToWorldMatrix *
-                        Matrix4x4.TRS(Vector3.zero, Quaternion.Inverse(parent.rotation) * node.rotation, s)).lossyScale : s; break;
+                    if (other) {                               // how long each side of a cube of one metre is there
+                        node.localScale = Vector3.one; var one = (parent.worldToLocalMatrix * node.localToWorldMatrix).lossyScale;
+                        s = new Vector3(s.x / one.x, s.y / one.y, s.z / one.z);
+                    }
+                    node.localScale = s; break;
                 case "fov": if (camera) camera.fieldOfView = a[0] * Mathf.Rad2Deg; break;
                 case "power": if (lamp) lamp.intensity = Glow(a[0] / Mathf.PI, 1); break;
                 case "hue": if (lamp) lamp.color = Ink(a); break;
@@ -315,6 +323,7 @@ public sealed class Ashen : MonoBehaviour
 
         public void Rotate(Quaternion r)
         {
+            r = Facing(parent ? parent : node.parent) * r;
             if (camera || lamp) r *= Back;
             if (parent && parent != node.parent) node.rotation = parent.rotation * r; else node.localRotation = r;
         }
