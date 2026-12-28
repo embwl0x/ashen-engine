@@ -17,7 +17,7 @@ from .crew import hands, once
 
 KNOTS, RATE, BEFORE = 200, 60, 150               # knots at most, looks a second, and how many of them it gets to settle before a scene
 HEAVY = 2.5                                       # kilograms a square metre, a coat that is lined
-SOFT, CALM = .05, 5.                             # how gently it is drawn to the way it hung in the pictures, and how soon a swing dies down
+SOFT, FIRM, CALM = .05, 1e-4, 5.                 # how gently it is drawn to the way it hung in the pictures, how firmly right where it is held, and how soon a swing dies down
 
 
 def smooth(a, b, x): t = np.clip((x-a)/(b-a), 0, 1); return t*t*(3-2*t)
@@ -59,6 +59,7 @@ def made(p, n, f, mine, weights, legs, start, height, most=KNOTS):
     for b in bodies:                                                      # where it lies close to a leg in the pictures, it lies on it
         v = b[4:7]-b[:3]; u = np.clip((x-b[:3]) @ v/max(v @ v, 1e-9), 0, 1); room = np.linalg.norm(x-b[:3]-u[:, None]*v, axis=1)-(b[3]+(b[7]-b[3])*u); b[[3, 7]] += np.clip(room.min()-.002, -.03, .006)
     out = dict(knots=x, links=link[mix].astype("u4"), give=give[mix].astype("f4"), faces=face.astype("u4"), held=held, hip=weights(x).astype("f4"), bodies=bodies, bone=np.array(bone, int))
+    out["soft"] = (FIRM*(SOFT/FIRM)**smooth(0, .11*height, s[:, 2].max()-x[:, 2])).astype("f4")      # it leaves the hips the way the cloth above comes to them, and swings freely further down
     return dict(out, pull=once(settled, out)), at, which, share
 
 
@@ -81,7 +82,7 @@ def of(skeleton, p, n, f, piece, bind):
 def cloth(d, x, pull):
     """The knots, and beside each a place that draws it gently."""
     n = len(x); k = d["knots"][d["faces"]]; wide = .5*np.linalg.norm(np.cross(k[:, 1]-k[:, 0], k[:, 2]-k[:, 0]), axis=1).sum()
-    c = Cloth(np.concatenate((x, pull)), np.concatenate((d["links"], np.c_[np.arange(n), n+np.arange(n)])), faces=d["faces"], freedom=np.r_[np.where(d["held"], 0, 1), np.zeros(n)], give=np.r_[d["give"], np.full(n, SOFT)], weight=HEAVY*wide/n, damping=.3, grip=.12)
+    c = Cloth(np.concatenate((x, pull)), np.concatenate((d["links"], np.c_[np.arange(n), n+np.arange(n)])), faces=d["faces"], freedom=np.r_[np.where(d["held"], 0, 1), np.zeros(n)], give=np.r_[d["give"], np.broadcast_to(d.get("soft", SOFT), n)], weight=HEAVY*wide/n, damping=.3, grip=.12)
     a, b = d["links"].T; c.rest[:-n] = np.linalg.norm(d["knots"][a]-d["knots"][b], axis=1); c.rest[-n:] = 0; return c
 
 
@@ -96,7 +97,7 @@ def settled(d):
     x = d["knots"]; pull = x.copy(); c = cloth(d, x, pull)
     for r in range(14):
         for _ in range(30): c.step(0, 1/RATE, pins=np.concatenate((x, pull)), bodies=d["bodies"], steps=16); c.v *= .8
-        off = x-c.p[:len(x)]; pull = (pull+.8*off).astype("f4") if r else (pull+np.float32([0, 0, 9.81*SOFT])).astype("f4")
+        off = x-c.p[:len(x)]; pull = (pull+.8*off).astype("f4") if r else (pull+np.float32([0, 0, 9.81])*np.broadcast_to(d.get("soft", SOFT), len(x))[:, None]).astype("f4")
     return pull
 
 
@@ -143,12 +144,19 @@ class Drape:
         return x
 
 
+def shut(d):
+    """Whether it goes all the way round, so that a leg outside it can only have slipped through. Beside an open coat a leg may well stand."""
+    f = d["faces"]; e, many = np.unique(np.sort(np.concatenate((f[:, :2], f[:, 1:], f[:, ::2])), 1), axis=0, return_counts=True); e = e[many == 1]; n = len(d["knots"])
+    return (np.bincount(connected_components(csr_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), (n, n)), False)[1]) > 5).sum() > 1
+
+
 def around(d, x, bodies):
     """How far the knots must go for the legs to be inside. A quick leg slips through between two knots, so the piece of cloth it reaches is pushed as a whole."""
-    f, u = d["faces"], np.linspace(0, 1, 4); at = (bodies[:, None, :4]*(1-u)[None, :, None]+bodies[:, None, 4:]*u[None, :, None]).reshape(-1, 4); c, r = at[:, :3], at[:, 3]; was = x; x = x.copy()
+    if not len(bodies): return np.zeros_like(x)
+    f, u = d["faces"], np.linspace(0, 1, 4); past = .15 if shut(d) else 0.; at = (bodies[:, None, :4]*(1-u)[None, :, None]+bodies[:, None, 4:]*u[None, :, None]).reshape(-1, 4); c, r = at[:, :3], at[:, 3]; was = x; x = x.copy()
     for _ in range(3):
         a, e, g = x[f[:, 0]], x[f[:, 1]]-x[f[:, 0]], x[f[:, 2]]-x[f[:, 0]]; m = np.cross(e, g); big = np.maximum((m*m).sum(1), 1e-12); v = c[:, None]-a; s = (np.cross(v, g)*m).sum(2)/big; t = (np.cross(e, v)*m).sum(2)/big; n = m/np.sqrt(big)[:, None]; out = (v*n).sum(2)
-        deep = np.where((s > -.1) & (t > -.1) & (s+t < 1.1) & (out < .15), out+r[:, None], 0).max(0); hit = np.flatnonzero(deep > 1e-4)
+        deep = np.where((s > -.1) & (t > -.1) & (s+t < 1.1) & (out < np.maximum(past, r[:, None])), out+r[:, None], 0).max(0); hit = np.flatnonzero(deep > 1e-4)
         if not len(hit): break
         push = np.zeros((len(x), 3))
         for i in hit[np.argsort(deep[hit])]: push[f[i]] = n[i]*deep[i]

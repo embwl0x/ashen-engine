@@ -787,7 +787,7 @@ class Hand:
         line = q.on(view(self.path)); arc, off, wrist = self.run(np.stack((x+.5, y+.5), -1).reshape(-1, 2)/size, line/size); arc, off = arc.reshape(own.shape), off.reshape(own.shape); hand = own.copy(); arm = (q.mask > .5) & (arc > self.root) & (arc < wrist-2) & (off < np.minimum(2+.42*arc, 9)); own |= arm
         beside = (np.hypot(s-8, c) < 13) & (q.away > .6*size); palm = own & (np.hypot(s-7, c) < 2.5)
         if beside.sum() > 50 and palm.sum() > 50:                       # between the fingers the outline is seldom right. What looks like the backdrop there is backdrop
-            a, b = np.median(q.rgb[beside], 0), np.median(q.rgb[palm], 0); far = ((q.rgb-a) @ (b-a))/max((b-a) @ (b-a), 1e-6); off = np.linalg.norm(q.rgb-a-far[..., None]*(b-a), axis=2)/max(np.linalg.norm(b-a), 1e-3); far = np.where(off > .3, 1, far)      # a finger in the shade is as dark as the wall, and is no mixture of wall and palm
+            a, b = np.median(q.rgb[beside], 0), np.median(q.rgb[palm], 0); far = ((q.rgb-a) @ (b-a))/max((b-a) @ (b-a), 1e-6); else_ = np.linalg.norm(q.rgb-a-far[..., None]*(b-a), axis=2)/max(np.linalg.norm(b-a), 1e-3); far = np.where(else_ > .3, 1, far)      # a finger in the shade is as dark as the wall, and is no mixture of wall and palm
             if np.linalg.norm(b-a) > .15: own &= ~((far < .42) & (s > self.START+1) & hand)
         name, n = label(own); near = own & (np.hypot(s-7, c) < 3)
         if not near.any(): return None
@@ -875,7 +875,7 @@ class Sleeve:
     hold; above it, where outlines fill the wedge between an arm and the ribs, it goes on as thick as it was and keeps its outer line."""
 
     def __init__(self, solid, limb, mid):
-        self.name, a, b = limb.name, limb.joints[0], limb.joints[1]; self.side = np.sign(b[0]-mid) or 1; self.at, self.long = a, np.linalg.norm(b-a); self.way = (b-a)/self.long; self.deep = np.cross(self.way, [0, 0, 1.]); self.deep /= np.linalg.norm(self.deep); self.deep *= np.sign(self.deep[1]) or 1; self.out = np.cross(self.deep, self.way); self.out *= np.sign(self.out[0]*self.side) or 1
+        self.name, a, b = limb.name, limb.joints[0], limb.joints[1]; self.side = np.sign(b[0]-mid) or 1; self.at, self.long = a, np.linalg.norm(b-a); self.way = (b-a)/self.long; self.deep = np.cross(self.way, [0, 0, 1.]) if abs(self.way[2]) < .985 else np.array([0, 1., 0])-self.way*self.way[1]; self.deep /= np.linalg.norm(self.deep); self.deep *= np.sign(self.deep[1]) or 1; self.out = np.cross(self.deep, self.way); self.out *= np.sign(self.out[0]*self.side) or 1
         t = np.arange(-.16, .95, .02); s = np.arange(0, 14, .1); line = a+t[:, None]*self.long*self.way
         def reach(o, d): q = (o[:, None]+s[:, None]*d).reshape(-1, 3); gone = solid(q).reshape(len(o), len(s)) > 0; return np.where(gone.any(1), s[gone.argmax(1)], 99.)
         far, near = reach(line, self.out), reach(line, -self.out); free = (near < 9) & (far < 9) & (t > .15); self.free = t[np.flatnonzero(free)[0]] if free.any() else .6
@@ -1210,6 +1210,10 @@ class Solid:
         ok = W.sum(0) > 5
         if ok.sum() < 20: return
         C = np.stack([np.interp(deg, deg[ok], C[ok, i], period=360) for i in range(3)], 1); R = np.maximum(gaussian_filter(X @ C.T, (0, 2), mode=("nearest", "wrap")), 4); out = gaussian_filter(np.where(np.arange(len(Z))[:, None] > a, whole, 0)-R, (2, 1.5), mode=("nearest", "wrap")); R += np.clip(out, -2, 2)*smooth(self.hip-8, self.hip, Z)[:, None]      # and comes out of the figure without a step
+        if round_:                                                     # few pictures hold too much in front of the legs. A coat shows its front edge from both sides, at the same place
+            some, tilts = np.arange(40, 165), np.arange(-15, 16, 2.5); each = [self.fringe(w, some, tilts, deg, Z, R, mid, hem, pictures, views) for w in (-1, 1)]; a_, b_ = (some[s.max(1).argmax()] for s in each); score = sum(each); best = np.unravel_index(score.argmax(), score.shape); opens = min(s.max() for s in each) > 5 and abs(a_-b_) < 8 and score[best] > 10
+            if opens: round_ = False; self.edge = (float(some[best[0]]), float(tilts[best[1]]), float(score[best]))
+        else: opens = False
         self.gown = bool(round_ and hem < .1*TALL)
         if self.gown: full = np.where(all_.all(2), far[-1], far[(~all_).argmax(2)]); R = np.maximum(gaussian_filter(np.where(np.arange(len(Z))[:, None] >= a, full, full[a]), (2, 2.5), mode=("nearest", "wrap")), 4)      # one that hides the legs to the floor is all there is down there, up to where the air begins, and is what the outlines draw
         if self.gown: j = np.searchsorted(Z, hem+.05*TALL); more = np.clip((R[j]-R[j+30])/15, 0, .35); R[:j] = R[j]+more*(Z[j]-Z[:j, None]); mid[:j] = mid[j]      # pictures look down on a hem a little, so their outlines round it off, and shoes stand out of it. It goes on as it falls right above
@@ -1217,9 +1221,7 @@ class Solid:
         for k in (k for k in pictures if not pictures[k].close):       # each spot is there if the picture that looks straight at it says so
             q = pictures[k]; u = q.on(views[k](at)); w = np.tile(np.maximum(-(to @ views[k].turn[1][:2]), 0)**40, len(Z)); all_ += w; yes += w*map_coordinates(gaussian_filter(q.veiled(np.exp(views[k].v[3])).astype("f4"), .3*np.exp(views[k].v[3])), [u[:, 1]-.5, u[:, 0]-.5], order=1)
         yes = (yes/all_).reshape(R.shape); size_ = np.radians(step)*np.median(R[rows]); lo, hi = -180., 180.
-        if round_ and not self.gown:                                   # few pictures hold too much in front of the legs. A coat shows its front edge from both sides, at the same place
-            some, tilts = np.arange(40, 165), np.arange(-15, 16, 2.5); each = [self.fringe(w, some, tilts, deg, Z, R, mid, hem, pictures, views) for w in (-1, 1)]; a, b = (some[s.max(1).argmax()] for s in each); score = sum(each); best = np.unravel_index(score.argmax(), score.shape)
-            if min(s.max() for s in each) > 5 and abs(a-b) < 8 and score[best] > 10: round_ = False; self.edge = (float(some[best[0]]), float(tilts[best[1]]), float(score[best])); hi = self.edge[0]+self.edge[1]*np.clip((Z-hem)/20, -.2, 1.2)[:, None]; lo = -hi
+        if opens: hi = self.edge[0]+self.edge[1]*np.clip((Z-hem)/20, -.2, 1.2)[:, None]; lo = -hi
         elif not round_:
             ends = np.array([[deg[np.flatnonzero(kept[i])[[0, -1]]]] for i in rows[Z[rows] > hem+2]])[:, 0]; lo, hi = np.median(ends, 0); wide_ = .5*(hi-lo); some, tilts = np.arange(wide_-8, wide_+36), np.arange(-15, 16, 2.5); score = sum(self.fringe(w, some, tilts, deg, Z, R, mid, hem, pictures, views) for w in (-1, 1))-.1*np.abs(some-wide_)[:, None]; best = np.unravel_index(score.argmax(), score.shape); on, tilt = (some[best[0]], tilts[best[1]]) if score[best] > 5 else (wide_, 0.); self.edge = (float(on), float(tilt), float(score[best])); hi = on+tilt*np.clip((Z-hem)/20, -.2, 1.2)[:, None]; lo = -hi      # both sides are cut alike
         ends = np.full(len(T), np.nan)
@@ -1860,7 +1862,7 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
         for k, q in above.items(): q.solid = solid(q, raise_[k])
         field.carve({k: q for k, q in above.items() if q.tip > 30}, raise_, found["face"][:, 2].min() if found["face"] is not None and len(found["face"]) else TALL*.88, found["face"])
     if field.top is not None and found["face"] is not None and len(found["face"]):
-        grid, F = field.top; stands = knobs.found(pictures, views, found["face"], grid.at[F.ravel() < 0], tell)
+        grid, F = field.top; stands = knobs.found(pictures, views, found["face"], grid.at[F.ravel() < 0], tell); round_ = [b for b in (stands or ())[1:] if knobs.outside(b, found["face"]).min() > 1.]; stands = [stands[0], *round_] if round_ else None      # what a face lies in, or right beside, is the head itself and no bun
         if stands: knobs.freed(field, stands, found["face"], pictures, views)
         if shape is not None:                                            # a head under the hair, with ears and a forehead
             close = {k: q for k, q in pictures.items() if q.close}; tell("a head under the hair", "from the plain person's, with this face"); got = hairdo.bald(pictures, found, tell, hair=False)
@@ -1956,8 +1958,7 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
     if glasses is not None: real = [a.copy() for a in real]; glasses, leaves = put_on(glasses, leaves, real, f, hair)
     m = (piece == 0) & ~inner; hair = emerged(hair, real[0][m].astype(float), real[1][m]) if hair else hair
     tell("strands", many, "locks drawn, as", len(hair)); hair = [(0, *tufted(hair))] if hair else []
-    round_ = [] if not stands or not heads else [b for b in stands[1:] if found["face"] is None or not len(found["face"]) or knobs.outside(b, found["face"]).min() > 1.]      # what a face lies in, or right beside, is the head itself and no bun
-    knots = wound(p, n, (piece == 0) & ~inner, put, [stands[0], *round_], order, pictures, views, tell) if round_ else ()
+    knots = wound(p, n, (piece == 0) & ~inner, put, stands, order, pictures, views, tell) if stands and heads else ()
     size = np.array([[sheet[k].wide, sheet[k].tall] for k in order], float); total = len(p)+sum(len(q[1]) for q in hair)+(0 if glasses is None else len(glasses[0]))+(0 if leaves is None else sum(len(q[0]) for q in leaves[0])); seen = np.zeros((total, len(order)), SEEN); code = lambda u, j: np.clip((u/size[j]+.5)/2*65535+.5, 0, 65534)
     light = lambda c: np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4).astype("f4"); full = together(lambda k: grown(sheet[k].rgb, sheet[k].mask > .5, 1.6), order); even = together(lambda j: evened(light(full[j]), sheet[order[j]].away, np.exp(views[order[j]].v[3])) if pictures[order[j]].over is None else np.ones((STEPS, 3), "f4"), range(len(order)))      # what was drawn over has even light already
     def shade(j, u): k = order[j]; q = [u[:, 1]-.5, u[:, 0]-.5]; deep = -map_coordinates(sheet[k].away, q, order=1, mode="nearest")/np.exp(views[k].v[3]); return np.stack([map_coordinates(lit[j][..., a], q, order=1, mode="nearest")*np.interp(deep, np.arange(STEPS)*.2+.1, even[j][:, a]) for a in range(3)], 1).astype("f4")
@@ -1989,7 +1990,7 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
             of = lambda m: np.median(hue(sum(put[j][1][m, None]*every[j][m] for j in by)), 0) if len(m) > 200 else None; hair_, cloth_ = (of(np.flatnonzero((piece == 0) & ~inner & m)) for m in (p[:, 2] > found["face"][:, 2].max()+5, (p[:, 2] < chin-7) & (p[:, 2] > chin-11) & (np.hypot(p[:, 0]-c[0], p[:, 1]-c[1]-8) < 12))); gap = lambda a, b: np.abs(a-b).sum(-1)
             if hair_ is not None and cloth_ is not None and min(gap(hair_, skin), gap(hair_, cloth_)) > .15: votes = [v*(gap(h, hair_) > np.minimum(gap(h, skin), gap(h, cloth_))) for v, j in zip(votes, by) for h in [hue(every[j][i])]]; tell("a lock at the jaw", hair_.round(2), cloth_.round(2))
             other = sum(v*(gap(hue(every[j][i]), skin) > .3) for v, j in zip(votes, by)); all_ = sum(votes); told = np.flatnonzero(all_ > .3)
-        if skin is not None and len(i) > 200 and len(told) > 200: at = np.c_[p[i], 1.5*n[i]/np.maximum(np.linalg.norm(n[i], axis=1, keepdims=True), 1e-6)]; d, j = cKDTree(at[told]).query(at, 60, workers=hands()); w = np.exp(-((d-d[:, :1])/.6)**2); what = (other[told][j]*w).sum(1) > .5*(all_[told][j]*w).sum(1); d, j = cKDTree(at).query(at, 400, workers=hands()); w = np.exp(-(d/.8)**2); kind[i] = (what[j]*w).sum(1) > .5*w.sum(1); tell("no skin under the jaw", round(float(kind[i].mean()), 2), skin.round(2))
+        if skin is not None and len(i) > 200 and len(told) > 200: at = np.c_[p[i], 1.5*n[i]/np.maximum(np.linalg.norm(n[i], axis=1, keepdims=True), 1e-6)]; d, j = cKDTree(at[told]).query(at, 60, workers=hands()); w = np.exp(-((d-d[:, :1])/.6)**2); what = (other[told][j]*w).sum(1) > .5*(all_[told][j]*w).sum(1); d, j = cKDTree(at).query(at, min(400, len(at)), workers=hands()); w = np.exp(-(d/.8)**2); kind[i] = (what[j]*w).sum(1) > .5*w.sum(1); tell("no skin under the jaw", round(float(kind[i].mean()), 2), skin.round(2))
         i = np.flatnonzero((piece == 0) & (low > 0) & (p[:, 2] > chin-5) & (p[:, 2] < chin+4))
         if kind.mean() > 0 and kind[(piece == 0) & (p[:, 2] < chin-3) & (p[:, 2] > chin-6) & (np.abs(p[:, 0]-c[0]) < 5)].mean() > .7 and len(i):      # and before such a collar the jaw has no light from the neck: who looks at it squarely shows it as it is
             collared = True
@@ -2054,12 +2055,14 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
     alone = []
     for hand in field.hands: i = np.flatnonzero((piece == 2) & hand.past(p)[1]); colour[i] = hand.paint(p[i], n[i], coat); alone.append(i)      # these wear their own colours, from any side
     for hand in field.hands:                                           # and so does the wrist as far as into the sleeve, or two outlines that disagree draw a cuff twice
-        far, near = hand.past(p); i = np.flatnonzero(((piece == 0) & ~inner | (piece == 5)) & near & (far > -7) & (far < hand.START+1)); out = p[i]-hand.at-far[i, None]*hand.way; i = i[(np.abs(hand(p[i])) < 3) & ((piece[i] == 5) | ((out*n[i]).sum(1) > 0))]; end = hand.paint(p[i], n[i], coat); above, skin = end[far[i] < -4], end[far[i] > hand.START-.5]
+        far, near = hand.past(p); i = np.flatnonzero(((piece == 0) & ~inner | (piece == 5)) & near & (far > -7) & (far < hand.START+1)); out = p[i]-hand.at-far[i, None]*hand.way; i = i[(np.abs(hand(p[i])) < 3) & ((piece[i] == 5) | ((out*n[i]).sum(1) > 0))]
+        if len(i) < 40: continue
+        end = hand.paint(p[i], n[i], coat); above, skin = end[far[i] < -4], end[far[i] > hand.START-.5]
         if min(len(above), len(skin)) < 20 or np.linalg.norm(np.median(above, 0)-np.median(skin, 0)) < .5*np.linalg.norm(np.median(skin, 0)): continue      # no sleeve ends there
         out = p[i]-hand.at-far[i, None]*hand.way; out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-6); w = smooth(-7, -2.5, far[i])[:, None]; colour[i] = colour[i]*(1-w)+hand.paint(p[i], out, coat, (-.12, -.02))*w; alone.append(i[w[:, 0] > .5])
     if field.gown:                                                     # a hem swings, so one side may take it for the shoe or the floor beside it. It is of the cloth right above
         i = np.flatnonzero((piece == 1) & (p[:, 2] < .1*TALL)); k = field.lies(p[i], True)[1]; end, src = i[k < 3], i[(k >= 3) & (k < 5)]; side = lambda q: np.c_[p[q]*[1, 1, .3], 3*n[q]]
-        if len(end) and len(src): was_ = colour[src][cKDTree(side(src)).query(side(end), 16, workers=hands())[1]].mean(1); off = np.abs(np.log(np.maximum(colour[end].sum(1), 1e-4)/np.maximum(was_.sum(1), 1e-4))); much = smooth(.25, .5, off); colour[end] += (was_-colour[end])*much[:, None]; alone.append(end[much > .3]); tell("hem as the cloth above", int((much > .3).sum()), len(end))
+        if len(end) and len(src) > 16: was_ = colour[src][cKDTree(side(src)).query(side(end), 16, workers=hands())[1]].mean(1); off = np.abs(np.log(np.maximum(colour[end].sum(1), 1e-4)/np.maximum(was_.sum(1), 1e-4))); much = smooth(.25, .5, off); colour[end] += (was_-colour[end])*much[:, None]; alone.append(end[much > .3]); tell("hem as the cloth above", int((much > .3).sum()), len(end))
     colour = np.maximum(colour, 1e-4); seen["own"][:len(p)][inner] = -127
     for i in alone: seen["own"][i] = -127
     if found["face"] is not None: far = cKDTree(found["face"]).query(p)[0]; i = np.flatnonzero((piece == 0) & (far < 7)); seen["own"][i, 0, 1] = np.round(127*np.maximum(hollow(p[i], n[i]), nosed(p[i], found["face"]))*(1-smooth(3, 6.5, far[i])))
@@ -2301,7 +2304,7 @@ class Around(Skeleton):
         out = {}
         for l in self.limbs:
             if "arm" not in l.name: continue
-            j = l.joints; s = np.sign(j[-1][0]-self.limbs[0].joints[-1][0]) or 1; d = (j[1]-j[0])/np.linalg.norm(j[1]-j[0]); wide = np.degrees(np.arctan2(s*d[0], -d[2]))
+            j = l.joints; s = np.sign(j[-1][0]-self.limbs[0].joints[-1][0]) or 1; d = (j[1]-j[0])/np.linalg.norm(j[1]-j[0]); wide = max(np.degrees(np.arctan2(s*q[0], -q[2])) for q in (j[1]-j[0], j[2]-j[0]))      # by the upper arm or by the hand
             if wide < 25: continue
             to = np.array([s*np.sin(np.radians(13)), d[1]*.5, -np.cos(np.radians(13))]); to /= np.linalg.norm(to); axis = np.cross(d, to); out[l.name] = Rotation.from_rotvec(axis/np.linalg.norm(axis)*np.arccos(np.clip(d @ to, -1, 1))).as_matrix()
             e = (j[2]-j[1])/np.linalg.norm(j[2]-j[1]); f = out[l.name] @ e; to = np.array([s*.10, -.20, -1.]); to /= np.linalg.norm(to); axis = np.cross(f, to); R = Rotation.from_rotvec(axis/max(np.linalg.norm(axis), 1e-9)*np.arccos(np.clip(f @ to, -1, 1))).as_matrix(); R = R @ out[l.name]; H = R
