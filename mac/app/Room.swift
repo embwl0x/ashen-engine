@@ -47,7 +47,11 @@ final class Room: NSView, NSMenuItemValidation {
     private var adopts: String?                        // the Ashen that was here before the app and is to be brought up to date
     private var had = false                            // it was the one the app works with already
     private var copiedFor: String?                     // the folder whose line was copied
-    private var following = true { didSet { if looks.live != following { looks.live = following }; if following { looks.waiting = false } } }
+    private var following = true { didSet {
+        if looks.live != following { looks.live = following }
+        if following { looks.waiting = false }
+        if oldValue != following { library.follow(following && opening == nil) }
+    } }
     private let finer = Closer()
     private var maker: Engine.Maker?, opened = 0             // who draws the first picture of a scene, and how many things were opened
     private let notes = DispatchQueue(label: "ashen.notes", qos: .userInitiated)
@@ -262,6 +266,7 @@ final class Room: NSView, NSMenuItemValidation {
         view.solid = true; view.sizingOptions = []
         view.frame = bounds; view.autoresizingMask = [.width, .height]
         opening = view
+        library.follow(false)                              // nothing moves under the hand of somebody who chooses
         addSubview(view)
         view.alphaValue = 0
         NSAnimationContext.runAnimationGroup { $0.duration = 0.2; view.animator().alphaValue = 1 }
@@ -274,6 +279,7 @@ final class Room: NSView, NSMenuItemValidation {
     private func closeDrawer() {
         guard let view = opening else { return }
         opening = nil
+        library.follow(following)
         drawer.forget()
         if let keys { NSEvent.removeMonitor(keys) }
         keys = nil
@@ -835,6 +841,7 @@ final class Room: NSView, NSMenuItemValidation {
         before = nil
         leaveBench()
         following = true
+        library.follow(true, now: true)
         until = .distantPast
         if stage.zoom > 1 { stage.zoom(to: 1) }
         if Folder.watched == nil, looks.folder == nil { stage.clear(); take = nil; on = .nothing; refresh(calm: false); empty(true); return }          // there is no agent yet, and here is how to get one

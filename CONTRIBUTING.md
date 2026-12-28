@@ -4,7 +4,7 @@ Start from `main` in a full checkout. Pick one change and the [shot that shows i
 
 ## Where to work
 
-- Shared scene, agent and film code lives in `mac/studio/`. Metal lives in `mac/metal/`, the viewer in `mac/app/`, OpenGL in `linux/` and CUDA in `gpu/`.
+- Shared scene, agent and film code lives in `mac/studio/`. Metal lives in `mac/metal/`, the viewer in `mac/app/`, OpenGL in `linux/` and CUDA in `gpu/`. [Connect](CONNECT.md) uses `mac/studio/connect.py` and `connect/`.
 - For parallel work, write a module function for one item. Use its own seed and avoid shared writes. Pass the function and items to [crew](mac/studio/crew.py) with `each` for ordered results or `every` for reuse. Never start processes or threads for speed or choose a core count. See [the Linux check](https://github.com/embwl0x/ashen-engine/blob/main/linux/tests/test_one_core.py).
 - Keep editable examples in `examples/` and local renders in `takes/`. The repository and the two engine packages have [different front pages](https://github.com/embwl0x/ashen-engine/tree/main/docs/engine).
 

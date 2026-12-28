@@ -97,7 +97,15 @@ def cast(poses):
 def joined(crowd, ids, every):
     """The same swarm in several poses, each with every copy that is in any of them."""
     places, middle = [np.searchsorted(every, i) for i in ids], len(crowd)//2
-    always = np.sum([np.isin(every, i, assume_unique=True) for i in ids], axis=0) == len(crowd)
+    # The scatter indices already tell us which copies occur in each pose.
+    always = np.ones(len(every), bool)
+    present = np.empty_like(always)
+    for there in places:
+        present.fill(False)
+        present[there] = True
+        always &= present
+    low = np.min([o.low for o in crowd if o.count], axis=0)
+    high = np.max([o.high for o in crowd if o.count], axis=0)
     balls = all(getattr(o, "balls", None) is not None for o in crowd)
     fields = ["records", "reach"]+["balls"]*balls
     # Where a copy that is not in all of them stands: as the middle pose has it, if it does.
@@ -107,12 +115,13 @@ def joined(crowd, ids, every):
             still[k][there] = getattr(one, k)
     for one, own in zip(crowd, places):
         whole, stays = copy(one), always[own]
+        moving = own[stays]
         for k in fields:
             field = still[k].copy()
-            field[own[stays]] = getattr(one, k)[stays]
+            field[moving] = getattr(one, k)[stays]
             setattr(whole, k, field)
         whole.ids, whole.count = every, len(every)
-        whole.low, whole.high = np.min([o.low for o in crowd if o.count], axis=0), np.max([o.high for o in crowd if o.count], axis=0)
+        whole.low, whole.high = low.copy(), high.copy()
         yield whole
 
 
@@ -159,7 +168,8 @@ def bend(opening, middle, closing, u, height):
     eye, target = np.asarray(cm.eye, float), np.asarray(cm.target, float)
     pixels = height/(2*np.tan(np.radians(cm.fov)/2))
     drift = reach(off(ca.eye, cm.eye, cb.eye))+reach(off(ca.target, cm.target, cb.target))
-    if drift*pixels > np.linalg.norm(target-eye) or abs(off(ca.fov, cm.fov, cb.fov))*height > cm.fov:
+    camera_distance = np.linalg.norm(target-eye)
+    if drift*pixels > camera_distance or abs(off(ca.fov, cm.fov, cb.fov))*height > cm.fov:
         return "the camera turns sharply"
     if abs(off(ca.roll, cm.roll, cb.roll))*height > 57:                    # a corner that would land a dot away
         return "the camera rolls sharply"
@@ -184,8 +194,9 @@ def bend(opening, middle, closing, u, height):
         return "the light flashes"
     if reach(off(a.sun.direction, m.sun.direction, b.sun.direction))*pixels > 1:
         return "the sun turns sharply"
-    if reach(off(*(getattr(s, "area_position", (0, 0, 0)) for s in (a, m, b))))*pixels > np.linalg.norm(target-eye):
+    if reach(off(*(getattr(s, "area_position", (0, 0, 0)) for s in (a, m, b))))*pixels > camera_distance:
         return "a lamp moves or flashes"
+    camera_move = np.subtract(cb.eye, ca.eye)
     for k, (x, y, z) in enumerate(zip(a.objects, m.objects, b.objects)):
         if not hasattr(x, "records") == hasattr(y, "records") == hasattr(z, "records"):
             return f"{called(y, k)} changes its kind"
@@ -215,12 +226,13 @@ def bend(opening, middle, closing, u, height):
             p, q, r = (getattr(o.mesh, "surface", None) for o in (x, y, z))
             if q is not None and not p is q is r and blinks(*(np.asarray(s, float)[:, :3] for s in (p, q, r)), u):
                 return f"{called(y, k)} flashes or changes its look"
-        away = np.maximum(np.linalg.norm(place-eye, axis=1)-size, cm.near)
+        sight = place-eye
+        distance = np.linalg.norm(sight, axis=1)
+        away = np.maximum(distance-size, cm.near)
         # A pixel, and for what draws a long streak across the picture a small part of its length.
         turned = (z.records[:, :12]-x.records[:, :12]).reshape(-1, 3, 4)[:, :, :3] if hasattr(y, "records") else np.subtract(z.transform, x.transform)[None]
-        sight = place-eye
-        sight = sight/np.maximum(np.linalg.norm(sight, axis=1, keepdims=True), 1e-9)
-        past = way*long-np.subtract(cb.eye, ca.eye)
+        sight = sight/np.maximum(distance[:, None], 1e-9)
+        past = way*long-camera_move
         travel = np.linalg.norm(past-(past*sight).sum(axis=1, keepdims=True)*sight, axis=1)+size*np.linalg.norm(turned, axis=(1, 2))
         if (stray := (gap-.03*travel)*pixels > away).any():
             return f"{called(y, k)} jumps or spins fast"+(f" ({int(stray.sum())} of {len(stray)} copies)" if len(stray) > 1 else "")
@@ -239,7 +251,8 @@ def falling(scene,camera):
     p = eye+(points+t*v-eye+16)%32-16
     d = p-eye
     ray = np.subtract(camera.target,eye)
-    keep = (d@ray>np.linalg.norm(ray)*.54*np.linalg.norm(d,axis=1))&(np.linalg.norm(d,axis=1)>.7)
+    distance = np.linalg.norm(d, axis=1)
+    keep = (d@ray > np.linalg.norm(ray)*.54*distance) & (distance > .7)
     p = p[keep]
     if cold: p[:,0] += .16*np.sin(p[:,2]*2+points[keep,1])
     turn = turns([v[1],-v[0],0],np.arctan2(np.linalg.norm(v[:2]),-v[2]))
@@ -712,19 +725,25 @@ def gathers(shot, plan, settings, film, draft, free=True):
         plan["samples"] = settings["samples"] = 4                    # few looks leave the edges to these
 
 
+def optics(shot, options, *args, resolve_settings=resolve):
+    auto = ("aperture" not in options and options.get("subframes", 4) > 1
+            and getattr(shot, "has_focus", False) and not getattr(shot, "soft", False))
+    if auto: options["aperture"] = 6
+    plan, settings = resolve_settings(options, *args)
+    if auto: settings["auto_aperture"] = True
+    return plan, settings
+
+
 def planned(shot, action, args, size, wide, frames, fps, resolve_settings=resolve):
     """How a shot is to be drawn: the plan, the settings of the renderer, and whether what it shows stands still."""
     options = dict(args)
     if action=="render" and hasattr(shot,"find_cuts"): shot.find_cuts()
     if getattr(shot,"places",None) and args.get("quality","film")=="film":
         options.setdefault("subframes",48)            # soft edges of a cut-out add up from many samples
-    if args.get("subframes")==1 or args.get("quality")=="standard" and not any(args.get(k) for k in ("subframes","shutter","aperture","focus")):
-        pass                                          # one sharp pass is what was asked for
-    elif getattr(shot,"soft",False):
+    sharp = args.get("subframes")==1 or args.get("quality")=="standard" and not any(args.get(k) for k in ("subframes","shutter","aperture","focus"))
+    if not sharp and getattr(shot,"soft",False):
         options.setdefault("subframes",32 if options.get("quality","film") == "film" else 12)      # a soft edge is many sharp ones
-    elif getattr(shot,"has_focus",False):
-        options.setdefault("aperture",6)
-    plan, settings = resolve_settings(options,action,size,*wide,frames,fps)
+    plan, settings = optics(None if sharp else shot,options,action,size,*wide,frames,fps,resolve_settings=resolve_settings)
     prepare(shot,plan)
     if resolve_settings is resolve and "samples" not in args: gathers(shot,plan,settings,action=="render",size=="draft","subframes" not in args)
     if getattr(shot, "soft", False) and "aperture" not in args and plan.get("subframes", 1) > 1:
@@ -841,11 +860,18 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
         if seconds is not None: machine.waited(seconds)
         if seconds is None or seconds > 1: print("Another film is being drawn, and there is not enough free memory for both. This one waits and then begins by itself."
               if seconds is None else f"It begins now, after {seconds:.0f} s.", file=sys.stderr, flush=True)
+    drawing = Drawing
+    timed = action == "render" and args.get("timings")
+    if timed:
+        if renderer_type is not Renderer:
+            raise Problem("timings", "Interval timings require the Mac Metal renderer")
+        from .timings import TimedDrawing, TimedRenderer
+        drawing, renderer_type = TimedDrawing, TimedRenderer
     with (Machine() as machine,
           Live(keep=revision == "0"*20, doing=action, folder=str(TAKES/directory.name), name=name, width=w, height=h, frames=frames, fps=fps,
                revision=revision, at=at, geometry=plan["geometry"]) as live,
           film(waits) if action == "render" else nullcontext(lambda: None) as shown,
-          Drawing(shot, plan, settings, (w, h), size, action=action, report=report, reusable=reusable, running=action == "render",
+          drawing(shot, plan, settings, (w, h), size, action=action, report=report, reusable=reusable, running=action == "render",
                   renderer_type=renderer_type) as draw):
         def drawn_at(times):
             for pixels in draw.pictures(times):
@@ -857,8 +883,10 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
             codec = plan["codec"]
             dest = directory/("film.mov" if codec == "prores" else "film.mp4")
             with closing(drawn_at([i/fps for i in range(count)])) as ready:
+                if timed: draw.begin()
                 writer(dest, lambda t: lambda: next(ready), count, fps, w, h, hdr=settings.get("hdr", False),
                        **({"hevc": True} if codec == "hevc" else {}))
+                if timed: draw.finish(machine)
                 for _ in ready: pass                                       # past its last picture it adds up what they told
             weather = draw.weather
             report.update(frames=count, fps=fps, seconds=count/fps, codec=codec)
@@ -922,6 +950,7 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
     result = {k: report[k] for k in ("revision","take","file","moved","elapsed","machine","frames","fps","audio","luma_5_50_95","times")
               if k in report}
     result["receipt"] = str(receipt)
+    if timed: result["timings"] = report["timings"]["summary"]
     if "grasp_summary" in report:
         result["grasp_summary"] = report["grasp_summary"]
     if ("sound" in plan or "subframes" in plan or plan["quality"] != "standard" or settings.get("hdr")

@@ -24,7 +24,7 @@ from scipy.spatial.transform import Rotation
 
 from . import collar, drape, eyes, hairdo, kit, knobs, lugs, muscles, skull, spectacles, stance, strips, visage
 from .bones import Bent, Binding, Limb, Skeleton, outer, told
-from .crew import each, hands
+from .crew import each, hands, once
 from .match import View, seat
 from .place import fill, native, notice, strands_through
 from .schema import Problem
@@ -2001,7 +2001,7 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
     if thin and (piece == 1).any(): i = np.flatnonzero(piece == 1); top = np.percentile(p[i, 2], 99.8); seen["own"][i, :, 1] = np.round(127*smooth(top-6, top-.5, p[i, 2]))[:, None]      # it comes out from under the belt little by little
     if leaves is not None: real = [real[0].copy(), real[1]]
     for v, *_ in leaves[0] if leaves is not None else ():                # and neither hair nor skin pokes through one
-        s = np.sign(v[:, 0].mean()-found["face"][:, 0].mean()); q = real[0]; i = np.flatnonzero((piece == 0) & (q[:, 0]*s > v[:, 0].dot(np.full(len(v), s/len(v)))-2.5) & (np.abs(q[:, 1:]-v[:, 1:].mean(0)) < 5).all(1)); d, j = cKDTree(v[:, 1:]).query(q[i, 1:], 6); most = (v[j, 0]*s).min(1)-.12; m = (d[:, 0] < .12) & (q[i, 0]*s > most); real[0][i[m], 0] = most[m]*s
+        s = np.sign(v[:, 0].mean()-found["face"][:, 0].mean()); q = real[0]; i = np.flatnonzero((piece == 0) & (q[:, 0]*s > v[:, 0].dot(np.full(len(v), s/len(v)))-2.5) & (np.abs(q[:, 1:]-v[:, 1:].mean(0)) < 5).all(1)); d, j = cKDTree(v[:, 1:]).query(q[i, 1:], 6); down = spectacles.pressed(q[i, 1:], q[i, 0]*s-(v[j, 0]*s).min(1)+.12); m = (d[:, 0] < .12) & (down > 0); real[0][i[m], 0] -= down[m]*s
     P, N, F, C, at = [real[0]], [real[1]], [f], [colour], len(p)
     stiff = (0 if glasses is None else len(glasses[0]))+(0 if leaves is None else sum(len(q[0]) for q in leaves[0])); above = colour[(piece == 0) & (p[:, 2] > found["face"][:, 2].max()+4)] if found["face"] is not None and hair else []
     if len(above) > 500:                                                 # loose hair is as light as the lightest locks it comes from, and never lighter
@@ -2177,7 +2177,8 @@ class Around(Skeleton):
         now = A[j]+np.clip(((p[one]-A[j])*v).sum(1)/np.maximum((v*v).sum(1), 1e-9), 0, 1)[:, None]*v; was = float((b["middle"][one]*now).sum()/max((now*now).sum(), 1e-9))
         if not len(one) or abs(was-1) < 1e-4: return made
         made = dict(made, bind=b.copy()); k = np.float32(1/was); made["bind"]["middle"] *= k; made["bind"]["fall"] *= k
-        if made.get("cloth"): d = made["cloth"] = dict(made["cloth"]); d.update(knots=d["knots"]*k, bodies=d["bodies"]*k); d["pull"] = drape.settled(d)      # it is as heavy as before, so it does not sag in proportion
+        if d := made.get("cloth"):
+            d = dict(d, knots=d["knots"]*k, bodies=d["bodies"]*k); made["cloth"] = dict(d, pull=once(drape.settled, d))      # as heavy as before, so it does not sag in proportion
         if "join" in made: walls, tags = made["join"]; q = np.frombuffer(walls, "f4").copy(); many = np.frombuffer(walls, np.int32, 1, 128)[0]; q[[0, 1, 2, 4, 5, 6]] *= k; q[[3, 7]] /= k; q[8:16] *= k; q[40:40+4*many**3] *= k; made["join"] = q.tobytes(), tags      # laid out as `joined` does
         return made
 

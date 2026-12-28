@@ -13,7 +13,7 @@ Already started? Give the agent your project folder and the take to continue. Ke
 - **Core alone** · Make the five-second copper sunset or build your own scene with the [Core API](Ashen%20Core/API.md).
 - **Core and Bridge** · Make the original eight-second flight at 1920 × 1080.
 
-Use Windows x64 with desktop OpenGL 3.3, depth textures and four samples. Integrated graphics can work. The kits require a maintained x64 CPython 3.14 release from 3.14.10 onward. Allow 1 GB for Core or 5 GB for both kits and two flights.
+Use Windows x64 with hardware desktop OpenGL 3.3, depth textures and four samples. Integrated graphics can work. The kits require a maintained x64 CPython 3.14 release from 3.14.10 onward. Allow 1 GB for Core or 5 GB for both kits and two flights.
 
 ## For the agent
 

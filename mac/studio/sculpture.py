@@ -24,7 +24,7 @@ from scipy.spatial import cKDTree
 
 from . import bones as bones_, clay as clay_, faces, human, match as match_, rig, shapes as shapes_, hair as strands, whole as whole_
 from .bones import BIND, FACE, Bent, Binding, lumps, outer, smooth, told
-from .clay import LOOKS, VERBS, VIEWS, Clay, Skin, held, keep, normals, pieces, sound, read as fetch
+from .clay import LOOKS, VERBS, VIEWS, Clay, Skin, creased, held, keep, normals, pieces, sound, read as fetch
 from .crew import each, hands
 from .figures import font
 from .moves import listed
@@ -54,9 +54,9 @@ PERSON = {"measures": {"jaw": 0.97, "cheeks": 1.05, "full": 0.45, "nose": 0.88, 
     "jeans": {"from": "shorts", "look": "cloth", "color": "#3f4d5e", "worn": ["skin"], "slack": 1.02, "stiff": 2., "gap": .25}, "shoes": {"from": "shoes", "look": "leather", "color": "#e4e0d8"}}}
 TONE = "#dab19b"                                                         # the skin that the colours of lips, lids and blush were mixed for
 BLANK = {"parts": {"body": {"look": "matte", "color": "#b8a48c", "middle": {"add": "ball", "at": [0, 0, 15], "size": [12, 12, 15]}}}}
-WORDS = {"verbs": "add, cut and keep shape it; swell, crease and rough work its surface, rough with grain size and kind smooth, fine, folds or plates (scales, cobbles); paint colours it; open and hold are for a worn part",
+WORDS = {"verbs": "add, cut and keep shape it; swell, crease and rough work its surface, rough with grain size and kind smooth, fine, folds or plates (scales, cobbles); paint colours it; hollow leaves a wall of so many cm; turned spins an outline and rail draws one along a path; open and hold are for a worn part",
          "shapes": "ball at size turn | limb path [[x,y,z,radius],...] | block at size round | loft rows [[z, half width, front y, back y],...] | plate outline thick | web paths thick sag, a skin stretched over two or more lines | plane at away | wrap of out",
-         "options": "soft blends, mirror repeats it on the other side, on front/back/left/right/top/bottom draws points as [across, up] and finds the surface, width and strength fade it, color and look change it",
+         "options": "soft blends, edge makes the line where two shapes meet a bevel, round, seam or bead soft cm wide, repeat {count, step, turn} makes rows, rings and spirals, mirror repeats it on the other side, on front/back/left/right/top/bottom draws points as [across, up] and finds the surface, width and strength fade it, color and look change it",
          "parts": "look is "+", ".join(SKINS)+". eye [x,y,z] sets eyes with their own lids (lids from 0 bare to 1 shut, iris is its size, gaze [right, up] in degrees), grow fur, hair or beard covers a part, worn [part] hangs cloth on it",
          "match": "match {name: {picture: file, box: [left, top, right, bottom], points: {place: [x, y]}, edges: [[[x, y], ...]], paint: true}} shapes it until every named place lies where the picture has it, over several pictures at once, then takes their colours. A picture named body shows the whole figure: mark its joints, name the limb of each edge, and it takes the pose, proportions, flesh and colours from there. More views of the same stance get \"same\": \"body\" and \"from\": right, back, left or degrees. spots {name: [x, y, z]} names places of your own, and whole: true keeps a hard part such as glasses from bending",
          "shift": "shift {place: [x, y, z]} sends named places of the face, or spots of your own, that many centimetres from where they are, and all between them follows smoothly on both sides. The best way to change a face: {\"chin\": [0, -0.3, 0.2], \"left eye outer\": [0.3, 0, 0.1]}",
@@ -443,7 +443,7 @@ def bound(doc, made):
 
     def pieced(n):
         """The pieces of a part and whose bones each follows. A hand cut from the same shell as the chest still goes with the arm."""
-        p, corners = made[n][0], made[n][3]; piece = lumps(corners, len(p)); whose = {}
+        p, corners = made[n][0], made[n][3]; piece = lumps(corners, len(p), p); whose = {}
         if piece.max() == 0 or not homes: return piece, {home(n) if homes else None: np.arange(len(p))}
         lines, wide = (np.concatenate([getattr(l, k) for l in limbs_of(n)]) if limbs_of(n) else np.zeros((0, 3)[:2-(k == "wide")]) for k in ("line", "wide"))
         for k in range(piece.max()+1):
@@ -524,7 +524,7 @@ def bound(doc, made):
         if has(q, "brow"): W = np.zeros((len(p), s.start[-1]), "f4"); W[np.arange(len(p)), np.where(p[:, 0] > 0, at("left_"+n), at("right_"+n)) if "left_"+n in s.named else at(n)] = 1; out[n] = to.bind(p, W); continue
         if over[n]: out[n] = cover(n, [(*made[k][:2], out[k], k) for k in over[n]]); continue
         if q.get("on") in made and n not in homes and not any(l.of == n for l in s.limbs):      # each piece keeps its shape and goes with the spot it sits on
-            under_, piece = tree(q["on"]), lumps(corners, len(p)); far, near = under_.query(p, workers=hands()); below = out[q["on"]] if q["on"] in out else to.bind(made[q["on"]][0], to.weights(made[q["on"]][0])); W = np.zeros((len(p), s.start[-1]), "f4")
+            under_, piece = tree(q["on"]), lumps(corners, len(p), p); far, near = under_.query(p, workers=hands()); below = out[q["on"]] if q["on"] in out else to.bind(made[q["on"]][0], to.weights(made[q["on"]][0])); W = np.zeros((len(p), s.start[-1]), "f4")
             for k in range(piece.max()+1):
                 at_ = np.flatnonzero(piece == k); b = below[near[at_[np.argsort(far[at_])[:max(3, len(at_)//20)]]]*3]; w = np.zeros(s.start[-1], "f4"); np.add.at(w, b["bone"].ravel(), b["weight"].ravel().astype("f4")); W[at_] = w/w.sum()
             out[n] = to.bind(p, W); continue
@@ -597,7 +597,7 @@ def shaped(text, n, sheets):
         else: f = getattr(strands, p["grow"])(c, ink, o, part=on, **({"thick": 1+.45*m["male"], "volume": p.get("volume", 1.), "count": int(p.get("count", 600*p.get("volume", 1.))), "width": p.get("width", .0098)} if p["grow"] == "brows" else {"long": p.get("length", 1.)*(1-.35*m["male"])}))
         q = flat(f)
     else:
-        c = whole(); q = c.worn(n, p["worn"], **{k: p[k] for k in ("slack", "stiff", "gap") if k in p}) if p.get("worn") else c.raw(n)
+        c = whole(); q = c.worn(n, p["worn"], **{k: p[k] for k in ("slack", "stiff", "gap") if k in p}) if p.get("worn") else creased(c.raw(n)) if c.edged(n) else c.raw(n)
         hair, beard = (next((v for v in parts.values() if v.get("grow") == k and v.get("on") == n), None) for k in ("hair", "beard"))
         if p.get("from") == "body": q = (q[0], q[1], human.complexion(q[2], q[0], q[1], dict(m,blood=who["skin"]["blood"]) if who else m), q[3])
         if hair and p.get("from") == "body": q = (q[0], q[1], strands.scalp(q[2], q[0], np.asarray(Clay.tint(hair["color"])), o, **roots), q[3])
@@ -660,7 +660,7 @@ class Sculpture:
                 kept = held(h.hexdigest()[:20])
                 try: return sound(kept, (*(fetch(kept/f"{k}.npy") for k in "pn"), *q[2:]))
                 except (OSError, ValueError, EOFError): pass
-                if self.push: q = pushed(q, self.push, ball(part), part.get("whole"), lumps(q[3], len(q[0])) if doc.get("proportions") and part.get("on") and not part.get("grow") else None)
+                if self.push: q = pushed(q, self.push, ball(part), part.get("whole"), lumps(q[3], len(q[0]), q[0]) if doc.get("proportions") and part.get("on") and not part.get("grow") else None)
                 if fuller: q = (girth(q[0], binds[n], doc["flesh"]), *q[1:])
                 q = (q[0], q[1].astype("f4"), *q[2:]); keep(kept, dict(p=q[0], n=q[1])); return q
             made = {n: final(n, q) for n, q in made.items()}

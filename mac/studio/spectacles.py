@@ -9,6 +9,7 @@ from scipy.ndimage import gaussian_filter, map_coordinates
 from scipy.optimize import least_squares
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
+from .crew import hands
 
 STEPS = 96
 T = np.linspace(0, 2*np.pi, STEPS, endpoint=False)
@@ -157,6 +158,11 @@ def tail(end, ear):
     t = 1-(1-np.linspace(0, 1, 14)[1:, None])**1.7; return end+ear*np.array([0, .46, -.51])*np.c_[0*t, 1.2*t-.2*t*t, .35*t+.65*t*t]
 
 
+def pressed(at, much, keep=.3):
+    """How far in goes what stands out `much` too far, seen from outside `at` these places. Of layers that lie over one another each stays under the one above it, or they would end in one place and show through each other in shreds."""
+    _, j = cKDTree(at).query(at, 12, workers=hands()); top = much[j].max(1)[j].mean(1); return much+keep*np.maximum(top-much, 0)
+
+
 def rested(path, high, k, skin, ears, side, bar=48, give=.8):
     """An arm as it lies on the finished head, and what gives way to it. It bends down just behind the top of the ear. It is stiff, so it runs like a band pulled tight from its hinge to its end: straight wherever nothing holds it off. Hair is soft and lets itself be pressed down as far as `give`, so no arm winds round it.
     It goes in behind the ear, whose upper part leans out to make room. Returns the path, the skin, and the ears."""
@@ -170,7 +176,7 @@ def rested(path, high, k, skin, ears, side, bar=48, give=.8):
         d, i = cKDTree(p[:, 1:]).query(ear[:, 1:]); m = (d < high[i]) & (ear[:, 1] > np.quantile(ear[:, 1], .35)); lean = np.clip(np.quantile((x[i]+thick+.05*k-ear[:, 0])[m], .97), 0, .62*k) if m.any() else 0.; z = np.clip((ear[:, 2]-ear[:, 2].min())/tall, 0, 1); most = min(lean, .2*k); ear[:, 0] += most*np.clip(z/.85, 0, 1)+(lean-most)*np.exp(-(np.maximum(d-high[i], 0)/(.4*k))**2)*np.clip(z/.5, 0, 1)*np.clip((peak+.12*tall-ear[:, 1])/(.3*tall), 0, 1); ears = [ear*[side, 1, 1] if j == mine[0] else e for j, e in enumerate(ears)]
         d = cKDTree(ear[:, 1:]).query_ball_point(p[:, 1:], high+.05*k); room = np.array([np.quantile(ear[a, 0], .1)-thick-.04*k if len(a) > 5 else np.inf for a in d]); under = np.clip(room-x, -.45*k, 0); x += np.minimum(gaussian_filter(np.array([under[max(0, a-1):a+2].min() for a in range(m_)]), 1.5, mode="nearest"), 0); p[:, 0] = x      # and the arm bows in to pass under it
     # what lies under it is pressed in, with soft walls to both sides
-    d, i = cKDTree(p[:, 1:]).query(v[:, 1:], 2); w = d[:, 1]/np.maximum(d.sum(1), 1e-9); on = lambda a: a[i[:, 0]]*w+a[i[:, 1]]*(1-w); gap = np.maximum(d[:, 0]-1.15*on(high), 0); after = np.maximum(v[:, 1]-p[-1, 1], p[0, 1]-v[:, 1]); top = on(x)-thick-.03*k+gap**2/(gap+.4*k)*1.6+np.maximum(after, 0)*2; e = .12*k; much = v[:, 0]-top; down = np.where(much > -e, np.where(much < e, (much+e)**2/(4*e), much), 0); q[near, 0] -= down*(1-np.clip(d[:, 0]/k-1, 0, 1)**2*(3-2*np.clip(d[:, 0]/k-1, 0, 1)))
+    d, i = cKDTree(p[:, 1:]).query(v[:, 1:], 2); w = d[:, 1]/np.maximum(d.sum(1), 1e-9); on = lambda a: a[i[:, 0]]*w+a[i[:, 1]]*(1-w); gap = np.maximum(d[:, 0]-1.15*on(high), 0); after = np.maximum(v[:, 1]-p[-1, 1], p[0, 1]-v[:, 1]); top = on(x)-thick-.03*k+gap**2/(gap+.4*k)*1.6+np.maximum(after, 0)*2; e = .12*k; much = pressed(v[:, 1:], v[:, 0]-top); down = np.where(much > -e, np.where(much < e, (much+e)**2/(4*e), much), 0); q[near, 0] -= down*(1-np.clip(d[:, 0]/k-1, 0, 1)**2*(3-2*np.clip(d[:, 0]/k-1, 0, 1)))
     return p*[side, 1, 1], q*[side, 1, 1], ears
 
 

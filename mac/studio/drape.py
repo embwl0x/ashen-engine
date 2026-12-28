@@ -11,10 +11,9 @@ import numpy as np
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import connected_components, dijkstra
 from scipy.spatial import cKDTree
-from scipy.spatial.transform import Rotation
 
 from .cloth import Cloth, between
-from .crew import hands
+from .crew import hands, once
 
 KNOTS, RATE, BEFORE = 200, 60, 150               # knots at most, looks a second, and how many of them it gets to settle before a scene
 HEAVY = 2.5                                       # kilograms a square metre, a coat that is lined
@@ -59,7 +58,8 @@ def made(p, n, f, mine, weights, legs, start, height, most=KNOTS):
     bodies = np.array(bodies, "f4").reshape(-1, 8)
     for b in bodies:                                                      # where it lies close to a leg in the pictures, it lies on it
         v = b[4:7]-b[:3]; u = np.clip((x-b[:3]) @ v/max(v @ v, 1e-9), 0, 1); room = np.linalg.norm(x-b[:3]-u[:, None]*v, axis=1)-(b[3]+(b[7]-b[3])*u); b[[3, 7]] += np.clip(room.min()-.002, -.03, .006)
-    hip = weights(x); out = dict(knots=x, links=link[mix].astype("u4"), give=give[mix].astype("f4"), faces=face.astype("u4"), held=held, hip=hip.astype("f4"), bodies=bodies, bone=np.array(bone, int)); out["pull"] = settled(out); return out, at, which, share
+    out = dict(knots=x, links=link[mix].astype("u4"), give=give[mix].astype("f4"), faces=face.astype("u4"), held=held, hip=weights(x).astype("f4"), bodies=bodies, bone=np.array(bone, int))
+    return dict(out, pull=once(settled, out)), at, which, share
 
 
 def of(skeleton, p, n, f, piece, bind):
@@ -81,7 +81,8 @@ def of(skeleton, p, n, f, piece, bind):
 def cloth(d, x, pull):
     """The knots, and beside each a place that draws it gently."""
     n = len(x); k = d["knots"][d["faces"]]; wide = .5*np.linalg.norm(np.cross(k[:, 1]-k[:, 0], k[:, 2]-k[:, 0]), axis=1).sum()
-    return Cloth(np.concatenate((x, pull)), np.concatenate((d["links"], np.c_[np.arange(n), n+np.arange(n)])), faces=d["faces"], freedom=np.r_[np.where(d["held"], 0, 1), np.zeros(n)], give=np.r_[d["give"], np.full(n, SOFT)], weight=HEAVY*wide/n, damping=.3, grip=.12)
+    c = Cloth(np.concatenate((x, pull)), np.concatenate((d["links"], np.c_[np.arange(n), n+np.arange(n)])), faces=d["faces"], freedom=np.r_[np.where(d["held"], 0, 1), np.zeros(n)], give=np.r_[d["give"], np.full(n, SOFT)], weight=HEAVY*wide/n, damping=.3, grip=.12)
+    a, b = d["links"].T; c.rest[:-n] = np.linalg.norm(d["knots"][a]-d["knots"][b], axis=1); c.rest[-n:] = 0; return c
 
 
 def unscaled(C):
@@ -90,12 +91,9 @@ def unscaled(C):
     U, s, V = np.linalg.svd(C); return U @ V, (V.T*s) @ V
 
 
-def lengths(c, d): c.rest[:len(d["links"])] = np.linalg.norm(d["knots"][d["links"][:, 0]]-d["knots"][d["links"][:, 1]], axis=1); c.rest[len(d["links"]):] = 0; return c
-
-
 def settled(d):
     """Where it has to be drawn to so that, left alone, it hangs as in the pictures."""
-    x = d["knots"]; pull = x.copy(); c = lengths(cloth(d, x, pull), d)
+    x = d["knots"]; pull = x.copy(); c = cloth(d, x, pull)
     for r in range(14):
         for _ in range(30): c.step(0, 1/RATE, pins=np.concatenate((x, pull)), bodies=d["bodies"], steps=16); c.v *= .8
         off = x-c.p[:len(x)]; pull = (pull+.8*off).astype("f4") if r else (pull+np.float32([0, 0, 9.81*SOFT])).astype("f4")
@@ -116,10 +114,6 @@ class Drape:
         """Every knot as a bone: how the cloth round it has turned, and where it went."""
         a, b = self.pair; m = self.normals(x); M = np.zeros((self.many, 3, 3)); np.add.at(M, a, (x[b]-x[a])[:, :, None]*self.wide[:, None]); M += (self.size[:, None]*m)[:, :, None]*self.normal[:, None]; u, _, v = np.linalg.svd(M @ self.inverse); u[:, :, 2] *= np.sign(np.linalg.det(u @ v))[:, None]; R = u @ v; return R, x-np.einsum("nij,nj->ni", R, self.d["knots"])
 
-    def placed(self, R, T):
-        """What holds it, what draws it and what it lies on, with the bones there."""
-        d = self.d; M = np.einsum("nb,bij->nij", d["hip"], R); t = d["hip"] @ T; x = np.einsum("nij,nj->ni", M, d["knots"])+t; b = d["bone"]; h = self.s.start[self.s.order[0]]; out = d["bodies"].copy(); out[:, :3] = np.einsum("nij,nj->ni", R[b], out[:, :3])+T[b]; out[:, 4:7] = np.einsum("nij,nj->ni", R[b], out[:, 4:7])+T[b]; return np.concatenate((x, d["pull"] @ R[h].T+T[h])).astype("f4"), out.astype("f4")
-
     def lies(self, R, T):
         """The knots of a figure that only stands there."""
         b = self.s.start[self.s.order[0]]; return self.d["knots"] @ R[b].T+T[b]
@@ -131,25 +125,37 @@ class Drape:
 
         def carried(u): C, c = carry(u); return unscaled(C)[0], np.asarray(c)/size      # the cloth lives in the metres of the figure, and is drawn as large as the figure is
 
-        def blows(u):
-            if not carry: return (0, 0, 0) if air is None else air
-            felt = carry.wind(u).round(3); return carried(u)[0] @ felt if goes else felt
-
         def stands(k):
             R, T = s.standing(k/RATE, do, pose, life(k/RATE) if callable(life) else life, heading)
+            felt = carry.wind(max(k, 0)/RATE).round(3) if carry else air or (0, 0, 0)
             if goes:
                 if k >= 0: C, c = carried(k/RATE)
                 else: (C, a), (_, b) = carried(0.), carried(-k/RATE); c = 2*a-b      # it was already on its way when the scene began
-                R, T = C @ R, T @ C.T+c
-            return R, T
+                return C @ R, T @ C.T+c, C @ felt
+            return R, T, felt
+        # Everyone extends the same run in the same pieces, whichever frame came first.
         while len(frames) <= last:
-            k = len(frames)-BEFORE//2; pins, bodies = self.placed(*stands(k))
-            if run["cloth"] is None:                                      # it comes from the way it hangs at rest to where the scene has it
-                h = s.start[s.order[0]]; R, T = stands(k); A, a = self.placed(np.repeat(R[h][None], len(R), 0), np.repeat(T[h][None], len(R), 0)); c = lengths(cloth(self.d, (self.d["knots"] @ R[h].T+T[h]).astype("f4"), A[self.many:]), self.d); c.pins, c.bodies = A, a; run["cloth"] = c
-                for i in range(BEFORE//2): u = float(smooth(0, 1, (i+1)/(.6*BEFORE//2))); c.step(0, 1/RATE, pins=(A+(pins-A)*u).astype("f4"), bodies=(a+(bodies-a)*u).astype("f4"), steps=20); c.v *= .92
-                run["hip"] = pins[self.many:]
-            c, n = run["cloth"], self.many; c.step(k/RATE, 1/RATE, pins=pins, bodies=bodies, wind=blows(max(k, 0)/RATE), steps=20)
-            go = (pins[n:]-run["hip"])*RATE; run["hip"] = pins[n:]; c.v[:n] = go+(c.v[:n]-go)*np.float32(np.exp(-CALM/RATE)); frames.append(c.p[:n].copy())
+            first = len(frames)-BEFORE//2; end = first+RATE//4 if frames else 3
+            more, run["cloth"] = once(fall, self.d, s.start[s.order[0]], run["cloth"], first, [stands(k) for k in range(first, end)])
+            frames.extend(more)
         x = between(frames, t*RATE+BEFORE//2).astype(float)
         if goes: C, c = carried(t); x = (x-c) @ C
         return x
+
+
+def fall(d, h, before, first, poses):
+    """The knots for a stretch of motion and the cloth where it leaves off."""
+    def placed(R, T):
+        M = np.einsum("nb,bij->nij", d["hip"], R); t = d["hip"] @ T; x = np.einsum("nij,nj->ni", M, d["knots"])+t; b = d["bone"]; out = d["bodies"].copy(); out[:, :3] = np.einsum("nij,nj->ni", R[b], out[:, :3])+T[b]; out[:, 4:7] = np.einsum("nij,nj->ni", R[b], out[:, 4:7])+T[b]; return np.concatenate((x, d["pull"] @ R[h].T+T[h])).astype("f4"), out.astype("f4")
+    n = len(d["knots"]); frames = np.empty((len(poses), n, 3), "f4"); c = before and before.moving()
+    for i, (R, T, wind) in enumerate(poses):
+        pins, bodies = placed(R, T)
+        if c is None:
+            A, a = placed(np.repeat(R[h][None], len(R), 0), np.repeat(T[h][None], len(R), 0)); c = cloth(d, (d["knots"] @ R[h].T+T[h]).astype("f4"), A[n:]); c.pins, c.bodies = A, a
+            for j in range(BEFORE//2): u = float(smooth(0, 1, (j+1)/(.6*BEFORE//2))); c.step(0, 1/RATE, pins=(A+(pins-A)*u).astype("f4"), bodies=(a+(bodies-a)*u).astype("f4"), steps=20); c.v *= .92
+            hip = pins[n:]
+        else: hip = c.pins[n:]
+        go = (pins[n:]-hip)*RATE
+        c.step((first+i)/RATE, 1/RATE, pins=pins, bodies=bodies, wind=wind, steps=20)
+        c.v[:n] = go+(c.v[:n]-go)*np.float32(np.exp(-CALM/RATE)); frames[i] = c.p[:n]
+    return frames, c

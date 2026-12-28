@@ -144,7 +144,8 @@ def bytes_of(thing, holds=None):
         if id(one) in known:
             if holds is not None: holds.add(id(one))
             continue
-        size, todo = size+(one.nbytes if hasattr(type(one), "nbytes") else sys.getsizeof(one)), todo+get_referents(one)
+        size += one.nbytes if hasattr(type(one), "nbytes") else sys.getsizeof(one)
+        todo.extend(get_referents(one))                          # keep the pending objects in place as we walk a large scene
     return size
 
 

@@ -52,10 +52,14 @@ For each sheet open `look` and read `do`. Resolve any missing textures with `cha
 | [Several sides of one person](PICTURES.md#a-person-from-several-pictures) on Mac | Label angles and compare outlines. Try `bring FOLDER --near 'front-0 jaw'` for a view named `front-0.jpg`. | `bring FOLDER --kind person` |
 | [A figure from pictures that speaks and feels](PICTURES.md#a-face-that-speaks-and-feels) on Mac | Add [pictures of its looks](PICTURES.md#looks-of-its-own) for smiles, blinks and sounds of its own. Check open lips and the widest smile close up, from the front and both sides. | `describe feel` or `describe speech` |
 | [Different pictures in one film](FILMS.md#make-a-video-from-a-folder-of-pictures) | Check each camera move on the draft sheet. | `film FOLDER` |
-| [GLB, glTF, FBX, OBJ, STL or PLY](MODELS.md) | Keep textures beside the file. Read `missing` and `notes`. Check height and clip start. Board the returned `scene` or adapt `use`. | `bring FILE.glb` |
+| [GLB, glTF, FBX, OBJ, STL, PLY or USD](MODELS.md) | Keep textures beside the file. Read `missing` and `notes`. Check height and clip start. Board the returned `scene` or adapt `use`. | `bring FILE.glb` |
 | [Sculpture from scratch](SCULPTING.md) | Change strokes, pose, hair and hanging clothes. Stroke colour stays local. | `sculpt NAME --start traveler` |
+| [Hard things](SCULPTING.md#what-a-stroke-does) | Wheels, vases, frames, cases and stairs from turned and drawn outlines, bevelled edges, repeats and hollow walls. | `sculpt NAME --set '{"bowl":{"body":{"add":"turned","outline":[[0,0],[2,0],[7,6]],"thick":0.3}}}'` |
 | [Match a face](SCULPTING.md#make-it-look-like-a-picture) or [body](SCULPTING.md#the-whole-figure) | Mark corresponding places on the picture and sculpture. | `sculpt NAME --set '{"match":{"face":{"picture":"face.jpg"}}}'` |
-| [Take the result elsewhere](MODELS.md#open-it-somewhere-else) | Check `left_behind` for omissions and static poses. Inspect signs, wheels, clips and clothes in the destination. | `export NAME --format glb` or `export NAME --format usdz` |
+| [Take the result elsewhere](MODELS.md#open-it-somewhere-else) | Check `left_behind` for omissions and static poses. Inspect signs, wheels, clips and clothes in the destination. A [Python shot](CONNECT.md#there-and-back) goes one way. For a scene add `--sound TAKE` for a WAV. | `export NAME --format glb`, `export NAME --format usdz` or `export SHOT.py` |
+| [A scene to Blender, Godot, Unity, Unreal or another program and back](CONNECT.md) | For a new world use `bring FILE --kind scene`. For changes read `changed` and `notes`. Compare both pictures. | `bring FILE` |
+| [Two programs at once](CONNECT.md#both-programs-at-once) | Start with a JSON scene. Keep the second command running. | `link SCENE`, then `link NAME --live` |
+| [Any other kind of file](CONNECT.md#a-kind-of-file-ashen-does-not-know) | Fill in the small file it begins, then compare pictures. | `bring FILE.xyz` or `export NAME --format xyz` |
 
 ## Direct people and animals
 
@@ -80,12 +84,14 @@ For each sheet open `look` and read `do`. Resolve any missing textures with `cha
 | Cut, reverse or pull focus | [Directing](DIRECTING.md) · [Escapement](examples/escapement.py) | `board reverse` |
 | Copies and motion paths | [Groups](STUDIO.md#copies-and-groups) · [Ways](STUDIO.md#ways-to-move) | `read halo` |
 | Drop, build, shatter or splash | [Dynamics](DYNAMICS.md) · [Shallows](examples/shallows.json) | `render beacon --impacts` |
-| Wind, cloth and swarms | [Standard](examples/standard.py) · [Meadow](examples/meadow.py) | `describe studio.cloth` |
+| Wind, cloth and swarms | [Folds, moving bodies and elastic hems](STUDIO.md#swarms-and-cloth) · [Standard](examples/standard.py) · [Meadow](examples/meadow.py) | `describe studio.cloth` |
 | Titles, signs, pictures and playing screens | [Text](STUDIO.md#letters-and-pictures) · [Titles](FILMS.md#titles) | `describe s.text,s.picture,s.title` |
 | New meshes or shader effects | [Python](STUDIO.md#python-shots) · [Custom Metal](STUDIO.md#custom-metal) · [Astra](ASTRA.md) | `describe s.mesh` |
 | Hear traffic, crowds, surf and falls from the camera | [Sound](SOUND.md). Use `--soundtrack auto` to include music. | `render metropolis --soundtrack effects` |
 | Music, cues, recordings or a new mix | [Theme](examples/ashen_theme.json) · [Rescore](SOUND.md#add-recordings-or-revise-a-movie) | `sound 8 --mix @examples/ashen_theme.json` or `score MOVIE --soundtrack auto` |
 | A change from the [Mac app](MAC.md#open-a-film-and-change-it) | Run `./run.sh show PATH` to open it. [Locate the edit](STUDIO.md#what-they-pointed-at) with `change` or `only_this`. | `listen`, `point TAKE .68 .45`, `describe HAND` |
+| Land things on their sound | [Three stones](examples/landing.py) · [One list for both](SOUND.md#land-on-the-sound) | `shot examples/landing.py render` |
+| Compare a new version, or keep its sound | [Side by side](STUDIO.md#compare-two-versions) · [The same sound](SOUND.md#add-recordings-or-revise-a-movie) | `watch NEW --beside EARLIER` or `score NEW --keep-sound EARLIER` |
 | Check several moments or the finished movie | Inspect faces, hands, contacts, cuts, flicker and audio. [Verify the take](STUDIO.md#verify-a-take). | `preview halo --at 0,1,2` or `watch MOVIE` |
 
 For Python changes start from the take’s `shot.py` and adjacent files. Try `./run.sh agent describe HAND` for [edits by name](STUDIO.md#change-a-shot-by-name). For a film, keep the list and source files together. Check [focus](FILMS.md#who-stays-sharp) and use `./run.sh agent film NAME --near 2` to review the cut around two seconds.

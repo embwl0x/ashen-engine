@@ -674,8 +674,6 @@ inline float3 blade(float3 f) {
     return float3(x,t,max(.044f*(1.f-y),span)-abs(x));
 }
 
-inline float cutLeaf(float3 f, float2 width) { return blade(f).z; }
-
 inline float3 breeze(float3 p, float rise, float2 wind, float time, float3 f) {
     if (f.z<.19f && ((leafCode(f.z)>>17)&3)==3) {
         float t = fract(time*.21f+floor(f.y*.5f)*.618f);
@@ -743,7 +741,7 @@ vertex Branch branchCaster(uint i [[vertex_id]], uint id [[instance_id]],
     return {p,coreFinish(objects[id],i),p.z};
 }
 fragment float2 branchSlope(Branched b [[stage_in]]) {
-    if (b.finish.z < .19f && cutLeaf(b.finish,fwidth(b.finish.xy)) <= 0.f) discard_fragment();
+    if (b.finish.z < .19f && blade(b.finish).z <= 0.f) discard_fragment();
     return coreSlant(b.depth);
 }
 #endif
@@ -1395,7 +1393,7 @@ inline float3 coreWorn(const CoreWornAt in, const device CoreWear &wear, float3 
             const float3 lit = bare+mix(mix(mix(dark[low].xyz,dark[low+1].xyz,part),mix(half_[low].xyz,half_[low+1].xyz,part),to_half),mix(light[low].xyz,light[low+1].xyz,part),to_light)*strand*in.glow;
             best = max(best,mix(own,full*(1.f-exp(-lit/full)),on)); // it comes near how bright it can get and never passes it
         }
-        return min(best,.97f);
+        return best*min(1.f,.97f/max(best.x,max(best.y,best.z))); // here too, or a bright strand with nothing behind it turns green
     }
     const float3 lit = own*mix(rim,float3(1.f),in.hollow); // beside a nose the light runs along no outline
     const float top = max(lit.x,max(lit.y,lit.z)), full = max(.6f,max(own.x,max(own.y,own.z)));
@@ -4571,7 +4569,7 @@ inline bool coreThin(CoreVaryings in, constant CoreView &view) { return abs(in.f
 #if ASHEN_GROW || ASHEN_MATTER || ASHEN_FOLK || !ASHEN_SOLID
 fragment void coreHoles(CoreVaryings in [[stage_in]], constant CoreView &view [[buffer(1)]]) {
 #if ASHEN_GROW
-    if (in.finish.z < .19f && cutLeaf(in.finish,fwidth(in.finish.xy)) <= 0.f) discard_fragment();
+    if (in.finish.z < .19f && blade(in.finish).z <= 0.f) discard_fragment();
 #endif
     const float3 px = dfdx(in.worldPoint), py = dfdy(in.worldPoint);
 #if !ASHEN_SOLID
@@ -4616,11 +4614,6 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
 #endif
                             ) {
-// Other leaves had their holes cut with their depth. Two different leaves on one and the same spot can still fill each other's
-// here. But a discard in this shader, even one that never happens, lights whole woods otherwise and slows them.
-#if ASHEN_GROW && (ASHEN_VEILED || ASHEN_SHINING)
-    if (in.finish.z < .19f && cutLeaf(in.finish,fwidth(in.finish.xy)) <= 0.f) discard_fragment();
-#endif
 #if ASHEN_LIFE == 5
     // A strand takes the light and the shadow of the skin it grows from, and carries its own way in rest.
     if (abs(in.finish.z+19.f) < .5f) { const float3 way = in.normal; in.normal = in.rest; in.rest = way; }
@@ -4856,11 +4849,12 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         if (dot(n,v)<0.f) n = -n;
         roughness = (n.z>0.f ? .44f : .71f)*(1.f-.58f*data.w);
         if (in.finish.z < .19f) {
+            float3 leaf = blade(in.finish);
+            if (leaf.z <= 0.f) discard_fragment();
             if (((leafCode(in.finish.z)>>17)&3)==1) {
                 base *= .64f+.29f*in.finish.y+.11f*abs(in.finish.x)+.67f*bed(in.local*18.f,footprint*18.f);
                 roughness = .86f;
             } else {
-                float3 leaf = blade(in.finish);
                 float x = saturate(abs(leaf.x)), t = saturate(leaf.y);
                 float width = max(.004f,fwidth(t));
                 float fine = leafCode(in.finish.z)>=1048576 ? 1.f-smoothstep(.018f,.084f,width) : 0.f;
@@ -5988,19 +5982,28 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
 
 // A log-average meter. Limit the lift so night stays night. It asks for so many places, evenly spread, that a lit window or
 // two passing under them do not turn the whole picture up and down.
-kernel void coreMeter(device CoreView &view [[buffer(1)]],
-                      texture2d<float,access::read> image [[texture(0)]], texture2d<float,access::read> faces [[texture(1)]],
-                      constant uint &kept [[buffer(0)]], uint i [[thread_index_in_threadgroup]]) {
-    if (view.skyUp.w<0.f) return;
+// Read the image and take the logarithm independently at every point. Leave
+// the two operands separate to keep the original multiply-add and summation order.
+kernel void coreMeterSamples(device const CoreView &view [[buffer(1)]], device float2 *readings [[buffer(2)]],
+                             texture2d<float,access::read> image [[texture(0)]], texture2d<float,access::read> faces [[texture(1)]],
+                             constant uint &kept [[buffer(0)]], uint p [[thread_position_in_grid]]) {
+    const uint i = p%32;
+    const int j = int(p/32);
+    float2 uv = (float2(i,j/144)+(float2(j%12,j/12%12)+.5f)/12.f)/float2(32,18), d = uv-float2(.5f,.54f);
+    float w = exp2(-15.f*dot(d,d));
+    float4 face = faces.read(uint2(uv*float2(faces.get_width(),faces.get_height())));
+    if (face.w==0.f || (kept && face.z<0.f)) w *= .06f;   // sky, or what shines by itself
+    float luma = dot(image.read(uint2(uv*view.viewportAndFlags.xy)).rgb,float3(.2126f,.7152f,.0722f));
+    readings[p] = float2(w,log2(clamp(luma,.001f,2.f)));
+}
+
+kernel void coreMeter(device CoreView &view [[buffer(1)]], device const float2 *readings [[buffer(2)]],
+                      uint i [[thread_index_in_threadgroup]]) {
     float sum = 0, mass = 0;
     for (int j=0;j<18*144;++j) {
-        float2 uv = (float2(i,j/144)+(float2(j%12,j/12%12)+.5f)/12.f)/float2(32,18), d = uv-float2(.5f,.54f);
-        float w = exp2(-15.f*dot(d,d));
-        float4 face = faces.read(uint2(uv*float2(faces.get_width(),faces.get_height())));
-        if (face.w==0.f || (kept && face.z<0.f)) w *= .06f;   // sky, or what shines by itself
-        float luma = dot(image.read(uint2(uv*view.viewportAndFlags.xy)).rgb,float3(.2126f,.7152f,.0722f));
-        sum += w*log2(clamp(luma,.001f,2.f));
-        mass += w;
+        const float2 reading = readings[32*j+i];
+        sum += reading.x*reading.y;
+        mass += reading.x;
     }
     float mean = simd_sum(sum)/simd_sum(mass);
     if (i==0) {

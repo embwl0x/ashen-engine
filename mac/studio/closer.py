@@ -14,9 +14,9 @@ from . import bench, live
 from .direct import Script
 from .hand import both, laid_out, written
 from .once import stamp
-from .quality import OPTIONS, resolve
+from .quality import OPTIONS
 from .reel import Home
-from .render import Drawing
+from .render import Drawing, optics
 from .scene import Shot
 from .surfaces import Refinement
 from .update import changed, use
@@ -114,9 +114,8 @@ class Another(ValueError):
     """Changes that were made to one shot cannot go on another."""
 
 
-def alone(film, k):
+def alone(piece, k):
     """Whether a frame of a film is one shot and nothing else, without a fade, a blend or a title."""
-    piece = next(p for p in film.pieces() if p.start <= k < p.start+p.frames)
     task, i = piece.task, k-piece.start
     return not (task["dim"] or any(l["fade"] for l in task["layers"]) or any(first <= i < last for first, last, _ in (w["show"] for w in task.get("words", ()))))
 
@@ -141,13 +140,14 @@ def source(take, movie, at, *, point=None, receipt=None, local=True, scene=None,
             if done.get("film") != plan_key(film):
                 raise NotHere("The film has changed since it was drawn")
         shot = [s for s in film.shots if s["start"] <= k < s["start"]+s["frames"]][-1]
+        piece = next(p for p in film.timeline if p.start <= k < p.start+p.frames)
         if point is not None:
             point.update(frame=k, at=k/film.fps, shot=shot["name"], shot_at=round((k-shot["start"])/film.fps,6), height=film.high)
-            if not drawing and not next(p for p in film.pieces() if p.start <= k < p.start+p.frames).good():
+            if not drawing and not (piece.good(film.sources) and film.sources.stable()):
                 raise NotHere("The engine or a file used by this shot has changed or is missing")
         if shot["kind"] == "movie":
             raise NotHere("This shot is a movie, so there is nothing to draw again")
-        if not alone(film, k):
+        if not alone(piece, k):
             raise NotHere("A fade, a blend or a title is on the picture")
         draw, fps = film.draw(shot, film.final), film.fps/shot["speed"]             # frames in a second of the shot
         what = draw["data"] if draw["kind"] != "shot" else code.get(str(Path(draw["file"]).resolve())) or ours(draw["file"])[0]
@@ -252,9 +252,7 @@ class Ready:
             elif look.get("quality", "film") == "film":
                 look["subframes"] = max(16, look.get("subframes", 0), 48 if getattr(shot, "places", None) else 32 if getattr(shot, "soft", False) else 0)
             if quick: look.pop("aperture", None); look.pop("focus", None)      # one look has everything sharp
-            elif getattr(shot, "has_focus", False) and not getattr(shot, "soft", False):
-                look.setdefault("aperture", 6)
-            plan, settings = resolve(look, "closer", "full", *size, 1, self.fps)
+            plan, settings = optics(shot, look, "closer", "full", *size, 1, self.fps)
             plan["internal"] = [round(self.high*size[0]/size[1]), self.high]
             draw = Closer(shot, plan, settings, size, action="closer", reusable=False)
             draw.__enter__()

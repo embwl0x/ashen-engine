@@ -68,11 +68,10 @@ def positions(spec,path,spacing):
     return [(k,spec.get("across",(k+.5)*length/count-length/2 if "rhythm" in spec or "at" in spec else 0)) for k in bays]
 
 
-def free(hung,juts,street):
-    """Signs, each where nothing is in its way. One that hangs out over the street goes to the nearest gap between the balconies
-    and the other signs of its house, or under the balconies if there is no gap. With no room there either no shop hangs one.
+def free(hung,juts,street,signs):
+    """Signs, each where nothing is in its way. One that hangs out over the street goes to the nearest gap between balconies,
+    lamps and other signs, or under the balconies if there is no gap. With no room there either no shop hangs one.
     A sign somebody asked for always hangs, out before the balconies beside it, where no rail covers it."""
-    signs = []
     for spec,path,lo,h,spacing,*rest,asked in sorted(hung,key=lambda q:not q[-1]):
         if abs(spec.get("turn",0))!=90:
             yield spec,path,lo,h,spacing,*rest
@@ -480,7 +479,6 @@ def sight(lens,hour,xy,z,size,walls,out,floor,resolution,moving,rooms,lived):
     rel = np.subtract(eye,(*xy,z))
     pixel = 2**(np.floor(2*np.log2(max(.001,(np.linalg.norm(rel)-size)*scale)))/2)
     if not moving: pixel = min(pixel,.5**.5)          # nothing is drawn differently beyond this
-    gap = ((np.asarray(eye[:2])-walls)*out).sum(1)
     flat = max(0,np.linalg.norm(rel[:2])-.6*size)
     i,j,ground = 0,len(floor),True
     if lens:
@@ -488,8 +486,13 @@ def sight(lens,hour,xy,z,size,walls,out,floor,resolution,moving,rooms,lived):
         i,j = (np.searchsorted(floor,eye[2]-reach**.5),np.searchsorted(floor,eye[2]+reach**.5,"right")) if reach>0 else (0,0)
         if i>=j: i = j = 0
         ground = np.hypot(flat,floor[0]-eye[2])*scale<=max(.068,resolution)
-    near = (gap*scale>=-.006).tobytes() if lens and not moving and (ground or j or rooms) else None
-    front = (gap>0).tobytes() if lived and pixel<SIGNED else None
+    check_near = lens and not moving and (ground or j or rooms)
+    check_front = lived and pixel<SIGNED
+    near = front = None
+    if check_near or check_front:
+        gap = ((np.asarray(eye[:2])-walls)*out).sum(1)
+        if check_near: near = (gap*scale>=-.006).tobytes()
+        if check_front: front = (gap>0).tobytes()
     return float(pixel),near,front,int(i),int(j),bool(ground),hour if lived else None
 
 
@@ -976,7 +979,7 @@ def house(b,seed,s,xy,turn,z,sight):
                 above[n_] = wetted
         # Damp reaches the first storey. Only rooted climbers reach higher.
         if not index and s.get("years",1)<0: start_face = len(b.faces)
-    for sign in free(hung,juts,heights[0]): lettering(b,*sign[:-1],pixel,sign[-1])
+    for sign in free(hung,juts,heights[0],list(s.get("posts",()))): lettering(b,*sign[:-1],pixel,sign[-1])
     # Draw the same section round every outline, including the eaves of the court.
     # A fascia closes the shadow below the overhang. It ends where the roof begins, under the lip of the first course.
     spread = 1+2*s["eaves"]/np.array([w,d])
@@ -1212,6 +1215,7 @@ class Blocks:
         self.houses.append(what)
         self.lots.append(len(self.waits))
         self.later(partial(glance,q=shape(s,xy,turn,z)),partial(house,**what))
+        return what["s"]
 
     def mesh(self, weather):
         return join([self.arrays(weather)])
@@ -2864,7 +2868,7 @@ def plots(b,s,lines,edits,ground,seed,size):
                     b.mark(s["draw"]+" hall")
                     sites[b.marks[-1][2]] = sites[address]
                 b.dice = r.uniform(.35,.92)
-                b.house(r,rule,center,np.arctan2(*u[::-1]),z)
+                home = b.house(r,rule,center,np.arctan2(*u[::-1]),z)
                 if growing and shore and "water" in s and rule["parts"] and z<s["water"]+3:
                     # A waterside plot can have a landing at its back door.
                     rear = center+away*d/2
@@ -2919,7 +2923,11 @@ def plots(b,s,lines,edits,ground,seed,size):
                         line[:,2] -= np.sin(np.linspace(0,np.pi,len(line)))*.47
                         b.tube(TRIM,IRON,[(*pt,.021) for pt in line],4)
                     previous = [*post,z+high]
+                    pole = len(b.faces)
                     lantern(b,post,u,away,z,rule.get("technology",0) if width>5 else 0)
+                    lamp = np.concatenate([q for q,*_ in b.faces[pole:]]).reshape(-1,3)
+                    across,out = ((lamp[:,:2]-post)@axes.T).T
+                    home["posts"] = [(0,(post-center)@u,abs(across).max(),z,lamp[:,2].max(),(front-post)@away-out.min())]
     if surveyed and "water" in s and s.get("shore"):
         # Follow the actual waterline, including stretches with no street at the edge.
         sea = s["water"]
@@ -3081,12 +3089,12 @@ def stand(name,model,places,ids=None):
     return name,group
 
 
-def clearing(group,way):
+def clearance_mask(group,way):
     from .lens import CLEAR
     at = group.records[:,3:12:4]
     rel = way[:,None]-at
     keep = ~((np.linalg.norm(rel[...,:2],axis=-1)<CLEAR+.3)&(rel[...,2]>-1)&(rel[...,2]<4)).any(0)
-    return group if keep.all() else group.subset(keep)
+    return keep
 
 
 def fresh(group):
@@ -3130,9 +3138,19 @@ class Survey:
         `passage` is where the lens is in the film, second by second."""
         asked = lens,hour,share,passage.tobytes()
         if asked in self.cuts: return self.cuts[asked]
-        way = journey(passage)
-        jobs,edges,windows,built_,known,placed = self.moved.get(asked[-1]) or kept(self.moved,asked[-1],self.cleared(way),4)
-        way = way[:,:3]
+        if asked[-1] not in self.moved:
+            route = journey(passage)
+            way = route[:,:3]
+            # The survey fixes the trees. Cache only their masks, never a lens's mutable copies.
+            masks = {}
+            if len(way):
+                for name,group in self.street:
+                    if name in ("trees","grove"):
+                        keep = clearance_mask(group,way)
+                        if not keep.all(): masks[name] = keep
+            kept(self.moved,asked[-1],(way,masks,self.cleared(route)),4)
+        way,masks,cleared = self.moved[asked[-1]]
+        jobs,edges,windows,built_,known,placed = cleared
         keys = built_,tuple(look(lens,hour,way) for look,*_ in jobs)
         mesh = self.towns.get(keys) or kept(self.towns,keys,self.drawn(keys[1],jobs),4)
         mesh = copy(mesh)
@@ -3156,7 +3174,7 @@ class Survey:
                     q = np.asarray(mesh.roots)
                     mesh.wild.append(("ivy",tree(dict(kind="vine",height=3,branching=54)),q[:,:3],turns([0,0,1],q[:,3]*6.28),q[:,4],q[:,3]*24))
         # A tree with its trunk in the way was never planted.
-        if len(way): mesh.street = [(name,clearing(group,way) if name in ("trees","grove") else group) for name,group in mesh.street]
+        if masks: mesh.street = [(name,group.subset(masks[name]) if name in masks else group) for name,group in mesh.street]
         return kept(self.cuts,asked,mesh,8)
 
     def cleared(self,way):

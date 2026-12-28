@@ -316,7 +316,7 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
     if fill:
         sizes = [fill.room(item, size) for item, size in zip(items, sizes)]
     if sum(sizes) > 3*LIMIT:
-        raise ValueError(f"This scene has {triangles:,} triangles and this renderer draws up to {LIMIT:,}. "
+        raise ValueError(f"This scene has {triangles:,} triangles and takes {sum(sizes):,} rows of points. This renderer has room for {3*LIMIT:,}. "
                          "Use fewer or simpler copies, or render it on a Mac")
     vertices = fill.rows(sum(sizes), width) if fill else np.empty((sum(sizes), width), "f4")
     start = pending = 0

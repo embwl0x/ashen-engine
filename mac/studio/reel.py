@@ -1,8 +1,8 @@
 """The frames of a film, drawn from its shots by whoever has a hand free. Two shots in one process see nothing of one another,
 and with each frame comes what its shots were made from, so a film draws again only what somebody changed."""
 from contextlib import closing, redirect_stdout, suppress
-from functools import partial
-from hashlib import sha256
+from functools import cache, partial
+from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
@@ -17,7 +17,7 @@ from ashen_core import Renderer
 from .crew import Work
 from .machine import LEDGER
 from .once import LIES, STORE, hangs, stamp, trail, went
-from .quality import resolve
+from .schema import Problem
 from .shared import ENGINE, ROOT, copy, long, read, short
 from .titles import over, title
 
@@ -27,17 +27,19 @@ SYSTEM = tuple(str(Path(p).resolve())+os.sep for p in (sys.prefix, sys.base_pref
 
 # What something was made from.
 
-def mark(path, known={}):
-    """What a file or a folder holds, read again only when its stamp changes."""
-    look = stamp(path)
+def mark(path):
+    return digest(path, stamp(path))
+
+
+@cache
+def digest(path, look, whole=False):
+    """Read once per stamp. A copied piece needs its full digest at any size."""
     if look is None: return None
-    key = path, look
-    if key not in known and os.path.isdir(path):
-        known[key] = sha256("\0".join(sorted(os.listdir(path))).encode(errors="surrogateescape")).hexdigest()[:20]      # what lies in it
-    if key not in known:
-        with open(path, "rb") as file:
-            known[key] = sha256(file.read()).hexdigest()[:20] if look[0] < 1 << 28 else f"{look[0]}:{look[1]}"
-    return known[key]
+    if not whole and look[0] >= 1 << 28: return str(look)
+    if os.path.isdir(path):
+        return sha256("\0".join(sorted(os.listdir(path))).encode(errors="surrogateescape")).hexdigest()[:20]
+    with open(path, "rb") as file:
+        return file_digest(file, "sha256").hexdigest()[:20]
 
 
 def script(path):
@@ -109,8 +111,14 @@ class Home:
         self.path, self.modules, self.files, self.told, self.count = [], {}, {}, {}, None
         self.wrote, self.met = set(), 0
         if not Home.engine:
-            Home.engine[os.path.abspath(__file__)] = stamp(__file__)
+            self.loaded()
             sys.addaudithook(Home.notice)
+
+    @staticmethod
+    def loaded():
+        for m in list(sys.modules.values()):
+            file = getattr(m, "__file__", None)
+            if file and ours(file := os.path.abspath(file)): Home.engine.setdefault(file, stamp(file))
 
     def __enter__(self):
         self.before, Home.now = (Home.now, sys.path[:], set(sys.modules)), self
@@ -171,9 +179,7 @@ class Home:
         """Everything this was made from: how each file looked when it was opened first, and what it holds. Of Ashen itself
         all that is loaded here counts."""
         if self.count != (count := (len(self.files), len(Home.engine), len(sys.modules))):
-            for m in list(sys.modules.values()):
-                file = getattr(m, "__file__", None)
-                if file and ours(file := os.path.abspath(file)): Home.engine.setdefault(file, stamp(file))
+            self.loaded()
             for path, look in {**self.files, **Home.engine}.items():
                 if path in self.told or path.endswith(".pyc"): continue
                 with suppress(OSError):
@@ -197,14 +203,33 @@ def marks(sources, folder):
     return {short(p, folder): held if look == stamp(p) else "changed" for p, (look, held) in sorted(sources.items())}
 
 
-def stands(note, folder):
-    """Whether what a note was written about still stands: all that it was made from is as it was."""
-    files = read(note).get("from")
-    return bool(files) and unchanged(files, folder)
+class Sources:
+    """Read each source once across all the pieces, then check the stamps together."""
 
+    def __init__(self, folder):
+        self.folder, self.files, self.known = folder, {}, {}
 
-def unchanged(files, folder):
-    return all(mark(long(p, folder)) == m for p, m in files.items() if not long(p, folder).startswith(MADE))
+    def unchanged(self, files):
+        for name, expected in files.items():
+            if name not in self.known:
+                path = long(name, self.folder)
+                if path.startswith(MADE): continue
+                self.known[name] = digest(path, self.files.setdefault(path, stamp(path)))
+            if self.known[name] != expected: return False
+        return True
+
+    def include(self, sources):
+        for path, (first, _) in sources.items():
+            if self.files.setdefault(path, first) != first: self.files[path] = 0
+        return marks(sources, self.folder)
+
+    def stable(self):
+        self.changed = None
+        for path, look in self.files.items():
+            if stamp(path) == look: continue
+            if ours(str(path)): raise Problem("film", f"Ashen changed while drawing ({path}). Run the command again")
+            self.changed = path
+        return self.changed is None
 
 
 STAYS = {".live", "scenes", "figures", "sculptures", "models", "places", "films", "exports"}      # what Ashen itself keeps in takes, which a shot finds by its name
@@ -242,8 +267,6 @@ def exposure(draw, shot):
             if soft: look["subframes"] = 16 if places else max(8, look["subframes"])
         elif places or soft:
             look["subframes"] = 48 if places else 32
-    if getattr(shot, "has_focus", False) and not soft and look.get("subframes", 4) > 1:
-        look.setdefault("aperture", 6)
     return look
 
 
@@ -261,13 +284,13 @@ class Layer:
             if not self.movie: self.open(draw, job)
 
     def open(self, draw, job):
-        from .render import Drawing, gathers
+        from .render import Drawing, gathers, optics
         from .scene import Shot
         w, h = self.size
         with redirect_stdout(sys.stderr):
             shot = self.home.run(self.file, draw["source"]).in_film(draw.get("focus")) if draw["kind"] == "shot" else Shot(draw["data"],defer=True)
         look = exposure(draw, shot)
-        plan, settings = resolve(dict(look, codec=job["codec"]), "render", job["name"], w, h, 1, self.fps)
+        plan, settings = optics(shot, dict(look, codec=job["codec"]), "render", job["name"], w, h, 1, self.fps)
         shot.data["duration"] = max(shot.data["duration"], self.first+draw.get("seconds", 0))
         if draw.get("free"):
             if hasattr(shot, "find_cuts"): shot.find_cuts()

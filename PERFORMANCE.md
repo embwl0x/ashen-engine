@@ -14,9 +14,13 @@ Check `sound.dialogue` in `./run.sh agent capabilities`. Mac uses `say`. Linux n
 
 Play the returned `file`. Adjust mouth keys to the actual voice. For final size repeat the render without `--size draft` and [verify the take](STUDIO.md#verify-a-take).
 
+<a id="speak-a-line"></a>
+
 ## Mark the sounds
 
 Give the person `"head":45` or write `s.person(head=45, speech=keys)` for a [measured head](CHARACTERS.md#faces-and-feelings). A walker takes the same `speech` keys in `who`. See [a short answer](examples/answer.json). In [a reply](examples/reply.json) the line is “We’ll meet by the lake.” Use `U` for W and `M` for B and P. The lips lead the jaw. The example is silent.
+
+For a [sculpture with a mouth](SCULPTING.md#let-it-speak), put up to 1,024 keys in `objects.hero.face.speech`. In Python pass `face={"speech": keys}` to `s.sculpt`.
 
 In `objects.hero.person.speech`, place keys at the **centers** of the mouth poses. Times are seconds from the beginning of the shot, in strictly increasing order. Use up to 128 keys. The engine eases between poses and holds the first and last outside the keyed interval. Start and end with `rest` for a silent lead-in and tail.
 

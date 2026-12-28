@@ -81,7 +81,7 @@ HELPERS = {
     "studio.body": ("Measured people in smooth suits. Try describe body athlete.", ("body","stride","walkers","Body.pose","Body.draw","Body.join","Body.distance"),
                     'from studio.body import body\nDURATION = 3\nb = body("athlete",head=True)\ndef build(s,t):\n    s.camera((1,-4,1),(0,0,.95),31)\n    b.pose(t/1.04,walk=True).draw(s)'),
     "studio.cloth": ("Cloth and strands that hang, blow in the wind and slide over bodies. Simulated once, then posed at any time.",
-                     ("sheet", "weave", "triangles", "Cloth", "Cloth.record", "Fabric", "Fabric.mesh"), """from functools import cache
+                     ("sheet", "weave", "rib", "triangles", "Cloth", "Cloth.step", "Cloth.record", "Fabric", "Fabric.mesh"), """from functools import cache
 import numpy as np
 from studio.cloth import Cloth, Fabric, sheet, triangles, weave
 
@@ -226,7 +226,7 @@ SIZES = {
     "terrain": ("2 m square, valley along Y at Z=0. Ridges rise toward X=±1. Look along +Y from inside the tile. Start with Z scale below half the X scale for an open sky.", 13, .62, 2.65),
     "building": ("Stands on position. Use build or break, groups and copies.", 202, 42, 58),
     "car": ("4.7 m long, 1.9 m wide. kind takes a name or a row of your own, see describe car sports. Use along on its position track.", 6, 1.4, .77),
-    "city": ("In JSON give one of town, size, height, traffic, people, wet, snow, square or blocks. Without them it is a small tile of plain towers, 2 m square.", 46, 2.1, 6),
+    "city": ("In JSON give one of town, size, height, traffic, people, bustle, wet, snow, square or blocks. Without them it is a small tile of plain towers, 2 m square.", 46, 2.1, 6),
     "sparks": ("Looping 1 s fountain from position toward +Z, about .5 m high. Give it emission.", 1.4, .38, .25),
     "mug": ("Hollow cup, base at position, .16 m high, radius .048 m, handle at +X.", .35, .18, .08),
     "carrier": ("Hollow bowl, base at position, .16 m high, radius .15 m, handles at ±X.", .55, .28, .07),

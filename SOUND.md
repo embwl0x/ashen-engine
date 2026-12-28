@@ -89,7 +89,7 @@ Give a word, combine words or fill in just the fields you care about. The first 
 
 ### Sound from the scene
 
-Use `./run.sh agent render metropolis --soundtrack effects` for street sound without music. Give `--soundtrack auto` for music too. An explicit soundtrack other than `off` lets the renderer follow passing vehicles, distant traffic, crowds, nearby steps, surf and waterfalls. An explicit cue of the same kind replaces that layer. Use gain 0 to mute it.
+Use `./run.sh agent render metropolis --soundtrack effects` for street sound without music. Give `--soundtrack auto` for music too. An explicit soundtrack other than `off` lets the renderer follow passing vehicles, distant traffic, crowds, nearby steps, surf and waterfalls. An explicit cue of the same kind replaces that layer. Use gain 0 to mute it. Ashen fills up to 128 cue slots with scene sounds after counting your cues, footsteps and impacts.
 
 Wind and rain can sound even without flags. They come from the drawn frames and may be absent from a dry run. Use `--soundtrack off` alone for silence. In [film.json](FILMS.md#write-the-list) use `"sound":false` for silence. There `"sound":{"soundtrack":"off"}` still allows shot cues and dialogue.
 
@@ -97,11 +97,11 @@ Wind and rain can sound even without flags. They come from the drawn frames and 
 
 ### Give the film its own theme
 
-The shot name or movie filename without its extension sets `sound_seed`. An unnamed shot uses its revision. A WAV without a name uses its length. Set `sound_name` in a mix or `--sound-name` on the command line to keep a theme across edits. For a multi-shot film, put `sound_name` in the film's `sound` object. An explicit `--sound-seed` wins. The plan and take receipt keep the seed. Use the same name, timing, scene and settings to repeat a score.
+The shot name or movie filename without its extension sets `sound_seed`. When scoring a take, Ashen first looks for its saved name or revision. An unnamed shot uses its revision. A WAV without a name uses its length. Set `sound_name` in a mix or `--sound-name` on the command line to keep a theme across edits. For a multi-shot film, put `sound_name` in the film's `sound` object. An explicit `--sound-seed` wins. The plan and take receipt keep the seed. Use the same name, timing, scene and settings to repeat a score.
 
 The composer writes one timeline. A short tune returns over new chords, turns upside down and stretches out at the main downbeat. Voices enter in stages. The music dips before the hit, fills out and fades at the end. Longer scores change their playing and harmony in sections. Notes and hall reflections continue across audio blocks.
 
-The loudest requested `reveal` sets the downbeat, even with `--effects 0`. Otherwise the strongest detected cut wins. Detection compares small gray frames eight times a second. A flash can count as a cut. If the Mac cannot decode frames, Ashen tries FFmpeg when installed. Otherwise it uses the planned timing. Without a measured strength, the cut nearest 70% wins. With no cuts the seed picks a time. Tempo can bend up to 6%. A short opening bar takes up any larger difference. The receipt gives the requested or chosen `tempo`, actual `bpm`, `downbeat` in seconds and `motif` in scale steps under `score`. Automatic effects skip accents within 0.55 seconds of explicit cues.
+The loudest requested `reveal` sets the downbeat, even with `--effects 0`. Otherwise the strongest detected cut wins. Detection compares small gray frames eight times a second. A flash can count as a cut. If the Mac cannot decode frames, Ashen tries FFmpeg when installed. Otherwise it uses the planned timing. Without a measured strength, the cut nearest 70% wins. With no cuts the seed picks a time. Tempo can bend up to 6%. A short opening bar takes up any larger difference. The receipt gives the requested or chosen `tempo`, actual `bpm`, `downbeat` in seconds and `motif` in scale steps under `score`. Automatic effects skip accents within 0.55 seconds of cues without a `path`.
 
 Use `./run.sh agent describe soundtrack` for fields. A named row and a custom score use the same controls.
 
@@ -127,7 +127,7 @@ Use `./run.sh agent describe soundtrack` for fields. A named row and a custom sc
 
 ## Direct a mix
 
-Pass an inline JSON object or `--mix @file.json`. CLI flags replace matching fields, including whole arrays. Times are in seconds from the start of the film. Use [Bridge](examples/bridge_sound.json) for a complete camera pass or [Ashen theme](examples/ashen_theme.json) for original music.
+Pass an inline JSON object or `--mix @file.json`. CLI flags replace matching fields, including whole arrays. Times are in seconds from the start of the film. A mix can last 0.01 to 3,600 seconds. Use [Bridge](examples/bridge_sound.json) for a complete camera pass or [Ashen theme](examples/ashen_theme.json) for original music.
 
 ```json
 {
@@ -155,6 +155,18 @@ Repeat `--cue seconds:kind[:gain]` for simple placements. The 21 cue kinds take 
 - Shape sounds with `duration` (0.02–12), `gain` (0–3), `attack`, `release`, `pan` and `end_pan` (−1 left to 1 right). Use `pitch` in semitones (−24 to 24) for pitched components. Sounds that reach past the start or the end of the film fade there.
 - For `tone` and `laser`, use `wave` (`sine`, `triangle`, `square`, `saw`), `hz` and `end_hz` (20–12000) to sweep the pitch. On `noise`, the frequencies set the filter band.
 - Set `count` and `every` to repeat a cue up to 128 times. Allow up to 128 cue entries and 512 placements including repeats, besides the footsteps and impacts the engine adds. Every placement must precede the end.
+
+### Land on the sound
+
+In a Python shot, time what lands and what it sounds like with one list. [Three stones](examples/landing.py) shows it whole.
+
+```python
+from studio.events import Timeline
+LANDS = Timeline(60, {"stone": {"frame": 72, "gain": 1.5}, "coin": {"frame": 90, "kind": "tick"}})
+SOUNDTRACK = {"cues": LANDS.cues()}
+```
+
+Let the motion end at `LANDS.time("stone")` in seconds. An entry takes the fields of a cue without `at`, and is an `impact` unless you name another `kind`. Drafts at another frame rate keep the same seconds. `agent watch` says when such a sound drowns in the music.
 
 ### Move a sound past the camera
 
@@ -196,7 +208,15 @@ Parts and score roles use the same instruments. Start with `strings`, `brass`, `
 
 The local CLI accepts MP4, MOV and M4V movies, and MKV, WebM and AVI when FFmpeg is installed. It copies the first video stream into MP4, MOV or MKV. Other video streams, subtitles and extra tracks are omitted. By default it keeps the first audio track in the mix and lowers generated audio to 23%. Use `--replace-audio` to omit the previous soundtrack in the new take. The original file stays intact.
 
-Repeat `--clip` for up to 16 local recordings, such as M4A, MP3, WAV, AIFF or FLAC, or a movie with sound. For precise edits use `"clips":[{"at":1,"file":"voice.wav","trim":0.3,"duration":2,"gain":0.8}]` inside a mix. Paths are relative to the checkout or absolute. Trim skips seconds at the beginning of the recording. A broken sample in a recording plays as silence. Keep your recordings for revisions.
+To change only the picture of a movie whose sound is right, render the new picture at the same length and give it the earlier sound, bit for bit.
+
+```sh
+./run.sh agent score NEW_TAKE --keep-sound EARLIER_TAKE
+```
+
+Repeat `--clip` for up to 16 local recordings, such as M4A, MP3, WAV, AIFF or FLAC, or a movie with sound. For precise edits use `"clips":[{"at":1,"file":"voice.wav","trim":0.3,"duration":2,"gain":0.8}]` inside a mix. Relative paths start in the engine folder for a single shot and beside `film.json` for a film. Absolute paths work on the command line. Trim skips seconds at the beginning of the recording. A broken sample in a recording plays as silence. Keep your recordings for revisions.
+
+For [other programs](CONNECT.md#there-and-back), `./run.sh agent export SCENE --sound TAKE` writes a WAV beside the scene. When `bring` returns `sounds`, add the files with `--clip SECONDS:FILE`.
 
 ## MCP and Python
 

@@ -8,7 +8,9 @@
 
 The first copy, or the key before, is where a way begins. `lay` opens groups and copies into the flat scene that the
 renderer draws. What was written stays as it was written."""
+from bisect import bisect_left
 from functools import lru_cache
+from operator import itemgetter
 import re
 
 import numpy as np
@@ -18,6 +20,7 @@ from .sculpt import rotate
 MOST, THINGS = 4000, 128
 POINTS = ("eye", "target", "position", "to", "aim", "area_position")
 PLACED = ("position", "rotation", "scale")
+KEY_TIME = itemgetter(0)
 
 
 def problem(path, message):
@@ -275,9 +278,9 @@ def put(one, R, T):
         from .swarm import Swarm
         return Swarm.of(one, R, T)
     move = lambda p: np.asarray(p) @ R[0].T+T[0]
-    one.transform, one.position = R[0] @ one.transform, move(one.position)
     if hasattr(one, "joints"):
         one.joints = {k: move(v) for k, v in one.joints.items()}
+    one.transform, one.position = R[0] @ one.transform, move(one.position)
     if hasattr(one, "frames"):
         one.frames = {k: (f := R[0] @ v)/np.linalg.norm(f, axis=0) for k, v in one.frames.items()}
     if hasattr(one, "whole"):
@@ -354,10 +357,10 @@ class Track(list):
 
     def both(self, t):
         """The value at t, and the degrees the ways before it have turned what they carry."""
-        for i, (at, _) in enumerate(self.keys):
-            if t <= at:
-                return self.leg(i, t) if i and t < at else self.end(i)
-        return self.end(len(self.keys)-1)
+        i = bisect_left(self.keys, t, key=KEY_TIME)
+        if i == len(self.keys):
+            return self.end(i-1)
+        return self.leg(i, t) if i and t < self.keys[i][0] else self.end(i)
 
     def at(self, t):
         return self.both(t)[0].tolist()

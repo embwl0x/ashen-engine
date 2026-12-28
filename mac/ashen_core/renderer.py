@@ -475,7 +475,7 @@ class Renderer:
 
     def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None,
                  lighting="raster", gi_samples=8, scale="native", hdr=False, exposure=0,
-                 subframes=1, aperture=None, focus=None, bloom=None, detail=0):
+                 subframes=1, aperture=None, focus=None, bloom=None, detail=0, auto_aperture=False):
         if not all(isinstance(n, int) and 0 < n <= 16384 for n in (width, height, shadow_size)):
             raise ValueError("Metal dimensions and shadow size must be integers from 1 to 16384")
         if not isinstance(samples, int) or samples not in (1, 2, 4):
@@ -500,6 +500,7 @@ class Renderer:
         if not 0<=detail<=1 or (bloom is not None and not 0<=bloom<=1):
             raise ValueError("Bloom and detail must be in [0,1]")
         self._subframes, self._aperture, self._focus = subframes, aperture, focus
+        self._auto_aperture = auto_aperture or aperture is None
         rank = np.arange(subframes)
         # Stratify each axis. Scramble both relative to time so motion along
         # a horizontal or vertical edge cannot cancel the pixel jitter.
@@ -512,7 +513,7 @@ class Renderer:
         flags |= (16 if film else 0) | (32 if subframes>1 else 0)
         self._settings = dict(width=width, height=height, shadow_size=shadow_size, samples=samples, source=source,
                               lighting=lighting, gi_samples=gi_samples, scale=scale, hdr=hdr, exposure=exposure,
-                              subframes=subframes, aperture=aperture, focus=focus, bloom=bloom, detail=detail)
+                              subframes=subframes, aperture=aperture, focus=focus, bloom=bloom, detail=detail, auto_aperture=auto_aperture)
         self._lock = RLock()
         self._geometry_key = self._packed = self._uploaded = self._sunlit = None
         self._shadow = shadow_size
@@ -674,9 +675,19 @@ class Renderer:
         count = len(items)
         if not count:
             return np.empty((0, RECORD), "f4"), None, None, False, None, items, None
-        if any(hasattr(item, "records") for item in items):
-            return *self._crowd(items, shadows, getattr(scene,"daylight",0)), _names(items) if names else None
-        return *self._singles(items, shadows), _names(items) if names else None
+        mixed = any(hasattr(item, "records") for item in items)
+        if mixed:
+            count = sum(item.count if hasattr(item, "records") else 1 for item in items)
+        # Fill the final buffers in draw order. Each endpoint owns a separate snapshot.
+        records = np.empty((count, RECORD), "f4")
+        handles = np.empty(count, np.uint64)
+        casts = np.empty(count, np.uint8)
+        if mixed:
+            sun = self._crowd(items, shadows, getattr(scene,"daylight",0), records, handles, casts)
+        else:
+            sun = self._singles(items, shadows, records, handles, casts)
+        # Hold the objects so their meshes outlive this pose on the GPU.
+        return records, handles, casts, sun is not None, sun, [item.mesh for item in items], _names(items) if names else None
 
     def _bounds(self, uploads, lit, turns):
         """Exact shadow bounds, before translation. Cache one turn per large immutable upload."""
@@ -704,14 +715,13 @@ class Renderer:
             for mesh, key, j in save: mesh.shadow_box = key, box[j].copy()
         return box
 
-    def _singles(self, items, shadows):
+    def _singles(self, items, shadows, records, handles, casts):
         count = len(items)
         uploads = [self._mesh(item.mesh) for item in items]
-        handles = np.array([u.handle for u in uploads], np.uint64)
-        casts = np.array([_rays(item) for item in items], np.uint8)
+        handles[:] = [u.handle for u in uploads]
+        casts[:] = [_rays(item) for item in items]
         turns = np.asarray([item.transform for item in items], float)
         places = np.asarray([item.position for item in items], float)
-        records = np.zeros((count, RECORD), "f4")
         grid = records[:, :12].reshape(count, 3, 4)
         grid[:, :, :3] = turns
         grid[:, :, 3] = places
@@ -730,41 +740,40 @@ class Renderer:
             spheres[lit, :3], spheres[lit, 3] = (low+high)/2, np.linalg.norm(high-low, axis=1)/2
             triangles[lit] = [uploads[i].triangles for i in lit]
             sun = _Sun(low.min(axis=0), high.max(axis=0), spheres, triangles)
-        # Hold the objects so their meshes outlive this pose on the GPU.
-        return records, handles, casts, len(lit) > 0, sun, [item.mesh for item in items]
+        return sun
 
-    def _crowd(self, items, shadows, daylight):
+    def _crowd(self, items, shadows, daylight, records, handles, casts):
         """Join swarms, which bring their own records, with single objects."""
-        blocks, handles, casts, suns, start = [], [], [], [], 0
+        suns, start, row = [], 0, 0
         while start < len(items):
             item, end = items[start], start+1
             if hasattr(item, "records"):
                 upload = self._mesh(item.mesh)
-                blocks.append(item.records)
-                handles.append(np.full(item.count, upload.handle, np.uint64))
-                casts.append(np.full(item.count, _rays(item), np.uint8))
+                block = slice(row, row+item.count)
+                records[block] = item.records
+                handles[block] = upload.handle
+                flags = _rays(item)
                 if daylight and hasattr(item,"who"):  # the same moving silhouettes in windows and in the street
-                    casts[-1] &= 0xfd
-                casts[-1][getattr(item, "shown", item.count):] |= 4
+                    flags &= 0xfd
+                casts[block] = flags
+                casts[block][getattr(item, "shown", item.count):] |= 4
                 sun = None
                 if shadows and item.casts_shadow and item.count:
                     balls = getattr(item, "balls", None)
                     sun = _Sun(item.low, item.high, np.column_stack((item.records[:, 3:12:4], item.reach)) if balls is None else balls,
-                               np.full(item.count, upload.triangles))
+                               item.records[:, 35]-item.records[:, 29] if hasattr(item, "drawn") else np.full(item.count, upload.triangles))
             else:
                 while end < len(items) and not hasattr(items[end], "records"):
                     end += 1
-                records, mesh, cast, _, sun, _ = self._singles(items[start:end], shadows)
-                blocks.append(records)
-                handles.append(mesh)
-                casts.append(cast)
-            if shadows: suns.append(sun or _Sun(np.full(3, np.inf), np.full(3, -np.inf), np.zeros((len(blocks[-1]), 4)), np.zeros(len(blocks[-1]))))
-            start = end
-        sun = None
+                block = slice(row, row+end-start)
+                sun = self._singles(items[start:end], shadows, records[block], handles[block], casts[block])
+            if shadows:
+                count = block.stop-row
+                suns.append(sun or _Sun(np.full(3, np.inf), np.full(3, -np.inf), np.zeros((count, 4)), np.zeros(count)))
+            start, row = end, block.stop
         if suns and np.isfinite(low := np.min([s.low for s in suns],axis=0)).all():
-            sun = _Sun(low, np.max([s.high for s in suns],axis=0), np.concatenate([s.spheres for s in suns]), np.concatenate([s.triangles for s in suns]))
-        return (np.concatenate(blocks), np.concatenate(handles), np.concatenate(casts),
-                sun is not None, sun, [item.mesh for item in items])
+            return _Sun(low, np.max([s.high for s in suns],axis=0), np.concatenate([s.spheres for s in suns]), np.concatenate([s.triangles for s in suns]))
+        return None
 
     def _prepare(self,scene,shadows):
         # Only immutable Studio geometry gets a token. Any moving pose,
@@ -861,10 +870,15 @@ class Renderer:
             geometry = self._prepare(self._framed(scene,camera,plane),True)
         else:
             geometry = self._pair(scene,end,camera,view,True,plane,motion=True)
-        lens = self._aperture if self._aperture is not None else getattr(scene,"aperture_mm",0)
+        lens = self._opening(scene)
         focus = self._focus or getattr(scene,"focus_m",None) or np.linalg.norm(np.subtract(camera.target,camera.eye))
         travel = np.vstack((view.matrix(self.width/self.height).T, (span,end.surface_time,.0005*lens,focus), path))
         self._sample(scene,camera,True,slot,scene.surface_time,geometry,travel=travel,shown=plane)
+
+    def _opening(self, scene):
+        """A scene can open its own lens, or have a view with all of it sharp."""
+        if self._auto_aperture and getattr(scene, "all_sharp", False): return 0
+        return getattr(scene, "aperture_mm", 0) if self._aperture is None else self._aperture
 
     def sweep(self, opening, closing, frame_time, *, within=1, shadows=True):
         """Start a frame from the two poses at either end of its exposure.
@@ -1003,7 +1017,7 @@ class Renderer:
             else:
                 offset = self._offsets[i]
             jitter = 2*np.asarray(offset)/self._internal
-            aperture = getattr(scene, "aperture_mm", 0) if self._aperture is None else self._aperture      # a scene can open its own lens
+            aperture = self._opening(scene)
             if aperture and travel is None:
                 # Off-axis thin lens. Translate the pupil and counter-shift
                 # projection so all rays agree on the chosen focal plane.

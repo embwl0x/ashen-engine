@@ -212,16 +212,12 @@ def at_once(drawings):
     """What each Crowd.drawing() gives. All say first whom they need, so the crew makes everybody as one list and not
     a few for one crowd after another. All of them are of one moment. Those far away lie on the disk more often, and the crew judges a list by its first."""
     drawings = list(drawings)
-    keys = dict.fromkeys(key for one in drawings for key in next(one,()) if key)
+    keys = dict.fromkeys(key for one in drawings for key in next(one) if key)
     # Two sizes of somebody far away are made together, so the second comes last, when the first is there, and nobody waits for it.
     first = {(*key[:3],min(key[3],2),*key[4:]):key for key in reversed(keys)}
     keys = [*(first := dict.fromkeys(reversed(first.values()))),*(key for key in keys if key not in first)]
     for far in (True,False): every(players.level,[key for key in keys if key[6]==far])
-    out = []
-    for one in drawings:
-        try: next(one)
-        except StopIteration as end: out.append(end.value)
-    return out
+    return [next(one) for one in drawings]
 
 
 class Crowd:
@@ -437,9 +433,6 @@ class Crowd:
         body = np.searchsorted([-1340,-405,-96],-dots(.96,1.19))
         return np.stack((body,np.searchsorted([-1050,-370,-96],-dots(1.55,.42)/(scale**.5))))
 
-    def draw(self,*where,**how):
-        return at_once([self.drawing(*where,**how)])[0]
-
     def drawing(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080,density=1,aim=None,lens=None):
         start,turn,lap = self.places(t,R,T,target)
         start,turn = start.reshape(-1,3),turn.reshape(-1,3,3)
@@ -448,7 +441,8 @@ class Crowd:
             far = np.asarray(eye)-start
             ahead,off = -(far*turn[:,:,1]).sum(1),(far*turn[:,:,0]).sum(1)
             near = np.clip(.85-abs(off),0,None)*np.clip(1.6-abs(ahead)/2,0,1)*((far[:,2]>-.3)&(far[:,2]<2.4))
-            near[np.isin(np.arange(len(near))%self.count,np.arange(self.count)[self.fixed])] = 0
+            # Each placement repeats the same people in the same order.
+            if self.fixed: near.reshape(-1,self.count)[:,self.fixed] = 0
             start = start-turn[:,:,0]*(np.where(off<0,-1,1)*near)[:,None]
         if lens is not None:
             # Each shot owns its sampled views. The same crowd may also be placed more than once.
@@ -633,7 +627,7 @@ class Crowd:
             main.position = main.whole.mean(0)
             foot, mid = feet.mean(0), (feet+.9*rise).mean(0)
             main.joints = {str(i)+suffix:q[i] for i in np.flatnonzero(self.present) for suffix,q in ((".foot",foot),(".middle",mid))}
-        return out
+        yield out
 
 
 @lasting
@@ -666,12 +660,9 @@ def apart(moments,looks,ink,first,seed,clothed):
     return looks[first:],ink[first:]
 
 
-def company(options,name,wind):
+def company(key):
     """The same people for every frame. `name` keeps two alike crowds apart, which may be seen from different distances."""
-    return once(gathered,options,name,wind)
-
-
-def gathered(options,name,wind):
+    options,name,wind = key
     from .schema import OBJECT,validate,check_crowd
     item = json.loads(options)
     for k,v in item.items(): validate(v,OBJECT[k],"crowd."+k)

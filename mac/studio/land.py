@@ -76,7 +76,7 @@ def lift(x,y,r,rng):
     return (.02+np.maximum(0,z)**1.24)*r["relief"],bend
 
 
-def drain(z):
+def drain(z, *, levels=True):
     from scipy.sparse import csr_matrix
     from scipy.sparse.csgraph import minimum_spanning_tree, breadth_first_order
     # On the cheapest tree joining every hollow to the sea, the highest sill on
@@ -87,16 +87,21 @@ def drain(z):
     b = np.concatenate([i[1:].ravel(),i[:,1:].ravel(),i[1:,:-1].ravel(),np.full(len(rim),z.size)])
     h = np.append(z,z.min()-1)
     cost = np.maximum(h[a],h[b])-h.min()+1+1e-9*np.minimum(h[a],h[b])
-    tree = minimum_spanning_tree(csr_matrix((cost,(a,b)),shape=(len(h),len(h))))
-    _,to = breadth_first_order(tree,z.size,directed=False)
+    graph = csr_matrix((cost,(a,b)),shape=(len(h),len(h)))
+    del i,rim,a,b,cost
+    tree = minimum_spanning_tree(graph)
+    del graph
+    to = breadth_first_order(tree,z.size,directed=False)[1]
+    del tree
     to[-1] = z.size
     # Double each downstream jump, accumulating rain once for each upstream site.
+    # Erosion only needs the flow. Follow the sills too when placing rivers.
     flow = np.ones(len(h))
     while to.min()<z.size:
         flow += np.bincount(to,flow,minlength=len(h))
-        h = np.maximum(h,h[to])
+        if levels: h = np.maximum(h,h[to])
         to = to[to]
-    return np.log(flow[:-1]).reshape(z.shape),h[:-1].reshape(z.shape)
+    return np.log(flow[:-1]).reshape(z.shape),h[:-1].reshape(z.shape) if levels else None
 
 
 class Land(Figure):
@@ -248,12 +253,14 @@ def grove(land,index,route,clear=None,plots=(),legs=()):
     # Little but palms roots in the sand of a beach.
     earth = np.clip(3*site["soil"],0,1) if index and land.sandy and "body" not in spec else 1
     keep &= rng.random(len(p))<high*patch*(1+.59*wet)*earth
+    if not keep.any(): return []
+    track = cKDTree(route)
     scale = rng.uniform(*piece.get("size",[.55,1.32]),len(p))*(.44+.56*high)
     yaw = rng.uniform(0,6.28,keep.sum())
     turn = turns([0,0,1],yaw)
     if spec.get("fill"):
         scale = np.column_stack((scale,scale,scale))
-        scale[:,:2] *= np.where(ring>0,1,np.clip(cKDTree(route).query(p)[0]/(pitch*land.detail*18),1,2.6))[:,None]
+        scale[:,:2] *= np.where(ring>0,1,np.clip(track.query(p)[0]/(pitch*land.detail*18),1,2.6))[:,None]
         if land.trail: scale[:,2] *= np.clip(distance_to(land.trail,p)-.35,.12,1)
     elif spec.get("body",{}).get("fractures"):
         # The largest fragments roll furthest. Three feet give a resting plane even across a crease.
@@ -282,12 +289,14 @@ def grove(land,index,route,clear=None,plots=(),legs=()):
     tint = rng.uniform(.62,1.16,keep.sum())
     if spec.get("body",{}).get("fractures"): tint *= 1-.51*wet[keep]
     # Clear after choosing every foot and colour so nothing beyond a wall changes.
-    free = np.ones(keep.sum(),bool)
+    rows = np.flatnonzero(keep)
+    bands = ring[rows]
+    free = np.ones(len(rows),bool)
     if plots:
-        xy = p[keep,:2]
-        width = scale[keep,0] if scale.ndim==2 else scale[keep]
+        xy = p[rows,:2]
+        width = scale[rows,0] if scale.ndim==2 else scale[rows]
         margin = width*spec.get("footprint",tree.radius)
-        margin += np.where(ring[keep],pitch*2.**ring[keep]*width,0)
+        margin += np.where(bands,pitch*2.**bands*width,0)
         for low,high,edges in plots:
             i = np.flatnonzero(free&(np.maximum(low-xy,xy-high)<=margin[:,None]).all(1))
             for a,b,c in np.frombuffer(edges,float).reshape(-1,3):
@@ -295,19 +304,23 @@ def grove(land,index,route,clear=None,plots=(),legs=()):
                 i = i[xy[i,0]*a+xy[i,1]*b+c<=margin[i]]
             free[i] = False
     groups = []
-    for k in range(ring.max(initial=0)+1):
-        pick = (ring[keep]==k)&free
+    for k in range(bands.max(initial=0)+1):
+        band = bands==k
+        pick = band&free
         if not pick.any(): continue
-        many = Swarm(tree,p[keep][pick],turn[pick],scale[keep][pick],color=tint[pick,None]*np.ones(3))
+        # Positions and scales still use survey rows. Turns and tints use surviving rows.
+        chosen = rows[pick]
+        places = p[chosen]
+        many = Swarm(tree,places,turn[pick],scale[chosen],color=tint[pick,None]*np.ones(3))
         if k:
             # Upright trees on a slope: the plane they stand on leans, and they do not.
             slant = np.tile(np.eye(3,dtype="f4"),(many.count,1,1))
-            slant[:,2,:2] = lean[keep][pick]
+            slant[:,2,:2] = lean[chosen]
             many.stand,many.pitch = k,float(pitch)
             many.placed(slant@many.records[:,:12].reshape(-1,3,4)[:,:,:3],np.eye(4))
             many.reach = many.reach+1.6*pitch*2**k
-        many.ids,many.view = np.flatnonzero(free[ring[keep]==k]),{}
-        many.nearest = cKDTree(route).query(p[keep][pick]+many.records[:,2:12:4]*h*.5)[0]
+        many.ids,many.view = np.flatnonzero(free[band]),{}
+        many.nearest = track.query(places+many.records[:,2:12:4]*h*.5)[0]
         groups.append(many)
     return groups
 
@@ -592,7 +605,7 @@ def survey(key,seed,n,center,heights,picture):
     # On a sheer drop a little ripple at the lip must not run all the way down the wall.
     wall = np.clip((np.hypot(*np.gradient(z,*axes))-3)*.18,0,1)
     z += wall*(scipy.ndimage.gaussian_filter(z,1.42)-z)*.79
-    flow,_ = drain(z)
+    flow,_ = drain(z,levels=False)
     pitch = np.minimum(np.minimum.outer(np.gradient(span),np.gradient(span)),scale*.015)
     dy,dx = np.gradient(z,*axes)
     steep = np.hypot(dx,dy)

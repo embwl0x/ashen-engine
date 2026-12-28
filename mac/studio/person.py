@@ -124,11 +124,6 @@ def tall(opts,seed):
     return dict(opts,height=sample(json.loads(casting(opts,seed)[0]))[0]["height"]*.01)
 
 
-def built(past,t,*args,still=False,**fields):
-    seed,color,opts,holds,*_ = args
-    return Person(dict(seed=seed),color).build(past,t,opts,holds,still=still,**fields)
-
-
 def measured(past,t,physique,goal,color,skin="#b67953",ground=None,*_,still=False):
     key,style = casting(dict(physique=physique,skin=skin),0)
     b,(dress,*_) = once(player,key),once(costume,key,style,color)
@@ -140,110 +135,106 @@ def measured(past,t,physique,goal,color,skin="#b67953",ground=None,*_,still=Fals
     return mesh
 
 
-class Person:
-    def __init__(self,item,color):
-        self.seed,self.color = item.get("seed",0),color
-
-    def build(self,past,time,opts,holds,*,still=False,wind,ground,position,rotation,scale=1):
-        get = opts.get
-        hips = get("hips",1)
-        load,coat,locks = get("load_kg",0),get("coat",0),get("locks",0)
-        key,style = casting(opts,self.seed)
-        b,(dress,*_) = once(player,key),once(costume,key,style,self.color)
-        h = b.who["height"]*.01
-        opts = dict(opts,height=h)
-        route = plan_route(opts)
-        origin,facing,unit = travelled(opts,time)
-        motion = get("motion","idle")
-        run = motion=="run"
-        period = cycle_seconds(motion,get("tempo",1))
-        phase = time/period+get("phase",0)
-        stride = (1820 if run else 1160)*get("stride",1)*get("leg_length",1)
-        breath = sin(2.4*time+.71*self.seed)
-        if route:
-            path = route.pose(time,hips)
-            gait = dict(route.summary,motion=path.move.kind,segment=path.index,heading_now=round(path.heading,4),seated=round(path.seated,4))
-        else:
-            moving = motion!="idle"
-            feet = {s:step((phase+.5*(s<0))%1,motion,s,hips,stride) for k,s in SIDE}
-            path = Pose(None,0,origin,0,feet,sin(2*pi*phase),cos(2*pi*phase-.45)*moving*get("stride",1),float(moving))
-            gait = dict(motion=motion)
-            if moving:
-                first = get("phase",0)
-                gait.update(cycle_seconds=period,travel_m=0 if get("in_place") else stride*unit,
-                            first_left_s=(-first%1)*period,first_right_s=((.5-first)%1)*period)
-        mass = b.who["weight"]
-        push = movement.response(get("pushes",()),time,mass+load,rotation@facing)
-        lean = (14 if run else 4)*path.activity+23*load/(mass+load)+.36*get("incline",0)
-        if ground is not None:
-            ground = movement.Footing(ground,position,rotation,scale,np.eye(3),np.zeros(3),1.)
-        elif get("incline"):
-            ground = lambda x,y:-y*np.tan(np.radians(get("incline")))
-            origin[2] = 0
-        row = dict(_step=path,to=origin*unit,heading=path.heading,run=int(run),lean=lean-.1*push[1]+.5*breath,
-                   _twist=get("twist",0),_breath=1.5*breath,_shift=np.r_[.5*push,-load*.73]*unit)
-        if path.seated: row["lap"] = .61*path.seated
-        turn = dict(head=[-get("nod",0)-.85*breath+10*sin(pi*path.seated),.1*push[0],get("look",0)+path.lead+.9*sin(time*1.72)])
-        for k,s in SIDE:
-            label = "left" if s>0 else "right"
-            row["grip"+k] = get(label+"_fingers",[get(label+"_grip",.64 if run else .21)]*5)
-            if (target:=get(label+"_wrist")) is not None:
-                row["reach"+k] = np.asarray(target)/.571
-            if target is not None or label+"_palm" in opts: row["_palm"+k] = get(label+"_palm",[0,0,0])
-            if hold:=holds.get(label):
-                axes = hold.basis
-                wrist = hold.center+axes@[s*(.028+.13*(1-hold.reach))*h/1.75,.087*h/1.75,.012*h/1.75+.07*(1-hold.reach)]
-                rest = origin*unit+facing@[s*.15*h,0,.49*h]
-                row["hand"+k] = rest+hold.reach*(wrist-rest)
-                row["_hold"+k] = hold
-                row["grip"+k] = [.12+hold.curl*.54]+[.12+.88*hold.curl]*4
-                row["hold"+k] = lambda pts,c=hold.center,A=axes:np.linalg.norm((pts-c)@A[:,:2],axis=1)-.009
-                row.update(touch=hold.reach,grasp=hold.curl)
-        bones = b.stand(time,do=row,turn=turn|get("pose",{}),ground=ground)
-        if still: return bones
-        p = b.flesh(*bones)
-        feel = dict(smile=get("smile",.16),brows=get("brow",0))
-        dt = (time+.45*self.seed+.9)%3.67-1.64
-        u = min(1.,max(0.,1+dt/.065),max(0.,1-(dt-.022)/.119))
-        feel["eyeBlink"] = get("blink",u*u*(3-2*u))
-        for suffix,label,s in (("L","left",1),("R","right",-1)):
-            if "smirk" in opts: feel["mouthSmile_"+suffix] = max(0,.49*s*opts["smirk"])
-            if "brow_"+label in opts: feel["browOuterUp_"+suffix] = get("brow",0)+opts["brow_"+label]
-        gaze = get("gaze",(.045*sin(time*2+self.seed),.018*cos(time*3)))
-        feel.update(right=24*gaze[0],up=24*gaze[1])
-        speech = {k:opts[k] for k in ("speech","mouth") if k in opts}
-        air,lag = movement.flow(time,wind,rotation@facing,route,path if route else None,stride*unit/period*path.activity,hips)
-        mesh,eyes = dress(p,time,dict(seed=self.seed,feel=feel,**speech),past,air=facing[:2,:2]@(air+[lag*6,0]))
-        def basis(bone): return p.frames[list(p.joints).index(bone)]
-        frames = dict(head=basis("head"),chest=basis("spine_03"),pelvis=basis("pelvis"))
-        j = p.joints|mesh.marks|dict(eyes=eyes,chest=p.joints["spine_03"])
-        if load: j["pack"] = j["chest"]+frames["chest"]@[0,.17,-.05]
-        mesh.contacts = {}
-        for k,s in SIDE:
-            side = "left" if s>0 else "right"
-            name = side+"_"
-            mesh.contacts[side] = path.feet[s][-1]
-            for a,c in zip("hip knee ankle shoulder elbow wrist palm".split(),"thigh calf foot upperarm lowerarm hand middle_01".split()):
-                j[name+a] = j[c+k]
-            for f in ("thumb","index","middle","ring","pinky"):
-                j[name+("little" if f=="pinky" else f)+"_tip"] = 1.9*j[f+"_03"+k]-.9*j[f+"_02"+k]
-            ids = np.flatnonzero(b.feet&(s*b.points[:,0]>0))
-            if len(ids):
-                y = b.points[ids,1]
-                for mark,edge in (("heel",y>y.max()-.04),("toe",y<y.min()+.04),("sole",y==y)):
-                    v = p.points[ids[edge]]
-                    j[name+mark] = v[v[:,2].argmin()]
-            z = norm(j[name+"wrist"]-j[name+"palm"])
-            x = norm(np.cross(z,j["index_01"+k]-j["pinky_01"+k]))
-            frames[name+"hand"] = np.column_stack((x,np.cross(z,x),z))
-            if hold:=holds.get(side):
-                j[name+"grip_center"] = j[name+"wrist"]+hold.basis@[-s*.028,-.087,-.012]*(h/1.75)
-        mesh.balance = {}
-        if load or coat or locks or ground or get("pushes"):
-            mm = {k:v/unit for k,v in j.items()}
-            mesh.balance = movement.balance(mm,mass,load,push,mesh.contacts,scale,unit)
-            mesh.balance.update(lag_degrees=round(float(np.degrees(lag)),3))
-            j["center_of_mass"] = mm["center_of_mass"]*unit
-        mesh.joints,mesh.frames,mesh.gait,mesh.holds = j,frames,gait,holds
-        mesh.mouth = list(get("mouth") or mouth_at(get("speech"),time))
-        return mesh
+def built(past,time,seed,color,opts,holds,*_,still=False,wind,ground,position,rotation,scale=1):
+    get = opts.get
+    hips = get("hips",1)
+    load,coat,locks = get("load_kg",0),get("coat",0),get("locks",0)
+    key,style = casting(opts,seed)
+    b,(dress,*_) = once(player,key),once(costume,key,style,color)
+    h = b.who["height"]*.01
+    opts = dict(opts,height=h)
+    route = plan_route(opts)
+    origin,facing,unit = travelled(opts,time)
+    motion = get("motion","idle")
+    run = motion=="run"
+    period = cycle_seconds(motion,get("tempo",1))
+    phase = time/period+get("phase",0)
+    stride = (1820 if run else 1160)*get("stride",1)*get("leg_length",1)
+    breath = sin(2.4*time+.71*seed)
+    if route:
+        path = route.pose(time,hips)
+        gait = dict(route.summary,motion=path.move.kind,segment=path.index,heading_now=round(path.heading,4),seated=round(path.seated,4))
+    else:
+        moving = motion!="idle"
+        feet = {s:step((phase+.5*(s<0))%1,motion,s,hips,stride) for k,s in SIDE}
+        path = Pose(None,0,origin,0,feet,sin(2*pi*phase),cos(2*pi*phase-.45)*moving*get("stride",1),float(moving))
+        gait = dict(motion=motion)
+        if moving:
+            first = get("phase",0)
+            gait.update(cycle_seconds=period,travel_m=0 if get("in_place") else stride*unit,
+                        first_left_s=(-first%1)*period,first_right_s=((.5-first)%1)*period)
+    mass = b.who["weight"]
+    push = movement.response(get("pushes",()),time,mass+load,rotation@facing)
+    lean = (14 if run else 4)*path.activity+23*load/(mass+load)+.36*get("incline",0)
+    if ground is not None:
+        ground = movement.Footing(ground,position,rotation,scale,np.eye(3),np.zeros(3),1.)
+    elif get("incline"):
+        ground = lambda x,y:-y*np.tan(np.radians(get("incline")))
+        origin[2] = 0
+    row = dict(_step=path,to=origin*unit,heading=path.heading,run=int(run),lean=lean-.1*push[1]+.5*breath,
+               _twist=get("twist",0),_breath=1.5*breath,_shift=np.r_[.5*push,-load*.73]*unit)
+    if path.seated: row["lap"] = .61*path.seated
+    turn = dict(head=[-get("nod",0)-.85*breath+10*sin(pi*path.seated),.1*push[0],get("look",0)+path.lead+.9*sin(time*1.72)])
+    for k,s in SIDE:
+        label = "left" if s>0 else "right"
+        row["grip"+k] = get(label+"_fingers",[get(label+"_grip",.64 if run else .21)]*5)
+        if (target:=get(label+"_wrist")) is not None:
+            row["reach"+k] = np.asarray(target)/.571
+        if target is not None or label+"_palm" in opts: row["_palm"+k] = get(label+"_palm",[0,0,0])
+        if hold:=holds.get(label):
+            axes = hold.basis
+            wrist = hold.center+axes@[s*(.028+.13*(1-hold.reach))*h/1.75,.087*h/1.75,.012*h/1.75+.07*(1-hold.reach)]
+            rest = origin*unit+facing@[s*.15*h,0,.49*h]
+            row["hand"+k] = rest+hold.reach*(wrist-rest)
+            row["_hold"+k] = hold
+            row["grip"+k] = [.12+hold.curl*.54]+[.12+.88*hold.curl]*4
+            row["hold"+k] = lambda pts,c=hold.center,A=axes:np.linalg.norm((pts-c)@A[:,:2],axis=1)-.009
+            row.update(touch=hold.reach,grasp=hold.curl)
+    bones = b.stand(time,do=row,turn=turn|get("pose",{}),ground=ground)
+    if still: return bones
+    p = b.flesh(*bones)
+    feel = dict(smile=get("smile",.16),brows=get("brow",0))
+    dt = (time+.45*seed+.9)%3.67-1.64
+    u = min(1.,max(0.,1+dt/.065),max(0.,1-(dt-.022)/.119))
+    feel["eyeBlink"] = get("blink",u*u*(3-2*u))
+    for suffix,label,s in (("L","left",1),("R","right",-1)):
+        if "smirk" in opts: feel["mouthSmile_"+suffix] = max(0,.49*s*opts["smirk"])
+        if "brow_"+label in opts: feel["browOuterUp_"+suffix] = get("brow",0)+opts["brow_"+label]
+    gaze = get("gaze",(.045*sin(time*2+seed),.018*cos(time*3)))
+    feel.update(right=24*gaze[0],up=24*gaze[1])
+    speech = {k:opts[k] for k in ("speech","mouth") if k in opts}
+    air,lag = movement.flow(time,wind,rotation@facing,route,path if route else None,stride*unit/period*path.activity,hips)
+    mesh,eyes = dress(p,time,dict(seed=seed,feel=feel,**speech),past,air=facing[:2,:2]@(air+[lag*6,0]))
+    def basis(bone): return p.frames[list(p.joints).index(bone)]
+    frames = dict(head=basis("head"),chest=basis("spine_03"),pelvis=basis("pelvis"))
+    j = p.joints|mesh.marks|dict(eyes=eyes,chest=p.joints["spine_03"])
+    if load: j["pack"] = j["chest"]+frames["chest"]@[0,.17,-.05]
+    mesh.contacts = {}
+    for k,s in SIDE:
+        side = "left" if s>0 else "right"
+        name = side+"_"
+        mesh.contacts[side] = path.feet[s][-1]
+        for a,c in zip("hip knee ankle shoulder elbow wrist palm".split(),"thigh calf foot upperarm lowerarm hand middle_01".split()):
+            j[name+a] = j[c+k]
+        for f in ("thumb","index","middle","ring","pinky"):
+            j[name+("little" if f=="pinky" else f)+"_tip"] = 1.9*j[f+"_03"+k]-.9*j[f+"_02"+k]
+        ids = np.flatnonzero(b.feet&(s*b.points[:,0]>0))
+        if len(ids):
+            y = b.points[ids,1]
+            for mark,edge in (("heel",y>y.max()-.04),("toe",y<y.min()+.04),("sole",y==y)):
+                v = p.points[ids[edge]]
+                j[name+mark] = v[v[:,2].argmin()]
+        z = norm(j[name+"wrist"]-j[name+"palm"])
+        x = norm(np.cross(z,j["index_01"+k]-j["pinky_01"+k]))
+        frames[name+"hand"] = np.column_stack((x,np.cross(z,x),z))
+        if hold:=holds.get(side):
+            j[name+"grip_center"] = j[name+"wrist"]+hold.basis@[-s*.028,-.087,-.012]*(h/1.75)
+    mesh.balance = {}
+    if load or coat or locks or ground or get("pushes"):
+        mm = {k:v/unit for k,v in j.items()}
+        mesh.balance = movement.balance(mm,mass,load,push,mesh.contacts,scale,unit)
+        mesh.balance.update(lag_degrees=round(float(np.degrees(lag)),3))
+        j["center_of_mass"] = mm["center_of_mass"]*unit
+    mesh.joints,mesh.frames,mesh.gait,mesh.holds = j,frames,gait,holds
+    mesh.mouth = list(get("mouth") or mouth_at(get("speech"),time))
+    return mesh

@@ -462,6 +462,35 @@ def from_take(takes, take):
     raise Problem("take","No completed movie in this take")
 
 
+def container(movie):
+    """The kind of file that takes the picture of a movie as it is."""
+    end = Path(movie).suffix.lower()
+    return ".mkv" if end in (".mkv",".webm",".avi") else ".mov" if end==".mov" else ".mp4"
+
+
+def cues(movie):
+    """The sounds that were timed for a movie, as its receipt has them."""
+    try: receipt = json.loads(Path(movie).with_name("receipt.json").read_text())
+    except (OSError, ValueError): return []
+    spec = receipt.get("sound") or (receipt.get("plan") or {}).get("sound") if Path(movie).stem in ("film", "scored") else None      # of a score, or of a render
+    return [*placements(spec), *spec.get("automatic_cues", [])] if isinstance(spec, dict) else []
+
+
+def keep(takes, movie, earlier):
+    """A new picture with the sound of an earlier movie, bit for bit."""
+    new, old = media.info(movie), media.info(earlier)
+    if not old["sound"]: raise Problem("keep_sound", f"{Path(earlier).name} has no sound")
+    if abs(new["seconds"]-old["seconds"]) > 1/new["fps"]:
+        raise Problem("keep_sound", f"The new picture lasts {new['seconds']:.2f} s and the sound was made for {old['seconds']:.2f} s. Give both the same length")
+    directory = Path(tempfile.mkdtemp(prefix="score-", dir=takes)); dest = directory/("scored"+container(movie))
+    media.carry([movie, earlier], dest)
+    try: said = json.loads(Path(earlier).with_name("receipt.json").read_text())
+    except (OSError, ValueError): said = {}
+    out = dict(action="score", take=directory.name, file=str(dest), receipt=str(directory/"receipt.json"), seconds=new["seconds"], source_film=str(movie), sound_from=str(earlier))
+    (directory/"receipt.json").write_text(json.dumps(dict(out, sound=said.get("sound") or (said.get("plan") or {}).get("sound")), indent=2)+"\n")
+    return out
+
+
 def summary(spec):
     """Keep long cue sheets in the receipt and out of the agent's context."""
     result = spec.copy()
@@ -485,7 +514,7 @@ def create(takes, action, args, *, film=None):
         if not video["width"]:
             raise Problem("film","No picture found in this file")
         duration, original = video["seconds"],video["sound"]
-        suffix = ".mkv" if suffix in (".mkv",".webm",".avi") else ".mov" if suffix==".mov" else ".mp4"
+        suffix = container(source)
         report.update(source_film=str(source),video=video,video_copy=True)
         default = "auto"
     else:

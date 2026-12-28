@@ -290,7 +290,9 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
     if fresh:
         old = (reading or {}).get("around", {}); out = (reading or {}).get("without", []); files = pictures_in(path)
         if not files: raise Problem("picture", f"There are no pictures in {path.name}. Put a PNG, JPEG or WebP of each side in it, named by side, such as front-0.jpg, right-90.jpg and back-180.jpg")
-        names = {re.sub(r"[^A-Za-z0-9_.-]+", "-", p.stem)+".jpg": p for p in files}; (here/"around").mkdir(parents=True, exist_ok=True)
+        names = {re.sub(r"[^A-Za-z0-9_.-]+", "-", p.stem)+".jpg": p for p in files}
+        if len(names) < len(files): raise Problem("picture", f"Two pictures in {path.name} have the same name before the ending. Give each a name of its own")
+        (here/"around").mkdir(parents=True, exist_ok=True)
         def bring_in(n):
             p, to = names[n], here/"around"/n
             if reading and to.is_file() and to.stat().st_mtime >= p.stat().st_mtime: return

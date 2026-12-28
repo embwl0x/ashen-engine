@@ -1,6 +1,6 @@
 """Read, join and shrink movies and sound with FFmpeg.
 
-The same five functions as mac/media.py, which a Mac runs on its own encoders.
+The same interface as mac/media.py, which a Mac runs on its own encoders.
 linux/main.py puts the pinned FFmpeg on PATH.
 """
 from itertools import chain, pairwise
@@ -214,13 +214,31 @@ def frames(path, width, height, *, at=None, fps=None, gray=False, index=None, cr
         close()
 
 
+def _audio(path, rate, start, seconds):
+    trim = f"atrim=start={start}" + (f":duration={seconds}" if np.isfinite(seconds) else "")
+    return ["-i", str(Path(path).absolute()), "-map", "0:a:0", "-af", f"aresample={rate}:async=1:first_pts=0,{trim}",
+            "-ac", "2", "-f", "f32le", "-"]
+
+
+def sound_blocks(path):
+    """One second of 48 kHz stereo at a time. Only the last block may be short."""
+    args = [*START, "-v", "error", *_audio(path, 48000, 0, np.inf)]
+    with tempfile.TemporaryFile() as errors:
+        with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=errors) as process:
+            while raw := process.stdout.read(48000*8):
+                if len(raw) % 8:
+                    raise RuntimeError("FFmpeg returned an incomplete stereo sample.")
+                yield np.frombuffer(raw, "<f4").reshape(-1, 2)
+        if process.returncode:
+            errors.seek(max(0, errors.tell()-1200))
+            raise RuntimeError("FFmpeg could not finish. "+errors.read().decode(errors="replace").strip()[-300:])
+
+
 def sound(path, rate=48000, *, start=0, seconds=np.inf):
     """All of a file's sound as stereo floats, or `seconds` of it from `start`."""
     if not info(path)["sound"]:
         raise RuntimeError("This file has no sound.")
-    trim = f"atrim=start={start}" + (f":duration={seconds}" if np.isfinite(seconds) else "")
-    raw = run(["-i",Path(path).absolute(),"-map","0:a:0","-af",f"aresample={rate}:async=1:first_pts=0,{trim}",
-               "-ac",2,"-f","f32le","-"]).stdout
+    raw = run(_audio(path, rate, start, seconds)).stdout
     return np.frombuffer(raw, "<f4").reshape(-1,2).copy()
 
 
@@ -352,3 +370,11 @@ def copy(path, dest, *, height, megabytes):
             run([*base,"-x265-params",stats+":pass=2",*hear,"-movflags","+faststart",staging.absolute()], cwd=staging.parent)
 
     shrink(info(path), dest, height, megabytes, encode)
+
+
+def carry(paths, dest):
+    """The picture of the first movie with the sound of the second, both copied as they are."""
+    new, old = (Path(p).absolute() for p in paths)
+    seconds = info(new)["seconds"]
+    publish(dest, lambda staging: run(["-i",new,"-i",old,"-map","0:V:0","-map","1:a:0","-map_metadata","-1","-c","copy","-t",f"{seconds:.6f}",
+                                       "-movflags","+faststart",staging.absolute()]), (".mp4",".mov",".mkv"))

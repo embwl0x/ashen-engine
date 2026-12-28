@@ -21,13 +21,14 @@ struct ClayStroke {
     float m[12];                          // rows of the way into the stroke's own frame
     float a[8];
     float look[6];                        // colour, finish and kind
-    float noise[4];                       // size of the grain along each axis, and its kind
+    float noise[4];                       // size of the grain along each axis, and its kind. Of an add, cut or keep the first says how it meets what is there
     float reach;                          // no point of the shape is further from its origin
 };
 
 namespace {
-enum { ADD, CUT, KEEP, SWELL, ROUGH, PAINT };
-enum { BALL, LIMB, BLOCK, LOFT, PLATE, WRAP, PLANE, WEB };
+enum { ADD, CUT, KEEP, SWELL, ROUGH, PAINT, HOLLOW };
+enum { BALL, LIMB, BLOCK, LOFT, PLATE, WRAP, PLANE, WEB, TURNED, RAIL };
+enum { MELT, BEVEL, ROUND, SEAM, BEAD };
 struct Use { int i, from, to; };                                        // a stroke, and the stretch of its path that matters here
 struct Tape { std::vector<std::vector<Use>> of; bool sure = false; };         // sure: a distance inside never says deeper than it is, so nothing thin is taken for solid
 struct Scene {
@@ -42,6 +43,17 @@ inline float join(float a, float b, float k) {
     float h = std::max(k-fabsf(a-b), 0.f)/k;
     return std::min(a, b)-h*h*k*.25f;
 }
+// Two surfaces cross in a line, and how far a point is from both says how far it is from that line. So whatever runs along an
+// edge, a flat, a round, a gap or a weld, needs nobody to find the edge first and cannot come apart where three of them meet.
+inline float meet(float a, float b, float k, int how) {
+    if (how == MELT || k <= 0) return join(a, b, k);
+    const float d = std::min(a, b);
+    if (how == BEVEL) return std::min(d, (a+b-k)*.67f);                   // a little less than the true distance, so it never says more
+    if (how == ROUND) { float u = std::max(k-a, 0.f), v = std::max(k-b, 0.f); return std::max(k, d)-sqrtf(u*u+v*v); }
+    const float off = (sqrtf(a*a+b*b)-k)*.7f; return how == SEAM ? std::max(d, -off) : std::min(d, off);
+}
+inline int how(const ClayStroke &s) { return s.mode <= KEEP ? int(s.noise[0]) : MELT; }
+inline int turned(int how) { return how == SEAM ? BEAD : how == BEAD ? SEAM : how; }       // what is taken away meets the air
 inline float hash(int x, int y, int z) {
     uint32_t h = uint32_t(x)*374761393u+uint32_t(y)*668265263u+uint32_t(z)*2147483647u;
     h = (h^(h>>13))*1274126177u;
@@ -64,6 +76,19 @@ float plates(V p) {
 }
 
 float field(const Scene &c, const Tape &t, int group, V p, float *look);
+
+// How far a point of a drawing is from an outline, less than nothing inside. With half a thickness it is an open line that thick.
+// What lies on an axis is no edge of a thing turned round it.
+inline float drawn(const float *d, int n, float half, float x, float y, bool axis) {
+    float e = 1e18f; bool in = false; const bool open = half > 0;
+    for (int i = open ? 1 : 0, j = open ? 0 : n-1; i < n; j = i++) {
+        const float ax = d[2*i], ay = d[2*i+1], ex = d[2*j]-ax, ey = d[2*j+1]-ay, wx = x-ax, wy = y-ay;
+        if (!open && (ay > y) != (d[2*j+1] > y) && x < ex*(y-ay)/ey+ax) in = !in;
+        if (axis && !open && ax < 1e-5f && d[2*j] < 1e-5f) continue;
+        const float u = clamp1((wx*ex+wy*ey)/std::max(ex*ex+ey*ey, 1e-12f)), fx = wx-ex*u, fy = wy-ey*u; e = std::min(e, fx*fx+fy*fy);
+    }
+    e = sqrtf(e); return open ? e-half : in ? -e : e;
+}
 
 // Distance to a stroke's own shape. gain is how strong the stroke is at this point.
 inline float shape(const Scene &c, const Tape &t, const Use &use, V p, float &gain) {
@@ -160,6 +185,21 @@ inline float shape(const Scene &c, const Tape &t, const Use &use, V p, float &ga
         return sqrtf(best)-a[0];
     }
     case WRAP: return field(c, t, s.other, p, nullptr)-a[0];
+    case TURNED: return drawn(d, s.count, a[0], sqrtf(q.x*q.x+q.y*q.y), q.z, true);
+    case RAIL: {                                                         // stretches of 20: where one begins, its way, what is across at either end, the planes it is cut by, and whether it ends there
+        const float *o = d+20*s.count; const int n = int(a[1]); float best = 1e18f;
+        for (int i = use.from; i < use.to; ++i) {
+            const float *w = d+20*i; V e = q-V{w[0], w[1], w[2]}, l = {w[3], w[4], w[5]};
+            const V way = simd_normalize(l), cut = {w[12], w[13], w[14]}, next = {w[15], w[16], w[17]}; const float from = -simd_dot(e, cut), to = simd_dot(e-l, next), past = std::max(from, to), beside = simd_length(e-way*simd_dot(e, way))-a[2];
+            if (beside > best || (past > 0 && past > best)) continue;                // it cannot be nearer than either
+            const float a0 = -from/simd_dot(way, cut), a1 = -to/simd_dot(way, next);
+            const V s0 = {w[6], w[7], w[8]}, s1 = {w[9], w[10], w[11]}, side = simd_normalize(s0+(s1-s0)*(a0 <= 0 ? 0.f : a1 <= 0 ? 1.f : a0/(a0+a1))); const float x = simd_dot(e, side), y = simd_dot(e, simd_cross(side, way));
+            float v = drawn(o, n, a[0], x, y, false);
+            if (past > 0) v = sqrtf(past*past+std::max(v, 0.f)*std::max(v, 0.f)); else { if (w[18] > 0) v = std::max(v, from); if (w[19] > 0) v = std::max(v, to); }
+            best = std::min(best, v);
+        }
+        return best;
+    }
     default: return q.z;
     }
 }
@@ -175,18 +215,25 @@ inline void tinge(float *look, const float *to, float u) { for (int k = 0; k < 6
 float field(const Scene &c, const Tape &t, int group, V p, float *look) {
     float d = 1e3f, plain[6]; bool tinted = false; if (look) memcpy(plain, look, sizeof plain);      // plain: the look without any stroke's own
     for (const Use &use : t.of[group]) {
-        const ClayStroke &s = c.s[use.i]; float gain; float v = either(c, t, use, p, gain);
+        const ClayStroke &s = c.s[use.i]; float gain; float v = either(c, t, use, p, gain); const int by = how(s); const float melt = by ? 0 : s.blend;
         switch (s.mode) {
         case ADD:
             if (look && s.shape == WRAP && s.tint == 2) {                // a group sculpted alone brings its own colours
-                float own[6]; memcpy(own, s.look, sizeof own); field(c, t, s.other, p, own); tinge(look, own, s.blend > 0 ? clamp1(.5f+.5f*(d-v)/s.blend) : d > v); tinted = true;
+                float own[6]; memcpy(own, s.look, sizeof own); field(c, t, s.other, p, own); tinge(look, own, melt > 0 ? clamp1(.5f+.5f*(d-v)/melt) : d > v); tinted = true;
             } else
-            if (look && (s.tint || tinted)) { tinge(look, s.tint ? s.look : plain, s.blend > 0 ? clamp1(.5f+.5f*(d-v)/s.blend) : d > v); tinted = true; }
-            d = join(d, v, s.blend); break;
+            if (look && (s.tint || tinted)) { tinge(look, s.tint ? s.look : plain, melt > 0 ? clamp1(.5f+.5f*(d-v)/melt) : d > v); tinted = true; }
+            d = meet(d, v, s.blend, by); break;
         case CUT:
-            if (look && s.tint) { tinge(look, s.look, s.blend > 0 ? clamp1(.5f-.5f*(d+v)/s.blend) : -v > d); tinted = true; }
-            d = -join(-d, v, s.blend); break;
-        case KEEP: d = -join(-d, -v, s.blend); break;
+            if (look && s.tint) { tinge(look, s.look, melt > 0 ? clamp1(.5f-.5f*(d+v)/melt) : -v > d); tinted = true; }
+            d = -meet(-d, v, s.blend, turned(by)); break;
+        case KEEP: d = -meet(-d, -v, s.blend, turned(by)); break;
+        case HOLLOW:                                                     // all there is so far keeps only a wall
+            if (look && s.tint && d < -.5f*s.amount) { tinge(look, s.look, 1); tinted = true; }
+            if (t.sure && d < 0) {                                       // how far the inside of the wall is at least, from what is really there and how much that overstates
+                Tape plain = t; plain.sure = false; auto &g = plain.of[group]; g.resize(size_t(&use-t.of[group].data())); const float deep = field(c, plain, group, p, nullptr);
+                d = -deep > s.amount ? std::max(0.f, -d-s.amount) : std::max(d, (-deep-s.amount)/std::max(1.f, deep/d)); break;
+            }
+            d = std::max(d, -d-s.amount); break;
         case SWELL: {
             float x = std::max(v, 0.f)/s.width; if (x >= 1) break;
             d -= s.amount*gain*(s.sharp ? (1-x)*(1-x) : (1-x*x)*(1-x*x)); break;
@@ -222,12 +269,15 @@ void prune(const Scene &c, const Tape &from, Tape &to, int group, V p, float r, 
     const float near = r*SLACK; const auto &list = from.of[group]; auto &keep = to.of[group]; keep.clear();
     for (size_t k = list.size(); k--;) {
         Use use = list[k]; const ClayStroke &s = c.s[use.i]; float g; const float v = either(c, from, use, p, g), b = 1.25f*s.blend;
-        if (s.mode == ADD) { if (v-near >= out+b) continue; }
+        if (s.mode == HOLLOW) { in += s.amount; if (top) cell = std::min(cell, s.detail); keep.push_back(use); continue; }
+        if (how(s)) { if ((s.mode == KEEP ? -v : v)-near >= std::max(out, in)+b) continue; out += b; in += b; }      // what runs along an edge needs both sides of it
+        else if (s.mode == ADD) { if (v-near >= out+b) continue; }
         else if (s.mode == CUT) { if (v-near >= in+b) continue; }
         else if (s.mode == KEEP) { if (-v-near >= in+b) continue; }
         else if (v-near >= s.width) continue;
         if (s.shape == WRAP) prune(c, from, to, s.other, p, r, fabsf(s.a[0])+std::max(out, in)+b, fabsf(s.a[0])+std::max(out, in)+b, cell, top);
-        if (s.mode == ADD) out = std::max(out, std::min(out+b, v+near+s.blend));
+        if (how(s)) {}
+        else if (s.mode == ADD) out = std::max(out, std::min(out+b, v+near+s.blend));
         else if (s.mode == CUT) in = std::max(in, std::min(in+b, v+near+s.blend));
         else if (s.mode == KEEP) in = std::max(in, std::min(in+b, -v+near+s.blend));
         else if (s.mode != PAINT) { float e = fabsf(s.amount)*1.2f; out += e; in += e; }
@@ -243,6 +293,14 @@ void prune(const Scene &c, const Tape &from, Tape &to, int group, V p, float r, 
             for (int j = 0; j < n; ++j) if (low[j] <= best+2*near) { if (lo < 0) lo = j; hi = j+1; }
             if (use.to-use.from <= 512) use = {use.i, use.from+lo, use.from+hi};
         }
+        if (s.shape == RAIL && use.to-use.from > 1 && !paired(s)) {                    // only the stretches of a rail that can be the nearest ones
+            V q = {s.m[0]*p.x+s.m[1]*p.y+s.m[2]*p.z+s.m[3], s.m[4]*p.x+s.m[5]*p.y+s.m[6]*p.z+s.m[7], s.m[8]*p.x+s.m[9]*p.y+s.m[10]*p.z+s.m[11]}; int lo = use.to, hi = use.from;
+            for (int i = use.from; i < use.to; ++i) {
+                const float *w = c.data+s.start+20*i; const V e = q-V{w[0], w[1], w[2]}, l = {w[3], w[4], w[5]}, way = simd_normalize(l); const float past = std::max(-simd_dot(e, V{w[12], w[13], w[14]}), simd_dot(e-l, V{w[15], w[16], w[17]}));
+                if (std::max(past > 0 ? past : -1e9f, simd_length(e-way*simd_dot(e, way))-s.a[2]) <= v+2*near) { lo = std::min(lo, i); hi = i+1; }
+            }
+            if (lo < hi) use = {use.i, lo, hi};
+        }
         keep.push_back(use);
         // Edges that only paint need fine cells along the edge, everything else over its whole skin.
         if (top && (s.mode == PAINT ? fabsf(v) < near+s.width : s.mode == SWELL || s.mode == ROUGH ? true : fabsf(v) < near+s.blend)) cell = std::min(cell, s.detail);
@@ -254,13 +312,15 @@ template <class F> void each(size_t n, const F &fn) { dispatch_apply_f(n, DISPAT
 
 Tape whole(const Scene &c) {
     Tape t; t.of.resize(c.groups);
-    for (int i = 0; i < c.count; ++i) t.of[c.s[i].group].push_back({i, 0, c.s[i].shape == WEB ? c.s[i].count/std::max(2, int(c.s[i].a[1]))-1 : c.s[i].count-1});
+    for (int i = 0; i < c.count; ++i) t.of[c.s[i].group].push_back({i, 0, c.s[i].shape == WEB ? c.s[i].count/std::max(2, int(c.s[i].a[1]))-1 : c.s[i].count-(c.s[i].shape != RAIL)});
     return t;
 }
 
 struct Leaf { int level, x, y, z; Tape tape; std::vector<float> d; };
+// Whether what is made here has edges to keep: something turned, a rail, a wall or a stroke that says how it meets the rest.
+bool edged(const Scene &c, const Tape &t) { for (auto &g : t.of) for (const Use &u : g) { const ClayStroke &s = c.s[u.i]; if (how(s) || s.shape == TURNED || s.shape == RAIL || s.mode == HOLLOW) return true; } return false; }
 inline uint64_t key(int l, int x, int y, int z) { return uint64_t(l)<<60|uint64_t(x&0xfffff)<<40|uint64_t(y&0xfffff)<<20|uint64_t(z&0xfffff); }
-struct Piece { std::vector<float> p, n, look, d; std::vector<int> of; std::vector<uint32_t> id; };
+struct Piece { std::vector<float> p, n, look, d; std::vector<char> edge; std::vector<int> of; std::vector<uint32_t> id; };
 thread_local std::vector<Piece> mesh;        // of whoever asked, until ashen_clay_take fetches it. The loops of a call run elsewhere, so they go by `made`
 }
 
@@ -273,7 +333,8 @@ bool simple(int sign) {
 }
 
 extern "C" {
-// Mesh one group inside a box. cells[0] is the coarsest cell and cells[1] the finest. Returns vertex and corner counts.
+// Mesh one group inside a box. cells[0] is the coarsest cell and cells[1] the finest. sizes[0] says how many blocks there is room for.
+// Returns vertex and corner counts, or -1 for more blocks than that.
 void ashen_clay(const ClayStroke *strokes, int count, const float *data, int groups, int group, const float *base,
                 const float *box, const float *cells, int64_t *sizes) {
     Scene c = {strokes, count, data, groups}; const Tape all = whole(c);
@@ -310,6 +371,12 @@ void ashen_clay(const ClayStroke *strokes, int count, const float *data, int gro
                     }
                 }
             }
+            // A small rounding on a large thing gets fine cells where it bends, and the rest stays coarse.
+            float bends = 1e9f; for (auto &g : own[i].of) for (const Use &u : g) if (const ClayStroke &s = c.s[u.i]; s.mode <= KEEP && (s.shape == BLOCK || s.shape == TURNED || s.shape == RAIL)) bends = std::min(bends, s.a[6]);
+            if (std::max(bends, cells[1]) < h*.75f) for (int z = 0; z < B; ++z) for (int y = 0; y < B; ++y) for (int x = 0; x < B; ++x) {
+                const int k = x+C*(y+C*z); int in = 0; float sum = 0; for (int e = 0; e < 8; ++e) { const float v = b.d[k+(e&1)+C*(e>>1&1)+C*C*(e>>2)]; in += v < 0; sum += v; }
+                if (in && in < 8 && fabsf(sum/8-at(own[i], x+.5f, y+.5f, z+.5f)) > .03f*h) { what[i] = 2; b.d.clear(); return; }
+            }
             bool in = false, over = false; for (float v : b.d) (v < 0 ? in : over) = true;
             if (!in || !over) b.d.clear();
         });
@@ -319,6 +386,8 @@ void ashen_clay(const ClayStroke *strokes, int count, const float *data, int gro
             if (what[i] == 1) done.push_back({level, b.x, b.y, b.z, std::move(own[i]), std::move(b.d)});
             if (what[i] == 2) for (int k = 0; k < 8; ++k) next.push_back({level+1, 2*b.x+(k&1), 2*b.y+(k>>1&1), 2*b.z+(k>>2), own[i], {}});
         }
+        size_t full = 0; for (const Leaf &b : done) full += !b.d.empty();
+        if (int64_t(full+(done.size()+next.size())/8) > sizes[0]) { sizes[0] = -1; return; }      // what holds none of the surface weighs little
         now = std::move(next);
     }
     std::unordered_map<uint64_t, int> here; here.reserve(done.size()*2); for (size_t i = 0; i < done.size(); ++i) here[key(done[i].level, done[i].x, done[i].y, done[i].z)] = int(i);
@@ -326,7 +395,7 @@ void ashen_clay(const ClayStroke *strokes, int count, const float *data, int gro
     auto width = [&](const Leaf &b) { return cells[0]/(1<<b.level); };
     auto corner = [&](const Leaf &b, int x, int y, int z) { return lo+V{float(b.x*B+x), float(b.y*B+y), float(b.z*B+z)}*width(b); };
     // One point for a cell, slid from where its edges are cut onto the surface itself.
-    auto place = [&](const Leaf &b, Piece &out, V p) {
+    auto place = [&](const Leaf &b, Piece &out, V p, V at) {                  // at: the low corner of the cell
         const float h = width(b); V first = p; auto f = [&](V p) { return field(c, b.tape, group, p, nullptr); };
         auto slope = [&](V p, float e) { V g = {0, 0, 0}; static const V T[4] = {{1,1,1},{1,-1,-1},{-1,1,-1},{-1,-1,1}}; for (V t : T) g += t*f(p+t*e); return g/(4*e); };
         for (int r = 0; r < 2; ++r) {
@@ -334,10 +403,31 @@ void ashen_clay(const ClayStroke *strokes, int count, const float *data, int gro
             p -= g/l*std::min(.5f*h, std::max(-.5f*h, f(p)/l));
             V off = p-first; float e = simd_length(off); if (e > .87f*h) p = first+off*(.87f*h/e);
         }
-        V g = slope(p, h*.35f); g /= std::max(simd_length(g), 1e-9f);
+        bool on = false; const bool keen = edged(c, b.tape);
+        if (keen) {                                          // a point beside a sharp edge goes onto it, where the sheets on its sides meet, or the edge would be a saw
+            const V mid = at+.5f*h; float bend = -8*f(mid); for (int k = 0; k < 8; ++k) bend += f(at+V{float(k&1), float(k>>1&1), float(k>>2)}*h);
+            if (fabsf(bend) > .03f*h) {
+                float A[3][3] = {}, B[3] = {}; V sum = {0, 0, 0}, ways[27], spots[27]; float apart = 1; int n = 0;
+                for (int k = 0; k < 27; ++k) {
+                    V q = at+V{k%3*.5f, k/3%3*.5f, k/9*.5f}*h, g;
+                    for (int r = 0; r < 3; ++r) { g = slope(q, h*.04f); const float l = std::max(simd_length(g), .2f); q -= g/l*std::min(h, std::max(-h, f(q)/l)); }
+                    if (simd_reduce_max(simd_abs(q-mid)) > .52f*h || fabsf(f(q)) > .02f*h) continue;         // only what runs through this cell
+                    g = slope(q, h*.04f); const float l = simd_length(g); if (l < .5f) continue;
+                    ways[n] = g/l; spots[n] = q; sum += q; for (int i = 0; i < n; ++i) apart = std::min(apart, simd_dot(ways[i], ways[n])); ++n;
+                }
+                if (n > 2 && apart < .97f) {
+                    const V m = sum/float(n);
+                    for (int k = 0; k < n; ++k) { const V g = ways[k]; const float e = simd_dot(g, spots[k]-m); for (int i = 0; i < 3; ++i) { B[i] += g[i]*e; for (int j = 0; j < 3; ++j) A[i][j] += g[i]*g[j]; } }
+                    for (int i = 0; i < 3; ++i) A[i][i] += .01f*n;
+                    const V a = {A[0][0], A[1][0], A[2][0]}, b_ = {A[0][1], A[1][1], A[2][1]}, d = {A[0][2], A[1][2], A[2][2]}, w = {B[0], B[1], B[2]}; const float det = simd_dot(a, simd_cross(b_, d));
+                    if (fabsf(det) > 1e-9f) { const V to = m+V{simd_dot(w, simd_cross(b_, d)), simd_dot(a, simd_cross(w, d)), simd_dot(a, simd_cross(b_, w))}/det; if (simd_reduce_max(simd_abs(to-mid)) < .6f*h && fabsf(f(to)) < .1f*h) { p = to; on = apart < .95f; } }
+                }
+            }
+        }
+        V g = slope(p, h*(keen ? .04f : .35f)); g /= std::max(simd_length(g), 1e-9f);
         float look[6]; memcpy(look, skin, sizeof look); field(c, b.tape, group, p, look);
         for (int k = 0; k < 3; ++k) { out.p.push_back(p[k]); out.n.push_back(g[k]); }
-        out.look.insert(out.look.end(), look, look+6); return int(out.p.size()/3)-1;
+        out.look.insert(out.look.end(), look, look+6); out.edge.push_back(on); return int(out.p.size()/3)-1;
     };
     each(done.size(), [&](size_t i) {
         Leaf &b = done[i]; Piece &out = made[i]; const float h = width(b); std::vector<float> d = std::move(b.d); if (d.empty()) return;
@@ -348,7 +438,7 @@ void ashen_clay(const ClayStroke *strokes, int count, const float *data, int gro
             V m = {0, 0, 0}; int cuts = 0;
             for (int a = 0; a < 8; ++a) for (int e = 0; e < 3; ++e) { int w = a|1<<e; if (w == a || (q[a] < 0) == (q[w] < 0)) continue;
                 V v = {float(a&1), float(a>>1&1), float(a>>2)}; v[e] += q[a]/(q[a]-q[w]); m += v; ++cuts; }
-            out.of[x+B*(y+B*z)] = place(b, out, corner(b, x, y, z)+m/cuts*h);
+            out.of[x+B*(y+B*z)] = place(b, out, corner(b, x, y, z)+m/cuts*h, corner(b, x, y, z));
         }
         out.d = std::move(d);
     });
@@ -373,11 +463,12 @@ void ashen_clay(const ClayStroke *strokes, int count, const float *data, int gro
     };
     std::vector<std::vector<std::pair<Spot, V>>> bare(done.size());
     each(done.size(), [&](size_t i) { edges(i, [&](Spot *q, V at, bool) { for (int k = 0; k < 4; ++k) { const Piece &m = made[q[k].leaf]; if (m.of.empty() || m.of[q[k].cell] < 0) bare[i].push_back({q[k], at}); } }); });
-    for (auto &w : bare) for (auto &r : w) { Piece &m = made[r.first.leaf]; if (m.of.empty()) m.of.assign(B*B*B, -1); if (m.of[r.first.cell] < 0) m.of[r.first.cell] = place(done[r.first.leaf], m, r.second); }
+    for (auto &w : bare) for (auto &r : w) { Piece &m = made[r.first.leaf]; if (m.of.empty()) m.of.assign(B*B*B, -1); if (m.of[r.first.cell] < 0) { const int k = r.first.cell; const Leaf &b = done[r.first.leaf]; m.of[k] = place(b, m, r.second, corner(b, k%B, k/B%B, k/B/B)); } }
     std::vector<uint32_t> start(done.size()+1); for (size_t i = 0; i < done.size(); ++i) start[i+1] = start[i]+uint32_t(made[i].p.size()/3);
     each(done.size(), [&](size_t i) { Piece &out = made[i]; edges(i, [&](Spot *q, V, bool turn) {
-        uint32_t v[4]; V P[4]; for (int k = 0; k < 4; ++k) { const Spot s = q[turn && k&1 ? 4-k : k]; const Piece &m = made[s.leaf]; int j = m.of[s.cell]; v[k] = start[s.leaf]+j; P[k] = {m.p[3*j], m.p[3*j+1], m.p[3*j+2]}; }
-        bool other = simd_distance_squared(P[0], P[2]) > simd_distance_squared(P[1], P[3]);            // the shorter diagonal
+        uint32_t v[4]; V P[4]; bool on[4]; for (int k = 0; k < 4; ++k) { const Spot s = q[turn && k&1 ? 4-k : k]; const Piece &m = made[s.leaf]; int j = m.of[s.cell]; v[k] = start[s.leaf]+j; on[k] = m.edge[j]; P[k] = {m.p[3*j], m.p[3*j+1], m.p[3*j+2]}; }
+        bool other = simd_distance_squared(P[0], P[2]) > simd_distance_squared(P[1], P[3]);            // the shorter diagonal, or the one that runs along an edge
+        if ((on[0] && on[2]) != (on[1] && on[3])) other = on[1] && on[3];
         static const int T[2][6] = {{0,1,2,0,2,3}, {1,2,3,1,3,0}};
         for (int t = 0; t < 6; t += 3) { uint32_t a = v[T[other][t]], b = v[T[other][t+1]], c = v[T[other][t+2]]; if (a != b && b != c && a != c) { out.id.push_back(a); out.id.push_back(b); out.id.push_back(c); } }
     }); });

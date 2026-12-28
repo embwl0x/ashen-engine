@@ -2,14 +2,14 @@
 
 [Agent workflow](AGENTS.md) · [Shot reference](STUDIO.md) · [Characters](CHARACTERS.md)
 
-Use the local path to a drawing or photo. Mac and Linux OpenGL can build a place. Making a moving figure from pictures needs a Mac.
+Use the local path to a PNG, JPEG or WebP. Mac and Linux OpenGL can build a place. Building and drawing a figure from pictures needs a Mac.
 
 | The picture shows | It becomes | Try |
 | --- | --- | --- |
 | A whole scene | [A place](#a-whole-picture-as-a-place) the camera flies through, with the people in it alive | `./run.sh agent bring PICTURE --kind place` |
 | Many pictures, for one video | [A film](FILMS.md#make-a-video-from-a-folder-of-pictures) with up to 200 pictures | `./run.sh agent film FOLDER` |
 | One figure on a plain backdrop | A solid figure that walks, waves and dances, as described below | `./run.sh agent bring PICTURE` |
-| The same person from several sides | [One jointed figure](#a-person-from-several-pictures) and moves | `./run.sh agent bring FOLDER` |
+| The same person from several sides | [One jointed figure](#a-person-from-several-pictures) and moves | `./run.sh agent bring FOLDER --kind person` |
 
 For one picture, Ashen looks at the backdrop. Choose explicitly with `--kind place`, `person`, `animal` or `thing`. For a flat print or screen use [s.picture](STUDIO.md#letters-and-pictures).
 
@@ -48,23 +48,25 @@ Over MCP call `ashen_bring` with `{"picture":"fox"}`. The sheet comes back as an
 
 ## Correct a limb
 
-You only point. The engine measures how wide each limb is, what lies in front and what the hidden sides look like. Points are `[x, y]` in pixels of the picture, read off the ruler. Start where the limb joins the body and end at its tip.
+You only point. The engine measures how wide each limb is, what lies in front and what the hidden sides look like. Points are `[x, y]` in pixels of the working copy, read off the ruler. Its long side is at most 1,400 pixels. Start where the limb joins the body and end at its tip.
 
 ```bash
 ./run.sh agent bring fox --set '{"left_arm": [[420, 500], [480, 560], [486, 630], [478, 655]]}'
 ```
 
-Send only the parts that change. `null` removes a part, and a new name adds one, such as `tail`, `hat` or `bag`.
+Send only the parts that change. Keep `body`. `null` removes another part, and a new name adds one, such as `tail`, `hat` or `bag`.
 
 | Need | Send |
 | --- | --- |
 | Something worn or held | `{"hat": [[360, 180], [360, 120]]}`. It moves with the part under its first point. Add `"on": "right_arm"` to choose. |
 | A tail or cloak behind the body | `{"tail": {"behind": true, "points": [[300, 420], [380, 500]]}}` |
 | A flat thing such as an ear, a sign or a coat | `{"sign": {"flat": 0.2, "points": [[420, 180], [420, 260]]}}` |
-| A limb that comes out too thin or wide | A third number on its points, `[x, y, half_width]` |
+| A limb that comes out too thin or wide | A third number on its points, `[x, y, half_width]`. A fourth brings the point nearer in pixels. |
+| A hidden leg | `{"far_front_leg":{"like":"front_leg","shift":[14,-6],"near":-30}}` copies an earlier `front_leg`, shifts it in pixels and sets it farther back. |
+| A plain back | Give the part `"back":"#654321"`. |
 | Backdrop that was taken for the figure | `{"background": [[545, 530]]}` |
 
-Use `--kind person`, `animal` or `thing` when the first guess is wrong and `--height` for its size in metres. `right_arm` is the arm on the left side of the picture when the figure faces you.
+Use `--kind person`, `animal` or `thing` when the first guess is wrong. Changing kind starts the joints over. `--height` sets the size in metres, by default 1.7, 0.7 or 0.5 respectively. `right_arm` is the arm on the left side of the picture when the figure faces you.
 
 ## Use it in a scene
 
@@ -90,26 +92,26 @@ In Python use `s.bring("fox", (-1, 0, 0), do="wave")`.
 | `bow` | Bends forward and comes up again |
 | `walk`, `run` | Steps forward and covers ground. Feet stay where they land. An animal seen from the side goes on all fours. |
 | `hop`, `dance`, `sway` | Moves on the spot. [`bpm` keeps it in time with music](#in-time-with-music). |
-| `skate` | Glides on two legs, pushing off with one foot after the other, at `speed` metres a second. It leans into a `turn`. `speed` 0 stays on the spot, for a floor that moves by itself. |
+| `skate` | Glides on two legs, pushing off with one foot after the other, at `speed` from 0 to 12 metres a second. It leans into a `turn`. `speed` 0 stays on the spot, for a floor that moves by itself. |
 | `flap`, `fly` | Beats its wings, on the ground or up in the air |
-| `turn` | Turns by `by` degrees, from −1080 to 1080. Positive turns go counterclockwise from above. Ground already walked stays where it was. |
+| `turn` | Turns by `by` degrees, from −1080 to 1080. Positive turns go counterclockwise from above. Without `by`, it turns 360° by `to`, or 90° a second if both are absent. |
 
-Moves add up, so a figure can walk and wave. `from` and `to` are seconds. Without them a move lasts the whole shot.
+Moves add up, so a figure can walk and wave. In JSON `from` and `to` run from 0 to 60 seconds. Put `to` after `from`. Without either a move runs throughout the shot.
 
 ### In time with music
 
-Give `dance`, `sway`, `nod`, `hop`, `cheer` or `skate` a `bpm`, the beats a minute of the music, and `beat`, a second at which one of the beats falls. Without `beat` that is `from`.
+Give `dance`, `sway`, `nod`, `hop`, `cheer` or `skate` a `bpm`, from 20 to 300 beats a minute, and `beat`, a second at which one of the beats falls. Without `beat` that is `from`, or 0 if you omit both.
 
 ```json
 "do": [{"move": "dance", "bpm": 128, "beat": 0.42, "from": 0, "to": 8}, {"move": "sway", "bpm": 128, "beat": 0.42, "from": 7.6}]
 ```
 
-A dance goes down on every beat and a hop lands on every other one. A nod and a cheer go down on every other beat, and one sway from side to side and back takes four. So do two pushes on skates. Moves fade in and out over a third of a second, so let one begin a little before the other ends. A list of poses counts from the start of the shot: beat number n falls on `beat + n*60/bpm`.
+A dance goes down on every beat and a hop lands on every other one. A nod and a cheer go down on every other beat, and one sway from side to side and back takes four. So do two pushes on skates. Gestures fade in and out over up to 0.35 seconds, so let one begin a little before the other ends. A list of poses counts from the start of the shot: beat number n falls on `beat + n*60/bpm`.
 
 - `pose` turns single joints in degrees, as in `{"head": [0, 0, 20], "left_arm.1": [0, -30, 0]}`. `joints` in the last answer says how many each limb has. It can also [put a hand or a foot somewhere](SCULPTING.md#put-its-hands-and-feet-somewhere) and go through up to 40 poses.
-- `life` from 0 to 1 sets the breathing. 0 holds the figure still.
+- `life` from 0 to 1 sets the breathing and idle motion. At 0 the figure still follows `do` and `pose`.
 - Loose hair and a long coat on [a person from several pictures](#a-person-from-several-pictures) trail, swing and [feel the wind](SCULPTING.md#hair-and-clothes-that-move) by themselves.
-- `lit: true` lights the figure with the scene. By default it keeps the light in the picture.
+- `"lit":true` lights a single-picture figure with the scene. By default it keeps the picture’s light. A figure from several pictures always keeps it.
 - `inspect SCENE --at 1` returns joint positions, which a camera can follow.
 
 ## Pictures that work well
@@ -129,7 +131,7 @@ On Mac put views of one person in a folder without `film.json`. Name them by sid
 ./run.sh agent bring FOLDER --kind person
 ```
 
-Use 4 to 40 pictures, excluding redraws. Start with eight. Keep feet apart, arms out at 45 degrees and palms forward on a plain backdrop. Match the pose and clothing in every view. Add close views of the head from the front, halfway round and beside.
+Use 4 to 40 pictures, excluding redraws. Give each a different name before the extension. Start with eight. Keep feet apart, arms out at 45 degrees and palms forward on a plain backdrop. Match the pose and clothing in every view. Add close views of the head from the front, halfway round and beside.
 
 | Change | Add to the command |
 | --- | --- |
@@ -152,7 +154,7 @@ Name each picture by its side, in degrees.
 | `look-joy.jpg`, `look-closed.jpg`, `look-say-A.jpg` | The same close front view with that look on the face. See [looks of its own](#looks-of-its-own). |
 | `above-front-0.jpg`, `top.jpg` | From about 45 degrees above, or from straight above. They show the hair on top and what lies between two buns. |
 
-**Only one or two pictures?** Begin with those. The answer lists the sides that are missing under `pictures`, each with words for an image tool in `draw` and a file name in `save_as`. Give your image tool the words and your own pictures, save what it makes in the same folder and run `next`.
+**Only one to three pictures?** Give each a side first. The answer lists the sides that are missing under `pictures`, each with words for an image tool in `draw` and a file name in `save_as`. Give your image tool the words and your own pictures, save what it makes in the same folder and run `next`.
 
 **Already good?** `ready` is true once the figure can move. `better` then lists what would improve it most, in the same form: a picture that does not match the ones beside it, a side nobody has seen, close pictures of the head, a head halfway between two others, or a side view without arms. Add some and run the same line again.
 
@@ -235,7 +237,7 @@ Light falls differently on a figure from every side. A throat lies in the shadow
 
 ### Clean up hair and clothes
 
-Where many pictures meet, no two agree on every strand and seam. Once the figure has close pictures of the head, `better` begins with views to draw over. Ashen draws the figure from cameras of its own and saves each view. An image tool draws it again with clean hair and clothes, and Ashen puts the result back on the figure from the same camera.
+Where many pictures meet, no two agree on every strand and seam. Once the figure has close pictures of the head and the views agree, look in `better` for views to draw over. Ashen draws the figure from cameras of its own and saves each view. An image tool draws it again with clean hair and clothes, and Ashen puts the result back on the figure from the same camera.
 
 1. Open the picture in `over`. Give it to your image tool as the picture to edit, with the words in `draw` and the pictures they name.
 2. Compare the result with `over`. The figure has to stand at the same place in the same size. If it moved, draw it again.
@@ -261,7 +263,8 @@ If a pouch looks flat or swells the hip, mark its face in two or more pictures. 
 | --- | --- |
 | `seen` | The corners of its face in each picture, in pixels of the picture kept in `takes/figures/NAME/around`, clockwise from the top left as you look at it. Four corners make a box. More make any flat outline, with the same corners in the same order in every picture. |
 | `deep` | How thick it is in centimetres, 2.5 if you leave it out |
-| `faces` | The side it looks to in degrees, 0 to the front, 90 to their right and -90 to their left. Give it when the pictures disagree and it stands off the body. |
+| `round` | Rounding at the edges in centimetres, 0.5 by default |
+| `faces` | The side it looks to in degrees from −180 to 180, 0 to the front, 90 to their right and -90 to their left. Give it when the pictures disagree and it stands off the body. |
 | `on` | The name of a thing before it that it sits on, such as a flap on a pouch or a pouch on a holster |
 
 Mark it in every picture that shows its face, from the front half and from beside at least. The same name again changes a row, and `{"name": "pouch", "seen": null}` takes it away. It moves with the part of the body it hangs on.
@@ -290,26 +293,28 @@ On Linux OpenGL the first build needs `g++` or `clang++` with C++17. The Mac can
 | 2. Put these right | Lists what cannot be right, each with its own fix. Skipped when nothing is wrong. |
 | 3. Alive | Look at the place as it was taken, from the left, from the right and close. `next` films it. |
 
-All points are `[x, y]` in pixels of the picture, read off the ruler. Send only what changes.
+Read `[x, y]` off the ruler. A place keeps up to 3,000 pixels on the long side. Give a new thing an `outline` first. Send only what changes. `null` removes a thing.
 
 | Need | Send |
 | --- | --- |
-| The horizon or the end of the floor | `{"horizon": 560, "floor": [[0, 640], [1920, 640]]}`. Follow the corners of a room with more points. `far` is the distance to the backdrop in metres. |
+| The horizon or the end of the floor | `{"horizon": 560, "floor": [[0, 640], [1920, 640]]}`. Follow the corners of a room with more points. Mark `ceiling` the same way. `far` limits depth in metres, 60 by default. For a flat background without a floor give `backdrop` in metres. |
 | Something it missed | `{"chair": [[610, 600], [750, 600], [780, 720], [750, 850], [600, 850]]}`. Five points or more round it, and the engine finds the edge. |
-| A sign, a screen or a window | Its four corners. It stays flat and exactly as drawn. |
+| A sign, a screen or a window | Its four corners. It stays flat and exactly as drawn. Set `exact` to true for other flat outlines. |
 | A house, a wall or a car | `{"house": {"foot": [[50, 398], [195, 418], [500, 366]]}}`, a line along its base with a point at each corner |
-| How far something is | `{"moon": {"away": 80}}` in metres, for what does not touch the floor |
-| A piece that does not belong to it | `{"person_1": {"cut": [[[70, 430], [210, 520], [80, 680]]]}}` |
+| How far something is | `{"moon": {"away": 8}}` in metres, for what does not touch the floor. It stays in front of the wall and short of `far`. |
+| A piece to remove or restore | `{"person_1": {"cut": [[[70, 430], [210, 520], [80, 680]]]}}`. Use `add` to put a piece back. |
 | Something that glows | `{"lamp": {"halo": 14}}`, the pixels its light reaches |
-| Something held | `{"ball": {"on": "person_1"}}` |
+| Something held | `{"ball": {"on": "person_1", "ahead": 0.06}}` places it 6 cm nearer the camera. |
 | Water | `{"water": [[[0, 270], [800, 275], [800, 450], [0, 450]]]}`. It gets waves. |
 | A closer look before pointing | `--near person_1`, or `--near '[378, 325, 130]'` for a spot and its width |
 
-`does` says how a thing lives: `breathe`, `look`, `blink`, `float`, `sway`, `flutter` and `glow`. People breathe and look around by themselves. For `blink` send the two corners of each eye, as in `{"person_1": {"does": ["breathe", "look", "blink"], "eyes": [[[415, 346], [428, 349]], [[446, 341], [468, 334]]]}}`. For `flutter` outline what is loose with `loose`, such as hair or a coat.
+`does` says how a thing lives: `breathe`, `look`, `blink`, `float`, `sway`, `flutter` and `glow`. Use `none` to stop it. For `look` on a person you marked, give `"head":[x,y,radius]` in pixels. For `blink` send the two corners of each eye, as in `{"person_1": {"does": ["breathe", "look", "blink"], "eyes": [[[415, 346], [428, 349]], [[446, 341], [468, 334]]]}}`. For `flutter` outline what is loose with `loose`, such as hair or a coat.
+
+On Mac try `{"flow":{"strength":1,"speed":1,"long":1,"from":[400,270]}}` for light running along bright streaks. `from` is the source in pixels. Give `strength` and `speed` from 0 to 8 and `long` above 0 up to 8. `only` and `without` take lists of outlines. Use `{"flow":false}` to turn it off.
 
 Set `camera` to `push`, `pull`, `drift`, `orbit`, `rise`, `into` or `still`. Try `{"camera": {"move": "orbit", "look": "person_1", "seconds": 8}}`. Set `strength` from 0 to 5 and `close` from 0 to 1. Pick `wide`, `portrait` or `square` for `aspect`.
 
-In a scene a place is one object, and a [film](FILMS.md) takes its scene as a shot. `only` takes one name or a list of up to 24. The first stands at `position`. The others keep their places around it. `without` lists up to 24 to leave out. Give `blinks` up to 200 times in seconds or leave it out for natural blinks.
+In a scene a place is one object, and a [film](FILMS.md) takes its scene as a shot. `only` takes one name or a list of up to 24. The first stands at `position`. The others keep their places around it. Include `room` to keep the background and the original origin. `without` lists up to 24 to leave out. Give `blinks` up to 200 times in seconds or leave it out for natural blinks.
 
 ```json
 "city": {"shape": "place", "place": "citadel", "material": "floor"},
@@ -318,7 +323,7 @@ In a scene a place is one object, and a [film](FILMS.md) takes its scene as a sh
 
 In Python use `s.place("citadel")` or `s.place("citadel", (0, 40, 0), only="cathedral")`.
 
-Added objects can cast shadows on the floor and walls. [Lamps](STUDIO.md#lamps) light the picture too.
+On Mac added objects can cast shadows on the floor and walls. [Lamps](STUDIO.md#lamps) light the picture too. Linux keeps the picture’s own light.
 
 ```json
 "city": {"shape": "place", "place": "citadel", "material": "floor"},

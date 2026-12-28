@@ -22,7 +22,7 @@ Changing things needs the scene the film was made from. The app finds it by the 
 
 Opening another Ashen folder, or `./run.sh app` in it, shows what is made there. The app goes on drawing with its own engine, not the one in that folder. The one exception is a worktree of the Ashen you chose, listed in that Ashen’s own `.git`: what lies in it is drawn by its engine. **File › Watch Another Folder…** makes the engine in a folder the one the app works with. A card asks before the app first brings an Ashen outside `~/Ashen` up to date and uses it. After your yes it follows every update you choose. A git checkout only moves forward, and one with changes of its own stays as it is. When its disk is away, the card comes once it is back.
 
-The strip shows the takes of the folder you watch. What your agent makes in other worktrees of it waits behind **Other work**. ⌘R shows what is open in the Finder.
+The strip shows the takes of the folder you watch. While you are live, the app goes where your agent works, in that folder or in a worktree of it, and stays with one until it rests for a few seconds. What lies in the other worktrees waits behind **Other work**. Outside the editor, ⌘D compares a take with its neighbour. Press it again to return. ⌘L goes live. ⌘R shows what is open in the Finder.
 
 ## Bridge
 
@@ -90,7 +90,7 @@ Both shots rendered at 3840 × 2160 with 60 output frames per second. Each sampl
 
 | Shot | Playback | Frames | Samples per frame | Render and encode |
 | --- | ---: | ---: | ---: | ---: |
-| [Astra 6.3 · Tidal Engine](examples/astra_tidal_engine.py) (seven scenes with sound) | 17.5 s | 1,050 | 4 | 25.73 s |
+| [Astra 6.3 · Tidal Engine](examples/astra_tidal_engine.py) (five shots with sound) | 17.5 s | 1,050 | 4 | 25.73 s |
 | [Escapement](examples/escapement.py) (macro focus pull) | 3 s | 180 | 12 | 3.58 s |
 
 To reproduce the dial shot from the repository root, run `./run.sh shot examples/escapement.py render --size 4k --fps 60 --aperture 4 --subframes 12`.
@@ -140,7 +140,7 @@ The two 30 fps runs used identical time and subpixel samples and the same genera
 | --- | --- |
 | Launcher reports the wrong architecture or missing tools | Follow the [native Mac checks](ONBOARDING.md). If a GUI agent cannot find a command, compare its PATH with the shell where the command works. |
 | Setup did not finish | Read the reason above that line. Mostly it is the internet connection or disk space: the first setup needs about 450 MB. Then run the same command again. It keeps what is already downloaded. |
-| Packages are damaged, or a file is missing in `.venv-metal` | Run `./run.sh setup`. It checks the packages and makes them new if they do not open. Takes are not touched. Leave hash verification enabled. |
+| Packages are damaged, or a file is missing in `.venv-metal` | Run `./run.sh setup`. It checks the Python version and lock file and tries to open NumPy, SciPy and Pillow. If a check fails it replaces the environment. Takes are not touched. Leave hash verification enabled. |
 | `agent`, `halo` or `person` is unknown | Check the repository URL and branch. The current fork includes `mac/studio/quality.py` and `examples/person.json`. Restart the MCP process after updating its checkout. |
 | An update did not finish | Nothing of yours is lost. Read the reason, then run `./run.sh update` again or press **Try Again** in the app. If the computer stopped halfway, the next command in the folder finishes the update first. [What an update keeps](ONBOARDING.md#stay-up-to-date) |
 | An action rejects a flag | [Check the action’s arguments](STUDIO.md#which-arguments-go-where). A storyboard takes `--size`. Save `--codec` for a render. |
@@ -161,7 +161,7 @@ Ashen keeps the shaders it has built in `~/Library/Caches/Ashen/shaders`, up to 
 - [The crew](mac/studio/crew.py) spreads all work in Python over the free cores, and [once](mac/studio/once.py) makes a costly thing one time for all of them.
 - [Turns](mac/metal/Turns.h) lets every Ashen process on a Mac share the graphics chip with the screen. Each stretch of drawing holds one of six turns until the chip has finished it, and a process that ends gives its turns back.
 - [Agent commands](mac/studio/agent.py) share [quality settings](mac/studio/quality.py) and [render planning](mac/studio/render.py) with Python shots.
-- [Nature](mac/metal/Nature.metal) draws volumes, water and weather. [Fall](mac/metal/Fall.h) moves cloth. [Folds](mac/metal/Folds.metal) maps the creases a face makes.
+- [Nature](mac/metal/Nature.metal) draws volumes, water and weather. [Fall](mac/metal/Fall.h) moves cloth and [Contact](mac/metal/Contact.h) keeps its layers apart. [Folds](mac/metal/Folds.metal) maps the creases a face makes.
 - [Core shaders](mac/metal/Core.metal) handle direct and indirect light, reflections, grading and PQ conversion. [Core.mm](mac/metal/Core.mm) keeps meshes on the GPU, builds acceleration structures and runs MetalFX.
 - [Sound](mac/studio/sound.py) combines [instruments](mac/studio/orchestra.py), [effects](mac/studio/effects.py) and recordings, then exports a WAV or scores a movie.
 - [Video export](mac/metal/Encode.mm) accepts RGB8 or P010 frames from shots and PNG sequences from Bridge. AVFoundation can encode ProRes on the CPU. H.264 and HEVC need a hardware encoder.
