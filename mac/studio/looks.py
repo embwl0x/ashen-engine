@@ -7,7 +7,8 @@ leave over is taken from the picture itself. The word is the name of the picture
 import re
 
 import numpy as np
-from scipy.ndimage import gaussian_filter, gaussian_filter1d, map_coordinates, maximum_filter, median_filter, minimum_filter
+from scipy.ndimage import gaussian_filter, gaussian_filter1d, map_coordinates, maximum_filter, maximum_filter1d, median_filter, minimum_filter
+from scipy.interpolate import PchipInterpolator
 from scipy.optimize import lsq_linear
 from scipy.spatial import cKDTree
 
@@ -109,6 +110,28 @@ def seen_as(coat, drawn, size, crisp, at):
     return seen
 
 
+def across(worth, sway=.004):
+    """The line from side to side that is worth most: which row it goes through in each column."""
+    n = len(worth); best, back, k = worth[:, 0].copy(), [], np.arange(-2, 3)
+    for j in range(1, worth.shape[1]): to = np.stack([np.r_[np.full(max(q, 0), -9.), best[max(-q, 0):n-max(q, 0)], np.full(max(-q, 0), -9.)]-sway*q*q for q in k]); q = to.argmax(0); back.append(np.arange(n)-k[q]); best = to.max(0)+worth[:, j]
+    at = [int(best.argmax())]
+    for q in back[::-1]: at.append(int(np.clip(q[at[-1]], 0, n-1)))
+    return np.array(at[::-1])
+
+
+def floor(im, b, size):
+    """The lower teeth in an open mouth. They end where it gets dark above them, and a thin shadow lies where they go behind the lip: for dots across, where that shadow is, where the teeth end, and their colour. Empty where none show."""
+    q, l = part(b, "mouth"), part(b, "lips"); ends = l[np.argmin(l[:, 0])], l[np.argmax(l[:, 0])]; up, low = (np.array([ends[0], *k[np.argsort(k[:, 0])], ends[1]]) for k in (q[:3], q[3:])); x = np.arange(ends[0][0]+.25*size, ends[1][0]-.25*size, .04*size); none = np.zeros((0, 6))
+    if len(x) < 20 or np.median(q[3:, 1])-np.median(q[:3, 1]) < .15*size: return none
+    h = np.arange(-.6, .5, .01); n = len(h); base = PchipInterpolator(*low.T)(x); c = see(im, np.stack((np.tile(x, (n, 1)), base-h[:, None]*size), -1)); t = c.mean(-1); t = gaussian_filter(t, (1., 1.))/np.median(t[h < -.25]); ahead = lambda a, k: np.concatenate((a[k:], np.repeat(a[-1:], k, 0)))      # up from the lip
+    open_ = h[:, None] < .8*(base-np.interp(x, *up.T))/size; top = across(np.where(open_, np.clip(t-ahead(t, 6), 0, .5), 0)*np.exp(-(h/.3)**2)[:, None])
+    most = lambda a: maximum_filter1d(a, 17, axis=0, origin=-8, mode="nearest"); over = np.minimum(most(t), np.where(np.arange(n)[:, None] < top, 9., 0)); dip = np.minimum(over, most(t[::-1])[::-1])-t; deep = top-np.arange(n)[:, None]; dip = np.where((deep > 5) & (deep < 42), np.clip(dip, 0, .25), 0); at = across(dip)
+    has = dip[at, np.arange(len(x))]; mid = np.abs(x-q[:, 0].mean()) < .8*size
+    if np.median(has[mid]) < .015: return none
+    at, top = (gaussian_filter1d(median_filter(k.astype(float), 7), 1.) for k in (at, top)); j = np.flatnonzero(gaussian_filter1d((has > .01).astype(float), 3) > .5); y = lambda k: base-(h[0]+.01*k)*size
+    return np.c_[x, y(at), y(top+3), see(c.transpose(1, 0, 2), np.stack(((at+top)/2+.5, np.arange(len(x))+.5), 1))][j]
+
+
 def edges(im, b, size):
     """Where the lips of a picture end towards an open mouth, at each of the six marks inside it. Nothing where they touch."""
     k = np.flatnonzero(eyes_part("mouth")); b = np.asarray(b, float); out = np.full((6, 2), np.nan); up, low = (q[np.argsort(b[q, 0])] for q in (k[:3], k[3:])); grey = gaussian_filter(np.log(im[..., :3].mean(2)+.02), .02*size); t = np.linspace(-.34, .34, 137)
@@ -116,6 +139,8 @@ def edges(im, b, size):
     for q, way in ((up, 1), (low, -1)):
         tone = np.stack([see(grey[..., None], b[i]+np.outer(t*size*way, [0, 1]))[:, 0] for i in q]); g = np.gradient(tone, axis=1); g = np.abs(g) if way > 0 else np.maximum(-g, 0); g = g/g.max(1, keepdims=True)*np.exp(-(t/.3)**2)      # below a mouth is always dark at the lip, above there may be teeth, and the lip ends in the shadow before them
         both = t[gaussian_filter1d(g, 6, axis=1).sum(0).argmax()]; at = (g*np.exp(-((t-both)/.07)**2)).argmax(1); at = [j-int(np.argmax(np.r_[np.diff(v[max(0, j-20):j+1])[::-1] <= 0, True])) for v, j in zip(tone, at)] if way > 0 else at; t_ = t[at]; out[q-k[0]] = b[q]+np.outer(t_*size*way, [0, 1])      # the marks of one lip are off alike
+    teeth = floor(im, b, size); near = [i for i in low if len(teeth) and np.abs(teeth[:, 0]-b[i, 0]).min() < .3*size]
+    if near: out[np.array(near)-k[0], 1] = np.interp(b[near, 0], teeth[:, 0], teeth[:, 1])      # before teeth it ends in the shadow on them
     return out
 
 
@@ -180,6 +205,16 @@ def row(im, b, view, deep, light_):
     at = gaussian_filter1d(median_filter(at, 5), 1.); none = at-top < .12*size; c_ = len(x)//2; at = np.where(np.r_[np.maximum.accumulate(none[:c_][::-1])[::-1], np.maximum.accumulate(none[c_:])], top-.1*size, at); solid = smooth(.03, -.03, (y-at)/size)*smooth(0, .15, np.minimum(x-lo, hi-x)/size)
     a, d = view.line(px.reshape(-1, 2)); z = np.tile(np.interp(x, *deep), (len(y), 1)).ravel(); p = a+d*((z-(a-view.mid) @ view.turn[1])/(view.turn[1] @ d.mean(0)))[:, None]; n, m = y.shape; k = (np.arange(n-1)[:, None]*m+np.arange(m-1)).ravel(); f = np.concatenate((np.stack((k, k+m, k+m+1), 1), np.stack((k, k+m+1, k+1), 1))); f = f[solid.ravel()[f].max(1) > 0]
     tint = see(light_(im), np.stack((px[..., 0], np.maximum(np.minimum(y, at-.03*size), top+.07*size)), -1))*(.35+.65*smooth(-.6, 0, h))[..., None]; return p, f, tint.reshape(-1, 3), solid.ravel(), smooth(0, -.2, h).ravel()
+
+
+def sill(im, e, view, deep, light_):
+    """The lower teeth as a picture shows them, as a fine skin of their own that goes on down behind the lip. `e` is where they show there (`floor`) and `deep` how far away they are at dots across.
+    Gives the places, the triangles, the colours, how solid it is, which ends where the teeth do, how much of each place is behind the lip, and which dot across each belongs to."""
+    size = float(np.exp(view.v[3])); x = np.arange(e[0, 0], e[-1, 0], .02*size); lip, top = (gaussian_filter1d(np.interp(x, e[:, 0], e[:, i]), 4) for i in (1, 2)); y = top+np.arange(-.12, .7, .02)[:, None]*size; tall = lip-top
+    c = gaussian_filter(see(im, np.stack((np.tile(x, (len(y), 1)), y), -1)).mean(-1), (.7, 1)); white = np.where((y > top) & (y < top+.8*tall), c, 0).max(0); dark = np.where(y < top+.3*tall, c, 9).min(0); up = np.arange(len(y))[:, None]; from_ = np.argmax(y > top+.5*tall, 0); at = np.take_along_axis(y, np.where((c < (white+dark)/2) & (up <= from_), up, 0).max(0)[None], 0)[0]
+    at = np.clip(gaussian_filter1d(median_filter(at, 5), 1.), top-.1*size, top+.5*tall); solid = smooth(-.03, .03, (y-at)/size)*smooth(0, .15, np.minimum(x-x[0], x[-1]-x)/size); px = np.stack((np.tile(x, (len(y), 1)), y), -1)
+    a, d = view.line(px.reshape(-1, 2)); z = np.tile(np.interp(x, *deep), (len(y), 1)).ravel(); p = a+d*((z-(a-view.mid) @ view.turn[1])/(view.turn[1] @ d.mean(0)))[:, None]; n, m = y.shape; k = (np.arange(n-1)[:, None]*m+np.arange(m-1)).ravel(); f = np.concatenate((np.stack((k, k+m, k+m+1), 1), np.stack((k, k+m+1, k+1), 1))); f = f[solid.ravel()[f].max(1) > 0]
+    tint = see(light_(im), np.stack((px[..., 0], np.clip(y, at+.03*size, np.maximum(top+.7*tall, at+.03*size))), -1)); return p, f, tint.reshape(-1, 3), solid.ravel(), smooth(0, .15, (y-lip)/size).ravel(), np.tile(np.arange(m), n)
 
 
 def lashed(im, e, size):
