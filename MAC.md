@@ -22,7 +22,7 @@ Changing things needs the scene the film was made from. The app finds it by the 
 
 Opening another Ashen folder, or `./run.sh app` in it, shows what is made there. The app goes on drawing with its own engine, not the one in that folder. The one exception is a worktree of the Ashen you chose, listed in that Ashen’s own `.git`: what lies in it is drawn by its engine. **File › Watch Another Folder…** makes the engine in a folder the one the app works with. A card asks before the app first brings an Ashen outside `~/Ashen` up to date and uses it. After your yes it follows every update you choose. A git checkout only moves forward, and one with changes of its own stays as it is. When its disk is away, the card comes once it is back.
 
-The strip shows the takes of the folder you watch. What your agent makes in other worktrees of it waits behind **Other work**. Outside the editor, ⌘D compares a take with its neighbour. Press it again to return. ⌘L goes live. ⌘R shows what is open in the Finder.
+The strip shows the takes of the folder you watch. While you are live, the app goes where your agent works, in that folder or in a worktree of it, and stays with one until it rests for a few seconds. What lies in the other worktrees waits behind **Other work**. Outside the editor, ⌘D compares a take with its neighbour. Press it again to return. ⌘L goes live. ⌘R shows what is open in the Finder.
 
 ## Bridge
 
