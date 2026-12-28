@@ -405,7 +405,7 @@ class Out:
 
         def moments(t):
             """Times as a file holds them, each one once, and everything as it is then."""
-            t = np.minimum(np.unique(np.asarray(t, "f4")).astype(float), long); now = [pose(data, float(q)) for q in t]
+            t = np.unique(np.minimum(np.asarray(t, "f4").astype(float), long)); now = [pose(data, float(q)) for q in t]
             for q, p in zip(t, now):
                 dynamics.apply_drops(shot.drops, p, float(q))
                 if shot.flights:
@@ -413,7 +413,7 @@ class Out:
                     p["views"] = {v: shot.view_at(p, q, view=v) for v in p.get("views", {})}
             return t, now
         keys = [t for row in data.get("tracks", {}).values() for t, _ in row]
-        keys += [float(hit["at"]) for drop in shot.drops.values() for hit in drop.hits]      # where a fall turns round
+        keys += [float(hit["at"]) for drop in shot.drops.values() for hit in drop.hits if hit["at"] < long]      # where a fall turns round
         if shot.flights:
             keys.extend(cut["at"] for cut in data.get("cuts", ()))
             for view in (data["camera"], *data.get("views", {}).values()): keys.extend(view.get("fly", {}).get("at", ()))
@@ -778,9 +778,9 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
                     try: glb.write(stage, bridge); song and song != bridge.with_suffix(".wav") and song.replace(bridge.with_suffix(".wav")); blender.turn(bridge, new, sky)
                     finally: bridge.unlink(missing_ok=True)
                 size = new.stat().st_size
-            every = [(new, "."+format), *([(sky, ".hdr")] if sky else []), *([(song, ".wav")] if song else [])]; free = lambda p: not os.path.lexists(p) or made.get(p.name) == [mine, stamp(p)] or p.suffix != "."+format and (made.get(p.name) or [0, 0])[1] == stamp(p) and p.read_bytes() == next(q for q, e in every if e == p.suffix).read_bytes()
+            every = [(new, "."+format), *([(sky, ".hdr")] if sky else []), *([(song, ".wav")] if song else [])]; whose = lambda end: f"{mine} {sound}" if end == ".wav" else mine; free = lambda p: not os.path.lexists(p) or made.get(p.name) == [whose(p.suffix), stamp(p)] or p.suffix != "."+format and (made.get(p.name) or [0, 0])[1] == stamp(p) and p.read_bytes() == next(q for q, e in every if e == p.suffix).read_bytes()
             stem = next(q for q in (f"{base}{f'-{k}' if k > 1 else ''}" for k in count(1)) if all(free(HOME/(q+e)) for _, e in every))      # looked for once it is written, as somebody may have saved theirs meanwhile
-            left = {stem+e: [mine, stamp(q)] for q, e in every}; [os.replace(q, HOME/(stem+e)) for q, e in every]; file, heaven, tune = (HOME/(stem+e) for e in ("."+format, ".hdr", ".wav"))
+            left = {stem+e: [whose(e), stamp(q)] for q, e in every}; [os.replace(q, HOME/(stem+e)) for q, e in every]; file, heaven, tune = (HOME/(stem+e) for e in ("."+format, ".hdr", ".wav"))
         finally: [q.unlink(missing_ok=True) for q in (new, new.with_suffix(".hdr"), new.with_suffix(".wav"))]
         put(HOME/".made.json", json.dumps({**{k: v for k, v in made.items() if (HOME/k).exists()}, **left}))
     same = {**({"kind": kind} if kind else {}), **({"move": move} if move else {})}; other = next(f for f in FORMATS if f != format); lighter = stage.triangles < out.whole*.98

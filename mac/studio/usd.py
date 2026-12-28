@@ -211,7 +211,7 @@ def write(stage, path, clip=None, say=lambda text: None):
             if base is not None: t = shown("diffuseColor", "color3f", base, "rgb", color, color=True)
             else: s.set("inputs:diffuseColor", "color3f", color[:3], **through(k, "color", None)[1])
             if q.shine is not None and max(q.glow) > 0: shown("emissiveColor", "color3f", q.shine, "rgb", (*q.glow, 1), color=True)
-            elif max(q.glow) > 0: s.set("inputs:emissiveColor", "color3f", q.glow, **through(k, "glow", None)[1])
+            elif max(q.glow) > 0 or through(k, "glow", None)[1]: s.set("inputs:emissiveColor", "color3f", q.glow, **through(k, "glow", None)[1])
         if q.veil:
             clear = q.base is not None and q.base.shape[2] == 4 and q.base[..., 3].min() < 255
             if clear and not q.unlit and color[3] == 1: t.set("outputs:a", "float"); s.set("inputs:opacity", "float", to=t.path+".outputs:a")

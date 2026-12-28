@@ -10,7 +10,7 @@ import shlex
 from . import blender, glb, home, into, taught
 from .found import Broken
 from .schema import Problem
-from .shared import slug
+from .shared import local, slug
 
 
 def bring(what, kind=None, change=None, height=None, way="cli", backend=None):
@@ -36,7 +36,10 @@ def bring(what, kind=None, change=None, height=None, way="cli", backend=None):
     world = home.worlds(stage)
     if home.ours(stage) and kind != "model" or kind == "scene" or world and not stage.triangles: return home.advance(path, stage, way, backend)
     if not stage.triangles: raise Problem("file", "There is nothing to see in this file: it has no surfaces")
-    file = home.CAME/sha256(str(path.resolve()).encode()).hexdigest()[:10]/f"{slug(path.stem, 'model')}.glb"; file.parent.mkdir(parents=True, exist_ok=True); glb.write(stage, file); out = models.advance(str(file), change, height, way)
+    new = home.CAME/f".{os.urandom(6).hex()}.new"; local(home.CAME).mkdir(parents=True, exist_ok=True)
+    try: glb.write(stage, new); file = home.keep(home.CAME/sha256(str(path.resolve()).encode()).hexdigest()[:10], slug(path.stem, "model"), ".glb", new.read_bytes())
+    finally: new.unlink(missing_ok=True)
+    out = models.advance(str(file), change, height, way)
     if stage.notes: out["notes"] = [*out.get("notes", ()), *stage.notes][:12]
     return {**out, "world": again(kind="scene")} if world or sum(n.mesh is not None for n in stage.nodes) > 1 else out
 
