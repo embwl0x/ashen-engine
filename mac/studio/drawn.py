@@ -582,7 +582,11 @@ class Drawn:
         """Everything that goes by a name, under its node. `chain` is where that node is over time. Of a thing in many places in a group only one is laid."""
         parts = [q for q in self.things.get(key, ()) if q.o is not None and not getattr(q.o, "light", False)]; back = np.linalg.inv(chain); fixed, whole = [], 0
         if count > 1: most = Counter(); [most.update({q.series: 1}) for q in parts if not q.piece]; parts = [q for q in parts if (q.id//max(1, most[q.series]//count)) % count == which]
-        far = float(max((np.abs(q.W[:, :, 3]).max() for q in parts), default=1))
+        far = float(max((np.abs(q.W[:, :, 3]).max() for q in parts), default=1)); say = self.out.say
+        if any(getattr(q.o, "light", False) for q in self.things.get(key, ())): say(f"The beams and streaks of light of {key} are Ashen's own. They stay here.")
+        if any((q.soft or q.form[1]) and not self.walks(q) for q in parts): say(f"Far off, where nobody sees a leg, the people of {key} go their way without moving their legs.")
+        if any(q.row[30] == -20 and getattr(q.o.mesh, "surface", None) is not None and (np.round(np.asarray(q.o.mesh.surface)[:, 5]*128).astype(int) % 16 == 11).any() for q in {id(q.o.mesh): q for q in parts}.values()): say(f"The traffic lights of {key} keep the color they start with.")
+        if any(np.any(o.records[:, 32:34]) for o in self.under.get(key, ())): say(f"The wind in the plants of {key} is Ashen's own. They stand still there.")
         for q in parts: q.L = back[q.k] @ square(q.W); q.still = len(q.k) == len(self.f) and np.abs(q.L-q.L[0]).max(0)[:, :3].max() < 1e-4 and np.abs(q.L-q.L[0])[:, :, 3].max() < 2e-6*far+1e-5
         for group in self.groups(parts):
             legs = [q for q in group if self.walks(q)]; rest = [q for q in group if not self.walks(q)]
