@@ -513,7 +513,10 @@ class Foreman(threading.Thread):
             with self.table.news:
                 # A helper for a posted CPU list need not open a renderer too.
                 if self.table.sequence and h.seat is not None and not h.drew:
-                    if self.table.load >= .97: continue
+                    # Moving an existing CPU helper onto the GPU interrupts the
+                    # same measurement as hiring a new frame renderer.
+                    if self.table.load >= .97 or self.going: continue
+                    if self.went and self.full() is None: continue
                     # Only serialize first frames under the same GPU pressure
                     # that would hold back hiring. CPU-heavy openings can overlap.
                     if self.job.gpu_bound() and any(q is not h and q.owes and not q.drew for q in self.crew): continue
