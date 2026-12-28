@@ -4596,6 +4596,8 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
 #endif
                             ) {
+// Other leaves had their holes cut with their depth. Two different leaves on one and the same spot can still fill each other's
+// here. But a discard in this shader, even one that never happens, lights whole woods otherwise and slows them.
 #if ASHEN_GROW && (ASHEN_VEILED || ASHEN_SHINING)
     if (in.finish.z < .19f && cutLeaf(in.finish,fwidth(in.finish.xy)) <= 0.f) discard_fragment();
 #endif
