@@ -624,6 +624,26 @@ class ImportedModels(unittest.TestCase):
             self.assertEqual(upload.call_count, 1)
             self.assertEqual(r.ctx.error, "GL_NO_ERROR")
 
+    def test_smaller_copies_keep_dark_tones(self):
+        """The copies NVIDIA makes of an sRGB picture turned 4 of 255 into 2, then into 0."""
+        from ashen_core import Renderer
+        w = 13                                        # odd on the way down as well
+        pixels = np.repeat(np.repeat(np.arange(24, dtype="u1"), w)[None, :, None], 50, 0).repeat(4, 2)
+        light = lambda c: np.where(c <= .04045, c/12.92, ((c+.055)/1.055)**2.4)
+        with Renderer(64, 36, 128, 1) as r:
+            texture = r._picture(pixels, True, (10497, 10497, 9987, 9729))
+            self.assertEqual(texture.filter, (9987, 9729))
+            x, y = texture.size
+            for level in range(max(x, y).bit_length()):
+                copy = np.frombuffer(texture.read(level=level, alignment=1), "u1").reshape(y, x, 4)
+                if level < 3:                         # a column still holds one tone in its middle
+                    middle = ((np.arange(24)+.5)*x/24).astype(int)
+                    np.testing.assert_array_equal(copy[:, middle, 0], np.broadcast_to(np.arange(24), (y, 24)))
+                np.testing.assert_allclose(light(copy[..., :3]/255).mean(), light(pixels[..., :3]/255).mean(), atol=light(1/255))
+                x, y = max(1, x//2), max(1, y//2)
+            texture.release()
+            self.assertEqual(r.ctx.error, "GL_NO_ERROR")
+
     def test_gltf_nearest_keeps_pixel_edges(self):
         from ashen_core import Renderer
         from studio import models
