@@ -999,7 +999,7 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
             value = args["scene"]
             if value == "-":
                 args["scene"] = decode(sys.stdin.buffer.read(LIMIT+1))
-            elif value.endswith(".json") and action not in ("export","link","film","watch"):
+            elif value.endswith(".json") and action not in ("bring","export","link","film","watch"):
                 args["scene"], called = decode(Path(value).read_bytes()), Path(value).stem
         if not script and action=="bring" and "scene" in args:
             args["picture"] = args.pop("scene")

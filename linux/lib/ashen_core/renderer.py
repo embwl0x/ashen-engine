@@ -1541,7 +1541,7 @@ class Renderer:
             jitter = 2 * np.asarray(offset) / self._size
             # Named subjects and Python focus points can move during the
             # shutter. An explicit diameter (including zero) overrides them.
-            aperture = self._aperture if self._aperture is not None else getattr(scene, "aperture_mm", 0)
+            aperture = 0 if getattr(scene, "all_sharp", False) else self._aperture if self._aperture is not None else getattr(scene, "aperture_mm", 0)
             focus = self._focus or getattr(scene, "focus_m", None)
             self._device.update(aperture_mm=aperture, focus_m=focus if aperture and focus else "target")
             if aperture:

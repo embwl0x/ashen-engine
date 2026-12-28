@@ -859,10 +859,15 @@ class Renderer:
             geometry = self._prepare(self._framed(scene,camera,plane),True)
         else:
             geometry = self._pair(scene,end,camera,view,True,plane,motion=True)
-        lens = self._aperture if self._aperture is not None else getattr(scene,"aperture_mm",0)
+        lens = self._opening(scene)
         focus = self._focus or getattr(scene,"focus_m",None) or np.linalg.norm(np.subtract(camera.target,camera.eye))
         travel = np.vstack((view.matrix(self.width/self.height).T, (span,end.surface_time,.0005*lens,focus), path))
         self._sample(scene,camera,True,slot,scene.surface_time,geometry,travel=travel,shown=plane)
+
+    def _opening(self, scene):
+        """A scene can open its own lens, or have a view with all of it sharp."""
+        if getattr(scene, "all_sharp", False): return 0
+        return getattr(scene, "aperture_mm", 0) if self._aperture is None else self._aperture
 
     def sweep(self, opening, closing, frame_time, *, within=1, shadows=True):
         """Start a frame from the two poses at either end of its exposure.
@@ -1001,7 +1006,7 @@ class Renderer:
             else:
                 offset = self._offsets[i]
             jitter = 2*np.asarray(offset)/self._internal
-            aperture = getattr(scene, "aperture_mm", 0) if self._aperture is None else self._aperture      # a scene can open its own lens
+            aperture = self._opening(scene)
             if aperture and travel is None:
                 # Off-axis thin lens. Translate the pupil and counter-shift
                 # projection so all rays agree on the chosen focal plane.
