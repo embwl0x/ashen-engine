@@ -475,9 +475,32 @@ class Out:
         stage.cuts = [(0., cameras["camera"]), *((c["at"], cameras[c["view"]]) for c in data["cuts"])] if data.get("cuts") else []
         self.lights(shot, top, clip, now, f); self.tinted(data, clip, now, f); clip.tracks and stage.clips.append(clip); self.fit and self.fit(stage); home.mark(self, top, shot)
 
+    def script(self, shot, name):
+        """All that a Python shot draws, as it moves, and what it is seen with. Its calls are a program, so nothing of it goes back."""
+        from .drawn import Drawn
+        shot.piece_detail = 1080; shot.find_cuts(); stage = self.stage;      # what breaks falls into the pieces a film shows
+        long = float(shot.data["duration"]); top = stage.add(name); clip = Clip(name, long, loop=False); drawn = Drawn(self, shot, clip); f = drawn.f
+        for key in dict.fromkeys((*drawn.things, *drawn.under)):
+            parts = [q for q in drawn.things.get(key, ()) if q.o is not None]; chain = np.tile(np.eye(4), (len(f), 1, 1)); node = stage.add(key, top)
+            if len(parts) == 1 and len(parts[0].k) == len(f) and key not in drawn.under:      # one thing in one piece carries its own way
+                at, R, size = apart(parts[0].W); chain[:, :3, :3] = R*size[:, None]; chain[:, :3, 3] = at
+                if np.abs(chain[:, :3]-parts[0].W).max() < 1e-4 and np.abs(size).min() > 1e-4: drawn.moves(node, at, R, size)
+                else: chain = np.tile(np.eye(4), (len(f), 1, 1))
+            self.whole += drawn.lay(key, node, chain)
+        views = drawn.reel.views; times = drawn.reel.times; wide = {"wide": 16/9, "square": 1., "portrait": 9/16}[shot.data.get("aspect", "wide")]; stage.cuts = []
+        for k, lo in enumerate([0., *(c["at"] for c in shot.data.get("cuts", ()))]):      # a camera for every cut
+            hi = shot.interval(lo)[2]; t = np.unique(np.r_[lo, times[(times > lo) & (times < hi)], hi].astype("f4")); here = [shot.frame(float(np.clip(q, lo, hi)), still=True)[1] if i in (0, len(t)-1) else views[np.abs(times-q).argmin()] for i, q in enumerate(t)]
+            eye, at, roll, fov = (np.array([getattr(v, w, 0) for v in here], float) for w in ("eye", "target", "roll", "fov")); move, turn, fov = eye @ TURN.T, home.lens(eye, at, roll), np.radians(fov)
+            node = stage.add(f"camera_{k+1}" if k else "camera", top, move=tuple(move[0]), turn=tuple(turn[0]), eye={"fov": float(fov[0]), "aspect": wide}); track(clip, node, t, stage.nodes[node], move, turn); stage.cuts.append((float(lo), node))
+            if np.ptp(fov) > 1e-4: clip.tracks.append((node, "fov", t, fov.astype("f4")))
+        if len(stage.cuts) < 2: stage.cuts = []
+        self.lights(shot, top, clip, None, f); clip.tracks and stage.clips.append(clip); self.fit and self.fit(stage)
+        self.say("A Python shot goes one way: what is changed elsewhere does not come back into the program.")
+        if shot.source is not None: self.say("What the shot says in the language of the chip about its sky, how things move, the light on them and the finished picture stays here. Only what its MATERIAL paints comes along, as it is at the start.")
+
     def lights(self, shot, top, clip, now, f):
-        """The lamps and the sun, each shining as it does here, and the sky all round."""
-        stage, data = self.stage, shot.data; changes = any(k.startswith(("light.", "world.")) for k in data.get("tracks", {})); some = np.arange(len(now)) if len(now) < 3 or not changes else np.unique(np.linspace(0, len(now)-1, min(len(now), int(4*f[-1])+2)).astype(int)); scenes = [shot.frame(float(f[i]), still=True)[0] for i in (some if changes else some[:1])]
+        """The lamps and the sun, each shining as it does here, and the sky all round. A Python shot has no `now`, so what it draws says it."""
+        stage, data = self.stage, shot.data; changes = now is None or any(k.startswith(("light.", "world.")) for k in data.get("tracks", {})); now = now or [{}]*len(f); some = np.arange(len(now)) if len(now) < 3 or not changes else np.unique(np.linspace(0, len(now)-1, min(len(now), int(4*f[-1])+2)).astype(int)); scenes = [shot.frame(float(f[i]), still=True)[0] for i in (some if changes else some[:1])]
 
         def shines(name, kind, at, way, ink, power, **more):
             ink, power, at, way = (np.asarray(v, float) for v in (ink, power, at, way)); most = np.maximum(ink.max(1), 1e-9); hue, power = ink/most[:, None], power*most; turn = home.lens(-unit(way), np.zeros_like(way)); move = at @ TURN.T
@@ -488,12 +511,22 @@ class Out:
             q = [p["lamps"][key] for p in now]; at, way = home.beam(q)
             shines("lamp_"+key, "spot" if "aim" in q[0] else "point", at, way, [Material(v.get("color", "#ffd2a0")).linear_rgb() for v in q], [LAMP*v.get("power", 1) for v in q], radius=float(q[0].get("radius", .03)), **({"spread": float(q[0].get("spread", 60))} if "aim" in q[0] else {}))
             if "to" in q[0]: self.say(f"The tube {key} shines from its middle there.")
+        if not data.get("lamps") and (rows := [np.array(getattr(s, "lamps", ()), float).reshape(-1, 4, 4) for s in scenes]) and (n := max(map(len, rows))):
+            full = np.zeros((len(rows), n, 4, 4)); there = np.zeros((len(rows), n), bool)
+            for i, r in enumerate(rows): full[i, :len(r)], there[i, :len(r)] = r, True
+            most = full[:, :, 2, :3].max((0, 2)); best = np.sort(np.argsort(-most, kind="stable")[:64])
+            for k in best:
+                i = np.flatnonzero(there[:, k]); q = full[i[np.abs(np.arange(len(rows))[:, None]-i).argmin(1)], k]; aimed = q[0, 3, 3] > -1
+                shines(f"lamp_{k}", "spot" if aimed else "point", (q[:, 0, :3]+q[:, 1, :3])/2, q[:, 3, :3], q[:, 2, :3], LAMP*there[:, k], radius=float(q[0, 0, 3]), **({"spread": float(2*np.degrees(np.arccos(np.clip(q[0, 3, 3], -1, 1))))} if aimed else {}))
+            if n > 64: self.say(f"Of {n} lamps the 64 brightest come along.")
+            if (np.abs(full[:, best, 0, :3]-full[:, best, 1, :3]).max() > 1e-6): self.say("A lamp that is a tube shines from its middle there.")
         suns = [s.sun for s in scenes]; area = float(getattr(scenes[0], "area_radius", 0) or 0)
         if area: shines("sun", "point", [s.area_position for s in scenes], [(0, 0, -1.)]*len(scenes), [s.sun.color for s in scenes], [SUN*s.sun.power for s in scenes], radius=area)
         elif max(s.power for s in suns) > 0: shines("sun", "sun", np.zeros((len(suns), 3)), -np.array([s.direction for s in suns], float), [s.color for s in suns], [SUN*s.power for s in suns], radius=float(getattr(scenes[0], "softness", .27)))
-        stage.sky = round_about(data); stage.exposure = opened(shot, data)
+        above = None if "objects" in data else scenes[0]; stage.sky = round_about(data, over=above); stage.exposure = opened(shot, data)
+        if above is not None: skies = [np.r_[tuple(s.horizon), tuple(s.zenith), np.ravel(getattr(s, "atmosphere", ()))] for s in (scenes[0], scenes[-1])]; changes = len(skies[0]) != len(skies[1]) or np.abs(skies[0]-skies[1]).max() > 1e-3
         if changes: self.say("The sky changes during the scene. It keeps how it starts.")
-        if data.get("volumes") or data.get("weather") or getattr(scenes[0], "fog", 0) > .02: self.say("Fog, clouds, rain and snow stay here.")
+        if data.get("volumes") or data.get("weather") or {"volume", "weather"} & getattr(shot, "calls", set()) or getattr(scenes[0], "fog", 0) > .02: self.say("Fog, clouds, rain and snow stay here.")
 
     def tinted(self, data, clip, now, f):
         """Materials that change during the scene."""
@@ -566,16 +599,28 @@ def opened(shot, data):
     """How many stops the eye of Ashen opens for a scene at its start. Other programs show light as it is."""
     from .render import glimpses
     from .scene import Shot
+    if "objects" not in data:
+        if not getattr(shot.frame(0)[0], "daylight", 0): return 0.
+        a, b = (undeveloped(np.asarray(im.convert("RGB").resize((160, 90))), True) for im in glimpses([(shot, dict(size="draft", quality="film", bloom=0, **q)) for q in ({}, {"exposure": 0})])); fits = (a > .02) & (b > .02) & (a < 3) & (b < 3)
+        return round(float(np.log2(np.median(a[fits]/b[fits]))), 3) if fits.sum() > 100 else 0.
     if "exposure" in data.get("light", {}): return float(data["light"]["exposure"]) if not isinstance(data["light"]["exposure"], str) else -1.
     still = {**shot.written, "light": {**data.get("light", {}), "exposure": 0}}; day = bool(getattr(shot.frame(0)[0], "daylight", 0))
     a, b = (undeveloped(np.asarray(im.convert("RGB").resize((160, 90))), d) for im, d in zip(glimpses([(q, dict(size="draft", quality="film", bloom=0)) for q in (Shot(shot.written), Shot(still))]), (day, True))); fits = (a > .02) & (b > .02) & (a < 3) & (b < 3)
     return round(float(np.log2(np.median(a[fits]/b[fits]))), 3) if fits.sum() > 100 else 0.
 
 
-def round_about(data, tall=512):
-    """The sky of a scene at its start as one picture all round, in linear light."""
+def round_about(data, tall=512, over=None):
+    """The sky of a scene at its start as one picture all round, in linear light. `over` is what a Python shot draws, whose sky is taken as it is."""
     from .render import glimpses
-    from .scene import Shot
+    from .scene import Shot as Own
+
+    class Shot(Own):
+        def frame(self, *args, **more):
+            scene, view = super().frame(*args, **more)
+            if over is not None:
+                vars(scene).update({k: v for k, v in vars(over).items() if k not in ("objects", "lamps", "actions", "passage", "still", "surface_time", "focus_m", "aperture_mm", "towns", "drivers", "plant_eyes")})
+                if len(getattr(scene, "atmosphere", ())): scene.atmosphere = np.array(scene.atmosphere, "f4"); scene.atmosphere[6, 3] = -1
+            return scene, view
     base = {"version": "1", "duration": 1, "aspect": "square", "materials": {"m": {"color": "#000000"}}, "objects": {"m": {"shape": "box", "material": "m", "scale": [.001]*3, "position": [0, 0, -9000], "casts_shadow": False}}, **{k: data[k] for k in ("world", "season") if k in data}, "light": {**data.get("light", {}), "exposure": 0}}
     shots = [(Shot({**base, "camera": {"eye": [0, 0, 2], "target": [d[0], d[1]+1e-4*(d[2] != 0), 2+d[2]], "fov": 90}}), dict(size="draft", quality="film", bloom=0)) for d in SIDES]
     day = bool(getattr(shots[0][0].frame(0)[0], "daylight", 0)); faces = np.stack([undeveloped(im.convert("RGB"), day) for im in glimpses(shots)]).astype("f4"); wide = faces.shape[1]
@@ -715,7 +760,7 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
     from .cloth import LIBRARY
     from .models import stamp
     from .place import AWAY
-    begun = perf_counter(); format = format.lower().lstrip("."); end = "."+format; out = Out(FULL if full else triangles, move, usd.fitted if format == "usdz" else None); name, given = what, what; source = str(Path(what).expanduser().resolve()) if isinstance(what, str) and what.endswith(".json") else what
+    begun = perf_counter(); format = format.lower().lstrip("."); end = "."+format; out = Out(FULL if full else triangles, move, usd.fitted if format == "usdz" else None); name, given = what, what; source = str(Path(what).expanduser().resolve()) if isinstance(what, str) and what.endswith((".json", ".py")) else what
 
     def ask(**q):
         if way == "mcp": return {"tool": "ashen_export", "arguments": {"name": given, **q}}
@@ -727,7 +772,12 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
         return {**taught.lesson(end, "write", ask(format=format, **({"kind": kind} if kind else {}))), "or": f"Or export a .glb, which most programs open"+(f", and let Blender turn that into {end}" if end in blender.WRITES else "")+"."}
     if isinstance(what, str) and what.endswith(".json") and way == "cli": name, what = slug(Path(what).stem, "scene"), decode(Path(what).expanduser().read_bytes())
     elif isinstance(what, dict): name = "scene-"+sha256(json.dumps(what, sort_keys=True).encode()).hexdigest()[:8]
-    if isinstance(what, dict):
+    program = way == "cli" and isinstance(what, str) and what.endswith(".py") and Path(what).expanduser().is_file()
+    if isinstance(what, str) and what.endswith(".py") and not program: raise Problem("name", f"No file at {what}" if way == "cli" else "A Python shot is a program, so it only leaves from the command line: ./run.sh agent export SHOT.py")
+    if program:                                                             # asked for in a shell, as with ./run.sh shot
+        from .direct import Script
+        name, chosen, found = slug(Path(what).stem, "shot"), "scene", {}; take = lambda o: o.script(Script(str(Path(what).expanduser())), name)
+    elif isinstance(what, dict):
         if way != "cli": own_pictures(what, None)
         chosen, take = "scene", lambda o: o.scene(what, name)
     elif isinstance(what, str) and Path(what).suffix and Path(what).expanduser().is_file() and way == "cli":      # a file of any program, straight into another kind
@@ -784,7 +834,7 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
         finally: [q.unlink(missing_ok=True) for q in (new, new.with_suffix(".hdr"), new.with_suffix(".wav"))]
         put(HOME/".made.json", json.dumps({**{k: v for k, v in made.items() if (HOME/k).exists()}, **left}))
     same = {**({"kind": kind} if kind else {}), **({"move": move} if move else {})}; other = next(f for f in FORMATS if f != format); lighter = stage.triangles < out.whole*.98
-    return {"file": str(file), "opens": f"This .{format} {FORMATS[format]}." if format in FORMATS else f"Written the way {taught.rows()[end]['write']} says. Open it where it belongs and compare it with a picture from here." if end in taught.writes() else "Blender wrote this from what Ashen gave it.", "kind": chosen, **({"sky": str(heaven)} if sky else {}), **({"sound": str(tune)} if song else {}), **({"back": f"./run.sh agent bring {shlex.quote(str(file))}"} if chosen == "scene" and format in ("glb", "blend") else {}), "size_mb": round(size/1e6, 2), "triangles": stage.triangles,
+    return {"file": str(file), "opens": f"This .{format} {FORMATS[format]}." if format in FORMATS else f"Written the way {taught.rows()[end]['write']} says. Open it where it belongs and compare it with a picture from here." if end in taught.writes() else "Blender wrote this from what Ashen gave it.", "kind": chosen, **({"sky": str(heaven)} if sky else {}), **({"sound": str(tune)} if song else {}), **({"back": f"./run.sh agent bring {shlex.quote(str(file))}"} if chosen == "scene" and not program and format in ("glb", "blend") else {}), "size_mb": round(size/1e6, 2), "triangles": stage.triangles,
             **({"lighter": f"It has {stage.triangles:,} triangles instead of the {out.whole:,} Ashen draws, a size other programs like. Its fine shape is in its pictures. `full` takes every one along, or choose a number with triangles.", "full": ask(format=format, **same, full=True)} if lighter else {}),
             "bones": stage.bones, "clips": [{"name": c.name, "seconds": round(c.seconds, 3), **({"loop": True} if c.loop else {}), **({"metres_per_second": c.speed} if c.speed else {})} for c in plays],
             "left_behind": out.left, "also": ask(format=other, **same), "seconds": round(perf_counter()-begun, 1)}
