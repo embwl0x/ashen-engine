@@ -599,6 +599,9 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
     // A number that is none would stay for ever.
     if (!all(isfinite(soft+shine+lights))) { soft = 0.f; shine = 0.f; lights = 0.f; }
     const bool begins = pass.x==0u;
+    // One path may light its dot by so much and no more, or it stands out as a spark. The longer the exposure, the more it may bring.
+    const float most = 1.2f*sqrt(float(pass.y))/view.weather.w;
+    soft *= min(1.f,most/max(brightness(soft),1e-6f)); shine *= min(1.f,most/max(brightness(shine),1e-6f));
     const float a = brightness(soft), b = brightness(shine);
     const float even = pass.x&1u ? 0.f : 1.f;                   // half of the paths once more, for coreSettle
     const float4 adds[8] = {float4(soft,a*a),float4(shine,b*b),float4(tint,seen),float4(glint,coarse),like,float4(lights,shown.a),float4(soft*even,through),float4(shine*even,0.f)};
