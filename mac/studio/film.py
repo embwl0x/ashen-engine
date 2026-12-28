@@ -1247,23 +1247,20 @@ def of(movie, seconds):
         return known
 
 
-def look(name, near=None, way="cli"):
-    """Watch any movie and say what stands out."""
+def called(name, local):
+    """A movie by its take, its path or the name of its film."""
+    if re.fullmatch(sound.TAKE["pattern"], name): return sound.from_take(ROOT/"takes", name)
+    if local and Path(name).suffix.lower() in (*MOVIES, ".mkv", ".webm", ".avi"): return Path(name).expanduser().resolve()
+    if movie := latest(place(name, local)): return movie
+    raise Problem("movie", f"There is no film called {name} yet. Pass the path of a movie, a take or a film")
+
+
+def look(name, near=None, way="cli", *, beside=None, **part):
+    """Watch any movie and say what stands out, or look at a part of it, on its own or beside an earlier one."""
     import media
     from . import watch
     from .agent import second
-    local, cues = way == "cli", ()
-    if re.fullmatch(sound.TAKE["pattern"], name):
-        movie = sound.from_take(ROOT/"takes", name)
-        receipt = read(movie.parent/"receipt.json")
-        music = receipt.get("sound") or (receipt.get("plan") or {}).get("sound")      # of a score, or of a render
-        cues = [c for k in ("cues", "automatic_cues") for c in music.get(k, [])] if isinstance(music, dict) else []
-    elif local and Path(name).suffix.lower() in (*MOVIES, ".mkv", ".webm", ".avi"):
-        movie = Path(name).expanduser().resolve()
-    else:
-        movie = latest(place(name, local))
-        if not movie:
-            raise Problem("movie", f"There is no film called {name} yet. Pass the path of a movie, a take or a film")
+    local = way == "cli"; movie = called(name, local); cues = sound.cues(movie)
     (ROOT/"takes").mkdir(exist_ok=True)
     folder = Path(tempfile.mkdtemp(prefix="watch-", dir=ROOT/"takes"))
     write(folder/"source.json", dict(movie=str(movie)))
@@ -1274,6 +1271,10 @@ def look(name, near=None, way="cli"):
             raise Problem("near", "Give a second of the movie, such as 6.4")
         watch.close(movie, folder/"near.jpg", at=at)
         return dict(answer, look=str(folder/"near.jpg"))
+    if beside or part:
+        from .review import bundle
+        seen_ = bundle(movie, folder, reference=beside and called(beside, local), **part)
+        return dict(answer, look=seen_.pop("sheet"), **seen_)
     known = of(movie, about["seconds"])
     told_ = watch.film(movie, folder/"look.jpg", **(known or {"cues": cues}))
     fine = read(movie.parent/"film.json").get("fine", []) if known else ()

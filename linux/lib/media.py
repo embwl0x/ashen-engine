@@ -370,3 +370,11 @@ def copy(path, dest, *, height, megabytes):
             run([*base,"-x265-params",stats+":pass=2",*hear,"-movflags","+faststart",staging.absolute()], cwd=staging.parent)
 
     shrink(info(path), dest, height, megabytes, encode)
+
+
+def carry(paths, dest):
+    """The picture of the first movie with the sound of the second, both copied as they are."""
+    new, old = (Path(p).absolute() for p in paths)
+    seconds = info(new)["seconds"]
+    publish(dest, lambda staging: run(["-i",new,"-i",old,"-map","0:V:0","-map","1:a:0","-map_metadata","-1","-c","copy","-t",f"{seconds:.6f}",
+                                       "-movflags","+faststart",staging.absolute()]), (".mp4",".mov",".mkv"))

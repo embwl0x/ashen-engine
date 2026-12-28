@@ -156,6 +156,18 @@ Repeat `--cue seconds:kind[:gain]` for simple placements. The 21 cue kinds take 
 - For `tone` and `laser`, use `wave` (`sine`, `triangle`, `square`, `saw`), `hz` and `end_hz` (20–12000) to sweep the pitch. On `noise`, the frequencies set the filter band.
 - Set `count` and `every` to repeat a cue up to 128 times. Allow up to 128 cue entries and 512 placements including repeats, besides the footsteps and impacts the engine adds. Every placement must precede the end.
 
+### Land on the sound
+
+In a Python shot, time what lands and what it sounds like with one list. [Three stones](examples/landing.py) shows it whole.
+
+```python
+from studio.events import Timeline
+LANDS = Timeline(60, {"stone": {"frame": 72, "gain": 1.5}, "coin": {"frame": 90, "kind": "tick"}})
+SOUNDTRACK = {"cues": LANDS.cues()}
+```
+
+Let the motion end at `LANDS.time("stone")` in seconds. An entry takes the fields of a cue without `at`, and is an `impact` unless you name another `kind`. Drafts at another frame rate keep the same seconds. `agent watch` says when such a sound drowns in the music.
+
 ### Move a sound past the camera
 
 ```sh
@@ -195,6 +207,12 @@ Parts and score roles use the same instruments. Start with `strings`, `brass`, `
 ```
 
 The local CLI accepts MP4, MOV and M4V movies, and MKV, WebM and AVI when FFmpeg is installed. It copies the first video stream into MP4, MOV or MKV. Other video streams, subtitles and extra tracks are omitted. By default it keeps the first audio track in the mix and lowers generated audio to 23%. Use `--replace-audio` to omit the previous soundtrack in the new take. The original file stays intact.
+
+To change only the picture of a movie whose sound is right, render the new picture at the same length and give it the earlier sound, bit for bit.
+
+```sh
+./run.sh agent score NEW_TAKE --keep-sound EARLIER_TAKE
+```
 
 Repeat `--clip` for up to 16 local recordings, such as M4A, MP3, WAV, AIFF or FLAC, or a movie with sound. For precise edits use `"clips":[{"at":1,"file":"voice.wav","trim":0.3,"duration":2,"gain":0.8}]` inside a mix. Relative paths start in the engine folder for a single shot and beside `film.json` for a film. Absolute paths work on the command line. Trim skips seconds at the beginning of the recording. A broken sample in a recording plays as silence. Keep your recordings for revisions.
 

@@ -354,6 +354,9 @@ def hits(env):
     return [i*.005 for i in np.flatnonzero((rise == maximum_filter1d(rise, 41)) & (rise > .45*top) & (rise > .03) & (rise > .5*before))]
 
 
+SHARP = ("impact", "tick", "drum", "ice")              # sounds that begin at once
+
+
 def listen(path, reel, cues, silent):
     """What stands out in the sound, and where it stands to the picture."""
     import media
@@ -407,6 +410,14 @@ def listen(path, reel, cues, silent):
             off = float(reel.times[near.start+int(rise.argmax())])-c["at"]
             if abs(off) > .07:
                 found.append(finding("timing", c["at"], f"The {c['kind']} at {clock(c['at'])} sounds {abs(off):.2f} s {'before' if off > 0 else 'after'} the picture hits.", f"Move the cue by {off:+.2f} s.", moved=round(off, 3)))
+    drowned = []
+    for c in cues:                                       # a blow has to stand out from what sounds just before it
+        a = round(c["at"]/.005)
+        if c["kind"] in SHARP and c.get("gain", 1) and not c.get("exact") and 12 <= a < len(env)-10:
+            if 20*np.log10((env[a:a+10].max()+1e-5)/(np.median(env[a-12:a-1])+1e-5)) < 6.5 and not any(abs(c["at"]-d["at"]) < .3 and d.get("gain", 1) > c.get("gain", 1) for d in cues): drowned.append(c)
+    if drowned:
+        found.append(finding("drowned", drowned[0]["at"], f"The {drowned[0]['kind']} at {clock(drowned[0]['at'])} can hardly be heard"+(f", and {len(drowned)-1} more." if drowned[1:] else "."),
+                             "Raise its gain, or lower the music.", wrong=False, times=[c["at"] for c in drowned]))
     info["wave"], info["hits"] = env, hits(env)
     return found, info
 

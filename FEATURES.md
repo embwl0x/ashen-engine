@@ -88,6 +88,8 @@ For each sheet open `look` and read `do`. Resolve any missing textures with `cha
 | Hear traffic, crowds, surf and falls from the camera | [Sound](SOUND.md). Use `--soundtrack auto` to include music. | `render metropolis --soundtrack effects` |
 | Music, cues, recordings or a new mix | [Theme](examples/ashen_theme.json) · [Rescore](SOUND.md#add-recordings-or-revise-a-movie) | `sound 8 --mix @examples/ashen_theme.json` or `score MOVIE --soundtrack auto` |
 | A change from the [Mac app](MAC.md#open-a-film-and-change-it) | Run `./run.sh show PATH` to open it. [Locate the edit](STUDIO.md#what-they-pointed-at) with `change` or `only_this`. | `listen`, `point TAKE .68 .45`, `describe HAND` |
+| Land things on their sound | [Three stones](examples/landing.py) · [One list for both](SOUND.md#land-on-the-sound) | `shot examples/landing.py render` |
+| Compare a new version, or keep its sound | [Side by side](STUDIO.md#compare-two-versions) · [The same sound](SOUND.md#add-recordings-or-revise-a-movie) | `watch NEW --beside EARLIER` or `score NEW --keep-sound EARLIER` |
 | Check several moments or the finished movie | Inspect faces, hands, contacts, cuts, flicker and audio. [Verify the take](STUDIO.md#verify-a-take). | `preview halo --at 0,1,2` or `watch MOVIE` |
 
 For Python changes start from the take’s `shot.py` and adjacent files. Try `./run.sh agent describe HAND` for [edits by name](STUDIO.md#change-a-shot-by-name). For a film, keep the list and source files together. Check [focus](FILMS.md#who-stays-sharp) and use `./run.sh agent film NAME --near 2` to review the cut around two seconds.

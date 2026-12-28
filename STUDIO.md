@@ -163,6 +163,15 @@ Ashen samples visible signs, letters and pictures against nearby solids and plac
 
 The check sees through materials with `transmission` above 0.3, sparks, smoke, dust, spray, pools and waves. Pictures with clear parts, places made from a picture and surfaces with a nonzero `tag` in a shot with a `MATERIAL` or `MOVE` hook are taken as see-through too. It does not judge light, color, words on the picture or blur. It checks up to 48 moments. Brief faults can slip through. Read `looked` if it missed a cut or stopped early. Python shots work the same with `inspect`, `preview` and `board`. Names from `s.add` make its sentences easier to read.
 
+### Compare two versions
+
+```sh
+./run.sh agent watch NEW --beside EARLIER --at 1.2,2.5
+./run.sh agent watch NEW --beside EARLIER --crop 320 110 320 320 --span 1 2.5
+```
+
+`look` shows the same moments of both side by side, up to 12, or six across the movie without `--at`. `--crop` takes left, top, width and height in pixels of the movie and adds a `detail` sheet and full-size PNG files in `crops`. `--span` takes a start and a length up to 12 seconds and makes a short copy with its sound. All of them work without `--beside` too. The difference in the answer says how much changed, not which one is better.
+
 ### What they pointed at
 
 On the Mac, `./run.sh app` follows live work. Use `./run.sh show PATH` for a take, movie, scene or folder. Use `./run.sh show still.png "Street at dusk"` to leave a labelled picture for the app even when it is closed. Run `./run.sh agent listen` in the background while the user watches. It waits across this checkout and its worktrees. Use `--wait 0` to poll or `--wait 600` to wait up to ten minutes for a note.
@@ -224,6 +233,7 @@ The presets and sample defaults below are for Mac. On Linux use `standard`, `fil
 | `--scale` | `scale` | `native`, `quality` (75%), `performance` (50%) |
 | `--exposure` | `exposure` | −6 to +6 stops |
 | `--samples` | `samples` | 1, 2 or 4 samples along edges. Quick uses 2. Other Mac presets start at 4, or 1 at draft size or above 8 subframes. Metal Film can adjust this. Check `plan.samples`. |
+| `--timings` | `timings` | Mac `render` only. Says which second of the shot took longest and why. The receipt has every second under `timings`. The first one includes starting up. |
 | `--lifelike` | `lifelike` | Linux OpenGL only. Add light through skin, shading inside hair and sky colour on sculpted people. Off by default. |
 | `--dry-run` | `dry_run` | Set to true for a plan on preview, board or render, to [check a shot without a picture](#check-a-shot-without-a-picture), or to check an edit or a reframe without saving it |
 
@@ -918,7 +928,7 @@ The CLI column follows `./run.sh agent`. Replace `SCENE` with a built-in name, r
 | `ashen_board` | `board SCENE` | Six moments in reading order |
 | `ashen_render` | `render SCENE` | Movie from scene data. Add `soundtrack` for [music and effects](SOUND.md). Outdoor wind and rain can sound by themselves. `soundtrack: "off"` silences them. |
 | `ashen_film` | `film NAME` | A [whole film](FILMS.md). Review the draft even if `ready` is true. Send `final:true` for full size. |
-| `ashen_watch` | `watch MOVIE` | One picture of a whole movie and a list of what a person would notice. Give a take ID, film name or, on the CLI, a file. Use `--near 1.5` for nine frames around 1.5 seconds. |
+| `ashen_watch` | `watch MOVIE` | One picture of a whole movie and a list of what a person would notice. Give a take ID, film name or, on the CLI, a file. Use `--near 1.5` for nine frames around 1.5 seconds, or [compare it with an earlier version](#compare-two-versions). |
 | `ashen_sound` | `sound SECONDS` | Stereo WAV, with optional musical parts and timed cues |
 | `ashen_score` | `score TAKE` | New soundtrack for a movie, using the returned `take`. The local CLI also accepts a path. |
 

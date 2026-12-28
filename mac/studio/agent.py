@@ -74,6 +74,7 @@ ACTIONS = {
     "board": ("Render a six-frame contact sheet in time order. found says what a viewer would notice over the whole shot. Default draft.", {**FPS, **QUALITY}),
     "render": ("Export a movie. Add soundtrack=auto for music and cut detection. Defaults to full HD 60, silent but for wind and rain outdoors.",
                {**QUALITY, **FPS, **sound.OPTIONS, "codec": choice(*CODECS),
+                "timings":{"type":"boolean","description":"Say which second of the shot took longest to draw. The receipt has every second."},
                 "impacts":{"type":"boolean","description":'Hear dropped props and broken or built pieces land. In Python use s.floor() then s.add("key", pos=(0,0,1), drop={"support":"floor"}).'},
                 "reuse":{"type":"boolean","default":True,"description":"Reuse static geometry and shadows across camera samples."},
                 "footsteps":{"type":"boolean","description":'Hear the steps of people, figures and sculptures. In Python start with s.person(motion="walk").'}}),
@@ -107,11 +108,15 @@ ACTIONS = {
               "near":{"anyOf":[{"type":"string"},number(0,36000)],"description":"Look closer: a shot by name, or a second of the film."},
               "wait":{**number(0,3600),"description":"Seconds to wait for it before answering. It goes on drawing either way."},
               "stop":{"type":"boolean","description":"Stop drawing. Finished pieces are kept."}}),
-    "watch": ("Watch any movie from start to end. Answers with one picture of the whole film and a list of what a person would notice: jumps, flicker, black or still stretches, sound that clips or misses its mark.",
+    "watch": ("Watch any movie from start to end. Answers with one picture of the whole film and a list of what a person would notice: jumps, flicker, black or still stretches, sound that clips, misses its mark or drowns. With beside, at, crop or span it shows only that part.",
               {"movie":{"type":"string","description":"A take ID, a film by name, or on the command line the path of a movie."},
-               "near":{"anyOf":[{"type":"string","pattern":SECOND},number(0,36000)],"description":"A second of the movie to look at closely, such as 35.9, nine frames in a row."}}),
+               "near":{"anyOf":[{"type":"string","pattern":SECOND},number(0,36000)],"description":"A second of the movie to look at closely, such as 35.9, nine frames in a row."},
+               "beside":{"type":"string","description":"An earlier version, named the same way as movie. Shows the same moments of both side by side."},
+               "at":{**TIMES["at"], "description":"Which moments, up to 12 seconds such as [0.5, 2]. Default six, evenly spaced."},
+               "crop":{**array(number(0,65536,"integer"),4,4), "description":"A detail at full size: left, top, width and height in pixels of the movie."},
+               "span":{**array(number(0,36000),2,2), "description":"Start and length in seconds, up to 12 s, of a short copy with its sound."}}),
     "score": ("Score a previous movie by take ID without redrawing. Existing sound is mixed unless replace_audio=true.",
-              {"take":sound.TAKE, **sound.OPTIONS, "replace_audio":{"type":"boolean"}, "dry_run":OPTIONS["dry_run"]}),
+              {"take":sound.TAKE, **sound.OPTIONS, "replace_audio":{"type":"boolean"}, "keep_sound":{**sound.TAKE, "description":"Put the sound of this earlier take, exactly as it is, on a new picture of the same length."}, "dry_run":OPTIONS["dry_run"]}),
     "sound": ("Create a stereo WAV. Pass seconds and a soundtrack, musical parts or timed effects.",
               {"seconds":number(.01,3600), **sound.OPTIONS, "dry_run":OPTIONS["dry_run"]}),
 }
@@ -286,10 +291,11 @@ def inputs(action, script=False, local=False, *, backend=None):
         fields = {k: v for k, v in fields.items() if k not in OPTIONS}
         fields.update(backend.options)
         if action == "render":
-            fields["codec"] = choice(*backend.codecs)
+            fields["codec"] = choice(*backend.codecs); fields.pop("timings")
     if local and action == "link": fields["live"] = {"type": "boolean"}
     if local and action in ("score","sound","render"):
         fields.update(sound.LOCAL)
+    if local and action == "score": fields["keep_sound"] = {"type": "string"}
     required = [] if script or standalone else ["scene"]
     if action == "inspect":
         return record({**TIME, "size": SIZE}) if script else dict(record(fields), oneOf=[{"required":["take","spot"]},{"required":["scene"]}])
@@ -391,6 +397,9 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
     if action in ("score","sound"):
         if action=="score" and not film and not params.get("take"):
             raise Problem("film","Pass a movie path or the take ID returned by render")
+        if "keep_sound" in params:
+            if params.keys()-{"take","keep_sound"}: raise Problem("keep_sound","The earlier sound stays as it is, so leave the other sound settings out")
+            return sound.keep(TAKES, Path(film).expanduser().resolve(strict=True) if film else sound.from_take(TAKES, params["take"]), films.called(params["keep_sound"], local))
         return sound.create(TAKES,action,params,film=film)
     if action == "bring":
         what = params.get("model") or params.get("picture")
@@ -440,7 +449,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
         if backend and not backend.films: raise Problem("action", "Make films on a Mac or with the Linux OpenGL launcher. This backend draws single shots")
         return films.advance(params["film"], params.get("set"), params.get("final", False), params.get("near"), params.get("wait"), params.get("stop", False), way)
     if action == "watch":
-        return films.look(params["movie"], params.get("near"), way)
+        return films.look(params["movie"], way=way, **{k: v for k, v in params.items() if k != "movie"})
     if action == "capabilities":
         caps = backend.capabilities() if backend else feature_report()
         return dict(caps, sound=sound.capabilities())
@@ -902,6 +911,10 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
             parser.add_argument("scene", nargs="?", help="Scene or revision. For score use a movie path or take ID. For sound use seconds.")
         parser.add_argument("--ask", help="guide: a question in plain words, or a name such as s.text or camera.focus")
         parser.add_argument("--replace-audio",action="store_true",default=None,help="Replace existing audio instead of mixing it")
+        parser.add_argument("--keep-sound", metavar="EARLIER", help="score: put the sound of an earlier movie, exactly as it is, on this new picture")
+        parser.add_argument("--beside", metavar="EARLIER", help="watch: the same moments of an earlier version next to it")
+        parser.add_argument("--crop", type=int, nargs=4, metavar=("X","Y","WIDTH","HEIGHT"), help="watch: a detail at full size, in pixels of the movie")
+        parser.add_argument("--span", type=float, nargs=2, metavar=("START","SECONDS"), help="watch: a short copy with its sound, up to 12 s")
         parser.add_argument("--patch", help="Inline JSON merge patch or @FILE")
         parser.add_argument("--set", help="film, bring and sculpt: what to change as JSON, or @FILE")
         parser.add_argument("--final", action="store_true", default=None, help="film: draw the full size, with sound and a copy for a phone")
@@ -952,6 +965,7 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         parser.add_argument("--scale", choices=OPTIONS["scale"]["enum"])
         parser.add_argument("--gi-samples", type=int, help="Diffuse rays per shaded pixel, 1 to 64")
         parser.add_argument("--exposure", type=float, help="Exposure in stops, -6 to 6")
+        parser.add_argument("--timings", action="store_true", default=None, help="render: "+ACTIONS["render"][1]["timings"]["description"])
     parser.add_argument("--dry-run", action="store_true", default=None, help="Show the resolved plan without rendering. preview and board also build their moments and count what stands there")
     parser.add_argument("--at", type=seconds, help="A second. preview also takes several, such as 0.5,2,3.25, and answers with a still of each and one sheet")
     parser.add_argument("--sound-name", help="Film name to use for the music")

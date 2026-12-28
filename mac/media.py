@@ -44,7 +44,8 @@ def native():
             ("read_sound", whole, out, out, whole, *error),
             ("close_sound", None, out),
             ("join", whole, ct.POINTER(text), whole, text, NEXT, *error),
-            ("copy", whole, text, text, whole, whole, real, whole, *error)):
+            ("copy", whole, text, text, whole, whole, real, whole, *error),
+            ("carry", whole, text, text, text, *error)):
         function = getattr(lib, "ashen_media_"+name)
         function.argtypes, function.restype = args, result
     return lib
@@ -243,3 +244,9 @@ def copy(path, dest, *, height, megabytes):
         call("copy", os.fsencode(path), os.fsencode(staging), *size, video, audio)
 
     shrink(info(path), dest, height, megabytes, encode)
+
+
+@anything
+def carry(paths, dest):
+    """The picture of the first movie with the sound of the second, both copied as they are."""
+    publish(dest, lambda staging: call("carry", *map(os.fsencode, paths), os.fsencode(staging)))

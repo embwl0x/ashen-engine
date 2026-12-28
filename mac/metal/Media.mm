@@ -719,3 +719,30 @@ extern "C" int ashen_media_copy(const char *path, const char *dest, int width, i
         return shrink(writer, path, width, height, video, audio, limit);
     }, limit);
 }
+
+// The picture of one movie and the sound of another, both as they are in the file.
+extern "C" int ashen_media_carry(const char *path, const char *heard, const char *dest, char *error, size_t capacity) {
+    @autoreleasepool {
+        NSError *why = nil;
+        AVURLAsset *movie = open(path), *other = open(heard);
+        auto video = track(movie, AVMediaTypeVideo), sound = track(other, AVMediaTypeAudio);
+        if (!video || !sound) return fail(error, capacity, video ? @"The earlier movie has no sound." : @"The new movie has no picture.");
+        auto both = [AVMutableComposition composition];
+        auto picture = [both addMutableTrackWithMediaType:AVMediaTypeVideo preferredTrackID:kCMPersistentTrackID_Invalid];
+        auto audio = [both addMutableTrackWithMediaType:AVMediaTypeAudio preferredTrackID:kCMPersistentTrackID_Invalid];
+        picture.preferredTransform = video.preferredTransform;
+        const auto all = video.timeRange;
+        if (![picture insertTimeRange:all ofTrack:video atTime:kCMTimeZero error:&why] ||
+            ![audio insertTimeRange:CMTimeRangeGetIntersection(sound.timeRange, CMTimeRangeMake(kCMTimeZero, all.duration)) ofTrack:sound atTime:sound.timeRange.start error:&why])
+            return fail(error, capacity, reason(why, @"The two could not be put together."));
+        auto session = [[AVAssetExportSession alloc] initWithAsset:both presetName:AVAssetExportPresetPassthrough];
+        auto url = [NSURL fileURLWithFileSystemRepresentation:dest isDirectory:NO relativeToURL:nil];
+        session.outputURL = url;
+        session.outputFileType = [url.pathExtension.lowercaseString isEqualToString:@"mov"] ? AVFileTypeQuickTimeMovie : AVFileTypeMPEG4;
+        session.shouldOptimizeForNetworkUse = YES;
+        auto done = dispatch_semaphore_create(0);
+        [session exportAsynchronouslyWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
+        dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+        return session.status == AVAssetExportSessionStatusCompleted ? 0 : fail(error, capacity, reason(session.error, @"The movie could not be written."));
+    }
+}

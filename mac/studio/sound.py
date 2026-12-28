@@ -462,6 +462,29 @@ def from_take(takes, take):
     raise Problem("take","No completed movie in this take")
 
 
+def cues(movie):
+    """The sounds that were timed for a movie, as its receipt has them."""
+    try: receipt = json.loads(Path(movie).with_name("receipt.json").read_text())
+    except (OSError, ValueError): return []
+    spec = receipt.get("sound") or (receipt.get("plan") or {}).get("sound") if Path(movie).stem in ("film", "scored") else None      # of a score, or of a render
+    return [c for k in ("cues", "automatic_cues") for c in spec.get(k, [])] if isinstance(spec, dict) else []
+
+
+def keep(takes, movie, earlier):
+    """A new picture with the sound of an earlier movie, bit for bit."""
+    new, old = media.info(movie), media.info(earlier)
+    if not old["sound"]: raise Problem("keep_sound", f"{Path(earlier).name} has no sound")
+    if abs(new["seconds"]-old["seconds"]) > 1/new["fps"]:
+        raise Problem("keep_sound", f"The new picture lasts {new['seconds']:.2f} s and the sound was made for {old['seconds']:.2f} s. Give both the same length")
+    directory = Path(tempfile.mkdtemp(prefix="score-", dir=takes)); dest = directory/("scored"+(".mov" if Path(movie).suffix.lower() == ".mov" else ".mp4"))
+    media.carry([movie, earlier], dest)
+    try: said = json.loads(Path(earlier).with_name("receipt.json").read_text())
+    except (OSError, ValueError): said = {}
+    out = dict(action="score", take=directory.name, file=str(dest), receipt=str(directory/"receipt.json"), seconds=new["seconds"], source_film=str(movie), sound_from=str(earlier))
+    (directory/"receipt.json").write_text(json.dumps(dict(out, sound=said.get("sound") or (said.get("plan") or {}).get("sound")), indent=2)+"\n")
+    return out
+
+
 def summary(spec):
     """Keep long cue sheets in the receipt and out of the agent's context."""
     result = spec.copy()
