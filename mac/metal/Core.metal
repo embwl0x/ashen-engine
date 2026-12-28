@@ -4768,11 +4768,12 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         const CoreWornAt at_ = coreWornAt(who,facet,on); const float4 edges = outline.sample(sampler(filter::linear),in.position.xy/view.viewportAndFlags.xy);
         const float unit = max(1.f,float(who.wear->set->count.z))*1e-6f; const float2 deep = mirrorMode < 0.f ? float2(9.f) : (at_.sheer > 0.f ? edges.xy : edges.zw)*length(float3(who.turn[0].x,who.turn[1].x,who.turn[2].x))/unit;
         base = coreWorn(at_,*who.wear,coreAlbedo(who,a)*on.x+coreAlbedo(who,b)*on.y+coreAlbedo(who,c)*on.z,coreRaised(who,facet,on,step/unit),coreSwing(who,facet,on,who.turn[0].xyz*v.x+who.turn[1].xyz*v.y+who.turn[2].xyz*v.z),1.f-abs(dot(n,v)),step/unit,deep);
-        float part = at_.sheer > 0.f ? at_.sheer : 1.f;
+        float part = at_.sheer > 0.f && !at_.own ? at_.sheer : 1.f;
+        const bool beyond = edges.z > 0.f && !at_.own; // cloth before nothing, and never a shut lid, which wears its own colour and lies on skin
         if (at_.sheer > 0.f) { // thin cloth covers only some of the samples, and the figure shows in the others
             const uint total = get_num_samples(); const float die = coreShuffle(in.position.xy,view.shutter.z); const uint first = uint(fract(die*float(total)*7.f)*float(total))%total;
-            const float solid_ = at_.sheer*(1.f-at_.hollow)*(edges.z > 0.f ? .3f : 1.f);
-            base *= min(1.f,.85f/max(max3(base.x,base.y,base.z),1e-3f)); if (edges.z > 0.f) { base *= .1f; part *= .3f; } // what lies under it was painted as it shows through it
+            const float solid_ = at_.sheer*(1.f-at_.hollow)*(beyond ? .3f : 1.f);
+            base *= min(1.f,.85f/max(max3(base.x,base.y,base.z),1e-3f)); if (beyond) { base *= .1f; part *= .3f; } // what lies under it was painted as it shows through it
             const uint some = (1u<<uint(clamp(ceil(solid_*float(total)-fract(.5f+.618034f*view.shutter.z)),0.f,float(total))))-1u; // as many everywhere in one drawing, or it is a sieve
             const float3 bx = dfdx(where), by = dfdy(where); // the facet itself says which side of the cloth shows, for along a hem its normals point past both
             covered = dot(cross(along,down),v)*(bx.y*by.z-bx.z*by.y) < 0.f ? 0u : ((some<<first)|(some>>(total-first)))&((1u<<total)-1u);

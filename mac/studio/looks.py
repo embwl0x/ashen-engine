@@ -158,13 +158,13 @@ def fronted(p, f, view, px, reach):
 
 def lid(im, e, p, tri, view, c, goes, R, light_, hidden, ahead=.05):
     """What a shut lid looks like in a picture, lashes and all, as a fine skin of its own over the lid. `p` are the places of the face with this eye shut and `tri` its triangles, `e` the marks of the eye there, `c` what the lid turns about and `goes` how far. Open, it lies hidden in the ball.
-    Gives its places on the open eye, how far they come out as it shuts, its triangles and its colours."""
+    Gives its places on the open eye, how far they come out as it shuts, its triangles, its colours and how solid it is, which ends towards its edge."""
     size = float(np.exp(view.v[3])); x, y = lashed(im, e, size); more = .12*(x[-1]-x[0]); x, y = np.r_[x[0]-more, x, x[-1]+more], np.r_[y[0], y, y[-1]]; X, S = np.meshgrid(np.linspace(x[0], x[-1], int((x[-1]-x[0])/size/.022)), np.linspace(-1.35, .8, 97)); Y = np.interp(X, x, y)+S*size; px = np.stack((X, Y), -1).reshape(-1, 2)
     top = fronted(p, tri, view, px, .4*size)
-    top = gaussian_filter(minimum_filter(median_filter(top.reshape(X.shape), 5, mode="nearest"), 5, mode="nearest"), 4, mode="nearest"); hem = np.minimum(np.minimum(X-x[0], x[-1]-X)/size/.3, np.minimum(np.minimum((S+1.35)/.4, (.8-S)/.35), 1-2*gaussian_filter(see(hidden[..., None], px).reshape(X.shape), 1)))      # none under what is worn over it
-    top = (top-ahead*smooth(0, 1, hem)+.05*smooth(.5, 0, hem)).ravel()
+    top = gaussian_filter(minimum_filter(median_filter(top.reshape(X.shape), 5, mode="nearest"), 5, mode="nearest"), 4, mode="nearest"); hem = np.minimum(np.minimum(X-x[0], x[-1]-X)/size/.3, np.minimum(np.minimum((S+1.35)/.55, (.8-S)/.4), 1-2*gaussian_filter(see(hidden[..., None], px).reshape(X.shape), 1)))      # none under what is worn over it
+    top = (top-ahead*smooth(0, 1, hem)+.05*smooth(.2, 0, hem)).ravel()
     a, b = view.line(px); lead = (view.turn[1] @ (b.mean(0))); at = a+b*((top-(a-view.mid) @ view.turn[1])/lead)[:, None]; t = -np.radians(goes); v = at-c; v = np.stack((v[:, 0], v[:, 1]*np.cos(t)-v[:, 2]*np.sin(t), v[:, 1]*np.sin(t)+v[:, 2]*np.cos(t)), 1); r = np.linalg.norm(v, axis=1, keepdims=True); home = v/r*(np.minimum(r, R)-.25); h, w = X.shape; k = (np.arange(h-1)[:, None]*w+np.arange(w-1)).ravel(); f = np.concatenate((np.stack((k, k+w, k+w+1), 1), np.stack((k, k+w+1, k+1), 1)))
-    return c+home, v-home, f, see(light_(im), px)
+    return c+home, v-home, f, see(light_(im), px), smooth(.1, .9, hem).ravel()
 
 
 class Lips:

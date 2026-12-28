@@ -62,7 +62,7 @@ class Laid:
         plan["light"] = {"direction": [0, -.6, .7], "power": .05, "ambient": .03, "fog": 0, "clouds": 0, "horizon": [0, 0, 0], "zenith": [0, 0, 0]}; plan["tracks"] = {**{f"camera.{a}": q for a, q in keys.items()}, **{f"light.{a}": q for a, q in back.items()}}
         if clay: plan["light"].update(power=2.2, ambient=.22); plan["tracks"]["light.direction"] = [[t, (self.views[names[i % K]].turn.T @ [-.55, -.75, .6]).tolist()] for i, t in enumerate(at)]
         made = other or self.figure
-        thin = (made.rest.worn.seen["own"][:, 0, 2] > 0).any()
+        own = made.rest.worn.seen["own"][:, 0]; thin = ((own[:, 2] > 0) & (own[:, 0] != -127)).any()
         if clay: made = copy(made); made.rest = copy(made.rest); look = np.zeros_like(made.rest.surface); look[:, :3] = .5; look[:, 3] = .8; look.setflags(write=False); made.rest.surface = look; made.rest.worn = None
         mover = made.mover; rest = made.stance, mover.stance; S = int(min(most, self.size.max())); options = {"quality": "film", "subframes": 2, "shutter": 0, "samples": 4, "bloom": 0, "detail": 0}; how, settings = resolve(options, "preview", "hd", S, S, 1, 60); out = {}      # as a film shows it, or thin cloth looks darker than it will
         try:

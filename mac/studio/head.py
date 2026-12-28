@@ -240,8 +240,11 @@ def expression(w,t):
         smile *= (1-.79*r)*(1-.85*seal)
         said = dict(jawOpen=(.24*a+.25*jaw)*(1-seal),mouthPress=.48*seal,mouthFunnel=.68*r,mouthPucker=.39*r,
                     mouthUpperUp=.42*e,mouthLowerDown=.24*e,mouthStretch=.21*e,tongue=l)
+        if "sounds" in w: said = w["sounds"](a,r,e,l,seal)
         # The mouth is the feeling's again before the first word and after the last.
         busy = 1. if "mouth" in w or not w.get("speech") else max(min(1.,4*max(a,r,e,l)),human.smooth_(w["speech"][0]["at"]-.3,w["speech"][0]["at"],t)*human.smooth_(w["speech"][-1]["at"]+.35,w["speech"][-1]["at"],t))
+        for k in q:                             # and while it speaks, only a little of a look stays on the lips
+            if k.endswith(" low"): q[k] *= 1-.8*busy
         q.update({k:q.get(k,0)*(1-busy)+v*busy for k,v in said.items()})
     for k,v in dict(mouthSmile=smile,mouthFrown=-smile,browInnerUp=brow,browOuterUp=brow,browDown=-brow).items(): q.setdefault(k,max(0,v))
     lid = w.get("lid",.074)
