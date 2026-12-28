@@ -119,11 +119,11 @@ GUIDE = {
     "examples":list(BUILTINS),
     "discover":"Try describe object bottle for a scene in both languages, s.floor for a call, or camera.focus for one field. Separate names with commas.",
     "direct":"Try reverse for cuts and a focus pull, windwalk for terrain, dialogue for speech, keyfall with impacts=true, shallows for wind and water, glass for clear glass and metal.",
-    "connect": "No plugin required. Run ./run.sh agent describe for actions, describe preview for its schema. Pipe one JSON object to ./run.sh agent call, e.g. {\"action\":\"preview\",\"scene\":\"start\"}.",
+    "call": "No plugin required. Run ./run.sh agent describe for actions, describe preview for its schema. Pipe one JSON object to ./run.sh agent call, e.g. {\"action\":\"preview\",\"scene\":\"start\"}.",
     "loop": "capabilities, preview, patch by revision, board, render. Pass quality on each call. File paths are local. read returns editable JSON.",
     "units": "Metres, Z up. XYZ rotation in degrees. Vertical FOV. Seconds. Linear RGB light. Materials take a hex color, made or both. Try describe made.",
     "shapes": "Unit radius sphere/ring, unit box/cylinder based at Z=0, terrain, city, building, car, sparks, person, crowd, mug, carrier, key, bottle, pool, spray, reeds, smoke, dust. Shape model draws a model file brought in with bring. Shape place draws a picture turned into a place. Shape text stands solid letters in any font, shape picture shows a PNG or JPEG as a print or a screen. Use agent describe object city, object text and object picture.",
-    "model": "To use a model made elsewhere run bring with its .glb, .gltf, .fbx, .obj, .stl or .ply file. It finds the pictures and answers with the clips it can play. In a scene use shape model with model and clip. See MODELS.md.",
+    "model": "To use a model made elsewhere run bring with its .glb, .gltf, .fbx, .usd, .obj, .stl or .ply file. It finds the pictures and answers with the clips it can play. In a scene use shape model with model and clip. See MODELS.md.",
     "picture": "To bring a drawing or photo to life use bring with its path, look at the sheet, then follow next until ready is true. A whole scene becomes a place to fly through, try bring citadel. One figure on a plain backdrop becomes a figure that walks, try bring fox. In a scene use shape place, or shape figure with do. See PICTURES.md.",
     "sculpture": "To make a person, a creature or any object from scratch use sculpt with a name, and start person for a woman, start man for a man, or start traveler for one in a jacket and boots. Look at the sheet, send set until it looks right. To make it look like a picture send set {\"match\": {\"face\": {\"picture\": \"face.jpg\"}}}, or body with a picture of the whole figure, and follow do. Try sculpt dragon. In a scene use shape sculpture. See SCULPTING.md.",
     "connect": "To work with Blender, Godot or any other program: export SCENE writes a whole scene, bring FILE takes home what was changed in it or a world made elsewhere, link SCENE keeps both programs in step. A kind of file Ashen does not know is taught once, just run bring or export and follow do. See CONNECT.md.",
@@ -422,7 +422,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
         from . import models
         if not backend and what not in models.names() and (what.lower().endswith(models.KINDS) and Path(what).expanduser().is_file() or connect_first(what)): return connected(what, params, way)
         if "model" in params or what.lower().endswith(models.KINDS) or what in models.names():
-            if params.get("kind"): raise Problem("kind", "Only pictures need a kind")
+            if params.get("kind") not in (None, "model"): raise Problem("kind", "This is a model. Leave kind out")
             return models.advance(what, params.get("set"), params.get("height"), way)
         from .figures import advance
         return advance(params["picture"], params.get("set"), params.get("kind"), params.get("height"), way, params.get("near"))

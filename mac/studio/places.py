@@ -113,7 +113,7 @@ def edit(reading, change, size):
             elif key == "water": v = [v] if v and isinstance(v[0], list) and v[0] and not isinstance(v[0][0], list) else v; [points(p, path, 3) for p in v]; reading[key] = v
             elif key == "flow":
                 if isinstance(v, bool): reading.pop(key, None) if not v else reading.setdefault(key, {"strength": 1}); continue
-                v = {"strength": v} if isinstance(v, (int, float)) else v; ok = isinstance(v, dict) and not set(v)-{"strength", "speed", "long", "from", "only", "without"} and all(isinstance(v[k], (int, float)) and 0 <= v[k] <= 8 for k in ("strength", "speed", "long") if k in v)
+                v = {"strength": v} if isinstance(v, (int, float)) else v; ok = isinstance(v, dict) and not set(v)-{"strength", "speed", "long", "from", "only", "without"} and all(isinstance(v[k], (int, float)) and 0 <= v[k] <= 8 for k in ("strength", "speed", "long") if k in v) and v.get("long", 1) > 0
                 if not ok: raise Problem(path, "Light that runs along glowing streaks: false for none, or {\"strength\": 1, \"speed\": 1, \"long\": 1, \"from\": [x, y], \"only\": [[[x, y], ...]], \"without\": [[[x, y], ...]]}")
                 for k in ("only", "without"): [points(p, f"{path}.{k}", 3) for p in v.get(k, [])]
                 if "from" in v: points([v["from"]], path+".from")

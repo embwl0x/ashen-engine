@@ -526,7 +526,7 @@ def keep(ready, ask):
     """A new take with the changes in it, and its source beside the takes. What was there before stays as it is. All of it is made
     where nobody sees it and goes to its place when it is whole. Asked again by the same id, it gives the same take."""
     word = str(ask.get("id") or uuid4())
-    if not re.fullmatch(r"[\w-]{1,80}", word): raise ValueError("An id has letters, digits and dashes")
+    if not re.fullmatch(r"[\w-]{1,80}", word) or word == "turn": raise ValueError("An id has letters, digits, underscores and dashes, and is not turn")
     KEPT.mkdir(parents=True, exist_ok=True)
     with open(KEPT/"turn", "w") as turn:
         fcntl.flock(turn, fcntl.LOCK_EX)                                      # an engine that was given up on may still be at it

@@ -1149,7 +1149,7 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
     wrong = [f for f in found if f["wrong"]]
     if wrong:
         first = wrong[0]
-        do = (f"Look at the sheet. {first['what']} {first['fix']}"+(f" {len(wrong)-1} more in `found`." if len(wrong) > 1 else "")
+        do = (f"Look at the sheet. {first['what']} {first['fix']}"+(f" {len(wrong)-1} more, up to 12 of all in `found`." if len(wrong) > 1 else "")
               + f" If it is meant to be so, set fine to {json.dumps([*film.doc.get('fine', []), first['id']])}.")
         return dict(answer, do=do, next=go(**more))
     lively = next((s for s in answer["shots"] if "place" in s), None)
