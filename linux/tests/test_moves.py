@@ -105,6 +105,46 @@ class Skating(unittest.TestCase):
         t = np.arange(3.5, 6, 1/120)
         self.assertLess(np.abs(np.diff(self.swing(do, t)[:2])).max(), .02)
 
+    def together(self, do, begin):
+        """How far the left wrist goes with the left ankle through one round: 1 is with it, -1 against it."""
+        wrist, _, ankle, _ = self.swing(do, np.linspace(begin, begin+1.7, 60, endpoint=False))
+        return np.corrcoef(wrist, ankle)[0, 1]
+
+    def test_skates_can_be_listed_in_any_order(self):
+        one, two = {"move": "skate", "speed": 3, "to": 5}, {"move": "skate", "speed": 3, "from": 4, "arms": "against"}
+        for music in ({}, {"bpm": 96, "beat": .3}):
+            for t in (2., 4.4, 5.3, 8.1):
+                with self.subTest(music=music, t=t):
+                    a, b = (self.body.mover.at(do, t) for do in ([one, {**two, **music}], [{**two, **music}, one]))
+                    for k in a[0]:
+                        np.testing.assert_array_equal(a[0][k], b[0][k])
+                    np.testing.assert_array_equal(a[1], b[1])
+        self.assertLess(self.together([two, one], 6.5), -.85)
+
+    def test_of_two_skates_that_begin_at_once_the_last_one_listed_moves_the_arms(self):
+        plain, against = {"move": "skate", "speed": 0}, {"move": "skate", "speed": 0, "arms": "against"}
+        self.assertLess(self.together([plain, against], 4), -.85)
+        self.assertGreater(self.together([against, plain], 4), .3)
+        both = [{**q, "from": 1, "to": 6} for q in (plain, against)]
+        self.assertLess(np.abs(np.diff(self.swing(both, np.arange(.5, 6.5, 1/120))[:2])).max(), .02)
+
+    def test_a_skate_inside_another_gives_the_arms_back(self):
+        for long, short in (("with", "against"), ("against", "with")):
+            do = [{"move": "skate", "speed": 0, "to": 12, "arms": long}, {"move": "skate", "speed": 0, "from": 4, "to": 8, "arms": short}]
+            with self.subTest(long=long):
+                before, during, after = (self.together(do, t) > 0 for t in (1.5, 5.2, 9))
+                self.assertEqual((before, during, after), (long == "with", short == "with", long == "with"))
+
+    def test_changing_arms_adds_no_jerk_to_short_skates(self):
+        # Short skates one after the other are quick by themselves. Changing arms between them makes no wrist quicker.
+        times = [(0, 3), (3, 3.5), (3.5, 4), (4, 4.25), (4.25, 4.5), (4.5, 8)]
+        def quickest(*arms):
+            do = [{"move": "skate", "speed": 0, "from": a, "to": b, "arms": arms[i % len(arms)]} for i, (a, b) in enumerate(times)]
+            return np.abs(np.diff(self.swing(do, np.arange(2.5, 6, 1/240))[:2])).max()
+        most = max(quickest("with"), quickest("against"))
+        for arms in (("with", "against"), ("against", "with")):
+            self.assertLess(quickest(*arms), 1.02*most)
+
     def test_arms_belong_to_skate(self):
         for item, word in (({"move": "walk", "arms": "against"}, "skate"), ({"move": "skate", "arms": "up"}, "against")):
             with self.subTest(item=item), self.assertRaisesRegex(ValueError, word):

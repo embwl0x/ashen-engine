@@ -46,10 +46,14 @@ def rolling(before, item):
     return lambda x: before(x)+(own(x)-whole-before(x))*float(ease(a, a+fade, x))
 
 
-def opposed(before, item, t, first):
-    """How much the arms go against the legs at time t. One skate goes over into the next as its rounds do."""
-    now = float(item.get("arms") == "against"); a, b = max(0, item.get("from", 0)), item.get("to", 1e9)
-    return now if first else before+(now-before)*float(ease(a, a+min(1.1, (b-a)/3), t))
+def opposed(skated, t):
+    """How much the arms go against the legs at time t. The skate that began last says so, as far as it is there itself:
+    the arms change while it glides in or out, and where it stands still between two skates nobody sees them change."""
+    much = there = 0.
+    for a, b, item in skated:
+        fade = min(1.1, (b-a)/3); w = float((ease(a, a+fade, t) if a > -1e8 else 1)*(1-ease(b-fade, b, t)))      # as Path.lay has it
+        much += (float(item.get("arms") == "against")-much)*w; there += (1-there)*w
+    return much/there if there else 0.
 
 
 def listed(do):
@@ -229,7 +233,7 @@ class Mover:
     def at(self, do, t, heading=None, life=0., put=None):
         """Every joint's turn at time t, how far the body has gone and which way it faces. A move may name when it starts and
         ends. `heading` gives the degrees its scene has turned it at any time, so ground already walked stays where it was walked."""
-        walks, faces, asked, slides, turn, high, rolls, against = [], [], [], [], {}, 0., None, 0.
+        walks, faces, asked, slides, skated, turn, high, rolls = [], [], [], [], [], {}, 0., None
         for item in listed(do):
             name = item.get("move"); a, b = item.get("from", -1e9), item.get("to", 1e9)
             if name not in self.able: raise ValueError(f"This figure cannot {name!r}. It can "+", ".join(self.able))
@@ -241,8 +245,10 @@ class Mover:
             own = timed(item, t)
             if name == "turn": faces.append((a, b, item.get("by")))
             elif name in ("walk", "run"): walks.append((a, b, float(name == "run")))
-            elif name == "skate": slides.append((a, b, float(item.get("speed", 2.4*self.pace/1.18)))); against = opposed(against, item, t, rolls is None); rolls = rolling(rolls, item)
+            elif name == "skate": slides.append((a, b, float(item.get("speed", 2.4*self.pace/1.18)))); skated.append((a, b, item))
             elif name != "idle": asked.append((name, a, b, own))
+        skated.sort(key=lambda q: max(0, q[0]))                          # one goes over into the next, however they are listed
+        for *_, item in skated: rolls = rolling(rolls, item)
         key = json.dumps([walks, faces, slides]), heading; path = self.paths.get(key) or self.paths.setdefault(key, Path(self, walks, faces, heading, slides)); face = float(path.face(t)); go = glide = 0.; skates = None
         if self.walkers: path.lay(t); go, glide = path.read(t, path.go, path.glide); go = max(go, glide)
         for k, v in self.stance.get("turns", {}).items(): turn[k] = v if np.ndim(v) == 2 else rotate(*v).astype(float)
@@ -251,7 +257,7 @@ class Mover:
             for k, m in self.f.alive(t, life).items(): add(turn, k, m)
             shift = shift+self.awake(turn, t, life)*(1-go)
         if self.walkers: move, h = self.tread(turn, path, t); shift, hips = shift+move, hips @ h
-        if glide > 1e-4: skates = rolls(t), glide, float(path.read(t, path.lean)[0]); move, h = self.roll(turn, *skates, against); shift, hips = shift+move, hips @ h
+        if glide > 1e-4: skates = rolls(t), glide, float(path.read(t, path.lean)[0]); move, h = self.roll(turn, *skates, opposed(skated, t)); shift, hips = shift+move, hips @ h
         for name, a, b, own in asked:
             fade = min(.35, (b-a)/3); w = float(ease(a, a+fade, t)*(1-ease(b-fade, b, t)))
             if w == 0: continue
