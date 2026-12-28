@@ -4,7 +4,9 @@ stays what it was, with everything a file cannot hold. What is new becomes a mod
 which everything is new."""
 from base64 import b64decode, b64encode
 from copy import deepcopy
+from itertools import count
 import json
+import os
 from pathlib import Path
 import re
 import zlib
@@ -16,12 +18,21 @@ from . import glb, into, ways
 from .glb import TURN, quaternions, srgb
 from .render import TAKES
 from .schema import Problem
-from .shared import put, slug
+from .shared import alone, put, slug
 from .sculpt import rotate
 
 CAME = TAKES/"came"                                      # the models that were cut out of what came back
 WORD = "ashen"                                           # how the property is called that says whose a node is
 MOST = 100                                               # things of their own that one world may bring, as a scene has room for 128
+
+
+def keep(folder, base, end, data):
+    """Bytes in a file of their own. The same ones again take the file they have, and nothing that lies there is written over."""
+    folder.mkdir(parents=True, exist_ok=True)
+    with alone(folder):
+        file = next(p for p in (folder/f"{base}{f'-{k}' if k > 1 else ''}{end}" for k in count(1)) if not os.path.lexists(p) or p.is_file() and p.stat().st_size == len(data) and p.read_bytes() == data)
+        if not file.exists(): put(file, data)
+        return file
 
 
 def unit(v): return v/np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-12)
@@ -85,23 +96,26 @@ _middles = {}
 
 
 def middle(picture):
-    """The middle color of a picture, worked out once."""
+    """A picture as 8 by 8 wide dots, worked out once, which tell it from others however it was packed."""
     if picture is None: return None
     if id(picture) not in _middles or _middles[id(picture)][0] is not picture:
+        from PIL import Image
         if len(_middles) > 500: _middles.clear()
-        _middles[id(picture)] = picture, [round(float(v)/255, 3) for v in np.asarray(picture, "f4")[..., :3].mean((0, 1))]
+        a = np.asarray(picture); a = a.reshape(*a.shape[:2], -1); a = a[..., :3] if a.shape[2] > 2 else a[..., :1].repeat(3, 2)
+        _middles[id(picture)] = picture, b64encode(np.asarray(Image.fromarray(np.ascontiguousarray(a, "u1")).resize((8, 8), Image.Resampling.BOX)).tobytes()).decode()
     return _middles[id(picture)][1]
 
 
 def worn(q):
-    """A look as few numbers, with the middle color of each of its pictures."""
+    """A look as few numbers, with a small likeness of each of its pictures."""
     mean = middle
-    return {"color": rounded(q.color, 4), "rough": round(float(q.rough), 4), "metal": round(float(q.metal), 4), "glow": rounded(q.glow, 4), "clear": round(float(q.clear), 4), "pictures": [mean(a) for a in (q.base, q.finish, q.shine)]}
+    return {"color": rounded(q.color, 4), "rough": round(float(q.rough), 4), "metal": round(float(q.metal), 4), "glow": rounded(q.glow, 4), "clear": round(float(q.clear), 4), "pictures": [mean(a) for a in (q.base, q.finish, q.shine, q.normal, q.shade)]}
 
 
 def alike(a, b):
     near = lambda x, y, by: x is None and y is None or x is not None and y is not None and np.abs(np.subtract(x, y)).max(initial=0) <= by
-    return [k for k in ("color", "rough", "metal", "glow", "clear") if not near(a[k], b[k], 3e-3*max(1, np.abs(np.max(a[k]))))]+["pictures"]*(not all(near(x, y, .02) for x, y in zip(a["pictures"], b["pictures"])))
+    def same(x, y, by): return x is None and y is None or None not in (x, y) and np.abs(np.subtract(*(np.frombuffer(b64decode(v), "u1").astype(int) for v in (x, y)))).max() <= by
+    return [k for k in ("color", "rough", "metal", "glow", "clear") if not near(a[k], b[k], 3e-3*max(1, np.abs(np.max(a[k]))))]+["pictures"]*(not all(same(x, y, by) for x, y, by in zip(a["pictures"], b["pictures"], (8, 8, 8, 14, 8))))
 
 
 def mark(out, top, shot):
@@ -117,7 +131,7 @@ def mark(out, top, shot):
         else: sent[path] = {"node": stage.nodes[node].name}
     lamps = {out.things[i]: {k: v if isinstance(v, str) else rounded(v, 4) for k, v in stage.nodes[i].lamp.items()} for i in out.things if stage.nodes[i].lamp}
     if "light" in sent: sun = next(i for i, p in out.things.items() if p == "light"); sent["light"]["way"] = rounded(stage.seen(sun, 0, (), top)[0][:3, 2] @ TURN, 6)
-    stage.nodes[top].more = {WORD: folded({"scene": shot.written, "sent": sent, "looks": {q.name: worn(q) for q in stage.looks}, "lamps": lamps, "inner": [stage.nodes[i].name for i in stage.under(top) if i not in own and i != top]})}
+    stage.nodes[top].more = {WORD: folded({"scene": shot.written, "sent": sent, "looks": {q.name: {**worn(q), **({"of": q.of} if q.of else {})} for q in stage.looks}, "lamps": lamps, "inner": [stage.nodes[i].name for i in stage.under(top) if i not in own and i != top]})}
 
 
 # ---- what came back -------------------------------------------------------------------------------------------
@@ -167,16 +181,21 @@ class Back:
         if own is None: self.notes.append(f"{path} was changed there, but it is one of several copies here, so it stays"); return False
         tracks = self.data.setdefault("tracks", {}); name = ".".join(("objects" if kind == "groups" else kind, *([key] if key else []), field)); tracks.pop(name, None)
         if np.ptp(now, axis=0).max() > near:
-            keys = range(len(times)) if self.data.get("ease") == "smooth" else thinned(times, now, near); tracks[name] = [[round(float(times[k]), 4), form(now[k])] for k in keys]
+            keys, wide = (range(len(times)) if self.data.get("ease") == "smooth" else thinned(times, now, near)), near
+            if len(keys) > 128 and self.data.get("ease") == "smooth": keys = np.unique(np.linspace(0, len(times)-1, 128).round().astype(int)); self.notes.append(f"{name} has 128 keys, the most a track holds, so it moves a little smoother here")
+            while len(keys) > 128: wide *= 1.5; keys = thinned(times, now, wide)
+            if wide > near: self.notes.append(f"{name} has 128 keys, the most a track holds, so it is up to {wide:.2g} off between them")
+            tracks[name] = [[round(float(times[k]), 4), form(now[k])] for k in keys]
         own[field] = form(now[0])
         if not tracks: del self.data["tracks"]
         return True
 
     def moments(self):
-        long = float(self.data["duration"]); keys = [t for row in self.said["scene"].get("tracks", {}).values() for t, *_ in row if isinstance(t, (int, float))]; keys += [float(t) for c in self.clips for _, _, times, _ in c.tracks for t in (times[0], times[-1])]
+        long = float(self.data["duration"]); keys = [t for row in self.said["scene"].get("tracks", {}).values() for t, *_ in row if isinstance(t, (int, float))]; keys += [float(t) for c in self.clips for _, _, times, _ in c.tracks for t in (times[0], times[-1])]; every = np.unique(np.concatenate([np.zeros(1), *(np.asarray(times, float) for c in self.clips for _, _, times, _ in c.tracks)]).round(3)); keys += [*every] if len(every) < 2400 else []
         return np.unique(np.clip(np.r_[np.linspace(0, long, int(np.clip(long*20, 1, 600))+1), keys], 0, long).round(5))
 
     def compare(self):
+        from .dynamics import apply_drops
         from .scene import Shot, pose
         stage, times = self.stage, self.moments(); found = {}; originals = {v["node"]: k for k, v in self.said["sent"].items()}
         for i, n in enumerate(stage.nodes):
@@ -191,7 +210,7 @@ class Back:
             nodes.sort(key=lambda i: (stage.nodes[i].name != self.said["sent"][path]["node"], i)); whose[path] = nodes[0]; twins += [(path, i) for i in nodes[1:]]
         own = {*whose.values(), *(i for _, i in twins)}; inner = set(self.said["inner"])
         if not self.foreign:
-            shot = Shot(self.said["scene"]); laid = shot.data; now = [pose(laid, float(t)) for t in times]
+            shot = Shot(self.said["scene"]); laid = shot.data; self.light = laid.get("light", {}); now = [pose(laid, float(t)) for t in times]; [apply_drops(shot.drops, p, float(t)) for p, t in zip(now, times)] if shot.drops else None
             for path, i in whose.items():
                 kind, _, key = path.partition("."); before = len(self.changed)
                 if kind in ("objects", "groups"):
@@ -202,7 +221,7 @@ class Back:
                 elif kind == "light": self.sunned(i)
             for path in self.said["sent"]:
                 if path not in whose and path not in ("camera", "light"): self.gone(path)
-            self.colored()
+            self.colored(); self.landed(times, now)
         above, k = set(), self.top                             # what a program hangs a whole scene under is not a part of it
         while k >= 0: above.add(k); k = stage.nodes[k].up
         new = [i for i in range(len(stage.nodes)) if i not in above and i not in own and self.is_new(i, own, inner)]
@@ -239,11 +258,20 @@ class Back:
 
     def meshed(self, n, inner): return n.mesh is not None and any(re.sub(r"\.\d{3}$", "", self.stage.meshes[n.mesh][0]) in w for w in (inner, {v["node"] for v in self.said["sent"].values()}))
 
+    def landed(self, times, now):
+        """What fell onto something that is no longer still, or no longer there, falls the same way without it."""
+        for key, item in self.data["objects"].items():
+            if not isinstance(item, dict) or not (drop := item.get("drop")): continue
+            on = self.data["objects"].get(drop["support"]); tracks = self.data.get("tracks", {})
+            if on and on.get("shape") == "box" and not any(on.get("rotation", ())) and item.get("shape") != "model" and not any(f"objects.{k}.{f}" in tracks for k in (key, drop["support"]) for f in ways.PLACED): continue
+            del item["drop"]
+            if f"objects.{key}.position" not in tracks: at = np.array([p["objects"][key]["position"] for p in now], float); self.put("objects."+key, "position", times, at, at+1e3, 1e-3)
+
     # one thing after the other
     def placed(self, path, i, times, was, up=None):
         R, T = self.frames(i, times, up); there = [np.asarray(q.get("position", (0, 0, 0)), float) for q in was]; grow = [np.broadcast_to(np.asarray(q.get("scale", 1), float), 3)*(float(q.get("size", 1)) if q.get("shape") == "text" else 1) for q in was]; size = np.linalg.norm(R, axis=1); turn = R/np.maximum(size[:, None], 1e-12)
         flip = np.linalg.det(turn) < 0; size[flip, 0] *= -1; turn[flip, :, 0] *= -1; ask = np.stack([rotate(*q.get("rotation", ())) for q in was]).astype(float); wide = max(1., np.abs(there).max()); done = []
-        if self.put(path, "position", times, T, there, 2e-4*wide): done.append("moved")
+        if self.put(path, "position", times, T, there, 2e-3 if any("drop" in q for q in was) else 2e-4*wide): done.append("moved")
         if np.abs(turn-ask).max() > 2e-3:
             a = np.unwrap(Rotation.from_matrix(turn).as_euler("xyz", degrees=True), axis=0, period=360); done += ["turned"]*self.put(path, "rotation", times, a, a+1e3, .02, lambda v: rounded(v, 3))
         if np.abs(size-grow).max() > 1e-3*np.abs(grow).max():
@@ -260,11 +288,12 @@ class Back:
         if not same and guests and fits((alone := measure(self.stage, i, own, self.clips, guests))[0]): same, looks = True, alone[1]      # it is as it was, and something new hangs on it
         else: self.whole.add(i)
         other = {base(n) for n in looks}-{base(n) for n in was["looks"]}
-        if item is None or same and not other and not (sent := [n for n in looks if self.recolored(n) and base(n) not in self.data["materials"]]): return
+        whose = lambda n: (self.said["looks"].get(n) or self.said["looks"].get(base(n)) or {}).get("of")
+        if item is None or same and not other and not any("pictures" in new or not whose(n) for n in looks if (new := self.recolored(n))): return
         if same and other and len(looks) == 1:
-            look = next(q for q in self.stage.looks if q.name == looks[0]); name = base(look.name)
-            if name in self.data["materials"] or self.simple(look):
-                if name not in self.data["materials"]: name = self.free(name, self.data["materials"], "material"); self.data["materials"][name] = self.material(look)
+            look = next(q for q in self.stage.looks if q.name == looks[0]); name = whose(look.name)
+            if name or self.simple(look):
+                if not name: name = base(look.name); name = self.free(name, self.data["materials"], "material"); self.data["materials"][name] = self.material(look)
                 item["material"] = name; self.changed.append(f"{key} has the material {name}"); return
         model = self.model([i], key); keep = {k: item[k] for k in ("position", "rotation", "scale", "casts_shadow", "copies") if k in item}
         if item.get("shape") == "text" and "size" in item: keep["scale"] = rounded(np.multiply(item.get("scale", 1), item["size"]))
@@ -285,11 +314,10 @@ class Back:
         done = set(); silent = any(w["clear"] for w in self.said["looks"].values()) and not any(q.clear for q in self.stage.looks)
         if silent: self.notes.append("The file does not say what is clear like glass, so that stays as it was here.")
         for q in self.stage.looks:
-            name = re.sub(r"(\.\d{3})+$", "", q.name); was = self.said["looks"].get(name); m = re.sub(r"_\d+$", "", name) if re.sub(r"_\d+$", "", name) in self.data["materials"] else name
-            if was is None or m not in self.data["materials"] or m in done or not (other := [k for k in alike(was, worn(q)) if k != "clear" or not silent]): continue
+            was = self.said["looks"].get(re.sub(r"(\.\d{3})+$", "", q.name)); m = (was or {}).get("of")
+            if m not in self.data["materials"] or m in done or not (other := [k for k in alike(was, worn(q)) if k != "clear" or not silent]) or "pictures" in other: continue      # what got pictures there is a model by now
             own, new = self.data["materials"][m], self.material(q); done.add(m); fields = {"color": "color", "rough": "roughness", "metal": "metallic", "glow": "emission", "clear": "transmission"}
             for k in other:
-                if k not in fields: self.notes.append(f"The pictures of {m} were changed there, which stays there"); continue
                 if k == "color" and was["clear"] and q.clear: new["color"] = hexed(np.array(q.color[:3]))
                 own[fields[k]] = new.get(fields[k], 0)
                 if k == "rough": own.pop("reflection", None)
@@ -344,7 +372,7 @@ class Back:
         from .export import SUN
         n = self.stage.nodes[i]; sent = self.said["lamps"].get("light", {})
         if not n.lamp or not sent: return
-        W = self.stage.seen(i, 0, self.clips, self.top)[0]; way = unit(W[:3, 2]) @ TURN; light = self.data.setdefault("light", {}); done = []; power, hue = float(n.lamp.get("power", 1)), np.asarray(n.lamp.get("color", (1, 1, 1)), float); first = np.asarray(self.said["sent"]["light"].get("way", way), float)
+        W = self.stage.seen(i, 0, self.clips, self.top)[0]; way = unit(W[:3, 2]) @ TURN; light = self.data.setdefault("light", {}); light = light if isinstance(light, dict) else deepcopy(self.light); done = []; power, hue = float(n.lamp.get("power", 1)), np.asarray(n.lamp.get("color", (1, 1, 1)), float); first = np.asarray(self.said["sent"]["light"].get("way", way), float)
         if np.abs(way-first).max() > 3e-3:
             if {"time", "sun", "real"} & light.keys() or "world" in self.data: light["sun"] = [round(float(np.degrees(np.arctan2(way[1], way[0]))), 2), round(float(np.degrees(np.arcsin(np.clip(way[2], -1, 1)))), 2)]
             else: light["direction"] = rounded(way, 4)
@@ -352,7 +380,9 @@ class Back:
         if abs(power-sent["power"][0]) > .01*max(sent["power"][0], 1e-6): light["power"] = round(float(np.clip(power/SUN, 0, 32)), 4); done.append("brighter or darker")
         if np.abs(hue-sent["color"]).max() > .01: light["color"] = rounded(hue, 4); done.append("colored")
         if done:
-            for name in ("time", "direction", "sun", "power", "color"): self.data.get("tracks", {}).pop("light."+name, None) if name != "time" or "moved" in done else None
+            self.data["light"] = light
+            for name, by in (("time", "moved"), ("direction", "moved"), ("sun", "moved"), ("power", "brighter or darker"), ("color", "colored")): by in done and self.data.get("tracks", {}).pop("light."+name, None)
+            if not self.data.get("tracks", 1): del self.data["tracks"]
             self.changed.append("the sun "+", ".join(done))
 
     def gone(self, path):
@@ -362,7 +392,7 @@ class Back:
             here = self.spot(at[0]) if at[0] else self.data
             if not here or at[2] not in here.get("objects", {}): return
             del here["objects"][at[2]]
-        for name in [n for n in self.data.get("tracks", {}) if n.startswith((path+".", f"objects.{key}."))]: del self.data["tracks"][name]
+        for name in [n for n in self.data.get("tracks", {}) if n.startswith((path+".", *([f"objects.{key}."] if kind in ("objects", "groups") else ())))]: del self.data["tracks"][name]
         if kind == "views": self.data["cuts"] = [c for c in self.data.get("cuts", ()) if c["view"] != key] or None; self.data = {k: v for k, v in self.data.items() if v is not None}
         self.changed.append(f"{key} was taken away")
 
@@ -392,9 +422,10 @@ class Back:
         from . import models
         part = self.stage.only(nodes, slug(name, "thing")); CAME.mkdir(parents=True, exist_ok=True)
         for n in part.nodes: n.more = n.lamp = n.eye = n.sound = None
-        file = CAME/f"{slug(self.name, 'world', 20)}-{slug(name, 'thing', 18)}.glb"; new = file.with_suffix(".new"); glb.write(part, new)
-        if not file.exists() or file.read_bytes() != new.read_bytes(): new.replace(file)
-        else: new.unlink()
+        for c in part.clips: c.tracks = [t for t in c.tracks if t[1] not in ("fov", "power", "hue")]
+        part.clips = [c for c in part.clips if c.tracks]; new = CAME/f".{os.urandom(6).hex()}.new"
+        try: glb.write(part, new); file = keep(CAME, f"{slug(self.name, 'world', 18)}-{slug(name, 'thing', 16)}", ".glb", new.read_bytes())
+        finally: new.unlink(missing_ok=True)
         made, _ = models.take_in(file, {"keep_origin": True}); self.models[name] = made; return made
 
     def split(self, nodes, own):
@@ -476,7 +507,7 @@ class Back:
     def hear(self):
         self.sounds = []
         for k, q in enumerate(self.stage.sounds):
-            CAME.mkdir(parents=True, exist_ok=True); file = CAME/f"{slug(self.name, 'world', 20)}-{slug(q.name, 'sound', 18)}.wav"; file.write_bytes(glb.wave(q)); self.sounds.append({"file": str(file), "at": round(float(q.at), 4), "gain": round(float(np.clip(q.gain, 0, 3)), 3)})
+            file = keep(CAME, f"{slug(self.name, 'world', 18)}-{slug(q.name, 'sound', 16)}", ".wav", glb.wave(q)); self.sounds.append({"file": str(file), "at": round(float(q.at), 4), "gain": round(float(np.clip(q.gain, 0, 3)), 3)})
 
 
 def thinned(t, v, near):
@@ -503,10 +534,10 @@ def worlds(stage):
     lamps, eyes = (sum(bool(getattr(n, k)) for n in stage.nodes) for k in ("lamp", "eye")); return [f"{v} {word}{'s' if v > 1 else ''}" for v, word in ((lamps, "light"), (eyes, "camera"), (len(stage.sounds), "sound")) if v]
 
 
-def advance(path, stage=None, way="cli"):
+def advance(path, stage=None, way="cli", backend=None):
     """Bring a whole world in, or what changed in one of ours, and draw it."""
     from .agent import act, digest
-    path = Path(path).expanduser(); b = Back(stage or into.read(path), path.stem); data = b.compare(); seen = act("board", {"scene": data}, local=True, way=way); scene = seen["revision"]; CAME.mkdir(parents=True, exist_ok=True); file = CAME/f"{slug(path.stem, 'world')}.json"; put(file, json.dumps(data, indent=1)+"\n")
+    path = Path(path).expanduser(); b = Back(stage or into.read(path), path.stem); data = b.compare(); seen = act("board", {"scene": data}, local=True, way=way, backend=backend); scene = seen["revision"]; file = keep(CAME, slug(path.stem, "world"), ".json", (json.dumps(data, indent=1)+"\n").encode())
     follow = {"tool": "ashen_render", "arguments": {"scene": scene}} if way == "mcp" else {"action": "render", "scene": scene} if way == "call" else f"./run.sh agent render {scene}"
     if b.foreign: do = f"Look at the picture: the whole world with its {len(data['objects'])} things, its lights and its camera. Beside a picture from the program it came from, check places, colors and light. Change what is off in the scene, then run `next`."
     elif b.changed: do = "Look at the picture. `changed` has all that somebody changed since it left Ashen. Everything else is what it was here. `next` films it."

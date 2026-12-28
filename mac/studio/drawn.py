@@ -559,14 +559,18 @@ class Drawn:
     # laying it out
     def surface(self, part, group):
         """The pieces one mesh is made of, each with where its points came from."""
+        from .scene import Surface
         o, row, name = part.o, part.row, part.own if not part.piece else f"{part.own}_{part.piece}"; mesh, m = o.mesh, getattr(o, "material", None); place = part.W[np.flatnonzero(part.k == part.at)[0]]; from .export import finish, fewer, plain, small
         if mesh.__dict__.get("stride") or part.form[1]:
             k = mesh.stride; first = 0; mesh = Bare(positions=mesh.positions[first:first+k], normals=mesh.normals[first:first+k], surface=mesh.surface[:k], corners=mesh.corners); row = row.copy(); row[24:27] = 0
         if hasattr(mesh, "paint") and hasattr(mesh, "wrap"): look = self.out.shown(mesh, m, name); return [(q.p @ TURN, q.n @ TURN, q.f, q.look, q.uv, q.ink, None) for q in self.out.panel(mesh, plain(mesh, look), name)]
         more = getattr(mesh, "surface", None); more = more if more is not None else getattr(mesh, "lying", None); size = part.size*np.linalg.norm(place[:, 2])
         if more is None and not self.flat.hooked and row[30] < 32 and not .02 < row[30] < 1.5:
-            if m not in self.looks: self.looks[m] = self.out.shown(mesh, m, self.names.get(part.own, name) if not part.piece else name)
-            q = plain(mesh, self.looks[m]); return [(q.p @ TURN, q.n @ TURN, q.f, q.look, None, None, None)]
+            own = self.names.get(part.own) if not part.piece else None; key = m, own
+            if key not in self.looks:
+                self.looks[key] = self.out.shown(mesh, m, own or name); said = self.shot.data["materials"].get(own) or {}
+                if "color" in said and np.abs(np.subtract(Surface(said["color"]).linear_rgb(), m.linear_rgb())).max() < 1e-3: self.stage.looks[self.looks[key]].of = own
+            q = plain(mesh, self.looks[key]); return [(q.p @ TURN, q.n @ TURN, q.f, q.look, None, None, None)]
         tall = size*np.ptp(mesh.positions, axis=0).max(); f = np.asarray(mesh.corners).reshape(-1, 3) if hasattr(mesh, "corners") else np.arange(len(mesh.positions)).reshape(-1, 3)
         if more is not None and hasattr(mesh, "corners") and (more[:, 5] < -4.5).any() and (row[30] == -21 or row[30] > -13.5): mesh = Bare(positions=mesh.positions, normals=mesh.normals, surface=more, corners=shown(mesh.positions, unit(mesh.normals), more[:, 5], f)); f = mesh.corners
         if row[30] > -13.5 and more is not None and (more[:, 5] < 0).mean() > .5:                # somebody, with skin, hair and cloth

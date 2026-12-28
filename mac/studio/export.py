@@ -413,6 +413,7 @@ class Out:
                     p["views"] = {v: shot.view_at(p, q, view=v) for v in p.get("views", {})}
             return t, now
         keys = [t for row in data.get("tracks", {}).values() for t, _ in row]
+        keys += [float(hit["at"]) for drop in shot.drops.values() for hit in drop.hits]      # where a fall turns round
         if shot.flights:
             keys.extend(cut["at"] for cut in data.get("cuts", ()))
             for view in (data["camera"], *data.get("views", {}).values()): keys.extend(view.get("fly", {}).get("at", ()))
@@ -500,7 +501,7 @@ class Out:
         for m in {k.split(".")[1] for k in data.get("tracks", {}) if k.startswith("materials.")}:
             rows = [Surface(**({"roughness": .55} | {k: v for k, v in p["materials"][m].items() if k in ("color", "roughness", "metallic", "emission", "reflection")})) for p in now]
             for k, q in enumerate(self.stage.looks):
-                if re.sub(r"_\d+$", "", q.name) != m: continue
+                if q.of != m: continue
                 color = np.array([r.linear_rgb() for r in rows], float)
                 for what, v in (("color", np.c_[color, np.full(len(rows), q.color[3])]), ("rough", np.array([r.roughness*(1-.9*r.reflection) for r in rows])), ("metal", np.array([r.metallic for r in rows])), ("glow", color*np.array([r.emission for r in rows])[:, None])):
                     if np.ptp(v, axis=0).max() < 1e-4 or what != "glow" and (q.base is not None if what == "color" else q.finish is not None): continue
@@ -566,7 +567,7 @@ def opened(shot, data):
     from .render import glimpses
     from .scene import Shot
     if "exposure" in data.get("light", {}): return float(data["light"]["exposure"]) if not isinstance(data["light"]["exposure"], str) else -1.
-    still = {**shot.written, "light": {**shot.written.get("light", {}), "exposure": 0}}; day = bool(getattr(shot.frame(0)[0], "daylight", 0))
+    still = {**shot.written, "light": {**data.get("light", {}), "exposure": 0}}; day = bool(getattr(shot.frame(0)[0], "daylight", 0))
     a, b = (undeveloped(np.asarray(im.convert("RGB").resize((160, 90))), d) for im, d in zip(glimpses([(q, dict(size="draft", quality="film", bloom=0)) for q in (Shot(shot.written), Shot(still))]), (day, True))); fits = (a > .02) & (b > .02) & (a < 3) & (b < 3)
     return round(float(np.log2(np.median(a[fits]/b[fits]))), 3) if fits.sum() > 100 else 0.
 
@@ -777,12 +778,11 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
                     try: glb.write(stage, bridge); song and song != bridge.with_suffix(".wav") and song.replace(bridge.with_suffix(".wav")); blender.turn(bridge, new, sky)
                     finally: bridge.unlink(missing_ok=True)
                 size = new.stat().st_size
-            file = next(p for p in (HOME/f"{base}{f'-{k}' if k > 1 else ''}.{format}" for k in count(1)) if not os.path.lexists(p) or made.get(p.name) == [mine, stamp(p)])      # looked for once it is written, as somebody may have saved theirs meanwhile
-            left = stamp(new); os.replace(new, file); heaven = file.with_suffix(".hdr")
-            if sky: os.replace(sky, heaven)
-            if song: os.replace(song, tune := file.with_suffix(".wav"))
+            every = [(new, "."+format), *([(sky, ".hdr")] if sky else []), *([(song, ".wav")] if song else [])]; free = lambda p: not os.path.lexists(p) or made.get(p.name) == [mine, stamp(p)] or p.suffix != "."+format and (made.get(p.name) or [0, 0])[1] == stamp(p) and p.read_bytes() == next(q for q, e in every if e == p.suffix).read_bytes()
+            stem = next(q for q in (f"{base}{f'-{k}' if k > 1 else ''}" for k in count(1)) if all(free(HOME/(q+e)) for _, e in every))      # looked for once it is written, as somebody may have saved theirs meanwhile
+            left = {stem+e: [mine, stamp(q)] for q, e in every}; [os.replace(q, HOME/(stem+e)) for q, e in every]; file, heaven, tune = (HOME/(stem+e) for e in ("."+format, ".hdr", ".wav"))
         finally: [q.unlink(missing_ok=True) for q in (new, new.with_suffix(".hdr"), new.with_suffix(".wav"))]
-        put(HOME/".made.json", json.dumps({**{k: v for k, v in made.items() if (HOME/k).exists()}, file.name: [mine, left]}))
+        put(HOME/".made.json", json.dumps({**{k: v for k, v in made.items() if (HOME/k).exists()}, **left}))
     same = {**({"kind": kind} if kind else {}), **({"move": move} if move else {})}; other = next(f for f in FORMATS if f != format); lighter = stage.triangles < out.whole*.98
     return {"file": str(file), "opens": f"This .{format} {FORMATS[format]}." if format in FORMATS else f"Written the way {taught.rows()[end]['write']} says. Open it where it belongs and compare it with a picture from here." if end in taught.writes() else "Blender wrote this from what Ashen gave it.", "kind": chosen, **({"sky": str(heaven)} if sky else {}), **({"sound": str(tune)} if song else {}), **({"back": f"./run.sh agent bring {shlex.quote(str(file))}"} if chosen == "scene" and format in ("glb", "blend") else {}), "size_mb": round(size/1e6, 2), "triangles": stage.triangles,
             **({"lighter": f"It has {stage.triangles:,} triangles instead of the {out.whole:,} Ashen draws, a size other programs like. Its fine shape is in its pictures. `full` takes every one along, or choose a number with triangles.", "full": ask(format=format, **same, full=True)} if lighter else {}),

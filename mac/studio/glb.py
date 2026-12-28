@@ -70,6 +70,7 @@ class Look:
     mirror: float = 1.                                   # how much it shines, where a program knows that
     cutoff: float = .5                                   # what is less solid than this is a hole
     ways: tuple = ((10497, 10497, 0, 0),)*4              # how base, finish, normal and shine go on past their edges, across and up, and are made smaller and larger, in the numbers of glTF
+    of: str = None                                       # which material of a scene this is, unless it was made for one thing
 
 
 @dataclass

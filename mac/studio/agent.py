@@ -340,6 +340,22 @@ def streets(scene):
     return out
 
 
+def connect_first(what):
+    """Whether this is a file that is no picture, so another program made it."""
+    from . import blender, into
+    path = Path(what).expanduser(); end = path.suffix.lower()
+    if not path.is_file() or end in (".png", ".jpg", ".jpeg", ".webp"): return False
+    if end in into.kinds() or end in blender.READS: return True
+    try:
+        with Image.open(path): return False
+    except Exception: return True
+
+
+def connected(what, params, way, backend=None):
+    from . import connect
+    with redirect_stdout(sys.stderr): return connect.bring(what, params.get("kind"), params.get("set"), params.get("height"), way, backend)
+
+
 def act(action, params, script=None, *, local=False, film=None, backend=None, way="cli", called=None):
     if script and action == "score":
         validate(params, record({"film": {"type":"string"}}, "film"), "arguments")
@@ -383,6 +399,8 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
                 raise Problem("action", "This backend does not draw imported models or pictures")
             from . import models
             model = what and (what.lower().endswith(models.KINDS) or what in models.names())
+            if local and what and not model and connect_first(what): return connected(what, params, way, backend)
+            if model and local and (params.get("kind") == "scene" or not params.get("kind") and what not in models.names()) and Path(what).expanduser().is_file() and (came := connected(what, params, way, backend)): return came
             if not model and not (what and getattr(backend, "places", False) and "model" not in params):
                 raise Problem("model", "Give a supported 3D model file or a saved model name. Picture reconstruction needs a Mac")
             if model and not local and (not re.fullmatch(models.NAME, what) or params.get("set") or params.get("height")):
@@ -402,10 +420,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
                     raise Problem("picture", f"This folder holds a film with Python in it that has {live.NEW} since it came here or changed. Read the Python first, then draw the film with ./run.sh agent film {shlex.quote(what)}") from None
         if not what: raise Problem("picture", "Pass a picture, a model file such as robot.glb, or the name of one that is here")
         from . import models
-        if not backend and what not in models.names() and Path(what).suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp") and Path(what).expanduser().is_file():
-            from . import connect
-            with redirect_stdout(sys.stderr): came = connect.bring(what, params.get("kind"), params.get("set"), params.get("height"), way)
-            if came: return came
+        if not backend and what not in models.names() and (what.lower().endswith(models.KINDS) and Path(what).expanduser().is_file() or connect_first(what)): return connected(what, params, way)
         if "model" in params or what.lower().endswith(models.KINDS) or what in models.names():
             if params.get("kind"): raise Problem("kind", "Only pictures need a kind")
             return models.advance(what, params.get("set"), params.get("height"), way)

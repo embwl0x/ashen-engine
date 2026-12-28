@@ -1,7 +1,9 @@
 """Plug Ashen into anything. Every way in and out goes through one open description of a world, a stage (glb.py): whatever can be
 read into one can leave as any other. Kinds Ashen does not know are taught once (taught.py), a scene that comes back brings only
 what changed (home.py), and link.py keeps two programs in the same world while both work."""
+from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import shlex
 
@@ -11,7 +13,7 @@ from .schema import Problem
 from .shared import slug
 
 
-def bring(what, kind=None, change=None, height=None, way="cli"):
+def bring(what, kind=None, change=None, height=None, way="cli", backend=None):
     """A file of any program, as one model when it is one thing and as a scene when it is a world."""
     from . import models
     path = Path(what).expanduser(); end = path.suffix.lower(); own = end in models.KINDS
@@ -32,9 +34,9 @@ def bring(what, kind=None, change=None, height=None, way="cli"):
         elif way != "cli": raise Problem("file", f"Ashen does not know {end} yet. Teach it from the command line with ./run.sh agent bring FILE")
         else: return {**taught.lesson(end, "read", again(), path), **({"or": f"Blender reads {end} files. When it is on this computer Ashen asks it by itself."} if end in blender.READS else {})}
     world = home.worlds(stage)
-    if home.ours(stage) and kind != "model" or kind == "scene" or world and not stage.triangles: return home.advance(path, stage, way)
+    if home.ours(stage) and kind != "model" or kind == "scene" or world and not stage.triangles: return home.advance(path, stage, way, backend)
     if not stage.triangles: raise Problem("file", "There is nothing to see in this file: it has no surfaces")
-    home.CAME.mkdir(parents=True, exist_ok=True); file = home.CAME/f"{slug(path.stem, 'model')}.glb"; glb.write(stage, file); out = models.advance(str(file), change, height, way)
+    file = home.CAME/sha256(str(path.resolve()).encode()).hexdigest()[:10]/f"{slug(path.stem, 'model')}.glb"; file.parent.mkdir(parents=True, exist_ok=True); glb.write(stage, file); out = models.advance(str(file), change, height, way)
     if stage.notes: out["notes"] = [*out.get("notes", ()), *stage.notes][:12]
     return {**out, "world": again(kind="scene")} if world or sum(n.mesh is not None for n in stage.nodes) > 1 else out
 
@@ -50,9 +52,12 @@ def opened(what):
 
 def through(path):
     """A file that only another program on this computer opens, by way of it."""
-    home.CAME.mkdir(parents=True, exist_ok=True); file = home.CAME/f"{slug(path.stem, 'world')}-from-{path.suffix.lower()[1:]}.glb"; file.with_suffix(".wav").unlink(missing_ok=True); blender.turn(path, file); stage = into.read(file); heard = file.with_suffix(".wav")
-    if heard.is_file(): stage.sounds.append(glb.Sound(path.stem, *into.heard_in(heard)))
-    return stage
+    home.CAME.mkdir(parents=True, exist_ok=True); file = home.CAME/f".{os.urandom(6).hex()}.glb"; heard = file.with_suffix(".wav")
+    try:
+        blender.turn(path, file); stage = into.read(file)
+        if heard.is_file(): stage.sounds.append(glb.Sound(path.stem, *into.heard_in(heard)))
+        return stage
+    finally: file.unlink(missing_ok=True); heard.unlink(missing_ok=True)
 
 
 def header(path):
