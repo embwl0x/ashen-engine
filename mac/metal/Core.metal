@@ -4105,7 +4105,12 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
     color = mix(color,float3(.015f,.009f,.006f),reach*local.x);
     m.color = mix(color,float3(.81f,.87f,.94f),max(snow,salt));
     float rough = mortar.w+(g.grain.x-finish.y)*min(1.f,2.f*mortar.w);
-    m.rough = mix(mix(clamp(rough+.29f*(gap+rust+dust),.055f,1.f),.09f,wet),.88f,max(moss,patina));
+    rough = clamp(rough+.29f*(gap+rust+dust),.055f,1.f);
+#if ASHEN_PATHS
+    m.rough = mix(mix(rough,mix(.45f*rough,.09f,smoothstep(.5f,.95f,up)),wet),.88f,max(moss,patina));      // water stands on what lies flat and runs off the rest
+#else
+    m.rough = mix(mix(rough,.09f,wet),.88f,max(moss,patina));
+#endif
     m.metal = age.x*(1.f-rust)*(1.f-gap)*(1.f-patina);
     m.depth = depth+rim;
     m.slope = (tilt*2.f*mean.w+swell)*(1.f-.7f*moss)+float2(dot(cushion,qx),dot(cushion,qy))+along.whole*slope(.0045f*moss-.009f*scale-unit.z*(.23f*rim+.07f*gap));
@@ -4994,7 +4999,8 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         if (in.finish.z < .25f) thin = leafLight(in.finish.z);
 #elif ASHEN_PAINT
         if (paint.light.w > 0.f && base.g > max(base.r,base.b)) thin = .38f;
-#elif ASHEN_MATTER
+#endif
+#if ASHEN_MATTER
         thin = ROW(in.recipe-32,7).z;
 #endif
         return laidOut(emission*base+aglow,ground,n,flat_,in.normal,base,roughness,float4(metalness,transmission,mirror,thin),optics.z,flesh);
