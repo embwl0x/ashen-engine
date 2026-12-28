@@ -38,7 +38,7 @@ Where the table says Blender, Ashen starts the one on this computer by itself, o
 
 To go straight from one file to another, try `./run.sh agent export robot.fbx --format glb`.
 
-Blender and Godot have [live links](#both-programs-at-once). The other programs named here read these files too, but were not tried.
+Blender, Godot, Unity and Unreal have [live links](#both-programs-at-once). The other programs named here read these files too, but were not tried.
 
 ## A kind of file Ashen does not know
 
@@ -63,12 +63,16 @@ The first takes a JSON scene, makes a folder, `takes/links/NAME`, and says how t
 | --- | --- |
 | Blender 4.2 or later | Edit > Preferences > Add-ons > Install from Disk, choose [connect/blender/ashen.py](connect/blender/ashen.py). Open the sidebar of the 3D view with N, choose Ashen, link the folder. The world opens in a scene of its own called Ashen, and your other scenes stay as they are. Return to Object Mode to sync. Tick **Ashen looks through this view** to follow the 3D view. |
 | Godot 4 | Copy [connect/godot/ashen.gd](connect/godot/ashen.gd) into the project, put it on an empty Node3D and set Folder. It works in the editor and in a running game. Set Through to a Camera3D for Ashen’s view. Look holds the picture. Turn Things off if a game makes and removes things all the time. |
+| Unity 6 | In the Package Manager add `com.unity.cloud.gltfast` by name. Copy [connect/unity/Ashen.cs](connect/unity/Ashen.cs) into Assets, put it on an empty GameObject and set Folder. It works in the editor and in play mode. Set Through to a Camera for Ashen’s view. Look holds the picture. Turn Things off if a game makes and removes things all the time. |
+| Unreal Editor 5 | Enable Python Editor Script, Interchange, glTF Exporter and Procedural Mesh Component. Copy [connect/unreal/ashen.py](connect/unreal/ashen.py) into Content/Python. In the Python console run `import ashen`, then `link = ashen.link("PATH")` with the folder. What lies in the new Ashen folder of the Outliner belongs to both programs. Set `link.through` to a camera actor for Ashen’s view and `link.at` to the second to show. `link.look` holds the picture. `link.leave()` ends it. On a Mac it needs Apple’s Metal Toolchain, `xcodebuild -downloadComponent MetalToolchain`. |
 | Any other | It takes part by reading and writing small files in that folder. [link.py](mac/studio/link.py) begins with all there is to know. A program that can only save whole files can write `world-1.glb`, `world-2.glb` and so on in its own subfolder. USD works too. |
 
 - Change the scene from here with `./run.sh agent link NAME --set '{"objects":{"crate":{"position":[1,0,0]}}}'`. It takes effect at once on every side.
 - `--wait 60` waits up to a minute for a change from another side. Stop the `--live` command to end the link.
 - Any number of programs can share one link. When two change the same place of the same thing, the last one counts. What one takes away stays away.
 - If Ashen cannot take a change, check `wrong` in `changed`. Correct the edit and send it again.
+- A thing of Ashen’s that you hang under something else there moves with it. In Ashen it stays in its own group.
+- Unity was tried in version 6000.7 with the Universal Render Pipeline, and Unreal in version 5.9, both without a window. Other render pipelines and versions were not tried. Unreal sends shapes, cameras and lamps. A character of your own with bones stays there, and so does a dent in your own mesh that keeps its size and its number of triangles, unless the mesh allows CPU access.
 - The scene as it stands is always in `takes/links/NAME/scene.json`. Render that.
 
 ## What stays in Ashen

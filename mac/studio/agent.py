@@ -96,7 +96,7 @@ ACTIONS = {
                 "full":{"type":"boolean","description":"Every triangle and every hair strand. For a person that is about 400 MB and two minutes."},
                 "move":{"type":"string","description":"The clip a .usdz plays, such as wave. Default walk. A .glb holds all of them."},
                 "kind":{**choice("sculpture","figure","model","scene"),"description":"Which one, when two things here share a name."}}),
-    "link": ("Work on a scene in Ashen and in another program at once, such as Blender or Godot. What is moved, turned, resized, tinted, added or taken away on one side changes on the other, and Ashen's picture shows in the other program. Pass a scene to start, then the name it answers with. Answers with what changed on each side.",
+    "link": ("Work on a scene in Ashen and in another program at once, such as Blender, Godot, Unity or Unreal. What is moved, turned, resized, tinted, added or taken away on one side changes on the other, and Ashen's picture shows in the other program. Pass a scene to start, then the name it answers with. Answers with what changed on each side.",
              {"link":{"anyOf":[{"type":"string"},{"type":"object"}],"description":"A scene to start with, or the name of a link that is there."},
               "set":{"type":"object","description":"What to change in the scene, as a merge patch, such as {\"objects\": {\"crate\": {\"position\": [1,0,0]}}}."},
               "wait":{**number(0,3600),"description":"Seconds to wait for a change on another side."}}),

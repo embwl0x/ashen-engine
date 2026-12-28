@@ -35,7 +35,7 @@ Start at a doorstep and fly to the skyline in one shot. Change the hour, the tra
 | “Fly into this painting.” | [A picture as a place](PICTURES.md#a-whole-picture-as-a-place) |
 | “Make this drawing walk.” | [Figures from pictures](PICTURES.md) on Mac · [Sculpting](SCULPTING.md) on Mac and Linux |
 | “Use my model and give me the scene for Blender.” | [Model import](MODELS.md) · [Export a JSON scene or Python shot](CONNECT.md#there-and-back) |
-| “Open this scene in Blender or Godot and keep both in step.” | [Connect other programs](CONNECT.md) |
+| “Open this scene in Blender, Godot, Unity or Unreal and keep both in step.” | [Connect other programs](CONNECT.md) |
 | “Cut from the lighthouse to the keeper.” | [Several shots with titles and sound](FILMS.md) · [The Lightkeeper](examples/lightkeeper/film.json) |
 
 ## One shot from the terminal
