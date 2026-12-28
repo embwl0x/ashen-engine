@@ -40,7 +40,29 @@ def modelled(path):
     """A model of a kind that holds no world, as a stage."""
     from . import models
     from .export import Out
-    name, _ = models.take_in(path); out = Out(None); out.model(models.load(name), name); out.stage.notes = out.left; return out.stage
+    name, _ = models.take_in(path); out = Out(None); out.model(models.load(name), name); out.stage.notes = out.left
+    if path.suffix.lower() == ".fbx": watched(path, models.load(name), out.stage)
+    return out.stage
+
+
+def watched(path, M, stage):
+    """The cameras and lamps of an .fbx, each where it is at every moment."""
+    from .fbx import views
+    from .glb import TURN, apart, quaternions
+    rows, sure = views(path.read_bytes()); whole = np.eye(4); whole[:3, :3] = TURN; whole = whole @ M.place @ M.axes; rows = [q for q in rows if q[0] < len(M.nodes) and M.nodes[q[0]] == q[1]]
+    if not rows: return
+    if not sure and any("lamp" in q[2] for q in rows): stage.notes.append("This kind of file has no unit for the strength of its lamps. Compare the picture and change `power` where it is off.")
+    def ways(t, clip): T, L, S, _ = M.settings(t, clip); W = whole @ M.tree.stand(T, L, S); return [W[i] for i, *_ in rows]
+    def stood(W, fix): t, R, _ = apart(W); return t, quaternions((R @ fix)[None])[0]
+    for n in stage.nodes: n.name += "_stand" if n.mesh is None and n.name in {q[1] for q in rows} else ""
+    still = ways(0, "none"); nodes = [stage.add(name, 0 if len(stage.nodes) else -1, move=tuple(stood(W, fix)[0]), turn=tuple(stood(W, fix)[1]), **what) for (_, name, what, fix), W in zip(rows, still)]
+    for q in M.clips:
+        times = np.linspace(0, q.length, min(int(np.ceil(q.length*RATE)), 3600)+1); moved = [ways(float(t), [dict(clip=q.name, loop=False)]) for t in times]; clip = next((c for c in stage.clips if c.name == q.name), None); tracks = []
+        for k, (node, (*_, fix)) in enumerate(zip(nodes, rows)):
+            both = [stood(W[k], fix) for W in moved]; at, turn = np.array([b[0] for b in both]), np.array([b[1] for b in both]); turn = turn*np.cumprod(np.r_[1, np.where((turn[1:]*turn[:-1]).sum(1) < 0, -1, 1)])[:, None]
+            tracks += [(node, w, times.astype("f4"), v.astype("f4")) for w, v in (("move", at), ("turn", turn)) if np.ptp(v, axis=0).max() > 1e-5]
+        if tracks and clip: clip.tracks += tracks
+        elif tracks: stage.clips.append(Clip(q.name, float(q.length), tracks))
 
 
 def shares(w): from .export import shares as f; return f(w)

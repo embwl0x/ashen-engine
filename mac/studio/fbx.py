@@ -869,3 +869,31 @@ def read(data, path):
                  drawn, {m.id: m.name for m in file.of("Material")}, lambda key, shelf: look(file, file.things.get(key), shelf),
                  shapes=names, clips=clips(file, models, channels, second, path.stem), dim=dim, levels=levels, skipped=skipped, notes=notes,
                  cameras=[m.name for m in models if m.sort == "Camera"], lights=[m.name for m in models if m.sort == "Light"], closed=False)
+
+
+def views(data):
+    """The cameras and lamps of a file: the number and name of the node each is on, what it is like, and the turn from a camera or lamp
+    that looks along -Z with Y up to how this kind of file has them. Whoever wrote it in no unit of light is told so."""
+    file, out, sure = File(data), [], True
+    for i, m in enumerate(file.of("Model")):
+        q = next((a for a, _ in file.under(m, "NodeAttribute") if a.sort in ("Camera", "Light")), None)
+        if q is None or m.sort not in ("Camera", "Light"):
+            continue
+        if q.sort == "Camera":
+            wide, high = q.real("AspectWidth", 16), q.real("AspectHeight", 9)
+            aspect = wide/high if wide > 0 and high > 0 else 16/9
+            film, long = q.real("FilmWidth", .816)*25.4, q.real("FocalLength")
+            angle = 2*np.arctan(film/2/long) if long > 0 and film > 0 else np.radians(np.clip(q.real("FieldOfView", 40.), 1, 170))
+            if not long and q.real("ApertureMode", 1) == 2:
+                angle = 2*np.arctan(np.tan(angle/2)*aspect)
+            out.append((i, m.name, {"eye": {"fov": float(2*np.arctan(np.tan(angle/2)/aspect)), "aspect": float(aspect)}}, np.array([[0., 0, -1], [0, 1, 0], [1, 0, 0]])))
+        else:
+            kind = {1: "sun", 2: "spot"}.get(int(q.real("LightType")), "point")
+            strength = max(q.real("Intensity", 100.), 0)/100
+            if "Blender" in file.maker:
+                strength /= 1 if kind == "sun" else 4*np.pi
+            else:
+                strength, sure = strength*np.pi, False
+            more = {"spread": float(np.clip(q.real("OuterAngle", 45.), 1, 175))} if kind == "spot" else {}
+            out.append((i, m.name, {"lamp": {"kind": kind, "color": tuple(np.clip(q.three("Color", (1., 1., 1.)), 0, 1)), "power": float(strength), **more}}, np.array([[1., 0, 0], [0, 0, 1], [0, -1, 0]])))
+    return out, sure
