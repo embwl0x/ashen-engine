@@ -1378,7 +1378,9 @@ void main() {
     vAlbedo = tint;
 #if ASHEN_CITY
     vFinish = finish.z == -20.0 ? vec3(.27, 0, 13.0/128.0) : finish;
-    vReflection = (int(round(vFinish.z*128.0)) & 31) == 16 ? .77 : 0.0;
+    int masonry = int(round(abs(vFinish.z)*128.0));                  // a wet street, or a canal
+    if ((masonry & 15) == 3) masonry &= 127;                         // a wall has the size of its windows there
+    vReflection = (masonry & 31) == 16 || ((masonry >> 7) & 31) == 31 ? .77 : 0.0;
 #else
     vFinish = finish;
     vReflection = reflection;

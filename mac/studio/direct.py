@@ -1109,7 +1109,8 @@ class Script:
             if name != "COMMON":
                 body = "\n{ float t=view.zenithAndTime.w; " + extra + body + "}"
             shader = shader.replace("// ASHEN_" + name, f'{body}\n#line 1 "{after}"')
-        if any(re.search(r"\bclear\b", module.get(name) or "") for name in ("MATERIAL", "SURFACE")):
+        if (any(re.search(r"\bclear\b", module.get(name) or "") for name in ("MATERIAL", "SURFACE"))
+                or any("discard_fragment" in (body or "") for body in module.values() if isinstance(body, str))):
             shader += "\n// ASHEN_VEILED\n"                      # the host draws the depth of what light can pass through with care
         return shader.encode()
 

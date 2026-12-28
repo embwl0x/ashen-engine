@@ -657,9 +657,10 @@ struct CoreRenderer {
 
     // Whether the depth of a surface goes first, which it does for all that is solid. If the shot can let light through
     // anything, its whole code says which pixels are dropped, and only living surfaces are worth running that twice.
-    bool depthFirst(int kind) const { return alive(kind) || (!veiled && !(kind & (shining | smoky | porous | veil))); }
+    // What wears pictures may be thin cloth, which covers only some of the samples.
+    bool depthFirst(int kind) const { return !(kind & dressed) && (alive(kind) || (!veiled && !(kind & (shining | smoky | porous | veil)))); }
     // Snow and waves move a surface, so its depth has to know of the weather too.
-    int depthKind(const Run &run, int add) const { return (added & nature) | (veiled ? run.kind | (add & porous) : anyTag + alive(run.kind)*living + (run.kind & holed) + (add & porous)) | (daylight && !(add & porous) ? day : 0); }
+    int depthKind(const Run &run, int add) const { return (added & nature) | (veiled ? run.kind | (add & porous) : anyTag + alive(run.kind)*living + (run.kind & (add & porous ? holed | city : holed)) + (add & porous)) | (daylight && !(add & porous) ? day : 0); }
 
     // Whatever is about to be drawn with and has not been built is asked for at once, so the wait is that of the slowest.
     using Jobs = std::map<const void *, std::function<void()>>; // by where it goes, so nothing is asked for twice
@@ -1670,14 +1671,19 @@ struct CoreRenderer {
         // GPU runs out of room to sort them and lights what nobody sees. So their
         // depth goes first, and only what matches it is lit.
         bool laid = false;
-        if (byKind)
+        if (byKind == &surfaces[(add & porous) != 0])
             for (const auto &run : runs)
                 if (depthFirst(run.kind)) send(run, hidden[(add & porous) != 0].at(depthKind(run, add))), laid = true;
         // Light comes last, once everything that can stand in its way has.
         bool light = false;
+        // Where two surfaces share a depth the first one is seen. Among those that only match a depth it is the last, so they go backwards.
+        std::vector<const Run *> line;
+        if (laid) for (size_t i = runs.size(); i--;) if (depthFirst(runs[i].kind)) line.push_back(&runs[i]);
+        for (const auto &run : runs) if (!laid || !depthFirst(run.kind)) line.push_back(&run);
         for (int late = 0; late < 2; ++late) {
         if (late && behind) backdrop(e, behind), current = behind;
-        for (const auto &run : runs) {
+        for (const Run *one : line) {
+            const Run &run = *one;
             if (!!(run.kind & (shining | smoky)) != late) continue;
             if (late && !light) [e setDepthStencilState:depthRead[bool(added & solar)]], light = true;
             if (laid && !late) [e setDepthStencilState:run.kind & growth && depthFirst(run.kind) ? leafMatch : depthFirst(run.kind) ? depthMatch[bool(added & solar)] : depthWrite[bool(added & solar)]];

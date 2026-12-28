@@ -379,6 +379,7 @@ class Foreman(threading.Thread):
             raise RuntimeError("The process drawing the film stopped answering")
         self.crew.remove(h)
         self.table.give_back(h)
+        if self.table.sequence > 1: self.job.leave()             # what it had not drawn comes first now, not the end of a long run
         self.table.workers = 1+len(self.crew)-self.away
         self.since, self.rates = None, []
         with suppress(OSError):
@@ -398,7 +399,7 @@ class Foreman(threading.Thread):
         # A renderer can grow by gigabytes between opening a shot and returning
         # its first frame. Measure that before opening another on the same GPU.
         gpu_bound = self.job.chip > 0 and (self.table.sequence > 1 or self.job.chip >= self.job.cpu)
-        if self.table.sequence and (gpu_bound or self.away) and n > len(shown):
+        if self.table.sequence and n > len(shown) and (gpu_bound or self.away or not shown):
             worth = False
         worth = worth and all(h.owes or h.lends or monotonic()-h.taken < start(h.kind) for h in self.crew)
         if not worth and (not n or monotonic()-self.looked < .1): return

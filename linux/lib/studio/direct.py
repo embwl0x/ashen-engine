@@ -57,6 +57,16 @@ def _constants(text):
     known = {"int", "uint"}
     changing = {name for fixed, name in whole if not fixed}                        # somewhere else it is no constant
 
+    again = True
+    while again:                                                                   # nor where one const is made of what is known later
+        again = False
+        for listed in re.findall(r"\bconst(?:expr)?[ \t]+(?:constant\s+)?u?int\s+(\w+\s*=[^;]*)", text):
+            names = set(re.findall(r"(\w+)\s*=(?!=)", listed))
+            made = set(re.findall(r"(?<![\w.])[A-Za-z_]\w*", listed))-names-known
+            if not names <= changing and (made & changing or made-set(name for _, name in whole)):
+                changing |= names
+                again = True
+
     def one(m):
         names = set(re.findall(r"(\w+)\s*=(?!=)", m[2] or ""))
         if names and set(re.findall(r"(?<![\w.])[A-Za-z_]\w*", m[2])) <= known | names:
