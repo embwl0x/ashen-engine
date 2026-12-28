@@ -26,6 +26,7 @@ var members := {}
 var own := 0
 var made := 0
 var stuck := false
+var asked := Vector2i.ZERO
 var last := 0
 var dirty := 0.0
 var due := false
@@ -40,7 +41,11 @@ var strength := 1.0
 
 
 func forget() -> void:
-	mark = ""; on = 0; known = {}; edits = {}; paints = {}; base = {}; members = {}; own = 0; made = 0; stuck = false; dirty = 0.0; due = false
+	mark = ""; on = 0; known = {}; edits = {}; paints = {}; base = {}; members = {}; own = 0; last = 0; made = 0; stuck = false; asked = Vector2i.ZERO; dirty = 0.0; due = false
+
+
+## An editor and the game it runs are two sides.
+func side() -> String: return "godot" if Engine.is_editor_hint() else "godot-game"
 
 
 func _process(delta: float) -> void:
@@ -79,16 +84,26 @@ func hear() -> void:
 	if text == "" or text == mark: return
 	var now: Variant = JSON.parse_string(text)
 	if not now is Dictionary: return
-	var seen_ := int(now.get("seen", {}).get("godot", 0)); var wrong: Dictionary = now.get("wrong", {}).get("godot", {})
+	var seen_ := int(now.get("seen", {}).get(side(), 0)); var wrong: Dictionary = now.get("wrong", {}).get(side(), {})
 	for key: String in edits.keys():
-		if edits[key].n <= seen_: edits.erase(key)
+		for field: String in edits[key].keys():
+			if edits[key][field][0] <= seen_: edits[key].erase(field)
+		if edits[key].is_empty(): edits.erase(key)
 	var no := own > 0 and int(wrong.get("world", 0)) == own
 	if no and not stuck: push_warning("Ashen can not take this: %s" % wrong.get("why", ""))
 	stuck = no
 	if int(now.world) != on:
-		if on > 0 and (not edits.is_empty() or dirty > 0.0 or stuck or made > seen_): return      # first Ashen takes in what is new here
-		load_world(int(now.world)); due = true
+		if asked.x != int(now.world): asked = Vector2i(int(now.world), count + int(due))
+		if on > 0 and (asked.y > seen_ or dirty > 0.0 or stuck or made > seen_): return      # first Ashen takes in what was new here by then
+		var mine := edits; load_world(int(now.world))
 		if int(now.world) != on: return
+		due = true
+		for key: String in mine:                    # what it has not seen yet is made once more
+			if not base.has(key): continue
+			var new := {}; edits[key] = mine[key]
+			for field: String in mine[key]: new[field] = mine[key][field][1]
+			if key.begins_with("materials."): paint(paints[key.substr(10)].is, new); paints[key.substr(10)].was = painted(paints[key.substr(10)].is)
+			else: place(known[key].is, new); known[key].was = where(known[key].is)
 	mark = text
 	var things_: Dictionary = now.get("things", {})
 	for key: String in known:                       # everything is as Ashen says, but for what it has not seen yet
@@ -159,7 +174,7 @@ func give() -> bool:
 	if at >= 0.0: player.seek(0.0, true)
 	if sky: world.remove_child(sky)
 	shine(lamps, FULL * PI)
-	var to := GLTFDocument.new(); var state := GLTFState.new(); var place := folder.path_join("godot"); DirAccess.make_dir_recursive_absolute(place)
+	var to := GLTFDocument.new(); var state := GLTFState.new(); var place := folder.path_join(side()); DirAccess.make_dir_recursive_absolute(place)
 	for f in DirAccess.get_files_at(place): last = maxi(last, int(f.trim_prefix("world-").get_basename()) if f.begins_with("world-") else 0)
 	var fine := to.append_from_scene(world, state) == OK and to.write_to_filesystem(state, place.path_join("new.glb")) == OK
 	if fine: fine = DirAccess.rename_absolute(place.path_join("new.glb"), place.path_join("world-%d.glb" % (last + 1))) == OK
@@ -250,7 +265,10 @@ func gather() -> void:
 		if new.is_empty(): continue
 		rows[key][0].was = now
 		if key.begins_with("materials.") and not base.has(key): dirty = now_ if things else 0.0      # one that was made here goes with its world
-		else: edits[key] = edits.get(key, {}).merged(new, true).merged({"n": count + 1}, true); due = true
+		else:
+			if not edits.has(key): edits[key] = {}
+			for field: String in new: edits[key][field] = [count + 1, new[field]]
+			due = true
 	if not things: dirty = 0.0; return
 	var there := present()
 	if there != members: members = there; dirty = now_
@@ -266,7 +284,7 @@ func speak(more := {}) -> void:
 	var shown := {"eye": eye, "at": snappedf(player.current_animation_position, 0.001) if player and player.is_playing() and Engine.is_editor_hint() else 0.0}
 	if JSON.stringify(shown) != seen: seen = JSON.stringify(shown); due = true
 	if not due: return
-	var place_ := folder.path_join("godot"); DirAccess.make_dir_recursive_absolute(place_); var file := place_.path_join("now.json")
+	var place_ := folder.path_join(side()); DirAccess.make_dir_recursive_absolute(place_); var file := place_.path_join("now.json")
 	var out := FileAccess.open(file + ".new", FileAccess.WRITE)
 	if out == null: return
 	out.store_string(JSON.stringify({"n": count + 1, "world": own, "edits": edits}.merged(shown).merged(more))); out.close()

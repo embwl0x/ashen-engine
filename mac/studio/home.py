@@ -60,11 +60,11 @@ def beam(rows):
 
 @lru_cache(64)
 def sun(text):
-    """The way the sun shines under some sky, and how strong and in what color. Nothing when there is none a file could hold."""
+    """The way the sun shines under some sky, and how strong and in what color. Nothing when it is one that lies in the scene."""
     from .export import SUN
     from .scene import Shot
     s = Shot({"version": "1", "duration": 1, "materials": {"m": {"color": "#808080"}}, "objects": {"m": {"shape": "box", "material": "m"}}, "camera": {"eye": [0, -5, 2], "target": [0, 0, 1]}, **json.loads(text)}, defer=True).frame(0., still=True)[0]; ink = np.asarray(s.sun.color, float); most = max(ink.max(), 1e-9)
-    return None if float(getattr(s, "area_radius", 0) or 0) or s.sun.power <= 0 else dict(turn=lens([np.asarray(s.sun.direction, float)], np.zeros((1, 3)))[0], power=[SUN*s.sun.power*most], hue=ink/most)
+    return None if float(getattr(s, "area_radius", 0) or 0) else dict(turn=lens([np.asarray(s.sun.direction, float)], np.zeros((1, 3)))[0], power=[SUN*s.sun.power*most], hue=ink/most if ink.max() > 0 else ink+1)
 
 
 def values(data, t=0.):
@@ -419,13 +419,13 @@ class Back:
         if kind in ("camera", "views"): return self.bring_view(i, times)
         item = self.spot(key) if kind in ("objects", "groups") else None
         if not item: return
-        name = self.free(key.replace(".", "_"), self.data["objects"]); self.data["objects"][name] = item = {k: deepcopy(v) for k, v in item.items() if k != "copies"}; item["position"] = [0, 0, 0]
+        name = self.free(key.replace(".", "_"), self.data["objects"], node=self.stage.nodes[i].name); self.data["objects"][name] = item = {k: deepcopy(v) for k, v in item.items() if k != "copies"}; item["position"] = [0, 0, 0]
         for old in [n for n in self.data.get("tracks", {}) if n.startswith(f"objects.{key}.") and n.rsplit(".", 1)[1] not in ways.PLACED]: self.data["tracks"][f"objects.{name}."+old[len(f"objects.{key}."):]] = deepcopy(self.data["tracks"][old])
         before = len(self.changed); self.placed("objects."+name, i, times, [item]*len(times)); del self.changed[before:]; self.changed.append(f"{name} is a copy of {key}")
 
     # ---- what is new
-    def free(self, name, taken, other="thing"):
-        whose = f"{other} {name}"
+    def free(self, name, taken, other="thing", node=None):
+        whose = f"{other} {node or name}"
         if self.had.get(whose, name) not in taken and whose in self.had: return self.had[whose]
         base = re.sub(r"[^a-z0-9_-]+", "_", name.lower()).strip("_-")[:40]; base = base if base[:1].isalpha() else f"{other}_{base}".strip("_"); out, k = base, 2
         while out in taken or out in self.others: out = f"{base}_{k}"; k += 1

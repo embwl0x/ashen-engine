@@ -4,16 +4,16 @@ Each side writes only in a folder of its own and reads the one called ashen. One
 A file is written beside itself and then put in place, so nobody reads half of one. Ashen's folder has world-3.glb, the whole world, and
   now.json  {"n": 41, "world": 3, "things": {"objects.crate": {"move": [x,y,z]}}, "seen": {"blender": 17}, "wrong": {}}
 `things` has what is not as it is in that world. What is not listed is as it is there. A side writes a
-  now.json  {"n": 18, "edits": {"objects.crate": {"n": 18, "move": [x,y,z], "turn": [x,y,z,w], "size": [x,y,z]}}, "world": 0}
-`n` goes up with every change, and each edit has the `n` it was last made at. Things go by the name their node has in its extras as
+  now.json  {"n": 18, "edits": {"objects.crate": {"move": [18, [x,y,z]], "turn": [15, [x,y,z,w]], "size": [18, [x,y,z]]}}, "world": 0}
+`n` goes up with every change, and each edit starts with the `n` it was last made at. Things go by the name their node has in its extras as
 "ashen", and one the side made itself by the name of its node. Places are those of glTF: metres, Y up, each inside its parent. A camera
 also has "fov", a lamp "power" and "hue", and "materials.red" has "color", "rough" and "metal", numbers as in the file.
 An edit stays listed until `seen` has its `n`. Until then it is newer than what Ashen says of that field. All else is set to what Ashen says.
 When more than places changed, a side writes the whole world as world-1.glb, world-2.glb and so on in its folder and gives the number as `world`,
 with a new `n`. Only what was added, taken away or given another shape counts of it, as places come as edits. It stays on that one until Ashen's
-`world` goes up. Then, once all it said is seen, it opens that and says `world` 0 again. "wrong" has what Ashen could not take, and why.
+`world` goes up. Then, once all it had said by that time is seen, it opens that, makes the edits not seen yet once more there and says `world` 0 again. "wrong" has what Ashen could not take, and why.
 "off": true says goodbye. "at" and "eye" say which moment it looks at and from where.
-A side that can only save a whole file just writes world-1.glb, world-2.glb and so on, or .usdz, .usdc or .fbx, and no now.json. What changed last counts."""
+A side that can only save a whole file just writes world-1.glb, world-2.glb and so on, or .usdz or .usdc, and no now.json. What changed last counts."""
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -32,7 +32,7 @@ from .schema import Problem
 from .shared import alone, local, put, read, slug
 
 LINKS = TAKES/"links"
-ENDS = (".glb", ".usdz", ".usdc", ".usda", ".usd", ".fbx")          # what a side may write a whole world as
+ENDS = (".glb", ".usdz", ".usdc", ".usda", ".usd")          # what a side may write a whole world as
 OURS = "ashen"
 SIDES = {"Blender": (ROOT/"connect"/"blender"/"ashen.py", "In Blender install the add-on {side} (Edit > Preferences > Add-ons > Install from Disk), open the sidebar of the 3D view with N, choose Ashen and link this folder"),
          "Godot": (ROOT/"connect"/"godot"/"ashen.gd", "In Godot copy {side} into the project, put it on an empty Node3D, set Folder to this folder")}
@@ -60,26 +60,39 @@ def patched(a, change):
     return out
 
 
-def unplaced(change, known, own):
-    """What a whole world says beyond where things are. Those come as edits, and a file is always a little older. `known` is what was there before, `own` the scene it left as."""
+def unplaced(change, own):
+    """What a whole world says beyond where things are. Those come as edits, and a file is always a little older. `own` is the scene it left as."""
     out = deepcopy(change); tracks = [*(change.get("tracks") or {})]
 
     def bare(q, path, words):
-        if not isinstance(q, dict) or {"shape", "model"} & q.keys() or any(t.startswith(path+".") for t in tracks): return q
-        return {k: v for k, w in q.items() if k not in words and (v := some(w, path, words) if k == "objects" and isinstance(w, dict) else w) != {}}
+        if not isinstance(q, dict) or any(t.startswith(path+".") for t in tracks): return q
+        return {k: v for k, w in q.items() if (k not in words or k == "scale" and "size" in q) and (v := some(w, path, words) if k == "objects" and isinstance(w, dict) else w) != {}}      # letters that became a model have their size in the scale
 
     def some(rows, path, words, there=None): return {n: v for n, q in rows.items() if (v := bare(q, f"{path}.{n}", words) if there is None or n in there else q) != {} or q == {}}
     if isinstance(out.get("camera"), dict): out["camera"] = bare(out["camera"], "camera", PLACED["camera"])
     for kind in ("objects", "lamps", "views", "materials"):
-        there = (own if kind == "materials" else known).get(kind) or {}
-        if isinstance(out.get(kind), dict): out[kind] = some(out[kind], kind, PLACED[kind], there)
+        if isinstance(out.get(kind), dict): out[kind] = some(out[kind], kind, PLACED[kind], own.get(kind) or {})
     return {k: v for k, v in out.items() if v != {}}
 
 
 def without(change, known, now):
     """A change without what is no longer there. What somebody took away stays away, even when another side still had it."""
-    gone = {f"{kind}.{n}" for kind in ("objects", "lamps", "views") for n in known.get(kind) or {} if n not in (now.get(kind) or {})}
-    out = {k: {n: v for n, v in q.items() if f"{k}.{n}" not in gone and (k != "tracks" or n.rpartition(".")[0] not in gone and ".".join(n.split(".")[:2]) not in gone)} if k in ("objects", "lamps", "views", "tracks") and isinstance(q, dict) else q for k, q in change.items()}
+    def rest(q, was, here):
+        out = {}
+        for n, v in q.items():
+            if n in was and n not in here: continue
+            a, b = ((w.get(n) or {}).get("objects") or {} for w in (was, here))
+            if isinstance(v, dict) and isinstance(v.get("objects"), dict) and a: v = {**v, "objects": rest(v["objects"], a, b)}; v = v if v["objects"] else {k: w for k, w in v.items() if k != "objects"}
+            if v != {} or q[n] == {}: out[n] = v
+        return out
+
+    def there(data, track):
+        kind, *way = track.split(".")[:-1]; here = data.get(kind) or {}
+        for k, n in enumerate(way):
+            if n not in here: return False
+            here = (here[n].get("objects") or {}) if k < len(way)-1 else here
+        return True
+    out = {k: rest(q, known.get(k) or {}, now.get(k) or {}) if k in ("objects", "lamps", "views") and isinstance(q, dict) else {t: v for t, v in q.items() if there(now, t) or not there(known, t)} if k == "tracks" and isinstance(q, dict) else q for k, q in change.items()}
     return {k: v for k, v in out.items() if v != {}}
 
 
@@ -165,7 +178,7 @@ class Link:
                 if not files: continue
                 q = {"n": 0, "world": max(files)}
             whole = lambda q, k: q[k] if isinstance(q.get(k), int) and not isinstance(q[k], bool) else 0
-            out[p.name] = {**{k: q[k] for k in ("at", "eye") if k in q}, "n": whole(q, "n"), "world": whole(q, "world"), "edits": {str(k): {**v, "n": whole(v, "n")} for k, v in q["edits"].items() if isinstance(v, dict)} if isinstance(q.get("edits"), dict) else {}, "file": files.get(whole(q, "world")), "speaks": speaks, "off": q.get("off") is True}
+            out[p.name] = {**{k: q[k] for k in ("at", "eye") if k in q}, "n": whole(q, "n"), "world": whole(q, "world"), "edits": {str(k): {str(w): e for w, e in v.items() if isinstance(e, list) and len(e) == 2 and isinstance(e[0], int)} for k, v in q["edits"].items() if isinstance(v, dict)} if isinstance(q.get("edits"), dict) else {}, "file": files.get(whole(q, "world")), "speaks": speaks, "off": q.get("off") is True}
         return out
 
     def set(self, data):
@@ -237,25 +250,25 @@ class Link:
         last = self.state["last"].get(side) or {}; b = self.back(self.stage(q["file"]), side); data = b.compare()
         if b.foreign: raise Problem("file", "This world does not say which thing is which. Keep the custom properties when you save it, called extras in glTF")
         of = digest(b.said["scene"]); known = last["scene"] if last.get("of") == of else b.said["scene"]; change = differs(known, data)
-        if q["speaks"]: change = unplaced(change, known, b.said["scene"])
+        if q["speaks"]: change = unplaced(change, b.said["scene"])
         was = self.state["scene"]; out = self.accept(change, known, b); self.state["last"][side] = {"of": of, "scene": data, "had": b.had, "own": {}}
         if self.state["loose"] and self.state["loose"][0] == side or not self.lightly(differs(was, self.state["scene"]), was): self.state["loose"] = [side, q["world"]]
         return out
 
     def edited(self, side, q, since):
         """What somebody moved or tinted. It counts from how everything is now, whatever that side knew of it."""
-        edits = {k: {w: v for w, v in e.items() if w != "n"} for k, e in q["edits"].items() if e["n"] > since}; there = home.values(self.state["scene"]); ours = {k: e for k, e in edits.items() if k in there}; own = {k: e for k, e in edits.items() if k not in there}; out = []
+        edits = {k: new for k, e in q["edits"].items() if (new := {w: v for w, (n, v) in e.items() if n > since})}; there = home.values(self.state["scene"]); ours = {k: e for k, e in edits.items() if k in there}; own = {k: e for k, e in edits.items() if k not in there}; out = []
         if ours: file = self.own/f"world-{self.state['world']}.glb"; things = self.things(); was, _ = self.places(file, things, side); data, b = self.places(file, patched(things, ours), side); out.append(self.accept(differs(was, data), was, b))
         last = self.state["last"].get(side)
         if own and last and q["file"]:
-            new = patched(last["own"], own); was, _ = self.places(q["file"], last["own"], side); data, b = self.places(q["file"], new, side); last["own"] = new; out.append(self.accept(differs(was, data), was, b))
+            new = patched(last["own"], own); was, _ = self.places(q["file"], last["own"], side); data, b = self.places(q["file"], new, side); last["own"] = new; last["scene"] = patched(last["scene"], differs(was, data)); out.append(self.accept(differs(was, data), was, b))
         out = [q for q in out if q]; return {k: [v for q in out for v in q.get(k, ())] for k in ("changed", "notes") if any(k in q for q in out)}
 
     def accept(self, change, known, b):
         change = without(change, known, self.state["scene"])
         if not change: return None
         new = patched(self.state["scene"], change); Shot_(new); self.state["scene"] = new
-        names = {n for kind in ("objects", "lamps", "views", "materials") for n in (change.get(kind) or {})}|{t.split(".")[1] for t in change.get("tracks") or {}}; every, notes = b.changed, b.notes
+        names = {n for kind in ("objects", "lamps", "views", "materials") for n in (change.get(kind) or {})}|{t.split(".")[1] for t in change.get("tracks") or {}}|({"sun"} if "light" in change else set()); every, notes = b.changed, b.notes
         return {"changed": [c for c in every if any(re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", c) for n in names) or "camera" in change and "camera" in c] or every or [f"{n} is back as it was" for n in sorted(names)], **({"notes": notes} if notes else {})}
 
     def draw(self):
