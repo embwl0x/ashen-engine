@@ -516,7 +516,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
     N,dice = len(path),chance(seed,"dye")
     # A hair shows its dye once, a head of hair many times over.
     dye = np.clip(np.asarray(color,float),.0005,.95)
-    dye = dye**.8*(dye.sum()/(dye**.8).sum())
+    dye = dye**.88*(dye.sum()/(dye**.88).sum())
     ink = np.where(dice.random((N,1))<h.get("grey",0),[.5,.47,.42],dye)
     ink = shades(ink,N,dice,.15,.02)*(tone*np.exp(chance(seed,"lock").normal(0,.15,own.max()+1))[own])[:,None]
     if j>1: ink = np.broadcast_to(ink.mean(0),ink.shape).copy()            # so far away it is one colour

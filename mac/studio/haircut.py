@@ -115,7 +115,7 @@ def plan(h, head, r, edge, inner, seed):
     if loose > 1.25:                                             # some of it has come out at the temples and the nape
         a = np.degrees(np.arctan2(np.abs(q[:, 0]), -q[:, 1]))
         wisp = np.sin(a*.9+seed+2*np.sign(q[:, 0]))*np.sin(2.1*q[:, 2]+seed)
-        free &= ~((edge < 2.4) & (((a > 48) & (a < 78)) | (a > 125)) & (wisp > 1.25-.38*min(loose, 2.6)))
+        free &= ~((edge < 2.4) & (((a > 48) & (a < 78)) | (a > 125)) & (wisp > 1.25-.38*min(loose, 2.6)+.6*(a > 125)))
     spots = [i for i, one in enumerate(held) if "over" not in one and ("patches" not in one or "at" in one)]
     where = {i: pointed(PLACES[held[i].get("at", "middle")] if isinstance(held[i].get("at", "middle"), str) else held[i]["at"], head) for i in spots}
     for i, one in enumerate(held):

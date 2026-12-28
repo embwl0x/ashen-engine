@@ -386,13 +386,15 @@ def curled(P, r, own, long, cut, seed, u, free=0.):
     near = sum(np.sin(seat@w[k]+k) for k in range(3))*1.6
     free = min(1, .15+coil+free)
     ph = (near+rng.uniform(-np.pi, np.pi, many)*free+rng.normal(0, .35, many))[own]+each.normal(0, .16+.25*coil, N)
-    rate = (1+.12*np.sin(seat@w[0]*1.3)+rng.normal(0, .03+.08*coil, many))[own]*(1+each.normal(0, .012, N))
+    # Hairs of one lock turn together, whatever their own length.
+    mean = np.bincount(own, long, many)/np.maximum(np.bincount(own, minlength=many), 1)
+    turns = TAU/cut.pitch*(long+(mean[own]-long)*ramp(0, 6, long)*(1-coil))*(1+.12*np.sin(seat@w[0]*1.3)+rng.normal(0, .03+.08*coil, many))[own]+each.normal(0, .3+coil, N)
     hand = np.where((rng.random(many) < .5) & (coil > .3), -1, 1)[own]
-    size = (rng.uniform(.75, 1.2, many)[own]*each.uniform(.85, 1.15, N))*np.minimum(1, long/(1.2*cut.pitch))
+    size = (rng.uniform(.75, 1.2, many)[own]*each.uniform(.85, 1.15, N))*np.minimum(1, long/(2*cut.pitch))
     def turn(s):
         line = gaussian_filter(P[s], (0, 1.5, 0))
         a, b = frames(line)
-        th = ph[s][:, None]+(hand*TAU*long/cut.pitch*rate)[s][:, None]*u
+        th = ph[s][:, None]+(hand*turns)[s][:, None]*u
         amp = c*(1-.5*cut.wet)*ramp(0, .35 if coil < .5 else .1, u)*size[s][:, None]
         return P[s]+(amp*np.cos(th))[..., None]*a+(amp*(.4+.6*ramp(.6, 1.2, c*TAU/cut.pitch))*np.sin(th))[..., None]*b
     return np.concatenate(together(turn, batches(N, 6000)))
@@ -435,7 +437,7 @@ def lying(head, r, n, cut, young, seed, u, share, guides, body):
         if cut.strip: up = (cut.strip/2-np.abs(x))*2.5
         else: up = z-4.2-1.2*ramp(3, 8, y)+.8*ramp(-3, -7, y)
         less = cut.shaved*(ramp(3.2, -4.5, up) if cut.fade else ramp(.25, -.25, up))*(1 if not cut.one else np.sign(x) == cut.one)
-        long = long*(1-less)+less*np.minimum(long, .18+.7*cut.fade*ramp(-7, 1, up))
+        long = long*(1-less)+less*np.minimum(long, .1+.7*cut.fade*ramp(-7, 1, up))
     rng = chance(seed, "length")
     k, w, _ = blend(guide[:, :2], r[:G], side[:G], r, side, np.zeros((len(r), 2)))
     if cut.shaved and not cut.fade: size = long[k[:, 0]]         # a line is a line
@@ -445,9 +447,10 @@ def lying(head, r, n, cut, young, seed, u, share, guides, body):
     size = np.where(young, np.minimum(size, .35+2.4*few[:, 1]**2), size)
     P = blend(guide, r[:G], side[:G], r, side, size[:, None]*u[None]/reach)[2]
     b, c, e = cut.blunt, cut.clump, cut.coil
-    P, own = locks(P, r, side, [(4200*share, .3+.4*c+.3*cut.wet, 0, .5*e), ((360+500*e)*share+2, (.2+.75*c)*(1-.45*b)*(1-.35*e), .42*cut.loose*(1-.7*b)*(1-e)*min(1, cut.length/9), .85*e)], seed, u, size)
+    g = (1-e)*ramp(.9, 1.5, cut.wave*TAU/cut.pitch)              # a wave that turns full circle is a ringlet: fewer locks, each held together
+    P, own = locks(P, r, side, [(4200*share, .3+.4*c+.3*cut.wet, 0, .5*e), ((360+500*e-200*g)*share+2, (.2+.75*c)*(1-.45*b)*(1-.35*e)*(1-g)+1.3*g, .42*cut.loose*(1-.7*b)*(1-e)*min(1, cut.length/9), .85*e)], seed, u, size)
     if cut.coil > .3: own = cKDTree(r[:int(1900*share)+2]).query(r, workers=hands())[1]
-    return curled(P, r, own, size, cut, seed, u), own
+    return curled(P, r, own, size, cut, seed, u, g), own
 
 
 def grow(head, r, n, edge, cut, ropes=(), fringe=None, *, seed=3, K=None, guides=2400, body=None):
@@ -470,6 +473,7 @@ def grow(head, r, n, edge, cut, ropes=(), fringe=None, *, seed=3, K=None, guides
         path[some], own[some] = made(head, r[some], n[some], cut, one, young[some], seed+7*i, u, len(some)/N, body)
         taken[some] = tied[some] = True
     some = np.flatnonzero(~taken)
+    if len(some) < .1*N: cut = replace(cut, clump=.95)           # what has slipped out of a tie hangs in a few locks
     if len(some): path[some], own[some] = lying(head, r[some], n[some], cut, young[some], seed, u, len(some)/N, guides, body)
     # What strays: a little everywhere, and a few hairs altogether.
     each = chance(seed, "stray")
