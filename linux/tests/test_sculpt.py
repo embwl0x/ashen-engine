@@ -465,6 +465,29 @@ class Hairs(unittest.TestCase):
         self.assertAlmostEqual(hair[1, 1]/hair[0, 1], 4**.82, 1)  # fewer strands are wider
         self.assertAlmostEqual(hair[2, 1]/.01, hair[0, 1]/.0145, 1)  # unless told how wide
 
+    def test_guides_lead_the_hair(self):
+        from studio import hair as strands
+        from studio.schema import Problem
+        from studio.sculpture import settings
+        rng = np.random.default_rng(0)
+        roots = np.column_stack((rng.uniform(-6, 6, 3000), rng.uniform(-2, 2, 3000), np.zeros(3000)))
+        # Left of the middle it is drawn to the left, right of it to the right.
+        lines = [[[x, 0, 0], [x*1.5, 0, 2], [x*3, 0, -8], [x*3, 0, -20]] for x in (-5, -2, 2, 5)]
+        path, wide, tone = strands.guided(lines, roots, np.random.default_rng(1), wave=.3)
+        np.testing.assert_allclose(path[:, 0], roots, atol=1e-6)
+        self.assertEqual((len(wide), len(tone)), (3000, 3000))
+        side = np.abs(roots[:, 0]) > 2
+        self.assertGreater((np.sign(path[side, -1, 0]) == np.sign(roots[side, 0])).mean(), .97)
+        self.assertLess(np.median(path[:, -1, 2]), -10)
+        self.assertGreater(np.ptp(path[:, -1, 2]), 5)  # ends of many lengths
+        step = np.linalg.norm(np.diff(path, axis=1), axis=2)
+        self.assertLess(step.max(), 3*np.median(step)+.5)  # no strand jumps
+        again = strands.guided(lines, roots, np.random.default_rng(1), wave=.3)[0]
+        np.testing.assert_array_equal(path, again)
+        for wrong in ([[[0, 0, 0]]], [[[0, 0], [1, 1]]], [[[0, 0, 0], [0, 0, 0]]], [3]):
+            with self.subTest(wrong), self.assertRaises(Problem):
+                settings("hair", {"grow": "hair", "guides": wrong})
+
 
 class Actions(unittest.TestCase):
     def test_only_backends_that_draw_sculptures_offer_them(self):
