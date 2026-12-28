@@ -202,6 +202,8 @@ A picture from the front shows no depth. How far a jaw drops back comes from the
 
 Glasses in the pictures become a thing of their own. Their arms run straight from the hinge, press the hair down, go in behind the ears and lie on the head there. Loose locks hang over them.
 
+Hair gets a shape of its own. Where the close views show fine strands, locks and single hairs grow along them in the colors of the picture, so a fringe hangs free of the forehead. Sleek hair stays close to the head.
+
 ### See where it differs from your pictures
 
 Use the fitted camera for each picture to compare the outlines.
