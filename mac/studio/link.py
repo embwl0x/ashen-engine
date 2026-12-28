@@ -142,14 +142,8 @@ def shifted(stage, things):
 
 
 def bent(was, now):
-    """Whether some track got a new course that its new beginning does not tell: it began at nothing, or a part of it ran into its limit."""
-    for k, new in now.get("tracks", {}).items():
-        old = was.get("tracks", {}).get(k); w = k.rsplit(".", 1)[-1]
-        if old == new or w not in ("power", "scale", "roughness", "metallic"): continue
-        if not old or [q[0] for q in old] != [q[0] for q in new]: return True
-        a, b = (np.array([np.broadcast_to(np.asarray(q[1], float), 3) for q in v]) for v in (old, new)); right = a*b[0]/np.where(a[0] == 0, 1, a[0]) if w in ("power", "scale") else a+b[0]-a[0]
-        if np.abs(right-b).max() > 1e-3*max(1, np.abs(b).max()): return True
-    return False
+    """Whether an amount that changes in time got another course. Its new beginning alone does not tell it: it may have begun at nothing, or run into its limit."""
+    old, new = (q.get("tracks") or {} for q in (was, now)); return any(old.get(k) != new.get(k) for k in {*old, *new} if k.rsplit(".", 1)[-1] in ("power", "scale", "roughness", "metallic"))
 
 
 class Link:
