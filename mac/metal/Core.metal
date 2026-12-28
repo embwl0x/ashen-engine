@@ -3041,7 +3041,12 @@ WHOLE inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread
     base *= exp(-blood*float3(.10f,.74f,.60f)-ink*float3(.46f,.76f,1.f));
 #if ASHEN_PATHS
     base *= 1.f-.35f*smoothstep(1.95f,3.75f,place.x);
-    return bumped(n,p,height*show)*mix(.6f-.12f*saturate(oily),.36f,wet);     // the way it faces, as long as it is rough
+    {   // The way it faces, as long as it is rough: one of its two shines in each sample, dry skin or the oil and wet on it.
+        const float oil = saturate((.055f+.71f*saturate(open*1.1f)+.16f*coreGrain(own*.06f+61.f))*oily*(.35f+1.15f*coreGrain(own*.8f+71.f))*(1.f-.7f*pit*fine));
+        const bool slick = coreShuffle(in.position.xy+31.f,view.shutter.z) < mix(oil/(.64f+oil),.4f,wet);
+        const float wide = slick ? mix(.145f+.09f*(1.f-fine)+.06f*coreGrain(own*.3f+83.f),.10f,wet) : mix(.38f,.26f,wet);
+        return bumped(n,p,height*1.35f*show)*mix(sqrt(wide+.08f*(1.f-fine)),.95f,smoothstep(1.95f,3.75f,place.x));
+    }
 #endif
     const int looks = ASHEN_SOLAR && !ASHEN_RT ? 1 : view.shutter.w > 8.f ? 2 : view.shutter.w > 2.f ? 5 : 12; const float at = view.shutter.z*float(looks);
     const float3 deep = float3(.00115f,.00047f,.00027f);
@@ -4961,14 +4966,16 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     open = open && !natOcean;
 #endif
     if (open) {
-        float thin = 0.f;
+        float thin = 0.f, mirror = max(.04f,.46f*in.reflection);
         bool flesh = false;
 #if ASHEN_LIFE
         const float3 looks = living(in,n,v,ground,base,float3(0.f),0.f,view,sceneAS,mesh,shadow);
         roughness = length(looks); n = looks/roughness; flesh = ASHEN_LIFE == 1;
+        if (ASHEN_LIFE < 3) mirror = .027f;                      // skin and eyes are nearer to water than glass is
 #else
         if (figure) { base = figureSurface(base,in.finish,n,v,v,0.f,float3(0.f),float3(0.f),0.f).base; flesh = in.finish.z > -2.5f;       // a figure says what it is, not how rough: skin, hair, an eye or cloth
-                      roughness = flesh ? .48f : in.finish.z > -3.5f ? .6f : in.finish.z > -4.5f ? .08f : .85f; }
+                      roughness = flesh ? .48f : in.finish.z > -3.5f ? .6f : in.finish.z > -4.5f ? .08f : .85f;
+                      if (flesh) mirror = .027f; }
         if (in.reflection > 0.f && coreWater(roughness)) {
             roughness = 0.f;
             if (pool && !ASHEN_CITY) {
@@ -4990,7 +4997,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #elif ASHEN_MATTER
         thin = ROW(in.recipe-32,7).z;
 #endif
-        return laidOut(emission*base+aglow,ground,n,flat_,in.normal,base,roughness,float4(metalness,transmission,in.reflection,thin),optics.z,flesh);
+        return laidOut(emission*base+aglow,ground,n,flat_,in.normal,base,roughness,float4(metalness,transmission,mirror,thin),optics.z,flesh);
     }
 #endif
     CoreEmitter emitter = coreEmitter(p,view);

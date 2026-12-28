@@ -35,9 +35,9 @@ inline CoreSurfaceResult laidOut(float3 own, float3 p, float3 n, float3 face, fl
 #endif
 
 #if ASHEN_KERNEL
-// A surface where a path stops. `clear` is the share that is glass, `wall` how thick that is or 0 for solid, `coat` how much
-// a coat mirrors, `thin` the share of light that comes out on the other side.
-struct Stop { float3 base, n, face, round, own; float rough, metal, clear, coat, thin, wall; bool flesh; };
+// A surface where a path stops. `clear` is the share that is glass, `wall` how thick that is or 0 for solid, `mirror` what
+// it throws back that comes straight on, `thin` the share of light that comes out on the other side.
+struct Stop { float3 base, n, face, round, own; float rough, metal, clear, mirror, thin, wall; bool flesh; };
 
 // Pairs of numbers that fill a square evenly however many are taken, in another order for every pixel and every choice.
 struct Dice { uint seed, index, turn; };
@@ -196,10 +196,10 @@ WHOLE inline Stop stopAt(const device CoreObject &o, CoreMet met, float3 dir, fl
     if (dot(at.face,s.normal)<0.f) at.face = -at.face;
     at.rough = plain ? finish.x : .57f; at.metal = plain ? finish.y : 0.f;
     at.clear = plain ? optics.x : 0.f; at.wall = optics.z;
-    at.coat = o.turn[0].w; at.thin = 0.f;
+    at.mirror = max(.04f,.46f*o.turn[0].w); at.thin = 0.f;
     at.flesh = false;
     if (o.finish.z==-20.f) at.rough = .8f;
-    if (at.coat>0.f && coreWater(at.rough)) at.rough = 0.f;
+    if (o.turn[0].w>0.f && coreWater(at.rough)) at.rough = 0.f;
     if (plain && finish.z>0.f && finish.z<1.f)
         at.base *= 1.f+finish.z*(.55f*(coreGrain(p*2.5f)-.5f)*(1.f-smoothstep(.4f,1.4f,cone*2.5f))+.38f*(coreGrain(p*18.f)-.5f)*(1.f-smoothstep(.4f,1.4f,cone*18.f)));
     float3 glow = 0.f;
@@ -307,7 +307,7 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
         float3 p = as_type<float3>(w.xyz);
         Stop s;
         s.base = float3(rg*rg,br.x*br.x); s.rough = br.y; s.n = bitsFace(w.w); s.face = bitsFace(facing.read(pixel).x); s.round = bitsFace(facing.read(pixel).y); s.own = 0.f;
-        s.metal = shares.x; s.clear = shares.y; s.coat = shares.z; s.thin = shares.w; s.wall = last.x; s.flesh = last.y>1.5f;
+        s.metal = shares.x; s.clear = shares.y; s.mirror = shares.z; s.thin = shares.w; s.wall = last.x; s.flesh = last.y>1.5f;
         Dice dice = {dealt(pixel.x+dealt(pixel.y+0x4d2bu)),pass.x,0u};
         float3 way = p-view.eyeAndPlane.xyz;
         float far = length(way);
@@ -379,12 +379,11 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
                 to.wide = max(s.rough*s.rough,rested ? .09f : 0.f);
                 if (to.wide<.003f) to.wide = 0.f;
                 to.thin = s.thin;
-                const float dull = max(.04f,.46f*s.coat);
-                to.face = mix(float3(dull),s.base,s.metal);
+                to.face = mix(float3(s.mirror),s.base,s.metal);
                 const float2 kept = keeps(sqrt(to.wide),nv);
                 to.more = 1.f+to.face*(1.f/max(.05f,kept.x+kept.y)-1.f);
                 const float3 off = min((to.face*kept.x+kept.y)*to.more,1.f);
-                to.body = s.base*(1.f-s.metal)*(1.f-min((dull*kept.x+kept.y)*(1.f+dull*(1.f/max(.05f,kept.x+kept.y)-1.f)),1.f));
+                to.body = s.base*(1.f-s.metal)*(1.f-min((s.mirror*kept.x+kept.y)*(1.f+s.mirror*(1.f/max(.05f,kept.x+kept.y)-1.f)),1.f));
                 float often = brightness(off)/max(1e-6f,brightness(off)+brightness(to.body));
                 if (often>0.f && often<1.f) often = clamp(often,.1f,.9f);
                 const float2 which = rolled(dice);
@@ -669,8 +668,8 @@ kernel void coreSettle(texture2d<float,access::read> softIn [[texture(0)]], text
         if (there.w<=0.f) continue;
         const bool own = x==0 && y==0;
         const float off = abs(there.w-here.w-dot(slope,float2(d)))/(.004f*here.w+.6f*length(slope*float2(d)));
-        const float same = own ? 1.f : tap[abs(x)]*tap[abs(y)]/.140625f*pow(saturate(dot(facing,normalize(there.xyz+1e-9f))),48.f)*exp(-off);
-        const float2 w = own ? float2(1.f) : same*float2(exp(-abs(brightness(a.rgb)-bright)/chance.x),
+        const float same = own ? 1.f : tap[abs(x)]*tap[abs(y)]/.140625f*exp(-off), turned = saturate(dot(facing,normalize(there.xyz+1e-9f)));
+        const float2 w = own ? float2(1.f) : same*pow(turned,float2(64.f,256.f))*float2(exp(-abs(brightness(a.rgb)-bright)/chance.x),
                                                          exp(-abs(brightness(b.rgb)-gleam)/chance.y-length_squared(float2(d))/(2.f*wide*wide)));
         sum += float4(a.rgb*w.x,a.w*a.w*w.x*w.x); sum2 += float4(b.rgb*w.y,b.w*b.w*w.y*w.y);
         all += w;
