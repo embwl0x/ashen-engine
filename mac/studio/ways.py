@@ -275,9 +275,9 @@ def put(one, R, T):
         from .swarm import Swarm
         return Swarm.of(one, R, T)
     move = lambda p: np.asarray(p) @ R[0].T+T[0]
-    one.transform, one.position = R[0] @ one.transform, move(one.position)
     if hasattr(one, "joints"):
         one.joints = {k: move(v) for k, v in one.joints.items()}
+    one.transform, one.position = R[0] @ one.transform, move(one.position)
     if hasattr(one, "frames"):
         one.frames = {k: (f := R[0] @ v)/np.linalg.norm(f, axis=0) for k, v in one.frames.items()}
     if hasattr(one, "whole"):

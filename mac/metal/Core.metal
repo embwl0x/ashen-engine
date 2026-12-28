@@ -657,8 +657,6 @@ inline float3 blade(float3 f) {
     return float3(x,t,max(.044f*(1.f-y),span)-abs(x));
 }
 
-inline float cutLeaf(float3 f, float2 width) { return blade(f).z; }
-
 inline float3 breeze(float3 p, float rise, float2 wind, float time, float3 f) {
     if (f.z<.19f && ((leafCode(f.z)>>17)&3)==3) {
         float t = fract(time*.21f+floor(f.y*.5f)*.618f);
@@ -726,7 +724,7 @@ vertex Branch branchCaster(uint i [[vertex_id]], uint id [[instance_id]],
     return {p,coreFinish(objects[id],i),p.z};
 }
 fragment float2 branchSlope(Branched b [[stage_in]]) {
-    if (b.finish.z < .19f && cutLeaf(b.finish,fwidth(b.finish.xy)) <= 0.f) discard_fragment();
+    if (b.finish.z < .19f && blade(b.finish).z <= 0.f) discard_fragment();
     return coreSlant(b.depth);
 }
 #endif
@@ -4553,7 +4551,7 @@ inline bool coreThin(CoreVaryings in, constant CoreView &view) { return abs(in.f
 #if ASHEN_GROW || ASHEN_MATTER || ASHEN_FOLK || !ASHEN_SOLID
 fragment void coreHoles(CoreVaryings in [[stage_in]], constant CoreView &view [[buffer(1)]]) {
 #if ASHEN_GROW
-    if (in.finish.z < .19f && cutLeaf(in.finish,fwidth(in.finish.xy)) <= 0.f) discard_fragment();
+    if (in.finish.z < .19f && blade(in.finish).z <= 0.f) discard_fragment();
 #endif
     const float3 px = dfdx(in.worldPoint), py = dfdy(in.worldPoint);
 #if !ASHEN_SOLID
@@ -4598,11 +4596,6 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
 #endif
                             ) {
-// Other leaves had their holes cut with their depth. Two different leaves on one and the same spot can still fill each other's
-// here. But a discard in this shader, even one that never happens, lights whole woods otherwise and slows them.
-#if ASHEN_GROW && (ASHEN_VEILED || ASHEN_SHINING)
-    if (in.finish.z < .19f && cutLeaf(in.finish,fwidth(in.finish.xy)) <= 0.f) discard_fragment();
-#endif
 #if ASHEN_LIFE == 5
     // A strand takes the light and the shadow of the skin it grows from, and carries its own way in rest.
     if (abs(in.finish.z+19.f) < .5f) { const float3 way = in.normal; in.normal = in.rest; in.rest = way; }
@@ -4837,11 +4830,12 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         if (dot(n,v)<0.f) n = -n;
         roughness = (n.z>0.f ? .44f : .71f)*(1.f-.58f*data.w);
         if (in.finish.z < .19f) {
+            float3 leaf = blade(in.finish);
+            if (leaf.z <= 0.f) discard_fragment();
             if (((leafCode(in.finish.z)>>17)&3)==1) {
                 base *= .64f+.29f*in.finish.y+.11f*abs(in.finish.x)+.67f*bed(in.local*18.f,footprint*18.f);
                 roughness = .86f;
             } else {
-                float3 leaf = blade(in.finish);
                 float x = saturate(abs(leaf.x)), t = saturate(leaf.y);
                 float width = max(.004f,fwidth(t));
                 float fine = leafCode(in.finish.z)>=1048576 ? 1.f-smoothstep(.018f,.084f,width) : 0.f;
