@@ -527,6 +527,9 @@ class Drawn:
         self.f = R.times.astype("f4"); views = R.views; self.eyes = np.array([v.eye for v in views], float); full = Lens(views); self.axes, self.focal = full.axes, full.focal; self.parts()
         self.jointed()
         for own, o in planted(shot, R): self.under.setdefault(own, []).append(o)
+        if self.under:                                                   # a plant that is another one by the end has grown or turned its leaves
+            last, _ = shot.frame(float(R.times[-1])); turned = getattr(last, "season", None) != getattr(scene, "season", None)
+            self.changed = {n for n, a, b in zip(shot.meshes, scene.objects, last.objects) if repr(getattr(a.mesh, "rule", 0)) != repr(getattr(b.mesh, "rule", 0))} | (set(self.under) if turned else set())
 
     def size(self, k, at, reach):
         """Dots a metre takes at some moments, an eighth of it where the picture ends before."""
@@ -663,6 +666,7 @@ class Drawn:
         if any((q.soft or q.form[1]) and not self.walks(q) for q in parts): say(f"Far off, where nobody sees a leg, the people of {key} go their way without moving their legs.")
         if any(q.row[30] == -20 and getattr(q.o.mesh, "surface", None) is not None and (np.round(np.asarray(q.o.mesh.surface)[:, 5]*128).astype(int) % 16 == 11).any() for q in {id(q.o.mesh): q for q in parts}.values()): say(f"The traffic lights of {key} keep the color they start with.")
         if any(np.any(o.records[:, 32:34]) for o in self.under.get(key, ())): say(f"The wind in the plants of {key} is Ashen's own. They stand still there.")
+        if key in self.under and key in self.changed: say(f"{key} grows or turns its leaves in Ashen. There it stays as it is at the start.")
         for q in parts: q.L = back[q.k] @ square(q.W); q.still = len(q.k) == len(self.f) and np.abs(q.L-q.L[0]).max(0)[:, :3].max() < 1e-4 and np.abs(q.L-q.L[0])[:, :, 3].max() < 2e-6*far+1e-5
         for group in self.groups(parts):
             legs = [q for q in group if self.walks(q)]; rest = [q for q in group if not self.walks(q)]
