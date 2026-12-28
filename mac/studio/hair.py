@@ -11,6 +11,8 @@ import math
 import os
 from zlib import crc32
 import numpy as np
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from .clay import normals, smooth_line
@@ -496,7 +498,9 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
         if bare.any():
             r,n,edge = r[~bare],n[~bare],edge[~bare]
             ropes,fringe = [replace(k,take=k.take[~bare]) for k in ropes],fringe and (fringe[0],fringe[1][~bare])
-        if j>1: cut = replace(cut,length=cut.length*shrunk(cut),wave=0)
+        if j:                                                              # a bend too fine for so few points is left out, and the hair as short as it made it
+            wave = cut.wave*(j<2)*smooth_(2.5,5,(K-1)*cut.pitch/max(cut.length,1))
+            cut = replace(cut,length=cut.length*shrunk(cut)/shrunk(replace(cut,wave=wave)),wave=wave)
         rows.append((*grow(head,r,n,edge,cut,ropes,fringe,seed=seed,K=K,guides=2400 if not j else 700,body=None if clay else shoulders(o)),np.ones(len(r))))
     elif guides:
         r,n,edge = rooted(mesh,h,o,seed,count or 7600)
@@ -529,14 +533,17 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
     ink = np.clip(ink,.0005,1)[:,None]**(1+.25*deep)*(1-.72*deep)*(1-.48*h["wet"])*(.7+.3*smooth_(0,.3,np.linspace(0,1,K)))[:,None]
     finish = -11.45-.35*h["wet"]
     still = any(k.end=="wind" for k in ropes)
-    if j:                                                                  # what is far away is closed inside, and only its ends stand out
-        inside_ = closed(bulk,path,own_ink*(.62 if j<2 else .8),head,h,o,finish-1,still,j)
-        thick = bulk.at(bulk.near,path[:,-1])                              # nothing that strayed
-        few = np.flatnonzero((fine>.75)&(thick>.3*np.median(thick)))[:(0,3300,108,23)[j]]
+    if j:                                                                  # what is far away is closed inside, and from very far that is all of it
+        inside_ = closed(bulk,path,own_ink*(.85 if j<2 else .8),head,h,o,finish-1,still,j,
+                         bool(fringe) if grown else True,bool(ropes) and np.mean(np.any([k.take>0 for k in ropes],0))>.6)
+        if j>1:
+            inside_.alive,inside_.normals,inside_.surface[:,3:5] = 11,inside_.out,inside_.streak
+            return inside_
+        thick = bulk.at(bulk.near,path[:,-1])
+        few = np.flatnonzero((fine>.75)&(thick>.3*np.median(thick)))[:1500]    # and nothing that strayed
         broad *= (N/len(few))**.6
         path,fine,ink,N = path[few],fine[few],ink[few],len(few)
-        if j>1: path,ink,K = path[:,K//2:],ink[:,K//2:],K-K//2
-    f = ribbons(path,broad*fine*dice.uniform(.75,1.25,N),ink,taper=(.8,1,1,.85,.25+.45*h["blunt"]),flat=bulk.out(path) if j>1 else None)
+    f = ribbons(path,broad*fine*dice.uniform(.75,1.25,N),ink,taper=(.8,1,1,.85,.25+.45*h["blunt"]))
     if clay: return f
     q = f.positions*100
     f.surface[:,3] *= np.clip((1.59-f.positions[:,2])/.17,0,1)*(0 if still else .95)
@@ -547,7 +554,6 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
         f = Figure(np.vstack((inside_.positions,f.positions)),np.vstack((inside_.normals,f.normals)),np.vstack((inside_.surface,f.surface)),
                    np.concatenate((inside_.corners,f.corners+len(inside_.positions))).astype("u4"))
         f.alive,f.out,f.streak = 11,out,streak
-        if j>1: f.normals,f.surface[:,3:5] = out,streak                    # lit as a plain surface
     return f
 
 
@@ -557,13 +563,40 @@ def combs(path,o):
     return np.stack((np.broadcast_to(90*np.arctan2(x,y-3)[:,None],path.shape[:2]),10*path[...,2]),-1).reshape(-1,2)
 
 
-def closed(bulk,path,ink,head,h,o,finish,still,j):
+def across(p,o,part,back):
+    """The same for a spot on a closed head of hair, from the way hair lies there: off the part to the sides, down behind the
+    crown, and all of it towards the back if it is tied there."""
+    x,y,z = (p-o).T
+    if back: turn = 90*np.arctan2(abs(x),z+2)
+    else:
+        x = abs(x-part*smooth_(4,0,y))
+        turn = np.where(y>3,90*np.arctan2(x,y-3),45*np.pi+10*(3-y))
+    return np.column_stack((turn,10*z)).astype("f4")
+
+
+def closed(bulk,path,ink,head,h,o,finish,still,j,fringed,back):
     """The inside of a head of hair as one body, wherever it is thick enough, with the way it lies and the colour it has there."""
-    p,t = bulk.skin(.3*np.median(bulk.at(bulk.near,path)))
+    # At the part and the crown little hair lies on the skin, and still none shows.
+    level = .3*np.median(bulk.at(bulk.near,path))
+    np.minimum(bulk.near,bulk.wide,out=bulk.near)                          # and a single lock that strayed is no body
+    thin = np.argwhere((bulk.near>.03*level)&(bulk.near<level))
+    d = head.feel(bulk.low+bulk.step*thin)[0]
+    bulk.near[tuple(thin.T)] *= 1+9*smooth_(1.6,.3,d)*(d>-1)*smooth_(.2,1.2,line(bulk.low+bulk.step*thin-o,h))
+    p,t = bulk.skin(level)
     if j>1: p = eased(p,t)
-    off = head.feel(p)[0]
-    hidden = (off<-.25)|(off<.6)&(line(p-o,h)<1.3)                         # nobody sees what lies on the skull, and at the hairline the skin is dyed
+    off,out = head.feel(p)
+    if not fringed:                                                        # nothing overhangs the forehead: it rises from the hairline
+        inner = line(p-o,h)
+        most = .15+.5*np.maximum(inner,0)
+        low = (inner>-1.5)&(p[:,2]>o[2]+1)&(p[:,1]<o[1]+2)&(off>most)&(off<3)
+        p[low] -= out[low]*((off-most)*smooth_(3,2,off))[low,None]
+        off = np.where(low,np.minimum(off,most+off*smooth_(2,3,off)),off)
+    hidden = (off<-.25)|(off<.6)&(line(p-o,h)<(1.3 if j<2 else .5))                         # nobody sees what lies on the skull, and at the hairline the skin is dyed
     t = t[~hidden[t].all(1)]
+    rim = hidden&(off>-.2)
+    p[rim] -= out[rim]*(off[rim]+.2)[:,None]                               # its rim runs into the skin
+    whole = connected_components(coo_matrix((np.ones(len(t)*2),(t[:,[0,1]].ravel(),t[:,[1,2]].ravel())),(len(p),len(p))),False)[1][t[:,0]]
+    t = t[np.bincount(whole)[whole]>.06*len(t)]                            # without what is left in shreds
     used,t = np.unique(t,return_inverse=True)
     p = p[used]
     K = path.shape[1]
@@ -577,7 +610,7 @@ def closed(bulk,path,ink,head,h,o,finish,still,j):
     look[:,3] = (i[:,0]%K)/(K-1)*np.clip((1.59-p[:,2]*.01)/.17,0,1)*(0 if still else .95)
     look[:,5] = finish
     f = Figure((p*.01).astype("f4"),lie.astype("f4"),look,t.ravel().astype("u4"))
-    f.out,f.streak = bulk.out(p).astype("f4"),np.column_stack((combs(path,o)[i[:,0],0],10*p[:,2])).astype("f4")
+    f.out,f.streak = bulk.out(p).astype("f4"),across(p,o,h["part"],back)
     return f
 
 

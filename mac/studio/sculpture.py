@@ -518,6 +518,7 @@ def bound(doc, made):
             if on in faced and grown != "hair": W0, mid = with_face(on, W0, root, np.full((len(root), 3), np.nan, "f4") if mid is None else mid)
             if grown != "hair": b = to.bind(root, W0, middle=mid); b = np.repeat(b, step); b["middle"] = b["middle"]; out[n] = b; continue
             rows = []; h = coiffed(q); o = np.array([0, 0, human.EYES]); top = made[on][0][:, 2] > human.EYES-12; ties = haircut.holds(h, tress.Head(made[on][0][top], made[on][1][top], o), lambda x: strands.line(x-o, h)) if top.sum() > 50 else []; wave = (root @ np.array([[.9, .35, -.5], [-.4, 1.1, .3], [.3, -.6, .8]])) @ [1, 1.7, 2.3]; own = .5+.3*np.sin(wave)+.2*np.sin(2.3*wave+1)      # locks two centimetres wide
+            if ties and count: ends = p.reshape(count, step, 3)[:, 0::2]; near = np.any([cKDTree(at).query(ends)[0].min(1) < size for at, size, _ in ties], 0); own[near] = .5
             for i in range(0, count, 8000):
                 v = p[i*step:(i+8000)*step].reshape(-1, step, 3); line = v.reshape(-1, step//2, 2, 3).mean(2); run = np.r_['1', np.zeros((len(line), 1)), np.cumsum(np.linalg.norm(np.diff(line, axis=1), axis=2), 1)]; f = smooth(5, 20, run)[..., None]
                 W = to.weights(line.reshape(-1, 3).astype("f4")).reshape(*run.shape, -1)*f*.8+W0[i:i+8000, None]*(1-f*.8); rows.append(np.repeat(to.bind(line.reshape(-1, 3).astype("f4"), W.reshape(-1, W.shape[-1]).astype("f4"), **swings(line, run, ties), own=np.repeat(own[i:i+8000], step//2)), 2))
@@ -558,7 +559,10 @@ def swings(line, run, ties):
         far = cKDTree(at).query(line)[0]; near = far.min(1) < size
         if whole: held |= (far[:, -1] < size) & (far[:, line.shape[1]//2] < 1.6*size)
         else: begin = np.where(near, np.maximum(begin, far.argmin(1)), begin)
-    past = np.maximum(run-run[n, begin][:, None], 0); fall = np.where(past > 0, np.maximum(line[n, begin, 2][:, None]-line[..., 2], .25*past), 0)
+    past = np.maximum(run-run[n, begin][:, None], 0)
+    for at, size, whole in ties:                                             # a rope swings as one, whichever way each hair winds in it
+        if not whole: near = cKDTree(at).query(line[n, begin])[0] < size; past[near] = np.where(past[near] > 0, np.linalg.norm(line[near]-line[near, begin[near]][:, None], axis=2), 0)
+    fall = np.where(past > 0, np.maximum(line[n, begin, 2][:, None]-line[..., 2], .25*past), 0)
     return dict(loose=(np.where(held, 0, .85)[:, None]*smooth(0, 1, past/np.minimum(20, .7*long+.01))).ravel(), fall=fall.ravel())
 
 
