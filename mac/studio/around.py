@@ -817,7 +817,7 @@ class Hand:
         if not near.any(): return None
         own = name == np.bincount(name[near]).argmax(); past = own & (s > self.START); area = past.sum()/size**2
         if not 35 < area < 170 or (own & hand & ((s > 23) | (np.abs(c) > 10.3))).any(): return None
-        d = (distance_transform_edt(own)-distance_transform_edt(~own))/size; d = gaussian_filter(d, max(1.2, .16*size)); n = max(1, int(.55*size)); side_ = abs(turned(side_now(view))); lines = parted(q.rgb, d, o, along, size) if side_ < 20 or side_ > 160 else []; self.lines = max(getattr(self, "lines", 0), len(lines))
+        d = (distance_transform_edt(own)-distance_transform_edt(~own))/size; d = gaussian_filter(d, max(1.2, .16*size)); n = max(1, int(.55*size)); side_ = abs(turned(side_now(view))); lines = parted(q.rgb, d, o, along, size) if side_ < 20 or side_ > 160 else []; self.lines = {**getattr(self, "lines", {}), id(q): lines}
         if lines: at, w = (np.concatenate(a) for a in zip(*lines)); far, j = cKDTree(at).query(np.stack((x+.5, y+.5), -1)[hand], distance_upper_bound=1.5*size); ok = np.isfinite(far); j = np.where(ok, j, 0); d[hand] = np.where(ok, np.minimum(d[hand], far/size-.08*w[j]+1.2*(1-w[j])), d[hand])
         r = np.maximum(d, 0)
         for _ in range(2): r = maximum_filter(r, 2*n+1)
@@ -826,6 +826,12 @@ class Hand:
         m = own & (arc < wrist) & (off < 9); wide = np.zeros(int(wrist/.15)+2); np.maximum.at(wide, (arc[m]/.15).astype(int), d[m]); i = np.flatnonzero(wide > .5)
         if len(i) > 9: w = smooth(wrist-4, wrist-1, arc); r = np.interp(arc/.15-.5, i, gaussian_filter(median_filter(np.minimum(wide[i], 5.95), 9, mode="nearest"), 1.2))*(1-w)+r*w
         return d.astype("f4"), r.astype("f4"), o, along
+
+    def shade(self, p):
+        """How light it is on the hand where two fingers lie side by side, from 0 to 1."""
+        out = np.ones(len(p)); lines = self.lines.get(id(self.q))
+        if lines: at, w = (np.concatenate(a) for a in zip(*lines)); far, j = cKDTree(at).query(self.q.on(self.view(p)), distance_upper_bound=.5*self.size); ok = np.isfinite(far); out[ok] = 1-.6*w[j[ok]]*(1-smooth(0, .42, far[ok]/self.size))
+        return out
 
     def run(self, p, path):
         """How far along a line of joints points are, how far from it, and how far along it the wrist is."""
@@ -1916,7 +1922,7 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
     if legs is not None: top = legs[0][0].z[-1]-4; field.feet = *stance.solid(legs[0], top), top; field.fork = legs[0]
     if any(q.close for q in pictures.values()): field.trailed(limbs, pictures, views, tell)
     if field.top is not None and found["face"] is not None and len(found["face"]): field.crowned(pictures, views, found["face"], stands[1:] if stands else ())      # after what hangs behind the neck is a thing of its own
-    if "arm" in " ".join(l.name for l in limbs) and not field.arms: field.hands = [h for h in together(lambda l: Hand(l, np.sign(l.joints[3][0]-limbs[0].joints[-1][0]) or 1, pictures, views), [l for l in limbs if "arm" in l.name]) if h.ok]; tell("hands", [(h.name, h.k, h.back, round(getattr(h, "fit", 0), 2), h.lines) for h in field.hands])
+    if "arm" in " ".join(l.name for l in limbs) and not field.arms: field.hands = [h for h in together(lambda l: Hand(l, np.sign(l.joints[3][0]-limbs[0].joints[-1][0]) or 1, pictures, views), [l for l in limbs if "arm" in l.name]) if h.ok]; tell("hands", [(h.name, h.k, h.back, round(getattr(h, "fit", 0), 2), len(h.lines.get(id(h.q), ()))) for h in field.hands])
     whole = {k: q for k, q in pictures.items() if not (q.close or q.bare)} if len(field.hands) else {}
     for h, fore in zip(field.hands, together(lambda h: strips.Tube(h, whole, views, tell), field.hands)): h.fore = fore if fore.ok else None
     flatly = pictures; pictures, views = {**pictures, **above}, {**views, **(raise_ if above else {})}
@@ -2101,7 +2107,7 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
         rim = float(np.interp(.25, np.arange(STEPS)*.2+.1, np.mean(even[j], 1))); much = np.clip((by(far < .4)/np.maximum(by(far > .8), 1e-3)-1)/max(1/max(rim, .3)-1, .05), 0, 1); tell("light along a hand", k, round(rim, 2), round(float(np.median(much[near & (far > .1) & (far < .4)])), 2))      # a sleeve may have a bright line along it where the hand has none
         much = map_coordinates(much, [q[0]-lo[1], q[1]-lo[0]], order=1, mode="nearest"); return np.stack([map_coordinates(light(full[j][..., a]), q, order=1, mode="nearest")*(1-much*(1-np.maximum(np.interp(deep, np.arange(STEPS)*.2+.1, even[j][:, a]), .3))) for a in range(3)], 1)
     alone = []
-    for hand in field.hands: i = np.flatnonzero((piece == 2) & hand.past(p)[1]); colour[i] = hand.paint(p[i], n[i], coat); alone.append(i)      # these wear their own colours, from any side
+    for hand in field.hands: i = np.flatnonzero((piece == 2) & hand.past(p)[1]); colour[i] = hand.paint(p[i], n[i], coat)*hand.shade(p[i])[:, None]; alone.append(i)      # these wear their own colours, from any side
     for hand in field.hands:                                           # and so does the wrist as far as into the sleeve, or two outlines that disagree draw a cuff twice
         far, near = hand.past(p); i = np.flatnonzero(((piece == 0) & ~inner | (piece == 5)) & near & (far > -7) & (far < hand.START+1)); out = p[i]-hand.at-far[i, None]*hand.way; i = i[(np.abs(hand(p[i])) < 3) & ((piece[i] == 5) | ((out*n[i]).sum(1) > 0))]
         if len(i) < 40: continue
