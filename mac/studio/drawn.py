@@ -4,7 +4,7 @@ A scene is asked for its pictures' own objects at every moment. The look of a su
 it, drawn flat into the pictures of its unwrapped mesh. What bends gets bones that are found from how its points move."""
 from collections import Counter
 from copy import copy
-from functools import cached_property, partial
+from functools import cached_property, lru_cache, partial
 from hashlib import blake2b
 import re
 import sys
@@ -258,13 +258,15 @@ def rows(o):
 
 
 def things(shot, scene, skip=()):
-    """Every drawn thing with the name it hangs under and what it goes by."""
-    names = list(shot.meshes)
+    """Every drawn thing with the name it hangs under and what it goes by. The pieces of what broke share a name and get numbers."""
+    names = list(shot.meshes); had = Counter()
     for i, o in enumerate(scene.objects):
         own = names[i] if i < len(names) else str(getattr(o, "owner", None) or "")
         if i >= len(names) and own not in names: own = next((own[:k] for k in range(len(own), 0, -1) if own[:k] in names and own[k] in ".-"), own)
         if own in skip or plant(o) or getattr(o, "unseen", False) or not len(getattr(o, "records", (0,))): continue
-        yield (own, *called(o, own), o)
+        series, piece, ids = called(o, own); series += " in pieces "+shape(o.mesh)[3].hex() if getattr(o, "in_pieces", False) else "";      # built and broken it falls into other pieces
+        n = len(getattr(o, "records", (0,))); begun = had[series, piece]; had[series, piece] += n
+        yield own, series, piece, begun+np.arange(n) if ids is None and begun else ids, o
 
 
 def moment(shot, skip, known, t):
@@ -281,7 +283,8 @@ def bends(shot, skip, asked, some, whole, t):
     for own, series, piece, ids, o in things(shot, shot.frame(float(t))[0], skip):
         for k, i in enumerate(range(len(getattr(o, "records", (0,)))) if ids is None else ids):
             key = series, int(i), piece
-            if key in asked and len(o.mesh.positions) == asked[key]: out[key] = np.array(o.mesh.positions[some[asked[key]]], "f4"), (np.array(o.mesh.positions, "f4"), np.array(o.mesh.normals, "f4")) if whole else None
+            if key in asked and len(o.mesh.positions) == asked[key] and hasattr(o.mesh, "rest"): out[key] = (np.zeros((1, 3, 4), "f4")+np.eye(3, 4) if o.mesh.bones is None else np.array(o.mesh.bones), {(int(a), int(b)): float(w) for a, b, w in o.mesh.amounts}), None
+            elif key in asked and len(o.mesh.positions) == asked[key]: out[key] = np.array(o.mesh.positions[some[asked[key]]], "f4"), (np.array(o.mesh.positions, "f4"), np.array(o.mesh.normals, "f4")) if whole else None
     return out
 
 
@@ -395,12 +398,22 @@ def stood(row, place):
     r = np.array(row, float); r[:12].reshape(3, 4)[:] = place; turn = r[12:24].reshape(3, 4); turn[:, :3] = np.linalg.inv(place[:, :3]).T; return r
 
 
+@lru_cache(8)
+def combed(mesh):
+    """The shape under the bones. A thread of fur holds the way it runs where others hold the way they face, and turns to every eye. Here it lies along the skin it grows from."""
+    m = mesh.rest; s = getattr(m, "surface", None)
+    if s is None or not (hair := np.abs(s[:, 5]+19) < .5).any(): return m
+    t, half = unit(m.normals[hair].astype(float)), s[hair, 4:5].astype(float); up = np.where(np.abs(t[:, 2:]) < .95, (0, 0, 1.), (0, 1., 0)); mid = m.positions[hair]-unit(np.cross(t, up))*half; skin = m.normals[s[hair, 3].astype(int)].astype(float); out = unit(skin-t*(skin*t).sum(1, keepdims=True))
+    p, n, f = m.positions.copy(), m.normals.copy(), np.asarray(m.corners).reshape(-1, 3).copy(); p[hair], n[hair] = mid+unit(np.cross(t, out))*half, unit(skin); back = hair[f[:, 0]] & ((facing(p, f)*n[f[:, 0]]).sum(1) < 0); f[back] = f[back][:, ::-1]
+    return Bare(positions=p, normals=n, surface=s, corners=f.ravel())
+
+
 def shown(p, n, kind, f):
     """The triangles of somebody that can come to light. What lies close under cloth would show through it wherever a bone holds the two a hair apart."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
     from scipy.spatial import cKDTree
-    over = np.flatnonzero(kind < -4.5)
+    over = np.flatnonzero((kind < -4.5) & (kind > -12.5))                 # past that it is the skin, fur and horn of an animal
     if not len(over): return f
     _, one = np.unique(np.round(p*2e4).astype(int), axis=0, return_inverse=True); one = one.ravel(); g = one[f]; count = one.max()+1; _, own = connected_components(coo_matrix((np.ones(2*len(g)), (g[:, :2].T.ravel(), g[:, 1:].T.ravel())), (count, count))); own = own[one]
     d, j = cKDTree(p[over]).query(p, 24, distance_upper_bound=.024*np.ptp(p[:, 2])/1.7); there = np.isfinite(d); j = over[np.where(there, j, 0)]; way = p[j]-p[:, None]; hid = (there & (own[j] != own[:, None]) & ((way*n[:, None]).sum(2) > .5*d) & ((n[j]*n[:, None]).sum(2) > .3)).any(1)
@@ -475,7 +488,7 @@ def foliage(dress, name, mesh, corners, row, place, size):
 
 
 # ---- into the stage --------------------------------------------------------------------------------------------
-LEGS, BONES, NODES = 24, 40, 1500             # from how many dots of height on somebody's legs are seen to move, most bones of one thing, and most copies that are nodes of their own
+LEGS, BONES, NODES, MADE = 24, 40, 1500, 3000000      # from how many dots of height on somebody's legs are seen to move, most bones of one thing, most copies that are nodes of their own, and most points of all moments of a thing that is made anew
 square = lambda M: np.concatenate((M, np.broadcast_to([0, 0, 0, 1.], (*M.shape[:-2], 1, 4))), -2)
 
 
@@ -518,13 +531,17 @@ class Drawn:
 
     def parts(self):
         """Every copy of every thing, each cut as it is when the camera sees it best."""
-        R = self.reel; self.things, asked = {}, {}
+        R = self.reel; self.things, self.anew, asked = {}, {}, {}
         for key, pieces in R.track.items():
             main = "" if "" in pieces else next(iter(pieces)); k, r = R.stand(key, main); W = r[:, :12].reshape(-1, 3, 4).astype(float); size = self.size(k, W[:, :, 3], np.linalg.norm(W[:, :, 0], axis=1)); best = int(size.argmax()); forms = [q[3] for q in pieces[main]]
             if len({f[:3] for f in forms}) > 1 and len(R.track) < 1e9 and forms[best][0] > 60000 and not forms[best][1]: best = int(np.argmax([f[2] for f in forms]))      # a town is cut for each stretch of the way, and the fullest cut serves all of it
             at = int(k[best])
             for piece in pieces:
-                k_, r_ = R.stand(key, piece); i = np.flatnonzero(k_ == at)
+                k_, r_ = R.stand(key, piece); i = np.flatnonzero(k_ == at); shapes = [q[3] for q in pieces[piece]]
+                if len({f[3] for f in shapes}) > max(3, len(shapes)/3) and not shapes[0][1] and (*key, piece) not in R.soft:      # other corners in nearly every picture
+                    few = np.unique(np.linspace(0, len(k_)-1, int(np.clip(MADE/max(f[0] for f in shapes), 2, 24))).astype(int)); near = np.abs(np.arange(len(k_))[:, None]-few).argmin(1); self.anew[R.own[key]] = len(few)
+                    for j, i in enumerate(few): own = near == j; self.things.setdefault(R.own[key], []).append(Part(own=R.own[key], series=key[0], id=key[1], piece=piece, form=shapes[i], row=r_[i].astype(float), k=k_[own], W=r_[own, :12].reshape(-1, 3, 4).astype(float), at=int(k_[i]), size=float(size[best]), loops=None)); asked.setdefault(int(k_[i]), set()).add((key[0], piece, shapes[i]))
+                    continue
                 if not len(i): continue
                 i = int(i[0]); form = R.track[key][piece][i][3]; self.things.setdefault(R.own[key], []).append(Part(own=R.own[key], series=key[0], id=key[1], piece=piece, form=form, row=r_[i].astype(float), k=k_, W=r_[:, :12].reshape(-1, 3, 4).astype(float), at=at, size=float(size[best]), loops=r_[:, 24:27] if form[1] else None)); asked.setdefault(at, set()).add((key[0], piece, form))
         self.what, had, near = {}, set(), {}
@@ -536,7 +553,7 @@ class Drawn:
                 if key not in self.what: self.what[key] = o; had.add(key)
         soft = R.soft; bent = {}
         for part in (q for some in self.things.values() for q in some):
-            part.o = self.what.get((part.series, part.piece, part.form)) or near.get((part.series, part.piece, part.at)); part.soft = (part.series, part.id, part.piece) in soft and part.o is not None
+            part.o = self.what.get((part.series, part.piece, part.form)) or near.get((part.series, part.piece, part.at)); part.rig = hasattr(getattr(part.o, "mesh", None), "rest"); part.soft = part.rig or (part.series, part.id, part.piece) in soft and part.o is not None
             if part.o is None: continue
             p = part.o.mesh.positions; part.tall = float(np.ptp(p[:part.form[1] or None], axis=0).max()*np.linalg.norm(part.W[0, :, 2]))
             if part.soft: bent[part.series, part.id, part.piece] = part
@@ -544,17 +561,18 @@ class Drawn:
             asked = {k: q.form[0] for k, q in bent.items()}; some = {n: np.random.default_rng(n).permutation(n)[:1500] for n in set(asked.values())}; T = len(R.times); few = partial(bends, self.shot, R.skip, asked, some, False); all_ = partial(bends, self.shot, R.skip, asked, some, True)
             whole = sorted({*np.linspace(0, T-1, min(T, 24)).astype(int), *(q.at for q in bent.values())}); got = each(few, R.times); full = dict(zip(whole, each(all_, [R.times[k] for k in whole])))
             for key, part in bent.items():
+                if part.rig: k = [j for j in range(T) if key in got[j]]; part.seen = np.array(k), np.stack([got[j][key][0][0] for j in k]), [got[j][key][0][1] for j in k]; continue
                 k = [j for j in range(T) if key in got[j]]; w = [j for j in whole if key in full[j]]; part.seen = (np.array(k), np.stack([got[j][key][0] for j in k]), some[part.form[0]], np.array(w), np.stack([full[j][key][1][0] for j in w]), full[part.at][key][1] if part.at in w else full[w[0]][key][1])
 
     # what bends
     def walks(self, q):
         """Whether this copy bends so near that it needs bones."""
-        return bool((q.soft or q.form[1]) and q.size*q.tall > LEGS)
+        return bool(q.rig or (q.soft or q.form[1]) and q.size*q.tall > LEGS)
 
     def jointed(self):
         """Bones for everything that bends. Copies that share their movement share them."""
         jobs = {}
-        for q in sorted((q for some in self.things.values() for q in some if q.o is not None and self.walks(q)), key=lambda q: -q.size):
+        for q in sorted((q for some in self.things.values() for q in some if q.o is not None and self.walks(q) and not q.rig), key=lambda q: -q.size):
             key = (q.series, q.id, q.piece) if q.soft else (q.form, q.piece)
             if key in jobs: continue
             near = max(q.tall/1500, .6/max(q.size, 1e-6))/max(np.linalg.norm(q.W[0, :, 2]), 1e-9)
@@ -564,6 +582,11 @@ class Drawn:
 
     def bend(self, q):
         """The points of a thing at rest, which bones hold each of them and how much, and every turn and place of those over the scene."""
+        if q.rig:                                                        # its own bones say it best
+            k, M, _ = q.seen; m = q.o.mesh; i = np.clip(np.searchsorted(k, np.arange(len(self.f))), 0, len(k)-1)
+            if m.skin is None: own, much = np.zeros((len(m.rest.positions), 1), int), np.ones((len(m.rest.positions), 1))
+            else: ways = m.skin.shape[1]//2; own, much = m.skin[:, :ways].astype(int), m.skin[:, ways:]/65535.; best = np.argsort(-much, axis=1)[:, :4]; own, much = np.take_along_axis(own, best, 1), np.take_along_axis(much, best, 1); much = much/np.maximum(much.sum(1, keepdims=True), 1e-9)
+            rest = combed(m); return rest.positions, unit(rest.normals), own, much, M[i, :, :, :3].astype(float), M[i, :, :, 3].astype(float)
         if q.soft: own, much, R, T, _ = self.bones[q.series, q.id, q.piece]; k, *_, (p, n) = q.seen; i = np.clip(np.searchsorted(k, np.arange(len(self.f))), 0, len(k)-1); return p, n, own, much, R[i], T[i]
         own, much, R, T, _ = self.bones[q.form, q.piece]; m = q.o.mesh; i = np.clip(np.searchsorted(q.k, np.arange(len(self.f))), 0, len(q.k)-1); a, b, u = q.loops[i].T; a, b = (a/m.stride).astype(int) % len(R), (b/m.stride).astype(int) % len(R); u = u[:, None, None]
         x, _, y = np.linalg.svd(R[a]*(1-u[..., None])+R[b]*u[..., None]); return m.positions[:m.stride], m.normals[:m.stride], own, much, x @ y, T[a]*(1-u)+T[b]*u
@@ -572,7 +595,7 @@ class Drawn:
     def surface(self, part, group):
         """The pieces one mesh is made of, each with where its points came from."""
         from .scene import Surface
-        o, row, name = part.o, part.row, part.own if not part.piece else f"{part.own}_{part.piece}"; mesh, m = o.mesh, getattr(o, "material", None); place = part.W[np.flatnonzero(part.k == part.at)[0]]; from .export import finish, fewer, plain, small
+        o, row, name = part.o, part.row, part.own if not part.piece else f"{part.own}_{part.piece}"; mesh, m = combed(o.mesh) if hasattr(o.mesh, "rest") else o.mesh, getattr(o, "material", None); place = part.W[np.flatnonzero(part.k == part.at)[0]]; from .export import finish, fewer, plain, small
         if mesh.__dict__.get("stride") or part.form[1]:
             k = mesh.stride; first = 0; mesh = Bare(positions=mesh.positions[first:first+k], normals=mesh.normals[first:first+k], surface=mesh.surface[:k], corners=mesh.corners); row = row.copy(); row[24:27] = 0
         if hasattr(mesh, "paint") and hasattr(mesh, "wrap"): look = self.out.shown(mesh, m, name); return [(q.p @ TURN, q.n @ TURN, q.f, q.look, q.uv, q.ink, None) for q in self.out.panel(mesh, plain(mesh, look), name)]
@@ -581,12 +604,12 @@ class Drawn:
             color = row[24:27].astype(float); mine = m is not None and np.abs(color-m.linear_rgb()).max() < 2e-3; given = mine and not part.piece and getattr(part, "series", None) == part.own and part.own in self.names; word = self.names[part.own] if given else name; key = (word, *np.round(row[[15, 19, 24, 25, 26, 28, 29]], 4), special(m))
             if key not in self.looks:
                 self.looks[key] = self.out.shown(mesh, m, word) if special(m) else self.stage.look(word, (*color, 1.), float(row[28]*(1-.9*row[15])), float(row[29]), tuple(color*row[19]))
-                said = self.shot.data["materials"].get(word) or {}
+                said = self.shot.data.get("materials", {}).get(word) or {}
                 if given and "color" in said and np.abs(np.subtract(Surface(said["color"]).linear_rgb(), color)).max() < 1e-3: self.stage.looks[self.looks[key]].of = word
             q = plain(mesh, self.looks[key]); return [(q.p @ TURN, q.n @ TURN, q.f, q.look, None, None, None)]
         tall = size*np.ptp(mesh.positions, axis=0).max(); f = np.asarray(mesh.corners).reshape(-1, 3) if hasattr(mesh, "corners") else np.arange(len(mesh.positions)).reshape(-1, 3)
-        if more is not None and hasattr(mesh, "corners") and (more[:, 5] < -4.5).any() and (row[30] == -21 or row[30] > -13.5): mesh = Bare(positions=mesh.positions, normals=mesh.normals, surface=more, corners=shown(mesh.positions, unit(mesh.normals), more[:, 5], f)); f = mesh.corners
-        if row[30] > -13.5 and more is not None and (more[:, 5] < 0).mean() > .5:                # somebody, with skin, hair and cloth
+        if more is not None and hasattr(mesh, "corners") and (more[:, 5] < -4.5).any() and (row[30] == -21 or -13.5 < row[30] < 32): mesh = Bare(positions=mesh.positions, normals=mesh.normals, surface=more, corners=shown(mesh.positions, unit(mesh.normals), more[:, 5], f)); f = mesh.corners
+        if -13.5 < row[30] < 32 and more is not None and (more[:, 5] < 0).mean() > .5:                # somebody, with skin, hair and cloth
             piece = small(self.stage, fewer([(mesh.positions, unit(mesh.normals), more[:, :6], f, np.arange(len(mesh.positions))[:, None].repeat(4, 1), np.zeros((len(mesh.positions), 4)))], 1 << 62), name); return [(piece.p @ TURN, piece.n @ TURN, piece.f, piece.look, piece.uv, None, piece.bones[:, 0])]
         if row[30] == -21 and tall < 200:                                 # somebody far off
             from .flatten import dressed
@@ -623,6 +646,7 @@ class Drawn:
         if count > 1: most = Counter(); [most.update({q.series: 1}) for q in parts if not q.piece]; parts = [q for q in parts if (q.id//max(1, most[q.series]//count)) % count == which]
         far = float(max((np.abs(q.W[:, :, 3]).max() for q in parts), default=1)); say = self.out.say
         if any(getattr(q.o, "light", False) for q in self.things.get(key, ())): say(f"The beams and streaks of light of {key} are Ashen's own. They stay here.")
+        if key in self.anew: say(f"{key} is made anew for every picture. {self.anew[key]} of its moments come along, one after another.")
         if any((q.soft or q.form[1]) and not self.walks(q) for q in parts): say(f"Far off, where nobody sees a leg, the people of {key} go their way without moving their legs.")
         if any(q.row[30] == -20 and getattr(q.o.mesh, "surface", None) is not None and (np.round(np.asarray(q.o.mesh.surface)[:, 5]*128).astype(int) % 16 == 11).any() for q in {id(q.o.mesh): q for q in parts}.values()): say(f"The traffic lights of {key} keep the color they start with.")
         if any(np.any(o.records[:, 32:34]) for o in self.under.get(key, ())): say(f"The wind in the plants of {key} is Ashen's own. They stand still there.")
@@ -668,13 +692,20 @@ class Drawn:
     def walk(self, key, node, q, made):
         """Something that bends, on bones of its own."""
         if not q.still or np.abs(q.L[0]-np.eye(4)).max() > 1e-6: node = self.stage.add(f"{key}_{q.id}", node); self.track(node, q.k, q.L)
-        p, n, own, much, R, T = self.bend(q); key_, first = (id(made), id(own)), own; full = np.zeros((R.shape[1], 1)); np.add.at(full, (own.ravel(), 0), much.ravel()); heart = np.zeros((R.shape[1], 3)); [np.add.at(heart, own[:, k], much[:, k, None]*p) for k in range(own.shape[1])]; heart /= np.maximum(full, 1e-9)
+        p, n, own, much, R, T = self.bend(q); faces = sorted({a for w in q.seen[2] for a in w}) if q.rig else []; key_, first = (id(made), id(own)), own; full = np.zeros((R.shape[1], 1)); np.add.at(full, (own.ravel(), 0), much.ravel()); heart = np.zeros((R.shape[1], 3)); [np.add.at(heart, own[:, k], much[:, k, None]*p) for k in range(own.shape[1])]; heart /= np.maximum(full, 1e-9)
         from .export import shares
-        joints = [self.stage.add(f"{key}_bone", node) for _ in heart]; [self.moves(j, np.einsum("tij,j->ti", R[:, b], heart[b])+T[:, b], R[:, b]) for b, j in enumerate(joints)]; binds = np.tile(np.eye(4), (len(joints), 1, 1)); binds[:, :3, 3] = -heart @ TURN.T; self.stage.skins.append((joints, binds)); share = shares(much); own = np.pad(own, ((0, 0), (0, 4-own.shape[1]))); share = np.pad(share, ((0, 0), (0, 4-share.shape[1]))); pieces = []
+        joints = [self.stage.add(f"{key}_bone", node) for _ in heart]; _, Q, wide = apart(np.concatenate((R, T[..., None]), 3)) if q.rig else (None, R, None); [self.moves(j, np.einsum("tij,j->ti", R[:, b], heart[b])+T[:, b], Q[:, b], wide[:, b] if wide is not None and np.abs(wide[:, b]-1).max() > 1e-3 else None) for b, j in enumerate(joints)]; binds = np.tile(np.eye(4), (len(joints), 1, 1)); binds[:, :3, 3] = -heart @ TURN.T; self.stage.skins.append((joints, binds)); share = shares(much); own = np.pad(own, ((0, 0), (0, 4-own.shape[1]))); share = np.pad(share, ((0, 0), (0, 4-share.shape[1]))); pieces = []
         if key_ not in self.worn:
-            for m in made: s = m[6]; s = np.arange(len(p)) if s is None else s; part = self.piece((p[s], n[s], *m[2:])) if q.soft else self.piece(m); part.bones, part.weights = own[s], share[s]; pieces.append(part)
-            self.worn[key_] = self.stage.put(key, pieces), made, first
-        self.stage.add(key+"_skin", node, mesh=self.worn[key_][0], skin=len(self.stage.skins)-1)
+            for m in made: s = m[6]; s = np.arange(len(p)) if s is None else s; part = self.piece((p[s], n[s], *m[2:])) if q.soft else self.piece(m); part.bones, part.weights = own[s], share[s]; part.shapes = [self.pushed(q.o.mesh.shapes[a:a+b], len(p), s) for a, b in faces]; pieces.append(part)
+            self.worn[key_] = self.stage.put(key, pieces, [f"shape {i+1}" for i in range(len(faces))]), made, first
+        skin = self.stage.add(key+"_skin", node, mesh=self.worn[key_][0], skin=len(self.stage.skins)-1)
+        if faces:
+            i = np.clip(np.searchsorted(q.seen[0], np.arange(len(self.f))), 0, len(q.seen[0])-1); w = np.array([[q.seen[2][j].get(a, 0) for a in faces] for j in i], "f4"); self.stage.nodes[skin].shapes = tuple(w[0])
+            if np.ptp(w, axis=0).max() > 1e-4: self.clip.tracks.append((skin, "shapes", self.f, w))
+
+    def pushed(self, row, many, s):
+        """A shape of a face, for the points a piece was given."""
+        P, N = np.zeros((2, many, 3), "f4"); P[row["at"]], N[row["at"]] = row["p"], row["n"]; P, N = P[s] @ TURN.T.astype("f4"), N[s] @ TURN.T.astype("f4"); at = np.flatnonzero((P != 0).any(1) | (N != 0).any(1)); return at, P[at], N[at]
 
     def plants(self, key, node, o, back, which, count, fixed):
         """What grows, each kind cut as finely as its nearest copy needs it."""
