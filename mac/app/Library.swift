@@ -35,7 +35,8 @@ final class Library {
     private var home = "", roots: [String] = [], watched: String?, stream: FSEventStreamRef?
     private var takes: [String: [Take]] = [:]              // by the folder they were read from
     private var known = false, saving = false
-    private var follows = true, stirred: [String: Double] = [:], later = false          // live, and when each checkout last made something
+    private var follows = true, later = false
+    private var made: [String: Double] = [:], moved = 0.0          // when each checkout last made something, and when anything last moved near
     private var runs: [Running] = [], films: [Drawing] = []
     private var watchedFilms: Set<String> = []             // films outside takes/ that are being drawn
     private var guests: Set<String> = []                   // what somebody opened from elsewhere. It stays until another Ashen is watched
@@ -56,7 +57,7 @@ final class Library {
             roots = [home]+Folder.worktrees(of: home)          // so that what is far is told apart from the start
             takes = [:]; known = false
             runs = []; films = []; watchedFilms = []; guests = []; seen = nil
-            stirred = watched.map { [$0: Date().timeIntervalSince1970] } ?? [:]          // a worktree somebody asked for stays until there is something newer
+            made = watched.map { [$0: Date().timeIntervalSince1970] } ?? [:]          // a worktree somebody asked for stays until there is something newer
             tellLive()
             let file = index
             if let data = try? Data(contentsOf: file), let old = try? PropertyListDecoder().decode([String: [Take]].self, from: data) { takes = old }
@@ -81,9 +82,10 @@ final class Library {
 
     /// While somebody is live, go where work goes on. Whether it went, and told so.
     @discardableResult private func go(_ new: Set<String> = [], now: Bool = false) -> Bool {
-        guard follows, known, let to = roots.max(by: { stirred[$0] ?? 0 < stirred[$1] ?? 0 }), !isNear(to),
-              !runs.contains(where: { isNear($0.root) }), !films.contains(where: { isNear($0.root) }) else { return false }
-        let rests = Date().timeIntervalSince1970-(stirred.filter { isNear($0.key) }.values.max() ?? 0)
+        let busy = busy
+        guard follows, known, !busy.contains(where: isNear),
+              let to = busy.last(where: roots.contains) ?? roots.max(by: { made[$0] ?? 0 < made[$1] ?? 0 }), !isNear(to) else { return false }
+        let rests = Date().timeIntervalSince1970-moved
         guard now || rests >= 7 else {
             if !later { later = true; queue.asyncAfter(deadline: .now()+max(0.1, 7-rests)) { [self] in later = false; go() } }
             return false
@@ -93,7 +95,12 @@ final class Library {
         tellLive()
         return true
     }
-    private func stir(_ root: String, _ at: Double = Date().timeIntervalSince1970) { stirred[root] = max(stirred[root] ?? 0, min(at, Date().timeIntervalSince1970)) }
+    /// Where something is drawn now, the latest last. What only waits for its turn draws nothing.
+    private var busy: [String] { films.filter { $0.doing != "waiting" }.map(\.root)+runs.filter { $0.doing != "waiting" }.map(\.root) }
+    private func note(_ take: Take) {
+        let root = String(Shelf.root(take)), now = Date().timeIntervalSince1970
+        if !take.isCheck { made[root] = max(made[root] ?? 0, min(take.date.timeIntervalSince1970, now)) }
+    }
 
     /// What it is that somebody opened.
     enum Opened { case gone, engine, undrawn, folder, scene, take(Take), nothing }
@@ -245,7 +252,8 @@ final class Library {
             takes[folder] = now.isEmpty ? nil : now
             for take in now where before.first(where: { $0.path == take.path })?.date != take.date {
                 new.insert(take.path)
-                if !take.isCheck { stir(String(Shelf.root(take))) }
+                note(take)
+                if isNear(String(Shelf.root(take))) { moved = Date().timeIntervalSince1970 }
             }
         }
         if any { if !go(new) { publish(new) }; save() }
@@ -307,7 +315,7 @@ final class Library {
         }
         if !known || gone { publish([]) }
         known = true
-        for take in takes.values.joined() where !take.isCheck { stir(String(Shelf.root(take)), take.date.timeIntervalSince1970) }
+        takes.values.joined().forEach(note)
         go()
         save()
     }
@@ -388,7 +396,7 @@ final class Library {
             tellLive()
             if !ended.isEmpty { read(ended) }
         }
-        for root in Set(now.map(\.root)+drawing.map(\.root)) { stir(root) }
+        if busy.contains(where: isNear) { moved = Date().timeIntervalSince1970 }
         go()
     }
 

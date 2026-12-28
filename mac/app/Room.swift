@@ -50,7 +50,7 @@ final class Room: NSView, NSMenuItemValidation {
     private var following = true { didSet {
         if looks.live != following { looks.live = following }
         if following { looks.waiting = false }
-        if oldValue != following { library.follow(following) }
+        if oldValue != following { library.follow(following && opening == nil) }
     } }
     private let finer = Closer()
     private var maker: Engine.Maker?, opened = 0             // who draws the first picture of a scene, and how many things were opened
@@ -266,6 +266,7 @@ final class Room: NSView, NSMenuItemValidation {
         view.solid = true; view.sizingOptions = []
         view.frame = bounds; view.autoresizingMask = [.width, .height]
         opening = view
+        library.follow(false)                              // nothing moves under the hand of somebody who chooses
         addSubview(view)
         view.alphaValue = 0
         NSAnimationContext.runAnimationGroup { $0.duration = 0.2; view.animator().alphaValue = 1 }
@@ -278,6 +279,7 @@ final class Room: NSView, NSMenuItemValidation {
     private func closeDrawer() {
         guard let view = opening else { return }
         opening = nil
+        library.follow(following)
         drawer.forget()
         if let keys { NSEvent.removeMonitor(keys) }
         keys = nil
