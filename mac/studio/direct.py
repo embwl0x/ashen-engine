@@ -114,6 +114,7 @@ class Stage:
         self._seats = 0                                 # how many things so far are cut for the lens
         self.aimed = None                               # the camera the first town or crowd was cut for
         self.recording = False
+        self.falls, self.blows, self.much = {}, [], {None: 1.}     # what drops on what, what else strikes, and how much of a mark it all leaves
         self.past = lambda name: ALONE                  # where somebody of this name is found at other moments. None: nobody looks at clothes
         self.airs = self.sought = None                  # what tells the wind a figure of some name feels at any time, and the one a look at the shot is for
         self.sharp = None                               # who the camera keeps sharp, by name
@@ -282,7 +283,7 @@ class Stage:
     def add(self, shape, color="#ffffff", pos=(0, 0, 0), scale=1, rot=(0, 0, 0),
             *, name=None, made=None, top=None, wear=0, tag=0, emission=0, roughness=.55, metallic=0, grain=0,
             reflection=0, shadow=True, seed=0, count=None, tube=.035,
-            transmission=0, thickness=0, brush=0, splashes=None, traced=True, light=False, drop=None, build=None, breaks=None, sites=None, drinks=None):
+            transmission=0, thickness=0, brush=0, splashes=None, traced=True, light=False, drop=None, build=None, breaks=None, sites=None, drinks=None, stuff=None, marks=None):
         """Place a shape or a Core mesh. Scale by one number or XYZ, rotate in XYZ degrees. Returns the instance.
         A box or cylinder stands on pos and scale is its full size in metres. A sphere or ring is centred at pos and scale is its radius.
         A solid that stays in its place clears the plants of the land under it.
@@ -295,7 +296,9 @@ class Stage:
         To drop a prop, first add s.floor(), then give drop={"support":"floor"} and a fixed starting pos above it.
         On solids, build=2 lands the last piece at 2 seconds. Or give {"from":0, "to":2, "beat":120} in beats per minute,
         or {"cues":[.5, 1, 2]}. breaks=3 breaks it at 3 seconds, or give {"at":3, "hit":(0, 0, 1)} with the hit in world
-        metres. These work on text, swarms, groups and closed models too."""
+        metres. These work on text, swarms, groups and closed models too.
+        What lands leaves dents, scratches, chips and dust. That follows from both stuffs: stuff="oak" or {"like":"steel","skin":.1,"under":"#b8bcc0"}
+        says what a thing without made is of. marks=3 leaves more on it and marks=False nothing. See s.blow for a hammer."""
         if isinstance(shape, str):
             from .ask import LIKE
             if LIKE.get(shape) in dynamics.SHAPES+dynamics.RIGID: shape = LIKE[shape]        # a cube is a box
@@ -328,11 +331,13 @@ class Stage:
             item = dict(shape=shape, position=pos, rotation=rot, scale=scale, drop=drop)
             path = dynamics.Drop(item, mesh, support.top_box, until=self.duration)
             pos = path.state(self.t)[0]
+            self.falls[key] = path, drop["support"]
             if self.recording:
                 self.data["objects"][key] = item
                 self.drops[key] = path
-        mat = Surface(color, roughness, metallic, grain, reflection, emission, tag,transmission,brush,thickness,made,top,wear,drinks)
+        mat = Surface(color, roughness, metallic, grain, reflection, emission, tag,transmission,brush,thickness,made,top,wear,drinks,stuff)
         self.meshes[key] = mesh
+        if marks is not None: self.marks(marks, key)
         if shape in ("box","sphere","cylinder","ring"): mat = one_piece(mat, mesh, scale)
         instance = self.scene.add(mesh, mat, pos, rot, scale, shadow)
         instance.__class__ = Placed
@@ -355,6 +360,30 @@ class Stage:
                 self.data["objects"][key] = dict(shape=shape, position=pos, scale=scale, rotation=rot)
         self._pieces(key,len(self.scene.objects)-1,build,breaks)
         return instance
+
+    def blow(self, on, at, hit, like=None, **row):
+        """Strike a thing at a second, at a point in world metres. `on` is its name or what s.add returned. Try like="hammer", bullet, claw, knife or stone,
+        and give any of its fields: mass, speed, wide, sharp, stuff, way, slide, count, gap. See describe blow hammer.
+        The mark stays on the thing from then on. Its depth, its cracks, its dust and its sound follow from the energy and both stuffs."""
+        from .schema import OBJECT, validate
+        if not isinstance(on, str):
+            on = next((k for k, o in zip(self.meshes, self.scene.objects) if o is on), None)
+            if on is None: raise ValueError("Strike what s.add returned, or give its name")
+        spec = dict(at=float(at), hit=[float(v) for v in hit], **({"like": like} if like else {}), **row)
+        validate(spec, OBJECT["blows"]["items"], "blow")
+        self.blows.append((on, f"blow on {on}", spec))
+
+    def marks(self, much, on=None):
+        """How much is left of what lands and strikes, on everything or on one thing by its name. 1 is true to life, 5 leaves what five times the energy would, False nothing."""
+        from .marks import MARKS
+        from .schema import validate
+        validate(much, MARKS, "marks")
+        self.much[on] = float(much)
+
+    def told(self):
+        """What strikes in this shot, and how much of a mark each thing takes."""
+        from .marks import Told
+        return Told(self.falls, self.blows, lambda name: self.much.get(name, self.much[None]))
 
     sphere = partialmethod(add, "sphere")
     box = partialmethod(add, "box")
@@ -1267,7 +1296,7 @@ class Script:
                 if not still and (stage.covers or any(getattr(o.material,"made",None) is not None for o in stage.scene.objects)):
                     from .grow import cover
                     cover(stage.scene,stage.meshes,stage.covers,self.sites,stage.view.eye,stage.view.fov,getattr(self,"piece_detail",None))
-                if stage.scene.actions:
+                if stage.scene.actions or stage.falls or stage.blows:
                     for o,name in zip(stage.scene.objects,stage.meshes):
                         o.owner = name
                 if raw:
@@ -1290,8 +1319,10 @@ class Script:
                         self.flights[lo] = plan(sample, lo, hi, "s.fly", self, actions, stage.view.fov, **request)
                     stage.camera(**self.flights[lo](time), fov=stage.view.fov, focus=focus)
                 if still: return stage.scene,stage.view
-                if stage.scene.actions:
+                if stage.scene.actions or stage.falls or stage.blows:
+                    from . import marks
                     from .pieces import apply
+                    marks.apply(self,stage.scene,stage.told())
                     apply(self,stage.scene,stage.view)
                 own = stage.sharp or getattr(stage.scene, "focus_m", None) is not None
                 if "focus" in self.data and not self.data.get("look") and not (own and getattr(self, "lent", False)):

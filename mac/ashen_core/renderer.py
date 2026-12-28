@@ -74,6 +74,8 @@ def _library():
     lib.ashen_worn_release.restype = None
     lib.ashen_mesh_wear.argtypes = [ptr, ptr, ptr, ptr, ptr, ptr, char, size]
     lib.ashen_mesh_wear.restype = ct.c_int
+    lib.ashen_mesh_mark.argtypes = [ptr, ptr, ptr, size]
+    lib.ashen_mesh_mark.restype = ct.c_int
     lib.ashen_mesh_skin.argtypes = [ptr, ptr, ptr, uint, ptr, size, char, size]
     lib.ashen_mesh_skin.restype = ct.c_int
     lib.ashen_mesh_move.argtypes = [ptr, ptr, ptr, size, ptr, size, char, size]
@@ -591,9 +593,9 @@ class Renderer:
     def __exit__(self, *exc):
         self.close()
 
-    def _mesh(self, mesh):
-        """Upload a mesh the first time it appears. It leaves with the object."""
-        key = id(mesh)
+    def _mesh(self, mesh, marks=None):
+        """Upload a mesh the first time it appears. It leaves with the object. What blows have marked has a copy of its own."""
+        key = id(mesh) if marks is None else (id(mesh), id(marks))
         bent = hasattr(mesh, "bones")
         arrays = None if bent else (mesh.positions, mesh.normals,
                   _detail(mesh),
@@ -606,6 +608,10 @@ class Renderer:
             self._lib.ashen_mesh_release(self._handle, entry.handle)
             del self._meshes[key]
         entry = _Moved(self, mesh) if hasattr(mesh, "skin") else _Posed(self, mesh) if bent else _Upload(self, mesh, arrays)
+        if marks is not None:
+            entry.marks = marks                        # held, so that nothing else can take its number
+            if self._lib.ashen_mesh_mark(self._handle, entry.handle, marks.table.ctypes.data, marks.table.nbytes):
+                raise RuntimeError("Not enough memory for the marks on a thing")
         gone = self._gone
         # The callback may run on any thread. Free the memory at the next pose.
         entry.watch = ref(mesh, lambda _: gone.append((key, entry_ref())))
@@ -717,7 +723,7 @@ class Renderer:
 
     def _singles(self, items, shadows, records, handles, casts):
         count = len(items)
-        uploads = [self._mesh(item.mesh) for item in items]
+        uploads = [self._mesh(item.mesh, getattr(item, "marks", None)) for item in items]
         handles[:] = [u.handle for u in uploads]
         casts[:] = [_rays(item) for item in items]
         turns = np.asarray([item.transform for item in items], float)
