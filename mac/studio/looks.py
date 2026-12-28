@@ -158,6 +158,19 @@ def seams(im, x, y, size):
     t = np.mean([see(im, np.stack((x, y-h*size), -1)).mean(-1) for h in (.09, .13, .17, .21)], 0); step = max(1e-6, float(np.median(np.diff(x)))/size); return x, (gaussian_filter1d(t, .22/step)-gaussian_filter1d(t, .03/step))/max(1e-3, float(t.mean()))
 
 
+def row(im, b, view, deep, light_):
+    """The upper teeth as a picture shows them, gums, seams and round corners and all, as a fine skin of their own that lies on the row. `b` are the marks there and `deep` how far away the row is at dots across.
+    Gives its places, its triangles, its colours, how solid it is, which ends where the teeth do, and how much of each place is gum behind the lip."""
+    size = float(np.exp(view.v[3])); q, l = part(b, "mouth"), part(b, "lips"); ends = l[np.argmin(l[:, 0])], l[np.argmax(l[:, 0])]; up, low = (np.array([ends[0], *k[np.argsort(k[:, 0])], ends[1]]) for k in (q[:3], q[3:])); x = np.linspace(ends[0][0], ends[1][0], 200); x = x[np.interp(x, *low.T)-np.interp(x, *up.T) > .15*size]; lo, hi = x[0], x[-1]; x = np.linspace(lo, hi, int((hi-lo)/size/.02)); line = lambda k: gaussian_filter1d(np.interp(x, *k.T), 6); top, end = line(up), line(low); y = np.arange(-.6, (end-top).max()/size+.1, .02)[:, None]*size+top; px = np.stack((np.tile(x, (len(y), 1)), y), -1); h = (y-top)/size
+    c = see(im, np.stack((px[..., 0], np.maximum(y, top+.07*size)), -1)); t = gaussian_filter(c.mean(-1), 1.); at = np.zeros(len(x))
+    white = np.where((h > .14) & (y < top+.75*(end-top)), t, 0); peak = white.argmax(0); white = maximum_filter(white.max(0), 5)      # each tooth has its own white, those at the side less and less
+    for j in range(len(x)):
+        g = t[peak[j]:, j]; stop = max(2, int(np.searchsorted(y[peak[j]:, j], end[j]+.2*size))); dark = g[:stop].min(); under = np.flatnonzero(g[:stop] < (white[j]+dark)/2) if dark < .85*white[j] else []; at[j] = y[peak[j]+under[0], j] if len(under) else end[j]
+    at = gaussian_filter1d(median_filter(at, 5), 1.); solid = smooth(.03, -.03, (y-at)/size)*smooth(0, .15, np.minimum(x-lo, hi-x)/size)
+    a, d = view.line(px.reshape(-1, 2)); z = np.tile(np.interp(x, *deep), (len(y), 1)).ravel(); p = a+d*((z-(a-view.mid) @ view.turn[1])/(view.turn[1] @ d.mean(0)))[:, None]; n, m = y.shape; k = (np.arange(n-1)[:, None]*m+np.arange(m-1)).ravel(); f = np.concatenate((np.stack((k, k+m, k+m+1), 1), np.stack((k, k+m+1, k+1), 1))); f = f[solid.ravel()[f].max(1) > 0]
+    tint = see(light_(im), np.stack((px[..., 0], np.maximum(np.minimum(y, at-.03*size), top+.07*size)), -1))*(.35+.65*smooth(-.6, 0, h))[..., None]; return p, f, tint.reshape(-1, 3), solid.ravel(), smooth(0, -.2, h).ravel()
+
+
 def lashed(im, e, size):
     """The line of the lashes on a shut eye, from one end of it to the other: places across and how far down it runs there."""
     c, w = e.mean(0), np.ptp(e[:, 0]); x = np.linspace(c[0]-.7*w, c[0]+.7*w, 69); y = np.arange(c[1]-.45*w, c[1]+.45*w, .5); t = gaussian_filter(np.log(see(im, np.stack(np.meshgrid(x, y), -1)).mean(-1)+.02), (1.5, 1)); dark = gaussian_filter(t, (.12*w/.5, 0))-t; k = np.arange(-6, 7); S = dark.T; best, back = S[0].copy(), []
@@ -191,7 +204,7 @@ class Lips:
 
     def __init__(self, rim, low, p, u, up, a, seam, size, n, eye, view):
         self.rim, self.low, self.p, self.up, self.a, self.size, self.n, self.view = rim, low, p, up, a, size, n, view; self.ray = eye-p; self.ray /= np.linalg.norm(self.ray, axis=1, keepdims=True); x = p[rim, 0]; self.end = np.minimum(x-x.min(), x.max()-x); e = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p[rim], axis=0), axis=1))]; reach = np.clip(.45*np.minimum(e, e[-1]-e), .02, .4); g = np.exp(-((e[:, None]-e[None])/reach[:, None])**2/2)*np.gradient(e); o = e[None]-e[:, None]; m0, m1, m2 = (np.sum(g*o**k, 1)[:, None] for k in range(3)); self.line = g*(m2-m1*o)/(m0*m2-m1*m1+1e-12)      # the edge of a lip is one curve, and tighter towards its ends
-        off = np.abs(u[:, 1]-seam(u[:, 0]))/size; beside = np.maximum(np.maximum(seam.ends[0, 0]-u[:, 0], u[:, 0]-seam.ends[1, 0]), 0)/size; self.by = np.flatnonzero((off < .5) & (beside < .01)); self.to = cKDTree(p[rim][:, :1]).query(p[self.by][:, :1])[1]; self.much = np.exp(-(off[self.by]/.2)**2)[:, None]
+        off = np.abs(u[:, 1]-seam(u[:, 0]))/size; beside = np.maximum(np.maximum(seam.ends[0, 0]-u[:, 0], u[:, 0]-seam.ends[1, 0]), 0)/size; self.by = np.flatnonzero((off < .5) & (beside < .4)); self.to = cKDTree(p[rim][:, :1]).query(p[self.by][:, :1])[1]; self.much = np.exp(-(off[self.by]/.2)**2-(beside[self.by]/.15)**2)[:, None]
         lips, mouth = part(a, "lips"), part(a, "mouth"); w = np.ptp(lips[:, 0]); end = np.minimum(np.abs(lips[:, 0]-lips[:, 0].min()), np.abs(lips[:, 0]-lips[:, 0].max())) < .06*w; first = int(np.flatnonzero(eyes_part("lips"))[0]), int(np.flatnonzero(eyes_part("mouth"))[0]); high = lips[:, 1] < seam(lips[:, 0]); self.sides = [np.r_[first[0]+np.flatnonzero(end | (high == f)), first[1]+(np.arange(3) if f else np.arange(3, 6))] for f in (True, False)]; self.u = u
         far = np.linalg.norm(np.maximum(np.abs(u-(lips.min(0)+lips.max(0))/2)-np.ptp(lips, axis=0)/2, 0), axis=1)/size; self.round = np.flatnonzero(far < 2.6); self.flat = smooth(2.6, 1.2, far[self.round])[:, None]; self.few = self.round[np.unique(np.c_[np.round(p[self.round]/.21), up[self.round] > .5].astype(int), axis=0, return_index=True)[1]]; v, w_ = p[self.round], p[self.few]; g = np.exp(-((v[:, None].astype("f4")-w_[None].astype("f4"))**2).sum(2)/(2*.8**2))*(np.maximum(1-np.abs(up[self.round, None]-up[self.few][None]), 0)**2+.02).astype("f4"); self.wide = g/g.sum(1, keepdims=True); g = g**3; self.close = g/g.sum(1, keepdims=True); ahead = self.ray[self.round].mean(0); deep = v @ ahead; self.stands = (deep-self.wide @ (w_ @ ahead))*self.flat[:, 0]
         o = np.argsort(lips[:, 0]); under = lips[o][lips[o, 1] >= seam(lips[o, 0])-.02*size]; under = under[np.argsort(under[:, 0])]; q = u[self.few]; ends = lips[:, 0].min(), lips[:, 0].max(); past = lambda q: np.hypot(np.maximum(np.maximum(ends[0]-q[:, 0], q[:, 0]-ends[1]), 0), np.maximum(q[:, 1]-np.interp(q[:, 0], under[:, 0], under[:, 1]), 0))/size
@@ -203,9 +216,9 @@ class Lips:
         deep = (step*self.ray).sum(1); step[self.round] += self.ray[self.round]*(self.wide @ deep[self.few]-deep[self.round])[:, None]*self.flat
         z = self.p[self.few, 2]; to = z+step[self.few, 2]; W = self.close; m = W @ z; thin = np.clip((W @ (z*to)-m*(W @ to))/(W @ (z*z)-m*m+1e-4), .25, 1); step[self.round] -= self.ray[self.round]*(self.stands*(1-thin**4))[:, None]; return step      # and what is squeezed lies flatter, or a lip becomes a shelf
 
-    def shut(self, step, b):
-        """Lips that are closed in the picture have no gap, and open ones meet in the corners."""
-        step = self.even(step); tall = lambda q: float((part(q, "mouth")[3:, 1].mean()-part(q, "mouth")[:3, 1].mean())/self.size); a, c = step[self.rim], step[self.low]; fair = [self.line @ q for q in (a, c)]; was = a, c; a, c = fair; mid = (a+c)/2; x = self.view(self.p[self.rim]+mid)[:, 0]; red = part(b, "lips")[:, 0]; open_ = (np.minimum(smooth(0, .35, self.end), smooth(.02, .3, np.minimum(x-red.min(), red.max()-x)/self.size))*float(tall(b)-tall(self.a) > .1))[:, None]; over = np.minimum((a-c)[:, 2:], 0)/2*[0, 0, 1]; da, dc = (mid-a)*(1-open_)-over*open_, (mid-c)*(1-open_)+over*open_; step = step.copy(); on = self.up[self.by][:, None]; d = ((a+da-was[0])[self.to]*on+(c+dc-was[1])[self.to]*(1-on))*self.much; step[self.by] += d; step[self.rim], step[self.low] = a+da, c+dc; return step
+    def shut(self, step, b, line, off=(0, 0)):
+        """Lips that are closed in the picture have no gap, and open ones meet in the corners, both on the `line` it draws between them, which lies `off` from there."""
+        step = self.even(step); tall = lambda q: float((part(q, "mouth")[3:, 1].mean()-part(q, "mouth")[:3, 1].mean())/self.size); a, c = step[self.rim], step[self.low]; fair = [self.line @ q for q in (a, c)]; was = a, c; a, c = fair; mid = (a+c)/2; at = self.view(self.p[self.rim]+mid); x = at[:, 0]; red = part(b, "lips")[:, 0]; open_ = (np.minimum(smooth(0, .35, self.end), smooth(.02, .3, np.minimum(x-red.min(), red.max()-x)/self.size))*float(tall(b)-tall(self.a) > .1))[:, None]; over = np.minimum((a-c)[:, 2:], 0)/2*[0, 0, 1]; high = np.clip((line(x-off[0])+off[1]-at[:, 1])/self.size, -.4, .4) if line.sure > .06 else 0*x; way = (self.line @ high)[:, None]*(1-open_)*-self.view.turn[2]; da, dc = (mid-a)*(1-open_)-over*open_+way, (mid-c)*(1-open_)+over*open_+way; step = step.copy(); on = self.up[self.by][:, None]; d = ((a+da-was[0])[self.to]*on+(c+dc-was[1])[self.to]*(1-on))*self.much; step[self.by] += d; step[self.rim], step[self.low] = a+da, c+dc; return step
 
     def nearer(self, b, mine):
         """How much further each place has to go for the marks of a drawing to lie on those of the picture."""
@@ -256,7 +269,8 @@ def settled(here, shown, lips, tell=lambda *_: None, moves=4, rounds=6):
         a, b = (P[lips.at[q]]+rows[k][lips.at[q], :3] for q in (lips.rim, lips.low)); q = np.linalg.norm(a-b, axis=1) > .06; q = np.concatenate((lips.at[lips.rim][q], lips.at[lips.low][q])); return smooth(.06, .16, cKDTree(P[q]).query(P[skin], workers=-1)[0]) if len(q) else np.ones(len(skin))
     apart = np.zeros(len(P), "f4")
     for i, q in enumerate(lips.lids): apart[q] = 1000*(i+1)
-    apart = P[skin]+apart[skin, None]; near = cKDTree(apart).query(apart, 10, workers=-1)[1]; blur = lambda q, s: gaussian_filter(np.log(q[..., :3].astype("f4").mean(2)/255+.02), s)
+    under = np.zeros(len(P), "f4"); under[lips.at] = 1-lips.up      # lips that touch at rest each have their own light
+    apart = P[skin]+apart[skin, None]-under[skin, None]*[0, 0, 1]; far, near = cKDTree(apart).query(apart, 32, workers=-1); much = np.exp(-(far/.1)**2).astype("f4")+1e-3; much /= much.sum(1, keepdims=True); blur = lambda q, s: gaussian_filter(np.log(q[..., :3].astype("f4").mean(2)/255+.02), s)
     lidded = {q["name"]: np.isin(d["bind"]["bone"][skin, 0], first) & (d["bind"]["weight"][skin, 0] > 0) for q, first in zip(limbs, np.cumsum([0]+[max(1, len(q["joints"])-1) for q in limbs])) if q.get("as") == "lid"}; pictures = {w: q.picture for w, q in shown.items()}; words = [w for w in pictures if w in does["looks"]]; lids = {w: {n: does["looks"][w][0 if n.startswith("right") else 1] for n in lidded} for w in words}; any_lid = np.any(list(lidded.values()), 0) if lidded else np.zeros(len(skin), bool); owner = {n: next((w for w in words if lids[w][n] == 1), None) for n in lidded}
     def keep():
         out, names = [], []
@@ -270,7 +284,7 @@ def settled(here, shown, lips, tell=lambda *_: None, moves=4, rounds=6):
         def better(w):
             im = Image.fromarray(drawn[w][0]); at = eyes.head_of(im); mine = None if at is None else eyes.face(im, *at)
             if mine is None: return
-            b = shown[w].marks; on = np.concatenate(lips.sides); b_ = b-np.median((b-mine)[eyes_part("crest") | eyes_part("nose")], 0); off[w] = round(float(np.linalg.norm((b_-mine)[on], axis=1).mean()/lips.size), 3); v = rows[w+LOW]; was = v[lips.at, :3]; now = lips.shut(was+.8*lips.nearer(b_, mine), b); v[lips.at, :3] = now
+            b = shown[w].marks; on = np.concatenate(lips.sides); o = np.median((b-mine)[eyes_part("crest") | eyes_part("nose")], 0); b_ = b-o; off[w] = round(float(np.linalg.norm((b_-mine)[on], axis=1).mean()/lips.size), 3); v = rows[w+LOW]; was = v[lips.at, :3]; now = lips.shut(was+.8*lips.nearer(b_, mine), b, shown[w].line, -o); v[lips.at, :3] = now
             for i, j in lips.behind: v[i, :3] += np.where(j[:, None] >= 0, (now-was)[np.maximum(j, 0)], 0)
         together(better, words); tell("lips", r, off); keep()
     for r in range(rounds+1):
@@ -296,7 +310,7 @@ def settled(here, shown, lips, tell=lambda *_: None, moves=4, rounds=6):
             if soft.any(): g_ = np.exp(-(far_/.18)**2); step[soft] = (step[soft][i_]*g_).sum(1)/g_.sum(1)
             hid = (open_ < .9) & ~m & (live > .05); step[hid] = open_[hid]*step[hid]+(1-open_[hid])*round_(step, hid, .8); open_ = np.where(m, open_, 1.); return w, step*live, open_, shut_
         for w, step, open_, shut_ in together(one, words):
-            g = open_+1e-3; step = (step*g)[near].sum(1)/g[near].sum(1)*smooth(.05, .5, g[near].mean(1)); step -= np.median(step[open_ > .9]); off[w] = round(float(np.abs(step[open_ > .9]).mean()), 3); left = np.ones(len(skin), "f4")
+            g = open_+1e-3; full = (g[near]*much).sum(1); step = ((step*g)[near]*much).sum(1)/full*smooth(.05, .5, full); step -= np.median(step[open_ > .9]); off[w] = round(float(np.abs(step[open_ > .9]).mean()), 3); left = np.ones(len(skin), "f4")
             for n, m in lidded.items():
                 if owner[n] == w: add[n] += np.where(m, step, 0); left[m] = 0
             add[w+HIGH] += step*left*share; add[w+LOW] += step*left*(1-share)
@@ -307,4 +321,7 @@ def settled(here, shown, lips, tell=lambda *_: None, moves=4, rounds=6):
         if r == rounds: break
         for k, v in add.items():
             if rows[k].dtype != ACT: rows[k][skin, 3] = np.clip(rows[k][skin, 3]+.8*v, -2.2, np.where(drawn_on, 1.2, np.where(any_lid | by_eye, .2, 1.6 if not k.endswith(LOW) else .4+1.2*free(k))))
+        for v in rows.values():                                                # the inside of a lip has the light of its edge
+            if v.dtype != ACT:
+                for i, j in lips.behind: n = len(lips.rim)+2; q = np.where(j >= 0, v[lips.at[np.maximum(j, 0)], 3], 0); v[i, 3] = gaussian_filter1d(q.reshape(-1, n), .03*n, axis=1, mode="nearest").ravel() if len(q) % n == 0 else q
         keep()
