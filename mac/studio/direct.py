@@ -267,9 +267,9 @@ class Stage:
                 raise ValueError("The outer group builds or breaks everything inside, so leave build and breaks off its parts")
             schedule = times(build,breaks,name)
             self.scene.actions[name] = (range(start,len(self.scene.objects)),schedule)
-            if self.recording and self.drops and schedule[2] is not None:
-                for key in self.drops.keys() & list(self.meshes)[start:]:
-                    self.drops[key].fracture(schedule[2])
+            if self.falls and schedule[2] is not None:
+                for key in self.falls.keys() & list(self.meshes)[start:]:
+                    self.falls[key][0].fracture(schedule[2])
 
     @contextmanager
     def group(self, *, build=None, breaks=None):
@@ -541,7 +541,7 @@ class Stage:
             k += 1; name = f"{plain}-{k}"
         return name
 
-    def measured(self,goal=None,physique="athlete",*,color="#355064",skin="#b67953",pos=(0,0,0),heading=0,name=None,ground=None):
+    def measured(self,goal=None,physique="athlete",*,color="#355064",skin="#b0866c",pos=(0,0,0),heading=0,name=None,ground=None):
         """A dressed actor with measured joints. Try wave, folded or a row like dict(hand_l=[.35,-.4,1.3]).
         Give a list of rows with at in seconds. Point a bent knee with knee_l=[1,-1,0].
         See describe goal and describe body. Ground takes x,y in local metres."""

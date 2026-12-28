@@ -23,7 +23,7 @@ from .crew import hands
 from .eyes import NAMES, PART
 from .threads import batches, together
 
-VERSION = 2
+VERSION = 3
 GREY = np.array([.3, .5, .2])
 unit = lambda v: v/np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-6)
 smooth = lambda a, b, x: (lambda t: t*t*(3-2*t))(np.clip((np.asarray(x, float)-a)/(b-a), 0, 1))
@@ -65,15 +65,21 @@ class Scalp:
         hair &= name == np.bincount(name[near]).argmax()
         skin = known & (plain | (lines < .5)); e = cKDTree(q).query_pairs(.24, output_type="ndarray"); e = e[skin[e].all(1)]; name = connected_components(csr_matrix((np.ones(len(e)), e.T), (len(q),)*2), directed=False)[1]; skin &= plain | (np.bincount(name, skin)[name] > .02*len(q))
         hair |= known & (cKDTree(q[skin]).query(q, workers=hands())[0] > 1.5) & (cKDTree(q[hair]).query(q, workers=hands())[0] < .9) if skin.any() else False      # a crease or a smooth lock in the middle of it is hair too
-        core = hair & (cKDTree(q[known & ~hair]).query(q, workers=hands())[0] > .7)
+        look = hair.copy(); core = hair & (cKDTree(q[known & ~hair]).query(q, workers=hands())[0] > .7)
         if not core.any(): return
         hair &= cKDTree(q[core]).query(q, distance_upper_bound=.8, workers=hands())[0] < .8      # toward bare skin the picture already runs out into single hairs, finer than any that could grow over them: those stay as they are
-        for ear in ears(d, eye[:, 1].mean()): hair &= cKDTree(ear).query(q, distance_upper_bound=.6, workers=hands())[0] > .6      # no hair grows out of an ear, nor out of the fold behind it
+        lobes = ears(d, eye[:, 1].mean())
+        for ear in lobes: hair &= cKDTree(ear).query(q, distance_upper_bound=.6, workers=hands())[0] > .6      # no hair grows out of an ear, nor out of the fold behind it
         dim = np.log(np.maximum(d["colour"][head].astype(float), .01)); far = cKDTree(q[known & ~hair]).query(q[hair], workers=hands())[0] > 1.5; own, skin = (np.median(dim[i], 0) if len(i) else np.zeros(3) for i in (np.flatnonzero(hair)[far], np.flatnonzero(known & ~hair))); apart = np.linalg.norm(own-skin)
         if apart > 1.8: hair &= (dim-skin) @ (own-skin) > .4*apart**2      # dark hair on light skin: what has the colour of the skin is skin
         self.many = int(hair.sum())
         if self.many < 2000: return
         self.on, self.p, self.n, self.way, self.light = head[hair], q[hair], m[hair], way[hair], light[hair]; self.tree = cKDTree(self.p); self.bare = cKDTree(q[~hair & known]); self.edge = self.bare.query(self.p, workers=hands())[0]; self.brow = brow[:, 2].mean(); near = cKDTree(self.p[::9]).query(self.p, 60, workers=hands())[1]*9; self.even = smooth(.72, .9, np.linalg.eigvalsh(np.einsum("nki,nkj->nij", self.way[near], self.way[near])/60)[:, 2])      # nought in a braid, where strands cross and the picture says more than any lock over it
+        self.fold, self.rim, self.pale = head[:0], np.zeros(0, "i1"), np.zeros(0)
+        if lobes:      # an outline shines against the backdrop, but where the hair turns in behind an ear or over a temple there is no backdrop, only head
+            i = np.flatnonzero(look); far = cKDTree(np.concatenate(lobes)).query(q[i], workers=hands())[0]; i, far = i[far < 6.5], far[far < 6.5]; deep = self.edge > 1.2; gap, k = cKDTree(q).query(q[i], 60, distance_upper_bound=.9, workers=hands()); on = np.isfinite(gap) & (gap > .1); k = np.minimum(k, len(q)-1)
+            bend = (((m[k]-m[i][:, None])*(q[k]-q[i][:, None])).sum(2)/np.maximum(gap, .1)**2*on).sum(1)/np.maximum(on.sum(1), 1); gap, k = cKDTree(q[i]).query(q[i], 40, distance_upper_bound=.7, workers=hands()); ridge = np.where(np.isfinite(gap), smooth(.25, .6, np.r_[bend, 0][k])*(1-smooth(.25, .7, np.minimum(gap, 9))), 0).max(1); much = ridge*(1-smooth(4.5, 6.5, far)); e = cKDTree(q[i]).query_pairs(.24, output_type="ndarray"); e = e[(much[e] > .3).all(1)]; name = connected_components(csr_matrix((np.ones(len(e)), e.T), (len(i),)*2), False)[1]; big = np.flatnonzero(np.bincount(name)[name] > 150); much *= cKDTree(q[i][big]).query(q[i], distance_upper_bound=.6, workers=hands())[0] < .6 if len(big) else 0; i, much = i[much > .02], much[much > .02]
+            if len(i) and deep.sum() > 60: self.fold = head[i]; was = d["seen"]["own"][self.fold, 0, 3].astype(float); self.rim = np.round(np.minimum(was, was*(1-much)-100*much)).astype("i1"); tone = d["colour"][self.fold].mean(1); like = np.median(d["colour"][self.on[deep]].mean(1)[cKDTree(self.p[deep]).query(q[i], 60, workers=hands())[1]], 1); self.pale = 1-much*(1-np.minimum(1, 1.1*like/np.maximum(tone, 1e-4)))
         self.full = float(np.clip(self.light.std()/.06-1, .15, 1))      # sleek hair shows little light and dark, and lies close
         hue = d["colour"][self.on].astype(float); w = np.minimum(1, .25/np.maximum(hue.mean(1), 1e-3))[:, None]; hue = hue/np.maximum(hue.sum(1, keepdims=True), 1e-4); some = np.arange(0, len(hue), 5); j = cKDTree(self.p[some]).query(self.p, 60, workers=hands())[1]; self.hue = unit((hue[some][j]*w[some][j]).sum(1)); tone = d["colour"][self.on].mean(1); self.tone, self.mean = tone, np.median(tone[some][j], 1); self.calm = np.minimum(1, 1.4*self.mean/np.maximum(tone, 1e-4))      # what lies beside an outline is paler and lighter than the hair is
 
@@ -183,7 +189,15 @@ def grown(d, coats, face, seed=3):
         e = d["f"][((d["f"] >= first) & (d["f"] < last)).all(1)]-first; name = connected_components(csr_matrix((np.ones(2*len(e)), (e[:, :2].ravel("F"), e[:, 1:].ravel("F"))), (len(loose),)*2), False)[1]; many = np.bincount(name); spot = S.like(np.stack([np.bincount(name, d["p"][loose, a]) for a in range(3)], 1)/many[:, None], np.bincount(name, d["colour"][loose].mean(1))/many, rng); t = (np.arange(len(loose))-np.unique(name, return_index=True)[1][name])/many[name]; lock = S.worn(spot[name], (rng.uniform(.75, 1.15, len(many)))[name]*(.7+.3*smooth(.1, .6, t))); dip = (.55*(1-smooth(0, .4, t))*(1-smooth(.5, 1.5, S.tree.query(d["p"][loose])[0])))[:, None]*S.under(d["p"][loose].astype(float))[1]      # and its root lies under the hair that has grown there
         x = d["p"][loose].astype(float); root = np.stack([np.bincount(name, x[:, a]*(t < .15)) for a in range(3)], 1)/np.bincount(name, t < .15)[:, None]; at, m, j, _ = S.under(root); one = connected_components(cKDTree(root).sparse_distance_matrix(cKDTree(root), .6), False)[1]
         deep = np.array([np.quantile((S.p[q]-S.p[k]) @ m, .9) if len(q) else 0. for q, k, m in zip(S.tree.query_ball_point(root, 2.), j[:, 0], m)]); off = np.zeros(one.max()+1); np.maximum.at(off, one[name], S.tree.query(x, workers=hands())[0]); gone = (((np.bincount(one, deep)/np.bincount(one)) > .12) & (off < 2.6))[one][name]; dip[gone] = (x-(at-.6*m)[name])[gone]      # one that comes out of a crease and stays by the hair never stood off an outline: it lies under the hair whole
-    out = {k: np.concatenate([q[i] for q in parts]) for i, k in ((0, "p"), (1, "n"), (3, "seen"), (4, "near"), (5, "colour"))}; out.update(f=np.concatenate([q[2]+a for q, a in zip(parts, start)]).astype("u4"), on=S.on, see=see); out.update(loose=loose, lock=lock[0], hue=lock[2], dip=dip.astype("f2")) if lock else None; return out
+        fine = (S.edge[j[:, 0]] > 1.2) & (many % 3 == 0) & (many > 9) & ~np.isin(np.arange(len(many)), name[gone])      # deep in the hair no lock stands up by itself: a few single hairs do, each to its own length and to a point. Beside bare skin a lock hangs as it is
+        first_ = np.r_[0, np.cumsum(many)[:-1]]; few = np.zeros(len(many), bool)
+        for k in np.unique(one[fine]): h = np.flatnonzero((one == k) & fine); few[rng.choice(h, min(len(h), max(5, len(h)//5)), replace=False)] = True
+        for h in np.flatnonzero(fine):
+            i = np.arange(first_[h], first_[h]+many[h])
+            if not few[h]: dip[i] = x[i]-(at-.6*m)[h]; continue
+            ring = x[i].reshape(-1, 3, 3); line = ring.mean(1); a = np.linspace(0, 1, len(line)); to = a*rng.uniform(.5, 1); new = np.stack([np.interp(to, a, line[:, c]) for c in range(3)], 1); dip[i] += x[i]-(new[:, None]+unit(ring-line[:, None])*(.016*(1-a**2.5)+.002)[:, None, None]).reshape(-1, 3)
+        if fine.any(): own = S.worn(np.where(fine[:, None], at, spot)[name], np.where(fine, rng.uniform(.85, 1.2, len(many)), 1.)[name]); i = fine[name]; lock[0][i], lock[2][i] = own[0][i], own[2][i]
+    out = {k: np.concatenate([q[i] for q in parts]) for i, k in ((0, "p"), (1, "n"), (3, "seen"), (4, "near"), (5, "colour"))}; out.update(f=np.concatenate([q[2]+a for q, a in zip(parts, start)]).astype("u4"), on=S.on, see=see, fold=S.fold, rim=S.rim, pale=S.pale.astype("f4")); out.update(loose=loose, lock=lock[0], hue=lock[2], dip=dip.astype("f2")) if lock else None; return out
 
 
 def whose(d):
@@ -192,9 +206,9 @@ def whose(d):
 
 
 def kept(here, code):
-    """The hair that was grown for just this figure, or None."""
+    """The hair that was grown for just this figure, or None. What an older Ashen grew stays as it was: someone may have come to like it."""
     try:
-        with np.load(here/"mane.npz") as z: return {k: z[k] for k in z.files} if str(z["key"]) == code else None
+        with np.load(here/"mane.npz") as z: return {k: z[k] for k in z.files} if str(z["key"]).partition(" ")[2] == code.partition(" ")[2] else None
     except (OSError, EOFError, ValueError, KeyError, BadZipFile): return None      # none yet, or cut off while it was written
 
 
@@ -237,7 +251,9 @@ def worn(here, d):
     if not (here/"mane.npz").is_file(): return d
     d = {k: d[k] for k in d}; m = kept(here, whose(d))
     if m is None: return d
+    if len(fold := m.get("fold", ())): d["seen"] = d["seen"].copy(); d["seen"]["own"][fold, 0, 3] = m["rim"]
     near, low = m["near"], d["seen"]; first = len(low); seen = np.zeros((first+len(near), low.shape[1]), low.dtype); seen[:first] = low; new = seen[first:]; new.reshape(-1)[m["wears"]] = m["worn"]; new["own"] = low["own"][near]; new["own"][:, 0, 3] = np.maximum(new["own"][:, 0, 3].astype(int)-20, -127); seen["see"][m["on"]] = m["see"] & 254 | low["see"][m["on"]] & 1; tone = d["colour"].copy()
+    if len(fold): one = seen["see"][fold]; seen["see"][fold] = np.round(one*m["pale"][:, None]).astype("u1") & 254 | one & 1
     if "loose" in m: at = m["loose"]; own = low["own"][at]; own[:, 0, :3] = 0; own[:, 0, 3] = np.maximum(own[:, 0, 3].astype(int)-20, -127); lock = np.zeros((len(at), low.shape[1]), low.dtype); lock.ravel()[m["locks"]] = m["lock"]; lock["own"] = own; seen[at] = lock; tone[at] = m["hue"]; d["p"] = d["p"].copy(); d["p"][at] -= m["dip"]
     d.update(seen=seen, p=np.concatenate((d["p"], m["p"])), n=np.concatenate((d["n"], m["n"].astype("f4")/127)), colour=np.concatenate((tone, m["colour"])), bind=np.concatenate((d["bind"], d["bind"][near])), f=np.concatenate((d["f"], m["f"]+np.uint32(first))), mane=len(near))
     if "tags" in d: d["tags"] = np.concatenate((d["tags"], d["tags"][near]))

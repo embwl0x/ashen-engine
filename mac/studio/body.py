@@ -726,7 +726,7 @@ class Body(SimpleNamespace):
             surface[:,:3],surface[:,3:5],surface[:,5] = pigment(dye),attr[ids,:2]*2200,kind
             yield label,Figure(p[ids],norm(attr[ids,2:5]),surface,f.ravel().astype("u4"))
 
-    def draw(self,s,color="#355064",pos=(0,0,0),*,name="body",skin="#b67953",heading=0):
+    def draw(self,s,color="#355064",pos=(0,0,0),*,name="body",skin="#b0866c",heading=0):
         """Draw a smooth suit in a Python shot. Pass head=True to body for the fitting head."""
         for label,mesh in self.parts(color,skin):
             s.add(mesh,pos=pos,rot=(0,0,heading),name=name+label)

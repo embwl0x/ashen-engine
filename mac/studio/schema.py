@@ -212,7 +212,7 @@ MILLIMETRES = number(0,100)
 STUFF = dict(hard={"type":"number","minimum":.001,"maximum":100000,"description":"In megapascals: snow .02, oak 60, concrete 500, steel 1800, granite 4000."},
     brittle={**UNIT,"description":"0 dents and flows, 1 chips and cracks."},spring={**UNIT,"description":"The share of a blow it gives back, as rubber does."},
     heavy={**number(1,30000),"description":"Kilos in a cubic metre."},skin={**MILLIMETRES,"description":"Millimetres of paint or varnish. A mark that goes deeper shows what is under it."},
-    under={"type":"string","description":"What lies under the skin: a colour or a material such as steel."})
+    under={"anyOf":[HEX,{"type":"string","pattern":"^([^#].*)?$"}],"description":"What lies under the skin: a colour such as #b8bcc0 or a material such as steel."})
 INVENT = record(dict(STUFF,like=NAMED,piece={"type":"string","description":"JPEG or PNG, or bed, split, furrow, smooth, soil, litter, sand, snow, cast, fired, grain, oxide, weave or hide."},across={"type":"number","exclusiveMinimum":0},
     lay=choice("free","along","laid","heap"),round=UNIT,shift=UNIT,unit=array({"type":"number","minimum":.000001},2,2),joint=POSITIVE,mortar=HEX,grout=choice(*MATTER),color=HEX,angle=ANGLE,
     crystal=POSITIVE,rise=number(-1,1),relief=POSITIVE,contrast=POSITIVE,years=POSITIVE,scale=number(.01,1000),colors=array(HEX,2,4),glow=number(0,16),
@@ -281,7 +281,7 @@ PERSON = record({
 EXPRESSION = record({"speech":{**PERSON["properties"]["speech"], "maxItems":1024}, **{k:PERFORMANCE[k] for k in ("mouth","smile","smirk","gaze","brow","brow_left","brow_right","blink")}})
 PERSON_DEFAULTS = dict(motion="idle", tempo=1, phase=0, in_place=False, height=1.75, build=1, shoulders=1, hips=1,
                        muscle=.35, waist=1, leg_length=1, stride=1, cut="swept", tailored=False, smile=.16,
-                       skin="#b97452", hair="#34201b", eyes="#57827a", trousers="#263046", shoes="#382827")
+                       skin="#b0866c", hair="#34201b", eyes="#57827a", trousers="#263046", shoes="#382827")
 for field, spec in PERSON["properties"].items():
     if field in PERSON_DEFAULTS or spec["type"] == "number" and field not in ("blink","left_grip","right_grip"):
         PERSON["properties"][field] = dict(spec, default=PERSON_DEFAULTS.get(field, 0))
