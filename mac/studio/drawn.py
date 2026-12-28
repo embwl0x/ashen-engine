@@ -577,7 +577,7 @@ class Drawn:
             k = mesh.stride; first = 0; mesh = Bare(positions=mesh.positions[first:first+k], normals=mesh.normals[first:first+k], surface=mesh.surface[:k], corners=mesh.corners); row = row.copy(); row[24:27] = 0
         if hasattr(mesh, "paint") and hasattr(mesh, "wrap"): look = self.out.shown(mesh, m, name); return [(q.p @ TURN, q.n @ TURN, q.f, q.look, q.uv, q.ink, None) for q in self.out.panel(mesh, plain(mesh, look), name)]
         more = getattr(mesh, "surface", None); more = more if more is not None else getattr(mesh, "lying", None); size = part.size*np.linalg.norm(place[:, 2])
-        if more is None and not self.flat.hooked and row[30] < 32 and not .02 < row[30] < 1.5:
+        if more is None and not self.flat.hooked and (abs(row[30]) <= .02 or 1.5 <= row[30] < 32):
             color = row[24:27].astype(float); mine = m is not None and np.abs(color-m.linear_rgb()).max() < 2e-3; given = mine and not part.piece and getattr(part, "series", None) == part.own and part.own in self.names; word = self.names[part.own] if given else name; key = (word, *np.round(row[[15, 19, 24, 25, 26, 28, 29]], 4), special(m))
             if key not in self.looks:
                 self.looks[key] = self.out.shown(mesh, m, word) if special(m) else self.stage.look(word, (*color, 1.), float(row[28]*(1-.9*row[15])), float(row[29]), tuple(color*row[19]))
