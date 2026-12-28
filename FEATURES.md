@@ -55,6 +55,9 @@ For each sheet open `look` and read `do`. Resolve any missing textures with `cha
 | [Sculpture from scratch](SCULPTING.md) | Change strokes, pose, hair and hanging clothes. Stroke colour stays local. | `sculpt NAME --start traveler` |
 | [Match a face](SCULPTING.md#make-it-look-like-a-picture) or [body](SCULPTING.md#the-whole-figure) | Mark corresponding places on the picture and sculpture. | `sculpt NAME --set '{"match":{"face":{"picture":"face.jpg"}}}'` |
 | [Take the result elsewhere](MODELS.md#open-it-somewhere-else) | Check `left_behind` for omissions and static poses. Inspect signs, wheels, clips and clothes in the destination. | `export NAME --format glb` or `export NAME --format usdz` |
+| [A scene to Blender, Godot or another program and back](CONNECT.md) | Read `changed` and `notes`. Compare both pictures. | `bring takes/exports/NAME.glb` |
+| [Two programs at once](CONNECT.md#both-programs-at-once) | Keep `--live` running. | `link SCENE` |
+| [Any other kind of file](CONNECT.md#a-kind-of-file-ashen-does-not-know) | Fill in the small file it begins, then compare pictures. | `bring FILE.xyz` or `export NAME --format xyz` |
 
 ## Direct people and animals
 

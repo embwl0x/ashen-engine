@@ -56,6 +56,7 @@ def watched(path, M, stage):
     def stood(W, fix): t, R, _ = apart(W); return t, quaternions((R @ fix)[None])[0]
     for n in stage.nodes: n.name += "_stand" if n.mesh is None and n.name in {q[1] for q in rows} else ""
     still = ways(0, "none"); nodes = [stage.add(name, 0 if len(stage.nodes) else -1, move=tuple(stood(W, fix)[0]), turn=tuple(stood(W, fix)[1]), **what) for (_, name, what, fix), W in zip(rows, still)]
+    for i, (_, name, *_) in zip(nodes, rows): stage.nodes[i].name = name
     for q in M.clips:
         times = np.linspace(0, q.length, min(int(np.ceil(q.length*RATE)), 3600)+1); moved = [ways(float(t), [dict(clip=q.name, loop=False)]) for t in times]; clip = next((c for c in stage.clips if c.name == q.name), None); tracks = []
         for k, (node, (*_, fix)) in enumerate(zip(nodes, rows)):

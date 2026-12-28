@@ -16,6 +16,7 @@
 - [Performance](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/PERFORMANCE.md) · Match mouth keys to voice. Try ./run.sh agent render dialogue --mix @examples/dialogue.mix.json.
 - [Pictures](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/PICTURES.md) · ./run.sh agent bring PICTURE for a place or, on Mac, a figure. Use ./run.sh agent bring FOLDER --kind person for several sides of one figure on Mac.
 - [Models](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/MODELS.md) · ./run.sh agent bring FILE.glb for clips, materials and placement. Resolve missing textures with change before next. Check left_behind on export.
+- [Connect](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/CONNECT.md) · Whole scenes to Blender, Godot and other programs and back, live links and new kinds of files. ./run.sh agent export SCENE, then bring the changed file.
 - [Films](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/FILMS.md) · ./run.sh agent film NAME for several shots. A ready draft still needs --final. Check look and found before handing over movie.
 - [Revisions](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/STUDIO.md#edit-without-losing-a-take) · Start from the take and preserve the original.
 - [MCP](https://raw.githubusercontent.com/embwl0x/ashen-engine/main/STUDIO.md#connecting-an-mcp-client) · ./run.sh agent serve over stdio. Ask ashen_guide for one field.

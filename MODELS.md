@@ -1,8 +1,8 @@
 # Bring in your own 3D models
 
-[Agent workflow](AGENTS.md) · [Shot reference](STUDIO.md) · [Pictures to figures](PICTURES.md) · [Sculpting](SCULPTING.md) · [Export](#open-it-somewhere-else)
+[Agent workflow](AGENTS.md) · [Shot reference](STUDIO.md) · [Pictures to figures](PICTURES.md) · [Sculpting](SCULPTING.md) · [Export](#open-it-somewhere-else) · [Connect](CONNECT.md)
 
-Use a local `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` or `.ply`. Prefer a `.glb` with embedded textures. Keep external files beside the model.
+Use a local `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl`, `.ply` or USD file. For whole scenes and other kinds see [Connect](CONNECT.md). Prefer a `.glb` with embedded textures. Keep external files beside the model.
 
 ## One command
 
@@ -110,7 +110,7 @@ The limit of 750,000 triangles for JSON scenes does not count models.
 | A sculpture | Its shape, colors, roughness and metal in pictures, its hair as strands, its bones, and moves such as walk, wave and fly |
 | A figure from pictures | Its shape, pictures, bones, moves and animated coat or skirt where present |
 | A model | The meshes, pictures, bones, clips and face shapes it came with. A material made to ignore light still does, and holes and picture edges stay as they were set. |
-| A scene | One clip for supported motion. Check `left_behind` for still poses and omissions. [Groups](STUDIO.md#copies-and-groups) stay groups, and copies share one shape. A screen keeps the picture and the glow it starts with. A `.glb` also holds its cameras and their flights. |
+| A scene | Everything that is drawn, as it looks and moves: people, crowds, cars, water, plants and towns, with materials, sun, lamps, sky, cameras, zooms and cuts. [Groups](STUDIO.md#copies-and-groups) stay groups, and copies share one shape. [Bring it home](CONNECT.md#there-and-back) after you changed it elsewhere. |
 
 - Walk and run stay on the spot, as game engines expect. `metres_per_second` says how fast to move the figure so that its feet do not slide. In a scene it covers the ground itself.
 - Export trims a sculpture or figure to about 100,000 triangles, with as many again for hair. The fine shape stays in a picture. Choose 500 to 20,000,000 with `--triangles 30000`, or take every triangle and strand with `--full`.
@@ -121,13 +121,11 @@ The limit of 750,000 triangles for JSON scenes does not count models.
 ### What stays in Ashen
 
 - Light inside skin, pores, the shine of hair, brushed lines on metal and your own Metal shaders. Other programs draw the plain surface.
-- The sun, the sky, lamps, sparks, smoke, dust and spray.
-- A `person` from a JSON scene comes along in its opening pose, including an [animal](CHARACTERS.md#other-joints) made with `person.rig`. Measured people, crowds, water, reeds and a place from a picture also keep their opening pose. A sculpture made with `--start person` has bones and walks.
-- A building comes with its signs and a car with its glass and wheels, which do not roll there. The plants, lamps, cars and people that fill a town or a landscape in many copies stay here.
-- A material that changes during a scene keeps how it starts, and a camera that zooms keeps its first zoom.
-- A `.usdz` has no face shapes and no cameras. A scene where only the camera moves keeps still there. Glass is only see-through there.
+- Sparks, smoke, dust and spray.
+- A place from a picture keeps its opening pose.
+- A `.usdz` has no face shapes and plays one clip. Glass is only see-through there, and the glow of a surface keeps how it starts.
 - The move `turn`, which only changes the way a figure faces.
-- There is no `.fbx`. Blender opens the `.glb` and saves one.
+- `.fbx`, `.blend` and `.abc` are written with Blender when it is on this computer. For any other kind see [Connect](CONNECT.md).
 
 ## What it reads
 
