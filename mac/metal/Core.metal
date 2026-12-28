@@ -5967,19 +5967,28 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
 
 // A log-average meter. Limit the lift so night stays night. It asks for so many places, evenly spread, that a lit window or
 // two passing under them do not turn the whole picture up and down.
-kernel void coreMeter(device CoreView &view [[buffer(1)]],
-                      texture2d<float,access::read> image [[texture(0)]], texture2d<float,access::read> faces [[texture(1)]],
-                      constant uint &kept [[buffer(0)]], uint i [[thread_index_in_threadgroup]]) {
-    if (view.skyUp.w<0.f) return;
+// Read the image and take the logarithm independently at every point. Leave
+// the two operands separate to keep the original multiply-add and summation order.
+kernel void coreMeterSamples(device const CoreView &view [[buffer(1)]], device float2 *readings [[buffer(2)]],
+                             texture2d<float,access::read> image [[texture(0)]], texture2d<float,access::read> faces [[texture(1)]],
+                             constant uint &kept [[buffer(0)]], uint p [[thread_position_in_grid]]) {
+    const uint i = p%32;
+    const int j = int(p/32);
+    float2 uv = (float2(i,j/144)+(float2(j%12,j/12%12)+.5f)/12.f)/float2(32,18), d = uv-float2(.5f,.54f);
+    float w = exp2(-15.f*dot(d,d));
+    float4 face = faces.read(uint2(uv*float2(faces.get_width(),faces.get_height())));
+    if (face.w==0.f || (kept && face.z<0.f)) w *= .06f;   // sky, or what shines by itself
+    float luma = dot(image.read(uint2(uv*view.viewportAndFlags.xy)).rgb,float3(.2126f,.7152f,.0722f));
+    readings[p] = float2(w,log2(clamp(luma,.001f,2.f)));
+}
+
+kernel void coreMeter(device CoreView &view [[buffer(1)]], device const float2 *readings [[buffer(2)]],
+                      uint i [[thread_index_in_threadgroup]]) {
     float sum = 0, mass = 0;
     for (int j=0;j<18*144;++j) {
-        float2 uv = (float2(i,j/144)+(float2(j%12,j/12%12)+.5f)/12.f)/float2(32,18), d = uv-float2(.5f,.54f);
-        float w = exp2(-15.f*dot(d,d));
-        float4 face = faces.read(uint2(uv*float2(faces.get_width(),faces.get_height())));
-        if (face.w==0.f || (kept && face.z<0.f)) w *= .06f;   // sky, or what shines by itself
-        float luma = dot(image.read(uint2(uv*view.viewportAndFlags.xy)).rgb,float3(.2126f,.7152f,.0722f));
-        sum += w*log2(clamp(luma,.001f,2.f));
-        mass += w;
+        const float2 reading = readings[32*j+i];
+        sum += reading.x*reading.y;
+        mass += reading.x;
     }
     float mean = simd_sum(sum)/simd_sum(mass);
     if (i==0) {
