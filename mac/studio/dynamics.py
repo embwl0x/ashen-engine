@@ -86,7 +86,8 @@ class Drop:
         self.initial = p.copy()
         v = np.array(spec.get("velocity",[0,0,0]),float)
         shape = mesh.positions * np.asarray(item.get("scale",1.))
-        shape = self.shape = shape @ rotate(*item.get("rotation",())).T
+        shape = shape @ rotate(*item.get("rotation",())).T
+        self.shape = shape[mesh.corners] if hasattr(mesh,"corners") else shape
         base = np.asarray(support.get("position",[0,0,0]))
         scale = np.asarray(support.get("scale",[1,1,1]))
         floor = float(base[2]+scale[2]-shape[:,2].min())
@@ -190,12 +191,12 @@ def impact_cues(shot,seconds):
         from .pieces import impacts
         hits = impacts(shot,seconds,actions,told)
     from . import marks
-    objects = {o.owner:o for o in reversed(shot.frame(0,raw=True)[0].objects) if hasattr(o,"owner")} if told.drops else {}
     for name,drop in drops.items():
         for hit in drop.hits:
             if hit["at"]>=seconds:
                 break
             gain, support = min(1.8,sqrt(hit["impulse_ns"])), told.drops[name][1]
+            objects = {o.owner:o for o in reversed(marks.then(shot,hit["at"])) if hasattr(o,"owner")} if told.much(support) else {}
             contacts.append((hit["at"],name,np.zeros(3),marks.voice(gain,drop.mass,marks.stuff(objects[support].material),marks.stuff(objects[name].material))
                              if told.much(support) else [dict(kind="tick",gain=gain,pitch=-5,duration=.14),dict(kind="impact",gain=gain*.4,pitch=10,duration=.22)]))
     data = drops.data

@@ -608,13 +608,12 @@ class Renderer:
             self._lib.ashen_mesh_release(self._handle, entry.handle)
             del self._meshes[key]
         entry = _Moved(self, mesh) if hasattr(mesh, "skin") else _Posed(self, mesh) if bent else _Upload(self, mesh, arrays)
-        if marks is not None:
-            entry.marks = marks                        # held, so that nothing else can take its number
-            if self._lib.ashen_mesh_mark(self._handle, entry.handle, marks.table.ctypes.data, marks.table.nbytes):
-                raise RuntimeError("Not enough memory for the marks on a thing")
+        if marks is not None and self._lib.ashen_mesh_mark(self._handle, entry.handle, marks.table.ctypes.data, marks.table.nbytes):
+            self._lib.ashen_mesh_release(self._handle, entry.handle)
+            raise RuntimeError("Not enough memory for the marks on a thing")
         gone = self._gone
         # The callback may run on any thread. Free the memory at the next pose.
-        entry.watch = ref(mesh, lambda _: gone.append((key, entry_ref())))
+        entry.watch = [ref(x, lambda _: gone.append((key, entry_ref()))) for x in (mesh, marks) if x is not None]
         entry_ref = ref(entry)
         self._meshes[key] = entry
         if isinstance(entry, _Posed): entry.rest.posed = entry_ref
@@ -994,6 +993,10 @@ class Renderer:
                 raise ValueError("Meshes may not change layout during a swept exposure")
             if not motion and getattr(getattr(x.mesh, "rest", x.mesh), "paint", None) is not getattr(getattr(y.mesh, "rest", y.mesh), "paint", None):
                 raise ValueError("Pictures may not change during a swept exposure")
+            if not motion and getattr(x, "marks", None) is not getattr(y, "marks", None) is not None:
+                # What strikes in between. Each mark knows its second, so the opening pose can carry them all.
+                starts[i] = x = copy(x)
+                x.marks = y.marks
             if self._stays and hasattr(x, "records") and not x.casts_shadow:
                 starts[i], ends[i] = self._cut(_seen(x, views[0], plane, (y, views[1])), x, y)
         first, last = copy(first), copy(last)

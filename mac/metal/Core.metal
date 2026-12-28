@@ -103,6 +103,7 @@ struct CoreMark {
     float4 bare, rub, dust;  // what shows below the skin, what the striker left and what flew off. w: whether bare is a colour, a share of white or, below 0, what the face is multiplied by, and how much of the others
     float4 time;             // when, how long it slid, how thick the skin is or, below 0, how little of the broken stuff shows, how far it cracks
     float4 stuff;            // how brittle, a number of its own, how metallic and how rough it is below the skin
+    float4 shape;            // how flat its floor is: 0 is a bowl, 1 a level floor with a wall round it. And how much of the stuff is pores. The rest is free
 };
 struct CoreMarks {
     float4 size, low;        // metres in one unit of the mesh, and where the grid begins with how many cells go into a metre
@@ -4606,20 +4607,22 @@ fragment void coreHoles(CoreVaryings in [[stage_in]], constant CoreView &view [[
 #if ASHEN_MARKS
 // What blows left on a surface. The marks lie on the thing itself, so they go where it goes. Each is there from its own second on, and
 // a scratch grows behind what draws it. What is narrower than a pixel is widened to one and gets as much weaker. Returns how much of
-// what shows here has only just come.
-inline float coreMarked(const device CoreObject &o, float3 local, float3 side, float3 px, float3 py, float time,
-                        thread float3 &base, thread float3 &n, thread float &rough, thread float &metal, thread float &clear, thread float &crease) {
+// what shows here has only just come. `open` is how much of the light from one side gets past the edge of a dent.
+inline float coreMarked(const device CoreObject &o, float3 local, float3 side, float3 px, float3 py, float3 v, constant CoreView &view, float3 light,
+                        thread float &open, thread float3 &base, thread float3 &n, thread float &rough, thread float &metal, thread float &clear, thread float &crease) {
     const device CoreMarks &all = *o.marks;
     const float3 q = local*all.size.xyz, at = floor((q-all.low.xyz)*all.low.w);
     if (any(at<0.f) || any(at>=float3(all.cells.xyz))) return 0.f;
     const device CoreMark *marks = reinterpret_cast<const device CoreMark *>(&all+1);
     const device uint *first = reinterpret_cast<const device uint *>(marks+all.cells.w);
     const uint cell = uint(at.x)+all.cells.x*(uint(at.y)+all.cells.y*uint(at.z));
-    // The axes of the thing in the world, each a metre long.
+    // The axes of the thing in the world at this sample of the exposure, each a metre long.
+    const float s = coreMoment(o,view), time = view.zenithAndTime.w;
+    const device CoreObject &end = s>0.f ? *o.later : o;
     float3x3 turn;
-    for (int k=0;k<3;++k) turn[k] = normalize(float3(o.place[0][k],o.place[1][k],o.place[2][k]));
+    for (int k=0;k<3;++k) turn[k] = normalize(mix(float3(o.place[0][k],o.place[1][k],o.place[2][k]),float3(end.place[0][k],end.place[1][k],end.place[2][k]),s));
     side = normalize(side)*turn;
-    const float3 across = px*turn, down = py*turn;
+    const float3 across = px*turn, down = py*turn, from = light*turn;
     float3 slope = 0.f;
     float fresh = 0.f;
     for (uint i=first[cell];i<first[cell+1];++i) {
@@ -4649,15 +4652,30 @@ inline float coreMarked(const device CoreObject &o, float3 local, float3 side, f
             hold = smoothstep(.12f,.34f,waves);
         } else {
             const float3 way = q/(1.6f*w0)+seed;
-            w *= 1.f+(.35f+.75f*brittle)*(coreGrain(way)-.5f)+.8f*brittle*(coreGrain(way*3.1f)-.5f);
+            w *= 1.f+(.35f*(1.f-m.shape.x)+.75f*brittle)*(coreGrain(way)-.5f)+.8f*brittle*(coreGrain(way*3.1f)-.5f);
         }
         if (w<=0.f) continue;
         const float wide = sqrt(w*w+dot_*dot_), share = hold*(drawn ? w/wide : w*w/(wide*wide)), x = far/wide;
         const float inside = saturate((w-far)/max(2.f*dot_,.12f*w)+.5f)*min(1.f,w/max(dot_,1e-7f))*hold;
         // A bowl with a rim where the stuff flows, broken faces where it chips.
-        const float steep = min(m.way.w*(w/w0)/w,1.1f)*share*w/wide, rim = .32f*(1.f-brittle);
-        float rise = x<1.f ? 2.f*x : -2.f*rim*max(0.f,1.9f-x)/.81f;
+        const float steep = min(m.way.w*(w/w0)/w,1.1f)*share*w/wide, rim = .32f*(1.f-brittle)*(1.f-m.shape.y); // pores close, so what has them hardly rises
+        const float level = m.shape.x, wall = clamp(1.2f*level*m.way.w/w0,max(.05f,min(1.f,2.f*dot_/wide)),1.f), up_ = saturate((x-1.f+wall)/wall);
+        float rise = x<1.f ? 2.f*x*(1.f-level)+level*6.f*up_*(1.f-up_)/wall : -2.f*rim*max(0.f,1.9f-x)/.81f;
         slope += e*steep*rise;
+        if (x<1.f) {
+            // Low light stops at the edge it comes over, and what lies deeper than that lets it by stays dark.
+            const float under = steep*wide*(1.f-(1.f-level)*x*x-level*up_*up_*(3.f-2.f*up_));
+            const float3 flat_ = from-dot(from,m.face.xyz)*m.face.xyz, over = drawn ? flat_-dot(flat_,dir)*dir : flat_;
+            const float lies = length(over), at_ = lies>1e-4f ? dot(r,over)/lies : 0.f, way = sqrt(max(0.f,wide*wide-far*far+at_*at_))-at_;
+            const float needs = lies>1e-4f ? way*max(0.f,dot(from,m.face.xyz))/lies : 1e3f;
+            open = min(open,1.f-saturate((under-needs)/max(.12f*under+dot_*steep,1e-7f)+.5f)*saturate(under/max(.12f*under,1e-7f)));
+            // What presses levels the grain it finds. Where pores close, the face turns darker and shinier.
+            const float pressed = drawn ? 0.f : (1.f-brittle)*under/(under+.00005f);
+            const float3 plain = turn*m.face.xyz;
+            n = normalize(mix(n,dot(plain,n)<0.f ? -plain : plain,pressed));
+            rough *= 1.f-.7f*m.shape.y*pressed;
+            base *= 1.f-.35f*m.shape.y*pressed;
+        }
         if (brittle>.3f && x<1.f && far>0.f) {
             const float3 cut = q/(.55f*w0)+seed;
             slope += (float3(coreGrain(cut),coreGrain(cut+7.f),coreGrain(cut+13.f))-.5f)*(2.4f*brittle*steep*saturate(.5f*w0/max(dot_,1e-7f)));
@@ -4707,8 +4725,11 @@ inline float coreMarked(const device CoreObject &o, float3 local, float3 side, f
         }
         if (age<.2f || (whole>0.f && age<abs(m.time.y)*3.f && far<3.f*wide)) fresh = max(fresh,max(max(inside,split),dusty));
     }
-    const float3 g = turn*slope;
-    n = normalize(n-g+n*dot(n,g));
+    if (any(slope!=0.f)) {
+        const float3 g = turn*slope;
+        n = normalize(n-g+n*dot(n,g));
+        n = normalize(n+v*max(0.f,.08f-dot(n,v)));
+    }
     return fresh;
 }
 #endif
@@ -5062,8 +5083,8 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
     // ASHEN_MATERIAL
 #if ASHEN_MARKS
-    const float fresh = coreMarked(painted[in.struck],in.local,in.normal,px,py,view.zenithAndTime.w,base,n,roughness,metalness,transmission,crease);
-    n = normalize(n+v*max(0.f,.08f-dot(n,v)));
+    float open = 1.f;
+    const float fresh = coreMarked(painted[in.struck],in.local,in.normal,px,py,v,view,coreEmitter(p,view).direction,open,base,n,roughness,metalness,transmission,crease);
 #endif
 #if ASHEN_SHINING
     // Light adds to the picture, so a share of it is simply less of it. No pixel is dropped.
@@ -5073,6 +5094,9 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     if (clear > 0.f && coreShuffle(in.position.xy,view.shutter.z) < clear) { discard_fragment(); unlit = true; }
 #endif
     CoreEmitter emitter = coreEmitter(p,view);
+#if ASHEN_MARKS
+    emitter.energy *= open;
+#endif
     float3 light = emitter.direction;
     float nl = max(dot(n,light), 0.f);
     float spread = emitter.spread;

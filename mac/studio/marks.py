@@ -1,7 +1,7 @@
 """What is hit remembers it. A drop, the pieces of a break and a blow a shot states itself all give the same record: when,
 where, which way out of the surface, how far it slid, its energy and how wide and how round the thing was. What that leaves
 follows from the energy and the two stuffs alone. The softer one gives most, what is brittle chips, what flows raises a rim."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 import json
 import zlib
@@ -11,8 +11,9 @@ import numpy as np
 from ashen_core import Mesh
 
 G = 9.81
-SPENT = .5                                       # the share of a blow that goes into the two stuffs. The rest is sound, shaking and heat
+SPENT = .8                                       # the share of a blow that goes into the two stuffs. The rest is sound and shaking. What springs back is told by each stuff
 MOST = 1500                                      # marks one break leaves on one thing, the hardest blows first
+CROWD = 48                                       # marks one pixel looks through
 # What strikes in a blow of the shot's own: kilos, metres a second, metres across, how sharp, and what it is made of.
 STRIKERS = dict(
     hammer=dict(mass=.6,speed=7,wide=.024,sharp=.1,stuff="steel"),
@@ -58,6 +59,12 @@ class Batch:
     on: dict
     by: list
     blows: np.ndarray
+    known: dict = field(default_factory=dict)
+
+    def left(self, much):
+        """Its marks, worked out once."""
+        if much not in self.known: self.known[much] = rows(self,much)
+        return self.known[much]
 
 
 def parts(objects, owner):
@@ -130,7 +137,8 @@ def leave(batch, much=1):
     cost = [hard*(hard+struck)/struck/chips for hard,chips in layers]
     long = np.linalg.norm(b["slide"],axis=1)
     def half(d): return np.minimum(np.sqrt(2*b["round"]*d)+1.2*d,.6*b["wide"])*(1+.7*under["brittle"])
-    def aside(d): return d*half(d)*(np.pi/2*half(d)+4/3*long)
+    def level(d): return np.clip(1-(.5*b["wide"])**2/(2*b["round"]*d),0,1)                  # how much of the dent is a wall round a flat floor
+    def aside(d): return d*half(d)*(np.pi/2*half(d)*(1+level(d))+(4/3+2/3*level(d))*long)
     def spent(d): return cost[0]*aside(np.minimum(d,skin)), cost[1]*(aside(d)-aside(np.minimum(d,skin)))
     low, high = np.full(len(b),1e-9), np.full(len(b),10.)
     for _ in range(48):
@@ -150,69 +158,96 @@ def leave(batch, much=1):
     film = 1-np.exp(-shed/(w*(np.pi*w+2*long))/1.5e-5)
     # A blunt dent only stretches paint and varnish. A steep one tears them, and whatever slides cuts them.
     torn = np.minimum(np.clip((d/w-.22*(1-on["brittle"]))/.3,0,1)+(long>3*w),1)
-    return dict(half=w,deep=d,crack=crack,dust=dust,reach=reach,thick=thick,film=film,torn=torn,brittle=brittle)
+    return dict(half=w,deep=d,crack=crack,dust=dust,reach=reach,thick=thick,film=film,torn=torn,brittle=brittle,level=level(d))
+
+
+def rows(one, much):
+    """The marks of one batch as the chip reads them, in metres on the thing as it was then, with its size, what to tell of each and its puffs of dust."""
+    size = np.linalg.norm(one.transform,axis=0)
+    back, turn, b, on = np.linalg.inv(one.transform), one.transform/size, one.blows, one.on
+    left = leave(one,much)
+    keep = (left["half"]>3e-5)&(left["deep"]>1.5e-6)
+    b, left = b[keep], {k:v[keep] for k,v in left.items()}
+    m = np.zeros((len(b),36),"f4")
+    m[:,:3], m[:,3] = (b["hit"]-one.position) @ back.T*size, left["half"]
+    m[:,4:7], m[:,7] = b["slide"] @ turn, left["deep"]
+    m[:,8:11], m[:,11] = b["face"] @ turn, left["reach"]
+    color, whole, metal, rough = below(on)
+    m[:,12:15], m[:,15] = color, whole
+    m[:,16:19], m[:,19] = np.array([p["color"] for p in one.by])[b["by"]], .6*left["film"]
+    own, other = left["dust"].T
+    total = own+other
+    tint = (own[:,None]*powder(on)+other[:,None]*np.array([powder(p) for p in one.by])[b["by"]])/np.maximum(total,1e-30)[:,None]
+    m[:,20:23], m[:,23] = tint, 1-np.exp(-left["thick"]/2.5e-5)
+    m[:,24], m[:,25], m[:,26], m[:,27] = b["at"], b["lasts"], np.where(left["torn"]>0,on["skin"]*1e-3/np.maximum(left["torn"],1e-3),1) if on["skin"] else np.maximum(left["brittle"],left["torn"])-1, left["crack"]
+    m[:,28], m[:,30], m[:,31], m[:,32] = left["brittle"], metal, rough, left["level"]
+    m[:,33] = np.clip(1-on["heavy"]/1500,0,1)                                        # solid wood would weigh as much without its pores
+    m[:,29] = np.modf(np.abs(b["hit"] @ [127.1,311.7,74.7])+b["at"]*17.3)[0]*31
+    told = np.column_stack((b["at"],2e3*left["half"],1e3*left["deep"],1e3*np.linalg.norm(b["slide"],axis=1)))
+    return size, m, told, [(at,hit,face,9*np.cbrt(v),c) for at,hit,face,v,c in zip(b["at"],b["hit"],b["face"],total,tint) if v>1e-9]
+
+
+def stretched(m, by):
+    """Marks on a thing that has changed its size since. They grow with it: `by` is how many times along each of its axes."""
+    if np.allclose(by,1,atol=1e-9): return m
+    m = m.copy()
+    up = np.linalg.norm(m[:,8:11]/by,axis=1)
+    wide = np.sqrt(((by*by).sum()-(by*by*m[:,8:11]**2).sum(1))/2)
+    m[:,:3] *= by; m[:,4:7] *= by
+    m[:,8:11] = m[:,8:11]/by/up[:,None]
+    m[:,[3,11,27]] *= wide[:,None]
+    m[:,7] /= up
+    m[:,26] = np.where(m[:,26]>0,m[:,26]/up,m[:,26])
+    return m
+
+
+def crowded(some, power):
+    """What a pixel looks through where very many marks lie on each other, in their order: the last ones, and the hardest of those before."""
+    if len(some)<=CROWD: return some
+    before = np.array(some[:-CROWD//2])
+    return sorted(before[np.argsort(-power[before],kind="stable")[:CROWD//2]].tolist())+some[-CROWD//2:]
 
 
 class Marks:
     """What blows have left on one thing, as the chip reads it (CoreMarks in Core.metal), and as somebody asks about it."""
     def __init__(self, batches, much):
-        rows, self.puffs, told = [], [], []
-        for one in batches:
-            size = np.linalg.norm(one.transform,axis=0)
-            back, turn, b, on = np.linalg.inv(one.transform), one.transform/size, one.blows, one.on
-            left = leave(one,much)
-            keep = (left["half"]>3e-5)&(left["deep"]>1.5e-6)
-            if not keep.any(): continue
-            b, left = b[keep], {k:v[keep] for k,v in left.items()}
-            m = np.zeros((len(b),32),"f4")
-            m[:,:3], m[:,3] = (b["hit"]-one.position) @ back.T*size, left["half"]
-            m[:,4:7], m[:,7] = b["slide"] @ turn, left["deep"]
-            m[:,8:11], m[:,11] = b["face"] @ turn, left["reach"]
-            color, whole, metal, rough = below(on)
-            m[:,12:15], m[:,15] = color, whole
-            m[:,16:19], m[:,19] = np.array([p["color"] for p in one.by])[b["by"]], .6*left["film"]
-            own, other = left["dust"].T
-            total = own+other
-            tint = (own[:,None]*powder(on)+other[:,None]*np.array([powder(p) for p in one.by])[b["by"]])/np.maximum(total,1e-30)[:,None]
-            m[:,20:23], m[:,23] = tint, 1-np.exp(-left["thick"]/2.5e-5)
-            m[:,24], m[:,25], m[:,26], m[:,27] = b["at"], b["lasts"], np.where(left["torn"]>0,on["skin"]*1e-3/np.maximum(left["torn"],1e-3),1) if on["skin"] else np.maximum(left["brittle"],left["torn"])-1, left["crack"]
-            m[:,28], m[:,30], m[:,31] = left["brittle"], metal, rough
-            m[:,29] = np.modf(np.abs(b["hit"] @ [127.1,311.7,74.7])+b["at"]*17.3)[0]*31
-            rows.append(m)
-            told.append(np.column_stack((b["at"],2e3*left["half"],1e3*left["deep"],1e3*np.linalg.norm(b["slide"],axis=1))))
-            self.puffs += [(at,hit,face,9*np.cbrt(v),c) for at,hit,face,v,c in zip(b["at"],b["hit"],b["face"],total,tint) if v>1e-9]
-        self.count = sum(map(len,rows))
+        some = [one.left(much) for one in batches]
+        self.puffs = [p for *_,puffs in some for p in puffs]
+        self.count = sum(len(m) for _,m,*_ in some)
         if not self.count: return
-        order = np.argsort(np.concatenate(told)[:,0],kind="stable")
-        self.told, m = np.concatenate(told)[order], np.concatenate(rows)[order]
+        size, told = some[0][0], np.concatenate([told for _,_,told,_ in some])
+        order = np.argsort(told[:,0],kind="stable")
+        self.told, m = told[order], np.concatenate([stretched(m,size/own) for own,m,*_ in some])[order]
         # A grid of short lists, so a pixel only looks at what lies near it.
         pad = np.maximum.reduce((3.2*m[:,3],m[:,11],m[:,27]))[:,None]+1e-4+.01*np.abs(m[:,8:11])                  # relief may lift the surface that much
         a, b = np.minimum(m[:,:3],m[:,:3]+m[:,4:7])-pad, np.maximum(m[:,:3],m[:,:3]+m[:,4:7])+pad
         low, span = a.min(0), np.ptp(np.concatenate((a,b)),axis=0)
         cell = max(span.max()/96,float(np.median(b-a))*.5,1e-4)
         while np.prod(cells := np.floor(span/cell).astype(int)+1)>20000: cell *= 1.2
-        lists = {}
+        lists, power = {}, m[:,3]*m[:,7]
         for i,(p,q) in enumerate(zip(np.floor((a-low)/cell).astype(int),np.floor((b-low)/cell).astype(int))):
             for z in range(p[2],q[2]+1):
                 for y in range(p[1],q[1]+1):
                     for x in range(p[0],q[0]+1): lists.setdefault(x+cells[0]*(y+cells[1]*z),[]).append(i)
-        entries = [lists.get(k,())[:48] for k in range(np.prod(cells))]
+        entries = [crowded(lists.get(k,[]),power) for k in range(np.prod(cells))]
         starts = np.cumsum([0,*map(len,entries)])+np.prod(cells)+1
         words = np.fromiter((i for some in entries for i in some),"u4",starts[-1]-starts[0])
         head = np.zeros(12,"f4")
-        head[:3], head[4:7], head[7] = np.linalg.norm(batches[0].transform,axis=0), low, 1/cell
+        head[:3], head[4:7], head[7] = size, low, 1/cell
         head[8:12] = np.array([*cells,len(m)],"u4").view("f4")
         self.table = np.concatenate((head.view("u4"),m.ravel().view("u4"),starts.astype("u4"),words))
 
     def report(self, t):
         """The marks that are there at a moment: how many, and the widest, the deepest and the longest in millimetres."""
         there = self.told[self.told[:,0]<=t]
-        if not len(there): return dict(count=0,first_s=round(float(self.told[0,0]),4))
         return dict(count=len(there),last_s=round(float(there[-1,0]),4),**{k:round(float(v),3) for k,v in zip(("wide_mm","deep_mm","long_mm"),there[:,1:].max(0))})
 
 
 def spots(points, most=4):
-    """Where a shape touches what is under it, no two close together, and how round it is at each."""
+    """Where a shape, given by the corners of its triangles, touches what is under it, no two close together, and how round it is at each."""
+    a, b, c = points.reshape(-1,3,3).transpose(1,0,2)
+    out = np.cross(b-a,c-a)
+    beneath = np.repeat(out[:,2]*np.sign((a*out).sum())<-.05*np.linalg.norm(out,axis=1),3)
     z = points[:,2]-points[:,2].min()
     size = float(np.ptp(points,axis=0).max())
     low = np.unique(points[z<max(1e-5,.0005*size)].round(6),axis=0)
@@ -224,9 +259,9 @@ def spots(points, most=4):
     rounds = []
     for c in chosen:
         near = np.linalg.norm(points[:,:2]-c[:2],axis=1)
-        some = (z>.002*size)&(near<.3*size)
-        # A ball rises slowly from where it stands, an edge at once.
-        rounds.append(float(np.clip((near[some]**2/(2*z[some])).min(initial=.01*size),.004*size,.5*size)) if some.any() else .01*size)
+        some = beneath&(z>.002*size)&(near<.3*size)
+        # A ball rises slowly from where it stands, an edge at once. What looks down on it from above says nothing.
+        rounds.append(float(np.clip(((near[some]**2+z[some]**2)/(2*z[some])).min(),.004*size,.5*size)) if some.any() else .01*size)
     return np.array(chosen), np.array(rounds)
 
 
@@ -241,10 +276,10 @@ def joined(items):
 
 
 def fallen(name, drop):
-    """The contacts of a drop and its last slide. It keeps its attitude, so it always lands on the same spots, never evenly."""
+    """The contacts of a drop and its last slide, one after another. It keeps its attitude, so it always lands on the same spots, never evenly."""
     points, rounds = spots(drop.shape)
     rng, out, n = np.random.default_rng(zlib.crc32(name.encode())), [], len(points)
-    base = dict(face=[0,0,1],round=rounds,wide=10*rounds)
+    base = dict(face=[0,0,1],round=rounds,wide=np.minimum(10*rounds,np.ptp(drop.shape,axis=0).max()))
     ends = [*drop.flights[1:],drop.slide]
     for arc,after in zip(drop.flights,ends):
         if after.start>=drop.broken: break
@@ -258,7 +293,7 @@ def fallen(name, drop):
         fine = np.maximum(.00015,.01*rounds)                            # it is a burr that scratches, not the whole foot
         out.append(blows(n,at=drop.slide.start,hit=drop.slide.position+points,slide=way,lasts=end-drop.slide.start,
                          energy=.5*drop.mass*(drop.slide.velocity@drop.slide.velocity)*rng.dirichlet(np.full(n,.7)),face=[0,0,1],round=fine,wide=20*fine))
-    return joined(out)
+    return out
 
 
 def landings(plan, by):
@@ -329,14 +364,20 @@ def nearest(points, p):
     return np.array(shares)[best,np.arange(len(a))], gap.min(0)
 
 
+def then(shot, at):
+    """The things of the shot at a second. Only the last such moment is kept, as blows often come together."""
+    if getattr(shot,"last_blow",(None,))[0]!=at: shot.last_blow = at, shot.frame(min(at,shot.data["duration"]),raw=True)[0].objects
+    return shot.last_blow[1]
+
+
 def stated(shot, owner, path, spec):
     """A blow the shot states itself, on the surface as it lies at that second."""
     from .schema import Problem
     row = dict(mass=1,speed=5,wide=.02,sharp=.3,stuff="steel",count=1,gap=.02) | STRIKERS.get(spec.get("like"),{}) | spec
     at, hit = row["at"], np.array(row["hit"],float)
-    if at not in shot.moments: shot.moments[at] = shot.frame(min(at,shot.data["duration"]),raw=True)[0].objects
-    some = parts(shot.moments[at],owner)
-    if not some and not any(getattr(o,"owner",None)==owner for o in shot.moments[at]):
+    there = then(shot,at)
+    some = parts(there,owner)
+    if not some and not any(getattr(o,"owner",None)==owner for o in there):
         raise Problem(path,f"{owner} is not in the shot at {at:g} s. Strike it by its name while it is there")
     if not some or any(hasattr(o,"known") or not hasattr(o.mesh,"positions") or any(hasattr(o.mesh,k) for k in ("bones","skin","smoke","grove")) for o in some):
         raise Problem(path,f"Strike one solid thing. {owner} is a set of copies, a plant or somebody with bones, and keeps no marks")
@@ -365,22 +406,23 @@ def stated(shot, owner, path, spec):
     # A slanting blow draws its mark out as far as its width covers.
     if not np.any(drag): drag = (way-face*(way@face))/lean*row["wide"]*.7
     n, long = row["count"], np.linalg.norm(drag)
-    rng = np.random.default_rng(zlib.crc32(f"{owner}{at}{hit.round(4).tolist()}".encode()))
+    rng = np.random.default_rng(zlib.crc32(f"{owner}{float(at)}{(hit.round(4)+0).tolist()}".encode()))
     side = np.cross(face,drag/long if long else np.cross(face,[.3,.5,.8]))
     side /= max(1e-9,np.linalg.norm(side))
     share = np.arange(n)-(n-1)/2
     start = point+np.outer(share*row["gap"],side)+(drag*rng.uniform(-.09,.09,n)[:,None] if n>1 else 0)
     ways = drag*(rng.uniform(.8,1.05,n)[:,None] if n>1 else 1)+np.outer(share*long*.035,side)
-    rounds = row["wide"]*.5*5**(1-2*row["sharp"])
+    rounds = row["wide"]*.5*(5**(1-2*row["sharp"]) if row["sharp"]>.5 else (.5/max(.01,row["sharp"]))**1.5)
     rows = blows(n,at=at,hit=start,face=face,slide=ways,lasts=2*long/row["speed"] if row.get("slide") else 0,energy=.5*row["mass"]*row["speed"]**2*rng.dirichlet(np.full(n,4.)),round=rounds,wide=row["wide"])
     return [Batch(owner,getattr(o,"part",None),o.transform,np.asarray(o.position,float),stuff(o.material),[loose(row["stuff"])],rows)]
 
 
-def dropped(shot, objects, name, drop, support):
-    """A drop, for each copy of what falls."""
-    on = max(parts(objects,support),key=lambda o: (o.mesh.positions @ o.transform[2]).max()+o.position[2])
-    by = next(o for o in objects if getattr(o,"owner",None)==name)
-    rows = fallen(name,drop)
+def dropped(shot, name, drop, support, rows):
+    """One contact of a drop, for each copy of what falls, on the support as it is at that second."""
+    objects = then(shot,rows["at"][0])
+    on = max(parts(objects,support),key=lambda o: (o.mesh.positions @ o.transform[2]).max()+o.position[2],default=None)
+    by = next((o for o in objects if getattr(o,"owner",None)==name),None)
+    if on is None or by is None: return []
     if name in shot.data.get("layout",{}):
         from .scene import pose
         from .ways import frames
@@ -394,14 +436,16 @@ def dropped(shot, objects, name, drop, support):
 
 
 def struck(shot, scene, told):
-    """Everything that has struck something by now or will as it falls, each worked out once for the whole shot."""
-    if not hasattr(shot,"struck"): shot.struck, shot.moments, shot.scarred = {}, {}, {}
+    """Everything that has struck something by now, and how the pieces of a break will as they fall. Each is worked out once for the whole shot."""
+    if not hasattr(shot,"struck"): shot.struck, shot.falls, shot.scarred = {}, {}, {}
     def once(key, make, *given):
         if key not in shot.struck: shot.struck[key] = make(*given)
         return [(key,b) for b in shot.struck[key]]
     out, t = [], scene.surface_time
     for name,(drop,support) in told.drops.items():
-        if told.much(support): out += once(("drop",name),dropped,shot,scene.objects,name,drop,support)
+        if name not in shot.falls: shot.falls[name] = fallen(name,drop)
+        for k,rows in enumerate(shot.falls[name]):
+            if t>=rows["at"][0] and told.much(support): out += once(("drop",name,k),dropped,shot,name,drop,support,rows)
     for owner,path,spec in told.blows:
         if t>=spec["at"] and told.much(owner): out += once(("blow",owner,json.dumps(spec,sort_keys=True,default=list)),stated,shot,owner,path,spec)
     for key,(_,schedule) in scene.actions.items():
@@ -417,11 +461,14 @@ def apply(shot, scene, told):
         if much := told.much(b.owner): each.setdefault((b.owner,b.part,much),[]).append((key,b))
     if not each: return
     for (owner,part,much),some in each.items():
-        word = owner,part,much,tuple(key for key,_ in some)
-        if word not in shot.scarred: shot.scarred[word] = Marks([b for _,b in some],much)
+        some.sort(key=lambda one: one[1].blows["at"].min())                      # so that what comes later only adds to it
+        word, kept = tuple(key for key,_ in some), shot.scarred.setdefault((owner,part,much),{})
+        if word not in kept:
+            kept[word] = Marks([b for _,b in some],much)
+            if len(kept)>2: del kept[next(iter(kept))]                              # an exposure may see it before and after a blow
         o = next((o for o in parts(scene.objects,owner) if getattr(o,"part",None)==part),None)
-        if o is not None and shot.scarred[word].count:
-            o.marks = shot.scarred[word]
+        if o is not None and kept[word].count and kept[word].told[0,0]<=scene.surface_time:
+            o.marks = kept[word]
             puff(scene,o,scene.surface_time)
 
 
@@ -452,8 +499,7 @@ def strikes(shot, told, seconds):
         if spec["at"]>=seconds: continue
         row = STRIKERS.get(spec.get("like"),{}) | spec
         kg, speed = row.get("mass",1), row.get("speed",5)
-        objects = shot.frame(min(spec["at"],shot.data["duration"]),raw=True)[0].objects
-        on = next((o for o in objects if getattr(o,"owner",None)==owner),None)
+        on = next((o for o in then(shot,spec["at"]) if getattr(o,"owner",None)==owner),None)
         if on is not None: yield f"blow {k}",spec["at"],list(spec["hit"]),voice(min(1.8,np.sqrt(kg*speed)),kg,stuff(on.material),loose(row.get("stuff","steel")))
 
 
