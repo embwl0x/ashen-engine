@@ -96,6 +96,10 @@ ACTIONS = {
                 "full":{"type":"boolean","description":"Every triangle and every hair strand. For a person that is about 400 MB and two minutes."},
                 "move":{"type":"string","description":"The clip a .usdz plays, such as wave. Default walk. A .glb holds all of them."},
                 "kind":{**choice("sculpture","figure","model","scene"),"description":"Which one, when two things here share a name."}}),
+    "link": ("Work on a scene in Ashen and in another program at once, such as Blender or Godot. What is moved, turned, resized, tinted, added or taken away on one side changes on the other, and Ashen's picture shows in the other program. Pass a scene to start, then the name it answers with. Answers with what changed on each side.",
+             {"link":{"anyOf":[{"type":"string"},{"type":"object"}],"description":"A scene to start with, or the name of a link that is there."},
+              "set":{"type":"object","description":"What to change in the scene, as a merge patch, such as {\"objects\": {\"crate\": {\"position\": [1,0,0]}}}."},
+              "wait":{**number(0,3600),"description":"Seconds to wait for a change on another side."}}),
     "film": ("Make a whole film from a folder of pictures or from a list of shots. Pass the folder of pictures, or a name, then follow `do` and `next` until ready is true. It draws a small version, watches it, says what a person would notice, and draws the full size when asked. Only what changed is drawn again.",
              {"film":{"type":"string","description":"A name for it, such as harbor. The same name takes it further. It lives in takes/films/NAME. On the command line also a folder of pictures, which become a film with every picture alive, or a folder with a film.json."},
               "set":{"type":"object","description":"What to change in film.json, such as {\"shots\": [{\"name\": \"open\", \"scene\": \"halo\", \"seconds\": 3}], \"sound\": {\"soundtrack\": \"cinematic\"}}. Change one shot by its name: {\"shots\": {\"open\": {\"seconds\": 4}}}. A list replaces the list, null removes. `agent describe filmed` lists all."},
@@ -275,13 +279,14 @@ def inputs(action, script=False, local=False, *, backend=None):
         return record(ACTIONS[action][1])
     if action in ("schema", "capabilities"):
         return record({})
-    standalone = action in ("score","sound","bring","sculpt","export","film","watch")
+    standalone = action in ("score","sound","bring","sculpt","export","link","film","watch")
     fields = {**({} if script or standalone else SOURCE), **ACTIONS[action][1]}
     if backend and action in ("preview", "board", "render"):
         fields = {k: v for k, v in fields.items() if k not in OPTIONS}
         fields.update(backend.options)
         if action == "render":
             fields["codec"] = choice(*backend.codecs)
+    if local and action == "link": fields["live"] = {"type": "boolean"}
     if local and action in ("score","sound","render"):
         fields.update(sound.LOCAL)
     required = [] if script or standalone else ["scene"]
@@ -289,8 +294,8 @@ def inputs(action, script=False, local=False, *, backend=None):
         return record({**TIME, "size": SIZE}) if script else dict(record(fields), oneOf=[{"required":["take","spot"]},{"required":["scene"]}])
     if action=="sound":
         required = ["seconds"]
-    elif action in ("sculpt","export","film","watch"):
-        required = [{"sculpt":"sculpture","export":"name","film":"film","watch":"movie"}[action]]
+    elif action in ("sculpt","export","link","film","watch"):
+        required = [{"sculpt":"sculpture","export":"name","link":"link","film":"film","watch":"movie"}[action]]
     elif action=="score" and not local:
         required = ["take"]
     if action == "frame":
@@ -412,6 +417,9 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
     if action == "export":
         from .export import export
         with redirect_stdout(sys.stderr): return export(params["name"], **{k: v for k, v in params.items() if k != "name"}, way=way)
+    if action == "link":
+        from .link import link
+        return link(params["link"], params.get("set"), params.get("wait"), params.get("live", False), way)
     if action == "film":
         if backend and not backend.films: raise Problem("action", "Make films on a Mac or with the Linux OpenGL launcher. This backend draws single shots")
         return films.advance(params["film"], params.get("set"), params.get("final", False), params.get("near"), params.get("wait"), params.get("stop", False), way)
@@ -882,6 +890,7 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         parser.add_argument("--set", help="film, bring and sculpt: what to change as JSON, or @FILE")
         parser.add_argument("--final", action="store_true", default=None, help="film: draw the full size, with sound and a copy for a phone")
         parser.add_argument("--wait", type=float, help="film: seconds to wait before answering. It goes on drawing either way")
+        parser.add_argument("--live", action="store_true", default=None, help="link: stay on and say every change until it is stopped")
         parser.add_argument("--stop", action="store_true", default=None, help="film: stop drawing and keep what is finished")
         parser.add_argument("--start", help="sculpt: person, man, blank or a finished sculpture to copy, such as mei or traveler")
         parser.add_argument("--near", help="film: look closer at a shot or a second. sculpt: at a part, face, or [x, y, z, width] in centimetres, or words for the list of words again. bring: at a thing in a place, or [x, y, width] in pixels, or at a part of a figure laid over its pictures, such as face or 'front-0 left hand'")
@@ -974,13 +983,13 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
             value = args["scene"]
             if value == "-":
                 args["scene"] = decode(sys.stdin.buffer.read(LIMIT+1))
-            elif value.endswith(".json") and action not in ("export","film","watch"):
+            elif value.endswith(".json") and action not in ("export","link","film","watch"):
                 args["scene"], called = decode(Path(value).read_bytes()), Path(value).stem
         if not script and action=="bring" and "scene" in args:
             args["picture"] = args.pop("scene")
-        if not script and action in ("sculpt","export","film","watch"):
+        if not script and action in ("sculpt","export","link","film","watch"):
             if "scene" in args:
-                args[{"sculpt":"sculpture","export":"name","film":"film","watch":"movie"}[action]] = args.pop("scene")
+                args[{"sculpt":"sculpture","export":"name","link":"link","film":"film","watch":"movie"}[action]] = args.pop("scene")
         for key in ("set","patch"):
             if key in args:
                 args[key] = decode(Path(args[key][1:]).read_bytes() if args[key].startswith("@") else args[key])

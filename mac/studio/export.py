@@ -482,7 +482,7 @@ class Out:
             for up in ups[1:]: clip.tracks += stage.again(nodes, skins, up, new)
         view = {"wide": 16/9, "square": 1., "portrait": 9/16}[data.get("aspect", "wide")]; cameras = {}
         for word, get in [("camera", lambda p: p["camera"]), *((v, lambda p, v=v: p["views"][v]) for v in data.get("views", {}))]:
-            eye, at, roll = (np.array([get(p).get(k, d) for p in now], float) for k, d in (("eye", 0), ("target", 0), ("roll", 0))); back = unit(eye-at); right = unit(np.cross(np.where(np.abs(back[:, 2:]) > .999, [0, 1., 0], [0, 0, 1.]), back)); over = np.cross(back, right); a = np.radians(roll)[:, None]; R = np.stack((right*np.cos(a)-over*np.sin(a), right*np.sin(a)+over*np.cos(a), back), 2); move, turn = eye @ TURN.T, quaternions(TURN @ R)
+            eye, at, roll = (np.array([get(p).get(k, d) for p in now], float) for k, d in (("eye", 0), ("target", 0), ("roll", 0))); move, turn = eye @ TURN.T, home.lens(eye, at, roll)
             fov = np.radians([get(p).get("fov", 45) for p in now]); node = cameras[word] = stage.add(word, top, move=tuple(move[0]), turn=tuple(turn[0]), eye={"fov": float(fov[0]), "aspect": view}); self.things[node] = word if word == "camera" else "views."+word; track(clip, node, f, stage.nodes[node], move, turn)
             if np.ptp(fov) > 1e-4: clip.tracks.append((node, "fov", f, fov.astype("f4")))
         stage.cuts = [(0., cameras["camera"]), *((c["at"], cameras[c["view"]]) for c in data["cuts"])] if data.get("cuts") else []
@@ -494,12 +494,12 @@ class Out:
         stage, data = self.stage, shot.data; changes = any(k.startswith(("light.", "world.")) for k in data.get("tracks", {})); some = np.arange(len(now)) if len(now) < 3 or not changes else np.unique(np.linspace(0, len(now)-1, min(len(now), int(4*f[-1])+2)).astype(int)); scenes = [shot.frame(float(f[i]), still=True)[0] for i in (some if changes else some[:1])]
 
         def shines(name, kind, at, way, ink, power, **more):
-            ink, power, at, way = (np.asarray(v, float) for v in (ink, power, at, way)); most = np.maximum(ink.max(1), 1e-9); hue, power = ink/most[:, None], power*most; back = -unit(way); right = unit(np.cross(np.where(np.abs(back[:, 2:]) > .999, [0, 1., 0], [0, 0, 1.]), back)); turn = quaternions(TURN @ np.stack((right, np.cross(back, right), back), 2)); move = at @ TURN.T
+            ink, power, at, way = (np.asarray(v, float) for v in (ink, power, at, way)); most = np.maximum(ink.max(1), 1e-9); hue, power = ink/most[:, None], power*most; turn = home.lens(-unit(way), np.zeros_like(way)); move = at @ TURN.T
             t = f if len(at) == len(f) else f[some]; node = stage.add(name, top, move=tuple(move[0]), turn=tuple(turn[0]), lamp={"kind": kind, "color": tuple(hue[0]), "power": float(power[0]), **more}); self.things[node] = "light" if name == "sun" else "lamps."+name[5:]; track(clip, node, t, stage.nodes[node], move, turn)
             for what, v in (("hue", hue), ("power", power)):
                 if np.abs(v-v[0]).max() > 1e-4*max(1, np.abs(v).max()): clip.tracks.append((node, what, t, v.astype("f4")))
         for key in now[0].get("lamps", {}):
-            q = [p["lamps"][key] for p in now]; at = np.array([(np.asarray(v["position"], float)+v.get("to", v["position"]))/2 for v in q]); way = np.array([np.subtract(v["aim"], a) if "aim" in v else (0, 0, -1.) for v, a in zip(q, at)])
+            q = [p["lamps"][key] for p in now]; at, way = home.beam(q)
             shines("lamp_"+key, "spot" if "aim" in q[0] else "point", at, way, [Material(v.get("color", "#ffd2a0")).linear_rgb() for v in q], [LAMP*v.get("power", 1) for v in q], radius=float(q[0].get("radius", .03)), **({"spread": float(q[0].get("spread", 60))} if "aim" in q[0] else {}))
             if "to" in q[0]: self.say(f"The tube {key} shines from its middle there.")
         suns = [s.sun for s in scenes]; area = float(getattr(scenes[0], "area_radius", 0) or 0)

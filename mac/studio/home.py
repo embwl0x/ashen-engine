@@ -13,7 +13,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from . import glb, into, ways
-from .glb import TURN, srgb
+from .glb import TURN, quaternions, srgb
 from .render import TAKES
 from .schema import Problem
 from .shared import put, slug
@@ -35,6 +35,30 @@ def unfolded(text):
     except (ValueError, zlib.error): raise Problem("file", "What this file says of its scene is damaged. Export the scene again") from None
 
 
+def lens(eye, at, roll=None):
+    """How a camera turns, or a lamp that shines, that stands at `eye` and looks at `at`."""
+    back = unit(np.asarray(eye, float)-at); right = unit(np.cross(np.where(np.abs(back[:, 2:]) > .999, [0, 1., 0], [0, 0, 1.]), back)); over = np.cross(back, right); a = np.radians(np.zeros(len(back)) if roll is None else roll)[:, None]
+    return quaternions(TURN @ np.stack((right*np.cos(a)-over*np.sin(a), right*np.sin(a)+over*np.cos(a), back), 2))
+
+
+def beam(rows):
+    """Where a lamp is and the way it shines."""
+    at = np.array([(np.asarray(v["position"], float)+v.get("to", v["position"]))/2 for v in rows]); return at, np.array([np.subtract(v["aim"], a) if "aim" in v else (0, 0, -1.) for v, a in zip(rows, at)])
+
+
+def values(data, t=0.):
+    """Where each thing of a scene is at a moment and how strong it shines, the way a file says it, each inside what holds it."""
+    from .export import LAMP
+    from .scene import Shot, Surface, pose
+    data = Shot(data, defer=True).data; p = pose(data, t); out = {}
+    for kind in ("objects", "groups"):
+        for key, q in p.get(kind, {}).items(): grow = np.broadcast_to(np.asarray(q.get("scale", 1), float), 3)*(q.get("size", 1) if q.get("shape") == "text" else 1); out[f"{kind}.{key}"] = dict(move=TURN @ np.asarray(q.get("position", (0, 0, 0)), float), turn=quaternions((TURN @ rotate(*q.get("rotation", ())) @ TURN.T)[None])[0], size=grow[[0, 2, 1]])
+    for word, q in (("camera", p["camera"]), *(("views."+k, v) for k, v in p.get("views", {}).items())): out[word] = dict(move=TURN @ np.asarray(q["eye"], float), turn=lens([q["eye"]], [q["target"]], [q.get("roll", 0)])[0], fov=[np.radians(q.get("fov", 45))])
+    for key, q in p.get("lamps", {}).items(): at, way = beam([q]); ink = np.array(Surface(q.get("color", "#ffd2a0")).linear_rgb()); out["lamps."+key] = dict(move=TURN @ at[0], power=[LAMP*q.get("power", 1)*ink.max()], hue=ink/max(ink.max(), 1e-9), **({"turn": lens(-unit(way), np.zeros((1, 3)))[0]} if "aim" in q else {}))
+    for key, q in p["materials"].items(): m = Surface(**({"roughness": .55} | {k: v for k, v in q.items() if k in ("color", "roughness", "metallic")})); out["materials."+key] = dict(color=m.linear_rgb(), rough=[m.roughness], metal=[m.metallic])
+    return {k: {w: rounded(v, 6) for w, v in q.items()} for k, q in out.items()}
+
+
 # ---- what a thing is like ----------------------------------------------------------------------------------
 def measure(stage, node, own):
     """What stays the same of a shape however a program cuts its corners: its surface, and where that lies and how wide."""
@@ -53,9 +77,21 @@ def measure(stage, node, own):
     return [float(f"{v:.7g}") for v in (area, *first, second)], sorted(looks)
 
 
+_middles = {}
+
+
+def middle(picture):
+    """The middle color of a picture, worked out once."""
+    if picture is None: return None
+    if id(picture) not in _middles or _middles[id(picture)][0] is not picture:
+        if len(_middles) > 500: _middles.clear()
+        _middles[id(picture)] = picture, [round(float(v)/255, 3) for v in np.asarray(picture, "f4")[..., :3].mean((0, 1))]
+    return _middles[id(picture)][1]
+
+
 def worn(q):
     """A look as few numbers, with the middle color of each of its pictures."""
-    mean = lambda a: [round(float(v)/255, 3) for v in np.asarray(a, "f4")[..., :3].mean((0, 1))] if a is not None else None
+    mean = middle
     return {"color": rounded(q.color, 4), "rough": round(float(q.rough), 4), "metal": round(float(q.metal), 4), "glow": rounded(q.glow, 4), "clear": round(float(q.clear), 4), "pictures": [mean(a) for a in (q.base, q.finish, q.shine)]}
 
 
@@ -88,8 +124,8 @@ def root(stage):
 class Back:
     """A stage beside the scene it came from, or beside an empty one."""
 
-    def __init__(self, stage, name):
-        self.stage, self.name, self.changed, self.notes, self.models, self.fresh = stage, name, [], list(getattr(stage, "notes", ())), {}, []; self.top, said = root(stage); self.foreign = said is None; long = max((c.seconds for c in stage.clips), default=0.)
+    def __init__(self, stage, name, quick=False):
+        self.quick = quick; self.stage, self.name, self.changed, self.notes, self.models, self.fresh = stage, name, [], list(getattr(stage, "notes", ())), {}, []; self.top, said = root(stage); self.foreign = said is None; long = max((c.seconds for c in stage.clips), default=0.)
         self.said = said or {"scene": {"version": "1", "duration": round(float(min(max(long, 1), 60)), 3) if long > .05 else 4, "camera": {"eye": [0, -5, 1.6], "target": [0, 0, 1], "fov": 40}, "materials": {"own": {"color": "#b0aca4", "roughness": .7}}, "objects": {}}, "sent": {}, "looks": {}, "lamps": {}, "inner": []}
         self.data = deepcopy(self.said["scene"]); self.clips = self.played(); self.top = -1 if self.top is None else self.top
 
@@ -146,7 +182,7 @@ class Back:
                 kind, _, key = path.partition("."); before = len(self.changed)
                 if kind in ("objects", "groups"):
                     up = next((whose.get("groups."+link) for link in reversed(laid.get("layout", {}).get(key, ())) if isinstance(link, str)), None); self.placed(path, i, times, [p[kind][key] for p in now], up)
-                    if kind == "objects": self.shaped(path, i, own)
+                    if kind == "objects" and not self.quick: self.shaped(path, i, own)
                 elif kind in ("camera", "views"): self.looked(path, i, times, [shot.view_at(p, t, view=key or "camera") for p, t in zip(now, times)])
                 elif kind == "lamps": self.lit(path, i, times, [p["lamps"][key] for p in now])
                 elif kind == "light": self.sunned(i)
