@@ -197,7 +197,9 @@ class Back:
             for path in self.said["sent"]:
                 if path not in whose and path not in ("camera", "light"): self.gone(path)
             self.colored()
-        new = [i for i in range(len(stage.nodes)) if i != self.top and i not in own and self.is_new(i, own, inner)]
+        above, k = set(), self.top                             # what a program hangs a whole scene under is not a part of it
+        while k >= 0: above.add(k); k = stage.nodes[k].up
+        new = [i for i in range(len(stage.nodes)) if i not in above and i not in own and self.is_new(i, own, inner)]
         for path, i in twins: self.twin(path, i, times)
         self.bring([i for i in new if not self.inside(i, new)], times, own); self.hear()
         self.cut(whose)
@@ -317,6 +319,7 @@ class Back:
             if np.abs(way-unit(aim-mid)).max() > 2e-3 or done or "aim" not in was[0]: done += ["turned"]*(self.put(path, "aim", times, new, aim, 1e-3) and not done)
             if abs(n.lamp.get("spread", 60)-(sent.get("spread") or [was[0].get("spread", 60)])[0]) > .2: own["spread"] = round(float(np.clip(n.lamp["spread"], 1, 175)), 2); done.append("opened")
         ink = np.array([np.array(Material(q.get("color", "#ffd2a0")).linear_rgb()) for q in was]); full = ink*get("power", 1)[:, None]*LAMP; new = hue*power[:, None]; hues = lambda v: v/np.maximum(v.max(1, keepdims=True), 1e-9)
+        if np.ptp(new, axis=0).max() < 1e-6 < np.ptp(full, axis=0).max() and np.abs(new[0]-full[0]).max() <= .01*max(full.max(), 1e-6): self.notes.append(f"The file holds only how the lamp {key} shines at the start. It keeps changing as it did here."); new = full
         if np.abs(new-full).max() > .01*max(full.max(), 1e-6):
             if np.abs(hues(new)-hues(full)).max() > .01: own["color"] = hexed(hues(new)[0]); self.data.get("tracks", {}).pop(path+".color", None); ink = np.tile(np.array(Material(own["color"]).linear_rgb()), (len(times), 1)); done.append("colored")
             self.put(path, "power", times, np.clip(new.max(1)/LAMP/np.maximum(ink.max(1), 1e-6), 0, 1000), get("power", 1), .004*max(1, full.max()/LAMP), lambda v: round(float(v[0]), 3)) and done.append("brighter or darker")

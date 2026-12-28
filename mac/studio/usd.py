@@ -14,7 +14,7 @@ import numpy as np
 from .glb import eight, packed, packs, srgb
 from .lighter import Sheet
 
-BEAT = 60                                                # moments to a second
+BEAT = 24                                                # moments to a second, which is what a program takes that does not ask
 KIND = {"bool": 1, "int": 3, "half": 7, "float": 8, "double": 9, "string": 10, "token": 11, "asset": 12, "matrix4d": 15, "quatf": 17, "vec2f": 20, "vec3f": 24, "vec3h": 25, "vec4f": 28, "tokenlist": 32, "pathlist": 34, "tokens": 41, "specifier": 42, "variability": 44, "samples": 46, "doubles": 48}
 FORM = {"int": "<i4", "half": "<f2", "float": "<f4", "double": "<f8", "matrix4d": "<f8", "quatf": "<f4", "vec2f": "<f4", "vec3f": "<f4", "vec3h": "<f2", "vec4f": "<f4"}
 TYPES = {"float3": "vec3f", "point3f": "vec3f", "normal3f": "vec3f", "color3f": "vec3f", "half3": "vec3h", "texCoord2f": "vec2f", "float2": "vec2f", "float4": "vec4f"}
@@ -78,6 +78,7 @@ class Layer:
         self.spec(q.path, 6, own)
         for name, (kind, value, more) in q.has.items():
             row = {"typeName": self.value("token", kind)}
+            if name.startswith("userProperties:"): row["custom"] = self.value("bool", True)      # Blender keeps no others
             if more.get("uniform"): row["variability"] = self.value("variability", 1)
             if "spread" in more: row["interpolation"] = self.value("token", more["spread"])
             if "size" in more: row["elementSize"] = self.value("int", more["size"])
@@ -118,7 +119,7 @@ def plain(name): name = re.sub(r"[^A-Za-z0-9_]", "_", name) or "_"; return "_"+n
 
 def stained(q, look):
     """Colours at the points as a picture. The pictures it has already stay where they are."""
-    sheet = Sheet(q.p, q.f, 1024); ink, = sheet.spread(np.arange(len(sheet.dot)), q.ink[sheet.source]); src = sheet.source; ink = np.c_[srgb(ink[:, :3]*look.color[:3]), ink[:, 3]*look.color[3]]; more = q.uv is not None and any(a is not None for a in (look.finish, look.normal, look.shade, look.shine))
+    sheet = Sheet(q.p, q.f, 1024); ink, = sheet.spread(np.arange(len(sheet.dot)), (q.ink if q.ink.shape[1] == 4 else np.c_[q.ink, np.ones(len(q.ink), q.ink.dtype)])[sheet.source]); src = sheet.source; ink = np.c_[srgb(ink[:, :3]*look.color[:3]), ink[:, 3]*look.color[3]]; more = q.uv is not None and any(a is not None for a in (look.finish, look.normal, look.shade, look.shine))
     return replace(q, p=q.p[src], n=q.n[src], f=sheet.f, uv=q.uv[src] if more else sheet.uv, dye=sheet.uv if more else None, ink=None, bones=None if q.bones is None else q.bones[src], weights=None if q.weights is None else q.weights[src]), replace(look, base=sheet.filled(eight(ink)), color=(1., 1., 1., 1.), ways=((10497, 10497, 0, 0), *look.ways[1:]))
 
 
@@ -157,7 +158,9 @@ def write(stage, path, clip=None, say=lambda text: None):
         if (node, what) not in tracks: return np.tile(rest, (len(times), 1))
         t, v = tracks[node, what]
         if what == "turn": v = v*np.cumprod(np.r_[1, np.where((v[1:]*v[:-1]).sum(1) < 0, -1, 1)])[:, None]      # the short way round
-        out = np.stack([np.interp(times, t, v[:, k]) for k in range(v.shape[1])], 1); return out/np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9) if what == "turn" else out
+        out = np.stack([np.interp(times, t, v[:, k]) for k in range(v.shape[1])], 1)
+        if what == "size": out = np.where(np.abs(out) < 1e-4, 1e-4, out)            # what has no size at all, other programs cannot place
+        return out/np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9) if what == "turn" else out
 
     def picture(a, exact):
         if id(a) not in pictures: data, kind = done.get((id(a), exact)) or packed(a, exact); file = f"textures/{len(files)}.{'jpg' if kind == 'jpeg' else 'png'}"; files.append((file, data)); pictures[id(a)] = file, a
@@ -212,11 +215,16 @@ def write(stage, path, clip=None, say=lambda text: None):
             shaped[key] = m.has
         return shaped[key]
 
-    def mesh(up, name, q, skin=None):
+    def line_up(i):
+        """A node and all it hangs on."""
+        while i >= 0: yield i; i = above[i]
+
+    def mesh(up, name, q, skin=None, whose=None):
         look = stage.looks[q.look]; k = q.look
         if q.ink is not None and look.base is None: k = "ink", id(q); q, look = inked.get(k) or inked.setdefault(k, stained(q, look))
         elif q.ink is not None: say("Colors at the points of a surface that also has a picture stay out of a .usdz. A .glb has them.")
         m = Prim(name, "Mesh", up, ("MaterialBindingAPI", *(("SkelBindingAPI",) if skin else ()))); m.has = shape(q, skin and skin[1])
+        if whose: m.has = {**m.has, "userProperties:ashen_part": ("string", whose, {})}
         if skin: m.to["skel:skeleton"] = skin[0]
         m.to["material:binding"] = material(k, look, q.dye is not None)
 
@@ -276,9 +284,9 @@ def write(stage, path, clip=None, say=lambda text: None):
             spot = np.array([line.index(j) for j in joints])
             for i, n in enumerate(stage.nodes):
                 if n.skin == k and n.mesh is not None:
-                    for c, q in enumerate(stage.meshes[n.mesh][1]): mesh(bodies, free(f"{names[i]}_mesh{c or ''}"), q, (s.path, spot))
+                    for c, q in enumerate(stage.meshes[n.mesh][1]): mesh(bodies, free(f"{names[i]}_mesh{c or ''}"), q, (s.path, spot), next((stage.nodes[u].more["ashen"] for u in line_up(i) if "ashen" in (stage.nodes[u].more or {})), None))
     about = {"defaultPrim": ("token", top.name), "metersPerUnit": ("double", 1.), "upAxis": ("token", "Y")}
-    if len(beats) > 1: about.update(timeCodesPerSecond=("double", float(BEAT)), framesPerSecond=("double", 30.), startTimeCode=("double", 0.), endTimeCode=("double", float(beats[-1])))
+    if len(beats) > 1: about.update(timeCodesPerSecond=("double", float(BEAT)), framesPerSecond=("double", float(BEAT)), startTimeCode=("double", 0.), endTimeCode=("double", float(beats[-1])))
     layer = Layer().bytes([top], about)
     if (len(layer)+sum(len(data) for _, data in files))*1.05 > zipfile.ZIP64_LIMIT: raise ValueError("This is more than the 2 GB a .usdz file can hold. Take a .glb, or ask for fewer triangles")      # past that a zip changes its form, and nothing opens such a .usdz
     with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as z:

@@ -1239,6 +1239,7 @@ class Build:
         self.unit = float(meta.get("metersPerUnit") or .01)
         self.U = TURN.copy() if str(meta.get("upAxis", "Y")).upper() == "Z" else np.eye(3)
         self.swap = [0, 2, 1] if self.U[1, 2] else [0, 1, 2]
+        self.home, self.parts = False, []
         self.blender = str(meta.get("documentation", "")).startswith("Blender v")       # Blender counts light in its own way
         self.rate = composer.root.root.rate
         ranges = [l.meta for l, _ in composer.root.layers]
@@ -1331,8 +1332,8 @@ class Build:
         if prim.path == "/": return self.top
         if prim.path in self.nodes: return self.nodes[prim.path]
         up = prim.up
-        if (prim.type == "Camera" or prim.type in LAMPS and not prim.type.startswith("Dome")) and up.type == "Xform" and len(self.standing(up)) == 1 and not prim.kids and not prim.has("xformOpOrder"):
-            k = self.nodes[prim.path] = self.node(up)                    # a lens or a lamp alone and unmoved is that of the one holding it
+        if (prim.type == "Camera" or prim.type in DRAWN or prim.type in LAMPS and not prim.type.startswith("Dome")) and up.type == "Xform" and not self.standing(prim) and not prim.has("xformOpOrder") and (len(self.standing(up)) == 1 or self.home and "ashen" in self.said(up)):
+            k = self.nodes[prim.path] = self.node(up)                    # a surface, a lens or a lamp alone and unmoved is that of the one holding it
             self.showing(prim, k)
             return k
         times, M, reset = self.local(prim)
@@ -1378,6 +1379,8 @@ class Build:
         todo, seen = [self.root], 0
         while todo:                                                      # first find what only serves as a mould for copies
             prim = todo.pop(); seen += 1
+            if prim.type == "Xform" and len(self.said(prim).get("ashen", "")) > 200 and not self.home:      # a scene of Ashen keeps its own axes, whichever way up the file is
+                self.home = True; self.stage.nodes[self.top].turn = tuple(quaternions(self.U)); self.U, self.swap = np.eye(3), [0, 1, 2]
             if prim.type == "PointInstancer": self.skip.update(prim.to("prototypes"))
             if seen > 500_000: raise Broken("The file holds more things than Ashen can take")
             todo += self.standing(prim)
@@ -1423,6 +1426,8 @@ class Build:
             mesh, names, rest, track = self.geometry(prim, ctx)
             if mesh is None: return
             k = self.node(prim); n = self.stage.nodes[k]
+            if n.mesh is not None and self.home and "ashen" in (n.more or {}) and not names and not n.shapes:
+                n.mesh = self.stage.put(self.stage.meshes[n.mesh][0], [*self.stage.meshes[n.mesh][1], *self.stage.meshes[mesh][1]]); return
             if n.mesh is not None: k = self.stage.add(prim.name, k); n = self.stage.nodes[k]
             n.mesh = mesh
             if names: n.shapes = tuple(rest)
@@ -2222,6 +2227,8 @@ class Build:
             nodes, binds = nodes+[skel["base"]], np.concatenate((binds, np.eye(4)[None]))
         self.stage.skins.append((nodes, binds))
         k = self.stage.add(prim.name, skel["base"], mesh=mesh, skin=len(self.stage.skins)-1)
+        whose = {**self.said(prim.up), **self.said(prim)}.get("ashen_part")
+        if whose: self.parts.append((k, whose))
         if names: self.shape_keys(k, self.find(animation) if animation else None, targets, keys, len(names))
         return True
 
@@ -2377,6 +2384,8 @@ class Build:
         words = {"hidden": "hidden in the file stay out", "proxy": "that are stand-ins for heavier shapes stay out", "guide": "that are guides stay out"}
         for what, n in self.counted.items():
             self.note(f"Things {words[what]}: {n}." if what in words else f"Things of the kind {what} stay out, which Ashen does not draw: {n}.")
+        homes = {(n.more or {}).get("ashen"): i for i, n in enumerate(self.stage.nodes)}
+        for k, whose in self.parts: self.stage.nodes[k].up = homes.get(whose, self.stage.nodes[k].up)      # what hangs on bones lies beside them in a file, and is still of its thing
         if not self.tracks: return
         tracks = [(node, what, ((t-self.t0)/self.rate).astype("f4"), v) for node, what, t, v in self.tracks]
         end = self.end if self.end is not None else self.last
