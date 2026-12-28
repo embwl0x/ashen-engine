@@ -89,7 +89,7 @@ In Python use `s.bring("fox", (-1, 0, 0), do="wave")`.
 | `bow` | Bends forward and comes up again |
 | `walk`, `run` | Steps forward and covers ground. Feet stay where they land. An animal seen from the side goes on all fours. |
 | `hop`, `dance`, `sway` | Moves on the spot. [`bpm` keeps it in time with music](#in-time-with-music). |
-| `skate` | Glides on two legs, pushing off with one foot after the other, at `speed` metres a second. It leans into a `turn`. `speed` 0 stays on the spot, for a floor that moves by itself. |
+| `skate` | Glides on two legs, pushing off with one foot after the other, at `speed` metres a second. It leans into a `turn`. `speed` 0 stays on the spot, for a floor that moves by itself. `arms: "against"` swings each arm against the leg on its side, as in a walk. |
 | `flap`, `fly` | Beats its wings, on the ground or up in the air |
 | `turn` | Turns by `by` degrees, from −1080 to 1080. Positive turns go counterclockwise from above. Ground already walked stays where it was. |
 
