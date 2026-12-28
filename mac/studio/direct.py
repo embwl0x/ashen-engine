@@ -181,13 +181,14 @@ class Stage:
     def light(self, direction=None, power=None, color=None, ambient=None, fog=None, horizon=None, zenith=None,
               clouds=None, stars=None, wind=None, area_position=(0,0,0), area_radius=0, air=0, softness=None,
               *, time=None, sun=None, real=False, haze=None, like=None, bodies=None, layers=None, ground=None,
-              aurora=None, water=None, exposure=None):
+              aurora=None, water=None, exposure=None, panels=None):
         """Try time=17.5 for late sun, sun=(135,12) for azimuth from +X toward +Y and height in degrees, or real=True with direction.
         Start with s.light("storm") or like="moonlit". Change bodies=[dict(sun=(85,16),radius=8,ring=2,power=.1)].
         Each body casts a shadow in Film on a ray tracing Mac. With time, movies gather looks up to four frames each way.
         Add layers=[dict(level=0,height=2,density=.04)], water=10, ground or aurora in linear RGB. See describe sky.
         Sunrise at 6, noon at 12, sunset at 18. Higher peaks see it longer. See about 70 km by day, 200 with haze=0 or 5 with haze=1.
         Try clouds=.4, clouds="cirrus" or clouds=dict(like="cumulus",base=350). See describe cloud.
+        On Linux give shiny things something to mirror: panels=[dict(toward=(-1,-2,1),size=(40,30),power=6)].
         Exposure adapts. Lock with exposure=0 or try exposure="keep it dark". Explicit power, linear color, ambient, fog and sky colors win.
         Wind is XY m/s. Air shows beams, about 1 in a hazy room. Softness is the sun radius in degrees."""
         if not 0 <= air <= 50 or softness is not None and not 0 <= softness <= 20:
@@ -196,14 +197,14 @@ class Stage:
         light = dict(ambient=ambient,fog=fog,horizon=horizon,zenith=zenith,stars=stars,wind=wind,
                      area_position=area_position,area_radius=area_radius,air=air,time=time,sun=sun,real=real,
                      haze=haze,clouds=clouds,direction=direction,color=color,power=power,exposure=exposure,
-                     like=like,bodies=bodies,layers=layers,ground=ground,aurora=aurora,water=water,softness=softness)
+                     like=like,bodies=bodies,layers=layers,ground=ground,aurora=aurora,water=water,softness=softness,panels=panels)
         light = {k:v for k,v in light.items() if v is not None}
         for k in ("color","ground","aurora"):                            # written like any other color
             if isinstance(light.get(k),str): light[k] = Surface(light[k]).linear_rgb()
         for k in ("horizon","zenith"):
             if isinstance(light.get(k),str): light[k] = tuple(int(light[k].lstrip("#")[i:i+2],16)/255 for i in (0,2,4))
         from .schema import LIGHT, validate
-        for key in ("bodies","layers","ground","aurora","water","exposure","clouds"):
+        for key in ("bodies","layers","ground","aurora","water","exposure","clouds","panels"):
             if key in light: validate(light[key],LIGHT[key],"s.light."+key)
         self.sky = light
         self._resolve()
