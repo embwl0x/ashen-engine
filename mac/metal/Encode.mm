@@ -172,10 +172,13 @@ NSString *encode(AVAssetWriter *writer, const char *const *paths, int count, int
                                 &pool.value) != kCVReturnSuccess)
         return @"Could not create a video input pool.";
 
-    for (int first = 0; first < count; first += batchSize) {
+    // Only PNGs decode in parallel. A stream fills one buffer at a time and
+    // the writer retains submitted buffers for as long as it needs them.
+    const int batchCount = render ? 1 : batchSize;
+    for (int first = 0; first < count; first += batchCount) {
         @autoreleasepool {
             Batch batch;
-            const int n = std::min(batchSize, count - first);
+            const int n = std::min(batchCount, count - first);
             for (int j = 0; j < n; ++j) {
                 if (CVPixelBufferPoolCreatePixelBuffer(nullptr, pool.value, &batch.pixels[j]) != kCVReturnSuccess)
                     return @"Could not allocate a video pixel buffer.";

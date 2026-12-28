@@ -29,6 +29,7 @@ def stream(path, draw, frames, fps, width, height, *, hdr, hevc=False):
     @callback
     def get(index):
         nonlocal pixels, error
+        pixels = None  # Native conversion of the previous frame finished before this callback.
         try:
             pixels = next(ready)
             if hdr:

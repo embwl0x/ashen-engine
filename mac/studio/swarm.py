@@ -139,7 +139,14 @@ class Swarm:
             part.balls = self.balls[keep]
         if getattr(self, "ids", None) is not None:
             part.ids = self.ids[keep]
+        elif hasattr(self, "rows"):
+            part.rows = self.rows[keep]
+        elif type(keep) is np.ndarray and keep.ndim == 1 and keep.dtype == bool:
+            part.rows = keep.nonzero()[0].astype(int, copy=False)
+        elif type(keep) is np.ndarray and keep.ndim == 1 and keep.dtype == int and keep.min(initial=0) >= 0:
+            # The first selection already names the original rows. Keep a private snapshot.
+            part.rows = keep.copy()
         else:
-            part.rows = getattr(self, "rows", np.arange(self.count))[keep]      # the place each copy had before any were left out
+            part.rows = np.arange(self.count)[keep]
         part.count = len(part.records)
         return part
