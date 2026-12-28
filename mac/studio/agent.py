@@ -913,6 +913,8 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
             parser.add_argument("--gi-samples", type=int, help="Diffuse rays per shaded pixel, 1 to 64")
         if "exposure" in backend.options:
             parser.add_argument("--exposure", type=float, help="Exposure in stops, -6 to 6")
+        if "lifelike" in backend.options:
+            parser.add_argument("--lifelike", action="store_true", default=None, help=backend.options["lifelike"].get("description"))
     else:
         parser.add_argument("--quality", choices=list(PRESETS), help=OPTIONS["quality"]["description"])
         for key in ("subframes","shutter","aperture","focus","bloom","detail"):

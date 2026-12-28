@@ -129,10 +129,10 @@ def sculpted(mesh):
 class Spread:
     """Lays out the corners of sculptures natively, for their millions of triangles change with every pose. `still` keeps
     four more numbers for each corner. Skin has its place on the body at rest there, so its pores stay on it. Hair has the
-    middle of its strand and half its width, to turn it to the eye."""
+    middle of its strand and half its width, to turn it to the eye. Lifelike corners also bring their openness."""
 
-    def __init__(self, scene, kept):
-        self.kept, self.still = kept, None
+    def __init__(self, scene, kept, lifelike=False):
+        self.kept, self.still, self.lifelike = kept, None, lifelike
         self.living = any(9 <= getattr(item.mesh, "alive", 0) <= 12 for item in scene.objects)
 
     def rows(self, count, wide):
@@ -169,4 +169,12 @@ class Spread:
             still = None if self.still is None else _at(self.still[a:a+size])
             _native().ashen_spread(_at(points), _at(normals), _at(surface), _at(rest), _at(corners), ct.c_int64(size), _at(place[k]), _at(turn[k]),
                                    _at(rows[k % len(rows)]), ct.c_int64(wide), _at(vertices[a:a+size]), still, int(getattr(mesh, "alive", 0)))
+            if self.lifelike and still is not None:
+                # Hair has a free slot in its finish. The others have one beside their place at rest.
+                share = getattr(mesh, "open", (None, None))[1]
+                share = 1. if share is None else share[corners]
+                if getattr(mesh, "alive", 0) == 11:
+                    vertices[a:a+size, 9] = share
+                else:
+                    self.still[a:a+size, 3] = share
         return True

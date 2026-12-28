@@ -144,6 +144,21 @@ For a named subject such as `"focus": "hero"` or `"focus": "auto"`, leave out `-
 
 `--subframes`, `--shutter`, `--aperture`, `--focus`, `--bloom`, `--detail` and `--exposure` work as on the Mac. `--lighting reflections` or `--lighting gi` with `--gi-samples N` choose the screen-space passes directly. On a Mac the same names trace rays. Here they can only use what is on screen. A reflection of something off-screen or hidden behind another object falls back to the sky, and a bounce only comes from visible surfaces. Rough surfaces spread what they show as on the Mac, reading a blurred copy of the image to keep the noise low. Paint mirrors nothing until its material has some `reflection`. A `SURFACE` hook works on the finished color, after lighting. A color it sets outright stays exact, and a tint or glow is applied over the occlusion and reflections. Glass in Film and High bends the picture behind it using the measured depth of the mesh, so use closed shapes with outward normals. The material’s `thickness` controls absorption independently of that depth.
 
+`--lifelike` takes more care over [sculpted people](SCULPTING.md) in any quality. Without it every picture stays as it was.
+
+- **Skin:** sunlight spreads below the surface before it leaves, red the furthest, so shadow edges turn warm and thin places such as ears glow when the sun is behind them. Up close pores and oil break up the shine. The depth of the skin comes from the sun's shadow maps. Lamps and an area light keep the usual skin.
+- **Hair:** a lock takes light away and gives it its color the deeper it lies, and shades itself and the skin under it from the light all around.
+- **Eyes:** they mirror what stands in front of the face, also behind the camera. The lids shade them, and tears stand along the lower one. One picture per frame is drawn for this, from the face nearest to the camera.
+- **Light from all around:** on people it takes the colors of the horizon and the zenith and keeps its strength.
+
+Give it a scene with a [sculpture of a person](SCULPTING.md#use-it-in-a-scene). A `person` is a model and stays as it is.
+
+```sh
+./run.sh agent preview portrait.json --quality high --lifelike
+```
+
+A Mac traces light through skin and into eyes instead, and has no such option.
+
 With raster lighting, `--samples` requests 1, 2 or 4 spatial samples per pixel. The default is 1 for draft or at least 12 subframes, otherwise 4. The driver can round up, for example from 2 to 4 on Mesa llvmpipe. Check `device.samples` in the receipt for the actual count. High and Reflections use one depth and normal per pixel. Increase `--subframes` to smooth edges in those modes.
 
 ## Bridge

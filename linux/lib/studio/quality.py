@@ -31,6 +31,9 @@ OPTIONS["lighting"] = {**choice("raster", "reflections", "gi"), "description":
 OPTIONS["samples"] = {**OPTIONS["samples"], "description":
                       "Raster samples per pixel. The GPU can round up. Screen-space lighting uses one sample "
                       "per pixel and smooths edges across subframes."}
+OPTIONS["lifelike"] = {"type": "boolean", "description":
+                       "Sculpted people in a closer light: sunlight wanders through skin and glows through thin places, hair darkens "
+                       "inside, and the light from all around takes the colors of the sky. Off unless asked for."}
 OPTIONS["gi_samples"] = {**number(1, 64, "integer"), "description": "Bounce rays per pixel and subframe"}
 
 
@@ -61,6 +64,8 @@ def resolve(args, action, size, w, h, frames, fps):
         settings["samples"] = 1  # The screen passes read one depth and normal per pixel.
     if lighting == "gi":
         settings["gi_samples"] = args.get("gi_samples", preset.get("gi_samples", 4))
+    if args.get("lifelike"):
+        settings["lifelike"] = True
     if film:
         settings.update(subframes=subframes, aperture=aperture, focus=args.get("focus"),
                         bloom=args.get("bloom", preset.get("bloom", .06)), detail=args.get("detail", preset.get("detail", .1)))
