@@ -2859,7 +2859,9 @@ inline Arrival coming(float3 p, float3 n, float wrap, float4 dice, constant Core
     for (int i=0; i<int(view.room.x); ++i) {
         float far2; float3 q = lampPoint(view.lamps[i],p,dice.x,dice.y,far2), l = q-p; float d2 = dot(l,l);
         float3 to = l*rsqrt(d2), w = lampLight(view.lamps[i],to,far2);
-        float share = dot(w,float3(.3f,.5f,.2f))*saturate(dot(n,to)+wrap); total += share;
+        float share = dot(w,float3(.3f,.5f,.2f))*saturate(dot(n,to)+wrap);
+        if (share <= 0.f) continue; // while nothing shines yet it would use the draw up and leave all to the last lamp
+        total += share;
         if (d*total <= share) { d = saturate(d*total/max(share,1e-9f)); way = to; light = w; target = q; kept = share; }
         else d = saturate((d*total-share)/max(1e-9f,total-share));
     }
