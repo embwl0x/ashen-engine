@@ -14,6 +14,7 @@ from .clay import smooth_line
 from .crew import hands
 from .sculpt import Figure, norm, pigment, xyz
 from .threads import batches, together
+BARE_ = os.environ.get('BARE_')
 EYES = 156.8                                                              # how high the pupils are
 # Two indexed vertices per point. Leave room for the paths, their derivatives and the packed mesh.
 ROOM = min(2**31-1,os.sysconf("SC_PHYS_PAGES")*os.sysconf("SC_PAGE_SIZE")//1024) if hasattr(os,"sysconf") else 2**31-1
@@ -560,11 +561,30 @@ def comb(w,m,j):
 def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,curl=.25,clump=.55,blunt=0,
          loose=1,wet=0,shaved=None,rows=0,braid=False,bun=None,ponytail=None,locks=(),guides=(),sheets=(),streaks=0,
          count=None,width=None,seed=3,over=("skin",),j=0,trim=None,skin=None,**h):
+    if BARE_ and j==0 and not clay:
+        from . import tress as g_
+        rng = np.random.default_rng(seed); head = g_.Head(mesh[0],mesh[1],o)
+        def rim(q):
+            y,z = q[:,1],q[:,2]; ear = np.where(abs(q[:,0])>4.5,np.hypot(y-1.1-.25*(z+3),(z+2.7)/1.75)-2.05,9)
+            a = np.degrees(np.arctan2(abs(q[:,0]),-y)); e = line(q,h)+1.3*np.exp(-((a-96)/8)**2)
+            return np.minimum(e,1.6*ear)+.35*np.sin(3.1*y+1.7*z)*np.sin(2.3*q[:,0]+z)
+        r,n = scatter(mesh,int(BARE_),rng,lambda v: (rim(v-o)>-.6)&(v[:,2]>o[2]-9)); e = rim(r-o); keep = rng.random(len(r))<smooth_(-.5,1.7,e)**.8; r,n,e = r[keep],n[keep],e[keep]
+        hold = []
+        if bun:
+            B = np.reshape(bun,(-1,4)); hold = [dict(at=b[:3],bun=.8*b[3],who=lambda q,i=i: np.linalg.norm(q[:,None]-(B[:,:3]-o),axis=2).argmin(1)==i) for i,b in enumerate(B)]
+        elif braid: hold = [dict(at=[0,9.6,o[2]-.5],lay="braid",length=length-6,who=lambda q: q[:,2]>-99)]
+        elif ponytail: hold = [dict(at=[0,9.4,o[2]+3.4],length=length,who=lambda q: q[:,2]>-99)]
+        path,wide,u = g_.grow(head,r,n,e,h,rng,clump=min(clump,.9),curl=curl,length=length,volume=volume,blunt=blunt,loose=loose,wet=wet,part=part,sweep=sweep,shaved=shaved or 0,hold=hold,matted=clump>=.95)
+        w0 = .0092*(60000/len(r))**.5; deep = g_.shade(path,w0); lit = np.exp(-deep*.32)[...,None]
+        ink = shades(np.where(rng.random((len(path),1))<h.get("grey",0),[.5,.47,.42],color),len(path),rng,.16,.02)[:,None]*(.22+.78*lit)*(1-.48*wet)
+        f = ribbons(path,w0*wide*rng.uniform(.75,1.25,len(wide)),ink*.95,taper=(1,1,1,.85,.3+.4*blunt)); q = f.positions*100
+        f.surface[:,3] *= np.clip((1.59-f.positions[:,2])/.17,0,1)*(0 if bun else .95); f.surface[:,5] = -11.45-.35*wet
+        f.out = norm(q-o).astype("f4"); f.streak = np.column_stack((10*(path[:,0,0].repeat(2*len(u))),10*q[:,2])).astype("f4"); return f
     rng = np.random.default_rng(seed)
     curl = max(curl,0)
     coil = smooth_(.63,1.27,curl)
     gather = ponytail or ([0,10,157] if braid else None)
-    many = count or round((7600,1260,108,23)[j]*(1+2*smooth_(5,0,length)/(1+j)**2))
+    many = count or round(((30000 if BARE_ else 7600),1260,108,23)[j]*(1+2*smooth_(5,0,length)/(1+j)**2))
     ribs = many
     if not clay: many = max(many,480)                            # the body needs its guides however few locks are drawn
     steps = 48 if guides else 26 if count or clay else (5,4,3,3)[j]+round((length*(.59+curl*.51+braid)+8*bool(bun))/(j+1)**2)
@@ -760,7 +780,8 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
     if streaks: ink *= 1+streaks*(streaked(path[:,0,0:1])-1)
     if body: ink *= dark[pick]
     ink = ink[:,None]*(.31+.56*smooth_(0,.68,u) if clay else .5+.1*smooth_(0,.68,u))*(1-.48*wet)
-    broad = .011*(56000/ribs)**(.82 if j<2 else .68)*h.get("density",1)*h.get("thickness",1)
+    if BARE_ and j==0: body = None
+    broad = .009 if BARE_ and j==0 else .011*(56000/ribs)**(.82 if j<2 else .68)*h.get("density",1)*h.get("thickness",1)
     if clay: broad = min(broad,.075) if width is None else width
     f = ribbons(path,broad*wide*rng.uniform(.68,1.35,len(wide)),ink,taper=(.12 if bun or gather else .52,1,.94,.64,.03+.44*blunt),
                 flat=feel(path)[1] if body and j>1 else None)
