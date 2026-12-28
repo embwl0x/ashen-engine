@@ -7,6 +7,7 @@ from __future__ import annotations
 import numpy as np
 from scipy.ndimage import gaussian_filter, map_coordinates
 from scipy.optimize import least_squares
+from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
 STEPS = 96
@@ -87,7 +88,7 @@ def fit(eye, views, pictures, names, tell=lambda *_: None):
         a0 = np.zeros(7); tries = [np.r_[0, 0, z, 0, 0, e, h] for z in np.linspace(-.9, .3, 9)*k for e in (-.6, 0, .6) for h in (.15*k, .22*k, .29*k, .36*k, .43*k)]; a0 = min(tries, key=lambda a: np.square(lies(a, .18)[:-7]).sum()); a = a0.copy()
         for blur in blurs[1:]: a = least_squares(lies, a, args=(blur,), max_nfev=25, x_scale=np.r_[np.full(6, .1), .03]).x
         g.bar, g.high = bar(a); g.shows = np.mean([np.maximum.reduce([L[key].says(g.hold((g.bar+[0, 0, up])*[1 if L[key].view.turn[1][0] < 0 else -1, 1, 1], g.held[key]), .1, False) for up in (g.high, -g.high)]) for key in far], 0); arm = float(np.mean([L[key].says(g.hold((g.bar+[0, 0, up])*[1 if L[key].view.turn[1][0] < 0 else -1, 1, 1], g.held[key]), .05, False).mean() for key in far for up in (g.high, -g.high)])); tell("arm", round(arm, 2), a.round(2), round(g.high, 2))
-        thin = np.linspace(.3, 1, 15); g.thin = float(thin[int(np.argmax([np.mean([L[key].says(g.hold((g.bar+[0, 0, 1]*(up*np.linspace(1, t, len(g.bar)))[:, None])*[1 if L[key].view.turn[1][0] < 0 else -1, 1, 1], g.held[key]), .05, False).mean() for key in far for up in (g.high, -g.high)])-.05*abs(t-.7) for t in thin]))]); tell("thin", round(g.thin, 2))      # an arm is thinner at the ear
+        thin = np.linspace(.3, 1, 15); g.thin = float(thin[int(np.argmax([np.mean([L[key].says(g.hold((g.bar+[0, 0, 1]*(up*np.linspace(1, t, len(g.bar)))[:, None])*[1 if L[key].view.turn[1][0] < 0 else -1, 1, 1], g.held[key]), .05, False).mean() for key in far for up in (g.high, -g.high)])-.1*abs(t-.5) for t in thin]))]); tell("thin", round(g.thin, 2))      # an arm is thinner at the ear
         beside = [key for key in far if abs(L[key].side) > 75] or far; own = {key: Lines(views[key], pictures[key], g.eye, blurs, .07, True) for key in beside}; up = np.arange(.08, .75, .02)*k; part = slice(1, 15)      # how high it stands above and below that line, each by its own edge, where no hair lies over it yet
         reach = [up[int(np.argmax([np.mean([o[key].says(g.hold((g.bar+[0, 0, way*h])*[1 if L[key].view.turn[1][0] < 0 else -1, 1, 1], g.held[key]), .05, False)[part].mean() for o in (own, L) for key in beside]) for h in up]))] for way in (1, -1)]; tell("high", np.round(reach, 2)); g.bar = g.bar+[0, 0, (reach[0]-reach[1])/2]; g.high = sum(reach)/2
         if edge+arm < .5: return None                                    # the lids and the brow of a bare face draw something like a rim, and nothing like the bar to the ear
@@ -109,17 +110,19 @@ def across(L, g, keys, fine, pictures):
     best = max(((s[i]+s[i+j]-4*off[i+1:i+j].mean(), i, j) for j in d for i in range(len(z)-j)), default=(0, len(z)//2, 8)); low, high = z[best[1]], z[best[1]+best[2]]; return np.array([(low+high)/2, (high-low)/2])
 
 
+def tube(path, up, out, high, thick, closed=False):
+    """A bar with rounded edges along a path: `high` along `up`, `thick` along `out`, both to each side."""
+    a = np.linspace(0, 2*np.pi, 16, endpoint=False); c, s = (np.sign(v)*np.abs(v)**.5 for v in (np.cos(a), np.sin(a))); high, thick = (np.broadcast_to(v, len(path))[:, None, None] for v in (high, thick)); p = path[:, None]+c[None, :, None]*high*up[:, None]+s[None, :, None]*thick*out[:, None]
+    n = np.cos(a)[None, :, None]*up[:, None]/high+np.sin(a)[None, :, None]*out[:, None]/thick; n /= np.linalg.norm(n, axis=2, keepdims=True); m, r = len(path), len(a); i = np.arange(m if closed else m-1)[:, None]*r; j = np.arange(r); A, B = i+j, i+(j+1) % r; C, D = (A+r) % (m*r), (B+r) % (m*r); f = np.concatenate((np.stack((A, C, B), 2), np.stack((B, C, D), 2))).reshape(-1, 3); q = p.reshape(-1, 3); w = n.reshape(-1, 3)
+    if not closed:
+        for at, turn in ((0, -1), (m-1, 1)):
+            way = (path[at]-path[at-turn]); way = way/np.linalg.norm(way); s0 = len(q); q = np.r_[q, p[at], path[at][None]]; w = np.r_[w, np.tile(way, (r+1, 1))]; f = np.r_[f, np.stack((s0+j, s0+(j+1) % r, np.full(r, s0+r)), 1)]
+    v = np.cross(q[f[:, 1]]-q[f[:, 0]], q[f[:, 2]]-q[f[:, 0]]); wrong = np.einsum("ij,ij->i", v, w[f[:, 0]]) < 0; f[wrong] = f[wrong][:, ::-1]; return q, w, f
+
+
 def worn(g, field):
     """The found glasses as solid parts, in centimetres: for each its places, the way they face, its facets."""
     k = g.k; parts = {}; deep = .2*k
-    def tube(path, up, out, high, thick, closed=False):
-        """A bar with rounded edges along a path: `high` along `up`, `thick` along `out`, both to each side."""
-        a = np.linspace(0, 2*np.pi, 16, endpoint=False); c, s = (np.sign(v)*np.abs(v)**.5 for v in (np.cos(a), np.sin(a))); high, thick = (np.broadcast_to(v, len(path))[:, None, None] for v in (high, thick)); p = path[:, None]+c[None, :, None]*high*up[:, None]+s[None, :, None]*thick*out[:, None]
-        n = np.cos(a)[None, :, None]*up[:, None]/high+np.sin(a)[None, :, None]*out[:, None]/thick; n /= np.linalg.norm(n, axis=2, keepdims=True); m, r = len(path), len(a); i = np.arange(m if closed else m-1)[:, None]*r; j = np.arange(r); A, B = i+j, i+(j+1) % r; C, D = (A+r) % (m*r), (B+r) % (m*r); f = np.concatenate((np.stack((A, C, B), 2), np.stack((B, C, D), 2))).reshape(-1, 3); q = p.reshape(-1, 3); w = n.reshape(-1, 3)
-        if not closed:
-            for at, turn in ((0, -1), (m-1, 1)):
-                way = (path[at]-path[at-turn]); way = way/np.linalg.norm(way); s0 = len(q); q = np.r_[q, p[at], path[at][None]]; w = np.r_[w, np.tile(way, (r+1, 1))]; f = np.r_[f, np.stack((s0+j, s0+(j+1) % r, np.full(r, s0+r)), 1)]
-        v = np.cross(q[f[:, 1]]-q[f[:, 0]], q[f[:, 2]]-q[f[:, 0]]); wrong = np.einsum("ij,ij->i", v, w[f[:, 0]]) < 0; f[wrong] = f[wrong][:, ::-1]; return q, w, f
     inner, outer = g.ring(g.inner), g.ring(g.outer); mid, half = (inner+outer)/2, np.linalg.norm(outer-inner, axis=1)/2; up = (outer-inner)/np.maximum(2*half[:, None], 1e-6); along = np.roll(mid, -1, 0)-np.roll(mid, 1, 0); out = np.cross(along, up); out /= np.linalg.norm(out, axis=1, keepdims=True); out *= np.sign(out[:, 1:2]); mid = mid+out*deep*.6
     parts["rim"] = tube(mid, up, out, half, deep, True)
     z, h = g.bridge; m = mid[(np.abs(mid[:, 2]-z) < 1.2*h) & (mid[:, 0] < g.at[0])]; m = m if len(m) else mid[[np.argmin(mid[:, 0])]]; end = m.mean(0)+[.1*k, 0, 0]; x = np.linspace(0, 1, 13)[:, None]; path = np.c_[end[0]*x, end[1]+0*x, z+.1*k*(1-x*x)+0*x]; 
@@ -128,15 +131,60 @@ def worn(g, field):
     corner = g.bar[0]+[g.out, 0, 0]; from_ = mid[np.argmin(np.linalg.norm((mid-corner)*[.3, 0, 1], axis=1)+9*(mid[:, 0] < g.at[0]))]; end = corner+[-.12*k, 0, 0]; x = np.linspace(0, 1, 13)[:, None]; path = from_+(end-from_)*x+[0, .12*k, 0]*x*x      # the rim widens into it: its top runs on from the rim's own, its foot curves down into the rim
     edge = g.ring(g.outer)[:STEPS//4+1]; over = edge[np.argsort(edge[:, 0])]; line = end[2]+1.15*g.high; top = np.minimum(line+.5*(1-x[:, 0])*g.high, np.maximum(line, np.interp(path[:, 0], over[:, 0], over[:, 2])-.02*k)); foot = end[2]-(1.15+1.6*(1-x[:, 0])**2)*g.high; path[:, 2] = (top+foot)/2
     way = np.gradient(path*[1, 1, 0], axis=0); way /= np.linalg.norm(way, axis=1, keepdims=True); o = np.tile([0., 1, 0], (13, 1)); o -= way*(o*way).sum(1, keepdims=True); parts["hinge"] = tube(path, np.tile([0., 0, 1], (13, 1)), o, (top-foot)/2, deep*1.1)
-    line = np.linspace(0, 1, 48)[:, None]; bar = g.bar[0]+(g.bar[-1]-g.bar[0])*line+[g.out-.1*k, 0, 0]; back = np.array([0, 3.0, -2.6])*k; t = np.linspace(0, 1, 14)[1:, None]; hook = bar[-1]+back*np.c_[0*t, 1.25*t-.25*t*t, t*t]; path = np.r_[bar, hook]; high = np.r_[np.linspace(g.high, g.thin*g.high, len(bar)), np.linspace(g.thin, .8*g.thin, len(hook))*g.high]
+    line = np.linspace(0, 1, 48)[:, None]; bar = g.bar[0]+(g.bar[-1]-g.bar[0])*line+[g.out-.1*k, 0, 0]; path = np.r_[bar, tail(bar[-1], 5.9*k)]; hook = path[len(bar):]; high = np.r_[np.linspace(g.high, g.thin*g.high, len(bar)), g.high*(g.thin+(max(.62, g.thin)-g.thin)*np.linspace(0, 1, len(hook)))]
     def laid(s):
         """The arm on one side: it lies against the head and not in it, and behind the ear it goes in to the head."""
         p = path.copy(); m = len(bar); x = np.linspace(0, 1, m); free = np.r_[np.clip((x-.25)/.45, 0, 1)**2, np.ones(len(hook))]; under = 1-np.interp(x, np.linspace(0, 1, len(g.shows)), gaussian_filter(np.clip((g.shows-.05)/.3, 0, 1), 2, mode="nearest")); clear = np.r_[.05-.4*under*np.clip((x-.15)/.15, 0, 1), np.full(len(hook), .05)]*k      # hair lies over it where no picture shows it
         for _ in range(40): d = field(p*[s, 1, 1]); push = np.clip(clear-d, 0, .25*k)*(np.abs(p[:, 0]) < 12*k); push = np.where(d < -1.1*k, 0, push)-free*np.clip(d-clear, 0, .2*k); p[:, 0] += np.convolve(np.pad(push, 3, mode="edge"), np.ones(7)/7, "valid")
         p[:, 0] = np.where(np.arange(len(p)) < 8, p[:, 0], gaussian_filter(p[:, 0], 3, mode="nearest"))
-        way = np.gradient(p, axis=0); way /= np.linalg.norm(way, axis=1, keepdims=True); o = np.tile([1., 0, 0], (len(p), 1)); o -= way*(o*way).sum(1, keepdims=True); o /= np.linalg.norm(o, axis=1, keepdims=True); return p, tube(p, np.cross(way, o), o, high, .1*k)
+        return p, temple(p, high, .1*k)
     both = {s: laid(s) for s in (1, -1)}; g.path = {s: v[0] for s, v in both.items()}; g.tall = high; parts["arm"] = both[1][1]; parts["arm across"] = both[-1][1]
     return parts
+
+
+def temple(p, high, thick):
+    """An arm as a solid bar along its path, its broad side to the head and its end round."""
+    left = np.linalg.norm(np.diff(p, axis=0), axis=1)[::-1].cumsum()[::-1]; left = np.r_[left, 0]; high = high*np.sqrt(np.clip(1-np.clip(1-left/np.maximum(high, 1e-6), 0, .95)**2, 0, 1))
+    way = np.gradient(p, axis=0); way /= np.linalg.norm(way, axis=1, keepdims=True); o = np.tile([1., 0, 0], (len(p), 1)); o -= way*(o*way).sum(1, keepdims=True); o /= np.linalg.norm(o, axis=1, keepdims=True); return tube(p, np.cross(way, o), o, high, thick)
+
+
+def tail(end, ear):
+    """Where an arm goes on behind an ear of that height: down along it, ever steeper."""
+    t = 1-(1-np.linspace(0, 1, 14)[1:, None])**1.7; return end+ear*np.array([0, .46, -.51])*np.c_[0*t, 1.2*t-.2*t*t, .35*t+.65*t*t]
+
+
+def rested(path, high, k, skin, ears, side, bar=48, give=.8):
+    """An arm as it lies on the finished head, and what gives way to it. It bends down just behind the top of the ear. It is stiff, so it runs like a band pulled tight from its hinge to its end: straight wherever nothing holds it off. Hair is soft and lets itself be pressed down as far as `give`, so no arm winds round it.
+    It goes in behind the ear, whose upper part leans out to make room. Returns the path, the skin, and the ears."""
+    p = path*[side, 1, 1]; q = skin*[side, 1, 1]; thick = .1*k; mine = [i for i, e in enumerate(ears) if np.median(e[:, 0])*side > 0]; ear = ears[mine[0]]*[side, 1, 1] if mine else None
+    if ear is not None:
+        tall = np.ptp(ear[:, 2]); top = np.median(ear[ear[:, 2] > ear[:, 2].max()-.03*tall, 1]); end = p[0]+(p[bar-1]-p[0])*(top+.1*tall-p[0, 1])/(p[bar-1, 1]-p[0, 1]); p = np.r_[p[0]+(end-p[0])*np.linspace(0, 1, bar)[:, None], tail(end, tall)]
+    near = np.flatnonzero((q[:, 0] > .5*p[:, 0].min()) & (q[:, 1] > p[0, 1]-k) & (q[:, 1] < p[:, 1].max()+k) & (q[:, 2] > p[:, 2].min()-2*k) & (q[:, 2] < p[:, 2].max()+2*k)); v = q[near]; tree = cKDTree(v[:, 1:])
+    m = len(p); s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p[:, 1:], axis=0), axis=1))]; over = np.array([np.quantile(v[i, 0], .95) if len(i := tree.query_ball_point(a[1:], max(h, .15*k))) else -9. for a, h in zip(p, high)]); soft = np.r_[np.full(bar, give), np.linspace(give, .22, m-bar)]*k; least = np.maximum(over-soft, 0)+thick; least[0] = p[0, 0]
+    x = np.interp(s, s[(h := hull(s, least))], least[h]); x += (gaussian_filter(x, 2.5, mode="nearest")-x)*np.clip(s/(1.5*k), 0, 1); p[:, 0] = x
+    # what lies under it is pressed in, with soft walls to both sides
+    d, i = cKDTree(p[:, 1:]).query(v[:, 1:], 2); w = d[:, 1]/np.maximum(d.sum(1), 1e-9); on = lambda a: a[i[:, 0]]*w+a[i[:, 1]]*(1-w); gap = np.maximum(d[:, 0]-1.15*on(high), 0); after = np.maximum(v[:, 1]-p[-1, 1], p[0, 1]-v[:, 1]); top = on(x)-thick-.03*k+gap**2/(gap+.4*k)*1.6+np.maximum(after, 0)*2; e = .12*k; much = v[:, 0]-top; down = np.where(much > -e, np.where(much < e, (much+e)**2/(4*e), much), 0); q[near, 0] -= down*(1-np.clip(d[:, 0]/k-1, 0, 1)**2*(3-2*np.clip(d[:, 0]/k-1, 0, 1)))
+    if ear is not None:                                                  # it leans out as one, by as much as its most crowded place needs, and its lobe stays where it is
+        d, i = cKDTree(p[:, 1:]).query(ear[:, 1:]); m = (d < high[i]) & (ear[:, 1] > np.quantile(ear[:, 1], .35)); lean = np.clip(np.quantile((x[i]+thick+.05*k-ear[:, 0])[m], .9), 0, .6*k) if m.any() else 0.; z = np.clip((ear[:, 2]-ear[:, 2].min())/tall, 0, 1); ear[:, 0] += lean*np.clip(z/.85, 0, 1); ears = [ear*[side, 1, 1] if j == mine[0] else e for j, e in enumerate(ears)]
+    return p*[side, 1, 1], q*[side, 1, 1], ears
+
+
+def crossed(line, r, path, high, k, side):
+    """A lock that crosses an arm hangs over it. It is moved out as one there, and little by little back to where it was."""
+    p, a = path*[side, 1, 1], line*[side, 1, 1]
+    if np.median(a[:, 0]) < .3*p[:, 0].min(): return line
+    d, i = cKDTree(p[:, 1:]).query(a[:, 1:]); j = int(np.argmin(d))
+    if d[j] > .3*k: return line
+    over = p[i[j], 0]+.14*k+r[j]-a[j, 0]; way = np.r_[0, np.cumsum(np.linalg.norm(np.diff(a, axis=0), axis=1))]; a[:, 0] += max(over, 0)*np.exp(-((way-way[j])/(1.1*k))**2); return a*[side, 1, 1]
+
+
+def hull(s, x):
+    """The points a band touches that is pulled tight over x along s."""
+    out = []
+    for i in range(len(s)):
+        while len(out) > 1 and (x[out[-1]]-x[out[-2]])*(s[i]-s[out[-2]]) <= (x[i]-x[out[-2]])*(s[out[-1]]-s[out[-2]]): out.pop()
+        out.append(i)
+    return np.array(out)
 
 
 def drawn(g, view, q, name):

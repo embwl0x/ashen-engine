@@ -1837,7 +1837,9 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
         put = [tuple(np.concatenate((a, a[twice])) for a in one) for one in put]; mine = put[order.index(k)]; them = them[0], np.r_[them[1], mine[1][len(p):]], np.r_[them[2], mine[2][len(p):]]; over_ = np.concatenate((them[0], them[0][twice])); them = over_, *them[1:]; m = np.r_[m, np.ones(len(twice), bool)]
         p, n, piece, inner, arms, limb, sleeve = (np.concatenate((a, a[twice])) for a in (p, n, piece, inner, arms, limb, sleeve)); real = [np.concatenate((a, a[twice])) for a in real]; put[order.index(k)] = tuple(np.where(m[:, None] if a.ndim > 1 else m, b+[q.start, 0] if a.ndim > 1 else b, a).astype("f4") for a, b in zip(mine, them))
     some = [k for k in order if k in flatly and (pictures[k].close or not heads)]; some = list(dict.fromkeys(min(some, key=lambda k: abs(turned(side_now(views[k])-a))) for a in (0, 90, 180, -90)))      # loose hair as the four that show it best have it, in the same order every time
-    tell("laid"); hair = [l for q in together(lambda k: strands(field, *real, views[k], pictures[k], fringe, found["face"], others=[(views[o], pictures[o]) for o in order if o in flatly and pictures[o].close == pictures[k].close], ears=[] if leaves is None else [v for v, *_ in leaves[0]], found=hits), some) for l in q or ()]; many = len(hair); hair = paired(hair, field); tell("strands", many, "locks drawn, as", len(hair)); hair = [(0, *tufted(hair))] if hair else []
+    tell("laid"); hair = [l for q in together(lambda k: strands(field, *real, views[k], pictures[k], fringe, found["face"], others=[(views[o], pictures[o]) for o in order if o in flatly and pictures[o].close == pictures[k].close], ears=[] if leaves is None else [v for v, *_ in leaves[0]], found=hits), some) for l in q or ()]; many = len(hair); hair = paired(hair, field)
+    if glasses is not None: real = [a.copy() for a in real]; glasses, leaves = put_on(glasses, leaves, real, f, hair)
+    tell("strands", many, "locks drawn, as", len(hair)); hair = [(0, *tufted(hair))] if hair else []
     size = np.array([[sheet[k].wide, sheet[k].tall] for k in order], float); total = len(p)+sum(len(q[1]) for q in hair)+(0 if glasses is None else len(glasses[0]))+(0 if leaves is None else sum(len(q[0]) for q in leaves[0])); seen = np.zeros((total, len(order)), SEEN); code = lambda u, j: np.clip((u/size[j]+.5)/2*65535+.5, 0, 65534)
     light = lambda c: np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4).astype("f4"); full = together(lambda k: grown(sheet[k].rgb, sheet[k].mask > .5, 1.6), order); even = together(lambda j: evened(light(full[j]), sheet[order[j]].away, np.exp(views[order[j]].v[3])) if pictures[order[j]].over is None else np.ones((STEPS, 3), "f4"), range(len(order)))      # what was drawn over has even light already
     def shade(j, u): k = order[j]; q = [u[:, 1]-.5, u[:, 0]-.5]; deep = -map_coordinates(sheet[k].away, q, order=1, mode="nearest")/np.exp(views[k].v[3]); return np.stack([map_coordinates(lit[j][..., a], q, order=1, mode="nearest")*np.interp(deep, np.arange(STEPS)*.2+.1, even[j][:, a]) for a in range(3)], 1).astype("f4")
@@ -2003,7 +2005,28 @@ def glazed(field, eye, marks, views, pictures, tell):
     together(clean, pictures); P, N, F, C, at = [], [], [], [], 0
     for name, (p, n, f) in parts.items():
         for s in {"arm": (1,), "arm across": (-1,)}.get(name, (1, -1)): P.append(p*[s, 1, 1]); N.append(n*[s, 1, 1]); F.append(f[:, ::s]+at); C.append(tones[name]); at += len(p)
-    return tuple(np.concatenate(a) for a in (P, N, F, C))
+    return *(np.concatenate(a) for a in (P, N, F, C)), g
+
+
+def rooted(lock, skin, side, path):
+    """A lock that begins right below an arm hangs from the hair above it, so it is followed up to there over the arm, along the head and a little forward as hair is combed."""
+    a = lock.line; p = path[np.argmin(np.abs(path[:, 1]-a[0, 1]))]; rise = p[2]+2.2-a[0, 2]
+    if a[0, 0]*side < 0 or abs(a[0, 0]-p[0]) > 2 or abs(p[1]-a[0, 1]) > .5 or p[2] < path[0, 2]-1 or a[0, 1] > path[np.argmax(path[:, 2]), 1] or not -.6 < p[2]-a[0, 2] < 5 or a[-1, 2] > a[0, 2]-2: return a, lock.r
+    up = np.arange(rise, .1, -.25); y = a[0, 1]-1.6*(up/4.5)**1.5; near = skin[(skin[:, 0]*side > 0) & (np.abs(skin[:, 1]-a[0, 1]) < 3) & (skin[:, 2] > a[0, 2]-1) & (skin[:, 2] < p[2]+4)]; x = np.array([(near[(np.abs(near[:, 1]-v) < .35) & (np.abs(near[:, 2]-a[0, 2]-u) < .35), 0]*side).max(initial=a[0, 0]*side-.5) for u, v in zip(up, y)])
+    x = gaussian_filter1d(x, 2, mode="nearest")+.06-.35*(1-smooth(0, 1.2, up[0]-up)); a = np.r_[np.c_[x*side, y, a[0, 2]+up], a]; r = np.r_[np.linspace(.7, 1, len(up))*lock.r[:6].max(), np.maximum(lock.r, lock.r[:6].max()*(1-smooth(0, .3, np.linspace(0, 1, len(lock.r)))))]
+    for _ in range(10): a[1:-1] = .5*a[1:-1]+.25*(a[:-2]+a[2:])
+    return a, r
+
+
+def put_on(glasses, leaves, real, f, hair):
+    """The arms of the glasses laid on the head as it is now. What gives way to them is changed where it is: the skin, the ears and the locks that hang over them."""
+    P, N, F, C, g = glasses; P, N = P.copy(), N.copy(); each = 16*len(g.tall)+34; at = len(P)-2*each; q = real[0].astype(float); ears = [] if leaves is None else [e[0].astype(float) for e in leaves[0]]
+    for s in (1, -1):
+        path, q, ears = spectacles.rested(g.path[s]*[s, 1, 1], g.tall, g.k, q, ears, s); v, w, _ = spectacles.temple(path*[s, 1, 1], g.tall, .1*g.k); P[at:at+each], N[at:at+each] = v*[s, 1, 1], w*[s, 1, 1]; at += each
+        for lock in hair: lock.line, lock.r = rooted(lock, q, s, path); lock.line = spectacles.crossed(lock.line, lock.r, path, g.tall, g.k, s)
+    moved = np.abs(q-real[0]).max(1) > .004; some = f[moved[f].any(1)]; turn = np.cross(q[some[:, 1]]-q[some[:, 0]], q[some[:, 2]]-q[some[:, 0]]); n = np.zeros((len(q), 3)); [np.add.at(n, some[:, j], turn) for j in range(3)]; long = np.linalg.norm(n, axis=1); m = moved & (long > 1e-9); real[0][:] = q; real[1][m] = n[m]/long[m, None]
+    if leaves is not None: leaves = [(e.astype(old[0].dtype), *old[1:]) for e, old in zip(ears, leaves[0])], *leaves[1:]
+    return (P, N, F, C), leaves
 
 
 def jointed(pictures, views):
