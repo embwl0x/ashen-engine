@@ -10,7 +10,7 @@ import resource
 from stat import S_ISDIR
 import sys
 import tempfile
-from time import monotonic, process_time
+from time import monotonic, process_time, sleep
 
 TRIAL = os.environ.get("ASHEN_CREW")         # "4+4,8" tries how work would be spread with 4 fast and 4 slow cores and 8 GB
 
@@ -86,7 +86,7 @@ def spare():
     is ever swapped, and less what helpers were promised and do not hold yet. Every process of Ashen goes by this, again and
     again. When there is less than nothing it lets go of what it keeps, and when that is not enough, of its helpers.
     The promises are read first. What a helper takes in between then counts twice for a moment, and never not at all."""
-    owed = sum(max(0, most-weight(process)) for process, most in told("core") if most)
+    owed = sum(max(0, most-weight(process)) for what in ("core", "film") for process, most in told(what) if most)
     whole, free = memory()
     return free-whole//10-owed
 
@@ -179,6 +179,42 @@ def seat(most=0):
     os.close(file)
 
 
+FILM = 5 << 30                               # what the process that asked for a large film comes to hold, without its helpers
+
+
+@contextmanager
+def film(waits):
+    """A place for a whole film. The first one always begins, and has every core and the chip. Another begins as soon as there is
+    room for a large one beside those that are being drawn, or when they are done. Until then it is in line with all others
+    that this user asked for, whichever Ashen they come from. Together they would take as long, and more memory than there is.
+    `waits` is told when that begins and how long it took. Gives a call for when the film has shown what it holds."""
+    import fcntl
+    door = place = began = None
+    said = False
+
+    def wait():
+        nonlocal began, said
+        began = began or monotonic()
+        if not said and monotonic()-began > 1: said = True; waits(None)          # not for somebody who only looks for his own place
+        sleep(.2)
+    try:
+        with suppress(OSError): door = os.open(lies("door", 0), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        while door is not None:                                  # one at a time looks for room, or two would find the same
+            try: fcntl.flock(door, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError: wait()
+            else: break
+        while any(True for _ in told("film")) and spare() < FILM: wait()
+        place = next((file for k in range(99) if (file := taken(k, "film")) is not None), None)
+        if place is not None: promise(place, os.getpid(), FILM)
+        if door is not None: os.close(door)
+        door = None
+        if said: waits(monotonic()-began)
+        yield lambda: place is not None and promise(place, os.getpid(), 0)
+    finally:
+        for file in (door, place):
+            if file is not None: os.close(file)
+
+
 @contextmanager
 def held(most):
     """Cores that no helper has now, at most so many of them, for as long as this goes on. Gives how many there are."""
@@ -208,7 +244,7 @@ class Machine:
 
     def __enter__(self):
         self.began, self.cpu, self.spans, self.helpers = monotonic(), process_time(), [], 0
-        self.frame_helpers = 0
+        self.frame_helpers = self.late = 0
         self.accounts.append(self)
         return self
 
@@ -223,6 +259,11 @@ class Machine:
             one.spans.extend(spans)
 
     @classmethod
+    def waited(cls, seconds):
+        """Seconds in line behind other films. They say nothing about how well the cores were used."""
+        for one in cls.accounts: one.began, one.late = one.began+seconds, one.late+seconds
+
+    @classmethod
     def most(cls, helpers, frames=False):
         for one in cls.accounts:
             one.helpers = max(one.helpers, helpers)
@@ -232,4 +273,5 @@ class Machine:
         """How many cores were at work on average, the most helpers at once, and the part of the time the chip had work."""
         wall = monotonic()-self.began
         out = {"cores": round((process_time()-self.cpu)/wall, 1), "helpers": self.helpers, "frame_helpers": self.frame_helpers}
+        if self.late: out["waited"] = round(self.late, 1)
         return {**out, "chip": round(union(self.spans, self.began)/wall, 2)} if self.spans else out

@@ -26,7 +26,7 @@ from time import monotonic, process_time
 
 from ready import loading
 from . import once as files
-from .machine import Machine, cores, memory, promise, ran, seat, seats, spare, union, weight
+from .machine import Machine, cores, film, memory, promise, ran, seat, seats, spare, union, weight
 from .once import once                        # for whoever takes both from here
 from .table import DONE, FAILED, SLICE, Table
 from .wire import hear, pack, say, words
@@ -76,6 +76,11 @@ class Work:
     def second(self, item):
         """Where in the film this item belongs."""
         return item
+
+    def waits(self, seconds):
+        """A film has to wait for others to be done, or None to say that this begins, and then how long it was."""
+        if seconds is None: print("Another film is being drawn, and there is not enough free memory for both. This one waits and then begins by itself.", file=sys.stderr, flush=True)
+        else: print(f"It begins now, after {seconds:.0f} s.", file=sys.stderr, flush=True)
 
     def chip(self):
         """When the graphics chip worked for this since the last call, as pairs of seconds."""
@@ -855,8 +860,28 @@ def hands():
 
 
 def flow(work, items):
-    """The same one by one, for results too large to hold all of them."""
-    job = Job(work, list(items), flowing=True)
+    """The same one by one, for results too large to hold all of them. A whole film first gets its place among others."""
+    items = list(items)
+    whole = isinstance(work, Work) and work.sequence and not inside and not getattr(current, "film", False)       # what a film draws for itself never waits for it
+    if not whole:
+        yield from flowing(work, items)
+        return
+
+    def waits(seconds):
+        if seconds is None: dismiss()                            # nobody needs its helpers before that
+        else: Machine.waited(seconds)
+        work.waits(seconds)
+    with film(waits) as shown:
+        current.film = True
+        try:
+            for k, one in enumerate(flowing(work, items)):
+                if not k: shown()
+                yield one
+        finally: current.film = False
+
+
+def flowing(work, items):
+    job = Job(work, items, flowing=True)
     try:
         for k in range(len(job.items)): yield job.result(k)
     finally:

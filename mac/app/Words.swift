@@ -35,6 +35,7 @@ enum Words {
         var lines: [String] = []
         for film in films {
             switch film.doing {
+            case "waiting": lines.append("\(film.title) waits for another film")
             case "joining": lines.append("Putting \(film.title) together")
             case "watching": lines.append("Watching \(film.title) through")
             case "making copies": lines.append("Making copies of \(film.title) to share")

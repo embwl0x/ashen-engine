@@ -253,7 +253,7 @@ For [custom Metal](#custom-metal), work out in Python what is the same for the w
 
 ### Several renders at once
 
-A single draw can use all free cores. Ashen shares work within a shot and across jobs. On Mac, draws take turns on the GPU. Each job needs its own memory. A Python shot must give the same result for each `t` even when frames arrive out of order. Avoid counters and other changing globals.
+A single draw can use all free cores. Ashen shares work within a shot and across jobs. On Mac, draws take turns on the GPU. You can ask for several films at once. Another one begins as soon as there is free memory for it beside the others. Until then it waits its turn and says so, in `waited` of the receipt too. Previews and boards never wait. A Python shot must give the same result for each `t` even when frames arrive out of order. Avoid counters and other changing globals.
 
 In a receipt, `machine.cores` gives average CPU cores used, `helpers` the peak helper count across all stages, and `frame_helpers` the peak assigned to the frame queue alongside the main process. When available, `chip` is the fraction of time the GPU had work.
 
