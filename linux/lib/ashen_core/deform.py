@@ -165,6 +165,9 @@ class Spread:
             if fresh.value:
                 self.kept["sent"] = False
             copies, each = index.reshape(count, each), rows.value
+            if self.used+count*each > 3*LIMIT:      # flatten refuses this scene. Do not lay out the copies first
+                self.used += count*each
+                return count*each
             first = first[:each].copy()
             order = corners[first]
             for k in range(1, count):

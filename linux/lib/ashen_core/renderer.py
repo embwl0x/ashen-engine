@@ -705,8 +705,8 @@ class Renderer:
         self._custom = not builtin(*(stage for name in ("caster", "surface", *(SCREEN if self._screen else ())) for stage in programs[name]))
         self._reuse_sun = self._batch_paint = not self._custom
         # Corners that share a row share gl_VertexID too. A hook that counts corners gets a row for each.
-        counted = lambda parts: sum(parts.get(part, "").count(name) for part in self._parts for name in ("gl_VertexID", "vTriangle"))
-        self._share = not self._custom or counted(self._parts) <= counted(default)
+        counting = lambda parts: {line.strip() for text in parts.values() for line in text.splitlines() if "gl_VertexID" in line or "vTriangle" in line}
+        self._share = not self._custom or counting(self._parts) <= counting(default)
         if self._screen and not self._custom:
             defines["ASHEN_COMPACT_HOOKS"] = True
         scene_dtype = "f2" if self._linear else "f1"

@@ -255,7 +255,7 @@ class Drawing(Sculpted):
         np.testing.assert_array_equal(first, changed)
 
     def test_the_limit_counts_rows(self):
-        from ashen_core import Renderer
+        from ashen_core import Renderer, deform         # deform takes the limit as it is when it is first read
         from studio import flatten
         stage = self.stage()
         for item in stage.scene.objects:            # nothing here can be drawn in fewer points
@@ -267,6 +267,15 @@ class Drawing(Sculpted):
             renderer._share = False
             with self.assertRaisesRegex(ValueError, f"This scene has {corners//3:,} triangles"):
                 renderer.render(stage.scene, stage.view)
+
+    def test_a_crowd_that_is_refused_takes_no_memory(self):
+        from ashen_core.deform import Spread, filled
+        from studio.swarm import Swarm
+        one = self.stage().scene.objects[0]
+        many = Swarm.of(one, np.stack([np.eye(3)]*4000), np.zeros((4000, 3)))
+        fill = Spread(SimpleNamespace(objects=[many]), {}, share=True)
+        self.assertGreater(fill.room(many, filled(many)), 3*8_000_000)
+        self.assertFalse(fill.index[filled(one):].any())
 
     def test_a_hook_that_counts_corners_gets_them_all(self):
         from ashen_core import Renderer
