@@ -69,7 +69,7 @@ constant float coreGlow = 2.4f; // how many centimetres in from an outline its l
 struct CoreSeen {            // where a vertex lies on one picture
     packed_ushort2 at;       // -.5 to 1.5 of its width and height
     uchar seen, share;       // how much of the light there is its own, and how much of its coat is this picture
-    packed_char4 own;        // -127 where it wears its own colour, how much it lies in a hollow, how solid a thin cloth is, 0 for all that is no such cloth, and how strong the light along an outline is there, 32 for twice as much. On its second picture how its light goes with the side it is seen from: once and twice round, 127 for e times as much
+    packed_char4 own;        // -127 where it wears its own colour, how much it lies in a hollow, how solid a thin cloth is, 0 for all that is no such cloth and -1 for the hem of a veil over open lips, whose `at` is the vertex it hangs down to, and how strong the light along an outline is there, 32 for twice as much. On its second picture how its light goes with the side it is seen from: once and twice round, 127 for e times as much
 };
 #if ASHEN_WORN
 #define CoreWornPicture texture2d<float>
@@ -1297,7 +1297,7 @@ inline CoreWornAt coreWornAt(const device CoreObject &o, uint facet, float3 wher
     for (int c=0; c<3; ++c) if (char4(mine[c]->own).x == -127) own += where[c]; // where no picture ever saw it, a hand, or a lock of loose hair
     out.own = own > .5f;
     for (int c=0; c<3; ++c) out.hollow += where[c]*max(0.f,float(char4(mine[c]->own).y))/127.f;
-    for (int c=0; c<3; ++c) out.sheer += where[c]*float(char4(mine[c]->own).z)/127.f;
+    for (int c=0; c<3; ++c) out.sheer += where[c]*max(0.f,float(char4(mine[c]->own).z))/127.f;
     for (int c=0; c<3; ++c) out.glow += where[c]*exp2(float(char4(mine[c]->own).w)/32.f);
     const float raised = wear.middle[1].w, up = floor(raised+1e-3f);
     if (raised > 0.f) for (int c=0; c<3; ++c) { // skin that a raised arm pulls out of the armpit
@@ -6085,13 +6085,22 @@ inline float3 filmFinish(float3 c, constant CoreView &view, texture2d<float,acce
 }
 #endif
 
-// The same figure without its thin cloth, which hides nothing.
-vertex float4 coreUncovered(uint i [[vertex_id]], uint id [[instance_id]], const device CoreObject *objects [[buffer(0)]], constant CoreView &view [[buffer(1)]]) {
-    const device CoreObject &o = objects[id];
-    if (o.wear && char4(o.wear->seen[i*uint(o.wear->kind.z)].own).z > 0) return float4(NAN);
+// A figure for its outline. Open lips are closed by a veil, or light would run along them as if there were nothing behind.
+inline float4 coreStanding(const device CoreObject &o, uint i, constant CoreView &view) {
+    if (o.wear) {
+        const device CoreSeen &seen = o.wear->seen[i*uint(o.wear->kind.z)];
+        if (char4(seen.own).z < 0) i = uint(ushort2(seen.at).x)|uint(ushort2(seen.at).y)<<16;
+    }
     const float s = coreMoment(o,view); float3 at = corePoint(o,i);
     if (s > 0.f) at = mix(at,corePoint(*o.later,i),s);
     const float4 clip = view.camera*float4(at,1.f); return view.room.w>0 ? clip : coreProject(clip);
+}
+vertex float4 coreCovered(uint i [[vertex_id]], uint id [[instance_id]], const device CoreObject *objects [[buffer(0)]], constant CoreView &view [[buffer(1)]]) { return coreStanding(objects[id],i,view); }
+
+// The same figure without its thin cloth, which hides nothing.
+vertex float4 coreUncovered(uint i [[vertex_id]], uint id [[instance_id]], const device CoreObject *objects [[buffer(0)]], constant CoreView &view [[buffer(1)]]) {
+    const device CoreObject &o = objects[id];
+    return o.wear && char4(o.wear->seen[i*uint(o.wear->kind.z)].own).z > 0 ? float4(NAN) : coreStanding(o,i,view);
 }
 
 // How far every dot of a figure lies from its outline, in metres. First the outline of all of it, then that of a part with more of it well behind.
@@ -6100,20 +6109,13 @@ struct CoreEdges {
     depth2d<float,access::read> depth;
     constant CoreView &view;
     float2 size;
-    float away, back;                          // how far the dot is from the eye, and how much farther counts as behind
+    float away, back;                          // how far the dot is from the eye, and how much farther is well behind
     int2 from;
 
     bool none(float z) const { return view.room.w>0 ? z <= 0.f : z >= 1.f; }    // by day what is far is nought
     float3 point(float2 at, float z) const {
         const float4 p = view.inverseCamera*float4(at/size*float2(2.f,-2.f)+float2(-1.f,1.f),view.room.w>0 ? z : z*2.f-1.f,1.f);
         return p.xyz/p.w;
-    }
-    // How much of an edge it is, by how far what shows past it lies behind: a jaw close before a neck is one too, only a fainter one.
-    float much(float2 step) const {
-        const int2 q = int2(floor(float2(from)+.5f+step));
-        if (any(q < 0) || any(q >= int2(size))) return 0.f;
-        const float z = depth.read(uint2(q));
-        return none(z) ? 1.f : smoothstep(1.f,2.4f,(distance(point(float2(q)+.5f,z),view.eyeAndPlane.xyz)-away)/back);
     }
     bool over(float2 step, bool part) const {
         const int2 q = int2(floor(float2(from)+.5f+step));
@@ -6125,15 +6127,15 @@ struct CoreEdges {
 };
 
 inline float2 coreReached(depth2d<float,access::read> depth, constant CoreView &view, float reach, uint2 at) {
-    CoreEdges e = {depth,view,float2(depth.get_width(),depth.get_height()),0.f,.35f*reach,int2(at)};
+    CoreEdges e = {depth,view,float2(depth.get_width(),depth.get_height()),0.f,.85f*reach,int2(at)};
     const float far = depth.read(at);
     if (e.none(far)) return float2(0.f);
     const float2 mid = float2(at)+.5f; const float3 here = e.point(mid,far);
     e.away = distance(here,view.eyeAndPlane.xyz);
     const float dot_ = max(length(e.point(mid+float2(1.f,0.f),far)-here),1e-7f), wide = reach/dot_; // metres in a dot, and dots to look
     float2 best = reach;
-    for (int k=0; k<24; ++k) {
-        const float a = 6.2831853f*float(k)/24.f; const float2 way = float2(cos(a),sin(a));
+    for (int k=0; k<48; ++k) {
+        const float a = 6.2831853f*float(k)/48.f; const float2 way = float2(cos(a),sin(a));
         for (int part=0; part<2; ++part) {
             float in = 0.f; const float most = min(wide,best[part]/dot_);
             for (int j=1; j<=12; ++j) {
@@ -6141,8 +6143,7 @@ inline float2 coreReached(depth2d<float,access::read> depth, constant CoreView &
                 if (!e.over(way*r,part)) { in = r; continue; }
                 float out = r;
                 for (int s=0; s<4; ++s) { const float half_ = .5f*(in+out); if (e.over(way*half_,part)) out = half_; else in = half_; }
-                const float far_ = .5f*(in+out)*dot_;
-                best[part] = min(best[part],part ? far_+reach*(1.f-max(e.much(way*(out+.5f)),e.much(way*(out+.12f*wide)))) : far_); break;
+                best[part] = min(best[part],.5f*(in+out)*dot_); break;
             }
         }
     }

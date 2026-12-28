@@ -1967,7 +1967,7 @@ struct CoreRenderer {
             outline = texture(MTLPixelFormatRGBA16Float, width, height, 1, false, MTLTextureUsageShaderWrite);
             outlineDepth = texture(depthFormat, width, height);
             outlining = kernel(@"coreOutline");
-            standing = pipeline(@"coreGeometry", nil, MTLPixelFormatInvalid, 1);
+            standing = pipeline(@"coreCovered", nil, MTLPixelFormatInvalid, 1);
             uncovered = pipeline(@"coreUncovered", nil, MTLPixelFormatInvalid, 1);
         }
         if (sheer && !underDepth) underDepth = texture(depthFormat, width, height);

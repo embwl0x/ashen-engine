@@ -2013,7 +2013,7 @@ def rooted(lock, skin, side, path):
     a = lock.line; p = path[np.argmin(np.abs(path[:, 1]-a[0, 1]))]; rise = p[2]+2.2-a[0, 2]
     if a[0, 0]*side < 0 or abs(a[0, 0]-p[0]) > 2 or abs(p[1]-a[0, 1]) > .5 or p[2] < path[0, 2]-1 or a[0, 1] > path[np.argmax(path[:, 2]), 1] or not -.6 < p[2]-a[0, 2] < 5 or a[-1, 2] > a[0, 2]-2: return a, lock.r
     up = np.arange(rise, .1, -.25); y = a[0, 1]-1.6*(up/4.5)**1.5; near = skin[(skin[:, 0]*side > 0) & (np.abs(skin[:, 1]-a[0, 1]) < 3) & (skin[:, 2] > a[0, 2]-1) & (skin[:, 2] < p[2]+4)]; x = np.array([(near[(np.abs(near[:, 1]-v) < .35) & (np.abs(near[:, 2]-a[0, 2]-u) < .35), 0]*side).max(initial=a[0, 0]*side-.5) for u, v in zip(up, y)])
-    x = gaussian_filter1d(x, 2, mode="nearest")+.06-.35*(1-smooth(0, 1.2, up[0]-up)); a = np.r_[np.c_[x*side, y, a[0, 2]+up], a]; r = np.r_[np.linspace(.7, 1, len(up))*lock.r[:6].max(), np.maximum(lock.r, lock.r[:6].max()*(1-smooth(0, .3, np.linspace(0, 1, len(lock.r)))))]
+    x = gaussian_filter1d(x, 2, mode="nearest")+.06-.6*(1-smooth(0, 1.6, up[0]-up)); a = np.r_[np.c_[x*side, y, a[0, 2]+up], a]; r = np.r_[(.12+.88*smooth(0, .8, np.linspace(0, 1, len(up))))*lock.r[:6].max(), np.maximum(lock.r, lock.r[:6].max()*(1-smooth(0, .3, np.linspace(0, 1, len(lock.r)))))]
     for _ in range(10): a[1:-1] = .5*a[1:-1]+.25*(a[:-2]+a[2:])
     return a, r
 
@@ -2219,6 +2219,8 @@ class Around(Skeleton):
         else: (R, T), late, air = self.standing(t, do, pose, life, heading), None, None
         broad = {}; acts, turns = self.face(face, t, self.limbs, lambda l: (lambda i: R[self.start[self.up[i]]+self.grown[i]].T @ R[self.start[i]])(self.named[l.name])) if face else ((), {})
         if turns: R, T = self.faced(R, T, turns)
+        for l in self.limbs if self.face else ():                      # a lid that shuts is round, however it came to shut
+            if l.name in self.face.lids: i = self.named[l.name]; q = R[self.start[self.up[i]]+self.grown[i]].T @ R[self.start[i]]; shut = np.degrees(np.arctan2(q[2, 1], q[1, 1]))/l.goes; acts = [*acts, (*self.face.lids[l.name], float(min(shut, 1)))] if shut > .002 else acts
         if self.rest.join is not None:                                 # an arm that goes up takes its shoulder with it
             T = np.array(T); C = R[self.start[self.order[0]+1]-1]
             for l in self.limbs:
