@@ -425,6 +425,7 @@ class Foreman(threading.Thread):
             h = Helper() if fresh else helper()
             self.packed = self.packed or self.parcel()
             h.take(core, self.packed, self.job.path, kind)
+            h.size = size
             if core is not None: promise(core, h.process.pid, size)
             self.crew.append(h)
             self.table.workers = 1+len(self.crew)-self.away
@@ -444,7 +445,7 @@ class Foreman(threading.Thread):
         except BaseException:
             if core is not None: os.close(core)
             raise
-        return self.add(core, old.holds, fresh=True)
+        return self.add(core, max(old.holds, old.size), fresh=True)          # it has all of that still to take
 
     def send(self, h, word, run):
         try: say(h.link, word, run)
