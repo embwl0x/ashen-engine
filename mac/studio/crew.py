@@ -342,7 +342,8 @@ class Foreman(threading.Thread):
         self.job, self.table, self.packed = job, job.table, None
         self.crew, self.most, self.looked, self.over = [], cores()-1, 0., False
         self.failures, self.wrong, self.away = {}, None, False
-        self.recheck = 0.
+        self.recheck, self.short = 0., False                     # when to look at the memory again, and whether there was too little
+        self.size = 0                                            # the most that a helper of this job has held
         self.longest = 0.                                        # seconds between two words of a helper, at most, so far
         self.since, self.rates, self.pause = None, [], 1         # see weigh
 
@@ -392,9 +393,11 @@ class Foreman(threading.Thread):
 
     def hire(self):
         """One more helper, if its share in what is left is more than its start costs, and as long as there is memory for as
-        much as the others hold. Until one of them has shown that, it is what whoever asked holds, who does the same. When
-        memory gets short, and letting go of what was kept has not helped, there is one helper less, and soon another."""
+        much as any of them has held. Until one of them has shown that, it is what whoever asked holds, who does the same. When
+        memory gets short, and letting go of what was kept has not helped, there is one helper less, and soon another. The next
+        one comes when there is room for all that such a one takes, not for what it has when it begins."""
         n, shown = len(self.crew), [h.holds for h in self.crew if h.shown]
+        self.size = max(self.size, *shown, 0)
         lists = sum(int(name.split("-")[-1]) for name in files.posted())/1000/(n+1)
         worth = self.job.wants_help(lists)
         # A renderer can grow by gigabytes between opening a shot and returning
@@ -406,12 +409,14 @@ class Foreman(threading.Thread):
         if not worth and (not n or monotonic()-self.looked < .1): return
         self.looked = monotonic()
         if monotonic() < self.recheck: return
-        if (idle or n and self.crew[-1].seat is not None) and spare() < -memory()[0]//20:       # rather one less than a machine that swaps
+        if (idle or n and self.crew[-1].seat is not None) and spare() < 0:         # rather one less than a machine that swaps
             self.recheck = monotonic()+max(1., self.job.pace())
-            if idle: idle.pop().end()
+            if not self.short: self.short = True                 # everybody lets go of what he keeps first
+            elif idle: idle.pop().end()
             else: self.part(self.crew[-1])
             return
-        size = max(shown, default=0) or weight()
+        self.short = False
+        size = self.size or weight()
         has = weight(idle[-1].process.pid) if idle else 0        # one that is still warm holds some of that already
         if n >= self.most or not worth or (core := seat(max(1, size-has))) is None: return
         try: self.add(core, size)
