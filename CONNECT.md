@@ -18,6 +18,7 @@ Only what somebody changed comes back. `changed` says it in words, such as `crat
 - `left_behind` says what could not go along, and `notes` what could not come back. Read both.
 - Keep the custom properties when you save elsewhere, called extras in glTF. Ashen knows its things by them, and by their names where they are lost. In Blender’s glTF export tick Include > Custom Properties, Cameras and Punctual Lights.
 - `--sound TAKE` sends sound along as a `.wav` beside the file. The sky goes beside it as an `.hdr`.
+- A Python shot leaves with `./run.sh agent export takes/idea.py`, with everything it draws, its cuts and its light. It goes one way, as its calls are a program. For changes both ways use a JSON scene.
 - A scene from elsewhere takes the same way. A file with cameras, lamps or many things becomes a scene of its own. `--kind scene` asks for that, and `--kind model` makes one thing of it.
 
 ## Kinds of files
@@ -64,9 +65,10 @@ The first makes a folder, `takes/links/NAME`, and says how to open it on the oth
 
 - Change the scene from here with `./run.sh agent link NAME --set '{"objects":{"crate":{"position":[1,0,0]}}}'`. It takes effect at once on every side.
 - `--wait 60` answers as soon as somebody changes something, with what it was. Stop the `--live` command to end the link.
-- Any number of programs can share one link. When two change the same place of the same thing, the last one counts.
+- Any number of programs can share one link. When two change the same place of the same thing, the last one counts. What one takes away stays away.
+- If Ashen cannot take a change, it says why in the other program and in its answer. Nothing there is lost. Put it right, and it goes over.
 - The scene as it stands is always in `takes/links/NAME/scene.json`. Render that.
 
 ## What stays in Ashen
 
-Light inside skin, the shine of hair, your own Metal shaders, sparks, smoke and dust, reflections and global light as Ashen draws them. Other programs light the same things in their own way, so their picture is close and not the same. On Linux, surfaces Ashen draws by rule, such as bricks, bark and windows, leave in plain colors. On a Mac they leave as pictures.
+Light inside skin, the shine of hair, your own Metal shaders, sparks, smoke, dust, fog and weather, reflections and global light as Ashen draws them. Water, cloth and other fine motion leaves as some of its moments, each melting into the next. Other programs light the same things in their own way, so their picture is close and not the same. On Linux, surfaces Ashen draws by rule, such as bricks, bark and windows, leave in plain colors. On a Mac they leave as pictures.
