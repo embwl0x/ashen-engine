@@ -350,7 +350,7 @@ def planted(shot, reel):
         if i < len(names): o.known_as = names[i]
         else: o.known_as = getattr(o, "known_as", None) or getattr(o, "owner", None) or f"growth{i}"
         if hasattr(o, "records") and not hasattr(o, "nearest"): o.nearest = distance(o.records[:, 3:12:4], reel.lens.eye)
-        if hasattr(o, "view"): del o.view
+        if hasattr(o, "view"): o.view = {}
     scene.settled = near = Everywhere(view); scene.plant_eyes = tuple(map(tuple, reel.lens.eye)); seen(scene, near, 16/9, 1080); out = []
     for o in scene.objects:
         known = str(getattr(o, "known_as", None) or getattr(o, "owner", None) or "")
@@ -425,6 +425,7 @@ class Drawn:
         """`names` says what the materials of some things are called."""
         self.names = names or {}; self.out, self.shot, self.stage, self.clip = out, shot, out.stage, clip; self.reel = R = Reel(shot, skip); scene, _ = shot.frame(0.); self.flat = Flat(getattr(shot, "source", None), scene); self.dress = Dress(self.stage, self.flat, R.lens); self.bones, self.looks, self.under = {}, {}, {}
         self.f = R.times.astype("f4"); views = R.views; self.eyes = np.array([v.eye for v in views], float); full = Lens(views); self.axes, self.focal = full.axes, full.focal; self.parts()
+        self.jointed()
         for own, o in planted(shot, R): self.under.setdefault(own, []).append(o)
 
     def size(self, k, at, reach):
@@ -462,18 +463,26 @@ class Drawn:
                 k = [j for j in range(T) if key in got[j]]; w = [j for j in whole if key in full[j]]; part.seen = (np.array(k), np.stack([got[j][key][0] for j in k]), some[part.form[0]], np.array(w), np.stack([full[j][key][1][0] for j in w]), full[part.at][key][1] if part.at in w else full[w[0]][key][1])
 
     # what bends
-    def bend(self, part):
-        """Bones for a thing that bends: which hold each point and how much, the points at rest, and every turn and place over time."""
-        near = max(part.tall/1500, .6/max(part.size, 1e-6)/max(np.linalg.norm(part.W[0, :, 2]), 1e-9))
-        if part.soft:
-            k, few, some, w, full, (p, n) = part.seen; steps = np.unique(np.linspace(0, len(k)-1, min(len(k), 48)).astype(int)); R, T, error = fitted(p[some].astype(float), few[steps].astype(float), near, BONES); j, s = held(p[some].astype(float), few[steps].astype(float), R, T); full_ = np.zeros((R.shape[1], len(some))); np.add.at(full_, (j.ravel(), np.arange(len(some)).repeat(j.shape[1])), s.ravel())
-            Rw, Tw = follow(p[some].astype(float), few.astype(float), full_, R, T, steps); at = np.searchsorted(k, w); own, much = held(p.astype(float), full.astype(float), Rw[at], Tw[at]); return p, n, own, much, Rw[np.clip(np.searchsorted(k, np.arange(len(self.f))), 0, len(k)-1)], Tw[np.clip(np.searchsorted(k, np.arange(len(self.f))), 0, len(k)-1)]
-        form = part.form
-        if (form, part.piece) not in self.bones:
-            m = part.o.mesh; P = m.positions.reshape(-1, m.stride, 3).astype(float); some = np.random.default_rng(1).permutation(m.stride)[:1500]; steps = np.linspace(0, len(P)-1, min(len(P), 40)).astype(int); R, T, error = fitted(P[0][some], P[steps][:, some], near, BONES); j, s = held(P[0][some], P[steps][:, some], R, T); full_ = np.zeros((R.shape[1], len(some))); np.add.at(full_, (j.ravel(), np.arange(len(some)).repeat(j.shape[1])), s.ravel())
-            Rw, Tw = follow(P[0][some], P[:, some], full_, R, T, steps); own, much = held(P[0], P[steps], Rw[steps], Tw[steps]); self.bones[form, part.piece] = P[0].astype("f4"), m.normals[:m.stride], own, much, Rw, Tw
-        p, n, own, much, R, T = self.bones[form, part.piece]; m = part.o.mesh; i = np.clip(np.searchsorted(part.k, np.arange(len(self.f))), 0, len(part.k)-1); a, b, u = part.loops[i].T; a, b = (a/m.stride).astype(int) % len(R), (b/m.stride).astype(int) % len(R); u = u[:, None, None]; Q = R[a]*(1-u[..., None])+R[b]*u[..., None]; x, _, y = np.linalg.svd(Q); return p, n, own, much, x @ y, T[a]*(1-u)+T[b]*u
+    def walks(self, q):
+        """Whether this copy bends so near that it needs bones."""
+        return bool((q.soft or q.form[1]) and q.size*q.tall > LEGS)
 
+    def jointed(self):
+        """Bones for everything that bends. Copies that share their movement share them."""
+        jobs = {}
+        for q in sorted((q for some in self.things.values() for q in some if q.o is not None and self.walks(q)), key=lambda q: -q.size):
+            key = (q.series, q.id, q.piece) if q.soft else (q.form, q.piece)
+            if key in jobs: continue
+            near = max(q.tall/1500, .6/max(q.size, 1e-6))/max(np.linalg.norm(q.W[0, :, 2]), 1e-9)
+            if q.soft: k, few, some, w, full, (p, _) = q.seen; jobs[key] = p, some, near, few, np.searchsorted(k, w), full
+            else: m = q.o.mesh; P = np.asarray(m.positions).reshape(-1, m.stride, 3); some = np.random.default_rng(1).permutation(m.stride)[:1500]; at = np.linspace(0, len(P)-1, min(len(P), 40)).astype(int); jobs[key] = P[0], some, near, P[:, some], at, P[at]
+        self.bones = dict(zip(jobs, each(boned, list(jobs.values()))))
+
+    def bend(self, q):
+        """The points of a thing at rest, which bones hold each of them and how much, and every turn and place of those over the scene."""
+        if q.soft: own, much, R, T, _ = self.bones[q.series, q.id, q.piece]; k, *_, (p, n) = q.seen; i = np.clip(np.searchsorted(k, np.arange(len(self.f))), 0, len(k)-1); return p, n, own, much, R[i], T[i]
+        own, much, R, T, _ = self.bones[q.form, q.piece]; m = q.o.mesh; i = np.clip(np.searchsorted(q.k, np.arange(len(self.f))), 0, len(q.k)-1); a, b, u = q.loops[i].T; a, b = (a/m.stride).astype(int) % len(R), (b/m.stride).astype(int) % len(R); u = u[:, None, None]
+        x, _, y = np.linalg.svd(R[a]*(1-u[..., None])+R[b]*u[..., None]); return m.positions[:m.stride], m.normals[:m.stride], own, much, x @ y, T[a]*(1-u)+T[b]*u
 
     # laying it out
     def surface(self, part, group):
@@ -518,7 +527,7 @@ class Drawn:
         far = float(max((np.abs(q.W[:, :, 3]).max() for q in parts), default=1))
         for q in parts: q.L = back[q.k] @ square(q.W); q.still = len(q.k) == len(self.f) and np.abs(q.L-q.L[0]).max(0)[:, :3].max() < 1e-4 and np.abs(q.L-q.L[0])[:, :, 3].max() < 2e-6*far+1e-5
         for group in self.groups(parts):
-            legs = [q for q in group if (q.soft or q.form[1]) and q.size*q.tall/max(np.linalg.norm(q.W[0, :, 2]), 1e-9)*np.linalg.norm(q.W[0, :, 2]) > LEGS]; rest = [q for q in group if not any(q is k for k in legs)]
+            legs = [q for q in group if self.walks(q)]; rest = [q for q in group if not self.walks(q)]
             made = self.surface(group[0], group); whole += sum(len(q[2]) for q in made)*len(group)
             for q in legs: self.walk(key, node, q, made)
             still = [q for q in rest if q.still]; moving = [q for q in rest if not q.still]
@@ -579,6 +588,12 @@ class Drawn:
             if len(i) == 1: fixed += [self.piece(m, L[0]) for m in made]
             else: self.many(key, node, [self.piece(m) for m in made], L)
         return whole
+
+
+def boned(job):
+    """Bones for one thing that bends: its points at rest, some of them at every moment, and all of them at a few."""
+    p, some, near, few, at, full = job; few, some, whole = few.astype(float), p[some].astype(float), p.astype(float); steps = np.unique(np.linspace(0, len(few)-1, min(len(few), 48)).astype(int)); R, T, error = fitted(some, few[steps], near, BONES); own, much = held(some, few[steps], R, T)
+    share = np.zeros((R.shape[1], len(some))); np.add.at(share, (own.ravel(), np.arange(len(some)).repeat(own.shape[1])), much.ravel()); R, T = follow(some, few, share, R, T, steps); own, much = held(whole, full.astype(float), R[at], T[at]); return own, much, R, T, error
 
 
 def follow(p, y, share, R, T, steps):
