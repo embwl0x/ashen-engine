@@ -193,6 +193,25 @@ class LinuxCloth(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "skin"):
             sheet.step(1, 1/60, skin=body[:-1])
 
+    def test_a_fast_board_lifts_a_still_sheet(self):
+        half = np.array([.15, .15, .01])
+        board = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)])*half
+        skin = np.array([[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1],
+                         [2, 3, 7], [2, 7, 6], [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3]])
+        points, quads = cloth.sheet(.5, .5, 26, 26)
+        points = points[:, [0, 2, 1]]+[0, .25, .5]
+        links, give = cloth.weave(points, quads)
+        middle = (abs(points[:, :2]) < .1).all(1)
+        for speed in (8, 12):
+            for start in range(8):                                # where in a step they meet
+                sheet = cloth.Cloth(points, links, faces=cloth.triangles(quads), give=give, weight=1e-4, skin=skin, away=.005)
+                for i in range(6):
+                    at = np.array([0, 0, .4+(i-start/8)*speed/60])
+                    pose = sheet.step(i/60, 1/60, skin=board+at)
+                    inside = (abs(pose-at) < half-.0005).all(1)
+                    self.assertEqual(inside.sum(), 0, (speed, start, i))
+                self.assertGreater(pose[middle, 2].min(), at[2], (speed, start))
+
     def test_a_crease_of_the_skin_pushes_out(self):
         # A particle between two walls that meet at 40 degrees sinks until both hold it.
         a = np.radians(20)

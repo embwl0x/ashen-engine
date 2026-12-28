@@ -309,6 +309,9 @@ public:
             skinTree.fit(skins);
             // How fast the skin itself moves, corner by corner.
             const auto speed = [&](size_t i) { return V{c.skinTo[3*i]-c.skinFrom[3*i], c.skinTo[3*i+1]-c.skinFrom[3*i+1], c.skinTo[3*i+2]-c.skinFrom[3*i+2]}/seconds; };
+            // The skin may come to a particle that hangs still.
+            float quick = 0;
+            for (size_t i = 0; i < c.skinPoints; ++i) quick = std::max(quick, simd_length(speed(i)-drift));
             gather(particles, rests, [&](size_t i, std::vector<Rest> &out) {
                 if (freedom[i] <= 0) return;
                 struct Near { float d; uint32_t f; V s, off; };
@@ -330,7 +333,7 @@ public:
                     });
                 };
                 // Once it is known how deep a particle lies, only what it can reach by the next search matters.
-                const float reach = std::min(DEPTH, std::max(0.f, -deep[i])+c.away+simd_length(v[i]-drift)*ahead*1.5f+.003f);
+                const float reach = std::min(DEPTH, std::max(0.f, -deep[i]))+c.away+(simd_length(v[i]-drift)+quick)*ahead*1.5f+.003f;
                 deep[i] = 0;
                 look(reach);
                 if (best.d > reach) return;
