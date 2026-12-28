@@ -113,7 +113,7 @@ def bent(mesh):
     if len(bind) != len(points) or bind.dtype.itemsize != 32 or bones.shape[1:] != (18, 4) or bind["bone"].max(initial=0) >= len(bones):
         raise ValueError("Every vertex needs a place on the bones")
     out = copy(rest)
-    out.positions, out.normals, out.still = np.empty_like(points), np.empty_like(points), points
+    out.positions, out.normals, out.still = np.empty_like(points), np.empty_like(points), getattr(rest, "still", points)
     flows = getattr(rest, "alive", 0) == 11             # hair has no faces, only a way it runs
     _native().ashen_bend(_at(points), _at(normals), _at(bind), ct.c_int64(len(points)), _at(bones), ct.c_int64(len(bones)),
                          None if flows else _at(corners), ct.c_int64(len(corners)//3), _at(out.positions), _at(out.normals))

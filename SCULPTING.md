@@ -168,6 +168,27 @@ For a region without a named place, push what is already there. A push takes hol
 
 `move` is in centimetres, `turn` in degrees and `grow` is one number or three. `null` takes a push away.
 
+### Give it other shapes
+
+`shapes` are forms a finished sculpture can take, such as a smile or a round mouth. A scene blends them over time, on top of its bones. Each has the words from above, measured from the finished sculpture.
+
+```bash
+./run.sh agent sculpt sam --set '{"shapes": {"smile": {"shift": {"left mouth corner": [0.3, 0, 0.3]},
+  "push": {"cheek": {"at": [4, -7, 152], "size": 1.5, "soft": 2, "move": [0, -0.2, 0.3], "mirror": true}},
+  "tint": {"cheek": {"at": [4, -8, 152], "size": 1.5, "soft": 2, "color": "#c0584a", "strength": 0.3, "mirror": true}}}}}'
+```
+
+```json
+"objects": {"sam": {"shape": "sculpture", "sculpture": "sam", "material": "plain", "shapes": {"smile": 0.5}}},
+"tracks": {"objects.sam.shapes.smile": [[0, 0], [0.6, 1]]}
+```
+
+- Shapes add up, each by its amount from -2 to 2. Code takes them as `s.sculpt("sam", shapes={"smile": 0.5})`.
+- `tint` colours an egg of skin. `strength` is how much of `color` it takes.
+- `moves` brings many places at once, for a shape measured somewhere else: `{"smile": {"moves": "/path/smile.npz"}}`. The file holds `at` and `move`, a row `[x, y, z]` in centimetres for each place. It can hold `colour` with three factors for each, `reach` in centimetres, 1 unless given, and `side`: 1 for places that only move what is above the mouth, 2 for below it and 0 for both. The same names work as lists in place of the path.
+- Brows, lashes, beards and clothes go along. Eyes, teeth, the tongue and the hair of the head stay. A shape moves the skin smoothly, so let [`face`](#let-it-speak) open the mouth and close the eyes.
+- Files made with `agent export` hold the sculpture without its shapes.
+
 ## Start with anything else
 
 Send the big shapes first. This is a cup.

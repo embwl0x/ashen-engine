@@ -333,6 +333,116 @@ class Drawing(Sculpted):
         self.assertGreater(self.shoot(stage, source=source)[0].std(), 5)
 
 
+class Forms(Sculpted):
+    """Shapes a sculpture was given, blended under its bones."""
+    PUSH = {"at": [0, -2, 6], "size": 1.5, "soft": 1.5, "move": [0, -1, 0]}
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        from studio.sculpture import build
+        cls.plain = cls.made
+        cls.made = build({**STALK, "shapes": {
+            "bump": {"push": {"bump": cls.PUSH}},
+            "flush": {"tint": {"spot": {"at": [0, -2, 6], "size": 1, "color": "#ff0000", "strength": .5}}},
+            "both": {"moves": {"at": [[0, -2, 6], [0, -2, 7]], "move": [[0, -1, 0], [0, -1, 0]], "colour": [[.5, 1, 1]]*2, "reach": 2}}}})
+
+    def points(self, shapes, part="skin", **how):
+        return self.made.at(.4, shapes=shapes, **how)[0][part].rest
+
+    def test_without_an_amount_nothing_changes(self):
+        for shapes in (None, {}, {"bump": 0}):
+            for part, mesh in self.made.at(.4, shapes=shapes)[0].items():
+                self.assertIs(mesh.rest, self.made.meshes[part])
+        with self.assertRaisesRegex(ValueError, "No shape called grin. Here: bump, flush, both"):
+            self.made.at(0, shapes={"grin": 1})
+        with self.assertRaisesRegex(ValueError, "has none"):
+            self.plain.at(0, shapes={"bump": 1})
+
+    def test_amounts_scale_and_add_up(self):
+        rest = self.made.meshes["skin"].positions
+        whole, half = (self.points({"bump": k}).positions-rest for k in (1, .5))
+        self.assertAlmostEqual(whole[:, 1].min(), -.01, 4)       # a centimetre towards the front
+        self.assertLess(np.abs(whole[:, [0, 2]]).max(), 1e-6)
+        np.testing.assert_allclose(half, whole/2, atol=1e-6)
+        far = np.abs(rest-np.array([0, -.02, .06+self.made.lift/100])).max(1) > .035
+        self.assertEqual(np.abs(whole[far]).max(), 0)
+        two = self.points({"bump": .5, "both": 1}).positions-rest
+        np.testing.assert_allclose(two, half+self.points({"both": 1}).positions-rest, atol=1e-6)
+
+    def test_what_faces_a_way_turns_along(self):
+        from studio.shapes import facing
+        mesh = self.points({"bump": 1})
+        moved = np.linalg.norm(mesh.positions-self.made.meshes["skin"].positions, axis=1) > 1e-3
+        close = (mesh.normals*facing(mesh.positions.astype(float), np.asarray(mesh.corners))).sum(1)[moved]
+        self.assertGreater(np.quantile(close, .02), .97)
+        np.testing.assert_allclose(np.linalg.norm(mesh.normals[moved], axis=1), 1, atol=1e-5)
+
+    def test_colours_change_where_they_should(self):
+        base = self.made.meshes["skin"]
+        near = np.linalg.norm(base.positions-[0, -.02, .06+self.made.lift/100], axis=1).argmin()
+        was = base.surface[near, :3]
+        for name, wanted in (("flush", (was+[1, 0, 0])/2), ("both", was*[.5, 1, 1])):
+            look = self.points({name: 1}).surface
+            np.testing.assert_allclose(look[near, :3], wanted, atol=.02)
+            np.testing.assert_array_equal(look[:, 3:], base.surface[:, 3:])
+        self.assertIs(self.points({"bump": 1}).surface, base.surface)
+
+    def test_eyes_stay_and_what_grows_goes_along(self):
+        parts = self.made.at(.4, shapes={"bump": 1})[0]
+        self.assertIs(parts["ball"].rest, self.made.meshes["ball"])
+        self.assertGreater(np.abs(parts["fur"].rest.positions-self.made.meshes["fur"].positions).max(), .005)
+
+    def test_bones_bend_what_shapes_made(self):
+        from ashen_core.deform import bent
+        plain, shaped = (bent(self.made.at(0, pose=BENT, life=0, shapes=k)[0]["skin"]) for k in (None, {"bump": 1}))
+        step = np.linalg.norm(shaped.positions-plain.positions, axis=1)
+        self.assertAlmostEqual(step.max(), .01, 3)
+        np.testing.assert_array_equal(shaped.still, plain.still)     # pores stay where they are on the skin
+        few = self.made.at(0, pose=BENT, life=0, shapes={"bump": 1})[0]["skin"].seen(.002)
+        self.assertLess(len(few.rest.positions), len(plain.positions))
+        self.assertGreater(np.abs(few.rest.positions-few.rest.base.positions).max(), .009)
+
+    def test_a_scene_blends_them_over_time(self):
+        from studio.schema import Problem
+        from studio.scene import Shot
+        from studio.sculpture import scene
+        said = scene("stalk", self.made, 0, duration=2)
+        said["objects"]["stalk"]["shapes"] = {"both": 0}
+        said["tracks"] = {"objects.stalk.shapes.bump": [[0, 0], [1, 1]]}
+        shot, base = Shot(said, {"stalk": self.made}), self.made.meshes["skin"]
+        deep = [max(np.abs(o.mesh.rest.positions-base.positions).max() for o in shot.frame(t)[0].objects if len(o.mesh.corners) == len(base.corners)) for t in (0, 1)]
+        self.assertAlmostEqual(deep[0], 0, 6)
+        self.assertAlmostEqual(deep[1], .01, 4)
+        said["tracks"] = {"objects.stalk.shapes.grin": [[0, 0], [1, 1]]}
+        with self.assertRaisesRegex(Problem, "No shape called grin"):
+            Shot(said, {"stalk": self.made})
+
+    def test_lips_part(self):
+        from studio.shapes import Moves, upper
+        mouth = SimpleNamespace(at=np.zeros(3), turn=np.eye(3), size=2., middle=lambda u: 0*u)
+        places = np.array([[x, 0, z] for x in (-1., 0, 1) for z in (-.1, .1)])
+        moves = Moves({"at": np.concatenate((places, places)), "move": [[0, 0, 1]]*6+[[0, 0, -1]]*6, "side": [1]*6+[2]*6, "reach": 3})
+        lips = np.array([[0, 0, .05], [0, 0, -.05]])
+        np.testing.assert_allclose(moves(lips, upper(mouth, lips))[0], [[0, 0, 1], [0, 0, -1]], atol=1e-6)
+        cheek = np.column_stack((np.full(60, 3.5), np.zeros(60), np.linspace(-.6, .6, 60)))      # past the corner nothing tears
+        self.assertLess(np.abs(np.diff(moves(cheek, upper(mouth, cheek))[0][:, 2])).max(), .06)
+
+    def test_moves_come_from_a_file(self):
+        from studio.schema import Problem
+        from studio.sculpture import merge
+        with tempfile.TemporaryDirectory() as home:
+            file = Path(home)/"smile.npz"
+            np.savez(file, at=np.zeros((4, 3)), move=np.ones((4, 3)))
+            doc, _ = merge(STALK, {"shapes": {"smile": {"moves": str(file)}}})
+            self.assertEqual(doc["shapes"], {"smile": {"moves": str(file.resolve())}})
+            self.assertNotIn("shapes", merge(doc, {"shapes": {"smile": None}})[0])
+            np.savez(file, at=np.zeros((4, 3)), move=np.ones((3, 3)))
+            for wrong in ({"moves": str(file)}, {"moves": str(file)+"x"}, {"stretch": {}}, {"tint": {"a": {"at": [0, 0, 0]}}}, {"shift": {"chin": [0, 1]}}, 3):
+                with self.subTest(wrong), self.assertRaises(Problem):
+                    merge(STALK, {"shapes": {"smile": wrong}})
+
+
 class Hairs(unittest.TestCase):
     def test_width_and_count_are_apart(self):
         from studio import hair as strands

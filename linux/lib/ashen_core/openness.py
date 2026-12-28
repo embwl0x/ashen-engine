@@ -105,12 +105,15 @@ def opened(scene):
         rest = getattr(item.mesh, "rest", item.mesh)
         if 9 <= getattr(rest, "alive", 0) <= 12:
             place = item.records if hasattr(item, "records") else np.column_stack((item.transform, item.position))
-            groups.setdefault(np.asarray(place, float).tobytes(), []).append(rest)
-    for parts in groups.values():
+            groups.setdefault(np.asarray(place, float).tobytes(), []).append((getattr(rest, "base", rest), rest))
+    for items in groups.values():
+        parts = [base for base, _ in items]                 # shapes change a face too little to look around again
         key = tuple(map(id, parts))
         if any(getattr(m, "open", (None,))[0] != key for m in parts):
             for m, share in zip(parts, openness(parts)):
                 m.open = key, share
+        for base, rest in items:
+            rest.open = base.open
 
 
 def lidded(scene):

@@ -599,14 +599,14 @@ class Stage:
         return out
 
     @called(lambda s,a: s.fresh(a["sculpture"]))
-    def sculpt(self, sculpture, pos=(0,0,0), do=(), *, wear=None, pose=None, life=None, face=None, heading=0, scale=1, name=None, shadow=True, tag=0, color="#ffffff", **look):
+    def sculpt(self, sculpture, pos=(0,0,0), do=(), *, wear=None, pose=None, life=None, face=None, shapes=None, heading=0, scale=1, name=None, shadow=True, tag=0, color="#ffffff", **look):
         """Add a sculpture made with `./run.sh agent sculpt NAME`, by its name or as its dictionary. `do`, `pose` and
-        `life` move its bones as in `bring`, and `face` its mouth, eyes and brows, such as {"speech": [...], "smile": .4}. `tag` can be a dictionary with one for each part. Returns its parts by name,
+        `life` move its bones as in `bring`, and `face` its mouth, eyes and brows, such as {"speech": [...], "smile": .4}. `shapes` blends the shapes it was given, by name from 0 to 1. `tag` can be a dictionary with one for each part. Returns its parts by name,
         each with the places of its `joints`. Give wear="cape" or {"span":42,"length":95,"on":"body"} to hang
         a panel from a bone for the whole shot. Measurements and offset are in cm. Use made="stone" to carve all parts from stone."""
         from .sculpture import build, load
         made = load(sculpture) if isinstance(sculpture, str) else build(sculpture if "parts" in sculpture else {"parts": sculpture})
-        parts, places = made.at(self.t, do, pose, life, wind=self.breeze(heading, scale), face=face); name = name or self.fresh(sculpture, parts); out = {part: self.add(mesh, color, pos, scale, (0,0,heading), name=f"{name}.{part}", shadow=shadow, tag=tag.get(part, 0) if isinstance(tag, dict) else tag, **look) for part, mesh in parts.items()}
+        parts, places = made.at(self.t, do, pose, life, wind=self.breeze(heading, scale), face=face, shapes=shapes); name = name or self.fresh(sculpture, parts); out = {part: self.add(mesh, color, pos, scale, (0,0,heading), name=f"{name}.{part}", shadow=shadow, tag=tag.get(part, 0) if isinstance(tag, dict) else tag, **look) for part, mesh in parts.items()}
         if wear is not None:
             from .cast.drape import worn
             air = self.breeze(heading,scale)
