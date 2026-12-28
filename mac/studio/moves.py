@@ -13,7 +13,8 @@ from .steps import AMBLE, RUN, SKATE, TROT, UP, WALK, Leg, Path, between, ease, 
 I = np.eye(3)
 # What can keep time: how many beats one round of a move takes, how many seconds that is by itself and when in it the first beat falls.
 TIMES = {"dance": (2, 1., .25), "sway": (4, 2*np.pi/2.2, np.pi/4.4), "nod": (2, 2*np.pi/5.2, np.pi/5.2), "hop": (2, .95, .72*.95), "cheer": (2, 2*np.pi/7.5, np.pi/7.5), "skate": (4, 1.7, 0.)}
-SPEED = MOVE["anyOf"][1]["properties"]["speed"]
+SPEED, ARMS = (MOVE["anyOf"][1]["properties"][k] for k in ("speed", "arms"))
+SWING = 1.                # how far into a round of skating a leg is furthest ahead, in radians
 
 
 def part(R, w):
@@ -43,6 +44,16 @@ def rolling(before, item):
     if before is None: return own
     apart = own(a)-before(a); whole = np.round(apart)
     return lambda x: before(x)+(own(x)-whole-before(x))*float(ease(a, a+fade, x))
+
+
+def opposed(skated, t):
+    """How much the arms go against the legs at time t. The skate that began last says so, as far as it is there itself:
+    the arms change while it glides in or out, and where it stands still between two skates nobody sees them change."""
+    much = there = 0.
+    for a, b, item in skated:
+        fade = min(1.1, (b-a)/3); w = float((ease(a, a+fade, t) if a > -1e8 else 1)*(1-ease(b-fade, b, t)))      # as Path.lay has it
+        much += (float(item.get("arms") == "against")-much)*w; there += (1-there)*w
+    return much/there if there else 0.
 
 
 def listed(do):
@@ -183,13 +194,14 @@ class Mover:
             for q in self.fingers.get(arm, ()): [add(turn, k, v) for k, v in self.curl(q, .5*quick*go).items()]
         return shift*go, hips
 
-    def roll(self, turn, u, go, lean):
-        """What the rest of the body does on skates: over the leg that carries it, low, and into the bend."""
+    def roll(self, turn, u, go, lean, against=0.):
+        """What the rest of the body does on skates: over the leg that carries it, low, and into the bend. `against` is
+        how much each arm goes against the leg on its side rather than with it."""
         beat = 2*np.pi*u; a, b = np.sin(beat), np.cos(beat); shift = np.array([.075*a, .02, -.085-.025*np.cos(2*beat)])*go; hips = spin(-self.side*10*go) @ spin(-self.ahead*2.5*a*go) @ spin(UP*7*b*go); hips = spin(-self.ahead*lean*go) @ hips
         self.spine(turn, spin(-self.side*9*go) @ spin(-UP*12*b*go)); self.nods(turn, spin(self.side*15*go) @ spin(UP*4*b*go) @ spin(self.ahead*.6*lean*go))
         for arm in self.arms:
-            s = self.sided(arm); add(turn, arm, spin(self.side*(4+24*b*s)*go) @ spin(self.ahead*13*s*go))
-            if len(self.limb(arm).joints) > 2: add(turn, arm+".1", spin(self.side*(30+12*b*s)*go))
+            s = self.sided(arm); swing = (b+(-np.cos(beat-SWING)-b)*against)*s; add(turn, arm, spin(self.side*(4+24*swing)*go) @ spin(self.ahead*13*s*go))
+            if len(self.limb(arm).joints) > 2: add(turn, arm+".1", spin(self.side*(30+12*swing)*go))
         return shift, hips
 
     def awake(self, turn, t, much):
@@ -233,18 +245,22 @@ class Mover:
     def at(self, do, t, heading=None, life=0., put=None):
         """Every joint's turn at time t, how far the body has gone and which way it faces. A move may name when it starts and
         ends. `heading` gives the degrees its scene has turned it at any time, so ground already walked stays where it was walked."""
-        walks, faces, asked, slides, turn, high, rolls = [], [], [], [], {}, 0., None
+        walks, faces, asked, slides, skated, turn, high, rolls = [], [], [], [], [], {}, 0., None
         for item in listed(do):
             name = item.get("move"); a, b = item.get("from", -1e9), item.get("to", 1e9)
             if name not in self.able: raise ValueError(f"This figure cannot {name!r}. It can "+", ".join(self.able))
             if b <= a: raise ValueError(f"{name} ends at {b} but starts at {a}. Put `to` after `from`")
             if "speed" in item and name != "skate": raise ValueError(f"speed goes with skate, not with {name}")
+            if "arms" in item and name != "skate": raise ValueError(f"arms goes with skate, not with {name}")
+            if "arms" in item: validate(item["arms"], ARMS, "arms")
             if "speed" in item: validate(item["speed"], SPEED, "speed")      # Python is held to what JSON is
             own = timed(item, t)
             if name == "turn": faces.append((a, b, item.get("by")))
             elif name in ("walk", "run"): walks.append((a, b, float(name == "run")))
-            elif name == "skate": slides.append((a, b, float(item.get("speed", 2.4*self.pace/1.18)))); rolls = rolling(rolls, item)
+            elif name == "skate": slides.append((a, b, float(item.get("speed", 2.4*self.pace/1.18)))); skated.append((a, b, item))
             elif name != "idle": asked.append((name, a, b, own, item.get("by")))
+        skated.sort(key=lambda q: max(0, q[0]))                          # one goes over into the next, however they are listed
+        for *_, item in skated: rolls = rolling(rolls, item)
         key = json.dumps([walks, faces, slides]), heading; path = self.paths.get(key) or self.paths.setdefault(key, Path(self, walks, faces, heading, slides)); face = float(path.face(t)); go = glide = 0.; skates = None
         if self.walkers: path.lay(t); go, glide = path.read(t, path.go, path.glide); go = max(go, glide)
         for k, v in self.stance.get("turns", {}).items(): turn[k] = v if np.ndim(v) == 2 else rotate(*v).astype(float)
@@ -253,7 +269,7 @@ class Mover:
             for k, m in self.f.alive(t, life).items(): add(turn, k, m)
             shift = shift+self.awake(turn, t, life)*(1-go)
         if self.walkers: move, h = self.tread(turn, path, t); shift, hips = shift+move, hips @ h
-        if glide > 1e-4: skates = rolls(t), glide, float(path.read(t, path.lean)[0]); move, h = self.roll(turn, *skates); shift, hips = shift+move, hips @ h
+        if glide > 1e-4: skates = rolls(t), glide, float(path.read(t, path.lean)[0]); move, h = self.roll(turn, *skates, opposed(skated, t)); shift, hips = shift+move, hips @ h
         for name, a, b, own, by in asked:
             fade = min(.1 if name in ("blink", "wink", "glance") else .35, (b-a)/3); w = float(ease(a, a+fade, t)*(1-ease(b-fade, b, t)))
             if w == 0: continue
