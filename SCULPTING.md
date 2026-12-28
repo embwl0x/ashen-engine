@@ -6,7 +6,7 @@ Build a person, animal or prop from named parts and strokes in JSON. Sculpt in c
 
 ## Sculpt on Linux
 
-Use [Linux OpenGL](LINUX.md) and the same commands as on Mac. Check `sculpting.status` in `./run.sh agent capabilities`. For `compiler_required` install `g++` or `clang++` with C++17. `build_on_use` means the first sculpt builds the helper. `cached` means it is ready. Try `./run.sh agent sculpt study --start traveler`, then `./run.sh agent sculpt study --move walk`. Use `--quality high` on the scene for screen-space lighting.
+Use [Linux OpenGL](LINUX.md) and the same commands as on Mac. Check `sculpting.status` in `./run.sh agent capabilities`. For `compiler_required` install `g++` or `clang++` with C++17. `build_on_use` means the first sculpt builds the helper. `cached` means it is ready. For `source_unavailable` check that you have the full checkout. Try `./run.sh agent sculpt study --start traveler`, then `./run.sh agent sculpt study --move walk`. Use `--quality high` on the scene for screen-space lighting.
 
 ## One command, repeated
 
@@ -14,7 +14,7 @@ Use [Linux OpenGL](LINUX.md) and the same commands as on Mac. Check `sculpting.s
 ./run.sh agent sculpt NAME
 ```
 
-Choose a new name. Use `--start` only on the first call. Open `look` and follow `do`. Read `next` before running it. It can suggest an edit or a render. Inspect a move from `can` before filming. Use [the saved sculpture](#use-it-in-a-scene) in the user’s shot.
+Choose a new name of up to 40 lowercase letters, digits, hyphens or underscores. Start with a letter or digit. Use `--start` only on the first call. Open `look` and follow `do`. Read `next` before running it. It can suggest an edit or a render. Inspect a move from `can` before filming. Use [the saved sculpture](#use-it-in-a-scene) in the user’s shot.
 
 | Field | What it holds |
 | --- | --- |
@@ -29,7 +29,7 @@ Choose a new name. Use `--start` only on the first call. Open `look` and follow 
 
 Over MCP call `ashen_sculpt` with `{"sculpture":"NAME"}`. The sheet comes back as an image. `./run.sh agent call` takes `{"action":"sculpt","sculpture":"NAME"}`.
 
-`--set` takes only what changes, as JSON or `@file.json`. Naming a stroke again replaces it. `null` removes a stroke or a part.
+`--set` takes only what changes, as JSON or `@file.json`. Naming a stroke again changes just the fields you send. `null` removes a stroke or a part.
 
 ## Start with a person
 
@@ -59,15 +59,15 @@ To start with a [walker](CHARACTERS.md#crowds), try `./run.sh agent sculpt study
 
 | Part | What to send |
 | --- | --- |
-| `measures` | `male` and `muscle` from 0 to 1. A trained stomach shows once `muscle` is up. `jaw`, `cheeks`, `lips`, `nose`, `build`, `waist`, `hips`, `shoulders` and `bust` around 1. `smile` from 0 to 1. The mouth opens and shows its teeth from about 0.25, and `open` says how far, with 0 for closed lips. `full` from 0 to 1 rounds the cheeks. `age`, `freckles`, `pores` and `oil` [change the skin](#skin). |
+| `measures` | `male` and `muscle` from 0 to 1. A trained stomach shows once `muscle` is up. `jaw`, `cheeks`, `lips`, `nose`, `build`, `waist`, `hips`, `shoulders` and `bust` around 1. `smile` from 0 to 1. Teeth show at `smile` 0.25 or more with `open` above 0.05. Set `open` to 0 for closed lips. `full` from 0 to 1 rounds the cheeks. `age`, `freckles`, `pores` and `oil` [change the skin](#skin). |
 | `skin` | `color`, and any stroke you name to sculpt further |
 | `eyes` | `color`, `iris`, `gaze` as `[right, up]` in degrees |
-| `hair` | `color`, `length` in centimetres, `part`, `wave`, `sweep`, `volume`. `bun` as `[x, y, z, radius]`, or a list of them, puts it up, and `loose` above 1 lets more curls escape. `ponytail` as `[x, y, z]` ties it there and lets `length` hang down. `locks` are strands you draw yourself, each a path of `[x, y, z, radius]`. `guides` are some twenty to forty lines of `[x, y, z]` from root to tip that all hair follows, from its own hairline and in locks of its own, with `wave` for how far they bend. `count` and `width` in centimetres say how many strands there are and how fine. Without a `width` fewer strands are wider. |
-| `brows`, `lashes` | `color`, with `volume` for brows and `length` for lashes. `count` and `width` in centimetres set the hairs of a brow apart from its size. |
+| `hair` | `color`, `length` in centimetres, `part`, `wave`, `sweep`, `volume`. `bun` as `[x, y, z, radius]`, or a list of them, puts it up, and `loose` above 1 lets more curls escape. `ponytail` as `[x, y, z]` ties it there and lets `length` hang down. `locks` are strands you draw yourself, each a path of `[x, y, z, radius]`. `guides` are some twenty to forty lines of `[x, y, z]` from root to tip that all hair follows, from its own hairline and in locks of its own, with `wave` for how far they bend. Set `count` for the number of strands and `width` in centimetres. Try `streaks` at 1 for bands of colour. Without a `width` fewer strands are wider. |
+| `brows`, `lashes` | `color`, with `volume` for brows and `length` for lashes. For each brow set `count` for the number of hairs and `width` in centimetres. |
 | `beard` | Add it with `{"grow": "beard", "on": "skin", "color": "#1d1511", "length": 0.14}`. The length in centimetres takes it from stubble to a full beard. |
-| `shirt`, `jeans`, `shoes` | `color`. `from` picks the cut: `shirt` or `tank`, and `jeans` or `shorts`. `slack` above 1 gives a garment more folds. Remove a garment with `null` and a fitted suit takes its place. |
+| `shirt`, `jeans`, `shoes` | `color`. `from` picks the cut: `shirt` or `tank`, and `jeans` or `shorts`. `slack` above 1 gives a garment more folds. If either the top or the bottoms are missing, the body gets a fitted suit. Remove the top with `"shirt":null` in `--set`. |
 
-Use `--near face` for the face.
+Use `--near face` for the face, a part name or `--near '[0,-8,156,12]'` for `[x,y,z,width]` in centimetres.
 
 ### Skin
 
@@ -94,7 +94,7 @@ Colors painted from [a picture](#make-it-look-like-a-picture) replace the colors
 ./run.sh agent sculpt actor --near face --set '{"shift": {"chin": [0, -0.3, 0.2], "left eye outer": [0.2, 0, 0.1]}}'
 ```
 
-x runs to the figure's left, y away and z up, so a chin that comes forward has a negative y. The places are the forehead, the top, tip, base and sides of the nose, the corners, top and bottom of each eye, the inner end, peak and outer end of each brow, the corners of the mouth, the top and bottom of the lips, the chin and the top and bottom of each ear. Run `./run.sh agent sculpt actor --near words` to list their names under `shift places`. On anything else name your own with [`spots`](#anything-else). Send a place again to replace its shift, or `null` to take it back.
+x runs to the figure's left, y away and z up, so a chin that comes forward has a negative y. The places are the forehead, the top, tip, base and sides of the nose, the corners, top and bottom of each eye, the inner end, peak and outer end of each brow, the corners of the mouth, the top and bottom of the lips, the chin and the top and bottom of each ear. Run `./run.sh agent sculpt actor --near words` to list their names under `words` → `shift places`. On anything else name your own with [`spots`](#anything-else). Send a place again to replace its shift, or `null` to take it back.
 
 A few tenths of a centimetre change who somebody is. Look at the front and the side after each change.
 
@@ -113,7 +113,7 @@ Start a person, then name a picture. The answer lays the picture and your sculpt
 | Outline | `"edges": [[[410, 755], [500, 850], [580, 898]]]`, lines drawn along the jaw, the nose or any outline you can see |
 | Colors | `"paint": true` takes the colors of the picture without the light that fell on it |
 
-Ashen works out how the head is turned in the picture and shapes the sculpture until every place lies where the picture has it. `off_cm` says how far each one still is, and the red lines on the sheet show it. Eyes, brows, hair, glasses, clothes and bones all follow. `ready` stays false until it fits.
+Ashen works out how the head is turned in the picture and shapes the sculpture to fit the marks. `off_cm` gives the mean error and up to six worst marks, and the red lines on the sheet show it. Eyes, brows, hair, glasses, clothes and bones all follow. `ready` stays false until it fits.
 
 - Match the expression first. For a smile send `{"measures": {"smile": 0.6}}`, which also adds the places `mouth top` and `mouth bottom`. `full` from 0 to 1 gives young, round cheeks.
 - Model what lies over the face, such as hair and glasses, before you paint. Otherwise their picture ends up on the skin.
@@ -123,7 +123,7 @@ Ashen works out how the head is turned in the picture and shapes the sculpture u
 
 #### The whole figure
 
-A picture of the whole person goes under the name `body`. The steps are the same: mark, outline, paint. Give the face a close picture of its own as `face`.
+Name a whole-person picture `body` or give it `"shows":"body"`. The steps are the same: mark, outline, paint. Give the face a close picture of its own as `face`.
 
 ```bash
 ./run.sh agent sculpt actor --set '{"match": {"body": {"picture": "standing.jpg"}}}'
@@ -131,15 +131,15 @@ A picture of the whole person goes under the name `body`. The steps are the same
 
 | Step | What to send in `match`, under `body` |
 | --- | --- |
-| Mark | `"points": {"neck": [357, 326], "left elbow": [483, 548]}` for the joints: neck, shoulders, elbows, wrists, knuckles, hips, knees, ankles and toes. At least eight, better all of them. Add `chin`, `nose tip` and the corners of the eyes for the tilt of the head. |
-| Outline | `"edges": {"left_leg": [[[478, 744], [466, 856], [446, 984]]], "body": [[[324, 560], [315, 587]]]}`, lines along the picture's outline, each under its limb: `body`, `left_leg`, `right_leg`, `left_arm` or `right_arm` |
+| Mark | `"points": {"neck": [357, 326], "left elbow": [483, 548]}` for the joints: neck, shoulders, elbows, wrists, knuckles, hips, knees, ankles and toes. Mark at least eight, including three among neck, shoulders and hips. Add `chin`, `nose tip` and the outer corners of the eyes for the tilt of the head. |
+| Outline | `"edges": {"left_leg": [[[478, 744], [466, 856], [446, 984]]], "body": [[[324, 560], [315, 587]]]}`, lines along the picture's outline, each under `neck`, `shoulders`, `body`, `left_leg`, `right_leg`, `left_arm` or `right_arm` |
 | Colors | `"paint": true` lays the picture's colors on skin, hair, clothes and shoes |
 
 Ashen reads the pose from the joints, sizes the head, trunk, arms and legs to match, then makes each limb as thin or full as the outline. The sheet shows the figure standing as it does in the picture, and its other side. The answer holds what it found:
 
 - `off_cm` and `outline_off_cm` say how far joints and outlines still are from the picture.
 - `pose` is how it stands there. Send it with `--set '{"pose": ...}'` to keep it, or use it in a scene.
-- `proportions` are the sizes it worked out, 1 as they were. Set your own with `{"proportions": {"legs": 1.05, "head": 0.95}}` for `legs`, `hips`, `trunk`, `shoulders`, `arms`, `neck` and `head`. They change how long and wide the frame is and leave limbs as thick as they were, so make a small or slight person with `flesh` as well: it says how full each limb is from its root to its tip, as in `{"flesh": {"arm": [0.8, 0.75, 0.72, 0.72, 0.75]}}`. `flesh` takes 5 numbers for `arm`, `leg`, `thigh`, `shin` and `calf`, 7 for `body`, `chest` and `back`, and 3 for `neck` and `shoulders`. Above 1 is fuller, and for `shoulders` it slopes them more.
+- `proportions` and `flesh` take factors from 0.3 to 1.9, 1 as they were. Set your own with `{"proportions": {"legs": 1.05, "head": 0.95}}` for `legs`, `hips`, `trunk`, `shoulders`, `arms`, `neck` and `head`. They change how long and wide the frame is and leave limbs as thick as they were, so make a small or slight person with `flesh` as well: it says how full each limb is from its root to its tip, as in `{"flesh": {"arm": [0.8, 0.75, 0.72, 0.72, 0.75]}}`. `flesh` takes 5 numbers for `arm`, `leg`, `thigh`, `shin` and `calf`, 7 for `body`, `chest` and `back`, and 3 for `neck` and `shoulders`. Above 1 is fuller, and for `shoulders` it slopes them more.
 
 ##### The same stance from other sides
 
@@ -155,7 +155,7 @@ Dress the figure like the picture before you paint: a jacket the figure does not
 
 #### Anything else
 
-It works for anything, not only people. Name places on your own sculpture with `{"spots": {"snout": [0, -20, 41], "left ear": [5, 0, 50]}}` and mark the same ones in the picture.
+It works for anything, not only people. Name at least five places on your own sculpture. Start with `{"spots": {"snout": [0, -20, 41], "left ear": [5, 0, 50]}}` and mark the same ones in the picture.
 
 ### Push it into shape
 
@@ -170,10 +170,10 @@ For a region without a named place, push what is already there. A push takes hol
 
 ### Give it other shapes
 
-`shapes` are forms a finished sculpture can take, such as a smile or a round mouth. A scene blends them over time, on top of its bones. Each has the words from above, measured from the finished sculpture.
+`shapes` are forms a finished sculpture can take, such as a smile or a round mouth. A scene blends them over time before the bones bend them. Each has the words from above, measured from the finished sculpture.
 
 ```bash
-./run.sh agent sculpt sam --set '{"shapes": {"smile": {"shift": {"left mouth corner": [0.3, 0, 0.3]},
+./run.sh agent sculpt sam --start person --set '{"shapes": {"smile": {"shift": {"left mouth corner": [0.3, 0, 0.3]},
   "push": {"cheek": {"at": [4, -7, 152], "size": 1.5, "soft": 2, "move": [0, -0.2, 0.3], "mirror": true}},
   "tint": {"cheek": {"at": [4, -8, 152], "size": 1.5, "soft": 2, "color": "#c0584a", "strength": 0.3, "mirror": true}}}}}'
 ```
@@ -220,8 +220,8 @@ The [traveler](examples/sculptures/traveler/sculpture.json) shows clothes built 
 | Shape | Fields |
 | --- | --- |
 | `ball`, `block` | `at`, `size` from the middle to the edge as one number or three, `turn` in degrees. `round` softens a block. |
-| `limb` | `path` of `[x, y, z, radius]` points. Arms, tails, horns, cables, handles. |
-| `loft` | `rows` of `[z, half width, front y, back y]`. Torsos, bottles, hulls. |
+| `limb` | `path` of `[x, y, z, radius]` points. A fifth number sets strength. Use `"round":false` for straight segments. Arms, tails, horns, cables, handles. |
+| `loft` | `rows` of `[z, half width, front y, back y]` at two or more heights. Add centre X and squareness as fifth and sixth numbers. Torsos, bottles, hulls. |
 | `plate` | `outline` and `thick`. Ears, blades, signs. |
 | `web` | `paths` of two or more lines with a skin stretched between them, `thick`, `sag`. Wings, fins, sails, leaves. |
 | `plane` | `at` and the direction `away`. Flat cuts. |
@@ -231,11 +231,11 @@ The [traveler](examples/sculptures/traveler/sculpture.json) shows clothes built 
 | --- | --- |
 | `soft` | How far the stroke blends into what is there. A larger number gives flesh, 0 gives a hard edge. |
 | `mirror` | Repeats it on the other side. With `keep` both sides stay. |
-| `on` | `front`, `back`, `left`, `right`, `top` or `bottom`. Points become `[across, up]` read off that view and land on the surface. |
+| `on` | `front`, `back`, `left`, `right`, `top` or `bottom`. For a ball, limb or plate, points become `[across, up]` read off that view and land on the surface. |
 | `width`, `strength` | How far it fades and how strongly it acts |
 | `color`, `look` | Changes them for this stroke only |
 
-In the [cup](#start-with-anything-else), add `"color":"#f1ba54"` inside `handle` to colour that stroke alone. When editing with `--set`, resend the complete handle stroke, including its path.
+In the [cup](#start-with-anything-else), add `"color":"#f1ba54"` inside `handle` to colour that stroke alone. To change just that color send `--set '{"cup":{"handle":{"color":"#f1ba54"}}}'`.
 
 Move several strokes together with `{"strokes": [...], "at": [...], "turn": [...], "scale": 1, "mirror": true}`.
 
@@ -243,12 +243,12 @@ Move several strokes together with `{"strokes": [...], "at": [...], "turn": [...
 
 | Part | Fields |
 | --- | --- |
-| Sculpted | Strokes, `color` and `look`: `skin`, `lip`, `cloth`, `leather`, `matte`, `metal`, `gloss`. For glass, set an [object with `transmission`](OPTICS.md) in the scene beside it. |
+| Sculpted | Strokes, `color` and `look`: `skin`, `lip`, `eye`, `hair`, `cloth`, `leather`, `ink`, `matte`, `metal`, `gloss`. The last three take `roughness`, `metalness` and `grain`. For glass, set an [object with `transmission`](OPTICS.md) in the scene beside it. |
 | Eyes | `{"eye": [x, y, z], "size": 1.2, "iris": 0.6, "color": "#5a7078", "mirror": true}`. They bring their own lids. `lids` runs from 0 for none to 1 for shut. With `"blink": true` the lids [close](#let-it-speak). |
 | Mouth | `{"mouth": [x, y, z], "size": 2.2, "on": "head"}` cuts a mouth that [speaks](#let-it-speak) into the skin of `head`, with teeth and a tongue. `size` is half its width. |
-| Fur | `{"grow": "fur", "on": "hide", "length": 4}`. It takes the colors painted under it and stays clear of eyes, nose and claws. `lie` is the direction it falls. For feathers give `vane` across the shaft in cm. Try `{"grow":"fur","on":"wing","length":6,"vane":1.2,"width":0.08}`. |
+| Fur | `{"grow": "fur", "on": "hide", "length": 4}`. It takes the colors painted under it and stays clear of eyes, nose and claws. `lie` is the direction it falls. `spread` varies that direction and `curl` counts turns. For feathers give `vane` across the shaft in cm. Try `{"grow":"fur","on":"wing","length":6,"vane":1.2,"width":0.08}`. |
 | Fixed to another part | `"on": "belt"` on a part with strokes. Each piece keeps its shape and rides on the spot it touches: pouches, buttons, badges. |
-| Cloth | Strokes for the cut of a garment and `"worn": ["skin", "shirt", "jeans"]`. It is hung on those parts and folds by itself. Name every garment under it, or that one shows through. A loose coat also needs a `hold` over each shoulder, or it slides down. |
+| Cloth | Strokes for the cut of a garment and `"worn": ["skin", "shirt", "jeans"]`. It hangs on those parts. `gap` in cm sets the clearance. Raise `stiff` for harder folds. Name every garment under it, or that one shows through. A loose coat also needs a `hold` over each shoulder, or it slides down. |
 
 ## Make it move
 
@@ -256,7 +256,7 @@ Move several strokes together with `{"strokes": [...], "at": [...], "turn": [...
 ./run.sh agent sculpt actor --move walk
 ```
 
-The sheet then shows the bones in yellow and four moments of the move. `next` films it. `can` lists what this one does. The [moves](PICTURES.md#use-it-in-a-scene) are the same as for a figure from a picture, and they add up.
+`--move` also takes a JSON list of moves. The sheet then shows the bones in yellow and four moments of the move. `next` films it. `can` lists what this one does. The [moves](PICTURES.md#use-it-in-a-scene) are the same as for a figure from a picture, and they add up.
 
 Nobody has to place bones. A person has them, down to fingers and eyelids. For anything else Ashen reads them from the strokes: limbs that reach the floor become legs, webs on both sides become wings, and a head, neck, tail and arms are found the same way. Skin bends, cloth and hair swing after, and hard parts such as metal turn whole. `"whole": true` makes any part do so, such as a wheel or a helmet. A thing without limbs, such as a cup or a chair, has none.
 
@@ -266,7 +266,7 @@ If a limb bends in the wrong place, send its points from where it grows to its t
 ./run.sh agent sculpt dragon --set '{"bones": {"tail": [[0,18,24,6.5], [0,32,16,4.5], [14,56,4,1.8], [24,60,4,0.6]]}}'
 ```
 
-`{"points": [...], "on": "body", "as": "leg", "mirror": true}` says what it grows on, what it is and that there is one on each side. A bone you give takes the place of the one found on the same line. `as` is `body`, `neck`, `head`, `leg`, `arm`, `wing` or `tail`. `null` takes a bone away with all that grows on it, so a hand goes with its arm. `"bones": false` takes all of them. `pose` in the sculpture keeps joints turned for good, as in `{"pose": {"left_arm": [0, 0, 20]}}`.
+`{"points": [...], "on": "body", "as": "leg", "mirror": true}` says what it grows on, what it is and that there is one on each side. A bone you give takes the place of the one found on the same line. `as` is `body`, `neck`, `head`, `leg`, `arm`, `wing`, `tail`, `shoulder`, `finger` or `eye`. `null` takes a bone away with all that grows on it, so a hand goes with its arm. `"bones": false` clears the rig. A mouth, brow or blinking eye can still add bones. `pose` in the sculpture keeps joints turned for good, as in `{"pose": {"left_arm": [0, 0, 20]}}`.
 
 ## Put its hands and feet somewhere
 
@@ -279,12 +279,12 @@ A `pose` says where things go and the body works out the rest. Knees and elbows 
 
 | Joint | What it takes |
 | --- | --- |
-| An arm | `at` for the root of its fingers. `fingers`, `palm` and `elbow` are the ways they point. `grip` runs from 0 for open to 1 for a fist, or by finger: `{"index": 0, "rest": 0.9}` points. |
-| A leg | `at` for the floor under its ankle. `toes`, `sole` and `knee` are the ways they point, `bend` lifts the toes in degrees. |
+| An arm | `at` for the root of its fingers. `fingers`, `palm` and `elbow` are the ways they point. `grip` runs from −1 for bent back through 0 for open to 1 for a fist, or by finger: `{"index": 0, "rest": 0.9}` points. |
+| A leg | `at` for the floor under its ankle. `toes`, `sole` and `knee` are the ways they point, `bend` lifts the toes, −90 to 90 degrees. |
 | `body` | `move` in centimetres and `turn` in degrees. Move it down to kneel or sit. |
-| Any joint | Three turns in degrees, as in `"head": [4, 0, -12]` |
+| Any joint | Three turns from −180 to 180 degrees, as in `"head": [4, 0, -12]` |
 
-A list goes from pose to pose. Each is reached `at` its second, stays for `hold` and can turn the figure by `heading` degrees. A figure that walks or runs meanwhile goes round that way, just as with the move `turn`. The head leads, the arms unroll after it and the feet step to their new places one at a time.
+In the sculpture itself give just one pose. In a scene, a list goes through up to 40 poses. Each is reached `at` its second, stays for `hold` and can turn the figure by `heading` degrees. A figure that walks or runs meanwhile goes round that way, just as with the move `turn`. The head leads, the arms unroll after it and the feet step to their new places one at a time.
 
 ```json
 "pose": [{"at": 0, "hold": 0.5, "pose": {}},
@@ -304,10 +304,10 @@ Give it a mouth. For a person that is `{"mouth": {"mouth": true, "on": "skin"}}`
 
 The mouth lies on the skin and takes its slope. `lips` swells them, `color` paints them, `curve` lifts the corners and `"teeth": 0` leaves only the tongue. Keep about one `size` of skin free below it for the chin. `blink` lets eyes with lids close, and a part with a `brow`, the middle of the left one, moves as a brow. A person with a mouth has both already.
 
-Then tell its `face` what to do, with the names and measures a [`person`](PERFORMANCE.md#speak-a-line) has:
+Then tell its `face` what to do, with the names and measures a [`person`](PERFORMANCE.md#mark-the-sounds) has:
 
 ```json
-{"shape": "sculpture", "sculpture": "hero", "do": "idle",
+{"shape": "sculpture", "sculpture": "hero", "material": "plain", "do": "idle",
  "face": {"speech": [{"at": 0.2, "sound": "rest"}, {"at": 0.35, "sound": "M"}, {"at": 0.5, "sound": "A"}, {"at": 0.9, "sound": "A"}, {"at": 1.1, "sound": "rest"}], "smile": 0.3}}
 ```
 
@@ -316,21 +316,21 @@ Then tell its `face` what to do, with the names and measures a [`person`](PERFOR
 | `speech` | Mouth poses at their seconds: `rest`, `M` for M, B and P, `F` for F and V, `A`, `E` also for I, `O`, `U`, `L` also for TH, `S` and `T`. Up to 1,024. Send a vowel twice to hold it, as in singing. |
 | `mouth` | Opening, rounding, teeth and tongue from 0 to 1 instead of `speech` |
 | `smile`, `smirk` | From -1 to 1 |
-| `gaze`, `blink` | Where the eyes look, right and up, and how far the lids are shut. Without them the eyes live by themselves. |
+| `gaze`, `blink` | Gaze is a pair from −0.65 to 0.65, right and up. Blink runs from 0 for open to 1 for shut. Without them the eyes live by themselves. |
 | `brow`, `brow_left`, `brow_right` | From -1, a frown, to 1 |
 
 All but `speech` can have tracks, such as `objects.hero.face.blink`. In Python use `s.sculpt("hero", face={"speech": keys, "smile": .3})`. The shape is made once and bones move the skin from there. `agent export` takes it along.
 
 ## Use it in a scene
 
-In JSON a sculpture is one object. Its size in metres comes from its centimetres.
+In JSON a sculpture is one object. Its size in metres comes from its centimetres. It stands with its lowest point at zero. Set `"floats":true` in the sculpture to keep its own heights.
 
 ```json
 "dragon": {"shape": "sculpture", "sculpture": "dragon", "material": "floor", "position": [0, 0, 0], "rotation": [0, 0, 40],
            "do": [{"move": "walk", "from": 0, "to": 4}, {"move": "flap", "from": 2, "to": 6}]}
 ```
 
-In Python use `s.sculpt("dragon", (0, 0, 0), do="walk", heading=40)`. `do`, `pose` and `life` work [as they do for figures](PICTURES.md#use-it-in-a-scene). `tag` can be a dictionary with one for each part, so a shader can treat skin, hair and cloth differently. A floor far larger than the subject should have `"casts_shadow": false`, which keeps the shadows under it sharp.
+In Python use `s.sculpt("dragon", (0, 0, 0), do="walk", heading=40)`. It returns the parts by name, each with `joints`. `life` defaults to 1 with a head bone, 0 otherwise. `do`, `pose` and `life` work [as they do for figures](PICTURES.md#use-it-in-a-scene). `tag` can be a dictionary with one for each part, so a shader can treat skin, hair and cloth differently. A floor far larger than the subject should have `"casts_shadow": false`, which keeps the shadows under it sharp.
 
 From far away a sculpture is drawn with fewer triangles than up close, so a crowd stays quick and a close-up keeps every pore. `--geometry original` always draws all of them.
 
@@ -353,11 +353,11 @@ In Python call `s.light(wind=(4, 1))` before `s.sculpt`. A bun stays put and onl
 
 ## Open it somewhere else
 
-`./run.sh agent export dragon` saves it as a `.glb` file with its bones and every move as a clip. Add `--format usdz` for an iPhone. [What comes along](MODELS.md#open-it-somewhere-else)
+`./run.sh agent export dragon` saves it as a `.glb` file with its bones and a clip for each exported move. For `turn` or `skate` export a scene. Add `--format usdz` for an iPhone. [What comes along](MODELS.md#open-it-somewhere-else)
 
 ## Limits
 
-- Feet meet level ground at the height the sculpture stands on. For stairs, seats, props and speech use a [procedural character](CHARACTERS.md).
+- Feet meet level ground at the height the sculpture stands on. For automatic steps on stairs, sitting on cue and handling props use a [procedural character](CHARACTERS.md).
 - Ashen caches the shape and bones after building them.
 - [Matching a picture](#make-it-look-like-a-picture) shapes a face, a whole person or any sculpture with named places. It reads a standing pose. For someone sitting, lying or in the air, set the `pose` yourself.
 - Clothes made of strokes, like the traveler's, are cut for one body. They follow `shift`, `push`, `proportions` and `flesh`. After a change of `measures` look for places where they no longer fit.
