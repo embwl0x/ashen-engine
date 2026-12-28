@@ -26,7 +26,7 @@ from time import monotonic, process_time
 
 from ready import loading
 from . import once as files
-from .machine import Machine, cores, memory, ran, seat, seats, union, weight
+from .machine import Machine, cores, memory, promise, ran, seat, seats, spare, union, weight
 from .once import once                        # for whoever takes both from here
 from .table import DONE, FAILED, SLICE, Table
 from .wire import hear, pack, say, words
@@ -392,7 +392,8 @@ class Foreman(threading.Thread):
 
     def hire(self):
         """One more helper, if its share in what is left is more than its start costs, and as long as there is memory for as
-        much as the others hold. Until one of them has shown that, it is what whoever asked holds, who does the same."""
+        much as the others hold. Until one of them has shown that, it is what whoever asked holds, who does the same. When
+        memory gets short, and letting go of what was kept has not helped, there is one helper less, and soon another."""
         n, shown = len(self.crew), [h.holds for h in self.crew if h.shown]
         lists = sum(int(name.split("-")[-1]) for name in files.posted())/1000/(n+1)
         worth = self.job.wants_help(lists)
@@ -404,29 +405,27 @@ class Foreman(threading.Thread):
         worth = worth and all(h.owes or h.lends or monotonic()-h.taken < start(h.kind) for h in self.crew)
         if not worth and (not n or monotonic()-self.looked < .1): return
         self.looked = monotonic()
-        total, free = memory()
-        own = weight()
-        most = total*6//10-own                                   # for all of them. What they hold grows with the work
-        if n and self.crew[-1].seat is not None and (free < total//10 or sum(h.holds for h in self.crew) > most):       # rather one less than a machine that swaps
-            self.recheck = monotonic()+max(1., self.job.pace())
-            self.part(self.crew[-1])
-            return
         if monotonic() < self.recheck: return
-        size = max(shown, default=own)
-        if self.table.sequence: size = max(size, own)
-        room = min(free-total//10, most-sum(shown))-size*(n-len(shown))
-        if n >= self.most or room < size or not worth or (core := seat()) is None: return
-        try: self.add(core)
+        if (idle or n and self.crew[-1].seat is not None) and spare() < -memory()[0]//20:       # rather one less than a machine that swaps
+            self.recheck = monotonic()+max(1., self.job.pace())
+            if idle: idle.pop().end()
+            else: self.part(self.crew[-1])
+            return
+        size = max(shown, default=0) or weight()
+        has = weight(idle[-1].process.pid) if idle else 0        # one that is still warm holds some of that already
+        if n >= self.most or not worth or (core := seat(max(1, size-has))) is None: return
+        try: self.add(core, size)
         except OSError: self.most = n
         return len(self.crew) > n
 
-    def add(self, core, fresh=False):
+    def add(self, core, size=0, fresh=False):
         h = None
         try:
             kind = "warm" if idle and not fresh else "new"
             h = Helper() if fresh else helper()
             self.packed = self.packed or self.parcel()
             h.take(core, self.packed, self.job.path, kind)
+            if core is not None: promise(core, h.process.pid, size)
             self.crew.append(h)
             self.table.workers = 1+len(self.crew)-self.away
             return h
@@ -445,7 +444,7 @@ class Foreman(threading.Thread):
         except BaseException:
             if core is not None: os.close(core)
             raise
-        return self.add(core, fresh=True)
+        return self.add(core, old.holds, fresh=True)
 
     def send(self, h, word, run):
         try: say(h.link, word, run)
@@ -531,6 +530,7 @@ class Foreman(threading.Thread):
             if not h.holds: starts[h.kind] = max(0., monotonic()-h.taken-wall)
             self.job.timed(h, batch[0][0], len(batch), wall, spans)
             self.longest, h.spoke, h.holds = max(self.longest, monotonic()-h.spoke), monotonic(), holds
+            if h.seat is not None and not h.shown: promise(h.seat, h.process.pid, 0)              # from here on it is seen in what is free
             h.shown = True
             h.owes -= len(batch)
             Machine.note(cpu, spans)
@@ -680,10 +680,10 @@ class Job:
         return True
 
     def weigh(self, result):
-        """Results wait for the ones before them, in an eighth of the free memory."""
+        """Results wait for the ones before them, in an eighth of what Ashen may still take, or of the tenth it leaves alone."""
         if not self.flowing: return
         self.heaviest = max(self.heaviest, bulk(result))
-        self.table.window = max(1, memory()[1]//8//self.heaviest)
+        self.table.window = max(1, max(spare(), memory()[0]//10)//8//self.heaviest)
 
     def refuse(self, k):
         if inside: raise Refused("macOS takes no more graphics work from this process")

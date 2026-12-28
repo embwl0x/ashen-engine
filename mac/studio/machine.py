@@ -27,12 +27,13 @@ def host():
 
 
 def free_pages():
-    """HOST_VM_INFO counts speculative pages as free. Leave those out."""
-    stats = (ct.c_uint*15)()
+    """Those nobody has, and those with something the system can drop. What other apps hold is not among them, though the
+    system calls it available, as it could be pressed together or swapped out. HOST_VM_INFO64 counts speculative pages as free."""
+    stats = (ct.c_uint*40)()
     count = ct.c_uint(len(stats))
-    if ct.CDLL(None).host_statistics(host(), 2, stats, ct.byref(count)):
+    if ct.CDLL(None).host_statistics64(host(), 4, stats, ct.byref(count)):
         return 0
-    return max(0, stats[0]-stats[14])
+    return max(0, stats[0]-stats[23])+stats[22]+stats[34]         # free without the speculative, purgeable, and pages of files
 
 
 def groups(name):
@@ -60,28 +61,38 @@ def cores():
 
 
 def memory():
-    """All of it, and what can be had without pushing anything out."""
-    if TRIAL:
+    """All of it, and what can be had now without pushing anything out."""
+    if TRIAL:                                                    # other apps have a third, and Ashen what it really holds
         whole = int(float(TRIAL.split(",")[1])*2**30)
-        return whole, whole*2//3
-    if whole := asked("hw.memsize"):
-        level = asked("kern.memorystatus_level", ct.c_int)
-        return whole, whole*level//100 if level is not None else free_pages()*mmap.PAGESIZE
+        here()
+        return whole, max(0, whole*2//3-sum(weight(process) for process, _ in told("trial", 99)))
+    if whole := asked("hw.memsize"): return whole, free_pages()*mmap.PAGESIZE
     has = {k: int(v.split()[0])*1024 for k, v in (line.split(":") for line in open("/proc/meminfo"))}
     whole, free = has["MemTotal"], has["MemAvailable"]
     for place, most in groups("memory.max"):
         if most[0] != "max":
-            whole, free = min(whole, int(most[0])), min(free, int(most[0])-int((place/"memory.current").read_text()))
+            stat = (place/"memory.stat").read_text().split()     # files read long ago count as used there, and can be dropped
+            used = int((place/"memory.current").read_text())-int(stat[stat.index("inactive_file")+1])
+            whole, free = min(whole, int(most[0])), min(free, int(most[0])-used)
     return whole, free
 
 
-def weight():
-    """What this process holds, on the chip too."""
+def spare():
+    """What Ashen may still take. That is what is free now, whoever has the rest, less a tenth of the memory, so that nothing
+    is ever swapped, and less what helpers were promised and do not hold yet. Every process of Ashen goes by this, again and
+    again. When there is less than nothing it lets go of what it keeps, and when that is not enough, of its helpers."""
+    whole, free = memory()
+    return free-whole//10-sum(max(0, most-weight(process)) for process, most in told("core", cores()-1) if most)
+
+
+def weight(process=None):
+    """What a process of this user holds, on the chip too. This one, if none is named."""
     if sys.platform != "darwin":
-        return int(Path("/proc/self/statm").read_text().split()[1])*mmap.PAGESIZE
+        with suppress(OSError): return int(Path(f"/proc/{process or 'self'}/statm").read_text().split()[1])*mmap.PAGESIZE
+        return 0
     out = (ct.c_uint64*64)()
-    ct.CDLL(None).proc_pid_rusage(os.getpid(), 0, out)
-    return out[9] or resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    ct.CDLL(None).proc_pid_rusage(process or os.getpid(), 0, out)
+    return out[9] or (0 if process else resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
 
 
 def ran(process):
@@ -93,21 +104,57 @@ def ran(process):
     return out[2:4]
 
 
-def taken(k):
+def lies(what, k):
+    """The file that stands for a core. A trial is a machine of its own."""
+    return f"{tempfile.gettempdir()}/ashen-{what}-{os.getuid()}-{f'{TRIAL}-' if TRIAL else ''}{k}"
+
+
+def taken(k, what="core"):
     """A core for a helper, if no other helper of this user has it. The system frees it when the file closes, however this process ends."""
     import fcntl
     with suppress(OSError):                                      # nor one whose file somebody else has put there, or cannot be opened
-        file = os.open(f"{tempfile.gettempdir()}/ashen-core-{os.getuid()}-{k}", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        file = os.open(lies(what, k), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         try:
             fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            os.ftruncate(file, 0)                                # what the last one was promised
             return file
         except OSError:
             os.close(file)
 
 
-def seat():
-    """A core that no helper has now, or None."""
-    return next((file for k in range(cores()-1) if (file := taken(k)) is not None), None)
+def promise(file, process, most):
+    """Write down who has this core, and how much memory it will come to hold."""
+    os.pwrite(file, f"{process:<20}{most:<20}".encode(), 0)
+
+
+def told(what, most):
+    """What promise() wrote for each core that somebody has now."""
+    import fcntl
+    for k in range(most):
+        with suppress(OSError, ValueError):
+            file = os.open(lies(what, k), os.O_RDONLY | os.O_NOFOLLOW)
+            try:
+                if not (said := os.pread(file, 40, 0)): continue
+                try: fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)        # nobody has it, and what stands there is old
+                except BlockingIOError: yield int(said[:20]), int(said[20:])
+            finally: os.close(file)
+
+
+@cache
+def here():
+    """In a trial every process says that it is there, for all of them to know what Ashen holds."""
+    promise(file := next(f for k in range(99) if (f := taken(k, "trial")) is not None), os.getpid(), 0)
+    return file
+
+
+def seat(most=0):
+    """A core that no helper has now, for one that will come to hold so much memory. None if there is no core, or no room for
+    that. It is written down first and counted then, so two who ask at the same moment never both get the same memory."""
+    file = next((file for k in range(cores()-1) if (file := taken(k)) is not None), None)
+    if file is None or not most: return file
+    promise(file, 0, most)
+    if spare() >= 0: return file
+    os.close(file)
 
 
 @contextmanager

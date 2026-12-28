@@ -19,6 +19,7 @@ from ashen_core import Renderer, save_png
 from encode import stream
 from .audio import soundtrack
 from .crew import flow
+from .once import went
 from . import lean, sound
 from .direct import Script
 from .flatten import material_row
@@ -332,6 +333,7 @@ class Drawing(Reader):
         super().close()
 
     def start(self, t):
+        went()
         pixels = self(t)
         facts = [some.copy() for some in self.facts]
         for some in self.facts: some.clear()
