@@ -116,5 +116,5 @@ def performed(face, t, limbs):
         side = 1 if l.joints[0][0] > 0 else -1; up = np.clip(get("brow")+get("brow_left" if side > 0 else "brow_right"), -1.5, 1.5)
         if l.kind == "brow": out[l.name] = np.column_stack((rotate(0, side*(-8*up if up > 0 else 9*up), 0), np.multiply((side*.06*min(up, 0), 0, .42*up if up > 0 else .20*up), np.linalg.norm(l.joints[1]-l.joints[0]))))
         elif l.kind == "eye" and "gaze" in face: a, b = np.multiply(face["gaze"], 40); out[l.name] = rotate(0, 0, float(a)) @ rotate(-float(b), 0, 0)
-        elif l.kind == "lid" and "blink" in face: out[l.name] = rotate(l.shut*float(face["blink"]), 0, 0)
+        elif l.kind == "lid" and "blink" in face: out[l.name] = rotate(l.goes*float(face["blink"]), 0, 0)
     return out

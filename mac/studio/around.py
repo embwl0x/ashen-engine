@@ -22,11 +22,11 @@ from scipy.sparse.linalg import cg
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
-from . import collar, drape, eyes, hairdo, kit, knobs, lugs, skull, spectacles, stance, strips, visage
+from . import collar, drape, eyes, hairdo, kit, knobs, lugs, muscles, skull, spectacles, stance, strips, visage
 from .bones import Bent, Binding, Limb, Skeleton, outer, told
 from .crew import each, hands, once
 from .match import View, seat
-from .place import fill, native, notice
+from .place import fill, native, notice, strands_through
 from .schema import Problem
 from .sculpt import Figure
 from .threads import batches, together
@@ -441,10 +441,11 @@ def placed(pictures, views, sure, grid, cloud, tell, near, limit=None):
     for k in pictures: views[k], e = min(((g[0], m) for g, m, t in zip(got, miss, tries) if t[0] == k), key=lambda g: g[1]+.003*abs(turned(side_now(g[0])-pictures[k].side))); pictures[k].solid = solid(pictures[k], views[k]); tell("placed", k, round(side_now(views[k])), round(e, 2), "size", round(float(np.exp(views[k].v[3])), 2), "was", round(was[k], 2))
     front, back = [k for k in pictures if k in sure], [k for k in pictures if k not in sure]
     if len(front) > 2 and back:                                          # a face says to a hair where a picture was taken from and how large it is. One from behind has the same outline as one from the front across from it
-        far = float(np.median([views[k].far for k in front])); held = grid.skin(grid.held(pictures, {k: views[k] for k in front}) if limit is None else np.maximum(grid.held(pictures, {k: views[k] for k in front}), limit))
+        far = float(np.median([views[k].far for k in front])); held = grid.skin(grid.held(pictures, {k: views[k] for k in front}) if limit is None else np.maximum(grid.held(pictures, {k: views[k] for k in front}), limit)); held = held[cKDTree(cloud).query(held, workers=-1)[0] < 3]      # with few of them the outlines also leave something beside the head, where nobody is
         def again(t): k, a, z = t; v = spun(views[k], side_now(views[k])+a, high); v = lean(pictures[k], View([*v.v[:3], v.v[3]+np.log(z), *v.v[4:]], far, v.mid), held, None, near, loose=(10, 1.2, 1.2, .15), rounds=30)[0]; return k, apart(pictures[k], v, held, near), v
         some = together(again, [(k, a, z) for k in back for a in (-8, 0, 8) for z in (1, 1.07)])
-        for k in back: _, e, views[k] = min((g for g in some if g[0] == k), key=lambda g: g[1]); pictures[k].solid = solid(pictures[k], views[k]); tell("from behind", k, round(side_now(views[k])), round(e, 3), "size", round(float(np.exp(views[k].v[3])), 2))
+        stood_ = dict(zip(back, together(lambda k: apart(pictures[k], views[k], held, near), back)))      # what stands well already moves only for a clear gain, since few pictures from the front hold more than there is
+        for k in back: _, e, views[k] = min([(k, .9*stood_[k], views[k]), *(g for g in some if g[0] == k)], key=lambda g: g[1]); pictures[k].solid = solid(pictures[k], views[k]); tell("from behind", k, round(side_now(views[k])), round(e, 3), "size", round(float(np.exp(views[k].v[3])), 2))
     return dict(zip(pictures, together(lambda k: grid.known(k, pictures[k], views[k]), pictures)))
 
 
@@ -1741,8 +1742,10 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
     if X: field.sink(np.concatenate([q[0] for q in X]), np.clip(np.concatenate([q[1] for q in X]), -1.6, .6), np.concatenate([q[2] for q in X]), pictures, views, found["face"]); tell("sunk")
     glasses = shape = leaves = bend = None
     if found["face"] is not None and len(found["marks"]) > 1:
-        shape = visage.bent(found["face"], found["marks"], pictures, views, tell=tell); rim = visage.lids(shape, found["marks"], pictures, views, tell); shape = shape if rim is None else visage.seated(shape, rim); bend = skull.forehead(skull.bare(found["face"], shape), found["face"], pictures, views, tell); shape = shape if bend is None else (bend(shape[0]), *shape[1:]); visage.into(field, shape, visage.before_ears(shape, found["marks"], pictures, views)); field.trim(pictures, views, found["face"][:, 2].min()); field.face = cKDTree(found["face"]); tell("face in")
-        if rim is not None: glasses = glazed(field, np.concatenate(rim).mean(0), found["marks"], views, pictures, tell)
+        shape = visage.bent(found["face"], found["marks"], pictures, views, tell=tell); rim = visage.lids(shape, found["marks"], pictures, views, tell); worn_ = None if rim is None else spectacled(np.concatenate(rim).mean(0), found["marks"], views, pictures, tell)
+        if worn_ is not None: shape = visage.bent(found["face"], found["marks"], pictures, views, tell=tell, covers={k: spectacles.Hidden(worn_, views[k], q, k) for k, q in pictures.items()}); rim = visage.lids(shape, found["marks"], pictures, views, tell) or rim      # the nose again, now that it is known what is glasses
+        shape = shape if rim is None else visage.seated(shape, rim); bend = skull.forehead(skull.bare(found["face"], shape), found["face"], pictures, views, tell); shape = shape if bend is None else (bend(shape[0]), *shape[1:]); visage.into(field, shape, visage.before_ears(shape, found["marks"], pictures, views)); field.trim(pictures, views, found["face"][:, 2].min()); field.face = cKDTree(found["face"]); tell("face in")
+        if worn_ is not None: glasses = glazed(field, worn_, views, pictures)
     if field.top is not None: field.combed(found["face"][:, 2].min() if found["face"] is not None and len(found["face"]) else TALL*.88, found["face"])
     if above:
         cloud = np.concatenate([Grid.skin(g, F) for g, F in (field.body, *([field.top] if field.top else []))]); some = next((views[k] for k in pictures if pictures[k].close), views[next(iter(views))]); raise_ = {k: over_view(q) if q.over else raised(q, cloud, some.far, some.mid, tell) for k, q in above.items()}
@@ -1756,11 +1759,12 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
             if got is not None:
                 got = got if bend is None else (bend(got[0]), *got[1:]); some = [k for k in views if k in close and hairdo.whole(close[k])]; leaves = lugs.made(dict(zip(some, together(lambda k: hairdo.laid(close[k]), some))), {k: views[k] for k in some}, *got[:4], tell); head = *got[:3], got[4]["lugs"]
                 if leaves is not None: head = leaves[1], leaves[2], *head[2:]
-                lugs.painted_out(pictures, views, [] if leaves is None else leaves[0], fill)      # an ear of its own stands before a head without one
+                lugs.painted_out(pictures, views, [] if leaves is None else leaves[0], fill, strands_through)      # an ear of its own stands before a head without one
             else: head = skull.bare(found["face"], shape); far = skull.listening(head, pictures, views); head = skull.bare(found["face"], shape, far)
             skull.under(field, head, skull.covered(head, found["face"], close, views), found["face"], shape, close, views, None if leaves is None else np.concatenate([v for v, *_ in leaves[0]]))
             field.trim(pictures, views, found["face"][:, 2].min(), .12)      # hair that hangs on a jaw makes it no wider
     if found["face"] is not None and len(found["face"]): field.collar = collar.found(pictures, views, found["face"], tell)
+    if shape is not None: visage.undercut(field, shape, found["marks"], pictures, views, found["face"], tell)
     marks = found["joints"] or {}; marks = {**{JOINTS[k]: v for k, v in marks.items() if k in JOINTS}, **jointed(pictures, views)}; limbs = limbed(marks, field, found["face"]); field.split(limbs)
     if 1 in field.between: field.curtain(limbs, pictures, views)
     hem = field.sheet[0][np.flatnonzero((field.sheet[5] > 0).any(1)).min()] if field.sheet is not None else None; legs = stance.found(limbs, pictures, views, np.mean([l.joints[0 if hem is not None else 1][2] for l in limbs if "leg" in l.name])+(-6 if hem is not None else 6), hem, tell) if found["joints"] and 1 not in field.between or field.sheet is not None else None
@@ -1836,7 +1840,9 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
         put = [tuple(np.concatenate((a, a[twice])) for a in one) for one in put]; mine = put[order.index(k)]; them = them[0], np.r_[them[1], mine[1][len(p):]], np.r_[them[2], mine[2][len(p):]]; over_ = np.concatenate((them[0], them[0][twice])); them = over_, *them[1:]; m = np.r_[m, np.ones(len(twice), bool)]
         p, n, piece, inner, arms, limb, sleeve = (np.concatenate((a, a[twice])) for a in (p, n, piece, inner, arms, limb, sleeve)); real = [np.concatenate((a, a[twice])) for a in real]; put[order.index(k)] = tuple(np.where(m[:, None] if a.ndim > 1 else m, b+[q.start, 0] if a.ndim > 1 else b, a).astype("f4") for a, b in zip(mine, them))
     some = [k for k in order if k in flatly and (pictures[k].close or not heads)]; some = list(dict.fromkeys(min(some, key=lambda k: abs(turned(side_now(views[k])-a))) for a in (0, 90, 180, -90)))      # loose hair as the four that show it best have it, in the same order every time
-    tell("laid"); hair = [l for q in together(lambda k: strands(field, *real, views[k], pictures[k], fringe, found["face"], others=[(views[o], pictures[o]) for o in order if o in flatly and pictures[o].close == pictures[k].close], ears=[] if leaves is None else [v for v, *_ in leaves[0]], found=hits), some) for l in q or ()]; many = len(hair); hair = paired(hair, field); tell("strands", many, "locks drawn, as", len(hair)); hair = [(0, *tufted(hair))] if hair else []
+    tell("laid"); hair = [l for q in together(lambda k: strands(field, *real, views[k], pictures[k], fringe, found["face"], others=[(views[o], pictures[o]) for o in order if o in flatly and pictures[o].close == pictures[k].close], ears=[] if leaves is None else [v for v, *_ in leaves[0]], found=hits), some) for l in q or ()]; many = len(hair); hair = paired(hair, field)
+    if glasses is not None: real = [a.copy() for a in real]; glasses, leaves = put_on(glasses, leaves, real, f, hair)
+    tell("strands", many, "locks drawn, as", len(hair)); hair = [(0, *tufted(hair))] if hair else []
     size = np.array([[sheet[k].wide, sheet[k].tall] for k in order], float); total = len(p)+sum(len(q[1]) for q in hair)+(0 if glasses is None else len(glasses[0]))+(0 if leaves is None else sum(len(q[0]) for q in leaves[0])); seen = np.zeros((total, len(order)), SEEN); code = lambda u, j: np.clip((u/size[j]+.5)/2*65535+.5, 0, 65534)
     light = lambda c: np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4).astype("f4"); full = together(lambda k: grown(sheet[k].rgb, sheet[k].mask > .5, 1.6), order); even = together(lambda j: evened(light(full[j]), sheet[order[j]].away, np.exp(views[order[j]].v[3])) if pictures[order[j]].over is None else np.ones((STEPS, 3), "f4"), range(len(order)))      # what was drawn over has even light already
     def shade(j, u): k = order[j]; q = [u[:, 1]-.5, u[:, 0]-.5]; deep = -map_coordinates(sheet[k].away, q, order=1, mode="nearest")/np.exp(views[k].v[3]); return np.stack([map_coordinates(lit[j][..., a], q, order=1, mode="nearest")*np.interp(deep, np.arange(STEPS)*.2+.1, even[j][:, a]) for a in range(3)], 1).astype("f4")
@@ -1922,7 +1928,7 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
     if thin and (piece == 1).any(): i = np.flatnonzero(piece == 1); top = np.percentile(p[i, 2], 99.8); seen["own"][i, :, 1] = np.round(127*smooth(top-6, top-.5, p[i, 2]))[:, None]      # it comes out from under the belt little by little
     if leaves is not None: real = [real[0].copy(), real[1]]
     for v, *_ in leaves[0] if leaves is not None else ():                # and neither hair nor skin pokes through one
-        s = np.sign(v[:, 0].mean()-found["face"][:, 0].mean()); q = real[0]; i = np.flatnonzero((piece == 0) & (q[:, 0]*s > v[:, 0].dot(np.full(len(v), s/len(v)))-2.5) & (np.abs(q[:, 1:]-v[:, 1:].mean(0)) < 5).all(1)); d, j = cKDTree(v[:, 1:]).query(q[i, 1:], 6); most = (v[j, 0]*s).min(1)-.12; m = (d[:, 0] < .12) & (q[i, 0]*s > most); real[0][i[m], 0] = most[m]*s
+        s = np.sign(v[:, 0].mean()-found["face"][:, 0].mean()); q = real[0]; i = np.flatnonzero((piece == 0) & (q[:, 0]*s > v[:, 0].dot(np.full(len(v), s/len(v)))-2.5) & (np.abs(q[:, 1:]-v[:, 1:].mean(0)) < 5).all(1)); d, j = cKDTree(v[:, 1:]).query(q[i, 1:], 6); down = spectacles.pressed(q[i, 1:], q[i, 0]*s-(v[j, 0]*s).min(1)+.12); m = (d[:, 0] < .12) & (down > 0); real[0][i[m], 0] -= down[m]*s
     P, N, F, C, at = [real[0]], [real[1]], [f], [colour], len(p)
     stiff = (0 if glasses is None else len(glasses[0]))+(0 if leaves is None else sum(len(q[0]) for q in leaves[0])); above = colour[(piece == 0) & (p[:, 2] > found["face"][:, 2].max()+4)] if found["face"] is not None and hair else []
     if len(above) > 500:                                                 # loose hair is as light as the lightest locks it comes from, and never lighter
@@ -1989,11 +1995,14 @@ def closed(q, view, shoulders):
         w = smooth(1.5, 1., far)[..., None]; q.rgb = q.rgb.copy(); q.rgb[box] = np.clip(part*(1-w)+cloth*w, 0, 1)
 
 
-def glazed(field, eye, marks, views, pictures, tell):
+def spectacled(eye, marks, views, pictures, tell):
+    """The glasses a face wears in its close pictures, or None."""
+    some = [k for k in marks if np.exp(views[k].v[3])*eye[0]/3.5 > 14 and abs(turned(side_now(views[k]))) < 95]; return spectacles.fit(eye, views, pictures, some, tell) if some else None
+
+
+def glazed(field, g, views, pictures):
     """Glasses as a thing of their own in front of the eyes, and the skin behind them painted in where a picture has them."""
-    side = lambda k: abs(turned(side_now(views[k]))); some = [k for k in marks if np.exp(views[k].v[3])*eye[0]/3.5 > 14 and side(k) < 95]; g = spectacles.fit(eye, views, pictures, some, tell) if some else None
-    if g is None: return None
-    parts = spectacles.worn(g, field); tones = spectacles.coloured(g, parts, views, pictures)
+    side = lambda k: abs(turned(side_now(views[k]))); parts = spectacles.worn(g, field); tones = spectacles.coloured(g, parts, views, pictures)
     def clean(k):
         q = pictures[k]
         if side(k) > 100 or q.empty: return
@@ -2002,7 +2011,28 @@ def glazed(field, eye, marks, views, pictures, tell):
     together(clean, pictures); P, N, F, C, at = [], [], [], [], 0
     for name, (p, n, f) in parts.items():
         for s in {"arm": (1,), "arm across": (-1,)}.get(name, (1, -1)): P.append(p*[s, 1, 1]); N.append(n*[s, 1, 1]); F.append(f[:, ::s]+at); C.append(tones[name]); at += len(p)
-    return tuple(np.concatenate(a) for a in (P, N, F, C))
+    return *(np.concatenate(a) for a in (P, N, F, C)), g
+
+
+def rooted(lock, skin, side, path):
+    """A lock that begins right below an arm hangs from the hair above it, so it is followed up to there over the arm, along the head and a little forward as hair is combed."""
+    a = lock.line; p = path[np.argmin(np.abs(path[:, 1]-a[0, 1]))]; rise = p[2]+2.2-a[0, 2]
+    if a[0, 0]*side < 0 or abs(a[0, 0]-p[0]) > 2 or abs(p[1]-a[0, 1]) > .5 or p[2] < path[0, 2]-1 or a[0, 1] > path[np.argmax(path[:, 2]), 1] or not -.6 < p[2]-a[0, 2] < 5 or a[-1, 2] > a[0, 2]-2: return a, lock.r
+    up = np.arange(rise, .1, -.25); y = a[0, 1]-1.6*(up/4.5)**1.5; near = skin[(skin[:, 0]*side > 0) & (np.abs(skin[:, 1]-a[0, 1]) < 3) & (skin[:, 2] > a[0, 2]-1) & (skin[:, 2] < p[2]+4)]; x = np.array([(near[(np.abs(near[:, 1]-v) < .35) & (np.abs(near[:, 2]-a[0, 2]-u) < .35), 0]*side).max(initial=a[0, 0]*side-.5) for u, v in zip(up, y)])
+    x = gaussian_filter1d(x, 2, mode="nearest")+.06-.6*(1-smooth(0, 1.6, up[0]-up)); a = np.r_[np.c_[x*side, y, a[0, 2]+up], a]; r = np.r_[(.12+.88*smooth(0, .8, np.linspace(0, 1, len(up))))*lock.r[:6].max(), np.maximum(lock.r, lock.r[:6].max()*(1-smooth(0, .3, np.linspace(0, 1, len(lock.r)))))]
+    for _ in range(10): a[1:-1] = .5*a[1:-1]+.25*(a[:-2]+a[2:])
+    return a, r
+
+
+def put_on(glasses, leaves, real, f, hair):
+    """The arms of the glasses laid on the head as it is now. What gives way to them is changed where it is: the skin, the ears and the locks that hang over them."""
+    P, N, F, C, g = glasses; P, N = P.copy(), N.copy(); each = 16*len(g.tall)+34; at = len(P)-2*each; q = real[0].astype(float); ears = [] if leaves is None else [e[0].astype(float) for e in leaves[0]]
+    for s in (1, -1):
+        path, q, ears = spectacles.rested(g.path[s]*[s, 1, 1], g.tall, g.k, q, ears, s); v, w, _ = spectacles.temple(path*[s, 1, 1], g.tall, .1*g.k); P[at:at+each], N[at:at+each] = v*[s, 1, 1], w*[s, 1, 1]; at += each
+        for lock in hair: lock.line, lock.r = rooted(lock, q, s, path); lock.line = spectacles.crossed(lock.line, lock.r, path, g.tall, g.k, s)
+    moved = np.abs(q-real[0]).max(1) > .004; some = f[moved[f].any(1)]; turn = np.cross(q[some[:, 1]]-q[some[:, 0]], q[some[:, 2]]-q[some[:, 0]]); n = np.zeros((len(q), 3)); [np.add.at(n, some[:, j], turn) for j in range(3)]; long = np.linalg.norm(n, axis=1); m = moved & (long > 1e-9); real[0][:] = q; real[1][m] = n[m]/long[m, None]
+    if leaves is not None: leaves = [(e.astype(old[0].dtype), *old[1:]) for e, old in zip(ears, leaves[0])], *leaves[1:]
+    return (P, N, F, C), leaves
 
 
 def jointed(pictures, views):
@@ -2053,10 +2083,11 @@ class Around(Skeleton):
     """A figure from pictures all round it, ready to move."""
 
     def __init__(self, made, height=1.7):
-        k = height/TALL; o = made["out"]; piece = np.concatenate((o["piece"], np.full(len(o["p"])-o["skin"], 3))); piece[len(piece)-int(o["rings"][3]):] = 4; self.whole = bool((o["piece"] == 5).any()); self.string([Limb(l.name, dict(on=l.on), l.joints*k, l.radii*k) for l in o["limbs"]], height); self.scale = k
+        k = height/TALL; o = made["out"]; piece = np.concatenate((o["piece"], np.full(len(o["p"])-o["skin"], 3))); piece[len(piece)-int(o["rings"][3]):] = 4; self.whole = bool((o["piece"] == 5).any()); self.string([Limb(l.name, {"on": l.on, "as": l.kind, "goes": l.goes}, l.joints*k, l.radii*k) for l in o["limbs"]], height); self.scale = k
         c = self.coat = Coat(); c.pictures, c.start, c.even, c.rings = made["coats"], o["start"], o["even"], np.array([*o["rings"][:2], round(1e6*k), round(1e3*float(o.get("crisp", 0)))]); c.swing = int(o.get("swing", 0)); p = o["p"]*np.float32(k); s = np.zeros((len(p), 6), "f4"); s[:, :3] = np.clip(o["colour"], 0, .97); s[:, 5] = -8
         self.rest = Figure(p, o["n"], s, o["f"].reshape(-1).astype("u4")); self.rest.alive = 0; [q.setflags(write=False) for q in (self.rest.positions, self.rest.normals, s, self.rest.corners)]
         self.still = np.array([[0, 0, .9*height, 0], [0, 0, .6*height, 0], [0, 0, 0, 1], [0, 0, 0, 1]], "f4"); self.rest.worn = SimpleNamespace(set=c, seen=o["seen"], cut=-1, features=0, still=self.still); self.skins = [dict(f=o["f"])]*2
+        self.face = muscles.Face(o["acts"], o["does"], height/170) if o.get("does") else None; self.rest.looks = self.face.table if self.face else None
         if "bind" in made: made = self.resized(made, p)
         self.bind = made["bind"] if "bind" in made else self.tied(p, piece, made["field"], o["f"]); cloth = made.get("cloth")
         if "bind" not in made and (hung := drape.of(self, p, o["n"], o["f"], piece, self.bind)): cloth, self.bind = hung
@@ -2069,7 +2100,7 @@ class Around(Skeleton):
 
     def resized(self, made, p):
         """What was kept in metres of the height it was made at, in metres of this one. How far the middles of the limbs lie apart in it tells that height."""
-        b = made["bind"]; one = np.flatnonzero((b["weight"] == 65535).any(1) & (b["bone"].max(1) < self.start[-1])); A, B = (np.concatenate([l.joints[q] for l in self.limbs]) for q in (slice(-1), slice(1, None))); j = b["bone"][one, b["weight"][one].argmax(1)]; v = B[j]-A[j]
+        b = made["bind"]; one = np.flatnonzero((b["weight"] == 65535).any(1) & (b["bone"].max(1) < self.start[-1])); A, B = (np.concatenate([l.joints[q] if len(l.joints) > 1 else l.joints for l in self.limbs]) for q in (slice(-1), slice(1, None))); j = b["bone"][one, b["weight"][one].argmax(1)]; v = B[j]-A[j]
         now = A[j]+np.clip(((p[one]-A[j])*v).sum(1)/np.maximum((v*v).sum(1), 1e-9), 0, 1)[:, None]*v; was = float((b["middle"][one]*now).sum()/max((now*now).sum(), 1e-9))
         if not len(one) or abs(was-1) < 1e-4: return made
         made = dict(made, bind=b.copy()); k = np.float32(1/was); made["bind"]["middle"] *= k; made["bind"]["fall"] *= k
@@ -2187,12 +2218,16 @@ class Around(Skeleton):
         if (piece == 4).any(): W[piece == 4] = np.eye(W.shape[1], dtype=W.dtype)[self.start[self.named.get("head", 0)]]      # glasses
         return b.bind(p, W, loose=loose, fall=fall, own=apart_)
 
-    def mesh(self, pose=None, t=0., life=0., lit=False, do=(), coarse=False, heading=None, wind=None, carry=None):
-        """The figure at time t: awake, doing its moves, its joints turned by `pose`. It carries the light of its pictures."""
+    def mesh(self, pose=None, t=0., life=0., lit=False, do=(), coarse=False, heading=None, wind=None, carry=None, face=None):
+        """The figure at time t: awake, doing its moves, its joints turned by `pose`. `face` says what its face does. It carries the light of its pictures."""
+        if face and not self.face: raise Problem("face", "This figure has no mouth and no muscles in its face. A picture of the face from the front gives it both: put one in its folder and bring it in again")
         moving = do or life or carry or wind is not None or isinstance(pose, (list, tuple))
         if self.loose and moving: late, air, R, T = self.trailing(t, do, pose, life, heading, wind, carry)
         else: (R, T), late, air = self.standing(t, do, pose, life, heading), None, None
-        broad = {}
+        broad = {}; acts, turns = self.face(face, t, self.limbs, lambda l: (lambda i: R[self.start[self.up[i]]+self.grown[i]].T @ R[self.start[i]])(self.named[l.name])) if face else ((), {})
+        if turns: R, T = self.faced(R, T, turns)
+        for l in self.limbs if self.face else ():                      # a lid that shuts is round, however it came to shut
+            if l.name in self.face.lids: i = self.named[l.name]; q = R[self.start[self.up[i]]+self.grown[i]].T @ R[self.start[i]]; shut = np.degrees(np.arctan2(q[2, 1], q[1, 1]))/l.goes; a, n, b, m = self.face.lids[l.name]; acts = [*acts, (a, n, float(min(shut, 1))), *([(b, m, float(smooth(.5, .88, shut)))] if m and shut > .5 else [])] if shut > .002 else acts      # its lashes come out of the eye once it is nearly shut
         if self.rest.join is not None:                                 # an arm that goes up takes its shoulder with it
             T = np.array(T); C = R[self.start[self.order[0]+1]-1]
             for l in self.limbs:
@@ -2203,7 +2238,7 @@ class Around(Skeleton):
         B = self.told(t, R, T, late, swell, air, life)
         for b, v in broad.items(): B[b, 13, 1:] = v
         if self.drape: B = np.concatenate((B, told(*self.drape.bones(self.drape.at(t, do, pose, life, heading, wind, carry) if moving or pose else self.drape.lies(R, T)))))
-        out = Bent(self.rest, self.bind, B, self.some); out.kept = len(B); out.lean = self.lean and (self.lean, R, T); out.joints = self.places(R, T); bones = (self.start[self.named["head"]] if "head" in self.named else 0, self.start[trunk+1]-1); turns = np.array(self.still)
+        out = Bent(self.rest, self.bind, B, self.some); out.kept = len(B); out.amounts = acts; out.lean = self.lean and (self.lean, R, T); out.joints = self.places(R, T); bones = (self.start[self.named["head"]] if "head" in self.named else 0, self.start[trunk+1]-1); turns = np.array(self.still)
         for i, b in enumerate(bones): turns[i, :3] = R[b] @ self.still[i, :3]+T[b]; turns[2+i] = Rotation.from_matrix(R[b]).as_quat()
         up = [0., 0.]
         for l in self.limbs:                                           # how far each arm is raised off the body
@@ -2211,5 +2246,5 @@ class Around(Skeleton):
         turns[1, 3] = np.round(up[0]*100)+.99*up[1]
         still = np.ones(len(R), bool)
         for l in self.limbs:
-            if l.name in self.stance["turns"]: i = self.named[l.name]; still[self.start[i]:self.start[i+1]] = False      # arms that hang since they were taken: what they hid is left out for good
+            if l.name in self.stance["turns"] or l.kind in ("eye", "lid"): i = self.named[l.name]; still[self.start[i]:self.start[i+1]] = False      # arms that hang since they were taken: what they hid is left out for good
         swing = max((R[still].transpose(0, 2, 1) @ R[bones[1]]).trace(axis1=1, axis2=2).min(), -1); turns[0, 3] = smooth(.05, .2, np.arccos(np.clip((swing-1)/2, -1, 1))); out.turned = turns; return out

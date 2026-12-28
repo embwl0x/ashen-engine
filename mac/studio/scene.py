@@ -870,7 +870,7 @@ class Shot:
             if isinstance(mesh, Sparks):
                 mesh = mesh.at(time)
             if item["shape"] == "figure":
-                mesh = mesh.mesh(item.get("pose"),time,item.get("life",1),item.get("lit",False),item.get("do"),self.coarse,self.headings.get(key),*self.air(key,time,wind))
+                mesh = mesh.mesh(item.get("pose"),time,item.get("life",1),item.get("lit",False),item.get("do"),self.coarse,self.headings.get(key),*self.air(key,time,wind),**({"face":item["face"]} if item.get("face") else {}))
             if item["shape"] == "sculpture":
                 made = self.sculptures[key]
                 parts, places = shaped[key] = made.at(time,item.get("do"),item.get("pose"),item.get("life"),self.headings.get(key),*self.air(key,time,wind),face=item.get("face"),shapes=item.get("shapes"))

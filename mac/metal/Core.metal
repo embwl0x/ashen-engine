@@ -69,7 +69,7 @@ constant float coreGlow = 2.4f; // how many centimetres in from an outline its l
 struct CoreSeen {            // where a vertex lies on one picture
     packed_ushort2 at;       // -.5 to 1.5 of its width and height
     uchar seen, share;       // how much of the light there is its own, and how much of its coat is this picture
-    packed_char4 own;        // -127 where it wears its own colour, how much it lies in a hollow, how solid a thin cloth is, 0 for all that is no such cloth, and how strong the light along an outline is there, 32 for twice as much. On its second picture how its light goes with the side it is seen from: once and twice round, 127 for e times as much
+    packed_char4 own;        // -127 where it wears its own colour, how much it lies in a hollow, how solid a thin cloth is, 0 for all that is no such cloth and -1 for the hem of a veil over open lips, whose `at` is the vertex it hangs down to, and how strong the light along an outline is there, 32 for twice as much. On its second picture how its light goes with the side it is seen from: once and twice round, 127 for e times as much
 };
 #if ASHEN_WORN
 #define CoreWornPicture texture2d<float>
@@ -84,7 +84,7 @@ struct CoreWorn {
 };
 struct CoreBind;
 struct CoreBone;
-struct CoreCloth { packed_float4 tone; float up; }; // the colour of the cloth where an arm goes over into the trunk, how much a vertex takes on of it, and how far up the arm beside it is
+struct CoreCloth { packed_float4 tone; float up, light; }; // the colour of the cloth where an arm goes over into the trunk, how much a vertex takes on of it, how far up the arm beside it is, and how much lighter a face gets there by what it does
 struct CoreWear {            // one mesh in one pose
     const device CoreWorn *set;
     const device CoreSeen *seen;
@@ -298,7 +298,7 @@ struct CoreBone {
     float4 swell;      // x breathes the body out from its middle. For an upper arm y is how broadly it goes over into the trunk and z how far its shoulder has gone up
     float4 air;        // the wind it feels, and the time
     float4 round[2];   // the body around it at rest: both ends and how thick it is there
-    float4 shape;      // x how flat that is, y how much the air stirs by itself, z how much thicker a garment under another one makes it
+    float4 shape;      // x how flat that is, y how much the air stirs by itself, z how much thicker a garment under another one makes it, w for what turns in a socket, as an eye does, the bone that holds it and one
 };
 
 inline float3 coreTurn(float4 q, float3 v) { float3 t = 2.f*cross(q.xyz,v); return v+q.w*t+cross(q.xyz,t); }
@@ -486,12 +486,15 @@ kernel void coreBend(const device packed_float3 *points [[buffer(0)]], const dev
                      device packed_float3 *bent [[buffer(4)]], device packed_float3 *turned [[buffer(5)]],
                      constant bool &faces [[buffer(7)]],
                      const device CoreJoin &join [[buffer(8)]], const device float *grids [[buffer(9)]],
-                     const device uchar *tags [[buffer(10)]], constant bool &joins [[buffer(11)]],
+                     const device uchar *tags [[buffer(10)]], constant uint2 &does [[buffer(11)]], // whether it joins, and whether its face does something
                      device CoreCloth *tones [[buffer(12)]],
                      constant uint &all [[buffer(13)]], uint i [[thread_position_in_grid]]) {
     const CoreBind b = bind[i];
     uint count = all;
-    const float3 p = coreLean(bones,count,points[i]), middle = b.middle;
+    // What turns in a socket leans as the place it has come to, so it stays in there. All else leans as where it was at rest.
+    uint seat = 0;
+    for (int k = 0; k < 4; ++k) if (b.weight[k]) seat = max(seat,uint(bones[b.bone[k]].shape.w));
+    const float3 p = seat ? float3(points[i]) : coreLean(bones,count,points[i]), middle = b.middle;
     const float own = float(b.own)/65535.f, fall = float(b.fall);
     const bool hangs = b.loose > 0.f && fall > 0.f;
     // A long lock swings slowly and a short one fast. What holds it is that far above it.
@@ -517,12 +520,17 @@ kernel void coreBend(const device packed_float3 *points [[buffer(0)]], const dev
     }
     q = normalize(q);
     float3 place = at+coreTurn(q,p-middle)*(1.f+swell), n = coreTurn(q,normals[i]);
+    if (seat) {
+        const device CoreBone &o = bones[seat-1];
+        const float3 out = place-float3(o.now[0].w,o.now[1].w,o.now[2].w), rest = o.now[0].xyz*out.x+o.now[1].xyz*out.y+o.now[2].xyz*out.z;
+        place += coreTurn(o.turn,coreLean(bones,count,rest)-rest);
+    }
     if (hangs) coreHang(b,bones,count,p,q,air,stir,lag,faces,place,n);
-    if (joins) {
+    if (does.x) {
         float4 tone = 0.f;
         if (tags[i]) place = coreJoined(place,p,tags[i],join,grids,bones,tone);
         const uint beside = distance(p,join.joint[0].xyz) < distance(p,join.joint[1].xyz) ? 1 : 2;
-        tones[i] = {float4(tone.xyz*tone.w,tone.w),tags[i] ? bones[join.bones[beside]].swell.w : 0.f};
+        tones[i] = {float4(tone.xyz*tone.w,tone.w),tags[i] ? bones[join.bones[beside]].swell.w : 0.f,does.y ? tones[i].light : 0.f};
     }
     bent[i] = place;
     turned[i] = n;
@@ -559,6 +567,15 @@ kernel void coreShape(const device CoreChange *rows [[buffer(0)]], constant floa
     const CoreChange c = rows[i];
     points[c.at] = float3(points[c.at])+amount*float3(c.move);
     normals[c.at] = float3(normals[c.at])+amount*float3(c.tilt);
+}
+
+// The same for a face that wears pictures. The bones turn its normals later, and here it says how much lighter each place gets.
+kernel void coreAct(const device CoreChange *rows [[buffer(0)]], constant float &amount [[buffer(1)]],
+                    device packed_float3 *points [[buffer(2)]], device CoreCloth *tones [[buffer(3)]],
+                    uint i [[thread_position_in_grid]]) {
+    const CoreChange c = rows[i];
+    points[c.at] = float3(points[c.at])+amount*float3(c.move);
+    tones[c.at].light += amount*c.tilt[0];
 }
 
 // Skin that stretches over a bend faces another way than its bones alone would turn it.
@@ -1278,7 +1295,7 @@ inline CoreWornAt coreWornAt(const device CoreObject &o, uint facet, float3 wher
     for (int c=0; c<3; ++c) if (char4(mine[c]->own).x == -127) own += where[c]; // where no picture ever saw it, a hand, or a lock of loose hair
     out.own = own > .5f;
     for (int c=0; c<3; ++c) out.hollow += where[c]*max(0.f,float(char4(mine[c]->own).y))/127.f;
-    for (int c=0; c<3; ++c) out.sheer += where[c]*float(char4(mine[c]->own).z)/127.f;
+    for (int c=0; c<3; ++c) out.sheer += where[c]*max(0.f,float(char4(mine[c]->own).z))/127.f;
     for (int c=0; c<3; ++c) out.glow += where[c]*exp2(float(char4(mine[c]->own).w)/32.f);
     const float raised = wear.middle[1].w, up = floor(raised+1e-3f);
     if (raised > 0.f) for (int c=0; c<3; ++c) { // skin that a raised arm pulls out of the armpit
@@ -1300,8 +1317,9 @@ inline CoreWornAt coreWornAt(const device CoreObject &o, uint facet, float3 wher
 // the side and is lit from the front. The eye is taken along with every turn of its bones since the pictures.
 inline float3 coreSwing(const device CoreObject &o, uint facet, float3 where, float3 eye) {
     const device CoreWear &wear = *o.wear;
-    if (!wear.kind.w) return 1.f;
-    const float3 each = float3(wear.kind.w&255,wear.kind.w>>8&255,wear.kind.w>>16&255)/64.f; // in blue light a shadow is a deeper blue: how far each color goes along
+    float light = 0.f; if (wear.tone) for (int c=0; c<3; ++c) light += where[c]*wear.tone[o.corners[3*facet+uint(c)]].light;
+    if (!wear.kind.w) return exp(light);
+    const float3 each = float3(wear.kind.w&255,wear.kind.w>>8&255,wear.kind.w>>16&255)/64.f, acted = exp(light*each); // in blue light a shadow is a deeper blue: how far each color goes along
     float4 much = 0.f; float3 from = 0.f;
     for (int c=0; c<3; ++c) {
         const uint corner = o.corners[3*facet+uint(c)];
@@ -1310,9 +1328,9 @@ inline float3 coreSwing(const device CoreObject &o, uint facet, float3 where, fl
         const CoreBind b = wear.bind[corner];
         for (int k=0; k<4; ++k) if (b.weight[k]) { const float4 q = wear.bones[b.bone[k]].turn; from += where[c]*float(b.weight[k])/65535.f*coreTurn(float4(-q.xyz,q.w),eye); }
     }
-    const float flat = length(from.xy)/max(length(from),1e-6f); if (flat < 1e-3f) return 1.f;
+    const float flat = length(from.xy)/max(length(from),1e-6f); if (flat < 1e-3f) return acted;
     const float2 a = from.xy/max(length(from.xy),1e-6f); // from far above no picture says anything
-    return exp(each*clamp(dot(much,float4(a,a.x*a.x-a.y*a.y,2.f*a.x*a.y)),-.7f,.3f)*smoothstep(.3f,.8f,flat));
+    return acted*exp(each*clamp(dot(much,float4(a,a.x*a.x-a.y*a.y,2.f*a.x*a.y)),-.7f,.3f)*smoothstep(.3f,.8f,flat));
 }
 
 // What a place wears as an arm goes up: the broad colour of its cloth, and before that what pictures with the arms up show.
@@ -1375,7 +1393,7 @@ inline float3 coreWorn(const CoreWornAt in, const device CoreWear &wear, float3 
             const float3 lit = bare+mix(mix(mix(dark[low].xyz,dark[low+1].xyz,part),mix(half_[low].xyz,half_[low+1].xyz,part),to_half),mix(light[low].xyz,light[low+1].xyz,part),to_light)*strand*in.glow;
             best = max(best,mix(own,full*(1.f-exp(-lit/full)),on)); // it comes near how bright it can get and never passes it
         }
-        return min(best,.97f);
+        return best*min(1.f,.97f/max(best.x,max(best.y,best.z))); // here too, or a bright strand with nothing behind it turns green
     }
     const float3 lit = own*mix(rim,float3(1.f),in.hollow); // beside a nose the light runs along no outline
     const float top = max(lit.x,max(lit.y,lit.z)), full = max(.6f,max(own.x,max(own.y,own.z)));
@@ -4743,11 +4761,12 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         const CoreWornAt at_ = coreWornAt(who,facet,on); const float4 edges = outline.sample(sampler(filter::linear),in.position.xy/view.viewportAndFlags.xy);
         const float unit = max(1.f,float(who.wear->set->count.z))*1e-6f; const float2 deep = mirrorMode < 0.f ? float2(9.f) : (at_.sheer > 0.f ? edges.xy : edges.zw)*length(float3(who.turn[0].x,who.turn[1].x,who.turn[2].x))/unit;
         base = coreWorn(at_,*who.wear,coreAlbedo(who,a)*on.x+coreAlbedo(who,b)*on.y+coreAlbedo(who,c)*on.z,coreRaised(who,facet,on,step/unit),coreSwing(who,facet,on,who.turn[0].xyz*v.x+who.turn[1].xyz*v.y+who.turn[2].xyz*v.z),1.f-abs(dot(n,v)),step/unit,deep);
-        float part = at_.sheer > 0.f ? at_.sheer : 1.f;
+        float part = at_.sheer > 0.f && !at_.own ? at_.sheer : 1.f;
+        const bool beyond = edges.z > 0.f && !at_.own; // cloth before nothing, and never a shut lid, which wears its own colour and lies on skin
         if (at_.sheer > 0.f) { // thin cloth covers only some of the samples, and the figure shows in the others
             const uint total = get_num_samples(); const float die = coreShuffle(in.position.xy,view.shutter.z); const uint first = uint(fract(die*float(total)*7.f)*float(total))%total;
-            const float solid_ = at_.sheer*(1.f-at_.hollow)*(edges.z > 0.f ? .3f : 1.f);
-            base *= min(1.f,.85f/max(max3(base.x,base.y,base.z),1e-3f)); if (edges.z > 0.f) { base *= .1f; part *= .3f; } // what lies under it was painted as it shows through it
+            const float solid_ = at_.sheer*(1.f-at_.hollow)*(beyond ? .3f : 1.f);
+            base *= min(1.f,.85f/max(max3(base.x,base.y,base.z),1e-3f)); if (beyond) { base *= .1f; part *= .3f; } // what lies under it was painted as it shows through it
             const uint some = (1u<<uint(clamp(ceil(solid_*float(total)-fract(.5f+.618034f*view.shutter.z)),0.f,float(total))))-1u; // as many everywhere in one drawing, or it is a sieve
             const float3 bx = dfdx(where), by = dfdy(where); // the facet itself says which side of the cloth shows, for along a hem its normals point past both
             covered = dot(cross(along,down),v)*(bx.y*by.z-bx.z*by.y) < 0.f ? 0u : ((some<<first)|(some>>(total-first)))&((1u<<total)-1u);
@@ -6070,13 +6089,22 @@ inline float3 filmFinish(float3 c, constant CoreView &view, texture2d<float,acce
 }
 #endif
 
-// The same figure without its thin cloth, which hides nothing.
-vertex float4 coreUncovered(uint i [[vertex_id]], uint id [[instance_id]], const device CoreObject *objects [[buffer(0)]], constant CoreView &view [[buffer(1)]]) {
-    const device CoreObject &o = objects[id];
-    if (o.wear && char4(o.wear->seen[i*uint(o.wear->kind.z)].own).z > 0) return float4(NAN);
+// A figure for its outline. Open lips are closed by a veil, or light would run along them as if there were nothing behind.
+inline float4 coreStanding(const device CoreObject &o, uint i, constant CoreView &view) {
+    if (o.wear) {
+        const device CoreSeen &seen = o.wear->seen[i*uint(o.wear->kind.z)];
+        if (char4(seen.own).z < 0) i = uint(ushort2(seen.at).x)|uint(ushort2(seen.at).y)<<16;
+    }
     const float s = coreMoment(o,view); float3 at = corePoint(o,i);
     if (s > 0.f) at = mix(at,corePoint(*o.later,i),s);
     const float4 clip = view.camera*float4(at,1.f); return view.room.w>0 ? clip : coreProject(clip);
+}
+vertex float4 coreCovered(uint i [[vertex_id]], uint id [[instance_id]], const device CoreObject *objects [[buffer(0)]], constant CoreView &view [[buffer(1)]]) { return coreStanding(objects[id],i,view); }
+
+// The same figure without its thin cloth, which hides nothing.
+vertex float4 coreUncovered(uint i [[vertex_id]], uint id [[instance_id]], const device CoreObject *objects [[buffer(0)]], constant CoreView &view [[buffer(1)]]) {
+    const device CoreObject &o = objects[id];
+    return o.wear && char4(o.wear->seen[i*uint(o.wear->kind.z)].own).z > 0 ? float4(NAN) : coreStanding(o,i,view);
 }
 
 // How far every dot of a figure lies from its outline, in metres. First the outline of all of it, then that of a part with more of it well behind.
@@ -6110,8 +6138,8 @@ inline float2 coreReached(depth2d<float,access::read> depth, constant CoreView &
     e.away = distance(here,view.eyeAndPlane.xyz);
     const float dot_ = max(length(e.point(mid+float2(1.f,0.f),far)-here),1e-7f), wide = reach/dot_; // metres in a dot, and dots to look
     float2 best = reach;
-    for (int k=0; k<24; ++k) {
-        const float a = 6.2831853f*float(k)/24.f; const float2 way = float2(cos(a),sin(a));
+    for (int k=0; k<48; ++k) {
+        const float a = 6.2831853f*float(k)/48.f; const float2 way = float2(cos(a),sin(a));
         for (int part=0; part<2; ++part) {
             float in = 0.f; const float most = min(wide,best[part]/dot_);
             for (int j=1; j<=12; ++j) {

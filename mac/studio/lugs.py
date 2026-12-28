@@ -3,7 +3,7 @@
 An ear is found by its own edge, its folds are as deep as they are dark, and it wears the colours of the one picture
 that looks straight at it. So nothing that crosses it in another picture is ever painted on it."""
 import numpy as np
-from scipy.ndimage import distance_transform_edt as beyond, gaussian_filter as blur, map_coordinates
+from scipy.ndimage import distance_transform_edt as beyond, gaussian_filter as blur, label, map_coordinates
 from scipy.spatial import cKDTree
 from . import knobs
 from .threads import together
@@ -89,7 +89,7 @@ def made(pictures, views, skin, normals, corners, ears, tell=lambda *_: None):
     return out, new, normals
 
 
-def painted_out(pictures, views, leaves, fill, room=.3):
+def painted_out(pictures, views, leaves, fill, through, room=.3):
     """Pictures without the ears they show, and without what glasses have behind them, so that none is painted a second time on what lies there."""
     from PIL import Image, ImageDraw
     mid = np.mean([l[0][:, 0].mean() for l in leaves]) if leaves else 0
@@ -101,7 +101,11 @@ def painted_out(pictures, views, leaves, fill, room=.3):
             for t in f[::2]: draw.polygon([tuple(u[i]) for i in t], fill=255)
             hole = np.asarray(hole) > 0
             all_ |= hole
-        if all_.any(): all_ = beyond(~all_) < room*s
-        if getattr(q, "hook", None) is not None: all_ |= q.hook; q.hook = None
-        if all_.any(): q.rgb = fill(q.rgb.astype(float), all_, ~all_ & (q.mask > .5)).astype("f4")
+        ear = all_
+        if all_.any(): all_ = ear = beyond(~all_) < room*s
+        if getattr(q, "hook", None) is not None: all_ = all_ | (beyond(~q.hook) < room*s if q.hook.any() else q.hook); q.hook = None
+        if not all_.any(): return
+        parts = label(all_, np.ones((3, 3)))[0]; hair = np.isin(parts, np.setdiff1d(parts[ear], 0)); rest = all_ & ~hair; known = ~all_ & (q.mask > .5); inner = ~all_ & (beyond(q.mask > .5) > room*s); rgb = q.rgb.astype(float)      # round an ear is hair, and that runs on as it does beside it, but for the light along the outline
+        if rest.any(): rgb = fill(rgb, rest, known)
+        q.rgb = through(rgb, hair, inner, s).astype("f4")
     together(clean, [k for k in pictures if k in views])

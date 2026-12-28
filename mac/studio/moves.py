@@ -92,7 +92,7 @@ class Mover:
     def limb(self, name): return self.f.limbs[self.f.named[name]]
 
     def can(self):
-        have = {"idle", "turn", "hop", "sway"} | ({"look", "nod", "bow"} if self.head else set()) | ({"wave", "cheer", "point"} if self.arms else set()) | ({"flap", "fly"} if self.wings else set()) | ({"walk", "run", "dance"} if len(self.legs) > 1 else set()) | ({"skate"} if len(self.legs) == 2 else set())
+        have = {"idle", "turn", "hop", "sway"} | ({"look", "nod", "bow"} if self.head else set()) | ({"wave", "cheer", "point"} if self.arms else set()) | ({"blink", "wink"} if self.lids else set()) | ({"glance"} if self.eyes else set()) | ({"flap", "fly"} if self.wings else set()) | ({"walk", "run", "dance"} if len(self.legs) > 1 else set()) | ({"skate"} if len(self.legs) == 2 else set())
         return [m for m in MOVES if m in have]
 
     # ---- the pieces a move is made of -----------------------------------------------------------
@@ -128,11 +128,23 @@ class Mover:
         return out
 
     # ---- what each move does ----------------------------------------------------------------------
-    def step(self, name, t, w=1.):
-        """One move at time t: turns above the hips, how the hips shift (right, ahead, up) in leg lengths and turn, and how high it is off the ground."""
+    def gazes(self, turn, side, up):
+        """Turn the eyes to its left and up, in degrees. One that fills its face goes less far."""
+        for e in self.eyes: k = self.limb(e).goes; add(turn, e, spin(UP*side*k) @ spin(self.side*up*k))
+
+    def shuts(self, turn, lids, much):
+        for e in lids: add(turn, e, spin(-self.side*self.limb(e).goes*much))
+
+    def step(self, name, t, w=1., held=False, by=None):
+        """One move at time t: turns above the hips, how the hips shift (right, ahead, up) in leg lengths and turn, and how high it is off the ground. One that is `held` has a beginning and an end."""
         turn, shift, hips, high = {}, np.zeros(3), I, 0.
-        if name == "look": a = 32*np.sin(1.3*t)*w; self.nods(turn, spin(UP*a) @ spin(self.side*4*np.sin(.9*t+1)*w)); hips = spin(UP*a*.08)
+        if name == "look": a = 32*np.sin(1.3*t)*w; self.nods(turn, spin(UP*a) @ spin(self.side*4*np.sin(.9*t+1)*w)); self.gazes(turn, 9*np.cos(1.3*t)*w, 0); hips = spin(UP*a*.08)
         elif name == "nod": self.nods(turn, spin(self.side*(-9+9*np.cos(5.2*t))*w))
+        elif name in ("blink", "wink"):                                  # shut for as long as it is asked for, or time and again
+            u = (t+.4) % 1.8; w = w if held else w*float(ease(.5, .59, u)*(1-ease(.66, .84, u) if name == "blink" else 1-ease(.95, 1.15, u))); lids = self.lids if name == "blink" else sorted(self.lids, key=self.sided)[:1]; self.shuts(turn, lids, w)
+            if name == "wink" and self.head: s = self.sided(lids[0]); self.nods(turn, spin(self.ahead*5*s*w))
+        elif name == "glance":
+            u = t/2.2 % 2; a = (by if by is not None else 24)*w*(1 if held else float(ease(.12, .17, u)*(1-ease(.62, .67, u))-ease(1.12, 1.17, u)*(1-ease(1.62, 1.67, u)))); self.gazes(turn, a, 0); self.nods(turn, spin(UP*.2*a)) if self.head else None
         elif name == "bow": a = np.sin(np.pi*np.clip(t/2.4, 0, 1))**.8*w; hips = spin(-self.side*22*a); self.spine(turn, spin(-self.side*26*a)); self.nods(turn, spin(-self.side*14*a)); shift = np.array([0, -.13*a, -.01*a]); [add(turn, q, spin(self.side*34*a)) for q in self.arms]
         elif name == "point":
             s = self.sided(self.arms[0]); turn = self.reach(self.arms[0], [(.34*s, .92, -.02), (.12*s, 1, .10), (.08*s, 1, .10)], w, (0, 0, -1), .75, ("index",)); self.nods(turn, spin(-UP*6*s*w))
@@ -183,9 +195,9 @@ class Mover:
     def awake(self, turn, t, much):
         """Small signs of life: the weight goes from foot to foot, the eyes glance and blink."""
         rng = lambda n, k: np.random.default_rng([n+1000, 7, k]).uniform(-1, 1, 2); n = int(np.floor(t/1.7)); k = float(ease(.42, .47, t/1.7-n)); g = (rng(n, 2)*(1-k)+rng(n+1, 2)*k)*[5., 2.2]*much
-        for e in self.eyes: add(turn, e, spin(UP*g[0]) @ spin(self.side*g[1]))
+        self.gazes(turn, *g)
         n = int(np.floor(t/2.9)); shut = max(float(ease(0, .07, u)*(1-ease(.10, .24, u))) for u in (t-(k+.5+.38*rng(k, 3)[0])*2.9 for k in (n-1, n, n+1)))
-        for e in self.lids: add(turn, e, spin(-self.side*self.limb(e).shut*shut*min(1, much)))
+        self.shuts(turn, self.lids, shut*min(1, much))
         a, b = np.sin(.53*t+.6), np.sin(.31*t+2.); return np.array([.010*a, .004*b, (-.0003 if self.stance.get("straight") else -.0015)*(1+a)])*much
 
     # ---- all of it together -------------------------------------------------------------------------
@@ -232,7 +244,7 @@ class Mover:
             if name == "turn": faces.append((a, b, item.get("by")))
             elif name in ("walk", "run"): walks.append((a, b, float(name == "run")))
             elif name == "skate": slides.append((a, b, float(item.get("speed", 2.4*self.pace/1.18)))); rolls = rolling(rolls, item)
-            elif name != "idle": asked.append((name, a, b, own))
+            elif name != "idle": asked.append((name, a, b, own, item.get("by")))
         key = json.dumps([walks, faces, slides]), heading; path = self.paths.get(key) or self.paths.setdefault(key, Path(self, walks, faces, heading, slides)); face = float(path.face(t)); go = glide = 0.; skates = None
         if self.walkers: path.lay(t); go, glide = path.read(t, path.go, path.glide); go = max(go, glide)
         for k, v in self.stance.get("turns", {}).items(): turn[k] = v if np.ndim(v) == 2 else rotate(*v).astype(float)
@@ -242,11 +254,11 @@ class Mover:
             shift = shift+self.awake(turn, t, life)*(1-go)
         if self.walkers: move, h = self.tread(turn, path, t); shift, hips = shift+move, hips @ h
         if glide > 1e-4: skates = rolls(t), glide, float(path.read(t, path.lean)[0]); move, h = self.roll(turn, *skates); shift, hips = shift+move, hips @ h
-        for name, a, b, own in asked:
-            fade = min(.35, (b-a)/3); w = float(ease(a, a+fade, t)*(1-ease(b-fade, b, t)))
+        for name, a, b, own, by in asked:
+            fade = min(.1 if name in ("blink", "wink", "glance") else .35, (b-a)/3); w = float(ease(a, a+fade, t)*(1-ease(b-fade, b, t)))
             if w == 0: continue
-            q, move, h, up = self.step(name, own if own is not None else t if a < -1e8 else np.clip(t, a, b)-a, w); shift, hips, high = shift+move, hips @ h, max(high, up); busy = {n for n in self.arms if n in q and name not in ("hop", "bow")}; busy |= {q for n in busy for q in self.fingers[n]}
-            for k in [k for k in turn if k.split(".")[0] in busy]: turn[k] = part(turn[k], 1-w)      # an arm that is given something to do leaves what it was doing
+            q, move, h, up = self.step(name, own if own is not None else t if a < -1e8 else np.clip(t, a, b)-a, w, a > -1e8 and b < 1e8, by); shift, hips, high = shift+move, hips @ h, max(high, up); busy = {n for n in self.arms if n in q and name not in ("hop", "bow")}; busy |= {q for n in busy for q in self.fingers[n]}; busy |= {n for n in (*self.eyes, *self.lids) if n in q and name != "look"}
+            for k in [k for k in turn if k.split(".")[0] in busy]: turn[k] = part(turn[k], 1-w)      # an arm or a lid that is given something to do leaves what it was doing
             for k, m in q.items(): add(turn, k, m)
         put = put or {}; mine = put.get(self.trunk, {}); self.went = np.zeros(3); known = {self.trunk, *self.arms, *self.legs}
         knows = lambda n: ("move", "turn") if n == self.trunk else ("at", "fingers", "palm", "elbow", "grip") if n in self.arms else ("at", "toes", "sole", "knee", "bend"); odd = [f"{n} {k}" for n, q in put.items() if n in known for k in q if k not in knows(n)]

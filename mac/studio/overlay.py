@@ -16,7 +16,7 @@ from scipy.ndimage import binary_erosion, distance_transform_edt, gaussian_filte
 from scipy.spatial import cKDTree
 
 from . import lean, touch
-from .around import REACH, STEPS, brim, notice
+from .around import REACH, STEPS, brim, notice, smooth
 from .match import View
 from .schema import Problem
 from .shared import font, whole
@@ -48,8 +48,8 @@ class Laid:
     def picture(self, n):
         w, h = self.size[self.names.index(n)]; im = ImageOps.exif_transpose(Image.open(self.here/"around"/n)).convert("RGB"); return np.asarray(im if im.size == (w, h) else im.resize((int(w), int(h)), Image.LANCZOS))
 
-    def drawn(self, names, most=1344, other=None, clay=False):
-        """The figure from the cameras of these pictures, and where it covers the backdrop. One draw for all of them: nothing but the camera moves. `other` stands in for it, and as `clay` it shows its shape and no paint."""
+    def drawn(self, names, most=1344, other=None, clay=False, feel=None):
+        """The figure from the cameras of these pictures, and where it covers the backdrop. One draw for all of them: nothing but the camera moves. `other` stands in for it, and as `clay` it shows its shape and no paint. `feel` is one feeling for each name, and then the drawings come by those."""
         from .figures import stage
         from .quality import resolve
         from .render import Drawing
@@ -58,11 +58,11 @@ class Laid:
         for i, t in enumerate(at):
             n = names[i % K]; v = self.views[n]; w, h = self.size[self.names.index(n)]; far = v.far; mid, _ = v.line(np.array([w/2, h/2])); eye = v.mid+v.turn.T @ np.array([0, -far, 0]); d = mid-eye; d /= np.linalg.norm(d); right = np.cross(d, [0, 0, 1]); right /= np.linalg.norm(right); up = np.cross(right, d); own = v.turn[0]
             keys["eye"].append([t, (eye*k).tolist()]); keys["target"].append([t, (mid*k).tolist()]); keys["fov"].append([t, float(np.degrees(2*np.arctan(max(w, h)/2/np.exp(v.v[3])/far)))]); keys["roll"].append([t, float(np.degrees(np.arctan2(-(own @ up), own @ right)))]); [q.append([t, [0, 0, 0] if i < K else [1, 1, 1]]) for q in back.values()]
-        plan = stage(self.name, self.figure, [{"life": 0}], aspect="square", duration=at[-1]+1); plan["objects"].pop("ground"); plan["camera"] = {"eye": keys["eye"][0][1], "target": keys["target"][0][1], "fov": keys["fov"][0][1]}
+        plan = stage(self.name, self.figure, [{"life": 0, **({"face": {"feel": [[t, feel[i % K]] for i, t in enumerate(at)]}} if feel else {})}], aspect="square", duration=at[-1]+1); plan["objects"].pop("ground"); plan["camera"] = {"eye": keys["eye"][0][1], "target": keys["target"][0][1], "fov": keys["fov"][0][1]}
         plan["light"] = {"direction": [0, -.6, .7], "power": .05, "ambient": .03, "fog": 0, "clouds": 0, "horizon": [0, 0, 0], "zenith": [0, 0, 0]}; plan["tracks"] = {**{f"camera.{a}": q for a, q in keys.items()}, **{f"light.{a}": q for a, q in back.items()}}
         if clay: plan["light"].update(power=2.2, ambient=.22); plan["tracks"]["light.direction"] = [[t, (self.views[names[i % K]].turn.T @ [-.55, -.75, .6]).tolist()] for i, t in enumerate(at)]
         made = other or self.figure
-        thin = (made.rest.worn.seen["own"][:, 0, 2] > 0).any()
+        own = made.rest.worn.seen["own"][:, 0]; thin = ((own[:, 2] > 0) & (own[:, 0] != -127)).any()
         if clay: made = copy(made); made.rest = copy(made.rest); look = np.zeros_like(made.rest.surface); look[:, :3] = .5; look[:, 3] = .8; look.setflags(write=False); made.rest.surface = look; made.rest.worn = None
         mover = made.mover; rest = made.stance, mover.stance; S = int(min(most, self.size.max())); options = {"quality": "film", "subframes": 2, "shutter": 0, "samples": 4, "bloom": 0, "detail": 0}; how, settings = resolve(options, "preview", "hd", S, S, 1, 60); out = {}      # as a film shows it, or thin cloth looks darker than it will
         try:
@@ -72,7 +72,7 @@ class Laid:
         finally: made.stance, mover.stance = rest
         most_ = .92 if thin and not clay else .43      # through thin cloth some of the backdrop shows
         def cut(i):
-            n = names[i]; w, h = (int(q) for q in self.size[self.names.index(n)]); M = max(w, h); x, y = (M-w)//2, (M-h)//2; a, b = (np.asarray(Image.fromarray(q[..., :3]).resize((M, M), Image.LANCZOS))[y:y+h, x:x+w] for q in (seen[i], seen[i+K])); lit = (b.astype(int)-a).max(2); return n, (a, lit < most_*np.percentile(lit[::4, ::4], 99.5))
+            n = names[i]; w, h = (int(q) for q in self.size[self.names.index(n)]); M = max(w, h); x, y = (M-w)//2, (M-h)//2; a, b = (np.asarray(Image.fromarray(q[..., :3]).resize((M, M), Image.LANCZOS))[y:y+h, x:x+w] for q in (seen[i], seen[i+K])); lit = (b.astype(int)-a).max(2); return feel[i] if feel else n, (a, lit < most_*np.percentile(lit[::4, ::4], 99.5))
         return dict(together(cut, range(K)))
 
     def places(self):
@@ -164,7 +164,7 @@ class Laid:
         """How strong the light along the outline is at every spot, put right by what is seen. A pale boot shines far more along its edge than the dark cloth over it. In steps of 32 for twice as much, or None where nothing glows."""
         made = self.figure
         if not made.coat.rings[1]: return None
-        own = made.rest.worn.seen["own"][:, 0]; own[:, 3] = 0; k = np.float32(170/self.figure.height); p, n = made.rest.positions*k, made.rest.normals; even = made.coat.even; most = even[-3*STEPS:-3*STEPS+3, 3].astype("f4"); names = [a for a in self.names if not a.startswith("over-")]; light = lambda c: np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4).astype("f4"); bare = lambda c: -most*np.log(1-np.minimum(c/most, .97))
+        own = made.rest.worn.seen["own"][:, 0]; ears = (own[:, 0] == -127) & (own[:, 3] == 4); own[:, 3] = 0; k = np.float32(170/self.figure.height); p, n = made.rest.positions*k, made.rest.normals; even = made.coat.even; most = even[-3*STEPS:-3*STEPS+3, 3].astype("f4"); names = [a for a in self.names if not a.startswith("over-")]; light = lambda c: np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4).astype("f4"); bare = lambda c: -most*np.log(1-np.minimum(c/most, .97))
         dark = even.copy(); dark[-3*STEPS:, :3] = 0; made.coat.even = dark; plain = self.drawn(names); made.coat.even = even; much = np.zeros(len(p), "f4")
         some = np.arange(0, len(p), 6); far, at = cKDTree(np.c_[p[some], 1.5*n[some]]).query(np.c_[p, 1.5*n], 4, workers=hands())
         parts = self.hanging()
@@ -176,6 +176,7 @@ class Laid:
             for i, a, b in together(told, names): up[i] += a; down[i] += b
             a, b = up[some], down[some]; tree_ = cKDTree(np.c_[p[some], 1.5*n[some]]); d, j = tree_.query(np.c_[p[some], 1.5*n[some]], 48, workers=hands()); w = np.exp(-(d/1.2)**2)
             step = np.log2(((a[j]*w).sum(1)+.02)/((b[j]*w).sum(1)+.02)); w = np.exp(-(far/.6)**2)+1e-6; much = np.clip(much+self.evenly(parts, np.minimum(up, down)+1e-6, (step[at]*w).sum(1)/w.sum(1)), -2, 1.25); own[:, 3] = np.round(32*much)
+        if ears.any(): i = np.flatnonzero(own[:, 0] != -127); near = 1-smooth(1.5, 3, cKDTree(p[ears]).query(p[i], distance_upper_bound=4)[0].clip(0, 9)); own[i, 3] = np.round(own[i, 3]*(1-near)+np.minimum(own[i, 3], -16)*near)      # an ear hides the hair round it, so what is learned there is not the hair's, and a fold above an ear would shine out
         return own[:, 3].copy()
 
     def hanging(self):

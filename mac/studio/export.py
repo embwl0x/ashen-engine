@@ -42,7 +42,7 @@ WANT, STRANDS, FULL = 100000, 100000, 1 << 62             # triangles of a surfa
 RATE = 30
 SUN = LAMP = np.pi                                       # Ashen counts light by what a white wall sends back, others by what falls on it
 AROUND = {"walk": "round", "run": "quick_round", "dance": 1., "hop": .95, "flap": 2*np.pi/5.2, "fly": 2*np.pi/5.2, "sway": 2*np.pi/2.2}      # moves that go round, and how long one round is
-ONCE = {"wave": 2.6, "cheer": 2.6, "point": 2.2, "bow": 2.4, "look": 4., "nod": 2.}
+ONCE = {"wave": 2.6, "cheer": 2.6, "point": 2.2, "bow": 2.4, "look": 4., "nod": 2., "blink": 1.8, "wink": 1.8, "glance": 4.4}
 # How a surface that lives is lit elsewhere: how rough it is. Ashen has light inside skin, threads in cloth and pores, and files do not.
 ROUGH = ((-3.9, .55), (-4.6, .07), (-6.5, .55), (-7.5, .35), (-8.5, .9), (-9.15, .62), (-9.6, .4), (-10.5, .07), (-11.95, .72), (-99, .9))
 

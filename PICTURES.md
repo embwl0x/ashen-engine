@@ -87,6 +87,7 @@ In Python use `s.bring("fox", (-1, 0, 0), do="wave")`.
 | --- | --- |
 | `idle` | Stands and breathes |
 | `look`, `nod` | Turns or nods the head |
+| `blink`, `wink`, `glance` | Shuts both eyes or one from `from` to `to`, or turns the eyes `by` degrees, to its left above nought. For figures with [eyes that move](#eyes-that-move). |
 | `wave`, `cheer`, `point` | Lifts one arm, all of them, or one straight ahead |
 | `bow` | Bends forward and comes up again |
 | `walk`, `run` | Steps forward and covers ground. Feet stay where they land. An animal seen from the side goes on all fours. |
@@ -150,11 +151,56 @@ Name each picture by its side, in degrees.
 | `back-right-135.jpg`, `back-left-135.jpg`, `back-180.jpg` | Seen from behind |
 | `close-front-0.jpg`, `close-right-45.jpg` | The head and shoulders, for a sharp face |
 | `no-arms-right-90.jpg` | A side view with the arms taken away, which shows the hip behind them |
+| `look-joy.jpg`, `look-closed.jpg`, `look-say-A.jpg` | The same close front view with that look on the face. See [looks of its own](#looks-of-its-own). |
 | `above-front-0.jpg`, `top.jpg` | From about 45 degrees above, or from straight above. They show the hair on top and what lies between two buns. |
 
 **Only one to three pictures?** Give each a side first. The answer lists the sides that are missing under `pictures`, each with words for an image tool in `draw` and a file name in `save_as`. Give your image tool the words and your own pictures, save what it makes in the same folder and run `next`.
 
 **Already good?** `ready` is true once the figure can move. `better` then lists what would improve it most, in the same form: a picture that does not match the ones beside it, a side nobody has seen, close pictures of the head, a head halfway between two others, or a side view without arms. Add some and run the same line again.
+
+### Eyes that move
+
+Where a picture from the front shows two open eyes, a figure from several pictures gets eyeballs behind its lids. They wear the paint of that picture. It then blinks and glances by itself while `life` is above 0. A sharp close view of the face from the front gives the best eyes.
+
+```python
+s.bring("NAME", do=[{"move": "glance", "from": 1, "to": 2, "by": 20}, {"move": "wink", "from": 3, "to": 3.5}])
+```
+
+For full control give `pose` the limbs `left_eye`, `right_eye`, `left_lid` and `right_lid`. A lid turns about its first axis. A figure made earlier gets its eyes the next time you run `bring` with its name.
+
+### A face that speaks and feels
+
+The same picture gives the figure a mouth that opens, with lips, teeth and a tongue behind them, and the muscles of a real face laid on its own. Send `face` the words a [person](PERFORMANCE.md#mark-the-sounds) takes.
+
+```python
+s.bring("NAME", face={"feel": [[0, "rest"], [1, "joy"], [3, {"like": "surprise", "jawOpen": 0.4}]]})
+s.bring("NAME", face={"speech": [{"at": 0.2, "sound": "E"}, {"at": 0.4, "sound": "O"}], "smile": 0.3})
+```
+
+In a JSON scene it is `"face": {"feel": "tired but amused"}` on the figure. `smile`, `smirk`, `mouth`, `brow`, `brow_left`, `brow_right`, `gaze` and `blink` can have tracks, such as `objects.hero.face.smile`. `./run.sh agent describe feel` lists feelings and muscles. A smile the pictures already show counts as its rest. A figure made earlier gets its mouth the next time you run `bring` with its name.
+
+### Looks of its own
+
+The muscles give any face a fair joy. A picture gives it its own. Put close front views of the same head in the folder, each with one look, and run `bring` again. Only the face is made anew.
+
+| Name | What it teaches |
+| --- | --- |
+| `look-closed.jpg` | Both eyes shut, lids and lashes. Every blink uses it. |
+| `look-joy.jpg`, `look-surprise.jpg`, `look-anger.jpg`, `look-sad.jpg` | The feeling with that word |
+| `look-say-A.jpg`, `look-say-E.jpg`, `look-say-O.jpg`, `look-say-M.jpg` | The mouth in that sound, caught in the middle of quiet talk. A posed, wide open mouth makes every word look shouted. All `speech` is mixed from them, and the teeth take their width, height and colour from the pictures that show them. The look that shows the most of each upper tooth, mostly `look-joy.jpg`, gives them their face, so let it show the whole row. |
+| `look-ANYTHING.jpg` | A look under any word you like, such as `look-wink.jpg` |
+
+Head, light, hair and glasses stay as they are in the front view. Only the look changes. Without such pictures `better` lists those that help most, with words for an image tool in `draw`. The answer shows `looks_seen`, each picture above the figure doing the same. Then use the words like any other.
+
+```python
+s.bring("NAME", face={"feel": [[0, "rest"], [1, "joy"], [3, "wink"]]})
+```
+
+A picture from the front shows no depth. How far a jaw drops back comes from the muscles, so check wide open mouths from the side.
+
+### Glasses
+
+Glasses in the pictures become a thing of their own. Their arms run straight from the hinge, press the hair down, go in behind the ears and lie on the head there. Loose locks hang over them.
 
 ### See where it differs from your pictures
 
@@ -182,6 +228,8 @@ Use `./run.sh agent bring FOLDER --near everything` to compare parts, least alik
 Pictures of one character never agree to the last centimetre. An arm is a little longer in one, a jaw a little wider in the next. One solid can only lie between them. Ashen keeps the shift that is left for each picture, and the figure leans into the shift of the side the camera sees. Half way between two pictures it takes half of each. It does so for every part of the body by itself, so a turned head follows the pictures of a turned head. Arms are left out, for they hang a little otherwise in every picture. Nothing has to be set.
 
 What a figure wears was often taken from another side, and there it shows less of its folds and seams. Ashen measures how much of the detail is lost and raises it by that.
+
+Before a neck no outline shows where a head ends. Ashen takes that from the line of the jaw in the close views, where light goes over into shade, so no second chin hangs below the first. Pictures that draw it plainly decide, and it takes close views from at least two sides. Behind, a neck goes from a collar up into the hair in one sweep.
 
 A figure that glows in its pictures glows along its outline from every side, and along the edges inside it, such as a jaw before a dark neck. Ashen draws the figure from the camera of every picture, holds it against the picture and corrects the light and color of every spot until the two agree. A pale boot can shine more along its edge than the dark cloth above it.
 

@@ -33,7 +33,7 @@ class Limb:
     """One line of circles in the world: x to the right, -y towards the viewer, z up."""
 
     def __init__(self, name, part, points, radii):
-        self.name, self.on, self.flat, self.kind = name, part.get("on"), float(part.get("flat", 1)), part.get("as"); self.of = part.get("of"); self.shut = part.get("shut", 46)      # how far a lid has to turn to close
+        self.name, self.on, self.flat, self.kind = name, part.get("on"), float(part.get("flat", 1)), part.get("as"); self.of = part.get("of"); self.goes = float(part.get("goes", part.get("shut", 46) if self.kind == "lid" else 1))      # degrees a lid turns to close, and how much of a glance an eye takes
         self.joints, self.radii = points, radii
         s = np.r_[0, np.cumsum(np.maximum(np.linalg.norm(np.diff(points, axis=0), axis=1), 1e-6))] if len(points) > 1 else np.zeros(1)
         if len(points) > 1:
@@ -68,7 +68,7 @@ class Skeleton:
 
     def __getstate__(self):
         """What it finds out as it moves stays here: it is soon made again, and it may grow while it is being packed."""
-        return {k: v for k, v in self.__dict__.copy().items() if k not in ("_mover", "_grown")}
+        return {k: v for k, v in self.__dict__.copy().items() if k not in ("_mover", "_grown", "_sockets")}
 
     def depth(self, i):
         d = 0
@@ -113,6 +113,15 @@ class Skeleton:
     def grown(self):
         if not hasattr(self, "_grown"): self._grown = [self.held(i) if self.up[i] >= 0 else 0 for i in range(len(self.limbs))]
         return self._grown
+
+    @property
+    def sockets(self):
+        """For every bone that turns in a socket, as an eye and its lids do, the bone that holds it and one, for others nothing."""
+        if not hasattr(self, "_sockets"):
+            self._sockets = np.zeros(self.start[-1], "f4")
+            for i, l in enumerate(self.limbs):
+                if l.kind in ("eye", "lid") and self.up[i] >= 0: self._sockets[self.start[i]:self.start[i+1]] = self.start[self.up[i]]+self.grown[i]+1
+        return self._sockets
 
     def alive(self, t, much=1.):
         """Breath and the small drift of a body that is awake. Limbs that carry it stay put."""
@@ -186,7 +195,7 @@ class Skeleton:
 
     def told(self, t, R, T, late=None, swell=None, air=None, life=0.):
         """Bones as the GPU reads them, with all that hanging things need."""
-        out = told(R, T, late, swell); out[:, 15:17] = self.round; out[:, 17, 0] = self.flat; out[:, 14, 3] = t; out[:, 17, 1] = .35*life
+        out = told(R, T, late, swell); out[:, 15:17] = self.round; out[:, 17, 0] = self.flat; out[:, 14, 3] = t; out[:, 17, 1] = .35*life; out[:, 17, 3] = self.sockets
         if air is not None: out[:, 14, :3] = air
         return out
 
@@ -373,8 +382,10 @@ def leaned(p, bones):
 
 def bent(p, bind, bones):
     """What the GPU does, for a few points."""
-    p, bones = leaned(p, bones); w = bind["weight"]/np.float32(65535); B = bones[bind["bone"]]; c = bind["middle"]; q = B[:, :, 3].copy(); flip = (q*q[:, :1]).sum(2) < 0; q[flip] *= -1; q = (q*w[..., None]).sum(1); q /= np.maximum(np.linalg.norm(q, axis=1, keepdims=True), 1e-9)
+    w = bind["weight"]/np.float32(65535); B = bones[bind["bone"]]; seat = np.where(w > 0, B[:, :, 17, 3], 0).max(1).astype(int); held = np.flatnonzero(seat); at = p; p, kept = leaned(p, bones); p[held] = at[held]; c = bind["middle"]; q = B[:, :, 3].copy(); flip = (q*q[:, :1]).sum(2) < 0; q[flip] *= -1; q = (q*w[..., None]).sum(1); q /= np.maximum(np.linalg.norm(q, axis=1, keepdims=True), 1e-9)
     turned = lambda q, v: v+q[:, 3:]*(t := 2*np.cross(q[:, :3], v))+np.cross(q[:, :3], t); s = 1+(w*B[:, :, 13, 0]).sum(1, keepdims=True); M = np.einsum("nk,nkij->nij", w, B[:, :, :3]); out = np.einsum("nij,nj->ni", M[:, :, :3], c)+M[:, :, 3]+turned(q, p-c)*s
+    if len(held): H = bones[seat[held]-1, :3]; rest = np.einsum("nji,nj->ni", H[:, :, :3], out[held]-H[:, :, 3]); out[held] += np.einsum("nij,nj->ni", H[:, :, :3], leaned(rest, bones)[0]-rest)      # what turns in a socket leans as the place it has come to
+    bones = kept
     if len(m := np.flatnonzero((bind["loose"] > 0) & (bind["fall"] > 0))): out[m] = hung(p[m], bind[m], bones, out[m], turned(q[m], np.tile(np.float32([0, 0, -1]), (len(m), 1))))
     return out
 

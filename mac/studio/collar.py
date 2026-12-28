@@ -11,6 +11,7 @@ from scipy.optimize import least_squares
 from .spectacles import Lines
 
 LINE = .16                                       # how much lighter or darker within a centimetre makes an edge
+FREE = 2.8                                       # centimetres above a collar where nothing hides the neck any more
 STEP = .1                                        # centimetres from one line to the next
 
 
@@ -28,6 +29,7 @@ class Collar:
     open, fall = None, 0.
     leaf = None                                  # a shirt collar that stands up in it
     front = None                                 # the picture that shows the opening
+    nape = None                                  # how far outside its wall the neck is where the outlines have it again, and how fast it goes on outwards there, by degrees from the back
     seen = None                                  # heights downwards, and where the skin between both sides of an open collar ends left and right
 
     def neck(self, p):
@@ -44,7 +46,12 @@ class Collar:
         room = np.minimum(above, np.maximum(hollow, (ahead-.1)*4)); rim = np.maximum(np.maximum(np.abs(d-gap-.22)-.22, np.maximum(-over, over-1.2)), (ahead+.1)*4)
         up = -over; has_ = np.maximum(np.maximum(out[i], -room), np.where((up > 0) & (up < 3), d-.1-.25*up-9*smooth(1.6, 3, up), -9))      # what the outlines have above it comes in to the neck little by little
         neck = np.maximum(d, np.maximum(-over-.6-3.4*smooth(-1, -.3, ahead), self.floor-3-z)); has = np.minimum(has_, rim); k = .35; h = np.clip(.5+(has-neck)/(2*k), 0, 1)      # the neck flows into what it stands in
-        out = out.copy(); out[i] = has+(neck-has)*h-k*h*(1-h); out = out if self.open is None else self.parted(p, out); return out if self.leaf is None else self.stands(p, out)
+        out = out.copy(); out[i] = has+(neck-has)*h-k*h*(1-h); out[i] = out[i] if self.nape is None else self.goes_on(d, up, side, out[i]); out = out if self.open is None else self.parted(p, out); return out if self.leaf is None else self.stands(p, out)
+
+    def goes_on(self, d, up, side, out):
+        """The back of the neck just above a collar. The outlines have the edge of the cloth there and hair that touches it, so it goes from the wall below in one sweep to where they have it alone."""
+        far, fast = (np.interp(side, np.arange(-180, 181, 5), v) for v in self.nape); t = np.clip(up/FREE, 0, 1); lies = far*t*t*(3-2*t)+fast*FREE*t*t*(t-1)+fast*np.maximum(up-FREE, 0)
+        much = smooth(-.2, .3, up)*(1-smooth(FREE-.8, FREE+.8, up))*(1-smooth(.9, 1.3, d))*(1-smooth(95, 110, np.abs(side))); return out+much*(np.clip(d-lies, -2, 2)-out)
 
     def folded(self, p):
         """How far places lie outside the leaf either side of the neck, and where its wall to the neck, its fold, its front edge and its ridge are there."""
@@ -65,7 +72,13 @@ class Collar:
         far, inner, outer, face, _ = self.folded(p); x = p[:, 0]-self.mid[0]; within = np.abs(x) < .5*(inner+np.minimum(outer, inner+.4))+.02; x_ = np.abs(x); ahead = (x_ < outer+.04) & (p[:, 1] < face+.3) & (face-p[:, 1] > np.maximum(inner-x_, x_-outer)-.03); way = np.where(x > 0, -1, 1)*np.where(ahead, 0, np.where(within, -35, 35)); return np.argmin(np.abs((sides-way[:, None]+180) % 360-180), 1), np.where(x_ > outer+.04, 1-smooth(1.1, 2.4, np.abs(far)), 1-smooth(*reach, np.abs(far)))*smooth(.15, .45, self.skin(p))      # the cloth it lies on is seen with it, the skin before it is not
 
     def settle(self, solid):
-        """How far before the wall of the neck the chest stands where the collar closes, from the solid itself."""
+        """How the neck goes on above the collar behind, and how far before its wall the chest stands where the collar closes, from the solid itself."""
+        a = np.radians(np.arange(-110, 111, 5)); wall = np.interp(a % (2*np.pi), np.r_[AROUND, 2*np.pi], np.r_[self.far, self.far[0]]); out = np.arange(-1, 3, .05); far = []
+        for up in (FREE, FREE+.6):
+            z = np.interp(np.degrees(a), np.arange(-180, 181), self.edge)+up; at = np.stack([self.mid[0]+np.sin(a)[:, None]*(wall[:, None]+out), self.mid[1]+np.cos(a)[:, None]*(wall[:, None]+out)-self.lean*(z-self.z0)[:, None], np.repeat(z[:, None], len(out), 1)], -1); has = solid(at.reshape(-1, 3)).reshape(len(a), -1) > 0
+            far.append(np.where(has.any(1), self.neck(at.reshape(-1, 3))[0].reshape(len(a), -1)[np.arange(len(a)), has.argmax(1)], np.nan))
+        ok = np.isfinite(far).all(0) & (np.array(far[0]) > -.95)
+        if ok.sum() > len(a)/2: v = [gaussian_filter1d(np.interp(a, a[ok], np.array(q)[ok]), 2, mode="nearest") for q in (far[0], (far[1]-far[0])/.6)]; self.nape = [np.interp(np.arange(-180, 181, 5), np.degrees(a), q) for q in (v[0], np.clip(v[1], 0, np.maximum(3*v[0]/FREE, .15)))]
         if self.seen is None: return
         kept, self.open = self.seen, None; y = np.arange(0, 24, .1); p = np.c_[np.full(len(y), self.mid[0]), self.mid[1]-y, np.full(len(y), kept[0][-1])]; full = np.flatnonzero(solid(p) < 0)
         if len(full): self.fall = float(self.neck(p[full[-1:]])[0][0]); self.open = kept if self.fall > .8 else None

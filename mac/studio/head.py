@@ -27,7 +27,7 @@ MEASURES = dict(jaw=[12,4,0],cheeks=[14,2,0],length=[27,8,2],nose=[35,31,0],nose
 FEEL = dict(rest={},joy=dict(smile=.81,cheekSquint=.46,jawOpen=.18,mouthUpperUp=.28),
     tired=dict(blink=.41,browInnerUp=.23,jawOpen=.07,mouthFrown=.22),
     surprise=dict(brows=.92,eyeWide=.82,jawOpen=.47,mouthFunnel=.39),
-    anger=dict(brows=-.96,noseSneer=.53,eyeSquint=.54,mouthPress=.7),
+    anger=dict(brows=-.96,noseSneer=.45,eyeSquint=.62,mouthPress=.55,mouthFrown=.55,mouthShrugLower=.3),
     sad=dict(browInnerUp=.92,mouthFrown=.93,blink=.18,mouthShrugLower=.43),
     fear=dict(browInnerUp=1,eyeWide=.74,mouthStretch=.77,jawOpen=.28),
     disgust=dict(noseSneer=.9,mouthUpperUp_L=.7,brows=-.57,eyeSquint=.65),
@@ -212,6 +212,9 @@ def feeling(value):
     return phrase(q.pop("like","rest"))|q
 
 
+SLUR = np.linspace(-.1,.1,9)
+
+
 def expression(w,t):
     from .portrait import mouth_at
     value,seed = w.get("feel",{}),w["seed"]
@@ -222,7 +225,7 @@ def expression(w,t):
         u = (t-a[0])/max(1e-6,b[0]-a[0])
         q = {}
         for k in x|y:                          # not a set, whose order and so the last digit of a sum differ in every process
-            lag = 0 if k.startswith(("eye","blink","right","up")) else .13 if k.startswith("brow") else .26
+            lag = 0 if k.startswith(("eye","blink","right","up")) else .13 if k.startswith("brow") or k.endswith(" high") else .26
             f = human.smooth_(lag,lag+.74,u)
             q[k] = x.get(k,0)*(1-f)+y.get(k,0)*f
     else: q = feeling(value)
@@ -238,8 +241,17 @@ def expression(w,t):
         jaw = mouth_at(w["speech"],t-.045)[0] if "speech" in w and "mouth" not in w else a
         seal = human.smooth_(.13,.015,a)*human.smooth_(0,.1,r)
         smile *= (1-.79*r)*(1-.85*seal)
-        q.update(jawOpen=(.24*a+.25*jaw)*(1-seal),mouthPress=.48*seal,mouthFunnel=.68*r,mouthPucker=.39*r,
-                 mouthUpperUp=.42*e,mouthLowerDown=.24*e,mouthStretch=.21*e,tongue=l)
+        said = dict(jawOpen=(.24*a+.25*jaw)*(1-seal),mouthPress=.48*seal,mouthFunnel=.68*r,mouthPucker=.39*r,
+                    mouthUpperUp=.42*e,mouthLowerDown=.24*e,mouthStretch=.21*e,tongue=l)
+        if "sounds" in w:                       # lips run from one sound on into the next and only stop where they close
+            if "speech" in w and "mouth" not in w:
+                near = np.exp(-(SLUR/.04)**2/2); a,r,e,l = np.array([mouth_at(w["speech"],t+v) for v in SLUR]).T @ near/near.sum()
+            said = w["sounds"](a*(1-seal),r*(1-seal),e*(1-seal),l,seal)
+        # The mouth is the feeling's again before the first word and after the last.
+        busy = 1. if "mouth" in w or not w.get("speech") else max(min(1.,4*max(a,r,e,l)),human.smooth_(w["speech"][0]["at"]-.3,w["speech"][0]["at"],t)*human.smooth_(w["speech"][-1]["at"]+.35,w["speech"][-1]["at"],t))
+        for k in q:                             # and while it speaks, only a little of a look stays on the lips
+            if k.endswith(" low"): q[k] *= 1-.8*busy
+        q.update({k:q.get(k,0)*(1-busy)+v*busy for k,v in said.items()})
     for k,v in dict(mouthSmile=smile,mouthFrown=-smile,browInnerUp=brow,browOuterUp=brow,browDown=-brow).items(): q.setdefault(k,max(0,v))
     lid = w.get("lid",.074)
     q.setdefault("eyeBlink",lid+(1-lid)*max(blink,q.pop("blink",0))-.07*q.get("eyeWide",0))

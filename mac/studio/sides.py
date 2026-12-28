@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 
-from . import around, kit, lean, overlay, touch
+from . import around, kit, lean, muscles, overlay, sight, touch
 from .around import MOST, WORDS, Around, Limb, side_of, tip_of, turned
 from .models import HERE, INSIDE, moved
 from .pictures import opened
@@ -27,9 +27,17 @@ KINDS = (".png", ".jpg", ".jpeg", ".webp")
 ROUND = (0, 45, 90, 135, 180, -135, -90, -45)      # the sides that make a good set
 WIDEST, HEADS = 60, 32                            # degrees between two whole pictures, and between two of the head, before one more is worth having
 
+LOOK = re.compile(r"looks?[-_ ]+(?=\w)", re.I)       # look-joy.png is no side but what its face does
+
+
+def looks_in(folder):
+    """The pictures of looks in a folder by their words, `say_A` for a sound."""
+    out = {re.sub(r"\W+", "_", LOOK.sub("", p.stem)).strip("_").lower(): p for p in sorted(folder.iterdir()) if p.is_file() and p.suffix.lower() in KINDS and LOOK.match(p.stem)}
+    return {re.sub(r"^say_(\w+)$", lambda m: "say_"+m[1].upper(), w): p for w, p in out.items()}
+
 
 def pictures_in(folder):
-    return sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in KINDS and not p.name.startswith(".") and not re.search(r"contact.?sheet|thumbnail|preview|\d.?views?", p.name, re.I))
+    return sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in KINDS and not p.name.startswith(".") and not LOOK.match(p.stem) and not re.search(r"contact.?sheet|thumbnail|preview|\d.?views?", p.name, re.I))
 
 
 def shown(stem):
@@ -66,6 +74,15 @@ def ask_for(side, close=False, out=True):
     """What to tell an image tool so it draws the side that is missing."""
     body = "Head and shoulders, the same size in the frame as the other close pictures." if close else "The whole figure from the hair to the soles with a small margin, portrait format. Standing upright, "+("both arms straight and held out to the sides at 45 degrees, hands open with the palms to the front, fingers together, feet shoulder-width apart, so the backdrop shows between the arms and the body and between the legs." if out else "arms and legs exactly as in the other pictures.")
     return f"The same person as in the pictures I give you, seen {words(side)}. Nothing else changes, as if only the camera walked round: the same face, hair, clothes and light. {body} Level camera far away with a long lens. Plain dark backdrop, no floor, no shadow, no text."
+
+
+LOOKS = {"closed": "Both eyes gently shut, the mouth unchanged", "joy": "A happy open smile with the upper teeth showing, cheeks up", "surprise": "Astonished, brows up, eyes wide, mouth open", "sad": "Sad, inner brows up, corners of the mouth down", "anger": "Angry, brows down and together, lips pressed",
+         "say_A": "In the middle of the word father, as said in a quiet chat, the mouth no wider open than that, never posed, everything above the nose unchanged", "say_E": "In the middle of the word see, as said in a quiet chat, never posed, everything above the nose unchanged", "say_O": "In the middle of the word go, as said in a quiet chat, lips softly round, never posed, everything above the nose unchanged", "say_M": "Saying m, lips gently pressed together, no smile, everything above the nose unchanged"}      # what to ask for first. Any other word works as well
+
+
+def looks_to_draw(front, has):
+    """Pictures an image tool can make of the face from the front, which teach the figure its own looks."""
+    return [dict(save_as=f"look-{w.replace('_', '-')}.jpg", over=str(front), draw=f"Edit exactly this picture, and start from this one every time. Only the face moves. {what}. Head, size, framing, camera, hair, glasses, clothes, light and backdrop stay as they are, and it stays the same person.") for w, what in LOOKS.items() if w not in has]
 
 
 def between(pictures):
@@ -150,11 +167,19 @@ def load(here, reading, tell=lambda *a: None):
 
 def swapped(here):
     """The figure and the one before it change places. The file that names the coats goes first and comes last."""
-    old = here/"before"; old.mkdir(exist_ok=True); names = lambda at: [p.name for p in (at/"worn.npz", at/"overlay.npz", at/"lean.npz", at/"fit.json", at/"overlay.png", *sorted(at.glob("coat-*.png"))) if p.is_file()]; mine, theirs = names(here), names(old); aside = here/"aside"; aside.mkdir(exist_ok=True)
+    old = here/"before"; old.mkdir(exist_ok=True); names = lambda at: [p.name for p in (at/"worn.npz", at/"still.npz", at/"overlay.npz", at/"lean.npz", at/"fit.json", at/"overlay.png", *sorted(at.glob("coat-*.png"))) if p.is_file()]; mine, theirs = names(here), names(old); aside = here/"aside"; aside.mkdir(exist_ok=True)
     for n in mine: (here/n).replace(aside/n)
     for n in reversed(theirs): (old/n).replace(here/n)
     for n in mine: (aside/n).replace(old/n)
     aside.rmdir()
+
+
+def laid_looks(here, name, figure):
+    """Every picture of a look over the figure with that look, from where its face was taken."""
+    words_ = list(figure.face.looks); front = figure.face.front; laid = overlay.Laid(here, name, figure); drawn = laid.drawn([front]*len(words_), feel=words_); x, y = laid.marks[front].T; cx, cy, m = x.min()/2+x.max()/2, y.min()/2+y.max()/2, .72*max(np.ptp(x), np.ptp(y)); box = [int(v) for v in (cx-m, cy-1.15*m, cx+m, cy+m)]
+    a = min(320, 1900//len(words_)); b = int(a*2.15/2); page = Image.new("RGB", (a*len(words_), 2*b+26)); d = ImageDraw.Draw(page)
+    for i, w in enumerate(words_): page.paste(Image.open(here/"looks"/f"{w}.jpg").convert("RGB").resize(laid.picture(front).shape[1::-1], Image.LANCZOS).crop(box).resize((a, b), Image.LANCZOS), (i*a, 0)); page.paste(Image.fromarray(drawn[w][0]).crop(box).resize((a, b), Image.LANCZOS), (i*a, b)); d.text(((i+.5)*a, 2*b+20), w, font=font(15, w), fill="white", anchor="ms")
+    return page
 
 
 def fitted(here, name, figure, say):
@@ -188,7 +213,7 @@ def fitted(here, name, figure, say):
 
 
 def kept(here, z, reading):
-    out = {k: z[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "piece")}; out["skin"] = int(z["skin"]); out["crisp"] = float(z["crisp"]) if "crisp" in z else 0.; out["swing"] = int(z["swing"]) if "swing" in z else 0; out["limbs"] = [Limb(q["name"], dict(on=q["on"]), np.array(q["joints"]), np.array(q["radii"])) for q in json.loads(str(z["limbs"]))]
+    out = {k: z[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "piece")}; out["skin"] = int(z["skin"]); out["crisp"] = float(z["crisp"]) if "crisp" in z else 0.; out["swing"] = int(z["swing"]) if "swing" in z else 0; out.update({"acts": z["acts"], "does": json.loads(str(z["does"]))} if "acts" in z else {}); out["limbs"] = [Limb(q["name"], {k: q[k] for k in ("on", "as", "goes") if k in q}, np.array(q["joints"]), np.array(q["radii"])) for q in json.loads(str(z["limbs"]))]
     figure = Around(dict(out=out, coats=together(lambda p: np.asarray(Image.open(p)), sorted(here.glob("coat-*.png"))), bind=z["bind"], **(dict(join=(z["join"].tobytes(), z["tags"])) if "join" in z else {}), cloth={k[6:]: z[k] for k in z.files if k.startswith("cloth.")} if hasattr(z, "files") else None, bare=any(re.search(r"bare|no.?arms", q["name"], re.I) for q in json.loads(str(z["pictures"])))), reading.get("height", 1.7)); figure.pictures = json.loads(str(z["pictures"])); chin = float(z["chin"]) if "chin" in z else np.nan; figure.chin = chin if chin == chin else None
     figure.wears = json.loads(str(z["wears"])) if "wears" in z else None
     figure.coat.raised = touch.kept(here, len(out["p"]), touch.told(here, str(z["key"]), touch.posed(here, reading["around"]))) if figure.rest.join is not None else None
@@ -274,7 +299,8 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
             try: im = opened(p).convert("RGBA")
             except Exception: raise Problem("picture", f"{p.name} is damaged, or not a picture Ashen can read. Put a PNG, JPEG or WebP in its place, or take it out of the folder") from None
             im = Image.alpha_composite(Image.new("RGBA", im.size, "black"), im).convert("RGB"); im.thumbnail((2048, 2048), Image.LANCZOS); put(to, im, quality=96, subsampling=0)
-        together(bring_in, names); reading = {"from": str(path.resolve()), "height": (reading or {}).get("height", 1.7), "around": {n: old.get(n, sided(here, n)) for n in names if n not in out}, "without": out, **({"worn": worn} if (worn := (reading or {}).get("worn")) else {})}
+        (here/"looks").mkdir(exist_ok=True); looks = looks_in(path); [p.unlink() for p in (here/"looks").glob("*.jpg") if p.stem not in looks]; names |= {f"../looks/{w}.jpg": p for w, p in looks.items()}
+        together(bring_in, names); names = {n: p for n, p in names.items() if not n.startswith("../")}; reading = {"from": str(path.resolve()), "height": (reading or {}).get("height", 1.7), "around": {n: old.get(n, sided(here, n)) for n in names if n not in out}, "without": out, **({"worn": worn} if (worn := (reading or {}).get("worn")) else {})}
     if height: reading["height"] = height
     if "worn" in (change := dict(change or {})): reading["worn"] = kit.rows(change.pop("worn"), reading.get("worn", []), {n: Image.open(here/"around"/n).size for n in reading["around"]})
     for n, q in change.items():
@@ -304,6 +330,7 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
         return dict(step="a closer look", do=tale, change=say(set=dict([min(answer["sides"].items())])), next=say(), ready=True, **{**answer, "look": str(here/"near.png")}, pictures=some, **({"painted": share} if share else {}), **({"parts": [dict(place=a, picture=n, unlike=f, closer=say(near=f"{Path(n).stem} {a}")) for f, n, a, _ in parts[:12]]} if parts else {}))
     fits = fitted(here, name, figure, say)
     if touch.lift(here, name, load(here, reading), key(here, reading), counted(here, reading)["around"], tell): figure = load(here, reading)
+    if any([one(here, reading.get("height", 1.7), tell) for one in (sight.set_eyes, muscles.set_face)]): figure = load(here, reading); can = figure.mover.can()
     put(sheet, beside(name, figure, here, liked)); better = []; odd = at_odds(flat); out = bool(figure.stance.get("turns")); arms = any("arm" in l.name for l in figure.limbs); near = [q for q in flat if q["close"]]
     wide = {c: [a for a, w in gaps(flat, c) if w > WIDEST][:3] for c in (False, True)}
     if odd: better.append(dict(why=f"{', '.join(q['save_as'] for q in odd)} {'does' if len(odd) == 1 else 'do'} not show the same as the pictures beside {'it' if len(odd) == 1 else 'them'}, so a seam can show where they meet. Have {'it' if len(odd) == 1 else 'them'} drawn again to match, or leave {'it' if len(odd) == 1 else 'them'} out with null.", pictures=odd))
@@ -316,6 +343,9 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
     if idle := {n: q for n in reading["around"] if (q := touch.gone(here, n, reading["around"]))}:
         lost = sorted({n for q in idle.values() for n in q}); one = len(idle) == 1; better.insert(0, dict(why=f"{'A touch-up was' if one else f'{len(idle)} touch-ups were'} drawn with {' and '.join(lost)}, which {'is' if len(lost) == 1 else 'are'} gone, and {'does' if one else 'do'} not count without {'it' if len(lost) == 1 else 'them'}. Put {'it' if len(lost) == 1 else 'them'} back and {'it counts' if one else 'they count'} again. Or take the touch-up{'' if one else 's'} out of the folder and run `next` to have {'it' if one else 'them'} drawn again.", touch_ups=sorted(idle)))
     elif near and not odd and (views := touch.wanted(name, figure, reading, here)): better.insert(0, dict(why="This makes the biggest difference. Where many pictures meet, hair and clothes come out smeared. Ashen has drawn the figure as it is now from its own cameras, one picture for each `over`. Look at them. Have an image tool draw each one again as `draw` says, in this order, giving it the picture in `over` to draw on. Save it in the folder under `save_as` and run `next` with bring again. The face stays as it is.", pictures=views))
+    if figure.face:
+        if figure.face.looks: answer["looks"] = sorted(figure.face.looks); put(here/"looks.png", laid_looks(here, name, figure)); answer["looks_seen"] = str(here/"looks.png")
+        if (asked := looks_to_draw(here/"around"/figure.face.front, figure.face.looks)) and not odd: better.append(dict(why="It can speak and show feelings already, with the muscles of a measured face. Pictures of its own looks make them its very own. Any other word works too: look-smug.jpg teaches it `smug`.", pictures=asked))
     from .agent import save
     from .figures import stage
     lead = liked[0]; scene = save(dict(stage(name, figure, [{"do": [{"move": lead, "from": .5, "to": 3.5}]}], aspect="square"), duration=4)); notes = figure.report["notes"]
