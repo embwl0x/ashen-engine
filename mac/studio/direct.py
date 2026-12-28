@@ -577,7 +577,7 @@ class Stage:
             self.figures[key] = figure
         wind, carry = self._air(name or self.unnamed(), heading, scale); mesh = figure.mesh(pose, self.t, life, lit, do, coarse, wind=wind, carry=carry)
         instance = self.add(mesh, "#ffffff", pos, scale, (0,0,heading), name=name, shadow=shadow, tag=tag)
-        instance.joints = {k: instance.transform @ p+instance.position for k,p in mesh.joints.items()}; instance.body = dict(kind="figure", name=next(reversed(self.meshes)), made=figure, other=False)
+        instance.joints = {k: instance.transform @ p+instance.position for k,p in mesh.joints.items()}; key = next(reversed(self.meshes)); instance.body = dict(kind="figure", key=key, name=key, made=figure, other=False)
         return instance
 
     @called(lambda s,a: s.fresh(a["place"]))
@@ -609,7 +609,7 @@ class Stage:
         made = load(sculpture) if isinstance(sculpture, str) else build(sculpture if "parts" in sculpture else {"parts": sculpture})
         parts, places = made.at(self.t, do, pose, life, wind=self.breeze(heading, scale), face=face, shapes=shapes); name = name or self.fresh(sculpture, parts); out = {part: self.add(mesh, color, pos, scale, (0,0,heading), name=f"{name}.{part}", shadow=shadow, tag=tag.get(part, 0) if isinstance(tag, dict) else tag, **look) for part, mesh in parts.items()}
         if made.bones is not None:
-            for one in out.values(): one.body = dict(kind="sculpture", name=name, made=made, other=bool(shapes or look or color != "#ffffff"))
+            for one in out.values(): one.body = dict(kind="sculpture", key=f"{name}.{next(iter(parts))}", name=name, made=made, other=bool(shapes or look or color != "#ffffff"))
         if wear is not None:
             from .cast.drape import worn
             air = self.breeze(heading,scale)

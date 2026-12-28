@@ -42,6 +42,9 @@ SIDES = {"Blender": (ROOT/"connect"/"blender"/"ashen.py", "In Blender install th
 PLACED = {"objects": ("position", "rotation", "scale"), "lamps": ("position", "aim", "power", "color"), "materials": ("color", "roughness", "metallic"), "views": ("eye", "target", "fov", "roll"), "camera": ("eye", "target", "fov", "roll")}      # what an edit can say
 
 
+SUN = "time", "sun", "direction", "power", "color"            # what an edit of the sun can change
+
+
 def Shot_(data):
     from .scene import Shot
     return Shot(data, defer=True)
@@ -64,7 +67,7 @@ def patched(a, change):
 def unplaced(change, own):
     """What a whole world says beyond where things are. Those come as edits, and a file is always a little older. `own` is the scene it left as."""
     out = deepcopy(change); tracks = [*(change.get("tracks") or {})]
-    if not any(t.startswith("light.") for t in (*tracks, *(own.get("tracks") or {}))): out.pop("light", None)
+    if isinstance(out.get("light"), dict) and not {f"light.{k}" for k in SUN} & {*tracks, *(own.get("tracks") or {})}: out["light"] = {k: v for k, v in out["light"].items() if k not in SUN}
 
     def bare(q, path, words):
         if not isinstance(q, dict) or any(t.startswith(path+".") for t in tracks): return q
@@ -156,9 +159,14 @@ class Link:
         base, now = (home.values(self.state[k]) for k in ("base", "scene")); out = {k: {w: v for w, v in q.items() if w not in base[k] or np.abs(np.subtract(v, base[k][w])).max() > 1e-6} for k, q in now.items() if k in base and q != base[k]}
         return {k: v for k, v in out.items() if v}
 
+    def names(self, side):
+        """What the things a side made are called in our worlds."""
+        here = self.state["scene"].get("objects") or {}; rows = [(*k.split(" ", 1), v) for k, v in side.get("had", {}).items()]
+        return {node: ("groups." if kind == "thing" and "objects" in (here.get(v) or {}) else home.KINDS[kind]+".")+v for kind, node, v in rows if kind in home.KINDS}
+
     def tell(self, **more):
         """Say how everything is now."""
-        self.state["n"] += 1; put(self.own/"now.json", json.dumps({"n": self.state["n"], "world": self.state["world"], "seen": {k: v["n"] for k, v in self.state["taken"].items()}, "things": self.things(), "wrong": self.state["wrong"], "names": {k: {n: f"{home.KINDS[kind]}.{v}" for w, v in q.get("had", {}).items() if (kind := (m := w.partition(" "))[0]) in home.KINDS and (n := m[2])} for k, q in self.state["last"].items()}, "duration": self.state["scene"]["duration"], **self.state.get("shown", {}), **more}))
+        self.state["n"] += 1; put(self.own/"now.json", json.dumps({"n": self.state["n"], "world": self.state["world"], "seen": {k: v["n"] for k, v in self.state["taken"].items()}, "things": self.things(), "wrong": self.state["wrong"], "names": {k: self.names(q) for k, q in self.state["last"].items()}, "duration": self.state["scene"]["duration"], **self.state.get("shown", {}), **more}))
 
     def build(self):
         """The whole world anew, for all who are on an older one."""

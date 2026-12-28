@@ -162,7 +162,7 @@ class Link:
         finally: self.deaf = False
 
     def loaded(self, k):
-        s = self.scene; file = os.path.join(self.theirs, f"world-{k}.glb"); old, marks = list(s.objects), [m for m in s.timeline_markers if m.camera]; at = s.frame_current; chosen = {str(o.get(WORD) or o.name) for o in old if o.select_get()}; before = {uid(d) for some in kinds() for d in some}
+        s = self.scene; file = os.path.join(self.theirs, f"world-{k}.glb"); old, marks = list(s.objects), [m for m in s.timeline_markers if m.camera]; at = s.frame_current; stood = {row[0]: o.matrix_world.copy() for u, row in self.known.items() if row[0] in self.edits and row[0] in self.called and (o := self.at(u))}; chosen = {str(o.get(WORD) or o.name) for o in old if o.select_get()}; before = {uid(d) for some in kinds() for d in some}
         take(file, file[:-3]+"hdr"); fresh = [(some, d) for some in kinds() for d in some if uid(d) not in before]
         for m in marks: s.timeline_markers.remove(m)
         self.clear(old)
@@ -174,7 +174,10 @@ class Link:
         self.brought = {uid(d) for _, d in fresh}; self.on = k; self.world = self.made = 0; self.stuck = self.asked = None; s.frame_set(at); [o.select_set(True) for o in s.objects if str(o.get(WORD) or o.name) in chosen]
         self.first = {}; [self.first.setdefault(str(o.get(WORD)), uid(o)) for o in s.objects if o.get(WORD)]; self.base = {}; self.learn(); self.base = {row[0]: dict(row[1]) for row in (*self.known.values(), *self.paints.values())}; self.said = "Linked"
         self.edits = {n: e for k, e in self.edits.items() if (n := k if k in self.base else self.called.get(k)) in self.base}      # what Ashen has not seen yet is made once more
+        stood = {self.called[k]: M for k, M in stood.items()}
         for u, row in self.known.items():
+            if row[0] in stood and row[0] in self.edits:      # it may hang under something else now
+                o = self.at(u); was = o.matrix_local.copy(); o.matrix_world = stood[row[0]]; bpy.context.view_layer.update(); now = self.where(o); o.matrix_local = was; bpy.context.view_layer.update(); mine = self.edits[row[0]]; mine.update({w: [mine[w][0], now[w]] for w in ("move", "turn", "size") if w in mine and w in now})
             if row[0] in self.edits: self.change(row, self.at(u), {w: v for w, (_, v) in self.edits[row[0]].items()})
         for name, row in self.paints.items():
             if row[0] in self.edits: self.change(row, bpy.data.materials.get(name), {w: v for w, (_, v) in self.edits[row[0]].items()})

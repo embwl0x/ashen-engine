@@ -274,7 +274,8 @@ def moment(shot, skip, known, t):
     from .nature import floating
     scene, view = shot.frame(float(t)); out = []; bodies = {}; water = (getattr(scene, "_nature", None) or {}).get("water"); water and floating(scene, float(scene.surface_time), water, [])
     for o in scene.objects:
-        if getattr(o, "body", None): bodies.setdefault(o.body["name"], (np.c_[o.transform, o.position].astype(float), np.array(o.mesh.bones, "f4")))
+        if getattr(o, "body", None):
+            M = np.c_[o.transform, o.position].astype(float); one = bodies.setdefault(o.body["key"], [M, np.array(o.mesh.bones, "f4"), False]); one[2] |= bool(np.abs(M-one[0]).max() > 1e-6)
     for own, series, piece, ids, o in things(shot, scene, skip):
         r = np.asarray(rows(o), "f4"); m = mark(r); out.append((own, series, piece, None if ids is None else np.asarray(ids), m, None if m in known else r, shape(o.mesh)))
     return out, view, float(getattr(scene, "surface_time", t)), bodies
@@ -606,7 +607,7 @@ class Drawn:
         """The pieces one mesh is made of, each with where its points came from."""
         from .scene import Surface
         o, row, name = part.o, part.row, part.own if not part.piece else f"{part.own}_{part.piece}"; mesh, m = combed(o.mesh) if hasattr(o.mesh, "rest") else o.mesh, getattr(o, "material", None); place = part.W[np.flatnonzero(part.k == part.at)[0]]; from .export import finish, fewer, plain, small
-        if part.soft and not part.rig and not hasattr(mesh, "corners"): full = part.seen[4]; mesh = copy(mesh); mesh.ways = np.concatenate(full[np.unique(np.linspace(0, len(full)-1, 6).astype(int))], 1)/max(np.abs(full).max(), 1e-9)*1e5      # points that lie on each other now may part
+        if part.soft and not part.rig and not hasattr(mesh, "corners"): full = part.seen[4]; mesh = copy(mesh); mesh.ways = np.einsum("knc,kcj->nj", full, np.random.default_rng(3).normal(size=(len(full), 3, 3)))/max(np.abs(full).max(), 1e-9)*1e5      # points that lie on each other now may part, and at every moment each adds its own share
         if mesh.__dict__.get("stride") or part.form[1]:
             k = mesh.stride; first = 0; mesh = Bare(positions=mesh.positions[first:first+k], normals=mesh.normals[first:first+k], surface=mesh.surface[:k], corners=mesh.corners); row = row.copy(); row[24:27] = 0
         if hasattr(mesh, "paint") and hasattr(mesh, "wrap"): look = self.out.shown(mesh, m, name); return [(q.p @ TURN, q.n @ TURN, q.f, q.look, q.uv, q.ink, q.source if part.soft else None) for q in self.out.panel(mesh, plain(mesh, look), name)]
@@ -737,7 +738,7 @@ class Drawn:
         for i, a, b in ranges(r, len(c)//3) if leafy else ((np.arange(len(r)), 0, len(c)//3),):
             best = i[size[i].argmax()]; place = r[best, :12].reshape(3, 4); L = back @ square(r[i, :12].reshape(-1, 3, 4))
             if leafy: made = foliage(self.dress, key, mesh, c[3*a:3*b], r[best], place, size[best])
-            else: made = self.surface(Part(o=o, own=key, piece="", form=(0, 0), row=r[best], W=place[None], k=np.array([0]), at=0, size=size[best]/max(np.linalg.norm(place[:, 2]), 1e-9)), None)
+            else: made = self.surface(Part(o=o, soft=False, rig=False, own=key, piece="", form=(0, 0), row=r[best], W=place[None], k=np.array([0]), at=0, size=size[best]/max(np.linalg.norm(place[:, 2]), 1e-9)), None)
             whole += sum(len(q[2]) for q in made)*len(i)
             if len(i) == 1: fixed += [self.piece(m, L[0]) for m in made]
             else: self.many(key, node, [self.piece(m) for m in made], L)

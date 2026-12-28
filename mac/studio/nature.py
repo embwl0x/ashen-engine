@@ -678,13 +678,17 @@ def floating(scene, t, water, wakes):
         fopts = getattr(obj, "_float_opts", None)
         if not fopts and getattr(obj.mesh, "rule", None) is not None:
             continue
-        owner = getattr(obj, "owner", None)
+        owner = getattr(obj, "_float_party", None) or getattr(obj, "owner", None)
         if owner and owner in floated:
             dpos, rot_m, pivot = floated[owner]
             obj.position = pivot + rot_m @ (obj.position - pivot) + dpos
             obj.transform = rot_m @ obj.transform
             continue
         lo, hi = _world_aabb(obj)
+        party = getattr(obj, "_float_party", None)
+        if party:                                            # the parts of one thing go up and down as one
+            ends = [_world_aabb(o) for o in scene.objects if getattr(o, "_float_party", None) is party]
+            lo, hi = np.min([a for a, _ in ends], 0), np.max([b for _, b in ends], 0)
         span = float(max(hi[0] - lo[0], hi[1] - lo[1]))
         if fopts:
             sink, vel = fopts
@@ -704,8 +708,7 @@ def floating(scene, t, water, wakes):
             pivot = obj.position.copy()
             obj.position = obj.position + np.array([0., 0., dz])
             obj.transform = R @ obj.transform
-            key = getattr(obj, "known_as", None)
-            if key:
+            for key in filter(None, (getattr(obj, "known_as", None), party)):
                 floated[key] = (np.array([0., 0., dz]), R, pivot)
             if vel is not None and math.hypot(vel[0], vel[1]) > .15 and len(wakes) < 8:
                 wakes.append((px, py, math.atan2(vel[1], vel[0]), -math.hypot(vel[0], vel[1])))
@@ -922,7 +925,9 @@ def stage_water(self, kind=None, z=None, size=None, color=None, *, like=None, wa
 
 def stage_float(self, obj, sink=True, velocity=None):
     """Float a placed object or group on GPU water waves so it bobs, pitches, rolls and leaves a wake."""
+    party = object() if isinstance(obj, dict) and len(obj) > 1 else None
     for one in (obj.values() if isinstance(obj, dict) else obj if isinstance(obj, (list, tuple)) else (obj,)):
+        one._float_party = party
         one._float_opts = (sink, None if velocity is None else tuple(float(x) for x in velocity))
     return obj
 

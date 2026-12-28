@@ -180,9 +180,9 @@ class Back:
     def frames(self, node, times, above=None): return TURN.T @ self.stage.seen(node, times, self.clips, self.top if above is None else above)[:, :3, :3] @ TURN, self.stage.seen(node, times, self.clips, self.top if above is None else above)[:, :3, 3] @ TURN
 
     # what the scene says a thing is like, in its own frame
-    def spot(self, key):
+    def spot(self, key, data=None):
         """The thing itself in the scene as it was written, inside its groups."""
-        here = self.data["objects"]
+        here = (data or self.data)["objects"]
         for k, word in enumerate(parts := key.split(".")):
             if not isinstance(here, dict) or word not in here: return None
             here = here[word] if k == len(parts)-1 else here[word].get("objects")
@@ -420,10 +420,10 @@ class Back:
         kind, _, key = path.partition(".")
         if kind == "lamps": return self.bring_lamp(i, times)
         if kind in ("camera", "views"): return self.bring_view(i, times)
-        item = self.spot(key) if kind in ("objects", "groups") else None
+        first = self.said["scene"]; item = self.spot(key, first) if kind in ("objects", "groups") else None      # whatever became of the original since
         if not item: return
-        name = self.free(key.replace(".", "_"), self.data["objects"], node=self.stage.nodes[i].name); self.data["objects"][name] = item = {k: deepcopy(v) for k, v in item.items() if k != "copies"}; item["position"] = [0, 0, 0]
-        for old in [n for n in self.data.get("tracks", {}) if n.startswith(f"objects.{key}.") and n.rsplit(".", 1)[1] not in ways.PLACED]: self.data["tracks"][f"objects.{name}."+old[len(f"objects.{key}."):]] = deepcopy(self.data["tracks"][old])
+        name = self.free(key.replace(".", "_"), self.data["objects"], node=self.stage.nodes[i].name); self.data["objects"][name] = item = {k: deepcopy(v) for k, v in item.items() if k != "copies" and (k != "drop" or "drop" in (self.spot(key) or {}))}; item["position"] = [0, 0, 0]
+        for old in [n for n in first.get("tracks", {}) if n.startswith(f"objects.{key}.") and n.rsplit(".", 1)[1] not in ways.PLACED]: self.data.setdefault("tracks", {})[f"objects.{name}."+old[len(f"objects.{key}."):]] = deepcopy(first["tracks"][old])
         before = len(self.changed); self.placed("objects."+name, i, times, [item]*len(times)); del self.changed[before:]; self.changed.append(f"{name} is a copy of {key}")
         if kind == "objects" and not self.quick: self.shaped(path, i, own, "objects."+name)
 

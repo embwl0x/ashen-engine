@@ -484,11 +484,12 @@ class Out:
     def bodies(self, drawn, clip, top):
         """The sculptures and figures of a Python shot, on their own bones."""
         reel, f = drawn.reel, drawn.f
-        for name in dict.fromkeys(n for some in reel.bodies for n in some):
-            k = np.array([i for i, some in enumerate(reel.bodies) if name in some]); body = next(o.body for o in reel.shot.frame(float(reel.times[k[0]]))[0].objects if getattr(o, "body", None) and o.body["name"] == name)
-            node = self.stage.add(name, top); drawn.track(node, k, np.stack([reel.bodies[i][name][0] for i in k])); _, rig = getattr(self, body["kind"])(body["made"], f"{name}_{body['kind']}", node, False)
-            i = np.clip(np.searchsorted(k, np.arange(len(f))), 0, len(k)-1); rig.play(clip, f, *(np.stack(v)[i] for v in zip(*[rig.told(reel.bodies[j][name][1]) for j in k])))
+        for key in dict.fromkeys(n for some in reel.bodies for n in some):
+            k = np.array([i for i, some in enumerate(reel.bodies) if key in some]); body = next(o.body for o in reel.shot.frame(float(reel.times[k[0]]))[0].objects if getattr(o, "body", None) and o.body["key"] == key); name = body["name"]
+            node = self.stage.add(name, top); drawn.track(node, k, np.stack([reel.bodies[i][key][0] for i in k])); _, rig = getattr(self, body["kind"])(body["made"], f"{name}_{body['kind']}", node, False)
+            i = np.clip(np.searchsorted(k, np.arange(len(f))), 0, len(k)-1); rig.play(clip, f, *(np.stack(v)[i] for v in zip(*[rig.told(reel.bodies[j][key][1]) for j in k])))
             if body["other"]: self.say(f"{name} comes along in its own colors and shape, without what the shot puts over them.")
+            if any(reel.bodies[i][key][2] for i in k): self.say(f"The shot sets parts of {name} apart from each other. Here they stay together.")
 
     def script(self, shot, name):
         """All that a Python shot draws, as it moves, and what it is seen with. Its calls are a program, so nothing of it goes back."""

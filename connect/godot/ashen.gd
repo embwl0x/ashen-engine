@@ -95,13 +95,20 @@ func hear() -> void:
 	if int(now.world) != on:
 		if asked.x != int(now.world): asked = Vector2i(int(now.world), count + int(due))
 		if on > 0 and (asked.y > seen_ or dirty > 0.0 or stuck or made > seen_): return      # first Ashen takes in what was new here by then
-		var mine := edits; load_world(int(now.world))
+		var mine := edits; var called: Dictionary = now.get("names", {}).get(side(), {}); var stood := {}
+		for old: String in mine:
+			if called.has(old) and known.has(old) and is_instance_valid(known[old].is): stood[called[old]] = known[old].is.global_transform
+		load_world(int(now.world))
 		if int(now.world) != on: return
-		due = true; var called: Dictionary = now.get("names", {}).get(side(), {})
+		due = true
 		for old: String in mine:                    # what it has not seen yet is made once more
 			var key: String = old if base.has(old) else called.get(old, "")
 			if not base.has(key): continue
 			var new := {}; edits[key] = mine[old]
+			if stood.has(key):                      # it may hang under something else now
+				var node: Node3D = known[key].is; var first := node.transform; node.global_transform = stood[key]; var there := where(node); node.transform = first
+				for field: String in ["move", "turn", "size"]:
+					if edits[key].has(field) and there.has(field): edits[key][field][1] = there[field]
 			for field: String in mine[old]: new[field] = mine[old][field][1]
 			if key.begins_with("materials."): paint(paints[key.substr(10)].is, new); paints[key.substr(10)].was = painted(paints[key.substr(10)].is)
 			else: place(known[key].is, new); known[key].was = where(known[key].is)
