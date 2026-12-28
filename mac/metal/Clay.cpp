@@ -231,7 +231,7 @@ float field(const Scene &c, const Tape &t, int group, V p, float *look) {
             if (look && s.tint && d < -.5f*s.amount) { tinge(look, s.look, 1); tinted = true; }
             if (t.sure && d < 0) {                                       // how far the inside of the wall is at least, from what is really there and how much that overstates
                 Tape plain = t; plain.sure = false; auto &g = plain.of[group]; g.resize(size_t(&use-t.of[group].data())); const float deep = field(c, plain, group, p, nullptr);
-                d = std::max(d, (-deep-s.amount)/std::max(1.f, deep/d)); break;
+                d = -deep > s.amount ? std::max(0.f, -d-s.amount) : std::max(d, (-deep-s.amount)/std::max(1.f, deep/d)); break;
             }
             d = std::max(d, -d-s.amount); break;
         case SWELL: {
@@ -386,7 +386,8 @@ void ashen_clay(const ClayStroke *strokes, int count, const float *data, int gro
             if (what[i] == 1) done.push_back({level, b.x, b.y, b.z, std::move(own[i]), std::move(b.d)});
             if (what[i] == 2) for (int k = 0; k < 8; ++k) next.push_back({level+1, 2*b.x+(k&1), 2*b.y+(k>>1&1), 2*b.z+(k>>2), own[i], {}});
         }
-        if (int64_t(done.size()+next.size()/4) > sizes[0]) { sizes[0] = -1; return; }      // of eight new ones about two hold some of the surface
+        size_t full = 0; for (const Leaf &b : done) full += !b.d.empty();
+        if (int64_t(full+(done.size()+next.size())/8) > sizes[0]) { sizes[0] = -1; return; }      // what holds none of the surface weighs little
         now = std::move(next);
     }
     std::unordered_map<uint64_t, int> here; here.reserve(done.size()*2); for (size_t i = 0; i < done.size(); ++i) here[key(done[i].level, done[i].x, done[i].y, done[i].z)] = int(i);

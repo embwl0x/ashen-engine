@@ -338,7 +338,7 @@ class Clay:
                 rows = rail(line, s.get("up", (0, 0, 1)), shut); far = float(np.linalg.norm(q, axis=1).max()+thick/2); t = rows[:, 3:6]/np.linalg.norm(rows[:, 3:6], axis=1, keepdims=True); far /= max(np.abs((rows[:, 12:18].reshape(-1, 2, 3)*t[:, None]).sum(2)).min(), .1); a[1], a[2] = len(q), far; data = np.r_[rows.ravel(), q.ravel()]; count = len(rows); ends = []
                 for at_, over, cut in ((rows[:, :3], rows[:, 6:9], rows[:, 12:15]), (rows[:, :3]+rows[:, 3:6], rows[:, 9:12], rows[:, 15:18])):      # the cross-section where each stretch is cut
                     flat = q[:, 0, None, None]*over+q[:, 1, None, None]*np.cross(over, t); ends.append((at_+flat-((flat*cut).sum(2)/(t*cut).sum(1))[..., None]*t).reshape(-1, 3))
-                ends = np.concatenate(ends); edge = thick/2/max(float((t*rows[:, 12:15]).sum(1).min()), .1); around = np.array([ends.min(0)-edge, ends.max(0)+edge])
+                turning = (rows[:, 6:9]*rows[:, 9:12]).sum(1) < .9999; ends += [q_[turning]+k for q_ in (rows[:, :3], rows[:, :3]+rows[:, 3:6]) for k in (-far, far)]; ends = np.concatenate(ends); edge = thick/2/max(float((t*rows[:, 12:15]).sum(1).min()), .1); around = np.array([ends.min(0)-edge, ends.max(0)+edge])
         elif shape == "wrap":
             row["other"] = self.names.index(s["of"]); a[0] = s.get("out", 0.); least = max(abs(a[0]), .5); around = None
         else:                                                           # a flat cut: everything below it stays with keep and goes with cut
@@ -381,7 +381,7 @@ class Clay:
             self.rows.append(w); self.data.append(d.ravel()); self.size += d.size
             if mode == 0:
                 box = self.boxes[part]
-                if shape == "wrap": c = self.boxes[s["of"]]; lo, hi = c[0]-a[0], c[1]+a[0]
+                if shape == "wrap": c = self.boxes[s["of"]]; more = a[0]+self.proud(s["of"]); lo, hi = c[0]-more, c[1]+more
                 elif shape == "plane": continue
                 else: c = np.array([[b[i][0], b[j][1], b[k][2]] for i in (0, 1) for j in (0, 1) for k in (0, 1)]) @ Q.T+o; lo, hi = c.min(0), c.max(0)
                 box[0], box[1] = np.minimum(box[0], lo-soft*.3), np.maximum(box[1], hi+soft*.3)
@@ -410,11 +410,15 @@ class Clay:
             t[on] += np.maximum(d[go]*.7, .004)
         return p+look*where[:, None]
 
+    def proud(self, part):
+        """How far beads along its edges can stand out of the shapes they join."""
+        k = self.names.index(part); return max((float(r["blend"]) for r in self.rows if r["group"] == k and r["mode"] < 3 and r["noise"][0] > 2), default=0.)
+
     def grid(self, part, coarse=None, finest=None):
         """The box a part is meshed in, and its largest and smallest cells."""
         lo, hi = self.boxes[part]
         if lo[0] > hi[0]: raise ValueError(f"{part} has no shape to show. Start it with an add")
-        size = float((hi-lo).max()); k = self.names.index(part); proud = max((float(r["blend"]) for r in self.rows if r["group"] == k and r["mode"] < 3 and r["noise"][0] > 2), default=0.); coarse = coarse or min(size/36, float(self.parts[part].get("coarse", 1e9))); layer = [abs(s.get("out", 0)) for s in self.parts[part]["strokes"] if s.get("add") == "wrap" and not s.get("own")]     # a layer hides what is finer than itself
+        size = float((hi-lo).max()); proud = self.proud(part); coarse = coarse or min(size/36, float(self.parts[part].get("coarse", 1e9))); layer = [abs(s.get("out", 0)) for s in self.parts[part]["strokes"] if s.get("add") == "wrap" and not s.get("own")]     # a layer hides what is finer than itself
         finest = finest or max(size/1800, float(self.parts[part].get("finest", min(layer) if layer else 0)))/self.fine; lo, hi = lo-proud-coarse*np.array([2.0317, 2.0523, 2.0741]), hi+proud+coarse*2      # never a face right on the lattice, where neither side would have it
         # It begins with blocks of 8 cells a side. Each holds a list of all strokes, twice while they are sorted out.
         need = np.ceil((hi-lo)/(8*coarse)).prod()*2*(80+40*len(self.names)+12*len(self.rows)); room = memory()[1]/2
