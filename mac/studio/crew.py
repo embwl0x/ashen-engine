@@ -412,8 +412,7 @@ class Foreman(threading.Thread):
         worth = self.job.wants_help(lists)
         # A renderer can grow by gigabytes between opening a shot and returning
         # its first frame. Measure that before opening another on the same GPU.
-        gpu_bound = self.job.chip > 0 and (self.table.sequence > 1 or self.job.chip >= self.job.cpu)
-        if self.table.sequence and n > len(shown) and (gpu_bound or self.away or not shown):
+        if self.table.sequence and n > len(shown) and (self.job.gpu_bound() or self.away or not shown):
             # A helper working through a CPU list has no first frame to report.
             # It can still use company once it has actually begun lending.
             worth = lists > start() and all(h.shown or h.lends for h in self.crew)
@@ -511,9 +510,9 @@ class Foreman(threading.Thread):
                 # A helper for a posted CPU list need not open a renderer too.
                 if self.table.sequence and h.seat is not None and not h.drew:
                     if self.table.load >= .97: continue
-                    # Promote CPU helpers one at a time while the first GPU
-                    # frame of a new renderer is still being measured.
-                    if self.table.load and any(q is not h and q.owes and not q.drew for q in self.crew): continue
+                    # Only serialize first frames under the same GPU pressure
+                    # that would hold back hiring. CPU-heavy openings can overlap.
+                    if self.job.gpu_bound() and any(q is not h and q.owes and not q.drew for q in self.crew): continue
                 run = self.table.claim(h, self.job.pace(), start(h.kind) if self.job.count and not h.holds else 0, stay=h.owes > 0)
             if not run: continue
             h.owes, h.last, h.left = h.owes+len(run), len(run), monotonic()+SLICE
@@ -679,12 +678,18 @@ class Job:
                 self.recent.append(spans)
                 self.table.load = self.occupancy()
 
+    def gpu_bound(self):
+        """Measure one new renderer at a time for shared views or GPU-heavy frames."""
+        return self.chip > 0 and (self.table.sequence > 1 or self.chip >= self.cpu)
+
     def occupancy(self):
         """Use completed GPU work, counting overlapping queues once. Reconsider as the shot changes."""
         spans = [span for batch in self.recent for span in batch]
         if not spans: return 0.
-        # The first frame can include a whole exposure window. Wait for normal frames.
-        if len(self.recent) <= self.work.ahead: return 1.
+        # A cold exposure window can fill the GPU. Independent frames limited
+        # by CPU work can start together before a full history is available.
+        if len(self.recent) <= self.work.ahead:
+            return 0. if self.table.sequence == 1 and self.cpu > self.chip else 1.
         length = max(end for _, end in spans)-min(start for start, _ in spans)
         return union(spans)/length if length > 0 else 0.
 
