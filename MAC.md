@@ -161,7 +161,7 @@ Ashen keeps the shaders it has built in `~/Library/Caches/Ashen/shaders`, up to 
 - [The crew](mac/studio/crew.py) spreads all work in Python over the free cores, and [once](mac/studio/once.py) makes a costly thing one time for all of them.
 - [Turns](mac/metal/Turns.h) lets every Ashen process on a Mac share the graphics chip with the screen. Each stretch of drawing holds one of six turns until the chip has finished it, and a process that ends gives its turns back.
 - [Agent commands](mac/studio/agent.py) share [quality settings](mac/studio/quality.py) and [render planning](mac/studio/render.py) with Python shots.
-- [Nature](mac/metal/Nature.metal) draws volumes, water and weather. [Fall](mac/metal/Fall.h) moves cloth. [Folds](mac/metal/Folds.metal) maps the creases a face makes.
+- [Nature](mac/metal/Nature.metal) draws volumes, water and weather. [Fall](mac/metal/Fall.h) moves cloth and [Contact](mac/metal/Contact.h) keeps its layers apart. [Folds](mac/metal/Folds.metal) maps the creases a face makes.
 - [Core shaders](mac/metal/Core.metal) handle direct and indirect light, reflections, grading and PQ conversion. [Core.mm](mac/metal/Core.mm) keeps meshes on the GPU, builds acceleration structures and runs MetalFX.
 - [Sound](mac/studio/sound.py) combines [instruments](mac/studio/orchestra.py), [effects](mac/studio/effects.py) and recordings, then exports a WAV or scores a movie.
 - [Video export](mac/metal/Encode.mm) accepts RGB8 or P010 frames from shots and PNG sequences from Bridge. AVFoundation can encode ProRes on the CPU. H.264 and HEVC need a hardware encoder.
