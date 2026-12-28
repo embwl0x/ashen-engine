@@ -764,6 +764,30 @@ def halfway(va, vb, point):
     a, b = (Rotation.from_rotvec(v.v[:3]) for v in (va, vb)); turn = (Rotation.from_rotvec(.5*(b*a.inv()).as_rotvec())*a).as_rotvec(); new = View([*turn, *va.v[3:]], va.far, va.mid); return View([*new.v[:4], *(new.v[4:]+(va(point)-new(point))[0])], va.far, va.mid)
 
 
+def parted(rgb, d, o, along, size, step=.06):
+    """Where fingers that touch part. No backdrop shows between them, but every picture draws a dark line there, from the palm out to a notch between two tips. Each as places on the picture, with how much it parts them there."""
+    s, c = np.arange(6.5, 23, step), np.arange(-8, 8, step); S, C = np.meshgrid(s, c, indexing="ij"); u = np.stack((o[0]+size*(S*along[0]-C*along[1]), o[1]+size*(S*along[1]+C*along[0])), -1); at = [u[..., 1]-.5, u[..., 0]-.5]
+    own = map_coordinates(d, at, order=1, mode="constant", cval=-9) > 0
+    if own.sum()*step**2 < 15: return []
+    light = map_coordinates(np.asarray(rgb, float).sum(2), at, order=1, mode="nearest"); usual_ = np.median(light[own]); soft = (.12/step, .05/step); fine = gaussian_filter(np.where(own, light, 0), soft)/np.maximum(gaussian_filter(own*1., soft), 1e-3); n = round(.45/step); side = lambda a, k: np.roll(a, k, 1)
+    dark = np.where(side(own, n) & side(own, -n), np.clip(np.minimum(side(fine, n), side(fine, -n))-fine, 0, None)/usual_, 0); plain = np.minimum(dark/.10, 1)      # darker than half a finger away to either side
+    some, k = own.any(1), np.arange(len(c)); first, last = own.argmax(1), len(c)-1-own[:, ::-1].argmax(1); inside = some[:, None] & (k > first[:, None]) & (k < last[:, None]); gain, free, move, far = np.where(own, plain-.4, .6), inside.copy(), np.arange(-1, 2), -1e9; out = []; root = .53*s[np.flatnonzero(some)[-1]]
+    for _ in range(3):
+        best = np.where(free[0], gain[0], far); back = np.zeros(gain.shape, int); end = (0., 0, 0)
+        for a in range(1, len(s)):
+            to = np.stack([np.r_[np.full(max(m, 0), far), best[max(-m, 0):len(c)-max(m, 0)], np.full(max(-m, 0), far)]-.22*abs(m) for m in move]); j = to.argmax(0); v = to.max(0); fresh = (v < 0) & (s[a] < 12.5); back[a] = np.where(fresh, 99, -move[j]); left = np.where(inside[a] | fresh, far, v); m = int(left.argmax())
+            if left[m] > end[0]: end = (float(left[m]), a, m)              # out between two tips
+            best = np.where(free[a], np.where(fresh, 0, v)+gain[a], far)
+        _, a, m = end; line = [(a, m)]
+        if not a: break
+        while a > 0 and back[a, m] != 99: a, m = a-1, m+back[a, m]; line.append((a, m))
+        a, m = np.array(line[::-1]).T; free &= np.abs(k-np.interp(np.arange(len(s)), a, m)[:, None]) >= .75/step; ok = s[a] > root; a, m = a[ok], m[ok]
+        if len(a)*step < 2.2: continue
+        touch, half = own[a, m], slice(len(a)//5, len(a)*3//4)
+        if (touch.sum() < 5 or plain[a, m][touch].mean() > .62) and np.median(np.minimum(np.abs(m-first[a]), np.abs(last[a]-m))[half])*step > .6: m = gaussian_filter1d(m.astype(float), .15/step, mode="nearest"); q = S[a, 0], c[0]+m*step; out.append((np.stack((o[0]+size*(q[0]*along[0]-q[1]*along[1]), o[1]+size*(q[0]*along[1]+q[1]*along[0])), 1), smooth(root, root+1.2, q[0])))
+    return out
+
+
 class Hand:
     """An arm and its hand, held out. Outlines from all round leave a mitten, since no two pictures hold an arm and its fingers alike, so it takes
     its shape from the one that sees it flattest: that outline made round, and as thick as a hand is past the wrist. The picture from behind gives the hand its back."""
@@ -793,7 +817,9 @@ class Hand:
         if not near.any(): return None
         own = name == np.bincount(name[near]).argmax(); past = own & (s > self.START); area = past.sum()/size**2
         if not 35 < area < 170 or (own & hand & ((s > 23) | (np.abs(c) > 10.3))).any(): return None
-        d = (distance_transform_edt(own)-distance_transform_edt(~own))/size; d = gaussian_filter(d, max(1.2, .16*size)); n = max(1, int(.55*size)); r = np.maximum(d, 0)
+        d = (distance_transform_edt(own)-distance_transform_edt(~own))/size; d = gaussian_filter(d, max(1.2, .16*size)); n = max(1, int(.55*size)); side_ = abs(turned(side_now(view))); lines = parted(q.rgb, d, o, along, size) if side_ < 20 or side_ > 160 else []; self.lines = max(getattr(self, "lines", 0), len(lines))
+        if lines: at, w = (np.concatenate(a) for a in zip(*lines)); far, j = cKDTree(at).query(np.stack((x+.5, y+.5), -1)[hand], distance_upper_bound=1.5*size); ok = np.isfinite(far); j = np.where(ok, j, 0); d[hand] = np.where(ok, np.minimum(d[hand], far/size-.08*w[j]+1.2*(1-w[j])), d[hand])
+        r = np.maximum(d, 0)
         for _ in range(2): r = maximum_filter(r, 2*n+1)
         r = gaussian_filter(np.clip(r, .55, np.where(own | (off < 9), 1.35+4.6*(1-smooth(wrist-3, wrist+4, arc)), 1.35)), .35*size)
         # an arm is as thick as it is wide right there, so a rolled sleeve ends in an edge all the way round
@@ -1087,7 +1113,7 @@ class Solid:
             far = np.stack(together(past, close)); ahead = [i for i, k in enumerate(close) if abs(turned(side_now(views[k]))) < 12]; own = far[ahead].max(0) if ahead else None      # how wide a jaw is only the front tells
             alike = {}                                                   # from the left and from the right, from before and from behind an outline is the same, so those agree on it first
             for j, k in enumerate(close): alike.setdefault(int(((side_now(views[k])+15) % 180)//30), []).append(j)
-            far = np.max([np.median(np.where(far[j] < -3, -3, far[j]), 0) for j in alike.values()], 0)
+            each = np.maximum(far, -3); say = np.stack([np.median(each[j], 0) for j in alike.values()]); far = np.max([s if len(j) > 1 or len(say) < 2 else np.minimum(s, np.delete(say, i_, 0).max(0)) for i_, (j, s) in enumerate(zip(alike.values(), say))], 0)      # and one that no other is like needs others to say so too
             if own is not None: jaw = smooth(chin-3.5, chin-1.5, p[:, 2])*(1-smooth(chin+4.4, chin+6, p[:, 2])); far = np.where(own > far, far+jaw*(np.maximum(own, -.29)-far), far)
             w = smooth(chin-6, chin-3.5, p[:, 2])*(1-smooth(chin+6.5, chin+10, p[:, 2])); f = F.ravel()[i]; add = np.zeros(F.size, "f4"); add[i] = w*np.clip(far-.1-f, 0, 2.)*(far > -.3); add = add.reshape(F.shape); F += gaussian_filter(add, soft/grid.h)
 
@@ -1890,7 +1916,7 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
     if legs is not None: top = legs[0][0].z[-1]-4; field.feet = *stance.solid(legs[0], top), top; field.fork = legs[0]
     if any(q.close for q in pictures.values()): field.trailed(limbs, pictures, views, tell)
     if field.top is not None and found["face"] is not None and len(found["face"]): field.crowned(pictures, views, found["face"], stands[1:] if stands else ())      # after what hangs behind the neck is a thing of its own
-    if "arm" in " ".join(l.name for l in limbs) and not field.arms: field.hands = [h for h in together(lambda l: Hand(l, np.sign(l.joints[3][0]-limbs[0].joints[-1][0]) or 1, pictures, views), [l for l in limbs if "arm" in l.name]) if h.ok]; tell("hands", [(h.name, h.k, h.back, round(getattr(h, "fit", 0), 2)) for h in field.hands])
+    if "arm" in " ".join(l.name for l in limbs) and not field.arms: field.hands = [h for h in together(lambda l: Hand(l, np.sign(l.joints[3][0]-limbs[0].joints[-1][0]) or 1, pictures, views), [l for l in limbs if "arm" in l.name]) if h.ok]; tell("hands", [(h.name, h.k, h.back, round(getattr(h, "fit", 0), 2), h.lines) for h in field.hands])
     whole = {k: q for k, q in pictures.items() if not (q.close or q.bare)} if len(field.hands) else {}
     for h, fore in zip(field.hands, together(lambda h: strips.Tube(h, whole, views, tell), field.hands)): h.fore = fore if fore.ok else None
     flatly = pictures; pictures, views = {**pictures, **above}, {**views, **(raise_ if above else {})}
@@ -2011,6 +2037,14 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
     if mended is not None:
         on, much, steps = mended; dark = lambda c: np.where(c < .0031308, c*12.92, 1.055*np.maximum(c, 1e-6)**(1/2.4)-.055).astype("f4")
         for j in (j for j in used if j in steps): m = put[j][1][on] > .1; lit[j] = repainted(lit[j], put[j][0][on][m], steps[j][m], much[m], np.exp(views[order[j]].v[3])); full[j] = np.clip(dark(lit[j]), 0, 1); lit[j] = light(full[j]); every[j] = shade(j, put[j][0])
+    if found["face"] is not None:                                         # bare skin goes over from one picture into the next slowly, but a line on it that both draw would be there twice: that is drawn by one
+        i = np.flatnonzero((piece == 0) & ~inner & (W.max(1) < .97) & (W.sum(1) > .5)); i = i[cKDTree(found["face"]).query(p[i], distance_upper_bound=6, workers=hands())[0] < 6] if len(i) else i
+        if len(i) > 200:
+            d, k = cKDTree(p[i]).query(p[i], 40, distance_upper_bound=.7, workers=hands()); ok = np.isfinite(d); k = np.where(ok, k, 0); w = np.exp(-(np.where(ok, d, 9)/.3)**2); w /= w.sum(1, keepdims=True); mean = lambda a: (a[k]*w).sum(1); lines = np.zeros(len(i))
+            for j in used:
+                m = W[i, j] > .05
+                if m.sum() > 50: a = np.log(np.maximum(every[j][i].sum(1), 1e-3)); lines = np.maximum(lines, np.sqrt(mean(np.where(m, a-mean(a), 0)**2)))
+            much = 1+7*mean(smooth(.05, .11, lines)); had = W[i].sum(1); w = np.power(np.maximum(W[i], 0), much[:, None]); W[i] = w*(had/np.maximum(w.sum(1), 1e-9))[:, None]; tell("lines drawn by one", len(i), round(float((much > 4).mean()), 2), np.quantile(lines, [.1, .5, .9]).round(3))
     meet = [(a, b) for x, a in enumerate(used) for b in used[x+1:] if ((W[:, a] > .1) & (W[:, b] > .1)).sum() > 200 and (abs(turned(side_now(views[order[a]])-side_now(views[order[b]]))) < 65 if order[a] in flatly and order[b] in flatly else views[order[a]].eye @ views[order[b]].eye > .4)]; tell("meet", len(meet)); even_out = Level(p, n); moves = [np.zeros_like(put[j][0]) for j in range(len(order))]
     rounds = [armed_ for armed_ in (False, True) if (np.any(sleeve == armed_) if len(field.hands) else not armed_)]; pairs = {(armed_, q): tuple(pair.get(order[j], order[j]) if armed_ else order[j] for j in q) for armed_ in rounds for q in meet}; ways = list(dict.fromkeys(pairs.values())); mids = [between(pictures, views, *q) for q in ways]; ways = dict(zip(ways, together(lambda q: slid(pictures, views, *q), [(*q, *m, hit) for q, m, hit in zip(ways, mids, traced(field, [(mid, Blank(pictures[q[0]]), step) for q, (mid, step) in zip(ways, mids)], True))])))      # the arms go by the same two pictures as the rest, unless one of them has its arms from another
     for armed_ in rounds:
