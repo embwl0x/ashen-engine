@@ -117,7 +117,7 @@ class Scalp:
 
     def worn(self, base, light):
         """What lies over places of the hair wears just what those wear, so much lighter."""
-        flat, light = base.reshape(-1, 3), np.ravel(light); some = together(lambda b: self.dressed(flat[b], light[b]), batches(len(flat), 20000)); return tuple(np.concatenate(q) for q in zip(*some))
+        flat, light = base.reshape(-1, 3), np.ravel(light); some = together(lambda b: self.dressed(flat[b], light[b]), batches(len(flat), 3000)); return tuple(np.concatenate(q) for q in zip(*some))
 
     def dressed(self, flat, light):
         _, j, w = self.at(flat); r = self.d["seen"][self.on[j]]; first = r["at"][:, :1].astype(float); off = r["at"]-first; ok = w[:, :, None, None]*(np.abs(off).max(-1, keepdims=True) < 1500); out = r[:, 0].copy(); out["at"] = np.clip(np.round(first[:, 0]+(off*ok).sum(1)/np.maximum(ok.sum(1), 1e-6)), 0, 65534)      # but never halfway between two places of a picture
