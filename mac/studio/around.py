@@ -765,7 +765,7 @@ def halfway(va, vb, point):
 
 
 def parted(rgb, d, o, along, size, step=.06):
-    """Where fingers that touch part. No backdrop shows between them, but every picture draws a dark line there, from the palm out to a notch between two tips. Each as places on the picture, with how much it parts them there."""
+    """Where fingers that touch part. No backdrop shows between them, but every picture draws a dark line there, from the palm out to a notch between two tips. Each as places on the picture, with how much it parts them there and how dark it is drawn."""
     s, c = np.arange(6.5, 23, step), np.arange(-8, 8, step); S, C = np.meshgrid(s, c, indexing="ij"); u = np.stack((o[0]+size*(S*along[0]-C*along[1]), o[1]+size*(S*along[1]+C*along[0])), -1); at = [u[..., 1]-.5, u[..., 0]-.5]
     own = map_coordinates(d, at, order=1, mode="constant", cval=-9) > 0
     if own.sum()*step**2 < 15: return []
@@ -784,7 +784,7 @@ def parted(rgb, d, o, along, size, step=.06):
         a, m = np.array(line[::-1]).T; free &= np.abs(k-np.interp(np.arange(len(s)), a, m)[:, None]) >= .75/step; ok = s[a] > root; a, m = a[ok], m[ok]
         if len(a)*step < 2.2: continue
         touch, half = own[a, m], slice(len(a)//5, len(a)*3//4)
-        if (touch.sum() < 5 or plain[a, m][touch].mean() > .62) and np.median(np.minimum(np.abs(m-first[a]), np.abs(last[a]-m))[half])*step > .6: m = gaussian_filter1d(m.astype(float), .15/step, mode="nearest"); q = S[a, 0], c[0]+m*step; out.append((np.stack((o[0]+size*(q[0]*along[0]-q[1]*along[1]), o[1]+size*(q[0]*along[1]+q[1]*along[0])), 1), smooth(root, root+1.2, q[0])))
+        if (touch.sum() < 5 or plain[a, m][touch].mean() > .62) and np.median(np.minimum(np.abs(m-first[a]), np.abs(last[a]-m))[half])*step > .6: m = gaussian_filter1d(m.astype(float), .15/step, mode="nearest"); q = S[a, 0], c[0]+m*step; out.append((np.stack((o[0]+size*(q[0]*along[0]-q[1]*along[1]), o[1]+size*(q[0]*along[1]+q[1]*along[0])), 1), smooth(root, root+1.2, q[0]), gaussian_filter1d(np.minimum(dark[a, m.round().astype(int)]/.10, 1)*touch, .3/step, mode="nearest")))
     return out
 
 
@@ -818,7 +818,7 @@ class Hand:
         own = name == np.bincount(name[near]).argmax(); past = own & (s > self.START); area = past.sum()/size**2
         if not 35 < area < 170 or (own & hand & ((s > 23) | (np.abs(c) > 10.3))).any(): return None
         d = (distance_transform_edt(own)-distance_transform_edt(~own))/size; d = gaussian_filter(d, max(1.2, .16*size)); n = max(1, int(.55*size)); side_ = abs(turned(side_now(view))); lines = parted(q.rgb, d, o, along, size) if side_ < 20 or side_ > 160 else []; self.lines = {**getattr(self, "lines", {}), id(q): lines}
-        if lines: at, w = (np.concatenate(a) for a in zip(*lines)); far, j = cKDTree(at).query(np.stack((x+.5, y+.5), -1)[hand], distance_upper_bound=1.5*size); ok = np.isfinite(far); j = np.where(ok, j, 0); d[hand] = np.where(ok, np.minimum(d[hand], far/size-.08*w[j]+1.2*(1-w[j])), d[hand])
+        if lines: at, w, _ = (np.concatenate(a) for a in zip(*lines)); far, j = cKDTree(at).query(np.stack((x+.5, y+.5), -1)[hand], distance_upper_bound=1.5*size); ok = np.isfinite(far); j = np.where(ok, j, 0); d[hand] = np.where(ok, np.minimum(d[hand], far/size-.08*w[j]+1.2*(1-w[j])), d[hand])
         r = np.maximum(d, 0)
         for _ in range(2): r = maximum_filter(r, 2*n+1)
         r = gaussian_filter(np.clip(r, .55, np.where(own | (off < 9), 1.35+4.6*(1-smooth(wrist-3, wrist+4, arc)), 1.35)), .35*size)
@@ -830,7 +830,7 @@ class Hand:
     def shade(self, p):
         """How light it is on the hand where two fingers lie side by side, from 0 to 1."""
         out = np.ones(len(p)); lines = self.lines.get(id(self.q))
-        if lines: at, w = (np.concatenate(a) for a in zip(*lines)); far, j = cKDTree(at).query(self.q.on(self.view(p)), distance_upper_bound=.5*self.size); ok = np.isfinite(far); out[ok] = 1-.6*w[j[ok]]*(1-smooth(0, .42, far[ok]/self.size))
+        if lines: at, w, deep = (np.concatenate(a) for a in zip(*lines)); w = w*deep; far, j = cKDTree(at).query(self.q.on(self.view(p)), distance_upper_bound=.5*self.size); ok = np.isfinite(far); out[ok] = 1-.65*w[j[ok]]*(1-smooth(0, .42, far[ok]/self.size))
         return out
 
     def run(self, p, path):
