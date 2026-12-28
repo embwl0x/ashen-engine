@@ -182,12 +182,14 @@ def fitted(p, y, near, most=48):
             i = np.flatnonzero(own == own[a]); go = np.sqrt(((y[:, i]-y[:, [a]]-(p[i]-p[a]) @ R[:, own[a]].transpose(0, 2, 1))**2).sum(2).mean(0)); far = np.linalg.norm(p[i]-p[a], axis=1); some = i[np.argsort(go+.15*far*go.max()/max(far.max(), 1e-9))[:max(6, len(i)//4)]]
             one = np.zeros(len(p)); one[some] = 1; new.append(one); wrong[some] = 0; wrong[np.linalg.norm(p-p[a], axis=1) < far.max()*.3] = 0
         return rigid(p, y, np.array(new)) if new else None
-    while R.shape[1] < min(12, most):                                    # first as stiff pieces
-        off = ((carried(p, R, T)-y[:, None])**2).sum(3).mean(0); own = off.argmin(0); more = split(np.sqrt(off.min(0)), own, min(R.shape[1], min(12, most)-R.shape[1]))
+    had = 0
+    while had < R.shape[1] < min(12, most):                              # first as stiff pieces, until a new one only takes the place of another
+        had = R.shape[1]; off = ((carried(p, R, T)-y[:, None])**2).sum(3).mean(0); own = off.argmin(0); more = split(np.sqrt(off.min(0)), own, min(R.shape[1], min(12, most)-R.shape[1]))
         if more is None: break
         R, T = np.concatenate((R, more[0]), 1), np.concatenate((T, more[1]), 1)
         for _ in range(4):
             own = ((carried(p, R, T)-y[:, None])**2).sum(3).mean(0).argmin(0); w = (own == np.arange(R.shape[1])[:, None]).astype(float); w = w[w.sum(1) > 3]; R, T = rigid(p, y, w)
+    had = 0
     while True:                                                          # then mixed
         for turn in range(5):
             j, w = held(p, y, R, T); q = carried(p, R, T); B = R.shape[1]
@@ -196,8 +198,8 @@ def fitted(p, y, near, most=48):
             for b in np.flatnonzero(keep): s = full[b]; rest = full_-s[:, None]*q[:, b]; r, t = rigid(p, (y-rest)/np.maximum(s, 1e-3)[:, None], (s*s)[None]); R[:, b], T[:, b] = r[:, 0], t[:, 0]; full_ = rest+s[:, None]*carried(p, r, t)[:, 0]
             R, T = R[:, keep], T[:, keep]
         got = np.sqrt(((np.einsum("nk,tnkc->tnc", w, q.transpose(0, 2, 1, 3)[:, N[:, None], j])-y)**2).sum(2).mean(0)); error = float(np.quantile(got, .99))
-        if error < near or B >= most or (more := split(got, j[:, 0], min(4, most-B))) is None: return R, T, error
-        R, T = np.concatenate((R, more[0]), 1), np.concatenate((T, more[1]), 1)
+        if error < near or B >= most or B <= had or (more := split(got, j[:, 0], min(4, most-B))) is None: return R, T, error
+        had = B; R, T = np.concatenate((R, more[0]), 1), np.concatenate((T, more[1]), 1)
 
 
 # ---- what the camera sees of it --------------------------------------------------------------------------------
