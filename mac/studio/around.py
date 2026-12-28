@@ -1928,7 +1928,7 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
     if thin and (piece == 1).any(): i = np.flatnonzero(piece == 1); top = np.percentile(p[i, 2], 99.8); seen["own"][i, :, 1] = np.round(127*smooth(top-6, top-.5, p[i, 2]))[:, None]      # it comes out from under the belt little by little
     if leaves is not None: real = [real[0].copy(), real[1]]
     for v, *_ in leaves[0] if leaves is not None else ():                # and neither hair nor skin pokes through one
-        s = np.sign(v[:, 0].mean()-found["face"][:, 0].mean()); q = real[0]; i = np.flatnonzero((piece == 0) & (q[:, 0]*s > v[:, 0].dot(np.full(len(v), s/len(v)))-2.5) & (np.abs(q[:, 1:]-v[:, 1:].mean(0)) < 5).all(1)); d, j = cKDTree(v[:, 1:]).query(q[i, 1:], 6); most = (v[j, 0]*s).min(1)-.12; m = (d[:, 0] < .12) & (q[i, 0]*s > most); real[0][i[m], 0] = most[m]*s
+        s = np.sign(v[:, 0].mean()-found["face"][:, 0].mean()); q = real[0]; i = np.flatnonzero((piece == 0) & (q[:, 0]*s > v[:, 0].dot(np.full(len(v), s/len(v)))-2.5) & (np.abs(q[:, 1:]-v[:, 1:].mean(0)) < 5).all(1)); d, j = cKDTree(v[:, 1:]).query(q[i, 1:], 6); down = spectacles.pressed(q[i, 1:], q[i, 0]*s-(v[j, 0]*s).min(1)+.12); m = (d[:, 0] < .12) & (down > 0); real[0][i[m], 0] -= down[m]*s
     P, N, F, C, at = [real[0]], [real[1]], [f], [colour], len(p)
     stiff = (0 if glasses is None else len(glasses[0]))+(0 if leaves is None else sum(len(q[0]) for q in leaves[0])); above = colour[(piece == 0) & (p[:, 2] > found["face"][:, 2].max()+4)] if found["face"] is not None and hair else []
     if len(above) > 500:                                                 # loose hair is as light as the lightest locks it comes from, and never lighter

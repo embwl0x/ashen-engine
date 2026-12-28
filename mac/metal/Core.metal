@@ -1395,7 +1395,7 @@ inline float3 coreWorn(const CoreWornAt in, const device CoreWear &wear, float3 
             const float3 lit = bare+mix(mix(mix(dark[low].xyz,dark[low+1].xyz,part),mix(half_[low].xyz,half_[low+1].xyz,part),to_half),mix(light[low].xyz,light[low+1].xyz,part),to_light)*strand*in.glow;
             best = max(best,mix(own,full*(1.f-exp(-lit/full)),on)); // it comes near how bright it can get and never passes it
         }
-        return min(best,.97f);
+        return best*min(1.f,.97f/max(best.x,max(best.y,best.z))); // here too, or a bright strand with nothing behind it turns green
     }
     const float3 lit = own*mix(rim,float3(1.f),in.hollow); // beside a nose the light runs along no outline
     const float top = max(lit.x,max(lit.y,lit.z)), full = max(.6f,max(own.x,max(own.y,own.z)));
