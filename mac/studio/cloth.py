@@ -1,6 +1,7 @@
 """Cloth and strands: particles, lengths, wind and bodies, stepped natively."""
 import ctypes as ct
 import sys
+from copy import copy
 from functools import cache
 from pathlib import Path
 
@@ -8,6 +9,7 @@ import numpy as np
 from ashen_core import Material
 from scipy import sparse
 
+from .crew import once
 from .schema import Problem
 from .sculpt import Figure
 
@@ -92,18 +94,11 @@ def library():
 
 
 @cache
-def _native():
-    call = library().ashen_cloth
-    call.argtypes, call.restype = [ct.POINTER(_Step)], None
-    return call
-
-
-@cache
-def _touching():
-    """The same call, sharing its searches between the cores nobody has."""
-    if sys.platform != "linux": return _native()
+def _native(touch):
+    """On Linux only contact searches take extra cores."""
     from .threads import Library
-    call = Library(library()._name).ashen_cloth
+    lib = library()
+    call = (Library(lib._name) if touch and sys.platform == "linux" else lib).ashen_cloth
     call.argtypes, call.restype = [ct.POINTER(_Step)], None
     return call
 
@@ -111,8 +106,7 @@ def _touching():
 def rows(value, wide, count, name, message):
     """A fresh array the native side can read `count` whole rows of. It keeps what it had when the caller changes theirs."""
     a = np.array(value, "f4")
-    if a.size % wide or count is not None and a.size != count*wide:
-        raise Problem(name, message)
+    if a.size % wide or count is not None and a.size != count*wide: raise Problem(name, message)
     return a.reshape(-1, wide)
 
 
@@ -137,63 +131,53 @@ class Cloth:
                  damping=.6, grip=.3, gust=.35, floor=-1e9, snug=1., apart=0, skin=None, away=.003, slide=.3):
         self.p = np.array(points, "f4", order="C")
         self.v = np.zeros_like(self.p)
-        if self.p.ndim != 2 or self.p.shape[1] != 3:
-            raise Problem("cloth.points", "Give particles as N rows of x, y, z")
+        if self.p.ndim != 2 or self.p.shape[1] != 3: raise Problem("cloth.points", "Give particles as N rows of x, y, z")
         self.links = np.ascontiguousarray(links, "u4").reshape(-1, 2)
         self.faces = np.zeros((0, 3), "u4") if faces is None else np.ascontiguousarray(faces, "u4").reshape(-1, 3)
-        if max(self.links.max(initial=0), self.faces.max(initial=0)) >= len(self.p):
-            raise Problem("cloth.links", f"Links and faces count particles from 0 to {len(self.p)-1}")
+        if max(self.links.max(initial=0), self.faces.max(initial=0)) >= len(self.p): raise Problem("cloth.links", f"Links and faces count particles from 0 to {len(self.p)-1}")
         self.freedom = np.ones(len(self.p), "f4") if freedom is None else rows(freedom, 1, len(self.p), "cloth.freedom", f"Give one number for each of the {len(self.p)} particles").ravel()
         self.give = np.ascontiguousarray(np.broadcast_to(np.float32(give), len(self.links)))
         self.rest = np.linalg.norm(self.p[self.links[:, 0]]-self.p[self.links[:, 1]], axis=1).astype("f4")
-        if np.any(np.asarray(snug) != 1):
-            self.rest *= np.broadcast_to(np.float32(snug), len(self.links))
+        if np.any(np.asarray(snug) != 1): self.rest *= np.broadcast_to(np.float32(snug), len(self.links))
         self.flat, self.apart, self.away, self.slide, self.left = self.p.copy(), apart, away, slide, 0
         self.skin = np.zeros((0, 3), "u4") if skin is None else np.ascontiguousarray(skin, "u4").reshape(-1, 3)
-        self.body = None
-        if apart > 0 and not len(self.faces):
-            raise Problem("cloth.apart", "Only a sheet with faces can keep its layers apart")
-        if not all(np.isfinite(x) and x >= 0 for x in (apart, away, slide)):
-            raise Problem("cloth.apart", "apart, away and slide are numbers from 0 up")
-        if (apart > 0 or len(self.skin)) and not np.isfinite(self.p).all():
-            raise Problem("cloth.points", "Every particle needs a place")
+        if apart > 0 and not len(self.faces): raise Problem("cloth.apart", "Only a sheet with faces can keep its layers apart")
+        if not all(np.isfinite(x) and x >= 0 for x in (apart, away, slide)): raise Problem("cloth.apart", "apart, away and slide are numbers from 0 up")
+        if (apart > 0 or len(self.skin)) and not np.isfinite(self.p).all(): raise Problem("cloth.points", "Every particle needs a place")
         self.weight, self.lift, self.damping, self.grip, self.gust, self.floor = weight, lift, damping, grip, gust, floor
-        self.pins, self.bodies = self.p.copy(), None
+        self.pins, self.bodies, self.body = self.p.copy(), None, None
 
     def step(self, time, seconds, *, pins=None, bodies=None, skin=None, wind=(0, 0, 0), steps=24):
         pins = self.pins if pins is None else rows(pins, 3, len(self.p), "cloth.pins", f"Give a pin of x, y, z for each of the {len(self.p)} particles")
         bodies = rows(() if bodies is None else bodies, 8, None, "cloth.bodies", "A capsule is eight numbers: ax, ay, az, radius, bx, by, bz, radius")
         before = bodies if self.bodies is None else self.bodies
-        if len(before) < len(bodies):                              # they match by row, and one that joins has not moved
-            before = np.concatenate((before, bodies[len(before):]))
+        if len(before) < len(bodies): before = np.concatenate((before, bodies[len(before):]))      # one that joins has not moved
         at = lambda a: a.ctypes.data
         touch = None
         if self.apart > 0 or len(self.skin):
-            if not seconds > 0:
-                raise Problem("cloth.seconds", "A step that keeps cloth apart takes longer than nothing")
+            if not seconds > 0: raise Problem("cloth.seconds", "A step that keeps cloth apart takes longer than nothing")
             count = int(self.skin.max())+1 if len(self.skin) else 0
-            if count and skin is None and self.body is None:
-                raise Problem("cloth.skin", "Give the points of the skin to every step")
+            if count and skin is None and self.body is None: raise Problem("cloth.skin", "Give the points of the skin to every step")
             body = np.zeros((0, 3), "f4") if not count else self.body if skin is None else rows(skin, 3, None, "cloth.skin", "Give x, y, z for each point of the skin")
-            if len(body) < count:
-                raise Problem("cloth.skin", f"The skin has {len(body)} points, and its triangles name number {count-1}. They count from 0")
-            if self.body is not None and len(self.body) != len(body):
-                raise Problem("cloth.skin", f"The skin had {len(self.body)} points in the step before and has {len(body)} now")
-            if not np.isfinite(body).all():
-                raise Problem("cloth.skin", "Every point of the skin needs a place")
+            if len(body) < count: raise Problem("cloth.skin", f"The skin has {len(body)} points, and its triangles name number {count-1}. They count from 0")
+            if self.body is not None and len(self.body) != len(body): raise Problem("cloth.skin", f"The skin had {len(self.body)} points in the step before and has {len(body)} now")
+            if not np.isfinite(body).all(): raise Problem("cloth.skin", "Every point of the skin needs a place")
             was = body if self.body is None else self.body
             touch = _Touch(len(body), len(self.skin), at(was), at(body), at(self.skin), at(self.flat), self.apart, self.away, self.slide, 4, 0)
         s = _Step(len(self.p), len(self.links), len(self.faces), len(bodies), at(self.p), at(self.v),
                   at(self.freedom), at(self.pins), at(pins), at(self.links), at(self.rest), at(self.give),
                   at(self.faces), at(before), at(bodies), (ct.c_float*3)(*wind), self.gust, time, seconds,
                   self.weight, self.lift, self.damping, self.grip, self.floor, steps, None if touch is None else ct.addressof(touch))
-        (_native() if touch is None else _touching())(ct.byref(s))
-        if touch is not None:
-            self.body, self.left = body, touch.left
+        _native(touch is not None)(ct.byref(s))
+        if touch is not None: self.body, self.left = body, touch.left
         self.pins, self.bodies = pins, bodies
-        if not np.isfinite(self.p).all():
-            raise ValueError("The cloth came apart. Use more steps or a gentler wind")
+        if not np.isfinite(self.p).all(): raise ValueError("The cloth came apart. Use more steps or a gentler wind")
         return self.p
+
+    def moving(self):
+        """Only positions and speeds are written in place by a step."""
+        c = copy(self); c.p, c.v = self.p.copy(), self.v.copy()
+        return c
 
     def record(self, seconds, *, wind=(0, 0, 0), pins=None, bodies=None, skin=None, rate=60, steps=24, settle=1.):
         """Run the whole motion once and return a function of time.
@@ -203,25 +187,29 @@ class Cloth:
         uses evenly spaced intervals at least as frequent as `rate`, including
         the exact end time. Poses outside the recording hold the nearest end.
         """
-        at = lambda value, t: value(t) if callable(value) else value
-        if seconds < 0 or rate <= 0 or settle < 0:
-            raise ValueError("Cloth needs a positive rate and nonnegative duration and settle time")
-        # Fit whole, evenly spaced steps to the requested duration so
-        # short takes have an endpoint and callbacks never run past it.
-        intervals = int(np.ceil(seconds*rate))
-        playback = intervals / seconds if seconds else rate
-        first = round(settle*rate)
-        frames = np.empty((intervals+3, len(self.p), 3), "f4")
-        if not first:
-            frames[0] = self.p
-        for i in range(-first, intervals+1):
-            hz = playback if i > 0 else rate
-            t = seconds if i == intervals else max(i, 0)/hz
-            p = self.step(i/hz, 1/hz, pins=at(pins, t), bodies=at(bodies, t), skin=at(skin, t), wind=at(wind, t), steps=steps)
-            if i >= -1:
-                frames[i+1] = p
-        frames[-1] = frames[-2]  # Hold the last pose for the final cubic segment.
+        if seconds < 0 or rate <= 0 or settle < 0: raise ValueError("Cloth needs a positive rate and nonnegative duration and settle time")
+        intervals, first = int(np.ceil(seconds*rate)), round(settle*rate)
+        playback = intervals/seconds if seconds else rate
+        fixed, changes, run = {}, {}, self.moving()
+        for k, v in dict(pins=pins, bodies=bodies, skin=skin, wind=wind).items(): (changes if callable(v) else fixed)[k] = v
+        poses = [] if first else [run.p[None]]
+        for n in range(-first, intervals+1, 30):          # whoever draws the film solves each stretch once, for all
+            motion = []
+            for i in range(n, min(n+30, intervals+1)):
+                hz = playback if i > 0 else rate
+                t = seconds if i == intervals else max(i, 0)/hz
+                motion.append((i/hz, 1/hz, {k: None if (a := f(t)) is None else np.array(a, "f4") for k, f in changes.items()}))      # a shot can write into the same array again
+            some, run = once(solved, run, steps, fixed, motion)
+            poses.append(some[max(-1-n, 0):])
+        frames = np.concatenate((*poses, poses[-1][-1:]))  # Hold the last pose for the final cubic segment.
+        self.__dict__.update(run.moving().__dict__)
         return lambda t: between(frames, intervals+1 if t >= seconds else t*playback+1)
+
+
+def solved(cloth, steps, fixed, motion):
+    """Every pose of one stretch, and the cloth as it leaves off."""
+    c = cloth.moving()
+    return np.stack([c.step(time, dt, steps=steps, **fixed, **changes).copy() for time, dt, changes in motion]), c
 
 
 def between(frames, x):
