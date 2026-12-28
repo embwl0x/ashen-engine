@@ -658,7 +658,7 @@ struct CoreRenderer {
     // Whether the depth of a surface goes first, which it does for all that is solid. If the shot can let light through
     // anything, its whole code says which pixels are dropped, and only living surfaces are worth running that twice.
     // What wears pictures may be thin cloth, which covers only some of the samples.
-    bool depthFirst(int kind) const { return !(kind & dressed) && (alive(kind) || (!veiled && !(kind & (shining | smoky | porous | veil)))); }
+    bool depthFirst(int kind) const { return !(kind & (dressed | shining | smoky)) && (alive(kind) || (!veiled && !(kind & (porous | veil)))); }
     // Snow and waves move a surface, so its depth has to know of the weather too.
     int depthKind(const Run &run, int add) const { return (added & nature) | (veiled ? run.kind | (add & porous) : anyTag + alive(run.kind)*living + (run.kind & (add & porous ? holed | city : holed)) + (add & porous)) | (daylight && !(add & porous) ? day : 0); }
 
