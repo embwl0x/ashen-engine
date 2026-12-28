@@ -546,7 +546,7 @@ def drawn(film, pieces, progress, came=lambda: None, waits=None):
 
             def picture():
                 pixels, files = next(frames)
-                shown()
+                if n == len(pieces)-1: shown()    # a later shot may take far more than the first
                 sources.update(agreed((sources, files)))
                 came()
                 return pixels

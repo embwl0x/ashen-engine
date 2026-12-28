@@ -365,7 +365,7 @@ class Foreman(threading.Thread):
         except Exception as problem:
             self.wrong = problem
         finally:
-            while self.crew: self.part(self.crew[-1], warm=not self.failures and not self.crew[-1].owes)
+            while self.crew: self.part(self.crew[-1], warm=not self.failures and not self.crew[-1].owes and spare() >= 0)
             if self.packed: os.close(self.packed)
         if (wrong := self.wrong) and not self.failures and select.select([], [2], [], 1)[1]:           # nothing is said where nobody reads
             said = f"The rest is done in one process. {type(wrong).__name__}: {wrong}"
@@ -412,16 +412,17 @@ class Foreman(threading.Thread):
             worth = False
         worth = worth and all(h.owes or h.lends or monotonic()-h.taken < start(h.kind) for h in self.crew)
         if self.going or self.went and self.full() is not False: worth = False       # first see how the chip does without the one that went
-        if not worth and (not n or monotonic()-self.looked < .1): return
+        if not worth and (not (n or idle) or monotonic()-self.looked < .1): return
         self.looked = monotonic()
         if monotonic() < self.recheck: return
-        if (idle or n and self.crew[-1].seat is not None) and spare() < 0:         # rather one less than a machine that swaps
+        last = next((h for h in reversed(self.crew) if h.seat is not None), None)                 # not the one that draws for whoever asked
+        if (idle or last) and spare() < 0:                       # rather one less than a machine that swaps
             self.recheck = monotonic()+max(1., self.job.pace())
             if not self.short: self.short = True                 # everybody lets go of what he keeps first
             elif idle: idle.pop().end()
             else:
-                self.size = max(self.size, weight(self.crew[-1].process.pid))
-                self.part(self.crew[-1])
+                self.size = max(self.size, weight(last.process.pid))
+                self.part(last)
             return
         self.short = False
         size = self.size or weight()

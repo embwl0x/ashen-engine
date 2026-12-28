@@ -97,11 +97,14 @@ def owed(promised):
     return sum(max(0, most-weight(process)) for process, most in promised if most)
 
 
-def weight(process=None):
-    """What a process of this user holds, on the chip too. This one, if none is named, and nothing for 0, which is one to come."""
+def weight(process=None, own=False):
+    """What a process of this user holds, on the chip too. This one, if none is named, and nothing for 0, which is one to come.
+    Linux counts what several share for each of them. `own` is without that, and so what is free once it has gone."""
     if process is None: process = os.getpid()
     if sys.platform != "darwin":
-        with suppress(OSError): return int(Path(f"/proc/{process}/statm").read_text().split()[1])*mmap.PAGESIZE
+        with suppress(OSError):
+            held, shared = map(int, Path(f"/proc/{process}/statm").read_text().split()[1:3])
+            return (held-shared if own else held)*mmap.PAGESIZE
         return 0
     out = (ct.c_uint64*64)()
     ct.CDLL(None).proc_pid_rusage(process, 0, out)
@@ -197,7 +200,7 @@ def room():
     with open(os.open(lies("door", 0), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600), "rb") as door:
         fcntl.flock(door, fcntl.LOCK_EX)
         first = not any(True for _ in told("film"))
-        if not first and spare()+sum(weight(process) for process, _ in told("core")) < FILM: return
+        if not first and spare()+sum(weight(process, own=True) for process, _ in told("core")) < FILM: return
         file = next((file for k in range(99) if (file := taken(k, "film")) is not None), None)
         if file is None: raise OSError("No place for a film")
         try: promise(file, os.getpid(), weight()+FILM)
