@@ -716,7 +716,7 @@ class Sculpture:
             if face: R, T = self.bones.faced(R, T, faces.performed(face, t, self.bones.limbs))
             bones = self.bones.told(t, R, T, late, self.bones.breath(t, life), air, life); parts = {}
             for n, f in {**self.meshes, **(self.shapes.formed(shapes) if shapes else {})}.items():
-                mine = bones.copy() if n in self.over else bones; mine[:, 17, 2] = self.over.get(n, 0); parts[n] = Bent(f, None, mine, (f.positions[f.pick], f.some[1]) if isinstance(f, shapes_.Formed) else f.some)
+                mine = bones.copy() if n in self.over else bones; mine[:, 17, 2] = self.over.get(n, 0); parts[n] = Bent(f, None, mine, (f.few(f.some[0], f.pick), f.some[1]) if isinstance(f, shapes_.Formed) else f.some)
             places = self.bones.places(R, T)
             if eyes := [f.positions for n, f in parts.items() if "eye" in self.doc["parts"].get(n, {})]: places = {**places, "eyes": np.concatenate(eyes).mean(0)}
             self.last = key, (parts, places)

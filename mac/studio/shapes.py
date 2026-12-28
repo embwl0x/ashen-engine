@@ -84,36 +84,66 @@ def change(p, normals, look, corners, move, moves, above, hair=False, tints=(), 
 
 
 class Formed(Skin):
-    """A part while shapes change it. `base` is the part as it was made, which its pores and its openness go by."""
+    """A part while shapes change it. `base` is the part as it was made, which its pores and its openness go by. Most poses of a
+    film are only measured, so its points, normals and colours are worked out when something asks for them."""
 
     def __init__(self, base, changes):
-        """`changes` are (points, steps in metres, normals, colours), already times their amounts."""
-        self.__dict__.update({k: v for k, v in base.__dict__.items() if k not in ("made", "open")}); self.base, self.changes = base, changes; p, n, s = base.positions.copy(), base.normals.copy(), base.surface
-        if any(c.any() for *_, c in changes): s = s.copy()
-        for at, step, turn, colour in changes:
-            p[at] += step; n[at] += turn
-            if s is not base.surface: s[at, :3] += colour
-        some = np.unique(np.concatenate([q[0] for q in changes])) if changes else np.zeros(0, int); n[some] /= np.maximum(np.linalg.norm(n[some], axis=1, keepdims=True), 1e-9)
-        if s is not base.surface: s[some, :3] = np.clip(s[some, :3], 0, 1)
-        for a in (p, n, s): a.setflags(write=False)
-        self.positions, self.normals, self.surface, self.still = p, n, s, getattr(base, "still", base.positions); self.ends = p.min(0), p.max(0)
+        """`changes` are (how much, points, steps in metres, normals, colours or None)."""
+        self.__dict__.update({k: v for k, v in base.__dict__.items() if k not in ("made", "open", "positions", "normals", "surface", "ends", "still", "base", "changes", "levels")}); self.base, self.changes, self.levels = base, changes, {}
+
+    def kept(self, key, make):
+        """What stays the same from pose to pose. The places of a shape are the same arrays each time, and they are held here with it."""
+        all_ = self.base.__dict__.setdefault("fits", {}); key = *key, *(id(q[1]) for q in self.changes)
+        if key not in all_: all_[key] = [q[1] for q in self.changes], make()
+        return all_[key][1]
+
+    def added(self, a, k):
+        """An array of the base with one of the changes on top."""
+        for much, at, *rest in self.changes:
+            if rest[k] is not None: a[at] += rest[k]*np.float32(much)
+        return a
+
+    def __getattr__(self, k):
+        if k not in ("positions", "normals", "surface", "ends", "still") or "changes" not in self.__dict__: return super().__getattr__(k)
+        if k == "still": v = getattr(self.base, "still", self.base.positions)
+        elif k == "ends": v = self.positions.min(0), self.positions.max(0)
+        elif k == "positions": v = self.added(self.base.positions.copy(), 0)
+        elif k == "surface" and all(q[4] is None for q in self.changes): v = self.base.surface
+        else:
+            v = getattr(self.base, k).copy(); self.added(v[:, :3], 1 if k == "normals" else 2); some = self.changes[0][1] if len(self.changes) == 1 else self.kept(("some",), lambda: np.unique(np.concatenate([q[1] for q in self.changes])))
+            if k == "normals": n = v[some]; v[some] = n/np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+            else: v[some, :3] = np.clip(v[some, :3], 0, 1)
+        if k != "ends": v.setflags(write=False)
+        self.__dict__[k] = v; return v
+
+    def few(self, p, pick):
+        """Where a few of its points are, from where they were."""
+        p = p.copy()
+        for (much, at, step, *_), (k, i) in zip(self.changes, self.kept(("few", id(pick)), lambda: [shared(pick, q[1]) for q in self.changes])): p[k] += step[i]*np.float32(much)
+        return p
 
     def seen(self, dot):
         b = self.base.seen(dot) if isinstance(self.base, Skin) else self.base
         if b is self.base: return self
         if not hasattr(b, "bind") and "tie" in self.__dict__: b.bind = self.tie(b.own)
-        kept = self.base.__dict__.setdefault("fits", {}); picked = []
-        for q in self.changes:
-            key = id(b), q[0].ctypes.data                                # the places of a shape stay the same arrays from pose to pose
-            if key not in kept: i = np.minimum(np.searchsorted(q[0], b.own), len(q[0])-1); k = np.flatnonzero(q[0][i] == b.own); kept[key] = q[0], k, i[k]
-            _, k, i = kept[key]; picked.append((k, *(a[i] for a in q[1:])))
-        return Formed(b, picked)
+        if id(b) not in self.levels:
+            def fewer():
+                out = []
+                for _, at, *rest in self.changes: k, i = shared(b.own, at); step, turn, ink = (None if a is None else a[i] for a in rest); out.append((k, step, turn, ink if ink is not None and ink.any() else None))
+                return out
+            self.levels[id(b)] = Formed(b, [(q[0], *a) for q, a in zip(self.changes, self.kept(("seen", id(b)), fewer))])
+        return self.levels[id(b)]
+
+
+def shared(these, at):
+    """Which of these points are among `at`, and where there."""
+    i = np.minimum(np.searchsorted(at, these), len(at)-1); k = np.flatnonzero(at[i] == these); return k, i[k]
 
 
 class Shapes:
     """The shapes of one sculpture. Each is worked out when it is first asked for."""
 
-    def __init__(self, sculpture): self.of, self.known = sculpture, {}
+    def __init__(self, sculpture): self.of, self.known, self.last = sculpture, {}, (None, None)
 
     def named(self, name):
         own = self.of.doc.get("shapes") or {}
@@ -136,16 +166,18 @@ class Shapes:
             raw = f.raw.astype(float); hair = f.alive == 11 if hasattr(f, "alive") else False; above = upper(mouths[0], made.made[n][0]) if mouths else np.full(len(raw), .5)
             at, *rest = change(raw, f.normals, f.surface, f.corners, move if move else None, moves, above, hair, tints, not p.get("grow"))
             if p.get("whole") and len(at): a = raw.mean(0); step = rest[0].sum(0)/len(raw); at, rest = np.arange(len(raw)), [np.tile(step, (len(raw), 1)).astype("f4"), np.zeros((len(raw), 3), "f4"), np.zeros((len(raw), 3), "f4")]      # a hard thing goes along in one piece
-            if len(at): out[n] = at, rest[0]*np.float32(.01), *rest[1:]
+            if len(at): out[n] = at, rest[0]*np.float32(.01), rest[1], rest[2] if rest[2].any() else None
         return out
 
     def formed(self, amounts):
-        """The parts that change, for amounts by name."""
+        """The parts that change, for amounts by name. Those of a held smile are the same ones from pose to pose."""
+        key = tuple(amounts.items()); last = self.last
+        if last[0] == key: return last[1]
         todo = {}
         for name, much in amounts.items():
-            for n, (at, *rest) in self.named(name).items():
-                if much: todo.setdefault(n, []).append((at, *(a*np.float32(much) for a in rest)))
-        return {n: Formed(self.of.meshes[n], q) for n, q in todo.items()}
+            for n, change in self.named(name).items():
+                if much: todo.setdefault(n, []).append((much, *change))
+        made = {n: Formed(self.of.meshes[n], q) for n, q in todo.items()}; self.last = key, made; return made
 
 
 def check(q, home=None):
