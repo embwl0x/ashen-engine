@@ -30,7 +30,7 @@ from .figures import font
 from .moves import listed
 from .once import reads
 from .pictures import opened
-from .schema import Problem
+from .schema import MADE, Problem, validate
 from .threads import batches, together
 from . import face as features, head
 from .sculpt import Figure, indices, rotate
@@ -43,7 +43,7 @@ READY = {"body": human.body, "suit": human.suit, "shirt": human.shirt, "tank": h
 GROWN = ("hair", "brows", "lashes", "beard", "fur")
 CODE, FIT = (hashlib.sha1(b"".join(Path(q).read_bytes() for q in made)).hexdigest() for made in ((__file__, features.__file__, head.__file__, *(m.__file__ for m in (bones_, clay_, faces, human, rig, strands)), ROOT/"mac/metal/Clay.cpp"), (match_.__file__,)))      # what is kept is made again when any of these says something else
 PROBE = np.stack(np.meshgrid(np.linspace(-40, 40, 9), np.linspace(-20, 20, 7), np.linspace(0, 190, 24), indexing="ij"), -1).reshape(-1, 3)      # where a change of shape is looked at to know it again
-PLAIN = {"look", "color", "from", "worn", "slack", "stiff", "gap", "grow", "on", "length", "part", "wave", "sweep", "volume", "count", "lie", "width", "vane", "spread", "curl", "bun", "ponytail", "locks", "guides", "loose", "drawn", "streaks",
+PLAIN = {"look", "made", "color", "from", "worn", "slack", "stiff", "gap", "grow", "on", "length", "part", "wave", "sweep", "volume", "count", "lie", "width", "vane", "spread", "curl", "bun", "ponytail", "locks", "guides", "loose", "drawn", "streaks",
          "eye", "lids", "size", "iris", "gaze", "pupil", "mirror", "roughness", "metalness", "grain", "finest", "coarse", "whole"}
 FEATURES = {"mouth", "lips", "curve", "teeth", "blink", "brow"}      # settings of what a face moves. Strokes may still go by these names
 SKINS = (*LOOKS, "matte", "metal", "gloss")
@@ -57,7 +57,7 @@ BLANK = {"parts": {"body": {"look": "matte", "color": "#b8a48c", "middle": {"add
 WORDS = {"verbs": "add, cut and keep shape it; swell, crease and rough work its surface, rough with grain size and kind smooth, fine, folds or plates (scales, cobbles); paint colours it; hollow leaves a wall of so many cm; turned spins an outline and rail draws one along a path; open and hold are for a worn part",
          "shapes": "ball at size turn | limb path [[x,y,z,radius],...] | block at size round | loft rows [[z, half width, front y, back y],...] | plate outline thick | web paths thick sag, a skin stretched over two or more lines | plane at away | wrap of out",
          "options": "soft blends, edge makes the line where two shapes meet a bevel, round, seam or bead soft cm wide, repeat {count, step, turn} makes rows, rings and spirals, mirror repeats it on the other side, on front/back/left/right/top/bottom draws points as [across, up] and finds the surface, width and strength fade it, color and look change it",
-         "parts": "look is "+", ".join(SKINS)+". eye [x,y,z] sets eyes with their own lids (lids from 0 bare to 1 shut, iris is its size, gaze [right, up] in degrees), grow fur, hair or beard covers a part, worn [part] hangs cloth on it",
+         "parts": "look is "+", ".join(SKINS)+". made instead is any material of a scene, such as rust or {\"like\": \"oak\", \"wish\": \"old\"}, for a part or one stroke. eye [x,y,z] sets eyes with their own lids (lids from 0 bare to 1 shut, iris is its size, gaze [right, up] in degrees), grow fur, hair or beard covers a part, worn [part] hangs cloth on it",
          "match": "match {name: {picture: file, box: [left, top, right, bottom], points: {place: [x, y]}, edges: [[[x, y], ...]], paint: true}} shapes it until every named place lies where the picture has it, over several pictures at once, then takes their colours. A picture named body shows the whole figure: mark its joints, name the limb of each edge, and it takes the pose, proportions, flesh and colours from there. More views of the same stance get \"same\": \"body\" and \"from\": right, back, left or degrees. spots {name: [x, y, z]} names places of your own, and whole: true keeps a hard part such as glasses from bending",
          "shift": "shift {place: [x, y, z]} sends named places of the face, or spots of your own, that many centimetres from where they are, and all between them follows smoothly on both sides. The best way to change a face: {\"chin\": [0, -0.3, 0.2], \"left eye outer\": [0.3, 0, 0.1]}",
          "shapes": "shapes {smile: {shift, push, tint}} are other forms it can take, measured from this one. A scene blends them with \"shapes\": {\"smile\": 0.8} on the object, or with a track",
@@ -200,6 +200,14 @@ def has(part, k):
     return k in part and not isinstance(part[k], dict)
 
 
+def dressed(those):
+    """Whatever is made of something: parts and strokes, however deep in groups."""
+    for s in those:
+        if not isinstance(s, dict): continue
+        if "made" in s: yield s
+        yield from dressed([v for k, v in s.items() if k != "made"]); yield from dressed(s["strokes"] if isinstance(s.get("strokes"), list) else ())
+
+
 def strokes(part): return {k: v for k, v in part.items() if isinstance(v, dict) and k not in PLAIN}
 
 
@@ -257,7 +265,7 @@ def expand(doc):
     for n, p in parts.items():
         odd = [k for k, v in p.items() if k not in PLAIN and k not in FEATURES and not isinstance(v, dict)]
         if odd: raise Problem(f"set.{n}.{odd[0]}", "A stroke is an object such as {\"add\": \"ball\", \"at\": [0,0,10], \"size\": 4}. Settings of a part are "+", ".join(sorted(PLAIN | FEATURES)))
-        taken = [k for k in p if k in PLAIN and isinstance(p[k], dict)]
+        taken = [k for k in p if k in PLAIN and k != "made" and isinstance(p[k], dict)]
         if taken: raise Problem(f"set.{n}.{taken[0]}", f"{taken[0]} is a setting of the part. Give that stroke another name")
         if p.get("from") and p["from"] not in READY: raise Problem(f"set.{n}.from", "Choose "+", ".join(READY))
         if "grow" in p and p["grow"] not in GROWN: raise Problem(f"set.{n}.grow", "Choose "+", ".join(GROWN))
@@ -637,6 +645,7 @@ class Sculpture:
     """Finished meshes in metres, standing on the floor."""
 
     def __init__(self, doc, made, key="", known=()):
+        made = {n: clay_.seamed(q) for n, q in made.items()}
         self.doc, self.made, self.known, m = doc, made, known, human.settled({**human.MEASURES, **doc.get("measures", {})}); shape, self.views, self.misses = matched(doc, made, m); self.shape = shape; made = tinted(doc, made, shape, self.views, known) if shape else made; self.push = match_.Mover(shape, sent(doc, made, m, shape, self.views), pushes(doc))      # bones are tied to the shape as it was before the pushes
         bones, stance, palms = boned(doc)
         if self.push:
@@ -665,6 +674,7 @@ class Sculpture:
                 q = (q[0], q[1].astype("f4"), *q[2:]); keep(kept, dict(p=q[0], n=q[1])); return q
             made = {n: final(n, q) for n, q in made.items()}
         ends = {n: (q[0].min(0), q[0].max(0)) for n, q in made.items()}; low, high = min(float(a[2]) for a, _ in ends.values()), max(float(b[2]) for _, b in ends.values()); self.low, self.height = low, (high-low)*.01; lift = np.array([0, 0, 0 if doc.get("floats") else -low], "f4")
+        for s in dressed(doc["parts"].values()): clay_.known(s["made"])      # what is read back brings numbers whose words are here
         self.meshes = {n: Skin(p, q, s, i, cut, lift, bool(doc["parts"].get(n, {}).get("grow")), ends[n]) for n, (p, q, s, i, cut) in made.items()}; self.box = np.array([np.min([f.ends[0] for f in self.meshes.values()], 0), np.max([f.ends[1] for f in self.meshes.values()], 0)])*100-lift
         self.triangles = sum(len(f.corners)//3 for f in self.meshes.values()); self.main = max((n for n in made if not doc["parts"].get(n, {}).get("grow")), key=lambda n: float(np.prod(ends[n][1]-ends[n][0])))
         self.lift, self.bones, self.last = float(lift[2]), None, (None, None)
@@ -966,7 +976,7 @@ def merge(doc, change):
     doc = json.loads(json.dumps(doc)); touched = []
     for n, q in change.items():
         if n == "who" and person(doc):
-            from .schema import validate, ROW
+            from .schema import ROW
             from .cast import resolved
             from .cast.people import person as row
             validate(q,ROW,"set.who")
@@ -1032,8 +1042,12 @@ def merge(doc, change):
         looks = [q, *(s for s in q.values() if isinstance(s, dict))]
         for s in looks:                                                  # and of every stroke, however deep in groups
             looks += [k for k in s.get("strokes") or () if isinstance(k, dict)] if isinstance(s.get("strokes"), list) else []
+            if s.get("made") is not None: validate(s["made"], MADE, f"set.{n}.made")
             if s.get("look") is not None and s["look"] not in SKINS: raise Problem(f"set.{n}.look", f"look is {', '.join(SKINS)}, not {json.dumps(s['look'])}. Nothing sculpted is see-through: set glass in the scene as an object of its own, with a material that has transmission")
         part = doc["parts"].setdefault(n, {})
+        for old, new in ((part, q), *((part[k], v) for k, v in q.items() if k != "made" and isinstance(v, dict) and isinstance(part.get(k), dict))):      # what it is made of and its look take each other's place
+            for a, b in (("look", "made"), ("made", "look")):
+                if new.get(a) is not None and b not in new: old.pop(b, None)
         for k, v in q.items():
             if v is None: part.pop(k, None)
             elif isinstance(v, dict) and k not in PLAIN: part[k] = {a: b for a, b in {**(part.get(k) or {}), **v}.items() if b is not None}; touched.append((n, k))

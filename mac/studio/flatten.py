@@ -104,19 +104,34 @@ def _mean_finish(d):
 
 def _plant(surface):
     """Leaves carry blade coordinates, stems and painted branches carry recipe numbers."""
-    from .matter import recipes
     out = np.array(surface, "f4")
     kind = out[:, 5]
     stem = kind >= 32
     painted = (kind == .5) & (out[:, 4] >= 32)
     code = np.where(stem, kind, np.where(painted, out[:, 4], 0))
     out[:, 3:] = .57, 0, 0
-    for number in np.unique(code[stem | painted]):
+    return _dyed(out, code, stem | painted)
+
+
+def _dyed(out, code, some):
+    """Give the places a recipe number covers the mean colour and finish of that recipe."""
+    from .matter import recipes
+    for number in np.unique(code[some]):
         tint, rough, metal = _mean_finish(recipes[round(number)-32][0])
         use = code == number
         out[use, :3] *= tint
         out[use, 3:5] = rough, metal
     return out
+
+
+def inked(mesh):
+    """Colours and finish of a mesh. What parts and strokes of a sculpture are made of is there in its mean colour."""
+    if not getattr(getattr(mesh, "rest", mesh), "mixed", False):
+        return mesh.surface
+    out = np.array(mesh.surface, "f4")
+    code = out[:, 5].copy()
+    out[code >= 32, 5] = 0
+    return _dyed(out, code, code >= 32)
 
 
 def plain_finish(mat):
@@ -359,7 +374,7 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
         code = getattr(item.material, "matter", 0) if matter else 0
         rest = getattr(mesh,"still",getattr(mesh,"flat",mesh.positions))      # what is painted on a sculpture moves along with it
         if hasattr(mesh, "surface") and not code:
-            surface = np.asarray(mesh.surface, "f4")
+            surface = np.asarray(inked(mesh), "f4")
             if optics:
                 selected = surface[pick]
             elif hasattr(mesh, "rule"):

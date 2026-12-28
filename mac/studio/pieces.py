@@ -181,6 +181,7 @@ def fragment(one, matrix, tri):
         mesh.surface = np.ascontiguousarray(v[:,6:12],"f4")
         if hasattr(one.mesh,"course"):
             mesh.alive = one.mesh.alive
+        mesh.mixed = getattr(getattr(one.mesh,"rest",one.mesh),"mixed",False)
         mesh.surface.flags.writeable = False
         if v.shape[1]==13:
             mesh.tint = v[:,12].astype("f4")

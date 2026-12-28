@@ -770,10 +770,14 @@ fragment float2 coreSlope(CoreSlanted p [[stage_in]]) {
 }
 
 // The share of everything around that a surface mirrors, over the whole lobe.
-inline float3 coreMirrored(float3 face, float rough, float nv) {
+// Light that meets two or more grains of a rough metal takes a little of its colour each time, and is not lost. `lost` is
+// what the first meeting does not send out. Whatever is no metal has a body that takes it up already.
+inline float3 coreAgain(float3 face, float metal, float lost) { return 1.f+face*(metal*lost/(1.f-lost)); }
+
+inline float3 coreMirrored(float3 face, float rough, float nv, float metal=0.f) {
     float4 r = rough*float4(-1.f,-.0275f,-.572f,.022f)+float4(1.f,.0425f,1.04f,-.04f);
     float a = min(r.x*r.x,exp2(-9.28f*nv))*r.x+r.y;
-    return face*(-1.04f*a+r.z)+(1.04f*a+r.w);
+    return (face*(-1.04f*a+r.z)+(1.04f*a+r.w))*coreAgain(face,metal,.55f*rough);
 }
 
 inline float4 skyRow(constant CoreView &view, int i) {
@@ -1095,12 +1099,13 @@ inline CoreLook coreStruck(const device CoreObject &o, uint triangle, float2 at,
 #endif
 
 // How a real surface shines: the light one lobe sends to the eye, for light of strength one.
-inline float3 coreGloss(float3 n, float3 v, float3 l, float wide, float3 face) {
+inline float3 coreGloss(float3 n, float3 v, float3 l, float wide, float3 face, float metal=0.f) {
     float3 h = normalize(l+v);
     float nl = saturate(dot(n,l)), nv = max(abs(dot(n,v)),.002f), nh = saturate(dot(n,h));
     float d = nh*nh*(wide-1.f)+1.f;
     float seen = .5f/max(1e-5f,nl*sqrt(nv*nv*(1.f-wide)+wide)+nv*sqrt(nl*nl*(1.f-wide)+wide));
-    return (face+(1.f-face)*pow(1.f-saturate(dot(v,h)),5.f))*(wide/max(1e-9f,d*d)*seen*nl);
+    return (face+(1.f-face)*pow(1.f-saturate(dot(v,h)),5.f))*(wide/max(1e-9f,d*d)*seen*nl)
+          *coreAgain(face,metal,.69f*smoothstep(0.f,1.f,sqrt(wide))*1.25f*nv/(nv+.25f));
 }
 
 #if ASHEN_PAINT && ASHEN_VEIL
@@ -1460,7 +1465,10 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
     float3 soil = o.surface ? float3(o.surface[2*i+1]) : float3(0);
     float damp = soil.z <= -32.f && soil.y<5.f ? soil.x : 0.f;
     float4 deposit = soil.z <= -32.f ? float4(albedo,soil.y) : float4(0);
-    albedo = o.albedo.xyz*(1.f-.59f*damp);
+    // 32 says that each place of a sculpture brings its own recipe, or none.
+    const bool mixed = o.finish.z < 32.5f;
+    const int recipe = mixed ? int(max(0.f,soil.z)) : int(o.finish.z);
+    if (!mixed) albedo = o.albedo.xyz*(1.f-.59f*damp);
     if (deposit.w>=5.f) {
         albedo.x = soil.x;
         float surge = saturate(-33.f-soil.z);
@@ -1490,7 +1498,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
 #endif
         normal = normalize(mix(normal,coreNormal(end,i),s));
 #if ASHEN_MATTER
-        albedo = mix(albedo,end.albedo.xyz,s);
+        if (!mixed) albedo = mix(albedo,end.albedo.xyz,s);
 #else
         albedo = mix(albedo,coreAlbedo(end,i),s);
 #endif
@@ -1559,7 +1567,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
             facade,
             (masonry&31)==16 || ((masonry>>7)&31)==31 ? .77f : 0.f,
 #elif ASHEN_MATTER
-            float3(o.finish.x-.34f*damp,o.finish.y,0.f), o.turn[0].w,
+            mixed ? (recipe < 32 ? coreFinish(o,i) : float3(soil.xy,0.f)) : float3(o.finish.x-.34f*damp,o.finish.y,0.f), o.turn[0].w,
 #else
 #if ASHEN_GROW
             // A stem carries its bark's address here. Rays read the short form: with both, Apple's compiler gives up.
@@ -1579,7 +1587,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
             data
 #endif
 #if ASHEN_MATTER
-            , metres, length(cross(float3(o.points[i]),float3(o.normals[i]))), deposit, max(0.f,-32.f-soil.z), int(o.finish.z)
+            , metres, length(cross(float3(o.points[i]),float3(o.normals[i]))), deposit, max(0.f,-32.f-soil.z), recipe
 #endif
 #if ASHEN_PAINT
             , float3(o.wrap[i]).xy, coreInk(o,i), id
@@ -2376,7 +2384,7 @@ inline float3 hitLight(CoreMet hit, CoreHit surface, float3 wp, float3 normal, f
         surface.albedo *= look.color;
         shine = look.glow;
         // Metal seen in metal shows the sky again.
-        shine += coreMirrored(mix(float3(.04f),surface.albedo,look.metal),look.rough,saturate(-dot(normal,dir)))
+        shine += coreMirrored(mix(float3(.04f),surface.albedo,look.metal),look.rough,saturate(-dot(normal,dir)),look.metal)
                  *coreAround(reflect(dir,normal),look.rough,view)*look.crease;
         surface.albedo *= 1.f-look.metal;
         metallic = 0.f;
@@ -2490,7 +2498,7 @@ SHARED_TRACE CoreTrace traceFull(float3 from, float3 dir, CoreWorld sceneAS,
             const float rough = coreWater(finish.x) ? 0.f : finish.x, sharp = (1.f-smoothstep(.2f,.45f,rough))*(ASHEN_TRACE ? keen : 1.f);
             const float3 around = coreAround(reflect(dir,normal),rough,view);
             const float3 under = plain*(1.f-.82f*finish.y)+surface.albedo*o.turn[1].w;
-            const float3 metal = finish.y*coreMirrored(mix(float3(.04f),surface.albedo,finish.y),finish.x,nv);
+            const float3 metal = finish.y*coreMirrored(mix(float3(.04f),surface.albedo,finish.y),finish.x,nv,finish.y);
 #if ASHEN_TRACE
             const float over = coreCoat(max(o.turn[0].w,finish.y*(.18f+.78f*(1.f-finish.x)*(1.f-finish.x))),nv);
             const float3 gain = over*mix(float3(1.f),surface.albedo,finish.y)+(1.f-over)*metal;
@@ -2547,12 +2555,12 @@ SHARED_TRACE CoreTrace traceFull(float3 from, float3 dir, CoreWorld sceneAS,
         } else {
             // Metal has no colour of its own but what it mirrors, in a mirror as well.
             const float metal = finish.y, sharp = mirrors < 2 ? (1.f-smoothstep(.2f,.45f,finish.x))*keen : 0.f;
-            const float3 face = mix(float3(.04f),surface.albedo,metal), mirrored = metal*coreMirrored(face,finish.x,nv);
+            const float3 face = mix(float3(.04f),surface.albedo,metal), mirrored = metal*coreMirrored(face,finish.x,nv,metal);
             // One ray, sent somewhere within the blur of the metal. The samples of the exposure add up to the rest.
             const float u = .96f*dice, high = sqrt((1.f-u)/(1.f+(pow(finish.x,4.f)-1.f)*u)), low = sqrt(max(0.f,1.f-high*high)), a = 6.2831853f*fract(dice*37.f+.618f*float(mirrors));
             const float3 side = brushAxis(n), tilted = n*high+low*(cos(a)*side+sin(a)*cross(n,side)), sent = reflect(dir,tilted);
             const float3 away = dot(sent,n) > 0.f ? sent : reflect(dir,n);
-            sum += share*((1.f-metal)*plain+surface.albedo*o.turn[1].w+metal*keen*sunny*coreGloss(n,-dir,source.direction,wide,face)
+            sum += share*((1.f-metal)*plain+surface.albedo*o.turn[1].w+metal*keen*sunny*coreGloss(n,-dir,source.direction,wide,face,metal)
                           +mirrored*(1.f-sharp)*coreAround(reflect(dir,n),finish.x,view));
             share *= mirrored*sharp;
             from = wp+n*max(.0009f,length(wp)*.00001f);
@@ -3909,11 +3917,17 @@ inline Grain printPiece(PIECES, float4 spec, float2 uv, float px, bool whole) {
         ink += w[i]*(PIECE(at,j*2,lod)-.5f);
         grain += w[i]*g;
     }
-    float y = float(HEIGHT-19*(j+1))+.5f+lod;
-    float4 x = clamp(ink*63.f+32.f,.5f,63.5f);
-    ink = float4(CURVE(x.x,y).x,CURVE(x.y,y).y,CURVE(x.z,y).z,CURVE(x.w,y).w);
-    grain.x = CURVE(clamp(grain.x*63.f+32.f,.5f,63.5f),y+9.f).x;
     return Grain{ink,grain,turned};
+}
+// What was printed gets its contrast from the curves of its piece, after all that is laid over one another.
+inline Grain curved(PIECES, Grain g, float4 spec, float px) {
+    float y = float(HEIGHT-19*(int(spec.x)+1))+.5f+clamp(log2(max(.001f,px*256.f)),0.f,8.f);
+    float4 x = clamp(g.ink*63.f+32.f,.5f,63.5f);
+    Grain made;
+    made.ink = float4(CURVE(x.x,y).x,CURVE(x.y,y).y,CURVE(x.z,y).z,CURVE(x.w,y).w);
+    made.grain = g.grain; made.turned = g.turned;
+    made.grain.x = CURVE(clamp(g.grain.x*63.f+32.f,.5f,63.5f),y+9.f).x;
+    return made;
 }
 
 // What lies between the dots of a piece: small things, each with a place, a size and a height in real millimetres. They
@@ -3928,13 +3942,13 @@ inline float4 smallThing(float2 at, float2 size, float share, float lean, float 
         uint key = 12582917u*uint(int(line))+seed;
         float x = p.x-stoneHash(uint4(key)).x, cell = floor(x-.5f)+float(k%2);
         float4 dice = stoneHash(uint4(key+uint(int(cell)))+uint4(11u,1319u,7927u,31337u));
-        float there = saturate((share-dice.w)*6.f-2.5f);
+        float there = saturate((share-.5f-dice.w)/max(1e-6f,min(.1667f,2.f*share))+.5f);
         // None reaches past the four that are asked.
         float reach = .4f+.42f*dice.z;
         float2 to = (float2(x-cell,p.y-line)-.5f-.6f*dice.xy)/reach;
         to += (.6f*fract(dice.x*64.f)-.3f)*to.yx;                                 // one is longer this way, one that way
         float r = dot(to,to);
-        if (r<near && there>0.f) {
+        if (r<near && there>0.f && share>0.f) {
             near = r;
             float t = saturate((1.f-r)*edge), h = 2.5f*reach*there*(lean+(1.f-abs(lean))*(2.f*fract(dice.w*64.f)-1.f));
             found = float4(h*t*t*(3.f-2.f*t),-12.f*edge*h*t*(1.f-t)*to/(reach*size),(2.f*fract(dice.z*64.f)-1.f)*max(full,t));
@@ -3945,7 +3959,7 @@ inline float4 smallThing(float2 at, float2 size, float share, float lean, float 
 // All of them: what a recipe states in the first two bands, and four that carry on what the piece itself is like. A band
 // fades before a dot is as wide as its things, across the grain and along it apart. `shown` is how much slope is seen.
 struct Fine { float2 tilt, shown; float lift, own, dark; };
-inline Fine finer(float4 said, float4 like, float4 kind, float2 uv, float2 dx, float2 dy, float px, float dot_, float turned, float tone) {
+WHOLE Fine finer(float4 said, float4 like, float4 kind, float2 uv, float2 dx, float2 dy, float px, float dot_, float turned, float tone) {
     Fine sum;
     sum.tilt = float2(0.f); sum.lift = 0.f; sum.own = 0.f; sum.dark = 0.f; sum.shown = float2(0.f);
     float per = px/max(1e-12f,sqrt(max(dot(dx,dx),dot(dy,dy)))), blur = 4e-7f*length(uv);
@@ -3968,7 +3982,7 @@ inline Fine finer(float4 said, float4 like, float4 kind, float2 uv, float2 dx, f
         float edge = named && said.w>0.f ? 3.f : 1.2f, lean = named ? -sign(said.w) : kind.x;
         float2 at = uv+push*min(1.f,.2f*size.y/max(1e-9f,length(push)));
         float4 one = smallThing(float2(dot(at,way),dot(at,side)),size,share,lean,edge,uint(i)*7368787u);
-        float there = share<.0833f ? 3.f*(share+.0833f)*(share+.0833f) : min(1.f,share);
+        float there = min(1.f,share);
         float high = one.x-lean*there*(edge>2.f ? .59f : .43f), power = rest*pow(.78f,float(5-i));
         float square = lean*lean+(1.f-abs(lean))*(1.f-abs(lean))*.4f, long_ = 1.f+size.y*size.y/(size.x*size.x);
         float height = named ? abs(said.w)*size.y/said.x : like.x*rest*pow(.85f,float(5-i))*size.y/sqrt(5.1f*square*long_);
@@ -4001,8 +4015,11 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
     float size = spec.y*pow(10.f,floor(band));
     float blend = smoothstep(.28f,.72f,fract(band));
     if (blend==1.f) { size *= 10.f; blend = 0.f; }
-    Grain g;
-    g.ink = g.grain = float4(0.f);
+    Grain g, wider;
+    g.ink = g.grain = wider.ink = wider.grain = float4(0.f);
+    g.turned = wider.turned = 0.f;
+    // On a slope the piece comes from two or three sides. Like the corners of one side their squares sum to one, or it pales.
+    float even = 1.f/sqrt(max(1e-22f,dot(weight,weight)));
     float2 tilt = float2(0.f);
     float2 bumps = float2(0.f);
     float3 shade = float3(1.f);
@@ -4015,7 +4032,7 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
     {
         int plane = weight.z>max(weight.x,weight.y) ? 2 : weight.y>weight.x ? 1 : 0;
 #ifdef __METAL_VERSION__
-        float part = unit.w>0.f ? 1.f : weight[plane];
+        float part = unit.w>0.f ? 1.f : weight[plane]*even;
         weight[plane] = 0.f;
 #else
         // A second loop around the three patches drops some GL drivers to software.
@@ -4099,15 +4116,18 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
         Grain a = printPiece(pieces,curves,spec,uv/size,px/size,whole || spec.z>1.f);
         if (blend>0.f) {
             Grain b = printPiece(pieces,curves,spec,uv/(size*10.f),px/(size*10.f),false);
-            a.ink = mix(a.ink,b.ink,blend);
-            a.grain = mix(a.grain,b.grain,blend);
+            b.grain.yz *= flip;
+            wider.ink += part*b.ink;
+            wider.grain += part*b.grain;
+            float2 slant = b.grain.yz*axis.x+float2(b.grain.z,-b.grain.y)*axis.y;
+            tilt += part*(1.f-gap)*blend*float2(dot(slant,dx),dot(slant,dy));
         }
         if (close>0.f) {
             // Mortar has small things of its own.
             int of = gap>.5f ? int(finish.x) : id;
             float much = part*close*abs(1.f-2.f*gap);
             float2 ex = (dx*axis.x+float2(-dx.y,dx.x)*axis.y)*flip, ey = (dy*axis.x+float2(-dy.y,dy.x)*axis.y)*flip;
-            Fine f = finer(ROW(of,18),ROW(of,19),ROW(of,21),uv,ex,ey,px,ROW(of,0).y/256.f,a.turned,a.ink.z);
+            Fine f = finer(ROW(of,18),ROW(of,19),ROW(of,21),uv,ex,ey,px,ROW(of,0).y/256.f,a.turned,curved(pieces,curves,a,spec,px/size).ink.z);
             bumps += much*float2(dot(f.tilt,ex),dot(f.tilt,ey));
             shade += much*(ROW(of,20).xyz*f.lift+ROW(of,20).w*f.own+f.dark);
             shown += much*much*f.shown;
@@ -4116,7 +4136,13 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
         g.ink += part*a.ink;
         g.grain += part*a.grain;
         float2 grad = a.grain.yz*axis.x+float2(a.grain.z,-a.grain.y)*axis.y;
-        tilt += part*(1.f-gap)*float2(dot(grad,dx),dot(grad,dy));
+        tilt += part*(1.f-gap)*(1.f-blend)*float2(dot(grad,dx),dot(grad,dy));
+    }
+    g = curved(pieces,curves,g,spec,px/size);
+    if (blend>0.f) {
+        wider = curved(pieces,curves,wider,spec,px/(size*10.f));
+        g.ink = mix(g.ink,wider.ink,blend);
+        g.grain = mix(g.grain,wider.grain,blend);
     }
     float3 ink = g.ink.x*ROW(id,12).xyz+g.ink.y*ROW(id,13).xyz+g.ink.z*ROW(id,14).xyz;
     float depth = clamp(-g.ink.w*148.f-1.7f*g.grain.w,-1.f,1.f);
@@ -4415,7 +4441,7 @@ __attribute__((noinline)) static Matter folkCloth(PIECES, float3 q, float px, in
 #endif
 
 inline float3 coreLamps(float3 radiance, float3 p, float3 ground, float3 n, float3 v, float2 pixel,
-                       float3 base, float3 diffuse, float3 face, float wide, float transmission,
+                       float3 base, float3 diffuse, float3 face, float metalness, float wide, float transmission,
                        bool smoke, bool unlit, constant CoreView &view
 #if ASHEN_RT
                        , CoreWorld sceneAS, const device CoreObject *mesh
@@ -4433,7 +4459,7 @@ inline float3 coreLamps(float3 radiance, float3 p, float3 ground, float3 n, floa
         if (distance(p,lamp.from.xyz)>reach) continue;
         float gain;
         float3 g = lampGlint(lamp,p,r,wide,gain), way = g*rsqrt(max(dot(g,g),1.e-10f));
-        float3 shine = smoke ? float3(0) : lampLight(lamp,way,dot(g,g))*gain*sharp*coreGloss(n,v,way,wide,face);
+        float3 shine = smoke ? float3(0) : lampLight(lamp,way,dot(g,g))*gain*sharp*coreGloss(n,v,way,wide,face,metalness);
         if (ASHEN_DAY && !smoke && max3(shine.x,shine.y,shine.z)<.0005f) continue;
         int count = ASHEN_DAY ? 1+int(7.f*saturate(30.f*max3(shine.r,shine.g,shine.b))) : max(1,int(ceil(12.f/view.shutter.w)));
         for (int k=0;k<count;++k) {
@@ -5046,6 +5072,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     crease = town.crease; in.reflection = town.reflection;
 #endif
 #if ASHEN_MATTER
+    if (in.recipe>=32) {
     float span = max(length(px),length(py))*.76f;
     float edge = saturate(length(fwidth(n))*.019f/max(span,1e-6f))+.84f*(1.f-smoothstep(.01f,.49f,p.z));
     float3 here = ROW(in.recipe-32,0).z>1.f ? photograph(in.metres,in.radial) : in.metres;
@@ -5076,6 +5103,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     n = seenFrom(reliefNormal(n,px,py,rock.slope),v);
     // No bump of bare rock turns its face from the eye, or far ground is pitted with black.
     if (in.deposit.w>1.f && in.deposit.w<5.f) n = normalize(n+v*max(0.f,.2f-dot(n,v)));
+    }
 #endif
 #if ASHEN_GROW
 // BEGIN FOLIAGE
@@ -5245,11 +5273,11 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     // A model says what it is made of, so it is lit as that: metal has no colour of its own but what it mirrors.
     const float3 face = mix(float3(.04f),base,metalness);
     const float wide = min(1.f,max(roughness*roughness*roughness*roughness,2e-5f)+min(.18f,2.f*variance));
-    const float3 mirrored = coreMirrored(face,roughness,saturate(abs(dot(n,v))));
+    const float3 mirrored = coreMirrored(face,roughness,saturate(abs(dot(n,v))),metalness);
     const float3 around = coreAround(reflect(-v,n),roughness,view)*crease;
     const float share_ = 1.f;
     float3 radiance = (view.sunlightAndAmbient.w*sky*crease+lit*emitter.energy*nl)*base*(1.f-metalness)
-                    + mirrored*around + lit*emitter.energy*coreGloss(n,v,light,wide,face);
+                    + mirrored*around + lit*emitter.energy*coreGloss(n,v,light,wide,face,metalness);
 #else
     // Metal has no colour of its own but what it mirrors. The rest is lit as paint is.
     float3 face = mix(float3(.04f),base,metalness);
@@ -5261,9 +5289,9 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     // The mirrored view shows the lamps and walls already.
     const bool shown = pool && road;
     if (shown) wide = 1.f;
-    const float3 mirrored = shown ? float3(0) : coreMirrored(face,roughness,saturate(abs(dot(n,v))));
+    const float3 mirrored = shown ? float3(0) : coreMirrored(face,roughness,saturate(abs(dot(n,v))),metalness);
 #else
-    const float3 mirrored = coreMirrored(face,roughness,saturate(abs(dot(n,v))));
+    const float3 mirrored = coreMirrored(face,roughness,saturate(abs(dot(n,v))),metalness);
 #endif
     const float share_ = figure ? 0.f : metalness;
     float3 around = float3(0);
@@ -5272,7 +5300,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     if (share_ > 0.f) {
         around = coreAround(reflect(-v,n),roughness,view)*crease;
         radiance = mix(radiance, mirrored*around + lit*emitter.energy*
-                       (brush > 0.f ? base*(1.f-.72f*roughness)*shine*nl*2.8f : coreGloss(n,v,light,wide,face)), share_);
+                       (brush > 0.f ? base*(1.f-.72f*roughness)*shine*nl*2.8f : coreGloss(n,v,light,wide,face,metalness)), share_);
     }
 #endif
 #if ASHEN_GROW && !ASHEN_SOLAR
@@ -5306,12 +5334,12 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         if (paint.light.w>0 && base.g>max(base.r,base.b)) thin = .38f;
 #endif
 #if ASHEN_MATTER
-        thin = ROW(in.recipe-32,7).z;
+        thin = in.recipe<32 ? 0.f : ROW(in.recipe-32,7).z;
 #endif
         float wrap = mix(nl,saturate(-dot(n,light)),thin);
         float3 sun = lit*emitter.energy;
         if (thin>0.f) sun *= mix(float3(1),float3(1.28f,1.06f,.61f),saturate(-dot(n,light)));
-        radiance = diffuse*(fill*crease+sun*wrap)+sun*coreGloss(n,v,light,wide,face);
+        radiance = diffuse*(fill*crease+sun*wrap)+sun*coreGloss(n,v,light,wide,face,metalness);
         // Broad dielectric reflections see much the same hemisphere as the diffuse lobe.
         // At grazing angles a rough face masks its own broad reflection.
         if (ASHEN_DAY) soft = saturate(mirrored)*(1.f-metalness)*mix(1.f,saturate(2.f*abs(dot(n,v))),roughness);
@@ -5365,7 +5393,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     if (smoke) radiance = base*(ASHEN_SOLAR ? coreDaylight(p,n,0.f,view)+.23f*lit*emitter.energy :
                                  .82f*view.sunlightAndAmbient.w+.23f*lit*emitter.energy);
     if (!ASHEN_SOLAR || (!unlit && !ASHEN_LIFE && view.room.x>0.f))
-        radiance = coreLamps(radiance,p,ground,n,v,in.position.xy,base,diffuse,face,wide,transmission,smoke,unlit,view
+        radiance = coreLamps(radiance,p,ground,n,v,in.position.xy,base,diffuse,face,metalness,wide,transmission,smoke,unlit,view
 #if ASHEN_RT
                              ,sceneAS,mesh
 #endif
