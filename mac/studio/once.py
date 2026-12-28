@@ -50,6 +50,7 @@ least = 0.                                   # seconds to file and fetch somethi
 kept, held, room = OrderedDict(), 0, 0       # what this process has, by name, its bytes, and the bytes it filed since it last tidied up
 within = {}                                  # id of each object inside a kept value: that value, and the way to it
 turn, clock = 0, 0.                          # frames begun here, and how long this process had calculated at the last of them
+before = float("inf")                        # the same at the one before that. What was asked for since then the next frame wants, too
 may = 0., 0                                  # how much may be kept, after the time that was looked up
 known = {}                                   # id of each kept value: what is known of it. Its arguments may be others by now
 trunks = []                                  # see packed()
@@ -439,7 +440,8 @@ def keep(key, one):
 
 
 def most():
-    """How much may be kept now: an eighth of the memory, less if Ashen may not take that much more, but always a little."""
+    """How much may be kept now: an eighth of the memory, less if Ashen may not take that much more, but always a little, as
+    what makes no frames cannot tell what it still needs."""
     global may
     if monotonic()-may[0] > .1: may = monotonic(), max(limit()//8, min(limit(), held+spare()))
     return may[1]
@@ -447,10 +449,13 @@ def most():
 
 def ease(new=None):
     """Let go of the oldest when more is kept than may be. What is new stays, and what something was made from is as new as
-    that: without the ground under a town all of the town would be made again. What somebody has still would free nothing."""
+    that: without the ground under a town all of the town would be made again. What somebody has still would free nothing,
+    nor what the next frame would only make again. That goes only when all there is is more than may ever be kept."""
+    global may
     with shelf:
         if held <= most(): return
         over, order, old = held-most()*7//8, {}, []
+        stays = rooted(one for one in kept.values() if one is new or used(one) or one.at >= before and held <= limit())
         for one in reversed(kept.values()):
             todo = [one]
             while todo:
@@ -459,10 +464,21 @@ def ease(new=None):
                 todo += [known[k] for k in one.holds if k in known]
         for key, one in reversed(order.items()):
             if over <= 0: break
-            if one is new or used(one): continue
+            if key in stays: continue
             old.append(key)
             over -= one.size
         lose(*old)
+        if over > 0: may = may[0], held+most()//8                # that is all there is to have for now
+
+
+def rooted(some):
+    """The names of these and of all that they were made from."""
+    out, todo = set(), [*some]
+    while todo:
+        if (one := todo.pop()).key in out: continue
+        out.add(one.key)
+        todo += [known[k] for k in one.holds if k in known]
+    return out
 
 
 def used(one):
@@ -475,17 +491,12 @@ def went():
     as finely as the camera saw it from a place it has left. To keep a gigabyte while five seconds are calculated is worth
     as much as a second of making it again. What costs more to keep goes, and with it its copy on the chip, unless somebody
     has it still or it is what something was made from that stays."""
-    global turn, clock
-    turn, clock = turn+1, process_time()
+    global turn, clock, before
+    turn, before, clock = turn+1, clock, process_time()
     ease()
     if turn % 16: return
     with shelf:
-        stays, todo = set(), [one for one in kept.values() if (one.size+65536)*(clock-one.at) < 5e9*one.took or used(one)]
-        while todo:
-            if (one := todo.pop()).key in stays: continue
-            stays.add(one.key)
-            todo += [known[k] for k in one.holds if k in known]
-        lose(*kept.keys()-stays)
+        lose(*kept.keys()-rooted(one for one in kept.values() if (one.size+65536)*(clock-one.at) < 5e9*one.took or used(one)))
     # A Mac holds on to the last large pieces of memory it was given back. New ones that nobody writes to take their place.
     if sys.platform == "darwin" and spare() < 0: [np.empty(1 << 22, "u1") for _ in range(100)]
 
