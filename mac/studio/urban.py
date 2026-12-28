@@ -479,7 +479,6 @@ def sight(lens,hour,xy,z,size,walls,out,floor,resolution,moving,rooms,lived):
     rel = np.subtract(eye,(*xy,z))
     pixel = 2**(np.floor(2*np.log2(max(.001,(np.linalg.norm(rel)-size)*scale)))/2)
     if not moving: pixel = min(pixel,.5**.5)          # nothing is drawn differently beyond this
-    gap = ((np.asarray(eye[:2])-walls)*out).sum(1)
     flat = max(0,np.linalg.norm(rel[:2])-.6*size)
     i,j,ground = 0,len(floor),True
     if lens:
@@ -487,8 +486,13 @@ def sight(lens,hour,xy,z,size,walls,out,floor,resolution,moving,rooms,lived):
         i,j = (np.searchsorted(floor,eye[2]-reach**.5),np.searchsorted(floor,eye[2]+reach**.5,"right")) if reach>0 else (0,0)
         if i>=j: i = j = 0
         ground = np.hypot(flat,floor[0]-eye[2])*scale<=max(.068,resolution)
-    near = (gap*scale>=-.006).tobytes() if lens and not moving and (ground or j or rooms) else None
-    front = (gap>0).tobytes() if lived and pixel<SIGNED else None
+    check_near = lens and not moving and (ground or j or rooms)
+    check_front = lived and pixel<SIGNED
+    near = front = None
+    if check_near or check_front:
+        gap = ((np.asarray(eye[:2])-walls)*out).sum(1)
+        if check_near: near = (gap*scale>=-.006).tobytes()
+        if check_front: front = (gap>0).tobytes()
     return float(pixel),near,front,int(i),int(j),bool(ground),hour if lived else None
 
 
@@ -3085,12 +3089,12 @@ def stand(name,model,places,ids=None):
     return name,group
 
 
-def clearing(group,way):
+def clearance_mask(group,way):
     from .lens import CLEAR
     at = group.records[:,3:12:4]
     rel = way[:,None]-at
     keep = ~((np.linalg.norm(rel[...,:2],axis=-1)<CLEAR+.3)&(rel[...,2]>-1)&(rel[...,2]<4)).any(0)
-    return group if keep.all() else group.subset(keep)
+    return keep
 
 
 def fresh(group):
@@ -3134,9 +3138,19 @@ class Survey:
         `passage` is where the lens is in the film, second by second."""
         asked = lens,hour,share,passage.tobytes()
         if asked in self.cuts: return self.cuts[asked]
-        way = journey(passage)
-        jobs,edges,windows,built_,known,placed = self.moved.get(asked[-1]) or kept(self.moved,asked[-1],self.cleared(way),4)
-        way = way[:,:3]
+        if asked[-1] not in self.moved:
+            route = journey(passage)
+            way = route[:,:3]
+            # The survey fixes the trees. Cache only their masks, never a lens's mutable copies.
+            masks = {}
+            if len(way):
+                for name,group in self.street:
+                    if name in ("trees","grove"):
+                        keep = clearance_mask(group,way)
+                        if not keep.all(): masks[name] = keep
+            kept(self.moved,asked[-1],(way,masks,self.cleared(route)),4)
+        way,masks,cleared = self.moved[asked[-1]]
+        jobs,edges,windows,built_,known,placed = cleared
         keys = built_,tuple(look(lens,hour,way) for look,*_ in jobs)
         mesh = self.towns.get(keys) or kept(self.towns,keys,self.drawn(keys[1],jobs),4)
         mesh = copy(mesh)
@@ -3160,7 +3174,7 @@ class Survey:
                     q = np.asarray(mesh.roots)
                     mesh.wild.append(("ivy",tree(dict(kind="vine",height=3,branching=54)),q[:,:3],turns([0,0,1],q[:,3]*6.28),q[:,4],q[:,3]*24))
         # A tree with its trunk in the way was never planted.
-        if len(way): mesh.street = [(name,clearing(group,way) if name in ("trees","grove") else group) for name,group in mesh.street]
+        if masks: mesh.street = [(name,group.subset(masks[name]) if name in masks else group) for name,group in mesh.street]
         return kept(self.cuts,asked,mesh,8)
 
     def cleared(self,way):

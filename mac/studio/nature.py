@@ -486,8 +486,11 @@ def _depth_grid(cands, z0, ox, oy, span, water):
         pts = mesh.positions @ obj.transform.T + obj.position
         # Sample triangles for coarse meshes (tilted boxes / shore banks) and vertices for dense meshes.
         corners = getattr(mesh, "corners", None)
-        tris = pts[corners.reshape(-1, 3)] if corners is not None and len(corners) else pts.reshape(-1, 3, 3)
-        if len(tris) <= 4000:
+        # Count indexed faces before expanding them. Dense terrain uses only the original vertices.
+        indexed = corners is not None and len(corners) > 0
+        faces = corners.reshape(-1, 3) if indexed else pts.reshape(-1, 3, 3)
+        if len(faces) <= 4000:
+            tris = pts[faces] if indexed else faces
             # Barycentric-sample every triangle overlapping grid cells so tilted boxes give exact planes.
             t_lo = tris[:, :, :2].min(1)
             t_hi = tris[:, :, :2].max(1)
@@ -684,6 +687,7 @@ def floating(scene, t, water, wakes):
             obj.position = pivot + rot_m @ (obj.position - pivot) + dpos
             obj.transform = rot_m @ obj.transform
             continue
+        if not fopts and len(wakes) >= 8: continue           # there is no room for more wakes, and it does not float
         lo, hi = _world_aabb(obj)
         party = getattr(obj, "_float_party", None)
         if party:                                            # the parts of one thing go up and down as one
@@ -872,7 +876,7 @@ def seen(scene, camera):
     else:
         sky = np.asarray(sky, "f4").copy()
     sky[10, 2] = float(n_rows)
-    scene.atmosphere = np.vstack((sky, rows)).astype("f4")
+    scene.atmosphere = np.vstack((sky, rows))
     return True
 
 

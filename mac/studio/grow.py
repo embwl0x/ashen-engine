@@ -1490,6 +1490,20 @@ def rind(mesh,eye,reach):
     return settle(m)
 
 
+def _visible(p, reach, sides, flat, extra):
+    """Release the per-plane distances before grouping the visible copies."""
+    edge = p @ sides[:,:3].T+sides[:,3]
+    limit = -2*reach[:,None]
+    keep = (edge > limit).all(1)
+    if flat is not None:
+        below = edge+2*(flat-p[:,2:])*sides[:,2]
+        keep |= (below > limit).all(1)
+        if extra: edge = np.maximum(edge,below)
+    if extra:
+        keep |= (edge > limit-np.minimum(9,.67*reach[:,None])).all(1)
+    return keep
+
+
 def seen(scene, camera, aspect, height):
     """Keep a margin for shadows. Only trees that can be seen need their finest leaves."""
     from .flatten import mirror
@@ -1513,17 +1527,12 @@ def seen(scene, camera, aspect, height):
                 o.nearest = distance(o.records[:,3:12:4]+o.records[:,2:12:4]*o.mesh.rule[2].get("height",3)*.5,route)
         if not o.count: continue
         p = o.records[:,3:12:4]
-        edge = p @ sides[:,:3].T+sides[:,3]
-        keep = (edge > -2*o.reach[:,None]).all(1)
-        if flat is not None:
-            below = edge+2*(flat-p[:,2:])*sides[:,2]
-            keep |= (below > -2*o.reach[:,None]).all(1)
-            edge = np.maximum(edge,below)
-        if plant and hasattr(o,"view"):  # A little more than is seen, so the table of copies often stays as it is.
+        extra = plant and hasattr(o,"view")  # A little more than is seen, so the table of copies often stays as it is.
+        keep = _visible(p,o.reach,sides,flat,extra)
+        if extra:
             if o.mesh.cuts[0] and hasattr(o,"nearest"):
                 there = getattr(scene,"settled",camera)
                 scene.wood = tuple(there.eye),tuple(there.target),there.fov
-            keep |= (edge > -2*o.reach[:,None]-np.minimum(9,.67*o.reach[:,None])).all(1)
             old = o.view.get("keep")
             if old is not None and np.array_equal(old,keep): keep = old
             o.view["keep"] = keep
@@ -1547,7 +1556,16 @@ def seen(scene, camera, aspect, height):
             many = o.count>1 or copies
             variants = 8 if (many or o.ids is not None) and not spec.get("fill") else 1
             crowd = getattr(o,"stand",0)
-            form = ids%variants
+            # Prepare only occupied forms, but keep empty batches in their original draw slots.
+            if variants == 1:
+                picks = [np.flatnonzero(keep)]
+            else:
+                form = ids%variants
+                picks = [np.flatnonzero(keep & (form==j)) for j in range(variants)]
+                del form
+            visible = [j for j,pick in enumerate(picks) if len(pick)]
+            every(grown,[(key_,seed+j) for j in visible if j or weather])
+            if crowd: every(stand,[(key_,seed+j,crowd,o.pitch) for j in visible])
         else:
             trim = 384<triangle_count(mesh)<=50000 and not any(hasattr(mesh,k) for k in ("seen","skin","bones","smoke","alive"))
             if not trim and not hasattr(mesh,"seen"):
@@ -1556,11 +1574,8 @@ def seen(scene, camera, aspect, height):
                 continue
             variants = 3
             form = np.searchsorted([5,23],np.linalg.norm(p-camera.eye,axis=1)/np.maximum(.001,o.reach))
-        if plant:
-            every(grown,[(key_,seed+int(j)) for j in np.unique(form[keep]) if j or weather])
-            if crowd: every(stand,[(key_,seed+int(j),crowd,o.pitch) for j in np.unique(form[keep])])
         for j in range(variants):
-            pick = np.flatnonzero(keep & (form==j))
+            pick = picks[j] if plant else np.flatnonzero(keep & (form==j))
             part = o.subset(pick)
             part.known_as = f"{'plant' if plant else 'cover'}.{own}.{nth}.{j}"
             if reuse: del part.view
@@ -1638,4 +1653,5 @@ def seen(scene, camera, aspect, height):
                 bunch.owner = name
                 scene.objects.append(bunch)
             part.drawn = int(np.sum(r[:,35]-r[:,29],dtype=float))
+        if plant: del picks
         if reuse: o.view["stamp"],o.view["batch"] = stamp,(scene.objects[i],scene.objects[start:])
