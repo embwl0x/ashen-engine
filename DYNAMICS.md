@@ -81,7 +81,7 @@ What is left follows from the energy and the two stuffs. The softer one gives mo
 
 For more of it set `"marks":5` on the scene or on one object, which leaves what five times the energy would. `"marks":false` leaves nothing. In Python use `s.marks(5)` or `s.marks(False, "desk")`. `framing.NAME.marks` tells how many there are and the widest, deepest and longest in millimetres. With `impacts` every blow is heard too, lower for heavy things, brighter for hard ones and hushed for rubber.
 
-Marks change the look of the surface, never its outline, so a bullet hole goes dark but does not let light through. Copies, people and plants keep none, and mirrors and glass do not show them. What falls or strikes stays whole itself. On Linux the dust and the sounds are there and the marks are not drawn.
+Marks change the look of the surface, never its outline, so a bullet hole goes dark but does not let light through. Copies, people and plants keep none. A mirror floor shows them, but like the grain of wood they are missing behind glass and in shiny metal. What falls or strikes stays whole itself. On Linux the dust and the sounds are there and the marks are not drawn.
 
 ## Walk into shallow water
 
