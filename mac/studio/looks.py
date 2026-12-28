@@ -159,7 +159,7 @@ def fronted(p, f, view, px, reach):
 def lid(im, e, p, tri, view, c, goes, R, light_, hidden, ahead=.05):
     """What a shut lid looks like in a picture, lashes and all, as a fine skin of its own over the lid. `p` are the places of the face with this eye shut and `tri` its triangles, `e` the marks of the eye there, `c` what the lid turns about and `goes` how far. Open, it lies hidden in the ball.
     Gives its places on the open eye, how far they come out as it shuts, its triangles and its colours."""
-    size = float(np.exp(view.v[3])); x, y = lashed(im, e, size); more = .16*(x[-1]-x[0]); x, y = np.r_[x[0]-more, x, x[-1]+more], np.r_[y[0], y, y[-1]]; X, S = np.meshgrid(np.linspace(x[0], x[-1], int((x[-1]-x[0])/size/.022)), np.linspace(-1.35, .8, 97)); Y = np.interp(X, x, y)+S*size; px = np.stack((X, Y), -1).reshape(-1, 2)
+    size = float(np.exp(view.v[3])); x, y = lashed(im, e, size); more = .12*(x[-1]-x[0]); x, y = np.r_[x[0]-more, x, x[-1]+more], np.r_[y[0], y, y[-1]]; X, S = np.meshgrid(np.linspace(x[0], x[-1], int((x[-1]-x[0])/size/.022)), np.linspace(-1.35, .8, 97)); Y = np.interp(X, x, y)+S*size; px = np.stack((X, Y), -1).reshape(-1, 2)
     top = fronted(p, tri, view, px, .4*size)
     top = gaussian_filter(minimum_filter(median_filter(top.reshape(X.shape), 5, mode="nearest"), 5, mode="nearest"), 4, mode="nearest"); hem = np.minimum(np.minimum(X-x[0], x[-1]-X)/size/.3, np.minimum(np.minimum((S+1.35)/.4, (.8-S)/.35), 1-2*gaussian_filter(see(hidden[..., None], px).reshape(X.shape), 1)))      # none under what is worn over it
     top = (top-ahead*smooth(0, 1, hem)+.05*smooth(.5, 0, hem)).ravel()
@@ -260,7 +260,10 @@ def settled(here, shown, lips, tell=lambda *_: None, moves=4, rounds=6):
             for q in limbs:                                                  # round a shut eye the picture alone counts, so that lid and skin meet unseen
                 if lids[w].get(q["name"]) == 1: own *= smooth(1.1, 2.1, np.linalg.norm(p[skin]-np.array(q["joints"][0]), axis=1)/q["radii"][0])
             open_ = np.where(drawn_on, smooth(.12, .06, back_), smooth(.6, .3, back_))*(1-see(lips.hidden[..., None], u)[:, 0])
-            there = blur(pictures[w]*255, .02*size); mine = blur(drawn[w][0], .02*size); step = see(there[..., None], u)[:, 0]-see(mine[..., None], u)[:, 0]-own; return w, np.clip(step, -.8, .8)*live, open_, shut_
+            there = blur(pictures[w]*255, .02*size); mine = blur(drawn[w][0], .02*size); raw = see(there[..., None], u)[:, 0]-see(mine[..., None], u)[:, 0]; step = raw-own; f = np.flatnonzero((open_ > .9) & ~m)
+            def round_(e, q, reach): far, i = cKDTree(p[skin[f]]).query(p[skin[q]], 40, workers=-1); g = 1/(far+.05); return (e[f][i]*g).sum(1)/g.sum(1)*smooth(reach, .2*reach, far[:, 0])
+            step = np.clip(step, -.8, .8); step[drawn_on] = np.clip(raw[drawn_on]-round_(raw, drawn_on, .6), -.8, .8)      # a shut lid ends in the tone of the skin round it
+            hid = (open_ < .9) & ~m & (live > .05); step[hid] = open_[hid]*step[hid]+(1-open_[hid])*round_(step, hid, .8); open_ = np.where(m, open_, 1.); return w, step*live, open_, shut_
         for w, step, open_, shut_ in together(one, words):
             g = open_+1e-3; step = (step*g)[near].sum(1)/g[near].sum(1)*smooth(.05, .5, g[near].mean(1)); step -= np.median(step[open_ > .9]); off[w] = round(float(np.abs(step[open_ > .9]).mean()), 3); left = np.ones(len(skin), "f4")
             for n, m in lidded.items():
