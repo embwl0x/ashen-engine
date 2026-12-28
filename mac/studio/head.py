@@ -212,6 +212,9 @@ def feeling(value):
     return phrase(q.pop("like","rest"))|q
 
 
+SLUR = np.linspace(-.1,.1,9)
+
+
 def expression(w,t):
     from .portrait import mouth_at
     value,seed = w.get("feel",{}),w["seed"]
@@ -240,7 +243,10 @@ def expression(w,t):
         smile *= (1-.79*r)*(1-.85*seal)
         said = dict(jawOpen=(.24*a+.25*jaw)*(1-seal),mouthPress=.48*seal,mouthFunnel=.68*r,mouthPucker=.39*r,
                     mouthUpperUp=.42*e,mouthLowerDown=.24*e,mouthStretch=.21*e,tongue=l)
-        if "sounds" in w: said = w["sounds"](a,r,e,l,seal)
+        if "sounds" in w:                       # lips run from one sound on into the next and only stop where they close
+            if "speech" in w and "mouth" not in w:
+                near = np.exp(-(SLUR/.04)**2/2); a,r,e,l = np.array([mouth_at(w["speech"],t+v) for v in SLUR]).T @ near/near.sum()
+            said = w["sounds"](a*(1-seal),r*(1-seal),e*(1-seal),l,seal)
         # The mouth is the feeling's again before the first word and after the last.
         busy = 1. if "mouth" in w or not w.get("speech") else max(min(1.,4*max(a,r,e,l)),human.smooth_(w["speech"][0]["at"]-.3,w["speech"][0]["at"],t)*human.smooth_(w["speech"][-1]["at"]+.35,w["speech"][-1]["at"],t))
         for k in q:                             # and while it speaks, only a little of a look stays on the lips

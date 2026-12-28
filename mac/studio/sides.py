@@ -77,7 +77,7 @@ def ask_for(side, close=False, out=True):
 
 
 LOOKS = {"closed": "Both eyes gently shut, the mouth unchanged", "joy": "A happy open smile with the upper teeth showing, cheeks up", "surprise": "Astonished, brows up, eyes wide, mouth open", "sad": "Sad, inner brows up, corners of the mouth down", "anger": "Angry, brows down and together, lips pressed",
-         "say_A": "Saying ah, the jaw well open, lips relaxed, everything above the nose unchanged", "say_E": "Saying ee, lips wide, teeth showing a little, everything above the nose unchanged", "say_O": "Saying oh, lips round and pushed forward, everything above the nose unchanged", "say_M": "Saying m, lips gently pressed together, no smile, everything above the nose unchanged"}      # what to ask for first. Any other word works as well
+         "say_A": "In the middle of the word father, as said in a quiet chat, the mouth no wider open than that, never posed, everything above the nose unchanged", "say_E": "In the middle of the word see, as said in a quiet chat, never posed, everything above the nose unchanged", "say_O": "In the middle of the word go, as said in a quiet chat, lips softly round, never posed, everything above the nose unchanged", "say_M": "Saying m, lips gently pressed together, no smile, everything above the nose unchanged"}      # what to ask for first. Any other word works as well
 
 
 def looks_to_draw(front, has):

@@ -16,6 +16,7 @@ import numpy as np
 from scipy.ndimage import binary_dilation, gaussian_filter, gaussian_filter1d, map_coordinates
 from scipy.optimize import nnls
 from scipy.sparse import coo_matrix, diags, identity
+from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from . import eyes
@@ -109,15 +110,35 @@ def carried(p, up, q, side, moves, most=2.6):
     near = side != 0; return one(~near | (side > 0))*up[:, None]+one(~near | (side < 0))*(1-up[:, None])
 
 
-def even(step, near, skin, times=14):
-    """Skin pulls along the skin beside it, so no fold is torn where two places move apart, as a cheek does from the wing of a nose. Parted lips have no skin in common."""
+def beside(near, skin):
+    """What draws each place towards the middle of those round it, and the triangles between them."""
     to = np.full(skin.many, -1); to[near] = np.arange(len(near)); f = to[skin.f]; f = f[(f >= 0).all(1)]; a, b = np.concatenate((f, f[:, ::-1])), np.concatenate((np.roll(f, 1, 1), np.roll(f, 1, 1)[:, ::-1]))
     W = coo_matrix((np.ones(a.size, "f4"), (a.ravel(), b.ravel())), (len(near),)*2).tocsr(); W.data[:] = 1; W = W+identity(len(near), "f4", "csr"); W = diags(1/np.asarray(W.sum(1)).ravel().astype("f4")) @ W
+    return W, f
+
+
+def even(step, near, skin, times=14):
+    """Skin pulls along the skin beside it, so no fold is torn where two places move apart, as a cheek does from the wing of a nose. Parted lips have no skin in common."""
+    W, _ = beside(near, skin)
     def one(i):
         v = step[i].astype("f4")
         for _ in range(times): v = W @ v
         return v
     return np.stack(together(one, list(range(len(step)))))
+
+
+def unfolded(v, near, skin, view, much):
+    """Skin that is pushed together crowds and never turns over itself. Where some of it would, it goes more as the skin round it does. `much` is how far that holds for each place."""
+    W, f = beside(near, skin); u = view(skin.p[near])
+    def spread(q): a, b, c = (q[f[:, i]] for i in range(3)); return (b[:, 0]-a[:, 0])*(c[:, 1]-a[:, 1])-(b[:, 1]-a[:, 1])*(c[:, 0]-a[:, 0])
+    was = spread(u); side = np.sign(np.median(was)); ours = (was*side > 1e-3) & (much[f].min(1) > .5)
+    for _ in range(24):
+        bad = ours & (spread(view(skin.p[near]+v))*side < .12*was*side)
+        if not bad.any(): break
+        m = np.zeros(len(near), "f4"); m[f[bad]] = 1; soft = v.astype("f4")
+        for _ in range(5): m = np.maximum(m, 1.6*(W @ m)).clip(0, 1); soft = W @ soft
+        m = (m*much)[:, None]; v = v*(1-m)+soft*m
+    return v
 
 
 def expressive(d, limbs, names, views, marks, coats, tell=lambda *a: None, files=None, source=None):
@@ -193,7 +214,7 @@ def expressive(d, limbs, names, views, marks, coats, tell=lambda *a: None, files
             for e, f in enumerate((-1, 1)): own_ = f*(v[:, 0]-view.mid[0]) > 0; light_ = light_*(1-lid_*own_); v_ = v_*(1-give_*own_)[:, None]      # a lid has a light and a way of its own, and where it folds it gives way to the brow
             for e, name_ in enumerate(("left_eye", "right_eye")):
                 q_ = part(mark, name_); w_ = np.ptp(q_[:, 0])/2; v_ = v_ if lids[e] < 1 else v_*smooth(1.4, 2.2, np.linalg.norm((u-q_.mean(0))/[w_, .75*w_], axis=1))[:, None]      # round an eye that shuts only the lid goes
-            v_ = lips.shut(clear(even(v_[None]*even(lies[None, :, None], near, skin), near, skin, 3))[0], b_); tell(word, {w: round(float(q), 2) for q, w in sorted(zip(a, words), key=lambda q: -abs(q[0]))[:7]}, "shut", np.round(lids, 2).tolist())
+            v_ = lips.shut(unfolded(clear(even(v_[None]*even(lies[None, :, None], near, skin), near, skin, 3))[0], near, skin, view, 1-share[:, 0]), b_); tell(word, {w: round(float(q), 2) for q, w in sorted(zip(a, words), key=lambda q: -abs(q[0]))[:7]}, "shut", np.round(lids, 2).tolist())
             shown_[word] = SimpleNamespace(high=share*v_, low=(1-share)*v_, light=light_, share=share[:, 0], lids=lids, picture=im, marks=b_, does=sum(q*moves[w] for q, w in zip(a, words)))
         for word, q in shown_.items(): moves[word+HIGH], moves[word+LOW] = 0*q.does, q.does
         step = np.concatenate((step, *[np.stack((q.high, q.low)) for q in shown_.values()])); lights = np.concatenate((lights, *[np.stack((q.light*q.share, q.light*(1-q.share))) for q in shown_.values()])); words = [*words, *[w+e for w in shown_ for e in (HIGH, LOW)]]
@@ -263,15 +284,34 @@ def finished(d, limbs, m, tell):
     n = len(m.rim); i = np.arange(n-1); veil = at; follow.append((at+np.arange(2*n), np.tile(where[m.rim], 2))); q = skin.p[m.rim]; move = np.where(where[m.rim][None, :, None] >= 0, m.step[:, np.maximum(where[m.rim], 0)], 0); add(np.concatenate((q, q)), np.concatenate((np.stack((i, i+1, i+n+1), 1), np.stack((i, i+n+1, i+n), 1))), np.tile(dark(lip, np.full(1, .1)), (2*n, 1)), np.tile(move, (1, 2, 1)))      # open lips are no outline: a veil without any width, which only the outline of the figure sees drawn down to the lower lip
     high = np.interp(b[:, 0], *_line(b)[:2]); deep = b[:, 1]-np.interp(b[:, 0], *_line(b)[::2])
     out_ = skin.p[m.near]; cover = cKDTree(out_[:, ::2]); reach = lambda p: -np.quantile(-out_[cover.query(p[:, ::2], 24, workers=-1)[1], 1], .9, axis=1)      # where the skin lies in front of a place
-    sit = lambda v: c1+(v-c0) @ J.T; hard = sit(b[TEETH:BALLS]); back = max(0, float(np.max(reach(hard)+.2*size-hard[:, 1])))      # teeth keep their form, and as one they stay behind the skin
+    b, tooth = toothed(b, t); sit = lambda v: c1+(v-c0) @ J.T; hard = sit(b[TEETH:BALLS]); back = max(0, float(np.max(reach(hard)+.2*size-hard[:, 1])))      # teeth keep their form, and as one they stay behind the skin
     bites = {}
-    ends_ = b[TEETH:BALLS]; ends_ = ends_[(np.abs(ends_[:, 0]) < .6) & (moves["jawOpen"][TEETH:BALLS, 2] > -.02)]; q = sit(ends_); q = q[q[:, 2] < np.quantile(q[:, 2], .05)]; from_ = float(view(q)[:, 1].mean()); from .looks import bite
-    drops = [(e-from_)/k for w in m.shown.values() if (e := bite(w.picture, w.marks, k)) is not None]; drop = np.array([0, 0, -float(np.clip(np.median(drops), -.4, .5)) if drops else 0.]); tell("teeth end", np.round(drops, 2).tolist())      # how far down the upper teeth reach, where a picture shows it
+    # Each upper tooth ends on the line the pictures draw of the row, as low, as level and as round, is as wide as they draw it and has their colour.
+    from .looks import bite, seams
+    upper = moves["jawOpen"][TEETH:BALLS, 2] > -.02; tops = np.array([i for i in range(tooth.max()+1) if upper[tooth == i].mean() > .5]); x0 = view(c1[None])[0, 0]; some = {w: e for w, q in m.shown.items() if len(e := bite(q.picture, q.marks, k)) > 5}; bent, fall = np.zeros(3), {}
+    def across(): q = view(sit(b[TEETH:BALLS])); return [np.array([g(q[tooth == i, c])/k for i in tops]) for g, c in ((np.min, 0), (np.max, 0), (np.max, 1))]
+    if some:
+        e = np.concatenate(list(some.values())); x, y = (e[:, 0]-x0)/k, e[:, 1]/k; A = np.stack((np.ones(len(x)), x, x*x), 1); bent[0] = np.median(y); line = lambda x: bent[0]+bent[1]*x+bent[2]*x*x
+        for _ in range(12): w = 1/(1+((y-A @ bent)/.08)**2); bent = np.linalg.solve((A.T*w) @ A+np.diag([.01, 2, 2]), A.T @ (w*y)+[.01*np.median(y), 0, 0])
+        for w, e in some.items(): x = (e[:, 0]-x0)/k; fall[w+LOW] = float(np.clip(np.median((e[:, 1]/k-line(x))[np.abs(x) < 1.3] if (np.abs(x) < 1.3).any() else 0), -.15, .4))
+        lo, hi, _ = across(); o = np.argsort(lo+hi); cut = (hi[o][:-1]+lo[o][1:])/2-x0/k; found = [seams(m.shown[w].picture, x0+k*(at__ := np.arange((e[:, 0].min()-x0)/k, (e[:, 0].max()-x0)/k, .03)), k*(line(at__)+fall[w+LOW]), k) for w, e in some.items()]
+        def fits(wide, aside):      # how dark the pictures are where the seams between the teeth would lie
+            at__ = x0+k*(cut*wide+aside); got = [np.interp(at__[on], *f)[None] for f in found if (on := (at__ > f[0][0]) & (at__ < f[0][-1])).any()]; return np.mean(np.concatenate(got, 1)) if got else 0
+        tries = [(fits(w, a)-.02*abs(w-1)-.02*abs(a), w, a) for w in np.arange(.7, 1.16, .02) for a in np.arange(-.2, .21, .04)]; best, wide, aside = max(tries); wide, aside = (wide, aside) if best > .03 else (1., 0.); tell("row", round(float(best), 3), round(float(wide), 2), round(float(aside), 2))
+        side = np.sign(view(sit(c0[None]+[.5, 0, 0]))[0, 0]-x0); b[GUMS:BALLS, 0] = c0[0]+(b[GUMS:BALLS, 0]-c0[0])*wide+side*aside/size
+        white = np.quantile([np.median(light(e[np.abs(e[:, 0]-x0) < 1.2*k, 2:]), 0) for e in some.values() if (np.abs(e[:, 0]-x0) < 1.2*k).any()] or [white/lit/.9], .85, axis=0)*lit/.9; hard = sit(b[TEETH:BALLS]); back = max(0, float(np.max(reach(hard)+.2*size-hard[:, 1])))
+    lo, hi, ends_ = across(); q = view(sit(b[TEETH:BALLS])); mid_ = np.array([(q[tooth == i, 0].mean()-x0)/k for i in range(tooth.max()+1)]); o = np.argsort(mid_[tops]); tops, ends_ = tops[o], ends_[o]; give_ = 0*ends_
+    if some:
+        on = np.abs(mid_[tops]) < np.quantile(np.abs(np.concatenate(list(some.values()))[:, 0]-x0)/k, .95)+.2
+        if on.any(): give_ = np.interp(mid_[tops], mid_[tops][on], np.clip((line(mid_[tops])-ends_)[on], -.5, .6))
+    def lower(use):      # a tooth goes as one, and the gums go with the teeth beside them
+        x = (view(sit(b[use]))[:, 0]-x0)/k; own = (use >= TEETH) & (use < BALLS); x[own] = mid_[tooth[use[own]-TEETH]]; return np.stack((0*x, 0*x, -np.interp(x, mid_[tops], give_)), 1)
+    tell("teeth", give_.round(2).tolist(), white.round(3).tolist())
     def piece(mine, c, own):
         """Part of the measured head, laid in place. Gums and teeth are hard and keep their form. At rest the lower ones hang a little apart from the upper ones, as in every quiet jaw."""
-        f = t[mine[t].all(1)]; use, f = np.unique(f, return_inverse=True); f = f.reshape(-1, 3); q = b[use]; low = smooth(0, .03, -moves["jawOpen"][use, 2])[:, None]; w = 1. if own else smooth(.3, 1.3, deep[use])[:, None]; put = lambda v: (sit(v)+[0, back, 0]+drop+low*np.array([0, .12, -.35])*size)*w+(0 if own else laid(v)*(1-w)); home = put(q); p = home.copy()
+        f = t[mine[t].all(1)]; use, f = np.unique(f, return_inverse=True); f = f.reshape(-1, 3); q = b[use]; low, down = smooth(0, .03, -moves["jawOpen"][use, 2])[:, None], lower(use); w_ = 1. if own else smooth(.3, 1.3, deep[use])[:, None]; put = lambda v: (sit(v)+[0, back, 0]+down+low*np.array([0, .12, -.28])*size)*w_+(0 if own else laid(v)*(1-w_)); home = put(q); p = home.copy()
         if at_[mine][0] < TEETH: p[:, 1] = np.maximum(p[:, 1], reach(p)+.4*size)
-        go = np.stack([put(q+moves[w][use])-home if np.abs(moves[w][use]).max() > 1e-4 else 0*p for w in m.words]).astype("f4")
+        go = np.stack([(put(q+moves[w][use])-home if np.abs(moves[w][use]).max() > 1e-4 else 0*p)-np.array([0, 0, fall.get(w, 0)])*(1-low)*w_ for w in m.words]).astype("f4")
         # Where a muscle moves the skin, they stay behind it too: what is soft gives way place by place, teeth as one.
         soft = at_[mine][0] < TEETH; had = 0 if soft else max(0, float(np.max(reach(p)+.3*size-p[:, 1])))
         def under(w):
@@ -289,7 +329,7 @@ def finished(d, limbs, m, tell):
             together(then, list(range(len(m.words))))
         add(p, f, c(use, q), go)
     at_ = np.arange(len(b)); seen = (b[:, 2]-high < 1.5) | (deep > 2.5) & (b[:, 2]-high < 3.5)      # what lies right behind the skin beside the nose and the eyes never shows
-    piece((at_ >= TEETH) & (at_ < BALLS), lambda i, q: lambda n: np.maximum(dark(white, np.exp(-(np.maximum(q[:, 1]-q[:, 1].min()-.25, 0)/.8)**2)*(.55+.45*np.clip(-n[:, 1], 0, 1))*.9), dark(lip, np.full(1, .09))), True)
+    piece((at_ >= TEETH) & (at_ < BALLS), lambda i, q: lambda n: np.maximum(dark(white, np.exp(-(np.maximum(q[:, 1]-q[:, 1].min()-.25, 0)/np.where(upper[i-TEETH], 1.2, .6))**2)*(.55+.45*np.clip(-n[:, 1], 0, 1))*.9), dark(lip, np.full(1, .09))), True)
     piece(seen & (at_ >= GUMS) & (at_ < TEETH), lambda i, q: lambda n: dark(lip, .04+.10*np.exp(-np.maximum(q[:, 1]-c0[1]-.8, 0)/1.6)*(.55+.45*np.clip(-n[:, 1]*.6+n[:, 2]*.6, 0, 1))), True)
     rounds_ = rounded(skin, d, limbs, m.tone, lambda q: np.maximum(shade_(q), 1e-3), list(m.shown.values()), view, m.seen, lambda i: (body["seen"]["at"][i, m.coat]/65535*2-.5)*d["start"][m.coat][2:]); drawn, more_, solids = {}, [], []
     if m.shown:
@@ -320,6 +360,17 @@ def finished(d, limbs, m, tell):
 
 
 ACT = np.dtype([("at", "<u4"), ("go", "<i2", 3), ("light", "<i2")])
+
+
+def toothed(b, t):
+    """The measured head with teeth whose corners are nearly square, as teeth are drawn and mostly are, so that between two of them only a seam shows. Also which tooth each of their points is of."""
+    n = BALLS-TEETH; f = t[(t >= TEETH).all(1) & (t < BALLS).all(1)]-TEETH; own = connected_components(coo_matrix((np.ones(2*len(f)), (f[:, :2].T.ravel(), f[:, 1:].T.ravel())), (n, n)), directed=False)[1]; b = b.copy(); p = b[TEETH:BALLS]; mid = np.array([p[own == i].mean(0) for i in range(own.max()+1)]); upper = mid[:, 2] > np.median(mid[:, 2])
+    for i, c in enumerate(mid):
+        if c[1] > mid[:, 1].min()+1.6: continue                              # the ones in front
+        beside = np.flatnonzero((upper == upper[i]) & (np.arange(len(mid)) != i)); a = mid[beside[np.argsort(np.linalg.norm(mid[beside]-c, axis=1))[:2]]]; along = unit((a[1]-a[0])[None]*[1, 1, 0])[0]; mine = np.flatnonzero(own == i); q = p[mine]; s = (q-c) @ along; h = (q[:, 2]-q[:, 2].min()) if upper[i] else (q[:, 2].max()-q[:, 2])
+        rows = np.linspace(0, .9, 19); near = np.abs(h[:, None]-rows) < .09; lo, hi = (np.array([g(s[k]) if k.any() else np.nan for k in near.T]) for g in (np.min, np.max)); ok = np.isfinite(lo); full = [s[h < 1.].min(), s[h < 1.].max()]; keep = 1-.07*np.exp(-h/.05); l_, h_ = np.interp(h, rows[ok], lo[ok]), np.interp(h, rows[ok], hi[ok])
+        wide = np.where(s < 0, full[0]/np.minimum(l_, -.05), full[1]/np.maximum(h_, .05)); b[TEETH+mine] += (s*(np.clip(wide*keep, 1, 1.6)-1)*smooth(1.2, .8, h))[:, None]*along
+    return b, own
 
 
 def _seam():

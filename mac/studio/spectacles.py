@@ -27,7 +27,11 @@ class Lines:
 
     def says(self, p, blur, loop=True):
         """How well a line in space lies on a drawn one: 1 on it, 0 off it, less across it."""
-        u = self.q.on(self.view(p))-self.lo; d = np.roll(u, -1, 0)-np.roll(u, 1, 0) if loop else np.gradient(u, axis=0); a = 2*np.arctan2(-d[:, 0], d[:, 1]); at = [u[:, 1]-.5, u[:, 0]-.5]; C, S = self.maps[blur]
+        return self.runs(self.q.on(self.view(p)), blur, loop)
+
+    def runs(self, u, blur, loop=False):
+        """The same for a line on the picture."""
+        u = u-self.lo; d = np.roll(u, -1, 0)-np.roll(u, 1, 0) if loop else np.gradient(u, axis=0); a = 2*np.arctan2(-d[:, 0], d[:, 1]); at = [u[:, 1]-.5, u[:, 0]-.5]; C, S = self.maps[blur]
         return np.clip(map_coordinates(C, at, order=1)*np.cos(a)+map_coordinates(S, at, order=1)*np.sin(a), -.2, 1)
 
 
@@ -202,6 +206,15 @@ def drawn(g, view, q, name):
         x = np.linspace(-.1, 1, 5)[:, None]; a, b = g.ring(g.outer)[np.argmin(np.abs(g.ring(g.outer)[:, 2]-g.bar[0][2])+9*(np.cos(T) < 0))], g.bar[0]+[g.out+.12*k, 0, 0]; bar(a+(b-a)*x, np.full(5, 1.2*g.high), f, .12*k)
     if flat < 80: x = np.linspace(-1, 1, 9)[:, None]; e = np.abs(g.ring(g.outer)[:, 0]).min()+.1*k; bar(np.c_[e*x, 0*x+g.ring(g.outer)[np.argmin(g.ring(g.outer)[:, 0]), 1], g.bridge[0]+.1*k*(1-x*x)], np.full(9, g.bridge[1]), 1, .13*k)
     return np.asarray(hole) > 0, np.asarray(glass) > 0, np.asarray(hook) > 0
+
+
+class Hidden:
+    """What glasses hide of a face in one picture: from which row to which no outline is surely one of skin, and the lines drawn there, for the edge of a nose shows through a lens."""
+
+    def __init__(self, g, view, q, name, wide=.12):
+        rows = np.concatenate([q.on(view(g.hold(g.ring(g.outer+wide*g.k)*[f, 1, 1], g.held.get(name, np.zeros(6)))))[:, 1] for f in (1, -1)]); self.low, self.high = rows.max(), rows.min(); self.lines = Lines(view, q, g.eye, (.05,), .05, True)
+
+    def bare(self, u): return ((u[:, 1] > self.low) | (u[:, 1] < self.high)).astype(float)
 
 
 def coloured(g, parts, views, pictures):

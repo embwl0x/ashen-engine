@@ -7,7 +7,7 @@ leave over is taken from the picture itself. The word is the name of the picture
 import re
 
 import numpy as np
-from scipy.ndimage import gaussian_filter, map_coordinates, maximum_filter, median_filter, minimum_filter
+from scipy.ndimage import gaussian_filter, gaussian_filter1d, map_coordinates, maximum_filter, median_filter, minimum_filter
 from scipy.optimize import lsq_linear
 from scipy.spatial import cKDTree
 
@@ -140,12 +140,22 @@ def taught(files, rgb, a, seam, view, p, n, up, step, words, rest, hidden, eye, 
 
 
 def bite(im, b, size):
-    """Where the upper teeth end in the middle of an open mouth, in dots from the top, or None where that does not show."""
-    q = part(b, "mouth"); top, end, x = q[1, 1], q[4, 1], (q[1, 0]+q[4, 0])/2
-    if end-top < .25*size: return None
-    y = np.arange(top-.05*size, end-.04*size, .5); t = gaussian_filter(see(im, np.stack(np.meshgrid(np.linspace(-.35, .35, 15)*size+x, y), -1)).mean(-1).mean(1), 1.5); white = t[:max(3, int(.5*len(t)))].max(); dark = t[int(np.argmax(t[:max(3, int(.5*len(t)))])):].min()
-    if dark > .62*white: return None
-    i = int(np.argmax(t[:max(3, int(.5*len(t)))])); return float(y[i+int(np.argmax(t[i:] < (white+dark)/2))])
+    """The lower edge of the upper teeth in an open mouth: dots across and down, and the colour of the tooth above each. Empty where none show."""
+    q, l = part(b, "mouth"), part(b, "lips"); ends = l[np.argmin(l[:, 0])], l[np.argmax(l[:, 0])]; up, low = (np.array([ends[0], *k[np.argsort(k[:, 0])], ends[1]]) for k in (q[:3], q[3:]))
+    x = np.arange(ends[0][0]+.2*size, ends[1][0]-.2*size, .1*size); top, end = np.interp(x, *up.T), np.interp(x, *low.T); n = 48; y = top+(end-top)*np.linspace(-.15, 1, n)[:, None]
+    if len(x) < 4: return np.zeros((0, 5))
+    c = see(im, np.stack((np.tile(x, (n, 1)), y), -1)); t = gaussian_filter(c.mean(-1), (1.2, 1)); out = []
+    for j in np.flatnonzero(end-top > .2*size):
+        i = int(t[:int(.62*n), j].argmax()); dark = t[i:, j].min()
+        if dark > .62*t[i, j]: continue
+        e = i+int(np.argmax(t[i:, j] < (t[i, j]+dark)/2))
+        if y[e, j] > top[j]+.12*size: out.append((x[j], y[e, j], *c[i, j]))      # right under the lip it is only the lip that ends
+    return np.array(out).reshape(-1, 5)
+
+
+def seams(im, x, y, size):
+    """How much darker than beside it a picture is at each place across a row of teeth, a little above their edge `y`."""
+    t = np.mean([see(im, np.stack((x, y-h*size), -1)).mean(-1) for h in (.09, .13, .17, .21)], 0); step = max(1e-6, float(np.median(np.diff(x)))/size); return x, (gaussian_filter1d(t, .22/step)-gaussian_filter1d(t, .03/step))/max(1e-3, float(t.mean()))
 
 
 def lashed(im, e, size):
@@ -246,7 +256,7 @@ def settled(here, shown, lips, tell=lambda *_: None, moves=4, rounds=6):
         a, b = (P[lips.at[q]]+rows[k][lips.at[q], :3] for q in (lips.rim, lips.low)); q = np.linalg.norm(a-b, axis=1) > .06; q = np.concatenate((lips.at[lips.rim][q], lips.at[lips.low][q])); return smooth(.06, .16, cKDTree(P[q]).query(P[skin], workers=-1)[0]) if len(q) else np.ones(len(skin))
     apart = np.zeros(len(P), "f4")
     for i, q in enumerate(lips.lids): apart[q] = 1000*(i+1)
-    apart = P[skin]+apart[skin, None]; near = cKDTree(apart).query(apart, 4, workers=-1)[1]; blur = lambda q, s: gaussian_filter(np.log(q[..., :3].astype("f4").mean(2)/255+.02), s)
+    apart = P[skin]+apart[skin, None]; near = cKDTree(apart).query(apart, 10, workers=-1)[1]; blur = lambda q, s: gaussian_filter(np.log(q[..., :3].astype("f4").mean(2)/255+.02), s)
     lidded = {q["name"]: np.isin(d["bind"]["bone"][skin, 0], first) & (d["bind"]["weight"][skin, 0] > 0) for q, first in zip(limbs, np.cumsum([0]+[max(1, len(q["joints"])-1) for q in limbs])) if q.get("as") == "lid"}; pictures = {w: q.picture for w, q in shown.items()}; words = [w for w in pictures if w in does["looks"]]; lids = {w: {n: does["looks"][w][0 if n.startswith("right") else 1] for n in lidded} for w in words}; any_lid = np.any(list(lidded.values()), 0) if lidded else np.zeros(len(skin), bool); owner = {n: next((w for w in words if lids[w][n] == 1), None) for n in lidded}
     def keep():
         out, names = [], []

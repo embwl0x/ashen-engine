@@ -1742,8 +1742,10 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
     if X: field.sink(np.concatenate([q[0] for q in X]), np.clip(np.concatenate([q[1] for q in X]), -1.6, .6), np.concatenate([q[2] for q in X]), pictures, views, found["face"]); tell("sunk")
     glasses = shape = leaves = bend = None
     if found["face"] is not None and len(found["marks"]) > 1:
-        shape = visage.bent(found["face"], found["marks"], pictures, views, tell=tell); rim = visage.lids(shape, found["marks"], pictures, views, tell); shape = shape if rim is None else visage.seated(shape, rim); bend = skull.forehead(skull.bare(found["face"], shape), found["face"], pictures, views, tell); shape = shape if bend is None else (bend(shape[0]), *shape[1:]); visage.into(field, shape, visage.before_ears(shape, found["marks"], pictures, views)); field.trim(pictures, views, found["face"][:, 2].min()); field.face = cKDTree(found["face"]); tell("face in")
-        if rim is not None: glasses = glazed(field, np.concatenate(rim).mean(0), found["marks"], views, pictures, tell)
+        shape = visage.bent(found["face"], found["marks"], pictures, views, tell=tell); rim = visage.lids(shape, found["marks"], pictures, views, tell); worn_ = None if rim is None else spectacled(np.concatenate(rim).mean(0), found["marks"], views, pictures, tell)
+        if worn_ is not None: shape = visage.bent(found["face"], found["marks"], pictures, views, tell=tell, covers={k: spectacles.Hidden(worn_, views[k], q, k) for k, q in pictures.items()}); rim = visage.lids(shape, found["marks"], pictures, views, tell) or rim      # the nose again, now that it is known what is glasses
+        shape = shape if rim is None else visage.seated(shape, rim); bend = skull.forehead(skull.bare(found["face"], shape), found["face"], pictures, views, tell); shape = shape if bend is None else (bend(shape[0]), *shape[1:]); visage.into(field, shape, visage.before_ears(shape, found["marks"], pictures, views)); field.trim(pictures, views, found["face"][:, 2].min()); field.face = cKDTree(found["face"]); tell("face in")
+        if worn_ is not None: glasses = glazed(field, worn_, views, pictures)
     if field.top is not None: field.combed(found["face"][:, 2].min() if found["face"] is not None and len(found["face"]) else TALL*.88, found["face"])
     if above:
         cloud = np.concatenate([Grid.skin(g, F) for g, F in (field.body, *([field.top] if field.top else []))]); some = next((views[k] for k in pictures if pictures[k].close), views[next(iter(views))]); raise_ = {k: over_view(q) if q.over else raised(q, cloud, some.far, some.mid, tell) for k, q in above.items()}
@@ -1993,11 +1995,14 @@ def closed(q, view, shoulders):
         w = smooth(1.5, 1., far)[..., None]; q.rgb = q.rgb.copy(); q.rgb[box] = np.clip(part*(1-w)+cloth*w, 0, 1)
 
 
-def glazed(field, eye, marks, views, pictures, tell):
+def spectacled(eye, marks, views, pictures, tell):
+    """The glasses a face wears in its close pictures, or None."""
+    some = [k for k in marks if np.exp(views[k].v[3])*eye[0]/3.5 > 14 and abs(turned(side_now(views[k]))) < 95]; return spectacles.fit(eye, views, pictures, some, tell) if some else None
+
+
+def glazed(field, g, views, pictures):
     """Glasses as a thing of their own in front of the eyes, and the skin behind them painted in where a picture has them."""
-    side = lambda k: abs(turned(side_now(views[k]))); some = [k for k in marks if np.exp(views[k].v[3])*eye[0]/3.5 > 14 and side(k) < 95]; g = spectacles.fit(eye, views, pictures, some, tell) if some else None
-    if g is None: return None
-    parts = spectacles.worn(g, field); tones = spectacles.coloured(g, parts, views, pictures)
+    side = lambda k: abs(turned(side_now(views[k]))); parts = spectacles.worn(g, field); tones = spectacles.coloured(g, parts, views, pictures)
     def clean(k):
         q = pictures[k]
         if side(k) > 100 or q.empty: return

@@ -185,7 +185,7 @@ The muscles give any face a fair joy. A picture gives it its own. Put close fron
 | --- | --- |
 | `look-closed.jpg` | Both eyes shut, lids and lashes. Every blink uses it. |
 | `look-joy.jpg`, `look-surprise.jpg`, `look-anger.jpg`, `look-sad.jpg` | The feeling with that word |
-| `look-say-A.jpg`, `look-say-E.jpg`, `look-say-O.jpg`, `look-say-M.jpg` | The mouth in that sound. All `speech` is mixed from them. |
+| `look-say-A.jpg`, `look-say-E.jpg`, `look-say-O.jpg`, `look-say-M.jpg` | The mouth in that sound, caught in the middle of quiet talk. A posed, wide open mouth makes every word look shouted. All `speech` is mixed from them, and the teeth take their width, height and colour from the pictures that show them. |
 | `look-ANYTHING.jpg` | A look under any word you like, such as `look-wink.jpg` |
 
 Head, light, hair and glasses stay as they are in the front view. Only the look changes. Without such pictures `better` lists those that help most, with words for an image tool in `draw`. The answer shows `looks_seen`, each picture above the figure doing the same. Then use the words like any other.

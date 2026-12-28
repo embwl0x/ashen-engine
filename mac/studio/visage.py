@@ -36,9 +36,10 @@ def plain():
     edge = np.array([[6.9, 6.2, 1.2], [6.75, 5.8, -.7], [6.35, 5.0, -2.4], [5.75, 4.1, -3.7], [5.1, 3.5, -4.9], [4.3, 2.9, -5.8], [3.1, 2.2, -6.7], [1.65, 1.4, -7.3], [0, .9, -7.5]]); d, j = cKDTree(P).query(np.concatenate((edge, (edge[:-1]*[-1, 1, 1])[::-1]))); return P, N, P[j]
 
 
-def bent(face, marks, pictures, views, rounds=8, tell=lambda *a: None, soft=30.):
+def bent(face, marks, pictures, views, rounds=8, tell=lambda *a: None, soft=30., covers=None):
     """The plain face, bent to this one. `face` holds roughly where its marks are, `marks` the pixels of all of them in every picture that shows it.
     It is stretched as a whole first, both halves alike, and gives way in broad bends only, so it stays a face whatever the pictures disagree on.
+    `covers` says where glasses are in each picture. Until they are found the outline is not believed at the height of the eyes. Once they are, all of it is but theirs.
     Returns places, which way each faces and how much each is to be believed."""
     from . import around as A
     P, N, J = plain(); a, b = A.FACE-A.FACE.mean(0), face-face.mean(0); U, D, Vt = np.linalg.svd(b.T @ a); R = U @ np.diag([1, 1, np.sign(np.linalg.det(U @ Vt))]) @ Vt; s = D.sum()/(a*a).sum(); o = face.mean(0); put = lambda p: s*(p-A.FACE.mean(0)) @ R.T+o; P = P-A.FACE.mean(0); J = J-A.FACE.mean(0)
@@ -56,6 +57,9 @@ def bent(face, marks, pictures, views, rounds=8, tell=lambda *a: None, soft=30.)
     names = [k for k in pictures if k in marks or 18 <= abs(A.side_now(views[k])) <= 100]; x = np.zeros(3*size+6); own = {k: np.zeros(4) for k in names}; total = 3*size+6; T = {k: A.seen_marks(pictures[k], marks[k][A.MARKS]) for k in marks}
     def shape(x): return all_+np.einsum("pcj,cj->pc", K, x[:3*size].reshape(3, size))+stretch @ x[3*size:]
     world = lambda p: s*p @ R.T+o; dn = lambda i, Jp: np.concatenate([(Jp @ (s*R))[:, :, c, None]*K[i][:, c][:, None] for c in range(3)]+[(Jp @ (s*R)) @ stretch[i]], 2)
+    def bare_(name, u, h):                                               # how much an outline is one of skin
+        if covers is None: return smooth(.9, 1.7, np.abs(h-3.2))
+        return covers[name].bare(u)
     for r in range(rounds):
         now = world(shape(x)); H, y = H0.copy(), -H0 @ x; more, off = {}, {}
         for name in names:
@@ -77,10 +81,14 @@ def bent(face, marks, pictures, views, rounds=8, tell=lambda *a: None, soft=30.)
             if abs(side) >= 18:                                          # the profile, or the far cheek of a face turned away
                 i = np.flatnonzero((N @ (R.T @ v.eye) > -.35) & (N @ (R.T @ v.eye) < .55) & (P[:, 1] < 5) & (P[:, 2] > -10.5) & (P[:, 2] < 7)); bare = Nudged(lambda p, v=v, z=z: (lambda u: (u-mid) @ np.array([[1+z[0], -z[1]], [z[1], 1+z[0]]]).T+mid+z[2:]*big)(v(p)), v.v); at, rim, way, e = A.edges(q, bare, now[i], None, 2.5)
                 if len(at) > 8:
-                    h = P[i[at]][:, 2]; way = way/np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-6); edge = abs(side) > 72; glass = smooth(.9, 1.7, np.abs(h-3.2)); t = (1.6 if edge else .5)*fine*smooth(-9, -7.4, h)*(1-smooth(4.6, 6, h))*glass/np.sqrt(1+(e/.5)**2)*np.sqrt(60/max(len(e), 60)); add(i[at], way, -e, t); off.setdefault(name, []).append(("edge", round(float(np.average(np.abs(e), weights=t+1e-9)), 2)))
+                    h = P[i[at]][:, 2]; way = way/np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-6); edge = abs(side) > 72; glass = bare_(name, rim, h); t = (1.6 if edge else .5)*fine*smooth(-9, -7.4, h)*(1-smooth(4.6, 6, h))*glass/np.sqrt(1+(e/.5)**2)*np.sqrt(60/max(len(e), 60)); add(i[at], way, -e, t); off.setdefault(name, []).append(("edge", round(float(np.average(np.abs(e), weights=t+1e-9)), 2)))
                 if edge:                                                 # and its middle line itself, down into the hollows
                     i = mid_; rim, out = q.rim, q.way/np.maximum(np.linalg.norm(q.way, axis=1, keepdims=True), 1e-6); u = seen(i)[0]; d, j = cKDTree(rim).query(u); e = ((rim[j]-u)*out[j]).sum(1)/big; Nw = np.stack((N[i] @ (R.T @ v.turn[0]), -(N[i] @ (R.T @ v.turn[2]))), 1); same = (Nw*out[j]).sum(1); h = P[i][:, 2]
-                    t = 2.2*fine*smooth(.2, .6, same)*smooth(-8.4, -7.6, h)*(1-smooth(4.6, 6, h))*smooth(1.3, 2.2, np.abs(h-3.2))/np.sqrt(1+(d/big/.6)**2)*np.sqrt(60/max(len(i), 60)); add(i, out[j], e, t); off[name].append(("line", round(float(np.average(np.abs(e), weights=t+1e-9)), 3)))
+                    t = 2.2*fine*smooth(.2, .6, same)*smooth(-8.4, -7.6, h)*(1-smooth(4.6, 6, h))*(smooth(1.3, 2.2, np.abs(h-3.2)) if covers is None else bare_(name, rim[j], h))/np.sqrt(1+(d/big/.6)**2)*np.sqrt(60/max(len(i), 60)); add(i, out[j], e, t); off[name].append(("line", round(float(np.average(np.abs(e), weights=t+1e-9)), 3)))
+                    if covers is not None and q.close and r:             # behind a lens no outline shows it, but its edge is drawn there and goes on from the tip upwards, until a rim crosses it
+                        a = np.argsort(h); z_ = np.arange(-.4, 5, .08); c = np.stack([gaussian_filter1d(np.interp(z_, h[a], u[a, k]), 2, mode="nearest") for k in (0, 1)], 1); g = np.gradient(c, axis=0); g = np.stack((-g[:, 1], g[:, 0]), 1)/np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-6); g *= np.sign((g @ Nw.mean(0)).sum()); s_ = np.arange(-.6, .41, .04); L = covers[name].lines
+                        says = gaussian_filter1d(np.stack([L.runs(c+g*b*big, .05) for b in s_]), 4, axis=1, mode="nearest"); k = (says-.5*(s_[:, None]/.6)**2).argmax(0); much = np.clip(says[k, np.arange(len(z_))], 0, 1); out_ = covers[name].bare(c); much = np.minimum.accumulate(smooth(.4, .65, much))*(1-out_); some = np.interp(h, z_, much, 0, 0)*smooth(.2, .6, same); at = np.stack([np.interp(h, z_, g[:, e_]) for e_ in (0, 1)], 1); rest = np.median(s_[k][out_ > 0]) if out_.any() else 0.; lift = np.interp(h, z_, gaussian_filter1d(s_[k], 2, mode="nearest")-rest)
+                        add(i, at, lift, 6*fine*some*np.sqrt(60/max(len(i), 60))); off[name].append(("behind", round(float(much.mean()), 2)))
             if not rows: continue
             G, y_ = np.concatenate(rows), np.concatenate(want); G, V = G[:, :total], G[:, total:]; prior = np.array([.03, .04, .25, .25])**-2.*.5; M = np.linalg.inv(V.T @ V+np.diag(prior)); c = V.T @ y_-prior*z; B = G.T @ V; H += G.T @ G-B @ M @ B.T; y += G.T @ y_-B @ (M @ c); more[name] = M, c, B
         d = np.linalg.solve(H+1e-6*np.eye(total), y); x = x+d
