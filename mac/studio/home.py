@@ -47,7 +47,9 @@ def measure(stage, node, own):
         for q in stage.meshes[n.mesh][1]:
             looks.add(stage.looks[q.look].name); f = np.asarray(q.f).reshape(-1, 3)
             for c in C:
-                p = np.asarray(q.p, float) @ (M @ c)[:3, :3].T+(M @ c)[:3, 3]; a, b, c_ = p[f[:, 0]], p[f[:, 1]], p[f[:, 2]]; full = np.linalg.norm(np.cross(b-a, c_-a), axis=1)/2; mid = (a+b+c_)/3; area += full.sum(); first += full @ mid; second += float(full @ (a*a+b*b+c_*c_).sum(1))
+                p = np.asarray(q.p, float) @ (M @ c)[:3, :3].T+(M @ c)[:3, 3]; a, b, c_ = p[f[:, 0]], p[f[:, 1]], p[f[:, 2]]; full = np.linalg.norm(np.cross(b-a, c_-a), axis=1)/2; mid = (a+b+c_)/3
+                if n.skin is not None: a, b, c_ = (v-full @ mid/max(full.sum(), 1e-12) for v in (a, b, c_)); mid = mid*0      # programs keep what hangs on bones in places of their own
+                area += full.sum(); first += full @ mid; second += float(full @ (a*a+b*b+c_*c_).sum(1))
     return [float(f"{v:.7g}") for v in (area, *first, second)], sorted(looks)
 
 
