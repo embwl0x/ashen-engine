@@ -18,4 +18,4 @@ class Timeline:
         return self.events[name]["frame"]/self.fps
 
     def cues(self):
-        return [{"kind": "impact", "at": self.time(name), **{k: v for k, v in e.items() if k != "frame"}} for name, e in self.events.items()]
+        return [{"kind": "impact", **{k: v for k, v in e.items() if k != "frame"}, "at": self.time(name)} for name, e in self.events.items()]

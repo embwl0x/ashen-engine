@@ -1,6 +1,7 @@
 """Optional interval timings for one Studio render. Workers return numbers with
 the frame they drew. The receiver measures delivery in movie order, including
 any time spent waiting for the next picture. No extra waits or GPU queries."""
+from bisect import bisect_left
 from functools import partial
 from math import ceil
 from time import monotonic
@@ -56,23 +57,31 @@ class TimedDrawing(Drawing):
 
     def take(self, item, answer):
         pixels, costs = answer
-        self.frames.append((monotonic(), costs))
+        self.delivered += 1
+        for i, cost in enumerate(costs):
+            self.costs[i] += cost
+        if self.delivered == self.bounds[len(self.walls)]:
+            self.walls.append(monotonic())
+            self.totals.append(self.costs)
+            self.costs = [0.0, 0.0, 0, 0.0, 0.0]
         return super().take(item, pixels)
 
     def begin(self):
-        self.frames = []
-        self.began = monotonic()
+        self.bounds = windows(self.plan["frames"], self.plan["fps"], self.cuts)
+        self.delivered = 0
+        self.costs = [0.0, 0.0, 0, 0.0, 0.0]
+        self.totals = []
+        self.walls = [monotonic()]
 
     def finish(self, machine):
         done = monotonic()
         fps = self.plan["fps"]
-        bounds = windows(len(self.frames), fps, self.cuts)
-        walls = [self.began] + [self.frames[i-1][0] for i in bounds[1:]]
+        bounds, walls = self.bounds, self.walls
         busy = coverage(machine.spans, walls)
         intervals = []
         for i, (a, b) in enumerate(zip(bounds, bounds[1:])):
             elapsed = walls[i+1]-walls[i]
-            scene, geometry, count, prepare, collect = map(sum, zip(*(cost for _,cost in self.frames[a:b])))
+            scene, geometry, count, prepare, collect = self.totals[i]
             intervals.append(dict(
                 first_frame=a, frames=b-a, start_s=round(a/fps,6), end_s=round(b/fps,6),
                 delivery_s=round(elapsed,6), delivery_ms_per_frame=round(1000*elapsed/(b-a),3),
@@ -81,7 +90,7 @@ class TimedDrawing(Drawing):
                 other_submit_s=round(max(0.,prepare-scene-geometry),6), collect_s=round(collect,6)))
         slowest = max(intervals, key=lambda row: row["delivery_ms_per_frame"])
         self.report["timings"] = dict(
-            summary=dict(slowest=slowest, writer_wall_s=round(done-self.began,6),
+            summary=dict(slowest=slowest, writer_wall_s=round(done-walls[0],6),
                          writer_tail_s=round(done-walls[-1],6)),
             intervals=intervals,
             measurement=[
@@ -97,7 +106,9 @@ class TimedDrawing(Drawing):
 def windows(count, fps, cuts):
     """Roughly one second per interval, merging on long films and respecting cuts."""
     step = max(fps, ceil(count/120))
-    edges = sorted({0, count, *(ceil(t*fps) for t in cuts if 0 < t*fps < count)})
+    # Compare the same i/fps clock as the drawing job. Multiplying the
+    # cut by fps can round an exact frame up to a fraction past its edge.
+    edges = sorted({0, count, *(bisect_left(range(count), t, key=lambda i: i/fps) for t in cuts)})
     ends = [0]
     for a, b in zip(edges, edges[1:]):
         # Balance the windows to avoid a short tail skewing the comparison.

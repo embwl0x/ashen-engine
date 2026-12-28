@@ -731,11 +731,15 @@ extern "C" int ashen_media_carry(const char *path, const char *heard, const char
         auto picture = [both addMutableTrackWithMediaType:AVMediaTypeVideo preferredTrackID:kCMPersistentTrackID_Invalid];
         auto audio = [both addMutableTrackWithMediaType:AVMediaTypeAudio preferredTrackID:kCMPersistentTrackID_Invalid];
         picture.preferredTransform = video.preferredTransform;
-        const auto all = video.timeRange;
-        if (![picture insertTimeRange:all ofTrack:video atTime:kCMTimeZero error:&why] ||
-            ![audio insertTimeRange:CMTimeRangeGetIntersection(sound.timeRange, CMTimeRangeMake(kCMTimeZero, all.duration)) ofTrack:sound atTime:sound.timeRange.start error:&why])
+        // Each begins where its movie begins to play, and the sound ends with the picture.
+        const auto all = played(video).target, sung = played(sound).target;
+        const auto late = CMTimeMaximum(CMTimeSubtract(all.start, gap(movie)), kCMTimeZero), from = CMTimeMaximum(CMTimeSubtract(sung.start, gap(other)), kCMTimeZero);
+        const auto length = CMTimeMinimum(sung.duration, CMTimeSubtract(CMTimeAdd(late, all.duration), from));
+        if (![picture insertTimeRange:all ofTrack:video atTime:late error:&why] || CMTimeCompare(length, kCMTimeZero) <= 0 ||
+            ![audio insertTimeRange:CMTimeRangeMake(sung.start, length) ofTrack:sound atTime:from error:&why])
             return fail(error, capacity, reason(why, @"The two could not be put together."));
         auto session = [[AVAssetExportSession alloc] initWithAsset:both presetName:AVAssetExportPresetPassthrough];
+        if (!session) return fail(error, capacity, @"The two could not be put together.");
         auto url = [NSURL fileURLWithFileSystemRepresentation:dest isDirectory:NO relativeToURL:nil];
         session.outputURL = url;
         session.outputFileType = [url.pathExtension.lowercaseString isEqualToString:@"mov"] ? AVFileTypeQuickTimeMovie : AVFileTypeMPEG4;

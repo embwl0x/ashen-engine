@@ -1269,6 +1269,7 @@ def look(name, near=None, way="cli", *, beside=None, **part):
     if near is not None:
         if (at := second(str(near))) is None:
             raise Problem("near", "Give a second of the movie, such as 6.4")
+        if beside or part: raise Problem("near", "near shows nine frames around one second by itself. Leave it out, or leave out "+", ".join([*["beside"]*bool(beside), *part]))
         watch.close(movie, folder/"near.jpg", at=at)
         return dict(answer, look=str(folder/"near.jpg"))
     if beside or part:

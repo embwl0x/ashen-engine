@@ -112,7 +112,7 @@ ACTIONS = {
               {"movie":{"type":"string","description":"A take ID, a film by name, or on the command line the path of a movie."},
                "near":{"anyOf":[{"type":"string","pattern":SECOND},number(0,36000)],"description":"A second of the movie to look at closely, such as 35.9, nine frames in a row."},
                "beside":{"type":"string","description":"An earlier version, named the same way as movie. Shows the same moments of both side by side."},
-               "at":{**TIMES["at"], "description":"Which moments, up to 12 seconds such as [0.5, 2]. Default six, evenly spaced."},
+               "at":{"anyOf":[number(0,36000),array(number(0,36000),1,12)], "description":"Which moments, up to 12 seconds such as [0.5, 2]. Default six, evenly spaced."},
                "crop":{**array(number(0,65536,"integer"),4,4), "description":"A detail at full size: left, top, width and height in pixels of the movie."},
                "span":{**array(number(0,36000),2,2), "description":"Start and length in seconds, up to 12 s, of a short copy with its sound."}}),
     "score": ("Score a previous movie by take ID without redrawing. Existing sound is mixed unless replace_audio=true.",
