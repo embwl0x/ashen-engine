@@ -381,6 +381,9 @@ class Foreman(threading.Thread):
             raise RuntimeError("The process drawing the film stopped answering")
         self.crew.remove(h)
         self.table.give_back(h)
+        if h is self.going:                                      # it goes for good, whoever sends it
+            self.going, self.went, warm = None, True, False
+            with self.table.news: self.job.recent.clear()        # what the chip did with it says nothing about now
         if self.table.sequence > 1: self.job.leave()             # what it had not drawn comes first now, not the end of a long run
         self.table.workers = 1+len(self.crew)-self.away
         self.since, self.rates = None, []
@@ -407,7 +410,7 @@ class Foreman(threading.Thread):
         if self.table.sequence and n > len(shown) and (gpu_bound or self.away or not shown):
             worth = False
         worth = worth and all(h.owes or h.lends or monotonic()-h.taken < start(h.kind) for h in self.crew)
-        if self.going or self.went and len(self.job.recent) < self.table.sequence//4: worth = False      # first see how the chip does without the one that went
+        if self.going or self.went and self.full() is not False: worth = False       # first see how the chip does without the one that went
         if not worth and (not n or monotonic()-self.looked < .1): return
         self.looked = monotonic()
         if monotonic() < self.recheck: return
@@ -425,7 +428,8 @@ class Foreman(threading.Thread):
         if n >= self.most or not worth or (core := seat(max(1, size-has))) is None: return
         try: self.add(core, size)
         except OSError: self.most = n
-        if self.table.sequence and self.went: self.went, self.pause, self.calm = False, 2*self.pause, monotonic()+30*self.pause
+        else:
+            if self.went: self.went, self.pause, self.calm = False, 2*self.pause, monotonic()+30*self.pause
         return len(self.crew) > n
 
     def add(self, core, size=0, fresh=False):
@@ -586,15 +590,19 @@ class Foreman(threading.Thread):
         h = self.crew[-1] if self.crew else None
         if self.going not in self.crew: self.going = None
         if self.going:
-            if self.going.owes: return
-            self.part(self.going)
-            self.going, self.went = None, True
-            with self.table.news: self.job.recent.clear()        # what the chip did with it says nothing about now
+            if not (self.going.owes or self.going.lends): self.part(self.going)
             return
         if self.table.sequence == 1 or not h or h.seat is None or not all(h.shown for h in self.crew) or monotonic() < self.calm: return
-        if len(self.job.recent) < self.table.sequence//4 or self.job.occupancy() < .97: return
+        if not self.full(): return
         self.going = h
-        self.send(h, "leave", ())
+        if h.owes: self.send(h, "leave", ())
+
+    def full(self):
+        """Whether the chip has all it can do, or None as long as too few frames have shown it."""
+        with self.table.news:
+            enough = self.table.sequence//4
+            if len(self.job.recent) < enough: return None
+            return sum(map(bool, self.job.recent)) >= enough and self.job.occupancy() >= .97
 
 
 # Whoever asks.
