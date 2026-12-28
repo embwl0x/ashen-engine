@@ -256,7 +256,7 @@ class Link:
         if not change: return None
         new = patched(self.state["scene"], change); Shot_(new); self.state["scene"] = new
         names = {n for kind in ("objects", "lamps", "views", "materials") for n in (change.get(kind) or {})}|{t.split(".")[1] for t in change.get("tracks") or {}}; every, notes = b.changed, b.notes
-        return {"changed": [c for c in every if any(re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", c) for n in names) or "camera" in change and "camera" in c] or every, **({"notes": notes} if notes else {})}
+        return {"changed": [c for c in every if any(re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", c) for n in names) or "camera" in change and "camera" in c] or every or [f"{n} is back as it was" for n in sorted(names)], **({"notes": notes} if notes else {})}
 
     def draw(self):
         """Ashen's picture of the world, from where the other side looks at it if it says so."""
