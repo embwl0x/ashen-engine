@@ -149,6 +149,7 @@ Name each picture by its side, in degrees.
 | `back-right-135.jpg`, `back-left-135.jpg`, `back-180.jpg` | Seen from behind |
 | `close-front-0.jpg`, `close-right-45.jpg` | The head and shoulders, for a sharp face |
 | `no-arms-right-90.jpg` | A side view with the arms taken away, which shows the hip behind them |
+| `look-joy.jpg`, `look-closed.jpg`, `look-say-A.jpg` | The same close front view with that look on the face. See [looks of its own](#looks-of-its-own). |
 | `above-front-0.jpg`, `top.jpg` | From about 45 degrees above, or from straight above. They show the hair on top and what lies between two buns. |
 
 **Only one or two pictures?** Begin with those. The answer lists the sides that are missing under `pictures`, each with words for an image tool in `draw` and a file name in `save_as`. Give your image tool the words and your own pictures, save what it makes in the same folder and run `next`.
@@ -175,6 +176,25 @@ s.bring("NAME", face={"speech": [{"at": 0.2, "sound": "E"}, {"at": 0.4, "sound":
 ```
 
 In a JSON scene it is `"face": {"feel": "tired but amused"}` on the figure. `smile`, `smirk`, `mouth`, `brow`, `brow_left`, `brow_right`, `gaze` and `blink` can have tracks, such as `objects.hero.face.smile`. `./run.sh agent describe feel` lists feelings and muscles. A smile the pictures already show counts as its rest. A figure made earlier gets its mouth the next time you run `bring` with its name.
+
+### Looks of its own
+
+The muscles give any face a fair joy. A picture gives it its own. Put close front views of the same head in the folder, each with one look, and run `bring` again. Only the face is made anew.
+
+| Name | What it teaches |
+| --- | --- |
+| `look-closed.jpg` | Both eyes shut, lids and lashes. Every blink uses it. |
+| `look-joy.jpg`, `look-surprise.jpg`, `look-anger.jpg`, `look-sad.jpg` | The feeling with that word |
+| `look-say-A.jpg`, `look-say-E.jpg`, `look-say-O.jpg`, `look-say-M.jpg` | The mouth in that sound. All `speech` is mixed from them. |
+| `look-ANYTHING.jpg` | A look under any word you like, such as `look-wink.jpg` |
+
+Head, light, hair and glasses stay as they are in the front view. Only the look changes. Without such pictures `better` lists those that help most, with words for an image tool in `draw`. The answer shows `looks_seen`, each picture above the figure doing the same. Then use the words like any other.
+
+```python
+s.bring("NAME", face={"feel": [[0, "rest"], [1, "joy"], [3, "wink"]]})
+```
+
+A picture from the front shows no depth. How far a jaw drops back comes from the muscles, so check wide open mouths from the side.
 
 ### Glasses
 

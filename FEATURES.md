@@ -50,7 +50,7 @@ For each sheet open `look` and read `do`. Resolve any missing textures with `cha
 | [One landscape or room](PICTURES.md#a-whole-picture-as-a-place) | Outline foreground objects on Linux. Check hidden edges on the move. | `bring PICTURE --kind place` |
 | [Isolated figure](PICTURES.md) on Mac | Check the backdrop, joints and silhouette. | `bring fox` |
 | [Several sides of one person](PICTURES.md#a-person-from-several-pictures) on Mac | Label angles and compare outlines. Try `bring FOLDER --near 'front-0 jaw'` for a view named `front-0.jpg`. | `bring FOLDER --kind person` |
-| [A figure from pictures that speaks and feels](PICTURES.md#a-face-that-speaks-and-feels) on Mac | Check open lips and the widest smile close up, from the front and both sides. | `describe feel` or `describe speech` |
+| [A figure from pictures that speaks and feels](PICTURES.md#a-face-that-speaks-and-feels) on Mac | Add [pictures of its looks](PICTURES.md#looks-of-its-own) for smiles, blinks and sounds of its own. Check open lips and the widest smile close up, from the front and both sides. | `describe feel` or `describe speech` |
 | [Different pictures in one film](FILMS.md#make-a-video-from-a-folder-of-pictures) | Check each camera move on the draft sheet. | `film FOLDER` |
 | [GLB, glTF, FBX, OBJ, STL or PLY](MODELS.md) | Keep textures beside the file. Read `missing` and `notes`. Check height and clip start. Board the returned `scene` or adapt `use`. | `bring FILE.glb` |
 | [Sculpture from scratch](SCULPTING.md) | Change strokes, pose, hair and hanging clothes. Stroke colour stays local. | `sculpt NAME --start traveler` |

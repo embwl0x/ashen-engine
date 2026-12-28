@@ -22,7 +22,7 @@ In `objects.hero.person.speech`, place keys at the **centers** of the mouth pose
 
 To move a line with a [deed](CHARACTERS.md), put `speech` on the deed. Count seconds from its start. Give the deed or a beat a `feel` such as `"joy"`.
 
-A [figure from pictures](PICTURES.md#a-face-that-speaks-and-feels) takes the same `speech` and `feel` in its `face`.
+A [figure from pictures](PICTURES.md#a-face-that-speaks-and-feels) takes the same `speech` and `feel` in its `face`. With pictures such as `look-say-A.jpg` it speaks with [lips of its own](PICTURES.md#looks-of-its-own).
 
 ```json
 {"speech":[{"at":0,"sound":"rest"},{"at":0.18,"sound":"M"},
