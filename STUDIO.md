@@ -151,7 +151,7 @@ An error in a Python shot can also have these fields.
 {"what": "hero's face is hidden behind pillar from 1.2 to 2.0 s.", "fix": "Move the camera or pillar.", "at": 1.6}
 ```
 
-Check hidden faces and hands, cut-off heads, tiny or missing subjects, feet above or below the floor and cameras inside walls or below ground. A shot that fails partway through can also give a time to inspect. Keep deliberate effects.
+Check hidden faces and hands, cut-off heads, tiny or missing subjects, feet above or below the floor, cameras inside walls or below ground, and a hammer or other striker that reaches the place of its `blow` from inside or behind the surface. A movie render notes such a striker in its receipt, so `watch` names it too. A shot that fails partway through can also give a time to inspect. Keep deliberate effects.
 
 #### Find a sign, car or camera stuck in a building
 

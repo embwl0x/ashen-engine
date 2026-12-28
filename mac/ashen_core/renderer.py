@@ -74,6 +74,8 @@ def _library():
     lib.ashen_worn_release.restype = None
     lib.ashen_mesh_wear.argtypes = [ptr, ptr, ptr, ptr, ptr, ptr, char, size]
     lib.ashen_mesh_wear.restype = ct.c_int
+    lib.ashen_mesh_mark.argtypes = [ptr, ptr, ptr, size]
+    lib.ashen_mesh_mark.restype = ct.c_int
     lib.ashen_mesh_skin.argtypes = [ptr, ptr, ptr, uint, ptr, size, char, size]
     lib.ashen_mesh_skin.restype = ct.c_int
     lib.ashen_mesh_move.argtypes = [ptr, ptr, ptr, size, ptr, size, char, size]
@@ -591,9 +593,9 @@ class Renderer:
     def __exit__(self, *exc):
         self.close()
 
-    def _mesh(self, mesh):
-        """Upload a mesh the first time it appears. It leaves with the object."""
-        key = id(mesh)
+    def _mesh(self, mesh, marks=None):
+        """Upload a mesh the first time it appears. It leaves with the object. What blows have marked has a copy of its own."""
+        key = id(mesh) if marks is None else (id(mesh), id(marks))
         bent = hasattr(mesh, "bones")
         arrays = None if bent else (mesh.positions, mesh.normals,
                   _detail(mesh),
@@ -606,9 +608,12 @@ class Renderer:
             self._lib.ashen_mesh_release(self._handle, entry.handle)
             del self._meshes[key]
         entry = _Moved(self, mesh) if hasattr(mesh, "skin") else _Posed(self, mesh) if bent else _Upload(self, mesh, arrays)
+        if marks is not None and self._lib.ashen_mesh_mark(self._handle, entry.handle, marks.table.ctypes.data, marks.table.nbytes):
+            self._lib.ashen_mesh_release(self._handle, entry.handle)
+            raise RuntimeError("Not enough memory for the marks on a thing")
         gone = self._gone
         # The callback may run on any thread. Free the memory at the next pose.
-        entry.watch = ref(mesh, lambda _: gone.append((key, entry_ref())))
+        entry.watch = [ref(x, lambda _: gone.append((key, entry_ref()))) for x in (mesh, marks) if x is not None]
         entry_ref = ref(entry)
         self._meshes[key] = entry
         if isinstance(entry, _Posed): entry.rest.posed = entry_ref
@@ -717,7 +722,7 @@ class Renderer:
 
     def _singles(self, items, shadows, records, handles, casts):
         count = len(items)
-        uploads = [self._mesh(item.mesh) for item in items]
+        uploads = [self._mesh(item.mesh, getattr(item, "marks", None)) for item in items]
         handles[:] = [u.handle for u in uploads]
         casts[:] = [_rays(item) for item in items]
         turns = np.asarray([item.transform for item in items], float)
@@ -988,6 +993,10 @@ class Renderer:
                 raise ValueError("Meshes may not change layout during a swept exposure")
             if not motion and getattr(getattr(x.mesh, "rest", x.mesh), "paint", None) is not getattr(getattr(y.mesh, "rest", y.mesh), "paint", None):
                 raise ValueError("Pictures may not change during a swept exposure")
+            if not motion and getattr(x, "marks", None) is not getattr(y, "marks", None) is not None:
+                # What strikes in between. Each mark knows its second, so the opening pose can carry them all.
+                starts[i] = x = copy(x)
+                x.marks = y.marks
             if self._stays and hasattr(x, "records") and not x.casts_shadow:
                 starts[i], ends[i] = self._cut(_seen(x, views[0], plane, (y, views[1])), x, y)
         first, last = copy(first), copy(last)

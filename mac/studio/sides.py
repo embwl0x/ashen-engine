@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 
-from . import around, kit, lean, muscles, overlay, sight, touch
+from . import around, kit, lean, mane, muscles, overlay, sight, touch
 from .around import MOST, WORDS, Around, Limb, side_of, tip_of, turned
 from .models import HERE, INSIDE, moved
 from .pictures import opened
@@ -155,7 +155,7 @@ def load(here, reading, tell=lambda *a: None):
     if not any(q.found.get("people") or q.found.get("faces") for q in some.values()) and np.median([q["shape"] for q in out["differ"].values()]) > .07:      # of what the pictures show, this much is missing from the solid they make together
         raise Problem("picture", f"There is no person in these pictures, and they do not fit together as one character or thing seen from all round. Use pictures of the same thing, as upright and as large in every one. Put right a side that was read wrong with set, such as {json.dumps({min(names): round(reading['around'][min(names)])})}, with null to leave one out. For a video of these pictures run ./run.sh agent film FOLDER")
     if (here/"overlay.npz").is_file() and (here/"fit.json").is_file() and file.is_file(): swapped(here)      # the one so far stays beside it, so going back takes no time
-    file.unlink(missing_ok=True); [old.unlink(missing_ok=True) for old in (here/"fit.json", here/"lean.npz", *here.glob("coat-*.png"))]      # the file that names them goes first and comes last, so half a coat never counts
+    file.unlink(missing_ok=True); [old.unlink(missing_ok=True) for old in (here/"fit.json", here/"lean.npz", here/"mane.npz", *here.glob("coat-*.png"))]      # the file that names them goes first and comes last, so half a coat never counts
     overlay.written(here, code, some, found); together(lambda i: put(here/f"coat-{i:02d}.png", Image.fromarray(coats[i]), compress_level=1), range(len(coats))); limbs = [dict(name=l.name, on=l.on, joints=l.joints.tolist(), radii=l.radii.tolist()) for l in out["limbs"]]
     seen = [dict(name=n, side=out["differ"][n].pop("side"), close=bool(some[n].close), differ=out["differ"][n], **({"above": True} if some[n].tip or some[n].over else {}), **({"alone": True} if some[n].bare and n not in found["twins"] else {})) for n in order]
     chin = float(out["face"][:, 2].min()) if len(out["face"]) else np.nan
@@ -167,7 +167,7 @@ def load(here, reading, tell=lambda *a: None):
 
 def swapped(here):
     """The figure and the one before it change places. The file that names the coats goes first and comes last."""
-    old = here/"before"; old.mkdir(exist_ok=True); names = lambda at: [p.name for p in (at/"worn.npz", at/"still.npz", at/"overlay.npz", at/"lean.npz", at/"fit.json", at/"overlay.png", *sorted(at.glob("coat-*.png"))) if p.is_file()]; mine, theirs = names(here), names(old); aside = here/"aside"; aside.mkdir(exist_ok=True)
+    old = here/"before"; old.mkdir(exist_ok=True); names = lambda at: [p.name for p in (at/"worn.npz", at/"still.npz", at/"overlay.npz", at/"lean.npz", at/"mane.npz", at/"fit.json", at/"overlay.png", *sorted(at.glob("coat-*.png"))) if p.is_file()]; mine, theirs = names(here), names(old); aside = here/"aside"; aside.mkdir(exist_ok=True)
     for n in mine: (here/n).replace(aside/n)
     for n in reversed(theirs): (old/n).replace(here/n)
     for n in mine: (aside/n).replace(old/n)
@@ -188,6 +188,7 @@ def fitted(here, name, figure, say):
     file, page = here/"fit.json", here/"overlay.png"; now = said(file) if file.is_file() else None
     if now and not page.is_file(): laid = overlay.Laid(here, name, figure); laid.last = laid.drawn(sorted({q["picture"] for q in now["found"]})) if now["found"] else {}; put(page, laid.page(now["found"]))      # one kept before its page was kept with it
     if now is None:
+        if (here/"mane.npz").is_file(): (here/"mane.npz").unlink(); figure = load(here, said(here/"reading.json"))      # what the pictures are held against is the figure as it came from them
         laid = overlay.Laid(here, name, figure)
         shades, even, glow = laid.relit(), laid.lit(), laid.rimmed()
         if shades is not None or even is not None or glow is not None:
@@ -213,8 +214,9 @@ def fitted(here, name, figure, say):
 
 
 def kept(here, z, reading):
-    out = {k: z[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "piece")}; out["skin"] = int(z["skin"]); out["crisp"] = float(z["crisp"]) if "crisp" in z else 0.; out["swing"] = int(z["swing"]) if "swing" in z else 0; out.update({"acts": z["acts"], "does": json.loads(str(z["does"]))} if "acts" in z else {}); out["limbs"] = [Limb(q["name"], {k: q[k] for k in ("on", "as", "goes") if k in q}, np.array(q["joints"]), np.array(q["radii"])) for q in json.loads(str(z["limbs"]))]
-    figure = Around(dict(out=out, coats=together(lambda p: np.asarray(Image.open(p)), sorted(here.glob("coat-*.png"))), bind=z["bind"], **(dict(join=(z["join"].tobytes(), z["tags"])) if "join" in z else {}), cloth={k[6:]: z[k] for k in z.files if k.startswith("cloth.")} if hasattr(z, "files") else None, bare=any(re.search(r"bare|no.?arms", q["name"], re.I) for q in json.loads(str(z["pictures"])))), reading.get("height", 1.7)); figure.pictures = json.loads(str(z["pictures"])); chin = float(z["chin"]) if "chin" in z else np.nan; figure.chin = chin if chin == chin else None
+    z = mane.worn(here, z)
+    out = {k: z[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "piece")}; out["skin"] = int(z["skin"]); out["mane"] = int(z["mane"]) if "mane" in z else 0; out["crisp"] = float(z["crisp"]) if "crisp" in z else 0.; out["swing"] = int(z["swing"]) if "swing" in z else 0; out.update({"acts": z["acts"], "does": json.loads(str(z["does"]))} if "acts" in z else {}); out["limbs"] = [Limb(q["name"], {k: q[k] for k in ("on", "as", "goes") if k in q}, np.array(q["joints"]), np.array(q["radii"])) for q in json.loads(str(z["limbs"]))]
+    figure = Around(dict(out=out, coats=together(lambda p: np.asarray(Image.open(p)), sorted(here.glob("coat-*.png"))), bind=z["bind"], **(dict(join=(z["join"].tobytes(), z["tags"])) if "join" in z else {}), cloth={k[6:]: z[k] for k in z if k.startswith("cloth.")}, bare=any(re.search(r"bare|no.?arms", q["name"], re.I) for q in json.loads(str(z["pictures"])))), reading.get("height", 1.7)); figure.pictures = json.loads(str(z["pictures"])); chin = float(z["chin"]) if "chin" in z else np.nan; figure.chin = chin if chin == chin else None
     figure.wears = json.loads(str(z["wears"])) if "wears" in z else None
     figure.coat.raised = touch.kept(here, len(out["p"]), touch.told(here, str(z["key"]), touch.posed(here, reading["around"]))) if figure.rest.join is not None else None
     if (here/"lean.npz").is_file():
@@ -300,9 +302,12 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
             except Exception: raise Problem("picture", f"{p.name} is damaged, or not a picture Ashen can read. Put a PNG, JPEG or WebP in its place, or take it out of the folder") from None
             im = Image.alpha_composite(Image.new("RGBA", im.size, "black"), im).convert("RGB"); im.thumbnail((2048, 2048), Image.LANCZOS); put(to, im, quality=96, subsampling=0)
         (here/"looks").mkdir(exist_ok=True); looks = looks_in(path); [p.unlink() for p in (here/"looks").glob("*.jpg") if p.stem not in looks]; names |= {f"../looks/{w}.jpg": p for w, p in looks.items()}
-        together(bring_in, names); names = {n: p for n, p in names.items() if not n.startswith("../")}; reading = {"from": str(path.resolve()), "height": (reading or {}).get("height", 1.7), "around": {n: old.get(n, sided(here, n)) for n in names if n not in out}, "without": out, **({"worn": worn} if (worn := (reading or {}).get("worn")) else {})}
+        together(bring_in, names); names = {n: p for n, p in names.items() if not n.startswith("../")}; reading = {"from": str(path.resolve()), "height": (reading or {}).get("height", 1.7), "around": {n: old.get(n, sided(here, n)) for n in names if n not in out}, "without": out, **({"worn": worn} if (worn := (reading or {}).get("worn")) else {}), **{k: reading[k] for k in ("hair",) if k in (reading or {})}}
     if height: reading["height"] = height
-    if "worn" in (change := dict(change or {})): reading["worn"] = kit.rows(change.pop("worn"), reading.get("worn", []), {n: Image.open(here/"around"/n).size for n in reading["around"]})
+    if "hair" in (change := dict(change or {})):
+        if not isinstance(hair := change.pop("hair"), bool): raise Problem("set.hair", "Use true for hair with a shape of its own, or false for hair as flat as it is painted")
+        reading["hair"] = hair
+    if "worn" in change: reading["worn"] = kit.rows(change.pop("worn"), reading.get("worn", []), {n: Image.open(here/"around"/n).size for n in reading["around"]})
     for n, q in change.items():
         match = [k for k in [*reading["around"], *reading["without"]] if n in (k, Path(k).stem) or Path(n).stem == Path(k).stem]
         if not match: raise Problem(f"set.{n}", "Name one of the pictures: "+", ".join(sorted(reading["around"])))
@@ -330,7 +335,7 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
         return dict(step="a closer look", do=tale, change=say(set=dict([min(answer["sides"].items())])), next=say(), ready=True, **{**answer, "look": str(here/"near.png")}, pictures=some, **({"painted": share} if share else {}), **({"parts": [dict(place=a, picture=n, unlike=f, closer=say(near=f"{Path(n).stem} {a}")) for f, n, a, _ in parts[:12]]} if parts else {}))
     fits = fitted(here, name, figure, say)
     if touch.lift(here, name, load(here, reading), key(here, reading), counted(here, reading)["around"], tell): figure = load(here, reading)
-    if any([one(here, reading.get("height", 1.7), tell) for one in (sight.set_eyes, muscles.set_face)]): figure = load(here, reading); can = figure.mover.can()
+    if any([one(here, reading.get("height", 1.7), tell) for one in (sight.set_eyes, muscles.set_face)]+[mane.grow(here, reading.get("hair"), tell)]): figure = load(here, reading); can = figure.mover.can()
     put(sheet, beside(name, figure, here, liked)); better = []; odd = at_odds(flat); out = bool(figure.stance.get("turns")); arms = any("arm" in l.name for l in figure.limbs); near = [q for q in flat if q["close"]]
     wide = {c: [a for a, w in gaps(flat, c) if w > WIDEST][:3] for c in (False, True)}
     if odd: better.append(dict(why=f"{', '.join(q['save_as'] for q in odd)} {'does' if len(odd) == 1 else 'do'} not show the same as the pictures beside {'it' if len(odd) == 1 else 'them'}, so a seam can show where they meet. Have {'it' if len(odd) == 1 else 'them'} drawn again to match, or leave {'it' if len(odd) == 1 else 'them'} out with null.", pictures=odd))

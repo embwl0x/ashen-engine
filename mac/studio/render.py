@@ -945,9 +945,12 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
         from .reel import Home, along
         if Home.now and (ran := along(shot.file, dict(Home.now.read()), directory)): moved(directory/"shot.py", ran)
     report.update(file=str(dest), take=directory.name, machine=machine.told(), elapsed=round(perf_counter()-start, 3))
+    if action == "render" and (getattr(shot, "blows", None) or hasattr(shot, "struck")):
+        from .notice import backward
+        if wrong := backward(shot, 0, count/fps): report["found"] = wrong          # watch has only the picture to go by
     receipt = directory/"receipt.json"
     receipt.write_text(json.dumps(report, indent=2)+"\n")
-    result = {k: report[k] for k in ("revision","take","file","moved","elapsed","machine","frames","fps","audio","luma_5_50_95","times")
+    result = {k: report[k] for k in ("revision","take","file","moved","elapsed","machine","frames","fps","audio","luma_5_50_95","times","found")
               if k in report}
     result["receipt"] = str(receipt)
     if timed: result["timings"] = report["timings"]["summary"]

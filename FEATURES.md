@@ -83,6 +83,7 @@ For each sheet open `look` and read `do`. Resolve any missing textures with `cha
 | Bank round obstacles and hit marks | [Flight](DIRECTING.md#camera-flight) · [Orrery](examples/orrery.py) | `board flight` |
 | Cut, reverse or pull focus | [Directing](DIRECTING.md) · [Escapement](examples/escapement.py) | `board reverse` |
 | Copies and motion paths | [Groups](STUDIO.md#copies-and-groups) · [Ways](STUDIO.md#ways-to-move) | `read halo` |
+| Dents, scratches, chips and dust from what lands or strikes | [What is hit](DYNAMICS.md#what-is-hit-remembers-it) · [Strike](examples/strike.json) | `describe blow` |
 | Drop, build, shatter or splash | [Dynamics](DYNAMICS.md) · [Shallows](examples/shallows.json) | `render beacon --impacts` |
 | Wind, cloth and swarms | [Folds, moving bodies and elastic hems](STUDIO.md#swarms-and-cloth) · [Standard](examples/standard.py) · [Meadow](examples/meadow.py) | `describe studio.cloth` |
 | Titles, signs, pictures and playing screens | [Text](STUDIO.md#letters-and-pictures) · [Titles](FILMS.md#titles) | `describe s.text,s.picture,s.title` |

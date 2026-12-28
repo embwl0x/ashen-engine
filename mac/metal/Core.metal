@@ -96,6 +96,20 @@ struct CoreWear {            // one mesh in one pose
     int4 kind;               // nothing, whether it has the features of a face, pictures in the set, the ones for raised arms last, and how far red, green and blue go along where its light goes with the side, 64 for all the way, eight bits each
 };
 
+// One blow and what it left, in metres along the axes of the thing it hit. studio.marks works them out.
+struct CoreMark {
+    float4 from, way;        // where it began and how far it slid, w half its width and its depth
+    float4 face;             // the way out of the surface, w how far its dust reaches
+    float4 bare, rub, dust;  // what shows below the skin, what the striker left and what flew off. w: whether bare is a colour, a share of white or, below 0, what the face is multiplied by, and how much of the others
+    float4 time;             // when, how long it slid, how thick the skin is or, below 0, how little of the broken stuff shows, how far it cracks
+    float4 stuff;            // how brittle, a number of its own, how metallic and how rough it is below the skin
+    float4 shape;            // how flat its floor is: 0 is a bowl, 1 a level floor with a wall round it. And how much of the stuff is pores. The rest is free
+};
+struct CoreMarks {
+    float4 size, low;        // metres in one unit of the mesh, and where the grid begins with how many cells go into a metre
+    uint4 cells;             // how many each way, and how many marks. After the marks come the first entry of every cell and the entries
+};
+
 // A mesh stays on the GPU in its own coordinates. A pose is only a list of
 // these records in draw order, so moving an object rewrites 224 bytes.
 struct CoreObject {
@@ -113,6 +127,7 @@ struct CoreObject {
     const device packed_float3 *wrap;    // where each vertex is on its pictures, and a colour in the third number. Of a figure, where it is at rest
     const device CorePaint *paint;       // those pictures, or null
     const device CoreWear *wear;         // the pictures a figure wears, or null
+    const device CoreMarks *marks;       // what blows have left on it, or null
     uint glows;                          // from the first record on: which objects glow,
     float upto;                          // and the share of the light that they and those before them give
     uint name;                           // what a film finds it by in the pictures around
@@ -271,6 +286,9 @@ struct CoreVaryings {
 #endif
 #if ASHEN_WORN
     uint wornBy [[flat]];
+#endif
+#if ASHEN_MARKS
+    uint struck [[flat]];
 #endif
 };
 
@@ -1572,6 +1590,9 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
             , strand ? coreNormal(o,uint(float3(o.surface[2*i+1]).x)) : float3(o.wrap[i])
 #endif
 #if ASHEN_WORN
+            , id
+#endif
+#if ASHEN_MARKS
             , id
 #endif
             };
@@ -4667,6 +4688,136 @@ fragment void coreHoles(CoreVaryings in [[stage_in]], constant CoreView &view [[
 #endif
 }
 #endif
+#if ASHEN_MARKS
+// What blows left on a surface. The marks lie on the thing itself, so they go where it goes. Each is there from its own second on, and
+// a scratch grows behind what draws it. What is narrower than a pixel is widened to one and gets as much weaker. Returns how much of
+// what shows here has only just come. `open` is how much of the light from one side gets past the edge of a dent.
+inline float coreMarked(const device CoreObject &o, float3 local, float3 side, float3 px, float3 py, float3 v, constant CoreView &view, float3 light,
+                        thread float &open, thread float3 &base, thread float3 &n, thread float &rough, thread float &metal, thread float &clear, thread float &crease) {
+    const device CoreMarks &all = *o.marks;
+    const float3 q = local*all.size.xyz, at = floor((q-all.low.xyz)*all.low.w);
+    if (any(at<0.f) || any(at>=float3(all.cells.xyz))) return 0.f;
+    const device CoreMark *marks = reinterpret_cast<const device CoreMark *>(&all+1);
+    const device uint *first = reinterpret_cast<const device uint *>(marks+all.cells.w);
+    const uint cell = uint(at.x)+all.cells.x*(uint(at.y)+all.cells.y*uint(at.z));
+    // The axes of the thing in the world at this sample of the exposure, each a metre long.
+    const float s = coreMoment(o,view), time = view.zenithAndTime.w;
+    const device CoreObject &end = s>0.f ? *o.later : o;
+    float3x3 turn;
+    for (int k=0;k<3;++k) turn[k] = normalize(mix(float3(o.place[0][k],o.place[1][k],o.place[2][k]),float3(end.place[0][k],end.place[1][k],end.place[2][k]),s));
+    side = normalize(side)*turn;
+    const float3 across = px*turn, down = py*turn, from = light*turn;
+    float3 slope = 0.f;
+    float fresh = 0.f;
+    for (uint i=first[cell];i<first[cell+1];++i) {
+        const device CoreMark &m = marks[first[i]];
+        const float age = time-m.time.x;
+        if (age<0.f || dot(side,m.face.xyz)<.3f) continue;
+        float3 r = q-m.from.xyz;
+        const float up = dot(r,m.face.xyz), whole = length(m.way.xyz);
+        if (abs(up)>.01f+2.f*m.face.w) continue;
+        r -= up*m.face.xyz;
+        const float3 dir = whole>0.f ? m.way.xyz/whole : float3(0);
+        const float u = m.time.y>0.f ? saturate(age/m.time.y) : 1.f;
+        const float gone = whole*(m.time.y<0.f ? 1.f-exp(age/m.time.y) : u*(2.f-u)), along = clamp(dot(r,dir),0.f,gone);
+        r -= along*dir;
+        const float far = length(r), brittle = m.stuff.x, seed = m.stuff.y;
+        const float3 e = far>1e-7f ? r/far : float3(0);
+        const float dot_ = .5f*(abs(dot(across,e))+abs(dot(down,e))), length_ = .5f*(abs(dot(across,dir))+abs(dot(down,dir)));
+        // The load is never even: a scratch swells, thins and skips, a dent is a little out of round and a chip has corners.
+        const float w0 = m.from.w;
+        if (far>max(max(3.2f*w0+4.f*dot_,m.face.w),m.time.w)) continue;
+        const bool drawn = whole>3.f*w0;
+        float w = w0, hold = 1.f;
+        if (drawn) {
+            const float rolls = coreGrain(float3(along/(9.f*w0)+seed,seed,1.5f)), waves = coreGrain(float3(along/(.13f*whole)+seed,2.5f,seed));
+            const float seen = saturate(3.f*w0/max(length_,1e-7f));
+            w *= mix(.75f,.35f+.8f*rolls,seen)*(.6f+.8f*waves)*sqrt(saturate((whole-along)/(.2f*whole)+.02f));
+            hold = smoothstep(.12f,.34f,waves);
+        } else {
+            const float3 way = q/(1.6f*w0)+seed;
+            w *= 1.f+(.35f*(1.f-m.shape.x)+.75f*brittle)*(coreGrain(way)-.5f)+.8f*brittle*(coreGrain(way*3.1f)-.5f);
+        }
+        if (w<=0.f) continue;
+        const float wide = sqrt(w*w+dot_*dot_), share = hold*(drawn ? w/wide : w*w/(wide*wide)), x = far/wide;
+        const float inside = saturate((w-far)/max(2.f*dot_,.12f*w)+.5f)*min(1.f,w/max(dot_,1e-7f))*hold;
+        // A bowl with a rim where the stuff flows, broken faces where it chips.
+        const float steep = min(m.way.w*(w/w0)/w,1.1f)*share*w/wide, rim = .32f*(1.f-brittle)*(1.f-m.shape.y); // pores close, so what has them hardly rises
+        const float level = m.shape.x, wall = clamp(1.2f*level*m.way.w/w0,max(.05f,min(1.f,2.f*dot_/wide)),1.f), up_ = saturate((x-1.f+wall)/wall);
+        float rise = x<1.f ? 2.f*x*(1.f-level)+level*6.f*up_*(1.f-up_)/wall : -2.f*rim*max(0.f,1.9f-x)/.81f;
+        slope += e*steep*rise;
+        if (x<1.f) {
+            // Low light stops at the edge it comes over, and what lies deeper than that lets it by stays dark.
+            const float under = steep*wide*(1.f-(1.f-level)*x*x-level*up_*up_*(3.f-2.f*up_));
+            const float3 flat_ = from-dot(from,m.face.xyz)*m.face.xyz, over = drawn ? flat_-dot(flat_,dir)*dir : flat_;
+            const float lies = length(over), at_ = lies>1e-4f ? dot(r,over)/lies : 0.f, way = sqrt(max(0.f,wide*wide-far*far+at_*at_))-at_;
+            const float needs = lies>1e-4f ? way*max(0.f,dot(from,m.face.xyz))/lies : 1e3f;
+            open = min(open,1.f-saturate((under-needs)/max(.12f*under+dot_*steep,1e-7f)+.5f)*saturate(under/max(.12f*under,1e-7f)));
+            // What presses levels the grain it finds. Where pores close, the face turns darker and shinier.
+            const float pressed = drawn ? 0.f : (1.f-brittle)*under/(under+.00005f);
+            const float3 plain = turn*m.face.xyz;
+            n = normalize(mix(n,dot(plain,n)<0.f ? -plain : plain,pressed));
+            rough *= 1.f-.7f*m.shape.y*pressed;
+            base *= 1.f-.35f*m.shape.y*pressed;
+        }
+        if (brittle>.3f && x<1.f && far>0.f) {
+            const float3 cut = q/(.55f*w0)+seed;
+            slope += (float3(coreGrain(cut),coreGrain(cut+7.f),coreGrain(cut+13.f))-.5f)*(2.4f*brittle*steep*saturate(.5f*w0/max(dot_,1e-7f)));
+        }
+        crease *= 1.f-.55f*inside*saturate(1.4f*steep);
+        const float hole = inside*smoothstep(.9f,3.f,m.way.w/w0)*smoothstep(0.f,.35f,1.f-x);
+        // Below the skin it shows its own stuff. The edge of a skin is sharp.
+        const float deep = m.time.z<=0.f ? 1.f : sqrt(saturate(1.f-m.time.z/max(m.way.w*w/w0,1e-9f)));
+        float bare = deep>0.f ? saturate((w*deep-far)/max(2.f*dot_,.1f*w)+.5f)*min(1.f,w*deep/max(dot_,1e-7f))*hold : 0.f;
+        // Broken stuff is whitest where it was crushed, and never even.
+        if (m.time.z<=0.f) bare *= (1.f+m.time.z)*(1.f-.65f*x*x)*(.55f+.9f*coreGrain(q/(.3f*w0)+seed));
+        // Cracks run out from where it was hit.
+        const float reach = m.time.w;
+        float split = 0.f;
+        if (reach>1.5f*w0 && far<reach && gone>=whole) {
+            const float3 a = normalize(cross(m.face.xyz,abs(m.face.x)<.7f ? float3(1,0,0) : float3(0,1,0))), b = cross(m.face.xyz,a);
+            const float many = 5.f+floor(5.f*fract(seed*3.77f)), bends = .22f*(coreGrain(float3(e*2.f+far/(.21f*reach)))-.5f)+.14f*(coreGrain(q/(.07f*reach)+seed)-.5f);
+            const float turnOf = (atan2(dot(e,b),dot(e,a))*.15915494f+.5f)*many+bends, ray = floor(turnOf);
+            const float2 own = fract(float2(sin(fmod(ray+many,many)*12.9898f+seed*7.f),cos(fmod(ray+many,many)*7.233f+seed*3.f))*437.58f);
+            const float away = abs(turnOf-ray-.25f-.5f*own.x)*6.2831853f/many*far, ends = reach*(.35f+.65f*own.y);
+            const float line = min(.035f*w0+.00004f,.001f)*saturate(1.f-far/ends)*smoothstep(.5f,1.f,far/w0);
+            split = line>0.f ? saturate((line-away)/max(2.f*dot_,.3f*line)+.5f)*min(1.f,line/max(dot_,1e-7f)) : 0.f;
+        }
+        const float3 below = m.bare.w<0.f ? min(base*m.bare.rgb,.95f) : mix(base+m.bare.rgb*(.95f-base),m.bare.rgb,m.bare.w);
+        base = mix(base,below,bare);
+        rough = mix(rough,m.stuff.w,bare);
+        metal = mix(metal,m.stuff.z,bare);
+        base *= 1.f-.7f*split*(1.f-clear);
+        base = mix(base,float3(.85f),split*clear);
+        clear *= 1.f-max(bare*brittle,split)*.85f;
+        const float rubbed = m.rub.w*inside*mix(1.f,smoothstep(.2f,.6f,coreGrain(r/(.22f*w0)+along/(7.f*w0)+seed)),saturate(.2f*w0/max(dot_,1e-7f)));
+        base = mix(base,m.rub.rgb,rubbed);
+        rough = mix(rough,.6f,rubbed);
+        base *= 1.f-.93f*hole;
+        crease *= 1.f-.9f*hole;
+        // Dust lies thickest close by, further out on some sides, in clumps and in grains that run together far off.
+        const float spread = m.face.w*saturate(.25f+age/.1f)*(.35f+1.1f*coreGrain(e*4.3f+along/(.4f*m.face.w)+seed));
+        float dusty = 0.f;
+        if (m.dust.w>0.f && far<spread) {
+            const float thin = m.dust.w*exp(-3.f*far/spread)*(1.f-far/spread)*(.45f+1.2f*coreGrain(q/(.13f*m.face.w)+seed));
+            const float fine = saturate(.00016f/max(dot_,1e-7f)), grain = coreGrain(q*5200.f+seed)*.6f+coreGrain(q*1500.f+seed)*.4f;
+            dusty = mix(thin,smoothstep(.74f-.7f*thin,.98f-.6f*thin,grain)*(.45f+.55f*thin),fine*(1.f-.5f*thin));
+            base = mix(base,m.dust.rgb,dusty);
+            rough = mix(rough,.95f,dusty);
+            metal *= 1.f-dusty;
+            clear *= 1.f-dusty;
+        }
+        if (age<.2f || (whole>0.f && age<abs(m.time.y)*3.f && far<3.f*wide)) fresh = max(fresh,max(max(inside,split),dusty));
+    }
+    if (any(slope!=0.f)) {
+        const float3 g = turn*slope;
+        n = normalize(n-g+n*dot(n,g));
+        n = normalize(n+v*max(0.f,.08f-dot(n,v)));
+    }
+    return fresh;
+}
+#endif
+
 #if !ASHEN_KERNEL                                                // a kernel holds its rays another way and has no use for this
 fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
                             constant CoreView &view [[buffer(1)]],
@@ -4687,7 +4838,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
                             , texture2d<float,access::read> beyond [[texture(3)]]
                             , depth2d<float,access::read> beyondDepth [[texture(4)]]
 #endif
-#if ASHEN_PAINT || ASHEN_WORN
+#if ASHEN_PAINT || ASHEN_WORN || ASHEN_MARKS
                             , const device CoreObject *painted [[buffer(4)]]
 #if ASHEN_VEIL || ASHEN_WORN
                             , uint facet [[primitive_id]]
@@ -5015,6 +5166,10 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     if (!road && (in.masonry&15)!=7) in.reflection = min(in.reflection,.24f);
 #endif
     // ASHEN_MATERIAL
+#if ASHEN_MARKS
+    float open = 1.f;
+    const float fresh = coreMarked(painted[in.struck],in.local,in.normal,px,py,v,view,coreEmitter(p,view).direction,open,base,n,roughness,metalness,transmission,crease);
+#endif
 #if ASHEN_SHINING
     // Light adds to the picture, so a share of it is simply less of it. No pixel is dropped.
     const float3 fades = float3(1.f-saturate(clear));
@@ -5023,6 +5178,9 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     if (clear > 0.f && coreShuffle(in.position.xy,view.shutter.z) < clear) { discard_fragment(); unlit = true; }
 #endif
     CoreEmitter emitter = coreEmitter(p,view);
+#if ASHEN_MARKS
+    emitter.energy *= open;
+#endif
     float3 light = emitter.direction;
     float nl = max(dot(n,light), 0.f);
     float spread = emitter.spread;
@@ -5558,7 +5716,11 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             // The last number is what half the digits lose of it across the surface.
             view.adaptation.z==0.f ? float4(ground-p,dot(ground-p-float3(half3(ground-p)),hit.xyz)) :
             float4(((in.later.xy/max(.0001f,in.later.z)*float2(.5f,-.5f)+.5f)*view.viewportAndFlags.xy-in.position.xy),
-                   copysign(in.position.w,hit.w==0.f ? -1.f : 1.f),in.later.w)
+                   copysign(in.position.w,hit.w==0.f ? -1.f : 1.f),
+#if ASHEN_MARKS
+                   fresh>.02f ? in.later.w*1.003f : // the looks before a blow know this place without its mark
+#endif
+                   in.later.w)
 #else
             float4(bounce,length(eyeVector))
 #endif

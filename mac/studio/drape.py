@@ -46,8 +46,8 @@ def made(p, n, f, mine, weights, legs, start, height, most=KNOTS):
     j = np.argsort(D, 0, kind="stable")[:5]; d = np.take_along_axis(D, j, 0); d = np.where(np.isfinite(d), d, 9.); w = np.maximum(1-d[:4]/np.maximum(d[4:], 1e-6), 0)**2; back = cKDTree(s).query(q, workers=hands())[1]; which, share = j[:4].T[back], (w/np.maximum(w.sum(0), 1e-9)).T[back]
     bodies, bone = [], []
     for l, (spots, begin) in legs:                                       # a leg is as wide and as deep as it is, in two rows of capsules
-        for c in range(min(2, len(l.joints)-1)):
-            A, B = l.joints[c], l.joints[c+1]; way = (B-A)/np.linalg.norm(B-A); size = np.linalg.norm(B-A); deep = np.array([0, 1., 0])-way*way[1]; deep /= np.linalg.norm(deep); wide = np.cross(way, deep); u = (spots-A) @ way/size; r = []
+        for c in range(min(3 if s[:, 2].min() < l.joints[2][2]+.02*height else 2, len(l.joints)-1)):      # what hangs to the floor lies on the feet too
+            A, B = l.joints[c], l.joints[c+1]; A = A-.35*(B-A) if c == 2 else A; way = (B-A)/np.linalg.norm(B-A); size = np.linalg.norm(B-A); deep = np.array([0, 1., 0])-way*way[1]; deep /= np.linalg.norm(deep); wide = np.cross(way, deep); u = (spots-A) @ way/size; r = []
             for h in (0., .33, .67, 1.):
                 v = spots[(np.abs(u-h) < .06) & (np.linalg.norm(spots-A-(u[:, None]*size)*way, axis=1) < .11*height)]-A
                 if len(v) < 20: r.append(None); continue
@@ -143,6 +143,19 @@ class Drape:
         return x
 
 
+def around(d, x, bodies):
+    """How far the knots must go for the legs to be inside. A quick leg slips through between two knots, so the piece of cloth it reaches is pushed as a whole."""
+    f, u = d["faces"], np.linspace(0, 1, 4); at = (bodies[:, None, :4]*(1-u)[None, :, None]+bodies[:, None, 4:]*u[None, :, None]).reshape(-1, 4); c, r = at[:, :3], at[:, 3]; was = x; x = x.copy()
+    for _ in range(3):
+        a, e, g = x[f[:, 0]], x[f[:, 1]]-x[f[:, 0]], x[f[:, 2]]-x[f[:, 0]]; m = np.cross(e, g); big = np.maximum((m*m).sum(1), 1e-12); v = c[:, None]-a; s = (np.cross(v, g)*m).sum(2)/big; t = (np.cross(e, v)*m).sum(2)/big; n = m/np.sqrt(big)[:, None]; out = (v*n).sum(2)
+        deep = np.where((s > -.1) & (t > -.1) & (s+t < 1.1) & (out < .15), out+r[:, None], 0).max(0); hit = np.flatnonzero(deep > 1e-4)
+        if not len(hit): break
+        push = np.zeros((len(x), 3))
+        for i in hit[np.argsort(deep[hit])]: push[f[i]] = n[i]*deep[i]
+        push[d["held"]] = 0; x += push
+    return x-was
+
+
 def fall(d, h, before, first, poses):
     """The knots for a stretch of motion and the cloth where it leaves off."""
     def placed(R, T):
@@ -157,5 +170,5 @@ def fall(d, h, before, first, poses):
         else: hip = c.pins[n:]
         go = (pins[n:]-hip)*RATE
         c.step((first+i)/RATE, 1/RATE, pins=pins, bodies=bodies, wind=wind, steps=20)
-        c.v[:n] = go+(c.v[:n]-go)*np.float32(np.exp(-CALM/RATE)); frames[i] = c.p[:n]
+        c.v[:n] = go+(c.v[:n]-go)*np.float32(np.exp(-CALM/RATE)); away = around(d, c.p[:n].astype(float), bodies); c.p[:n] += away.astype("f4"); c.v[:n] += (.5*RATE*away).astype("f4"); frames[i] = c.p[:n]
     return frames, c

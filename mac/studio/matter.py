@@ -120,9 +120,26 @@ for name,also in dict(earth="dirt soil ground",grass="turf lawn",snow="powder_sn
                       plaster="stucco render drywall",concrete="cement",leather="hide",skin="flesh",sand="dune beach",
                       leaf="leaves foliage",ice="glacier glass crystal",basalt="coal charcoal obsidian",bark="cork",wax="ivory soap candle",
                       limestone="bone",oil="water liquid").items(): ROWS[name]["also"] = also
+# What a blow finds: hard in megapascals, how brittle, the share that springs back and kilos in a cubic metre.
+for names,hard,brittle,spring,heavy in (
+        ("rock basalt",2500,.85,0,2800),("granite",4000,.85,0,2700),("marble slate limestone",1200,.8,0,2650),("stone sandstone",700,.8,0,2300),
+        ("concrete",500,.75,0,2300),("brick terracotta",450,.85,0,1900),("tile",4500,.95,0,2300),("plaster",60,.7,0,1100),("chalk",30,.8,0,1500),
+        ("clay",900,.8,0,1900),("ice frost",40,.95,0,920),("gravel pebbles cobble",2000,.7,0,1800),("asphalt",120,.35,.2,2300),
+        ("steel chrome",1800,0,0,7850),("iron",1100,.15,0,7200),("copper",500,0,0,8900),("brass",950,0,0,8500),
+        ("gold",250,0,0,19300),("aluminium",350,0,0,2700),("rust",250,.6,0,5000),("paint",110,.5,0,7800),
+        ("wood oak walnut bamboo",60,.05,.4,700),("logs pine birch beech bark",25,.1,.4,550),("wax",3,.1,0,930),("plastic",110,.05,.5,1200),
+        ("leaf grass moss litter straw",.5,0,.8,300),("paper",20,0,.6,800),("rubber",60,0,.97,1200),
+        ("cloth weave linen wool velvet silk denim leather skin scales peach",5,0,.97,900),
+        ("earth",.4,.3,0,1500),("mud",.06,0,0,1700),("sand",.15,.5,0,1600),("snow",.02,.4,0,250),("lava",900,.9,0,2600)):
+    for name in names.split(): ROWS[name].update(hard=hard,brittle=brittle,spring=spring,heavy=heavy)
+# And under the skin, so many millimetres down: a colour or another row.
+for names,skin,under in (("wood oak",.05,"#dcb482"),("walnut",.05,"#a57c58"),("bamboo",.05,"#e8d5a4"),("paint",.09,"steel"),
+                         ("tile",.3,"terracotta"),("rust",.2,"iron"),("plaster",1.5,"#cfc4b0")):
+    for name in names.split(): ROWS[name].update(skin=skin,under=under)
 DEFAULT = row() | dict(relief=1,contrast=1,metal=0,angle=0,range=0,cracks=0,veins=0,glow=0,
                        moss=0,wet=0,dust=0,rust=0,years=0,through=0,joint=.01,mortar="#847965",grout="concrete",
-                       crystal=0,round=0,patina=0,stain=0,peel=0,frost=0,burn=0,rise=0,bleach=0,drinks=0,shift=.5,cells=[1,1],dense=0,deep=0)
+                       crystal=0,round=0,patina=0,stain=0,peel=0,frost=0,burn=0,rise=0,bleach=0,drinks=0,shift=.5,cells=[1,1],dense=0,deep=0,
+                       hard=600,brittle=.5,spring=0,heavy=2000,skin=0,under="")
 # Pigment and tool depth are relative to the piece. Coatings are shares of the face.
 WISH = {"darker":dict(dye=.28),"redder":dict(dye=[1.18,.31,.18]),"coarser":dict(width=2,depth=1.3),
         "cracked":dict(cracks=.6),"mossy":dict(moss=.76),"polished":dict(depth=.012,roughness=.085),

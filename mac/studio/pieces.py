@@ -516,11 +516,12 @@ class Pieces:
             self.carry[i] = ((delta[:,:,:3] @ local)[:,:,0]+delta[:,:,3])/dt
         self.vel += self.carry
         # Find the first contact with the ground on the falling part of the arc.
-        self.hulls,faces = [],[]
-        for p,m in zip(self.pieces,c):
+        self.hulls,self.volume,faces = [],np.full(n,1e-9),[]
+        for i,(p,m) in enumerate(zip(self.pieces,c)):
             p = p-m
             try:
                 hull = ConvexHull(p)
+                self.volume[i] = hull.volume
                 x,y,z = p[hull.simplices].transpose(1,0,2)
                 area = np.linalg.norm(np.cross(y-x,z-x),axis=1)
                 normals,ids = np.unique(hull.equations[:,:3].round(4),axis=0,return_inverse=True)
@@ -644,6 +645,7 @@ def prepare(shot,key,schedule,building):
         # A Python shot may compute the point of impact from a moving prop. Read it at the blow.
         indices,(start,seats,at,hit) = scene.actions[key]
         objects = [scene.objects[i] for i in indices]
+        whole = list(scene.objects)                          # before any of it is cut finer
         layout = shot.data.get("origins",{})
         origins = [layout.get(o.owner,(o.owner,())) for o in objects] if layout else []
         split = {name for o,(name,_) in zip(objects,origins) if name!=o.owner}
@@ -663,12 +665,16 @@ def prepare(shot,key,schedule,building):
         # A support that has just broken, or has yet to arrive, cannot catch these pieces.
         absent = {i for group,(_,ends,blow,_) in scene.actions.values()
                   if (ends and time<ends[-1]) or (blow is not None and time>=blow) for i in group}
-        for i,o in enumerate(scene.objects):
-            if i not in absent and i not in indices and not hasattr(o,"records"):
-                p = corners(o.mesh) @ o.transform.T+o.position
-                a,b = p.min(0),p.max(0)
-                if b[2]<=low[2]+1e-5 and (b[:2]>=low[:2]).all() and (a[:2]<=high[:2]).all():
-                    floor = max(floor,b[2])
+        def under(o):
+            p = corners(o.mesh) @ o.transform.T+o.position
+            a,b = p.min(0),p.max(0)
+            return (a,b) if (b[:2]>=low[:2]).all() and (a[:2]<=high[:2]).all() else None
+        free = lambda some: [o for i,o in enumerate(some) if i not in absent and i not in indices and not hasattr(o,"records")]
+        for o in free(scene.objects):
+            if (box := under(o)) and box[1][2]<=low[2]+1e-5: floor = max(floor,box[1][2])
+        # What they land on, the highest first. Relief may lie a little above the shape it grows from, and a piece may dip into it.
+        tops = [(o,*box) for o in free(whole) if hasattr(o,"owner") and (box := under(o)) and abs(box[1][2]-floor)<.03]
+        plan.tops = sorted(tops,key=lambda top: -top[2][2])
         previous,dt = [],min(time,1/240)
         if not building and dt>0:
             before,_ = shot.frame(time-dt,raw=True)
@@ -689,8 +695,9 @@ def apply(shot,scene,camera):
             prepare(shot,key,schedule,False).cracks(scene,scene.surface_time-at,scene.objects[indices[0]])
 
 
-def impacts(shot,seconds,actions):
-    """One thump per wave, a little scatter of lighter hits as fragments land."""
+def impacts(shot,seconds,actions,told):
+    """One thump per wave, a little scatter of lighter hits as fragments land. Where they leave marks each sounds by its own weight and stuff."""
+    from . import marks
     from .sound import Made
     out = []
     for key,(_,schedule) in actions.items():
@@ -700,11 +707,12 @@ def impacts(shot,seconds,actions):
                 continue
             plan = prepare(shot,key,schedule,building)
             last = -1
+            own = {} if building else marks.voices(plan,told)
             for t in np.unique(plan.land):
                 if t>=seconds or t-last<.035:
                     continue
                 last = t
                 glass = plan.glass is not None
-                out.append(Made(at=float(t),kind="tick" if glass else "impact",pitch=8 if glass else -3,
-                                gain=1.25 if building else .49,duration=.12 if glass else .24))
+                out.append(Made(dict(at=float(t),kind="tick" if glass else "impact",pitch=8 if glass else -3,
+                                     gain=1.25 if building else .49,duration=.12 if glass else .24)|own.get(t,{})))
     return out
