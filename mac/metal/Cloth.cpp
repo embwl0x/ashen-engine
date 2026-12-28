@@ -5,7 +5,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <vector>
+#include "Contact.h"
 
 using V = simd_float3;
 
@@ -24,6 +26,7 @@ struct ClothStep {
     float wind[3];
     float gust, time, seconds, weight, lift, damping, grip, floor;
     int steps;
+    ClothTouch *touch;                      // null for a sheet that passes through itself and only knows capsules
 };
 
 // Eddies that drift with the air. Two scales are enough to break up a sheet.
@@ -42,6 +45,9 @@ extern "C" void ashen_cloth(const ClothStep *input) {
     const float speed = simd_length(wind);
     std::vector<V> p(c.particles), v(c.particles), old(c.particles), push(c.particles);
     for (size_t i = 0; i < c.particles; ++i) { p[i] = load(c.position+3*i); v[i] = load(c.velocity+3*i); }
+    std::unique_ptr<contact::Touching> touching;
+    int due = 0;
+    if (c.touch) touching = std::make_unique<contact::Touching>(*c.touch, c.particles, c.freedom, c.faces, c.face);
     for (int step = 0; step < c.steps; ++step) {
         const float k = float(step+1)/c.steps, t = c.time + k*c.seconds;
         std::fill(push.begin(), push.end(), V{0, 0, 0});
@@ -58,6 +64,11 @@ extern "C" void ashen_cloth(const ClothStep *input) {
                 const V force = (n*(across*std::fabs(across)*.62f) + air*(simd_length(air)*.02f))*(twice*.5f*c.lift);
                 for (int j = 0; j < 3; ++j) push[id[j]] += force/3.f;
             }
+        }
+        if (touching) {
+            if (!due || touching->astray()) { touching->search(p, v, h*c.touch->every, c.seconds); due = c.touch->every; }
+            --due;
+            touching->move(k);
         }
         const float kick = (c.steps < 8 ? 1.f : 4.f)*h, keep = std::exp(-c.damping*h);
         for (size_t i = 0; i < c.particles; ++i) {
@@ -101,14 +112,17 @@ extern "C" void ashen_cloth(const ClothStep *input) {
                 p[i] -= (slip-n*simd_dot(slip, n))*c.grip;
             }
         }
+        if (touching) touching->solve(p, old, h);
         for (size_t i = 0; i < c.particles; ++i) {
             if (c.freedom[i] > 0 && p[i].z < c.floor) {
                 p[i].z = c.floor;
                 p[i].x += (old[i].x-p[i].x)*.5f;
                 p[i].y += (old[i].y-p[i].y)*.5f;
             }
-            v[i] = (p[i]-old[i])/h;
         }
+        if (touching) { touching->stay(p); touching->part(p, old); }
+        for (size_t i = 0; i < c.particles; ++i) v[i] = (p[i]-old[i])/h;
     }
+    if (touching) c.touch->left = touching->left;
     for (size_t i = 0; i < c.particles; ++i) { store(c.position+3*i, p[i]); store(c.velocity+3*i, v[i]); }
 }
