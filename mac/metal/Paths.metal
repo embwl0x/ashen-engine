@@ -669,7 +669,8 @@ kernel void coreSettle(texture2d_array<float,access::read> from [[texture(0)]], 
     }
     spread /= mass;
     for (uint k=0;k<4;++k) bright[k] = brightness(now[k].rgb);
-    const float wide = mix(.7f,40.f,smoothstep(.08f,.5f,glint.w/max(tint.w,1e-3f)));      // a mirror keeps what it shows
+    // The smoother it is, the less of its shine it shares, and the less its face may turn.
+    const float coarse = glint.w/max(tint.w,1e-3f), wide = mix(.7f,40.f,smoothstep(.08f,.5f,coarse)), strict = clamp(24.f/(coarse*coarse*coarse*coarse+1e-4f),64.f,4000.f);
     float4 sum[4] = {float4(0.f),float4(0.f),float4(0.f),float4(0.f)}, all = 0.f;
     const float tap[3] = {1.f,.6666667f,.1666667f};
     for (int y=-2;y<=2;++y) for (int x=-2;x<=2;++x) {
@@ -680,7 +681,7 @@ kernel void coreSettle(texture2d_array<float,access::read> from [[texture(0)]], 
         const float2 t = float2(there.w,sums.read(uint2(q),6).w/n);
         const float off = abs(t.x-here.w-dot(slope,float2(d)))/((.004f+.1f*via)*here.w+.6f*length(slope*float2(d)))*(1.f-.95f*mixed)+8.f*abs(t.y-via);
         const float same = tap[abs(x)]*tap[abs(y)]*exp(-off), turned = saturate(dot(facing,normalize(there.xyz+1e-9f)));
-        const float2 w = same*pow(turned,float2(64.f,256.f)*(1.f-.9f*max(via,mixed)))*float2(1.f,exp(-length_squared(float2(d))/(2.f*wide*wide)));
+        const float2 w = same*pow(turned,float2(64.f,strict)*(1.f-.9f*max(via,mixed)))*float2(1.f,exp(-length_squared(float2(d))/(2.f*wide*wide)));
         float4 a[4], far;
         for (uint k=0;k<4;++k) { a[k] = from.read(uint2(q),k); far[k] = brightness(a[k].rgb)-bright[k]; far[k] = far[k]*far[k]/(4.f*(spread[k]+a[k].w*a[k].w)+1e-9f); }
         // What is likely by one half is let in for the other.
