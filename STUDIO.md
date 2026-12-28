@@ -257,7 +257,7 @@ A single draw can use all free cores. Ashen shares work within a shot and across
 
 In a receipt, `machine.cores` gives average CPU cores used, `helpers` the peak helper count across all stages, and `frame_helpers` the peak assigned to the frame queue alongside the main process. When available, `chip` is the fraction of time the GPU had work.
 
-Ashen can distribute camera surveys, scene construction and independent frames across the available cores. With motion blur, each worker takes consecutive frames to reuse nearby views. The scheduler compares recent GPU activity with the cost of drawing those views again in another process. On Mac, the encoder receives frames in order after parallel conversion of large images. Memory limits still apply. A busy GPU can limit export speed even when CPU cores are free.
+Ashen can distribute camera surveys, scene construction and independent frames across the available cores. With motion blur, each worker takes consecutive frames to reuse nearby views. The scheduler compares recent GPU activity with the cost of drawing those views again in another process. On Mac, the encoder receives frames in order after parallel conversion of large images. All Ashen processes together use only the memory that is free at that moment, and leave a tenth of the machine's memory alone. When memory gets short they first drop what they kept to save time, then work with fewer helpers. A busy GPU can limit export speed even when CPU cores are free.
 
 ### What the renderer computes
 

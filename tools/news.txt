@@ -1,6 +1,6 @@
-Studio City 1.11
-Forearms of figures made from pictures come out straight.
-One Update now also updates an engine in a git folder.
-A large Play button stays on a film that stands still.
-A film goes on when you come back to the window.
-Ashen looks for a new version whenever you open it.
+Studio City 1.12
+Big films draw much faster, with the same picture. Every core and the graphics chip work together.
+Ashen uses only the memory that is free right now, and gives it back when other apps need it.
+Wet streets mirror cleanly, also beside a lake.
+Neon and other glowing things light what stands around them.
+Large towns are made on every core.
