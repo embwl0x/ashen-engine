@@ -192,6 +192,8 @@ Pictures of one character never agree to the last centimetre. An arm is a little
 
 What a figure wears was often taken from another side, and there it shows less of its folds and seams. Ashen measures how much of the detail is lost and raises it by that.
 
+Before a neck no outline shows where a head ends. Ashen takes that from the line of the jaw in the close views, where light goes over into shade, so no second chin hangs below the first. Pictures that draw it plainly decide, and it takes close views from at least two sides. Behind, a neck goes from a collar up into the hair in one sweep.
+
 A figure that glows in its pictures glows along its outline from every side, and along the edges inside it, such as a jaw before a dark neck. Ashen draws the figure from the camera of every picture, holds it against the picture and corrects the light and color of every spot until the two agree. A pale boot can shine more along its edge than the dark cloth above it.
 
 Light falls differently on a figure from every side. A throat lies in the shadow of the jaw from beside and is lit from the front. Ashen reads that from your pictures and the figure takes on the light of the side it is seen from. Six level pictures or more are enough for it.
