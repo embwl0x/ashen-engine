@@ -18,7 +18,7 @@ from .threads import together
 
 PLAIN = sys.platform == "linux"
 CLIP = "float4 clip = view.camera*p;"
-LEAF = "if (in.finish.z < .19f && cutLeaf(in.finish,fwidth(in.finish.xy)) <= 0.f) discard_fragment();"
+LEAF = "            if (leaf.z <= 0.f) discard_fragment();\n"
 SKY = "fragment float4 coreSky(CoreSky in [[stage_in]], constant CoreView &view [[buffer(1)]]) {"
 END = "#if ASHEN_SHINING\n    // Light adds to the picture"
 # Four pictures: colour, then opacity with roughness and metal, the way it faces against the mesh, and its own light.
@@ -29,7 +29,7 @@ FLAT = """
         if (dot(over,py) > 0.f) over = -over;
         float whole = 1.f;
 #if ASHEN_GROW
-        if (in.finish.z < .19f) whole = cutLeaf(in.finish,fwidth(in.finish.xy)) > 0.f ? 1.f : 0.f;
+        if (in.finish.z < .19f) whole = blade(in.finish).z > 0.f ? 1.f : 0.f;
 #endif
         const float3 colour = saturate(base);
         const float3 said = asks == 0 ? select(1.055f*pow(colour,float3(1.f/2.4f))-.055f,12.92f*colour,colour <= .0031308f)
