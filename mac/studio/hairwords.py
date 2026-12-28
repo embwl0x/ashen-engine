@@ -20,7 +20,7 @@ CAUSES = {**{k: dict(curl=v) for k, v in dict(straight=0, wavy=.5, waves=.5, cur
     "layered": dict(layers=.5), "layers": dict(layers=.5), "feathered": dict(layers=.6, blunt=0), "choppy": dict(layers=.45, clump=.85, loose=1.6),
     "highlights": dict(streaks=.5), "streaks": dict(streaks=.6), "streaked": dict(streaks=.6), "greying": dict(grey=.35), "graying": dict(grey=.35)}
 # Cuts, as causes too.
-CUTS = {**HAIR, "pixie": dict(length=7, layers=.35, shaved=.35, sweep=.2, curl=.2, clump=.7), "lob": dict(length=30, curl=.2, blunt=.9), "shag": dict(length=26, layers=.65, curl=.5, loose=1.7, clump=.75),
+CUTS = {**HAIR, "crop": HAIR["cropped"], "pixie": dict(length=7, layers=.35, shaved=.35, sweep=.2, curl=.2, clump=.7), "lob": dict(length=30, curl=.2, blunt=.9), "shag": dict(length=26, layers=.65, curl=.5, loose=1.7, clump=.75),
     "mullet": dict(length=32, layers=.88, shaved=.3, curl=.35), "mohawk": dict(length=11, strip=4.5, shaved=1, fade=0, sweep=.3, volume=1.6, lift=2.6, curl=.1), "quiff": dict(length=9, sweep=1, volume=1.7, shaved=.7, curl=.2, lift=1.5), "pompadour": dict(length=13, sweep=1.1, volume=2, shaved=.7, curl=.15, lift=1.7),
     "bowl": dict(length=14, blunt=1, curl=0, part=0, fringe=dict(like="blunt")), "pageboy": dict(length=24, blunt=1, curl=.1, fringe=dict(like="blunt")), "crew cut": dict(length=2.4, shaved=.9), "taper": dict(length=6, shaved=.8), "bald": dict(length=0),
     "spiky": dict(length=6, lift=2.2, clump=.9, volume=1.5, curl=0, sweep=.1), "spikes": dict(length=6, lift=2.2, clump=.9, volume=1.5, curl=0, sweep=.1), "moustache": dict(moustache=2.3), "beard": dict(beard=5), "stubble": dict(stubble=1), "undercut": {**HAIR["undercut"], "sweep": .9}}
@@ -161,7 +161,7 @@ def read(text, notice=None):
     if color: out["color"] = color
     if out.get("fringe") is False: out.pop("fringe")
     if lost:
-        near = {w: get_close_matches(w, sorted({*CAUSES, *CUTS, *TIED, *COLORS, *ENDS, *PLACE, "fringe", "bangs", "curtain", "wispy", "part", "long", "short", "french", "dutch", "box"}), 2, .62) for w in dict.fromkeys(lost)}
+        near = {w: get_close_matches(w, sorted({*CAUSES, *CUTS, *TIED, *COLORS, *ENDS, *PLACE, "fringe", "bangs", "curtain", "wispy", "part", "long", "short", "french braid", "dutch braid", "box braids"}-{w}), 2, .55) for w in dict.fromkeys(lost)}
         said_ = "; ".join(f"{w}: try {' or '.join(q)}" if q else f"{w}: say it as a length, a bend, a colour, a cut or a tie" for w, q in near.items())
         if notice is None:
             from .schema import Problem
@@ -222,7 +222,9 @@ def scaled(out, said):
 def tone(ink, how):
     c = [int(ink[i:i+2], 16) for i in (1, 3, 5)]
     if how == "dark": c = [.5*v for v in c]
-    elif how in ("light", "pale", "bright"): c = [v+.35*(235-v) for v in c]
+    elif how in ("light", "pale", "bright"):                       # hair keeps its hue as it gets lighter, and goes to white only from there
+        k = min(1.65, 225/max(c))
+        c = [k*v+.45*(1.65/k-1)*(235-k*v) for v in c]
     elif how == "ash": c = [.7*v+.3*sum(c)/3 for v in c]
     return "#%02x%02x%02x" % tuple(int(max(0, min(255, v))) for v in c)
 

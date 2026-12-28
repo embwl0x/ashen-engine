@@ -551,7 +551,7 @@ def books():
     from .grow import GROUNDS, SEASONS
     from .matter import ROWS
     from .act import VERBS
-    from .hair import HAIR
+    from .haircut import HAIR
     def presets(base, rows):
         return {name:{k:v for k,v in {**base,**row}.items() if v is not None} for name,row in rows.items()}
     return dict(filled(),body=PEOPLE,grip=GRIP,goal=GOALS,building=STYLES,town=TOWNS,room=ROOMS,roof=ROOFS,part=PARTS,block=DISTRICTS,sign=SIGNS,lights=LIGHTS,rooftop=ROOFTOP,stack=STACK,flow=FLOW,ware=WARES,laid=LAID,
@@ -673,7 +673,7 @@ def ask(question, most=4):
             return {"name":label,"use":{"building":"style","part":"parts","room":"rooms","block":"blocks"}.get(title,title),"row":book[label]}
     from .cast.people import WHO, PATTERN, CLOTH, portrait, person, garment
     from . import hair,haircut,hairwords
-    HAIR = hair.HAIR
+    HAIR = haircut.HAIR
     if question in hair.COATS: return dict(use=hair.fur.__doc__,rig=f'coat="{question}" or coat=dict(like="{question}",length=3) on a rig or a segment',row=hair.COATS[question])
     if where=="hair" and not key: return dict(use=hair.__doc__,cuts=list(HAIR)+[k for k in hairwords.CUTS if k not in HAIR],more="describe hair tie, describe hair <any words>")
     if where=="hair" and key in ("tie","ties","fringe","fringes"):

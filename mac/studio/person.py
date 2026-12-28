@@ -118,6 +118,12 @@ def later(past,call):
     return Later((call[0],past,*call[2:]),person=True)
 
 
+def nearness(eye,height,fov,pixels):
+    """How near the head of somebody who stands at 0 is seen: 0 where single hairs show, as a crowd has it, else 1."""
+    far = max(.01,np.linalg.norm(eye-np.array([0,0,.9*height]))-.42)
+    return int(pixels*height/1.75/(2*np.tan(np.radians(fov/2))*far)<1050)
+
+
 def tall(opts,seed):
     """The settings of a person with the height of the body that is walking, for whoever counts the steps without it."""
     if not opts.keys()&{"who","physique"}: return opts
@@ -135,7 +141,7 @@ def measured(past,t,physique,goal,color,skin="#b0866c",ground=None,*_,still=Fals
     return mesh
 
 
-def built(past,time,seed,color,opts,holds,*_,still=False,wind,ground,position,rotation,scale=1):
+def built(past,time,seed,color,opts,holds,*_,still=False,wind,ground,position,rotation,scale=1,seen=0):
     get = opts.get
     hips = get("hips",1)
     load,coat,locks = get("load_kg",0),get("coat",0),get("locks",0)
@@ -204,7 +210,7 @@ def built(past,time,seed,color,opts,holds,*_,still=False,wind,ground,position,ro
     feel.update(right=24*gaze[0],up=24*gaze[1])
     speech = {k:opts[k] for k in ("speech","mouth") if k in opts}
     air,lag = movement.flow(time,wind,rotation@facing,route,path if route else None,stride*unit/period*path.activity,hips)
-    mesh,eyes = dress(p,time,dict(seed=seed,feel=feel,**speech),past,air=facing[:2,:2]@(air+[lag*6,0]))
+    mesh,eyes = dress(p,time,dict(seed=seed,feel=feel,**speech),past,air=facing[:2,:2]@(air+[lag*6,0]),seen=seen)
     def basis(bone): return p.frames[list(p.joints).index(bone)]
     frames = dict(head=basis("head"),chest=basis("spine_03"),pelvis=basis("pelvis"))
     j = p.joints|mesh.marks|dict(eyes=eyes,chest=p.joints["spine_03"])

@@ -235,6 +235,7 @@ def locks(path, r, side, levels, seed=0, u=None, long=None):
     N, K = path.shape[:2]
     u = np.linspace(0, 1, K) if u is None else u
     join = np.ones(N) if long is None else ramp(0, 6, long)
+    free_ = .05 if long is None else np.clip(3/np.maximum(long, 1), .05, .35)[:, None]      # at the skin every hair stands by itself, or it shows between tufts
     place, own = np.column_stack((r, 3*side)), np.zeros(N, int)
     for k, (many, pull, roam, free) in enumerate(levels):
         many = min(int(many), N)
@@ -243,7 +244,7 @@ def locks(path, r, side, levels, seed=0, u=None, long=None):
         mid = path[:many]
         apart = np.linalg.norm(mid[own][:, [K//2, -1]]-path[:, [K//2, -1]], axis=2).max(1)
         near = join*ramp(8, 4, apart)                            # what runs another way joins no lock
-        tight = (near*(pull*rng.uniform(.55, 1.25, many)).clip(0, .96)[own])[:, None]*ramp(.05, .85, u)*(1-free*ramp(.6, 1, u))
+        tight = (near*(pull*rng.uniform(.55, 1.25, many)).clip(0, .96)[own])[:, None]*ramp(free_, .85+.2*free_, u)*(1-free*ramp(.6, 1, u))
         ph, f, far = rng.uniform(0, TAU, (many, 1, 3)), rng.uniform(.5, 1.4, (many, 1, 3)), rng.uniform(.3, 1, (many, 1, 1))
         wander = roam*far*(np.sin(TAU*f*u[:, None]+ph)-np.sin(ph))*u[:, None] if roam else 0*mid
         def gather(s): return path[s]+(mid[own[s]]-path[s])*tight[s][..., None]+wander[own[s]]*near[s, None, None]
@@ -358,13 +359,17 @@ class Rope:
     patches: int = 0                             # or every one of so many small places grows a rope of its own
 
 
+def beside(q, cut):
+    """How far to the left or right of the part places on the head are. Towards the crown it runs to the middle."""
+    return q[:, 0]-cut.part*np.clip((6-q[:, 1])/12, 0, 1)
+
+
 def combed(head, cut):
     """Which way hair is combed at a place: aside from the part, back from the brow and round the crown."""
-    o, part, back_ = head.o, cut.part, ramp(.8, 1.05, cut.sweep)
+    o, back_ = head.o, ramp(.8, 1.05, cut.sweep)
     def way(q, m):
         x, y, z = (q-o).T
-        line = part*np.clip((6-y)/12, 0, 1)
-        side = np.tanh(2.2*(x-line))*(1-back_)
+        side = np.tanh(2.2*beside(q-o, cut))*(1-back_)
         front, back, top = ramp(1, -7, y), ramp(2.5, 7, y), ramp(1, 8, z)
         if cut.down: v = xyz(.16*x+1.7*(1-cut.down)*side, -1, -.55)
         else: v = xyz(side*(1.1-back)+.1*x*back, (.25+(1.5+.8*back_)*cut.sweep*front+.6*back)*top+(.25+.9*back_)*cut.sweep, -.5-1.2*(1-top))
@@ -410,7 +415,7 @@ def blend(guide, gr, gs, r, side, size):
     # A hair goes one way with the guides beside it or the other, never through the head between them.
     some_ = guide[:, [guide.shape[1]//3, 2*guide.shape[1]//3, -1]]
     apart = np.linalg.norm(some_[k]-some_[k[:, :1]], axis=3).max(2)
-    w = (1/(far+.12)**2*ramp(7, 3, apart)).astype("f4")
+    w = (1/(far+.5)**2*ramp(7, 3, apart)).astype("f4")
     w /= w.sum(1, keepdims=True)
     guide = guide.astype("f4")
     def some(s):
@@ -421,7 +426,9 @@ def blend(guide, gr, gs, r, side, size):
 
 def lying(head, r, n, cut, young, seed, u, share, guides, body):
     """Hair that nothing holds, `share` of all there is."""
-    side = np.sign((r-head.o)[:, 0]-cut.part)*ramp(7, 2, (r-head.o)[:, 1]) if cut.down < 1 else np.zeros(len(r))      # it is not parted behind
+    q = r-head.o
+    # Hairs beside the part fall over it here and there, so the skin shows as a fine line. Behind, nothing is parted.
+    side = np.sign(beside(q, cut)+chance(seed, "part").normal(0, .16, len(r)))*ramp(7, 2, q[:, 1]) if cut.down < 1 else np.zeros(len(r))
     G, left = min(len(r), guides), shrunk(cut)
     reach = cut.length*left*(1.02+.5*cut.blunt)
     guide = fall(head, r[:G], n[:G], combed(head, cut), np.full(G, reach), 40, volume=cut.volume*(1-.6*cut.wet)*(1-.5*bool(cut.down)),

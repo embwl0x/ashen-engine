@@ -93,7 +93,8 @@ def ground_of(points,sharp,cell=.4,far=24):
     return lambda q:map_coordinates(field,((q-low)/cell).T,order=1,mode="nearest")
 
 
-def tailor(w,b,j,head,names):
+def tailor(w,b,j,head,names,combed=True):
+    """Not `combed`, the hair comes as a function of how near it is seen."""
     from ..head import cut as traced, face
     from ..hair import comb
     # Legs first, what hangs open over what is closed, and a scarf at the end. The rest goes on in the order it is listed.
@@ -1084,7 +1085,7 @@ def tailor(w,b,j,head,names):
                 c += (pigment(skin["color"])-c)*around(-h,10,3)[:,None]
         add(p,t,c,skull,k,uv,n)
     play = face(w,m,head,portrait)
-    hair = comb(w,m,head)
+    hair = comb(w,m,head) if combed else partial(comb,w,m)
     # What cloth meets of the head and the neck is the same from near and far.
     take,t = traced(2,False)
     p = m["_bare"][np.minimum(take,len(m["_bare"])-1)]-[0,0,human.EYES]

@@ -320,12 +320,22 @@ def sewn(key,style,color):
     dye = [int(c.lstrip("#"),16) for c in (color,opts.get("trousers","#263046"),"#b88047","#34201b")]
     w,_ = dressed(q,0,0,dye,np.random.default_rng(seed),seed)
     if "shoes" in opts: w["wear"] = [dict(g,color=opts["shoes"]) if "shoe" in g else g for g in w["wear"]]
-    return dye,w["height"],tailor(w,b,1,0 if opts.get("_close") or sys.platform=="darwin" else 1,BONES)
+    return dye,w["height"],tailor(w,b,1,0 if opts.get("_close") or sys.platform=="darwin" else 1,BONES,False)
 
 
 def ways(p):
     """How every joint is turned, and the ground, which is not."""
     return np.concatenate((p.frames,np.eye(3)[None]))
+
+
+def strands(key,style,color,j):
+    """The hair of a person, single hairs up close (0) and fewer, wider ones from further away (1), and what it is as a plain part of the figure."""
+    hair = once(sewn,key,style,color)[2][3](j)
+    if hair is None: return None
+    look = hair.surface.copy()
+    look[:,3:5],look[:,5] = hair.streak,-3
+    look.flags.writeable = False
+    return hair,look
 
 
 def costume(key,style,color):
@@ -347,9 +357,8 @@ def costume(key,style,color):
     flesh = (kind<-8)&(kind>-9.5)
     ink[flesh,3:5] = (v[some][flesh][:,[0,2]]-.37*v[some][flesh,1:2])*1000
     ink[:,5] = np.select([(kind<-10.5)&(kind>-12),(kind<-9.5)&(kind>-12),(kind<-9.15)&(kind>-12),flesh],[-3,-4,-2,-1],kind)
-    if hair:
-        strands = hair.surface.copy()
-        strands[:,3:5],strands[:,5] = hair.streak,-3
+    # The whole figure, for all who measure or export it, has the hair of some way off where the close one has a drawing of its own.
+    hair,strand = once(strands,key,style,color,0 if opts.get("_close") and sys.platform!="darwin" else 1) or (None,None)
     for i,c in enumerate(dye):
         mask = ink[:,0]==-1-i
         ink[mask,:3] = pigment(f"#{c:06x}")*ink[mask,1:2]
@@ -372,16 +381,14 @@ def costume(key,style,color):
     real[:,3:] = v[some][:,10:13]
     parts = split(kind_of(v[some][:,12]),t,real,v,some,place)
     parts = [(kind,take,look*np.array([1,1,1,1,place[3],1],"f4") if kind==11 else look,corners) for kind,take,look,corners in parts]
-    if hair: hair.alive = 11
     hem = next((np.unique(back[a:last]) for a,_,panel,*_,last in panels if "length" in panel and panel.get("flare")),()) if opts.get("coat") else ()
     home = place[:3]+[0,0,.01*EYES*place[3]]-b.joints["head"]
     if hair:
-        free = hair.surface[:,3:4]**2
-        ink = np.vstack((ink,strands))
+        ink = np.vstack((ink,strand))
         t = np.concatenate((t,hair.corners+len(some)))
     ink.flags.writeable = t.flags.writeable = False
     woven = np.min(ink[:,5])<-32
-    def draw(p,tick,actor,past,target=None,air=None):
+    def draw(p,tick,actor,past,target=None,air=None,seen=0):
         R = p.frames[list(b.joints).index("head")]
         eyes = p.joints["head"]+R@home
         if target is not None:
@@ -400,8 +407,11 @@ def costume(key,style,color):
         if hair:
             shift = eyes-R[:,2]*(.01*EYES*place[3])
             R = R.astype("f4")
-            tips = hair.positions@(R.T*float(place[3]))+shift.astype("f4")
-            if air is not None: tips[:,:2] += free*air*(.015*locks)
+            def blown(hair):
+                tips = hair.positions@(R.T*float(place[3]))+shift.astype("f4")
+                if locks and air is not None: tips[:,:2] += hair.surface[:,3:4]**2*air*(.015*locks)
+                return tips
+            tips = blown(hair)
             pos,n = np.vstack((pos,tips)),np.vstack((n,hair.out@R.T))
         mesh = Figure(pos,n,ink,t)
         mesh.pieces = []
@@ -418,9 +428,9 @@ def costume(key,style,color):
             mesh.pieces.append(piece)
         if hair:
             # The hair turns with the head as a whole and stays as it was uploaded.
-            piece = hair
+            piece,_ = once(strands,key,style,color,seen)
             if locks and air is not None:
-                piece = Figure((tips-shift)@R/float(place[3]),hair.normals,hair.surface,hair.corners)
+                piece = Figure((blown(piece)-shift)@R/float(place[3]),piece.normals,piece.surface,piece.corners)
                 piece.alive = 11
             mesh.pieces.append(piece)
             mesh.turned = {len(mesh.pieces)-1:(R*float(place[3]),shift)}
@@ -588,7 +598,7 @@ def perform(past,*args,still=False):
 
 def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
     """Resolve named places on the original mesh, in its own units, before moving anything. Moves the props and gives what
-    clad() needs for the person. An animal comes whole."""
+    clad() needs for the person. An animal comes whole. `lens` is what an animal is seen through, or how near a person is, 0 or 1."""
     verbs = VERBS|{k:read(v) for k,v in settings.get("verbs",{}).items()}
     if "rig" in settings:
         from .body import PACES
@@ -916,7 +926,7 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
     raised = val("lift") or row.get("rungs") or "flight" in row and 0<elapsed<air
     deed = dict(start=round(start,4),end=round(end,4),planted=[k for k,s in SIDE if path.feet[s][-1] and not raised])
     if notice: deed["read_as"] = notice
-    return key,style,color,bones,t,actor,eyes_at,np.asarray(wind),gripped,cups,deed,planted
+    return key,style,color,bones,t,actor,eyes_at,np.asarray(wind),gripped,cups,deed,planted,lens or 0
 
 
 def bar(center,radius,axes,points):
@@ -924,7 +934,7 @@ def bar(center,radius,axes,points):
     return np.linalg.norm((points-center)@axes[:,:2],axis=1)-radius
 
 
-def clad(past,key,style,color,bones,t,actor,look,wind,gripped,cups,deed,planted,still=False):
+def clad(past,key,style,color,bones,t,actor,look,wind,gripped,cups,deed,planted,seen=0,still=False):
     """The body and the clothes of somebody whose bones stand already."""
     if still: return bones
     b,(dress,*_) = once(player,key),once(costume,key,style,color)
@@ -948,7 +958,7 @@ def clad(past,key,style,color,bones,t,actor,look,wind,gripped,cups,deed,planted,
     if report:
         from .clay import normals
         p.normals = normals(p.points,p.triangles)
-    mesh,eyes = dress(p,t,actor,past,look,wind)
+    mesh,eyes = dress(p,t,actor,past,look,wind,seen)
     # Intersect a horizontal plane with the inside of the moving rim. Overflow lowers the plane.
     for position,M,radius,opening in cups:
         a = np.linspace(0,2*np.pi,65)

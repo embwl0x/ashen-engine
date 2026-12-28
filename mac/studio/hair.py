@@ -7,7 +7,6 @@ escape, wet flattens. Tie holds hair, see describe hair tie. Beard and moustache
 from dataclasses import replace
 from functools import cache
 import json
-import math
 import os
 from zlib import crc32
 import numpy as np
@@ -18,7 +17,7 @@ from scipy.spatial import cKDTree
 from .clay import normals, smooth_line
 from .crew import hands
 from .sculpt import Figure, norm, pigment, xyz
-from .haircut import HAIR, plan
+from .haircut import plan
 from .tress import Bulk, Head, POINTS, chance, grow, points, shoulders, shrunk
 EYES = 156.8                                                              # how high the pupils are
 # Two indexed vertices per point. Leave room for the paths, their derivatives and the packed mesh.
@@ -469,7 +468,7 @@ def rooted(mesh,h,o,seed,count):
     rng = np.random.default_rng([seed,1])
     r,n = scatter(mesh,ROOTS,rng,lambda v: (line(v-o,h)>-.8)&(v[:,2]>o[2]-9))
     e = line(r-o,h)
-    keep = np.flatnonzero(rng.random(len(r))<smooth_(-.7,2.6,e)**1.6)[:count]
+    keep = np.flatnonzero(rng.random(len(r))<smooth_(-.7,2,e)**1.2)[:count]
     return r[keep],n[keep],e[keep]
 
 
