@@ -55,9 +55,10 @@ public sealed class Ashen : MonoBehaviour
 
     void Leave()
     {
+        try { link?.Gather(true); }
+        finally { link?.Speak(true); }
         var old = link; link = null;
-        try { old?.Speak(true); }
-        finally { old?.world?.Clear(); Drop(Look); Look = null; }
+        old?.world?.Clear(); Drop(Look); Look = null;
     }
 
     async void Tick()
@@ -101,7 +102,14 @@ public sealed class Ashen : MonoBehaviour
             ready = Fast.Import != null && Fast.Export != null;
             if (!ready) { Debug.LogError("Ashen: install Unity glTFast (com.unity.cloud.gltfast) with import and export in Package Manager.", host); return; }
             mine = Path.Combine(folder, side); theirs = Path.Combine(folder, "ashen"); file = Path.Combine(mine, "now.json");
-            if (File.Exists(file)) n = Read(File.ReadAllText(file)).Long("n");
+            if (File.Exists(file)) {
+                var saved = Read(File.ReadAllText(file)); n = saved.Long("n"); own = saved.Int("world");
+                if (own > 0) { made = n; sent = Path.Combine(mine, $"world-{own}.glb"); }
+                foreach (var (key, fields) in saved.At("edits")) foreach (var (field, pair) in (Map)fields) {
+                    var e = (List<object>)pair;
+                    edits[(key, field)] = (Convert.ToInt64(e[0]), ((List<object>)e[1]).Select(x => Convert.ToSingle(x)).ToArray());
+                }
+            }
             if (Directory.Exists(mine)) foreach (string path in Directory.GetFiles(mine, "world-*.glb"))
                 if (int.TryParse(Path.GetFileNameWithoutExtension(path).Substring(6), out int k)) last = Math.Max(last, k);
         }
@@ -111,16 +119,6 @@ public sealed class Ashen : MonoBehaviour
         public async Task Step()
         {
             Gather();
-            if (dirty > 0 && Time.realtimeSinceStartupAsDouble - dirty > .8) {
-                Directory.CreateDirectory(mine);
-                dirty = Time.realtimeSinceStartupAsDouble + 5;
-                var path = Path.Combine(mine, "world-" + (last + 1) + ".glb");
-                await world.Give(path + ".new");
-                if (!Here) return;
-                File.Move(path + ".new", path); previous = sent; sent = path;
-                own = ++last; made = n + 1; due = true; dirty = 0;
-                Gather();
-            }
             string now = Path.Combine(theirs, "now.json");
             if (File.Exists(now)) {
                 string text = File.ReadAllText(now);
@@ -129,22 +127,29 @@ public sealed class Ashen : MonoBehaviour
             if (Here) Speak(false);
         }
 
-        void Gather()
+        public void Gather(bool off = false)
         {
             if (world == null || !world.root) return;
             bool changed = false;
             foreach (var (key, row) in world.known) {
                 if (!row.Alive(world.root)) continue;
-                var at = row.Where();
-                foreach (var (field, value) in at) {
+                if (row.node && row.first != null && (!row.parent || !row.parent.IsChildOf(world.root))) row.parent = world.root;
+                foreach (var (field, value) in row.Where()) {
                     if (row.Playing(field) || !row.was.TryGetValue(field, out var was) || !Apart(value, was)) continue;
                     if (row.first == null && row.paint) changed = true;
                     else { edits[(key, field)] = (n + 1, value); due = true; }
                     row.was[field] = value;
                 }
             }
-            if (!host.Things) dirty = 0;
-            else if (world.Changed() || changed) dirty = Time.realtimeSinceStartupAsDouble;
+            if (!host.Things) { dirty = 0; return; }
+            double time = Time.realtimeSinceStartupAsDouble;
+            if (world.Changed() || changed) dirty = time;
+            if (dirty <= 0 || !off && time - dirty <= .8) return;
+            Directory.CreateDirectory(mine); dirty = time + 5;
+            var path = Path.Combine(mine, $"world-{last+1}.glb");
+            world.Give(path + ".new");
+            File.Move(path + ".new", path); previous = sent; sent = path;
+            own = ++last; made = n + 1; due = true; dirty = 0;
         }
 
         async Task<bool> Hear(Map now)
@@ -159,22 +164,25 @@ public sealed class Ashen : MonoBehaviour
             int kWorld = now.Int("world");
             if (kWorld != on || world == null || !world.root) {
                 if (asked != kWorld) { asked = kWorld; wait = n + (due ? 1 : 0); }
-                if (on > 0 && (wait > seen || dirty > 0 || stuck || made > seen)) return false;
+                if ((on > 0 && wait > seen) || dirty > 0 || stuck || made > seen) return false;
                 var fresh = new World();
                 try {
                     await fresh.Load(Path.Combine(theirs, $"world-{kWorld}.glb"));
                     if (!Here) return false;
                     Gather();                                  // a hand could have moved while the file opened
-                    if (dirty > 0) return false;
+                    if (dirty > 0 || made > seen) return false;
+                    fresh.root.SetParent(host.transform, false);
                     var names = now.At("names").At(side);
-                    var pending = edits; edits = new();
-                    foreach (var (id, edit) in pending) {
+                    var pending = new Dictionary<(string key, string field), (long n, float[] value)>();
+                    foreach (var (id, edit) in edits) {
                         string key = fresh.known.ContainsKey(id.key) ? id.key : names.Str(id.key);
-                        if (!fresh.known.TryGetValue(key, out var row)) continue;
-                        edits[(key, id.field)] = edit; row.Set(id.field, edit.value);
+                        if (!fresh.known.TryGetValue(key, out var row)) { pending[id] = edit; continue; }
+                        var value = edit.value;
+                        if (key != id.key && world != null && world.known.TryGetValue(id.key, out var old) && old.node &&
+                            id.field is "move" or "turn" or "size") value = old.Where(row.node.parent)[id.field];
+                        pending[(key, id.field)] = (edit.n, value); row.Set(id.field, value);
                     }
-                    world?.Clear(); world = fresh; fresh = null;
-                    world.root.SetParent(host.transform, false); world.root.gameObject.SetActive(true);
+                    world?.Clear(); world = fresh; fresh = null; edits = pending; world.root.gameObject.SetActive(true);
                     world.start = Time.time; on = kWorld; own = asked = 0; made = 0; due = true;
                 } finally { fresh?.Clear(); }
             }
@@ -199,9 +207,7 @@ public sealed class Ashen : MonoBehaviour
         public void Speak(bool off)
         {
             if (world == null) return;
-            var c = host.Through;
-            var eye = c ? Place(c.transform.position, c.transform.rotation * Back) : null;
-            if (c) eye["fov"] = new[] { c.fieldOfView * Mathf.Deg2Rad };
+            var c = host.Through; var eye = c && world.root ? new Row(c.transform).Where(world.root) : null;
             double at = c ? Math.Round(world.at, 3) : 0;
             string view = Json(new object[] { eye, at });
             if (!due && !off && shown == view) return;
@@ -237,13 +243,14 @@ public sealed class Ashen : MonoBehaviour
 
     class Row
     {
-        public Transform node;
+        public Transform node, parent;
         public Camera camera;
         public Light lamp;
         public Material paint;
         public Fields first, was;
         public HashSet<string> moves = new();
         string color, metal, rough;
+        public float strength = 1;
 
         public Row(Transform t) { node = t; camera = t.GetComponent<Camera>(); lamp = t.GetComponent<Light>(); }
         public Row(Material m)
@@ -254,14 +261,15 @@ public sealed class Ashen : MonoBehaviour
             rough = m.HasProperty("roughnessFactor") ? "roughnessFactor" : "_Smoothness";
         }
         public bool Alive(Transform root) => paint || node && node.IsChildOf(root);
-        public bool Playing(string field) => Application.isPlaying && moves.Contains(field);
+        public bool Playing(string field) => moves.Contains(field);
         public void Remember(bool brought)
         {
+            if (brought && node) parent = node.parent;
             was = Where();
             if (brought) first = new Fields(was);
         }
 
-        public Fields Where()
+        public Fields Where(Transform frame = null)
         {
             if (paint) {
                 var q = new Fields();
@@ -270,31 +278,45 @@ public sealed class Ashen : MonoBehaviour
                 if (paint.HasProperty(rough)) q["rough"] = new[] { rough == "_Smoothness" ? 1 - paint.GetFloat(rough) : paint.GetFloat(rough) };
                 return q;
             }
-            var v = Place(node.localPosition, camera || lamp ? node.localRotation * Back : node.localRotation);
+            if (!frame) frame = parent;
+            bool other = frame && frame != node.parent;
+            var p = other ? frame.InverseTransformPoint(node.position) : node.localPosition;
+            var r = other ? Quaternion.Inverse(frame.rotation) * node.rotation : node.localRotation;
+            var v = Place(p, camera || lamp ? r * Back : r);
             if (camera) v["fov"] = new[] { camera.fieldOfView * Mathf.Deg2Rad };
             else if (lamp) { v["power"] = new[] { Glow(lamp.intensity) * Mathf.PI }; v["hue"] = RGB(lamp.color.linear); }
-            else { var s = node.localScale; v["size"] = new[] { s.x, s.y, s.z }; }
+            else { var s = other ? (frame.worldToLocalMatrix * node.localToWorldMatrix).lossyScale : node.localScale; v["size"] = new[] { s.x, s.y, s.z }; }
             return v;
         }
 
-        public void Set(string field, float[] a)
-        {
-            Apply(field, a); was = Where();
-        }
+        public void Set(string field, float[] a) { Apply(field, a); was = Where(); }
 
         public void Apply(string field, float[] a)
         {
+            bool other = parent && parent != node.parent;
             switch (field) {
-                case "move": node.localPosition = new Vector3(-a[0], a[1], a[2]); break;
-                case "turn": node.localRotation = Turn(a) * (camera || lamp ? Back : Quaternion.identity); break;
-                case "size": node.localScale = new Vector3(a[0], a[1], a[2]); break;
+                case "move":
+                    var p = new Vector3(-a[0], a[1], a[2]);
+                    if (other) node.position = parent.TransformPoint(p); else node.localPosition = p; break;
+                case "turn": Rotate(Turn(a)); break;
+                case "size":
+                    var s = new Vector3(a[0], a[1], a[2]);
+                    node.localScale = other ? (node.parent.worldToLocalMatrix * parent.localToWorldMatrix *
+                        Matrix4x4.TRS(Vector3.zero, Quaternion.Inverse(parent.rotation) * node.rotation, s)).lossyScale : s; break;
                 case "fov": if (camera) camera.fieldOfView = a[0] * Mathf.Rad2Deg; break;
                 case "power": if (lamp) lamp.intensity = Glow(a[0] / Mathf.PI, 1); break;
                 case "hue": if (lamp) lamp.color = Ink(a); break;
+                case "glow": paint.SetColor("emissiveFactor", new Color(a[0]*strength, a[1]*strength, a[2]*strength)); break;
                 case "color": if (paint.HasProperty(color)) paint.SetColor(color, Ink(a, paint.GetColor(color).a)); break;
                 case "rough": if (paint.HasProperty(rough)) paint.SetFloat(rough, rough == "_Smoothness" ? 1 - a[0] : a[0]); break;
                 case "metal": if (paint.HasProperty(metal)) paint.SetFloat(metal, a[0]); break;
             }
+        }
+
+        public void Rotate(Quaternion r)
+        {
+            if (camera || lamp) r *= Back;
+            if (parent && parent != node.parent) node.rotation = parent.rotation * r; else node.localRotation = r;
         }
     }
 
@@ -303,7 +325,8 @@ public sealed class Ashen : MonoBehaviour
         public Transform root;
         public Dictionary<string, Row> known = new();
         readonly Dictionary<Transform, int> index = new();
-        readonly Dictionary<Transform, Row> parts = new();
+        readonly Dictionary<Transform, Row> rows = new();
+        readonly Dictionary<Transform, (int node, int[] slots, Material[] was)> assigned = new();
         readonly Dictionary<Material, string> paints = new();
         readonly Dictionary<Transform, string> names = new();
         readonly HashSet<Transform> brought = new();
@@ -342,6 +365,10 @@ public sealed class Ashen : MonoBehaviour
             }).ToArray();
             copy.Remove("animations"); copy.Remove("cameras");
             import = (IDisposable)Fast.Make(Fast.Import, null, Fast.Make(Fast.Agent));      // the agent it takes by itself works in play mode only
+            // glTFast can split one mesh across several renderers.
+            var slots = new Dictionary<(int mesh, int part), int[]>();
+            Action<int, int, int[]> assignedSlots = (part, mesh, ids) => slots[(mesh, part)] = ids;
+            Fast.Import.GetEvent("MeshResultAssigned").AddEventHandler(import, assignedSlots);
             if (!await Fast.Run(import, "Load", file.Bytes(copy), new Uri(Path.GetFullPath(path)))) throw new IOException("Cannot open " + path);
             root = new GameObject("Ashen").transform; root.gameObject.hideFlags = HideFlags.HideAndDontSave; root.gameObject.SetActive(false);
             if (!await Fast.Run(import, "InstantiateMainSceneAsync", root)) throw new IOException("Cannot instantiate " + path);
@@ -374,24 +401,28 @@ public sealed class Ashen : MonoBehaviour
                     }
                     t.localRotation *= Back;
                 }
-                var row = new Row(t); targets["nodes/" + i] = row;
+                var row = rows[t] = new Row(t); targets["nodes/" + i] = row;
                 if (row.camera) targets["cameras/" + q.Int("camera")] = row;
                 if (row.lamp) targets["extensions/" + Lamps + "/lights/" + q.At("extensions").At(Lamps).Int("light")] = row;
                 if (key.Length > 0 && key.Length < 200) known.TryAdd(key, row);
-                else parts[t] = row;
             }
             for (int i = 0; i < materials.Length; i++) {
                 var m = (Material)Fast.Call(import, "GetMaterial", i);
                 if (!m) continue;
                 var row = new Row(m); paints[m] = materials[i].Str("name"); targets["materials/" + i] = row;
+                row.strength = materials[i].At("extensions").At("KHR_materials_emissive_strength").Float("emissiveStrength", 1);
                 known["materials." + materials[i].Str("name")] = row;
             }
+            var parts = new int[nodes.Length];
             foreach (var t in all) {
                 t.gameObject.hideFlags = HideFlags.DontSave; brought.Add(t);
-                if (t != root && !index.ContainsKey(t)) parts[t] = new Row(t);
+                if (t == root) continue;
+                if (!index.ContainsKey(t)) rows[t] = new Row(t);
+                if (t.TryGetComponent(out Renderer r) && (index.TryGetValue(t, out int i) || index.TryGetValue(t.parent, out i)) &&
+                    slots.TryGetValue((nodes[i].Int("mesh"), parts[i]++), out var ids)) assigned[t] = (i, ids, r.sharedMaterials);
             }
             foreach (var row in known.Values) row.Remember(true);
-            Animate(file, targets);
+            if (Application.isPlaying) Animate(file, targets);
             Changed();
             foreach (var t in all) original[t] = Shape(t);
         }
@@ -431,12 +462,14 @@ public sealed class Ashen : MonoBehaviour
                 string field = path switch {
                     "translation" => "move", "rotation" => "turn", "scale" => "size", "weights" => "weights",
                     "yfov" => "fov", "intensity" => "power", "color" => "hue", "baseColorFactor" => "color",
-                    "roughnessFactor" => "rough", "metallicFactor" => "metal", _ => null
+                    "roughnessFactor" => "rough", "metallicFactor" => "metal", "emissiveFactor" => "glow", _ => null
                 };
                 if (field == null || !targets.TryGetValue(key, out var row)) continue;
                 var sampler = samplers[channel.Int("sampler")]; var times = file.Data(sampler.Int("input")); var values = file.Data(sampler.Int("output"));
                 var v = new float[values.Length / times.Length]; duration = Mathf.Max(duration, times[times.Length-1]);
                 var skins = field == "weights" ? row.node.GetComponentsInChildren<SkinnedMeshRenderer>(true) : null;
+                if (field == "glow" && !row.paint.HasProperty("emissiveFactor")) continue;
+                if (field == "glow") row.paint.EnableKeyword("_EMISSIVE");
                 row.moves.Add(field);
                 tracks.Add(time => {
                     if (!row.Alive(root)) return;
@@ -445,7 +478,7 @@ public sealed class Ashen : MonoBehaviour
                     int i = a*v.Length, j = b*v.Length;
                     if (field == "turn") {
                         Quaternion Q(int k) => new(values[k], -values[k+1], -values[k+2], values[k+3]);
-                        row.node.localRotation = Quaternion.Slerp(Q(i), Q(j), u) * (row.camera || row.lamp ? Back : Quaternion.identity);
+                        row.Rotate(Quaternion.Slerp(Q(i), Q(j), u));
                         return;
                     }
                     for (int k = 0; k < v.Length; k++) v[k] = Mathf.Lerp(values[i+k], values[j+k], u);
@@ -471,24 +504,19 @@ public sealed class Ashen : MonoBehaviour
         Hash128 Shape(Transform t)
         {
             var mesh = MeshOf(t); var h = new Hash128();
-            if (mesh) {
-                if (!hashes.TryGetValue(mesh, out h)) {
-                    h.Append(mesh.GetHashCode()); h.Append(mesh.vertexCount); h.Append(mesh.subMeshCount);
-                    if (mesh.isReadable) {
-                        using var data = Mesh.AcquireReadOnlyMeshData(mesh);
-                        var part = data[0];
-                        for (int i = 0; i < part.vertexBufferCount; i++) h.Append(part.GetVertexData<byte>(i));
-                        if (mesh.indexFormat == UnityEngine.Rendering.IndexFormat.UInt16) h.Append(part.GetIndexData<ushort>());
-                        else h.Append(part.GetIndexData<uint>());
-                        for (int i = 0; i < part.subMeshCount; i++) {
-                            var sub = part.GetSubMesh(i); h.Append(sub.indexStart); h.Append(sub.indexCount); h.Append(sub.baseVertex); h.Append((int)sub.topology);
-                        }
-                    }
-                    hashes[mesh] = h;
+            if (!mesh || hashes.TryGetValue(mesh, out h)) return h;
+            h.Append(mesh.GetHashCode()); h.Append(mesh.vertexCount); h.Append(mesh.subMeshCount);
+            if (mesh.isReadable) {
+                using var data = Mesh.AcquireReadOnlyMeshData(mesh);
+                var part = data[0];
+                for (int i = 0; i < part.vertexBufferCount; i++) h.Append(part.GetVertexData<byte>(i));
+                if (mesh.indexFormat == UnityEngine.Rendering.IndexFormat.UInt16) h.Append(part.GetIndexData<ushort>());
+                else h.Append(part.GetIndexData<uint>());
+                for (int i = 0; i < part.subMeshCount; i++) {
+                    var sub = part.GetSubMesh(i); h.Append(sub.indexStart); h.Append(sub.indexCount); h.Append(sub.baseVertex); h.Append((int)sub.topology);
                 }
-                if (t.TryGetComponent(out Renderer r)) foreach (var m in r.sharedMaterials) h.Append(m ? m.GetHashCode() : 0);
             }
-            return h;
+            return hashes[mesh] = h;
         }
 
         public bool Changed()
@@ -498,10 +526,11 @@ public sealed class Ashen : MonoBehaviour
             foreach (var t in root.GetComponentsInChildren<Transform>(true)) {
                 if (t == root) continue;
                 var h = Shape(t); h.Append(t.parent.GetHashCode()); h.Append(t.name);
+                if (t.TryGetComponent(out Renderer r)) foreach (var m in r.sharedMaterials) h.Append(m ? m.GetHashCode() : 0);
                 if (t.TryGetComponent(out Camera c)) h.Append(c.GetHashCode());
                 if (t.TryGetComponent(out Light l)) { h.Append(l.GetHashCode()); h.Append((int)l.type); h.Append(l.spotAngle); }
                 // Moving a piece inside an object reshapes the object.
-                if (parts.TryGetValue(t, out var row)) foreach (var (field, values) in row.Where())
+                if (rows.TryGetValue(t, out var row) && row.first == null) foreach (var (field, values) in row.Where())
                     if (!row.Playing(field)) foreach (float f in values) h.Append(f);
                 now[t] = h;
             }
@@ -520,32 +549,42 @@ public sealed class Ashen : MonoBehaviour
 
         // Keep the original indices, skins, clips, pictures and extras (including the folded scene at the top).
         // Only new or reshaped meshes need another trip through glTFast.
-        public async Task Give(string path)
+        public void Give(string path)
         {
             var file = new Glb(source); var doc = file.doc;
             var nodes = doc.List("nodes"); var scene = doc.Rows("scenes").First();
             var used = new HashSet<string>(nodes.Cast<Map>().Select(q => q.Str("name")).Concat(names.Values).Concat(known.Keys));
             var here = new Dictionary<Transform, int>(); var shapes = new Dictionary<int, Transform>();
+            var swaps = new Dictionary<Map, Material>(); var meshes = doc.List("meshes"); int count = meshes.Count;
             var roots = new List<object>(); scene["nodes"] = roots;
             foreach (var q in nodes.Cast<Map>()) q.Remove("children");
+            // Keep Ashen's own things under their original parents. Only keep new containers that still hold something.
+            Transform Up(Transform t) => rows.TryGetValue(t, out var row) && row.parent ? row.parent : t.parent;
             foreach (var t in members.Keys) {
-                bool old = index.TryGetValue(t, out int i);
-                if (!old) { i = nodes.Count; nodes.Add(new Map()); }
-                here[t] = i;
-                var q = (Map)nodes[i];
-                if (t.parent == root) roots.Add(i); else ((Map)nodes[here[t.parent]]).List("children").Add(i);
-                if (!old) {
+                if (!brought.Contains(t) && !MeshOf(t) && !t.GetComponent<Camera>() && !t.GetComponent<Light>()) continue;
+                for (var k = t; k != root && !here.ContainsKey(k); k = Up(k)) {
+                    if (!index.TryGetValue(k, out int id)) { id = nodes.Count; nodes.Add(new Map()); }
+                    here[k] = id;
+                }
+            }
+            foreach (var (t, i) in here) {
+                var q = (Map)nodes[i]; var row = new Row(t); var up = Up(t);
+                if (rows.TryGetValue(t, out var was)) row.moves = was.moves;
+                if (up == root) roots.Add(i); else ((Map)nodes[here[up]]).List("children").Add(i);
+                if (!index.ContainsKey(t)) {
                     if (brought.Contains(t)) { q["name"] = t.name; q.Need("extras")["ashen_part"] = true; }
                     else q["name"] = Name(t, used);
                 }
-                var row = new Row(t); var v = row.Where();
-                q["translation"] = v["move"]; q["rotation"] = v["turn"];
-                if (v.TryGetValue("size", out var size)) q["scale"] = size;
+                var v = row.Where(up);
+                if (!row.Playing("move")) q["translation"] = v["move"];
+                if (!row.Playing("turn")) q["rotation"] = v["turn"];
+                if (!row.Playing("size") && v.TryGetValue("size", out var size)) q["scale"] = size;
                 if (row.camera) {
                     var cameras = doc.List("cameras");
                     if (!q.ContainsKey("camera")) { q["camera"] = cameras.Count; cameras.Add(new Map { ["type"] = "perspective" }); }
                     var lens = ((Map)cameras[q.Int("camera")]).Need("perspective");
-                    lens["yfov"] = v["fov"][0]; lens["znear"] = row.camera.nearClipPlane; lens["zfar"] = row.camera.farClipPlane;
+                    if (!row.Playing("fov")) lens["yfov"] = v["fov"][0];
+                    lens["znear"] = row.camera.nearClipPlane; lens["zfar"] = row.camera.farClipPlane;
                 } else q.Remove("camera");
                 if (row.lamp) {
                     var lights = doc.Need("extensions").Need(Lamps).List("lights");
@@ -554,20 +593,30 @@ public sealed class Ashen : MonoBehaviour
                     if (!doc.List("extensionsUsed").Contains(Lamps)) doc.List("extensionsUsed").Add(Lamps);
                     var l = (Map)lights[ref_.Int("light")];
                     l["type"] = row.lamp.type == LightType.Directional ? "directional" : row.lamp.type == LightType.Spot ? "spot" : "point";
-                    l["intensity"] = v["power"][0] * Full; l["color"] = v["hue"];
+                    if (!row.Playing("power")) l["intensity"] = v["power"][0] * Full;
+                    if (!row.Playing("hue")) l["color"] = v["hue"];
                     if (row.lamp.type == LightType.Spot) l["spot"] = new Map { ["outerConeAngle"] = row.lamp.spotAngle * Mathf.Deg2Rad / 2, ["innerConeAngle"] = row.lamp.innerSpotAngle * Mathf.Deg2Rad / 2 };
                     else l.Remove("spot");
                 } else q.At("extensions").Remove(Lamps);
                 if (!original.TryGetValue(t, out var first) || first != Shape(t)) {
                     q.Remove("mesh"); q.Remove("skin"); q.Remove("weights");
                     if (MeshOf(t)) shapes[i] = t;
+                } else if (assigned.TryGetValue(t, out var a) && t.TryGetComponent(out Renderer r)) {
+                    var now = r.sharedMaterials; var owner = (Map)nodes[a.node];
+                    if (now.SequenceEqual(a.was) || !owner.ContainsKey("mesh")) continue;
+                    int m = owner.Int("mesh"); var mesh = (Map)meshes[m];
+                    if (m < count) { // Another character may still wear the original.
+                        owner["mesh"] = meshes.Count; meshes.Add(mesh = new Map(mesh));
+                        mesh["primitives"] = mesh.Rows("primitives").Select(p => (object)new Map(p)).ToList();
+                    }
+                    for (int j = 0; j < a.slots.Length; j++) swaps[(Map)mesh.List("primitives")[a.slots[j]]] = now.ElementAtOrDefault(j);
                 }
             }
-            if (shapes.Count > 0) await Export(file, shapes, Path.Combine(Path.GetDirectoryName(path), Guid.NewGuid() + ".glb"));
+            if (shapes.Count > 0 || swaps.Count > 0) Export(file, shapes, swaps, Path.Combine(Path.GetDirectoryName(path), Guid.NewGuid() + ".glb"));
             File.WriteAllBytes(path, file.Bytes(doc));
         }
 
-        async Task Export(Glb file, Dictionary<int, Transform> shapes, string path)
+        void Export(Glb file, Dictionary<int, Transform> shapes, Dictionary<Map, Material> swaps, string path)
         {
             var proxies = new List<GameObject>();
             var copies = new Dictionary<Material, Material>();
@@ -582,21 +631,32 @@ public sealed class Ashen : MonoBehaviour
                 }
                 return copies[m] = new Material(m) { name = name, hideFlags = HideFlags.HideAndDontSave };
             }
+            void Proxy(string name, Mesh mesh, Material[] paints)
+            {
+                var g = new GameObject(name) { hideFlags = HideFlags.HideAndDontSave }; proxies.Add(g);
+                g.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var renderer = g.AddComponent<MeshRenderer>(); renderer.forceRenderingOff = true;
+                renderer.sharedMaterials = paints.Select(Copy).ToArray();
+            }
             try {
-                foreach (var (i, t) in shapes) {
-                    var g = new GameObject("M" + i) { hideFlags = HideFlags.HideAndDontSave }; proxies.Add(g);
-                    g.AddComponent<MeshFilter>().sharedMesh = MeshOf(t);
-                    var renderer = g.AddComponent<MeshRenderer>(); renderer.forceRenderingOff = true;
-                    if (t.TryGetComponent(out Renderer r)) renderer.sharedMaterials = r.sharedMaterials.Select(Copy).ToArray();
+                var materials = file.doc.List("materials");
+                int Id(Material m) => paints.TryGetValue(m, out var name) ? materials.FindIndex(q => ((Map)q).Str("name") == name) : -1;
+                foreach (var (i, t) in shapes) Proxy("M" + i, MeshOf(t), t.TryGetComponent(out Renderer r) ? r.sharedMaterials : Array.Empty<Material>());
+                var added = swaps.Values.Distinct().Where(m => m && Id(m) < 0).ToArray();
+                if (added.Length > 0) Proxy("Materials", null, added);
+                if (proxies.Count > 0) {
+                    var settings = Fast.Make(Fast.Settings); Fast.Binary(settings);
+                    var writer = Fast.Make(Fast.Export, settings);
+                    // OnDisable cannot wait for another frame.
+                    if (!(bool)Fast.Call(writer, "AddScene", proxies.ToArray(), "Ashen") || !Fast.Run(writer, "SaveToFileAndDispose", path, true).GetAwaiter().GetResult())
+                        throw new IOException("glTFast could not write the world");
+                    file.Append(new Glb(File.ReadAllBytes(path)));
+                    if (shapes.Keys.Any(i => !((Map)file.doc.List("nodes")[i]).ContainsKey("mesh"))) throw new IOException("glTFast left a mesh out");
                 }
-                var settings = Fast.Make(Fast.Settings);
-                Fast.Binary(settings);
-                var writer = Fast.Make(Fast.Export, settings);
-                if (!(bool)Fast.Call(writer, "AddScene", proxies.ToArray(), "Ashen") || !await Fast.Run(writer, "SaveToFileAndDispose", path, !Application.isPlaying))
-                    throw new IOException("glTFast could not write the world");
-                var extra = new Glb(File.ReadAllBytes(path));
-                file.Append(extra);
-                if (shapes.Keys.Any(i => !((Map)file.doc.List("nodes")[i]).ContainsKey("mesh"))) throw new IOException("glTFast left a mesh out");
+                foreach (var (part, m) in swaps) {
+                    if (!m) { part.Remove("material"); continue; }
+                    int id = Id(m); part["material"] = id >= 0 ? id : throw new IOException("glTFast left a material out");
+                }
             } finally {
                 foreach (var g in proxies) Drop(g);
                 foreach (var m in copies.Values) Drop(m);
@@ -612,7 +672,7 @@ public sealed class Ashen : MonoBehaviour
 
         public Glb(byte[] data)
         {
-            int length = BitConverter.ToInt32(data, 12), start = 28 + length;
+            int length = BitConverter.ToInt32(data, 12), start = Math.Min(data.Length, 28 + length);
             doc = Read(Encoding.UTF8.GetString(data, 20, length));
             bin = new byte[data.Length - start]; Buffer.BlockCopy(data, start, bin, 0, bin.Length);
         }
@@ -712,7 +772,7 @@ public sealed class Ashen : MonoBehaviour
         public string Str(string k) => TryGetValue(k, out var v) && v is string s ? s : "";
         public int Int(string k) => TryGetValue(k, out var v) ? Convert.ToInt32(v) : 0;
         public long Long(string k) => TryGetValue(k, out var v) ? Convert.ToInt64(v) : 0;
-        public float Float(string k) => TryGetValue(k, out var v) ? Convert.ToSingle(v) : 0;
+        public float Float(string k, float fallback = 0) => TryGetValue(k, out var v) ? Convert.ToSingle(v) : fallback;
         public Map At(string k) => TryGetValue(k, out var v) ? (Map)v : new Map();
         public Map Need(string k) => TryGetValue(k, out var v) ? (Map)v : (Map)(this[k] = new Map());
         public List<object> List(string k) => TryGetValue(k, out var v) ? (List<object>)v : (List<object>)(this[k] = new List<object>());

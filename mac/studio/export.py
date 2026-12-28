@@ -62,6 +62,7 @@ def finish(s):
     """Roughness and metal of a surface, from how Ashen would light it."""
     k = s[:, 5]; rough, metal = np.clip(s[:, 3], 0, 1), np.clip(s[:, 4], 0, 1)
     for low, r in ROUGH[::-1]: rough = np.where((k < 0) & (k > low), r, rough)
+    rough = np.where((k <= -4.95) & (k > -6), .9-.35*np.clip(np.floor((-k-5)*10+.001)*.25, 0, 1), rough)      # threads shine as much as their cloth says
     return rough, np.where(k < 0, 0, metal)
 
 

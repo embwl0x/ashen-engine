@@ -34,6 +34,14 @@ class Node:
     more: dict = None                                    # anything else to say of it, as plain data. Programs keep it as their own properties
 
 
+def outward(p, n, f):
+    """Triangles wound the way their normals point. Ashen lights by the normals alone, but other programs light a face that is wound the other way from behind."""
+    if n is None or not len(f): return f
+    f = np.asarray(f); a, b, c = (np.asarray(p)[f[:, i]] for i in range(3)); back = np.einsum("ij,ij->i", np.cross(b-a, c-a), np.asarray(n)[f].sum(1)) < 0
+    if back.any(): f = f.copy(); f[back] = f[back, ::-1]
+    return f
+
+
 @dataclass
 class Piece:
     """Triangles with one material. `shapes` are ways to push the points: rows of (places, where to, normals)."""
@@ -117,7 +125,9 @@ class Stage:
         self.skins += [([j+shift for j in joints], binds) for joints, binds in self.skins[skins]]
         return [(node+shift, *rest) for node, *rest in tracks]
 
-    def put(self, name, pieces, shapes=()): self.meshes.append((name, pieces, list(shapes))); return len(self.meshes)-1
+    def put(self, name, pieces, shapes=()):
+        for q in pieces: q.f = outward(q.p, q.n, q.f)
+        self.meshes.append((name, pieces, list(shapes))); return len(self.meshes)-1
 
     def seen(self, node, times, clips=None, top=-1):
         """How a node stands in the world, or in the frame of a node `top` above it, at some times: a matrix for each."""

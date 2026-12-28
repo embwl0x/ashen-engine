@@ -20,7 +20,8 @@ import unreal as ue
 
 SIDE, LIGHT, FULL = "unreal", "KHR_lights_punctual", 683.     # a GLB counts candela and lux, now.json counts them in 683s
 TRS = {"translation": "move", "rotation": "turn", "scale": "size"}
-PBR = {"baseColorFactor": "color", "roughnessFactor": "rough", "metallicFactor": "metal"}
+PBR = {"baseColorFactor": "color", "roughnessFactor": "rough", "metallicFactor": "metal", "emissiveFactor": "glow"}
+MAKER = {"color": "BaseColorFactor", "rough": "RoughnessFactor", "metal": "MetallicFactor", "glow": "EmissiveFactor"}     # the same in the materials Interchange makes
 MAT = ue.MaterialEditingLibrary
 KINDS = ue.StaticMeshActor, ue.CameraActor, ue.PointLight, ue.SpotLight, ue.DirectionalLight
 
@@ -82,46 +83,54 @@ def strength(c):
     return 2**v/8
 
 
-def where(a, world=False):
-    root = a.root_component; parent = not world and aimed(a.get_attach_parent_actor())
-    p = a.get_actor_location() if world else root.get_editor_property("relative_location")
-    r = (a.get_actor_rotation() if world else root.get_editor_property("relative_rotation")).quaternion()
-    s = a.get_actor_scale3d() if world else root.get_editor_property("relative_scale3d")
+def where(a, up):
+    """How a thing stands seen from `up`, or in the level without one."""
+    root = a.root_component; parent = aimed(up)
+    if up == a.get_attach_parent_actor(): p, r, s = (root.get_editor_property("relative_"+k) for k in ("location", "rotation", "scale3d")); r = r.quaternion()
+    else:
+        T = a.get_actor_transform()
+        if up: T = T.make_relative(up.get_actor_transform())
+        p, r, s = T.translation, T.rotation, T.scale3d
     x, y, z, w = turn((r.x, r.y, r.z, r.w), parent, aimed(a), -1)
     q = dict(move=[p.y/100, p.z/100, -p.x/100] if parent else [p.x/100, p.z/100, p.y/100], turn=[-x, -z, -y, w])
     if isinstance(a, ue.CameraActor):
         c = lens(a); q["fov"] = [2*math.atan(math.tan(math.radians(c.get_editor_property("field_of_view"))/2)/c.get_editor_property("aspect_ratio"))]
     elif isinstance(a, ue.Light):
-        c = lamp(a); q.update(power=[strength(c)/FULL], hue=rgb(c.get_light_color()))
+        c = lamp(a); q.update(power=[strength(c)], hue=rgb(c.get_light_color()))
     else: q["size"] = [s.y, s.z, s.x] if parent else [s.x, s.z, s.y]
     return q
 
 
-def place(a, q):
-    root = a.root_component; parent = aimed(a.get_attach_parent_actor())
-    if "move" in q:
-        x, y, z = (v*100 for v in q["move"]); root.set_relative_location(ue.Vector(-z, x, y) if parent else ue.Vector(x, z, y), False, True)
-    if "turn" in q:
-        x, y, z, w = q["turn"]; root.set_relative_rotation(ue.Quat(*turn((-x, -z, -y, w), parent, aimed(a))).rotator(), False, True)
-    if "size" in q:
-        x, y, z = q["size"]; root.set_relative_scale3d(ue.Vector(z, x, y) if parent else ue.Vector(x, z, y))
+def place(a, q, up):
+    root = a.root_component; parent = aimed(up); near = up == a.get_attach_parent_actor(); new = {}
+    if "move" in q: x, y, z = (v*100 for v in q["move"]); new["translation"] = ue.Vector(-z, x, y) if parent else ue.Vector(x, z, y)
+    if "turn" in q: x, y, z, w = q["turn"]; new["rotation"] = ue.Quat(*turn((-x, -z, -y, w), parent, aimed(a)))
+    if "size" in q: x, y, z = q["size"]; new["scale3d"] = ue.Vector(z, x, y) if parent else ue.Vector(x, z, y)
+    if new and not near:                                          # it hangs elsewhere now
+        T = a.get_actor_transform(); T = T.make_relative(up.get_actor_transform()) if up else T
+        for k, v in new.items(): T.set_editor_property(k, v)
+        a.set_actor_transform(T.multiply(up.get_actor_transform()) if up else T, False, True)
+    elif new:
+        if "translation" in new: root.set_relative_location(new["translation"], False, True)
+        if "rotation" in new: root.set_relative_rotation(new["rotation"].rotator(), False, True)
+        if "scale3d" in new: root.set_relative_scale3d(new["scale3d"])
     if "fov" in q:
         c = lens(a); c.set_field_of_view(math.degrees(2*math.atan(math.tan(q["fov"][0]/2)*c.get_editor_property("aspect_ratio"))))
     if "power" in q:
         c = lamp(a)
         if not isinstance(c, ue.DirectionalLightComponent): c.set_editor_property("intensity_units", ue.LightUnits.CANDELAS)
-        c.set_intensity(q["power"][0]*FULL)
+        c.set_intensity(q["power"][0])
     if "hue" in q: lamp(a).set_light_color(ue.LinearColor(*q["hue"], 1.), True)
 
 
 def painted(m):
-    return dict(color=rgb(MAT.get_material_instance_vector_parameter_value(m, "color")), **{w: [MAT.get_material_instance_scalar_parameter_value(m, w)] for w in ("rough", "metal")})
+    return dict(color=rgb(MAT.get_material_instance_vector_parameter_value(m, MAKER["color"])), **{w: [MAT.get_material_instance_scalar_parameter_value(m, MAKER[w])] for w in ("rough", "metal")})
 
 
 def paint(m, q):
     for w, v in q.items():
-        if w == "color": MAT.set_material_instance_vector_parameter_value(m, w, ue.LinearColor(*v[:3], 1.))
-        else: MAT.set_material_instance_scalar_parameter_value(m, w, v[0])
+        if len(v) > 1: MAT.set_material_instance_vector_parameter_value(m, MAKER[w], ue.LinearColor(*v[:3], 1.))
+        else: MAT.set_material_instance_scalar_parameter_value(m, MAKER[w], v[0])
     MAT.update_material_instance(m)
 
 
@@ -131,61 +140,49 @@ def task(file, path):
     return t
 
 
-def paints(tools, path, doc, images):
-    """Our own parameters. Nothing written to a material that happened to be in the project."""
-    parents = {}; out = []
-    for i, row in enumerate(doc.get("materials", ())):
-        p = row["pbrMetallicRoughness"]; maps = tuple(images[doc["textures"][p[w]["index"]]["source"]] if w in p else None for w in ("baseColorTexture", "metallicRoughnessTexture"))
-        if maps not in parents:
-            m = parents[maps] = tools.create_asset(f"Surface{len(parents)}", path, ue.Material, ue.MaterialFactoryNew()); m.set_editor_property("two_sided", True)
-            for j, (word, prop) in enumerate((("color", ue.MaterialProperty.MP_BASE_COLOR), ("rough", ue.MaterialProperty.MP_ROUGHNESS), ("metal", ue.MaterialProperty.MP_METALLIC))):
-                v = MAT.create_material_expression(m, ue.MaterialExpressionScalarParameter if j else ue.MaterialExpressionVectorParameter, -600, j*500); v.set_editor_property("parameter_name", word)
-                if texture := maps[int(j > 0)]:
-                    t = MAT.create_material_expression(m, ue.MaterialExpressionTextureSample, -600, j*500+180); t.set_editor_property("texture", texture)
-                    if j: t.set_editor_property("sampler_type", ue.MaterialSamplerType.SAMPLERTYPE_MASKS)
-                    product = MAT.create_material_expression(m, ue.MaterialExpressionMultiply, -250, j*500)
-                    MAT.connect_material_expressions(v, "", product, "A"); MAT.connect_material_expressions(t, ("RGB", "G", "B")[j], product, "B"); v = product
-                MAT.connect_material_property(v, "", prop)
-            MAT.recompile_material(m)
-        m = tools.create_asset(f"Paint{i}", path, ue.MaterialInstanceConstant, ue.MaterialInstanceConstantFactoryNew()); MAT.set_material_instance_parent(m, parents[maps])
-        paint(m, dict(color=p["baseColorFactor"][:3], rough=[p["roughnessFactor"]], metal=[p["metallicFactor"]])); out.append(m)
-    return out
+def heaven(tools, path, cube, power):
+    """The sky itself. It lights nothing, the sky light does."""
+    m = tools.create_asset("Heaven", path, ue.Material, ue.MaterialFactoryNew()); new = lambda kind, **q: [e := MAT.create_material_expression(m, kind), [e.set_editor_property(k, v) for k, v in q.items()]][0]
+    for k, v in dict(shading_model=ue.MaterialShadingModel.MSM_UNLIT, two_sided=True, is_sky=True).items(): m.set_editor_property(k, v)
+    way, back = new(ue.MaterialExpressionCameraVectorWS), new(ue.MaterialExpressionMultiply, const_b=-1.); MAT.connect_material_expressions(way, "", back, "A")
+    seen, bright = new(ue.MaterialExpressionTextureSampleParameterCube, texture=cube, parameter_name="sky"), new(ue.MaterialExpressionMultiply, const_b=power)
+    MAT.connect_material_expressions(back, "", seen, "UVs"); MAT.connect_material_expressions(seen, "RGB", bright, "A"); MAT.connect_material_property(bright, "", ue.MaterialProperty.MP_EMISSIVE_COLOR); MAT.recompile_material(m)
+    return m
 
 
 def assets(folder, file, doc, data):
-    """Interchange gets one identity node per mesh. The original tree, names, extras and animation stay with us."""
-    path = "/Game/Ashen/W"+uuid4().hex; tools = ue.AssetToolsHelpers.get_asset_tools()
-    meshes = []; slots = []; images = {}; sky = file.with_suffix(".hdr")
-    for i, mesh in enumerate(doc.get("meshes", ())):
-        pieces = []
-        for j, p in enumerate(mesh["primitives"]):
-            if j == len(slots): slots.append({"name": f"Slot{j}X"})
-            pieces.append(dict(indices=p["indices"], attributes={k: v for k, v in p["attributes"].items() if not k.startswith(("JOINTS_", "WEIGHTS_"))}, material=j))
-        meshes.append(dict(name=f"AshMesh{i}X", primitives=pieces))
+    """Interchange makes the shapes, the materials and whatever bends. Where things stand, their names and all other motion stay with us."""
+    path = "/Game/Ashen/W"+uuid4().hex; tools = ue.AssetToolsHelpers.get_asset_tools(); rows = doc["nodes"]; sky = file.with_suffix(".hdr"); up = {c: i for i, q in enumerate(rows) for c in q.get("children", ())}
+    soft = [i for i, q in enumerate(rows) if "skin" in q or "mesh" in q and "targets" in doc["meshes"][q["mesh"]]["primitives"][0]]; firm = sorted({q["mesh"] for i, q in enumerate(rows) if "mesh" in q and i not in soft})
+    meshes = [{**doc["meshes"][k], "name": f"AshMesh{k}X"} for k in firm]; nodes = [dict(name=f"AshMesh{k}X", mesh=at) for at, k in enumerate(firm)]; roots = list(range(len(nodes))); skins = []; new = {}
+
+    def carry(i):
+        """A bone with what hangs on it."""
+        new[i] = len(nodes); q = {k: v for k, v in rows[i].items() if k in ("name", *TRS)}; nodes.append(q); q["children"] = [carry(c) for c in rows[i].get("children", ())]
+        if not q["children"]: del q["children"]
+        return new[i]
+    for i in soft:                                                # each on its own, so that its bones bend it and nothing carries it
+        root = len(nodes); roots.append(root); nodes.append(dict(name=f"AshRoot{i}X", children=[])); under = nodes[root]["children"]
+        if "skin" in rows[i]:
+            skin = doc["skins"][rows[i]["skin"]]; under += [carry(j) for j in skin["joints"] if up.get(j) not in skin["joints"]]; skins.append({**skin, "joints": [new[j] for j in skin["joints"]]})
+        new[i] = len(nodes); under.append(new[i]); nodes.append(dict(name=f"AshBody{i}X", mesh=len(meshes), **({"skin": len(skins)-1} if "skin" in rows[i] else {}))); meshes.append({**doc["meshes"][rows[i]["mesh"]], "name": f"AshSoft{i}X"})
+    clips = [dict(name="AshClip", samplers=c["samplers"], channels=[{**h, "target": {**h["target"], "node": new[h["target"]["node"]]}} for h in c["channels"] if h["target"].get("node") in new]) for c in doc.get("animations", ())]; clips = [c for c in clips if c["channels"]]
+    whole = {**{k: v for k, v in doc.items() if k not in ("cameras", "extensions", "extensionsUsed")}, "meshes": meshes, "nodes": nodes, "skins": skins, "animations": clips, "materials": [{**m, "name": f"AshPaint{i}X"} for i, m in enumerate(doc.get("materials", ()))],
+             "extensionsUsed": [e for e in doc.get("extensionsUsed", ()) if e.startswith("KHR_materials")], "scenes": [dict(nodes=roots)]}
     with TemporaryDirectory(dir=folder) as tmp:
-        tmp = Path(tmp); source = tmp/("AshMesh0X.glb" if len(meshes) == 1 else "Shapes.glb"); nodes = [dict(name=m["name"], mesh=i) for i, m in enumerate(meshes)]
-        write(source, {**{k: doc[k] for k in ("asset", "buffers", "bufferViews", "accessors")}, "meshes": meshes, "nodes": nodes, "materials": slots, "scene": 0, "scenes": [dict(nodes=list(range(len(nodes))))]}, data)
-        shapes = task(source, path); tasks = [shapes]; air = task(sky, path) if sky.is_file() else None
-        for m in doc.get("materials", ()):
-            p = m["pbrMetallicRoughness"]
-            for w in ("baseColorTexture", "metallicRoughnessTexture"):
-                if w not in p: continue
-                i = doc["textures"][p[w]["index"]]["source"]
-                if i in images: continue
-                q = doc["images"][i]; b = doc["bufferViews"][q["bufferView"]]; start = b.get("byteOffset", 0); suffix = "png" if q["mimeType"] == "image/png" else "jpg"; image = tmp/f"Map{i}.{suffix}"
-                image.write_bytes(data[start:start+b["byteLength"]]); images[i] = task(image, path), w; tasks.append(images[i][0])
-        tools.import_asset_tasks(tasks+([air] if air else []))
-        got = {int(re.search(r"AshMesh(\d+)X", m.get_name())[1]): m for m in shapes.get_objects() if isinstance(m, ue.StaticMesh)}
-        if len(got) != len(meshes): raise ValueError("Interchange did not give each mesh its own asset")
-        for i, (t, w) in images.items():
-            im = images[i] = t.get_objects()[0]
-            if not im.get_path_name().startswith(path+"/"): raise ValueError("Interchange reused a texture outside the link")
-            if w == "metallicRoughnessTexture": im.set_editor_property("srgb", False); im.set_editor_property("compression_settings", ue.TextureCompressionSettings.TC_MASKS)
-        return got, paints(tools, path, doc, images), air.get_objects()[0] if air else None
+        source = Path(tmp)/"Shapes.glb"; write(source, {k: v for k, v in whole.items() if v or k == "scene"}, data)
+        shapes = task(source, path); air = task(sky, path) if sky.is_file() else None; tools.import_asset_tasks([shapes, *([air] if air else [])]); came = shapes.get_objects()
+    named = lambda word, kind: {int(m[1]): o for o in came if isinstance(o, kind) and (m := re.search(rf"{word}(\d+)X", o.get_name()))}
+    got, colors, bodies = named("AshMesh", ue.StaticMesh), named("AshPaint", ue.MaterialInstanceConstant), named("Ash(?:Soft|Body)", ue.SkeletalMesh); moves = {o.get_editor_property("skeleton"): o for o in came if isinstance(o, ue.AnimSequence)}
+    if len(got) != len(firm) or len(bodies) != len(soft) or len(colors) != len(doc.get("materials", ())): raise ValueError(f"Unreal took {len(got)} of {len(firm)} shapes, {len(bodies)} of {len(soft)} bodies and {len(colors)} of {len(doc.get('materials', ()))} materials")
+    for m in got.values(): m.set_editor_property("allow_cpu_access", True)
+    cube = air.get_objects()[0] if air and air.get_objects() else None; power = 2**doc["scenes"][0].get("extras", {}).get("exposure", 0)
+    return got, [colors[i] for i in range(len(colors))], {i: (m, moves.get(m.get_editor_property("skeleton"))) for i, m in bodies.items()}, cube and (cube, power, heaven(tools, path, cube, power))
 
 
 def surface(m):
-    """A dent need not change the bounds or the number of faces. Compare Unreal arrays, never walk the vertices in Python."""
+    """A dent need not change the bounds or the number of faces. Compare Unreal arrays, never walk the vertices in Python. A mesh whose points Unreal will not show tells less."""
+    if not m.get_editor_property("allow_cpu_access"): b = m.get_bounding_box(); return m.get_num_triangles(0), b.min, b.max
     return tuple(ue.ProceduralMeshLibrary.get_section_from_static_mesh(m, 0, j)[:2] for j in range(m.get_num_sections(0)))
 
 
@@ -252,16 +249,18 @@ def clear(actors, owned):
 
 class World:
     def __init__(self, link, k):
-        self.link = link; self.owned = []; self.nodes = {}; self.keys = {}; self.names = {}; self.paints = {}; self.base = {}; self.tracks = []; self.members = {}
+        self.link = link; self.owned = []; self.nodes = {}; self.keys = {}; self.names = {}; self.paints = {}; self.base = {}; self.tracks = []; self.members = {}; self.up = {}
         file = link.theirs/f"world-{k}.glb"; self.doc, self.data = read(file)
-        self.meshes, self.colors, sky = assets(link.own, file, self.doc, self.data)
+        self.meshes, self.colors, self.bodies, sky = assets(link.own, file, self.doc, self.data)
         try:
             self.paints = {"materials."+m["name"]: a for m, a in zip(self.doc.get("materials", ()), self.colors)}
+            self.bones = {j for q in self.doc.get("skins", ()) for j in q["joints"]}; self.bent = []
             for i in self.doc["scenes"][0]["nodes"]: self.bring(i, None)
             if sky:
-                c = self.spawn(ue.SkyLight, "Sky").get_component_by_class(ue.SkyLightComponent)
-                c.set_editor_property("source_type", ue.SkyLightSourceType.SLS_SPECIFIED_CUBEMAP); c.set_cubemap(sky)
-                c.set_intensity(2**self.doc["scenes"][0].get("extras", {}).get("exposure", 0))
+                c = self.spawn(ue.SkyLight, "Sky").get_component_by_class(ue.SkyLightComponent); cube, power, paint_ = sky
+                c.set_editor_property("source_type", ue.SkyLightSourceType.SLS_SPECIFIED_CUBEMAP); c.set_editor_property("lower_hemisphere_is_black", False); c.set_cubemap(cube); c.set_intensity(power); c.recapture_sky()
+                a = self.spawn(ue.StaticMeshActor, "Heaven"); a.set_actor_scale3d(ue.Vector(40000, 40000, 40000)); c = a.static_mesh_component; c.set_static_mesh(ue.load_asset("/Engine/BasicShapes/Sphere")); c.set_material(0, paint_)
+                c.set_cast_shadow(False); c.set_collision_enabled(ue.CollisionEnabled.NO_COLLISION)
             self.animate(); self.surfaces = {m: surface(m) for m in self.meshes.values()}; self.original = dict(self.surfaces); self.next = 0
             self.members = self.first = self.present(); self.was = self.values(); self.base = dict(self.was); self.parts = self.inner()
         except Exception:
@@ -273,34 +272,39 @@ class World:
         return a
 
     def bring(self, i, parent):
+        if i in self.bones: return
         row = self.doc["nodes"][i]; j = light(row); q = {w: row[k] for k, w in TRS.items() if k in row}
-        kind = ue.StaticMeshActor
+        kind = ue.SkeletalMeshActor if i in self.bodies else ue.StaticMeshActor
         if j is not None:
             v = self.doc["extensions"][LIGHT]["lights"][j]; kind = {"spot": ue.SpotLight, "point": ue.PointLight, "directional": ue.DirectionalLight}[v["type"]]
             q.update(power=[v.get("intensity", 1)/FULL], hue=v.get("color", [1, 1, 1]))
         if "camera" in row:
             kind = ue.CameraActor; eye = self.doc["cameras"][row["camera"]]["perspective"]; q["fov"] = [eye["yfov"]]
-        a = self.spawn(kind, row["name"]); self.nodes[a] = i; key = row.get("extras", {}).get("ashen", "")
+        a = self.spawn(kind, row["name"]); self.nodes[a] = i; self.up[a] = parent; key = row.get("extras", {}).get("ashen", "")
         if key and len(key) < 200: self.keys[a] = key
         if parent:
             keep = ue.AttachmentRule.KEEP_RELATIVE; a.attach_to_actor(parent, "None", keep, keep, keep, False)
-        if "mesh" in row:
-            c = a.get_component_by_class(ue.StaticMeshComponent); c.set_static_mesh(self.meshes[row["mesh"]])
-            for slot, p in enumerate(self.doc["meshes"][row["mesh"]]["primitives"]): c.set_material(slot, self.colors[p["material"]])
-        if "camera" in row: lens(a).set_aspect_ratio(eye["aspectRatio"])
+        if i in self.bodies:
+            c = a.skeletal_mesh_component; body, clip = self.bodies[i]; c.set_skinned_asset_and_update(body)
+            if clip: c.set_update_animation_in_editor(True); c.override_animation_data(clip, False, False, 0., 1.); self.bent.append(c)
+        elif "mesh" in row: a.static_mesh_component.set_static_mesh(self.meshes[row["mesh"]])
+        if "camera" in row:
+            c = lens(a); c.set_aspect_ratio(eye["aspectRatio"]); q_ = c.get_editor_property("post_process_settings")
+            for k, v in dict(auto_exposure_method=ue.AutoExposureMethod.AEM_MANUAL, auto_exposure_apply_physical_camera_exposure=False, auto_exposure_bias=0.).items(): q_.set_editor_property("override_"+k, True); q_.set_editor_property(k, v)      # one is white
+            c.set_editor_property("post_process_settings", q_)
         if j is not None and kind != ue.DirectionalLight:
             c = lamp(a); c.set_attenuation_radius(100*v.get("range", 60)); c.set_source_radius(100*v.get("extras", {}).get("radius", .05))
             if kind == ue.SpotLight:
                 cone = v["spot"]; c.set_outer_cone_angle(math.degrees(cone["outerConeAngle"])); c.set_inner_cone_angle(math.degrees(cone["innerConeAngle"]))
         if aimed(a): q.setdefault("turn", [0, 0, 0, 1])
-        place(a, q)
+        place(a, q, parent)
         for child in row.get("children", ()): self.bring(child, a)
 
     def present(self):
         """What is in our folder of the Outliner or hangs on something of ours. All of it belongs to both programs."""
-        here = {a: (a.get_attach_parent_actor(), shape(a)) for a in self.nodes if alive(a)}
+        here = {a: (up if alive(up := self.up[a]) else None, shape(a)) for a in self.nodes if alive(a)}     # Ashen's own stay under what they came with
         for a in self.link.actors.get_all_level_actors() if self.members else ():
-            if a in here or not isinstance(a, KINDS): continue
+            if a in here or a in self.owned or not isinstance(a, KINDS): continue
             up = a
             while up and up not in here: up = up.get_attach_parent_actor()
             if up or str(a.get_folder_path()).split("/")[0] == self.link.outliner: here[a] = a.get_attach_parent_actor(), shape(a)
@@ -315,8 +319,13 @@ class World:
         self.surfaces[m] = now; return True
 
     def where(self, a):
-        parent = self.members[a][0]
-        return where(a, parent and parent not in self.members)
+        up = self.members[a][0]
+        return where(a, up if up in self.members else None)
+
+    def still(self, a, key=None):
+        """The same, with what a track moves as it was before."""
+        edits = self.link.edits.get(key, {}); now = painted(a) if key in self.paints else self.where(a)
+        return {w: v if w in edits else self.rest.get((a, w), v) for w, v in now.items()}
 
     def inner(self):
         """Moving a piece of a model changes the shape of the model."""
@@ -327,31 +336,31 @@ class World:
 
     def change(self, key, obj, q):
         if key in self.paints: paint(obj, q); self.was[key] = painted(obj)
-        else: place(obj, q); self.was[key] = self.where(obj)
+        else: place(obj, q, self.members[obj][0]); self.was[key] = self.where(obj)
 
     def whole(self):
         doc = deepcopy(self.doc); data = bytearray(self.data); nodes = doc["nodes"]; scene = doc["scenes"][0]; scene["nodes"] = []
         taken = {r["name"] for r in nodes} | set(self.names.values()) | set(self.base); index = {}; meshes = {}; colors = {m: i for i, m in enumerate(self.colors)}
-        for row in nodes: row.pop("children", None)
+        for row in nodes: row["children"] = [c for c in row.get("children", ()) if c in self.bones]
         for a in self.members:
             if a in self.nodes: index[a] = self.nodes[a]; continue
             if a not in self.names:
                 name = a.get_actor_label(); word = name; i = 1
                 while word in taken: i += 1; word = f"{name}_{i}"
                 self.names[a] = word; taken.add(word)
-            index[a] = len(nodes); nodes.append(dict(name=self.names[a]))
+            index[a] = len(nodes); nodes.append(dict(name=self.names[a], children=[]))
         for i, row in enumerate(nodes):
             if len(row.get("extras", {}).get("ashen", "")) > 200 and i not in index.values(): scene["nodes"].append(i)
         for i, m in enumerate(self.colors):
-            p = doc["materials"][i]["pbrMetallicRoughness"]; q = painted(m)
+            p = doc["materials"][i]["pbrMetallicRoughness"]; q = self.still(m, "materials."+doc["materials"][i]["name"])
             p.update(baseColorFactor=[*q["color"], p["baseColorFactor"][3]], roughnessFactor=q["rough"][0], metallicFactor=q["metal"][0])
         with TemporaryDirectory(dir=self.link.own) as tmp:
             file = Path(tmp)/"asset.glb"
             for a, (parent, form) in self.members.items():
                 i = index[a]; row = nodes[i]
-                if parent in index: nodes[index[parent]].setdefault("children", []).append(i)
+                if parent in index: nodes[index[parent]]["children"].append(i)
                 else: scene["nodes"].append(i)
-                record(doc, row, a, self.where(a))
+                record(doc, row, a, self.still(a, self.keys.get(a)))
                 if not isinstance(a, ue.StaticMeshActor): continue
                 if a in self.first and form == self.first[a][1] and (not form or self.original[form[0]] == self.surfaces[form[0]]): continue
                 for k in ("mesh", "skin", "weights"): row.pop(k, None)
@@ -364,6 +373,7 @@ class World:
                         colors[m] = len(doc["materials"]); append(doc, data, file, m)
                     if m: p["material"] = colors[m]
                 row["mesh"] = len(doc["meshes"]); doc["meshes"].append(new)
+        for row in nodes: row["children"] or row.pop("children")
         new = self.link.own/"world.new"; write(new, doc, data); new.replace(self.link.own/f"world-{self.link.last+1}.glb"); self.link.last += 1
         for a, name in self.names.items():
             if a in index and a not in self.keys: self.keys[a] = name; self.was[name] = self.where(a)
@@ -380,6 +390,7 @@ class World:
         for clip in self.doc.get("animations", ()):
             for ch in clip["channels"]:
                 t = ch["target"]; s = clip["samplers"][ch["sampler"]]; path = t["path"]
+                if t.get("node") in self.bones: continue               # the clip has these
                 if path in TRS: a, w = actors[t["node"]], TRS[path]
                 elif path == "pointer":
                     p = t["extensions"]["KHR_animation_pointer"]["pointer"].split("/")
@@ -389,7 +400,7 @@ class World:
                     else: continue
                 else: continue
                 self.tracks.append((a, w, rows(s["input"]), rows(s["output"])))
-        self.at = 0.; self.animated = {}
+        self.at = 0.; self.animated = {}; self.rest = {(a, w): v for a, w, *_ in self.tracks if (v := (where(a, self.up[a]) if a in self.up else painted(a)).get(w))}
 
     def seek(self, at):
         if at == self.at: return
@@ -405,8 +416,9 @@ class World:
             if w == "turn": v = [x/math.hypot(*v) for x in v]
             if w == "power": v[0] /= FULL
             if key: self.animated.setdefault(key, {})[w] = v[:3] if w == "color" else v
-            if isinstance(a, ue.Actor): place(a, {w: v})
+            if a in self.up: place(a, {w: v}, self.up[a])
             else: paint(a, {w: v})
+        for c in self.bent: c.set_position(at, False)
         self.was = self.values(); self.parts = self.inner()
 
 
@@ -416,11 +428,12 @@ class Link:
         self.actors = ue.get_editor_subsystem(ue.EditorActorSubsystem); self.editor = ue.get_editor_subsystem(ue.UnrealEditorSubsystem); self.level = self.editor.get_editor_world()
         self.outliner = "Ashen_"+uuid4().hex[:8]
         self.start = self.last = max((int(m[1]) for p in self.own.iterdir() if (m := re.fullmatch(r"world-(\d+)\.glb", p.name))), default=0)
-        file = self.own/"now.json"; self.n = json.loads(file.read_bytes())["n"] if file.exists() else 0
-        self.on = self.world = self.made = 0; self.here = self.mark = self.asked = self.wrong = None; self.dirty = 0.; self.edits = {}; self.due = self.busy = False
+        file = self.own/"now.json"; was = json.loads(file.read_bytes()) if file.exists() else {}
+        self.n = was.get("n", 0); self.edits = was.get("edits", {}); self.world = was.get("world", 0); self.made = self.n*bool(self.world); self.on = 0;     # what Ashen has not heard yet counts
+        self.here = self.mark = self.asked = self.wrong = None; self.dirty = 0.; self.due = self.busy = False
         self.through = self.shown = self.look = self.drawn = self.handle = None; self.at = self.next = 0.
 
-    def gather(self):
+    def gather(self, off=False):
         h = self.here; now = time.monotonic(); members = h.present()
         if members != h.members: h.members = members; self.dirty = now
         inner = h.inner()
@@ -429,12 +442,16 @@ class Link:
         for key, q in h.values().items():
             new = {w: [self.n+1, v] for w, v in q.items() if apart(v, h.was[key][w])}
             if new: h.was[key] = q; self.edits.setdefault(key, {}).update(new); self.due = True
-        if self.dirty and now-self.dirty > .8:
+        if self.dirty and (off or now-self.dirty > .8):
             self.dirty = now+5; h.whole(); self.world, self.made = self.last, self.n+1; self.dirty = 0.; self.due = True
 
     def load(self, k, called):
         old = self.here; h = World(self, k)
         try:
+            for a, name in old.keys.items() if old else ():        # an edit of something new, which may hang elsewhere there
+                key = called.get(name); b = next((b for b, q in h.keys.items() if q == key), None)
+                if b and alive(a) and (own := self.edits.get(name, {}).keys() & set(TRS.values())):
+                    b.set_actor_transform(a.get_actor_transform(), False, True); now = where(b, h.up[b]); self.edits[name].update({w: [self.edits[name][w][0], now[w]] for w in own}); place(b, h.base[key], h.up[b])
             if old: clear(self.actors, [*old.owned, *(a for a in old.members if a not in old.nodes)])
         except Exception:
             clear(self.actors, h.owned); raise
@@ -453,7 +470,7 @@ class Link:
         self.wrong = reason
         if q["world"] != self.on:
             if not self.asked or self.asked[0] != q["world"]: self.asked = q["world"], self.n+self.due
-            if self.on and (self.asked[1] > seen or self.dirty or self.wrong or self.made > seen): return
+            if self.made > seen or self.on and (self.asked[1] > seen or self.dirty or self.wrong): return
             self.load(q["world"], q.get("names", {}).get(SIDE, {}))
         h = self.here
         for key, a in {**{k: a for a, k in h.keys.items() if a in h.members and a in h.nodes}, **h.paints}.items():
@@ -466,7 +483,7 @@ class Link:
         self.mark = mark
 
     def speak(self, off=False):
-        eye = where(self.through, True) if self.through and alive(self.through) else None
+        eye = where(self.through, None) if self.through and alive(self.through) else None
         shown = dict(at=round(self.at, 3), eye=eye)
         if not self.due and shown == self.shown and not off: return
         new = self.own/"now.json.new"; new.write_text(json.dumps(dict(n=self.n+1, edits=self.edits, world=self.world, off=off, **shown)), encoding="utf8"); new.replace(self.own/"now.json")
@@ -479,7 +496,9 @@ class Link:
         self.busy = True
         try:
             if self.here: self.gather()
-            self.hear(); self.here.seek(self.at); self.speak()
+            self.hear()
+            if self.here: self.here.seek(self.at)
+            self.speak()
         finally: self.busy = False
 
     def beat(self, delta):
@@ -490,7 +509,10 @@ class Link:
 
     def leave(self):
         if self.handle is not None: ue.unregister_slate_post_tick_callback(self.handle); self.handle = None
-        if self.on: self.speak(True); self.on = 0
+        if self.on:
+            try:
+                if self.editor.get_editor_world() == self.level: self.gather(True)
+            finally: self.speak(True); self.on = 0
 
 
 _active = None
