@@ -625,7 +625,7 @@ def planned(film, cues):
     options = dict(want) if isinstance(want, dict) else dict(clips=[dict(file=want, at=0)], soundtrack="effects") if isinstance(want, str) else dict(soundtrack="auto" if want else "effects")
     if "clips" in options:
         options["clips"] = [dict(c, file=str(f)) for c, f in zip(options["clips"], film.heard)]
-    if options.get("soundtrack") == "off":
+    if options.get("soundtrack") == "off" or sound.quiet(options.get("soundtrack")):
         options["soundtrack"] = "effects"                     # no music, and what happens is still heard
     options.setdefault("soundtrack", "effects" if any(options.get(k) for k in ("cues", "clips", "parts", "dialogue")) else "auto")
     options["cues"] = [*options.get("cues", []), *bare(cues)]

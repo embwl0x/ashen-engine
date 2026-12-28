@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from zlib import crc32
 import numpy as np
 from .crew import every, once
+from .later import Later
 from .once import lasting
 from . import skyline
 from .schema import LIGHTS, ROOFTOP, Unwritten
@@ -236,6 +237,7 @@ def hang(scene,host,t,name):
         one.owner,one.known_as = name,f"{name}.steam{i}"
         scene.objects.append(one)
     dim = .22+.78*dusk(scene) if host.mesh.signs and getattr(scene,"daylight",0) else 1     # tubes pale against the sun
+    names, suffix = set(), {}
     for lot,label,place,mesh,look,at,turn in host.mesh.signs:
         if dim<1: look = replace(look,emission=look.emission*dim)
         if lost:
@@ -247,7 +249,12 @@ def hang(scene,host,t,name):
         one = put(Instance(mesh,look,at,turn,True),turns,spots)
         scene.objects.append(one)
         one.owner,one.part = name,".".join(filter(None,(lot,str(label))))
-        one.known_as = f"{name}.{one.part}.{place}"
+        own = f"{name}.{one.part}.{place}"
+        one.known_as = own
+        while one.known_as in names:
+            suffix[own] = suffix.get(own, 1)+1
+            one.known_as = f"{own}-{suffix[own]}"
+        names.add(one.known_as)
 
 
 def outline(points):
@@ -1109,6 +1116,7 @@ class Blocks:
         self.known,self.placed,self.lots,self.feet = {},{},[],[]
         self.boxes, self.faces, self.dice = [], [], .5
         self.trees,self.posts,self.grove,self.tracks,self.walks = [],[],[],[],[]
+        self.mirrors = []                                            # its level streets and canals, as flatten.mirror takes them
 
     def pave(self,span,kind,color,z,x=0,y=0):
         q = np.stack(np.meshgrid(span+x,span+y),2)
@@ -1540,6 +1548,7 @@ def design(style,r,height=None,span=None,past=None):
 
 
 def tower(height=None,width=None,depth=None,style="glass",color=None,seed=0,models=(),sign=None,stack=None,lens=None):
+    """One building, only written down, so that all of a frame are made together."""
     settings = dict(like=style) if isinstance(style,str) else dict(style)
     if sign is not None: settings["sign"] = sign
     if stack is not None: settings["stack"] = stack
@@ -1548,10 +1557,10 @@ def tower(height=None,width=None,depth=None,style="glass",color=None,seed=0,mode
     asked = height,width,depth,style,color,seed
     rule,_,_ = planned(*asked)
     seen = glance(lens,rule.get("hour",19),(),shape(rule,(0,0),0,0))
-    return raised(asked,tuple(q for q in models if json.dumps(q[0]) in style),seen)
+    return Later((once,raised,asked,tuple(q for q in models if json.dumps(q[0]) in style),seen))
 
 
-@lru_cache(maxsize=32)
+@lru_cache(maxsize=1024)
 def planned(height,width,depth,style,color,seed):
     """What one building is, whatever looks at it: its row filled in and its dice."""
     r = np.random.default_rng(seed)
@@ -1561,7 +1570,7 @@ def planned(height,width,depth,style,color,seed):
     return rule,dice,r.integers(2**32)
 
 
-@lru_cache(maxsize=32)
+@lasting
 def raised(asked,models,seen):
     from .pictures import movie
     rule,dice,seed = planned(*asked)
@@ -2419,6 +2428,15 @@ def plots(b,s,lines,edits,ground,seed,size):
         lanes = np.ravel(np.column_stack((b.roads-8,b.roads+8)))
         if b.street_z: lanes = np.unique(np.r_[lanes,np.linspace(-size/2,size/2,1+int(size/5))])
         b.pave(lanes,ROAD,"#36383d",0)
+        # Every quarter of a block goes with the junction at its corner. Those that slope mirror nothing.
+        axis = np.linspace(-size/2,size/2,2*len(b.roads)-1)
+        q = np.stack(np.meshgrid(axis,axis),2)
+        h = b.street_z(q) if b.street_z else np.zeros(q.shape[:2])
+        h = np.stack((h[:-1,:-1],h[:-1,1:],h[1:,:-1],h[1:,1:]),2).reshape(-1,4)
+        mid,half = ((q[:-1,:-1]+q[1:,1:])/2).reshape(-1,2),(axis[1]-axis[0])/2
+        keep = np.ptp(h,axis=1)<.01
+        if b.limit: keep &= b.limit(mid)<=0
+        b.mirrors += [(*at,z,half,0,0,half) for at,z in zip(mid[keep],h[keep].mean(1))]
         x,y = plan.T
         rim = np.linalg.norm(np.maximum(0,abs(plan)-size/2+15),axis=1)-11
         rim += 1.8*np.sin(x*.078+y*.134)+1.25*np.sin(y*.166-x*.091)
@@ -2558,8 +2576,10 @@ def plots(b,s,lines,edits,ground,seed,size):
                 a,c = steps(a),steps(c)
         from .matter import recipe
         if not grid or outside:
-            wet = s.get("wet") and not outside and not np.ptp(path[:,2])
-            if wet and not canal:
+            still = (canal or s.get("wet")) and not outside and np.ptp(path[:,2])<.01
+            if still:
+                b.mirrors += [(*(q+t)/2,path[:,2].mean()+level,*(t-q)/2,*norm(t-q)[::-1]*[-half,half]) for q,t in zip(p[:-1,:2],p[1:,:2])]
+            if still and not canal:
                 # What is painted on asphalt goes with each piece: a dash in the middle, a zebra before a crossing and here and
                 # there along a street, and nothing where two streets meet.
                 mid = (samples[1:]+samples[:-1])/2
@@ -3098,7 +3118,7 @@ class Survey:
         """The streets without their houses, for whoever only asks where the camera is."""
         if self.empty is None:
             self.empty = join(self.parts,self.reserve)
-            self.empty.__dict__.update(self.about,pavement=self,street=[],share=None,glows=(),posts=0,wild=[],cost=0)
+            self.empty.__dict__.update(self.about,pavement=self.walked,street=[],share=None,glows=(),posts=0,wild=[],cost=0)
         return copy(self.empty)
 
     def __getstate__(self):
@@ -3168,7 +3188,7 @@ class Survey:
         parts = [copy(part) for part in every(built,[(draw,key,dice,lot,self.models,self.weather) for key,(_,draw,dice,lot) in zip(keys,jobs)])]
         for i,part in enumerate(parts): part.job = i
         mesh = join([q for pair in zip(self.parts,parts) for q in pair]+self.parts[-1:],self.reserve)
-        mesh.__dict__.update(self.about,pavement=self)
+        mesh.__dict__.update(self.about,pavement=self.walked)
         mesh.street = [(name,fresh(group)) for name,group in self.street]
         if mesh.weeds and self.vine: mesh.street.append(stand("weeds",self.vine,mesh.weeds,mesh.tufts))
         # Studio counts a swarm once against its geometry budget. The receipt counts every copy.
@@ -3293,7 +3313,8 @@ def survey(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,mo
     town = Survey(b,weather,seed,dict(land=settle(b.land) if ground and not callable(ground) else None,origin=origin,street_z=b.street_z,
         roads=roads,pitch=pitch,centers=centers,sites=sites,lines=lines,lanes=cars,walks=b.walks,walkers=s.get("walkers",{}),
         tracks=list(routes(b,s,traffic,seed)) if lines and s.get("years",0)>=0 else [],
-        addresses=list(changes),names=names,known=b.known,placed=b.placed,size=size,wet=wet or snow or s.get("canal",False)))
+        addresses=list(changes),names=names,known=b.known,placed=b.placed,size=size,
+        mirrors=np.reshape(b.mirrors if lines or wet or snow else [],(-1,7)).astype(float)))
     town.street,town.vine = street,tree(dict(kind="vine",height=2.7,leaf_size=.082,branching=39))
     town.wild = s.get("years",0)<0 and ([q for _,_,q,*_ in b.tracks] if lines else
         [np.array([[x,y,0] if axis else [y,x,0] for y in (-size/2,size/2)]) for x in roads for axis in (0,1)],
@@ -3301,13 +3322,14 @@ def survey(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,mo
     town.walks,town.walkers,town.lines,town.draws,town.feet = b.walks,s.get("walkers",{}),lines,b.draws,np.reshape(b.feet,(-1,2))
     # The pavement builder derives pitch from the number of occupied blocks.
     town.size = 16+pitch*np.sqrt(len(b.posts)/4) if b.limit and not lines else size
+    town.walked = copy(town)                 # what its walkers go by. It knows none of the towns cut from it, or none would ever go
     return town
 
 
 class Town:
     def __init__(self,host):
         self.mesh,self.pitch = host.mesh,host.mesh.pitch
-        self.origin,self.turn = host.position,host.transform
+        self.origin,self.turn,self.seat = host.position,host.transform,getattr(host,"seat",None)
         self.free = self.pitch-25
 
     def point(self,x,y,z):
@@ -3497,10 +3519,10 @@ def drive(scene,host,t,name,seed,eye,fov,pixels=1080):
     daylight = bool(getattr(scene,"daylight",0))
     if not daylight and scene.fog==.009: scene.fog = .00068
     lost = max(0,-getattr(scene,"world",{}).get("years",0))
-    if mesh.wet:
-        level = float(host.position[2]+(.098 if mesh.lines else 0))
-        if scene.reflection_z is None: scene.reflection_z = level
-        scene.wet_road = getattr(scene,"wet_road",False) or abs(scene.reflection_z-level)<.06
+    if len(rows:=mesh.mirrors):
+        flat = host.transform[:2,:2].T
+        rows = np.column_stack((rows[:,:3]@host.transform.T+host.position,rows[:,3:5]@flat,rows[:,5:]@flat))
+        scene.mirrors = np.vstack((*getattr(scene,"mirrors",()),rows))
     moved = np.any(host.position) or not np.array_equal(host.transform,np.eye(3))
     for label,group in mesh.street:
         part = copy(group)

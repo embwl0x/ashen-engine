@@ -6,6 +6,7 @@
 #import <VideoToolbox/VideoToolbox.h>
 #include <simd/simd.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -107,6 +108,9 @@ struct WornRecord { MTLResourceID pictures[wornMost]; float from[wornMost][4], e
 struct Wear { uint64_t set, seen, bind, bones, tone, spare; float middle[2][4]; int kind[4]; };
 static_assert(sizeof(WornRecord) == 8*wornMost + 16*wornMost*(1+wornSteps) + 48*wornSteps + 16 && sizeof(Wear) == 96);
 
+// One stretch of what glows in a mesh: the box round it with its whole sides, and how much of that box is surface.
+struct Glow { simd_float3 middle; simd_float3 side[3]; float share; };
+
 struct Mesh {
     Storage memory;
     id<MTLAccelerationStructure> tree, partition; // poses share the partition of their first draw
@@ -180,11 +184,90 @@ struct Mesh {
         }
         return area = float(sum);
     }
+    // Where it is, if it glows. A cube, a ball or a straight tube fills its box and is one piece. What bends, branches or
+    // stands apart leaves its box empty, so it is halved until every piece fills its own. The emptiest large one goes first.
+    std::vector<Glow> glowing;
+    const std::vector<Glow> &glows() {
+        if (rest) return rest->glows();
+        if (!glowing.empty()) return glowing;
+        const float *p = static_cast<const float *>(memory.data.contents);
+        const uint32_t *c = corners ? reinterpret_cast<const uint32_t *>(static_cast<const char *>(memory.data.contents) + cornerOffset) : nullptr;
+        auto point = [&](size_t i) { const float *q = p + 3*(c ? c[i] : i); return simd_make_float3(q[0], q[1], q[2]); };
+        struct Piece { std::vector<uint32_t> faces; Glow glow; double empty; simd_double3 centre; };
+        auto fit = [&](Piece &piece) {
+            auto boxed = [&](const simd_float3 *way) {
+                simd_float3 lo = INFINITY, hi = -INFINITY;
+                for (uint32_t f : piece.faces) for (int k = 0; k < 3; ++k) {
+                    const simd_float3 q = point(3*size_t(f)+k), at = {simd_dot(q,way[0]), simd_dot(q,way[1]), simd_dot(q,way[2])};
+                    lo = simd_min(lo,at); hi = simd_max(hi,at);
+                }
+                const simd_float3 m = .5f*(lo+hi), d = hi-lo;
+                piece.glow.middle = way[0]*m.x+way[1]*m.y+way[2]*m.z;
+                for (int k = 0; k < 3; ++k) piece.glow.side[k] = way[k]*d[k];
+                return 2.*(double(d.x)*d.y+double(d.y)*d.z+double(d.z)*d.x);
+            };
+            double all = 0, spread[6] = {};
+            simd_double3 sum = 0;
+            for (int pass = 0; pass < 2; ++pass) {
+                for (uint32_t f : piece.faces) {
+                    const simd_float3 q[3] = {point(3*size_t(f)), point(3*size_t(f)+1), point(3*size_t(f)+2)};
+                    const double size = .5*simd_length(simd_cross(q[1]-q[0],q[2]-q[0]));
+                    if (!pass) { all += size; sum += simd_double((q[0]+q[1]+q[2])/3.f)*size; continue; }
+                    for (const simd_float3 &one : q) {
+                        const simd_double3 d = simd_double(one)-piece.centre;
+                        const double way[6] = {d.x*d.x, d.y*d.y, d.z*d.z, d.x*d.y, d.y*d.z, d.z*d.x};
+                        for (int k = 0; k < 6; ++k) spread[k] += size*way[k];
+                    }
+                }
+                if (!pass) piece.centre = all > 0 ? sum/all : simd_double3{};
+            }
+            const simd_float3 plain[3] = {{1,0,0}, {0,1,0}, {0,0,1}};
+            double box = boxed(plain);
+            if (all < .24*box && piece.faces.size() > 1) {
+                // The ways it spreads, by turning one pair of axes after the other until none lean.
+                double m[3][3] = {{spread[0],spread[3],spread[5]}, {spread[3],spread[1],spread[4]}, {spread[5],spread[4],spread[2]}};
+                simd_double3 way[3] = {{1,0,0}, {0,1,0}, {0,0,1}};
+                for (int turn = 0; turn < 24; ++turn) {
+                    const int i = turn%3 == 2 ? 1 : 0, j = turn%3 == 0 ? 1 : 2;
+                    if (std::abs(m[i][j]) < 1e-14*(m[0][0]+m[1][1]+m[2][2])) continue;
+                    const double a = .5*std::atan2(2*m[i][j],m[j][j]-m[i][i]), co = std::cos(a), si = std::sin(a);
+                    for (int k = 0; k < 3; ++k) { const double x = m[k][i], y = m[k][j]; m[k][i] = co*x-si*y; m[k][j] = si*x+co*y; }
+                    for (int k = 0; k < 3; ++k) { const double x = m[i][k], y = m[j][k]; m[i][k] = co*x-si*y; m[j][k] = si*x+co*y; }
+                    const simd_double3 x = way[i], y = way[j];
+                    way[i] = co*x-si*y; way[j] = si*x+co*y;
+                }
+                const Glow was = piece.glow;
+                const simd_float3 leaning[3] = {simd_float(way[0]), simd_float(way[1]), simd_float(way[2])};
+                const double tight = boxed(leaning);
+                if (tight < box) box = tight; else piece.glow = was;
+            }
+            piece.glow.share = box > 0 ? float(all/box) : 0;
+            piece.empty = all < .24*box && piece.faces.size() > 1 ? box-all : 0;
+        };
+        std::vector<Piece> pieces(1);
+        for (uint32_t f = 0; f < (corners ?: count)/3; ++f) pieces[0].faces.push_back(f);
+        fit(pieces[0]);
+        while (pieces.size() < 64) {
+            auto worst = std::max_element(pieces.begin(),pieces.end(),[](const Piece &a, const Piece &b) { return a.empty < b.empty; });
+            if (!(worst->empty > 0)) break;
+            int longest = 0;
+            for (int k = 1; k < 3; ++k) if (simd_length(worst->glow.side[k]) > simd_length(worst->glow.side[longest])) longest = k;
+            const simd_float3 way = worst->glow.side[longest], centre = simd_float(worst->centre);
+            Piece left, right;
+            for (uint32_t f : worst->faces) (simd_dot((point(3*size_t(f))+point(3*size_t(f)+1)+point(3*size_t(f)+2))/3.f-centre,way) < 0 ? left : right).faces.push_back(f);
+            if (left.faces.empty() || right.faces.empty()) { worst->empty = 0; continue; }
+            fit(left); fit(right);
+            *worst = std::move(left);
+            pieces.push_back(std::move(right));
+        }
+        for (Piece &piece : pieces) glowing.push_back(piece.glow);
+        return glowing;
+    }
 };
 
-// Split a large copy or scan over the performance cores.
+// Give Dispatch independent ranges. It sizes the pool for the machine and current load.
 template <class Body> void spread(size_t count, size_t grain, const Body &body) {
-    const size_t parts = std::min<size_t>(8, (count + grain - 1) / grain);
+    const size_t parts = (count + grain - 1) / grain;
     if (parts < 2) { body(size_t(0), size_t(0), count); return; }
     const Body *work = &body;
     dispatch_apply(parts, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) {
@@ -196,7 +279,7 @@ struct CoreRenderer {
     id<MTLDevice> device;
     id<MTLCommandQueue> queue;
     NSString *shaders;
-    id<MTLDepthStencilState> depthWrite[2], depthMatch[2], depthRead[2], leafMatch;
+    id<MTLDepthStencilState> depthWrite[2], depthMatch[2], depthRead[2], depthOver[2], depthFound;
     std::unordered_map<int, id<MTLComputePipelineState>> air; // light that shows in the air, for each kind of pose
     id<MTLComputePipelineState> pack, bend, facing, skinned, shaped;
     float lastWind = -1;
@@ -207,6 +290,7 @@ struct CoreRenderer {
     bool tagged; // the shot's hooks can read the tag
     bool veiled; // the shot's hooks can let light through
     Texture pieces, curves;
+    std::map<std::array<NSUInteger, 3>, Texture> taken; // where a view already shows something, by its size and samples. Only the chip holds it
     Texture shadow, slopes, color, depth, msaa, mirror, mirrorDepth, mirrorBounce, dummy, passed, passedDepth;
     Buffer scratch;
     // Finished frames wait here while the host prepares the next ones.
@@ -327,7 +411,10 @@ struct CoreRenderer {
     static constexpr int listed = 2097152; // rays meet a list of objects
     static constexpr int glossed = 4194304; // rays that mirror can meet a coat that does too
     static constexpr int shining = 8388608; // light itself, which adds to what is behind it and hides nothing
+    // Where light outshines what is behind it, a film follows the light from frame to frame and not what is behind.
+    bool leads(int kind) const { return kind & shining && kind & day && !(kind & porous) && samples == 1; }
     static constexpr int city = 16777216, matter = 33554432, growth = 67108864, folk = 536870912;
+    static constexpr int holed = growth | matter | folk;     // their code can drop pixels, see coreHoles
     static constexpr int foliage = 1073741824; // rays can meet leaves
     static constexpr int day = 134217728, solar = 268435456; // day stores faces for the bounce pass, solar also lights mirrors
     static constexpr int alive(int kind) { return (kind & (smoky - 1))/living; }
@@ -371,6 +458,7 @@ struct CoreRenderer {
         macros[@"ASHEN_COAT"] = @(kind & glossed ? 1 : 0);
         macros[@"ASHEN_BEYOND"] = @(kind & beyond ? 1 : 0);
         macros[@"ASHEN_SHINING"] = @(kind & shining ? 1 : 0);
+        macros[@"ASHEN_LEADS"] = @(leads(kind) ? 1 : 0);
         macros[@"ASHEN_SMOKE"] = @(kind & smoky ? 1 : 0);
         macros[@"ASHEN_MANY"] = @(kind & many ? 1 : 0);
         macros[@"ASHEN_NATURE"] = @(kind & nature ? 1 : 0);
@@ -379,7 +467,7 @@ struct CoreRenderer {
         options.preprocessorMacros = macros;
         // What macOS 13 speaks. Unasked, the newest one is used, whose built-in picture types take a second to read for every variant.
         options.languageVersion = MTLLanguageVersion3_0;
-        options.preserveInvariance = alive(kind) || (kind & growth);
+        options.preserveInvariance = true;
         return options;
     }
 
@@ -551,9 +639,10 @@ struct CoreRenderer {
             desc.colorAttachments[2].pixelFormat = MTLPixelFormatRGBA16Float;
             desc.colorAttachments[2].writeMask = desc.colorAttachments[1].writeMask;
             desc.colorAttachments[3].pixelFormat = MTLPixelFormatRGBA16Float;
-            desc.colorAttachments[3].writeMask = desc.colorAttachments[1].writeMask;
+            desc.colorAttachments[3].writeMask = !depthOnly && leads(kind) ? MTLColorWriteMaskAll : desc.colorAttachments[1].writeMask;
         }
         desc.depthAttachmentPixelFormat = depthFormat;
+        if (format == colorFormat) desc.stencilAttachmentPixelFormat = MTLPixelFormatStencil8; // see drawRuns
         desc.rasterSampleCount = count;
         return formed(kind, false, "Could not create Core render pipeline", [&](int way, NSError **error = nullptr) {
             Kept from = kept([NSString stringWithFormat:@"%@-%@-%lu", vertex, fragment, count], kind, depthOnly, way);
@@ -569,11 +658,12 @@ struct CoreRenderer {
         });
     }
 
-    // Which code draws the depth of a living surface. If the shot can let light
-    // through, that code has to drop the same pixels as the one that lights it.
-    bool depthFirst(int kind) const { return alive(kind) || (!veiled && (kind & growth) && !(kind & shining)); }
-    // Snow on a branch moves its surface, so its depth has to know of the weather too.
-    int depthKind(const Run &run, int add) const { return (run.kind & growth ? added & nature : 0) | (veiled ? run.kind | (add & porous) : anyTag + alive(run.kind)*living + (run.kind & growth) + (add & porous)) | (daylight && !(add & porous) ? day : 0); }
+    // Whether the depth of a surface goes first, which it does for all that is solid. If the shot can let light through
+    // anything, its whole code says which pixels are dropped, and only living surfaces are worth running that twice.
+    // What wears pictures may be thin cloth, which covers only some of the samples.
+    bool depthFirst(int kind) const { return !(kind & (dressed | shining | smoky)) && (alive(kind) || (!veiled && !(kind & (porous | veil)))); }
+    // Snow and waves move a surface, so its depth has to know of the weather too.
+    int depthKind(const Run &run, int add) const { return (added & nature) | (veiled ? run.kind | (add & porous) : anyTag + alive(run.kind)*living + (run.kind & (add & porous ? holed | city : holed)) + (add & porous)) | (daylight && !(add & porous) ? day : 0); }
 
     // Whatever is about to be drawn with and has not been built is asked for at once, so the wait is that of the slowest.
     using Jobs = std::map<const void *, std::function<void()>>; // by where it goes, so nothing is asked for twice
@@ -607,7 +697,7 @@ struct CoreRenderer {
             want(jobs, surfaces[reflected][kind], [=] { return pipeline(@"coreGeometry", @"coreSurface", colorFormat, count, kind); });
             if (!depthFirst(run.kind)) continue;
             const int under = depthKind(run, reflected ? porous : 0);
-            want(jobs, hidden[reflected][under], [=] { return pipeline(@"coreGeometry", veiled ? @"coreSurface" : under & (growth | porous) ? @"leafDepth" : nil, colorFormat, count, under, true); });
+            want(jobs, hidden[reflected][under], [=] { return pipeline(@"coreGeometry", veiled ? @"coreSurface" : under & (holed | porous) ? @"coreHoles" : nil, colorFormat, count, under, true); });
         }
     }
 
@@ -699,19 +789,27 @@ struct CoreRenderer {
         tagged = std::strstr(source, "tag = CORE_TAG(");
         veiled = std::strstr(source, "// ASHEN_VEILED");
         auto ds = [MTLDepthStencilDescriptor new];
+        auto mark = [MTLStencilDescriptor new];
+        mark.depthStencilPassOperation = MTLStencilOperationIncrementClamp;
         for (int i=0;i<2;++i) {
             ds.depthCompareFunction = i ? MTLCompareFunctionGreater : MTLCompareFunctionLess;
             ds.depthWriteEnabled = NO;
             depthRead[i] = [device newDepthStencilStateWithDescriptor:ds];
             ds.depthWriteEnabled = YES;
             depthWrite[i] = [device newDepthStencilStateWithDescriptor:ds];
+            ds.frontFaceStencil = ds.backFaceStencil = mark;
+            depthOver[i] = [device newDepthStencilStateWithDescriptor:ds];
+            ds.frontFaceStencil = ds.backFaceStencil = nil;
             ds.depthCompareFunction = i ? MTLCompareFunctionGreaterEqual : MTLCompareFunctionLessEqual;
             depthMatch[i] = [device newDepthStencilStateWithDescriptor:ds];
-            check(depthRead[i] && depthWrite[i] ? depthMatch[i] : nil, "Could not create depth state");
+            check(depthRead[i] && depthWrite[i] && depthOver[i] ? depthMatch[i] : nil, "Could not create depth state");
         }
         ds.depthCompareFunction = MTLCompareFunctionEqual;
-        leafMatch = [device newDepthStencilStateWithDescriptor:ds];
-        check(leafMatch, "Could not create leaf depth state");
+        ds.depthWriteEnabled = NO;
+        mark.stencilCompareFunction = MTLCompareFunctionEqual; // to 0, where nothing is shown yet
+        ds.frontFaceStencil = ds.backFaceStencil = mark;
+        depthFound = [device newDepthStencilStateWithDescriptor:ds];
+        check(depthFound, "Could not create depth state");
         sunSize = size;
         sunMaps(1);
         if (w != ow || h != oh) {
@@ -1272,11 +1370,13 @@ struct CoreRenderer {
         for (NSUInteger i = 0; i < count; ++i) {
             auto &e = entries[i];
             e = {};
+            e.options = MTLAccelerationStructureInstanceOptionOpaque;
+            // It keeps its place in the order, shrunk to a point. At its size it would stand there as a copy of the first
+            // mesh of all, often the ground, and every ray would look into each of them.
+            if (absent(i)) continue;
             for (int row = 0; row < 3; ++row)
                 for (int column = 0; column < 4; ++column)
                     e.transformationMatrix.columns[column].elements[row] = pose[i].place[row*4+column];
-            e.options = MTLAccelerationStructureInstanceOptionOpaque;
-            if (absent(i)) continue;                   // it keeps its place in the order, and with a mask of 0 no ray meets it
             e.mask = 0xFF;
             Mesh *mesh = order[i];
             if (daylight && pose[i].finish[2]==-22.f) mesh = mesh->prefix(pose[i].data[3]);
@@ -1432,32 +1532,42 @@ struct CoreRenderer {
         const NSUInteger total = closing ? 2*count : count;
         std::vector<Object> next(total);
         std::vector<uint64_t> members(count);
-        for (NSUInteger i = 0; i < total; ++i) {
-            const bool end = i >= count;
-            auto &o = next[i];
-            std::memcpy(&o, end ? closing + recordFloats*(i-count) : records + recordFloats*i, recordFloats*sizeof(float));
-            const Mesh &m = end ? *closingOrder[i-count] : *order[i];
-            if (end && (m.count != order[i-count]->count || m.detail != order[i-count]->detail))
-                throw std::runtime_error("A mesh changed its layout during the exposure");
-            if (!end) {
-                members[i] = 64*m.name + casts[i];
-                layout = layout && (cast[i]==members[i] || (m.rest && pose[i].corners && pose[i].corners==m.shared().memory.data.gpuAddress+m.cornerOffset && casts[i]==(cast[i]&63)));
+        // Each range owns its pose records. Combine the flags and report errors on the calling thread.
+        std::atomic<bool> changed{false}, invalid{false};
+        spread(total, 1024, [&](size_t, size_t a, size_t b) {
+            bool same = layout;
+            for (NSUInteger i = a; i < b; ++i) {
+                const bool end = i >= count;
+                auto &o = next[i];
+                std::memcpy(&o, end ? closing + recordFloats*(i-count) : records + recordFloats*i, recordFloats*sizeof(float));
+                const Mesh &m = end ? *closingOrder[i-count] : *order[i];
+                if (end && (m.count != order[i-count]->count || m.detail != order[i-count]->detail)) {
+                    invalid.store(true, std::memory_order_relaxed);
+                    return;
+                }
+                if (!end) {
+                    members[i] = 64*m.name + casts[i];
+                    same = same && (cast[i]==members[i] || (m.rest && pose[i].corners && pose[i].corners==m.shared().memory.data.gpuAddress+m.cornerOffset && casts[i]==(cast[i]&63)));
+                }
+                const uint64_t base = m.memory.data.gpuAddress, block = m.count*rowBytes;
+                o.points = base;
+                o.normals = base + block;
+                const uint64_t shared = m.shared().memory.data.gpuAddress;
+                o.surface = m.detail >= 6 ? shared + 2*block : 0;
+                o.smoke = m.detail == 1 ? shared + 2*block : 0;
+                o.corners = m.corners ? shared + m.cornerOffset : 0;
+                o.later = 0;
+                o.wrap = m.detail == 3 ? shared + 2*block : m.detail == 6 ? shared : m.detail == 9 ? shared + 4*block : 0; // or a figure's points at rest
+                o.paint = m.shared().paint ? m.shared().paint->record.gpuAddress : 0;
+                o.wear = m.wear ? m.wear.gpuAddress : 0;
+                o.glows = 0; o.upto = 0;
+                o.name = names[i % count];
+                std::memset(o.spare, 0, sizeof(o.spare));
             }
-            const uint64_t base = m.memory.data.gpuAddress, block = m.count*rowBytes;
-            o.points = base;
-            o.normals = base + block;
-            const uint64_t shared = m.shared().memory.data.gpuAddress;
-            o.surface = m.detail >= 6 ? shared + 2*block : 0;
-            o.smoke = m.detail == 1 ? shared + 2*block : 0;
-            o.corners = m.corners ? shared + m.cornerOffset : 0;
-            o.later = 0;
-            o.wrap = m.detail == 3 ? shared + 2*block : m.detail == 6 ? shared : m.detail == 9 ? shared + 4*block : 0; // or a figure's points at rest
-            o.paint = m.shared().paint ? m.shared().paint->record.gpuAddress : 0;
-            o.wear = m.wear ? m.wear.gpuAddress : 0;
-            o.glows = 0; o.upto = 0;
-            o.name = names[i % count];
-            std::memset(o.spare, 0, sizeof(o.spare));
-        }
+            if (!same) changed.store(true, std::memory_order_relaxed);
+        });
+        if (invalid) throw std::runtime_error("A mesh changed its layout during the exposure");
+        layout = layout && !changed;
         const NSUInteger sought = flags & Bounce ? seek(next, order, casts, count) : 0;
         if (!closing && known && members == cast && pose.size() == count &&
             (!count || !std::memcmp(next.data(), pose.data(), count*sizeof(Object)))) return false;
@@ -1468,11 +1578,14 @@ struct CoreRenderer {
         if (!count) return true;
         recycle(objects);
         objects = reserve(total*sizeof(Object));
-        if (closing)
-            for (NSUInteger i = 0; i < count; ++i)
+        auto *destination = static_cast<Object *>(objects.data.contents);
+        const uint64_t address = objects.data.gpuAddress;
+        spread(total, 2048, [&](size_t, size_t a, size_t b) {
+            if (closing) for (size_t i = a; i < b && i < count; ++i)
                 if (closingOrder[i] != order[i] || std::memcmp(&pose[i], &pose[count + i], recordFloats*sizeof(float)))
-                    pose[i].later = objects.data.gpuAddress + (count + i)*sizeof(Object);
-        std::memcpy(objects.data.contents, pose.data(), total*sizeof(Object));
+                    pose[i].later = address + (count + i)*sizeof(Object);
+            std::memcpy(destination + a, pose.data() + a, (b - a)*sizeof(Object));
+        });
         // Keep the draw order. It settles ties between coplanar surfaces.
         auto extend = [&](std::vector<Run> &runs, NSUInteger i, int kind) {
             if (!runs.empty() && runs.back().first + runs.back().count == i && order[i-1] == order[i]
@@ -1565,13 +1678,13 @@ struct CoreRenderer {
                 [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:m.count
                     instanceCount:run.count baseInstance:run.first];
         };
-        // A person is so many small triangles, and hair so many layers, that the
+        // A town or a person is so many small triangles, and hair so many layers, that the
         // GPU runs out of room to sort them and lights what nobody sees. So their
         // depth goes first, and only what matches it is lit.
-        bool people = false;
-        if (byKind)
+        bool laid = false;
+        if (byKind == &surfaces[(add & porous) != 0])
             for (const auto &run : runs)
-                if (depthFirst(run.kind)) send(run, hidden[(add & porous) != 0].at(depthKind(run, add))), people = true;
+                if (depthFirst(run.kind)) send(run, hidden[(add & porous) != 0].at(depthKind(run, add))), laid = true;
         // Light comes last, once everything that can stand in its way has.
         bool light = false;
         for (int late = 0; late < 2; ++late) {
@@ -1579,8 +1692,15 @@ struct CoreRenderer {
         for (const auto &run : runs) {
             if (!!(run.kind & (shining | smoky)) != late) continue;
             if (late && !light) [e setDepthStencilState:depthRead[bool(added & solar)]], light = true;
-            if (people && !late) [e setDepthStencilState:CoreRenderer::alive(run.kind) ? depthMatch[bool(added & solar)] : depthFirst(run.kind) ? leafMatch : depthWrite[bool(added & solar)]];
             Pipeline with = byKind ? byKind->at(run.kind | adds(run.kind, add & porous) | add) : run.kind & growth ? branchCaster : run.kind & veil ? veilCaster : caster;
+            if (laid && !late) {
+                // Where several surfaces share a depth the first one is seen. It marks its place, and the others leave that
+                // alone. What laid no depth looks for places it shares as well, and then goes before all that is farther.
+                const bool known = depthFirst(run.kind);
+                if (known || !veiled) [e setDepthStencilState:depthFound], send(run, with);
+                if (known) continue;
+                [e setDepthStencilState:depthOver[bool(added & solar)]];
+            }
             if (!within) { send(run, with); continue; }
             // Leave out what this map of the sun cannot see.
             for (NSUInteger i = run.first, end = i + run.count; i < end; ++i) {
@@ -1601,6 +1721,16 @@ struct CoreRenderer {
         [e setRenderPipelineState:with];
         [e setDepthStencilState:depthMatch[bool(added & solar)]];
         [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    }
+
+    // Nothing is shown yet in a view that begins.
+    void untaken(MTLRenderPassDescriptor *pass) {
+        const Texture z = pass.depthAttachment.texture;
+        auto &one = taken[{z.width, z.height, z.sampleCount}];
+        if (!one) one = texture(MTLPixelFormatStencil8, z.width, z.height, z.sampleCount, true);
+        pass.stencilAttachment.texture = one;
+        pass.stencilAttachment.loadAction = MTLLoadActionClear;
+        pass.stencilAttachment.storeAction = MTLStoreActionDontCare;
     }
 
     Encoder begin(Command cmd, Texture target, Texture z, Texture resolve, bool storeDepth, NSUInteger slice = 0) {
@@ -1639,6 +1769,7 @@ struct CoreRenderer {
         pass.depthAttachment.loadAction = MTLLoadActionClear;
         pass.depthAttachment.clearDepth = target != slopes && (added & solar) ? 0 : 1;
         pass.depthAttachment.storeAction = storeDepth ? MTLStoreActionStore : MTLStoreActionDontCare;
+        if (target != slopes) untaken(pass);
         Encoder e = [cmd renderCommandEncoderWithDescriptor:pass];
         check(e, "Could not encode Core render pass");
         return e;
@@ -1660,20 +1791,23 @@ struct CoreRenderer {
         for (NSUInteger i=0;i<count;++i) {
             auto &o = pose[i];
             if (o.turn[7]<=0 || (cast[i]&Untraced) || o.smoke) continue;
-            auto &m = order[i]->shared();
-            m.bounds();
-            auto lo = m.low, hi = m.high;
-            simd_float3 span, centre;
-            for (int k=0;k<3;++k) {
-                const float *a = o.place+4*k;
-                simd_float3 row = {a[0],a[1],a[2]};
-                centre[k] = a[3]+simd_dot(row,(lo+hi)*.5f);
-                span[k] = (hi[k]-lo[k])*std::hypot(o.place[k],o.place[k+4],o.place[k+8]);
+            const simd_float4 ink = {o.albedo[0],o.albedo[1],o.albedo[2],0};
+            auto turned = [&](simd_float3 v) { simd_float3 q; for (int k=0;k<3;++k) q[k] = o.place[4*k]*v.x+o.place[4*k+1]*v.y+o.place[4*k+2]*v.z; return q; };
+            for (const Glow &one : order[i]->glows()) {
+                const simd_float3 centre = turned(one.middle)+simd_make_float3(o.place[3],o.place[7],o.place[11]);
+                simd_float3 side[3];
+                float span[3];
+                int a = 0;
+                for (int k=0;k<3;++k) { side[k] = turned(one.side[k]); span[k] = simd_length(side[k]); if (span[k]>span[a]) a = k; }
+                const float area = .14f*(span[0]*span[1]+span[1]*span[2]+span[2]*span[0])*std::min(1.f,2*one.share);
+                if (!(area>0)) continue;
+                // What is far longer than it is wide shines along all of its length, anything else from its middle.
+                const float wide = std::max(span[(a+1)%3],span[(a+2)%3]);
+                const bool tube = span[a]>3*wide;
+                const simd_float3 end = tube ? side[a]*(.5f*(1-wide/span[a])) : simd_float3{};
+                bulbs.push_back({simd_make_float4(centre-end,tube ? std::min(std::sqrt(area),.65f*wide) : std::sqrt(area)),simd_make_float4(centre+end,float(i+1)),
+                                 ink*(o.turn[7]*area),{0,0,0,-1}});
             }
-            float area = .14f*(span.x*span.y+span.y*span.z+span.z*span.x);
-            simd_float4 ink = {o.albedo[0],o.albedo[1],o.albedo[2],0};
-            if (area>0) bulbs.push_back({simd_make_float4(centre,std::sqrt(area)),simd_make_float4(centre,float(i+1)),
-                                         ink*(o.turn[7]*area),{0,0,0,-1}});
         }
         std::vector<float> now(view+52,view+67);
         now.insert(now.end(),view+84,view+92);
@@ -1780,6 +1914,7 @@ struct CoreRenderer {
         pass.depthAttachment.loadAction = MTLLoadActionClear;
         pass.depthAttachment.clearDepth = added & solar ? 0 : 1;
         pass.depthAttachment.storeAction = MTLStoreActionStore;
+        untaken(pass);
         Encoder e = [cmd renderCommandEncoderWithDescriptor:pass];
         check(e, "Could not encode what is seen through glass");
         e.label = @"Core seen through glass";
@@ -2470,26 +2605,51 @@ extern "C" int ashen_mesh_matches(void *mesh, const float *points, const float *
 // Bounds of each turned mesh around its own origin, for fitting the light.
 extern "C" void ashen_mesh_bounds(const float *const *points, const size_t *counts, const float *turns,
                                   size_t objects, float *result) {
-    for (size_t k = 0; k < objects; ++k, turns += 9, result += 6) {
-        const float *source = points[k], *m = turns;
+    // Scan small meshes together and split large ones across the same queue.
+    constexpr size_t grain = 32768;
+    struct Part { size_t mesh, first; simd_float3 low, high; };
+    auto scan = [&](size_t k, size_t a, size_t b, simd_float3 &lo, simd_float3 &hi) {
+        const float *source = points[k], *m = turns + 9*k;
         const simd_float3 x = {m[0], m[3], m[6]}, y = {m[1], m[4], m[7]}, z = {m[2], m[5], m[8]};
-        simd_float3 low[8], high[8];
-        for (int j = 0; j < 8; ++j) { low[j] = INFINITY; high[j] = -INFINITY; }
-        spread(counts[k], 65536, [&](size_t part, size_t a, size_t b) {
-            simd_float3 lo = INFINITY, hi = -INFINITY;
-            for (size_t i = a; i < b; ++i) {
-                const simd_float3 p = x*source[3*i] + y*source[3*i+1] + z*source[3*i+2];
-                lo = simd_min(lo, p);
-                hi = simd_max(hi, p);
-            }
-            low[part] = lo;
-            high[part] = hi;
-        });
-        for (int j = 1; j < 8; ++j) {
-            low[0] = simd_min(low[0], low[j]);
-            high[0] = simd_max(high[0], high[j]);
+        lo = INFINITY;
+        hi = -INFINITY;
+        for (size_t i = a; i < b; ++i) {
+            const simd_float3 p = x*source[3*i] + y*source[3*i+1] + z*source[3*i+2];
+            lo = simd_min(lo, p);
+            hi = simd_max(hi, p);
         }
-        for (int j = 0; j < 3; ++j) { result[j] = low[0][j]; result[j+3] = high[0][j]; }
+    };
+    auto save = [&](size_t k, simd_float3 lo, simd_float3 hi) {
+        for (int j = 0; j < 3; ++j) { result[6*k+j] = lo[j]; result[6*k+j+3] = hi[j]; }
+    };
+    size_t total = 0;
+    for (size_t k = 0; k < objects; ++k) total += counts[k];
+    if (total <= grain) {
+        for (size_t k = 0; k < objects; ++k) {
+            simd_float3 lo, hi;
+            scan(k, 0, counts[k], lo, hi);
+            save(k, lo, hi);
+        }
+        return;
+    }
+    std::vector<Part> parts;
+    parts.reserve(objects + total/grain);
+    for (size_t k = 0; k < objects; ++k)
+        for (size_t i = 0; i < counts[k]; i += grain) parts.push_back({k, i, {}, {}});
+    spread(parts.size(), 1, [&](size_t, size_t a, size_t b) {
+        for (size_t i = a; i < b; ++i) {
+            Part &p = parts[i];
+            scan(p.mesh, p.first, std::min(counts[p.mesh], p.first + grain), p.low, p.high);
+        }
+    });
+    size_t i = 0;
+    for (size_t k = 0; k < objects; ++k) {
+        simd_float3 lo = INFINITY, hi = -INFINITY;
+        for (; i < parts.size() && parts[i].mesh == k; ++i) {
+            lo = simd_min(lo, parts[i].low);
+            hi = simd_max(hi, parts[i].high);
+        }
+        save(k, lo, hi);
     }
 }
 

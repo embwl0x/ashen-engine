@@ -441,7 +441,7 @@ class Shot:
         self.cities,self.cars,self.crowds = {},{},{}
         self.routes,self.deeds = {},[]
         self.triangles = surveyed = 0
-        cache, cost = {}, {}
+        cache, cost, raised = {}, {}, {}
         if any(item["shape"] == "plant" for item in data["objects"].values()):
             from .grow import plant, planted
             finish((), {key: planted(**{k:item[k] for k in (*PLANT,"height","seed") if k in item and k!="age"}) for key, item in data["objects"].items() if item["shape"] == "plant"})
@@ -566,7 +566,7 @@ class Shot:
                     self.cities[key] = list(data["objects"]).index(key),opts
                     self.triangles += mesh.cost
                 else:
-                    self.triangles += triangle_count(mesh)
+                    raised[key] = mesh                       # only written down yet
             else:
                 signature = (item["shape"],item.get("seed"),item.get("count"),item.get("tube"),
                              repr(item.get("splashes")))
@@ -578,6 +578,16 @@ class Shot:
             if self.triangles-surveyed > 750000:
                 raise Problem("$.objects." + key, "Reduce the scene to 750,000 triangles or fewer")
             cost[key] = self.triangles-before
+        try: finish([],raised)                               # all buildings together, on all cores
+        except ValueError:
+            for key,mesh in raised.items():
+                try: mesh.made()
+                except ValueError as e: raise Problem(f"$.objects.{key}",str(e)) from None
+            raise
+        for key,mesh in raised.items():
+            self.meshes[key],cost[key] = mesh,triangle_count(mesh)
+            self.triangles += cost[key]
+            if self.triangles-surveyed>750000: raise Problem("$.objects."+key,"Reduce the scene to 750,000 triangles or fewer")
         self.meshes = {key:self.meshes[key] for key in data["objects"]}
         # A figure that walks and then turns stays where it walked to.
         turns = {k:data.get("tracks",{}).get(f"objects.{k}.rotation") for k in data["objects"]}
@@ -662,7 +672,9 @@ class Shot:
             check_axes(dict(data,camera=view,tracks=tracks))
 
     def __reduce__(self):
-        return opened, (self.written, self.data["duration"], {k: v for k, v in self.sites.items() if k in ("route", "passage")})
+        # What direct() found out goes along, so nobody plans the same flights again or draws at another detail.
+        return opened, (self.written, self.data["duration"], {k: v for k, v in self.sites.items() if k in ("route", "passage")},
+                        {k: v for k, v in vars(self).items() if k in ("piece_detail", "flights", "crowd_views", "attention")}, self.data.get("flight_eyes"))
 
     def interval(self,time):
         view,lo,hi = "camera",0.,self.data["duration"]
@@ -796,6 +808,7 @@ class Shot:
         for name in self.deeds:
             entry = p["objects"][name]
             from .act import acted
+            from .lens import hold
             from types import SimpleNamespace
             if not props:
                 for k,v in p["objects"].items():
@@ -805,7 +818,7 @@ class Shot:
             pos = entry.get("position",[0,0,0])
             lens = None
             if camera:
-                lens = self.sites.setdefault("lenses",{}).setdefault(("actor",name),(np.subtract(camera["eye"],pos),getattr(self,"piece_detail",None) or 1080,camera.get("fov",45)))
+                lens = hold(self.sites.setdefault("lenses",{}),("actor",name),np.subtract(camera["eye"],pos),camera.get("fov",45),getattr(self,"piece_detail",None) or 1080)
             actors[name] = acted(None if getattr(scene,"still",False) else (Shown(self),name),time,entry["person"],entry.get("seed",0),materials.get(entry.get("material"),Surface("#286776")).color,
                                  pos,entry.get("rotation",[0,0,0])[2],props,lens,wind)
         def target(name):
@@ -1100,10 +1113,12 @@ def corners(mesh):
     return box
 
 
-def opened(written, duration, sites):
+def opened(written, duration, sites, known, eyes):
     """A shot as it is, in another process."""
     shot = Shot(written, defer=True)
     shot.data["duration"] = duration
+    if eyes is not None: shot.data = dict(shot.data, flight_eyes=eyes)
+    vars(shot).update(known)
     shot.sites.update(sites)
     return shot
 
@@ -1118,7 +1133,8 @@ def whole_view(scene, camera, bends=False):
         return camera
     boxes = np.array(boxes)
     low, high = boxes.min(1), boxes.max(1)
-    water = 0 if scene.reflection_z is None else abs(eye[2]-scene.reflection_z)       # a mirror image is seen from as far under the water
+    from .flatten import mirror
+    water = 0 if (flat := mirror(scene, eye)) is None else abs(eye[2]-flat)       # a mirror image is seen from as far under the water
     reach = np.linalg.norm(boxes-eye, axis=2).max(1)+2*water
     # The far plane draws a level horizon on a ground or a sea the camera stands over, where its edge would slant.
     # Two degrees under the true one is near enough, so only a high camera sees more of it, or one that looks further.

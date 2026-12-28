@@ -93,7 +93,7 @@ layout(std140) uniform CoreView {
     vec4 localShade[65];   // the last w = how many looks those lamps get
     vec4 localSunOffset;
     vec4 climate, calendar;
-    vec4 sky, groundLight, aurora, dome, rimLight, beam, skyUp, airLight, bank, drift, adaptation, daylight;
+    vec4 sky, groundLight, aurora, dome, rimLight, beam, skyUp, airLight, bank, drift, adaptation, daylight; // adaptation.y = how high the mirrored picture lies
 } view;
 
 #define saturate(x) clamp((x), 0.0, 1.0)
@@ -1500,7 +1500,8 @@ void main() {
     vOpen = still.w;
 #endif
 #endif
-    vLies = normal.z > .9 && abs(point.z - view.eyeAndPlane.w) < .06 ? 1.0 : 0.0;
+    // Still water, or the wet street beside it that the mirrored picture belongs to.
+    vLies = normal.z > .9 && min(abs(point.z - view.eyeAndPlane.w), abs(point.z - view.adaptation.y)) < .06 ? 1.0 : 0.0;
 #if ASHEN_NATURE
     if (natRow(0).x > 0.0 && emission < -2.5) {
         float vFoot = max(.08, length(view.eyeAndPlane.xyz - at) * 1.6 / max(view.viewportAndFlags.y, 360.0));
@@ -1541,7 +1542,9 @@ void main() {
     vAlbedo = tint;
 #if ASHEN_CITY
     vFinish = finish.z == -20.0 ? vec3(.27, 0, 13.0/128.0) : finish;
-    vReflection = (int(round(vFinish.z*128.0)) & 31) == 16 ? .77 : 0.0;
+    int masonry = int(round(abs(vFinish.z)*128.0));                  // a wet street, or a canal
+    if ((masonry & 15) == 3) masonry &= 127;                         // a wall has the size of its windows there
+    vReflection = (masonry & 31) == 16 || ((masonry >> 7) & 31) == 31 ? .77 : 0.0;
 #else
     vFinish = finish;
     vReflection = reflection;

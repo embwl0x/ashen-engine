@@ -187,16 +187,24 @@ def for_picture(name, data):
         picture.reset(token)
 
 
+def quiet(track):
+    """A track can be any words, but these ask for no music, not for music about nothing."""
+    return isinstance(track,str) and track.strip().lower() in ("none","no","no music","no score","nothing","silence","silent","without music")
+
+
 def plan(args, seconds, default="auto", original=False, *, weather=False):
     data = {k:v for k,v in args.items() if k in OPTIONS or k in LOCAL}
-    data.setdefault("soundtrack","effects" if any(data.get(k) for k in ("parts","cues","clips","dialogue")) else default)
+    own = any(data.get(k) for k in ("parts","cues","clips","dialogue"))
+    data.setdefault("soundtrack","effects" if own else default)
+    # No music leaves what else there is to hear, and the weather may still add some. With neither the film is silent.
+    if none:=quiet(data["soundtrack"]): data["soundtrack"] = "effects" if own or weather and len(data)>1 else "off"
     made = [c for c in data.get("cues",[]) if isinstance(c,Made)]
     asked = {k:[c for c in v if not isinstance(c,Made)] if isinstance(v,list) else v for k,v in data.items()}
     validate({k:v for k,v in asked.items() if v!=[] or data[k]==[]},record({**OPTIONS,**LOCAL}),"sound")
     if not .01 <= seconds <= 3600:
         raise Problem("seconds","Choose a duration from 0.01 to 3600 seconds")
     if data["soundtrack"]=="off":
-        if len(data)>1:
+        if len(data)>1 and not none:
             raise Problem("soundtrack","Remove the audio options or choose effects")
         return None
     if "duck" in data and not data.get("dialogue"):

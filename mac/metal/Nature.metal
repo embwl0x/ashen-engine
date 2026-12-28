@@ -469,35 +469,6 @@ WHOLE inline void natureSky(float3 ray, constant CoreView &view, thread float3 &
         under = true;
         return;
     }
-    // Continue horizon cloud layer smoothly past coreCloud's 80 km clip angle with zero hard band or vertical cumulus streaks.
-    if (view.weather.x>0.f) {
-        float zCut = max(.014f, (view.bank.x-view.eyeAndPlane.z)/74000.f);
-        if (ray.z<zCut+.020f) {
-            float blend = smoothstep(zCut+.018f, zCut-.004f, ray.z);
-            float muH = saturate(dot(normalize(float3(ray.xy, .02f)), view.directionAndPower.xyz)*.5f+.5f);
-            float3 hazeLin = mix(view.airLight.rgb, view.rimLight.rgb, .30f+.42f*muH);
-            float3 hazeRgb = pow(max(hazeLin, float3(0.f)), float3(1.f/2.2f));
-            float overcastK = smoothstep(.42f, .88f, view.weather.x);
-            float3 targetHz = hazeRgb;
-            if (overcastK>.01f) {
-                float3 hzRay = normalize(float3(ray.xy, zCut+.024f));
-#if ASHEN_GL
-                if (view.daylight.x>0.f) {
-                    CoreAir hzC = coreCloud(view.eyeAndPlane.xyz, hzRay, 80000.f, true);
-                    float3 hzCol = pow(max(hzC.light+hzC.through*pow(max(sky, float3(0.f)), float3(2.2f)), float3(0.f)), float3(1.f/2.2f));
-                    targetHz = mix(hazeRgb, hzCol, overcastK);
-                }
-#else
-                if (view.room.w>0.f) {
-                    CoreAir hzC = coreCloud(view.eyeAndPlane.xyz, hzRay, 80000.f, view, true);
-                    float3 hzCol = pow(max(hzC.light+hzC.through*pow(max(sky, float3(0.f)), float3(2.2f)), float3(0.f)), float3(1.f/2.2f));
-                    targetHz = mix(hazeRgb, hzCol, overcastK);
-                }
-#endif
-            }
-            sky = mix(sky, targetHz, blend*smoothstep(.15f, .45f, view.weather.x));
-        }
-    }
     float4 bolt = natRow(view, 7);
     if (bolt.w>.01f) {
         float3 bDir = normalize(bolt.xyz+float3(0.f, 0.f, 1e-5f));

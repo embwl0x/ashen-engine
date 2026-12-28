@@ -15,23 +15,25 @@ import ready
 
 from ashen_core import Renderer
 from .crew import Work
-from .once import LIES, STORE, hangs, stamp, trail
+from .machine import LEDGER
+from .once import LIES, STORE, hangs, stamp, trail, went
 from .quality import resolve
 from .shared import ENGINE, ROOT, copy, long, read, short
 from .titles import over, title
 
-MADE = tuple(os.path.realpath(p)+os.sep for p in (ROOT/".build"/"brought", STORE, LIES.with_name(f"ashen-clay-{os.getuid()}"), LIES, ready.KEPT))      # what Ashen made of a figure, a sculpture or its own code and can make again
+MADE = tuple(os.path.realpath(p)+os.sep for p in (ROOT/".build"/"brought", STORE, LIES.with_name(f"ashen-clay-{os.getuid()}"), LIES, LEDGER, ready.KEPT))      # what Ashen made of a figure, a sculpture or its own code and can make again, and who has which core
 SYSTEM = tuple(str(Path(p).resolve())+os.sep for p in (sys.prefix, sys.base_prefix))+("/dev/", "/proc/", "/sys/", "/System/", "/usr/", "/Library/", "/private/var/db/", *MADE)
 
 
 # What something was made from.
 
 def mark(path, known={}):
-    """What a file holds, read again only when its stamp changes."""
+    """What a file or a folder holds, read again only when its stamp changes."""
     look = stamp(path)
     if look is None: return None
-    if os.path.isdir(path): return "folder"
     key = path, look
+    if key not in known and os.path.isdir(path):
+        known[key] = sha256("\0".join(sorted(os.listdir(path))).encode(errors="surrogateescape")).hexdigest()[:20]      # what lies in it
     if key not in known:
         with open(path, "rb") as file:
             known[key] = sha256(file.read()).hexdigest()[:20] if look[0] < 1 << 28 else f"{look[0]}:{look[1]}"
@@ -50,11 +52,53 @@ def ours(path):
     return path.startswith(ENGINE) and not path.startswith(SYSTEM)
 
 
+def wanted(frame):
+    """Whether a shot looks through a folder, by itself or through a library of Python. Python does so for every import, and
+    Ashen for its own ends, and what else lies there is nothing to the film."""
+    while frame and (file := frame.f_code.co_filename).startswith(("<frozen", *SYSTEM)) and "importlib" not in file: frame = frame.f_back
+    return bool(frame) and "importlib" not in file and not ours(file)
+
+
 def looked(path):
     """What a file looks like. Whoever asks reads it, or has something that was made from it."""
     look = stamp(path)
     if Home.now: Home.now.files.setdefault(os.path.abspath(path), look)
     return look
+
+
+class Reader(Work):
+    """A look at one item after another, by a function or by a class of this kind. What it reads in another process counts for
+    whoever asked, so a film is drawn again when any of it changes."""
+    home, sent = None, 0
+
+    def __init__(self, function):
+        self.function = function
+
+    def open(self):
+        self.home, self.sent = Home(), 0
+        self.home.__enter__()
+
+    def close(self):
+        self.home.__exit__()
+
+    def read(self):
+        """The files it took since the last answer."""
+        new = self.home.read(self.sent) if self.home else []
+        self.sent += len(new)
+        return new
+
+    def start(self, item):
+        return lambda: (self.function(item), self.read())
+
+    def take(self, item, answer):
+        answer, read = answer
+        heard(read)
+        return answer
+
+
+def heard(read):
+    """Another process read these files for the shot that lives here now."""
+    for file, look in read: Home.now and Home.now.files.setdefault(file, look)
 
 
 class Home:
@@ -107,9 +151,12 @@ class Home:
 
     @staticmethod
     def notice(event, args):
-        """Python opens a file, loads a library or gives a file another name."""
-        if event not in ("open", "ctypes.dlopen", "os.rename"): return
+        """Python opens a file, loads a library, gives a file another name or looks through a folder."""
+        if event not in ("open", "ctypes.dlopen", "os.rename", "os.listdir", "os.scandir"): return
         path = args[1] if event == "os.rename" else args[0]
+        if event in ("os.listdir", "os.scandir"):
+            if not Home.now or not wanted(sys._getframe(1)): return
+            path = path or "."
         if not isinstance(path, (str, bytes, os.PathLike)): return
         path = os.path.abspath(os.fsdecode(path))
         mode, flags = args[1:3] if event == "open" else (None, 0)
@@ -128,7 +175,7 @@ class Home:
                 file = getattr(m, "__file__", None)
                 if file and ours(file := os.path.abspath(file)): Home.engine.setdefault(file, stamp(file))
             for path, look in {**self.files, **Home.engine}.items():
-                if path in self.told or path.endswith(".pyc") or os.path.isdir(path): continue
+                if path in self.told or path.endswith(".pyc"): continue
                 with suppress(OSError):
                     if look and look[1] > Home.began and not os.path.exists(path): continue        # it came and went
                 self.told[path] = look, mark(path)
@@ -276,6 +323,8 @@ class Reel(Work):
 
     def __init__(self, job, draws, pieces):
         self.job, self.draws, self.pieces, self.layers = job, draws, pieces, {}
+        # Seeking a movie or rebuilding neighbouring exposures at every frame is expensive.
+        self.sequence = max(1, round(job["fps"])) if any(d.get("free") or d["kind"] == "movie" for d in draws) else 1
         if hasattr(Renderer, "worked"): self.chip = Renderer.worked
 
     def __reduce__(self):
@@ -290,6 +339,7 @@ class Reel(Work):
 
     def start(self, item):
         if isinstance(item, dict): return partial(glance, item)
+        went()
         piece, i = self.pieces[item[0]], item[1]
         wanted = [(l["draw"], k if l["draw"] in self.kin(item)[:k] else 0) for k, l in enumerate(piece["layers"])]     # a shot that blends into itself stands open twice
         for one in [q for q in self.layers if q not in wanted][:-1]:           # one more may stay, as a blend leads on to the next

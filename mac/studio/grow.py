@@ -1492,13 +1492,14 @@ def rind(mesh,eye,reach):
 
 def seen(scene, camera, aspect, height):
     """Keep a margin for shadows. Only trees that can be seen need their finest leaves."""
+    from .flatten import mirror
     from .swarm import Swarm
     originals = {getattr(o,"owner",None) or getattr(o,"known_as",None):o for o in scene.objects}
     view = camera.matrix(aspect)
     sides = np.array([view[3]+s*view[k] for k in (0,1) for s in (1,-1)])
     sides /= np.linalg.norm(sides[:,:3],axis=1,keepdims=True)
     lens = height*.5*np.linalg.norm(view[1,:3])
-    known = {}
+    known,flat = {},mirror(scene,camera.eye)
     for i,o in enumerate(list(scene.objects)):
         plant = hasattr(o.mesh,"rule")
         if not plant and not getattr(o,"covered",False): continue
@@ -1514,10 +1515,10 @@ def seen(scene, camera, aspect, height):
         p = o.records[:,3:12:4]
         edge = p @ sides[:,:3].T+sides[:,3]
         keep = (edge > -2*o.reach[:,None]).all(1)
-        if scene.reflection_z is not None:
-            mirror = edge+2*(scene.reflection_z-p[:,2:])*sides[:,2]
-            keep |= (mirror > -2*o.reach[:,None]).all(1)
-            edge = np.maximum(edge,mirror)
+        if flat is not None:
+            below = edge+2*(flat-p[:,2:])*sides[:,2]
+            keep |= (below > -2*o.reach[:,None]).all(1)
+            edge = np.maximum(edge,below)
         if plant and hasattr(o,"view"):  # A little more than is seen, so the table of copies often stays as it is.
             if o.mesh.cuts[0] and hasattr(o,"nearest"):
                 there = getattr(scene,"settled",camera)

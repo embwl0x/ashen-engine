@@ -35,8 +35,12 @@ struct CoreView {
     float4 nature; // rows for fire, smoke, water and weather. They follow those of the towns.
     float4 sky; // bodies, layers, water level, solar radius. Their rows follow the view.
     float4 groundLight, aurora, dome, rimLight, beam, skyUp, airLight;
-    float4 bank, drift, adaptation;
+    float4 bank, drift, adaptation; // adaptation.y = how high the mirrored picture lies
 };
+// Whether a height is that of still water or of the wet street beside it that the mirrored picture belongs to.
+inline bool coreStill(float z, constant CoreView& view) {
+    return min(abs(z-view.eyeAndPlane.w),abs(z-view.adaptation.y)) < .06f;
+}
 typedef depth2d_array<float, access::read> CoreShadow;
 typedef texture2d_array<float, access::read> CoreSlopes;
 
@@ -227,11 +231,7 @@ inline float3 coreFinish(const device CoreObject &o, uint i) {
 }
 
 struct CoreVaryings {
-#if ASHEN_LIFE || ASHEN_GROW
     float4 position [[position, invariant]]; // its depth is laid down first by other code, and has to match
-#else
-    float4 position [[position]];
-#endif
     float3 worldPoint;
 #if ASHEN_DAY
     float4 later;
@@ -985,7 +985,9 @@ inline CoreAir coreCloud(float3 eye, float3 ray, float farthest, constant CoreVi
         scatter += trans*opacity*mix(view.rimLight.rgb*.72f,light,clear);
         trans *= 1.f-opacity;
     }
-    return CoreAir{scatter,float3(trans)};
+    // Single clouds melt into the haze at the horizon. Cut off, they would end in a ruled line. A closed deck goes on, see studioSky.
+    const float near = mix(1.f-smoothstep(32000.f,78000.f,start),1.f,smoothstep(.42f,.88f,view.weather.x));
+    return CoreAir{scatter*near,float3(mix(1.f,trans,near))};
 }
 // END DAYLIGHT
 
@@ -1132,6 +1134,10 @@ inline float3 studioSky(float3 rgb, float3 ray, float2 span, constant CoreView &
     }
     if (view.weather.x <= 0) return rgb;
     if (view.room.w>0.f) {
+        // A closed deck goes on to the horizon. Its last part is seen everywhere below. That is for the sky alone. Whatever
+        // stands before it is looked at along its own ray.
+        float low = (view.bank.x-view.eyeAndPlane.z)/74000.f;
+        if (view.weather.x>.42f && low>0.f) ray.z = max(ray.z,low);
         CoreAir cloud = coreCloud(view.eyeAndPlane.xyz,ray,80000.f,view,mirrored);
         return pow(cloud.light+cloud.through*pow(rgb,float3(2.2f)),float3(1.f/2.2f));
     }
@@ -1456,7 +1462,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
 #endif
         emission = mix(emission,end.turn[1].w,s);
     }
-    const float lies = normal.z > .9f && abs(at.z-view.eyeAndPlane.w) < .06f ? 1.f : 0.f;
+    const float lies = normal.z > .9f && coreStill(at.z,view) ? 1.f : 0.f;
 #if ASHEN_NATURE
     // What rain finds, as holds of studio.flatten says it. A glowing thing has another number in that slot, and the
     // earth that lies on land drinks.
@@ -1966,12 +1972,13 @@ inline float3 lampBounce(float3 p, float3 n, CoreWorld sceneAS, const device Cor
 
 // The same for a ray that looks for light. `near` is where it starts to look, and `share` loses what glass on the way takes.
 WHOLE inline CoreMet firstHit(float3 from, float3 dir, CoreWorld sceneAS, const device CoreObject *mesh, bool glossy,
-                       float near, thread float3 &share) {
+                       float near, thread float3 &share, float most = 3000.f) {
     ray r;
     r.origin = from;
     r.direction = dir;
     r.min_distance = near;
-    r.max_distance = 3000.f;
+    r.max_distance = most;
+    if (most <= near) return {intersection_type::none,0,0,0.f,float2(0)};
     auto hit = coreMeet(r,sceneAS);
 #if ASHEN_AMONG || ASHEN_GLASS || ASHEN_FOLIAGE
     // A ray goes on through a hole in a leaf, and now and then through gauze. One that
@@ -1998,6 +2005,7 @@ WHOLE inline CoreMet firstHit(float3 from, float3 dir, CoreWorld sceneAS, const 
             share *= glassPast(o,hit,dir,into);
         }
         r.min_distance = hit.distance+.00035f;
+        if (r.min_distance >= most) { hit.type = intersection_type::none; break; }
         hit = coreMeet(r,sceneAS);
     }
 #endif
@@ -2043,7 +2051,7 @@ inline float3 neighbourhood(float3 p, float3 then, float3 n, float2 dice, const 
     if (of>0.f) {
         const float3 way = q-p-then;                     // the light stays where it is
         const float far = length(way);
-        auto hit = firstHit(p+then,way/max(far,1.e-6f),world,mesh,false,.0006f,share);
+        auto hit = firstHit(p+then,way/max(far,1.e-6f),world,mesh,false,.0006f,share,far);
         if (hit.type!=intersection_type::none && hit.distance<far && hit.geometry_id+1!=uint(of)) return 0;
     } else share = emitterRay(p+then,q,world,mesh);
     return share*brings*(all/float(many));
@@ -2191,7 +2199,8 @@ inline float3 mirrored(float2 p, float index, float4 hit, float4 gone, constant 
     const int asks = view.adaptation.z>0.f ? 10 : clamp(int(ceil(20.f/view.shutter.w)),1,10);      // the looks of a still add up
     if (view.room.z<0) for (int j=0;j<asks;++j) {
         const float2 u = coreScatter(floor(p),index+float(4*j)+float(4*asks)*view.shutter.z);
-        light += neighbourhood(point+normal*.001f,0.f,normal,float2((float(j)+u.x)/float(asks),u.y),tree,world,mesh,8)/float(asks);
+        const float3 one = neighbourhood(point+normal*.001f,0.f,normal,float2((float(j)+u.x)/float(asks),u.y),tree,world,mesh,32);
+        light += one/(float(asks)*(1.f+dot(one,float3(.3f,.5f,.2f))));           // as what bounces is, or a lamp seldom asked would glitter
     }
     return share*(wall.albedo*light+glow);
 }
@@ -2440,7 +2449,7 @@ SHARED_TRACE CoreTrace traceFull(float3 from, float3 dir, CoreWorld sceneAS,
         n = normal;
 #if ASHEN_COAT
         if (coated) {
-            const bool pool = view.viewportAndFlags.w > 0.f && normal.z > .9f && abs(wp.z-view.eyeAndPlane.w) < .06f;
+            const bool pool = view.viewportAndFlags.w > 0.f && normal.z > .9f && coreStill(wp.z,view);
             const float rough = coreWater(finish.x) ? 0.f : finish.x, sharp = (1.f-smoothstep(.2f,.45f,rough))*(ASHEN_TRACE ? keen : 1.f);
             const float3 around = coreAround(reflect(dir,normal),rough,view);
             const float3 under = plain*(1.f-.82f*finish.y)+surface.albedo*o.turn[1].w;
@@ -4521,19 +4530,38 @@ __attribute__((noinline)) static CityLook cityLook(CityIn in, constant CoreView 
 }
 #endif
 
-#if ASHEN_GROW || (ASHEN_LIFE && !ASHEN_SOLID)
-// Cut all the holes before shading. In a wood dozens of leaves can cover the same pixel. What stands in water ends at
-// it in the mirrored picture, here as in coreSurface, or its lower part hides what the water shows.
-fragment void leafDepth(CoreVaryings in [[stage_in]]
-#if !ASHEN_SOLID
-                        , constant CoreView &view [[buffer(1)]]
+// The holes of a surface. Whatever lays down its depth first has to leave out the same pixels as the code that lights it.
+#if ASHEN_MATTER
+// Over a lip the skin of a stream parts in strands, and the falling sheet takes them on.
+inline bool coreParted(CoreVaryings in, float3 n, float span, constant CoreView &view) {
+    if (in.deposit.w < 5.f || in.albedo.x <= 0.f) return false;
+    const float3 strand = float3(dot(in.local.xy,float2(n.y,-n.x))*7.f,view.zenithAndTime.w*1.7f,in.local.z*.6f);
+    return in.albedo.x > .5f+.55f*bed(strand,span*7.f)+.3f*bed(strand*3.7f,span*26.f)+.2f*coreShuffle(in.position.xy,view.shutter.z);
+}
 #endif
-                        ) {
+#if !ASHEN_SOLID
+// The mirrored picture reaches a little under the water, or the sky shows along every shore in it. Water itself is not in it.
+inline bool coreUnder(CoreVaryings in, float3 px, float3 py, constant CoreView &view) {
+    return view.viewportAndFlags.w < 0.f && (in.worldPoint.z < view.eyeAndPlane.w + .002f - 2.f*(abs(px.z)+abs(py.z)) || (in.reflection > 0.f && in.lies > .5f));
+}
+#endif
+#if ASHEN_FOLK
+inline bool coreThin(CoreVaryings in, constant CoreView &view) { return abs(in.finish.z+7.35f)<.01f && coreShuffle(in.position.xy,view.shutter.z)<.84f; }
+#endif
+#if ASHEN_GROW || ASHEN_MATTER || ASHEN_FOLK || !ASHEN_SOLID
+fragment void coreHoles(CoreVaryings in [[stage_in]], constant CoreView &view [[buffer(1)]]) {
 #if ASHEN_GROW
     if (in.finish.z < .19f && cutLeaf(in.finish,fwidth(in.finish.xy)) <= 0.f) discard_fragment();
 #endif
+    const float3 px = dfdx(in.worldPoint), py = dfdy(in.worldPoint);
 #if !ASHEN_SOLID
-    if (view.viewportAndFlags.w < 0.f && in.worldPoint.z < view.eyeAndPlane.w + .002f - 2.f*(abs(dfdx(in.worldPoint.z))+abs(dfdy(in.worldPoint.z)))) discard_fragment();
+    if (coreUnder(in,px,py,view)) discard_fragment();
+#endif
+#if ASHEN_FOLK
+    if (coreThin(in,view)) discard_fragment();
+#endif
+#if ASHEN_MATTER
+    if (coreParted(in,normalize(in.normal),max(length(px),length(py))*.76f,view)) discard_fragment();
 #endif
 }
 #endif
@@ -4550,6 +4578,9 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
                             , CoreWorld sceneAS [[buffer(2)]]
                             , const device CoreObject *mesh [[buffer(3)]]
 #endif
+#if ASHEN_LEADS
+                            , float4 under [[color(0)]], float4 went [[color(3)]]
+#endif
 #if ASHEN_BEYOND
                             , texture2d<float,access::read> beyond [[texture(3)]]
                             , depth2d<float,access::read> beyondDepth [[texture(4)]]
@@ -4565,6 +4596,8 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
 #endif
                             ) {
+// Other leaves had their holes cut with their depth. Two different leaves on one and the same spot can still fill each other's
+// here. But a discard in this shader, even one that never happens, lights whole woods otherwise and slows them.
 #if ASHEN_GROW && (ASHEN_VEILED || ASHEN_SHINING)
     if (in.finish.z < .19f && cutLeaf(in.finish,fwidth(in.finish.xy)) <= 0.f) discard_fragment();
 #endif
@@ -4619,9 +4652,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     float coverage = max(1.f,view.shutter.w);
     float footprint = sqrt(max(dot(px,px),dot(py,py))/coverage);
 #if !ASHEN_SOLID
-    // The mirrored picture reaches a little under the water, or the sky shows along every shore in it.
-    if (mirrorMode < 0.f && (p.z < view.eyeAndPlane.w + .002f - 2.f*(abs(px.z)+abs(py.z)) || (in.reflection > 0.f && in.lies > .5f)))
-        discard_fragment();
+    if (coreUnder(in,px,py,view)) discard_fragment();
 #endif
     float3 n = normalize(in.normal);
     float3 eyeVector = view.eyeAndPlane.xyz - p;
@@ -4775,11 +4806,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         const float3 run = streaming(p,depth,in.grainRadius,span,time,abs(dot(n,v)));
         const float through = run.y, foam = run.z;
         rock = streamed(rock,in.deposit.rgb,run,in.grainRadius);
-        if (in.albedo.x>0.f) {
-            // Over a lip the skin parts in strands, and the falling sheet takes them on.
-            float3 strand = float3(dot(in.local.xy,float2(n.y,-n.x))*7.f,time*1.7f,in.local.z*.6f);
-            if (in.albedo.x > .5f+.55f*bed(strand,span*7.f)+.3f*bed(strand*3.7f,span*26.f)+.2f*coreShuffle(in.position.xy,view.shutter.z)) discard_fragment();
-        }
+        if (coreParted(in,normalize(in.normal),span,view)) discard_fragment();
         if (pool) rock.rough = .55f;
         transmission *= (1.f-foam)*exp(-1.63f*depth);
         in.reflection *= (1.f-.81f*through)*(1.f-foam);
@@ -4868,7 +4895,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 // END FOLIAGE
 #endif
 #if ASHEN_FOLK
-    if (abs(in.finish.z+7.35f)<.01f && coreShuffle(in.position.xy,view.shutter.z)<.84f) discard_fragment();
+    if (coreThin(in,view)) discard_fragment();
     if (in.finish.z < -32.f) {
         float3 cloth = float3(in.finish.x,0.f,in.finish.y)*.001f;
         Matter made = folkCloth(pieces,curves,cloth,footprint,int(round(-in.finish.z)),base,n.z,climate,stepOf(cloth),quad_all(!simd_is_helper_thread()));
@@ -5424,6 +5451,10 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     return {float4(rgb,ASHEN_SMOKE ? puff : 1.f-saturate(mark)),
 #if ASHEN_DAY
             hit,receiver,
+#if ASHEN_LEADS
+            // In a film light has to be clearly brighter than what is behind it to take the pixel over.
+            view.adaptation.z==0.f || dot(rgb,float3(.3f,.5f,.2f)) <= 1.5f*dot(under.rgb,float3(.3f,.5f,.2f)) ? went :
+#endif
             // Within one exposure the light asks how far this place has come since the shutter opened, for rays see that moment.
             // The last number is what half the digits lose of it across the surface.
             view.adaptation.z==0.f ? float4(ground-p,dot(ground-p-float3(half3(ground-p)),hit.xyz)) :

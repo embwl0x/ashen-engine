@@ -21,11 +21,13 @@ from weakref import finalize, ref
 import numpy as np
 
 from studio import crew
+from studio.flatten import mirror
 from .scene import Camera, Scene, Sun, unit, vector, view_matrix
 
 _MAC = Path(__file__).resolve().parents[1]
 RECORD = 36                                        # numbers that say how one object is drawn, the first ones of Object in Core.mm
 _SHADOW_WORK = 6e7                                 # triangles the sun may draw for one frame
+_STILL = .06                                       # metres within which something lies in the mirror, as coreStill in Core.metal
 
 
 def _failure(error):
@@ -407,9 +409,9 @@ def _names(items):
     return (np.concatenate(out) % 30720).astype(np.uint32)
 
 
-def _mirror(scene):
-    """How high the one mirrored picture lies that serves all flat water. Where a stream runs into it, rays follow every slope."""
-    return None if getattr(scene, "runs", False) else scene.reflection_z
+def _mirror(scene, eye):
+    """How high the mirrored picture lies that serves all flat water. Where a stream runs into it, rays follow every slope."""
+    return None if getattr(scene, "runs", False) else mirror(scene, eye)
 
 
 def _sides(swarm, view, plane):
@@ -819,7 +821,7 @@ class Renderer:
         if now is later or scene.objects is end.objects:
             geometry = self._prepare(self._framed(scene,camera),True)
         else:
-            geometry = self._pair(scene,end,camera,view,True,motion=True)
+            geometry = self._pair(scene,end,camera,view,True,_mirror(scene,camera.eye),motion=True)
         lens = self._aperture if self._aperture is not None else getattr(scene,"aperture_mm",0)
         focus = self._focus or getattr(scene,"focus_m",None) or np.linalg.norm(np.subtract(camera.target,camera.eye))
         travel = np.vstack((view.matrix(self.width/self.height).T, (span,end.surface_time,.0005*lens,focus), path))
@@ -836,7 +838,11 @@ class Renderer:
         (first, a), (last, b) = opening, closing
         def draw(away=False):
             if away: return "sweep", (opening, closing, frame_time), dict(within=within, shadows=shadows)
-            geometry = self._pair(first, last, a, b, shadows)
+            shares = [.5+within*((i+.5)/self._subframes-.5) for i in range(self._subframes)]
+            planes = [_mirror(x, (1-k)*np.asarray(a.eye, float)+k*np.asarray(b.eye, float)) for k in shares for x in (first, last)]
+            if len({plane is None for plane in planes}) > 1 or None not in planes and np.ptp(planes) >= _STILL:
+                raise ValueError("What the water mirrors changes during the exposure")
+            geometry = self._pair(first, last, a, b, shadows, planes[0])
             # Visit the lens in a scattered order. In step with the shutter it
             # would open as time passed and drag the blur to one end.
             total = self._subframes
@@ -845,8 +851,7 @@ class Renderer:
             lamps = [np.asarray(getattr(x, "lamps", ()), float) for x in (first, last)]
             if lamps[0].shape != lamps[1].shape:
                 raise ValueError("Lamps may not appear or leave during a swept exposure")
-            for i in range(total):
-                k = .5+within*((i+.5)/self._subframes-.5)
+            for i, k in enumerate(shares):
                 between = lambda x, y: (1-k)*np.asarray(x, float)+k*np.asarray(y, float)
                 scene = copy(first)
                 scene.surface_time = float(between(first.surface_time, last.surface_time))
@@ -878,7 +883,7 @@ class Renderer:
         if not self._stays or getattr(scene, "_static_token", None) is not None or not any(hasattr(x, "records") and not x.casts_shadow for x in scene.objects):
             return scene
         matrix, scene = camera.matrix(self.width/self.height), copy(scene)
-        scene.objects = [self._cut(_seen(x, matrix, _mirror(scene)), x)[0] if hasattr(x, "records") and not x.casts_shadow else x
+        scene.objects = [self._cut(_seen(x, matrix, _mirror(scene,camera.eye)), x)[0] if hasattr(x, "records") and not x.casts_shadow else x
                          for x in scene.objects]
         return scene
 
@@ -892,7 +897,7 @@ class Renderer:
         parts[0].shown = shown
         return parts
 
-    def _pair(self, first, last, a, b, shadows, motion=False):
+    def _pair(self, first, last, a, b, shadows, plane, motion=False):
         starts, ends = list(first.objects), list(last.objects)
         if motion:
             # A new mesh has no velocity. The rest of the cast can still move.
@@ -906,7 +911,6 @@ class Renderer:
                 ends[i] = y = copy(y)
                 y.records = y.records.copy()
                 y.records[0,[3,7]] = x.records[0,[3,7]]
-        plane = _mirror(first)
         views = [c.matrix(self.width/self.height) for c in (a, b)]
         for i, (x, y) in enumerate(zip(starts, ends)):
             here, there = _rows(x), _rows(y)
@@ -971,10 +975,11 @@ class Renderer:
                 vp[:,3] -= vp[:,:3] @ delta
                 vp[:2] += np.outer(pupil*focal/distance,vp[3])
             vp[:2] -= np.outer(jitter,vp[3])
-        plane = _mirror(scene)
-        reflection = plane is not None
-        plane = float(plane) if reflection else 0.0
-        if not np.isfinite([plane, scene.surface_time]).all():
+        shown = _mirror(scene, camera.eye)
+        reflection = shown is not None
+        shown = shown if reflection else 0.0
+        plane = float(scene.reflection_z) if reflection and scene.reflection_z is not None else shown       # the water that wets a shore
+        if not np.isfinite([plane, shown, scene.surface_time]).all():
             raise ValueError("reflection_z and surface_time must be finite")
         records, handles, casts, shaded, sun, _, names, *closing = geometry
         if not i: self._sunlit,self._parts = None,0
@@ -1026,6 +1031,7 @@ class Renderer:
             if len(sky):
                 values[289:] = sky
                 values[288,0],values[299,2] = sky[10,2],0
+            values[299,1] = shown
             values[22, :2] = len(lamps), getattr(scene, "air", 0)
             values[22,3] = getattr(scene,"daylight",0)
             if values[22,3]:
@@ -1056,7 +1062,9 @@ class Renderer:
 
         main = view(vp, eye, int(reflection))
         reflected = None
-        if reflection and (not self._trace or getattr(scene,"wet_road",False)):        # a rough film smears a whole picture, not single rays
+        # With rays water finds what it shows by itself. Only the rough film on a road smears a whole picture.
+        if reflection and (not self._trace or len(roads := getattr(scene,"mirrors",())) and (abs(roads[:,2]-shown) < _STILL).any()):
+            plane = shown
             mirror = np.diag([1., 1., -1., 1.])
             mirror[2, 3] = 2 * plane
             mirrored_eye = eye.copy()

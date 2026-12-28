@@ -50,9 +50,45 @@ def _without_view(text):
     return text
 
 
-def metal_to_glsl(text):
+def _constants(text, others):
+    """What Metal calls const is only never written to. GLSL 4.10 takes the word for what the compiler knows beforehand. So it stays
+    for constexpr, and for all that the length of a list or a case is made of, which Metal has to know beforehand as well.
+    `others` are the hooks that can use what this one declares."""
+    whole = text+"".join("\n{"+other+"\n}" for other in others)
+    whole = re.sub(r"//[^\n]*|/\*.*?\*/", lambda m: " "*len(m[0]), whole, flags=re.S)
+    said = {m.start(): m[1] for m in re.finditer(r"\bconst[ \t]+(?:constant\s+)?\w+\s+(\w+\s*(?:\[[^]]*\]\s*)*=[^;]*)", whole)}
+    names = {at: set(re.findall(r"(\w+)\s*(?:\[[^]]*\]\s*)*=(?!=)", listed)) for at, listed in said.items()}
+    asked = [(m.start(), m[0]) for m in re.finditer(r"\b(?:constexpr\b[^;]*|case\b[^:]*)", whole)]
+    # A type and then names, some of them lists. What stands in round brackets or behind an equals sign only reads from lists.
+    flat, before = whole, None
+    while flat != before:
+        flat, before = re.sub(r"\([^()]*\)|=\s*\{[^;]*\}", lambda m: "="+")"*(len(m[0])-1) if m[0][0] == "=" else ")"*len(m[0]), flat), flat
+    for m in re.finditer(r"\b(?!(?:return|else|do|case)\b)[A-Za-z_]\w*\s+\w+[^,;={}]*(?:=[^,;]*)?(?:,[^,;={}]*(?:=[^,;]*)?)*", flat):
+        for one in re.finditer(r"(?:^\w+\s+|,\s*)\w+((?:\s*\[[^]]*\])+)", m[0]):
+            asked.append((m.start(), whole[m.start()+one.start(1):m.start()+one.end(1)]))
+
+    def seen(at, place):
+        """Whether the block that begins a const is still open at a place further on."""
+        depth = 0
+        for brace in re.findall("[{}]", whole[at:place]):
+            depth += 1 if brace == "{" else -1
+            if depth < 0: return False
+        return True
+
+    stays = set()
+    while asked:
+        place, used = asked.pop()
+        for name in set(re.findall(r"(?<![\w.])[A-Za-z_]\w*", used))-names.get(place, set()):
+            at = next((at for at in reversed(said) if at < place and name in names[at] and seen(at, place)), None)
+            if at is not None and at not in stays:
+                stays.add(at)
+                asked.append((at, said[at]))
+    return re.sub(r"\bconst[ \t]+", lambda m: m[0] if m.start() in stays else "", text)
+
+
+def metal_to_glsl(text, others=()):
     """Translate the Metal snippets that Ashen shots use into GLSL 4.10."""
-    text = _without_view(text)
+    text = _constants(_without_view(text), others)
     for pattern, replacement in TYPES:
         text = re.sub(pattern, replacement, text)
     return text
@@ -61,11 +97,12 @@ def metal_to_glsl(text):
 def shader(module, core_text=None):
     """Build the full core.glsl source for a shot module's hooks."""
     source = core_text if core_text is not None else CORE.read_text()
+    others = [module.get("GLSL_"+name) or module.get(name) or "" for name in HOOKS[1:]]
     for name in HOOKS:
         body = module.get("GLSL_" + name)
         if body is None:
             body = module.get(name, "")
-            body = metal_to_glsl(body) if body else ""
+            body = metal_to_glsl(body, others if name == "COMMON" else ()) if body else ""
         if not body:
             continue
         if name != "COMMON":
@@ -91,7 +128,7 @@ def opened(file, text, data, sites):
 
 class Script(_metal.Script):
     def __reduce__(self):
-        return opened, super().__reduce__()[1]
+        return opened, *super().__reduce__()[1:]
 
     @staticmethod
     def shader(module):

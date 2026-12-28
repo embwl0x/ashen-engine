@@ -7,6 +7,7 @@
 Use it instead of lru_cache where making takes a millisecond or more. The function belongs to a module and all it needs comes
 in as arguments, by which its result is found again. That result is everybody's, so its arrays cannot be written to. Whoever
 tries finds out at once, and takes a copy. What cannot be pickled is made once in each process.
+It stays as long as it is of use. What no frame has asked for in a while goes, and when memory gets short the oldest goes first.
 A number handed out along the way, such as that of a material, is a place in an Agreed list, which is the same in all processes.
 What may still differ from one to the other is asked for with hangs().
 
@@ -29,14 +30,14 @@ from stat import S_ISDIR
 import sys
 import tempfile
 import threading
-from time import perf_counter
+from time import monotonic, perf_counter, process_time
 from types import FunctionType, ModuleType
 from weakref import WeakValueDictionary
 
 import numpy as np
 
 from . import wire
-from .machine import memory
+from .machine import memory, spare
 
 ROOT = Path(__file__).resolve().parents[2]
 OURS = (f"{ROOT/"mac"}{os.sep}", f"{ROOT/"linux"}{os.sep}", os.path.dirname(os.path.dirname(os.path.abspath(__file__)))+os.sep, sys.base_prefix, sys.prefix)
@@ -48,6 +49,9 @@ filing = False                               # whether others are at work who ma
 least = 0.                                   # seconds to file and fetch something small, as measured here
 kept, held, room = OrderedDict(), 0, 0       # what this process has, by name, its bytes, and the bytes it filed since it last tidied up
 within = {}                                  # id of each object inside a kept value: that value, and the way to it
+turn, clock = 0, 0.                          # frames begun here, and how long this process had calculated at the last of them
+before = float("inf")                        # the same at the one before that. What was asked for since then the next frame wants, too
+may = 0., 0                                  # how much may be kept, after the time that was looked up
 known = {}                                   # id of each kept value: what is known of it. Its arguments may be others by now
 trunks = []                                  # see packed()
 walked = set()                               # lists of others that this process went through
@@ -99,6 +103,10 @@ class Kept:
         self.value, self.took, self.asked, self.call, self.packed, self.sealed, self.size = value, took, asked, call, False, False, 0
         self.parts = []
         self.key, self.name, self.holds = None, None, set()      # `holds` are the ids of what is kept by itself and that call needs
+        self.wanted()
+
+    def wanted(self):
+        self.at = clock                                          # when somebody last asked for it
 
     def told(self):
         return self.value, self.took, self.asked
@@ -302,7 +310,9 @@ def find(key, function, args, wait=True, tell=True):
             one = kept.get(key) or keep(key, fetched(key, (function, *args)) or made(key, (function, *args), tell))
     with shelf:
         for old in (*(known[i].key for i in one.holds if i in known), key):
-            if old in kept: kept.move_to_end(old)
+            if old in kept:
+                kept.move_to_end(old)
+                kept[old].wanted()
     if getattr(trail, "asked", None): trail.asked[-1].update(one.asked)      # what holds this hangs on the same
     return one.value
 
@@ -413,15 +423,82 @@ def keep(key, one):
     with shelf:
         if key in kept: return kept[key]
         kept[key], one.key = one, key
+        one.wanted()
+        # A call can give what another one gave, such as the ground itself where the camera is far from it. That stays the
+        # other one's. And nothing hangs on what there is only one of, such as None or ().
+        first = id(one.value) not in known and sys.getrefcount(one.value) < 1 << 28
+        if not first: one.size = 0
         if one.call:
-            wire.names[id(one.value)] = again, (key, *one.call)
+            if first: wire.names[id(one.value)] = again, (key, *one.call)
             one.size += bytes_of(one.call[1:], one.holds)        # as long as it is kept, so is what it can be made from again
-        if isinstance(key, str):
+        if first and isinstance(key, str):
             known[id(one.value)] = one
             inner(one, one.value)
         held += one.size
-        while held > limit() and len(kept) > 1: lose(next(iter(kept)))
+        ease(one)
         return one
+
+
+def most():
+    """How much may be kept now: an eighth of the memory, less if Ashen may not take that much more, but always a little, as
+    what makes no frames cannot tell what it still needs."""
+    global may
+    if monotonic()-may[0] > .1: may = monotonic(), max(limit()//8, min(limit(), held+spare()))
+    return may[1]
+
+
+def ease(new=None):
+    """Let go of the oldest when more is kept than may be. What is new stays, and what something was made from is as new as
+    that: without the ground under a town all of the town would be made again. What somebody has still would free nothing,
+    nor what the next frame would only make again. That goes only when all there is is more than may ever be kept."""
+    global may
+    with shelf:
+        if held <= most(): return
+        over, order, old = held-most()*7//8, {}, []
+        stays = rooted(one for one in kept.values() if one is new or used(one) or one.at >= before and held <= limit())
+        for one in reversed(kept.values()):
+            todo = [one]
+            while todo:
+                if (one := todo.pop()).key in order: continue
+                order[one.key] = one
+                todo += [known[k] for k in one.holds if k in known]
+        for key, one in reversed(order.items()):
+            if over <= 0: break
+            if key in stays: continue
+            old.append(key)
+            over -= one.size
+        lose(*old)
+        if over > 0: may = may[0], held+most()//8                # that is all there is to have for now
+
+
+def rooted(some):
+    """The names of these and of all that they were made from."""
+    out, todo = set(), [*some]
+    while todo:
+        if (one := todo.pop()).key in out: continue
+        out.add(one.key)
+        todo += [known[k] for k in one.holds if k in known]
+    return out
+
+
+def used(one):
+    """Whether somebody else has it too."""
+    return hasattr(one.value, "__dict__") and sys.getrefcount(one.value) > 2
+
+
+def went():
+    """Another frame begins. A film goes on, and most of what is long unasked for is never wanted again, such as the ground
+    as finely as the camera saw it from a place it has left. To keep a gigabyte while five seconds are calculated is worth
+    as much as a second of making it again. What costs more to keep goes, and with it its copy on the chip, unless somebody
+    has it still or it is what something was made from that stays."""
+    global turn, clock, before
+    turn, before, clock = turn+1, clock, process_time()
+    ease()
+    if turn % 16: return
+    with shelf:
+        lose(*kept.keys()-rooted(one for one in kept.values() if (one.size+65536)*(clock-one.at) < 5e9*one.took or used(one)))
+    # A Mac holds on to the last large pieces of memory it was given back. New ones that nobody writes to take their place.
+    if sys.platform == "darwin" and spare() < 0: [np.empty(1 << 22, "u1") for _ in range(100)]
 
 
 def inner(one, thing, way=""):
@@ -434,20 +511,24 @@ def inner(one, thing, way=""):
             inner(one, part, f"{way}/{k!r}")
 
 
-def lose(key):
+def lose(*keys):
+    """Let go of these, and of what was made from them, or they would stay after all."""
     global held
     with shelf:
-        if old := kept.pop(key, None):
-            held -= old.size
-            known.pop(id(old.value), None), wire.names.pop(id(old.value), None)
-            for part in old.parts: within.pop(part, None)
-            for other in [k for k, one in kept.items() if id(old.value) in one.holds]: lose(other)     # or it would stay after all
+        while gone := [kept.pop(key) for key in keys if key in kept]:
+            ids = set()
+            for old in gone:
+                held -= old.size
+                if known.get(k := id(old.value), old) is not old: continue       # it is another one's
+                ids.add(k)
+                known.pop(k, None), wire.names.pop(k, None)
+                for part in old.parts: within.pop(part, None)
+            keys = [key for key, one in kept.items() if not ids.isdisjoint(one.holds)]
 
 
 def fresh():
     """Before somebody begins something new: what was made from a file that has changed since is made again."""
-    for key, one in list(kept.items()):
-        if not fits(one.asked): lose(key)
+    lose(*[key for key, one in list(kept.items()) if not fits(one.asked)])
 
 
 def open_folder():
@@ -484,8 +565,10 @@ def packed():
     if sum(os.fstat(file).st_size for file in trunks) > limit():
         for file in trunks: os.close(file)
         trunks = []                                              # much of it is long gone here. Begin again
-        for one in kept.values(): one.packed = False
-    new = {key: one for key, one in list(kept.items())
+        with shelf:
+            for one in kept.values(): one.packed = False
+    with shelf: mine = [*kept.items()]                           # whoever draws goes on making and letting go
+    new = {key: one for key, one in mine
            if one.sealed and one.took > least and isinstance(key, str) and not one.call and not one.packed}
     if new: trunks.append(wire.pack(new, folder=folder))
     for one in new.values(): one.packed = True

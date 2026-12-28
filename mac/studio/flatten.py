@@ -35,6 +35,29 @@ def visible_ranges(scene):
     return result
 
 
+BESIDE = 25                                  # metres from a wet street in which whoever looks stands in its town
+
+
+def mirror(scene, eye):
+    """How high the one flat mirror lies that a picture from here shows, or None. Whatever is left out of a picture and whatever
+    is drawn in it go by this, in every renderer.
+
+    `mirrors` are the wet streets and canals of the towns, a row for each piece: its middle in XYZ and half its length and half
+    its width in XY. The nearest one below the eye has the picture. Beside other water that is so while the eye is in the town,
+    and from anywhere else the picture belongs to that water. What the other one shows is far off then, where a few metres
+    between them make no difference."""
+    lake, rows = scene.reflection_z, getattr(scene, "mirrors", ())
+    if len(rows):
+        away = np.asarray(eye, float)-rows[:, :3]
+        half = rows[:, 3:].reshape(-1, 2, 2)
+        long = np.linalg.norm(half, axis=2)
+        aside = np.maximum(0, np.abs((half @ away[:, :2, None])[:, :, 0])/long-long)
+        far = np.linalg.norm(aside, axis=1)
+        near = np.flatnonzero((away[:, 2] > 0) & ((far < BESIDE) | (lake is None)))
+        if len(near): return float(rows[near[np.argmin(np.hypot(far, away[:, 2])[near])], 2])
+    return None if lake is None else float(lake)
+
+
 def filled(item):
     """How many corners an item takes up, in all its copies."""
     order = getattr(item.mesh, "corners", None)

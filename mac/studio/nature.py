@@ -5,6 +5,7 @@ import weakref
 import numpy as np
 
 from ashen_core import Mesh
+from .flatten import mirror
 
 
 def _color(value):
@@ -702,7 +703,7 @@ def seen(scene, camera):
                 lamps.append(_glow((bdir[0] * 180., bdir[1] * 180., max(65., bdir[2] * 260.)), "#cfe2ff", 85000. * flash, 8.5, air=.08))
                 scene.lamps = lamps
 
-    if wx and wx["puddles"] > .05 and scene.reflection_z is None:
+    if wx and wx["puddles"] > .05 and mirror(scene, camera.eye) is None:
         # Pools stand level with the floor, so one mirrored view shows what is in all of them. Rays find it in those higher up.
         floor = next((o for o in scene.objects if getattr(o, "floor", False)), None)
         if floor is not None: scene.reflection_z = float(floor.position[2]+(floor.mesh.positions @ floor.transform[2]).max())

@@ -11,7 +11,7 @@ from .crew import several
 from .once import here, name
 
 HERE = str(Path(__file__).parent)
-GROUNDS = ("smoke", "country", "at", "axes", "sea")              # what makes something smoke, a town or land. None of these waits
+GROUNDS = ("smoke", "country", "pavement", "grove", "at", "axes", "sea")              # what makes something smoke, a town or land. None of these waits
 
 
 class Later(Mesh):
