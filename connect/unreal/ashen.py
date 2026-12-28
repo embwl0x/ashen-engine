@@ -176,6 +176,8 @@ def assets(folder, file, doc, data):
     got, colors, bodies = named("AshMesh", ue.StaticMesh), named("AshPaint", ue.MaterialInstanceConstant), named("Ash(?:Soft|Body)", ue.SkeletalMesh); moves = {o.get_editor_property("skeleton"): o for o in came if isinstance(o, ue.AnimSequence)}
     if len(got) != len(firm) or len(bodies) != len(soft) or len(colors) != len(doc.get("materials", ())): raise ValueError(f"Unreal took {len(got)} of {len(firm)} shapes, {len(bodies)} of {len(soft)} bodies and {len(colors)} of {len(doc.get('materials', ()))} materials")
     for m in got.values(): m.set_editor_property("allow_cpu_access", True)
+    for m in came:                                                # many parts share a picture, and small ones of it would mix them
+        if isinstance(m, ue.Texture2D): m.set_editor_property("never_stream", True)
     cube = air.get_objects()[0] if air and air.get_objects() else None; power = 2**doc["scenes"][0].get("extras", {}).get("exposure", 0)
     return got, [colors[i] for i in range(len(colors))], {i: (m, moves.get(m.get_editor_property("skeleton"))) for i, m in bodies.items()}, cube and (cube, power, heaven(tools, path, cube, power))
 
@@ -286,7 +288,7 @@ class World:
             keep = ue.AttachmentRule.KEEP_RELATIVE; a.attach_to_actor(parent, "None", keep, keep, keep, False)
         if i in self.bodies:
             c = a.skeletal_mesh_component; body, clip = self.bodies[i]; c.set_skinned_asset_and_update(body)
-            if clip: c.set_update_animation_in_editor(True); c.override_animation_data(clip, False, False, 0., 1.); self.bent.append(c)
+            if clip: c.set_update_animation_in_editor(True); self.bent.append((c, clip)); self.bend(0.)
         elif "mesh" in row: a.static_mesh_component.set_static_mesh(self.meshes[row["mesh"]])
         if "camera" in row:
             c = lens(a); c.set_aspect_ratio(eye["aspectRatio"]); q_ = c.get_editor_property("post_process_settings")
@@ -402,6 +404,11 @@ class World:
                 self.tracks.append((a, w, rows(s["input"]), rows(s["output"])))
         self.at = 0.; self.animated = {}; self.rest = {(a, w): v for a, w, *_ in self.tracks if (v := (where(a, self.up[a]) if a in self.up else painted(a)).get(w))}
 
+    def bend(self, at):
+        """The editor moves no clip while its views stand still. One that begins shows its first moment at once."""
+        for c, clip in self.bent:
+            if alive(c): c.set_animation_mode(ue.AnimationMode.ANIMATION_BLUEPRINT); c.override_animation_data(clip, False, True, at, 0.)
+
     def seek(self, at):
         if at == self.at: return
         self.at = at; keys = {**self.keys, **{m: k for k, m in self.paints.items()}}
@@ -418,7 +425,7 @@ class World:
             if key: self.animated.setdefault(key, {})[w] = v[:3] if w == "color" else v
             if a in self.up: place(a, {w: v}, self.up[a])
             else: paint(a, {w: v})
-        for c in self.bent: c.set_position(at, False)
+        self.bend(at)
         self.was = self.values(); self.parts = self.inner()
 
 
