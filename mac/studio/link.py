@@ -36,7 +36,9 @@ LINKS = TAKES/"links"
 ENDS = (".glb", ".usdz", ".usdc", ".usda", ".usd")          # what a side may write a whole world as
 OURS = "ashen"
 SIDES = {"Blender": (ROOT/"connect"/"blender"/"ashen.py", "In Blender install the add-on {side} (Edit > Preferences > Add-ons > Install from Disk), open the sidebar of the 3D view with N, choose Ashen and link this folder"),
-         "Godot": (ROOT/"connect"/"godot"/"ashen.gd", "In Godot copy {side} into the project, put it on an empty Node3D, set Folder to this folder")}
+         "Godot": (ROOT/"connect"/"godot"/"ashen.gd", "In Godot copy {side} into the project, put it on an empty Node3D, set Folder to this folder"),
+         "Unity": (ROOT/"connect"/"unity"/"Ashen.cs", "In Unity install com.unity.cloud.gltfast, copy {side} into Assets, put it on an empty GameObject and set Folder to this folder"),
+         "Unreal": (ROOT/"connect"/"unreal"/"ashen.py", "In Unreal Editor 5 enable Python Editor Script, Interchange, glTF Exporter and Procedural Mesh Component, copy {side} into Content/Python and run import ashen; link = ashen.link(r\"PATH\") in Python with this folder for PATH")}
 
 
 PLACED = {"objects": ("position", "rotation", "scale"), "lamps": ("position", "aim", "power", "color"), "materials": ("color", "roughness", "metallic"), "views": ("eye", "target", "fov", "roll"), "camera": ("eye", "target", "fov", "roll")}      # what an edit can say
