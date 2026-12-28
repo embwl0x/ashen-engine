@@ -213,6 +213,7 @@ The [traveler](examples/sculptures/traveler/sculpture.json) shows clothes built 
 | `swell`, `crease` | Raise or press in the surface under a shape by so many centimetres |
 | `rough` | Texture so many centimetres deep. `grain` is its size and `kind` is `smooth`, `fine`, `folds` or `plates` for scales and cobbles. |
 | `paint` | Color what lies under a shape |
+| `hollow` | Leave only a wall of so many centimetres of what is there so far. `color` is for the inside. Cut an opening after it. |
 | `open`, `hold` | For cloth. Where a garment ends and where it is fixed. |
 
 `add`, `cut` and `keep` name their shape, as in `{"add": "ball", ...}`. `swell`, `crease` and `rough` take a depth and `paint` a color, with the shape beside it in `shape`.
@@ -223,6 +224,8 @@ The [traveler](examples/sculptures/traveler/sculpture.json) shows clothes built 
 | `limb` | `path` of `[x, y, z, radius]` points. A fifth number sets strength. Use `"round":false` for straight segments. Arms, tails, horns, cables, handles. |
 | `loft` | `rows` of `[z, half width, front y, back y]` at two or more heights. Add centre X and squareness as fifth and sixth numbers. Torsos, bottles, hulls. |
 | `plate` | `outline` and `thick`. Ears, blades, signs. |
+| `turned` | `outline` of `[out from the middle, z]` places, spun round the upright line through `at`. `round` eases its corners and `smooth` makes one flowing curve. With `thick` the outline is an open line. Vases, wheels, columns, bolts. |
+| `rail` | `outline` of `[across, up]` places drawn along a `path`, with clean corners. `closed` joins the ends, `curve` rounds the way, `up` says which way is up, and `round` and `thick` work as in `turned`. Frames, mouldings, gutters, trims. |
 | `web` | `paths` of two or more lines with a skin stretched between them, `thick`, `sag`. Wings, fins, sails, leaves. |
 | `plane` | `at` and the direction `away`. Flat cuts. |
 | `wrap` | `of` another part and `out`, how far from it. Armor, bark, a fitted layer. |
@@ -230,6 +233,8 @@ The [traveler](examples/sculptures/traveler/sculpture.json) shows clothes built 
 | Option | Effect |
 | --- | --- |
 | `soft` | How far the stroke blends into what is there. A larger number gives flesh, 0 gives a hard edge. |
+| `edge` | What the line where a stroke meets the rest looks like, `soft` centimetres wide: `bevel`, `round`, a sunk `seam` or a raised `bead`. For `add`, `cut` and `keep`. |
+| `repeat` | `{"count": 8, "turn": 45}`. Each copy stands to the last as the second to the first, by `step`, `turn` round `about` and `scale`. A step makes a row, a turn a ring, both a spiral stair. `along` spreads them over a path, and `curve` rounds it. |
 | `mirror` | Repeats it on the other side. With `keep` both sides stay. |
 | `on` | `front`, `back`, `left`, `right`, `top` or `bottom`. For a ball, limb or plate, points become `[across, up]` read off that view and land on the surface. |
 | `width`, `strength` | How far it fades and how strongly it acts |
@@ -237,7 +242,18 @@ The [traveler](examples/sculptures/traveler/sculpture.json) shows clothes built 
 
 In the [cup](#start-with-anything-else), add `"color":"#f1ba54"` inside `handle` to colour that stroke alone. To change just that color send `--set '{"cup":{"handle":{"color":"#f1ba54"}}}'`.
 
-Move several strokes together with `{"strokes": [...], "at": [...], "turn": [...], "scale": 1, "mirror": true}`.
+Move several strokes together with `{"strokes": [...], "at": [...], "turn": [...], "scale": 1, "mirror": true}`. A group takes `repeat` too.
+
+Hard things need few strokes. This wheel is five, with eight windows, six bolts and every edge eased:
+
+```bash
+./run.sh agent sculpt wheel --set '{"wheel": {"look": "metal", "color": "#9aa3ad",
+  "rim": {"add": "turned", "thick": 0.5, "outline": [[20, -4], [18.5, -3], [18.5, 3], [20, 4]]},
+  "disc": {"add": "turned", "outline": [[0, -1], [18.5, -1], [18.5, 1], [0, 1]], "soft": 0.6, "edge": "round"},
+  "windows": {"cut": "plate", "outline": [[9, -1.8], [15, -3], [15, 3], [9, 1.8]], "smooth": false, "thick": 12, "soft": 0.4, "edge": "bevel", "repeat": {"count": 8, "turn": 45}},
+  "hub": {"add": "turned", "outline": [[0, -2], [6, -2], [6, 2.5], [5, 3.4], [0, 3.4]], "round": 0.2, "soft": 0.5, "edge": "bead"},
+  "bolts": {"add": "turned", "outline": [[0, 3], [0.8, 3], [0.8, 4], [0, 4]], "at": [4, 0, 0], "round": 0.1, "repeat": {"count": 6, "turn": 60}}}}'
+```
 
 ### What a part can be
 
