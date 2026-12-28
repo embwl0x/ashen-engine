@@ -68,7 +68,8 @@ Show the preview, folder, GPU and limits relevant to the request. If the user as
 Keep using the same folder. When the reply includes `update`, offer the release. Use **Update** in the app for both app and engine. Confirm the folder if the app asks. For an engine alone run `./run.sh update`. Keep a separate copy for work that must render as before. Redrawing an old scene uses the installed renderer.
 
 - Packages keep takes and revisions. Local edits to unchanged files stay. Check the reported path under `kept/` for displaced edits and packages. After an interrupted exchange, run the launcher again.
-- For Git, inspect `git status -sb` and `git remote -v` first. The updater requires this repository and a clean fast-forward. Preserve local work if it declines.
+- For Git, inspect `git status -sb` and `git remote -v` first. The updater needs a branch from this repository with no edits to tracked files. It only moves forward to the release. Preserve local work if it declines.
+- A source ZIP has no Git checkout or package version. Download a fresh copy to update it.
 - Restart any [MCP client](STUDIO.md#connecting-an-mcp-client). For a separate install, bring the take’s scene or script and its assets. Revision IDs belong to their installation.
 
-The app looks for a new version when it opens and once a day. Turn that off with `./run.sh update off` and on with `./run.sh update on`. The app has **Check by Itself** and **Update Without Asking** in the Ashen menu.
+The downloaded app checks for a new version when it opens and once a day. The command line can check once a day too. Turn that off with `./run.sh update off` and on with `./run.sh update on`. The app has **Check by Itself** and **Update Without Asking** in the Ashen menu.

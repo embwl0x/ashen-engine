@@ -91,7 +91,7 @@ Start with [Metropolis](examples/metropolis.json) at street level. For a town, a
 
 ## Import a model
 
-Use [the model workflow](MODELS.md) with a local GLB, glTF, FBX, OBJ, STL or PLY file. Keep its textures beside it.
+Use [the model workflow](MODELS.md) with a local GLB, glTF, FBX, OBJ, STL, PLY or USD file. Keep its textures beside it. For a single GLB model leave out `--kind`.
 
 ```sh
 ./run.sh agent bring robot.glb
@@ -99,7 +99,9 @@ Use [the model workflow](MODELS.md) with a local GLB, glTF, FBX, OBJ, STL or PLY
 
 Check `models` in capabilities. Open `look`, resolve `missing` textures with `change` and check `notes`. When ready, use the revision in `scene` for a preview with `--quality film`. Use the returned model name in JSON or `s.model`. To correct a model's scale, run `./run.sh agent bring robot --height 1.8` with its name and height in metres. Use the local CLI to read files and change import settings. Use saved model names in scenes over MCP or `agent call`.
 
-OpenGL draws base colour, roughness, metallic, occlusion, normal and glow maps. glTF maps can have separate UV sets (0–7), transforms, wrapping and filters. [Mesh instances](MODELS.md) share geometry and follow animated nodes. Check `notes` for unsupported attributes. Skinning and shape changes run on the CPU before upload. Large animated meshes can be expensive, especially with many subframes. Each pose expands to triangles and shares the eight-million-triangle limit with the rest of the scene.
+OpenGL draws base colour, roughness, metallic, occlusion, normal and glow maps. glTF maps can have separate UV sets (0–7), transforms, wrapping and filters. [Mesh instances](MODELS.md) share geometry and follow animated nodes. Check `notes` for unsupported attributes. Skinning and shape changes run on the CPU before upload. Large animated meshes can be expensive, especially with many subframes. Each pose counts against the [geometry budget](#what-differs-from-the-mac).
+
+For a whole scene follow `world` if offered or run `./run.sh agent bring FILE --kind scene`. [Connect](CONNECT.md) also takes scenes out and keeps edits in step. On Linux, bricks, bark and windows drawn by the shader leave in plain colours.
 
 ## Films and titles
 
@@ -170,7 +172,7 @@ Metal, eyes, skin and polished leather look flat under an even sky, because ther
 ]}
 ```
 
-`toward` is the direction from the scene to the middle of the panel and `size` its width and height in degrees. `[360, 180]` goes all the way round and `[180, 180]` covers one half, such as the ground. A later panel covers those before it. Panels light nothing and never show in the picture, so keep the lamps and put a panel where each soft box would stand. A small bright one makes the spark in an eye and a large dim one a soft sheen on steel. With panels, metal also mirrors them from below instead of taking the bottom of the picture for the ground. They count as far away and do not move with the camera. Without panels every picture stays as it was. A Mac ignores them.
+Use up to 16 panels. `turn` rotates one in degrees. `toward` is the direction from the scene to the middle of the panel and `size` its width and height in degrees. `[360, 180]` goes all the way round and `[180, 180]` covers one half, such as the ground. A later panel covers those before it. Panels light nothing and never show in the picture, so keep the lamps and put a panel where each soft box would stand. A small bright one makes the spark in an eye and a large dim one a soft sheen on steel. With panels, metal also mirrors them from below instead of taking the bottom of the picture for the ground. They count as far away and do not move with the camera. Without panels every picture stays as it was. A Mac ignores them.
 
 With raster lighting, `--samples` requests 1, 2 or 4 spatial samples per pixel. The default is 1 for draft or at least 12 subframes, otherwise 4. The driver can round up, for example from 2 to 4 on Mesa llvmpipe. Check `device.samples` in the receipt for the actual count. High and Reflections use one depth and normal per pixel. Increase `--subframes` to smooth edges in those modes.
 
@@ -182,10 +184,10 @@ Only the full repository has the artwork. Use `./run.sh photo` for the arch or `
 
 - Studio accepts `standard`, `film` and `high`, with native SDR output. For traced light, MetalFX or HDR use a compatible Mac. OpenGL estimates reflections and bounce from visible surfaces. Glass inside glass is approximate.
 - Set sun power to zero or its colour to black to remove the disk and halo from the sky and reflections. The disk takes the colour of its light. It fades below a power of one and keeps its brightness above that, while direct light grows stronger.
-- Lamp shadows come from shadow maps instead of rays. A spotlight takes one map and any other lamp six, and 48 fit at a time. When a scene needs more, the lamps take turns, several times in each frame, so use `--subframes 24` or more for many bulbs. With the built-in shader, above-average lights can use spare maps to stay on every turn. Changing the active set during an exposure can still affect lights that take turns. The weakest lamps that get no turn cast no shadow. Spread a spotlight up to 120 degrees to keep it at one map. Sunlight takes the colour of glass. Lamps shine through clear glass without taking its colour.
-- OpenGL expands copies and model poses into triangles. The packed scene limit is eight million. Reduce cover, visible copies or model detail if a landscape exceeds it. Sculptures can lose detail even with `--geometry original`.
-- Hair and brow shadows use maps. Backlit ears glow less. In High, skin and eyes reflect sky and ground without nearby objects.
-- The MCP server identifies as `ashen-opengl`. The tool list omits `bring`. Use the local launcher for imports and setting changes.
+- Lamp shadows come from shadow maps instead of rays. A spotlight up to 120° takes one map. Wider spots, other lamps and the area light each take six. There is room for 48 maps. With eight or more subframes, lamps can take turns in groups, one group per four subframes. Try `--subframes 24` for many bulbs. With the built-in shader, above-average lights can use spare maps to stay on every turn. Changing the active set during an exposure can still affect lights that take turns. The weakest lamps that get no turn cast no shadow. Sunlight takes the colour of glass. Lamps shine through clear glass without taking its colour.
+- OpenGL expands copies and model poses into triangles. The packed scene fits 24 million rows, normally eight million triangles. Sculpture triangles can share a row where their corners meet. Reduce cover, visible copies or model detail if a landscape exceeds it. Sculptures can lose detail even with `--geometry original`.
+- Hair and brow shadows use maps. Backlit ears glow less. In High, skin and eyes reflect sky and ground. Use `--lifelike` for nearby objects in sculpted eyes.
+- The MCP server identifies as `ashen-opengl`. Use `ashen_bring` with a saved model name. Import model files and change their settings with the local launcher.
 
 ## Who made it
 

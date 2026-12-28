@@ -11,7 +11,7 @@ Start with the user's area and the shot beside it. For a JSON example use `./run
 - [ ] [Harbour](examples/harbour.py) and [Guild Lane](examples/guild.py) · Rise to 1 km. Detail changes in steps, roof groups repeat and fields look empty. Night exceeded 45 ms/frame at 1080p60 and some stills took over two seconds. Mac OpenGL warned on a ford.
 - [ ] [Reclaimed](examples/reclaimed.py) · Check crowd spacing as the street empties and ivy at upper windows. The wood in OpenGL remains unchecked.
 - [ ] [Aurora Drive](examples/aurora-drive.json) · Cross traffic can meet a car at a junction despite its reserved lane. In [Metropolis](examples/metropolis.json) check timed gaps, traffic and simplified room lights in traced reflections. The earlier trace omitted cars.
-- [ ] Native Linux coverage is missing for the arcade, hillside, harbour and guild comparisons. Run the specific view before relying on Mac OpenGL evidence.
+- [ ] Linux CI requests hillside, harbour and guild at 1 s. The full comparisons for those scenes and the arcade still need native Linux checks.
 
 ### Light, sky and surfaces
 
@@ -28,7 +28,7 @@ Start with the user's area and the shot beside it. For a JSON example use `./run
 
 - [ ] [Brook](examples/brook.py), [falls](examples/ledge.py) and [shore](examples/shore.py) · Surveys have one top and one underside. Watch for repeated flares, thin crowns and bright bank seams. Selecting copies on the CPU costs time. The six-second walk and four-second boat took 174.665 and 128.245 s at 60 fps Film. Mac OpenGL warned on wood textures.
 - [ ] [Farmland](examples/farmland.py) and [Leaf fall](examples/leaf-fall.json) · Compare 30 cm to 2 km. Distant pieces share one grain size per layer. Fields and gravel lose contrast, hedges thin, crowns shimmer and fast leaves separate into samples. Planting and visibility cost time per site. Mac OpenGL fell back to software compilation on procedural ground.
-- [ ] Large wood or town on Linux · Copies expand into triangles. Watch the [Linux geometry budget](LINUX.md#what-differs-from-the-mac) as the view widens.
+- [ ] Large wood or town on Linux · Copies expand into triangles. Watch the [Linux geometry budget](https://github.com/embwl0x/ashen-engine/blob/main/LINUX.md#what-differs-from-the-mac) as the view widens.
 
 ### Bodies, faces and motion
 
@@ -37,9 +37,9 @@ Start with the user's area and the shot beside it. For a JSON example use `./run
 - [ ] [Pavement](examples/pavement.json) and [Tailor](examples/tailor.json) · Approach from 30 m to 40 cm. Hair glitters and loses strands, neck seams show, shoulders puff, back hems break and grips can miss. Walkers omit custom sculpting strokes. The full comparison lacks native Linux evidence.
 - [ ] [Interval](examples/interval.py) and [Paces](examples/paces.py) · Check full heel roll, toe-off, flight and hand clearance through each contact. A ladder needs rung centres, a bicycle needs hand and foot targets and partners can intersect.
 - [ ] Clothed Interval and two people lifting a sofa · Recheck knees, resting hands, hidden grips and partner clearance. Hip and trunk moments and body masses are estimates. Finger contact is approximate. Check loose clothing against the body in [Arrival](examples/arrival.json).
-- [ ] [Windwalk](examples/windwalk.json) and [Standard](examples/standard.py) · Extreme poses can break clearance. Strands intersect, flying hems can end in points and cloth passes through itself unless it is made with `apart`, which is unverified on a Mac. Keep collision capsules in row order. Cross-platform simulation parity is unverified.
+- [ ] [Windwalk](examples/windwalk.json) and [Standard](examples/standard.py) · Extreme poses can break clearance. Strands intersect, flying hems can end in points and cloth can pass through itself. For a [sheet](STUDIO.md#swarms-and-cloth) with `apart`, start without crossings and check `left` after each step. Keep collision capsules in row order. Cross-platform simulation parity is unverified.
 - [ ] [Keyfall](examples/keyfall.json), [Beacon](examples/beacon.json) and [Shallows](examples/shallows.json) · The key keeps its orientation on a flat box. Fragments can intersect in flight and at rest. Water and smoke approximate motion.
-- [ ] Linux sculpture close-up · Compare a brow, backlit ear and fur in High. Shadows soften, less light comes through the ear and fewer tufts show. The eye and skin reflections omit nearby objects.
+- [ ] Linux sculpture close-up · Compare a brow, backlit ear and fur in High. Shadows soften, less light comes through the ear and fewer tufts show. Without `--lifelike`, the eye and skin reflections omit nearby objects.
 
 ### Pictures, models and export
 
@@ -47,7 +47,7 @@ Start with the user's area and the shot beside it. For a JSON example use `./run
 - [ ] [Fox](PICTURES.md) · Hidden sides have plain colour. An arm across the chest can pull the clothing behind it. In a [place](PICTURES.md#a-whole-picture-as-a-place), wide orbits can tear towers behind foreground objects. Hidden surfaces are inferred. Linux needs manual outlines. Figure reconstruction needs a Mac.
 - [ ] Rigged [model](MODELS.md) · Check axes, units and CPU skinning on large rigs. Pre-2011 FBX checks used converted copies. Dual quaternion skins use linear blending. Re-export glTF without Draco, meshopt or KTX2. Expand skinned instances and check omitted custom attributes.
 - [ ] Painted glTF panel · Mac maps share UVs and transforms and repeat. Linux accepts UV sets 0–7. Check the edges of independently transformed signs. A moving sign differed at one pixel. Different resolutions cost separate storage. Map reuse needs the same read-only image and colour space. Writable video frames stay with one material.
-- [ ] [Export](MODELS.md#open-it-somewhere-else) a walking sculpture and a street with signs · Read the export notes. Hair looked duller in earlier external views. The recorded checks do not establish playback in Blender, Unity, Unreal or on iPhone.
+- [ ] [Export](MODELS.md#open-it-somewhere-else) a walking sculpture and a street with signs · Read `left_behind`. Check distant walkers for sliding feet and Linux exports for plain walls and windows. Hair looked duller in earlier external views. [Connect](CONNECT.md#kinds-of-files) records scene round trips through Blender and Godot. Check animation playback separately in Blender, Unity, Unreal and on iPhone.
 
 ### Camera, review and speed
 
@@ -66,9 +66,9 @@ Start with the user's area and the shot beside it. For a JSON example use `./run
 - [ ] Seven bright bars on a glossy floor · Screen rays miss hidden surfaces, narrow gaps, shallow relief and distant contributors. Occlusion, bounce and reflection reach stop at 1.6, 8 and 80 m. Planar reflections use a gradient for some metal and glass paths instead of a second refraction.
 - [ ] Translate the floor, glass, sun and lamp thousands of metres · Large coordinates still lose precision in custom shaders, shadows, world materials and air. Close sun maps snap to the grid. Check thin cutouts and sun shafts. A camera move can force new maps.
 - [ ] Low bulb over a plate · The 1–20 mm near plane can clip small objects. Flat-face correction misses detail below a texel. Alternating shadow exclusions can need over 48 draws per map. Soft shadows and geometry budgets constrain reuse.
-- [ ] Nine competing bulbs · Only 48 lamp maps fit per turn. Rotating lights can pulse when the set changes. Weak lamps can miss a turn. Atlases keep their largest allocation and growth waits on the GPU. Check noise around moving tubes and spot shadows. Inside a spot bulb the beam disappears. Perspective affects dust.
+- [ ] Nine competing bulbs · Only 48 lamp maps fit per turn, including six for an area light. Rotating lights can pulse when the set changes. Weak lamps can miss a turn. Atlases keep their largest allocation and growth waits on the GPU. Check noise around moving tubes and spot shadows. Inside a spot bulb the beam disappears. Perspective affects dust.
 - [ ] Sky to glass at 4K · Once allocated, textures can stay resident. Clouds, custom skies and replacement shaders can bypass reuse. Dry runs give requested raster samples, which can differ from the allocation.
-- [ ] [Warp](gpu/README.md) with moving boxes · Frozen meshes still cost the first build. Writable or moving geometry rebuilds. Animated material rows upload each frame. Check the actual backend before using OpenGL evidence for CUDA.
+- [ ] [Warp](https://github.com/embwl0x/ashen-engine/blob/main/gpu/README.md) with moving boxes · Frozen meshes still cost the first build. Writable or moving geometry rebuilds. Animated material rows upload each frame. Check the actual backend before using OpenGL evidence for CUDA.
 - [ ] [Titles](examples/titles.py) · Font fallback inside cursive words can break joins. Direction is per line. Wrap explicitly. Compare substitutions and reading order on the target system.
 - [ ] Join variable-rate [Glass](examples/glass.json) clips · Match average rates. Different clocks need rounding and temporary copies. Delayed video can add a pass. Missing timestamps cannot be recovered. Reorder checks allow up to one second. Two MKV joins showed up to 125.33 ms error in framecrc despite demuxed times within 0.34 ms.
 - [ ] Long Glass loop · Indexing still scans packets. Packet checks cannot prove every frame decodes or detect substitutions. A stalled encoder has no timeout. Check decoded peaks on a full-scale drum hit. An earlier Mac encode came back 1 dB over. Listen to eSpeak NG [dialogue](examples/dialogue.json) as well as checking levels. Earlier checks did not compare voices by ear.
@@ -102,7 +102,7 @@ These are earlier comparisons, at the settings and on the machines used then. Th
 - [x] Mug and carrier each held 37 full samples. Interval and the sofa lift held 47 and 200 wrist contacts with maximum fingertip gaps of 0.77 and 0.73 mm.
 - [x] Windwalk carried 13 kg over uneven ground. Coat lag fell from 21.5° to zero through the turn. Reviewed moving curls, waves, a ponytail and a long coat.
 - [x] Compared twelve faces, three viewing angles, six ages, expressions and backlighting. Nine fitted marks missed by 0.07 cm on average. Reviewed all 480 frames of Reply and listened to 72 frames of Dialogue.
-- [x] Standard folded and settled after the gust at 2.2 s. Shallows showed spray and bending reeds. The first key impact decoded within 0.1 ms of plan. Beacon broke with 12 impacts on Mac OpenGL.
+- [x] Standard folded and settled after the gust at 2.2 s. A separate Mac check covered folds with `apart`. Shallows showed spray and bending reeds. The first key impact decoded within 0.1 ms of plan. Beacon broke with 12 impacts on Mac OpenGL.
 - [x] Compared multi-view outlines, facial marks, carried objects, close texture, raised arms and coats through turns and wind. Across 46 views mean outline error fell from 0.87 to 0.76 cm and face marks from 0.24 to 0.21 cm.
 - [x] Single-picture figures matched their outlines by 96%. Reviewed six reconstructed places. Compared FBX axes and units, rigged glTF and OBJ, STL and PLY imports.
 - [x] Reopened exported GLBs including a mid-walk pose. Checked ranges, alignment, weights and joints. USDZ samples passed `usdchecker --arkit`.
