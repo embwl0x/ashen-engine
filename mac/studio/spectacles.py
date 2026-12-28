@@ -193,7 +193,7 @@ def hull(s, x):
 
 
 def drawn(g, view, q, name):
-    """Where a picture shows its glasses: the frame to be painted over, the glass, through which it tells little of the face from the side, and the end behind an ear."""
+    """Where a picture shows its glasses: the frame to be painted over, the glass, through which it tells little of the face from the side, and the arm from where it lies on hair to its end behind an ear."""
     from PIL import Image, ImageDraw
     big = np.exp(view.v[3]); how = g.held.get(name, np.zeros(6)); hole, glass, hook = (Image.new("L", (q.wide, q.tall)) for _ in range(3)); D, G, H = (ImageDraw.Draw(a) for a in (hole, glass, hook)); side = view.turn[1][0]; flat = abs(np.degrees(np.arctan2(*view.turn[1][:2]))); k = g.k; px = lambda p, f: [tuple(u) for u in q.on(view(g.hold(p*[f, 1, 1], how)))]
     bar = lambda p, high, f, extra: D.polygon(px(p+np.c_[0*high, 0*high, high+extra], f)+px(p-np.c_[0*high, 0*high, high+extra], f)[::-1], fill=255)
@@ -202,7 +202,7 @@ def drawn(g, view, q, name):
         if not near and flat > 75: continue
         outer, inner = g.ring(g.outer+.12*k), g.ring(g.inner-.1*k); back = np.array([0, .4*k*(flat > 25), 0]); n = STEPS
         for i in range(n): j = (i+1) % n; D.polygon(px(np.array([inner[i], inner[j], outer[j]+back, outer[i]+back]), f), fill=255); D.polygon(px(np.array([inner[i]+back, inner[j]+back, outer[j], outer[i]]), f), fill=255)
-        if near: G.polygon(px(outer, f), fill=255); some = g.path[f][:48]; bar(some, g.tall[:48], f, (.12 if flat < 60 else .3)*k); H.line(px(g.path[f][46:], f), fill=255, width=max(1, int(1.5*k*big)), joint="curve")
+        if near: G.polygon(px(outer, f), fill=255); some = g.path[f][:48]; bar(some, g.tall[:48], f, (.12 if flat < 60 else .3)*k); flat > 40 and H.line(px(some[24:], f), fill=255, width=max(1, int((2*g.tall[24:48].max()+.3*k)*big))); H.line(px(g.path[f][46:], f), fill=255, width=max(1, int(1.5*k*big)), joint="curve")
         x = np.linspace(-.1, 1, 5)[:, None]; a, b = g.ring(g.outer)[np.argmin(np.abs(g.ring(g.outer)[:, 2]-g.bar[0][2])+9*(np.cos(T) < 0))], g.bar[0]+[g.out+.12*k, 0, 0]; bar(a+(b-a)*x, np.full(5, 1.2*g.high), f, .12*k)
     if flat < 80: x = np.linspace(-1, 1, 9)[:, None]; e = np.abs(g.ring(g.outer)[:, 0]).min()+.1*k; bar(np.c_[e*x, 0*x+g.ring(g.outer)[np.argmin(g.ring(g.outer)[:, 0]), 1], g.bridge[0]+.1*k*(1-x*x)], np.full(9, g.bridge[1]), 1, .13*k)
     return np.asarray(hole) > 0, np.asarray(glass) > 0, np.asarray(hook) > 0

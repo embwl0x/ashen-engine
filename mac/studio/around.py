@@ -26,7 +26,7 @@ from . import collar, drape, eyes, hairdo, kit, knobs, lugs, muscles, skull, spe
 from .bones import Bent, Binding, Limb, Skeleton, outer, told
 from .crew import each, hands
 from .match import View, seat
-from .place import fill, native, notice
+from .place import fill, native, notice, strands_through
 from .schema import Problem
 from .sculpt import Figure
 from .threads import batches, together
@@ -1759,7 +1759,7 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
             if got is not None:
                 got = got if bend is None else (bend(got[0]), *got[1:]); some = [k for k in views if k in close and hairdo.whole(close[k])]; leaves = lugs.made(dict(zip(some, together(lambda k: hairdo.laid(close[k]), some))), {k: views[k] for k in some}, *got[:4], tell); head = *got[:3], got[4]["lugs"]
                 if leaves is not None: head = leaves[1], leaves[2], *head[2:]
-                lugs.painted_out(pictures, views, [] if leaves is None else leaves[0], fill)      # an ear of its own stands before a head without one
+                lugs.painted_out(pictures, views, [] if leaves is None else leaves[0], fill, strands_through)      # an ear of its own stands before a head without one
             else: head = skull.bare(found["face"], shape); far = skull.listening(head, pictures, views); head = skull.bare(found["face"], shape, far)
             skull.under(field, head, skull.covered(head, found["face"], close, views), found["face"], shape, close, views, None if leaves is None else np.concatenate([v for v, *_ in leaves[0]]))
             field.trim(pictures, views, found["face"][:, 2].min(), .12)      # hair that hangs on a jaw makes it no wider

@@ -16,7 +16,7 @@ from scipy.ndimage import binary_erosion, distance_transform_edt, gaussian_filte
 from scipy.spatial import cKDTree
 
 from . import lean, touch
-from .around import REACH, STEPS, brim, notice
+from .around import REACH, STEPS, brim, notice, smooth
 from .match import View
 from .schema import Problem
 from .shared import font, whole
@@ -164,7 +164,7 @@ class Laid:
         """How strong the light along the outline is at every spot, put right by what is seen. A pale boot shines far more along its edge than the dark cloth over it. In steps of 32 for twice as much, or None where nothing glows."""
         made = self.figure
         if not made.coat.rings[1]: return None
-        own = made.rest.worn.seen["own"][:, 0]; own[:, 3] = 0; k = np.float32(170/self.figure.height); p, n = made.rest.positions*k, made.rest.normals; even = made.coat.even; most = even[-3*STEPS:-3*STEPS+3, 3].astype("f4"); names = [a for a in self.names if not a.startswith("over-")]; light = lambda c: np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4).astype("f4"); bare = lambda c: -most*np.log(1-np.minimum(c/most, .97))
+        own = made.rest.worn.seen["own"][:, 0]; ears = (own[:, 0] == -127) & (own[:, 3] == 4); own[:, 3] = 0; k = np.float32(170/self.figure.height); p, n = made.rest.positions*k, made.rest.normals; even = made.coat.even; most = even[-3*STEPS:-3*STEPS+3, 3].astype("f4"); names = [a for a in self.names if not a.startswith("over-")]; light = lambda c: np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4).astype("f4"); bare = lambda c: -most*np.log(1-np.minimum(c/most, .97))
         dark = even.copy(); dark[-3*STEPS:, :3] = 0; made.coat.even = dark; plain = self.drawn(names); made.coat.even = even; much = np.zeros(len(p), "f4")
         some = np.arange(0, len(p), 6); far, at = cKDTree(np.c_[p[some], 1.5*n[some]]).query(np.c_[p, 1.5*n], 4, workers=hands())
         parts = self.hanging()
@@ -176,6 +176,7 @@ class Laid:
             for i, a, b in together(told, names): up[i] += a; down[i] += b
             a, b = up[some], down[some]; tree_ = cKDTree(np.c_[p[some], 1.5*n[some]]); d, j = tree_.query(np.c_[p[some], 1.5*n[some]], 48, workers=hands()); w = np.exp(-(d/1.2)**2)
             step = np.log2(((a[j]*w).sum(1)+.02)/((b[j]*w).sum(1)+.02)); w = np.exp(-(far/.6)**2)+1e-6; much = np.clip(much+self.evenly(parts, np.minimum(up, down)+1e-6, (step[at]*w).sum(1)/w.sum(1)), -2, 1.25); own[:, 3] = np.round(32*much)
+        if ears.any(): i = np.flatnonzero(own[:, 0] != -127); near = 1-smooth(1.5, 3, cKDTree(p[ears]).query(p[i], distance_upper_bound=4)[0].clip(0, 9)); own[i, 3] = np.round(own[i, 3]*(1-near)+np.minimum(own[i, 3], -16)*near)      # an ear hides the hair round it, so what is learned there is not the hair's, and a fold above an ear would shine out
         return own[:, 3].copy()
 
     def hanging(self):
