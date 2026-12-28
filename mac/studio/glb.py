@@ -101,6 +101,7 @@ class Stage:
         self.nodes, self.meshes, self.skins, self.looks, self.clips, self.sounds, self.taken = [], [], [], [], [], [], {}
         self.sky = None                                      # linear light all round as rows from the top, the front in the middle, without the sun
         self.cuts = []                                       # (second, node of the camera that takes over)
+        self.exposure = 0.                                   # how many stops the eye opens for it
 
     def add(self, name, up=-1, **q):
         """One more node, under a name nothing else has."""
@@ -338,7 +339,8 @@ def write(stage, path, author="Ashen Engine", light=WATT):
                                       "emitters": [{"name": q.name, "type": "positional" if any(n.sound == k for n in stage.nodes) else "global", "sources": [k]} for k, q in enumerate(stage.sounds)]}
         if away := [k for k in range(len(stage.sounds)) if not any(n.sound == k for n in stage.nodes)]: doc["scenes"][0]["extensions"] = {"KHR_audio_emitter": {"emitters": away}}
         used.add("KHR_audio_emitter")
-    if stage.cuts: doc["scenes"][0]["extras"] = {"cuts": [{"at": float(t), "camera": stage.nodes[k].name} for t, k in stage.cuts]}
+    told = {**({"cuts": [{"at": float(t), "camera": stage.nodes[k].name} for t, k in stage.cuts]} if stage.cuts else {}), **({"exposure": float(stage.exposure)} if stage.exposure else {})}
+    if told: doc["scenes"][0]["extras"] = told
     if whole: doc["extensions"] = whole
     if used: doc["extensionsUsed"] = sorted(used)
     doc["accessors"], doc["bufferViews"], doc["buffers"] = out.accessors, out.views, [{"byteLength": out.size}]

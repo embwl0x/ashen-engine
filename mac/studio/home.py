@@ -125,7 +125,7 @@ class Back:
     """A stage beside the scene it came from, or beside an empty one."""
 
     def __init__(self, stage, name, quick=False):
-        self.quick = quick; self.stage, self.name, self.changed, self.notes, self.models, self.fresh = stage, name, [], list(getattr(stage, "notes", ())), {}, []; self.top, said = root(stage); self.foreign = said is None; long = max((c.seconds for c in stage.clips), default=0.)
+        self.quick = quick; self.eyes_of = {}; self.stage, self.name, self.changed, self.notes, self.models, self.fresh = stage, name, [], list(getattr(stage, "notes", ())), {}, []; self.top, said = root(stage); self.foreign = said is None; long = max((c.seconds for c in stage.clips), default=0.)
         self.said = said or {"scene": {"version": "1", "duration": round(float(min(max(long, 1), 60)), 3) if long > .05 else 4, "camera": {"eye": [0, -5, 1.6], "target": [0, 0, 1], "fov": 40}, "materials": {"own": {"color": "#b0aca4", "roughness": .7}}, "objects": {}}, "sent": {}, "looks": {}, "lamps": {}, "inner": []}
         self.data = deepcopy(self.said["scene"]); self.clips = self.played(); self.top = -1 if self.top is None else self.top
 
@@ -192,8 +192,17 @@ class Back:
         new = [i for i in range(len(stage.nodes)) if i != self.top and i not in own and self.is_new(i, own, inner)]
         for path, i in twins: self.twin(path, i, times)
         self.bring([i for i in new if not self.inside(i, new)], times, own); self.hear()
+        self.cut(whose)
         if not self.data["objects"]: raise Problem("file", "There is nothing to see in this file: it has no surfaces")
         return self.data
+
+    def cut(self, whose):
+        """Which camera is on when. The first one is Ashen's own camera."""
+        views = {**{i: p.partition(".")[2] or "camera" for p, i in whose.items() if p == "camera" or p.startswith("views.")}, **self.eyes_of}; rows = [(round(t, 4), views[k]) for t, k in sorted(self.stage.cuts) if k in views]
+        while rows and rows[0][1] == "camera" and rows[0][0] <= .001: rows.pop(0)
+        new = [{"at": t, "view": v} for t, v in rows if 0 < t < self.data["duration"] and v != "camera"]; old = [{"at": round(float(c["at"]), 4), "view": c["view"]} for c in self.data.get("cuts", ())]
+        if not new or len(new) == len(old) and all(a["view"] == b["view"] and abs(a["at"]-b["at"]) < .03 for a, b in zip(new, old)): return
+        self.data["cuts"] = new; self.foreign or self.changed.append("the cuts are others")
 
     def inside(self, i, some):
         some = set(some)
@@ -419,6 +428,7 @@ class Back:
         T, to, roll, fov, *_ = self.eyes(i, times); n = self.stage.nodes[i]
         if self.foreign and not getattr(self, "filmed", False): self.filmed, path = True, "camera"
         else: views = self.data.setdefault("views", {}); name = self.free(n.name, views, "view"); views[name] = {}; path = "views."+name; self.foreign or self.changed.append(f"the camera {name} is new")
+        self.eyes_of[i] = path.partition(".")[2] or "camera"
         for field, v, near, form in (("eye", T, 1e-3, rounded), ("target", to, 1e-3, rounded), ("fov", fov[:, None], .05, lambda v: round(float(np.clip(v[0], 3, 140)), 3))): self.put(path, field, times, v, v+1e3, near, form)
         if np.abs(roll).max() > .1: self.put(path, "roll", times, roll, roll+1e3, .05, lambda v: round(float(v[0]), 3))
 

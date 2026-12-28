@@ -186,6 +186,7 @@ def opened(data, path, light=WATT):
             clip.tracks.append((node, what, t.astype("f4"), (v[:, 0] if wide == 1 and what != "shapes" else v).astype("f4"))); clip.seconds = max(clip.seconds, float(t[-1]))
     told = (scenes[gltf.whole(file.root.get("scene"), 0)].get("extras") or {}) if scenes else {}; named = {q.name: k for k, q in enumerate(stage.nodes)}
     stage.cuts = [(float(c["at"]), named[c["camera"]]) for c in told.get("cuts", ()) if isinstance(c, dict) and c.get("camera") in named] if isinstance(told, dict) and isinstance(told.get("cuts", ()), (list, tuple)) else []
+    if isinstance(told, dict) and isinstance(told.get("exposure"), (int, float)): stage.exposure = float(told["exposure"])
     return stage
 
 

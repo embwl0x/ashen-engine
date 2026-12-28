@@ -505,7 +505,7 @@ class Out:
         suns = [s.sun for s in scenes]; area = float(getattr(scenes[0], "area_radius", 0) or 0)
         if area: shines("sun", "point", [s.area_position for s in scenes], [(0, 0, -1.)]*len(scenes), [s.sun.color for s in scenes], [SUN*s.sun.power for s in scenes], radius=area)
         elif max(s.power for s in suns) > 0: shines("sun", "sun", np.zeros((len(suns), 3)), -np.array([s.direction for s in suns], float), [s.color for s in suns], [SUN*s.power for s in suns], radius=float(getattr(scenes[0], "softness", .27)))
-        stage.sky = round_about(data)
+        stage.sky = round_about(data); stage.exposure = opened(shot, data)
         if changes: self.say("The sky changes during the scene. It keeps how it starts.")
         if data.get("volumes") or data.get("weather") or getattr(scenes[0], "fog", 0) > .02: self.say("Fog, clouds, rain and snow stay here.")
 
@@ -559,13 +559,40 @@ class Out:
 SIDES = ((0, 1, 0), (1, 0, 0), (0, -1, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1))
 
 
+def developed(c, day):
+    """The finish a picture gets, from linear light to what is on the screen, as Core.metal has it."""
+    peak = c.max(-1, keepdims=True); smooth = lambda a, b, x: (u := np.clip((x-a)/(b-a), 0, 1))*u*(3-2*u)
+    if day:
+        c = c+(peak-c)*(.018+.09*smooth(.65, 6, peak))*np.clip(1-3*c.min(-1, keepdims=True)/np.maximum(1e-4, peak), 0, 1); c = c+c*.45*np.exp(-c*17); peak = c.max(-1, keepdims=True); x = c*(1.75*c+.11); hard = x/(x+.52*c+.19); hue = c*((1.75*peak+.11)/(peak*(1.75*peak+.63)+.19)); out = hue+(hard-hue)*(.58+.42*smooth(.8, 5, peak))
+    else:
+        over = np.maximum(c-.34, 0); soft = np.minimum(c, .34)+.66*over/(over+.66); x = np.maximum(0, peak-.34); hue = c*((.34+.66*x/(x+.66))/np.maximum(peak, .34)); out = soft+(hue-soft)*.35*(1-smooth(1.5, 6, peak))
+    return np.maximum(out, 0)**(1/2.2)
+
+
+def undeveloped(picture, day):
+    """Linear light from a finished picture. What is all white had about as much as the finish can still tell apart."""
+    y = np.clip(np.asarray(picture, "f8")/255, 0, .992); c = y**2.2
+    for _ in range(40): c = np.minimum(c*(np.maximum(y, 1e-4)/np.maximum(developed(c, day), 1e-4))**1.8, 60)
+    return c
+
+
+def opened(shot, data):
+    """How many stops the eye of Ashen opens for a scene at its start. Other programs show light as it is."""
+    from .render import glimpses
+    from .scene import Shot
+    if "exposure" in data.get("light", {}): return float(data["light"]["exposure"]) if not isinstance(data["light"]["exposure"], str) else -1.
+    still = {**shot.written, "light": {**shot.written.get("light", {}), "exposure": 0}}; day = bool(getattr(shot.frame(0)[0], "daylight", 0))
+    a, b = (undeveloped(np.asarray(im.convert("RGB").resize((160, 90))), d) for im, d in zip(glimpses([(q, dict(size="draft", quality="film", bloom=0)) for q in (Shot(shot.written), Shot(still))]), (day, True))); fits = (a > .02) & (b > .02) & (a < 3) & (b < 3)
+    return round(float(np.log2(np.median(a[fits]/b[fits]))), 3) if fits.sum() > 100 else 0.
+
+
 def round_about(data, tall=512):
     """The sky of a scene at its start as one picture all round, in linear light."""
     from .render import glimpses
     from .scene import Shot
-    base = {"version": "1", "duration": 1, "aspect": "square", "materials": {"m": {"color": "#000000"}}, "objects": {"m": {"shape": "box", "material": "m", "scale": [.001]*3, "position": [0, 0, -9000], "casts_shadow": False}}, **{k: data[k] for k in ("light", "world", "season") if k in data}}
-    shots = [(Shot({**base, "camera": {"eye": [0, 0, 2], "target": [d[0], d[1]+1e-4*(d[2] != 0), 2+d[2]], "fov": 90}}), dict(size="draft", quality="standard")) for d in SIDES]
-    faces = np.stack([linear(np.asarray(im.convert("RGB"), "f4")/255) for im in glimpses(shots)]).astype("f4"); wide = faces.shape[1]
+    base = {"version": "1", "duration": 1, "aspect": "square", "materials": {"m": {"color": "#000000"}}, "objects": {"m": {"shape": "box", "material": "m", "scale": [.001]*3, "position": [0, 0, -9000], "casts_shadow": False}}, **{k: data[k] for k in ("world", "season") if k in data}, "light": {**data.get("light", {}), "exposure": 0}}
+    shots = [(Shot({**base, "camera": {"eye": [0, 0, 2], "target": [d[0], d[1]+1e-4*(d[2] != 0), 2+d[2]], "fov": 90}}), dict(size="draft", quality="film", bloom=0)) for d in SIDES]
+    day = bool(getattr(shots[0][0].frame(0)[0], "daylight", 0)); faces = np.stack([undeveloped(im.convert("RGB"), day) for im in glimpses(shots)]).astype("f4"); wide = faces.shape[1]
     a, b = (np.arange(2*tall)+.5)/(2*tall)*2*np.pi-np.pi, np.pi/2-(np.arange(tall)+.5)/tall*np.pi; way = np.stack((np.cos(b)[:, None]*np.sin(a), -np.cos(b)[:, None]*np.cos(a), np.repeat(np.sin(b)[:, None], 2*tall, 1)), -1); out = np.zeros((tall, 2*tall, 3), "f4")      # the middle looks to the front, -y
     for d, face in zip(np.array(SIDES, float), faces):
         front = unit((d+[0, 1e-4*(d[2] != 0), 0])[None])[0]; right = unit(np.cross(front, (0, 0, 1.))[None])[0]; up = np.cross(right, front); deep = way @ front; x, y = way @ right/np.maximum(deep, 1e-9), way @ up/np.maximum(deep, 1e-9); own = (deep > 0) & (np.abs(x) <= 1.0005) & (np.abs(y) <= 1.0005); u, v = (x[own]+1)/2*wide-.5, (1-y[own])/2*wide-.5

@@ -41,19 +41,23 @@ def take(path, sky=None):
     if eyes: s.camera = next((o for o in eyes if re.sub(r"\.\d+$", "", o.name) == "camera"), eyes[0])
     if eyes and any(WORD in o for o in new): s.render.resolution_x, s.render.resolution_y = shape(path)
     ends = [k for a in bpy.data.actions for k in a.frame_range]; s.frame_start, s.frame_end = 0, max(1, math.ceil(max(ends, default=1)))
-    if new and any(WORD in o for o in new): s.view_settings.view_transform = "Standard"
+    if new and any(WORD in o for o in new): s.view_settings.view_transform = "Khronos PBR Neutral" if "Khronos PBR Neutral" in s.view_settings.bl_rna.properties["view_transform"].enum_items else "Standard"
+    still(path, ""); s.view_settings.exposure = _told[path].get("exposure", 0); beat = s.render.fps/s.render.fps_base
+    for q in _told[path].get("cuts", ()):                  # a marker on the timeline changes the camera, as a cut does
+        eye = next((o for o in eyes if re.sub(r"\.\d+$", "", o.name) == q["camera"]), None)
+        if eye: s.timeline_markers.new(q["camera"], frame=round(q["at"]*beat)).camera = eye
     if sky and os.path.isfile(sky): heaven(sky)
     return new
 
 
-_files, _shapes = {}, {}
+_files, _shapes, _told = {}, {}, {}
 
 
 def still(path, name):
     """How strong a lamp is at the start, as the file has it."""
     if path not in _files:
         with open(path, "rb") as f: head = f.read(20); text = f.read(int.from_bytes(head[12:16], "little")) if head[:4] == b"glTF" else head+f.read()
-        root = json.loads(text); _shapes[path] = next((q["perspective"].get("aspectRatio") for q in root.get("cameras", []) if "perspective" in q), None); lamps = root.get("extensions", {}).get("KHR_lights_punctual", {}).get("lights", []); _files[path] = {q.get("name"): lamps[q["extensions"]["KHR_lights_punctual"]["light"]].get("intensity", 1)/FULL*4*math.pi for q in root.get("nodes", []) if "KHR_lights_punctual" in q.get("extensions", {})}
+        root = json.loads(text); _told[path] = root.get("scenes", [{}])[0].get("extras") or {}; _shapes[path] = next((q["perspective"].get("aspectRatio") for q in root.get("cameras", []) if "perspective" in q), None); lamps = root.get("extensions", {}).get("KHR_lights_punctual", {}).get("lights", []); _files[path] = {q.get("name"): lamps[q["extensions"]["KHR_lights_punctual"]["light"]].get("intensity", 1)/FULL*4*math.pi for q in root.get("nodes", []) if "KHR_lights_punctual" in q.get("extensions", {})}
     return _files[path].get(re.sub(r"\.\d+$", "", name), 0)
 
 
@@ -76,6 +80,8 @@ TURNED = 0
 
 def give(path):
     """Everything in the scene as a .glb that Ashen takes back."""
+    s = bpy.context.scene; cuts = [{"at": m.frame/(s.render.fps/s.render.fps_base), "camera": m.camera.name} for m in sorted(s.timeline_markers, key=lambda m: m.frame) if m.camera]
+    if cuts: s["cuts"] = cuts
     known = bpy.ops.export_scene.gltf.get_rna_type().properties.keys(); want = dict(filepath=path, export_format="GLB", export_extras=True, export_cameras=True, export_lights=True, export_yup=True, export_apply=False, export_animations=True, export_animation_mode="SCENE", export_anim_scene_split_object=False, export_pointer_animation=True, export_convert_animation_pointer=True, export_force_sampling=True, export_frame_range=True, export_import_convert_lighting_mode="SPEC", export_morph=True, export_skins=True)
     bpy.ops.export_scene.gltf(**{k: v for k, v in want.items() if k in known})
 
@@ -127,6 +133,7 @@ class Link:
 
     def load(self, k):
         """The world anew, in place of what the link brought before."""
+        bpy.context.scene.timeline_markers.clear()
         for o in [bpy.data.objects.get(n) for n in self.names]:
             if o: bpy.data.objects.remove(o)
         bpy.ops.outliner.orphans_purge(do_recursive=True); file = os.path.join(self.theirs, f"world-{k}.glb"); take(file, file[:-3]+"hdr"); self.on = k; self.world = 0; self.learn(); self.said = "Linked"
