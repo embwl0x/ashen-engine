@@ -129,7 +129,7 @@ class Link:
     def __init__(self, folder):
         self.folder = bpy.path.abspath(folder).rstrip("/\\"); self.theirs, self.own = (os.path.join(self.folder, k) for k in (WORD, "blender")); os.makedirs(self.own, exist_ok=True)
         worlds = [int(m[1]) for f in os.listdir(self.own) if (m := re.fullmatch(r"world-(\d+)\.glb", f))]; self.on = 0; self.world = self.last = max(worlds, default=0); self.n = int(time.time()*10) % 10**9; self.mark = self.look = self.eye = None; self.known, self.sent, self.paints, self.names = {}, {}, {}, set()
-        self.heard, self.base, self.when, self.brought = {}, {}, {}, set(); self.dirty = 0.; self.told = 0; self.said = "Linked"; self.busy = False; s = bpy.data.scenes.new("Ashen"); self.uid = s.session_uid; bpy.context.window.scene = s
+        self.heard, self.base, self.when, self.brought = {}, {}, {}, set(); self.dirty = 0.; self.told = 0; self.said = "Linked"; self.busy = self.deaf = False; s = bpy.data.scenes.new("Ashen"); self.uid = s.session_uid; bpy.context.window.scene = s
 
     @property
     def scene(self): return next((s for s in bpy.data.scenes if s.session_uid == self.uid), None)
@@ -157,6 +157,11 @@ class Link:
 
     def load(self, k):
         """The world anew, in place of what the link brought before. Nothing else in the file is touched."""
+        self.deaf = True                                    # what this itself does is no change
+        try: self.loaded(k)
+        finally: self.deaf = False
+
+    def loaded(self, k):
         s = self.scene; file = os.path.join(self.theirs, f"world-{k}.glb"); old, marks = list(s.objects), [m for m in s.timeline_markers if m.camera]; at = s.frame_current; chosen = {str(o.get(WORD) or o.name) for o in old if o.select_get()}; before = {d.session_uid for some in kinds() for d in some}
         take(file, file[:-3]+"hdr"); fresh = [(some, d) for some in kinds() for d in some if d.session_uid not in before]
         for m in marks: s.timeline_markers.remove(m)
@@ -199,7 +204,7 @@ class Link:
             if (o := s.objects.get(name)) and self.wear(o) != row[2]: row[2] = self.wear(o); self.dirty = time.time()
         if self.on and {o.name for o in s.objects} != self.names: self.names, self.dirty = {o.name for o in s.objects}, time.time()
         if self.dirty and self.on and time.time()-self.dirty > QUIET:
-            self.last += 1; file = os.path.join(self.own, f"world-{self.last}.glb"); new = os.path.join(self.own, "new.glb"); at = s.frame_current; s.frame_set(s.frame_start); give(new); s.frame_set(at); os.replace(new, file); self.world = self.last; self.learn(); tell = True; old = os.path.join(self.own, f"world-{self.last-1}.glb"); os.path.exists(old) and os.remove(old)
+            self.deaf = True; self.last += 1; file = os.path.join(self.own, f"world-{self.last}.glb"); new = os.path.join(self.own, "new.glb"); at = s.frame_current; s.frame_set(s.frame_start); give(new); s.frame_set(at); os.replace(new, file); self.world = self.last; self.learn(); self.deaf = False; tell = True; old = os.path.join(self.own, f"world-{self.last-1}.glb"); os.path.exists(old) and os.remove(old)
         return tell
 
     def hear(self):
@@ -268,7 +273,7 @@ def show(path):
 
 @bpy.app.handlers.persistent
 def changed(scene, graph):
-    if not _link or _link.busy or scene != _link.scene: return
+    if not _link or _link.deaf or scene != _link.scene: return
     for u in graph.updates:
         if isinstance(u.id, bpy.types.Action) or u.is_updated_geometry and isinstance(u.id, (bpy.types.Mesh, bpy.types.Curve)): _link.dirty = time.time()
 
