@@ -276,7 +276,8 @@ for field, spec in PERSON["properties"].items():
         PERSON["properties"][field] = dict(spec, default=PERSON_DEFAULTS.get(field, 0))
 SHAPES = ("land", "plant", "sphere", "ring", "box", "cylinder", "terrain", "city", "building", "car", "sparks", "person", "measured", "crowd", "mug", "carrier", "bottle", "figure", "sculpture", "model", "place", "text", "picture", *dynamics.SHAPES)
 MOVES = ("idle", "walk", "run", "turn", "wave", "cheer", "point", "bow", "look", "nod", "hop", "dance", "sway", "flap", "fly")
-MOVE = {"description":"Choose a move or give its name with from and to.", "anyOf":[choice(*MOVES), record({"move":choice(*MOVES), "from":number(0,60), "to":number(0,60), "by":{**number(-1080,1080),"description":"For turn: degrees, counterclockwise from above."}}, "move")]}
+MOVE = {"description":"Choose a move or give its name with from and to.", "anyOf":[choice(*MOVES), record({"move":choice(*MOVES), "from":number(0,60), "to":number(0,60), "by":{**number(-1080,1080),"description":"For turn: degrees, counterclockwise from above."},
+    "bpm":{**number(20,300),"description":"For dance, sway, nod, hop and cheer: beats a minute of the music it keeps time with."}, "beat":{**number(-3600,3600),"description":"With bpm: a second at which one of the beats falls. Default from."}}, "move")]}
 WAY = array(number(-1,1),3,3)
 PUT = record({"at":{**array(number(-1000,1000),3,3),"description":"Where the hand (the root of its fingers) or the foot (the floor under its ankle) goes, in centimetres."},
               "fingers":{**WAY,"description":"The way the hand points."}, "palm":{**WAY,"description":"The way the palm faces."}, "elbow":{**WAY,"description":"The way the elbow goes."},
