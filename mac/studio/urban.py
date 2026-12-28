@@ -3118,7 +3118,7 @@ class Survey:
         """The streets without their houses, for whoever only asks where the camera is."""
         if self.empty is None:
             self.empty = join(self.parts,self.reserve)
-            self.empty.__dict__.update(self.about,pavement=self,street=[],share=None,glows=(),posts=0,wild=[],cost=0)
+            self.empty.__dict__.update(self.about,pavement=self.walked,street=[],share=None,glows=(),posts=0,wild=[],cost=0)
         return copy(self.empty)
 
     def __getstate__(self):
@@ -3188,7 +3188,7 @@ class Survey:
         parts = [copy(part) for part in every(built,[(draw,key,dice,lot,self.models,self.weather) for key,(_,draw,dice,lot) in zip(keys,jobs)])]
         for i,part in enumerate(parts): part.job = i
         mesh = join([q for pair in zip(self.parts,parts) for q in pair]+self.parts[-1:],self.reserve)
-        mesh.__dict__.update(self.about,pavement=self)
+        mesh.__dict__.update(self.about,pavement=self.walked)
         mesh.street = [(name,fresh(group)) for name,group in self.street]
         if mesh.weeds and self.vine: mesh.street.append(stand("weeds",self.vine,mesh.weeds,mesh.tufts))
         # Studio counts a swarm once against its geometry budget. The receipt counts every copy.
@@ -3322,6 +3322,7 @@ def survey(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,mo
     town.walks,town.walkers,town.lines,town.draws,town.feet = b.walks,s.get("walkers",{}),lines,b.draws,np.reshape(b.feet,(-1,2))
     # The pavement builder derives pitch from the number of occupied blocks.
     town.size = 16+pitch*np.sqrt(len(b.posts)/4) if b.limit and not lines else size
+    town.walked = copy(town)                 # what its walkers go by. It knows none of the towns cut from it, or none would ever go
     return town
 
 
