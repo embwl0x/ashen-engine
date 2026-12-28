@@ -813,7 +813,7 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
     def waits(seconds):
         live.say(doing="waiting" if seconds is None else action)
         if seconds is not None: machine.waited(seconds)
-        print("Another film is being drawn, and there is not enough free memory for both. This one waits and then begins by itself."
+        if seconds is None or seconds > 1: print("Another film is being drawn, and there is not enough free memory for both. This one waits and then begins by itself."
               if seconds is None else f"It begins now, after {seconds:.0f} s.", file=sys.stderr, flush=True)
     with (Machine() as machine,
           Live(keep=revision == "0"*20, doing=action, folder=str(TAKES/directory.name), name=name, width=w, height=h, frames=frames, fps=fps,
@@ -893,7 +893,7 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
     report.update(file=str(dest), take=directory.name, machine=machine.told(), elapsed=round(perf_counter()-start, 3))
     receipt = directory/"receipt.json"
     receipt.write_text(json.dumps(report, indent=2)+"\n")
-    result = {k: report[k] for k in ("revision","take","file","moved","elapsed","frames","fps","audio","luma_5_50_95","times")
+    result = {k: report[k] for k in ("revision","take","file","moved","elapsed","machine","frames","fps","audio","luma_5_50_95","times")
               if k in report}
     result["receipt"] = str(receipt)
     if "grasp_summary" in report:

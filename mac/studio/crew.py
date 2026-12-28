@@ -122,8 +122,9 @@ def bulk(result):
 # A helper.
 
 def serve(link, life):
-    from . import engine, update
+    from . import engine, machine, update
     global inside
+    machine.films += 1                                           # what is drawn in here is a part of what somebody waits for
     inside, link = True, socket.socket(fileno=link)
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     with suppress(PermissionError): os.nice(10)                  # windows and whoever asked come first, where allowed
