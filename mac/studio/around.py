@@ -24,7 +24,7 @@ from scipy.spatial.transform import Rotation
 
 from . import collar, drape, eyes, hairdo, kit, knobs, lugs, skull, spectacles, stance, strips, visage
 from .bones import Bent, Binding, Limb, Skeleton, outer, told
-from .crew import each, hands
+from .crew import each, hands, once
 from .match import View, seat
 from .place import fill, native, notice
 from .schema import Problem
@@ -2073,7 +2073,8 @@ class Around(Skeleton):
         now = A[j]+np.clip(((p[one]-A[j])*v).sum(1)/np.maximum((v*v).sum(1), 1e-9), 0, 1)[:, None]*v; was = float((b["middle"][one]*now).sum()/max((now*now).sum(), 1e-9))
         if not len(one) or abs(was-1) < 1e-4: return made
         made = dict(made, bind=b.copy()); k = np.float32(1/was); made["bind"]["middle"] *= k; made["bind"]["fall"] *= k
-        if made.get("cloth"): d = made["cloth"] = dict(made["cloth"]); d.update(knots=d["knots"]*k, bodies=d["bodies"]*k); d["pull"] = drape.settled(d)      # it is as heavy as before, so it does not sag in proportion
+        if d := made.get("cloth"):
+            d = dict(d, knots=d["knots"]*k, bodies=d["bodies"]*k); made["cloth"] = dict(d, pull=once(drape.settled, d))      # as heavy as before, so it does not sag in proportion
         if "join" in made: walls, tags = made["join"]; q = np.frombuffer(walls, "f4").copy(); many = np.frombuffer(walls, np.int32, 1, 128)[0]; q[[0, 1, 2, 4, 5, 6]] *= k; q[[3, 7]] /= k; q[8:16] *= k; q[40:40+4*many**3] *= k; made["join"] = q.tobytes(), tags      # laid out as `joined` does
         return made
 
