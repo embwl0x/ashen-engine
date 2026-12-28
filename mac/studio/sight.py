@@ -151,7 +151,7 @@ def sighted(d, limbs, names, views, marks, coats, tell=lambda *a: None):
     if off[j] > 3: return None
     rgb = coats[j][..., :3]/255.; open_ = [Opening(rgb, marks[name], f) for f in (-1, 1)]; tell("eyes", name, [np.r_[o.iris, o.p].round(1).tolist() for o in open_])
     brows = np.concatenate([marks[name][eyes.PART == list(eyes.NAMES).index(q)] for q in ("left_brow", "right_brow")])
-    for o in open_: near = brows[np.abs(brows[:, 0]-o.iris[0]) < .8*o.wide]; o.brow = float(np.quantile(near[:, 1], .9)) if len(near) else o.iris[1]-2.4*o.iris[2]; rgb = healed(rgb, o, o.brow+3*o.wide/75)
+    for o in open_: near = brows[np.abs(brows[:, 0]-o.iris[0]) < .8*o.wide]; o.brow = float(np.quantile(near[:, 1], .9)) if len(near) else o.iris[1]-2.4*o.iris[2]; rgb = healed(rgb, o, o.brow+3*o.wide/75, int(d["rings"][3]) > 0)
     skin = Skin(d, n0); skin.coat = j; made = []
     for o in open_:
         side = "right" if o.side < 0 else "left"; cx, cy, r = o.iris; w = o.wide; k = fine(name)
@@ -182,10 +182,10 @@ def seat(skin, view, o, C, R, rim, here, inner, wide):
     skin.p[i] += w*((shift[j]*g).sum(1)*fade)[:, None]; back, w = off(skin.p[i], R+ride(skin.p[i])); m = (back < 0) & (np.linalg.norm(skin.p[i]-C, axis=1) > .5*R) & (d[:, 0] < .45*wide); skin.p[i[m]] += w[m]*back[m][:, None]; return np.abs(shift).max()
 
 
-def healed(rgb, o, brow):
-    """The skin round an eye without the bright lines that glasses left on it, for it is about to move. Such a line is thin and lighter than all the skin about it, as no lash is."""
+def healed(rgb, o, brow, glasses):
+    """The skin round an eye without the bright lines that glasses left on it, for it is about to move. Such a line is thin and lighter than all the skin about it, as no lash is. Who wears none has none, and the light skin between dark lashes stays."""
     u = o.wide/75; x0, x1 = (max(int(o.iris[0]+f*.8*o.wide), 0) for f in (-1, 1)); y0, y1 = max(int(brow), 0), int(o.iris[1]+2.2*o.iris[2]); part = rgb[y0:y1, x0:x1]; h, w = part.shape[:2]; Y, X = np.mgrid[:h, :w]; X, Y = X+x0+.5, Y+y0+.5
-    up, low = o.lids(o.p, X.reshape(-1, 1)); inside = ((Y.ravel() > up[:, 0]-2*u) & (Y.ravel() < low[:, 0]+2*u)).reshape(h, w) & (X > o.p[0]-2*u) & (X < o.p[2]+2*u); tone = np.where(inside, np.median(part.mean(2)), part.mean(2)); thin = tone-grey_opening(tone, size=2*int(round(2.2*u))+1); skin = percentile_filter(tone, 85, size=2*int(round(9*u))+1); line = (thin > .035) & (tone > skin+.025) & ~inside
+    up, low = o.lids(o.p, X.reshape(-1, 1)); inside = ((Y.ravel() > up[:, 0]-2*u) & (Y.ravel() < low[:, 0]+2*u)).reshape(h, w) & (X > o.p[0]-2*u) & (X < o.p[2]+2*u); tone = np.where(inside, np.median(part.mean(2)), part.mean(2)); thin = tone-grey_opening(tone, size=2*int(round(2.2*u))+1); skin = percentile_filter(tone, 85, size=2*int(round(9*u))+1); line = (thin > .035) & (tone > skin+.025) & ~inside & glasses
     hole = gaussian_filter(binary_dilation(line, iterations=max(1, round(1.2*u))).astype(float), .5*u); hole = np.clip(1.3*hole, 0, 1)*~inside; known = (hole < .05) & ~inside; g = gaussian_filter(known.astype(float), 2.5*u)+1e-6; soft = np.stack([gaussian_filter(part[..., c]*known, 2.5*u)/g for c in range(3)], -1); part = part*(1-hole[..., None])+soft*hole[..., None]
     near = np.maximum(np.clip(1.6*gaussian_filter(binary_dilation(line, iterations=round(3*u)).astype(float), 1.5*u), 0, 1), min(1, line.sum()/(2*o.wide*u))*smooth(.22, .4, np.abs(X-(o.p[2] if o.side < 0 else o.p[0]))/(o.p[2]-o.p[0]))*(Y.ravel() < up[:, 0]-2*u).reshape(h, w)); dim = part.mean(2) < .55*np.quantile(part.mean(2), .5)+.45*np.quantile(part.mean(2), .03); o.lash = np.zeros(rgb.shape[:2]); o.lash[y0:y1, x0:x1] = binary_propagation(binary_dilation(inside, iterations=round(3*u)) & dim, mask=dim); calm = ~inside & (o.lash[y0:y1, x0:x1] < .5); g = gaussian_filter(calm.astype(float), (1.5*u, 9*u))+1e-6; soft = np.stack([gaussian_filter(part[..., c]*calm, (1.5*u, 9*u))/g for c in range(3)], -1); near = (near*calm)[..., None]      # what is drawn out must not show stripes
     out = rgb.copy(); out[y0:y1, x0:x1] = part*(1-near)+soft*near; return out
