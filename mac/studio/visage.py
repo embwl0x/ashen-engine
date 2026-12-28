@@ -241,6 +241,9 @@ def marked(q, about, mid):
     end = np.r_[np.full(chin, max(chin, 1)), np.full(len(c)-chin, max(len(c)-1-chin, 1))]; past = np.where((i == 0) | (i == len(c)-1), np.abs((v*np.gradient(c, axis=0)[i]).sum(1)/.05), 0); return (i-chin)/end[i]*100+np.sign(i-chin)*past*8, d*np.where((v*down[i]).sum(1) > 0, 1, -1)
 
 
+OTHER = .3                                       # how far the three colours may part from cheek to neck, as logarithms
+
+
 def jawline(p, n, piece, inner, face, seen_by, colour, tell=lambda *a: None, wide=2., fine=.1, about=()):
     """The line of the jaw as all the pictures of a head draw it: a light edge where the cheek turns under, and the shade of the neck below it. Each has it a little off the others and in a light of its own, so
     every one is laid out flat along the jaw, moved until its line lies on the line they share, and brought to the tone of the cheek above. What most of them show there is skin like any other and stays when the head turns.
@@ -284,6 +287,8 @@ def jawline(p, n, piece, inner, face, seen_by, colour, tell=lambda *a: None, wid
     if np.median(many[np.abs(A) < 85]) < 2.5: return None                # one or two alone cannot tell a line of the face from a light of their own
     V, w = np.stack(votes), np.stack(weigh); o = np.argsort(V.mean(3), 0); V = np.take_along_axis(V, o[..., None], 0); w = np.take_along_axis(w, o, 0); s = w.sum(0); rank = (np.cumsum(w, 0)-.5*w)/np.maximum(s, 1e-6); want = .5+.25*np.exp(-(K/4.)**2)-.28*smooth(4, 10, K); mid = np.exp(-((rank-want)/.18)**2)*w; X = (V*mid[..., None]).sum(0)/np.maximum(mid.sum(0), 1e-6)[..., None]; known = np.clip(s, 0, 1)
     for wide_ in (1.5, 4, 9, 20): full = gaussian_filter1d(known, wide_, axis=0); Y = gaussian_filter1d(X*known[..., None], wide_, axis=0)/np.maximum(full, 1e-4)[..., None]; hole = known < .5; X = np.where(hole[..., None] & (full > .02)[..., None], known[..., None]*X+(1-known[..., None])*Y, X); known = np.where(hole & (full > .02), .5, known)      # what none of them sees, right under the chin, as it is on either side
+    below = ((X[:, (K > 14) & (K < 45)].mean(1)-(X*cheek[None, :, None]).sum(1)/cheek.sum())[np.abs(A) < 50]); below = float(np.median(np.std(below, 1))); tell("below the jaw another colour by", round(below, 2))
+    if below > OTHER: return None                                        # a collar that comes up to the jaw is no skin in the shade, and has an edge of its own
     slow = [gaussian_filter1d(X, s, axis=0) for s in (2.5, 7)]; low = smooth(3, 12, K)[None, :, None]; X = slow[0]*(1-low)+slow[1]*low
     tone = (X*cheek[None, :, None]).sum(1, keepdims=True)/cheek.sum(); X = X-np.maximum(X-tone, 0)*(1-(.55+.25*smooth(8, 45, np.abs(A)))*(1-.6*smooth(55, 95, np.abs(A))))[:, None, None]      # the light along it is what draws a jaw before its neck
     k = t/fine-B[0]/fine-np.interp(turn, A, T); at = [np.clip((turn-A[0])/wide, 0, len(A)-1), np.clip(k-K[0], 0, len(K)-1)]; much = smooth(-12, -5, k)*(1-smooth(30, 66, k))*(1-(smooth(88, 102, np.abs(turn)) if track is None else smooth(52, 88, np.abs(turn))))*(1-smooth(50, 92, np.abs(turn))*smooth(-1, 7, k))*np.clip(map_coordinates(known, at, order=1)*2, 0, 1)*smooth(1.5, 3.5, out)
