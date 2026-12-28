@@ -19,7 +19,7 @@ _spec.loader.exec_module(_metal)
 FILM = dict(subframes=4, shutter=180, bloom=.085, detail=.16)
 PRESETS = {"standard": dict(lighting="raster"), "film": dict(lighting="raster", **FILM), "high": dict(lighting="gi", gi_samples=4, **FILM)}
 CODECS = {key: _metal.CODECS[key] for key in ("h264", "hevc", "prores")}
-OPTIONS = {key: value for key, value in _metal.OPTIONS.items() if key != "scale"}
+OPTIONS = {key: value for key, value in _metal.OPTIONS.items() if key not in ("scale", "paths")}
 OPTIONS["quality"] = {**choice(*PRESETS), "description":
                       "Film, the default, has shutter motion, antialiasing, bloom and detail in linear light. Standard is one "
                       "raster pass. High adds screen-space ambient occlusion, reflections and one diffuse bounce to film."}

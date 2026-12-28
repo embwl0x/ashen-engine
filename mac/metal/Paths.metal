@@ -1,0 +1,644 @@
+// Light by one law: a dot shows the light that reaches the eye along real paths. The first pass says what every surface is
+// and coreWalk carries the light. At each stop it asks lamps, the sun and what glows, then goes on as the surface sends it,
+// and each way of meeting a light counts for the share of it that the other leaves. Nothing here fills a shadow.
+#if ASHEN_PATHS
+inline uint faceBits(float3 n) {
+    n /= abs(n.x)+abs(n.y)+abs(n.z);
+    return pack_float_to_snorm2x16(n.z<0.f ? (1.f-abs(n.yx))*select(float2(-1.f),float2(1.f),n.xy>=0.f) : n.xy);
+}
+inline float3 bitsFace(uint bits) {
+    const float2 q = unpack_snorm2x16_to_float(bits);
+    float3 n = float3(q,1.f-abs(q.x)-abs(q.y));
+    if (n.z<0.f) n.xy = (1.f-abs(n.yx))*select(float2(-1.f),float2(1.f),n.xy>=0.f);
+    return normalize(n);
+}
+// What is not to be lit here, such as fur, writes its finished colour and leaves the rest at zero.
+#if !ASHEN_HIDDEN
+struct CoreSurfaceResult {
+    float4 own [[color(0)]];     // light of its own, and how much of the rest shows through smoke
+    uint4 where [[color(1)]];    // its place, and the way it faces
+    uint4 what [[color(2)]];     // colour, roughness, the four shares below, thickness and kind
+    uint2 face [[color(3)]];     // the way its triangle faces
+};
+inline CoreSurfaceResult laidOut(float3 own, float3 p, float3 n, float3 face, float3 base, float rough, float4 shares, float wall, bool flesh) {
+    if (!(dot(face,face)>0.f)) face = n;
+    face = normalize(face);
+    if (dot(face,n)<0.f) face = -face;
+    if (dot(face,n)<.25f) face = n;
+    base = saturate(base);
+    return {float4(own,1.f),uint4(as_type<uint3>(p),faceBits(n)),
+            uint4(pack_float_to_unorm2x16(sqrt(base.rg)),pack_float_to_unorm2x16(float2(sqrt(base.b),rough)),pack_float_to_unorm4x8(shares),
+                  as_type<uint>(half2(half(wall),flesh ? 2.h : 1.h))),uint2(faceBits(face),0u)};
+}
+#endif
+
+#if ASHEN_KERNEL
+// A surface where a path stops. `clear` is the share that is glass, `wall` how thick that is or 0 for solid, `coat` how much
+// a coat mirrors, `thin` the share of light that comes out on the other side.
+struct Stop { float3 base, n, face, own; float rough, metal, clear, coat, thin, wall; bool flesh; };
+
+// Pairs of numbers that fill a square evenly however many are taken, in another order for every pixel and every choice.
+struct Dice { uint seed, index, turn; };
+inline uint dealt(uint h) { h ^= h>>16u; h *= 0x7feb352du; h ^= h>>15u; h *= 0x846ca68bu; h ^= h>>16u; return h; }
+inline uint woven(uint x, uint seed) {
+    x = reverse_bits(x)+seed;
+    x ^= x*0x5a3c9d6eu; x ^= x*0x91e4b2dcu; x *= seed|1u; x ^= x*0xd2697f14u;
+    return reverse_bits(x);
+}
+WHOLE inline float2 rolled(thread Dice &d) {
+    const uint own = dealt(d.seed+0x9e3779b9u*++d.turn), i = woven(d.index,own);
+    uint z = i;
+    z ^= (z>>1u)&0x55555555u; z ^= (z>>2u)&0x33333333u; z ^= (z>>4u)&0x0f0f0f0fu; z ^= (z>>8u)&0x00ff00ffu; z ^= z>>16u;
+    return min(float2(woven(reverse_bits(i),dealt(own+1u)),woven(reverse_bits(z),dealt(own+2u)))*(1.f/4294967296.f),.9999999f);
+}
+
+// A bump may not turn from whoever looks at it.
+inline float3 faced(float3 n, float3 v) { return normalize(n+v*max(0.f,.08f-dot(n,v))); }
+inline float brightness(float3 c) { return dot(c,float3(.3f,.59f,.11f)); }
+
+// The share of light that one bounce off a rough mirror keeps, straight on and what a slant adds, by roughness and the
+// root of the cosine. What it loses comes back after further bounces between its grains.
+constant float2 KEEPS[64] = {{.0025f,.9621f},{.0980f,.9020f},{.3467f,.6533f},{.6375f,.3625f},{.8615f,.1385f},{.9718f,.0282f},{.9987f,.0013f},{1.f,0.f},
+    {.2578f,.7381f},{.2163f,.6756f},{.3725f,.5919f},{.6419f,.3508f},{.8603f,.1375f},{.9705f,.0286f},{.9981f,.0014f},{1.f,0.f},
+    {.5538f,.4451f},{.5276f,.4214f},{.5283f,.3580f},{.6620f,.2543f},{.8397f,.1197f},{.9505f,.0297f},{.9866f,.0022f},{.9924f,0.f},
+    {.7451f,.2540f},{.7269f,.2396f},{.7029f,.1997f},{.7213f,.1422f},{.7981f,.0774f},{.8844f,.0253f},{.9354f,.0031f},{.9564f,0.f},
+    {.8511f,.1479f},{.8275f,.1373f},{.7896f,.1110f},{.7627f,.0768f},{.7623f,.0427f},{.7881f,.0164f},{.8234f,.0030f},{.8547f,0.f},
+    {.9064f,.0921f},{.8710f,.0834f},{.8113f,.0644f},{.7539f,.0426f},{.7091f,.0232f},{.6817f,.0093f},{.6721f,.0021f},{.6777f,0.f},
+    {.9348f,.0629f},{.8840f,.0549f},{.7966f,.0400f},{.7081f,.0248f},{.6293f,.0129f},{.5639f,.0051f},{.5128f,.0013f},{.4758f,0.f},
+    {.9496f,.0473f},{.8808f,.0393f},{.7626f,.0265f},{.6425f,.0153f},{.5349f,.0074f},{.4435f,.0028f},{.3681f,.0007f},{.3068f,0.f}};
+inline float2 keeps(float rough, float nv) {
+    const float2 at = 7.f*float2(saturate(rough),sqrt(saturate(nv)));
+    const int2 k = min(int2(at),6);
+    const float2 f = at-float2(k);
+    const int i = 8*k.x+k.y;
+    return mix(mix(KEEPS[i],KEEPS[i+1],f.y),mix(KEEPS[i+8],KEEPS[i+9],f.y),f.x);
+}
+
+// How a surface sends light on. `wide` is 0 where it mirrors sharply, which no lamp can be asked for.
+struct Sends { float3 body, face, more; float wide, thin; };
+inline float shaded(float c, float a) { return .5f*sqrt(1.f+a*a*(1.f/max(c*c,1e-8f)-1.f))-.5f; }
+// To one side: light by its body in `body`, off its face in `face`, and how likely a path goes there.
+struct Sent { float3 body, face; float chance; };
+inline Sent sends(Sends s, float3 n, float3 v, float3 l, float mirrors) {
+    const float nl = dot(n,l), nv = max(dot(n,v),1e-4f), side = nl>0.f ? 1.f-s.thin : s.thin;
+    Sent out = {s.body*(side*abs(nl)),float3(0.f),(1.f-mirrors)*side*abs(nl)/M_PI_F};
+    if (s.wide>0.f && nl>0.f && mirrors>0.f) {
+        const float3 h = normalize(v+l);
+        const float nh = saturate(dot(n,h)), a2 = s.wide*s.wide, d = nh*nh*(a2-1.f)+1.f, lobe = a2/(d*d);
+        const float own = shaded(nv,s.wide);
+        out.face = (s.face+(1.f-s.face)*pow(1.f-saturate(dot(v,h)),5.f))*s.more*(lobe/(4.f*nv*(1.f+own+shaded(nl,s.wide))));
+        out.chance += mirrors*lobe/(4.f*M_PI_F*nv*(1.f+own));
+    }
+    return out;
+}
+// One of the grains of a rough mirror that `v` sees.
+inline float3 grain(float3 n, float3 v, float a, float2 u) {
+    const float3 x = brushAxis(n), y = cross(n,x), w = normalize(float3(a*dot(v,x),a*dot(v,y),max(dot(v,n),1e-4f)));
+    const float z = (1.f-u.y)*(1.f+w.z)-w.z, r = sqrt(saturate(1.f-z*z)), t = 6.2831853f*u.x;
+    const float3 h = float3(r*cos(t),r*sin(t),z)+w;
+    return normalize(a*h.x*x+a*h.y*y+max(1e-6f,h.z)*n);
+}
+// What glass mirrors of light that comes at this slant from outside, or from inside.
+inline float glassMirrors(float c, bool inside) {
+    const float eta = inside ? 1.5f : 1.f/1.5f, k = 1.f-eta*eta*(1.f-c*c);
+    if (k<=0.f) return 1.f;
+    const float t = sqrt(k), a = (eta*c-t)/(eta*c+t), b = (c-eta*t)/(c+eta*t);
+    return .5f*(a*a+b*b);
+}
+// What stays of light that crosses one face of glass, half of a thin wall or the way it came through a solid.
+inline float3 glassKeeps(float3 tint, float wall, float c, float inside) { return glassFilter(tint,wall>0.f ? .5f*wall/max(.12f,c) : inside); }
+
+// Whether a ray goes through this place as if nothing were there: beside a leaf on its card, or through a hole or gauze.
+inline float opens(const device CoreObject &o, CoreMet hit, float cone) {
+#if ASHEN_FOLIAGE
+    if (o.finish.z==-22.f) {
+        const uint face = hit.primitive_id;
+        if (face<uint(o.finish.y) || face>=uint(o.data.w)) return 1.f;
+        const uint3 i = uint3(o.corners[3*face],o.corners[3*face+1],o.corners[3*face+2]);
+        float3 f = coreFinish(o,i.x);
+        const float2 uv = hit.triangle_barycentric_coord;
+        f += uv.x*(coreFinish(o,i.y)-f)+uv.y*(coreFinish(o,i.z)-f);
+        return f.z<.19f && blade(f).z<=0.f ? 1.f : 0.f;
+    }
+#endif
+#if ASHEN_AMONG
+    if (o.paint && o.paint->light.w>0.f) return 1.f-saturate(coreStruck(o,hit.primitive_id,hit.triangle_barycentric_coord,cone).opacity);
+#endif
+    return 0.f;
+}
+
+// What a path meets first.
+WHOLE inline CoreMet meets(float3 from, float3 dir, float near, float cone, CoreWorld world, const device CoreObject *mesh, float die) {
+    ray r;
+    r.origin = from; r.direction = dir; r.min_distance = near; r.max_distance = 20000.f;
+    CoreMet hit = coreMeet(r,world);
+#if ASHEN_AMONG || ASHEN_FOLIAGE
+    for (int k=0;k<24 && hit.type!=intersection_type::none;++k) {
+        const float open = opens(mesh[hit.geometry_id],hit,cone*hit.distance);
+        if (open<=0.f || fract(die+.618034f*float(k))>=open) break;
+        r.min_distance = hit.distance+max(.00002f,hit.distance*1e-6f);
+        hit = coreMeet(r,world);
+    }
+#endif
+    return hit;
+}
+
+// The share of light that comes straight from a place `far` away. Glass on the way keeps what it mirrors and tints.
+// `bent` tells of solid glass, behind which a path goes elsewhere and leaves such light to this. `lamp` and `facet` are what is asked.
+WHOLE inline float3 reaches(float3 from, float3 dir, float far, CoreWorld world, const device CoreObject *mesh, uint lamp, uint facet, thread bool &bent) {
+    ray r;
+    r.origin = from; r.direction = dir; r.min_distance = 0.f; r.max_distance = far;
+    float3 share = 1.f;
+    float into = -1.f;
+    for (int k=0;k<16;++k) {
+        const CoreMet hit = coreMeet(r,world);
+        if (hit.type==intersection_type::none) return share;
+        if (hit.geometry_id==lamp && hit.primitive_id==facet) return share;
+        const device CoreObject &o = mesh[hit.geometry_id];
+        if (o.albedo.w>=0.f) {
+            const float3 optics = coreOptics(o.albedo.w);
+            const float open = opens(o,hit,.004f*hit.distance);
+            if (open>0.f) share *= open;
+#if ASHEN_GLASS
+            else if (optics.x>0.f) {
+                const CoreHit s = coreHit(o,hit.primitive_id,hit.triangle_barycentric_coord);
+                const float slant = dot(s.normal,dir);
+                share *= glassKeeps(s.albedo,optics.z,abs(slant),slant<0.f ? 0.f : into<0.f ? .006f : hit.distance-into)*
+                         (optics.x*(1.f-glassMirrors(abs(slant),false)));
+                into = slant<0.f ? hit.distance : -1.f;
+                bent = bent || optics.z<=0.f;
+            }
+#endif
+            else return 0.f;
+            if (max3(share.r,share.g,share.b)<1e-4f) return 0.f;
+        }
+        r.min_distance = hit.distance+max(.00002f,hit.distance*1e-6f);
+        if (r.min_distance>=far) return share;
+    }
+    return 0.f;
+}
+
+// What stands where a path arrives, as fine as `cone`, the width of the path there, can tell.
+WHOLE inline Stop stopAt(const device CoreObject &o, CoreMet met, float3 dir, float3 p, float cone, constant CoreView &view
+#if ASHEN_MATTER
+                         , texture2d_array<float> pieces, texture2d<float> curves
+#endif
+                         ) {
+    const CoreHit s = coreHit(o,met.primitive_id,met.triangle_barycentric_coord);
+    const float3 finish = coreFinish(o,s.corner.x), a = corePoint(o,s.corner.x), optics = coreOptics(o.albedo.w);
+    const bool plain = finish.z>=0.f && o.finish.z>-1.f;
+    Stop at;
+    at.base = s.albedo; at.n = s.normal;
+    at.face = normalize(cross(corePoint(o,s.corner.y)-a,corePoint(o,s.corner.z)-a));
+    if (!(dot(at.face,at.face)>.5f)) at.face = s.normal;
+    if (dot(at.face,s.normal)<0.f) at.face = -at.face;
+    at.rough = plain ? finish.x : .57f; at.metal = plain ? finish.y : 0.f;
+    at.clear = plain ? optics.x : 0.f; at.wall = optics.z;
+    at.coat = o.turn[0].w; at.thin = 0.f;
+    at.flesh = false;
+    if (o.finish.z==-20.f) at.rough = .8f;
+    if (at.coat>0.f && coreWater(at.rough)) at.rough = 0.f;
+    if (plain && finish.z>0.f && finish.z<1.f)
+        at.base *= 1.f+finish.z*(.55f*(coreGrain(p*2.5f)-.5f)*(1.f-smoothstep(.4f,1.4f,cone*2.5f))+.38f*(coreGrain(p*18.f)-.5f)*(1.f-smoothstep(.4f,1.4f,cone*18.f)));
+    float3 glow = 0.f;
+#if ASHEN_FOLIAGE
+    if (o.finish.z==-22.f && finish.z<.25f) { at.thin = leafLight(finish.z); at.rough = .6f; at.metal = 0.f; at.clear = 0.f; }
+#endif
+#if ASHEN_AMONG
+    if (o.paint) {
+        const CoreLook look = coreStruck(o,met.primitive_id,met.triangle_barycentric_coord,cone);
+        at.base *= look.color; at.rough = look.rough; at.metal = look.metal; glow = look.glow;
+        if (o.paint->way.x>0.f) { glow = look.color; at.base = 0.f; }      // it keeps its colours in any light
+    }
+#endif
+#if ASHEN_MATTER
+    const float3 soil = o.surface ? float3(o.surface[2*s.corner.x+1]) : float3(0.f);
+    if (o.finish.z>=32.f && soil.z>-32.f) {
+        const float3 scale = sqrt(o.place[0].xyz*o.place[0].xyz+o.place[1].xyz*o.place[1].xyz+o.place[2].xyz*o.place[2].xyz);
+        const float2 uv = met.triangle_barycentric_coord;
+        const float3 third = float3(1.f-uv.x-uv.y,uv);
+        const device packed_float3 *of = o.surface ? o.wrap : o.points;
+        const float3 metres = scale*(third.x*float3(of[s.corner.x])+third.y*float3(of[s.corner.y])+third.z*float3(of[s.corner.z]));
+        // Two steps along the surface stand in for those from dot to dot.
+        const float3 x = brushAxis(at.n)*cone, y = cross(at.n,x);
+        const float3x3 back = float3x3(o.place[0].xyz/scale,o.place[1].xyz/scale,o.place[2].xyz/scale);
+        const Matter m = strata(pieces,curves,metres,cone,int(o.finish.z),o.albedo.xyz,at.n.z,0.f,float3(view.world.x,view.climate.zw),Step{back*x,back*y,0.f});
+        at.base = m.color; glow += m.glow;
+        at.rough = clamp(o.finish.x+m.rough-.55f,.05f,1.f); at.metal = max(o.finish.y,m.metal);
+        at.thin = ROW(int(o.finish.z)-32,7).z;
+        at.n = faced(reliefNormal(dot(at.n,dir)>0.f ? -at.n : at.n,x,y,m.slope),-dir);
+    } else if (soil.z<=-32.f) at.rough = .9f, at.metal = 0.f;
+#endif
+    at.base = saturate(at.base);
+    at.own = glow;
+    return at;
+}
+
+// The sky for what mirrors sharply is the one that is drawn. Whoever asked the sun leaves its disc out.
+inline float3 above(float3 dir, bool mirrors, bool asked, constant CoreView &view) {
+    if (view.room.w>0.f) {
+        if (!mirrors) return coreDaySky(dir,view)*(view.sunlightAndAmbient.w/.39f*smoothstep(-.12f,.04f,dir.z))+view.groundLight.rgb*step(dir.z,0.f);
+        const float3 sky = coreDaySky(dir,view,!asked);
+        return pow(max(studioSky(pow(sky,1.f/2.2f),dir,float2(2.f/(length(float3(view.camera[0][1],view.camera[1][1],view.camera[2][1]))*view.viewportAndFlags.y)),view,true),0.f),2.2f);
+    }
+    const float3 sky = pow(max(mix(view.horizonAndFog.xyz,view.zenithAndTime.xyz,pow(saturate(dir.z),.58f)),0.f),2.2f);
+    if (!mirrors) return sky*view.sunlightAndAmbient.w;
+    return sky+(asked || view.lamp.w>0.f ? 0.f : pow(saturate(dot(dir,view.directionAndPower.xyz)),340.f)*view.directionAndPower.w)*view.sunlightAndAmbient.xyz;
+}
+
+// Lamps by number. The one before the first is the round light of a studio.
+inline CoreLamp lampOf(int i, constant CoreView &view) {
+    if (i>=0) return view.lamps[i];
+    return {view.lamp,float4(view.lamp.xyz,0.f),float4(view.directionAndPower.w*view.sunlightAndAmbient.xyz,1.f),float4(0.f,0.f,-1.f,-1.f)};
+}
+inline float lampWide(CoreLamp l) { const float r = max(l.from.w,.001f); return r*(M_PI_F*r+2.f*distance(l.from.xyz,l.to.xyz)); }
+inline float3 lampAims(CoreLamp l, float3 way) { return lampLight(l,way,1.f); }
+// How far along a ray it meets a lamp, or nothing.
+inline float lampMet(CoreLamp l, float3 from, float3 dir) {
+    const float3 a = l.from.xyz-from, u = l.to.xyz-l.from.xyz;
+    const float uu = dot(u,u), ur = dot(u,dir), r = max(l.from.w,.001f);
+    float k = 0.f;
+    if (uu>1e-6f) k = saturate((dot(a,dir)*ur-dot(a,u))/max(1e-6f*uu,uu-ur*ur));
+    const float3 at = a+u*k;
+    const float along = dot(at,dir), off = length_squared(at-dir*along);
+    return along>r && off<r*r ? along : -1.f;
+}
+
+// One pass over the picture: a path for every pixel. The sums hold light that a body scatters, light that its face mirrors,
+// the colours those two were multiplied with, what the surface is like and what shines by itself.
+kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d<uint,access::read> where [[texture(1)]],
+                     texture2d<uint,access::read> what [[texture(2)]], texture2d<uint,access::read> facing [[texture(3)]],
+                     texture2d_array<float,access::read_write> sums [[texture(4)]],
+#if ASHEN_MATTER
+                     texture2d_array<float> pieces [[texture(5)]], texture2d<float> curves [[texture(6)]],
+#endif
+                     constant CoreView &view [[buffer(1)]], CoreTree placed [[buffer(2)]], const device CoreObject *mesh [[buffer(3)]],
+                     constant uint4 &pass [[buffer(0)]], const device CoreLamp *tree [[buffer(5)]], uint2 spot [[thread_position_in_grid]]) {
+    CoreQuery search;
+    const CoreWorld world = {placed,&search};
+    const uint2 pixel = uint2(spot.x,spot.y+pass.w);
+    if (pixel.y>=own.get_height()) return;
+    const uint4 q = what.read(pixel);
+    const float4 shown = own.read(pixel);
+    float3 lights = shown.rgb, soft = 0.f, shine = 0.f, tint = 0.f, glint = 0.f;      // what the five sums take
+    float4 like = 0.f;
+    float coarse = 0.f, seen = 0.f;
+    if (q.w) {
+        const uint4 w = where.read(pixel);
+        const float2 last = float2(as_type<half2>(q.w));
+        const float4 shares = unpack_unorm4x8_to_float(q.z);
+        const float2 rg = unpack_unorm2x16_to_float(q.x), br = unpack_unorm2x16_to_float(q.y);
+        float3 p = as_type<float3>(w.xyz);
+        Stop s;
+        s.base = float3(rg*rg,br.x*br.x); s.rough = br.y; s.n = bitsFace(w.w); s.face = bitsFace(facing.read(pixel).x); s.own = 0.f;
+        s.metal = shares.x; s.clear = shares.y; s.coat = shares.z; s.thin = shares.w; s.wall = last.x; s.flesh = last.y>1.5f;
+        Dice dice = {dealt(pixel.x+dealt(pixel.y+0x4d2bu)),pass.x,0u};
+        float3 way = p-view.eyeAndPlane.xyz;
+        float far = length(way);
+        way /= max(far,1e-6f);
+        const float fine = 2.f/(length(float3(view.camera[0].y,view.camera[1].y,view.camera[2].y))*view.viewportAndFlags.y);
+        float spread = fine, cone = fine*far, run = 0.f, total = 0.f, chance = 0.f, into = -1.f;
+        // `body` and `face` are what the two ways light left the first rough surface still bring. Before there is one, all is in `face`.
+        float3 body = 0.f, face = shown.a;
+        bool rested = false, asked = false, mirrors = true, bent = false, turned = false;
+        const int lamps = int(view.room.x), glows = int(view.room.z);
+        const bool wood = fract(view.room.z)>.25f;             // many lamps stand in a tree
+        if (view.room.w>0.f) {
+            const CoreAir air = coreAerial(view.eyeAndPlane.xyz,p,view);
+            lights = lights*air.through+shown.a*air.light; face *= air.through;
+        } else {
+            const float fog = exp(-view.horizonAndFog.w*far);
+            lights = lights*fog+shown.a*(1.f-fog)*pow(max(view.horizonAndFog.xyz,0.f),2.2f); face *= fog;
+        }
+        like = float4(s.n,far);
+        for (int turn=0;turn<64;++turn) {
+            const float3 v = -way;
+            const bool behind = dot(s.face,v)<0.f;
+            const float2 pick = rolled(dice);
+            const float step = max(.00005f,max3(abs(p.x),abs(p.y),abs(p.z))*4e-7f);
+            float3 l;
+            if (pick.x<s.clear) {
+                // Glass. A thin wall lets light go straight on, and a solid bends it at both of its faces.
+                float3 n = behind ? -s.n : s.n;
+                n = faced(n,v);
+                const bool inside = behind && s.wall<=0.f;
+                float wide = s.rough*s.rough;
+                if (rested) wide = max(wide,.09f);
+                const bool sharp = wide<.003f;
+                const float3 h = sharp ? n : grain(n,v,wide,rolled(dice));
+                const float c = saturate(dot(v,h)), back = glassMirrors(c,inside);
+                if (inside) { const float3 lost = glassKeeps(s.base,0.f,c,into<0.f ? .006f : total-into); body *= lost; face *= lost; into = total; }
+                if (pick.y<back) {
+                    l = reflect(way,h);
+                    if (dot(l,n)<=0.f) l = reflect(way,n);
+                    turned = true;
+                    bent = rested;                           // the glint a lamp throws off glass onto something dull is left out
+                } else if (s.wall>0.f) {
+                    const float3 lost = glassKeeps(s.base,s.wall,c,0.f);
+                    body *= lost; face *= lost;
+                    l = way;
+                } else {
+                    l = refract(way,h,inside ? 1.5f : 1.f/1.5f);
+                    if (dot(l,l)<.5f) l = reflect(way,h);
+                    else { into = inside ? -1.f : total; bent = true; }
+                }
+                p += (dot(l,s.face)>0.f ? 1.f : -1.f)*step*s.face;
+            } else {
+                if (behind) { s.face = -s.face; s.n = -s.n; }
+                s.n = faced(s.n,v);
+                const float nv = max(dot(s.n,v),1e-3f);
+                Sends to;
+                to.wide = max(s.rough*s.rough,rested ? .09f : 0.f);
+                if (to.wide<.003f) to.wide = 0.f;
+                to.thin = s.thin;
+                const float dull = max(.04f,.46f*s.coat);
+                to.face = mix(float3(dull),s.base,s.metal);
+                const float2 kept = keeps(sqrt(to.wide),nv);
+                to.more = 1.f+to.face*(1.f/max(.05f,kept.x+kept.y)-1.f);
+                const float3 off = min((to.face*kept.x+kept.y)*to.more,1.f);
+                to.body = s.base*(1.f-s.metal)*(1.f-min((dull*kept.x+kept.y)*(1.f+dull*(1.f/max(.05f,kept.x+kept.y)-1.f)),1.f));
+                float often = brightness(off)/max(1e-6f,brightness(off)+brightness(to.body));
+                if (often>0.f && often<1.f) often = clamp(often,.1f,.9f);
+                const float2 which = rolled(dice);
+                bool polished = false;
+                float3 m = s.n, from = p;
+                if (to.wide==0.f || (s.flesh && !rested)) {
+                    // A sharp mirror over a body, or skin: one of the two at a time.
+                    polished = which.x<often;
+                    if (polished) { face *= 1.f/often; body *= 1.f/often; to.body = 0.f; often = 1.f; }
+                    else { face *= 1.f/(1.f-often); body *= 1.f/(1.f-often); to.face = 0.f; to.more = 0.f; often = 0.f; }
+                    if (s.flesh && !polished) {
+                        // Light enters skin at one place and leaves at another, red the furthest.
+                        const float3 deep = float3(.00115f,.00047f,.00027f);
+                        const float2 a = rolled(dice), b = rolled(dice);
+                        const float d = deep[min(2,int(a.x*3.f))]*(a.y<.25f ? 1.f : 3.f), r = min(-d*log(max(1e-4f,1.f-b.x)),.022f), t = 6.2831853f*b.y, up = max(r,.0015f);
+                        const float3 x = brushAxis(s.n), y = cross(s.n,x);
+                        float3 share = .25f*exp(-r/deep)/deep+.75f*exp(-r/(3.f*deep))/(3.f*deep);
+                        share /= max(dot(share,float3(1.f/3.f)),1e-9f);
+                        ray probe;
+                        probe.origin = p+(cos(t)*x+sin(t)*y)*r+s.n*up; probe.direction = -s.n; probe.min_distance = 0.f; probe.max_distance = 2.5f*up;
+                        const CoreMet hit = coreMeet(probe,world);
+                        if (r>.0004f && hit.type!=intersection_type::none) {
+                            const device CoreObject &o = mesh[hit.geometry_id];
+                            const CoreHit there = coreHit(o,hit.primitive_id,hit.triangle_barycentric_coord);
+                            if (o.albedo.w>=0.f && dot(there.normal,s.n)>.2f) { from = probe.origin-s.n*hit.distance; m = there.normal; s.face = m; }
+                        }
+                        face *= share; body *= share;
+                    }
+                }
+                if (to.wide==0.f && polished) {
+                    face *= off; body *= off;
+                    l = reflect(way,s.n);
+                    if (dot(l,s.face)<=0.f) l = reflect(way,s.face);
+                    p += s.face*step;
+                    turned = true;
+                    run = 0.f;
+                } else {
+                    p = from+s.face*step;
+                    const bool first = !rested;
+                    if (first) {
+                        tint = face*to.body; glint = face*(to.wide>0.f ? off*(often>0.f ? 1.f : 0.f) : 0.f);
+                        coarse = s.rough; seen = 1.f;
+                        like = float4(m,like.w+(turn ? run : 0.f));
+                        rested = true;
+                    }
+                    const float4 chances = float4(rolled(dice),rolled(dice));
+                    // The sun, or whichever of all the lamps and glowing things would bring the most, drawn by what they would bring.
+                    for (int ask=0;ask<2;++ask) {
+                        float3 toBody = 0.f, toFace = 0.f, dir = 0.f;
+                        float away = 20000.f, alone = 1.f, all = 0.f, one = 0.f;
+                        uint lamp = ~0u, facet = 0u;
+                        if (ask==0) {
+                            if (view.lamp.w>0.f) continue;
+                            const float3 beam = view.room.w>0.f ? coreBeam(p,view) : view.directionAndPower.w*view.sunlightAndAmbient.xyz;
+                            if (!any(beam>0.f)) continue;
+                            const float3 sun = view.directionAndPower.xyz, x = brushAxis(sun);
+                            const float2 u = rolled(dice);
+                            const float t = 6.2831853f*u.y, r = (view.room.w>0.f ? max(1e-4f,view.sky.w) : .0047f)*sqrt(u.x);
+                            dir = normalize(sun+r*(cos(t)*x+sin(t)*cross(sun,x)));
+                            if (dot(dir,s.face)<=0.f && to.thin<=0.f) continue;
+                            const Sent g = sends(to,m,v,dir,often);
+                            toBody = g.body*beam; toFace = g.face*beam;
+                            one = all = 1.f;
+                        } else {
+                            float die = chances.x;
+                            const int stand = view.lamp.w>0.f ? -1 : 0, many = wood ? 16 : lamps;
+                            for (int i=wood ? 0 : stand;i<many;++i) {
+                                float share = 1.f;
+                                float2 u = float2(fract(chances.y+float(i)*.7548777f),fract(chances.z+float(i)*.5698403f));
+                                CoreLamp now;
+                                if (wood) {
+                                    now = tree[0];
+                                    float at = (float(i)+u.x)/float(many);
+                                    while (now.to.w<0.f) {
+                                        const float3 a = max(abs(now.from.xyz-p)-now.to.xyz,0.f), b = max(abs(now.energy.xyz-p)-now.aim.xyz,0.f);
+                                        const float x = now.from.w/(.04f+dot(a,a)), y = now.energy.w/(.04f+dot(b,b)), cut = clamp(x/max(1e-12f,x+y),.01f,.99f);
+                                        const bool right = at>=cut;
+                                        const float keep = right ? 1.f-cut : cut;
+                                        at = (right ? at-cut : at)/keep;
+                                        share *= keep;
+                                        now = tree[uint(-now.to.w)+uint(right)];
+                                    }
+                                    share *= float(many);
+                                } else now = lampOf(i,view);
+                                float far2;
+                                const float3 at = lampPoint(now,p,u.x,u.y,far2), way2 = at-p;
+                                const float d2 = dot(way2,way2), r = max(now.from.w,.001f);
+                                const float3 d = way2*rsqrt(max(d2,1e-12f));
+                                if (d2<r*r*1.05f || (dot(d,s.face)<=0.f && to.thin<=0.f)) continue;
+                                const Sent g = sends(to,m,v,d,often);
+                                const float asks = d2/lampWide(now), lone = wood ? 1.f : asks/(asks+g.chance);
+                                const float3 brings = lampAims(now,d)*(lone/(max(far2,r*r)*share));
+                                const float weight = brightness((g.body+g.face)*brings);
+                                if (!(weight>0.f)) continue;
+                                all += weight;
+                                if (die*all<weight) { die = saturate(die*all/weight); toBody = g.body*brings; toFace = g.face*brings; one = weight; dir = d; away = sqrt(d2); alone = lone; }
+                                else die = saturate((die*all-weight)/max(1e-12f,all-weight));
+                            }
+                            for (int i=0;i<(glows>0 ? 4 : 0);++i) {
+                                const float2 u = rolled(dice);
+                                const float where_ = (float(i)+fract(chances.w+float(i)*.618034f))/4.f;
+                                uint low = 0u, high = uint(glows)-1u;
+                                while (low<high) { const uint k = (low+high)/2u; if (where_<mesh[k].upto) high = k; else low = k+1u; }
+                                const uint id = mesh[low].glows;
+                                const device CoreObject &o = mesh[id];
+                                const float before = low>0u ? mesh[low-1u].upto : 0.f, wide = mesh[low].upto-before;
+                                const uint tri = uint(clamp((where_-before)/wide,0.f,.999999f)*rint(wide/o.finish.w));
+                                const float r = sqrt(u.x);
+                                const float2 at = float2(r*(1.f-u.y),r*u.y);
+                                const CoreHit g = coreHit(o,tri,at);
+                                const float3 way2 = corePoint(o,g.corner.x)*(1.f-at.x-at.y)+corePoint(o,g.corner.y)*at.x+corePoint(o,g.corner.z)*at.y-p;
+                                const float far2 = dot(way2,way2);
+                                const float3 d = way2*rsqrt(max(far2,1e-12f));
+                                if (far2<1e-8f || (dot(d,s.face)<=0.f && to.thin<=0.f)) continue;
+                                const Sent e = sends(to,m,v,d,often);
+                                const float asks = glowChance(o,g.corner,d,sqrt(far2)), lone = asks/(asks+e.chance);
+                                const float3 brings = g.albedo*(o.turn[1].w*lone/(4.f*M_PI_F*asks));
+                                const float weight = brightness((e.body+e.face)*brings);
+                                if (!(weight>0.f)) continue;
+                                all += weight;
+                                if (die*all<weight) { die = saturate(die*all/weight); toBody = e.body*brings; toFace = e.face*brings; one = weight; dir = d; away = sqrt(far2); alone = lone; lamp = id; facet = tri; }
+                                else die = saturate((die*all-weight)/max(1e-12f,all-weight));
+                            }
+                        }
+                        if (one<=0.f) continue;
+                        bool through = false;
+                        const float3 start = p-(dot(dir,s.face)<0.f ? 2.f*step : 0.f)*s.face;
+                        float3 gets = reaches(start,dir,away,world,mesh,lamp,facet,through)*(all/one);
+                        if (through) gets /= alone;             // no path will find it there
+                        if (first) { soft += face*toBody*gets; shine += face*toFace*gets; }
+                        else { soft += body*(toBody+toFace)*gets; shine += face*(toBody+toFace)*gets; }
+                    }
+                    // Then on, as the surface sends it.
+                    const float2 u = rolled(dice);
+                    if (which.y<often) {
+                        l = reflect(way,grain(m,v,to.wide,u));
+                        mirrors = true; spread += .25f*to.wide;
+                    } else {
+                        const float3 x = brushAxis(m);
+                        const float t = 6.2831853f*u.y, side = fract(which.y*117.f)<to.thin ? -1.f : 1.f;
+                        l = side*(m*sqrt(1.f-u.x)+sqrt(u.x)*(cos(t)*x+sin(t)*cross(m,x)));
+                        mirrors = false; spread = max(spread,.05f);
+                    }
+                    const Sent g = sends(to,m,v,l,often);
+                    if (!(g.chance>1e-9f)) break;
+                    chance = g.chance;
+                    const float3 a = g.body/(M_PI_F*chance), b = g.face/(M_PI_F*chance);
+                    if (first) { body = face*a; face = face*b; } else { body *= a+b; face *= a+b; }
+                    const float up = dot(l,s.face);
+                    if (dot(m,l)>0.f) { if (up<=0.f) l = normalize(l-1.02f*up*s.face+.002f*s.face); }   // a bump sent it into the face it lies on
+                    else p -= 2.f*step*s.face;
+                    asked = true; bent = false; run = 0.f; turned = true;
+                }
+                if (turn>2) {
+                    const float3 both = max(body,face);
+                    const float stay = min(.95f,max3(both.r,both.g,both.b));
+                    if (!(stay>0.f) || rolled(dice).x>=stay) break;
+                    body /= stay; face /= stay;
+                }
+            }
+            way = l;
+            const CoreMet met = meets(p,way,0.f,spread,world,mesh,pick.y);
+            const bool found = met.type!=intersection_type::none;
+            const float along = found ? met.distance : 20000.f;
+            // Lamps are no part of what rays meet.
+            if (turned && !wood) for (int i=view.lamp.w>0.f ? -1 : 0;i<lamps;++i) {
+                const CoreLamp now = lampOf(i,view);
+                const float t = lampMet(now,p,way);
+                if (t<0.f || t>=along || (asked && bent)) continue;
+                const float area = lampWide(now), all = run+t;
+                const float3 light = lampAims(now,way)*(M_PI_F/area*(asked ? chance/(chance+all*all/area) : 1.f));
+                soft += body*light; shine += face*light;
+            }
+            if (!rested) {
+                if (view.room.w>0.f) {
+                    const CoreAir air = coreAerial(p,p+way*min(along,3000.f),view);
+                    if (found) { shine += face*air.light; face *= air.through; }
+                } else if (found) {
+                    const float fog = exp(-view.horizonAndFog.w*along);
+                    shine += face*(1.f-fog)*pow(max(view.horizonAndFog.xyz,0.f),2.2f); face *= fog;
+                }
+            }
+            if (!found) {
+                const float3 sky = above(way,mirrors,asked,view);
+                soft += body*sky; shine += face*sky;
+                break;
+            }
+            run += met.distance; total += met.distance;
+            cone += spread*met.distance;
+            p += way*met.distance;
+            const device CoreObject &o = mesh[met.geometry_id];
+            s = stopAt(o,met,way,p,cone,view
+#if ASHEN_MATTER
+                       ,pieces,curves
+#endif
+                       );
+            float3 light = s.own;
+            if (o.turn[1].w>0.f) {
+                float share = 1.f;
+                if (asked && o.finish.w>0.f && glows>0) share = bent ? 0.f : chance/(chance+glowChance(o,coreHit(o,met.primitive_id,met.triangle_barycentric_coord).corner,way,run));
+                light += s.base*(o.turn[1].w*share);
+            }
+            soft += body*light; shine += face*light;
+        }
+        if (!rested) { glint = face; }
+    }
+    // A number that is none would stay for ever.
+    if (!all(isfinite(soft+shine))) { soft = 0.f; shine = 0.f; }
+    const bool begins = pass.x==0u;
+    const float a = brightness(soft), b = brightness(shine);
+    const float4 adds[6] = {float4(soft,a*a),float4(shine,b*b),float4(tint,seen),float4(glint,coarse),like,float4(lights,shown.a)};
+    for (uint k=0;k<6;++k) sums.write(begins ? adds[k] : sums.read(pixel,k)+adds[k],pixel,k);
+}
+
+// What noise is left is taken out of the light alone. The colours come back afterwards, so no texture is lost. First each
+// kind of light is told apart from its colour, then five times places ever further off that lie on the same face and are as
+// bright as chance allows share theirs, and at last all is put together. The longer the exposure, the less there is to share.
+kernel void coreSettle(texture2d<float,access::read> softIn [[texture(0)]], texture2d<float,access::read> shineIn [[texture(1)]],
+                       texture2d<float,access::write> softOut [[texture(2)]], texture2d<float,access::write> shineOut [[texture(3)]],
+                       texture2d_array<float,access::read> sums [[texture(4)]], constant uint4 &pass [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {
+    const float n = float(pass.x);
+    const int2 end = int2(sums.get_width(),sums.get_height())-1;
+    const float4 tint = sums.read(p,2)/n, glint = sums.read(p,3)/n;
+    if (pass.y==0u) {
+        for (int k=0;k<2;++k) {
+            const float4 sum = sums.read(p,k)/n;
+            const float3 ink = k ? glint.rgb : tint.rgb;
+            const float mean = brightness(sum.rgb), all = brightness(ink);
+            const float4 out = all>1e-5f ? float4(min(sum.rgb/max(ink,.02f*all+1e-6f),60000.f),min(sqrt(max(0.f,sum.w-mean*mean)/n)/all,60000.f)) : float4(0.f);
+            if (k) shineOut.write(out,p); else softOut.write(out,p);
+        }
+        return;
+    }
+    const float4 soft = softIn.read(p), shine = shineIn.read(p);
+    if (pass.y==6u) {
+        const float4 light = sums.read(p,5)/n, a = sums.read(p,0)/n, b = sums.read(p,1)/n;
+        // Where a colour is too dark to divide by, what was measured stays.
+        const float3 da = max(tint.rgb,.02f*brightness(tint.rgb)+1e-6f), db = max(glint.rgb,.02f*brightness(glint.rgb)+1e-6f);
+        const float3 one = brightness(tint.rgb)>1e-5f ? soft.rgb*da : a.rgb, two = brightness(glint.rgb)>1e-5f ? shine.rgb*db : b.rgb;
+        softOut.write(float4(clamp(light.rgb+one+two,0.f,65000.f),1.f),p);
+        shineOut.write(float4(0.f,0.f,0.f,tint.w),p);        // where something stands, for the meter
+        return;
+    }
+    const float4 here = sums.read(p,4)/n;
+    if (here.w<=0.f) { softOut.write(soft,p); shineOut.write(shine,p); return; }
+    const float3 facing = normalize(here.xyz+1e-9f);
+    float2 slope = 0.f;
+    for (int a=0;a<2;++a) {
+        const int2 one = a ? int2(0,1) : int2(1,0);
+        const float x = sums.read(uint2(min(int2(p)+one,end)),4).w/n-here.w, y = here.w-sums.read(uint2(max(int2(p)-one,0)),4).w/n;
+        slope[a] = abs(x)<abs(y) ? x : y;
+    }
+    float2 chance = 0.f;                                 // how far off by chance each may be, from the nine round here
+    float mass = 0.f;
+    for (int y=-1;y<=1;++y) for (int x=-1;x<=1;++x) {
+        const uint2 q = uint2(clamp(int2(p)+int2(x,y),0,end));
+        const float w = (x ? .5f : 1.f)*(y ? .5f : 1.f);
+        const float2 d = float2(softIn.read(q).w,shineIn.read(q).w);
+        chance += w*d*d; mass += w;
+    }
+    chance = 2.5f*sqrt(chance/mass)+1e-5f;
+    const int stride = 1<<(pass.y-1u);
+    const float wide = mix(.7f,40.f,smoothstep(.08f,.5f,glint.w/max(tint.w,1e-3f)));      // a mirror keeps what it shows
+    const float bright = brightness(soft.rgb), gleam = brightness(shine.rgb);
+    float4 sum = 0.f, sum2 = 0.f;
+    float2 all = 0.f;
+    const float tap[3] = {.375f,.25f,.0625f};
+    for (int y=-2;y<=2;++y) for (int x=-2;x<=2;++x) {
+        const int2 d = int2(x,y)*stride, q = int2(p)+d;
+        if (any(q<0) || any(q>end)) continue;
+        const float4 there = sums.read(uint2(q),4)/n, a = softIn.read(uint2(q)), b = shineIn.read(uint2(q));
+        if (there.w<=0.f) continue;
+        const bool own = x==0 && y==0;
+        const float off = abs(there.w-here.w-dot(slope,float2(d)))/(.004f*here.w+.6f*length(slope*float2(d)));
+        const float same = own ? 1.f : tap[abs(x)]*tap[abs(y)]/.140625f*pow(saturate(dot(facing,normalize(there.xyz+1e-9f))),48.f)*exp(-off);
+        const float2 w = own ? float2(1.f) : same*float2(exp(-abs(brightness(a.rgb)-bright)/chance.x),
+                                                         exp(-abs(brightness(b.rgb)-gleam)/chance.y-length_squared(float2(d))/(2.f*wide*wide)));
+        sum += float4(a.rgb*w.x,a.w*a.w*w.x*w.x); sum2 += float4(b.rgb*w.y,b.w*b.w*w.y*w.y);
+        all += w;
+    }
+    softOut.write(float4(sum.rgb/all.x,sqrt(sum.w)/all.x),p);
+    shineOut.write(float4(sum2.rgb/all.y,sqrt(sum2.w)/all.y),p);
+}
+#endif
+#endif

@@ -475,13 +475,15 @@ class Renderer:
 
     def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None,
                  lighting="raster", gi_samples=8, scale="native", hdr=False, exposure=0,
-                 subframes=1, aperture=None, focus=None, bloom=None, detail=0, auto_aperture=False):
+                 subframes=1, aperture=None, focus=None, bloom=None, detail=0, auto_aperture=False, paths=128):
         if not all(isinstance(n, int) and 0 < n <= 16384 for n in (width, height, shadow_size)):
             raise ValueError("Metal dimensions and shadow size must be integers from 1 to 16384")
         if not isinstance(samples, int) or samples not in (1, 2, 4):
             raise ValueError("Expected 1, 2 or 4 samples")
-        if lighting not in ("raster", "reflections", "gi") or scale not in ("native", "quality", "performance"):
+        if lighting not in ("raster", "reflections", "gi", "paths") or scale not in ("native", "quality", "performance"):
             raise ValueError("Unknown lighting or MetalFX mode")
+        if lighting == "paths" and (type(paths) != int or not subframes <= paths <= 16384 or samples != 1 or subframes < 2):
+            raise ValueError("Paths of light need 1 sample, at least 2 subframes and at least one path for each of them")
         if type(gi_samples) != int or not 1 <= gi_samples <= 64 or not -6 <= exposure <= 6:
             raise ValueError("Use 1 to 64 diffuse samples and exposure from -6 to 6")
         if hdr and (width % 2 or height % 2):
@@ -491,7 +493,8 @@ class Renderer:
         self._size = (width, height)
         self._trace = lighting != "raster"
         self._hdr = hdr
-        self._gi = gi_samples if lighting == "gi" else 0
+        self._paths = lighting == "paths"
+        self._gi = gi_samples if lighting == "gi" else round(paths/subframes) if self._paths else 0      # rays or paths for each subframe
         self._exposure = 2.0**exposure
         if type(subframes)!=int or not 1<=subframes<=128 or not 0<=(aperture or 0)<=150:
             raise ValueError("Use 1–128 subframes and a lens opening from 0 to 150 mm")
@@ -509,11 +512,11 @@ class Renderer:
         self._bloom, self._detail = bloom or 0, detail
         film = self._film = subframes>1 or bloom is not None or detail>0
         linear = film or self._trace or hdr or scale != "native" or exposure != 0
-        flags = int(self._trace) | (2 if self._gi else 0) | (4 if linear else 0) | (8 if hdr else 0)
-        flags |= (16 if film else 0) | (32 if subframes>1 else 0)
+        flags = int(self._trace) | (64 if self._paths else 2 if self._gi else 0) | (4 if linear else 0) | (8 if hdr else 0)
+        flags |= (16 if film else 0) | (32 if subframes>1 and not self._paths else 0)
         self._settings = dict(width=width, height=height, shadow_size=shadow_size, samples=samples, source=source,
                               lighting=lighting, gi_samples=gi_samples, scale=scale, hdr=hdr, exposure=exposure,
-                              subframes=subframes, aperture=aperture, focus=focus, bloom=bloom, detail=detail, auto_aperture=auto_aperture)
+                              subframes=subframes, aperture=aperture, focus=focus, bloom=bloom, detail=detail, auto_aperture=auto_aperture, paths=paths)
         self._lock = RLock()
         self._geometry_key = self._packed = self._uploaded = self._sunlit = None
         self._shadow = shadow_size
@@ -525,7 +528,7 @@ class Renderer:
         self._flight = []          # frames under way: how to draw each, the output it goes to and its pixels once they are here
         self._lib = _library()
         if source is None:
-            source = (_MAC / "metal/Core.metal").read_bytes().replace(b"// CORE_NATURE", (_MAC / "metal/Nature.metal").read_bytes()).replace(b"// CORE_FOLDS", (_MAC / "metal/Folds.metal").read_bytes())
+            source = (_MAC / "metal/Core.metal").read_bytes().replace(b"// CORE_NATURE", (_MAC / "metal/Nature.metal").read_bytes()).replace(b"// CORE_FOLDS", (_MAC / "metal/Folds.metal").read_bytes()).replace(b"// CORE_PATHS", (_MAC / "metal/Paths.metal").read_bytes())
         self.shader_sha256 = sha256(source).hexdigest()
         # Code of a shot that moves things on the GPU can bring them into the frame from anywhere.
         self._stays = b"// ASHEN_MOVE" in (source.encode() if isinstance(source, str) else source)
@@ -538,7 +541,7 @@ class Renderer:
             raise _failure(info)
         self._release = finalize(self, self._lib.ashen_core_close, self._handle)
         self._device = dict(backend="Metal", name=name, samples=samples, shadow_size=shadow_size,
-                            lighting=lighting, gi_samples=self._gi, exposure=exposure,
+                            lighting=lighting, gi_samples=0 if self._paths else self._gi, exposure=exposure,
                             scene_format="RGBA16Float" if linear else "RGBA8Unorm",
                             internal_size=self._internal, output_size=self._size,
                             scaler="MetalFX spatial" if self._internal != self._size else "none",
@@ -546,6 +549,7 @@ class Renderer:
         if film:
             self._device.update(subframes=subframes, aperture_mm=aperture or 0,
                                 focus_m=focus or "target", bloom=self._bloom, detail=detail)
+        if self._paths: self._device["paths"] = self._gi*subframes
 
     def started(self):
         """Wait until the shader is built, or say what is wrong in it."""

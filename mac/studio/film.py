@@ -431,6 +431,10 @@ class Film:
                 look["gi_samples"] = min(4, look.get("gi_samples", 4))
             else:
                 look.pop("gi_samples", None)
+            if look["lighting"] == "paths":
+                look["paths"] = min(32, look.get("paths", 32))
+            else:
+                look.pop("paths", None)
             look.pop("samples", None)
         told = ("kind", "file", "data", "focus", "from", *(["speed"] if one["speed"] != 1 else []), *(["seconds"] if one.get("longer") else []))      # its length only matters where it runs on past its own end
         draw = {k: one[k] for k in told if k in one} | {"look": look}

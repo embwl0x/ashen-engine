@@ -964,6 +964,7 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         parser.add_argument("--lighting", choices=OPTIONS["lighting"]["enum"])
         parser.add_argument("--scale", choices=OPTIONS["scale"]["enum"])
         parser.add_argument("--gi-samples", type=int, help="Diffuse rays per shaded pixel, 1 to 64")
+        parser.add_argument("--paths", type=int, help=OPTIONS["paths"]["description"])
         parser.add_argument("--exposure", type=float, help="Exposure in stops, -6 to 6")
         parser.add_argument("--timings", action="store_true", default=None, help="render: "+ACTIONS["render"][1]["timings"]["description"])
     parser.add_argument("--dry-run", action="store_true", default=None, help="Show the resolved plan without rendering. preview and board also build their moments and count what stands there")

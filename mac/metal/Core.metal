@@ -2724,7 +2724,7 @@ kernel void coreDenoise(texture2d<float,access::read> direct [[texture(0)]],
     }
     result.write(c,p);
 }
-#else
+#elif !ASHEN_PATHS
 typedef float4 CoreSurfaceResult;
 #endif
 
@@ -3039,6 +3039,10 @@ WHOLE inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread
         { SkinCell s = skinCell(own*.055f+53.f); ink += marks*(s.other < .05f+.06f*sun ? 1.f : 0.f)*(.5f+.7f*s.dice)*(1.f-smoothstep(.6f,1.f,(s.near+ragged*.02f)/(.035f+.035f*s.dice))); }      // a mole here and there
     }
     base *= exp(-blood*float3(.10f,.74f,.60f)-ink*float3(.46f,.76f,1.f));
+#if ASHEN_PATHS
+    base *= 1.f-.35f*smoothstep(1.95f,3.75f,place.x);
+    return bumped(n,p,height*show)*mix(.6f-.12f*saturate(oily),.36f,wet);     // the way it faces, as long as it is rough
+#endif
     const int looks = ASHEN_SOLAR && !ASHEN_RT ? 1 : view.shutter.w > 8.f ? 2 : view.shutter.w > 2.f ? 5 : 12; const float at = view.shutter.z*float(looks);
     const float3 deep = float3(.00115f,.00047f,.00027f);
     const float far = 1.f-fine;                                          // pores too small to see still spread the shine
@@ -3130,6 +3134,9 @@ WHOLE inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread
     float veins = smoothstep(.80f,1.f,1.f-abs(coreGrain(float3(uv*float2(1.1f,3.2f)+2.f*coreGrain(float3(uv*1.3f,3.f)),7.f))-.5f)*5.f)*smoothstep(1.25f,2.f,out)*sharp;
     float3 white = mix(float3(.59f,.54f,.50f),float3(.60f,.37f,.31f),smoothstep(1.45f,2.15f,abs(uv.x))*.75f); white = mix(white,float3(.60f,.24f,.20f),.33f*veins); white *= mix(float3(.80f,.86f,.95f),float3(1),smoothstep(.98f,1.25f,out));
     float edge = smoothstep(.93f-w*.5f,1.05f+w*.5f,out); base = mix(iris,white,edge);
+#if ASHEN_PATHS
+    return n*.06f;
+#endif
     // The lids and lashes keep most of the light off the top of an eye and out of its corners.
     float lidded = 1.f-.74f*smoothstep(-.15f,.62f,uv.y), corner = 1.f-.5f*smoothstep(1.05f,2.2f,abs(uv.x)); base *= mix(mix(1.f,lidded,.75f),.62f*lidded*corner,edge);
     // What light an eye gets without the sun has mostly touched skin on its way.
@@ -3360,6 +3367,9 @@ WHOLE inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread
     float2 uv = in.finish.xy*4.2f; float foot = max(length(dfdx(uv)),length(dfdy(uv))), near = 1.f-smoothstep(.4f,1.1f,foot);
     float2 wave = float2(sin(uv.x),sin(uv.y)); float over = sin(uv.x*.5f)*sin(uv.y*.5f) > 0.f ? abs(wave.x) : abs(wave.y), slub = (coreGrain(float3(uv*float2(.08f,.9f),3.f))-.5f)*(1.f-smoothstep(.4f,1.3f,foot));
     float3 m = bumped(n,p,near*.00006f*over+.00004f*slub); base *= 1.f-near*.24f*(1.f-over)+.10f*slub;
+#if ASHEN_PATHS
+    return m*.85f;
+#endif
     const int looks = (ASHEN_SOLAR && (!ASHEN_RT || (view.room.x==0.f && view.lamp.w==0.f))) || view.shutter.w > 8.f ? 1 : view.shutter.w > 2.f ? 3 : 8; float3 all = base*fill; float edge = pow(1.f-saturate(dot(n,v)),3.f);
     for (int k=0; k<looks; ++k) {
         float4 dice = lampDice(in.position.xy,k,looks,view);
@@ -4346,7 +4356,7 @@ inline float3 coreLamps(float3 radiance, float3 p, float3 ground, float3 n, floa
     return radiance;
 }
 
-#if (ASHEN_PAINT && ASHEN_VEIL) || ASHEN_WORN
+#if ((ASHEN_PAINT && ASHEN_VEIL) || ASHEN_WORN) && !ASHEN_PATHS
 #define ASHEN_PARTLY 1
 // Which of the samples of a pixel a see-through surface covers.
 struct CoreVeilResult {
@@ -4583,6 +4593,7 @@ fragment void coreHoles(CoreVaryings in [[stage_in]], constant CoreView &view [[
 #endif
 }
 #endif
+// CORE_PATHS
 #if !ASHEN_KERNEL                                                // a kernel holds its rays another way and has no use for this
 fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
                             constant CoreView &view [[buffer(1)]],
@@ -4937,6 +4948,45 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     unlit = true; clear = 0.f;
 #elif ASHEN_VEILED
     if (clear > 0.f && coreShuffle(in.position.xy,view.shutter.z) < clear) { discard_fragment(); unlit = true; }
+#endif
+#if ASHEN_PATHS && !ASHEN_HIDDEN && !ASHEN_SHINING && !ASHEN_SMOKE && ASHEN_LIFE != 3 && ASHEN_LIFE != 5
+    // Its light comes along real paths, see Paths.metal. Here it only says what it is.
+    const float3 flat_ = cross(dfdx(ground),dfdy(ground));
+    bool open = !unlit && !smoke;
+#if ASHEN_NATURE
+    open = open && !natOcean;
+#endif
+    if (open) {
+        float thin = 0.f;
+        bool flesh = false;
+#if ASHEN_LIFE
+        const float3 looks = living(in,n,v,ground,base,float3(0.f),0.f,view,sceneAS,mesh,shadow);
+        roughness = length(looks); n = looks/roughness; flesh = ASHEN_LIFE == 1;
+#else
+        if (figure) { base = figureSurface(base,in.finish,n,v,v,0.f,float3(0.f),float3(0.f),0.f).base; flesh = in.finish.z > -2.5f; }
+        if (in.reflection > 0.f && coreWater(roughness)) {
+            roughness = 0.f;
+            if (pool && !ASHEN_CITY) {
+                const float t = view.zenithAndTime.w; const float2 along = float2(px.y,py.y);
+                n = normalize(n+float3(.005f*filteredWave(p.y*5.f+t,along*5.f,coverage),.012f*filteredWave(p.y*12.f-t,along*12.f,coverage),0.f));
+            }
+        }
+        if (brush > 0.f) {
+            // Grooves tilt the face across them, another way in each sample.
+            const float3 across = cross(n,brushAxis(n)); const float2 dice = coreScatter(in.position.xy+7.f,view.shutter.z);
+            base *= 1.f+.11f*brush*filteredWave(dot(p,across)*2700.f,float2(dot(px,across),dot(py,across))*2700.f,coverage);
+            n = normalize(n+across*(brush*(.055f+.5f*roughness)*sqrt(-log(max(1e-4f,1.f-dice.x)))*cos(6.2831853f*dice.y)));
+        }
+#endif
+#if ASHEN_GROW
+        if (in.finish.z < .25f) thin = leafLight(in.finish.z);
+#elif ASHEN_PAINT
+        if (paint.light.w > 0.f && base.g > max(base.r,base.b)) thin = .38f;
+#elif ASHEN_MATTER
+        thin = ROW(in.recipe-32,7).z;
+#endif
+        return laidOut(emission*base+aglow,ground,n,flat_,base,roughness,float4(metalness,transmission,in.reflection,thin),optics.z,flesh);
+    }
 #endif
     CoreEmitter emitter = coreEmitter(p,view);
     float3 light = emitter.direction;
@@ -5482,6 +5532,11 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             , covered
 #endif
             };
+#elif ASHEN_PATHS
+#if ASHEN_WORN
+    if (covered == 0u) discard_fragment();
+#endif
+    return {float4(rgb,ASHEN_SMOKE ? puff : 1.f),uint4(0u),uint4(0u),uint2(0u)};
 #elif ASHEN_PARTLY
     return {float4(rgb,1.f-saturate(mark)),covered};
 #else
@@ -5599,6 +5654,11 @@ kernel void coreAir(
     }
     float4 c = image.read(at);
     sum /= float(looks);
+#if ASHEN_PATHS && ASHEN_NATURE
+    // The light behind this air is still to come, so it learns how much of it gets through.
+    { const float4 was = c; c.rgb = 0.f; NAT_AIR const float3 none = c.rgb; c.rgb = 1.f; NAT_AIR const float3 much = c.rgb-none;
+      image.write(float4(was.rgb*much+none+sum,was.a*dot(much,float3(.3f,.59f,.11f))),at); return; }
+#endif
 #if ASHEN_LINEAR
     c.rgb += sum;
 #else
