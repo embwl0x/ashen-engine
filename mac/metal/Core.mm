@@ -1605,13 +1605,13 @@ struct CoreRenderer {
 
     // List what glows in the first records of a pose, each with its share of the light, so a
     // shader can draw one of them. Pictures and smoke bring light of another kind.
-    static NSUInteger seek(std::vector<Object> &next, Mesh *const *order, const uint8_t *casts, NSUInteger count) {
+    static NSUInteger seek(std::vector<Object> &next, Mesh *const *order, const uint8_t *casts, NSUInteger count, bool pictures) {
         std::vector<std::pair<uint32_t, double>> found;
         double all = 0;
         for (NSUInteger i = 0; i < count; ++i) {
             const Object &o = next[i];
             const float *p = o.place;
-            if (!(o.turn[7] > 0) || casts[i] & Untraced || o.smoke || o.paint) continue;
+            if (!(o.turn[7] > 0) || casts[i] & Untraced || o.smoke || (o.paint && !pictures)) continue;
             const double size = std::cbrt(std::abs(p[0]*(p[5]*p[10]-p[6]*p[9]) - p[1]*(p[4]*p[10]-p[6]*p[8]) + p[2]*(p[4]*p[9]-p[5]*p[8])));
             const double gives = o.turn[7]*(.3*o.albedo[0]+.5*o.albedo[1]+.2*o.albedo[2])*order[i]->surface()*size*size;
             if (gives > 0) found.push_back({uint32_t(i), gives}), all += gives;
@@ -1677,7 +1677,7 @@ struct CoreRenderer {
         });
         if (invalid) throw std::runtime_error("A mesh changed its layout during the exposure");
         layout = layout && !changed;
-        const NSUInteger sought = flags & (Bounce | Paths) ? seek(next, order, casts, count) : 0;
+        const NSUInteger sought = flags & (Bounce | Paths) ? seek(next, order, casts, count, flags & Paths) : 0;
         if (!closing && known && members == cast && pose.size() == count &&
             (!count || !std::memcmp(next.data(), pose.data(), count*sizeof(Object)))) return false;
         pose = std::move(next);

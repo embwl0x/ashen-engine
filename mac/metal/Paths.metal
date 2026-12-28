@@ -515,7 +515,14 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
                                 if (far2<1e-8f || (dot(d,s.face)<=0.f && to.thin<=0.f)) continue;
                                 const Sent e = sends(to,m,v,d,often);
                                 const float asks = glowChance(o,g.corner,d,sqrt(far2)), lone = asks/(asks+e.chance);
-                                const float3 brings = g.albedo*(o.turn[1].w*lone/(4.f*M_PI_F*asks));
+                                float3 shows = g.albedo;
+#if ASHEN_AMONG
+                                if (o.paint) {
+                                    const CoreLook look = coreStruck(o,tri,at,.02f*sqrt(far2));
+                                    shows = o.paint->way.x>0.f ? 0.f : saturate(shows*look.color)*look.opacity;
+                                }
+#endif
+                                const float3 brings = shows*(o.turn[1].w*lone/(4.f*M_PI_F*asks));
                                 const float weight = brightness((e.body+e.face)*brings);
                                 if (!(weight>0.f)) continue;
                                 all += weight;
