@@ -54,7 +54,7 @@ class Head:
         w /= w.sum(1, keepdims=True)
         out = norm((self.n[i]*w[..., None]).sum(1))
         d = ((flat-(self.p[i]*w[..., None]).sum(1))*out).sum(1)
-        d = np.where(far[:, 0] > 2.5, np.maximum(d, .8*far[:, 0]), d)
+        d = np.where((far[:, 0] > 2.5) & (d > 0), np.maximum(d, .8*far[:, 0]), d)
         return d.reshape(q.shape[:-1]), out.reshape(q.shape)
 
     def reach(self, way):
@@ -134,7 +134,8 @@ def shoulders(o, wide=19., deep=9.5):
         y = y-1.5
         e = np.hypot(x/wide, y/deep)
         by = np.maximum(1/np.maximum(e, .3)-1, 0)*ramp(-13, -19, z)
-        return q+xyz(x*by*.3, (y+np.sign(y)*.3)*np.minimum(by, 1.5), 0)
+        neck = np.maximum(1/np.maximum(np.hypot(x/6, y/6.6), .3)-1, 0)*ramp(-8, -11, z)
+        return q+xyz(x*(by*.3+neck), (y+np.sign(y)*.3)*np.minimum(by, 1.5)+y*neck, 0)
     return push
 
 
@@ -240,10 +241,12 @@ def locks(path, r, side, levels, seed=0, u=None, long=None):
         rng = chance(seed, f"locks {k}")
         own = cKDTree(place[:many]).query(place, workers=hands())[1]
         mid = path[:many]
-        tight = (join*(pull*rng.uniform(.55, 1.25, many)).clip(0, .96)[own])[:, None]*ramp(.05, .85, u)*(1-free*ramp(.6, 1, u))
+        apart = np.linalg.norm(mid[own][:, [K//2, -1]]-path[:, [K//2, -1]], axis=2).max(1)
+        near = join*ramp(8, 4, apart)                            # what runs another way joins no lock
+        tight = (near*(pull*rng.uniform(.55, 1.25, many)).clip(0, .96)[own])[:, None]*ramp(.05, .85, u)*(1-free*ramp(.6, 1, u))
         ph, f, far = rng.uniform(0, TAU, (many, 1, 3)), rng.uniform(.5, 1.4, (many, 1, 3)), rng.uniform(.3, 1, (many, 1, 1))
         wander = roam*far*(np.sin(TAU*f*u[:, None]+ph)-np.sin(ph))*u[:, None] if roam else 0*mid
-        def gather(s): return path[s]+(mid[own[s]]-path[s])*tight[s][..., None]+wander[own[s]]*join[s, None, None]
+        def gather(s): return path[s]+(mid[own[s]]-path[s])*tight[s][..., None]+wander[own[s]]*near[s, None, None]
         path = np.concatenate(together(gather, batches(N, 8000)))
     return path, own
 
@@ -364,7 +367,7 @@ def combed(head, cut):
         side = np.tanh(2.2*(x-line))*(1-back_)
         front, back, top = ramp(1, -7, y), ramp(2.5, 7, y), ramp(1, 8, z)
         if cut.down: v = xyz(.16*x+1.7*(1-cut.down)*side, -1, -.55)
-        else: v = xyz(side*(1.1-.5*back)+.1*x*back, (.25+(1.5+.8*back_)*cut.sweep*front+.6*back)*top+(.25+.9*back_)*cut.sweep, -.5-1.2*(1-top))
+        else: v = xyz(side*(1.1-back)+.1*x*back, (.25+(1.5+.8*back_)*cut.sweep*front+.6*back)*top+(.25+.9*back_)*cut.sweep, -.5-1.2*(1-top))
         return norm(v-m*(v*m).sum(1, keepdims=True))
     return way
 
@@ -404,7 +407,10 @@ def blend(guide, gr, gs, r, side, size):
     """Hairs between guides, each running as the four nearest on its side of the part do, up to `size` of their length."""
     far, k = cKDTree(np.column_stack((gr, 4*gs))).query(np.column_stack((r, 4*side)), min(4, len(gr)), workers=hands())
     far, k = far.reshape(len(r), -1), k.reshape(len(r), -1)
-    w = (1/(far+.12)**2).astype("f4")
+    # A hair goes one way with the guides beside it or the other, never through the head between them.
+    some_ = guide[:, [guide.shape[1]//3, 2*guide.shape[1]//3, -1]]
+    apart = np.linalg.norm(some_[k]-some_[k[:, :1]], axis=3).max(2)
+    w = (1/(far+.12)**2*ramp(7, 3, apart)).astype("f4")
     w /= w.sum(1, keepdims=True)
     guide = guide.astype("f4")
     def some(s):
@@ -415,7 +421,7 @@ def blend(guide, gr, gs, r, side, size):
 
 def lying(head, r, n, cut, young, seed, u, share, guides, body):
     """Hair that nothing holds, `share` of all there is."""
-    side = np.sign((r-head.o)[:, 0]-cut.part) if cut.down < 1 else np.zeros(len(r))
+    side = np.sign((r-head.o)[:, 0]-cut.part)*ramp(7, 2, (r-head.o)[:, 1]) if cut.down < 1 else np.zeros(len(r))      # it is not parted behind
     G, left = min(len(r), guides), shrunk(cut)
     reach = cut.length*left*(1.02+.5*cut.blunt)
     guide = fall(head, r[:G], n[:G], combed(head, cut), np.full(G, reach), 40, volume=cut.volume*(1-.6*cut.wet)*(1-.5*bool(cut.down)),
