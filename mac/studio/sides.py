@@ -302,9 +302,12 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
             except Exception: raise Problem("picture", f"{p.name} is damaged, or not a picture Ashen can read. Put a PNG, JPEG or WebP in its place, or take it out of the folder") from None
             im = Image.alpha_composite(Image.new("RGBA", im.size, "black"), im).convert("RGB"); im.thumbnail((2048, 2048), Image.LANCZOS); put(to, im, quality=96, subsampling=0)
         (here/"looks").mkdir(exist_ok=True); looks = looks_in(path); [p.unlink() for p in (here/"looks").glob("*.jpg") if p.stem not in looks]; names |= {f"../looks/{w}.jpg": p for w, p in looks.items()}
-        together(bring_in, names); names = {n: p for n, p in names.items() if not n.startswith("../")}; reading = {"from": str(path.resolve()), "height": (reading or {}).get("height", 1.7), "around": {n: old.get(n, sided(here, n)) for n in names if n not in out}, "without": out, **({"worn": worn} if (worn := (reading or {}).get("worn")) else {})}
+        together(bring_in, names); names = {n: p for n, p in names.items() if not n.startswith("../")}; reading = {"from": str(path.resolve()), "height": (reading or {}).get("height", 1.7), "around": {n: old.get(n, sided(here, n)) for n in names if n not in out}, "without": out, **({"worn": worn} if (worn := (reading or {}).get("worn")) else {}), **{k: reading[k] for k in ("hair",) if k in (reading or {})}}
     if height: reading["height"] = height
-    if "worn" in (change := dict(change or {})): reading["worn"] = kit.rows(change.pop("worn"), reading.get("worn", []), {n: Image.open(here/"around"/n).size for n in reading["around"]})
+    if "hair" in (change := dict(change or {})):
+        if not isinstance(hair := change.pop("hair"), bool): raise Problem("set.hair", "Use true for hair with a shape of its own, or false for hair as flat as it is painted")
+        reading["hair"] = hair
+    if "worn" in change: reading["worn"] = kit.rows(change.pop("worn"), reading.get("worn", []), {n: Image.open(here/"around"/n).size for n in reading["around"]})
     for n, q in change.items():
         match = [k for k in [*reading["around"], *reading["without"]] if n in (k, Path(k).stem) or Path(n).stem == Path(k).stem]
         if not match: raise Problem(f"set.{n}", "Name one of the pictures: "+", ".join(sorted(reading["around"])))
@@ -332,7 +335,7 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
         return dict(step="a closer look", do=tale, change=say(set=dict([min(answer["sides"].items())])), next=say(), ready=True, **{**answer, "look": str(here/"near.png")}, pictures=some, **({"painted": share} if share else {}), **({"parts": [dict(place=a, picture=n, unlike=f, closer=say(near=f"{Path(n).stem} {a}")) for f, n, a, _ in parts[:12]]} if parts else {}))
     fits = fitted(here, name, figure, say)
     if touch.lift(here, name, load(here, reading), key(here, reading), counted(here, reading)["around"], tell): figure = load(here, reading)
-    if any([one(here, reading.get("height", 1.7), tell) for one in (sight.set_eyes, muscles.set_face)]+[mane.grow(here, tell)]): figure = load(here, reading); can = figure.mover.can()
+    if any([one(here, reading.get("height", 1.7), tell) for one in (sight.set_eyes, muscles.set_face)]+[mane.grow(here, reading.get("hair"), tell)]): figure = load(here, reading); can = figure.mover.can()
     put(sheet, beside(name, figure, here, liked)); better = []; odd = at_odds(flat); out = bool(figure.stance.get("turns")); arms = any("arm" in l.name for l in figure.limbs); near = [q for q in flat if q["close"]]
     wide = {c: [a for a, w in gaps(flat, c) if w > WIDEST][:3] for c in (False, True)}
     if odd: better.append(dict(why=f"{', '.join(q['save_as'] for q in odd)} {'does' if len(odd) == 1 else 'do'} not show the same as the pictures beside {'it' if len(odd) == 1 else 'them'}, so a seam can show where they meet. Have {'it' if len(odd) == 1 else 'them'} drawn again to match, or leave {'it' if len(odd) == 1 else 'them'} out with null.", pictures=odd))

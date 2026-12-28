@@ -208,7 +208,12 @@ TRANSFORM = {"position": XYZ, "rotation": array(number(-36000, 36000)),
 from .matter import ROWS, WISH
 MATTER = list(ROWS)
 NAMED = {"type":"string","examples":MATTER}              # any word: one with no row of its own takes the nearest
-INVENT = record(dict(like=NAMED,piece={"type":"string","description":"JPEG or PNG, or bed, split, furrow, smooth, soil, litter, sand, snow, cast, fired, grain, oxide, weave or hide."},across={"type":"number","exclusiveMinimum":0},
+MILLIMETRES = number(0,100)
+STUFF = dict(hard={"type":"number","minimum":.001,"maximum":100000,"description":"In megapascals: snow .02, oak 60, concrete 500, steel 1800, granite 4000."},
+    brittle={**UNIT,"description":"0 dents and flows, 1 chips and cracks."},spring={**UNIT,"description":"The share of a blow it gives back, as rubber does."},
+    heavy={**number(1,30000),"description":"Kilos in a cubic metre."},skin={**MILLIMETRES,"description":"Millimetres of paint or varnish. A mark that goes deeper shows what is under it."},
+    under={"type":"string","description":"What lies under the skin: a colour or a material such as steel."})
+INVENT = record(dict(STUFF,like=NAMED,piece={"type":"string","description":"JPEG or PNG, or bed, split, furrow, smooth, soil, litter, sand, snow, cast, fired, grain, oxide, weave or hide."},across={"type":"number","exclusiveMinimum":0},
     lay=choice("free","along","laid","heap"),round=UNIT,shift=UNIT,unit=array({"type":"number","minimum":.000001},2,2),joint=POSITIVE,mortar=HEX,grout=choice(*MATTER),color=HEX,angle=ANGLE,
     crystal=POSITIVE,rise=number(-1,1),relief=POSITIVE,contrast=POSITIVE,years=POSITIVE,scale=number(.01,1000),colors=array(HEX,2,4),glow=number(0,16),
     **dict.fromkeys("roughness metal cracks moss wet dust rust range through veins patina stain peel frost burn bleach drinks".split(),UNIT)))
@@ -217,6 +222,7 @@ MADE = {"anyOf":[NAMED,INVENT], "description":'Try "granite", {"like":"granite",
 MATERIAL = {"color": HEX,
             "made":MADE, "top":MADE,
             "wear":{**UNIT, "description":"Dirt, chips and damp, strongest low down and on edges."},
+            "stuff":{"anyOf":[NAMED,record(dict(STUFF,like=NAMED))],"description":'What a blow finds. Without it that follows from made, or from metallic, transmission and roughness. Try "oak" or {"like":"steel","skin":0.1}.'},
             "drinks":{**UNIT,"description":"How much rain soaks in. A solid sheds its rain unless this is given: 0 lets water stand on a flat top, as on a roof with no drain."},
             "transmission":{**UNIT,"description":"Glass clarity. Use reflections or gi for refraction through closed geometry."},
             "thickness":{**number(0,.255),"description":"Glass absorption depth in metres, rounded to millimetres. Zero uses traced distance."},
@@ -1123,6 +1129,8 @@ OBJECT = {"land":LAND,**TRANSFORM, **PLANT, "ground":GROUND, "cover":COVER, "mat
                     "description":"Land the pieces from the ground up. Give the last second, {from, to, beat} in seconds and beats per minute, or {cues: [0.5, 1, 1.5]} for exact landing times."},
           "physique":either("Try athlete or a row from describe body",WORD,PHYSIQUE),"goal":INTENT,
           "person": PERSON, "sites": SITES, **dynamics.FIELDS(array,number,record,ID)}
+from .marks import BLOW, MARKS
+OBJECT.update(blows=BLOW(array,number,record,XYZ,NAMED,STUFF), marks=MARKS)
 SCATTERED = ("crowd","sparks","city","reeds","dust","smoke","spray")
 USED_BY = {"land":("land",),**dict.fromkeys(ATTACH, ("building",)),**dict.fromkeys(PLANT, ("plant",)), "tube": ("ring",), "count": SCATTERED, "seed": ("land","plant","terrain","person","building",*SCATTERED),
            "physique":("measured",),"goal":("measured",),"person": ("person",), "sculpture": ("sculpture",), "face": ("sculpture","figure"), "figure": ("figure",), "lit": ("figure",),
@@ -1168,12 +1176,13 @@ SCENE = record({
     "water": WATER_SPEC,
     "weather": WEATHER_SPEC,
     "ease": choice("linear", "smooth"),
+    "marks": MARKS,
     "tracks": {**mapping(array(array({}, 2, 2), 1, 128), 128, r"^([a-z][a-z0-9_.-]{1,120}|objects\.[a-z][a-z0-9_.-]{0,120}\.shapes\..{1,80})$"),
                "description":"Keys [second, value] by dotted name, such as camera.eye or objects.orb.position. A point can also go by a way: [8, {\"around\": [0, 0, 1]}] orbits until second 8, [8, {\"follow\": \"hero\"}] goes with hero, [6, {\"along\": [[4, 0, 1], [4, 9, 2]]}] flies a path. It begins at the key before, or at second 0 from the field itself. See describe way. A patch changes single keys by their second: {\"tracks\": {\"camera.eye\": {\"2\": [1, -8, 3], \"4\": null}}}."}
 }, "version", "duration", "camera", "materials", "objects")
 
 ANIMATED = {"world":WORLD,"camera": {k:v for k,v in CAMERA.items() if k != "fly"}, "light": {k:v for k,v in LIGHT.items() if k not in ("real","like","bodies","layers","panels")}, "objects": TRANSFORM,
-            "materials": {k: v for k, v in MATERIAL.items() if k not in ("color", "made", "top")},
+            "materials": {k: v for k, v in MATERIAL.items() if k not in ("color", "made", "top", "stuff")},
             "lamps": {k: v for k, v in LAMP.items() if k not in ("color","show")}}
 ANIMATED["light"].update(clouds=UNIT,exposure=number(-6,6))
 # What moves only on an object of one kind, by its words after the object's name. NAME is one of the object's own.
@@ -1318,6 +1327,8 @@ def check(data, where=None, apart=()):
             check_crowd(item,path)
         elif "count" in item:
             validate(item["count"],number(1,4000,"integer"),path+".count")
+        for i,blow in enumerate(item.get("blows",())):
+            if blow["at"]>=data["duration"]: raise Problem(f"{path}.blows[{i}].at","Strike before the end of the shot")
         if "material" not in item and item["shape"] not in OWN_LOOK:
             if item["shape"] not in BARE:
                 raise Problem(path+".material","Missing required field")
