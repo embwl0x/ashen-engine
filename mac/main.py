@@ -79,8 +79,9 @@ def main(args):
         from studio.closer import main as closer
         return closer()
     elif command == "show":
-        if not rest:
-            raise SystemExit("Usage: ./run.sh show PICTURE, FILM or FOLDER [what it is]")
+        if not rest or rest[0] in ("--help", "-h"):
+            print("Usage: ./run.sh show PICTURE, FILM, SCENE or FOLDER [what it is]")
+            return 0 if rest else 2
         from studio.live import show
         show(rest[0], " ".join(rest[1:]))
     elif command == "core":

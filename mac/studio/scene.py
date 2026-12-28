@@ -455,20 +455,14 @@ class Shot:
             elif item["shape"] == "plant":
                 mesh = self.meshes[key] = plant(**{k:item[k] for k in (*PLANT,"height","seed") if k in item and k!="age"})
                 self.triangles += triangle_count(mesh)
-            elif {"do","rig"} & item.get("person",{}).keys():
-                self.deeds.append(key)
+            elif item["shape"] in ("person","measured"):
                 self.meshes[key] = None
-            elif item["shape"] == "person":
-                from .person import Person, tall
-                from .locomotion import plan_route
-                item = data["objects"][key] = dict(item,person=tall(item.get("person",{}),item.get("seed",0)))
-                route = plan_route(item["person"],f"objects.{key}.person")
-                if route:
-                    self.routes[key] = route
-                figure = Person(item, data["materials"].get(item.get("material"),{}).get("color","#286776"))
-                self.meshes[key] = figure
-            elif item["shape"] == "measured":
-                self.meshes[key] = None
+                if {"do","rig"} & item.get("person",{}).keys(): self.deeds.append(key)
+                elif item["shape"]=="person":
+                    from .person import tall
+                    from .locomotion import plan_route
+                    item = data["objects"][key] = dict(item,person=tall(item.get("person",{}),item.get("seed",0)))
+                    if route := plan_route(item["person"],f"objects.{key}.person"): self.routes[key] = route
             elif item["shape"] == "crowd":
                 first = pose(data,0,weather=True)
                 self.meshes[key] = self.crowds[key] = self.company(key,item,first.get("state"),first.get("state",first["light"]).get("wind",(0,0)))
@@ -787,8 +781,9 @@ class Shot:
     def company(self, key, item, state, wind):
         """The people of a crowd, dressed for the weather."""
         from .crowd import company
+        from .crew import once
         if state and state["temperature"]<9 and "cast" not in item: item = {"who":"winter",**item}
-        return company(json.dumps({k:v for k,v in item.items() if k not in ("shape","position","rotation","scale","casts_shadow","material")}),key,tuple(wind))
+        return once(company,(json.dumps({k:v for k,v in item.items() if k not in ("shape","position","rotation","scale","casts_shadow","material")}),key,tuple(wind)))
 
     def stand(self, scene, p, time, wind, only=None, camera=None):
         """Put everything into a scene as it is posed at a moment, or only one thing."""
@@ -810,22 +805,24 @@ class Shot:
                     mesh = self.meshes[key] = city(**opts)
                     if mesh.land: self.meshes[terrain(town,{k:m for k,m,_ in opts["models"]})] = mesh.land
         shaped, modeled, shown, groups = {}, {}, {}, []
+        still = getattr(scene,"still",False)
+        def past(key): return None if still else (Shown(self),key)
         actors,props = {},{}
-        for name in self.deeds:
-            entry = p["objects"][name]
+        if self.deeds:
             from .act import acted
             from .lens import hold
             from types import SimpleNamespace
-            if not props:
-                for k,v in p["objects"].items():
-                    if hasattr(self.meshes[k],"positions"):
-                        at,M = transform(k)
-                        props[k] = SimpleNamespace(mesh=self.meshes[k],position=at,transform=M,sites=v.get("sites",{}))
+            for k,v in p["objects"].items():
+                if hasattr(self.meshes[k],"positions"):
+                    at,M = transform(k)
+                    props[k] = SimpleNamespace(mesh=self.meshes[k],position=at,transform=M,sites=v.get("sites",{}))
+        for name in self.deeds:
+            entry = p["objects"][name]
             pos = entry.get("position",[0,0,0])
             lens = None
             if camera:
                 lens = hold(self.sites.setdefault("lenses",{}),("actor",name),np.subtract(camera["eye"],pos),camera.get("fov",45),getattr(self,"piece_detail",None) or 1080)
-            actors[name] = acted(None if getattr(scene,"still",False) else (Shown(self),name),time,entry["person"],entry.get("seed",0),materials.get(entry.get("material"),Surface("#286776")).color,
+            actors[name] = acted(past(name),time,entry["person"],entry.get("seed",0),materials.get(entry.get("material"),Surface("#286776")).color,
                                  pos,entry.get("rotation",[0,0,0])[2],props,lens,wind)
         def target(name):
             if name not in p["objects"]: raise Problem("toward",f"No object called {name}")
@@ -834,15 +831,14 @@ class Shot:
             mesh,(R,T),(at,turn) = self.meshes[key],ways.frames(self.data,key,p),transform(key)
             if state:=p.get("state"): mesh = self.company(key,item,state,wind)
             return mesh.drawing(time,key,camera["eye"],R @ turn,R @ at+T,target,item.get("casts_shadow",True),fov=camera.get("fov",45),pixels=getattr(self,"piece_detail",None) or 1080,aim=camera["target"],lens=getattr(self,"crowd_views",None))
-        crowds = {}
-        for key, item in p["objects"].items() if only is None else [(only,p["objects"][only])]:
+        items = p["objects"] if only is None else {only:p["objects"][only]}
+        if self.crowds:
+            from .crowd import at_once
+            crowds = iter(at_once(drawing(k,v) for k,v in items.items() if k in self.crowds))
+        for key, item in items.items():
             mesh = self.meshes[key]
             if key in self.crowds:
-                if not crowds:                                       # all of them say at once whom they need
-                    from .crowd import at_once
-                    all_ = [k for k in p["objects"] if k in self.crowds and only in (None,k)]
-                    crowds = dict(zip(all_,at_once([drawing(k,p["objects"][k]) for k in all_])))
-                first,*rest = crowds[key]
+                first,*rest = next(crowds)
                 if only is not None: return first
                 scene.objects.append(first)
                 groups.extend(rest)
@@ -862,17 +858,15 @@ class Shot:
             elif item["shape"] == "person":
                 opts = item.get("person",{})
                 if p.get("state",{}).get("temperature",20)<9: opts = {"coat":.92,**opts}
+                from .person import built, later
+                pos,turn,scale = item.get("position",[0,0,0]),rotate(*item.get("rotation",())),item.get("scale",1)
                 holds = {}
                 if opts.get("grasp"):
                     from .grasp import targets
-                    holds = targets(opts["grasp"],time,transform,item.get("position",[0,0,0]),
-                                    rotate(*item.get("rotation",())),item.get("scale",1))
+                    holds = targets(opts["grasp"],time,transform,pos,turn,scale)
                 ground = opts.get("ground")
-                from .person import built, later
-                mesh = later(None if getattr(scene,"still",False) else (Shown(self),key),
-                             (partial(built,wind=wind,ground=(self.meshes[ground],*transform(ground)) if ground else None,
-                                      position=item.get("position",[0,0,0]),rotation=rotate(*item.get("rotation",())),
-                                      scale=item.get("scale",1)),None,time,mesh.seed,mesh.color,opts,holds))
+                make = partial(built,wind=wind,ground=(self.meshes[ground],*transform(ground)) if ground else None,position=pos,rotation=turn,scale=scale)
+                mesh = later(past(key),(make,None,time,item.get("seed",0),materials.get(item.get("material"),Surface("#286776")).color,opts,holds))
             if item["shape"] == "model":
                 made = self.models[key]
                 parts, nodes = made.at(time,item.get("clip"),item.get("shapes"),item.get("pose"))
@@ -880,7 +874,7 @@ class Shot:
             if item["shape"] == "measured":
                 dye = materials[item["material"]].color if "material" in item else "#355064"
                 from .person import later, measured
-                mesh = later(None if getattr(scene,"still",False) else (Shown(self),key),(measured,None,time,item.get("physique","athlete"),item.get("goal"),dye))
+                mesh = later(past(key),(measured,None,time,item.get("physique","athlete"),item.get("goal"),dye))
                 look = Surface("#ffffff")
             elif item["shape"] == "person":
                 look = replace(materials.get(item.get("material"),Surface()),color="#ffffff")
@@ -935,8 +929,6 @@ class Shot:
                 instance.part = shown[key][0][0]
                 instance.joints = {k:instance.transform @ v+instance.position for k,v in self.places[key].joints(item.get("only")).items()}
                 instance.position, instance.casts_shadow = instance.transform @ shift+instance.position, False
-            if item["shape"] in ("figure","measured"):
-                instance.joints = {k:instance.transform @ v+instance.position for k,v in mesh.joints.items()}
             if item["shape"] == "sculpture":
                 instance.part = made.main
             if item["shape"] == "sculpture" and places:
@@ -953,12 +945,15 @@ class Shot:
             elif item["shape"] == "person":
                 from .person import rig
                 instance.__class__,instance.known = Posed,rig
-                if not getattr(scene,"still",False) and any(o["shape"]=="pool" for o in p["objects"].values()):
-                    mesh.surface = mesh.surface.copy()
-                    dynamics.wet_shoes(instance,p,lambda k: ways.frames(self.data,k,p),key)
-        if only is not None:                                              # one part of it knows where all the joints are
-            return ways.put(scene.objects[0],*ways.frames(self.data,only,p))
-        for o in list(scene.objects):
+        if not still: finish(scene.objects,{})
+        pool = not still and any(o["shape"]=="pool" for o in p["objects"].values())
+        for (key,item),o in zip(items.items(),scene.objects):
+            if item["shape"] in ("figure","measured"):
+                o.joints = {k:o.transform @ v+o.position for k,v in o.mesh.joints.items()}
+            if pool and item["shape"]=="person" and key not in actors:
+                o.mesh.surface = o.mesh.surface.copy()
+                dynamics.wet_shoes(o,p,lambda k: ways.frames(self.data,k,p),key)
+            if only is not None: return ways.put(o,*ways.frames(self.data,only,p))
             if getattr(o.mesh,"sea",None) is not None:
                 scene.reflection_z = o.position[2]+o.transform[2,2]*o.mesh.sea
         for key, lamp in p.get("lamps",{}).items():
@@ -997,8 +992,7 @@ class Shot:
                         scene.objects[i].part = one.part
 
         scene.objects.extend(groups)
-        if not getattr(scene,"still",False):
-            finish(scene.objects, {})
+        if not still:
             for key,host in zip(p["objects"],scene.objects):
                 if falls := getattr(host.mesh,"falls",None):
                     from .grow import places as placements

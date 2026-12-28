@@ -68,11 +68,10 @@ def positions(spec,path,spacing):
     return [(k,spec.get("across",(k+.5)*length/count-length/2 if "rhythm" in spec or "at" in spec else 0)) for k in bays]
 
 
-def free(hung,juts,street):
-    """Signs, each where nothing is in its way. One that hangs out over the street goes to the nearest gap between the balconies
-    and the other signs of its house, or under the balconies if there is no gap. With no room there either no shop hangs one.
+def free(hung,juts,street,signs):
+    """Signs, each where nothing is in its way. One that hangs out over the street goes to the nearest gap between balconies,
+    lamps and other signs, or under the balconies if there is no gap. With no room there either no shop hangs one.
     A sign somebody asked for always hangs, out before the balconies beside it, where no rail covers it."""
-    signs = []
     for spec,path,lo,h,spacing,*rest,asked in sorted(hung,key=lambda q:not q[-1]):
         if abs(spec.get("turn",0))!=90:
             yield spec,path,lo,h,spacing,*rest
@@ -976,7 +975,7 @@ def house(b,seed,s,xy,turn,z,sight):
                 above[n_] = wetted
         # Damp reaches the first storey. Only rooted climbers reach higher.
         if not index and s.get("years",1)<0: start_face = len(b.faces)
-    for sign in free(hung,juts,heights[0]): lettering(b,*sign[:-1],pixel,sign[-1])
+    for sign in free(hung,juts,heights[0],list(s.get("posts",()))): lettering(b,*sign[:-1],pixel,sign[-1])
     # Draw the same section round every outline, including the eaves of the court.
     # A fascia closes the shadow below the overhang. It ends where the roof begins, under the lip of the first course.
     spread = 1+2*s["eaves"]/np.array([w,d])
@@ -1212,6 +1211,7 @@ class Blocks:
         self.houses.append(what)
         self.lots.append(len(self.waits))
         self.later(partial(glance,q=shape(s,xy,turn,z)),partial(house,**what))
+        return what["s"]
 
     def mesh(self, weather):
         return join([self.arrays(weather)])
@@ -2864,7 +2864,7 @@ def plots(b,s,lines,edits,ground,seed,size):
                     b.mark(s["draw"]+" hall")
                     sites[b.marks[-1][2]] = sites[address]
                 b.dice = r.uniform(.35,.92)
-                b.house(r,rule,center,np.arctan2(*u[::-1]),z)
+                home = b.house(r,rule,center,np.arctan2(*u[::-1]),z)
                 if growing and shore and "water" in s and rule["parts"] and z<s["water"]+3:
                     # A waterside plot can have a landing at its back door.
                     rear = center+away*d/2
@@ -2919,7 +2919,11 @@ def plots(b,s,lines,edits,ground,seed,size):
                         line[:,2] -= np.sin(np.linspace(0,np.pi,len(line)))*.47
                         b.tube(TRIM,IRON,[(*pt,.021) for pt in line],4)
                     previous = [*post,z+high]
+                    pole = len(b.faces)
                     lantern(b,post,u,away,z,rule.get("technology",0) if width>5 else 0)
+                    lamp = np.concatenate([q for q,*_ in b.faces[pole:]]).reshape(-1,3)
+                    across,out = ((lamp[:,:2]-post)@axes.T).T
+                    home["posts"] = [(0,(post-center)@u,abs(across).max(),z,lamp[:,2].max(),(front-post)@away-out.min())]
     if surveyed and "water" in s and s.get("shore"):
         # Follow the actual waterline, including stretches with no street at the edge.
         sea = s["water"]

@@ -20,7 +20,7 @@ from . import live
 from .scene import Shot, Surface, bulb, illuminate, outdoors, world, glow, whole_view, one_piece
 from .world import geometry, settle, Sparks
 from . import dynamics
-from .crew import each
+from .crew import each, every
 from .sculpt import rotate, triangle_count
 from .swarm import Swarm
 from .view import Camera
@@ -69,6 +69,20 @@ class Felt(BaseException):
     """Ends a look at a shot that only asks what wind a figure feels."""
 
 
+class Waiting(Swarm):
+    """A crowd waits with its neighbours until the shot asks about one of them."""
+    def __init__(self,stage,crowd,drawing):
+        self.__dict__.update(stage=stage,crowd=crowd,drawing=drawing)
+
+    def __getattr__(self,key):
+        self.stage.hang()
+        return getattr(self,key)
+
+    def __setattr__(self,key,value):
+        self.stage.hang()
+        setattr(self,key,value)
+
+
 class Stage:
     def __init__(self, t, duration):
         self.t = t
@@ -83,7 +97,7 @@ class Stage:
         self.meshes = {}
         self.covers = []
         self.unaimed = []                               # animals named before the camera
-        self.bare = []                                  # buildings whose signs are not up yet
+        self.bare,self.waiting = [],[]                  # buildings and crowds whose parts are not here yet
         self.ahead = None                               # makes all the buildings the shot has yet to name, too
         self.counted = True                             # whether anybody asks for the names of what is here
         self._seats = 0                                 # how many things so far are cut for the lens
@@ -476,6 +490,7 @@ class Stage:
 
     def _wares(self):
         """What a shop could sell or a wall carry: every object so far with its colour."""
+        if self.waiting: self.hang()
         return tuple((k,m,o.material.color) for (k,m),o in zip(self.meshes.items(),self.scene.objects))
 
     def fresh(self, thing, parts=None):
@@ -723,28 +738,27 @@ class Stage:
         Try cast=[0,6,17] for a bag, phone and backpack. Mix 0 to 23, person settings and sculpture or model names.
         Change one with except_={2: {"do":"wave"}, 5:False} (except in JSON). Focus on crowd.2."""
         import json
-        from .crowd import company
         if name=="crowd" and name in self.meshes: name += str(next(i for i in range(2,1000) if f"crowd{i}" not in self.meshes))
         if who is None and cast is None and getattr(self.scene,"world",{}).get("temperature",20)<9: who = "winter"
         options = dict(count=count,area=area,path=path,width=width,places=places,do=do,toward=toward,cast=cast,who=who,together=together,seed=seed)
         options["except"] = except_
         item = json.dumps({k:v for k,v in options.items() if v is not None},default=lambda x:x.tolist())
-        crowd = company(item,name,tuple(getattr(self.scene,"wind",(0,0))))
-        def target(key):
+        if name in self.meshes: raise ValueError(f"Duplicate object name {name}")
+        targets = {}
+        for key in (toward,*(q.get("toward") for q in (except_ or {}).values() if isinstance(q,dict))):
+            if not isinstance(key,str): continue
             from .schema import Problem
-            for k,one in zip(self.meshes,self.scene.objects):
-                if k==key: return one.position
-            raise Problem("toward",f"Add {key} before the crowd")
+            if key not in self.meshes: raise Problem("toward",f"Add {key} before the crowd")
+            targets[key] = np.array(self.scene.objects[list(self.meshes).index(key)].position)
         self.aimed = self.aimed or self.view
-        parts = crowd.draw(self.t,name,self.view.eye,np.eye(3)[None],np.zeros((1,3)),target,shadow,tag,fov=self.view.fov,pixels=getattr(self,"pixels",1080),aim=self.view.target)
-        if getattr(self.scene,"still",False):
-            self.scene.crowds = {**getattr(self.scene,"crowds",{}),name:(crowd,parts[0].whole[:crowd.present.sum()])}
-        for i,part in enumerate(parts):
-            key = part.known_as if i else name
-            if key in self.meshes: raise ValueError(f"Duplicate object name {key}")
-            self.meshes[key] = part.mesh
-            self.scene.objects.append(part)
-        return parts[0]
+        drawing = dict(t=self.t,name=name,eye=self.view.eye,R=np.eye(3)[None],T=np.zeros((1,3)),target=targets.__getitem__,
+                       shadow=shadow,tag=tag,fov=self.view.fov,pixels=getattr(self,"pixels",1080),aim=self.view.target)
+        host = Waiting(self,(item,name,tuple(getattr(self.scene,"wind",(0,0)))),drawing)
+        self.meshes[name] = None
+        self.scene.objects.append(host)
+        self.bare.append((name,host))
+        self.waiting.append(host)
+        return host
 
     def building(self, pos=(0,0,0), height=None, width=None, depth=None, *, style="glass", color=None, seed=0, sign=None, stack=None, **look):
         """A building in metres. Try style="timber" or style={"like":"adobe","storeys":[4,3],"roof":"dome"}.
@@ -767,14 +781,20 @@ class Stage:
         return host
 
     def hang(self):
-        """Put up the signs, steam and light of every building that was only written down, each right after its building."""
+        """Put the parts of each building and crowd right after it, in the order they were named."""
         from .urban import hang
         if not self.bare: return
-        if self.ahead and any(type(host.mesh) is Later and type(host.mesh.ready()) is Later for _,host in self.bare):
+        buildings = [host for _,host in self.bare if type(host) is not Waiting]
+        if self.ahead and any(type(host.mesh) is Later and type(host.mesh.ready()) is Later for host in buildings):
             ahead,self.ahead = self.ahead,None
             ahead()
         bare,self.bare = self.bare,[]
-        finish([host for _,host in bare],{})
+        finish(buildings,{})
+        if self.waiting:
+            from .crowd import at_once, company
+            waiting,self.waiting = self.waiting,[]
+            made = every(company,[o.crowd for o in waiting])
+            crowds = zip(made,at_once(c.drawing(**o.drawing) for c,o in zip(made,waiting)))
         objects,names,hosts,parts = self.scene.objects,list(self.meshes),{id(host):name for name,host in bare},{}
         # Whatever stands before the first of them stays as it is. Some objects, such as snow on a roof, have no name.
         first = next(i for i in reversed(range(len(objects))) if objects[i] is bare[0][1])
@@ -783,7 +803,14 @@ class Stage:
         for one in old:
             objects.append(one)
             if name := hosts.get(id(one)):
-                hang(self.scene,one,self.t,name)
+                if type(one) is Waiting:
+                    crowd,(main,*more) = next(crowds)
+                    if getattr(self.scene,"still",False):
+                        vars(self.scene).setdefault("crowds",{})[name] = crowd,main.whole[:crowd.present.sum()]
+                    object.__setattr__(one,"__class__",Swarm)
+                    one.__dict__,self.meshes[name] = vars(main),main.mesh
+                    objects.extend(more)
+                else: hang(self.scene,one,self.t,name)
                 parts[name] = {part.known_as:part.mesh for part in objects[where[-1]+1:]}
             where.append(len(objects))
         if twice := next((k for some in parts.values() for k in some if k in self.meshes),None): raise ValueError(f"Duplicate object name {twice}")
@@ -1003,13 +1030,11 @@ class Script:
         stage.airs = self.air
         stage.ahead = partial(self.together, stage, t, stage.view, self.data.get("hand"))
         hand, look, told = self.data.get("hand"), self.data.get("look"), getattr(stage.meshes, "told", None)
-        if not hand and not look and told is None:
-            self.build(stage, t)
-            stage.ahead = None
-            return
-        door = self.door(stage, t, hand, told, look)
-        self.build(door, t)
+        door = self.door(stage, t, hand, told, look) if hand or look or told is not None else None
+        self.build(door or stage, t)
         stage.ahead = None                                             # nothing more comes
+        if stage.waiting: stage.hang()
+        if not door: return
         self.known |= door._known
         if hand and "handed" not in self.sites:
             self.seek({n for n in door.left() if not among(n, self.known)}, t)
@@ -1024,12 +1049,12 @@ class Script:
         """Make all the buildings of this moment, also those the shot has yet to name on this stage. Something without a name is
         counted after the signs of every building before it. One building after another would be made alone for that."""
         other = Stage(t, self.data["duration"])
-        other.view, other.foretold, other.counted, other.hang = view, stage.foretold, False, lambda: None
+        other.view, other.foretold, other.counted = view, stage.foretold, False
         other.past, other.scene.still, other.sought = lambda name: None, True, True
         other.lenses, other.pixels = deepcopy(getattr(stage, "lenses", {})), getattr(stage, "pixels", 1080)
         look = self.data.get("look")
         with suppress(Exception), redirect_stdout(sys.stderr): self.build(self.door(other, t, hand, None, look) if hand or look else other, t)
-        with suppress(Exception): finish([host for _, host in other.bare], {})          # what is wrong is said where it is written
+        with suppress(Exception): finish([host for _, host in other.bare if type(host) is not Waiting], {})          # what is wrong is said where it is written
 
     def air(self, key, now):
         """What tells the wind a figure of the shot feels at any time. The shot is played as far as the figure for each. One that

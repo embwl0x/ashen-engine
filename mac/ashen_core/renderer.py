@@ -740,7 +740,7 @@ class Renderer:
                 if shadows and item.casts_shadow and item.count:
                     balls = getattr(item, "balls", None)
                     sun = _Sun(item.low, item.high, np.column_stack((item.records[:, 3:12:4], item.reach)) if balls is None else balls,
-                               np.full(item.count, upload.triangles))
+                               item.records[:, 35]-item.records[:, 29] if hasattr(item, "drawn") else np.full(item.count, upload.triangles))
             else:
                 while end < len(items) and not hasattr(items[end], "records"):
                     end += 1
