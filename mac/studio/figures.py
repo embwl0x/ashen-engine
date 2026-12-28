@@ -348,7 +348,7 @@ def load(name):
     folder(name)
     with alone(HOME/name):
         here = folder(name); reading = said(here/"reading.json")
-        if "around" in reading: mended(here); return worn(str(here), tuple((here/n).stat().st_mtime_ns if (here/n).is_file() else 0 for n in ("reading.json", "worn.npz", "lean.npz", "raised.npz")))
+        if "around" in reading: mended(here); return worn(str(here), tuple((here/n).stat().st_mtime_ns if (here/n).is_file() else 0 for n in ("reading.json", "worn.npz", "lean.npz", "raised.npz", "mane.npz")))
         if (saved := read(here/"built.json")).get("from") == reading: return bring(dict(saved["full"], **files(here)))
         return build(here, reading, *measure(reading, picture(here)))
 
