@@ -282,13 +282,16 @@ class Dress:
 
     def __init__(self, stage, flat, lens, most=8192): self.stage, self.flat, self.lens, self.most = stage, flat, lens, most
 
-    def pictured(self, name, mesh, row, place):
-        """A surface unwrapped and painted. `place` is where it stands when a camera is closest. Its colours, bumps and light go in pictures."""
+    def pictured(self, name, mesh, row, place, still=True):
+        """A surface unwrapped and painted. `place` is where it stands when a camera is closest. Its colours, bumps and light go in pictures.
+        What is `still` gets no more dots than each part of it needs."""
         p, n, more, f, one = welded(mesh); A, b = place[:, :3], place[:, 3]; w = p @ A.T+b; back = np.linalg.inv(A).T; data = [p, n, one[:, None].astype(float), *([] if more is None else [more[1]])]; wide = np.cumsum([0]+[v.shape[1] for v in data]); held = np.concatenate(data, 1).astype(float)
         far = lambda q: np.min([np.linalg.norm(q-e, axis=1) for e in self.lens.eye[::max(1, len(self.lens.eye)//8)]], 0)
 
         def long(a, c): a, c = a[:, :3] @ A.T+b, c[:, :3] @ A.T+b; return np.linalg.norm(a-c, axis=1) > np.maximum(.5*far((a+c)/2), 1.5)
-        f, held = halved(f, long, held); w = held[:, :3] @ A.T+b; full = facing(w, f)*np.sign(np.linalg.det(A)); area = np.linalg.norm(full, axis=1)/2; size, seen = self.lens.dots(w[f].mean(1), unit(full), np.sqrt(area)/2); size = np.minimum(size, 400); size[~seen] /= 6
+        f, held = halved(f, long, held); w = held[:, :3] @ A.T+b; full = facing(w, f)*np.sign(np.linalg.det(A)); area = np.linalg.norm(full, axis=1)/2; size, seen = self.lens.dots(w[f].mean(1), unit(full), np.sqrt(area)/2); size = np.minimum(size, 400)
+        if still: size[~seen] /= 6
+        else: size[:] = np.quantile(size, .9)
         level = np.round(np.log2(np.maximum(size, 1e-3))).astype(int); level = np.maximum(level, level.max()-7); key, back_ = np.unique(np.c_[f.ravel(), level.repeat(3)], axis=0, return_inverse=True); q = held[key[:, 0]]; f = back_.reshape(-1, 3)
         dots = (area*4.**level).sum()/.4; size = int(np.clip(2**np.round(np.log2(max(np.sqrt(dots), 16))), 128, self.most)); sheet = Sheet(q[:, :3] @ A.T, f, size, 2.**key[:, 1], 2); s = sheet.source; q = q[s]; P, N = q[:, :3].astype("f4"), q[:, 3:6].astype("f4")
         look = self.painted(name, sheet.size, *self.flat(P, N, None if more is None else (more[0], q[:, 7:].astype("f4")), sheet.f, sheet.uv, stood(row, place), sheet.size))
@@ -313,7 +316,7 @@ class Dress:
     def inked(self, name, mesh, row, place):
         """What is small in every picture: a colour in each corner, and one material for all that shines alike."""
         p, n, more, f, one = welded(mesh); T = len(f); wide = int(2**np.ceil(np.log2(np.sqrt(T)))); cell = 4; size = max(64, wide*cell); k = np.arange(T); x, y = (k % wide)*cell, k//wide*cell; c = f.ravel()
-        uv = np.stack((np.stack((x-1, x+2*cell+1, x-1), 1), np.stack((y-1, y-1, y+2*cell+1), 1)), 2).reshape(-1, 2)/size; uv = np.clip(uv, -1, 2)                    # each triangle fills a small square of its own
+        uv = np.stack((np.stack((x, x+cell, x), 1), np.stack((y, y, y+cell), 1)), 2).reshape(-1, 2)/size                    # each triangle in a small square of its own
         base, done, _, glow = self.flat(p[c], n[c], None if more is None else (more[0], more[1][c]), k.repeat(3)*3+np.tile([0, 1, 2], T), uv, stood(row, place), size)
         mean = lambda a, to: np.mean([to(a[y+j, x+i]) for i in (0, 1, 2) for j in (0, 1, 2) if i+j < 3], 0); color = mean(base, lambda v: linear(v/255.)); rough = mean(done, lambda v: v/255.); shine = mean(glow, light); shine[shine.max(1) < .05] = 0
         kind = np.c_[np.round(rough[:, 1]*4), np.round(rough[:, 2]*2), np.round(np.log2(shine+.03)*1.5)].astype(int); kinds, own, many = np.unique(kind, axis=0, return_inverse=True, return_counts=True); out = []; big = many >= min(.02*T, many.max()); own = np.flatnonzero(big)[np.abs(kinds[:, None]-kinds[big]).sum(2).argmin(1)][own.ravel()]
@@ -328,6 +331,19 @@ class Dress:
 def stood(row, place):
     """A row of numbers for the chip with another place."""
     r = np.array(row, float); r[:12].reshape(3, 4)[:] = place; turn = r[12:24].reshape(3, 4); turn[:, :3] = np.linalg.inv(place[:, :3]).T; return r
+
+
+def shown(p, n, kind, f):
+    """The triangles of somebody that can come to light. What lies close under cloth would show through it wherever a bone holds the two a hair apart."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    from scipy.spatial import cKDTree
+    over = np.flatnonzero(kind < -4.5)
+    if not len(over): return f
+    _, one = np.unique(np.round(p*2e4).astype(int), axis=0, return_inverse=True); one = one.ravel(); g = one[f]; count = one.max()+1; _, own = connected_components(coo_matrix((np.ones(2*len(g)), (g[:, :2].T.ravel(), g[:, 1:].T.ravel())), (count, count))); own = own[one]
+    d, j = cKDTree(p[over]).query(p, 24, distance_upper_bound=.024*np.ptp(p[:, 2])/1.7); there = np.isfinite(d); j = over[np.where(there, j, 0)]; way = p[j]-p[:, None]; hid = (there & (own[j] != own[:, None]) & ((way*n[:, None]).sum(2) > .5*d) & ((n[j]*n[:, None]).sum(2) > .3)).any(1)
+    for _ in range(2): bare = np.zeros(count, bool); bare[one[f[~hid[f].all(1)].ravel()]] = True; hid &= ~bare[one]      # not up to the hem, which swings
+    return f[~hid[f].all(1)]
 
 
 # ---- plants ----------------------------------------------------------------------------------------------------
@@ -496,12 +512,13 @@ class Drawn:
             if m not in self.looks: self.looks[m] = self.out.shown(mesh, m, self.names.get(part.own, name) if not part.piece else name)
             q = plain(mesh, self.looks[m]); return [(q.p @ TURN, q.n @ TURN, q.f, q.look, None, None, None)]
         tall = size*np.ptp(mesh.positions, axis=0).max(); f = np.asarray(mesh.corners).reshape(-1, 3) if hasattr(mesh, "corners") else np.arange(len(mesh.positions)).reshape(-1, 3)
+        if more is not None and hasattr(mesh, "corners") and (more[:, 5] < -4.5).any() and (row[30] == -21 or row[30] > -13.5): mesh = Bare(positions=mesh.positions, normals=mesh.normals, surface=more, corners=shown(mesh.positions, unit(mesh.normals), more[:, 5], f)); f = mesh.corners
         if row[30] > -13.5 and more is not None and (more[:, 5] < 0).mean() > .5:                # somebody, with skin, hair and cloth
             piece = small(self.stage, fewer([(mesh.positions, unit(mesh.normals), more[:, :6], f, np.arange(len(mesh.positions))[:, None].repeat(4, 1), np.zeros((len(mesh.positions), 4)))], 1 << 62), name); return [(piece.p @ TURN, piece.n @ TURN, piece.f, piece.look, piece.uv, None, piece.bones[:, 0])]
         if row[30] == -21 and tall < 200:                                 # somebody far off
             from .flatten import dressed
             ink = np.array(mesh.surface[:, :3], "f4"); dressed(ink[None], mesh.surface, row[None].astype("f4")); return [(mesh.positions, unit(mesh.normals), f, self.look("cloth", rough=.85), None, np.clip(ink, 0, 1).astype("f4"), np.arange(len(mesh.positions)))]
-        a, b, c = (mesh.positions[f[:, k]] for k in range(3)); dots = np.linalg.norm(np.cross(b-a, c-a), axis=1).sum()/2*size**2; how = self.dress.pictured if dots > 40*len(f) and tall > 60 else self.dress.inked; return how(name, mesh, row, place)
+        a, b, c = (mesh.positions[f[:, k]] for k in range(3)); dots = np.linalg.norm(np.cross(b-a, c-a), axis=1).sum()/2*size**2; large = dots > 40*len(f) and tall > 60; return self.dress.pictured(name, mesh, row, place, all(q.still and not self.walks(q) for q in group or ())) if large else self.dress.inked(name, mesh, row, place)
 
     def look(self, name, **q):
         """A material that many share."""
