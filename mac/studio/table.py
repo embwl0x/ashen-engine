@@ -1,5 +1,6 @@
 """Who has which item of a loop, and what came of it. All that whoever asks and the foreman of the crew know in common stands
 here, and nothing about items stands anywhere else."""
+from bisect import bisect_left
 from collections import defaultdict
 import threading
 
@@ -22,7 +23,7 @@ class Table:
 
     def __init__(self, count, kin=None, builds=False, sequence=0):
         self.sequence = sequence
-        self.load, self.following = 1., {}          # recent GPU occupancy and the next frame each renderer can reuse views for
+        self.load, self.following = 0., {}          # recent GPU occupancy and the next frame each renderer can reuse views for
         self.kinds, self.with_, self.builds = defaultdict(Kind), {}, builds     # with_ has the kind each worker is at
         self.kin = [self.kinds[one] for one in kin or [None]*count]
         for k, one in enumerate(self.kin):
@@ -51,15 +52,32 @@ class Table:
         """Give a cold renderer at least eight exposure windows to amortize its first one."""
         return 8*(one.overlap+1)
 
+    def worth_split(self, one, run):
+        """The idle GPU time in a run must cover drawing its neighbours again."""
+        return self.load < .97 and run >= self.minimum(one) and run*(1-self.load) > self.load*one.overlap
+
     def claim(self, worker, pace, after=0, stay=False):
         """Items in a row for a worker who can begin `after` so many seconds: from the first that is nobody's, or past those
         that others will have done by then. With `stay` only of the kind it is at. One of a kind nobody has timed takes `pace`."""
         with self.news:
             end = min(self.stop, self.at+self.window)
             one = self.with_.get(worker)
-            if not (one and self.next(one, end)):
+            # Drain pending pictures before switching back to a returned frame,
+            # even if it belongs to a different stretch of the same shot.
+            gap = self.sequence > 1 and self.at < end and self.who[self.at] is None
+            if gap and stay: return range(0)
+            same = one and self.next(one, end)
+            if same and self.sequence > 1:
+                first = one.items[one.low]
+                if gap: same = first == self.at
+                elif one.overlap and one.at > 1 and self.following.get(worker) != first:
+                    # Jumping past another run is cold even on the same cut.
+                    # Look for a different cut if this tail belongs to its neighbour.
+                    same = self.worth_split(one, self.stretch(one, end, one.at))
+            if not same:
                 if stay or not (one := self.best(pace, end)[1]): return range(0)
                 if old := self.with_.get(worker): old.at -= 1
+                self.following.pop(worker, None)
                 self.with_[worker] = one
                 one.at += 1
             if self.builds and worker not in one.met: after += self.costs(one, pace)[1]
@@ -67,13 +85,8 @@ class Table:
             nobodys = [k for k in one.items[one.low:one.low+skip+1] if k < end and self.who[k] is None]
             first = last = nobodys[-1]
             most = max(1, min(self.free//(4*self.workers), int(SLICE/max(one.busy/one.count, 1e-9)))) if one.count else 1
-            if one.overlap and one.count:
-                # Keep one stretch per renderer in the output window. Balance
-                # the last pair and let the adjacent worker finish a short tail.
-                room = self.stretch(one, end, one.at)
-                if one.at > 1 and self.following.get(worker) != first and first > self.at and room < self.minimum(one):
-                    return range(0)
-                most = max(1, room)
+            if one.overlap:
+                most = max(1, self.stretch(one, end, one.at))
             elif self.sequence > 1 and one.count:
                 # Reserve consecutive frames but deliver each as soon as it is ready.
                 # Leave room for other workers inside the output memory window.
@@ -97,6 +110,12 @@ class Table:
         """The kind somebody new is needed for most: the first nobody is at, or else where his share is most above what coming
         there costs. Gives also how many seconds that is, if others can take over that part of the work. While the chip has
         all it can do, for longer than it takes to come to a kind, that is nothing."""
+        if self.sequence and end is None and self.load >= .97:
+            return 0., None                    # no new renderer on a full GPU, even for another cut
+        if self.sequence > 1 and end is not None and self.at < end and self.who[self.at] is None:
+            # Already running. Always take the frame blocking delivery, however short the run.
+            wanted = self.kin[self.at]
+            if self.next(wanted, end): return 0., wanted
         gain, best, new, at = 0., None, None, [one for one in self.kinds.values() if one.at and one.count]
         full = not self.sequence and sum(one.at*one.chip/max(one.busy, 1e-9) for one in at) > .9 and sum(one.free*one.chip/one.count for one in at) > self.costs(Kind(), 0.)[1]
         if self.sequence > 1 and end is None:
@@ -111,9 +130,7 @@ class Table:
                 # cold window. Wait for the first frame to say what it keeps.
                 if not one.met: continue
                 if one.overlap:
-                    if not one.count or self.load >= .97: continue
-                    run = self.stretch(one, limit, one.at+1)
-                    if run < self.minimum(one) or run*(1-self.load) <= self.load*one.overlap: continue
+                    if not one.count or not self.worth_split(one, self.stretch(one, limit, one.at+1)): continue
             each, opening = self.costs(one, pace)
             new = new or not one.at and one
             if self.sequence and end is not None:
@@ -177,7 +194,12 @@ class Table:
             for k in items:
                 if self.who[k] is worker:
                     one = self.kin[k]
-                    self.who[k], one.low, one.free = None, 0, one.free+1
+                    if worker in self.following: self.following[worker] = min(k, self.following[worker])
+                    # The items are ordered. Reopen only as far back as the first
+                    # returned frame, even on a long film.
+                    if one.low and k <= one.items[one.low-1]:
+                        one.low = bisect_left(one.items, k, 0, one.low)
+                    self.who[k], one.free = None, one.free+1
                     self.free += 1
             self.news.notify_all()
 

@@ -286,7 +286,9 @@ class Layer:
     def __call__(self, k):
         with self.home:
             if not self.movie:
-                return self.draw(self.first+k/self.fps)
+                picture = self.draw(self.first+k/self.fps)
+                self.next = k+1
+                return picture
             if k != self.next:
                 if self.frames is not None: self.frames.close()
                 self.frames = self.film(k)
@@ -343,6 +345,13 @@ class Reel(Work):
         piece, i = self.pieces[item[0]], item[1]
         draws = self.kin(item)
         wanted = [(d, k if d in draws[:k] else 0) for k, d in enumerate(draws)]     # a shot that blends into itself stands open twice
+        # After a shot blends into itself the incoming layer has the next
+        # exposure (or movie frame). Keep it in the first slot from here on.
+        first, other = wanted[0], (draws[0], 1)
+        if first in self.layers and other in self.layers:
+            at = piece["layers"][0]["at"]+i
+            if self.layers[other].next == at and self.layers[first].next != at:
+                self.layers[first], self.layers[other] = self.layers[other], self.layers[first]
         for one in [q for q in self.layers if q not in wanted][:-1]:           # one more may stay, as a blend leads on to the next
             self.layers.pop(one).close()
         for one in wanted:

@@ -280,7 +280,7 @@ class Drawing(Reader):
     from one frame to the next only saves work. For the crew it gives each picture with what the film tells about that moment."""
     ahead, builds = 3, True
 
-    def __init__(self, shot, plan, settings, size, name="full", *, action="render", report=None, reusable=None, running=False, draft=False, renderer_type=Renderer):
+    def __init__(self, shot, plan, settings, size, name="full", *, action="render", report=None, reusable=None, running=False, draft=False, renderer_type=Renderer, defer=False):
         """`running` says that frames are asked for one after another, so each can share its poses with the next. A `draft`
         may be a few pixels off where something curves."""
         self.running, self.draft = (running or draft) and hasattr(renderer_type, "sweep"), draft
@@ -290,9 +290,15 @@ class Drawing(Reader):
         self.reusable = getattr(shot,"static",False) if reusable is None else reusable
         self.show(shot)
         self.made = dict(settings=settings, size=size, name=name, action=action, reusable=self.reusable, running=running, draft=draft, renderer_type=renderer_type)
-        self.renderer = renderer_type(*size, 1024 if name == "draft" else 3072 if max(size) > 2600 else 2048,
-                                      source=shot.source if isinstance(shot, Script) else None, **settings)
         if hasattr(renderer_type, "worked"): self.chip = renderer_type.worked
+        self.renderer = None
+        if not defer: self._create_renderer()
+
+    def _create_renderer(self):
+        size, name = self.size, self.made["name"]
+        shadow = 1024 if name == "draft" else 3072 if max(size) > 2600 else 2048
+        source = self.shot.source if isinstance(self.shot, Script) else None
+        self.renderer = self.made["renderer_type"](*size, shadow, source=source, **self.made["settings"])
         self.report["shader"] = self.renderer.shader_sha256
 
     def show(self, shot):
@@ -323,14 +329,16 @@ class Drawing(Reader):
         # made here. Its pose cache and GPU slots still belong to it alone.
         paths = {lo: path for lo, path in self.paths.copy().items() if path} if self.memory else {}
         survey = dict(paths=paths, lenses={lo: self.lenses[lo] for lo in paths})
-        return partial(Drawing, **self.made), (self.shot, self.plan), survey
+        # A helper may only lend a hand on CPU work. Don't allocate a renderer
+        # while unpacking the job, before any frames have been assigned.
+        return partial(Drawing, defer=True, **self.made), (self.shot, self.plan), survey
 
     def open(self):
         super().open()
-        self.__enter__()
+        if self.renderer is not None: self.__enter__()
 
     def close(self):
-        self.__exit__(None, None, None)
+        if self.renderer is not None: self.__exit__(None, None, None)
         super().close()
 
     def kin(self, t):
@@ -342,6 +350,9 @@ class Drawing(Reader):
 
     def start(self, t):
         went()
+        if self.renderer is None:
+            self._create_renderer()
+            self.__enter__()
         pixels = self(t)
         facts = [some.copy() for some in self.facts]
         for some in self.facts: some.clear()

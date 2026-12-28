@@ -668,6 +668,32 @@ class Renderer:
             return *self._crowd(items, shadows, getattr(scene,"daylight",0)), _names(items) if names else None
         return *self._singles(items, shadows), _names(items) if names else None
 
+    def _bounds(self, uploads, lit, turns):
+        """Exact shadow bounds, before translation. Cache one turn per large immutable upload."""
+        local = np.ascontiguousarray(turns[lit], "f4")
+        box = np.empty((len(lit), 6), "f4")
+        missing, save = [], []
+        for j, i in enumerate(lit):
+            mesh = uploads[i]
+            # One full native scan block. Posed, skinned and writable geometry always goes through.
+            if mesh.count >= 32768 and isinstance(mesh, _Upload) and mesh.fixed:
+                key = local[j].tobytes()
+                previous = getattr(mesh, "shadow_box", None)
+                if previous is not None and previous[0] == key:
+                    box[j] = previous[1]
+                    continue
+                save.append((mesh, key, j))
+            missing.append(j)
+        if missing:
+            points = np.array([uploads[lit[j]].address for j in missing], np.uint64)
+            sizes = np.array([uploads[lit[j]].count for j in missing], np.uint64)
+            scan, result = (local, box) if len(missing)==len(lit) else (local[missing], np.empty((len(missing), 6), "f4"))
+            self._lib.ashen_mesh_bounds(points.ctypes.data, sizes.ctypes.data, scan.ctypes.data,
+                                        len(missing), result.ctypes.data)
+            if result is not box: box[missing] = result
+            for mesh, key, j in save: mesh.shadow_box = key, box[j].copy()
+        return box
+
     def _singles(self, items, shadows):
         count = len(items)
         uploads = [self._mesh(item.mesh) for item in items]
@@ -688,12 +714,7 @@ class Renderer:
         lit = np.flatnonzero(casts & 1) if shadows else ()
         sun = None
         if len(lit):
-            box = np.empty((len(lit), 6), "f4")
-            points = np.array([uploads[i].address for i in lit], np.uint64)
-            sizes = np.array([uploads[i].count for i in lit], np.uint64)
-            local = np.ascontiguousarray(turns[lit], "f4")
-            self._lib.ashen_mesh_bounds(points.ctypes.data, sizes.ctypes.data, local.ctypes.data,
-                                        len(lit), box.ctypes.data)
+            box = self._bounds(uploads, lit, turns)
             low, high = box[:, :3]+places[lit], box[:, 3:]+places[lit]
             spheres, triangles = np.zeros((count, 4)), np.zeros(count)
             spheres[lit, :3], spheres[lit, 3] = (low+high)/2, np.linalg.norm(high-low, axis=1)/2

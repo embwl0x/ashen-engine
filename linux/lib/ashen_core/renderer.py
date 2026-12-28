@@ -1276,7 +1276,7 @@ class Renderer:
             return SimpleNamespace(first=vertices[starts], bounds=_bounds(vertices, starts), corrected=errors is not None,
                                    drawn=drawn, resources=kept)
 
-    def _geometry(self, scene, shadows, camera, view=None, *, shown):
+    def _geometry(self, scene, shadows, camera=None, view=None, *, shown=None):
         # Only immutable Studio geometry gets a token, as on the Mac. Every other
         # pose is packed again, and a frozen one stays on the GPU between subframes.
         stamp = getattr(scene, "_static_token", None)
