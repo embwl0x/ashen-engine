@@ -106,7 +106,7 @@ def sound(stage, file):
     """A stage that was filled by hand, with its numbers in the form the rest of Ashen counts on."""
     import numpy as np
     from .lighter import unit
-    for name, pieces in stage.meshes:
+    for name, pieces, *_ in stage.meshes:
         for q in pieces:
             try: q.p, q.f = np.asarray(q.p, "f4").reshape(-1, 3), np.asarray(q.f, "u4").reshape(-1, 3)
             except (TypeError, ValueError): raise Problem("way", f"{file}: the points and triangles of {name} need three numbers each") from None

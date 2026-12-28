@@ -50,7 +50,9 @@ def opened(what):
 
 def through(path):
     """A file that only another program on this computer opens, by way of it."""
-    home.CAME.mkdir(parents=True, exist_ok=True); file = home.CAME/f"{slug(path.stem, 'world')}-from-{path.suffix.lower()[1:]}.glb"; blender.turn(path, file); return into.read(file)
+    home.CAME.mkdir(parents=True, exist_ok=True); file = home.CAME/f"{slug(path.stem, 'world')}-from-{path.suffix.lower()[1:]}.glb"; file.with_suffix(".wav").unlink(missing_ok=True); blender.turn(path, file); stage = into.read(file); heard = file.with_suffix(".wav")
+    if heard.is_file(): stage.sounds.append(glb.Sound(path.stem, *into.heard_in(heard)))
+    return stage
 
 
 def header(path):

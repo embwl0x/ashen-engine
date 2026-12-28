@@ -746,7 +746,7 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
         chosen, take = "scene", lambda o: o.scene(what, name)
     elif isinstance(what, str) and Path(what).suffix and Path(what).expanduser().is_file() and way == "cli":      # a file of any program, straight into another kind
         from . import connect
-        name = slug(Path(what).stem, "world"); chosen = "world"
+        name = slug(Path(what).stem, "world"); chosen, found = "world", {}
         def take(o):
             with taught.asking(True): o.stage = connect.opened(what)
             o.whole = o.stage.triangles; o.left += o.stage.notes
@@ -781,6 +781,8 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
         sky = next((q for q in (new.with_suffix(".hdr"),) if stage.sky is not None), None)
         try:
             if sky: radiance(stage.sky, sky)
+            song = new.with_suffix(".wav") if stage.sounds and (chosen == "scene" or chosen == "world") else None
+            if song: song.write_bytes(glb.wave(stage.sounds[-1]))
             if format == "glb": size = glb.write(stage, new)
             elif format == "usdz": size = usd.write(stage, new, next(iter(plays), None), out.say)
             else:
@@ -788,16 +790,17 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
                     with taught.asking(way == "cli"): taught.write(stage, new, end)
                 else:
                     bridge = new.with_suffix(".glb")
-                    try: glb.write(stage, bridge); blender.turn(bridge, new, sky)
+                    try: glb.write(stage, bridge); song and song != bridge.with_suffix(".wav") and song.replace(bridge.with_suffix(".wav")); blender.turn(bridge, new, sky)
                     finally: bridge.unlink(missing_ok=True)
                 size = new.stat().st_size
             file = next(p for p in (HOME/f"{base}{f'-{k}' if k > 1 else ''}.{format}" for k in count(1)) if not os.path.lexists(p) or made.get(p.name) == [mine, stamp(p)])      # looked for once it is written, as somebody may have saved theirs meanwhile
             left = stamp(new); os.replace(new, file); heaven = file.with_suffix(".hdr")
             if sky: os.replace(sky, heaven)
-        finally: new.unlink(missing_ok=True); sky and sky.unlink(missing_ok=True)
+            if song: os.replace(song, tune := file.with_suffix(".wav"))
+        finally: [q.unlink(missing_ok=True) for q in (new, new.with_suffix(".hdr"), new.with_suffix(".wav"))]
         put(HOME/".made.json", json.dumps({**{k: v for k, v in made.items() if (HOME/k).exists()}, file.name: [mine, left]}))
     same = {**({"kind": kind} if kind else {}), **({"move": move} if move else {})}; other = next(f for f in FORMATS if f != format); lighter = stage.triangles < out.whole*.98
-    return {"file": str(file), "opens": f"This .{format} {FORMATS[format]}." if format in FORMATS else f"Written the way {taught.rows()[end]['write']} says. Open it where it belongs and compare it with a picture from here." if end in taught.writes() else "Blender wrote this from what Ashen gave it.", "kind": chosen, **({"sky": str(heaven)} if sky else {}), **({"back": f"./run.sh agent bring {shlex.quote(str(file))}"} if chosen == "scene" and format in ("glb", "blend") else {}), "size_mb": round(size/1e6, 2), "triangles": stage.triangles,
+    return {"file": str(file), "opens": f"This .{format} {FORMATS[format]}." if format in FORMATS else f"Written the way {taught.rows()[end]['write']} says. Open it where it belongs and compare it with a picture from here." if end in taught.writes() else "Blender wrote this from what Ashen gave it.", "kind": chosen, **({"sky": str(heaven)} if sky else {}), **({"sound": str(tune)} if song else {}), **({"back": f"./run.sh agent bring {shlex.quote(str(file))}"} if chosen == "scene" and format in ("glb", "blend") else {}), "size_mb": round(size/1e6, 2), "triangles": stage.triangles,
             **({"lighter": f"It has {stage.triangles:,} triangles instead of the {out.whole:,} Ashen draws, a size other programs like. Its fine shape is in its pictures. `full` takes every one along, or choose a number with triangles.", "full": ask(format=format, **same, full=True)} if lighter else {}),
             "bones": stage.bones, "clips": [{"name": c.name, "seconds": round(c.seconds, 3), **({"loop": True} if c.loop else {}), **({"metres_per_second": c.speed} if c.speed else {})} for c in plays],
             "left_behind": out.left, "also": ask(format=other, **same), "seconds": round(perf_counter()-begun, 1)}

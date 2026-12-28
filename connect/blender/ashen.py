@@ -46,6 +46,8 @@ def take(path, sky=None):
     for q in _told[path].get("cuts", ()):                  # a marker on the timeline changes the camera, as a cut does
         eye = next((o for o in eyes if re.sub(r"\.\d+$", "", o.name) == q["camera"]), None)
         if eye: s.timeline_markers.new(q["camera"], frame=round(q["at"]*beat)).camera = eye
+    heard = os.path.splitext(path)[0]+".wav"
+    if os.path.isfile(heard): line = s.sequence_editor_create(); (line.strips if hasattr(line, "strips") else line.sequences).new_sound("Ashen", heard, 1, 0)
     if sky and os.path.isfile(sky): heaven(sky)
     return new
 
@@ -82,8 +84,24 @@ def give(path):
     """Everything in the scene as a .glb that Ashen takes back."""
     s = bpy.context.scene; cuts = [{"at": m.frame/(s.render.fps/s.render.fps_base), "camera": m.camera.name} for m in sorted(s.timeline_markers, key=lambda m: m.frame) if m.camera]
     if cuts: s["cuts"] = cuts
+    air = background(s.world)
+    if air: s["sky"] = air
+    wide = {o: o.data for o in s.objects if o.type == "LIGHT" and o.data.type == "AREA"}      # files have no lamps with a surface, so each goes as a wide spot as strong
+    for o, lamp in wide.items(): new = bpy.data.lights.new(lamp.name, "SPOT"); new.energy, new.color, new.spot_size, new.spot_blend, new.shadow_soft_size = lamp.energy*4, lamp.color, math.radians(160), 1, lamp.size/2; o.data = new
     known = bpy.ops.export_scene.gltf.get_rna_type().properties.keys(); want = dict(filepath=path, export_format="GLB", export_extras=True, export_cameras=True, export_lights=True, export_yup=True, export_apply=False, export_animations=True, export_animation_mode="SCENE", export_anim_scene_split_object=False, export_pointer_animation=True, export_convert_animation_pointer=True, export_force_sampling=True, export_frame_range=True, export_import_convert_lighting_mode="SPEC", export_morph=True, export_skins=True)
-    bpy.ops.export_scene.gltf(**{k: v for k, v in want.items() if k in known})
+    try: bpy.ops.export_scene.gltf(**{k: v for k, v in want.items() if k in known})
+    finally:
+        for o, lamp in wide.items(): new = o.data; o.data = lamp; bpy.data.lights.remove(new)
+    line = s.sequence_editor; strips = () if not line else line.strips_all if hasattr(line, "strips_all") else line.sequences_all
+    if any(q.type == "SOUND" for q in strips) and path.endswith(".glb"): bpy.ops.sound.mixdown(filepath=path[:-3]+"wav", container="WAV", codec="PCM", format="S16", relative_path=False)
+
+
+def background(world):
+    """The one color a world has all round, if it has one."""
+    if not world or world.name.startswith("Ashen sky"): return None
+    node = next((n for n in world.node_tree.nodes if n.type == "BACKGROUND"), None) if world.node_tree else None
+    if not node: return [*world.color]
+    return None if node.inputs[0].is_linked else [v*node.inputs[1].default_value for v in [*node.inputs[0].default_value][:3]]
 
 
 def turn(source, file, sky=None):
@@ -94,7 +112,9 @@ def turn(source, file, sky=None):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         ways = {".glb": lambda: take(source, sky), ".gltf": lambda: take(source, sky), ".abc": lambda: bpy.ops.wm.alembic_import(filepath=source), ".bvh": lambda: bpy.ops.import_anim.bvh(filepath=source), ".dae": lambda: bpy.ops.wm.collada_import(filepath=source), ".svg": lambda: bpy.ops.import_curve.svg(filepath=source), ".x3d": lambda: bpy.ops.import_scene.x3d(filepath=source), ".3mf": lambda: bpy.ops.import_mesh.threemf(filepath=source)}
         try: ways[end]()
-        except (AttributeError, KeyError): raise SystemExit(f"This Blender does not open {end} files")
+        except (AttributeError, KeyError) as exc:
+            if end in (".glb", ".gltf"): raise
+            raise SystemExit(f"This Blender does not open {end} files") from exc
     s = bpy.context.scene
     if other == ".blend":
         bpy.ops.file.pack_all(); bpy.ops.wm.save_as_mainfile(filepath=file, compress=True)

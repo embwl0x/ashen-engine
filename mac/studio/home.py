@@ -435,7 +435,7 @@ class Back:
     def lights_up(self):
         """The light of a world that came without a sun, or with a sky of its own."""
         light, sky = self.data.setdefault("light", {}), self.stage.sky
-        if sky is not None: high = len(sky)//2; light["zenith"], light["horizon"] = (rounded(np.clip(np.asarray(v, float).mean((0, 1)), 0, 8)**(1/2.2), 3) for v in (sky[:max(1, high//2)], sky[max(0, high-high//6):high]))
+        if sky is not None: high = len(sky)//2; light["zenith"], light["horizon"] = (rounded(np.clip(np.asarray(v, float).mean((0, 1)), 0, 8)**(1/2.2), 3) for v in (sky[:max(1, high//2)], sky[max(0, high-max(1, high//6)):high]))
         if "direction" not in light: light.update({"power": 0} if self.data.get("lamps") else {"direction": [-.5, -.7, .8], "power": 1.7})
         if sky is None: light.update({"ambient": .35, "horizon": [.35, .38, .42], "zenith": [.18, .2, .24]} if self.data.get("lamps") else {"ambient": .5})
         light["fog"] = 0
