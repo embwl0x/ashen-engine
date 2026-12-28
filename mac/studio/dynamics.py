@@ -86,7 +86,7 @@ class Drop:
         self.initial = p.copy()
         v = np.array(spec.get("velocity",[0,0,0]),float)
         shape = mesh.positions * np.asarray(item.get("scale",1.))
-        shape = shape @ rotate(*item.get("rotation",())).T
+        shape = self.shape = shape @ rotate(*item.get("rotation",())).T
         base = np.asarray(support.get("position",[0,0,0]))
         scale = np.asarray(support.get("scale",[1,1,1]))
         floor = float(base[2]+scale[2]-shape[:,2].min())
@@ -182,24 +182,30 @@ def impact_cues(shot,seconds):
     from .sound import heard
     contacts, hits, stage = [], [], shot
     if hasattr(shot,"drops"):
-        drops,actions = shot.drops,shot.actions
+        drops,actions,told = shot.drops,shot.actions,shot.told()
     else:
         stage = shot.contacts()        # a Python shot says what falls as it is built
-        drops,actions = stage.drops,stage.scene.actions
+        drops,actions,told = stage.drops,stage.scene.actions,stage.told()
     if actions:
         from .pieces import impacts
-        hits = impacts(shot,seconds,actions)
+        hits = impacts(shot,seconds,actions,told)
+    from . import marks
+    objects = {o.owner:o for o in reversed(shot.frame(0,raw=True)[0].objects) if hasattr(o,"owner")} if told.drops else {}
     for name,drop in drops.items():
         for hit in drop.hits:
             if hit["at"]>=seconds:
                 break
-            gain = min(1.8,sqrt(hit["impulse_ns"]))
-            contacts.append((hit["at"],name,np.zeros(3),[dict(kind="tick",gain=gain,pitch=-5,duration=.14),
-                                                         dict(kind="impact",gain=gain*.4,pitch=10,duration=.22)]))
+            gain, support = min(1.8,sqrt(hit["impulse_ns"])), told.drops[name][1]
+            contacts.append((hit["at"],name,np.zeros(3),marks.voice(gain,drop.mass,marks.stuff(objects[support].material),marks.stuff(objects[name].material))
+                             if told.much(support) else [dict(kind="tick",gain=gain,pitch=-5,duration=.14),dict(kind="impact",gain=gain*.4,pitch=10,duration=.22)]))
+    data = drops.data
+    for word,at,point,cues in marks.strikes(shot,told,seconds):
+        data = dict(data,objects={**data["objects"],word:dict(shape="sphere",position=point)})
+        contacts.append((at,word,np.zeros(3),cues))
     if contacts:
-        hits += heard(drops.data,drops,seconds,contacts,stage.flights)
+        hits += heard(data,drops,seconds,contacts,stage.flights)
     if not hits:
-        raise Problem("impacts","Include a drop, break or build that lands before the cut")
+        raise Problem("impacts","Include a drop, a blow, a break or a build that lands before the cut")
     return hits
 
 

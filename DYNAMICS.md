@@ -1,6 +1,6 @@
-# Pieces, drops, shallow water and wind
+# Pieces, drops, blows, shallow water and wind
 
-Use `build` and `break` to assemble or shatter things. Use `drop` for a prop landing intact. For open water, rain or snow see [water and weather](STUDIO.md#fire-water-and-weather).
+Use `build` and `break` to assemble or shatter things. Use `drop` for a prop landing intact and `blows` for a hammer, a bullet or a claw. For open water, rain or snow see [water and weather](STUDIO.md#fire-water-and-weather).
 
 ## Build and break
 
@@ -51,6 +51,37 @@ Set `drop` on an object in the scene. This fragment assumes a material named `br
 In Python add `s.floor()` first, then `s.add("key", "#efb049", (0,0,.28), drop={"support":"floor","mass":.18})`. To shatter it too give `break` in JSON or `breaks` in Python. At the blow `drop.phase` becomes `broken` and the contact list stops.
 
 A `key`, `box`, `cylinder`, `sphere`, `ring`, `bottle`, `mug` or `carrier` can drop. Set position, rotation and scale once. Leave off their tracks. The engine calculates the support height from the lowest transformed vertex. Each arc is evaluated directly at the requested time, including motion-blur samples. The model keeps orientation fixed and assumes a flat, sharp-edged support. The footprint must fit from first contact until it rests or the shot ends. Widen the support if the engine reports an edge crossing. Tumbling, rolling, other obstacles and body-to-body collisions are outside this model.
+
+## What is hit remembers it
+
+A drop, the pieces of a break and a blow of your own leave dents, scratches, chips, cracks and dust, each from its own second on. This needs no setting. [Strike](examples/strike.json) shows one hammer on oak, painted steel and slate.
+
+```sh
+./run.sh agent render examples/strike.json --size draft --impacts
+```
+
+Put `blows` on the thing that is hit, with the second and the point in world metres. The nearest point of its surface takes it, and the mark goes where the thing goes.
+
+```json
+{"shape":"box","material":"oak","scale":[1.2,0.8,0.75],
+ "blows":[{"at":0.5,"hit":[0,0,0.75],"like":"hammer"},{"at":1,"hit":[-0.3,0,0.75],"like":"claw","slide":[0.2,0.05,0]}]}
+```
+
+In Python use `s.blow("desk", at=.5, hit=(0,0,.75), like="hammer")`. Strikers are `hammer`, `bullet`, `claw`, `knife` and `stone`. Each is only a row of numbers, see `describe blow hammer`. Give any of them yourself.
+
+| Field | Meaning |
+| --- | --- |
+| `mass`, `speed` | Kilos and metres a second. Together they are the energy, and the energy makes the mark. |
+| `wide`, `sharp` | Metres across, and 0 for flat, 0.5 for a ball or 1 for a point or an edge. |
+| `stuff` | What strikes is made of, as in `"steel"` or `{"hard":60,"brittle":0.1}`. |
+| `way`, `slide` | The way it comes in, and how far it drags in metres or as XYZ. |
+| `count`, `gap` | Several at once side by side, such as claws, and the metres between them. |
+
+What is left follows from the energy and the two stuffs. The softer one gives most. Metal and wood dent and raise a rim, stone and glass chip and crack, and a hard blow throws up dust. A material made of something knows its stuff. For others say `"stuff":"oak"`, or give the numbers `hard`, `brittle`, `spring` and `heavy`. Paint is a `skin` in millimetres with something `under` it, as in `"stuff":{"like":"steel","skin":0.1,"under":"#b8bcc0"}` or just `"stuff":"paint"`. Look close and from the side in low light, for marks are as small as they would be. A key dropped on a desk leaves next to nothing.
+
+For more of it set `"marks":5` on the scene or on one object, which leaves what five times the energy would. `"marks":false` leaves nothing. In Python use `s.marks(5)` or `s.marks(False, "desk")`. `framing.NAME.marks` tells how many there are and the widest, deepest and longest in millimetres. With `impacts` every blow is heard too, lower for heavy things, brighter for hard ones and hushed for rubber.
+
+Marks change the look of the surface, never its outline, so a bullet hole goes dark but does not let light through. Copies, people and plants keep none. A mirror floor shows them, but like the grain of wood they are missing behind glass and in shiny metal. What falls or strikes stays whole itself. On Linux the dust and the sounds are there and the marks are not drawn.
 
 ## Walk into shallow water
 

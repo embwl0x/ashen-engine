@@ -46,6 +46,8 @@ EXAMPLES = {
     "light": "s.light(time=17.5)",
     "lamp": 's.lamp((1, -1, 2.4), "#ffb070", 12, aim=(0, 0, 1), spread=50, show=True)',
     "add": 's.add("sphere", "#d8a24a", (0, 0, 1), .5, roughness=.2, metallic=1)',
+    "blow": 's.blow("desk", at=.5, hit=(0, 0, .75), like="hammer")',
+    "marks": 's.marks(3)',
     "swarm": 's.swarm("sphere", [(x, y, .1) for x in range(-5, 6) for y in range(12)], scale=.1, color="#7fd0ff", emission=2)',
     "mesh": 's.mesh([(0, 0, 0), (1, 0, 0), (0, 0, 1)], [(0, 1, 2)], "#ffffff")',
     "crowd": 's.crowd(24, who="winter", path=[[-7,0],[7,0]])',
@@ -127,6 +129,7 @@ SHOT = {
     "SOUNDTRACK": "Sound that belongs to this shot, as in --mix.",
 }
 ALIKE = {"word": "text title", "words": "text title", "letter": "text", "logo": "picture text", "caption": "title", "subtitle": "title", "credit": "title",
+         "dent": "blow marks", "scratch": "blow claw", "scar": "blow marks", "crater": "blow stone", "chip": "blow brittle", "gouge": "blow claw", "strike": "blow", "punch": "blow", "gunshot": "blow bullet", "bullet": "blow", "hammer": "blow",
          "shatter": "break hit", "fracture": "break pieces", "assemble": "build pieces beat", "collapse": "break pieces",
          "photo": "picture", "image": "picture", "jpg": "picture", "png": "picture", "screen": "picture glow", "video": "movie film", "blur": "focus aperture lens",
          "longer": "whole shots", "chrome": "metallic roughness", "bokeh": "focus aperture lens", "dof": "focus aperture lens", "depth": "focus aperture", "glow": "emission bloom", "shine": "emission metallic roughness", "neon": "emission lamp",
@@ -375,6 +378,18 @@ def recipe(name):
         scene["objects"]["subject"] = dict(shape="plant",kind="fir",cover=dict(on="base",count=500,seed=3))
         scene["materials"].pop("finish")
         extra = ""
+    if name in ("blow","marks"):
+        eye, target = (.1,-.4,1), (0,0,.75)
+        scene["camera"] = dict(eye=eye,target=target,fov=40)
+        scene["light"] = dict(time=17)
+        scene["materials"]["finish"] = dict(made="oak")
+        scene["objects"] = dict(desk=dict(shape="box",material="finish",scale=[1.2,.8,.75],blows=[{"at":.5,"hit":[0,0,.75],"like":"hammer"}]))
+        extra = 's.box(scale=(1.2,.8,.75), made="oak", name="desk")'
+        if name=="marks":
+            scene["marks"] = 3
+            extra += "\n    "+EXAMPLES["blow"]
+        out["rows"] = list(books()["blow"])
+        out["preview"] = "--at 1"
     if name=="float":
         extra = 's.water("lake")\n    boat = s.box("#d8a24a", scale=(.6,1,.2))'
         out["alternative"] = "Python only. Use s.float after s.water to follow the waves."
@@ -520,8 +535,9 @@ def filled():
     from .land import LANDS
     from .nature import VOLUMES, WATERS, WEATHERS
     from .grow import KINDS
+    from .marks import STRIKERS
     from .motor import MOTORS
-    return dict(car=MOTORS, town=TOWNS, building=STYLES, room=ROOMS, sign=SIGNS, land=LANDS, plant=KINDS, volume=VOLUMES, water=WATERS, weather=WEATHERS)
+    return dict(blow=STRIKERS, car=MOTORS, town=TOWNS, building=STYLES, room=ROOMS, sign=SIGNS, land=LANDS, plant=KINDS, volume=VOLUMES, water=WATERS, weather=WEATHERS)
 
 
 @lru_cache(maxsize=1)

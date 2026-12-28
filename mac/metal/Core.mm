@@ -75,9 +75,9 @@ void check(id object, const char *what, NSError *error = nil) {
 // floats, its record, and the renderer fills in the mesh addresses.
 struct Object {
     float place[12], turn[12], albedo[4], finish[4], data[4];
-    uint64_t points, normals, surface, smoke, corners, later, wrap, paint, wear;
+    uint64_t points, normals, surface, smoke, corners, later, wrap, paint, wear, marks;
     uint32_t glows; float upto;
-    uint32_t name, spare[3];
+    uint32_t name, spare[1];
 };
 static_assert(sizeof(Object) == 240);
 constexpr NSUInteger recordFloats = 36;
@@ -140,6 +140,7 @@ struct Mesh {
     const Worn *worn = nullptr;
     bool sheer = false;
     Buffer spots, wear;        // where every vertex is on the pictures it wears, and how the figure has turned since
+    Buffer marks;              // what blows have left on it, see CoreMarks in Core.metal
     const Mesh &shared() const { return rest ? *rest : *this; }
     // Distant plants draw the first few faces. Give their rays the same indices,
     // rounding up so all the trees on a hillside share a handful of builds.
@@ -400,7 +401,7 @@ struct CoreRenderer {
     // Smoke is a kind of its own, and so is anything seen in a mirror plane. Both
     // drop pixels, and the GPU lights every hidden layer of code that might. Solid
     // code has no such line, so it lights only what the camera sees.
-    static constexpr int anyTag = 64, porous = 128, living = 256; // living kinds count from 1 to 4 above the rest
+    static constexpr int anyTag = 64, struck = 65, porous = 128, living = 256; // living kinds count from 1 to 4 above the rest
     static constexpr int smoky = 2048; // smoke mixes itself over what is behind it, late, and hides nothing from depth
     static constexpr int nature = std::numeric_limits<int>::min(); // the air holds fire, smoke or weather, or there is open water
     // Pictures are read by code of their own as well. A shot without any keeps the code it always had.
@@ -424,7 +425,7 @@ struct CoreRenderer {
     int adds(int kind, bool reflected) const { return (added | (kind & scenery ? grounded : 0)) & (reflected ? ~(beyond | day) : ~0); }
     int special(const Object &o, const Paint *paint, const Worn *worn = nullptr) const {
         const float tag = o.turn[11];
-        return (tagged && tag >= 0 && tag < 64 && tag == std::floor(tag) ? int(tag) : anyTag)
+        return (o.marks ? struck : tagged && tag >= 0 && tag < 64 && tag == std::floor(tag) ? int(tag) : anyTag)
              + (o.finish[2] >= 32.f ? matter : 0) + (o.smoke ? porous | smoky : 0) + (o.finish[2] == -20.f ? city : o.finish[2] == -22.f ? growth : o.finish[2] == -21.f ? folk : 0)
              + (o.finish[2] < -8.5f && o.finish[2] > -13.5f ? living*int(-o.finish[2]-7.5f) : 0)
              + (paint ? painted + (paint->veil ? veil : 0) : 0) + (worn ? dressed : 0)
@@ -440,7 +441,8 @@ struct CoreRenderer {
             @"ASHEN_LINEAR": @((flags & Linear) != 0 ? 1 : 0), @"ASHEN_PQ": @((flags & PQ) != 0 ? 1 : 0),
             @"ASHEN_FILM": @((flags & Film) != 0 ? 1 : 0)
         } mutableCopy];
-        if ((kind & 127) != anyTag) macros[@"ASHEN_TAG"] = @(kind & 127);
+        if ((kind & 127) < anyTag) macros[@"ASHEN_TAG"] = @(kind & 127);
+        macros[@"ASHEN_MARKS"] = @((kind & 127) == struck ? 1 : 0); // it reads its tag as it is drawn
         macros[@"ASHEN_SOLID"] = @(kind & porous ? 0 : 1);
         macros[@"ASHEN_MATTER"] = @(kind & matter ? 1 : 0);
         macros[@"ASHEN_FOLIAGE"] = @(kind & foliage ? 1 : 0);
@@ -1591,6 +1593,7 @@ struct CoreRenderer {
                 o.wrap = m.detail == 3 ? shared + 2*block : m.detail == 6 ? shared : m.detail == 9 ? shared + 4*block : 0; // or a figure's points at rest
                 o.paint = m.shared().paint ? m.shared().paint->record.gpuAddress : 0;
                 o.wear = m.wear ? m.wear.gpuAddress : 0;
+                o.marks = m.marks ? m.marks.gpuAddress : 0;
                 o.glows = 0; o.upto = 0;
                 o.name = names[i % count];
                 std::memset(o.spare, 0, sizeof(o.spare));
@@ -1643,6 +1646,7 @@ struct CoreRenderer {
                 live.push_back(m);
                 vertexMemory.push_back(m->memory.data);
                 if (m->wear) vertexMemory.push_back(m->wear), paintMemory.push_back(m->wear);
+                if (m->marks) paintMemory.push_back(m->marks);
                 if (m->worn) {
                     paintMemory.push_back(m->spots); paintMemory.push_back(m->memory.data);
                     if (m->bind) vertexMemory.push_back(m->bind);
@@ -2597,6 +2601,12 @@ extern "C" int ashen_mesh_wear(void *handle, void *mesh, const void *worn, const
 
 extern "C" void ashen_mesh_paint(void *mesh, const void *paint) {
     static_cast<Mesh *>(mesh)->paint = static_cast<const Paint *>(paint);
+}
+
+extern "C" int ashen_mesh_mark(void *handle, void *mesh, const void *marks, size_t bytes) {
+    @autoreleasepool {
+        return (static_cast<Mesh *>(mesh)->marks = [static_cast<CoreRenderer *>(handle)->device newBufferWithBytes:marks length:bytes options:MTLResourceStorageModeShared]) ? 0 : -1;
+    }
 }
 
 // Bones as rows of `ways` numbers and as many shares, and shapes as rows of 28 bytes.

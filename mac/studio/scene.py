@@ -38,6 +38,7 @@ class Surface(Material):
     top: object = field(default=None, hash=False)
     wear: float = 0
     drinks: object = None                                  # how much rain soaks in, where the maker says
+    stuff: object = field(default=None, hash=False)        # what a blow finds, where the maker says
     matter: int = field(default=0, init=False)
 
     def __post_init__(self):
@@ -49,6 +50,8 @@ class Surface(Material):
         super().__post_init__()
         if self.drinks is not None:
             validate(self.drinks, MATERIAL["drinks"], "drinks")
+        if self.stuff is not None:
+            validate(self.stuff, MATERIAL["stuff"], "stuff")
         if self.made is not None or self.top is not None or self.wear:
             for key in ("made","top","wear"):
                 if getattr(self,key) is not None:
@@ -631,6 +634,7 @@ class Shot:
                 if at is not None:
                     for name in self.drops.keys() & names:
                         self.drops[name].fracture(at)
+        self.blows = [(k,f"{data.get('paths',{}).get(k,'$.objects.'+k)}.blows[{i}]",blow) for k,v in data["objects"].items() for i,blow in enumerate(v.get("blows",()))]
         self.sites = {}
         self.covers = [([k for k in self.meshes if k==key or k.startswith(key+".")],v["cover"])
                        for group in ("objects","groups") for key,v in data.get(group,{}).items() if "cover" in v]
@@ -638,7 +642,7 @@ class Shot:
         moving = moving or "world" in data or self.covers or any(k in data for k in ("volumes","water","weather")) or any(v["shape"] in ("plant","land") for v in data["objects"].values())
         changing_light = any(k.startswith("light.") for k in data.get("tracks",{}))
         moving = moving or any(m.moving or changing_light for name,m in self.meshes.items() if data["objects"][name]["shape"]=="building")
-        self.static = (not self.crowds and not self.cities and not self.cars and not self.actions and not self.drops and not moving and all(item["shape"] not in ("person","measured","figure","sparks",*dynamics.SHAPES[1:]) and not movie(item.get("picture"))
+        self.static = (not self.crowds and not self.cities and not self.cars and not self.actions and not self.drops and not self.blows and not moving and all(item["shape"] not in ("person","measured","figure","sparks",*dynamics.SHAPES[1:]) and not movie(item.get("picture"))
                        for item in data["objects"].values()) and not any(
                        key.startswith(("world.","objects.","groups.","materials.","light.direction","lamps.")) for key in data.get("tracks",{})))
         self.has_focus = (any(view.get("focus") for view in [data["camera"],*data.get("views",{}).values()])
@@ -757,17 +761,25 @@ class Shot:
             if self.covers or any(getattr(o.material,"made",None) for o in scene.objects):
                 from .grow import cover
                 cover(scene,self.meshes,self.covers,self.sites,camera["eye"],camera.get("fov",45),getattr(self,"piece_detail",None),self)
-        if self.actions:
+        if self.actions or self.drops or self.blows:
+            from . import marks
             from .pieces import apply
             owners = [*self.meshes, *(o.owner for o in scene.objects[len(self.meshes):])]
             for o,name in zip(scene.objects,owners):
                 o.owner = name
             scene.actions = {k:([i for i,name in enumerate(owners) if name in keys],spec) for k,(keys,spec) in self.actions.items()}
             if not raw:
+                marks.apply(self,scene,self.told())
                 apply(self,scene,self.lens(camera))
         if raw:
             return scene,self.lens(camera)
         return self.focused(scene, whole_view(scene, self.lens(camera)), word, time)
+
+    def told(self):
+        """What strikes in this shot, and how much of a mark each thing takes."""
+        from .marks import Told
+        return Told({k:(d,self.data["objects"][k]["drop"]["support"]) for k,d in self.drops.items()},self.blows,
+                    lambda name: float(self.data["objects"].get(name,{}).get("marks",self.data.get("marks",1))))
 
     def air(self, key, time, wind):
         """The wind as a figure feels it, in its own frame, and what tells where the scene carries it and, as `carry.wind`, what it feels at any time."""
@@ -1280,6 +1292,7 @@ def framing(shot, scene, camera, aspect):
         if hasattr(obj, "joints"):
             record["joints"] = {k:v.round(5).tolist() for k,v in obj.joints.items()}
         if hasattr(obj.mesh,"deed"): record["deed"] = obj.mesh.deed
+        if hit := next((o.marks for o in scene.objects if getattr(o,"owner",None)==name and hasattr(o,"marks")),None): record["marks"] = hit.report(scene.surface_time)
         if hasattr(obj, "contacts"):
             record["contacts"] = obj.contacts
             record["gait"] = obj.gait
