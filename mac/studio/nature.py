@@ -486,8 +486,11 @@ def _depth_grid(cands, z0, ox, oy, span, water):
         pts = mesh.positions @ obj.transform.T + obj.position
         # Sample triangles for coarse meshes (tilted boxes / shore banks) and vertices for dense meshes.
         corners = getattr(mesh, "corners", None)
-        tris = pts[corners.reshape(-1, 3)] if corners is not None and len(corners) else pts.reshape(-1, 3, 3)
-        if len(tris) <= 4000:
+        # Count indexed faces before expanding them. Dense terrain uses only the original vertices.
+        indexed = corners is not None and len(corners) > 0
+        faces = corners.reshape(-1, 3) if indexed else pts.reshape(-1, 3, 3)
+        if len(faces) <= 4000:
+            tris = pts[faces] if indexed else faces
             # Barycentric-sample every triangle overlapping grid cells so tilted boxes give exact planes.
             t_lo = tris[:, :, :2].min(1)
             t_hi = tris[:, :, :2].max(1)
@@ -734,6 +737,9 @@ def seen(scene, camera):
                 obj.position = pivot + rot_m @ (obj.position - pivot) + dpos
                 obj.transform = rot_m @ obj.transform
                 continue
+            # Once the wake slots are full, only floating objects still need bounds here.
+            if not fopts and len(wakes) >= 8:
+                continue
             lo, hi = _world_aabb(obj)
             span = float(max(hi[0] - lo[0], hi[1] - lo[1]))
             if fopts:
@@ -761,7 +767,7 @@ def seen(scene, camera):
                     wakes.append((px, py, math.atan2(vel[1], vel[0]), -math.hypot(vel[0], vel[1])))
                 elif len(wakes) < 8:
                     wakes.append((px, py, max(.35, .45 * span), .85))
-            elif span < 28. and lo[2] < z0 + 1.5 * hs + .25 and hi[2] > z0 - 2.5 * hs - .1 and len(wakes) < 8:
+            elif span < 28. and lo[2] < z0 + 1.5 * hs + .25 and hi[2] > z0 - 2.5 * hs - .1:
                 wakes.append((.5 * float(lo[0] + hi[0]), .5 * float(lo[1] + hi[1]), max(.25, .46 * span), 1.0))
         if water["chan"] <= .5:
             bathy_pack = _sample_bathymetry(scene, z0, cx, cy, water)
@@ -860,7 +866,7 @@ def seen(scene, camera):
     else:
         sky = np.asarray(sky, "f4").copy()
     sky[10, 2] = float(n_rows)
-    scene.atmosphere = np.vstack((sky, rows)).astype("f4")
+    scene.atmosphere = np.vstack((sky, rows))
     return True
 
 

@@ -35,9 +35,10 @@ def sampler(axes,x,y):
     (j,v),(i,u) = map(cell,(y,x),axes)
     w = len(axes[1])
     start = j*w+i
+    diagonal = np.maximum(0,u+v-1)
     def sample(q):
-        a,b,c,d = (q[start+k] for k in (0,1,w,w+1))
-        return a+u*(b-a)+v*(c-a)+np.maximum(0,u+v-1)*(a+d-b-c)
+        a,b,c,d = q[start],q[start+1],q[start+w],q[start+(w+1)]
+        return a+u*(b-a)+v*(c-a)+diagonal*(a+d-b-c)
     return sample,(x>=axes[1][0]-1e-6)&(x<=axes[1][-1]+1e-6)&(y>=axes[0][0]-1e-6)&(y<=axes[0][-1]+1e-6)
 
 
@@ -55,20 +56,21 @@ def city(rng, count):
 
 class Sparks:
     """One batched mesh, evaluated directly at a given time under gravity."""
+    tips = np.array([[1,0,0], [-1,0,0], [0,1,0], [0,-1,0], [0,0,2], [0,0,-2]])
+    order = np.array([4,0,2,4,2,1,4,1,3,4,3,0,5,2,0,5,1,2,5,3,1,5,0,3])
+
     def __init__(self, rng, count):
         self.phase = rng.random((count, 1))
         self.velocity = rng.normal(size=(count, 3)) * [.42, .42, .36] + [0, 0, 2]
         self.size = rng.uniform(.002, .009, (count, 1, 1))
-        tips = np.array([[1,0,0], [-1,0,0], [0,1,0], [0,-1,0], [0,0,2], [0,0,-2]])
-        self.points = tips[[4,0,2,4,2,1,4,1,3,4,3,0,5,2,0,5,1,2,5,3,1,5,0,3]]
-        self.normals = np.tile(self.points, (count, 1))
+        self.normals = np.tile(self.tips[self.order], (count, 1))
 
     def at(self, time):
         age = (time + self.phase) % 1
         xyz = self.velocity * age
         xyz[:, 2] -= 2 * age[:, 0]**2
-        p = xyz[:, None, :] + self.points * self.size * (1 - age[:, None, :])
-        return Mesh(p.reshape(-1, 3), self.normals)
+        p = xyz[:, None, :] + self.tips * self.size * (1 - age[:, None, :])
+        return Mesh(np.take(p.astype("f4"), self.order, axis=1).reshape(-1, 3), self.normals)
 
 
 def vessel(wide):
