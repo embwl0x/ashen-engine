@@ -307,7 +307,7 @@ def sewn(key,style,color):
         if locks and h.get("length",8): h.update(length=10+38*locks,ponytail=[0,10,160])
         if "hair" in opts: h.update(color=opts["hair"])
         q["hair"] = h
-    q.setdefault("skin",opts.get("skin","#b67953"))
+    q.setdefault("skin",opts.get("skin","#b0866c"))
     q.setdefault("male",b.who["sex"])
     q.setdefault("age",b.who["age"])
     q.update(height=b.who["height"]*.01,wear=opts.get("wear","work"),feel={})
@@ -320,7 +320,7 @@ def sewn(key,style,color):
     dye = [int(c.lstrip("#"),16) for c in (color,opts.get("trousers","#263046"),"#b88047","#34201b")]
     w,_ = dressed(q,0,0,dye,np.random.default_rng(seed),seed)
     if "shoes" in opts: w["wear"] = [dict(g,color=opts["shoes"]) if "shoe" in g else g for g in w["wear"]]
-    return dye,w["height"],tailor(w,b,1,0 if opts.get("_close") else 1,BONES)
+    return dye,w["height"],tailor(w,b,1,0,BONES)
 
 
 def ways(p):
@@ -330,6 +330,7 @@ def ways(p):
 
 def costume(key,style,color):
     """Gives draw(), which puts the clothes on a body as it stands, where the eyes are in the head, and what cloth needs to fall."""
+    from .cast import kind_of, split
     from .cast.cut import neckline, seen
     from .cast.drape import layered, trimmed
     from .human import EYES
@@ -366,6 +367,14 @@ def costume(key,style,color):
         return np.einsum("ijk,ik->ij",spin,offset[some])+at,np.einsum("ijk,ik->ij",spin,n0[some])
     layers = [trimmed(parts,v,WEAVE)[::2] for parts in layered(panels)]
     drawn = [back[own] for own,_ in layers]
+    # Close by, skin, eyes and hair have a drawing of their own, as in a crowd. The whole mesh stays for all who measure or export it.
+    real = ink.copy()
+    real[:,3:] = v[some][:,10:13]
+    parts = split(kind_of(v[some][:,12]),t,real,v,some,place)
+    if hair:
+        fine = hair.surface.copy()
+        fine[:,4] *= place[3]
+        fine.flags.writeable = False
     hem = next((np.unique(back[a:last]) for a,_,panel,*_,last in panels if "length" in panel and panel.get("flare")),()) if opts.get("coat") else ()
     home = place[:3]+[0,0,.01*EYES*place[3]]-b.joints["head"]
     if hair:
@@ -397,6 +406,16 @@ def costume(key,style,color):
             if air is not None: tips[:,:2] += free*air*(.015*locks)
             pos,n = np.vstack((pos,tips)),np.vstack((n,hair.out@R.T))
         mesh = Figure(pos,n,ink,t)
+        mesh.pieces = []
+        for kind,take,look,corners in parts:
+            piece = Figure(pos[take],n[take],look.ravel()[:6*len(look)].reshape(-1,6),corners)
+            if look.shape[1]==9: piece.lying = look
+            piece.alive = kind
+            mesh.pieces.append(piece)
+        if hair:
+            piece = Figure(tips,hair.normals@R.T,fine,hair.corners)
+            piece.alive = 11
+            mesh.pieces.append(piece)
         mesh.marks = {}
         if len(hem): mesh.marks["coat_hem"] = pos[hem[pos[hem,2].argmin()]]
         if hair and locks: mesh.marks["hair_tip"] = tips[tips[:,2].argmin()]
@@ -529,7 +548,7 @@ def casting(settings,seed):
     if load:
         wear = style["wear"]
         style["wear"] = [*(wear if isinstance(wear,list) else [wear]),dict(like="pack",color="accent")]
-    style.setdefault("skin","#b97452")
+    style.setdefault("skin","#b0866c")
     if "head" not in style: style.setdefault("eyes","#57827a")
     who = style.get("who",style.get("physique"))
     key = json.dumps(dict(seed=seed)|(dict(like=who) if isinstance(who,str) else who))
@@ -933,7 +952,10 @@ def clad(past,key,style,color,bones,t,actor,look,wind,gripped,cups,deed,planted,
         liquid = Sculpt()
         liquid.parts.append((mesh.positions,mesh.normals,mesh.surface,mesh.corners))
         liquid.patch(np.stack((np.broadcast_to(centre,edge.shape),edge)),pigment("#492313"),0,loop=True)
+        drawn = Figure(*(a[len(mesh.positions):] for a in liquid.shared()[:3]),liquid.parts[1][3])
+        pieces = [*mesh.pieces,drawn]
         mesh = Figure(*liquid.shared())
+        mesh.pieces = pieces
     mesh.joints = p.joints|getattr(mesh,"marks",{})|dict(eyes=eyes)
     for k,s in SIDE:
         sole = b.feet & (b.points[:,0]*s>0)

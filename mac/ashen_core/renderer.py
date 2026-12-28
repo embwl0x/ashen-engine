@@ -410,6 +410,24 @@ def _rows(item):
     return getattr(item, "rows", None) if ids is None else ids
 
 
+def _pieces(scene, known=None):
+    """The scene with everybody whose skin, eyes and hair have a drawing of their own taken apart. `known` keeps the same for the same object."""
+    if not any("pieces" in item.mesh.__dict__ for item in scene.objects): return scene
+    known, objects = {} if known is None else known, []
+    for i, item in enumerate(scene.objects):
+        if "pieces" not in item.mesh.__dict__: objects.append(item); continue
+        if id(item) not in known:
+            known[id(item)] = made = []
+            for j, mesh in enumerate(item.mesh.pieces):
+                piece = copy(item)
+                piece.mesh, piece.known_as = mesh, f"{getattr(item, 'known_as', None) or i}.{j}"
+                made.append(piece)
+        objects += known[id(item)]
+    scene = copy(scene)
+    scene.objects = objects
+    return scene
+
+
 def _names(items):
     """A number for each copy by which a film finds it again in the pictures around. Few share one, and never for long."""
     out = []
@@ -666,6 +684,7 @@ class Renderer:
         return self._paints[key][0]
 
     def _place(self, scene, shadows, *, names=True):
+        scene = _pieces(scene)
         faded = []
         while self._gone:
             key, entry = self._gone.pop()
@@ -960,6 +979,8 @@ class Renderer:
         return parts
 
     def _pair(self, first, last, a, b, shadows, plane, motion=False):
+        known = {}
+        first, last = _pieces(first, known), _pieces(last, known)
         starts, ends = list(first.objects), list(last.objects)
         if motion:
             # A new mesh has no velocity. The rest of the cast can still move.

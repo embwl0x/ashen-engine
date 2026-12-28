@@ -541,7 +541,7 @@ class Stage:
             k += 1; name = f"{plain}-{k}"
         return name
 
-    def measured(self,goal=None,physique="athlete",*,color="#355064",skin="#b67953",pos=(0,0,0),heading=0,name=None,ground=None):
+    def measured(self,goal=None,physique="athlete",*,color="#355064",skin="#b0866c",pos=(0,0,0),heading=0,name=None,ground=None):
         """A dressed actor with measured joints. Try wave, folded or a row like dict(hand_l=[.35,-.4,1.3]).
         Give a list of rows with at in seconds. Point a bent knee with knee_l=[1,-1,0].
         See describe goal and describe body. Ground takes x,y in local metres."""
