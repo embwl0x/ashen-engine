@@ -398,6 +398,7 @@ class Out:
         """Everything in a scene, moving as it does there, and its cameras."""
         from . import dynamics
         from .scene import Shot, pose
+        from .ways import frames
         shot = Shot(data); data = shot.data; stage = self.stage; long = data["duration"]; even = np.linspace(0, long, int(np.clip(np.ceil(long*2*RATE), 1, 3600))+1)
 
         def moments(t):
@@ -421,7 +422,8 @@ class Out:
         first = now[0]; seen = shot.frame(0)[0].objects; top = stage.add(name); clip = Clip(name, float(long), loop=False); looks, meshes = {}, {}; f = times.astype("f4")
         axes = lambda there, grow=None: (np.array([q.get("position", (0, 0, 0)) for q in there], float) @ TURN.T, quaternions(TURN @ np.array([rotate(*q.get("rotation", ())) for q in there], float) @ TURN.T),
                                          np.array([np.broadcast_to(np.asarray(q.get("scale", 1), float), 3) for q in there] if grow is None else grow)[:, [0, 2, 1]])
-        homes = {}
+        homes = {}; own = [k for k, q in first["objects"].items() if q["shape"] in ("sculpture", "figure", "model", "place")]; from .drawn import Drawn
+        drawn = Drawn(self, shot, clip, own, {k: q["material"] for k, q in first["objects"].items() if q.get("material")}); _, shown = moments(drawn.f)
 
         def above(key):
             """The nodes a thing hangs under: its groups and every copy of them, which parts of one group share."""
@@ -443,11 +445,6 @@ class Out:
                 body = shot.sculptures[key] if shape == "sculpture" else shot.meshes[key]; _, rig = getattr(self, shape)(body, key+"_"+item[shape], node, False); life = item.get("life", body.living if shape == "sculpture" else 1); do = item.get("do") or (); own = item.get("pose")
                 asked = shape == "sculpture" and shot.said(key)
                 if rig and (do or life or own or asked): own = [{**q, "pose": {**(rig.pose or {}), **(q.get("pose") or {})}} for q in own] if isinstance(own, list) else {**(rig.pose or {}), **(own or {})}; rig.play(clip, times, *(np.stack(v) for v in zip(*[rig.stands(float(t), do, life, own or rig.pose, shot.headings.get(key), False, q.get("face") if asked else None) for t, q in zip(times, there)])))
-            elif key in shot.crowds:
-                part = gathered(shot, key, first, seen)
-                piece = small(stage, fewer([part], self.want), key)
-                stage.nodes[node].mesh = stage.put(key, [piece]); self.whole += len(part[3])//3
-                self.say(f"{key} is a crowd. Everyone comes along as they stand at the start.")
             elif shape == "model":
                 body = shot.models[key]; _, play = self.model(body, key+"_"+item["model"], node, False)
                 if play: play(clip, times, self.turned(body, item, there, times))
@@ -456,25 +453,14 @@ class Out:
                 self.say(f"{key} is a place from a picture. It comes along as it stands at the start.")
                 if shot.places[key].reading.get("flow"): self.say(f"The light that runs along the streaks of {key} is Ashen's own.")
             else:
-                parts, many = belongings(shot, key, first, seen, k, grow[0])
-                if not parts: self.say(f"{key} stands nowhere at the start, so there is nothing of it to bring along."); continue
-                code = tuple((id(one.mesh), one.material, None if way is None else way.tobytes()) for one, way in parts)
-                if code not in meshes:
-                    pieces, shells = [], []
-                    for one, way in parts:
-                        mesh, m = lying(still(one.mesh), way), one.material; name = key if one is seen[k] else f"{key}_{getattr(one, 'part', None) or 'part'}"; look = m, id(one.mesh) if hasattr(mesh, "paint") or m.transmission else None
-                        if hasattr(mesh, "surface"): shells.append((mesh.positions, mesh.normals, mesh.surface, mesh.corners, None, None)); continue
-                        if look not in looks: looks[look] = self.shown(mesh, m, name if one is not seen[k] or shape == "picture" else material or key)
-                        piece = plain(mesh, looks[look]); pieces += self.panel(mesh, piece, name) if hasattr(mesh, "paint") and hasattr(mesh, "wrap") else [piece]
-                    if shells: pieces.insert(0, small(stage, fewer(shells, self.asked or (FULL if shape == "person" else WANT)), key))
-                    meshes[code] = stage.put(key, pieces)
-                stage.nodes[node].mesh = meshes[code]; self.whole += sum(len(q.f) for q in stage.meshes[meshes[code]][1])
-                if many: self.say(f"Around {key} Ashen sets {many:,} smaller things in many copies, such as plants, lamps, cars or people. They stay here.")
-                if shape == "car" and np.ptp(move, axis=0).max() > .01: self.say(f"The wheels of {key} turn as it drives only in Ashen.")
+                chain = np.tile(np.eye(4), (len(shown), 1, 1))
+                for j, p in enumerate(shown):
+                    q = p["objects"][key]; R, T = frames(shot.data, key, p); size = np.asarray(q.get("scale", 1), float)*(q.get("size", 1) if shape == "text" else 1); chain[j, :3, :3] = R[0] @ (rotate(*q.get("rotation", ()))*size); chain[j, :3, 3] = R[0] @ np.asarray(q.get("position", (0, 0, 0)), float)+T[0]
+                much = drawn.lay(key, node, chain, 0, len(frames(shot.data, key, first)[0]))
+                if not much: self.say(f"{key} stands nowhere at the start, so there is nothing of it to bring along."); continue
+                self.whole += much
                 if shape == "picture" and Path(item["picture"]).suffix.lower() in MOVIES: self.say(f"{key} plays a movie. It keeps the picture it starts with.")
                 if any(q.get("glow", 0) != item.get("glow", 0) for q in there): self.say(f"The glow of {key} changes during the scene. It keeps how it starts.")
-                if shape in ("person", "measured"): self.say(f"{key} is a person Ashen draws anew for every picture. It comes along as it stands at the start. A sculpture made with --start person has bones and walks.")
-                if shape in ("pool", "reeds"): self.say(f"{key} moves with the wind and water of Ashen. It comes along as it is at the start.")
             new = clip.tracks[steps:]; self.whole = whole+(self.whole-whole)*len(ups)
             nodes, skins = slice(begun, len(stage.nodes)), slice(skins, len(stage.skins))
             for up in ups[1:]: clip.tracks += stage.again(nodes, skins, up, new)
