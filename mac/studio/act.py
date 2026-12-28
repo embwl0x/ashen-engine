@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import sys
 from types import SimpleNamespace
 from weakref import WeakKeyDictionary
 
@@ -320,7 +321,7 @@ def sewn(key,style,color):
     dye = [int(c.lstrip("#"),16) for c in (color,opts.get("trousers","#263046"),"#b88047","#34201b")]
     w,_ = dressed(q,0,0,dye,np.random.default_rng(seed),seed)
     if "shoes" in opts: w["wear"] = [dict(g,color=opts["shoes"]) if "shoe" in g else g for g in w["wear"]]
-    return dye,w["height"],tailor(w,b,1,0,BONES)
+    return dye,w["height"],tailor(w,b,1,0 if opts.get("_close") or sys.platform=="darwin" else 1,BONES)
 
 
 def ways(p):
@@ -371,10 +372,8 @@ def costume(key,style,color):
     real = ink.copy()
     real[:,3:] = v[some][:,10:13]
     parts = split(kind_of(v[some][:,12]),t,real,v,some,place)
-    if hair:
-        fine = hair.surface.copy()
-        fine[:,4] *= place[3]
-        fine.flags.writeable = False
+    parts = [(kind,take,look*np.array([1,1,1,1,place[3],1],"f4") if kind==11 else look,corners) for kind,take,look,corners in parts]
+    if hair: hair.alive = 11
     hem = next((np.unique(back[a:last]) for a,_,panel,*_,last in panels if "length" in panel and panel.get("flare")),()) if opts.get("coat") else ()
     home = place[:3]+[0,0,.01*EYES*place[3]]-b.joints["head"]
     if hair:
@@ -408,14 +407,24 @@ def costume(key,style,color):
         mesh = Figure(pos,n,ink,t)
         mesh.pieces = []
         for kind,take,look,corners in parts:
-            piece = Figure(pos[take],n[take],look.ravel()[:6*len(look)].reshape(-1,6),corners)
+            at = pos[take]
+            if kind==11:
+                # The renderer goes from an edge to the middle of a strand by the way the strand runs now.
+                along = n[take][::2]
+                middle,side = (at[::2]+at[1::2])/2,norm(np.cross(along,np.where(abs(along[:,2:])<.95,[0,0,1],[0,1,0])))*look[::2,4:5]
+                at = np.stack((middle+side,middle-side),1).reshape(-1,3)
+            piece = Figure(at,n[take],look.ravel()[:6*len(look)].reshape(-1,6),corners)
             if look.shape[1]==9: piece.lying = look
             piece.alive = kind
             mesh.pieces.append(piece)
         if hair:
-            piece = Figure(tips,hair.normals@R.T,fine,hair.corners)
-            piece.alive = 11
+            # The hair turns with the head as a whole and stays as it was uploaded.
+            piece = hair
+            if locks and air is not None:
+                piece = Figure((tips-shift)@R/float(place[3]),hair.normals,hair.surface,hair.corners)
+                piece.alive = 11
             mesh.pieces.append(piece)
+            mesh.turned = {len(mesh.pieces)-1:(R*float(place[3]),shift)}
         mesh.marks = {}
         if len(hem): mesh.marks["coat_hem"] = pos[hem[pos[hem,2].argmin()]]
         if hair and locks: mesh.marks["hair_tip"] = tips[tips[:,2].argmin()]
@@ -952,10 +961,10 @@ def clad(past,key,style,color,bones,t,actor,look,wind,gripped,cups,deed,planted,
         liquid = Sculpt()
         liquid.parts.append((mesh.positions,mesh.normals,mesh.surface,mesh.corners))
         liquid.patch(np.stack((np.broadcast_to(centre,edge.shape),edge)),pigment("#492313"),0,loop=True)
-        drawn = Figure(*(a[len(mesh.positions):] for a in liquid.shared()[:3]),liquid.parts[1][3])
-        pieces = [*mesh.pieces,drawn]
-        mesh = Figure(*liquid.shared())
-        mesh.pieces = pieces
+        whole = Figure(*liquid.shared())
+        whole.__dict__.update({k:v for k,v in mesh.__dict__.items() if k not in whole.__dict__})
+        whole.pieces = [*mesh.pieces,Figure(*liquid.parts[1])]
+        mesh = whole
     mesh.joints = p.joints|getattr(mesh,"marks",{})|dict(eyes=eyes)
     for k,s in SIDE:
         sole = b.feet & (b.points[:,0]*s>0)
