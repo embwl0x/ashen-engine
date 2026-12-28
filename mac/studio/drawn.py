@@ -216,7 +216,7 @@ def things(shot, scene, skip=()):
     for i, o in enumerate(scene.objects):
         own = names[i] if i < len(names) else str(getattr(o, "owner", None) or "")
         if i >= len(names) and own not in names: own = next((own[:k] for k in range(len(own), 0, -1) if own[:k] in names and own[k] in ".-"), own)
-        if own in skip or getattr(o, "unseen", False) or not len(getattr(o, "records", (0,))): continue
+        if own in skip or plant(o) or getattr(o, "unseen", False) or not len(getattr(o, "records", (0,))): continue
         yield (own, *called(o, own), o)
 
 
