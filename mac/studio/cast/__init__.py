@@ -524,6 +524,45 @@ def near(*key):
     return posed(*key)
 
 
+def split(kinds,t,surface,v,own,place):
+    """Skin, eyes, hair and clothes are drawn by code of their own. For each kind: which points it takes, their finish and its corners.
+    `own` says where each point is in v, which knows the body at rest."""
+    parts = []
+    triangles = t.reshape(-1,3)
+    left,middle,right = kinds[triangles].T
+    material = np.where(middle==right,middle,left)
+    for kind in np.unique(kinds)[::-1]:
+        ids = np.flatnonzero(kinds==kind)
+        take = slice(ids[0],ids[-1]+1)
+        faces = triangles[material==kind]
+        if not len(faces): continue
+        ink = surface[take]
+        if len(ink)>len(ids) or faces.min()<ids[0] or faces.max()>ids[-1]:
+            # Copy boundary points into this draw, with the finish of a neighbour on the same face.
+            take,source,corners = np.unique(faces.ravel(),return_index=True,return_inverse=True)
+            other = kinds[take]!=kind
+            edge = faces[source[other]//3]
+            ink = surface[take]
+            ink[other] = surface[edge[np.arange(len(edge)),(kinds[edge]==kind).argmax(1)]]
+            corners = corners.astype("u4")
+        else: corners = faces.ravel()-np.uint32(ids[0])
+        corners.flags.writeable = ink.flags.writeable = False
+        if kind==9:
+            # Pores and lines stay where they are on the skin. A head lies ten metres off, where the shader knows it from a hand.
+            home = v[own[take],:3]
+            face = (own[take]>=place[4])&(own[take]<place[5])
+            home = np.where(face[:,None],(home-place[:3])/place[3]+[10,0,-.01*human.EYES],home)
+            ink = np.concatenate((ink.ravel(),home.astype("f4").ravel())).reshape(-1,9)
+            ink.flags.writeable = False
+        parts.append((int(kind),take,ink,corners))
+    return parts
+
+
+def kind_of(finish):
+    """Which code draws a point: 9 skin, 10 eyes, 11 hair, 21 all that is worn."""
+    return np.where((finish<-8.5)&(finish>-12),np.rint(-finish),21).astype(int)
+
+
 def posed(style,move,pace,j,head,seed,shared,first=0):
     """Tailor one person and take them through the whole move. For a shared loop it gives the arrays alone, as
     fine as asked for and, from afar, thinned once more."""
@@ -579,42 +618,14 @@ def posed(style,move,pace,j,head,seed,shared,first=0):
             own,_,corners = cluster(v[:,:3]+np.column_stack((v[:,6]*4,v[:,12],np.zeros(len(v)))),v[:,3:6],goal[t],cells*height/1.7)
             out.append((p[:,own],n[:,own],surface[own],corners))
         return out
-    kinds = np.where((v[:,12]<-8.5)&(v[:,12]>-12),np.rint(-v[:,12]),21).astype(int)
+    kinds = kind_of(v[:,12])
     order = np.argsort(-kinds,kind="stable")
     back = np.empty_like(order)
     back[order] = np.arange(len(order))
     t = back[t].astype("u4")
     surface = v[order][:,[6,7,8,10,11,12]].copy()
     t.flags.writeable = surface.flags.writeable = False
-    parts = []
-    triangles = t.reshape(-1,3)
-    ordered = kinds[order]
-    left,middle,right = ordered[triangles].T
-    material = np.where(middle==right,middle,left)
-    for kind in np.unique(kinds)[::-1]:
-        ids = np.flatnonzero(ordered==kind)
-        take = slice(ids[0],ids[-1]+1)
-        faces = triangles[material==kind]
-        if not len(faces): continue
-        ink = surface[take]
-        if faces.min()<ids[0] or faces.max()>ids[-1]:
-            # Copy boundary points into this draw, with the finish of a neighbour on the same face.
-            take,source,corners = np.unique(faces.ravel(),return_index=True,return_inverse=True)
-            other = (take<ids[0])|(take>ids[-1])
-            edge = faces[source[other]//3]
-            ink = surface[take]
-            ink[other] = surface[edge[np.arange(len(edge)),(ordered[edge]==kind).argmax(1)]]
-            corners = corners.astype("u4")
-        else: corners = faces.ravel()-np.uint32(ids[0])
-        corners.flags.writeable = ink.flags.writeable = False
-        if kind==9:
-            # Pores and lines stay where they are on the skin. A head lies ten metres off, where the shader knows it from a hand.
-            home = v[order[take],:3]
-            face = (order[take]>=place[4])&(order[take]<place[5])
-            home = np.where(face[:,None],(home-place[:3])/place[3]+[10,0,-.01*human.EYES],home)
-            ink = np.concatenate((ink.ravel(),home.astype("f4").ravel())).reshape(-1,9)
-            ink.flags.writeable = False
-        parts.append((kind,take,ink,corners))
+    parts = split(kinds[order],t,surface,v,order,place)
     poses = [Figure(x[order],y[order],surface,t) for x,y in zip(p,n)]
     h = list(b.joints).index("head")
     heads = transforms[:,h].copy()

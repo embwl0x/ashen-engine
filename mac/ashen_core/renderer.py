@@ -410,6 +410,37 @@ def _rows(item):
     return getattr(item, "rows", None) if ids is None else ids
 
 
+def _pieces(scene, known=None):
+    """The scene with everybody whose skin, eyes and hair have a drawing of their own taken apart. The first piece takes the
+    place of the whole and the others come after all else, so everything keeps its number. `known` gives the same for the same object."""
+    whole = [(i, item) for i, item in enumerate(scene.objects) if getattr(item.mesh, "pieces", None)]
+    if not whole: return scene
+    known, objects = {} if known is None else known, list(scene.objects)
+    for i, item in whole:
+        if id(item) not in known:
+            name = getattr(item, "known_as", None) or i
+            known[id(item)] = made = []
+            for j, mesh in enumerate(item.mesh.pieces):
+                piece = copy(item)
+                piece.mesh, piece.known_as = mesh, f"{name}/{j}" if j else name
+                turn, shift = getattr(item.mesh, "turned", {}).get(j, (None, None))
+                if hasattr(item, "records"):
+                    piece.records = item.records.copy()
+                    if not piece.records[:, 30].max(initial=0) >= 32: piece.records[:, 30] = -getattr(mesh, "alive", 0)
+                    if turn is not None:
+                        place, normal = piece.records[:, :12].reshape(-1, 3, 4), piece.records[:, 12:24].reshape(-1, 3, 4)
+                        place[:, :, 3] += place[:, :, :3] @ shift
+                        place[:, :, :3], normal[:, :, :3] = place[:, :, :3] @ turn, normal[:, :, :3] @ turn
+                elif turn is not None:
+                    piece.transform, piece.position = item.transform @ turn, item.position+item.transform @ shift
+                made.append(piece)
+        objects[i], *rest = known[id(item)]
+        objects += rest
+    scene = copy(scene)
+    scene.objects = objects
+    return scene
+
+
 def _names(items):
     """A number for each copy by which a film finds it again in the pictures around. Few share one, and never for long."""
     out = []
@@ -666,6 +697,7 @@ class Renderer:
         return self._paints[key][0]
 
     def _place(self, scene, shadows, *, names=True):
+        scene = _pieces(scene)
         faded = []
         while self._gone:
             key, entry = self._gone.pop()
@@ -960,6 +992,8 @@ class Renderer:
         return parts
 
     def _pair(self, first, last, a, b, shadows, plane, motion=False):
+        known = {}
+        first, last = _pieces(first, known), _pieces(last, known)
         starts, ends = list(first.objects), list(last.objects)
         if motion:
             # A new mesh has no velocity. The rest of the cast can still move.

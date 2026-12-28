@@ -284,7 +284,7 @@ PERSON = record({
 EXPRESSION = record({"speech":{**PERSON["properties"]["speech"], "maxItems":1024}, **{k:PERFORMANCE[k] for k in ("mouth","smile","smirk","gaze","brow","brow_left","brow_right","blink")}})
 PERSON_DEFAULTS = dict(motion="idle", tempo=1, phase=0, in_place=False, height=1.75, build=1, shoulders=1, hips=1,
                        muscle=.35, waist=1, leg_length=1, stride=1, cut="swept", tailored=False, smile=.16,
-                       skin="#b97452", hair="#34201b", eyes="#57827a", trousers="#263046", shoes="#382827")
+                       skin="#b0866c", hair="#34201b", eyes="#57827a", trousers="#263046", shoes="#382827")
 for field, spec in PERSON["properties"].items():
     if field in PERSON_DEFAULTS or spec["type"] == "number" and field not in ("blink","left_grip","right_grip"):
         PERSON["properties"][field] = dict(spec, default=PERSON_DEFAULTS.get(field, 0))
