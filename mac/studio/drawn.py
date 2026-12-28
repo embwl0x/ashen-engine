@@ -33,18 +33,18 @@ FLAT = """
         const float3 said = asks == 0 ? select(1.055f*pow(colour,float3(1.f/2.4f))-.055f,12.92f*colour,colour <= .0031308f)
             : asks == 1 ? float3(whole,roughness*(1.f-.9f*saturate(in.reflection)),metalness)
             : asks == 2 ? float3(dot(n,normalize(along+1e-20f)),dot(n,normalize(over+1e-20f)),dot(n,up))*.5f+.5f
-            : log2(1.f+max(aglow+base*emission,0.f))/8.f;
+            : log2(1.f+64.f*max(aglow+base*emission,0.f))/14.f;
         return CoreSurfaceResult(float4(said,1.f));
     }
 """
 
 
-def flat(source, night=0., day=0.):
+def flat(source, night=0.):
     """The shader of a shot, changed so that it draws each mesh into its own pictures and tells what a surface is, not how it is lit.
-    How dark it is outside and how bright the eye takes it say which windows are lit."""
+    How dark it is outside says which windows are lit."""
     text = source.decode() if source else composed()
     a, b = text.index("WHOLE inline void citySurface"), text.index("static CityLook cityLook")
-    town = text[a:b].replace("if (ASHEN_SOLAR)", "if (false)").replace("ASHEN_SOLAR", "true").replace("ASHEN_DAY", "true").replace("cityNight(view)", f"{night:.5f}f").replace("view.world.w", f"{day:.5f}f")                  # what a town paints of its light where no ray looks stays away
+    town = text[a:b].replace("if (ASHEN_SOLAR)", "if (false)").replace("ASHEN_SOLAR", "true").replace("ASHEN_DAY", "true").replace("cityNight(view)", f"{night:.5f}f")                  # what a town paints of its light where no ray looks stays away
     text = text[:a]+town+text[b:]
     for old, new in ((CLIP, "const float3 spread = float3(o.points[i^1u]); float4 clip = float4(spread.x*2.f-1.f,1.f-2.f*spread.y,.5f,1.f);"), (LEAF, ""), (SKY, SKY+" return float4(.5f,.5f,1.f,1.f);"),
                      ("    float3 v = normalize(eyeVector);\n#if ASHEN_LIFE == 3", "    float3 v = n;\n#if ASHEN_LIFE == 3"), (END, FLAT+END)):
@@ -77,8 +77,8 @@ class Flat:
     """The chip as a painter: a surface with its places in a picture goes in, what its shader says of every dot comes out."""
 
     def __init__(self, source, scene):
-        sun, day = scene.sun, float(getattr(scene, "daylight", 0)); ease = lambda a, b, v: (lambda t: t*t*(3-2*t))(np.clip((v-a)/(b-a), 0, 1)); night = 1-ease(.02, .2, -np.asarray(sun.direction, float)[2]/max(np.linalg.norm(sun.direction), 1e-9))*ease(.18, 1.12, sun.power)
-        self.source, self.easel, self.scene = flat(source, night, day), {}, copy(scene); self.scene.__dict__.update(daylight=0, lamps=[], glows=[], mirrors=(), reflection_z=None, _static_token=None)
+        sun = scene.sun; ease = lambda a, b, v: (lambda t: t*t*(3-2*t))(np.clip((v-a)/(b-a), 0, 1)); night = 1-ease(.02, .2, -np.asarray(sun.direction, float)[2]/max(np.linalg.norm(sun.direction), 1e-9))*ease(.18, 1.12, sun.power)
+        self.source, self.easel, self.scene = flat(source, night), {}, copy(scene); self.scene.__dict__.update(daylight=0, lamps=[], glows=[], mirrors=(), reflection_z=None, _static_token=None)
         self.hooked = source is not None and b"// ASHEN_MATERIAL" not in source      # the shot has a say in every surface
 
     def close(self): [q.close() for q in self.easel.values()]; self.easel = {}
@@ -111,7 +111,7 @@ def grown_over(picture, known):
     return np.uint8(np.clip(a+.5, 0, 255))
 
 
-def light(picture): return 2**(picture.astype("f4")/255*8)-1
+def light(picture): return (2**(picture.astype("f4")/255*14)-1)/64
 
 # ---- bones for what bends ------------------------------------------------------------------------------------
 def rigid(p, y, w):
@@ -337,18 +337,24 @@ class Dress:
             else: q["glow"] = (top,)*3; jobs["shine"] = eight(srgb(light(glow)/top))
         q |= zip(jobs, together(lambda a: grown_over(a, on), jobs.values())); return self.stage.look(name, **q)
 
-    def inked(self, name, mesh, row, place):
-        """What is small in every picture: a colour in each corner, and one material for all that shines alike."""
+    def inked(self, name, mesh, row, place, size_=0.):
+        """What is small in every picture: a colour in each corner, and one material for all that shines alike. A triangle that is
+        large enough to look into, at `size_` dots a metre, and has more than one colour or light in it gets a picture after all."""
         p, n, more, f, one = welded(mesh); T = len(f); wide = int(2**np.ceil(np.log2(np.sqrt(T)))); cell = 4; size = max(64, wide*cell); k = np.arange(T); x, y = (k % wide)*cell, k//wide*cell; c = f.ravel()
         uv = np.stack((np.stack((x, x+cell, x), 1), np.stack((y, y, y+cell), 1)), 2).reshape(-1, 2)/size                    # each triangle in a small square of its own
-        base, done, _, glow = self.flat(p[c], n[c], None if more is None else (more[0], more[1][c]), k.repeat(3)*3+np.tile([0, 1, 2], T), uv, stood(row, place), size)
+        base, done, bump, glow = self.flat(p[c], n[c], None if more is None else (more[0], more[1][c]), k.repeat(3)*3+np.tile([0, 1, 2], T), uv, stood(row, place), size)
+        if size_:
+            some = [(y+j, x+i) for i in (0, 1, 2) for j in (0, 1, 2) if i+j < 3]; most = lambda *pictures: np.max([np.ptp([a[q].astype(int) for q in some], 0).max(1) for a in pictures], 0); dots = np.linalg.norm(facing(p, f), axis=1)/2*size_**2
+            rich = (dots > 24) & (most(base, glow) > 40) | (dots > 400) & (most(base, glow, done, bump) > 8)
+        else: rich = np.zeros(T, bool)
         mean = lambda a, to: np.mean([to(a[y+j, x+i]) for i in (0, 1, 2) for j in (0, 1, 2) if i+j < 3], 0); color = mean(base, lambda v: linear(v/255.)); rough = mean(done, lambda v: v/255.); shine = mean(glow, light); shine[shine.max(1) < .05] = 0
-        kind = np.c_[np.round(rough[:, 1]*4), np.round(rough[:, 2]*2), np.round(np.log2(shine+.03)*1.5)].astype(int); kinds, own, many = np.unique(kind, axis=0, return_inverse=True, return_counts=True); out = []; big = many >= min(.02*T, many.max()); own = np.flatnonzero(big)[np.abs(kinds[:, None]-kinds[big]).sum(2).argmin(1)][own.ravel()]
+        kind = np.c_[np.round(rough[:, 1]*4), np.round(rough[:, 2]*2), np.round(np.log2(shine+.06)*1.2)].astype(int); kinds, own, many = np.unique(kind, axis=0, return_inverse=True, return_counts=True); out = []; own = own.ravel(); big = (many >= min(.02*T, many.max())) | (kinds[:, 2:].max(1) >= -1); own = np.flatnonzero(big)[np.abs(kinds[:, None]-kinds[big]).sum(2).argmin(1)][own]; own[rich] = -1
         for j in range(len(kinds)):
             i = np.flatnonzero(own == j)
             if not len(i): continue
             some = np.round(srgb(color[i])*7).astype(int); key = np.c_[f[i].ravel(), some.repeat(3, 0)]; key, first, back = np.unique(key, axis=0, return_index=True, return_inverse=True); g = back.reshape(-1, 3); ink = np.zeros((len(key), 3)); np.add.at(ink, g.ravel(), color[i].repeat(3, 0)); ink /= np.bincount(g.ravel(), minlength=len(key))[:, None]
             top = shine[i].mean(0); look = self.stage.look(name, rough=float(rough[i, 1].mean()), metal=float(rough[i, 2].mean()), glow=tuple(top) if top.max() > .05 else (0., 0., 0.)); v = key[:, 0]; out.append((p[v], n[v], g, look, None, ink.astype("f4"), one[v]))
+        if rich.any(): out += [(*q[:-1], one[q[-1]]) for q in self.pictured(name, Bare(positions=p, normals=n, corners=f[rich], **({} if more is None else {more[0]: more[1]})), row, place, False)]
         return out
 
 
@@ -452,6 +458,11 @@ def kept(v, near):
     return np.flatnonzero(on)
 
 
+def special(m):
+    """A material that says more than the numbers of a copy do."""
+    return id(m) if m is not None and (getattr(m, "transmission", 0) or getattr(m, "brush", 0)) else 0
+
+
 class Part:
     """One piece of one copy: what it is made of when it is seen best, and where it is over time."""
 
@@ -534,8 +545,9 @@ class Drawn:
         if hasattr(mesh, "paint") and hasattr(mesh, "wrap"): look = self.out.shown(mesh, m, name); return [(q.p @ TURN, q.n @ TURN, q.f, q.look, q.uv, q.ink, None) for q in self.out.panel(mesh, plain(mesh, look), name)]
         more = getattr(mesh, "surface", None); more = more if more is not None else getattr(mesh, "lying", None); size = part.size*np.linalg.norm(place[:, 2])
         if more is None and not self.flat.hooked and row[30] < 32 and not .02 < row[30] < 1.5:
-            if m not in self.looks: self.looks[m] = self.out.shown(mesh, m, self.names.get(part.own, name) if not part.piece else name)
-            q = plain(mesh, self.looks[m]); return [(q.p @ TURN, q.n @ TURN, q.f, q.look, None, None, None)]
+            color = row[24:27].astype(float); mine = m is not None and np.abs(color-m.linear_rgb()).max() < 2e-3; word = self.names.get(part.own, name) if mine and not part.piece and getattr(part, "series", None) == part.own else name; key = (word, *np.round(row[[15, 19, 24, 25, 26, 28, 29]], 4), special(m))
+            if key not in self.looks: self.looks[key] = self.out.shown(mesh, m, word) if special(m) else self.stage.look(word, (*color, 1.), float(row[28]*(1-.9*row[15])), float(row[29]), tuple(color*row[19]))
+            q = plain(mesh, self.looks[key]); return [(q.p @ TURN, q.n @ TURN, q.f, q.look, None, None, None)]
         tall = size*np.ptp(mesh.positions, axis=0).max(); f = np.asarray(mesh.corners).reshape(-1, 3) if hasattr(mesh, "corners") else np.arange(len(mesh.positions)).reshape(-1, 3)
         if more is not None and hasattr(mesh, "corners") and (more[:, 5] < -4.5).any() and (row[30] == -21 or row[30] > -13.5): mesh = Bare(positions=mesh.positions, normals=mesh.normals, surface=more, corners=shown(mesh.positions, unit(mesh.normals), more[:, 5], f)); f = mesh.corners
         if row[30] > -13.5 and more is not None and (more[:, 5] < 0).mean() > .5:                # somebody, with skin, hair and cloth
@@ -543,7 +555,8 @@ class Drawn:
         if row[30] == -21 and tall < 200:                                 # somebody far off
             from .flatten import dressed
             ink = np.array(mesh.surface[:, :3], "f4"); dressed(ink[None], mesh.surface, row[None].astype("f4")); return [(mesh.positions, unit(mesh.normals), f, self.look("cloth", rough=.85), None, np.clip(ink, 0, 1).astype("f4"), np.arange(len(mesh.positions)))]
-        a, b, c = (mesh.positions[f[:, k]] for k in range(3)); dots = np.linalg.norm(np.cross(b-a, c-a), axis=1).sum()/2*size**2; large = dots > 40*len(f) and tall > 60; return self.dress.pictured(name, mesh, row, place, all(q.still and not self.walks(q) for q in group or ())) if large else self.dress.inked(name, mesh, row, place)
+        a, b, c = (mesh.positions[f[:, k]] for k in range(3)); dots = np.linalg.norm(np.cross(b-a, c-a), axis=1).sum()/2*size**2; still = all(q.still and not self.walks(q) for q in group or ())
+        return self.dress.pictured(name, mesh, row, place) if still and dots > 40*len(f) and tall > 60 else self.dress.inked(name, mesh, row, place, size if tall > 30 else 0.)
 
     def look(self, name, **q):
         """A material that many share."""
@@ -558,7 +571,7 @@ class Drawn:
             r = q.row; mine = [r[15], r[19], r[23], *r[27:31], *r[31:36]]; q.ink = [0, 0, 0] if q.form[1] else list(r[24:27])
             if r[30] == -20: mine[7:11] = r[32], 0, r[34], r[35]           # how far a car has come is no look
             if r[30] == -21: mine[8:12] = 0, 0, 0, 0; q.ink += [(int(v) >> k & 255)/255 for v in r[32:36] for k in (0, 8, 16)]      # the dyes of somebody
-            kinds.setdefault((q.piece, q.form, id(getattr(q.o, "material", None)) if not hasattr(q.o, "records") else 0, *np.round(mine, 4), q.soft and q.id), []).append(q)
+            kinds.setdefault((q.piece, q.form, special(getattr(q.o, "material", None)), *np.round(mine, 4), q.soft and q.id), []).append(q)
         for some in kinds.values():
             far = [q for q in some if q.size*q.tall < 200]; ink = np.array([q.ink for q in far]); own = np.unique(np.round(ink, 3), axis=0, return_inverse=True)[1].ravel() if far else []
             if len(far) and own.max() > 7: _, own = kmeans2(ink, 8, seed=1, minit="++")
