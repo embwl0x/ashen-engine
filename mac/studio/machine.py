@@ -2,11 +2,12 @@
 from contextlib import contextmanager, suppress
 import ctypes as ct
 from functools import cache
-from itertools import islice
+from itertools import count, islice
 import mmap
 import os
 from pathlib import Path
 import resource
+from stat import S_ISDIR
 import sys
 import tempfile
 from time import monotonic, process_time
@@ -65,7 +66,7 @@ def memory():
     if TRIAL:                                                    # other apps have a third, and Ashen what it really holds
         whole = int(float(TRIAL.split(",")[1])*2**30)
         here()
-        return whole, max(0, whole*2//3-sum(weight(process) for process, _ in told("trial", 99)))
+        return whole, max(0, whole*2//3-sum(weight(process) for process, _ in told("trial")))
     if whole := asked("hw.memsize"): return whole, free_pages()*mmap.PAGESIZE
     has = {k: int(v.split()[0])*1024 for k, v in (line.split(":") for line in open("/proc/meminfo"))}
     whole, free = has["MemTotal"], has["MemAvailable"]
@@ -80,9 +81,11 @@ def memory():
 def spare():
     """What Ashen may still take. That is what is free now, whoever has the rest, less a tenth of the memory, so that nothing
     is ever swapped, and less what helpers were promised and do not hold yet. Every process of Ashen goes by this, again and
-    again. When there is less than nothing it lets go of what it keeps, and when that is not enough, of its helpers."""
+    again. When there is less than nothing it lets go of what it keeps, and when that is not enough, of its helpers.
+    The promises are read first. What a helper takes in between then counts twice for a moment, and never not at all."""
+    owed = sum(max(0, most-weight(process)) for process, most in told("core") if most)
     whole, free = memory()
-    return free-whole//10-sum(max(0, most-weight(process)) for process, most in told("core", cores()-1) if most)
+    return free-whole//10-owed
 
 
 def weight(process=None):
@@ -104,9 +107,23 @@ def ran(process):
     return out[2:4]
 
 
+def ledger():
+    """Where all of Ashen that this user runs finds one another, wherever each puts its temporary files. If it
+    may not write there it goes by those of its own place."""
+    for home in (os.confstr(65537) if sys.platform == "darwin" else "/tmp", None):       # _CS_DARWIN_USER_TEMP_DIR
+        with suppress(OSError):
+            place = f"{home or tempfile.gettempdir()}/ashen-cores-{os.getuid()}"
+            os.makedirs(place, 0o700, exist_ok=True)
+            if (what := os.lstat(place)).st_uid == os.getuid() and S_ISDIR(what.st_mode) and os.access(place, os.W_OK): return Path(place)
+    return Path(place)
+
+
+LEDGER = ledger()                            # no shot is made from what lies there. See MADE in reel.py
+
+
 def lies(what, k):
     """The file that stands for a core. A trial is a machine of its own."""
-    return f"{tempfile.gettempdir()}/ashen-{what}-{os.getuid()}-{f'{TRIAL}-' if TRIAL else ''}{k}"
+    return f"{LEDGER}/{what}-{f'{TRIAL}-' if TRIAL else ''}{k}"
 
 
 def taken(k, what="core"):
@@ -127,17 +144,18 @@ def promise(file, process, most):
     os.pwrite(file, f"{process:<20}{most:<20}".encode(), 0)
 
 
-def told(what, most):
-    """What promise() wrote for each core that somebody has now."""
+def told(what):
+    """What promise() wrote for each core that somebody has now, also one that this process may not use. Whoever takes a core
+    takes the first that is free, so there is no file after the first that is missing."""
     import fcntl
-    for k in range(most):
-        with suppress(OSError, ValueError):
-            file = os.open(lies(what, k), os.O_RDONLY | os.O_NOFOLLOW)
-            try:
-                if not (said := os.pread(file, 40, 0)): continue
-                try: fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)        # nobody has it, and what stands there is old
-                except BlockingIOError: yield int(said[:20]), int(said[20:])
-            finally: os.close(file)
+    for k in count():
+        try: file = os.open(lies(what, k), os.O_RDONLY | os.O_NOFOLLOW)
+        except OSError: return
+        try:
+            if not (said := os.pread(file, 40, 0)): continue
+            try: fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)            # nobody has it, and what stands there is old
+            except BlockingIOError: yield int(said[:20]), int(said[20:])
+        finally: os.close(file)
 
 
 @cache
