@@ -109,9 +109,19 @@ def seen_as(coat, drawn, size, crisp, at):
     return seen
 
 
+def edges(im, b, size):
+    """Where the lips of a picture end towards an open mouth, at each of the six marks inside it. Nothing where they touch."""
+    k = np.flatnonzero(eyes_part("mouth")); b = np.asarray(b, float); out = np.full((6, 2), np.nan); up, low = (q[np.argsort(b[q, 0])] for q in (k[:3], k[3:])); grey = gaussian_filter(np.log(im[..., :3].mean(2)+.02), .02*size); t = np.linspace(-.34, .34, 137)
+    if np.median(b[low, 1]-b[up, 1]) < .15*size: return out
+    for q, way in ((up, 1), (low, -1)):
+        tone = np.stack([see(grey[..., None], b[i]+np.outer(t*size*way, [0, 1]))[:, 0] for i in q]); g = np.gradient(tone, axis=1); g = np.abs(g) if way > 0 else np.maximum(-g, 0); g = g/g.max(1, keepdims=True)*np.exp(-(t/.3)**2)      # below a mouth is always dark at the lip, above there may be teeth, and the lip ends in the shadow before them
+        both = t[gaussian_filter1d(g, 6, axis=1).sum(0).argmax()]; at = (g*np.exp(-((t-both)/.07)**2)).argmax(1); at = [j-int(np.argmax(np.r_[np.diff(v[max(0, j-20):j+1])[::-1] <= 0, True])) for v, j in zip(tone, at)] if way > 0 else at; t_ = t[at]; out[q-k[0]] = b[q]+np.outer(t_*size*way, [0, 1])      # the marks of one lip are off alike
+    return out
+
+
 def taught(files, rgb, a, seam, view, p, n, up, step, words, rest, hidden, eye, seen, tell=lambda *_: None):
     """What pictures of looks do to the skin. `files` are the pictures by their words, `rgb` is the one the face is from with its marks `a`, `p` and `n` are the places of the skin and the ways they face, `up` how much each belongs above the lips, `step` what every muscle in `words` does to them and `rest` how much of a smile is in the face already. `seen` tells how light a dot comes out on the figure.
-    For each word: how much of every muscle comes closest, how far each place goes, how much lighter it gets and how far shut the eyes are."""
+    For each word: how much of every muscle comes closest, how far each place goes, how much lighter it gets, what tells that for any other way it might go, and how far shut the eyes are."""
     from PIL import Image
 
     from . import eyes
@@ -134,8 +144,9 @@ def taught(files, rgb, a, seam, view, p, n, up, step, words, rest, hidden, eye, 
         out = left[:, :1]*right-left[:, 1:]*high; out -= ray*((out*n).sum(1)/np.maximum(face, .5))[:, None]*.7      # along the skin, for no cheek comes nearer by being drawn aside
         out = out*sure[:, None]+(out[near]*g[..., None]).sum(1)*(1-sure[:, None])
         all_ = v+out; back = -(all_*ray).sum(1); flat = all_+ray*back[:, None]; long = np.linalg.norm(flat, axis=1)+1e-6; limit = long*(1.4-.9*smooth(.3, .8, -flat[:, 2]/long)); out += ray*(back-limit*np.tanh(back/limit))[:, None]      # a jaw goes back only as far as the picture lets it go down
-        light = seen(im, u+go*size)-seen(rgb, u); bare = (1-covered)*sure; light -= np.median(light[bare > .9])
-        tell("look", word, "off", round(off, 4), "muscles leave", round(float(np.sqrt(np.mean((A @ w-y)**2))), 3), "of", round(float(np.sqrt(np.mean(y**2))), 3)); return w, (v+out).astype("f4"), np.clip(light*bare, -1.6, 1.2).astype("f4"), shut(a, b, rgb, im), im, b
+        bare = (1-covered)*sure
+        def light(at): q = seen(im, at)-seen(rgb, u); return np.clip((q-np.median(q[bare > .9]))*bare, -1.6, 1.2).astype("f4")
+        tell("look", word, "off", round(off, 4), "muscles leave", round(float(np.sqrt(np.mean((A @ w-y)**2))), 3), "of", round(float(np.sqrt(np.mean(y**2))), 3)); return w, (v+out).astype("f4"), light(u+go*size), light, shut(a, b, rgb, im), im, b
     words_ = list(files); return {k: q for k, q in zip(words_, together(one, words_)) if q is not None}
 
 
@@ -216,27 +227,28 @@ class Lips:
         deep = (step*self.ray).sum(1); step[self.round] += self.ray[self.round]*(self.wide @ deep[self.few]-deep[self.round])[:, None]*self.flat
         z = self.p[self.few, 2]; to = z+step[self.few, 2]; W = self.close; m = W @ z; thin = np.clip((W @ (z*to)-m*(W @ to))/(W @ (z*z)-m*m+1e-4), .25, 1); step[self.round] -= self.ray[self.round]*(self.stands*(1-thin**4))[:, None]; return step      # and what is squeezed lies flatter, or a lip becomes a shelf
 
-    def shut(self, step, b, line, off=(0, 0)):
-        """Lips that are closed in the picture have no gap, and open ones meet in the corners, both on the `line` it draws between them, which lies `off` from there."""
-        step = self.even(step); tall = lambda q: float((part(q, "mouth")[3:, 1].mean()-part(q, "mouth")[:3, 1].mean())/self.size); a, c = step[self.rim], step[self.low]; fair = [self.line @ q for q in (a, c)]; was = a, c; a, c = fair; mid = (a+c)/2; at = self.view(self.p[self.rim]+mid); x = at[:, 0]; red = part(b, "lips")[:, 0]; open_ = (np.minimum(smooth(0, .35, self.end), smooth(.02, .3, np.minimum(x-red.min(), red.max()-x)/self.size))*float(tall(b)-tall(self.a) > .1))[:, None]; over = np.minimum((a-c)[:, 2:], 0)/2*[0, 0, 1]; high = np.clip((line(x-off[0])+off[1]-at[:, 1])/self.size, -.4, .4); way = (self.line @ high)[:, None]*(1-open_)*-self.view.turn[2]; da, dc = (mid-a)*(1-open_)-over*open_+way, (mid-c)*(1-open_)+over*open_+way; step = step.copy(); on = self.up[self.by][:, None]; d = ((a+da-was[0])[self.to]*on+(c+dc-was[1])[self.to]*(1-on))*self.much; step[self.by] += d; step[self.rim], step[self.low] = a+da, c+dc; return step
+    def shut(self, step, b, line):
+        """Lips that are closed in the picture have no gap, and open ones meet in the corners, both on the `line` it draws between them."""
+        step = self.even(step); tall = lambda q: float((part(q, "mouth")[3:, 1].mean()-part(q, "mouth")[:3, 1].mean())/self.size); a, c = step[self.rim], step[self.low]; fair = [self.line @ q for q in (a, c)]; was = a, c; a, c = fair; mid = (a+c)/2; at = self.view(self.p[self.rim]+mid); x = at[:, 0]; red = part(b, "lips")[:, 0]; open_ = (np.minimum(smooth(0, .35, self.end), smooth(.02, .3, np.minimum(x-red.min(), red.max()-x)/self.size))*float(tall(b)-tall(self.a) > .1))[:, None]; over = np.minimum((a-c)[:, 2:], 0)/2*[0, 0, 1]; high = np.clip((line(x)-at[:, 1])/self.size, -.4, .4); way = (self.line @ high)[:, None]*(1-open_)*-self.view.turn[2]; da, dc = (mid-a)*(1-open_)-over*open_+way, (mid-c)*(1-open_)+over*open_+way; step = step.copy(); on = self.up[self.by][:, None]; d = ((a+da-was[0])[self.to]*on+(c+dc-was[1])[self.to]*(1-on))*self.much; step[self.by] += d; step[self.rim], step[self.low] = a+da, c+dc; return step
 
     def marks(self, step, b, line):
-        """Where the marks of the figure went with its skin, those of the picture beside them, and how far the head itself lies off there."""
+        """Where the marks of the figure went with its skin, those of the picture beside them."""
         if not hasattr(self, "on_"):
             ahead = np.flatnonzero((self.ray*self.n).sum(1) > .3); far, i = cKDTree(self.u[ahead]).query(self.a, 8); i = ahead[i]; inner = np.flatnonzero(eyes_part("mouth"))
             for k, q in ((inner[:3], self.rim), (inner[3:], self.low)): far[k], j = cKDTree(self.u[q][:, :1]).query(self.a[k][:, :1], 8); i[k] = q[j]
             g = np.exp(-(far/(.1*self.size))**2)+1e-6; x = part(self.a, "lips")[:, 0]; k = int(np.flatnonzero(eyes_part("lips"))[0]); self.on_ = i, (g/g.sum(1, keepdims=True))[..., None], [k+np.flatnonzero(np.abs(x-e) < .06*np.ptp(x)) for e in (x.min(), x.max())]
-        i, g, ends = self.on_; mine = self.a+((self.view((self.p+step)[i].reshape(-1, 3)).reshape(*i.shape, 2)-self.u[i])*g).sum(1); o = np.median((mine-b)[eyes_part("crest") | eyes_part("nose")], 0); to = b+o
-        for k, e, q in zip(ends, line.ends, (0, -1)): q = self.rim[q]; mine[k] = self.view((self.p+step)[[q]])[0]; to[k] = e+o      # where a mouth ends its line tells best
-        return mine, to, o
+        i, g, ends = self.on_; mine = self.a+((self.view((self.p+step)[i].reshape(-1, 3)).reshape(*i.shape, 2)-self.u[i])*g).sum(1); self.was = np.median((mine-b)[eyes_part("crest") | eyes_part("nose")], 0)/self.size; to = np.array(b, float)
+        k = np.flatnonzero(eyes_part("mouth")); on = np.isfinite(line.edges[:, 0]); mine[k[on]] = (self.view((self.p+step)[i[k[on]]].reshape(-1, 3)).reshape(-1, 8, 2)*g[k[on]]).sum(1); to[k[on]] = line.edges[on]      # an open lip is held by its edge itself
+        for k, e, q in zip(ends, line.ends, (0, -1)): q = self.rim[q]; mine[k] = self.view((self.p+step)[[q]])[0]; to[k] = e      # where a mouth ends its line tells best
+        return mine, to
 
     def fitted(self, step, b, line, clear, rounds=5):
         """The lips go to where those of the picture are. How far off they still lie the skin itself tells, for a drawing of it already has the light of the picture on it."""
-        on = np.concatenate(self.sides); off = []; o = (0, 0)
+        on = np.concatenate(self.sides); off = []
         for r in range(rounds+1):
-            mine, to, o = self.marks(step, b, line); off.append(round(float(np.linalg.norm((to-mine)[on], axis=1).mean()/self.size), 3))
-            if r < rounds: step = self.shut(clear(step+.8*self.nearer(to, mine)), to, line, o)
-        return step, off
+            mine, to = self.marks(step, b, line); off.append(round(float(np.linalg.norm((to-mine)[on], axis=1).mean()/self.size), 3))
+            if r < rounds: step = self.shut(clear(step+.8*self.nearer(to, mine)), to, line)
+        return step, [*off, self.was.round(2).tolist()]
 
     def nearer(self, b, mine):
         """How much further each place has to go for the marks of a drawing to lie on those of the picture."""

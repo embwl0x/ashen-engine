@@ -114,9 +114,10 @@ def carried(p, up, q, side, moves, most=2.6):
 
 
 def beside(near, skin):
-    """What draws each place towards the middle of those round it, and the triangles between them."""
+    """What draws each place towards the middle of those round it, however thick they lie on one side of it, and the triangles between them."""
     to = np.full(skin.many, -1); to[near] = np.arange(len(near)); f = to[skin.f]; f = f[(f >= 0).all(1)]; a, b = np.concatenate((f, f[:, ::-1])), np.concatenate((np.roll(f, 1, 1), np.roll(f, 1, 1)[:, ::-1]))
-    W = coo_matrix((np.ones(a.size, "f4"), (a.ravel(), b.ravel())), (len(near),)*2).tocsr(); W.data[:] = 1; W = W+identity(len(near), "f4", "csr"); W = diags(1/np.asarray(W.sum(1)).ravel().astype("f4")) @ W
+    W = coo_matrix((np.ones(a.size, "f4"), (a.ravel(), b.ravel())), (len(near),)*2).tocsr().tocoo(); i, j = W.row, W.col; o = (skin.p[near[j]]-skin.p[near[i]]).astype(float); mean = lambda q: np.stack([np.bincount(i, x, len(near)) for x in q.reshape(len(q), -1).T], 1); M = mean(o[:, :, None]*o[:, None]).reshape(-1, 3, 3); M += .02*(np.trace(M, axis1=1, axis2=2)+1e-9)[:, None, None]*np.eye(3); s = np.linalg.solve(M, mean(o)[..., None])[..., 0]
+    W = coo_matrix((np.clip(1-(o*s[i]).sum(1), .05, 3).astype("f4"), (i, j)), W.shape).tocsr()+identity(len(near), "f4", "csr"); W = diags(1/np.asarray(W.sum(1)).ravel().astype("f4")) @ W
     return W, f
 
 
@@ -211,14 +212,15 @@ def expressive(d, limbs, names, views, marks, coats, tell=lambda *a: None, files
         from .looks import seen_as, taught
         drawn = np.asarray(source(name), "f4")/255; seen_ = seen_as(rgb, drawn, k, float(d.get("crisp", 0)), px[ahead])
         hidden = np.zeros(rgb.shape[:2], bool); some = view(worn[~np.isin(d["bind"]["bone"][n0:, 0][these], balls)]).astype(int) if len(worn) else np.zeros((0, 2), int); some = some[((some >= 0) & (some < rgb.shape[1::-1])).all(1)]; hidden[some[:, 1], some[:, 0]] = True; hidden = binary_dilation(hidden, iterations=max(1, round(.13*k))); turns_ = [sum(max(1, len(q["joints"])-1) for q in limbs[:i]) for i, l in enumerate(limbs) if l.get("as") == "lid"]; bind_ = skin.carried("bind")[near]; lid_ = np.where(np.isin(bind_["bone"][:, 0], turns_), bind_["weight"][:, 0]/65535, 0); give_ = smooth(0, .8, lid_); lid_ = smooth(0, .08, lid_); u = view(v); parts_ = [float(part(mark, "crest")[4, 1]), float(np.concatenate((part(mark, "left_eye")[4:], part(mark, "right_eye")[4:]))[:, 1].max())]; share = smooth(*parts_, u[:, 1])[:, None]
-        from .looks import Lips
+        from .looks import Lips, edges
         lips = Lips(np.searchsorted(near, rim), np.searchsorted(near, low), v, u, up, mark, seam, k, still[at], eye, view); lips.rest = drawn; lips.hidden = gaussian_filter(binary_dilation(hidden, iterations=max(1, round(.06*k))).astype("f4"), .05*k)
         def learnt(item):
-            word, (a, v_, light_, lids, im, b_) = item
+            word, (a, v_, light_, lit_at, lids, im, b_) = item
             for e, f in enumerate((-1, 1)): own_ = f*(v[:, 0]-view.mid[0]) > 0; light_ = light_*(1-lid_*own_); v_ = v_*(1-give_*own_)[:, None]      # a lid has a light and a way of its own, and where it folds it gives way to the brow
             for e, name_ in enumerate(("left_eye", "right_eye")):
                 q_ = part(mark, name_); w_ = np.ptp(q_[:, 0])/2; v_ = v_ if lids[e] < 1 else v_*smooth(1.4, 2.2, np.linalg.norm((u-q_.mean(0))/[w_, .75*w_], axis=1))[:, None]      # round an eye that shuts only the lid goes
-            line_ = Seam(im, b_); smoothly = lambda q: unfolded(even(q[None], near, skin, 8)[0], near, skin, view, 1-share[:, 0]); v_, off_ = lips.fitted(lips.shut(smoothly(clear(even(v_[None]*even(lies[None, :, None], near, skin), near, skin, 3))[0]), b_, line_), b_, line_, smoothly); tell("lips", off_); tell(word, {w: round(float(q), 2) for q, w in sorted(zip(a, words), key=lambda q: -abs(q[0]))[:7]}, "shut", np.round(lids, 2).tolist())
+            line_ = Seam(im, b_); line_.edges = edges(im, b_, k); smoothly = lambda q: unfolded(even(q[None], near, skin, 8)[0], near, skin, view, 1-share[:, 0]); v_, off_ = lips.fitted(lips.shut(smoothly(clear(even(v_[None]*even(lies[None, :, None], near, skin), near, skin, 3))[0]), b_, line_), b_, line_, smoothly); r_ = lips.round; light_[r_] += (lit_at(view(v+v_))[r_]-light_[r_])*lips.flat[:, 0]*(1-share[r_, 0])      # round the mouth the light is that of where the lips came to lie
+            tell("lips", off_); tell(word, {w: round(float(q), 2) for q, w in sorted(zip(a, words), key=lambda q: -abs(q[0]))[:7]}, "shut", np.round(lids, 2).tolist())
             return word, SimpleNamespace(high=share*v_, low=(1-share)*v_, light=light_, share=share[:, 0], lids=lids, picture=im, marks=b_, line=line_, does=sum(q*moves[w] for q, w in zip(a, words)))
         shown_ = dict(together(learnt, list(taught(files, drawn, mark, seam, view, v, still[at], up, step, words, smiled(b, moves, laid, view, seam), hidden, eye, seen_, tell).items())))
         for word, q in shown_.items(): moves[word+HIGH], moves[word+LOW] = 0*q.does, q.does
