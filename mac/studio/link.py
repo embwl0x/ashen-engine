@@ -6,7 +6,10 @@ Each side writes only in a folder of its own and reads those of the others. In i
 `n` goes up with every change, and a file is written beside itself and then put in place, so nobody reads half of one. `things` has what
 is not as it is in the world the side is `on`, by the name each node has in its extras as "ashen". Places are those of glTF: metres, Y up,
 each inside its parent. A thing the side made itself goes by the name of its node. A camera also has "fov", a lamp "power" and "hue", a material "color", "rough" and "metal", numbers as in the file.
-Once a side wrote a world of its own, its `things` count from that one. A side that can only save a whole file just writes world-1.glb, world-2.glb and so on. What changed last counts."""
+Once a side wrote a world of its own, its `things` count from that one. What Ashen no longer lists is again as it was in its world.
+Ashen also says in "seen" which `n` of each side it has taken in. Until that is yours, what you changed is newer than what it says, and a new world waits.
+A side may repeat in "heard" the `things` it last took from Ashen, so that only its own changes count as its own.
+A side that can only save a whole file just writes world-1.glb, world-2.glb and so on, or .usdz, .usdc or .fbx, and no now.json. What changed last counts."""
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -25,9 +28,15 @@ from .schema import Problem
 from .shared import alone, put, read, slug
 
 LINKS = TAKES/"links"
+ENDS = (".glb", ".usdz", ".usdc", ".usda", ".usd", ".fbx")          # what a side may write a whole world as
 OURS = "ashen"
 SIDES = {"Blender": (ROOT/"connect"/"blender"/"ashen.py", "In Blender install the add-on {side} (Edit > Preferences > Add-ons > Install from Disk), open the sidebar of the 3D view with N, choose Ashen and link this folder"),
          "Godot": (ROOT/"connect"/"godot"/"ashen.gd", "In Godot copy {side} into the project, put it on an empty Node3D, set Folder to this folder")}
+
+
+def Shot_(data):
+    from .scene import Shot
+    return Shot(data, defer=True)
 
 
 def differs(a, b):
@@ -46,7 +55,7 @@ def patched(a, change):
 
 def shifted(stage, things):
     """A stage with some of its things somewhere else, whatever way they go from there."""
-    of = {}; [of.setdefault((n.more or {}).get(home.WORD), i) for i, n in enumerate(stage.nodes)]; [of.setdefault(n.name, i) for i, n in enumerate(stage.nodes)]; looks = {re.sub(r"\.\d{3}$", "", q.name): k for k, q in enumerate(stage.looks)}
+    of = {}; [of.setdefault((n.more or {}).get(home.WORD), i) for i, n in enumerate(stage.nodes)]; [of.setdefault(n.name, i) for i, n in enumerate(stage.nodes)]; looks = {q.name: k for k, q in enumerate(stage.looks)}; [looks.setdefault(re.sub(r"\.\d{3}$", "", q.name), k) for k, q in enumerate(stage.looks)]
 
     def new(node, what, was, now, by=np.add):
         hit = False
@@ -84,29 +93,47 @@ def shifted(stage, things):
 
 class Link:
     def __init__(self, name):
-        self.name = name; self.folder = LINKS/name; self.own = self.folder/OURS; self.file = self.own/"link.json"; self.worlds = {}
-        self.state = read(self.file) or {"scene": None, "world": 0, "base": {}, "taken": {}, "last": {}, "n": 0}
+        self.name = name; self.folder = LINKS/name; self.own = self.folder/OURS; self.file = self.own/"link.json"; self.read_, self.quick_ = {}, {}
+        self.state = read(self.file) or {"scene": None, "world": 0, "base": {}, "taken": {}, "last": {}, "n": 0}; self.said = self.kept = None; self.fresh = False
 
-    def keep(self): put(self.file, json.dumps(self.state))
+    def keep(self):
+        """What the link knows, and the scene as somebody may open it."""
+        now, text = json.dumps(self.state), json.dumps(self.state["scene"], indent=1)+"\n"
+        if now != self.kept: put(self.file, now); self.kept = now
+        if text != self.said: put(self.folder/"scene.json", text); self.said = text
 
-    def again(self): self.state = read(self.file) or self.state                # another run may have gone on with it meanwhile
+    def again(self):
+        """Another run may have gone on with it meanwhile."""
+        self.state = read(self.file) or self.state; self.kept = json.dumps(self.state)
 
     def tell(self, **more):
         """Say how everything is now."""
-        base, now = (home.values(q) for q in (self.state["base"][str(self.state["world"])], self.state["scene"])); things = {k: {w: v for w, v in q.items() if np.abs(np.subtract(v, base[k][w])).max() > 1e-6} for k, q in now.items() if k in base and q != base[k]}
-        self.state["n"] += 1; self.state["told"] = {k: v for k, v in things.items() if v}; put(self.own/"now.json", json.dumps({"n": self.state["n"], "world": self.state["world"], "by": self.state.get("by"), "things": self.state["told"], "duration": self.state["scene"]["duration"], **self.state.get("shown", {}), **more}))
+        base, now = (home.values(q) for q in (self.state["base"][str(self.state["world"])], self.state["scene"])); things = {k: {w: v for w, v in q.items() if w not in base[k] or np.abs(np.subtract(v, base[k][w])).max() > 1e-6} for k, q in now.items() if k in base and q != base[k]}
+        self.state["n"] += 1; put(self.own/"now.json", json.dumps({"n": self.state["n"], "world": self.state["world"], "seen": {k: v["n"] for k, v in self.state["taken"].items()}, "things": {k: v for k, v in things.items() if v}, "duration": self.state["scene"]["duration"], **self.state.get("shown", {}), **more}))
 
-    def build(self, by=None):
+    def build(self):
         """The whole world anew, for all who are on an older one."""
         from .export import Out, radiance
         out = Out(None); out.scene(self.state["scene"], self.name); k = self.state["world"]+1; self.own.mkdir(parents=True, exist_ok=True); file = self.own/f"world-{k}.glb"; new = file.with_suffix(".new"); glb.write(out.stage, new); new.replace(file)
         if out.stage.sky is not None: radiance(out.stage.sky, self.own/f"world-{k}.hdr")
-        self.state["world"] = k; self.state["by"] = by; self.state["base"][str(k)] = deepcopy(self.state["scene"]); self.left = out.left
-        on = {k, *(int(q.get("on", 0)) for q in self.others().values())}
+        self.state["world"] = k; self.state["loose"] = False; self.state["base"][str(k)] = deepcopy(self.state["scene"]); self.left = out.left
+        on = {k, *(q["on"] for q in self.others().values())}
         for old in self.own.glob("world-*.*"):
             if (m := re.fullmatch(r"world-(\d+)\.(glb|hdr)", old.name)) and int(m[1]) not in on: old.unlink(missing_ok=True); self.state["base"].pop(m[1], None)
 
-    def others(self): return {p.name: q for p in sorted(self.folder.iterdir()) if p.is_dir() and p.name != OURS and isinstance(q := read(p/"now.json"), dict) and q} if self.folder.is_dir() else {}
+    def others(self):
+        """What each other side says, or only shows by the files it writes."""
+        out = {}
+        for p in sorted(self.folder.iterdir()) if self.folder.is_dir() else ():
+            if not p.is_dir() or p.is_symlink() or p.name == OURS or p.name[0] == ".": continue
+            q = read(p/"now.json"); files = {int(m[1]): f for f in p.iterdir() if (m := re.fullmatch(r"world-(\d{1,9})(\.\w+)", f.name)) and m[2].lower() in ENDS and f.is_file()}
+            if not isinstance(q, dict) or not q:
+                files = {k: f for k, f in files.items() if time()-f.stat().st_mtime > .5}      # one that is still being written waits
+                if not files: continue
+                q = {"n": 0, "world": max(files)}
+            whole = lambda k, other: q[k] if isinstance(q.get(k), int) and not isinstance(q[k], bool) else other; things = lambda k: {str(n): v for n, v in q[k].items() if isinstance(v, dict)} if isinstance(q.get(k), dict) else {}
+            out[p.name] = {**q, "n": whole("n", 0), "world": whole("world", 0), "on": whole("on", self.state["world"]), "things": things("things"), "heard": things("heard"), "file": files.get(whole("world", 0))}
+        return out
 
     def set(self, data):
         """What somebody changed on this side."""
@@ -115,7 +142,8 @@ class Link:
         Shot(data, defer=True); old = self.state["scene"]; self.state["scene"] = data
         if old is None: self.build(); self.tell(); return ["a new world"]
         if digest(old) == digest(data): return []
-        change = differs(old, data); light = self.lightly(change, old)
+        light = self.lightly(differs(old, data), old)
+        if light and self.state.get("loose"): was, now, base = (home.values(q) for q in (old, data, self.state["base"][str(self.state["world"])])); light = all(k in base for k in now if now[k] != was.get(k))
         if not light: self.build()
         self.tell(); return ["places and looks" if light else "the world"]
 
@@ -131,43 +159,49 @@ class Link:
             else: return False
         return True
 
-    def world(self, k):
-        """The world somebody is on, as a stage to change."""
-        if k not in self.worlds:
-            file = self.own/f"world-{k}.glb"
-            if not file.is_file(): return None
-            self.worlds = {k: into.read(file)}
-        s = self.worlds[k]; new = glb.Stage(); vars(new).update(vars(s)); new.nodes, new.looks = [deepcopy(n) for n in s.nodes], [glb.replace(q) for q in s.looks]; new.clips = [glb.replace(c, tracks=list(c.tracks)) for c in s.clips]; return new
+    def stage(self, file):
+        """A world from a file, as a stage to change."""
+        key = str(file), file.stat().st_mtime_ns
+        if key not in self.read_:
+            while len(self.read_) > 2: self.read_.pop(next(iter(self.read_)))
+            self.read_[key] = into.read(file)
+        s = self.read_[key]; new = glb.Stage(); vars(new).update(vars(s)); new.nodes, new.looks = [deepcopy(n) for n in s.nodes], [glb.replace(q) for q in s.looks]; new.clips = [glb.replace(c, tracks=list(c.tracks)) for c in s.clips]; return new
+
+    def places(self, file, things, side):
+        """A world with some things elsewhere, as a scene. Only places, light and colors count here, so two of these differ in nothing else."""
+        key = str(file), file.stat().st_mtime_ns, json.dumps(things, sort_keys=True)
+        if key not in self.quick_:
+            while len(self.quick_) > 5: self.quick_.pop(next(iter(self.quick_)))
+            b = home.Back(shifted(self.stage(file), things), f"{self.name}-{side}", quick=True); self.quick_[key] = b.compare(), b
+        return self.quick_[key]
 
     def take(self):
         """What the other sides changed since. Gives what to say of it."""
-        said, structure = [], None
-        for side, q in self.others().items():
-            seen = self.state["taken"].get(side, {}); n, whole = q.get("n"), q.get("world", 0)
-            if n == seen.get("n") and whole == seen.get("world", 0): continue
-            on = q.get("on", self.state["world"]); base = self.state["base"].get(str(on)); fresh = whole != seen.get("world", 0); file = self.folder/side/f"world-{whole}.glb"
-            shown = {k: q[k] for k in ("at", "eye") if k in q}
+        from .agent import digest
+        said = []; sides = self.others()
+        for side, q in sides.items():
+            seen, last = self.state["taken"].get(side, {}), self.state["last"].get(side) or {}; now = {"n": q["n"], "world": q["world"]}
+            if seen == now: continue
+            self.state["taken"][side] = now; self.fresh = True; self.state["shown"] = {**self.state.get("shown", {}), **{k: q[k] for k in ("at", "eye") if k in q}}; file, things, heard = q["file"], q["things"], q["heard"]; ours = self.own/f"world-{q['on']}.glb"; base = [q["on"], q["world"]]; fresh = file is not None and q["world"] != seen.get("world", 0)
             try:
-                if fresh and file.is_file(): b = home.Back(into.read(file), f"{self.name}-{side}"); data = b.compare()
-                elif base is not None and (stage := self.world(on)) is not None and q.get("things"):
-                    if whole and file.is_file(): stage = self.sent(file)
-                    b = home.Back(shifted(stage, q["things"]), f"{self.name}-{side}", quick=True); data = b.compare()
-                else: b, data = None, None
-            except (Problem, Broken, KeyError, TypeError, ValueError) as exc: said.append({"side": side, "wrong": str(exc)}); self.state["taken"][side] = {"n": n, "world": whole}; continue
-            self.state["taken"][side] = {"n": n, "world": whole}; self.state["shown"] = {**self.state.get("shown", {}), **shown}
-            if data is None: continue
-            last = self.state["last"].get(side); before = last["scene"] if last and last["on"] == on else b.said["scene"]; change = differs(before, data); self.state["last"][side] = {"on": on, "scene": data}
+                if fresh:
+                    b = home.Back(shifted(self.stage(file), things), f"{self.name}-{side}"); data = b.compare(); of = digest(b.said["scene"]); known = last["scene"] if last.get("of") == of else b.said["scene"]
+                    if heard and ours.is_file(): known = patched(known, differs(self.places(ours, last.get("heard", {}) if last.get("of") == of else {}, side)[0], self.places(ours, heard, side)[0]))
+                    change = differs(known, data); mine = data
+                else:
+                    old = last.get("things", {}) if last.get("base") == base else {}
+                    if things == old or not (file or ours).is_file(): continue
+                    was, _ = self.places(file or ours, old, side); data, b = self.places(file or ours, things, side); of = digest(b.said["scene"]); change = differs(was, data); mine = patched(last["scene"] if last.get("of") == of else b.said["scene"], change)
+            except (Problem, Broken, KeyError, TypeError, ValueError, IndexError) as exc: said.append({"side": side, "wrong": str(exc)}); continue
+            self.state["last"][side] = {"of": of, "scene": mine, "base": base, "things": things, "heard": heard}
             if not change: continue
-            was = self.state["scene"]; self.state["scene"] = patched(was, change); said.append({"side": side, "changed": b.changed, **({"notes": b.notes} if b.notes else {})})
-            if fresh and not self.lightly(differs(was, self.state["scene"]), was): structure = side
-        if structure and len(self.others()) > 1: self.build(structure)
+            was = self.state["scene"]; new = patched(was, change); names = {n for kind in ("objects", "lamps", "views", "materials") for n in (change.get(kind) or {})}
+            try: Shot_(new)
+            except Problem as exc: said.append({"side": side, "wrong": f"{exc.path}: {exc}"}); continue
+            self.state["scene"] = new; some = [c for c in b.changed if fresh or any(n in c for n in names) or "camera" in change and "camera" in c]; said.append({"side": side, "changed": some or b.changed, **({"notes": b.notes} if b.notes else {})})
+            if fresh and not self.lightly(differs(was, new), was): self.state["loose"] = True
+        if self.state.get("loose") and (len(sides) > 1 or any(q["on"] != self.state["world"] for q in sides.values())): self.build(); self.fresh = True
         return said
-
-    def sent(self, file):
-        """A whole world another side wrote, as a stage to change."""
-        key = str(file)
-        if key not in self.worlds: self.worlds[key] = into.read(file)
-        s = self.worlds[key]; new = glb.Stage(); vars(new).update(vars(s)); new.nodes, new.looks = [deepcopy(n) for n in s.nodes], [glb.replace(q) for q in s.looks]; new.clips = [glb.replace(c, tracks=list(c.tracks)) for c in s.clips]; return new
 
     def draw(self):
         """Ashen's picture of the world, from where the other side looks at it if it says so."""
@@ -183,17 +217,19 @@ class Link:
 def link(what, change=None, wait=None, live=False, way="cli", say=lambda q: print(json.dumps(q), flush=True)):
     """Start a link with a scene, or go on with one: take in what others changed, and send what is new here."""
     from .agent import decode, digest, load, merge, save
-    begun = monotonic(); LINKS.mkdir(parents=True, exist_ok=True); told = []; path = Path(what).expanduser() if isinstance(what, str) else None; name = what if isinstance(what, str) and (LINKS/what/OURS/"link.json").is_file() else slug(path.stem, "world") if path is not None else "world"; new = None
-    if name != what: new = decode(path.read_bytes()) if path is not None and path.suffix == ".json" and way == "cli" and path.is_file() else load(what)
-    elif not (LINKS/name/OURS/"link.json").is_file(): raise Problem("link", "Give a scene to start with")
+    begun = monotonic(); LINKS.mkdir(parents=True, exist_ok=True); told = []; path = Path(what).expanduser() if isinstance(what, str) else None; here = isinstance(what, str) and re.fullmatch(r"[\w-]+", what) and (LINKS/what/OURS/"link.json").is_file(); name = what if here else slug(path.stem, "world") if path is not None else "world"; new = None
+    if not here: new = decode(path.read_bytes()) if path is not None and path.suffix == ".json" and way == "cli" and path.is_file() else load(what)
     with alone(LINKS/name):
-        q = Link(name); fresh = q.state["scene"] is None
+        q = Link(name); fresh = q.state["scene"] is None; upto = q.state.get("answered", 0)
         if new is not None: digest(new) != digest(q.state.get("given") or {}) and told.append({"side": OURS, "changed": q.set(patched(q.state["scene"], differs(q.state["given"], new)) if not fresh else new)}); q.state["given"] = new
 
         def step():
-            said = q.take()
-            if said: q.tell()
-            q.keep(); return said
+            """Take in what is new, and give all that came since this run last looked, whichever run took it in."""
+            nonlocal upto
+            q.fresh = False; said = q.take()
+            for m in said: q.state["came"] = q.state.get("came", 0)+1; q.state["log"] = [*q.state.get("log", ()), [q.state["came"], m]][-20:]
+            if said or q.fresh: q.tell()
+            q.keep(); more = [m for k, m in q.state.get("log", ()) if k > upto]; upto = q.state.get("came", 0); return more
         told += step()
         if change: told.append({"side": OURS, "changed": q.set(merge(q.state["scene"], change))})
         look = q.draw(); q.tell(look=round(time(), 3)); q.keep(); shown, drawn = q.state.get("shown"), q.state["n"]
@@ -208,8 +244,9 @@ def link(what, change=None, wait=None, live=False, way="cli", say=lambda q: prin
         told += more
         if live: [say(m) for m in more]; told = told[-20:]
         if live and (q.folder/"stop").exists(): (q.folder/"stop").unlink(missing_ok=True); break
-    with alone(LINKS/name): q.again()
-    scene = save(q.state["scene"]); file = q.folder/"scene.json"; put(file, json.dumps(q.state["scene"], indent=1)+"\n"); there = sorted(q.others())
+    if not live:
+        with alone(LINKS/name): q.again(); q.state["answered"] = upto; q.keep()
+    scene = save(q.state["scene"]); file = q.folder/"scene.json"; there = sorted(q.others())
     ask = (lambda **p: {"tool": "ashen_link", "arguments": {"link": name, **p}}) if way == "mcp" else (lambda **p: {"action": "link", "link": name, **p}) if way == "call" else (lambda **p: " ".join([f"./run.sh agent link {name}", *(f"--{k}" if v is True else f"--{k} {shlex.quote(v if isinstance(v, str) else json.dumps(v))}" for k, v in p.items())]))
     return {"link": name, "folder": str(q.folder), "step": "linked" if there else "1 of 2: connect the other program", "do": "Look at the picture. `changed` has what came from each side since the last time. Send changes with `change`, and `next` waits for theirs." if there else "Connect the other program to `folder`. `sides` says how for each one there is a side for. For any other, write one after `protocol`: it is a folder with files. Then run `next`, which answers when something changed there.",
             "look": str(look), "changed": told, "scene": scene, "file": str(file), "sides": there or {k: say_.format(side=p) for k, (p, say_) in SIDES.items()}, **({} if there else {"protocol": __doc__.partition("\n\n")[2]}), "change": ask(set={"objects": {"crate": {"position": [0, 0, 0]}}}), "next": ask(wait=60), **({"keep": f"./run.sh agent link {name} --live"} if way == "cli" else {}), "ready": bool(there), **({"left_behind": q.left} if getattr(q, "left", None) else {})}

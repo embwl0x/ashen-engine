@@ -29,7 +29,7 @@ def curves(what):
 
 def take(path, sky=None):
     """Bring a .glb in as it looks and moves in Ashen. Gives what came."""
-    before = set(bpy.data.objects); bpy.ops.import_scene.gltf(filepath=path); new = [o for o in bpy.data.objects if o not in before]; s = bpy.context.scene
+    before, moves = set(bpy.data.objects), set(bpy.data.actions); bpy.ops.import_scene.gltf(filepath=path); new = [o for o in bpy.data.objects if o not in before]; s = bpy.context.scene
     for o in new:
         if o.type != "LIGHT" or o.data.type == "SUN": continue
         for c in curves(o.data):                           # Blender takes the strength of a lamp for another one when it changes in time
@@ -42,7 +42,7 @@ def take(path, sky=None):
     eyes = [o for o in new if o.type == "CAMERA"]
     if eyes: s.camera = next((o for o in eyes if re.sub(r"\.\d+$", "", o.name) == "camera"), eyes[0])
     if eyes and any(WORD in o for o in new): s.render.resolution_x, s.render.resolution_y = shape(path)
-    ends = [k for a in bpy.data.actions for k in a.frame_range]; s.frame_start, s.frame_end = 0, max(1, math.ceil(max(ends, default=1)))
+    ends = [k for a in bpy.data.actions if a not in moves for k in a.frame_range]; s.frame_start, s.frame_end = 0, max(1, math.ceil(max(ends, default=1)))
     if new and any(WORD in o for o in new): s.view_settings.view_transform = "Khronos PBR Neutral" if "Khronos PBR Neutral" in s.view_settings.bl_rna.properties["view_transform"].enum_items else "Standard"
     still(path, ""); s.view_settings.exposure = _told[path].get("exposure", 0); beat = s.render.fps/s.render.fps_base
     for q in _told[path].get("cuts", ()):                  # a marker on the timeline changes the camera, as a cut does
@@ -87,7 +87,7 @@ def give(path):
     if air: s["sky"] = air
     wide = {o: o.data for o in s.objects if o.type == "LIGHT" and o.data.type == "AREA"}      # files have no lamps with a surface, so each goes as a wide spot as strong
     for o, lamp in wide.items(): new = bpy.data.lights.new(lamp.name, "SPOT"); new.energy, new.color, new.spot_size, new.spot_blend, new.shadow_soft_size = lamp.energy*4, lamp.color, math.radians(160), 1, lamp.size/2; o.data = new
-    known = bpy.ops.export_scene.gltf.get_rna_type().properties.keys(); want = dict(filepath=path, export_format="GLB", export_extras=True, export_cameras=True, export_lights=True, export_yup=True, export_apply=False, export_animations=True, export_animation_mode="SCENE", export_anim_scene_split_object=False, export_pointer_animation=True, export_convert_animation_pointer=True, export_force_sampling=True, export_frame_range=True, export_import_convert_lighting_mode="SPEC", export_morph=True, export_skins=True)
+    known = bpy.ops.export_scene.gltf.get_rna_type().properties.keys(); want = dict(filepath=path, export_format="GLB", use_active_scene=True, export_extras=True, export_cameras=True, export_lights=True, export_yup=True, export_apply=False, export_animations=True, export_animation_mode="SCENE", export_anim_scene_split_object=False, export_pointer_animation=True, export_convert_animation_pointer=True, export_force_sampling=True, export_frame_range=True, export_import_convert_lighting_mode="SPEC", export_morph=True, export_skins=True)
     try: bpy.ops.export_scene.gltf(**{k: v for k, v in want.items() if k in known})
     finally:
         for o, lamp in wide.items(): new = o.data; o.data = lamp; bpy.data.lights.remove(new)
@@ -124,10 +124,15 @@ def turn(source, file, sky=None):
 
 # ---- both at once --------------------------------------------------------------------------------------------------------
 class Link:
-    """This side of a link. See `./run.sh agent link` for what the folder holds."""
+    """This side of a link. See `./run.sh agent link` for what the folder holds. The world of the link is a scene of its own in the file."""
 
     def __init__(self, folder):
-        self.folder = bpy.path.abspath(folder).rstrip("/\\"); self.theirs, self.own = (os.path.join(self.folder, k) for k in (WORD, "blender")); os.makedirs(self.own, exist_ok=True); self.on = self.world = 0; self.n = int(time.time()*10) % 10**9; self.mark = self.look = None; self.known, self.sent, self.paints, self.names = {}, {}, {}, set(); self.dirty = 0.; self.said = "Linked"; self.eye = None; self.busy = False
+        self.folder = bpy.path.abspath(folder).rstrip("/\\"); self.theirs, self.own = (os.path.join(self.folder, k) for k in (WORD, "blender")); os.makedirs(self.own, exist_ok=True)
+        worlds = [int(m[1]) for f in os.listdir(self.own) if (m := re.fullmatch(r"world-(\d+)\.glb", f))]; self.on = 0; self.world = self.last = max(worlds, default=0); self.n = int(time.time()*10) % 10**9; self.mark = self.look = self.eye = None; self.known, self.sent, self.paints, self.names = {}, {}, {}, set()
+        self.heard, self.base, self.when, self.brought = {}, {}, {}, set(); self.dirty = 0.; self.told = 0; self.said = "Linked"; self.busy = False; s = bpy.data.scenes.new("Ashen"); self.uid = s.session_uid; bpy.context.window.scene = s
+
+    @property
+    def scene(self): return next((s for s in bpy.data.scenes if s.session_uid == self.uid), None)
 
     # places as files have them
     def where(self, o):
@@ -151,26 +156,51 @@ class Link:
         rows = {"color": "Base Color", "rough": "Roughness", "metal": "Metallic"}; return node, {k: [*node.inputs[v].default_value][:3] if k == "color" else [node.inputs[v].default_value] for k, v in rows.items() if not node.inputs[v].is_linked}
 
     def load(self, k):
-        """The world anew, in place of what the link brought before."""
-        bpy.context.scene.timeline_markers.clear()
-        for o in [bpy.data.objects.get(n) for n in self.names]:
-            if o: bpy.data.objects.remove(o)
-        bpy.ops.outliner.orphans_purge(do_recursive=True); file = os.path.join(self.theirs, f"world-{k}.glb"); take(file, file[:-3]+"hdr"); self.on = k; self.world = 0; self.learn(); self.said = "Linked"
+        """The world anew, in place of what the link brought before. Nothing else in the file is touched."""
+        s = self.scene; file = os.path.join(self.theirs, f"world-{k}.glb"); old, marks = list(s.objects), [m for m in s.timeline_markers if m.camera]; at = s.frame_current; chosen = {str(o.get(WORD) or o.name) for o in old if o.select_get()}; before = {d.session_uid for some in kinds() for d in some}
+        take(file, file[:-3]+"hdr"); fresh = [(some, d) for some in kinds() for d in some if d.session_uid not in before]
+        for m in marks: s.timeline_markers.remove(m)
+        for o in old: bpy.data.objects.remove(o)
+        for some in kinds():
+            for d in [d for d in some if d.session_uid in self.brought and not d.users]: some.remove(d)
+        for some, d in fresh:                               # its own name is free again by now
+            name = re.sub(r"\.\d{3}$", "", d.name)
+            if name != d.name and name not in some: d.name = name
+        self.brought = {d.session_uid for _, d in fresh}; self.on = k; self.world = 0; s.frame_set(at); [o.select_set(True) for o in s.objects if str(o.get(WORD) or o.name) in chosen]
+        self.learn(); self.heard = {}; self.base = {row[0]: dict(row[1]) for row in (*self.known.values(), *self.paints.values())}; self.said = "Linked"
 
     def learn(self):
         """How everything is now, to see what changes from here."""
-        bpy.context.view_layer.update(); s = bpy.context.scene; self.names = {o.name for o in s.objects}; seen = {}
+        bpy.context.view_layer.update(); s = self.scene; self.names = {o.name for o in s.objects}; seen = {}
         for o in s.objects: key = str(o.get(WORD, "")) if len(str(o.get(WORD, ""))) < 200 else ""; seen.setdefault(key, []).append(o)
-        self.known = {o.name: [key if key and len(some) == 1 else o.name, self.where(o), self.wear(o)] for key, some in seen.items() for o in some if not self.moves(o) and len(str(o.get(WORD, ""))) < 200 and (key or self.world)}; self.paints = {m.name: ["materials."+m.name, self.paint(m)[1]] for m in bpy.data.materials if m.users and not curves(m.node_tree)}; self.sent = {}; self.dirty = 0.
+        self.known = {o.name: [key if key and len(some) == 1 else o.name, self.where(o), self.wear(o)] for key, some in seen.items() for o in some if not self.moves(o) and len(str(o.get(WORD, ""))) < 200 and (key or self.world)}
+        worn = {m.material.name for o in s.objects for m in o.material_slots if m.material}; base = lambda n: n if re.sub(r"\.\d{3}$", "", n) in worn else re.sub(r"\.\d{3}$", "", n)
+        self.paints = {n: ["materials."+base(n), self.paint(m)[1]] for n in worn if not curves((m := bpy.data.materials[n]).node_tree)}; self.sent, self.when = {}, {}; self.dirty = 0.
 
     def wear(self, o): return [m.material.name if m.material else "" for m in o.material_slots]
 
     def tick(self):
-        """Take in what is new there, and tell what is new here."""
-        if self.busy: return
+        """See what is new here, take in what is new there, and tell."""
+        if self.busy or not self.scene: return
+        if bpy.context.scene != self.scene: self.said = "Go to the scene Ashen to go on"; return
         self.busy = True
-        try: self.hear(); self.speak()
+        try: tell, on = self.gather(), self.on; self.told = self.n+1 if tell else self.told; self.hear(); self.speak(tell or on != self.on)
         finally: self.busy = False
+
+    def gather(self):
+        """What somebody changed here since the last time."""
+        s = self.scene; tell = False
+        if bpy.context.mode != "OBJECT": return False
+        bpy.context.view_layer.update(); rows = [(row, self.where(o)) for name, row in self.known.items() if (o := s.objects.get(name))]+[(row, self.paint(m)[1]) for name, row in self.paints.items() if (m := bpy.data.materials.get(name))]
+        for row, now in rows:
+            new = {k: v for k, v in now.items() if off(v, row[1].get(k, v))}
+            if new: self.sent.setdefault(row[0], {}).update(new); row[1] = now; self.when.update({(row[0], k): self.n+1 for k in new}); tell = True
+        for name, row in self.known.items():
+            if (o := s.objects.get(name)) and self.wear(o) != row[2]: row[2] = self.wear(o); self.dirty = time.time()
+        if self.on and {o.name for o in s.objects} != self.names: self.names, self.dirty = {o.name for o in s.objects}, time.time()
+        if self.dirty and self.on and time.time()-self.dirty > QUIET:
+            self.last += 1; file = os.path.join(self.own, f"world-{self.last}.glb"); new = os.path.join(self.own, "new.glb"); at = s.frame_current; s.frame_set(s.frame_start); give(new); s.frame_set(at); os.replace(new, file); self.world = self.last; self.learn(); tell = True; old = os.path.join(self.own, f"world-{self.last-1}.glb"); os.path.exists(old) and os.remove(old)
+        return tell
 
     def hear(self):
         file = os.path.join(self.theirs, "now.json")
@@ -179,41 +209,27 @@ class Link:
             if mark == self.mark: return
             with open(file, encoding="utf-8") as f: q = json.load(f)
         except (OSError, ValueError): return
-        self.mark = mark
-        if q["world"] != self.on and not (q.get("by") == "blender" and self.on): self.load(q["world"])
-        by = {v[0]: k for k, v in self.known.items()}
-        for key, new in q.get("things", {}).items() if q["world"] == self.on else ():
-            if key.startswith("materials."):
-                m = bpy.data.materials.get(key[10:]); node = m and self.paint(m)[0]
-                for w, name in (("color", "Base Color"), ("rough", "Roughness"), ("metal", "Metallic")) if node else ():
-                    if w in new and not node.inputs[name].is_linked and key != "" and off(new[w], self.paint(m)[1][w]): node.inputs[name].default_value = (*new[w], 1) if w == "color" else new[w][0]
-                if m and m.name in self.paints: self.paints[m.name][1] = self.paint(m)[1]
-            elif key in by and (o := bpy.data.objects.get(by[key])) and any(off(v, self.where(o).get(w, v)) for w, v in new.items()): self.place(o, new); bpy.context.view_layer.update(); self.known[o.name][1] = self.where(o)
+        seen = q.get("seen", {}).get("blender", 0)
+        if q["world"] != self.on:
+            if self.on and (self.dirty or self.told > seen): return      # first Ashen takes in what is new here
+            self.load(q["world"])
+        self.mark = mark; old, self.heard = self.heard, q.get("things", {}); at = {row[0]: name for name, row in self.known.items()}; on = {row[0]: name for name, row in self.paints.items()}
+        for key in {**old, **self.heard}:                    # what is not listed any more is again as it was, and what changed here since is newer
+            a, b = old.get(key, {}), self.heard.get(key, {}); new = {w: v for w in {**a, **b} if a.get(w) != b.get(w) and self.when.get((key, w), 0) <= seen and (v := b.get(w, self.base.get(key, {}).get(w))) is not None}
+            if not new: continue
+            if key in at and (o := self.scene.objects.get(at[key])): self.place(o, new); bpy.context.view_layer.update(); self.known[at[key]][1] = self.where(o)
+            elif key in on and (m := bpy.data.materials.get(on[key])) and (node := self.paint(m)[0]):
+                for w, name in (("color", "Base Color"), ("rough", "Roughness"), ("metal", "Metallic")):
+                    if w in new and not node.inputs[name].is_linked: node.inputs[name].default_value = (*new[w], 1) if w == "color" else new[w][0]
+                self.paints[on[key]][1] = self.paint(m)[1]
         if q.get("look") != self.look: self.look = q.get("look"); show(os.path.join(self.theirs, "look.png"))
 
-    def speak(self):
-        s = bpy.context.scene; tell = False
-        if bpy.context.mode == "OBJECT":
-            bpy.context.view_layer.update()
-            for name, row in self.known.items():
-                o = s.objects.get(name)
-                if not o: continue
-                now = self.where(o); new = {k: v for k, v in now.items() if off(v, row[1][k])}
-                if new: self.sent.setdefault(row[0], {}).update(new); row[1] = now; tell = True
-                if self.wear(o) != row[2]: row[2] = self.wear(o); self.dirty = time.time()
-            for name, row in self.paints.items():
-                m = bpy.data.materials.get(name)
-                if not m: continue
-                now = self.paint(m)[1]; new = {k: v for k, v in now.items() if off(v, row[1].get(k, v))}
-                if new: self.sent.setdefault(row[0], {}).update(new); row[1] = now; tell = True
-            if {o.name for o in s.objects} != self.names: self.names, self.dirty = {o.name for o in s.objects}, time.time()
-        if self.dirty and time.time()-self.dirty > QUIET and bpy.context.mode == "OBJECT":
-            self.world += 1; file = os.path.join(self.own, f"world-{self.world}.glb"); new = os.path.join(self.own, "new.glb"); at = s.frame_current; give(new); s.frame_set(at); os.replace(new, file); self.learn(); tell = True; old = os.path.join(self.own, f"world-{self.world-1}.glb"); os.path.exists(old) and os.remove(old)
-        eye = {"at": round(s.frame_current/(s.render.fps/s.render.fps_base), 3), "eye": self.view()}
+    def speak(self, tell):
+        s = self.scene; eye = {"at": round(s.frame_current/(s.render.fps/s.render.fps_base), 3), "eye": self.view()}
         if eye != self.eye and not getattr(bpy.context.screen, "is_animation_playing", False): self.eye = eye; tell = True
         if tell:
             self.n += 1; file = os.path.join(self.own, "now.json")
-            with open(file+".new", "w", encoding="utf-8") as f: json.dump({"n": self.n, "on": self.on, "world": self.world, "things": self.sent, **self.eye}, f)
+            with open(file+".new", "w", encoding="utf-8") as f: json.dump({"n": self.n, "on": self.on, "world": self.world, "things": self.sent, "heard": self.heard, **self.eye}, f)
             os.replace(file+".new", file)
 
     def view(self):
@@ -222,6 +238,11 @@ class Link:
         for a in getattr(bpy.context.screen, "areas", ()):
             if a.type == "VIEW_3D" and a.spaces.active.region_3d.view_perspective != "CAMERA":
                 r = a.spaces.active; at, turn, _ = (UP.inverted() @ r.region_3d.view_matrix.inverted()).decompose(); return {"move": [round(v, 4) for v in at], "turn": [round(v, 5) for v in (turn.x, turn.y, turn.z, turn.w)], "fov": [2*math.atan(36/r.lens*9/16)]}
+
+
+def kinds():
+    """Where Blender keeps what a file brings, those that use others first."""
+    d = bpy.data; return d.objects, d.collections, d.meshes, d.curves, d.cameras, d.lights, d.armatures, d.actions, d.worlds, d.materials, d.node_groups, d.images
 
 
 QUIET = .8
@@ -247,7 +268,7 @@ def show(path):
 
 @bpy.app.handlers.persistent
 def changed(scene, graph):
-    if not _link or _link.busy: return
+    if not _link or _link.busy or scene != _link.scene: return
     for u in graph.updates:
         if isinstance(u.id, bpy.types.Action) or u.is_updated_geometry and isinstance(u.id, (bpy.types.Mesh, bpy.types.Curve)): _link.dirty = time.time()
 
@@ -260,12 +281,12 @@ def beat():
 
 
 class ASHEN_OT_link(bpy.types.Operator):
-    bl_idname, bl_label, bl_description = "ashen.link", "Link", "Work in the same world as Ashen. What the scene holds now gives way to the world of the link"
+    bl_idname, bl_label, bl_description = "ashen.link", "Link", "Work in the same world as Ashen, in a new scene of this file"
     def execute(self, context):
         global _link
         folder = context.window_manager.ashen_folder
         if not os.path.isfile(os.path.join(bpy.path.abspath(folder), WORD, "now.json")): self.report({"ERROR"}, "Choose the folder that ./run.sh agent link answered with"); return {"CANCELLED"}
-        _link = Link(folder); _link.names = {o.name for o in context.scene.objects if o.name in ("Cube", "Light", "Camera")}; bpy.app.timers.register(beat, first_interval=.01); return {"FINISHED"}
+        _link = Link(folder); bpy.app.timers.register(beat, first_interval=.01); return {"FINISHED"}
 
 
 class ASHEN_OT_unlink(bpy.types.Operator):

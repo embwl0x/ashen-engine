@@ -11,6 +11,8 @@ const FULL := 683.0
 	set(value): folder = value; forget()
 ## Let Ashen draw what this camera sees. Without one it draws what its own camera sees.
 @export var through: Camera3D
+## Tell Ashen of things that were added or taken away too. Then the whole world goes over once nothing was added for a moment.
+@export var things := true
 ## Ashen's newest picture of the world, for a TextureRect or anything else.
 @export var look: Texture2D
 
@@ -18,6 +20,14 @@ var world: Node3D
 var player: AnimationPlayer
 var known := {}
 var sent := {}
+var heard := {}
+var base := {}
+var pending := {}
+var members := {}
+var own := 0
+var last := 0
+var dirty := 0.0
+var told := 0
 var paints := {}
 var on := 0
 var count := int(Time.get_unix_time_from_system() * 10) % 1000000000
@@ -29,15 +39,29 @@ var strength := 1.0
 
 
 func forget() -> void:
-	mark = ""; on = 0; known = {}; sent = {}; paints = {}
+	mark = ""; on = 0; known = {}; sent = {}; paints = {}; heard = {}; base = {}; pending = {}; members = {}; own = 0; dirty = 0.0
 
 
 func _process(delta: float) -> void:
 	wait += delta
 	if folder == "" or wait < 0.1: return
 	wait = 0.0
+	var was := on; var tell := gather()
+	if tell: told = count + 1
 	hear()
-	speak()
+	speak(tell or on != was)
+
+
+## While the scene is saved in the editor, what came from Ashen stays out of it.
+func _notification(what: int) -> void:
+	if world and what == NOTIFICATION_EDITOR_PRE_SAVE: owned(null)
+	if world and what == NOTIFICATION_EDITOR_POST_SAVE: owned(get_tree().edited_scene_root)
+
+
+func owned(who: Node) -> void:
+	if not Engine.is_editor_hint(): return
+	world.owner = who
+	for n: Node in world.find_children("*", "", true, false): n.owner = who
 
 
 ## Everything Ashen says: a new world, or things that are somewhere else now.
@@ -46,11 +70,19 @@ func hear() -> void:
 	if text == "" or text == mark: return
 	var now: Variant = JSON.parse_string(text)
 	if not now is Dictionary: return
+	var seen_: int = int(now.get("seen", {}).get("godot", 0))
+	if int(now.world) != on:
+		if on > 0 and (dirty > 0.0 or told > seen_): return      # first Ashen takes in what is new here
+		load_world(int(now.world))
 	mark = text
-	if int(now.world) != on: load_world(int(now.world))
 	if int(now.world) != on: return
-	for key: String in now.get("things", {}):
-		var new: Dictionary = now.things[key]
+	var old := heard; heard = now.get("things", {})
+	for key: String in old.merged(heard):           # what is not listed any more is again as it was, and what changed here since is newer
+		var a: Dictionary = old.get(key, {}); var b: Dictionary = heard.get(key, {}); var new := {}
+		for field: String in a.merged(b):
+			var value: Variant = b.get(field, base.get(key, {}).get(field))
+			if a.get(field) != b.get(field) and pending.get(key + ":" + field, 0) <= seen_ and value != null: new[field] = value
+		if new.is_empty(): continue
 		if key.begins_with("materials."):
 			var m: BaseMaterial3D = paints.get(key.substr(10), {}).get("is")
 			if m: paint(m, new); paints[key.substr(10)].was = painted(m)
@@ -68,7 +100,7 @@ func load_world(k: int) -> void:
 	if from.append_from_file(file, state) != OK: push_warning("Ashen: %s does not open" % file); return
 	var new := from.generate_scene(state, 60.0)
 	if world: remove_child(world); world.queue_free()
-	world = new; world.name = "Ashen"; add_child(world); on = k; known = {}; sent = {}; paints = {}
+	forget(); world = new; world.name = "Ashen"; add_child(world); on = k
 	var told: Variant = state.json.get("scenes", [{}])[0].get("extras", {}); strength = pow(2.0, float(told.get("exposure", 0.0)))
 	for i: int in state.json.get("nodes", []).size():
 		var row: Dictionary = state.json.nodes[i]; var said: Variant = row.get("extras", {}).get(WORD, ""); var node: Node = world.find_child(state.nodes[i].resource_name, true, false)
@@ -89,7 +121,43 @@ func load_world(k: int) -> void:
 					for key in a.track_get_key_count(t): a.track_set_key_value(t, key, float(a.track_get_key_value(t, key)) / FULL / PI)
 				if not ":" in String(a.track_get_path(t)) or a.track_get_type(t) != Animation.TYPE_VALUE or String(a.track_get_path(t)).get_slice(":", 1) in ["light_energy", "light_color", "fov"]: moved[player.get_node(player.root_node).get_node_or_null(NodePath(a.track_get_path(t).get_concatenated_names()))] = true
 		if not Engine.is_editor_hint(): player.play(player.get_animation_list()[0])
-	for key: String in known: known[key].was = where(known[key].is); known[key].moves = moved.has(known[key].is)
+	for key: String in known: known[key].was = where(known[key].is); known[key].moves = moved.has(known[key].is); base[key] = known[key].was
+	for word: String in paints: base["materials." + word] = paints[word].was
+	members = present(); owned(get_tree().edited_scene_root if Engine.is_editor_hint() else null)
+
+
+## All there is in the world, apart from what Godot needs to show it.
+func present() -> Dictionary:
+	var out := {}
+	for n: Node in world.find_children("*", "Node3D", true, false): out[n.get_instance_id()] = true
+	return out
+
+
+## The whole world as a file, with light counted as files do.
+func give() -> void:
+	var sky := world.get_node_or_null("Sky"); var lamps := world.find_children("*", "Light3D", true, false)
+	var at := player.current_animation_position if player and player.is_playing() else -1.0
+	if at >= 0.0: player.seek(0.0, true)
+	if sky: world.remove_child(sky)
+	shine(lamps, FULL * PI)
+	var to := GLTFDocument.new(); var state := GLTFState.new(); var place := folder.path_join("godot"); DirAccess.make_dir_recursive_absolute(place)
+	for f in DirAccess.get_files_at(place): last = maxi(last, int(f.trim_prefix("world-").get_basename()) if f.begins_with("world-") else 0)
+	var fine := to.append_from_scene(world, state) == OK and to.write_to_filesystem(state, place.path_join("new.glb")) == OK
+	shine(lamps, 1.0 / FULL / PI)
+	if sky: world.add_child(sky)
+	if at >= 0.0: player.seek(at, true)
+	if not fine: push_warning("Ashen: the world could not be written"); return
+	last += 1; own = last; DirAccess.rename_absolute(place.path_join("new.glb"), place.path_join("world-%d.glb" % own)); sent = {}; pending = {}
+	if FileAccess.file_exists(place.path_join("world-%d.glb" % (own - 1))): DirAccess.remove_absolute(place.path_join("world-%d.glb" % (own - 1)))
+
+
+func shine(lamps: Array, much: float) -> void:
+	for l: Light3D in lamps: l.light_energy *= much
+	for word in (player.get_animation_list() if player else []):
+		var a := player.get_animation(word)
+		for t in a.get_track_count():
+			if String(a.track_get_path(t)).ends_with(":light_energy"):
+				for key in a.track_get_key_count(t): a.track_set_key_value(t, key, float(a.track_get_key_value(t, key)) * much)
 
 
 ## Files count light in candela and lux. Godot counts what a white wall sends back.
@@ -143,23 +211,32 @@ func apart(a: Array, b: Array) -> bool:
 
 
 ## Everything that is not as it was when it came or was last told.
-func speak() -> void:
-	if world == null: return
+func gather() -> bool:
+	if world == null: return false
 	var tell := false; var rows := {}
 	for key: String in known:
-		if is_instance_valid(known[key].is) and not known[key].get("moves", false): rows[key] = [known[key], where(known[key].is)]
+		if is_instance_valid(known[key].is) and known[key].is.is_inside_tree() and not known[key].get("moves", false): rows[key] = [known[key], where(known[key].is)]
 	for word: String in paints: rows["materials." + word] = [paints[word], painted(paints[word].is)]
 	for key: String in rows:
 		var was: Dictionary = rows[key][0].was; var now: Dictionary = rows[key][1]
 		for field: String in now:
 			if apart(now[field], was[field]):
 				if not sent.has(key): sent[key] = {}
-				sent[key][field] = now[field]; tell = true
+				sent[key][field] = now[field]; pending[key + ":" + field] = count + 1; tell = true
 		rows[key][0].was = now
+	if things:
+		var there := present()
+		if there != members: members = there; dirty = Time.get_unix_time_from_system()
+		elif dirty > 0.0 and Time.get_unix_time_from_system() - dirty > 0.8: dirty = 0.0; give(); tell = true
+	return tell
+
+
+func speak(tell: bool) -> void:
+	if world == null: return
 	var eye: Variant = null
 	if through: var t := through.global_transform; var r := t.basis.get_rotation_quaternion(); eye = {"move": [t.origin.x, t.origin.y, t.origin.z], "turn": [r.x, r.y, r.z, r.w], "fov": [deg_to_rad(through.fov)]}
 	var shown := {"eye": eye, "at": snappedf(player.current_animation_position, 0.001) if player and player.is_playing() and Engine.is_editor_hint() else 0.0}
 	if JSON.stringify(shown) != seen: seen = JSON.stringify(shown); tell = true
 	if not tell: return
-	count += 1; var own := folder.path_join("godot"); DirAccess.make_dir_recursive_absolute(own); var file := own.path_join("now.json")
-	var out := FileAccess.open(file + ".new", FileAccess.WRITE); out.store_string(JSON.stringify({"n": count, "on": on, "world": 0, "things": sent}.merged(shown))); out.close(); DirAccess.rename_absolute(file + ".new", file)
+	count += 1; var place_ := folder.path_join("godot"); DirAccess.make_dir_recursive_absolute(place_); var file := place_.path_join("now.json")
+	var out := FileAccess.open(file + ".new", FileAccess.WRITE); out.store_string(JSON.stringify({"n": count, "on": on, "world": own, "things": sent, "heard": heard}.merged(shown))); out.close(); DirAccess.rename_absolute(file + ".new", file)

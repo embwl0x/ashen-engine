@@ -221,7 +221,7 @@ class Back:
                 elif kind == "light": self.sunned(i)
             for path in self.said["sent"]:
                 if path not in whose and path not in ("camera", "light"): self.gone(path)
-            self.colored(); self.landed(times, now)
+            self.colored(now); self.landed(times, now)
         above, k = set(), self.top                             # what a program hangs a whole scene under is not a part of it
         while k >= 0: above.add(k); k = stage.nodes[k].up
         new = [i for i in range(len(stage.nodes)) if i not in above and i not in own and self.is_new(i, own, inner)]
@@ -309,20 +309,24 @@ class Back:
     def recolored(self, name):
         q = next(q for q in self.stage.looks if q.name == name); was = self.said["looks"].get(name) or self.said["looks"].get(re.sub(r"\.\d{3}$", "", name)); return [k for k in alike(was, worn(q)) if k != "clear"] if was else []
 
-    def colored(self):
-        """Materials that got other numbers."""
+    def colored(self, now):
+        """Materials that got other numbers. One that changes in time may come back as it is at any moment."""
+        from .scene import Surface
+        def moment(m, field, v):
+            if f"materials.{m}.{field}" not in self.said["scene"].get("tracks", {}): return False
+            some = [p["materials"][m].get(field, 0) for p in now]; some, v = (np.array([Surface(q).linear_rgb() for q in some]), np.array(Surface(v).linear_rgb())) if field == "color" else (np.array(some, float), float(v)); return bool(np.all((v >= some.min(0)-.02) & (v <= some.max(0)+.02)))
         done = set(); silent = any(w["clear"] for w in self.said["looks"].values()) and not any(q.clear for q in self.stage.looks)
         if silent: self.notes.append("The file does not say what is clear like glass, so that stays as it was here.")
         for q in self.stage.looks:
             was = self.said["looks"].get(re.sub(r"(\.\d{3})+$", "", q.name)); m = (was or {}).get("of")
             if m not in self.data["materials"] or m in done or not (other := [k for k in alike(was, worn(q)) if k != "clear" or not silent]) or "pictures" in other: continue      # what got pictures there is a model by now
-            own, new = self.data["materials"][m], self.material(q); done.add(m); fields = {"color": "color", "rough": "roughness", "metal": "metallic", "glow": "emission", "clear": "transmission"}
+            own, new = self.data["materials"][m], self.material(q); done.add(m); fields = {"color": "color", "rough": "roughness", "metal": "metallic", "glow": "emission", "clear": "transmission"}; other = [k for k in other if not moment(m, fields[k], new.get(fields[k], 0))]
             for k in other:
                 if k == "color" and was["clear"] and q.clear: new["color"] = hexed(np.array(q.color[:3]))
                 own[fields[k]] = new.get(fields[k], 0)
                 if k == "rough": own.pop("reflection", None)
                 self.data.get("tracks", {}).pop(f"materials.{m}.{fields[k]}", None)
-            self.changed.append(f"the material {m} has another "+" and ".join(fields.get(k, k) for k in other))
+            if other: self.changed.append(f"the material {m} has another "+" and ".join(fields.get(k, k) for k in other))
 
     def eyes(self, i, times, far=None):
         """A camera as eye, target, roll and fov at some times."""
