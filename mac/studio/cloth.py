@@ -207,8 +207,8 @@ class Cloth:
             vars(run).update(state)
             poses.append(some[max(-1-n, 0):])
         frames = np.concatenate((*poses, poses[-1][-1:]))  # Hold the last pose for the final cubic segment.
-        for key, value in state.items():
-            setattr(self, key, value.copy() if isinstance(value, np.ndarray) else value)
+        self.p[:], self.v[:] = state["p"], state["v"]      # who holds these arrays goes on seeing this cloth
+        vars(self).update({k: v.copy() if isinstance(v, np.ndarray) else v for k, v in state.items() if k not in ("p", "v")})
         return lambda t: between(frames, intervals+1 if t >= seconds else t*playback+1)
 
 
