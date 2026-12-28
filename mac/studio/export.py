@@ -23,7 +23,7 @@ from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
 from ashen_core import Material
-from . import glb, home, usd
+from . import glb, home, shell, usd
 from .crew import each, every, hands, once
 from .glb import TURN, Clip, Piece, Stage, apart, eight, linear, quaternions, srgb
 from .faces import performed
@@ -37,7 +37,7 @@ from .shared import NEW, alone, put, read, slug
 from .threads import together
 
 HOME = TAKES/"exports"
-FORMATS = {"glb": "opens in Blender, Unity, Unreal, Godot, three.js and Windows", "usdz": "opens with a tap on an iPhone and in Quick Look on a Mac"}      # what Ashen writes by itself. taught.py has the kinds it learned
+FORMATS = {"glb": "opens in Blender, Unity, Unreal, Godot, three.js and Windows", "usdz": "opens with a tap on an iPhone and in Quick Look on a Mac", **shell.KINDS}      # what Ashen writes by itself. taught.py has the kinds it learned
 WANT, STRANDS, FULL = 100000, 100000, 1 << 62             # triangles of a surface and of its hair, unless somebody asks for others
 RATE = 30
 SUN = LAMP = np.pi                                       # Ashen counts light by what a white wall sends back, others by what falls on it
@@ -842,19 +842,23 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
         if clips and not plays: out.say(f"A .usdz cannot show what moves in {k or name}, so this one keeps still.")
         elif len(can) > 1: out.say(f"A .usdz plays one clip, and this one plays {k}. Choose another with move, or take a .glb, which holds all of them.")
         if any(what == "shapes" for c in stage.clips for _, what, *_ in c.tracks): out.say("A .usdz from here has no shapes to blend, so a face keeps still. A .glb has them.")
+    stands = format in shell.KINDS and end not in taught.writes(); stood = [clips[move]] if move in clips else [] if len(clips) > 1 else [*clips.values()]
+    if stands: out.say(f"A .{format} holds surfaces that keep still, as they stand {f'halfway through {move}' if move in clips else 'at the start'}. Bones, moves, lamps, cameras and the sky stay here. A .glb has them.")
     # A file takes the place of an earlier one only when that is the same thing with the same settings, and as Ashen left it.
-    base = "-".join([name, *([chosen] if isinstance(what, str) and len(found) > 1 else ()), *([slug(move, "move")] if move and format == "usdz" else ()), *(["full"] if full else [str(triangles)] if triangles else ())])
-    mine = sha256(json.dumps([chosen, source, move if format == "usdz" else None, out.asked], sort_keys=True).encode()).hexdigest()
+    base = "-".join([name, *([chosen] if isinstance(what, str) and len(found) > 1 else ()), *([slug(move, "move")] if move and (format == "usdz" or stands) else ()), *(["full"] if full else [str(triangles)] if triangles else ())])
+    mine = sha256(json.dumps([chosen, source, move if format == "usdz" or stands else None, out.asked], sort_keys=True).encode()).hexdigest()
     with alone(HOME):
         HOME.mkdir(parents=True, exist_ok=True); made = read(HOME/".made.json")
         new = HOME/f"{NEW}{os.urandom(6).hex()}-{base}.{format}"
-        sky = next((q for q in (new.with_suffix(".hdr"),) if stage.sky is not None), None)
+        sky = next((q for q in (new.with_suffix(".hdr"),) if stage.sky is not None and not stands), None); sides = {}
+        def beside(e): sides[e] = new.with_name(new.stem+e); return sides[e], base+e
         try:
             if sky: radiance(stage.sky, sky)
             song = new.with_suffix(".wav") if stage.sounds and (chosen == "scene" or chosen == "world") else None
             if song: song.write_bytes(glb.wave(stage.sounds[-1]))
             if format == "glb": size = glb.write(stage, new)
             elif format == "usdz": size = usd.write(stage, new, next(iter(plays), None), out.say)
+            elif stands: shell.write(stage, new, format, stood, clips[move].seconds/2 if move in clips else 0, beside, out.say); size = new.stat().st_size
             else:
                 if end in taught.writes():
                     with taught.asking(way == "cli"): taught.write(stage, new, end)
@@ -863,13 +867,14 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
                     try: glb.write(stage, bridge); song and song != bridge.with_suffix(".wav") and song.replace(bridge.with_suffix(".wav")); blender.turn(bridge, new, sky)
                     finally: bridge.unlink(missing_ok=True)
                 size = new.stat().st_size
-            every = [(new, "."+format), *([(sky, ".hdr")] if sky else []), *([(song, ".wav")] if song else [])]; whose = lambda end: f"{mine} {sound}" if end == ".wav" else mine; free = lambda p: not os.path.lexists(p) or made.get(p.name) == [whose(p.suffix), stamp(p)] or p.suffix != "."+format and (made.get(p.name) or [0, 0])[1] == stamp(p) and p.read_bytes() == next(q for q, e in every if e == p.suffix).read_bytes()
-            stem = next(q for q in (f"{base}{f'-{k}' if k > 1 else ''}" for k in count(1)) if all(free(HOME/(q+e)) for _, e in every))      # looked for once it is written, as somebody may have saved theirs meanwhile
+            every = [(new, "."+format), *([(sky, ".hdr")] if sky else []), *([(song, ".wav")] if song else []), *((q, e) for e, q in sides.items())]; whose = lambda end: f"{mine} {sound}" if end == ".wav" else mine; free = lambda p, e: not os.path.lexists(p) or made.get(p.name) == [whose(e), stamp(p)] or e != "."+format and (made.get(p.name) or [0, 0])[1] == stamp(p) and p.read_bytes() == next(q for q, b in every if b == e).read_bytes()
+            stem = next(q for q in (f"{base}{f'-{k}' if k > 1 else ''}" for k in count(1)) if all(free(HOME/(q+e), e) for _, e in every))      # looked for once it is written, as somebody may have saved theirs meanwhile
+            if sides and stem != base: [q.write_bytes(q.read_bytes().replace(f" {base}{e}".encode(), f" {stem}{e}".encode(), n)) for q, some, n in ((new, [".mtl"], 1), (sides[".mtl"], sides, -1)) for e in some]      # they call each other by name
             left = {stem+e: [whose(e), stamp(q)] for q, e in every}; [os.replace(q, HOME/(stem+e)) for q, e in every]; file, heaven, tune = (HOME/(stem+e) for e in ("."+format, ".hdr", ".wav"))
-        finally: [q.unlink(missing_ok=True) for q in (new, new.with_suffix(".hdr"), new.with_suffix(".wav"))]
+        finally: [q.unlink(missing_ok=True) for q in (new, new.with_suffix(".hdr"), new.with_suffix(".wav"), *sides.values())]
         put(HOME/".made.json", json.dumps({**{k: v for k, v in made.items() if (HOME/k).exists()}, **left}))
     same = {**({"kind": kind} if kind else {}), **({"move": move} if move else {})}; other = next(f for f in FORMATS if f != format); lighter = stage.triangles < out.whole*.98
-    return {"file": str(file), "opens": f"This .{format} {FORMATS[format]}." if format in FORMATS else f"Written the way {taught.rows()[end]['write']} says. Open it where it belongs and compare it with a picture from here." if end in taught.writes() else "Blender wrote this from what Ashen gave it.", "kind": chosen, **({"sky": str(heaven)} if sky else {}), **({"sound": str(tune)} if song else {}), **({"back": f"./run.sh agent bring {shlex.quote(str(file))}"} if chosen == "scene" and not program and format in ("glb", "blend") else {}), "size_mb": round(size/1e6, 2), "triangles": stage.triangles,
+    return {"file": str(file), "opens": f"This .{format} {FORMATS[format]}." if format in FORMATS else f"Written the way {taught.rows()[end]['write']} says. Open it where it belongs and compare it with a picture from here." if end in taught.writes() else "Blender wrote this from what Ashen gave it.", "kind": chosen, **({"sky": str(heaven)} if sky else {}), **({"sound": str(tune)} if song else {}), **({"beside": [str(HOME/(stem+e)) for e in sides]} if sides else {}), **({"back": f"./run.sh agent bring {shlex.quote(str(file))}"} if chosen == "scene" and not program and format in ("glb", "blend") else {}), "size_mb": round(size/1e6, 2), "triangles": stage.triangles,
             **({"lighter": f"It has {stage.triangles:,} triangles instead of the {out.whole:,} Ashen draws, a size other programs like. Its fine shape is in its pictures. `full` takes every one along, or choose a number with triangles.", "full": ask(format=format, **same, full=True)} if lighter else {}),
             "bones": stage.bones, "clips": [{"name": c.name, "seconds": round(c.seconds, 3), **({"loop": True} if c.loop else {}), **({"metres_per_second": c.speed} if c.speed else {})} for c in plays],
             "left_behind": out.left, "also": ask(format=other, **same), "seconds": round(perf_counter()-begun, 1)}

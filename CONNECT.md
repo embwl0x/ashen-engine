@@ -28,7 +28,9 @@ Only what somebody changed comes back. `changed` says it in words, such as `crat
 | `.glb`, `.gltf` | yes | `.glb` | The most. Start here for Blender, Godot, Unity, Unreal and the web. |
 | `.usd`, `.usda`, `.usdc`, `.usdz` | yes | `.usdz` | Whole scenes with cameras and lamps, for iPhone, Quick Look, Houdini, Maya, Omniverse and Unreal. One clip. |
 | `.fbx` | yes | with Blender | Things, clips, bones, cameras and lamps. Its lamps have no unit, so compare their strength. |
-| `.obj`, `.stl`, `.ply` | yes | teach it | Shapes and simple materials |
+| `.obj` | yes | yes | Shapes as they stand at the start, with materials and pictures in files beside it. For programs that open nothing newer. |
+| `.stl` | yes | yes | The bare shape in millimetres, for 3D printing and CAD |
+| `.ply` | yes | yes | Shapes with a color at every point, for scans and MeshLab |
 | `.blend` | with Blender | with Blender | Everything Blender can pass on |
 | `.abc` | with Blender | with Blender | Shapes, cameras and movement, no materials |
 | `.dae`, `.bvh`, `.x3d`, `.svg`, `.3mf` | with Blender, where that version opens them | teach it | |

@@ -106,6 +106,7 @@ The limit of 750,000 triangles for JSON scenes does not count models.
 | --- | --- | --- |
 | `.glb`, the default | Blender, Unity, Unreal, Godot, three.js and most other programs | Each exported move as its own clip |
 | `.usdz` | iPhone, iPad and Quick Look on a Mac | One if available. Name it with `--move`. Ashen prefers `walk`, then the first clip it can play. |
+| `.stl`, `.obj`, `.ply` | 3D printing and CAD, older 3D programs, scan tools | A still pose, halfway through the one named with `--move` |
 
 | What you export | What comes along |
 | --- | --- |
