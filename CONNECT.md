@@ -58,14 +58,15 @@ The first makes a folder, `takes/links/NAME`, and says how to open it on the oth
 
 | Program | How |
 | --- | --- |
-| Blender 4.2 or later | Edit > Preferences > Add-ons > Install from Disk, choose [connect/blender/ashen.py](connect/blender/ashen.py). Open the sidebar of the 3D view with N, choose Ashen, link the folder. |
-| Godot 4 | Copy [connect/godot/ashen.gd](connect/godot/ashen.gd) into the project, put it on an empty Node3D and set Folder. It works in the editor and in a running game. |
+| Blender 4.2 or later | Edit > Preferences > Add-ons > Install from Disk, choose [connect/blender/ashen.py](connect/blender/ashen.py). Open the sidebar of the 3D view with N, choose Ashen, link the folder. The world opens in a scene of its own called Ashen, and your other scenes stay as they are. |
+| Godot 4 | Copy [connect/godot/ashen.gd](connect/godot/ashen.gd) into the project, put it on an empty Node3D and set Folder. It works in the editor and in a running game. Turn Things off if a game makes and removes things all the time. |
 | Any other | It takes part by reading and writing small files in that folder. [link.py](mac/studio/link.py) begins with all there is to know. A program that can only save whole files can write `world-1.glb`, `world-2.glb` and so on. |
 
 - Change the scene from here with `./run.sh agent link NAME --set '{"objects":{"crate":{"position":[1,0,0]}}}'`. It takes effect at once on every side.
 - `--wait 60` answers as soon as somebody changes something, with what it was. Stop the `--live` command to end the link.
+- Any number of programs can share one link. When two change the same place of the same thing, the last one counts.
 - The scene as it stands is always in `takes/links/NAME/scene.json`. Render that.
 
 ## What stays in Ashen
 
-Light inside skin, the shine of hair, your own Metal shaders, sparks, smoke and dust, reflections and global light as Ashen draws them. Other programs light the same things in their own way, so their picture is close and not the same.
+Light inside skin, the shine of hair, your own Metal shaders, sparks, smoke and dust, reflections and global light as Ashen draws them. Other programs light the same things in their own way, so their picture is close and not the same. On Linux, surfaces Ashen draws by rule, such as bricks, bark and windows, leave in plain colors. On a Mac they leave as pictures.
