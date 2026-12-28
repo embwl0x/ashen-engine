@@ -516,7 +516,7 @@ def timeline(draw, box, reel, shots, found, info, cues):
         if f["wrong"]:
             x = place(f["at"])
             draw.line([(x, y0), (x, y1-20)], fill=HOT, width=2)
-    step = next(s for s in (.5, 1, 2, 5, 10, 20, 30, 60, 120, 300, 600) if reel.seconds/s <= 16)
+    step = next((s for s in (.5, 1, 2, 5, 10, 20, 30, 60, 120, 300, 600) if reel.seconds/s <= 16), 600*math.ceil(reel.seconds/9600))
     for k in range(int(reel.seconds/step)+1):
         draw.text((place(k*step), y1-16), clock(k*step) if reel.seconds >= 60 else f"{k*step:g}", fill=DIM, font=font(12), anchor="ma" if 0 < k else "la")
     draw.text((x0, y0-6), "sound", fill=DIM, font=font(11))

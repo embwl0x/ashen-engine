@@ -465,7 +465,7 @@ class Renderer:
 
     def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None,
                  lighting="raster", gi_samples=8, scale="native", hdr=False, exposure=0,
-                 subframes=1, aperture=None, focus=None, bloom=None, detail=0):
+                 subframes=1, aperture=None, focus=None, bloom=None, detail=0, auto_aperture=False):
         if not all(isinstance(n, int) and 0 < n <= 16384 for n in (width, height, shadow_size)):
             raise ValueError("Metal dimensions and shadow size must be integers from 1 to 16384")
         if not isinstance(samples, int) or samples not in (1, 2, 4):
@@ -490,6 +490,7 @@ class Renderer:
         if not 0<=detail<=1 or (bloom is not None and not 0<=bloom<=1):
             raise ValueError("Bloom and detail must be in [0,1]")
         self._subframes, self._aperture, self._focus = subframes, aperture, focus
+        self._auto_aperture = auto_aperture or aperture is None
         rank = np.arange(subframes)
         # Stratify each axis. Scramble both relative to time so motion along
         # a horizontal or vertical edge cannot cancel the pixel jitter.
@@ -502,7 +503,7 @@ class Renderer:
         flags |= (16 if film else 0) | (32 if subframes>1 else 0)
         self._settings = dict(width=width, height=height, shadow_size=shadow_size, samples=samples, source=source,
                               lighting=lighting, gi_samples=gi_samples, scale=scale, hdr=hdr, exposure=exposure,
-                              subframes=subframes, aperture=aperture, focus=focus, bloom=bloom, detail=detail)
+                              subframes=subframes, aperture=aperture, focus=focus, bloom=bloom, detail=detail, auto_aperture=auto_aperture)
         self._lock = RLock()
         self._geometry_key = self._packed = self._uploaded = self._sunlit = None
         self._shadow = shadow_size
@@ -866,7 +867,7 @@ class Renderer:
 
     def _opening(self, scene):
         """A scene can open its own lens, or have a view with all of it sharp."""
-        if getattr(scene, "all_sharp", False): return 0
+        if self._auto_aperture and getattr(scene, "all_sharp", False): return 0
         return getattr(scene, "aperture_mm", 0) if self._aperture is None else self._aperture
 
     def sweep(self, opening, closing, frame_time, *, within=1, shadows=True):

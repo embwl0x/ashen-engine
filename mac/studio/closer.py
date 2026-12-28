@@ -14,9 +14,9 @@ from . import bench, live
 from .direct import Script
 from .hand import both, laid_out, written
 from .once import stamp
-from .quality import OPTIONS, resolve
+from .quality import OPTIONS
 from .reel import Home
-from .render import Drawing
+from .render import Drawing, optics
 from .scene import Shot
 from .surfaces import Refinement
 from .update import changed, use
@@ -252,9 +252,7 @@ class Ready:
             elif look.get("quality", "film") == "film":
                 look["subframes"] = max(16, look.get("subframes", 0), 48 if getattr(shot, "places", None) else 32 if getattr(shot, "soft", False) else 0)
             if quick: look.pop("aperture", None); look.pop("focus", None)      # one look has everything sharp
-            elif getattr(shot, "has_focus", False) and not getattr(shot, "soft", False):
-                look.setdefault("aperture", 6)
-            plan, settings = resolve(look, "closer", "full", *size, 1, self.fps)
+            plan, settings = optics(shot, look, "closer", "full", *size, 1, self.fps)
             plan["internal"] = [round(self.high*size[0]/size[1]), self.high]
             draw = Closer(shot, plan, settings, size, action="closer", reusable=False)
             draw.__enter__()

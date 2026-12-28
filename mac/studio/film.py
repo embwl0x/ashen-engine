@@ -591,10 +591,8 @@ def drawn(film, pieces, progress, came, shown):
                 raise Problem(f"shot {p.shot}", wrong["message"]+(f" ({Path(wrong['file']).name} line {wrong['line']})" if "file" in wrong else "")) from exc
             os.replace(new, p.file)
             film.sources.files[p.file] = look = stamp(p.file)
-            for path, (first, _) in sources.items():
-                if film.sources.files.setdefault(path, first) != first: film.sources.files[path] = 0
             write(p.file.with_suffix(".json"), {"frames": p.frames, "seconds": round(time.time()-began, 2),
-                                               "stamp": look, "digest": digest(p.file, look, whole=True), "from": marks(sources, film.folder)})
+                                               "stamp": look, "digest": digest(p.file, look, whole=True), "from": film.sources.include(sources)})
             progress(p)
             if not n:                                 # they were asked for once the chip had something to do
                 for note in looks: seen(film, note, next(frames))
@@ -750,9 +748,10 @@ def publish(film, files):
     with alone(film.folder/"pieces"/"made"):
         known, published = read(film.folder/".made.json").get("outputs", {}), {}
         if film.movie in files and not film.sources.stable(): return
-        for to, source in files.items():
+        for to in files:
             if not available(to, film.roles[to], known):
                 raise Problem("film", f"{to.name} changed. Run the film again to use another name")
+        for to, source in files.items():
             os.replace(source, to)
             published[to.name] = fingerprint(to, film.roles[to])
         own(film.folder, *published, outputs=known | published)
@@ -793,7 +792,7 @@ def lead(folder, final, local, run):
                 part["done"] = True
             write(work/"now.json", state)
 
-        while True:
+        for _ in range(3):
             fresh()
             film = Film(folder, final, local, doc)
             state["film"] = plan_key(film)
@@ -816,6 +815,8 @@ def lead(folder, final, local, run):
             state.update(doing="joining", left=0)
             write(work/"now.json", state)
             if result := finish(film, pieces, state, cues, plan): break
+        else:
+            raise Problem("film", f"{film.sources.changed} kept changing. Run the command again when editing is done")
         write(note, dict(result, machine=machine.told(), run=run, film=state["film"], drew=len(todo), pieces=len(pieces), took=round(time.time()-state["began"], 1),
                          made=[p.key for p in pieces]))
     except Stopped:
@@ -850,7 +851,7 @@ def finish(film, pieces, state, cues, plan):
         blocks = track(film, plan, cues)
         fresh = work/WORK/movie.name
         media.join([p.file for p in pieces], fresh, blocks)
-    inputs = marks(film.audio.sources(), film.folder) if plan is not None else {}
+    inputs = film.sources.include(film.audio.sources()) if plan is not None else {}
     state["doing"] = "watching"
     write(work/"now.json", state)
     known = facts(film, cues)

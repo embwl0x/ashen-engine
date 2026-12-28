@@ -136,7 +136,7 @@ class Cloth:
         self.faces = np.zeros((0, 3), "u4") if faces is None else np.ascontiguousarray(faces, "u4").reshape(-1, 3)
         if max(self.links.max(initial=0), self.faces.max(initial=0)) >= len(self.p): raise Problem("cloth.links", f"Links and faces count particles from 0 to {len(self.p)-1}")
         self.freedom = np.ones(len(self.p), "f4") if freedom is None else rows(freedom, 1, len(self.p), "cloth.freedom", f"Give one number for each of the {len(self.p)} particles").ravel()
-        self.give = np.ascontiguousarray(np.broadcast_to(np.float32(give), len(self.links)))
+        self.give = np.broadcast_to(np.float32(give), len(self.links)).copy()
         self.rest = np.linalg.norm(self.p[self.links[:, 0]]-self.p[self.links[:, 1]], axis=1).astype("f4")
         if np.any(np.asarray(snug) != 1): self.rest *= np.broadcast_to(np.float32(snug), len(self.links))
         self.flat, self.apart, self.away, self.slide, self.left = self.p.copy(), apart, away, slide, 0
@@ -191,7 +191,9 @@ class Cloth:
         if seconds < 0 or rate <= 0 or settle < 0: raise ValueError("Cloth needs a positive rate and nonnegative duration and settle time")
         intervals, first = int(np.ceil(seconds*rate)), round(settle*rate)
         playback = intervals/seconds if seconds else rate
-        fixed, changes, run = {}, {}, self.moving()
+        fixed, changes, run = {}, {}, copy(self)
+        run.pins = self.pins.copy()
+        if self.body is not None: run.body = self.body.copy()
         for k, v in dict(pins=pins, bodies=bodies, skin=skin, wind=wind).items(): (changes if callable(v) else fixed)[k] = v
         poses = [] if first else [run.p[None]]
         for n in range(-first, intervals+1, 30):          # whoever draws the film solves each stretch once, for all
@@ -200,17 +202,21 @@ class Cloth:
                 hz = playback if i > 0 else rate
                 t = seconds if i == intervals else max(i, 0)/hz
                 motion.append((i/hz, 1/hz, {k: None if (a := f(t)) is None else np.array(a, "f4") for k, f in changes.items()}))      # a shot can write into the same array again
-            some, run = once(solved, run, steps, fixed, motion)
+            some, state = once(solved, run, steps, fixed, motion)
+            run = copy(self)
+            vars(run).update(state)
             poses.append(some[max(-1-n, 0):])
         frames = np.concatenate((*poses, poses[-1][-1:]))  # Hold the last pose for the final cubic segment.
-        self.__dict__.update(run.moving().__dict__)
+        for key, value in state.items():
+            setattr(self, key, value.copy() if isinstance(value, np.ndarray) else value)
         return lambda t: between(frames, intervals+1 if t >= seconds else t*playback+1)
 
 
 def solved(cloth, steps, fixed, motion):
     """Every pose of one stretch, and the cloth as it leaves off."""
     c = cloth.moving()
-    return np.stack([c.step(time, dt, steps=steps, **fixed, **changes).copy() for time, dt, changes in motion]), c
+    poses = np.stack([c.step(time, dt, steps=steps, **fixed, **changes).copy() for time, dt, changes in motion])
+    return poses, {k: vars(c)[k] for k in ("p", "v", "pins", "bodies", "body", "left")}
 
 
 def between(frames, x):

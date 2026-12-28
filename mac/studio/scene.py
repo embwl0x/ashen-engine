@@ -866,7 +866,8 @@ class Shot:
                     holds = targets(opts["grasp"],time,transform,pos,turn,scale)
                 ground = opts.get("ground")
                 make = partial(built,wind=wind,ground=(self.meshes[ground],*transform(ground)) if ground else None,position=pos,rotation=turn,scale=scale)
-                mesh = later(past(key),(make,None,time,item.get("seed",0),materials.get(item.get("material"),Surface("#286776")).color,opts,holds))
+                dye = p["materials"].get(item.get("material"),{}).get("color","#286776")
+                mesh = later(past(key),(make,None,time,item.get("seed",0),dye,opts,holds))
             if item["shape"] == "model":
                 made = self.models[key]
                 parts, nodes = made.at(time,item.get("clip"),item.get("shapes"),item.get("pose"))

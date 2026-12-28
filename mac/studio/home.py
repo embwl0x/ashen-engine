@@ -220,10 +220,21 @@ class Back:
         for i, n in enumerate(stage.nodes):                    # a program that drops our mark mostly keeps the name
             path = originals.get(n.name)
             if path and path not in marked and i != self.top: found.setdefault(path, []).append(i)
-        whose, twins = {}, []
-        for path, nodes in found.items():
-            nodes.sort(key=lambda i: (stage.nodes[i].name != self.said["sent"][path]["node"], i)); whose[path] = nodes[0]; twins += [(path, i) for i in nodes[1:]]
-        own = {*whose.values(), *(i for _, i in twins)}; inner = set(self.said["inner"])
+        own = {i: path for path, nodes in found.items() for i in nodes}; inner = set(self.said["inner"])
+        whose, twins, taken = {}, [], set()
+        # A child may survive only in the copy. Claim it before choosing the original.
+        for path in sorted(found, key=lambda p: p.count(".")):
+            nodes = [i for i in found[path] if i not in taken]
+            if not nodes: continue
+            nodes.sort(key=lambda i: (stage.nodes[i].name != self.said["sent"][path]["node"], i)); whose[path] = nodes[0]
+            kind, _, key = path.partition(".")
+            for i in nodes[1:]:
+                parts = {key: i}
+                if kind == "groups":
+                    for j in stage.under(i):
+                        if j in own and (child := own[j].partition(".")[2]).startswith(key+"."): parts[child] = j
+                    taken.update(parts.values())
+                twins.append((i, parts))
         if not self.foreign:
             shot = Shot(self.said["scene"]); laid = shot.data; self.light = laid.get("light", {}); now = [pose(laid, float(t)) for t in times]; [apply_drops(shot.drops, p, float(t)) for p, t in zip(now, times)] if shot.drops else None
             for path, i in whose.items():
@@ -237,7 +248,7 @@ class Back:
             for path in self.said["sent"]:
                 if path not in whose and path not in ("camera", "light"): self.gone(path)
             self.colored(now); self.landed(times, now)
-        for path, i in twins: self.twin(path, i, times, own)
+        for i, parts in twins: self.twin(i, times, own, parts)
         above, k = set(), self.top                             # what a program hangs a whole scene under is not a part of it
         while k >= 0: above.add(k); k = stage.nodes[k].up
         new = [i for i in range(len(stage.nodes)) if i not in above and i not in own and self.is_new(i, own, inner)]
@@ -411,21 +422,41 @@ class Back:
             here = self.spot(at[0]) if at[0] else self.data
             if not here or at[2] not in here.get("objects", {}): return
             del here["objects"][at[2]]
+            if at[0] and not here["objects"]: self.gone("groups."+at[0])
         for name in [n for n in self.data.get("tracks", {}) if n.startswith((path+".", *([f"objects.{key}."] if kind in ("objects", "groups") else ())))]: del self.data["tracks"][name]
         if kind == "views": self.data["cuts"] = [c for c in self.data.get("cuts", ()) if c["view"] != key] or None; self.data = {k: v for k, v in self.data.items() if v is not None}
         self.changed.append(f"{key} was taken away")
 
-    def twin(self, path, i, times, own):
+    def twin(self, i, times, own, parts):
         """A thing of ours that somebody copied there is the same thing once more here."""
-        kind, _, key = path.partition(".")
+        kind, _, key = own[i].partition(".")
         if kind == "lamps": return self.bring_lamp(i, times)
         if kind in ("camera", "views"): return self.bring_view(i, times)
         first = self.said["scene"]; item = self.spot(key, first) if kind in ("objects", "groups") else None      # whatever became of the original since
         if not item: return
-        name = self.free(key.replace(".", "_"), self.data["objects"], node=self.stage.nodes[i].name); self.data["objects"][name] = item = {k: deepcopy(v) for k, v in item.items() if k != "copies" and (k != "drop" or "drop" in (self.spot(key) or {}))}; item["position"] = [0, 0, 0]
-        for old in [n for n in first.get("tracks", {}) if n.startswith(f"objects.{key}.") and n.rsplit(".", 1)[1] not in ways.PLACED]: self.data.setdefault("tracks", {})[f"objects.{name}."+old[len(f"objects.{key}."):]] = deepcopy(first["tracks"][old])
-        before = len(self.changed); self.placed("objects."+name, i, times, [item]*len(times)); del self.changed[before:]; self.changed.append(f"{name} is a copy of {key}")
-        if kind == "objects" and not self.quick: self.shaped(path, i, own, "objects."+name)
+        def surviving(k, q):
+            if k not in parts: return
+            if "objects" not in q: return deepcopy(q)
+            children = {n: one for n, v in q["objects"].items() if (one := surviving(k+"."+n, v))}
+            if children: return dict(q, objects=children)
+
+        item = surviving(key, item)
+        if not item: return
+        item.pop("copies", None)
+        if "drop" not in (self.spot(key) or {}): item.pop("drop", None)
+        name = self.free(key.replace(".", "_"), self.data["objects"], node=self.stage.nodes[i].name)
+        self.data["objects"][name] = item
+        leaves = tuple(own[j]+"." for j in parts.values() if own[j].startswith("objects."))
+        for old, track in first.get("tracks", {}).items():
+            if old.startswith(leaves) and old.rsplit(".", 1)[1] not in ways.PLACED:
+                self.data.setdefault("tracks", {})["objects."+name+old[len("objects."+key):]] = deepcopy(track)
+        before = len(self.changed)
+        for k, node in parts.items():
+            new = name+k[len(key):]
+            if not (part := self.spot(new)): continue
+            self.placed("objects."+new, node, times, [part]*len(times), parts.get(k.rpartition(".")[0]))
+            if own[node].startswith("objects.") and not self.quick: self.shaped(own[node], node, own, "objects."+new)
+        del self.changed[before:]; self.changed.append(f"{name} is a copy of {key}")
 
     # ---- what is new
     def free(self, name, taken, other="thing", node=None):

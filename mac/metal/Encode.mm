@@ -257,7 +257,7 @@ NSString *encode(AVAssetWriter *writer, const char *const *paths, int count, int
 }
 } // namespace
 
-int writeMovie(const char *, char *, size_t, NSString *(^)(AVAssetWriter *));
+int writeMovie(const char *, char *, size_t, NSString *(^)(AVAssetWriter *), dispatch_time_t = 0);
 
 static int frames(const char *output, const char *const *paths, int count, int fps,
                   int width, int height, char *error, size_t capacity, RenderFrame render, bool hdr, bool hevc = false) {
