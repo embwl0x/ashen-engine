@@ -14,7 +14,7 @@ from .sculpt import Figure
 LIBRARY = Path(__file__).resolve().parents[2] / ".build/ashen.dylib"
 PTR = ct.c_void_p
 # What Linux compiles the first time it is needed: the sources, then the headers they use.
-NATIVE = {"cloth": (("mac/metal/Cloth.cpp", "mac/metal/Fall.mm"), ("mac/metal/Fall.h", "linux/native/simd/simd.h")),
+NATIVE = {"cloth": (("mac/metal/Cloth.cpp", "mac/metal/Fall.mm"), ("mac/metal/Contact.h", "mac/metal/Fall.h", "linux/native/simd/simd.h", "linux/native/dispatch/dispatch.h")),
           "sculpting": (("mac/metal/Clay.cpp", "linux/native/bend.cpp"), ("linux/native/simd/simd.h", "linux/native/dispatch/dispatch.h"))}
 
 
@@ -24,7 +24,14 @@ class _Step(ct.Structure):
                                    "give", "face", "body_from", "body_to")] + \
                [("wind", ct.c_float*3)] + \
                [(k, ct.c_float) for k in ("gust", "time", "seconds", "weight", "lift", "damping", "grip", "floor")] + \
-               [("steps", ct.c_int)]
+               [("steps", ct.c_int), ("touch", PTR)]
+
+
+class _Touch(ct.Structure):
+    _fields_ = [(k, ct.c_size_t) for k in ("skin_points", "skin_faces")] + \
+               [(k, PTR) for k in ("skin_from", "skin_to", "skin", "flat")] + \
+               [(k, ct.c_float) for k in ("apart", "away", "slide")] + \
+               [("every", ct.c_int), ("left", ct.c_uint32)]
 
 
 def _linux_build(name):
@@ -91,6 +98,16 @@ def _native():
     return call
 
 
+@cache
+def _touching():
+    """The same call, sharing its searches between the cores nobody has."""
+    if sys.platform != "linux": return _native()
+    from .threads import Library
+    call = Library(library()._name).ashen_cloth
+    call.argtypes, call.restype = [ct.POINTER(_Step)], None
+    return call
+
+
 def rows(value, wide, count, name, message):
     """A fresh array the native side can read `count` whole rows of. It keeps what it had when the caller changes theirs."""
     a = np.array(value, "f4")
@@ -107,10 +124,17 @@ class Cloth:
     the wind. weight is kilograms per particle. bodies passed to step() are
     tapered capsules: ax ay az radius bx by bz radius. Capsules correspond
     by row across steps. Append or remove rows at the end to vary the count.
+
+    apart keeps layers of a sheet with faces that many metres from each other,
+    so it folds and never passes through itself. Start it without crossings.
+    skin is the triangles of a closed body, counterclockwise from outside. Give
+    its points to step() as skin and the cloth stays away metres off it.
+    slide is the friction of both. snug shortens each link to that share of
+    its length, for elastic: see rib(). left counts what a step could not part.
     """
 
     def __init__(self, points, links, *, faces=None, freedom=None, give=0, weight=2e-4, lift=1.,
-                 damping=.6, grip=.3, gust=.35, floor=-1e9):
+                 damping=.6, grip=.3, gust=.35, floor=-1e9, snug=1., apart=0, skin=None, away=.003, slide=.3):
         self.p = np.array(points, "f4", order="C")
         self.v = np.zeros_like(self.p)
         if self.p.ndim != 2 or self.p.shape[1] != 3:
@@ -122,30 +146,59 @@ class Cloth:
         self.freedom = np.ones(len(self.p), "f4") if freedom is None else rows(freedom, 1, len(self.p), "cloth.freedom", f"Give one number for each of the {len(self.p)} particles").ravel()
         self.give = np.ascontiguousarray(np.broadcast_to(np.float32(give), len(self.links)))
         self.rest = np.linalg.norm(self.p[self.links[:, 0]]-self.p[self.links[:, 1]], axis=1).astype("f4")
+        if np.any(np.asarray(snug) != 1):
+            self.rest *= np.broadcast_to(np.float32(snug), len(self.links))
+        self.flat, self.apart, self.away, self.slide, self.left = self.p.copy(), apart, away, slide, 0
+        self.skin = np.zeros((0, 3), "u4") if skin is None else np.ascontiguousarray(skin, "u4").reshape(-1, 3)
+        self.body = None
+        if apart > 0 and not len(self.faces):
+            raise Problem("cloth.apart", "Only a sheet with faces can keep its layers apart")
+        if not all(np.isfinite(x) and x >= 0 for x in (apart, away, slide)):
+            raise Problem("cloth.apart", "apart, away and slide are numbers from 0 up")
+        if (apart > 0 or len(self.skin)) and not np.isfinite(self.p).all():
+            raise Problem("cloth.points", "Every particle needs a place")
         self.weight, self.lift, self.damping, self.grip, self.gust, self.floor = weight, lift, damping, grip, gust, floor
         self.pins, self.bodies = self.p.copy(), None
 
-    def step(self, time, seconds, *, pins=None, bodies=None, wind=(0, 0, 0), steps=24):
+    def step(self, time, seconds, *, pins=None, bodies=None, skin=None, wind=(0, 0, 0), steps=24):
         pins = self.pins if pins is None else rows(pins, 3, len(self.p), "cloth.pins", f"Give a pin of x, y, z for each of the {len(self.p)} particles")
         bodies = rows(() if bodies is None else bodies, 8, None, "cloth.bodies", "A capsule is eight numbers: ax, ay, az, radius, bx, by, bz, radius")
         before = bodies if self.bodies is None else self.bodies
         if len(before) < len(bodies):                              # they match by row, and one that joins has not moved
             before = np.concatenate((before, bodies[len(before):]))
         at = lambda a: a.ctypes.data
+        touch = None
+        if self.apart > 0 or len(self.skin):
+            if not seconds > 0:
+                raise Problem("cloth.seconds", "A step that keeps cloth apart takes longer than nothing")
+            count = int(self.skin.max())+1 if len(self.skin) else 0
+            if count and skin is None and self.body is None:
+                raise Problem("cloth.skin", "Give the points of the skin to every step")
+            body = np.zeros((0, 3), "f4") if not count else self.body if skin is None else rows(skin, 3, None, "cloth.skin", "Give x, y, z for each point of the skin")
+            if len(body) < count:
+                raise Problem("cloth.skin", f"The skin has {len(body)} points, and its triangles name number {count-1}. They count from 0")
+            if self.body is not None and len(self.body) != len(body):
+                raise Problem("cloth.skin", f"The skin had {len(self.body)} points in the step before and has {len(body)} now")
+            if not np.isfinite(body).all():
+                raise Problem("cloth.skin", "Every point of the skin needs a place")
+            was = body if self.body is None else self.body
+            touch = _Touch(len(body), len(self.skin), at(was), at(body), at(self.skin), at(self.flat), self.apart, self.away, self.slide, 4, 0)
         s = _Step(len(self.p), len(self.links), len(self.faces), len(bodies), at(self.p), at(self.v),
                   at(self.freedom), at(self.pins), at(pins), at(self.links), at(self.rest), at(self.give),
                   at(self.faces), at(before), at(bodies), (ct.c_float*3)(*wind), self.gust, time, seconds,
-                  self.weight, self.lift, self.damping, self.grip, self.floor, steps)
-        _native()(ct.byref(s))
+                  self.weight, self.lift, self.damping, self.grip, self.floor, steps, None if touch is None else ct.addressof(touch))
+        (_native() if touch is None else _touching())(ct.byref(s))
+        if touch is not None:
+            self.body, self.left = body, touch.left
         self.pins, self.bodies = pins, bodies
         if not np.isfinite(self.p).all():
             raise ValueError("The cloth came apart. Use more steps or a gentler wind")
         return self.p
 
-    def record(self, seconds, *, wind=(0, 0, 0), pins=None, bodies=None, rate=60, steps=24, settle=1.):
+    def record(self, seconds, *, wind=(0, 0, 0), pins=None, bodies=None, skin=None, rate=60, steps=24, settle=1.):
         """Run the whole motion once and return a function of time.
 
-        wind, pins and bodies are values or functions of time. The cloth first
+        wind, pins, bodies and skin are values or functions of time. The cloth first
         moves for `settle` seconds under the opening conditions. The recording
         uses evenly spaced intervals at least as frequent as `rate`, including
         the exact end time. Poses outside the recording hold the nearest end.
@@ -164,7 +217,7 @@ class Cloth:
         for i in range(-first, intervals+1):
             hz = playback if i > 0 else rate
             t = seconds if i == intervals else max(i, 0)/hz
-            p = self.step(i/hz, 1/hz, pins=at(pins, t), bodies=at(bodies, t), wind=at(wind, t), steps=steps)
+            p = self.step(i/hz, 1/hz, pins=at(pins, t), bodies=at(bodies, t), skin=at(skin, t), wind=at(wind, t), steps=steps)
             if i >= -1:
                 frames[i+1] = p
         frames[-1] = frames[-2]  # Hold the last pose for the final cubic segment.
@@ -201,6 +254,14 @@ def weave(points, quads, *, stretch=1e-8, shear=3e-7, bend=9e-6):
     give = np.repeat((stretch, shear, bend), (len(edges), len(diagonal), len(far)))
     order = np.random.default_rng(0).permutation(len(links))
     return links[order], give[order]
+
+
+def rib(links, give, band, *, snug=.9, stretch=2e-5):
+    """Elastic for a hem or a cuff. band says of each particle whether it belongs. Returns give and snug for Cloth.
+
+    Links inside the band pull together to the share snug of their length and stretch further than the cloth around them."""
+    inside = np.asarray(band, bool)[np.asarray(links)].all(1)
+    return np.where(inside, stretch, give), np.where(inside, snug, 1.)
 
 
 def sheet(width, height, columns, rows):
