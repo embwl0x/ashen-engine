@@ -670,7 +670,7 @@ kernel void coreSettle(texture2d_array<float,access::read> from [[texture(0)]], 
     spread /= mass;
     for (uint k=0;k<4;++k) bright[k] = brightness(now[k].rgb);
     // The smoother it is, the less of its shine it shares, and the less its face may turn.
-    const float coarse = glint.w/max(tint.w,1e-3f), wide = mix(.7f,40.f,smoothstep(.08f,.5f,coarse)), strict = clamp(24.f/(coarse*coarse*coarse*coarse+1e-4f),64.f,4000.f);
+    const float coarse = glint.w/max(tint.w,1e-3f), wide = mix(.7f,40.f,smoothstep(.08f,.5f,coarse)), strict = clamp(12.f/(coarse*coarse*coarse*coarse+1e-4f),64.f,4000.f);
     float4 sum[4] = {float4(0.f),float4(0.f),float4(0.f),float4(0.f)}, all = 0.f;
     const float tap[3] = {1.f,.6666667f,.1666667f};
     for (int y=-2;y<=2;++y) for (int x=-2;x<=2;++x) {
