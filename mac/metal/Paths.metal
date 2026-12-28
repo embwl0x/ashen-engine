@@ -20,22 +20,24 @@ struct CoreSurfaceResult {
     uint4 what [[color(2)]];     // colour, roughness, the four shares below, thickness and kind
     uint2 face [[color(3)]];     // the way its triangle faces
 };
-inline CoreSurfaceResult laidOut(float3 own, float3 p, float3 n, float3 face, float3 base, float rough, float4 shares, float wall, bool flesh) {
+inline CoreSurfaceResult laidOut(float3 own, float3 p, float3 n, float3 face, float3 round, float3 base, float rough, float4 shares, float wall, bool flesh) {
     if (!(dot(face,face)>0.f)) face = n;
     face = normalize(face);
     if (dot(face,n)<0.f) face = -face;
     if (dot(face,n)<.25f) face = n;
+    round = normalize(round);
+    if (dot(round,face)<.25f) round = face;
     base = saturate(base);
     return {float4(own,1.f),uint4(as_type<uint3>(p),faceBits(n)),
             uint4(pack_float_to_unorm2x16(sqrt(base.rg)),pack_float_to_unorm2x16(float2(sqrt(base.b),rough)),pack_float_to_unorm4x8(shares),
-                  as_type<uint>(half2(half(wall),flesh ? 2.h : 1.h))),uint2(faceBits(face),0u)};
+                  as_type<uint>(half2(half(wall),flesh ? 2.h : 1.h))),uint2(faceBits(face),faceBits(round))};
 }
 #endif
 
 #if ASHEN_KERNEL
 // A surface where a path stops. `clear` is the share that is glass, `wall` how thick that is or 0 for solid, `coat` how much
 // a coat mirrors, `thin` the share of light that comes out on the other side.
-struct Stop { float3 base, n, face, own; float rough, metal, clear, coat, thin, wall; bool flesh; };
+struct Stop { float3 base, n, face, round, own; float rough, metal, clear, coat, thin, wall; bool flesh; };
 
 // Pairs of numbers that fill a square evenly however many are taken, in another order for every pixel and every choice.
 struct Dice { uint seed, index, turn; };
@@ -81,7 +83,8 @@ inline float shaded(float c, float a) { return .5f*sqrt(1.f+a*a*(1.f/max(c*c,1e-
 struct Sent { float3 body, face; float chance; };
 inline Sent sends(Sends s, float3 n, float3 v, float3 l, float mirrors) {
     const float nl = dot(n,l), nv = max(dot(n,v),1e-4f), side = nl>0.f ? 1.f-s.thin : s.thin;
-    Sent out = {s.body*(side*abs(nl)),float3(0.f),(1.f-mirrors)*side*abs(nl)/M_PI_F};
+    // What comes through a leaf is warmer.
+    Sent out = {(nl>0.f ? s.body : min(s.body*float3(1.28f,1.06f,.61f),1.f))*(side*abs(nl)),float3(0.f),(1.f-mirrors)*side*abs(nl)/M_PI_F};
     if (s.wide>0.f && nl>0.f && mirrors>0.f) {
         const float3 h = normalize(v+l);
         const float nh = saturate(dot(n,h)), a2 = s.wide*s.wide, d = nh*nh*(a2-1.f)+1.f, lobe = a2/(d*d);
@@ -127,19 +130,18 @@ inline float opens(const device CoreObject &o, CoreMet hit, float cone) {
     return 0.f;
 }
 
-// What a path meets first.
-WHOLE inline CoreMet meets(float3 from, float3 dir, float near, float cone, CoreWorld world, const device CoreObject *mesh, float die) {
+// What a path meets first. Whatever throws no shadow shows in mirrors, and light that has rested on a surface passes it.
+WHOLE inline CoreMet meets(float3 from, float3 dir, float cone, CoreWorld world, const device CoreObject *mesh, float die, bool rested) {
     ray r;
-    r.origin = from; r.direction = dir; r.min_distance = near; r.max_distance = 20000.f;
+    r.origin = from; r.direction = dir; r.min_distance = 0.f; r.max_distance = 20000.f;
     CoreMet hit = coreMeet(r,world);
-#if ASHEN_AMONG || ASHEN_FOLIAGE
     for (int k=0;k<24 && hit.type!=intersection_type::none;++k) {
-        const float open = opens(mesh[hit.geometry_id],hit,cone*hit.distance);
+        const device CoreObject &o = mesh[hit.geometry_id];
+        const float open = rested && o.albedo.w<0.f && !(o.turn[1].w>0.f) ? 1.f : opens(o,hit,cone*hit.distance);
         if (open<=0.f || fract(die+.618034f*float(k))>=open) break;
         r.min_distance = hit.distance+max(.00002f,hit.distance*1e-6f);
         hit = coreMeet(r,world);
     }
-#endif
     return hit;
 }
 
@@ -188,7 +190,7 @@ WHOLE inline Stop stopAt(const device CoreObject &o, CoreMet met, float3 dir, fl
     const float3 finish = coreFinish(o,s.corner.x), a = corePoint(o,s.corner.x), optics = coreOptics(o.albedo.w);
     const bool plain = finish.z>=0.f && o.finish.z>-1.f;
     Stop at;
-    at.base = s.albedo; at.n = s.normal;
+    at.base = s.albedo; at.n = at.round = s.normal;
     at.face = normalize(cross(corePoint(o,s.corner.y)-a,corePoint(o,s.corner.z)-a));
     if (!(dot(at.face,at.face)>.5f)) at.face = s.normal;
     if (dot(at.face,s.normal)<0.f) at.face = -at.face;
@@ -264,6 +266,20 @@ inline float lampMet(CoreLamp l, float3 from, float3 dir) {
     return along>r && off<r*r ? along : -1.f;
 }
 
+// Triangles stand in for round things. Light leaves and reaches the round surface that their corners tell of, or every
+// triangle would show where a shadow begins.
+inline float3 rounded(const device CoreObject &o, uint triangle, float2 uv, float3 p, float side) {
+    const uint3 i = triangle*3u+uint3(0u,1u,2u);
+    const float w[3] = {1.f-uv.x-uv.y,uv.x,uv.y};
+    float3 out = 0.f;
+    for (int k=0;k<3;++k) {
+        const uint at = o.corners ? o.corners[i[k]] : i[k];
+        const float3 n = side*coreNormal(o,at);
+        out -= w[k]*min(0.f,dot(p-corePoint(o,at),n))*n;
+    }
+    return p+out;
+}
+
 // One pass over the picture: a path for every pixel. The sums hold light that a body scatters, light that its face mirrors,
 // the colours those two were multiplied with, what the surface is like and what shines by itself.
 kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d<uint,access::read> where [[texture(1)]],
@@ -290,7 +306,7 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
         const float2 rg = unpack_unorm2x16_to_float(q.x), br = unpack_unorm2x16_to_float(q.y);
         float3 p = as_type<float3>(w.xyz);
         Stop s;
-        s.base = float3(rg*rg,br.x*br.x); s.rough = br.y; s.n = bitsFace(w.w); s.face = bitsFace(facing.read(pixel).x); s.own = 0.f;
+        s.base = float3(rg*rg,br.x*br.x); s.rough = br.y; s.n = bitsFace(w.w); s.face = bitsFace(facing.read(pixel).x); s.round = bitsFace(facing.read(pixel).y); s.own = 0.f;
         s.metal = shares.x; s.clear = shares.y; s.coat = shares.z; s.thin = shares.w; s.wall = last.x; s.flesh = last.y>1.5f;
         Dice dice = {dealt(pixel.x+dealt(pixel.y+0x4d2bu)),pass.x,0u};
         float3 way = p-view.eyeAndPlane.xyz;
@@ -300,6 +316,8 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
         float spread = fine, cone = fine*far, run = 0.f, total = 0.f, chance = 0.f, into = -1.f;
         // `body` and `face` are what the two ways light left the first rough surface still bring. Before there is one, all is in `face`.
         float3 body = 0.f, face = shown.a;
+        CoreMet at = {};
+        at.type = intersection_type::none;
         bool rested = false, asked = false, mirrors = true, bent = false, turned = false;
         const int lamps = int(view.room.x), glows = int(view.room.z);
         const bool wood = fract(view.room.z)>.25f;             // many lamps stand in a tree
@@ -345,6 +363,16 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
                 p += (dot(l,s.face)>0.f ? 1.f : -1.f)*step*s.face;
             } else {
                 if (behind) { s.face = -s.face; s.n = -s.n; }
+                // From here on it is the round surface that light leaves.
+                if (!turned) {
+                    ray probe;
+                    probe.origin = p+20.f*step*s.face; probe.direction = -s.face; probe.min_distance = 0.f; probe.max_distance = 40.f*step;
+                    const CoreMet hit = coreMeet(probe,world);
+                    if (hit.type!=intersection_type::none) at = hit;
+                }
+                float3 lifted = p;
+                if (at.type!=intersection_type::none) lifted = rounded(mesh[at.geometry_id],at.primitive_id,at.triangle_barycentric_coord,p,dot(s.round,s.face)<0.f ? -1.f : 1.f);
+                s.face = dot(s.round,s.face)<0.f ? -s.round : s.round;
                 s.n = faced(s.n,v);
                 const float nv = max(dot(s.n,v),1e-3f);
                 Sends to;
@@ -361,7 +389,7 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
                 if (often>0.f && often<1.f) often = clamp(often,.1f,.9f);
                 const float2 which = rolled(dice);
                 bool polished = false;
-                float3 m = s.n, from = p;
+                float3 m = s.n, from = lifted;
                 if (to.wide==0.f || (s.flesh && !rested)) {
                     // A sharp mirror over a body, or skin: one of the two at a time.
                     polished = which.x<often;
@@ -381,7 +409,10 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
                         if (r>.0004f && hit.type!=intersection_type::none) {
                             const device CoreObject &o = mesh[hit.geometry_id];
                             const CoreHit there = coreHit(o,hit.primitive_id,hit.triangle_barycentric_coord);
-                            if (o.albedo.w>=0.f && dot(there.normal,s.n)>.2f) { from = probe.origin-s.n*hit.distance; m = there.normal; s.face = m; }
+                            if (o.albedo.w>=0.f && dot(there.normal,s.n)>.2f) {
+                                m = s.face = there.normal;
+                                from = rounded(o,hit.primitive_id,hit.triangle_barycentric_coord,probe.origin-s.n*hit.distance,1.f);
+                            }
                         }
                         face *= share; body *= share;
                     }
@@ -518,8 +549,9 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
                 }
             }
             way = l;
-            const CoreMet met = meets(p,way,0.f,spread,world,mesh,pick.y);
+            const CoreMet met = meets(p,way,spread,world,mesh,pick.y,rested);
             const bool found = met.type!=intersection_type::none;
+            at = met;
             const float along = found ? met.distance : 20000.f;
             // Lamps are no part of what rays meet.
             if (turned && !wood) for (int i=view.lamp.w>0.f ? -1 : 0;i<lamps;++i) {
@@ -569,6 +601,12 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
     const float a = brightness(soft), b = brightness(shine);
     const float4 adds[6] = {float4(soft,a*a),float4(shine,b*b),float4(tint,seen),float4(glint,coarse),like,float4(lights,shown.a)};
     for (uint k=0;k<6;++k) sums.write(begins ? adds[k] : sums.read(pixel,k)+adds[k],pixel,k);
+}
+
+// Someone between two steps of a walk, for the tree of rays.
+kernel void coreStride(const device packed_float3 *steps [[buffer(0)]], constant packed_float3 &between [[buffer(1)]],
+                       device packed_float3 *out [[buffer(2)]], uint i [[thread_position_in_grid]]) {
+    out[i] = mix(float3(steps[i+uint(between.x)]),float3(steps[i+uint(between.y)]),between.z);
 }
 
 // What noise is left is taken out of the light alone. The colours come back afterwards, so no texture is lost. First each

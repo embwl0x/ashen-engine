@@ -3866,7 +3866,11 @@ struct Matter {
     float depth;
 };
 
+#if defined(__METAL_VERSION__) && ASHEN_KERNEL
+inline float2 slope(float) { return 0.f; }             // a kernel has no neighbours to compare with
+#else
 inline float2 slope(float h) { return float2(dfdx(h),dfdy(h)); }
+#endif
 
 // Three corners of the containing triangle. Squared weights must sum to one,
 // otherwise the stains vanish halfway between two pieces.
@@ -4963,7 +4967,8 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         const float3 looks = living(in,n,v,ground,base,float3(0.f),0.f,view,sceneAS,mesh,shadow);
         roughness = length(looks); n = looks/roughness; flesh = ASHEN_LIFE == 1;
 #else
-        if (figure) { base = figureSurface(base,in.finish,n,v,v,0.f,float3(0.f),float3(0.f),0.f).base; flesh = in.finish.z > -2.5f; }
+        if (figure) { base = figureSurface(base,in.finish,n,v,v,0.f,float3(0.f),float3(0.f),0.f).base; flesh = in.finish.z > -2.5f;       // a figure says what it is, not how rough: skin, hair, an eye or cloth
+                      roughness = flesh ? .48f : in.finish.z > -3.5f ? .6f : in.finish.z > -4.5f ? .08f : .85f; }
         if (in.reflection > 0.f && coreWater(roughness)) {
             roughness = 0.f;
             if (pool && !ASHEN_CITY) {
@@ -4985,7 +4990,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #elif ASHEN_MATTER
         thin = ROW(in.recipe-32,7).z;
 #endif
-        return laidOut(emission*base+aglow,ground,n,flat_,base,roughness,float4(metalness,transmission,in.reflection,thin),optics.z,flesh);
+        return laidOut(emission*base+aglow,ground,n,flat_,in.normal,base,roughness,float4(metalness,transmission,in.reflection,thin),optics.z,flesh);
     }
 #endif
     CoreEmitter emitter = coreEmitter(p,view);

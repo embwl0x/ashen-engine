@@ -81,6 +81,8 @@ struct Object {
 };
 static_assert(sizeof(Object) == 240);
 constexpr NSUInteger recordFloats = 36;
+// Someone in a crowd whose steps are all in one mesh, one after another.
+inline bool walks(const Object &o) { return o.finish[2] == -21.f && o.finish[0] < 0; }
 constexpr NSUInteger rowBytes = 3 * sizeof(float);
 constexpr NSUInteger bindBytes = 32, boneBytes = 72 * sizeof(float), joinBytes = 160; // CoreBind, CoreBone and CoreJoin in Core.metal
 
@@ -338,7 +340,8 @@ struct CoreRenderer {
     id<MTLComputePipelineState> memory, reaching, spreading, stranding;
     Texture reach, reached, strands, level, direct;
     std::map<int, id<MTLComputePipelineState>> walk;   // what carries light along paths, and what it goes by
-    id<MTLComputePipelineState> settle;
+    id<MTLComputePipelineState> settle, strider;
+    std::vector<std::unique_ptr<Mesh>> strides;        // who walks, as he stands now
     Texture facts[3], sums, even[4];
     bool recipes = false;
     bool daylight = false;
@@ -1514,6 +1517,40 @@ struct CoreRenderer {
         [e endEncoding];
     }
 
+    // For light along paths whoever walks stands in the tree of rays just as he is drawn, between two of his steps.
+    template <class Absent> void stride(Command cmd, std::vector<Mesh *> &order, const Absent &absent) {
+        for (auto &one : strides) recycle(one->memory);
+        strides.clear();
+        id<MTLComputeCommandEncoder> e = nil;
+        for (NSUInteger i = 0; i < order.size(); ++i) {
+            if (absent(i) || !walks(pose[i])) continue;
+            Mesh *all = order[i];
+            auto one = std::make_unique<Mesh>();
+            const auto index = reinterpret_cast<const uint32_t *>(static_cast<const char *>(all->memory.data.contents) + all->cornerOffset);
+            const NSUInteger points = *std::max_element(index, index + all->corners) + 1;
+            one->memory = reserve(points*rowBytes);
+            one->memory.lastUse = serial;
+            one->rest = all;
+            one->count = points;
+            one->corners = all->corners;
+            one->cornerOffset = all->cornerOffset;
+            one->name = ++names;
+            if (!e) {
+                if (!strider) strider = kernel(@"coreStride");
+                e = [cmd computeCommandEncoder];
+                check(e, "Could not encode steps");
+                [e setComputePipelineState:strider];
+            }
+            [e setBuffer:all->memory.data offset:0 atIndex:0];
+            [e setBytes:pose[i].albedo length:3*sizeof(float) atIndex:1];
+            [e setBuffer:one->memory.data offset:0 atIndex:2];
+            [e dispatchThreads:MTLSizeMake(points, 1, 1) threadsPerThreadgroup:MTLSizeMake(strider.maxTotalThreadsPerThreadgroup, 1, 1)];
+            order[i] = one.get();
+            strides.push_back(std::move(one));
+        }
+        [e endEncoding];
+    }
+
     // What rays can meet. It stands until some of that has moved.
     // `shades` leaves out what throws no shadow, for when nothing but shadows is asked of it.
     void buildWorld(Command cmd, Mesh *const *order, const uint8_t *casts, NSUInteger count, bool shades) {
@@ -1526,7 +1563,7 @@ struct CoreRenderer {
             std::memcpy(key, name, sizeof(key));
             now.insert(now.end(), key, key + 2);
             now.insert(now.end(), pose[i].place, pose[i].place + 12);
-            if (daylight) now.insert(now.end(),pose[i].albedo,pose[i].albedo+4);
+            if (daylight || (flags & Paths && walks(pose[i]))) now.insert(now.end(),pose[i].albedo,pose[i].albedo+4);
             // A prefix tree can stay while a different slice of leaves catches the light.
             if (daylight && pose[i].finish[2]==-22.f) {
                 now.push_back(pose[i].finish[1]);
@@ -1554,8 +1591,10 @@ struct CoreRenderer {
         copies = flags & Paths ? again > 8 * width * height : !(flags & Trace) && (daylight || repeats >= 128 || again > (metal || coated ? 4 : 1) * width * height);
         for (const auto &one : meshes)                 // only what rays can meet now keeps a tree
             if (!copies || !met.count(one.first)) one.second->tree = nil;
-        if (copies) listWorld(cmd, order, count, absent, refit);
-        else { trees = nil; recycle(world); joinWorld(cmd, order, count, absent); }
+        std::vector<Mesh *> stand(order, order+count);
+        if (flags & Paths) stride(cmd, stand, absent);
+        if (copies) listWorld(cmd, stand.data(), count, absent, refit);
+        else { trees = nil; recycle(world); joinWorld(cmd, stand.data(), count, absent); }
         ++builds;
     }
 
@@ -1627,6 +1666,7 @@ struct CoreRenderer {
                 o.glows = 0; o.upto = 0;
                 o.name = names[i % count];
                 std::memset(o.spare, 0, sizeof(o.spare));
+                if (flags & Paths && walks(o) && casts[i % count] & Casts) o.albedo[3] = 0;      // rays know every step here
             }
             if (!same) changed.store(true, std::memory_order_relaxed);
         });
