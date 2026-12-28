@@ -496,7 +496,7 @@ class Out:
         if len(stage.cuts) < 2: stage.cuts = []
         self.lights(shot, top, clip, None, f); clip.tracks and stage.clips.append(clip); self.fit and self.fit(stage)
         self.say("A Python shot goes one way: what is changed elsewhere does not come back into the program.")
-        if shot.source is not None: self.say("What the shot says in the language of the chip about its sky, about how things move and about the finished picture stays here. What it says about surfaces comes along as it is at the start.")
+        if shot.source is not None: self.say("What the shot says in the language of the chip about its sky, how things move, the light on them and the finished picture stays here. Only what its MATERIAL paints comes along, as it is at the start.")
 
     def lights(self, shot, top, clip, now, f):
         """The lamps and the sun, each shining as it does here, and the sky all round. A Python shot has no `now`, so what it draws says it."""
