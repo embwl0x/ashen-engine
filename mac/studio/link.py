@@ -125,7 +125,7 @@ def shifted(stage, things):
             look = stage.looks[k]
             if "color" in q: look.color = (*map(float, q["color"][:3]), look.color[3]); new(k, "color", None, look.color)
             for w in ("rough", "metal"):
-                if w in q: setattr(look, w, float(np.ravel(q[w])[0]))
+                if w in q: v = float(np.ravel(q[w])[0]); new(k, w, None, v); setattr(look, w, v)
             continue
         i = of.get(name)
         if i is None: continue
@@ -137,7 +137,7 @@ def shifted(stage, things):
             new(i, w, getattr(n, w), v, {"turn": "turn", "size": "times"}.get(w, np.add)); setattr(n, w, tuple(v))
         if n.eye and "fov" in q: v = float(np.ravel(q["fov"])[0]); new(i, "fov", None, v); n.eye = {**n.eye, "fov": v}
         if n.lamp and "power" in q: v = float(np.ravel(q["power"])[0]); new(i, "power", None, v, "times"); n.lamp = {**n.lamp, "power": v}
-        if n.lamp and "hue" in q: n.lamp = {**n.lamp, "color": tuple(map(float, q["hue"][:3]))}
+        if n.lamp and "hue" in q: new(i, "hue", None, q["hue"][:3]); n.lamp = {**n.lamp, "color": tuple(map(float, q["hue"][:3]))}
     return stage
 
 

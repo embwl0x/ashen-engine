@@ -57,6 +57,11 @@ def along(w, v, old, new):
     return [a*(c/(b or 1)) if w in ("size", "power") else a+c-b for a, b, c in zip(v, old, new)]
 
 
+def begun(w, old, now, new):
+    """What a track has to begin with to be `new` where it is `now`. The way back of the one above."""
+    return [(a or 1)*c/b if b else c for a, b, c in zip(old, now, new)] if w in ("size", "power") else along(w, old, now, new)
+
+
 def alive(a):
     try: return ue.SystemLibrary.is_valid(a)
     except TypeError: return False                              # what was thrown away for good can no longer be asked
@@ -221,8 +226,8 @@ def surface(m):
 
 def shape(a):
     if isinstance(a, ue.StaticMeshActor):
-        c = a.get_component_by_class(ue.StaticMeshComponent); m = c.get_editor_property("static_mesh")
-        if m: return m, tuple(c.get_materials())
+        many = a.get_component_by_class(ue.InstancedStaticMeshComponent); c = many or a.static_mesh_component; m = c.get_editor_property("static_mesh")
+        if m: return (m, tuple(c.get_materials()), *([many.get_instance_count()] if many else []))
     if isinstance(a, ue.SpotLight):
         c = lamp(a); return c.get_editor_property("inner_cone_angle"), c.get_editor_property("outer_cone_angle")
     return ()
@@ -266,6 +271,16 @@ def copies(doc, data, row):
     for (x, y, z), (a, b, c, w), (i, j, k) in zip(at or [(0, 0, 0)]*many, way or [(0, 0, 0, 1)]*many, wide or [(1, 1, 1)]*many):
         T = ue.Transform(); T.translation = ue.Vector(100*x, 100*z, 100*y); T.rotation = ue.Quat(-a, -c, -b, w); T.scale3d = ue.Vector(i, k, j); out.append(T)
     return out
+
+
+def spread(doc, data, row, c):
+    """The way back: where every copy stands."""
+    T = [c.get_instance_transform(i, False) for i in range(c.get_instance_count())]; told = {}
+    for k, kind, v in (("TRANSLATION", "VEC3", [(q.x/100, q.z/100, q.y/100) for t in T for q in (t.translation,)]), ("ROTATION", "VEC4", [(-q.x, -q.z, -q.y, q.w) for t in T for q in (t.rotation,)]), ("SCALE", "VEC3", [(q.x, q.z, q.y) for t in T for q in (t.scale3d,)])):
+        data.extend(b"\0"*(-len(data) % 4)); raw = struct.pack(f"<{len(v)*len(v[0])}f", *(x for q in v for x in q)) if v else b""; told[k] = len(doc["accessors"])
+        doc["accessors"].append(dict(bufferView=len(doc["bufferViews"]), componentType=5126, count=len(v), type=kind)); doc["bufferViews"].append(dict(buffer=0, byteOffset=len(data), byteLength=len(raw))); data.extend(raw)
+    doc["buffers"][0]["byteLength"] = len(data); row.setdefault("extensions", {})[COPIES] = dict(attributes=told)
+    if COPIES not in doc.setdefault("extensionsUsed", []): doc["extensionsUsed"].append(COPIES)
 
 
 def light(row): return row.get("extensions", {}).get(LIGHT, {}).get("light")
@@ -416,6 +431,7 @@ class World:
                 if not isinstance(a, ue.StaticMeshActor): continue
                 if a in self.first and form == self.first[a][1] and (not form or self.original[form[0]] == self.surfaces[form[0]]): continue
                 for k in ("mesh", "skin", "weights"): row.pop(k, None)
+                row.get("extensions", {}).pop(COPIES, None)
                 if not form: continue
                 mesh, slots = form[:2]
                 if mesh not in meshes: meshes[mesh] = append(doc, data, file, mesh)["meshes"][0]
@@ -424,6 +440,7 @@ class World:
                     if m and m not in colors:
                         colors[m] = len(doc["materials"]); append(doc, data, file, m)
                     if m: p["material"] = colors[m]
+                if len(form) > 2: spread(doc, data, row, a.get_component_by_class(ue.InstancedStaticMeshComponent))
                 row["mesh"] = len(doc["meshes"]); doc["meshes"].append(new)
         for row in nodes: row["children"] or row.pop("children")
         new = self.link.own/"world.new"; write(new, doc, data); new.replace(self.link.own/f"world-{self.link.last+1}.glb"); self.link.last += 1
@@ -505,7 +522,7 @@ class Link:
         for key, q in h.values().items():
             new = {w: [self.n+1, v] for w, v in q.items() if apart(v, h.was[key][w])}
             for w, e in new.items():                              # Ashen counts what is on a track from where that begins
-                if (key, w) in h.begin: e[1] = h.moved[key, w] = along(w, h.begin[key, w], h.animated[key, w], e[1])
+                if (key, w) in h.begin: e[1] = h.moved[key, w] = begun(w, h.begin[key, w], h.animated[key, w], e[1])
             if new: h.was[key] = q; self.edits.setdefault(key, {}).update(new); self.due = True
         if self.dirty and (off or now-self.dirty > .8):
             self.dirty = now+5; h.whole(); self.world, self.made = self.last, self.n+1; self.dirty = 0.; self.due = True
@@ -517,7 +534,7 @@ class Link:
                 key = called.get(name); b = next((b for b, q in h.keys.items() if q == key), None)
                 if b and alive(a) and (own := self.edits.get(name, {}).keys() & set(TRS.values())):
                     b.set_actor_transform(a.get_actor_transform(), False, True); now = where(b, h.up[b]); self.edits[name].update({w: [self.edits[name][w][0], now[w]] for w in own}); place(b, h.base[key], h.up[b])
-            mine = {a: old.names.get(a) for a in old.members if a not in old.nodes} if old else {a: n for a, n in self.old.items() if n in called}
+            mine = {a: old.names.get(a) for a in old.members if a not in old.nodes} if old else {a: n for a, n in self.old.items() if called.get(n) in h.base}
             clear(self.actors, [*(old.owned if old else ()), *mine]); self.old = {}      # what somebody made is in the new world
         except Exception:
             clear(self.actors, h.owned); raise
@@ -539,17 +556,19 @@ class Link:
             if self.made > seen or self.on and (self.asked[1] > seen or self.dirty or self.wrong): return
             self.load(q["world"], q.get("names", {}).get(SIDE, {}))
         h = self.here
-        placed = sorted(((k, a) for a, k in h.keys.items() if a in h.members and a in h.nodes), key=lambda q: depth(q[1]))     # what hangs on something else now stays where Ashen says, so its new parent goes first
-        for key, a in (*placed, *h.paints.items()):
-            if key not in h.base: continue
-            told = {**q.get("things", {}).get(key, {}), **{w: v for w, (_, v) in self.edits.get(key, {}).items()}}; now = h.where(a) if a in h.up else painted(a)
-            for w in h.base[key]:
-                if (key, w) not in h.begin: told.setdefault(w, h.base[key][w]); continue
-                if w in told: h.moved[key, w] = told[w]
-                else: h.moved.pop((key, w), None)
-                told[w] = h.shifted(key, w)
-            new = {w: v for w, v in told.items() if w in now and apart(v, now[w], 6e-3 if w in ("hue", "color") else 1e-5)}
-            if new: h.change(key, a, new)
+        for _ in range(8):                                        # what hangs on something else now stays where Ashen says, so go round until nothing moves any more
+            again = False; placed = sorted(((k, a) for a, k in h.keys.items() if a in h.members and a in h.nodes), key=lambda q: depth(q[1]))
+            for key, a in (*placed, *h.paints.items()):
+                if key not in h.base: continue
+                told = {**q.get("things", {}).get(key, {}), **{w: v for w, (_, v) in self.edits.get(key, {}).items()}}; now = h.where(a) if a in h.up else painted(a)
+                for w in h.base[key]:
+                    if (key, w) not in h.begin: told.setdefault(w, h.base[key][w]); continue
+                    if w in told: h.moved[key, w] = told[w]
+                    else: h.moved.pop((key, w), None)
+                    told[w] = h.shifted(key, w)
+                new = {w: v for w, v in told.items() if w in now and apart(v, now[w], 6e-3 if w in ("hue", "color") else 1e-5)}
+                if new: h.change(key, a, new); again = True
+            if not again: break
         if "look" in q and q["look"] != self.drawn:
             self.look = ue.RenderingLibrary.import_file_as_texture2d(self.level, str(self.theirs/"look.png")); self.drawn = q["look"]
         self.mark = mark
@@ -583,10 +602,14 @@ class Link:
         """Say goodbye, and take Ashen's things along. What somebody made here stays."""
         if self.handle is not None: ue.unregister_slate_post_tick_callback(self.handle); self.handle = None
         if self.on:
+            here = self.editor.get_editor_world() == self.level
             try:
-                if here := self.editor.get_editor_world() == self.level: self.gather(True)
-            finally: self.speak(True); self.on = 0
-            if here and not last: clear(self.actors, self.here.owned)
+                if here: self.gather(True)
+            finally:
+                self.on = 0
+                try: self.speak(True)
+                finally:
+                    if here and not last: clear(self.actors, self.here.owned)
 
 
 _active = None
@@ -597,7 +620,7 @@ def link(folder):
     was = _active
     if was: was.leave()
     _active = Link(folder)
-    if was and was.here and was.own == _active.own: _active.old = {a: n for a, n in was.here.names.items() if alive(a)}
+    if was and was.here and was.own == _active.own: _active.old = {a: n for a, n in was.here.names.items() if alive(a) and a in was.here.members}
     _active.tick(); _active.handle = ue.register_slate_post_tick_callback(_active.beat)
     return _active
 

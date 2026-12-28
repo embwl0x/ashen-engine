@@ -187,16 +187,18 @@ public sealed class Ashen : MonoBehaviour
                 } finally { fresh?.Clear(); }
             }
             var things = now.At("things");
-            // What hangs on something else now stays where Ashen says, so its new parent goes first.
-            foreach (var (key, row) in world.known.OrderBy(p => p.Value.Depth).ToArray()) {
+            // What hangs on something else now stays where Ashen says, so go round until nothing moves any more.
+            var order = world.known.OrderBy(p => p.Value.Depth).ToArray(); bool again = true;
+            for (int round = 0; again && round < 8; round++) { again = false; foreach (var (key, row) in order) {
                 if (row.first == null || !row.Alive(world.root)) continue;
                 var told = things.At(key); var stands = row.Where();
                 foreach (var (field, first) in row.first) {
                     if (edits.ContainsKey((key, field)) || row.Playing(field)) continue;
                     float[] value = told.ContainsKey(field) ? told.Floats(field) : first;
-                    if (Apart(value, stands[field], field is "color" or "hue" ? .006f : .0001f)) row.Set(field, value);
+                    if (!stands.TryGetValue(field, out var here) || !Apart(value, here, field is "color" or "hue" ? .006f : .0001f)) continue;
+                    row.Set(field, value); again = true;
                 }
-            }
+            } }
             if (now.TryGetValue("look", out var look) && drawn != Convert.ToDouble(look)) {
                 var png = File.ReadAllBytes(Path.Combine(theirs, "look.png"));
                 if (!host.Look) host.Look = new Texture2D(2, 2) { hideFlags = HideFlags.DontSave };
@@ -253,7 +255,7 @@ public sealed class Ashen : MonoBehaviour
         string color, metal, rough;
         public float strength = 1;
 
-        public Row(Transform t) { node = t; camera = t.GetComponent<Camera>(); lamp = t.GetComponent<Light>(); }
+        public Row(Transform t) { node = t; camera = t.GetComponent<Camera>(); lamp = t.GetComponent<Light>(); if (camera || lamp) looking.GetValue(t, _ => looking); }
         public Row(Material m)
         {
             paint = m;
@@ -264,8 +266,9 @@ public sealed class Ashen : MonoBehaviour
         public bool Alive(Transform root) => paint || node && node.IsChildOf(root);
         public bool Playing(string field) => moves.Contains(field);
         public int Depth { get { int n = 0; for (var t = node; t; t = t.parent) n++; return n; } }
-        // Seen from a camera or a lamp, too, all is as in the file.
-        static Quaternion Facing(Transform t) => t && (t.GetComponent<Camera>() || t.GetComponent<Light>()) ? Back : Quaternion.identity;
+        // Seen from a camera or a lamp, too, all is as in the file, also when somebody took its component away.
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Transform, object> looking = new();
+        static Quaternion Facing(Transform t) => t && (looking.TryGetValue(t, out _) || t.GetComponent<Camera>() || t.GetComponent<Light>()) ? Back : Quaternion.identity;
         public void Remember(bool brought)
         {
             if (brought && node) parent = node.parent;
@@ -287,7 +290,7 @@ public sealed class Ashen : MonoBehaviour
             var p = other ? frame.InverseTransformPoint(node.position) : node.localPosition;
             var r = other ? Quaternion.Inverse(frame.rotation) * node.rotation : node.localRotation;
             var from = Quaternion.Inverse(Facing(frame ? frame : node.parent));
-            var v = Place(from * p, from * (camera || lamp ? r * Back : r));
+            var v = Place(from * p, from * r * Facing(node));
             if (camera) v["fov"] = new[] { camera.fieldOfView * Mathf.Deg2Rad };
             else if (lamp) { v["power"] = new[] { Glow(lamp.intensity) * Mathf.PI }; v["hue"] = RGB(lamp.color.linear); }
             else { var s = other ? (frame.worldToLocalMatrix * node.localToWorldMatrix).lossyScale : node.localScale; v["size"] = new[] { s.x, s.y, s.z }; }
@@ -324,7 +327,7 @@ public sealed class Ashen : MonoBehaviour
         public void Rotate(Quaternion r)
         {
             r = Facing(parent ? parent : node.parent) * r;
-            if (camera || lamp) r *= Back;
+            r *= Facing(node);
             if (parent && parent != node.parent) node.rotation = parent.rotation * r; else node.localRotation = r;
         }
     }

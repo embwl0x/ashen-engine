@@ -345,8 +345,10 @@ class Back:
         for q in self.stage.looks:
             was = self.said["looks"].get(re.sub(r"(\.\d{3})+$", "", q.name)); m = (was or {}).get("of")
             if m not in self.data["materials"] or m in done or not (other := [k for k in alike(was, worn(q)) if k != "clear" or not silent]) or "pictures" in other: continue      # what got pictures there is a model by now
-            own, new = self.data["materials"][m], self.material(q); done.add(m); fields = {"color": "color", "rough": "roughness", "metal": "metallic", "glow": "emission", "clear": "transmission"}; other = [k for k in other if not moment(m, fields[k], new.get(fields[k], 0))]
+            own, new = self.data["materials"][m], self.material(q); done.add(m); fields = {"color": "color", "rough": "roughness", "metal": "metallic", "glow": "emission", "clear": "transmission"}; other = [k for k in other if self.quick or not moment(m, fields[k], new.get(fields[k], 0))]
             for k in other:
+                track = self.data.get("tracks", {}).get(f"materials.{m}.{fields[k]}")
+                if self.quick and track and k in ("rough", "metal"): own[fields[k]] = new.get(fields[k], 0); by = own[fields[k]]-track[0][1]; track[:] = [[t, round(float(np.clip(v+by, 0, 1)), 4)] for t, v in track]; continue      # somebody said where it begins now
                 if k == "color" and was["clear"] and q.clear: new["color"] = hexed(np.array(q.color[:3]))
                 own[fields[k]] = new.get(fields[k], 0)
                 if k == "rough": own.pop("reflection", None)
