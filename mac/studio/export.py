@@ -276,7 +276,7 @@ def instants(c):
 class Out:
     """A stage being filled, and what could not come along."""
 
-    def __init__(self, want, move=None): self.stage, self.asked, self.want, self.move, self.left, self.whole, self.things = Stage(), want, want or WANT, move, [], 0, {}
+    def __init__(self, want, move=None, fit=None): self.fit = fit; self.stage, self.asked, self.want, self.move, self.left, self.whole, self.things = Stage(), want, want or WANT, move, [], 0, {}
 
     def say(self, text):
         if text not in self.left: self.left.append(text)
@@ -472,7 +472,7 @@ class Out:
             fov = np.radians([get(p).get("fov", 45) for p in now]); node = cameras[word] = stage.add(word, top, move=tuple(move[0]), turn=tuple(turn[0]), eye={"fov": float(fov[0]), "aspect": view}); self.things[node] = word if word == "camera" else "views."+word; track(clip, node, f, stage.nodes[node], move, turn)
             if np.ptp(fov) > 1e-4: clip.tracks.append((node, "fov", f, fov.astype("f4")))
         stage.cuts = [(0., cameras["camera"]), *((c["at"], cameras[c["view"]]) for c in data["cuts"])] if data.get("cuts") else []
-        self.lights(shot, top, clip, now, f); self.tinted(data, clip, now, f); clip.tracks and stage.clips.append(clip); home.mark(self, top, shot)
+        self.lights(shot, top, clip, now, f); self.tinted(data, clip, now, f); clip.tracks and stage.clips.append(clip); self.fit and self.fit(stage); home.mark(self, top, shot)
 
     def lights(self, shot, top, clip, now, f):
         """The lamps and the sun, each shining as it does here, and the sky all round."""
@@ -714,7 +714,7 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
     from .cloth import LIBRARY
     from .models import stamp
     from .place import AWAY
-    begun = perf_counter(); format = format.lower().lstrip("."); end = "."+format; out = Out(FULL if full else triangles, move); name, given = what, what; source = str(Path(what).expanduser().resolve()) if isinstance(what, str) and what.endswith(".json") else what
+    begun = perf_counter(); format = format.lower().lstrip("."); end = "."+format; out = Out(FULL if full else triangles, move, usd.fitted if format == "usdz" else None); name, given = what, what; source = str(Path(what).expanduser().resolve()) if isinstance(what, str) and what.endswith(".json") else what
 
     def ask(**q):
         if way == "mcp": return {"tool": "ashen_export", "arguments": {"name": given, **q}}

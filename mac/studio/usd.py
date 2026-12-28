@@ -11,9 +11,11 @@ import zipfile
 
 import numpy as np
 
+from .crew import each
 from .glb import eight, packed, packs, srgb
 from .lighter import Sheet
 
+SPECK = .002                                             # the size of what is not there yet. Other programs cannot place what has none
 BEAT = 24                                                # moments to a second, which is what a program takes that does not ask
 KIND = {"bool": 1, "int": 3, "half": 7, "float": 8, "double": 9, "string": 10, "token": 11, "asset": 12, "matrix4d": 15, "quatf": 17, "vec2f": 20, "vec3f": 24, "vec3h": 25, "vec4f": 28, "tokenlist": 32, "pathlist": 34, "tokens": 41, "specifier": 42, "variability": 44, "samples": 46, "doubles": 48}
 FORM = {"int": "<i4", "half": "<f2", "float": "<f4", "double": "<f8", "matrix4d": "<f8", "quatf": "<f4", "vec2f": "<f4", "vec3f": "<f4", "vec3h": "<f2", "vec4f": "<f4"}
@@ -117,8 +119,9 @@ class Layer:
 def plain(name): name = re.sub(r"[^A-Za-z0-9_]", "_", name) or "_"; return "_"+name if name[0].isdigit() else name
 
 
-def stained(q, look):
+def stained(both):
     """Colours at the points as a picture. The pictures it has already stay where they are."""
+    q, look = both
     sheet = Sheet(q.p, q.f, 1024); ink, = sheet.spread(np.arange(len(sheet.dot)), (q.ink if q.ink.shape[1] == 4 else np.c_[q.ink, np.ones(len(q.ink), q.ink.dtype)])[sheet.source]); src = sheet.source; ink = np.c_[srgb(ink[:, :3]*look.color[:3]), ink[:, 3]*look.color[3]]; more = q.uv is not None and any(a is not None for a in (look.finish, look.normal, look.shade, look.shine))
     return replace(q, p=q.p[src], n=q.n[src], f=sheet.f, uv=q.uv[src] if more else sheet.uv, dye=sheet.uv if more else None, ink=None, bones=None if q.bones is None else q.bones[src], weights=None if q.weights is None else q.weights[src]), replace(look, base=sheet.filled(eight(ink)), color=(1., 1., 1., 1.), ways=((10497, 10497, 0, 0), *look.ways[1:]))
 
@@ -136,6 +139,22 @@ def played(stage, clip):
     return [t for t in clip.tracks if t[1] in ("move", "turn", "size", "fov", "power") and t[0] in seen]
 
 
+def fitted(stage):
+    """A stage with what a .usdz cannot say put in the words it has: colors at points as pictures, clear things as thin ones, and names
+    that differ in more than their capitals."""
+    painted = [(some, k) for _, some, _ in stage.meshes for k, q in enumerate(some) if q.ink is not None and stage.looks[q.look].base is None]; once = {id(some[k]): (some[k], stage.looks[some[k].look]) for some, k in painted}
+    done = {}
+    for k, (q, look) in zip(once, each(stained, once.values())): done[k] = len(stage.looks), q; stage.looks.append(look)
+    for some, k in painted: look, q = done[id(some[k])]; some[k] = replace(q, look=look)
+    used = {q.look for _, some, _ in stage.meshes for q in some}; taken = set()
+    for k, q in enumerate(stage.looks):
+        if q.clear: q.color, q.clear, q.veil = (*q.color[:3], q.color[3]*(1-.85*q.clear)), 0., q.veil or 2
+        if k not in used: continue
+        base = name = plain(q.name); n = 2
+        while name.lower() in taken: name = f"{base}_{n}"; n += 1
+        q.name = name; taken.add(name.lower())
+
+
 def write(stage, path, clip=None, say=lambda text: None):
     """The stage in one file, playing one clip. Says how many bytes it took."""
     taken = set()
@@ -147,7 +166,7 @@ def write(stage, path, clip=None, say=lambda text: None):
     names = [free(plain(n.name)) for n in stage.nodes]
     N = len(stage.nodes); above = [n.up for n in stage.nodes]; under = [[] for _ in range(N)]
     for i, u in enumerate(above): u >= 0 and under[u].append(i)
-    skinned = bool(stage.skins); top = Prim(names[0], "SkelRoot" if skinned else "Xform"); looks = Prim("Looks", "Scope", top); files, pictures, done = [], {}, packs(stage.looks); tracks = {}; times = np.zeros(1)
+    skinned = bool(stage.skins); top = Prim(names[0], "SkelRoot" if skinned else "Xform"); looks = Prim("Looks", "Scope", top); files, pictures = [], {}; tracks = {}; times = np.zeros(1)
     for node, what, t, v in played(stage, clip) if clip else ():
         tracks[node, what] = t, v; times = np.union1d(times, np.asarray(t, float))
     beats = np.asarray(times, float)*BEAT
@@ -159,14 +178,14 @@ def write(stage, path, clip=None, say=lambda text: None):
         t, v = tracks[node, what]
         if what == "turn": v = v*np.cumprod(np.r_[1, np.where((v[1:]*v[:-1]).sum(1) < 0, -1, 1)])[:, None]      # the short way round
         out = np.stack([np.interp(times, t, v[:, k]) for k in range(v.shape[1])], 1)
-        if what == "size": out = np.where(np.abs(out) < 1e-4, 1e-4, out)            # what has no size at all, other programs cannot place
+        if what == "size": out = np.where(np.abs(out) < SPECK, SPECK, out)            # what has no size at all, other programs cannot place
         return out/np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9) if what == "turn" else out
 
     def picture(a, exact):
         if id(a) not in pictures: data, kind = done.get((id(a), exact)) or packed(a, exact); file = f"textures/{len(files)}.{'jpg' if kind == 'jpeg' else 'png'}"; files.append((file, data)); pictures[id(a)] = file, a
         return pictures[id(a)][0]
 
-    made, inked = {}, {}
+    fitted(stage); made, done = {}, packs(stage.looks)
 
     def material(k, q, dyed):
         """What UsdPreviewSurface can say of a material."""
@@ -195,7 +214,6 @@ def write(stage, path, clip=None, say=lambda text: None):
             elif clear: shown("opacity", "float", np.repeat(eight(q.base[..., 3:]/255*color[3]), 3, 2), "r", (1, 1, 1, 1))      # an iPhone reads it from the colours only as it is, and beside a colour that is lit
             else: s.set("inputs:opacity", "float", float(color[3]))
             if q.veil == 1: s.set("inputs:opacityThreshold", "float", q.cutoff)
-        elif q.clear: s.set("inputs:opacity", "float", 1-.85*q.clear)
         if q.finish is not None: f = shown("roughness", "float", q.finish, "g", (1, q.rough, q.metal, 1)); f.set("outputs:b", "float"); s.set("inputs:metallic", "float", to=f.path+".outputs:b")
         else: s.set("inputs:roughness", "float", q.rough).set("inputs:metallic", "float", q.metal)
         if q.shade is not None: shown("occlusion", "float", q.shade, "r", (1, 1, 1, 1))
@@ -221,8 +239,7 @@ def write(stage, path, clip=None, say=lambda text: None):
 
     def mesh(up, name, q, skin=None, whose=None):
         look = stage.looks[q.look]; k = q.look
-        if q.ink is not None and look.base is None: k = "ink", id(q); q, look = inked.get(k) or inked.setdefault(k, stained(q, look))
-        elif q.ink is not None: say("Colors at the points of a surface that also has a picture stay out of a .usdz. A .glb has them.")
+        if q.ink is not None: say("Colors at the points of a surface that also has a picture stay out of a .usdz. A .glb has them.")
         m = Prim(name, "Mesh", up, ("MaterialBindingAPI", *(("SkelBindingAPI",) if skin else ()))); m.has = shape(q, skin and skin[1])
         if whose: m.has = {**m.has, "userProperties:ashen_part": ("string", whose, {})}
         if skin: m.to["skel:skeleton"] = skin[0]
@@ -265,7 +282,7 @@ def write(stage, path, clip=None, say=lambda text: None):
             for c, up in enumerate([p] if n.copies is None else [Prim(free(f"{names[i]}_copy"), "Xform", p).set("xformOp:translate", "float3", np.asarray(a, "f4")).set("xformOp:orient", "quatf", np.asarray(b, "f4")).set("xformOp:scale", "float3", np.asarray(s, "f4")).set("xformOpOrder", "token[]", ["xformOp:translate", "xformOp:orient", "xformOp:scale"], uniform=True) for a, b, s in zip(*n.copies)]):
                 for k, q in enumerate(stage.meshes[n.mesh][1]): mesh(up, free(f"{names[i]}_mesh{k or ''}"), q)
     if skinned:
-        own = matrices(*(np.array([getattr(n, w) for n in stage.nodes], float) for w in ("move", "turn", "size"))); world = own.copy(); ready = set(); bodies = Prim("Bodies", "Scope", top)
+        move, turn, size = (np.array([getattr(n, w) for n in stage.nodes], float) for w in ("move", "turn", "size")); own = matrices(move, turn, np.where(np.abs(size) < SPECK, SPECK, size)); world = own.copy(); ready = set(); bodies = Prim("Bodies", "Scope", top)
         def stands(i):
             if i not in ready: world[i] = stands(above[i]) @ own[i] if above[i] >= 0 else own[i]; ready.add(i)
             return world[i]

@@ -60,13 +60,13 @@ def values(data, t=0.):
 
 
 # ---- what a thing is like ----------------------------------------------------------------------------------
-def measure(stage, node, own, clips=()):
+def measure(stage, node, own, clips=(), skip=()):
     """What stays the same of a shape at its first moment however a program cuts its corners: its surface, and where that lies and
     how wide. Programs keep what hangs on bones in poses and places of their own, so that counts as it shows, wherever it lies."""
     area, first, second, looks = 0., np.zeros(3), 0., set()
     for i in stage.under(node):
         n = stage.nodes[i]
-        if i != node and i in own or n.mesh is None: continue
+        if i != node and i in own or n.mesh is None or i in skip: continue
         M = np.eye(4) if n.skin is not None else stage.seen(i, 0, clips, node)[0]; C = [np.eye(4)]
         if n.copies is not None: C = np.tile(np.eye(4), (len(n.copies[0]), 1, 1)); C[:, :3, :3] = Rotation.from_quat(n.copies[1]).as_matrix()*n.copies[2][:, None]; C[:, :3, 3] = n.copies[0]
         if n.skin is not None: joints, binds = stage.skins[n.skin]; bent = np.stack([stage.seen(j, 0, clips, node)[0] @ b for j, b in zip(joints, binds)])
@@ -133,7 +133,7 @@ class Back:
     """A stage beside the scene it came from, or beside an empty one."""
 
     def __init__(self, stage, name, quick=False):
-        self.quick = quick; self.eyes_of = {}; self.stage, self.name, self.changed, self.notes, self.models, self.fresh = stage, name, [], list(getattr(stage, "notes", ())), {}, []; self.top, said = root(stage); self.foreign = said is None; long = max((c.seconds for c in stage.clips), default=0.)
+        self.quick = quick; self.eyes_of = {}; self.whole = set(); self.stage, self.name, self.changed, self.notes, self.models, self.fresh = stage, name, [], list(getattr(stage, "notes", ())), {}, []; self.top, said = root(stage); self.foreign = said is None; long = max((c.seconds for c in stage.clips), default=0.)
         self.said = said or {"scene": {"version": "1", "duration": round(float(min(max(long, 1), 60)), 3) if long > .05 else 4, "camera": {"eye": [0, -5, 1.6], "target": [0, 0, 1], "fov": 40}, "materials": {"own": {"color": "#b0aca4", "roughness": .7}}, "objects": {}}, "sent": {}, "looks": {}, "lamps": {}, "inner": []}
         self.data = deepcopy(self.said["scene"]); self.clips = self.played(); self.top = -1 if self.top is None else self.top
 
@@ -178,8 +178,12 @@ class Back:
         from .scene import Shot, pose
         stage, times = self.stage, self.moments(); found = {}; originals = {v["node"]: k for k, v in self.said["sent"].items()}
         for i, n in enumerate(stage.nodes):
-            path = (n.more or {}).get(WORD); path = path if path in self.said["sent"] else originals.get(n.name)
-            if path and i != self.top: found.setdefault(path, []).append(i)
+            path = (n.more or {}).get(WORD)
+            if path in self.said["sent"] and i != self.top: found.setdefault(path, []).append(i)
+        marked = set(found)
+        for i, n in enumerate(stage.nodes):                    # a program that drops our mark mostly keeps the name
+            path = originals.get(n.name)
+            if path and path not in marked and i != self.top: found.setdefault(path, []).append(i)
         whose, twins = {}, []
         for path, nodes in found.items():
             nodes.sort(key=lambda i: (stage.nodes[i].name != self.said["sent"][path]["node"], i)); whose[path] = nodes[0]; twins += [(path, i) for i in nodes[1:]]
@@ -224,8 +228,10 @@ class Back:
         n = self.stage.nodes[i]
         if n.name in inner or re.sub(r"\.\d{3}$", "", n.name) in inner: return False
         if self.foreign: return True
+        if "ashen_part" in (n.more or {}): return False
         k = i                                                # a part of something of ours that another program cut in more nodes is not new
         while (k := self.stage.nodes[k].up) >= 0 and k != self.top:
+            if k in self.whole: return bool(n.lamp)
             if k in own: return (n.mesh is not None or bool(n.lamp)) and not self.meshed(n, inner)
         return True
 
@@ -247,8 +253,11 @@ class Back:
         """A thing whose surface is another one now comes back as a model in its place."""
         was, key = self.said["sent"][path], path.partition(".")[2]; shape, looks = measure(self.stage, i, own, self.clips); base = lambda n: re.sub(r"\.\d{3}$", "", n); item = self.spot(key)
         if was["shape"][0] <= 0: return
-        size = max(was["shape"][0], 1e-12); wide = np.sqrt(size); off = np.abs(np.subtract(shape, was["shape"]))/[size, *[size*wide]*3, size*wide*wide]
-        other = {base(n) for n in looks}-{base(n) for n in was["looks"]}; same = off.max() < (4e-3 if any(self.stage.nodes[k].skin is not None for k in self.stage.under(i)) else 2e-4)
+        def fits(shape): size = max(was["shape"][0], 1e-12); wide = np.sqrt(size); return (np.abs(np.subtract(shape, was["shape"]))/[size, *[size*wide]*3, size*wide*wide]).max() < (4e-3 if bent else 2e-4)
+        under = self.stage.under(i); bent = any(self.stage.nodes[k].skin is not None for k in under); inner = set(self.said["inner"]); same = fits(shape); guests = {k for k in under if k != i and k not in own and self.stage.nodes[k].mesh is not None and not self.meshed(self.stage.nodes[k], inner)}
+        if not same and guests and fits((alone := measure(self.stage, i, own, self.clips, guests))[0]): same, looks = True, alone[1]      # it is as it was, and something new hangs on it
+        else: self.whole.add(i)
+        other = {base(n) for n in looks}-{base(n) for n in was["looks"]}
         if item is None or same and not other and not (sent := [n for n in looks if self.recolored(n) and base(n) not in self.data["materials"]]): return
         if same and other and len(looks) == 1:
             look = next(q for q in self.stage.looks if q.name == looks[0]); name = base(look.name)

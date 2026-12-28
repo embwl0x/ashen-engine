@@ -1379,7 +1379,7 @@ class Build:
         todo, seen = [self.root], 0
         while todo:                                                      # first find what only serves as a mould for copies
             prim = todo.pop(); seen += 1
-            if prim.type == "Xform" and len(self.said(prim).get("ashen", "")) > 200 and not self.home:      # a scene of Ashen keeps its own axes, whichever way up the file is
+            if prim.type in ("Xform", "SkelRoot") and len(self.said(prim).get("ashen", "")) > 200 and not self.home:      # a scene of Ashen keeps its own axes, whichever way up the file is
                 self.home = True; self.stage.nodes[self.top].turn = tuple(quaternions(self.U)); self.U, self.swap = np.eye(3), [0, 1, 2]
             if prim.type == "PointInstancer": self.skip.update(prim.to("prototypes"))
             if seen > 500_000: raise Broken("The file holds more things than Ashen can take")
@@ -1409,7 +1409,7 @@ class Build:
         if prim.path != "/":
             ctx = self.inherited(prim, ctx)
             if prim.meta("clips"): self.note("Animation kept in other files as value clips stays out.")
-            if prim.type == "Xform" and self.said(prim): self.node(prim)
+            if prim.type in ("Xform", "SkelRoot") and self.said(prim): self.node(prim)
             self.thing(prim, ctx)
             if prim.type == "PointInstancer": return
         for kid in self.standing(prim):
@@ -2228,7 +2228,7 @@ class Build:
         self.stage.skins.append((nodes, binds))
         k = self.stage.add(prim.name, skel["base"], mesh=mesh, skin=len(self.stage.skins)-1)
         whose = {**self.said(prim.up), **self.said(prim)}.get("ashen_part")
-        if whose: self.parts.append((k, whose))
+        if whose: self.parts.append((k, whose)); self.stage.nodes[k].more = {"ashen_part": whose}
         if names: self.shape_keys(k, self.find(animation) if animation else None, targets, keys, len(names))
         return True
 
