@@ -81,7 +81,7 @@ ACTIONS = {
               {"picture":{"type":"string","description":"Path of a PNG, JPEG or WebP, on the command line also of a folder of them, or the name of a figure or place already brought in."},
                "model":{"type":"string","description":"Path of a .glb, .gltf, .fbx, .obj, .stl or .ply file, or the name of a model already brought in."},
                "set":{"type":"object","description":"For a picture: parts to correct, such as {\"right_arm\": [[x,y],[x,y],[x,y]]} in pixels, null removes a part. For a folder of pictures: the side each one shows, in degrees, such as {\"back.jpg\": 180}, null leaves one out, and in \"worn\" the things it carries, such as {\"worn\": [{\"name\": \"pouch\", \"deep\": 3, \"faces\": 90, \"seen\": {\"right-90.jpg\": [[x,y],[x,y],[x,y],[x,y]]}}]}, the corners of each face in pixels. For a model: {\"turn\": [90,0,0]}, {\"materials\": {\"Body\": {\"base\": \"skin.png\", \"roughness\": 0.4}}} or {\"keep_origin\": true}."},
-               "kind":{**choice("person","animal","thing","place"),"description":"What a picture shows, when Ashen takes it for something else. person makes a figure of a folder whose file names say no sides."}, "height":{**number(.01,100),"description":"How tall it is, in metres."},
+               "kind":{**choice("person","animal","thing","place","model","scene"),"description":"What a picture shows, when Ashen takes it for something else. person makes a figure of a folder whose file names say no sides. scene takes a file with a whole world as a scene of its own, with its things, lights, cameras and motion, and model takes it as one thing."}, "height":{**number(.01,100),"description":"How tall it is, in metres."},
                "near":{"anyOf":[{"type":"string"},array(number(-1e5,1e5),3,4)],"description":"A closer look. At a place, with a fine ruler: one of its things by name, or [x, y, width] in pixels of the picture. At a figure from several pictures, laid over them: a part of the body such as face or left hand, a picture by name, or both, such as \"front-0 face\", or everything for each part of the body beside each picture that shows it, the least alike first."}}),
     "sculpt": ("Sculpt anything, from a shoe to a dragon to a person. Pass a name, then follow `do` and `next` until ready is true. Every answer has the same fields.",
                {"sculpture":{"type":"string","description":"A name for it, such as dragon. The same name takes it further."},
@@ -90,7 +90,8 @@ ACTIONS = {
                 "move":{**OBJECT["do"],"description":"See it do a move, such as walk or wave. `can` in the answer lists what it can do."}}),
     "export": ("Take a sculpture, a figure from pictures, a model or a scene out of Ashen as a file other programs open, with its colors, bones and moves. .glb for Blender, game engines and the web, .usdz for iPhone and Quick Look. Answers with the file and what could not come along.",
                {"name":{"anyOf":[{"type":"string"},{"type":"object"}],"description":"The name of a sculpture, figure, model or built-in scene, a saved scene revision, or a scene object."},
-                "format":{**choice("glb","usdz"),"default":"glb"},
+                "format":{"type":"string","pattern":r"^\.?[A-Za-z0-9_]{1,12}$","default":"glb","description":"glb, usdz, or any other kind of file. For one Ashen does not know yet the answer says how to teach it."},
+                "sound":{"type":"string","description":"The sound that goes along with a scene: a take that has it, on the command line also a movie or a sound file."},
                 "triangles":{"type":"integer","minimum":500,"maximum":20000000,"description":"About how many triangles it may have. Without it, a sculpture gets 100,000, and as many again for hair."},
                 "full":{"type":"boolean","description":"Every triangle and every hair strand. For a person that is about 400 MB and two minutes."},
                 "move":{"type":"string","description":"The clip a .usdz plays, such as wave. Default walk. A .glb holds all of them."},
@@ -395,8 +396,10 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
                     raise Problem("picture", f"This folder holds a film with Python in it that has {live.NEW} since it came here or changed. Read the Python first, then draw the film with ./run.sh agent film {shlex.quote(what)}") from None
         if not what: raise Problem("picture", "Pass a picture, a model file such as robot.glb, or the name of one that is here")
         from . import models
-        if (kind := re.search(r"\.(usd[acz]?|blend|dae|abc|3ds|3mf|step|stp|max|m[ab]|c4d)$", what, re.I)):
-            raise Problem("model", f"Ashen reads {', '.join(models.KINDS[:-1])} and {models.KINDS[-1]} models. Open this {kind[0].lower()} file where it was made, or in Blender, export it as .glb with its pictures and bring that")
+        if not backend and what not in models.names() and Path(what).suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp") and Path(what).expanduser().is_file():
+            from . import connect
+            with redirect_stdout(sys.stderr): came = connect.bring(what, params.get("kind"), params.get("set"), params.get("height"), way)
+            if came: return came
         if "model" in params or what.lower().endswith(models.KINDS) or what in models.names():
             if params.get("kind"): raise Problem("kind", "Only pictures need a kind")
             return models.advance(what, params.get("set"), params.get("height"), way)
@@ -883,8 +886,9 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         parser.add_argument("--start", help="sculpt: person, man, blank or a finished sculpture to copy, such as mei or traveler")
         parser.add_argument("--near", help="film: look closer at a shot or a second. sculpt: at a part, face, or [x, y, z, width] in centimetres, or words for the list of words again. bring: at a thing in a place, or [x, y, width] in pixels, or at a part of a figure laid over its pictures, such as face or 'front-0 left hand'")
         parser.add_argument("--move", help="sculpt: see it move, such as walk, or a JSON list of moves with from and to in seconds. export: the clip a .usdz plays")
-        parser.add_argument("--kind", choices=["person","animal","thing","place","sculpture","figure","model","scene"], help="bring: what the picture shows. export: which one, when two things share a name")
-        parser.add_argument("--format", choices=["glb","usdz"], help="export: .glb for Blender, game engines and the web, .usdz for iPhone and Quick Look")
+        parser.add_argument("--kind", choices=["person","animal","thing","place","sculpture","figure","model","scene"], help="bring: what the picture shows, or scene for a file with a whole world. export: which one, when two things share a name")
+        parser.add_argument("--format", help="export: glb for Blender, game engines and the web, usdz for iPhone and Quick Look, or any other kind, which Ashen can be taught")
+        parser.add_argument("--sound", help="export: a take, a movie or a sound file whose sound goes along with a scene")
         parser.add_argument("--triangles", type=int, help="export: about how many triangles it may have")
         parser.add_argument("--full", action="store_true", default=None, help="export: every triangle and every hair strand")
         parser.add_argument("--height", type=float, help="bring: how tall it stands, in metres")

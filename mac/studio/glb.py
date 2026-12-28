@@ -1,7 +1,7 @@
 """A stage is the one open description of a world: nodes, surfaces, materials, bones, lamps, cameras, sounds, the sky and how all
 of it moves, in metres and seconds, with y up and the front at +z. Whatever leaves Ashen or comes to it from another program goes
 through one. `write` puts a stage in a .glb file, by the rules of glTF 2.0. usd.py writes the same stage as .usdz."""
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from io import BytesIO
 import json
 import re
@@ -117,6 +117,53 @@ class Stage:
 
     def put(self, name, pieces, shapes=()): self.meshes.append((name, pieces, list(shapes))); return len(self.meshes)-1
 
+    def seen(self, node, times, clips=None, top=-1):
+        """How a node stands in the world, or in the frame of a node `top` above it, at some times: a matrix for each."""
+        from scipy.spatial.transform import Rotation
+        times = np.atleast_1d(np.asarray(times, float)); out = np.tile(np.eye(4), (len(times), 1, 1)); tracks = {(n, what): (t, v) for c in (self.clips if clips is None else clips) for n, what, t, v in c.tracks if what in ("move", "turn", "size")}
+        while node >= 0 and node != top:
+            n = self.nodes[node]; own = np.tile(np.eye(4), (len(times), 1, 1)); m, q, s = (sampled(*tracks[node, w], times) if (node, w) in tracks else np.tile(np.asarray(v, float), (len(times), 1)) for w, v in (("move", n.move), ("turn", n.turn), ("size", n.size)))
+            own[:, :3, :3] = Rotation.from_quat(q).as_matrix()*s[:, None]; own[:, :3, 3] = m; out = own @ out; node = n.up
+        return out
+
+    def under(self, node):
+        """A node and all that hangs from it, those above first."""
+        below = {}
+        for i, n in enumerate(self.nodes): below.setdefault(n.up, []).append(i)
+        out = [node]
+        for i in out: out += below.get(i, ())
+        return out
+
+    def only(self, nodes, name=None):
+        """Some nodes with all that hangs from them as a stage of their own, where each stands in the middle and upright. Bones that lie elsewhere come along."""
+        out, spot = Stage(), {}; out.sky = self.sky; keep = []
+        for top in nodes: keep += [i for i in self.under(top) if i not in keep]
+        for i in list(keep):
+            for j in self.skins[self.nodes[i].skin][0] if self.nodes[i].skin is not None else ():
+                while j >= 0 and j not in keep: keep.append(j); j = self.nodes[j].up
+        meshes, looks, skins, sounds = {}, {}, {}, {}
+        def look(k):
+            if k not in looks: looks[k] = len(out.looks); out.looks.append(self.looks[k])
+            return looks[k]
+        for i in sorted(keep, key=lambda i: self.deep(i)):
+            n = self.nodes[i]; middle = i in nodes and n.up not in spot; spot[i] = len(out.nodes)
+            if n.mesh is not None and n.mesh not in meshes: title, pieces, shapes = self.meshes[n.mesh]; meshes[n.mesh] = out.put(title, [replace(q, look=look(q.look)) for q in pieces], shapes)
+            if n.sound is not None and n.sound not in sounds: sounds[n.sound] = len(out.sounds); out.sounds.append(self.sounds[n.sound])
+            out.add(name if name and middle and len(nodes) == 1 else n.name, spot.get(n.up, -1), **({} if middle and len(nodes) == 1 else dict(move=n.move, turn=n.turn, size=n.size)), mesh=None if n.mesh is None else meshes[n.mesh], shapes=n.shapes, eye=n.eye, lamp=n.lamp, copies=n.copies, sound=None if n.sound is None else sounds[n.sound], more=n.more)
+        for i in spot:
+            if (k := self.nodes[i].skin) is not None:
+                if k not in skins: skins[k] = len(out.skins); out.skins.append(([spot[j] for j in self.skins[k][0]], self.skins[k][1]))
+                out.nodes[spot[i]].skin = skins[k]
+        for c in self.clips:
+            rows = [(spot[n], w, t, v) for n, w, t, v in c.tracks if w not in OF_LOOKS and n in spot and not (len(nodes) == 1 and n == nodes[0] and w in ("move", "turn", "size"))]+[(looks[n], w, t, v) for n, w, t, v in c.tracks if w in OF_LOOKS and n in looks]
+            if rows: out.clips.append(Clip(c.name, c.seconds, rows, c.loop, c.speed))
+        return out
+
+    def deep(self, i):
+        k = 0
+        while (i := self.nodes[i].up) >= 0: k += 1
+        return k
+
     def look(self, *a, **q): self.looks.append(Look(*a, **q)); return len(self.looks)-1
 
     @property
@@ -124,6 +171,13 @@ class Stage:
 
     @property
     def bones(self): return len({j for joints, _ in self.skins for j in joints})
+
+
+def sampled(t, v, times):
+    """A track at some times. Turns go the short way round."""
+    t, v = np.asarray(t, float), np.asarray(v, float); flat = v.reshape(len(v), -1)
+    if flat.shape[1] == 4 and len(flat) > 1: flat = flat*np.cumprod(np.r_[1, np.where((flat[1:]*flat[:-1]).sum(1) < 0, -1, 1)])[:, None]
+    out = np.stack([np.interp(times, t, flat[:, k]) for k in range(flat.shape[1])], 1); return out if flat.shape[1] != 4 else out/np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12)
 
 
 def srgb(v): v = np.clip(v, 0, 1); return np.where(v <= .0031308, 12.92*v, 1.055*np.maximum(v, 1e-9)**(1/2.4)-.055)
@@ -248,7 +302,7 @@ def write(stage, path, author="Ashen Engine", light=WATT):
         if n.mesh is not None: q["mesh"] = n.mesh
         if n.skin is not None: q["skin"] = n.skin
         if len(n.shapes): q["weights"] = plain(n.shapes)
-        if n.eye: q["camera"] = eyes[i] = len(cameras); cameras.append({"name": n.name, "type": "perspective", "perspective": {"yfov": n.eye["fov"], "aspectRatio": n.eye["aspect"], "znear": .05}})
+        if n.eye: q["camera"] = eyes[i] = len(cameras); cameras.append({"name": n.name, "type": "perspective", "perspective": {"yfov": n.eye["fov"], "aspectRatio": n.eye["aspect"], "znear": .05, "zfar": 10000.}})
         more = {}
         if n.lamp:
             v = n.lamp; more["KHR_lights_punctual"] = {"light": len(lamps)}; shines[i] = len(lamps); wide = np.radians(v.get("spread", 90)/2)
