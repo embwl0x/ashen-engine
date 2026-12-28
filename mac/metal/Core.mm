@@ -81,6 +81,8 @@ struct Object {
 };
 static_assert(sizeof(Object) == 240);
 constexpr NSUInteger recordFloats = 36;
+// What a surface says about itself before its light comes along paths, see laidOut.
+constexpr MTLPixelFormat factFormats[] = {MTLPixelFormatRGBA32Float, MTLPixelFormatRGBA16Unorm, MTLPixelFormatRGBA16Snorm, MTLPixelFormatRGBA16Float, MTLPixelFormatRGBA8Unorm};
 // Someone in a crowd whose steps are all in one mesh, one after another.
 inline bool walks(const Object &o) { return o.finish[2] == -21.f && o.finish[0] < 0; }
 constexpr NSUInteger rowBytes = 3 * sizeof(float);
@@ -342,7 +344,7 @@ struct CoreRenderer {
     std::map<int, id<MTLComputePipelineState>> walk;   // what carries light along paths, and what it goes by
     id<MTLComputePipelineState> settle, strider;
     std::vector<std::unique_ptr<Mesh>> strides;        // who walks, as he stands now
-    Texture facts[3], sums, even[2], filled;
+    Texture facts[5], sums, even[2], filled;
     bool recipes = false;
     bool daylight = false;
     unsigned builds = 0, tracedFrames = 0;
@@ -654,8 +656,8 @@ struct CoreRenderer {
             desc.colorAttachments[3].pixelFormat = MTLPixelFormatRGBA16Float;
             desc.colorAttachments[3].writeMask = !depthOnly && leads(kind) ? MTLColorWriteMaskAll : desc.colorAttachments[1].writeMask;
         }
-        if (flags & Paths && format == colorFormat) for (int i = 1; i < 4; ++i) {
-            desc.colorAttachments[i].pixelFormat = i < 3 ? MTLPixelFormatRGBA32Uint : MTLPixelFormatRG32Uint;
+        if (flags & Paths && format == colorFormat) for (int i = 1; i < 6; ++i) {
+            desc.colorAttachments[i].pixelFormat = factFormats[i-1];
             if (depthOnly || kind & (shining | smoky) || !fragment || [fragment isEqualToString:@"coreSky"])
                 desc.colorAttachments[i].writeMask = MTLColorWriteMaskNone;
         }
@@ -874,7 +876,7 @@ struct CoreRenderer {
             bounceTargets();
         }
         if (flags & Paths) {
-            for (int i = 0; i < 3; ++i) facts[i] = texture(i < 2 ? MTLPixelFormatRGBA32Uint : MTLPixelFormatRG32Uint, w, h);
+            for (int i = 0; i < 5; ++i) facts[i] = texture(factFormats[i], w, h);
             auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:w height:h mipmapped:NO];
             desc.textureType = MTLTextureType2DArray;
             desc.arrayLength = 8;
@@ -1872,7 +1874,7 @@ struct CoreRenderer {
                 way.storeAction = gi.storeAction;
             }
         }
-        if (flags & Paths && target != slopes) for (int i = 0; i < 3; ++i) {
+        if (flags & Paths && target != slopes) for (int i = 0; i < 5; ++i) {
             auto fact = pass.colorAttachments[i+1];
             fact.texture = facts[i];
             fact.loadAction = MTLLoadActionClear;
@@ -2019,9 +2021,9 @@ struct CoreRenderer {
         [e setBytes:pass length:sizeof(pass) atIndex:0];
         [e setBuffer:from offset:0 atIndex:1];
         [e setTexture:color atIndex:0];
-        for (int i = 0; i < 3; ++i) [e setTexture:facts[i] atIndex:i+1];
-        [e setTexture:sums atIndex:4];
-        if (recipes) [e setTexture:pieces atIndex:5], [e setTexture:curves atIndex:6];
+        for (int i = 0; i < 5; ++i) [e setTexture:facts[i] atIndex:i+1];
+        [e setTexture:sums atIndex:6];
+        if (recipes) [e setTexture:pieces atIndex:7], [e setTexture:curves atIndex:8];
         [e setAccelerationStructure:world.tree atBufferIndex:2];
         [e setBuffer:objects.data offset:0 atIndex:3];
         [e setBuffer:lights ?: objects.data offset:0 atIndex:5];

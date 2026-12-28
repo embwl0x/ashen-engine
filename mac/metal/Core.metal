@@ -4965,13 +4965,14 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
 #if ASHEN_PATHS && !ASHEN_HIDDEN && !ASHEN_SHINING && !ASHEN_SMOKE && ASHEN_LIFE != 3 && ASHEN_LIFE != 5
     // Its light comes along real paths, see Paths.metal. Here it only says what it is.
-    const float3 flat_ = cross(dfdx(ground),dfdy(ground));
+    float3 flat_ = cross(dfdx(ground),dfdy(ground));
+    if (dot(flat_,v) < 0.f) flat_ = -flat_;
     bool open = !unlit && !smoke;
 #if ASHEN_NATURE
     open = open && !natOcean;
 #endif
     if (open) {
-        float thin = 0.f, mirror = max(.04f,.46f*in.reflection);
+        float thin = 0.f, mirror = max(.04f,.2f*in.reflection);
         bool flesh = false;
 #if ASHEN_LIFE
         const float3 looks = living(in,n,v,ground,base,float3(0.f),0.f,view,sceneAS,mesh,shadow);
@@ -5554,7 +5555,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #if ASHEN_WORN
     if (covered == 0u) discard_fragment();
 #endif
-    return {float4(rgb,ASHEN_SMOKE ? puff : 1.f),uint4(0u),uint4(0u),uint2(0u)};
+    return {float4(rgb,ASHEN_SMOKE ? puff : 1.f),0.f,0.f,0.f,0.f,0.f};
 #elif ASHEN_PARTLY
     return {float4(rgb,1.f-saturate(mark)),covered};
 #else

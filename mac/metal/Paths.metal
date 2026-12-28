@@ -2,36 +2,35 @@
 // and coreWalk carries the light. At each stop it asks lamps, the sun and what glows, then goes on as the surface sends it,
 // and each way of meeting a light counts for the share of it that the other leaves. Nothing here fills a shadow.
 #if ASHEN_PATHS
-inline uint faceBits(float3 n) {
+// A direction in two numbers.
+inline float2 folded(float3 n) {
     n /= abs(n.x)+abs(n.y)+abs(n.z);
-    return pack_float_to_snorm2x16(n.z<0.f ? (1.f-abs(n.yx))*select(float2(-1.f),float2(1.f),n.xy>=0.f) : n.xy);
+    return n.z<0.f ? (1.f-abs(n.yx))*select(float2(-1.f),float2(1.f),n.xy>=0.f) : n.xy;
 }
-inline float3 bitsFace(uint bits) {
-    const float2 q = unpack_snorm2x16_to_float(bits);
+inline float3 unfolded(float2 q) {
     float3 n = float3(q,1.f-abs(q.x)-abs(q.y));
     if (n.z<0.f) n.xy = (1.f-abs(n.yx))*select(float2(-1.f),float2(1.f),n.xy>=0.f);
     return normalize(n);
 }
-// What is not to be lit here, such as fur, writes its finished colour and leaves the rest at zero.
+// What is not to be lit here, such as fur, writes its finished colour and leaves the rest at zero. All goes out as plain
+// numbers: Apple's compiler loses some of what is packed into bits here, others in each form of the surface shader.
 #if !ASHEN_HIDDEN
 struct CoreSurfaceResult {
     float4 own [[color(0)]];     // light of its own, and how much of the rest shows through smoke
-    uint4 where [[color(1)]];    // its place, and the way it faces
-    uint4 what [[color(2)]];     // colour, roughness, the four shares below, thickness and kind
-    uint2 face [[color(3)]];     // the way its triangle faces
+    float4 where [[color(1)]];   // its place, and 1 for a thing or 2 for flesh
+    float4 colour [[color(2)]];  // the root of it, and roughness
+    float4 ways [[color(3)]];    // the way it faces with its bumps, and as its triangle does
+    float4 round [[color(4)]];   // the way its round surface faces, and how thick it is
+    float4 shares [[color(5)]];  // metal, glass, mirror and what comes out on the other side
 };
 inline CoreSurfaceResult laidOut(float3 own, float3 p, float3 n, float3 face, float3 round, float3 base, float rough, float4 shares, float wall, bool flesh) {
-    if (!(dot(face,face)>0.f)) face = n;
-    face = normalize(face);
-    if (dot(face,n)<0.f) face = -face;
-    if (dot(face,n)<.25f) face = n;
+    face = dot(face,face)>0.f ? normalize(face) : n;            // towards whoever looks
     round = normalize(round);
-    if (dot(round,face)<0.f) round = -round;                    // the other side of a leaf
+    if (dot(round,face)<0.f) { if (shares.y>0.f) face = -face; else round = -round; }        // glass has an inside, a leaf another side
     if (dot(round,face)<.25f) round = face;
+    if (dot(n,round)<0.f) n = -n;
     base = saturate(base);
-    return {float4(own,1.f),uint4(as_type<uint3>(p),faceBits(n)),
-            uint4(pack_float_to_unorm2x16(sqrt(base.rg)),pack_float_to_unorm2x16(float2(sqrt(base.b),rough)),pack_float_to_unorm4x8(shares),
-                  as_type<uint>(half2(half(wall),flesh ? 2.h : 1.h))),uint2(faceBits(face),faceBits(round))};
+    return {float4(own,1.f),float4(p,flesh ? 2.f : 1.f),float4(sqrt(base),rough),float4(folded(n),folded(face)),float4(folded(round),wall,0.f),shares};
 }
 #endif
 
@@ -197,7 +196,7 @@ WHOLE inline Stop stopAt(const device CoreObject &o, CoreMet met, float3 dir, fl
     if (dot(at.face,s.normal)<0.f) at.face = -at.face;
     at.rough = plain ? finish.x : .57f; at.metal = plain ? finish.y : 0.f;
     at.clear = plain ? optics.x : 0.f; at.wall = optics.z;
-    at.mirror = max(.04f,.46f*o.turn[0].w); at.thin = 0.f;
+    at.mirror = max(.04f,.2f*o.turn[0].w); at.thin = 0.f;
     at.flesh = false;
     if (o.finish.z==-20.f) at.rough = .8f;
     if (o.turn[0].w>0.f && coreWater(at.rough)) at.rough = 0.f;
@@ -238,15 +237,20 @@ WHOLE inline Stop stopAt(const device CoreObject &o, CoreMet met, float3 dir, fl
 }
 
 // The sky for what mirrors sharply is the one that is drawn. Whoever asked the sun leaves its disc out.
-inline float3 above(float3 dir, bool mirrors, bool asked, constant CoreView &view) {
+inline float3 above(float3 p, float3 dir, float3 aim, float blur, bool mirrors, bool asked, constant CoreView &view) {
+    // In a mirror the sun is small, and as strong as what it sends. That is how water and an eye glint, which mirror so little.
+    // Where the mirror is a little rough it is sought along the middle of the ways light could take, and is wider.
+    const float narrow = 1.f/(.0005f+blur);
+    const float3 sun = asked || view.lamp.w>0.f ? 0.f : .5f*(narrow+1.f)*pow(saturate(dot(aim,view.directionAndPower.xyz)),narrow)
+                       *(view.room.w>0.f ? coreBeam(p,view) : view.directionAndPower.w*view.sunlightAndAmbient.xyz);
     if (view.room.w>0.f) {
         if (!mirrors) return coreDaySky(dir,view)*(view.sunlightAndAmbient.w/.39f*smoothstep(-.12f,.04f,dir.z))+view.groundLight.rgb*step(dir.z,0.f);
         const float3 sky = coreDaySky(dir,view,!asked);
-        return pow(max(studioSky(pow(sky,1.f/2.2f),dir,float2(2.f/(length(float3(view.camera[0][1],view.camera[1][1],view.camera[2][1]))*view.viewportAndFlags.y)),view,true),0.f),2.2f);
+        return pow(max(studioSky(pow(sky,1.f/2.2f),dir,float2(2.f/(length(float3(view.camera[0][1],view.camera[1][1],view.camera[2][1]))*view.viewportAndFlags.y)),view,true),0.f),2.2f)+sun;
     }
     const float3 sky = pow(max(mix(view.horizonAndFog.xyz,view.zenithAndTime.xyz,pow(saturate(dir.z),.58f)),0.f),2.2f);
     if (!mirrors) return sky*view.sunlightAndAmbient.w;
-    return sky+(asked || view.lamp.w>0.f ? 0.f : pow(saturate(dot(dir,view.directionAndPower.xyz)),340.f)*view.directionAndPower.w)*view.sunlightAndAmbient.xyz;
+    return sky+sun;
 }
 
 // Lamps by number. The one before the first is the round light of a studio.
@@ -284,11 +288,12 @@ inline float3 rounded(const device CoreObject &o, uint triangle, float2 uv, floa
 
 // One pass over the picture: a path for every pixel. The sums hold light that a body scatters, light that its face mirrors,
 // the colours those two were multiplied with, what the surface is like and what comes to the eye without resting anywhere.
-kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d<uint,access::read> where [[texture(1)]],
-                     texture2d<uint,access::read> what [[texture(2)]], texture2d<uint,access::read> facing [[texture(3)]],
-                     texture2d_array<float,access::read_write> sums [[texture(4)]],
+kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d<float,access::read> where [[texture(1)]],
+                     texture2d<float,access::read> colour [[texture(2)]], texture2d<float,access::read> ways [[texture(3)]],
+                     texture2d<float,access::read> rounds [[texture(4)]], texture2d<float,access::read> shares [[texture(5)]],
+                     texture2d_array<float,access::read_write> sums [[texture(6)]],
 #if ASHEN_MATTER
-                     texture2d_array<float> pieces [[texture(5)]], texture2d<float> curves [[texture(6)]],
+                     texture2d_array<float> pieces [[texture(7)]], texture2d<float> curves [[texture(8)]],
 #endif
                      constant CoreView &view [[buffer(1)]], CoreTree placed [[buffer(2)]], const device CoreObject *mesh [[buffer(3)]],
                      constant uint4 &pass [[buffer(0)]], const device CoreLamp *tree [[buffer(5)]], uint2 spot [[thread_position_in_grid]]) {
@@ -296,26 +301,25 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
     const CoreWorld world = {placed,&search};
     const uint2 pixel = uint2(spot.x,spot.y+pass.w);
     if (pixel.y>=own.get_height()) return;
-    const uint4 q = what.read(pixel);
+    const float4 w = where.read(pixel);
     const float4 shown = own.read(pixel);
     float3 lights = shown.rgb, soft = 0.f, shine = 0.f, tint = 0.f, glint = 0.f;      // what the five sums take
     float4 like = 0.f;
     float coarse = 0.f, seen = 0.f, through = 0.f;        // whether it is seen in glass or a mirror
-    if (q.w) {
-        const uint4 w = where.read(pixel);
-        const float2 last = float2(as_type<half2>(q.w));
-        const float4 shares = unpack_unorm4x8_to_float(q.z);
-        const float2 rg = unpack_unorm2x16_to_float(q.x), br = unpack_unorm2x16_to_float(q.y);
-        float3 p = as_type<float3>(w.xyz);
+    if (w.w>0.f) {
+        const float4 ink = colour.read(pixel), way2 = ways.read(pixel), last = rounds.read(pixel), share = shares.read(pixel);
+        float3 p = w.xyz;
         Stop s;
-        s.base = float3(rg*rg,br.x*br.x); s.rough = br.y; s.n = bitsFace(w.w); s.face = bitsFace(facing.read(pixel).x); s.round = bitsFace(facing.read(pixel).y); s.own = 0.f;
-        s.metal = shares.x; s.clear = shares.y; s.mirror = shares.z; s.thin = shares.w; s.wall = last.x; s.flesh = last.y>1.5f;
+        s.base = ink.rgb*ink.rgb; s.rough = ink.a; s.n = unfolded(way2.xy); s.face = unfolded(way2.zw); s.round = unfolded(last.xy); s.own = 0.f;
+        s.metal = share.x; s.clear = share.y; s.mirror = share.z; s.thin = share.w; s.wall = last.z; s.flesh = w.w>1.5f;
         Dice dice = {dealt(pixel.x+dealt(pixel.y+0x4d2bu)),pass.x/2u+(pass.x&1u)*((pass.y+1u)/2u),0u};        // each half is even by itself
         float3 way = p-view.eyeAndPlane.xyz;
         float far = length(way);
         way /= max(far,1e-6f);
         const float fine = 2.f/(length(float3(view.camera[0].y,view.camera[1].y,view.camera[2].y))*view.viewportAndFlags.y);
         float spread = fine, cone = fine*far, run = 0.f, total = 0.f, chance = 0.f, into = -1.f;
+        float3 aim = way;                                     // where the sun would be seen, had nothing sharp any roughness
+        float blur = 0.f;
         // `body` and `face` are what the two ways light left the first rough surface still bring. Before there is one, all is in `face`.
         float3 body = 0.f, face = shown.a;
         CoreMet at = {};
@@ -351,6 +355,7 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
                 if (pick.y<back) {
                     l = reflect(way,h);
                     if (dot(l,n)<=0.f) l = reflect(way,n);
+                    aim = reflect(aim,n); blur += 2.f*wide*wide;
                     turned = true;
                     bent = rested;                           // the glint a lamp throws off glass onto something dull is left out
                 } else if (s.wall>0.f) {
@@ -359,8 +364,11 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
                     l = way;
                 } else {
                     l = refract(way,h,inside ? 1.5f : 1.f/1.5f);
-                    if (dot(l,l)<.5f) l = reflect(way,h);
-                    else { into = inside ? -1.f : total; bent = true; }
+                    if (dot(l,l)<.5f) { l = reflect(way,h); aim = reflect(aim,n); blur += 2.f*wide*wide; }
+                    else {
+                        aim = refract(aim,n,inside ? 1.5f : 1.f/1.5f); blur += .125f*wide*wide;
+                        into = inside ? -1.f : total; bent = true;
+                    }
                 }
                 p += (dot(l,s.face)>0.f ? 1.f : -1.f)*step*s.face;
             } else {
@@ -422,6 +430,7 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
                     face *= off; body *= off;
                     l = reflect(way,smooth<.0005f ? s.n : grain(s.n,v,smooth,rolled(dice)));
                     if (dot(l,s.face)<=0.f) l = reflect(way,s.face);
+                    aim = reflect(aim,s.n); blur += 2.f*smooth*smooth;
                     p += s.face*step;
                     turned = true;
                     run = 0.f;
@@ -574,7 +583,7 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
                 }
             }
             if (!found) {
-                const float3 sky = above(way,mirrors,asked,view);
+                const float3 sky = above(p,way,aim,blur,mirrors,asked,view);
                 soft += body*sky; if (rested) shine += face*sky; else lights += face*sky;
                 break;
             }
