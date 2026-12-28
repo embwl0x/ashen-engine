@@ -6,6 +6,7 @@
 #import <VideoToolbox/VideoToolbox.h>
 #include <simd/simd.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -278,7 +279,7 @@ struct CoreRenderer {
     id<MTLDevice> device;
     id<MTLCommandQueue> queue;
     NSString *shaders;
-    id<MTLDepthStencilState> depthWrite[2], depthMatch[2], depthRead[2], leafMatch;
+    id<MTLDepthStencilState> depthWrite[2], depthMatch[2], depthRead[2], depthOver[2], depthFound;
     std::unordered_map<int, id<MTLComputePipelineState>> air; // light that shows in the air, for each kind of pose
     id<MTLComputePipelineState> pack, bend, facing, skinned, shaped;
     float lastWind = -1;
@@ -289,6 +290,7 @@ struct CoreRenderer {
     bool tagged; // the shot's hooks can read the tag
     bool veiled; // the shot's hooks can let light through
     Texture pieces, curves;
+    std::map<std::array<NSUInteger, 3>, Texture> taken; // where a view already shows something, by its size and samples. Only the chip holds it
     Texture shadow, slopes, color, depth, msaa, mirror, mirrorDepth, mirrorBounce, dummy, passed, passedDepth;
     Buffer scratch;
     // Finished frames wait here while the host prepares the next ones.
@@ -640,6 +642,7 @@ struct CoreRenderer {
             desc.colorAttachments[3].writeMask = !depthOnly && leads(kind) ? MTLColorWriteMaskAll : desc.colorAttachments[1].writeMask;
         }
         desc.depthAttachmentPixelFormat = depthFormat;
+        if (format == colorFormat) desc.stencilAttachmentPixelFormat = MTLPixelFormatStencil8; // see drawRuns
         desc.rasterSampleCount = count;
         return formed(kind, false, "Could not create Core render pipeline", [&](int way, NSError **error = nullptr) {
             Kept from = kept([NSString stringWithFormat:@"%@-%@-%lu", vertex, fragment, count], kind, depthOnly, way);
@@ -786,19 +789,27 @@ struct CoreRenderer {
         tagged = std::strstr(source, "tag = CORE_TAG(");
         veiled = std::strstr(source, "// ASHEN_VEILED");
         auto ds = [MTLDepthStencilDescriptor new];
+        auto mark = [MTLStencilDescriptor new];
+        mark.depthStencilPassOperation = MTLStencilOperationIncrementClamp;
         for (int i=0;i<2;++i) {
             ds.depthCompareFunction = i ? MTLCompareFunctionGreater : MTLCompareFunctionLess;
             ds.depthWriteEnabled = NO;
             depthRead[i] = [device newDepthStencilStateWithDescriptor:ds];
             ds.depthWriteEnabled = YES;
             depthWrite[i] = [device newDepthStencilStateWithDescriptor:ds];
+            ds.frontFaceStencil = ds.backFaceStencil = mark;
+            depthOver[i] = [device newDepthStencilStateWithDescriptor:ds];
+            ds.frontFaceStencil = ds.backFaceStencil = nil;
             ds.depthCompareFunction = i ? MTLCompareFunctionGreaterEqual : MTLCompareFunctionLessEqual;
             depthMatch[i] = [device newDepthStencilStateWithDescriptor:ds];
-            check(depthRead[i] && depthWrite[i] ? depthMatch[i] : nil, "Could not create depth state");
+            check(depthRead[i] && depthWrite[i] && depthOver[i] ? depthMatch[i] : nil, "Could not create depth state");
         }
         ds.depthCompareFunction = MTLCompareFunctionEqual;
-        leafMatch = [device newDepthStencilStateWithDescriptor:ds];
-        check(leafMatch, "Could not create leaf depth state");
+        ds.depthWriteEnabled = NO;
+        mark.stencilCompareFunction = MTLCompareFunctionEqual; // to 0, where nothing is shown yet
+        ds.frontFaceStencil = ds.backFaceStencil = mark;
+        depthFound = [device newDepthStencilStateWithDescriptor:ds];
+        check(depthFound, "Could not create depth state");
         sunSize = size;
         sunMaps(1);
         if (w != ow || h != oh) {
@@ -1676,18 +1687,20 @@ struct CoreRenderer {
                 if (depthFirst(run.kind)) send(run, hidden[(add & porous) != 0].at(depthKind(run, add))), laid = true;
         // Light comes last, once everything that can stand in its way has.
         bool light = false;
-        // Where two surfaces share a depth the first one is seen. Among those that only match a depth it is the last, so they go backwards.
-        std::vector<const Run *> line;
-        if (laid) for (size_t i = runs.size(); i--;) if (depthFirst(runs[i].kind)) line.push_back(&runs[i]);
-        for (const auto &run : runs) if (!laid || !depthFirst(run.kind)) line.push_back(&run);
         for (int late = 0; late < 2; ++late) {
         if (late && behind) backdrop(e, behind), current = behind;
-        for (const Run *one : line) {
-            const Run &run = *one;
+        for (const auto &run : runs) {
             if (!!(run.kind & (shining | smoky)) != late) continue;
             if (late && !light) [e setDepthStencilState:depthRead[bool(added & solar)]], light = true;
-            if (laid && !late) [e setDepthStencilState:run.kind & growth && depthFirst(run.kind) ? leafMatch : depthFirst(run.kind) ? depthMatch[bool(added & solar)] : depthWrite[bool(added & solar)]];
             Pipeline with = byKind ? byKind->at(run.kind | adds(run.kind, add & porous) | add) : run.kind & growth ? branchCaster : run.kind & veil ? veilCaster : caster;
+            if (laid && !late) {
+                // Where several surfaces share a depth the first one is seen. It marks its place, and the others leave that
+                // alone. What laid no depth looks for places it shares as well, and then goes before all that is farther.
+                const bool known = depthFirst(run.kind);
+                if (known || !veiled) [e setDepthStencilState:depthFound], send(run, with);
+                if (known) continue;
+                [e setDepthStencilState:depthOver[bool(added & solar)]];
+            }
             if (!within) { send(run, with); continue; }
             // Leave out what this map of the sun cannot see.
             for (NSUInteger i = run.first, end = i + run.count; i < end; ++i) {
@@ -1708,6 +1721,16 @@ struct CoreRenderer {
         [e setRenderPipelineState:with];
         [e setDepthStencilState:depthMatch[bool(added & solar)]];
         [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    }
+
+    // Nothing is shown yet in a view that begins.
+    void untaken(MTLRenderPassDescriptor *pass) {
+        const Texture z = pass.depthAttachment.texture;
+        auto &one = taken[{z.width, z.height, z.sampleCount}];
+        if (!one) one = texture(MTLPixelFormatStencil8, z.width, z.height, z.sampleCount, true);
+        pass.stencilAttachment.texture = one;
+        pass.stencilAttachment.loadAction = MTLLoadActionClear;
+        pass.stencilAttachment.storeAction = MTLStoreActionDontCare;
     }
 
     Encoder begin(Command cmd, Texture target, Texture z, Texture resolve, bool storeDepth, NSUInteger slice = 0) {
@@ -1746,6 +1769,7 @@ struct CoreRenderer {
         pass.depthAttachment.loadAction = MTLLoadActionClear;
         pass.depthAttachment.clearDepth = target != slopes && (added & solar) ? 0 : 1;
         pass.depthAttachment.storeAction = storeDepth ? MTLStoreActionStore : MTLStoreActionDontCare;
+        if (target != slopes) untaken(pass);
         Encoder e = [cmd renderCommandEncoderWithDescriptor:pass];
         check(e, "Could not encode Core render pass");
         return e;
@@ -1890,6 +1914,7 @@ struct CoreRenderer {
         pass.depthAttachment.loadAction = MTLLoadActionClear;
         pass.depthAttachment.clearDepth = added & solar ? 0 : 1;
         pass.depthAttachment.storeAction = MTLStoreActionStore;
+        untaken(pass);
         Encoder e = [cmd renderCommandEncoderWithDescriptor:pass];
         check(e, "Could not encode what is seen through glass");
         e.label = @"Core seen through glass";
