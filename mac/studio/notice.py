@@ -6,7 +6,7 @@ Comparing the pictures tells how much of each object is seen and what stands in 
 when it lasts and when it is about what the shot is about. Glass, smoke, dust and water hide nothing."""
 from collections import Counter
 from contextlib import suppress
-from functools import reduce
+from functools import cached_property, reduce
 import re
 from weakref import WeakKeyDictionary
 
@@ -117,12 +117,15 @@ def fill(flat, lens, q, corners):
     x0, y0 = (np.clip(np.ceil(reduce(np.fmin, v)-.5), 0, m) for v, m in ((x, w), (y, h)))
     x1, y1 = (np.clip(np.floor(reduce(np.fmax, v)-.5), -1, m-1) for v, m in ((x, w), (y, h)))
     keep = np.flatnonzero((x1 >= x0) & (y1 >= y0))          # most triangles of a figure miss every dot
+    if not len(keep):
+        return
     a, b, c = (q[k[keep]] for k in corners)
-    size = np.einsum("ij,ij->i", a, np.cross(b, c))
+    bc = np.cross(b, c)
+    size = np.einsum("ij,ij->i", a, bc)
     some = np.abs(size) > 1e-12
     keep, a, b, c, size = keep[some], a[some], b[some], c[some], size[some, None]
     # Shares of the three corners over distance, as straight lines across the picture.
-    way = np.stack((np.cross(b, c)/size, np.cross(c, a)/size, np.cross(a, b)/size), 1)
+    way = np.stack((bc[some]/size, np.cross(c, a)/size, np.cross(a, b)/size), 1)
     x0, y0, x1, y1 = (q[keep].astype(int) for q in (x0, y0, x1, y1))
     wide = x1-x0+1
     count = wide*(y1-y0+1)
@@ -135,10 +138,17 @@ def fill(flat, lens, q, corners):
         inside = (p >= 0) & (q >= 0) & (r >= 0) & (total*near <= 1) & (total*far >= 1) & (total*spot > 1)
         spot[inside] = 1/total[inside]
     way, x0, y0, wide, count = (q[~large] for q in (way, x0, y0, wide, count))
-    for part in np.array_split(np.arange(len(count)), count.sum()//2000000+1):
-        n = count[part]
-        which = np.repeat(part, n)
-        k = np.arange(len(which))-np.repeat(np.cumsum(n)-n, n)
+    # Split by the number of candidate dots, since adjacent triangles can have
+    # very different areas. Each remaining triangle covers at most 600 dots.
+    ends = np.cumsum(count)
+    offsets = ends-count
+    start = offset = 0
+    while start < len(count):
+        stop = ends.searchsorted(offset+2_000_000, side="right")
+        which = np.repeat(np.arange(start, stop), count[start:stop])
+        k = np.arange(offset, ends[stop-1])
+        k -= offsets[which]
+        start, offset = stop, ends[stop-1]
         v, u = np.divmod(k, wide[which])
         u, v = u+x0[which], v+y0[which]
         p, q, r = (way[:, i, 0][which]*(u+.5)+way[:, i, 1][which]*(v+.5)+way[:, i, 2][which] for i in range(3))
@@ -285,7 +295,8 @@ def inside(p, thing):
     for q, corners, _ in thing.parts:
         if corners is None:
             return False
-        a, b, c = ((q[corners]-p).reshape(-1, 3, 3)[:, k] for k in range(3))
+        triangles = (q[corners]-p).reshape(-1, 3, 3)
+        a, b, c = (triangles[:, k] for k in range(3))
         x, y, z = (np.linalg.norm(v, axis=1) for v in (a, b, c))
         total += 2*np.arctan2(np.einsum("ij,ij->i", a, np.cross(b, c)), x*y*z+(a*b).sum(1)*z+(b*c).sum(1)*x+(c*a).sum(1)*y).sum()
     return abs(total) > 2*np.pi
@@ -370,7 +381,9 @@ class Moment:
             clear = (shape in (*AIR, "place") or getattr(one, "_nature_tag", None) == "water"
                      or getattr(mesh, "alive", 0) == 8 or getattr(one.material, "transmission", 0) > .3
                      or bool(paint is not None and paint.veil) or bool(shader and one.material.tag))
-            thing = self.things.setdefault(name, Thing(name))
+            if name not in self.things:
+                self.things[name] = Thing(name)
+            thing = self.things[name]
             thing.shape = thing.shape or shape
             if not items and re.fullmatch(r"item\d+", name):
                 thing.called = "the town" if hasattr(mesh, "signs") else f"the {shape or 'object'} at ({', '.join(f'{v:.4g}' for v in one.position)})"
@@ -383,16 +396,26 @@ class Moment:
 
     def cover(self, thing, dots, margin=None, but=()):
         """The share of some dots of a thing that something else hides, and the share each other thing has in that."""
+        if not self.solid or len(self.solid) == 1 and self.solid[0] is thing:
+            return 0., {}
         own = thing.flat[dots]
         limit = own-(np.maximum(.004*own, .002) if margin is None else margin)
-        best, who = limit.copy(), np.full(len(dots), -1)
-        for k, other in enumerate(self.solid):
-            if other is not thing and other.name not in but:
-                d = other.flat[dots]
-                nearer = d < best
-                best[nearer], who[nearer] = d[nearer], k
-        hidden = who >= 0
-        return float(hidden.mean()), {self.solid[k].name: n/len(dots) for k, n in Counter(who[hidden].tolist()).most_common(3)}
+        if not but:
+            # The thing's own depth cannot beat the strict, nonnegative margin.
+            depth, owner = self.front
+            hidden = depth[dots] < limit
+            who = owner[dots[hidden]]
+        else:
+            # A held prop, for example, can hide a second object that still counts.
+            best, owner = limit.copy(), np.full(len(dots), -1)
+            for k, other in enumerate(self.solid):
+                if other is not thing and other.name not in but:
+                    d = other.flat[dots]
+                    nearer = d < best
+                    best[nearer], owner[nearer] = d[nearer], k
+            hidden = owner >= 0
+            who = owner[hidden]
+        return float(hidden.mean()), {self.solid[k].name: n/len(dots) for k, n in Counter(who.tolist()).most_common(3)}
 
     def disc(self, at, radius):
         """The dots around a point, how far off it is, and the share of the disc beyond each edge of the frame."""
@@ -463,13 +486,15 @@ class Moment:
 
     def buried(self):
         """The things of which all that stands highest and furthest out lies under the land."""
+        if not self.lands:
+            return {}
         out, ground = {}, {name for name, _ in self.lands}
         for name, t in self.things.items():
             if name in ground or t.clear or t.crowds or not t.parts:
                 continue
-            p = np.concatenate([p for p, _, _ in t.parts])
-            tips = [p[(p @ way).argmax()] for way in ((0, 0, 1), (1, 0, 1), (-1, 0, 1), (0, 1, 1), (0, -1, 1))]
-            if (under := beneath(tips[0], self.lands)) and all(beneath(tip, self.lands) for tip in tips[1:]):
+            p = t.parts[0][0] if len(t.parts) == 1 else np.concatenate([p for p, _, _ in t.parts])
+            tips = (p[(p @ way).argmax()] for way in ((0, 0, 1), (1, 0, 1), (-1, 0, 1), (0, 1, 1), (0, -1, 1)))
+            if (under := beneath(next(tips), self.lands)) and all(beneath(tip, self.lands) for tip in tips):
                 low = t.low[2]
                 out["buried", name] = dict(on=under[0], off=under[1]-float(low))
         return out
@@ -502,7 +527,7 @@ class Moment:
                     continue                          # too small to be read
                 covered = None
                 if read:
-                    depth = self.first()[y[on].astype(int)*lens.w+x[on].astype(int)]
+                    depth = self.front[0][y[on].astype(int)*lens.w+x[on].astype(int)]
                     if name in towns and (depth > .99*far[on]-.1).mean() < .25:
                         continue                      # behind another house, and nobody put it there by hand
                     covered = on.copy()
@@ -531,7 +556,7 @@ class Moment:
             share = len(t.dots)/len(t.flat)
             if share < .5 or t.flat[middle] > .9*lens.away:
                 continue
-            seen = t.dots[self.first()[t.dots] >= t.flat[t.dots]]
+            seen = t.dots[self.front[0][t.dots] >= t.flat[t.dots]]
             within = (t.low < lens.eye).all() and (lens.eye < t.high).all() and (walled(lens.eye, [one for one, clear in t.ones if not clear]) if t.name in self.towns else inside(lens.eye, t))
             if within and len(seen) > .5*len(t.flat):
                 return {("inside", t.name): {}}, people, thing
@@ -572,11 +597,17 @@ class Moment:
             out[key] = buried
         return out, people, thing
 
-    def first(self):
-        """The distance to whatever is seen at each dot."""
-        if not hasattr(self, "_first"):
-            self._first = np.min([t.flat for t in self.solid], 0) if self.solid else np.full(self.lens.w*self.lens.h, np.inf)
-        return self._first
+    @cached_property
+    def front(self):
+        """Nearest opaque depth and object at each dot. The first object wins ties."""
+        depth = np.full(self.lens.w*self.lens.h, np.inf)
+        owner = np.full(len(depth), -1)
+        for k, other in enumerate(self.solid):
+            dots = other.dots
+            nearer = dots[other.flat[dots] < depth[dots]]
+            depth[nearer] = other.flat[nearer]
+            owner[nearer] = k
+        return depth, owner
 
     def standing(self, t):
         """How far a foot that should stand is above (or, below zero, under) what it stands on."""
