@@ -124,7 +124,7 @@ def tall(opts,seed):
     return dict(opts,height=sample(json.loads(casting(opts,seed)[0]))[0]["height"]*.01)
 
 
-def measured(past,t,physique,goal,color,skin="#b67953",ground=None,*_,still=False):
+def measured(past,t,physique,goal,color,skin="#b0866c",ground=None,*_,still=False):
     key,style = casting(dict(physique=physique,skin=skin),0)
     b,(dress,*_) = once(player,key),once(costume,key,style,color)
     bones = b.stand(t,do=goal,ground=ground)
