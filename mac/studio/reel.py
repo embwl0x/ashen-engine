@@ -16,7 +16,7 @@ import ready
 from ashen_core import Renderer
 from .crew import Work
 from .machine import LEDGER
-from .once import LIES, STORE, hangs, stamp, trail
+from .once import LIES, STORE, hangs, stamp, trail, went
 from .quality import resolve
 from .shared import ENGINE, ROOT, copy, long, read, short
 from .titles import over, title
@@ -329,6 +329,7 @@ class Reel(Work):
 
     def start(self, item):
         if isinstance(item, dict): return partial(glance, item)
+        went()
         piece, i = self.pieces[item[0]], item[1]
         wanted = [(l["draw"], k if l["draw"] in self.kin(item)[:k] else 0) for k, l in enumerate(piece["layers"])]     # a shot that blends into itself stands open twice
         for one in [q for q in self.layers if q not in wanted][:-1]:           # one more may stay, as a blend leads on to the next
