@@ -874,22 +874,26 @@ def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
               np.tile(pigment("#6d6652"),(len(p),1)),np.arange(len(p)),np.zeros(len(p)),eye,fov,traced=daylight)
     for group in mesh.lanes:
         car,east,way,fixed,start,paint,turn = group
-        own = np.arange(len(start))
+        own = nth = np.arange(len(start))
         density = getattr(scene,"world",{}).get("traffic",1) if mesh.share is None else mesh.share
         if not lost and density<1:
-            keep = (np.arange(len(start))*.618034+.37)%1<density
+            keep = (own*.618034+.37)%1<density
             if not keep.any(): continue
             east,way,fixed,start,paint,turn,own = (a[keep] for a in (east,way,fixed,start,paint,turn,own))
+            # Lane clearance uses the original row. Lap IDs and models use the filtered order.
+            nth = np.arange(len(start))
         at,travel,laps = grid(mesh,east,way,fixed,start,0 if lost else t)
-        ids = np.arange(len(at))+len(at)*laps
+        ids = nth+len(at)*laps
         if lost:
             at[:,2] -= .14*min(1,lost/9)
             turn = turn@turns([0,0,1],.17*np.sin(start))
         at, turn = at @ host.transform.T+host.position, host.transform @ turn
         kinds = LANES[car]
-        nth = np.arange(len(start))
-        yellow = np.array([np.allclose(c,pigment("#ffb52e"),atol=1e-4) for c in paint])
-        which = np.where(yellow,len(kinds)-1,np.floor(nth*GOLD*7%1*max(1,len(kinds)-1)).astype(int)) if car==0 else nth*0
+        if car==0:
+            yellow = np.isclose(paint,pigment("#ffb52e"),atol=1e-4).all(axis=1)
+            which = np.where(yellow,len(kinds)-1,np.floor(nth*GOLD*7%1*max(1,len(kinds)-1)).astype(int))
+        else:
+            which = np.zeros_like(nth)
         if not lost:
             keep = clear_lane(host,group)[own]
             if not keep.any(): continue

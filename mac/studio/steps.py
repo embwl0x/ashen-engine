@@ -138,15 +138,34 @@ class Path:
     def foot(self, leg, t):
         """The ankle at time t, the way the foot points, and how foot and toes are rolled."""
         m, (phase, quick) = self.m, self.read(t, self.phase, self.quick); mix = lambda a, b: a*(1-quick)+b*quick; duty, over, lag = mix(m.gait.duty, m.fast.duty), mix(m.gait.over, m.fast.over), mix(m.lag[leg.name], m.fast_lag[leg.name]); roll = lambda v: mix(m.gait.roll(v), m.fast.roll(v))
-        k = np.floor(phase+lag); u = phase+lag-k; back, here, there = (self.place(leg, k+n-lag+over) for n in (-1, 0, 1)); L = leg.long; far = lambda a, b: np.linalg.norm(b[0]-a[0])+abs(b[1]-a[1])*max(leg.size, .1*L); much = lambda a, b: float(ease(.012*L, .45*L, far(a, b))); now = much(here, there)
+        k = np.floor(phase+lag)
+        u, L = phase+lag-k, leg.long
+        here = self.place(leg, k-lag+over)
+        # A landing needs the previous foothold. Push-off and swing need the next one.
+        landing = u < duty and u < .5*duty
+        other = self.place(leg, k+(-1 if landing else 1)-lag+over)
+
+        def far(a, b):
+            return np.linalg.norm(b[0]-a[0])+abs(b[1]-a[1])*max(leg.size, .1*L)
+
+        distance = far(other, here) if landing else far(here, other)
+        now = float(ease(.012*L, .45*L, distance))
 
         def past(x):                                                     # a heel comes up as the body moves on past it, and not before
-            over_at, turned = self.read(np.interp(k-lag+over, self.phase, self.x), self.at, self.way); on_at, faced = self.read(x, self.at, self.way); full = (np.interp(x, self.x, self.phase)+lag-k-over)*far(here, there)
+            over_at, turned = self.read(np.interp(k-lag+over, self.phase, self.x), self.at, self.way)
+            on_at, faced = self.read(x, self.at, self.way)
+            full = (np.interp(x, self.x, self.phase)+lag-k-over)*distance
             return now*min(1., 1.02*far((over_at, turned), (on_at, faced))/max(full, 1e-9))
 
         def stood(v, spot, a): q, foot, toes = leg.rolled(roll(v)*a); return np.array([*(spot[0]+flat((q-leg.rest)[:2], spot[1])), q[2]]), foot, toes
-        if u < duty: q, foot, toes = stood(u, here, much(back, here) if u < .5*duty else past(t)); return q, here[1], foot, toes
+        if u < duty:
+            q, foot, toes = stood(u, here, now if landing else past(t))
+            return q, here[1], foot, toes
+        there = other
         off = past(np.interp(k-lag+duty, self.phase, self.x)); s = (u-duty)/(1-duty); e = .01; p0, a0, p1, a1 = (stood(v, spot, a)[0] for v, spot, a in ((duty, here, off), (duty-e, here, off), (0, there, now), (e, there, now))); v0, v1 = (p0-a0)/e*(1-duty), (a1-p1)/e*(1-duty)
-        q = (2*s**3-3*s*s+1)*p0+(s**3-2*s*s+s)*v0+(3*s*s-2*s**3)*p1+(s**3-s*s)*v1; up = np.sin(np.pi*s); _, foot, toes = leg.rolled(roll(u)*(off+(now-off)*float(ease(0, .5, s)))); q[2] += L*(max(mix(m.gait.lift, m.fast.lift), .11*(leg.size < .03*L))*up**1.5*now+.02*up*(1-now)*float(ease(.004*L, .02*L, far(here, there))))
+        q = (2*s**3-3*s*s+1)*p0+(s**3-2*s*s+s)*v0+(3*s*s-2*s**3)*p1+(s**3-s*s)*v1
+        up = np.sin(np.pi*s)
+        _, foot, toes = leg.rolled(roll(u)*(off+(now-off)*float(ease(0, .5, s))))
+        q[2] += L*(max(mix(m.gait.lift, m.fast.lift), .11*(leg.size < .03*L))*up**1.5*now+.02*up*(1-now)*float(ease(.004*L, .02*L, distance)))
         if leg.size and up > 1e-3: low = q[2]+min((foot @ (leg.ball-leg.rest)+toes @ (leg.tip-leg.ball))[2], (foot @ (leg.heel-leg.rest))[2]); need = .016*L*up; q[2] += need*np.logaddexp(0, 2*(need-low)/need)/2      # the toes clear the floor
         return q, here[1]+(there[1]-here[1])*float(ease(.05, .95, s)), foot, toes
