@@ -3,7 +3,7 @@
 Run `./run.sh agent capabilities` on the rendering computer.
 
 - On Mac with `ray_tracing`, start with `--quality film`. Try `--lighting reflections` or `--lighting gi` for thick glass. GI adds a diffuse bounce.
-- On Linux OpenGL try `--quality high`. Glass bends the visible image even in Film. Reflections in High use what is on screen and fall back to the sky or the lower edge of the picture. Avoid glass behind glass.
+- On Linux OpenGL try `--quality high`. Glass bends the visible image even in Film. Reflections in High use what is on screen and fall back to the sky or the lower edge of the picture. Use [reflection panels](https://github.com/embwl0x/ashen-engine/blob/main/LINUX.md#quality) for soft boxes and black flags. Avoid glass behind glass.
 - On a Mac without rays use Film and check the fallback in a preview.
 
 ## Try a glass sphere
@@ -49,6 +49,6 @@ Use this patch on a shot at least two seconds long. Distances are in metres. Mov
 
 A positive `light.area_radius` (up to 100 m) replaces the directional key on surfaces with one circular emitter facing the shading point. The center defaults to the origin. Light falls off with distance. Increase radius to broaden shadows, specular highlights and eye catchlights. Set the radius to 0 to restore directional lighting. Sky and clouds still follow `light.direction`.
 
-On a ray tracing Mac, Reflections and GI use twelve disk samples per shaded point for direct shadows. An object's `casts_shadow:false` excludes it from those rays. GI adds a diffuse bounce. Raster uses the directional shadow map, so point `light.direction` roughly from the subject toward the lamp. For moving shadows use ray lighting.
+On a ray tracing Mac, Reflections and GI normally use twelve disk samples per shaded point for direct shadows, two per subframe above eight subframes. An object's `casts_shadow:false` excludes it from those rays. GI adds a diffuse bounce. On Mac, ordinary raster lighting uses the directional shadow map, so point `light.direction` roughly from the subject toward the lamp. For moving shadows use ray lighting.
 
 For a pan past thin lines, bright reflections and stars, inspect several adjacent frames at the intended output resolution. The shader filters star cores, grain and grooves according to the size of a pixel on the surface. Use the Film preset for multiple shutter samples and a consistent frame rate on every draw.
