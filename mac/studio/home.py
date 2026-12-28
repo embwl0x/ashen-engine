@@ -135,6 +135,8 @@ class Back:
     def __init__(self, stage, name, quick=False):
         self.quick = quick; self.eyes_of = {}; self.whole = set(); self.stage, self.name, self.changed, self.notes, self.models, self.fresh = stage, name, [], list(getattr(stage, "notes", ())), {}, []; self.top, said = root(stage); self.foreign = said is None; long = max((c.seconds for c in stage.clips), default=0.)
         self.said = said or {"scene": {"version": "1", "duration": round(float(min(max(long, 1), 60)), 3) if long > .05 else 4, "camera": {"eye": [0, -5, 1.6], "target": [0, 0, 1], "fov": 40}, "materials": {"own": {"color": "#b0aca4", "roughness": .7}}, "objects": {}}, "sent": {}, "looks": {}, "lamps": {}, "inner": []}
+        for q in stage.looks:                                  # some programs put a number behind a name
+            if self.said["looks"] and re.sub(r"\.\d{3}$", "", q.name) not in self.said["looks"] and (near := [n for n in self.said["looks"] if re.fullmatch(re.escape(n)+r"[ ._-]?\d+", q.name)]): near.sort(key=len, reverse=True); q.name = next((n for n in near if not alike(self.said["looks"][n], worn(q))), near[0])
         self.data = deepcopy(self.said["scene"]); self.clips = self.played(); self.top = -1 if self.top is None else self.top
 
     def played(self):
@@ -276,14 +278,15 @@ class Back:
         return {"color": hexed(ink), "roughness": round(float(np.clip(q.rough, 0, 1)), 3), "metallic": round(float(np.clip(q.metal, 0, 1)), 3), **({"emission": round(float(min(glow/max(ink.max(), 1e-6), 16)), 3)} if glow > 0 else {}), **({"transmission": round(float(min(q.clear, 1)), 3)} if q.clear > 0 else {})}
 
     def recolored(self, name):
-        q = next(q for q in self.stage.looks if q.name == name); was = self.said["looks"].get(name) or self.said["looks"].get(re.sub(r"\.\d{3}$", "", name)); return alike(was, worn(q)) if was else []
+        q = next(q for q in self.stage.looks if q.name == name); was = self.said["looks"].get(name) or self.said["looks"].get(re.sub(r"\.\d{3}$", "", name)); return [k for k in alike(was, worn(q)) if k != "clear"] if was else []
 
     def colored(self):
         """Materials that got other numbers."""
-        done = set()
+        done = set(); silent = any(w["clear"] for w in self.said["looks"].values()) and not any(q.clear for q in self.stage.looks)
+        if silent: self.notes.append("The file does not say what is clear like glass, so that stays as it was here.")
         for q in self.stage.looks:
             name = re.sub(r"(\.\d{3})+$", "", q.name); was = self.said["looks"].get(name); m = re.sub(r"_\d+$", "", name) if re.sub(r"_\d+$", "", name) in self.data["materials"] else name
-            if was is None or m not in self.data["materials"] or m in done or not (other := alike(was, worn(q))): continue
+            if was is None or m not in self.data["materials"] or m in done or not (other := [k for k in alike(was, worn(q)) if k != "clear" or not silent]): continue
             own, new = self.data["materials"][m], self.material(q); done.add(m); fields = {"color": "color", "rough": "roughness", "metal": "metallic", "glow": "emission", "clear": "transmission"}
             for k in other:
                 if k not in fields: self.notes.append(f"The pictures of {m} were changed there, which stays there"); continue
@@ -328,6 +331,7 @@ class Back:
             if np.abs(way-unit(aim-mid)).max() > 2e-3 or done or "aim" not in was[0]: done += ["turned"]*(self.put(path, "aim", times, new, aim, 1e-3) and not done)
             if abs(n.lamp.get("spread", 60)-(sent.get("spread") or [was[0].get("spread", 60)])[0]) > .2: own["spread"] = round(float(np.clip(n.lamp["spread"], 1, 175)), 2); done.append("opened")
         ink = np.array([np.array(Material(q.get("color", "#ffd2a0")).linear_rgb()) for q in was]); full = ink*get("power", 1)[:, None]*LAMP; new = hue*power[:, None]; hues = lambda v: v/np.maximum(v.max(1, keepdims=True), 1e-9)
+        if np.ptp(full, axis=0).max() > 1e-6 and min(np.abs(new*4*np.pi-full).max(), np.abs(new*4*np.pi-full[0]).max()) <= .01*full.max(): new = full      # Blender opens a lamp that changes 4 pi too weak
         if np.ptp(new, axis=0).max() < 1e-6 < np.ptp(full, axis=0).max() and np.abs(new[0]-full[0]).max() <= .01*max(full.max(), 1e-6): self.notes.append(f"The file holds only how the lamp {key} shines at the start. It keeps changing as it did here."); new = full
         if np.abs(new-full).max() > .01*max(full.max(), 1e-6):
             if np.abs(hues(new)-hues(full)).max() > .01: own["color"] = hexed(hues(new)[0]); self.data.get("tracks", {}).pop(path+".color", None); ink = np.tile(np.array(Material(own["color"]).linear_rgb()), (len(times), 1)); done.append("colored")

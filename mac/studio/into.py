@@ -11,7 +11,7 @@ from PIL import Image
 
 from . import gltf
 from .found import Broken, careful
-from .glb import OF_LOOKS, WATT, Clip, Look, Piece, Sound, Stage
+from .glb import OF_LOOKS, WATT, Clip, Look, Piece, Sound, Stage, linear
 
 USD = (".usd", ".usda", ".usdc", ".usdz")
 WORDS = {"translation": "move", "rotation": "turn", "scale": "size", "weights": "shapes"}
@@ -82,7 +82,7 @@ def opened(data, path, light=WATT):
             if places.setdefault("lies", at) != at: notes.append(f"A picture of {m.get('name') or j} lies on the shape in another way than the others and is left out"); continue
             q[word] = a if word == "base" else a[..., :3]
             if way and (word != "shade" or "finish" not in q): ways[slot] = way
-        color = tuple(numbers(pbr.get("baseColorFactor"), (1, 1, 1, 1), 4)); glow = numbers(m.get("emissiveFactor"), (0, 0, 0), 3)*f(more.get("KHR_materials_emissive_strength", {}).get("emissiveStrength")); body = more.get("KHR_materials_volume", {})
+        color = tuple(numbers(pbr.get("baseColorFactor"), (1, 1, 1, 1), 4)); glow = numbers(m.get("emissiveFactor"), (0, 0, 0), 3); glow = (linear(linear(glow)) if "Godot" in str(file.root.get("asset", {}).get("generator")) else glow)*f(more.get("KHR_materials_emissive_strength", {}).get("emissiveStrength")); body = more.get("KHR_materials_volume", {})
         known = {"KHR_materials_unlit", "KHR_materials_emissive_strength", "KHR_materials_transmission", "KHR_materials_volume", "KHR_materials_specular", "KHR_materials_ior"}
         if extra := sorted(set(more)-known): notes.append(f"{m.get('name') or j}: left out {', '.join(e.rsplit('_', 1)[-1] for e in extra)}")
         lie[j] = places.get("lies"); far = f(body.get("attenuationDistance"), np.inf) if "attenuationDistance" in body else np.inf; tint = numbers(body.get("attenuationColor"), (1, 1, 1), 3)
