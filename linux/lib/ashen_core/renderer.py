@@ -652,7 +652,7 @@ class Renderer:
 
     def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None,
                  lighting="raster", gi_samples=8, scale="native", hdr=False, exposure=0,
-                 subframes=1, aperture=None, focus=None, bloom=None, detail=0, lifelike=False):
+                 subframes=1, aperture=None, focus=None, bloom=None, detail=0, lifelike=False, auto_aperture=False):
         if not all(isinstance(n, int) and 0 < n <= 16384 for n in (width, height, shadow_size)):
             raise ValueError("Dimensions and shadow size must be integers from 1 to 16384")
         if not isinstance(samples, int) or samples not in (1, 2, 4):
@@ -682,6 +682,7 @@ class Renderer:
         self._rays = gi_samples if lighting == "gi" else 0
         self._exposure = 2.0 ** exposure
         self._subframes, self._aperture, self._focus = subframes, aperture, focus
+        self._auto_aperture = auto_aperture or aperture is None
         rank = np.arange(subframes)
         order = lambda step: np.argsort(np.argsort((rank * step) % 1))
         self._offsets = (np.column_stack((order(.754877666), order(.569840291))) + .5) / subframes - .5
@@ -1541,7 +1542,8 @@ class Renderer:
             jitter = 2 * np.asarray(offset) / self._size
             # Named subjects and Python focus points can move during the
             # shutter. An explicit diameter (including zero) overrides them.
-            aperture = 0 if getattr(scene, "all_sharp", False) else self._aperture if self._aperture is not None else getattr(scene, "aperture_mm", 0)
+            aperture = getattr(scene, "aperture_mm", 0) if self._aperture is None else self._aperture
+            if self._auto_aperture and getattr(scene, "all_sharp", False): aperture = 0
             focus = self._focus or getattr(scene, "focus_m", None)
             self._device.update(aperture_mm=aperture, focus_m=focus if aperture and focus else "target")
             if aperture:

@@ -564,16 +564,19 @@ NSString *join(AVAssetWriter *writer, Reel &reel, NextSound next) {
     return nil;
 }
 
-bool wait(AVAssetWriter *writer, AVAssetWriterInput *input) {
-    while (!input.readyForMoreMediaData) {
+dispatch_time_t deadline() { return dispatch_time(DISPATCH_TIME_NOW, 900LL * NSEC_PER_SEC); }
+
+bool wait(AVAssetWriter *writer, AVAssetWriterInput *input, dispatch_time_t end) {
+    while (dispatch_time(DISPATCH_TIME_NOW, 0) < end) {
+        if (input.readyForMoreMediaData) return true;
         if (writer.status != AVAssetWriterStatusWriting) return false;
         [NSThread sleepForTimeInterval:.001];
     }
-    return true;
+    return false;
 }
 
 // Shrink one movie. The encoder looks at it twice, so quiet moments leave room for busy ones.
-NSString *shrink(AVAssetWriter *writer, const char *path, int width, int height, double video, int audio) {
+NSString *shrink(AVAssetWriter *writer, const char *path, int width, int height, double video, int audio, dispatch_time_t limit) {
     auto asset = open(path);
     auto shown = track(asset, AVMediaTypeVideo), heard = audio ? track(asset, AVMediaTypeAudio) : nil;
     auto curve = (__bridge NSString *)CMFormatDescriptionGetExtension(format(shown), kCVImageBufferTransferFunctionKey);
@@ -625,14 +628,14 @@ NSString *shrink(AVAssetWriter *writer, const char *path, int width, int height,
                 @autoreleasepool {
                     if (CMSampleBufferGetImageBuffer(frame) &&
                         CMTimeCompare(CMSampleBufferGetPresentationTimeStamp(frame), end) < 0 &&
-                        !(wait(writer, picture) && [picture appendSampleBuffer:frame]))
+                        !(wait(writer, picture, limit) && [picture appendSampleBuffer:frame]))
                         why = reason(writer.error, @"A frame could not be written.");
                     CFRelease(frame);
                 }
             }
             if (r.status == AVAssetReaderStatusFailed) why = reason(r.error, nil);
             [r cancelReading];
-            if (why) failure = why;
+            if (why) { failure = why; break; }
         }
         if (pass && !failure) return [picture markCurrentPassAsFinished];
         [picture markAsFinished];
@@ -647,7 +650,7 @@ NSString *shrink(AVAssetWriter *writer, const char *path, int width, int height,
         auto r = reader(asset, output, kCMTimeZero, &why);
         while (auto samples = why ? nullptr : [output copyNextSampleBuffer]) {
             @autoreleasepool {
-                if (CMSampleBufferGetDataBuffer(samples) && !(wait(writer, sound) && [sound appendSampleBuffer:samples]))
+                if (CMSampleBufferGetDataBuffer(samples) && !(wait(writer, sound, limit) && [sound appendSampleBuffer:samples]))
                     why = reason(writer.error, @"The sound could not be written.");
                 CFRelease(samples);
             }
@@ -656,7 +659,7 @@ NSString *shrink(AVAssetWriter *writer, const char *path, int width, int height,
         silence = why;
         [sound markAsFinished];
     });
-    dispatch_group_wait(work, DISPATCH_TIME_FOREVER);
+    if (dispatch_group_wait(work, limit)) return @"The copy timed out.";
     if (failure || silence) return failure ?: silence;
     [writer endSessionAtSourceTime:CMTimeRangeGetEnd(shown.timeRange)];
     return nil;
@@ -664,7 +667,7 @@ NSString *shrink(AVAssetWriter *writer, const char *path, int width, int height,
 } // namespace
 
 // Cancellation can block. On timeout the writer keeps its private directory until it stops.
-int writeMovie(const char *dest, char *error, size_t capacity, NSString *(^job)(AVAssetWriter *)) {
+int writeMovie(const char *dest, char *error, size_t capacity, NSString *(^job)(AVAssetWriter *), dispatch_time_t limit = 0) {
     @autoreleasepool {
         AVAssetWriter *writer = nil;
         NSString *failure = nil;
@@ -675,17 +678,19 @@ int writeMovie(const char *dest, char *error, size_t capacity, NSString *(^job)(
                 fileType:[url.pathExtension.lowercaseString isEqualToString:@"mov"] ? AVFileTypeQuickTimeMovie : AVFileTypeMPEG4
                 error:&why];
             failure = writer ? job(writer) : reason(why, @"The movie could not be created.");
+            auto timedOut = ^{
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                    [writer cancelWriting];
+                    unlink(url.fileSystemRepresentation);
+                    rmdir(url.URLByDeletingLastPathComponent.fileSystemRepresentation);
+                });
+                return 2;
+            };
+            if (limit && dispatch_time(DISPATCH_TIME_NOW, 0) >= limit) return timedOut();
             if (!failure) {
                 auto done = dispatch_semaphore_create(0);
                 [writer finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
-                if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 900LL * NSEC_PER_SEC))) {
-                    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-                        [writer cancelWriting];
-                        unlink(url.fileSystemRepresentation);
-                        rmdir(url.URLByDeletingLastPathComponent.fileSystemRepresentation);
-                    });
-                    return 2;
-                }
+                if (dispatch_semaphore_wait(done, limit ?: deadline())) return timedOut();
                 if (writer.status == AVAssetWriterStatusCompleted) return 0;
                 failure = reason(writer.error, @"The movie could not be finished.");
             }
@@ -709,7 +714,8 @@ extern "C" int ashen_media_join(const char *const *paths, int count, const char 
 // `video` and `audio` are bits a second. No `audio` leaves the copy silent.
 extern "C" int ashen_media_copy(const char *path, const char *dest, int width, int height, double video, int audio,
                                 char *error, size_t capacity) {
+    auto limit = deadline();
     return writeMovie(dest, error, capacity, ^(AVAssetWriter *writer) {
-        return shrink(writer, path, width, height, video, audio);
-    });
+        return shrink(writer, path, width, height, video, audio, limit);
+    }, limit);
 }

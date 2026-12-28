@@ -712,19 +712,25 @@ def gathers(shot, plan, settings, film, draft, free=True):
         plan["samples"] = settings["samples"] = 4                    # few looks leave the edges to these
 
 
+def optics(shot, options, *args, resolve_settings=resolve):
+    auto = ("aperture" not in options and options.get("subframes", 4) > 1
+            and getattr(shot, "has_focus", False) and not getattr(shot, "soft", False))
+    if auto: options["aperture"] = 6
+    plan, settings = resolve_settings(options, *args)
+    if auto: settings["auto_aperture"] = True
+    return plan, settings
+
+
 def planned(shot, action, args, size, wide, frames, fps, resolve_settings=resolve):
     """How a shot is to be drawn: the plan, the settings of the renderer, and whether what it shows stands still."""
     options = dict(args)
     if action=="render" and hasattr(shot,"find_cuts"): shot.find_cuts()
     if getattr(shot,"places",None) and args.get("quality","film")=="film":
         options.setdefault("subframes",48)            # soft edges of a cut-out add up from many samples
-    if args.get("subframes")==1 or args.get("quality")=="standard" and not any(args.get(k) for k in ("subframes","shutter","aperture","focus")):
-        pass                                          # one sharp pass is what was asked for
-    elif getattr(shot,"soft",False):
+    sharp = args.get("subframes")==1 or args.get("quality")=="standard" and not any(args.get(k) for k in ("subframes","shutter","aperture","focus"))
+    if not sharp and getattr(shot,"soft",False):
         options.setdefault("subframes",32 if options.get("quality","film") == "film" else 12)      # a soft edge is many sharp ones
-    elif getattr(shot,"has_focus",False):
-        options.setdefault("aperture",6)
-    plan, settings = resolve_settings(options,action,size,*wide,frames,fps)
+    plan, settings = optics(None if sharp else shot,options,action,size,*wide,frames,fps,resolve_settings=resolve_settings)
     prepare(shot,plan)
     if resolve_settings is resolve and "samples" not in args: gathers(shot,plan,settings,action=="render",size=="draft","subframes" not in args)
     if getattr(shot, "soft", False) and "aperture" not in args and plan.get("subframes", 1) > 1:

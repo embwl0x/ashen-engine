@@ -83,6 +83,17 @@ class Waiting(Swarm):
         setattr(self,key,value)
 
 
+class CrowdMesh(Later):
+    def __init__(self, host):
+        self.__dict__["host"] = host
+
+    def made(self):
+        return self.host.mesh
+
+    def __reduce__(self):
+        return self.made().__reduce__()
+
+
 class Stage:
     def __init__(self, t, duration):
         self.t = t
@@ -548,6 +559,7 @@ class Stage:
         if settings.get("grasp"):
             from .schema import check_grasps
             from .grasp import targets
+            self.hang()
             props = {k:v for k,v in zip(self.meshes,self.scene.objects)
                      if not hasattr(v,"joints") and getattr(v,"studio_primitive",(None,))[0]!="sparks"}
             check_grasps(settings["grasp"],props,self.duration,"person")
@@ -754,7 +766,7 @@ class Stage:
         drawing = dict(t=self.t,name=name,eye=self.view.eye,R=np.eye(3)[None],T=np.zeros((1,3)),target=targets.__getitem__,
                        shadow=shadow,tag=tag,fov=self.view.fov,pixels=getattr(self,"pixels",1080),aim=self.view.target)
         host = Waiting(self,(item,name,tuple(getattr(self.scene,"wind",(0,0)))),drawing)
-        self.meshes[name] = None
+        self.meshes[name] = CrowdMesh(host)
         self.scene.objects.append(host)
         self.bare.append((name,host))
         self.waiting.append(host)

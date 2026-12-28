@@ -17,7 +17,7 @@ from ashen_core import Renderer
 from .crew import Work
 from .machine import LEDGER
 from .once import LIES, STORE, hangs, stamp, trail, went
-from .quality import resolve
+from .schema import Problem
 from .shared import ENGINE, ROOT, copy, long, read, short
 from .titles import over, title
 
@@ -111,8 +111,14 @@ class Home:
         self.path, self.modules, self.files, self.told, self.count = [], {}, {}, {}, None
         self.wrote, self.met = set(), 0
         if not Home.engine:
-            Home.engine[os.path.abspath(__file__)] = stamp(__file__)
+            self.loaded()
             sys.addaudithook(Home.notice)
+
+    @staticmethod
+    def loaded():
+        for m in list(sys.modules.values()):
+            file = getattr(m, "__file__", None)
+            if file and ours(file := os.path.abspath(file)): Home.engine.setdefault(file, stamp(file))
 
     def __enter__(self):
         self.before, Home.now = (Home.now, sys.path[:], set(sys.modules)), self
@@ -173,9 +179,7 @@ class Home:
         """Everything this was made from: how each file looked when it was opened first, and what it holds. Of Ashen itself
         all that is loaded here counts."""
         if self.count != (count := (len(self.files), len(Home.engine), len(sys.modules))):
-            for m in list(sys.modules.values()):
-                file = getattr(m, "__file__", None)
-                if file and ours(file := os.path.abspath(file)): Home.engine.setdefault(file, stamp(file))
+            self.loaded()
             for path, look in {**self.files, **Home.engine}.items():
                 if path in self.told or path.endswith(".pyc"): continue
                 with suppress(OSError):
@@ -214,8 +218,18 @@ class Sources:
             if self.known[name] != expected: return False
         return True
 
+    def include(self, sources):
+        for path, (first, _) in sources.items():
+            if self.files.setdefault(path, first) != first: self.files[path] = 0
+        return marks(sources, self.folder)
+
     def stable(self):
-        return all(stamp(path) == look for path, look in self.files.items())
+        self.changed = None
+        for path, look in self.files.items():
+            if stamp(path) == look: continue
+            if ours(str(path)): raise Problem("film", f"Ashen changed while drawing ({path}). Run the command again")
+            self.changed = path
+        return self.changed is None
 
 
 STAYS = {".live", "scenes", "figures", "sculptures", "models", "places", "films", "exports"}      # what Ashen itself keeps in takes, which a shot finds by its name
@@ -253,8 +267,6 @@ def exposure(draw, shot):
             if soft: look["subframes"] = 16 if places else max(8, look["subframes"])
         elif places or soft:
             look["subframes"] = 48 if places else 32
-    if getattr(shot, "has_focus", False) and not soft and look.get("subframes", 4) > 1:
-        look.setdefault("aperture", 6)
     return look
 
 
@@ -272,13 +284,13 @@ class Layer:
             if not self.movie: self.open(draw, job)
 
     def open(self, draw, job):
-        from .render import Drawing, gathers
+        from .render import Drawing, gathers, optics
         from .scene import Shot
         w, h = self.size
         with redirect_stdout(sys.stderr):
             shot = self.home.run(self.file, draw["source"]).in_film(draw.get("focus")) if draw["kind"] == "shot" else Shot(draw["data"],defer=True)
         look = exposure(draw, shot)
-        plan, settings = resolve(dict(look, codec=job["codec"]), "render", job["name"], w, h, 1, self.fps)
+        plan, settings = optics(shot, dict(look, codec=job["codec"]), "render", job["name"], w, h, 1, self.fps)
         shot.data["duration"] = max(shot.data["duration"], self.first+draw.get("seconds", 0))
         if draw.get("free"):
             if hasattr(shot, "find_cuts"): shot.find_cuts()
