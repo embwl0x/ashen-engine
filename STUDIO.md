@@ -4,6 +4,8 @@
 
 Tell the agent “Film a wet city street at dusk for five seconds with street sounds.” The agent can use the [Mac](ONBOARDING.md) or [Linux](LINUX.md) engine. Run commands at its root. Relative paths start there.
 
+For moving terrain, timed landings, sound checks, matched clips and approval records, see [Creative tools](CREATIVE.md).
+
 ## From a sentence to a movie
 
 1. Run `./run.sh agent describe object city`. Save the returned `json` as `takes/idea.json`. For the street above set `duration` to `5`. For a moving camera try the [Python street shot](#draw-a-house-or-a-town). Use metres, Z up, front toward −Y, degrees and seconds. Names like `harbour` fill in settings. Copy a row with `./run.sh agent describe town harbour` and change any field.

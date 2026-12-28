@@ -841,11 +841,18 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
         if seconds is not None: machine.waited(seconds)
         if seconds is None or seconds > 1: print("Another film is being drawn, and there is not enough free memory for both. This one waits and then begins by itself."
               if seconds is None else f"It begins now, after {seconds:.0f} s.", file=sys.stderr, flush=True)
+    drawing = Drawing
+    timed = action == "render" and args.get("timings")
+    if timed:
+        if renderer_type is not Renderer:
+            raise Problem("timings", "Interval timings require the Mac Metal renderer")
+        from .timings import TimedDrawing, TimedRenderer
+        drawing, renderer_type = TimedDrawing, TimedRenderer
     with (Machine() as machine,
           Live(keep=revision == "0"*20, doing=action, folder=str(TAKES/directory.name), name=name, width=w, height=h, frames=frames, fps=fps,
                revision=revision, at=at, geometry=plan["geometry"]) as live,
           film(waits) if action == "render" else nullcontext(lambda: None) as shown,
-          Drawing(shot, plan, settings, (w, h), size, action=action, report=report, reusable=reusable, running=action == "render",
+          drawing(shot, plan, settings, (w, h), size, action=action, report=report, reusable=reusable, running=action == "render",
                   renderer_type=renderer_type) as draw):
         def drawn_at(times):
             for pixels in draw.pictures(times):
@@ -857,8 +864,10 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
             codec = plan["codec"]
             dest = directory/("film.mov" if codec == "prores" else "film.mp4")
             with closing(drawn_at([i/fps for i in range(count)])) as ready:
+                if timed: draw.begin()
                 writer(dest, lambda t: lambda: next(ready), count, fps, w, h, hdr=settings.get("hdr", False),
                        **({"hevc": True} if codec == "hevc" else {}))
+                if timed: draw.finish(machine)
                 for _ in ready: pass                                       # past its last picture it adds up what they told
             weather = draw.weather
             report.update(frames=count, fps=fps, seconds=count/fps, codec=codec)
@@ -922,6 +931,7 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
     result = {k: report[k] for k in ("revision","take","file","moved","elapsed","machine","frames","fps","audio","luma_5_50_95","times")
               if k in report}
     result["receipt"] = str(receipt)
+    if timed: result["timings"] = report["timings"]["summary"]
     if "grasp_summary" in report:
         result["grasp_summary"] = report["grasp_summary"]
     if ("sound" in plan or "subframes" in plan or plan["quality"] != "standard" or settings.get("hdr")

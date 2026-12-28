@@ -65,6 +65,10 @@ Studio, sound and Core
   ./run.sh agent preview halo --quality cinema
   ./run.sh agent film lightkeeper            Make a whole film from a list of shots, with sound and titles
   ./run.sh agent watch movie.mp4             See a whole movie in one picture, with what stands out
+  ./run.sh agent review movie.mp4 --span 1 2 Compare contacts, detail and sound. See CREATIVE.md
+  ./run.sh agent approve movie.mp4           Record approved sound and timing for check and carry
+  ./run.sh shot examples/floating_garden.py inspect --boundaries
+  ./run.sh shot examples/floating_garden.py render --timings
   ./run.sh agent bring robot.glb             Bring in a 3D model with its pictures, bones and clips
   ./run.sh agent bring fox                   Turn a drawing or photo into a figure that moves
   ./run.sh agent sculpt sam --start person   Make a person, a creature or anything from scratch

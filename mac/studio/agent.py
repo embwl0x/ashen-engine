@@ -74,6 +74,7 @@ ACTIONS = {
     "board": ("Render a six-frame contact sheet in time order. found says what a viewer would notice over the whole shot. Default draft.", {**FPS, **QUALITY}),
     "render": ("Export a movie. Add soundtrack=auto for music and cut detection. Defaults to full HD 60, silent but for wind and rain outdoors.",
                {**QUALITY, **FPS, **sound.OPTIONS, "codec": choice(*CODECS),
+                "timings":{"type":"boolean","description":"Include interval costs and the slowest section in the Mac render receipt."},
                 "impacts":{"type":"boolean","description":'Hear dropped props and broken or built pieces land. In Python use s.floor() then s.add("key", pos=(0,0,1), drop={"support":"floor"}).'},
                 "reuse":{"type":"boolean","default":True,"description":"Reuse static geometry and shadows across camera samples."},
                 "footsteps":{"type":"boolean","description":'Hear the steps of people, figures and sculptures. In Python start with s.person(motion="walk").'}}),
@@ -102,6 +103,12 @@ ACTIONS = {
               "near":{"anyOf":[{"type":"string"},number(0,36000)],"description":"Look closer: a shot by name, or a second of the film."},
               "wait":{**number(0,3600),"description":"Seconds to wait for it before answering. It goes on drawing either way."},
               "stop":{"type":"boolean","description":"Stop drawing. Finished pieces are kept."}}),
+    "review": ("Compare selected frames, detail crops, an optional short clip and authored sound events. Returns a compact summary and paths.",
+               {"movie":{**sound.TAKE, "description":"A take ID. Local CLI also accepts a movie path."},
+                "reference":{**sound.TAKE, "description":"Earlier take ID for matched frames."},
+                **TIMES,
+                "span":{**array(number(0,3600),2,2), "description":"Clip start and duration in seconds, up to 12 seconds long."},
+                "crop":{**array(number(0,65536,"integer"),4,4), "description":"Left, top, width and height in source pixels."}}),
     "watch": ("Watch any movie from start to end. Answers with one picture of the whole film and a list of what a person would notice: jumps, flicker, black or still stretches, sound that clips or misses its mark.",
               {"movie":{"type":"string","description":"A take ID, a film by name, or on the command line the path of a movie."},
                "near":{"anyOf":[{"type":"string","pattern":SECOND},number(0,36000)],"description":"A second of the movie to look at closely, such as 35.9, nine frames in a row."}}),
@@ -139,6 +146,7 @@ GUIDE = {
     "titles": "Words on the picture: titles in a film or s.title in a Python shot. Letters that stand in the scene: shape text. See FILMS.md.",
     "light": "Try light:{time:17.5} or s.light(time=17.5). Sunrise 6, noon 12, sunset 18. Give lamps beside light. Add to for a tube or aim and spread for a spot. For more than 64 use daylight in Film on a ray tracing Mac. show adds the bulb. light.air is dust that shows the beams. See STUDIO.md.",
     "listen": HOW,
+    "creative": "See CREATIVE.md and examples/floating_garden.py for a moving landscape, camera, jewel and shared sound events. Use review for selected moments and detail. On the Mac CLI use agent approve, check and carry to preserve approved work.",
     "custom": "For original Python geometry and Metal use ./run.sh shot FILE.py locally. See AGENTS.md.",
 }
 
@@ -274,22 +282,25 @@ def inputs(action, script=False, local=False, *, backend=None):
         return record(ACTIONS[action][1])
     if action in ("schema", "capabilities"):
         return record({})
-    standalone = action in ("score","sound","bring","sculpt","export","film","watch")
+    standalone = action in ("score","sound","bring","sculpt","export","film","watch","review")
     fields = {**({} if script or standalone else SOURCE), **ACTIONS[action][1]}
     if backend and action in ("preview", "board", "render"):
         fields = {k: v for k, v in fields.items() if k not in OPTIONS}
         fields.update(backend.options)
         if action == "render":
             fields["codec"] = choice(*backend.codecs)
+            fields.pop("timings", None)
+    if action == "review" and local:
+        fields.update({k:{"type":"string"} for k in ("movie","reference","events","stem","against","shot","receipt")})
     if local and action in ("score","sound","render"):
         fields.update(sound.LOCAL)
     required = [] if script or standalone else ["scene"]
     if action == "inspect":
-        return record({**TIME, "size": SIZE}) if script else dict(record(fields), oneOf=[{"required":["take","spot"]},{"required":["scene"]}])
+        return record({**TIME, "size": SIZE, "boundaries":{"type":"boolean"}}) if script else dict(record(fields), oneOf=[{"required":["take","spot"]},{"required":["scene"]}])
     if action=="sound":
         required = ["seconds"]
-    elif action in ("sculpt","export","film","watch"):
-        required = [{"sculpt":"sculpture","export":"name","film":"film","watch":"movie"}[action]]
+    elif action in ("sculpt","export","film","watch","review"):
+        required = [{"sculpt":"sculpture","export":"name","film":"film","watch":"movie","review":"movie"}[action]]
     elif action=="score" and not local:
         required = ["take"]
     if action == "frame":
@@ -320,7 +331,7 @@ def watched(action, params, *args, **how):
     if args and args[0] or how.get("script"):                               # what a shot reads beside itself comes along with its take
         from .reel import Home
         with Home(): return act(action, params, *args, **how)
-    if action not in ("sculpt", "bring", "watch") or not isinstance(params, dict):
+    if action not in ("sculpt", "bring", "watch", "review") or not isinstance(params, dict):
         return act(action, params, *args, **how)
     what = next((params[k] for k in ("sculpture", "model", "picture", "movie") if isinstance(params.get(k), str)), None)
     with Live(doing=action, name=what and Path(what).stem):
@@ -341,9 +352,19 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
         if previous["action"] not in ("render","score") or original.name not in ("film.mp4","film.mov","scored.mp4","scored.mov"):
             raise Problem("film", "Choose the movie from a completed shot render")
         score = Script(script)
+        from .creative import picture_events, save_events
+        from .events import Timeline
+        timeline = getattr(score.build, "__globals__", {}).get("EVENTS")
+        if not isinstance(timeline, Timeline):
+            timeline = picture_events(original)
+        if timeline is not None:
+            timeline.check_duration(previous["seconds"])
         if score.soundtrack:
             opts = sound.defaults(score.soundtrack)
-            return sound.create(TAKES,"score",dict(opts,replace_audio=True),film=original)
+            out = sound.create(TAKES,"score",dict(opts,replace_audio=True),film=original)
+            if timeline is not None:
+                out["events"] = save_events(out, timeline)
+            return out
         if not callable(score.score):
             raise Problem("score", "Define score(t) in the shot file")
         folder = Path(tempfile.mkdtemp(prefix="score-", dir=TAKES))
@@ -355,7 +376,10 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
         report = {**previous, "action":"score", "take":folder.name, "source_film":str(original), "machine":machine.told(), "audio":"AAC stereo 48 kHz",
                   "score_sha256":sha256(score.text).hexdigest(), "file":str(dest), "receipt":str(receipt)}
         receipt.write_text(json.dumps(report, indent=2)+"\n")
-        return {k:report[k] for k in ("action","take","file","seconds","audio","machine","receipt")}
+        out = {k:report[k] for k in ("action","take","file","seconds","audio","machine","receipt")}
+        if timeline is not None:
+            out["events"] = save_events(out, timeline)
+        return out
     if action not in ACTIONS:
         raise Problem("action", "Choose " + ", ".join(ACTIONS))
     validate(params, inputs(action, script is not None, local, backend=backend), "arguments")
@@ -368,7 +392,15 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
     if action in ("score","sound"):
         if action=="score" and not film and not params.get("take"):
             raise Problem("film","Pass a movie path or the take ID returned by render")
-        return sound.create(TAKES,action,params,film=film)
+        if action == "score" and not params.get("dry_run"):
+            from .creative import picture_events, save_events
+            timeline = picture_events(Path(film).expanduser().resolve() if film else sound.from_take(TAKES, params["take"]))
+        else:
+            timeline = None
+        out = sound.create(TAKES,action,params,film=film)
+        if timeline is not None:
+            out["events"] = save_events(out, timeline)
+        return out
     if action == "bring":
         what = params.get("model") or params.get("picture")
         if backend:
@@ -412,8 +444,19 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
     if action == "film":
         if backend and not backend.films: raise Problem("action", "Make films on a Mac or with the Linux OpenGL launcher. This backend draws single shots")
         return films.advance(params["film"], params.get("set"), params.get("final", False), params.get("near"), params.get("wait"), params.get("stop", False), way)
+    if action == "review":
+        from .creative import review_movie
+        return review_movie(TAKES, params, local=local)
     if action == "watch":
-        return films.look(params["movie"], params.get("near"), way)
+        reply = films.look(params["movie"], params.get("near"), way)
+        if local and "near" not in params:
+            from .creative import check_events
+            sync = reply["event_sync"] = check_events(Path(reply["movie"]), Path(reply["look"]).parent)
+            if sync.get("inspect"):
+                reply["do"] = "Listen at the flagged times in event_sync.inspect. Look at the sheet and check found."
+            elif sync["status"] == "unassessed":
+                reply["do"] += " Authored event sync was not assessed."
+        return reply
     if action == "capabilities":
         caps = backend.capabilities() if backend else feature_report()
         return dict(caps, sound=sound.capabilities())
@@ -427,8 +470,17 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
     args = dict(params)
     if script:
         shot = Script(script)
+        from .events import Timeline
+        timeline = getattr(shot.build, "__globals__", {}).get("EVENTS")
+        if isinstance(timeline, Timeline):
+            timeline.check_duration(shot.data["duration"])
         rev = sha256(shot.text).hexdigest()[:20]
         if action == "inspect":
+            if args.get("boundaries"):
+                if "at" in args:
+                    raise Problem("at", "Use either --boundaries or --at")
+                from .creative import boundaries
+                return boundaries(shot, timeline)
             at = args.get("at", 0)
             if at > shot.data["duration"]:
                 raise Problem("at", "Choose a time within the shot")
@@ -489,6 +541,9 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
     if action in ("preview", "board") and not args.get("dry_run"):
         w, h = dimensions(shot.data, args.get("size", "draft"))
         out.update(look(shot, w/h))
+    if action == "render" and script and isinstance(timeline, Timeline) and out.get("file"):
+        from .creative import save_events
+        out["events"] = save_events(out, timeline)
     if action == "render" and way == "cli" and out.get("file") and not backend:
         out["next"] = f"./run.sh agent watch {shlex.quote(str(out['file']))}"
         out["several shots"] = "./run.sh agent film NAME joins them, adds sound and titles, and checks the whole"
@@ -571,7 +626,7 @@ def tool_result(name, args, *, backend=None):
         with redirect_stdout(sys.stderr):                                 # the wire carries replies only
             result = run(action, args or {}, backend=backend, way="mcp")
         content = [{"type": "text", "text": json.dumps(result, separators=(",", ":"))}]
-        shown = result.get("file" if action in ("preview", "board") else "look") if action in ("preview", "board", "bring", "sculpt", "film", "watch") else None
+        shown = result.get("file" if action in ("preview", "board") else "look") if action in ("preview", "board", "bring", "sculpt", "film", "watch", "review") else None
         if shown:
             with Image.open(shown) as im:
                 im = im.convert("RGB")
@@ -848,6 +903,15 @@ class Parser(argparse.ArgumentParser):
 
 
 def main(argv, script=False, *, backend=None, launcher="./run.sh"):
+    if not script and argv[:1] in (["approve"], ["check"], ["carry"]):
+        from .creative import approvals
+        try:
+            result = approvals(argv, Parser, launcher, TAKES)
+            print(json.dumps(result, separators=(",", ":")), flush=True)
+            return 0
+        except Exception as exc:
+            print(json.dumps(failure(exc)))
+            return 1
     if not script and argv == ["serve"]:
         return serve(backend=backend)
     if not script and argv and argv[0] in ("call","describe"):
@@ -862,6 +926,7 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
     parser = Parser(prog=launcher + " " + ("shot" if script else "agent"))
     if script:
         parser.add_argument("file")
+        parser.add_argument("--boundaries", action="store_true", default=None, help="inspect: build each declared BOUNDARIES and EVENTS time without drawing")
         parser.add_argument("--film", help="score: the finished movie to put sound on. Every other take gets a folder of its own")
         parser.add_argument("action", choices=["preview","board","inspect","render","score"], nargs="?", default="preview")
     else:
@@ -891,6 +956,17 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         parser.add_argument("--model", help="bring: a model file or a model by name, the same as giving it first")
         parser.add_argument("--subject")
         parser.add_argument("--fill", type=float)
+    if not script and argv[:1] == ["review"]:
+        parser.add_argument("--reference", help="Earlier take or local movie for comparison")
+        parser.add_argument("--crop", type=int, nargs=4, metavar=("X","Y","WIDTH","HEIGHT"))
+        parser.add_argument("--span", type=float, nargs=2, metavar=("START","DURATION"))
+        parser.add_argument("--events", help="Timeline JSON file for an external mix")
+        parser.add_argument("--stem", help="Separate effects track aligned with the movie")
+        parser.add_argument("--against", help="Approval record to check with the movie")
+        parser.add_argument("--shot", help="Python source for approved definitions")
+        parser.add_argument("--receipt", help="Ashen receipt for approved picture settings")
+    if not backend:
+        parser.add_argument("--timings", action="store_true", default=None, help=ACTIONS["render"][1]["timings"]["description"])
     for key in ("footsteps","impacts"):
         parser.add_argument("--"+key, action="store_true", default=None, help=ACTIONS["render"][1][key]["description"])
     parser.add_argument("--no-reuse",dest="reuse",action="store_false",default=None,help="Rebuild static geometry on each pose")
@@ -970,13 +1046,13 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
             value = args["scene"]
             if value == "-":
                 args["scene"] = decode(sys.stdin.buffer.read(LIMIT+1))
-            elif value.endswith(".json") and action not in ("export","film","watch"):
+            elif value.endswith(".json") and action not in ("export","film","watch","review"):
                 args["scene"], called = decode(Path(value).read_bytes()), Path(value).stem
         if not script and action=="bring" and "scene" in args:
             args["picture"] = args.pop("scene")
-        if not script and action in ("sculpt","export","film","watch"):
+        if not script and action in ("sculpt","export","film","watch","review"):
             if "scene" in args:
-                args[{"sculpt":"sculpture","export":"name","film":"film","watch":"movie"}[action]] = args.pop("scene")
+                args[{"sculpt":"sculpture","export":"name","film":"film","watch":"movie","review":"movie"}[action]] = args.pop("scene")
         for key in ("set","patch"):
             if key in args:
                 args[key] = decode(Path(args[key][1:]).read_bytes() if args[key].startswith("@") else args[key])
