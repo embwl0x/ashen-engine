@@ -17,7 +17,7 @@ for "gi", one diffuse bounce. Glass goes over the result just as in film.
 """
 from contextlib import ExitStack
 from copy import copy
-from functools import cache, lru_cache
+from functools import cache, lru_cache, partial
 from hashlib import sha256
 import importlib.util
 from math import gcd
@@ -333,15 +333,16 @@ def _exact_translations(offset, shifts):
             (shifts == np.rint(shifts / step) * step).all())
 
 
-def _position_errors(items, each, vertices):
+def _position_errors(items, each, vertices, orders=None):
     """Recover the bits lost when distant placements were packed to float32.
 
     Keep the ordinary world positions for shadows. The extra attribute is
     independent of the eye, so a frozen scene still needs only one upload.
+    orders says which points the rows of each item are, if not its corners.
     """
     errors = None
     start = 0
-    for (item, count), size in zip(items, each):
+    for k, ((item, count), size) in enumerate(zip(items, each)):
         end = start + count*size
         if not count or not size:
             continue
@@ -358,7 +359,7 @@ def _position_errors(items, each, vertices):
                 matrices = np.asarray(item.transform)[None, :, :]
         if distant:
             mesh = item.mesh
-            order = getattr(mesh, "corners", None)
+            order = orders[k] if orders else getattr(mesh, "corners", None)
             packed = vertices[start:end, :3].reshape(count, size, 3)
             # Work in batches for swarms and large indexed meshes alike.
             step = max(1, BATCH // size)
@@ -703,6 +704,9 @@ class Renderer:
         # makes it custom: that code can read gl_PrimitiveID, tags, every map and other uniforms.
         self._custom = not builtin(*(stage for name in ("caster", "surface", *(SCREEN if self._screen else ())) for stage in programs[name]))
         self._reuse_sun = self._batch_paint = not self._custom
+        # Corners that share a row share gl_VertexID too. A hook that counts corners gets a row for each.
+        counted = lambda parts: sum(parts.get(part, "").count(name) for part in self._parts for name in ("gl_VertexID", "vTriangle"))
+        self._share = not self._custom or counted(self._parts) <= counted(default)
         if self._screen and not self._custom:
             defines["ASHEN_COMPACT_HOOKS"] = True
         scene_dtype = "f2" if self._linear else "f1"
@@ -1342,7 +1346,9 @@ class Renderer:
         nat = len(getattr(scene,"atmosphere",())) > 11 and float(scene.atmosphere[10,2]) > 0
         combed = any(alive(o.mesh) == 3 and (o.mesh.surface[:,5] < -11.42).any() for o in moving)     # hair with streaks of its own
         local, data = self._local or streets or plants or matter or combed, self._data or streets or matter or plants or nat
-        strands, fill = [], Spread(scene, self._kept, self._lifelike)
+        # A picture that is half clear draws lots by the number of the triangle, counted in rows.
+        share = self._share and not any(getattr(getattr(o.mesh, "paint", None), "veil", 0) for o in moving)
+        strands, fill = [], Spread(scene, self._kept, self._lifelike, share)
         vertices = flatten(scene, False, local, optics=True, data=data, matter=matter, strands=strands, fill=fill)[0]
         batches = []
         for item, mesh, offset in fixed:
@@ -1361,7 +1367,12 @@ class Renderer:
         sizes = np.repeat(each, counts).astype(int)
         starts = np.cumsum(sizes) - sizes
         n = sum(counts[:len(moving)])
-        first = vertices[starts[:n], :16]
+        # Draws count corners. Where some share a row, the rows of a part start elsewhere.
+        shared = fill.index is not None
+        room = fill.each if shared else each[:len(moving)]
+        heads = np.repeat(room, counts[:len(moving)]).astype(int)
+        heads = np.cumsum(heads) - heads
+        first = vertices[heads, :16]
         if batches:
             first = np.vstack([first[:,:16], *(b.first[:,:16] for b in batches)])
         # The city mesh carries a finish per corner. Its traffic carries the same
@@ -1384,7 +1395,7 @@ class Renderer:
             # A swarm repeats the same UV and vertex color rows. Expand
             # indexed corners once per item and broadcast to all its copies.
             start = 0
-            for (item, count), size, paint in zip(items, each, paints):
+            for (item, count), size, paint in zip(items, room, paints):
                 end = start + count*size
                 if paint is not None and end > start:
                     mesh = item.mesh
@@ -1443,7 +1454,7 @@ class Renderer:
             picture_levels = max(glass_levels, mirrored, levels(np.log2(self.height) - 4))
         sun = spheres = None
         if casts.any():
-            low, high = _bounds(vertices, starts[:n]) if n else (np.empty((0,3)),)*2
+            low, high = _bounds(vertices, heads) if n else (np.empty((0,3)),)*2
             if batches:
                 low, high = (np.vstack([a, *(b.bounds[k] for b in batches)]) for k,a in enumerate((low, high)))
             spheres = np.column_stack(((low + high) / 2, np.linalg.norm(high - low, axis=1) / 2)).astype(float)
@@ -1460,7 +1471,7 @@ class Renderer:
             light &= paint_keys < 0
         glass, shiny = glass & ~light, shiny & ~light
         smoky = np.repeat([hasattr(item.mesh, "smoke") for item, _ in items], counts).astype(bool)
-        geometry = SimpleNamespace(vertices=vertices, extra=extra, strands=strands, starts=starts, sizes=sizes, casts=casts, light=light, glass=glass, shiny=shiny, untraced=untraced,
+        geometry = SimpleNamespace(vertices=vertices, index=fill.index, extra=extra, strands=strands, starts=starts, sizes=sizes, casts=casts, light=light, glass=glass, shiny=shiny, untraced=untraced,
                                    smoky=smoky,
                                    city=city, grow=grow, matter=np.repeat(made,counts) if matter else None,
                                    recipes=[m-32 for item,_ in items if (m := getattr(item.material,"matter",0))], local=local, data=data, nature=nat,
@@ -1472,7 +1483,7 @@ class Renderer:
         if matter and any(hasattr(item.mesh,"grove") for item,_ in items):
             geometry.land = geometry.matter & np.repeat([hasattr(item.mesh,"grove") for item,_ in items],counts)
             geometry.matter &= ~geometry.land
-        geometry.errors = _position_errors(items[:len(moving)], each, vertices)
+        geometry.errors = _position_errors(items[:len(moving)], room, vertices, fill.orders)
         geometry.batches = batches
         geometry.corrected = geometry.errors is not None or any(b.corrected for b in batches)
         geometry.life, geometry.eyes = {}, []
@@ -1682,6 +1693,11 @@ class Renderer:
             # without a SURFACE hook). Keep its slot in the packed stride.
             more = [one for one, used in ((DATA, geometry.data), ((" 4f",("substance",)), geometry.matter is not None), (LOCAL, geometry.local)) if used]
             layout, names = VERTEX+"".join(f for f, _ in more), ATTRIBUTES+tuple(n for _, name in more for n in name)
+            index = None
+            if geometry.index is not None:
+                index = self._refill("index", geometry.index, not self._kept["sent"])
+                self._kept["sent"] = True
+            array = partial(ctx.vertex_array, index_buffer=index, skip_errors=True)
             correction = []
             if geometry.errors is not None:
                 correction.append((own(ctx.buffer(geometry.errors)), "3f", "pointError"))
@@ -1701,12 +1717,12 @@ class Renderer:
                 for suffix in suffixes:
                     if name == "surface" and not suffix:
                         continue
-                    self._vaos[name+suffix] = own(ctx.vertex_array(self._program(name+suffix), content + (still if "life" in name else []), skip_errors=True))
+                    self._vaos[name+suffix] = own(array(self._program(name+suffix), content + (still if "life" in name else [])))
             if geometry.grow is not None:
-                self._vaos["caster grow"] = own(ctx.vertex_array(self._program("caster grow"), content, skip_errors=True))
+                self._vaos["caster grow"] = own(array(self._program("caster grow"), content))
             if geometry.glass.any():
                 for name in ("thick", *(("tint",) if geometry.tints.any() else ())):
-                    self._vaos[name] = own(ctx.vertex_array(self._program(name), content, skip_errors=True))
+                    self._vaos[name] = own(array(self._program(name), content))
             inputs = {"caster": [(buffer, f"3f {vertices.strides[0]-12}x", "point")], "surface": [(buffer, layout, *names)]}
             if extra is not None:
                 uv_buffer = own(ctx.buffer(extra))
@@ -1714,31 +1730,31 @@ class Renderer:
                 _set(self._program("surface paint"), "separateUV", multiple)
             for name, content in inputs.items():
                 content += correction
-                self._vaos[name] = own(ctx.vertex_array(self._program(name), content, skip_errors=True))
+                self._vaos[name] = own(array(self._program(name), content))
                 if extra is not None and (name == "surface" or geometry.caster_paint is not None):
                     fields = ("2f 4f1", "wrap", "ink")
                     if multiple:
                         # Shadow cutouts only sample base color. Skip the remaining coordinates.
                         fields = (("2f 4f1 32x", "wrap", "ink") if name == "caster" else
                                   ("2f 4f1 4f 4f", "wrap", "ink", "finishAndNormal", "glowAndAO"))
-                    self._vaos[name+" paint"] = own(ctx.vertex_array(self._program(name+" paint"), content+[(uv_buffer, *fields)], skip_errors=True))
+                    self._vaos[name+" paint"] = own(array(self._program(name+" paint"), content+[(uv_buffer, *fields)]))
                     if name == "surface" and geometry.nature:
                         _set(self._program("surface paint nature", "surface.vert", "surface.frag"), "separateUV", multiple)
-                        self._vaos["surface paint nature"] = own(ctx.vertex_array(self._program("surface paint nature", "surface.vert", "surface.frag"), content+[(uv_buffer, *fields)], skip_errors=True))
+                        self._vaos["surface paint nature"] = own(array(self._program("surface paint nature", "surface.vert", "surface.frag"), content+[(uv_buffer, *fields)]))
         # A cached pose reuses these GPU buffers. Only the draw ranges,
         # materials and lighting bounds are needed on the CPU from here.
-        geometry.vertices = geometry.extra = geometry.still = geometry.palette = geometry.strands = None
+        geometry.vertices = geometry.index = geometry.extra = geometry.still = geometry.palette = geometry.strands = None
         self._loaded = geometry
         geometry.errors = None
 
-    def _refill(self, name, rows):
+    def _refill(self, name, rows, fresh=True):
         """A sculpture that moves brings as many rows with every pose. Writing over them takes a third of a new buffer's time."""
         buffer = self._refilled.get(name)
         if buffer is None or buffer.size != rows.nbytes:
             if buffer is not None:
                 buffer.release()
             buffer = self._refilled[name] = self.ctx.buffer(rows)
-        else:
+        elif fresh:
             buffer.write(rows)
         return buffer
 

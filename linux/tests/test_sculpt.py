@@ -211,6 +211,70 @@ class Drawing(Sculpted):
                 plain = flatten(scene, False, optics=True, **more)[0]
                 native = flatten(scene, False, optics=True, fill=Spread(scene, {}), **more)[0]
                 np.testing.assert_allclose(native, plain, atol=2e-6)
+                fill = Spread(scene, {}, share=True)
+                shared = flatten(scene, False, optics=True, fill=fill, **more)[0]
+                self.assertLess(len(shared), len(native)/2)
+                np.testing.assert_array_equal(shared[fill.index], native)
+
+    def test_corners_share_the_points_they_meet_in(self):
+        """The picture is the same to the last bit, also for a point without a side and a cut-down copy."""
+        from ashen_core import Renderer
+        parts = dict(self.posed())
+        parts["bare"] = bare = copy(self.made.meshes["skin"])
+        bare.positions, bare.normals = bare.positions + np.float32([.12, 0, 0]), bare.normals.copy()
+        bare.normals[::5], bare.corners = 0, bare.corners[:len(bare.corners)//6*3]
+        far = self.stage(parts, (.7, -.8, .16))
+        far.scene.objects[0].position = np.array([200.1, 0, .03])
+        for scene, options in ((self.stage(parts), {}), (self.stage(parts), {"lifelike": True}), (self.stage(parts), {"subframes": 4, "lighting": "reflections"}), (far, {})):
+            seen = []
+            for share in (True, False):
+                with self.subTest(**options), Renderer(192, 192, 512, 1, **options) as renderer:
+                    self.assertTrue(renderer._share)
+                    renderer._share = share
+                    seen.append(renderer.render(scene.scene, scene.view))
+                    self.assertEqual("index" in renderer._refilled, share)
+            np.testing.assert_array_equal(*seen)
+
+    def test_corners_go_to_the_card_only_when_they_change(self):
+        from ashen_core import Renderer
+        parts = dict(self.posed())
+        cut = {**parts, "skin": copy(parts["skin"])}
+        cut["skin"].rest = copy(cut["skin"].rest)
+        cut["skin"].rest.corners = np.roll(cut["skin"].rest.corners, 300)
+        with Renderer(192, 192, 512, 1) as renderer:
+            sent, refill = [], renderer._refill
+            def noted(name, rows, fresh=True):
+                if name == "index":
+                    sent.append(fresh)
+                return refill(name, rows, fresh)
+            with mock.patch.object(renderer, "_refill", noted):
+                first, again, changed, back = (renderer.render(s.scene, s.view) for s in map(self.stage, (parts, parts, cut, parts)))
+        self.assertEqual(sent, [True, False, True, True])
+        np.testing.assert_array_equal(first, again)
+        np.testing.assert_array_equal(first, back)
+        np.testing.assert_array_equal(first, changed)
+
+    def test_the_limit_counts_rows(self):
+        from ashen_core import Renderer
+        from studio import flatten
+        stage = self.stage()
+        for item in stage.scene.objects:            # nothing here can be drawn in fewer points
+            item.mesh = copy(item.mesh)
+            item.mesh.__dict__.pop("own", None)
+        corners = sum(map(flatten.filled, stage.scene.objects))
+        with mock.patch.object(flatten, "LIMIT", corners//6), Renderer(64, 64, 256, 1) as renderer:
+            renderer.render(stage.scene, stage.view)
+            renderer._share = False
+            with self.assertRaisesRegex(ValueError, f"This scene has {corners//3:,} triangles"):
+                renderer.render(stage.scene, stage.view)
+
+    def test_a_hook_that_counts_corners_gets_them_all(self):
+        from ashen_core import Renderer
+        from ashen_core.renderer import SOURCE
+        text = SOURCE.read_text()
+        self.assertIn("    vLocal =", text)
+        with Renderer(64, 64, 256, 1, source=text.replace("    vLocal =", "    vEmission += float(gl_VertexID % 3) * 1e-9;\n    vLocal =")) as renderer:
+            self.assertFalse(renderer._share)
 
     def test_each_look_has_its_own_light(self):
         from ashen_core.deform import bent
