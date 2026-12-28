@@ -89,13 +89,14 @@ def spare():
 
 
 def weight(process=None):
-    """What a process of this user holds, on the chip too. This one, if none is named."""
+    """What a process of this user holds, on the chip too. This one, if none is named, and nothing for 0, which is one to come."""
+    if process is None: process = os.getpid()
     if sys.platform != "darwin":
-        with suppress(OSError): return int(Path(f"/proc/{process or 'self'}/statm").read_text().split()[1])*mmap.PAGESIZE
+        with suppress(OSError): return int(Path(f"/proc/{process}/statm").read_text().split()[1])*mmap.PAGESIZE
         return 0
     out = (ct.c_uint64*64)()
-    ct.CDLL(None).proc_pid_rusage(process or os.getpid(), 0, out)
-    return out[9] or (0 if process else resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    ct.CDLL(None).proc_pid_rusage(process, 0, out)
+    return out[9] or (resource.getrusage(resource.RUSAGE_SELF).ru_maxrss if process == os.getpid() else 0)
 
 
 def ran(process):
