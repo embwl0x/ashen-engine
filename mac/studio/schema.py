@@ -212,7 +212,7 @@ MILLIMETRES = number(0,100)
 STUFF = dict(hard={"type":"number","minimum":.001,"maximum":100000,"description":"In megapascals: snow .02, oak 60, concrete 500, steel 1800, granite 4000."},
     brittle={**UNIT,"description":"0 dents and flows, 1 chips and cracks."},spring={**UNIT,"description":"The share of a blow it gives back, as rubber does."},
     heavy={**number(1,30000),"description":"Kilos in a cubic metre."},skin={**MILLIMETRES,"description":"Millimetres of paint or varnish. A mark that goes deeper shows what is under it."},
-    under={"type":"string","description":"What lies under the skin: a colour or a material such as steel."})
+    under={"anyOf":[HEX,{"type":"string","pattern":"^([^#].*)?$"}],"description":"What lies under the skin: a colour such as #b8bcc0 or a material such as steel."})
 INVENT = record(dict(STUFF,like=NAMED,piece={"type":"string","description":"JPEG or PNG, or bed, split, furrow, smooth, soil, litter, sand, snow, cast, fired, grain, oxide, weave or hide."},across={"type":"number","exclusiveMinimum":0},
     lay=choice("free","along","laid","heap"),round=UNIT,shift=UNIT,unit=array({"type":"number","minimum":.000001},2,2),joint=POSITIVE,mortar=HEX,grout=choice(*MATTER),color=HEX,angle=ANGLE,
     crystal=POSITIVE,rise=number(-1,1),relief=POSITIVE,contrast=POSITIVE,years=POSITIVE,scale=number(.01,1000),colors=array(HEX,2,4),glow=number(0,16),

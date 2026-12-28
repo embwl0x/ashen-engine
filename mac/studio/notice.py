@@ -16,6 +16,7 @@ from . import ways
 from .crew import each
 from .focus import spot
 from .lens import Looks
+from .marks import behind
 from .reel import Reader
 from .scene import crate
 from .watch import clock, finding, runs
@@ -758,7 +759,8 @@ def through(shot, aspect, start, end, out, last=False):
     moments = Moments(shot, aspect, held)
     looks = [dict(one, part=i) for (i, _), one in zip(times, each(moments, [*([(max(start, end-1/60), False)] if last else []), *((t,) for _, t in times)])[last:])]
     called = {k: name for one in reversed(looks) for k, name in one["called"].items()}
-    if found := said(shot, parts, looks, moments.see, called, every):
+    found = said(shot, parts, looks, moments.see, called, every)
+    if found := sorted(found+backward(shot, start, end, called), key=lambda f: f["at"]):
         out["found"] = found+out.get("found", [])
     if not every:
         out["looked"] = f"Looked at {len(looks)} moments in {len(parts)} of {len(shots)} shots between cuts, up to {clock(parts[-1][1])}. Faults in the rest can slip through."
@@ -771,6 +773,22 @@ def turning(key, out, within, see):
         t = (out+within)/2
         out, within = (out, t) if key in see(t)["facts"] else (t, within)
     return (out+within)/2
+
+
+def backward(shot, start, end, called={}):
+    """The sentences for what strikes from the wrong side, one for each thing that does."""
+    found, met = [], []
+    with suppress(Exception):                         # a blow that cannot be stops the shot, and that is said elsewhere
+        met = behind(shot, start, end)
+    for name in dict.fromkeys(who for _, who, *_ in met):
+        mine = [m for m in met if m[1] == name]
+        at, _, _, face, turns = mine[0]
+        them = [f"{called.get(on, on)} at {t:.2f} s" for t, _, on, *_ in mine]
+        them = ", ".join(them[:-1])+" and "+them[-1] if len(them) > 1 else them[0]
+        name, side = called.get(name, name), [round(float(v), 2)+0. for v in face]
+        found.append(finding("backward", at, f"{name} strikes {them} from behind, out of the very thing it hits.",
+                             f"Bring {name} in from the side that is hit, {side}. "+("Its turn has the wrong sign: change it in the whole track, also in where it starts." if turns else "Start its track on that side.")))
+    return found
 
 
 def said(shot, parts, seen, see, called, every):

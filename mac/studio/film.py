@@ -1277,7 +1277,8 @@ def look(name, near=None, way="cli", *, beside=None, **part):
         seen_ = bundle(movie, folder, reference=beside and called(beside, local), **part)
         return dict(answer, look=seen_.pop("sheet"), **seen_)
     known = of(movie, about["seconds"])
-    told_ = watch.film(movie, folder/"look.jpg", **(known or {"cues": cues}))
+    drawn = read(movie.with_name("receipt.json")).get("found", ()) if movie.stem in ("film", "scored") else ()
+    told_ = watch.film(movie, folder/"look.jpg", **(known or {"cues": cues, "known": drawn}))
     fine = read(movie.parent/"film.json").get("fine", []) if known else ()
     found = told_["found"] = [f for f in told_["found"] if f["id"] not in fine][:12]
     return dict(answer, **told_, do="Look at the sheet. "+(found[0]["what"]+" "+found[0]["fix"] if found else "Nothing stands out."))
