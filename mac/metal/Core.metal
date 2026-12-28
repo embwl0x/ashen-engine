@@ -84,7 +84,7 @@ struct CoreWorn {
 };
 struct CoreBind;
 struct CoreBone;
-struct CoreCloth { packed_float4 tone; float up; }; // the colour of the cloth where an arm goes over into the trunk, how much a vertex takes on of it, and how far up the arm beside it is
+struct CoreCloth { packed_float4 tone; float up, light; }; // the colour of the cloth where an arm goes over into the trunk, how much a vertex takes on of it, how far up the arm beside it is, and how much lighter a face gets there by what it does
 struct CoreWear {            // one mesh in one pose
     const device CoreWorn *set;
     const device CoreSeen *seen;
@@ -486,7 +486,7 @@ kernel void coreBend(const device packed_float3 *points [[buffer(0)]], const dev
                      device packed_float3 *bent [[buffer(4)]], device packed_float3 *turned [[buffer(5)]],
                      constant bool &faces [[buffer(7)]],
                      const device CoreJoin &join [[buffer(8)]], const device float *grids [[buffer(9)]],
-                     const device uchar *tags [[buffer(10)]], constant bool &joins [[buffer(11)]],
+                     const device uchar *tags [[buffer(10)]], constant uint2 &does [[buffer(11)]], // whether it joins, and whether its face does something
                      device CoreCloth *tones [[buffer(12)]],
                      constant uint &all [[buffer(13)]], uint i [[thread_position_in_grid]]) {
     const CoreBind b = bind[i];
@@ -526,11 +526,11 @@ kernel void coreBend(const device packed_float3 *points [[buffer(0)]], const dev
         place += coreTurn(o.turn,coreLean(bones,count,rest)-rest);
     }
     if (hangs) coreHang(b,bones,count,p,q,air,stir,lag,faces,place,n);
-    if (joins) {
+    if (does.x) {
         float4 tone = 0.f;
         if (tags[i]) place = coreJoined(place,p,tags[i],join,grids,bones,tone);
         const uint beside = distance(p,join.joint[0].xyz) < distance(p,join.joint[1].xyz) ? 1 : 2;
-        tones[i] = {float4(tone.xyz*tone.w,tone.w),tags[i] ? bones[join.bones[beside]].swell.w : 0.f};
+        tones[i] = {float4(tone.xyz*tone.w,tone.w),tags[i] ? bones[join.bones[beside]].swell.w : 0.f,does.y ? tones[i].light : 0.f};
     }
     bent[i] = place;
     turned[i] = n;
@@ -567,6 +567,15 @@ kernel void coreShape(const device CoreChange *rows [[buffer(0)]], constant floa
     const CoreChange c = rows[i];
     points[c.at] = float3(points[c.at])+amount*float3(c.move);
     normals[c.at] = float3(normals[c.at])+amount*float3(c.tilt);
+}
+
+// The same for a face that wears pictures. The bones turn its normals later, and here it says how much lighter each place gets.
+kernel void coreAct(const device CoreChange *rows [[buffer(0)]], constant float &amount [[buffer(1)]],
+                    device packed_float3 *points [[buffer(2)]], device CoreCloth *tones [[buffer(3)]],
+                    uint i [[thread_position_in_grid]]) {
+    const CoreChange c = rows[i];
+    points[c.at] = float3(points[c.at])+amount*float3(c.move);
+    tones[c.at].light += amount*c.tilt[0];
 }
 
 // Skin that stretches over a bend faces another way than its bones alone would turn it.
@@ -1310,8 +1319,9 @@ inline CoreWornAt coreWornAt(const device CoreObject &o, uint facet, float3 wher
 // the side and is lit from the front. The eye is taken along with every turn of its bones since the pictures.
 inline float3 coreSwing(const device CoreObject &o, uint facet, float3 where, float3 eye) {
     const device CoreWear &wear = *o.wear;
-    if (!wear.kind.w) return 1.f;
-    const float3 each = float3(wear.kind.w&255,wear.kind.w>>8&255,wear.kind.w>>16&255)/64.f; // in blue light a shadow is a deeper blue: how far each color goes along
+    float light = 0.f; if (wear.tone) for (int c=0; c<3; ++c) light += where[c]*wear.tone[o.corners[3*facet+uint(c)]].light;
+    if (!wear.kind.w) return exp(light);
+    const float3 each = float3(wear.kind.w&255,wear.kind.w>>8&255,wear.kind.w>>16&255)/64.f, acted = exp(light*each); // in blue light a shadow is a deeper blue: how far each color goes along
     float4 much = 0.f; float3 from = 0.f;
     for (int c=0; c<3; ++c) {
         const uint corner = o.corners[3*facet+uint(c)];
@@ -1320,9 +1330,9 @@ inline float3 coreSwing(const device CoreObject &o, uint facet, float3 where, fl
         const CoreBind b = wear.bind[corner];
         for (int k=0; k<4; ++k) if (b.weight[k]) { const float4 q = wear.bones[b.bone[k]].turn; from += where[c]*float(b.weight[k])/65535.f*coreTurn(float4(-q.xyz,q.w),eye); }
     }
-    const float flat = length(from.xy)/max(length(from),1e-6f); if (flat < 1e-3f) return 1.f;
+    const float flat = length(from.xy)/max(length(from),1e-6f); if (flat < 1e-3f) return acted;
     const float2 a = from.xy/max(length(from.xy),1e-6f); // from far above no picture says anything
-    return exp(each*clamp(dot(much,float4(a,a.x*a.x-a.y*a.y,2.f*a.x*a.y)),-.7f,.3f)*smoothstep(.3f,.8f,flat));
+    return acted*exp(each*clamp(dot(much,float4(a,a.x*a.x-a.y*a.y,2.f*a.x*a.y)),-.7f,.3f)*smoothstep(.3f,.8f,flat));
 }
 
 // What a place wears as an arm goes up: the broad colour of its cloth, and before that what pictures with the arms up show.
@@ -6090,13 +6100,20 @@ struct CoreEdges {
     depth2d<float,access::read> depth;
     constant CoreView &view;
     float2 size;
-    float away, back;                          // how far the dot is from the eye, and how much farther is well behind
+    float away, back;                          // how far the dot is from the eye, and how much farther counts as behind
     int2 from;
 
     bool none(float z) const { return view.room.w>0 ? z <= 0.f : z >= 1.f; }    // by day what is far is nought
     float3 point(float2 at, float z) const {
         const float4 p = view.inverseCamera*float4(at/size*float2(2.f,-2.f)+float2(-1.f,1.f),view.room.w>0 ? z : z*2.f-1.f,1.f);
         return p.xyz/p.w;
+    }
+    // How much of an edge it is, by how far what shows past it lies behind: a jaw close before a neck is one too, only a fainter one.
+    float much(float2 step) const {
+        const int2 q = int2(floor(float2(from)+.5f+step));
+        if (any(q < 0) || any(q >= int2(size))) return 0.f;
+        const float z = depth.read(uint2(q));
+        return none(z) ? 1.f : smoothstep(1.f,2.4f,(distance(point(float2(q)+.5f,z),view.eyeAndPlane.xyz)-away)/back);
     }
     bool over(float2 step, bool part) const {
         const int2 q = int2(floor(float2(from)+.5f+step));
@@ -6108,7 +6125,7 @@ struct CoreEdges {
 };
 
 inline float2 coreReached(depth2d<float,access::read> depth, constant CoreView &view, float reach, uint2 at) {
-    CoreEdges e = {depth,view,float2(depth.get_width(),depth.get_height()),0.f,.85f*reach,int2(at)};
+    CoreEdges e = {depth,view,float2(depth.get_width(),depth.get_height()),0.f,.35f*reach,int2(at)};
     const float far = depth.read(at);
     if (e.none(far)) return float2(0.f);
     const float2 mid = float2(at)+.5f; const float3 here = e.point(mid,far);
@@ -6124,7 +6141,8 @@ inline float2 coreReached(depth2d<float,access::read> depth, constant CoreView &
                 if (!e.over(way*r,part)) { in = r; continue; }
                 float out = r;
                 for (int s=0; s<4; ++s) { const float half_ = .5f*(in+out); if (e.over(way*half_,part)) out = half_; else in = half_; }
-                best[part] = min(best[part],.5f*(in+out)*dot_); break;
+                const float far_ = .5f*(in+out)*dot_;
+                best[part] = min(best[part],part ? far_+reach*(1.f-max(e.much(way*(out+.5f)),e.much(way*(out+.12f*wide)))) : far_); break;
             }
         }
     }

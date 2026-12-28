@@ -281,7 +281,7 @@ struct CoreRenderer {
     NSString *shaders;
     id<MTLDepthStencilState> depthWrite[2], depthMatch[2], depthRead[2], depthOver[2], depthFound;
     std::unordered_map<int, id<MTLComputePipelineState>> air; // light that shows in the air, for each kind of pose
-    id<MTLComputePipelineState> pack, bend, facing, skinned, shaped;
+    id<MTLComputePipelineState> pack, bend, facing, skinned, shaped, acted;
     float lastWind = -1;
     Pipeline caster, branchCaster, veilCaster, sky, mirrorSky;
     // Surface pipelines by kind, for the camera and for its reflection.
@@ -927,7 +927,7 @@ struct CoreRenderer {
         rest->bind = [device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
         check(rest->bind, "Geometry upload failed");
         copy(static_cast<char *>(rest->bind.contents), bind, bytes);
-        if (!bend) bend = kernel(@"coreBend"), facing = kernel(@"coreFacing");
+        if (!bend) bend = kernel(@"coreBend"), facing = kernel(@"coreFacing"), acted = kernel(@"coreAct");
         if (!surface || !rest->corners) return;
         // Each vertex sums its faces in the same order on every draw.
         NSUInteger n = rest->count, m = rest->corners;
@@ -953,8 +953,13 @@ struct CoreRenderer {
         rest->tagOffset = bytes;
     }
 
-    // The same mesh in another pose. Only its bones cross to the GPU.
-    Mesh *poseMesh(Mesh *rest, const float *bones, NSUInteger count) {
+    static void ranged(const Mesh *rest, const std::vector<Mesh::Change> &changes) {
+        for (const auto &c : changes)
+            if (!rest->looks || (uint64_t(c.first) + c.count)*28 > rest->looks.length) throw std::runtime_error("A shape is out of range");
+    }
+
+    // The same mesh in another pose. Only its bones cross to the GPU, and how much its face takes of each of its shapes.
+    Mesh *poseMesh(Mesh *rest, const float *bones, NSUInteger count, const Mesh::Change *changes, size_t changed) {
         if (!rest->bind) throw std::runtime_error("This mesh has no bones");
         auto mesh = std::make_unique<Mesh>();
         mesh->count = rest->count;
@@ -965,9 +970,11 @@ struct CoreRenderer {
         mesh->rest = rest;
         mesh->fresh = true;
         mesh->bones = count;
+        mesh->changes.assign(changes, changes + changed);
+        ranged(rest, mesh->changes);
         mesh->boneOffset = (2*rest->count*rowBytes + 255) / 256 * 256;
         mesh->toneOffset = mesh->boneOffset + (count*boneBytes + 255) / 256 * 256;
-        mesh->memory = reserve(rest->join ? mesh->toneOffset + rest->count*5*sizeof(float) : mesh->boneOffset + count*boneBytes);
+        mesh->memory = reserve(rest->join || changed ? mesh->toneOffset + rest->count*6*sizeof(float) : mesh->boneOffset + count*boneBytes);
         std::memcpy(static_cast<char *>(mesh->memory.data.contents) + mesh->boneOffset, bones, count*boneBytes);
         Mesh *key = mesh.get();
         meshes.emplace(key, std::move(mesh));
@@ -1149,7 +1156,7 @@ struct CoreRenderer {
         const bool bends = mesh->rest && rest.bind;
         Wear wear = {rest.worn->record.gpuAddress, rest.spots.gpuAddress, bends ? rest.bind.gpuAddress : 0,
                      bends ? mesh->memory.data.gpuAddress + mesh->boneOffset : 0,
-                     bends && rest.join ? mesh->memory.data.gpuAddress + mesh->toneOffset : 0, 0, {}, {}};
+                     bends && (rest.join || !mesh->changes.empty()) ? mesh->memory.data.gpuAddress + mesh->toneOffset : 0, 0, {}, {}};
         std::memcpy(wear.middle, turned, sizeof(wear.middle));
         std::memcpy(wear.kind, kind, sizeof(wear.kind));
         mesh->wear = [device newBufferWithBytes:&wear length:sizeof(wear) options:MTLResourceStorageModeShared];
@@ -1184,8 +1191,7 @@ struct CoreRenderer {
         mesh->fresh = true;
         mesh->bones = count;
         mesh->changes.assign(changes, changes + changed);
-        for (const auto &c : mesh->changes)
-            if (!rest->looks || (uint64_t(c.first) + c.count)*28 > rest->looks.length) throw std::runtime_error("A shape is out of range");
+        ranged(rest, mesh->changes);
         mesh->boneOffset = (2*rest->count*rowBytes + 255) / 256 * 256;
         mesh->memory = reserve(mesh->boneOffset + std::max<NSUInteger>(count*48, 16));
         if (count) std::memcpy(static_cast<char *>(mesh->memory.data.contents) + mesh->boneOffset, bones, count*48);
@@ -1238,6 +1244,15 @@ struct CoreRenderer {
     void bendMeshes(Command cmd) {
         moveMeshes(cmd);
         if (std::none_of(live.begin(),live.end(),[](Mesh *m){ return m->fresh; })) return;
+        if (std::any_of(live.begin(),live.end(),[](Mesh *m){ return m->fresh && !m->changes.empty(); })) {
+            id<MTLBlitCommandEncoder> b = [cmd blitCommandEncoder];
+            check(b, "Could not encode shapes");
+            for (Mesh *m : live) if (m->fresh && !m->changes.empty()) {
+                [b copyFromBuffer:m->rest->memory.data sourceOffset:0 toBuffer:m->memory.data destinationOffset:0 size:2*m->count*rowBytes];
+                [b fillBuffer:m->memory.data range:NSMakeRange(m->toneOffset, m->count*6*sizeof(float)) value:0];
+            }
+            [b endEncoding];
+        }
         id<MTLComputeCommandEncoder> e = [cmd computeCommandEncoder];
         check(e, "Could not encode bones");
         auto run = [&](id<MTLComputePipelineState> with, NSUInteger count) {
@@ -1247,9 +1262,20 @@ struct CoreRenderer {
             if (!m->fresh) continue;
             const NSUInteger block = m->count*rowBytes;
             const bool surface = m->rest->facing != nil;
+            const bool acts = !m->changes.empty();
+            for (const auto &c : m->changes) {
+                if (!c.count) continue;
+                [e setComputePipelineState:acted];
+                [e setBuffer:m->rest->looks offset:NSUInteger(c.first)*28 atIndex:0];
+                [e setBytes:&c.amount length:sizeof(float) atIndex:1];
+                [e setBuffer:m->memory.data offset:0 atIndex:2];
+                [e setBuffer:m->memory.data offset:m->toneOffset atIndex:3];
+                run(acted, c.count);
+            }
+            Buffer from = acts ? m->memory.data : m->rest->memory.data;
             [e setComputePipelineState:bend];
-            [e setBuffer:m->rest->memory.data offset:0 atIndex:0];
-            [e setBuffer:m->rest->memory.data offset:block atIndex:1];
+            [e setBuffer:from offset:0 atIndex:0];
+            [e setBuffer:from offset:block atIndex:1];
             [e setBuffer:m->rest->bind offset:0 atIndex:2];
             [e setBuffer:m->memory.data offset:m->boneOffset atIndex:3];
             [e setBuffer:m->memory.data offset:0 atIndex:4];
@@ -1260,8 +1286,9 @@ struct CoreRenderer {
             [e setBuffer:join offset:0 atIndex:8];
             [e setBuffer:join offset:joins ? joinBytes : 0 atIndex:9];
             [e setBuffer:join offset:m->rest->tagOffset atIndex:10];
-            [e setBytes:&joins length:sizeof(joins) atIndex:11];
-            [e setBuffer:m->memory.data offset:joins ? m->toneOffset : 0 atIndex:12];
+            const uint32_t does[] = {joins, acts};
+            [e setBytes:does length:sizeof(does) atIndex:11];
+            [e setBuffer:m->memory.data offset:joins || acts ? m->toneOffset : 0 atIndex:12];
             const uint32_t bones = uint32_t(m->bones);
             [e setBytes:&bones length:sizeof(bones) atIndex:13];
             run(bend, m->count);
@@ -2494,10 +2521,10 @@ extern "C" int ashen_mesh_join(void *handle, void *rest, const void *join, size_
     }
 }
 
-extern "C" void *ashen_mesh_pose(void *handle, void *rest, const float *bones, size_t count, char *error, size_t length) {
+extern "C" void *ashen_mesh_pose(void *handle, void *rest, const float *bones, size_t count, const void *changes, size_t changed, char *error, size_t length) {
     @autoreleasepool {
         try {
-            return static_cast<CoreRenderer *>(handle)->poseMesh(static_cast<Mesh *>(rest), bones, count);
+            return static_cast<CoreRenderer *>(handle)->poseMesh(static_cast<Mesh *>(rest), bones, count, static_cast<const Mesh::Change *>(changes), changed);
         } catch (const std::exception &e) {
             std::snprintf(error, length, "%s", e.what());
             return nullptr;

@@ -1,0 +1,270 @@
+"""A mouth that opens and a face that shows what it feels, for a figure from pictures.
+
+The muscles are those of the measured head in head.npz. Its face is laid on the face of the figure by the places both have:
+the corners of eyes and mouth, brows, nose, lips and chin. What a muscle does to the one it then does to the other, in the
+size and the shape of that other. The line between the lips is found in the picture that shows it best and the skin is parted
+along it. Teeth, gums, tongue and the hollow of the mouth come from the same head and wear the colours of this one. At rest
+nothing looks any different. No expression is named here: whatever moves the measured head moves every face it is laid on."""
+import json
+from types import SimpleNamespace
+
+from PIL import Image
+import numpy as np
+from scipy.ndimage import gaussian_filter, gaussian_filter1d, map_coordinates
+from scipy.spatial import cKDTree
+
+from . import eyes
+from .sculpt import rotate
+from .threads import together
+
+smooth = lambda a, b, x: (lambda t: t*t*(3-2*t))(np.clip((x-a)/(b-a), 0, 1))
+unit = lambda v: v/np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-9)
+HEAD, SOCKET, GUMS, TEETH, BALLS = 9409, 11248, 14062, 17039, 21451      # where the parts of the measured head begin: neck, hollow of the mouth, gums and tongue, teeth, eyes
+part = lambda marks, name: marks[eyes.PART == list(eyes.NAMES).index(name)]
+
+
+class Seam:
+    """The line between closed lips in a picture, from corner to corner. In pixels."""
+
+    def __init__(self, rgb, marks):
+        lips, mouth = part(marks, "lips"), part(marks, "mouth"); lo, hi = lips.min(0), lips.max(0); w = self.wide = float(hi[0]-lo[0]); mid = mouth.mean(0); u = w/75
+        x = np.arange(lo[0]-.35*w, hi[0]+.35*w, .5*u); y = np.arange(mid[1]-.36*w, mid[1]+.22*w, .25*u); X, Y = np.meshgrid(x, y); grey = np.log(gaussian_filter(rgb.mean(2), .5*u)+.02); g = map_coordinates(grey, [Y-.5, X-.5], order=1, mode="nearest")
+        step = lambda v: int(round(v*u/(y[1]-y[0]))); a, b = np.roll(g, step(3.2), 0), np.roll(g, -step(3.2), 0); dark = np.minimum(a, b)-g; dark[:step(3.2)] = dark[-step(3.2):] = 0; dark = np.clip(dark, -.05, .4)      # darker than what lies above and what lies below
+        near = np.exp(-((Y-mid[1])/(.05*w+.16*w*np.abs((X-mid[0])/(.5*w))**2))**2); S = (dark*(.25+near)).T; best, back, k = S[0].copy(), [], np.arange(-3, 4)
+        for i in range(1, len(S)): to = np.stack([np.r_[np.full(max(j, 0), -9.), best[max(-j, 0):len(best)-max(j, 0)], np.full(max(-j, 0), -9.)]-.012*j*j for j in k]); j = to.argmax(0); back.append(np.arange(len(best))-k[j]); best = to.max(0)+S[i]
+        at = [int(best.argmax())]
+        for q in back[::-1]: at.append(int(np.clip(q[at[-1]], 0, len(best)-1)))
+        at = np.array(at[::-1]); deep = gaussian_filter1d(dark.T[np.arange(len(x)), at], 2); full = np.median(deep[np.abs(x-mid[0]) < .3*w]); i0 = int(np.abs(x-mid[0]).argmin()); on = deep > .28*full; l = i0-int((~on[i0::-1]).argmax()) if (~on[i0::-1]).any() else 0; r = i0+int((~on[i0:]).argmax()) if (~on[i0:]).any() else len(x)-1
+        self.sure = float(full); self.x, self.y = x[l:r+1], gaussian_filter1d(y[at].astype(float), 2)[l:r+1]; self.ends = np.array([[self.x[0], self.y[0]], [self.x[-1], self.y[-1]]])
+
+    def __call__(self, x): return np.interp(x, self.x, self.y)
+
+    def share(self, s):
+        """Places of the line by how far along it they are, from the left end of the picture to the right."""
+        c = np.r_[0, np.cumsum(np.hypot(np.diff(self.x), np.diff(self.y)))]; c /= c[-1]; return np.stack((np.interp(s, c, self.x), np.interp(s, c, self.y)), 1)
+
+
+class Laid:
+    """Where every place of one head comes to lie on another, from a few that belong together. In between it bends as little as it can."""
+
+    def __init__(self, a, b, loose=.02):
+        self.a = a; self.mid = a.mean(0); n = len(a); K = -np.linalg.norm(a[:, None]-a[None], axis=2)+loose*np.eye(n)*0; K[np.diag_indices(n)] = loose; P = np.c_[np.ones(n), a-self.mid]; A = np.block([[K, P], [P.T, np.zeros((4, 4))]]); self.w = np.linalg.solve(A, np.r_[b, np.zeros((4, 3))])
+
+    def __call__(self, q): q = np.asarray(q, float); return np.concatenate(together(lambda i: -np.linalg.norm(q[i][:, None]-self.a[None], axis=2) @ self.w[:-4]+np.c_[np.ones(len(i)), q[i]-self.mid] @ self.w[-4:], np.array_split(np.arange(len(q)), max(1, len(q)//4000))))
+
+
+def shown(view, p, px, k=10):
+    """The places of a skin that lie under pixels of a picture. `p` holds only what faces it."""
+    u = view(p); d, i = cKDTree(u).query(px, k); g = 1/(d+.02*np.exp(view.v[3]))**2; return (p[i]*(g/g.sum(1, keepdims=True))[..., None]).sum(1)
+
+
+def places(marks, seam, eyes_):
+    """The places both faces have: pixels in the picture and points of the measured head, by the numbers of its marks. What is left in the picture is the right side of the head."""
+    from .head import L
+    crest, nose, lips, chin = part(marks, "crest"), part(marks, "nose"), part(marks, "lips"), part(marks, "contour"); out = []
+    add = lambda q, *n: out.append((np.asarray(q, float), [L[i] for i in n]))
+    for o, (a, b, up, low) in zip(eyes_, (((36,), (39,), (37, 38), (41, 40)), ((42,), (45,), (43, 44), (47, 46)))):
+        p = o.p; add(p[:2], *a); add(p[2:4], *b); x = np.array([.5*(p[0]+p[2])]); u, l = o.lids(p, x); add((x[0], u[0]), *up); add((x[0], l[0]), *low)
+    for name, n in (("left_brow", (17, 19, 21)), ("right_brow", (26, 24, 22))): [add(part(marks, name)[j], k) for j, k in enumerate(n)]
+    add(crest[0], 27); add(crest[3], 30); add(crest[4], 33); w = nose[np.argsort(nose[:, 1])[-4:]]; add(w[w[:, 0].argmin()], 31); add(w[w[:, 0].argmax()], 35)
+    add(seam.ends[0], 60); add(seam.ends[1], 64); s = seam.share([.25, .5, .75]); add(s[0], 61, 67); add(s[1], 62, 66); add(s[2], 63, 65); add(lips[3], 51); add(lips[2], 50); add(lips[4], 52); add(lips[10], 57); add(chin[8], 8)
+    return out
+
+
+LEFT_OUT = "eyeBlink", "eyeLook", "eyeWide", "PupilDilate"      # lids and eyes turn on bones of their own
+WALL = np.array([[.05, .015], [.14, .05], [.32, .12], [.75, .30]])      # how far in and away from the other lip the inside of a lip runs, in centimetres of the measured head
+WIDE = .16                 # how far a lid goes up in wonder, of the way it goes down to shut
+FINE = 4000                # steps in a centimetre a muscle's work is kept in
+CHANGE = np.dtype([("at", "<u4"), ("p", "<f4", 3), ("n", "<f4", 3)])      # CoreChange in Core.metal
+
+
+def muscles():
+    """The measured head: its skin before the face with the side of the lips each point is on, and what every muscle does to all of it, in centimetres."""
+    from . import clay, head
+    b, _, t, moves = head.kit(); moves = dict(moves); names = [k for k in moves if not k.startswith(LEFT_OUT)]+["tongue"]; fold = head.creases()
+    for side, k in (("_L", 1), ("_R", -1)): v = moves["mouthSmile"+side] = moves["mouthSmile"+side].copy(); v[:, 1] += .54*fold*smooth(-.3, .3, k*b[:, 0])
+    v = moves["tongue"] = np.zeros_like(b); x, y, z = b[GUMS:TEETH].T; v[GUMS:TEETH] = (np.clip((2.2-abs(x))*.8, 0, 1)*np.clip((-y-5)/2, 0, 1)*np.clip((153-z)*1.5, 0, 1))[:, None]*[0, -.27, 1.35]      # as head.motion lifts it
+    line = b[[head.L[i] for i in (60, 61, 62, 63, 64)]]; line = line[np.argsort(line[:, 0])]
+    p = b[:HEAD]; n = clay.normals(b[:SOCKET], t[:22288])[:HEAD]; z = np.interp(p[:, 0], line[:, 0], line[:, 2]); y = np.interp(p[:, 0], line[:, 0], line[:, 1]); by = (np.abs(p[:, 0]) < line[-1, 0]+.1) & (np.abs(p[:, 2]-z) < 1.2); front = (p[:, 1] < 3) & (~by | (p[:, 1] < y+.12)) & (n[:, 1] < .5) & (p[:, 2] < p[:, 2].max()-2)
+    return b, t.astype(np.int64), moves, names, np.flatnonzero(front), z
+
+
+def carried(p, up, q, side, moves, most=2.6):
+    """What the muscles do to places `p` of the skin. `q` are the points of the measured head laid on it, `side` is 1 for those above the lips' line, and `up` is how much each place belongs above."""
+    def one(mine):
+        tree = cKDTree(q[mine])
+        def some(i):
+            d, j = tree.query(p[i], 14); h = np.maximum(d[:, 5:6], .08); g = np.exp(-(d/h)**2); g *= 1-smooth(.8, 1, d/d[:, -1:]); g /= np.maximum(g.sum(1, keepdims=True), 1e-9); hold = 1-smooth(.5*most, most, d[:, 0]); return np.einsum("nk,nkmc->mnc", g*hold[:, None], moves[mine][j]).astype("f4")
+        return np.concatenate(together(some, np.array_split(np.arange(len(p)), max(1, len(p)//3000))), 1)
+    near = side != 0; return one(~near | (side > 0))*up[:, None]+one(~near | (side < 0))*(1-up[:, None])
+
+
+def expressive(d, limbs, names, views, marks, coats, tell=lambda *a: None):
+    """A figure with a mouth that can open and the muscles of a face. `d` holds what worn.npz does. Nothing comes back where no picture shows a face from the front."""
+    from .sight import CLOSE, LIT, Opening, Skin, light
+    known = [n for n in names if n in marks and abs(np.degrees(np.arctan2(*views[n].turn[1][:2]))) < 35]
+    if not known or "head" not in [l["name"] for l in limbs]: return None
+    fine = lambda n: np.exp(views[n].v[3]); best = max(map(fine, known)); name = min((n for n in known if fine(n) > .6*best), key=lambda n: abs(np.degrees(np.arctan2(*views[n].turn[1][:2])))); view, mark = views[name], marks[name]; k = fine(name)
+    n0 = int(d["skin"]); p, n, s = d["p"].astype(float), d["n"], d["seen"]; head = next(l for l in limbs if l["name"] == "head"); eye = view.mid+view.turn.T @ [0, -view.far, 0]; piece = d["piece_"]; px = view(p)
+    face = (piece == 0) & (p[:, 2] > head["joints"][0][2]-6); ahead = face & ((unit(eye-p)*n).sum(1) > .1); mid = mark.mean(0); ahead &= (np.abs(px-mid) < 1.2*np.ptp(mark, axis=0).max()).all(1); front = np.median(p[ahead & (np.abs(px-part(mark, "nose").mean(0)) < 2*k).all(1), 1]); ahead &= p[:, 1] < front+10
+    off = [np.median(np.abs((s["at"][q := np.flatnonzero(ahead & (s["face"][:, j] > 60))[::7], j]/65535*2-.5)*d["start"][j][2:]-px[q]).max(1)) if (ahead & (s["face"][:, j] > 60)).sum() > 200 else 1e9 for j in range(len(coats))]; j = int(np.argmin(off))
+    if off[j] > 3: return None
+    rgb = coats[j][..., :3]/255.; seam = Seam(rgb, mark); tell("seam", name, round(seam.sure, 3), seam.ends.round(1).tolist())
+    if seam.sure < .06: return None
+    # The two faces laid on each other.
+    b, t, moves, words, skin_, high = muscles(); open_ = [Opening(rgb, mark, f) for f in (-1, 1)]; pairs = places(mark, seam, open_); q = np.array([b[i].mean(0) for _, i in pairs]); to = shown(view, p[ahead], np.array([a for a, _ in pairs])); laid = Laid(q, to); Q = laid(b[skin_])
+    a, c = q-q.mean(0), to-to.mean(0); size = float(np.sqrt((c**2).sum()/(a**2).sum())); tell("laid", len(pairs), "size", round(size, 3), "off", round(float(np.abs(laid(q)-to).max()), 3))
+    side = np.where((np.abs(b[skin_, 0]) < 3.1) & (np.abs(b[skin_, 2]-high[skin_]) < 3.5), np.where(b[skin_, 2] > high[skin_], 1, -1), 0); by = np.flatnonzero((side != 0) & (np.abs(b[skin_, 2]-high[skin_]) < .45)); x_, falls = b[skin_, 0], moves["jawOpen"][skin_, 2]
+    level = [np.interp(x_[by], *(lambda i: (x_[i], falls[i]))(o[np.argsort(x_[o])])) for o in (np.flatnonzero((side == f) & (np.abs(np.abs(b[skin_, 2]-high[skin_])-.6) < .15)) for f in (1, -1))]; gap = level[0]-level[1]; like = np.where(gap > .15, (falls[by]-level[1])/np.maximum(gap, .15), .5+.5*side[by]); side[by] = np.where(like > .5, 1, -1)      # what goes down with the jaw is the lower lip, wherever it rolls in
+    go = np.stack([laid(b[skin_]+moves[w][skin_])-Q for w in words], 1)      # places, muscles, centimetres
+    # The skin gets finer round the mouth and is parted along the line of the lips.
+    skin = Skin(d, n0); w = seam.ends[1, 0]-seam.ends[0, 0]
+    def about(reach):
+        v = np.concatenate((ahead, np.zeros(skin.many-len(ahead), bool))); a = len(ahead)
+        for e, _ in skin.more: v[a:a+len(e)] = v[e].all(1); a += len(e)
+        u = view(skin.p); return v & (u[:, 0] > seam.ends[0, 0]-reach*k) & (u[:, 0] < seam.ends[1, 0]+reach*k) & (np.abs(u[:, 1]-seam(u[:, 0])) < reach*k)
+    for step, reach in ((.06, 1.2), (.045, .5)):
+        here = about(reach); f = skin.f[here[skin.f].all(1)]; e = np.concatenate((f[:, :2], f[:, 1:], f[:, ::2])); e = e[np.linalg.norm(skin.p[e[:, 0]]-skin.p[e[:, 1]], axis=1) > step]
+        if len(e): skin.cut(None, e, np.full(len(e), .5))
+    here = about(.5); u = view(skin.p); g = np.where(here, seam(u[:, 0])-u[:, 1], 9.); g[np.abs(g) < 1e-3] = 1e-3; f = skin.f[here[skin.f].all(1)]; e = np.concatenate((f[:, :2], f[:, 1:], f[:, ::2])); e = e[(g[e[:, 0]] > 0) != (g[e[:, 1]] > 0)]; r = g[e[:, 0]]/(g[e[:, 0]]-g[e[:, 1]]); x = u[e[:, 0], 0]*(1-r)+u[e[:, 1], 0]*r; m = (x > seam.ends[0, 0]) & (x < seam.ends[1, 0]); was = skin.many; skin.cut(None, e[m], r[m])
+    rim = np.arange(was, skin.many); u = view(skin.p); rim = rim[np.argsort(u[rim, 0])]; tips, rim = rim[[0, -1]], rim[1:-1]; low = skin.many+np.arange(len(rim)); skin.more.append((np.stack((rim, rim), 1), np.zeros(len(rim)))); skin.p = np.concatenate((skin.p, skin.p[rim])); skin.many += len(rim); swap = np.arange(skin.many); swap[rim] = low
+    at = np.flatnonzero(np.isin(skin.f, rim).any(1)); high_ = np.zeros(skin.many); high_[:len(g)] = np.sign(g); high_[np.concatenate((rim, low, tips))] = 0; under = at[high_[skin.f[at]].sum(1) < 0]; skin.f[under] = swap[skin.f[under]]; line = np.zeros(skin.many, int); line[low] = line[rim] = 1; skin.f = skin.f[line[skin.f].sum(1) < 3];      # a sliver of the seam itself would hold the lips together
+    tell("parted", len(rim), "points")
+    # What each muscle does to the skin.
+    all_ = skin.carried("piece_"); near = np.flatnonzero((all_ == 0) & (skin.p[:, 1] < front+13) & (skin.p[:, 2] > to[-1, 2]-7) & (skin.p[:, 2] < to[:, 2].max()+9)); v = skin.p[near]; u = view(v); past = np.maximum(np.maximum(seam.ends[0, 0]-u[:, 0], u[:, 0]-seam.ends[1, 0]), 0)/w; up = seam(u[:, 0])-u[:, 1]; wide = np.maximum(.9*past*w, 1e-3); up = smooth(-wide, wide, up); up[np.isin(near, rim)] = 1; up[np.isin(near, low)] = 0
+    step = carried(v, up, Q, side, go); keep = np.abs(step).max((0, 2)) > .004; near, step = near[keep], step[:, keep]; tell("moves", len(near), "points", len(words), "muscles")
+    for l in limbs:                                                      # skin beside an eye slides over it and never into it
+        if l.get("as") != "eye": continue
+        c, r = np.array(l["joints"][0]), l["radii"][0]+CLOSE; i = np.flatnonzero((np.linalg.norm(skin.p[near]-c, axis=1) < 1.5*r) & (skin.p[near, 1] < c[1])); v = skin.p[near[i]]-c; w = v+step[:, i]; far = np.linalg.norm(w, axis=2, keepdims=True); least = np.minimum(r, np.linalg.norm(v, axis=1))[None, :, None]; step[:, i] = w*np.maximum(1, least/far)-v
+    # How much lighter each place gets as its skin turns: what the picture says of skin that faces that way.
+    f = skin.f[np.isin(skin.f, near).any(1)]; use, g = np.unique(f, return_inverse=True); g = g.reshape(-1, 3); at = np.searchsorted(use, near)
+    def facing(v):
+        a, b_, c = v[g[:, 0]], v[g[:, 1]], v[g[:, 2]]; m = np.cross(b_-a, c-a); o = np.stack([np.bincount(g.ravel(), np.repeat(m[:, k], 3), len(use)) for k in range(3)], 1); o = o[lit_[0]].reshape(len(use), 6, 3).sum(1)+o; return unit(o)
+    lit_ = [cKDTree(skin.p[use]).query(skin.p[use], 6, workers=-1)[1].ravel()]; still = facing(skin.p[use]); full = light(rgb).sum(2); u = view(skin.p[use]); c = map_coordinates(gaussian_filter(full, .1*k), [u[:, 1]-.5, u[:, 0]-.5], order=1, mode="nearest"); some = np.flatnonzero((np.abs(u-px[ahead].mean(0)) < 9*k).all(1) & ((unit(eye-skin.p[use])*still).sum(1) > .55))[::5]; A = np.c_[np.ones(len(some)), still[some]*[1, 0, 1]]; h = np.ones(len(some))      # what turns away from the lens only glows along its outline, and that is no light on it
+    for _ in range(12): r_ = np.linalg.lstsq(A*h[:, None], c[some]*h, rcond=None)[0]; e = c[some]-A @ r_; h = 1/np.sqrt(1+(e/(1.5*np.median(np.abs(e))+1e-9))**2)
+    wide_ = cKDTree(skin.p[use]).query(skin.p[use]+0., 40, workers=-1)[1][:, ::4]; wide_ = np.concatenate((wide_, wide_[wide_[:, -1]], wide_[wide_[:, -3]], wide_[wide_[:, -5]]), 1); tone = lambda m: np.log(np.maximum(r_[0]+m @ r_[1:], .25*np.median(c[some]))); was_ = tone(still); lights = np.stack(together(lambda i: np.clip(tone(facing(move_(use, near, at, step[i], skin.p)))-was_, -.6, .4)[wide_].mean(1)[at], list(range(len(words))))); tell("light", r_.round(3).tolist(), [round(float(np.abs(l).max()), 2) for l in lights[:6]])
+    return finished(d, limbs, SimpleNamespace(skin=skin, rim=rim, low=low, near=near, step=step, lights=lights, words=words, view=view, seam=seam, laid=laid, coat=j, rgb=rgb, head=(b, t, moves), eye=eye, rest=smiled(b, moves, laid, view, seam)), tell)
+
+
+def move_(use, near, at, step, p):
+    v = p[use].copy(); v[at] += step; return v
+
+
+def smiled(b, moves, laid, view, seam):
+    """How much of a smile the face has at rest: how high its corners are, as the smile of the measured head lifts them."""
+    from .head import L
+    ends = [L[60], L[64]]; mid = [L[62], L[66]]; high = lambda q: float(q[ends, 2].mean()-q[mid, 2].mean()); smile = moves["mouthSmile_L"]+moves["mouthSmile_R"]; rise = high(b+smile)-high(b); k = np.exp(view.v[3]); has = float(seam(seam.ends[:, 0].mean())-seam.ends[:, 1].mean())/k; return float(np.clip((has-high(b))/max(rise, 1e-3), 0, .5))      # a drawn smile is wider than the muscles of a measured face would make it
+
+
+def finished(d, limbs, m, tell):
+    """The figure with its new lips and what lies behind them. Every muscle is kept as the points it moves."""
+    from .sight import LIT, light, together_again
+    skin, view, laid = m.skin, m.view, m.laid; b, t, moves = m.head; keys = "n", "colour", "seen", "bind"; body = {k: skin.carried(k) for k in keys}; body["p"] = skin.p.astype("f4"); bones = [l["name"] for l in limbs]; head = sum(max(1, len(l["joints"])-1) for l in limbs[:bones.index("head")])
+    c0 = np.array([b[i] for i in _seam()]).mean(0); e = .5; J = np.stack([(laid(c0[None]+e*o)-laid(c0[None]-e*o))[0]/(2*e) for o in np.eye(3)], 1); U, S, V = np.linalg.svd(J); J = U @ V*np.cbrt(S.prod()); c1 = laid(c0[None])[0]; tell("jaw", S.round(2).tolist())
+    # What colour they have: the lips' own, taken from beside the seam, and the white of the eyes.
+    lit = np.median(d["seen"]["see"][m.near[m.near < len(d["p"])], m.coat])/255*LIT*d["even"].reshape(-1, 4)[(m.coat+1)*(len(d["even"])//int(d["rings"][0]+3*d["rings"][1]))-1, :3]; k = np.exp(view.v[3]); full = light(m.rgb)*lit
+    def shade(q, off):
+        u = view(q); return np.stack([map_coordinates(full[..., i], [np.clip(m.seam(u[:, 0])+off*k, 0, full.shape[0])-.5, u[:, 0]-.5], order=1, mode="nearest") for i in range(3)], 1)
+    lip = np.median(shade(skin.p[m.rim], .16), 0); eye = np.zeros(len(d["p"]), bool)
+    if any(l.get("as") == "eye" for l in limbs): ids = [sum(max(1, len(q["joints"])-1) for q in limbs[:i]) for i, l in enumerate(limbs) if l.get("as") == "eye"]; eye = (d["seen"]["own"][:, 0, 0] == -127) & np.isin(d["bind"]["bone"][:, 0], ids) & (d["bind"]["weight"][:, 0] == 65535)
+    if eye.any(): c = d["colour"][eye][:, :3]; g = c.sum(1); white = np.median(c[g > np.quantile(g, .8)], 0)
+    else: white = np.full(3, .72)*(.35+.65*lip/lip.max())
+    dark = lambda c, f: c*np.maximum(f, 1e-4)[..., None]**(1.5-.8*c/np.max(c, -1, keepdims=True))      # a shadow in blue skin is a deeper blue, in red skin a deeper red
+    parts, acts = [], [[m.near, m.step, m.lights]]; at = skin.many; blank = np.zeros(1, d["seen"].dtype) if d["seen"].ndim == 1 else np.zeros((1, d["seen"].shape[1]), d["seen"].dtype); blank["own"][:, 0, 0], blank["own"][:, 0, 3] = -127, -127
+    def add(p, f, c, step, light_=None):
+        """One thing behind the lips, on the bone of the head, with what every muscle does to it."""
+        nonlocal at
+        a, b_, c_ = (p[f[:, i]] for i in range(3)); n = np.cross(b_-a, c_-a); n = unit(np.stack([np.bincount(f.ravel(), np.repeat(n[:, i], 3), len(p)) for i in range(3)], 1)); w = np.zeros(len(p), d["bind"].dtype); w["bone"][:, 0] = head; w["weight"][:, 0] = 65535; w["middle"] = p*d["_height"]/170; parts.append((p, n, f, c(n) if callable(c) else c, np.repeat(blank, len(p), 0), w)); acts.append([at+np.arange(len(p)), step, np.zeros(step.shape[:2], "f4") if light_ is None else light_]); at += len(p)
+    where = np.full(skin.many, -1); where[m.near] = np.arange(len(m.near)); size = np.cbrt(S.prod())
+    for edge, up in ((m.rim, 1), (m.low, -1)):                           # the lips go on inward
+        q = skin.p[edge]; i = where[edge]; step = np.where(i[None, :, None] >= 0, m.step[:, np.maximum(i, 0)], 0); s = np.minimum(np.arange(len(q)), np.arange(len(q))[::-1])/len(q); thin = smooth(0, .12, s)[:, None]; rows = [q]+[q+size*np.array([0, a, up*h])*(.25+.75*thin)*[1, 1, 1] for a, h in WALL]; n = len(q); many = len(rows); f = np.concatenate([np.stack((a, b_, c_), 1) for r in range(many-1) for i0 in [r*n+np.arange(n-1)] for a, b_, c_ in ((i0, i0+1, i0+n+1), (i0, i0+n+1, i0+n))]); f = f if up < 0 else f[:, ::-1]; near_ = shade(q, -.1*up)
+        add(np.concatenate(rows), f, np.concatenate([dark(near_, np.full(n, g)) for g in (1, .85, .6, .3, .08)]), np.tile(step, (1, many, 1)))
+    high = np.interp(b[:, 0], *_line(b)[:2]); deep = b[:, 1]-np.interp(b[:, 0], *_line(b)[::2])
+    out_ = skin.p[m.near]; cover = cKDTree(out_[:, ::2]); reach = lambda p: -np.quantile(-out_[cover.query(p[:, ::2], 24, workers=-1)[1], 1], .9, axis=1)      # where the skin lies in front of a place
+    def piece(mine, c, own):
+        """Part of the measured head, laid in place. Gums and teeth are hard and keep their form."""
+        f = t[mine[t].all(1)]; use, f = np.unique(f, return_inverse=True); f = f.reshape(-1, 3); q = b[use]; put = (lambda v: c1+(v-c0) @ J.T) if own else laid; home = put(q); p = home.copy(); p[:, 1] = np.maximum(p[:, 1], reach(p)+(.25 if own else .4)*size) if not own else p[:, 1]+max(0, float(np.max(reach(p)+.2*size-p[:, 1]))); go = np.stack([put(q+moves[w][use])-home if np.abs(moves[w][use]).max() > 1e-4 else 0*p for w in m.words]).astype("f4"); add(p, f, c(use, q), go)
+    at_ = np.arange(len(b)); inner = (at_ >= HEAD) & (at_ < SOCKET)
+    piece((at_ >= SOCKET) & (at_ < GUMS) | (at_ < HEAD) & (deep > .35) & (np.abs(b[:, 2]-high) < 1.6) & (np.abs(b[:, 0]) < 2.6) & ~_front(), lambda i, q: dark(lip, .2*np.exp(-np.maximum(q[:, 1]-c0[1], 0)/1.1)), False)
+    piece((at_ >= GUMS) & (at_ < TEETH), lambda i, q: lambda n: dark(lip, .5*np.exp(-np.maximum(q[:, 1]-c0[1]-.8, 0)/2.2)*(.55+.45*np.clip(-n[:, 1]*.6+n[:, 2]*.6, 0, 1))), True)
+    piece((at_ >= TEETH) & (at_ < BALLS), lambda i, q: lambda n: dark(white, np.exp(-.19*q[:, 0]**2)*(.55+.45*np.clip(-n[:, 1], 0, 1))*.9), True)
+    out, to = together_again(d, skin, body, parts); names, rows = [], []
+    for k, word in enumerate(m.words):
+        i = np.concatenate([a[0] for a in acts]); go = np.concatenate([a[1][k] for a in acts]); tone = np.concatenate([a[2][k] for a in acts]); on = np.flatnonzero((np.abs(go).max(1) > .004) | (np.abs(tone) > .02)); r = np.zeros(len(on), ACT); r["at"] = to[i[on]]; r["go"] = np.round(go[on]*FINE); r["light"] = np.round(tone[on]*FINE); names.append((word, len(on))); rows.append(np.sort(r, order="at"))
+    out["acts"] = np.concatenate(rows); out["does"] = json.dumps(dict(rows=names, smile=round(m.rest, 3))); tell("mouth", len(out["p"])-len(d["p"]), "points", len(out["acts"]), "rows", "smiles", round(m.rest, 2)); return out, to
+
+
+ACT = np.dtype([("at", "<u4"), ("go", "<i2", 3), ("light", "<i2")])
+
+
+def _seam():
+    from .head import L
+    return [L[i] for i in (60, 61, 62, 63, 64)]
+
+
+def _line(b): q = b[_seam()]; q = q[np.argsort(q[:, 0])]; return q[:, 0], q[:, 2], q[:, 1]
+
+
+def _front(): m = np.zeros(26719, bool); m[muscles()[4]] = True; return m
+
+
+def set_face(here, height, tell=lambda *a: None):
+    """Give the figure kept in a folder its mouth and the muscles of its face, once. True when it has new ones."""
+    from .overlay import View
+    from .shared import whole
+    with np.load(here/"worn.npz") as z: d = {k: z[k] for k in z.files}
+    if "does" in d or not (here/"overlay.npz").is_file(): return False
+    with np.load(here/"overlay.npz") as z: names = json.loads(str(z["names"])); marks = {k: np.array(q) for k, q in json.loads(str(z["marks"])).items()}; views = {n: View(v, float(f), m) for n, v, f, m in zip(names, z["v"], z["far"], z["mid"])}
+    coats = [np.asarray(Image.open(q)) for q in sorted(here.glob("coat-*.png"))]; d["_height"] = height; d["piece_"] = np.r_[d["piece"], np.full(len(d["p"])-int(d["skin"]), -1)]; made = expressive(d, json.loads(str(d["limbs"])), names, views, marks, coats, tell); new = {k: v for k, v in (made[0] if made else d).items() if k not in ("_height", "piece_")}
+    if made and (here/"raised.npz").is_file():
+        with np.load(here/"raised.npz") as z: r = {k: z[k] for k in z.files}
+        r["on"] = made[1][r["on"]]; i = np.argsort(r["on"]); r["on"], r["seen"] = r["on"][i], r["seen"][i]
+        with whole(here/"raised.npz") as file: np.savez(file, **r)
+    if not made: new["does"] = json.dumps({})
+    with whole(here/"worn.npz") as file: np.savez(file, **new)
+    return bool(made)
+
+
+# ---- what it does in a film ---------------------------------------------------------------
+class Face:
+    """The muscles of a finished figure, ready for the chip."""
+
+    def __init__(self, acts, does, scale):
+        """`scale` is how many metres a centimetre of the figure is."""
+        self.table = np.zeros(len(acts), CHANGE); self.table["at"] = acts["at"]; self.table["p"] = acts["go"]*np.float32(scale/FINE); self.table["n"][:, 0] = acts["light"]*np.float32(1/FINE); self.table.setflags(write=False)
+        self.smile = float(does.get("smile", 0)); self.rows, a = {}, 0
+        for name, n in does["rows"]: self.rows[name] = a, n; a += n
+
+    def amounts(self, face, t):
+        """How much each muscle does at a time, and how far eyes and lids go: `gaze` in degrees to its left and up, and how far each lid is shut."""
+        from .head import expression, feeling
+        from .schema import EXPRESSION, Problem
+        face = {k: v for k, v in (face or {}).items() if v is not None}
+        if not face: return {}, {}
+        for k in face.keys()-EXPRESSION["properties"].keys()-{"feel"}: raise Problem("face."+k, "Try "+", ".join(("feel", *EXPRESSION["properties"])))
+        def told(f):
+            q = {"smile": 0., "brows": 0., "eyeBlink": 0., **feeling(f)}; q["shut"] = q.pop("blink", 0); q["full"] = float(any(q.values())); return q
+        feel = face.get("feel"); keyed = isinstance(feel, (list, tuple)); none = {"smile": 0., "brows": 0., "eyeBlink": 0., "full": 0.}; w = dict(seed=0, feel=[[a, told(f)] for a, f in feel] if keyed else none if feel is None else told(feel), **{k: face[k] for k in ("speech", "mouth") if k in face}); q = expression(w, t)
+        full = q.pop("full", 0)
+        get = lambda k: float(face.get(k, 0)); out = {}; eyes_ = {"look": [q.pop("right", 0.), q.pop("up", 0.)]}; shut = q.pop("shut", 0.)
+        for k, v in q.items():
+            for name in ([k] if k in self.rows or k.endswith(("_L", "_R")) else [k+"_L", k+"_R"] if k+"_L" in self.rows or k.startswith(LEFT_OUT) else [k]):
+                if name in self.rows or name.startswith(LEFT_OUT): out[name] = out.get(name, 0)+float(v)
+                else: raise Problem("face.feel."+k, "Try smile or a shape from describe feel")
+        for side, k in (("_L", 1), ("_R", -1)):
+            s = get("smile")+k*get("smirk"); up = get("brow")+get("brow_left" if k > 0 else "brow_right"); had = out.pop("mouthSmile"+side, 0)      # a feeling takes the place of the smile it has at rest
+            more = {"mouthSmile": max(0, s)+had*(1-.5*self.smile*full)-self.smile*full*max(0, 1-had/.25), "mouthFrown": max(0, -s), "cheekSquint": .5*max(0, s), "browInnerUp": 0, "browOuterUp": max(0, up), "browDown": max(0, -up)}
+            for name, v in more.items(): out[name+side] = out.get(name+side, 0)+v
+            if "browInnerUp"+side not in self.rows: out["browInnerUp"] = out.get("browInnerUp", 0)+.5*max(0, up); out.pop("browInnerUp"+side, None)
+            eyes_["shut"+side] = min(1, max(shut, get("blink"))+out.pop("eyeBlink"+side, 0)-WIDE*out.pop("eyeWide"+side, 0)); turn = [out.pop("eyeLook"+a+side, 0) for a in ("Out", "In", "Up", "Down")]; eyes_["look"+side] = [24*k*(turn[0]-turn[1]), 20*(turn[2]-turn[3])]
+        if "gaze" in face: eyes_["look"] = [a+40*b for a, b in zip(eyes_["look"], face["gaze"])]
+        return {k: v for k, v in out.items() if abs(v) > 1e-3 and k in self.rows}, eyes_
+
+    def __call__(self, face, t, limbs, held):
+        """The rows of the table a pose takes and how much of each, and the turns of eyes and lids. `held` tells how each of them is turned already, as it looks round and blinks."""
+        much, eyes_ = self.amounts(face, t); turns = {}
+        for l in limbs if eyes_ else ():
+            side = "_L" if l.joints[0][0] > 0 else "_R"
+            if l.kind == "eye" and ("gaze" in face or any(eyes_["look"]) or any(eyes_["look"+side])): a, b = np.add(eyes_["look"], eyes_["look"+side]); turns[l.name] = rotate(0, 0, float(a)) @ rotate(-float(b), 0, 0) @ (np.eye(3) if "gaze" in face else held(l))
+            elif l.kind == "lid" and ("blink" in face or eyes_["shut"+side]): q = held(l); was = 0 if "blink" in face else np.degrees(np.arctan2(q[2, 1], q[1, 1])); turns[l.name] = rotate(was+(l.goes-was)*float(eyes_["shut"+side]), 0, 0)
+        return [(*self.rows[k], v) for k, v in much.items()], turns

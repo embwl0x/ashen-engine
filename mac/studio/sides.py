@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 
-from . import around, kit, lean, overlay, sight, touch
+from . import around, kit, lean, muscles, overlay, sight, touch
 from .around import MOST, WORDS, Around, Limb, side_of, tip_of, turned
 from .models import HERE, INSIDE, moved
 from .pictures import opened
@@ -188,7 +188,7 @@ def fitted(here, name, figure, say):
 
 
 def kept(here, z, reading):
-    out = {k: z[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "piece")}; out["skin"] = int(z["skin"]); out["crisp"] = float(z["crisp"]) if "crisp" in z else 0.; out["swing"] = int(z["swing"]) if "swing" in z else 0; out["limbs"] = [Limb(q["name"], {k: q[k] for k in ("on", "as", "goes") if k in q}, np.array(q["joints"]), np.array(q["radii"])) for q in json.loads(str(z["limbs"]))]
+    out = {k: z[k] for k in ("p", "n", "f", "colour", "seen", "start", "even", "rings", "piece")}; out["skin"] = int(z["skin"]); out["crisp"] = float(z["crisp"]) if "crisp" in z else 0.; out["swing"] = int(z["swing"]) if "swing" in z else 0; out.update({"acts": z["acts"], "does": json.loads(str(z["does"]))} if "acts" in z else {}); out["limbs"] = [Limb(q["name"], {k: q[k] for k in ("on", "as", "goes") if k in q}, np.array(q["joints"]), np.array(q["radii"])) for q in json.loads(str(z["limbs"]))]
     figure = Around(dict(out=out, coats=together(lambda p: np.asarray(Image.open(p)), sorted(here.glob("coat-*.png"))), bind=z["bind"], **(dict(join=(z["join"].tobytes(), z["tags"])) if "join" in z else {}), cloth={k[6:]: z[k] for k in z.files if k.startswith("cloth.")} if hasattr(z, "files") else None, bare=any(re.search(r"bare|no.?arms", q["name"], re.I) for q in json.loads(str(z["pictures"])))), reading.get("height", 1.7)); figure.pictures = json.loads(str(z["pictures"])); chin = float(z["chin"]) if "chin" in z else np.nan; figure.chin = chin if chin == chin else None
     figure.wears = json.loads(str(z["wears"])) if "wears" in z else None
     figure.coat.raised = touch.kept(here, len(out["p"]), touch.told(here, str(z["key"]), touch.posed(here, reading["around"]))) if figure.rest.join is not None else None
@@ -302,7 +302,7 @@ def advance(source, name, change=None, height=None, way="cli", ask=None, tell=la
         return dict(step="a closer look", do=tale, change=say(set=dict([min(answer["sides"].items())])), next=say(), ready=True, **{**answer, "look": str(here/"near.png")}, pictures=some, **({"painted": share} if share else {}), **({"parts": [dict(place=a, picture=n, unlike=f, closer=say(near=f"{Path(n).stem} {a}")) for f, n, a, _ in parts[:12]]} if parts else {}))
     fits = fitted(here, name, figure, say)
     if touch.lift(here, name, load(here, reading), key(here, reading), counted(here, reading)["around"], tell): figure = load(here, reading)
-    if sight.set_eyes(here, reading.get("height", 1.7), tell): figure = load(here, reading); can = figure.mover.can()
+    if any([one(here, reading.get("height", 1.7), tell) for one in (sight.set_eyes, muscles.set_face)]): figure = load(here, reading); can = figure.mover.can()
     put(sheet, beside(name, figure, here, liked)); better = []; odd = at_odds(flat); out = bool(figure.stance.get("turns")); arms = any("arm" in l.name for l in figure.limbs); near = [q for q in flat if q["close"]]
     wide = {c: [a for a, w in gaps(flat, c) if w > WIDEST][:3] for c in (False, True)}
     if odd: better.append(dict(why=f"{', '.join(q['save_as'] for q in odd)} {'does' if len(odd) == 1 else 'do'} not show the same as the pictures beside {'it' if len(odd) == 1 else 'them'}, so a seam can show where they meet. Have {'it' if len(odd) == 1 else 'them'} drawn again to match, or leave {'it' if len(odd) == 1 else 'them'} out with null.", pictures=odd))

@@ -235,11 +235,22 @@ def painted(m, view, rgb, tone):
     return SimpleNamespace(p=q, n=way, f=f, c=under(tone(q, light(full)), .82), glint=SimpleNamespace(p=C+(R+.02)*way[own], n=way[own], f=at[g], c=under(tone(q[own], light(c[own])), .93)))
 
 
+def together_again(d, skin, body, parts):
+    """The figure put together again: the new points of the skin after the old ones, new things behind everything. `body` holds what its points carry, `parts` the things:
+    their points, normals, facets, colours, places on pictures and on bones. Also gives where every point went."""
+    count = len(d["p"]); n0 = int(d["skin"]); fresh = skin.many-count; at, F = skin.many, []
+    for q in parts: F.append(q[2]+at); at += len(q[0])
+    order = np.r_[np.arange(n0), np.arange(count, skin.many), np.arange(n0, count)]; to = np.empty(at, np.int64); to[order] = np.arange(skin.many); to[skin.many:] = np.arange(skin.many, at); join = lambda k, i: np.concatenate((body[k][order], *(q[i] for q in parts))).astype(d[k].dtype)
+    out = dict(d, **{k: join(k, i) for k, i in (("p", 0), ("n", 1), ("colour", 3), ("seen", 4), ("bind", 5))}, f=to[np.concatenate((skin.f, *F))].astype(d["f"].dtype), skin=n0+fresh, piece=skin.carried("piece_")[order[:n0+fresh]].astype(d["piece"].dtype), rings=np.array([*d["rings"][:3], d["rings"][3]+at-skin.many]))
+    if "tags" in d: out["tags"] = np.concatenate((skin.carried("tags")[order], np.zeros(at-skin.many, d["tags"].dtype)))
+    return out, to
+
+
 def finished(d, limbs, skin, made, view, rgb, tell):
-    """The figure put together again: the new points of the skin after the old ones, the balls behind everything."""
-    count = len(d["p"]); n0 = int(d["skin"]); fresh = skin.many-count; keys = ("n", "colour", "seen", "bind", *(("tags",) if "tags" in d else ())); out = dict(d); body = {k: skin.carried(k) for k in keys}; body["p"] = skin.p.astype("f4"); bones = sum(max(1, len(l["joints"])-1) for l in limbs); head = sum(max(1, len(l["joints"])-1) for l in limbs[:[l["name"] for l in limbs].index("head")])
+    """The skin on its lids and the balls behind it."""
+    count = len(d["p"]); keys = "n", "colour", "seen", "bind"; body = {k: skin.carried(k) for k in keys}; body["p"] = skin.p.astype("f4"); bones = sum(max(1, len(l["joints"])-1) for l in limbs); head = sum(max(1, len(l["joints"])-1) for l in limbs[:[l["name"] for l in limbs].index("head")])
     held = body["bind"]["bone"].astype(int); held[held >= bones] += 4; body["bind"]["bone"] = held; limbs = [dict(l) for l in limbs]
-    P, N, F, C, S, B, T = [], [], [], [], [], [], []; at = skin.many
+    parts = []
     height = d["_height"]/170
     for e, m in enumerate(made):
         turn = lidded(skin.p, m, view, rgb); at_ = np.zeros(skin.many); at_[m.near] = turn; at_[m.lip[0]] = at_[m.lip[1]]; m.near = np.union1d(m.near, m.lip[0]); turn = at_[m.near]; most = float(np.ceil(turn.max())); lid, eye = bones+2*e+1, bones+2*e; tell("lid", m.side, "shuts", most); i = m.near[turn > 0]; w = np.round(np.clip(turn[turn > 0]/most, 0, 1)*65535); b = body["bind"]; b["bone"][i] = [lid, head, 0, 0]; b["weight"][i] = np.stack((w, 65535-w, 0*w, 0*w), 1); b["middle"][i] = m.C*height
@@ -251,10 +262,8 @@ def finished(d, limbs, skin, made, view, rgb, tell):
         eyeball = painted(m, view, rgb, tone); tell("paint", m.side, lit.round(2).tolist(), "glint", len(eyeball.glint.p))
         for part, goes in ((eyeball, 1.), (eyeball.glint, GLINT)):
             c = len(part.p); s = d["seen"][deep[tree.query(part.p)[1]]].copy() if c else d["seen"][:0]; s["face"], s["see"] = 0, 0; s["own"][:, 0, 0] = -127; s["own"][:, 0, 1] = 0; b = np.zeros(c, d["bind"].dtype); b["bone"][:, :2] = eye, head; b["weight"][:, 0] = w = round(goes*65535); b["weight"][:, 1] = 65535-w; b["middle"] = m.C*height
-            P.append(part.p); N.append(part.n); F.append(part.f+at); C.append(part.c); S.append(s); B.append(b); T.append(np.zeros(c, d["tags"].dtype) if "tags" in d else None); at += c
-    order = np.r_[np.arange(n0), np.arange(count, skin.many), np.arange(n0, count)]; to = np.empty(at, np.int64); to[order] = np.arange(skin.many); to[skin.many:] = np.arange(skin.many, at); join = lambda k, more: np.concatenate((body[k][order], *more)).astype(d[k].dtype)
-    out.update(p=join("p", P), n=join("n", N), colour=join("colour", C), seen=join("seen", S), bind=join("bind", B), f=to[np.concatenate((skin.f, *F))].astype(d["f"].dtype), skin=n0+fresh, piece=skin.carried("piece_")[order[:n0+fresh]].astype(d["piece"].dtype), limbs=json.dumps(limbs), rings=np.array([*d["rings"][:3], d["rings"][3]+at-skin.many]))
-    if "tags" in d: out["tags"] = join("tags", T)
+            parts.append((part.p, part.n, part.f, part.c, s, b))
+    out, to = together_again(d, skin, body, parts); out["limbs"] = json.dumps(limbs)
     if "cloth.hip" in d: out["cloth.hip"] = np.pad(d["cloth.hip"], ((0, 0), (0, len(limbs)-len(json.loads(str(d["limbs"]))))))      # no cloth hangs on an eye
     return out, to
 

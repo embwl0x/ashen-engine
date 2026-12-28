@@ -165,6 +165,21 @@ s.bring("NAME", do=[{"move": "glance", "from": 1, "to": 2, "by": 20}, {"move": "
 
 For full control give `pose` the limbs `left_eye`, `right_eye`, `left_lid` and `right_lid`. A lid turns about its first axis. A figure made earlier gets its eyes the next time you run `bring` with its name.
 
+### A face that speaks and feels
+
+The same picture gives the figure a mouth that opens, with lips, teeth and a tongue behind them, and the muscles of a real face laid on its own. Send `face` the words a [person](PERFORMANCE.md#mark-the-sounds) takes.
+
+```python
+s.bring("NAME", face={"feel": [[0, "rest"], [1, "joy"], [3, {"like": "surprise", "jawOpen": 0.4}]]})
+s.bring("NAME", face={"speech": [{"at": 0.2, "sound": "E"}, {"at": 0.4, "sound": "O"}], "smile": 0.3})
+```
+
+In a JSON scene it is `"face": {"feel": "tired but amused"}` on the figure. `smile`, `smirk`, `mouth`, `brow`, `brow_left`, `brow_right`, `gaze` and `blink` can have tracks, such as `objects.hero.face.smile`. `./run.sh agent describe feel` lists feelings and muscles. A smile the pictures already show counts as its rest. A figure made earlier gets its mouth the next time you run `bring` with its name.
+
+### Glasses
+
+Glasses in the pictures become a thing of their own. Their arms run straight from the hinge, press the hair down, go in behind the ears and lie on the head there. Loose locks hang over them.
+
 ### See where it differs from your pictures
 
 Use the fitted camera for each picture to compare the outlines.

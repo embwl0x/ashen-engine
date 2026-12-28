@@ -60,7 +60,7 @@ def _library():
     lib.ashen_mesh_bind.restype = ct.c_int
     lib.ashen_mesh_join.argtypes = [ptr, ptr, ptr, size, ptr, char, size]
     lib.ashen_mesh_join.restype = ct.c_int
-    lib.ashen_mesh_pose.argtypes = [ptr, ptr, ptr, size, char, size]
+    lib.ashen_mesh_pose.argtypes = [ptr, ptr, ptr, size, ptr, size, char, size]
     lib.ashen_mesh_pose.restype = ptr
     lib.ashen_paint_create.argtypes = [ptr, ptr, ptr, ptr, char, size]
     lib.ashen_paint_create.restype = ptr
@@ -238,6 +238,11 @@ class _Upload:
         return bool(renderer._lib.ashen_mesh_matches(self.handle, *self._pointers()))
 
 
+def _amounts(rows):
+    """How much a pose takes of each shape: its first row in the table, how many, and the amount."""
+    return np.array([tuple(a) for a in rows], [("first", "<u4"), ("count", "<u4"), ("amount", "<f4")])
+
+
 class _Posed:
     """A mesh its bones have bent on the GPU. It holds the mesh at rest that it shares."""
 
@@ -253,7 +258,12 @@ class _Posed:
             if join is not None and lib.ashen_mesh_join(renderer._handle, rest.handle, join[0], len(join[0]), np.ascontiguousarray(join[1], "u1").ctypes.data, error, len(error)):
                 raise _failure(error)
             rest.bound = mesh.bind
-        self.handle = lib.ashen_mesh_pose(renderer._handle, rest.handle, self.bones.ctypes.data, len(self.bones), error, len(error))
+        moves = _amounts(getattr(mesh, "amounts", ())); looks = getattr(mesh.rest, "looks", None)      # what its face does
+        if len(moves) and getattr(rest, "looks", None) is not looks:
+            if looks is None or looks.dtype.itemsize != 28 or looks["at"].max(initial=0) >= rest.count: raise ValueError("A shape moves a vertex that is not there")
+            if lib.ashen_mesh_skin(renderer._handle, rest.handle, None, 0, np.ascontiguousarray(looks).ctypes.data, len(looks), error, len(error)): raise _failure(error)
+            rest.looks = looks
+        self.handle = lib.ashen_mesh_pose(renderer._handle, rest.handle, self.bones.ctypes.data, len(self.bones), moves.ctypes.data, len(moves), error, len(error))
         if not self.handle:
             raise _failure(error)
         if getattr(mesh.rest, "worn", None) is not None:
@@ -288,7 +298,7 @@ class _Moved:
         bones = np.empty((0, 3, 4), "f4") if mesh.bones is None else np.ascontiguousarray(mesh.bones, "f4")
         if mesh.bones is not None and rest.most >= len(bones):
             raise ValueError("Every vertex needs a place on the bones")
-        moves = np.array([tuple(a) for a in mesh.amounts], [("first", "<u4"), ("count", "<u4"), ("amount", "<f4")])
+        moves = _amounts(mesh.amounts)
         self.handle = lib.ashen_mesh_move(renderer._handle, rest.handle, bones.ctypes.data, len(bones),
                                           moves.ctypes.data, len(moves), error, len(error))
         if not self.handle:
