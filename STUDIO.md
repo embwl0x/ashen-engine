@@ -2,7 +2,7 @@
 
 [Install on Mac](ONBOARDING.md) · [Feature index](FEATURES.md) · [Quality](#choosing-render-quality) · [Characters](CHARACTERS.md) · [Python](#python-shots) · [JSON edits](#data-edits-and-agent-tools) · [MCP](#connecting-an-mcp-client) · [Output](#output)
 
-Tell the agent “Film a wet city street at dusk for five seconds with street sounds.” The agent can use the [Mac](ONBOARDING.md) or [Linux](LINUX.md) engine. Run commands at its root. Relative paths start there.
+Tell the agent “Film a wet city street at dusk for five seconds with street sounds.” The agent can use the [Mac](ONBOARDING.md) or [Linux](LINUX.md) engine. Run commands at its root. Relative paths start there. [Windows](WINDOWS.md) has separate Core and Bridge kits.
 
 ## From a sentence to a movie
 
@@ -15,7 +15,7 @@ Tell the agent “Film a wet city street at dusk for five seconds with street so
 | --- | --- |
 | A town or a landscape | [Streets and shops](#draw-a-house-or-a-town) · [Land and falls](#land) · [Weather](#fire-water-and-weather) · [Flight](DIRECTING.md#camera-flight) |
 | A talking person | [Mouth and voice](PERFORMANCE.md) · [Actions](CHARACTERS.md#deeds) |
-| A thing from a file | [Picture](PICTURES.md) · [Model](MODELS.md) · [Sculpt from scratch](SCULPTING.md) |
+| A thing from a file | [Picture](PICTURES.md) · [Model](MODELS.md) · [Whole scene or live link](CONNECT.md) · [Sculpt from scratch](SCULPTING.md) |
 | Several shots | [Film list](FILMS.md) |
 | A change in the Mac app | [Notes](#what-they-pointed-at) · [Bench](#mac-bench) |
 
@@ -33,7 +33,7 @@ printf '%s\n' '{"action":"preview","scene":"start"}' | ./run.sh agent call
 For [a scored camera move](examples/lake.request.json), run `./run.sh agent call < examples/lake.request.json`. This request includes a small patch to the built-in scene, a Film render and a chime at 1.6 seconds.
 
 - Pick any of the [19 tools](#all-19-tools). Drop the `ashen_` prefix for `action` and put the arguments beside it. Use `dry_run: true` on a render to inspect cost before exporting.
-- Request size is limited to 1 MiB. As with MCP, pass a scene object, built-in name or saved revision. Use the local CLI to import [pictures](PICTURES.md) and [models](MODELS.md) by path. Use the ordinary CLI for scene files, audio clips or Python.
+- Request size is limited to 1 MiB. As with MCP, pass a scene object, built-in name or saved revision. For [pictures](PICTURES.md) and [models](MODELS.md) see [which paths `bring` takes](#first-tool-calls). Use the ordinary CLI for scene files, audio clips or Python.
 - Exit 0 means success. Open `file` for media and `receipt` for full settings. Reuse `revision` for scene edits and `take` for rescoring a movie. An error returns exit 1 and JSON with `error`, `path` and `message` from the agent command. Launcher failures during installation can occur before JSON is available.
 
 ## Choosing render quality
@@ -50,17 +50,17 @@ On Mac, use Film for a first board. Pass `--quality standard` for a single pass.
 | `cinema` | 4 subframes with ray reflections and 8 diffuse samples each | Native | HEVC Main 10 HDR |
 | `master` | 8 subframes with ray reflections and 24 diffuse samples each | Native | HEVC Main 10 HDR |
 
-Cinema and Master apply Film finishing with a 0° shutter for sharp motion. Add `--shutter 180` for motion blur. Use `--quality quick` for a fast lighting board or `--scale quality` for MetalFX at 75% per axis. Raster draws metal, clear glass and wet floors with what is really around them, on a Mac with ray tracing. Older GPUs show the sky and the lamps in them instead. Stills and boards are always SDR. The shared H.264 and HEVC encoders target up to 150 Mbps for high-resolution movies. Actual file size depends on the scene and encoder.
+Cinema and Master apply Film finishing with a 0° shutter for sharp motion. Add `--shutter 180` for motion blur. Use `--quality quick` for a fast lighting board or `--scale quality` for MetalFX at 75% per axis. Raster draws metal, clear glass and wet floors with what is really around them, on a Mac with ray tracing. Older GPUs show the sky and the lamps in them instead. Stills and boards are always SDR. On Mac the bitrate target tops out at 150 Mbps for H.264 and HDR, 90 Mbps for SDR HEVC. On Linux it is 80 Mbps for H.264 and 48 Mbps for HEVC. Actual file size depends on the scene and encoder.
 
 ### Automatic geometry
 
 Core and Studio automatically smooth transitions between shadow samples and filter specular highlights, surface grain and water ripples at the scale of a pixel. Cloud sampling increases toward the horizon. These changes use the existing presets and apply to the built-in shaders. Custom shader details still need their own filtering.
 
-Studio refines built-in spheres and rings, rounds the edges of boxes and cylinders and shades curved surfaces with smooth normals. All presets enable this by default. Metal traces the same geometry it draws. Reflections use up to eight rays per shaded point per subframe where the reflected direction changes rapidly.
+Studio refines built-in spheres and rings, rounds the edges of boxes and cylinders and shades curved surfaces with smooth normals. All presets enable this by default. Metal traces the refined mesh before any `MOVE` hook. Where the reflected direction changes rapidly, Metal can take eight rays per shaded point per subframe. A rough mirror can take up to 16.
 
-For JSON and MCP, the engine estimates the largest projected size from camera and object key ranges. It picks one subdivision level per object for the shot so a dolly move keeps the same mesh. For Python `s.add("box", ...)` and other named primitives, the internal render height sets the level. `s.swarm` cuts a named primitive as fine as `s.add` does while that adds at most 250,000 triangles to the swarm. With more copies it takes a simpler rounding, and a crowd of many thousands keeps the plain shape so it stays quick to draw. Custom meshes, people, city batches, terrain and particles retain their authored geometry. Core and Bridge have separate geometry paths.
+For JSON and MCP, the engine estimates the largest projected size from camera and object key ranges. It picks one subdivision level per object or copy for the shot so a dolly move keeps the same mesh. For Python `s.add("box", ...)` and other named primitives, the internal render height sets the level. `s.swarm` cuts a named primitive as fine as `s.add` does while that adds at most 250,000 triangles to the swarm. With more copies it takes a simpler rounding, and a crowd of many thousands keeps the plain shape so it stays quick to draw. This rounding skips custom meshes, people, city batches, terrain and particles. Core and Bridge have separate geometry paths.
 
-Read `receipt.geometry` for the first pose. `base_triangles` is the count before refinement, `refined` counts processed objects and `budget_limited` counts objects left at base detail. Refinement adds triangles only while the scene stays within 750,000, with a row of copies counted once. The top-level `triangles` gives the actual draw count in triangles. Validation and inspect use base meshes. For intentional flat facets or exact square edges, pass `--geometry original` on each draw or set `"geometry":"original"` in the MCP arguments.
+Read `receipt.geometry` for the first pose. `base_triangles` is the count before refinement, `refined` counts processed objects and `budget_limited` counts objects left at base detail. The 750,000 triangle budget counts a row’s base mesh once and the extra triangles for every copy. The top-level `triangles` gives the actual draw count in triangles. Validation and inspect use base meshes. For intentional flat facets or exact square edges, pass `--geometry original` on each draw or set `"geometry":"original"` in the MCP arguments.
 
 ### Film and focus
 
@@ -82,7 +82,7 @@ For JSON and MCP, use the same controls. To plan a 4K60 shot, call `ashen_render
 
 Check `plan.frames` (180 output frames) and `plan.scene_samples` (720 shutter samples here). Four subframes at 60 fps and 180° cover a 1/120-second exposure. Samples stay inside the shot. Animation must be a function of time. In a Python shot, list the seconds of its cuts as `CUTS = [2, 4.5]` so that motion blur never mixes two views. `--shutter 0` keeps spatial sampling and freezes motion.
 
-For sharp focus throughout, use `--aperture 0`. A camera with `focus` in the scene or shot opens the lens by itself. Start with 4 mm for tabletop scenes. Reduce the aperture or increase subframes if blurred points split into visible copies. Screen-space graphics drawn directly from `in.ndc` have no depth. Film already traces lamps, metal and glass. For bounced light in scenes without daylight or lamps, use `--quality film --lighting gi --gi-samples 4`. In GI each extra subframe repeats the ray work. For a native GI shot with the Film finish and a faster shutter, try `--quality master --subframes 4 --shutter 90`.
+For sharp focus throughout, use `--aperture 0`. With several subframes, a camera with `focus` in the scene or shot opens the lens by itself. Start with 4 mm for tabletop scenes. Reduce the aperture or increase subframes if blurred points split into visible copies. Screen-space graphics drawn directly from `in.ndc` have no depth. On a ray tracing Mac, Film already traces lamps, metal and glass. For bounced light in scenes without daylight or lamps, use `--quality film --lighting gi --gi-samples 4`. In GI each extra subframe repeats the ray work. For a native GI shot with the Film finish and a faster shutter, try `--quality master --subframes 4 --shutter 90`.
 
 ### A 4K60 shot
 
@@ -104,9 +104,9 @@ Inspect the board for motion and the full-size PNG for detail. For this shot, ex
 | `frame` (JSON only) | `--at`, required `--subject`, `--fill` from 0.05 to 1 (default 0.75), `--dry-run` | Static camera revision |
 | `preview` | `--at`, `--size`, `--fps` | One PNG, or [several and a sheet](#look-at-several-moments-at-once). FPS sets shutter timing. While you look for a place or a pose, `--size draft` is several times quicker. |
 | `board` | `--size`, `--fps` | JPEG with six frames, draft by default |
-| `render` | `--size`, `--fps`, `--codec`, [sound](SOUND.md) | Movie |
+| `render` | `--size`, `--fps`, `--codec`, `--no-reuse`, [sound](SOUND.md) | Movie |
 
-Use seconds for `--at`. `preview` also takes a list of them. For JSON scenes, `--patch` applies edits before the action. Only `preview`, `board` and `render` take the quality options below. MCP uses the same rules with field names such as `at` and `fps`.
+Use seconds for `--at`. It defaults to 0. `preview` also takes a list of them. For JSON scenes, `--patch` applies edits before the action. For a render, `--no-reuse` (`"reuse":false`) rebuilds static geometry on each pose. Only `preview`, `board` and `render` take the quality options below. MCP uses the same rules with field names such as `at` and `fps`.
 
 ### Look at several moments at once
 
@@ -133,7 +133,7 @@ A dry run of `preview` or `board` builds every moment it would draw, compiles th
 
 The answer is one JSON object with `error`, `path` and `message`. If the first frame cannot be built, `validate` gives the error directly. If the shot stops later, it gives the time and keeps the field's `path` when known.
 
-An error in a Python shot also has:
+An error in a Python shot can also have these fields.
 
 | Field | Meaning |
 | --- | --- |
@@ -161,7 +161,7 @@ Ashen samples visible signs, letters and pictures against nearby solids and plac
 
 `inspect` also returns `seen` for the time in `--at`: the share of each object's part in the frame that is `visible`, what it is mostly `hidden_by`, and the same for a person's head and hands. A head or hand that is outside the frame is left out.
 
-Glass, smoke, dust, spray and water hide nothing. Pictures with clear parts, places made from a picture and surfaces with a `tag` that a `MATERIAL` or `MOVE` hook changes are taken as see-through too. It does not judge light, color, words on the picture or blur. It checks up to 48 moments. Brief faults can slip through. Read `looked` if it missed a cut or stopped early. Python shots work the same with `inspect`, `preview` and `board`. Names from `s.add` make its sentences easier to read.
+The check sees through materials with `transmission` above 0.3, sparks, smoke, dust, spray, pools and waves. Pictures with clear parts, places made from a picture and surfaces with a nonzero `tag` in a shot with a `MATERIAL` or `MOVE` hook are taken as see-through too. It does not judge light, color, words on the picture or blur. It checks up to 48 moments. Brief faults can slip through. Read `looked` if it missed a cut or stopped early. Python shots work the same with `inspect`, `preview` and `board`. Names from `s.add` make its sentences easier to read.
 
 ### What they pointed at
 
@@ -179,7 +179,7 @@ Ask about a spot with a take ID, film name or file. Use fractions across and dow
 
 The first hit is `bay.3.light`. Follow its `change` to `$.objects.bay.objects.light.material` or to `only_this`, `$.objects.bay.except.3.objects.light.material`, to [change just that copy](#copies-and-groups). Python gives the file and line that put it there. Check `tracks`, `camera_tracks` and `cut` before editing. `world` and `distance` are metres, `box` the left, top, right and bottom of the part in the frame. Sky has no distance.
 
-For a movie give seconds. Read `shot`, `shot_at` and `scene_at` for a film. On a board or watch sheet point into the whole picture. `cell` counts from one in reading order, movie `frame` from zero. A second spot answers under `there`. To cover a patch use `--area '[[0.6,0.3],[0.8,0.3],[0.8,0.6],[0.6,0.6]]'`. It samples inside the outline and puts the largest shares first. A click in the Mac app sends one spot.
+For a movie give seconds. Read `shot`, `shot_at` and `scene_at` for a film. On a board or watch sheet point into the whole picture. `cell` counts from one in reading order, movie `frame` from zero. A second spot answers under `there`. To cover a patch use `--area '[[0.6,0.3],[0.8,0.3],[0.8,0.6],[0.6,0.6]]'`. It samples inside the outline and puts the largest shares first. Give 3 to 128 points. Keep all spots in one frame of a sheet. A click in the Mac app sends one spot.
 
 MCP uses `ashen_inspect` with `{"take":"TAKE","spot":[0.68,0.45],"at":0.5}` and optional `to` or `area`. Use the CLI for files and Python. Read up to three hits through glass or smoke. These are the surfaces at that instant, before blur, reflection, refraction or custom shaders. If the scene is missing or changed, read `why`. A town can give a street address and a crowd can name one walker. Ordinary replies allow 1.8 seconds for names, `listen` allows 60. On timeout repeat `point` with the original time and spot. Use `seen` to check whether the user changed the view.
 
@@ -202,19 +202,19 @@ For a movie take use its folder name for `NAME`. Keep the process open for succe
 - `things` lists names and the camera `view`. To expand a group send its `name` and a zero-based `from` while `more` is true. `pick` gives the name at a spot. Ask `fields` for that name to get paths, values, units and choices.
 - For a film use its folder as `take` and the movie path as `media`. Choose a time inside one scene, clear of fades, titles and blends.
 - Send the returned `shot` with the full [hand](#change-a-shot-by-name) on each edit. For example add `"hand":{"camera":{"fov":40}}`. To preview, omit `do` and supply `"box":[0,0,1,1],"size":[960,540],"out":"takes/check.jpg"` with a fresh path. The box gives left, top, width and height as fractions.
-- To save, send `"do":"keep"` with the same take, time, shot and hand. Set a unique `id` (1 to 80 letters, digits or dashes) and reuse it on retry. The reply gives the new `take` and editable `file`. A temporary `view` stays out of the saved camera. Render the source for a movie.
+- To save, send `"do":"keep"` with the same take, time, shot and hand. Set a unique `id` (1 to 80 letters, digits, underscores or dashes) and reuse it on retry. Avoid `turn`, the name of the lock file. The reply gives the new `take` and editable `file`. A temporary `view` stays out of the saved camera. Render the source for a movie.
 - Check `no` or `why`. If `asks` lists Python files, review them and let the user approve them in the app. If `other` is true, get the right shot before applying edits.
 
 ### Overrides and planning
 
-The presets and sample defaults below are for Mac. On Linux use `standard`, `film` or `high` and omit `--scale`. Linux uses one edge sample with screen-space lighting. Raster defaults to four, or one at draft size or from 12 subframes up.
+The presets and sample defaults below are for Mac. On Linux use `standard`, `film` or `high` and omit `--scale`. On Linux `reflections` and `gi` work in screen space and use one edge sample. `gi` adds a diffuse bounce with four samples by default. Raster defaults to four, or one at draft size or from 12 subframes up.
 
 | CLI flag | MCP field | Values |
 | --- | --- | --- |
 | `--quality` | `quality` | `film`, `standard`, `quick`, `cinema`, `master` |
 | `--geometry` | `geometry` | `auto` (default) or `original` to preserve the base mesh |
 | `--subframes` | `subframes` | 1–128 shutter samples per output frame. Film normally uses 4. A positive `--aperture` normally gives 8. For scene focus see [directing](DIRECTING.md#keep-one-clock-across-shots). For daylight or lamps see [fast motion](#fast-motion). |
-| `--shutter` | `shutter` | 0–360 degrees. Positive angles need at least two subframes. Film uses 180°, other presets use 0°. |
+| `--shutter` | `shutter` | 0–360 degrees. Positive angles need at least two subframes. Film and Linux High use 180°. The other presets use 0°. |
 | `--aperture` | `aperture` | 0–150 mm opening diameter. Without it a camera with `focus` chooses its own, and 0 keeps everything sharp. Positive values need at least two subframes. |
 | `--focus` | `focus` | 0.001–10,000 metres along the camera axis. Requires an open aperture. Defaults to target distance. |
 | `--bloom` | `bloom` | 0–1 highlight diffusion. Film uses 0.085. Cinema and Master use 0.075. |
@@ -223,7 +223,8 @@ The presets and sample defaults below are for Mac. On Linux use `standard`, `fil
 | `--gi-samples` | `gi_samples` | 1 to 64 diffuse rays with `gi` only |
 | `--scale` | `scale` | `native`, `quality` (75%), `performance` (50%) |
 | `--exposure` | `exposure` | −6 to +6 stops |
-| `--samples` | `samples` | 1, 2 or 4 samples along edges. Quick uses 2. Other presets start at 4, or 1 at draft size or above 8 subframes. Metal Film can adjust this. Check `plan.samples`. |
+| `--samples` | `samples` | 1, 2 or 4 samples along edges. Quick uses 2. Other Mac presets start at 4, or 1 at draft size or above 8 subframes. Metal Film can adjust this. Check `plan.samples`. |
+| `--lifelike` | `lifelike` | Linux OpenGL only. Add light through skin, shading inside hair and sky colour on sculpted people. Off by default. |
 | `--dry-run` | `dry_run` | Set to true for a plan on preview, board or render, to [check a shot without a picture](#check-a-shot-without-a-picture), or to check an edit or a reframe without saving it |
 
 Explicit flags override the preset. Adding any of the six Film controls to another preset enables Film finishing while retaining the chosen lighting, scale and codec. MSAA covers triangle edges within a draw. Subframes sample movement. Repeat quality settings on each draw. Scene revisions store the scene independently of render options. A dry run returns a plan without saving a take or revision. Treat every Python dry run as running the shot. The actual render checks the requested encoder.
@@ -232,7 +233,7 @@ The Metal renderer requires macOS 13 or later. MetalFX spatial scaling also requ
 
 ### Fast motion
 
-Try `s.light(time=16.5)` or `"light":{"time":16.5}`. Film on a ray tracing Mac draws [one view per movie frame](examples/sidewalk.py). It lights each frame once and carries what it shows to the frames around it, up to nine in the same cut or five at draft size. Motion blur, an open lens and smooth edges come from those. Lamps also enable this. Leave both `--samples` and `--subframes` unset to share frames. Next to a cut it takes more frames from the other side. Quick shadows, reflections and falling water can still soften. `./run.sh agent watch MOVIE` names a single frame that is unlike its neighbours. For fast spokes or fine rain try `--subframes 32 --samples 1` to draw each exposure on its own.
+Try `s.light(time=16.5)` or `"light":{"time":16.5}`. Film on a ray tracing Mac draws [one view per movie frame](examples/sidewalk.py). It lights each frame once and carries what it shows to the frames around it, up to nine in the same cut or five at draft size. Motion blur, an open lens and smooth edges come from those. Lamps also enable this. Leave both `--samples` and `--subframes` unset to share frames. Next to a cut it takes more frames from the side it is on. Quick shadows, reflections and falling water can still soften. `./run.sh agent watch MOVIE` names a single frame that is unlike its neighbours. For fast spokes or fine rain try `--subframes 32 --samples 1` to draw each exposure on its own.
 
 A still takes 32 looks inside one shutter, or 8 at draft size. The receipt gives the count in `plan.subframes` and for a movie the frames kept on each side in `plan.neighbours`.
 
@@ -253,13 +254,13 @@ For [custom Metal](#custom-metal), work out in Python what is the same for the w
 
 ### Several renders at once
 
-A single draw can use all free cores. Ashen shares work within a shot and across jobs. On Mac, draws take turns on the GPU. You can ask for several films at once. Another one begins as soon as there is free memory for it beside the others. Until then it waits its turn and says so, in `waited` of the receipt too. Previews and boards never wait. A Python shot must give the same result for each `t` even when frames arrive out of order. Avoid counters and other changing globals.
+A single draw can use all free cores. Ashen shares work within a shot and across jobs. On Mac, draws take turns on the GPU. You can ask for several films at once. Another one begins as soon as there is free memory for it beside the others. Until then it waits its turn and says so, in `machine.waited` of the receipt too. Previews and boards skip this queue. A Python shot must give the same result for each `t` even when frames arrive out of order. Avoid counters and other changing globals.
 
 For a Mac shot that shares neighbouring views, `device.temporal_looks` counts the views actually drawn, `temporal_reuses` counts views served from memory, and `temporal_starts` counts exposures that had no views in memory. Cuts, a new renderer or a graphics restart can start a fresh window. The separate `acceleration_builds` counter includes updates to a changed ray tracing scene.
 
 In a receipt, `machine.cores` gives average CPU cores used, `helpers` the peak helper count across all stages, and `frame_helpers` the peak assigned to the frame queue alongside the main process. When available, `chip` is the fraction of time the GPU had work.
 
-Ashen can distribute camera surveys, scene construction and independent frames across the available cores. A cut can start on another renderer without sharing views across it. Within a continuous shot using neighbouring views, another renderer joins when the GPU has room for the repeated views and at least eight exposure windows fit in the run. At nine views per frame that means 72 frames or more. The run length adapts to available memory. At 97% measured GPU occupancy or above, even a new cut waits for an existing renderer. A renderer can still take a returned frame that blocks delivery. CPU helpers can keep working on scene construction. On Mac, the encoder receives frames in order after parallel conversion of large images. All Ashen processes together use only the memory that is free at that moment, and leave a tenth of the machine's memory alone. When memory gets short they first drop what they kept to save time, then work with fewer helpers. A busy GPU can limit export speed even when CPU cores are free.
+Ashen can distribute camera surveys, scene construction and independent frames across the available cores. A cut can start on another renderer without sharing views across it. Within a continuous shot using neighbouring views, another renderer joins when the GPU has room for the repeated views and at least eight exposure windows fit in the run. At nine views per frame that means 72 frames or more. The run length adapts to available memory. At 97% measured GPU occupancy or above, even a new cut waits for an existing renderer. A renderer can still take a returned frame that blocks delivery. CPU helpers can keep working on scene construction. On Mac, the encoder receives frames in order after parallel conversion of large images. Ashen sets aside a tenth of the machine's memory when it estimates how much is free. When memory gets short Ashen drops cached data, then uses fewer helpers. A busy GPU can limit export speed even when CPU cores are free.
 
 ### What the renderer computes
 
@@ -313,19 +314,20 @@ Compute motion from time so a single preview matches the same instant in a film.
 
 | Call or field | Meaning |
 | --- | --- |
-| `DURATION`, `ASPECT` | Defaults are 4 seconds and wide. Portrait and square are available as `"portrait"` and `"square"`. |
+| `DURATION`, `ASPECT` | Defaults are 4 seconds and wide. Give more than 0 and at most 3,600 seconds. Portrait and square are available as `"portrait"` and `"square"`. |
 | `CUTS` | Seldom needed. A movie finds where the camera hops to another view and draws each frame from its own side of the cut. Name the seconds yourself, as in `[2, 4.5]`, when the scene changes and the camera stays, or for a view shorter than a quarter of a second. |
 | `build(s,t)` | Build one frame at time t in seconds. `s.u` goes from 0 at the start of the shot to 1 at its end, and `s.duration` is its length in seconds. Use `s.scene` for Core access and `s.view` for the current camera. |
-| `s.camera(eye,target=(0,0,0),fov=45,near=.08,far=250,*,focus=None,roll=0)`, `s.orbit(radius,azimuth,elevation=15,target=(0,0,0),fov=45)` | Metres, Z up, angles in degrees, vertical FOV. The default camera looks at the origin. `roll` leans it to the right, as an aircraft does in a right turn. For `focus` give metres, a point, what `s.add` or `s.person` returned, or a name such as `"hero"` or `"hero.left_hand"`. `False` keeps everything sharp. A scene larger than 250 metres is seen to its end without a setting. A `far` of your own cuts it off there. |
-| `s.light(direction,power,color,ambient,fog,horizon,zenith,clouds,stars,wind,area_position,area_radius,air,softness,*,time,sun,real,haze,like,bodies,layers,ground,aurora,water,exposure,panels)` | [Daylight](#daylight) sets the sky and air. Direction points toward the sun. Linear sun color, sky RGB, stars and cloud cover from 0 to 1. Clouds also take a name or row. The disk in the sky takes the color of the light, so a pale blue light with a power under 1 is a moon. `air` is dust that shows [beams of light](#lamps). `softness` is how wide the sun is in degrees, .27 like the real one. `wind` moves [particles and reeds](DYNAMICS.md#share-a-breeze), and an `area_radius` above 0 replaces the sun with a [round lamp](OPTICS.md) at `area_position`. Use keyword arguments to change individual settings. |
+| `s.camera(eye,target=(0,0,0),fov=45,near=.08,far=250,*,focus=None,roll=0)`, `s.orbit(radius,azimuth,elevation=15,target=(0,0,0),fov=45)` | Metres, Z up, angles in degrees, vertical FOV. The default camera looks at the origin. `roll` leans it to the right, as an aircraft does in a right turn. For `focus` give metres, `"auto"` for the target, a point, what `s.add` or `s.person` returned, or a name such as `"hero"` or `"hero.left_hand"`. `False` keeps everything sharp. The default `far` extends for large scenes. Set `far` to a value other than 250 to cut it off there. |
+| `s.fly(eye,to,subject,*,via=(),at=None,clearance=None,bank=1,fov=45,focus=None)` | [Fly around obstacles](DIRECTING.md#camera-flight) keeping a name or point in view. Give waypoints in `via` and their seconds in `at`. |
+| `s.light(direction,power,color,ambient,fog,horizon,zenith,clouds,stars,wind,area_position,area_radius,air,softness,*,time,sun,real,haze,like,bodies,layers,ground,aurora,water,exposure,panels)` | [Daylight](#daylight) sets the sky and air. Direction points toward the sun. Give the sun and sky linear RGB values (0 to 8 in JSON) or hex colors in Python. Stars and cloud cover run from 0 to 1. Clouds also take a name or row. The disk in the sky takes the color of the light, so a pale blue light with a power under 1 is a moon. `air` is dust that shows [beams of light](#lamps). `softness` is the sun’s radius in degrees, .27 like the real one. `wind` moves [particles and reeds](DYNAMICS.md#share-a-breeze), and an `area_radius` above 0 replaces the sun with a [round lamp](OPTICS.md) at `area_position`. Use keyword arguments to change individual settings. |
 | `s.add(shape,color="#ffffff",pos=(0,0,0),scale=1,rot=(0,0,0),*,name=None,roughness=.55,...)` | Supply a Core Mesh or a shape name. Give a hex color or use [`made`](#what-things-are-made-of). Scale is scalar or XYZ. Rotate about X then Y then Z. Returns the Core instance. |
 | `s.crowd(400, path=[[-75,0],[75,0]], width=11)` | [Crowds](CHARACTERS.md#crowds) on a path, in an area or at places you give. |
 | `s.measured("wave", physique="athlete")` | Set [hand, foot and gaze targets](CHARACTERS.md#measured-bodies) on a measured body. |
 | `s.person(motion="walk", name="hero")` | Dress and direct one person. [Character controls and movement](CHARACTERS.md) |
-| `s.bring(figure,pos=(0,0,0),do=(),*,pose=None,life=1,lit=False,heading=0,scale=1,...)` | Add a figure [brought in from a picture](PICTURES.md) by its name. Takes the same `do`, `pose`, `life` and `lit` as a JSON scene, with `heading` in degrees. |
+| `s.bring(figure,pos=(0,0,0),do=(),*,pose=None,life=1,lit=False,heading=0,scale=1,...)` | On Mac add a figure [brought in from a picture](PICTURES.md) by its name. Takes the same `do`, `pose`, `life` and `lit` as a JSON scene, with `heading` in degrees. |
 | `s.model(model,pos=(0,0,0),clip=None,*,shapes=None,pose=None,heading=0,scale=1,...)` | Add a [model](MODELS.md) by its name, or by the path of its `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` or `.ply` file. Takes `clip`, `shapes`, `pose`, `heading` and `scale`. N positions make a crowd. Returns its parts by name, each with the places of its `joints`. |
 | `s.place(place,pos=(0,0,0),only=None,*,without=(),life=1,blinks=None,...)` | Add a [picture turned into a place](PICTURES.md#a-whole-picture-as-a-place) by its name. `only` takes one thing or a list out of it, `without` leaves some out, `life` from 0 to 1 sets how much it moves and `blinks` lists seconds. The same place can stand in a shot more than once. |
-| `s.sculpt(sculpture,pos=(0,0,0),do=(),*,wear=None,pose=None,life=None,heading=0,scale=1,...)` | Add a [sculpture](SCULPTING.md) by its name, or straight from a dictionary of parts. Takes `do`, `pose`, `life`, `heading` and `scale` like `s.bring`. A second one of the same name becomes `cup-2` unless you give it a `name`. |
+| `s.sculpt(sculpture,pos=(0,0,0),do=(),*,wear=None,pose=None,life=None,face=None,shapes=None,heading=0,scale=1,...)` | Add a [sculpture](SCULPTING.md) by its name, or straight from a dictionary of parts. Takes `do`, `pose`, `life`, `heading` and `scale` like `s.bring`. Use `face` for speech and expression, `shapes` for named blends from 0 to 1. A second one of the same name becomes `cup-2` unless you give it a `name`. |
 | `s.text("ASHEN",pos=(0,0,0),size=1,font="Helvetica Neue Bold",*,depth=.12,...)` | Stand [solid letters](#letters-and-pictures) in the scene in any font on the computer. |
 | `s.picture("poster.png",pos=(0,0,0),width=1,glow=0,*,corner=0,...)` | Stand a [picture](#letters-and-pictures) in the scene as a print, a cut-out logo or a screen. A movie plays. |
 | `s.title("ASHEN","bottom left",.05,opacity=1)` | Lay [words on the finished picture](FILMS.md#titles). |
@@ -341,7 +343,7 @@ Compute motion from time so a single preview matches the same instant in a film.
 | `s.city(seed=4, wet=True)` | [A city in metres](#city), with moving traffic. |
 | `s.water(z=0,size=120,roughness=.55)` | A flat reflective floor. With daylight, a world or plant cover, plain `s.water()` can make waves. Use `s.water("lake")` to ask for them. Keep one reflection height per shot. |
 | `SOUNDTRACK` | Optional preset name or [mix dictionary](SOUND.md). For example, `SOUNDTRACK = "astra"`. |
-| `score(t)` | Optional NumPy function receiving a vector of absolute sample times at 48 kHz in blocks of up to one second. Return mono or N×2 stereo in −1 to 1. The movie gets it as AAC and its picture stays untouched. |
+| `score(t)` | Optional NumPy function receiving a vector of absolute sample times at 48 kHz in blocks of up to one second. Return mono or N×2 stereo in −1 to 1. Without other audio settings the movie gets it as AAC and its picture stays untouched. |
 
 Shapes include `sphere` and `ring` of radius 1, a unit `box` and `cylinder` that stand on their position, a two-metre `terrain` or `city` tile, where `terrain` is a valley that rises toward x = −1 and x = 1 and ends in steep sides, and ballistic `sparks`. In Python `s.add("cube", (1,0,0))` puts a box at that point. `ball` also works for `sphere`. In JSON use `box` and `sphere`.
 
@@ -495,13 +497,13 @@ s.picture("screen.png", (-2, 0, 0), 1.6, depth=.03, glow=1)
 Both stand upright and face -y, toward a camera placed there. Turn them with `heading` or `rot`.
 
 - **Letters** are closed solid meshes. `pos` is on the baseline and `size` is the height of a capital in metres. `depth`, `bevel` and `spacing` are shares of that height. `\n` starts a line, and `line` sets how far down in font sizes. `align` is `left`, `center` or `right`. The rest is what `s.add` takes.
-- **Fonts** go by the name you know, such as `Didot Bold`, `Menlo` or `SF Pro Heavy`. An unknown name is an error that lists close ones. When a font lacks a letter, such as Japanese in Futura, another font on the computer supplies that letter. Emoji have no outline, so show them with a picture.
+- **Fonts** go by the name you know, such as `Didot Bold`, `Menlo` or `SF Pro Heavy`. On Mac an unknown name is an error. Linux suggests close names or falls back to another font. When a font lacks a letter, such as Japanese in Futura, another font on the computer supplies that letter. If no font supplies an outline, use a picture.
 - **One letter at a time**: `letters=True` returns a list with an object for each letter, already in place, with its own middle as its origin. Change `position` and `transform` to fly them in. [Titles](examples/titles.py) does this, then passes a light over the metal.
-- **Pictures** take a PNG or JPEG path, a movie, a Pillow image or a uint8 array of RGB or RGBA. A movie plays from its second `start` at `speed`, again and again. `pos` is the middle of the lower edge. `width`, `height`, `corner` and `depth` are metres, and the height follows from the picture. Clear parts are see-through. A picture with clear parts is one flat sheet, seen from both sides.
+- **Pictures** take a PNG or JPEG path, an MP4, MOV or M4V movie, a Pillow image or a uint8 array of RGB or RGBA. A movie plays from its second `start` at `speed`, again and again. Movie frames are scaled down to at most 1,920 pixels on the longer side. `pos` is the middle of the lower edge. `width`, `height`, `corner` and `depth` are metres, and the height follows from the picture. The corner radius can be up to half the shorter side. Clear parts are see-through. A picture with clear parts is one flat sheet, seen from both sides.
 - **`glow`** goes from 0, a print lit by the scene, to 1, a screen about as bright as the picture itself. Higher blooms. Add `--lighting gi` for its light to fall on the room.
 - Text and pictures that stay the same are built and uploaded once. Drawing into the same array sends it again, so you can also paint a screen yourself.
 
-JSON scenes have the shapes `text` and `picture` with the same settings beside them. The material colors text. Animate `objects.ID.glow` with a track. Run `./run.sh agent describe object text` or `picture` for details.
+JSON scenes have the shapes `text` and `picture` with the settings beside them. Use `position` in metres and `rotation` in degrees instead of Python’s `pos`, `heading` and `rot`. Use Python for `letters`, `start` and `speed`. The material colors text. Animate `objects.ID.glow` with a track. Run `./run.sh agent describe object text` or `picture` for details.
 
 ```json
 "title": {"shape": "text", "text": "ASHEN", "font": "Futura Bold", "size": 0.8, "material": "gold"},
@@ -520,11 +522,13 @@ Picture paths are read on the command line only. Relative paths start at the che
 ./run.sh shot examples/standard.py render --quality film --subframes 24 --size hd --fps 60
 ```
 
-`studio.cloth` simulates sheets and strands on the CPU. `sheet(width, height, columns, rows)` makes the points and quads of a panel, `weave(points, quads)` joins its particles, `Cloth(points, links, ...).record(seconds, wind=...)` runs the motion once and returns a function of time, and `Fabric(...).mesh(points, color, roughness=.85, metallic=0)` turns a pose into a smooth two-sided mesh, with a hex color or linear RGB. Pins hold particles in place. Bodies are tapered capsules `[ax, ay, az, radius, bx, by, bz, radius]` that the cloth cannot pass through, one or a list of them. Wind, pins and bodies can be functions of time. Cloth passes through itself unless you ask. With `Cloth(..., faces=..., apart=.004)` its layers fold and stay that many metres apart, if it starts without crossings. `skin=` takes the triangles of a closed body and `step(..., skin=points)` or `record(..., skin=...)` its points at each moment, and the cloth stays `away` metres off it, which follows a shape far closer than capsules. `give, snug = rib(links, give, band)` makes a hem or a cuff elastic. These cost several times the time of plain cloth, so leave them out where nothing folds. Run `./run.sh agent describe studio.cloth` for every argument and a short banner that works. Both are for Python shots. In JSON use [`copies`](#copies-and-groups). Swarms also draw on [Linux and CUDA](https://github.com/embwl0x/ashen-engine/blob/main/LINUX.md#what-differs-from-the-mac). Cloth on Linux needs a [C++ compiler](https://github.com/embwl0x/ashen-engine/blob/main/LINUX.md#cloth-and-strands).
+`studio.cloth` simulates sheets and strands on the CPU. `sheet(width, height, columns, rows)` makes the points and quads of a panel, `links, give = weave(points, quads)` joins its particles, `Cloth(points, links, give=give, faces=triangles(quads)).record(seconds, wind=...)` runs the motion once and returns a function of time, and `Fabric(quads, len(points)).mesh(points, color, roughness=.85, metallic=0)` turns a pose into a smooth two-sided mesh, with a hex color or linear RGB. Give one `freedom` per particle, 0 for pinned and 1 for free. Bodies are tapered capsules `[ax, ay, az, radius, bx, by, bz, radius]` in the same order at each step. In `record`, wind, pins and bodies can be functions of time.
+
+Cloth passes through itself unless you ask. With `Cloth(..., faces=..., apart=.004)` its layers fold and stay that many metres apart, if it starts without crossings. `skin=` takes the triangles of a closed body, counterclockwise from outside. Give `step(..., skin=points)` or `record(..., skin=...)` its points at each moment. `away` is the gap in metres (default .003), `slide` the friction. Check `cloth.left` for contacts the last step could not separate. These contacts cost several times the time of plain cloth, so leave them out where nothing folds. Use `give, snug = rib(links, give, band)` for an elastic hem or cuff. Mark its particles in `band` and pass both results to `Cloth` by name. Run `./run.sh agent describe studio.cloth` for a short banner. Swarms and cloth are for Python shots. In JSON use [`copies`](#copies-and-groups). Swarms also draw on [Linux and CUDA](https://github.com/embwl0x/ashen-engine/blob/main/LINUX.md#what-differs-from-the-mac). Cloth on Linux needs a [C++ compiler](https://github.com/embwl0x/ashen-engine/blob/main/LINUX.md#cloth-and-strands).
 
 ### Custom Metal
 
-All six module-level strings are optional. Keep scene-specific code in the shot file. They are compiled as Metal 3.0, the version macOS 13 has, so write no lambdas. See [First Light](examples/observatory.py) for a moving camera, custom geometry, shader hooks and music, or [Meadow](examples/meadow.py) for wind in `MOVE`.
+All six module-level strings are optional. Keep scene-specific code in the shot file. They are compiled as Metal 3.0, the version macOS 13 has, so write no lambdas. [Linux OpenGL](LINUX.md#shots-agent-scenes-and-core) translates a subset to GLSL. Give a hook its own GLSL version with a name such as `GLSL_MOVE`. See [First Light](examples/observatory.py) for a moving camera, custom geometry, shader hooks and music, or [Meadow](examples/meadow.py) for wind in `MOVE`.
 
 | String | Available inputs and output |
 | --- | --- |
@@ -605,7 +609,7 @@ SURFACE = "if (tag == 1.f) mark = 1.f;"
 
 Write `"world":"after rain"` in JSON or call `s.world("a rainy night in November")` before building. Try `./run.sh agent describe world` for names and `./run.sh agent describe world storm` to copy a row. Change it with `s.world({"like":"storm","years":-40})` or start with `s.world(hour=17,day=305,wind=(3,1))`.
 
-Give latitude, longitude and tilt in degrees, hour at longitude zero, day of year, temperature in °C and wind in XY metres per second. Give `sky` the name or fields of a [light](#daylight). Rain from 0 to 1 turns to snow at freezing. Set `since` to hours since rain stopped or set `wet` and `snow` yourself. Explicit light, season and city settings win.
+Give latitude, longitude and tilt in degrees, hour at longitude zero, day of year, temperature in °C and wind in XY metres per second. Give `sky` the name or fields of a [light](#daylight). Rain from 0 to 1 turns to snow at freezing. Set `since` to hours since rain stopped or set `wet` yourself. Set `snow` at 0 °C or below. Explicit light, season and city settings win.
 
 Night and rain thin the street. Set `people`, `traffic` or `lights` as multiples, or string up a `garland` of hex colours. Negative years count [years empty](examples/reclaimed.py). Keep one house in repair with `blocks={"1,1/0":{"years":0}}`.
 
@@ -623,7 +627,7 @@ Use `s.volume("campfire",(0,0,0))` for a fire that lights nearby surfaces. Try `
 
 #### Waves and wakes
 
-Use `s.water("lake",z=0,ripples=[[0,0,1.5,1]])` for a ripple at 1.5 seconds. Give up to eight ripples and wakes together. A ripple takes `[x,y,start,strength]`. Omit the last two to repeat. A wake takes `[x,y,vx,vy]` above 0.05 m/s. After adding water, move the boat in the shot and use `s.float(boat,velocity=(2,0))` to ride the waves and leave a wake.
+Use `s.water("lake",z=0,ripples=[[0,0,1.5,1]])` for a ripple at 1.5 seconds. Give up to eight ripples and wakes together. A ripple takes `[x,y,start,strength]`. Omit the last two to repeat. A wake takes `[x,y,vx,vy]` above 0.05 m/s. For `s.float` the wake needs more than 0.15 m/s. After adding water, move the boat in the shot and use `s.float(boat,velocity=(2,0))` to ride the waves and leave a wake.
 
 Use `s.water("shore")` with `s.ground("shore")` for foam on the bank. Set XY `flow`, `chop`, `foam` and `clarity`. `waves` sets the height for plain water or `"sea"` and multiplies it for other names. For a flat mirror use `s.water(z=0,roughness=.55)` alone.
 
@@ -658,7 +662,7 @@ In a Metal `MATERIAL` hook with daylight, use these in linear color. Directions 
 | Call | What it gives |
 | --- | --- |
 | `coreDaylight(p,n,1.f,view)` | Light on an open white face. Pass `0.f` to block the first sun or `lit` for its shadow. |
-| `coreAerial(a,b,view,through)` | Light scattered between two world points. Declare `float3 through` first. Add `through*colorAtB` to see the far end from `a`. |
+| `CoreAir path = coreAerial(a,b,view)` | `path.light` is the light scattered between the points. Use `path.light + path.through*colorAtB` to see the far end from `a`. |
 | `coreDaySky(d,view,true)` | Clear sky along `d`. Omit `true` to leave out the disk. |
 
 ### Lamps
@@ -673,17 +677,19 @@ A JSON scene lists its lamps by name beside `light`. `position` is required. Ani
 }
 ```
 
-A bulb shines all round, `to` makes it a tube and `aim` a spotlight that opens `spread` degrees wide. `show` adds the glowing bulb or tube. Use up to 64 for individual glints and beams.
+A bulb shines all round, `to` makes it a tube and `aim` a spotlight that opens `spread` degrees wide. `show` adds the glowing bulb or tube. Use up to 64 for individual glints and beams. This is the limit on Linux OpenGL.
 
 Try `radius=.05` for a small bulb or `.2` for a [soft shadow](examples/lamplight.py). Film on a ray tracing Mac samples the lamp across its face and shares light between nearby patches of the same surface. The camera route sets their size. Try [a flickering lamp](examples/embers.py).
 
-Give a solid `emission=4` to light what is near it. See [Lanterns](examples/lanterns.py). The renderer estimates its size from the mesh. For a long sign, light its letters separately. With daylight, more than 64 lamps share this diffuse pass. Small patches of colour can look grainy.
+In Film with daylight on a ray tracing Mac, give a solid `emission=4` to light what is near it. See [Lanterns](examples/lanterns.py). The renderer estimates its size from the mesh. For a long sign, light its letters separately. With more than 64 lamps, all of them share this diffuse pass. Small patches of colour can look grainy.
 
 Set `light.air` to about 1 for a hazy room and the beams show. A lamp's own `air` sets how much that one shows. The sun draws shafts through windows the same way.
 
+On Linux OpenGL, try `s.light(panels=[dict(toward=(-1,-2,1),size=(40,30),power=6)])`. Give up to 16 panels in `light.panels`. Their size is in degrees. They show only in reflections and light nothing. Set `power` to 0 for a black flag. Mac ignores them.
+
 ## Data edits and agent tools
 
-Run `./run.sh agent describe` to list built-ins and schema sections. For example, `./run.sh agent describe light area_radius` returns one field, and a path such as `camera.focus` or `views.detail.focus` does the same. A question in plain words works too: `./run.sh agent describe "how do I make letters glow"`. `./run.sh agent guide --ask` and `ashen_guide` with `ask` give the same answers to the same words. MCP clients can use `ashen_guide` for the short list and `ashen_schema` for the scene and track targets.
+Run `./run.sh agent describe` to list built-ins and schema sections. For example, `./run.sh agent describe light area_radius` returns one field, and a path such as `camera.focus` or `views.detail.focus` does the same. A question in plain words works too: `./run.sh agent describe "how do I make letters glow"`. `./run.sh agent guide --ask "how do I make letters glow"` and `ashen_guide` with `ask` give the same answers to the same words. MCP clients can use `ashen_guide` for the short list and `ashen_schema` for the scene and track targets.
 
 For additional examples see [cuts, focus and geometry reuse](DIRECTING.md), [terrain, hair and coat](MOVEMENT.md), [speaking faces](PERFORMANCE.md), [impacts, splashes and wind](DYNAMICS.md), [transmission, brushed metal and lighting](OPTICS.md) and [room sound](SOUND.md#dialogue-and-room-sound).
 
@@ -704,18 +710,19 @@ This example changes the sphere to blue and adds a camera move. Save the revisio
 ./run.sh agent render SCENE --size full --fps 60 --codec h264
 ```
 
-The 20-character ID names a local revision under `takes/scenes/`. Pass it as the scene with a new `--patch` or `--patch @changes.json` to create another revision. Patches merge objects, replace whole arrays and remove keys with JSON null. Keys of a track can also change one at a time, named by their second. `{"tracks":{"camera.eye":{"2":[1,-7,3],"4":null}}}` sets the key at 2 seconds, adds it if there is none, and removes the one at 4. The rest stay. Cuts, `speech` and `pushes` take the same edits by second. Try `{"cuts":{"1.2":{"view":"camera"}}}` even on a scene without cuts. When the last key goes, the track or the list of cuts goes with it. Earlier revisions remain available. Use `edit` to save without drawing. To resume in another checkout, pass the take’s `scene.json` as the scene.
+The 20-character ID names a local revision under `takes/scenes/`. Pass it as the scene with a new `--patch` or `--patch @changes.json` to create another revision. Patches merge objects, replace whole arrays and remove keys with JSON null. Start a track with a list. Change individual keys by their second. `{"tracks":{"camera.eye":{"2":[1,-7,3],"4":null}}}` sets the key at 2 seconds, adds it if there is none, and removes the one at 4. The rest stay. Cuts, `speech` and `pushes` take the same edits by second. Try `{"cuts":{"1.2":{"view":"camera"}}}` even on a scene without cuts. When the last key goes, the track or the list of cuts goes with it. Earlier revisions remain available. Use `edit` to save without drawing. To resume in another checkout, pass the take’s `scene.json` as the scene.
 
-Use `./run.sh agent frame start --subject orb --fill .75` for a static camera fitted to the subject. A subject can be a part of somebody, such as [`hero.head`](CHARACTERS.md#frame-a-portrait). This replaces camera animation in the new revision only. For animated framing, edit the camera track instead.
+Use `./run.sh agent frame start --subject orb --fill .75` for a static camera fitted to the subject. A subject can be a part of somebody, such as [`hero.head`](CHARACTERS.md#frame-a-portrait). The new revision drops cuts, views and camera tracks. It keeps named focus. For animated framing, edit the camera track instead.
 
 ### Scene format
 
-- Use the string `"1"` for `version`. Include `duration` in seconds, a camera with `eye` and `target`, named materials and named objects. Coordinates use metres with Z up. Angles are degrees. Give each material a hex `color`, [`made`](#what-things-are-made-of) or both. Give each object a shape and material, or group its parts under `objects`. `building`, `car`, `plant`, `land`, `person`, `measured` and `crowd` can omit the material. The scene still needs at least one.
+- Use the string `"1"` for `version`. Include `duration` in seconds, a camera with `eye` and `target`, named materials and named objects. Coordinates use metres with Z up. Angles are degrees. Give each material a six-digit hex `color` such as `"#ffeedd"`, [`made`](#what-things-are-made-of) or both. Give each object a shape and material, or group its parts under `objects`. `building`, `car`, `plant`, `land`, `person`, `measured` and `crowd` can omit the material. The scene still needs at least one material. Start object and material names with a lowercase letter. Use up to 48 lowercase letters, digits, underscores or dashes.
 - Use `wide`, `portrait` or `square` for `aspect`. Use XYZ arrays for position, rotation and scale. Set a seed on procedural shapes to repeat a result.
+- Give up to 24 named cameras in `views`. List up to 128 [cuts](DIRECTING.md#keep-one-clock-across-shots) in increasing order before the end, as in `"cuts":[{"at":2,"view":"detail"}]`. Use `camera` to return to the main view. In JSON `"focus":"auto"` favours whoever speaks, then whoever acts, then people near the middle of the frame.
 - Tracks use dotted property names such as `objects.orb.position` and ordered pairs of seconds and values. Set `"ease":"smooth"` for easing. Linear interpolation is the default. Values hold outside the key range. A track overrides the static field.
 - On a plant you can also track `age`, `glow` and `season`. Try `objects.sign.glow` for a picture, `objects.face.shapes.Smile` for a model or `objects.city.town.years` for a town given as a row.
 - Ask `agent schema` for ranges and `agent validate SCENE` for timing and references. A JSON shot lasts 0.1 to 60 seconds. Allow 1 MiB per request, 64 materials, 128 objects and 128 tracks. A track takes 2 to 128 keys, or one [way](#ways-to-move).
-- The 128 objects include group parts and copies with their own changes. A row of identical copies counts once. The 750,000 triangle check covers base meshes. It skips cities, land, plants, characters and imported models. Use a [dry board](#check-a-shot-without-a-picture) to count triangles. Linux limits a flattened scene to 8,000,000 triangles. Sculptures share the points of theirs, so more fit. Reduce copies or simplify their meshes.
+- The 128 objects include group parts and copies with their own changes. A row of identical copies counts once. The 750,000 triangle check covers base meshes. It skips cities, land, plants, characters, sculptures, places and imported models. Use a [dry board](#check-a-shot-without-a-picture) to count triangles. Linux OpenGL allows 24,000,000 vertex rows in a flattened scene. That is 8,000,000 triangles before sharing points on sculptures. Reduce copies or simplify their meshes.
 - Framing boxes are normalized left, top, right and bottom edges. Coordinates outside 0 to 1 indicate cropping. An object crossing the camera plane may lack a box. Read `found` for hidden faces and other [faults a viewer would notice](#what-a-viewer-would-notice), and inspect the preview for composition.
 
 ### Land
@@ -740,7 +747,7 @@ A solid resting on the land or set into it clears the plants under its footprint
 
 #### Streams, lakes and waterfalls
 
-Cut a [brook](examples/brook.py) with `s.land("brook")`. On any form set `height=-.6, water=-.15` to dig 60 cm and run water 15 cm below the old slope. For a [waterfall](examples/ledge.py) try `s.land("falls")` or `{"shape":"land","land":"falls"}`. Each drop on each copy counts toward the 16 volumes in a frame. The first path raises the lip. The second carries water across it. Any lip over 40 cm throws a sheet that runs clear at the edge, tears into strands and turns white as it takes in air. Its width, speed and mist follow from the ledge. `land.at(x,y)["top"]` is the height of the water there. Give a piece `shore=[-.12,.22]` for the band from 12 cm under water to 22 cm above it. Metal Film sees the bed through shallow water.
+Cut a [brook](examples/brook.py) with `s.land("brook")`. On any form set `height=-.6, water=-.15` to dig 60 cm and run water 15 cm below the old slope. For a [waterfall](examples/ledge.py) try `s.land("falls")` or `{"shape":"land","land":"falls"}`. Each drop on each copy counts toward the 16 volumes in a frame. The first path raises the lip. The second carries water across it. A drop of at least 40 cm throws a sheet that runs clear at the edge, tears into strands and turns white as it takes in air. Its width, speed and mist follow from the ledge. `land.at(x,y)["top"]` is the height of the water there, or the ground on dry land. Give a piece `shore=[-.12,.22]` for the band from 12 cm under water to 22 cm above it. Metal Film sees the bed through shallow water.
 
 #### Arches and paths
 
@@ -823,7 +830,7 @@ Write a thing once and say how it repeats. This works on plants and land too. Th
 | `"copies": {"count": 300, "around": [0, 0, 0]}` | A ring. Add `turn` for the degrees between two copies and `step` to climb, as in a spiral stair |
 | `"copies": {"count": 40, "along": [[6, 0, 0], [6, 9, 0]], "curve": true}` | A fence along a path that begins where the first one stands |
 
-A group holds named objects in `objects` instead of a shape and a material. Its position, rotation, scale and copies hold for all of them. `except` changes one copy, or leaves it out with `false`.
+A group holds named objects in `objects` instead of a shape and a material. Its position, rotation, scale and copies hold for all of them. To [build and break](DYNAMICS.md#build-and-break) the parts together, put `build` and `break` on the group. In Python use `with s.group(build=2, breaks=3):`. `except` changes one copy, or leaves it out with `false`.
 
 ```json
 {
@@ -848,10 +855,10 @@ A key can say how it gets there instead of where it ends. It begins at the key b
 | --- | --- |
 | `"camera.eye": [[8, {"around": [0, 0, 1]}]]` | One orbit in 8 seconds. Add `turn` for fewer degrees, below 0 for the other way round, and `step` to climb |
 | `"camera.eye": [[8, {"around": "hero", "turn": 90}]]` | An orbit round something that moves |
-| `"camera.eye": [[8, {"follow": "hero"}]]` | Goes along with `hero` at the distance it had. Give `camera.target` the same key to keep `hero` in the middle. `hero.head` or `hero.left_hand` follows that part |
+| `"camera.eye": [[8, {"follow": "hero"}]]` | Goes along with `hero` at the distance it had. Start `camera.target` on `hero` and give it the same key to keep `hero` in the middle. `hero.head` or `hero.left_hand` follows that part |
 | `"objects.car.position": [[6, {"along": [[4, 0, 0], [4, 9, 0]], "curve": true}]]` | Drives through the points at an even pace, its front to the way ahead. `"face": false` keeps its own direction |
 
-Plain keys and ways mix in one track. `[[0, [0, -6, 2]], [4, {"around": [0, 0, 1], "turn": 180}], [6, [0, 6, 4]]]` orbits halfway, then moves to a point. Ways also work for the `views` that cuts go to, for lamps and for groups. `./run.sh agent describe way` lists the fields.
+Plain keys and ways mix in one track. `[[0, [0, -6, 2]], [4, {"around": [0, 0, 1], "turn": 180}], [6, [0, 6, 4]]]` orbits halfway, then moves to a point. A `step` alone moves by an XYZ offset. Ways also work for the `views` that cuts go to, for lamps and for groups. Inside a group or among copies, orbit a point. Move the whole group to follow a name. `./run.sh agent describe way` lists the fields.
 
 ## Connecting an MCP client
 
@@ -884,9 +891,9 @@ For setup alone, call `ashen_capabilities` with `{}` and `ashen_preview` with `{
 | `ashen_render` | `{"scene":"halo","quality":"cinema","dry_run":true}` | On a compatible Mac, expect 180 frames of 1080p60 HEVC HDR. |
 | `ashen_render` | `{"scene":"halo","quality":"cinema"}` | Use `file` and `receipt` to inspect the finished movie. |
 
-The example assumes Cinema support. Apply any required lighting and scale overrides to every draw and the codec only to the render. For an edit, pass `patch` as a JSON object and substitute the returned revision for `halo` on the next call. MCP accepts a scene object, built-in name or revision. On Mac, `ashen_bring` also reads a local picture or [model file](MODELS.md) by its path. [Pictures in a scene](#letters-and-pictures) are added on the CLI, then used by revision. Other file paths, Python scripts, custom Metal and soundtrack code stay on the CLI.
+The example assumes Cinema support. Apply any required lighting and scale overrides to every draw and the codec only to the render. For an edit, pass `patch` as a JSON object and substitute the returned revision for `halo` on the next call. MCP accepts a scene object, built-in name or revision. `ashen_bring` reads a local picture by path. On Mac it also reads a [model file](MODELS.md) by path. On Linux import models with the CLI first and pass the saved name. [Pictures in a scene](#letters-and-pictures) are added on the CLI, then used by revision. Other file paths, Python scripts, custom Metal and soundtrack code stay on the CLI.
 
-Check `isError` and parse JSON in `content[0].text`. Use `path` and `message` to repair a bad argument. Previews and boards also return a JPEG thumbnail. Movies and receipts stay on the rendering Mac. A client without file access can report the returned path and render metadata. It cannot verify the movie from the path alone.
+Check `isError` and parse JSON in `content[0].text`. Use `path` and `message` to repair a bad argument. Previews and boards also return a JPEG thumbnail. So do `bring`, `sculpt`, `film` and `watch` when they return `look`. Movies and receipts stay on the rendering computer. A client without file access can report the returned path and render metadata. It cannot verify the movie from the path alone.
 
 ### All 19 tools
 
@@ -900,18 +907,18 @@ The CLI column follows `./run.sh agent`. Replace `SCENE` with a built-in name, r
 | `ashen_read` | `read SCENE` | Scene document |
 | `ashen_validate` | `validate SCENE` | Semantic checks, triangle count and duration |
 | `ashen_edit` | `edit SCENE --patch @changes.json` | Saved revision and JSON path |
-| `ashen_bring` | `bring FILE` | A [model](MODELS.md), a [place from a picture](PICTURES.md#a-whole-picture-as-a-place) or on Mac a [moving figure](PICTURES.md). Import files with the CLI. Check `missing` before `next`. |
+| `ashen_bring` | `bring FILE` | A [model](MODELS.md), a [whole scene](CONNECT.md) (`--kind scene`), a [place from a picture](PICTURES.md#a-whole-picture-as-a-place) or on Mac a [moving figure](PICTURES.md). On Linux omit `--kind` for a model file. Check `missing` before `next`. |
 | `ashen_sculpt` | `sculpt NAME` | A person, creature or thing [sculpted from plain strokes](SCULPTING.md). Send `set` until it looks right and `move` to see it walk, wave or fly. |
-| `ashen_export` | `export NAME` | A sculpture, a figure from pictures, a model or a scene as a [`.glb` or `.usdz` file](MODELS.md#open-it-somewhere-else) for Blender, a game engine, a web page or an iPhone, with its bones and moves. |
-| `ashen_link` | `link SCENE` | One scene in Ashen and [another program at once](CONNECT.md#both-programs-at-once), such as Blender or Godot. Send `set` to change it here, `wait` to hear what changed there. |
+| `ashen_export` | `export NAME` | A sculpture, a figure from pictures, a model or a scene as a [`.glb` or `.usdz` file](MODELS.md#open-it-somewhere-else) for Blender, a game engine, a web page or an iPhone, with its bones and moves. On the CLI also try `export SHOT.py` after review. For scene audio add `--sound TAKE`. Read `left_behind` for omissions. |
+| `ashen_link` | `link SCENE` | One scene in Ashen and [another program at once](CONNECT.md#both-programs-at-once), such as Blender or Godot. Send `set` to change it here, `wait` to hear what changed there. On the CLI `link NAME --live` keeps listening. |
 | `ashen_inspect` | `inspect SCENE --at 1` | Projected bounds, how much of each object shows and [what a viewer would notice](#what-a-viewer-would-notice), without drawing |
 | `ashen_inspect` | `point TAKE .5 .5 --at 1` | [What they pointed at](#what-they-pointed-at) and where to change it |
 | `ashen_frame` | `frame SCENE --subject orb` | Static camera on an object. For a [character](CHARACTERS.md#frame-a-portrait), use `hero.head`, `hero.left_hand` or another [part](CHARACTERS.md#frame-a-portrait). |
 | `ashen_preview` | `preview SCENE --at 1` | One PNG and framing summary, or [several and a sheet](#look-at-several-moments-at-once) |
 | `ashen_board` | `board SCENE` | Six moments in reading order |
-| `ashen_render` | `render SCENE` | Movie from scene data. Add `soundtrack` for [music and effects](SOUND.md). |
+| `ashen_render` | `render SCENE` | Movie from scene data. Add `soundtrack` for [music and effects](SOUND.md). Outdoor wind and rain can sound by themselves. `soundtrack: "off"` silences them. |
 | `ashen_film` | `film NAME` | A [whole film](FILMS.md). Review the draft even if `ready` is true. Send `final:true` for full size. |
-| `ashen_watch` | `watch MOVIE` | One picture of a whole movie and a list of what a person would notice |
+| `ashen_watch` | `watch MOVIE` | One picture of a whole movie and a list of what a person would notice. Give a take ID, film name or, on the CLI, a file. Use `--near 1.5` for nine frames around 1.5 seconds. |
 | `ashen_sound` | `sound SECONDS` | Stereo WAV, with optional musical parts and timed cues |
 | `ashen_score` | `score TAKE` | New soundtrack for a movie, using the returned `take`. The local CLI also accepts a path. |
 
@@ -943,8 +950,8 @@ Check `plan.frames` and, for Film, `plan.scene_samples`. Check the plan again wh
 
 ### Verify a take
 
-1. Check the exit status or tool result. Open the returned `file`. For a movie run `./run.sh agent watch MOVIE` with that path, open the sheet and review `found`. A CLI scene error returns a nonzero exit and a JSON error. Launcher and build failures may appear on stderr.
-2. Read the `receipt`. Check `device.name`, `device.backend`, `plan`, `frames`, `fps`, `seconds` and `codec` for a movie. Compare `device.internal_size` with `device.output_size`. For ray modes, `device.ray_pass_frames` counts geometry passes, including each subframe, and `device.acceleration_builds` counts scene builds. `device.redrawn`, where there is one, counts frames that macOS stopped under load and Ashen drew again.
+1. Check the exit status or tool result. Open the returned `file`. For a movie run `./run.sh agent watch MOVIE` with that path, open `look` and review `found`. A CLI scene error returns a nonzero exit and a JSON error. Launcher and build failures may appear on stderr.
+2. Read the `receipt`. Check `device.name`, `device.backend`, `plan`, `frames`, `fps`, `seconds` and `codec` for a movie. Compare `plan.internal` with `plan.output`. On Mac also check `device.internal_size` and `device.output_size`. For Metal ray modes, `device.ray_pass_frames` counts geometry passes, including each subframe, and `device.acceleration_builds` counts scene builds. `device.redrawn`, where there is one, counts frames that macOS stopped under load and Ashen drew again.
 3. Check the file itself when possible. If FFprobe is available, replace the path below with the returned movie. Inspect the first, middle and last moments. Report whether the film has audio.
 
 ```sh
