@@ -1796,6 +1796,7 @@ def one_light(p, n, piece, W, every, put, used, face, glass=None, cell=.45, far=
         good = np.isfinite(L[:, x, 0])
         if good.sum() < 20: continue
         R = np.zeros((count, 3)); R[good] = ((X-L[:, x])*(1-drawn*smooth(3, 5, cKDTree(face).query(some.q[:, :3])[0]))[:, None])[good]      # hair keeps its own
+        R = R.mean(1, keepdims=True)+np.clip(R-R.mean(1, keepdims=True), -.12, .12)      # light goes up and down, and only a little into another colour
         some_ = some.back(good.astype(float)); out[j] = np.clip(np.stack([some.back(R[:, a]) for a in range(3)], 1)/np.maximum(some_, 1e-3)[:, None], -.9, .9)*smooth(.2, .6, some_)[:, None]
     return on, much[on], out
 
@@ -1945,9 +1946,12 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
     kind, collared = np.zeros(len(p), int), False
     if found["face"] is not None and heads:                              # a collar that comes up to the jaw is no skin in the shade: what is plain there is as what it is itself
         hue = lambda a: a/np.maximum(a.sum(1, keepdims=True), 1e-4); i = np.flatnonzero((piece == 0) & ~inner & (p[:, 2] > chin-12) & (p[:, 2] < chin+8) & (np.hypot(p[:, 0]-c[0], p[:, 1]-c[1]-8) < 16)); by = [j for j, k in enumerate(order) if pictures[k].close and pictures[k].over is None and pictures[k].tip <= 0]; votes = together(lambda j: smooth(.5, .9, put[j][1][i])*smooth(.25, .6, put[j][2][i])*smooth(.3, 1., brink(p, views[order[j]], p[i]))*smooth(.3, 1., brink(p, views[order[j]], p[i], below=True)), by); skin = np.median(hue(sum(put[j][1][m, None]*every[j][m] for j in range(len(order)))), 0) if len(m := np.flatnonzero((piece == 0) & (cKDTree(found["face"]).query(p)[0] < .6))) else None
-        if skin is not None and len(i) > 200: other = sum(v*(np.abs(hue(every[j][i])-skin).sum(1) > .3) for v, j in zip(votes, by)); all_ = sum(votes); told = np.flatnonzero(all_ > .3)
+        if skin is not None and len(i) > 200:                             # a loose lock before the jaw is neither of the two
+            of = lambda m: np.median(hue(sum(put[j][1][m, None]*every[j][m] for j in by)), 0) if len(m) > 200 else None; hair_, cloth_ = (of(np.flatnonzero((piece == 0) & ~inner & m)) for m in (p[:, 2] > found["face"][:, 2].max()+5, (p[:, 2] < chin-7) & (p[:, 2] > chin-11) & (np.hypot(p[:, 0]-c[0], p[:, 1]-c[1]-8) < 12))); gap = lambda a, b: np.abs(a-b).sum(-1)
+            if hair_ is not None and cloth_ is not None and min(gap(hair_, skin), gap(hair_, cloth_)) > .15: votes = [v*(gap(h, hair_) > np.minimum(gap(h, skin), gap(h, cloth_))) for v, j in zip(votes, by) for h in [hue(every[j][i])]]; tell("a lock at the jaw", hair_.round(2), cloth_.round(2))
+            other = sum(v*(gap(hue(every[j][i]), skin) > .3) for v, j in zip(votes, by)); all_ = sum(votes); told = np.flatnonzero(all_ > .3)
         if skin is not None and len(i) > 200 and len(told) > 200: at = np.c_[p[i], 1.5*n[i]/np.maximum(np.linalg.norm(n[i], axis=1, keepdims=True), 1e-6)]; d, j = cKDTree(at[told]).query(at, 60, workers=hands()); w = np.exp(-((d-d[:, :1])/.6)**2); what = (other[told][j]*w).sum(1) > .5*(all_[told][j]*w).sum(1); d, j = cKDTree(at).query(at, 400, workers=hands()); w = np.exp(-(d/.8)**2); kind[i] = (what[j]*w).sum(1) > .5*w.sum(1); tell("no skin under the jaw", round(float(kind[i].mean()), 2), skin.round(2))
-        i = np.flatnonzero((piece == 0) & (low > 0) & (kind == 0) & (p[:, 2] > chin-5) & (p[:, 2] < chin+4))
+        i = np.flatnonzero((piece == 0) & (low > 0) & (p[:, 2] > chin-5) & (p[:, 2] < chin+4))
         if kind.mean() > 0 and kind[(piece == 0) & (p[:, 2] < chin-3) & (p[:, 2] > chin-6) & (np.abs(p[:, 0]-c[0]) < 5)].mean() > .7 and len(i):      # and before such a collar the jaw has no light from the neck: who looks at it squarely shows it as it is
             collared = True
             sure = lambda j: W[i, j]*smooth(.3, .5, put[j][2][i])*smooth(.4, 1.2, brink(p, views[order[j]], p[i]))*smooth(.4, 1.2, -map_coordinates(sheet[order[j]].away, [put[j][0][i, 1]-.5, put[j][0][i, 0]-.5], order=1, mode="nearest")/np.exp(views[order[j]].v[3])); low[i] *= 1-np.clip(sum(together(sure, [j for j in range(len(order)) if W[i, j].max() > .02])), 0, 1); tell("jaw as it is drawn", round(float(low[i].mean()), 2))
