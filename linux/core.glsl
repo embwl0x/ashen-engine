@@ -2306,7 +2306,8 @@ void main() {
     if (vFinish.z < .25) direct += 2.0*leafLight(vFinish.z)*base*vec3(1.2,.98,.71)*emitter.energy*lit*(.09+.68*saturate(-dot(n,light)));
 #endif
     // Paint, plastic and leather have a faint mirror too. Without panels only metal shows what it mirrors.
-    float sees = panelled > 0.0 && !figure ? 1.0 : share_;
+    // A floor that shows the mirrored view has the sky in it already.
+    float sees = panelled > 0.0 && !figure && !pool ? 1.0 : share_;
     vec3 sheen = mirrored * around * sees;
     if (view.daylight.x>0.0 && !figure) {
         vec3 diffuse = saturate(base)*(1.0-metalness)*(1.0-saturate(mirrored));

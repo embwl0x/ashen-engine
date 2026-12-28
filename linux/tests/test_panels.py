@@ -43,6 +43,24 @@ class Panels(unittest.TestCase):
         self.assertGreater(change(roughness=.1), 5)
         self.assertLess(change(roughness=1.), .3*change(roughness=.1))
 
+    def test_a_floor_with_a_mirrored_view_gets_no_second_sky(self):
+        from ashen_core import Renderer
+        from studio.direct import Stage
+        for mode in ("raster", "gi"):
+            for reflection in (0, 1):
+                with self.subTest(mode=mode, reflection=reflection):
+                    seen = []
+                    for power in (0, 20):
+                        stage = Stage(0, 1)
+                        stage.camera((0, -4, 1.5), (0, 0, 0), 30)
+                        stage.light(power=0, ambient=.5, fog=0, panels=[dict(toward=(0, 1, .4), size=(60, 40), power=power)])
+                        stage.scene.reflection_z = 0.
+                        stage.add("box", "#000000", (0, 0, -.1), (8, 8, .1), roughness=.2, reflection=reflection)
+                        with Renderer(160, 160, 256, 1, lighting=mode, gi_samples=1, subframes=2, bloom=0) as renderer:
+                            seen.append(renderer.render(stage.scene, stage.view)[70:90, 70:90].astype(int).mean())
+                    change = abs(seen[1]-seen[0])
+                    self.assertLess(change, 2) if reflection else self.assertGreater(change, 10)
+
     def test_skin_and_eyes_mirror_panels(self):
         from ashen_core import Renderer
         from studio.direct import Stage
