@@ -129,10 +129,10 @@ class Link:
     def __init__(self, folder):
         self.folder = bpy.path.abspath(folder).rstrip("/\\"); self.theirs, self.own = (os.path.join(self.folder, k) for k in (WORD, "blender")); os.makedirs(self.own, exist_ok=True)
         worlds = [int(m[1]) for f in os.listdir(self.own) if (m := re.fullmatch(r"world-(\d+)\.glb", f))]; self.on = 0; self.world = self.last = max(worlds, default=0); self.n = int(time.time()*10) % 10**9; self.mark = self.look = self.eye = None; self.known, self.sent, self.paints, self.names = {}, {}, {}, set()
-        self.heard, self.base, self.when, self.brought = {}, {}, {}, set(); self.dirty = 0.; self.told = 0; self.said = "Linked"; self.busy = self.deaf = False; s = bpy.data.scenes.new("Ashen"); self.uid = s.session_uid; bpy.context.window.scene = s
+        self.heard, self.base, self.when, self.brought = {}, {}, {}, set(); self.dirty = 0.; self.told = 0; self.said = "Linked"; self.busy = self.deaf = False; s = bpy.data.scenes.new("Ashen"); self.uid = uid(s); bpy.context.window.scene = s
 
     @property
-    def scene(self): return next((s for s in bpy.data.scenes if s.session_uid == self.uid), None)
+    def scene(self): return next((s for s in bpy.data.scenes if uid(s) == self.uid), None)
 
     # places as files have them
     def where(self, o):
@@ -162,16 +162,16 @@ class Link:
         finally: self.deaf = False
 
     def loaded(self, k):
-        s = self.scene; file = os.path.join(self.theirs, f"world-{k}.glb"); old, marks = list(s.objects), [m for m in s.timeline_markers if m.camera]; at = s.frame_current; chosen = {str(o.get(WORD) or o.name) for o in old if o.select_get()}; before = {d.session_uid for some in kinds() for d in some}
-        take(file, file[:-3]+"hdr"); fresh = [(some, d) for some in kinds() for d in some if d.session_uid not in before]
+        s = self.scene; file = os.path.join(self.theirs, f"world-{k}.glb"); old, marks = list(s.objects), [m for m in s.timeline_markers if m.camera]; at = s.frame_current; chosen = {str(o.get(WORD) or o.name) for o in old if o.select_get()}; before = {uid(d) for some in kinds() for d in some}
+        take(file, file[:-3]+"hdr"); fresh = [(some, d) for some in kinds() for d in some if uid(d) not in before]
         for m in marks: s.timeline_markers.remove(m)
         for o in old: bpy.data.objects.remove(o)
         for some in kinds():
-            for d in [d for d in some if d.session_uid in self.brought and not d.users]: some.remove(d)
+            for d in [d for d in some if uid(d) in self.brought and not d.users]: some.remove(d)
         for some, d in fresh:                               # its own name is free again by now
             name = re.sub(r"\.\d{3}$", "", d.name)
             if name != d.name and name not in some: d.name = name
-        self.brought = {d.session_uid for _, d in fresh}; self.on = k; self.world = 0; s.frame_set(at); [o.select_set(True) for o in s.objects if str(o.get(WORD) or o.name) in chosen]
+        self.brought = {uid(d) for _, d in fresh}; self.on = k; self.world = 0; s.frame_set(at); [o.select_set(True) for o in s.objects if str(o.get(WORD) or o.name) in chosen]
         self.learn(); self.heard = {}; self.base = {row[0]: dict(row[1]) for row in (*self.known.values(), *self.paints.values())}; self.said = "Linked"
 
     def learn(self):
@@ -243,6 +243,9 @@ class Link:
         for a in getattr(bpy.context.screen, "areas", ()):
             if a.type == "VIEW_3D" and a.spaces.active.region_3d.view_perspective != "CAMERA":
                 r = a.spaces.active; at, turn, _ = (UP.inverted() @ r.region_3d.view_matrix.inverted()).decompose(); return {"move": [round(v, 4) for v in at], "turn": [round(v, 5) for v in (turn.x, turn.y, turn.z, turn.w)], "fov": [2*math.atan(36/r.lens*9/16)]}
+
+
+def uid(d): return getattr(d, "session_uid", None) or d.as_pointer()
 
 
 def kinds():

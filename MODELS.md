@@ -123,7 +123,7 @@ The limit of 750,000 triangles for JSON scenes does not count models.
 - Light inside skin, pores, the shine of hair, brushed lines on metal and your own Metal shaders. Other programs draw the plain surface.
 - Sparks, smoke, dust and spray.
 - A place from a picture keeps its opening pose.
-- A `.usdz` has no face shapes and plays one clip. Glass is only see-through there, and the glow of a surface keeps how it starts.
+- A `.usdz` has no face shapes and plays one clip. Glass is only see-through there, and a surface with pictures keeps the color and glow it starts with.
 - The move `turn`, which only changes the way a figure faces.
 - `.fbx`, `.blend` and `.abc` are written with Blender when it is on this computer. For any other kind see [Connect](CONNECT.md).
 
