@@ -7,6 +7,7 @@ from copy import copy
 from functools import cached_property, partial
 from hashlib import blake2b
 import re
+import sys
 
 import numpy as np
 
@@ -15,6 +16,7 @@ from .glb import TURN, Piece, apart, eight, linear, quaternions, srgb
 from .lighter import Sheet, facing, unit
 from .threads import together
 
+PLAIN = sys.platform == "linux"
 CLIP = "float4 clip = view.camera*p;"
 LEAF = "if (in.finish.z < .19f && cutLeaf(in.finish,fwidth(in.finish.xy)) <= 0.f) discard_fragment();"
 SKY = "fragment float4 coreSky(CoreSky in [[stage_in]], constant CoreView &view [[buffer(1)]]) {"
@@ -80,6 +82,32 @@ class Flat:
         r = np.array(row, "f4").reshape(1, 36); r[0, 27] = -1; r[0, [29, 35]] = (0, 1e6) if r[0, 30] == -22 else r[0, [29, 35]]; one = Bare(mesh=mesh, records=r, count=1, casts_shadow=False, traced=False, light=False, material=Bare(reflection=0), reach=np.array([1e6], "f4")); self.scene.objects = [one]; out = []
         for asks in range(4): self.scene.sun = Sun(power=float(asks)); out.append(self.easel[size].render(self.scene, Camera((0, -5, 1), (0, 0, 1)), shadows=False))
         return out
+
+
+class Told:
+    """The same without a chip that can be asked, as on Linux: one colour and finish for each triangle, from the numbers its things carry."""
+    hooked = False
+
+    def __init__(self, source, scene): self.easel = {}
+
+    def close(self): pass
+
+    def __call__(self, p, n, more, f, uv, row, size):
+        """Four pictures of cards: a plain leaf on each that has one, and a plain colour on all others."""
+        four = [np.zeros((size, size, 3), "u1") for _ in range(4)]; four[2][:] = 128, 128, 255
+        for k in range(0, len(p), 4):
+            (x, y), (x1, y1) = np.floor(uv[k:k+4].min(0)*size).astype(int), np.ceil(uv[k:k+4].max(0)*size).astype(int); high, wide = np.mgrid[1:0:complex(y1-y), -1:1:complex(x1-x)]; on = np.abs(wide) < .6*np.sin(np.pi*high**.8) if more[1][k, 5] < .19 else np.ones_like(wide, bool)
+            four[0][y:y1, x:x1] = eight(srgb(more[1][k, :3]*(1 if more[1][k, 5] < .19 else (.3, .27, .24)))); four[1][y:y1, x:x1] = np.stack((on*255, on*180, on*0), 2)
+        return four
+
+    def told(self, p, n, more, f, row):
+        """Colour, finish as solid, rough and metal, and light of every triangle."""
+        from .flatten import _mean_finish, flatten
+        from .matter import recipes
+        r = np.array(row, "f4").reshape(1, 36); r[0, [29, 35]] = (0, 0) if r[0, 30] == -22 else r[0, [29, 35]]; surface = {"surface": np.asarray(more[1], "f4")[:, :6]} if more is not None and more[0] == "surface" else {}
+        one = Bare(mesh=Bare(positions=np.asarray(p, "f4"), normals=np.asarray(n, "f4"), corners=np.asarray(f, "u4").ravel(), **surface), records=r, count=1, material=Bare(matter=0), casts_shadow=False); rows = flatten(Bare(objects=[one]), shadows=False)[0].reshape(-1, 3, 15).mean(1); color, rough, metal, glow = np.clip(rows[:, 6:9], 0, 1), rows[:, 9], rows[:, 10], rows[:, 13]
+        if r[0, 30] >= 32: tint, rough_, metal_ = _mean_finish(recipes[int(r[0, 30])-32][0]); color, rough, metal = color*tint, rough*0+rough_, metal*0+metal_
+        return color.astype(float), np.c_[np.ones(len(rows)), np.clip(rough*(1-.9*np.clip(rows[:, 12], 0, 1)), 0, 1), np.clip(metal, 0, 1)].astype(float), color.astype(float)*np.maximum(glow, 0)[:, None]
 
 
 def grown_over(picture, known):
@@ -285,6 +313,7 @@ class Dress:
     def pictured(self, name, mesh, row, place, still=True):
         """A surface unwrapped and painted. `place` is where it stands when a camera is closest. Its colours, bumps and light go in pictures.
         What is `still` gets no more dots than each part of it needs."""
+        if isinstance(self.flat, Told): return self.inked(name, mesh, row, place)
         p, n, more, f, one = welded(mesh); A, b = place[:, :3], place[:, 3]; w = p @ A.T+b; back = np.linalg.inv(A).T; data = [p, n, one[:, None].astype(float), *([] if more is None else [more[1]])]; wide = np.cumsum([0]+[v.shape[1] for v in data]); held = np.concatenate(data, 1).astype(float)
         far = lambda q: np.min([np.linalg.norm(q-e, axis=1) for e in self.lens.eye[::max(1, len(self.lens.eye)//8)]], 0)
 
@@ -317,8 +346,10 @@ class Dress:
         """What is small in every picture: a colour in each corner, and one material for all that shines alike."""
         p, n, more, f, one = welded(mesh); T = len(f); wide = int(2**np.ceil(np.log2(np.sqrt(T)))); cell = 4; size = max(64, wide*cell); k = np.arange(T); x, y = (k % wide)*cell, k//wide*cell; c = f.ravel()
         uv = np.stack((np.stack((x, x+cell, x), 1), np.stack((y, y, y+cell), 1)), 2).reshape(-1, 2)/size                    # each triangle in a small square of its own
-        base, done, _, glow = self.flat(p[c], n[c], None if more is None else (more[0], more[1][c]), k.repeat(3)*3+np.tile([0, 1, 2], T), uv, stood(row, place), size)
-        mean = lambda a, to: np.mean([to(a[y+j, x+i]) for i in (0, 1, 2) for j in (0, 1, 2) if i+j < 3], 0); color = mean(base, lambda v: linear(v/255.)); rough = mean(done, lambda v: v/255.); shine = mean(glow, light); shine[shine.max(1) < .05] = 0
+        if not isinstance(self.flat, Told): base, done, _, glow = self.flat(p[c], n[c], None if more is None else (more[0], more[1][c]), k.repeat(3)*3+np.tile([0, 1, 2], T), uv, stood(row, place), size)
+        if isinstance(self.flat, Told): color, rough, shine = self.flat.told(p, n, more, f, row)
+        else: mean = lambda a, to: np.mean([to(a[y+j, x+i]) for i in (0, 1, 2) for j in (0, 1, 2) if i+j < 3], 0); color = mean(base, lambda v: linear(v/255.)); rough = mean(done, lambda v: v/255.); shine = mean(glow, light)
+        shine[shine.max(1) < .05] = 0
         kind = np.c_[np.round(rough[:, 1]*4), np.round(rough[:, 2]*2), np.round(np.log2(shine+.03)*1.5)].astype(int); kinds, own, many = np.unique(kind, axis=0, return_inverse=True, return_counts=True); out = []; big = many >= min(.02*T, many.max()); own = np.flatnonzero(big)[np.abs(kinds[:, None]-kinds[big]).sum(2).argmin(1)][own.ravel()]
         for j in range(len(kinds)):
             i = np.flatnonzero(own == j)
@@ -439,7 +470,7 @@ class Drawn:
 
     def __init__(self, out, shot, clip, skip=(), names=None):
         """`names` says what the materials of some things are called."""
-        self.names = names or {}; self.out, self.shot, self.stage, self.clip = out, shot, out.stage, clip; self.reel = R = Reel(shot, skip); scene, _ = shot.frame(0.); self.flat = Flat(getattr(shot, "source", None), scene); self.dress = Dress(self.stage, self.flat, R.lens); self.bones, self.looks, self.under = {}, {}, {}
+        self.names = names or {}; self.out, self.shot, self.stage, self.clip = out, shot, out.stage, clip; self.reel = R = Reel(shot, skip); scene, _ = shot.frame(0.); self.flat = (Told if PLAIN else Flat)(getattr(shot, "source", None), scene); PLAIN and out.say("On Linux what Ashen draws by rule, such as bricks, bark and windows, leaves in plain colors. On a Mac it leaves as pictures."); self.dress = Dress(self.stage, self.flat, R.lens); self.bones, self.looks, self.under = {}, {}, {}
         self.f = R.times.astype("f4"); views = R.views; self.eyes = np.array([v.eye for v in views], float); full = Lens(views); self.axes, self.focal = full.axes, full.focal; self.parts()
         self.jointed()
         for own, o in planted(shot, R): self.under.setdefault(own, []).append(o)
