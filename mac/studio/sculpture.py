@@ -533,8 +533,8 @@ def shaped(text, n, sheets):
         elif p["grow"] == "beard": f = strands.beard(c, c.raw(on), ink, o, **pick)
         elif p["grow"] == "hair":
             if who: pick.update(roots,seed=who["seed"],pitch=14/(1+3*max(0,who["hair"]["curl"])**3))
-            f = strands.hair(c, c.raw(on, finest=.12), ink, o, over=over(parts, n), sheets=sheets, **pick, **{k: p[k] for k in ("part", "wave", "sweep", "volume", "bun", "ponytail", "locks", "loose", "streaks") if k in p})
-        else: f = getattr(strands, p["grow"])(c, ink, o, part=on, **({"thick": 1+.45*m["male"], "volume": p.get("volume", 1.), "count": int(600*p.get("volume", 1.))} if p["grow"] == "brows" else {"long": p.get("length", 1.)*(1-.35*m["male"])}))
+            f = strands.hair(c, c.raw(on, finest=.12), ink, o, over=over(parts, n), sheets=sheets, **pick, **{k: p[k] for k in ("part", "wave", "sweep", "volume", "bun", "ponytail", "locks", "loose", "streaks", "width") if k in p})
+        else: f = getattr(strands, p["grow"])(c, ink, o, part=on, **({"thick": 1+.45*m["male"], "volume": p.get("volume", 1.), "count": int(p.get("count", 600*p.get("volume", 1.))), "width": p.get("width", .0098)} if p["grow"] == "brows" else {"long": p.get("length", 1.)*(1-.35*m["male"])}))
         q = flat(f)
     else:
         c = whole(); q = c.worn(n, p["worn"], **{k: p[k] for k in ("slack", "stiff", "gap") if k in p}) if p.get("worn") else c.raw(n)

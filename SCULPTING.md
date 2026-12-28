@@ -62,8 +62,8 @@ To start with a [walker](CHARACTERS.md#crowds), try `./run.sh agent sculpt study
 | `measures` | `male` and `muscle` from 0 to 1. A trained stomach shows once `muscle` is up. `jaw`, `cheeks`, `lips`, `nose`, `build`, `waist`, `hips`, `shoulders` and `bust` around 1. `smile` from 0 to 1. The mouth opens and shows its teeth from about 0.25, and `open` says how far, with 0 for closed lips. `full` from 0 to 1 rounds the cheeks. `age`, `freckles`, `pores` and `oil` [change the skin](#skin). |
 | `skin` | `color`, and any stroke you name to sculpt further |
 | `eyes` | `color`, `iris`, `gaze` as `[right, up]` in degrees |
-| `hair` | `color`, `length` in centimetres, `part`, `wave`, `sweep`, `volume`. `bun` as `[x, y, z, radius]`, or a list of them, puts it up, and `loose` above 1 lets more curls escape. `ponytail` as `[x, y, z]` ties it there and lets `length` hang down. `locks` are strands you draw yourself, each a path of `[x, y, z, radius]`. |
-| `brows`, `lashes` | `color`, with `volume` for brows and `length` for lashes |
+| `hair` | `color`, `length` in centimetres, `part`, `wave`, `sweep`, `volume`. `bun` as `[x, y, z, radius]`, or a list of them, puts it up, and `loose` above 1 lets more curls escape. `ponytail` as `[x, y, z]` ties it there and lets `length` hang down. `locks` are strands you draw yourself, each a path of `[x, y, z, radius]`. `count` and `width` in centimetres say how many strands there are and how fine. Without a `width` fewer strands are wider. |
+| `brows`, `lashes` | `color`, with `volume` for brows and `length` for lashes. `count` and `width` in centimetres set the hairs of a brow apart from its size. |
 | `beard` | Add it with `{"grow": "beard", "on": "skin", "color": "#1d1511", "length": 0.14}`. The length in centimetres takes it from stubble to a full beard. |
 | `shirt`, `jeans`, `shoes` | `color`. `from` picks the cut: `shirt` or `tank`, and `jeans` or `shorts`. `slack` above 1 gives a garment more folds. Remove a garment with `null` and a fitted suit takes its place. |
 

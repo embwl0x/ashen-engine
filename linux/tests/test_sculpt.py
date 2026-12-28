@@ -333,6 +333,29 @@ class Drawing(Sculpted):
         self.assertGreater(self.shoot(stage, source=source)[0].std(), 5)
 
 
+class Hairs(unittest.TestCase):
+    def test_width_and_count_are_apart(self):
+        from studio import hair as strands
+        seen = []
+
+        def ribbons(path, wide, color, **how):
+            seen.append((len(path), float(np.mean(wide))))
+            return SimpleNamespace(normals=np.zeros(3))
+
+        locks = [[[0, 0, 0, .5], [0, 0, -5, .4], [0, 0, -9, .1]]]
+        flat = lambda clay, part, q: (np.insert(q, 1, 0, axis=1), np.tile([0., -1, 0], (len(q), 1)))
+        scalp = np.array([[-1., -6, 172], [1, -6, 172], [0, -4, 173]]), np.tile([0., 0, 1], (3, 1)), None, np.arange(3)
+        with mock.patch.multiple(strands, ribbons=ribbons, faced=flat, clear=lambda clay, path, *more: path):
+            for how in ({}, {"count": 300}, {"count": 300, "width": .005}):
+                strands.brows(None, [.2, .1, .05], **how)
+            for how in ({"count": 40000}, {"count": 10000}, {"count": 10000, "width": .01}):
+                strands.hair(True, scalp, [.2, .1, .05], length=0, locks=locks, **how)
+        brows, hair = np.array(seen[:3]), np.array(seen[3:])
+        np.testing.assert_allclose(brows, [[5200, .0098], [600, .0098], [600, .005]])
+        self.assertAlmostEqual(hair[1, 1]/hair[0, 1], 4**.82, 1)  # fewer strands are wider
+        self.assertAlmostEqual(hair[2, 1]/.01, hair[0, 1]/.0145, 1)  # unless told how wide
+
+
 class Actions(unittest.TestCase):
     def test_only_backends_that_draw_sculptures_offer_them(self):
         from studio.agent import GUIDE, act, offered

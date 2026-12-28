@@ -285,14 +285,14 @@ def faced(clay, part, q):
     return hit, n
 
 
-def brows(clay, color, o=(0, 0, EYES), seed=5, count=2600, thick=1., volume=1., part="skin"):
+def brows(clay, color, o=(0, 0, EYES), seed=5, count=2600, thick=1., volume=1., width=.0098, part="skin"):
     rng = np.random.default_rng(seed); path, tone = [], []; o = np.asarray(o, float); K = 9; u = np.linspace(0, 1, K)
     for s in (-1, 1):
         t = np.sort(rng.beta(1.05, 1.1, count)); arch = 1-min(1., (thick-1)/.45); mid = np.stack((np.interp(t, [0, .3, .62, 1], [1.4, 2.5, 3.85, 5.3]), np.interp(t, [0, .15, .3, .46, .62, .8, 1], np.array([1.12, 1.24, 1.36, 1.46, 1.50, 1.34, .96])+arch*np.array([-.02, .03, .13, .23, .33, .28, .06]))), 1); wide = thick*np.interp(t, [0, .12, .5, .8, 1], [.26, .40, .37, .23, .05])*volume; mid[:, 1] -= .1*(thick-1)*2
         v = np.clip(rng.normal(0, .5, count), -1, 1); root = mid+np.stack((-.12*v, v*wide+.10*arch), 1); a = np.radians(np.interp(t, [0, .15, .5, 1], [78, 50, 20, -16])-22*v*np.interp(t, [0, .3, 1], [.3, 1, .6])+rng.normal(0, 7, count)); long = np.interp(t, [0, .3, .8, 1], [.50, .74, .68, .48])*rng.uniform(.7, 1.1, count)
         bend = np.radians(rng.normal(-24, 8, count))[:, None]*u; ang = a[:, None]+bend; step = np.stack((np.cos(ang), np.sin(ang)), -1)*(long/(K-1))[:, None, None]; q = root[:, None]+np.cumsum(step, 1)-step[:, :1]
         hit, n = faced(clay, part, np.column_stack((q[..., 0].ravel()*s+o[0], q[..., 1].ravel()+o[2]))); rise = (.012+.085*np.sin(np.pi*np.clip(u*.8, 0, 1))[None]*rng.uniform(.5, 1.3, (count, 1))).ravel(); path.append((hit+n*rise[:, None]).reshape(count, K, 3)); tone.append(shades(color, count, rng))
-    return ribbons(np.concatenate(path), .0098, np.concatenate(tone), taper=(.8, 1, .7, .15), finish=-11.4)
+    return ribbons(np.concatenate(path), width, np.concatenate(tone), taper=(.8, 1, .7, .15), finish=-11.4)
 
 
 FRONT = tuple(np.array(v, float) for v in ((0, 1, 0), (1, 0, 0), (0, 0, 1)))
@@ -533,7 +533,7 @@ def comb(w,m,j):
 
 def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,curl=.25,clump=.55,blunt=0,
          loose=1,wet=0,shaved=None,rows=0,braid=False,bun=None,ponytail=None,locks=(),sheets=(),streaks=0,
-         count=None,seed=3,over=("skin",),j=0,trim=None,skin=None,**h):
+         count=None,width=None,seed=3,over=("skin",),j=0,trim=None,skin=None,**h):
     rng = np.random.default_rng(seed)
     curl = max(curl,0)
     coil = smooth_(.63,1.27,curl)
@@ -731,9 +731,9 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,length=8,part=-1.9,volume=1,sweep=.45,cu
     if streaks: ink *= 1+streaks*(streaked(path[:,0,0:1])-1)
     if body: ink *= dark[pick]
     ink = ink[:,None]*(.31+.56*smooth_(0,.68,u) if clay else .5+.1*smooth_(0,.68,u))*(1-.48*wet)
-    width = .011*(56000/ribs)**(.82 if j<2 else .68)*h.get("density",1)*h.get("thickness",1)
-    if clay: width = min(width,.075)
-    f = ribbons(path,width*wide*rng.uniform(.68,1.35,len(wide)),ink,taper=(.12 if bun or gather else .52,1,.94,.64,.03+.44*blunt),
+    broad = .011*(56000/ribs)**(.82 if j<2 else .68)*h.get("density",1)*h.get("thickness",1)
+    if clay: broad = min(broad,.075) if width is None else width
+    f = ribbons(path,broad*wide*rng.uniform(.68,1.35,len(wide)),ink,taper=(.12 if bun or gather else .52,1,.94,.64,.03+.44*blunt),
                 flat=feel(path)[1] if body and j>1 else None)
     # No two strands lie quite the same way, so a glint breaks up over them.
     f.normals = norm(f.normals+rng.normal(0,.075,(len(path),3)).repeat(2*steps,0)).astype('f4')
