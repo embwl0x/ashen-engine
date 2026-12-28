@@ -1,6 +1,6 @@
 """Read, join and shrink movies and sound. A Mac needs nothing installed for it.
 
-linux/lib/media.py has the same five functions on FFmpeg.
+linux/lib/media.py has the same interface on FFmpeg.
 """
 import ctypes as ct
 from fractions import Fraction
@@ -41,7 +41,8 @@ def native():
             ("colour", None, out, whole, whole, out),
             ("close", None, out),
             ("sound", out, text, real, real, out, *error),
-            ("take", ct.c_longlong, out, out),
+            ("read_sound", whole, out, out, whole, *error),
+            ("close_sound", None, out),
             ("join", whole, ct.POINTER(text), whole, text, NEXT, *error),
             ("copy", whole, text, text, whole, whole, real, whole, *error)):
         function = getattr(lib, "ashen_media_"+name)
@@ -154,18 +155,47 @@ def frames(path, width, height, *, at=None, fps=None, gray=False, also=None):
         native().ashen_media_close(movie)
 
 
+def _sound(path, rate, start, seconds):
+    """Decode once. Keep the original continuous filter for files needing resampling."""
+    own = ct.c_double()
+    held = call("sound", os.fsencode(path), start, seconds, ct.byref(own), bad=lambda handle: not handle)
+    parts = []
+    try:
+        while True:
+            samples = np.empty((48000, 2), np.float32)
+            n = call("read_sound", held, samples.ctypes.data, len(samples), bad=lambda n: n < 0)
+            if n:
+                if own.value == rate:
+                    yield samples[:n]
+                else:
+                    parts.append(samples[:n])
+            if n < len(samples):
+                break
+    finally:
+        native().ashen_media_close_sound(held)
+    if parts:
+        from scipy.signal import resample_poly
+        ratio = Fraction(rate)/Fraction(own.value)
+        samples = np.concatenate(parts)
+        parts.clear()
+        yield resample_poly(samples, ratio.numerator, ratio.denominator, axis=0, window=("kaiser",8.))
+
+
+@anything
+def sound_blocks(path):
+    """One second of 48 kHz stereo at a time. Only the last block may be short."""
+    for samples in _sound(path, 48000, 0, np.inf):
+        for i in range(0, len(samples), 48000):
+            yield samples[i:i+48000]
+
+
 @anything
 def sound(path, rate=48000, *, start=0, seconds=np.inf):
     """All of a file's sound as stereo floats, or `seconds` of it from `start`."""
-    own = ct.c_double()
-    held = call("sound", os.fsencode(path), start, seconds, ct.byref(own), bad=lambda handle: not handle)
-    samples = np.empty((native().ashen_media_take(held,None),2), np.float32)
-    native().ashen_media_take(held, samples.ctypes.data)
-    if len(samples) and own.value != rate:
-        from scipy.signal import resample_poly
-        ratio = Fraction(rate)/Fraction(own.value)
-        samples = resample_poly(samples, ratio.numerator, ratio.denominator, axis=0, window=("kaiser",8.))
-    return samples
+    parts = list(_sound(path, rate, start, seconds))
+    if len(parts) == 1:
+        return parts[0]
+    return np.concatenate(parts) if parts else np.empty((0, 2), np.float32)
 
 
 @anything
