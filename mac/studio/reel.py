@@ -52,6 +52,13 @@ def ours(path):
     return path.startswith(ENGINE) and not path.startswith(SYSTEM)
 
 
+def wanted(frame):
+    """Whether a shot looks through a folder, by itself or through a library of Python. Python does so for every import, and
+    Ashen for its own ends, and what else lies there is nothing to the film."""
+    while frame and (file := frame.f_code.co_filename).startswith(("<frozen", *SYSTEM)) and "importlib" not in file: frame = frame.f_back
+    return bool(frame) and "importlib" not in file and not ours(file)
+
+
 def looked(path):
     """What a file looks like. Whoever asks reads it, or has something that was made from it."""
     look = stamp(path)
@@ -144,9 +151,12 @@ class Home:
 
     @staticmethod
     def notice(event, args):
-        """Python opens a file, loads a library or gives a file another name."""
-        if event not in ("open", "ctypes.dlopen", "os.rename"): return
+        """Python opens a file, loads a library, gives a file another name or looks through a folder."""
+        if event not in ("open", "ctypes.dlopen", "os.rename", "os.listdir", "os.scandir"): return
         path = args[1] if event == "os.rename" else args[0]
+        if event in ("os.listdir", "os.scandir"):
+            if not Home.now or not wanted(sys._getframe(1)): return
+            path = path or "."
         if not isinstance(path, (str, bytes, os.PathLike)): return
         path = os.path.abspath(os.fsdecode(path))
         mode, flags = args[1:3] if event == "open" else (None, 0)
