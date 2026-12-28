@@ -37,11 +37,12 @@ def free_pages():
     return max(0, stats[0]-stats[23])+stats[22]+stats[34]         # free without the speculative, purgeable, and pages of files
 
 
-def groups(name):
-    """What the control groups of a container say about this process, from its own up to the outermost."""
+def groups(name, kind=""):
+    """What the control groups of a container say about this process, from its own up to the outermost. Where the system is
+    older each kind has a tree of its own."""
     with suppress(OSError):
-        own = [line[3:].strip() for line in open("/proc/self/cgroup") if line.startswith("0::")]
-        place = Path("/sys/fs/cgroup", *(k.lstrip("/") for k in own))
+        own = [line.strip().split(":", 2)[2] for line in open("/proc/self/cgroup") if kind in line.split(":")[1].split(",")]
+        place = Path("/sys/fs/cgroup", kind, *(k.lstrip("/") for k in own))
         for one in (place, *place.parents):
             with suppress(OSError):
                 yield one, (one/name).read_text().split()
@@ -70,10 +71,12 @@ def memory():
     if whole := asked("hw.memsize"): return whole, free_pages()*mmap.PAGESIZE
     has = {k: int(v.split()[0])*1024 for k, v in (line.split(":") for line in open("/proc/meminfo"))}
     whole, free = has["MemTotal"], has["MemAvailable"]
-    for place, most in groups("memory.max"):
-        if most[0] != "max":
+    for now, idle, some in (("memory.current", "inactive_file", groups("memory.max")),
+                            ("memory.usage_in_bytes", "total_inactive_file", groups("memory.limit_in_bytes", "memory"))):
+        for place, most in some:
+            if most[0] == "max": continue
             stat = (place/"memory.stat").read_text().split()     # files read long ago count as used there, and can be dropped
-            used = int((place/"memory.current").read_text())-int(stat[stat.index("inactive_file")+1])
+            used = int((place/now).read_text())-int(stat[stat.index(idle)+1])
             whole, free = min(whole, int(most[0])), min(free, int(most[0])-used)
     return whole, free
 
