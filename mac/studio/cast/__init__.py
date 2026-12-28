@@ -13,7 +13,7 @@ from ..crew import once
 from ..once import lasting
 from ..sculpt import Figure, rotate, norm
 from .people import PEOPLE, PATTERN, row, person, garment
-from ..hair import HAIR
+from ..hairwords import styled
 from ..matter import recipe
 from .cut import cloth, neckline, seen, tailor
 from . import drape
@@ -109,7 +109,7 @@ def resolved(q,seed):
     if kg: w.pop("weight",None)
     skin,hair = w.get("skin",{}),w.get("hair",{})
     w["skin"] = dict(color=skin) if isinstance(skin,str) else skin.copy()
-    w["hair"] = dict(length=hair) if isinstance(hair,(int,float)) else dict(color=hair) if str(hair).startswith("#") else row(hair,HAIR)
+    w["hair"] = styled(hair)
     w["hair"].setdefault("length",round(rng.uniform(2,12+27*(1-male)),1))
     w["hair"].setdefault("curl",round(rng.uniform(0,1),2))
     if "eyes" not in w.get("face",{}):

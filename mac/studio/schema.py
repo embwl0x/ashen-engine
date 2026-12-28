@@ -925,8 +925,8 @@ FOLK = dict(wish=either("Try boy of 7 or {like:woman,jaw:1}. See describe wish."
     face=record(dict(eyes=HEX,iris=number(.01,10),**dict.fromkeys(face.FACE,MEASURE))),missing=array(WORD,0,4),prosthesis=mapping(HEX,4),
     skin={"anyOf":[HEX,record(dict(color=HEX,made=MADE,melanin=UNIT,blood=UNIT,freckles=UNIT,spots=UNIT,ears=CM,pores=CM,makeup=HEX,scar=XYZ,paint=several(record(dict(at=XYZ,size=XYZ,color=HEX),"at","size","color"))))],"description":"Melanin and blood from 0 to 1, or a colour. Scar is [x,z,half length] in cm from eye level."},
     hair={"anyOf":[WORD,CM,record(dict(like=WORD,color=DYE,density=CM,thickness=CM,wet=UNIT,blunt=UNIT,clump=UNIT,rows={"type":"integer","minimum":0},moustache=CM,hairline=CM,recession=CM,grey=UNIT,stubble=UNIT,beardColor=HEX,length=CM,part=CM,curl=CM,wave=CM,volume=CM,sweep=CM,loose=CM,streaks=CM,ponytail=XYZ,
-        tie=either("One tie or several",TIE,several(TIE)),fringe=FRINGE,fade=UNIT,strip=CM,
-        bun=either("A bun or several at [x,y,z,radius]",array(CM,4,4),several(array(CM,4,4))),locks=several(several(array(CM,4,4))),beard=CM,shaved=UNIT,braid={"type":"boolean"}))],"description":"Give a cut, colour, length in cm or fields. Try {like:bob,part:-3,wet:0.6} or describe hair."},
+        tie=either("One tie or several",TIE,several(TIE)),fringe=FRINGE,fade=UNIT,strip=CM,layers=UNIT,lift=CM,pitch=CM,shavedOn=choice("left","right"),
+        bun=either("A bun or several at [x,y,z,radius]",array(CM,4,4),several(array(CM,4,4))),locks=several(several(array(CM,4,4))),beard=CM,shaved=UNIT,braid={"type":"boolean"}))],"description":"Plain words such as \"messy low bun with curtain bangs, dark red\", a length in cm, a colour or fields. Try {like:bob,part:-3,wet:0.6} or describe hair."},
     color=DYE,trousers=DYE,accent=DYE,gloves=HEX,wind=array(CM,2,2),ranks={"type":"boolean"},do=ACT,
     pose={"anyOf":[POSE,several(record(dict(at=number(0,3600),pose=POSE,hold=CM,heading=CM),"at","pose"))],"description":"Joint turns or repeating keys with at and pose."},
     carry=series(GARMENT),wear={"anyOf":[*GARMENT["anyOf"],series(GARMENT)],"description":"One pattern or a list, inside first."})

@@ -293,17 +293,16 @@ def sewn(key,style,color):
     opts = json.loads(style)
     seed = b.who["seed"]
     q = person(opts.get("head",{}),0)
-    from .hair import HAIR
+    from .hairwords import read
     cut = opts.get("cut","swept")
     locks = opts.get("locks",0)
-    hair = dict(swept=dict(length=8,sweep=.85,curl=.22),none=dict(length=0))|HAIR
-    if cut not in hair: raise ValueError("Try describe hair or give head.hair with length in cm")
-    style = dict(hair[cut],density=1.65)
+    plain = dict(swept=dict(length=8,sweep=.85,curl=.22),none=dict(length=0))
+    style = dict(plain[cut] if cut in plain else read(cut),density=1.65)
     if "bun" in style: style.update(bun=[0,8,168,5.2],volume=1.28,hairline=-.8,sweep=.55,part=.32)
     q.setdefault("hair",style)
     if "hair" in opts or locks:
         h = q["hair"]
-        h = dict(h) if isinstance(h,dict) else dict(length=h) if isinstance(h,(float,int)) else dict(like=h)
+        h = dict(h) if isinstance(h,dict) else dict(length=h) if isinstance(h,(float,int)) else read(h)
         if locks and h.get("length",8): h.update(length=10+38*locks,ponytail=[0,10,160])
         if "hair" in opts: h.update(color=opts["hair"])
         q["hair"] = h

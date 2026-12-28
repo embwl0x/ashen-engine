@@ -1,3 +1,4 @@
+from ..hairwords import restyled
 from ..schema import FRICTION
 
 # Height, age, build, waist, skin, haircut in cm, clothes, things worn or carried.
@@ -137,6 +138,7 @@ def garment(value):
 def portrait(name):
     """Read the measures and parts of a person straight from the sculpture file."""
     from .. import sculpture
+    from ..haircut import FIELDS as HAIRY
     doc = sculpture.PERSON if name=="person" else sculpture.read(name)
     skin = sculpture.person(doc)
     if not skin: return
@@ -149,7 +151,7 @@ def portrait(name):
                 age=20+60*m.get("age",0),measures={k:v for k,v in m.items() if k not in ("male","build","age","waist")},
                 shift=doc.get("shift",{}),skin=parts[skin].get("color",sculpture.TONE),wear=wear,
                 face=dict(eyes=eyes.get("color","#50331e"),iris=eyes.get("iris",.6)),
-                hair={k:v for k,v in hair.items() if k in ("color","length","part","volume","sweep","wave","ponytail","bun","locks","loose","streaks")} or 0)
+                hair={k:v for k,v in hair.items() if k in HAIRY and k!="count"} or 0)
 
 
 def person(value,i):
@@ -173,15 +175,11 @@ def changed(base,q):
     if "age" in q and "height" not in q: base = {k:v for k,v in base.items() if k!="height"}
     if isinstance(q.get("skin"),dict) and "melanin" in q["skin"]: base = {k:v for k,v in base.items() if k!="skin"}
     if isinstance(base.get("skin"),str) and isinstance(q.get("skin"),dict): q["skin"] = {"color":base["skin"],**q["skin"]}
-    for k in ("hair","skin","face","body","shift","measures"):
+    if base.get("hair") and q.get("hair") not in (None,0): q["hair"] = restyled(base["hair"],q["hair"])
+    for k in ("skin","face","body","shift","measures"):
         if isinstance(base.get(k),dict) and isinstance(q.get(k),dict) and "like" not in q[k]:
-            # Hair that is tied anew lets go of how it was tied.
-            old = {i:v for i,v in base[k].items() if i not in HELD} if k=="hair" and HELD&q[k].keys() else base[k]
-            q[k] = {**old,**q[k]}
+            q[k] = {**base[k],**q[k]}
     return {**base,**q}
-
-
-HELD = {"tie","bun","ponytail","braid","rows","locks","clump","length","shaved"}
 
 
 def part(shape,offset,scale,color="#363438",**q):

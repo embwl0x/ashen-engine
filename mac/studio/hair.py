@@ -1,7 +1,9 @@
-"""Hair in cm. Give who hair="bob", hair=dict(like="bob",part=-3,wet=.6) or hair=dict(length=18,curl=.2).
-Part is X at the brow. Sweep carries hair back, volume lifts it, shaved shortens the sides.
-Twist into ropes with clump, comb back in rows with rows, or tie at ponytail [x,y,z].
-Wet flattens and gathers. Loose lets strands escape. Beard and moustache are lengths too. Stubble runs from 0 to 1."""
+"""Say hair in words, hair="messy low bun with curtain bangs, dark red", or give a number for its length in cm, or fields:
+hair=dict(like="bob",part=-3,wet=.6,color="#c4a06a") or hair=dict(length=40,curl=.6,tie="high ponytail",fringe="curtain").
+Curl runs from 0 straight, .5 waves and .8 curls to 1.3 coils, or give wave, how far a curl goes in cm, and pitch, how long it is.
+Part is X at the brow, sweep combs back, volume lifts, lift makes it stand, blunt levels the ends, layers shortens what is rooted higher.
+Shaved shortens the sides (fade 0 ends at a line, shavedOn left or right, strip leaves a mohawk so wide). Clump gathers locks, loose lets hairs
+escape, wet flattens. Tie holds hair, see describe hair tie. Beard and moustache are lengths too, stubble runs from 0 to 1."""
 from dataclasses import replace
 from functools import cache
 import json
@@ -199,7 +201,7 @@ def pelt(p, no, tri, field, rows, px, seed=11):
 # comes down before the ear, runs close over it and goes down behind it.
 LINE = np.array([(0, 6.0), (14, 5.95), (28, 5.45), (40, 4.45), (51, 3.8), (61, 2.8), (66, 1.4), (70, -.5), (74, -1.9), (80, -2.2), (84, -1.0), (87, .1), (92, .2), (98, .2), (103, -.4), (107, -2.6), (112, -4.3), (119, -5.5), (138, -6.6), (160, -7.3), (180, -7.2)])
 TURN = np.arange(-20, 201, .5)
-HIGH = np.convolve(np.pad(np.interp(np.abs(np.where(TURN > 180, 360-TURN, TURN)), *LINE.T), 6, "edge"), np.hanning(15)[1:-1]/np.hanning(15).sum(), "valid")
+HIGH = np.convolve(np.pad(np.interp(np.abs(np.where(TURN > 180, 360-TURN, TURN)), *LINE.T), 12, "edge"), np.hanning(27)[1:-1]/np.hanning(27).sum(), "valid")
 SLOPE = np.hypot(1, np.gradient(HIGH, TURN)*7.6)                          # where it runs steeply, its height is not how near it is
 
 
@@ -465,7 +467,7 @@ def rooted(mesh,h,o,seed,count):
     rng = np.random.default_rng([seed,1])
     r,n = scatter(mesh,ROOTS,rng,lambda v: (line(v-o,h)>-.8)&(v[:,2]>o[2]-9))
     e = line(r-o,h)
-    keep = np.flatnonzero(rng.random(len(r))<smooth_(-.7,2.1,e)**1.6)[:count]
+    keep = np.flatnonzero(rng.random(len(r))<smooth_(-.7,2.6,e)**1.6)[:count]
     return r[keep],n[keep],e[keep]
 
 
@@ -516,19 +518,21 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
     dye = np.clip(np.asarray(color,float),.0005,.95)
     dye = dye**.8*(dye.sum()/(dye**.8).sum())
     ink = np.where(dice.random((N,1))<h.get("grey",0),[.5,.47,.42],dye)
-    ink = shades(ink,N,dice,.15,.02)*(tone*np.exp(chance(seed,"lock").normal(0,.10,own.max()+1))[own])[:,None]
+    ink = shades(ink,N,dice,.15,.02)*(tone*np.exp(chance(seed,"lock").normal(0,.15,own.max()+1))[own])[:,None]
+    if j>1: ink = np.broadcast_to(ink.mean(0),ink.shape).copy()            # so far away it is one colour
     if streaks: ink *= 1+streaks*(streaked(path[:,0,:1])-1)
     # Light that comes from deep in the hair has passed through others and taken their dye.
     step = (.45,.5,.72,1.,1.5)[j+bool(j)]
     bulk = Bulk(path,broad*fine,*((step,max(.6,.75*step)) if j else ()))
     deep = 1-np.exp(-.32*bulk.deep(path))[...,None]
     own_ink = ink*(1-.48*h["wet"])
-    ink = np.clip(ink,.0005,1)[:,None]**(1+.25*deep)*(1-.72*deep)*(1-.48*h["wet"])
+    ink = np.clip(ink,.0005,1)[:,None]**(1+.25*deep)*(1-.72*deep)*(1-.48*h["wet"])*(.7+.3*smooth_(0,.3,np.linspace(0,1,K)))[:,None]
     finish = -11.45-.35*h["wet"]
     still = any(k.end=="wind" for k in ropes)
     if j:                                                                  # what is far away is closed inside, and only its ends stand out
         inside_ = closed(bulk,path,own_ink*(.62 if j<2 else .8),head,h,o,finish-1,still,j)
-        few = np.flatnonzero(fine>.75)[:(0,3300,108,23)[j]]                # and nothing that strayed
+        thick = bulk.at(bulk.near,path[:,-1])                              # nothing that strayed
+        few = np.flatnonzero((fine>.75)&(thick>.3*np.median(thick)))[:(0,3300,108,23)[j]]
         broad *= (N/len(few))**.6
         path,fine,ink,N = path[few],fine[few],ink[few],len(few)
         if j>1: path,ink,K = path[:,K//2:],ink[:,K//2:],K-K//2
@@ -556,6 +560,7 @@ def combs(path,o):
 def closed(bulk,path,ink,head,h,o,finish,still,j):
     """The inside of a head of hair as one body, wherever it is thick enough, with the way it lies and the colour it has there."""
     p,t = bulk.skin(.3*np.median(bulk.at(bulk.near,path)))
+    if j>1: p = eased(p,t)
     off = head.feel(p)[0]
     hidden = (off<-.25)|(off<.6)&(line(p-o,h)<1.3)                         # nobody sees what lies on the skull, and at the hairline the skin is dyed
     t = t[~hidden[t].all(1)]
@@ -574,3 +579,11 @@ def closed(bulk,path,ink,head,h,o,finish,still,j):
     f = Figure((p*.01).astype("f4"),lie.astype("f4"),look,t.ravel().astype("u4"))
     f.out,f.streak = bulk.out(p).astype("f4"),np.column_stack((combs(path,o)[i[:,0],0],10*p[:,2])).astype("f4")
     return f
+
+
+def eased(p,t,rounds=3):
+    """A coarse surface without its steps."""
+    a,b = np.concatenate((t[:,:2],t[:,1:],t[:,[2,0]])).T
+    for _ in range(rounds):
+        p = .4*p+.6*np.stack([np.bincount(a,c[b],len(p)) for c in p.T],1)/np.maximum(np.bincount(a,minlength=len(p)),1)[:,None]
+    return p

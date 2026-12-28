@@ -8,7 +8,7 @@ through space, the way its hairs run inside it, and as thick as the hair that is
     path, wide, lock = grow(head, roots, ways_out, edge, cut, ropes, seed=3)
 
 Head, frames, inside, locks and shade know nothing of haircuts and serve any other strands."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from zlib import crc32
 
 import numpy as np
@@ -334,6 +334,9 @@ class Cut:
     shaved: float = 0.                           # how short the sides are
     fade: float = 1.                             # whether they run into what is longer, or end at a line
     strip: float = 0.                            # a mohawk this wide is all that stays long
+    one: int = 0                                 # 1 or -1 shaves only the left or the right
+    layers: float = 0.                           # how much shorter hair is the higher it is rooted
+    lift: float = 0.                             # how far it is made to stand up
 
 
 @dataclass
@@ -360,7 +363,7 @@ def combed(head, cut):
         line = part*np.clip((6-y)/12, 0, 1)
         side = np.tanh(2.2*(x-line))*(1-back_)
         front, back, top = ramp(1, -7, y), ramp(2.5, 7, y), ramp(1, 8, z)
-        if cut.down: v = xyz(.1*x+1.7*(1-cut.down)*side, -1, -.55)
+        if cut.down: v = xyz(.16*x+1.7*(1-cut.down)*side, -1, -.55)
         else: v = xyz(side*(1.1-.5*back)+.1*x*back, (.25+(1.5+.8*back_)*cut.sweep*front+.6*back)*top+(.25+.9*back_)*cut.sweep, -.5-1.2*(1-top))
         return norm(v-m*(v*m).sum(1, keepdims=True))
     return way
@@ -414,7 +417,7 @@ def lying(head, r, n, cut, young, seed, u, share, guides, body):
     G, left = min(len(r), guides), shrunk(cut)
     reach = cut.length*left*(1.02+.5*cut.blunt)
     guide = fall(head, r[:G], n[:G], combed(head, cut), np.full(G, reach), 40, volume=cut.volume*(1-.6*cut.wet)*(1-.5*bool(cut.down)),
-                 coil=cut.coil, face=cut.face, stiff=2.2 if not cut.down else 1.4, body=body, rng=chance(seed, "fall"))
+                 lift=.35+.5*cut.volume+cut.lift if cut.lift else None, coil=cut.coil, face=cut.face, stiff=2.2+2.5*cut.lift if not cut.down else 1.4, body=body, rng=chance(seed, "fall"))
     x, y, z = (guide[:, 0]-head.o).T
     # Length from the root, or down to one level, or up to one round outline.
     long = np.full(G, cut.length*left)
@@ -427,10 +430,11 @@ def lying(head, r, n, cut, young, seed, u, share, guides, body):
         far = np.linalg.norm((guide-head.mid)/[1, 1, .97], axis=2)
         out = far > np.quantile(far[:, -1], .55)
         long = long+(np.where(out.any(1), out.argmax(1), 39)/39*reach-long)*cut.round
+    if cut.layers: long = long*(1-cut.layers*ramp(-6, 9, z-.5*y))
     if cut.shaved:
         if cut.strip: up = (cut.strip/2-np.abs(x))*2.5
         else: up = z-4.2-1.2*ramp(3, 8, y)+.8*ramp(-3, -7, y)
-        less = cut.shaved*(ramp(3.2, -4.5, up) if cut.fade else ramp(.25, -.25, up))
+        less = cut.shaved*(ramp(3.2, -4.5, up) if cut.fade else ramp(.25, -.25, up))*(1 if not cut.one else np.sign(x) == cut.one)
         long = long*(1-less)+less*np.minimum(long, .18+.7*cut.fade*ramp(-7, 1, up))
     rng = chance(seed, "length")
     k, w, _ = blend(guide[:, :2], r[:G], side[:G], r, side, np.zeros((len(r), 2)))
@@ -484,7 +488,7 @@ def points(cut, ropes=()):
     left = cut.length*shrunk(cut)
     K = 6+.75*min(left, 60)+(8.5*left/cut.pitch if cut.wave > .05 else 0)
     for one in ropes:
-        K = max(K, 40+7*one.length/6 if one.lay != "loose" and one.end == "fall" else 72 if one.end == "wind" else 34)
+        K = max(K, 40+7*one.length/6 if one.lay != "loose" and one.end == "fall" else 76 if one.end == "wind" else 34)
     return int(np.clip(K, 5, 76))
 
 
@@ -568,8 +572,10 @@ def patched(head, r, n, cut, one, young, seed, u, share, body):
         count = np.maximum(np.bincount(own, minlength=many), 1)
         middle = np.stack([np.bincount(own, c, many)/count for c in place.T], 1)
     seat = cKDTree(r).query(middle[:, :3])[1]
-    line = fall(head, r[seat], n[seat], combed(head, cut), cut.length*rng.uniform(.8, 1.05, many), 60, volume=cut.volume*2., lift=.35, stiff=1.6,
-                face=cut.face, body=body, rng=chance(seed, "fall"))
+    if one.at is not None:                                       # all of them led to one tie are a rope of ropes
+        line = held(head, r[seat], n[seat], replace(cut, wave=0), replace(one, patches=0, lay="loose", wide=1.6*(one.wide or 1)), np.zeros(many, bool), seed, np.linspace(0, 1, 60), share, body)[0]
+    else: line = fall(head, r[seat], n[seat], combed(head, cut), cut.length*rng.uniform(.8, 1.05, many), 60, volume=cut.volume*2., lift=.35, stiff=1.6,
+                      face=cut.face, body=body, rng=chance(seed, "fall"))
     line = line+.18*np.cumsum(rng.normal(0, .35, line.shape), 1)*ramp(0, .3, np.linspace(0, 1, 60))[:, None]
     line = gaussian_filter(line, (0, 1.2, 0))
     path = np.empty((N, K, 3), "f4")

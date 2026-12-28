@@ -18,10 +18,14 @@ HAIR = dict(bob=dict(length=22,curl=.14,volume=.95,blunt=.94), fade=dict(length=
     knot=dict(length=13,bun=[0,10,161,4]),tied=dict(length=25,ponytail=[0,10,159]),braided=dict(length=32,braid=True))
 HAIR.update({"judge's wig":HAIR["wig"],"full beard":HAIR["beard"]})
 
+# What may be said of hair besides its colour.
+FIELDS = {"like","color","length","part","curl","wave","pitch","volume","sweep","loose","wet","clump","blunt","grey","density","thickness","streaks","hairline","recession",
+          "shaved","shavedOn","fade","strip","layers","lift","fringe","tie","bun","ponytail","braid","rows","locks","guides"}
+
 # What a tie does with its hair.
 KNOTS = dict(tail={}, bun=dict(end="wind"), braid=dict(lay="braid"), twist=dict(lay="twist"),
     rows=dict(over="back",count=9,lay="braid",length=8), locs=dict(patches=130), braids=dict(patches=95,lay="braid"), twists=dict(patches=95,lay="twist"),
-    french=dict(over="middle",lay="braid",raised=0.), dutch=dict(over="middle",lay="braid",raised=.75), crown=dict(over="round",lay="braid",end="stop",raised=.35))
+    french=dict(over="middle",lay="braid",raised=0.), dutch=dict(over="middle",lay="braid",raised=.75), crown=dict(over="round",lay="braid",end="stop",raised=.1))
 # Where one sits, in degrees round the head from the back to the left, and up from the level of the eyes.
 PLACES = dict(high=(0,50), crown=(0,62), top=(180,84), middle=(0,24), low=(0,-6), nape=(0,-20), left=(75,20), right=(-75,20), front=(180,58))
 OVER = ("back","middle","sides","round")
@@ -42,17 +46,13 @@ def lanes(kind, count, head, edge):
         up = np.radians(np.interp(np.abs(a), [0, 1.2, np.pi], [50, 30, 6]))
         return [head.reach(xyz(np.sin(a)*np.cos(up), -np.cos(a)*np.cos(up), np.sin(up)))], lambda r: np.zeros(len(r), int)
     turn = np.zeros(1) if kind == "middle" else np.radians([-27, 27]) if kind == "sides" else np.linspace(-1, 1, count)*np.pi*.5*(1-.6/count)
-    lines = []
+    lines, sink = [], -np.radians(30)*(t/np.pi)**2                # they end at the nape, below where a half circle would
     for a in turn:
-        q = head.reach(-np.cos(t)*[0, 1, 0]+np.sin(t)*[np.sin(a), 0, np.cos(a)])
-        if kind != "back": q[:, 0] *= 1
-        inn = np.flatnonzero(edge(q) > .35)
-        q = q[inn[0]:inn[-1]+1] if len(inn) > 8 else q
-        lines.append(q)
-    def own(r):
-        x, y, z = (r-head.mid).T
-        return np.abs(np.arctan2(x, z)[:, None]-turn).argmin(1)
-    return lines, own
+        x, y, z = (-np.cos(t)*[0, 1, 0]+np.sin(t)*[np.sin(a), 0, np.cos(a)]).T[..., None]
+        q = head.reach(np.concatenate((x, y*np.cos(sink)-z*np.sin(sink), y*np.sin(sink)+z*np.cos(sink)), 1))
+        inn = np.flatnonzero((edge(q) > .35) & ((kind != "sides") | (t[:, 0] < 1.5) | (np.abs(q[:, 0]) > 2.4)))
+        lines.append(q[inn[0]:inn[-1]+1] if len(inn) > 8 else q)
+    return lines, lambda r: np.stack([cKDTree(q).query(r)[0] for q in lines]).argmin(0)
 
 
 def parted(r, lines, own, clear=.16):
@@ -65,9 +65,9 @@ def parted(r, lines, own, clear=.16):
 
 
 def ties(h, length):
-    """Everything that is tied, whichever field says so."""
-    given = h.get("tie")
-    out = [dict(like=q) if isinstance(q, str) else dict(q) for q in (given if isinstance(given, list) else [given] if given else [])]
+    """Every tie takes some of the hair and holds it: `like` one of the rows, `at` a place, degrees [round from the back to the left, up from the eyes]
+    or [x,y,z] in cm, `take` which hair, `lay` loose, twist or braid of so many `strands`, `end` fall or wind, `size` of a bun, `length` of what falls."""
+    out = list(h.get("tie") or ())
     if h.get("bun"): out += [dict(like="bun", at=b[:3], size=.85*b[3]) for b in np.reshape(h["bun"], (-1, 4)).tolist()]
     if h.get("braid"): out.append(dict(like="braid", at=(h.get("ponytail") or [0, 10, 157])[:3], length=length))
     elif h.get("ponytail"): out.append(dict(like="tail", at=h["ponytail"][:3], length=length))
@@ -79,8 +79,9 @@ def ties(h, length):
 def taken(what, q, edge):
     """Which hair a tie takes, by where it is rooted."""
     x, y, z = q.T
+    rough = .25*np.sin(31*x+17*y)*np.sin(23*z+11*x)
     if isinstance(what, (int, float)): return z > what
-    return {"all": z > -99, "top": z > 3.4+.1*y+.12*np.sin(5*y)+.1*np.sin(11*y+2), "back": y > 0, "front": y < -2.5, "left": x > 0, "right": x < 0, "sides": np.abs(x) > 3.5}[what or "all"]
+    return {"all": z > -99, "top": z+rough > 3.4+.1*y+.12*np.sin(5*y)+.1*np.sin(11*y+2), "back": y > 0, "front": y < -2.5, "left": x > 0, "right": x < 0, "sides": np.abs(x) > 3.5}[what or "all"]
 
 
 def plan(h, head, r, edge, inner, seed):
@@ -92,20 +93,21 @@ def plan(h, head, r, edge, inner, seed):
     coil = float(ramp(.7, 1.2, curl))
     cut = Cut(length=length, level=12.-length, blunt=h.get("blunt", 0), wave=float(wave), pitch=float(pitch), coil=coil, round=coil, volume=h.get("volume", 1),
               clump=min(h.get("clump", .55), .9), loose=h.get("loose", 1), wet=wet, part=h.get("part", 0), sweep=h.get("sweep", .45),
-              face=float(h.get("sweep", .45) > .2), fade=h.get("fade", 1), strip=h.get("strip", 0),
+              face=float(h.get("sweep", .45) > .2), fade=h.get("fade", 1), strip=h.get("strip", 0), layers=h.get("layers", 0), lift=h.get("lift", 0),
+              one=dict(left=1, right=-1).get(h.get("shavedOn"), 0),
               shaved=(1-coil)*float(ramp(16, 6, length)*ramp(0, 3, length))*.7 if h.get("shaved") is None else h["shaved"])
     q, free = r-head.o, np.ones(len(r), bool)
     fringe = None
     if f := h.get("fringe"):
-        f = dict(like=f) if isinstance(f, str) else {} if f is True else dict(f)
+        f = {} if f is True else f
         kind, x, y, z = f.get("like", "blunt"), *q.T
-        ragged = chance(seed, "fringe").normal(0, .3, len(r))    # it is never parted off in one line
-        some = (y < -2.5) & (np.abs(x)+ragged < 5.8-.5*np.maximum(edge-1, 0)) & (edge+ragged < f.get("deep", 4)) & (z > 3.3)
+        ragged = chance(seed, "fringe").normal(0, .7, len(r))    # it is never parted off in one line
+        some = (y < -2.5) & (np.abs(x)+ragged < 6.8-.7*np.maximum(edge-1, 0)) & (edge+ragged < f.get("deep", 4)) & (z > 3.3)
         if kind == "wispy": some &= chance(seed, "wisps").random(len(r)) < .38
         level = f.get("level", dict(blunt=1.5, wispy=1., curtain=.6).get(kind, 1.5))
-        slant = (5.5, 1., 7.) if kind == "curtain" else (1.6, 3., 6.5)      # it is longer towards the temples
+        slant = (5.5, 1., 7.) if kind == "curtain" else (3.4, 3.8, 7.5)      # it is longer towards the temples
         at = lambda p: level-slant[0]*ramp(*slant[1:], np.abs(p[..., 0]))
-        fringe = Cut(length=max(length, 16), level=at, blunt=.96 if kind == "blunt" else .8, wave=min(cut.wave, .35), pitch=max(cut.pitch, 7), volume=.7, clump=.5, loose=.7,
+        fringe = Cut(length=14.5 if kind == "curtain" else 16, level=at, blunt=dict(blunt=.96, curtain=.45).get(kind, .8), wave=min(cut.wave, .35), pitch=max(cut.pitch, 7), volume=.7, clump=.5, loose=.7,
                      wet=wet, part=0, sweep=0, face=.6*(kind == "curtain"), down=.35 if kind == "curtain" else 1), some
         free &= ~some
     held, ropes, bare = ties(h, length), [], np.zeros(len(r), bool)
@@ -113,8 +115,8 @@ def plan(h, head, r, edge, inner, seed):
     if loose > 1.25:                                             # some of it has come out at the temples and the nape
         a = np.degrees(np.arctan2(np.abs(q[:, 0]), -q[:, 1]))
         wisp = np.sin(a*.9+seed+2*np.sign(q[:, 0]))*np.sin(2.1*q[:, 2]+seed)
-        free &= ~((edge < 1.5) & (((a > 50) & (a < 78)) | (a > 125)) & (wisp > 1.3-.42*min(loose, 2.6)))
-    spots = [i for i, one in enumerate(held) if "over" not in one and "patches" not in one]
+        free &= ~((edge < 2.4) & (((a > 48) & (a < 78)) | (a > 125)) & (wisp > 1.25-.38*min(loose, 2.6)))
+    spots = [i for i, one in enumerate(held) if "over" not in one and ("patches" not in one or "at" in one)]
     where = {i: pointed(PLACES[held[i].get("at", "middle")] if isinstance(held[i].get("at", "middle"), str) else held[i]["at"], head) for i in spots}
     for i, one in enumerate(held):
         some = free & taken(one.get("take"), q, edge)
@@ -131,3 +133,15 @@ def plan(h, head, r, edge, inner, seed):
     if fringe: cut.face = min(cut.face, .4)
     if held and not any("patches" in one for one in held): cut.face = min(cut.face, .35) if loose > 1.25 else cut.face
     return cut, ropes, fringe, bare
+
+
+def holds(h, head, edge):
+    """The places that hold hair: where each is, as points, how far round it hair is held, and whether all of it is."""
+    out = []
+    for one in ties(h, h.get("length", 8)):
+        if isinstance(one.get("over"), str):
+            for line in lanes(one["over"], one.get("count", 9), head, edge)[0]: out.append((line, 3., True) if one.get("end") == "stop" else (line[-1:], 3.5, False))
+        elif "patches" not in one or "at" in one:
+            at = one.get("at", "middle")
+            out.append((pointed(PLACES[at] if isinstance(at, str) else at, head)[None], 1.8*(one.get("size") or 4) if one.get("end") == "wind" else 3.5, one.get("end") == "wind"))
+    return out
