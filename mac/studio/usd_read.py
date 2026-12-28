@@ -1330,6 +1330,11 @@ class Build:
         """The node of a prim, made with all above it when something needs it."""
         if prim.path == "/": return self.top
         if prim.path in self.nodes: return self.nodes[prim.path]
+        up = prim.up
+        if (prim.type == "Camera" or prim.type in LAMPS and not prim.type.startswith("Dome")) and up.type == "Xform" and len(self.standing(up)) == 1 and not prim.kids and not prim.has("xformOpOrder"):
+            k = self.nodes[prim.path] = self.node(up)                    # a lens or a lamp alone and unmoved is that of the one holding it
+            self.showing(prim, k)
+            return k
         times, M, reset = self.local(prim)
         if prim.type in ("", "Scope"): times, M, reset = np.array([self.t0]), four(), False       # only a thing of a kind stands somewhere
         up = self.top if reset else self.node(prim.up)
@@ -1338,7 +1343,15 @@ class Build:
         self.nodes[prim.path] = k
         self.key(k, "move", times, move); self.key(k, "turn", times, q); self.key(k, "size", times, size)
         self.showing(prim, k)
+        if said := self.said(prim): self.stage.nodes[k].more = said
         return k
+
+    def said(self, prim):
+        """What a prim keeps as properties of its own."""
+        out = {}
+        for name in prim.props():
+            if name.startswith("userProperties:") and next((s.props[name].type for s, *_ in prim.opinions if name in s.props), "") == "string" and isinstance(v := prim.get(name), str): out[name[15:]] = str(v)
+        return out
 
     def showing(self, prim, node):
         """What hides and shows over time does so by shrinking to nothing."""
@@ -1393,6 +1406,7 @@ class Build:
         if prim.path != "/":
             ctx = self.inherited(prim, ctx)
             if prim.meta("clips"): self.note("Animation kept in other files as value clips stays out.")
+            if prim.type == "Xform" and self.said(prim): self.node(prim)
             self.thing(prim, ctx)
             if prim.type == "PointInstancer": return
         for kid in self.standing(prim):
@@ -1470,8 +1484,8 @@ class Build:
         lamp = dict(kind="point", color=None, power=0., radius=0.)
         if kind == "DistantLight":
             angle = float(self.light(prim, "angle", .53))
-            if self.blender: angle, factor = angle*2, 4.
-            else: factor = 1. if normalize or angle <= 0 else math.pi*math.sin(math.radians(min(angle, 180))/2)**2
+            if self.blender: angle *= 2
+            factor = 4. if normalize or angle <= 0 else math.pi*math.sin(math.radians(min(angle, 180))/2)**2
             lamp.update(kind="sun", radius=angle/2); power = power*factor
         else:
             if kind in ("SphereLight", "CylinderLight"):
@@ -1491,7 +1505,7 @@ class Build:
                 if self.light(prim, "texture:file", None): self.note("The picture on a flat light is left out.")
             if not self.blender: power = power*self.unit**2             # it shines in the units of its file
             cone = self.light(prim, "shaping:cone:angle", None)
-            if cone is not None and float(cone) < 90: lamp.update(kind="spot", spread=2*float(cone))
+            if cone is not None and float(cone) <= 90: lamp.update(kind="spot", spread=2*float(cone))
             if self.light(prim, "shaping:ies:file", None): self.note("The measured beam of a light is left out.")
         lamp["power"], lamp["color"] = float(power[0]), tuple(float(v) for v in color[0])
         k = self.aimed(prim); self.stage.nodes[k].lamp = lamp
