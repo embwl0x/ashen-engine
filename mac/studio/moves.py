@@ -11,6 +11,8 @@ from .sculpt import rotate
 from .steps import AMBLE, RUN, TROT, UP, WALK, Leg, Path, between, ease, flat, spin
 
 I = np.eye(3)
+# What can keep time: how many beats one round of a move takes, how many seconds that is by itself and when in it the first beat falls.
+TIMES = {"dance": (2, 1., .25), "sway": (4, 2*np.pi/2.2, np.pi/4.4), "nod": (2, 2*np.pi/5.2, np.pi/5.2), "hop": (2, .95, .72*.95), "cheer": (2, 2*np.pi/7.5, np.pi/7.5)}
 
 
 def part(R, w):
@@ -44,6 +46,16 @@ def steered(do, pose):
     if not any(q.get("heading") for q in own): return do, None
     own = own[max(sum(q["at"] <= 0 for q in own)-1, 0):]; way = [q.get("heading", 0) for q in own]
     return do+[{"move": "turn", "from": min(a["at"]+a.get("hold", 0), b["at"]-.001), "to": b["at"], "by": k-h} for a, b, h, k in zip(own, own[1:], way, way[1:]) if k != h], way[0]
+
+
+def timed(item, t):
+    """The second of its own a move is at, when it keeps time with music. None when it goes at its own pace."""
+    name, bpm = item["move"], item.get("bpm")
+    if bpm is None:
+        if "beat" in item: raise ValueError(f"beat needs bpm, the beats a minute {name} keeps time with")
+        return None
+    if name not in TIMES: raise ValueError(f"{name} cannot keep time. bpm goes with "+", ".join(TIMES))
+    beats, long, first = TIMES[name]; return first+(t-item.get("beat", max(0, item.get("from", 0))))*bpm/60/beats*long
 
 
 def add(turn, name, R): turn[name] = turn[name] @ R if name in turn else R
@@ -154,7 +166,7 @@ class Mover:
         rng = lambda n, k: np.random.default_rng([n+1000, 7, k]).uniform(-1, 1, 2); n = int(np.floor(t/1.7)); k = float(ease(.42, .47, t/1.7-n)); g = (rng(n, 2)*(1-k)+rng(n+1, 2)*k)*[5., 2.2]*much
         for e in self.eyes: add(turn, e, spin(UP*g[0]) @ spin(self.side*g[1]))
         n = int(np.floor(t/2.9)); shut = max(float(ease(0, .07, u)*(1-ease(.10, .24, u))) for u in (t-(k+.5+.38*rng(k, 3)[0])*2.9 for k in (n-1, n, n+1)))
-        for e in self.lids: add(turn, e, spin(-self.side*46*shut*min(1, much)))
+        for e in self.lids: add(turn, e, spin(-self.side*self.limb(e).shut*shut*min(1, much)))
         a, b = np.sin(.53*t+.6), np.sin(.31*t+2.); return np.array([.010*a, .004*b, (-.0003 if self.stance.get("straight") else -.0015)*(1+a)])*much
 
     # ---- all of it together -------------------------------------------------------------------------
@@ -195,9 +207,10 @@ class Mover:
             name = item.get("move"); a, b = item.get("from", -1e9), item.get("to", 1e9)
             if name not in self.able: raise ValueError(f"This figure cannot {name!r}. It can "+", ".join(self.able))
             if b <= a: raise ValueError(f"{name} ends at {b} but starts at {a}. Put `to` after `from`")
+            own = timed(item, t)
             if name == "turn": faces.append((a, b, item.get("by")))
             elif name in ("walk", "run"): walks.append((a, b, float(name == "run")))
-            elif name != "idle": asked.append((name, a, b))
+            elif name != "idle": asked.append((name, a, b, own))
         key = json.dumps([walks, faces]), heading; path = self.paths.get(key) or self.paths.setdefault(key, Path(self, walks, faces, heading)); face = float(path.face(t)); go = 0.
         if self.walkers: path.lay(t); go, = path.read(t, path.go)
         for k, v in self.stance.get("turns", {}).items(): turn[k] = v if np.ndim(v) == 2 else rotate(*v).astype(float)
@@ -206,10 +219,10 @@ class Mover:
             for k, m in self.f.alive(t, life).items(): add(turn, k, m)
             shift = shift+self.awake(turn, t, life)*(1-go)
         if self.walkers: move, h = self.tread(turn, path, t); shift, hips = shift+move, hips @ h
-        for name, a, b in asked:
+        for name, a, b, own in asked:
             fade = min(.35, (b-a)/3); w = float(ease(a, a+fade, t)*(1-ease(b-fade, b, t)))
             if w == 0: continue
-            q, move, h, up = self.step(name, t if a < -1e8 else np.clip(t, a, b)-a, w); shift, hips, high = shift+move, hips @ h, max(high, up); busy = {n for n in self.arms if n in q and name not in ("hop", "bow")}; busy |= {q for n in busy for q in self.fingers[n]}
+            q, move, h, up = self.step(name, own if own is not None else t if a < -1e8 else np.clip(t, a, b)-a, w); shift, hips, high = shift+move, hips @ h, max(high, up); busy = {n for n in self.arms if n in q and name not in ("hop", "bow")}; busy |= {q for n in busy for q in self.fingers[n]}
             for k in [k for k in turn if k.split(".")[0] in busy]: turn[k] = part(turn[k], 1-w)      # an arm that is given something to do leaves what it was doing
             for k, m in q.items(): add(turn, k, m)
         put = put or {}; mine = put.get(self.trunk, {}); self.went = np.zeros(3); known = {self.trunk, *self.arms, *self.legs}

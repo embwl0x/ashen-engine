@@ -267,6 +267,7 @@ PERSON = record({
     "tailored": {"type":"boolean","description":"Sloped shoulders, a low collar and a shaped neck."},
     **{k:MATERIAL["color"] for k in ("skin","hair","eyes","trousers","shoes")},
     **PERFORMANCE})
+EXPRESSION = record({"speech":{**PERSON["properties"]["speech"], "maxItems":1024}, **{k:PERFORMANCE[k] for k in ("mouth","smile","smirk","gaze","brow","brow_left","brow_right","blink")}})
 PERSON_DEFAULTS = dict(motion="idle", tempo=1, phase=0, in_place=False, height=1.75, build=1, shoulders=1, hips=1,
                        muscle=.35, waist=1, leg_length=1, stride=1, cut="swept", tailored=False, smile=.16,
                        skin="#b97452", hair="#34201b", eyes="#57827a", trousers="#263046", shoes="#382827")
@@ -275,7 +276,8 @@ for field, spec in PERSON["properties"].items():
         PERSON["properties"][field] = dict(spec, default=PERSON_DEFAULTS.get(field, 0))
 SHAPES = ("land", "plant", "sphere", "ring", "box", "cylinder", "terrain", "city", "building", "car", "sparks", "person", "measured", "crowd", "mug", "carrier", "bottle", "figure", "sculpture", "model", "place", "text", "picture", *dynamics.SHAPES)
 MOVES = ("idle", "walk", "run", "turn", "wave", "cheer", "point", "bow", "look", "nod", "hop", "dance", "sway", "flap", "fly")
-MOVE = {"description":"Choose a move or give its name with from and to.", "anyOf":[choice(*MOVES), record({"move":choice(*MOVES), "from":number(0,60), "to":number(0,60), "by":{**number(-1080,1080),"description":"For turn: degrees, counterclockwise from above."}}, "move")]}
+MOVE = {"description":"Choose a move or give its name with from and to.", "anyOf":[choice(*MOVES), record({"move":choice(*MOVES), "from":number(0,60), "to":number(0,60), "by":{**number(-1080,1080),"description":"For turn: degrees, counterclockwise from above."},
+    "bpm":{**number(20,300),"description":"For dance, sway, nod, hop and cheer: beats a minute of the music it keeps time with."}, "beat":{**number(-3600,3600),"description":"With bpm: a second at which one of the beats falls. Default from."}}, "move")]}
 WAY = array(number(-1,1),3,3)
 PUT = record({"at":{**array(number(-1000,1000),3,3),"description":"Where the hand (the root of its fingers) or the foot (the floor under its ankle) goes, in centimetres."},
               "fingers":{**WAY,"description":"The way the hand points."}, "palm":{**WAY,"description":"The way the palm faces."}, "elbow":{**WAY,"description":"The way the elbow goes."},
@@ -1103,6 +1105,7 @@ OBJECT = {"land":LAND,**TRANSFORM, **PLANT, "ground":GROUND, "cover":COVER, "mat
           "pose": {"anyOf":[POSE, array(record({"at":number(0,3600), "hold":{**number(0,3600),"description":"Seconds it stays before it goes on."}, "pose":POSE, "heading":{**number(-1080,1080),"description":"Degrees it has turned by then, counterclockwise from above. Its feet step round."}}, "at", "pose"), 1, 40)],
                    "description":"How a figure or sculpture holds itself, on top of what it does. A joint takes XYZ degrees: arm for its first joint, arm.1 for the next, arm.* to bend it evenly. An arm, a leg or the body can be put somewhere instead: left_arm {\"at\": [30, -30, 120], \"palm\": [0, 0, 1]} brings that hand there, in centimetres as the figure stands: x to the right in front view, y away, z up. A list goes from pose to pose, each reached `at` its second."},
           "life": {**UNIT, "description":"How much a figure or sculpture with bones breathes, blinks and shifts while it stands. 0 holds it still."},
+          "face": {**EXPRESSION, "description":"What the face of a sculpture with a mouth part does, by the names it has for a person: speech, mouth, smile, smirk, gaze, brow, brow_left, brow_right and blink. All but speech can be animated, as in objects.ID.face.smile."},
           "lit": {"type":"boolean", "description":"Light a figure with the scene instead of showing the picture's own light."},
           **ATTACH, "style": STYLE, "color": MATERIAL["color"], "kind": either("Give a plant or car name or a row. Try describe plant oak or describe car sports.",choice(*KINDS,*MOTORS),GROW,VEHICLE["anyOf"][1]),
           **LETTERING, **PANEL, **{k:v for k,v in CITY.items() if k not in ("size","height")},
@@ -1116,7 +1119,7 @@ OBJECT = {"land":LAND,**TRANSFORM, **PLANT, "ground":GROUND, "cover":COVER, "mat
           "person": PERSON, "sites": SITES, **dynamics.FIELDS(array,number,record,ID)}
 SCATTERED = ("crowd","sparks","city","reeds","dust","smoke","spray")
 USED_BY = {"land":("land",),**dict.fromkeys(ATTACH, ("building",)),**dict.fromkeys(PLANT, ("plant",)), "tube": ("ring",), "count": SCATTERED, "seed": ("land","plant","terrain","person","building",*SCATTERED),
-           "physique":("measured",),"goal":("measured",),"person": ("person",), "sculpture": ("sculpture",), "figure": ("figure",), "lit": ("figure",),
+           "physique":("measured",),"goal":("measured",),"person": ("person",), "sculpture": ("sculpture",), "face": ("sculpture",), "figure": ("figure",), "lit": ("figure",),
            "model": ("model",), "clip": ("model",), "shapes": ("model",), "pose": ("figure","sculpture","model"),
            "do": ("figure","sculpture","crowd"), "life": ("figure","sculpture","place"), "depth": ("text","picture","building"),
            **dict.fromkeys(("place","only","without","blinks"), ("place",)),
@@ -1168,7 +1171,7 @@ ANIMATED = {"world":WORLD,"camera": {k:v for k,v in CAMERA.items() if k != "fly"
             "lamps": {k: v for k, v in LAMP.items() if k not in ("color","show")}}
 ANIMATED["light"].update(clouds=UNIT,exposure=number(-6,6))
 # What moves only on an object of one kind, by its words after the object's name. NAME is one of the object's own.
-OWN = {"person":{"person."+k:v for k,v in PERFORMANCE.items()},"model":{"shapes.NAME":number(-2,2)},
+OWN = {"person":{"person."+k:v for k,v in PERFORMANCE.items()},"model":{"shapes.NAME":number(-2,2)},"sculpture":{"face."+k:PERFORMANCE[k] for k in EXPRESSION["properties"] if k!="speech"},
        "plant":{k:OBJECT[k] for k in ("age","glow","season")},"picture":{"glow":PANEL["glow"]},"town":{"town.years":CM}}
 
 
@@ -1293,6 +1296,7 @@ def check(data, where=None, apart=()):
         path = paths.get(name, "$.objects." + name)
         opts = item.get("person",{})
         check_performance(opts,data["duration"],path+".person")
+        check_performance(item.get("face",{}),data["duration"],path+".face")
         if "ground" in opts and (opts["ground"] in laid or data["objects"].get(opts["ground"],{}).get("shape") not in ("terrain","land")):
             raise Problem(path+".person.ground","Choose the ID of a terrain or land object")
         check_grasps(item.get("person",{}).get("grasp",[]),props,data["duration"],path+".person")

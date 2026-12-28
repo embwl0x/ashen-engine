@@ -22,6 +22,7 @@ from .moves import Mover, steered
 from .sculpt import rotate
 from .threads import batches, together
 
+FACE = ("eye", "lid", "face", "brow")              # bones a face has, that no body shares
 SPAN = 6                                         # samples between two joints
 BIND = np.dtype([("weight", "u2", 4), ("bone", "u1", 4), ("middle", "f4", 3), ("loose", "f4"), ("fall", "f2"), ("own", "u2")])      # CoreBind in Core.metal
 MARK = 7777.                                     # what tells the GPU that the last of the bones is no bone, coreLean in Core.metal
@@ -32,7 +33,7 @@ class Limb:
     """One line of circles in the world: x to the right, -y towards the viewer, z up."""
 
     def __init__(self, name, part, points, radii):
-        self.name, self.on, self.flat, self.kind = name, part.get("on"), float(part.get("flat", 1)), part.get("as"); self.of = part.get("of")
+        self.name, self.on, self.flat, self.kind = name, part.get("on"), float(part.get("flat", 1)), part.get("as"); self.of = part.get("of"); self.shut = part.get("shut", 46)      # how far a lid has to turn to close
         self.joints, self.radii = points, radii
         s = np.r_[0, np.cumsum(np.maximum(np.linalg.norm(np.diff(points, axis=0), axis=1), 1e-6))] if len(points) > 1 else np.zeros(1)
         if len(points) > 1:
@@ -97,6 +98,17 @@ class Skeleton:
             raise ValueError(f"No joint called {', '.join(map(repr, left))}. Joints: "+", ".join(f"{l.name}"+(f", {l.name}.1 to .{len(l.joints)-2}" if len(l.joints) > 2 else "") for l in self.limbs))
         return R, T
 
+    def faced(self, R, T, turns):
+        """The same bones with those of the face turned and shifted anew, on whatever the head does."""
+        R, T = R.copy(), T.copy()
+        for i in self.order:
+            l = self.limbs[i]
+            if l.kind not in FACE: continue
+            b, k = self.start[self.up[i]]+self.grown[i], self.start[i]
+            if l.name in turns: q, j = turns[l.name], l.joints[0]; R[k], T[k] = R[b] @ q[:, :3], T[b]+R[b] @ (j-q[:, :3] @ j+(q[:, 3] if q.shape[1] > 3 else 0))
+            elif self.limbs[self.up[i]].kind in FACE: R[k], T[k] = R[b], T[b]
+        return R, T
+
     @property
     def grown(self):
         if not hasattr(self, "_grown"): self._grown = [self.held(i) if self.up[i] >= 0 else 0 for i in range(len(self.limbs))]
@@ -106,7 +118,7 @@ class Skeleton:
         """Breath and the small drift of a body that is awake. Limbs that carry it stay put."""
         out = {}
         for i, l in enumerate(self.limbs):
-            if l.on and l.joints[-1][2] < .12*self.height or l.kind in ("finger", "eye", "lid"): continue
+            if l.on and l.joints[-1][2] < .12*self.height or l.kind in ("finger", *FACE): continue
             rng = np.random.default_rng(int(sha256(l.name.encode()).hexdigest()[:8], 16)); a, b = rng.uniform(0, 6.28, 2); size = (.5 if not l.on else 1.6)*much
             out[l.name+".*"] = rotate(*size*np.array([np.sin(1.9*t+a), .5*np.sin(1.1*t+b), .8*np.sin(.8*t+a+b)])).astype(float)
         return out
@@ -164,7 +176,7 @@ class Skeleton:
             for i, l in enumerate(self.limbs):
                 j, r = (l.joints, l.radii) if len(l.joints) > 1 else (np.repeat(l.joints, 2, 0), np.repeat(l.radii, 2)); a = self.start[i]
                 for e in (0, 1): out[a:a+len(j)-1, e] = np.c_[j[e:len(j)-1+e], r[e:len(j)-1+e]]
-                if l.kind not in ("finger", "eye", "lid", "wing"): flat[a:a+len(j)-1] = 1/l.flat
+                if l.kind not in ("finger", "wing", *FACE): flat[a:a+len(j)-1] = 1/l.flat
             self._round, self.flat = out, flat
         return self._round
 
@@ -238,7 +250,7 @@ class Binding:
     too thin for the grid share out what their parent has there on a finer one."""
 
     def __init__(self, skeleton, solid, lo, hi, cells=190, limbs=None, sheet=False):
-        self.s = skeleton; use = [i for i, l in enumerate(skeleton.limbs) if l.kind not in ("eye", "lid") and (limbs is None or i in limbs)]; self.sheet = [i for i in use if skeleton.limbs[i].kind != "body" or not skeleton.limbs[i].on] if sheet else []; self.wings = [i for i in use if skeleton.limbs[i].kind == "wing"]; size = float(np.max(hi-lo)); h = size/cells; thick = np.array([np.median(l.wide) for l in skeleton.limbs]); self.levels = []
+        self.s = skeleton; use = [i for i, l in enumerate(skeleton.limbs) if l.kind not in FACE and (limbs is None or i in limbs)]; self.sheet = [i for i in use if skeleton.limbs[i].kind != "body" or not skeleton.limbs[i].on] if sheet else []; self.wings = [i for i in use if skeleton.limbs[i].kind == "wing"]; size = float(np.max(hi-lo)); h = size/cells; thick = np.array([np.median(l.wide) for l in skeleton.limbs]); self.levels = []
         thin = {i for i in use if skeleton.limbs[i].on and skeleton.limbs[i].kind != "wing" and thick[i] < 1.7*h}; big = [i for i in use if i not in thin]
         pad = 4*h; self.levels.append(self.level(big, solid, lo-pad, hi+pad, h)); groups = {}
         for i in sorted(thin, key=skeleton.depth):

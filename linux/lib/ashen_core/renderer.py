@@ -74,6 +74,8 @@ PALETTE_ROWS, PALETTE_AT = 340, 3
 
 
 GLASS_UNITS = dict(nearTiles=25, wideTiles=26)
+EYE_UNITS = dict(eyeMap=30, eyeFill=31)          # what stands before a face, for its eyes to mirror
+EYE_VIEW, EYE_SIDE = 130, 384                       # degrees across it, and dots
 
 
 def sections(source, kind=()):
@@ -629,7 +631,7 @@ class Renderer:
 
     def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None,
                  lighting="raster", gi_samples=8, scale="native", hdr=False, exposure=0,
-                 subframes=1, aperture=None, focus=None, bloom=None, detail=0):
+                 subframes=1, aperture=None, focus=None, bloom=None, detail=0, lifelike=False):
         if not all(isinstance(n, int) and 0 < n <= 16384 for n in (width, height, shadow_size)):
             raise ValueError("Dimensions and shadow size must be integers from 1 to 16384")
         if not isinstance(samples, int) or samples not in (1, 2, 4):
@@ -648,7 +650,10 @@ class Renderer:
             raise ValueError("Lens focus requires a positive aperture and multiple subframes")
         if not 0 <= detail <= 1 or (bloom is not None and not 0 <= bloom <= 1):
             raise ValueError("Bloom and detail must be in [0,1]")
+        if type(lifelike) != bool:
+            raise ValueError("lifelike is True or False")
         self._size = (width, height)
+        self._lifelike = lifelike
         self._screen = {"raster": 0, "reflections": 1, "gi": 2}[lighting]
         # Screen-space passes read one depth and normal per pixel. The subframe
         # jitter does the antialiasing there, as on Metal with ray tracing.
@@ -685,6 +690,8 @@ class Renderer:
             source = stock
         self.shader_sha256 = sha256(source.encode() if isinstance(source, str) else source).hexdigest()
         defines = dict(ASHEN_LINEAR=self._linear, ASHEN_FILM=self._film, ASHEN_SCREEN=bool(self._screen))
+        if lifelike:
+            defines["ASHEN_LIFELIKE"] = True
         programs = dict(PROGRAMS)
         if self._screen:
             programs.update(SCREEN)
@@ -820,6 +827,8 @@ class Renderer:
                             shadow_size=shadow_size,
                             **{k: info[k] for k in ("GL_VENDOR", "GL_RENDERER", "GL_VERSION",
                                                     "GL_MAX_TEXTURE_SIZE", "GL_MAX_SAMPLES")})
+        if lifelike:
+            self._device.update(lifelike=True)
         if self._linear:
             self._device.update(lighting=lighting, lighting_method="screen space" if self._screen else "raster",
                                 diffuse_rays=self._rays, exposure=exposure, scene_format="RGBA16Float",
@@ -1015,7 +1024,7 @@ class Renderer:
                 program["PaintRows"].binding = PALETTE_AT
             _set(program,"skyRows",29)
             _set(program,"skyMap",15)
-            for uniform, unit_ in GLASS_UNITS.items():
+            for uniform, unit_ in (GLASS_UNITS | EYE_UNITS).items():
                 _set(program, uniform, unit_)
             if vertex != "screen.vert" or name.startswith("air"):
                 for uniform, unit_ in UNITS.items():
@@ -1095,7 +1104,7 @@ class Renderer:
                 # A later pose can request lower levels. ModernGL changes
                 # the filter when generating them, so restore the first slot.
                 original = picture.texture.filter
-                picture.texture.build_mipmaps()
+                self._smaller(picture.texture, base[1])
                 picture.texture.filter = original
                 picture.mipmaps = True
         bindings = {None: None}
@@ -1148,6 +1157,24 @@ class Renderer:
             depth = self._keep(self.ctx.depth_renderbuffer(size))
             self._mirror = texture, self._keep(self.ctx.framebuffer([texture], depth))
         return self._mirror
+
+    def _eye_target(self):
+        """The scene as a face sees it. The screen-space modes keep the light from all around in a second picture."""
+        if not hasattr(self, "_eye"):
+            pictures = [self._keep(self.ctx.texture((EYE_SIDE, EYE_SIDE), 4, dtype="f2")) for _ in EYE_UNITS]
+            for picture in pictures:
+                picture.repeat_x = picture.repeat_y = False
+                picture.build_mipmaps()
+                picture.filter = gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR
+            depth = self._keep(self.ctx.depth_renderbuffer((EYE_SIDE, EYE_SIDE)))
+            self._eye = pictures, self._keep(self.ctx.framebuffer(pictures[:1+bool(self._screen)], depth))
+        return self._eye
+
+    def _eye_uniforms(self, before):
+        for program in filter(None, map(self.programs.get, ("surface life 2", "surface life 2 day"))):
+            _set(program, "eyeSees", before is not None)
+            if before is not None:
+                _set(program, "eyeView", tuple(before[:4].ravel()))
 
     def _scratch_color(self):
         # Metal and glass need the opaque picture only until the second
@@ -1298,8 +1325,13 @@ class Renderer:
         from .deform import Spread, fitted, pose_scene
         if any(hasattr(item.mesh, "seen") for item in moving):
             scene = fitted(scene)
+        if self._lifelike:
+            from .openness import lidded, opened
+            opened(scene)
         if any(hasattr(item.mesh, "rest") for item in moving):
             scene = pose_scene(scene)
+        if self._lifelike:
+            scene = lidded(scene)
         moving = scene.objects
         items = [(item, getattr(item, "count", 1)) for item in moving]
         streets = bool(fixed) or any(getattr(item.mesh, "alive", 0) == 20 for item in moving)
@@ -1310,7 +1342,7 @@ class Renderer:
         nat = len(getattr(scene,"atmosphere",())) > 11 and float(scene.atmosphere[10,2]) > 0
         combed = any(alive(o.mesh) == 3 and (o.mesh.surface[:,5] < -11.42).any() for o in moving)     # hair with streaks of its own
         local, data = self._local or streets or plants or matter or combed, self._data or streets or matter or plants or nat
-        strands, fill = [], Spread(scene, self._kept)
+        strands, fill = [], Spread(scene, self._kept, self._lifelike)
         vertices = flatten(scene, False, local, optics=True, data=data, matter=matter, strands=strands, fill=fill)[0]
         batches = []
         for item, mesh, offset in fixed:
@@ -1443,12 +1475,15 @@ class Renderer:
         geometry.errors = _position_errors(items[:len(moving)], each, vertices)
         geometry.batches = batches
         geometry.corrected = geometry.errors is not None or any(b.corrected for b in batches)
-        geometry.life = {}
+        geometry.life, geometry.eyes = {}, []
         # The older core.glsl of a shot lights the hair of people in its own way, but no sculpture.
         if any(alive(item.mesh) for item, _ in items) and ("living" in self._parts or any(hasattr(item.mesh, "seen") or hasattr(item.mesh, "own") for item in moving)):
             kinds = np.repeat([alive(item.mesh) if paint is None else 0 for (item, _), paint in zip(items, paints)], counts)
             geometry.life = {f"{kind}{day}": kinds == kind for kind in np.unique(kinds[kinds > 0]).tolist()}
         geometry.still = fill.still
+        if self._lifelike:
+            geometry.eyes = [(a+b)/2 for item in moving if alive(item.mesh) == 2 and not hasattr(item, "records")
+                             for a, b in [(p.min(0), p.max(0)) for p in [item.mesh.positions @ np.asarray(item.transform).T + item.position]]]
         self._geometry_key, self._packed = key, geometry if stamp is not None else None
         geometry.glass_levels, geometry.picture_levels = glass_levels, picture_levels
         return geometry
@@ -1596,6 +1631,12 @@ class Renderer:
             return values
 
         main = view(vp, eye, int(reflection))
+        before = None
+        if geometry.eyes and not i:
+            # The nearest face looks back over the camera. Its own nose and lashes are too close to be in the way.
+            face = min(geometry.eyes, key=lambda p: np.linalg.norm(p-eye))
+            if np.linalg.norm(eye-face) > .01:
+                before = view(Camera(tuple(face), tuple(eye), EYE_VIEW, .15, 250).matrix(1), face, 0)
         reflected = None
         if reflection:
             plane = shown
@@ -1610,7 +1651,7 @@ class Renderer:
         if self._screen and self._builtin_sky and not len(sky) and not getattr(scene, "clouds", 0):
             sky_key = (tuple(direction), tuple(horizon), tuple(zenith), getattr(scene, "stars", 0),
                        tuple(color), scene.sun.power, total, main[-1,0])
-        return self._draw(geometry, main, reflected, i, total, sky_key)
+        return self._draw(geometry, main, reflected, i, total, sky_key, before)
 
     def _load(self, geometry):
         """Put a pose on the GPU, once for all subframes that share it."""
@@ -1735,6 +1776,35 @@ class Renderer:
                 if isinstance(texture, gl.Sampler):
                     self._bound_samplers.append((unit, texture))
 
+    def _smaller(self, texture, srgb):
+        """Fill the smaller copies of a picture. NVIDIA's own sRGB copies lose dark tones a little more at every
+        level, so 6 of 255 ends as 0. Those are drawn here instead, and all others are left to the driver."""
+        texture.build_mipmaps()
+        w, h = texture.size[:2]
+        if not srgb or max(w, h) < 2:
+            return
+        if "smaller" not in self.programs:
+            program = self._program("smaller", "screen.vert", "smaller.frag")
+            program["coreImage"].value = 3
+            self.vaos["smaller"] = self._keep(self.ctx.vertex_array(program, []))
+        with ExitStack() as made:
+            half = max(1, w//2), max(1, h//2)
+            scratch = self.ctx.renderbuffer(half, 4)
+            made.callback(scratch.release)
+            target = self.ctx.framebuffer([scratch])
+            made.callback(target.release)
+            pixels = self.ctx.buffer(bytes(half[0]*half[1]*4))
+            made.callback(pixels.release)
+            with self.ctx.scope(target, gl.NOTHING):
+                texture.use(3)
+                for level in range(1, max(w, h).bit_length()):
+                    w, h = max(1, w//2), max(1, h//2)
+                    target.viewport = 0, 0, w, h
+                    self.programs["smaller"]["level"].value = level-1
+                    self.vaos["smaller"].render(vertices=3)
+                    target.read_into(pixels, viewport=(0, 0, w, h), components=4)
+                    texture.write(pixels, level=level)
+
     def _picture(self, rgba, srgb, sampler):
         # Base and glow store display colors. Finish and normal maps store linear data.
         if isinstance(rgba, tuple):
@@ -1744,6 +1814,10 @@ class Renderer:
                                        internal_format=0x8C43 if srgb else 0x8058)
         try:
             self._sampling(texture, sampler)
+            if texture.filter[0] not in (gl.NEAREST, gl.LINEAR):
+                original = texture.filter
+                self._smaller(texture, srgb)
+                texture.filter = original
             return texture
         except BaseException:
             texture.release()
@@ -1757,8 +1831,6 @@ class Renderer:
             minimum = 0
         if maximum not in (gl.NEAREST, gl.LINEAR):
             maximum = 0
-        if isinstance(texture, (gl.Texture, gl.TextureArray)) and minimum not in (gl.NEAREST, gl.LINEAR):
-            texture.build_mipmaps()
         if GL_CLAMP_TO_EDGE in wraps:
             texture.repeat_x, texture.repeat_y = (mode != GL_CLAMP_TO_EDGE for mode in wraps)
         if GL_MIRRORED_REPEAT in wraps:
@@ -2122,7 +2194,7 @@ class Renderer:
         self._lamplit = key, shade, shades
         return lamps, shade, shades, look
 
-    def _draw(self, geometry, main, reflected, i, total, sky_key):
+    def _draw(self, geometry, main, reflected, i, total, sky_key, before=None):
         ctx, programs = self.ctx, self.programs
         # With no surfaces, composition returns the sky unchanged. Draw it
         # straight into color, clearing depth for any subsequent air pass.
@@ -2240,6 +2312,18 @@ class Renderer:
             for k in variants:
                 _set(programs[k], "shining", 0)
 
+        if geometry.eyes:
+            pictures, target = self._eye_target()
+            if before is not None:
+                # No eye may look at this picture while it is drawn.
+                self._eye_uniforms(None)
+                draw_view(target, (EYE_SIDE, EYE_SIDE), before, self.dummy, behind & ~light & ~smoky)
+                for picture in pictures:
+                    picture.build_mipmaps()
+                self._before = before
+            for picture, unit in zip(pictures, EYE_UNITS.values()):
+                picture.use(unit)
+            self._eye_uniforms(self._before if hasattr(self, "_before") else None)
         # Trace a missed reflection into one panorama. Drawing every orbit inside every
         # glass ray exceeds the shader budget of some OpenGL drivers.
         panorama = self._screen or main[-1,0]>0
