@@ -1682,6 +1682,14 @@ def brink(p, view, q, cell=.25, step=1.5, below=False):
     far, at = distance_transform_edt(~edge, return_indices=True); x, y = np.clip(on(q)-first, 0, [wide-1, tall-1]).T; on_it = q @ view.eye > front[at[0][y, x], at[1][y, x]]-1.2; return np.where(on_it != below, far[y, x]*cell, 99.)
 
 
+def one_line(p, what, cell=.3):
+    """Two things that lie beside each other meet in one line. A small piece of either that lies all by itself in the other is a mistake, and is of the other."""
+    at = np.floor((p-p.min(0))/cell).astype(int)+1; at = tuple(at.T); many = tuple(k.max()+2 for k in at); what = what.copy()
+    for side in (True, False):
+        m = np.zeros(many, bool); m[tuple(k[what == side] for k in at)] = True; name = label(m, np.ones((3, 3, 3)))[0][at]; name[what != side] = 0; size = np.bincount(name); size[0] = 0; what[(name > 0) & (size[name] < .2*size.max())] = not side
+    return what
+
+
 def wound(p, n, on, put, stands, order, pictures, views, tell=lambda *a: None, own=66., far=112.):
     """A bun has one place where its hair winds together, and every picture shows it on the side it sees. So the one that looks straight at a bun has all of it, up to where it meets the head: what shows there within `own` degrees of its middle is spread evenly over as much as `far`. Hair runs outward from that place, so it only grows longer. Where it touches another bun it goes on into the crease. Says which picture winds each and how much of every spot is the bun's, and `put` has where that is in it then."""
     out = []; good = [j for j, k in enumerate(order) if pictures[k].close and pictures[k].over is None and pictures[k].tip <= 0]
@@ -1990,7 +1998,7 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
             of = lambda m: np.median(hue(sum(put[j][1][m, None]*every[j][m] for j in by)), 0) if len(m) > 200 else None; hair_, cloth_ = (of(np.flatnonzero((piece == 0) & ~inner & m)) for m in (p[:, 2] > found["face"][:, 2].max()+5, (p[:, 2] < chin-7) & (p[:, 2] > chin-11) & (np.hypot(p[:, 0]-c[0], p[:, 1]-c[1]-8) < 12))); gap = lambda a, b: np.abs(a-b).sum(-1)
             if hair_ is not None and cloth_ is not None and min(gap(hair_, skin), gap(hair_, cloth_)) > .15: votes = [v*(gap(h, hair_) > np.minimum(gap(h, skin), gap(h, cloth_))) for v, j in zip(votes, by) for h in [hue(every[j][i])]]; tell("a lock at the jaw", hair_.round(2), cloth_.round(2))
             other = sum(v*(gap(hue(every[j][i]), skin) > .3) for v, j in zip(votes, by)); all_ = sum(votes); told = np.flatnonzero(all_ > .3)
-        if skin is not None and len(i) > 200 and len(told) > 200: at = np.c_[p[i], 1.5*n[i]/np.maximum(np.linalg.norm(n[i], axis=1, keepdims=True), 1e-6)]; d, j = cKDTree(at[told]).query(at, 60, workers=hands()); w = np.exp(-((d-d[:, :1])/.6)**2); what = (other[told][j]*w).sum(1) > .5*(all_[told][j]*w).sum(1); d, j = cKDTree(at).query(at, min(400, len(at)), workers=hands()); w = np.exp(-(d/.8)**2); kind[i] = (what[j]*w).sum(1) > .5*w.sum(1); tell("no skin under the jaw", round(float(kind[i].mean()), 2), skin.round(2))
+        if skin is not None and len(i) > 200 and len(told) > 200: at = np.c_[p[i], 1.5*n[i]/np.maximum(np.linalg.norm(n[i], axis=1, keepdims=True), 1e-6)]; d, j = cKDTree(at[told]).query(at, 60, workers=hands()); w = np.exp(-((d-d[:, :1])/.6)**2); what = (other[told][j]*w).sum(1) > .5*(all_[told][j]*w).sum(1); d, j = cKDTree(at).query(at, min(400, len(at)), workers=hands()); w = np.exp(-(d/.8)**2); kind[i] = one_line(p[i], (what[j]*w).sum(1) > .5*w.sum(1)); tell("no skin under the jaw", round(float(kind[i].mean()), 2), skin.round(2))
         i = np.flatnonzero((piece == 0) & (low > 0) & (p[:, 2] > chin-5) & (p[:, 2] < chin+4))
         if kind.mean() > 0 and kind[(piece == 0) & (p[:, 2] < chin-3) & (p[:, 2] > chin-6) & (np.abs(p[:, 0]-c[0]) < 5)].mean() > .7 and len(i):      # and before such a collar the jaw has no light from the neck: who looks at it squarely shows it as it is
             collared = True
@@ -2012,6 +2020,12 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
             if len(on) < 200: continue
             u = mid(p[on])/step-.5; A, B = (np.stack([map_coordinates(d[..., j], [u[:, 1], u[:, 0]], order=1, mode="nearest") for j in (0, 1)], 1) for d in D); here = Level(p[on], n[on]); level = here.level; gone = lambda s: level(np.abs(shade(a, put[a][0][on]+.5*s*A)-shade(b, put[b][0][on]+.5*s*B)).sum(1)); good = 1-smooth(.75, .95, gone(1)/np.maximum(gone(0), 1e-4)); good = level(good)*(1-smooth(1.5, 3., np.maximum(np.hypot(*A.T)/np.exp(views[order[a]].v[3]), np.hypot(*B.T)/np.exp(views[order[b]].v[3]))))      # only where it brings the two together
             moves[a][on] += A*(W[on, b]*good)[:, None]; moves[b][on] += B*(W[on, a]*good)[:, None]
+    if collared and cloth_ is not None:                                # neither to line two pictures up nor to go on past what one shows is a reason to carry a spot over the line where a collar meets the skin
+        near_ = np.flatnonzero((piece == 0) & ~inner & (real[0][:, 2] > chin-6) & (real[0][:, 2] < chin+4)); bare_ = lambda j, u: gap(hue(shade(j, u)), skin)-gap(hue(shade(j, u)), cloth_); back_ = 0
+        for j in used:
+            m = near_[(W[near_, j] > 0) & (put[j][1][near_] > .5) & (real[1][near_] @ views[order[j]].eye > .3*np.linalg.norm(views[order[j]].eye))]
+            if len(m): own = pictures[order[j]].on(views[order[j]](real[0][m])).astype(put[j][0].dtype); a_, b_ = bare_(j, own), bare_(j, put[j][0][m]+moves[j][m]); on = (a_*b_ < 0) & (np.abs(a_) > .1); put[j][0][m[on]] = own[on]; moves[j][m[on]] = 0; back_ += int(on.sum())
+        tell("stay on their side of the collar", back_)
     if leaves is not None: still = smooth(3, 6, np.min([cKDTree(ear).query(p, distance_upper_bound=7)[0] for ear, *_ in leaves[0]], 0).clip(0, 9)); moves = [m*still[:, None] for m in moves]      # an ear that one picture still has and another has not would draw the hair round it out of its course
     for i, q in enumerate(laid_on):                                      # an arm laid straight in every picture lies as it should: two at a time they would only pull it apart again
         if len(q[-1]) > 3: m = np.flatnonzero(arms == i+1); far = q[0].run(real[0][m], q[0].path)[0]; moves = [v*(1-(np.bincount(m, smooth(q[0].root+3, q[0].root+8, far), len(p))))[:, None] for v in moves]
