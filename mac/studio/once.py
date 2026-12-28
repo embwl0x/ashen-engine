@@ -554,8 +554,10 @@ def packed():
     if sum(os.fstat(file).st_size for file in trunks) > limit():
         for file in trunks: os.close(file)
         trunks = []                                              # much of it is long gone here. Begin again
-        for one in kept.values(): one.packed = False
-    new = {key: one for key, one in list(kept.items())
+        with shelf:
+            for one in kept.values(): one.packed = False
+    with shelf: mine = [*kept.items()]                           # whoever draws goes on making and letting go
+    new = {key: one for key, one in mine
            if one.sealed and one.took > least and isinstance(key, str) and not one.call and not one.packed}
     if new: trunks.append(wire.pack(new, folder=folder))
     for one in new.values(): one.packed = True
