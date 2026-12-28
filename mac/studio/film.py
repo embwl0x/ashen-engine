@@ -29,7 +29,7 @@ from .effects import LENGTHS
 from .machine import Machine, film as turn
 from .once import stamp
 from .quality import CODECS, OPTIONS, PRESETS, resolve
-from .reel import Home, Reel, agreed, glance, lettered, mark, marks, script, stands, unchanged
+from .reel import Home, Reel, agreed, digest, glance, lettered, mark, marks, script, stands, unchanged
 from .render import SIZE, dimensions
 from .schema import Problem, array, choice, number, record, validate
 from .shared import NEW, alone, copied, hold, long, put, read, said, short, slug, taken
@@ -91,10 +91,14 @@ def write(path, data):
 
 def names(shots):
     """What each shot is called: its name, else its file. The second of a kind gets a number."""
-    out = []
+    out, used = [], set()
     for i, s in enumerate(shots):
         name = s.get("name") or (Path(s["scene"]).stem if isinstance(s["scene"], str) else f"shot {i+1}")
-        out.append(next(n for n in (name, *(f"{name} {k}" for k in range(2, 999))) if n not in out))
+        if name in used:
+            choices = (f"{name} {k}" for k in count(2))
+            name = next(n for n in choices if n not in used)
+        used.add(name)
+        out.append(name)
     return out
 
 
@@ -451,6 +455,15 @@ class Film:
                     raise Problem(f"{path}.titles[{k}]", str(exc)) from None
 
     def pieces(self):
+        return self.timeline
+
+    @cached_property
+    def unique(self):
+        """A repeated picture is drawn and checked just once."""
+        return {p.key: p for p in self.timeline}
+
+    @cached_property
+    def timeline(self):
         """Frames to draw, in runs of two seconds from the start of each shot that no cut or fade runs through. Counted
         that way, a change to one shot or to the end of the film leaves the pieces of the others as they are."""
         edges = {0, self.frames}
@@ -460,13 +473,14 @@ class Film:
         edges.add(max(0, self.frames-dim))
         edges = sorted(e for e in edges if 0 <= e <= self.frames)
         out = []
+        shots = {s["name"]: s for s in self.shots}
         for a, b in zip(edges, edges[1:]):
             on = [s for s in self.shots if s["start"] <= a and s["start"]+s["frames"] >= b]
             step = 2*self.fps
             cuts = [a, *range(a+step-(a-on[-1]["start"])%step, b, step), b]
             for c, d in zip(cuts, cuts[1:]):
                 layers = [dict(shot=s["name"], at=c-s["start"], fade=[c-s["start"], s["fade"]] if c < s["start"]+s["fade"] else None) for s in on[-2:]]
-                out.append(Piece(self, c, d-c, layers, [self.frames-c, dim] if dim and c >= self.frames-dim else None))
+                out.append(Piece(self, shots, c, d-c, layers, [self.frames-c, dim] if dim and c >= self.frames-dim else None))
         return out
 
     @cached_property
@@ -479,11 +493,15 @@ class Film:
                 return [[t if (f["text"], f["size"]) == (t["text"], t.get("size", .05)) else {**t, "laid": {"text": f["text"], "size": round(f["size"], 6)}} for t, f in zip(one, laid)] for one in lists]
         return lists
 
+    @cached_property
+    def title_groups(self):
+        groups = [(self.titles[0], 0, self.frames, 1)]+[(titles, s["start"], s["start"]+s["frames"], s["speed"]) for titles, s in zip(self.titles[1:], self.shots)]
+        return [group for group in groups if group[0]]
+
     def words(self, start, frames):
         """The titles that show in some frames, timed from the first of them."""
         out = []
-        groups = [(self.titles[0], 0, self.frames, 1)]+[(titles, s["start"], s["start"]+s["frames"], s["speed"]) for titles, s in zip(self.titles[1:], self.shots)]
-        for titles, a, b, speed in groups:
+        for titles, a, b, speed in self.title_groups:
             for t in titles:
                 first = a+round(t.get("at", 0)/speed*self.fps)
                 last = min(b, first+round(t["seconds"]/speed*self.fps)) if "seconds" in t else b
@@ -494,9 +512,8 @@ class Film:
 
 
 class Piece:
-    def __init__(self, film, start, frames, layers, dim):
-        self.film, self.start, self.frames, self.layers, self.dim = film, start, frames, layers, dim
-        shots = {s["name"]: s for s in film.shots}
+    def __init__(self, film, shots, start, frames, layers, dim):
+        self.folder, self.start, self.frames, self.layers, self.dim = film.folder, start, frames, layers, dim
         self.job = dict(size=[film.wide, film.high], name=film.size, fps=film.fps, codec=film.codec, draws=[film.draw(shots[l["shot"]], film.final) for l in layers])
         self.task = dict(frames=frames, layers=[{k: l[k] for k in ("at", "fade")} for l in layers], dim=dim)
         if words := film.words(start, frames):
@@ -504,14 +521,29 @@ class Piece:
         # A film keeps its pieces where the folder it lies in is moved.
         told = dict(self.job, draws=[dict(d, file=short(d["file"], film.folder)) if "file" in d else d for d in self.job["draws"]])
         said = json.dumps([told, self.task], sort_keys=True)
-        self.group = sha256(json.dumps(told, sort_keys=True).encode()).hexdigest()[:20]
         self.key = sha256(said.encode()).hexdigest()[:20]
         self.file = film.folder/"pieces"/f"{self.key}{'.mov' if film.codec == 'prores' else '.mp4'}"
         self.shot = layers[-1]["shot"] if layers else ""
 
-    def good(self):
-        """Whether it is drawn and everything it was made from is still the same."""
-        return self.file.is_file() and stands(self.file.with_suffix(".json"), self.film.folder)
+    def good(self, checked=None):
+        """Check the encoded piece too. A copy elsewhere can have a new stamp and identical bytes."""
+        note = read(self.file.with_suffix(".json"))
+        if not isinstance(note, dict) or note.get("frames") != self.frames:
+            return False
+        files, saved = note.get("from"), note.get("stamp")
+        if not isinstance(files, dict) or not files or not isinstance(saved, list) or len(saved) != 4:
+            return False
+        look = stamp(self.file)
+        if not look or not look[0] or look[0] != saved[0] or self.file.is_symlink() or not self.file.is_file():
+            return False
+        if not unchanged(files, self.folder, checked):
+            return False
+        if list(look) == saved:
+            return True
+        try:
+            return digest(self.file) == note.get("digest") and stamp(self.file) == look
+        except OSError:
+            return False
 
 
 # The lead writes the pieces, joins them and looks at what came of it.
@@ -533,7 +565,7 @@ def drawn(film, pieces, progress, came=lambda: None, waits=None):
     draws, tasks = [], []
     for p in pieces:
         for one in p.job["draws"]:
-            if one not in draws: draws.append(one)
+            if one not in draws: draws.append(dict(one))
         tasks.append(dict(p.task, start=p.start, layers=[dict(l, draw=draws.index(one)) for l, one in zip(p.task["layers"], p.job["draws"])]))
     for one in draws:                                 # everybody runs the script as it is now
         if one["kind"] == "shot":
@@ -561,7 +593,8 @@ def drawn(film, pieces, progress, came=lambda: None, waits=None):
                 wrong = failure(exc)
                 raise Problem(f"shot {p.shot}", wrong["message"]+(f" ({Path(wrong['file']).name} line {wrong['line']})" if "file" in wrong else "")) from exc
             os.replace(new, p.file)
-            write(p.file.with_suffix(".json"), {"frames": p.frames, "seconds": round(time.time()-began, 2), "from": marks(sources, film.folder)})
+            write(p.file.with_suffix(".json"), {"frames": p.frames, "seconds": round(time.time()-began, 2),
+                                               "stamp": stamp(p.file), "digest": digest(p.file), "from": marks(sources, film.folder)})
             progress(p)
             if not n:                                 # they were asked for once the chip had something to do
                 for note in looks: seen(film, note, next(frames))
@@ -654,10 +687,12 @@ def track(film, plan, cues):
             blocks = sound.layer(blocks, bare(cues), 1, 633, round(film.seconds*sound.RATE))
         return sound.limited(sound.finish(blocks, dict(seconds=film.seconds, dialogue=spoken)) if spoken else blocks)
     cuts = [s["start"]/film.fps for s in film.shots[1:]]
-    parts = {"music": [], "effects": []}
-    whole = list(sound.mixed(dict(plan), cuts, parts=parts))
     if isinstance(film.doc.get("sound"), str):
-        return sound.limited(whole)
+        return sound.limited(sound.mixed(dict(plan), cuts))
+    # Separate stems are only needed to measure the mix at its original levels.
+    parts = {"music": [], "effects": []}
+    reduced = any(0 < plan.get(k, 1) < 1 for k in parts)
+    whole = list(sound.mixed(dict(plan), cuts, parts=parts if reduced else None))
     from .watch import heavy, overall
     # As loud as films online, unless that asks for more than a quiet piece can bear. That goes by the mix at its normal
     # strength, so music or effects that are turned down stay down. What is turned up only moves ahead of the rest.
@@ -742,10 +777,14 @@ def lead(folder, final, local, run):
         cues = heard(film)
         plan = planned(film, cues)
         pieces = film.pieces()
-        todo = list({p.key: p for p in pieces if not p.good()}.values())      # the same picture twice is drawn once
+        checked, parts = {}, {}
+        missing = {key: p for key, p in film.unique.items() if not p.good(checked)}
+        todo = list(missing.values())
         frames = sum(p.frames for p in todo)
         state.update(pieces=len(pieces), new=len(todo), drawn=0, doing="drawing", fps=film.fps, size=[film.wide, film.high],
-                     parts=[dict(key=p.key, shot=p.shot, start=p.start, frames=p.frames, done=all(p.key != q.key for q in todo)) for p in pieces])
+                     parts=[dict(key=p.key, shot=p.shot, start=p.start, frames=p.frames, done=p.key not in missing) for p in pieces])
+        for part in state["parts"]:
+            parts.setdefault(part["key"], []).append(part)
         write(work/"now.json", state)
 
         came, late = [0, 0.], []
@@ -766,8 +805,8 @@ def lead(folder, final, local, run):
 
         def progress(piece):
             state["drawn"] += 1
-            for part in state["parts"]:
-                part["done"] |= part["key"] == piece.key
+            for part in parts[piece.key]:
+                part["done"] = True
             write(work/"now.json", state)
 
         if todo:
@@ -917,8 +956,9 @@ def current(film):
         file = film.folder/Path(done[key]).name
         role = film.roles.get(file)
         if not role or not file.is_file() or done.get("published", {}).get(file.name) != fingerprint(file, role): return
-    if (film.movie.name == Path(done["movie"]).name and "audio" in done and unchanged(done["audio"], film.folder)
-            and all(p.good() for p in film.pieces())):
+    checked = {}
+    if (film.movie.name == Path(done["movie"]).name and "audio" in done and unchanged(done["audio"], film.folder, checked)
+            and all(p.good(checked) for p in film.unique.values())):
         return done
 
 

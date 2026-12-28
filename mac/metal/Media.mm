@@ -301,9 +301,39 @@ extern "C" void ashen_media_colour(Frames *f, int width, int height, unsigned ch
     }
 }
 
-// Decode `seconds` of sound from `start` at the file's own rate, then copy it out with ashen_media_take.
-extern "C" std::vector<float> *ashen_media_sound(const char *path, double start, double seconds, double *rated,
-                                                 char *error, size_t capacity) {
+namespace {
+// The packet may straddle two requests. Keep it and the decoder on the same clock.
+struct Sound {
+    AVAssetReader *reader;
+    AVAssetReaderTrackOutput *output;
+    double rate;
+    float level;
+    long long cursor, last, start = 0, end = 0;
+    CMSampleBufferRef packet = nullptr;
+
+    ~Sound() {
+        if (packet) CFRelease(packet);
+        [reader cancelReading];
+    }
+
+    bool next() {
+        if (packet) CFRelease(packet);
+        while ((packet = [output copyNextSampleBuffer])) {
+            if (auto block = CMSampleBufferGetDataBuffer(packet)) {
+                const auto due = std::llround(CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(packet)) * rate);
+                start = due > end + rate / 1000 ? due : end;
+                end = start + CMBlockBufferGetDataLength(block) / 8;
+                if (end > cursor && end > start) return true;
+            }
+            CFRelease(packet);
+        }
+        return false;
+    }
+};
+}
+
+extern "C" Sound *ashen_media_sound(const char *path, double start, double seconds, double *rated,
+                                    char *error, size_t capacity) {
     @autoreleasepool {
         auto asset = open(path);
         auto sound = track(asset, AVMediaTypeAudio);
@@ -321,39 +351,41 @@ extern "C" std::vector<float> *ashen_media_sound(const char *path, double start,
         if (!r) { fail(error, capacity, why); return nullptr; }
         // Read from the beginning even for a late start: compressed sound is only exact that way.
         const long long first = std::llround((start + CMTimeGetSeconds(gap(asset))) * rate), last = first + std::llround(std::min(seconds, 1e6) * rate);
-        auto samples = new std::vector<float>;
-        long long at = 0;
-        while (at < last) {
-            @autoreleasepool {
-                auto buffer = [output copyNextSampleBuffer];
-                if (!buffer) break;
-                if (auto block = CMSampleBufferGetDataBuffer(buffer)) {
-                    const long long due = std::llround(CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(buffer)) * rate);
-                    if (due > at + rate / 1000) at = due; // A silent gap in the track.
-                    const long long n = CMBlockBufferGetDataLength(block) / 8;
-                    const long long a = std::max(first, at), b = std::min(last, at + n);
-                    if (b > a) {
-                        samples->resize((b - first) * 2);
-                        CMBlockBufferCopyDataBytes(block, (a - at) * 8, (b - a) * 8, samples->data() + (a - first) * 2);
-                    }
-                    at += n;
-                }
-                CFRelease(buffer);
-            }
-        }
-        for (auto &x : *samples) x *= level;
-        if (r.status != AVAssetReaderStatusFailed) return samples;
-        delete samples;
-        fail(error, capacity, reason(r.error, nil));
-        return nullptr;
+        return new Sound{r, output, rate, level, first, last};
     }
 }
 
-extern "C" long long ashen_media_take(std::vector<float> *samples, float *out) {
-    if (!out) return samples->size() / 2;
-    std::memcpy(out, samples->data(), samples->size() * sizeof(float));
-    delete samples;
-    return 0;
+// Read into the caller's stereo buffer. A short block marks the end.
+extern "C" int ashen_media_read_sound(Sound *s, float *out, int count, char *error, size_t capacity) {
+    @autoreleasepool {
+        const auto stop = std::min(s->last, s->cursor + count);
+        int used = 0;
+        while (s->cursor < stop) {
+            @autoreleasepool {
+                if ((!s->packet || s->cursor >= s->end) && !s->next()) break;
+                if (s->start >= s->last) break;
+                const auto until = std::min(stop, s->end);
+                const auto from = std::clamp(s->start, s->cursor, until);
+                auto dst = out + 2 * used;
+                std::fill_n(dst, 2 * (from - s->cursor), 0.f);  // silent gap
+                if (until > from) {
+                    auto data = CMSampleBufferGetDataBuffer(s->packet);
+                    if (CMBlockBufferCopyDataBytes(data, (from - s->start) * 8, (until - from) * 8,
+                                                   dst + 2 * (from - s->cursor)))
+                        return -fail(error, capacity, @"The audio packet could not be read.");
+                }
+                used += int(until - s->cursor);
+                s->cursor = until;
+            }
+        }
+        if (s->reader.status == AVAssetReaderStatusFailed) return -fail(error, capacity, reason(s->reader.error, nil));
+        if (s->level != 1) for (int i = 0; i < 2 * used; ++i) out[i] *= s->level;
+        return used;
+    }
+}
+
+extern "C" void ashen_media_close_sound(Sound *s) {
+    @autoreleasepool { delete s; }
 }
 
 namespace {
@@ -387,7 +419,8 @@ CMSampleBufferRef block(const float *samples, int count, long long at) {
 NSString *finish(AVAssetWriter *writer) {
     auto done = dispatch_semaphore_create(0);
     [writer finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
-    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 900LL * NSEC_PER_SEC)))
+        return @"Timed out finishing the movie after 15 minutes.";
     return writer.status == AVAssetWriterStatusCompleted ? nil
         : reason(writer.error, @"The movie could not be finished.");
 }

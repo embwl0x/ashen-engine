@@ -361,8 +361,12 @@ class Foreman(threading.Thread):
                     self.away = True                             # one helper now has the core of whoever asked
                     self.most += 1
                     self.replace(self.job, self.job.lost)
+                # A quick reply can empty a helper's queue on every pass.
+                # Refill independent CPU work before hire() checks for idle hands.
+                refill = self.table.sequence == 1 and not self.job.gpu_bound()
+                if refill: self.order()
                 while self.hire(): self.order()
-                self.order()
+                if not refill: self.order()
                 self.listen()
                 for h in [h for h in self.crew if h.seat is not None and h.holds and not (h.owes or h.lends or self.table.free or self.job.run or self.queued()) and monotonic()-h.spoke > .05]:
                     self.part(h, warm=True)                      # its core is free for others, until somebody posts a list
@@ -511,7 +515,10 @@ class Foreman(threading.Thread):
             with self.table.news:
                 # A helper for a posted CPU list need not open a renderer too.
                 if self.table.sequence and h.seat is not None and not h.drew:
-                    if self.table.load >= .97: continue
+                    # Moving an existing CPU helper onto the GPU interrupts the
+                    # same measurement as hiring a new frame renderer.
+                    if self.table.load >= .97 or self.going: continue
+                    if self.went and self.full() is None: continue
                     # Only serialize first frames under the same GPU pressure
                     # that would hold back hiring. CPU-heavy openings can overlap.
                     if self.job.gpu_bound() and any(q is not h and q.owes and not q.drew for q in self.crew): continue
@@ -630,7 +637,8 @@ class Foreman(threading.Thread):
         with self.table.news:
             enough = self.job.recent.maxlen//4
             if len(self.job.recent) < enough: return None
-            return sum(map(bool, self.job.recent)) >= enough and self.job.occupancy() >= .97
+            # timed() already measured these intervals under the same lock.
+            return self.table.load >= .97 and sum(map(bool, self.job.recent)) >= enough
 
 
 # Whoever asks.
