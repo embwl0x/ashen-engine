@@ -24,6 +24,7 @@ from scipy.spatial.transform import Rotation
 from . import glb, usd
 from .crew import each, hands
 from .glb import TURN, Clip, Piece, Stage, apart, eight, linear, quaternions, srgb
+from .faces import performed
 from .lighter import Sheet, edges, facing, thin, told, unit
 from .pictures import DARK, MOVIES
 from .render import TAKES
@@ -223,11 +224,12 @@ def waking(long, t):
     return float(abs(np.sin(np.pi*t/long)))
 
 
-def stands(s, loose, joints, t, do=(), life=0., pose=None, heading=None, stay=True):
+def stands(s, loose, joints, t, do=(), life=0., pose=None, heading=None, stay=True, face=None):
     """Every bone at a time as a turn and a place. A clip that will be played over and over stays on the spot. `life` may be a function of time."""
     late = None; now = life(t) if callable(life) else life
     if len(loose) and (do or isinstance(pose, list)): late, _, R, T = s.trailing(t, do, pose, now, heading); late = late[1]
     else: R, T = s.standing(t, do, pose, now, heading)
+    if face: R, T = s.faced(R, T, performed(face, t, s.limbs))
     went = np.array([*getattr(s.mover, "went", np.zeros(3))[:2], 0.])*stay; own = np.arange(len(R)); R, T = R.copy(), T-went
     if len(loose):
         Q, q = R[loose], T[loose]
@@ -439,7 +441,8 @@ class Out:
             node = stage.add(key, ups[0], move=tuple(move[0]), turn=tuple(turn[0]), size=tuple(size[0])); track(clip, node, f, stage.nodes[node], move, turn, size)
             if shape in ("sculpture", "figure"):
                 body = shot.sculptures[key] if shape == "sculpture" else shot.meshes[key]; _, rig = getattr(self, shape)(body, key+"_"+item[shape], node, False); life = item.get("life", body.living if shape == "sculpture" else 1); do = item.get("do") or (); own = item.get("pose")
-                if rig and (do or life or own): own = [{**q, "pose": {**(rig.pose or {}), **(q.get("pose") or {})}} for q in own] if isinstance(own, list) else {**(rig.pose or {}), **(own or {})}; rig.play(clip, times, *(np.stack(v) for v in zip(*[rig.stands(float(t), do, life, own or rig.pose, shot.headings.get(key), False) for t in times])))
+                asked = shape == "sculpture" and shot.said(key)
+                if rig and (do or life or own or asked): own = [{**q, "pose": {**(rig.pose or {}), **(q.get("pose") or {})}} for q in own] if isinstance(own, list) else {**(rig.pose or {}), **(own or {})}; rig.play(clip, times, *(np.stack(v) for v in zip(*[rig.stands(float(t), do, life, own or rig.pose, shot.headings.get(key), False, q.get("face") if asked else None) for t, q in zip(times, there)])))
             elif key in shot.crowds:
                 part = gathered(shot, key, first, seen)
                 piece = small(stage, fewer([part], self.want), key)
