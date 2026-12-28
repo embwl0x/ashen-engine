@@ -1,8 +1,8 @@
 """The frames of a film, drawn from its shots by whoever has a hand free. Two shots in one process see nothing of one another,
 and with each frame comes what its shots were made from, so a film draws again only what somebody changed."""
 from contextlib import closing, redirect_stdout, suppress
-from functools import partial
-from hashlib import sha256
+from functools import cache, partial
+from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
@@ -27,17 +27,19 @@ SYSTEM = tuple(str(Path(p).resolve())+os.sep for p in (sys.prefix, sys.base_pref
 
 # What something was made from.
 
-def mark(path, known={}):
-    """What a file or a folder holds, read again only when its stamp changes."""
-    look = stamp(path)
+def mark(path):
+    return digest(path, stamp(path))
+
+
+@cache
+def digest(path, look, whole=False):
+    """Read once per stamp. A copied piece needs its full digest at any size."""
     if look is None: return None
-    key = path, look
-    if key not in known and os.path.isdir(path):
-        known[key] = sha256("\0".join(sorted(os.listdir(path))).encode(errors="surrogateescape")).hexdigest()[:20]      # what lies in it
-    if key not in known:
-        with open(path, "rb") as file:
-            known[key] = sha256(file.read()).hexdigest()[:20] if look[0] < 1 << 28 else f"{look[0]}:{look[1]}"
-    return known[key]
+    if not whole and look[0] >= 1 << 28: return str(look)
+    if os.path.isdir(path):
+        return sha256("\0".join(sorted(os.listdir(path))).encode(errors="surrogateescape")).hexdigest()[:20]
+    with open(path, "rb") as file:
+        return file_digest(file, "sha256").hexdigest()[:20]
 
 
 def script(path):
@@ -197,14 +199,23 @@ def marks(sources, folder):
     return {short(p, folder): held if look == stamp(p) else "changed" for p, (look, held) in sorted(sources.items())}
 
 
-def stands(note, folder):
-    """Whether what a note was written about still stands: all that it was made from is as it was."""
-    files = read(note).get("from")
-    return bool(files) and unchanged(files, folder)
+class Sources:
+    """Read each source once across all the pieces, then check the stamps together."""
 
+    def __init__(self, folder):
+        self.folder, self.files, self.known = folder, {}, {}
 
-def unchanged(files, folder):
-    return all(mark(long(p, folder)) == m for p, m in files.items() if not long(p, folder).startswith(MADE))
+    def unchanged(self, files):
+        for name, expected in files.items():
+            if name not in self.known:
+                path = long(name, self.folder)
+                if path.startswith(MADE): continue
+                self.known[name] = digest(path, self.files.setdefault(path, stamp(path)))
+            if self.known[name] != expected: return False
+        return True
+
+    def stable(self):
+        return all(stamp(path) == look for path, look in self.files.items())
 
 
 STAYS = {".live", "scenes", "figures", "sculptures", "models", "places", "films", "exports"}      # what Ashen itself keeps in takes, which a shot finds by its name

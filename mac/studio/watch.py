@@ -61,6 +61,7 @@ class Reel:
         if not about["width"]:
             raise Problem("film", f"{self.path.name} holds no pictures")
         self.fps, self.seconds, self.size = about["fps"], about["seconds"], (about["width"], about["height"])
+        self.sound = about["sound"]
         w, h = (W, max(2, round(W*self.size[1]/self.size[0]/2)*2)) if self.size[0] >= self.size[1] else (max(2, round(W*self.size[0]/self.size[1]/2)*2), W)
         self.shape = h, w
         # Where the shots are known, a Mac keeps the pictures for the sheet on the way instead of reading the film twice.
@@ -329,7 +330,9 @@ def heavy(blocks, rate):
         whole = len(power)//step*step
         tenths.append(power[:whole].reshape(-1, step).sum(1))
         left = power[whole:]
-    sums = np.concatenate((*tenths, [left.sum()] if len(left) else []))
+    if len(left):
+        tenths.append([left.sum()])
+    sums = np.concatenate(tenths) if tenths else np.zeros(0)
     sums = np.pad(sums, (0, max(0, 4-len(sums))))
     return -.691+10*np.log10(np.maximum(np.convolve(sums, np.ones(4), "valid")/(4*step), 1e-10))
 
@@ -354,29 +357,43 @@ def hits(env):
 def listen(path, reel, cues, silent):
     """What stands out in the sound, and where it stands to the picture."""
     import media
-    about = media.info(path)
-    if not about["sound"]:
+    if not reel.sound:
         note = [] if silent else [finding("no sound", 0, "The film has no sound.", "Add {\"sound\": {\"soundtrack\": \"cinematic\"}} with set, or false if it is meant to be silent.", wrong=False)]
         return note, None
-    x, rate = media.sound(path), 48000
-    found = []
-    loud, peak = overall(heavy((x[i:i+rate*20] for i in range(0, len(x), rate*20)), rate)), float(np.abs(x).max(initial=0))
-    small = np.abs(x).max(1) if len(x) else np.zeros(1)
-    flat = int((small > .9985).sum())
+    rate, samples, flat, first, peak = 48000, 0, 0, 0, 0.
+    found, wave = [], []
+
+    def blocks():
+        nonlocal samples, flat, first, peak
+        for x in media.sound_blocks(path):
+            small = np.abs(x).max(1)
+            peak = float(np.maximum(peak, small.max()))
+            clipped = small > .9985
+            count = int(clipped.sum())
+            if count and not flat:
+                first = samples+int(clipped.argmax())
+            flat += count
+            samples += len(x)
+            # Whole seconds align with the 5 ms windows. Only the last window can be short.
+            wave.append(np.sqrt(np.add.reduceat((x**2).mean(1), np.arange(0, len(x), 240))/240))
+            yield x
+
+    loud = overall(heavy(blocks(), rate))
     info = dict(lufs=round(loud, 1), peak_db=round(20*math.log10(max(peak, 1e-5)), 1))
     if flat > 48:
-        at = int(np.argmax(small > .9985))/rate
+        at = first/rate
         found.append(finding("clipping", at, f"The sound hits the ceiling and crackles, first at {clock(at)}.", "Lower music or effects in sound, such as {\"sound\": {\"music\": 0.7}}."))
     elif loud < -27:
         found.append(finding("quiet", 0, f"The sound is quiet at {loud:.0f} LUFS. Films online sit near -14.", "Raise music or effects in sound.", wrong=False))
-    env = np.sqrt(np.add.reduceat((x**2).mean(1), np.arange(0, len(x), 240))/240) if len(x) else np.zeros(1)
+    env = np.concatenate(wave) if wave else np.zeros(1)
     for a, b in runs(env < 10**(-62/20)):
         t0, t1 = a*.005, b*.005
         if t1-t0 > 1.5 and t0 > .3 and t1 < reel.seconds-.3:
             found.append(finding("silence", t0, f"It falls silent from {clock(t0)} to {clock(t1)}.", "Let the music or a room tone run on, unless the silence is meant.", wrong=False))
             break
-    if abs(len(x)/rate-reel.seconds) > .25:
-        found.append(finding("length", min(len(x)/rate, reel.seconds), f"The sound lasts {len(x)/rate:.2f} s and the picture {reel.seconds:.2f} s.", "Give both the same length."))
+    seconds = samples/rate
+    if abs(seconds-reel.seconds) > .25:
+        found.append(finding("length", min(seconds, reel.seconds), f"The sound lasts {seconds:.2f} s and the picture {reel.seconds:.2f} s.", "Give both the same length."))
     # A cue that is meant for a hit in the picture but misses it by a little.
     usual = reel.usual(reel.change)
     for c in cues:

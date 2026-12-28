@@ -664,9 +664,19 @@ class Renderer:
         count = len(items)
         if not count:
             return np.empty((0, RECORD), "f4"), None, None, False, None, items, None
-        if any(hasattr(item, "records") for item in items):
-            return *self._crowd(items, shadows, getattr(scene,"daylight",0)), _names(items) if names else None
-        return *self._singles(items, shadows), _names(items) if names else None
+        mixed = any(hasattr(item, "records") for item in items)
+        if mixed:
+            count = sum(item.count if hasattr(item, "records") else 1 for item in items)
+        # Fill the final buffers in draw order. Each endpoint owns a separate snapshot.
+        records = np.empty((count, RECORD), "f4")
+        handles = np.empty(count, np.uint64)
+        casts = np.empty(count, np.uint8)
+        if mixed:
+            sun = self._crowd(items, shadows, getattr(scene,"daylight",0), records, handles, casts)
+        else:
+            sun = self._singles(items, shadows, records, handles, casts)
+        # Hold the objects so their meshes outlive this pose on the GPU.
+        return records, handles, casts, sun is not None, sun, [item.mesh for item in items], _names(items) if names else None
 
     def _bounds(self, uploads, lit, turns):
         """Exact shadow bounds, before translation. Cache one turn per large immutable upload."""
@@ -694,14 +704,13 @@ class Renderer:
             for mesh, key, j in save: mesh.shadow_box = key, box[j].copy()
         return box
 
-    def _singles(self, items, shadows):
+    def _singles(self, items, shadows, records, handles, casts):
         count = len(items)
         uploads = [self._mesh(item.mesh) for item in items]
-        handles = np.array([u.handle for u in uploads], np.uint64)
-        casts = np.array([_rays(item) for item in items], np.uint8)
+        handles[:] = [u.handle for u in uploads]
+        casts[:] = [_rays(item) for item in items]
         turns = np.asarray([item.transform for item in items], float)
         places = np.asarray([item.position for item in items], float)
-        records = np.zeros((count, RECORD), "f4")
         grid = records[:, :12].reshape(count, 3, 4)
         grid[:, :, :3] = turns
         grid[:, :, 3] = places
@@ -720,22 +729,23 @@ class Renderer:
             spheres[lit, :3], spheres[lit, 3] = (low+high)/2, np.linalg.norm(high-low, axis=1)/2
             triangles[lit] = [uploads[i].triangles for i in lit]
             sun = _Sun(low.min(axis=0), high.max(axis=0), spheres, triangles)
-        # Hold the objects so their meshes outlive this pose on the GPU.
-        return records, handles, casts, len(lit) > 0, sun, [item.mesh for item in items]
+        return sun
 
-    def _crowd(self, items, shadows, daylight):
+    def _crowd(self, items, shadows, daylight, records, handles, casts):
         """Join swarms, which bring their own records, with single objects."""
-        blocks, handles, casts, suns, start = [], [], [], [], 0
+        suns, start, row = [], 0, 0
         while start < len(items):
             item, end = items[start], start+1
             if hasattr(item, "records"):
                 upload = self._mesh(item.mesh)
-                blocks.append(item.records)
-                handles.append(np.full(item.count, upload.handle, np.uint64))
-                casts.append(np.full(item.count, _rays(item), np.uint8))
+                block = slice(row, row+item.count)
+                records[block] = item.records
+                handles[block] = upload.handle
+                flags = _rays(item)
                 if daylight and hasattr(item,"who"):  # the same moving silhouettes in windows and in the street
-                    casts[-1] &= 0xfd
-                casts[-1][getattr(item, "shown", item.count):] |= 4
+                    flags &= 0xfd
+                casts[block] = flags
+                casts[block][getattr(item, "shown", item.count):] |= 4
                 sun = None
                 if shadows and item.casts_shadow and item.count:
                     balls = getattr(item, "balls", None)
@@ -744,17 +754,15 @@ class Renderer:
             else:
                 while end < len(items) and not hasattr(items[end], "records"):
                     end += 1
-                records, mesh, cast, _, sun, _ = self._singles(items[start:end], shadows)
-                blocks.append(records)
-                handles.append(mesh)
-                casts.append(cast)
-            if shadows: suns.append(sun or _Sun(np.full(3, np.inf), np.full(3, -np.inf), np.zeros((len(blocks[-1]), 4)), np.zeros(len(blocks[-1]))))
-            start = end
-        sun = None
+                block = slice(row, row+end-start)
+                sun = self._singles(items[start:end], shadows, records[block], handles[block], casts[block])
+            if shadows:
+                count = block.stop-row
+                suns.append(sun or _Sun(np.full(3, np.inf), np.full(3, -np.inf), np.zeros((count, 4)), np.zeros(count)))
+            start, row = end, block.stop
         if suns and np.isfinite(low := np.min([s.low for s in suns],axis=0)).all():
-            sun = _Sun(low, np.max([s.high for s in suns],axis=0), np.concatenate([s.spheres for s in suns]), np.concatenate([s.triangles for s in suns]))
-        return (np.concatenate(blocks), np.concatenate(handles), np.concatenate(casts),
-                sun is not None, sun, [item.mesh for item in items])
+            return _Sun(low, np.max([s.high for s in suns],axis=0), np.concatenate([s.spheres for s in suns]), np.concatenate([s.triangles for s in suns]))
+        return None
 
     def _prepare(self,scene,shadows):
         # Only immutable Studio geometry gets a token. Any moving pose,

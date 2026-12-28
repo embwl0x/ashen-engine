@@ -326,7 +326,8 @@ struct CoreRenderer {
     std::vector<float> weather;
     unsigned spacing = 1;
     Pipeline daySky, natSky[4];
-    id<MTLComputePipelineState> meter;
+    id<MTLComputePipelineState> meterSamples, meter;
+    Buffer readings;    // one float pair per metering point, reused on this renderer's command queue
     Texture travel, travelMS;
     struct Look {
         Texture image, way, soft;                      // what a moment looks like, where each point of it goes next, and how much light came from all around
@@ -726,7 +727,10 @@ struct CoreRenderer {
             const int kind = run.kind;
             if (kind & veil) want(jobs, veilCaster, [=] { return pipeline(@"coreVeilCaster", @"coreVeilSlope", slopeFormat, 1, kind); });
         }
-        if (view[22*4+3] > 0 && flags & Film) want(jobs, meter, [=] { return kernel(@"coreMeter"); });
+        if (autoExposure(view)) {
+            want(jobs, meterSamples, [=] { return kernel(@"coreMeterSamples"); });
+            want(jobs, meter, [=] { return kernel(@"coreMeter"); });
+        }
         wantSurfaces(jobs, false, drawn);
         if (added & beyond) wantSurfaces(jobs, true, passing);
         if (reflected) {
@@ -2360,16 +2364,29 @@ struct CoreRenderer {
         finish(cmd,slot,view,average,spill,now.way,output);
     }
 
+    bool autoExposure(const float *view) const {
+        // skyUp.w is negative for a locked exposure.
+        return (flags & Film) && view[22*4+3] > 0 && view[viewBytes/sizeof(float)+6*4+3] >= 0;
+    }
+
     void measure(Command cmd, const float *view, Buffer grade, Texture image, Texture faces) {
-        if (view[22*4+3] <= 0 || !(flags & Film)) return;
+        if (!autoExposure(view)) return;
+        constexpr NSUInteger points = 32*18*144;
+        if (!readings) {
+            readings = [device newBufferWithLength:points*sizeof(simd_float2) options:MTLResourceStorageModePrivate];
+            check(readings, "Could not keep the exposure readings");
+        }
         auto e = [cmd computeCommandEncoder];
         check(e, "Could not measure the light");
-        [e setComputePipelineState:meter];
+        [e setComputePipelineState:meterSamples];
         [e setBuffer:grade offset:0 atIndex:1];
+        [e setBuffer:readings offset:0 atIndex:2];
         [e setTexture:image atIndex:0];
         [e setTexture:faces atIndex:1];
         const unsigned kept = faces != indirect;
         [e setBytes:&kept length:sizeof(kept) atIndex:0];
+        [e dispatchThreads:MTLSizeMake(points,1,1) threadsPerThreadgroup:MTLSizeMake(256,1,1)];
+        [e setComputePipelineState:meter];
         [e dispatchThreads:MTLSizeMake(32,1,1) threadsPerThreadgroup:MTLSizeMake(32,1,1)];
         [e endEncoding];
     }

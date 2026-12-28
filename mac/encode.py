@@ -6,11 +6,11 @@ import ctypes as ct
 import json
 import os
 from pathlib import Path
-import tempfile
 
 import numpy as np
 
 from frame_rates import BRIDGE_FPS
+from publish import failed, publish
 
 LIBRARY = Path(__file__).resolve().parents[1] / ".build" / "ashen.dylib"
 
@@ -47,15 +47,16 @@ def stream(path, draw, frames, fps, width, height, *, hdr, hevc=False):
                        ct.c_char_p, ct.c_size_t, callback]
     writer.restype = ct.c_int
     reason = ct.create_string_buffer(2048)
-    with tempfile.TemporaryDirectory(dir=path.parent) as tmp, ThreadPoolExecutor(1) as worker:
-        ready = worker.map(picture,range(frames),buffersize=1)
-        staging = Path(tmp)/path.name
+
+    def write(staging):
         status = writer(os.fsencode(staging), None, frames, fps, width, height, reason, len(reason), get)
-        if error:
-            raise error
-        if status or not staging.stat().st_size:
-            raise RuntimeError(reason.value.decode(errors="replace") or "Empty video")
-        os.link(staging, path)
+        if error: raise error
+        if status: failed(status, reason)
+        if not staging.stat().st_size: raise RuntimeError("Empty video")
+
+    with ThreadPoolExecutor(1) as worker:
+        ready = worker.map(picture,range(frames),buffersize=1)
+        publish(path, write)
 
 
 def _plain(path: Path) -> bool:
@@ -85,15 +86,12 @@ def movie(directory: Path, ordered_paths: list[Path], fps: int, size: tuple[int,
     encoder.restype = ct.c_int
     names = (ct.c_char_p * len(paths))(*(os.fsencode(p) for p in paths))
     error = ct.create_string_buffer(2048)
-    with tempfile.TemporaryDirectory(prefix=".mp4-", dir=directory) as staging:
-        temp = Path(staging) / destination.name
-        if encoder(os.fsencode(temp), names, len(paths), fps, width, height, error, len(error)):
-            raise RuntimeError(error.value.decode("utf-8", errors="replace"))
-        if not temp.stat().st_size:
-            raise RuntimeError("The MP4 writer returned an empty file.")
-        # Same filesystem. An existing movie, even one created during encoding,
-        # must never be replaced. TemporaryDirectory removes the staging link.
-        os.link(temp, destination)
+
+    def write(temp):
+        status = encoder(os.fsencode(temp), names, len(paths), fps, width, height, error, len(error))
+        if status: failed(status, error)
+        if not temp.stat().st_size: raise RuntimeError("The MP4 writer returned an empty file.")
+    publish(destination, write)
     return destination
 
 
