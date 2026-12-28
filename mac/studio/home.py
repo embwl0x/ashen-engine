@@ -200,7 +200,7 @@ class Back:
         """Which camera is on when. The first one is Ashen's own camera."""
         views = {**{i: p.partition(".")[2] or "camera" for p, i in whose.items() if p == "camera" or p.startswith("views.")}, **self.eyes_of}; rows = [(round(t, 4), views[k]) for t, k in sorted(self.stage.cuts) if k in views]
         while rows and rows[0][1] == "camera" and rows[0][0] <= .001: rows.pop(0)
-        new = [{"at": t, "view": v} for t, v in rows if 0 < t < self.data["duration"] and v != "camera"]; old = [{"at": round(float(c["at"]), 4), "view": c["view"]} for c in self.data.get("cuts", ())]
+        new = [{"at": t, "view": v} for t, v in rows if t < self.data["duration"]]; old = [{"at": round(float(c["at"]), 4), "view": c["view"]} for c in self.data.get("cuts", ())]
         if not new or len(new) == len(old) and all(a["view"] == b["view"] and abs(a["at"]-b["at"]) < .03 for a, b in zip(new, old)): return
         self.data["cuts"] = new; self.foreign or self.changed.append("the cuts are others")
 
