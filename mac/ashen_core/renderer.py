@@ -649,7 +649,7 @@ class Renderer:
             self._paints[key] = handle, ref(coat, lambda _: gone.append((key, None))), self._lib.ashen_worn_release
         return self._paints[key][0]
 
-    def _place(self, scene, shadows):
+    def _place(self, scene, shadows, *, names=True):
         faded = []
         while self._gone:
             key, entry = self._gone.pop()
@@ -665,8 +665,8 @@ class Renderer:
         if not count:
             return np.empty((0, RECORD), "f4"), None, None, False, None, items, None
         if any(hasattr(item, "records") for item in items):
-            return *self._crowd(items, shadows, getattr(scene,"daylight",0)), _names(items)
-        return *self._singles(items, shadows), _names(items)
+            return *self._crowd(items, shadows, getattr(scene,"daylight",0)), _names(items) if names else None
+        return *self._singles(items, shadows), _names(items) if names else None
 
     def _singles(self, items, shadows):
         count = len(items)
@@ -757,9 +757,10 @@ class Renderer:
         # refined meshes once, without caching across edits or moving poses.
         def draw(away=False):
             if away: return "still", (scene, camera), dict(shadows=shadows)
-            geometry = self._prepare(self._framed(scene,camera),shadows)
+            plane = _mirror(scene, camera.eye)
+            geometry = self._prepare(self._framed(scene,camera,plane),shadows)
             for i in range(self._subframes):
-                output = self._sample(scene, camera, shadows, i, scene.surface_time, geometry)
+                output = self._sample(scene, camera, shadows, i, scene.surface_time, geometry, shown=plane)
             return output
         return self._begin(draw)
 
@@ -784,8 +785,9 @@ class Renderer:
                 pose = taken[i]
                 if pose is not last:                  # one that stays for several samples goes up once
                     (scene, camera), last = pose, pose
-                    geometry = self._prepare(self._framed(scene,camera),shadows)
-                output = self._sample(scene,camera,shadows,i,frame_time,geometry)
+                    plane = _mirror(scene, camera.eye)
+                    geometry = self._prepare(self._framed(scene,camera,plane),shadows)
+                output = self._sample(scene,camera,shadows,i,frame_time,geometry,shown=plane)
             return output
         return self._begin(draw)
 
@@ -798,11 +800,16 @@ class Renderer:
         if any(b[0]!=a[0]+1 for a,b in pairwise(looks)): raise ValueError("Number the looks around a frame one after another")
         def draw(away=False):
             if away: return "recall", (looks, before, span, path), {}
+            made = 0
             for number,moment,poses in looks:
                 if self._ring.get(number%total,(None,))[0]!=moment:
                     now,later = poses()
                     self._look(now,later,number%total,span,path)
                     self._ring[number%total] = moment,_shines(now[0])
+                    made += 1
+            if made == len(looks): self._device["temporal_starts"] = self._device.get("temporal_starts", 0)+1
+            self._device["temporal_looks"] = self._device.get("temporal_looks", 0)+made
+            self._device["temporal_reuses"] = self._device.get("temporal_reuses", 0)+len(looks)-made
             present = self._ring[looks[before][0]%total][1]
             flashes = sum(1<<k for k,look in enumerate(looks) if _flashes(present,self._ring[look[0]%total][1]))
             error = ct.create_string_buffer(4096)
@@ -818,14 +825,15 @@ class Renderer:
         """Light the middle of the exposure. The next pose only gives the speed of each vertex."""
         scene, camera = now
         end, view = later
+        plane = _mirror(scene, camera.eye)
         if now is later or scene.objects is end.objects:
-            geometry = self._prepare(self._framed(scene,camera),True)
+            geometry = self._prepare(self._framed(scene,camera,plane),True)
         else:
-            geometry = self._pair(scene,end,camera,view,True,_mirror(scene,camera.eye),motion=True)
+            geometry = self._pair(scene,end,camera,view,True,plane,motion=True)
         lens = self._aperture if self._aperture is not None else getattr(scene,"aperture_mm",0)
         focus = self._focus or getattr(scene,"focus_m",None) or np.linalg.norm(np.subtract(camera.target,camera.eye))
         travel = np.vstack((view.matrix(self.width/self.height).T, (span,end.surface_time,.0005*lens,focus), path))
-        self._sample(scene,camera,True,slot,scene.surface_time,geometry,travel=travel)
+        self._sample(scene,camera,True,slot,scene.surface_time,geometry,travel=travel,shown=plane)
 
     def sweep(self, opening, closing, frame_time, *, within=1, shadows=True):
         """Start a frame from the two poses at either end of its exposure.
@@ -874,16 +882,16 @@ class Renderer:
                 lean = {"roll": float(between(a.roll, b.roll))} if hasattr(a, "roll") else {}
                 camera = replace(a, eye=tuple(between(a.eye, b.eye)), target=tuple(between(a.target, b.target)),
                                  fov=float(between(a.fov, b.fov)), **lean)
-                output = self._sample(scene, camera, shadows, i, frame_time, geometry, k, i*stride % total)
+                output = self._sample(scene, camera, shadows, i, frame_time, geometry, k, i*stride % total, shown=planes[2*i])
             return output
         return self._begin(draw)
 
-    def _framed(self, scene, camera):
+    def _framed(self, scene, camera, plane):
         """The scene without the copies nobody sees. A frozen pose keeps them all for the next camera."""
         if not self._stays or getattr(scene, "_static_token", None) is not None or not any(hasattr(x, "records") and not x.casts_shadow for x in scene.objects):
             return scene
         matrix, scene = camera.matrix(self.width/self.height), copy(scene)
-        scene.objects = [self._cut(_seen(x, matrix, _mirror(scene,camera.eye)), x)[0] if hasattr(x, "records") and not x.casts_shadow else x
+        scene.objects = [self._cut(_seen(x, matrix, plane), x)[0] if hasattr(x, "records") and not x.casts_shadow else x
                          for x in scene.objects]
         return scene
 
@@ -891,9 +899,13 @@ class Renderer:
     def _cut(keep, *swarms):
         """Swarms without the copies outside the frame and its reflection."""
         shown = int(keep.sum())
-        if getattr(swarms[0], "traced", True):         # a mirror can still show them, so they go last and are not drawn
-            keep = np.argsort(~keep, kind="stable")
-        parts = [x.subset(keep) for x in swarms]
+        traced = getattr(swarms[0], "traced", True)
+        if shown == len(keep) or (traced and not shown):
+            # No reordering. Keep the arrays and set the visible count on a private copy.
+            parts = [copy(x) for x in swarms]
+        else:
+            if traced: keep = np.argsort(~keep, kind="stable")  # a mirror can still show the hidden copies
+            parts = [x.subset(keep) for x in swarms]
         parts[0].shown = shown
         return parts
 
@@ -938,11 +950,11 @@ class Renderer:
         self._geometry_key = self._packed = None
         head = self._place(first, shadows)
         if motion and all(x is y for x,y in zip(starts,ends)): return head
-        tail = self._place(last, False)
+        tail = self._place(last, False, names=False)  # the GPU uses the opening identifiers throughout
         if all(np.array_equal(a,b) for a,b in zip(head[:3],tail[:3])) and (motion or hasattr(first,"wood")): return head
         return (*head, tail[0], tail[1], tail[5])
 
-    def _sample(self, scene, camera, shadows, i, frame_time, geometry=None, moment=0, lens=None, travel=None):
+    def _sample(self, scene, camera, shadows, i, frame_time, geometry=None, moment=0, lens=None, travel=None, *, shown):
         if not np.isfinite([scene.ambient, scene.fog]).all() or min(scene.ambient, scene.fog) < 0:
             raise ValueError("ambient and fog must be finite and nonnegative")
         horizon = vector(scene.horizon, "horizon")
@@ -975,7 +987,6 @@ class Renderer:
                 vp[:,3] -= vp[:,:3] @ delta
                 vp[:2] += np.outer(pupil*focal/distance,vp[3])
             vp[:2] -= np.outer(jitter,vp[3])
-        shown = _mirror(scene, camera.eye)
         reflection = shown is not None
         shown = shown if reflection else 0.0
         plane = float(scene.reflection_z) if reflection and scene.reflection_z is not None else shown       # the water that wets a shore

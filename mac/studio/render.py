@@ -307,7 +307,8 @@ class Drawing(Reader):
         self.refine = Refinement(shot.data, plan["internal"][1]) if plan["geometry"] == "auto" else None
         self.frozen, self.near, self.laid, self.cut = None, {}, {}, 0.
         self.memory, self.said = plan.get("neighbours",0), {}
-        # Keep a rolling exposure on one worker for several whole windows.
+        self.lens_times = {}
+        self.cuts = tuple(c["at"] for c in shot.data.get("cuts", ()))
         self.sequence = max(1, 16*self.memory) if self.action == "render" else 0
 
     def __enter__(self):
@@ -332,6 +333,13 @@ class Drawing(Reader):
         self.__exit__(None, None, None)
         super().close()
 
+    def kin(self, t):
+        # Exposure samples never cross a cut. Each cut can use a separate renderer.
+        if self.memory and self.sequence: return bisect_right(self.cuts, t)
+
+    def overlap(self, item, answer):
+        return 2*self.memory
+
     def start(self, t):
         went()
         pixels = self(t)
@@ -349,7 +357,9 @@ class Drawing(Reader):
         return answer                                    # pictures() hears what comes with it
 
     def counts(self):
-        return {k: v for k, v in self.renderer.device.items() if k in ("geometry_packs", "geometry_reuses", "acceleration_builds", "ray_pass_frames")}
+        keys = ("geometry_packs", "geometry_reuses", "acceleration_builds", "ray_pass_frames",
+                "temporal_starts", "temporal_looks", "temporal_reuses")
+        return {k: v for k, v in self.renderer.device.items() if k in keys}
 
     def pictures(self, times):
         """The pixels at each time, whoever draws them. Afterwards the report tells about all of them."""
@@ -374,7 +384,12 @@ class Drawing(Reader):
         shot, report = self.shot, self.report
         settled = None
         if views := self.lenses.get(self.cut):
-            lenses, settled = views[min(views,key=lambda t: abs(time-t))]
+            # walk() inserts by time. On a tie the earlier lens still wins.
+            if self.cut not in self.lens_times: self.lens_times[self.cut] = tuple(views)
+            times = self.lens_times[self.cut]
+            i = bisect_right(times, time)
+            if i and (i == len(times) or time-times[i-1] <= times[i]-time): i -= 1
+            lenses, settled = views[times[i]]
             shot.sites["lenses"] = {**lenses, "still": True}
         if self.frozen is not None:
             return self.seen(*shot.frame(time,self.frozen))

@@ -341,23 +341,32 @@ class Reel(Work):
         if isinstance(item, dict): return partial(glance, item)
         went()
         piece, i = self.pieces[item[0]], item[1]
-        wanted = [(l["draw"], k if l["draw"] in self.kin(item)[:k] else 0) for k, l in enumerate(piece["layers"])]     # a shot that blends into itself stands open twice
+        draws = self.kin(item)
+        wanted = [(d, k if d in draws[:k] else 0) for k, d in enumerate(draws)]     # a shot that blends into itself stands open twice
         for one in [q for q in self.layers if q not in wanted][:-1]:           # one more may stay, as a blend leads on to the next
             self.layers.pop(one).close()
         for one in wanted:
             if one not in self.layers: self.layers[one] = Layer(self.draws[one[0]], self.job)
         layers = [self.layers[one] for one in wanted]
+        # Only an opened shot knows whether it actually gathered neighbouring views.
+        overlap = max((2*l.draw.memory for l in layers if l.draw), default=0)
         finish = blend(layers, piece, i, self.job["codec"] == "hdr")
         for l in layers: l.under += 1
 
         def picture():
             try:
-                return finish(), agreed(l.home.sources() for l in layers)
+                return finish(), agreed(l.home.sources() for l in layers), overlap
             finally:
                 for l in layers:
                     l.under -= 1
                     if l.over: l.close()
         return picture
+
+    def overlap(self, item, answer):
+        return 0 if isinstance(item, dict) else answer[2]
+
+    def take(self, item, answer):
+        return answer if isinstance(item, dict) else answer[:2]
 
     def close(self):
         while self.layers: self.layers.popitem()[1].close()

@@ -73,6 +73,10 @@ class Work:
     def kin(self, item):
         """Items of a kind share what the first of them makes, so whoever began one kind stays with it."""
 
+    def overlap(self, item, answer):
+        """How many neighbouring views a second renderer would have to repeat."""
+        return 0
+
     def second(self, item):
         """Where in the film this item belongs."""
         return item
@@ -383,8 +387,10 @@ class Foreman(threading.Thread):
         self.table.give_back(h)
         if h is self.going:                                      # it goes for good, whoever sends it
             self.going, self.went, warm = None, True, False
-            with self.table.news: self.job.recent.clear()        # what the chip did with it says nothing about now
-        if self.table.sequence > 1: self.job.leave()             # what it had not drawn comes first now, not the end of a long run
+            with self.table.news:
+                self.job.recent.clear()                      # measure again without that renderer
+                self.table.load = 1.
+        if self.table.sequence > 1 and h.owes: self.job.leave()  # pick up returned frames before the end of a long run
         self.table.workers = 1+len(self.crew)-self.away
         self.since, self.rates = None, []
         with suppress(OSError):
@@ -544,7 +550,7 @@ class Foreman(threading.Thread):
             if word != "made": continue
             batch, wall, cpu, spans, holds = more
             if not h.holds: starts[h.kind] = max(0., monotonic()-h.taken-wall)
-            self.job.timed(h, batch[0][0], len(batch), wall, spans)
+            self.job.timed(h, batch[0], len(batch), wall, spans)
             self.longest, h.spoke, h.holds = max(self.longest, monotonic()-h.spoke), monotonic(), holds
             if h.seat is not None and not h.shown: promise(h.seat, h.process.pid, 0)              # from here on it is seen in what is free
             h.shown = True
@@ -594,8 +600,15 @@ class Foreman(threading.Thread):
             return
         if self.table.sequence == 1 or not h or h.seat is None or not all(h.shown for h in self.crew) or monotonic() < self.calm: return
         if not self.full(): return
-        self.going = h
-        if h.owes: self.send(h, "leave", ())
+        with self.table.news:
+            one = self.table.with_.get(h)
+            # A new cut starts with just one frame to measure its cost. Don't
+            # discard that window before its only renderer can claim the run.
+            if one and one.at == 1 and (not one.met or one.overlap) and one.free:
+                if self.table.next(one, min(self.table.stop, self.table.at+self.table.window)): return
+            self.going = h
+        # Finish the reserved stretch. Memory pressure can still evict it immediately.
+        if h.owes and not (one and one.overlap): self.send(h, "leave", ())
 
     def full(self):
         """Whether the chip has all it can do, or None as long as too few frames have shown it."""
@@ -639,10 +652,16 @@ class Job:
         """Seconds of an item that others could take over. While the chip works, or something else is waited for, nobody can."""
         return min(self.cpu, max(0., self.wall-self.chip))/self.count if self.count else self.pace()
 
-    def timed(self, worker, k, count, wall, spans):
+    def timed(self, worker, first, count, wall, spans):
+        k, state, answer = first
         with self.table.news:
+            one = self.table.kin[k]
+            if self.table.sequence > 1 and not one.met and state == DONE:
+                one.overlap = self.work.overlap(self.items[k], answer)
             self.table.timed(worker, k, count, wall, union(spans))
-            if self.table.sequence > 1: self.recent.append(spans)
+            if self.table.sequence > 1:
+                self.recent.append(spans)
+                if one.overlap: self.table.load = self.occupancy()
 
     def occupancy(self):
         """Use completed GPU work, counting overlapping queues once. Reconsider as the shot changes."""
@@ -669,7 +688,7 @@ class Job:
                 # Another shot has no such overlap, nor do CPU-only tasks.
                 gain, kind = self.table.best(self.pace())
                 if gain <= start() or kind is None: return False
-                if kind.at and (load := self.occupancy()):
+                if kind.at and not kind.overlap and (load := self.occupancy()):
                     run = min(self.table.sequence, min(kind.free, self.table.window)/(kind.at+1))
                     if run*(1-load) <= load*self.table.sequence/8: return False
                 return True
@@ -711,7 +730,7 @@ class Job:
         else:
             self.count, self.wall, self.cpu, self.chip = self.count+1, self.wall+wall, self.cpu+cpu, self.chip+union(spans)
         self.weigh(answer[2])
-        self.timed(self, answer[0], 1, wall, spans)
+        self.timed(self, answer, 1, wall, spans)
         self.table.settle(*answer)
         if not self.asked and self.count: self.call()
         return True

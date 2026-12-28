@@ -11,6 +11,7 @@ class Kind:
     """Items that share what the first of them makes, so each worker that comes to them pays for that."""
     def __init__(self):
         self.items, self.low, self.free = [], 0, 0               # their numbers, the place before which none is nobody's, how many are
+        self.overlap = 0                                        # neighbouring views another renderer must draw again
         self.at, self.met = 0, set()                             # how many work on these, and who has done one
         self.first, self.count, self.busy, self.chip = None, 0, 0., 0.       # seconds of a first one, and of so many others, on the chip too
 
@@ -21,6 +22,7 @@ class Table:
 
     def __init__(self, count, kin=None, builds=False, sequence=0):
         self.sequence = sequence
+        self.load, self.following = 1., {}          # recent GPU occupancy and the next frame each renderer can reuse views for
         self.kinds, self.with_, self.builds = defaultdict(Kind), {}, builds     # with_ has the kind each worker is at
         self.kin = [self.kinds[one] for one in kin or [None]*count]
         for k, one in enumerate(self.kin):
@@ -31,6 +33,23 @@ class Table:
         self.free = self.stop = self.window = count      # how many are nobody's, the first failure, how far ahead of the one wanted
         self.came, self.workers = 0, 1
         self.news = threading.Condition()
+
+    def stretch(self, one, end, workers):
+        """How many consecutive frames fit, leaving space for the other renderers' results."""
+        first = one.items[one.low]
+        room = min(one.free, end-first, self.window//max(2, workers), 3*self.sequence)
+        if 2*self.minimum(one) <= one.free <= 2*room:
+            room = (one.free+1)//2
+        # A reel can return to the same layers after a blend, and a worker
+        # that stopped can leave a hole before another renderer's frames.
+        for k in range(first+1, first+room):
+            if self.kin[k] is not one or self.who[k] is not None: return k-first
+        return room
+
+    @staticmethod
+    def minimum(one):
+        """Give a cold renderer at least eight exposure windows to amortize its first one."""
+        return 8*(one.overlap+1)
 
     def claim(self, worker, pace, after=0, stay=False):
         """Items in a row for a worker who can begin `after` so many seconds: from the first that is nobody's, or past those
@@ -48,7 +67,14 @@ class Table:
             nobodys = [k for k in one.items[one.low:one.low+skip+1] if k < end and self.who[k] is None]
             first = last = nobodys[-1]
             most = max(1, min(self.free//(4*self.workers), int(SLICE/max(one.busy/one.count, 1e-9)))) if one.count else 1
-            if self.sequence > 1 and one.count:
+            if one.overlap and one.count:
+                # Keep one stretch per renderer in the output window. Balance
+                # the last pair and let the adjacent worker finish a short tail.
+                room = self.stretch(one, end, one.at)
+                if one.at > 1 and self.following.get(worker) != first and first > self.at and room < self.minimum(one):
+                    return range(0)
+                most = max(1, room)
+            elif self.sequence > 1 and one.count:
                 # Reserve consecutive frames but deliver each as soon as it is ready.
                 # Leave room for other workers inside the output memory window.
                 # Don't keep splitting the tail into runs shorter than a few exposures.
@@ -57,6 +83,7 @@ class Table:
             while last < min(end, first+most) and self.who[last] is None and self.kin[last] is one:
                 self.who[last] = worker
                 last += 1
+            if one.overlap: self.following[worker] = last
             self.free -= last-first
             one.free -= last-first
             return range(first, last)
@@ -72,8 +99,21 @@ class Table:
         all it can do, for longer than it takes to come to a kind, that is nothing."""
         gain, best, new, at = 0., None, None, [one for one in self.kinds.values() if one.at and one.count]
         full = not self.sequence and sum(one.at*one.chip/max(one.busy, 1e-9) for one in at) > .9 and sum(one.free*one.chip/one.count for one in at) > self.costs(Kind(), 0.)[1]
+        if self.sequence > 1 and end is None:
+            # A different cut can start only when its frames fit in memory.
+            limit = min(self.stop, self.at+self.window)
+        else:
+            limit = self.stop if end is None else end
         for one in self.kinds.values():
-            if not one.free or not self.next(one, self.stop if end is None else end): continue
+            if not one.free or not self.next(one, limit): continue
+            if self.sequence > 1 and one.at:
+                # Both a new hire and an idle helper must earn the cost of a
+                # cold window. Wait for the first frame to say what it keeps.
+                if not one.met: continue
+                if one.overlap:
+                    if not one.count or self.load >= .97: continue
+                    run = self.stretch(one, limit, one.at+1)
+                    if run < self.minimum(one) or run*(1-self.load) <= self.load*one.overlap: continue
             each, opening = self.costs(one, pace)
             new = new or not one.at and one
             if self.sequence and end is not None:
@@ -81,8 +121,7 @@ class Table:
                 if best is None or one.items[one.low] < best.items[best.low]: best = one
                 continue
             if self.sequence > 1:
-                # A survey is shared. Only the local neighbour window must be
-                # filled again. Don't hire for less than two such windows.
+                # A survey is shared. A helper still pays for local setup.
                 if one.at and one.free < self.sequence//4: continue
                 opening = min(opening, each*self.sequence/8)
             if (more := part*(one.free*each/(one.at+1)+(-opening if one.at else opening))) > gain: gain, best = more, one
@@ -122,11 +161,13 @@ class Table:
     def transfer(self, old, new, owed):
         """A new worker takes the place of the old one."""
         with self.news:
+            self.following.pop(old, None)
             if old in self.with_: self.with_[new] = self.with_.pop(old)
             for k in owed: self.who[k] = new
 
     def give_back(self, worker):
         with self.news:
+            self.following.pop(worker, None)
             if one := self.with_.pop(worker, None): one.at -= 1
             self.put_back(worker, range(self.at, len(self.who)))
 
