@@ -515,13 +515,9 @@ class Foreman(threading.Thread):
             with self.table.news:
                 # A helper for a posted CPU list need not open a renderer too.
                 if self.table.sequence and h.seat is not None and not h.drew:
-                    # Moving an existing CPU helper onto the GPU interrupts the
-                    # same measurement as hiring a new frame renderer.
                     if self.table.load >= .97 or self.going: continue
                     if self.went and self.full() is None: continue
-                    # Only serialize first frames under the same GPU pressure
-                    # that would hold back hiring. CPU-heavy openings can overlap.
-                    if self.job.gpu_bound() and any(q is not h and q.owes and not q.drew for q in self.crew): continue
+                    if self.job.gpu_bound() and any(self.job.recent) and any(q is not h and q.owes and not q.drew for q in self.crew): continue
                 run = self.table.claim(h, self.job.pace(), start(h.kind) if self.job.count and not h.holds else 0, stay=h.owes > 0)
             if not run: continue
             h.owes, h.last, h.left = h.owes+len(run), len(run), monotonic()+SLICE
@@ -635,10 +631,10 @@ class Foreman(threading.Thread):
     def full(self):
         """Whether the chip has all it can do, or None as long as too few frames have shown it."""
         with self.table.news:
-            enough = self.job.recent.maxlen//4
-            if len(self.job.recent) < enough: return None
-            # timed() already measured these intervals under the same lock.
-            return self.table.load >= .97 and sum(map(bool, self.job.recent)) >= enough
+            recent = self.job.recent
+            if recent and not any(recent): return False
+            if len(recent) < recent.maxlen//4: return None
+            return self.table.load >= .97 and sum(map(bool, recent)) >= recent.maxlen//4
 
 
 # Whoever asks.

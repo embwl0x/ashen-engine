@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <unistd.h>
 #include <vector>
 
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -416,15 +417,6 @@ CMSampleBufferRef block(const float *samples, int count, long long at) {
     return buffer;
 }
 
-NSString *finish(AVAssetWriter *writer) {
-    auto done = dispatch_semaphore_create(0);
-    [writer finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
-    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 900LL * NSEC_PER_SEC)))
-        return @"Timed out finishing the movie after 15 minutes.";
-    return writer.status == AVAssetWriterStatusCompleted ? nil
-        : reason(writer.error, @"The movie could not be finished.");
-}
-
 NSString *const differ = @"The movies differ. Make them all with the same size, frame rate, codec and colour.";
 
 // The compressed frames of several movies, one after another on one clock.
@@ -569,7 +561,7 @@ NSString *join(AVAssetWriter *writer, Reel &reel, NextSound next) {
         }
     }
     [writer endSessionAtSourceTime:reel.end];
-    return finish(writer);
+    return nil;
 }
 
 bool wait(AVAssetWriter *writer, AVAssetWriterInput *input) {
@@ -667,11 +659,12 @@ NSString *shrink(AVAssetWriter *writer, const char *path, int width, int height,
     dispatch_group_wait(work, DISPATCH_TIME_FOREVER);
     if (failure || silence) return failure ?: silence;
     [writer endSessionAtSourceTime:CMTimeRangeGetEnd(shown.timeRange)];
-    return finish(writer);
+    return nil;
 }
+} // namespace
 
-// Run one writer job. A failure leaves its reason behind and no writer running.
-template <class Job> int write(const char *dest, char *error, size_t capacity, Job job) {
+// Cancellation can block. On timeout the writer keeps its private directory until it stops.
+int writeMovie(const char *dest, char *error, size_t capacity, NSString *(^job)(AVAssetWriter *)) {
     @autoreleasepool {
         AVAssetWriter *writer = nil;
         NSString *failure = nil;
@@ -682,20 +675,32 @@ template <class Job> int write(const char *dest, char *error, size_t capacity, J
                 fileType:[url.pathExtension.lowercaseString isEqualToString:@"mov"] ? AVFileTypeQuickTimeMovie : AVFileTypeMPEG4
                 error:&why];
             failure = writer ? job(writer) : reason(why, @"The movie could not be created.");
+            if (!failure) {
+                auto done = dispatch_semaphore_create(0);
+                [writer finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
+                if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 900LL * NSEC_PER_SEC))) {
+                    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                        [writer cancelWriting];
+                        unlink(url.fileSystemRepresentation);
+                        rmdir(url.URLByDeletingLastPathComponent.fileSystemRepresentation);
+                    });
+                    return 2;
+                }
+                if (writer.status == AVAssetWriterStatusCompleted) return 0;
+                failure = reason(writer.error, @"The movie could not be finished.");
+            }
         } @catch (NSException *e) {
             failure = e.reason;
         }
-        if (!failure) return 0;
         if (writer.status == AVAssetWriterStatusWriting) [writer cancelWriting];
         return fail(error, capacity, failure);
     }
 }
-} // namespace
 
 // Put movies end to end without touching a frame, with new sound or none.
 extern "C" int ashen_media_join(const char *const *paths, int count, const char *dest, NextSound next,
                                 char *error, size_t capacity) {
-    return write(dest, error, capacity, [&](AVAssetWriter *writer) {
+    return writeMovie(dest, error, capacity, ^(AVAssetWriter *writer) {
         Reel reel{paths, count};
         return join(writer, reel, next);
     });
@@ -704,7 +709,7 @@ extern "C" int ashen_media_join(const char *const *paths, int count, const char 
 // `video` and `audio` are bits a second. No `audio` leaves the copy silent.
 extern "C" int ashen_media_copy(const char *path, const char *dest, int width, int height, double video, int audio,
                                 char *error, size_t capacity) {
-    return write(dest, error, capacity, [&](AVAssetWriter *writer) {
+    return writeMovie(dest, error, capacity, ^(AVAssetWriter *writer) {
         return shrink(writer, path, width, height, video, audio);
     });
 }

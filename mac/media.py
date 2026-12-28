@@ -13,7 +13,7 @@ import shutil
 import numpy as np
 
 from encode import LIBRARY
-from publish import publish, shrink
+from publish import FinishTimeout, failed, publish, shrink
 from studio.schema import Problem
 
 NAMES = {"avc1":"h264", "avc3":"h264", "hvc1":"hevc", "hev1":"hevc", "av01":"av1", "vp09":"vp9", "lpcm":"pcm"}
@@ -53,8 +53,7 @@ def native():
 def call(name, *args, bad=lambda status: status):
     reason = ct.create_string_buffer(1024)
     result = getattr(native(), "ashen_media_"+name)(*args, reason, len(reason))
-    if bad(result):
-        raise RuntimeError(reason.value.decode(errors="replace"))
+    if bad(result): failed(result, reason)
     return result
 
 
@@ -156,37 +155,41 @@ def frames(path, width, height, *, at=None, fps=None, gray=False, also=None):
 
 
 def _sound(path, rate, start, seconds):
-    """Decode once. Keep the original continuous filter for files needing resampling."""
+    """Decode once. Another rate goes through one filter piece by piece, each with enough around it that the seams are exact."""
     own = ct.c_double()
     held = call("sound", os.fsencode(path), start, seconds, ct.byref(own), bad=lambda handle: not handle)
-    parts = []
+    ratio = Fraction(rate)/Fraction(own.value); up, down = ratio.numerator, ratio.denominator
+    room = down*(10*max(up, down)//(up*down)+1); size = down*max(1, 48000//down)
+    rest = np.zeros((room, 2), np.float32)
     try:
         while True:
             samples = np.empty((48000, 2), np.float32)
             n = call("read_sound", held, samples.ctypes.data, len(samples), bad=lambda n: n < 0)
-            if n:
-                if own.value == rate:
-                    yield samples[:n]
-                else:
-                    parts.append(samples[:n])
-            if n < len(samples):
-                break
+            if ratio == 1:
+                if n: yield samples[:n]
+            else:
+                from scipy.signal import resample_poly
+                filtered = lambda part: resample_poly(part, up, down, axis=0, window=("kaiser",8.))[room*up//down:]
+                rest = np.concatenate((rest, samples[:n]))
+                while len(rest) > 2*room+size:
+                    yield filtered(rest[:2*room+size])[:size*up//down]
+                    rest = rest[size:]
+                if n < len(samples) and len(rest) > room: yield filtered(rest)
+            if n < len(samples): return
     finally:
         native().ashen_media_close_sound(held)
-    if parts:
-        from scipy.signal import resample_poly
-        ratio = Fraction(rate)/Fraction(own.value)
-        samples = np.concatenate(parts)
-        parts.clear()
-        yield resample_poly(samples, ratio.numerator, ratio.denominator, axis=0, window=("kaiser",8.))
 
 
 @anything
 def sound_blocks(path):
     """One second of 48 kHz stereo at a time. Only the last block may be short."""
+    rest = np.empty((0, 2), np.float32)
     for samples in _sound(path, 48000, 0, np.inf):
-        for i in range(0, len(samples), 48000):
-            yield samples[i:i+48000]
+        rest = np.concatenate((rest, samples)) if len(rest) else samples
+        while len(rest) >= 48000:
+            yield rest[:48000]
+            rest = rest[48000:]
+    if len(rest): yield rest
 
 
 @anything
@@ -223,9 +226,9 @@ def join(paths, dest, sound=None):
         try:
             call("join", (ct.c_char_p*len(paths))(*map(os.fsencode,paths)), len(paths), os.fsencode(staging),
                  NEXT() if sound is None else following)
-        finally:
-            if error:
-                raise error
+        except RuntimeError as exc:
+            if not error or isinstance(exc, FinishTimeout): raise
+        if error: raise error
 
     publish(dest, write)
 

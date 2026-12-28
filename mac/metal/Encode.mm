@@ -253,50 +253,32 @@ NSString *encode(AVAssetWriter *writer, const char *const *paths, int count, int
     }
     [writer endSessionAtSourceTime:CMTimeMake(count, fps)];
     [input markAsFinished];
-    auto finished = dispatch_semaphore_create(0);
-    [writer finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(finished); }];
-    if (dispatch_semaphore_wait(finished, dispatch_time(DISPATCH_TIME_NOW, 900LL * NSEC_PER_SEC)))
-        return @"Timed out finishing the MP4.";
-    if (writer.status != AVAssetWriterStatusCompleted)
-        return writer.error.description ?: @"The encoder did not complete the MP4.";
     return nil;
 }
 } // namespace
 
-static int writeMovie(const char *output, const char *const *paths, int count, int fps,
-                                 int width, int height, char *error, size_t capacity, RenderFrame render, bool hdr, bool hevc = false) {
-    @autoreleasepool {
-        const bool proRes = [fileURL(output).pathExtension isEqualToString:@"mov"];
-        AVAssetWriter *writer = nil;
-        NSString *failure = nil;
-        @try {
-            NSError *err = nil;
-            writer = [[AVAssetWriter alloc] initWithURL:fileURL(output) fileType:(proRes ? AVFileTypeQuickTimeMovie : AVFileTypeMPEG4) error:&err];
-            failure = writer ? encode(writer, paths, count, fps, width, height, proRes, hdr, hevc, render)
-                             : (err.description ?: @"Cannot create the movie file.");
-        } @catch (NSException *e) {
-            failure = e.description;
-        }
-        if (!failure) return 0;
-        if (writer.status == AVAssetWriterStatusWriting) [writer cancelWriting];
-        std::snprintf(error, capacity, "%s", failure.UTF8String);
-        return 1;
-    }
+int writeMovie(const char *, char *, size_t, NSString *(^)(AVAssetWriter *));
+
+static int frames(const char *output, const char *const *paths, int count, int fps,
+                  int width, int height, char *error, size_t capacity, RenderFrame render, bool hdr, bool hevc = false) {
+    return writeMovie(output, error, capacity, ^(AVAssetWriter *writer) {
+        return encode(writer, paths, count, fps, width, height, [writer.outputFileType isEqualToString:AVFileTypeQuickTimeMovie], hdr, hevc, render);
+    });
 }
 
 extern "C" int ashen_video_hdr(const char *output, const char *const *paths, int count, int fps,
                                int width, int height, char *error, size_t capacity, RenderFrame render) {
-    return writeMovie(output, paths, count, fps, width, height, error, capacity, render, true);
+    return frames(output, paths, count, fps, width, height, error, capacity, render, true);
 }
 
 extern "C" int ashen_video_hevc(const char *output, const char *const *paths, int count, int fps,
                                 int width, int height, char *error, size_t capacity, RenderFrame render) {
-    return writeMovie(output, paths, count, fps, width, height, error, capacity, render, false, true);
+    return frames(output, paths, count, fps, width, height, error, capacity, render, false, true);
 }
 
 extern "C" int ashen_video_stream(const char *output, const char *const *paths, int count, int fps,
                                   int width, int height, char *error, size_t capacity, RenderFrame render) {
-    return writeMovie(output, paths, count, fps, width, height, error, capacity, render, false);
+    return frames(output, paths, count, fps, width, height, error, capacity, render, false);
 }
 
 extern "C" int ashen_video_movie(const char *output, const char *const *paths, int count, int fps,
