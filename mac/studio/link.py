@@ -141,6 +141,17 @@ def shifted(stage, things):
     return stage
 
 
+def bent(was, now):
+    """Whether some track got a new course that its new beginning does not tell: it began at nothing, or a part of it ran into its limit."""
+    for k, new in now.get("tracks", {}).items():
+        old = was.get("tracks", {}).get(k); w = k.rsplit(".", 1)[-1]
+        if old == new or w not in ("power", "scale", "roughness", "metallic"): continue
+        if not old or [q[0] for q in old] != [q[0] for q in new]: return True
+        a, b = (np.array([np.broadcast_to(np.asarray(q[1], float), 3) for q in v]) for v in (old, new)); right = a*b[0]/np.where(a[0] == 0, 1, a[0]) if w in ("power", "scale") else a+b[0]-a[0]
+        if np.abs(right-b).max() > 1e-3*max(1, np.abs(b).max()): return True
+    return False
+
+
 class Link:
     def __init__(self, name):
         self.name = name; self.folder = local(LINKS/name); self.own = local(self.folder/OURS); self.file = self.own/"link.json"; self.read_, self.quick_ = {}, {}
@@ -269,11 +280,12 @@ class Link:
 
     def edited(self, side, q, since):
         """What somebody moved or tinted. It counts from how everything is now, whatever that side knew of it."""
-        edits = {k: new for k, e in q["edits"].items() if (new := {w: v for w, (n, v) in e.items() if n > since})}; there = home.values(self.state["scene"]); ours = {k: e for k, e in edits.items() if k in there}; own = {k: e for k, e in edits.items() if k not in there}; out = []
+        before = self.state["scene"]; edits = {k: new for k, e in q["edits"].items() if (new := {w: v for w, (n, v) in e.items() if n > since})}; there = home.values(self.state["scene"]); ours = {k: e for k, e in edits.items() if k in there}; own = {k: e for k, e in edits.items() if k not in there}; out = []
         if ours: file = self.own/f"world-{self.state['world']}.glb"; things = self.things(); was, _ = self.places(file, things, side); data, b = self.places(file, patched(things, ours), side); out.append(self.accept(differs(was, data), was, b))
         last = self.state["last"].get(side)
         if own and last and q["file"]:
             new = patched(last["own"], own); was, _ = self.places(q["file"], last["own"], side); data, b = self.places(q["file"], new, side); last["own"] = new; last["scene"] = patched(last["scene"], differs(was, data)); out.append(self.accept(differs(was, data), was, b))
+        if bent(before, self.state["scene"]): self.build(); self.fresh = True
         out = [q for q in out if q]; return {k: [v for q in out for v in q.get(k, ())] for k in ("changed", "notes") if any(k in q for q in out)}
 
     def accept(self, change, known, b):

@@ -219,7 +219,8 @@ def assets(folder, file, doc, data):
 
 
 def surface(m):
-    """A dent need not change the bounds or the number of faces. Compare Unreal arrays, never walk the vertices in Python. A mesh whose points Unreal will not show tells less."""
+    """A dent need not change the bounds or the number of faces. Compare Unreal arrays, never walk the vertices in Python. A mesh whose points Unreal will not show tells less. Of a thing that is there many times it is where each one stands."""
+    if isinstance(m, ue.InstancedStaticMeshComponent): return m.get_editor_property("per_instance_sm_data").copy()      # the list itself goes on changing
     if not m.get_editor_property("allow_cpu_access"): b = m.get_bounding_box(); return m.get_num_triangles(0), b.min, b.max
     return tuple(ue.ProceduralMeshLibrary.get_section_from_static_mesh(m, 0, j)[:2] for j in range(m.get_num_sections(0)))
 
@@ -227,7 +228,8 @@ def surface(m):
 def shape(a):
     if isinstance(a, ue.StaticMeshActor):
         many = a.get_component_by_class(ue.InstancedStaticMeshComponent); c = many or a.static_mesh_component; m = c.get_editor_property("static_mesh")
-        if m: return (m, tuple(c.get_materials()), *([many.get_instance_count()] if many else []))
+        if many and not many.get_instance_count(): return ()
+        if m: return (m, tuple(c.get_materials()), *([many.get_instance_count(), many] if many else []))
     if isinstance(a, ue.SpotLight):
         c = lamp(a); return c.get_editor_property("inner_cone_angle"), c.get_editor_property("outer_cone_angle")
     return ()
@@ -323,8 +325,8 @@ class World:
                 c.set_editor_property("source_type", ue.SkyLightSourceType.SLS_SPECIFIED_CUBEMAP); c.set_editor_property("lower_hemisphere_is_black", False); c.set_cubemap(cube); c.set_intensity(power); c.recapture_sky()
                 a = self.spawn(ue.StaticMeshActor, "Heaven"); a.set_actor_scale3d(ue.Vector(40000, 40000, 40000)); c = a.static_mesh_component; c.set_static_mesh(ue.load_asset("/Engine/BasicShapes/Sphere")); c.set_material(0, paint_)
                 c.set_cast_shadow(False); c.set_collision_enabled(ue.CollisionEnabled.NO_COLLISION)
-            self.animate(); self.surfaces = {m: surface(m) for m in self.meshes.values()}; self.original = dict(self.surfaces); self.next = 0
-            self.members = self.first = self.present(); self.was = self.values(); self.base = dict(self.was); self.parts = self.inner()
+            self.animate(); self.members = self.first = self.present(); self.surfaces = {m: surface(m) for m in (*self.meshes.values(), *self.shapes())}; self.original = dict(self.surfaces); self.next = 0
+            self.was = self.values(); self.base = dict(self.was); self.parts = self.inner()
         except Exception:
             clear(link.actors, self.owned); raise
 
@@ -377,8 +379,11 @@ class World:
             if up or str(a.get_folder_path()).split("/")[0] == self.link.outliner: here[a] = a.get_attach_parent_actor(), shape(a)
         return here
 
+    def shapes(self):
+        return list(dict.fromkeys(m for a, (_, form) in self.members.items() if form and isinstance(a, ue.StaticMeshActor) for m in (form[0], *form[3:])))
+
     def reshaped(self):
-        meshes = list(dict.fromkeys(form[0] for a, (_, form) in self.members.items() if form and isinstance(a, ue.StaticMeshActor)))
+        meshes = self.shapes()
         if not meshes: return False
         m = meshes[self.next % len(meshes)]; self.next += 1
         now = surface(m)
@@ -429,7 +434,7 @@ class World:
                 else: scene["nodes"].append(i)
                 record(doc, row, a, self.still(a, self.keys.get(a)))
                 if not isinstance(a, ue.StaticMeshActor): continue
-                if a in self.first and form == self.first[a][1] and (not form or self.original[form[0]] == self.surfaces[form[0]]): continue
+                if a in self.first and form == self.first[a][1] and all(self.original[m] == self.surfaces[m] for m in (*form[:1], *form[3:])): continue
                 for k in ("mesh", "skin", "weights"): row.pop(k, None)
                 row.get("extensions", {}).pop(COPIES, None)
                 if not form: continue
@@ -440,7 +445,7 @@ class World:
                     if m and m not in colors:
                         colors[m] = len(doc["materials"]); append(doc, data, file, m)
                     if m: p["material"] = colors[m]
-                if len(form) > 2: spread(doc, data, row, a.get_component_by_class(ue.InstancedStaticMeshComponent))
+                if len(form) > 2: spread(doc, data, row, form[3])
                 row["mesh"] = len(doc["meshes"]); doc["meshes"].append(new)
         for row in nodes: row["children"] or row.pop("children")
         new = self.link.own/"world.new"; write(new, doc, data); new.replace(self.link.own/f"world-{self.link.last+1}.glb"); self.link.last += 1
