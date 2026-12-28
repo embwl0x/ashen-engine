@@ -1,5 +1,6 @@
 """Write a stage as .obj, .stl or .ply, for printers, scanners' tools and every program that opens nothing newer. Such a file holds
 surfaces that keep still, so all stands as it does at one moment: bent by its bones, every copy a shape of its own."""
+from copy import copy
 from dataclasses import replace
 
 import numpy as np
@@ -7,13 +8,25 @@ from PIL import Image
 from scipy.spatial.transform import Rotation
 
 from .crew import each
-from .glb import TURN, eight, linear, sampled, spread, srgb
+from .glb import OF_LOOKS, TURN, eight, linear, spread, srgb
 from .lighter import unit
+from .schema import Problem
 from .usd import stained
 
 KINDS = {"obj": "opens in nearly every 3D program. It counts in metres with Y up. Keep the .mtl file and the pictures beside it",
          "stl": "is for 3D printing and CAD. It counts in millimetres with Z up and holds the bare shape",
          "ply": "opens in MeshLab, Blender and tools for scans. It counts in metres with Z up and has a color at every point"}
+
+
+CLAMP, MIRROR = 33071, 33648                             # how a picture goes on past its edges, in the numbers of glTF
+
+
+def worn(stage, clips, at):
+    """The materials as they are at a moment."""
+    out = [replace(q) for q in stage.looks]
+    for k, w, t, v in (row for c in clips for row in c.tracks if row[1] in OF_LOOKS):
+        v = np.array([np.interp(at, t, row) for row in np.asarray(v, float).reshape(len(t), -1).T]); setattr(out[k], w, tuple(v) if len(v) > 1 else float(v[0]))
+    return out
 
 
 def standing(stage, clips, at):
@@ -25,14 +38,14 @@ def standing(stage, clips, at):
         if n.skin is not None: joints, binds = stage.skins[n.skin]; bent = np.stack([stage.seen(j, at, clips)[0] @ b for j, b in zip(joints, binds)])
         if n.copies is not None:
             C = np.tile(np.eye(4), (len(n.copies[0]), 1, 1)); C[:, :3, :3] = Rotation.from_quat(n.copies[1]).as_matrix()*np.asarray(n.copies[2], float).reshape(len(C), -1)[:, None]; C[:, :3, 3] = n.copies[0]; M = M @ C
-        shares = sampled(*said[i, "shapes"], np.array([at]))[0] if (i, "shapes") in said else n.shapes
+        shares = [np.interp(at, said[i, "shapes"][0], v) for v in np.asarray(said[i, "shapes"][1], float).reshape(len(said[i, "shapes"][0]), -1).T] if (i, "shapes") in said else n.shapes
         for q in stage.meshes[n.mesh][1]:
             p, m, f = np.array(q.p, float), np.array(q.n, float), np.asarray(q.f, "i8").reshape(-1, 3)
             for push, much in zip(q.shapes, shares):
                 if much: P, N = spread(push, len(p)); p += much*P; m += much*N
             if bent is not None and q.bones is not None:
                 w = np.asarray(q.weights, float); w /= np.maximum(w.sum(1, keepdims=True), 1e-12); B = sum(w[:, k, None, None]*bent[q.bones[:, k], :3] for k in range(w.shape[1]))
-                p, m = np.einsum("nij,nj->ni", B[:, :, :3], p)+B[:, :, 3], np.einsum("nij,nj->ni", B[:, :, :3], m)
+                p, m = np.einsum("nij,nj->ni", B[:, :, :3], p)+B[:, :, 3], np.einsum("nji,nj->ni", np.linalg.pinv(B[:, :, :3]), m)
             for one in M:
                 A = one[:3, :3]; flat = np.linalg.det(A); tilt = np.linalg.inv(A).T if abs(flat) > 1e-18 else A
                 yield n.name, q, p @ A.T+one[:3, 3], unit(m @ tilt.T), f[:, ::-1] if flat < 0 else f
@@ -44,7 +57,7 @@ def inked(stage, q):
     if q.ink is not None: c *= q.ink[:, :3]
     uv = q.dye if q.dye is not None else q.uv
     if look.base is not None and uv is not None:
-        a = look.base; h, w = a.shape[:2]; at = np.nan_to_num(uv) % 1; c *= linear(a[np.minimum((at[:, 1]*h).astype(int), h-1), np.minimum((at[:, 0]*w).astype(int), w-1), :3]/255.)
+        a = look.base; h, w = a.shape[:2]; at = np.nan_to_num(uv); at = np.stack([np.clip(v, 0, 1) if way == CLAMP else 1-abs(v % 2-1) if way == MIRROR else v % 1 for v, way in zip(at.T, look.ways[0])], 1); c *= linear(a[np.minimum((at[:, 1]*h).astype(int), h-1), np.minimum((at[:, 0]*w).astype(int), w-1), :3]/255.)
     return eight(srgb(c+np.asarray(look.glow)))
 
 
@@ -53,6 +66,7 @@ def lines(form, rows): return ("\n".join(map(form.__mod__, map(tuple, rows.tolis
 
 def write(stage, path, end, clips, at, beside, say):
     """Write the file. `beside` makes a path for a file that goes with it, from how its name ends, and gives the name it will have."""
+    stage = copy(stage); stage.looks = worn(stage, clips, at)
     if end == "obj": return obj(stage, path, clips, at, beside, say)
     rows = standing(stage, clips, at)
     if end == "stl":
@@ -62,6 +76,7 @@ def write(stage, path, end, clips, at, beside, say):
             for _, _, p, _, f in rows:
                 t = np.zeros(len(f), [("n", "<f4", 3), ("p", "<f4", (3, 3)), ("more", "<u2")]); t["p"] = (p @ TURN*1000)[f]; side = np.cross(t["p"][:, 1]-t["p"][:, 0], t["p"][:, 2]-t["p"][:, 0]); t["n"] = unit(side.astype(float))
                 file.write(t[(side*side).sum(1) > 0].tobytes()); count += int(((side*side).sum(1) > 0).sum())      # a printer stumbles over triangles without a surface
+            if not count: raise Problem("name", "Nothing in it has a surface at this moment")
             file.seek(80); file.write(count.to_bytes(4, "little"))
         return
     points, faces, base = [], [], 0
@@ -93,7 +108,7 @@ def obj(stage, path, clips, at, beside, say):
         return known[key]
     for (k, own), key in used.items():
         q = looks[k]; rgb = lambda c: " ".join(f"{v:.4f}" for v in c); tint = np.asarray(q.color[:3], float)
-        text += [f"newmtl {key}", "Kd "+(rgb(srgb(tint)) if q.base is not None else "1 1 1"), "Ks "+rgb([.5*q.mirror]*3), "Ke "+rgb(np.asarray(q.glow, float)), f"d {float(q.color[3])*(1-.7*q.clear):.4f}", f"Ns {np.clip(2/max(q.rough, .03)**4-2, 0, 1000):.2f}", f"Pr {q.rough:.4f}", f"Pm {q.metal:.4f}", "illum 2", "map_Kd "+picture(q.base if q.base is not None else eight(srgb(tint)), "color")]
+        text += [f"newmtl {key}", "Kd "+(rgb(srgb(tint)) if q.base is not None else "1 1 1"), "Ks "+rgb([.5*q.mirror]*3), "Ke "+rgb(np.asarray(q.glow, float)), f"d {float(q.color[3])*(1-.7*q.clear):.4f}", f"Ns {np.clip(2/max(q.rough, .03)**4-2, 0, 1000):.2f}", f"Pr {q.rough:.4f}", f"Pm {q.metal:.4f}", "illum 2", "map_Kd "+"-clamp on "*(CLAMP in q.ways[0][:2])+picture(q.base if q.base is not None else eight(srgb(tint)), "color")]
         if q.base is not None and q.veil and q.base.shape[2] == 4: text.append("map_d "+picture(q.base, "solid", 3))
         if own and q.finish is not None: text += ["map_Pr "+picture(q.finish, "rough", 1), "map_Pm "+picture(q.finish, "metal", 2)]
         if own and q.normal is not None: text.append("norm "+picture(q.normal, "normal"))
