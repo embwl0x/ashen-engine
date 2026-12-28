@@ -1,7 +1,7 @@
 """Preview and stream the same camera samples through the selected renderer."""
 from bisect import bisect_right
 from collections import deque
-from contextlib import closing, redirect_stdout, suppress
+from contextlib import closing, nullcontext, redirect_stdout, suppress
 from copy import copy
 from itertools import combinations
 from functools import lru_cache, partial
@@ -25,7 +25,7 @@ from .direct import Script
 from .flatten import material_row
 from .lens import walk
 from .live import Live, allow, moved, opened
-from .machine import Machine
+from .machine import Machine, film
 from .scene import Shot, framing
 from .schema import Problem
 from .quality import resolve
@@ -809,13 +809,21 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
     name = getattr(shot, "name", None)
     if name:
         report["name"] = name
+
+    def waits(seconds):
+        live.say(doing="waiting" if seconds is None else action)
+        if seconds is not None: machine.waited(seconds)
+        print("Another film is being drawn, and there is not enough free memory for both. This one waits and then begins by itself."
+              if seconds is None else f"It begins now, after {seconds:.0f} s.", file=sys.stderr, flush=True)
     with (Machine() as machine,
           Live(keep=revision == "0"*20, doing=action, folder=str(TAKES/directory.name), name=name, width=w, height=h, frames=frames, fps=fps,
                revision=revision, at=at, geometry=plan["geometry"]) as live,
+          film(waits) if action == "render" else nullcontext(lambda: None) as shown,
           Drawing(shot, plan, settings, (w, h), size, action=action, report=report, reusable=reusable, running=action == "render",
                   renderer_type=renderer_type) as draw):
         def drawn_at(times):
             for pixels in draw.pictures(times):
+                shown()
                 live.notice(pixels)
                 yield pixels
 

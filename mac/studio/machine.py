@@ -86,9 +86,14 @@ def spare():
     is ever swapped, and less what helpers were promised and do not hold yet. Every process of Ashen goes by this, again and
     again. When there is less than nothing it lets go of what it keeps, and when that is not enough, of its helpers.
     The promises are read first. What a helper takes in between then counts twice for a moment, and never not at all."""
-    owed = sum(max(0, most-weight(process)) for what in ("core", "film") for process, most in told(what) if most)
+    due = owed("core")+owed("film", but=(os.getpid(),))          # its own helpers need not mind what a film was promised
     whole, free = memory()
-    return free-whole//10-owed
+    return free-whole//10-due
+
+
+def owed(what, only=None, but=()):
+    """What was promised and is not held yet."""
+    return sum(max(0, most-weight(process)) for process, most in told(what) if most and process not in but and (only is None or process in only))
 
 
 def weight(process=None):
@@ -179,40 +184,49 @@ def seat(most=0):
     os.close(file)
 
 
-FILM = 5 << 30                               # what the process that asked for a large film comes to hold, without its helpers
+FILM = 8 << 30                               # what the process that asked for a large film comes to hold more than before, without its helpers
+films = 0                                    # those this process is at. One inside another never waits for it
+
+
+def room():
+    """A place for a film, or None when there is no memory for a large one beside those that are being drawn. The first one always
+    gets one. It is written down first and counted then, like the core of a helper. One at a time does so."""
+    import fcntl
+    with open(os.open(lies("door", 0), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600), "rb") as door:
+        fcntl.flock(door, fcntl.LOCK_EX)
+        first = not any(True for _ in told("film"))
+        if not first and spare() < FILM: return
+        file = next((file for k in range(99) if (file := taken(k, "film")) is not None), None)
+        if file is None: raise OSError("No place for a film")
+        promise(file, os.getpid(), weight()+FILM)
+        if first or spare()-owed("film", (os.getpid(),)) >= 0: return file
+        os.close(file)
 
 
 @contextmanager
-def film(waits):
-    """A place for a whole film. The first one always begins, and has every core and the chip. Another begins as soon as there is
-    room for a large one beside those that are being drawn, or when they are done. Until then it is in line with all others
-    that this user asked for, whichever Ashen they come from. Together they would take as long, and more memory than there is.
-    `waits` is told when that begins and how long it took. Gives a call for when the film has shown what it holds."""
-    import fcntl
-    door = place = began = None
+def film(waits=None):
+    """While a whole film is drawn. The first one begins at once, with every core and the chip. Another begins as soon as there is
+    room for it beside the others, or when they are done, whichever Ashen of this user they come from. Together they would take
+    about as long, and more memory than there is. `waits` hears None when that begins, and then how many seconds it took. Gives
+    a call for when the film has shown what it holds."""
+    global films
+    file = began = None
     said = False
-
-    def wait():
-        nonlocal began, said
-        began = began or monotonic()
-        if not said and monotonic()-began > 1: said = True; waits(None)          # not for somebody who only looks for his own place
-        sleep(.2)
     try:
-        with suppress(OSError): door = os.open(lies("door", 0), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-        while door is not None:                                  # one at a time looks for room, or two would find the same
-            try: fcntl.flock(door, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError: wait()
-            else: break
-        while any(True for _ in told("film")) and spare() < FILM: wait()
-        place = next((file for k in range(99) if (file := taken(k, "film")) is not None), None)
-        if place is not None: promise(place, os.getpid(), FILM)
-        if door is not None: os.close(door)
-        door = None
-        if said: waits(monotonic()-began)
-        yield lambda: place is not None and promise(place, os.getpid(), 0)
+        with suppress(OSError):                                  # where no file can be locked each goes by itself, as spare() says
+            while not films and (file := room()) is None:
+                began = began or monotonic()
+                if not said and monotonic()-began > 1:
+                    said = True
+                    if waits: waits(None)
+                sleep(.2)
+        films += 1
+        try:
+            if said and waits: waits(monotonic()-began)
+            yield lambda: file is not None and promise(file, os.getpid(), 0)
+        finally: films -= 1
     finally:
-        for file in (door, place):
-            if file is not None: os.close(file)
+        if file is not None: os.close(file)
 
 
 @contextmanager
@@ -258,10 +272,9 @@ class Machine:
             one.cpu -= cpu
             one.spans.extend(spans)
 
-    @classmethod
-    def waited(cls, seconds):
+    def waited(self, seconds):
         """Seconds in line behind other films. They say nothing about how well the cores were used."""
-        for one in cls.accounts: one.began, one.late = one.began+seconds, one.late+seconds
+        self.began, self.late = self.began+seconds, self.late+seconds
 
     @classmethod
     def most(cls, helpers, frames=False):

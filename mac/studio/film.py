@@ -26,7 +26,7 @@ from ashen_core import Renderer
 from . import listen, live, sound
 from .crew import each, flow
 from .effects import LENGTHS
-from .machine import Machine
+from .machine import Machine, film as place
 from .once import stamp
 from .quality import CODECS, OPTIONS, PRESETS, resolve
 from .reel import Home, Reel, agreed, glance, lettered, mark, marks, script, stands, unchanged
@@ -539,14 +539,14 @@ def drawn(film, pieces, progress, came=lambda: None, waits=None):
         if one["kind"] == "shot":
             one["source"] = script(one["file"])
     reel, looks = Reel(dict(size=[film.wide, film.high], name=film.size, fps=film.fps, codec=film.codec), draws, tasks), unseen(film)
-    if waits: reel.waits = waits
     items = [[(n, i) for i in range(p.frames)] for n, p in enumerate(pieces)]
-    with closing(reel), closing(flow(reel, [*items[0], *looks.values(), *chain(*items[1:])])) as frames:
+    with closing(reel), place(waits) as shown, closing(flow(reel, [*items[0], *looks.values(), *chain(*items[1:])])) as frames:
         for n, p in enumerate(pieces):
             began, sources = time.time(), {}
 
             def picture():
                 pixels, files = next(frames)
+                shown()
                 sources.update(agreed((sources, files)))
                 came()
                 return pixels
@@ -748,11 +748,11 @@ def lead(folder, final, local, run):
                      parts=[dict(key=p.key, shot=p.shot, start=p.start, frames=p.frames, done=all(p.key != q.key for q in todo)) for p in pieces])
         write(work/"now.json", state)
 
-        came, late = [0, 0.], [0.]
+        came, late = [0, 0.], []
 
         def waits(seconds):
             """Other films are being drawn, and there is no room for this one beside them."""
-            late[0] = seconds or 0.
+            if seconds is not None: late.append(seconds); machine.waited(seconds)
             state.update(doing="waiting" if seconds is None else "drawing")
             write(work/"now.json", state)
 
@@ -761,7 +761,7 @@ def lead(folder, final, local, run):
             came[0] += 1
             if time.time()-came[1] < 3: return
             came[1] = time.time()
-            state.update(frames=[came[0], frames], left=round((came[1]-state["began"]-late[0])/came[0]*(frames-came[0])))
+            state.update(frames=[came[0], frames], left=round((came[1]-state["began"]-sum(late))/came[0]*(frames-came[0])))
             write(work/"now.json", state)
 
         def progress(piece):
@@ -1126,7 +1126,7 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
         drawing = dict(doing=now.get("doing", "starting"), drawn=now.get("drawn", 0), of=now.get("new", 0), **({"frames": "%d of %d" % tuple(now["frames"])} if "frames" in now else {}), **({"seconds_left": left} if left else {}))
         about = f", about {max(1, round(left/60))} min left" if left else ""
         if older:
-            return dict(answer, drawing=drawing, do=f"The full size is being drawn as the film was before its last change{about}. It is left to finish{' for whoever waits for it' if waited else ''}, and after that next draws the change. To draw the change now, run stop first.",
+            return dict(answer, drawing=drawing, do=f"The full size {'waits for another film and is then' if now.get('doing') == 'waiting' else 'is being'} drawn as the film was before its last change{about}. It is left to finish{' for whoever waits for it' if waited else ''}, and after that next draws the change. To draw the change now, run stop first.",
                         next=go(**({"final": True} if asked else {})), stop=go(stop=True))
         return dict(answer, drawing=drawing, do=("The full size is being drawn. " if final and now.get("doing") != "waiting" else "")+("It waits for another film to be done, as there is not enough free memory for both, and then begins by itself." if now.get("doing") == "waiting" else f"It goes on drawing by itself{about}.")+" Run next to see how far it is.", next=go(**more))
     if "stopped" in done:

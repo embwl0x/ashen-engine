@@ -51,6 +51,7 @@ enum Words {
         for run in runs where run.doing != "piece" {
             let name = run.name.map(Reader.plain)
             switch run.doing {
+            case "waiting": lines.append((name ?? "A film")+" waits for another film")
             case "sound": lines.append("Adding sound"+(name.map { " to \($0)" } ?? ""))
             case "sculpt": lines.append("Shaping "+(name ?? "something new"))
             case "bring": lines.append("Bringing "+(name ?? "a picture")+" to life")
