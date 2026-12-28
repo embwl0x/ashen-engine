@@ -256,8 +256,10 @@ class Airspace:
                 if z>0: solid[:,:,k] = fill(gap/unit,slice(None))[:,:,k]
         solid[tuple(start)] = solid[tuple(end)] = False
         wall = fill(0,self.clear[i]==0)
-        cells = np.argwhere(~solid)
-        distance = distance_transform_edt(~solid)[tuple(cells.T)]
+        free = ~solid
+        cells = np.argwhere(free)
+        distance = distance_transform_edt(free)[tuple(cells.T)]
+        del solid,free
         weight = np.clip((cells-start) @ (end-start)/sum((end-start)**2),0,1)
         off = length(cells-start-weight[:,None]*(end-start))
         cost = 1+.42/np.maximum(distance,1)**2+.025*off
@@ -275,8 +277,10 @@ class Airspace:
             dark[j[inside]] = wall[tuple(q[inside].T)]
         cost += 2*dark
         # Join each pair of neighbours once. Diagonals cost their true length.
-        ids = np.full(shape,-1)
-        ids[tuple(cells.T)] = np.arange(len(cells))
+        # At most 48 steps plus two margins per axis. Keep edge indices compact
+        # and release the edge lists before the shortest-path search.
+        ids = np.full(shape,-1,dtype=np.int32)
+        ids[tuple(cells.T)] = np.arange(len(cells),dtype=np.int32)
         edges = []
         for move in (np.indices((3,3,3)).reshape(3,-1).T-1)[14:]:
             u = ids[tuple(slice(max(0,-d),n-max(0,d)) for d,n in zip(move,shape))]
@@ -285,7 +289,9 @@ class Airspace:
             x,y = u[ok],v[ok]
             edges.append((x,y,length(move)*(cost[x]+cost[y])))
         x,y,w = map(np.concatenate,zip(*edges))
+        del edges
         graph = csr_matrix((w,(x,y)),shape=(len(cells),)*2)
+        del x,y,w
         first,last = ids[tuple(start)],ids[tuple(end)]
         _,prev = dijkstra(graph,directed=False,indices=first,return_predecessors=True)
         path = [last]
@@ -302,17 +308,22 @@ class Airspace:
         time, until, pad = (np.broadcast_to(v,shape).ravel() for v in (time,until,pad))
         blocked = np.zeros(len(start),bool)
         closest = np.inf
+        segments = np.arange(len(start))
+        delta = None
         for indices, tree, radius, size, clock in self.groups:
             if tree is None:
-                i,j = np.repeat(np.arange(len(start)),len(indices)), np.tile(indices,len(start))
+                i,j = np.repeat(segments,len(indices)), np.tile(indices,len(start))
             else:
                 # Cover a long line of sight with small balls. One ball would take in half the city.
-                delta = end-start
-                count = np.clip(np.ceil(length(delta)/(2*size)),1,32).astype(int)
-                rows = np.repeat(np.arange(len(start)),count)
+                if delta is None:
+                    delta = end-start
+                    distance = length(delta)
+                    padding = np.sqrt(3)*pad
+                count = np.clip(np.ceil(distance/(2*size)),1,32).astype(int)
+                rows = np.repeat(segments,count)
                 u = (np.arange(len(rows))+.5-np.repeat(count.cumsum()-count,count))/count[rows]
                 mid = start[rows]+u[:,None]*delta[rows]
-                span = radius+np.sqrt(3)*pad+.5*length(delta)/count
+                span = radius+padding+.5*distance/count
                 reach = np.hypot(span,size+.5*clock*(until-time)) if clock else span
                 near = tree.query_ball_point(np.column_stack((mid,clock*(time[rows]+until[rows])*.5)),reach[rows])
                 i = np.repeat(rows,[len(q) for q in near])

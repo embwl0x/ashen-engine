@@ -303,16 +303,19 @@ def balance(dt,gravity,height,lever,hip,support,load,reserve,free,knee=None):
     from scipy.sparse import diags, eye, vstack
     from scipy.linalg import solveh_banded
     n = len(hip)
-    x,y = eye(2*n,format="csr")[::2],eye(2*n,format="csr")[1::2]
+    basis = eye(2*n,format="csr")
+    x,y = basis[::2],basis[1::2]
+    del basis
     # Reflect the end samples for zero velocity. The pressure centre leads a falling mass.
     d = diags([1.,-2.,1.],[-1,0,1],shape=(n,n),format="csr")
     d[0,0] = d[-1,-1] = -1
     acc = d/(dt*dt)
     centre = x+lever*y
     z = np.asarray(height).reshape(-1,1)
-    pressure = centre-(acc@centre).multiply(z/gravity)
+    acceleration = acc@centre
+    pressure = centre-acceleration.multiply(z/gravity)
     # Angular acceleration and gravity both contribute to the moment about the hip.
-    torque = lever*(y-(acc@centre).multiply(.35*z/gravity))
+    torque = lever*(y-acceleration.multiply(.35*z/gravity))
     anchor = np.asarray(free)[:,None]
     costs = [(pressure, support-load, 6*anchor),
              (torque, -load, 1.), (centre, support-load, 1.3*anchor/reserve),
@@ -320,7 +323,7 @@ def balance(dt,gravity,height,lever,hip,support,load,reserve,free,knee=None):
              (acc@x,0,.022/reserve),(acc@y,0,.012/reserve)]
     if knee is not None:
         # Below the thigh, the knee carries the upper links and their load with a shorter lever.
-        costs.append((.86*centre-(acc@centre).multiply(.46*z/gravity),.86*knee-load,.9*anchor/reserve))
+        costs.append((.86*centre-acceleration.multiply(.46*z/gravity),.86*knee-load,.9*anchor/reserve))
     A = vstack([a.multiply(w) for a,_,w in costs],format="csr")
     b = np.vstack([np.broadcast_to(v*w,hip.shape) for _,v,w in costs])
     H = A.T@A

@@ -297,8 +297,14 @@ class Fabric:
         color = Material(color).linear_rgb() if isinstance(color, str) else color
         unit = lambda v: v/np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-12)
         p, t, a, b = self.smooth @ np.asarray(points, "f4"), self.tri, self.a, self.b
-        n = unit(self.spread @ np.cross(p[t[:, 1]]-p[t[:, 0]], p[t[:, 2]]-p[t[:, 0]]))
-        out, back = p+n*self.thickness/2, p-n*self.thickness/2
+        origin = p[t[:, 0]]
+        edges = p[t[:, 1]]-origin, p[t[:, 2]]-origin
+        del origin
+        n = unit(self.spread @ np.cross(*edges))
+        del edges
+        offset = n*self.thickness/2
+        out, back = p+offset, p-offset
+        del offset
         side = unit(np.cross(p[b]-p[a], n[a]+n[b]))
         points = np.concatenate((out, back, out[a], back[a], out[b], back[b]))
         surface = np.zeros((len(points), 6), "f4")
