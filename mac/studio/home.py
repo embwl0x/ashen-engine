@@ -4,6 +4,7 @@ stays what it was, with everything a file cannot hold. What is new becomes a mod
 which everything is new."""
 from base64 import b64decode, b64encode
 from copy import deepcopy
+from functools import lru_cache
 from itertools import count
 import json
 import os
@@ -18,7 +19,7 @@ from . import glb, into, ways
 from .glb import TURN, quaternions, srgb
 from .render import TAKES
 from .schema import Problem
-from .shared import alone, put, slug
+from .shared import alone, local, put, slug
 from .sculpt import rotate
 
 CAME = TAKES/"came"                                      # the models that were cut out of what came back
@@ -28,7 +29,7 @@ MOST = 100                                               # things of their own t
 
 def keep(folder, base, end, data):
     """Bytes in a file of their own. The same ones again take the file they have, and nothing that lies there is written over."""
-    folder.mkdir(parents=True, exist_ok=True)
+    local(folder).mkdir(parents=True, exist_ok=True)
     with alone(folder):
         file = next(p for p in (folder/f"{base}{f'-{k}' if k > 1 else ''}{end}" for k in count(1)) if not os.path.lexists(p) or p.is_file() and p.stat().st_size == len(data) and p.read_bytes() == data)
         if not file.exists(): put(file, data)
@@ -57,6 +58,15 @@ def beam(rows):
     at = np.array([(np.asarray(v["position"], float)+v.get("to", v["position"]))/2 for v in rows]); return at, np.array([np.subtract(v["aim"], a) if "aim" in v else (0, 0, -1.) for v, a in zip(rows, at)])
 
 
+@lru_cache(64)
+def sun(text):
+    """The way the sun shines under some sky, and how strong and in what color. Nothing when there is none a file could hold."""
+    from .export import SUN
+    from .scene import Shot
+    s = Shot({"version": "1", "duration": 1, "materials": {"m": {"color": "#808080"}}, "objects": {"m": {"shape": "box", "material": "m"}}, "camera": {"eye": [0, -5, 2], "target": [0, 0, 1]}, **json.loads(text)}, defer=True).frame(0., still=True)[0]; ink = np.asarray(s.sun.color, float); most = max(ink.max(), 1e-9)
+    return None if float(getattr(s, "area_radius", 0) or 0) or s.sun.power <= 0 else dict(turn=lens([np.asarray(s.sun.direction, float)], np.zeros((1, 3)))[0], power=[SUN*s.sun.power*most], hue=ink/most)
+
+
 def values(data, t=0.):
     """Where each thing of a scene is at a moment and how strong it shines, the way a file says it, each inside what holds it."""
     from .export import LAMP
@@ -67,6 +77,7 @@ def values(data, t=0.):
     for word, q in (("camera", p["camera"]), *(("views."+k, v) for k, v in p.get("views", {}).items())): out[word] = dict(move=TURN @ np.asarray(q["eye"], float), turn=lens([q["eye"]], [q["target"]], [q.get("roll", 0)])[0], fov=[np.radians(q.get("fov", 45))])
     for key, q in p.get("lamps", {}).items(): at, way = beam([q]); ink = np.array(Surface(q.get("color", "#ffd2a0")).linear_rgb()); out["lamps."+key] = dict(move=TURN @ at[0], power=[LAMP*q.get("power", 1)*ink.max()], hue=ink/max(ink.max(), 1e-9), **({"turn": lens(-unit(way), np.zeros((1, 3)))[0]} if "aim" in q else {}))
     for key, q in p["materials"].items(): m = Surface(**({"roughness": .55} | {k: v for k, v in q.items() if k in ("color", "roughness", "metallic")})); out["materials."+key] = dict(color=m.linear_rgb(), rough=[m.roughness], metal=[m.metallic])
+    if light := sun(json.dumps({**{k: data[k] for k in ("world", "season") if k in data}, "light": p.get("light", data.get("light", {}))}, sort_keys=True)): out["light"] = light
     return {k: {w: rounded(v, 6) for w, v in q.items()} for k, q in out.items()}
 
 
@@ -146,8 +157,9 @@ def root(stage):
 class Back:
     """A stage beside the scene it came from, or beside an empty one."""
 
-    def __init__(self, stage, name, quick=False):
-        self.quick = quick; self.eyes_of = {}; self.whole = set(); self.stage, self.name, self.changed, self.notes, self.models, self.fresh = stage, name, [], list(getattr(stage, "notes", ())), {}, []; self.top, said = root(stage); self.foreign = said is None; long = max((c.seconds for c in stage.clips), default=0.)
+    def __init__(self, stage, name, quick=False, had=None, others=()):
+        """`had` is what new things of this file were called before, and `others` the names that are taken elsewhere."""
+        self.quick, self.had, self.others = quick, dict(had or {}), others; self.eyes_of = {}; self.whole = set(); self.stage, self.name, self.changed, self.notes, self.models, self.fresh = stage, name, [], list(getattr(stage, "notes", ())), {}, []; self.top, said = root(stage); self.foreign = said is None; long = max((c.seconds for c in stage.clips), default=0.)
         self.said = said or {"scene": {"version": "1", "duration": round(float(min(max(long, 1), 60)), 3) if long > .05 else 4, "camera": {"eye": [0, -5, 1.6], "target": [0, 0, 1], "fov": 40}, "materials": {"own": {"color": "#b0aca4", "roughness": .7}}, "objects": {}}, "sent": {}, "looks": {}, "lamps": {}, "inner": []}
         for q in stage.looks:                                  # some programs put a number behind a name
             if self.said["looks"] and re.sub(r"\.\d{3}$", "", q.name) not in self.said["looks"] and (near := [n for n in self.said["looks"] if re.fullmatch(re.escape(n)+r"[ ._-]?\d+", q.name)]): near.sort(key=len, reverse=True); q.name = next((n for n in near if not alike(self.said["looks"][n], worn(q))), near[0])
@@ -270,13 +282,13 @@ class Back:
     # one thing after the other
     def placed(self, path, i, times, was, up=None):
         R, T = self.frames(i, times, up); there = [np.asarray(q.get("position", (0, 0, 0)), float) for q in was]; grow = [np.broadcast_to(np.asarray(q.get("scale", 1), float), 3)*(float(q.get("size", 1)) if q.get("shape") == "text" else 1) for q in was]; size = np.linalg.norm(R, axis=1); turn = R/np.maximum(size[:, None], 1e-12)
-        flip = np.linalg.det(turn) < 0; size[flip, 0] *= -1; turn[flip, :, 0] *= -1; ask = np.stack([rotate(*q.get("rotation", ())) for q in was]).astype(float); wide = max(1., np.abs(there).max()); done = []
-        if self.put(path, "position", times, T, there, 2e-3 if any("drop" in q for q in was) else 2e-4*wide): done.append("moved")
-        if np.abs(turn-ask).max() > 2e-3:
+        flip = np.linalg.det(turn) < 0; size[flip, 0] *= -1; turn[flip, :, 0] *= -1; fine = .05 if self.quick else 1; ask = np.stack([rotate(*q.get("rotation", ())) for q in was]).astype(float); wide = max(1., np.abs(there).max()); done = []
+        if self.put(path, "position", times, T, there, 2e-3 if any("drop" in q for q in was) else 2e-4*wide*fine): done.append("moved")
+        if np.abs(turn-ask).max() > 2e-3*fine:
             a = np.unwrap(Rotation.from_matrix(turn).as_euler("xyz", degrees=True), axis=0, period=360); done += ["turned"]*self.put(path, "rotation", times, a, a+1e3, .02, lambda v: rounded(v, 3))
-        if np.abs(size-grow).max() > 1e-3*np.abs(grow).max():
+        if np.abs(size-grow).max() > 1e-3*fine*np.abs(grow).max():
             if (size <= 0).any(): self.notes.append(f"{path} was mirrored there, which stays out"); size = np.abs(size)
-            letters = np.array([float(q.get("size", 1)) if q.get("shape") == "text" else 1. for q in was])[:, None]; done += ["resized"]*self.put(path, "scale", times, np.clip(size/letters, .001, 500), np.array(grow)/letters, 1e-3)
+            letters = np.array([float(q.get("size", 1)) if q.get("shape") == "text" else 1. for q in was])[:, None]; done += ["resized"]*self.put(path, "scale", times, np.clip(size/letters, .001, 500), np.array(grow)/letters, 1e-3*fine)
         if done: self.changed.append(f"{path.partition('.')[2]} {', '.join(done)}")
 
     def shaped(self, path, i, own):
@@ -377,7 +389,7 @@ class Back:
         n = self.stage.nodes[i]; sent = self.said["lamps"].get("light", {})
         if not n.lamp or not sent: return
         W = self.stage.seen(i, 0, self.clips, self.top)[0]; way = unit(W[:3, 2]) @ TURN; light = self.data.setdefault("light", {}); light = light if isinstance(light, dict) else deepcopy(self.light); done = []; power, hue = float(n.lamp.get("power", 1)), np.asarray(n.lamp.get("color", (1, 1, 1)), float); first = np.asarray(self.said["sent"]["light"].get("way", way), float)
-        if np.abs(way-first).max() > 3e-3:
+        if np.abs(way-first).max() > (3e-4 if self.quick else 3e-3):
             if {"time", "sun", "real"} & light.keys() or "world" in self.data: light["sun"] = [round(float(np.degrees(np.arctan2(way[1], way[0]))), 2), round(float(np.degrees(np.arcsin(np.clip(way[2], -1, 1)))), 2)]
             else: light["direction"] = rounded(way, 4)
             done.append("moved")
@@ -413,9 +425,11 @@ class Back:
 
     # ---- what is new
     def free(self, name, taken, other="thing"):
+        whose = f"{other} {name}"
+        if self.had.get(whose, name) not in taken and whose in self.had: return self.had[whose]
         base = re.sub(r"[^a-z0-9_-]+", "_", name.lower()).strip("_-")[:40]; base = base if base[:1].isalpha() else f"{other}_{base}".strip("_"); out, k = base, 2
-        while out in taken: out = f"{base}_{k}"; k += 1
-        return out
+        while out in taken or out in self.others: out = f"{base}_{k}"; k += 1
+        self.had[whose] = out; return out
 
     def neutral(self):
         if "own" not in self.data["materials"]: self.data["materials"]["own"] = {"color": "#b0aca4", "roughness": .7}

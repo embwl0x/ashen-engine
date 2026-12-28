@@ -128,8 +128,8 @@ class Link:
 
     def __init__(self, folder):
         self.folder = bpy.path.abspath(folder).rstrip("/\\"); self.theirs, self.own = (os.path.join(self.folder, k) for k in (WORD, "blender")); os.makedirs(self.own, exist_ok=True)
-        worlds = [int(m[1]) for f in os.listdir(self.own) if (m := re.fullmatch(r"world-(\d+)\.glb", f))]; self.on = 0; self.world = self.last = max(worlds, default=0); self.n = int(time.time()*10) % 10**9; self.mark = self.look = self.eye = None; self.known, self.sent, self.paints, self.names = {}, {}, {}, set()
-        self.heard, self.base, self.when, self.brought = {}, {}, {}, set(); self.dirty = 0.; self.told = 0; self.said = "Linked"; self.busy = self.deaf = False; s = bpy.data.scenes.new("Ashen"); self.uid = uid(s); bpy.context.window.scene = s
+        self.last = max((int(m[1]) for f in os.listdir(self.own) if (m := re.fullmatch(r"world-(\d+)\.glb", f))), default=0); self.on = self.world = self.made = 0; self.n = int(time.time()*10) % 10**9; self.mark = self.look = self.eye = self.stuck = None; self.known, self.paints, self.names = {}, {}, set()
+        self.edits, self.base, self.first, self.brought = {}, {}, {}, set(); self.dirty = 0.; self.due = False; self.said = "Linked"; self.busy = self.deaf = False; s = bpy.data.scenes.new("Ashen"); self.uid = uid(s); bpy.context.window.scene = s
 
     @property
     def scene(self): return next((s for s in bpy.data.scenes if uid(s) == self.uid), None)
@@ -165,47 +165,68 @@ class Link:
         s = self.scene; file = os.path.join(self.theirs, f"world-{k}.glb"); old, marks = list(s.objects), [m for m in s.timeline_markers if m.camera]; at = s.frame_current; chosen = {str(o.get(WORD) or o.name) for o in old if o.select_get()}; before = {uid(d) for some in kinds() for d in some}
         take(file, file[:-3]+"hdr"); fresh = [(some, d) for some in kinds() for d in some if uid(d) not in before]
         for m in marks: s.timeline_markers.remove(m)
-        for o in old: bpy.data.objects.remove(o)
+        self.clear(old)
         for some in kinds():
             for d in [d for d in some if uid(d) in self.brought and not d.users]: some.remove(d)
         for some, d in fresh:                               # its own name is free again by now
             name = re.sub(r"\.\d{3}$", "", d.name)
             if name != d.name and name not in some: d.name = name
-        self.brought = {uid(d) for _, d in fresh}; self.on = k; self.world = 0; s.frame_set(at); [o.select_set(True) for o in s.objects if str(o.get(WORD) or o.name) in chosen]
-        self.learn(); self.heard = {}; self.base = {row[0]: dict(row[1]) for row in (*self.known.values(), *self.paints.values())}; self.said = "Linked"
+        self.brought = {uid(d) for _, d in fresh}; self.on = k; self.world = self.made = 0; self.edits = {}; self.stuck = None; s.frame_set(at); [o.select_set(True) for o in s.objects if str(o.get(WORD) or o.name) in chosen]
+        self.first = {}; [self.first.setdefault(str(o.get(WORD)), uid(o)) for o in s.objects if o.get(WORD)]; self.base = {}; self.learn(); self.base = {row[0]: dict(row[1]) for row in (*self.known.values(), *self.paints.values())}; self.said = "Linked"
+
+    def clear(self, old):
+        """Take the world before out of the scene. What other scenes show too, or something else still needs, stays in the file."""
+        s = self.scene; others = {c for q in bpy.data.scenes if q != s for c in (q.collection, *q.collection.children_recursive)}
+        for home in [*(c for c in s.collection.children_recursive if c not in others), s.collection]:
+            for c in [c for c in home.children if c in others or uid(c) in self.brought and not any(o not in old for o in c.all_objects)]: home.children.unlink(c)
+            for o in [o for o in home.objects if o in old]: home.objects.unlink(o)
+        rest = [o for o in old if not o.users_scene and not o.users_collection]
+        while gone := [o for o in rest if not o.users or uid(o) in self.brought]:
+            rest = [o for o in rest if o not in gone]; bpy.data.batch_remove(gone)
 
     def learn(self):
-        """How everything is now, to see what changes from here."""
-        bpy.context.view_layer.update(); s = self.scene; self.names = {o.name for o in s.objects}; seen = {}
-        for o in s.objects: key = str(o.get(WORD, "")) if len(str(o.get(WORD, ""))) < 200 else ""; seen.setdefault(key, []).append(o)
-        self.known = {o.name: [key if key and len(some) == 1 else o.name, self.where(o), self.wear(o)] for key, some in seen.items() for o in some if not self.moves(o) and len(str(o.get(WORD, ""))) < 200 and (key or self.world)}
+        """How everything is now, to see what changes from here. A copy goes by its own name, as the first of them has the one Ashen gave."""
+        bpy.context.view_layer.update(); s = self.scene; self.names = {o.name for o in s.objects}; self.known = {}
+        for o in s.objects:
+            key = str(o.get(WORD, "")); own = key and self.first.get(key) == uid(o)
+            if len(key) < 200 and (own or self.world) and not self.moves(o): self.known[o.name] = [key if own else o.name, self.where(o), self.wear(o)]
         worn = {m.material.name for o in s.objects for m in o.material_slots if m.material}; base = lambda n: n if re.sub(r"\.\d{3}$", "", n) in worn else re.sub(r"\.\d{3}$", "", n)
-        self.paints = {n: ["materials."+base(n), self.paint(m)[1]] for n in worn if not curves((m := bpy.data.materials[n]).node_tree)}; self.sent, self.when = {}, {}; self.dirty = 0.
+        self.paints = {n: ["materials."+base(n), self.paint(m)[1]] for n in worn if not curves((m := bpy.data.materials[n]).node_tree)}; self.dirty = 0.
 
     def wear(self, o): return [m.material.name if m.material else "" for m in o.material_slots]
 
     def tick(self):
         """See what is new here, take in what is new there, and tell."""
-        if self.busy or not self.scene: return
+        if self.busy or not self.scene or bpy.context.mode != "OBJECT": return
         if bpy.context.scene != self.scene: self.said = "Go to the scene Ashen to go on"; return
         self.busy = True
-        try: tell, on = self.gather(), self.on; self.told = self.n+1 if tell else self.told; self.hear(); self.speak(tell or on != self.on)
+        try:
+            self.due |= self.gather()
+            if not any(q.bl_idname.startswith("TRANSFORM") for w in bpy.context.window_manager.windows for q in getattr(w, "modal_operators", ())): self.hear()      # nothing moves under somebody's hand
+            self.speak()
         finally: self.busy = False
 
     def gather(self):
         """What somebody changed here since the last time."""
-        s = self.scene; tell = False
-        if bpy.context.mode != "OBJECT": return False
-        bpy.context.view_layer.update(); rows = [(row, self.where(o)) for name, row in self.known.items() if (o := s.objects.get(name))]+[(row, self.paint(m)[1]) for name, row in self.paints.items() if (m := bpy.data.materials.get(name))]
+        s = self.scene; tell = False; bpy.context.view_layer.update(); rows = [(row, self.where(o)) for name, row in self.known.items() if (o := s.objects.get(name))]+[(row, self.paint(m)[1]) for name, row in self.paints.items() if (m := bpy.data.materials.get(name))]
         for row, now in rows:
             new = {k: v for k, v in now.items() if off(v, row[1].get(k, v))}
-            if new: self.sent.setdefault(row[0], {}).update(new); row[1] = now; self.when.update({(row[0], k): self.n+1 for k in new}); tell = True
+            if not new: continue
+            row[1] = now
+            if row[0].startswith("materials.") and row[0] not in self.base: self.dirty = time.time()      # one that was made here goes with its world
+            else: self.edits.setdefault(row[0], {}).update(new, n=self.n+1); tell = True
         for name, row in self.known.items():
             if (o := s.objects.get(name)) and self.wear(o) != row[2]: row[2] = self.wear(o); self.dirty = time.time()
         if self.on and {o.name for o in s.objects} != self.names: self.names, self.dirty = {o.name for o in s.objects}, time.time()
-        if self.dirty and self.on and time.time()-self.dirty > QUIET:
-            self.deaf = True; self.last += 1; file = os.path.join(self.own, f"world-{self.last}.glb"); new = os.path.join(self.own, "new.glb"); at = s.frame_current; s.frame_set(s.frame_start); give(new); s.frame_set(at); os.replace(new, file); self.world = self.last; self.learn(); self.deaf = False; tell = True; old = os.path.join(self.own, f"world-{self.last-1}.glb"); os.path.exists(old) and os.remove(old)
+        if self.dirty and self.on and time.time()-self.dirty > QUIET: self.dirty = time.time()+5; self.whole(); tell = True      # should it fail, once more after a while
         return tell
+
+    def whole(self):
+        """The world as it is here, as a file."""
+        s = self.scene; file, new = (os.path.join(self.own, k) for k in (f"world-{self.last+1}.glb", "new.glb")); at = s.frame_current; self.deaf = True
+        try: s.frame_set(s.frame_start); give(new); os.replace(new, file)
+        finally: s.frame_set(at); self.deaf = False
+        self.last += 1; self.world, self.made = self.last, self.n+1; self.learn()
 
     def hear(self):
         file = os.path.join(self.theirs, "now.json")
@@ -214,28 +235,31 @@ class Link:
             if mark == self.mark: return
             with open(file, encoding="utf-8") as f: q = json.load(f)
         except (OSError, ValueError): return
-        seen = q.get("seen", {}).get("blender", 0)
+        seen, wrong = q.get("seen", {}).get("blender", 0), q.get("wrong", {}).get("blender") or {}; self.edits = {k: e for k, e in self.edits.items() if e["n"] > seen}; self.stuck = wrong.get("why") if self.world and wrong.get("world") == self.world else None; self.said = f"Ashen can not take this: {self.stuck}" if self.stuck else "Linked"
         if q["world"] != self.on:
-            if self.on and (self.dirty or self.told > seen): return      # first Ashen takes in what is new here
-            self.load(q["world"])
-        self.mark = mark; old, self.heard = self.heard, q.get("things", {}); at = {row[0]: name for name, row in self.known.items()}; on = {row[0]: name for name, row in self.paints.items()}
-        for key in {**old, **self.heard}:                    # what is not listed any more is again as it was, and what changed here since is newer
-            a, b = old.get(key, {}), self.heard.get(key, {}); new = {w: v for w in {**a, **b} if a.get(w) != b.get(w) and self.when.get((key, w), 0) <= seen and (v := b.get(w, self.base.get(key, {}).get(w))) is not None}
+            if self.on and (self.edits or self.dirty or self.stuck or self.made > seen): return      # first Ashen takes in what is new here
+            self.load(q["world"]); self.due = True
+        self.mark = mark; things = q.get("things", {}); s = self.scene
+        for name, row in (*self.known.items(), *self.paints.items()):      # everything is as Ashen says, but for what it has not seen yet
+            key = row[0]
+            if key not in self.base: continue
+            mine = self.edits.get(key, {}); told = {**self.base[key], **things.get(key, {})}; new = {w: v for w, v in told.items() if w not in mine and w in row[1] and off(v, row[1][w], 6e-3 if w in ("color", "hue") else 1e-4)}
             if not new: continue
-            if key in at and (o := self.scene.objects.get(at[key])): self.place(o, new); bpy.context.view_layer.update(); self.known[at[key]][1] = self.where(o)
-            elif key in on and (m := bpy.data.materials.get(on[key])) and (node := self.paint(m)[0]):
-                for w, name in (("color", "Base Color"), ("rough", "Roughness"), ("metal", "Metallic")):
-                    if w in new and not node.inputs[name].is_linked: node.inputs[name].default_value = (*new[w], 1) if w == "color" else new[w][0]
-                self.paints[on[key]][1] = self.paint(m)[1]
+            if not key.startswith("materials."):
+                if o := s.objects.get(name): self.place(o, new); bpy.context.view_layer.update(); row[1] = self.where(o)
+            elif (m := bpy.data.materials.get(name)) and (node := self.paint(m)[0]):
+                for w, slot in (("color", "Base Color"), ("rough", "Roughness"), ("metal", "Metallic")):
+                    if w in new and not node.inputs[slot].is_linked: node.inputs[slot].default_value = (*new[w], 1) if w == "color" else new[w][0]
+                row[1] = self.paint(m)[1]
         if q.get("look") != self.look: self.look = q.get("look"); show(os.path.join(self.theirs, "look.png"))
 
-    def speak(self, tell):
-        s = self.scene; eye = {"at": round(s.frame_current/(s.render.fps/s.render.fps_base), 3), "eye": self.view()}
-        if eye != self.eye and not getattr(bpy.context.screen, "is_animation_playing", False): self.eye = eye; tell = True
-        if tell:
-            self.n += 1; file = os.path.join(self.own, "now.json")
-            with open(file+".new", "w", encoding="utf-8") as f: json.dump({"n": self.n, "on": self.on, "world": self.world, "things": self.sent, "heard": self.heard, **self.eye}, f)
-            os.replace(file+".new", file)
+    def speak(self, **more):
+        s = self.scene; eye = {"at": round(s.frame_current/(s.render.fps/s.render.fps_base), 3), "eye": self.view()} if s else self.eye
+        if eye != self.eye and not getattr(bpy.context.screen, "is_animation_playing", False): self.eye = eye; self.due = True
+        if self.due or more:
+            file = os.path.join(self.own, "now.json")
+            with open(file+".new", "w", encoding="utf-8") as f: json.dump({"n": self.n+1, "world": self.world, "edits": self.edits, **(self.eye or {}), **more}, f)
+            os.replace(file+".new", file); self.n += 1; self.due = False; old = os.path.join(self.own, f"world-{self.last-1}.glb"); os.path.exists(old) and os.remove(old)
 
     def view(self):
         """How somebody looks at it in the 3D view, if Ashen shall look the same way."""
@@ -257,7 +281,9 @@ QUIET = .8
 _link = None
 
 
-def off(a, b): return max((abs(x-y) for x, y in zip(a, b)), default=0) > 1e-5 and max((abs(x+y) for x, y in zip(a, b)), default=0) > 1e-5*(len(a) == 4)
+def off(a, b, by=1e-5):
+    """Whether two values differ. A turn is the same with all its signs the other way."""
+    by = by*max(1, *(abs(x)*.02 for x in a)); return max((abs(x-y) for x, y in zip(a, b)), default=0) > by and (len(a) != 4 or max(abs(x+y) for x, y in zip(a, b)) > by)
 
 
 def upright(eye, new=None):
@@ -301,6 +327,8 @@ class ASHEN_OT_unlink(bpy.types.Operator):
     bl_idname, bl_label, bl_description = "ashen.unlink", "Unlink", "Stop working together. Everything stays as it is here"
     def execute(self, context):
         global _link
+        try: _link.speak(off=True)
+        except OSError: pass
         _link = None; return {"FINISHED"}
 
 
