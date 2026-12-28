@@ -1,0 +1,257 @@
+"""A figure learns an expression from a picture of it.
+
+The picture shows the same face from the front as the one the figure has its face from, with another look on it: glad, one lid shut,
+a sound on the lips. Where every spot of the skin has gone is read off the two, and how much lighter or darker it got there, as in
+a fold beside a mouth. The muscles that come closest say how deep a cheek stands out and how far the jaw is open, and what they
+leave over is taken from the picture itself. The word is the name of the picture. No word is known here."""
+import re
+
+import numpy as np
+from scipy.ndimage import gaussian_filter, map_coordinates, maximum_filter, median_filter, minimum_filter
+from scipy.optimize import lsq_linear
+from scipy.spatial import cKDTree
+
+from .muscles import Laid, part, smooth
+from .threads import together
+
+CORNERS = 0, 3          # the two of the marks of an eye that no lid moves
+
+
+class Flat:
+    """Where every place of a picture comes to lie on another, from a few that belong together."""
+
+    def __init__(self, a, b, loose=2.):
+        self.laid = Laid(np.c_[a, np.zeros(len(a))]+np.c_[np.zeros((len(a), 2)), np.arange(len(a)) % 2*1e-3], np.c_[b, np.zeros(len(b))], loose)
+
+    def __call__(self, q): return self.laid(np.c_[q, np.zeros(len(q))])[:, :2]
+
+
+def pairs(a, b, seam, up):
+    """Marks of two pictures that lie on the skin above the line of the lips, or on the skin below it."""
+    P, Q = [], []; add = lambda name, some=slice(None): (P.append(part(a, name)[some]), Q.append(part(b, name)[some]))
+    for name in ("contour", "left_brow", "right_brow", "nose", "crest"): add(name)
+    for name in ("left_eye", "right_eye"): add(name, list(CORNERS))
+    lips = part(a, "lips"); y = seam(lips[:, 0]); w = np.ptp(lips[:, 0]); end = (np.abs(lips[:, 0]-lips[:, 0].min()) < .06*w) | (np.abs(lips[:, 0]-lips[:, 0].max()) < .06*w); add("lips", end | ((lips[:, 1] < y) == up)); add("mouth", slice(0, 3) if up else slice(3, 6)); return np.concatenate(P), np.concatenate(Q)
+
+
+def flow(one, two, a, b, seam, hidden, size):
+    """How far every dot of a picture has gone in another one, for the skin above the line of the lips and for what is below it. `hidden` is where something is worn over the skin, `size` how many dots a centimetre is."""
+    tall, wide = one.shape[:2]; lo, hi = a.min(0), a.max(0); m = .35*(hi-lo); x0, y0 = np.maximum(np.floor(lo-m), 0).astype(int); x1, y1 = np.minimum(np.ceil(hi+m), (wide, tall)).astype(int); Y, X = np.mgrid[y0:y1, x0:x1]; at = np.stack((X.ravel(), Y.ravel()), 1)+.5
+    grey = lambda im: np.log(im.mean(2)+.03); R, E = grey(one), grey(two); eye = np.zeros(X.shape, bool)
+    for marks in (a, b):
+        for name in ("left_eye", "right_eye"): q = part(marks, name); c, r = q.mean(0), np.maximum(np.ptp(q, axis=0)/2, 1)*[1.25, 1.]; r[1] = max(r[1], .62*r[0]); eye |= (((np.stack((X, Y), -1)+.5-c)/r)**2).sum(-1) < 1
+    out = []
+    def side(up):
+        p, q = pairs(a, b, seam, up); ring = np.array([[x, y] for x in np.linspace(x0, x1, 7) for y in np.linspace(y0, y1, 7) if x in (x0, x1) or y in (y0, y1)]); f = (Flat(np.concatenate((p, ring)), np.concatenate((q, ring)))(at)-at).reshape(*X.shape, 2); line = seam(X[0]+.5)[None]; beside = (X+.5 < seam.ends[0, 0]) | (X+.5 > seam.ends[1, 0]); mine = (((Y+.5 < line) if up else (Y+.5 > line)) | beside) & ~eye & ~hidden[y0:y1, x0:x1]
+        for s, odd in ((1.1, .8), (.6, .5), (.35, .25), (.2, .1), (.2, .06)):
+            s = s*size; fine = lambda im: im-gaussian_filter(im, 1.5*s); r = fine(gaussian_filter(R, .15*s))[y0:y1, x0:x1]; e_ = fine(gaussian_filter(E, .15*s)); gy, gx = np.gradient(e_)
+            for _ in range(8):
+                c = [Y+f[..., 1], X+f[..., 0]]; w, wx, wy = (map_coordinates(v, c, order=1, mode="nearest") for v in (e_, gx, gy)); d = r-w; h = mine/(1+(d/odd)**2); blur = lambda v: gaussian_filter(v*h, s); xx, xy, yy, dx, dy = blur(wx*wx)+2e-6, blur(wx*wy), blur(wy*wy)+2e-6, blur(wx*d), blur(wy*d); D = xx*yy-xy*xy; go = np.stack(((yy*dx-xy*dy)/D, (xx*dy-xy*dx)/D), -1); go *= np.minimum(1, .12*size/np.maximum(np.linalg.norm(go, axis=-1, keepdims=True), 1e-6)); sure = np.minimum(xx, yy); sure = sure/(sure+1e-5)*gaussian_filter(mine.astype("f4"), .5*s); go *= sure[..., None]; f = f+np.stack([gaussian_filter(go[..., j], .7*s) for j in (0, 1)], -1)
+        # Inside open lips nothing matches, and there the marks know best.
+        for q, d_ in zip(*(lambda A, B: (A, B-A))(*(np.concatenate(v) for v in zip(*[(part(a, m_)[i_], part(b, m_)[i_]) for m_, i_ in (("mouth", slice(0, 3) if up else slice(3, 6)),)])))):
+            e = d_-f[int(np.clip(q[1]-y0, 0, f.shape[0]-1)), int(np.clip(q[0]-x0, 0, f.shape[1]-1))]; e = e*float(smooth(.12, .3, np.linalg.norm(e)/size)); f = f+e*np.exp(-(((X+.5-q[0])/(.55*size))**2+((Y+.5-q[1])/(.45*size))**2))[..., None]*.8
+        return f
+    up, low = together(side, [True, False]); return Flow(up, low, x0, y0)
+
+
+class Flow:
+    def __init__(self, up, low, x0, y0): self.up, self.low, self.x0, self.y0 = up, low, x0, y0
+
+    def __call__(self, u, up):
+        """How far the dots `u` have gone, `up` is how much each belongs above the lips."""
+        c = [u[:, 1]-self.y0-.5, u[:, 0]-self.x0-.5]; take = lambda f: np.stack([map_coordinates(f[..., j], c, order=1, mode="nearest") for j in (0, 1)], 1); return take(self.up)*up[:, None]+take(self.low)*(1-up[:, None])
+
+
+def see(im, at): return np.stack([map_coordinates(im[..., j], [at[..., 1]-.5, at[..., 0]-.5], order=1, mode="nearest") for j in range(im.shape[2])], -1)
+
+
+def framed(im, marks, rgb, a):
+    """A picture and its marks, moved, turned and sized so that the head lies where it does in the other one."""
+    still = np.concatenate([part(a, n)[list(CORNERS)] for n in ("left_eye", "right_eye")]+[part(a, "crest"), part(a, "contour")[[0, 1, 15, 16]]]); goes = np.concatenate([part(marks, n)[list(CORNERS)] for n in ("left_eye", "right_eye")]+[part(marks, "crest"), part(marks, "contour")[[0, 1, 15, 16]]]); c = a.mean(0)
+    def solve(p, q): u = p-c; A = np.zeros((2*len(u), 4)); A[::2] = np.c_[u[:, 0], -u[:, 1], np.ones(len(u)), 0*u[:, 0]]; A[1::2] = np.c_[u[:, 1], u[:, 0], 0*u[:, 0], np.ones(len(u))]; return np.linalg.lstsq(A, q.ravel(), rcond=None)[0]
+    put = lambda v, p: np.stack((v[0]*(p[..., 0]-c[0])-v[1]*(p[..., 1]-c[1])+v[2], v[1]*(p[..., 0]-c[0])+v[0]*(p[..., 1]-c[1])+v[3]), -1); grey = lambda q, s: gaussian_filter(np.log(q.mean(2)+.03), s)
+    lo, hi = a.min(0), a.max(0); r = .4*(hi-lo); X, Y = np.meshgrid(np.arange(max(2, lo[0]-r[0]), min(rgb.shape[1]-2, hi[0]+r[0]), 3), np.arange(max(2, lo[1]-r[1]), min(rgb.shape[0]-2, hi[1]+r[1]), 3)); at = np.stack((X.ravel(), Y.ravel()), 1)+.5; best = None
+    for v in [solve(still, goes)]+([np.array([1, 0, *c])] if im.shape == rgb.shape else []):
+        for s in (4, 1.5):
+            R, E = grey(rgb, s), grey(im, s); gy, gx = np.gradient(E); r_ = see(R[..., None], at)[:, 0]
+            for _ in range(15):
+                q = put(v, at); w, wx, wy = (see(g[..., None], q)[:, 0] for g in (E, gx, gy)); d = r_-w; h = 1/(1+(d/.05)**2); u = at-c; A = np.stack((wx*u[:, 0]+wy*u[:, 1], -wx*u[:, 1]+wy*u[:, 0], wx, wy), 1); v = v+np.linalg.lstsq((A*h[:, None]).T @ A+np.eye(4)*1e-9, (A*h[:, None]).T @ d, rcond=None)[0]
+        off = float(np.median(np.abs(d)))
+        if best is None or off < best[0]: best = off, v
+    v = best[1]; Y, X = np.mgrid[:rgb.shape[0], :rgb.shape[1]]; M = np.array([[v[0], -v[1]], [v[1], v[0]]]); return see(im, put(v, np.stack((X, Y), -1)+.5)), (marks-v[2:]) @ np.linalg.inv(M).T+c, best[0], v
+
+
+def shut(a, b, one, two):
+    """How far shut either eye is, and less than nothing where it is wider open than it was. The one on the left of the picture comes first."""
+    out = []
+    for name, dot in (("left_eye", "left_pupil"), ("right_eye", "right_pupil")):
+        p = part(a, name); w = np.ptp(p[:, 0]); tall = float(p[[4, 5], 1].mean()-p[[1, 2], 1].mean()); grid = lambda x, y, c: np.stack(np.meshgrid(np.linspace(-x, x, 24), np.linspace(*y, 24)), -1)*w+c; tone = lambda im, u: np.log(see(im, u).mean(-1)+.03).ravel(); like = lambda x, y: float(np.corrcoef(x, y)[0, 1]); u = grid(.3, (-.12, .22), part(a, dot)[0])
+        if like(tone(one, u), tone(two, u)) < .25: out.append(1.); continue      # the round of the iris is gone
+        u = grid(.3, (-.16, .06), p[[1, 2]].mean(0)); go = np.linspace(-.2, .2, 81)*w; x = tone(one, u); fit = [like(x, tone(two, u+[0, d])) for d in go]; out.append(float(np.clip(go[int(np.argmax(fit))]/tall, -.4, .8)))
+    return out
+
+
+def seen_as(coat, drawn, size, crisp, at):
+    """How light dots of a picture come out once they are on the figure, as coreWorn in Core.metal shows them. Without a picture, those of the coat it wears. `at` is where both show the same skin."""
+    kept = {}
+    def tone(im):
+        q = im[..., :3].mean(2); wide = gaussian_filter(q, .6*size); return gaussian_filter(np.log(q+.02), .015*size)+crisp*np.clip(np.log((3*q+.02)/(3*wide+.02)), np.log(.3), np.log(3))
+    at = at[::7]; mine = tone(coat); mine = mine+np.median(see(tone(drawn)[..., None], at)-see(mine[..., None], at))
+    def seen(im, u):
+        if im is None: return see(mine[..., None], u)[..., 0]
+        if id(im) not in kept: kept[id(im)] = tone(im)
+        return see(kept[id(im)][..., None], u)[..., 0]
+    return seen
+
+
+def taught(files, rgb, a, seam, view, p, n, up, step, words, rest, hidden, eye, seen, tell=lambda *_: None):
+    """What pictures of looks do to the skin. `files` are the pictures by their words, `rgb` is the one the face is from with its marks `a`, `p` and `n` are the places of the skin and the ways they face, `up` how much each belongs above the lips, `step` what every muscle in `words` does to them and `rest` how much of a smile is in the face already. `seen` tells how light a dot comes out on the figure.
+    For each word: how much of every muscle comes closest, how far each place goes, how much lighter it gets and how far shut the eyes are."""
+    from PIL import Image
+
+    from . import eyes
+    size = float(np.exp(view.v[3])); u = view(p); ray = eye-p; ray /= np.linalg.norm(ray, axis=1, keepdims=True); wide = cKDTree(p).query(p, 40, workers=-1)[1]
+    for _ in range(3): n = n[wide].mean(1); n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-6)      # which way it faces, whatever small folds it has
+    face = (ray*n).sum(1); right, high = view.turn[0], view.turn[2]
+    # Muscles pull, and none of them pushes. Only the smile that is there at rest can go.
+    some = np.flatnonzero(face > .35); some = some[::max(1, len(some)//5000)]; A = np.stack([(view(p[some]+v[some])-u[some]).ravel()/size for v in step], 1); smile = [i for i, w in enumerate(words) if w.startswith("mouthSmile")]; low, most = np.zeros(len(words)), np.array([.5 if "Puff" in w else 1. for w in words]); low[smile] = -rest-1e-6; hold = .12*np.sqrt(np.mean(A**2, 0).max()*len(A))*np.eye(len(words))
+    covered = see(gaussian_filter(hidden.astype("f4"), .08*size)[..., None], u)[:, 0]; sure = smooth(.1, .4, face); firm = np.flatnonzero(sure > .9); far, near = cKDTree(p[firm]).query(p, 12, workers=-1); g = 1/(far+.05); near = firm[near]; g *= np.exp(-(far/2.5)**2)/g.sum(1, keepdims=True)      # what turns away from the lens goes along with what lies beside it
+    shut_ = np.maximum(np.maximum(seam.ends[0, 0]-u[:, 0], u[:, 0]-seam.ends[1, 0]), 0)/size; by = np.exp(-((u[:, 1]-seam(u[:, 0]))/(.45*size))**2)*np.exp(-(shut_/.3)**2); x = np.linspace(*seam.ends[:, 0], 40); line = np.stack((x, seam(x)), 1)
+    def one(word):
+        im = Image.open(files[word]).convert("RGB"); at = eyes.head_of(im); b = None if at is None else eyes.face(im, *at)
+        if b is None: return None
+        im, b, off, _ = framed(np.asarray(im, "f4")/255, b, rgb, a); f = flow(rgb, im, a, b, seam, hidden, size); go = f(u, up)/size
+        gap = (f(line, np.zeros(40))-f(line, np.ones(40)))/size; ends_ = np.minimum(np.arange(40), np.arange(40)[::-1])/39*(x[-1]-x[0])/size; open_ = np.interp(u[:, 0], x, gaussian_filter(smooth(.05, .12, gap[:, 1])*(gap[:, 1].max() > .14), 1.)*smooth(0, .3, ends_)); whole = f(u, np.full(len(u), .5))/size; k = (by*(1-open_))[:, None]; go = go*(1-k)+whole*k      # lips that stay closed go as one
+        y = go[some].ravel(); w = lsq_linear(np.r_[A, hold], np.r_[y, np.zeros(len(words))], (low, most), tol=1e-6).x; w[np.abs(w) < .03] = 0; v = np.einsum("m,mnc->nc", w, step); left = go-(view(p+v)-u)/size
+        out = left[:, :1]*right-left[:, 1:]*high; out -= ray*((out*n).sum(1)/np.maximum(face, .5))[:, None]*.7      # along the skin, for no cheek comes nearer by being drawn aside
+        out = out*sure[:, None]+(out[near]*g[..., None]).sum(1)*(1-sure[:, None])
+        light = seen(im, u+go*size)-seen(None, u); bare = (1-covered)*sure; light -= np.median(light[bare > .9])
+        tell("look", word, "off", round(off, 4), "muscles leave", round(float(np.sqrt(np.mean((A @ w-y)**2))), 3), "of", round(float(np.sqrt(np.mean(y**2))), 3)); return w, (v+out).astype("f4"), np.clip(light*bare, -1.6, 1.2).astype("f4"), shut(a, b, rgb, im), im, b
+    words_ = list(files); return {k: q for k, q in zip(words_, together(one, words_)) if q is not None}
+
+
+def bite(im, b, size):
+    """Where the upper teeth end in the middle of an open mouth, in dots from the top, or None where that does not show."""
+    q = part(b, "mouth"); top, end, x = q[1, 1], q[4, 1], (q[1, 0]+q[4, 0])/2
+    if end-top < .25*size: return None
+    y = np.arange(top-.05*size, end-.04*size, .5); t = gaussian_filter(see(im, np.stack(np.meshgrid(np.linspace(-.35, .35, 15)*size+x, y), -1)).mean(-1).mean(1), 1.5); white = t[:max(3, int(.5*len(t)))].max(); dark = t[int(np.argmax(t[:max(3, int(.5*len(t)))])):].min()
+    if dark > .62*white: return None
+    i = int(np.argmax(t[:max(3, int(.5*len(t)))])); return float(y[i+int(np.argmax(t[i:] < (white+dark)/2))])
+
+
+def lashed(im, e, size):
+    """The line of the lashes on a shut eye, from one end of it to the other: places across and how far down it runs there."""
+    c, w = e.mean(0), np.ptp(e[:, 0]); x = np.linspace(c[0]-.7*w, c[0]+.7*w, 69); y = np.arange(c[1]-.45*w, c[1]+.45*w, .5); t = gaussian_filter(np.log(see(im, np.stack(np.meshgrid(x, y), -1)).mean(-1)+.02), (1.5, 1)); dark = gaussian_filter(t, (.12*w/.5, 0))-t; k = np.arange(-6, 7); S = dark.T; best, back = S[0].copy(), []
+    for i in range(1, len(S)): to = np.stack([np.roll(best, j)-.002*j*j for j in k]); j = to.argmax(0); back.append(np.arange(len(best))-k[j]); best = to.max(0)+S[i]
+    at = [int(best.argmax())]
+    for q in back[::-1]: at.append(int(np.clip(q[at[-1]], 0, len(y)-1)))
+    return x, gaussian_filter(y[np.array(at[::-1])], 1.5)
+
+
+def fronted(p, f, view, px, reach):
+    """How far away the nearest skin lies behind dots of a picture, with every triangle filled in."""
+    u = view(p); deep = (p-view.mid) @ view.turn[1]; lo, hi = px.min(0)-reach, px.max(0)+reach; f = f[((u[f] > lo) & (u[f] < hi)).all(2).any(1)]; wide = np.ceil(np.max([np.linalg.norm(u[f[:, i]]-u[f[:, j]], axis=1) for i, j in ((0, 1), (1, 2), (2, 0))], 0)/.7).astype(int); wide = np.clip(wide, 1, 80); W, H = (np.ceil(hi-lo)).astype(int)+1; out = np.full((H, W), np.inf)
+    for n in np.unique(wide):
+        a, b = np.meshgrid(np.arange(n+1), np.arange(n+1)); ok = a+b <= n; w = np.stack((a[ok], b[ok], n-a[ok]-b[ok]), 1)/n; g = f[wide == n]; q = np.einsum("kv,tvc->tkc", w, u[g]).reshape(-1, 2)-lo; z = np.einsum("kv,tv->tk", w, deep[g]).ravel(); i = q.astype(int); ok = (i >= 0).all(1) & (i[:, 0] < W) & (i[:, 1] < H); np.minimum.at(out, (i[ok, 1], i[ok, 0]), z[ok])
+    y, x = np.nonzero(np.isfinite(out)); return out[y, x][cKDTree(np.stack((x, y), 1)).query(px-lo-.5)[1]]
+
+
+def lid(im, e, p, tri, view, c, goes, R, light_, hidden, ahead=.05):
+    """What a shut lid looks like in a picture, lashes and all, as a fine skin of its own over the lid. `p` are the places of the face with this eye shut and `tri` its triangles, `e` the marks of the eye there, `c` what the lid turns about and `goes` how far. Open, it lies hidden in the ball.
+    Gives its places on the open eye, how far they come out as it shuts, its triangles and its colours."""
+    size = float(np.exp(view.v[3])); x, y = lashed(im, e, size); more = .16*(x[-1]-x[0]); x, y = np.r_[x[0]-more, x, x[-1]+more], np.r_[y[0], y, y[-1]]; X, S = np.meshgrid(np.linspace(x[0], x[-1], int((x[-1]-x[0])/size/.022)), np.linspace(-1.35, .8, 97)); Y = np.interp(X, x, y)+S*size; px = np.stack((X, Y), -1).reshape(-1, 2)
+    top = fronted(p, tri, view, px, .4*size)
+    top = gaussian_filter(minimum_filter(median_filter(top.reshape(X.shape), 5, mode="nearest"), 5, mode="nearest"), 4, mode="nearest"); hem = np.minimum(np.minimum(X-x[0], x[-1]-X)/size/.3, np.minimum(np.minimum((S+1.35)/.4, (.8-S)/.35), 1-2*gaussian_filter(see(hidden[..., None], px).reshape(X.shape), 1)))      # none under what is worn over it
+    top = (top-ahead*smooth(0, 1, hem)+.05*smooth(.5, 0, hem)).ravel()
+    a, b = view.line(px); lead = (view.turn[1] @ (b.mean(0))); at = a+b*((top-(a-view.mid) @ view.turn[1])/lead)[:, None]; t = -np.radians(goes); v = at-c; v = np.stack((v[:, 0], v[:, 1]*np.cos(t)-v[:, 2]*np.sin(t), v[:, 1]*np.sin(t)+v[:, 2]*np.cos(t)), 1); r = np.linalg.norm(v, axis=1, keepdims=True); home = v/r*(np.minimum(r, R)-.25); h, w = X.shape; k = (np.arange(h-1)[:, None]*w+np.arange(w-1)).ravel(); f = np.concatenate((np.stack((k, k+w, k+w+1), 1), np.stack((k, k+w+1, k+1), 1)))
+    return c+home, v-home, f, see(light_(im), px)
+
+
+class Lips:
+    """The lips of a figure held against those of a picture, by the marks both show. `rim` and `low` are the two sides of the line between them, among the places `p` of the skin."""
+
+    def __init__(self, rim, low, p, u, up, a, seam, size, n, eye, view):
+        self.rim, self.low, self.p, self.up, self.a, self.size, self.n, self.view = rim, low, p, up, a, size, n, view; self.ray = eye-p; self.ray /= np.linalg.norm(self.ray, axis=1, keepdims=True); x = p[rim, 0]; self.end = np.minimum(x-x.min(), x.max()-x)
+        off = np.abs(u[:, 1]-seam(u[:, 0]))/size; beside = np.maximum(np.maximum(seam.ends[0, 0]-u[:, 0], u[:, 0]-seam.ends[1, 0]), 0)/size; self.by = np.flatnonzero((off < .5) & (beside < .01)); self.to = cKDTree(p[rim][:, :1]).query(p[self.by][:, :1])[1]; self.much = np.exp(-(off[self.by]/.2)**2)[:, None]
+        lips, mouth = part(a, "lips"), part(a, "mouth"); w = np.ptp(lips[:, 0]); end = np.minimum(np.abs(lips[:, 0]-lips[:, 0].min()), np.abs(lips[:, 0]-lips[:, 0].max())) < .06*w; first = int(np.flatnonzero(eyes_part("lips"))[0]), int(np.flatnonzero(eyes_part("mouth"))[0]); high = lips[:, 1] < seam(lips[:, 0]); self.sides = [np.r_[first[0]+np.flatnonzero(end | (high == f)), first[1]+(np.arange(3) if f else np.arange(3, 6))] for f in (True, False)]; self.u = u
+
+    def shut(self, step, b):
+        """Lips that are closed in the picture have no gap, and open ones meet in the corners."""
+        tall = lambda q: float((part(q, "mouth")[3:, 1].mean()-part(q, "mouth")[:3, 1].mean())/self.size); open_ = smooth(0, .35, self.end)[:, None]*float(tall(b)-tall(self.a) > .1); a, c = step[self.rim], step[self.low]; mid = (a+c)/2; over = np.minimum((a-c)[:, 2:], 0)/2*[0, 0, 1]; da, dc = (mid-a)*(1-open_)-over*open_, (mid-c)*(1-open_)+over*open_; step = step.copy(); on = self.up[self.by][:, None]; d = (da[self.to]*on+dc[self.to]*(1-on))*self.much; step[self.by] += d; step[self.rim], step[self.low] = a+da, c+dc; return step
+
+    def nearer(self, b, mine):
+        """How much further each place has to go for the marks of a drawing to lie on those of the picture."""
+        out = 0
+        for on, w in zip(self.sides, (self.up, 1-self.up)):
+            e = np.clip((b-mine)[on]/self.size, -.6, .6); g = np.exp(-(((self.u[:, None]-self.a[on][None])/self.size)**2).sum(2)/.45**2); out = out+w[:, None]*(g @ e)/(g.sum(1)+.25)[:, None]
+        d = out[:, :1]*self.view.turn[0]-out[:, 1:]*self.view.turn[2]; return d-self.ray*((d*self.n).sum(1)/np.maximum((self.ray*self.n).sum(1), .5))[:, None]*.7
+
+
+def eyes_part(name):
+    from . import eyes
+    return eyes.PART == list(eyes.NAMES).index(name)
+
+
+def posed(P, bind, limbs, rows, uses, lids):
+    """Where the points of a figure are in a look: `uses` are its rows and how much of each, `lids` how far each lid is shut."""
+    p = P.copy()
+    for name, much in uses: p += much*rows[name][:, :3]
+    first = np.cumsum([0]+[max(1, len(q["joints"])-1) for q in limbs])
+    for q, bone in zip(limbs, first):
+        if q.get("as") != "lid": continue
+        on = np.flatnonzero((bind["bone"][:, 0] == bone) & (bind["weight"][:, 0] > 0)); t = np.radians(q["goes"]*lids[q["name"]])*bind["weight"][on, 0]/65535; c = np.array(q["joints"][0]); v = p[on]-c; p[on] = c+np.stack((v[:, 0], v[:, 1]*np.cos(t)-v[:, 2]*np.sin(t), v[:, 1]*np.sin(t)+v[:, 2]*np.cos(t)), 1)
+    return p
+
+
+def settled(here, shown, lips, tell=lambda *_: None, moves=4, rounds=4):
+    """Every look put right by what is seen: the figure is drawn with it from where the picture was taken and held against that picture. First its lips go where they are there, then its skin gets that light."""
+    import json
+
+    from PIL import Image
+
+    from . import eyes
+    from .muscles import ACT, FINE, HIGH, LOW
+    from .overlay import Laid as Over
+    from .shared import whole
+    from .sides import known, load
+    with np.load(here/"worn.npz") as z: d = {k: z[k] for k in z.files}
+    does = json.loads(str(d["does"])); limbs = json.loads(str(d["limbs"])); P = d["p"].astype("f4"); n0 = int(d["skin"]); rows, a = {}, 0
+    for name, many in does["rows"]:
+        q = d["acts"][a:a+many]; a += many
+        if name.endswith((HIGH, LOW, "_lid")): rows[name] = np.zeros((len(P), 4), "f4"); rows[name][q["at"]] = np.c_[q["go"], q["light"]]/FINE
+        else: rows[name] = q
+    on = np.flatnonzero(np.any([(np.abs(v) > 0).any(1) for v in rows.values() if v.dtype != ACT], 0)); on = on[on < len(P)]; drawn_on = np.isin(on, np.concatenate([np.zeros(0, int), *lips.lids])); skin = on[(d["seen"]["own"][on].reshape(len(on), -1, 4)[:, 0, 0] != -127) | drawn_on]; drawn_on = np.isin(skin, on[drawn_on]); by_eye = np.zeros(len(skin), bool)
+    for q in limbs:
+        if q.get("as") == "lid": by_eye |= np.linalg.norm(P[skin]-np.array(q["joints"][0]), axis=1) < q["radii"][0]*1.25
+    near = cKDTree(P[skin]).query(P[skin], 8, workers=-1)[1]; blur = lambda q, s: gaussian_filter(np.log(q[..., :3].astype("f4").mean(2)/255+.02), s)
+    lidded = {q["name"]: np.isin(d["bind"]["bone"][skin, 0], first) & (d["bind"]["weight"][skin, 0] > 0) for q, first in zip(limbs, np.cumsum([0]+[max(1, len(q["joints"])-1) for q in limbs])) if q.get("as") == "lid"}; pictures = {w: q.picture for w, q in shown.items()}; words = [w for w in pictures if w in does["looks"]]; lids = {w: {n: does["looks"][w][0 if n.startswith("right") else 1] for n in lidded} for w in words}; any_lid = np.any(list(lidded.values()), 0) if lidded else np.zeros(len(skin), bool); owner = {n: next((w for w in words if lids[w][n] == 1), None) for n in lidded}
+    def keep():
+        out, names = [], []
+        for name, v in rows.items():
+            if v.dtype != ACT: i = np.flatnonzero((np.abs(v[:, :3]).max(1) > .004) | (np.abs(v[:, 3]) > .01)); q = np.zeros(len(i), ACT); q["at"], q["go"], q["light"] = i, np.round(v[i, :3]*FINE), np.round(v[i, 3]*FINE); v = q
+            out.append(v); names.append((name, len(v)))
+        d["acts"] = np.concatenate(out); does["rows"] = names; d["does"] = json.dumps(does)
+        with whole(here/"worn.npz") as file: np.savez(file, **d)
+    for r in range(moves):
+        laid = Over(here, here.name, load(here, known(here.name))); drawn = laid.drawn([does["front"]]*len(words), feel=words); off = {}
+        def better(w):
+            im = Image.fromarray(drawn[w][0]); at = eyes.head_of(im); mine = None if at is None else eyes.face(im, *at)
+            if mine is None: return
+            b = shown[w].marks; on = np.concatenate(lips.sides); b_ = b-np.median((b-mine)[eyes_part("crest") | eyes_part("nose")], 0); off[w] = round(float(np.linalg.norm((b_-mine)[on], axis=1).mean()/lips.size), 3); v = rows[w+LOW]; was = v[lips.at, :3]; now = lips.shut(was+.8*lips.nearer(b_, mine), b); v[lips.at, :3] = now
+            for i, j in lips.behind: v[i, :3] += np.where(j[:, None] >= 0, (now-was)[np.maximum(j, 0)], 0)
+        together(better, words); tell("lips", r, off); keep()
+    for r in range(rounds+1):
+        figure = load(here, known(here.name)); laid = Over(here, here.name, figure); front = does["front"]; view = laid.views[front]; size = float(np.exp(view.v[3])); tall, wide = laid.size[laid.names.index(front)][::-1]; share = smooth(*does["parts"], view(P[skin])[:, 1]); drawn = laid.drawn([front]*len(words), feel=words); off = {}; add = {k: np.zeros(len(skin), "f4") for k in rows}
+        def one(w):
+            shut_ = {n: float(np.clip(v, 0, 1)) for n, v in lids[w].items()}; p = posed(P, d["bind"], limbs, rows, [(w+HIGH, 1), (w+LOW, 1)]+[(n, v) for n, v in shut_.items() if v], lids[w]); u = view(p); deep = (p-view.mid) @ view.turn[1]; i = np.clip(u.astype(int), 0, [wide-1, tall-1]); front_ = np.full((tall, wide), np.inf, "f4"); np.minimum.at(front_, (i[:, 1], i[:, 0]), deep); front_ = -maximum_filter(-front_, 5); back_ = deep[skin]-front_[i[skin, 1], i[skin, 0]]; open_ = np.where(drawn_on, smooth(.12, .06, back_), smooth(.6, .3, back_))*(1-see(lips.hidden[..., None], u[skin])[:, 0])
+            there = blur(pictures[w]*255, .02*size); mine = blur(drawn[w][0], .02*size); step = see(there[..., None], u[skin])[:, 0]-see(mine[..., None], u[skin])[:, 0]; return w, np.clip(step, -.8, .8), open_, shut_
+        for w, step, open_, shut_ in together(one, words):
+            g = open_+1e-3; step = (step*g)[near].sum(1)/g[near].sum(1)*smooth(.05, .5, g[near].mean(1)); step -= np.median(step[open_ > .9]); off[w] = round(float(np.abs(step[open_ > .9]).mean()), 3); left = np.ones(len(skin), "f4")
+            for n, m in lidded.items():
+                if owner[n] == w: add[n] += np.where(m, step, 0); left[m] = 0
+            add[w+HIGH] += step*left*share; add[w+LOW] += step*left*(1-share)
+        tell("settled", r, off)
+        if r == rounds: break
+        for k, v in add.items():
+            if rows[k].dtype != ACT: rows[k][skin, 3] = np.clip(rows[k][skin, 3]+.8*v, -2.2, np.where(drawn_on, 1.2, np.where(any_lid | by_eye, .5, .7)))
+        keep()

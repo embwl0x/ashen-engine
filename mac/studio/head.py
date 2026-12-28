@@ -222,7 +222,7 @@ def expression(w,t):
         u = (t-a[0])/max(1e-6,b[0]-a[0])
         q = {}
         for k in x|y:                          # not a set, whose order and so the last digit of a sum differ in every process
-            lag = 0 if k.startswith(("eye","blink","right","up")) else .13 if k.startswith("brow") else .26
+            lag = 0 if k.startswith(("eye","blink","right","up")) else .13 if k.startswith("brow") or k.endswith(" high") else .26
             f = human.smooth_(lag,lag+.74,u)
             q[k] = x.get(k,0)*(1-f)+y.get(k,0)*f
     else: q = feeling(value)

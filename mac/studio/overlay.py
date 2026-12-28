@@ -48,8 +48,8 @@ class Laid:
     def picture(self, n):
         w, h = self.size[self.names.index(n)]; im = ImageOps.exif_transpose(Image.open(self.here/"around"/n)).convert("RGB"); return np.asarray(im if im.size == (w, h) else im.resize((int(w), int(h)), Image.LANCZOS))
 
-    def drawn(self, names, most=1344, other=None, clay=False):
-        """The figure from the cameras of these pictures, and where it covers the backdrop. One draw for all of them: nothing but the camera moves. `other` stands in for it, and as `clay` it shows its shape and no paint."""
+    def drawn(self, names, most=1344, other=None, clay=False, feel=None):
+        """The figure from the cameras of these pictures, and where it covers the backdrop. One draw for all of them: nothing but the camera moves. `other` stands in for it, and as `clay` it shows its shape and no paint. `feel` is one feeling for each name, and then the drawings come by those."""
         from .figures import stage
         from .quality import resolve
         from .render import Drawing
@@ -58,7 +58,7 @@ class Laid:
         for i, t in enumerate(at):
             n = names[i % K]; v = self.views[n]; w, h = self.size[self.names.index(n)]; far = v.far; mid, _ = v.line(np.array([w/2, h/2])); eye = v.mid+v.turn.T @ np.array([0, -far, 0]); d = mid-eye; d /= np.linalg.norm(d); right = np.cross(d, [0, 0, 1]); right /= np.linalg.norm(right); up = np.cross(right, d); own = v.turn[0]
             keys["eye"].append([t, (eye*k).tolist()]); keys["target"].append([t, (mid*k).tolist()]); keys["fov"].append([t, float(np.degrees(2*np.arctan(max(w, h)/2/np.exp(v.v[3])/far)))]); keys["roll"].append([t, float(np.degrees(np.arctan2(-(own @ up), own @ right)))]); [q.append([t, [0, 0, 0] if i < K else [1, 1, 1]]) for q in back.values()]
-        plan = stage(self.name, self.figure, [{"life": 0}], aspect="square", duration=at[-1]+1); plan["objects"].pop("ground"); plan["camera"] = {"eye": keys["eye"][0][1], "target": keys["target"][0][1], "fov": keys["fov"][0][1]}
+        plan = stage(self.name, self.figure, [{"life": 0, **({"face": {"feel": [[t, feel[i % K]] for i, t in enumerate(at)]}} if feel else {})}], aspect="square", duration=at[-1]+1); plan["objects"].pop("ground"); plan["camera"] = {"eye": keys["eye"][0][1], "target": keys["target"][0][1], "fov": keys["fov"][0][1]}
         plan["light"] = {"direction": [0, -.6, .7], "power": .05, "ambient": .03, "fog": 0, "clouds": 0, "horizon": [0, 0, 0], "zenith": [0, 0, 0]}; plan["tracks"] = {**{f"camera.{a}": q for a, q in keys.items()}, **{f"light.{a}": q for a, q in back.items()}}
         if clay: plan["light"].update(power=2.2, ambient=.22); plan["tracks"]["light.direction"] = [[t, (self.views[names[i % K]].turn.T @ [-.55, -.75, .6]).tolist()] for i, t in enumerate(at)]
         made = other or self.figure
@@ -72,7 +72,7 @@ class Laid:
         finally: made.stance, mover.stance = rest
         most_ = .92 if thin and not clay else .43      # through thin cloth some of the backdrop shows
         def cut(i):
-            n = names[i]; w, h = (int(q) for q in self.size[self.names.index(n)]); M = max(w, h); x, y = (M-w)//2, (M-h)//2; a, b = (np.asarray(Image.fromarray(q[..., :3]).resize((M, M), Image.LANCZOS))[y:y+h, x:x+w] for q in (seen[i], seen[i+K])); lit = (b.astype(int)-a).max(2); return n, (a, lit < most_*np.percentile(lit[::4, ::4], 99.5))
+            n = names[i]; w, h = (int(q) for q in self.size[self.names.index(n)]); M = max(w, h); x, y = (M-w)//2, (M-h)//2; a, b = (np.asarray(Image.fromarray(q[..., :3]).resize((M, M), Image.LANCZOS))[y:y+h, x:x+w] for q in (seen[i], seen[i+K])); lit = (b.astype(int)-a).max(2); return feel[i] if feel else n, (a, lit < most_*np.percentile(lit[::4, ::4], 99.5))
         return dict(together(cut, range(K)))
 
     def places(self):
