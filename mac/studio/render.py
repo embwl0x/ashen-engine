@@ -741,7 +741,7 @@ def planned(shot, action, args, size, wide, frames, fps, resolve_settings=resolv
     if getattr(shot,"places",None) and args.get("quality","film")=="film":
         options.setdefault("subframes",48)            # soft edges of a cut-out add up from many samples
     sharp = args.get("subframes")==1 or args.get("quality")=="standard" and not any(args.get(k) for k in ("subframes","shutter","aperture","focus"))
-    if not sharp and getattr(shot,"soft",False):
+    if not sharp and getattr(shot,"soft",False) and args.get("quality")!="photo" and args.get("lighting")!="paths":
         options.setdefault("subframes",32 if options.get("quality","film") == "film" else 12)      # a soft edge is many sharp ones
     plan, settings = optics(None if sharp else shot,options,action,size,*wide,frames,fps,resolve_settings=resolve_settings)
     prepare(shot,plan)

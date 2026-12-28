@@ -126,7 +126,7 @@ The launcher installs pinned HarfBuzz Python bindings and Shapely. Solid letters
 
 ## Quality
 
-Shots and agent scenes take `--quality standard`, `film` or `high`. Film is the default.
+Shots and agent scenes take `--quality standard`, `film` or `high`. Film is the default. `photo` needs a Mac with ray tracing. Use `high` here.
 
 These historical CPU measurements predate lamp shadows and scene reflections.
 

@@ -100,7 +100,7 @@ For Python changes start from the take’s `shot.py` and adjacent files. Try `./
 
 Single shots default to Film at every size on Metal and Linux OpenGL. A movie defaults to 1080p60 H.264. Repeat quality and fps on each draw. Use `render halo --fps 120 --dry-run` to check the [plan](STUDIO.md#overrides-and-planning). Metal planning requires a device.
 
-- [Metal](STUDIO.md#choosing-render-quality) · `standard` for one pass. With ray tracing use `quick` for MetalFX drafts, `cinema` for four native subframes or `master` for eight. The last two default to HDR. Check `capabilities` for HEVC or choose `--codec h264` on render.
+- [Metal](STUDIO.md#choosing-render-quality) · `standard` for one pass. With ray tracing use `quick` for MetalFX drafts, `cinema` for four native subframes or `master` for eight. Those two default to HDR. [`photo`](STUDIO.md#light-like-a-photograph) carries all light along real paths for close shots that should look like a photograph. Check `capabilities` for HEVC or choose `--codec h264` on render.
 - [OpenGL](https://github.com/embwl0x/ashen-engine/blob/main/LINUX.md#quality) · Runs headless, even on CPU. `high` adds screen-space lighting. Check compiler, speech and font requirements. [CUDA](https://github.com/embwl0x/ashen-engine/blob/main/gpu/README.md) has a smaller feature set.
 - [Core](MAC.md#core-and-custom-scenes) · `./run.sh core render meridian --output takes/meridian.png`. For the original [Bridge](MAC.md#bridge) use `./run.sh photo` in the full repository.
 

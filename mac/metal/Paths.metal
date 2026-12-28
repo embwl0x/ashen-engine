@@ -26,6 +26,7 @@ inline CoreSurfaceResult laidOut(float3 own, float3 p, float3 n, float3 face, fl
     if (dot(face,n)<0.f) face = -face;
     if (dot(face,n)<.25f) face = n;
     round = normalize(round);
+    if (dot(round,face)<0.f) round = -round;                    // the other side of a leaf
     if (dot(round,face)<.25f) round = face;
     base = saturate(base);
     return {float4(own,1.f),uint4(as_type<uint3>(p),faceBits(n)),
@@ -268,13 +269,14 @@ inline float lampMet(CoreLamp l, float3 from, float3 dir) {
 
 // Triangles stand in for round things. Light leaves and reaches the round surface that their corners tell of, or every
 // triangle would show where a shadow begins.
-inline float3 rounded(const device CoreObject &o, uint triangle, float2 uv, float3 p, float side) {
+inline float3 rounded(const device CoreObject &o, uint triangle, float2 uv, float3 p, float3 face) {
     const uint3 i = triangle*3u+uint3(0u,1u,2u);
     const float w[3] = {1.f-uv.x-uv.y,uv.x,uv.y};
     float3 out = 0.f;
     for (int k=0;k<3;++k) {
         const uint at = o.corners ? o.corners[i[k]] : i[k];
-        const float3 n = side*coreNormal(o,at);
+        float3 n = coreNormal(o,at);
+        if (dot(n,face)<0.f) n = -n;
         out -= w[k]*min(0.f,dot(p-corePoint(o,at),n))*n;
     }
     return p+out;
@@ -371,7 +373,7 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
                     if (hit.type!=intersection_type::none) at = hit;
                 }
                 float3 lifted = p;
-                if (at.type!=intersection_type::none) lifted = rounded(mesh[at.geometry_id],at.primitive_id,at.triangle_barycentric_coord,p,dot(s.round,s.face)<0.f ? -1.f : 1.f);
+                if (at.type!=intersection_type::none) lifted = rounded(mesh[at.geometry_id],at.primitive_id,at.triangle_barycentric_coord,p,s.face);
                 s.face = dot(s.round,s.face)<0.f ? -s.round : s.round;
                 s.n = faced(s.n,v);
                 const float nv = max(dot(s.n,v),1e-3f);
@@ -410,7 +412,7 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
                             const CoreHit there = coreHit(o,hit.primitive_id,hit.triangle_barycentric_coord);
                             if (o.albedo.w>=0.f && dot(there.normal,s.n)>.2f) {
                                 m = s.face = there.normal;
-                                from = rounded(o,hit.primitive_id,hit.triangle_barycentric_coord,probe.origin-s.n*hit.distance,1.f);
+                                from = rounded(o,hit.primitive_id,hit.triangle_barycentric_coord,probe.origin-s.n*hit.distance,m);
                             }
                         }
                         face *= share; body *= share;
