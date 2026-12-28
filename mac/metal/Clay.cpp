@@ -186,14 +186,15 @@ inline float shape(const Scene &c, const Tape &t, const Use &use, V p, float &ga
     }
     case WRAP: return field(c, t, s.other, p, nullptr)-a[0];
     case TURNED: return drawn(d, s.count, a[0], sqrtf(q.x*q.x+q.y*q.y), q.z, true);
-    case RAIL: {                                                         // stretches of 20: where one begins, its way, across, up, the planes it is mitred by, and whether it ends there
+    case RAIL: {                                                         // stretches of 20: where one begins, its way, what is across at either end, the planes it is cut by, and whether it ends there
         const float *o = d+20*s.count; const int n = int(a[1]); float best = 1e18f;
         for (int i = 0; i < s.count; ++i) {
             const float *w = d+20*i; V e = q-V{w[0], w[1], w[2]}, l = {w[3], w[4], w[5]}; const float u = clamp1(simd_dot(e, l)/std::max(simd_dot(l, l), 1e-12f));
             if (simd_length(e-l*u)-a[2] > best) continue;
-            const float x = simd_dot(e, V{w[6], w[7], w[8]}), y = simd_dot(e, V{w[9], w[10], w[11]}), from = -simd_dot(e, V{w[12], w[13], w[14]}), to = simd_dot(e-l, V{w[15], w[16], w[17]});
+            const V way = simd_normalize(l), cut = {w[12], w[13], w[14]}, next = {w[15], w[16], w[17]}; const float from = -simd_dot(e, cut), to = simd_dot(e-l, next), a0 = -from/simd_dot(way, cut), a1 = -to/simd_dot(way, next);
+            const V s0 = {w[6], w[7], w[8]}, s1 = {w[9], w[10], w[11]}, side = simd_normalize(s0+(s1-s0)*(a0 <= 0 ? 0.f : a1 <= 0 ? 1.f : a0/(a0+a1))); const float x = simd_dot(e, side), y = simd_dot(e, simd_cross(side, way));
             float v = drawn(o, n, a[0], x, y, false), past = std::max(from, to);
-            if (past > (std::max(w[18]*(from > to), w[19]*(to >= from)) > 1 ? .02f : 0.f)) v = sqrtf(past*past+std::max(v, 0.f)*std::max(v, 0.f)); else { if (w[18] > 0) v = std::max(v, w[18] > 1 ? from-.02f : from); if (w[19] > 0) v = std::max(v, w[19] > 1 ? to-.02f : to); }
+            if (past > 0) v = sqrtf(past*past+std::max(v, 0.f)*std::max(v, 0.f)); else { if (w[18] > 0) v = std::max(v, from); if (w[19] > 0) v = std::max(v, to); }
             best = std::min(best, v);
         }
         return best;

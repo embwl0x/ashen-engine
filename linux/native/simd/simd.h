@@ -47,4 +47,5 @@ inline ClothVec simd_max(ClothVec a, ClothVec b) {
 inline ClothVec simd_abs(ClothVec v) { return {std::fabs(v.x), std::fabs(v.y), std::fabs(v.z)}; }
 inline float simd_reduce_min(ClothVec v) { return std::min(v.x, std::min(v.y, v.z)); }
 inline float simd_reduce_max(ClothVec v) { return std::max(v.x, std::max(v.y, v.z)); }
+inline ClothVec simd_normalize(ClothVec v) { return v * (1.f / simd_length(v)); }
 inline float simd_distance_squared(ClothVec a, ClothVec b) { return simd_length_squared(a - b); }

@@ -104,20 +104,23 @@ def unit2(v): return v/max(np.linalg.norm(v), 1e-12)
 
 
 def rail(path, up, closed):
-    """The stretches of a rail: each with its own way across and up, cut where it meets the next so that a cross-section runs on round every corner."""
+    """The stretches of a rail, cut where each meets the next. Both sides of a cut look the same way across it, halfway between their own, and a stretch turns
+    evenly from one cut to the other. So a cross-section runs on unbroken where the way climbs and bends at once."""
     q = np.asarray(path, float); q = q[np.r_[True, np.linalg.norm(np.diff(q, axis=0), axis=1) > 1e-6]]
     if closed and np.linalg.norm(q[0]-q[-1]) < 1e-6: q = q[:-1]
     if len(q) < (3 if closed else 2): raise ValueError("A rail needs a path of two or more places, three when it is closed")
-    ends = np.roll(q, -1, 0) if closed else q[1:]; a = q if closed else q[:-1]; l = ends-a; t = l/np.linalg.norm(l, axis=1, keepdims=True); up = unit2(np.asarray(up, float)); rows = []; across = None; turns = (t*np.roll(t, -1, 0)).sum(1)[:None if closed else -1]
+    ends = np.roll(q, -1, 0) if closed else q[1:]; a = q if closed else q[:-1]; l = ends-a; t = l/np.linalg.norm(l, axis=1, keepdims=True); up = unit2(np.asarray(up, float)); turns = (t*np.roll(t, -1, 0)).sum(1)[:None if closed else -1]
     if (turns < -.94).any(): raise ValueError(f"The rail doubles back on itself at place {int(np.argmax(turns < -.94))+2} of its path. Put another place there to go round, or use two rails")
-    for i, w in enumerate(t):
+    side = []
+    for w in t:
         s = np.cross(w, up)
-        if np.linalg.norm(s) < .2: s = np.cross(w, np.cross(across, w)) if across is not None else np.cross(w, [0, 1, 0] if abs(w[1]) < .9 else [1, 0, 0]); s = -s if across is not None and s @ across < 0 else s
-        across = unit2(s); before = i > 0 or closed; after = i < len(t)-1 or closed
-        rows.append(np.r_[a[i], l[i], across, np.cross(across, w), unit2(w+t[i-1]) if before else w, unit2(w+t[(i+1) % len(t)]) if after else w, not before, not after])
-    rows = np.array(rows); side, on = rows[:, 6:9], rows[:, 15:18]; odd = np.linalg.norm(side-2*(side*on).sum(1)[:, None]*on-np.roll(side, -1, 0), axis=1) > .02; odd &= (t*np.roll(t, -1, 0)).sum(1) < .96; odd[-1] &= closed      # turning and climbing at once, the two cuts differ a little
-    rows[odd, 19] = 2; rows[np.roll(odd, 1), 18] = 2
-    return rows
+        if np.linalg.norm(s) < .2: s = np.cross(w, np.cross(side[-1], w)) if side else np.cross(w, [0, 1, 0] if abs(w[1]) < .9 else [1, 0, 0]); s = -s if side and s @ side[-1] < 0 else s
+        side.append(unit2(s))
+    side = np.array(side); cut = t+np.roll(t, -1, 0); cut /= np.linalg.norm(cut, axis=1, keepdims=True); over = lambda v: v-2*(v*cut).sum(1)[:, None]*cut      # from one side of a cut to the other
+    last = side+over(np.roll(side, -1, 0)); weak = np.linalg.norm(last, axis=1) < .2; last[weak] = side[weak]; last /= np.linalg.norm(last, axis=1, keepdims=True); first = np.roll(over(last), 1, 0); before = np.roll(cut, 1, 0)
+    if not closed: last[-1], cut[-1], first[0], before[0] = side[-1], t[-1], side[0], t[0]
+    ends = np.zeros((len(t), 2)); ends[0, 0] = ends[-1, 1] = not closed
+    return np.hstack((a, l, first, last, before, cut, ends))
 
 
 def copies(s):
