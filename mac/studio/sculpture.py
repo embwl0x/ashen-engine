@@ -406,7 +406,10 @@ def boned(doc):
     try: out = {**given, **{n: q for n, q in rig.found(parts).items() if not person or any(w in q.get("of", "") for w in ("wing", "tail"))}}      # sleeves, straps and frames are worn: a person only grows what is called a wing or a tail
     except (KeyError, TypeError, ValueError, IndexError): out = given      # clay.py says what is wrong with a stroke
     out = rig.checked(doc.get("bones"), out)
-    if not out: return {}, None, None
+    if not out:                                                          # a head by itself, or a thing with a face, has one bone to carry it
+        face = next((q for p in parts.values() for q in ([p["mouth"]] if has(p, "mouth") else [p["brow"]] if has(p, "brow") else [p["eye"]] if p.get("blink") is True else ()) if q is not True), None)
+        if face is None: return {}, None, None
+        x, y, z = map(float, face); out = {"body": {"points": [[x, y+4, z-2, 2], [x, y+4, z+2, 2]]}}
     on = next((n for n, q in out.items() if q.get("as") == "head"), "body")
     for n, p in parts.items():
         if "eye" in p:
@@ -700,6 +703,7 @@ class Sculpture:
     def at(self, t=0., do=(), pose=None, life=None, heading=None, wind=None, carry=None, face=None):
         """Every part at time t, and where its joints are. `face` says what its mouth, eyes and brows do, as in `faces.performed`. Without bones it is what it is. `wind` and `carry` move what hangs, as in `Skeleton.trailing`."""
         if self.bones is None:
+            if face: raise ValueError('This sculpture has no face to move. Give it a mouth, as in {"mouth": {"mouth": [x, y, z], "size": 2, "on": "head"}}')
             if do or pose: raise ValueError("This sculpture has no bones. Give it some with set: {\"bones\": {\"body\": [[x, y, z], [x, y, z]]}}")
             return self.meshes, {}
         life = self.living if life is None else life; do = do or (); own = self.doc.get("pose", {}); pose = [{**q, "pose": {**own, **(q.get("pose") or {})}} for q in pose] if isinstance(pose, (list, tuple)) else {**own, **(pose or {})}; wind = None if wind is None else [float(v) for v in wind]; moves = bool(do or life or wind or carry or isinstance(pose, list)); key = json.dumps([t if moves or heading or face else 0, do, pose, life, wind, face]), heading, carry
