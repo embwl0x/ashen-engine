@@ -581,7 +581,7 @@ def closed(bulk,path,ink,head,h,o,finish,still,j,fringed,back):
     np.minimum(bulk.near,bulk.wide,out=bulk.near)                          # and a single lock that strayed is no body
     thin = np.argwhere((bulk.near>.03*level)&(bulk.near<level))
     d = head.feel(bulk.low+bulk.step*thin)[0]
-    bulk.near[tuple(thin.T)] *= 1+9*smooth_(1.6,.3,d)*(d>-1)*smooth_(.2,1.2,line(bulk.low+bulk.step*thin-o,h))
+    bulk.near[tuple(thin.T)] *= 1+9*smooth_(1.6,.3,d)*(d>-1)*smooth_(*((1.5,3.5) if j<2 else (.2,1.2)),line(bulk.low+bulk.step*thin-o,h))
     p,t = bulk.skin(level)
     if j>1: p = eased(p,t)
     off,out = head.feel(p)

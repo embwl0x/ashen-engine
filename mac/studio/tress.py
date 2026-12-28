@@ -20,7 +20,7 @@ from .sculpt import norm, xyz
 from .threads import batches, together
 
 TAU = 2*np.pi
-POINTS = 1.7e6                                   # as many as one head may have near the lens, about 270 MB of them
+POINTS = 1.25e6                                  # as many as one head may have near the lens, about 150 MB of them
 
 
 def ramp(a, b, x):
@@ -496,7 +496,7 @@ def grow(head, r, n, edge, cut, ropes=(), fringe=None, *, seed=3, K=None, guides
 def points(cut, ropes=()):
     """How many points a hair needs to show its bends."""
     left = cut.length*shrunk(cut)
-    K = 6+.75*min(left, 60)+(8.5*left/cut.pitch if cut.wave > .05 else 0)
+    K = 6+.55*min(left, 60)+(7*left/cut.pitch if cut.wave > .05 else 0)
     for one in ropes:
         K = max(K, 40+7*one.length/6 if one.lay != "loose" and one.end == "fall" else 76 if one.end == "wind" else 34)
     return int(np.clip(K, 5, 76))
