@@ -174,8 +174,14 @@ def changed(base,q):
     if isinstance(q.get("skin"),dict) and "melanin" in q["skin"]: base = {k:v for k,v in base.items() if k!="skin"}
     if isinstance(base.get("skin"),str) and isinstance(q.get("skin"),dict): q["skin"] = {"color":base["skin"],**q["skin"]}
     for k in ("hair","skin","face","body","shift","measures"):
-        if isinstance(base.get(k),dict) and isinstance(q.get(k),dict) and "like" not in q[k]: q[k] = {**base[k],**q[k]}
+        if isinstance(base.get(k),dict) and isinstance(q.get(k),dict) and "like" not in q[k]:
+            # Hair that is tied anew lets go of how it was tied.
+            old = {i:v for i,v in base[k].items() if i not in HELD} if k=="hair" and HELD&q[k].keys() else base[k]
+            q[k] = {**old,**q[k]}
     return {**base,**q}
+
+
+HELD = {"tie","bun","ponytail","braid","rows","locks","clump","length","shaved"}
 
 
 def part(shape,offset,scale,color="#363438",**q):

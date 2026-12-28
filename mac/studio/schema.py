@@ -904,6 +904,10 @@ MEASURE = {"anyOf":[{"type":"number"},choice("low","small","short","narrow","thi
            "description":"A number or low/high, narrow/wide, short/long, small/large or thin/full."}
 FEEL = either("Try tired but amused, {like:joy,smile:0.6} or describe feel",WORD,
               {"type":"object","properties":{"like":WORD},"additionalProperties":{"type":"number"}})
+TIE = either("Words such as \"high ponytail\", or fields. See describe hair tie",WORD,record(dict(like=WORD,at=either("A place in words, degrees [round,up] or a point in cm",WORD,array(CM,2,3)),
+    take=either("Which hair: all, top, back, front, left, right, sides, or all above a height",WORD,CM),lay=WORD,strands=number(2,9,"integer"),end=WORD,size=CM,wide=CM,length=CM,raised=CM,
+    over=either("back, middle, sides, round, or a line over the head in cm",WORD,array(array(CM,3,3),4,400)),count=number(1,40,"integer"),patches=number(1,400,"integer"))))
+FRINGE = either("blunt, curtain, wispy, or fields",WORD,{"type":"boolean"},record(dict(like=WORD,level=CM,deep=CM)))
 FOLK = dict(wish=either("Try boy of 7 or {like:woman,jaw:1}. See describe wish.",WORD,
     {"type":"object","properties":dict(like=WORD,age=number(0,10000),male=UNIT,weight=MEASURE),
      "additionalProperties":either("Spreads or [landmark, landmark, axis, spreads]",MEASURE,array(CM,4,4))}),
@@ -921,6 +925,7 @@ FOLK = dict(wish=either("Try boy of 7 or {like:woman,jaw:1}. See describe wish."
     face=record(dict(eyes=HEX,iris=number(.01,10),**dict.fromkeys(face.FACE,MEASURE))),missing=array(WORD,0,4),prosthesis=mapping(HEX,4),
     skin={"anyOf":[HEX,record(dict(color=HEX,made=MADE,melanin=UNIT,blood=UNIT,freckles=UNIT,spots=UNIT,ears=CM,pores=CM,makeup=HEX,scar=XYZ,paint=several(record(dict(at=XYZ,size=XYZ,color=HEX),"at","size","color"))))],"description":"Melanin and blood from 0 to 1, or a colour. Scar is [x,z,half length] in cm from eye level."},
     hair={"anyOf":[WORD,CM,record(dict(like=WORD,color=DYE,density=CM,thickness=CM,wet=UNIT,blunt=UNIT,clump=UNIT,rows={"type":"integer","minimum":0},moustache=CM,hairline=CM,recession=CM,grey=UNIT,stubble=UNIT,beardColor=HEX,length=CM,part=CM,curl=CM,wave=CM,volume=CM,sweep=CM,loose=CM,streaks=CM,ponytail=XYZ,
+        tie=either("One tie or several",TIE,several(TIE)),fringe=FRINGE,fade=UNIT,strip=CM,
         bun=either("A bun or several at [x,y,z,radius]",array(CM,4,4),several(array(CM,4,4))),locks=several(several(array(CM,4,4))),beard=CM,shaved=UNIT,braid={"type":"boolean"}))],"description":"Give a cut, colour, length in cm or fields. Try {like:bob,part:-3,wet:0.6} or describe hair."},
     color=DYE,trousers=DYE,accent=DYE,gloves=HEX,wind=array(CM,2,2),ranks={"type":"boolean"},do=ACT,
     pose={"anyOf":[POSE,several(record(dict(at=number(0,3600),pose=POSE,hold=CM,heading=CM),"at","pose"))],"description":"Joint turns or repeating keys with at and pose."},

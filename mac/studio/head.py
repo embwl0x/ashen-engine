@@ -392,7 +392,7 @@ def face(w,m,j,add,portrait=False):
     ink = hair.get("ink",hair["tone"])
     if hair.get("length",8):
         edge = growth.line(p[take]-[0,0,human.EYES],hair)
-        cover = shade = human.smooth_(.3,2.8,edge)*min(.96,hair.get("density",1))*(z>-8)*growth.aside(home)
+        cover = shade = human.smooth_(.1,1.9,edge)*min(.96 if j else .62,hair.get("density",1))*(z>-8)
         roots = np.minimum(rgb,np.array(ink)*.65+rgb*.36*hair["grey"])
         if far:
             # At street distance the scalp carries the body of the cut, strands its outline.
