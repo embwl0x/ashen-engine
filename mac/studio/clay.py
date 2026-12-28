@@ -335,7 +335,10 @@ class Clay:
             if shape == "turned": data = q; around = np.array([[-wide[0], -wide[0], q[:, 1].min()-thick/2], [wide[0], wide[0], q[:, 1].max()+thick/2]])
             else:
                 line = np.asarray([p[:3] for p in s["path"]], float); shut = bool(s.get("closed")); line = smooth_line(line, s.get("per", 24), shut)[:, :3] if s.get("curve") else line
-                rows = rail(line, s.get("up", (0, 0, 1)), shut); far = float(np.linalg.norm(q, axis=1).max()+thick/2); t = rows[:, 3:6]/np.linalg.norm(rows[:, 3:6], axis=1, keepdims=True); far /= max(np.abs((rows[:, 12:18].reshape(-1, 2, 3)*t[:, None]).sum(2)).min(), .1); a[1], a[2] = len(q), far; data = np.r_[rows.ravel(), q.ravel()]; around = np.array([line.min(0)-far, line.max(0)+far]); count = len(rows)
+                rows = rail(line, s.get("up", (0, 0, 1)), shut); far = float(np.linalg.norm(q, axis=1).max()+thick/2); t = rows[:, 3:6]/np.linalg.norm(rows[:, 3:6], axis=1, keepdims=True); far /= max(np.abs((rows[:, 12:18].reshape(-1, 2, 3)*t[:, None]).sum(2)).min(), .1); a[1], a[2] = len(q), far; data = np.r_[rows.ravel(), q.ravel()]; count = len(rows); ends = []
+                for at_, over, cut in ((rows[:, :3], rows[:, 6:9], rows[:, 12:15]), (rows[:, :3]+rows[:, 3:6], rows[:, 9:12], rows[:, 15:18])):      # the cross-section where each stretch is cut
+                    flat = q[:, 0, None, None]*over+q[:, 1, None, None]*np.cross(over, t); ends.append((at_+flat-((flat*cut).sum(2)/(t*cut).sum(1))[..., None]*t).reshape(-1, 3))
+                ends = np.concatenate(ends); edge = thick/2/max(float((t*rows[:, 12:15]).sum(1).min()), .1); around = np.array([ends.min(0)-edge, ends.max(0)+edge])
         elif shape == "wrap":
             row["other"] = self.names.index(s["of"]); a[0] = s.get("out", 0.); least = max(abs(a[0]), .5); around = None
         else:                                                           # a flat cut: everything below it stays with keep and goes with cut
@@ -371,7 +374,7 @@ class Clay:
             w = row.copy(); Q, o = (flip(R), at*[-1, 1, 1]) if left else (R, at); b = around; d = np.asarray(data, "f4")
             if left: d = d.copy(); w["start"] = self.size;
             if left and shape in ("limb", "plate", "web"): d[:, 0] *= -1; b = np.array([[-around[1, 0], *around[0, 1:]], [-around[0, 0], *around[1, 1:]]])
-            if left and shape == "rail": d = d.reshape(-1); d[[20*i+j for i in range(count) for j in (0, 3, 6, 9, 12, 15)]] *= -1; b = np.array([[-around[1, 0], *around[0, 1:]], [-around[0, 0], *around[1, 1:]]])
+            if left and shape == "rail": d = d.reshape(-1); d[[20*i+j for i in range(count) for j in (0, 3, 6, 9, 12, 15)]] *= -1; d[20*count+1::2] *= -1; b = np.array([[-around[1, 0], *around[0, 1:]], [-around[0, 0], *around[1, 1:]]])
             if left and shape == "loft": d[:, 3] *= -1; b = np.array([[-around[1, 0], *around[0, 1:]], [-around[0, 0], *around[1, 1:]]])
             w["m"] = np.column_stack((Q.T, -Q.T @ o)).ravel(); w["a"] = a
             if left and shape == "plate": w["a"][3] *= -1
@@ -411,8 +414,8 @@ class Clay:
         """The box a part is meshed in, and its largest and smallest cells."""
         lo, hi = self.boxes[part]
         if lo[0] > hi[0]: raise ValueError(f"{part} has no shape to show. Start it with an add")
-        size = float((hi-lo).max()); coarse = coarse or min(size/36, float(self.parts[part].get("coarse", 1e9))); layer = [abs(s.get("out", 0)) for s in self.parts[part]["strokes"] if s.get("add") == "wrap" and not s.get("own")]     # a layer hides what is finer than itself
-        finest = finest or max(size/1800, float(self.parts[part].get("finest", min(layer) if layer else 0)))/self.fine; lo, hi = lo-coarse*np.array([2.0317, 2.0523, 2.0741]), hi+coarse*2      # never a face right on the lattice, where neither side would have it
+        size = float((hi-lo).max()); k = self.names.index(part); proud = max((float(r["blend"]) for r in self.rows if r["group"] == k and r["mode"] < 3 and r["noise"][0] > 2), default=0.); coarse = coarse or min(size/36, float(self.parts[part].get("coarse", 1e9))); layer = [abs(s.get("out", 0)) for s in self.parts[part]["strokes"] if s.get("add") == "wrap" and not s.get("own")]     # a layer hides what is finer than itself
+        finest = finest or max(size/1800, float(self.parts[part].get("finest", min(layer) if layer else 0)))/self.fine; lo, hi = lo-proud-coarse*np.array([2.0317, 2.0523, 2.0741]), hi+proud+coarse*2      # never a face right on the lattice, where neither side would have it
         # It begins with blocks of 8 cells a side. Each holds a list of all strokes, twice while they are sorted out.
         need = np.ceil((hi-lo)/(8*coarse)).prod()*2*(80+40*len(self.names)+12*len(self.rows)); room = memory()[1]/2
         if need > room: more = coarse*1.1*(need/room)**(1/3); unit = 10.**(math.floor(math.log10(more))-1); raise ValueError(f"{part} is {size:.3g} cm large, and cells of {coarse:g} cm would fill the memory. Set its coarse to {math.ceil(more/unit)*unit:.3g} or more, or make it smaller")
@@ -424,11 +427,12 @@ class Clay:
 
     def raw(self, part, coarse=None, finest=None):
         """Vertices in centimetres, normals, looks and corners."""
-        rows, data = self.packed(); box, cells = self.grid(part, coarse, finest); n = np.zeros(2, "i8"); L = _native()
+        rows, data = self.packed(); box, cells = self.grid(part, coarse, finest); n = np.array([min(memory()[0]*.4/30000, 4e5), 0], "i8"); L = _native()      # a block takes 30 kB until all is done, and 400 000 are 25 million points
         kept = held(hashlib.sha1((self.key()+part+repr((box.tolist(), cells.tolist(), Path(L._name).stat().st_mtime_ns))).encode()).hexdigest()[:20])
         try: return sound(kept, tuple(np.load(kept/f"{k}.npy") for k in "pqsi"))
         except (OSError, ValueError, EOFError): pass
         L.ashen_clay(_at(rows), len(rows), _at(data), len(self.names), self.names.index(part), _at(self.bases[part]), _at(box), _at(cells), _at(n))
+        if n[0] < 0: raise ValueError(f"{part} is {float((self.boxes[part][1]-self.boxes[part][0]).max()):.3g} cm large with walls or details so fine that it would take tens of millions of points. Make them thicker, or give the part a larger finest than {cells[1]:.2g}")
         if n[0] == 0: raise ValueError(f"{part} came out empty. A cut or keep takes all of it away")
         p, q, s, i = np.empty((n[0], 3), "f4"), np.empty((n[0], 3), "f4"), np.empty((n[0], 6), "f4"), np.empty(n[1], "u4")
         L.ashen_clay_take(_at(p), _at(q), _at(s), _at(i)); keep(kept, dict(p=p, q=q, s=s, i=i)); return p, q, s, i
@@ -609,7 +613,7 @@ def merged(f, dot, island=None):
     for size in dot*np.array([8, 4, 2, 1, .5]):
         m, last = n[left], size < dot; a = ((p[left]-low)/np.float32(size)).astype("i8")
         side = (np.rint(m*1.5).astype("i8")+2) @ (25, 5, 1) if last else 0      # the two sides of a thin thing stay apart, and those of an edge
-        cell = a[:, 0] << 43 | a[:, 1] << 25 | a[:, 2] << 7 | side
+        cell = a[:, 0] << 43 | a[:, 1] << 25 | a[:, 2] << 7 | side if a.max() < 1 << 18 else np.unique(a[:, 0] << 32 | a[:, 1], return_inverse=True)[1] << 36 | a[:, 2] << 7 | side
         if island is not None:                # The other side of a sleeve belongs with it. A hand touching it does not.
             cell = np.ravel_multi_index((*a.T,island[left]),(*a.max(0)+1,island.max()+1))
         k = np.unique(cell, return_inverse=True)[1]; many = np.bincount(k); mean = lambda v: np.stack([np.bincount(k, w) for w in v.T], 1)/many[:, None]

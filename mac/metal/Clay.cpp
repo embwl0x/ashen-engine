@@ -188,12 +188,13 @@ inline float shape(const Scene &c, const Tape &t, const Use &use, V p, float &ga
     case TURNED: return drawn(d, s.count, a[0], sqrtf(q.x*q.x+q.y*q.y), q.z, true);
     case RAIL: {                                                         // stretches of 20: where one begins, its way, what is across at either end, the planes it is cut by, and whether it ends there
         const float *o = d+20*s.count; const int n = int(a[1]); float best = 1e18f;
-        for (int i = 0; i < s.count; ++i) {
-            const float *w = d+20*i; V e = q-V{w[0], w[1], w[2]}, l = {w[3], w[4], w[5]}; const float u = clamp1(simd_dot(e, l)/std::max(simd_dot(l, l), 1e-12f));
-            if (simd_length(e-l*u)-a[2] > best) continue;
-            const V way = simd_normalize(l), cut = {w[12], w[13], w[14]}, next = {w[15], w[16], w[17]}; const float from = -simd_dot(e, cut), to = simd_dot(e-l, next), a0 = -from/simd_dot(way, cut), a1 = -to/simd_dot(way, next);
+        for (int i = use.from; i < use.to; ++i) {
+            const float *w = d+20*i; V e = q-V{w[0], w[1], w[2]}, l = {w[3], w[4], w[5]};
+            const V way = simd_normalize(l), cut = {w[12], w[13], w[14]}, next = {w[15], w[16], w[17]}; const float from = -simd_dot(e, cut), to = simd_dot(e-l, next), past = std::max(from, to), beside = simd_length(e-way*simd_dot(e, way))-a[2];
+            if (beside > best || (past > 0 && past > best)) continue;                // it cannot be nearer than either
+            const float a0 = -from/simd_dot(way, cut), a1 = -to/simd_dot(way, next);
             const V s0 = {w[6], w[7], w[8]}, s1 = {w[9], w[10], w[11]}, side = simd_normalize(s0+(s1-s0)*(a0 <= 0 ? 0.f : a1 <= 0 ? 1.f : a0/(a0+a1))); const float x = simd_dot(e, side), y = simd_dot(e, simd_cross(side, way));
-            float v = drawn(o, n, a[0], x, y, false), past = std::max(from, to);
+            float v = drawn(o, n, a[0], x, y, false);
             if (past > 0) v = sqrtf(past*past+std::max(v, 0.f)*std::max(v, 0.f)); else { if (w[18] > 0) v = std::max(v, from); if (w[19] > 0) v = std::max(v, to); }
             best = std::min(best, v);
         }
@@ -228,6 +229,10 @@ float field(const Scene &c, const Tape &t, int group, V p, float *look) {
         case KEEP: d = -meet(-d, -v, s.blend, turned(by)); break;
         case HOLLOW:                                                     // all there is so far keeps only a wall
             if (look && s.tint && d < -.5f*s.amount) { tinge(look, s.look, 1); tinted = true; }
+            if (t.sure && d < 0) {                                       // how far the inside of the wall is at least, from what is really there and how much that overstates
+                Tape plain = t; plain.sure = false; auto &g = plain.of[group]; g.resize(size_t(&use-t.of[group].data())); const float deep = field(c, plain, group, p, nullptr);
+                d = std::max(d, (-deep-s.amount)/std::max(1.f, deep/d)); break;
+            }
             d = std::max(d, -d-s.amount); break;
         case SWELL: {
             float x = std::max(v, 0.f)/s.width; if (x >= 1) break;
@@ -288,6 +293,14 @@ void prune(const Scene &c, const Tape &from, Tape &to, int group, V p, float r, 
             for (int j = 0; j < n; ++j) if (low[j] <= best+2*near) { if (lo < 0) lo = j; hi = j+1; }
             if (use.to-use.from <= 512) use = {use.i, use.from+lo, use.from+hi};
         }
+        if (s.shape == RAIL && use.to-use.from > 1 && !paired(s)) {                    // only the stretches of a rail that can be the nearest ones
+            V q = {s.m[0]*p.x+s.m[1]*p.y+s.m[2]*p.z+s.m[3], s.m[4]*p.x+s.m[5]*p.y+s.m[6]*p.z+s.m[7], s.m[8]*p.x+s.m[9]*p.y+s.m[10]*p.z+s.m[11]}; int lo = use.to, hi = use.from;
+            for (int i = use.from; i < use.to; ++i) {
+                const float *w = c.data+s.start+20*i; const V e = q-V{w[0], w[1], w[2]}, l = {w[3], w[4], w[5]}, way = simd_normalize(l); const float past = std::max(-simd_dot(e, V{w[12], w[13], w[14]}), simd_dot(e-l, V{w[15], w[16], w[17]}));
+                if (std::max(past > 0 ? past : -1e9f, simd_length(e-way*simd_dot(e, way))-s.a[2]) <= v+2*near) { lo = std::min(lo, i); hi = i+1; }
+            }
+            if (lo < hi) use = {use.i, lo, hi};
+        }
         keep.push_back(use);
         // Edges that only paint need fine cells along the edge, everything else over its whole skin.
         if (top && (s.mode == PAINT ? fabsf(v) < near+s.width : s.mode == SWELL || s.mode == ROUGH ? true : fabsf(v) < near+s.blend)) cell = std::min(cell, s.detail);
@@ -299,7 +312,7 @@ template <class F> void each(size_t n, const F &fn) { dispatch_apply_f(n, DISPAT
 
 Tape whole(const Scene &c) {
     Tape t; t.of.resize(c.groups);
-    for (int i = 0; i < c.count; ++i) t.of[c.s[i].group].push_back({i, 0, c.s[i].shape == WEB ? c.s[i].count/std::max(2, int(c.s[i].a[1]))-1 : c.s[i].count-1});
+    for (int i = 0; i < c.count; ++i) t.of[c.s[i].group].push_back({i, 0, c.s[i].shape == WEB ? c.s[i].count/std::max(2, int(c.s[i].a[1]))-1 : c.s[i].count-(c.s[i].shape != RAIL)});
     return t;
 }
 
@@ -320,7 +333,8 @@ bool simple(int sign) {
 }
 
 extern "C" {
-// Mesh one group inside a box. cells[0] is the coarsest cell and cells[1] the finest. Returns vertex and corner counts.
+// Mesh one group inside a box. cells[0] is the coarsest cell and cells[1] the finest. sizes[0] says how many blocks there is room for.
+// Returns vertex and corner counts, or -1 for more blocks than that.
 void ashen_clay(const ClayStroke *strokes, int count, const float *data, int groups, int group, const float *base,
                 const float *box, const float *cells, int64_t *sizes) {
     Scene c = {strokes, count, data, groups}; const Tape all = whole(c);
@@ -372,6 +386,7 @@ void ashen_clay(const ClayStroke *strokes, int count, const float *data, int gro
             if (what[i] == 1) done.push_back({level, b.x, b.y, b.z, std::move(own[i]), std::move(b.d)});
             if (what[i] == 2) for (int k = 0; k < 8; ++k) next.push_back({level+1, 2*b.x+(k&1), 2*b.y+(k>>1&1), 2*b.z+(k>>2), own[i], {}});
         }
+        if (int64_t(done.size()+next.size()/4) > sizes[0]) { sizes[0] = -1; return; }      // of eight new ones about two hold some of the surface
         now = std::move(next);
     }
     std::unordered_map<uint64_t, int> here; here.reserve(done.size()*2); for (size_t i = 0; i < done.size(); ++i) here[key(done[i].level, done[i].x, done[i].y, done[i].z)] = int(i);

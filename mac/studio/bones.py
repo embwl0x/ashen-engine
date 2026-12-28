@@ -347,9 +347,11 @@ def outward(joints, p):
     return U+np.arange(len(U))*1e-4*U[-1], (p-joints[0])@way
 
 
-def lumps(corners, count):
-    """Which separate piece every point belongs to."""
-    t = np.asarray(corners).reshape(-1, 3); return connected_components(coo_matrix((np.ones(2*len(t), "u1"), (np.r_[t[:, 0], t[:, 1]], np.r_[t[:, 1], t[:, 2]])), (count, count)), directed=False)[1]
+def lumps(corners, count, places=None):
+    """Which separate piece every point belongs to. With their places, points in the same one are joined, as along a sharp edge."""
+    t = np.asarray(corners).reshape(-1, 3); a, b = np.r_[t[:, 0], t[:, 1]], np.r_[t[:, 1], t[:, 2]]
+    if places is not None: order = np.lexsort(np.asarray(places).T); same = (np.diff(np.asarray(places)[order], axis=0) == 0).all(1); a, b = np.r_[a, order[:-1][same]], np.r_[b, order[1:][same]]
+    return connected_components(coo_matrix((np.ones(len(a), "u1"), (a, b)), (count, count)), directed=False)[1]
 
 
 # ---- a mesh in a pose ---------------------------------------------------------------------

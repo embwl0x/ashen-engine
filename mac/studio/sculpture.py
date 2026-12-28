@@ -443,7 +443,7 @@ def bound(doc, made):
 
     def pieced(n):
         """The pieces of a part and whose bones each follows. A hand cut from the same shell as the chest still goes with the arm."""
-        p, corners = made[n][0], made[n][3]; piece = lumps(corners, len(p)); whose = {}
+        p, corners = made[n][0], made[n][3]; piece = lumps(corners, len(p), p); whose = {}
         if piece.max() == 0 or not homes: return piece, {home(n) if homes else None: np.arange(len(p))}
         lines, wide = (np.concatenate([getattr(l, k) for l in limbs_of(n)]) if limbs_of(n) else np.zeros((0, 3)[:2-(k == "wide")]) for k in ("line", "wide"))
         for k in range(piece.max()+1):
@@ -524,7 +524,7 @@ def bound(doc, made):
         if has(q, "brow"): W = np.zeros((len(p), s.start[-1]), "f4"); W[np.arange(len(p)), np.where(p[:, 0] > 0, at("left_"+n), at("right_"+n)) if "left_"+n in s.named else at(n)] = 1; out[n] = to.bind(p, W); continue
         if over[n]: out[n] = cover(n, [(*made[k][:2], out[k], k) for k in over[n]]); continue
         if q.get("on") in made and n not in homes and not any(l.of == n for l in s.limbs):      # each piece keeps its shape and goes with the spot it sits on
-            under_, piece = tree(q["on"]), lumps(corners, len(p)); far, near = under_.query(p, workers=hands()); below = out[q["on"]] if q["on"] in out else to.bind(made[q["on"]][0], to.weights(made[q["on"]][0])); W = np.zeros((len(p), s.start[-1]), "f4")
+            under_, piece = tree(q["on"]), lumps(corners, len(p), p); far, near = under_.query(p, workers=hands()); below = out[q["on"]] if q["on"] in out else to.bind(made[q["on"]][0], to.weights(made[q["on"]][0])); W = np.zeros((len(p), s.start[-1]), "f4")
             for k in range(piece.max()+1):
                 at_ = np.flatnonzero(piece == k); b = below[near[at_[np.argsort(far[at_])[:max(3, len(at_)//20)]]]*3]; w = np.zeros(s.start[-1], "f4"); np.add.at(w, b["bone"].ravel(), b["weight"].ravel().astype("f4")); W[at_] = w/w.sum()
             out[n] = to.bind(p, W); continue
@@ -660,7 +660,7 @@ class Sculpture:
                 kept = held(h.hexdigest()[:20])
                 try: return sound(kept, (*(fetch(kept/f"{k}.npy") for k in "pn"), *q[2:]))
                 except (OSError, ValueError, EOFError): pass
-                if self.push: q = pushed(q, self.push, ball(part), part.get("whole"), lumps(q[3], len(q[0])) if doc.get("proportions") and part.get("on") and not part.get("grow") else None)
+                if self.push: q = pushed(q, self.push, ball(part), part.get("whole"), lumps(q[3], len(q[0]), q[0]) if doc.get("proportions") and part.get("on") and not part.get("grow") else None)
                 if fuller: q = (girth(q[0], binds[n], doc["flesh"]), *q[1:])
                 q = (q[0], q[1].astype("f4"), *q[2:]); keep(kept, dict(p=q[0], n=q[1])); return q
             made = {n: final(n, q) for n, q in made.items()}
