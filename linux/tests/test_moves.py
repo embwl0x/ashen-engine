@@ -79,6 +79,37 @@ class Skating(unittest.TestCase):
         left = np.array([-ahead[1], ahead[0]])/np.linalg.norm(ahead[:2])
         self.assertGreater((body-feet.mean(0))[:2] @ left, .1)
 
+    def swing(self, do, times):
+        """How far each wrist and each ankle is ahead of the hips."""
+        got = []
+        for t in times:
+            at = self.body.places(*self.body.standing(float(t), do))
+            got.append([at["body"][1]-at[k][1] for k in ("left_arm.2", "right_arm.2", "left_leg.2", "right_leg.2")])
+        return np.array(got).T
+
+    def test_arms_can_go_against_the_legs(self):
+        do, t = [{"move": "skate", "speed": 0, "arms": "against"}], np.linspace(4, 5.7, 60, endpoint=False)
+        left, right, left_leg, right_leg = self.swing(do, t)
+        self.assertLess(np.corrcoef(left, left_leg)[0, 1], -.85)
+        self.assertLess(np.corrcoef(right, right_leg)[0, 1], -.85)
+        self.assertGreater(np.ptp(left), .2)
+
+    def test_arms_stay_as_they_were_unless_asked(self):
+        for t in (.4, 2.3, 5.1):
+            one, two = (self.body.mover.at([{"move": "skate", **q}], t)[0] for q in ({}, {"arms": "with"}))
+            for k in one:
+                np.testing.assert_array_equal(one[k], two[k])
+
+    def test_arms_go_over_from_one_skate_to_the_next_without_a_jump(self):
+        do = [{"move": "skate", "speed": 0, "to": 5}, {"move": "skate", "speed": 0, "from": 4, "arms": "against"}]
+        t = np.arange(3.5, 6, 1/120)
+        self.assertLess(np.abs(np.diff(self.swing(do, t)[:2])).max(), .02)
+
+    def test_arms_belong_to_skate(self):
+        for item, word in (({"move": "walk", "arms": "against"}, "skate"), ({"move": "skate", "arms": "up"}, "against")):
+            with self.subTest(item=item), self.assertRaisesRegex(ValueError, word):
+                self.body.mover.at([item], 1.)
+
     def test_it_begins_and_ends_standing(self):
         do = [{"move": "skate", "from": 1, "to": 4}]
         for t in (.9, 4.6):
