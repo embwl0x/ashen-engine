@@ -2,6 +2,7 @@
 arrays as they are, so whoever reads it copies nothing. That piece has no name and is never left behind. Through the socket goes
 only the file, which always fits, so nobody ever waits to be heard."""
 import ctypes as ct
+from functools import cache
 import io
 import mmap
 import os
@@ -47,11 +48,18 @@ def lay(raws, rest, room, mark=b""):
             out.write(bytes(-memoryview(part).nbytes%64))
 
 
-def seen(file, change=False):
-    """The bytes of a file as memory. Python's own mmap first makes a Mac write the file out to its disk, which takes longer than all the rest."""
-    size, call = os.fstat(file).st_size, ct.CDLL(None, use_errno=True)
+@cache
+def _mapping_calls():
+    """Bind these once per process. Each received file still gets its own mapping."""
+    call = ct.CDLL(None, use_errno=True)
     call.mmap.argtypes = ct.c_void_p, ct.c_size_t, ct.c_int, ct.c_int, ct.c_int, ct.c_int64
     call.mmap.restype, call.munmap.argtypes = ct.c_void_p, (ct.c_void_p, ct.c_size_t)
+    return call
+
+
+def seen(file, change=False):
+    """The bytes of a file as memory. Python's own mmap first makes a Mac write the file out to its disk, which takes longer than all the rest."""
+    size, call = os.fstat(file).st_size, _mapping_calls()
     at = call.mmap(None, size, mmap.PROT_READ | (mmap.PROT_WRITE if change else 0), mmap.MAP_SHARED, file, 0)
     if at == ct.c_void_p(-1).value: raise OSError(ct.get_errno(), "A file cannot be seen as memory")
     page = (ct.c_ubyte*size).from_address(at)
