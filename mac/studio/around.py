@@ -2221,7 +2221,7 @@ class Around(Skeleton):
         broad = {}; acts, turns = self.face(face, t, self.limbs, lambda l: (lambda i: R[self.start[self.up[i]]+self.grown[i]].T @ R[self.start[i]])(self.named[l.name])) if face else ((), {})
         if turns: R, T = self.faced(R, T, turns)
         for l in self.limbs if self.face else ():                      # a lid that shuts is round, however it came to shut
-            if l.name in self.face.lids: i = self.named[l.name]; q = R[self.start[self.up[i]]+self.grown[i]].T @ R[self.start[i]]; shut = np.degrees(np.arctan2(q[2, 1], q[1, 1]))/l.goes; acts = [*acts, (*self.face.lids[l.name], float(min(shut, 1)))] if shut > .002 else acts
+            if l.name in self.face.lids: i = self.named[l.name]; q = R[self.start[self.up[i]]+self.grown[i]].T @ R[self.start[i]]; shut = np.degrees(np.arctan2(q[2, 1], q[1, 1]))/l.goes; a, n, b, m = self.face.lids[l.name]; acts = [*acts, (a, n, float(min(shut, 1))), *([(b, m, float(smooth(.5, .88, shut)))] if m and shut > .5 else [])] if shut > .002 else acts      # its lashes come out of the eye once it is nearly shut
         if self.rest.join is not None:                                 # an arm that goes up takes its shoulder with it
             T = np.array(T); C = R[self.start[self.order[0]+1]-1]
             for l in self.limbs:

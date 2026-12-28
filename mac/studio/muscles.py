@@ -186,11 +186,11 @@ def expressive(d, limbs, names, views, marks, coats, tell=lambda *a: None, files
     if files:                                                              # what pictures of its looks tell of this very face
         from .looks import seen_as, taught
         drawn = np.asarray(source(name), "f4")/255; seen_ = seen_as(rgb, drawn, k, float(d.get("crisp", 0)), px[ahead])
-        hidden = np.zeros(rgb.shape[:2], bool); some = view(worn[~np.isin(d["bind"]["bone"][n0:, 0][these], balls)]).astype(int) if len(worn) else np.zeros((0, 2), int); some = some[((some >= 0) & (some < rgb.shape[1::-1])).all(1)]; hidden[some[:, 1], some[:, 0]] = True; hidden = binary_dilation(hidden, iterations=max(1, round(.13*k))); turns_ = [sum(max(1, len(q["joints"])-1) for q in limbs[:i]) for i, l in enumerate(limbs) if l.get("as") == "lid"]; bind_ = skin.carried("bind")[near]; lid_ = smooth(0, .08, np.where(np.isin(bind_["bone"][:, 0], turns_), bind_["weight"][:, 0]/65535, 0)); u = view(v); parts_ = [float(part(mark, "crest")[4, 1]), float(np.concatenate((part(mark, "left_eye")[4:], part(mark, "right_eye")[4:]))[:, 1].max())]; share = smooth(*parts_, u[:, 1])[:, None]
+        hidden = np.zeros(rgb.shape[:2], bool); some = view(worn[~np.isin(d["bind"]["bone"][n0:, 0][these], balls)]).astype(int) if len(worn) else np.zeros((0, 2), int); some = some[((some >= 0) & (some < rgb.shape[1::-1])).all(1)]; hidden[some[:, 1], some[:, 0]] = True; hidden = binary_dilation(hidden, iterations=max(1, round(.13*k))); turns_ = [sum(max(1, len(q["joints"])-1) for q in limbs[:i]) for i, l in enumerate(limbs) if l.get("as") == "lid"]; bind_ = skin.carried("bind")[near]; lid_ = np.where(np.isin(bind_["bone"][:, 0], turns_), bind_["weight"][:, 0]/65535, 0); give_ = smooth(0, .8, lid_); lid_ = smooth(0, .08, lid_); u = view(v); parts_ = [float(part(mark, "crest")[4, 1]), float(np.concatenate((part(mark, "left_eye")[4:], part(mark, "right_eye")[4:]))[:, 1].max())]; share = smooth(*parts_, u[:, 1])[:, None]
         from .looks import Lips
         lips = Lips(np.searchsorted(near, rim), np.searchsorted(near, low), v, u, up, mark, seam, k, still[at], eye, view); lips.rest = drawn; lips.hidden = gaussian_filter(binary_dilation(hidden, iterations=max(1, round(.06*k))).astype("f4"), .05*k)
         for word, (a, v_, light_, lids, im, b_) in taught(files, drawn, mark, seam, view, v, still[at], up, step, words, smiled(b, moves, laid, view, seam), hidden, eye, seen_, tell).items():
-            for e, f in enumerate((-1, 1)): own_ = lid_*(f*(v[:, 0]-view.mid[0]) > 0); light_ = light_*(1-own_); v_ = v_*(1-own_)[:, None]      # a lid has a light and a way of its own
+            for e, f in enumerate((-1, 1)): own_ = f*(v[:, 0]-view.mid[0]) > 0; light_ = light_*(1-lid_*own_); v_ = v_*(1-give_*own_)[:, None]      # a lid has a light and a way of its own, and where it folds it gives way to the brow
             for e, name_ in enumerate(("left_eye", "right_eye")):
                 q_ = part(mark, name_); w_ = np.ptp(q_[:, 0])/2; v_ = v_ if lids[e] < 1 else v_*smooth(1.4, 2.2, np.linalg.norm((u-q_.mean(0))/[w_, .75*w_], axis=1))[:, None]      # round an eye that shuts only the lid goes
             v_ = lips.shut(clear(even(v_[None]*even(lies[None, :, None], near, skin), near, skin, 3))[0], b_); tell(word, {w: round(float(q), 2) for q, w in sorted(zip(a, words), key=lambda q: -abs(q[0]))[:7]}, "shut", np.round(lids, 2).tolist())
@@ -229,7 +229,8 @@ def rounded(skin, d, limbs, tone, paint, shown=(), view=None, seen_=None, paint_
         mine, below = (turn > .4*l["goes"]) & ~edge & (np.abs(u) < .5) & (v > .3), (np.abs(u) < .6) & (high < low-.15*tall) & (high > low-.6*tall); out_ = float(np.clip(np.log(np.median(paint(skin.p[i[below]]))/np.median(paint(skin.p[i[mine]]))), 0, .3)) if min(mine.sum(), below.sum()) > 20 else 0.      # out of the shade under the brow it is as light as the skin below
         lit = ROUND*(tone(n)-tone(flat)); lit = np.sign(lit)*.3*np.tanh(np.abs(lit)/.3); lit = lit-.22*np.abs(u)**3*smooth(1.3, .95, np.abs(u))+(.08+out_)*inside*np.clip(1-((v-.58)/.62)**2, 0, 1)-.30*crease; lit = np.clip(lit*near*smooth(0, 3, turn), -.7, .45)
         for look in [q for q in shown if q.lids[0 if C[0] < 0 else 1] == 1][:1]:                      # a picture with this eye shut shows what is on the lid, down to its lashes
-            a_ = np.radians(turn); v_ = q+go; v_ = np.stack((v_[:, 0], v_[:, 1]*np.cos(a_)-v_[:, 2]*np.sin(a_), v_[:, 1]*np.sin(a_)+v_[:, 2]*np.cos(a_)), 1); had = seen_(look.picture, view(v_+C))-seen_(None, paint_(i)); lit = np.clip(had, -2.2, 1.2)*smooth(0, 3, turn)
+            a_ = np.radians(turn); v_ = q+go; v_ = np.stack((v_[:, 0], v_[:, 1]*np.cos(a_)-v_[:, 2]*np.sin(a_), v_[:, 1]*np.sin(a_)+v_[:, 2]*np.cos(a_)), 1); had = seen_(look.picture, view(v_+C))-seen_(None, paint_(i)); d_, k_ = cKDTree(v_[::3]).query(v_, 80); w_ = np.exp(-(d_/.18)**2)+1e-9; had = (had[::3][k_]*w_).sum(1)/w_.sum(1);      # its lashes are on the fine skin before it, and drawn on both they would smear while it shuts
+            lit = np.clip(had, -2.2, 1.2)*smooth(0, 3, turn)
         out.append((l["name"], i, go.astype("f4"), lit))
     return out
 
@@ -301,7 +302,7 @@ def finished(d, limbs, m, tell):
             e, c = 0 if l["joints"][0][0] < 0 else 1, np.array(l["joints"][0])
             for word, look in m.shown.items():
                 if l.get("as") != "lid" or look.lids[e] != 1: continue
-                first = l["name"] not in drawn; p_, go_, f_, tint, solid_ = lid(look.picture, part(m.marks, ("left_eye", "right_eye")[e]), at__[word], skin.f, view, c, l["goes"], l["radii"][0], lambda im: light(im)*lit, m.lips.hidden, .05 if first else .12); here = at+np.arange(len(p_)); solids.append((here, solid_)); go = np.zeros((len(m.words), len(p_), 3), "f4")
+                first = l["name"] not in drawn; p_, go_, f_, tint, solid_ = lid(look.picture, part(m.marks, ("left_eye", "right_eye")[e]), at__[word], skin.f, view, c, l["goes"], l["radii"][0], lambda im: light(im)*lit, m.lips.hidden, .05 if first else .12, .55 if first else .8); here = at+np.arange(len(p_)); solids.append((here, solid_)); go = np.zeros((len(m.words), len(p_), 3), "f4")
                 if first: drawn[l["name"]] = here, go_, go      # the first picture with this eye shut shows how it blinks, any other has its own
                 else: k_ = m.words.index(word+HIGH); go[k_] = go_; drawn[l["name"]][2][k_] = -drawn[l["name"]][1]; more_.append((here,))
                 add(p_, f_, tint, go, bone=bones_[l["name"]], middle=c)
@@ -313,7 +314,7 @@ def finished(d, limbs, m, tell):
     for name, i, go, tone in rounds_:
         if name in drawn: i, go, tone = np.r_[i, drawn[name][0]], np.concatenate((go, drawn[name][1])), np.r_[tone, np.zeros(len(drawn[name][0]))]
         r = np.zeros(len(i), ACT); r["at"] = to[i]; r["go"], r["light"] = np.round(go*FINE), np.round(tone*FINE); names.append((name, len(i))); rows.append(np.sort(r, order="at")); tell("round", name, len(i), "out", round(float(np.abs(go).max()), 2), "light", np.percentile(tone, [0, 50, 100]).round(2).tolist())
-    out["acts"] = np.concatenate(rows); out["does"] = json.dumps(dict(rows=names, smile=round(m.rest, 3), looks={w: np.round(q.lids, 3).tolist() for w, q in m.shown.items()}, **({"front": m.name, "parts": m.parts} if m.shown else {}))); tell("mouth", len(out["p"])-len(d["p"]), "points", len(out["acts"]), "rows", "smiles", round(m.rest, 2)); 
+    out["acts"] = np.concatenate(rows); out["does"] = json.dumps(dict(rows=names, smile=round(m.rest, 3), looks={w: np.round(q.lids, 3).tolist() for w, q in m.shown.items()}, **({"front": m.name, "parts": m.parts} if m.shown else {}), **({"lashes": int(min(to[i].min() for i, _, _ in drawn.values()))} if drawn else {}))); tell("mouth", len(out["p"])-len(d["p"]), "points", len(out["acts"]), "rows", "smiles", round(m.rest, 2)); 
     if m.lips: m.lips.at = to[m.near]; m.lips.behind = [(to[i], j) for i, j in follow]; m.lips.lids = [to[i] for i, _, _ in drawn.values()]+[to[a[0]] for a in more_]
     return out, to, m.shown, m.lips
 
@@ -378,7 +379,7 @@ class Face:
         self.table = np.zeros(len(acts), CHANGE); self.table["at"] = acts["at"]; self.table["p"] = acts["go"]*np.float32(scale/FINE); self.table["n"][:, 0] = acts["light"]*np.float32(1/FINE); self.table.setflags(write=False)
         self.smile = float(does.get("smile", 0)); self.rows, a = {}, 0
         for name, n in does["rows"]: self.rows[name] = a, n; a += n
-        self.looks, self.front = does.get("looks", {}), does.get("front"); self.lids = {k: self.rows.pop(k) for k in [k for k in self.rows if k.endswith("_lid")]}; from .portrait import VISEMES
+        self.looks, self.front = does.get("looks", {}), does.get("front"); self.lids = {k: self.rows.pop(k) for k in [k for k in self.rows if k.endswith("_lid")]}; first = does.get("lashes", 1 << 40); self.lids = {k: (a, m := int((acts["at"][a:a+n] < first).sum()), a+m, n-m) for k, (a, n) in self.lids.items()}; from .portrait import VISEMES
         told = {w: VISEMES[w[4:]] for w in self.looks if w.startswith("say_") and w[4:] in VISEMES}; self.sounds = [None, *told], np.array([[0, 0, 0, 0, .3], *[[*v[:3], float(v[0] < .015 < v[1]), .3] for v in told.values()]]).T
 
     def said(self, a, r, e, l, seal):
