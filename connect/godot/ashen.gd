@@ -97,11 +97,12 @@ func hear() -> void:
 		if on > 0 and (asked.y > seen_ or dirty > 0.0 or stuck or made > seen_): return      # first Ashen takes in what was new here by then
 		var mine := edits; load_world(int(now.world))
 		if int(now.world) != on: return
-		due = true
-		for key: String in mine:                    # what it has not seen yet is made once more
+		due = true; var called: Dictionary = now.get("names", {}).get(side(), {})
+		for old: String in mine:                    # what it has not seen yet is made once more
+			var key: String = old if base.has(old) else called.get(old, "")
 			if not base.has(key): continue
-			var new := {}; edits[key] = mine[key]
-			for field: String in mine[key]: new[field] = mine[key][field][1]
+			var new := {}; edits[key] = mine[old]
+			for field: String in mine[old]: new[field] = mine[old][field][1]
 			if key.begins_with("materials."): paint(paints[key.substr(10)].is, new); paints[key.substr(10)].was = painted(paints[key.substr(10)].is)
 			else: place(known[key].is, new); known[key].was = where(known[key].is)
 	mark = text

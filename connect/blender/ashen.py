@@ -128,7 +128,7 @@ class Link:
 
     def __init__(self, folder):
         self.folder = bpy.path.abspath(folder).rstrip("/\\"); self.theirs, self.own = (os.path.join(self.folder, k) for k in (WORD, "blender")); os.makedirs(self.own, exist_ok=True)
-        self.last = max((int(m[1]) for f in os.listdir(self.own) if (m := re.fullmatch(r"world-(\d+)\.glb", f))), default=0); self.on = self.world = self.made = 0; self.n = int(time.time()*10) % 10**9; self.mark = self.look = self.eye = self.stuck = self.asked = None; self.known, self.paints, self.names = {}, {}, set()
+        self.last = max((int(m[1]) for f in os.listdir(self.own) if (m := re.fullmatch(r"world-(\d+)\.glb", f))), default=0); self.on = self.world = self.made = 0; self.n = int(time.time()*10) % 10**9; self.mark = self.look = self.eye = self.stuck = self.asked = None; self.called = {}; self.known, self.paints, self.names = {}, {}, set()
         self.edits, self.base, self.first, self.brought = {}, {}, {}, set(); self.dirty = 0.; self.due = False; self.said = "Linked"; self.busy = self.deaf = False; s = bpy.data.scenes.new("Ashen"); self.uid = uid(s); bpy.context.window.scene = s
 
     @property
@@ -173,7 +173,7 @@ class Link:
             if name != d.name and name not in some: d.name = name
         self.brought = {uid(d) for _, d in fresh}; self.on = k; self.world = self.made = 0; self.stuck = self.asked = None; s.frame_set(at); [o.select_set(True) for o in s.objects if str(o.get(WORD) or o.name) in chosen]
         self.first = {}; [self.first.setdefault(str(o.get(WORD)), uid(o)) for o in s.objects if o.get(WORD)]; self.base = {}; self.learn(); self.base = {row[0]: dict(row[1]) for row in (*self.known.values(), *self.paints.values())}; self.said = "Linked"
-        self.edits = {k: e for k, e in self.edits.items() if k in self.base}      # what Ashen has not seen yet is made once more
+        self.edits = {n: e for k, e in self.edits.items() if (n := k if k in self.base else self.called.get(k)) in self.base}      # what Ashen has not seen yet is made once more
         for u, row in self.known.items():
             if row[0] in self.edits: self.change(row, self.at(u), {w: v for w, (_, v) in self.edits[row[0]].items()})
         for name, row in self.paints.items():
@@ -255,7 +255,7 @@ class Link:
         if q["world"] != self.on:
             if not self.asked or self.asked[0] != q["world"]: self.asked = q["world"], self.n+self.due
             if self.on and (self.asked[1] > seen or self.dirty or self.stuck or self.made > seen): return      # first Ashen takes in what was new here by then
-            self.load(q["world"]); self.due = True
+            self.called = q.get("names", {}).get("blender", {}); self.load(q["world"]); self.due = True
         self.mark = mark; things = q.get("things", {}); s = self.scene
         for name, row in (*self.known.items(), *self.paints.items()):      # everything is as Ashen says, but for what it has not seen yet
             key = row[0]

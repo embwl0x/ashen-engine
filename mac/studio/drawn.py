@@ -263,7 +263,7 @@ def things(shot, scene, skip=()):
     for i, o in enumerate(scene.objects):
         own = names[i] if i < len(names) else str(getattr(o, "owner", None) or "")
         if i >= len(names) and own not in names: own = next((own[:k] for k in range(len(own), 0, -1) if own[:k] in names and own[k] in ".-"), own)
-        if own in skip or plant(o) or getattr(o, "unseen", False) or not len(getattr(o, "records", (0,))): continue
+        if own in skip or getattr(o, "body", None) or plant(o) or getattr(o, "unseen", False) or not len(getattr(o, "records", (0,))): continue
         series, piece, ids = called(o, own); series += " in pieces "+shape(o.mesh)[3].hex() if getattr(o, "in_pieces", False) else "";      # built and broken it falls into other pieces
         n = len(getattr(o, "records", (0,))); begun = had[series, piece]; had[series, piece] += n
         yield own, series, piece, begun+np.arange(n) if ids is None and begun else ids, o
@@ -271,10 +271,13 @@ def things(shot, scene, skip=()):
 
 def moment(shot, skip, known, t):
     """What is drawn at a time. Rows somebody has already go by their mark alone."""
-    scene, view = shot.frame(float(t)); out = []
+    from .nature import floating
+    scene, view = shot.frame(float(t)); out = []; bodies = {}; water = (getattr(scene, "_nature", None) or {}).get("water"); water and floating(scene, float(scene.surface_time), water, [])
+    for o in scene.objects:
+        if getattr(o, "body", None): bodies.setdefault(o.body["name"], (np.c_[o.transform, o.position].astype(float), np.array(o.mesh.bones, "f4")))
     for own, series, piece, ids, o in things(shot, scene, skip):
         r = np.asarray(rows(o), "f4"); m = mark(r); out.append((own, series, piece, None if ids is None else np.asarray(ids), m, None if m in known else r, shape(o.mesh)))
-    return out, view, float(getattr(scene, "surface_time", t))
+    return out, view, float(getattr(scene, "surface_time", t)), bodies
 
 
 def bends(shot, skip, asked, some, whole, t):
@@ -294,8 +297,8 @@ class Reel:
     def __init__(self, shot, skip=(), rate=30):
         self.shot, self.skip, long = shot, frozenset(skip), float(shot.data["duration"]); self.times = np.linspace(0, long, max(2, int(np.ceil(long*rate))+1)).astype("f4").astype(float); self.times[-1] = min(self.times[-1], long)
         first = moment(shot, self.skip, (), 0.); self.held = {m: r for *_, m, r, _ in first[0]}; seen = [first, *each(partial(moment, shot, self.skip, frozenset(self.held)), self.times[1:])]
-        self.views = [v for _, v, _ in seen]; self.lens = Lens(self.views[::max(1, len(seen)//24)]); self.own, self.track = {}, {}
-        for k, (what, _, _) in enumerate(seen):
+        self.bodies = [q[3] for q in seen]; self.views = [q[1] for q in seen]; self.lens = Lens(self.views[::max(1, len(seen)//24)]); self.own, self.track = {}, {}
+        for k, (what, *_) in enumerate(seen):
             for own, series, piece, ids, m, r, form in what:
                 self.held.setdefault(m, r)
                 for row, i in enumerate(range(len(self.held[m])) if ids is None else ids): self.own.setdefault((series, int(i)), own); self.track.setdefault((series, int(i)), {}).setdefault(piece, []).append((k, m, row, form))
@@ -320,7 +323,7 @@ def welded(mesh):
     """Points, the way they face, whatever else each holds, and triangles. Corners that say the same are one point."""
     p, n = np.asarray(mesh.positions, "f4"), np.asarray(mesh.normals, "f4"); more = next(((k, np.asarray(getattr(mesh, k))) for k in ("lying", "surface") if getattr(mesh, k, None) is not None), None)
     if hasattr(mesh, "corners"): return p, n, more, np.asarray(mesh.corners).reshape(-1, 3).astype(np.int64), np.arange(len(p))
-    key = np.round(np.c_[p/max(np.abs(p).max(), 1e-9)*1e5, unit(n)*1e3]).astype(np.int64); key = key if more is None else np.c_[key, np.ascontiguousarray(more[1], "f4").view("i4").reshape(len(p), -1)]
+    key = np.round(np.c_[p/max(np.abs(p).max(), 1e-9)*1e5, unit(n)*1e3, getattr(mesh, "ways", p[:, :0])]).astype(np.int64); key = key if more is None else np.c_[key, np.ascontiguousarray(more[1], "f4").view("i4").reshape(len(p), -1)]
     _, one, f = np.unique(key, axis=0, return_index=True, return_inverse=True); return p[one], n[one], more and (more[0], more[1][one]), f.reshape(-1, 3), one
 
 
@@ -391,12 +394,6 @@ class Dress:
             top = shine[i].mean(0); look = self.stage.look(name, rough=float(rough[i, 1].mean()), metal=float(rough[i, 2].mean()), glow=tuple(top) if top.max() > .05 else (0., 0., 0.)); v = key[:, 0]; out.append((p[v], n[v], g, look, None, ink.astype("f4"), one[v]))
         if rich.any(): out += [(*q[:-1], one[q[-1]]) for q in self.pictured(name, Bare(positions=p, normals=n, corners=f[rich], **({} if more is None else {more[0]: more[1]})), row, place, False)]
         return out
-
-
-def whence(mesh, piece):
-    """The point of a mesh that each point of its piece was."""
-    from scipy.spatial import cKDTree
-    wide = max(np.abs(mesh.positions).max(), 1e-9); return cKDTree(np.c_[mesh.positions/wide*100, unit(mesh.normals)]).query(np.c_[piece.p @ TURN/wide*100, piece.n @ TURN])[1]
 
 
 def stood(row, place):
@@ -609,9 +606,10 @@ class Drawn:
         """The pieces one mesh is made of, each with where its points came from."""
         from .scene import Surface
         o, row, name = part.o, part.row, part.own if not part.piece else f"{part.own}_{part.piece}"; mesh, m = combed(o.mesh) if hasattr(o.mesh, "rest") else o.mesh, getattr(o, "material", None); place = part.W[np.flatnonzero(part.k == part.at)[0]]; from .export import finish, fewer, plain, small
+        if part.soft and not part.rig and not hasattr(mesh, "corners"): full = part.seen[4]; mesh = copy(mesh); mesh.ways = np.concatenate(full[np.unique(np.linspace(0, len(full)-1, 6).astype(int))], 1)/max(np.abs(full).max(), 1e-9)*1e5      # points that lie on each other now may part
         if mesh.__dict__.get("stride") or part.form[1]:
             k = mesh.stride; first = 0; mesh = Bare(positions=mesh.positions[first:first+k], normals=mesh.normals[first:first+k], surface=mesh.surface[:k], corners=mesh.corners); row = row.copy(); row[24:27] = 0
-        if hasattr(mesh, "paint") and hasattr(mesh, "wrap"): look = self.out.shown(mesh, m, name); return [(q.p @ TURN, q.n @ TURN, q.f, q.look, q.uv, q.ink, whence(mesh, q) if part.soft else None) for q in self.out.panel(mesh, plain(mesh, look), name)]
+        if hasattr(mesh, "paint") and hasattr(mesh, "wrap"): look = self.out.shown(mesh, m, name); return [(q.p @ TURN, q.n @ TURN, q.f, q.look, q.uv, q.ink, q.source if part.soft else None) for q in self.out.panel(mesh, plain(mesh, look), name)]
         more = getattr(mesh, "surface", None); more = more if more is not None else getattr(mesh, "lying", None); size = part.size*np.linalg.norm(place[:, 2])
         if more is None and not self.flat.hooked and (abs(row[30]) <= .02 or 1.5 <= row[30] < 32):
             color = row[24:27].astype(float); mine = m is not None and np.abs(color-m.linear_rgb()).max() < 2e-3; given = mine and not part.piece and getattr(part, "series", None) == part.own and part.own in self.names; word = self.names[part.own] if given else name; key = (word, *np.round(row[[15, 19, 24, 25, 26, 28, 29]], 4), special(m))
@@ -619,7 +617,7 @@ class Drawn:
                 self.looks[key] = self.out.shown(mesh, m, word) if special(m) else self.stage.look(word, (*color, 1.), float(row[28]*(1-.9*row[15])), float(row[29]), tuple(color*row[19]))
                 said = self.shot.data.get("materials", {}).get(word) or {}
                 if given and "color" in said and np.abs(np.subtract(Surface(said["color"]).linear_rgb(), color)).max() < 1e-3: self.stage.looks[self.looks[key]].of = word
-            q = plain(mesh, self.looks[key]); return [(q.p @ TURN, q.n @ TURN, q.f, q.look, None, None, whence(mesh, q) if part.soft else None)]
+            q = plain(mesh, self.looks[key]); return [(q.p @ TURN, q.n @ TURN, q.f, q.look, None, None, q.source if part.soft else None)]
         tall = size*np.ptp(mesh.positions, axis=0).max(); f = np.asarray(mesh.corners).reshape(-1, 3) if hasattr(mesh, "corners") else np.arange(len(mesh.positions)).reshape(-1, 3)
         if more is not None and hasattr(mesh, "corners") and (more[:, 5] < -4.5).any() and (row[30] == -21 or -13.5 < row[30] < 32): mesh = Bare(positions=mesh.positions, normals=mesh.normals, surface=more, corners=shown(mesh.positions, unit(mesh.normals), more[:, 5], f)); f = mesh.corners
         if -13.5 < row[30] < 32 and more is not None and (more[:, 5] < 0).mean() > .5:                # somebody, with skin, hair and cloth

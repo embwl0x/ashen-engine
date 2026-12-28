@@ -2,7 +2,7 @@
 
 Each side writes only in a folder of its own and reads the one called ashen. One law: a side sends edits, Ashen sends how everything is.
 A file is written beside itself and then put in place, so nobody reads half of one. Ashen's folder has world-3.glb, the whole world, and
-  now.json  {"n": 41, "world": 3, "things": {"objects.crate": {"move": [x,y,z]}}, "seen": {"blender": 17}, "wrong": {}}
+  now.json  {"n": 41, "world": 3, "things": {"objects.crate": {"move": [x,y,z]}}, "seen": {"blender": 17}, "wrong": {}, "names": {}}
 `things` has what is not as it is in that world. What is not listed is as it is there. A side writes a
   now.json  {"n": 18, "edits": {"objects.crate": {"move": [18, [x,y,z]], "turn": [15, [x,y,z,w]], "size": [18, [x,y,z]]}}, "world": 0}
 `n` goes up with every change, and each edit starts with the `n` it was last made at. Things go by the name their node has in its extras as
@@ -12,6 +12,7 @@ An edit stays listed until `seen` has its `n`. Until then it is newer than what 
 When more than places changed, a side writes the whole world as world-1.glb, world-2.glb and so on in its folder and gives the number as `world`,
 with a new `n`. Only what was added, taken away or given another shape counts of it, as places come as edits. It stays on that one until Ashen's
 `world` goes up. Then, once all it had said by that time is seen, it opens that, makes the edits not seen yet once more there and says `world` 0 again. "wrong" has what Ashen could not take, and why.
+"names" says for each side what the things it made are called in Ashen's worlds, so an edit of one can go on under that name.
 "off": true says goodbye. "at" and "eye" say which moment it looks at and from where.
 A side that can only save a whole file just writes world-1.glb, world-2.glb and so on, or .usdz or .usdc, and no now.json. What changed last counts."""
 from copy import deepcopy
@@ -63,6 +64,7 @@ def patched(a, change):
 def unplaced(change, own):
     """What a whole world says beyond where things are. Those come as edits, and a file is always a little older. `own` is the scene it left as."""
     out = deepcopy(change); tracks = [*(change.get("tracks") or {})]
+    if not any(t.startswith("light.") for t in (*tracks, *(own.get("tracks") or {}))): out.pop("light", None)
 
     def bare(q, path, words):
         if not isinstance(q, dict) or any(t.startswith(path+".") for t in tracks): return q
@@ -156,7 +158,7 @@ class Link:
 
     def tell(self, **more):
         """Say how everything is now."""
-        self.state["n"] += 1; put(self.own/"now.json", json.dumps({"n": self.state["n"], "world": self.state["world"], "seen": {k: v["n"] for k, v in self.state["taken"].items()}, "things": self.things(), "wrong": self.state["wrong"], "duration": self.state["scene"]["duration"], **self.state.get("shown", {}), **more}))
+        self.state["n"] += 1; put(self.own/"now.json", json.dumps({"n": self.state["n"], "world": self.state["world"], "seen": {k: v["n"] for k, v in self.state["taken"].items()}, "things": self.things(), "wrong": self.state["wrong"], "names": {k: {n: f"{home.KINDS[kind]}.{v}" for w, v in q.get("had", {}).items() if (kind := (m := w.partition(" "))[0]) in home.KINDS and (n := m[2])} for k, q in self.state["last"].items()}, "duration": self.state["scene"]["duration"], **self.state.get("shown", {}), **more}))
 
     def build(self):
         """The whole world anew, for all who are on an older one."""

@@ -194,6 +194,12 @@ class Rig:
 
     def stands(self, t, *how): return stands(self.s, self.loose, self.joints, t, *how)
 
+    def told(self, bones):
+        """Every bone as a turn and a place, from the rows the chip gets."""
+        n, l = len(self.swing), len(self.loose); B = bones[:len(self.joints)-l, :3].astype(float); M = np.concatenate((B[:n], B[self.loose]+bones[self.loose, 7:10], B[n:])); R = M[:, :, :3].copy()
+        if l: R[n:n+l] = apart(M[n:n+l])[1]
+        return (np.einsum("nij,nj->ni", M[:, :, :3], self.joints)+M[:, :, 3]) @ TURN.T, TURN @ R @ TURN.T
+
     def locals(self, P, R):
         """Places and turns over time, each on the bone it grows from."""
         a = self.above; top = a < 0; U = np.where(top[None, :, None, None], np.eye(3), R[:, a]); O = np.where(top[None, :, None], 0., P[:, a]); return np.einsum("knji,knj->kni", U, P-O), U.transpose(0, 1, 3, 2) @ R
@@ -475,6 +481,15 @@ class Out:
         stage.cuts = [(0., cameras["camera"]), *((c["at"], cameras[c["view"]]) for c in data["cuts"])] if data.get("cuts") else []
         self.lights(shot, top, clip, now, f); self.tinted(data, clip, now, f); clip.tracks and stage.clips.append(clip); self.fit and self.fit(stage); home.mark(self, top, shot)
 
+    def bodies(self, drawn, clip, top):
+        """The sculptures and figures of a Python shot, on their own bones."""
+        reel, f = drawn.reel, drawn.f
+        for name in dict.fromkeys(n for some in reel.bodies for n in some):
+            k = np.array([i for i, some in enumerate(reel.bodies) if name in some]); body = next(o.body for o in reel.shot.frame(float(reel.times[k[0]]))[0].objects if getattr(o, "body", None) and o.body["name"] == name)
+            node = self.stage.add(name, top); drawn.track(node, k, np.stack([reel.bodies[i][name][0] for i in k])); _, rig = getattr(self, body["kind"])(body["made"], f"{name}_{body['kind']}", node, False)
+            i = np.clip(np.searchsorted(k, np.arange(len(f))), 0, len(k)-1); rig.play(clip, f, *(np.stack(v)[i] for v in zip(*[rig.told(reel.bodies[j][name][1]) for j in k])))
+            if body["other"]: self.say(f"{name} comes along in its own colors and shape, without what the shot puts over them.")
+
     def script(self, shot, name):
         """All that a Python shot draws, as it moves, and what it is seen with. Its calls are a program, so nothing of it goes back."""
         from .drawn import Drawn
@@ -494,7 +509,7 @@ class Out:
             node = stage.add(f"camera_{k+1}" if k else "camera", top, move=tuple(move[0]), turn=tuple(turn[0]), eye={"fov": float(fov[0]), "aspect": wide}); track(clip, node, t, stage.nodes[node], move, turn); stage.cuts.append((float(lo), node))
             if np.ptp(fov) > 1e-4: clip.tracks.append((node, "fov", t, fov.astype("f4")))
         if len(stage.cuts) < 2: stage.cuts = []
-        self.lights(shot, top, clip, None, f); clip.tracks and stage.clips.append(clip); self.fit and self.fit(stage)
+        self.bodies(drawn, clip, top); self.lights(shot, top, clip, None, f); clip.tracks and stage.clips.append(clip); self.fit and self.fit(stage)
         self.say("A Python shot goes one way: what is changed elsewhere does not come back into the program.")
         if shot.source is not None: self.say("What the shot says in the language of the chip about its sky, how things move, the light on them and the finished picture stays here. Only what its MATERIAL paints comes along, as it is at the start.")
 
@@ -504,7 +519,9 @@ class Out:
 
         def shines(name, kind, at, way, ink, power, **more):
             ink, power, at, way = (np.asarray(v, float) for v in (ink, power, at, way)); most = np.maximum(ink.max(1), 1e-9); hue, power = ink/most[:, None], power*most; turn = home.lens(-unit(way), np.zeros_like(way)); move = at @ TURN.T
-            t = f if len(at) == len(f) else f[some]; node = stage.add(name, top, move=tuple(move[0]), turn=tuple(turn[0]), lamp={"kind": kind, "color": tuple(hue[0]), "power": float(power[0]), **more}); self.things[node] = "light" if name == "sun" else "lamps."+name[5:]; track(clip, node, t, stage.nodes[node], move, turn)
+            t = f if len(at) == len(f) else f[some]; node = stage.add(name, top, move=tuple(move[0]), turn=tuple(turn[0]), lamp={"kind": kind, "color": tuple(hue[0]), "power": float(power[0]), **more}); said = "light" if name == "sun" else "lamps."+name[5:]
+            if name == "sun" or name[5:] in data.get("lamps", {}): self.things[node] = said      # a fire lights a lamp by itself
+            track(clip, node, t, stage.nodes[node], move, turn)
             for what, v in (("hue", hue), ("power", power)):
                 if np.abs(v-v[0]).max() > 1e-4*max(1, np.abs(v).max()): clip.tracks.append((node, what, t, v.astype("f4")))
         for key in now[0].get("lamps", {}):
@@ -526,6 +543,7 @@ class Out:
         above = None if "objects" in data else scenes[0]; stage.sky = round_about(data, over=above); stage.exposure = opened(shot, data)
         if above is not None: skies = [np.r_[tuple(s.horizon), tuple(s.zenith), np.ravel(getattr(s, "atmosphere", ()))] for s in (scenes[0], scenes[-1])]; changes = len(skies[0]) != len(skies[1]) or np.abs(skies[0]-skies[1]).max() > 1e-3
         if changes: self.say("The sky changes during the scene. It keeps how it starts.")
+        if (getattr(scenes[0], "_nature", None) or {}).get("water"): self.say("The waves of the water and what it mirrors stay here. It lies flat there.")
         if data.get("volumes") or data.get("weather") or {"volume", "weather"} & getattr(shot, "calls", set()) or getattr(scenes[0], "fog", 0) > .02: self.say("Fog, clouds, rain and snow stay here.")
 
     def tinted(self, data, clip, now, f):
@@ -557,7 +575,7 @@ class Out:
         dark = np.ascontiguousarray(mesh.wrap[:, 2]).view("u4")[piece.f[:, 0]] == DARK
         if not dark.any(): return [piece]
         q = self.stage.looks[piece.look]; back = self.stage.look(name+"_back", (0., 0., 0., 1.), q.rough, q.metal); out = []
-        for some, look in ((~dark, piece.look), (dark, back)): own, f = np.unique(piece.f[some], return_inverse=True); out.append(Piece(piece.p[own], piece.n[own], f.reshape(-1, 3), look, None if look == back else piece.uv[own]))
+        for some, look in ((~dark, piece.look), (dark, back)): own, f = np.unique(piece.f[some], return_inverse=True); out.append(Piece(piece.p[own], piece.n[own], f.reshape(-1, 3), look, None if look == back else piece.uv[own])); out[-1].source = piece.source[own]
         return out
 
     def shown(self, mesh, m, name):
@@ -704,8 +722,8 @@ def plain(mesh, look):
     """A mesh with one material. Corners that say the same are one point."""
     p, n = mesh.positions, mesh.normals; uv = np.ascontiguousarray(mesh.wrap[:, :2]) if hasattr(mesh, "wrap") else None
     if hasattr(mesh, "corners"): f = np.asarray(mesh.corners).reshape(-1, 3); n = unit(n)
-    else: _, one, f = np.unique(np.round(np.c_[p/max(np.abs(p).max(), 1e-9)*1e5, unit(n)*1e3]).astype(int), axis=0, return_index=True, return_inverse=True); p, n, f = p[one], unit(n[one]), f.reshape(-1, 3)
-    return Piece((p @ TURN.T).astype("f4"), (n @ TURN.T).astype("f4"), f, look, uv)
+    else: _, one, f = np.unique(np.round(np.c_[p/max(np.abs(p).max(), 1e-9)*1e5, unit(n)*1e3, getattr(mesh, "ways", p[:, :0])]).astype(int), axis=0, return_index=True, return_inverse=True); p, n, f = p[one], unit(n[one]), f.reshape(-1, 3)
+    out = Piece((p @ TURN.T).astype("f4"), (n @ TURN.T).astype("f4"), f, look, uv); out.source = np.arange(len(p)) if hasattr(mesh, "corners") else one; return out
 
 
 # ---- the one command -----------------------------------------------------------------------------------------
@@ -770,11 +788,13 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
     if not known and not (end in blender.WRITES and blender.found()):
         if way != "cli": raise Problem("format", f"Ashen writes {', '.join([*FORMATS, *(k[1:] for k in taught.writes())])}. It can be taught {end} from the command line with ./run.sh agent export NAME --format {format}")
         return {**taught.lesson(end, "write", ask(format=format, **({"kind": kind} if kind else {}))), "or": f"Or export a .glb, which most programs open"+(f", and let Blender turn that into {end}" if end in blender.WRITES else "")+"."}
-    if isinstance(what, str) and what.endswith(".json") and way == "cli": name, what = slug(Path(what).stem, "scene"), decode(Path(what).expanduser().read_bytes())
+    program = way == "cli" and isinstance(what, str) and what.endswith(".py") and Path(what).expanduser().is_file()      # asked for in a shell, as with ./run.sh shot
+    if isinstance(what, str) and what.endswith(".json") and way == "cli":
+        name, what = slug(Path(what).stem, "scene"), decode(Path(what).expanduser().read_bytes())
+        if not isinstance(what, dict): raise Problem("name", f"{given} holds no scene")
     elif isinstance(what, dict): name = "scene-"+sha256(json.dumps(what, sort_keys=True).encode()).hexdigest()[:8]
-    program = way == "cli" and isinstance(what, str) and what.endswith(".py") and Path(what).expanduser().is_file()
     if isinstance(what, str) and what.endswith(".py") and not program: raise Problem("name", f"No file at {what}" if way == "cli" else "A Python shot is a program, so it only leaves from the command line: ./run.sh agent export SHOT.py")
-    if program:                                                             # asked for in a shell, as with ./run.sh shot
+    if program:
         from .direct import Script
         name, chosen, found = slug(Path(what).stem, "shot"), "scene", {}; take = lambda o: o.script(Script(str(Path(what).expanduser())), name)
     elif isinstance(what, dict):

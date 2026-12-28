@@ -154,6 +154,9 @@ def root(stage):
     return None, None
 
 
+KINDS = {"thing": "objects", "lamp": "lamps", "view": "views"}      # where a scene keeps what is new
+
+
 class Back:
     """A stage beside the scene it came from, or beside an empty one."""
 
@@ -234,10 +237,10 @@ class Back:
             for path in self.said["sent"]:
                 if path not in whose and path not in ("camera", "light"): self.gone(path)
             self.colored(now); self.landed(times, now)
+        for path, i in twins: self.twin(path, i, times, own)
         above, k = set(), self.top                             # what a program hangs a whole scene under is not a part of it
         while k >= 0: above.add(k); k = stage.nodes[k].up
         new = [i for i in range(len(stage.nodes)) if i not in above and i not in own and self.is_new(i, own, inner)]
-        for path, i in twins: self.twin(path, i, times)
         self.bring([i for i in new if not self.inside(i, new)], times, own); self.hear()
         self.cut(whose)
         if not self.data["objects"]: raise Problem("file", "There is nothing to see in this file: it has no surfaces")
@@ -291,9 +294,9 @@ class Back:
             letters = np.array([float(q.get("size", 1)) if q.get("shape") == "text" else 1. for q in was])[:, None]; done += ["resized"]*self.put(path, "scale", times, np.clip(size/letters, .001, 500), np.array(grow)/letters, 1e-3*fine)
         if done: self.changed.append(f"{path.partition('.')[2]} {', '.join(done)}")
 
-    def shaped(self, path, i, own):
-        """A thing whose surface is another one now comes back as a model in its place."""
-        was, key = self.said["sent"][path], path.partition(".")[2]; shape, looks = measure(self.stage, i, own, self.clips); base = lambda n: re.sub(r"\.\d{3}$", "", n); item = self.spot(key)
+    def shaped(self, path, i, own, copy=None):
+        """A thing whose surface is another one now comes back as a model in its place. So does a `copy` of it that is like it no more."""
+        was = self.said["sent"][path]; path = copy or path; key = path.partition(".")[2]; shape, looks = measure(self.stage, i, own, self.clips); base = lambda n: re.sub(r"\.\d{3}$", "", n); item = self.spot(key)
         if was["shape"][0] <= 0: return
         def fits(shape): size = max(was["shape"][0], 1e-12); wide = np.sqrt(size); return (np.abs(np.subtract(shape, was["shape"]))/[size, *[size*wide]*3, size*wide*wide]).max() < (4e-3 if bent else 2e-4)
         under = self.stage.under(i); bent = any(self.stage.nodes[k].skin is not None for k in under); inner = set(self.said["inner"]); same = fits(shape); guests = {k for k in under if k != i and k not in own and self.stage.nodes[k].mesh is not None and not self.meshed(self.stage.nodes[k], inner)}
@@ -412,7 +415,7 @@ class Back:
         if kind == "views": self.data["cuts"] = [c for c in self.data.get("cuts", ()) if c["view"] != key] or None; self.data = {k: v for k, v in self.data.items() if v is not None}
         self.changed.append(f"{key} was taken away")
 
-    def twin(self, path, i, times):
+    def twin(self, path, i, times, own):
         """A thing of ours that somebody copied there is the same thing once more here."""
         kind, _, key = path.partition(".")
         if kind == "lamps": return self.bring_lamp(i, times)
@@ -422,6 +425,7 @@ class Back:
         name = self.free(key.replace(".", "_"), self.data["objects"], node=self.stage.nodes[i].name); self.data["objects"][name] = item = {k: deepcopy(v) for k, v in item.items() if k != "copies"}; item["position"] = [0, 0, 0]
         for old in [n for n in self.data.get("tracks", {}) if n.startswith(f"objects.{key}.") and n.rsplit(".", 1)[1] not in ways.PLACED]: self.data["tracks"][f"objects.{name}."+old[len(f"objects.{key}."):]] = deepcopy(self.data["tracks"][old])
         before = len(self.changed); self.placed("objects."+name, i, times, [item]*len(times)); del self.changed[before:]; self.changed.append(f"{name} is a copy of {key}")
+        if kind == "objects" and not self.quick: self.shaped(path, i, own, "objects."+name)
 
     # ---- what is new
     def free(self, name, taken, other="thing", node=None):
@@ -492,7 +496,7 @@ class Back:
             light.update(direction=rounded(-way[0], 4), power=round(float(np.clip(power[0]/SUN, 0, 32)), 4), color=rounded(hue[0], 4)); return
         lamps = self.data.setdefault("lamps", {})
         if len(lamps) >= 64: self.notes.append("A scene has 64 lamps at most. The others stay out"); return
-        name = self.free(re.sub("^lamp_", "", n.name), lamps, "lamp"); lamps[name] = {"position": rounded(at[0]), "color": hexed(hue[0]), "power": 1, **({"radius": round(float(np.clip(v["radius"], .001, 10)), 4)} if "radius" in v else {"radius": .05}), **({"aim": rounded(at[0]+way[0]), "spread": round(float(np.clip(v.get("spread", 60), 1, 175)), 2)} if v["kind"] == "spot" else {})}; path = "lamps."+name
+        name = self.free(re.sub("^lamp_", "", n.name), lamps, "lamp", n.name); lamps[name] = {"position": rounded(at[0]), "color": hexed(hue[0]), "power": 1, **({"radius": round(float(np.clip(v["radius"], .001, 10)), 4)} if "radius" in v else {"radius": .05}), **({"aim": rounded(at[0]+way[0]), "spread": round(float(np.clip(v.get("spread", 60), 1, 175)), 2)} if v["kind"] == "spot" else {})}; path = "lamps."+name
         self.put(path, "position", times, at, at+1e3, 1e-3); self.put(path, "power", times, np.clip(power/LAMP, 0, 1000), power*0-1, 1e-3*max(1, power.max()), lambda v: round(float(v[0]), 3))
         if v["kind"] == "spot": self.put(path, "aim", times, at+way, at+1e3, 1e-3)
         self.foreign or self.changed.append(f"the lamp {name} is new")

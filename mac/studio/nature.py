@@ -666,6 +666,55 @@ def _add_roof_snow_caps(scene, snow_w):
     scene.objects.extend(added)
 
 
+def floating(scene, t, water, wakes):
+    """Set what floats where the waves have it at a time, with all that hangs on it, and note the wake of each."""
+    z0, hs = water["z"], water["waves"]
+    floated = {}
+    for obj in scene.objects:
+        if getattr(obj, "_nature_tag", None) == "water":
+            continue
+        if getattr(obj, "unseen", False) or hasattr(obj, "records"):
+            continue
+        fopts = getattr(obj, "_float_opts", None)
+        if not fopts and getattr(obj.mesh, "rule", None) is not None:
+            continue
+        owner = getattr(obj, "owner", None)
+        if owner and owner in floated:
+            dpos, rot_m, pivot = floated[owner]
+            obj.position = pivot + rot_m @ (obj.position - pivot) + dpos
+            obj.transform = rot_m @ obj.transform
+            continue
+        lo, hi = _world_aabb(obj)
+        span = float(max(hi[0] - lo[0], hi[1] - lo[1]))
+        if fopts:
+            sink, vel = fopts
+            px, py = float(obj.position[0]), float(obj.position[1])
+            wz, wn = water_surface(px, py, t, water)
+            axis = np.cross([0., 0., 1.], wn)
+            al = float(np.linalg.norm(axis))
+            if al > 1e-5:
+                ang = math.asin(min(1., al)) * .78
+                k = axis / al
+                K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
+                R = np.eye(3) + math.sin(ang) * K + (1. - math.cos(ang)) * (K @ K)
+            else:
+                R = np.eye(3)
+            draft = float(sink) if not isinstance(sink, bool) else .28 * (hi[2] - lo[2])
+            dz = (wz - (lo[2] - obj.position[2]) - draft) - obj.position[2]
+            pivot = obj.position.copy()
+            obj.position = obj.position + np.array([0., 0., dz])
+            obj.transform = R @ obj.transform
+            key = getattr(obj, "known_as", None)
+            if key:
+                floated[key] = (np.array([0., 0., dz]), R, pivot)
+            if vel is not None and math.hypot(vel[0], vel[1]) > .15 and len(wakes) < 8:
+                wakes.append((px, py, math.atan2(vel[1], vel[0]), -math.hypot(vel[0], vel[1])))
+            elif len(wakes) < 8:
+                wakes.append((px, py, max(.35, .45 * span), .85))
+        elif span < 28. and lo[2] < z0 + 1.5 * hs + .25 and hi[2] > z0 - 2.5 * hs - .1 and len(wakes) < 8:
+            wakes.append((.5 * float(lo[0] + hi[0]), .5 * float(lo[1] + hi[1]), max(.25, .46 * span), 1.0))
+
+
 def seen(scene, camera):
     """Pack volumes, water, wakes/rocks, bathymetry and weather into scene.atmosphere rows for both renderers."""
     st = getattr(scene, "_nature", None)
@@ -714,7 +763,6 @@ def seen(scene, camera):
     if water is not None:
         z0, hs = water["z"], water["waves"]
         cx, cy = round(float(eye[0]) / 4.) * 4., round(float(eye[1]) / 4.) * 4.
-        floated = {}
         for obj in scene.objects:
             if getattr(obj, "_nature_tag", None) == "water":
                 obj.records[0, 3] = cx
@@ -723,46 +771,7 @@ def seen(scene, camera):
                 if water["chan"] > .5:
                     obj.records[0, 5] = max(.02, water["chan"] / 600.)
                 continue
-            if getattr(obj, "unseen", False) or hasattr(obj, "records"):
-                continue
-            fopts = getattr(obj, "_float_opts", None)
-            if not fopts and getattr(obj.mesh, "rule", None) is not None:
-                continue
-            owner = getattr(obj, "owner", None)
-            if owner and owner in floated:
-                dpos, rot_m, pivot = floated[owner]
-                obj.position = pivot + rot_m @ (obj.position - pivot) + dpos
-                obj.transform = rot_m @ obj.transform
-                continue
-            lo, hi = _world_aabb(obj)
-            span = float(max(hi[0] - lo[0], hi[1] - lo[1]))
-            if fopts:
-                sink, vel = fopts
-                px, py = float(obj.position[0]), float(obj.position[1])
-                wz, wn = water_surface(px, py, t, water)
-                axis = np.cross([0., 0., 1.], wn)
-                al = float(np.linalg.norm(axis))
-                if al > 1e-5:
-                    ang = math.asin(min(1., al)) * .78
-                    k = axis / al
-                    K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
-                    R = np.eye(3) + math.sin(ang) * K + (1. - math.cos(ang)) * (K @ K)
-                else:
-                    R = np.eye(3)
-                draft = float(sink) if not isinstance(sink, bool) else .28 * (hi[2] - lo[2])
-                dz = (wz - (lo[2] - obj.position[2]) - draft) - obj.position[2]
-                pivot = obj.position.copy()
-                obj.position = obj.position + np.array([0., 0., dz])
-                obj.transform = R @ obj.transform
-                key = getattr(obj, "known_as", None)
-                if key:
-                    floated[key] = (np.array([0., 0., dz]), R, pivot)
-                if vel is not None and math.hypot(vel[0], vel[1]) > .15 and len(wakes) < 8:
-                    wakes.append((px, py, math.atan2(vel[1], vel[0]), -math.hypot(vel[0], vel[1])))
-                elif len(wakes) < 8:
-                    wakes.append((px, py, max(.35, .45 * span), .85))
-            elif span < 28. and lo[2] < z0 + 1.5 * hs + .25 and hi[2] > z0 - 2.5 * hs - .1 and len(wakes) < 8:
-                wakes.append((.5 * float(lo[0] + hi[0]), .5 * float(lo[1] + hi[1]), max(.25, .46 * span), 1.0))
+        floating(scene, t, water, wakes)
         if water["chan"] <= .5:
             bathy_pack = _sample_bathymetry(scene, z0, cx, cy, water)
 
