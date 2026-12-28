@@ -4,3 +4,5 @@ Ashen uses only the memory that is free right now, and gives it back when other 
 Wet streets mirror cleanly, also beside a lake.
 Neon and other glowing things light what stands around them.
 Large towns are made on every core.
+Sculptures speak, blink and frown.
+Dances stay on the beat of your music.
