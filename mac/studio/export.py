@@ -771,7 +771,6 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
         if clips and not plays: out.say(f"A .usdz cannot show what moves in {k or name}, so this one keeps still.")
         elif len(can) > 1: out.say(f"A .usdz plays one clip, and this one plays {k}. Choose another with move, or take a .glb, which holds all of them.")
         if any(what == "shapes" for c in stage.clips for _, what, *_ in c.tracks): out.say("A .usdz from here has no shapes to blend, so a face keeps still. A .glb has them.")
-        if any(n.eye for n in stage.nodes): out.say("Cameras come along in a .glb only.")
     # A file takes the place of an earlier one only when that is the same thing with the same settings, and as Ashen left it.
     base = "-".join([name, *([chosen] if isinstance(what, str) and len(found) > 1 else ()), *([slug(move, "move")] if move and format == "usdz" else ()), *(["full"] if full else [str(triangles)] if triangles else ())])
     mine = sha256(json.dumps([chosen, source, move if format == "usdz" else None, out.asked], sort_keys=True).encode()).hexdigest()

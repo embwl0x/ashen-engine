@@ -128,11 +128,11 @@ def matrices(move, turn, size):
 
 
 def played(stage, clip):
-    """The part of a clip that a .usdz can play: what has a surface, the bones, and all they hang on."""
-    seen, todo = set(), [i for i, n in enumerate(stage.nodes) if n.mesh is not None and n.skin is None]+[j for joints, _ in stage.skins for j in joints]
+    """The part of a clip that a .usdz can play: what has a surface, sees or shines, the bones, and all they hang on."""
+    seen, todo = set(), [i for i, n in enumerate(stage.nodes) if n.mesh is not None and n.skin is None or n.eye or n.lamp]+[j for joints, _ in stage.skins for j in joints]
     for i in todo:
         while i >= 0 and i not in seen: seen.add(i); i = stage.nodes[i].up
-    return [t for t in clip.tracks if t[0] in seen and t[1] != "shapes"]
+    return [t for t in clip.tracks if t[1] in ("move", "turn", "size", "fov", "power") and t[0] in seen]
 
 
 def write(stage, path, clip=None, say=lambda text: None):
@@ -220,7 +220,25 @@ def write(stage, path, clip=None, say=lambda text: None):
         if skin: m.to["skel:skeleton"] = skin[0]
         m.to["material:binding"] = material(k, look, q.dye is not None)
 
-    needs = [n.mesh is not None and n.skin is None for n in stage.nodes]
+    def through(i, what, still):
+        """A number that may change during the clip, and how."""
+        if (i, what) not in tracks: return still, {}
+        t, v = tracks[i, what]; return still, {"times": beats, "values": np.interp(times, t, np.asarray(v, float)).astype("f4")}
+
+    def eye(p, i, n):
+        """A camera with a film 24 mm high. Its lens is as long as it sees narrow."""
+        fov, moves = through(i, "fov", n.eye["fov"]); long = lambda f: 12/np.tan(np.asarray(f, float)/2); moves = {**moves, "values": long(moves["values"]).astype("f4")} if moves else {}
+        Prim(free(names[i]+"_lens"), "Camera", p).set("focalLength", "float", float(long(fov)), **moves).set("verticalAperture", "float", 24.).set("horizontalAperture", "float", 24.*n.eye.get("aspect", 16/9)).set("clippingRange", "float2", (.05, 10000.)).set("projection", "token", "perspective")
+
+    def lamp(p, i, n):
+        """A lamp that sends the same light whatever its size, in the numbers Blender takes and gives."""
+        q = n.lamp; sun = q["kind"] == "sun"; power, moves = through(i, "power", float(q.get("power", 1))); much = .25 if sun else 4.; s = Prim(free(names[i]+"_shine"), "DistantLight" if sun else "SphereLight", p, ("ShapingAPI",) if q["kind"] == "spot" else ())
+        s.set("inputs:intensity", "float", power*much, **({**moves, "values": moves["values"]*np.float32(much)} if moves else {})).set("inputs:color", "color3f", tuple(q.get("color", (1, 1, 1)))).set("inputs:normalize", "bool", True)
+        if sun: s.set("inputs:angle", "float", 2*float(q.get("radius", .27)))
+        else: s.set("inputs:radius", "float", float(q.get("radius", .05)))
+        if q["kind"] == "spot": s.set("inputs:shaping:cone:angle", "float", float(q.get("spread", 60))/2).set("inputs:shaping:cone:softness", "float", .3)
+
+    needs = [n.mesh is not None and n.skin is None or bool(n.lamp or n.eye or n.more) for n in stage.nodes]
     for i in range(N-1, -1, -1): needs[i] = needs[i] or any(needs[c] for c in under[i])
     prims = {0: top}
     for i, n in enumerate(stage.nodes):
@@ -231,8 +249,13 @@ def write(stage, path, clip=None, say=lambda text: None):
             if np.allclose(v, rest) and not moving: continue
             more = {"times": beats, "values": at(i, what).astype("f4")} if moving else {}; p.set("xformOp:"+word, kind, np.asarray(v, "f4"), **more); order.append("xformOp:"+word)
         if order: p.set("xformOpOrder", "token[]", order, uniform=True)
+        for word, said in (n.more or {}).items():
+            if isinstance(said, str): p.set("userProperties:"+plain(word), "string", said)
+        if n.eye: eye(p, i, n)
+        if n.lamp: lamp(p, i, n)
         if n.mesh is not None and n.skin is None:
-            for k, q in enumerate(stage.meshes[n.mesh][1]): mesh(p, free(f"{names[i]}_mesh{k or ''}"), q)
+            for c, up in enumerate([p] if n.copies is None else [Prim(free(f"{names[i]}_copy"), "Xform", p).set("xformOp:translate", "float3", np.asarray(a, "f4")).set("xformOp:orient", "quatf", np.asarray(b, "f4")).set("xformOp:scale", "float3", np.asarray(s, "f4")).set("xformOpOrder", "token[]", ["xformOp:translate", "xformOp:orient", "xformOp:scale"], uniform=True) for a, b, s in zip(*n.copies)]):
+                for k, q in enumerate(stage.meshes[n.mesh][1]): mesh(up, free(f"{names[i]}_mesh{k or ''}"), q)
     if skinned:
         own = matrices(*(np.array([getattr(n, w) for n in stage.nodes], float) for w in ("move", "turn", "size"))); world = own.copy(); ready = set(); bodies = Prim("Bodies", "Scope", top)
         def stands(i):
