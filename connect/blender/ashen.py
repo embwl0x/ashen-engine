@@ -37,6 +37,8 @@ def take(path, sky=None):
                 off = 4*math.pi if abs(c.evaluate(0)*4*math.pi-still(path, o.name)) < .02*max(1e-6, still(path, o.name)) else 1
                 for k in c.keyframe_points: k.co.y *= off; k.handle_left.y *= off; k.handle_right.y *= off
         if not o.data.shadow_soft_size: o.data.shadow_soft_size = float(o.get("radius", .05))
+    for m in {m.material for o in new for m in o.material_slots if m.material and m.material.node_tree}:      # clear things need to be told so in the quick renderer
+        if any(n.type == "BSDF_PRINCIPLED" and n.inputs["Transmission Weight"].default_value > 0 for n in m.node_tree.nodes) and hasattr(m, "use_raytrace_refraction"): m.use_raytrace_refraction = True; s.eevee.use_raytracing = True
     eyes = [o for o in new if o.type == "CAMERA"]
     if eyes: s.camera = next((o for o in eyes if re.sub(r"\.\d+$", "", o.name) == "camera"), eyes[0])
     if eyes and any(WORD in o for o in new): s.render.resolution_x, s.render.resolution_y = shape(path)
@@ -73,11 +75,8 @@ def heaven(path):
     s = bpy.context.scene; world = bpy.data.worlds.new("Ashen sky"); s.world = world
     if hasattr(world, "use_nodes") and not world.node_tree: world.use_nodes = True
     tree = world.node_tree; tree.nodes.clear(); out, back, picture, place, where = (tree.nodes.new(k) for k in ("ShaderNodeOutputWorld", "ShaderNodeBackground", "ShaderNodeTexEnvironment", "ShaderNodeMapping", "ShaderNodeTexCoord"))
-    picture.image = bpy.data.images.load(path, check_existing=True); place.inputs["Rotation"].default_value[2] = math.pi/2*TURNED
+    picture.image = bpy.data.images.load(path, check_existing=True); place.inputs["Rotation"].default_value[2] = math.pi/2
     for a, b in ((where.outputs["Generated"], place.inputs["Vector"]), (place.outputs[0], picture.inputs[0]), (picture.outputs[0], back.inputs[0]), (back.outputs[0], out.inputs[0])): tree.links.new(a, b)
-
-
-TURNED = 0
 
 
 def give(path):

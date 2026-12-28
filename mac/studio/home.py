@@ -60,19 +60,23 @@ def values(data, t=0.):
 
 
 # ---- what a thing is like ----------------------------------------------------------------------------------
-def measure(stage, node, own):
-    """What stays the same of a shape however a program cuts its corners: its surface, and where that lies and how wide."""
+def measure(stage, node, own, clips=()):
+    """What stays the same of a shape at its first moment however a program cuts its corners: its surface, and where that lies and
+    how wide. Programs keep what hangs on bones in poses and places of their own, so that counts as it shows, wherever it lies."""
     area, first, second, looks = 0., np.zeros(3), 0., set()
     for i in stage.under(node):
         n = stage.nodes[i]
         if i != node and i in own or n.mesh is None: continue
-        M = np.eye(4) if n.skin is not None else stage.seen(i, 0, (), node)[0]; C = [np.eye(4)]
+        M = np.eye(4) if n.skin is not None else stage.seen(i, 0, clips, node)[0]; C = [np.eye(4)]
         if n.copies is not None: C = np.tile(np.eye(4), (len(n.copies[0]), 1, 1)); C[:, :3, :3] = Rotation.from_quat(n.copies[1]).as_matrix()*n.copies[2][:, None]; C[:, :3, 3] = n.copies[0]
+        if n.skin is not None: joints, binds = stage.skins[n.skin]; bent = np.stack([stage.seen(j, 0, clips, node)[0] @ b for j, b in zip(joints, binds)])
         for q in stage.meshes[n.mesh][1]:
             looks.add(stage.looks[q.look].name); f = np.asarray(q.f).reshape(-1, 3)
+            at = np.asarray(q.p, float)
+            if n.skin is not None and q.bones is not None: w = np.asarray(q.weights, float); w = w/np.maximum(w.sum(1, keepdims=True), 1e-12); at0 = at; at = sum(w[:, k:k+1]*(np.einsum("nij,nj->ni", bent[q.bones[:, k], :3, :3], at0)+bent[q.bones[:, k], :3, 3]) for k in range(w.shape[1]))
             for c in C:
-                p = np.asarray(q.p, float) @ (M @ c)[:3, :3].T+(M @ c)[:3, 3]; a, b, c_ = p[f[:, 0]], p[f[:, 1]], p[f[:, 2]]; full = np.linalg.norm(np.cross(b-a, c_-a), axis=1)/2; mid = (a+b+c_)/3
-                if n.skin is not None: a, b, c_ = (v-full @ mid/max(full.sum(), 1e-12) for v in (a, b, c_)); mid = mid*0      # programs keep what hangs on bones in places of their own
+                p = at @ (M @ c)[:3, :3].T+(M @ c)[:3, 3]; a, b, c_ = p[f[:, 0]], p[f[:, 1]], p[f[:, 2]]; full = np.linalg.norm(np.cross(b-a, c_-a), axis=1)/2; mid = (a+b+c_)/3
+                if n.skin is not None: a, b, c_ = (v-full @ mid/max(full.sum(), 1e-12) for v in (a, b, c_)); mid = mid*0
                 area += full.sum(); first += full @ mid; second += float(full @ (a*a+b*b+c_*c_).sum(1))
     return [float(f"{v:.7g}") for v in (area, *first, second)], sorted(looks)
 
@@ -102,10 +106,14 @@ def alike(a, b):
 
 def mark(out, top, shot):
     """Say in a stage whose each thing is, and all it takes to find the way back from any copy of the file."""
-    stage = out.stage; own = set(out.things); sent = {}
+    stage = out.stage; own = set(out.things); sent, taken = {}, set()
+    for q in stage.looks:                                  # other programs tell materials apart by their names
+        base = q.name; k = 2
+        while q.name in taken: q.name = f"{base}_{k}"; k += 1
+        taken.add(q.name)
     for node, path in out.things.items():
         stage.nodes[node].more = {WORD: path}
-        if path.startswith("objects."): shape, looks = measure(stage, node, own); sent[path] = {"shape": shape, "looks": looks, "node": stage.nodes[node].name}
+        if path.startswith("objects."): shape, looks = measure(stage, node, own, stage.clips); sent[path] = {"shape": shape, "looks": looks, "node": stage.nodes[node].name}
         else: sent[path] = {"node": stage.nodes[node].name}
     lamps = {out.things[i]: {k: v if isinstance(v, str) else rounded(v, 4) for k, v in stage.nodes[i].lamp.items()} for i in out.things if stage.nodes[i].lamp}
     if "light" in sent: sun = next(i for i, p in out.things.items() if p == "light"); sent["light"]["way"] = rounded(stage.seen(sun, 0, (), top)[0][:3, 2] @ TURN, 6)
@@ -235,10 +243,10 @@ class Back:
 
     def shaped(self, path, i, own):
         """A thing whose surface is another one now comes back as a model in its place."""
-        was, key = self.said["sent"][path], path.partition(".")[2]; shape, looks = measure(self.stage, i, own); base = lambda n: re.sub(r"\.\d{3}$", "", n); item = self.spot(key)
+        was, key = self.said["sent"][path], path.partition(".")[2]; shape, looks = measure(self.stage, i, own, self.clips); base = lambda n: re.sub(r"\.\d{3}$", "", n); item = self.spot(key)
         if was["shape"][0] <= 0: return
         size = max(was["shape"][0], 1e-12); wide = np.sqrt(size); off = np.abs(np.subtract(shape, was["shape"]))/[size, *[size*wide]*3, size*wide*wide]
-        other = {base(n) for n in looks}-{base(n) for n in was["looks"]}; same = off.max() < 2e-4
+        other = {base(n) for n in looks}-{base(n) for n in was["looks"]}; same = off.max() < (4e-3 if any(self.stage.nodes[k].skin is not None for k in self.stage.under(i)) else 2e-4)
         if item is None or same and not other and not (sent := [n for n in looks if self.recolored(n) and base(n) not in self.data["materials"]]): return
         if same and other and len(looks) == 1:
             look = next(q for q in self.stage.looks if q.name == looks[0]); name = base(look.name)

@@ -472,8 +472,7 @@ class Out:
             fov = np.radians([get(p).get("fov", 45) for p in now]); node = cameras[word] = stage.add(word, top, move=tuple(move[0]), turn=tuple(turn[0]), eye={"fov": float(fov[0]), "aspect": view}); self.things[node] = word if word == "camera" else "views."+word; track(clip, node, f, stage.nodes[node], move, turn)
             if np.ptp(fov) > 1e-4: clip.tracks.append((node, "fov", f, fov.astype("f4")))
         stage.cuts = [(0., cameras["camera"]), *((c["at"], cameras[c["view"]]) for c in data["cuts"])] if data.get("cuts") else []
-        self.lights(shot, top, clip, now, f); self.tinted(data, clip, now, f); home.mark(self, top, shot)
-        if clip.tracks: stage.clips.append(clip)
+        self.lights(shot, top, clip, now, f); self.tinted(data, clip, now, f); clip.tracks and stage.clips.append(clip); home.mark(self, top, shot)
 
     def lights(self, shot, top, clip, now, f):
         """The lamps and the sun, each shining as it does here, and the sky all round."""
@@ -579,7 +578,7 @@ def round_about(data, tall=512):
     base = {"version": "1", "duration": 1, "aspect": "square", "materials": {"m": {"color": "#000000"}}, "objects": {"m": {"shape": "box", "material": "m", "scale": [.001]*3, "position": [0, 0, -9000], "casts_shadow": False}}, **{k: data[k] for k in ("world", "season") if k in data}, "light": {**data.get("light", {}), "exposure": 0}}
     shots = [(Shot({**base, "camera": {"eye": [0, 0, 2], "target": [d[0], d[1]+1e-4*(d[2] != 0), 2+d[2]], "fov": 90}}), dict(size="draft", quality="film", bloom=0)) for d in SIDES]
     day = bool(getattr(shots[0][0].frame(0)[0], "daylight", 0)); faces = np.stack([undeveloped(im.convert("RGB"), day) for im in glimpses(shots)]).astype("f4"); wide = faces.shape[1]
-    a, b = (np.arange(2*tall)+.5)/(2*tall)*2*np.pi-np.pi, np.pi/2-(np.arange(tall)+.5)/tall*np.pi; way = np.stack((np.cos(b)[:, None]*np.sin(a), -np.cos(b)[:, None]*np.cos(a), np.repeat(np.sin(b)[:, None], 2*tall, 1)), -1); out = np.zeros((tall, 2*tall, 3), "f4")      # the middle looks to the front, -y
+    a, b = (np.arange(2*tall)+.5)/(2*tall)*2*np.pi-np.pi, np.pi/2-(np.arange(tall)+.5)/tall*np.pi; way = np.stack((-np.cos(b)[:, None]*np.sin(a), -np.cos(b)[:, None]*np.cos(a), np.repeat(np.sin(b)[:, None], 2*tall, 1)), -1); out = np.zeros((tall, 2*tall, 3), "f4")      # the middle looks to the front, -y, as one who stands inside sees it
     for d, face in zip(np.array(SIDES, float), faces):
         front = unit((d+[0, 1e-4*(d[2] != 0), 0])[None])[0]; right = unit(np.cross(front, (0, 0, 1.))[None])[0]; up = np.cross(right, front); deep = way @ front; x, y = way @ right/np.maximum(deep, 1e-9), way @ up/np.maximum(deep, 1e-9); own = (deep > 0) & (np.abs(x) <= 1.0005) & (np.abs(y) <= 1.0005); u, v = (x[own]+1)/2*wide-.5, (1-y[own])/2*wide-.5
         out[own] = np.stack([map_coordinates(face[..., k], [v, u], order=1, mode="nearest") for k in range(3)], 1)
