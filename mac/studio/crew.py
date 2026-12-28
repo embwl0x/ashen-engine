@@ -413,7 +413,9 @@ class Foreman(threading.Thread):
             self.recheck = monotonic()+max(1., self.job.pace())
             if not self.short: self.short = True                 # everybody lets go of what he keeps first
             elif idle: idle.pop().end()
-            else: self.part(self.crew[-1])
+            else:
+                self.size = max(self.size, weight(self.crew[-1].process.pid))
+                self.part(self.crew[-1])
             return
         self.short = False
         size = self.size or weight()
