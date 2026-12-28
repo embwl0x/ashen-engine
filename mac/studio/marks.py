@@ -417,6 +417,42 @@ def stated(shot, owner, path, spec):
     return [Batch(owner,getattr(o,"part",None),o.transform,np.asarray(o.position,float),stuff(o.material),[loose(row["stuff"])],rows)]
 
 
+def behind(shot, start, end):
+    """What gets to the place of a blow out of the thing it hits or from its far side, as a swing that turns the wrong way:
+    the second, who, on what, which way is out of the surface, and whether it turned."""
+    told = shot.told() if hasattr(shot,"drops") else shot.contacts().told()
+    out, last = [], {}
+    for owner,path,spec in sorted((b for b in told.blows if start<=b[2]["at"]<end),key=lambda b: b[2]["at"])[:48]:
+        at = spec["at"]
+        before, last[owner] = last.get(owner,-1), at
+        if at-before<.1: continue                                                  # what goes right through comes out on the far side
+        [one] = stated(shot,owner,path,spec)
+        hit, face = one.blows["hit"][0], one.blows["face"][0]
+        there, near = then(shot,at), max(.03,1.5*float(one.blows["wide"][0]))
+        met = []
+        for name in dict.fromkeys(getattr(o,"owner",None) for o in there):
+            for k,o in enumerate(parts(there,name) if name!=owner else ()):
+                if not hasattr(o.mesh,"positions") or any(hasattr(o.mesh,w) for w in ("bones","skin","smoke","grove")): continue
+                points = o.mesh.positions @ o.transform.T+o.position
+                if (points.min(0)>hit+near).any() or (points.max(0)<hit-near).any(): continue
+                corners = getattr(o.mesh,"corners",np.arange(len(points))).reshape(-1,3)
+                if (gap := nearest(points[corners],hit)[1].min())<near: met.append((gap,name,k,o))
+        ways = []
+        for t in {max(0,at-d) for d in (.03,.06,.1)} if met else ():
+            then_ = then(shot,t)
+            on = next((o for o in parts(then_,owner) if getattr(o,"part",None)==one.part),None)
+            for gap,name,k,o in met if on is not None else ():
+                if len(was := parts(then_,name))<=k: continue
+                # Where the spot of it that lands was, as the thing it lands on sees it.
+                turn = one.transform @ np.linalg.inv(on.transform) @ was[k].transform @ np.linalg.inv(o.transform)
+                way = turn @ (hit-o.position)+one.transform @ np.linalg.solve(on.transform,was[k].position-on.position)+one.position-hit
+                if abs(way@face)>max(.005,.2*np.linalg.norm(way)): ways.append((gap,-abs(way@face),way@face<0,name,not np.allclose(turn,np.eye(3),atol=.01)))
+        if ways:
+            *_, wrong, name, turns = min(ways)                                      # what lies closest, where it was farthest away
+            if wrong: out.append((at,name,owner,face,turns))
+    return out
+
+
 def dropped(shot, name, drop, support, rows):
     """One contact of a drop, for each copy of what falls, on the support as it is at that second."""
     objects = then(shot,rows["at"][0])
