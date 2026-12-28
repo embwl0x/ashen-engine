@@ -1171,7 +1171,7 @@ class Renderer:
         return self._eye
 
     def _eye_uniforms(self, before):
-        for program in filter(None, map(self.programs.get, ("surface life 2", "surface life 2 day"))):
+        for program in (one for name, one in self.programs.items() if name.startswith("surface life 2")):
             _set(program, "eyeSees", before is not None)
             if before is not None:
                 _set(program, "eyeView", tuple(before[:4].ravel()))
