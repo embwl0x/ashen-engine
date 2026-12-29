@@ -1,4 +1,4 @@
-"""Hair bent on the card must look as hair bent the usual way, and give the same every time."""
+"""Hair and what has faces, bent on the card, must look as bent the usual way, and give the same every time."""
 import os
 import unittest
 from unittest import mock
@@ -157,6 +157,79 @@ class CardHair(Sculpted):
         difference = np.abs(pictures[0]-pictures[1])
         self.assertLess(difference.mean(), .1)
         self.assertLess(np.percentile(difference, 99.9), 6)
+
+
+class CardFaces(CardHair):
+    """The same for what has faces, whose sums the card gathers to turn the normals where the body stretches."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        # Let the collar and the strap hang and swing a little, as loose cloth does, and leave a few points without a side.
+        cls.made.at(1.3, pose=BENT)
+        rng = np.random.default_rng(5)
+        for name in ("collar", "strap"):
+            mesh = cls.made.meshes[name]
+            bind = mesh.bind.copy()
+            bind["loose"] = np.where(rng.random(len(bind)) < .3, 0, .4*rng.random(len(bind)))
+            bind["fall"] = rng.uniform(.004, .1, len(bind))
+            bind["own"] = rng.integers(0, 65536, len(bind))
+            mesh.bind = bind
+        collar = cls.made.meshes["collar"]
+        collar.normals = collar.normals.copy()
+        collar.normals[::97] = 0
+
+    def renderer(self, card):
+        from ashen_core import cardhair
+        from ashen_core.renderer import Renderer
+        few = mock.patch.object(cardhair, "FACES", 100)
+        few.start()
+        self.addCleanup(few.stop)
+        with mock.patch.dict(os.environ, {"ASHEN_CARD_FACES": "1" if card else "", "ASHEN_CARD_HAIR": ""}):
+            r = Renderer(160, 120, 512, lifelike=True)
+        self.addCleanup(r.close)
+        if card and r._card is None:
+            self.skipTest("This OpenGL has no compute shaders")
+        return r
+
+    def _asks(self, on):
+        from ashen_core.renderer import Renderer
+        with mock.patch.dict(os.environ, {"ASHEN_CARD_FACES": "1" if on else "", "ASHEN_CARD_HAIR": ""}):
+            self.addCleanup(Renderer(160, 120, 512, lifelike=True).close)
+
+    def jobs(self, r, stage):
+        from ashen_core import cardhair
+        with mock.patch.object(cardhair.CardHair, "run", autospec=True, side_effect=cardhair.CardHair.run) as used:
+            got = self.rows(r, stage)
+        return got, [job["mesh"] for call in used.call_args_list for job in call.args[1]]
+
+    def test_the_card_bends_what_has_faces_and_leaves_skin_and_eyes(self):
+        _, meshes = self.jobs(self.renderer(True), self.stage())
+        kinds = sorted(getattr(mesh, "alive", 0) for mesh in meshes)
+        self.assertEqual(kinds, [0, 12])                                            # the strap and the collar of cloth
+
+    def test_the_hair_of_this_sculpture_hangs_and_swings(self):
+        collar = self.made.meshes["collar"]
+        self.assertGreater(((collar.bind["loose"] > 0) & (collar.bind["fall"] > 0)).mean(), .5)
+        usual = self.renderer(False)
+        self.assertFalse(np.array_equal(self.rows(usual, self.stage())[0], self.rows(usual, self.stage(gust=(-3, 0, 0)))[0]))
+
+    def test_the_same_again_is_the_same_to_the_last_bit_and_a_change_is_seen(self):
+        card = self.renderer(True)
+        first = self.rows(card, self.stage())
+        again = self.rows(card, self.stage())
+        for a, b in zip(first[:3], again[:3]):
+            self.assertEqual(a.tobytes(), b.tobytes())
+        for other in (dict(gust=(-3, 0, 0)), dict(pose={"neck": [0, 49, 0]})):
+            self.assertFalse(np.array_equal(self.rows(card, self.stage(**other))[0], first[0]))
+        usual = self.renderer(False)
+        collar = self.made.meshes["collar"]
+        old = collar.positions
+        self.addCleanup(setattr, collar, "positions", old)
+        collar.positions = old*np.float32(1.05)
+        changed = self.rows(card, self.stage())
+        self.assertFalse(np.array_equal(changed[0], first[0]))
+        self.close(self.rows(usual, self.stage()), changed)
 
 
 if __name__ == "__main__":

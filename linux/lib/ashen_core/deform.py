@@ -36,9 +36,9 @@ def _cofactors(linear):
     return cof.transpose(2, 0, 1)
 
 
-def pose_scene(scene, card=False):
-    """Share local deformation within one pose, before applying each placement. With `card`, hair that the card can bend
-    stays at rest, with its bones beside it."""
+def pose_scene(scene, card=None):
+    """Share local deformation within one pose, before applying each placement. With `card`, what it can bend stays at
+    rest, with its bones beside it."""
     from studio.bones import Bent
     from studio.model import Moved
     from .cardhair import proxy, takes
@@ -59,7 +59,7 @@ def pose_scene(scene, card=False):
             item = copy(item)
             item.mesh = shared[key]
         elif isinstance(mesh, Bent):
-            make = proxy if card and takes(item) else bent      # the card takes no figure from a picture
+            make = proxy if card and takes(item, card) else bent      # the card takes no figure from a picture
             key = make, id(mesh.rest), mesh.bones.shape, mesh.bones.tobytes(), tuple(map(tuple, getattr(mesh, "amounts", ()))), getattr(mesh, "lit", False)
             if key not in shared:
                 shared[key] = make(mesh)
@@ -298,7 +298,7 @@ class Spread:
         if card:
             # The card makes all the rows. This side makes only the first one, for the renderer reads the look of each
             # part from it.
-            self.jobs.append(dict(item=item, mesh=mesh, bind=card[2], bones=card[1], first=first, share=None if share is None else getattr(mesh, "open", (None, None))[1],
+            self.jobs.append(dict(item=item, mesh=mesh, bind=card[2], bones=card[1], first=first, share=None if share is None else getattr(mesh, "open", (None, None))[1], opened=share is not None,
                                   rows=size, start=start, place=place[0], turn=turn[0], row=rows[0]))
             size = 1
         for k in range(count):
