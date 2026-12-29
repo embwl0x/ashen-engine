@@ -129,7 +129,7 @@ class Stage:
         self.duration = duration
         self.u = t / duration
         self.scene = Scene(surface_time=t)
-        self.scene.actions = {}
+        self.scene.actions, self.scene.still = {}, False
         self.sky, self.climate, self.local = {}, None, {}
         self.town = self.foretold = None                # the hour a town was built for, and the sky of the whole shot where that came later
         self.unsaid = None                              # what only a hand has said about the sky
@@ -800,6 +800,7 @@ class Stage:
         """The wind as a figure feels it, and what tells it for any time, as in `Shot.air`."""
         wind = self.breeze(heading, scale)
         if self.sought == key: raise Felt(wind)
+        if self.before is not None: return wind, None                 # who is here is being asked, not what blows on them
         if self.sample and (on or self.inside):
             carry = self.airs(key,wind,True)
             return carry.wind(self.t),carry
@@ -820,7 +821,7 @@ class Stage:
             key = name or self.unnamed()
             self.data["objects"][key] = dict(shape="figure", position=pos, rotation=(0,0,heading), scale=scale, do=do, pose=pose, **({"face": face} if face else {}))
             self.figures[key] = figure
-        wind, carry = self._air(name or self.unnamed(), heading, scale, on, bool(getattr(figure, "drape", None))); mesh = figure.mesh(pose, self.t, life, lit, do, coarse, wind=wind, carry=carry, **({"face": face} if face else {}), **({"hangs": False} if self.scene.still and hasattr(figure, "flesh") else {}))
+        wind, carry = self._air(name or self.unnamed(), heading, scale, on, bool(getattr(figure, "drape", None))); mesh = figure.mesh(pose, self.t, life, lit, do, coarse, wind=wind, carry=carry, **({"face": face} if face else {}), **({"hangs": False} if (self.before is not None or self.scene.still and self.check is None) and hasattr(figure, "flesh") else {}))
         instance = self.add(mesh, "#ffffff", pos, scale, (0,0,heading), name=name, shadow=shadow, tag=tag, on=on)
         instance.joint_axes = {k:instance.transform@v for k,v in getattr(mesh.joints,"frames",{}).items()}
         instance.joints = {k: instance.transform @ p+instance.position for k,p in mesh.joints.items()}; key = next(reversed(self.meshes)); instance.body = dict(kind="figure", key=key, name=key, made=figure, other=False)
@@ -1197,8 +1198,8 @@ def hops(shot, between, check=None):
     def far(a, b):
         if view(a) is None or view(b) is None: return 0.
         (p, d, r, f, k, x), (q, e, s, g, l, y) = views[a], views[b]
-        if x != y: return np.inf
-        return np.linalg.norm(p-q)/max(min(r, s), 1e-6)+np.linalg.norm(d-e)+abs(np.log(f/g))+2*abs(np.sin((k-l)/2))
+        if np.shape(x) != np.shape(y): return np.inf
+        return np.linalg.norm(np.subtract(x, y))/max(min(r, s), 1e-6)+np.linalg.norm(p-q)/max(min(r, s), 1e-6)+np.linalg.norm(d-e)+abs(np.log(f/g))+2*abs(np.sin((k-l)/2))
     def seek(a, b):
         whole, lo, hi = far(a, b), a, b
         if whole < .05:
@@ -1642,7 +1643,7 @@ class Script:
                     for o,name in zip(stage.scene.objects,stage.meshes):
                         o.owner = name
                 if raw:
-                    stage.scene.flying = bool(stage.flight)
+                    f = stage.flight and stage.flight[0]; stage.scene.flying = np.array([*f["via"], f["to"]], float) if f else ()      # where a flight goes tells it from another
                     return stage.scene,stage.view
                 if stage.flight:
                     from .flight import plan

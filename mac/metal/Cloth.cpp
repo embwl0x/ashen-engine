@@ -137,8 +137,8 @@ extern "C" void ashen_cloth(const ClothStep *input) {
             p[a] += move*wa;
             p[b] -= move*wb;
         }
-        // Held in every small step, so what lies on the body rests there and does not tremble.
-        if (c.seatFrom) for (size_t i = 0; i < c.particles; ++i) {
+        // Held in every small step, so what lies on the body rests there and does not tremble. A leg can push it back in, so it comes out once more after the legs.
+        const auto sit = [&](bool rub) { if (c.seatFrom) for (size_t i = 0; i < c.particles; ++i) {
             if (c.freedom[i] <= 0) continue;
             const float *s = c.seatFrom+4*i, *e = c.seatTo+4*i;
             const V from = load(c.pinFrom+3*i), to = load(c.pinTo+3*i), way = load(s)*(1-k)+load(e)*k;
@@ -148,9 +148,11 @@ extern "C" void ashen_cloth(const ClothStep *input) {
             const float room = s[3]*(1-k)+e[3]*k, deep = -room-simd_dot(p[i]-(from*(1-k)+to*k), n);
             if (deep <= 0) continue;
             p[i] += n*deep;
+            if (!rub) continue;
             const V slip = (p[i]-old[i])-(to-from)/float(c.steps);
             p[i] -= (slip-n*simd_dot(slip, n))*std::max(c.grip, 1-room/.06f);      // what fits tight turns with the body
-        }
+        } };
+        sit(true);
         if (c.bodies) {
             std::fill(knots.begin(), knots.end(), contact::Box{});
             for (size_t i = 0; i < c.particles; ++i) if (c.freedom[i] > 0) knots[i/batch].take(p[i]);
@@ -195,6 +197,7 @@ extern "C" void ashen_cloth(const ClothStep *input) {
                 }
             }
         }
+        if (c.bodies) sit(false);
         if (touching) touching->solve(p, old, h);
         for (size_t i = 0; i < c.particles; ++i) {
             if (c.freedom[i] > 0 && p[i].z < c.floor) {

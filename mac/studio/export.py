@@ -235,10 +235,13 @@ class Rig:
         """Four bones for every point, those that swing with it among them."""
         w = bind["weight"].astype(float)/65535; l = np.where(bind["loose"] > .02, bind["loose"], 0)[:, None]; b = bind["bone"].astype(int); own = b < len(self.swing); s = np.where(own, self.swing[np.where(own, b, 0)], -1); l = np.where(s >= 0, l, 0); b = np.concatenate((np.where(own, b, b+len(self.loose)), np.where(s >= 0, s, 0)), 1); w = np.concatenate((w*(1-l), w*l), 1)
 
-        if self.share is not None:                                       # a net of many knots goes along as fewer, each point between the four beside it
-            first = len(self.swing)+len(self.loose); hang = b >= first; i, much = (a[np.where(hang, b-first, 0)] for a in self.share); b = np.concatenate((np.where(hang, 0, b), (first+i).reshape(len(b), -1)), 1); w = np.concatenate((np.where(hang, 0, w), (much*(w*hang)[..., None]).reshape(len(w), -1)), 1)
-            at = np.argsort(b, 1, kind="stable"); b, w = np.take_along_axis(b, at, 1), np.take_along_axis(w, at, 1); sum_ = np.cumsum(w, 1); last = np.c_[b[:, 1:] != b[:, :-1], np.ones(len(b), bool)]; had = np.maximum.accumulate(np.where(last, sum_, 0), 1); w = np.where(last, sum_-np.c_[np.zeros(len(b)), had[:, :-1]], 0)      # what one knot has in several places is one share
-        top = np.argsort(-w, 1, kind="stable")[:, :4]; w = shares(np.take_along_axis(w, top, 1)); b = np.take_along_axis(b, top, 1); return np.where(w > 0, self.spot[b], 0), w
+        def four(b, w): top = np.argsort(-w, 1, kind="stable")[:, :4]; w = shares(np.take_along_axis(w, top, 1)); b = np.take_along_axis(b, top, 1); return np.where(w > 0, self.spot[b], 0), w
+        first = len(self.swing)+len(self.loose); cloth = np.flatnonzero((b >= first).any(1)) if self.share is not None else (); out = four(np.where(b >= first, 0, b) if len(cloth) else b, w)
+        for rows in np.array_split(cloth, len(cloth)//50000+1) if len(cloth) else ():      # a net of many knots goes along as fewer, each point between the four beside it
+            c, v = b[rows], w[rows]; hang = c >= first; i, much = (a[np.where(hang, c-first, 0)] for a in self.share); c = np.concatenate((np.where(hang, 0, c), (first+i).reshape(len(c), -1)), 1); v = np.concatenate((np.where(hang, 0, v), (much*(v*hang)[..., None]).reshape(len(v), -1)), 1)
+            at = np.argsort(c, 1, kind="stable"); c, v = np.take_along_axis(c, at, 1), np.take_along_axis(v, at, 1); sum_ = np.cumsum(v, 1); last = np.c_[c[:, 1:] != c[:, :-1], np.ones(len(c), bool)]; had = np.maximum.accumulate(np.where(last, sum_, 0), 1); v = np.where(last, sum_-np.c_[np.zeros(len(c)), had[:, :-1]], 0)      # what one knot has in several places is one share
+            for to, got in zip(out, four(c, v)): to[rows] = got
+        return out
 
     def stands(self, t, *how): return stands(self.s, self.loose, self.joints, t, *how)
 
