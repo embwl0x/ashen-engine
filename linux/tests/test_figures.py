@@ -158,7 +158,7 @@ class FiguresFromAPicture(unittest.TestCase):
         sides = self.folder/"anna"
         sides.mkdir()
         doll().save(sides/"front-0.png")
-        with self.assertRaisesRegex(Problem, "several pictures needs a Mac.*one picture at a time"):
+        with patch("studio.figures.sys", SimpleNamespace(platform="linux")), self.assertRaisesRegex(Problem, "several pictures needs a Mac.*one picture at a time"):
             self.bring(sides)
         self.assertEqual(self.kept(), [])
 
