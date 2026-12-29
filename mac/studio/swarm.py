@@ -249,6 +249,7 @@ class Swarm:
         """The same swarm with only the chosen copies."""
         part = copy(self)
         part.records, part.reach = self.records[keep], self.reach[keep]
+        if hasattr(self, "bulb"): part.bulb = self.bulb[keep]
         if hasattr(self, "balls"):
             part.balls = self.balls[keep]
         if getattr(self, "ids", None) is not None:

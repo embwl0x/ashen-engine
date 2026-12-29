@@ -22,7 +22,7 @@ from .crew import flow
 from .once import film as sharing, went
 from . import sound
 from .direct import Script
-from .flatten import material_row, motion_ids, same_particles
+from .flatten import holds, material_row, motion_ids, packed_optics, same_particles
 from .lens import moments, walk
 from .live import Live, allow, moved, opened
 from .machine import Machine, film
@@ -131,6 +131,7 @@ def joined(crowd, ids, every):
     high = np.max([o.high for o in crowd if o.count], axis=0)
     balls = all(getattr(o, "balls", None) is not None for o in crowd)
     fields = ["records", "reach"]+["balls"]*balls
+    if all(hasattr(o, "bulb") for o in crowd): fields.append("bulb")
     # Where a copy that is not in all of them stands: as the middle pose has it, if it does.
     still = {k: np.empty((len(every), *getattr(crowd[0], k).shape[1:]), getattr(crowd[0], k).dtype) for k in fields}
     for one, there in sorted(zip(crowd, places), key=lambda p: p[0] is crowd[middle]):
@@ -155,21 +156,25 @@ def look(o):
         r = o.records
         lit = np.concatenate((r[:, 24:27], r[:, 19:20], r[:, 32:36]), 1)
         lit[(r[:, 30] == -21) & (r[:, 28] < 0), :3] = 0                    # a walker keeps the keys of its step there
-        return lit, r[:, [15, 23, 27, 28, 29, 30]]
+        return lit, r[:, [15, 23, 27, 28, 29, 30, 31]]
     mat = o.material
-    r, extra = material_row(mat), [getattr(mat, k, 0) for k in ("transmission", "matter")]
-    return np.array([[*r[:3], r[7]]], float), np.array([[*r[3:7], r[8], *extra]], float)
+    r = material_row(mat)
+    return np.array([[*r[:3], r[7]]], float), (*r[3:7], r[8], packed_optics(mat, o.casts_shadow), getattr(mat, "matter", 0))
 
 
 def flashes(x, y, z, u):
-    """Whether the middle one of three looks shows what the other two do not tell of."""
-    if x is y is z or not hasattr(x, "records") and x.material == y.material == z.material:
-        return False
+    """A sweep blends colour, emission and hook data. Everything else keeps its opening value."""
+    if x is y is z: return False
+    def fixed(o):
+        return o.casts_shadow, getattr(o, "traced", True), getattr(o, "light", False), getattr(o.mesh, "alive", 0)
+    if not fixed(x) == fixed(y) == fixed(z): return True
+    a, m, b = (getattr(o, "bulb", None) for o in (x, y, z))
+    if not a is m is b and not (np.array_equal(a, m) and np.array_equal(a, b)): return True
+    if not hasattr(x, "records"):
+        if not holds(x) == holds(y) == holds(z): return True
+        if x.material == y.material == z.material: return False
     (a, p), (m, q), (b, r) = look(x), look(y), look(z)
-    # From 32 up the last is the number of a material, which says nothing about how near two of them are.
-    n = np.array([p[:, -1], q[:, -1], r[:, -1]])
-    return (blinks(a, m, b, u) or ((q < np.minimum(p, r)-.02) | (q > np.maximum(p, r)+.02)).any()
-            or bool(((n.max(0) >= 32) & (n.min(0) != n.max(0))).any()))
+    return not np.array_equal(p, q) or not np.array_equal(p, r) or blinks(a, m, b, u)
 
 
 def blinks(a, m, b, u):
@@ -299,7 +304,7 @@ def drawn(o):
     return o.drawn if hasattr(o,"drawn") else triangle_count(o.mesh)*getattr(o,"count",1)
 
 
-def prepare(shot, plan):
+def prepare(shot, plan, action="render"):
     """Choose the cut of the pieces before planning any flight or sound."""
     shot.picture_height = plan["internal"][1]
     shot.picture_aspect = plan["internal"][0]/shot.picture_height
@@ -308,7 +313,9 @@ def prepare(shot, plan):
         if getattr(shot,"piece_detail",None)!=height:
             shot.flights.clear()
         shot.piece_detail = height
-        shot.find_cuts()
+        if action != "preview": shot.find_cuts()
+        if plan.get("lighting") == "paths" and "SURFACE" in shot.hooks:
+            plan["note"] = "With Photo, SURFACE rgb changes only the light a traced surface emits. Use Film to change its colour after lighting."
     elif not hasattr(shot,"flights") or shot.actions and shot.piece_detail!=height:
         shot.direct(height)
     else: shot.piece_detail = height
@@ -347,7 +354,7 @@ class Drawing(Reader):
         self.paths, self.lenses, self.next_pose = {}, {}, None
         self.weather, self.framed, self.held, self.slow = self.facts = {}, {}, {}, {}             # by the second
         self.shot, plan = shot, self.plan
-        prepare(shot,plan)
+        prepare(shot,plan,self.action)
         self.keys = sorted({t for keys in shot.data.get("tracks",{}).values() for t,_ in keys})
         self.refine = Refinement(shot.data, plan["internal"][1]) if plan["geometry"] == "auto" else None
         self.frozen, self.near, self.laid, self.cut = None, {}, {}, 0.
@@ -534,7 +541,13 @@ class Drawing(Reader):
         return self.heard[t]
 
     def within(self, t):
-        return self.shot.interval(t)[1:]
+        lo, hi = self.shot.interval(t)[1:]
+        reach = self.plan.get("shutter_seconds", 0)/2
+        if self.action == "preview" and reach and self.plan.get("subframes", 1)>1 and isinstance(self.shot, Script) and "cuts" not in self.shot.data:
+            for at in self.shot.hops((max(lo,t-reach), t, min(hi,t+reach))):
+                if at <= t: lo = at
+                else: hi = min(hi, np.nextafter(at, -np.inf))
+        return lo, hi
 
     def survey(self, t, lo, hi):
         """Learn how the camera goes between two cuts, before the first picture there."""
@@ -786,7 +799,7 @@ def planned(shot, action, args, size, wide, frames, fps, resolve_settings=resolv
     """How a shot is to be drawn: the plan, the settings of the renderer, and whether what it shows stands still."""
     options, sharp = edges(shot, args)
     plan, settings = optics(None if sharp else shot,options,action,size,*wide,frames,fps,resolve_settings=resolve_settings)
-    prepare(shot,plan)
+    prepare(shot,plan,action)
     if resolve_settings is resolve and "samples" not in args: gathers(shot,plan,settings,action=="render",size=="draft","subframes" not in args)
     if getattr(shot, "soft", False) and "aperture" not in args and plan.get("subframes", 1) > 1:
         plan["aperture"] = "scene"

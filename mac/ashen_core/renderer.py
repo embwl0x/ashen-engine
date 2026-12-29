@@ -884,6 +884,9 @@ class Renderer:
                 records[block] = item.records
                 handles[block] = upload.handle
                 flags = _rays(item)
+                if self._paths and hasattr(item, "bulb"):
+                    flags = 0
+                    records[block, 31] = -1-item.bulb
                 if daylight and hasattr(item,"who"):  # the same moving silhouettes in windows and in the street
                     flags &= 0xfd
                 casts[block] = flags
