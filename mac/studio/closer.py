@@ -12,7 +12,7 @@ import numpy as np
 
 from . import bench, live
 from .direct import Script
-from .hand import both, laid_out, written
+from .hand import among, both, known_by, laid_out, speaks, written
 from .once import stamp
 from .quality import OPTIONS
 from .reel import Home
@@ -212,12 +212,20 @@ class Ready:
         return self.shot, min(at, self.shot.data["duration"]), (w, h)
 
     def lay(self, hand, quick=False):
-        """Lay another table over the shot. The way of the camera is learned again only if the camera is what changed, and
-        while a slider still moves that is owed until the full picture."""
+        """Learn the view again when the camera or something it follows may have moved."""
         old, self.hand, self.sheet, self.moves = self.hand, None, None, None
-        moved = self.owed or old is None or old.get("camera") != hand.get("camera")
-        self.owed, moved = moved and quick, moved and not quick
         shot = self.shot
+        moved = self.owed or old is None or old.get("camera") != hand.get("camera")
+        if not moved and isinstance(shot, Script) and shot.flights:
+            # A hand can move a joint by editing its owner, or a whole rig by editing its carrier.
+            names = set()
+            for flight in shot.flights.values():
+                for k in flight.follows:
+                    while k:
+                        names.add(known_by(k))
+                        k = k.rpartition(".")[0]
+            moved = any(among(name,names) for k in old.keys() | hand.keys() if old.get(k)!=hand.get(k) for name in speaks(k))
+        self.owed, moved = moved and quick, moved and not quick
         if isinstance(shot, Script):
             shot.data["hand"] = both(self.own, laid_out(hand))
             kept = {} if moved else {k: v for k, v in shot.sites.items() if k in ("lenses", "passage", "route", "legs", "late")}

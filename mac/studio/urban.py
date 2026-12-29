@@ -214,7 +214,7 @@ def thrown(mesh,look,at,turn):
     return glow(at+turn@((lo+hi)/2)-turn[:,1]/np.linalg.norm(turn[:,1])*(.2+y/2),look.color,area*look.emission**2,area**.5)
 
 
-def hang(scene,host,t,name):
+def hang(scene,host,t,name,carried=False):
     from .grow import places
     from .ways import put
     frames = places(host)
@@ -228,7 +228,9 @@ def hang(scene,host,t,name):
         # Lamps of the street go on at dusk. A shop burns the same all day, and by day the eye takes in about a quarter of it.
         night = dusk(scene)
         rows[:,:,2,:3] *= np.where(np.arange(rows.shape[1])<getattr(host.mesh,"posts",0),night,.27*getattr(scene,"world",{}).get("lights",1)+.73*night)[:,None]
-        if rows[:,:,2].any(): scene.glows = [*getattr(scene,"glows",()),*rows.reshape(-1,4,4)]
+        if rows[:,:,2].any():
+            if carried: vars(scene).setdefault("carried_glows",[]).append((name,rows.reshape(-1,4,4)))
+            else: scene.glows = [*getattr(scene,"glows",()),*rows.reshape(-1,4,4)]
     from .pictures import panel,playing
     from ashen_core.scene import Instance
     from dataclasses import replace

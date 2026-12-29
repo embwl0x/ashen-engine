@@ -207,7 +207,7 @@ class Stage:
         Bank into turns, or use bank=0 to stay level. The camera finds a way along streets or over roofs once per cut.
         The camera dodges arriving parts and fragments. Use focus="auto" for the target or a name for a single part.
         If a place is blocked, copy the suggested coordinates. Inspect gives min_clearance_m for the flight."""
-        self.camera(eye, fov=fov)
+        self.camera(eye, subject if self.inside and not isinstance(subject,str) else (0,0,0), fov=fov)
         self.flight = dict(eye=eye, to=to, subject=subject, via=via, at=at, clearance=clearance, bank=bank, on=self.view_on), focus
 
     def focused(self):
@@ -310,11 +310,12 @@ class Stage:
         """The eye from a place in the axes of what carries it, how those axes lie in the world, and the camera itself."""
         camera = self._detail()
         on = on if on is not None else self.inside
-        if not self.sample or not (on or self.view_on): return np.subtract(camera.eye,pos),np.eye(3),camera
+        view_on = self.view_on if camera is self.view else None    # the planned flight is already in the world
+        if not self.sample or not (on or view_on): return np.subtract(camera.eye,pos),np.eye(3),camera
         frames = self.sample(self.t)
-        if self.view_on:
+        if view_on:
             seen = vars(camera).copy()
-            frames.find(self.view_on).camera(seen)
+            frames.find(view_on).camera(seen)
             camera = Camera(**{k:v for k,v in seen.items() if k!="on"})
         if not on: return np.subtract(camera.eye,pos),np.eye(3),camera
         return *frames.find(on).nearest(camera.eye,pos),camera
@@ -1010,8 +1011,9 @@ class Stage:
                     object.__setattr__(one,"__class__",Swarm)
                     one.__dict__,self.meshes[name] = vars(main),main.mesh
                     objects.extend(more)
-                else: hang(self.scene,one,self.t,name)
+                else: hang(self.scene,one,self.t,name,carried=name in self.links)
                 parts[name] = {part.known_as:part.mesh for part in objects[where[-1]+1:]}
+                if name in self.links: self.links.update(dict.fromkeys(parts[name],self.links[name]))
             where.append(len(objects))
         if twice := next((k for some in parts.values() for k in some if k in self.meshes),None): raise ValueError(f"Duplicate object name {twice}")
         for name in names[names.index(bare[0][0]):]:
@@ -1557,10 +1559,15 @@ class Script:
                             other.hang()
                             if not other.flight:
                                 raise ValueError("Call s.fly throughout this cut")
-                            return other.scene, other.meshes, other.flight[0]["subject"]
+                            subject = other.flight[0]["subject"]
+                            if other.view_on and not isinstance(subject,str): subject = other.view.target
+                            return other.scene, other.meshes, subject
                         names = list(stage.meshes)
                         actions = {k:([names[i] for i in group],spec) for k,(group,spec) in stage.scene.actions.items()}
-                        self.flights[lo] = plan(sample, lo, hi, "s.fly", self, actions, stage.view.fov, **request)
+                        flight = plan(sample, lo, hi, "s.fly", self, actions, stage.view.fov, **request)
+                        flight.follows = {k for k in (request["on"],request["subject"]) if isinstance(k,str)}
+                        if flight.follows: flight.follows.update(stage.links.values())
+                        self.flights[lo] = flight
                     stage.camera(**(stage.flown or self.flights[lo](time)), fov=stage.view.fov, focus=focus)
                     if stage.flown is None and stage.aimed is not None:
                         back()

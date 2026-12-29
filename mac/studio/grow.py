@@ -1161,21 +1161,29 @@ def traces(scene,names,objects,cache,shot,sample):
     for car,path in getattr(scene,"drivers",()):
         if sample and (key:=getattr(car,"rider",None)):
             # A stationary car in a moving group leaves a trail too.
+            from .flatten import motion_ids
             now = scene.surface_time
             times = set(np.arange(0,now,.125))
             if shot: times.update(t for keys in shot.near(key).values() for t,_ in keys if t<now)
             history = cache.setdefault(("tyres",key),{})
             last = None
-            for t in sorted(times):
-                if t not in history:
+            for t in sorted(times | {now}):
+                if t==now: here = car.records[:,3:12:4],motion_ids(car)
+                elif t in history: here = history[t]
+                else:
                     frames = sample(t)
-                    history[t] = frames.origin(key).T if shot or key in frames.roots else None
-                here = history[t]
-                if last is not None and here is not None:
-                    for a,b in zip(last,here): trail((a,b),np.inf)
-                last = here
-            if last is not None:
-                for a,b in zip(last,car.records[:,3:12:4]): trail((a,b),np.inf)
+                    own = frames.origin(key) if shot or key in frames.roots else None
+                    history[t] = here = (own.T,motion_ids(own)) if own is not None else None
+                before,last = last,here
+                if before is None or here is None: continue
+                a,i = before
+                b,j = here
+                if i is not j:
+                    if i is None or j is None or i.dtype.names!=j.dtype.names: continue
+                    if not np.array_equal(i,j):
+                        _,left,right = np.intersect1d(i,j,assume_unique=True,return_indices=True)
+                        a,b = a[left],b[right]
+                for p,q in zip(a,b): trail((p,q),np.inf)
         else: trail(path,car.records[0,33])
     return marks,tracks
 

@@ -583,7 +583,7 @@ class Worn(Figure):
         return np.vstack((both,both+gust-wave,both+gust+wave))
 
     @property
-    def still(self):
+    def unmoved(self):
         return not self.pose[3,:3].any() and not self.pose[4,:3].any() and (
             not self.pose[:3].any() or self.hair_rest.box[:,2].min()>=EAR)
 
@@ -594,7 +594,7 @@ class Worn(Figure):
     @cached_property
     def positions(self):
         p,g = self.hair_rest.positions,self.pose
-        if self.still: return p
+        if self.unmoved: return p
         at = p@g[:3,:3].T
         at += g[:3,3]
         at *= self.weight
@@ -606,7 +606,7 @@ class Worn(Figure):
         return at
 
     def direction(self, n):
-        if self.still: return norm(n)
+        if self.unmoved: return norm(n)
         d = n@self.pose[:3,:3].T
         d *= self.weight
         d += n
