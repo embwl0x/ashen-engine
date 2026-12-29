@@ -859,9 +859,13 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
         turned = q.get("collar") and not q.get("hood")
         fit = None
         fitted = turned and buttoned
+        set_in = fitted and not bare and not q.get("pressed")
         if fitted:
             angles = np.linspace(0,2*np.pi,2*(f+half-k-2*across)+1)
             fit = neckband(b,angles,q["collar"]*scale,scale)
+        # A closed stand holds the yoke in place. Give its shoulder threads
+        # the full span to the joint without taking threads from the neck.
+        if set_in: tip = joint
         def ridge(x):
             high = cloud[:,2]-((abs(cloud[:,0])-x[:,None])**2)/(3*scale)
             # The neck rises above the shoulder and must not lift the shoulder seam with it.
@@ -1004,7 +1008,10 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
                         bound(right,way)
                         right[:,:,0] *= -1
             else:
-                g[:,:,1] += (way*np.maximum(way*skin_y,way*g[:,:,1])-g[:,:,1])*(1-t**6)*np.minimum(1,8*t)*(1-edge**2)
+                # Carry a fitted yoke around the shoulder all the way to the
+                # sleeve. Cutting across it shortens the back of the armhole.
+                room = 1 if set_in else 1-edge**2
+                g[:,:,1] += (way*np.maximum(way*skin_y,way*g[:,:,1])-g[:,:,1])*(1-t**6)*np.minimum(1,8*t)*room
             grid = size+np.arange(g.size//3).reshape(g.shape[:2])
             wf,wp = sewn(g)
             wp *= .91 if bare else .97
@@ -1078,7 +1085,7 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
                 def stay(every,rim=rim,mid=mid,ends=(n1,n2,n3)):
                     stays,rows = np.flatnonzero(np.isin(rim,some(every))),thin(every,0,up)
                     return np.unique(np.concatenate((mid-stays[stays<=mid],ends[0]+rows,ends[1]-1+up-rows,ends[2]-1+len(rim)-1-stays[stays>=mid])))
-                sleeve_in(q,d,suffix,ways,hole,stay)
+                sleeve_in(q,d,suffix,ways,hole,stay,set_in)
         lefthand,righthand,behind = (pieces[k][1] for k in ("left","right","back"))
         laid.extend((0,x.reshape(-1,3)) for x in (p,lefthand,righthand,behind))
         q["_front"] = [np.concatenate((p[:,c],(righthand if c<0 else lefthand)[1:,c])) for c in (-3,0,2)]
@@ -1163,7 +1170,7 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
         laid.append((0,fall.reshape(-1,3)))
         return stand
 
-    def sleeve_in(q,d,suffix,ways,hole,stay):
+    def sleeve_in(q,d,suffix,ways,hole,stay,set_in):
         nonlocal bind
         bind = surface(arms&(d*points[:,0]>0))
         limb = tuple(joint+suffix for joint in ("hand","lowerarm","upperarm"))
@@ -1194,13 +1201,16 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
         h = np.where(run[:,None]<bent,cuff+(elbow-cuff)*run[:,None]/bent,elbow+(ends-elbow)*(run[:,None]-bent)/(1-bent))
         g = np.stack([np.stack([np.interp(h[:,i],dense,table[:,i,axis]) for axis in range(3)],1) for i in range(n)],1)
         last = np.clip((run-bent)/(1-bent),0,1)[:,None,None]**2
-        # Measure up to the armhole, but put the sleeve on round the arm.
-        # The seam draws them together. The hole alone may lie inside the shoulder.
-        weft,warp = sewn(g+last*(hole-g[-1]),span=30)
-        # The cap is a bell on the table. Its edge is as long as the hole it is set into, and no thread below it is wider
-        # than the arm needs.
+        # Start the cap on the fitted armhole. Where the hole cuts inside
+        # the shoulder, start around the arm and let the seam draw it in.
+        cap = g+last*(hole-g[-1])
+        if set_in: g = cap
+        across,warp = sewn(cap,span=30)
+        # Ease the bell of the cap into the hole. Where the fitted shoulder
+        # is wider, each thread must span it as well as clear the arm.
         weft = np.hypot(np.interp(h.mean(1),dense,cut)[:,None]/(n-1),np.diff(h,axis=1))
         weft *= 1+(np.linalg.norm(np.diff(hole,axis=0),axis=1).sum()/weft[-1].sum()-1)*np.clip((run-.8)/.2,0,1)[:,None]**2
+        if set_in: weft = np.maximum(weft,across)
         # An arm needs length to bend.
         warp *= 1+.05*long*(run[1:]<bent)[:,None]
         # Leave room either side of the underarm seam to lift the arm. Full ease at the seam itself folds into a flap.
