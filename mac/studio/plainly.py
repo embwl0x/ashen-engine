@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
-from scipy.ndimage import binary_erosion, binary_fill_holes, binary_opening, distance_transform_edt, gaussian_filter, label, map_coordinates
+from scipy.ndimage import binary_erosion, binary_fill_holes, binary_opening, distance_transform_edt, gaussian_filter, gaussian_filter1d, label, map_coordinates
 from scipy.spatial import cKDTree
 
 from . import around
@@ -176,3 +176,29 @@ def deep(J, some, views, sides):
         for n, q in some.items(): cost = cost+(1-np.minimum(inside(q, views[n](line), np.exp(views[n].v[3])), r)/r)**2
         p[1] += step[int(cost.argmin())]
     return out
+
+
+# ---- the solid ---------------------------------------------------------------------------------------
+def slimmed(field, found, pictures, tell=lambda *a: None):
+    """Arms held out are as deep as they are wide. From the front and the side alone the outlines leave every arm as deep as all that is behind and before the body at its height, a rucksack too, for nothing but a picture from halfway round shows air there."""
+    views, joints = found["views"], found["joints"]; whole = level({k: q for k, q in pictures.items() if k in views}); way = np.sort([around.side_now(views[k]) % 180 for k in whole])
+    if joints is None or not whole or np.diff(np.r_[way, way[0]+180]).max() < 50: return
+    n = min(whole, key=lambda k: abs(np.sin(np.radians(around.side_now(views[k]))))); q, view = whole[n], views[n]; right, deep = view.turn[0]*[1, 1, 0], view.turn[1]*[1, 1, 0]; flat = lambda p: np.stack((p @ right, p[..., 2]), -1); size = np.exp(view.v[3])
+    for side in ("left", "right"):
+        a = np.array([joints[f"{side}_{k}_joint"] for k in HANDS]); run = a[2]-a[1]; run /= np.linalg.norm(run); up = a[0]-a[1]; up /= np.linalg.norm(up); path = np.vstack((a[0]+12*up, a, a[2]+26*run)); u = flat(path); long = np.linalg.norm(np.diff(u, axis=0), axis=1); at = np.r_[0, np.cumsum(long)]; along = np.diff(u, axis=0)/long[:, None]
+        out = np.stack((-along[:, 1], along[:, 0]), 1); out *= np.sign(out[:, 1:]+1e-9)        # the upper side of the arm, which looks away from the body
+        # how far it goes on either side of that line, from the shoulder to the finger tips
+        s = np.arange(12, at[3]+22, .5); k = np.clip(np.searchsorted(at, s)-1, 0, 3); mid = np.stack([np.interp(s, at, path[:, j]) for j in range(3)], 1); steps = np.arange(0, 22, .2); reach = {}
+        for way_ in (1, -1):
+            line = mid[:, None]+way_*steps[None, :, None]*(out[k][:, :1]*right+out[k][:, 1:]*[0, 0, 1])[:, None]; dots = q.on(view(line.reshape(-1, 3))); gone = (map_coordinates(q.away, [dots[:, 1]-.5, dots[:, 0]-.5], order=1, mode="nearest") > 0).reshape(len(s), -1); reach[way_] = np.where(gone.any(1), steps[gone.argmax(1)], 22.)
+        top, low = reach[1], reach[-1]; arm = s < at[3]; free = (low < 2.2*np.minimum(top, 9)+2) & (top < 14); tied = np.flatnonzero(~free & arm); start = tied[-1]+1 if len(tied) else 0      # from there on the backdrop shows between it and the body
+        if s[min(start, len(s)-1)] > at[2]+.5*long[2]: tell("slim", side, "hangs"); continue
+        w = (top+low)/2; c = (top-low)/2; base = float(np.median(w[start:start+12])); w[:start] = np.minimum(np.maximum(top[:start], .8*base), 1.3*base); c[:start] = top[:start]-w[:start]; w = gaussian_filter1d(np.maximum(w, 1.), 3); c = gaussian_filter1d(c, 3); thick = np.where(s > at[3]+3, np.minimum(w, 4.5), w)
+        trunk = mid[start]-low[start]*(out[k[start]][0]*right+out[k[start]][1]*np.array([0, 0, 1.])); middle = flat(np.mean([joints["left_shoulder_1_joint"], joints["right_shoulder_1_joint"]], 0)); edge = abs(trunk @ right-middle[0]); beyond_ = np.sign(u[1][0]-middle[0])
+        for grid, F in [field.body, *([field.top] if field.top else [])]:
+            i = np.flatnonzero(F.ravel() < 2.5); p = grid.at[i]; v = flat(p); d = []; share = (v[:, 0]-middle[0])*beyond_-edge; keep = share > -1; i, p, v, share = i[keep], p[keep], v[keep], share[keep]
+            if not len(i): continue
+            for j in range(4): t = ((v-u[j]) @ along[j]); d.append(np.hypot(np.maximum(np.maximum(-t, t-long[j]), 0), (v-u[j]) @ out[j]))
+            j = np.argmin(d, 0); t = np.clip(((v-u[j])*along[j]).sum(1), 0, long[j])+at[j]; off = ((v-u[j])*out[j]).sum(1)-np.interp(t, s, c); W, D = np.interp(t, s, w)*1.06+.3, np.interp(t, s, thick)*1.06+.3; back = p @ deep-np.stack([np.interp(t, at, path[:, a_]) for a_ in range(3)], 1) @ deep
+            tube = np.where(near := np.abs(off) < W+2.5, (np.hypot(off/W, back/D)-1)*np.minimum(W, D), np.abs(back)-D)-12*(1-around.smooth(-1, 4, share)); new = np.where(near | (t < s[start]), tube, -99); f = F.ravel(); f[i] = np.maximum(f[i], new); F[...] = f.reshape(F.shape)
+        tell("slim", side, "from", round(float(s[start]-12), 1), "trunk", round(float(edge), 1), "wide", w[::12].round(1).tolist())
