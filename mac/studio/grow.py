@@ -1133,6 +1133,46 @@ def planted_on(group,turn,at,inverse,eyes):
     group.nearest = distance(p+place[:,:,2]*group.mesh.rule[2].get("height",3)*.5,eyes)
 
 
+def tyre_tracks(car,now,cache,shot,sample,out):
+    """Keep complete intervals. Only the last one ends at the car seen through this shutter."""
+    from .flatten import motion_ids
+    key = car.rider
+    slot = "tyres",key
+    if slot not in cache:
+        times = None
+        if shot:
+            keys = [t for track in shot.near(key).values() for t,_ in track]
+            times = np.union1d(np.arange(0,shot.data["duration"],.125),keys)
+        cache[slot] = times,[],[]
+    times,history,tracks = cache[slot]
+    n = int(times.searchsorted(now)) if times is not None else int(np.ceil(now*8))
+    if n<=0: return
+
+    def join(before,here,out):
+        if before is None or here is None: return
+        a,i = before
+        b,j = here
+        if i is not j:
+            if i is None or j is None or i.dtype.names!=j.dtype.names: return
+            if not np.array_equal(i,j):
+                _,left,right = np.intersect1d(i,j,assume_unique=True,return_indices=True)
+                a,b = a[left],b[right]
+        for p,q in zip(a,b):
+            axis = np.subtract(q,p)
+            if end:=np.linalg.norm(axis): out.append((p,norm(axis),end))
+
+    while len(history)<n:
+        t = times[len(history)] if times is not None else len(history)*.125
+        frames = sample(t)
+        own = frames.origin(key) if shot or key in frames.roots else None
+        here = (own.T,motion_ids(own)) if own is not None else None
+        if history: join(history[-1][0],here,tracks)
+        history.append((here,len(tracks)))
+    last,count = history[n-1]
+    out.extend(tracks if count==len(tracks) else tracks[:count])
+    join(last,(car.records[:,3:12:4],motion_ids(car)),out)
+
+
 def traces(scene,names,objects,cache,shot,sample):
     """The route up to this shutter. A footprint stays where the foot landed."""
     marks,tracks = [],[]
@@ -1159,31 +1199,9 @@ def traces(scene,names,objects,cache,shot,sample):
             left -= end
 
     for car,path in getattr(scene,"drivers",()):
-        if sample and (key:=getattr(car,"rider",None)):
+        if sample and getattr(car,"rider",None):
             # A stationary car in a moving group leaves a trail too.
-            from .flatten import motion_ids
-            now = scene.surface_time
-            times = set(np.arange(0,now,.125))
-            if shot: times.update(t for keys in shot.near(key).values() for t,_ in keys if t<now)
-            history = cache.setdefault(("tyres",key),{})
-            last = None
-            for t in sorted(times | {now}):
-                if t==now: here = car.records[:,3:12:4],motion_ids(car)
-                elif t in history: here = history[t]
-                else:
-                    frames = sample(t)
-                    own = frames.origin(key) if shot or key in frames.roots else None
-                    history[t] = here = (own.T,motion_ids(own)) if own is not None else None
-                before,last = last,here
-                if before is None or here is None: continue
-                a,i = before
-                b,j = here
-                if i is not j:
-                    if i is None or j is None or i.dtype.names!=j.dtype.names: continue
-                    if not np.array_equal(i,j):
-                        _,left,right = np.intersect1d(i,j,assume_unique=True,return_indices=True)
-                        a,b = a[left],b[right]
-                for p,q in zip(a,b): trail((p,q),np.inf)
+            tyre_tracks(car,scene.surface_time,cache,shot,sample,tracks)
         else: trail(path,car.records[0,33])
     return marks,tracks
 
