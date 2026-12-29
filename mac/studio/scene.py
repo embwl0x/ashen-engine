@@ -21,7 +21,7 @@ from .world import geometry, settle, Sparks
 from . import dynamics, ways
 from .pictures import movie
 from .sculpt import rotate, triangle_count
-from .view import Camera
+from .view import Camera, near_plane
 
 CUT_TIME = itemgetter("at")
 
@@ -773,7 +773,7 @@ class Shot:
                 apply(self,scene,self.lens(camera))
         if raw:
             return scene,self.lens(camera)
-        return self.focused(scene, whole_view(scene, self.lens(camera)), word, time)
+        return self.focused(scene, whole_view(scene, self.lens(camera), automatic="near" not in camera), word, time)
 
     def told(self):
         """What strikes in this shot, and how much of a mark each thing takes."""
@@ -1119,13 +1119,11 @@ class Shot:
         return scene, camera
 
     def lens(self, camera):
-        """A model can be a ring or a harbour, so its shots see as near as they need to. `whole_view` sees to how far."""
+        """Start with the target. Once everything stands, whole_view sees what comes closer."""
+        view = Camera.aimed(**camera)
         if self.places:
-            camera = dict(camera, near=.03, far=max(250.,6*max(m.room.far for m in self.places.values())))
-        elif self.models:
-            away = float(np.linalg.norm(np.subtract(camera["eye"],camera["target"])))
-            camera = dict(camera, near=min(.08,away*.03))
-        return Camera(**camera)
+            view = replace(view, near=camera.get("near",min(.03,view.near)), far=max(250.,6*max(m.room.far for m in self.places.values())))
+        return view
 
 
 def quiet():
@@ -1164,16 +1162,32 @@ def opened(written, duration, sites, known, eyes):
     return shot
 
 
-def whole_view(scene, camera, bends=False):
-    """The camera with room for all of a large scene. Up to its own far, 250 metres for most, it stays as it is.
-    Where a shader `bends` things, they can come nearer than they stand, so its near stays too."""
+def whole_view(scene, camera, bends=False, automatic=True, extend=True):
+    """Fit the planes to the scene. A shader can bring things closer, so never push near out when it bends them."""
+    if not automatic and not extend: return camera
     eye = np.asarray(camera.eye, float)
+    objects = [o for o in scene.objects if getattr(o, "count", 1)]
     boxes = [crate(o.low, o.high) if hasattr(o, "records") else corners(o.mesh) @ o.transform.T+o.position
-             for o in scene.objects if getattr(o, "count", 1)]
+             for o in objects]
     if not boxes:
         return camera
     boxes = np.array(boxes)
     low, high = boxes.min(1), boxes.max(1)
+    gap = np.maximum(low-eye, eye-high)
+    outside = np.linalg.norm(np.maximum(0, gap), axis=1)
+    if automatic:
+        # Inside a room measure to its nearest wall. Between copies the empty part of their common box does not count.
+        distance = np.maximum(outside, -gap.max(1))
+        for i in np.flatnonzero(outside < 2*Camera.near):
+            o = objects[i]
+            if hasattr(o, "records"):
+                centres, radii = (o.balls[:, :3], o.balls[:, 3]) if hasattr(o, "balls") else (o.records[:, 3:12:4], o.reach)
+                distance[i] = max(outside[i], np.abs(np.linalg.norm(centres-eye, axis=1)-radii).min())
+        # Ease back to the target setting over one plane width. A floor a metre down need not change a street view.
+        closest = float(distance.min())
+        near = max(near_plane(closest), closest-Camera.near)
+        if near < camera.near: camera = replace(camera, near=near)
+    if not extend: return camera
     from .flatten import mirror
     water = 0 if (flat := mirror(scene, eye)) is None else abs(eye[2]-flat)       # a mirror image is seen from as far under the water
     reach = np.linalg.norm(boxes-eye, axis=2).max(1)+2*water
@@ -1184,11 +1198,12 @@ def whole_view(scene, camera, bends=False):
     far = float(np.where(sheet, np.minimum(reach, np.maximum(25*height, 2*np.linalg.norm(np.subtract(camera.target, eye)))), reach).max())
     if far <= camera.far:
         return camera
-    if bends:
+    if bends or not automatic:
         return replace(camera, far=1.01*far)
     # Depth far away is only as fine as the near plane allows. High above everything it can start further off.
-    close = float(np.linalg.norm(np.maximum(0, np.maximum(low-eye, eye-high)), axis=1).min())
-    return replace(camera, near=max(camera.near, .5*(min(close, water) if water else close)), far=1.01*far)
+    close = min(float(outside.min()), water or math.inf)
+    high = min(.5*close, close-Camera.near, np.linalg.norm(np.subtract(camera.target,eye))-Camera.near)
+    return replace(camera, near=max(camera.near, high), far=1.01*far)
 
 
 class Several:

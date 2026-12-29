@@ -10,6 +10,7 @@ from scipy.sparse.csgraph import dijkstra
 from scipy.spatial import cKDTree
 
 from . import ways
+from .flatten import motion_ids
 from .focus import point
 from .schema import Problem
 
@@ -152,7 +153,7 @@ def snapshot(scene, names, target, items, subject, path, cache):
         part = getattr(one,"known_as",None)
         nth = next(n for n in range(len(out)+1) if (name,part,n) not in out) if part else i if i >= len(names) else 0
         key = (name,part,nth)
-        out[key] = np.column_stack((b,np.full(len(b),clear))), getattr(one,"ids",None)
+        out[key] = np.column_stack((b,np.full(len(b),clear))), motion_ids(one)
     if isinstance(subject,str):
         if not aim:
             raise Problem(path+".subject", f"Cannot find {subject}. Choose a name or part in the shot")

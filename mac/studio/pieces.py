@@ -9,6 +9,7 @@ from scipy.spatial import ConvexHull, Delaunay, QhullError, Voronoi
 
 from ashen_core import Mesh
 from .crew import each
+from .flatten import motion_ids
 from .once import whole
 from .schema import Problem
 from .swarm import turns
@@ -319,10 +320,11 @@ def matrices(one):
 
 def aligned(o, other):
     """Take motion and colour by copy number. A missing copy keeps its pose at the event."""
-    if getattr(o,"ids",None) is None or np.array_equal(o.ids,getattr(other,"ids",None)):
-        return other
-    if getattr(other,"ids",None) is None: return o
-    _,i,j = np.intersect1d(o.ids,other.ids,assume_unique=True,return_indices=True)
+    here,there = motion_ids(o),motion_ids(other)
+    if here is None: return other
+    if there is None or here.dtype.names != there.dtype.names: return o
+    if np.array_equal(here,there): return other
+    _,i,j = np.intersect1d(here,there,assume_unique=True,return_indices=True)
     live = copy(o)
     live.material,live.records = other.material,o.records.copy()
     live.records[i] = other.records[j]

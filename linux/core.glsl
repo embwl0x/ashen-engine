@@ -149,11 +149,11 @@ float filteredWave(float phase, vec2 gradient, float samples) {
     return sin(phase) * exp(-dot(gradient, gradient) / (24.0 * max(1.0, samples)));
 }
 
-// Three unsigned bytes packed as one exactly representable float: how much light
-// passes, brushing and wall thickness. Negative where the object casts no shadow.
+// Transmission, brushing and millimetres, with a fraction for thin walls. Negative without shadows.
 vec3 coreOptics(float encoded) {
-    uint bits = uint(encoded < 0.0 ? -1.0 - encoded : encoded);
-    return vec3(float(bits & 255u) / 255.0, float((bits >> 8) & 255u) / 255.0, float(bits >> 16) * .001);
+    float value = encoded < 0.0 ? -1.0 - encoded : encoded;
+    uint bits = uint(value);
+    return vec3(float(bits & 255u) / 255.0, float((bits >> 8) & 255u) / 255.0, (float(bits >> 16) + fract(value)) * .001);
 }
 
 struct CoreEmitter {

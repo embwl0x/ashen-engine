@@ -22,7 +22,7 @@ from .crew import flow
 from .once import film as sharing, went
 from . import lean, sound
 from .direct import Script
-from .flatten import material_row
+from .flatten import material_row, motion_ids, same_particles
 from .lens import walk
 from .live import Live, allow, moved, opened
 from .machine import Machine, film
@@ -91,7 +91,14 @@ def cast(poses):
         lists = [{k: one[k] if k in one else next(o[k] for o in lists if k in o) for k in order} for one in lists]
     changed = [list(one.values()) for one in lists]
     for k, crowd in enumerate(zip(*changed)):
-        ids = [getattr(o, "ids", None) for o in crowd]
+        middle = crowd[len(crowd)//2]
+        if hasattr(middle.mesh, "born"):
+            for one, obj in zip(changed, crowd):
+                one[k] = same_particles(middle, obj)
+            continue
+        ids = [motion_ids(o) for o in crowd]
+        if any(i is not None and i.dtype.names for i in ids) and any(i is None or not i.dtype.names for i in ids):
+            raise ValueError("Give born throughout the motion of a swarm")
         if any(i is None for i in ids) or all(np.array_equal(ids[0], i) for i in ids[1:]):
             continue
         every = np.unique(np.concatenate(ids))
@@ -132,6 +139,7 @@ def joined(crowd, ids, every):
             field[moving] = getattr(one, k)[stays]
             setattr(whole, k, field)
         whole.ids, whole.count = every, len(every)
+        if every.dtype.names: whole.ids, whole.born = every["copy"], every["born"]
         whole.low, whole.high = low.copy(), high.copy()
         yield whole
 
