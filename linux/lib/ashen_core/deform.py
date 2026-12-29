@@ -54,7 +54,7 @@ def fitted(scene):
     """Take sculptures in fewer points when they would not fit: all of them as seen from further off."""
     from studio.clay import FINEST
     result, dot = scene, FINEST
-    while sum(map(filled, result.objects)) > 3*LIMIT and any(hasattr(item.mesh, "seen") for item in result.objects) and dot < .1:
+    while sum(map(filled, result.objects)) > 3*LIMIT and any(hasattr(item.mesh, "seen") for item in scene.objects) and dot < .1:
         dot *= 2**.5
         result = copy(scene)
         result.objects = [copy(item) for item in scene.objects]

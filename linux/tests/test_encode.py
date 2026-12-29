@@ -203,7 +203,7 @@ class RealMovies(Fresh):
         for size, x, y in (((70, 72), 29, 0), ((128, 38), 0, 17)):
             w, h = size
             shot = Layer({"kind": "movie", "file": movie, "from": 0},
-                          {"size": size, "fps": FPS*2})
+                          {"size": size, "fps": FPS*2, "codec": "h264"})
             with self.subTest(size=size), patch.object(media, "look", wraps=media.look) as look:
                 try:
                     for i in range(6):
@@ -219,7 +219,7 @@ class RealMovies(Fresh):
         from studio.reel import Layer
         movie = encode.write(self.folder / "clip.mp4", moving(), FPS, WIDTH, HEIGHT)
         shot = Layer({"kind": "movie", "file": movie, "from": 0},
-                      {"size": (WIDTH, HEIGHT), "fps": FPS*2})
+                      {"size": (WIDTH, HEIGHT), "fps": FPS*2, "codec": "h264"})
         buffers = []
         empty = np.empty
 

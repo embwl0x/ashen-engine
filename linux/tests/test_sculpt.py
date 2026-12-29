@@ -271,7 +271,7 @@ class Drawing(Sculpted):
     def test_a_crowd_that_is_refused_takes_no_memory(self):
         from ashen_core.deform import Spread, filled
         from studio.swarm import Swarm
-        one = self.stage().scene.objects[0]
+        one = max(self.stage().scene.objects, key=filled)
         many = Swarm.of(one, np.stack([np.eye(3)]*4000), np.zeros((4000, 3)))
         fill = Spread(SimpleNamespace(objects=[many]), {}, share=True)
         self.assertGreater(fill.room(many, filled(many)), 3*8_000_000)
