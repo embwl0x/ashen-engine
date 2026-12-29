@@ -251,6 +251,8 @@ class Drape:
         self.d, self.s = d, skeleton; much = 1. if "form" in d else .5; hip = d["hip"]*much; hip[:, skeleton.start[skeleton.order[0]]] += 1-much
         if "form" in d:
             hip = spanned(d, hip, skeleton.height); middle = middles(skeleton, hip, d["knots"])
+            much, h = behind(skeleton, d["knots"]), skeleton.start[skeleton.order[0]]
+            for j, (b, *_) in enumerate(skeleton.hips): part = hip[:, b:b+3]*much[:, j:j+1]; hip[:, b:b+3] -= part; hip[:, h] += part.sum(1)
             u = skeleton.untwisted(d["knots"]); legs = [b for b, *_ in skeleton.hips]; far = hip[:, legs]*u; hip[:, legs] -= far; hip = np.c_[hip, far]
         self.worn = dict(d, **(dict(calm=LOOSE) if "form" in d else {}), hip=hip.astype("f4"), shut=shut(d), tall=skeleton.height, **(dict(middle=middle) if "form" in d else {}))      # a stride tugs at the edge that is held half as much as at the leg below it. A gown goes on from the skin above it without a step
         x = d["knots"].astype(float); n = len(x); self.beside = 1.; link = d["links"][d["give"] < 1e-5]; self.runs = {}; a, b = np.r_[link[:, 0], link[:, 1]], np.r_[link[:, 1], link[:, 0]]; self.pair = a, b; v = x[b]-x[a]; self.wide = v; self.many = n
@@ -340,6 +342,13 @@ def spanned(d, hip, tall):
     u = smooth(0, .05, below(d, tall))[:, None]; return hip*(1-u)+wide*u
 
 
+def behind(skeleton, x):
+    """How much of each thigh's hold on a gown goes to the hips. A thigh that swings forward lifts the cloth before it, and half leaves the cloth behind it, which hangs on from the seat.
+    The top of a gown is cloth as well, so it is the same above the edge that is held and below it."""
+    out = [.5*smooth(-.2, 1., (x[:, 1]-a[1])/np.maximum(np.linalg.norm(x[:, :2]-a[:2], axis=1), 1e-9)) for _, _, a, _ in skeleton.hips]
+    return np.stack(out, 1) if out else np.zeros((len(x), 0))
+
+
 def worn(d, R, T):
     """Where the skin under each knot takes it. A gown goes on from that skin, so it bends as the skin does, round the middle of the limb and not straight through it."""
     w = d["hip"]
@@ -379,6 +388,7 @@ def fall(d, h, before, first, poses):
     """The knots for a stretch of motion and the cloth where it leaves off."""
     def placed(R, T):
         x = worn(d, R, T); b = d["bone"]; out = d["bodies"].copy(); out[:, :3] = np.einsum("nij,nj->ni", R[b], out[:, :3])+T[b]; out[:, 4:7] = np.einsum("nij,nj->ni", R[b], out[:, 4:7])+T[b]; to = d["pull"] @ R[h].T+T[h]
+        if "form" in d: out[:, 3::4] += .005*d["tall"]*smooth(.05, .15, (d["knots"][d["held"], 2].mean()-d["bodies"][:, 2::4])/d["tall"])      # between two knots the cloth runs straight, and the leg is round
         if "form" in d: u = smooth(0, OVER, below(d, d["tall"]))[:, None]; to = to*u+(x+(d["pull"]-d["knots"]) @ R[h].T)*(1-u)      # near its edge it is drawn to the skin, which goes with the legs, and further down to the way it hangs
         return np.concatenate((x, to)).astype("f4"), out.astype("f4")
     n = len(d["knots"]); frames = np.empty((len(poses), n, 3), "f4"); c = None

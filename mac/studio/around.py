@@ -2361,7 +2361,11 @@ class Around(Skeleton):
         if "bind" not in made and (hung := drape.of(self, p, o["n"], o["f"], piece, self.bind, o["colour"])): cloth, self.bind = hung
         self.drape = drape.Drape(cloth, self) if cloth else None; self.some = outer(p, self.bind, self.start[-1]+(self.drape.many if cloth else 0)); self.loose = bool(self.bind["loose"].max(initial=0) > 0)
         if cloth and "form" in cloth: self.rest.worn.cut = self.start[-1]      # first knot of a gown
-        self.flesh = split(self.bind, self.untwisted(p)*(self.bind["loose"] <= 0)[:, None], [b for b, *_ in self.hips], self.start[-1]+(self.drape.many if cloth else 0))
+        flesh = self.bind
+        if cloth and "form" in cloth:                                  # the top of a gown goes on into its skirt, so behind her both hang from the hips
+            much = drape.behind(self, p)*(smooth(drape.TUCKED, 0, (cloth["knots"][cloth["held"], 2].min()-p[:, 2])/height)*(self.bind["loose"] <= 0))[:, None]
+            for j, (b, *_) in enumerate(self.hips): flesh = split(flesh, much[:, j:j+1], [b], self.start[self.order[0]])
+        self.flesh = split(flesh, self.untwisted(p)*(self.bind["loose"] <= 0)[:, None], [b for b, *_ in self.hips], self.start[-1]+(self.drape.many if cloth else 0))
         self.lean = None; self.palms = self.facing(p[:o["skin"]], o["piece"]); self.stance = {"turns": self.at_ease(), "straight": True}; size = np.ptp(p[:o["skin"]], axis=0); self.pictures = []
         self.risen = {l.name: np.array([-.35*(np.sign(l.joints[1][0]-l.joints[0][0]) or 1), 0, 1.]) for l in self.limbs if "arm" in l.name}
         self.rest.join = made["join"] if "join" in made else self.joined(p, o["n"], piece, o["colour"], made["bare"]) if self.whole else None
