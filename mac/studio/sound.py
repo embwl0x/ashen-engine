@@ -93,8 +93,14 @@ def heard(data, drops, seconds, contacts, flights={}, shot=None):
         now = min(t,data["duration"])
         camera = frame = None
         if getattr(shot,"joined",False):
-            scene,camera = shot.frame(now,still=True)
-            frame = getattr(scene,"origins",{}).get(name)
+            if hasattr(shot,"view_at"):
+                frames = shot.sample(now)
+                frame = frames.origin(name)
+                view = shot.view_at(frames.posed,now,frames=frames)
+                camera = Camera(**{k:view[k] for k in ("eye","target","fov","roll") if k in view})
+            else:
+                scene,camera = shot.frame(now,still=True)
+                frame = getattr(scene,"origins",{}).get(name)
         if frame is not None:
             spots = frame.point(point)
         else:

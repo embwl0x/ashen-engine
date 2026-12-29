@@ -419,16 +419,20 @@ def stated(shot, owner, path, spec):
     return [Batch(owner,getattr(o,"part",None),o.transform,np.asarray(o.position,float),stuff(o.material),[loose(row["stuff"])],rows)]
 
 
-def behind(shot, start, end):
+def behind(shot, start, end, check=False):
     """What gets to the place of a blow out of the thing it hits or from its far side, as a swing that turns the wrong way:
     the second, who, on what, which way is out of the surface, and whether it turned."""
     told = shot.told() if hasattr(shot,"drops") else shot.contacts().told()
     out, last = [], {}
-    for owner,path,spec in sorted((b for b in told.blows if start<=b[2]["at"]<end),key=lambda b: b[2]["at"])[:48]:
+    blows = sorted((b for b in told.blows if start<=b[2]["at"]<end or check and b[2]["at"]==end),key=lambda b:b[2]["at"])
+    for i,(owner,path,spec) in enumerate(blows if check else blows[:48]):
         at = spec["at"]
         before, last[owner] = last.get(owner,-1), at
-        if at-before<.1: continue                                                  # what goes right through comes out on the far side
+        # Limit the search for a backwards swing, never the check that each blow reaches.
+        skip = i>=48 or at-before<.1 or at==end
+        if skip and not check: continue
         [one] = stated(shot,owner,path,spec)
+        if skip: continue
         hit, face = one.blows["hit"][0], one.blows["face"][0]
         there, near = then(shot,at), max(.03,1.5*float(one.blows["wide"][0]))
         met = []

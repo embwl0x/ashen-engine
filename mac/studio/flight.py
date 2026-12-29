@@ -17,7 +17,7 @@ from .schema import Problem
 
 def through(shot, name, view, check=None):
     from ashen_core import Scene
-    from .scene import pose, dynamics
+    from .scene import pose, dynamics, lamps
     data = shot.data
     key = "camera" if name == "camera" else "views."+name
     path = "$."+key+".fly"
@@ -30,15 +30,17 @@ def through(shot, name, view, check=None):
 
     def sample(t):
         p, scene = pose(data, t, weather=True), Scene()                # in the town that is filmed, not in one of another hour
+        if shot.joined: scene.lamps = lamps(p)
         if check:
-            scene.still, scene.check = True, check
+            scene.still, scene.check = True, type(check)(t)
         dynamics.apply_drops(shot.drops, p, t)
-        shot.stand(scene, p, t, p.get("state", p["light"]).get("wind", [0.,0.]))
-        return scene, shot.meshes, (p["camera"] if name == "camera" else p["views"][name])["target"]
+        camera = shot.view_at(p,t,raw=True,view=name,local=True)
+        shot.stand(scene, p, t, p.get("state", p["light"]).get("wind", [0.,0.]),camera=camera)
+        return scene, shot.meshes, camera["target"]
 
     keys = {t for k, v in tracks.items() if k.startswith(("objects.", "groups.", key+".")) for t, _ in v if lo < t < hi}
     still = shot.static and key+".target" not in tracks
-    return plan(sample, lo, hi, path, shot, shot.actions, view.get("fov",45), items=data["objects"], still=still, keys=keys, eye=view["eye"], **view["fly"])
+    return plan(sample, lo, hi, path, shot, shot.actions, view.get("fov",45), items=data["objects"], still=still, keys=keys, eye=view["eye"], on=view.get("on"), **view["fly"])
 
 
 def length(v):
@@ -405,7 +407,7 @@ def debris(shot,actions,frames,times,eyes,aims,fov):
 
 
 def plan(sample, lo, hi, path, shot, actions, fov, eye, to, subject=None, via=(), at=None, clearance=None, bank=1,
-         items=None, still=False, keys=()):
+         items=None, still=False, keys=(), on=None):
     start = perf_counter()
     points = np.array([eye,*via,to],float)
     step = length(np.diff(points,axis=0))
@@ -414,6 +416,12 @@ def plan(sample, lo, hi, path, shot, actions, fov, eye, to, subject=None, via=()
     dates = np.r_[lo,at,hi] if at is not None else lo+(hi-lo)*np.r_[0,step.cumsum()]/step.sum()
     if len(dates) != len(points) or np.any(np.diff(dates)<=0):
         raise Problem(path+".at", f"Give one increasing second per place in via, between {lo:g} and {hi:g}")
+    if on:
+        # Each mark belongs to its carrier at the instant the eye goes through it.
+        points = np.array([shot.sample(t).find(on).point(p)[0] for t,p in zip(dates,points)])
+        step = length(np.diff(points,axis=0))
+        at = dates[1:-1]
+        if np.any(step < 1e-5): raise Problem(path,"Give each leg two different places in the world")
     if not 0<=bank<=2 or clearance is not None and not .05<=clearance<=100:
         raise Problem(path, "Choose bank from 0 to 2 and clearance from .05 to 100 metres")
     speed = step/np.diff(dates)

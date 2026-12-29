@@ -105,7 +105,8 @@ class CrowdMesh(Later):
 
 
 class Stage:
-    check = None
+    check = sample = None
+    placed = False
 
     def __init__(self, t, duration):
         self.t = t
@@ -160,6 +161,10 @@ class Stage:
         `near` follows nearby things unless set in metres. `roll` leans the camera in degrees, to the right above zero, as in a right turn."""
         self.flight,self.view_on = None,on if on is not None else self.inside
         if focus is False: focus = None
+        # An instance can still be in its parent's axes, or become a swarm.
+        if (self.links or self.view_on is not None) and not self.placed and not isinstance(focus,(int,float,str,type(None))):
+            one = next(iter(focus.values()),None) if isinstance(focus,dict) else focus
+            focus = next((k for k,o in zip(self.meshes,self.scene.objects) if o is one),focus)
         self.sharp = focus if isinstance(focus, str) else None
         self.scene.focus_m, self.scene.aperture_mm = None if self.sharp else focus, 0
         if focus is None or self.sharp:
@@ -189,7 +194,7 @@ class Stage:
         The camera dodges arriving parts and fragments. Use focus="auto" for the target or a name for a single part.
         If a place is blocked, copy the suggested coordinates. Inspect gives min_clearance_m for the flight."""
         self.camera(eye, fov=fov)
-        self.flight = dict(eye=eye, to=to, subject=subject, via=via, at=at, clearance=clearance, bank=bank), focus
+        self.flight = dict(eye=eye, to=to, subject=subject, via=via, at=at, clearance=clearance, bank=bank, on=self.view_on), focus
 
     def focused(self):
         """Set the lens on a name, once everything stands."""
@@ -282,25 +287,38 @@ class Stage:
             one.transform = turn
             one.bulb = len(lamps)-1
 
+    def _frames(self):
+        objects = dict(zip(self.meshes,self.scene.objects))
+        objects.update({k:objects[v] for k,v in self.parts.items()})
+        return joins.Frames(objects,self.links,self.roots)
+
+    def _eye(self,pos,on=None):
+        on = on if on is not None else self.inside
+        if self.sample and (on or self.view_on):
+            frames = self.sample(self.t)
+            view = vars(self.view).copy()
+            if self.view_on: frames.find(self.view_on).camera(view)
+            return frames.find(on).eye(view["eye"],pos) if on else np.subtract(view["eye"],pos)
+        return np.subtract(self.view.eye,pos)
+
     def _join(self,bodies):
         if not (self.links or self.lit or self.view_on is not None or hasattr(self.scene,"sources")): return
         self.hang()
-        objects = dict(zip(self.meshes,self.scene.objects))
-        objects.update({k:objects[v] for k,v in self.parts.items()})
-        frames = joins.Frames(objects,self.links,self.roots)
+        frames = self._frames()
         if bodies:
             # Cloth reads the actor's placement, never the camera or the props it carries.
-            for key,one in objects.items():
-                if one.mesh.__dict__.get("person"): frames.parent(key).first(one)
+            moves = [(frames.parent(key),one) for key,one in frames.objects.items() if one.mesh.__dict__.get("person")]
+            for frame,one in moves: frame.first(one)
             return
         view = vars(self.view).copy()
         if self.view_on is not None: view["on"] = self.view_on
         frames.apply(self.scene,list(self.meshes),view,self.lit)
         self.view = Camera(**view)
+        self.placed = True
         for key,(kind,metres,road) in self.riders.items():
             from .traffic import wheel
             first = len(self.scene.objects)
-            wheel(self.scene,list(self.meshes).index(key),kind,metres,road,self.view.eye,self.view.fov)
+            wheel(self.scene,list(self.meshes).index(key),kind,metres,road,self.view.eye,self.view.fov,rider=key)
             for j,part in enumerate(self.scene.objects[first:]): self.meshes[f"{key}.part{j}"] = part.mesh
 
     def _parts(self,name,out,on,turn,pos):
@@ -653,16 +671,22 @@ class Stage:
         lens = seat in self.faces
         if self.check:
             self.check.person(name or self.unnamed(), settings, seed)
+        wind,lag = getattr(self.scene,"wind",(0,0)),0.
+        if self.sample and (on or self.inside) and not getattr(self.scene,"still",False):
+            from .movement import ride
+            carry = self.airs(name or self.unnamed(),wind,True)
+            wind,lag = ride(self.t,wind,carry,rotate(z=heading),"do" in settings or "rig" in settings)
         if "do" in settings or "rig" in settings:
             from .act import acted
             from .lens import hold
             key,held = ("actor",seat),getattr(self,"lenses",{})
             # An animal's coat is as fine as the lens sees it. Named before the camera, it waits to be built again.
             if "rig" in settings:
-                lens = np.subtract(self.view.eye,pos),getattr(self,"pixels",1080),self.view.fov
-                if self.view is self.opening and key not in held: self.unaimed.append((key,pos))
+                if on or self.inside or self.view_on: self.aimed = self.aimed or self.view
+                lens = self._eye(pos,on),getattr(self,"pixels",1080),self.view.fov
+                if self.view is self.opening and key not in held and not (on or self.inside): self.unaimed.append((key,pos))
                 else: lens = hold(held,key,lens[0],lens[2],lens[1])
-            mesh = acted(self.past(name or self.unnamed()),self.t,settings,seed,color,pos,heading,dict(zip(self.meshes,self.scene.objects)),lens,getattr(self.scene,"wind",(0,0)),self.check)
+            mesh = acted(self.past(name or self.unnamed()),self.t,settings,seed,color,pos,heading,dict(zip(self.meshes,self.scene.objects)),lens,wind,self.check)
             one = self.add(mesh,name=name,shadow=shadow,tag=tag,on=on)
             self.roots[next(reversed(self.meshes))] = joins.Frame(rotate(z=heading),pos)
             if "rig" not in settings: one.face_key = seat
@@ -687,8 +711,7 @@ class Stage:
         key = name or self.unnamed()
         if self.recording:
             self.data["objects"][key] = dict(shape="person", position=pos, rotation=(0,0,heading), person=tall(settings,seed))
-        wind = getattr(self.scene,"wind",(0,0))
-        model = later(self.past(key),(partial(built,ground=ground,position=pos,rotation=rotate(z=heading),wind=wind,lens=lens),None,self.t,seed,color,settings,holds,wind))
+        model = later(self.past(key),(partial(built,ground=ground,position=pos,rotation=rotate(z=heading),wind=wind,lens=lens,turn_lag=lag),None,self.t,seed,color,settings,holds,wind))
         one = self.add(model, "#ffffff", pos, rot=(0,0,heading), name=name, shadow=shadow, tag=tag,on=on)
         one.face_key = seat
         one.known,one.follows_body = rig,True
@@ -698,10 +721,13 @@ class Stage:
         """The wind in the frame of something that is turned."""
         wind = getattr(self.scene,"wind",(0,0)); return (rotate(z=heading).T @ [*wind,0.])/np.mean(scale) if any(wind) else None
 
-    def _air(self, key, heading, scale):
+    def _air(self, key, heading, scale, on=None):
         """The wind as a figure feels it, and what tells it for any time, as in `Shot.air`."""
         wind = self.breeze(heading, scale)
         if self.sought == key: raise Felt(wind)
+        if self.sample and (on or self.inside):
+            carry = self.airs(key,wind,True)
+            return carry.wind(self.t),carry
         return (None, None) if self.sought else (wind, self.airs(key, wind) if self.airs and wind is not None else None)
 
     def bring(self, figure, pos=(0,0,0), do=(), *, pose=None, life=1, lit=False, heading=0, scale=1,
@@ -719,7 +745,7 @@ class Stage:
             key = name or self.unnamed()
             self.data["objects"][key] = dict(shape="figure", position=pos, rotation=(0,0,heading), scale=scale, do=do, pose=pose, **({"face": face} if face else {}))
             self.figures[key] = figure
-        wind, carry = self._air(name or self.unnamed(), heading, scale); mesh = figure.mesh(pose, self.t, life, lit, do, coarse, wind=wind, carry=carry, **({"face": face} if face else {}))
+        wind, carry = self._air(name or self.unnamed(), heading, scale, on); mesh = figure.mesh(pose, self.t, life, lit, do, coarse, wind=wind, carry=carry, **({"face": face} if face else {}))
         instance = self.add(mesh, "#ffffff", pos, scale, (0,0,heading), name=name, shadow=shadow, tag=tag, on=on)
         instance.joint_axes = {k:instance.transform@v for k,v in getattr(mesh.joints,"frames",{}).items()}
         instance.joints = {k: instance.transform @ p+instance.position for k,p in mesh.joints.items()}; key = next(reversed(self.meshes)); instance.body = dict(kind="figure", key=key, name=key, made=figure, other=False)
@@ -753,7 +779,11 @@ class Stage:
         from .sculpture import build, load
         if self.check: self.check.moves(do)
         made = load(sculpture) if isinstance(sculpture, str) else build(sculpture if "parts" in sculpture else {"parts": sculpture})
-        parts, places = made.at(self.t, do, pose, life, wind=self.breeze(heading, scale), face=face, shapes=shapes); name = name or self.fresh(sculpture, parts); out = {part: self.add(mesh, color, pos, scale, (0,0,heading), name=f"{name}.{part}", shadow=shadow, tag=tag.get(part, 0) if isinstance(tag, dict) else tag, **look) for part, mesh in parts.items()}
+        wind,carry = self.breeze(heading,scale),None
+        if self.sample and (on or self.inside):
+            name = name or self.fresh(sculpture,made.meshes)
+            wind,carry = self._air(name,heading,scale,on)
+        parts, places = made.at(self.t, do, pose, life, wind=wind, carry=carry, face=face, shapes=shapes); name = name or self.fresh(sculpture, parts); out = {part: self.add(mesh, color, pos, scale, (0,0,heading), name=f"{name}.{part}", shadow=shadow, tag=tag.get(part, 0) if isinstance(tag, dict) else tag, **look) for part, mesh in parts.items()}
         if made.bones is not None:
             for one in out.values(): one.body = dict(kind="sculpture", key=f"{name}.{next(iter(parts))}", name=name, made=made, other=bool(shapes or look or color != "#ffffff"))
         if wear is not None:
@@ -907,8 +937,9 @@ class Stage:
         from .urban import tower
         pixels = getattr(self.scene,"pixels",1080)
         self.aimed = self.aimed or self.view
-        eye = rotate(*look.get("rot",())).T@np.subtract(self.view.eye,pos)
-        lens = view(getattr(self,"lenses",{}),self._seat(look.get("name")),eye/look.get("scale",1),self.view.fov,pixels)
+        eye = rotate(*look.get("rot",())).T@self._eye(pos,look.get("on"))/look.get("scale",1)
+        if look.get("pivot") is not None: eye += look["pivot"]
+        lens = view(getattr(self,"lenses",{}),self._seat(look.get("name")),eye,self.view.fov,pixels)
         hour = int(self.scene.world["hour"]) if hasattr(self.scene,"world") else None
         mesh = tower(height,width,depth,style,color,seed,self._wares(),sign,stack,lens,hour)
         host = self.add(mesh,pos=pos,**look)
@@ -1016,7 +1047,7 @@ class Stage:
         if isinstance(town,dict) and "ground" in town: town = {k:v for k,v in town.items() if k!="ground"}
         pixels = getattr(self.scene,"pixels",1080)
         seat = self._seat(name)
-        lens = view(getattr(self,"lenses",{}),seat,np.subtract(self.view.eye,pos),self.view.fov,pixels)
+        lens = view(getattr(self,"lenses",{}),seat,self._eye(pos),self.view.fov,pixels)
         self.aimed = self.aimed or self.view
         change = {k:v for k,v in dict(bustle=bustle,people=people,wet=wet,snow=snow).items() if v is not None}
         if isinstance(town,dict) and "years" in town: change["years"] = town["years"]
@@ -1198,12 +1229,14 @@ class Script:
         """Run the shot on this stage. Only when a hand has changed something or somebody looks at it from the bench do its
         calls go through a door."""
         stage.airs = self.air
+        if not stage.sought and not bodies: stage.sample = self.sample
         stage.ahead = partial(self.together, stage, t, stage.view, self.data.get("hand"))
         hand, look, told = self.data.get("hand"), self.data.get("look"), getattr(stage.meshes, "told", None)
         door = self.door(stage, t, hand, told, look) if hand or look or told is not None else None
         with recording(stage.check.records if stage.check else None):
             self.build(door or stage, t)
         stage.ahead = None                                             # nothing more comes
+        if stage.sought: return
         if stage.waiting: stage.hang()
         stage._join(bodies)
         if not door: return
@@ -1228,9 +1261,30 @@ class Script:
         with suppress(Exception), redirect_stdout(sys.stderr): self.build(self.door(other, t, hand, None, look) if hand or look else other, t)
         with suppress(Exception): finish([host for _, host in other.bare if type(host) is not Waiting], {})          # what is wrong is said where it is written
 
-    def air(self, key, now):
+    @lru_cache(maxsize=3)
+    def sample(self,t):
+        """Read a Python shot up to, but not including, the move into world space."""
+        stage = Stage(t,self.data["duration"])
+        stage.sought,stage.scene.still,stage.past = True,True,lambda name:None
+        stage.lenses = {**self.sites.get("lenses",{}),"still":True}
+        with redirect_stdout(sys.stderr): self.play(stage,t)
+        frames = stage._frames()
+        frames.wind = getattr(stage.scene,"wind",(0,0))
+        return frames
+
+    def air(self, key, now, riding=False):
         """What tells the wind a figure of the shot feels at any time. The shot is played as far as the figure for each. One that
         comes later or leaves sooner feels what it did when it was first or last there, or `now` if it is there too briefly to be found."""
+        if riding:
+            if (key,True) not in self.airs:
+                def carry(t):
+                    frames = self.sample(min(t,self.data["duration"]))
+                    origin = frames.origin(key) if key in frames.objects or key in frames.roots else joins.WORLD
+                    return origin.R[0],origin.T[0]
+                carry.moves = True
+                carry.wind = lambda t: np.linalg.solve(carry(t)[0],np.r_[self.sample(min(t,self.data["duration"])).wind,0.])
+                self.airs[key,True] = carry
+            return self.airs[key,True]
         if key not in self.airs:
             end = self.data["duration"]
 
@@ -1352,7 +1406,7 @@ class Script:
         stage = Stage(time, self.data["duration"])
         from .lens import detail
         stage.faces = detail(self,time,still or raw)
-        stage.check = check
+        stage.check = type(check)(time) if check else None
         stage.scene.aspect = getattr(self,"picture_aspect",16/9)
         late = aim is None and "late" in self.sites
         stage.scene.still = still or late
@@ -1431,7 +1485,7 @@ class Script:
                     reserve(stage.scene)
                 if not still and (stage.covers or any(getattr(o.material,"made",None) is not None for o in stage.scene.objects)):
                     from .grow import cover
-                    cover(stage.scene,stage.meshes,stage.covers,self.sites,stage.view.eye,stage.view.fov,getattr(self,"piece_detail",None))
+                    cover(stage.scene,stage.meshes,stage.covers,self.sites,stage.view.eye,stage.view.fov,getattr(self,"piece_detail",None),sample=self.sample if stage.links else None)
                 if stage.scene.actions or stage.falls or stage.blows:
                     for o,name in zip(stage.scene.objects,stage.meshes):
                         o.owner = name
@@ -1441,7 +1495,7 @@ class Script:
                     from .flight import plan
                     _, lo, hi = self.interval(time)
                     request, focus = stage.flight
-                    if check and request["at"] is not None: check.times.update(request["at"])
+                    if check and request["at"] is not None: stage.check.times.update(request["at"])
                     if lo not in self.flights:
                         def sample(t):
                             other = Stage(t, self.data["duration"])
@@ -1460,9 +1514,12 @@ class Script:
                 if check:
                     finish(stage.scene.objects, stage.meshes)
                     self.meshes = stage.meshes
+                    # Discard the counts of any earlier reading of this same moment.
+                    check.__dict__.update(vars(stage.check))
                     check.actions(stage.scene.actions, stage.told(), stage.covers, list(stage.meshes))
                     stage.focused()
-                    return stage.scene, whole_view(stage.scene, stage.view, b"MOVE" in self.text) if stage.view.far == Camera.far else stage.view
+                    return stage.scene, whole_view(stage.scene, stage.view, b"MOVE" in self.text,
+                                                   automatic=stage.near is None, extend=stage.view.far == Camera.far)
                 if still: return stage.scene,stage.view
                 if stage.scene.actions or stage.falls or stage.blows:
                     from . import marks

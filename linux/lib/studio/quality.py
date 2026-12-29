@@ -15,6 +15,7 @@ from .schema import Problem, check_paths, choice, number
 _spec = importlib.util.spec_from_file_location("studio.metal_quality", Path(__file__).resolve().parents[3] / "mac/studio/quality.py")
 _metal = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_metal)
+estimate = _metal.estimate
 
 FILM = dict(subframes=4, shutter=180, bloom=.085, detail=.16)
 PRESETS = {"standard": dict(lighting="raster"), "film": dict(lighting="raster", **FILM), "high": dict(lighting="gi", gi_samples=4, **FILM)}

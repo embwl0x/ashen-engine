@@ -13,23 +13,32 @@ from .view import Camera
 
 
 def sample(shot,t):
-    if hasattr(shot,"build") or getattr(shot,"joined",False):
+    if hasattr(shot,"build"):
         scene,camera = shot.frame(t,still=True)
         drivers = [(car.records[:,3:12:4],path) for car,path in getattr(scene,"drivers",())]
         # Keep no picture meshes between samples.
         return SimpleNamespace(**{k:vars(scene)[k] for k in ("towns","crowds","world","_nature") if k in vars(scene)}),camera,drivers
     # Pose only the sources. Even a bare look at a frame can dress a cast or recut every house.
     p = pose(shot.data,t,weather=True)
-    v = shot.view_at(p,t)
+    frames = None
+    if shot.joined:
+        from .dynamics import apply_drops
+        apply_drops(shot.drops,p,t)
+        frames = shot.frames(p,t)
+    v = shot.view_at(p,t,frames=frames)
     camera = Camera(**{k:v[k] for k in ("eye","target","roll","fov") if k in v})
     scene = SimpleNamespace(world=p.get("state",{}),towns={},crowds={})
     drivers = []
     falls = [k for k,m in shot.meshes.items() if getattr(m,"falls",None)]
     for key in (*shot.cities,*shot.cars,*shot.crowds,*falls):
         item = p["objects"][key]
-        r,d = ways.frames(shot.data,key,p)
-        at = r@np.asarray(item.get("position",[0,0,0]))+d
-        turn = r@rotate(*item.get("rotation",()))*np.asarray(item.get("scale",1))
+        if frames:
+            origin = frames.origin(key)
+            at,turn = origin.T,origin.R
+        else:
+            r,d = ways.frames(shot.data,key,p)
+            at = r@np.asarray(item.get("position",[0,0,0]))+d
+            turn = r@rotate(*item.get("rotation",()))*np.asarray(item.get("scale",1))
         if key in shot.cities:
             opts = shot.cities[key][1]
             mesh = city(**dict(opts,town=item.get("town"),state=p.get("state"),bare=True))
@@ -45,7 +54,12 @@ def sample(shot,t):
         else:
             nature.add_falls(scene,t,shot.meshes[key].falls,turn,at)
     if "water" in p: nature.add_water(scene,t,p["water"])
-    for volume in p.get("volumes",{}).values(): nature.add_volume(scene,t,volume)
+    for volume in p.get("volumes",{}).values():
+        if "on" in volume:
+            frame = frames.find(volume["on"])
+            for row in zip(frame.R,frame.T):
+                nature.add_volume(scene,t,{k:v for k,v in volume.items() if k!="on"},frame=row)
+        else: nature.add_volume(scene,t,volume)
     return scene,camera,drivers
 
 

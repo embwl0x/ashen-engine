@@ -822,7 +822,7 @@ def preflight(shot, aspect):
     found = said(shot, parts, looks, None, called, True)
     found.extend(warnings(looks))
     if any(s["blows"] for s in looks):
-        found.extend(backward(shot, 0, end, called))
+        found.extend(backward(shot, 0, end, called, check=True))
     out = dict(checked=[round(s["at"], 8) for s in looks], estimate=estimate(shot, looks))
     if found: out["found"] = sorted(found, key=lambda f: f["at"])
     return out
@@ -953,11 +953,13 @@ def turning(key, out, within, see):
     return (out+within)/2
 
 
-def backward(shot, start, end, called={}):
+def backward(shot, start, end, called={}, check=False):
     """The sentences for what strikes from the wrong side, one for each thing that does."""
     found, met = [], []
-    with suppress(Exception):                         # a blow that cannot be stops the shot, and that is said elsewhere
-        met = behind(shot, start, end)
+    if check:
+        met = behind(shot, start, end, check=True)
+    else:
+        with suppress(Exception): met = behind(shot, start, end)
     for name in dict.fromkeys(who for _, who, *_ in met):
         mine = [m for m in met if m[1] == name]
         at, _, _, face, turns = mine[0]

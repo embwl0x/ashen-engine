@@ -437,6 +437,15 @@ def carrier(shot, name):
     """What tells where the scene has a thing, or the first of its copies, at any time: its turn and size as a matrix, and its place."""
     data = shot.data; groups = [k for k in data.get("layout", {}).get(name, ()) if isinstance(k, str)]
 
+    if shot.joined:
+        tracks = shot.near(name)
+        def at(t):
+            frame = shot.sample(min(max(t,0.),data["duration"]),tracks).origin(name)
+            return frame.R[0],frame.T[0]
+        at.moves = bool(any(k.startswith(("objects.","groups.","lamps.")) for k in tracks) or name in shot.drops or "on" in data["objects"][name] or
+                        any("on" in data["groups"][k] for k in groups))
+        return at
+
     def at(t):
         t = min(max(t, 0.), data["duration"]); item = standing(data, "objects", name, t); R, T = frames(data, name, {"groups": {k: standing(data, "groups", k, t) for k in groups}})
         if name in shot.drops: item["position"] = shot.drops[name].state(t)[0]
@@ -444,7 +453,7 @@ def carrier(shot, name):
     at.moves = name in shot.drops or any(f"{kind}.{key}.{field}" in data.get("tracks", {}) for kind, key in (("objects", name), *(("groups", k) for k in groups)) for field in PLACED); return at
 
 
-def whereabouts(shot, name, t):
+def whereabouts(shot, name, t, graph=None):
     """Where a thing of the scene is at a moment, for a camera or another thing that goes with it."""
     data, asking = shot.data, shot.asking
     if name in asking:
@@ -457,8 +466,12 @@ def whereabouts(shot, name, t):
         item = posed(kind, name)
         if name in shot.drops:
             item["position"] = shot.drops[name].state(t)[0]
-        if getattr(shot,"joined",False) and item.get("shape")!="crowd":
-            frame = shot.sample(t,shot.near(name)).single(name,"")
+        if getattr(shot,"joined",False):
+            frame = (graph or shot.sample(t,shot.near(name))).single(name,"")
+            if item.get("shape")=="crowd":
+                crowd = shot.crowds[name]
+                start,_,_ = crowd.places(t,frame.R,frame.T,lambda k:shot.where(k,t))
+                return start[:,crowd.present].mean(1)
             if kind=="groups" or item["shape"]=="person": return frame.T
             return frame.point(went(shot,name,item,t,rotate(*item.get("rotation",())),posed))
         at = np.asarray(item.get("position", (0, 0, 0)), float)

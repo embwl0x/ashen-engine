@@ -119,7 +119,7 @@ def measured(past,t,physique,goal,color,skin="#b0866c",ground=None,*_,still=Fals
     return mesh
 
 
-def built(past,time,seed,color,opts,holds,*_,still=False,wind,ground,position,rotation,scale=1,lens=True):
+def built(past,time,seed,color,opts,holds,*_,still=False,wind,ground,position,rotation,scale=1,lens=True,turn_lag=0.):
     get = opts.get
     hips = get("hips",1)
     load,coat,locks = get("load_kg",0),get("coat",0),get("locks",0)
@@ -191,7 +191,7 @@ def built(past,time,seed,color,opts,holds,*_,still=False,wind,ground,position,ro
     gaze = get("gaze",(.045*sin(time*2+seed),.018*cos(time*3)))
     feel.update(right=24*gaze[0],up=24*gaze[1])
     speech = {k:opts[k] for k in ("speech","mouth") if k in opts}
-    air,lag = movement.flow(time,wind,rotation@facing,route,path if route else None,stride*unit/period*path.activity,hips)
+    air,lag = movement.flow(time,wind,rotation@facing,route,path if route else None,stride*unit/period*path.activity,hips,turn_lag)
     mesh,eyes = dress(p,time,dict(seed=seed,feel=feel,**speech),past,air=facing[:2,:2]@(air+[lag*6,0]))
     def basis(bone): return p.frames[list(p.joints).index(bone)]
     frames = dict(zip(p.joints,p.frames),chest=basis("spine_03"))
