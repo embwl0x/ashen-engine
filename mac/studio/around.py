@@ -22,7 +22,7 @@ from scipy.sparse.linalg import cg
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
-from . import collar, drape, eyes, hairdo, kit, knobs, lugs, muscles, skull, spectacles, stance, strips, visage
+from . import collar, drape, eyes, hairdo, kit, knobs, lugs, muscles, skull, spectacles, stance, strips, torso, visage
 from .bones import Bent, Binding, Limb, Skeleton, outer, told
 from .crew import each, hands, once
 from .match import View, seat
@@ -976,6 +976,7 @@ class Solid:
         return grid, gaussian_filter(F.reshape(grid.n), soft)
 
     hands, face, near, feet, fork = (), None, None, None, None
+    bust = None                                      # how far breasts stand out from the ribs
     sleeves, trunk, bare = (), None, False
     sheet = legs = kit = trail = collar = baked = shirt = bared = None; clear = seated = gown = False
 
@@ -1037,7 +1038,7 @@ class Solid:
         """How far a point lies outside the side of the trunk: round from the chest to the back, with nothing of the arm."""
         mid, walls = self.trunk; out = np.full(len(p), -9., "f4")
         for side, z, X, lo, hi, pit in walls:
-            v = (p[:, 0]-mid)*side; X, lo, hi = (np.interp(p[:, 2], z, k) for k in (X, lo, hi)); b = np.maximum((hi-lo)/2, 2)*1.03; u = smooth(pit-7, pit+2, p[:, 2]); r = (.62+.3*u)*b; x = np.maximum(v-(X-r), 0)/r; y = np.abs(p[:, 1]-(lo+hi)/2)/b; g = 2.8-.6*u; e = ((x**g+y**g)**(1/g)-1)*r; m = (v > X-r) & (p[:, 2] > pit-9); out = np.where(m, np.maximum(out, e-1.5*(1-smooth(pit-9, pit-6, p[:, 2]))), out)
+            v = (p[:, 0]-mid)*side; X, lo, hi = (np.interp(p[:, 2], z, k) for k in (X, lo, hi)); b = np.maximum((hi-lo)/2, 2)*1.03; u = smooth(pit-7, pit+2, p[:, 2]); r = (.62+.3*u)*b; x = np.maximum(v-(X-r), 0)/r; y = np.abs(p[:, 1]-(lo+hi)/2)/b; g = 2.8-.6*u; e = ((x**g+y**g)**(1/g)-1)*r; m = (v > X-r) & (p[:, 2] > pit-9); out = np.where(m, np.maximum(out, e-1.5*(1-smooth(pit-9, pit-6, p[:, 2]))-(0 if self.bust is None else 1.6*self.bust(p))), out)      # and a breast stands out from it
         return out
 
     def told(self, p, all_=True):
@@ -1932,6 +1933,7 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
     if found["face"] is not None and len(found["face"]): field.collar = collar.found(pictures, views, found["face"], tell)
     if shape is not None: visage.undercut(field, shape, found["marks"], pictures, views, found["face"], tell)
     marks = found["joints"] or {}; marks = {**{JOINTS[k]: v for k, v in marks.items() if k in JOINTS}, **jointed(pictures, views)}; limbs = limbed(marks, field, found["face"]); field.split(limbs)
+    torso.shaped(field, limbs, tell)
     if 1 in field.between: field.curtain(limbs, pictures, views)
     if field.gown: field.stands([l for l in limbs if "leg" in l.name])
     hem = field.sheet[0][np.flatnonzero((field.sheet[5] > 0).any(1)).min()] if field.sheet is not None else None; legs = stance.found(limbs, pictures, views, np.mean([l.joints[0 if hem is not None else 1][2] for l in limbs if "leg" in l.name])+(-6 if hem is not None else 6), hem, tell) if not field.gown and (found["joints"] and 1 not in field.between or field.sheet is not None) else None
