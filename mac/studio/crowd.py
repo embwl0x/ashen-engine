@@ -552,7 +552,7 @@ class Crowd:
         look,tilt = np.zeros((2,len(start)))
         if self.look:
             # A passing face holds attention while it is ahead and within conversational distance.
-            focus = [pick[0] for pick,poses,*_ in self.batches if hasattr(poses[0],"awake")]
+            focus = [i for pick,poses,*_ in self.batches if hasattr(poses[0],"awake") for i in pick]
             if focus:
                 d,near = cKDTree(start).query(start[focus],2)
                 delta = start[near[:,1]]-start[focus]
@@ -566,9 +566,10 @@ class Crowd:
                     start[focus] += sidestep(start[focus],-turn[focus,:,0]*(aside*close*np.sign(across)*.49)[:,None])
                 look[focus] += 20*np.tanh(2*across)*np.clip(2.15-d[:,1],0,1)*np.clip(.72-ahead,0,1)
         for i,point in self.gaze.items():
-            across,back,up = np.subtract(point,start[i])@turn[i]
-            look[i] = np.clip(np.degrees(np.arctan2(across,-back)),-65,65)
-            tilt[i] = np.clip(np.degrees(np.arctan2(1.57*self.stature[i]-up,np.hypot(across,back))),-35,42)
+            copies = slice(i,None,self.count)
+            across,back,up = np.einsum("ni,nij->nj",point-start[copies],turn[copies]).T
+            look[copies] = np.clip(np.degrees(np.arctan2(across,-back)),-65,65)
+            tilt[copies] = np.clip(np.degrees(np.arctan2(1.57*self.stature[i]-up,np.hypot(across,back))),-35,42)
         # Pack the placements once. Only a batch's pose and shadow bounds differ.
         own = np.arange(len(start))%self.count
         ids = np.arange(len(start))+len(start)*lap[own] if self.lanes and not self.lanes[0][-1] else None
@@ -588,11 +589,19 @@ class Crowd:
         # A share of them, or one yes or no for each.
         here = np.asarray(density)[own] if np.ndim(density) else (np.arange(len(start))*.618034+.37)%1<density
         some = not np.all(here)
+        def facing():
+            # A turn changes the mesh. Everyone still looking straight can keep sharing it.
+            for pick,poses,period,phase,dye in self.batches:
+                if some: pick = pick[here[pick]]
+                act = getattr(poses[0],"awake",None)
+                if act and not act.reading and phase is not None:
+                    turned = (look[pick]!=0)|(tilt[pick]!=0)
+                    for k in pick[turned]:
+                        yield np.array([k]),poses,period,phase,dye,rotate(tilt[k],0,look[k])
+                    pick = pick[~turned]
+                if len(pick): yield pick,poses,period,phase,dye,None
         out = []
-        for pick,poses,period,phase,dye in self.batches:
-            if some:
-                pick = pick[here[pick]]
-                if not len(pick): continue
+        for pick,poses,period,phase,dye,spin in facing():
             group = pool.subset(pick)
             group.owner,group.known_as,group.who = name,f"{name}.batch{pick[0]}",pick
             if not hasattr(poses[0],"parts"): group.form = poses[0]              # all its poses have the same corners
@@ -610,8 +619,6 @@ class Crowd:
                 j,u = divmod(float(x),1)
             mesh = poses[int(j)%len(poses)]
             act = getattr(poses[0],"awake",None)
-            k = pick[0]
-            spin = rotate(tilt[k],0,look[k]) if act and not act.reading and phase is not None and (look[k] or tilt[k]) else None
             p,n = mesh.positions,mesh.normals
             if u>1e-6 or act:
                 b = poses[(int(j)+1)%len(poses)]

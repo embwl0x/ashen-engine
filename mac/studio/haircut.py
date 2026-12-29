@@ -132,6 +132,7 @@ def plan(h, head, r, edge, inner, seed):
         some = free & taken(one.get("take"), q, edge)
         same = [k for k in spots if held[k].get("take") == one.get("take")]
         if i in same and len(same) > 1: some &= np.array([np.linalg.norm(r-where[k], axis=1) for k in same]).argmin(0) == same.index(i)
+        free &= ~some                                           # a later row cannot part roots another tie holds
         keep = {k: one[k] for k in ("lay", "end", "size", "wide", "raised", "patches") if k in one}
         keep |= dict(many=one.get("strands", 3), length=one.get("length", length))
         if one.get("over"):

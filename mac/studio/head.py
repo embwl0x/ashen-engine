@@ -221,6 +221,17 @@ def feeling(value):
 
 
 SLUR = np.linspace(-.1,.1,9)
+EYE_MOVES = ("blink","wink","glance")
+
+
+def eye_moves(w):
+    period = None
+    for row in w.get("moves") or ():
+        if isinstance(row,str): row = dict(move=row)
+        if row["move"] not in EYE_MOVES: continue
+        if "to" not in row and period is None:
+            period = max((q.get("to",0) for q in w["moves"] if isinstance(q,dict)),default=0)
+        yield row["move"],row.get("from",0),row.get("to",period),row.get("by",24)
 
 
 def expression(w,t):
@@ -267,6 +278,15 @@ def expression(w,t):
             if k.startswith(("mouthFrown","mouthShrugLower")): q[k] *= 1-seal
     lid = w.get("lid",.074)
     q.setdefault("eyeBlink",lid+(1-lid)*max(blink,q.pop("blink",0))-.07*q.get("eyeWide",0))
+    for move,a,b,by in eye_moves(w):
+        if not a<t<b: continue
+        fade = min(.1,(b-a)/3)
+        amount = human.smooth_(0,fade,min(t-a,b-t))
+        if move=="glance": q["right"] = q.get("right",0)+amount*by
+        else:
+            for side in ("_R",) if move=="wink" else ("_L","_R"):
+                key = "eyeBlink"+side
+                q[key] = max(q.get(key,0),(1-q["eyeBlink"])*amount)
     return q
 
 
@@ -464,7 +484,7 @@ def face(w,m,j,add,portrait=False,fine=True):
                 raise Problem("who."+k,"Give increasing times in seconds starting at zero or later")
     b,_,tris,_ = kit()
     p = shape(w,m)
-    acting = any(k in w for k in ("feel","speech","mouth","together"))
+    acting = any(k in w for k in ("feel","speech","mouth","together")) or any(eye_moves(w))
     # Cut the hat and comb for this vault.
     vault = p[:11248]-[0,0,human.EYES]
     cap = vault[(vault[:,2]>2)&(abs(b[:11248,0])<7.64)]
