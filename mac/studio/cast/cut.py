@@ -651,7 +651,8 @@ def tailor(w,b,j,head,names,combed=True):
     def sleeve_in(q,d,suffix,ways,hole,stay):
         nonlocal bind
         bind = surface(arms&(d*points[:,0]>0))
-        path = [at[joint+suffix] for joint in ("hand","lowerarm","upperarm")]
+        limb = tuple(joint+suffix for joint in ("hand","lowerarm","upperarm"))
+        path = [at[joint] for joint in limb]
         far,tape = measured(path,arms&(points[:,0]*d>0),part=d)
         arm = np.linalg.norm(np.diff(path,axis=0),axis=1)
         axis = norm(np.array(path[2])-path[1])
@@ -678,9 +679,9 @@ def tailor(w,b,j,head,names,combed=True):
         h = np.where(run[:,None]<bent,cuff+(elbow-cuff)*run[:,None]/bent,elbow+(ends-elbow)*(run[:,None]-bent)/(1-bent))
         g = np.stack([np.stack([np.interp(h[:,i],dense,table[:,i,axis]) for axis in range(3)],1) for i in range(n)],1)
         last = np.clip((run-bent)/(1-bent),0,1)[:,None,None]**2
-        g += last*(hole-g[-1])
-        # Straight from the shoulder down, or a hanging arm crumples what lay over its muscles.
-        weft,warp = sewn(g,span=30)
+        # Measure up to the armhole, but put the sleeve on round the arm.
+        # The seam draws them together. The hole alone may lie inside the shoulder.
+        weft,warp = sewn(g+last*(hole-g[-1]),span=30)
         # The cap is a bell on the table. Its edge is as long as the hole it is set into, and no thread below it is wider
         # than the arm needs.
         weft = np.hypot(np.interp(h.mean(1),dense,cut)[:,None]/(n-1),np.diff(h,axis=1))
@@ -697,7 +698,7 @@ def tailor(w,b,j,head,names,combed=True):
             join.append((grid[-1,done:done+len(line)],UP,line,facing))
             done += len(line)
         cuffed = h.mean(1)<cuff+band
-        cut_panel(g,weft,warp,None,dict(q,_hems=(0,),_shade=np.where(np.arange(m)<m-1,1,.6)[:,None],hem=.5 if band else q.get("hem",1.3),opening=0),np.pi*(2*u-.5)[None]*np.ones((m,1)),np.zeros((m,n)),False,join,lambda every:(thin(every,0,m-1),stay(every)),
+        cut_panel(g,weft,warp,None,dict(q,_limb=(limb,m*n),_hems=(0,),_shade=np.where(np.arange(m)<m-1,1,.6)[:,None],hem=.5 if band else q.get("hem",1.3),opening=0),np.pi*(2*u-.5)[None]*np.ones((m,1)),np.zeros((m,n)),False,join,lambda every:(thin(every,0,m-1),stay(every)),
                   layers=1+2*cuffed[:,None])
         if band and j<3:
             c = q.get("color","color")
@@ -774,7 +775,8 @@ def tailor(w,b,j,head,names,combed=True):
         halves = []
         for d,suffix in legs:
             bind = surface((leg|core)&(d*points[:,0]>=-.1))
-            ankle,knee,thigh = [at[k+suffix] for k in ("foot","calf","thigh")]
+            bones = tuple(k+suffix for k in ("foot","calf","thigh"))
+            ankle,knee,thigh = [at[k] for k in bones]
             path = np.array([ankle,knee,[knee[0]+(thigh-knee)[0]*(fork-knee[2])/(thigh-knee)[2],thigh[1],fork]])
             hem = waist-(waist-ankle[2])*q["legs"]/85
             if suffix in ends: hem = max(hem,ends[suffix])
@@ -829,7 +831,7 @@ def tailor(w,b,j,head,names,combed=True):
             layers = np.ones(p.shape[:2])
             layers[-6:] = 3
             layers[n+4:] += np.clip(1-np.arange(columns)*PITCH/(5*scale),0,1)
-            cut_panel(p,weft,warp,None,dict(q,_hems=(0,)),np.pi*(2*u-.5)[None]*np.ones((len(p),1)),pin,False,joins,layers=layers)
+            cut_panel(p,weft,warp,None,dict(q,_limb=(bones,n*columns),_hems=(0,)),np.pi*(2*u-.5)[None]*np.ones((len(p),1)),pin,False,joins,layers=layers)
             if j<3:
                 dye = q.get("color","color")
                 onto(p,np.arange(len(p)-6,len(p)),np.arange(columns),.14,dye,.05)
