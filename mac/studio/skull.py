@@ -100,7 +100,8 @@ def listening(head, pictures, views):
 def hair(q, view, brow):
     """Where a picture shows hair. Its colour says little, the fine lines in it everything."""
     s = float(np.exp(view.v[3])); own = q.mask > .5; y = q.rgb.astype(float) @ GREY; w = gaussian_filter(own.astype(float), .12*s)+1e-3; lines = np.abs(y-gaussian_filter(y*own, .12*s)/w)/np.maximum(y, .03) > FINE; out = own & (gaussian_filter((lines & own).astype(float), .22*s)/(gaussian_filter(own.astype(float), .22*s)+1e-3) > BUSY)
-    r = int(.35*s); gy, gx = np.mgrid[-r:r+1, -r:r+1]; full = binary_closing(np.pad(out, r), structure=gy*gy+gx*gx <= r*r)[r:-r, r:-r]; out |= own & full & (np.arange(q.tall)[:, None] < view(brow[None])[0, 1]-s)      # a wide shine has no lines
+    if r := int(.35*s):
+        gy, gx = np.mgrid[-r:r+1, -r:r+1]; full = binary_closing(np.pad(out, r), structure=gy*gy+gx*gx <= r*r)[r:-r, r:-r]; out |= own & full & (np.arange(q.tall)[:, None] < view(brow[None])[0, 1]-s)      # a wide shine has no lines
     return out & ~skinlike(q, view, brow, out, own, s)
 
 

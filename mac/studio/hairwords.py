@@ -271,6 +271,9 @@ def tied(name, more, said):
     if q["like"] in ("braid", "twist") and (said.get("patches") or more and said.get("count", 9 if q["like"] == "twist" else 2) > 4): q["like"] += "s"
     if q["like"] in ("locs", "braids", "twists") and "count" in said and said["count"] > 4: q["patches"] = said["count"]
     elif q["like"] == "rows":
+        if said.get("count", 1) < 1:
+            from .schema import Problem
+            raise Problem("hair", "Give at least one cornrow")
         if "count" in said: q["count"] = said["count"]
     elif said.get("count") or q.pop("two", 0) or more and q["like"] in ("bun", "braid", "tail", "twist", "french", "dutch"): q["count"] = said.get("count", 2)
     q.pop("two", None)
@@ -322,7 +325,7 @@ def styled(value, notice=None):
     if isinstance(value, str): return dict(color=value) if value.startswith("#") and len(value) == 7 else read(value, notice)
     q = {ALIKE.get(k, k): v for k, v in value.items() if k != "like"}
     base = styled(value.get("like"), notice)
-    if q.get("tie", 1) is None: base = {k: v for k, v in base.items() if k not in HOLDS}
+    if "tie" in q: base = {k: v for k, v in base.items() if k not in HOLDS}
     q = {**base, **q}
     if q.get("tie"): q["tie"] = tie_fields(q["tie"])
     if isinstance(f := q.get("fringe"), str): q["fringe"] = read(f if f.endswith(("fringe", "bangs")) else f+" fringe").get("fringe", False)

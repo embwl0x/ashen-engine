@@ -19,7 +19,7 @@ from scipy.sparse import coo_matrix, diags, identity
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
-from . import eyes
+from . import eyes, touch
 from .crew import hands
 from .sculpt import rotate
 from .threads import together
@@ -150,10 +150,9 @@ def unfolded(v, near, skin, view, much):
 
 def expressive(d, limbs, names, views, marks, coats, tell=lambda *a: None, files=None, source=None):
     """A figure with a mouth that can open and the muscles of a face. `d` holds what worn.npz does, `files` pictures of looks by their words, `source` gives one of its own as it was drawn. Nothing comes back where no picture shows a face from the front."""
-    from .sight import CLOSE, LIT, Opening, Skin, light
-    known = [n for n in names if n in marks and abs(np.degrees(np.arctan2(*views[n].turn[1][:2]))) < 35]
-    if not known or "head" not in [l["name"] for l in limbs]: return None
-    fine = lambda n: np.exp(views[n].v[3]); best = max(map(fine, known)); name = min((n for n in known if fine(n) > .6*best), key=lambda n: abs(np.degrees(np.arctan2(*views[n].turn[1][:2])))); view, mark = views[name], marks[name]; k = fine(name)
+    from .sight import CLOSE, LIT, Opening, Skin, front_view, light
+    if not (name := front_view(names, views, marks)) or "head" not in [l["name"] for l in limbs]: return None
+    view, mark = views[name], marks[name]; k = np.exp(view.v[3])
     n0 = int(d["skin"]); p, n, s = d["p"].astype(float), d["n"], d["seen"]; head = next(l for l in limbs if l["name"] == "head"); eye = view.mid+view.turn.T @ [0, -view.far, 0]; piece = d["piece_"]; px = view(p)
     face = (piece == 0) & (p[:, 2] > head["joints"][0][2]-6); ahead = face & ((unit(eye-p)*n).sum(1) > .1); mid = mark.mean(0); ahead &= (np.abs(px-mid) < 1.2*np.ptp(mark, axis=0).max()).all(1); front = np.median(p[ahead & (np.abs(px-part(mark, "nose").mean(0)) < 2*k).all(1), 1]); ahead &= p[:, 1] < front+10
     off = [np.median(np.abs((s["at"][q := np.flatnonzero(ahead & (s["face"][:, j] > 60))[::7], j]/65535*2-.5)*d["start"][j][2:]-px[q]).max(1)) if (ahead & (s["face"][:, j] > 60)).sum() > 200 else 1e9 for j in range(len(coats))]; j = int(np.argmin(off))
@@ -394,7 +393,7 @@ def finished(d, limbs, m, tell):
     for name, i, go, tone in rounds_:
         if name in drawn: i, go, tone = np.r_[i, drawn[name][0]], np.concatenate((go, drawn[name][1])), np.r_[tone, np.zeros(len(drawn[name][0]))]
         r = np.zeros(len(i), ACT); r["at"] = to[i]; r["go"], r["light"] = np.round(go*FINE), np.round(tone*FINE); names.append((name, len(i))); rows.append(np.sort(r, order="at")); tell("round", name, len(i), "out", round(float(np.abs(go).max()), 2), "light", np.percentile(tone, [0, 50, 100]).round(2).tolist())
-    out["acts"] = np.concatenate(rows); out["does"] = json.dumps(dict(rows=names, smile=round(m.rest, 3), looks={w: np.round(q.lids, 3).tolist() for w, q in m.shown.items()}, **({"front": m.name, "parts": m.parts} if m.shown else {}), **({"lashes": int(min(to[i].min() for i, _, _ in drawn.values()))} if drawn else {}))); tell("mouth", len(out["p"])-len(d["p"]), "points", len(out["acts"]), "rows", "smiles", round(m.rest, 2)); 
+    out["acts"] = np.concatenate(rows); out["does"] = json.dumps(dict(rows=names, smile=round(m.rest, 3), looks={w: np.round(q.lids, 3).tolist() for w, q in m.shown.items()}, front=m.name, **({"parts": m.parts} if m.shown else {}), **({"lashes": int(min(to[i].min() for i, _, _ in drawn.values()))} if drawn else {}))); tell("mouth", len(out["p"])-len(d["p"]), "points", len(out["acts"]), "rows", "smiles", round(m.rest, 2))
     if m.lips: m.lips.at = to[m.near]; m.lips.behind = [(to[i], j) for i, j in follow]; m.lips.lids = [to[i] for i, _, _ in drawn.values()]+[to[a[0]] for a in more_]
     return out, to, m.shown, m.lips
 
@@ -427,31 +426,33 @@ def _front(): m = np.zeros(26719, bool); m[muscles()[4]] = True; return m
 def set_face(here, height, tell=lambda *a: None, files=None):
     """Give the figure kept in a folder its mouth and the muscles of its face, once for the pictures of looks it has. True when it has new ones."""
     from .overlay import View
-    from .shared import whole
+    from .shared import said, whole
     with np.load(here/"worn.npz") as z: d = {k: z[k] for k in z.files}
     if not (here/"overlay.npz").is_file(): return False
-    files = {p.stem: p for p in sorted((here/"looks").glob("*.jpg"))} if files is None else files
+    if files is None:
+        words = said(here/"reading.json").get("looks") if (here/"reading.json").is_file() else None
+        files = {p.stem: p for p in sorted((here/"looks").glob("*.jpg")) if not p.is_symlink() and (words is None or p.stem in words)}
     h = sha256()
     for w, p in sorted(files.items()): h.update(w.encode()+Path(p).read_bytes())
-    of = f"{VERSION} {h.hexdigest()}"; still = here/"still.npz"; r = None
-    if (here/"raised.npz").is_file():
-        with np.load(here/"raised.npz") as z: r = {k: z[k] for k in z.files}
-    tried = d.pop("does", None)
-    if tried is not None and json.loads(str(tried)).get("of") == of: return False
+    of = f"{VERSION} {h.hexdigest()}"; still = here/"still.npz"; undo = None
+    tried = json.loads(str(d.pop("does", "{}"))); same = tried.get("of") == of
+    if same and ("acts" not in d or tried.get("front")): return False
+    with np.load(here/"overlay.npz") as z: names = json.loads(str(z["names"])); marks = {k: np.array(q) for k, q in json.loads(str(z["marks"])).items()}; views = {n: View(v, float(f), m) for n, v, f, m in zip(names, z["v"], z["far"], z["mid"])}
+    if same or "acts" in d and not still.is_file():
+        from .sight import front_view
+        if tried.get("front") or not (front := front_view(names, views, marks)): return False
+        with whole(here/"worn.npz") as file: np.savez(file, **d, does=json.dumps(dict(tried, front=front)))
+        return True
     if "acts" in d:                                                        # only a successful fit changed the face
-        if not still.is_file(): return False
         with np.load(still) as z: was = {k: z[k] for k in z.files}
         if str(was["key"]) != str(d["key"]): return False
         went = was.pop("went")
         for k in [k[:-3] for k in was if k.endswith("@on")]: q = d[k][went]; q[was.pop(k+"@on")] = was.pop(k); was[k] = q
-        if r is not None: back = np.full(len(d["p"]), -1); back[went] = np.arange(len(went)); on = back[r["on"]]; i = np.argsort(on); i = i[on[i] >= 0]; r["on"], r["seen"] = on[i], r["seen"][i]
+        undo = len(d["p"]), went
         d = was
     before = dict(d)
-    with np.load(here/"overlay.npz") as z: names = json.loads(str(z["names"])); marks = {k: np.array(q) for k, q in json.loads(str(z["marks"])).items()}; views = {n: View(v, float(f), m) for n, v, f, m in zip(names, z["v"], z["far"], z["mid"])}
     coats = [np.asarray(Image.open(q)) for q in sorted(here.glob("coat-*.png"))]; d["_height"] = height; d["piece_"] = np.r_[d["piece"], np.full(len(d["p"])-int(d["skin"]), -1)]; made = expressive(d, json.loads(str(d["limbs"])), names, views, marks, coats, tell, files, lambda n: Image.open(here/"around"/n).convert("RGB")); new = {k: v for k, v in (made[0] if made else d).items() if k not in ("_height", "piece_")}
-    if made and r is not None:
-        r["on"] = made[1][r["on"]]; i = np.argsort(r["on"]); r["on"], r["seen"] = r["on"][i], r["seen"][i]
-        with whole(here/"raised.npz") as file: np.savez(file, **r)
+    if made or undo: touch.renumber(here, d["key"], made[1] if made else None, undo)
     if made:
         many = len(before["p"]); went = made[1][:many]; kept = {}
         for k, q in before.items():                                      # of what every point has, only where it changed
@@ -485,11 +486,19 @@ class Face:
     def felt(self, f):
         """A feeling as muscles, or as the looks its pictures taught this figure, where its words are theirs."""
         from .head import feeling
-        f = dict(like=f) if isinstance(f, str) else dict(f); said = f.pop("like", None); plain = lambda w: re.sub("[^a-z]", "", w.lower()); known = {plain(w): w for w in self.looks}; words = [w for w in re.findall(r"[\w-]+", said or "") if plain(w) in known]
+        f = dict(like=f) if isinstance(f, str) else dict(f); said = f.pop("like", None)
+        def named(word):
+            if word in self.looks: return word
+            full = lambda w: w.lower().replace("-", "_")
+            short = lambda w: "".join(c for c in w.lower() if c.isalpha())
+            match = [w for w in self.looks if full(w) == full(word)]
+            if not match and word.isalpha(): match = [w for w in self.looks if short(w) == word.lower()]
+            if len(match) == 1: return match[0]
+        parts = [said] if said in self.looks else re.findall(r"[\w-]+", said or ""); known = [named(w) for w in parts]; words = [w for w in known if w]
         if not words: return feeling({**({"like": said} if said else {}), **f})
-        rest = " ".join(w for w in re.findall(r"[\w-]+", said) if w not in words); q, much = {}, 1/len(words)*(.55 if re.search("about|almost|slightly|little", rest.lower()) else 1)
+        rest = " ".join(w for w, name in zip(parts, known) if not name); q, much = {}, 1/len(words)*(.55 if re.search("about|almost|slightly|little", rest.lower()) else 1)
         for w in words:
-            w = known[plain(w)]; q[w+HIGH] = q[w+LOW] = much
+            q[w+HIGH] = q[w+LOW] = much
             for side, v in zip(("_R", "_L"), self.looks[w]): k = "eyeBlink"+side if v > 0 else "eyeWide"+side; q[k] = q.get(k, 0)+much*abs(v)/(1 if v > 0 else WIDE)
         return {**q, **f}
 

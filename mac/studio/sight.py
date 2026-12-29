@@ -15,7 +15,7 @@ from scipy.sparse import coo_matrix, diags
 from scipy.sparse.linalg import spsolve
 from scipy.spatial import cKDTree
 
-from . import eyes, mane
+from . import eyes, mane, touch
 from .threads import together
 
 smooth = lambda a, b, x: (lambda t: t*t*(3-2*t))(np.clip((x-a)/(b-a), 0, 1))
@@ -143,10 +143,19 @@ def ball(q, n, across):
     return v[:3], v[3]
 
 
+def front_view(names, views, marks):
+    """The straightest of the clear views of the face, for both eyes and mouth."""
+    angle = lambda n: abs(np.degrees(np.arctan2(*views[n].turn[1][:2])))
+    known = [n for n in names if n in marks and angle(n) < 35]
+    if known:
+        fine = lambda n: np.exp(views[n].v[3]); best = max(map(fine, known))
+        return min((n for n in known if fine(n) > .6*best), key=angle)
+
+
 def sighted(d, limbs, names, views, marks, coats, tell=lambda *a: None):
     """A figure with the paint of its eyes on balls that turn, and lids that close over them. `d` holds what worn.npz does; nothing comes back where no picture shows two eyes."""
-    if not (known := [n for n in names if n in marks and abs(np.degrees(np.arctan2(*views[n].turn[1][:2]))) < 35]) or "head" not in [l["name"] for l in limbs] or any(l.get("as") == "eye" for l in limbs): return None
-    fine = lambda n: np.exp(views[n].v[3]); best = max(map(fine, known)); name = min((n for n in known if fine(n) > .6*best), key=lambda n: abs(np.degrees(np.arctan2(*views[n].turn[1][:2])))); view = views[name]; n0 = int(d["skin"]); s = d["seen"]
+    if not (name := front_view(names, views, marks)) or "head" not in [l["name"] for l in limbs] or any(l.get("as") == "eye" for l in limbs): return None
+    fine = lambda n: np.exp(views[n].v[3]); view = views[name]; n0 = int(d["skin"]); s = d["seen"]
     p, n = d["p"][:n0].astype(float), d["n"][:n0]; head = next(l for l in limbs if l["name"] == "head"); px = view(p); eye = view.mid+view.turn.T @ [0, -view.far, 0]; ahead = ((unit(eye-p)*n).sum(1) > .15) & (d["piece"] == 0) & (p[:, 2] > head["joints"][0][2]); front = p[ahead & (np.abs(px-np.mean([marks[name][eyes.PART == list(eyes.NAMES).index(q)].mean(0) for q in ("left_eye", "right_eye")], 0)) < 2.2*fine(name)).all(1), 1]; ahead &= p[:, 1] < (np.median(front) if len(front) else 0)+6
     off = [np.median(np.abs((s["at"][q := np.flatnonzero(ahead & (s["face"][:n0, j] > 60))[::7], j]/65535*2-.5)*d["start"][j][2:]-px[q]).max(1)) if (ahead & (s["face"][:n0, j] > 60)).sum() > 200 else 1e9 for j in range(len(coats))]; j = int(np.argmin(off))
     if off[j] > 3: return None
@@ -296,10 +305,14 @@ def set_eyes(here, height, tell=lambda *a: None):
     if "sight" in d or not (here/"overlay.npz").is_file(): return False
     with np.load(here/"overlay.npz") as z: names = json.loads(str(z["names"])); marks = {k: np.array(q) for k, q in json.loads(str(z["marks"])).items()}; views = {n: View(v, float(f), m) for n, v, f, m in zip(names, z["v"], z["far"], z["mid"])}
     coats = [np.asarray(Image.open(q)) for q in sorted(here.glob("coat-*.png"))]; d["_height"] = height; d["piece_"] = np.r_[d["piece"], np.full(len(d["p"])-int(d["skin"]), -1)]; made = sighted(d, json.loads(str(d["limbs"])), names, views, marks, coats, tell); new = {k: v for k, v in (made[0] if made else d).items() if k not in ("_height", "piece_")}
-    if made and (here/"raised.npz").is_file():
-        with np.load(here/"raised.npz") as z: r = {k: z[k] for k in z.files}
-        r["on"] = made[1][r["on"]]; i = np.argsort(r["on"]); r["on"], r["seen"] = r["on"][i], r["seen"][i]
-        with whole(here/"raised.npz") as file: np.savez(file, **r)
-    if made: put(here/f"coat-{made[2]:02d}.png", Image.fromarray(np.dstack((np.uint8(made[3]*255+.5), coats[made[2]][..., 3]))), compress_level=1)
+    if made:
+        coat = here/f"coat-{made[2]:02d}.png"; old = here/"before-eyes"
+        old.mkdir(exist_ok=True)
+        if not (old/"worn.npz").is_file() or not (old/"worn.npz").samefile(here/"worn.npz"):      # a retry after the coat was written must keep the first copy
+            for p in (coat, here/"raised.npz", here/"worn.npz"):
+                if p.is_file():
+                    with whole(old/p.name) as copy: copy.hardlink_to(p)
+        touch.renumber(here, d["key"], made[1])
+        put(coat, Image.fromarray(np.dstack((np.uint8(made[3]*255+.5), coats[made[2]][..., 3]))), compress_level=1)
     with whole(here/"worn.npz") as file: np.savez(file, **new, sight=len(made[0]["p"]) if made else 0)
     return bool(made)
