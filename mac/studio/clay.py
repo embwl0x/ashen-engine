@@ -564,11 +564,12 @@ def subdivide(p, s, t):
     return np.vstack((new, mid)).astype("f4"), np.vstack((s, half)), np.concatenate((np.stack((t[:, 0], m[:, 0], m[:, 2]), 1), np.stack((t[:, 1], m[:, 1], m[:, 0]), 1), np.stack((t[:, 2], m[:, 2], m[:, 1]), 1), m))
 
 
-def told(pores=.35, lines=.25, *, oil=1., size=1., freckles=0., age=0., seed=0):
+def told(pores=.35, lines=.25, *, oil=1., size=1., freckles=0., age=0., seed=0, roofed=False):
     """What skin is like, in the two numbers each of its points can spare. How open its pores are and how lined it is
-    change from place to place. The rest is one whole number for the whole body, which blending between points keeps."""
+    change from place to place. The rest is one whole number for the whole body, which blending between points keeps.
+    With `roofed` the first says instead how much hair lies over the skin: 3.4 more is all of it, and the pores stay as they are."""
     step = lambda v, most: int(round(min(max(v/most, 0), 1)*15))
-    return 4*(step(oil, 2)+16*step(size, 2)+256*step(freckles, 1))+np.clip(pores, 0, 1.9), 4*(step(age, 1)+16*(int(seed) % 64))+np.clip(lines, 0, 1.9)
+    return 4*(step(oil, 2)+16*step(size, 2)+256*step(freckles, 1)+4096*roofed)+np.clip(pores, 0, 1.9), 4*(step(age, 1)+16*(int(seed) % 64))+np.clip(lines, 0, 1.9)
 
 
 def coat(p, s, cut=None):

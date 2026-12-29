@@ -77,10 +77,11 @@ def view(lenses, key, eye, fov, pixels, projection=()):
     return lenses.built.setdefault(key, old or lens) if isinstance(lenses, Way) else lens
 
 
-def faces(scene,camera):
-    """Who needs fine lids at this moment, after attachments, copies and flights have been placed."""
+def heads(scene,camera):
+    """Eye centres relative to the lens, in units of the distance where a 25 mm eye spans eighty pixels."""
+    from .flatten import motion_ids
     from .later import Later
-    fine = set()
+    out = {}
     step = pitch(camera.fov,scene.pixels)
     for o in scene.objects:
         if "face_key" not in vars(o): continue
@@ -94,21 +95,45 @@ def faces(scene,camera):
             rows = o.records[:,:12].reshape(-1,3,4)
             turn,at = rows[:,:,:3],rows[:,:,3]
         else: turn,at = o.transform,o.position
-        span = step*np.linalg.norm(turn@head+at-camera.eye,axis=-1)
-        # A 25 mm eye spans eighty pixels.
-        if np.any(span*3200 <= scale*np.linalg.norm(turn,ord=2,axis=(-2,-1))):
-            fine.add(o.face_key)
-    return fine
+        size = scale*np.linalg.norm(turn,ord=2,axis=(-2,-1))
+        delta = (turn@head+at-camera.eye)*(3200*step/np.maximum(size,1e-12))[...,None]
+        out[o.face_key] = np.atleast_2d(delta),motion_ids(o)
+    return out
 
 
-def keep_faces(lenses,lo,fine):
-    # Every snapshot of the way shares this one set, including those before a close approach.
-    lenses.setdefault(("faces",lo),set()).update(fine)
+def faces(now, before):
+    """The closest approach along each relative move, even when the camera stands still."""
+    for key,(p,ids) in now.items():
+        if np.any(np.linalg.norm(p,axis=1)<=1):
+            yield key
+            continue
+        if key not in before: continue
+        q,old = before[key]
+        if ids is not None and old is not None:
+            if ids.dtype.names != old.dtype.names: continue
+            _,i,j = np.intersect1d(ids,old,assume_unique=True,return_indices=True)
+            p,q = p[i],q[j]
+        elif ids is not old or p.shape!=q.shape: continue
+        d = q-p
+        u = np.clip(-(p*d).sum(1)/np.maximum((d*d).sum(1),1e-20),0,1)
+        if np.any(np.linalg.norm(p+u[:,None]*d,axis=1)<=1): yield key
 
 
-def moments(shot,lo,hi,keys):
+def keep_faces(lenses,lo,now):
+    # Every snapshot shares this set, including those before a close approach.
+    before = getattr(lenses,"previous",{})
+    lenses.setdefault(("faces",lo),set()).update(faces(now,before.get(lo,{})))
+    before[lo] = now
+
+
+def looked(shot,time,scene,camera,asks):
+    if shot.has_faces: asks.append((keep_faces,shot.interval(time)[1],heads(scene,camera)))
+    return camera,asks
+
+
+def moments(shot,lo,hi,keys,time):
     times = set(np.linspace(lo,hi,2+int((hi-lo)*2))) | {k for k in keys if lo<k<hi}
-    if shot.has_faces: times.add((lo+hi)/2)
+    if shot.has_faces: times.update(((lo+hi)/2,time))
     return times
 
 
@@ -116,7 +141,7 @@ def detail(shot,time,still):
     """A single look can move freely. An animation read outside Drawing needs the same survey per cut."""
     if still or not shot.has_faces: return ()
     lenses = shot.sites.get("lenses",{})
-    if shot.data.get("look"): return faces(*shot.frame(time,still=True))
+    if shot.data.get("look"): return set(faces(heads(*shot.frame(time,still=True)),{}))
     _,lo,hi = shot.interval(time)
     if ("faces",lo) in lenses: return lenses["faces",lo]
     held = shot.sites.setdefault("faces",{})
@@ -124,7 +149,7 @@ def detail(shot,time,still):
     if key not in held:
         keys = (t for track in shot.data.get("tracks",{}).values() for t,_ in track)
         try:
-            walk(shot,moments(shot,lo,hi,keys))
+            walk(shot,moments(shot,lo,hi,keys,time))
             held[key] = shot.sites["lenses"]["faces",lo]
         finally:
             shot.sites["lenses"] = lenses
@@ -150,8 +175,7 @@ class Looks(Reader):
     def function(self, time):
         lenses = self.shot.sites["lenses"] = Asked(self.lenses)
         scene,camera = self.shot.frame(time, still=True)
-        if self.shot.has_faces: lenses.asks.append((keep_faces,self.shot.interval(time)[1],faces(scene,camera)))
-        return camera, lenses.asks
+        return looked(self.shot,time,scene,camera,lenses.asks)
 
 
 class Places(Looks):
@@ -161,26 +185,31 @@ class Places(Looks):
         return self.shot.look(time)
 
 
-def walk(shot, times):
+def walk(shot, times, first=None, here=None):
     """The camera at each of these times and at some between, where it is fast, and its lenses there with the camera they were made for."""
-    cameras, lenses, shot.sites["lenses"] = whole(survey, shot, sorted(times), dict(shot.sites.get("lenses", {})))
+    built = dict(shot.sites.get("lenses", {}))
+    # Reuse the opening look unless it made requests we need to replay in order.
+    known = {first:looked(shot,first,*here,[])} if first in times and shot.has_faces and not built else {}
+    cameras, lenses, shot.sites["lenses"] = whole(survey, shot, sorted(times), built, known)
     return cameras, lenses
 
 
-def survey(shot, times, built):
+def survey(shot, times, built, known):
     way = Way(built)
     look = Looks(shot, built)
-    seen, new = {}, times
+    seen, new = dict(known), [t for t in times if t not in known]
     while new:
         seen.update(zip(new, look.sample(new)))
         rows = sorted(seen)
         new = [(a+b)/2 for a, b in zip(rows, rows[1:]) if b-a > .02 and np.linalg.norm(np.subtract(seen[b][0].eye, seen[a][0].eye)) > LEAP]
     cameras, lenses, settled = {}, {}, None
+    way.previous = {}
     for t in sorted(seen):
         (camera, asks), before = seen[t], dict(way)
         for ask, *what in asks: ask(way, *what)
         if settled is None or any(way[k] is not before.get(k) for k in way): settled = camera
         cameras[t], lenses[t] = camera, (dict(way), settled)
+    del way.previous
     return cameras, lenses, way
 
 

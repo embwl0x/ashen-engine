@@ -104,7 +104,7 @@ def sections(source, kind=()):
     if "// CORE_DAYLIGHT" in parts["fragment"]:
         from studio.direct import metal_to_glsl
         core = (SOURCE.parent.parent / "mac/metal/Core.metal").read_text()
-        for section, name in (("fragment","DAYLIGHT"),("fragment","SEEN"),("sky.frag","SKY")):
+        for section, name in (("fragment","DAYLIGHT"),("fragment","SEEN"),("fragment","ORAL"),("sky.frag","SKY")):
             sky = core.split("// BEGIN "+name)[1].split("// END "+name)[0]
             sky = sky.replace(", constant CoreView &view","").replace("skyRow(view,","skyRow(").replace(",view)",")").replace(",view,",",")
             sky = sky.replace("view.room.w","view.daylight.x").replace("bool mirrored = false","bool mirrored")

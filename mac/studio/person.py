@@ -116,6 +116,7 @@ def measured(past,t,physique,goal,color,skin="#b0866c",ground=None,*_,still=Fals
     mesh,eyes = dress(p,t,dict(seed=b.who["seed"],feel={}),past)
     mesh.joints = p.joints|dict(eyes=eyes)
     mesh.frames = dict(zip(p.joints,p.frames),eyes=p.frames[list(p.joints).index("head")])
+    if isinstance(goal,list): mesh.walked = goal,b.who,t
     return mesh
 
 

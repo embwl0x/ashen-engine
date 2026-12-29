@@ -11,13 +11,14 @@ from weakref import WeakKeyDictionary
 import numpy as np
 
 from ashen_core import Renderer
-from . import clay, led
+from . import clay, led, weight
 from .body import GOALS, SIDE, body, goals
 from .later import Later
 from .joins import anchored
 from .crew import every, once
 from .locomotion import ease, finite, plan_route, poses, treads
 from .sculpt import Figure, Sculpt, norm, rotate, pigment
+from .steps import between, spin
 from .shared import drop
 
 ALONE = "in no shot"                           # the past of what stands in no shot
@@ -464,11 +465,18 @@ def appearance(key,style,color,fine):
     ink = v[some][:,[6,7,8,10,11,12]]
     # A single figure uses the iris and hair finishes directly, without the crowd instance tags.
     kind = ink[:,5]
+    separate = getattr(Renderer,"draws_pieces",False)
+    if not separate:
+        # Keep the moving lips in the numbering of the whole figure, before adding the hair.
+        from .head import moving_mouth
+        inside = moving_mouth(ink)
+        lips = int(place[4])-1-ink[inside,3:5].astype(int)
+        ink[inside,3:5] = -1-back[lips]
+        kind[inside&(kind<-9)] += 7
     flesh = (kind<-8)&(kind>-9.5)
     ink[flesh,3:5] = (v[some][flesh][:,[0,2]]-.37*v[some][flesh,1:2])*1000
     ink[:,5] = np.select([(kind<-10.5)&(kind>-12),(kind<-9.5)&(kind>-12),(kind<-9.15)&(kind>-12),flesh],[-3,-4,-2,-1],kind)
     # The whole figure, for all who measure or export it, has the hair of some way off where the close one has a drawing of its own.
-    separate = getattr(Renderer,"draws_pieces",False)
     far = 0 if opts.get("_close") and not separate else 1
     hair = once(strands,key,style,color,far)
     for i,c in enumerate(dye):
@@ -825,7 +833,7 @@ def acquire(source,at,site,target,following,d):
                  delay=0 if plan["route"] else variation(seed,pos,heading))
     if plan["route"]:
         path = plan_route(plan)
-        _,_,place,heading = along(path,plan,path.starts[-1]*(when-start)/(end-start),place,heading)
+        _,_,place,heading = along(path,plan,min(when-start,path.starts[-1]),place,heading)
     P,M,spec = site
     grip = choose(name,row,(np.array(P),np.array(M),deepcopy(spec)),place,rotate(z=heading),plan["height"]/1.75)
     grip.when = when
@@ -839,7 +847,62 @@ def acquire(source,at,site,target,following,d):
     return grip
 
 
-def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,*,source=None):
+def loose(b,made):
+    """Every bone seen from the one that carries it, and where the eyes rest."""
+    M,T = made[0][:2]
+    P = (M@np.array(list(b.joints.values()))[:,:,None])[:,:,0]+T
+    up = np.maximum(b.parent,0)
+    back = np.swapaxes(M[up],1,2)
+    turn,at = back@M,(back@(P-P[up])[:,:,None])[:,:,0]
+    turn[0],at[0] = M[0],P[0]
+    return turn,np.vstack((at,made[3]))
+
+
+def seam(before,now):
+    """How far the pose a deed ends with is from the one the next begins with, and how much faster it goes."""
+    from scipy.spatial.transform import Rotation
+    start,h = now[-1]["start"],1/240
+    b = once(player,now[-1]["actor"][0])
+    def posed(u,deed): return loose(b,stance(u,*deed[:-1],**deed[-1]))
+    def apart(a,b): return Rotation.from_matrix(a[0]@np.swapaxes(b[0],1,2)).as_rotvec(),a[1]-b[1]
+    # An elbow may change sides as a reach begins, so the new deed is read just after that and followed back.
+    end,first = posed(start,before),posed(start+h,now)
+    left,coming = apart(end,posed(start-h,before)),apart(posed(start+2*h,now),first)
+    return [p+q for p,q in zip(apart(end,first),coming)],[(p-q)/h for p,q in zip(left,coming)]
+
+
+def carried(t,now,before,made):
+    """A deed begins in the pose and at the speed the last one ended with. The difference dies away while the new deed goes on."""
+    from scipy.spatial.transform import Rotation
+    start,end,key = now[-1]["start"],now[-1]["end"],now[-1]["actor"][0]
+    long = min(.35,end-start)
+    s = (t-start)/long
+    if s>=1: return made
+    b = once(player,key)
+    j = np.array(list(b.joints.values()))
+    gap,rate = once(seam,before,now)
+    still,going = 1-s**3*(10-15*s+6*s*s),long*s*(1-s*s*(6-8*s+3*s*s))
+    turned,moved = (still*g+going*v for g,v in zip(gap,rate))
+    turn,at = loose(b,made)
+    turn,at = Rotation.from_rotvec(turned).as_matrix()@turn,at+moved
+    M,P = np.empty_like(turn),np.empty_like(j)
+    for i,n in enumerate(b.parent):
+        M[i],P[i] = (turn[i],at[i]) if n<0 else (M[n]@turn[i],P[n]+M[n]@at[i])
+    # A hand that holds something stays on it.
+    names,(M0,T0) = list(b.joints),made[0][:2]
+    for k,wrist in made[1].items():
+        arm,fore,hand = (names.index(n+k) for n in ("upperarm","lowerarm","hand"))
+        P[fore],P[hand] = weight.bent(P[arm],wrist,np.linalg.norm(j[fore]-j[arm]),np.linalg.norm(j[hand]-j[fore]),P[fore]-P[arm])
+        for a,c in ((arm,fore),(fore,hand)): M[a] = spin(between(M[a]@(j[c]-j[a]),P[c]-P[a]))@M[a]
+        held = {hand}
+        for i,n in enumerate(b.parent):
+            if i in held or n in held:
+                held.add(i)
+                M[i],P[i] = M0[i],M0[i]@j[i]+T0[i]
+    return ((M,P-(M@j[:,:,None])[:,:,0],*made[0][2:]),*made[1:3],at[-1],*made[4:])
+
+
+def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,*,source=None,landings=None):
     """Resolve named places on the original mesh, in its own units, before moving anything. Moves the props and gives what
     clad() needs for the person. An animal comes whole."""
     h = 1.75
@@ -851,6 +914,7 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
     if "rig" in settings:
         from .body import PACES
         verbs = {k:dict(approach=1,gait=k) for k in PACES}|verbs
+        if "run" not in settings.get("verbs",{}): verbs["run"] = dict(verbs["run"],speed=1.8)
     notice = {}
     do = settings.get("do","wait")
     rows = [read(w,verbs,notice,h,props) for w in ([do] if isinstance(do,str) else do)]
@@ -890,6 +954,7 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
     changed,failed = set(),set()
     actor = key,seed,home,{k:settings[k] for k in ("look","nod","pose","verbs") if k in settings}
     place,seat,last,start = np.asarray(pos,float),None,None,0.
+    before = None
     steps = 0
     for i,row in enumerate(rows):
         name = row.get("thing")
@@ -977,13 +1042,20 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
         strain = np.clip((b.who["age"]-45)/40,0,1)+.64*row.get("tired",0)
         impairment = row.get("impaired",0)
         speed /= 1+.24*impairment+strain*(.72 if "sitting" in row else .24)+.65*kg/b.who["weight"]
-        end = row.get("by",start+(approach+row.get("seconds",span))*np.sqrt(size)/speed)
+        waits = sum(m.seconds for m in path.moves if m.kind=="wait") if path else 0.
+        total = approach+row.get("seconds",span)
+        end = row.get("by",start+waits+(total-waits)*np.sqrt(size)/speed)
         if end<=start or span<=0: raise ValueError("Give a positive duration or a later by in seconds")
         if path:
-            # The steps go as fast as the deed takes them, so the gait and the landings are those of that speed.
-            plan["tempo"] = step/(end-start)*((approach+row.get("seconds",span))/approach if approach else 1)
-            path = plan_route(plan)
-            step = path.starts[-1]
+            # Waits are in seconds. Only movement and any following sit share the change of pace.
+            available = end-start-waits
+            moving = step-waits
+            if available<0 or available==0 and (moving or approach):
+                raise ValueError("Leave time for the steps after the waits")
+            if moving:
+                plan["tempo"] = (total-waits if approach else moving)/available
+                path = plan_route(plan)
+                step = path.starts[-1]
         delay = 0 if route or "flight" in row or "release" in row else variation(seed,pos,heading)
         if check:
             check.times.update((start,end))
@@ -1003,10 +1075,9 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
                 obj.transform,obj.moved = M.copy(),True
                 changed.add(name)
                 released = True
-        walked = step*u
+        walked = np.clip(t-start,0,step)
         support = seat
         if "sitting" in row:
-            if approach: walked = min(step,walked*(approach+row.get("seconds",span))/approach)
             seat = (P+M@spec["seat"] if name else place+facing@[0,.19*h,.25*h]) if row["sitting"] else None
         following = rows[i+1].get("thing") if i+1<len(rows) else None
         target = props[following].position if following in props else None
@@ -1037,13 +1108,15 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
         elif name and not grip:
             grip = choose(name,row,(P,M,spec),place,facing,size)
         if path:
-            for time,_,_,foot in treads(plan,walked):
+            for time,leg,gain,foot in treads(plan,walked):
                 if time>walked: break
                 landing = path.pose(time,plan["hips"])
-                f = approach/(approach+row.get("seconds",span)) if approach else 1
-                planted.append((start+time/step*(end-start)*f,place+facing@(landing.origin+rotate(z=landing.heading)@foot)*(.001*size)))
+                point = place+facing@(landing.origin+rotate(z=landing.heading)@foot)*(.001*size)
+                planted.append((start+time,point))
+                if landings is not None: landings.append((float(start+time),leg,gain,point))
         if source and beats: d["beats"] = beats = contacts(beats,props)
         if t<=end or i==len(rows)-1: break
+        before = grip,target,d
         if "play" in row:
             way,turned = led.deed(b,row,end-start,end-start,seed)[1]["home"]
             place = place+facing@[*way,0]
@@ -1070,7 +1143,10 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
             heading += path.heading
         start = end
 
-    bones,grips,moved,eyes_at,samples,state,path,facing,origin = stance(t,grip,target,**d)
+    if landings is not None: return
+    made = stance(t,grip,target,**d)
+    if before: made = carried(t,(grip,target,d),before,made)
+    bones,grips,moved,eyes_at,samples,state,path,facing,origin = made
     if moved and grip.taken and not released:
         obj.position,obj.transform = moved
         obj.moved = True
@@ -1097,7 +1173,7 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
         if vessel.transform[2,2]>0: cups.append((vessel.position.copy(),vessel.transform.copy(),spec["rim"]*.89,np.array(spec["opening"],float)))
     gripped = grips and grip.taken and not released and (name,obj.mesh,np.array(obj.position,float),np.array(obj.transform,float),grips)
     raised = val("lift") or row.get("rungs") or "flight" in row and .45<span*u<.45+air
-    deed = dict(start=round(start,4),end=round(end,4),planted=[k for k,s in SIDE if path.feet[s][-1] and not raised])
+    deed = dict(start=round(start,4),end=round(end,4),planted=[k for k in b.legs if path.support[k] and not raised])
     if missed and t>=missed.when: deed["missed"] = missed.name
     if notice: deed["read_as"] = notice
     return key,style,color,bones,t,actor,eyes_at,np.asarray(wind),gripped,cups,deed,planted,(facing,origin),lens
@@ -1112,12 +1188,12 @@ def stance(t,grip,target,*,actor,plan,row,name,held,place,heading,support,seat,b
     size = h/1.75
     impairment = row.get("impaired",0)
     u = np.clip((t-start)/(end-start),0,1)
-    course = plan_route(plan) or plan_route(dict(route=[dict(wait=1)],height=h))
+    still = plan_route(dict(route=[dict(wait=1)],height=h))
+    course = plan_route(plan) or still
     step = course.starts[-1] if plan["route"] else 0
-    walked = step*u
+    walked = np.clip(t-start,0,step)
     if approach:
-        f = approach/(approach+row.get("seconds",span))
-        walked = min(step,walked/f)
+        f = step/(end-start)
         u = max(0,(u-f)/(1-f))
     path,travel,place,heading = along(course,plan,walked,place,heading)
     facing = rotate(z=heading)
@@ -1142,8 +1218,8 @@ def stance(t,grip,target,*,actor,plan,row,name,held,place,heading,support,seat,b
     drop = tuple((r["at"]/span,r.get("drop",0)) for r in beats)
     duration = end-start
     if approach:
-        if walked<step: seat = None
-        else: duration *= 1-f
+        if walked<step: seat,duration = None,step
+        else: course,duration = still,duration-step
     motion = once(movement,key,course,duration,local(support),local(seat),load,gravity,row.get("tired",0),row.get("limp",0),drop,impairment)
     state = motion(walked/step if approach and walked<step else u)
     if "sitting" in row and (seat is not None or support is not None):
@@ -1166,7 +1242,8 @@ def stance(t,grip,target,*,actor,plan,row,name,held,place,heading,support,seat,b
     look[2] += val("sip")*.53*size
     base = dict(to=place+[0,0,val("lift")],heading=heading,_path=path,_motion=state,_eyes=home,gaze=look,
                 breath=np.sin(phase),lean=.8*np.sin(phase)+row.get("lean",0)*np.sin(np.pi*u),
-                tired=row.get("tired",0),limp=row.get("limp",0),run=row.get("run",0))
+                tired=row.get("tired",0),limp=row.get("limp",0),run=row.get("run",0),
+                gravity=gravity,load=kg*val("grasp")/b.who["weight"])
     if wrists: base["_wrists"] = True
     brace = burden*val("grasp")
     base["breath"] += brace*(2.6*np.sin(4.7*t+seed)-2*val("carry"))

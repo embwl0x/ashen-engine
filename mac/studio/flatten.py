@@ -395,6 +395,9 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
     width = own+4*data+4*matter+3*local
     if not optics:
         scene = visible_ranges(scene)
+    else:
+        from .head import held_open, moving_mouth
+        from .sculpt import Figure
     items = [item for item in scene.objects if optics or not hasattr(item.mesh, "smoke")]
     if not optics and any(getattr(item.mesh, "paint", None) for item in items):
         raise RuntimeError("Pictures need the Metal or the OpenGL renderer")
@@ -435,6 +438,14 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
             count = stop-i
         end = start + size*(stop-i)
         chunk = vertices[start:end]
+        if optics and isinstance(mesh, Figure) and not hasattr(mesh, "rule") and not hasattr(mesh, "damp"):
+            inside = moving_mouth(mesh.surface)
+            if inside.any():
+                # Both corner packers lose the indices of the lips. Keep the shared finish for later poses.
+                item = copy(item)
+                item.mesh = mesh = copy(mesh)
+                mesh.surface = mesh.surface.copy()
+                held_open(mesh.surface, mesh.positions, inside, .00001)
         if fill and stop == i+1 and fill(vertices, start, end, item, _rows(item, width, optics, data)):
             start = end
             continue

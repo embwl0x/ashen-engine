@@ -226,9 +226,9 @@ class Mover:
 
     def tread(self, turn, path, t):
         """What the rest of the body does while the feet walk."""
-        go, phase, quick = path.read(t, path.go, path.phase, path.quick)
+        go, quick = path.read(t, path.go, path.quick)
         if go < 1e-4: return np.zeros(3), I
-        mix = lambda a, b: a*(1-quick)+b*quick; round_ = lambda n: phase+mix(self.lag[n], self.fast_lag[n]); two = len(self.walkers) == 2; beat = 2*np.pi*round_(next((l.name for l in self.walkers if self.sided(l.name) > 0), self.walkers[0].name))      # nought as that foot lands
+        mix = lambda a, b: a*(1-quick)+b*quick; round_ = lambda n: path.read(t,path.rounds[n])[0]; two = len(self.walkers) == 2; beat = 2*np.pi*round_(next((l.name for l in self.walkers if self.sided(l.name) > 0), self.walkers[0].name))      # nought as that foot lands
         for q in self.tails: add(turn, q+".*", spin(UP*12*np.sin(beat)*go))
         if not two:
             self.nods(turn, spin(-self.side*4*np.cos(2*beat+.6)*go) @ spin(UP*2*np.sin(beat)*go)); return np.array([.01*np.sin(beat), 0, -.03+.012*np.cos(2*beat)])*go, spin(self.ahead*1.8*np.sin(beat)*go) @ spin(self.side*1.2*np.cos(2*beat)*go)
@@ -382,9 +382,9 @@ class Mover:
 
     def stand(self, turn, path, t, body, high, go, put={}, skates=None, down=0., core=None, walking=1.):
         """Join the hips to the feet. They ride on the leg that carries, `down` as far as the moves say. The body comes down as far as the longer leg needs."""
-        s = self.f; R, T = s.turns({k: v for k, v in turn.items() if k.split(".")[0] not in self.legs}); at, way = path.read(t, path.at, path.way); feet = []
+        s = self.f; R, T = s.turns({k: v for k, v in turn.items() if k.split(".")[0] not in self.legs}); at, way = path.read(t, path.at, path.way); feet, rounds = [], {}
         for leg in self.walkers:
-            i = s.named[leg.name]; b = s.start[s.up[i]]+s.grown[i]; q, h, foot, toes = path.foot(leg, t); q = np.array([*flat(q[:2]-at, -way), q[2]+high*.95]); yaw = np.degrees(h-way)+self.stance.get("feet", {}).get(leg.name, (0, 0, 0))[2]*(1-go)
+            i = s.named[leg.name]; b = s.start[s.up[i]]+s.grown[i]; q, h, foot, toes = path.foot(leg, t, rounds); q = np.array([*flat(q[:2]-at, -way), q[2]+high*.95]); yaw = np.degrees(h-way)
             if skates:                                                   # on wheels a foot goes along with the body
                 round_, w, lean = skates; u = round_+(.5 if self.sided(leg.name) < 0 else 0); out, on, up, splay, tip = (f(u) for f in SKATE); z = self.sided(leg.name); tight = 1-abs(lean)/36; home = self.homes[leg.name][1]+self.right[:2]*(out*z*tight-np.tan(np.radians(lean))*.75)*self.long+self.ahead[:2]*on*tight*self.long
                 q = q+(np.array([*home, leg.rest[2]+up*self.long+high*.95])-q)*w; yaw = yaw*(1-w)-splay*z*w; foot = foot @ part(foot.T @ spin(self.side*tip), w); toes = toes @ part(toes.T @ foot, w)
@@ -398,13 +398,13 @@ class Mover:
         room = lambda: [q[2]+np.sqrt(max(self.reaches[leg.name]**2-np.sum((hip+body-q)[:2]**2), (.3*leg.reach[0])**2))-hip[2] for leg, _, hip, q, *_ in feet]
         if all(leg.stiff for leg in self.walkers): body[2] = max(room())
         else:
-            w, quick, phase = path.read(t, path.go, path.quick, path.phase); w = w*walking; gait = self.gait.to(self.fast, quick)
+            w, quick = path.read(t, path.go, path.quick); w = w*walking; gait = self.gait.to(self.fast, quick)
             if w and gait.knee:
-                now = [(phase+path.lag(leg, quick), q[2]-hip[2], np.linalg.norm((hip+body-q)[:2]), min(self.reaches[leg.name], np.linalg.norm(leg.rest-leg.joints[0])), leg.rest[2]-leg.joints[0][2]) for leg, _, hip, q, *_ in feet]; every = self.round+(self.quick_round-self.round)*quick
+                now = [(gait.at_phase(*rounds[leg.name]), q[2]-hip[2], np.linalg.norm((hip+body-q)[:2]), min(self.reaches[leg.name], np.linalg.norm(leg.rest-leg.joints[0])), leg.rest[2]-leg.joints[0][2]) for leg, _, hip, q, *_ in feet]; every = self.round+(self.quick_round-self.round)*quick
                 ride, roll, rise = gait.ride(*np.array(now).T, (self.pace*(1-quick)+self.dash*quick)*every, every); body[2] += w*(ride+down+high-body[2])
                 for i, (more, up) in enumerate(zip(w*roll, w*rise)):         # a foot that was put somewhere stays there
                     leg, before, hip, q, yaw, foot, toes = feet[i]
-                    if not isinstance(yaw, dict): back = leg.rest-leg.ball; heel = foot @ spin(-self.side*min(15., np.degrees(more/max(abs((foot @ back) @ self.ahead), .05*self.long)))) if leg.size > .03*leg.long else foot; feet[i] = leg, before, hip, q+spin(UP*yaw) @ (heel-foot) @ back*[1, 1, 0]+UP*(more+up), yaw, heel, toes
+                    if not isinstance(yaw, dict): back = leg.rest-leg.ball; heel = foot @ spin(-self.side*min(15., np.degrees(more/max(abs((foot @ back) @ self.ahead), .05*self.long)))) if leg.size > .03*leg.long else foot; feet[i] = leg, before, hip, q+spin(UP*yaw) @ (heel-foot) @ back+UP*up, yaw, heel, toes
             k = (.004 if not self.straight else .0002+.0038*min(1., go))*self.long; body[2] -= k*np.logaddexp(0, min(500., (body[2]-min(room()))/k))
         for leg, before, hip, q, yaw, foot, toes in feet:
             if isinstance(yaw, dict): down = q-hip-body; tip, top = foot @ self.ahead, foot @ UP; knee = np.array(yaw["knee"], float) if "knee" in yaw else tip*np.hypot(*tip[:2])-top*tip[2]; own = facing(-UP, self.ahead, down, knee); rows = leg.bend(hip+body, q, own)+[foot, *[toes]*(leg.foot-1)][:leg.foot]

@@ -34,6 +34,12 @@ def chance(seed, why):
     return np.random.default_rng([seed, crc32(why.encode())])
 
 
+def edged(e):
+    """How hair grows `e` cm inside the edge of growth, next to deep inside: how much of it, how thick a hair is, and how long one may get.
+    No edge is a line. The first hairs stand alone, and are short and fine."""
+    return ramp(-.9, 2.4, e)**1.6, .4+.6*ramp(-.6, 2.2, e), ramp(-1.2, 1.8, e)
+
+
 # What hair lies on.
 
 class Head:
@@ -97,8 +103,9 @@ def along(path, s):
 # How hair lies.
 
 class Rest:
-    """Depth on either side of a surface in cm. A round comb bridges small hollows."""
-    def __init__(self, p, cell, radius, reach=None):
+    """Depth on either side of a surface in cm. A round comb bridges small hollows. What `falls` over it bends `falls` cm
+    round at most, and hangs down from where the surface stands out furthest."""
+    def __init__(self, p, cell, radius, reach=None, falls=0):
         self.cell = cell
         low = p[:, :2].min(0)-4*radius if len(p) else np.zeros(2)
         self.low = low
@@ -116,8 +123,11 @@ class Rest:
         for side, a in zip((-1, 1), d): np.maximum.at(a, (i, j), side*p[:, 2])
         x = np.arange(-n, n+1)*cell
         d = grey_dilation(d, structure=(-x*x/radius)[None, :, None])
-        d = grey_dilation(d, structure=(-x*x/(2*radius))[None, None, :])
-        self.depth = gaussian_filter(d, (0, .9, .9))
+        if falls:
+            d = np.maximum.accumulate(d[..., ::-1], 2)[..., ::-1]
+            x = np.arange(-int(2*falls/cell), int(2*falls/cell)+1)*cell
+        d = grey_dilation(d, structure=(-x*x/(2*(falls or radius)))[None, None, :])
+        self.depth = gaussian_filter(d, (0, .9, .9+.35*falls/cell))
 
     def __call__(self, x, z, side):
         return map_coordinates(self.depth, [(side > 0).astype(int), (x-self.low[0])/self.cell,
@@ -132,7 +142,7 @@ class Drape:
         across = min(100,32+length)
         reach = (across,min(220,32+1.6*length),across)
         self.ears = Rest(skin[abs(skin[:, 0]) > 4][:, [1, 2, 0]], .15, .9)
-        self.coat = Rest(worn[:, [0, 2, 1]], .4, 3.2,reach)
+        self.coat = Rest(worn[:, [0, 2, 1]], .4, 3.2, reach, 7.)
         self.neck = Rest(worn[worn[:, 2] > -22][:, [1, 2, 0]], .3, 1.4,(32,32,32))
         self.hood = Rest(hood[:, [0, 2, 1]], .2, .8,reach) if len(hood) else None
 
@@ -152,7 +162,7 @@ class Drape:
         if self.hood:
             # A lock caught inside the mouth of the hood cannot slide out over the shoulder.
             slide *= 1-ramp(-2, 0, depth)*ramp(0, 4, self.hood(across, z[at], np.ones_like(depth)))
-        path[..., 0] += slide[:, None]*ramp(self.shoulder+3, self.shoulder-7, z)
+        path[..., 0] += slide[:, None]*ramp(self.shoulder+5, self.shoulder-15, z)
         return path
 
     def part(self, path, o, own=None):
@@ -178,7 +188,7 @@ class Drape:
             high = self.ears(y[ear], z[ear], a)+(.55 if solid else .25)
             q[..., 0][ear] += np.sign(a)*np.maximum(0, high-abs(a))*temple[ear]
             x = q[..., 0]-o[0]
-        low = z < -4
+        low = z < 1
         if low.any():
             x, y, z, side = x[low], y[low], z[low], np.broadcast_to(side, low.shape)[low]
             # Beside the neck the nearest way out is often sideways. Give up that
@@ -188,20 +198,22 @@ class Drape:
             if neck.any():
                 a, b, c = x[neck], y[neck], z[neck]
                 out = np.maximum(0, self.neck(b, c, a)+.9-abs(a))
-                x[neck] += np.sign(a)*out*ramp(4, 2.5, out)*ramp(self.shoulder+.5, self.shoulder+4, c)
+                x[neck] += np.sign(a)*out*ramp(3, 1, out)*ramp(self.shoulder+.5, self.shoulder+6, c)
                 q[..., 0][low] = x+o[0]
-                part[neck] -= ramp(3, 1.5, out)*ramp(self.shoulder+.5, self.shoulder+5, c)
-            floor = self.coat(x, z, side)+.65
+                part[neck] -= ramp(3, 1.5, out)*ramp(self.shoulder-2, self.shoulder+11, c)
+            floor = self.coat(x, z, side)+(.65 if solid else .3)
             # Keep the order through the thickness of the sheet, including on contact.
             loft = .25 if solid else .14*np.maximum(0, side*(y-1.5))
-            depth = side*y+part*np.maximum(0, floor+loft-side*y)
+            press = floor+loft-side*y
+            # It feels what is below before it lies on it, so no hair is bent at one height.
+            depth = side*y+part*(np.maximum(0, press) if solid else np.logaddexp(0, press/1.2)*1.2)
             if self.hood:
                 # Between two layers the fibre gives up its loft, down to the thickness of the gap.
                 roof = self.hood(x, z, side)-1.1
                 room = np.maximum(roof-floor, 0)
                 under = np.minimum(floor+room, depth) if solid else floor+room*np.tanh((depth-floor)/(room+.01))
                 depth += (under-depth)*ramp(-6, -11, z)*(side > 0)*ramp(-1, 2, roof)*(depth > floor)
-            q[..., 1][low] += (side*depth-y)*ramp(-4, -8, z)
+            q[..., 1][low] += (side*depth-y)*ramp(1, -9, z)
         return q
 
     def fill(self, bulk, level, o):
@@ -363,7 +375,7 @@ def locks(path, r, side, levels, seed=0, u=None, long=None):
         near = join*ramp(8, 4, apart)                            # what runs another way joins no lock
         tight = (near*(pull*rng.uniform(.55, 1.25, many)).clip(0, .96)[own])[:, None]*ramp(free_, .85+.2*free_, u)*(1-free*ramp(.6, 1, u))
         ph, f, far = rng.uniform(0, TAU, (many, 1, 3)), rng.uniform(.5, 1.4, (many, 1, 3)), rng.uniform(.3, 1, (many, 1, 1))
-        wander = roam*far*(np.sin(TAU*f*u[:, None]+ph)-np.sin(ph))*u[:, None] if roam else 0*mid
+        wander = roam*far*(np.sin(TAU*f*u[:, None]+ph)-np.sin(ph))*u[:, None]**2 if roam else 0*mid
         def gather(s): return path[s]+(mid[own[s]]-path[s])*tight[s][..., None]+wander[own[s]]*near[s, None, None]
         path = np.concatenate(together(gather, batches(N, 8000)))
     return path, own
@@ -548,7 +560,7 @@ def lying(head, r, n, cut, young, seed, u, share, guides, body):
     # Hairs beside the part fall over it here and there, so the skin shows as a fine line. Behind, nothing is parted.
     side = np.sign(beside(q, cut)+chance(seed, "part").normal(0, .16, len(r)))*ramp(7, 2, q[:, 1]) if cut.down < 1 else np.zeros(len(r))
     G, left = min(len(r), guides), shrunk(cut)
-    reach = cut.length*left*(1.02+.5*cut.blunt)
+    reach = cut.length*left*(1.2+.4*cut.blunt)
     guide = fall(head, r[:G], n[:G], combed(head, cut), np.full(G, reach), 40, volume=cut.volume*(1-.6*cut.wet)*(1-.5*bool(cut.down)),
                  lift=.35+.5*cut.volume+cut.lift if cut.lift else None, coil=cut.coil, face=cut.face, stiff=2.2+2.5*cut.lift if not cut.down else 1.4, body=body, rng=chance(seed, "fall"))
     x, y, z = (guide[:, 0]-head.o).T
@@ -574,13 +586,15 @@ def lying(head, r, n, cut, young, seed, u, share, guides, body):
     k, w, _ = blend(guide[:, :2], r[:G], side[:G], r, side, np.zeros((len(r), 2)))
     if cut.shaved and not cut.fade: size = long[k[:, 0]]         # a line is a line
     else: size = (long[k]*w).sum(1)
+    b, c, e = cut.blunt, cut.clump, cut.coil
     few = rng.random((len(r), 2))
     size = size*(1-(.03+.16*(1-cut.blunt)*(1-.7*cut.round))*few[:, 0])
+    # Locks of every size end each at a place of its own.
+    for many in (40, 300): size = size*(1+.09*(1-b)*(1-.7*cut.round)*chance(seed, f"ends {many}").uniform(-1, 1, many)[cKDTree(q[:many]).query(q, workers=hands())[1]])
     size = np.where(young, np.minimum(size, .35+2.4*few[:, 1]**2), size)
     P = blend(guide, r[:G], side[:G], r, side, size[:, None]*u[None]/reach)[2]
-    b, c, e = cut.blunt, cut.clump, cut.coil
     g = (1-e)*ramp(.9, 1.5, cut.wave*TAU/cut.pitch)              # a wave that turns full circle is a ringlet: fewer locks, each held together
-    P, own = locks(P, r, side, [(4200*share, .3+.4*c+.3*cut.wet, 0, .5*e), ((360+500*e-200*g)*share+2, (.2+.75*c)*(1-.45*b)*(1-.35*e)*(1-g)+1.3*g, .42*cut.loose*(1-.7*b)*(1-e)*min(1, cut.length/9), .85*e)], seed, u, size)
+    P, own = locks(P, r, side, [(38*share+2, .5*(1-.3*b)*(1-e)*(1-g), .8*cut.loose*(1-.4*b)*(1-e)*min(1, cut.length/30), .3), (4200*share, .3+.4*c+.3*cut.wet, 0, .5*e), ((360+500*e-200*g)*share+2, (.2+.75*c)*(1-.45*b)*(1-.35*e)*(1-g)+1.3*g, .42*cut.loose*(1-.7*b)*(1-e)*min(1, cut.length/9), .85*e)], seed, u, size)
     if cut.coil > .3: own = cKDTree(r[:int(1900*share)+2]).query(r, workers=hands())[1]
     bank = body.part(P, head.o, own) if isinstance(body, Drape) else 0
     return curled(P, r, own, size, cut, seed, u, g), own, bank
@@ -593,7 +607,7 @@ def grow(head, r, n, edge, cut, ropes=(), fringe=None, *, seed=3, K=None, guides
     K = K or points(cut, ropes)
     u = np.linspace(0, 1, K)
     chances = dice.random((N, 3))
-    young = chances[:, 0] < .45*ramp(1.5, -.3, edge)+.015*cut.loose         # towards the line hair is younger, shorter and finer
+    young = chances[:, 0] < .2*ramp(1.5, -.3, edge)+.015*cut.loose          # towards the line hair is younger, shorter and finer
     path, own, taken, tied = np.empty((N, K, 3), "f4"), np.zeros(N, int), np.zeros(N, bool), np.zeros(N, bool)
     bank = np.empty(N, "i1")
     if fringe:
@@ -615,14 +629,37 @@ def grow(head, r, n, edge, cut, ropes=(), fringe=None, *, seed=3, K=None, guides
     ph, f = each.uniform(0, TAU, (N, 1, 3)).astype("f4"), each.uniform(.5, 2.2, (N, 1, 3)).astype("f4")
     kept = np.where(tied, .45, 1)
     much = (np.where(fly, .36, .03+.04*cut.loose)*min(1, cut.length/8)*(1-.7*cut.wet)*kept)[:, None, None]*ramp(0, .5, u)[:, None]
+    # No two leave the skin quite the same way, and a few cm on they run together.
+    aim = each.normal(0, .22, N)
     def stray(s):
         loose = (np.sin(TAU*f[s]*u[:, None]+ph[s])-np.sin(ph[s]))*much[s]
+        far = run(path[s])
+        loose += (np.cross(n[s], norm(path[s, 1]-path[s, 0]))*aim[s, None])[:, None]*(far*np.exp(-far/2.2))[..., None]
         if isinstance(body, Drape):
             path[s, 1:] = body.lay(path[s, 1:]+loose[:, 1:], head.o, bank[s, None])
         else: path[s] += loose
     together(stray, batches(N, 8000))
-    fine = (.35+.65*ramp(-.3, 2.2, edge))*np.where(young, .62, 1)*np.where(fly, .7, 1)
+    fine = edged(edge)[1]*np.where(young, .62, 1)*np.where(fly, .7, 1)
     return path, fine, own
+
+
+def down(path, r, q, n, edge, cut, seed, K=7):
+    """The short fine hairs at the edge of growth, rooted in `q`. Each goes the way of the hairs `path` that grow beside it from `r`,
+    more or less, and stays behind."""
+    N, dice, v = len(q), chance(seed, "down"), np.linspace(0, 1, K)
+    far, i = cKDTree(r).query(q, 3, workers=hands())
+    w = 1/(far+.2)
+    w /= w.sum(1, keepdims=True)
+    long = np.minimum(.25+.35*dice.random(N)+2.6*edged(edge)[2]*dice.random(N)**2.5, .5*cut.length)
+    part = path[:, :max(2, int(np.ceil(path.shape[1]*.6)))]
+    lain = run(part)[:, -1]
+    d = 0
+    for k in range(3):
+        d = d+(along(part[i[:, k]], (long/np.maximum(lain[i[:, k]], .1))[:, None]*v)-part[i[:, k], :1])*w[:, k, None, None]
+    a, bow = dice.normal(0, .2, (N, 1, 1)), dice.normal(0, .2, (N, 1, 1))*v[None, :, None]
+    side = np.cross(n[:, None], d)
+    path = q[:, None]+d*np.cos(a+bow)+side*np.sin(a+bow)+n[:, None]*(dice.random((N, 1, 1))**3*.2*long[:, None, None]*v[None, :, None])
+    return path.astype("f4"), .75*edged(edge)[1]*dice.uniform(.7, 1.2, N)
 
 
 def points(cut, ropes=()):
@@ -630,7 +667,7 @@ def points(cut, ropes=()):
     left = cut.length*shrunk(cut)
     K = 6+.55*min(left, 60)+(7*left/cut.pitch if cut.wave > .05 else 0)
     for one in ropes:
-        K = max(K, 40+7*one.length/6 if one.lay != "loose" and one.end == "fall" else 76 if one.end == "wind" else 34)
+        K = max(K, 40+7*one.length/6 if one.lay != "loose" and one.end == "fall" else 60 if one.end == "wind" else 34)
     return int(np.clip(K, 5, 76))
 
 
@@ -695,9 +732,11 @@ def held(head, r, n, cut, one, young, seed, u, share, body):
     elif one.lay != "loose": own = (phi/TAU*one.many).astype(int)*20+rng.integers(0, 20, N)
     A = A+(B[:, :1]-A[:, -1:])*ramp(.55, 1, v)[:, None]
     path = np.concatenate((A, B[:, 1:]), 1)
-    few = np.flatnonzero(young)                                  # too short to be held
+    x, y, z = (r-head.o).T
+    ear = (np.abs(x) > 5) & (y < .5) & (z < .2)
+    few = np.flatnonzero(young | ear)                            # too short to be held, as all is that grows down before the ear
     if len(few):
-        path[few] = along(path[few], u[None]*rng.uniform(.05, .26, (len(few), 1)))
+        path[few] = along(path[few], u[None]*(rng.uniform(.05, .26, len(few))*np.where(ear[few], .2, 1))[:, None])
         path[few] += n[few][:, None]*(u**1.5)[None, :, None]*rng.uniform(.05, .6, (len(few), 1, 1))
     return path, own, body.part(line[None], head.o) if isinstance(body, Drape) else 0
 

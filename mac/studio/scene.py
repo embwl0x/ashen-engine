@@ -1348,17 +1348,17 @@ def whole_view(scene, camera, bends=False, automatic=True, extend=True):
     gap = np.maximum(low-eye, eye-high)
     outside = np.linalg.norm(np.maximum(0, gap), axis=1)
     if automatic:
-        # Inside a room measure to its nearest wall. Between copies the empty part of their common box does not count.
-        distance = np.maximum(outside, -gap.max(1))
+        from .swarm import clearance
+        corner = 1/math.sqrt(1+(1+getattr(scene,"aspect",16/9)**2)*math.tan(math.radians(camera.fov/2))**2)
+        limit = max(2*Camera.near, camera.near/(.9*corner))
+        distance = outside.copy()
         for i in np.flatnonzero(outside < 2*Camera.near):
             o = objects[i]
-            if hasattr(o, "records"):
-                from .swarm import clearance
-                distance[i] = max(outside[i], clearance(o, eye))
+            if hasattr(o, "records") or not outside[i]:
+                distance[i] = max(outside[i], clearance(o, eye, limit))
         # Even a point at the corner of the picture is at least this far forward.
         ahead = np.subtract(camera.target, eye)
         ahead /= np.linalg.norm(ahead)
-        corner = 1/math.sqrt(1+(1+getattr(scene,"aspect",16/9)**2)*math.tan(math.radians(camera.fov/2))**2)
         depth = np.maximum(((boxes-eye) @ ahead).min(1), distance*corner).min()
         # Ease back to the target setting over one plane width. A floor a metre down need not change a street view.
         closest = float(distance.min())
