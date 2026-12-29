@@ -395,8 +395,7 @@ def full(hour,opens,lasts):
 
 def blocks(b):
     """The middle of each block of a grid, and how far apart they are."""
-    centres = next(group for k,group in b.street if k=="posts").records[::4,3:12:4]
-    return centres,round((b.size-16)/np.sqrt(len(centres)),5)
+    return b.blocks
 
 
 def frontage(b):
@@ -798,7 +797,7 @@ def shop_staff(host,folk):
 def on_foot(scene,host,name,seed):
     state = getattr(scene,"world",{})
     share,guests = state.get("people",1),state.get("guests",state.get("people",1))
-    if getattr(scene,"still",False) or not (share or guests) or not host.mesh.lines and not any(k=="posts" for k,_ in host.mesh.street): return
+    if getattr(scene,"still",False) or not (share or guests) or not host.mesh.lines and not len(blocks(host.mesh)[0]): return
     weather = state.get("temperature",20)<9,tuple(state.get("wind",(0,0)))
     many = np.ceil(max(share,guests))
     town,hour = host.mesh,state.get("hour",19)
@@ -856,7 +855,7 @@ def grid(mesh,east,way,fixed,start,t):
     along = (travel+loop/2)%loop-loop/2
     p = np.stack(np.broadcast_arrays(np.where(east,along,fixed),np.where(east,fixed,along),.015),-1)
     if mesh.street_z: p[...,2] += mesh.street_z(p.reshape(-1,3)[:,:2]).reshape(along.shape)
-    return p,travel,np.floor((travel+loop/2)/loop).astype(int)
+    return p,travel*way,np.floor((travel+loop/2)/loop).astype(int)
 
 
 def clear_grid(mesh,rows,group):
@@ -947,7 +946,7 @@ def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):
             keep = clear_lane(host,group)[own]
             if not keep.any(): continue
             at,turn,paint,ids,travel,which,fixed,east = (a[keep] for a in (at,turn,paint,ids,travel,which,fixed,east))
-        parts = drawn(scene,f"{name}.cars{car}",name,kinds,which,at,turn,paint,ids,abs(travel),eye,fov,host.material.tag,host.casts_shadow,daylight)
+        parts = drawn(scene,f"{name}.cars{car}",name,kinds,which,at,turn,paint,ids,travel,eye,fov,host.material.tag,host.casts_shadow,daylight)
         if lost: continue
         lit = len(getattr(scene,"glows",()))
         town.traffic.append((parts,fixed,east,lit))

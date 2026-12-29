@@ -295,6 +295,12 @@ def times(build, breaks, path):
     return start,seats,at,blow.get("hit")
 
 
+def lifetime(schedule):
+    """A support stands from its last landing up to, but excluding, its blow."""
+    _,seats,at,_ = schedule
+    return (seats[-1] if seats else 0.), (at if at is not None else float("inf"))
+
+
 def actions(data):
     groups = {}
     for key,item in data["objects"].items():
@@ -669,17 +675,18 @@ def planned(shot,token,lenses):
     plan = Pieces(objects,not building,hit,rng,origins if split else None)
     low = np.min([p.min(0) for p in plan.pieces],0)
     high = np.max([p.max(0) for p in plan.pieces],0)
-    floor = min(0.,low[2])
-    # A support that has just broken, or has yet to arrive, cannot catch these pieces.
-    absent = {i for group,(_,ends,blow,_) in scene.actions.values()
-              if (ends and time<ends[-1]) or (blow is not None and time>=blow) for i in group}
+    absent = set(indices)
+    for group,schedule in scene.actions.values():
+        start_at,end_at = lifetime(schedule)
+        if not start_at<=time<end_at: absent.update(group)
     def under(o):
         p = corners(o.mesh) @ o.transform.T+o.position
         a,b = p.min(0),p.max(0)
         return (a,b) if (b[:2]>=low[:2]).all() and (a[:2]<=high[:2]).all() else None
-    free = lambda some: [o for i,o in enumerate(some) if i not in absent and i not in indices and not hasattr(o,"records")]
-    for o in free(scene.objects):
-        if (box := under(o)) and box[1][2]<=low[2]+1e-5: floor = max(floor,box[1][2])
+    def free(some):
+        return (o for i,o in enumerate(some) if i not in absent and not hasattr(o,"records") and getattr(o,"_nature_tag",None)!="water")
+    floor = max((box[1][2] for o in free(scene.objects) if (box := under(o)) and box[1][2]<=low[2]+1e-5),
+                default=min(0.,low[2]))
     # What they land on, the highest first. Relief may lie a little above the shape it grows from, and a piece may dip into it.
     tops = [(o,*box) for o in free(whole) if hasattr(o,"owner") and (box := under(o)) and abs(box[1][2]-floor)<.03]
     plan.tops = sorted(tops,key=lambda top: -top[2][2])

@@ -702,10 +702,8 @@ BROAD = 1.85                                 # metres of a pavement round a bloc
 
 
 def strolling(mesh,density,seed,cold,wind,blocks=None,among=()):
-    """Each set of four lamp posts gives one block. Stay between the trees and the shop fronts. Blocks gives the one of each person."""
-    posts = next(group for k,group in mesh.street if k=="posts")
-    centres = posts.records[::4,3:12:4]
-    pitch = round((mesh.size-16)/np.sqrt(len(centres)),5)
+    """Stay between the trees and the shop fronts. Blocks gives the block of each person."""
+    centres,pitch = mesh.blocks
     rng = np.random.default_rng(seed+(58 if blocks is None else 61))
     n = max(1,round(len(centres)*pitch*min(.39*density,2.6)))         # no more than have room to walk
     which = np.arange(n)%len(centres)

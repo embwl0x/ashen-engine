@@ -9,6 +9,7 @@ import numpy as np
 from .crew import every, once
 from .once import lasting, whole
 from .later import Later
+from .nature import footprint, water_level
 from .sculpt import Figure, norm, pigment, triangle_count, xyz
 from .world import settle, sampler
 
@@ -717,7 +718,7 @@ def wilds(q,n,around,layer,sun,water,seed,reserve):
     """How wild it is there, how wet, and how far from the town."""
     x,y,v = around
     soil = .48+.23*np.sin(1.27*x-.89*y)+.16*np.cos(4.1*y+2.3*x)-.17*(n@sun)
-    if water is not None: soil = np.maximum(soil,np.clip(1-(q[:,2]-water)*.34,0,1))
+    if water is not None: soil = np.maximum(soil,np.clip(1-(q[:,2]-water_level(water,q))*.34,0,1))
     gap = gaps(q,reserve) if reserve is not None else np.zeros(len(q))+12
     wild = np.clip((1-n[:,2])*4.5+.002*q[:,2]+soil*.82+.26*np.sin(v*3+x)+.00061*gap-.39,0,1)
     return wild,np.clip(soil,0,1),gap
@@ -754,7 +755,7 @@ def patch(tri,scale,eye,detail,farm,water):
     def spacing(mid):
         pitch = np.maximum(scale*.076,distance(mid,eye)*.074)/detail
         if farm: pitch *= .47+.53*np.clip(5/np.maximum(pitch,.01),0,1)
-        if water is not None: pitch *= .29+.71*np.clip(abs(mid[:,:,2]-water)/.16,0,1)
+        if water is not None: pitch *= .29+.71*np.clip(abs(mid[:,:,2]-water_level(water,mid))/.16,0,1)
         return pitch
     return divide(tri,spacing)
 
@@ -828,7 +829,7 @@ def surface(m,turn,place,layer,eye,detail,weather,water,sun,seed):
     normal = norm(np.cross(b-a,c-a)).repeat(3,0)
     if farm: normal = norm(normal+(n[corner]-normal)*np.clip(d[corner,None]*.006,0,1))
     wet = np.clip(weather["wet"]+.77-level,0,1)
-    if water is not None: wet = np.maximum(wet,np.clip(1.1-3*(p[:,2]-water),0,1))
+    if water is not None: wet = np.maximum(wet,np.clip(1.1-3*(p[:,2]-water_level(water,p)),0,1))
     # Fields are painted by the point. Plants on other ground ask which way each face looks, so by the corner.
     if not farm: p,d,wet = q,d[corner],wet[corner]
     tint,cover,width,total = np.zeros_like(p),np.zeros(len(p)),0.,0.
@@ -842,7 +843,8 @@ def surface(m,turn,place,layer,eye,detail,weather,water,sun,seed):
                         piece.get("damp"),wet,piece.get("shade"),1-np.clip(normal@sun,0,1),pitch=d*.074)
         lo,hi = piece.get("height",(-1e9,1e9))
         low,high = np.cos(np.radians(piece.get("slope",(0,60))))
-        loss *= (p[:,2]>=max(lo,water if water is not None else lo))&(p[:,2]<=hi)&(normal[:,2]>=high-1e-7)&(normal[:,2]<=low+1e-7)
+        if water is not None: lo = np.maximum(lo,water_level(water,p))
+        loss *= (p[:,2]>=lo)&(p[:,2]<=hi)&(normal[:,2]>=high-1e-7)&(normal[:,2]<=low+1e-7)
         dye = pigment(plant.get("color",plant.get("bark","#617636"))) if "body" in plant else foliage(plant,weather)
         tint += loss[:,None]*dye
         cover += loss
@@ -880,7 +882,7 @@ def scatter(ground, barriers, radius, *, soil=None, **opts):
 
 def sown(m, transform, position, barriers, radius, soil, *, count=500, slope=(0,60), height=(-1e9,1e9), size=(.8,1.25),
             seed=0, lean=0, clumps=.25, stand=None, density=None, eye=None, detail=1, patch=None,
-            damp=None, shade=None, path=None, trail=None, lift=0, sun=None, plot=None, wild=None, edge=None, rows=None):
+            damp=None, shade=None, path=None, trail=None, lift=0, sun=None, plot=None, wild=None, edge=None, rows=None, channel=None):
     """Sample in proportion to face area, then leave room round every foot."""
     from scipy.spatial import cKDTree
     from .swarm import turns
@@ -937,6 +939,7 @@ def sown(m, transform, position, barriers, radius, soil, *, count=500, slope=(0,
     if stand.get("young"): scale *= np.where(rng.random(len(i))<stand["young"],.44,1.)
     mountain = not hasattr(m,"parcels") and stand.get("shelter",bool(stand) and "body" not in stand) and len(i)>1 and np.ptp(q[:,2])>25
     keep = (p[:,2]>=height[0])&(p[:,2]<=height[1])
+    if channel is not None: keep &= p[:,2]>=water_level(channel,p)+.001
     if hasattr(m,"parcels") and len(i):
         # Most candidates fall in another crop. Only the rest asks about the soil and the way to the town.
         if rows is not None and rows<=0: raise ValueError("Give rows in metres, such as .68")
@@ -1160,6 +1163,7 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
                 water = copy(o)
                 water.mesh,water.material = o.mesh.stream,Surface("#ffffff",made="rock",reflection=.9 if o.mesh.sea is not None else 0,transmission=.78)
                 water.owner,water.part,water.casts_shadow = name,"water" if o.mesh.sea is not None else "river",False
+                water._nature_tag = "water"
                 water.known_as = f"{name}.{water.part}"  # the shutter matches land and water separately
                 extras.append(water)
                 scene.runs = getattr(scene,"runs",False) or o.mesh.runs
@@ -1211,7 +1215,7 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
         ground = objects[base]
         if "ground" in opts:
             spec = row(opts["ground"],GROUNDS)
-            water = scene.reflection_z
+            water = footprint(scene)
             town = getattr(ground.mesh,"country",None)
             if town:
                 lo,hi,reserve,sea = town
@@ -1256,7 +1260,7 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
                     if "shore" in piece:
                         piece["water"] = None
                         if water is None: raise ValueError("Add water for shore or give height in world metres")
-                        piece["height"] = (np.asarray(piece.pop("shore"))+water).tolist()
+                        piece["height"] = (np.asarray(piece.pop("shore"))+(water[0] if isinstance(water,tuple) else water)).tolist()
                 layer = dict(layer,pieces=pieces,path=spec.get("path",layer.get("path")))
                 light = tuple(sun) if "fields" in layer or any("shade" in v for v in pieces) else None
                 signature = ground.mesh,ground.transform.tobytes(),ground.position.tobytes(),repr(layer),tuple(weather.items()),tuple(anchor),detail,seed,water,light
@@ -1313,8 +1317,9 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
                     else: boxes.append(bounds(obj))
                 barriers.append((close,margin,boxes))
         low,high = opts.get("height",(-1e9,1e9))
-        water = opts.pop("water",scene.reflection_z)
-        if water is not None: low = max(low,water+.001)
+        water = opts.pop("water",footprint(scene))
+        if isinstance(water,tuple): opts["channel"] = water
+        elif water is not None: low = max(low,water+.001)
         opts["height"] = low,high
         radius = 0
         if on in soil: opts["trail"] = soil[on].get("path")

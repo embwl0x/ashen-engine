@@ -46,6 +46,7 @@ VOLUMES = {
 }
 
 # Open rows of one continuous GPU liquid and wave law.
+CHANNEL_REACH = 600.
 WATER_BASE = dict(waves=None, chop=.65, gravity=9.81, shore=None, slope=.058, width=None,
                   flow=None, color="#062638", roughness=.035, metallic=0., foam=1., clarity=1.)
 WATERS = {
@@ -165,6 +166,21 @@ def _ensure_world(scene, **updates):
     if "wind" in updates and updates["wind"] is not None:
         scene.wind = tuple(float(x) for x in updates["wind"])
     return cur
+
+
+def footprint(scene):
+    """A level for open water, or a level and half-width for a channel along X."""
+    water = (getattr(scene, "_nature", None) or {}).get("water")
+    if water and water["chan"]:
+        return water["z"], water["chan"]
+    return scene.reflection_z
+
+
+def water_level(water, points):
+    if isinstance(water, tuple):
+        z, half = water
+        return np.where(np.abs(points[..., 1]) <= half, z, -np.inf)
+    return water
 
 
 def water_surface(x, y, t, water):
@@ -306,7 +322,7 @@ def add_water(scene, t, kind=None, z=0., *, like=None, waves=None, chop=None, gr
                  ("flow", flow), ("color", color), ("roughness", roughness), ("metallic", metallic), ("foam", foam), ("clarity", clarity)):
         if v is not None:
             row[k] = v
-    has_chan = (row["shore"] is None) and (row["width"] is not None)
+    chan = max(0., float(row["width"] or 0.) * .5) if row["shore"] is None else 0.
     st = _state(scene)
     wk_list = list(st["wakes"])
     for item in wakes:
@@ -325,11 +341,11 @@ def add_water(scene, t, kind=None, z=0., *, like=None, waves=None, chop=None, gr
         waves=max(.005, float(row["waves"])), chop=max(0., float(row["chop"])), z=float(z),
         gravity=max(.2, float(row["gravity"])), flow=(float(row["flow"][0]), float(row["flow"][1])),
         shore=None if row["shore"] is None else float(row["shore"]), slope=max(.01, float(row["slope"])),
-        chan=float(row["width"]) * .5 if has_chan else 0., foam=max(0., float(row["foam"])),
+        chan=chan, foam=max(0., float(row["foam"])),
         clarity=max(0., float(row["clarity"])),
     )
     scene.reflection_z = float(z)
-    mesh = water_sheet(3200. if not has_chan else 600.)
+    mesh = water_sheet(CHANNEL_REACH if chan else 3200.)
     surf = _surface(row["color"], roughness=max(.005, float(row["roughness"])), metallic=float(row["metallic"]), reflection=1.)
     return mesh, surf
 
@@ -388,7 +404,7 @@ def add_weather(scene, t, kind=None, amount=None, *, like=None, fall=None, size=
     _state(scene)["weather"] = dict(
         fall=max(0., fall_v), size=max(.0003, float(row["size"])), streak=max(0., float(row["streak"])),
         flutter=max(0., float(row["flutter"])), vel=vel, color=rgb, glow=max(0., float(row["glow"])),
-        puddles=max(0., pud), lightning=max(0., lit_k), seed=int(seed) % 512,
+        puddles=max(0., pud), lightning=max(0., lit_k), seed=int(seed),
     )
     flash, bdir = lightning_state(t, lit_k, seed)
     lamps = list(getattr(scene, "lamps", ()))
@@ -441,6 +457,10 @@ def _world_aabb(obj):
     return wc - we, wc + we
 
 
+def _crest(water):
+    return water["z"] + 1.5 * water["waves"] + .25
+
+
 def _sample_bathymetry(scene, z0, cx, cy, water):
     """Build (and cache strictly by exact positions array identity + exact transforms) a 32x32 depth grid."""
     span = 84.
@@ -457,7 +477,7 @@ def _sample_bathymetry(scene, z0, cx, cy, water):
         lo, hi = _world_aabb(obj)
         if hi[0] < ox or lo[0] > ox + span or hi[1] < oy or lo[1] > oy + span:
             continue
-        if lo[2] > z0 + 18. or hi[2] < z0 - 22.:
+        if lo[2] > _crest(water) or hi[2] < z0 - 22.:
             continue
         if max(hi[0] - lo[0], hi[1] - lo[1]) < 8.0:
             continue
@@ -586,6 +606,7 @@ def _add_roof_snow_caps(scene, snow_w):
             gl_xy = np.array([0., 0.])
         # Smooth closed 3D snow cushion: C-infinity rounded-rectangle squircle planform + plump crown + full 8-ring semicircular bullnose rim seated flush into the roof top (zero dark underside line, zero broken corner or back edge).
         k_snow = min(float(snow_w), 1.4)
+        depth = min(1., (k_snow - .05) / .95)
         z_scale = max(float(np.linalg.norm(T[:, 2])), 1e-3)
         hx, hy = .5 * (lx1 - lx0), .5 * (ly1 - ly0)
         cx_l, cy_l = .5 * (lx0 + lx1), .5 * (ly0 + ly1)
@@ -599,7 +620,7 @@ def _add_roof_snow_caps(scene, snow_w):
         # Generous soft wind-sculpted overhang clearing the roof box's own snow-lifted bevel on all sides & corners
         # (prevents lifted roof bevel edges or corners from poking through the snow cushion skirt).
         soft_wave = .86 + .08 * np.sin(th * 3.0 + .6) + .06 * np.cos(th * 5.0 - 1.1)
-        over_scale = 1.0 + (.114 + .028 * down_b * soft_wave) * k_snow
+        over_scale = 1.0 + (.114 + .028 * down_b * soft_wave) * k_snow * depth
         # Smooth continuous dome + semicircular bullnose roll wrapping cleanly outside the roof edge before tucking under.
         r_dom = np.linspace(0.04, 0.92, 9)
         h_crown = (.26 + .06 * k_snow)
@@ -619,7 +640,7 @@ def _add_roof_snow_caps(scene, snow_w):
             z_m = z_rim_top + (h_crown - z_rim_top) * arch + (drift + slope_plump) * k_snow * (1. - u_r ** 2)
             rings_x.append(px_r)
             rings_y.append(py_r)
-            rings_z.append(lz1 + z_m / z_scale)
+            rings_z.append(lz1 + depth * z_m / z_scale)
         # 8-ring semicircular bullnose rim wrapping smoothly from z_rim_top (a=0) around equator (a=pi/2) to roof tuck (a=pi).
         bull_ang = np.linspace(0.20, math.pi, 8)
         for ang in bull_ang:
@@ -631,15 +652,15 @@ def _add_roof_snow_caps(scene, snow_w):
             z_m = tuck + bull_r * (1.0 + c_a) + eave_drape
             rings_x.append(px_r)
             rings_y.append(py_r)
-            rings_z.append(lz1 + z_m / z_scale)
+            rings_z.append(lz1 + depth * z_m / z_scale)
 
         rx_a = np.stack(rings_x, axis=0)
         ry_a = np.stack(rings_y, axis=0)
         rz_a = np.stack(rings_z, axis=0)
         n_ring = rx_a.shape[0]
         # Add center apex vertex (index 0) and bottom center vertex (index -1) to make a 100% watertight closed mesh.
-        apex_z = float(np.mean(rz_a[0]) + .004 / z_scale)
-        base_z = float(lz1 + tuck / z_scale)
+        apex_z = float(np.mean(rz_a[0]) + depth * .004 / z_scale)
+        base_z = float(lz1 + depth * tuck / z_scale)
         ring_pts = np.stack([rx_a, ry_a, rz_a], axis=-1).reshape(-1, 3).astype("f4")
         all_pos = np.vstack([
             np.array([[cx_l, cy_l, apex_z]], "f4"),
@@ -723,7 +744,7 @@ def floating(scene, t, water, wakes):
                 wakes.append((px, py, math.atan2(vel[1], vel[0]), -math.hypot(vel[0], vel[1])))
             elif len(wakes) < 8:
                 wakes.append((px, py, max(.35, .45 * span), .85))
-        elif span < 28. and lo[2] < z0 + 1.5 * hs + .25 and hi[2] > z0 - 2.5 * hs - .1 and len(wakes) < 8:
+        elif span < 28. and lo[2] < _crest(water) and hi[2] > z0 - 2.5 * hs - .1 and len(wakes) < 8:
             wakes.append((.5 * float(lo[0] + hi[0]), .5 * float(lo[1] + hi[1]), max(.25, .46 * span), 1.0))
 
 
@@ -773,18 +794,18 @@ def seen(scene, camera):
         _add_roof_snow_caps(scene, snow_w)
     bathy_pack = None
     if water is not None:
-        z0, hs = water["z"], water["waves"]
+        z0 = water["z"]
         cx, cy = round(float(eye[0]) / 4.) * 4., round(float(eye[1]) / 4.) * 4.
+        chan = water["chan"]
         for obj in scene.objects:
-            if getattr(obj, "_nature_tag", None) == "water":
+            if getattr(obj, "_nature_tag", None) == "water" and getattr(obj.mesh, "wave_surface", False):
                 obj.records[0, 3] = cx
-                obj.records[0, 7] = 0. if water["chan"] > .5 else cy
+                obj.records[0, 7] = 0. if chan else cy
                 obj.records[0, 11] = z0
-                if water["chan"] > .5:
-                    obj.records[0, 5] = max(.02, water["chan"] / 600.)
-                continue
+                if chan:
+                    obj.records[0, 5] = chan / CHANNEL_REACH
         floating(scene, t, water, wakes)
-        if water["chan"] <= .5:
+        if not chan:
             bathy_pack = _sample_bathymetry(scene, z0, cx, cy, water)
 
     # Probe real rock ledges under any falling-water volume (found once for all subframes).
@@ -868,7 +889,7 @@ def seen(scene, camera):
     if wx:
         rows[4] = (wx["fall"], wx["size"], wx["streak"], wx["flutter"])
         rows[5] = (*wx["vel"], wx["glow"])
-        rows[6] = (*wx["color"], float(wx["seed"]) + min(.99, wx["puddles"] * .5))
+        rows[6] = (*wx["color"], float(wx["seed"] % 512) + min(.99, wx["puddles"] * .5))
         flash, bdir = lightning_state(t, wx["lightning"], wx["seed"])
         rows[7] = (*bdir, flash)
     for i, vr in enumerate(vols):

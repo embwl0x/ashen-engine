@@ -1569,9 +1569,10 @@ def design(style,r,height=None,span=None,past=None):
     return s
 
 
-def tower(height=None,width=None,depth=None,style="glass",color=None,seed=0,models=(),sign=None,stack=None,lens=None):
+def tower(height=None,width=None,depth=None,style="glass",color=None,seed=0,models=(),sign=None,stack=None,lens=None,hour=None):
     """One building, only written down, so that all of a frame are made together."""
     settings = dict(like=style) if isinstance(style,str) else dict(style)
+    if hour is not None: settings.setdefault("hour",hour)
     if sign is not None: settings["sign"] = sign
     if stack is not None: settings["stack"] = stack
     settings.setdefault("only",True)                       # whoever asks for one house knows who lives there
@@ -3282,6 +3283,7 @@ def survey(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,mo
     if ground and not callable(ground) and hasattr(ground[0],"at"):
         origin = landing(*ground)
         ground = ground[0],tuple(ground[1]-origin),*ground[2:]
+    blocks = []
     lines = None if "reasons" in s else paths(size,s,seed) if s and not s.get("grid") else None
     if lines is not None and not lines: raise ValueError("Give a street with two points, or rows=1")
     if lines or "reasons" in s:
@@ -3319,6 +3321,7 @@ def survey(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,mo
                 lots = {k:district(edits.pop(k)) for k in list(edits) if k.startswith(address+"/")}
                 local = np.random.default_rng(change.pop("seed",r.integers(2**32)))
                 if b.limit and b.limit([x,y])>0: continue
+                blocks.append((x,y,0))
                 if b.street_z and not change and not lots and radius>.27 and radius>local.uniform(.27,.49):
                     edge = s.get("edge") or ["timber","brick","barn"]
                     change.update(style=edge[local.integers(len(edge))] or "timber",height=local.uniform(5,11),paving="#817765")
@@ -3370,8 +3373,7 @@ def survey(size,height,seed,traffic,wet,snow,square,changes,settlement,ground,mo
         [np.array([[x,y,0] if axis else [y,x,0] for y in (-size/2,size/2)]) for x in roads for axis in (0,1)],
         s.get("width",6)/2 if lines else 8)
     town.walks,town.walkers,town.lines,town.draws,town.feet = b.walks,s.get("walkers",{}),lines,b.draws,np.reshape(b.feet,(-1,2))
-    # The pavement builder derives pitch from the number of occupied blocks.
-    town.size = 16+pitch*np.sqrt(len(b.posts)/4) if b.limit and not lines else size
+    town.blocks = np.asarray(blocks,"f4").reshape(-1,3),round(pitch,5)
     town.walked = copy(town)                 # what its walkers go by. It knows none of the towns cut from it, or none would ever go
     return town
 
