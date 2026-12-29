@@ -1365,7 +1365,7 @@ final class Room: NSView, NSMenuItemValidation {
         guard let file else { say("Copied. Paste it to your agent"); return }
         posted = ((file as NSString).lastPathComponent as NSString).deletingPathExtension
         if to?.here == false { looks.kept.insert(file) }
-        say("Sent to "+(to?.name ?? "whoever is free"))
+        say((to?.here == false ? "Waiting for " : "Sent to ")+(to?.name ?? "whoever is free"))
         taken()
     }
 
