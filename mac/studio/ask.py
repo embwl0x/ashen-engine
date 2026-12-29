@@ -806,6 +806,8 @@ def shelves():
     from . import sound
     def presets(base, rows):
         return {name:{k:v for k,v in {**base,**row}.items() if v is not None} for name,row in rows.items()}
+    def actions(rows):
+        return {name:dict(like=name,**{k:v for k,v in row.items() if k not in ("play","side")}) if "play" in row else row for name,row in rows.items()}
     return {
         "blow": (STRIKERS, 's.box(name="b"); s.blow("b",.5,[0,0,1],like=?)'),
         "car": (MOTORS, "s.car(kind=?)"),
@@ -835,12 +837,12 @@ def shelves():
         "material made": (ROWS, "s.box(made=?)"),
         "body": (PEOPLE, "s.measured(physique=?)"),
         "grip": (GRIP, "s.measured(dict(grip_r=?))"),
-        "goal": (GOALS, "s.measured(?)"),
+        "goal": (actions(GOALS), "s.measured(?)"),
         "rig": (RIGS, "s.person(rig=?)"),
         "gait": (PACES, 's.person(rig=dict(like="dog",gait=?),do=["walk"])'),
         "pad": (PADS, 's.person(rig=dict(like="dog",segments=dict(fore_l=dict(foot=?))))'),
         "under": (UNDER, 's.person(rig=dict(like="dog",segments=dict(fore_l=dict(under={?:1}))))'),
-        "verb": (VERBS, deed),
+        "verb": (actions(VERBS), deed),
         "hair": (CUTS, "s.person(hair=?)"),
         "coat": (COATS, 's.person(rig=dict(like="dog",coat=?))'),
         "who": (WHO, "s.crowd(2,who=?)"),
@@ -1006,15 +1008,16 @@ def ask(question, most=3):
     if row := preset(question): return row
     if question in HELPERS and question!="studio.body": return helper(question)
     if question=="verb" or question.startswith("verb "):
-        from .act import VERBS, PACE, read
+        from .act import PACE, read
         from .schema import DEED, SITES
+        verbs = books()["verb"]
         if question!="verb":
             notice = {}
-            row = read(question[5:],notice=notice)
-            name = max((k for k in VERBS if question[5:].replace("_"," ").startswith(k)),key=len,default=None)
+            row = read(question[5:],verbs,notice)
+            name = max((k for k in verbs if question[5:].replace("_"," ").startswith(k)),key=len,default=None)
             entry = preset("verb "+name) if name else {}
             return dict(entry,row=row,example=deed(question[5:],row),**({"read_as":notice} if notice else {}))
-        return dict(schema=DEED,sites=SITES,rows=VERBS,pace=PACE,python='s.person(do=["sit on the stool","drink from the cup"])')
+        return dict(schema=DEED,sites=SITES,rows=verbs,pace=PACE,python='s.person(do=["sit on the stool","drink from the cup"])')
     from .body import RIGS, PACES, PADS, UNDER, jointed
     from .schema import RIG, PACE as GAIT, PAD, UNDER as BONED
     from .hair import COATS
@@ -1022,7 +1025,7 @@ def ask(question, most=3):
         if question==key: return dict(schema=schema,rows=rows,about=jointed.__doc__,python='s.person(rig="dog",do=["walk"])',**(dict(coats=COATS) if key=="rig" else {}))
     if question=="goal":
         from .schema import INTENT
-        return dict(schema=INTENT,rows=GOALS,python='s.measured("wave")',json=dict(shape="measured",goal="wave"))
+        return dict(schema=INTENT,rows=books()["goal"],python='s.measured("wave")',json=dict(shape="measured",goal="wave"))
     if question in ("body","studio.body"):
         from .schema import PHYSIQUE
         return dict(helper("studio.body"),schema=PHYSIQUE,rows=PEOPLE,grips=GRIP,goals=list(GOALS),bones=kit().bones)

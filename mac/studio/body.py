@@ -188,7 +188,7 @@ GOALS = dict(
     tired=dict(travel=.49,tired=.9), climb=dict(route=[dict(stairs=4)]),
     sit=dict(seat=[0,.36,.44],lean=7,lap=.72), squat=dict(drop=.32,lean=36,reach_l=[.1,-.9,.21],reach_r=[-.1,-.9,.21]),
     raise_arm=dict(reach_l=[.12,-.12,.98],fingers_l=[0,0,1],edge_l=[-1,0,0]),
-    wave=dict(play="wave"),
+    wave=dict(play="wave",side="left"),
     hips=dict(reach_l=[.015,-.06,-.66],reach_r=[-.015,-.06,-.66],elbow_l=[1,.35,0],elbow_r=[-1,.35,0],
               fingers_l=[-.45,-.62,-.55],fingers_r=[.45,-.62,-.55]),
     folded=dict(reach_l=[-.55,-.36,-.29],reach_r=[.54,-.36,-.52],elbow_l=[.52,-.34,-1],elbow_r=[-.52,-.34,-1],
@@ -196,7 +196,7 @@ GOALS = dict(
     carry=dict(reach_l=[.02,-.64,-.55],reach_r=[-.02,-.64,-.55],grip_l="handle",grip_r="handle",lean=-4),
     lean=dict(lean=16,reach_l=[.1,-.9,-.2],reach_r=[-.1,-.9,-.2],fingers_l=[0,0,1],fingers_r=[0,0,1]),
     dance=dict(play="dance"),
-    point=dict(play="point"),
+    point=dict(play="point",side="left"),
     drink=dict(reach_l=[-.23,-.48,.13],elbow_l=[.6,-.3,-1],fingers_l=[-.5,-.62,.73],grip_l="cup"),
     pick_up=dict(beats=[dict(at=0),dict(at=.65,hand_l=[.3,-.44,1.1],lean=14,grip_l="open"),
                         dict(at=.87,hand_l=[.3,-.44,1.1],lean=14,grip_l="cup"),
@@ -2032,8 +2032,9 @@ def creature(text,rows,t,origin,heading,color,gravity,lens=None,wind=(0,0),check
         poses(steps,path="person.do")
         if check:
             check.times.update((start,end))
-            for beat in row.get("beats",()):
-                check.times.add(start+beat["at"]*(end-start)/row["beats"][-1]["at"])
+            beats = row.get("beats")
+            if beats and beats[-1]["at"]>0:
+                for beat in beats: check.times.add(start+beat["at"]*(end-start)/beats[-1]["at"])
         if t<=end or row is rows[-1]: break
         origin = origin-world[:,1]*travel
         start = end

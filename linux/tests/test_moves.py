@@ -29,17 +29,40 @@ class Time(unittest.TestCase):
                 with self.subTest(move=name, beat=beat):
                     self.assertAlmostEqual(t[self.low(do, t).argmin()], beat+after, delta=.03 if not after else .06)
 
-    def test_every_move_with_a_beat_repeats_after_its_round(self):
+    def repeats(self, do, t, long):
+        one, two, part = (self.body.mover.at(do, x)[0] for x in (t, t+long, t+.31*long))
+        change = lambda other: max(np.abs(one[k]-other[k]).max() for k in one)
+        self.assertLess(change(two), 1e-6)
+        self.assertGreater(change(part), .01)
+
+    def test_skating_repeats_after_its_round(self):
         from studio.moves import TIMES
-        for name, (beats, *_) in TIMES.items():
-            if name == "cheer":                    # its head goes a hair slower than half its arms
-                continue
-            do = [{"move": name, "bpm": 100, "beat": 1, **({"speed": 0} if name == "skate" else {})}]
+        self.repeats([{"move": "skate", "bpm": 100, "beat": 1, "speed": 0}], 2.2, TIMES["skate"][0]*.6)
+
+    def test_each_phrase_with_a_beat_repeats_after_its_round(self):
+        from studio import doing
+        for name in doing.COUNTS:
             with self.subTest(move=name):
-                one, two, half = (self.body.mover.at(do, t) for t in (2.2, 2.2+beats*.6, 2.2+beats*.23))
-                same = lambda a, b: max(np.abs(np.asarray(a[0][k])-b[0][k]).max() for k in a[0])
-                self.assertLess(same(one, two), 1e-6)
-                self.assertGreater(same(one, half), .01)
+                long = doing.rounds(name)[0]
+                self.repeats([{"move": name, "around": True}], .23*long, long)
+
+    def test_a_long_turn_keeps_its_time(self):
+        do = [{"move": "turn", "from": 0, "to": 40, "by": 360}]
+        for t in (15.99999, 16.00001):
+            self.assertAlmostEqual(self.body.mover.at(do, t)[2], 126.72, delta=.001)
+
+    def test_turns_add_up_with_or_without_a_rotation_track(self):
+        do = [{"move": "turn", "from": a, "to": a+3, "by": 90} for a in (0, 4)]
+        for heading in (None, lambda t: 0.):
+            self.assertAlmostEqual(self.body.mover.at(do, 7., heading)[2], 180.)
+
+    def test_a_contact_can_move_somebody_without_a_prop(self):
+        from studio import act
+        def pelvis(to):
+            do = [{"by": 2, "beats": [{"at": 0}, {"at": 1, "contacts": {"to": to}}]}]
+            bones = act.act(2., {"do": do}, 0, None, [0, 0, 0], 0, {})[3]
+            return bones[1][1]
+        np.testing.assert_allclose(pelvis([1, 2, 0])-pelvis([0, 0, 0]), [1, 2, 0], atol=1e-6)
 
     def test_every_dance_has_its_own_pace(self):
         for name, bpm in (("sway", 96), ("salsa", 167), ("charleston", 178)):

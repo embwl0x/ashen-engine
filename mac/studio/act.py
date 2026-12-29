@@ -63,6 +63,9 @@ VERBS = {
 VERBS["catch"] = VERBS["take"]
 VERBS["taste"] = dict(VERBS["drink"],speed=1.5)
 VERBS.update({k.replace("_"," "):v|(dict(seconds=doing.LAST.get(k,8)) if "play" in v else {}) for k,v in GOALS.items() if k.replace("_"," ") not in VERBS})
+# Leave these lengths open until we know how much time the next deadline leaves.
+SHORT = dict(wave=1.35,point=1.35,dance=1.35,talk=2.4)
+UNTIMED = VERBS|{k:GOALS[k] for k in SHORT}
 PACE = {"slowly":dict(speed=.66),"in a hurry":dict(speed=1.45),"tired":dict(speed=.76,tired=1),
         "angry":dict(speed=1.25,lean=7,grip_l="fist",grip_r="fist")}
 
@@ -935,8 +938,8 @@ def carried(t,grip,d,made,before,facts,sample):
     return ((M,P-(M@j[:,:,None])[:,:,0],*made[0][2:]),*made[1:3],at[-1],*made[4:])
 
 
-def deeds(settings,props,h=1.75,notice=None):
-    verbs = VERBS|{k.replace("_"," "):read(v,height=h,props=props) for k,v in settings.get("verbs",{}).items()}
+def deeds(settings,props,h=1.75,notice=None,verbs=VERBS):
+    verbs = verbs|{k.replace("_"," "):read(v,verbs,height=h,props=props) for k,v in settings.get("verbs",{}).items()}
     if "rig" in settings:
         from .body import PACES
         verbs = {k:dict(approach=1,gait=k) for k in PACES}|verbs
@@ -1037,7 +1040,6 @@ class Hands:
     def pose(self,owner,d,relative,when):
         who,_,at = owner
         items,players = self.sample(when)
-        if not items: return items,d
         q = d.copy()
         if self.shot and when!=at and who in players:
             opts,_,base,turn = players[who]
@@ -1249,8 +1251,34 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
         stamp = json.dumps((key,settings,pos,heading,seed,getattr(props,"spaces",{})),default=str),hands.cast
         if entry not in books or books[entry][0]!=stamp: books[entry] = stamp,book
         else: book = books[entry][1]
-    if "rows" not in book: book["rows"] = deeds(settings,props,h,notice),notice
+    if "rows" not in book: book["rows"] = deeds(settings,props,h,notice,UNTIMED),notice
     rows,notice = book["rows"]
+    def journey(row,route,kg):
+        burden = kg/(kg+.14*b.who["weight"])
+        plan = dict(route=route,height=h,stride=1-.41*burden,motion="run" if row.get("run") else "walk",hips=hips)
+        return burden,plan,plan_route(plan) if route else None
+    def duration(row,total,waits,kg):
+        speed = row.get("speed",1)*settings.get("tempo",1)
+        strain = age+.64*row.get("tired",0)
+        speed /= 1+.24*row.get("impaired",0)+strain*(.72 if "sitting" in row else .24)+.65*kg/b.who["weight"]
+        return waits+(total-waits)*np.sqrt(size)/speed
+    def deadlines(kg):
+        # Count back from each by. Before a change of load or an unknown distance keep the old timing.
+        limits,latest = {},None
+        for j in reversed(range(len(rows))):
+            q = rows[j]
+            waits = sum(step.get("wait",0) for step in q.get("route",()))
+            if "by" in q: latest = q["by"]-max(waits,q.get("release",0))
+            elif latest is not None:
+                if "seconds" not in q and q.get("play") in SHORT: limits[j] = latest
+                if latest<=0 or q.keys() & {"thing","flight","release","rungs"} or q.get("speed",1)<=0:
+                    latest = -np.inf
+                    continue
+                route = q.get("route",[]) + ([dict(walk=h)] if "approach" in q else [])
+                _,_,path = journey(q,route,kg)
+                span = q["beats"][-1]["at"] if q.get("beats") else path.starts[-1] if path else SHORT.get(q.get("play"),1.35)
+                latest -= duration(q,q.get("seconds",span),waits,kg)
+        return limits
     starts,initial_heading = [0.],heading
     for i,row in enumerate(rows):
         owner = who,i,t
@@ -1298,8 +1326,8 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
         # Stand just in front of the seat, with the back behind the hips.
         sitting = row.get("sitting") or i+1<len(rows) and rows[i+1].get("sitting")
         if "approach" in row or row.get("sitting") and name and np.linalg.norm((P+M@spec["seat"]-place)[:2])>.31*h:
-            distance = h
-            if name:
+            distance,finish = h,0
+            if name and ("approach" not in row or row.get("thing")):
                 delta = P+M@spec["seat"]-place
                 if sitting: delta -= .19*h*norm(M[:,1])
                 angle = np.degrees(np.arctan2(delta[0],-delta[1]))
@@ -1308,15 +1336,13 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
                 finish = (np.degrees(np.arctan2(M[1,0],M[0,0]))-angle+180)%360-180 if sitting else 0
                 route = [dict(turn=turn)] if abs(turn)>.01 else []
             if distance>.001: route = route+[dict(walk=distance)]
-            if name and abs(finish)>.01: route.append(dict(turn=finish))
+            if abs(finish)>.01: route.append(dict(turn=finish))
         if held and "approach" in row and not sitting:
             name,grip = held.name,held
             obj = props[name]
             P,M,spec = grip.site
             kg = spec.get("kg",0)
-        burden = kg/(kg+.14*b.who["weight"])
-        plan = dict(route=route,height=h,stride=1-.41*burden,motion="run" if row.get("run") else "walk",hips=hips)
-        path = plan_route(plan) if route else None
+        burden,plan,path = journey(row,route,kg)
         if path:
             steps += path.summary["steps"]
             poses(steps,path="person.do")
@@ -1357,13 +1383,15 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
         approach = step if "sitting" in row else 0
         span = 1 if approach else beats[-1]["at"] if beats else step or 1.35
         if beats and any(a["at"]>=b["at"] for a,b in zip(beats,beats[1:])): raise ValueError("Give beats increasing at times in seconds")
-        speed = row.get("speed",1)*settings.get("tempo",1)
-        strain = age+.64*row.get("tired",0)
-        impairment = row.get("impaired",0)
-        speed /= 1+.24*impairment+strain*(.72 if "sitting" in row else .24)+.65*kg/b.who["weight"]
         waits = sum(m.seconds for m in path.moves if m.kind=="wait") if path else 0.
+        word = row.get("play")
         total = approach+row.get("seconds",span)
-        end = row.get("by",start+waits+(total-waits)*np.sqrt(size)/speed)
+        if word in SHORT and "seconds" not in row and "by" not in row:
+            if ("limits",kg) not in book: book["limits",kg] = deadlines(kg)
+            total = approach+VERBS[word]["seconds"]
+            if start+duration(row,total,waits,kg)>=book["limits",kg].get(i,np.inf):
+                total = approach+SHORT[word]
+        end = row.get("by",start+duration(row,total,waits,kg))
         if end<=start or span<=0: raise ValueError("Give a positive duration or a later by in seconds")
         if i+1<len(rows): starts.append(end)
         if props_only is None and i+1==until: return starts

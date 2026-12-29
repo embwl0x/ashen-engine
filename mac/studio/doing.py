@@ -40,9 +40,13 @@ def done(word, a, b, end, seed=0, bpm=None, beat=None, by=None, seat=None, side=
     """One word from second a to second b as a phrase. `a` is None where it was already going on, `b` where it goes on; then it is laid out until `end`."""
     word = danced(word, seed); a_, b_ = -EARLY if a is None else a, end+2 if b is None else b; long = b_-a_; keep = dict(name=word, start=a_, beat=1., free=.4, place=place, facing=facing)
     if word in DANCES:
-        make, pace, count, free = phrases.ALL[word]; pace = 60/bpm if bpm else pace; first = max(a_, 0.) if beat is None else beat; start = first-pace*np.ceil((first-a_)/pace/count-1e-6)*count if a is None or beat is not None else a_
-        keys = [k for i in range(int(np.ceil((b_-start)/pace/count))) for k in phrases.later(make(big), i*count)]; stop = (b_-start)/pace-(0 if b is None else 1.1/pace); keys = [k for k in keys if (a_-start)/pace-.01 <= k["at"] <= stop]
-        keys = keys if side == "right" else phrases.mirror(keys); return dict(keep, start=start, beat=pace, free=free, keys=keys if b is None else keys+closed(keys, stop, pace))
+        make, pace, count, free = phrases.ALL[word]; pace = 60/bpm if bpm else pace
+        # Leave at least one count before bringing the feet home.
+        if b is not None: pace = min(pace, long*2/3)
+        close = 0. if b is None else min(1.1, long-pace)
+        first = max(a_, 0.) if beat is None else beat; start = first-pace*np.ceil((first-a_)/pace/count-1e-6)*count if a is None or beat is not None else a_
+        keys = [k for i in range(int(np.ceil((b_-start)/pace/count))) for k in phrases.later(make(big), i*count)]; stop = (b_-start-close)/pace; keys = [k for k in keys if (a_-start)/pace-.01 <= k["at"] <= stop+1e-6]
+        keys = keys if side == "right" else phrases.mirror(keys); return dict(keep, start=start, beat=pace, free=free, keys=keys if b is None else keys+closed(keys, stop, close/pace))
     if word == "turn": keys = phrases.turn(90 if by is None else by); return dict(keep, keys=keys, beat=long/(max(k["at"] for k in keys)+.1))
     if word == "aside": return dict(keep, keys=phrases.aside(.5 if by is None else by), beat=long/2 if b is not None else 1.)
     if word == "sit":
@@ -69,7 +73,7 @@ def rounds(word, seed=0, seat=None):
     rest = phrases.rest(9., seed); there = dict(rest[0] | rest[1], at=0.); return long, round(long*often), [done(word, 0., long-.15, long, seed), dict(name="idle", start=0., keys=[there])]
 
 
-def closed(keys, stop, pace):
+def closed(keys, stop, counts):
     """The end of a dance: the foot without weight comes beside the other, wherever that is, and the arms fall."""
     feet, way, weight_ = dict(left=(0, 0), right=(0, 0)), dict(to=(0, 0), turn=0.), .5
     for k in keys:
@@ -77,8 +81,8 @@ def closed(keys, stop, pace):
         weight_ = k.get("weight", weight_)
         for n in feet:
             if n in k: a = np.radians(way["turn"]); x, y = (k[n] or {}).get("to", (0, 0)); feet[n] = way["to"][0]+np.cos(a)*x-np.sin(a)*y, way["to"][1]+np.sin(a)*x+np.cos(a)*y
-    last, free = ("left", "right") if weight_ >= .5 else ("right", "left"); there = {"at": stop+.45/pace, "way": dict(to=[float(q) for q in feet[last]], turn=0.), free: {}, "weight": .5, "low": 0, **{n: {} for n in ("chest", "hips", "head", "look")}, "left_hand": None, "right_hand": None}
-    return [there]+([{"at": stop+.95/pace, last: {}}] if way["turn"] else [])
+    last, free = ("left", "right") if weight_ >= .5 else ("right", "left"); there = {"at": stop+.45*counts/1.1, "way": dict(to=[float(q) for q in feet[last]], turn=0.), free: {}, "weight": .5, "low": 0, **{n: {} for n in ("chest", "hips", "head", "look")}, "left_hand": None, "right_hand": None}
+    return [there]+([{"at": stop+.95*counts/1.1, last: {}}] if way["turn"] else [])
 
 
 def seated(up, back):
