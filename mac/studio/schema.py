@@ -113,7 +113,7 @@ def validate(value, spec, path="$"):
             if type(value) != int or value not in spec["enum"]:
                 raise Problem(path, "Choose " + ", ".join(map(str, spec["enum"])))
             return
-        if (not (type(value)==int or isinstance(value,float)) or (kind == "integer" and type(value) != int)
+        if (not (type(value)==int or isinstance(value,float) and math.isfinite(value)) or (kind == "integer" and type(value) != int)
                 or not spec.get("minimum",-math.inf) <= value <= spec.get("maximum",math.inf)):
             if "maximum" not in spec: raise Problem(path, "Give a number"+(" at least "+str(spec["minimum"]) if "minimum" in spec else ""))
             raise Problem(path, f"Expected {kind} in [{spec['minimum']}, {spec['maximum']}]")

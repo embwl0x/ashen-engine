@@ -7,6 +7,7 @@ from io import BytesIO
 from itertools import groupby
 import json
 import linecache
+import math
 import os
 from pathlib import Path
 import re
@@ -23,7 +24,7 @@ from .audio import soundtrack
 from . import film as films, point, sound
 from .crew import command
 from .direct import Script
-from .listen import HOW, given, heard, unsaid
+from .listen import HOW, heard, send, unsaid
 from .live import RAN, Live
 from .machine import Machine
 from .matter import guessed
@@ -33,14 +34,13 @@ from .quality import PRESETS, CODECS, OPTIONS, feature_report
 from .render import ROOT, TAKES, SIZE, DEFAULT_SIZE, dimensions, render
 from .scene import Shot, framing, reframe
 from .schema import SCENE, SHAPES, OBJECT, WAY, PERSON, PERFORMANCE, POINT, Problem, moving, published, array, choice, number, record, validate
-from .update import again, changed, notice, use
+from .update import LIMIT, SCENE_INPUT, again, changed, notice, use
 
 STORE = TAKES/"scenes"
 ENGINE = [Path(k).resolve() for k in (*(ROOT/k for k in ("mac", "linux", "gpu", "Ashen Core", "Ashen Bridge")), sys.prefix, sys.base_prefix)]
 REVISION = r"^[a-f0-9]{20}$"
 SECOND = r"^(\d+(\.\d*)?|\.\d+)$"
 TIMED = ("cuts", "speech", "pushes")                # lists of {"at": second}
-LIMIT = 1 << 20
 BUILTINS = ("start","halo","person","crowd","arrival","pickup","windwalk","dialogue","keyfall","shallows","glass","reverse","daybreak","flight","beacon","metropolis","growth")
 SECTIONS = {"person":PERSON, "scene":SCENE,
             "camera":SCENE["properties"]["camera"], "light":SCENE["properties"]["light"],
@@ -163,10 +163,17 @@ def reject_duplicates(pairs):
     return result
 
 
+def decimal(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise Problem("$", f"Invalid JSON number {text[:40]}")
+    return value
+
+
 def decode(text):
     if len(text) > LIMIT:
         raise Problem("$", "Maximum document size is 1 MiB")
-    return json.loads(text, object_pairs_hook=reject_duplicates)
+    return json.loads(text, object_pairs_hook=reject_duplicates, parse_constant=decimal, parse_float=decimal)
 
 
 def digest(data):
@@ -213,28 +220,34 @@ def save(data):
     return rev
 
 
-def own_pictures(data, old, path="$"):
-    """Data from the wire does not choose which files of this Mac are read. A scene saved here, `old`, already has."""
-    def named(item, where, what):                             # groups and single copies hold pictures and models too
+def new_files(data, old, path, what):
+    """File names the request adds, including those inside groups and copies."""
+    def named(item, where):
         if isinstance(item, dict):
             if isinstance(item.get(what), str):
                 yield f"{where}.{what}", item[what]
             for key, inner in item.items():
-                yield from named(inner, f"{where}.{key}", what)
+                yield from named(inner, f"{where}.{key}")
         elif isinstance(item,list):
-            for i,inner in enumerate(item): yield from named(inner,f"{where}.{i}",what)
-    known = {what: [name for _, name in named(old, "", what)] if old else [] for what in ("picture","model","piece")}
-    for where,piece in named(data,path,"piece"):
-        if piece not in known["piece"] and ("/" in piece or "." in piece or "\\" in piece):
-            raise Problem(where,"Add pictures on the command line with ./run.sh agent edit, then use the revision it returns")
+            for i,inner in enumerate(item): yield from named(inner,f"{where}.{i}")
+    known = {name for _, name in named(old, "")}
+    for where, name in named(data, path):
+        if what == "piece" and not any(c in name for c in "/.\\"): continue
+        if name not in known:
+            yield where, name
+
+
+def own_pictures(data, old, path="$"):
+    """Data from the wire does not choose which files of this Mac are read. A scene saved here, `old`, already has."""
+    for where, _ in new_files(data, old, path, "piece"):
+        raise Problem(where,"Add pictures on the command line with ./run.sh agent edit, then use the revision it returns")
     things = data.get("objects") if isinstance(data, dict) else None
     from .models import LOCAL_IMPORT, NAME
-    for where, model in named(things, path+".objects", "model") if LOCAL_IMPORT else ():
-        if model not in known["model"] and not re.fullmatch(NAME, model):
+    for where, model in new_files(things, old, path+".objects", "model") if LOCAL_IMPORT else ():
+        if not re.fullmatch(NAME, model):
             raise Problem(where, "Import files with ./run.sh agent bring, then use the saved model name")
-    for where, picture in named(things, path+".objects", "picture"):
-        if picture not in known["picture"]:
-            raise Problem(where, "Add pictures on the command line with ./run.sh agent edit, then use the revision it returns")
+    for where, _ in new_files(things, old, path+".objects", "picture"):
+        raise Problem(where, "Add pictures on the command line with ./run.sh agent edit, then use the revision it returns")
 
 
 def second(key):
@@ -363,12 +376,17 @@ def streets(scene):
     return out
 
 
+def model_file(what):
+    from . import blender, into
+    end = Path(what).suffix.lower()
+    return end in into.kinds() or end in blender.READS
+
+
 def connect_first(what):
     """Whether this is a file that is no picture, so another program made it."""
-    from . import blender, into
     path = Path(what).expanduser(); end = path.suffix.lower()
     if not path.is_file() or end in (".png", ".jpg", ".jpeg", ".webp"): return False
-    if end in into.kinds() or end in blender.READS: return True
+    if model_file(what): return True
     try:
         with Image.open(path): return False
     except Exception: return True
@@ -428,7 +446,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
             if not getattr(backend, "models", False):
                 raise Problem("action", "This backend does not draw imported models or pictures")
             from . import models
-            model = what and (what.lower().endswith(models.KINDS) or what in models.names())
+            model = what and (what.lower().endswith(models.KINDS) or what in models.names() or not local and model_file(what))
             if local and what and not model and connect_first(what): return connected(what, params, way, backend)
             if model and local and (params.get("kind") == "scene" or not params.get("kind") and what not in models.names()) and Path(what).expanduser().is_file() and (came := connected(what, params, way, backend)): return came
             if not model and not (what and getattr(backend, "places", False) and "model" not in params):
@@ -662,10 +680,10 @@ def tool_result(name, args, *, backend=None):
 def serve(*, backend=None):
     """Serial MCP stdio server. Only data tools are reachable from the wire."""
     ready, rest = False, b""
-    if left := os.environ.pop("ASHEN_ASKED", None):                      # what the server before an update had not answered yet
-        ready, rest = Path(left).read_bytes().split(b"\n", 1)
+    if left := os.environ.pop("ASHEN_MCP_FD", None):                     # what the server before an update had not answered yet
+        with os.fdopen(int(left), "rb") as saved:
+            ready, rest = saved.read().split(b"\n", 1)
         ready = ready == b"True"
-        os.unlink(left)
 
     def asked(rest):
         """A line at a time. The engine stays as it is until the next one is asked for."""
@@ -677,10 +695,12 @@ def serve(*, backend=None):
             if line.strip():
                 with use():
                     if changed():                                        # the server of the new engine answers from here on
-                        with tempfile.NamedTemporaryFile(prefix="ashen-", delete=False) as left:
+                        with tempfile.TemporaryFile() as left:
                             left.write(f"{ready}\n".encode()+rest)
-                        os.environ["ASHEN_ASKED"] = left.name
-                        again(["agent", "serve"])
+                            left.seek(0)
+                            os.set_inheritable(left.fileno(), True)
+                            os.environ["ASHEN_MCP_FD"] = str(left.fileno())
+                            again(["agent", "serve"])
                     yield line
             if not end:
                 return
@@ -717,12 +737,7 @@ def serve(*, backend=None):
                     reply["error"] = {"code": -32601, "message": "Method not found"}
         except Exception as exc:
             reply["error"] = {"code": -32700, "message": str(exc)[:500]}
-        try:
-            print(json.dumps(reply, separators=(",", ":")), flush=True)
-        except Exception:
-            unsaid()
-            raise
-        given()
+        if send(json.dumps(reply, separators=(",", ":"))): return 1
 
 
 def offered(backend):
@@ -1025,17 +1040,21 @@ def arguments(argv, script=False, backend=None, launcher="./run.sh"):
 
 
 def main(argv, script=False, *, backend=None, launcher="./run.sh"):
-    if not script and argv == ["serve"]:
-        return serve(backend=backend)
-    if not script and argv and argv[0] in ("call","describe"):
+    if not script and argv and argv[0] in ("serve","call","describe"):
+        action = argv[0]
+        help_ = {"serve":"Run the local MCP server over stdio.",
+                 "call":"Pipe one JSON object with an action field to stdin.",
+                 "describe":"List actions or describe a topic, action or field."}
+        if argv[1:] in (["-h"], ["--help"]):
+            return send(f"usage: {launcher} agent {action}"+(" [topic ...]" if action == "describe" else "")+"\n"+help_[action])
+        if argv == ["serve"]: return serve(backend=backend)
         try:
-            result = direct_request(argv, backend=backend)
+            if action == "serve": raise Problem("arguments", "serve takes no arguments")
+            text = json.dumps(direct_request(argv, backend=backend), separators=(",", ":"))
         except Exception as exc:
-            print(json.dumps(failure(exc),separators=(",", ":")))
+            send(json.dumps(failure(exc),separators=(",", ":")))
             return 1
-        print(json.dumps(result,separators=(",", ":")), flush=True)
-        given()
-        return 0
+        return send(text)
     parser = arguments(argv,script,backend,launcher)
     try:
         args = {k:v for k,v in vars(parser.parse_args(argv)).items() if v is not None}
@@ -1075,7 +1094,7 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
             value = args["scene"]
             if action == "validate" and value.endswith(".py"):
                 args["file"] = args.pop("scene")
-            elif value == "-":
+            elif value == "-" and action in SCENE_INPUT:
                 args["scene"] = decode(sys.stdin.buffer.read(LIMIT+1))
             elif value.endswith(".json") and action not in ("bring","export","link","film","watch"):
                 args["scene"], called = decode(Path(value).read_bytes()), Path(value).stem
@@ -1094,9 +1113,8 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         if script and action != "score" and "film" in args:
             raise Problem("film","--film goes with score, where it names the movie to put sound on. Leave it out here: every take gets a folder of its own")
         result = run(action, args, script_file, local=True, film=film, backend=backend, called=called)
-        print(json.dumps(result, separators=(",", ":")), flush=True)
-        given()
-        return 0
+        text = json.dumps(result, separators=(",", ":"))
     except Exception as exc:
-        print(json.dumps(failure(exc, checking=argv[:1]==["validate"])))
+        send(json.dumps(failure(exc, checking=argv[:1]==["validate"])))
         return 1
+    return send(text)

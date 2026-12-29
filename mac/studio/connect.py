@@ -19,8 +19,8 @@ def bring(what, kind=None, change=None, height=None, way="cli", backend=None):
     path = Path(what).expanduser(); end = path.suffix.lower(); own = end in models.KINDS
 
     def again(**q):
-        if way == "mcp": return {"tool": "ashen_bring", "arguments": {"picture": what, **q}}
-        if way == "call": return {"action": "bring", "picture": what, **q}
+        if way == "mcp": return {"tool": "ashen_bring", "arguments": {"model": what, **q}}
+        if way == "call": return {"action": "bring", "model": what, **q}
         return " ".join(["./run.sh agent bring", shlex.quote(str(path)), *(f"--{k} {shlex.quote(v if isinstance(v, str) else json.dumps(v))}" for k, v in q.items() if v is not None)])
     if kind not in (None, "model", "scene"): raise Problem("kind", "A file of another program is a model or a scene")
     if own and kind != "scene":

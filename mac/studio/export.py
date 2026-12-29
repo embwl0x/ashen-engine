@@ -911,7 +911,10 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
         if way == "mcp": return {"tool": "ashen_export", "arguments": {"name": given, **q}}
         if way == "call": return {"action": "export", "name": given, **q}
         return " ".join(["./run.sh agent export", shlex.quote(str(given)), *(f"--{k}" if v is True else f"--{k} {shlex.quote(str(v))}" for k, v in q.items() if v is not None and v is not False)])
-    known = format in FORMATS or end in taught.writes()
+    adapter = format not in ("glb", "usdz") and end in taught.writes()
+    if adapter and way != "cli":
+        raise Problem("format", "Use Python file adapters on the command line with ./run.sh agent export")
+    known = format in FORMATS or adapter
     if not known and not (end in blender.WRITES and blender.found()):
         if way != "cli": raise Problem("format", f"Ashen writes {', '.join([*FORMATS, *(k[1:] for k in taught.writes())])}. It can be taught {end} from the command line with ./run.sh agent export NAME --format {format}")
         retry = ask(format=format, kind=kind, triangles=triangles, full=full, move=move, sound=sound)
@@ -955,7 +958,7 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
         if clips and not plays: out.say(f"A .usdz cannot show what moves in {k or name}, so this one keeps still.")
         elif len(can) > 1: out.say(f"A .usdz plays one clip, and this one plays {k}. Choose another with move, or take a .glb, which holds all of them.")
         if any(what == "shapes" for c in stage.clips for _, what, *_ in c.tracks): out.say("A .usdz from here has no shapes to blend, so a face keeps still. A .glb has them.")
-    stands = format in shell.KINDS and end not in taught.writes(); stood = [clips[move]] if move in clips else [] if len(clips) > 1 else [*clips.values()]
+    stands = format in shell.KINDS and not adapter; stood = [clips[move]] if move in clips else [] if len(clips) > 1 else [*clips.values()]
     if stands: out.say(f"A .{format} holds surfaces that keep still, as they stand {f'halfway through {move}' if move in clips else 'at the start'}. Bones, moves, lamps, cameras and the sky stay here. A .glb has them.")
     # A file takes the place of an earlier one only when that is the same thing with the same settings, and as Ashen left it.
     base = "-".join([name, *([chosen] if isinstance(what, str) and len(found) > 1 else ()), *([slug(move, "move")] if move and (format == "usdz" or stands) else ()), *(["full"] if full else [str(triangles)] if triangles else ())])
@@ -973,7 +976,7 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
             elif format == "usdz": size = usd.write(stage, new, next(iter(plays), None), out.say)
             elif stands: shell.write(stage, new, format, stood, clips[move].seconds/2 if move in clips else 0, beside, out.say); size = new.stat().st_size
             else:
-                if end in taught.writes():
+                if adapter:
                     with taught.asking(way == "cli"): taught.write(stage, new, end)
                 else:
                     bridge = new.with_suffix(".glb")

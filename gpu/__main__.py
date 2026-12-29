@@ -20,8 +20,12 @@ def main():
     sys.modules[spec.name] = update = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(update)
     engine = update.bootstrap(words, sys.orig_argv)
-    from bootstrap import borrow, install
     sys.path.insert(0, str(ROOT / "mac"))
+    if words[:2] == ["agent", "listen"]:
+        engine.__exit__(None, None, None)
+        from studio.listen import main as listen
+        return listen(args.args[1:])
+    from bootstrap import borrow, install
     import ready  # noqa: F401  from here on Ashen's own code is kept ready to run
     install()
     from studio import crew

@@ -753,8 +753,11 @@ def worlds(stage):
 
 def advance(path, stage=None, way="cli", backend=None):
     """Bring a whole world in, or what changed in one of ours, and draw it."""
-    from .agent import act, digest
-    path = Path(path).expanduser(); b = Back(stage or into.read(path), path.stem); data = b.compare(); seen = act("board", {"scene": data}, local=True, way=way, backend=backend); scene = seen["revision"]; file = keep(CAME, slug(path.stem, "world"), ".json", (json.dumps(data, indent=1)+"\n").encode())
+    from .agent import act, own_pictures
+    path = Path(path).expanduser(); b = Back(stage or into.read(path), path.stem)
+    if way != "cli": own_pictures(b.said["scene"], None)       # compare opens the original before applying changes
+    data = b.compare(); seen = act("board", {"scene": data}, local=way == "cli", way=way, backend=backend)
+    scene = seen["revision"]; file = keep(CAME, slug(path.stem, "world"), ".json", (json.dumps(data, indent=1)+"\n").encode())
     follow = {"tool": "ashen_render", "arguments": {"scene": scene}} if way == "mcp" else {"action": "render", "scene": scene} if way == "call" else f"./run.sh agent render {scene}"
     if b.foreign: do = f"Look at the picture: the whole world with its {len(data['objects'])} things, its lights and its camera. Beside a picture from the program it came from, check places, colors and light. Change what is off in the scene, then run `next`."
     elif b.changed: do = "Look at the picture. `changed` has all that somebody changed since it left Ashen. Everything else is what it was here. `next` films it."
