@@ -32,6 +32,7 @@ struct ClothStep {
     size_t hinges;                          // bending between two triangles, none unless a fabric asks for it
     const uint32_t *hinge;                  // two ends of the shared edge, then the point across it in each triangle
     const float *angle, *bend;              // angle at rest and compliance, radians per newton metre
+    const float *hold;                      // how hard each particle is drawn to its pin, per second squared, or null
 };
 
 // Eddies that drift with the air. Two scales are enough to break up a sheet.
@@ -193,6 +194,14 @@ extern "C" void ashen_cloth(const ClothStep *input) {
             // Inverse mass is freedom over weight, so compliance is scaled by the weight to match.
             const float move = -off/(sum+c.bend[j]*c.weight*stiff);
             for (int i = 0; i < 4; ++i) p[id[i]] += way[i]*(move*c.freedom[id[i]]);
+        }
+        // A soft hold: a spring to the pin, braked so that it follows without swinging.
+        if (c.hold) for (size_t i = 0; i < c.particles; ++i) {
+            if (c.freedom[i] <= 0 || c.hold[i] <= 0) continue;
+            const V a = load(c.pinFrom+3*i), b = load(c.pinTo+3*i);
+            const float pull = c.hold[i]*h*h, brake = std::min(1.f, 2*std::sqrt(c.hold[i])*h);
+            p[i] += (a*(1-k)+b*k-p[i])*(pull/(1+pull));
+            p[i] -= (p[i]-old[i]-(b-a)/float(c.steps))*(brake/(1+brake));
         }
         // Held in every small step, so what lies on the body rests there and does not tremble. A leg can push it back in, so it comes out once more after the legs.
         const auto sit = [&](bool rub) { if (c.seatFrom) for (size_t i = 0; i < c.particles; ++i) {
