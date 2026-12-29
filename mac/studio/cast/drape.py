@@ -19,7 +19,7 @@ from ..cloth import library
 from ..crew import hands
 from ..schema import FRICTION
 from ..sculpt import norm
-from .cut import cloth, LEFT, RIGHT, DOWN, UP, LOOSE
+from .cut import cloth, rolled, LEFT, RIGHT, DOWN, UP, LOOSE
 
 METAL = Path(__file__).parents[2]/"metal"
 SOURCE = (METAL/"Fall.h").read_bytes()
@@ -423,8 +423,7 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
                 # Whoever winds it holds it until it lies.
                 home[1:lead,here,3] = np.maximum(home[1:lead,here,3],.02)
             else:
-                # The collar lies open on the cutting table. Only pull toward its folded poses.
-                if not q.get("hood"): home[0,here,3] = 0
+                # The hood lies open on the cutting table.
                 h,w = q["_faced"].shape[:2]
                 flat = (laid[e-h*w:e-h*w+w]+np.pad(q["_warp"].mean(1).cumsum(),(1,0))[:,None,None]*[0,0,1]).reshape(-1,3)
             home[0,here,:3] = flat[met[here]-e]
@@ -486,8 +485,28 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
                 i = i[np.arange(len(loose)),(d+.08*((out[i]*looks[:,None]).sum(2)<0)).argmin(1)]
                 near[0][loose] = i
             grids = [(q.reshape(g[0].shape),*g[1:]) for q,g in zip(np.split(laid,ends[:-1]),grids)]
-        film,state = settle(grids,stitched(parts),home,cloth(parts[0][2]),(*skin,near),times,wind,repeat,lead,low,going=None if repeat else going[lead:,0],
-                            start=start and start[k][-1],onto=onto and onto[k][-2]-going[-1-OVER:],weave=weave,keep=False,slip=not any("wound" in part[2] for part in parts),met=met)
+        def hang(parts,grids,home,near,met,follow):
+            return settle(grids,stitched(parts),home,cloth(parts[0][2]),(*skin,near),times,wind,repeat,lead,low,going=None if repeat else going[lead:,0],
+                          start=start and start[k][-1],onto=follow,weave=weave,keep=False,slip=not any("wound" in part[2] for part in parts),met=met)
+        follow = onto and onto[k][-2]-going[-1-OVER:]
+        roll = next((i for i,part in enumerate(parts) if "_roll" in part[2]),None)
+        if roll is None: film,state = hang(parts,grids,home,near,met,follow)
+        else:
+            # Settle the yoke first. The pressed stand and fall ride on it,
+            # before a scarf or the next layer goes over them.
+            a,z = ends[roll-2],ends[roll]
+            def loose(x): return x[:roll-1]+x[roll+1:]
+            take = (met<a)|(met>=z)
+            if follow is not None: follow = follow[:,(drawn<a)|(drawn>=z)]
+            film,state = hang(loose(parts),loose(grids),home[:,take],[np.r_[r[:a],r[z:]] for r in near],met[take]-(met[take]>=z)*(z-a),follow)
+            sizes = [part[3].shape if weave==1 else tuple(map(len,part[2]["_threads"][weave])) for part in parts]
+            starts = np.r_[0,np.cumsum([h*w for h,w in sizes])]
+            across,high,scale = parts[roll][2]["_roll"]
+            if weave>1: across = (parts[1][2]["_threads"][weave][1]>=parts[1][3].shape[1]-across).sum()
+            yoke = [film[:,starts[i]:starts[i+1]].reshape(len(film),*sizes[i],3) for i in (1,2,3)]
+            collar = rolled(*yoke,across,high*.01,scale*.01,sizes[roll-1][0],sizes[roll][0])
+            at = starts[roll-1]
+            film = np.concatenate((film[:,:at],*(x.reshape(len(film),-1,3) for x in collar),film[:,at:]),1,dtype="f4")
         done.append([parts,np.zeros(len(drawn),bool),film,state])
         own,seams,lie = trimmed(parts,v,weave)
         own,m = v[own],film.shape[1]
