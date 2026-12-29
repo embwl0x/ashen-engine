@@ -1,7 +1,5 @@
 """How finely towns, hills and actors are cut hangs on the lens. Between two cuts of a film it is learned once how the camera
 goes and where it asks for a new cut, always from the first moment on. So each time has its own lens, whatever was drawn before."""
-import json
-
 import numpy as np
 
 from .crew import each
@@ -72,9 +70,7 @@ class Places(Looks):
     """The camera with the place of each town."""
     def function(self, time):
         self.shot.sites["lenses"] = {**self.lenses, "still": True}
-        return self.look(time)
-
-    def look(self, time): return self.shot.look(time)
+        return self.shot.look(time)
 
 
 def walk(shot, times):
@@ -93,49 +89,6 @@ def walk(shot, times):
         if settled is None or any(way[k] is not before.get(k) for k in way): settled = camera
         cameras[t], lenses[t] = camera, (dict(way), settled)
     return cameras, lenses
-
-
-class Heads(Places):
-    """The camera with everybody's head: who it is, in what clothes, where it is and how tall they are."""
-    def look(self, time):
-        from .act import player
-        from .crew import once
-        camera, people = self.shot.people(time)
-        rows = []
-        for mesh, turn, at in people:
-            if type(mesh.person) is not tuple: continue
-            M, T, *_ = mesh.call[0](*mesh.call[1:], still=True)
-            body = once(player, mesh.person[0])
-            k = list(body.joints).index("head")
-            rows.append((mesh.person, turn@(M[k]@body.joints["head"]+T[k])+at, body.who["height"]*.01*np.linalg.norm(turn[:, 2])))
-        return camera, rows
-
-
-SINGLE = 420                                 # dots a metre from where on single hairs show
-
-
-def nearness(shot, person, time):
-    """How finely the hair of somebody is drawn: 0 as single hairs, 1 as locks. It is the finest that any moment between two
-    cuts asks for, wherever they walk and the camera goes, so it never changes in sight. Learned once, from looks at the camera
-    and at bones."""
-    pixels, way = getattr(shot, "piece_detail", None) or 1080, shot.data.get("look")
-    _, lo, hi = shot.interval(time)
-    known, key = shot.sites.setdefault("near", {}), (pixels, float(lo)) if not way else (pixels, float(time), json.dumps(way, default=str))
-    if key not in known:
-        if way: known.clear()                                         # somebody looks around, who may go anywhere next
-        kept = shot.sites.get("lenses")
-        look = Heads(shot, {**(kept or {}), "still": True})
-        times = [time] if way else np.linspace(lo, hi, 2+int(4*(hi-lo))).tolist()
-        try: looks = [look.function(times[0])]                                 # it may plan a flight, which the others then know
-        finally:
-            shot.sites.pop("lenses", None)
-            if kept is not None: shot.sites["lenses"] = kept
-        near = known[key] = {}
-        for camera, rows in looks+each(look, times[1:]):
-            for who, head, tall in rows:
-                far = max(.01, np.linalg.norm(np.subtract(camera.eye, head))-.24*tall)
-                near[who] = min(near.get(who, 1), int(pixels*tall/1.75/(2*np.tan(np.radians(camera.fov/2))*far) < SINGLE))
-    return known[key].get(person, 0)
 
 
 CLEAR = .5                                   # metres that whatever moves or is parked in a town keeps from the lens

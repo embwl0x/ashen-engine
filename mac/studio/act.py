@@ -302,7 +302,7 @@ def sewn(key,style,color):
     if "bun" in style: style.update(bun=[0,8,168,5.2],volume=1.28,hairline=-.8,sweep=.55,part=.32)
     own = "hair" not in q
     h = q["hair"] = restyled(restyled(None,q.get("hair",style)),opts.get("hair"))
-    if locks and h.get("length",8) and not HOLDS & h.keys(): h.update(length=10+38*locks,ponytail=[0,10,160])
+    if locks and h.get("length",8) and not any(h.get(k) for k in HOLDS): h.update(length=10+38*locks,ponytail=[0,10,160])
     if own: h["density"] = 1.65*h.get("density",1)
     q.setdefault("skin",opts.get("skin","#b0866c"))
     q.setdefault("male",b.who["sex"])
@@ -330,6 +330,16 @@ def strands(key,style,color,j):
     return once(sewn,key,style,color)[2][3](j)
 
 
+def blown(key,style,color,j,far):
+    """The same in the wind, which takes the tips this far, seen from the head."""
+    hair = copy(once(strands,key,style,color,j))
+    hair.positions = hair.positions+hair.surface[:,3:4]**2*far
+    return hair
+
+
+SINGLE = 420                                 # dots a metre from where on the single hairs of a head show
+
+
 def costume(key,style,color):
     """Gives draw(), which puts the clothes on a body as it stands, where the eyes are in the head, and what cloth needs to fall."""
     from .cast import kind_of, split
@@ -350,7 +360,8 @@ def costume(key,style,color):
     ink[flesh,3:5] = (v[some][flesh][:,[0,2]]-.37*v[some][flesh,1:2])*1000
     ink[:,5] = np.select([(kind<-10.5)&(kind>-12),(kind<-9.5)&(kind>-12),(kind<-9.15)&(kind>-12),flesh],[-3,-4,-2,-1],kind)
     # The whole figure, for all who measure or export it, has the hair of some way off where the close one has a drawing of its own.
-    hair = once(strands,key,style,color,0 if opts.get("_close") and sys.platform!="darwin" else 1)
+    far = 0 if opts.get("_close") and sys.platform!="darwin" else 1
+    hair = once(strands,key,style,color,far)
     for i,c in enumerate(dye):
         mask = ink[:,0]==-1-i
         ink[mask,:3] = pigment(f"#{c:06x}")*ink[mask,1:2]
@@ -380,7 +391,7 @@ def costume(key,style,color):
         t = np.concatenate((t,hair.corners+len(some)))
     ink.flags.writeable = t.flags.writeable = False
     woven = np.min(ink[:,5])<-32
-    def draw(p,tick,actor,past,target=None,air=None,seen=0):
+    def draw(p,tick,actor,past,target=None,air=None):
         R = p.frames[list(b.joints).index("head")]
         eyes = p.joints["head"]+R@home
         if target is not None:
@@ -399,11 +410,13 @@ def costume(key,style,color):
         if hair:
             shift = eyes-R[:,2]*(.01*EYES*place[3])
             R = R.astype("f4")
-            def blown(hair):
-                tips = hair.positions@(R.T*float(place[3]))+shift.astype("f4")
-                if locks and air is not None: tips[:,:2] += hair.surface[:,3:4]**2*air*(.015*locks)
-                return tips
-            tips = blown(hair)
+            cut = lambda j: (once,strands,key,style,color,j)
+            if locks and air is not None:
+                gust = (np.r_[air,0]*(.015*locks)@R/place[3]).astype("f4")
+                cut = lambda j: (blown,key,style,color,j,gust)
+            f,*args = cut(far)
+            worn = f(*args)
+            tips = worn.positions@(R.T*float(place[3]))+shift.astype("f4")
             pos,n = np.vstack((pos,tips)),np.vstack((n,hair.out@R.T))
         mesh = Figure(pos,n,ink,t)
         mesh.pieces = []
@@ -419,13 +432,10 @@ def costume(key,style,color):
             piece.alive = kind
             mesh.pieces.append(piece)
         if hair:
-            # The hair turns with the head as a whole and stays as it was uploaded.
-            piece = once(strands,key,style,color,seen)
-            if locks and air is not None:
-                piece = Figure((blown(piece)-shift)@R/float(place[3]),piece.normals,piece.surface,piece.corners)
-                piece.alive = 11
-            mesh.pieces.append(piece)
-            mesh.turned = {len(mesh.pieces)-1:(R*float(place[3]),shift)}
+            # The hair turns with the head as a whole and stays as it was uploaded. Whoever draws it takes single hairs where they show.
+            mesh.closer = {len(mesh.pieces):(eyes,SINGLE,cut(0))}
+            mesh.turned = {len(mesh.pieces):(R*float(place[3]),shift)}
+            mesh.pieces.append(worn)
         mesh.marks = {}
         if len(hem): mesh.marks["coat_hem"] = pos[hem[pos[hem,2].argmin()]]
         if hair and locks: mesh.marks["hair_tip"] = tips[tips[:,2].argmin()]
@@ -567,11 +577,9 @@ def casting(settings,seed):
     return key,json.dumps(style)
 
 
-def acted(past,t,settings,seed,color,pos,heading,props,lens,wind,seen=0):
+def acted(past,t,settings,seed,color,pos,heading,props,lens,wind):
     """Somebody who does something. Who names no other thing hangs on none, and is only written down. Who does may move it,
-    and the next line may ask where it is now, so the bones move at once and the body round them is written down. `lens` is what an
-    animal is seen through and `seen` how near a person is, see lens.nearness."""
-    figure = "rig" in settings or casting(settings,seed)
+    and the next line may ask where it is now, so the bones move at once and the body round them is written down."""
     plain = lambda q: json.dumps(q,default=str).replace("_"," ")
     said = plain(settings)
     if "rig" in settings or any(plain(k)[1:-1] in said for k in props):
@@ -579,20 +587,20 @@ def acted(past,t,settings,seed,color,pos,heading,props,lens,wind,seen=0):
             call = perform,None,t,settings,seed,color,pos,heading,{k:copy(v) for k,v in props.items()},lens,wind
             past = Shown(call=call,duration=t),None
         made = act(t,settings,seed,color,pos,heading,props,lens,wind)
-        return Later((partial(clad,seen=seen),past,*made),person=figure) if type(made) is tuple else made
+        return Later((clad,past,*made),person=True) if type(made) is tuple else made
     call = t,settings,seed,color,pos,heading,{},lens,wind
     if past is ALONE: past = Shown(call=(perform,None,*call),duration=t),None
-    return Later((partial(perform,seen=seen),past,*call),person=figure)
+    return Later((perform,past,*call),person=True)
 
 
-def perform(past,*args,seen=0,still=False):
+def perform(past,*args,still=False):
     made = act(*args)
-    return clad(past,*made,seen=seen,still=still) if type(made) is tuple else made
+    return clad(past,*made,still=still) if type(made) is tuple else made
 
 
 def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
     """Resolve named places on the original mesh, in its own units, before moving anything. Moves the props and gives what
-    clad() needs for the person. An animal comes whole. `lens` is what an animal is seen through."""
+    clad() needs for the person. An animal comes whole."""
     verbs = VERBS|{k:read(v) for k,v in settings.get("verbs",{}).items()}
     if "rig" in settings:
         from .body import PACES
@@ -928,7 +936,7 @@ def bar(center,radius,axes,points):
     return np.linalg.norm((points-center)@axes[:,:2],axis=1)-radius
 
 
-def clad(past,key,style,color,bones,t,actor,look,wind,gripped,cups,deed,planted,seen=0,still=False):
+def clad(past,key,style,color,bones,t,actor,look,wind,gripped,cups,deed,planted,still=False):
     """The body and the clothes of somebody whose bones stand already."""
     if still: return bones
     b,(dress,*_) = once(player,key),once(costume,key,style,color)
@@ -952,7 +960,7 @@ def clad(past,key,style,color,bones,t,actor,look,wind,gripped,cups,deed,planted,
     if report:
         from .clay import normals
         p.normals = normals(p.points,p.triangles)
-    mesh,eyes = dress(p,t,actor,past,look,wind,seen)
+    mesh,eyes = dress(p,t,actor,past,look,wind)
     # Intersect a horizontal plane with the inside of the moving rim. Overflow lowers the plane.
     for position,M,radius,opening in cups:
         a = np.linspace(0,2*np.pi,65)

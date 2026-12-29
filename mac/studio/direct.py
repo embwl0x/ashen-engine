@@ -116,7 +116,6 @@ class Stage:
         self.recording = False
         self.falls, self.blows, self.much = {}, [], {None: 1.}     # what drops on what, what else strikes, and how much of a mark it all leaves
         self.past = lambda name: ALONE                  # where somebody of this name is found at other moments. None: nobody looks at clothes
-        self.nearby = None                              # what tells how near somebody is seen in the whole shot
         self.airs = self.sought = None                  # what tells the wind a figure of some name feels at any time, and the one a look at the shot is for
         self.sharp = None                               # who the camera keeps sharp, by name
         self.camera((0, -6, 2))
@@ -571,20 +570,17 @@ class Stage:
         validate(settings, PERSON, "person")
         check_performance(settings,self.duration,"person")
         validate(seed, SEED, "seed")
-        from .act import casting
-        figure = casting(settings,seed)
-        seen = self.nearby(figure) if self.nearby and "rig" not in settings and not self.scene.still else 0
         if "do" in settings or "rig" in settings:
             from .act import acted
             from .lens import hold
             key,held = ("actor",self._seat(name)),getattr(self,"lenses",{})
-            view = np.subtract(self.view.eye,pos),self.view.fov,getattr(self,"pixels",1080)
+            seen = np.subtract(self.view.eye,pos),self.view.fov,getattr(self,"pixels",1080)
             # An animal's coat is as fine as the lens sees it. Named before the camera, it waits to be built again.
             if "rig" in settings and self.view is self.opening and key not in held:
                 self.unaimed.append((key,pos))
-                lens = view[0],view[2],view[1]
-            else: lens = hold(held,key,*view) if "rig" in settings else None
-            mesh = acted(self.past(name or self.unnamed()),self.t,settings,seed,color,pos,heading,dict(zip(self.meshes,self.scene.objects)),lens,getattr(self.scene,"wind",(0,0)),seen)
+                lens = seen[0],seen[2],seen[1]
+            else: lens = hold(held,key,*seen)
+            mesh = acted(self.past(name or self.unnamed()),self.t,settings,seed,color,pos,heading,dict(zip(self.meshes,self.scene.objects)),lens,getattr(self.scene,"wind",(0,0)))
             one = self.add(mesh,name=name,shadow=shadow,tag=tag)
             one.known = acting
             return one
@@ -608,7 +604,7 @@ class Stage:
         if self.recording:
             self.data["objects"][key] = dict(shape="person", position=pos, rotation=(0,0,heading), person=tall(settings,seed))
         wind = getattr(self.scene,"wind",(0,0))
-        model = later(self.past(key),(partial(built,ground=ground,position=pos,rotation=rotate(z=heading),wind=wind,seen=seen),None,self.t,seed,color,settings,holds,wind),figure)
+        model = later(self.past(key),(partial(built,ground=ground,position=pos,rotation=rotate(z=heading),wind=wind),None,self.t,seed,color,settings,holds,wind))
         one = self.add(model, "#ffffff", pos, rot=(0,0,heading), name=name, shadow=shadow, tag=tag)
         one.known = rig
         return one
@@ -1158,7 +1154,7 @@ class Script:
 
     def __reduce__(self):
         # The detail, the focus of the film and the flights come from whoever draws it, so all look at the same shot and nobody plans a flight again.
-        return (opened, (self.build.__globals__["__file__"], self.text, self.data, {k: v for k, v in self.sites.items() if k in ("route","legs","settled","paths","passage","near","handed")}),
+        return (opened, (self.build.__globals__["__file__"], self.text, self.data, {k: v for k, v in self.sites.items() if k in ("route","legs","settled","paths","passage","handed")}),
                 {k: v for k, v in vars(self).items() if k in ("piece_detail","flights","counts","lent","soft","has_focus")})
 
     @staticmethod
@@ -1215,11 +1211,6 @@ class Script:
             self.play(stage, time)
         return {k: o for k, o in zip(stage.meshes, stage.scene.objects) if o.mesh.__dict__.get("person")}, getattr(stage.scene, "wind", (0, 0))
 
-    def people(self, time):
-        """The camera and everybody, only written down, each with a turn and a place."""
-        scene,camera = self.frame(time, still=True)
-        return camera,[(o.mesh,o.transform,o.position) for o in scene.objects if o.mesh.__dict__.get("person")]
-
     def look(self, time):
         """Where the camera is, and each town by its seat."""
         scene,camera = self.frame(time, still=True)
@@ -1234,10 +1225,9 @@ class Script:
         if not stage.scene.still:
             from .lens import passage
             stage.scene.passage = partial(passage, self)
-        from .lens import hold, nearness, undo
-        stage.nearby = lambda who: nearness(self, who, time)
         stage.lenses = self.sites.setdefault("lenses",{})
         stage.pixels = getattr(self,"piece_detail",None) or 1080
+        from .lens import hold, undo
         back = undo(stage.lenses)
         # A look at the camera alone asks for no names, unless the shot itself or a hand goes by them or a flight has yet to be planned among all there is.
         stage.counted = not still or self.counts or calls is not None or bool(self.data.get("hand")) or "fly" in self.calls and self.interval(time)[1] not in self.flights

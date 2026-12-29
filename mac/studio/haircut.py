@@ -85,9 +85,9 @@ def taken(what, q, edge):
 
 
 def swept(h, usual):
-    """How far hair is combed back where nobody said. Beside a straight fringe it hangs down over the temples and closes with it."""
+    """How far hair is combed back where nobody said. Beside a blunt fringe it hangs down over the temples and closes with it."""
     f = h.get("fringe")
-    return usual if not f or (f if isinstance(f, str) else f.get("like") if isinstance(f, dict) else "blunt") == "curtain" or ties(h, 1) else -.5
+    return usual if not f or (f if isinstance(f, str) else f.get("like", "blunt") if isinstance(f, dict) else "blunt") != "blunt" or ties(h, 1) else -.5
 
 
 def plan(h, head, r, edge, inner, seed):

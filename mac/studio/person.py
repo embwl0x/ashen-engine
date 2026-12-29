@@ -112,10 +112,10 @@ def acting(instance):
     instance.joints,instance.grasps = instance.mesh.joints,instance.mesh.grasps
 
 
-def later(past,call,figure=True):
-    """Write somebody down. call is a function, None for his past, the time and what else it takes, and `figure` tells who it is in what clothes."""
+def later(past,call):
+    """Write somebody down. call is a function, None for his past, the time and what else it takes."""
     if past is ALONE: past = Shown(call=call,duration=call[2]),None
-    return Later((call[0],past,*call[2:]),person=figure)
+    return Later((call[0],past,*call[2:]),person=True)
 
 
 def tall(opts,seed):
@@ -135,7 +135,7 @@ def measured(past,t,physique,goal,color,skin="#b0866c",ground=None,*_,still=Fals
     return mesh
 
 
-def built(past,time,seed,color,opts,holds,*_,still=False,wind,ground,position,rotation,scale=1,seen=0):
+def built(past,time,seed,color,opts,holds,*_,still=False,wind,ground,position,rotation,scale=1):
     get = opts.get
     hips = get("hips",1)
     load,coat,locks = get("load_kg",0),get("coat",0),get("locks",0)
@@ -204,7 +204,7 @@ def built(past,time,seed,color,opts,holds,*_,still=False,wind,ground,position,ro
     feel.update(right=24*gaze[0],up=24*gaze[1])
     speech = {k:opts[k] for k in ("speech","mouth") if k in opts}
     air,lag = movement.flow(time,wind,rotation@facing,route,path if route else None,stride*unit/period*path.activity,hips)
-    mesh,eyes = dress(p,time,dict(seed=seed,feel=feel,**speech),past,air=facing[:2,:2]@(air+[lag*6,0]),seen=seen)
+    mesh,eyes = dress(p,time,dict(seed=seed,feel=feel,**speech),past,air=facing[:2,:2]@(air+[lag*6,0]))
     def basis(bone): return p.frames[list(p.joints).index(bone)]
     frames = dict(head=basis("head"),chest=basis("spine_03"),pelvis=basis("pelvis"))
     j = p.joints|mesh.marks|dict(eyes=eyes,chest=p.joints["spine_03"])

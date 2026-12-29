@@ -17,7 +17,7 @@ CAUSES = {**{k: dict(curl=v) for k, v in dict(straight=0, wavy=.5, waves=.5, cur
     "frizzy": dict(loose=2.6), "windswept": dict(loose=2.2, sweep=.8), "wild": dict(loose=2.6, volume=1.5), "bedhead": HAIR["bedhead"], "wet": dict(wet=.65), "damp": dict(wet=.3), "soaked": dict(wet=1), "greasy": dict(wet=.35), "dry": dict(wet=0),
     "slick": dict(sweep=1.05, wet=.5, loose=.3), "slicked": dict(sweep=1.05, wet=.5, loose=.3), "swept": dict(sweep=.95), "combed": dict(sweep=.9, loose=.5),
     "voluminous": dict(volume=1.6), "full": dict(volume=1.4), "bouncy": dict(volume=1.4), "fluffy": dict(volume=1.5, loose=1.8), "flat": dict(volume=.6), "fine": dict(thickness=.8), "sparse": dict(density=.5), "thinning": dict(density=.55, recession=2.2), "receding": dict(recession=2.6),
-    "layered": dict(layers=.5), "layers": dict(layers=.5), "feathered": dict(layers=.6, blunt=0), "choppy": dict(layers=.45, clump=.85, loose=1.6),
+    "blunt": dict(blunt=.94), "layered": dict(layers=.5), "layers": dict(layers=.5), "feathered": dict(layers=.6, blunt=0), "choppy": dict(layers=.45, clump=.85, loose=1.6),
     "highlights": dict(streaks=.5), "streaks": dict(streaks=.6), "streaked": dict(streaks=.6), "greying": dict(grey=.35), "graying": dict(grey=.35)}
 # Cuts, as causes too.
 CUTS = {**HAIR, "crop": HAIR["cropped"], "pixie": dict(length=7, layers=.35, shaved=.35, sweep=.2, curl=.2, clump=.7), "lob": dict(length=30, curl=.2, blunt=.9), "shag": dict(length=26, layers=.65, curl=.5, loose=1.7, clump=.75),
@@ -122,7 +122,10 @@ def clause(words, lost):
         if w in MUCH: much = MUCH[w]
         elif w.startswith("#"): one.colors.append(w)
         elif w.endswith("cm") and w[0].isdigit(): said["length"] = float(w[:-2])
-        elif w[0].isdigit() or w in NUMBER: said["strands" if nxt.startswith("strand") else "count"] = NUMBER[w] if w in NUMBER else float(w) if "." in w else int(w)
+        elif w[0].isdigit() or w in NUMBER:
+            v = float(NUMBER.get(w, w))                            # only a length has a fraction
+            if v.is_integer(): said["strands" if nxt.startswith("strand") else "count"] = int(v)
+            else: said["length"] = v
         elif w in ("fringe", "fringes", "bangs", "bang"):
             f = one.out["fringe"] = dict(like=said.pop("fringe", "blunt"))
             long, size = said.pop("length", None), said.pop("size", 1)
@@ -199,7 +202,7 @@ def clause(words, lost):
             if w in ("highlights", "streaks") and one.colors: one.tint = one.colors.pop()
             if w in ("layers", "highlights", "streaks"):
                 for q in ("length", "heavy", "size"): said.pop(q, None)
-            one.cause({q: min(v, 1) if q in ("wet", "layers", "grey") else v for q, v in row.items()})
+            one.cause({q: min(v, 1) if q in ("wet", "layers", "grey", "blunt") else v for q, v in row.items()})
             much = 1.
         elif w in COLORS: one.colors.append(tone(COLORS[w], said.pop("tone", None)))
         elif w in ("dark", "light", "pale", "bright", "ash"): said["tone"] = w
@@ -245,7 +248,7 @@ def finished(whole, lost):
         out["length"] = round(base*long[1], 1)
     if "volume" in whole.more: out["volume"] = round(out.get("volume", 1)*whole.more["volume"], 2)
     said = whole.out
-    if 0 < said.get("curl", 0) < out.get("curl", 0): said = {k: v for k, v in said.items() if k != "curl"}      # a curly afro is no less an afro
+    if 0 < said.get("curl", 0) < out.get("curl", 0) > 1: said = {k: v for k, v in said.items() if k != "curl"}      # a curly afro is no less an afro
     out.update(said)
     if out.get("shaved") == 1 and "strip" not in out: out.setdefault("length", 13)
     if ties:
@@ -335,14 +338,14 @@ def restyled(old, new):
     old, said = styled(old), styled(new)
     words = new.get("like") if isinstance(new, dict) else new
     if words is not None and "length" in styled(words): old = {k: v for k, v in old.items() if k in FACE}
-    elif HOLDS & said.keys(): old = {k: v for k, v in old.items() if k not in HOLDS | {"locks"}}
+    elif "tie" in said or any(said.get(k) for k in HOLDS): old = {k: v for k, v in old.items() if k not in HOLDS | {"locks"}}
     return {k: v for k, v in {**old, **said}.items() if v is not None}
 
 
 def sculpted(doc):
     """What somebody made into a sculpture wears: the hair of its part, as that is now, and of the person only what the part says nothing of."""
     own, part = doc["who"].get("hair", {}), next((q for q in doc["parts"].values() if q.get("grow") == "hair"), dict(length=0))
-    return dict(length=8)|{k: v for k, v in own.items() if k not in FIELDS or k in ("color", "hairline", "recession")}|styled({k: v for k, v in part.items() if k in FIELDS})|dict(grey=0)
+    return dict(length=8)|{k: v for k, v in own.items() if k not in FIELDS or k in ("color", "hairline", "recession")}|styled({k: v for k, v in part.items() if k in FIELDS | {"count", "width"}})|dict(grey=0)
 
 
 def tie_fields(value):

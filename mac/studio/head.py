@@ -445,9 +445,9 @@ def face(w,m,j,add,portrait=False):
     def whiskers(n):
         if not (length or moustache): return []
         from scipy.spatial import cKDTree
-        f = growth.beard(None,(p[:11248],n,None,tris[:22288]),color,length=length,moustache=moustache,grey=hair["grey"],
-                         count=max(1,int((5100,1550,280)[j]*max(.48,beard))),seed=w["seed"],
-                         width=.015*(2.1,5,18)[j])
+        f = growth.beard(None,(p[:11248],n,None,tris[:22288]),color,length=length,moustache=moustache,grey=hair["grey"],each=not j,
+                         count=max(1,int((5100,3000,280)[j]*max(.48,beard))),seed=w["seed"],
+                         width=.015*(2.1,5,24)[j])
         if not len(f.positions): return []
         add(f.positions*100,f.corners,f.surface[:,:3],2,-11.4,f.surface[:,3:5],f.normals)
         step = 12 if max(length,moustache or 0)<.6 else 24

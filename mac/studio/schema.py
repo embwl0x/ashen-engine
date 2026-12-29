@@ -121,6 +121,8 @@ def validate(value, spec, path="$"):
             raise Problem(path, "Expected true or false")
         if value not in spec.get("enum", (value,)):
             raise Problem(path, "Only false goes here")
+    elif kind == "null":
+        if value is not None: raise Problem(path, "Only null goes here")
     elif kind == "array":
         lo, hi = spec.get("minItems",0), spec.get("maxItems",math.inf)
         if not isinstance(value,(list,tuple)) or not lo <= len(value) <= hi:
@@ -925,7 +927,7 @@ FOLK = dict(wish=either("Try boy of 7 or {like:woman,jaw:1}. See describe wish."
     face=record(dict(eyes=HEX,iris=number(.01,10),**dict.fromkeys(face.FACE,MEASURE))),missing=array(WORD,0,4),prosthesis=mapping(HEX,4),
     skin={"anyOf":[HEX,record(dict(color=HEX,made=MADE,melanin=UNIT,blood=UNIT,freckles=UNIT,spots=UNIT,ears=CM,pores=CM,makeup=HEX,scar=XYZ,paint=several(record(dict(at=XYZ,size=XYZ,color=HEX),"at","size","color"))))],"description":"Melanin and blood from 0 to 1, or a colour. Scar is [x,z,half length] in cm from eye level."},
     hair={"anyOf":[WORD,LENGTH,record(dict(like=either("Words or a length in cm",WORD,LENGTH),color=DYE,density=LENGTH,thickness=LENGTH,wet=UNIT,blunt=UNIT,clump=UNIT,rows={"type":"integer","minimum":0},moustache=LENGTH,hairline=CM,recession=CM,grey=UNIT,gray=UNIT,mustache=LENGTH,stubble=UNIT,beardColor=HEX,length=LENGTH,part=CM,curl=LENGTH,wave=LENGTH,volume=LENGTH,sweep=CM,loose=CM,streaks=CM,ponytail=XYZ,
-        tie=either("One tie or several",TIE,several(TIE)),fringe=FRINGE,fade=UNIT,strip=CM,layers=UNIT,lift=CM,pitch={**number(.2,10000),"description":"How long one curl is, in cm."},shavedOn=choice("left","right"),
+        tie=either("One tie or several. null lets the hair down",TIE,several(TIE),{"type":"null"}),fringe=FRINGE,fade=UNIT,strip=CM,layers=UNIT,lift=CM,pitch={**number(0,10000),"description":"How long one curl is, in cm."},shavedOn=choice("left","right"),
         bun=either("A bun or several at [x,y,z,radius]",array(CM,4,4),several(array(CM,4,4))),locks=several(several(array(CM,4,4))),beard=LENGTH,shaved=UNIT,braid={"type":"boolean"}))],"description":"Plain words such as \"messy low bun with curtain bangs, dark red\", a length in cm, a colour or fields. Try {like:bob,part:-3,wet:0.6} or describe hair."},
     color=DYE,trousers=DYE,accent=DYE,gloves=HEX,wind=array(CM,2,2),ranks={"type":"boolean"},do=ACT,
     pose={"anyOf":[POSE,several(record(dict(at=number(0,3600),pose=POSE,hold=CM,heading=CM),"at","pose"))],"description":"Joint turns or repeating keys with at and pose."},

@@ -612,6 +612,7 @@ def shaped(text, n, sheets):
             if who: pick.update(roots,seed=who["seed"])
             h = coiffed(p); f = strands.hair(c, c.raw(on, finest=.12), ink, o, over=over(parts, n), sheets=sheets, **{**h, **pick, "length": h.get("length", 8)}, **({"width": p["width"]} if "width" in p else {}))
         else: f = getattr(strands, p["grow"])(c, ink, o, part=on, **({"thick": 1+.45*m["male"], "volume": p.get("volume", 1.), "count": int(p.get("count", 600*p.get("volume", 1.))), "width": p.get("width", .0098)} if p["grow"] == "brows" else {"long": p.get("length", 1.)*(1-.35*m["male"])}))
+        if f is None: raise Problem(f"set.{n}", f"Nothing came of {n}. Give it more, or take it away with null")
         q = flat(f)
     else:
         c = whole(); q = c.worn(n, p["worn"], **{k: p[k] for k in ("slack", "stiff", "gap") if k in p}) if p.get("worn") else creased(c.raw(n)) if c.edged(n) else c.raw(n)
