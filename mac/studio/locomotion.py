@@ -88,13 +88,12 @@ def footfalls(mover, do, heading, seconds):
 
 def all_steps(shot,seconds):
     """Read the cast within each stretch of a Python shot. Keep only landings in that stretch."""
-    from .act import Hands,together
+    from .act import timings
     script = getattr(shot,"script",None)
     source = script or shot
     t = min(seconds,shot.data["duration"])
     if script: t = float(np.nextafter(t,0.))
-    steps,hands = {},Hands()
-    together(source,t,*source.cast(t),hands,steps=steps)
+    hands,steps = timings(source,t)
     names,places = {},{}
     for (who,end,_),contacts in sorted(steps.items(),key=lambda item:item[0][2]):
         props,players = hands.samples[end]
@@ -108,10 +107,12 @@ def all_steps(shot,seconds):
         turn = rotate(z=heading)*np.asarray(item.get("scale",1))
         for at,side,gain,point in contacts:
             if at>=seconds: continue
+            if script:
+                if at not in places: places[at] = script.cast(at)[1]
+                if who not in places[at]: continue
             local = np.linalg.solve(turn,point-pos)
             if script and not shot.joined:
                 # Sound uses the frame recorded at zero. Move the print there from the frame of the landing.
-                if at not in places: places[at] = script.cast(at)[1]
                 _,_,base,angle = places[at][who]
                 spot = base+rotate(z=angle)@local
                 local = rotate(z=-item["rotation"][2])@(spot-item["position"])
