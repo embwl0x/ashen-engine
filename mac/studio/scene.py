@@ -646,7 +646,8 @@ class Shot:
         self.headings = {k:(lambda t, keys=keys: sample(keys,t,data.get("ease")=="smooth")[2]) for k,keys in turns.items() if keys}
         brought = [m for k,m in self.meshes.items() if data["objects"][k]["shape"]=="figure"]
         several = len(brought)>1 or any(isinstance(link,tuple) for k in self.meshes if data["objects"][k]["shape"]=="figure" for link in data.get("layout",{}).get(k,()))
-        self.coarse = sum(len(m.skins[0]["f"]) for m in brought)>FINE[several]
+        times = lambda k: int(np.prod([len(link[0]) for link in data.get("layout",{}).get(k,()) if isinstance(link,tuple)],dtype=int)) if FINE[0]!=FINE[1] else 1      # Linux lays out every copy
+        self.coarse = sum(len(m.skins[0]["f"])*times(k) for k,m in self.meshes.items() if data["objects"][k]["shape"]=="figure")>FINE[several]
         self.triangles += sum(len(m.skins[self.coarse]["f"]) for m in brought)
         self.triangles += sum(m.triangles for m in self.sculptures.values())+sum(m.triangles for m in self.models.values())+sum(m.triangles for m in self.places.values())
         for key in data.get("layout",{}).keys() & cost.keys():

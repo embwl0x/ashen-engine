@@ -2556,9 +2556,10 @@ class Renderer:
         image.use(3)
         self.post_vao.render(vertices=3)
         pixels = np.empty((self.height, self.width, 3), np.uint8)
+        before = self.ctx.error                    # what was left from earlier says nothing about this read, unless memory ran out
         self.output.read_into(pixels, components=3, alignment=1)
         # A read that OpenGL refuses leaves in `pixels` whatever lay in that memory before, and says so only here.
-        if (error := self.ctx.error) != "GL_NO_ERROR":
+        if (error := before if "MEMORY" in before else self.ctx.error) != "GL_NO_ERROR":
             raise RuntimeError(f"OpenGL could not draw this frame ({error}). Try a smaller size, or another device as LINUX.md says")
         # A custom post pass can depend on native gl_FragCoord or ndc.
         if not self._builtin_finish:

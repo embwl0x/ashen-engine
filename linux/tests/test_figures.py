@@ -131,7 +131,7 @@ class FiguresFromAPicture(unittest.TestCase):
         mask, bare = np.zeros((90, 60)), np.zeros((90, 60), bool)
         mask[10:80, 20:40], bare[:, :] = 1, True
         parts = {"body": {"points": [[30, 20, 10], [30, 70, 10]]}}
-        kept = figures.trimmed(mask, (np.zeros_like(bare), bare), parts)
+        kept = figures.trimmed(mask, (np.zeros_like(bare), bare, bare, np.zeros_like(bare)), parts)
         self.assertGreater(kept[20:70, 24:36].min(), .9)
 
     def test_a_picture_that_cannot_be_read_says_why_and_leaves_nothing(self):
