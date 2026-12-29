@@ -2,7 +2,7 @@
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from .steps import spin
+from .steps import between, spin
 
 DIGITS = ("thumb", "index", "middle", "ring", "pinky")
 RELAXED = (.21, .115, .16, .205, .245)
@@ -40,13 +40,22 @@ def turn(mover, digit, amount, spread=0.):
     bend = np.clip(amount, -1., 1.)
     opening = np.clip(spread, -1., 1.) * (1-max(0., bend))
     if i == 0:
-        # Turn the pad towards the other fingers, then bring it over them.
-        ray = unit(limb.joints[2]-limb.joints[0])
-        fold = unit(np.cross(ray, palm))
-        oppose = unit(np.cross(palm, across))
-        u = bend if bend > 0 else bend*.45
-        base = spin(fan*(32*u-18*opening)) @ spin(fold*29*u) @ spin(oppose*38*u)
-        return {digit: base, digit+".1": spin(fold*27*u), digit+".2": spin(fold*35*u)}
+        # Carry the metacarpal around the index finger. Its last joint folds
+        # across the fist only after the pad has cleared the fingers.
+        along = unit(mover.limb(limb.on).joints[3]-mover.limb(limb.on).joints[2])
+        out = unit(np.cross(-palm, along))
+        if out @ across > 0: out = -out
+        directions = ((.335, .676, .658), (-.11, .793, .592), (-.954, .195, .228))
+        parent = np.eye(3)
+        turns = {}
+        for k, (ray, (x, y, z)) in enumerate(zip(np.diff(limb.joints, axis=0), directions)):
+            target = unit(out*x+palm*y+along*z)
+            local = between(ray, parent.T @ target)
+            parent = parent @ spin(local)
+            u = bend if bend <= 0 else bend**(1+.19*k)
+            q = spin(local*u*(.38 if bend < 0 else 1))
+            turns[digit+(f".{k}" if k else "")] = q if k else spin(fan*(-18*opening)) @ q
+        return turns
     # A common hinge direction keeps neighbours parallel through a deep grip.
     root = unit(np.cross(axis, palm))
     curl = bend if bend >= 0 else .24*bend
@@ -54,8 +63,10 @@ def turn(mover, digit, amount, spread=0.):
     turns = {}
     for j, ray in enumerate(np.diff(limb.joints, axis=0)):
         hinge = unit(.8*root+.2*unit(np.cross(ray, palm)))
-        angle = ((62, 78, 43) if bend >= 0 else (68, 22, 12))[j]
-        rotation = spin(hinge*angle*curl)
+        # The middle joints tuck in first. A small delay at the knuckles
+        # keeps a low grip from bending as deeply as the final fist.
+        angle = ((76, 94, 56) if bend >= 0 else (68, 22, 12))[j]
+        rotation = spin(hinge*angle*(curl**(1.23, 1.07, 1.28)[j] if curl > 0 else curl))
         turns[digit+(f".{j}" if j else "")] = spin(fan*yaw) @ rotation if not j else rotation
     return turns
 
