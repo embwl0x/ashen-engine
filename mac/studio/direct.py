@@ -155,6 +155,14 @@ class Stage:
         self._seats += 1
         return name or self._seats
 
+    def _fine(self, seat):
+        """Only an actor who takes a seat needs a survey, however the shot called us."""
+        if self.script: self.script.has_faces = True
+        if self.faces is None:
+            from .lens import detail
+            self.faces = detail(self.script,self.t,False)
+        return seat in self.faces
+
     def _detail(self):
         """The sampled flight is for cutting detail. The shot still sees the camera it set."""
         view = Camera.aimed(**self.flown,fov=self.view.fov) if self.flight and self.flown else self.view
@@ -651,7 +659,7 @@ class Stage:
             self.check.actors.add(name or self.unnamed())
             self.check.moves(goal)
         seat = self._seat(name)
-        lens = seat in self.faces
+        lens = self._fine(seat)
         key = name or self.unnamed()
         if self.recording and isinstance(goal,list):
             self.data["objects"][key] = dict(shape="measured",position=pos,rotation=(0,0,heading),physique=physique,goal=goal)
@@ -682,7 +690,7 @@ class Stage:
         check_performance(settings,self.duration,"person")
         validate(seed, SEED, "seed")
         seat = self._seat(name)
-        lens = seat in self.faces
+        lens = "rig" not in settings and self._fine(seat)
         if self.check:
             self.check.person(name or self.unnamed(), settings, seed)
         wind,lag = getattr(self.scene,"wind",(0,0)),0.
@@ -1171,7 +1179,7 @@ class Script:
         self.calls = {c.func.attr for c in calls if isinstance(c.func, ast.Attribute)}
         self.fields = {k.arg for c in calls for k in c.keywords}
         self.places = "place" in self.calls
-        self.has_faces = bool(self.calls & {"person","measured"})
+        self.has_faces = False
         self.soft = self.has_focus = any(k.arg == "focus" and not (isinstance(k.value, ast.Constant) and k.value.value in (None, False))
                                          for c in calls for k in c.keywords)
         self.sites = {"checking": True} if check else {}
@@ -1370,7 +1378,7 @@ class Script:
     def __reduce__(self):
         # The detail, the focus of the film and the flights come from whoever draws it, so all look at the same shot and nobody plans a flight again.
         return (opened, (self.build.__globals__["__file__"], self.text, self.data, {k: v for k, v in self.sites.items() if k in ("route","legs","settled","paths","passage","handed","checking")}),
-                {k: v for k, v in vars(self).items() if k in ("piece_detail","picture_height","picture_aspect","flights","counts","lent","soft","has_focus")})
+                {k: v for k, v in vars(self).items() if k in ("piece_detail","picture_height","picture_aspect","flights","counts","lent","soft","has_focus","has_faces")})
 
     @staticmethod
     def shader(module):
@@ -1443,8 +1451,8 @@ class Script:
         """The scene and the camera at a time. With `still` only the camera counts, and what is only written down is not made."""
         from .act import Shown
         stage = Stage(time, self.data["duration"])
-        from .lens import detail
-        stage.faces = detail(self,time,still or raw)
+        discover = self.sites.get("discover")
+        if not (still or raw or discover): stage.faces = None
         stage.check = type(check)(time) if check else None
         stage.scene.aspect = getattr(self,"picture_aspect",16/9)
         late = aim is None and "late" in self.sites
@@ -1469,6 +1477,7 @@ class Script:
         try:
             with redirect_stdout(sys.stderr):
                 self.play(stage, time)
+                if discover and self.has_faces: still = stage.scene.still = True
                 if stage.unaimed and (not stage.flight or stage.flown):
                     back()                                   # what else was cut for the lens so far may have been cut for the opening view
                     camera = stage._detail()

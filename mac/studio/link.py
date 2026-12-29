@@ -302,13 +302,16 @@ class Link:
 
 
 @contextmanager
-def opened(base, source):
+def opened(base, source, new):
     """Keep a separate link for each source, even when two files have the same name."""
+    from .agent import digest
     name, k = base, 1
     while True:
         with alone(LINKS/name):
             q = Link(name)
-            if source is None or q.state.get("source") in (None, source):
+            # Compare the last input. The scene itself may have edits from the other side.
+            old = q.state.get("source")
+            if source is None or old == source or old is None and (q.state["scene"] is None or digest(q.state.get("given")) == digest(new)):
                 if source is not None: q.state["source"] = source
                 yield q
                 return
@@ -326,7 +329,7 @@ def link(what, change=None, wait=None, live=False, way="cli", say=lambda q: prin
         file = path is not None and path.suffix == ".json" and way == "cli" and path.is_file()
         new = decode(path.read_bytes()) if file else load(what)
         source = str(path.resolve()) if file else what if path is not None else digest(new)
-    with opened(base, source) as q:
+    with opened(base, source, new) as q:
         name = q.name; fresh = q.state["scene"] is None; upto = q.state.get("answered", 0)
         if new is not None: digest(new) != digest(q.state.get("given") or {}) and told.append({"side": OURS, "changed": q.set(patched(q.state["scene"], differs(q.state["given"], new)) if not fresh else new)}); q.state["given"] = new
 

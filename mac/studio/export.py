@@ -409,7 +409,7 @@ class Out:
             for level in M.tree.levels:
                 for i in level: spot[i] = stage.add(M.nodes[i], spot[above[i]] if above[i] >= 0 else top, **matrix(local[i]))
         visible = slice(len(M.shapes), len(M.shapes)+len(M.nodes))
-        seen, hidden, played = np.zeros(len(M.nodes), bool), np.zeros(len(M.nodes), bool), []
+        seen, hidden, played = rest[visible] > 0, np.zeros(len(M.nodes), bool), []
 
         def play(out, times, settings):
             """Keep a part if any exported sample shows it."""
@@ -424,7 +424,6 @@ class Out:
             for c in M.clips:
                 out = Clip(c.name, float(c.length), loop=False); stage.clips.append(out)
                 play(out, instants(c), lambda t: M.settings(t, [dict(clip=c.name, loop=False)]))
-        if not played: seen = rest[visible] > 0
         if (seen & hidden).any(): self.say("Parts that appear and vanish during a clip stay in sight.")
         looks, meshes, skins = {}, {}, {}
         for q in M.parts:
