@@ -485,17 +485,30 @@ def dot(distance,scale):
 def sight(lens,hour,xy,z,size,walls,out,floor,resolution,moving,rooms,lived):
     """What the lens can ask of one house: how large a pixel is there, in half octaves, which walls stand before it,
     which face it and which floors are within reach. A house is drawn again only when one of these changes."""
-    eye,scale = lens or ((0,0,0),.0001)
+    eye,scale = lens[:2] if lens else ((0,0,0),.0001)
+    aim = lens[2] if lens and len(lens)>2 else ()
     rel = np.subtract(eye,(*xy,min(floor[-1],max(floor[0],eye[2]))))
-    floor = floor[:-1]
-    pixel = dot(np.linalg.norm(rel)-size,scale)
-    flat = max(0,np.linalg.norm(rel[:2])-.6*size)
-    i,j,ground = 0,len(floor),True
-    if lens:
+    distance = np.linalg.norm(rel)
+    i,j,ground = 0,len(floor)-1,True
+    if aim:
+        ahead,corner = aim
+        # Nearest end of each storey along the view. The closest point to the eye bounds how little of that depth can show.
+        along = (xy-eye[:2])@ahead[:2]+(floor-eye[2])*ahead[2]
+        distance = max(along.min(),distance*corner)
+        reach = np.minimum(along[:-1],along[1:])-.6*size
+        dz = np.maximum(0,np.maximum(floor[:-1]-eye[2],eye[2]-floor[1:]))
+        reach = np.maximum(reach,np.hypot(max(0,np.linalg.norm(rel[:2])-.6*size),dz)*corner)*scale
+        seen = np.flatnonzero(reach<=resolution)
+        i,j = (seen[0],seen[-1]+1) if len(seen) else (0,0)
+        ground = reach[0]<=max(.068,resolution)
+    elif lens:
+        flat = max(0,np.linalg.norm(rel[:2])-.6*size)
+        floor = floor[:-1]
         reach = (resolution/scale)**2-flat**2
         i,j = (np.searchsorted(floor,eye[2]-reach**.5),np.searchsorted(floor,eye[2]+reach**.5,"right")) if reach>0 else (0,0)
         if i>=j: i = j = 0
         ground = np.hypot(flat,floor[0]-eye[2])*scale<=max(.068,resolution)
+    pixel = dot(distance-size,scale)
     check_near = lens and not moving and (ground or j or rooms)
     check_front = lived
     near = front = None
@@ -1049,13 +1062,16 @@ def house(b,seed,s,xy,turn,z,sight):
     if lay and not radius and other and other[0] and pixel<.24 and len(p)==4:
         ridge = new[[0,2]]
         b.tube(*cap,[(*q,.12) for q in ridge],8)
-    if rules and not court and not s.get("curve") and pixel<.4 and (b.dice*13)%1<s["chimney"]:
+    if rules and not court and not s.get("curve") and (b.dice*13)%1<s["chimney"]:
         pos = xy+np.array([.13*w,.24*d])@axes
         flue = paint("#b88868","brick")
         peak = top+s["rise"]+.5+b.dice
-        # The shaft ends inside its collar.
-        for a,c,l,ink in ((top-.1,peak-.1,.62,flue),(peak-.2,peak,.78,trim),(peak,peak+.31,.38,flue),(peak+.31,peak+.34,.32,(TRIM,"#231e1b"))):
-            b.box(*ink,*pos,l,l,a,c)
+        # Keep the full outline as the pot and collar merge into the shaft.
+        if pixel<peak+.34-(top-.1):
+            b.box(*flue,*pos,.62,.62,top-.1,peak-.1 if pixel<.38 else peak+.34)
+            if pixel<.78: b.box(*trim,*pos,.78,.78,peak-.2,peak)
+            if pixel<.38: b.box(*flue,*pos,.38,.38,peak,peak+(.31 if pixel<.32 else .34))
+            if pixel<.32: b.box(TRIM,"#231e1b",*pos,.32,.32,peak+.31,peak+.34)
     if s.get("curve") and len(profile)>2 and len(b.faces)>start:
         b.smooth.append((start,len(b.faces),len(p)))
     if court:
@@ -1793,7 +1809,7 @@ def city(size=None,height=None,seed=0,traffic=None,wet=False,snow=False,square=F
     if rule.get("years",0)<0: rule["years"] = -1
     if ground and not callable(ground) and hasattr(ground[0],"at"):
         origin = landing(*ground)
-        if lens: lens = tuple(lens[0]-origin),lens[1]
+        if lens: lens = tuple(lens[0]-origin),*lens[1:]
         if passage is not None: passage = passage-[0,*origin]
         if ground[0].sea is not None: rule["water"] = float(ground[0].sea*ground[2][-1]+ground[1][-1]-origin[-1])
         elif "water" in rule and not (isinstance(town,dict) and "water" in town): rule.pop("water")
@@ -2278,7 +2294,8 @@ def out_of_the_way(house,way):
 
 
 def dot_at(lens,hour,way,at,radius):
-    return dot(np.linalg.norm(np.subtract(lens[0],at))-radius,lens[1]) if lens else .001
+    from .lens import depth
+    return dot(depth(np.subtract(at,lens[0]),lens[2] if len(lens)>2 else ())-radius,lens[1]) if lens else .001
 
 
 def stilts(b,sight,pave,corners,center,along,away,w,d,z,bottom,green):
@@ -3185,8 +3202,9 @@ class Survey:
         way,masks,cleared = self.moved[asked[-1]]
         jobs,edges,windows,built_,known,placed = cleared
         keys = built_,tuple(look(lens,hour,way) for look,*_ in jobs)
-        mesh = self.towns.get(keys) or kept(self.towns,keys,self.drawn(keys[1],jobs),4)
-        mesh = copy(mesh)
+        town = self.towns.get(keys) or kept(self.towns,keys,self.drawn(keys[1],jobs),4)
+        mesh = copy(town)
+        mesh.geometry = town
         mesh.share = share                       # of those who may drive, as somebody said it
         mesh.passage,mesh.known,mesh.placed = passage,known,placed
         if (hour,built_) not in self.shone:
@@ -3252,7 +3270,7 @@ class Survey:
         """Plants along the banks, finest near the eye."""
         from .grow import plant, scatter
         bank,points,water,seed = self.banks
-        eye,pixel = lens or ((0,0,0),.001)
+        eye,pixel = lens[:2] if lens else ((0,0,0),.001)
         # A bank thins to nothing with distance. Sow only the faces that any of its plants can still reach.
         detail = bank.get("detail",.74)*.001/pixel
         far = 106*detail/np.sqrt(min(q.get("density",1) or 1 for q in bank["pieces"]))
@@ -3477,7 +3495,8 @@ def cracks(paths,lens,seed,half):
     if not rows: return []
     q = np.concatenate(rows)
     v = r.random((len(q),4))
-    pixel = np.linalg.norm(q-lens[0],axis=1)*lens[1] if lens else np.zeros(len(q))
+    from .lens import depth
+    pixel = depth(q-lens[0],lens[2] if len(lens)>2 else ())*lens[1] if lens else np.zeros(len(q))
     groups = []
     size = v[:,0]*1.15+.36
     for name,kind,height,keep,delay in (
@@ -3558,7 +3577,7 @@ def shore(scene,at):
     return told+f" The nearest water begins at ({p[k,0]:.0f}, {p[k,1]:.0f}) and lies at {level:.1f} m. For any other place ask the land: s.land(...).mesh.at(x, y)."
 
 
-def drive(scene,host,t,name,seed,eye,fov,pixels=1080):
+def drive(scene,host,t,name,seed,eye,fov,pixels=1080,target=None):
     mesh = host.mesh
     host.position = host.position+host.transform@mesh.origin
     host.passage = getattr(mesh,"passage",None)
@@ -3607,7 +3626,7 @@ def drive(scene,host,t,name,seed,eye,fov,pixels=1080):
         for (shop,places),there in shop_staff(host,mesh.folk):
             if not there.any(): continue
             folk.append((staff(places).drawing(t,name,eye,host.transform[None],np.asarray(host.position)[None],None,host.casts_shadow,host.material.tag,True,fov,pixels,there),f".{shop}"))
-    aboard = [] if getattr(scene,"still",False) else ride(scene,host,t,name,town,daylight,eye,fov,pixels)
+    aboard = [] if getattr(scene,"still",False) else ride(scene,host,t,name,town,daylight,eye,fov,pixels,target)
     shown = at_once([one for one,_ in folk+aboard])
     for (_,what),parts in zip(folk+aboard,shown):
         for part in parts: part.known_as += what

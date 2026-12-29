@@ -18,7 +18,7 @@ import traceback
 
 from PIL import Image
 from frame_rates import STUDIO_FPS
-from .ask import ask, books, library, preset, search, method, methods, missing, names, nearest, props, recipe, shot
+from .ask import HELPERS, ask, books, field, library, named_cut, preset, preset_index, search, method, methods, missing, names, nearest, props, recipe, shot
 from .audio import soundtrack
 from . import film as films, point, sound
 from .crew import command
@@ -30,7 +30,7 @@ from .matter import guessed
 from .once import fresh
 from .notice import look, seen
 from .quality import PRESETS, CODECS, OPTIONS, feature_report
-from .render import ROOT, TAKES, SIZE, dimensions, render
+from .render import ROOT, TAKES, SIZE, DEFAULT_SIZE, dimensions, render
 from .scene import Shot, framing, reframe
 from .schema import SCENE, SHAPES, OBJECT, WAY, PERSON, PERFORMANCE, POINT, Problem, moving, published, array, choice, number, record, validate
 from .update import again, changed, notice, use
@@ -295,6 +295,7 @@ def inputs(action, script=False, local=False, *, backend=None):
         return record({})
     standalone = action in ("score","sound","bring","sculpt","export","link","film","watch")
     fields = {**({} if script or standalone else SOURCE), **ACTIONS[action][1]}
+    if action in DEFAULT_SIZE: fields["size"] = dict(SIZE,default=DEFAULT_SIZE[action])
     if backend and action in ("preview", "board", "render"):
         fields = {k: v for k, v in fields.items() if k not in OPTIONS}
         fields.update(backend.options)
@@ -784,20 +785,41 @@ def lookup(spec, name, rest):
         spec = branches[0] if len(branches)==1 else {"anyOf":branches}
         path += "."+word
     required = all(word in holder.get("required",()) for holder,_ in found)
-    return {"field":word,"required":required,**outline(spec,path)}
+    return {**field(path,spec,required),"field":word,"required":required,**outline(spec,path)}
+
+
+def known(text):
+    """Only a list of names makes a batch. Descriptions can have commas of their own."""
+    if text.lower().startswith("hair "): return named_cut(text[5:].lower())
+    if text in SECTIONS or text in ACTIONS or text in SHAPES or text in HELPERS or text in books(): return True
+    if text in ("s","s.*","python","point","listen","hooks","shader","shader hooks"): return True
+    if text.removeprefix("s.") in names(): return True
+    if preset(text): return True
+    head,*rest = text.replace(" ",".").split(".")
+    if head in ("object","shape") and len(rest)==1 and rest[0] in (*SHAPES,*methods()): return True
+    if len(rest)>1 and " " in text: return False
+    spec = inputs(head,local=True) if head in ACTIONS else SECTIONS.get(head) or SCENE["properties"].get(head) or OBJECT.get(head)
+    if rest and spec:
+        try:
+            if lookup(spec,head,rest): return True
+        except Problem: pass
+    return text in library().exact
 
 
 def answer(text, *, backend=None):
     """The same answer to the same words, from describe, guide --ask, agent call and ashen_guide: a name of something here, or a question."""
     text = text.strip()
     if "," in text:
+        parts = [s.strip() for s in text.split(",")]
+        if not all(map(known,parts)): return ask(text)
         result = {}
-        for part in filter(None,map(str.strip,text.split(","))):
+        for part in parts:
             try: result[part] = answer(part,backend=backend)
             except (ValueError,KeyError) as exc:
                 result[part] = {"error":type(exc).__name__,"message":str(exc)}
         return result
-    if text.endswith(".") and text.lower() not in library().presets: text = text.rstrip(".")
+    if text.endswith(".") and text.lower() not in preset_index(): text = text.rstrip(".")
+    if text in HELPERS or text.lower().startswith("hair "): return ask(text)
     from .direct import HOOKS
     if text in HOOKS or text.isupper() and text in library().exact: return library().exact[text]
     if text in ("shader","hooks","shader hooks"):
@@ -830,7 +852,7 @@ def answer(text, *, backend=None):
         if spec and next(within(spec, rest[0]),None) and (result := lookup(spec,name,rest)):
             if len(rest)==1 and (name=="town" and rest[0] in TOLD or name=="city" and rest[0] in SAID):
                 result.update(ask(text))
-            return {**library().exact.get(text,{}),**result}
+            return result
 
     from .schema import SKIES, CLOUDS, LIGHT
     if text=="world": return {**library().exact["s.world"],**recipe("world"),**outline(SCENE["properties"]["world"],"world")}
@@ -881,7 +903,7 @@ def answer(text, *, backend=None):
         return search(text)
     result = lookup(fields,name,rest)
     if not result: return ask(text)
-    return {**library().exact.get(".".join([name,*rest]),{}),**result}
+    return result
 
 
 def direct_request(argv, *, backend=None):

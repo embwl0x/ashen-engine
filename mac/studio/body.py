@@ -1868,17 +1868,28 @@ def hide(text,color,detail,px):
 def creature(text,rows,t,origin,heading,color,gravity,lens=None,wind=(0,0),check=None):
     from .person import hinge
     from .later import Later
+    from .locomotion import finite, poses
     base,parts,feet,centre,h = once(jointed,text)
-    start = 0
+    kg = base.get("kg",sum(r["kg"] for r in parts.values()))
+    start = steps = 0
     world = rotate(z=heading)
     for row in rows:
         g = row.get("gravity",gravity)
         if g<=0: raise ValueError("Give positive gravity in metres per second squared, as in 1.62")
-        travel = row.get("travel",2*h if "approach" in row else 0)
+        travel = finite(row.get("travel",2*h if "approach" in row else 0),"person.do")
         if row.get("speed",1)<=0: raise ValueError("Give a positive speed, for example 1.2")
         duration = row.get("seconds",row["beats"][-1]["at"] if row.get("beats") else max(1,abs(travel)/np.sqrt(g*h)*2.6))/row.get("speed",1)
-        end = row.get("by",start+duration)
+        end = finite(row.get("by",start+duration),"person.do")
         if end<=start: raise ValueError("End each deed after the previous one")
+        speed = abs(travel)/(end-start)/np.sqrt(g*h)
+        # Change from four beats to diagonal pairs to a gathered stride as ground speed rises.
+        gait = pattern(row.get("gait",base.get("gait","swim" if not feet else "gallop" if speed>1.32 else "trot" if speed>.68 else "walk")),PACES)
+        duty = gait.get("duty",.63)
+        if duty>=1 or kg<=0 or gait.get("stride",1)<=0: raise ValueError("Use duty below one and positive kg and stride, for example .6, 15 and 1.2")
+        strides = abs(travel)/(h*gait.get("stride",1.12))*(kg/(160*h**3))**.055
+        count = max(1,round(finite(strides,"person.do")))
+        if travel: steps += count
+        poses(steps,path="person.do")
         if check:
             check.times.update((start,end))
             for beat in row.get("beats",()):
@@ -1887,13 +1898,6 @@ def creature(text,rows,t,origin,heading,color,gravity,lens=None,wind=(0,0),check
         origin = origin-world[:,1]*travel
         start = end
     u = np.clip((t-start)/(end-start),0,1)
-    kg = base.get("kg",sum(r["kg"] for r in parts.values()))
-    speed = abs(travel)/(end-start)/np.sqrt(g*h)
-    # Change from four beats to diagonal pairs to a gathered stride as ground speed rises.
-    gait = pattern(row.get("gait",base.get("gait","swim" if not feet else "gallop" if speed>1.32 else "trot" if speed>.68 else "walk")),PACES)
-    duty = gait.get("duty",.63)
-    if duty>=1 or kg<=0 or gait.get("stride",1)<=0: raise ValueError("Use duty below one and positive kg and stride, for example .6, 15 and 1.2")
-    count = max(1,round(abs(travel)/(h*gait.get("stride",1.12))*(kg/(160*h**3))**.055))
     phase = 2*np.pi*u*count
     active = np.sin(np.pi*np.clip(min(u,1-u)*count*2,0,.5)) if travel else 0
     samples = goals(row.get("beats",row),u*row.get("beats",[dict(at=1)])[-1]["at"])

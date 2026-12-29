@@ -2,7 +2,7 @@
 from bisect import bisect_right
 from dataclasses import dataclass
 from functools import cached_property,lru_cache
-from math import ceil, pi, sin
+from math import ceil, isfinite, pi, sin
 
 import numpy as np
 
@@ -12,6 +12,7 @@ from .steps import WALK,RUN,tread
 
 
 STEPS = "walk","run","stairs","turn"
+MAX_STEPS = 2048
 PLANT = .09  # Fraction of a transfer spent resting on both feet at each end.
 
 
@@ -160,12 +161,28 @@ def riser(u):
     return u-.076*np.sin(2*pi*u)
 
 
+def finite(value, path):
+    try:
+        if isfinite(value): return value
+    except OverflowError:
+        pass
+    raise Problem(path,"Give a finite distance in metres, angle in degrees or time in seconds, such as walk 3 m")
+
+
+def poses(steps, beats=0, path="person.route"):
+    """Bound both footfalls and the samples used to balance the body between them."""
+    if finite(steps,path)>MAX_STEPS or 3*beats>7*MAX_STEPS+1:
+        raise Problem(path,f"Keep a route within {MAX_STEPS} steps and {7*MAX_STEPS+1} poses. Shorten the walk or turn, use fewer beats or split it across shots.")
+    return max(17,7*steps+1,3*beats)
+
+
 def plan_route(settings, path="person"):
     moves = settings.get("route")
     if not moves:
         return None
     if settings.get("in_place") or settings.get("phase",0) or settings.get("incline",0):
         raise Problem(path+".route","Use a route without phase, incline or in_place")
+    poses(len(moves),path=path+".route")
     commands = tuple(tuple(sorted(move.items())) for move in moves)
     return _plan(commands, settings.get("height",1.75), settings.get("tempo",1),
                  settings.get("leg_length",1), settings.get("stride",1), path, settings.get("motion")=="run")
@@ -178,9 +195,11 @@ def _plan(commands, height, tempo, leg_length, stride, path, run):
     moves = []
     origin = np.zeros(3)
     heading = start = seat = 0.
+    steps = 0
     for index, pairs in enumerate(commands):
         spec = dict(pairs)
         key = f"{path}.route[{index}]"
+        for value in spec.values(): finite(value,key)
         if seat and not ("stand" in spec or "wait" in spec):
             raise Problem(key,"Stand before another move")
         if "wait" in spec:
@@ -203,12 +222,14 @@ def _plan(commands, height, tempo, leg_length, stride, path, run):
             if not angle:
                 raise Problem(key,"Give a nonzero angle in degrees")
             count = 2*ceil(abs(angle)/60)
+            steps += count
+            poses(steps,path=key)
             move = Move("turn",start,count*.335/tempo,origin,heading,count,angle=angle)
             heading += angle
         else:
             if "walk" in spec:
                 distance = spec["walk"]/unit
-                n = max(1,ceil(abs(distance)/step_length-1e-9))
+                n = max(1,ceil(finite(abs(distance)/step_length,key)-1e-9))
                 kind,tread,rise = "run" if run else "walk",distance/n,0.
                 seconds = cycle_seconds(kind,tempo)/2
             else:
@@ -223,20 +244,21 @@ def _plan(commands, height, tempo, leg_length, stride, path, run):
                     limit = min(.23,215*leg_length*unit)
                     raise Problem(key,f"For this figure use tread {low:.5g} to {high:.5g} m and rise up to {limit:.5g} m")
                 kind,seconds = "stairs",.62/tempo
+            steps += n+1
+            poses(steps,path=key)
             move = Move(kind,start,(n+1)*seconds,origin,heading,n+1,tread,rise,size=height/1.75)
             origin = origin + rotate(z=heading) @ [0,-n*tread,n*rise]
         moves.append(move)
-        start += move.seconds
-    return Route(moves,origin,heading,seat,start,unit)
+        start = finite(start+move.seconds,key)
+    return Route(moves,origin,heading,seat,start,unit,steps)
 
 
 class Route:
-    def __init__(self,moves,origin,heading,seat,duration,unit):
+    def __init__(self,moves,origin,heading,seat,duration,unit,steps):
         self.moves = moves + [Move("hold",duration,1.,origin,heading,seat=seat)]
         self.starts = tuple(m.start for m in self.moves)
         self.summary = dict(duration_s=round(duration,6),end_m=(origin*unit).round(6).tolist(),
-                            heading=heading, ends_seated=bool(seat),
-                            steps=sum(m.count for m in moves if m.kind in STEPS))
+                            heading=heading, ends_seated=bool(seat),steps=steps)
 
     def pose(self,time,hips):
         index = max(0,bisect_right(self.starts,time)-1)

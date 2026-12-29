@@ -16,7 +16,7 @@ from .body import GOALS, SIDE, body, goals
 from .later import Later
 from .joins import anchored
 from .crew import every, once
-from .locomotion import ease, plan_route, treads
+from .locomotion import ease, finite, plan_route, poses, treads
 from .sculpt import Figure, Sculpt, norm, rotate, pigment
 from .shared import drop
 
@@ -71,7 +71,7 @@ TURNS = {"left":90,"right":-90,"around":180}
 DIRECTIONS = TURNS.keys() | {"forward","forwards","back","backward","backwards"}
 
 
-def amount(m): return float(NUMBERS.get(m[1],m[1]))
+def amount(m): return finite(float(NUMBERS.get(m[1],m[1])),"person.do")
 
 
 def measured(verb,words,height):
@@ -95,20 +95,31 @@ def measured(verb,words,height):
     return dict(route=route+[dict(walk=-distance if way.startswith("back") else distance)])
 
 
-def read(word,verbs=VERBS,notice=None,height=1.75):
+def read(word,verbs=VERBS,notice=None,height=1.75,props=()):
     q = dict(like=word) if isinstance(word,str) else word.copy()
-    name = q.pop("like","").strip().replace("_"," ")
-    if by:=re.search(" by "+AMOUNT+SECONDS+"?$",name):
-        q.setdefault("by",amount(by))
-        name = name[:by.start()]
-    for mood,row in PACE.items():
-        if name.startswith(mood+" ") or name.endswith(" "+mood):
-            q = row|q
+    name = q.pop("like","").strip()
+    if name in verbs: return verbs[name]|q
+    name = name.replace("_"," ")
+    # After each modifier, try the whole name again before taking another word off it.
+    while True:
+        if name in verbs: return verbs[name]|q
+        verb = max((k for k in verbs if name.startswith(k+" ")),key=len,default="")
+        if verb and props and "thing" not in q:
+            target = name[len(verb)+1:]
+            while prefix:=re.match(r"(?:from|to|on|with|the|a|at) ",target):
+                target = target[prefix.end():]
+                for key in (target.replace(" ","_"),target):
+                    if key in props: return dict(verbs[verb],thing=key)|q
+        if mood:=next((m for m in PACE if name.startswith(m+" ") or name.endswith(" "+m)),None):
+            q = PACE[mood]|q
             name = name.removeprefix(mood+" ").removesuffix(" "+mood)
-    if duration:=re.search(" (?:for|in) "+AMOUNT+SECONDS+"$",name):
-        q.setdefault("seconds",amount(duration))
-        name = name[:duration.start()]
-    verb = max((k for k in verbs if name==k or name.startswith(k+" ")),key=len,default="")
+        elif by:=re.search(" by "+AMOUNT+SECONDS+"?$",name):
+            q.setdefault("by",amount(by))
+            name = name[:by.start()]
+        elif duration:=re.search(" (?:for|in) "+AMOUNT+SECONDS+"$",name):
+            q.setdefault("seconds",amount(duration))
+            name = name[:duration.start()]
+        else: break
     if name and not verb and not isinstance(word,str): raise ValueError(f"No row called {name}. Try describe verb {name} or give beats")
     if name and not verb:
         from difflib import get_close_matches
@@ -252,6 +263,7 @@ def climb(levels,place,facing,h):
     hands = [grip(place[2],s) for _,s in SIDE]
     beats = [dict(at=0)]
     steps = [r for r in levels if r[2]<=levels[-1][2]-.72*h] or levels[:1]
+    poses(len(steps)+1,2+3*(len(steps)+1),"person.do.rungs")
     for i,rung in enumerate([*steps,steps[-1]]):
         a = i%2
         hands[1-a] = grip(rung[2],2*a-1)
@@ -273,7 +285,7 @@ def movement(key,path,seconds,seat0,seat1,load,gravity,tired,limp,drop,impairmen
     h = q["height"]*.01
     old = np.clip((q["age"]-45)/40,0,1)
     reserve = (1-.42*old-.21*tired)*np.sqrt(23/q["bmi"])/(1+.4*impairment)
-    n = max(17,7*path.summary["steps"]+1,3*len(drop))
+    n = poses(path.summary["steps"],len(drop))
     u = np.linspace(0,1,n)
     dt = seconds/(n-1)
     steps = [path.pose(t*path.starts[-1],1+.42*np.clip((q["bmi"]-22)/18,0,1)) for t in u]
@@ -710,15 +722,18 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
         key,style = casting(settings,seed)
         b = once(player,key)
         h = b.who["height"]*.01
-    verbs = VERBS|{k:read(v,height=h) for k,v in settings.get("verbs",{}).items()}
+    verbs = VERBS|{k.replace("_"," "):read(v,height=h,props=props) for k,v in settings.get("verbs",{}).items()}
     if "rig" in settings:
         from .body import PACES
         verbs = {k:dict(approach=1,gait=k) for k in PACES}|verbs
     notice = {}
     do = settings.get("do","wait")
-    rows = [read(w,verbs,notice,h) for w in ([do] if isinstance(do,str) else do)]
+    rows = [read(w,verbs,notice,h,props) for w in ([do] if isinstance(do,str) else do)]
     # A named contact follows the prop's own axes, even when the shot moves it.
     for row in rows:
+        poses(0,len(row.get("beats",())),"person.do")
+        for k in ("seconds","by","approach","speed"):
+            if k in row: finite(row[k],"person.do."+k)
         if "beats" in row: row["beats"] = [beat.copy() for beat in row["beats"]]
         if row.get("thing") in props and (row.get("transport") or "release" in row or
                 any(beat.keys() & {"grasp","carry","swing","offer"} for beat in row.get("beats",()))):
@@ -742,6 +757,11 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
                 else: beat.update(targets)
     if "rig" in settings:
         from .body import creature
+        for row in rows:
+            if route:=row.pop("route",None):
+                if len(route)!=1 or "walk" not in route[0] or "travel" in row:
+                    raise ValueError("Give an animal one straight walk per deed, such as walk 3 m or walk back 2 m")
+                row["travel"] = route[0]["walk"]
         spec = settings["rig"]
         mesh = creature(json.dumps(dict(like=spec) if isinstance(spec,str) else spec),rows,t,pos,heading,color,settings.get("gravity",9.81),lens,wind,check)
         if notice: mesh.deed["read_as"] = notice
@@ -755,6 +775,7 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
     initial = heading
     original = {}
     place,seat,last,start = np.asarray(pos,float),None,None,0.
+    steps = 0
     for i,row in enumerate(rows):
         name = row.get("thing")
         gravity = row.get("gravity",settings.get("gravity",9.81))
@@ -808,6 +829,9 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
         burden = kg/(kg+.14*b.who["weight"])
         plan = dict(route=route,height=h,stride=1-.41*burden,motion="run" if row.get("run") else "walk",hips=1+.42*np.clip((b.who["bmi"]-22)/18,0,1))
         path = plan_route(plan) if route else None
+        if path:
+            steps += path.summary["steps"]
+            poses(steps,path="person.do")
         beats = row.get("beats")
         if row.get("rungs"):
             if not name or "rungs" not in spec: raise ValueError("Give the ladder sites with rungs, a list of local XYZ centres from the bottom up")

@@ -46,9 +46,31 @@ def pitch(fov, pixels):
     return 2*np.tan(np.radians(fov*.5))/pixels
 
 
-def view(lenses, key, eye, fov, pixels):
-    if isinstance(lenses, Asked): lenses.asks.append((view, key, eye, fov, pixels))
-    lens = tuple(eye), pitch(fov,pixels)
+def projection(ahead,fov,aspect,turn=None):
+    """Forward in local axes and the least forward share of any ray in the picture."""
+    length = np.linalg.norm(ahead)
+    if not length: return ()
+    corner = 1/np.sqrt(1+(1+aspect**2)*np.tan(np.radians(fov*.5))**2)
+    ahead = ahead/length
+    if turn is not None:
+        # Measure depth in units of the largest stretch of this copy.
+        high,_,low = np.linalg.svd(turn,compute_uv=False)
+        ahead = ahead@turn/high
+        corner *= low/high
+    return tuple(ahead),corner
+
+
+def depth(delta,projection):
+    """Out of frame, keep the scale at the corner for shadows and reflections."""
+    radius = np.linalg.norm(delta,axis=-1)
+    if not projection: return radius
+    ahead,corner = projection
+    return np.maximum(delta@ahead,radius*corner)
+
+
+def view(lenses, key, eye, fov, pixels, projection=()):
+    if isinstance(lenses, Asked): lenses.asks.append((view, key, eye, fov, pixels, projection))
+    lens = tuple(eye), pitch(fov,pixels), projection
     old = lenses.get(key)
     # Survey.cut shares unchanged houses. Holding the eye here misses a close approach or a slow zoom.
     if old != lens: lenses[key] = lens

@@ -68,11 +68,14 @@ class Frame:
     def point(self, p):
         return (self.R@np.asarray(p)[...,None])[...,0]+self.T
 
-    def eye(self, eye, offset=None):
-        """An eye in the nearest copy's coordinates."""
+    def nearest(self, eye, offset=None):
+        """An eye in the coordinates of the nearest copy, and the axes of that copy."""
         eyes = np.linalg.solve(self.R,(eye-self.T)[...,None])[...,0]
         if offset is not None: eyes -= offset
-        return eyes[np.linalg.norm(eyes,axis=1).argmin()]
+        i = np.linalg.norm(eyes,axis=1).argmin()
+        return eyes[i],self.R[i]
+
+    def eye(self, eye, offset=None): return self.nearest(eye,offset)[0]
 
     def select(self, name, i):
         rows = np.flatnonzero(self.ids==i) if self.ids is not None else []

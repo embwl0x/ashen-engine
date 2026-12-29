@@ -700,6 +700,7 @@ class Renderer:
 
     def _mesh(self, mesh, marks=None):
         """Upload a mesh the first time it appears. It leaves with the object. What blows have marked has a copy of its own."""
+        mesh = getattr(mesh, "geometry", mesh)
         key = id(mesh) if marks is None else (id(mesh), id(marks))
         hair = hasattr(mesh, "hair_rest")
         if hair and mesh.still:

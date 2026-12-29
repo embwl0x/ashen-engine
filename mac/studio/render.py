@@ -20,7 +20,7 @@ from encode import stream
 from .audio import soundtrack
 from .crew import flow
 from .once import film as sharing, went
-from . import lean, sound
+from . import sound
 from .direct import Script
 from .flatten import material_row, motion_ids, same_particles
 from .lens import moments, walk
@@ -38,6 +38,7 @@ TAKES = ROOT / "takes"
 SIZES = {"draft": (640, 360), "hd": (1280, 720), "full": (1920, 1080), "4k": (3840, 2160)}
 EXACT = r"([1-9]\d{1,3})x([1-9]\d{1,3})"
 SIZE = {"type": "string", "pattern": "^("+"|".join(SIZES)+"|"+EXACT+")$", "description": ", ".join(SIZES)+", or exact pixels such as 1080x1350"}
+DEFAULT_SIZE = {"render":"full", "preview":"hd", "board":"draft"}
 
 
 def movie_suffix(codec):
@@ -464,6 +465,7 @@ class Drawing(Reader):
 
     def seen(self, scene, camera):
         """Figures as the camera looks at them, and sculptures as finely as the picture can show them."""
+        from . import lean
         scene = lean.toward(scene, camera)
         if getattr(scene,"daylight",0):
             scene = copy(scene)
@@ -839,7 +841,7 @@ def render(shot, action, args, revision, **options):
 
 def take(shot, action, args, revision, *, renderer_type=Renderer, writer=stream, resolve_settings=resolve, aside=None):
     start = perf_counter()
-    size = args.get("size", {"render":"full", "preview":"hd", "board":"draft"}[action])
+    size = args.get("size", DEFAULT_SIZE[action])
     w, h = dimensions(shot.data, size)
     fps, duration = args.get("fps", 60), shot.data["duration"]
     count = max(1, round(duration*fps))
