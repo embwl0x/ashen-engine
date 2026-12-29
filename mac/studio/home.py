@@ -329,7 +329,7 @@ class Back:
             if np.allclose(got[keyed], was[keyed], rtol=1e-6, atol=1e-5): got[~keyed] = was[~keyed]
 
     def compare(self):
-        from .dynamics import apply_drops
+        from .dynamics import apply_drops, prepare
         from .export import placement
         from .scene import Shot, pose
         stage = self.stage; found = {}; self.originals = {v["node"]: k for k, v in self.said["sent"].items()}
@@ -414,7 +414,7 @@ class Back:
             def parent(on, when):
                 from .schema import check
                 data = check(self.data, shot.where)
-                drops = {k: v for k, v in shot.drops.items() if "drop" in data["objects"].get(k, {})}
+                drops = prepare(data, shot.meshes) if shot.drops else {}
                 R, T = [], []
                 for t in when:
                     p = pose(data, t); apply_drops(drops, p, t)

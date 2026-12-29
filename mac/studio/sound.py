@@ -15,7 +15,7 @@ import numpy as np
 import media
 from publish import publish
 from . import score, ways
-from .effects import LENGTHS, SURFACES, layer, overlaps
+from .effects import LENGTHS, SURFACES, late, layer, overlaps
 from .dialogue import MISSING, SAY, ROOMS, duck, finish, voiced
 from .machine import Machine
 from .orchestra import INSTRUMENTS, RATE, VOICE, movements, notes
@@ -168,24 +168,26 @@ def outdoors(spec,weather,seconds):
             if c["kind"]!="footstep" or "material" in c:
                 cues.append(c)
                 continue
-            for step in repeats(c):
-                if not overlaps(step,total): continue
+            for step in repeats(c,total):
                 if np.interp(step["at"],t,snow)>.05: step["material"] = "snow"
                 elif np.interp(step["at"],t,wet)>.6: step["material"] = "water"
                 cues.append(Made(step))
     return plan(dict(spec or {},cues=cues),seconds)
 
 
-def repeats(c):
+def repeats(c,total=None,first=0):
     one = dict(c)
     count,every = one.pop("count",1),one.pop("every",0)
-    for j in range(count): yield dict(one,at=c["at"]+j*every)
+    for j in range(count):
+        item = dict(one,at=c["at"]+j*every)
+        if total is None or overlaps(item,total,first): yield item
 
 
 def placements(spec):
     """Resolve a surface at each actual contact, even in a repeated cue."""
+    total = round(spec["seconds"]*RATE) if "seconds" in spec else None
     for c in spec.get("cues",[]):
-        for item in repeats(c):
+        for item in repeats(c,total):
             if item["kind"]=="footstep" and "material" not in item:
                 for change in spec.get("surfaces",[]):
                     if change["at"]>item["at"]+1e-9:
@@ -212,7 +214,7 @@ def quiet(track):
     return isinstance(track,str) and track.strip().lower() in ("none","no","no music","no score","nothing","silence","silent","without music")
 
 
-def plan(args, seconds, default="auto", original=False, *, weather=False, shot=None, before=0):
+def plan(args, seconds, default="auto", original=False, *, weather=False, shot=None, before=None):
     data = {k:v for k,v in args.items() if k in OPTIONS or k in LOCAL}
     own = any(data.get(k) for k in ("parts","cues","clips","dialogue"))
     data.setdefault("soundtrack","effects" if own else default)
@@ -225,7 +227,7 @@ def plan(args, seconds, default="auto", original=False, *, weather=False, shot=N
     made = [c for c in data.get("cues",[]) if isinstance(c,Made)]
     asked = {k:[c for c in v if not isinstance(c,Made)] if isinstance(v,list) else v for k,v in data.items()}
     validate({k:v for k,v in asked.items() if v!=[] or data[k]==[]},record({**OPTIONS,**LOCAL}),"sound")
-    first,total = -round(before*RATE),round(seconds*RATE)
+    first,total = -round((before or 0)*RATE),round(seconds*RATE)
     if total<1: raise Problem("seconds","Give the sound at least one sample")
     if data["soundtrack"]=="off":
         if len(data)>1 and not none:
@@ -277,15 +279,16 @@ def plan(args, seconds, default="auto", original=False, *, weather=False, shot=N
                     raise Problem(f"cues.{i}.wave","Use wave on a tone or laser")
                 if item.get("count",1)>1 and "every" not in item:
                     raise Problem(f"cues.{i}.every","Set seconds between repeats")
-                if not all(overlaps(c,total,first) for c in repeats(item)):
+                # In a film a cue may lead in from the previous shot, but its mark must belong to this one.
+                if not any(before is None or not late(kind,c["at"],seconds) for c in repeats(item,total,first)):
                     if kind=="rise" and not item["at"] and not first:
                         raise Problem(f"cues.{i}.at","A rise ends at its cue time. Choose a time above 0")
-                    raise Problem(f"cues.{i}.at",f"Place some of each sound within the {seconds:g} seconds")
+                    raise Problem(f"cues.{i}.at",f"Place some of this cue within the {seconds:g} seconds")
     if sum(c.get("count",1) for c in data.get("cues",[]))-len(made)>512:
         raise Problem("cues","Use at most 512 sounds including repeats")
     if "surfaces" in data or any("material" in c for c in data.get("cues",[])):
         counts = {}
-        for cue in placements(data):
+        for cue in placements(dict(data,seconds=seconds)):
             if cue["kind"]=="footstep":
                 name = cue.get("material","plain")
                 counts[name] = counts.get(name,0)+1

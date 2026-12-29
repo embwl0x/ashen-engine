@@ -271,8 +271,6 @@ class Film:
             at, free = start+lasts, lasts-fade
             one["cues"] = [] if want is False else [dict(c) for c in item.get("cues", [])]
             for k, cue in enumerate(one["cues"]):
-                if any(late(c["kind"], c["at"], one["seconds"]) for c in sound.repeats(cue)):
-                    raise Problem(f"film.shots[{i}].cues[{k}].at", f"Choose a time before {one['seconds']:g}, the end of this shot")
                 try:                                              # by the rules of any cue. Only at the start of the film nothing can lead up to it
                     sound.plan({"soundtrack": "effects", "cues": [cue]}, one["seconds"], before=one["start"]/self.fps*one["speed"])
                 except Problem as exc:

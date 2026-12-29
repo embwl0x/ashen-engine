@@ -1,6 +1,5 @@
 """A picture on a flat panel: a print, a poster, a logo or a screen."""
 from collections import OrderedDict
-from copy import copy
 from pathlib import Path
 from weakref import ref
 
@@ -41,12 +40,11 @@ class Held:
             self.finishes.move_to_end(key)
             return self.finishes[key]
         while len(self.finishes) > 3: self.finishes.popitem(last=False)
-        made = self.finishes[key] = copy(self)
-        made.panels = {}
-        made.paint = Paint([self.wide, None, None, None], [1, 1, 1, 1, roughness, metallic, 0, 1, 0, 0, 0, self.veil, 0, 0, 0, 0])
-        return made
+        paint = Paint([self.wide, None, None, None], [1, 1, 1, 1, roughness, metallic, 0, 1, 0, 0, 0, self.veil, 0, 0, 0, 0])
+        self.finishes[key] = paint, {}
+        return self.finishes[key]
 
-    def panel(self, source, width, height, corner, depth):
+    def panel(self, source, width, height, corner, depth, roughness, metallic):
         height = height or width*self.shape[0]/self.shape[1]
         for name, value in (("width", width), ("height", height)):
             if not 1e-4 <= value <= 10000:
@@ -54,14 +52,15 @@ class Held:
         if not 0 <= corner <= min(width, height)/2*(1+1e-6) or not 0 <= depth <= 100:
             raise ValueError("A corner is a radius in metres, up to half of the shorter side. Depth is metres too")
         key = width, height, corner, depth
-        if key not in self.panels:
-            if len(self.panels) > 7:
-                self.panels.clear()
-            self.panels[key] = self.cut(*key)
+        paint, panels = self.finished(roughness, metallic)
+        if key not in panels:
+            if len(panels) > 7:
+                panels.clear()
+            panels[key] = self.cut(*key, paint)
             pictures.put(source, self)
-        return self.panels[key]
+        return panels[key]
 
-    def cut(self, width, height, corner, depth):
+    def cut(self, width, height, corner, depth, paint):
         a = np.linspace(0, np.pi/2, 33) if corner else np.zeros(1)
         x, z = width/2-corner, height/2-corner
         rim = np.concatenate([np.column_stack((sx*x+corner*np.cos(a+turn), sz*z+corner*np.sin(a+turn)))
@@ -93,7 +92,7 @@ class Held:
                   np.column_stack((np.concatenate(shown).astype("f4"), ink.view("f4"))), np.ascontiguousarray(corners.ravel(), "u4")]
         for v in arrays:
             v.flags.writeable = False
-        sheet = Solid(*arrays, self.paint)
+        sheet = Solid(*arrays, paint)
         sheet.read = True                              # its side toward -y is there to be seen
         return sheet
 
@@ -232,7 +231,7 @@ def playing(source, t):
 def panel(source, width=1, height=None, corner=0, depth=.004, roughness=.55, metallic=0):
     """The mesh of a picture: upright, facing -y, the middle of its lower edge at the origin."""
     key, picture = held(source)
-    return picture.finished(float(roughness), float(metallic)).panel(key, float(width), height and float(height), float(corner), float(depth))
+    return picture.panel(key, float(width), height and float(height), float(corner), float(depth), float(roughness), float(metallic))
 
 
 def shine(glow):
