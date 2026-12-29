@@ -2,8 +2,10 @@
 
 A word may say when it starts and ends. Without a start it was already going on, without an end it goes on. One that names a
 place in time, as in a dance to music, falls on it."""
+from collections import OrderedDict
 from functools import lru_cache
 import json
+from threading import Lock
 import zlib
 
 import numpy as np
@@ -91,9 +93,23 @@ def seated(up, back):
 
 
 # ---- a person laid out in time ---------------------------------------------------------------------
-@lru_cache(256)
-def laid(body, told, seed, until, loop=None):
-    """The whole of it, worked out once. `body` is the measures as JSON and `told` the phrases."""
+ROOM = 10**9                                       # bytes of worked out motion that stay: seventy dancers a minute and a half in
+_laid, _one = OrderedDict(), Lock()
+
+
+def laid(*said):
+    """The whole of it, worked out once and kept as long as there is room. A dance whose beat changes every moment is a new one every time."""
+    with _one:
+        if said in _laid: _laid.move_to_end(said); return _laid[said]
+    move = lay(*said); move.bytes = sum(v.nbytes for v in move.told.values())
+    with _one:
+        move = _laid.setdefault(said, move); _laid.move_to_end(said); full = sum(m.bytes for m in _laid.values())      # another thread may have been first
+        while full > ROOM and len(_laid) > 1: full -= _laid.popitem(last=False)[1].bytes
+    return move
+
+
+def lay(body, told, seed, until, loop=None):
+    """`body` is the measures as JSON and `told` the phrases."""
     q = json.loads(body); return weight.Move(weight.Body(q.pop("height"), q.pop("sex", "woman"), **q), json.loads(told), seed, until, loop)
 
 
