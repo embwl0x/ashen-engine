@@ -14,6 +14,7 @@ import numpy as np
 import ready
 
 from ashen_core import Renderer
+from . import quality
 from .crew import Work
 from .machine import LEDGER
 from .once import LIES, STORE, hangs, stamp, trail, went
@@ -270,6 +271,10 @@ def exposure(draw, shot):
     return look
 
 
+# Only the Metal renderer supplies RGB16. A film keeps this in the key of every piece.
+SDR_BITS = getattr(quality, "SDR_BITS", {})
+
+
 class Layer:
     """Frames of a scene, a Python shot or a movie, by number."""
 
@@ -277,6 +282,7 @@ class Layer:
         self.first, self.size, self.file, self.home = draw["from"], job["size"], draw.get("file"), Home()
         self.fps = job["fps"]/draw.get("speed", 1)                             # frames in a second of the shot
         self.movie, self.draw, self.next = draw["kind"] == "movie", None, None
+        self.deep = job["codec"] in SDR_BITS
         self.frames = None
         self.under, self.over = 0, False                                       # frames begun and not finished, and whether no more will come
         with self.home:
@@ -335,7 +341,7 @@ class Layer:
         if index is not None:
             yield from media.frames(self.file, *full, at=times(), index=index, crop=(x, y, w, h), lookahead=True)
             return
-        with closing(media.frames(self.file, *full, at=times())) as frames:
+        with closing(media.frames(self.file, *full, at=times(), deep=self.deep)) as frames:
             for image in frames:
                 yield np.ascontiguousarray(image[y:y+h, x:x+w])
 
@@ -424,7 +430,7 @@ def lettered(one):
 def fade(images, share, dim):
     """Blend SDR frames in strips so the float32 workspace stays small at 4K."""
     first = images[0]
-    out = np.empty(first.shape, np.uint8)
+    out = np.empty_like(first)
     rows = max(1, 65536 // first.shape[1])
     weight = np.float32(1-share if len(images) == 2 else share)
     for y in range(0, len(first), rows):

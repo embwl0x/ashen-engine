@@ -938,11 +938,11 @@ The CLI column follows `./run.sh agent`. Replace `SCENE` with a built-in name, r
 | --- | --- |
 | `--size` / `size` | `draft` 640 × 360, `hd` 1280 × 720, `full` 1920 × 1080, `4k` 3840 × 2160, or exact even pixels such as `1080x1350`, 64 to 8192 a side |
 | `--fps` / `fps` | 24, 25, 30, 50, 60 (default) or 120 |
-| `--codec` / `codec` | `h264` SDR MP4, `hevc` SDR MP4, `prores` SDR ProRes 422 MOV, on Mac `hdr` HEVC Main 10 MP4 |
+| `--codec` / `codec` | `h264` SDR MP4, `hevc` SDR MP4, `prores` SDR ProRes 422 MOV, plus `prores4444` SDR ProRes 4444 MOV and `hdr` HEVC Main 10 MP4 on Mac |
 
 Portrait swaps dimensions. Square uses the shorter side. Exact pixels are taken as they are. Stills default to HD. Boards use six draft frames. Films default to 1080p60. Frame count rounds to the nearest whole frame, starting at time zero. See [sample counts](#overrides-and-planning) in the plan.
 
-H.264 and HEVC need hardware encoding on Mac. ProRes uses the CPU when the chip has no ProRes encoder. SDR movies use RGB8 input. HDR keeps RGBA16Float scene light through scaling, applies a highlight roll-off toward 1,000 nits with a 203-nit reference white, converts to Rec.2020 PQ and writes video-range 10-bit 4:2:0. Playback depends on the display and player.
+H.264 and HEVC need hardware encoding on Mac. ProRes uses the CPU when the chip has no ProRes encoder. On Mac, ProRes keeps the graded picture in RGB16 through titles and fades. Film dithers for 10 bits in 422 and 12 bits in 4444. Both use BT.709 and an opaque picture. H.264, SDR HEVC and PNG previews use RGB8. HDR keeps RGBA16Float scene light through scaling, applies a highlight roll-off toward 1,000 nits with a 203-nit reference white, converts to Rec.2020 PQ and writes video-range 10-bit 4:2:0. Playback depends on the display and player.
 
 ### Render at 120 fps
 

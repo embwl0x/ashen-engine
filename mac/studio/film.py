@@ -30,8 +30,8 @@ from .effects import LENGTHS
 from .machine import Machine, film as turn
 from .once import fresh, stamp
 from .quality import CODECS, OPTIONS, PRESETS, resolve
-from .reel import Home, Reel, Sources, agreed, digest, glance, lettered, mark, marks, script
-from .render import SIZE, dimensions
+from .reel import SDR_BITS, Home, Reel, Sources, agreed, digest, glance, lettered, mark, marks, script
+from .render import SIZE, dimensions, movie_options, movie_suffix
 from .schema import Problem, array, choice, number, record, validate
 from .shared import NEW, alone, copied, hold, long, put, read, said, short, slug, taken
 from .titles import PLACES, alike, over, title
@@ -316,7 +316,7 @@ class Film:
                     return file
 
         draft = output("draft", "draft.mp4")
-        whole = output("final", stem+(".mov" if codec == "prores" else ".mp4"))
+        whole = output("final", stem+movie_suffix(codec))
         small_ones = {word: output(word, f"{stem}-{word}.mp4") for word in ("share", "phone")}
         self.movie, self.copies = (whole, small_ones) if final else (draft, {})
         self.sheet = output("look-final", "look-final.jpg") if final else output("look", "look.jpg")
@@ -519,9 +519,10 @@ class Piece:
             self.task["words"] = words
         # A film keeps its pieces where the folder it lies in is moved.
         told = dict(self.job, draws=[dict(d, file=short(d["file"], film.folder)) if "file" in d else d for d in self.job["draws"]])
+        if film.codec in SDR_BITS: told["sdr_bits"] = SDR_BITS[film.codec]
         said = json.dumps([told, self.task], sort_keys=True)
         self.key = sha256(said.encode()).hexdigest()[:20]
-        self.file = film.folder/"pieces"/f"{self.key}{'.mov' if film.codec == 'prores' else '.mp4'}"
+        self.file = film.folder/"pieces"/(self.key+movie_suffix(film.codec))
         self.shot = layers[-1]["shot"] if layers else ""
 
     def good(self, sources):
@@ -584,7 +585,7 @@ def drawn(film, pieces, progress, came, shown):
             new.unlink(missing_ok=True)
             try:
                 with live.Live(doing="piece", folder=str(film.folder), piece=p.key, frames=p.frames, fps=film.fps, width=film.wide, height=film.high) as now:
-                    stream(new, now(lambda t: picture), p.frames, film.fps, film.wide, film.high, hdr=film.codec == "hdr", hevc=film.codec == "hevc")
+                    stream(new, now(lambda t: picture), p.frames, film.fps, film.wide, film.high, **movie_options(film.codec))
             except Exception as exc:
                 from .agent import failure
                 wrong = failure(exc)
@@ -877,7 +878,7 @@ def copies(movie, film, media, files):
     made, big = {}, movie.stat().st_size/2**20
     small = film.high*min(1, 1080/min(film.wide, film.high))
     for word, limit, height in (("share", 480, film.high), ("phone", max(6, min(28, film.seconds*.47)), small)):
-        if big <= limit and film.codec != "prores":
+        if big <= limit and movie.suffix != ".mov":
             made[word] = str(film.movie)              # small enough as it is
             continue
         to = film.copies[word]
@@ -1223,7 +1224,7 @@ def latest(folder):
     mean to run them."""
     noted_ = (read(folder/"pieces"/f"{size}.json").get("movie") for size in ("final", "draft"))
     listed = read(folder/"film.json")
-    name, kind = folder.resolve().name, ".mov" if listed.get("codec") == "prores" else ".mp4"
+    name, kind = folder.resolve().name, movie_suffix(listed.get("codec"))
     for names in ({Path(m).name for m in noted_ if m} | {"draft.mp4", name+".mp4", name+".mov"} & made_here(folder), {"draft.mp4", name+kind}) if listed else ():      # what is noted as drawn comes first
         if drawn := [folder/name for name in names if (folder/name).is_file()]:
             return max(drawn, key=lambda f: f.stat().st_mtime)

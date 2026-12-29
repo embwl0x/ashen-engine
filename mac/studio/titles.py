@@ -147,8 +147,10 @@ def _lay(image, mask, x, y, rgb, share):
         return
     m = (mask[a-y:b-y, c-x:d-x]*np.float32(share))[..., None]
     part = image[a:b, c:d]
-    mixed = part*(1-m)+np.float32(rgb)*m
-    part[:] = np.rint(mixed) if image.dtype == np.uint8 else mixed
+    ink = np.float32(rgb)
+    if image.dtype == np.uint16: ink *= 257
+    mixed = part*(1-m)+ink*m
+    part[:] = np.rint(mixed) if image.dtype.kind == "u" else mixed
 
 
 # HDR frames are P010: ten bits of PQ in BT.2020, with color for every two by two pixels. Titles are laid on them as
@@ -192,11 +194,11 @@ def _hdr(frame, lays):
 
 
 def over(image, titles):
-    """The picture with its titles on it, RGB8 or P010."""
+    """The picture with its titles on it, RGB8, RGB16 or P010."""
     titles = [t for t in titles if t["opacity"] > 0 and t["text"].strip()]
     if not titles:
         return image
-    image, hdr = np.array(image), image.dtype == np.uint16
+    image, hdr = np.array(image), image.ndim == 2
     h, w = len(image)*2//3 if hdr else len(image), image.shape[1]
     for t in titles:
         if t["fit"]:

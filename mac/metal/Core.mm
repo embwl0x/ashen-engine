@@ -45,7 +45,7 @@ struct Worked {
 
 constexpr NSUInteger sunLevels = 6, viewBytes = (3 * 16 + 15 * 4 + sunLevels * 4 + 64 * 16) * sizeof(float);
 constexpr NSUInteger natureCount = viewBytes / sizeof(float) - 4; // rows for fire, smoke, water and weather, after those of the towns
-enum Features : unsigned { Trace = 1, Bounce = 2, Linear = 4, PQ = 8, Film = 16, Accumulate = 32 };
+enum Features : unsigned { Trace = 1, Bounce = 2, Linear = 4, PQ = 8, Film = 16, Accumulate = 32, SDR10 = 64, SDR12 = 128 };
 constexpr MTLPixelFormat depthFormat = MTLPixelFormatDepth32Float;
 constexpr MTLPixelFormat slopeFormat = MTLPixelFormatRG16Float;
 using Texture = id<MTLTexture>;
@@ -317,6 +317,7 @@ struct CoreRenderer {
     bool split = false;        // send each stretch of a sample by itself, for a frame that was cut off twice
     NSUInteger width, height, samples, outWidth, outHeight;
     const unsigned flags;
+    NSUInteger frameBytes() const { return outWidth * outHeight * (flags & (SDR10 | SDR12) ? 6 : 3); }
     MTLPixelFormat colorFormat;
     id<MTLFXSpatialScaler> scaler;
     Texture scaled, indirect, indirectMS, combined;
@@ -439,6 +440,7 @@ struct CoreRenderer {
             @"ASHEN_RT": @(flags & Trace || kind & lamplit ? 1 : 0), @"ASHEN_TRACE": @((flags & Trace) != 0 ? 1 : 0), @"ASHEN_GI": @(flags & Bounce || kind & day ? 1 : 0),
             @"ASHEN_DAY": @(kind & day ? 1 : 0), @"ASHEN_SOLAR": @(kind & solar ? 1 : 0),
             @"ASHEN_LINEAR": @((flags & Linear) != 0 ? 1 : 0), @"ASHEN_PQ": @((flags & PQ) != 0 ? 1 : 0),
+            @"ASHEN_SDR_BITS": @(flags & SDR12 ? 12 : flags & SDR10 ? 10 : 8),
             @"ASHEN_FILM": @((flags & Film) != 0 ? 1 : 0)
         } mutableCopy];
         if ((kind & 127) < anyTag) macros[@"ASHEN_TAG"] = @(kind & 127);
@@ -773,14 +775,14 @@ struct CoreRenderer {
     CoreRenderer(unsigned w, unsigned h, unsigned size, unsigned count, const char *source,
                  unsigned ow, unsigned oh, unsigned options, const char *folder)
     : width(w), height(h), samples(count), outWidth(ow), outHeight(oh), flags(options),
-      colorFormat(flags & Linear ? MTLPixelFormatRGBA16Float : MTLPixelFormatRGBA8Unorm) {
+      colorFormat(flags & (Linear | SDR10 | SDR12) ? MTLPixelFormatRGBA16Float : MTLPixelFormatRGBA8Unorm) {
         device = MTLCreateSystemDefaultDevice();
         check(device, "Metal device unavailable");
         if (![device supportsTextureSampleCount:samples])
             throw std::runtime_error("Requested MSAA sample count is unavailable on this GPU");
         if ((flags & Trace) && !device.supportsRaytracingFromRender)
             throw std::runtime_error("Ray tracing in render passes unavailable. Choose lighting=raster.");
-        if (outWidth * outHeight * 3 > device.maxBufferLength)
+        if (frameBytes() > device.maxBufferLength)
             throw std::runtime_error("Output exceeds this GPU's buffer limit");
         // Uploads, stretches and whole draws share eight slots. Leave room for their callbacks to return.
         queue = [device newCommandQueueWithMaxCommandBufferCount:2*inFlight];
@@ -2099,7 +2101,7 @@ struct CoreRenderer {
             throw std::runtime_error(said);
         }
         pending[output] = nil;
-        copy(reinterpret_cast<char *>(rgb), readback[output].contents, outWidth * outHeight * 3);
+        copy(reinterpret_cast<char *>(rgb), readback[output].contents, frameBytes());
         return 0;
     }
 
@@ -2471,7 +2473,7 @@ struct CoreRenderer {
         [compute setTexture:glow ?: shines atIndex:1];
         [compute setBuffer:grade offset:0 atIndex:1];
         auto &target = readback[output];
-        if (!target) target = [device newBufferWithLength:outWidth * outHeight * 3 options:MTLResourceStorageModeShared];
+        if (!target) target = [device newBufferWithLength:frameBytes() options:MTLResourceStorageModeShared];
         check(target, "Could not allocate RGB readback buffer");
         [compute setBuffer:target offset:0 atIndex:0];
         const NSUInteger block = flags & PQ ? 2 : 1;

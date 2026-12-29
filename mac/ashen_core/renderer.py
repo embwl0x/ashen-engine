@@ -522,7 +522,7 @@ def _redraw(item):
 
 
 class Renderer:
-    """Offscreen Metal renderer. Returns top-down RGB8, or packed P010 for HDR video."""
+    """Offscreen Metal renderer. Returns top-down RGB8 or RGB16, or packed P010 for HDR video."""
 
     @staticmethod
     def remembers(source=None):
@@ -532,7 +532,7 @@ class Renderer:
         return bool((source is None or b"// ASHEN_MOVE" in source and b"// ASHEN_VEILED" not in source) and capabilities()["ray_tracing"])
 
     def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None,
-                 lighting="raster", gi_samples=8, scale="native", hdr=False, exposure=0,
+                 lighting="raster", gi_samples=8, scale="native", hdr=False, sdr_bits=8, exposure=0,
                  subframes=1, aperture=None, focus=None, bloom=None, detail=0, auto_aperture=False):
         if not all(isinstance(n, int) and 0 < n <= 16384 for n in (width, height, shadow_size)):
             raise ValueError("Metal dimensions and shadow size must be integers from 1 to 16384")
@@ -548,7 +548,9 @@ class Renderer:
         self._internal = tuple(max(1, round(n * factor)) for n in (width, height))
         self._size = (width, height)
         self._trace = lighting != "raster"
-        self._hdr = hdr
+        if sdr_bits not in (8, 10, 12) or hdr and sdr_bits != 8:
+            raise ValueError("Choose 8, 10 or 12 bits for SDR only")
+        self._hdr, self._deep = hdr, sdr_bits > 8
         self._gi = gi_samples if lighting == "gi" else 0
         self._exposure = 2.0**exposure
         if type(subframes)!=int or not 1<=subframes<=128 or not 0<=(aperture or 0)<=150:
@@ -569,8 +571,10 @@ class Renderer:
         linear = film or self._trace or hdr or scale != "native" or exposure != 0
         flags = int(self._trace) | (2 if self._gi else 0) | (4 if linear else 0) | (8 if hdr else 0)
         flags |= (16 if film else 0) | (32 if subframes>1 else 0)
+        # Keep Standard’s display curve even when its colour target needs more precision.
+        flags |= {8: 0, 10: 64, 12: 128}[sdr_bits]
         self._settings = dict(width=width, height=height, shadow_size=shadow_size, samples=samples, source=source,
-                              lighting=lighting, gi_samples=gi_samples, scale=scale, hdr=hdr, exposure=exposure,
+                              lighting=lighting, gi_samples=gi_samples, scale=scale, hdr=hdr, sdr_bits=sdr_bits, exposure=exposure,
                               subframes=subframes, aperture=aperture, focus=focus, bloom=bloom, detail=detail, auto_aperture=auto_aperture)
         self._lock = RLock()
         self._geometry_key = self._packed = self._uploaded = self._sunlit = None
@@ -597,10 +601,10 @@ class Renderer:
         self._release = finalize(self, self._lib.ashen_core_close, self._handle)
         self._device = dict(backend="Metal", name=name, samples=samples, shadow_size=shadow_size,
                             lighting=lighting, gi_samples=self._gi, exposure=exposure,
-                            scene_format="RGBA16Float" if linear else "RGBA8Unorm",
+                            scene_format="RGBA16Float" if linear or self._deep else "RGBA8Unorm",
                             internal_size=self._internal, output_size=self._size,
                             scaler="MetalFX spatial" if self._internal != self._size else "none",
-                            pixel_format="P010" if hdr else "RGB8", geometry_packs=0, geometry_reuses=0)
+                            pixel_format="P010" if hdr else "RGB16" if self._deep else "RGB8", geometry_packs=0, geometry_reuses=0)
         if film:
             self._device.update(subframes=subframes, aperture_mm=aperture or 0,
                                 focus_m=focus or "target", bloom=self._bloom, detail=detail)
@@ -1271,7 +1275,7 @@ class Renderer:
     def _read(self, output):
         """The pixels of a frame, or None where macOS stopped it, which then stands in _stopped."""
         rgb = (np.empty((self.height * 3 // 2, self.width), np.uint16) if self._hdr
-               else np.empty((self.height, self.width, 3), np.uint8))
+               else np.empty((self.height, self.width, 3), np.uint16 if self._deep else np.uint8))
         error = ct.create_string_buffer(4096)
         status = self._lib.ashen_core_read(self._handle, output, rgb.ctypes.data, error, len(error))
         if status < 0 or status and b"SubmissionsIgnored" in error.value:

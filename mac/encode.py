@@ -15,8 +15,11 @@ from publish import failed, publish
 LIBRARY = Path(__file__).resolve().parents[1] / ".build" / "ashen.dylib"
 
 
-def stream(path, draw, frames, fps, width, height, *, hdr, hevc=False):
-    # The native loop consumes each contiguous RGB8 or P010 frame before calling again.
+def stream(path, draw, frames, fps, width, height, *, hdr, hevc=False, prores4444=False):
+    # The native loop consumes each contiguous RGB8, RGB16 or P010 frame before calling again.
+    prores = Path(path).suffix.lower() == ".mov"
+    if (prores and (hdr or hevc)) or (prores4444 and not prores):
+        raise ValueError("Use MOV for ProRes and MP4 for HEVC")
     callback = ct.CFUNCTYPE(ct.c_void_p, ct.c_int)
     pixels = error = None
     ahead = deque()
@@ -35,6 +38,9 @@ def stream(path, draw, frames, fps, width, height, *, hdr, hevc=False):
             if hdr:
                 if pixels.shape != (height*3//2,width) or pixels.dtype != np.uint16:
                     raise ValueError("Expected P010 at the requested dimensions")
+            elif prores:
+                if pixels.shape != (height, width, 3) or pixels.dtype != np.uint16:
+                    raise ValueError("Expected RGB16 at the requested dimensions")
             elif pixels.shape != (height, width, 3) or pixels.dtype != np.uint8:
                 raise ValueError("Expected RGB8 at the requested dimensions")
             return pixels.ctypes.data
@@ -43,14 +49,16 @@ def stream(path, draw, frames, fps, width, height, *, hdr, hevc=False):
             return None
 
     lib = ct.CDLL(str(LIBRARY))
-    writer = lib.ashen_video_hdr if hdr else lib.ashen_video_hevc if hevc else lib.ashen_video_stream
+    writer = (lib.ashen_video_prores if prores else lib.ashen_video_hdr if hdr else
+              lib.ashen_video_hevc if hevc else lib.ashen_video_stream)
+    profile = (prores4444,) if prores else ()
     writer.argtypes = [ct.c_char_p, ct.c_void_p, ct.c_int, ct.c_int, ct.c_int, ct.c_int,
-                       ct.c_char_p, ct.c_size_t, callback]
+                       ct.c_char_p, ct.c_size_t, callback]+([ct.c_int] if prores else [])
     writer.restype = ct.c_int
     reason = ct.create_string_buffer(2048)
 
     def write(staging):
-        status = writer(os.fsencode(staging), None, frames, fps, width, height, reason, len(reason), get)
+        status = writer(os.fsencode(staging), None, frames, fps, width, height, reason, len(reason), get, *profile)
         if error: raise error
         if status: failed(status, reason)
         if not staging.stat().st_size: raise RuntimeError("Empty video")

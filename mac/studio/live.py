@@ -220,7 +220,10 @@ def looking():
 def shown(pixels):
     """A frame small enough to look at, from RGB or from the P010 of an HDR film."""
     from PIL import Image
-    if pixels.dtype == np.uint16:
+    if pixels.ndim == 3 and pixels.dtype == np.uint16:
+        k = max(1, max(pixels.shape[:2])//LONG)
+        pixels = (pixels[::k, ::k] >> 8).astype(np.uint8)
+    elif pixels.dtype == np.uint16:
         high = pixels.shape[0]*2//3
         k = max(2, max(high, pixels.shape[1])//LONG//2*2)
         y = (pixels[:high:k, ::k]/64-64)/876
