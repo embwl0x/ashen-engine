@@ -261,26 +261,35 @@ class Back:
         self.added = {}
         if not self.foreign:
             saved = self.said.get("samples") or samples(long)
-            grid = np.unique(np.r_[saved, keys].astype("f4").astype(float))
+            full = np.unique(np.r_[saved, keys].astype("f4").astype(float))
+            grid = full
+            if len(full) > 2400:
+                grid = full[np.linspace(0, len(full)-1, 2400).astype(int)]
+                grid = np.union1d(grid, np.asarray(keys, "f4"))
             for c in self.clips:
                 for i, word, t, v in c.tracks:
                     if word not in ("move", "turn", "size", "power", "hue", "fov"): continue
-                    # USD also samples between keys. Keep only edits off the exported curve, on the node that owns them.
                     between = (t > 0) & (t < long) & ~np.isin(t, grid)
                     if not between.any(): continue
                     at, value = t[between], v[between].reshape(between.sum(), -1)
-                    base = glb.sampled(t, v, grid)
                     def differs(q):
                         if word == "turn": q = np.where((value*q).sum(1, keepdims=True) < 0, -q, q)
                         return ~np.isclose(value, q, atol=1e-6, rtol=1e-6).all(1)
-                    changed = differs(glb.sampled(grid, base, at))
-                    if word == "turn": changed &= differs(slerped(grid, base, at))
+                    def off(samples):
+                        base = glb.sampled(t, v, samples)
+                        changed = differs(glb.sampled(samples, base, at))
+                        if word == "turn": changed &= differs(slerped(samples, base, at))
+                        return changed
+                    changed = off(grid)
+                    # USD interpolates on the full curve, even where we skipped a sample.
+                    if len(grid) < len(full):
+                        original = np.isin(at, full)
+                        if not original.all(): changed = np.where(original, changed, off(full))
                     if changed.any():
                         keep = at[changed]
                         if len(keep) > 2400: keep = keep[np.linspace(0, len(keep)-1, 2400).astype(int)]
                         self.added.setdefault(i, {})[word] = keep
-            if len(grid) > 2400: grid = grid[np.linspace(0, len(grid)-1, 2400).astype(int)]
-            return np.unique(np.clip(np.r_[grid, keys].astype("f4").astype(float), 0, long))
+            return np.unique(np.clip(grid, 0, long))
         keys += [float(t) for c in self.clips for _, _, times, _ in c.tracks for t in (times[0], times[-1])]
         every = np.unique(np.concatenate([np.zeros(1), *(np.asarray(times, float) for c in self.clips for _, _, times, _ in c.tracks)]).round(3)); keys += [*every] if len(every) < 2400 else []
         return np.unique(np.clip(np.r_[np.linspace(0, long, int(np.clip(long*20, 1, 600))+1), keys], 0, long).round(5))
