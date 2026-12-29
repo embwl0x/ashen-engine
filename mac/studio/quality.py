@@ -22,7 +22,7 @@ OPTIONS = {
     "quality": {**choice(*PRESETS), "description": "Film for shutter motion. Quick for MetalFX ray drafts. Cinema for native GI, 4 subframes and HDR. Master for 8 subframes and 24 diffuse rays. Photo carries all light along real paths, for close shots that should look like a photograph."},
     "geometry": {**choice("auto","original"), "description": "Auto refines Studio sphere, ring, box and cylinder meshes with smooth curves and rounded edges. Original preserves the source facets."},
     "subframes": {**number(1,128,"integer"), "description":"Set for independent shutter samples. Leave out with daylight for Metal Film to gather neighbouring frames."},
-    "shutter": {**number(0,360), "description":"Shutter angle in degrees. Zero freezes motion."},
+    "shutter": {"anyOf":[number(0,360),{"type":"string","pattern":r"^1/[1-9]\d{0,5}$"}], "description":"Shutter angle in degrees, or its speed in seconds such as 1/1200. Zero freezes motion."},
     "aperture": {**number(0,150), "description":"Lens opening diameter in mm. Zero keeps all depths sharp."},
     "focus": {**number(.001,10000), "description":"Focus distance in metres. Defaults to the camera target."},
     "bloom": {**number(0,1), "description":"Highlight diffusion strength. Zero disables glow."},
@@ -66,6 +66,14 @@ def resolve(args, action, size, w, h, frames, fps):
     return plan, settings
 
 
+def angle(shutter, fps):
+    """A shutter in degrees. A camera's 1/1200 is part of a second, whatever the frame rate."""
+    if not isinstance(shutter, str): return shutter
+    speed = int(shutter[2:])
+    if speed < fps: raise Problem("shutter", f"At {fps} fps a frame lasts 1/{fps} second, so choose 1/{fps} or shorter")
+    return 360*fps/speed
+
+
 def _plan(args, action, size, w, h, frames, fps):
     quality = args.get("quality", "film")
     preset = PRESETS[quality]
@@ -96,7 +104,7 @@ def _plan(args, action, size, w, h, frames, fps):
         if subframes==1 and (aperture or args.get("shutter")):
             raise Problem("subframes","Choose at least 2 subframes for shutter motion or lens blur")
         samples = args.get("samples", preset.get("samples", 1 if size == "draft" or subframes > 8 else 4))
-    shutter = args.get("shutter",preset.get("shutter",0)) if subframes>1 else 0
+    shutter = angle(args.get("shutter",preset.get("shutter",0)), fps) if subframes>1 else 0
     factor = {"native":1, "quality":.75, "performance":.5}[scale]
     settings = dict(lighting=lighting, scale=scale, exposure=args.get("exposure", 0),
                     gi_samples=args.get("gi_samples", preset.get("gi_samples", 8)) if lighting == "gi" else 0,

@@ -61,7 +61,7 @@ def resolve(args, action, size, w, h, frames, fps):
     if "focus" in args and not aperture:
         raise Problem("focus", "Choose a positive aperture in mm to use a focus distance")
     subframes = args.get("subframes", 8 if aperture else preset.get("subframes", 4 if args.get("shutter") else 1))
-    shutter = args.get("shutter", preset.get("shutter", 0)) if subframes > 1 else 0
+    shutter = _metal.angle(args.get("shutter", preset.get("shutter", 0)), fps) if subframes > 1 else 0
     if subframes == 1 and (aperture or args.get("shutter")):
         raise Problem("subframes", "Choose at least 2 subframes for shutter motion or lens blur")
     lighting = args.get("lighting", preset["lighting"])

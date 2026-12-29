@@ -242,7 +242,7 @@ The presets and sample defaults below are for Mac. On Linux use `standard`, `fil
 | `--quality` | `quality` | `film`, `standard`, `quick`, `cinema`, `master`, `photo` |
 | `--geometry` | `geometry` | `auto` (default) or `original` to preserve the base mesh |
 | `--subframes` | `subframes` | 1–128 shutter samples per output frame. Film normally uses 4. A positive `--aperture` normally gives 8. For scene focus see [directing](DIRECTING.md#keep-one-clock-across-shots). For daylight or lamps see [fast motion](#fast-motion). |
-| `--shutter` | `shutter` | 0–360 degrees. Positive angles need at least two subframes. Film, Photo and Linux High use 180°. The other presets use 0°. |
+| `--shutter` | `shutter` | 0–360 degrees, or a speed such as `1/1200` second. Positive values need at least two subframes. Film, Photo and Linux High use 180°. The other presets use 0°. |
 | `--aperture` | `aperture` | 0–150 mm opening diameter. Without it a camera with `focus` chooses its own, and 0 keeps everything sharp. Positive values need at least two subframes. |
 | `--focus` | `focus` | 0.001–10,000 metres along the camera axis. Requires an open aperture. Defaults to target distance. |
 | `--bloom` | `bloom` | 0–1 highlight diffusion. Film uses 0.085. Cinema and Master use 0.075, Photo 0.06. |
@@ -994,6 +994,8 @@ H.264 and HEVC need hardware encoding on Mac. ProRes uses the CPU when the chip 
 ### Render at 120 fps
 
 Use 120 fps for fast motion or footage you plan to slow down in an editor. Each frame samples the scene at its own time. The movie duration and audio timing stay the same. At 120 fps a 180° shutter covers 1/240 second. Match `--fps` on previews and boards so motion blur agrees with the export.
+
+For an action camera look choose the speed of the shutter, such as `--fps 60 --shutter 1/1200 --subframes 9`. A train at 10 m/s then smears 8 mm during a frame instead of 83 mm at 180°.
 
 ```sh
 ./run.sh agent describe render fps

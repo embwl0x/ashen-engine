@@ -1014,6 +1014,11 @@ def direct_request(argv, *, backend=None):
     return run(action, request, backend=backend, way="call")
 
 
+def opening(text):
+    """180 degrees or 1/1200 of a second"""
+    return text if "/" in text else float(text)
+
+
 def seconds(text):
     """2.5 or 0.5,2,3.25"""
     several = [float(part) for part in text.split(",")]
@@ -1078,7 +1083,7 @@ def arguments(argv, script=False, backend=None, launcher="./run.sh"):
         # A backend lists the film and lighting options it supports.
         for key in ("subframes","shutter","aperture","focus","bloom","detail"):
             if key in backend.options:
-                parser.add_argument("--"+key, type=int if key=="subframes" else float,
+                parser.add_argument("--"+key, type=int if key=="subframes" else opening if key=="shutter" else float,
                                     help=backend.options[key].get("description"))
         if "lighting" in backend.options:
             parser.add_argument("--lighting", metavar="{"+",".join(backend.options["lighting"]["enum"])+"}",
@@ -1093,7 +1098,7 @@ def arguments(argv, script=False, backend=None, launcher="./run.sh"):
     else:
         parser.add_argument("--quality", choices=list(PRESETS), help=OPTIONS["quality"]["description"])
         for key in ("subframes","shutter","aperture","focus","bloom","detail"):
-            parser.add_argument("--"+key, type=int if key=="subframes" else float, help=OPTIONS[key]["description"])
+            parser.add_argument("--"+key, type=int if key=="subframes" else opening if key=="shutter" else float, help=OPTIONS[key]["description"])
         parser.add_argument("--lighting", choices=OPTIONS["lighting"]["enum"])
         parser.add_argument("--scale", choices=OPTIONS["scale"]["enum"])
         parser.add_argument("--gi-samples", type=int, help="Diffuse rays per shaded pixel, 1 to 64")
