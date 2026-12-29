@@ -27,6 +27,7 @@ from . import glb, home, shell, usd
 from .crew import each, every, hands, once
 from .glb import TURN, Clip, Piece, Stage, apart, eight, linear, quaternions, srgb
 from .faces import performed
+from .flatten import inked
 from .lighter import Sheet, edges, facing, thin, told, unit
 from .once import lasting
 from .pictures import DARK, MOVIES
@@ -122,7 +123,7 @@ def outside(parts, cell=350, rim=8):
 def worn(F):
     """The coat of a figure from pictures all round it: places closer together than its points, the way they face and their colour. As `coreWorn` in
     Core.metal does it, without what changes with the side one looks from."""
-    rest, c = F.rest, F.coat; f = rest.corners.reshape(-1, 3).astype(np.int64); p, n, base = rest.positions, rest.normals, rest.surface[:, :3]; seen = rest.worn.seen; full = c.start.shape[0]; N = len(p)
+    rest, c = F.rest, F.coat; f = rest.corners.reshape(-1, 3).astype(np.int64); p, n, base = rest.positions, rest.normals, inked(rest)[:, :3]; seen = rest.worn.seen; full = c.start.shape[0]; N = len(p)
     _, first = np.unique(np.sort(np.concatenate((f[:, :2], f[:, 1:], f[:, ::2])), 1) @ [N, 1], return_index=True); pairs = np.concatenate((f[:, :2], f[:, 1:], f[:, ::2]))[first]
     mixed = lambda a: np.concatenate((a, a[pairs].mean(1), a[f].mean(1)), dtype="f4"); at, face, ink = mixed(p), unit(mixed(n)), mixed(base); lost = mixed((seen["own"][:, 0, 0] == -127).astype("f4")) > .5; share = mixed(seen["face"]/np.float32(255)); total, much = np.zeros((len(at), 3), "f4"), np.zeros(len(at), "f4"); dim = much.copy(); even = c.even.reshape(-1, 12, 4)
     for k in range(full):
@@ -311,7 +312,7 @@ class Out:
         solid, hair = [], []; host = max((n for n in S.meshes if not S.doc["parts"].get(n, {}).get("grow")), key=lambda n: len(S.meshes[n].positions), default=None)
         for (n, m), (B, W) in zip(S.meshes.items(), together(lambda n: rig.held(tied[n]) if rig else (None, None), S.meshes)):
             if S.doc["parts"].get(n, {}).get("grow"): hair.append((m.positions, m.normals, m.surface, B, W, (S.meshes[host].positions, S.meshes[host].normals) if host else None))
-            else: solid.append((m.positions, m.normals, m.surface, m.corners, B, W))
+            else: solid.append((m.positions, m.normals, inked(m), m.corners, B, W))
         if self.asked != FULL and len(solid) > 1:
             def left(job):
                 q, seen = job
@@ -339,7 +340,7 @@ class Out:
         if hasattr(F, "coat"): rest, bind = F.rest, F.bind
         else: rest, bind, _ = F.rested(False, False)
         self.whole += len(rest.corners)//3; rig = Rig(stage, F, root, None, [bind]); clips and self.has(rig.can()); B, W = rig.held(bind)
-        surface, coat = together(lambda job: job(), [lambda: fewer([(rest.positions, rest.normals, rest.surface, rest.corners, B, W)], self.want), lambda: worn(F) if hasattr(F, "coat") else None])
+        surface, coat = together(lambda job: job(), [lambda: fewer([(rest.positions, rest.normals, inked(rest), rest.corners, B, W)], self.want), lambda: worn(F) if hasattr(F, "coat") else None])
         piece, played = together(lambda job: job(), [lambda: small(stage, surface, name, unlit=True, coat=coat), rig.clips if clips else list])
         stage.add(name+"_body", root, mesh=stage.put(name, [piece]), skin=rig.skin)
         if clips: stage.clips += played; self.say("The move turn only changes the way it faces, so it is not a clip.")

@@ -99,7 +99,7 @@ ACTIONS = {
                 "kind":{**choice("sculpture","figure","model","scene"),"description":"Which one, when two things here share a name."}}),
     "link": ("Work on a scene in Ashen and in another program at once, such as Blender, Godot, Unity or Unreal. What is moved, turned, resized, tinted, added or taken away on one side changes on the other, and Ashen's picture shows in the other program. Pass a scene to start, then the name it answers with. Answers with what changed on each side.",
              {"link":{"anyOf":[{"type":"string"},{"type":"object"}],"description":"A scene to start with, or the name of a link that is there."},
-              "set":{"type":"object","description":"What to change in the scene, as a merge patch, such as {\"objects\": {\"crate\": {\"position\": [1,0,0]}}}."},
+              "set":{"type":"object","description":"What to change in the scene, as a merge patch. In start try {\"objects\": {\"orb\": {\"position\": [1,0,1.35]}}}."},
               "wait":{**number(0,3600),"description":"Seconds to wait for a change on another side."}}),
     "film": ("Make a whole film from a folder of pictures or from a list of shots. Pass the folder of pictures, or a name, then follow `do` and `next` until ready is true. It draws a small version, watches it, says what a person would notice, and draws the full size when asked. Only what changed is drawn again.",
              {"film":{"type":"string","description":"A name for it, such as harbor. The same name takes it further. It lives in takes/films/NAME. On the command line also a folder of pictures, which become a film with every picture alive, or a folder with a film.json."},
@@ -262,11 +262,14 @@ def by_time(keys, patch, path):
             kinds = [{"along", "around", "follow"} & v.keys() if isinstance(v, dict) else set() for v in (old, val)]
             out[at] = [[at, merge(None if kinds[0] and kinds[1]-kinds[0] else old, val, f"{path}.{key}")]]          # another way takes the place of the one before
         else:
+            if not isinstance(val, dict):
+                hint = ' Try '+json.dumps({"cuts": {key: {"view": "camera"}}}) if path.endswith(".cuts") else ""
+                raise Problem(f"{path}.{key}", "Give an object or null."+hint)
             out[at] = [{"at": at, **merge(old, val, f"{path}.{key}")}]
     return [item for t in sorted(out) for item in out[t]]
 
 
-def merge(data, patch, path="patch"):
+def merge(data, patch, path="$"):
     if not isinstance(patch, dict):
         return patch
     if patch and all(second(key) is not None for key in patch) and (data is None and path.split(".")[-1] in TIMED or isinstance(data, list) and data and all(
@@ -303,7 +306,10 @@ def inputs(action, script=False, local=False, *, backend=None):
     if local and action == "score": fields["keep_sound"] = {"type": "string"}
     required = [] if script or standalone else ["scene"]
     if action == "inspect":
-        return record({**TIME, "size": SIZE}) if script else dict(record(fields), oneOf=[{"required":["take","spot"]},{"required":["scene"]}])
+        view = {**TIME, "size": SIZE}
+        if script: return record(view)
+        take = {**record({**TIME, **POINT}, "take", "spot"), "not": {"required": ["to", "area"]}}
+        return dict(record(fields), oneOf=[take, record({**SOURCE, **view}, "scene")])
     if action=="sound":
         required = ["seconds"]
     elif action in ("sculpt","export","link","film","watch"):
@@ -325,7 +331,7 @@ def run(action, params, *args, **how):
             result["stood_in"] = [f'No row is called "{word}", so it is drawn as {near}. To change it give made={{"like":"{near}","color":"#8a6f52","roughness":0.6}}, or another row from describe made.' for word,near in guessed.items()]
         if isinstance(result, dict) and action not in ("guide", "schema", "capabilities", "film"):       # a film is drawn by a process of its own
             result.setdefault("machine", machine.told())
-    if isinstance(result, dict) and (said := heard()):
+    if isinstance(result, dict) and (said := heard(local=how.get("local", False))):
         result["person_watching"] = said
     if isinstance(result, dict) and not how.get("backend") and (said or action == "capabilities"):
         result["listen"] = HOW
@@ -399,9 +405,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
     if action not in ACTIONS:
         raise Problem("action", "Choose " + ", ".join(ACTIONS))
     validate(params, inputs(action, script is not None, local, backend=backend), "arguments")
-    if action == "inspect" and not script and (POINT.keys() & params.keys() or "scene" not in params):
-        if {"scene","patch"} & params.keys() or "to" in params and "area" in params:
-            raise Problem("take","Give a scene, or a take and spot")
+    if action == "inspect" and not script and "take" in params:
         if not local and not re.fullmatch(r"[\w-]+",params["take"]):
             raise Problem("take","Use a take ID or film name")
         return point.point(**params, local=local)
@@ -427,7 +431,8 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
                 raise Problem("model", "Import or change files with ./run.sh agent bring, then use the saved model name")
         elif what and Path(what).expanduser().is_dir():
             from . import sides
-            if params.get("kind") == "person" or not (Path(what).expanduser()/"film.json").is_file() and sides.given(Path(what).expanduser()):
+            folder = Path(what).expanduser()
+            if params.get("kind") == "person" or sides.called(folder, existing=True) or not (folder/"film.json").is_file() and sides.given(folder):
                 from .figures import advance
                 return advance(what, params.get("set"), None, params.get("height"), way, params.get("near"))
             if way == "cli":
@@ -509,12 +514,12 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
             info["routes"] = {name:dict(r.summary,cut_short=r.summary["duration_s"]>data["duration"])
                               for name,r in shot.routes.items()}
         if action == "validate":
+            info["budget_triangles"] = info.pop("triangles")
             return {**info, **look(shot, w/h, check=True)}
         if action == "inspect":
             scene,camera = shot.frame(at)
-            if shot.crowds or shot.cities:
-                from .sculpt import triangle_count
-                info["triangles"] = sum(triangle_count(o.mesh)*getattr(o,"count",1) for o in scene.objects)
+            from .sculpt import triangle_count
+            info["triangles"] = sum(triangle_count(o.mesh)*getattr(o,"count",1) for o in scene.objects)
             if flight := shot.flights.get(shot.interval(at)[0]):
                 info["flight"] = flight.inspect(at,camera)
             return {**info,**streets(scene),"view":shot.interval(at)[0],"focus_m":scene.focus_m,
@@ -633,13 +638,16 @@ def tool_result(name, args, *, backend=None):
         content = [{"type": "text", "text": json.dumps(result, separators=(",", ":"))}]
         shown = result.get("file" if action in ("preview", "board") else "look") if action in ("preview", "board", "bring", "sculpt", "film", "watch") else None
         if shown:
-            with Image.open(shown) as im:
-                im = im.convert("RGB")
-                im.thumbnail((1200, 1600) if action in ("film", "watch") else (1280, 960))
-                buf = BytesIO()
-                im.save(buf, format="JPEG", quality=88)
-                content.append({"type": "image", "mimeType": "image/jpeg",
-                                "data": base64.b64encode(buf.getvalue()).decode()})
+            try:
+                with Image.open(shown) as im:
+                    im = im.convert("RGB")
+                    im.thumbnail((1200, 1600) if action in ("film", "watch") else (1280, 960))
+                    buf = BytesIO()
+                    im.save(buf, format="JPEG", quality=88)
+                    content.append({"type": "image", "mimeType": "image/jpeg",
+                                    "data": base64.b64encode(buf.getvalue()).decode()})
+            except Exception:
+                pass                                      # the text still gives the file and any viewer notes
         return {"content": content, "isError": False}
     except Exception as exc:
         return {"content": [{"type": "text", "text": json.dumps(failure(exc))}], "isError": True}
@@ -703,7 +711,11 @@ def serve(*, backend=None):
                     reply["error"] = {"code": -32601, "message": "Method not found"}
         except Exception as exc:
             reply["error"] = {"code": -32700, "message": str(exc)[:500]}
-        print(json.dumps(reply, separators=(",", ":")), flush=True)
+        try:
+            print(json.dumps(reply, separators=(",", ":")), flush=True)
+        except Exception:
+            unsaid()
+            raise
         given()
 
 

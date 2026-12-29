@@ -275,11 +275,12 @@ def known(name):
     file = HOME/name/"reading.json"; return moved(said(file), INSIDE, HERE) if file.is_file() else None
 
 
-def called(path):
+def called(path, *, existing=False):
     """The name of the figure of a folder: the one it has, or the first that is free. Another folder of the same name keeps its own."""
     from .figures import HOME
     whole = str(path.resolve()); base = slug(path.resolve().name, "figure"); names = [*islice(chain((base, f"{base[:33]}-around"), (f"{base[:30]}-around-{i}" for i in count(2))), 3+sum(1 for _ in HOME.glob("*/reading.json")))]; has = {n: known(n) for n in names}
-    return next((n for n in names if has[n] and "around" in has[n] and has[n].get("from") == whole), None) or next(n for n in names if has[n] is None)
+    found = next((n for n in names if has[n] and "around" in has[n] and has[n].get("from") == whole), None)
+    return found if found or existing else next(n for n in names if has[n] is None)
 
 
 def advance(source, name, change=None, height=None, way="cli", ask=None, tell=lambda *a: None, near=None):

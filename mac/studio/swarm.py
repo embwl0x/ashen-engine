@@ -92,7 +92,7 @@ class Swarm:
         normal[:, 2, 3] = tag
         r[:, 24:27] = rgb
         r[:, 27] = packed_optics(look, shadow)
-        r[:, 28:32] = roughness, metallic, look.matter or grain, holds(self)
+        r[:, 28:32] = roughness, metallic, look.matter or (32 if getattr(getattr(mesh, "rest", mesh), "mixed", False) else grain), holds(self)      # 32: each place brings its own
         own = np.asarray(data, "f4")
         own = own[:, None] if own.ndim == 1 else own
         if own.ndim and (own.ndim != 2 or len(own) != n or not 1 <= own.shape[1] <= 4) or not np.isfinite(own).all():

@@ -105,6 +105,7 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
     """Not `combed`, the hair comes as a function of how near it is seen."""
     from ..head import cut as traced, face
     from ..hair import comb
+    from ..tress import Drape
     # Legs first, what hangs open over what is closed, and a scarf at the end. The rest goes on in the order it is listed.
     def when(g): return 0 if "legs" in g else 1+(g.get("opening",0)>=2.5) if "length" in g else 3 if "wound" in g or g.get("folds") else 2
     hoods = [g for g in w["wear"] if "hood" in g and "length" not in g]
@@ -673,10 +674,18 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
             rows_.append(rows_[-1]+step*norm(q0-rows_[-1]))
         fall = np.stack(rows_)
         base = size+np.arange(n)
+        # Leave the mouth of the bag open at the nape for hair to fall into. Sewing it
+        # shut here would put the two layers on the same side of the hair.
+        opening = around(hood[:,0]/depth[:,0],.5,.8)*around(w["hair"].get("length",8),14,12)
+        pin = opening*around(np.arange(h)[:,None],3,-6)
+        room = opening*around(np.linspace(0,1,h)[:,None],.4,-.7)
+        fall[:,:,0] *= 1+.22*room
+        fall[:,:,1] += 4*scale*room
+        sewn_at = opening==0
         weft,warp = sewn(fall)
         # Its outer edge is cut long enough to lie flat, or it stands up.
         weft = weft*(1+(0 if q.get("hood") else .14)*np.linspace(0,1,h)[:,None])
-        cut_panel(fall,weft,warp,None,dict(plain|q.get("_hood",{}),_over=True,_pile=1,_hems=(-1,),_sides=(0,-1)),np.zeros((h,n)),np.zeros((h,n)),False,[(grid[-1],UP,base,DOWN)],lambda every:(thin(every,0,h//2,h-1),cols(every)),layers=2)
+        cut_panel(fall,weft,warp,None,dict(plain|q.get("_hood",{}),_over=True,_pile=1,_hems=(-1,),_sides=(0,-1)),np.zeros((h,n)),pin,False,[(grid[-1,sewn_at],UP,base[sewn_at],DOWN)],lambda every:(thin(every,0,h//2,h-1),cols(every)),layers=2)
         laid.append((0,fall.reshape(-1,3)))
         return stand
 
@@ -1134,18 +1143,11 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
             farther[len(tri)] = far
         jaw(p,t,c)
     play = face(w,m,head if shared else min(head,2),portrait,fine=fine)
-    hair = comb(w,m,head) if combed else partial(comb,w,m)
     # What cloth meets of the head and the neck is the same from near and far.
     take,t = traced(2,False)
     p = m["_bare"][np.minimum(take,len(m["_bare"])-1)]-[0,0,human.EYES]
     some = (take<len(m["_bare"]))&(p[:,2]-.32*p[:,1]>-14)
     crown = ((p*reach+home)[some]*.01,clay.normals(p,t)[some])
-    if hair is not None and head>=2:
-        # Far away the hair is part of the figure. Everybody with this cut shares it and brings a dye.
-        c = hair.surface[:,:3]
-        if "ink" not in w["hair"]: c = np.column_stack((np.full(len(c),-4),c.mean(1),0*c[:,0]))
-        portrait(hair.positions*100,hair.corners.reshape(-1,3),c,skull,-3,hair.surface[:,3:5],hair.normals)
-        hair = None
     swing = len(joints)
     portrait_end = size
     for q in sorted(wear,key=lambda q:q.get("on")!="head"):
@@ -1250,6 +1252,24 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
                 add(p,getattr(part,"corners",np.arange(len(p))),q.get("color","accent"),bone,-6,n=None if "grip" in q else norm(part.normals/factor)@R)
         if bone==skull: portrait_end = size
     v = np.vstack(rows).astype("f4")
+    # Comb last, in the same centimetres as the vault. Include bare skin behind openings.
+    if w["hair"].get("length",8):
+        wear = (v[:,9]!=skull)&(v[:,9]<len(joints))
+        hood = np.zeros(len(v),bool)
+        for first,end,q,*_ in panels:
+            if q.get("hood") and q.get("_over"):
+                wear[first:end+len(q["_edge"][1])] = False
+                hood[first:end] = True
+        worn = (np.vstack((points,v[wear,:3]*100))-home)/reach
+        m["_drape"] = Drape(m["_bare"]-[0,0,human.EYES],worn,(v[hood,:3]*100-home)/reach)
+    hair = comb(w,m,head) if combed else partial(comb,w,m)
+    if hair is not None and head>=2:
+        # Far away the hair is part of the figure. Everybody with this cut shares it and brings a dye.
+        c = hair.surface[:,:3]
+        if "ink" not in w["hair"]: c = np.column_stack((np.full(len(c),-4),c.mean(1),0*c[:,0]))
+        portrait(hair.positions*100,hair.corners.reshape(-1,3),c,skull,-3,hair.surface[:,3:5],hair.normals)
+        v = np.vstack((v,rows[-1].astype("f4")))
+        hair = None
 
     bare = (v[:,12]<-8.5)&(v[:,12]>-9.6)
     if skin.get("made"): v[bare,12] = -32-recipe(skin["made"])

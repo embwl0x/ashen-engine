@@ -62,6 +62,8 @@ def _library():
     lib.ashen_mesh_join.restype = ct.c_int
     lib.ashen_mesh_pose.argtypes = [ptr, ptr, ptr, size, ptr, size, char, size]
     lib.ashen_mesh_pose.restype = ptr
+    lib.ashen_mesh_hair.argtypes = [ptr, ptr, ptr, char, size]
+    lib.ashen_mesh_hair.restype = ptr
     lib.ashen_paint_create.argtypes = [ptr, ptr, ptr, ptr, char, size]
     lib.ashen_paint_create.restype = ptr
     lib.ashen_paint_release.argtypes = [ptr, ptr]
@@ -140,11 +142,11 @@ def _store():
 
 
 @lru_cache(maxsize=4096)
-def _finish(mat, casts, alive=0, holds=0.):
+def _finish(mat, casts, alive=0, holds=0., mixed=False):
     """Material fields in record order, colour in linear light."""
     return (mat.reflection, getattr(mat, 'emission', 0), getattr(mat, 'tag', 0),
             *mat.linear_rgb(), packed_optics(mat, casts),
-            mat.roughness, mat.metallic, getattr(mat, "matter", 0) or (-float(alive) if alive else mat.grain), holds,
+            mat.roughness, mat.metallic, getattr(mat, "matter", 0) or (-float(alive) if alive else 32. if mixed else mat.grain), holds,
             0,0,0,0)
 
 
@@ -275,6 +277,22 @@ class _Posed:
         return True
 
 
+class _Hair:
+    """A shared cut and the pose of the chest relative to the head, at one end of the shutter."""
+    def __init__(self, renderer, mesh):
+        rest = self.rest = renderer._mesh(mesh.hair_rest)
+        error, pose = ct.create_string_buffer(1024), mesh.pose
+        self.handle = renderer._lib.ashen_mesh_hair(renderer._handle, rest.handle, pose.ctypes.data, error, len(error))
+        if not self.handle: raise _failure(error)
+        box = mesh.hair_rest.box
+        both = np.vstack((box, box+box@pose[:3, :3].T+pose[:3, 3]))
+        self.reach = np.vstack((both, both+pose[3, :3]))
+        self.address, self.count, self.triangles = self.reach.ctypes.data, len(self.reach), rest.triangles
+
+    def current(self, renderer, arrays):
+        return True
+
+
 class _Moved:
     """A model from a file in one pose. The GPU changes its shapes and bends it by its bones."""
 
@@ -316,7 +334,7 @@ def _detail(mesh):
 
 def _layout(mesh):
     """How a mesh lies on the chip. Only between two that lie alike does each vertex have a way to go."""
-    mesh = getattr(mesh, "rest", mesh)
+    mesh = getattr(mesh, "hair_rest", getattr(mesh, "rest", mesh))
     more = _detail(mesh)
     return len(mesh.positions), 0 if more is None else 1 if more.ndim == 1 else more.shape[1]
 
@@ -444,7 +462,8 @@ def _pieces(scene, near=(), known=None):
             known[id(item)] = made = []
             for j, mesh in enumerate(item.mesh.pieces):
                 piece = copy(item)
-                mesh = finer.get((i, j), mesh)
+                if (i, j) in finer:
+                    mesh = mesh.finer(finer[i, j]) if hasattr(mesh, "finer") else finer[i, j]
                 piece.mesh, piece.known_as = mesh, f"{name}/{j}" if j else name
                 turn, shift = getattr(item.mesh, "turned", {}).get(j, (None, None))
                 if hasattr(item, "records"):
@@ -660,7 +679,10 @@ class Renderer:
     def _mesh(self, mesh, marks=None):
         """Upload a mesh the first time it appears. It leaves with the object. What blows have marked has a copy of its own."""
         key = id(mesh) if marks is None else (id(mesh), id(marks))
-        bent = hasattr(mesh, "bones")
+        hair = hasattr(mesh, "hair_rest")
+        if hair and mesh.hair_rest.box[:, 2].min() >= mesh.pose[3, 3] and not mesh.pose[3, :3].any():
+            return self._mesh(mesh.hair_rest, marks)
+        bent = hair or hasattr(mesh, "bones")
         arrays = None if bent else (mesh.positions, mesh.normals,
                   _detail(mesh),
                   getattr(mesh, "corners", None))
@@ -671,7 +693,7 @@ class Renderer:
                 return entry
             self._lib.ashen_mesh_release(self._handle, entry.handle)
             del self._meshes[key]
-        entry = _Moved(self, mesh) if hasattr(mesh, "skin") else _Posed(self, mesh) if bent else _Upload(self, mesh, arrays)
+        entry = _Hair(self, mesh) if hair else _Moved(self, mesh) if hasattr(mesh, "skin") else _Posed(self, mesh) if bent else _Upload(self, mesh, arrays)
         if marks is not None and self._lib.ashen_mesh_mark(self._handle, entry.handle, marks.table.ctypes.data, marks.table.nbytes):
             self._lib.ashen_mesh_release(self._handle, entry.handle)
             raise RuntimeError("Not enough memory for the marks on a thing")
@@ -795,7 +817,7 @@ class Renderer:
         grid[:, :, :3] = turns
         grid[:, :, 3] = places
         from studio.flatten import holds
-        finish = np.array([_finish(item.material, item.casts_shadow, getattr(item.mesh, "alive", 0), holds(item)) for item in items], "f4")
+        finish = np.array([_finish(item.material, item.casts_shadow, getattr(item.mesh, "alive", 0), holds(item), getattr(getattr(item.mesh, "rest", item.mesh), "mixed", False)) for item in items], "f4")
         grid = records[:, 12:24].reshape(count, 3, 4)
         grid[:, :, :3] = np.linalg.inv(turns).transpose(0, 2, 1)
         grid[:, :, 3] = finish[:, :3]
@@ -1218,7 +1240,7 @@ class Renderer:
             from studio import matter
             finish = records[:,30]
             if np.any((finish>=32) | ((finish<=-20) & (finish>=-22))):
-                seen = [np.flatnonzero(np.bincount(f[f>=32].astype(int)-32)) for f in (finish,*(end[:,30] for end in closing[:1]))]
+                seen = [np.flatnonzero(np.bincount(f[f>32].astype(int)-32)) for f in (finish,*(end[:,30] for end in closing[:1]))]
                 rows = matter.palette((*matter.inner,*np.concatenate(seen).tolist()))
                 if rows!=getattr(self,"_rows",None):
                     pieces,curves = matter.layers(rows)

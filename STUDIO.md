@@ -60,7 +60,7 @@ Studio refines built-in spheres and rings, rounds the edges of boxes and cylinde
 
 For JSON and MCP, the engine estimates the largest projected size from camera and object key ranges. It picks one subdivision level per object or copy for the shot so a dolly move keeps the same mesh. For Python `s.add("box", ...)` and other named primitives, the internal render height sets the level. `s.swarm` cuts a named primitive as fine as `s.add` does while that adds at most 250,000 triangles to the swarm. With more copies it takes a simpler rounding, and a crowd of many thousands keeps the plain shape so it stays quick to draw. This rounding skips custom meshes, people, city batches, terrain and particles. Core and Bridge have separate geometry paths.
 
-Read `receipt.geometry` for the first pose. `base_triangles` is the count before refinement, `refined` counts processed objects and `budget_limited` counts objects left at base detail. The 750,000 triangle budget counts a row’s base mesh once and the extra triangles for every copy. The top-level `triangles` gives the actual draw count in triangles. Validation and inspect use base meshes. For intentional flat facets or exact square edges, pass `--geometry original` on each draw or set `"geometry":"original"` in the MCP arguments.
+Read `receipt.geometry` for the first pose. `base_triangles` is the count before refinement, `refined` counts processed objects and `budget_limited` counts objects left at base detail. The 750,000 triangle budget counts a row’s base mesh once and the extra triangles for every copy. `triangles` counts triangles drawn or posed in `inspect`. Validation gives `budget_triangles`. For intentional flat facets or exact square edges, pass `--geometry original` on each draw or set `"geometry":"original"` in the MCP arguments.
 
 ### Film and focus
 
@@ -374,6 +374,8 @@ s.add(mesh, made={"piece":"photo.jpg","across":1.2})
 Run `./run.sh agent describe made granite` for the whole row, `describe material made` for the fields. Give a square view of the surface and its width in metres. Ashen evens the light and guesses height from brightness. Blend in another name or piece with `{"like":"granite","mix":"basalt","share":0.3}`.
 
 `lay` is `free` for soil, `along` to keep the grain, `laid` for pieces in rows or `heap` for loose pieces, no two of a shape. `unit` is the size of a piece in metres, `round` from 0 to 1 how far it bulges and `shift` how far each row moves on. So `{"like":"cobble","unit":[0.38,0.19],"moss":0.25}` is a dry stone wall, `{"like":"leather","lay":"heap","round":0.5}` a hide of pads and `logs` or `bamboo` rows of poles. Try `{"piece":"cast","lay":"laid","unit":[0.3,0.2],"joint":0.012}`. Pick the `grout` by name and its `mortar` color in hex. Set `angle` in degrees or `range` to 1 to see the same grain at several sizes. World wet, snow and years reach into hollows. Track `materials.wall.wear` from 0 to 1 to age a wall. Keep `made`, `top` and `color` fixed in JSON.
+
+From close by a surface goes on into the small things it is made of, down to about a twentieth of a millimetre: pores along the grain of oak, air holes in concrete, fibres in cloth. Pieces and photos without a row of their own carry on what they are like, and a photo of something green goes on into leaves. Things longer than twice their width lie every way where the piece has no grain, unless `stray` says more. Say more with `cells`, the width and length of one in millimetres. `dense` from 0 to 1 is how much of the face they take, `deep` how many millimetres they sink in, or stand out when below zero, and `stray` the degrees from one layer to the next. Try `{"like":"concrete","cells":[2,2],"dense":0.1,"deep":1}`. Nothing changes from afar.
 
 Set `crystal` in metres. For rain trails, bare patches and blue-green copper try `stain`, `peel` and `patina` from 0 to 1. Try `"wish":"sun bleached and salty"` or `"wish":"less rough, more moss"`. Use `rise=-1` to wet or burn from below, 1 from above. The change crosses local Z zero. For examples ask for copper, weave, peach, wax, clay, frost or oil with `describe made`.
 
@@ -940,7 +942,7 @@ The CLI column follows `./run.sh agent`. Replace `SCENE` with a built-in name, r
 | `ashen_guide` | `guide` | Compact example and editing hints. Add `ask` for one answer |
 | `ashen_schema` | `schema` | Scene schema and animatable fields |
 | `ashen_read` | `read SCENE` | Scene document |
-| `ashen_validate` | `validate SCENE` | Semantic checks, triangle count and duration |
+| `ashen_validate` | `validate SCENE` | Checks, `budget_triangles` and duration |
 | `ashen_edit` | `edit SCENE --patch @changes.json` | Saved revision and JSON path |
 | `ashen_bring` | `bring FILE` | A [model](MODELS.md), a [whole scene](CONNECT.md) (`--kind scene`), a [place from a picture](PICTURES.md#a-whole-picture-as-a-place) or on Mac a [moving figure](PICTURES.md). On Linux omit `--kind` for a model file. Check `missing` before `next`. |
 | `ashen_sculpt` | `sculpt NAME` | A person, creature or thing [sculpted from plain strokes](SCULPTING.md). Send `set` until it looks right and `move` to see it walk, wave or fly. |

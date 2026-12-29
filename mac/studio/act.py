@@ -375,21 +375,13 @@ def strands(key,style,color,j):
     return once(sewn,key,style,color)[2][3](j)
 
 
-def blown(key,style,color,j,far):
-    """The same in the wind, which takes the tips this far, seen from the head."""
-    hair = copy(once(strands,key,style,color,j))
-    hair.positions = hair.positions+hair.surface[:,3:4]**2*far
-    return hair
-
-
 SINGLE = 420                                 # dots a metre from where on the single hairs of a head show
 
 
-class Haired(Figure):
-    """The hair stays on the head. Only a reader of the whole figure needs it joined to the body."""
-    def __init__(self,body,hair,R,scale,shift,ink,t):
-        self.body,self.strands,self.R = body,hair,R
-        self.turn,self.shift = R*scale,shift.astype("f4")
+class Dressed(Figure):
+    """The drawing uses pieces. The hair is joined to the figure only for who measures or exports it."""
+    def __init__(self,body,hair,turn,shift,ink,t):
+        self.body,self.strands,self.turn,self.shift = body,hair,turn,shift
         self.surface,self.corners = ink,t
 
     @cached_property
@@ -399,7 +391,7 @@ class Haired(Figure):
     def positions(self): return np.vstack((self.body.positions,self.tips))
 
     @cached_property
-    def normals(self): return np.vstack((self.body.normals,self.strands.out@self.R.T))
+    def normals(self): return np.vstack((self.body.normals,self.strands.out@norm(self.turn).T))
 
     @property
     def ends(self):
@@ -412,7 +404,7 @@ def costume(key,style,color):
     from .cast import kind_of, split
     from .cast.cut import neckline, seen
     from .cast.drape import layered, trimmed
-    from .human import EYES
+    from .hair import EYES, Worn, hanging
     b = once(player,key)
     opts = json.loads(style)
     locks = opts.get("locks",0)
@@ -461,6 +453,11 @@ def costume(key,style,color):
         full = np.vstack((ink,np.column_stack((hair.surface[:,:3],hair.streak,np.full(len(hair.streak),-3,"f4")))))
         all_t = np.concatenate((t,hair.corners+len(some)))
         full.flags.writeable = all_t.flags.writeable = False
+        if locks:
+            # The hair_tip landmark needs just the lowest point. Project heights from the two bones.
+            q = hair.positions
+            weight = hanging(q[:,2:])
+            ends = np.hstack((q*(1-weight),q*weight,weight,hair.surface[:,3:4]**2))
     woven = np.min(ink[:,5])<-32
     def draw(p,tick,actor,past,target=None,air=None):
         R = p.frames[list(b.joints).index("head")]
@@ -482,14 +479,16 @@ def costume(key,style,color):
         if hair:
             shift = eyes-R[:,2]*(.01*EYES*place[3])
             R = R.astype("f4")
-            cut = lambda j: (once,strands,key,style,color,j)
+            chest = "spine_03"
+            C = p.frames[list(b.joints).index(chest)]
+            below = p.joints[chest]+C@(place[:3]-b.joints[chest])
+            gust = (0,0,0)
             if locks and air is not None:
                 gust = (np.r_[air,0]*(.015*locks)@R/place[3]).astype("f4")
-                cut = lambda j: (blown,key,style,color,j,gust)
-            f,*args = cut(far)
-            worn = f(*args)
-            mesh = Haired(mesh,worn,R,float(place[3]),shift,full,all_t)
-            if locks: tip = mesh.tips[mesh.tips[:,2].argmin()].copy()
+            turn = R*float(place[3])
+            head,below = np.c_[turn,shift],np.c_[C*place[3],below]
+            worn = Worn.between(hair,head,below,gust)
+            mesh = Dressed(mesh,worn,turn,shift.astype("f4"),full,all_t)
             if not separate: mesh = Figure(mesh.positions,mesh.normals,full,all_t)
         mesh.pieces = []
         for kind,take,look,corners in parts:
@@ -505,13 +504,15 @@ def costume(key,style,color):
             if kind==21: mesh.clothes = piece,take
             mesh.pieces.append(piece)
         if hair and separate:
-            # The hair turns with the head as a whole and stays as it was uploaded. Whoever draws it takes single hairs where they show.
-            mesh.closer = {len(mesh.pieces):(eyes,SINGLE,cut(0))}
-            mesh.turned = {len(mesh.pieces):(mesh.turn,shift)}
+            # The hair stays as it was uploaded and is bent on the chip. Whoever draws it takes single hairs where they show.
+            mesh.closer = {len(mesh.pieces):(eyes,SINGLE,(once,strands,key,style,color,0))}
+            mesh.turned = {len(mesh.pieces):(turn,shift)}
             mesh.pieces.append(worn)
         mesh.marks = {}
         if len(hem): mesh.marks["coat_hem"] = pos[hem[pos[hem,2].argmin()]]
-        if hair and locks: mesh.marks["hair_tip"] = tip
+        if hair and locks:
+            axes = np.vstack((turn.T,below[:,:3].T,below[:,3]-shift,turn@gust)).astype("f4")
+            mesh.marks["hair_tip"] = ends[(ends@axes[:,2]).argmin()]@axes+shift
         if woven: mesh.alive = 21
         return mesh,eyes
     return draw,home,(v,panels,crown,carry,limb,layers)
@@ -682,7 +683,7 @@ def perform(past,*args,still=False):
     return clad(past,*made,still=still) if type(made) is tuple else made
 
 
-def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None):
+def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,*,contact_at=None):
     """Resolve named places on the original mesh, in its own units, before moving anything. Moves the props and gives what
     clad() needs for the person. An animal comes whole."""
     h = 1.75
@@ -731,7 +732,9 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None)
     home = center*.01-b.joints["head"]
     size = h/1.75
     planted = []
-    held = None
+    held = grasping = None
+    initial = heading
+    original = {}
     place,seat,last,start = np.asarray(pos,float),None,None,0.
     for i,row in enumerate(rows):
         name = row.get("thing")
@@ -743,6 +746,7 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None)
         if name:
             if name not in props: raise ValueError(f"Give {name} a name in the scene before the person")
             obj = props[name]
+            if contact_at is None and name not in original: original[name] = copy(obj)
             given = getattr(obj,"sites",{})
             spec = sites(obj.mesh)|given
             kg = spec.get("kg",0)
@@ -760,6 +764,13 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None)
             P,M = obj.position,obj.transform
             last = name
         facing = rotate(z=heading)
+        if name:
+            # Choose at acquisition in the starting frame. Replaying preceding deeds recovers the same hand.
+            side = grasping if held==name else None
+            if not side:
+                side = "both" if kg>2*size or spec["rim"]*np.linalg.norm(M[:,1])>.11*size else (
+                    "left" if facing[:,0]@(P+M@spec.get("hold_l",spec["hold"])-place)>0 else "right")
+            side = row.get("hand",side)
         route = row.get("route",[])
         # Stand just in front of the seat, with the back behind the hips.
         sitting = row.get("sitting") or i+1<len(rows) and rows[i+1].get("sitting")
@@ -792,17 +803,17 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None)
                      dict(at=.45+up,reach_l=[.6,-.23,.48],reach_r=[-.67,-.23,.41]),
                      dict(at=.45+air),dict(at=.61+air,drop=.16,lean=32),dict(at=1.1+air)]
         # Take the strain before the load starts to move. Only retime the gap before lift.
-        if burden and beats:
-            lift = next((i for i in range(1,len(beats)) if beats[i].get("carry") and beats[i-1].get("grasp") and not beats[i-1].get("carry")),None)
-            if lift:
-                pause = .39*burden
-                beats = beats[:lift]+[dict(q,at=q["at"]+pause) for q in beats[lift-1:]]
-        carrying = facing@[0,-(.38-.12*burden)*size,(.64-.2*burden)*h]
-        carry = place+carrying
+        lift = next((i for i in range(1,len(beats or ())) if beats[i].get("carry") and
+                     beats[i-1].get("grasp") and not beats[i-1].get("carry")),None)
+        if burden and lift:
+            pause = .39*burden
+            beats = beats[:lift]+[dict(q,at=q["at"]+pause) for q in beats[lift-1:]]
+            lift += 1
+        carrying = [0,-(.38-.12*burden)*size,(.64-.2*burden)*h]
         if "release" in row:
             if not name: raise ValueError("Name a prop or take it first")
             velocity = facing@row.get("velocity",[0,0,0])
-            at = carry-M@spec["hold"]
+            at = place+facing@carrying-M@spec["hold"]
             bottom = at[2]+(obj.mesh.positions@M[2]).min()
             fall = (velocity[2]+np.sqrt(velocity[2]**2+2*gravity*max(0,bottom-place[2])))/gravity
             release = row["release"]
@@ -826,6 +837,13 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None)
             for beat in beats or ():
                 check.times.add(start+beat["at"]*(end-start)/span)
         u = np.clip((t-start)/(end-start),0,1)
+        if lift and name and contact_at is None and beats[lift-1].get("touch") and beats[lift-1]["grasp"]>.99:
+            # Test the actual wrist at acquisition, even when the first frame requested is mid-carry.
+            at = beats[lift-1]["at"]
+            when = max(np.nextafter(start,end),start+(end-start)*at/span)
+            if t>=when-.055*(end-start) and not act(when,settings,seed,color,pos,initial,
+                    props|{k:copy(v) for k,v in original.items()},contact_at=at):
+                beats = [dict(q,carry=0) for q in beats]
         if "release" in row:
             dt = np.clip(span*u-release,0,fall)
             if dt>0:
@@ -851,6 +869,7 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None)
             tail = beats[-1]
             if "carry" in tail or any("grasp" in beat for beat in beats):
                 held = name if tail.get("carry") else None
+                grasping = side if held else None
             if tail.get("offer"):
                 obj.position,obj.moved = anchored(np.asarray(row["meet"]),M,spec["hold"]),True
             if tail.get("swing"):
@@ -874,7 +893,7 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None)
         elapsed = np.clip(span*u-.45,0,air)
         place += (land-place)*(elapsed/air)+[0,0,gravity*.5*elapsed*(air-elapsed)]
     if "sitting" in row: beats = [dict(at=0),dict(at=span)]
-    carry = place+carrying
+    carry = place+facing@carrying
     if "transport" in row:
         if not name: raise ValueError("Give the object to move, as in move the sofa")
         if row["transport"]: P = P+travel
@@ -899,7 +918,8 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None)
     # Even partners reaching for the same mark come to it a moment apart.
     if not route and not row.get("flight") and not row.get("release"):
         u += .055*np.sin(seed*2.37+np.asarray(pos)[0]*3.4+heading*.017)*np.sin(np.pi*u)**2
-    samples = goals(beats,u*span)
+    beat_time = u*span if contact_at is None else contact_at
+    samples = goals(beats,beat_time)
     def val(k): return sum(w*q.get(k,0) for w,q in samples)
     def seated(p): return {} if p is None else dict(seat=p,lap=.56,lean=7)
     look = place+facing@[0,-2,.91*h-.41*size*(seat is not None)]
@@ -968,8 +988,6 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None)
             if val("offer"): at += val("offer")*(np.asarray(row["meet"])-D@M@spec["hold"]-at)
             if "release" not in row or not dt: obj.position,obj.transform,obj.moved = at,D@M,True
             handles = [spec["hold"+k] for k,_ in SIDE if "hold"+k in spec] or [spec["hold"]]
-            side = row.get("hand","both" if spec.get("kg",0)>2*size or spec["rim"]*scale[1]>.11*size else
-                           "left" if facing[:,0]@(P+M@spec.get("hold_l",spec["hold"])-place)>0 else "right")
             for suffix,s in SIDE:
                 if side not in ("both","left" if s>0 else "right"):
                     for _,q in active:
@@ -999,8 +1017,15 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None)
                         q["grip"+suffix] = [.12+grasp*max(.23,.88-25*radius/size)]+[.12+.88*grasp]*4
         for q in track: q["_bind"] = bind
     # The body reads its own clock for breathing and small gestures.
-    for q in track: q["at"] = t+(q["at"]-u*span)
+    for q in track: q["at"] = t+(q["at"]-beat_time)
     bones = b.stand(t,do=track,turn=settings.get("pose"))
+    if contact_at is not None:
+        M,T = bones[:2]
+        for k,wrist in grips.items():
+            joint = "hand"+k
+            index = list(b.joints).index(joint)
+            if np.linalg.norm(M[index]@b.joints[joint]+T[index]-wrist)>.001: return False
+        return bool(grips)
     skull = list(b.joints).index("head")
     style = closeup(style,lens,bones[0][skull]@(center*.01)+bones[1][skull]-pos,size)
     from .head import feeling

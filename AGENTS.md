@@ -19,7 +19,7 @@ Commands below follow `./run.sh`. Use the closest starting point. Names are edit
 | Revision | Recover settings from `receipt.json`. Start from `scene.json`, revision ID or `shot.py` with assets. Change any overriding track. [Save separately](STUDIO.md#edit-without-losing-a-take). |
 | Anything else | [Feature index](FEATURES.md) or `agent describe "how do I make letters glow"` |
 
-For bring, sculpt and film, open `look` when present, follow `do` and review `next` before running it. Repeat until `ready`. Resolve `missing` textures with `change` first. For a ready model, check `notes` and adapt `use`.
+For bring, sculpt and film, open `look` if present and follow `do` until `ready`. Check `next` first. Fix findings before rendering a sculpture. For models, fix `missing` with `change`, check `notes` and adapt `use`.
 
 ## Single shot
 

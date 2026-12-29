@@ -122,9 +122,10 @@ class Told:
 
     def told(self, p, n, more, f, row):
         """Colour, finish as solid, rough and metal, and light of every triangle."""
-        from .flatten import _mean_finish, flatten
+        from .flatten import _mean_finish, flatten, inks
         from .matter import recipes
         r = np.array(row, "f4").reshape(1, 36); r[0, [29, 35]] = (0, 0) if r[0, 30] == -22 else r[0, [29, 35]]; surface = {"surface": np.asarray(more[1], "f4")[:, :6]} if more is not None and more[0] == "surface" else {}
+        if r[0, 30] == 32: r[0, 30] = 0; surface = {k: inks(v) for k, v in surface.items()}      # its parts are of several materials
         one = Bare(mesh=Bare(positions=np.asarray(p, "f4"), normals=np.asarray(n, "f4"), corners=np.asarray(f, "u4").ravel(), **surface), records=r, count=1, material=Bare(matter=0), casts_shadow=False); rows = flatten(Bare(objects=[one]), shadows=False)[0].reshape(-1, 3, 15).mean(1); color, rough, metal, glow = np.clip(rows[:, 6:9], 0, 1), rows[:, 9], rows[:, 10], rows[:, 13]
         if r[0, 30] >= 32: tint, rough_, metal_ = _mean_finish(recipes[int(r[0, 30])-32][0]); color, rough, metal = color*tint, rough*0+rough_, metal*0+metal_
         return color.astype(float), np.c_[np.ones(len(rows)), np.clip(rough*(1-.9*np.clip(rows[:, 12], 0, 1)), 0, 1), np.clip(metal, 0, 1)].astype(float), color.astype(float)*np.maximum(glow, 0)[:, None]
