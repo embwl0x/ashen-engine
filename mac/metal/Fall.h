@@ -48,7 +48,8 @@ CALL fall(SHEET) {
     // none. The fourth number of a point says how much stiffer than the cloth alone it is, where that lies double.
     float bend=load[1][0];
     // The first row has the four beside a point, the second those behind them, also across a seam, and the third how far it
-    // was pressed out of the line between the ones to its sides and between those above and below, and its place in the pile.
+    // was pressed out of the line between the ones to its sides and between those above and below, its place in the pile
+    // and the offset of the limb inside it, if any.
     for (int j=0;j<4;j+=2) {
         int l=beside[3*i][j], r=beside[3*i][j+1], ll=beside[3*i+1][j], rr=beside[3*i+1][j+1];
         if (l>=0) { mean+=state[C+l]-state[P+l]; ++sides; }
@@ -149,18 +150,37 @@ CALL fall(SHEET) {
         if (s<0) continue;
         float4 normal=q*0.f, moved=normal, off=normal;
         float sum=0, depth=0, best=1.e9f;
+        // A rigid head has neighbours at most 4 cm apart. Beyond twice that
+        // distance only the walk to the nearest point matters.
+        if (who) {
+            float4 d=q-A[2*s]-(B[2*s]-A[2*s])*u;
+            best=dot3(d,d);
+            if (best>6.4e-3f) {
+                for (int j=0;j<8;++j) {
+                    int k=ring[8*s+j];
+                    if (k<0) break;
+                    d=q-A[2*k]-(B[2*k]-A[2*k])*u;
+                    float r=dot3(d,d);
+                    if (r<best) { best=r; close=k; }
+                }
+                at[new_+n+i]=close;
+                continue;
+            }
+        }
         for (int j=-1;j<8;++j) {
             int k=j<0 ? s : ring[8*s+j];
             if (k<0) break;
-            float4 d=q-A[2*k]-(B[2*k]-A[2*k])*u;
+            float4 move=A==B ? q*0.f : B[2*k]-A[2*k];
+            float4 d=q-A[2*k]-move*u;
             float r=dot3(d,d), w=1/((r+4.e-5f)*(r+4.e-5f));
             if (r<best) { best=r; close=k; }
-            float4 up=A[2*k+1]+(B[2*k+1]-A[2*k+1])*u;
+            float4 up=A[2*k+1];
+            if (A!=B) up+=(B[2*k+1]-up)*u;
             sum+=w;
             depth+=w*dot3(d,up);
             normal+=up*w;
             off+=d*w;
-            moved+=(B[2*k]-A[2*k])*w;
+            moved+=move*w;
         }
         at[new_+who*n+i]=close;
         if (best>1.6e-3f) continue;
@@ -224,11 +244,53 @@ CALL pull(SHEET) {
 }
 
 CALL sew(SHEET) {
-    int N=tick[0][1], many=0;
+    int n=load[3][0], N=tick[0][1], many=0, limb=0, point=0;
     int4 s=seam[i];
     float4 mean=load[0]*0.f;
-    for (int j=0;j<4;++j) if (s[j]>=0) { mean+=state[N+s[j]]; ++many; }
-    for (int j=0;j<4;++j) if (s[j]>=0) state[N+s[j]]=mean/float(many);
+    for (int j=0;j<4 && s[j]>=0;++j) {
+        mean+=state[N+s[j]];
+        int on=beside[3*s[j]+2][3];
+        if (on) { limb=on; point=s[j]; }
+        ++many;
+    }
+    float4 q=mean/float(many);
+    // Test the sewn position. A thread pulled after contact can go through
+    // the limb, especially where there is little flesh between it and bone.
+    if (limb) {
+        int m=load[3][1];
+        float u=float(tick[1][2])/float(tick[1][3]);
+        device const float4 *A=skin+2*m*tick[1][0], *B=skin+2*m*tick[1][1];
+        float4 joint=A[limb+1]+(B[limb+1]-A[limb+1])*u;
+        // Two tapers meet at the elbow or knee. They widen past the ends,
+        // where a hand or shoulder stops a cuff that is free to slip and turn.
+        for (int k=limb;k<=limb+2;k+=2) {
+            float4 axis=A[k]+(B[k]-A[k])*u-joint, d=q-joint;
+            float length2=dot3(axis,axis)+1.e-16f, along=max(0.f,dot3(d,axis)/length2);
+            float radius=joint[3]+min(1.f,along)*axis[3];
+            if (along>1) radius+=(along-1)*sqrt(length2);
+            d-=axis*along;
+            if (dot3(d,d)>2*radius*radius) continue;
+            // Both ends of a thread stay outside the same plane, taken from
+            // its last midpoint. Otherwise the thread can cut across the bone.
+            int C=tick[0][0];
+            float slope=along>1 ? sqrt(length2) : axis[3];
+            for (int j=0;j<2;++j) {
+                int other=beside[3*point][j];
+                if (other<0) continue;
+                float4 out=(state[C+point]+state[C+other])*.5f-joint;
+                out-=axis*max(0.f,dot3(out,axis)/length2);
+                out/=sqrt(dot3(out,out)+1.e-16f);
+                float depth=radius-dot3(out,d);
+                if (depth<=0) continue;
+                float4 push=(out-axis*(slope/length2))*(depth*length2/(length2+slope*slope));
+                push[3]=0;
+                q+=push;
+                d+=push;
+                for (int l=0;l<many;++l) state[4*n+s[l]]+=push;
+            }
+        }
+    }
+    for (int j=0;j<many;++j) state[N+s[j]]=q;
 }
 
 CALL keep(SHEET) { film[int(load[3][0])*tick[0][2]+i]=state[tick[0][1]+i]; }
