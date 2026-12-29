@@ -356,10 +356,9 @@ class Out:
         if needs:
             for level in M.tree.levels:
                 for i in level: spot[i] = stage.add(M.nodes[i], spot[above[i]] if above[i] >= 0 else top, **matrix(local[i]))
-        looks, meshes, skins, shaped = {}, {}, {}, []; hidden = rest[len(M.shapes):]
+        looks, meshes, skins, shaped = {}, {}, {}, []
         for q in M.parts:
             k, i, paint = q["mesh"], q["node"], q["paint"]; put = M.own[i] @ M.arrays[f"instances.{i}"][q["instance"]] if "instance" in q else M.own[i]
-            if hidden[i] <= 0: continue
             if paint not in looks: looks[paint] = self.painted(M.meshes[k, paint].paint, f"{name}_{paint}")
             p, n, wrap, corners = M.solids[k]; ink = np.ascontiguousarray(wrap[:, 2]).view("u1").reshape(-1, 4); ink = None if ink.min() == 255 else np.c_[(ink[:, :3]/255)**2.2, ink[:, 3]/255].astype("f4"); uv = np.ascontiguousarray(wrap[:, :2]); joints = weights = None; skin = None; shapes, names = [], []; key = k, paint, q["still"], q["bent"]
             if key not in meshes:
@@ -404,10 +403,12 @@ class Out:
 
     def painted(self, paint, name):
         """The material of a model as other programs name its parts."""
-        base, done, normal, shine = paint.pictures; v = [float(x) for x in paint.numbers]; fit = lambda a: a if a is None or max(a.shape) <= 4096 or self.want == FULL else np.asarray(Image.fromarray(a).reduce(int(np.ceil(max(a.shape)/4096)))); q = {}
+        base, done, normal, shine, *extra = paint.pictures; v = [float(x) for x in paint.numbers]; fit = lambda a: a if a is None or max(a.shape) <= 4096 or self.want == FULL else np.asarray(Image.fromarray(a).reduce(int(np.ceil(max(a.shape)/4096)))); q = {}
         if done is not None: q["finish"] = np.ascontiguousarray(fit(done)[..., [2, 0, 1]])
-        if done is not None and v[6] > 0:
-            shade = q["finish"]
+        ao = extra[0] if extra else done
+        if ao is not None and v[6] > 0:
+            shade = q["finish"] if ao is done else fit(ao)
+            if ao is not done: shade = np.repeat(shade[..., None], 3, 2) if shade.ndim == 2 else shade[..., :3]
             if v[6] < 1: shade = shade.copy(); shade[..., 0] = 255-v[6]*(255.-shade[..., 0])
             q["shade"] = shade
         if normal is not None: normal = fit(normal)[..., :3]; q["normal"] = normal if v[7] > 0 else np.dstack((normal[..., 0], 255-normal[..., 1], normal[..., 2]))
@@ -798,11 +799,12 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
     def ask(**q):
         if way == "mcp": return {"tool": "ashen_export", "arguments": {"name": given, **q}}
         if way == "call": return {"action": "export", "name": given, **q}
-        return " ".join(["./run.sh agent export", shlex.quote(str(given)), *(f"--{k}" if v is True else f"--{k} {v}" for k, v in q.items())])
+        return " ".join(["./run.sh agent export", shlex.quote(str(given)), *(f"--{k}" if v is True else f"--{k} {shlex.quote(str(v))}" for k, v in q.items() if v is not None and v is not False)])
     known = format in FORMATS or end in taught.writes()
     if not known and not (end in blender.WRITES and blender.found()):
         if way != "cli": raise Problem("format", f"Ashen writes {', '.join([*FORMATS, *(k[1:] for k in taught.writes())])}. It can be taught {end} from the command line with ./run.sh agent export NAME --format {format}")
-        return {**taught.lesson(end, "write", ask(format=format, **({"kind": kind} if kind else {}))), "or": f"Or export a .glb, which most programs open"+(f", and let Blender turn that into {end}" if end in blender.WRITES else "")+"."}
+        retry = ask(format=format, kind=kind, triangles=triangles, full=full, move=move, sound=sound)
+        return {**taught.lesson(end, "write", retry), "or": f"Or export a .glb, which most programs open"+(f", and let Blender turn that into {end}" if end in blender.WRITES else "")+"."}
     program = way == "cli" and isinstance(what, str) and what.endswith(".py") and Path(what).expanduser().is_file()      # asked for in a shell, as with ./run.sh shot
     if isinstance(what, str) and what.endswith(".json") and way == "cli":
         name, what = slug(Path(what).stem, "scene"), decode(Path(what).expanduser().read_bytes())

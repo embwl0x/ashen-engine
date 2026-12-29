@@ -21,7 +21,7 @@ def bring(what, kind=None, change=None, height=None, way="cli", backend=None):
     def again(**q):
         if way == "mcp": return {"tool": "ashen_bring", "arguments": {"picture": what, **q}}
         if way == "call": return {"action": "bring", "picture": what, **q}
-        return " ".join(["./run.sh agent bring", shlex.quote(str(path)), *(f"--{k} {v}" for k, v in q.items())])
+        return " ".join(["./run.sh agent bring", shlex.quote(str(path)), *(f"--{k} {shlex.quote(v if isinstance(v, str) else json.dumps(v))}" for k, v in q.items() if v is not None)])
     if kind not in (None, "model", "scene"): raise Problem("kind", "A file of another program is a model or a scene")
     if own and kind != "scene":
         marks, things = header(path) if end in (".glb", ".gltf") else (False, 0)
@@ -32,7 +32,7 @@ def bring(what, kind=None, change=None, height=None, way="cli", backend=None):
         if end in into.kinds() or end in blender.READS and blender.found(): stage = opened(path)
         elif not end: raise Problem("file", "This file has no ending that says what it is. Give it one, such as thing.xyz")
         elif way != "cli": raise Problem("file", f"Ashen does not know {end} yet. Teach it from the command line with ./run.sh agent bring FILE")
-        else: return {**taught.lesson(end, "read", again(), path), **({"or": f"Blender reads {end} files. When it is on this computer Ashen asks it by itself."} if end in blender.READS else {})}
+        else: return {**taught.lesson(end, "read", again(kind=kind, set=change, height=height), path), **({"or": f"Blender reads {end} files. When it is on this computer Ashen asks it by itself."} if end in blender.READS else {})}
     world = home.worlds(stage)
     if home.ours(stage) and kind != "model" or kind == "scene" or world and not stage.triangles: return home.advance(path, stage, way, backend)
     if not stage.triangles: raise Problem("file", "There is nothing to see in this file: it has no surfaces")
