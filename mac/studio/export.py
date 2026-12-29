@@ -951,7 +951,7 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
     if sound: stage.sounds.append(heard(sound, out.seconds or max((c.seconds for c in stage.clips), default=0), way))
     elif chosen == "scene": out.say("No sound comes along. To take it, pass the take or the movie that has it with sound.")
     clips = {c.name: c for c in stage.clips}; plays = stage.clips
-    if not stage.triangles: raise Problem("name", f"Nothing in {name} has a surface another program could show")
+    if not stage.triangles: raise Problem("name", f"Nothing in {name} has a surface another program could show"+(". "+" ".join(out.left[:3]) if chosen == "world" and out.left else ""))
     out.has(clips)
     if format == "usdz":
         can = {k: c for k, c in clips.items() if usd.played(stage, c)}; k = move or ("walk" if "walk" in can else next(iter(can), None)); plays = [can[k]] if k in can else []
@@ -962,7 +962,7 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
     if stands: out.say(f"A .{format} holds surfaces that keep still, as they stand {f'halfway through {move}' if move in clips else 'at the start'}. Bones, moves, lamps, cameras and the sky stay here. A .glb has them.")
     # A file takes the place of an earlier one only when that is the same thing with the same settings, and as Ashen left it.
     base = "-".join([name, *([chosen] if isinstance(what, str) and len(found) > 1 else ()), *([slug(move, "move")] if move and (format == "usdz" or stands) else ()), *(["full"] if full else [str(triangles)] if triangles else ())])
-    mine = sha256(json.dumps([chosen, source, move if format == "usdz" or stands else None, out.asked], sort_keys=True).encode()).hexdigest()
+    mine = sha256(json.dumps([chosen, source, move if format == "usdz" or stands else None, out.asked, sound], sort_keys=True).encode()).hexdigest()
     with alone(HOME):
         HOME.mkdir(parents=True, exist_ok=True); made = read(HOME/".made.json")
         new = HOME/f"{NEW}{os.urandom(6).hex()}-{base}.{format}"
@@ -983,10 +983,10 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
                     try: glb.write(stage, bridge); song and song != bridge.with_suffix(".wav") and song.replace(bridge.with_suffix(".wav")); blender.turn(bridge, new, sky)
                     finally: bridge.unlink(missing_ok=True)
                 size = new.stat().st_size
-            every = [(new, "."+format), *([(sky, ".hdr")] if sky else []), *([(song, ".wav")] if song else []), *((q, e) for e, q in sides.items())]; whose = lambda end: f"{mine} {sound}" if end == ".wav" else mine; free = lambda p, e: not os.path.lexists(p) or made.get(p.name) == [whose(e), stamp(p)] or e != "."+format and (made.get(p.name) or [0, 0])[1] == stamp(p) and p.read_bytes() == next(q for q, b in every if b == e).read_bytes()
+            every = [(new, "."+format), *([(sky, ".hdr")] if sky else []), *([(song, ".wav")] if song else []), *((q, e) for e, q in sides.items())]; free = lambda p, e: not os.path.lexists(p) or made.get(p.name) == [mine, stamp(p)] or e != "."+format and (made.get(p.name) or [0, 0])[1] == stamp(p) and p.read_bytes() == next(q for q, b in every if b == e).read_bytes()
             stem = next(q for q in (f"{base}{f'-{k}' if k > 1 else ''}" for k in count(1)) if all(free(HOME/(q+e), e) for _, e in every))      # looked for once it is written, as somebody may have saved theirs meanwhile
             if sides and stem != base: [q.write_bytes(q.read_bytes().replace(f" {base}{e}".encode(), f" {stem}{e}".encode(), n)) for q, some, n in ((new, [".mtl"], 1), (sides[".mtl"], sides, -1)) for e in some]      # they call each other by name
-            left = {stem+e: [whose(e), stamp(q)] for q, e in every}; [os.replace(q, HOME/(stem+e)) for q, e in every]; file, heaven, tune = (HOME/(stem+e) for e in ("."+format, ".hdr", ".wav"))
+            left = {stem+e: [mine, stamp(q)] for q, e in every}; [os.replace(q, HOME/(stem+e)) for q, e in every]; file, heaven, tune = (HOME/(stem+e) for e in ("."+format, ".hdr", ".wav"))
         finally: [q.unlink(missing_ok=True) for q in (new, new.with_suffix(".hdr"), new.with_suffix(".wav"), *sides.values())]
         put(HOME/".made.json", json.dumps({**{k: v for k, v in made.items() if (HOME/k).exists()}, **left}))
     same = {**({"kind": kind} if kind else {}), **({"move": move} if move else {})}; other = next(f for f in FORMATS if f != format); lighter = stage.triangles < out.whole*.98

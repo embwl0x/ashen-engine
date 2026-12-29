@@ -50,7 +50,7 @@ Give the file its own extension. The command line reserves `.json` for scenes. R
 2. Fill the `stage`, the one open description of a world that every kind goes through. The file you fill in explains it.
 3. Look at the picture in the answer beside one from the program the file came from. Fix the file until both match.
 
-Such a file is a program. Ashen runs it when you ask for it from the shell. Over MCP and `agent call` it runs only after the same code has run from the shell. Read one from somebody else before you use it.
+These Python readers and writers run only from the command line, every time. MCP and `agent call` cannot run them, even after you have used them from the shell. Read one from somebody else before you use it.
 
 ## Both programs at once
 

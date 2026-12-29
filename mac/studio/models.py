@@ -13,6 +13,7 @@ import re
 import shlex
 import shutil
 import stat
+import warnings
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -21,7 +22,7 @@ from ashen_core import Renderer
 from . import model as model_, paint
 from .cloth import LIBRARY
 from .found import Broken, beside
-from .once import reads
+from .once import bytes_of, limit, reads
 from .render import ROOT, TAKES
 from .schema import Problem
 from .shared import NEW, alone, font, local, put, said, slug
@@ -155,24 +156,31 @@ def load(name):
     with alone(HOME):                                    # the helpers of a film all come for a changed model at once
         here = folder(name)
         mark = (here/"model.json").stat().st_mtime_ns
-        if name in _open and _open[name][0] == mark and not (_open[name][2] and stale(_open[name][2])):
-            return _open[name][1]
+        cached = _open.pop(name, None)
+        if cached and cached[0] == mark and not (cached[2] and stale(cached[2])):
+            _open[name] = cached
+            return cached[1]
         saved = kept(name)
         again = stale(saved)
         if again:
             try:
-                take_in(saved["source"]["path"], name=name, automatic=True)
-                saved, again = kept(name), False
+                _, saved = take_in(saved["source"]["path"], name=name, automatic=True)
+                again = not current(saved)
             except (Problem, OSError):                   # what is kept still plays, and is not tried again in this run
                 pass
             mark = (here/"model.json").stat().st_mtime_ns
         with np.load(here/saved.get("arrays", "arrays.npz"), allow_pickle=False) as z:
             arrays = {k: z[k] for k in z.files}
         paints = paint.restore(here, saved["paints"], share=LOCAL_IMPORT)
-    made = model_.Model(saved["meta"], arrays, paints, saved["place"])
-    made.report = saved["report"]
-    _open[name] = mark, made, None if again else saved
-    return made
+        made = model_.Model(saved["meta"], arrays, paints, saved["place"])
+        made.report = saved["report"]
+        entry = mark, made, None if again else saved
+        size, budget = bytes_of(entry), limit()//4
+        if size <= budget:
+            room = budget-size-sum(q[3] for q in _open.values())
+            while room < 0: room += _open.pop(next(iter(_open)))[3]
+            _open[name] = *entry, size
+        return made
 
 
 def checked(own):
@@ -274,10 +282,16 @@ def taken_in(path, change, height, name, automatic):
     unchanged = saved and source["path"] == str(path) and saved["own"] == own and same(source)
     if unchanged and (automatic or saved.get("measured")) and current(saved) and not change:
         if source.get("changed") == changed or contents(path, changed) == source.get("sha256"): return name, saved
+    data = path.read_bytes()
+    digest = sha256(data).hexdigest()
+    if automatic and saved and digest != source.get("sha256") and not current(saved):
+        note = f"The source of {name} no longer matches its saved hash. Keeping the saved model. Bring the file again to replace it."
+        if change or height: raise Problem("model", note)
+        warnings.warn(note)
+        saved["meta"]["notes"].insert(0, note)
+        return name, saved
     try:
         beside.asked.clear()
-        data = path.read_bytes()
-        digest = sha256(data).hexdigest()
         # Only a change of reader may leave the old measure in place.
         keep = automatic and unchanged and source.get("reader", 1) != reader(path) and source.get("sha256") == digest
         options = {**own, "pictures": Path(own["pictures"]).expanduser().resolve()} if "pictures" in own else own
@@ -469,8 +483,8 @@ def advance(source, change=None, height=None, way="cli"):
     for k in ("shapes", "cameras", "lights"):
         if meta[k]:
             answer[k] = meta[k][:80]
-    if meta["notes"]:
-        answer["notes"] = meta["notes"][:12]
+    if made.meta["notes"]:
+        answer["notes"] = made.meta["notes"][:12]
     lost = [] if saved["own"].get("without_pictures") else meta["lost"]
     use = {"json": {"shape": "model", "model": name, **first, "material": "floor"}, "python": f's.model("{name}"'+(f', clip={first["clip"]!r})' if clips else ")")}
     if lost:
