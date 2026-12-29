@@ -67,7 +67,10 @@ final class Pane {
     /// The same as the film counts it: when the frame on screen begins.
     var frame: Double {
         let rate = Double(player?.currentItem?.asset.tracks(withMediaType: .video).first?.nominalFrameRate ?? 60)
-        return rate > 0 ? ((second+1e-4)*rate).rounded(.down)/rate : second
+        guard rate > 0 else { return second }
+        let index = ((second+1e-4)*rate).rounded(.down)
+        guard let seconds = take?.seconds, seconds > 0 else { return index/rate }
+        return max(0, min(index, (seconds*rate).rounded()-1))/rate
     }
 
     func load(_ take: Take, muted: Bool, over: @escaping () -> Void) {

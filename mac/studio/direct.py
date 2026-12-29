@@ -1169,14 +1169,22 @@ def hops(shot, between, check=None):
     shot.sites["lenses"] = {**(kept or {}), "still": True}                       # nothing is cut anew for these looks
     def view(t):
         if t not in views:
-            scene, v = shot.frame(t, still=True)
+            # The limits of a flight must be known before its path can be planned.
+            try: scene, v = shot.frame(t, raw=True, still=True)
+            except Exception:
+                if check is not None: raise
+                # A probe can lie outside the trim. Only a frame that is asked for should stop the shot.
+                views[t] = None
+                return None
             if check is not None:
                 check(scene)
             way = np.subtract(v.target, v.eye)
-            views[t] = np.asarray(v.eye, float), way/max(np.linalg.norm(way), 1e-9), np.linalg.norm(way), v.fov, np.radians(getattr(v, "roll", 0))
+            views[t] = np.asarray(v.eye, float), way/max(np.linalg.norm(way), 1e-9), np.linalg.norm(way), v.fov, np.radians(getattr(v, "roll", 0)), scene.flying
         return views[t]
     def far(a, b):
-        (p, d, r, f, k), (q, e, s, g, l) = view(a), view(b)
+        if view(a) is None or view(b) is None: return 0.
+        (p, d, r, f, k, x), (q, e, s, g, l, y) = views[a], views[b]
+        if x != y: return np.inf
         return np.linalg.norm(p-q)/max(min(r, s), 1e-6)+np.linalg.norm(d-e)+abs(np.log(f/g))+2*abs(np.sin((k-l)/2))
     def seek(a, b):
         whole, lo, hi = far(a, b), a, b
@@ -1286,8 +1294,6 @@ class Script:
                 self.data["focus"] = "auto" if want is True else want
                 self.soft = self.has_focus = bool(want)
         return self
-
-    hops = hops
 
     def find_cuts(self, check=None):
         """Find where the camera hops from one view to another, unless the shot says."""
@@ -1552,8 +1558,14 @@ class Script:
                 if not still and "route" not in self.sites and (any(hasattr(m,"grove") and any(m.plants) and not m.route or not self.data.get("cuts") and hasattr(m,"rule") for m in stage.meshes.values())
                         or stage.covers or any(automatic(k,o) for k,o in zip(stage.meshes,stage.scene.objects))):
                     # Keep all feet fixed for the shot, including bends between the two ends.
-                    eyes = []
-                    for t in np.linspace(0,stage.duration,2+int(stage.duration*2)):
+                    starts = {cut["at"] for cut in self.data.get("cuts",())}
+                    when = set(np.linspace(0,stage.duration,2+int(stage.duration*2)))
+                    eyes,first,flying = [],set(),False
+                    for t in sorted(when | starts | {np.nextafter(at,0.) for at in starts}):
+                        if t in starts:
+                            first.add(len(eyes))
+                            flying = False
+                        if flying: continue
                         sample = Stage(t,stage.duration)
                         sample.past = lambda name: None
                         # Only the eye is wanted here. Keep every town and hill as this frame cut it.
@@ -1562,10 +1574,7 @@ class Script:
                         eyes.append(tuple(sample.view.eye))
                         if sample.flight:
                             eyes.extend(map(tuple,[*sample.flight[0]["via"],sample.flight[0]["to"]]))
-                            break
-                    starts = [cut["at"] for cut in self.data.get("cuts",())] if not sample.flight else []
-                    when = np.linspace(0,stage.duration,2+int(stage.duration*2))
-                    first = {int(np.searchsorted(when,at)) for at in starts}
+                            flying = True
                     keep = [i for i,p in enumerate(eyes) if not i or i in first or p!=eyes[i-1]]
                     self.sites["route"] = tuple(eyes[i] for i in keep)
                     self.sites["legs"] = tuple(k for k,i in enumerate(keep) if i and i in first)
@@ -1594,6 +1603,7 @@ class Script:
                     for o,name in zip(stage.scene.objects,stage.meshes):
                         o.owner = name
                 if raw:
+                    stage.scene.flying = bool(stage.flight)
                     return stage.scene,stage.view
                 if stage.flight:
                     from .flight import plan

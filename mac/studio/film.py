@@ -296,6 +296,7 @@ class Film:
         self.aspect = doc.get("aspect") or next((s["aspect"] for s in self.shots if s["aspect"]), "wide")
         self.size = doc.get("size", "full")
         self.wide, self.high = dimensions(dict(aspect=self.aspect), self.size)
+        self.piece_size = [self.size, self.wide, self.high]       # two different sizes can have the same draft dimensions
         self.full = dict(wide=self.wide, high=self.high, codec=codec, fps=doc.get("fps", 60))
         if not final:                                 # small enough to come quickly, large enough to judge
             small = min(1, 720/min(self.wide, self.high))
@@ -308,6 +309,7 @@ class Film:
             raise Problem("film.codec", "HDR films are made of whole shots. Leave out fades and movies, or choose h264")
 
         self.heard = [self.find(want, "film.sound")] if isinstance(want, str) else [self.find(c["file"], f"film.sound.clips[{k}].file") for k, c in enumerate(want.get("clips", []))] if isinstance(want, dict) else []
+        self.inputs = tuple(self.sources.files)       # before checking pieces adds their files to the same ledger
         stem = self.folder.resolve().name
         known = read(self.folder/".made.json").get("outputs", {})
         self.roles = {}
@@ -605,7 +607,7 @@ def drawn(film, pieces, progress, came, shown):
                 raise trouble(wrong) from exc
             os.replace(new, p.file)
             film.sources.files[p.file] = look = stamp(p.file)
-            write(p.file.with_suffix(".json"), {"final": film.final, "frames": p.frames, "seconds": round(time.time()-began, 2),
+            write(p.file.with_suffix(".json"), {"final": film.final, "size": film.piece_size, "frames": p.frames, "seconds": round(time.time()-began, 2),
                                                "stamp": look, "digest": digest(p.file, look, whole=True), "from": film.sources.include(sources)})
             progress(p)
             if not n:                                 # they were asked for once the chip had something to do
@@ -862,7 +864,7 @@ def lead(folder, final, local, run):
             if old.stem in keep: continue
             if re.fullmatch(r"[0-9a-f]{20}", old.stem):
                 piece = read(old)
-                if not isinstance(piece, dict) or piece.get("final") is not final: continue
+                if not isinstance(piece, dict) or piece.get("final") is not final or piece.get("size") != film.piece_size: continue
                 for suffix in (".mp4", ".mov"):
                     with suppress(OSError): old.with_suffix(suffix).unlink()
             elif not re.fullmatch(r"seen-[0-9a-f]{20}", old.stem):
@@ -876,7 +878,16 @@ def lead(folder, final, local, run):
 
 
 def plan_key(film):
-    return sha256(json.dumps([{k: v for k, v in film.doc.items() if k != "fine"}, [p.key for p in film.timeline], film.final], sort_keys=True).encode()).hexdigest()[:20]
+    inputs = {}
+    for file in film.inputs:
+        if file.suffix.lower() == ".py":
+            for path, text in live.parts(*live.opened(file)).items():
+                inputs[short(path, film.folder)] = sha256(text).hexdigest()[:20]
+        else:
+            inputs[short(file, film.folder)] = mark(file)
+    plan = [{k: v for k, v in film.doc.items() if k != "fine"}, [p.key for p in film.timeline], film.final]
+    if inputs: plan.append(inputs)
+    return sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()[:20]
 
 
 def finish(film, pieces, state, cues, plan):
@@ -1356,6 +1367,7 @@ def glimpses(film):
     for s in film.shots:
         if s["kind"] in ("scene", "shot") and "place" not in s:
             words = {k: s[k] for k in ("file", "data", "focus", "from", "seconds") if k in s} | {"aspect": round(film.full["wide"]/film.full["high"], 4)}
+            words.update(fps=film.fps/s["speed"], frames=s["frames"])
             told = dict(words, file=short(s["file"], film.folder)) if "file" in s else words
             yield s, words, film.folder/"pieces"/f"seen-{sha256(json.dumps(told, sort_keys=True).encode()).hexdigest()[:20]}.json"
 

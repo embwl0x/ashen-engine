@@ -828,10 +828,10 @@ def preflight(shot, aspect):
     return out
 
 
-def halt(shot, start, end):
+def halt(shot, start, last):
     """The first moment that cannot be drawn, as when somebody walks off the ground, and why. None when the last frame can be."""
     shot.frame(start)                                 # a bad first frame is a construction error
-    good, bad, why = start, max(start, end-1/60), None
+    good, bad, why = start, last, None
     for _ in range(10):
         t = (good+bad)/2 if why else bad
         try:
@@ -900,15 +900,18 @@ class Moments(Reader):
             raise RuntimeError(f"Stopped looking at {clock(time)}: {str(problem)[:200]}") from problem
 
 
-def look(shot, aspect, start=0., end=None, *, check=False):
+def look(shot, aspect, start=0., end=None, *, check=False, fps=60, frames=None):
     """Look through a shot, or through the part of it that a film shows. Gives `found`, a list as `watch` gives it, when there is something to say,
     and `looked` when it did not look at all of it."""
     if check: return preflight(shot, aspect)
     end, out = shot.data["duration"] if end is None else end, {}
+    if frames is None: frames = max(1, round((end-start)*fps))
+    last = start+(frames-1)/fps
+    if hasattr(shot, "find_cuts"): shot.find_cuts()
     try:
-        return through(shot, aspect, start, end, out, True)
+        return through(shot, aspect, start, end, out, last)
     except RuntimeError as problem:
-        if not (stop := halt(shot, start, end)): return {"looked": str(problem)}
+        if not (stop := halt(shot, start, last)): return {"looked": str(problem)}
         end, at, why = stop                           # a render would end there, so look at what comes before
         out["found"] = [finding("stops", at, f"The shot cannot be drawn from {at:.2f} s on, so a render stops there.",
                                 str(why)[:200].rstrip(".")+".", path=getattr(why, "path", "$.duration"))]
@@ -918,7 +921,7 @@ def look(shot, aspect, start=0., end=None, *, check=False):
         return {**out, "looked": str(problem)}
 
 
-def through(shot, aspect, start, end, out, last=False):
+def through(shot, aspect, start, end, out, last=None):
     """The looks themselves, and with `last` whether the last frame can be drawn."""
     length = end-start
     edges = [start, *[c["at"] for c in shot.data.get("cuts", []) if start < c["at"] < end], end]
@@ -935,7 +938,8 @@ def through(shot, aspect, start, end, out, last=False):
         for _, asks in each(Looks(shot, held), sorted(t for _, t in times)):
             for ask, *what in asks: ask(held, *what)
     moments = Moments(shot, aspect, held)
-    looks = [dict(one, part=i) for (i, _), one in zip(times, each(moments, [*([(max(start, end-1/60), False)] if last else []), *((t,) for _, t in times)])[last:])]
+    test = [(last, False)] if last is not None else []
+    looks = [dict(one, part=i) for (i, _), one in zip(times, each(moments, [*test, *((t,) for _, t in times)])[len(test):])]
     called = {k: name for one in reversed(looks) for k, name in one["called"].items()}
     found = said(shot, parts, looks, moments.see, called, every)
     if found := sorted(found+backward(shot, start, end, called), key=lambda f: f["at"]):
