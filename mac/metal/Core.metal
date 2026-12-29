@@ -4999,12 +4999,17 @@ inline float3 photograph(float3 q, float radial) {
 
 inline Matter strata(PIECES, float3 q, float px, int code, float3 tint, float up, float edge, float3 weather, Step along) {
     int id = code-32, cover = int(ROW(id,6).w);
-    Matter m = coreMatter(pieces,curves,id,q,px,up,edge,weather,-1.f,-1.f,float3(1.f),along);
+    Matter m, snow;
+    // One copy of all there is, gone through again for what lies on it. With two, Apple's compiler stops at the largest daylight shader.
+    for (int k=0;k<(cover>0 ? 2 : 1);++k) {
+        Matter one = coreMatter(pieces,curves,k!=0 ? cover : id,q,px,up,edge,weather,-1.f,-1.f,float3(1.f),along);
+        if (k!=0) snow = one;
+        else m = one;
+    }
     m.color *= tint; m.glow *= tint;
     if (cover>0) {
         float drift = .46f*bed(q*.37f,px*.37f)+.36f*bed(q*3.7f,px*3.7f)+.31f*bed(q*24.f,px*24.f);
         float amount = smoothstep(.39f,.69f,up+drift+.23f*m.depth);
-        Matter snow = coreMatter(pieces,curves,cover,q,px,up,edge,weather,-1.f,-1.f,float3(1.f),along);
         m.color = mix(m.color,snow.color,amount); m.glow = mix(m.glow,snow.glow,amount);
         m.wet = mix(m.wet,snow.wet,amount);
         m.rough = mix(m.rough,snow.rough,amount); m.metal = mix(m.metal,snow.metal,amount);
