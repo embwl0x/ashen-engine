@@ -25,7 +25,7 @@ ROUND, DOWN = 84, 30                              # knots round a gown and from 
 WINDOW = 2*RATE                                   # nearby frames, and how often to keep the solver
 HEAVY, LIGHT = 2.5, .3                           # kilograms a square metre, a coat that is lined and the cloth of a gown
 SOFT, FIRM, CALM = .05, 1e-4, 5.                 # how gently it is drawn to the way it hung in the pictures, how firmly right where it is held, and how soon a swing dies down
-FREE, LOOSE = .22, .9                             # the same for a gown, which swings as far as it likes
+FREE, LOOSE = .22, 1.6                            # the same for a gown, which swings as far as it likes
 DARK, SKY = 2.2, .35                              # how much darker it is down in a fold, and lighter where it looks up
 OVER = .14                                        # how far below its edge, as a share of her height, the hips still hold a gown out
 TUCKED = .12                                      # how far down a gown the skin under it goes with it
@@ -252,7 +252,7 @@ class Drape:
         if "form" in d:
             hip = spanned(d, hip, skeleton.height); middle = middles(skeleton, hip, d["knots"])
             u = skeleton.untwisted(d["knots"]); legs = [b for b, *_ in skeleton.hips]; far = hip[:, legs]*u; hip[:, legs] -= far; hip = np.c_[hip, far]
-        self.worn = dict(d, hip=hip.astype("f4"), shut=shut(d), tall=skeleton.height, **(dict(middle=middle) if "form" in d else {}))      # a stride tugs at the edge that is held half as much as at the leg below it. A gown goes on from the skin above it without a step
+        self.worn = dict(d, **(dict(calm=LOOSE) if "form" in d else {}), hip=hip.astype("f4"), shut=shut(d), tall=skeleton.height, **(dict(middle=middle) if "form" in d else {}))      # a stride tugs at the edge that is held half as much as at the leg below it. A gown goes on from the skin above it without a step
         x = d["knots"].astype(float); n = len(x); self.beside = 1.; link = d["links"][d["give"] < 1e-5]; self.runs = {}; a, b = np.r_[link[:, 0], link[:, 1]], np.r_[link[:, 1], link[:, 0]]; self.pair = a, b; v = x[b]-x[a]; self.wide = v; self.many = n
         self.normal = self.normals(x); G = np.zeros((n, 3, 3)); np.add.at(G, a, v[:, :, None]*v[:, None]); size = np.trace(G, axis1=1, axis2=2)/2; self.size = size; self.beside = np.maximum(np.bincount(a, minlength=n), 1)
         long = np.linalg.norm(v, axis=1); self.gap = float(np.median(long[long > 0])) if long.any() else 1.
