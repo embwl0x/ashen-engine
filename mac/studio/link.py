@@ -292,14 +292,13 @@ class Link:
             if fresh: pending.append((q["published"], side, False, None, None, None))
             if fresh and q["edits"]:
                 if there is None: there = home.values(self.state["scene"])
-                known = there.keys() | self.names(last.get(side, {})).keys()
             for key, fields in q["edits"].items():
                 for word, e in fields.items():
                     if e[0] <= since: continue
                     at = e[2] if len(e) == 3 and type(e[2]) in (int, float) and 0 < e[2] < float("inf") else q["published"]
-                    if fresh and key not in known: at = max(at, q["published"])
+                    if fresh and key not in there: at = max(at, q["published"])
                     pending.append((at, side, True, key, word, e[1]))
-        # Only a new thing must wait for its world. Apply consecutive edits from one side together.
+        # What goes by the other program's own name must wait for its world. Apply consecutive edits from one side together.
         pending.sort(key=lambda e: (e[0], sides[e[1]]["published"], e[1], e[2]))
         for (side, edits), rows in groupby(pending, lambda e: e[1:3]):
             q = sides[side]

@@ -67,6 +67,7 @@ def walkers(lists):
     batches = [{k:(o.ids.tobytes(),o.detail[o.who].tobytes()) for k,o in one.items() if hasattr(o,"batch")} for one in lists]
     changed = {k for one in batches for k,who in one.items() if any(other.get(k)!=who for other in batches)}
     if not changed: return
+    if any(isinstance(k,int) for k in changed): raise ValueError("a crowd is still being built")   # its walkers have no names yet
     # A town adds a suffix for each shop or stream of riders. Keep that and the part of the body.
     rows = []
     for one,names in zip(lists,batches):
