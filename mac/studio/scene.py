@@ -13,7 +13,6 @@ import numpy as np
 
 from ashen_core import Scene, Sun, Material
 from ashen_core.scene import Instance
-from .act import Shown
 from .later import Posed, finish
 from .focus import PARTS, Attention, lacks, part, point, sharp, split
 from .schema import SKIES, CLOUDS, check, CITY, PLANT, Problem, MATERIAL, validate
@@ -846,14 +845,18 @@ class Shot:
 
     def outlook(self,key,p,camera,lenses,pixels):
         """A shared mesh needs the detail of its nearest copy."""
-        from .lens import view
+        from .lens import view, projection, depth
         at,turn = placed(p["objects"][key])
+        fov,aspect = camera.get("fov",45),getattr(self,"picture_aspect",16/9)
+        ahead = np.subtract(camera["target"],camera["eye"])
         if key in self.data.get("layout",{}):
             R,T = ways.frames(self.data,key,p)
-            eyes = np.linalg.solve(R@turn,(camera["eye"]-(R@at+T))[...,None])[...,0]
-            eye = eyes[np.linalg.norm(eyes,axis=1).argmin()]
-        else: eye = np.linalg.solve(turn,np.subtract(camera["eye"],at))
-        return view(lenses,key,eye,camera.get("fov",45),pixels)
+            turns = R@turn
+            delta = R@at+T-camera["eye"]
+            i = (depth(delta,projection(ahead,fov,aspect))/np.linalg.norm(turns,ord=2,axis=(1,2))).argmin()
+            at,turn = R[i]@at+T[i],turns[i]
+        eye = np.linalg.solve(turn,np.subtract(camera["eye"],at))
+        return view(lenses,key,eye,fov,pixels,projection(ahead,fov,aspect,turn))
 
     def sample(self,time,tracks=None):
         """Resolve a question about a frame without dressing the rest of the cast."""
@@ -864,6 +867,7 @@ class Shot:
 
     def stand(self, scene, p, time, wind, only=None, camera=None, query=False):
         """Put everything into a scene as it is posed at a moment, or only one thing."""
+        from .act import Shown
         materials = {k: Surface(**({"roughness":.55} | m if "made" in m else m)) for k, m in p["materials"].items()}
         def transform(name): return placed(p["objects"][name])
         if camera is None: camera = dict(p["camera"])
@@ -901,6 +905,11 @@ class Shot:
         still = getattr(scene,"still",False)
         def past(key): return None if still else (Shown(self),key)
         actors,props = {},{}
+        def dressed(item):
+            opts = item.get("person",{})
+            if "rig" not in opts and p.get("state",{}).get("temperature",20)<9:
+                return {"coat":.92,**opts}
+            return opts
         if self.deeds:
             from .act import acted
             from .lens import hold
@@ -915,7 +924,7 @@ class Shot:
             lens = name in fine
             if "rig" in entry["person"]:
                 lens = hold(lenses,("actor",name),np.subtract(camera["eye"],pos),camera.get("fov",45),scene.pixels)
-            actors[name] = acted(past(name),time,entry["person"],entry.get("seed",0),materials.get(entry.get("material"),Surface("#286776")).color,
+            actors[name] = acted(past(name),time,dressed(entry),entry.get("seed",0),materials.get(entry.get("material"),Surface("#286776")).color,
                                  pos,entry.get("rotation",[0,0,0])[2],props,lens,wind,getattr(scene,"check",None))
         def target(name):
             if name not in p["objects"]: raise Problem("toward",f"No object called {name}")
@@ -949,8 +958,7 @@ class Shot:
             if key in actors:
                 mesh = actors[key]
             elif item["shape"] == "person":
-                opts = item.get("person",{})
-                if p.get("state",{}).get("temperature",20)<9: opts = {"coat":.92,**opts}
+                opts = dressed(item)
                 from .person import built, later
                 pos,turn,scale = item.get("position",[0,0,0]),rotate(*item.get("rotation",())),item.get("scale",1)
                 holds = {}
@@ -1053,7 +1061,7 @@ class Shot:
                 o.joints = {k:o.transform @ v+o.position for k,v in o.mesh.joints.items()}
                 axes = o.mesh.frames if item["shape"]=="measured" else getattr(o.mesh.joints,"frames",{})
                 o.joint_axes = {k:o.transform@v for k,v in axes.items()}
-            if pool and item["shape"]=="person" and key not in actors:
+            if pool and item["shape"]=="person" and "rig" not in item.get("person",{}):
                 dynamics.wet_shoes(o,p,lambda k: ways.frames(self.data,k,p),key)
             if only is not None: return ways.put(o,*ways.frames(self.data,only,p))
             if getattr(o.mesh,"sea",None) is not None:
@@ -1122,7 +1130,7 @@ class Shot:
         if not getattr(scene,"check",None):
             for key,(i,_) in self.cities.items():
                 from .urban import drive
-                drive(scene,scene.objects[i],time,key,p["objects"][key].get("seed",0),camera["eye"],camera.get("fov",45),scene.pixels)
+                drive(scene,scene.objects[i],time,key,p["objects"][key].get("seed",0),camera["eye"],camera.get("fov",45),scene.pixels,camera["target"])
         if self.cars:
             from .traffic import wheel, reserve
             for key,i in self.cars.items():
@@ -1133,7 +1141,7 @@ class Shot:
                     k = max(0, bisect_left(times, time)-1)
                     at = item.get("position", [0, 0, 0])
                     metres = lengths[:k].sum()+np.linalg.norm(np.subtract(at, path[k]))
-                wheel(scene,i,item.get("kind","car"),metres,path,camera["eye"],camera.get("fov",45))
+                wheel(scene,i,item.get("kind","car"),metres,path,camera["eye"],camera.get("fov",45),camera["target"])
             reserve(scene)
 
     def found(self, scene, name):

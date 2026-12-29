@@ -483,7 +483,7 @@ def short(text, most):
 
 def units(key, q):
     if "units" in q: return q["units"]
-    if key in ("duration","seconds","by","release","start","end","at","every","attack") and q.get("type")=="number": return "s"
+    if key in ("duration","seconds","release","start","end","at","every","attack") and q.get("type")=="number": return "s"
     if key in ("heading","azimuth","elevation","roll","rotation","rot","sun","fov","tilt","incline"): return "degrees"
     if key in ("position","pos","target","eye","aim","far","clearance","focus","reflection_z","z","area_position"): return "m"
     if key=="near" and not q: return "m"
@@ -542,7 +542,35 @@ def parameters(name):
             if k!="self" and p.kind not in (p.VAR_POSITIONAL,p.VAR_KEYWORD)}
 
 
-def field(path, q, required, calls, flags):
+@lru_cache(maxsize=1)
+def calls():
+    return {name:parameters(name) for name in methods()}
+
+
+@lru_cache(maxsize=1)
+def switches():
+    from .agent import arguments
+    return {p.dest:p.option_strings for p in arguments([])._actions if p.option_strings}
+
+
+@lru_cache(maxsize=1)
+def shapes():
+    from .agent import GUIDE
+    from .schema import SHAPES
+    fragments = {"scene.tracks":GUIDE["animate"]}
+    rows = {name:recipe(name) for name in SHAPES}
+    for name,q in rows.items():
+        if name=="box":
+            for key,value in q["json"].items():
+                fragments["scene."+key] = {key:value}
+            fragments["object.objects"] = fragments["scene.objects"]
+        for obj in q["json"]["objects"].values():
+            for key,value in obj.items():
+                if key!="material": fragments.setdefault("object."+key,{key:value})
+    return rows,fragments
+
+
+def field(path, q, required):
     from . import sound
     from .agent import ACTIONS
     from .direct import LAMP_POWER_MAX, OWN as special
@@ -553,23 +581,25 @@ def field(path, q, required, calls, flags):
     section = head if not middle else middle[-1]
     method = {"material":"add","object":"add","town":"city"}.get(section,section)
     option = {"position":"pos","rotation":"rot","casts_shadow":"shadow","break":"breaks"}.get(key,key)
-    p = calls.get(method,{}).get(option)
+    p = calls().get(method,{}).get(option)
     default = q.get("default")
     limits = rang(q)
     if len(limits)>95: limits = short(limits,75)+" (describe "+path+")"
     example = {key:sample(q,key,section)}
+    if head in ("scene","object") and not middle: example = shapes()[1].get(path,example)
     names, where = [path], "JSON"
     if head=="object" and not middle and key in USED_BY:
         for shape in USED_BY[key]:
             call = special.get(shape,shape)
-            if option in calls.get(call,{}):
+            if option in calls().get(call,{}):
                 names.append(f"s.{call}.{option}")
         if len(names)>1: where = "JSON/Python"
         limits += " on "+", ".join(USED_BY[key])
-    if head=="scene" and key in calls:
+    if head=="scene" and key in calls():
         names.append("s."+key)
         where = "JSON/Python"
     if head in ACTIONS:
+        flags = switches()
         from .quality import PRESETS
         if head in ("render","preview","board") and not middle:
             default = PRESETS["film"].get(key, default)
@@ -621,11 +651,11 @@ Catalogue = namedtuple("Catalogue","rows exact presets")
 @lru_cache(maxsize=1)
 def library():
     """One entry per declaration. Keep a direct index and word counts for questions."""
-    from .agent import ACTIONS, SECTIONS, inputs, arguments, SOUND_FLAGS, GUIDE
+    from .agent import ACTIONS, SECTIONS, inputs, SOUND_FLAGS
     from .direct import HOOKS, OWN as special
     from .schema import SHAPES, SCENE, TOWN, CITY, record, LAMP_GUIDE
     from . import dynamics
-    out, exact, presets = [], {}, {}
+    out, exact = [], {}
     def add(entry, title, text="", weight=1):
         for name in [entry["name"], *entry["names"]]:
             exact.setdefault(name, entry)
@@ -633,25 +663,15 @@ def library():
         tokens = words(title)
         out.append((entry,tokens,Counter(tokens*3+words(text)),weight))
 
-    calls = {name:parameters(name) for name in methods()}
-    fragments = {"scene.tracks":GUIDE["animate"]}
-    for name in SHAPES:
-        q = recipe(name)
-        if name=="box":
-            for key,value in q["json"].items():
-                fragments["scene."+key] = {key:value}
-            fragments["object.objects"] = fragments["scene.objects"]
-        for obj in q["json"]["objects"].values():
-            for key,value in obj.items():
-                if key!="material": fragments.setdefault("object."+key,{key:value})
-        method_name = special.get(name,name if name in calls else "add")
+    for name,q in shapes()[0].items():
+        method_name = special.get(name,name if name in calls() else "add")
         names = [name, "s."+method_name if method_name!="add" else f"s.add({name!r})"]
         if name in dynamics.SHAPES+dynamics.RIGID:
             names += [f"s.add({k!r})" for k,v in LIKE.items() if v==name]
         add(hit(name,"JSON/Python",names,q["example"],"scale 1","Z up","m",q.get("about","")),name,q.get("about",""),1.2)
     roots = {**SECTIONS,"town":TOWN,"city":record(CITY),"volume":SCENE["properties"]["volumes"]["additionalProperties"]}
     roots.update({k:SCENE["properties"][k] for k in ("water","weather","world","season")})
-    for name, params in calls.items():
+    for name, params in calls().items():
         q = method(name)
         about = q.get("about","")
         both = name in roots or name in special.values() or name in SHAPES or name in EFFECTS or name in ("add","fly","cover","marks","blow","ground","orbit")
@@ -680,7 +700,6 @@ def library():
         add(hit(name,"Python",[name],line,about=about),name,about,.8)
     for name,(about,items,code) in HELPERS.items():
         add(hit(name,"Python",[name],next(line for line in code.splitlines() if line.startswith("from studio.")),about=about),name,about+" "+" ".join(items))
-    flags = {p.dest:p.option_strings for p in arguments([])._actions if p.option_strings}
     for name,(about,_) in ACTIONS.items():
         roots[name] = inputs(name,local=True)
         add(hit(name,"JSON",[name],"./run.sh agent describe "+name,limits=roots[name]["required"],about=about),name,about,1.2)
@@ -688,13 +707,11 @@ def library():
         add(hit("--"+name,"CLI",["--"+name],"./run.sh agent sound 3 "+info["example"],about=info["about"]),name,info["about"])
     shared = {}
     for path,q,required in fields(roots):
-        entry = field(path,q,required,calls,flags)
-        if path in fragments: entry["example"] = fragments[path]
+        entry = field(path,q,required)
         if path.split(".")[0] in ACTIONS:
             identity = (path.partition(".")[2],id(q),required)
             if same := shared.get(identity):
-                exact[path] = same
-                same["names"].append(path)
+                exact[path] = entry
                 continue
             shared[identity] = entry
         depth = path.count(".")
@@ -702,7 +719,7 @@ def library():
         text = path.replace("."," ")+" "+q.get("description","")
         if "enum" in q and len(q["enum"])<12: text += " "+" ".join(map(str,q["enum"]))
         add(entry,title,text,1 if depth==1 else .88/depth**.3)
-    for name,params in calls.items():
+    for name,params in calls().items():
         for key,p in params.items():
             path = f"s.{name}.{key}"
             if path in exact: continue
@@ -712,6 +729,22 @@ def library():
                 value = not default if isinstance(default,bool) else default
                 line = line[:-1]+(", " if line[-2]!="(" else "")+f"{key}={value!r})"
             add(hit(path,"Python",[path],line,default,unit=units(key,{})),key,name,.56)
+    presets = preset_index()
+    for labels,(rows,_) in shelves().items():
+        label = labels.split()[0]
+        for name,row in rows.items():
+            entry = presets[(label+" "+name).lower()][0]
+            add(entry,name,labels+" "+(short(" ".join(row),100) if isinstance(row,dict) else ""),1.5 if label=="verb" else 1)
+        if label not in exact:
+            first = next(iter(rows))
+            one = exact[label+" "+first]
+            add(dict(one,name=label,names=labels.split(),about=f"{len(rows)} presets. Try describe {label} {first}."),label,weight=.9)
+    return Catalogue(out,exact,presets)
+
+
+@lru_cache(maxsize=1)
+def preset_index():
+    presets = {}
     for labels,(rows,form) in shelves().items():
         label = labels.split()[0]
         for name,row in rows.items():
@@ -730,12 +763,7 @@ def library():
                 presets[alias.lower()] = (entry,label,name,row)
             if label not in ("ware","laid","cue","instrument","soundtrack","fabric","wear","feel","who"):
                 presets.setdefault(name.lower(),(entry,label,name,row))
-            add(entry,name,labels+" "+(short(" ".join(row),100) if isinstance(row,dict) else ""),1.5 if label=="verb" else 1)
-        if label not in exact:
-            first = next(iter(rows))
-            one = exact[label+" "+first]
-            add(dict(one,name=label,names=labels.split(),about=f"{len(rows)} presets. Try describe {label} {first}."),label,weight=.9)
-    return Catalogue(out,exact,presets)
+    return presets
 
 
 def deed(name, row):
@@ -745,11 +773,13 @@ def deed(name, row):
         return f'for y in (-.45,.45): s.person((0,y,0),heading=180 if y<0 else 0,do=[dict(like={name!r},meet=[0,0,1.1])])'
     setup, fields = "", ""
     if row.get("rungs"):
-        setup = 's.box(pos=(0,-.4,0),scale=(.5,.1,1),sites=dict(rungs=[[0,0,.3],[0,0,.6],[0,0,.9]]),name="step"); '
-        fields = ',thing="step"'
-    elif "transport" in row or "release" in row or any(b.keys() & {"touch","swing","offer","carry"} for b in beats):
-        setup = 's.add("mug",pos=(.2,-.4,1),name="cup"); '
-        fields = ',thing="cup"'
+        prop = row.get("thing","step")
+        setup = f's.box(pos=(0,-.4,0),scale=(.5,.1,1),sites=dict(rungs=[[0,0,.3],[0,0,.6],[0,0,.9]]),name={prop!r}); '
+        fields = f',thing={prop!r}'
+    elif "thing" in row or "transport" in row or "release" in row or any(b.keys() & {"touch","swing","offer","carry"} for b in beats):
+        prop = row.get("thing","cup")
+        setup = f's.add("mug",pos=(.2,-.4,1),name={prop!r}); '
+        fields = f',thing={prop!r}'
         if any(b.get("offer") for b in beats): fields += ',meet=[0,-.55,1.1]'
     move = f'dict(like={name!r}{fields})' if fields else repr(name)
     return f'{setup}s.person(do=[{move}])'
@@ -935,7 +965,7 @@ def preset(question):
     head,_,tail = text.partition(".")
     if head in books() and tail: text = head+" "+tail
     if text in names(): return
-    index = library().presets
+    index = preset_index()
     for spelling in dict.fromkeys((text,text.replace("_"," "),text.replace(" ","_"))):
         if spelling not in index: continue
         entry,label,key,row = index[spelling]
@@ -951,8 +981,25 @@ def preset(question):
         return result
 
 
+TIES = ("tie","ties","fringe","fringes")
+
+
+def named_cut(name):
+    from .hairwords import CUTS
+    return name in TIES or name in CUTS or name.replace("_"," ") in CUTS
+
+
+def hairstyle(name,explicit):
+    from .hairwords import read
+    notice = {}
+    row = read(name,notice)
+    if explicit or row and not notice: return dict(hair=row,**notice)
+
+
 def ask(question, most=3):
     """The best answers to a question in plain words."""
+    head,_,cut = question.lower().partition(" ")
+    if head=="hair" and cut and not named_cut(cut): return hairstyle(cut,True)
     from .urban import TOWNS, ROOMS
     from .schema import CITY, TOWN, TOLD, SAID
     from .body import PEOPLE, GRIP, GOALS, kit
@@ -966,7 +1013,7 @@ def ask(question, most=3):
             row = read(question[5:],notice=notice)
             name = max((k for k in VERBS if question[5:].replace("_"," ").startswith(k)),key=len,default=None)
             entry = preset("verb "+name) if name else {}
-            return dict(entry,row=row,**({"read_as":notice} if notice else {}))
+            return dict(entry,row=row,example=deed(question[5:],row),**({"read_as":notice} if notice else {}))
         return dict(schema=DEED,sites=SITES,rows=VERBS,pace=PACE,python='s.person(do=["sit on the stool","drink from the cup"])')
     from .body import RIGS, PACES, PADS, UNDER, jointed
     from .schema import RIG, PACE as GAIT, PAD, UNDER as BONED
@@ -1017,13 +1064,12 @@ def ask(question, most=3):
     from . import hair,haircut,hairwords
     HAIR = haircut.HAIR
     if where=="hair" and not key: return dict(use=hair.__doc__,cuts=list(HAIR)+[k for k in hairwords.CUTS if k not in HAIR],more="describe hair tie, describe hair <any words>")
-    if where=="hair" and key in ("tie","ties","fringe","fringes"):
+    if where=="hair" and key in TIES:
         return dict(tie=dict(rows=haircut.KNOTS,at=haircut.PLACES,over=haircut.OVER,take="all top back front left right sides"),fringe=["blunt","curtain","wispy",dict(like="blunt",level=1.5)],
                     about=haircut.ties.__doc__,example=dict(hair=dict(length=30,tie=dict(like="bun",at="high",take="top",lay="braid"),fringe="curtain")))
     patterns = dict(who=WHO,wear=PATTERN,made=CLOTH,hair=HAIR)
     field = "made" if where=="fabric" else where
     name = key.strip() if key and field in patterns else question.lower().strip()
-    from . import sculpture
     from .head import FEEL, MEASURES, kit, phrase
     from .face import WISH,condition
     if where=="wish" and key: return dict(wish=condition(key))
@@ -1031,6 +1077,7 @@ def ask(question, most=3):
     if name=="feel": return dict(use=phrase.__doc__,feel=FEEL,shapes=list(kit()[3]),example={"feel":{"like":"joy","brows":.4}})
     if where=="feel" or name in FEEL: return {"feel":phrase(key if where=="feel" else name)}
     if name in ("who","clothes","garments"):
+        from . import sculpture
         people = ["person"]
         for n in sculpture.names():
             try:
@@ -1042,13 +1089,13 @@ def ask(question, most=3):
     if rows:={k:v[name] for k,v in patterns.items() if name in v}: return rows
     if where=="who" and name.isdigit():
         return {"who":person(int(name),0)}
-    if (where=="who" and name=="person") or name in sculpture.names():
-        if q:=portrait(name): return {"who":q}
     style = {"hair","haircut","hairstyle","ponytail","pigtails","bun","buns","braid","braids","cornrows","dreadlocks",*HAIR}
     if where=="hair" or 1<len(name.split())<9 and style & set(name.split()):
-        notice = {}
-        row = hairwords.read(name.removeprefix("hair "),notice)
-        if where=="hair" or row and not notice: return dict(hair=row,**notice)
+        if result:=hairstyle(name.removeprefix("hair "),where=="hair"): return result
+    if " " not in name:
+        from . import sculpture
+        if (where=="who" and name=="person") or name in sculpture.names():
+            if q:=portrait(name): return {"who":q}
     if dotted: unknown(question.strip())
     return search(question, most)
 
