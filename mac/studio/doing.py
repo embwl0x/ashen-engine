@@ -91,7 +91,7 @@ def seated(up, back):
 
 
 # ---- a person laid out in time ---------------------------------------------------------------------
-@lru_cache(64)
+@lru_cache(256)
 def laid(body, told, seed, until, loop=None):
     """The whole of it, worked out once. `body` is the measures as JSON and `told` the phrases."""
     q = json.loads(body); return weight.Move(weight.Body(q.pop("height"), q.pop("sex", "woman"), **q), json.loads(told), seed, until, loop)
