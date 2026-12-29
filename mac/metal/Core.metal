@@ -2134,7 +2134,7 @@ SHARED_RAY float3 emitterRay(float3 origin, float3 point, CoreWorld sceneAS,
             if (max(visibility.r,max(visibility.g,visibility.b)) < .001f) return float3(0.f);
         }
         // The back of a thin pane can be the very next representable hit.
-        r.min_distance = clear > 0.f ? nextafter(hit.distance,INFINITY) : hit.distance+.00035f*scale;
+        r.min_distance = clear > 0.f ? as_type<float>(as_type<uint>(hit.distance)+1u) : hit.distance+.00035f*scale;
         if (r.min_distance>=r.max_distance) break;
     }
     return visibility;
@@ -2242,7 +2242,7 @@ WHOLE inline CoreMet firstHit(float3 from, float3 dir, CoreWorld sceneAS, const 
             if (clear <= 0.f || studioHash(dir*611.f+from*97.f+float(k)) > clear) break;
             share *= glassPast(o,hit,dir,into);
         }
-        r.min_distance = coreOptics(o.albedo.w).x > 0.f ? nextafter(hit.distance,INFINITY) : hit.distance+.00035f*scale;
+        r.min_distance = coreOptics(o.albedo.w).x > 0.f ? as_type<float>(as_type<uint>(hit.distance)+1u) : hit.distance+.00035f*scale;
         if (r.min_distance >= most) { hit.type = intersection_type::none; break; }
         hit = coreMeet(r,sceneAS);
     }

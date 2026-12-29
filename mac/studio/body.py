@@ -593,12 +593,15 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None,bend_back=0):
     for suffix,s in SIDE:
         collar,arm,elbow,wrist = (j[a+suffix] for a in ("clavicle","upperarm","lowerarm","hand"))
         a,c = np.linalg.norm(elbow-arm),np.linalg.norm(wrist-elbow)
-        swing_arm = s*pace*(22+19*fast-6*tired-5*old)*swing
-        if direct: swing_arm = s*(20+22*fast)*swing+get("_breath")
-        if deed: swing_arm = s*(22+19*fast-6*tired-5*old)*pendulum+.46*follow
-        flex = 11+pace*(8+55*fast-7*s*np.sin(step)) + 6*child
-        upper = rotate(swing_arm-lean+5,s*(-7-7*wide-8*child))@[0,0,-a]
-        lower = rotate(swing_arm-lean+5-flex,s*(-4-5*wide))@[0,0,-c]
+        # Upper arms swing about a line a little behind the body, in a run far behind it. The elbow closes as the arm comes ahead.
+        # From walks and runs of some forty people.
+        back = s*(pendulum if deed else swing if direct else pace*swing)
+        sweep = 17+5*fast-5*tired-4*old
+        swing_arm = back*sweep+(get("_breath") if direct else .46*follow if deed else 0)
+        flex = 13+pace*(14+75*fast)-(11+3*fast)*back+6*child
+        behind = 5+20*fast*pace-lean
+        upper = rotate(swing_arm+behind,s*(-7-7*wide-8*child))@[0,0,-a]
+        lower = rotate(swing_arm+behind-flex,s*(-4-5*wide),-s*14*fast*pace)@[0,0,-c]
         palm = j["middle_01"+suffix]-wrist
         across = j["index_01"+suffix]-j["pinky_01"+suffix]
         hand,edge = lower,[0,-1,0]

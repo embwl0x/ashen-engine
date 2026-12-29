@@ -323,7 +323,7 @@ def movement(key,path,seconds,seat0,seat1,load,gravity,tired,limp,drop,impairmen
     bend[:,1] *= 1-.27*old
     yaw = np.array([p.swing*p.activity for p in steps])
     delayed = lambda v,s: np.interp(u-s/seconds,u,v)
-    return CubicSpline(u,np.column_stack((seated,shift,bend,delayed(yaw,.085+.1*impairment),delayed(yaw,.16+.2*impairment),
+    return CubicSpline(u,np.column_stack((seated,shift,bend,delayed(yaw,.085+.1*impairment),delayed(yaw,.02+.2*impairment),
                                           delayed(bend[:,1],.13)-bend[:,1])),bc_type="clamped")
 
 

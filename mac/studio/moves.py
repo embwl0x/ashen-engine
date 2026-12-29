@@ -189,8 +189,8 @@ class Mover:
         shift = np.array([.022*np.sin(beat+.25)*(1-.6*quick), 0, 0]); hips = spin(-UP*mix(5, 8)*np.cos(beat)*go) @ spin(self.ahead*4*np.sin(beat+.35)*go) @ spin(-self.side*mix(1.5, 8)*go)
         self.spine(turn, spin(UP*mix(11, 17)*np.cos(beat)*go) @ spin(-self.ahead*3.6*np.sin(beat+.35)*go) @ spin(-self.side*mix(1.2, 5)*go)); self.nods(turn, spin(-UP*mix(5, 8)*np.cos(beat)*go) @ spin(self.side*mix(1.5, 9)*go))
         for arm in self.arms:                                            # an arm swings against the leg on its side
-            leg = min(self.walkers, key=lambda l: abs((l.joints[0]-self.limb(arm).joints[0]) @ self.right)); b = np.cos(2*np.pi*(round_(leg.name)-.03)); add(turn, arm, spin(self.side*mix(3-17*b, -4-30*b)*go))
-            if len(self.limb(arm).joints) > 2: add(turn, arm+".1", spin(self.side*mix(9-9*b, 78-8*b)*go))
+            leg = min(self.walkers, key=lambda l: abs((l.joints[0]-self.limb(arm).joints[0]) @ self.right)); b = np.cos(2*np.pi*(round_(leg.name)-.03)); add(turn, arm, spin(self.side*mix(3-17*b, -25-22*b)*go))
+            if len(self.limb(arm).joints) > 2: add(turn, arm+".1", spin(self.side*mix(9-9*b, 98-13*b)*go))
             for q in self.fingers.get(arm, ()): [add(turn, k, v) for k, v in self.curl(q, .5*quick*go).items()]
         return shift*go, hips
 
