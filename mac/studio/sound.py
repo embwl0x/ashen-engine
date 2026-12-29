@@ -91,6 +91,7 @@ def heard(data, drops, seconds, contacts, flights={}, shot=None):
     rng = np.random.default_rng(633)
     out,taken = [],set()
     for t,name,point,cues in sorted(contacts,key=lambda c:c[0]):
+        if t>=seconds: break
         now = min(t,data["duration"])
         camera = frame = None
         if getattr(shot,"joined",False):
@@ -129,16 +130,12 @@ def heard(data, drops, seconds, contacts, flights={}, shot=None):
         half = np.linalg.norm(spots-camera.eye,axis=1)*np.tan(np.radians(camera.fov)/2)
         near = np.clip(1.6/np.maximum(1e-9,half),.1,1)
         for side,level in zip(pan,near):
-            # Simultaneous steps keep their time. Give the second foot a different weight.
-            step = any(c["kind"]=="footstep" for c in cues)
+            # Simultaneous contacts differ in weight, never in time.
             when = round(t,3)
-            late = rng.uniform(.004,.05) if when in taken and not step else 0
-            if step and when in taken: level *= rng.uniform(.88,.98)
+            if when in taken: level *= rng.uniform(.88,.98)
             taken.add(when)
-            at = float(t) if step else round(float(t+late),5)
-            if at<seconds:
-                out += [Made(c,at=at,pan=round(float(side),3),
-                             gain=round(float(c["gain"]*level),4)) for c in cues]
+            out += [Made(c,at=float(t),pan=round(float(side),3),
+                         gain=round(float(c["gain"]*level),4)) for c in cues]
     return out
 
 

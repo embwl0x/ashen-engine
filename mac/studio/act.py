@@ -965,9 +965,13 @@ def keeps(row,beats,held):
     return held
 
 
+GRIP = {"touch","grasp","carry","swing","offer"}
+PART = GRIP | {"thing","site","handles","hand","back","transport","release","sip","tilt","turns",
+               "at","by","seconds","speed","tired","impaired","route","run","approach","sitting","rungs","flight","gravity","bpm","beat"}
+
+
 def moves_prop(row):
-    return row.get("transport") or "release" in row or any(
-        q.keys() & {"touch","grasp","carry","swing","offer"} for q in row.get("beats",[row]))
+    return row.get("transport") or "release" in row or any(q.keys() & GRIP for q in row.get("beats",[row]))
 
 
 class Props(dict):
@@ -1075,15 +1079,13 @@ class Hands:
                 if obj is not props[name]: put(props[name],t,obj.position,obj.transform)
 
 
-def same_part(who,before,now):
-    # A numbered seat can pass to a different person when the cast changes.
-    if isinstance(who,int) and (before[1]!=now[1] or not np.array_equal(before[2],now[2])): return False
-    def lines(player):
-        # Velocity is read at release and may change while the deed stays the same.
-        rows = player[0].get("do")
-        if not isinstance(rows,list): return rows
-        return [{k:v for k,v in q.items() if k!="velocity"} if isinstance(q,dict) else q for q in rows]
-    return lines(before)==lines(now)
+def same_part(who,before,now,props):
+    # Compare the prop actions and their clocks. Position and pose vary during a hold.
+    if isinstance(who,int) and before[1]!=now[1]: return False
+    def action(q): return {k:v for k,v in q.items() if k in PART}
+    def lines(settings):
+        return settings.get("tempo",1),[[action(q) for q in (row,*row.get("beats",()))] for row in deeds(settings,props)]
+    return lines(before[0])==lines(now[0])
 
 
 def together(shot,t,props,players,hands,check=None,only=None,steps=None):
@@ -1100,7 +1102,7 @@ def together(shot,t,props,players,hands,check=None,only=None,steps=None):
             earlier = {}
             for who,target in targets.items():
                 k = later.get(who)
-                if k is None or known[k]!=target or not same_part(who,cast[who],players[who]):
+                if k is None or known[k]!=target or not same_part(who,cast[who],players[who],target[1]):
                     k = who,at
                     known[k] = target
                 earlier[who] = k
@@ -1135,6 +1137,13 @@ def together(shot,t,props,players,hands,check=None,only=None,steps=None):
                              hands=hands,props_only=limit,landings=landings,since=since.get(k,-1))
     if len(actors)>1 or order: hands.cast = hashlib.sha1(json.dumps(stamp,default=str).encode()).digest()
     hands.run(actors,order)
+
+
+def timings(shot,t):
+    """Read each actor's deed book and landings in the same pass."""
+    hands,steps = Hands(),{}
+    together(shot,t,*shot.cast(t),hands,steps=steps)
+    return hands,steps
 
 
 def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,*,source=None,landings=None,company=None):
@@ -1453,7 +1462,7 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
             heading += path.heading
         start = end
 
-    if landings is not None: return
+    if landings is not None: return book
     if props_only is not None: return
     yield float("inf")
     grip,target,d = at(t,gaze=True)

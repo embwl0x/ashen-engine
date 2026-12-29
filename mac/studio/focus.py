@@ -158,11 +158,10 @@ class Attention:
         self.starts = [start-LEAD for start, _ in self.turns]
 
     def follow(self, shot):
-        # A walk or a lift sets the start of the next deed. Read the same times as footsteps.
-        from .act import Hands, together
-        t = shot.data["duration"]
-        together(shot, t, *shot.cast(t), Hands(), steps={})
-        self.plan(shot.data, {k: shot.sites["deeds"][k][1] for k in self.speakers})
+        # A walk or a lift sets the start of the next deed.
+        from .act import timings
+        hands, _ = timings(shot, shot.data["duration"])
+        self.plan(shot.data, hands.made)
         self.speakers = []
 
     def at(self, t):

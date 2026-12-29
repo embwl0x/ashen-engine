@@ -647,7 +647,8 @@ def heard(film):
                     long_ = {"duration": min(12, c["duration"]/s["speed"])} if "duration" in c else {}
                     if "path" in c: long_ = {"duration": c.get("duration", LENGTHS[c["kind"]])/s["speed"], "path": [[k/s["speed"], *how] for k, *how in c["path"]]}
                     long_.update({key: c[key]/s["speed"] for key in ("attack", "release") if key in c})
-                    when = round(at/s["speed"]+s["start"]/film.fps, 5)
+                    when = at/s["speed"]+s["start"]/film.fps
+                    if not exact: when = round(when, 5)
                     if when >= film.seconds:
                         raise Problem(f"shot {s['name']}", f"This {c['kind']} starts at {when:g}. Choose a time before {film.seconds:g}, the end of the film")
                     cues.append(sound.Made({k: v for k, v in c.items() if k not in ("count", "every")}, **long_, at=when, exact=exact))
