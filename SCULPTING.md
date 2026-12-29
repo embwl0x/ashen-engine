@@ -201,9 +201,9 @@ Send the big shapes first. This is a cup.
   "handle": {"add": "limb", "path": [[4,0,9,0.6], [7,0,8.5,0.6], [7,0,4.5,0.6], [4,0,3.5,0.6]], "soft": 0.4}}}'
 ```
 
-Units are centimetres. x runs to the right in the front view, y away from you and z up, so the front of a thing is at negative y.
+Use cm. In front view x points right, y away and z up. On a part `coarse` caps cell size and `finest` limits refinement.
 
-The [traveler](examples/sculptures/traveler/sculpture.json) shows clothes built from strokes, down to lapels, buckle and laces. The [dragon](examples/sculptures/dragon/sculpture.json) shows scales, wings, claws and eyes in one document. `./run.sh agent sculpt dragon` opens it, and your changes are saved as your own copy.
+See the [traveler](examples/sculptures/traveler/sculpture.json) for lapels and laces or the [dragon](examples/sculptures/dragon/sculpture.json) for scales and wings. `./run.sh agent sculpt dragon` saves edits in your copy. Old strokes named `made` become `made_` with extra underscores as needed. See `renamed`.
 
 ### What a stroke does
 
@@ -221,9 +221,9 @@ The [traveler](examples/sculptures/traveler/sculpture.json) shows clothes built 
 | Shape | Fields |
 | --- | --- |
 | `ball`, `block` | `at`, `size` from the middle to the edge as one number or three, `turn` in degrees. `round` softens a block. |
-| `limb` | `path` of `[x, y, z, radius]` points. A fifth number sets strength. Use `"round":false` for straight segments. Arms, tails, horns, cables, handles. |
-| `loft` | `rows` of `[z, half width, front y, back y]` at two or more heights. Add centre X and squareness as fifth and sixth numbers. Torsos, bottles, hulls. |
-| `plate` | `outline` and `thick`. Ears, blades, signs. |
+| `limb` | `path` of `[x, y, z, radius]` points. An optional fifth value sets strength. `"round":false` gives straight segments. `"fade":false` keeps strength at the tips. |
+| `loft` | `rows` of `[z, half width, front y, back y]` at two or more heights. Add centre X and squareness or set `square` for the whole loft. |
+| `plate` | `outline`, `thick` and optional `bend` radius. |
 | `turned` | `outline` of `[out from the middle, z]` places, spun round the upright line through `at`. `round` eases its corners and `smooth` makes one flowing curve. With `thick` the outline is an open line. Vases, wheels, columns, bolts. |
 | `rail` | `outline` of `[across, up]` places drawn along a `path`, with clean corners. `closed` joins the ends, `curve` rounds the way, `up` says which way is up, and `round` and `thick` work as in `turned`. Frames, mouldings, gutters, trims. |
 | `web` | `paths` of two or more lines with a skin stretched between them, `thick`, `sag`. Wings, fins, sails, leaves. |
@@ -232,9 +232,10 @@ The [traveler](examples/sculptures/traveler/sculpture.json) shows clothes built 
 
 | Option | Effect |
 | --- | --- |
-| `soft` | How far the stroke blends into what is there. A larger number gives flesh, 0 gives a hard edge. |
-| `edge` | What the line where a stroke meets the rest looks like, `soft` centimetres wide: `bevel`, `round`, a sunk `seam` or a raised `bead`. For `add`, `cut` and `keep`. |
-| `repeat` | `{"count": 8, "turn": 45}`. Each copy stands to the last as the second to the first, by `step`, `turn` round `about` and `scale`. A step makes a row, a turn a ring, both a spiral stair. `along` spreads them over a path, and `curve` rounds it. |
+| `soft` | Blend distance in cm. Zero gives a hard edge. |
+| `fine`, `per` | Raise `fine` for detail or `per` for more samples on curves and lofts |
+| `edge` | For `add`, `cut` or `keep` give `soft` in cm and choose `melt`, `bevel`, `round`, a sunk `seam` or a raised `bead`. |
+| `repeat` | `{"count": 8, "turn": 45}`. Each copy adds a `step`, a `turn` round `about` and a `scale`. Step for a row, turn for a ring, both for spiral stairs. `along` follows a path, `curve` rounds it. |
 | `mirror` | Repeats it on the other side. With `keep` both sides stay. |
 | `on` | `front`, `back`, `left`, `right`, `top` or `bottom`. For a ball, limb or plate, points become `[across, up]` read off that view and land on the surface. |
 | `width`, `strength` | How far it fades and how strongly it acts |
@@ -242,7 +243,7 @@ The [traveler](examples/sculptures/traveler/sculpture.json) shows clothes built 
 
 In the [cup](#start-with-anything-else), add `"color":"#f1ba54"` inside `handle` to colour that stroke alone. To change just that color send `--set '{"cup":{"handle":{"color":"#f1ba54"}}}'`.
 
-Move several strokes together with `{"strokes": [...], "at": [...], "turn": [...], "scale": 1, "mirror": true}`. A group takes `repeat` too.
+Move several strokes together with `{"strokes": [...], "at": [...], "turn": [...], "scale": 1, "mirror": true}`. Use `repeat` for copies or `alone` to mesh the group separately.
 
 Hard things need few strokes. This wheel is five, with eight windows, six bolts and every edge eased:
 
@@ -369,7 +370,7 @@ In Python call `s.light(wind=(4, 1))` before `s.sculpt`. A bun stays put and onl
 
 ## Open it somewhere else
 
-`./run.sh agent export dragon` saves it as a `.glb` file with its bones and a clip for each exported move. For `turn` or `skate` export a scene. Add `--format usdz` for an iPhone. [What comes along](MODELS.md#open-it-somewhere-else)
+`./run.sh agent export dragon` saves a `.glb` with bones and [clips](MODELS.md#open-it-somewhere-else). Export a scene for moves missing from `clips`, such as `turn` or `skate`. Add `--format usdz` for iPhone.
 
 ## Limits
 

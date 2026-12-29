@@ -10,7 +10,7 @@ Use a local `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl`, `.ply` or USD file. For who
 ./run.sh agent bring robot.glb
 ```
 
-Replace `robot.glb` with the file path. Check `missing` first. If pictures are missing, use [change](#pictures) to locate them. At this step `next` accepts the model without them.
+Use your file path. For `missing` pictures, [locate them](#pictures) or run `next` (`--set '{"without_pictures":true}'`) to continue without them.
 
 Open `look` for four views and a moment from each of the first eight clips. Check `size_m` and orientation. When `ready` is true, `next` renders the sample scene. For a custom shot use `use.json` or `use.python` with the saved `model` name, then [board and verify](STUDIO.md#from-a-sentence-to-a-movie).
 
@@ -115,7 +115,7 @@ The limit of 750,000 triangles for JSON scenes does not count models.
 | A model | The meshes, pictures, bones, clips and face shapes it came with. A material made to ignore light still does, and holes and picture edges stay as they were set. |
 | A scene | Moving people, crowds, cars, water, plants and towns, with materials, sun, lamps, sky, cameras, zooms and cuts. [Groups](STUDIO.md#copies-and-groups) stay groups, and copies share one shape. [Bring it home](CONNECT.md#there-and-back) after you changed it elsewhere. |
 
-- Walk and run stay on the spot, as game engines expect. `metres_per_second` says how fast to move the figure so that its feet do not slide. In a scene it covers the ground itself.
+- Walk and run stay in place. Move at `metres_per_second` to keep feet from sliding. In a scene the figure moves itself.
 - Export aims for 100,000 triangles per sculpture or figure, with as many again for a sculpture’s hair. The fine shape stays in a picture. Choose 500 to 20,000,000 with `--triangles 30000`, or take every triangle and strand with `--full`.
 - Skin closed in under clothes is left out, so it can’t come through them when the person moves. To take the clothes off or change them in another program, use `--full`, which keeps it.
 - If two things share a name, say which with `--kind sculpture`, `figure`, `model` or `scene`.
@@ -127,7 +127,7 @@ The limit of 750,000 triangles for JSON scenes does not count models.
 - Sparks, smoke, dust and spray.
 - In a JSON scene a place keeps its opening pose and a movie screen its first picture. A figure keeps the light in its pictures and one shape from every side.
 - A `.usdz` has no face shapes and plays at most one clip. Glass is only see-through there. Color, glow, roughness and metal keep their starting values where a picture sets them.
-- `turn` and `skate` as separate figure or sculpture clips. Export a scene for the motion.
+- For figures and sculptures, export a scene for `turn`, `skate`, `small_wave`, `beckon`, `clap`, `shrug`, `talk`, `sit`, `rise` and named dances beyond `dance`.
 - `.fbx`, `.blend` and `.abc` are written with Blender when it is on this computer. For any other kind see [Connect](CONNECT.md).
 
 ## What it reads

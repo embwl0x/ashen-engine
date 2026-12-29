@@ -70,7 +70,7 @@ The first takes a JSON scene, makes a folder, `takes/links/NAME`, and says how t
 | Any other | It takes part by reading and writing small files in that folder. [link.py](mac/studio/link.py) begins with all there is to know. A program that can only save whole files can write `world-1.glb`, `world-2.glb` and so on in its own subfolder. USD works too. |
 
 - Move the orb in `start` with `./run.sh agent link start --set '{"objects":{"orb":{"position":[1,0,1.35]}}}'`. All sides update at once.
-- `--wait 60` waits up to a minute for a change from another side. Stop the `--live` command to end the link.
+- `--wait 60` waits up to a minute for changes. Create `takes/links/NAME/stop` to end `--live`.
 - Any number of programs can share one link. When two change the same place of the same thing, the last one counts. What one takes away stays away.
 - If Ashen cannot take a change, check `wrong` in `changed`. Correct the edit and send it again.
 - A thing of Ashen’s that you hang under something else there moves with it. In Ashen it stays in its own group.

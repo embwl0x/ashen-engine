@@ -17,6 +17,7 @@ tree = ast.parse((root/"mac/studio/agent.py").read_text())
 scenes = next(ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign)
               and any(isinstance(t, ast.Name) and t.id == "BUILTINS" for t in node.targets))
 heading, body = source.read_text().split("\n", 1)
+body = body.replace("](" + "../"*len(source.parent.parts), "](")
 (root/"README.md").write_text(f"{heading} · {name} · {len(scenes)} built-in scenes\n{body}")
 END
 sum=(shasum -a 256); ! command -v sha256sum >/dev/null || sum=(sha256sum)

@@ -54,7 +54,7 @@ Set `room` to `studio` for close reflections or `hall` for a longer stereo decay
 
 Speech uses the default installed macOS voice through `say`. Set `voice` on each line to use different speakers. `say -v '?'` lists what is installed. On Linux it uses [eSpeak NG](https://github.com/espeak-ng/espeak-ng) when `espeak-ng` is installed (`sudo apt install espeak-ng`). There a `voice` is a language such as `en-gb`, its name such as `English (Great Britain)`, or a variant such as `Alicia`, as `espeak-ng --voices` and `espeak-ng --voices=variant` list them. Check `sound.dialogue` in capabilities. A dry run checks the inputs without speaking. The actual sound depends on the installed system voice. The text is saved in the receipt. For a performed voice, bring a local recording with `--clip`.
 
-- Give up to 32 phrases, each with `at`, `duration` (0.12–30 seconds) and `text` (1–320 printable characters without square brackets). The phrase must fit inside the output. Leave gaps for pauses. Stay near a normal speaking rate. If timing is too far from the synthesized length, the error suggests a duration.
+- Give up to 32 phrases with `at`, `duration` (0.12–30 seconds) and `text` (1–320 printable characters without square brackets). Start before the end. Up to 1/24 second of overrun is trimmed. Longer overruns fail. Leave gaps for pauses. At extreme speeds the error suggests a duration.
 - Set each phrase's `gain` from 0 to 2. During speech, `duck` lowers the generated music in advance of the line and restores it gradually. The default 0.72 leaves 28% of the music level. Zero leaves it unchanged. This control does not change footstep levels or apply to imported clips.
 - For visible dialogue, match [phrase windows](examples/dialogue.mix.json) to the [mouth poses](examples/dialogue.json). Speech and facial animation share the shot clock. The agent authors the mouth timing, so check the rendered line for lip alignment.
 - With speech or room processing, inspect `generated_peak` in the completed sound receipt. This is the largest absolute generated sample before adding existing audio and local clips, with 1 equal to full scale.
@@ -166,7 +166,7 @@ LANDS = Timeline(60, {"stone": {"frame": 72, "gain": 1.5}, "coin": {"frame": 90,
 SOUNDTRACK = {"cues": LANDS.cues()}
 ```
 
-Let the motion end at `LANDS.time("stone")` in seconds. An entry takes the fields of a cue without `at`, and is an `impact` unless you name another `kind`. Drafts at another frame rate keep the same seconds. `agent watch` says when such a sound drowns in the music.
+Let the motion end at `LANDS.time("stone")` in seconds. An entry takes the fields of a cue without `at`, and is an `impact` unless you name another `kind`. Drafts at another frame rate keep the same seconds. `agent watch` can flag a [drowned cue](FILMS.md#what-it-notices).
 
 ### Move a sound past the camera
 
