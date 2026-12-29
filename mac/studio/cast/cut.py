@@ -835,7 +835,8 @@ def tailor(w,b,j,head,names,combed=True):
                 onto(p,np.arange(len(p)-6,len(p)),np.arange(columns),.14,dye,.05)
                 for k in range(q.get("pockets",0)//2):
                     seat = np.flatnonzero(abs(p[:,0,2]-(band-13*scale-k*15*scale))<6.5*scale)
-                    onto(p,seat,np.arange(round(.68*columns),round(.68*columns+13*scale/PITCH)),.12,dye,.05)
+                    broad = round(13*scale/PITCH)      # on narrow trousers it moves in from the seam at the back
+                    onto(p,seat,np.arange(broad)+max(0,min(round(.68*columns),columns-broad)),.12,dye,.05)
                 panels[-1] = (*panels[-1][:-1],size)
     def cover(q):
         nonlocal bind
