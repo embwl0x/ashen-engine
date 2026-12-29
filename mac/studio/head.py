@@ -312,6 +312,10 @@ def cut(j,inside):
     b,_,t,_ = kit()
     if j:
         t = detail("near" if j<2 else "faces").astype("i4")
+        if j==1:  # The reduced mesh still needs the true poles for the iris axes.
+            for pole in (21451,23021):
+                eye = t[(t>=pole)&(t<pole+770)]
+                t[t==eye[np.argmin(np.linalg.norm(b[eye]-b[pole],axis=1))]] = pole
         if not inside: t = t[((t<14062)|(t>=21451)).all(1)]
         take,t = np.unique(t,return_inverse=True)
         return take,t.reshape(-1,3)
