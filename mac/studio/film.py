@@ -645,7 +645,7 @@ def heard(film):
                 if 0 <= at < s["seconds"]:
                     when = at/s["speed"]+s["start"]/film.fps
                     if not exact: when = round(when, 5)
-                    elif when >= end: continue
+                    elif round(when*sound.RATE) >= round(end*sound.RATE): continue      # the first sample of the next shot is no longer its own
                     if when >= film.seconds:
                         raise Problem(f"shot {s['name']}", f"This {c['kind']} starts at {when:g}. Choose a time before {film.seconds:g}, the end of the film")
                     # A shot's cues were checked with the shot. As `Made` they do not count towards what one list may hold.

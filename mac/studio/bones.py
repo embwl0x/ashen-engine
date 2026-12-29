@@ -446,7 +446,9 @@ def split(bind, much, bones, first):
     """A binding in which part of what some bones hold goes to bones of its own, from `first` on."""
     out = bind.copy(); W, B = out["weight"].astype(int), out["bone"].astype(int)
     for j, b in enumerate(bones):
-        i, k = np.nonzero((B == b) & (W > 0)); part = np.round(W[i, k]*much[i, j]).astype(int); rest = W[i].copy(); rest[np.arange(len(i)), k] = 1 << 20; least = rest.argmin(1); small = W[i, least]; ok = part > small      # a fifth hold has no room, so the smallest goes to the thigh
+        i, k = np.nonzero((B == b) & (W > 0)); part = np.round(W[i, k]*much[i, j]).astype(int); has = (B[i] == first+j) & (W[i] > 0); there = has.any(1)      # where that bone already holds a point, it holds it more
+        W[i[there], k[there]] -= part[there]; W[i[there], has[there].argmax(1)] += part[there]; i, k, part = i[~there], k[~there], part[~there]
+        rest = W[i].copy(); rest[np.arange(len(i)), k] = 1 << 20; least = rest.argmin(1); small = W[i, least]; ok = part > small      # a fifth hold has no room, so the smallest goes to the thigh
         i, k, part, least, small = i[ok], k[ok], part[ok], least[ok], small[ok]; W[i, k] += small-part; W[i, least], B[i, least] = part, first+j
     out["weight"], out["bone"] = W, B; return out
 
