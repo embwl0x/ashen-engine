@@ -144,12 +144,13 @@ class Temples:
     def __init__(self, skin):
         self.ears = Rest(skin[abs(skin[:, 0]) > 4][:, [1, 2, 0]], .15, 1.35)
 
-    def temples(self, x, y, z):
-        return ramp(4, 5.5, abs(x))*ramp(6, 4.5, abs(y))*ramp(5.5, 4, z)*ramp(-9, -6, z)
+    def temples(self, x, y, z, extra=0.):
+        return ramp(4, 5.5, abs(x))*ramp(6, 4.5, abs(y)-extra)*ramp(5.5, 4, z)*ramp(-9, -6, z)
 
-    def over_ears(self, q, o, solid=False):
+    def over_ears(self, q, o, solid=False, loose=None):
         x, y, z = np.moveaxis(q-o, -1, 0)
-        temple = self.temples(x, y, z)
+        # Include the cheek and the wave behind the ear for loose hair.
+        temple = self.temples(x, y, z, 0. if loose is None else loose[:, None])
         ear = temple > 0
         if ear.any():
             a = x[ear]
@@ -201,8 +202,8 @@ class Drape(Temples):
             depth = np.where(abs(depth-centre[own]) < 2, centre[own], depth)
         return np.where(depth > 0, 1, -1)
 
-    def lay(self, q, o, side, solid=False):
-        x, y, z = self.over_ears(q, o, solid)
+    def lay(self, q, o, side, solid=False, loose=None):
+        x, y, z = self.over_ears(q, o, solid, loose)
         low = z < 1
         if low.any():
             x, y, z, side = x[low], y[low], z[low], np.broadcast_to(side, low.shape)[low]
@@ -216,6 +217,10 @@ class Drape(Temples):
                 x[neck] += np.sign(a)*out*ramp(3, 1, out)*ramp(self.shoulder+.5, self.shoulder+6, c)
                 q[..., 0][low] = x+o[0]
                 part[neck] -= ramp(3, 1.5, out)*ramp(self.shoulder-2, self.shoulder+11, c)
+                if loose is not None:
+                    # A lock ending above the shoulder need not part over it.
+                    short = loose*ramp(self.shoulder+1, self.shoulder+4, q[:, -1, 2]-o[2])
+                    part[neck] *= 1-np.broadcast_to(short[:, None], low.shape)[low][neck]*ramp(3, 1.5, out)
             floor = self.coat(x, z, side)+(.65 if solid else .3)
             # Keep the order through the thickness of the sheet, including on contact.
             loft = .25 if solid else .14*np.maximum(0, side*(y-1.5))
@@ -281,7 +286,7 @@ class Ground:
         return np.concatenate((head, np.stack((self.rest, more), -1).astype("f4").ravel()))
 
 
-def fall(head, r, n, comb, length, K, *, volume=1., lift=None, coil=0., stiff=2.2, hold=9., face=0., body=None, rng):
+def fall(head, r, n, comb, length, K, *, volume=1., lift=None, coil=0., stiff=2.2, hold=9., face=0., body=None, hanging=None, rng):
     """Hairs laid down from their roots: combed one way, drawn by their weight, resting on the head and on what grows there.
     `lift` is how steeply it leaves the skin, `coil` stands by itself. `face` keeps hair out of the face. `body` pushes points out of what is below the head."""
     ds, keep = (length/(K-1))[:, None], None
@@ -295,22 +300,42 @@ def fall(head, r, n, comb, length, K, *, volume=1., lift=None, coil=0., stiff=2.
     rise = .35+.5*volume if lift is None else lift
     t = norm(comb(r, n)+n*rise*(1-.2*coil)*(1-.82*side(r, n))[:, None])
     t = norm(t*(1-coil)+n*coil+rng.normal(0, .12+.1*coil, r.shape))
+    across = 0.
+    if hanging is not None:
+        # Only the ear and cheek carry the hanging sheet. The crown above
+        # and shoulders below must not widen its support.
+        skin = head.p-head.o
+        rim = Rest(skin[skin[:, 2] < 2][:, [1, 2, 0]], .15, 1.35, (12, 7, 15), falls=4.)
+        x, y, z = (r-head.o).T
+        drop = hanging*ramp(4, 6, abs(x))*ramp(-8, -6, y)*ramp(5, 1, y)*ramp(8, 5, z)
+        t = norm(t+([0, 0, -1]-t)*drop[:, None])
     out = [p.copy()]
     for _ in range(K-1):
         q = p+t*ds
         d, m = head.feel(q)
+        close = side(q, m)
+        if hanging is not None:
+            # The weight below the ear draws a lock down over the rim. It
+            # cannot follow the skin back in or turn round either edge.
+            x, y, z = (q-head.o).T
+            across = hanging*ramp(4, 6, abs(x))*ramp(8, 5, abs(y))*ramp(5, 1, z)
+            d += across*(abs(x)-rim(y, np.maximum(z, -7), x)-d)
+            m = norm(m*(1-across[:, None])+xyz(np.sign(x)*across, 0, 0))
+            close *= 1-hanging
         s += ds[:, 0]
         top = .06+.052*volume*np.minimum(lain, 17)               # what already lies here
         on = ramp(3, .2, d-top)
-        lain += ds[:, 0]*on
+        lain += ds[:, 0]*on*(1-across)
         want = comb(q, m)*(on*np.exp(-s/hold))[:, None]*1.6
-        want -= m*(side(q, m)*ramp(0, 1.6, d-top)*on*2.8)[:, None]
+        want -= m*(close*ramp(0, 1.6, d-top)*on*2.8)[:, None]
         want[:, 2] -= (.35+ramp(0, 7, s))*(1-.93*coil)
         if face:
             x, y, z = (q-head.o).T
             aside = face*ramp(-1.5, -5, y)*ramp(7.5, 5, z)*ramp(8.2, 5.5, np.abs(x))*ramp(-16, -9, z)
+            if hanging is not None: aside *= 1-hanging*ramp(4, 6, abs(x))
             want += xyz(np.sign(x)*aside*2.2, aside*.8, 0)
         t = norm(t*keep+norm(want+1e-6)*(1-keep))
+        if hanging is not None: t = norm(t+([0, 0, -1]-t)*across[:, None])
         low = np.maximum(top-d, 0)[:, None]
         t = norm(t-m*np.minimum((t*m).sum(1, keepdims=True), 0)*np.minimum(low*4, 1))
         p = q+m*low
@@ -424,7 +449,7 @@ def inside(line, wide, rho, phi, *, lay="loose", many=3, pitch=9., turn=0., flat
     return pick(rows)+(p*size*np.cos(spin))[..., None]*pick(side)+(q*size*np.sin(spin))[..., None]*pick(up)
 
 
-def locks(path, r, side, levels, seed=0, u=None, long=None):
+def locks(path, r, side, levels, seed=0, u=None, long=None, blunt=0.):
     """Neighbours gather: first in fine strands, then in locks, more towards their ends. Every level is (how many there are, how
     much they pull from 0 to 1, how far they wander in cm, how much they let go at the end). Hairs shorter than a few cm, going
     by `long`, join in less. Gives the paths and the lock of each hair, a number below how many the last level has."""
@@ -443,6 +468,7 @@ def locks(path, r, side, levels, seed=0, u=None, long=None):
         tight = (near*(pull*rng.uniform(.55, 1.25, many)).clip(0, .96)[own])[:, None]*ramp(free_, .85+.2*free_, u)*(1-free*ramp(.6, 1, u))
         ph, f, far = rng.uniform(0, TAU, (many, 1, 3)), rng.uniform(.5, 1.4, (many, 1, 3)), rng.uniform(.3, 1, (many, 1, 1))
         wander = roam*far*(np.sin(TAU*f*u[:, None]+ph)-np.sin(ph))*u[:, None]**2 if roam else 0*mid
+        if blunt: wander[..., 2] *= 1-blunt
         def gather(s): return path[s]+(mid[own[s]]-path[s])*tight[s][..., None]+wander[own[s]]*near[s, None, None]
         path = np.concatenate(together(gather, batches(N, 8000)))
     return path, own
@@ -618,9 +644,25 @@ def blend(guide, gr, gs, r, side, size):
     w /= w.sum(1, keepdims=True)
     guide = guide.astype("f4")
     def some(s):
-        P = sum(along(guide[k[s, j]], size[s])*w[s, j, None, None] for j in range(k.shape[1])).astype("f4")
+        def part(j):
+            p = guide[k[s, j]]
+            return p if size is None else along(p, size[s])
+        P = sum(part(j)*w[s, j, None, None] for j in range(k.shape[1])).astype("f4")
         return P+(r[s]-P[:, 0])[:, None]
     return k, w, np.concatenate(together(some, batches(len(r), 6000)))
+
+
+def trimmed(cut, long, q):
+    """How much length each root keeps."""
+    x, y, z = q.T
+    if cut.layers: long = long*(1-cut.layers*ramp(-6, 9, z-.5*y))
+    if cut.nape: long = np.where((y > 2) & (z < 2), np.minimum(long, cut.nape*(1+.5*np.sin(3*x))), long)
+    if cut.shaved:
+        if cut.strip: up = (cut.strip/2-np.abs(x))*2.5
+        else: up = z-4.2-1.2*ramp(3, 8, y)+.8*ramp(-3, -7, y)
+        less = cut.shaved*(ramp(3.2, -4.5, up) if cut.fade else ramp(.25, -.25, up))*(1 if not cut.one else np.sign(x) == cut.one)
+        long = long*(1-less)+less*np.minimum(long, .1+.7*cut.fade*ramp(-7, 1, up))
+    return long
 
 
 def lying(head, r, n, cut, young, seed, u, share, guides, body):
@@ -630,43 +672,65 @@ def lying(head, r, n, cut, young, seed, u, share, guides, body):
     side = np.sign(beside(q, cut)+chance(seed, "part").normal(0, .16, len(r)))*ramp(7, 2, q[:, 1]) if cut.down < 1 else np.zeros(len(r))
     G, left = min(len(r), guides), shrunk(cut)
     reach = cut.length*left*(1.2+.4*cut.blunt)
+    # Weight hanging below the ear, allowing for the way down from the root.
+    length = trimmed(cut, cut.length*left, q)
+    spare = length-np.maximum(0, q[:, 2])
+    if cut.blunt:
+        level = cut.level if np.isscalar(cut.level) else cut.level(q)
+        spare += cut.blunt*(-level-spare)
+    weight = ramp(9, 15, length)*ramp(2, 8, spare)*(1-cut.coil)
+    hangs = weight.any()
     guide = fall(head, r[:G], n[:G], combed(head, cut), np.full(G, reach), 40, volume=cut.volume*(1-.6*cut.wet)*(1-.5*bool(cut.down)),
+                 hanging=weight[:G] if hangs else None,
                  lift=.35+.5*cut.volume+cut.lift if cut.lift else None, coil=cut.coil, face=cut.face, stiff=2.2+2.5*cut.lift if not cut.down else 1.4, body=body, rng=chance(seed, "fall"))
-    x, y, z = (guide[:, 0]-head.o).T
+    # Cut a hanging sheet where each hair crosses the line. Neighbouring
+    # guides can have travelled quite different distances to get there.
+    sheet = cut.blunt if hangs else 0.
+    if sheet: guide = blend(guide, r[:G], side[:G], r, side, None)[2]
     # Length from the root, or down to one level, or up to one round outline.
-    long = np.full(G, cut.length*left)
+    long = np.full(len(guide), cut.length*left)
     if cut.blunt:
         level = cut.level if np.isscalar(cut.level) else cut.level(guide-head.o)
-        under = guide[..., 2]-head.o[2] < level
-        first = np.where(under.any(1), under.argmax(1), 39)/39*reach
-        long = long*(1-cut.blunt)+first*cut.blunt
+        height = guide[..., 2]-head.o[2]-level
+        under = height < 0
+        first = np.where(under.any(1), under.argmax(1), 39)
+        blunt = cut.blunt
+        if sheet:
+            row = np.flatnonzero(under.any(1) & (first > 0))
+            k = first[row]
+            first = first.astype(float)
+            first[row] += height[row, k]/(height[row, k-1]-height[row, k])
+            blunt = ramp(0, 1, blunt)
+        long = long*(1-blunt)+first/39*reach*blunt
     if cut.round:
         far = np.linalg.norm((guide-head.mid)/[1, 1, .97], axis=2)
         out = far > np.quantile(far[:, -1], .55)
         long = long+(np.where(out.any(1), out.argmax(1), 39)/39*reach-long)*cut.round
-    if cut.layers: long = long*(1-cut.layers*ramp(-6, 9, z-.5*y))
-    if cut.nape: long = np.where((y > 2) & (z < 2), np.minimum(long, cut.nape*(1+.5*np.sin(3*x))), long)
-    if cut.shaved:
-        if cut.strip: up = (cut.strip/2-np.abs(x))*2.5
-        else: up = z-4.2-1.2*ramp(3, 8, y)+.8*ramp(-3, -7, y)
-        less = cut.shaved*(ramp(3.2, -4.5, up) if cut.fade else ramp(.25, -.25, up))*(1 if not cut.one else np.sign(x) == cut.one)
-        long = long*(1-less)+less*np.minimum(long, .1+.7*cut.fade*ramp(-7, 1, up))
+    long = trimmed(cut, long, guide[:, 0]-head.o)
     rng = chance(seed, "length")
-    k, w, _ = blend(guide[:, :2], r[:G], side[:G], r, side, np.zeros((len(r), 2)))
-    if cut.shaved and not cut.fade: size = long[k[:, 0]]         # a line is a line
-    else: size = (long[k]*w).sum(1)
+    if sheet: size = long
+    else:
+        k, w, _ = blend(guide[:, :2], r[:G], side[:G], r, side, np.zeros((len(r), 2)))
+        if cut.shaved and not cut.fade: size = long[k[:, 0]]     # a line is a line
+        else: size = (long[k]*w).sum(1)
     b, c, e = cut.blunt, cut.clump, cut.coil
     few = rng.random((len(r), 2))
-    size = size*(1-(.03+.16*(1-cut.blunt)*(1-.7*cut.round))*few[:, 0])
+    size = size*(1-(.03*(1-sheet)+.16*(1-b)*(1-.7*cut.round))*few[:, 0])
     # Locks of every size end each at a place of its own.
     for many in (40, 300): size = size*(1+.09*(1-b)*(1-.7*cut.round)*chance(seed, f"ends {many}").uniform(-1, 1, many)[cKDTree(q[:many]).query(q, workers=hands())[1]])
     size = np.where(young, np.minimum(size, .35+2.4*few[:, 1]**2), size)
-    P = blend(guide, r[:G], side[:G], r, side, size[:, None]*u[None]/reach)[2]
+    at = size[:, None]*u[None]/reach
+    if hangs:
+        # Keep a sample on the turn from a low root over the rim.
+        x, y, z = q.T
+        near = ramp(4, 6, abs(x))*ramp(5, 3, abs(y))*ramp(4, 1, z)
+        at *= 1-.85*(near*weight)[:, None]*(1-u)**5
+    P = along(guide, at) if sheet else blend(guide, r[:G], side[:G], r, side, at)[2]
     g = (1-e)*ramp(.9, 1.5, cut.wave*TAU/cut.pitch)              # a wave that turns full circle is a ringlet: fewer locks, each held together
-    P, own = locks(P, r, side, [(38*share+2, .5*(1-.3*b)*(1-e)*(1-g), .8*cut.loose*(1-.4*b)*(1-e)*min(1, cut.length/30), .3), (4200*share, .3+.4*c+.3*cut.wet, 0, .5*e), ((360+500*e-200*g)*share+2, (.2+.75*c)*(1-.45*b)*(1-.35*e)*(1-g)+1.3*g, .42*cut.loose*(1-.7*b)*(1-e)*min(1, cut.length/9), .85*e)], seed, u, size)
+    P, own = locks(P, r, side, [(38*share+2, .5*(1-.3*b)*(1-e)*(1-g), .8*cut.loose*(1-.4*b)*(1-e)*min(1, cut.length/30), .3), (4200*share, .3+.4*c+.3*cut.wet, 0, .5*e), ((360+500*e-200*g)*share+2, (.2+.75*c)*(1-.45*b)*(1-.35*e)*(1-g)+1.3*g, .42*cut.loose*(1-.7*b)*(1-e)*min(1, cut.length/9), .85*e)], seed, u, size, sheet)
     if cut.coil > .3: own = cKDTree(r[:int(1900*share)+2]).query(r, workers=hands())[1]
     bank = body.part(P, head.o, own) if isinstance(body, Drape) else 0
-    return curled(P, r, own, size, cut, seed, u, g), own, bank
+    return curled(P, r, own, size, cut, seed, u, g), own, bank, weight
 
 
 def grow(head, r, n, edge, cut, ropes=(), fringe=None, *, seed=3, K=None, guides=2400, body=None):
@@ -678,10 +742,10 @@ def grow(head, r, n, edge, cut, ropes=(), fringe=None, *, seed=3, K=None, guides
     chances = dice.random((N, 3))
     young = chances[:, 0] < .2*ramp(1.5, -.3, edge)+.015*cut.loose          # towards the line hair is younger, shorter and finer
     path, own, taken, tied = np.empty((N, K, 3), "f4"), np.zeros(N, int), np.zeros(N, bool), np.zeros(N, bool)
-    bank = np.empty(N, "i1")
+    bank, weight = np.empty(N, "i1"), np.zeros(N)
     if fringe:
         some = np.flatnonzero(fringe[1])
-        if len(some): path[some], own[some], bank[some] = lying(head, r[some], n[some], fringe[0], young[some], seed+1, u, len(some)/N, guides//2, body)
+        if len(some): path[some], own[some], bank[some], weight[some] = lying(head, r[some], n[some], fringe[0], young[some], seed+1, u, len(some)/N, guides//2, body)
         taken[some] = True
     for i, one in enumerate(ropes):
         some = np.flatnonzero(one.take & ~taken)
@@ -691,7 +755,7 @@ def grow(head, r, n, edge, cut, ropes=(), fringe=None, *, seed=3, K=None, guides
         taken[some] = tied[some] = True
     some = np.flatnonzero(~taken)
     if len(some) < .1*N: cut = replace(cut, clump=.95)           # what has slipped out of a tie hangs in a few locks
-    if len(some): path[some], own[some], bank[some] = lying(head, r[some], n[some], cut, young[some], seed, u, len(some)/N, guides, body)
+    if len(some): path[some], own[some], bank[some], weight[some] = lying(head, r[some], n[some], cut, young[some], seed, u, len(some)/N, guides, body)
     # What strays: a little everywhere, and a few hairs altogether.
     each = chance(seed, "stray")
     fly = chances[:, 1] < .03*cut.loose
@@ -705,7 +769,7 @@ def grow(head, r, n, edge, cut, ropes=(), fringe=None, *, seed=3, K=None, guides
         far = run(path[s])
         loose += (np.cross(n[s], norm(path[s, 1]-path[s, 0]))*aim[s, None])[:, None]*(far*np.exp(-far/2.2))[..., None]
         if isinstance(body, Drape):
-            path[s, 1:] = body.lay(path[s, 1:]+loose[:, 1:], head.o, bank[s, None])
+            path[s, 1:] = body.lay(path[s, 1:]+loose[:, 1:], head.o, bank[s, None], loose=weight[s] if weight[s].any() else None)
         else: path[s] += loose
     together(stray, batches(N, 8000))
     fine = edged(edge)[1]*np.where(young, .62, 1)*np.where(fly, .7, 1)
