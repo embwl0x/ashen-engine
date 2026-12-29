@@ -106,6 +106,7 @@ struct Controls: View {
             .animation(.easeInOut(duration: 0.2), value: bench.slow)
             if let note = face.note, !bench.shows(note) { quiet(bench.about(note)).padding(.horizontal, 24).padding(.top, 8) }
             if let why = face.why { quiet(why).padding(.horizontal, 24).padding(.top, 8) }
+            Recipient(face: face).padding(.horizontal, 20)
             Say(prompt: "Say what you want changed here", text: face.words, send: face.send, drop: face.drop)
                 .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .padding(10)

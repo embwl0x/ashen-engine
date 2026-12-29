@@ -24,12 +24,20 @@ final class Looks: ObservableObject {
     @Published var said: String?                      // a word that goes away again
     @Published var making: String?                    // the scene that gets its first picture
     @Published var sent: Sent?                        // what became of the note for the agent
+    @Published var deliveries: [Delivery] = []
+    @Published var people: [String: [Session]] = [:]
+    @Published var missing: String?
+    var chooseTo: (Session?, Bool) -> Void = { _, _ in }
+    var pass: (Delivery, Session?) -> Void = { _, _ in }
     @Published var folder: String?
     @Published var copied = false
     @Published var offer: Offer?                      // the one thing worth doing next
     @Published var settling = false                   // the engine is being put in its place
     @Published var trouble: String?
-    @Published var note: Note?                        // about what is on stage
+    var addressed: () -> Void = {}
+    @Published var note: Note? {
+        didSet { if oldValue?.id != note?.id { missing = nil; addressed() } }
+    }
     @Published var why: String?                       // what the person should know about it: it was not sent, or the film is another one by now
     var write: (String) -> Void = { _ in }, typing: () -> Void = {}
     var words: Binding<String> { Binding(get: { [weak self] in self?.note?.says ?? "" }, set: { [weak self] in self?.write($0) }) }
@@ -48,10 +56,16 @@ final class Looks: ObservableObject {
 }
 
 /// A note on its way. While nobody has taken it, it can be pasted.
-enum Sent: String {
-    case off = "Sent"
-    case here = "Your agent has it"
-    case waits = "No agent has it yet. Copy the line"
+enum Sent: Equatable {
+    case off(String?), here(String?), waits
+
+    var words: String {
+        switch self {
+        case .off(let name): return name.map { "Sent to "+$0 } ?? "Sent to whoever is free"
+        case .here(let name): return (name ?? "Your agent")+" has it"
+        case .waits: return "No agent has it yet. Copy the line"
+        }
+    }
 }
 
 /// What the status line suggests when nothing is being drawn.
@@ -101,10 +115,25 @@ struct Status: View {
     @ObservedObject var face: Looks
     private var does: String? { face.status ?? face.edited.map { "Changing \($0)" } }
     var body: some View {
-        let sent = face.sent == .waits && !face.bright ? nil : face.sent?.rawValue        // it stays, but out of the way
+        let sent = face.sent?.words
         let aside = face.said ?? face.making ?? sent ?? (face.sharpening ? "Drawing this closer…" : face.offer == .wait || face.live && does == nil ? face.offer?.rawValue : nil)
         HStack(spacing: 8) {
-            if let aside {
+            if face.sent == .waits, face.said == nil, face.making == nil, let last = face.deliveries.last, face.people[last.home] != nil || last.to != nil {
+                Menu {
+                    ForEach(face.deliveries, id: \.file) { one in
+                        Section(String(one.words.prefix(42))+" · "+(one.to?.name ?? "Whoever is free")) {
+                            ForEach(face.people[one.home] ?? [], id: \.ids) { person in
+                                Button("Send to "+person.title) { face.pass(one, person) }
+                            }
+                            if one.to != nil { Button("Whoever is free") { face.pass(one, nil) } }
+                            Button("Copy the line") { Room.copy(one.line) }
+                        }
+                    }
+                } label: {
+                    Text(face.deliveries.count > 1 ? "\(face.deliveries.count) notes waiting" : "Waiting for "+(last.to?.name ?? "the next agent")).capsule()
+                }
+                .menuStyle(.borderlessButton).fixedSize().glass(Capsule())
+            } else if let aside {
                 Button(action: { if face.said == nil, face.making == nil, sent != nil || !face.sharpening { face.accept() } }) { Text(aside).capsule() }
                     .buttonStyle(.plain).glass(Capsule()).transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
@@ -311,6 +340,45 @@ struct Bubble: View {
     }
 }
 
+struct Recipient: View {
+    @ObservedObject var face: Looks
+
+    var body: some View {
+        if let note = face.note, let people = face.people[note.home] {
+            let gone = face.missing == note.id
+            let name = people.first { $0.ids == note.to?.ids }?.name ?? note.to?.name
+            VStack(alignment: .leading, spacing: 6) {
+                if gone, let name {
+                    Text(name+" is not here."+(people.isEmpty ? " Your note will wait for the next agent that opens this Ashen folder." : " Send to:"))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if gone, people.count <= 2 {
+                    choices(people, true).buttonStyle(.link)
+                } else {
+                    Menu {
+                        choices(people, gone)
+                    } label: {
+                        Text(gone ? "Choose someone…" : name.map { "to "+$0 } ?? "to whoever is free").lineLimit(1)
+                    }
+                    .menuStyle(.borderlessButton).fixedSize()
+                }
+                if gone, let name {
+                    Button("Wait for "+name) { face.chooseTo(note.to, true) }.buttonStyle(.link)
+                }
+            }
+            .font(.system(size: 12)).foregroundStyle(.white.opacity(0.8))
+            .frame(maxWidth: 250, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder private func choices(_ people: [Session], _ now: Bool) -> some View {
+        ForEach(people, id: \.ids) { person in
+            Button(person.title) { face.chooseTo(person, now) }
+        }
+        Button("Whoever is free") { face.chooseTo(nil, now) }
+    }
+}
+
 struct Pointed: View {
     @ObservedObject var face: Looks
     @FocusState private var typing: Bool
@@ -323,6 +391,7 @@ struct Pointed: View {
                 Send(text: face.words.wrappedValue, act: face.send)
             }
             .frame(height: 36)
+            Recipient(face: face).padding(.bottom, 8)
             if let why = face.why { Text(why).font(.system(size: 12)).foregroundStyle(.white.opacity(0.78)).fixedSize(horizontal: false, vertical: true).frame(width: 250, alignment: .leading).padding(.bottom, 10) }
         }
         .padding(.leading, 16).padding(.trailing, 6)

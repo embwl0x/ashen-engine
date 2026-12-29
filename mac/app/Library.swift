@@ -5,6 +5,7 @@ struct Running: Equatable {
     var root: String, pid: Int32, began: Double, doing: String, folder: String, name: String?, piece: String?
     var frame: Int, frames: Int, fps: Double, width: Int, height: Int, left: Double?
     var picture: String, pictured: Double, index: Int?          // its newest frame, and when that was drawn
+    var who: Session?
     var progress: Double { frames > 0 ? min(1, Double(frame)/Double(frames)) : 0 }
 
     /// A number as the engine writes them. Anybody can write into such a file, and what no count can be is none.
@@ -204,7 +205,9 @@ final class Library {
             let parts = path.dropFirst(root.count+7).split(separator: "/", maxSplits: 3).map(String.init)
             guard let first = parts.first else { continue }
             if first == ".live" {
-                if parts.count > 1, parts[1] == "past" { dirty.insert(root+"/takes/.live/past") } else if parts.count > 1, parts[1] == "said" { notes = true } else { running = true }
+                if parts.count > 1, parts[1] == "past" { dirty.insert(root+"/takes/.live/past") }
+                else if parts.count > 1, ["said", "around", "listening"].contains(parts[1]) { notes = true }
+                else { running = true }
                 continue
             }
             if first.hasPrefix(".") || first == "scenes" { continue }
@@ -358,7 +361,7 @@ final class Library {
                 let picture = "\(base)/\(pid)\(suffix).jpg"
                 let run = Running(root: root, pid: Int32(pid), began: began, doing: d["doing"] as? String ?? "", folder: d["folder"] as? String ?? "", name: d["name"] as? String,
                                   piece: d["piece"] as? String, frame: Running.count(d["frame"]) ?? 0, frames: Running.count(d["frames"]) ?? 0, fps: d["fps"] as? Double ?? 0, width: Running.count(d["width"]) ?? 0,
-                                  height: Running.count(d["height"]) ?? 0, left: Running.seconds(d["left"]), picture: picture, pictured: Reader.stamp(picture) ?? 0, index: Running.count(d["index"]))
+                                  height: Running.count(d["height"]) ?? 0, left: Running.seconds(d["left"]), picture: picture, pictured: Reader.stamp(picture) ?? 0, index: Running.count(d["index"]), who: Session(d["who"]))
                 now.append(run)
                 if run.doing == "piece" { folders.insert(run.folder) }
             }
@@ -412,7 +415,7 @@ final class Library {
     }
 
     /// Whether the process that wrote this is still the one that runs.
-    private static func lives(_ pid: Int32, since: Double) -> Bool {
+    static func lives(_ pid: Int32, since: Double) -> Bool {
         var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride
         var ask = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
         guard sysctl(&ask, 4, &info, &size, nil, 0) == 0, size > 0, info.kp_proc.p_stat != SZOMB else { return false }

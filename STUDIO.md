@@ -195,7 +195,7 @@ The check sees through materials with `transmission` above 0.3, sparks, smoke, d
 
 On the Mac, `./run.sh app` follows live work. Use `./run.sh show PATH` for a take, movie, scene or folder. Use `./run.sh show still.png "Street at dusk"` to leave a labelled picture for the app even when it is closed. Run `./run.sh agent listen` in the background while the user watches. It waits across this checkout and its worktrees. Use `--wait 0` to poll or `--wait 600` to wait up to ten minutes for a note.
 
-Read every entry of `person_watching` on ordinary replies too. A note goes to one reader. Start listening again after each reply from `listen`. Read `says`, `file`, `spot` and, when present, `at`. Open `seen` if present for the marked picture. Respect `thing`, `hand` (edits) and `view` (where the user looked from). Check `on` for hits. A plain movie can have no scene to query.
+Read every entry of `person_watching` on ordinary replies too. Notes go to the session that made the picture unless the person chooses another. A nested session or its parent can answer, once. Without a known maker the first reader gets it. To give your session a name, use `agent listen --as NAME` or set `ASHEN_AS`. Start listening again after each reply from `listen`. Read `says`, `file`, `spot` and, when present, `at`. Open `seen` if present for the marked picture. Respect `thing`, `hand` (edits) and `view` (where the user looked from). Check `on` for hits. A plain movie can have no scene to query.
 
 Ask about a spot with a take ID, film name or file. Use fractions across and down from the top left. Try the fourth lamp in [Bays](examples/bays.json).
 

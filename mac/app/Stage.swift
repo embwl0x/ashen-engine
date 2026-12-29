@@ -8,7 +8,7 @@ final class Pane {
     private var part = CGRect(x: 0, y: 0, width: 1, height: 1), box = CGRect.zero
     var size = CGSize(width: 16, height: 9)
     var take: Take?
-    var live: (folder: String, second: Double?)?
+    var live: (run: Running, second: Double?)?
     private(set) var player: AVPlayer?
     private var ready: NSKeyValueObservation?, ended: NSObjectProtocol?, cover: CALayer?
 
@@ -340,7 +340,7 @@ final class Stage: NSView {
 
     /// The frame of what is being drawn that is there now. No other one comes until somebody asks for it.
     func pause(_ folder: String) -> (CGImage?, Double?) {
-        guard let live = pane.live, live.folder == folder, let now = pane.picture.contents, CFGetTypeID(now as CFTypeRef) == CGImage.typeID else { return (nil, nil) }
+        guard let live = pane.live, live.run.folder == folder, let now = pane.picture.contents, CFGetTypeID(now as CFTypeRef) == CGImage.typeID else { return (nil, nil) }
         turn?.cancel()
         pane.picture.removeAnimation(forKey: "frame")
         return (now as! CGImage, live.second)
@@ -350,12 +350,12 @@ final class Stage: NSView {
     func pause(on frame: String) { load({ Pixels.picture(frame, side: 1600) }) { [self] in if let image = $0 { pane.picture.contents = image } } }
 
     /// The newest frame of what is being drawn. The first one arrives like any take.
-    func show(frame path: String, folder: String, second: Double?, size: CGSize, first: Bool) {
-        load({ Pixels.picture(path, side: 1600).flatMap { image in Pixels.light(image).map { (image, $0) } } }) { [self] made in
+    func show(_ run: Running, second: Double?, first: Bool) {
+        load({ Pixels.picture(run.picture, side: 1600).flatMap { image in Pixels.light(image).map { (image, $0) } } }) { [self] made in
             guard let (image, light) = made else { return }
-            if first || pane.live?.folder != folder {
+            if first || pane.live?.run.folder != run.folder {
                 let fresh = Pane()
-                fresh.size = size
+                fresh.size = CGSize(width: run.width, height: run.height)
                 fresh.picture.contents = image
                 zoom = 1; pan = CGPoint(x: 0, y: 1e6)
                 bring(fresh, light, .arrive)
@@ -366,7 +366,7 @@ final class Stage: NSView {
                 pane.picture.contents = image
                 light_(light.room, 1.2)
             }
-            pane.live = (folder, second)
+            pane.live = (run, second)
         }
     }
 

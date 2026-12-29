@@ -65,6 +65,9 @@ def main(args):
     if not args:
         args = ["photo"] if bridge_installed else ["agent","preview","start"]
     command, *rest = args
+    if args[:2] not in (["agent", "serve"], ["agent", "listen"]):
+        from studio import who
+        who.seen()
     if not bridge_installed and command in ("photo","still","gate","crossing","preview","full","compare","encode"):
         raise SystemExit("The original Bridge demo needs the full source with artwork. See ONBOARDING.md, step 2.")
     if command == "setup":

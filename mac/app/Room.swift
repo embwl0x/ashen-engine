@@ -63,7 +63,10 @@ final class Room: NSView, NSMenuItemValidation {
     private var clock: Timer?, hide: Timer?, minute: Timer?, ticks: (AVPlayer, Any)?
     private var bright = false, pointer = false, resume = false, unseen = false          // unseen: it played until nobody could see it
     private var wanted: String?                        // what an agent wants to show while somebody writes
-    private var sent: [(file: String, line: String, at: Date)] = []                          // notes no agent has taken yet
+    private var checkNotes: Timer?
+    private var sent = UserDefaults.standard.data(forKey: "deliveries").flatMap { try? PropertyListDecoder().decode([Delivery].self, from: $0) } ?? [] {
+        didSet { UserDefaults.standard.set(sent.isEmpty ? nil : try? PropertyListEncoder().encode(sent), forKey: "deliveries") }
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -143,6 +146,16 @@ final class Room: NSView, NSMenuItemValidation {
         stage.turned = { [weak self] x, y in self?.bench?.turn(x*0.35, y*0.3) }
         stage.neared = { [weak self] by in self?.bench?.closer(by) }
         library.taken = { [weak self] in self?.taken() }
+        looks.addressed = library.taken ?? {}
+        looks.chooseTo = { [weak self] person, now in
+            guard let self, var note = self.looks.note else { return }
+            note.to = person; note.keep()
+            self.looks.note = note
+            self.looks.missing = nil
+            if now { self.send(wait: true) }
+        }
+        looks.pass = { [weak self] one, person in self?.pass(one, to: person) }
+        taken()
         library.found = { [weak self] take, all in
             guard let self, take.path == self.take?.path, all != self.found else { return }
             self.found = all
@@ -432,7 +445,7 @@ final class Room: NSView, NSMenuItemValidation {
     }
 
     private func accept() {
-        if looks.sent == .waits, let line = sent.last?.line { Room.copy(line); say("Copied. Paste it to your agent"); return }
+        if looks.sent == .waits, let line = looks.deliveries.last?.line { Room.copy(line); say("Copied. Paste it to your agent"); return }
         if looks.sent != nil { return }
         if looks.offer == .use, let one = Folder.watched { use(one); return }
         guard let folder = looks.folder else { return }
@@ -936,7 +949,7 @@ final class Room: NSView, NSMenuItemValidation {
         }
         let start = films.first { $0.folder == path }?.parts.first { $0.key == run.piece }?.start ?? 0
         let second = run.index.flatMap { run.fps > 0 ? Double(start+$0)/run.fps : nil }
-        stage.show(frame: run.picture, folder: path, second: second, size: CGSize(width: run.width, height: run.height), first: first)
+        stage.show(run, second: second, first: first)
     }
 
     private func say() {
@@ -1119,7 +1132,7 @@ final class Room: NSView, NSMenuItemValidation {
         if pane.take == nil { (drawn, second) = hold() }
         guard let take = pane.take ?? drawn.flatMap(running) else { return }
         if take.isFilm { pause(); second = pane.frame }
-        unfold(Note.of(take.path) ?? Note(take, at, at: second), on: take)
+        unfold(Note.of(take.path) ?? Note(take, at, at: second, live: pane.live?.run), on: take)
         spot.add(CAAnimation.fade(0, 1, 0.2), forKey: "in")
         if !App.quiet { window?.makeKey() }
     }
@@ -1211,7 +1224,7 @@ final class Room: NSView, NSMenuItemValidation {
         toss(note)
         guard pointed != nil else { return }
         let take = now(note)                             // the next word begins another note, about what is there now
-        looks.note = Note(take, note.spot, at: note.at ?? (take.isFilm ? stage.pane.frame : nil))
+        looks.note = Note(take, note.spot, at: note.at ?? (take.isFilm ? stage.pane.frame : nil), live: stage.pane.live?.run)
         age()
     }
     /// The first word settles what a note is about. What the engine has not said yet is added when it has.
@@ -1274,15 +1287,33 @@ final class Room: NSView, NSMenuItemValidation {
     }
 
     /// Send what was written. On the bench it may still have to be settled what that is about.
-    private func send() {
+    private func send(wait: Bool = false) {
         guard let note = looks.note, !note.isEmpty else { return }
+        if !wait, let to = note.to, Session.knows(note.home) {
+            notes.async {
+                let people = Session.available(in: note.home)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, let draft = self.looks.note, draft.id == note.id, draft.says == note.says, draft.to == to else { return }
+                    self.looks.people[note.home] = people
+                    if people.contains(where: { !Set($0.ids).isDisjoint(with: to.ids) }) {
+                        if let now = people.first(where: { $0.ids == to.ids }) { self.looks.note?.to = now }
+                        self.send(wait: true)
+                    } else {
+                        self.looks.missing = note.id
+                        DispatchQueue.main.async { self.settle() }
+                    }
+                }
+            }
+            return
+        }
         guard let bench else { post(); return }
         bench.ready(seen: true) { [weak self] in if self?.looks.note?.id == note.id { self?.post() } }
     }
 
     /// Leave the note, away from the main thread. The words are kept until they lie on the disk.
     private func post() {
-        guard let note = looks.note, !note.isEmpty else { return }
+        guard var note = looks.note, !note.isEmpty else { return }
+        if !Session.knows(note.home) { note.to = nil }
         let says = note.says.trimmingCharacters(in: .whitespacesAndNewlines), name = "\(Int(Date().timeIntervalSince1970*1000))", old = note.isOld
         var take = note.take
         if note.isDrawn { take.media = note.frame }
@@ -1294,6 +1325,7 @@ final class Room: NSView, NSMenuItemValidation {
         own["hand"] = note.hand.flatMap { try? JSONSerialization.jsonObject(with: $0) }
         if old { own["changed"] = "It was drawn again after these words were written. They are about how it was before" }
         var out = own
+        Session.address(&out, to: note.to)
         if note.isDrawn { out["drawing"] = take.path } else { own["file"] = (take.media as NSString).lastPathComponent }
         out["pixel"] = [Int((note.spot.x*Double(take.width)).rounded()), Int((note.spot.y*Double(take.height)).rounded())]
         Note.going.insert(note.id)
@@ -1342,8 +1374,8 @@ final class Room: NSView, NSMenuItemValidation {
             return
         }
         guard let file else { say("Copied. Paste it to your agent"); return }
-        sent.append((file, line, Date()))
-        looks.said = nil; looks.sent = .off
+        sent.append(Delivery(file: file, line: line, words: note.says, at: Date(), to: note.to))
+        looks.said = nil; looks.sent = .off(note.to?.name)
         DispatchQueue.main.asyncAfter(deadline: .now()+1.8) { [weak self] in self?.taken() }          // whoever listens has it by then
     }
 
@@ -1358,33 +1390,65 @@ final class Room: NSView, NSMenuItemValidation {
         finer.stop()
     }
 
+    private func pass(_ one: Delivery, to person: Session?) {
+        Writing.begin()
+        notes.async {
+            let changed = one.hand(to: person)
+            DispatchQueue.main.async {
+                Writing.end()
+                if changed, let i = self.sent.firstIndex(where: { $0.file == one.file }) {
+                    self.sent[i].to = person
+                    self.looks.sent = .off(person?.name)
+                } else { self.say("The note could not be handed on") }
+                self.taken()
+            }
+        }
+    }
+
     /// The engine gives a note its own number while it hands it to an agent, and takes it away when the agent has it. When that
     /// fails the note is back under its name.
     private func taken() {
-        guard !sent.isEmpty else { return }
+        checkNotes?.invalidate()
+        guard !sent.isEmpty || looks.note != nil else { return }
+        checkNotes = .scheduledTimer(withTimeInterval: 6, repeats: false) { [weak self] _ in self?.taken() }
+        let homes = Set(sent.map(\.home)+[looks.note?.home].compactMap { $0 })
         let all = sent.map(\.file)
         notes.async {
+            var people = [String: [Session]]()
+            for home in homes where Session.knows(home) { people[home] = Session.available(in: home) }
             var waits = Set<String>(), gone = Set<String>()
             for file in all {
                 let folder = (file as NSString).deletingLastPathComponent, stem = ((file as NSString).lastPathComponent as NSString).deletingPathExtension+"."
                 guard let names = Reader.names(folder) else { waits.insert(file); continue }          // its disk may be away
                 let ends = names.filter { $0.hasPrefix(stem) }.map { $0.dropFirst(stem.count) }
-                if ends.contains("json") { waits.insert(file) } else if !ends.contains(where: { Int($0) != nil }) { gone.insert(file) }
+                if ends.contains("json") { waits.insert(file) }
+                else if let pid = ends.compactMap({ Int32($0) }).first {
+                    if pid > 1, kill(pid, 0) != 0, errno == ESRCH {
+                        let claim = folder+"/"+stem+String(pid)
+                        if rename(claim, file) == 0 { waits.insert(file) }
+                    }
+                } else { gone.insert(file) }
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                let had = self.sent.contains { gone.contains($0.file) }
-                self.sent.removeAll { gone.contains($0.file) }
-                if had {
-                    self.looks.sent = .here
+                if self.looks.people != people {
+                    self.looks.people = people
+                    DispatchQueue.main.async { self.settle() }
+                }
+                let waiting = self.sent.filter { waits.contains($0.file) }
+                if self.looks.deliveries != waiting { self.looks.deliveries = waiting }
+                if let had = self.sent.last(where: { gone.contains($0.file) }) {
+                    self.sent.removeAll { gone.contains($0.file) }
+                    self.looks.sent = .here(had.to?.name)
                     DispatchQueue.main.asyncAfter(deadline: .now()+3) { [weak self] in
-                        guard let self, self.looks.sent == .here else { return }
+                        guard let self, case .here = self.looks.sent else { return }
                         self.looks.sent = nil
                         self.taken()
                     }
-                } else if self.looks.sent != .here, let one = self.sent.last(where: { waits.contains($0.file) }), one.at.timeIntervalSinceNow < -1.7 {
+                } else if case .here = self.looks.sent { return }
+                else if let one = waiting.last, one.at.timeIntervalSinceNow < -1.7 {
                     if self.looks.sent != .waits { self.looks.sent = .waits; self.chrome(true, for: 7) }
-                } else if self.looks.sent == .waits { self.looks.sent = .off }          // somebody has it in hand
+                } else if self.looks.sent == .waits { self.looks.sent = .off(self.sent.last?.to?.name) }
             }
         }
     }

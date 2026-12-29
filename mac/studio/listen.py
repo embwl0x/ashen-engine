@@ -1,6 +1,6 @@
 """What the person at the Mac app says about a picture. The app leaves each note in takes/.live/said of the checkout the
-picture is from. Every answer of the engine takes along the notes of its own checkout. `./run.sh agent listen` waits for
-them in every checkout of this Ashen and ends with the first. A note goes to whoever renames it first, so nobody gets it twice.
+picture is from. Every answer takes along notes for this session and open notes in its checkout. `./run.sh agent listen` waits for
+them in every checkout of this Ashen and ends with the first meant for this session. A rename gives it to just one reader.
 It carries the number of that process until the answer is out. Should the process end before, the note waits again.
 Only what comes with Python is used here, so that waiting costs next to nothing."""
 import argparse
@@ -13,6 +13,8 @@ import signal
 import sys
 import time
 
+from . import who
+
 ROOT = Path(__file__).resolve().parents[2]
 SAID = Path("takes/.live/said")
 FIRST = 1                                    # seconds that a note is left to who works in the checkout it is about
@@ -20,6 +22,7 @@ HELD = []                                    # notes that this process has and h
 WEEK = 7*86400                               # seconds that the pictures of a note stay after they were made
 ENDS = {signal.SIGTERM, signal.SIGINT, *([signal.SIGHUP] if hasattr(signal, "SIGHUP") else [])}
 HOW = ("When a person watches in the Ashen app, run ./run.sh agent listen in the background, while you work and after you are done. "
+       "Notes about your pictures come to your session. Use --as NAME if you want to give it a name. "
        "It gives their words, file, second and spot. Read on for what they pointed at and change for where it is written, or only_this for that one copy of a row. "
        "Where a note says that the scene did not answer in time, ask again with ./run.sh agent point TAKE X Y --at S. Do what they say first, then start it again.")
 
@@ -71,10 +74,22 @@ def back(mine):
         pass
 
 
-def take(files):
+def meant(note, addressed):
+    if not isinstance(note, dict) or "for" not in note: return not addressed
+    return isinstance(note["for"], list) and any(key in note["for"] for key in (who.current() or {}).get("ids", []))
+
+
+def offered(file, addressed=False):
+    try: return meant(json.loads(file.read_text()), addressed)
+    except OSError: return False
+    except ValueError: return not addressed               # take sets a broken one aside here
+
+
+def take(files, *, addressed=False):
     """The notes among these that nobody else got, each with the name it has now."""
     out = []
     for file in files:
+        if not offered(file, addressed): continue
         mine = file.with_suffix(f".{os.getpid()}")
         try:
             os.replace(file, mine)
@@ -83,6 +98,12 @@ def take(files):
         try:
             note = json.loads(mine.read_text())
             if not isinstance(note, dict): raise ValueError
+            if not meant(note, addressed):                # handed to another between the look and the rename
+                back(mine)
+                continue
+            if "for" in note:
+                del note["for"]
+                if isinstance(note.get("to"), str): del note["to"]   # point uses to for a second spot
             out.append((note, mine))
             HELD.append(mine)
         except OSError:
@@ -132,8 +153,13 @@ def tidy(root=ROOT):
 
 
 def heard(*, local=False):
-    """What the person has said about pictures of this checkout since the last time. The app itself draws too, and leaves them."""
-    return [] if os.environ.get("ASHEN_NOTES") == "leave" else understood(take(waiting()), local=local)
+    """Another checkout may have passed a note to us by name. The app itself leaves them all."""
+    if os.environ.get("ASHEN_NOTES") == "leave": return []
+    notes = take(waiting())
+    if who.current():
+        for root in checkouts()[0]:
+            if root != ROOT: notes.extend(take(waiting(root), addressed=True))
+    return understood(notes, local=local)
 
 
 def given():
@@ -235,14 +261,17 @@ class Parser(argparse.ArgumentParser):
 def main(words):
     parser = Parser(prog="./run.sh agent listen", description=HOW)
     parser.add_argument("--wait", type=float, help="seconds after which it ends when nobody says anything. Without it, it waits as long as it takes")
-    seconds = parser.parse_args(words).wait
+    parser.add_argument("--as", dest="name", help="a name the person will see")
+    args = parser.parse_args(words)
+    seconds = args.wait
     if seconds is not None and not 0 <= seconds <= 1e8:
         parser.error("Give wait in seconds, 0 or more")
     if sys.platform != "darwin":
         print(json.dumps({"error": "Problem", "path": "action", "message": "A person can point at a picture and say something only in the Ashen app on a Mac. There is nobody to listen to here."}))
         return 1
-    signal.signal(signal.SIGINT, signal.SIG_DFL)
-    notes = wait(seconds)
+    for end in ENDS: signal.signal(end, lambda sig, _: sys.exit(128+sig))
+    with who.listening(args.name):
+        notes = wait(seconds)
     if notes:
         return hand(notes, next="Do what they say first. Then run ./run.sh agent listen in the background again to hear what they say next.")
     return hand([], waited=seconds, next="Nobody said anything in this time. Run it again to go on listening.")

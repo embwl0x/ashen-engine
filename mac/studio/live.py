@@ -25,6 +25,7 @@ import time
 
 import numpy as np
 
+from . import who
 from .listen import alive
 from .shared import ENGINE, ROOT
 
@@ -68,6 +69,7 @@ def remember(picture, name):
     word = re.sub(r"[^\w. -]+", "", name or "")[:60]
     kept = past/f"{time.time_ns()//1000000}-{word or 'look'}.jpg"
     os.replace(picture, kept)
+    who.made(kept)
     for old in sorted(past.glob("*.jpg"))[:-PAST]:
         old.unlink(missing_ok=True)
     return kept
@@ -266,6 +268,9 @@ class Live:
         try:
             (FOLDER/"said").mkdir(parents=True, exist_ok=True)      # who listens watches this one, and not every picture that passes
             sweep()
+            if maker := who.current():
+                self.about["who"] = maker
+                if self.about.get("doing") != "piece": who.made(self.about.get("folder"))
             self.write()
             self.thread = threading.Thread(target=self.run, daemon=True)
             self.thread.start()

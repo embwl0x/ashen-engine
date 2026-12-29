@@ -22,7 +22,7 @@ from PIL import Image
 from frame_rates import STUDIO_FPS
 from .ask import HELPERS, ask, books, field, library, named_cut, preset, preset_index, search, method, methods, missing, names, nearest, props, recipe, shot, unavailable
 from .audio import soundtrack
-from . import film as films, point, sound
+from . import film as films, point, sound, who
 from .crew import command
 from .direct import Script
 from .listen import HOW, heard, send, unsaid
@@ -351,6 +351,7 @@ def inputs(action, script=False, local=False, *, backend=None):
 
 def run(action, params, *args, **how):
     """Do one action, let anyone who watches know when it is a long one, and bring along what they said."""
+    if not how.get("backend"): who.current()
     with use(), command(), Machine() as machine:
         fresh()
         guessed.clear()
@@ -359,6 +360,7 @@ def run(action, params, *args, **how):
             result["stood_in"] = [f'No row is called "{word}", so it is drawn as {near}. To change it give made={{"like":"{near}","color":"#8a6f52","roughness":0.6}}, or another row from describe made.' for word,near in guessed.items()]
         if isinstance(result, dict) and action not in ("guide", "schema", "capabilities", "film"):       # a film is drawn by a process of its own
             result.setdefault("machine", machine.told())
+    if not how.get("backend"): who.seen()
     if isinstance(result, dict) and (said := heard(local=how.get("local", False))):
         result["person_watching"] = said
     if isinstance(result, dict) and not how.get("backend") and (said or action == "capabilities"):
@@ -731,6 +733,7 @@ def serve(*, backend=None):
                 ready, rest = saved.read().split(b"\n", 1)
             if ready not in (b"True", b"False"): raise ValueError
             ready = ready == b"True"
+            if ready and not backend: who.seen(client="MCP")
         except (OSError, ValueError, OverflowError):
             return reconnect()
     elif (old := os.environ.get("ASHEN_ASKED")) and os.path.isabs(old) and Path(old).name.startswith("ashen-"):
@@ -773,6 +776,8 @@ def serve(*, backend=None):
                 method = request["method"]
                 params = request.get("params") or {}
                 if method == "initialize":
+                    info = params.get("clientInfo") if isinstance(params, dict) else None
+                    if not backend: who.seen(client=(info.get("name") if isinstance(info, dict) else None) or "MCP")
                     asked = params.get("protocolVersion") if isinstance(params, dict) else None
                     reply["result"] = {"protocolVersion": asked if asked in ("2025-03-26", "2024-11-05") else "2025-06-18", "capabilities": {"tools": {}},
                                        "serverInfo": {"name": backend.name if backend else "ashen-metal", "version": "1.1.0"}}

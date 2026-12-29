@@ -24,7 +24,7 @@ import numpy as np
 
 from ashen_core import Renderer
 from publish import FinishTimeout
-from . import listen, live, sound
+from . import listen, live, sound, who
 from .crew import each, flow
 from .effects import duration, late, overlaps, sounds
 from .machine import Machine, film as turn
@@ -809,7 +809,8 @@ def lead(folder, final, local, run):
     try:
         shutil.rmtree(work/WORK, ignore_errors=True)              # from a film that was stopped
         (work/WORK).mkdir()
-        doc, late = json.load(sys.stdin), []
+        doc, who.HERE = json.load(sys.stdin)
+        late = []
 
         def waits(seconds):
             """Other films are being drawn, and there is no room for this one beside them."""
@@ -1004,11 +1005,12 @@ def begin(film, key):
             old.unlink(missing_ok=True)
         # It draws the list as it was checked, whatever somebody writes there from now on.
         with (work/"lead.txt").open("w") as log, tempfile.TemporaryFile("w+") as listed:
-            json.dump(film.doc, listed)
+            json.dump([film.doc, who.current()], listed)
             listed.seek(0)
             from .update import locks                                          # nobody exchanges the engine while it starts
             lead_ = subprocess.Popen(python(f"lead; lead({str(film.folder)!r}, {'final' if final else 'draft'!r}, {film.local}, {run!r})"), stdin=listed,
                                      stdout=log, stderr=log, start_new_session=True, pass_fds=[lock.fileno(), *locks()])
+        who.made(film.folder)
         write(work/"now.json", dict(run=run, pid=lead_.pid, final=final, film=key, began=time.time(), doing="starting"))
     finally:
         lock.close()
@@ -1238,7 +1240,7 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
             if (note := noted(film)).get("run") == run:
                 done = note
             elif (running(folder) or {}).get("run") == run:
-                if listen.waiting():                          # a person who watches said something. The answer has it, and the film goes on
+                if any(map(listen.offered, listen.waiting())):
                     break
                 time.sleep(.2)
             else:
