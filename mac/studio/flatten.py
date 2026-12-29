@@ -499,7 +499,10 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
                 item.mesh = mesh = copy(mesh)
                 mesh.surface = mesh.surface.copy()
                 held_open(mesh.surface, mesh.positions, inside, .00001)
-        if fill and stop == i+1 and fill(vertices, start, end, item, _rows(item, width, optics, data)):
+        if fill and stop == i+1 and (made := fill(vertices, start, end, item, _rows(item, width, optics, data))):
+            if made == "complete":      # these rows come from elsewhere, finished
+                _normalize(vertices[pending:start, 3:6])
+                pending = end
             start = end
             continue
         if swarm:

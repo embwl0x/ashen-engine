@@ -1,0 +1,121 @@
+"""Hair bent on the card must look as hair bent the usual way, and give the same every time."""
+import os
+import unittest
+from unittest import mock
+
+import numpy as np
+
+from test_sculpt import BENT, Sculpted
+
+
+class CardHair(Sculpted):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        # Fur lies close. Let locks of it hang loose and long, as the hair of a person does.
+        cls.made.at(1.3, pose=BENT)         # ties the fur to the bones
+        fur = cls.made.meshes["fur"]
+        bind, rng = fur.bind.copy(), np.random.default_rng(3)
+        bind["loose"] = np.where(rng.random(len(bind)) < .1, 0, rng.random(len(bind)))
+        bind["fall"] = rng.uniform(.004, .5, len(bind))
+        bind["own"] = rng.integers(0, 65536, len(bind))
+        fur.bind = bind
+
+    def renderer(self, card):
+        from ashen_core.renderer import Renderer
+        with mock.patch.dict(os.environ, {"ASHEN_CARD_HAIR": "1" if card else ""}):
+            r = Renderer(160, 120, 512, lifelike=True)
+        self.addCleanup(r.close)
+        if card and r._card is None:
+            self.skipTest("This OpenGL has no compute shaders")
+        return r
+
+    def stage(self, pose=BENT, gust=(3, 1, 0), turn=None):
+        """The sculpture in a pose, its hair blown by `gust` and swinging behind the bones."""
+        from studio.bones import Bent
+        from studio.direct import Stage
+        stage = Stage(1.3, 2)
+        for name, mesh in self.made.at(1.3, pose=pose)[0].items():
+            bones = mesh.bones.copy()
+            bones[:, 14, :3] = gust
+            bones[:, 4:13, 3] += np.tile(np.float32([.01, -.006, .004]), 3)*np.repeat(np.float32([1, 2, 3]), 3)
+            stage.add(Bent(mesh.rest, None, bones, (mesh.rest.positions[:64], mesh.rest.bind[:64])), name=name)
+        if turn is not None:
+            for item in stage.scene.objects:
+                item.transform, item.position = turn, np.array([.3, -.2, .1])
+        return stage
+
+    def rows(self, r, stage):
+        """The rows the card holds for drawing, what goes beside them and the balls around the parts."""
+        stage.scene._static_token = object()
+        r._make_current()
+        geometry = r._geometry(stage.scene, True, stage.view)
+        spheres, kinds = geometry.spheres.copy(), sorted(geometry.life)
+        r._load(geometry)
+        rows = np.frombuffer(r._refilled["vertices"].read(), "f4").copy()
+        still = np.frombuffer(r._refilled["still"].read(), "f4").reshape(-1, 4).copy()
+        return rows.reshape(len(still), -1), still, spheres, kinds
+
+    def close(self, a, b):
+        rows, still, spheres, kinds = a
+        self.assertEqual(kinds, b[3])
+        self.assertEqual(rows.shape, b[0].shape)
+        np.testing.assert_allclose(b[0][:, :3], rows[:, :3], rtol=0, atol=2e-5)        # metres
+        np.testing.assert_allclose(b[0][:, 3:6], rows[:, 3:6], rtol=0, atol=2e-3)
+        np.testing.assert_array_equal(b[0][:, 6:], rows[:, 6:])
+        np.testing.assert_allclose(b[1], still, rtol=0, atol=2e-5)
+        np.testing.assert_allclose(b[2], spheres, rtol=0, atol=2e-5)
+
+    def test_it_is_off_unless_asked_for(self):
+        r = self.renderer(False)
+        self.assertIsNone(r._card)
+
+    def test_the_hair_of_this_sculpture_hangs_and_swings(self):
+        """Else the tests below would not reach the hanging."""
+        bind = self.made.meshes["fur"].bind
+        self.assertGreater(((bind["loose"] > 0) & (bind["fall"] > 0)).mean(), .5)
+        usual = self.renderer(False)
+        self.assertFalse(np.array_equal(self.rows(usual, self.stage())[0], self.rows(usual, self.stage(gust=(-3, 0, 0)))[0]))
+
+    def test_the_card_gives_the_rows_of_the_usual_way(self):
+        from ashen_core import cardhair
+        usual, card = self.renderer(False), self.renderer(True)
+        turn = np.array([[0, -1.2, 0], [1.2, 0, 0], [0, 0, 1.2]])
+        for settings in (dict(), dict(pose={"neck": [20, -40, 10]}, gust=(-8, 0, 2), turn=turn)):
+            expected = self.rows(usual, self.stage(**settings))
+            with mock.patch.object(cardhair.CardHair, "run", autospec=True, side_effect=cardhair.CardHair.run) as used:
+                got = self.rows(card, self.stage(**settings))
+            self.assertTrue(used.called)
+            self.close(expected, got)
+
+    def test_the_same_again_is_the_same_to_the_last_bit_and_a_change_is_seen(self):
+        card = self.renderer(True)
+        first = self.rows(card, self.stage())
+        again = self.rows(card, self.stage())
+        for a, b in zip(first[:3], again[:3]):
+            self.assertEqual(a.tobytes(), b.tobytes())
+        for other in (dict(gust=(-3, 0, 0)), dict(pose={"neck": [0, 49, 0]})):      # other bones
+            self.assertFalse(np.array_equal(self.rows(card, self.stage(**other))[0], first[0]))
+        # Other rows at rest: what the card holds from before must not come back.
+        usual = self.renderer(False)
+        fur = self.made.meshes["fur"]
+        old = fur.positions
+        self.addCleanup(setattr, fur, "positions", old)
+        fur.positions = old*np.float32(1.05)
+        changed = self.rows(card, self.stage())
+        self.assertFalse(np.array_equal(changed[0], first[0]))
+        self.close(self.rows(usual, self.stage()), changed)
+
+    def test_the_picture_is_the_same(self):
+        pictures = []
+        for on in (False, True):
+            r = self.renderer(on)
+            stage = self.stage()
+            pictures.append(np.asarray(r.render(stage.scene, stage.view), float)[..., :3])
+        difference = np.abs(pictures[0]-pictures[1])
+        self.assertLess(difference.mean(), .1)
+        self.assertLess(np.percentile(difference, 99.9), 6)
+
+
+if __name__ == "__main__":
+    unittest.main()
