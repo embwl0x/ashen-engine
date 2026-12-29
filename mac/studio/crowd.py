@@ -619,23 +619,40 @@ class Crowd:
                 if hair is not None:
                     piece = group.subset(slice(None))
                     piece.records = group.records.copy()
-                    piece.records[:,28] = -1                  # only here does data carry the motion of the hair
                     piece.records[:,30] = -11
                     piece.known_as += ".hair"
                     count = players.last_key(period)+1 if phase is None else len(poses)
-                    piece.records[:,32:] = [*hair.wind,.011*np.sin(2*np.pi*x/count),.006*np.sin(4*np.pi*x/count)]
                     def between(bone): return bone[int(j)%len(bone)]*(1-u)+bone[(int(j)+1)%len(bone)]*u
                     a = between(heads)
                     if spin is not None:
-                        a[:,3] += (np.eye(3)-spin)@a[:,:3]@[0,.008,1.51]
+                        a[:,3] += (np.eye(3)-spin)@a[:,:3]@players.PIVOT
                         a[:,:3] = spin@a[:,:3]
-                    piece.mesh = Worn.between(hair,a,between(hair.chest))
+                    chest = between(hair.chest)
                     place = piece.records[:,:12].reshape(-1,3,4)
                     normal = piece.records[:,12:24].reshape(-1,3,4)
                     place[:,:,3] += place[:,:,:3]@a[:,3]
                     place[:,:,:3] = place[:,:,:3]@a[:,:3]
                     normal[:,:,:3] = normal[:,:,:3]@a[:,:3]
-                    out.append(piece)
+                    # Wind is in world metres. Carry its wave down the hair in head coordinates
+                    # so a shadow, a ray and the picture all use the same bent mesh.
+                    wind = .019*np.r_[hair.wind,0.]
+                    sway = np.array([.011*np.sin(2*np.pi*x/count),.006*np.sin(4*np.pi*x/count),0.])
+                    cuts = {}
+                    for row,frame in enumerate(place):
+                        one = piece.subset(slice(row,row+1))
+                        one.who = pick[row:row+1]
+                        one.known_as += f".{pick[row]}"
+                        gust,wave = np.linalg.solve(frame[:,:3],np.stack((wind+sway,.28*wind),1)).T
+                        height = 18*frame[2]
+                        height[3] += 5*t
+                        if not wind.any(): height[:] = 0
+                        key = (*gust,*wave,*height)
+                        if key not in cuts: cuts[key] = Worn.between(hair,a,chest,gust,((*wave,0),height))
+                        one.mesh = cuts[key]
+                        box = one.mesh.bounds()@frame[:,:3].T+frame[:,3]
+                        one.low,one.high = box.min(0),box.max(0)
+                        one.balls = np.r_[(one.low+one.high)/2,np.linalg.norm(one.high-one.low)/2][None]
+                        out.append(one)
             else:
                 group.mesh = mesh if p is mesh.positions else Figure(p,n,mesh.surface,mesh.corners)
                 out.append(group)

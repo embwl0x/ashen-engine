@@ -300,9 +300,7 @@ class _Hair:
         error, pose = ct.create_string_buffer(1024), mesh.pose
         self.handle = renderer._lib.ashen_mesh_hair(renderer._handle, rest.handle, pose.ctypes.data, error, len(error))
         if not self.handle: raise _failure(error)
-        box = mesh.hair_rest.box
-        both = np.vstack((box, box+box@pose[:3, :3].T+pose[:3, 3]))
-        self.reach = np.vstack((both, both+pose[3, :3]))
+        self.reach = mesh.bounds()
         self.address, self.count, self.triangles = self.reach.ctypes.data, len(self.reach), rest.triangles
 
     def current(self, renderer, arrays):
@@ -704,8 +702,11 @@ class Renderer:
         """Upload a mesh the first time it appears. It leaves with the object. What blows have marked has a copy of its own."""
         key = id(mesh) if marks is None else (id(mesh), id(marks))
         hair = hasattr(mesh, "hair_rest")
-        if hair and mesh.hair_rest.box[:, 2].min() >= mesh.pose[3, 3] and not mesh.pose[3, :3].any():
-            return self._mesh(mesh.hair_rest, marks)
+        if hair and mesh.still:
+            rest = self._mesh(mesh.hair_rest, marks)
+            if mesh.hair_rest.box[:, 2].min() < mesh.pose[3, 3]:
+                self._lib.ashen_mesh_hair(self._handle, rest.handle, None, None, 0)
+            return rest
         bent = hair or hasattr(mesh, "bones")
         arrays = None if bent else (mesh.positions, mesh.normals,
                   _detail(mesh),
@@ -1116,6 +1117,10 @@ class Renderer:
                 raise ValueError("Objects may not change count during a swept exposure")
             if _layout(x.mesh) != _layout(y.mesh):
                 raise ValueError("Meshes may not change layout during a swept exposure")
+            if (x.mesh is not y.mesh and hasattr(x.mesh, "hair_rest") and x.mesh.hair_rest is getattr(y.mesh, "hair_rest", None)
+                    and np.array_equal(x.mesh.pose, y.mesh.pose)):
+                ends[i] = y = copy(y)
+                y.mesh = x.mesh
             if not motion and getattr(getattr(x.mesh, "rest", x.mesh), "paint", None) is not getattr(getattr(y.mesh, "rest", y.mesh), "paint", None):
                 raise ValueError("Pictures may not change during a swept exposure")
             if not motion and getattr(x, "marks", None) is not getattr(y, "marks", None) is not None:

@@ -17,7 +17,7 @@ from scipy.spatial import cKDTree
 from .clay import normals, smooth_line
 from .crew import hands
 from .sculpt import Figure, norm, pigment, xyz
-from .haircut import plan, swept
+from .haircut import plan, swept, ties
 from .tress import Bulk, Head, POINTS, chance, grow, points, shoulders, shrunk
 EYES = 156.8                                                              # how high the pupils are
 # Two indexed vertices per point. Leave room for the paths, their derivatives and the packed mesh.
@@ -523,9 +523,27 @@ def under(p,trim,o=(0,0,EYES)):
 EAR = .01*(EYES-4)
 
 
-def hanging(z):
-    """Share of a turn taken from the chest, between the lobes and the collar. z in metres."""
-    return smooth_(EAR,EAR-.09,z)                 # coreHair takes the same nine centimetres
+def hanging(z,u):
+    """Share of a turn taken from the chest. Even at the nape the root belongs to the head."""
+    return smooth_(EAR,EAR-.09,z)*smooth_(0,.5,u)       # coreHair
+
+
+def grows(w):
+    h = w["hair"]
+    return clearance(w)!=0 and min(h.get("density",1),h.get("thickness",1))>0 and bool(
+        h.get("length",8) or h.get("bun") or h.get("tie") or h.get("locks") or h.get("guides"))
+
+
+def loose_length(w):
+    """Centimetres left to fall, after gathering the hair."""
+    if not grows(w): return 0
+    h = w["hair"]
+    length = h.get("length",8)
+    held = ties(h,length)
+    free = 0 if any(q.get("take","all") in (None,"all") for q in held) else length
+    drawn = [np.linalg.norm(np.diff(np.asarray(line)[:,:3],axis=0),axis=1).sum()
+             for kind in ("guides","locks") for line in h.get(kind,()) if len(line)>1]
+    return max([free,*drawn]+[q.get("length",length) for q in held if q.get("end","fall")=="fall"])
 
 
 class Worn(Figure):
@@ -536,26 +554,70 @@ class Worn(Figure):
         self.surface,self.corners,self.alive = hair.surface,hair.corners,hair.alive
 
     @classmethod
-    def between(cls, hair, head, chest, gust=(0,0,0)):
-        pose = np.empty((4,4),"f4")
+    def between(cls, hair, head, chest, gust=(0,0,0), wave=None):
+        pose = np.zeros((6,4),"f4")
         pose[:3] = np.linalg.solve(head[:,:3],chest-head)
         pose[3] = (*gust,EAR)
+        if wave is not None: pose[4:] = wave
         return cls(hair,pose)
 
     def finer(self, hair):
         return Worn(hair,self.pose)
 
+    def bounds(self):
+        box,g = self.hair_rest.box,self.pose
+        both = np.vstack((box,box+box@g[:3,:3].T+g[:3,3]))
+        gust,wave = g[3,:3],g[4,:3]
+        if not wave.any(): return np.vstack((both,both+gust))
+        return np.vstack((both,both+gust-wave,both+gust+wave))
+
+    @property
+    def still(self):
+        return not self.pose[3,:3].any() and not self.pose[4,:3].any() and (
+            not self.pose[:3].any() or self.hair_rest.box[:,2].min()>=EAR)
+
     @cached_property
     def weight(self):
-        return hanging(self.hair_rest.positions[:,2:])
+        return hanging(self.hair_rest.positions[:,2:],self.surface[:,3:4])
 
     @cached_property
     def positions(self):
         p,g = self.hair_rest.positions,self.pose
-        return p+self.weight*(p@g[:3,:3].T+g[:3,3])+self.surface[:,3:4]**2*g[3,:3]
+        if self.still: return p
+        at = p@g[:3,:3].T
+        at += g[:3,3]
+        at *= self.weight
+        at += p
+        gust = g[3,:3]
+        if g[4,:3].any():
+            gust = gust+np.sin(at@g[5,:3,None]+g[5,3])*g[4,:3]
+        if gust.any(): at += self.surface[:,3:4]**2*gust
+        return at
 
     def direction(self, n):
-        return norm(n+self.weight*(n@self.pose[:3,:3].T))
+        if self.still: return norm(n)
+        d = n@self.pose[:3,:3].T
+        d *= self.weight
+        d += n
+        return norm(d)
+
+    def tip(self, turn, shift):
+        """Lowest point of a single person's hair. Project only heights until we know which one."""
+        p,g = self.hair_rest.positions,self.pose
+        up = turn[2]
+        change,lift,wind = up@g[:3,:3],up@g[:3,3],up@g[3,:3]
+        low,bends = np.inf,change.any() or lift
+        for start in range(0,len(p),65536):
+            take = slice(start,start+65536)
+            q,u = p[take],self.surface[take,3]
+            z = q@up
+            if bends: z += hanging(q[:,2],u)*(q@change+lift)
+            if wind: z += u*u*wind
+            i = z.argmin()
+            if z[i]<low: low,best = z[i],start+i
+        q,u = p[best],self.surface[best,3]
+        at = q+hanging(q[2],u)*(g[:3,:3]@q+g[:3,3])+u*u*g[3,:3]
+        return turn@at+shift
 
     @cached_property
     def normals(self):
@@ -571,7 +633,7 @@ def comb(w,m,j):
     from .head import kit
     h,v = w["hair"],m["_vault"]
     trim = clearance(w)
-    if trim==0 or h.get("density",1)<=0 or not (h.get("length",8) or h.get("bun") or h.get("locks")): return
+    if not grows(w): return
     mesh = v,normals(v,kit()[2][:22288]),None,kit()[2][:22288]
     # What nobody said follows from who it is, near and far alike: where the part is, how open the forehead, and a fringe on one in eight.
     dice = np.random.default_rng(crc32(json.dumps([w["age"],round(w["height"],3),w["male"],h["length"],h.get("curl")]).encode())).random(5)
@@ -585,6 +647,7 @@ def comb(w,m,j):
     f = hair(None,mesh,h["ink"],seed=w["seed"],j=j,trim=trim,body=m.get("_drape"),skin=pigment(w["skin"]["color"]) if "ink" in w["hair"] else None,**{k:v for k,v in h.items() if k!="color"})
     if f is not None:
         f.wind = w.get("wind",[0,0])
+        f.loose = min(1,loose_length(w)/48)
         # The two turns of this box enclose every blend, without reading the strands again.
         lo,hi = f.positions.min(0),f.positions.max(0)
         f.box = np.where(np.arange(8)[:,None]&[1,2,4],lo,hi)
@@ -674,7 +737,9 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
     own_ink = ink*(1-.48*h["wet"])
     ink = np.clip(ink,.0005,1)[:,None]**(1+.25*deep)*(1-.72*deep)*(1-.48*h["wet"])*(.7+.3*smooth_(0,.3,np.linspace(0,1,K)))[:,None]
     finish = -11.45-.35*h["wet"]
-    still = any(k.end=="wind" for k in ropes)
+    still = np.zeros(N,bool)
+    for k in ropes:
+        if k.end!="fall": still[:len(k.take)] |= k.take
     if j:                                                                  # what is far away is closed inside, and from very far that is all of it
         inside_ = closed(bulk,path,own_ink*(.85 if j<2 else .8),head,h,o,finish-1,still,j,
                          bool(fringe) if grown else True,bool(ropes) and np.mean(np.any([k.take>0 for k in ropes],0))>.6,body if grown else None)
@@ -688,11 +753,12 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
         few = np.flatnonzero((fine>.75)&(thick>.3*usual[with_]))[:1500]    # and nothing that strayed, unless all of it has
         if not len(few): few = np.arange(N)[:1500]
         broad *= (N/len(few))**.6
-        path,fine,ink,N = path[few],fine[few],ink[few],len(few)
+        path,fine,ink,still,N = path[few],fine[few],ink[few],still[few],len(few)
     f = ribbons(path,broad*fine*dice.uniform(.75,1.25,N),ink,taper=(.8,1,1,.85,.25+.45*h["blunt"]))
     if clay: return f
     q = f.positions*100
-    f.surface[:,3] *= np.clip((1.59-f.positions[:,2])/.17,0,1)*(0 if still else .95)
+    f.surface[:,3] *= np.clip((1.59-f.positions[:,2])/.17,0,1)*.95
+    if still.any(): f.surface[:,3].reshape(N,-1)[still] = 0
     f.surface[:,5] = finish
     f.out,f.streak = bulk.out(q).astype("f4"),combs(path,o).repeat(2,0).astype("f4")
     if j:
@@ -755,9 +821,11 @@ def closed(bulk,path,ink,head,h,o,finish,still,j,fringed,back,body=None):
     lie = norm((norm(np.gradient(path,axis=1)).reshape(-1,3)[i]*w[...,None]).sum(1))
     look = np.zeros((len(p),6),"f4")
     look[:,:3] = np.clip((ink[i]*w[...,None]).sum(1),0,.9)
-    look[:,3] = (i[:,0]%K)/(K-1)*np.clip((1.59-p[:,2]*.01)/.17,0,1)*(0 if still else .95)
+    look[:,3] = (i[:,0]%K)/(K-1)*np.clip((1.59-p[:,2]*.01)/.17,0,1)*.95
+    look[still[i[:,0]//K],3] = 0
     look[:,5] = finish
     f = Figure((p*.01).astype("f4"),lie.astype("f4"),look,t.ravel().astype("u4"))
+    if j>1: f.fall = look[:,3:4].copy()         # the distant surface needs both columns for streaks
     f.out,f.streak = bulk.out(p).astype("f4"),across(p,o,h["part"],back)
     return f
 

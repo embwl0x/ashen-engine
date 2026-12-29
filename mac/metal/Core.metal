@@ -131,7 +131,7 @@ struct CoreObject {
     uint glows;                          // from the first record on: which objects glow,
     float upto;                          // and the share of the light that they and those before them give
     uint name;                           // what a film finds it by in the pictures around
-    uint wrapped;                        // number of vertices with a separate float3 after the surface
+    uint wrapped;                        // number of vertices with a separate float3 after the surface, or 1 for combed hair
     float moment, emission;              // for light along real paths
     uint triangles;
     float breeze;
@@ -256,8 +256,12 @@ inline float3 corePoint(const device CoreObject &o, uint i) {
 #endif
 }
 
+inline float3 strandNormal(float3 n) { return n/max(length(n),1.e-14f); }
+
 inline float3 coreNormalAt(const device CoreObject &o, uint i) {
     float3 n = coreKey(o,o.normals,i);
+    // At rest keep the normalization coreHair gave the original tangent.
+    if (o.finish.z==-11.f && o.wrapped==1 && o.points==o.wrap) n = strandNormal(n);
     // Two keys can face opposite ways halfway through a step.
     if (o.finish.z == -21.f && dot(n,n) < 1e-9f) n = float3(0,0,1);
     return corePlacedNormal(o,n);
@@ -616,12 +620,14 @@ kernel void coreHair(const device packed_float3 *points [[buffer(0)]], const dev
                      device packed_float3 *bent [[buffer(4)]], device packed_float3 *turned [[buffer(5)]],
                      uint i [[thread_position_in_grid]]) {
     float3 p = points[i], n = normals[i];
-    float w = smoothstep(0.f,.09f,pose[3].w-p.z);
     float3x3 change(pose[0].xyz,pose[1].xyz,pose[2].xyz);
     float u = surface[2*i+1].x;
-    bent[i] = p+w*(p*change+float3(pose[0].w,pose[1].w,pose[2].w))+u*u*pose[3].xyz;
-    float3 d = n+w*(n*change);
-    turned[i] = d/max(length(d),1.e-14f);
+    float w = smoothstep(0.f,.09f,pose[3].w-p.z)*smoothstep(0.f,.5f,u);
+    float3 at = p+w*(p*change+float3(pose[0].w,pose[1].w,pose[2].w));
+    float3 gust = pose[3].xyz;
+    if (any(pose[4].xyz!=0.f)) gust += pose[4].xyz*sin(dot(pose[5],float4(at,1.f)));
+    bent[i] = at+u*u*gust;
+    turned[i] = strandNormal(n+w*(n*change));
 }
 #endif
 
@@ -1413,9 +1419,21 @@ fragment float4 coreSky(CoreSky in [[stage_in]], constant CoreView &view [[buffe
 // A strand is a flat ribbon for rays and turns to face the eye when it is drawn.
 // Its normals run along it and finish.y is half its width, negative on one edge.
 inline float3 strandPoint(const device CoreObject &o, uint i, constant CoreView &view, float3 along) {
-    float3 t = float3(o.normals[i]), side = normalize(cross(t,abs(t.z)<.95f ? float3(0,0,1) : float3(0,1,0)));
     float half_ = float3(o.surface[2*i+1]).y;
-    float4 p = float4(float3(o.points[i])-side*half_,1.f);
+    float4 p = float4(float3(o.points[i]),1.f);
+    float3 side;
+    if (o.wrapped==1 && o.points!=o.wrap) {
+        // A shell may precede the ribbons by an odd number of vertices. Width names the mate.
+        if (half_==0.f) return corePlaced(o,p);
+        float3 other = o.points[half_>0.f ? i+1 : i-1];
+        side = strandNormal(p.xyz-other);
+        p.xyz = .5f*(p.xyz+other);
+    } else {
+        float3 t = float3(o.normals[i]);
+        if (o.wrapped==1) t = strandNormal(t);
+        side = normalize(cross(t,abs(t.z)<.95f ? float3(0,0,1) : float3(0,1,0)));
+        p.xyz -= side*half_;
+    }
     float3 at = float3(dot(o.place[0],p),dot(o.place[1],p),dot(o.place[2],p));
     float size = length(float3(dot(o.place[0].xyz,side),dot(o.place[1].xyz,side),dot(o.place[2].xyz,side)));
     // From afar a strand is drawn at least most of a pixel wide, so it stays a line and not a row of dots.
@@ -1424,13 +1442,6 @@ inline float3 strandPoint(const device CoreObject &o, uint i, constant CoreView 
     return at+normalize(cross(along,view.eyeAndPlane.xyz-at))*half_;
 }
 
-// Crowd hair marks its wind and sway with negative roughness. A shot keeps its own data.
-inline float2 strandDrift(const device CoreObject &o, uint i, float4 data, float t, float z) {
-    if (o.finish.x >= 0.f) return 0.f;
-    float3 lock = coreFinish(o,i);
-    if (lock.z >= -11.42f) return 0.f;
-    return lock.x*lock.x*(data.zw+.019f*data.xy*(1.f+.28f*sin(5.f*t+z*18.f)));
-}
 #endif
 
 #if ASHEN_WORN
@@ -1561,7 +1572,9 @@ inline float4 motion(const device CoreObject &o, uint corner, constant CoreView 
     int i = route(v);
     const device CoreObject &end = o.later ? *o.later : o;
     float3 p = corePoint(end,corner);
+#if ASHEN_GROW || ASHEN_MATTER || ASHEN_NATURE
     float t = skyRow(v,i+4).y;
+#endif
 #if ASHEN_GROW
     p = blown(end,corner,p,t);
 #elif ASHEN_MATTER
@@ -1569,7 +1582,6 @@ inline float4 motion(const device CoreObject &o, uint corner, constant CoreView 
         p.z += .084f*saturate(-33.f-end.surface[2*corner+1].z)*sin(dot(p.xy,float2(3,5))+t*5.f);
 #elif ASHEN_LIFE == 3
     p = strandPoint(end,corner,v,coreNormal(end,corner));
-    p.xy += strandDrift(end,corner,end.data,t,p.z);
 #elif ASHEN_LIFE == 5
     if (end.surface && abs(float3(end.surface[2*corner+1]).z+19.f) < .5f) p = strandPoint(end,corner,v,coreNormal(end,corner));
 #endif
@@ -1673,9 +1685,6 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
     if (coreFinish(o,i).z != .5f) albedo *= o.albedo.xyz;
 #endif
     float4 data = s > 0.f ? mix(o.data,o.later->data,s) : o.data;
-#if ASHEN_LIFE == 3
-    at.xy += strandDrift(o,i,data,view.zenithAndTime.w,at.z);
-#endif
     const float3 stood = at;
 #if ASHEN_NATURE
     at = natureVertex(o, i, at, normal, view, view.zenithAndTime.w);
