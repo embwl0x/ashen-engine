@@ -920,7 +920,7 @@ def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080,target=None):
         for k,people in enumerate(riders):
             mine = number%len(riders)==k
             if not mine.any(): continue
-            aboard.append((people.drawing(t,name,eye,turn[mine],at[mine],None,host.casts_shadow,host.material.tag,True,fov,pixels),f".riders{i}.{k}"))
+            aboard.append((people.drawing(t,name,eye,turn[mine],at[mine],None,host.casts_shadow,host.material.tag,True,fov,pixels,placements=ids[mine]),f".riders{i}.{k}"))
         for j,(body,axle,(coat,coats)) in enumerate(pieces):
             mine = number%coats==coat
             if not mine.any(): continue

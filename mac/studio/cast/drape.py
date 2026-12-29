@@ -944,6 +944,8 @@ def worn(made,wear,do,pose,life,duration,wind,t):
     q = row(wear,PATTERN)
     if "span" not in q: raise Problem("wear","Give the panel a span in cm or try cape")
     key = repr((q,do,pose,life,duration,wind))
+    def standing(s):
+        return made.bones.standing(s,do,pose or made.doc.get("pose",{}),made.living if life is None else life)
     if getattr(made,"dressed",None)!=key:
         bones = made.bones
         p,flat = mantle(q)
@@ -964,8 +966,7 @@ def worn(made,wear,do,pose,life,duration,wind,t):
             if flat_back:
                 from ..sculpt import rotate
                 p = p@rotate(59).T
-            pose = pose or made.doc.get("pose",{})
-            turns = [bones.standing(s,do,pose,made.living if life is None else life) for s in np.linspace(0,duration,n+1)]
+            turns = [standing(s) for s in np.linspace(0,duration,n+1)]
             R,T = map(np.array,zip(*turns))
             a = np.linspace(0,2*np.pi,9)[:-1]
             points,normals = [],[]
@@ -1008,19 +1009,25 @@ def worn(made,wear,do,pose,life,duration,wind,t):
         home = np.dstack((fit.reshape(n+1,-1,3),np.broadcast_to(pins.ravel(),(n+1,h*w))))
         near = cKDTree(body[0,:,0,:3]).query(home[0,:,:3],workers=hands())[1]
         times = np.arange(n+2)*duration/n
-        cuts = cuts_at(fit[:,0,w//2],R,np.diff(times)[:-1])
+        cuts = cuts_at(fit[:,0,w//2],R,np.diff(times)[:-1]) if bones else {}
         points,_ = settle([(fit[0],weft,warp,np.zeros((h,w,2)))],[],home,mat,(body,beneath(*body[0,:,:,:3].swapaxes(0,1),.1),(near,np.full(h*w,-1))),times,wind,floor=-1.e8,cuts=cuts)
         made.panels = np.pad(points.reshape(n+1,-1,3),((1,1),(0,0),(0,0)),mode="edge")
-        made.cuts = cuts
+        made.cuts = {k:(at,R[k].copy(),T[k].copy()) for k in cuts}
         made.fabric = Fabric(sheet(1,1,w,h)[1],h*w,rounds=1,thickness=mat.get("thickness",.28)*.01)
         made.dressed = key
     at = np.clip(t/duration,0,1)*(len(made.panels)-3)
-    panels = made.panels
-    if made.cuts:
-        # The four samples of a shutter interpolation must be on the same side of a cut.
-        i = int(at)
-        start = i+1 if i in made.cuts or i-1 in made.cuts else i
-        end = i+1 if i in made.cuts else i+2 if i+1 in made.cuts else i+3
-        panels = panels[np.arange(i,i+4).clip(start,min(end,len(panels)-1))]
-        at -= i
-    return made.fabric.mesh(between(panels,1+at),q.get("color","#8e242b"))
+    panels,i = made.panels,int(at)
+    if i in made.cuts:
+        # The solver carried the settled piece rigidly across this step. Follow the bone on its own clock.
+        bone,turn,shift = made.cuts[i]
+        R,T = standing(t)
+        points = (panels[i+1]-shift)@turn@R[bone].T+T[bone]
+    else:
+        if i-1 in made.cuts or i+1 in made.cuts:
+            # Neither tangent may reach across a cut.
+            panels = panels[i:i+4].copy()
+            if i-1 in made.cuts: panels[0] = panels[1]
+            if i+1 in made.cuts: panels[3] = panels[2]
+            at -= i
+        points = between(panels,1+at)
+    return made.fabric.mesh(points,q.get("color","#8e242b"))

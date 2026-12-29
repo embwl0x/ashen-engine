@@ -454,7 +454,7 @@ class Crowd:
         body = np.searchsorted([-1340,-405,-96],-dots(.96,1.19))
         return np.stack((body,np.searchsorted([-1050,-370,-96],-dots(1.55,.42)/(scale**.5))))
 
-    def drawing(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080,density=1,aim=None,lens=None,check=None,street_z=None):
+    def drawing(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080,density=1,aim=None,lens=None,check=None,street_z=None,placements=None):
         start,turn,lap = self.places(t,R,T,target,street_z)
         start,turn = start.reshape(-1,3),turn.reshape(-1,3,3)
         if check:
@@ -578,8 +578,8 @@ class Crowd:
             look[copies] = np.clip(np.degrees(np.arctan2(across,-back)),-65,65)
             tilt[copies] = np.clip(np.degrees(np.arctan2(1.57*self.stature[i]-up,np.hypot(across,back))),-35,42)
         # Pack the placements once. Only a batch's pose and shadow bounds differ.
-        own = np.arange(len(start))%self.count
-        ids = np.arange(len(start))+len(start)*lap[own] if self.lanes and not self.lanes[0][-1] else None
+        own = rows%self.count
+        ids = rows+len(start)*lap[own] if placements is None else placements[rows//self.count]*self.count+own
         pool = Swarm(self.batches[0][1][0],start,turn,self.size[own],shadow=shadow,traced=False,ids=ids,tag=tag,data=self.dyes[own])
         scale = self.size.max(1)[own]
         # The keys live on the GPU. Advance every clock in the same pass over the records.
@@ -608,6 +608,7 @@ class Crowd:
         for pick,poses,period,phase,dye,spin in facing():
             group = pool.subset(pick)
             group.owner,group.known_as,group.who = name,f"{name}.batch{pick[0]}",pick
+            group.batch,group.detail = group.known_as,level
             if not hasattr(poses[0],"parts"): group.form = poses[0]              # all its poses have the same corners
             if period is None:
                 group.mesh = poses[0].loop
@@ -649,7 +650,6 @@ class Crowd:
                     piece = group.subset(slice(None))
                     piece.records = group.records.copy()
                     piece.records[:,30] = -11
-                    piece.known_as += ".hair"
                     count = players.last_key(period)+1 if phase is None else len(poses)
                     def between(bone): return bone[int(j)%len(bone)]*(1-u)+bone[(int(j)+1)%len(bone)]*u
                     a = awake if act else between(heads)
@@ -672,7 +672,8 @@ class Crowd:
                     for row,frame in enumerate(place):
                         one = piece.subset(slice(row,row+1))
                         one.who = pick[row:row+1]
-                        one.known_as += f".{pick[row]}"
+                        one.batch = f"{name}.batch{pick[row]}"
+                        one.known_as = one.batch+".hair"
                         gust,wave = np.linalg.solve(frame[:,:3],np.stack((wind+sway,.28*wind),1)).T
                         height = 18*frame[2]
                         height[3] += 5*t
