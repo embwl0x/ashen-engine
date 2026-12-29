@@ -121,13 +121,13 @@ ACTIONS = {
     "sound": ("Create a stereo WAV. Pass seconds and a soundtrack, musical parts or timed effects.",
               {"seconds":number(.01,3600), **sound.OPTIONS, "dry_run":OPTIONS["dry_run"]}),
 }
-PLACE = "Use agent bring PICTURE --kind place for a place or agent film FOLDER for a sequence of pictures. Building or drawing a figure from pictures needs a Mac."
-IMPORT = ("Bring in a model, a scene or a picture. "+PLACE, {
+PLACE = "Building or drawing a figure from pictures needs OpenGL on Linux or a Mac."
+IMPORT = ("Bring in a model, a scene or a picture. One figure on a plain backdrop becomes a figure that walks and waves. Use agent bring PICTURE --kind place for a place or agent film FOLDER for a sequence of pictures. A figure from several sides needs a Mac.", {
     **ACTIONS["bring"][1],
-    "picture":{"type":"string","description":"A picture or the name of a saved place."},
-    "set":{"type":"object","description":"Change a model or a place."},
+    "picture":{"type":"string","description":"A picture or the name of a saved figure or place."},
+    "set":{"type":"object","description":"Change a model or a place, or put the joints of a figure right, such as {\"right_arm\": [[x,y],[x,y],[x,y]]} in pixels of the picture."},
     "near":{"anyOf":ACTIONS["bring"][1]["near"]["anyOf"],"description":"A name or [x, y, width] in pixels of the picture."},
-    "kind":choice("place","model","scene")})
+    "kind":choice("person","animal","thing","place","model","scene")})
 
 GUIDE = {
     "examples":list(BUILTINS),
@@ -459,7 +459,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
             if local and what and not model and connect_first(what): return connected(what, params, way, backend)
             if model and local and (params.get("kind") == "scene" or not params.get("kind") and what not in models.names()) and Path(what).expanduser().is_file() and (came := connected(what, params, way, backend)): return came
             if not model and not (what and getattr(backend, "places", False) and "model" not in params):
-                raise Problem("model", "Give a supported 3D model file or a saved model name. Picture reconstruction needs a Mac")
+                raise Problem("model", "Give a supported 3D model file or a saved model name"+(". A picture goes in as picture" if getattr(backend, "places", False) else ". Pictures become figures and places with OpenGL on Linux or on a Mac"))
             if model and not local and (not re.fullmatch(models.NAME, what) or params.get("set") or params.get("height")):
                 raise Problem("model", "Import or change files with ./run.sh agent bring, then use the saved model name")
         elif what and Path(what).expanduser().is_dir():
