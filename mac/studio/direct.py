@@ -31,7 +31,7 @@ HOOKS = {
     "SKY": ("Paint the sky before geometry. Write sky using in.ndc and t.", "sky *= .8f;"),
     "MOVE": ("Bend vertices before projection. Write at using local, tag, data and t. Shadows use the original mesh.", "at.x += .1f*sin(t+local.z);"),
     "MATERIAL": ("Before lighting change base, n, roughness, metalness, emission, unlit or clear. Read tag and data.", "roughness = .2f;"),
-    "SURFACE": ("After lighting change rgb, clear or mark. Read p, n, tag and data. Traced secondary hits use Core materials.", "rgb *= .8f;"),
+    "SURFACE": ("Change rgb, clear or mark after lighting. In Photo, rgb changes only the light a traced surface emits.", "rgb *= .8f;"),
     "POST": ("Change the finished picture after lighting. Write color using top-left uv, image and mark.", "color *= .8f+.2f*uv.y;"),
 }
 LAMP_POWER_MAX = 1e6
@@ -1257,7 +1257,7 @@ def hops(shot, between, check=None):
                 return []
         return [*(seek(a, lo) if lo-a > .01 else []), hi, *(seek(hi, b) if b-hi > .01 else [])]
     try:
-        return seek(*between)
+        return [at for a, b in zip(between, between[1:]) for at in seek(a, b)]
     finally:
         shot.sites.pop("lenses", None)
         if kept is not None: shot.sites["lenses"] = kept
@@ -1265,6 +1265,7 @@ def hops(shot, between, check=None):
 
 class Script:
     interval = Shot.interval                     # a frame beside a cut is drawn from its own side only
+    hops = hops
 
     def __init__(self, path, *, sound=False, text=None, check=False):
         """The shot in a file, or in what comes through a pipe for "-". A copy in another process is given the `text` that ran here."""
@@ -1323,9 +1324,9 @@ class Script:
         cuts = module.get("CUTS")
         if isinstance(cuts, (list, tuple)) and cuts and all(isinstance(at, (int, float)) for at in cuts):
             self.data["cuts"] = [{"at": float(at), "view": "camera"} for at in sorted(cuts) if 0 < at < self.data["duration"]]
-        if check: self.hooks = [k for k in ("SKY","MOVE","MATERIAL","SURFACE","POST") if module.get(k)]
+        self.hooks = [k for k in ("SKY","MOVE","MATERIAL","SURFACE","POST") if module.get(k)]
         self.branches,self.cast_changes = set(),set()
-        if check or "person" in self.calls:
+        if check or "person" in self.calls or "cuts" not in self.data:
             from .events import Timeline
             # Test both sides of time branches without searching every quarter second through arbitrary Python.
             end, marks = self.data["duration"], set()
@@ -1367,7 +1368,8 @@ class Script:
         """Find where the camera hops from one view to another, unless the shot says."""
         if "cuts" not in self.data:
             end = self.data["duration"]
-            times = np.linspace(0, end, 2+int(end*4)).tolist()
+            # A short view can start and end between two regular looks.
+            times = sorted(set(np.linspace(0, end, 2+int(end*4)).tolist()) | self.branches | {t for t in self.cast_changes if t < end})
             spans = list(zip(times, times[1:]))
             began = perf_counter()
             look = partial(hops, self, check=check)

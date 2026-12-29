@@ -6028,11 +6028,11 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
     // Its light comes along real paths, see Paths.metal. Here it only says what it is.
     float3 flat_ = cross(dfdx(ground),dfdy(ground));
     if (dot(flat_,v) < 0.f) flat_ = -flat_;
-    bool open = !unlit && !smoke;
+    bool scatter = !unlit && !smoke;
 #if ASHEN_NATURE
-    open = open && !natOcean;
+    scatter = scatter && !natOcean;
 #endif
-    if (open) {
+    if (scatter) {
         float thin = 0.f, mirror = wetCoat ? waterF0 : max(.04f,.2f*in.reflection);
 #if ASHEN_CITY
         mirror = max(mirror,topcoat.x);

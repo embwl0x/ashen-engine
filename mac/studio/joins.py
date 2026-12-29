@@ -143,7 +143,7 @@ class Frame:
         if len(self.R)==1 and (self.ids is None or self.born is None and getattr(one,"follows_body",False)): return self.first(one)
         many = Swarm.of(one,self.R,self.T)
         many.ids,many.born = self.ids,self.born
-        for k in ("known_as","owner","part","moving","studio_primitive","model","face_key","_float_party","_float_opts"):
+        for k in ("known_as","owner","part","moving","studio_primitive","model","face_key","bulb","_float_party","_float_opts"):
             if k in vars(one): setattr(many,k,getattr(one,k))
         return many
 
@@ -314,8 +314,20 @@ class Frames:
         def carried(frame):
             return moves.get(frame.party,WORLD).then(frame)
         if lamps:
-            scene.lamps = [row for i,lamp in enumerate(scene.lamps)
-                           for row in (carried(lights[i]).lights(lamp) if i in lights else [lamp])]
+            placed, starts = [], []
+            for i,lamp in enumerate(scene.lamps):
+                starts.append(len(placed))
+                placed.extend(carried(lights[i]).lights(lamp) if i in lights else [lamp])
+            scene.lamps = placed
+            for one in scene.objects:
+                if not hasattr(one,"bulb"): continue
+                first = starts[one.bulb]
+                if hasattr(one,"records"):
+                    # Frame.lights sorts lamps by id. The bulbs stay in draw order.
+                    rows = np.arange(first,first+one.count)
+                    if one.ids is not None: rows[np.argsort(one.ids)] = rows.copy()
+                    one.bulb = rows
+                else: one.bulb = first
         for frame,rows in glows:
             frame = carried(frame)
             placed = vars(scene).setdefault("glows",[])

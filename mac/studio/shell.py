@@ -52,14 +52,21 @@ def standing(stage, clips, at):
                 yield n.name, q, p @ A.T+one[:3, 3], unit(m @ tilt.T), f[:, ::-1] if flat < 0 else f
 
 
+def sampled(a, uv, ways):
+    h, w = a.shape[:2]
+    at = np.stack([np.clip(v, 0, 1) if way == CLAMP else 1-abs(v % 2-1) if way == MIRROR else v % 1 for v, way in zip(np.nan_to_num(uv).T, ways)], 1)
+    return linear(a[np.minimum((at[:, 1]*h).astype(int), h-1), np.minimum((at[:, 0]*w).astype(int), w-1), :3]/255.)
+
+
 def inked(stage, q):
     """The color at each point as bytes, with what its picture shows there."""
     look = stage.looks[q.look]; c = np.tile(np.asarray(look.color[:3], float), (len(q.p), 1))
     if q.ink is not None: c *= q.ink[:, :3]
     uv = q.dye if q.dye is not None else q.uv
-    if look.base is not None and uv is not None:
-        a = look.base; h, w = a.shape[:2]; at = np.nan_to_num(uv); at = np.stack([np.clip(v, 0, 1) if way == CLAMP else 1-abs(v % 2-1) if way == MIRROR else v % 1 for v, way in zip(at.T, look.ways[0])], 1); c *= linear(a[np.minimum((at[:, 1]*h).astype(int), h-1), np.minimum((at[:, 0]*w).astype(int), w-1), :3]/255.)
-    return eight(srgb(c+np.asarray(look.glow)))
+    if look.base is not None and uv is not None: c *= sampled(look.base, uv, look.ways[0])
+    glow = np.asarray(look.glow)
+    if look.shine is not None and q.uv is not None: glow = glow*sampled(look.shine, q.uv, look.ways[3])
+    return eight(srgb(c+glow))
 
 
 def lines(form, rows): return ("\n".join(map(form.__mod__, map(tuple, rows.tolist())))+"\n").encode() if len(rows) else b""
