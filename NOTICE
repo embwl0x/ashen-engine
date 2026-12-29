@@ -10,6 +10,8 @@ Dances and everyday movements were measured on data obtained from mocap.cs.cmu.e
 
 Surface measurements from ambientCG (CC0 1.0), https://ambientcg.com/
 
+The fabric values in mac/studio/fabrics.py were taken from Physika (MIT OR Apache-2.0), Copyright (c) 2026 Nullframe, Inc., which names the measurements they come from.
+
 The age, sex and weight shapes for the head come from MakeHuman (CC0 1.0).
 The head model is adapted from ICT-FaceKit.
 
