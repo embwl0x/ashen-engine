@@ -1350,10 +1350,15 @@ class Script:
                 except Felt as air: return np.zeros(3) if air.args[0] is None else air.args[0]
                 return np.r_[getattr(stage.scene, "wind", (0, 0)), 0.]
             def carry(t): return np.eye(3), np.zeros(3)
-            def wind(t): return felt(min(t, end))
+            def wind(t):
+                # Air changes slowly. Ten looks a second at the script do, on the same beats for everybody.
+                k, f = divmod(min(max(t, 0), end)*10, 1); a = felt(k/10)
+                return a+(felt(min((k+1)/10, end))-a)*f if f else a
             carry.moves, carry.wind = False, wind
+            carry.calm = not any(felt(t).any() for t in np.linspace(0, end, 2+int(end)))
             self.airs[key] = carry
-        return self.airs[key]
+        carry = self.airs[key]
+        return None if now is None and carry.calm else carry      # what hangs in still air needs no history of it
 
     def names(self, stage, t):
         """What the calls of the shot put on the stage at this moment is called when no hand has changed anything."""

@@ -309,7 +309,7 @@ class Drape:
         # Everyone extends the same run in the same pieces, whichever frame came first.
         while run.end <= last:
             end = run.end+RATE//4 if run.end >= 0 else 3
-            run.keep(end, *whole(fall, self.worn, s.start[s.order[0]], run.cloth, run.end, [stands(k) for k in range(run.end, end)]))
+            run.keep(end, *whole(fall, self.worn, s.start[s.order[0]], run.cloth, run.end, [stands(k) for k in range(run.end, end)], local=once))
         x = between(run.frames, at-BEFORE//2-(run.end-len(run.frames))).astype(float)
         if goes: C, c = carried(t); x = (x-c) @ C
         return x
