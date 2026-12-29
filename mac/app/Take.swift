@@ -21,12 +21,13 @@ struct Take: Codable, Equatable {
     var movie: String?          // and the file it is there. Without `from` that is gone, or another one by now
     var scene: String?          // or, when that is gone, the scene that lies beside it
     var receipt: String?        // with what says how it was drawn
+    var watched: String?        // a watch folder's movie, empty for an old watch without a source
 
     var url: URL { URL(fileURLWithPath: media) }
     var aspect: Double { width > 0 && height > 0 ? Double(width)/Double(height) : 1 }
     var isFilm: Bool { kind == .film }
     var isLook: Bool { path.contains("/takes/.live/past/") }                       // drawn to be looked at once, or shown by an agent
-    var isCheck: Bool { name == "Watched" && (kind == .sheet || media.hasSuffix("/motion.mp4")) }
+    var isCheck: Bool { watched != nil }
 }
 
 /// Takes of the same scene or the same film, newest first.
@@ -88,11 +89,12 @@ enum Reader {
         let inside = Set(list(folder))
         if !folder.contains("/takes/"), inside.contains("receipt.json"), let take = shot(folder, stamp) { return [take] }          // one that somebody put elsewhere
         if name.hasPrefix("watch-") {
+            let watched = json(folder+"/source.json")?["movie"] as? String ?? ""
             let views = ["look.jpg", "near.jpg", "comparison.jpg", "moments.jpg", "detail.jpg", "motion.mp4"].filter(inside.contains)
             return views.map { file in
                 let media = folder+"/"+file
                 return sized(Take(path: file == views.first ? folder : media, media: media, kind: file == "motion.mp4" ? .film : .sheet,
-                                  date: Date(timeIntervalSince1970: stamp), name: "Watched", stamp: stamp))
+                                  date: Date(timeIntervalSince1970: stamp), name: "Watched", source: folder, stamp: stamp, watched: watched))
             }
         }
         let media = inside.filter { movies.union(pictures).contains(($0 as NSString).pathExtension.lowercased()) }.sorted()
@@ -357,14 +359,16 @@ extension StringProtocol {
 /// Which takes belong together: those whose sources mostly say the same.
 struct Shelf {
     private struct Kept { var id: Int; var says: Set<Int>; var titles: [String: Int] = [:]; var takes: [Take] = []; var film: String? }
-    private var kept: [Kept] = [], films: [(date: Date, at: Int, root: Substring)] = [], bySource: [String: Int] = [:], byName: [String: Int] = [:]
+    private var kept: [Kept] = [], films: [String: (date: Date, at: Int)] = [:], bySource: [String: Int] = [:], byName: [String: Int] = [:]
     private var who: [Int: Set<Int>] = [:]                   // which of them say a line
 
     static func works(_ takes: [Take]) -> [Work] {
         var shelf = Shelf()
+        let originals = takes.filter { !$0.isCheck }
         // Films first, so that the looks taken on the way to one find it.
-        for take in takes where take.isFilm && !take.says.isEmpty && take.source == nil { shelf.place(take) }
-        for take in takes.sorted(by: { $0.date < $1.date }) where !(take.isFilm && !take.says.isEmpty && take.source == nil) { shelf.place(take) }
+        for take in originals where take.isFilm && !take.says.isEmpty && take.source == nil { shelf.place(take) }
+        for take in originals.sorted(by: { $0.date < $1.date }) where !(take.isFilm && !take.says.isEmpty && take.source == nil) { shelf.place(take) }
+        for take in takes where take.isCheck { shelf.place(take) }
         return shelf.kept.map { k in
             let takes = k.takes.sorted { $0.date > $1.date }
             let title = k.film ?? k.titles.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key ?? Shelf.when(takes.last!.date)
@@ -376,7 +380,7 @@ struct Shelf {
 
     private mutating func place(_ take: Take) {
         // The small pictures of a film lie behind that film.
-        if take.isCheck, let film = films.filter({ $0.root == Shelf.root(take) && $0.date <= take.date && $0.date > take.date-1800 }).max(by: { $0.date < $1.date }) {
+        if let movie = take.watched, let film = films[movie] {
             var take = take
             take.date = film.date-0.001
             kept[film.at].takes.append(take)
@@ -386,14 +390,14 @@ struct Shelf {
         let title = (own ? take.name : take.name ?? take.called).map(Reader.plain)
         var at = take.source.flatMap { bySource[$0] }
         if at == nil, !take.says.isEmpty { at = nearest(take.says) }
-        if at == nil, let title { at = byName[title.lowercased()] }
+        if at == nil, !take.isCheck, let title { at = byName[title.lowercased()] }
         if at == nil {
             at = kept.count
             kept.append(Kept(id: (take.path).hashValueStable, says: []))
         }
         let i = at!
         kept[i].takes.append(take)
-        if take.isFilm { films.append((take.date, i, Shelf.root(take))) }
+        if take.isFilm && !take.isCheck { films[take.media] = (take.date, i) }
         if !take.says.isEmpty, take.source.map({ bySource[$0] == nil }) ?? true {
             let had = kept[i].says
             if own || kept[i].film != nil { kept[i].says.formUnion(take.says) } else { kept[i].says = Set(take.says) }

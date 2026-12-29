@@ -249,7 +249,7 @@ def taken_in(path, change, height, name, automatic):
     if not path.is_file():
         raise Problem("model", f"No file at {path}")
     path = path.resolve()
-    mark = stamp(path)
+    mark, named = stamp(path), name is not None
     if name is None:
         base = slug(path.stem, "model", 36)
         name, n = base, 1
@@ -284,7 +284,7 @@ def taken_in(path, change, height, name, automatic):
         if source.get("changed") == changed or contents(path, changed) == source.get("sha256"): return name, saved
     data = path.read_bytes()
     digest = sha256(data).hexdigest()
-    if automatic and saved and digest != source.get("sha256") and not current(saved):
+    if automatic and saved and digest != source.get("sha256") and (named or not current(saved)):
         note = f"The source of {name} no longer matches its saved hash. Keeping the saved model. Bring the file again to replace it."
         if change or height: raise Problem("model", note)
         warnings.warn(note)
