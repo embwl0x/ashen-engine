@@ -626,8 +626,8 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
         warp = sewn(p)[1]
         buttoned = gap<2.5*scale
         seams = [(barrel[:,0],LEFT,barrel[:,-1],RIGHT)] if buttoned else []
-        # A soft pull back to the cut lets a fold open again when the body straightens.
-        pin = .0002
+        # A closed or belted bodice returns to its cut. A loose front must not follow the legs.
+        pin = .0002 if not gap or q.get("belt") else 0
         nape = np.ptp(points[b.ring,0])*.5+(1.2+.22*max(0,q.get("neck",3)-3))*scale
         shade = np.ones(p.shape[:2])
         if bare:
@@ -779,6 +779,8 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
         out = norm(way*[1,1,.2])
         hood = q.get("hood",0)*scale*np.cos(np.pi/2*np.linspace(-1,1,n))[:,None]**2.5
         depth = high*(1.45+.75*front) if not q.get("hood") else np.maximum(2*high,hood)
+        # The shoulders lift the fall. Its points hang down the front of the chest.
+        support = 1 if q.get("hood") else 1-front
         h = max(6,round(depth.max()/PITCH)+1)
         step = depth/(h-1)
         rows_ = [top_]
@@ -786,19 +788,23 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
             q0 = rows_[-1]+step*norm(out*((.55 if i<3 else .12)+hood/depth*(1.1-1.7*i/h))+[0,0,-1]+side*front*[.42,0,0])
             ground = height(q0[:,:2])+.6*scale
             # One smooth line, as shears cut it.
-            lift_ = gaussian_filter1d((ground-q0[:,2]).clip(0),4)[:,None]
+            lift_ = gaussian_filter1d((ground-q0[:,2]).clip(0),4)[:,None]*support
             q0 = q0+lift_*[0,0,1]+np.minimum(lift_,step)*out*[1,1,0]*.8
             rows_.append(rows_[-1]+step*norm(q0-rows_[-1]))
         fall = np.stack(rows_)
         base = size+np.arange(n)
-        # Leave the mouth of the bag open at the nape for hair to fall into. Sewing it
-        # shut here would put the two layers on the same side of the hair.
-        opening = around(hood[:,0]/depth[:,0],.5,.8)*around(loose_length(w),14,12)
-        pin = opening*around(np.arange(h)[:,None],3,-6)
-        room = opening*around(np.linspace(0,1,h)[:,None],.4,-.7)
-        fall[:,:,0] *= 1+.22*room
-        fall[:,:,1] += 4*scale*room
-        sewn_at = opening==0
+        if q.get("hood"):
+            # Leave the mouth of the bag open at the nape for hair to fall into.
+            opening = around(hood[:,0]/depth[:,0],.5,.8)*around(loose_length(w),14,12)
+            pin = opening*around(np.arange(h)[:,None],3,-6)
+            room = opening*around(np.linspace(0,1,h)[:,None],.4,-.7)
+            fall[:,:,0] *= 1+.22*room
+            fall[:,:,1] += 4*scale*room
+            sewn_at = opening==0
+        else:
+            # A bend alone can turn inside out. Press the points toward the folded cut.
+            pin = .002*front.T
+            sewn_at = slice(None)
         weft,warp = sewn(fall)
         # Its outer edge is cut long enough to lie flat, or it stands up.
         weft = weft*(1+(0 if q.get("hood") else .14)*np.linspace(0,1,h)[:,None])
