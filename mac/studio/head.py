@@ -193,6 +193,14 @@ def creases():
 
 
 @cache
+def lick():
+    """Where the tongue lifts, among the points of gums and tongue. The palate and the upper gum are in the same piece, but the jaw does not carry them."""
+    b,_,_,moves = kit()
+    x,y,_ = b[14062:17039].T
+    return np.clip((2.2-abs(x))*.8,0,1)*np.clip((-y-5)/2,0,1)*np.clip((-moves["jawOpen"][14062:17039,2]-.05)*4,0,1)
+
+
+@cache
 def phrase(name):
     """Mix words like tired but amused or about to cry. Give like and any changed muscles, or just the muscles."""
     from .schema import Problem
@@ -262,11 +270,9 @@ def motion(w,p,t,lead=0):
     from .schema import Problem
     moves = kit()[3]
     q,d = expression(w,t),np.zeros_like(p)
-    d[:,1] = creases()*(.54*q.get("mouthSmile",0)+.48*q.get("browInnerUp",0))
+    d[:,1] = creases()*(.54*q.get("mouthSmile",0)+.48*q.get("noseSneer",0))
     if lift:=q.pop("tongue",0):
-        x,y,z = kit()[0][14062:17039].T
-        tip = np.clip((2.2-abs(x))*.8,0,1)*np.clip((-y-5)/2,0,1)*np.clip((153-z)*1.5,0,1)
-        d[14062:17039] += (lift*tip)[:,None]*[0,-.27,1.35]
+        d[14062:17039] += (lift*lick())[:,None]*[0,-.27,1.35]
     beat = t*2.43+w["seed"]
     step = np.floor(beat)+human.smooth_(.83,.97,beat%1)
     yaw = q.pop("right",0)+lead+1.03*np.sin(2.39*step)
