@@ -38,12 +38,55 @@ static inline V eddy(V p, V wind, float t) {
     return a;
 }
 
+// A capsule can reach a triangle between three clear corners. Find where its
+// ends meet the face or its side meets an edge, then share that push.
+static void part(V *p, const uint32_t *id, const float *freedom, V a, V b, float ra, float rb) {
+    const V x = p[id[0]], y = p[id[1]], z = p[id[2]];
+    const V cross = simd_cross(y-x, z-x);
+    const float area = simd_length(cross);
+    if (area < 1e-9f) return;
+    const V normal = cross/area;
+    const float da = simd_dot(a-x, normal), db = simd_dot(b-x, normal);
+    if ((da >= ra && db >= rb) || (da <= -ra && db <= -rb)) return;
+    V share{}, push{};
+    float deep = 0;
+    auto tryAt = [&](V w, float t) {
+        const V out = (x-a)+(y-x)*w.y+(z-x)*w.z-(b-a)*t;
+        const float r = ra+(rb-ra)*t, d = simd_length(out);
+        if (r-d <= deep) return;
+        deep = r-d;
+        share = w;
+        push = d > 1e-7f ? out*(deep/d) : normal*deep;
+    };
+    if (da*db < 0) {
+        const float t = da/(da-db);
+        tryAt(contact::nearest(a+(b-a)*t, x, y, z), t);
+    }
+    tryAt(contact::nearest(a, x, y, z), 0);
+    tryAt(contact::nearest(b, x, y, z), 1);
+    for (int i = 0; i < 3; ++i) {
+        const int j = (i+1)%3;
+        const auto [s, t] = contact::crossing(p[id[i]], p[id[j]], a, b);
+        V w{};
+        w[i] = 1-s; w[j] = s;
+        tryAt(w, t);
+    }
+    if (deep <= 0) return;
+    const V move = share*V{freedom[id[0]], freedom[id[1]], freedom[id[2]]};
+    const float sum = simd_dot(move, share);
+    if (sum > 0) for (int i = 0; i < 3; ++i) p[id[i]] += push*(move[i]/std::max(sum, .25f));
+}
+
 extern "C" void ashen_cloth(const ClothStep *input) {
     const ClothStep &c = *input;
     const float h = c.seconds/c.steps, stiff = 1.f/(h*h);
     const V wind = {c.wind[0], c.wind[1], c.wind[2]};
     const float speed = simd_length(wind);
     std::vector<V> p(c.particles), v(c.particles), old(c.particles), push(c.particles);
+    constexpr size_t batch = 16;
+    std::vector<contact::Box> knots(c.bodies ? (c.particles+batch-1)/batch : 0);
+    struct Capsule { contact::Box box; V a, b; float ra, rb; };
+    std::vector<Capsule> bodies(c.faces ? c.bodies : 0);
     for (size_t i = 0; i < c.particles; ++i) { p[i] = load(c.position+3*i); v[i] = load(c.velocity+3*i); }
     std::unique_ptr<contact::Touching> touching;
     int due = 0;
@@ -93,13 +136,21 @@ extern "C" void ashen_cloth(const ClothStep *input) {
             p[a] += move*wa;
             p[b] -= move*wb;
         }
+        if (c.bodies) {
+            std::fill(knots.begin(), knots.end(), contact::Box{});
+            for (size_t i = 0; i < c.particles; ++i) if (c.freedom[i] > 0) knots[i/batch].take(p[i]);
+        }
+        const bool between = !bodies.empty() && (step%4 == 3 || step+1 == c.steps);
         for (size_t j = 0; j < c.bodies; ++j) {
             const float *s = c.bodyFrom+8*j, *e = c.bodyTo+8*j;
             const V a = load(s)*(1-k)+load(e)*k, b = load(s+4)*(1-k)+load(e+4)*k, axis = b-a;
             const V was = load(e)-load(s), ends = load(e+4)-load(s+4);
             const float ra = s[3]*(1-k)+e[3]*k, rb = s[7]*(1-k)+e[7]*k, length = std::max(1e-9f, simd_length_squared(axis));
             const V low = simd_min(a-ra, b-rb), high = simd_max(a+ra, b+rb);
+            const contact::Box box{low, high};
+            if (between) bodies[j] = {box, a, b, ra, rb};
             for (size_t i = 0; i < c.particles; ++i) {
+                if (i%batch == 0 && !knots[i/batch].meets(box)) { i += batch-1; continue; }
                 if (c.freedom[i] <= 0 || simd_any(p[i] < low) || simd_any(p[i] > high)) continue;
                 const float u = simd_clamp(simd_dot(p[i]-a, axis)/length, 0.f, 1.f);
                 const V out = p[i]-(a+axis*u);
@@ -110,6 +161,23 @@ extern "C" void ashen_cloth(const ClothStep *input) {
                 // Wool holds on to what it lies against.
                 const V body = (was*(1-u)+ends*u)/float(c.steps), slip = (p[i]-old[i])-body;
                 p[i] -= (slip-n*simd_dot(slip, n))*c.grip;
+                knots[i/batch].take(p[i]);
+            }
+        }
+        // Neighbours in the net usually share a row. Skip whole stretches away from the legs.
+        if (between) for (size_t first = 0; first < c.faces; first += batch) {
+            const size_t end = std::min(first+batch, c.faces);
+            contact::Box row;
+            for (size_t i = 3*first; i < 3*end; ++i) row.take(p[c.face[i]]);
+            for (const auto &body : bodies) if (row.meets(body.box)) {
+                for (size_t i = first; i < end; ++i) {
+                    const uint32_t *id = c.face+3*i;
+                    contact::Box bounds;
+                    for (int m = 0; m < 3; ++m) bounds.take(p[id[m]]);
+                    if (!bounds.meets(body.box)) continue;
+                    part(p.data(), id, c.freedom, body.a, body.b, body.ra, body.rb);
+                    for (int m = 0; m < 3; ++m) row.take(p[id[m]]);
+                }
             }
         }
         if (touching) touching->solve(p, old, h);
