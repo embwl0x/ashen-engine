@@ -15,7 +15,7 @@ import numpy as np
 import media
 from publish import publish
 from . import score, ways
-from .effects import LENGTHS, SURFACES, bounds, late, layer
+from .effects import LENGTHS, SURFACES, layer, overlaps
 from .dialogue import MISSING, SAY, ROOMS, duck, finish, voiced
 from .machine import Machine
 from .orchestra import INSTRUMENTS, RATE, VOICE, movements, notes
@@ -210,7 +210,7 @@ def quiet(track):
     return isinstance(track,str) and track.strip().lower() in ("none","no","no music","no score","nothing","silence","silent","without music")
 
 
-def plan(args, seconds, default="auto", original=False, *, weather=False, shot=None):
+def plan(args, seconds, default="auto", original=False, *, weather=False, shot=None, before=0):
     data = {k:v for k,v in args.items() if k in OPTIONS or k in LOCAL}
     own = any(data.get(k) for k in ("parts","cues","clips","dialogue"))
     data.setdefault("soundtrack","effects" if own else default)
@@ -252,12 +252,12 @@ def plan(args, seconds, default="auto", original=False, *, weather=False, shot=N
         if not previous<change["at"]<seconds or (i==0 and change["at"]!=0):
             raise Problem(f"surfaces.{i}.at","Start at 0 and give increasing times before the end")
         previous = change["at"]
+    first,total = -round(before*RATE),round(seconds*RATE)
     for group in ("cues","clips"):
         for i,item in enumerate(data.get(group,[])):
-            # A checked shot cue can end at the film's last rounded frame.
-            if late(item.get("kind"),item["at"],seconds) and not (isinstance(item,Made) and bounds(item)[0]<round(seconds*RATE)):
-                raise Problem(f"{group}.{i}.at",f"Choose a time before {seconds:g} seconds")
             if group=="clips":
+                if item["at"]>=seconds:
+                    raise Problem(f"clips.{i}.at",f"Choose a time before {seconds:g} seconds")
                 try:
                     heard = media.info(Path(item["file"]).expanduser().resolve())["sound"]
                 except Problem as exc:
@@ -274,12 +274,14 @@ def plan(args, seconds, default="auto", original=False, *, weather=False, shot=N
                     raise Problem(f"cues.{i}.hz","Use frequency controls on tone, laser or noise")
                 if "wave" in item and kind not in ("tone","laser"):
                     raise Problem(f"cues.{i}.wave","Use wave on a tone or laser")
-                if kind=="rise" and not item["at"]:
+                if kind=="rise" and not item["at"] and not first:
                     raise Problem(f"cues.{i}.at","A rise ends at its cue time. Choose a time above 0")
+                if not overlaps(item,total,first):
+                    raise Problem(f"cues.{i}.at",f"Place some of this sound within the {seconds:g} seconds")
                 if item.get("count",1)>1:
                     if "every" not in item:
                         raise Problem(f"cues.{i}.every","Set seconds between repeats")
-                    if late(kind,item["at"]+(item["count"]-1)*item["every"],seconds):
+                    if not overlaps(dict(item,at=item["at"]+(item["count"]-1)*item["every"]),total,first):
                         raise Problem(f"cues.{i}.count","Last repeat must start before the end")
     if sum(c.get("count",1) for c in data.get("cues",[]))-len(made)>512:
         raise Problem("cues","Use at most 512 sounds including repeats")
@@ -518,7 +520,9 @@ def cues(movie):
 
 def keep(takes, movie, earlier):
     """A new picture with the sound of an earlier movie, bit for bit."""
-    new, old = media.info(movie), media.info(earlier)
+    new = media.info(movie)
+    if not new["width"] or not new["fps"]: raise Problem("film","Choose a movie with a picture")
+    old = media.info(earlier)
     if not old["sound"]: raise Problem("keep_sound", f"{Path(earlier).name} has no sound")
     if abs(new["seconds"]-old["seconds"]) > 1/new["fps"]:
         raise Problem("keep_sound", f"The new picture lasts {new['seconds']:.2f} s and the sound was made for {old['seconds']:.2f} s. Give both the same length")

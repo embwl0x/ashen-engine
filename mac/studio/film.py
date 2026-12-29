@@ -2,7 +2,7 @@
 helpers at once. A finished piece is kept until something it was made from changes, so a
 second look costs only what is new and a stopped film goes on where it was."""
 import ast
-from contextlib import closing, redirect_stdout, suppress
+from contextlib import closing, contextmanager, redirect_stdout, suppress
 from functools import cached_property
 from itertools import chain, count
 import fcntl
@@ -26,7 +26,7 @@ from ashen_core import Renderer
 from publish import FinishTimeout
 from . import listen, live, sound
 from .crew import each, flow
-from .effects import LENGTHS, bounds, late
+from .effects import LENGTHS, late, overlaps
 from .machine import Machine, film as turn
 from .once import film as sharing, fresh, stamp
 from .quality import CODECS, OPTIONS, PRESETS, resolve
@@ -274,7 +274,7 @@ class Film:
                 if late(cue["kind"], cue["at"], one["seconds"]):
                     raise Problem(f"film.shots[{i}].cues[{k}].at", f"Choose a time before {one['seconds']:g}, the end of this shot")
                 try:                                              # by the rules of any cue. Only at the start of the film nothing can lead up to it
-                    sound.plan({"soundtrack": "effects", "cues": [dict(cue, at=cue["at"] or float(one["start"] > 0))]}, 3600)
+                    sound.plan({"soundtrack": "effects", "cues": [cue]}, 3600, before=one["start"]/self.fps*one["speed"])
                 except Problem as exc:
                     raise Problem(f"film.shots[{i}].cues[{k}]"+exc.path.removeprefix("cues.0"), str(exc)) from None
             one["dialogue"] = [] if want is False else [dict(c) for c in item.get("dialogue", [])]
@@ -548,17 +548,21 @@ class Piece:
         if not isinstance(note, dict) or note.get("frames") != self.frames:
             return False
         files, saved = note.get("from"), note.get("stamp")
-        if not isinstance(files, dict) or not files or not isinstance(saved, list) or len(saved) != 4:
-            return False
-        look = stamp(self.file)
-        if not look or not look[0] or look[0] != saved[0] or self.file.is_symlink() or not self.file.is_file():
-            return False
+        if not isinstance(files, dict) or not files: return False
+        if not (look := matching(self.file, saved, note.get("digest"))): return False
         if not sources.unchanged(files): return False
         sources.files[self.file] = look
-        try:
-            return list(look) == saved or digest(self.file, look, whole=True) == note.get("digest")
-        except OSError:
-            return False
+        return True
+
+
+def matching(file, saved, content):
+    """The stamp of this piece or movie. A copy has another inode but the same bytes."""
+    if not isinstance(saved, list) or len(saved) != 4: return
+    look = stamp(file)
+    if not look or not look[0] or look[0] != saved[0] or file.is_symlink() or not file.is_file(): return
+    if list(look) == saved: return look
+    with suppress(OSError):
+        if content and digest(file, look, whole=True) == content and stamp(file) == look: return look
 
 
 # The lead writes the pieces, joins them and looks at what came of it.
@@ -649,7 +653,7 @@ def heard(film):
                     if "path" in c: long_ = {"duration": c.get("duration", LENGTHS[c["kind"]])/s["speed"], "path": [[k/s["speed"], *how] for k, *how in c["path"]]}
                     long_.update({key: c[key]/s["speed"] for key in ("attack", "release") if key in c})
                     cue = sound.Made({k: v for k, v in c.items() if k not in ("count", "every")}, **long_, at=when, exact=exact)
-                    if bounds(cue)[0] < end: cues.append(cue)      # a cue may ring past the cut but cannot start there
+                    if overlaps(cue, end): cues.append(cue)      # a cue may ring past the cut but cannot start there
     return sorted(cues, key=lambda c: c["at"])
 
 
@@ -773,9 +777,10 @@ def available(file, role, known):
 
 def publish(film, files):
     """Check all the names together and put the movie in place last."""
+    hashes = {to.name: digest(source, stamp(source), whole=True) for to, source in files.items() if to.suffix in MOVIES}
     with alone(film.folder/"pieces"/"made"):
         known, published = read(film.folder/".made.json").get("outputs", {}), {}
-        if film.movie in files and not film.sources.stable(): return
+        if not film.sources.stable(): return
         for to in files:
             if not available(to, film.roles[to], known):
                 raise Problem("film", f"{to.name} changed. Run the film again to use another name")
@@ -783,6 +788,8 @@ def publish(film, files):
             os.replace(source, to)
             published[to.name] = fingerprint(to, film.roles[to])
         own(film.folder, *published, outputs=known | published)
+        # Only the run needs the content mark. Ownership still requires the original file.
+        for name, value in hashes.items(): published[name].append(value)
         return published
 
 
@@ -799,6 +806,7 @@ def lead(folder, final, local, run):
         shutil.rmtree(work/WORK, ignore_errors=True)              # from a film that was stopped
         (work/WORK).mkdir()
         doc, late = json.load(sys.stdin), []
+        previous = read(note)
 
         def waits(seconds):
             """Other films are being drawn, and there is no room for this one beside them."""
@@ -824,6 +832,12 @@ def lead(folder, final, local, run):
             fresh()
             film = Film(folder, final, local, doc)
             state["film"] = plan_key(film)
+            if final and previous.get("missing") and (done := current(film)):
+                state.update(doing="making copies", new=0, drawn=0)
+                write(work/"now.json", state)
+                if not retry_copies(film, done): continue
+                write(note, dict(done, run=run, machine=machine.told(), drew=0, took=round(time.time()-state["began"], 1)))
+                return
             film.check()
             cues = heard(film)
             plan = planned(film, cues)
@@ -855,24 +869,43 @@ def lead(folder, final, local, run):
         traceback.print_exc()
         write(attempt(work, final), dict(run=run, film=state.get("film"), failed=failure(exc)))
     else:
-        # A run can stop without a result. Only retire pieces known to belong to the size that succeeded.
-        keep = set(film.unique)
-        keep.update(path.stem for _, _, path in glimpses(film))
-        for old in work.glob("*.json"):
-            if old.stem in keep: continue
-            if re.fullmatch(r"[0-9a-f]{20}", old.stem):
-                piece = read(old)
-                if not isinstance(piece, dict) or piece.get("final") is not final or piece.get("size") != film.piece_size: continue
-                for suffix in (".mp4", ".mov"):
-                    with suppress(OSError): old.with_suffix(suffix).unlink()
-            elif not re.fullmatch(r"seen-[0-9a-f]{20}", old.stem):
-                continue
-            with suppress(OSError): old.unlink()
+        retire(film, previous)
     finally:
         live.sweep()
         if not any((work/WORK).glob(".media-*")): shutil.rmtree(work/WORK, ignore_errors=True)
         if read(work/"now.json").get("pid") == os.getpid():
             (work/"now.json").unlink(missing_ok=True)
+
+
+def retire(film, previous):
+    """Only after success. An older ProRes piece has no stamp, so also check the last list and the movie itself."""
+    import media
+    work = film.folder/"pieces"
+    keep = set(film.unique) | set(read(work/("draft.json" if film.final else "final.json")).get("made", []))
+    keep.update(path.stem for _, _, path in glimpses(film))
+    older = set(previous.get("made", []))
+    for old in work.glob("*.json"):
+        if old.stem in keep or old.is_symlink() or not re.fullmatch(r"(seen-)?[0-9a-f]{20}", old.stem): continue
+        piece = read(old)
+        if not isinstance(piece, dict) or not isinstance(piece.get("from"), dict): continue
+        with suppress(OSError, Problem, RuntimeError):
+            if old.stem.startswith("seen-"):
+                if set(piece) == {"found", "from"}: old.unlink()
+                continue
+            if piece.get("final") is film.final and piece.get("size") == film.piece_size:
+                for file in (old.with_suffix(".mov"), old.with_suffix(".mp4")):
+                    if matching(file, piece.get("stamp"), piece.get("digest")):
+                        file.unlink()
+                        old.unlink()
+                        break
+            elif film.final and old.stem in older and set(piece) == {"frames", "seconds", "from"} and piece["from"]:
+                file = old.with_suffix(".mov")
+                look = stamp(file)
+                if not look or file.is_symlink() or not file.is_file() or look[1] > old.stat().st_mtime_ns: continue
+                info = media.info(file)
+                if info["codec"] == "prores" and not info["sound"] and info["frames"] == piece["frames"] and stamp(file) == look:
+                    file.unlink()
+                    old.unlink()
 
 
 def plan_key(film):
@@ -917,16 +950,30 @@ def facts(film, cues):
                 title=film.doc.get("title", film.movie.stem), known=noticed(film), draft=not film.final)
 
 
-def copies(movie, film, media, files):
+def retry_copies(film, done):
+    """Only the copies that timed out. Nothing reads or writes a piece of the master."""
+    import media
+    files = {}
+    film.sources.files[film.movie] = tuple(done["published"][film.movie.name][1:5])
+    made = copies(film.movie, film, media, files, done.pop("missing"))
+    published = publish(film, files)
+    if published is None: return False
+    done["published"].update(published)
+    done.update(made)
+    return True
+
+
+def copies(movie, film, media, files, only=None):
     """One to share if the film itself is too large for that, and one for a phone."""
     made, big = {}, movie.stat().st_size/2**20
     small = film.high*min(1, 1080/min(film.wide, film.high))
     for word, limit, height in (("share", 480, film.high), ("phone", max(6, min(28, film.seconds*.47)), small)):
+        if only is not None and word not in only: continue
         if big <= limit and movie.suffix != ".mov":
             made[word] = str(film.movie)              # small enough as it is
             continue
         to = film.copies[word]
-        fresh = movie.with_name(to.name)
+        fresh = film.folder/"pieces"/WORK/to.name
         for less in (1, 2/3, 1/2, 1/3):               # a long film fits when it is smaller, or not at all
             fresh.unlink(missing_ok=True)
             try:
@@ -1011,7 +1058,7 @@ def current(film):
         if key not in done: continue
         file = film.folder/Path(done[key]).name
         role = film.roles.get(file)
-        if not role or not file.is_file() or done.get("published", {}).get(file.name) != fingerprint(file, role): return
+        if not role or not file.is_file() or done.get("published", {}).get(file.name, [])[:5] != fingerprint(file, role): return
     if (film.movie.name == Path(done["movie"]).name and "audio" in done and film.sources.unchanged(done["audio"])
             and all(p.good(film.sources) for p in film.unique.values()) and film.sources.stable()):
         return done
@@ -1150,6 +1197,7 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
                 if "failed" in failed and "told" not in failed and failed.get("film") in (None, plan_key(film)):      # it failed while nobody waited
                     told(attempt(work, film.final), failed)
                 done = current(film)
+                if asked and begins and done and done.get("missing"): done = None
                 if not (done or final or change) and (work/"final.json").is_file() and (done := current(full := Film(folder, True, local))):
                     film, final = full, True                  # the full size is there, so nobody asks for a draft of it
                 fresh = done is not None
@@ -1168,16 +1216,16 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
         from . import watch
         if not (movie := film.movie if film.movie.is_file() else latest(folder)):
             raise Problem("near", "Draw the film first, then look closer")
-        saved = published_shots(movie)
+        before = stamp(movie)
+        saved = published_shots(movie, answer)
         if saved:
             answer.update(shots=saved, seconds=round(saved[-1]["start"]+saved[-1]["seconds"], 3))
         shot = next((s for s in saved if s["name"] == near), None)
         if shot is None and second(str(near)) is None:
             raise Problem("near", "Draw the film again to look up this shot. "+("Shots in this movie: "+", ".join(s["name"] for s in saved) if saved else "Its shot times are missing or out of date"))
-        look = watch_folder(movie)/"near.jpg"
-        with whole(look) as fresh:
+        with watch_folder(movie) as folder_, whole(look := folder_/"near.jpg") as fresh:
             watch.close(movie, fresh, shot=shot, at=None if shot else second(str(near)))
-            if shot and published_shots(movie) != saved:
+            if stamp(movie) != before:
                 raise Problem("near", "The movie changed. Look closer again")
         return dict(answer, look=str(look), do="Look at the picture, change what is wrong and run next.", next=go(**more))
 
@@ -1296,16 +1344,30 @@ def recorded(folder, movie):
     return True, {}
 
 
-def published_shots(movie):
+def published_movie(movie, saved):
+    return isinstance(saved, list) and len(saved) in (5, 6) and matching(movie, saved[1:5], saved[5] if len(saved) == 6 else None)
+
+
+def published_shots(movie, answer=None):
     """The cuts in these particular bytes, even after film.json changes."""
     final, note = recorded(movie.parent, movie)
     saved = (note.get("published") or {}).get(movie.name)
-    if not saved or saved != fingerprint(movie, "final" if final else "draft"): return []
+    if not isinstance(saved, list) or not saved or saved[0] != ("final" if final else "draft"): return []
     known = note.get("known")
     shots = known.get("shots") if isinstance(known, dict) else None
-    if not isinstance(shots, list) or not all(isinstance(s, dict) and isinstance(s.get("name"), str)
+    if not isinstance(shots, list) or not shots or not all(isinstance(s, dict) and isinstance(s.get("name"), str)
             and all(isinstance(s.get(k), (int, float)) for k in ("start", "end")) and 0 <= s["start"] < s["end"] for s in shots):
         return []
+    if not published_movie(movie, saved):
+        import media
+        # Older copies have no digest. Use their cuts alone, never their findings.
+        now = fingerprint(movie, saved[0])
+        if len(saved) != 5 or not now or now[1] != saved[1] or now[3] == saved[3]: return []
+        if read(movie.parent/".made.json").get("outputs", {}).get(movie.name, saved) != saved: return []
+        info = media.info(movie)
+        if not info["width"] or abs(info["seconds"]-shots[-1]["end"]) > .001: return []
+        if answer is not None:
+            answer["notice"] = "This older movie has no digest. Using its saved cuts because its byte size and duration agree."
     return [dict(name=s["name"], start=s["start"], seconds=s["end"]-s["start"]) for s in shots]
 
 
@@ -1314,7 +1376,7 @@ def of(movie, seconds):
     the movie is run."""
     _, note = recorded(movie.parent, movie)
     known = note.get("known")
-    if known and abs(known["shots"][-1]["end"]-seconds) < .2:
+    if known and published_movie(movie, note.get("published", {}).get(movie.name)) and abs(known["shots"][-1]["end"]-seconds) < .2:
         return known
 
 
@@ -1326,20 +1388,32 @@ def called(name, local):
     raise Problem("movie", f"There is no film called {name} yet. Pass the path of a movie, a take or a film")
 
 
+@contextmanager
 def watch_folder(movie):
     (ROOT/"takes").mkdir(exist_ok=True)
     folder = Path(tempfile.mkdtemp(prefix="watch-", dir=ROOT/"takes"))
-    write(folder/"source.json", dict(movie=str(movie)))
-    return folder
+    try:
+        write(folder/"source.json", dict(movie=str(movie)))
+        yield folder
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
 
 
 def look(name, near=None, way="cli", *, beside=None, **part):
     """Watch any movie and say what stands out, or look at a part of it, on its own or beside an earlier one."""
+    local = way == "cli"; movie = called(name, local)
+    with watch_folder(movie) as folder:
+        before = stamp(movie)
+        answer = watched_movie(movie, folder, near, beside, local, part)
+        if stamp(movie) != before: raise Problem("movie", "The movie changed. Watch it again")
+        return answer
+
+
+def watched_movie(movie, folder, near, beside, local, part):
     import media
     from . import watch
     from .agent import second
-    local = way == "cli"; movie = called(name, local); cues = sound.cues(movie)
-    folder = watch_folder(movie)
     about = media.info(movie)
     answer = dict(movie=str(movie), seconds=round(about["seconds"], 3), size=[about["width"], about["height"]], fps=about["fps"])
     if near is not None:
@@ -1354,7 +1428,7 @@ def look(name, near=None, way="cli", *, beside=None, **part):
         return dict(answer, look=seen_.pop("sheet"), **seen_)
     known = of(movie, about["seconds"])
     drawn = read(movie.with_name("receipt.json")).get("found", ()) if movie.stem in ("film", "scored") else ()
-    told_ = watch.film(movie, folder/"look.jpg", **(known or {"cues": cues, "known": drawn}))
+    told_ = watch.film(movie, folder/"look.jpg", **(known or {"cues": sound.cues(movie), "known": drawn}))
     fine = read(movie.parent/"film.json").get("fine", []) if known else ()
     found = told_["found"] = [f for f in told_["found"] if f["id"] not in fine][:12]
     return dict(answer, **told_, do="Look at the sheet. "+(found[0]["what"]+" "+found[0]["fix"] if found else "Nothing stands out."))
