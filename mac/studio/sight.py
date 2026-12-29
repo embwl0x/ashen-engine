@@ -9,13 +9,13 @@ from types import SimpleNamespace
 
 from PIL import Image
 import numpy as np
-from scipy.ndimage import binary_dilation, binary_opening, binary_propagation, gaussian_filter, gaussian_filter1d, grey_opening, map_coordinates, percentile_filter
+from scipy.ndimage import binary_dilation, binary_opening, binary_propagation, gaussian_filter, gaussian_filter1d, grey_opening, label, map_coordinates, percentile_filter
 from scipy.optimize import differential_evolution, least_squares
 from scipy.sparse import coo_matrix, diags
 from scipy.sparse.linalg import spsolve
 from scipy.spatial import cKDTree
 
-from . import eyes
+from . import eyes, mane
 from .threads import together
 
 smooth = lambda a, b, x: (lambda t: t*t*(3-2*t))(np.clip((x-a)/(b-a), 0, 1))
@@ -93,6 +93,7 @@ class Opening:
 light = lambda c: np.where(c < .04045, c/12.92, ((c+.055)/1.055)**2.4)
 unit = lambda v: v/np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-9)
 LIT = 1.6      # around.LIT
+FINE = .014      # centimetres between the points of an eye
 GLINT = .7                 # how much of a glance a light that shines in the eye goes along. The front of an eye is rounder than the rest
 CLOSE, PAST = .05, .4      # centimetres a lid lies off the ball, and degrees it goes past the lower one
 HEM = 3.5, 4.5      # how much of the white by the upper and the lower lid is their wet edge and their shade, in 75ths of an eye
@@ -150,8 +151,9 @@ def sighted(d, limbs, names, views, marks, coats, tell=lambda *a: None):
     off = [np.median(np.abs((s["at"][q := np.flatnonzero(ahead & (s["face"][:n0, j] > 60))[::7], j]/65535*2-.5)*d["start"][j][2:]-px[q]).max(1)) if (ahead & (s["face"][:n0, j] > 60)).sum() > 200 else 1e9 for j in range(len(coats))]; j = int(np.argmin(off))
     if off[j] > 3: return None
     rgb = coats[j][..., :3]/255.; open_ = [Opening(rgb, marks[name], f) for f in (-1, 1)]; tell("eyes", name, [np.r_[o.iris, o.p].round(1).tolist() for o in open_])
+    glasses = int(d["rings"][3]) > sum(map(len, mane.ears(d, np.median(front) if len(front) else 0)))      # ears of their own are counted with them
     brows = np.concatenate([marks[name][eyes.PART == list(eyes.NAMES).index(q)] for q in ("left_brow", "right_brow")])
-    for o in open_: near = brows[np.abs(brows[:, 0]-o.iris[0]) < .8*o.wide]; o.brow = float(np.quantile(near[:, 1], .9)) if len(near) else o.iris[1]-2.4*o.iris[2]; rgb = healed(rgb, o, o.brow+3*o.wide/75)
+    for o in open_: near = brows[np.abs(brows[:, 0]-o.iris[0]) < .8*o.wide]; o.brow = float(np.quantile(near[:, 1], .9)) if len(near) else o.iris[1]-2.4*o.iris[2]; rgb = healed(rgb, o, o.brow+3*o.wide/75, glasses)
     skin = Skin(d, n0); skin.coat = j; made = []
     for o in open_:
         side = "right" if o.side < 0 else "left"; cx, cy, r = o.iris; w = o.wide; k = fine(name)
@@ -182,10 +184,10 @@ def seat(skin, view, o, C, R, rim, here, inner, wide):
     skin.p[i] += w*((shift[j]*g).sum(1)*fade)[:, None]; back, w = off(skin.p[i], R+ride(skin.p[i])); m = (back < 0) & (np.linalg.norm(skin.p[i]-C, axis=1) > .5*R) & (d[:, 0] < .45*wide); skin.p[i[m]] += w[m]*back[m][:, None]; return np.abs(shift).max()
 
 
-def healed(rgb, o, brow):
-    """The skin round an eye without the bright lines that glasses left on it, for it is about to move. Such a line is thin and lighter than all the skin about it, as no lash is."""
+def healed(rgb, o, brow, glasses):
+    """The skin round an eye without the bright lines that glasses left on it, for it is about to move. Such a line is thin and lighter than all the skin about it, as no lash is. Who wears none has none, and the light skin between dark lashes stays."""
     u = o.wide/75; x0, x1 = (max(int(o.iris[0]+f*.8*o.wide), 0) for f in (-1, 1)); y0, y1 = max(int(brow), 0), int(o.iris[1]+2.2*o.iris[2]); part = rgb[y0:y1, x0:x1]; h, w = part.shape[:2]; Y, X = np.mgrid[:h, :w]; X, Y = X+x0+.5, Y+y0+.5
-    up, low = o.lids(o.p, X.reshape(-1, 1)); inside = ((Y.ravel() > up[:, 0]-2*u) & (Y.ravel() < low[:, 0]+2*u)).reshape(h, w) & (X > o.p[0]-2*u) & (X < o.p[2]+2*u); tone = np.where(inside, np.median(part.mean(2)), part.mean(2)); thin = tone-grey_opening(tone, size=2*int(round(2.2*u))+1); skin = percentile_filter(tone, 85, size=2*int(round(9*u))+1); line = (thin > .035) & (tone > skin+.025) & ~inside
+    up, low = o.lids(o.p, X.reshape(-1, 1)); inside = ((Y.ravel() > up[:, 0]-2*u) & (Y.ravel() < low[:, 0]+2*u)).reshape(h, w) & (X > o.p[0]-2*u) & (X < o.p[2]+2*u); tone = np.where(inside, np.median(part.mean(2)), part.mean(2)); thin = tone-grey_opening(tone, size=2*int(round(2.2*u))+1); skin = percentile_filter(tone, 85, size=2*int(round(9*u))+1); line = (thin > .035) & (tone > skin+.025) & ~inside & glasses
     hole = gaussian_filter(binary_dilation(line, iterations=max(1, round(1.2*u))).astype(float), .5*u); hole = np.clip(1.3*hole, 0, 1)*~inside; known = (hole < .05) & ~inside; g = gaussian_filter(known.astype(float), 2.5*u)+1e-6; soft = np.stack([gaussian_filter(part[..., c]*known, 2.5*u)/g for c in range(3)], -1); part = part*(1-hole[..., None])+soft*hole[..., None]
     near = np.maximum(np.clip(1.6*gaussian_filter(binary_dilation(line, iterations=round(3*u)).astype(float), 1.5*u), 0, 1), min(1, line.sum()/(2*o.wide*u))*smooth(.22, .4, np.abs(X-(o.p[2] if o.side < 0 else o.p[0]))/(o.p[2]-o.p[0]))*(Y.ravel() < up[:, 0]-2*u).reshape(h, w)); dim = part.mean(2) < .55*np.quantile(part.mean(2), .5)+.45*np.quantile(part.mean(2), .03); o.lash = np.zeros(rgb.shape[:2]); o.lash[y0:y1, x0:x1] = binary_propagation(binary_dilation(inside, iterations=round(3*u)) & dim, mask=dim); calm = ~inside & (o.lash[y0:y1, x0:x1] < .5); g = gaussian_filter(calm.astype(float), (1.5*u, 9*u))+1e-6; soft = np.stack([gaussian_filter(part[..., c]*calm, (1.5*u, 9*u))/g for c in range(3)], -1); near = (near*calm)[..., None]      # what is drawn out must not show stripes
     out = rgb.copy(); out[y0:y1, x0:x1] = part*(1-near)+soft*near; return out
@@ -211,18 +213,31 @@ def lidded(q, m, view, rgb):
     def along(k, share, still):
         """How high up the places `k` lie, all along the eye."""
         c = np.array([np.quantile(far[w], share) if (w := k & (column == c)).sum() > 6 else np.nan for c in range(60)]); good = np.isfinite(c); return gaussian_filter1d(np.interp(np.arange(60), np.flatnonzero(good), c[good]) if good.any() else np.full(60, still), 2)
-    read = lambda c: np.interp((v[:, 0]-grid[0])/step/4-.5, np.arange(60), c); room = np.maximum(read(along(np.abs(at[:, 1]-o.brow) < 1.5, .2, 25.)), 8.)*.97; lash = read(along((high > 0) & (high < room) & (map_coordinates(o.lash, [at[:, 1]-.5, at[:, 0]-.5], order=1) > .5), .99, 3.))+1; room = np.maximum(room, 1.6*lash)      # the brow stays, and the lashes stand this high
+    read = lambda c: np.interp((v[:, 0]-grid[0])/step/4-.5, np.arange(60), c); room = np.maximum(read(along(np.abs(at[:, 1]-o.brow) < 1.5, .2, 25.)), 8.)*.97; lash = read(along((high > 0) & (high < room) & (map_coordinates(o.lash, [at[:, 1]-.5, at[:, 0]-.5], order=1) > .5), .99, 3.))+1; eye_ = (v[:, 0] > x[0]) & (v[:, 0] < x[-1]); lash = np.minimum(lash, np.minimum(1.5*np.median(lash[eye_]) if eye_.any() else 9., .5*room)); room = np.minimum(np.maximum(room, 1.6*lash), np.maximum(room, 8.))      # the brow stays, and the lashes stand this high. A dark shadow painted up to the brow is no lash
     out = np.maximum(np.maximum(x[0]-v[:, 0], v[:, 0]-x[-1]), 0)/(x[-1]-x[0]); fold = .5*(1-smooth(.05, .42, out)); t = np.clip((far-lash)/(room-lash), 0, 1); turn = np.where(far < lash, full+far*fold, (full+lash*fold)*(1-t*t*(3-2*t)))
     gap = np.interp(v[:, 0], x, up-low); part = np.clip(1+high/np.maximum(gap, 1e-3), 0, 1); return np.where(high < 0, np.where(out > 0, turn*np.exp(np.minimum(high, 0)/4), np.minimum(part*(gap+PAST), every[:, 0]*part)), turn)
 
 
+def fibres(c, far, turn, seed):
+    """An iris runs in fine threads from the pupil out, with a dark rim, and a pupil has a sharp edge. A picture of a whole face is too coarse for that, so it is drawn into the colours the picture has."""
+    tone = c.sum(1); r = np.linspace(.1, 1, 46); ring = np.array([np.median(tone[(far > a-.02) & (far < a+.02)]) if ((far > a-.02) & (far < a+.02)).any() else np.nan for a in r]); some = np.isfinite(ring)
+    if some.sum() < 30: return c
+    ring = np.interp(r, r[some], ring[some]); low, high = ring[r < .22].mean(), np.quantile(ring[(r > .5) & (r < .9)], .6)
+    if high < low+.12: return c                                        # too dark to tell a pupil
+    edge = float(np.clip(r[np.argmax(ring > .5*(low+high))], .2, .6)); rng = np.random.default_rng(seed); n = 720; u = (turn/(2*np.pi) % 1)*n; v = np.clip(far, 0, 1.2)*20
+    threads = sum(a*(lambda q: q/q.std())(gaussian_filter(rng.normal(0, 1, (n, 26)), (wide, long), mode=("wrap", "nearest"))) for a, wide, long in ((.55, 1.1, 3.), (.35, 2.6, 2.), (.3, 7., 4.))); at = map_coordinates(threads, [u, v], order=1, mode="grid-wrap")
+    inside = smooth(edge*.98, edge*1.25, far)*(1-smooth(.9, 1.02, far)); out = c*(1+.16*at*inside)[:, None]*(1+.16*np.exp(-((far-edge*1.35)/.13)**2)*inside)[:, None]*(1-.22*np.exp(-((far-.97)/.07)**2))[:, None]
+    core = 1-smooth(edge-.045, edge+.045, far); near = far < edge*1.35; dark = np.median(c[far < .5*edge], 0) if (far < .5*edge).any() else c.min(0); body = np.median(c[(far > edge*1.3) & (far < edge*1.7)], 0)
+    soft = (1-smooth(edge, edge*1.4, far))[:, None]; out = np.where(near[:, None], out*(1-soft)+soft*body*.8*(1+.16*at*inside)[:, None], out); return np.clip(out*(1-core[:, None])+core[:, None]*np.minimum(dark, .06), 0, 1)
+
+
 def painted(m, view, rgb, tone):
     """The ball with its paint: what the picture shows between the lids, and behind them what lies as far from the pupil. A glint is no paint, it stays where the light is."""
-    o, C, R = m.o, m.C, m.R; az, el = np.meshgrid(np.radians(np.arange(-104, 104.1, np.degrees(.028/R))), np.radians(np.arange(-66, 66.1, np.degrees(.028/R)))); way = np.stack((np.sin(az)*np.cos(el), -np.cos(az)*np.cos(el), np.sin(el)), -1); h, w = az.shape; way = way.reshape(-1, 3); q = C+R*way; px = view(q); c = np.stack([map_coordinates(rgb[..., k], [px[:, 1]-.5, px[:, 0]-.5], order=1, mode="nearest") for k in range(3)], 1)
-    up, low = o.lids(o.p, px[:, :1]); gap = np.minimum(px[:, 1]-up[:, 0], low[:, 0]-px[:, 1]); u = o.wide/75; ends = np.minimum(px[:, 0]-o.p[0], o.p[2]-px[:, 0]); open_ = (gap > .8*u) & (ends > 2.5*u); clear = (gap > 4*u) & (ends > 6*u)      # beside a lid the white is dark, and that shade stays with the lid
+    o, C, R = m.o, m.C, m.R; az, el = np.meshgrid(np.radians(np.arange(-104, 104.1, np.degrees(FINE/R))), np.radians(np.arange(-66, 66.1, np.degrees(FINE/R)))); way = np.stack((np.sin(az)*np.cos(el), -np.cos(az)*np.cos(el), np.sin(el)), -1); h, w = az.shape; way = way.reshape(-1, 3); q = C+R*way; px = view(q); c = np.stack([map_coordinates(rgb[..., k], [px[:, 1]-.5, px[:, 0]-.5], order=1, mode="nearest") for k in range(3)], 1)
+    up, low = o.lids(o.p, px[:, :1]); gap = np.minimum(px[:, 1]-up[:, 0], low[:, 0]-px[:, 1]); u = o.wide/75; ends = np.minimum(px[:, 0]-o.p[0], o.p[2]-px[:, 0]); open_ = (gap > .8*u) & (ends > 2.5*u); clear = (gap > 4*u) & (ends > 6*u)      # beside a lid the white is dark, so what goes on behind it is not like that
     v = (px-o.iris[:2])/o.iris[2]; far, turn = np.hypot(*v.T), np.arctan2(*v.T[::-1])
     tone_ = c.sum(1); bins = np.minimum((far*14).astype(int), 13); plain = np.array([np.median(tone_[open_ & (bins == b)]) if (open_ & (bins == b)).sum() > 8 else 9 for b in range(14)])
-    white = np.median(tone_[open_ & (far > 1.15) & (far < 1.5)]); glint = open_ & (far < .9) & (tone_ > plain[bins]+.45) & (tone_ > .97*white) & (np.ptp(c, axis=1) < 1.15*np.median(np.ptp(c, axis=1)[open_ & (far > 1.15) & (far < 1.5)])+.03); halo = binary_dilation(glint.reshape(h, w), iterations=max(2, round(3*u/m.k/.028))).ravel(); open_ &= clear | (far < 1.04); known = np.flatnonzero(open_ & ~halo); some = known[np.random.default_rng(0).permutation(len(known))[:5000]]; shown = np.where(far < 1.08, smooth(.8*u, 4*u, gap), smooth(3*u, 8*u, gap)*smooth(4*u, 9*u, ends))*(1-gaussian_filter(binary_dilation(halo.reshape(h, w), iterations=3).astype(float), 1.5)).ravel(); hid = np.flatnonzero(shown < .999)
+    white = np.median(tone_[open_ & (far > 1.15) & (far < 1.5)]); glint = open_ & (far < .9) & (tone_ > plain[bins]+.45) & (tone_ > .97*white) & (np.ptp(c, axis=1) < 1.15*np.median(np.ptp(c, axis=1)[open_ & (far > 1.15) & (far < 1.5)])+.03); halo = binary_dilation(glint.reshape(h, w), iterations=max(2, round(3*u/m.k/FINE))).ravel(); open_ &= clear | (far < 1.04); known = np.flatnonzero(open_ & ~halo); some = known[np.random.default_rng(0).permutation(len(known))[:5000]]; shown = smooth(0, 2*u, gap)*smooth(0, 2*u, ends)*(1-gaussian_filter(binary_dilation(halo.reshape(h, w), iterations=round(.084/FINE)).astype(float), .042/FINE)).ravel(); hid = np.flatnonzero(shown < .999)
     pale = some[(far[some] > 1.12) & clear[some]]
     lit = np.exp(4*(tone_[pale]-np.quantile(tone_[pale], .95)))
     def fill(i):
@@ -230,9 +245,14 @@ def painted(m, view, rgb, tone):
         a = np.minimum(far[i], 1.1)[:, None]-far[some]; b = np.abs(turn[i][:, None]-turn[some]); b = np.minimum(b, 2*np.pi-b)*far[i][:, None]; g = 1/(1+(a/.045)**2)**3/(.14+b)**2; ring = g @ c[some]/g.sum(1, keepdims=True)
         g = 1/(((way[i][:, None]-way[pale])**2).sum(-1)+.09**2)**1.5*lit; w_ = smooth(1.03, 1.12, far[i])[:, None]; return ring*(1-w_)+w_*(g @ c[pale]/g.sum(1, keepdims=True))
     full = c.copy(); full[hid] = c[hid]*shown[hid, None]+np.concatenate(together(fill, np.array_split(hid, max(1, len(hid)//600))))*(1-shown[hid, None]); i = np.arange(h*w).reshape(h, w); f = np.concatenate((np.stack((i[:-1, :-1], i[:-1, 1:], i[1:, 1:]), -1).reshape(-1, 3), np.stack((i[:-1, :-1], i[1:, 1:], i[1:, :-1]), -1).reshape(-1, 3)))
-    bright = binary_dilation(glint.reshape(h, w), iterations=3).ravel() & (tone_ > plain[bins]+.15); g = f[bright[f].all(1)]; own = np.unique(g); at = np.full(h*w, -1); at[own] = np.arange(len(own))
+    full = fibres(full, far, turn, 0 if o.side < 0 else 1); own, g, shine = np.zeros(0, int), f[:0], c[:0]
+    spots, many = label(glint.reshape(h, w)); size = np.bincount(spots.ravel(), minlength=many+1)[1:]*FINE**2
+    if many and size.max() > .001:                                     # a glint is a small round window. A picture has only a few dots of it, so its shape is taken from those and its edge is drawn anew
+        i = np.flatnonzero(spots.ravel() == 1+size.argmax()); a = (way[i]*R) @ (E := np.stack((unit(np.cross([0, 0, 1.], way[i].mean(0))), np.cross(unit(way[i].mean(0)), unit(np.cross([0, 0, 1.], way[i].mean(0))))), 1)); mid = a.mean(0); S = np.cov(a.T)+np.eye(2)*.003**2; d = (way*R) @ E-mid; round_ = np.sqrt(np.einsum("ni,ij,nj->n", d, np.linalg.inv(S), d))/2; round_[(way @ way[i].mean(0)) < .7] = 9
+        g = f[(round_[f] < 1.45).all(1)]; own = np.unique(g); w_ = 1-smooth(.75, 1.35, round_[own])[:, None]; shine = full[own]*(1-w_)+w_*np.maximum(np.quantile(c[i], .8, axis=0), .9)
+    at = np.full(h*w, -1); at[own] = np.arange(len(own))
     under = lambda c, most: c*np.minimum(1, most/np.maximum(c.max(1, keepdims=True), 1e-6))      # paint at the very top of the film leaves a coloured fringe where it moves past something dark
-    return SimpleNamespace(p=q, n=way, f=f, c=under(tone(q, light(full)), .82), glint=SimpleNamespace(p=C+(R+.02)*way[own], n=way[own], f=at[g], c=under(tone(q[own], light(c[own])), .93)))
+    return SimpleNamespace(p=q, n=way, f=f, c=under(tone(q, light(full)), .82), glint=SimpleNamespace(p=C+(R+.02)*way[own], n=way[own], f=at[g], c=under(tone(q[own], light(shine)), .93)))
 
 
 def together_again(d, skin, body, parts):

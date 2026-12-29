@@ -213,7 +213,7 @@ class Laid:
         def spots(a):
             """Which places a picture shows, where, and how squarely. Thin cloth hides nothing, and counts where nothing lies behind it. The cut side of a collar is in none."""
             v = self.views[a]; s = np.exp(v.v[3]); h, w = self.own[a].shape; u = v(p); d = (p-v.mid) @ v.turn[1]; square = np.where(cut, 0, -(n @ v.turn[1])); i = np.flatnonzero((square > .25) & (u > 1).all(1) & (u < [w-2, h-2]).all(1)); c = max(1., .3*s); cell = (u[i]/c).astype(int); wide = int(w/c)+1; at = cell[:, 1]*wide+cell[:, 0]; front = np.full(wide*(int(h/c)+1), 1e9); under = ~thin[i]; np.minimum.at(front, at[under], d[i][under]); ahead = minimum_filter(front.reshape(-1, wide), 2*int(np.ceil(1.2*s/c))+1).ravel(); keep = np.where(under, (d[i] < front[at]+.5) & (d[i] < ahead[at]+3.5), front[at] > 1e8); i = i[keep]; return i, u[i].astype("f4"), square[i]      # right beside an arm nobody can tell whose light it is
-        where = dict(zip(names, together(spots, names)))
+        where = dict(zip(names, together(spots, names))); seen_ = made.rest.worn.seen; share = seen_["face"].astype("f4"); share /= np.maximum(share.sum(1, keepdims=True), 1); alone, whose = seen_["own"][:, 0, 1]/127*smooth(.7, .95, share.max(1)), share.argmax(1); wears = {a: j for j, a in enumerate(self.wears())}      # a nose stands out so far that no two pictures have its sides in one place, so in a face what one alone paints is lit as that one shows it
         # light lies on a surface in broad patches, so spots that lie together and face one way change together
         at_ = np.c_[p, 2.*n]; cell = np.unique(np.floor(np.c_[p/fine_, 1.5*n, thin]).astype(int), axis=0, return_inverse=True)[1].ravel(); many_ = np.bincount(cell); mid = np.stack([np.bincount(cell, at_[:, j])/many_ for j in range(6)], 1); tree = cKDTree(mid); d, near = tree.query(mid, 40, workers=hands()); wide = np.exp(-(d/reach)**2); d, to = tree.query(at_, 6, workers=hands()); fine = 1/(d+.15)**2; fine /= fine.sum(1, keepdims=True)
         def patch(much, step, solve=lambda V, w, all_: V/np.maximum(w, 1e-6)[:, None]*np.clip(w/all_/.3, 0, 1)[:, None]):
@@ -221,7 +221,7 @@ class Laid:
             W = np.bincount(cell, much); V = np.stack([np.bincount(cell, much*step[:, j]) for j in range(step.shape[1])], 1); V = solve((V[near]*wide[..., None]).sum(1), (W[near]*wide).sum(1), (many_[near]*wide).sum(1)); return (V[to]*fine[..., None]).sum(1).astype("f4")
         def told(a, seen):      # what is three times as bright or as dark is another thing, as a shirt beside a bare shoulder, and no light
             s = np.exp(self.views[a].v[3]); g, b = seen; H = max(1, int(.12*s)); q, g = light(self.picture(a)[::H, ::H]/255.), light(g[::H, ::H]/255.); both = (self.own[a] & b)[::H, ::H]; s = s/H; deep = distance_transform_edt(both) > .9*s; fine_ = [gaussian_filter(c.mean(2), .1*s)+.004 for c in (q, g)]; deep = deep & (np.abs(np.log(fine_[0]/fine_[1])) < 1); soft = lambda c: gaussian_filter(c*deep, .55*s); many = soft(np.ones(deep.shape, "f4")); step = np.stack([np.log((soft(q[..., j])+.004*many+1e-6)/(soft(g[..., j])+.004*many+1e-6)) for j in range(3)], -1); i, u, square = where[a]; at = [u[:, 1]/H-.5, u[:, 0]/H-.5]
-            return i, square**2*np.clip(map_coordinates(many, at, order=1, mode="nearest")*2, 0, 1), np.stack([map_coordinates(step[..., j], at, order=1, mode="nearest") for j in range(3)], 1)
+            return i, np.where(whose[i] == wears.get(a, -1), 1, 1-alone[i])*square**2*np.clip(map_coordinates(many, at, order=1, mode="nearest")*2, 0, 1), np.stack([map_coordinates(step[..., j], at, order=1, mode="nearest") for j in range(3)], 1)
         return thin, told, patch
 
     def swung(self, rounds=4, ridge=.05, reach=.95, fine=.45):
@@ -242,6 +242,11 @@ class Laid:
             if r == rounds: break
             swing = np.clip(swing+patch(np.ones(len(p), "f4"), sums, solve), -1, 1)
             for i, w in parts: swing[i] *= 1-w[:, None]
+        whole_ = np.flatnonzero((seen["own"][:, 0, 0] != -127) & (np.abs(best[1]).max(1) > 0)) if best[0] < first else ()      # over a slight crease, as beside hair on a forehead, light goes on: a step there is a line nobody drew
+        if len(whole_) > 1000:
+            q = p[whole_]; cell, back = np.unique(np.floor(np.c_[q/.3, n[whole_]*.8+.5]).astype(int), axis=0, return_inverse=True); back = back.ravel(); many = np.bincount(back); mean = lambda v: np.stack([np.bincount(back, v[:, j])/many for j in range(v.shape[1])], 1); mid, face, had = mean(q), mean(n[whole_]), mean(best[1][whole_]); d, j = cKDTree(mid).query(mid, 60, distance_upper_bound=2.2, workers=hands()); on = np.isfinite(d); j = np.where(on, j, 0); w = np.where(on, np.exp(-(np.where(on, d, 9)/.9)**2), 0)*many[j]*smooth(.2, .7, (face[j]*face[:, None]).sum(2)); w[:, 0] = np.maximum(w[:, 0], 1e-6); calm = had
+            for _ in range(2): calm = (calm[j]*w[..., None]).sum(1)/w.sum(1, keepdims=True)
+            d, j = cKDTree(mid).query(q, 8, workers=hands()); w = np.exp(-(d/.35)**2)*np.maximum((face[j]*n[whole_][:, None]).sum(2), 0)+1e-9; best[1][whole_] = np.clip((calm[j]*w[..., None]).sum(1)/w.sum(1, keepdims=True), -1, 1)
         self.swings = round(first, 4), round(best[0], 4); good = best[0] < first
         seen["own"][:, 1] = np.round(127*best[1]) if good else held; made.coat.swing = self.figure.coat.swing = tint if good else was; return (seen["own"][:, 1].copy(), tint) if good else None
 

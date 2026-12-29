@@ -260,7 +260,7 @@ def rounded(skin, d, limbs, tone, paint, shown=(), view=None, seen_=None, paint_
         lit = ROUND*(tone(n)-tone(flat)); lit = np.sign(lit)*.3*np.tanh(np.abs(lit)/.3); lit = lit-.22*np.abs(u)**3*smooth(1.3, .95, np.abs(u))+(.08+out_)*inside*np.clip(1-((v-.58)/.62)**2, 0, 1)-.30*crease; lit = np.clip(lit*near*smooth(0, 3, turn), -.7, .45)
         for look in [q for q in shown if q.lids[0 if C[0] < 0 else 1] == 1][:1]:                      # a picture with this eye shut shows what is on the lid, down to its lashes
             a_ = np.radians(turn); v_ = q+go; v_ = np.stack((v_[:, 0], v_[:, 1]*np.cos(a_)-v_[:, 2]*np.sin(a_), v_[:, 1]*np.sin(a_)+v_[:, 2]*np.cos(a_)), 1); had = seen_(look.picture, view(v_+C))-seen_(None, paint_(i)); d_, k_ = cKDTree(v_[::3]).query(v_, 80); w_ = np.exp(-(d_/.18)**2)+1e-9; had = (had[::3][k_]*w_).sum(1)/w_.sum(1);      # its lashes are on the fine skin before it, and drawn on both they would smear while it shuts
-            lit = np.clip(had, -2.2, 1.2)*smooth(0, 3, turn)
+            lit = np.clip(had, -2.2, .4)*smooth(0, 3, turn)
         out.append((l["name"], i, go.astype("f4"), lit))
     return out
 
@@ -381,7 +381,7 @@ def finished(d, limbs, m, tell):
             e, c = 0 if l["joints"][0][0] < 0 else 1, np.array(l["joints"][0])
             for word, look in m.shown.items():
                 if l.get("as") != "lid" or look.lids[e] != 1: continue
-                first = l["name"] not in drawn; p_, go_, f_, tint, solid_ = lid(look.picture, part(m.marks, ("left_eye", "right_eye")[e]), at__[word], skin.f, view, c, l["goes"], l["radii"][0], lambda im: light(im)*lit, m.lips.hidden, .05 if first else .12, .55 if first else .8); here = at+np.arange(len(p_)); solids.append((here, solid_)); go = np.zeros((len(m.words), len(p_), 3), "f4")
+                first = l["name"] not in drawn; p_, go_, f_, tint, solid_ = lid(look.picture, part(m.marks, ("left_eye", "right_eye")[e]), at__[word], skin.f, view, c, l["goes"], l["radii"][0], lambda im: light(im)*lit, m.lips.hidden, .05 if first else .12, .55 if first else .8, part(m.marks, ("left_brow", "right_brow")[e])); here = at+np.arange(len(p_)); solids.append((here, solid_)); go = np.zeros((len(m.words), len(p_), 3), "f4")
                 if first: drawn[l["name"]] = here, go_, go      # the first picture with this eye shut shows how it blinks, any other has its own
                 else: k_ = m.words.index(word+HIGH); go[k_] = go_; drawn[l["name"]][2][k_] = -drawn[l["name"]][1]; more_.append((here,))
                 add(p_, f_, tint, go, bone=bones_[l["name"]], middle=c)

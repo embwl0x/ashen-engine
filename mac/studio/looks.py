@@ -234,12 +234,12 @@ def fronted(p, f, view, px, reach):
     y, x = np.nonzero(np.isfinite(out)); return out[y, x][cKDTree(np.stack((x, y), 1)).query(px-lo-.5)[1]]
 
 
-def lid(im, e, p, tri, view, c, goes, R, light_, hidden, ahead=.05, deep=.55):
-    """What a shut lid looks like in a picture, lashes and all, as a fine skin of its own over the lid. `p` are the places of the face with this eye shut and `tri` its triangles, `e` the marks of the eye there, `c` what the lid turns about and `goes` how far. Open, it lies hidden in the ball.
+def lid(im, e, p, tri, view, c, goes, R, light_, hidden, ahead=.05, deep=.55, brow=None):
+    """What a shut lid looks like in a picture, lashes and all, as a fine skin of its own over the lid. `p` are the places of the face with this eye shut and `tri` its triangles, `e` the marks of the eye there, `c` what the lid turns about and `goes` how far. Open, it lies hidden in the ball. It goes up to just under the `brow`, as light alone makes no pale lid of a dark shadow.
     Gives its places on the open eye, how far they come out as it shuts, its triangles, its colours and how solid it is, which ends towards its edge."""
-    size = float(np.exp(view.v[3])); x, y = lashed(im, e, size); more = .12*(x[-1]-x[0]); x, y = np.r_[x[0]-more, x, x[-1]+more], np.r_[y[0], y, y[-1]]; X, S = np.meshgrid(np.linspace(x[0], x[-1], int((x[-1]-x[0])/size/.022)), np.linspace(-1.35, .8, 97)); Y = np.interp(X, x, y)+S*size; px = np.stack((X, Y), -1).reshape(-1, 2)
+    size = float(np.exp(view.v[3])); x, y = lashed(im, e, size); more = .12*(x[-1]-x[0]); x, y = np.r_[x[0]-more, x, x[-1]+more], np.r_[y[0], y, y[-1]]; tall = 1.35 if brow is None else float(np.clip(.9*(np.median(y)-np.quantile(brow[:, 1], .8))/size, 1.35, 2.6)); X, S = np.meshgrid(np.linspace(x[0], x[-1], int((x[-1]-x[0])/size/.022)), np.linspace(-tall, .8, round(45*(tall+.8)))); Y = np.interp(X, x, y)+S*size; px = np.stack((X, Y), -1).reshape(-1, 2)
     top = fronted(p, tri, view, px, .4*size)
-    top = gaussian_filter(minimum_filter(median_filter(top.reshape(X.shape), 5, mode="nearest"), 5, mode="nearest"), 4, mode="nearest"); hem = np.minimum(np.minimum(X-x[0], x[-1]-X)/size/.3, np.minimum(np.minimum((S+1.35)/.55, (.8-S)/.4), 1-2*gaussian_filter(see(hidden[..., None], px).reshape(X.shape), 1)))      # none under what is worn over it
+    top = gaussian_filter(minimum_filter(median_filter(top.reshape(X.shape), 5, mode="nearest"), 5, mode="nearest"), 4, mode="nearest"); hem = np.minimum(np.minimum(X-x[0], x[-1]-X)/size/.3, np.minimum(np.minimum((S+tall)/.55, (.8-S)/.4), 1-2*gaussian_filter(see(hidden[..., None], px).reshape(X.shape), 1)))      # none under what is worn over it
     top = (top-ahead*smooth(0, 1, hem)+.05*smooth(.2, 0, hem)).ravel()
     a, b = view.line(px); lead = (view.turn[1] @ (b.mean(0))); at = a+b*((top-(a-view.mid) @ view.turn[1])/lead)[:, None]; t = -np.radians(goes); v = at-c; v = np.stack((v[:, 0], v[:, 1]*np.cos(t)-v[:, 2]*np.sin(t), v[:, 1]*np.sin(t)+v[:, 2]*np.cos(t)), 1); r = np.linalg.norm(v, axis=1, keepdims=True); home = v/r*np.minimum(r, R)*deep; h, w = X.shape; k = (np.arange(h-1)[:, None]*w+np.arange(w-1)).ravel(); f = np.concatenate((np.stack((k, k+w, k+w+1), 1), np.stack((k, k+w+1, k+1), 1)))
     return c+home, v-home, f, see(light_(im), px), smooth(.1, .9, hem).ravel()
@@ -373,8 +373,8 @@ def settled(here, shown, lips, tell=lambda *_: None, rounds=6):
                 if v.dtype != ACT: v[skin, 3] *= live
         tell("settled", r, off)
         if r == rounds: break
-        for k, v in add.items():
-            if rows[k].dtype != ACT: rows[k][skin, 3] = np.clip(rows[k][skin, 3]+.8*v, -2.2, np.where(drawn_on, 1.2, np.where(any_lid | by_eye, .2, 1.6 if not k.endswith(LOW) else .4+1.2*free(k))))
+        for k, v in add.items():      # a lid drawn from a picture has its colour already
+            if rows[k].dtype != ACT: rows[k][skin, 3] = np.clip(rows[k][skin, 3]+.8*v, -2.2, np.where(drawn_on, .3, np.where(any_lid | by_eye, .2, 1.6 if not k.endswith(LOW) else .4+1.2*free(k))))
         for v in rows.values():                                                # the inside of a lip has the light of its edge
             if v.dtype != ACT:
                 for i, j in lips.behind: n = len(lips.rim)+2; q = np.where(j >= 0, v[lips.at[np.maximum(j, 0)], 3], 0); v[i, 3] = gaussian_filter1d(q.reshape(-1, n), .03*n, axis=1, mode="nearest").ravel() if len(q) % n == 0 else q
