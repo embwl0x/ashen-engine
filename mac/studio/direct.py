@@ -53,6 +53,51 @@ def primitive(shape, seed, count, tube):
     return settle(geometry(item))
 
 
+@lru_cache
+def panel_capacity():
+    from .cast.drape import mantle
+    # Each key of the fitted panel holds XYZ and a pin weight per stitch.
+    p,_ = mantle({})
+    return (2**31-1)//(p.shape[0]*p.shape[1]*4*p.itemsize)
+
+
+@lru_cache(maxsize=2)
+def panel_cast(made,first,step):
+    """Give each overlapping stretch its own cloth and the figure's original clock."""
+    part = copy(made)
+    part.dressed = None
+    if made.bones:
+        part.bones = copy(made.bones)
+        part.bones.standing = lambda s,*args: made.bones.standing(first*step+s,*args)
+    return part
+
+
+def panel_at(made,wear,do,pose,life,duration,air,t):
+    from .cast.drape import KEYS,LONG,OVER,worn
+    from .sculpt import norm
+    n = max(1,int(np.ceil(duration*KEYS)))
+    if n+1<=panel_capacity(): return worn(made,wear,do,pose,life,duration,air,t)
+    step = duration/n
+    at = np.clip(t/step,0,n)
+    def stretch(start):
+        first,last = max(0,start-2*OVER),min(n,start+LONG)
+        wind = air[first:last+1] if isinstance(air,list) else air
+        # Keep ceil(seconds*KEYS) on the same key even at a rounded boundary.
+        seconds = min((last-first)*step,np.nextafter((last-first)/KEYS,0.))
+        return worn(panel_cast(made,first,step),wear,do,pose,life,seconds,wind,(at-first)*seconds/(last-first))
+    start = int(min(n-1,at)//LONG)*LONG
+    panel = stretch(start)
+    # Let the next stretch settle before blending the two over their shared keys.
+    end = start+LONG
+    if end<n and at>end-OVER:
+        other = stretch(end)
+        u = (at-end+OVER)/OVER
+        u = u*u*(3-2*u)
+        panel.positions += u*(other.positions-panel.positions)
+        panel.normals = norm(panel.normals+u*(other.normals-panel.normals))
+    return panel
+
+
 class Placed(Posed):
     """An object of a shot. It says so when a setting has another name, instead of taking it in silence."""
     called = {"shadow": "casts_shadow", "pos": "position", "rot": "transform", "rotation": "transform", "scale": "transform",
@@ -136,7 +181,7 @@ class Stage:
         self.first_sun = self.scene.sun = Sun()
         self.meshes = {}
         self.links,self.roots,self.parts,self.lit,self.riders = {},{},{},{},{}
-        self.inside = None
+        self.inside = self.group_break = None
         self.covers = []
         self.faces = ()
         self.unaimed = []                               # animals named before the camera
@@ -376,9 +421,6 @@ class Stage:
             self.scene.actions[name] = (range(start,len(self.scene.objects)),schedule)
             for obj in self.scene.objects[start:]:
                 if hasattr(obj,"top_box"): obj.top_box["lifetime"] = lifetime(schedule)
-            if self.falls and schedule[2] is not None:
-                for key in self.falls.keys() & list(self.meshes)[start:]:
-                    self.falls[key][0].fracture(schedule[2])
 
     @contextmanager
     def group(self, *, build=None, breaks=None, name=None, on=None, pos=(0,0,0), rot=(0,0,0), scale=1, pivot=(0,0,0)):
@@ -392,8 +434,10 @@ class Stage:
             if on is None: on = outer
             if on is not None: self.links[key] = on
             self.inside = key
+        earlier = self.group_break
+        if breaks is not None: self.group_break = breaks
         try: yield
-        finally: self.inside = outer
+        finally: self.inside,self.group_break = outer,earlier
         if start<len(self.scene.objects):
             self._pieces(f"group {start}",start,build,breaks)
 
@@ -447,7 +491,9 @@ class Stage:
             if not hasattr(support, "top_box"):
                 raise Problem("drop.support", 'First add s.floor() or a named, level box')
             item = dict(shape=shape, position=pos, rotation=rot, scale=scale, drop=drop)
-            path = dynamics.Drop(item, mesh, support.top_box, until=self.duration)
+            from .pieces import times
+            broken = times(None,breaks if breaks is not None else self.group_break,key)[2]
+            path = dynamics.Drop(item, mesh, support.top_box, until=self.duration, broken=broken)
             pos = path.state(self.t)[0]
             self.falls[key] = path, drop["support"]
             if self.recording:
@@ -493,12 +539,13 @@ class Stage:
         """Strike a thing at a second, at a point in world metres. `on` is its name or what s.add returned. Try like="hammer", bullet, claw, knife or stone,
         and give any of its fields: mass, speed, wide, sharp, stuff, way, slide, count, gap. See describe blow hammer.
         The mark stays on the thing from then on. Its depth, its cracks, its dust and its sound follow from the energy and both stuffs."""
-        from .schema import OBJECT, validate
+        from .schema import OBJECT, Problem, validate
         if not isinstance(on, str):
             on = next((k for k, o in zip(self.meshes, self.scene.objects) if o is on), None)
             if on is None: raise ValueError("Strike what s.add returned, or give its name")
         spec = dict(at=float(at), hit=[float(v) for v in hit], **({"like": like} if like else {}), **row)
         validate(spec, OBJECT["blows"]["items"], "blow")
+        if spec["at"]>=self.duration: raise Problem("blow.at","Strike before the end of the shot")
         self.blows.append((on, f"blow on {on}", spec))
 
     def marks(self, much, on=None):
@@ -868,7 +915,6 @@ class Stage:
             next(iter(out.values())).steps = partial(feet.figure,made.bones.mover,do,pose,None)
             for one in out.values(): one.body = dict(kind="sculpture", key=f"{name}.{next(iter(parts))}", name=name, made=made, other=bool(shapes or look or color != "#ffffff"))
         if wear is not None and not self.sought:
-            from .cast.drape import worn
             air = (0,0) if wind is None else tuple(wind[:2])
             if self.airs:
                 breeze = carry or self.airs(name,air)
@@ -877,7 +923,7 @@ class Stage:
                     times = np.linspace(0,self.duration,1+max(1,int(np.ceil(self.duration*30))))
                     breeze.panel = np.array([breeze.wind(t)[:2] for t in times]).tolist()
                 air = breeze.panel
-            panel = worn(made,wear,do,pose,life,self.duration,air,self.t)
+            panel = panel_at(made,wear,do,pose,life,self.duration,air,self.t)
             out["cape"] = self.add(panel,pos=pos,scale=scale,rot=(0,0,heading),name=name+".cape",shadow=shadow)
         if self.recording and do:
             self.data["objects"][name] = dict(shape="sculpture", position=pos, rotation=(0,0,heading), scale=scale, do=do, pose=pose)

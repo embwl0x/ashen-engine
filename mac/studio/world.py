@@ -80,10 +80,11 @@ def vessel(wide):
     from .sculpt import Sculpt, xyz, profile
     r,grasp = (.15,.215) if wide else (.048,.11)
     # Revolve the full section up the outer wall and down the inner one.
+    bottom = .013
     radius,z,_ = profile([(0,0,0),(r-.012,0,0),(r-.006,.002,0),
                           (r-.002,.01,0),(r,.07,0),(r,.153,0),(r-.001,.158,0),
                           (r-.003,.16,0),(r-.005,.158,0),(r-.006,.153,0),
-                          (r-.006,.07,0),(r-.009,.022,0),(r-.016,.013,0),(0,.013,0)],4)
+                          (r-.006,.07,0),(r-.009,.022,0),(r-.016,bottom,0),(0,bottom,0)],4)
     a = np.linspace(0,2*np.pi,97)
     obj = Sculpt()
     obj.patch(xyz(radius[:,None]*np.cos(a),radius[:,None]*np.sin(a),z[:,None]),
@@ -101,7 +102,9 @@ def vessel(wide):
             caps.append(np.stack((centre,rim[:-1],rim[1:]),1).reshape(-1,3))
             normals.append(np.tile((-side,0,0),(len(caps[-1]),1)))
     p,n,_ = obj.arrays()
-    return Mesh(np.vstack([p,*caps]),np.vstack([n,*normals]))
+    mesh = Mesh(np.vstack([p,*caps]),np.vstack([n,*normals]))
+    mesh.inside_bottom = bottom
+    return mesh
 
 
 def geometry(item):
@@ -112,16 +115,19 @@ def geometry(item):
     if shape == "bottle":
         from .sculpt import Sculpt, xyz, profile
         # One continuous section including the punt, lip and inner wall.
+        bottom = .018
         r,z,_ = profile([(0,.009,0),(.032,0,0),(.042,.002,0),(.045,.012,0),
                          (.045,.142,0),(.042,.163,0),(.018,.19,0),(.016,.205,0),
                          (.016,.237,0),(.018,.24,0),(.018,.246,0),(.013,.246,0),
                          (.013,.2,0),(.015,.19,0),(.039,.16,0),(.042,.14,0),
-                         (.042,.017,0),(.035,.012,0),(0,.018,0)],5)
+                         (.042,.017,0),(.035,.012,0),(0,bottom,0)],5)
         a = np.linspace(0,2*np.pi,145)
         s = Sculpt()
         s.patch(xyz(r[:,None]*np.cos(a),r[:,None]*np.sin(a),z[:,None]),[1,1,1],0,loop=True)
         p,n,_ = s.arrays()
-        return Mesh(p,n)
+        mesh = Mesh(p,n)
+        mesh.inside_bottom = bottom
+        return mesh
     rng = np.random.default_rng(item.get("seed", 0))
     if shape == "terrain":
         from .land import land

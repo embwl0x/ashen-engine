@@ -13,7 +13,7 @@ G = 9.81
 
 def FIELDS(array, number, record, ID):
     """Object fields, independent of the schema module's initialization order."""
-    drop = record(dict(support={"type":"string", "pattern":ID}, at=number(0,60),
+    drop = record(dict(support={"type":"string", "pattern":ID}, at=number(0,3600),
                        mass=number(.001,500), friction=number(.01,2),
                        restitution=number(0,.85), velocity=array(number(-30,30))), "support")
     splash = record(dict(at=number(0,60), xy=array(number(-500,500),2,2),
@@ -67,16 +67,12 @@ class Flight:
 
 class Drop:
     """Rigid translation against the top of a stationary box, with fixed orientation."""
-    broken = float("inf")
-
-    def fracture(self, at):
-        self.broken = at
-        self.hits = [h for h in self.hits if h["at"]<at]
-
-    def __init__(self, item, mesh, support, path="drop", until=float("inf")):
+    def __init__(self, item, mesh, support, path="drop", until=float("inf"), broken=None):
         from .schema import Problem
         from .sculpt import rotate
         spec = item["drop"]
+        self.broken = float("inf") if broken is None else broken
+        until = min(until,self.broken)
         self.mass = spec.get("mass",.12)
         mu = spec.get("friction",.4)
         self.decel = mu*G
@@ -121,8 +117,9 @@ class Drop:
             delta = speed+rebound
             tangent = float(np.linalg.norm(v[:2]))
             v[:2] *= max(0.,1-mu*delta/max(1e-12,tangent))
-            if speed>.01:
-                self.hits.append(dict(at=round(float(t),7),impulse_ns=round(float(self.mass*delta),6)))
+            contact = round(float(t),7)
+            if speed>.01 and contact<self.broken:
+                self.hits.append(dict(at=contact,impulse_ns=round(float(self.mass*delta),6)))
             v[2] = rebound
             if not rebound:
                 self.slide = Flight(float(t),p.copy(),v.copy())
@@ -141,6 +138,7 @@ class Drop:
                 raise Problem(path+".support","Move the landing and slide fully over the box or widen it")
 
     def state(self,t):
+        t = min(t,self.broken)
         i = bisect_right(self.starts,t)-1
         if i<0:
             return self.initial,np.zeros(3),"waiting"
@@ -185,9 +183,8 @@ def prepare(data,meshes,actions=None):
             if key in schedules:
                 from .pieces import lifetime
                 support = dict(support,lifetime=lifetime(schedules[key]))
-            result[name] = Drop(item,meshes[name],support,"$.objects."+name+".drop",data["duration"])
-            if name in schedules and schedules[name][2] is not None:
-                result[name].fracture(schedules[name][2])
+            broken = schedules[name][2] if name in schedules else None
+            result[name] = Drop(item,meshes[name],support,"$.objects."+name+".drop",data["duration"],broken)
     return result
 
 

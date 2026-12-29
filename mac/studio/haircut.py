@@ -38,6 +38,7 @@ def pointed(place, head):
 
 def lanes(kind, count, head, edge):
     """Lines over the head from the brow to the nape, and which of them takes up a root."""
+    if not isinstance(kind, str): return [np.asarray(kind, float)], lambda r: np.zeros(len(r), int)
     from scipy.spatial import cKDTree
     o, t = head.o, np.linspace(0, np.pi, 160)[:, None]
     if kind == "round":
@@ -134,7 +135,7 @@ def plan(h, head, r, edge, inner, seed):
         keep = {k: one[k] for k in ("lay", "end", "size", "wide", "raised", "patches") if k in one}
         keep |= dict(many=one.get("strands", 3), length=one.get("length", length))
         if one.get("over"):
-            lines, own = lanes(one["over"], one.get("count", 9), head, inner) if isinstance(one["over"], str) else ([np.asarray(one["over"], float)], lambda r: np.zeros(len(r), int))
+            lines, own = lanes(one["over"], one.get("count", 9), head, inner)
             own = own(r)
             if len(lines) > 1: bare |= some & ~parted(r, lines, own)
             ropes += [Rope(take=some & (own == k), over=line, **keep) for k, line in enumerate(lines)]
@@ -148,7 +149,7 @@ def holds(h, head, edge):
     """The places that hold hair: where each is, as points, how far round it hair is held, and whether all of it is."""
     out = []
     for one in ties(h, h.get("length", 8)):
-        if isinstance(one.get("over"), str):
+        if one.get("over"):
             for line in lanes(one["over"], one.get("count", 9), head, edge)[0]: out.append((line, 3., True) if one.get("end") == "stop" else (line[-1:], 3.5, False))
         elif "patches" not in one or "at" in one:
             at = one.get("at", "middle")
