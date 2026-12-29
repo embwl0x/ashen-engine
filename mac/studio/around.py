@@ -2376,10 +2376,16 @@ class Around(Skeleton):
         first = self.start[-1]
         fitted = graft.onto(self, o, p, s, o["colour"][face]) if made.get("hands") else None
         if fitted:
+            p, s = fitted[3:5]
+            extra = len(p)-len(piece)
+            piece = np.pad(piece, (0, extra), constant_values=2)
+            if "join" in made:
+                walls, tags = made["join"]
+                made = dict(made, join=(walls, np.pad(tags, (0, extra))))
             if cloth: cloth = dict(cloth, hip=np.pad(cloth["hip"], ((0, 0), (0, self.start[-1]-first))))
             np.clip(o["colour"], 0, .97, out=s[:, :3])
         self.rest = Figure(p, o["n"], s, o["f"].reshape(-1).astype("u4")); self.rest.alive = 0; [q.setflags(write=False) for q in (self.rest.positions, self.rest.normals, s, self.rest.corners)]
-        self.still = np.array([[0, 0, .9*height, 0], [0, 0, .6*height, 0], [0, 0, 0, 1], [0, 0, 0, 1]], "f4"); self.rest.worn = SimpleNamespace(set=c, seen=o["seen"], cut=-1, features=0, still=self.still); self.skins = [dict(f=o["f"])]*2
+        self.still = np.array([[0, 0, .9*height, 0], [0, 0, .6*height, 0], [0, 0, 0, 1], [0, 0, 0, 1]], "f4"); self.rest.worn = SimpleNamespace(set=c, seen=o["seen"][:len(p)], cut=-1, features=0, still=self.still); self.skins = [dict(f=o["f"])]*2
         self.face = muscles.Face(o["acts"], o["does"], height/170, fitted[2] if fitted else ()) if o.get("does") else None
         self.rest.looks = self.face.table if self.face else fitted[2] if fitted else None
         self.drape = drape.Drape(cloth, self) if cloth else None; self.some = outer(p, self.bind, self.start[-1]+(self.drape.many if cloth else 0)); self.loose = bool(self.bind["loose"].max(initial=0) > 0)
@@ -2395,6 +2401,7 @@ class Around(Skeleton):
         rig = o.get("does") or {}
         curves, rows = fitted[:2] if fitted else (rig.get("finger_keys"), self.face.rows if self.face else {})
         self.flexion = photo_hands.prepare(self, curves, rows, rig.get("arm_rest")) if hands and curves else ()
+        if fitted: self.flexion.extend(fitted[5])
         self.ulnas = [i for i, limb in enumerate(self.limbs) if limb.kind == "ulna" and limb.on in hands]
         self.risen = {l.name: np.array([-.35*(np.sign(l.joints[1][0]-l.joints[0][0]) or 1), 0, 1.]) for l in self.limbs if "arm" in l.name and l.kind not in ("finger", "ulna")}
         self.rest.join = made["join"] if "join" in made else self.joined(p, o["n"], piece, o["colour"], made["bare"]) if self.whole else None
