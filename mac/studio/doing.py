@@ -86,6 +86,11 @@ def written(phrases): return json.dumps(phrases, default=lambda v: v.tolist())
 def until(t): return AFTER*np.ceil((max(t, 0)+4)/AFTER)      # what comes later does not change what came before
 
 
+def landings(body, words, long, seed=0):
+    """Where the feet come down up to second `long`, which is 1 for the left, how hard and where, seen from where it all began. Those it stands on from the start did not land."""
+    end = until(long); return [(c["begin"], 1 if c["part"] == "left" else -1, c["strength"], np.array(c["place"], float)) for c in laid(body, said(words, end, seed), seed, end).contacts if c["part"] in weight.FEET and 0 < c["begin"] < long]
+
+
 def moment(body, words, t, seed=0):
     """What a body does at second t, told some words as `said` takes them."""
     end = until(t); move = laid(body, said(words, end, seed), seed, end); return dict(move.at(t), soon=move.soon(t), down=[any(c["part"] == f and c["begin"] <= t < c["end"] for c in move.contacts) for f in weight.FEET])

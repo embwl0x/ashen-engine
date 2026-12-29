@@ -55,6 +55,12 @@ def told(b, track, u):
 def how(row): return tuple((k, row[k]) for k in ("bpm", "beat", "big") if k in row)
 
 
+def landings(b, row, long, seed):
+    """Where the feet come down in one deed of a person, as doing.py tells it."""
+    if not hasattr(b, "sizes"): b.sizes = sizes(b)
+    return doing.landings(b.sizes, ((row["play"], 0., long, how(row)),), long, seed)
+
+
 def deed(b, row, t, long, seed, free=True):
     """The same for one deed of a person that lasts some seconds: how much of the body it leads, and the pose, seen from where the hips and the chest are by then, so
     what is held comes along. Who sits or walks a route is not `free` to go where a dance goes."""

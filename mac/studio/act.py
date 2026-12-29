@@ -1114,6 +1114,11 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
                 point = place+facing@(landing.origin+rotate(z=landing.heading)@foot)*(.001*size)
                 planted.append((start+time,point))
                 if landings is not None: landings.append((float(start+time),leg,gain,point))
+        if "play" in row and not route and seat is None:
+            for time,leg,gain,foot in led.landings(b,row,end-start,seed):
+                if start+time>t: break
+                planted.append((start+time,place+facing@foot))
+                if landings is not None: landings.append((float(start+time),leg,gain,planted[-1][1]))
         if source and beats: d["beats"] = beats = contacts(beats,props)
         if t<=end or i==len(rows)-1: break
         before = grip,target,d
