@@ -1,7 +1,4 @@
-"""Where everything in one picture went in another, on Linux: the optical flow that Vision gives on a Mac.
-
-Written 2026-12-29 by qxp1X, unofficial Linux work.
-"""
+"""Where everything in one picture went in another, on Linux: the optical flow that Vision gives on a Mac."""
 import ctypes as ct
 import sys
 import unittest

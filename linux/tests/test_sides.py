@@ -1,0 +1,188 @@
+"""Pictures from several sides become one figure on Linux, with a figure drawn from a model whose joints are known."""
+from copy import copy
+import json
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+from PIL import Image
+
+PLAIN, SKIN, SHOE, JEANS = (225, 222, 210), ((225, 175, 145),)*3, ((50, 40, 35),)*3, ((90, 100, 130),)*3
+SHIRT = (200, 50, 45), (40, 130, 70), (60, 80, 190)          # its front, its back and its sides
+# The left side of somebody 170 cm tall, in centimetres: to the left, to the back and up.
+JOINTS = {"neck_1": (0, 0, 142), "shoulder_1": (17, 0, 138), "forearm": (36, 1, 119), "hand": (54, -2, 101), "upLeg": (9, 0, 87), "leg": (11, -1, 49), "foot": (13, 0, 10)}
+
+
+def limbs(**other):
+    """Round limbs from one point to another, how thick they are at both and their colours. `other` moves joints of the left side."""
+    out = [((0, 0, 158), (0, 0, 160), 9, 10.5, (*SKIN[:1], (60, 40, 30), *SKIN[:1])), ((0, 0, 138), (0, 0, 150), 5.5, 5.5, SKIN), *[((x*5, 0, 98), (x*7, 0, 130), 11, 11, SHIRT) for x in (-1, 1)]]
+    for s in (1, -1):
+        J = {k: np.array(v, float)*[s, 1, 1] for k, v in {**JOINTS, **(other if s > 0 else {})}.items()}
+        out += [(J["shoulder_1"], J["forearm"], 6, 4.8, SHIRT), (J["forearm"], J["hand"], 4.8, 3.3, SKIN), (J["hand"], 1.4*J["hand"]-.4*J["forearm"], 3.6, 2.6, SKIN),
+                (J["upLeg"], J["leg"], 9, 6, JEANS), (J["leg"], J["foot"], 6, 4.2, JEANS), (J["foot"]-[0, 0, 6], J["foot"]+[2*s, -15, -6], 4, 3.6, SHOE)]
+    return out
+
+
+def seen(side, tall=500, some=None):
+    """The figure from one side, as a long lens sees it, and where it covers the backdrop."""
+    k = tall/190; w = round(150*k); y, x = np.mgrid[:tall, :w]+.5; near = np.full((tall, w), 1e9); out = np.empty((tall, w, 3)); out[:] = PLAIN
+    c, s = np.cos(np.radians(side)), np.sin(np.radians(side)); turn = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+    for a, b, ra, rb, tones in some or limbs():
+        a, b = np.array(a, float), np.array(b, float)
+        for t in np.linspace(0, 1, int(np.linalg.norm(b-a)*2)+2):
+            r = ra+(rb-ra)*t; p = turn @ (a+(b-a)*t-[0, 0, 85]); size = k/(1+p[1]/1020); u, v = w/2+size*p[0], tall/2-size*p[2]
+            box = tuple(slice(max(0, int(m-size*r)), int(m+size*r)+2) for m in (v, u)); right, up = (x[box]-u)/size, (v-y[box])/size; deep = r*r-right**2-up**2; out_ = np.sqrt(np.maximum(deep, 0)); mine = (deep > 0) & (p[1]-out_ < near[box])
+            back = (np.stack((right, -out_, up), -1)/r @ turn)[..., 1]; tone = np.array(tones, float)[np.where(back < -.45, 0, np.where(back > .45, 1, 2))]
+            near[box][mine] = (p[1]-out_)[mine]; out[box][mine] = (tone*(.75+.25*out_/r)[..., None])[mine]
+    return Image.fromarray(out.round().astype("u1")), near < 1e8
+
+
+SIDES = {"front-0": 0, "right-90": 90, "back-180": 180, "left-90": -90}
+
+
+@unittest.skipUnless(sys.platform == "linux", "a Mac finds the person and the joints with Vision")
+class FigureFromSeveralSides(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.drawn = {n: seen(a) for n, a in SIDES.items()}; cls.read = {}
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+
+    def pictures(self, **other):
+        """The pictures as Ashen reads them, with some of them changed. None leaves one out."""
+        from studio import around
+        here = self.folder/"anna/around"; here.mkdir(parents=True, exist_ok=True); out = {}
+        for n, side in SIDES.items():
+            im = other.get(n.split("-")[0], self.drawn[n][0])
+            if im is None: continue
+            if (id(im), n) not in self.read: im.save(here/f"{n}.png"); self.read[id(im), n] = im, around.Picture(here/f"{n}.png", side)
+            q = out[f"{n}.png"] = copy(self.read[id(im), n][1]); q.body, q.found = {}, dict(q.found, people=[])
+        return out
+
+    def test_the_joints_are_found_in_the_round_and_every_picture_shows_them(self):
+        from studio import plainly
+        some = self.pictures(); joints = plainly.stand(some)
+        for n, q in some.items():
+            own = self.drawn[Path(n).stem][1]; mask = q.mask > .5
+            with self.subTest(n): self.assertGreater((own & mask).sum()/(own | mask).sum(), .95)
+        for name, at in JOINTS.items():
+            for way, side in ((1, "left_"), (-1, "right_")) if name != "neck_1" else ((1, ""),):
+                with self.subTest(side+name): self.assertLess(np.linalg.norm(joints[side+name]-np.array(at)*[way, 1, 1]), 6)
+        for n, q in some.items():
+            self.assertEqual((len(q.body), q.found["people"][0].keys()), (14, q.body.keys()))
+            for name, (x, y) in q.body.items():
+                with self.subTest(f"{name} in {n}"): self.assertTrue(q.mask[int(y), int(x)] > .5)
+        left = {n: some[n+".png"].body["left_hand_joint"][0]-some[n+".png"].body["root"][0] for n in ("front-0", "back-180")}
+        self.assertGreater(left["front-0"], 50); self.assertLess(left["back-180"], -50)      # its left hand is on the right from the front, and on the left from behind
+
+    def test_what_is_wrong_with_the_pictures_is_said(self):
+        from studio import plainly
+        from studio.schema import Problem
+        front = np.asarray(self.drawn["front-0"][0]); busy = Image.fromarray(np.random.default_rng(1).integers(0, 255, front.shape, "u1"))
+        beside = front.copy(); beside[330:480, 30:80] = (30, 30, 160); beside = Image.fromarray(beside)
+        cut = Image.fromarray(front[:, 40:]); small = Image.new("RGB", (400, 400), PLAIN); small.paste(self.drawn["front-0"][0].resize((118, 150)), (140, 100))
+        grey = Image.fromarray(np.where((np.abs(front.astype(int)-PLAIN).sum(2) > 9)[..., None], (30, 190, 200), front).astype("u1")); raised = seen(0, some=limbs(forearm=(40, 0, 143), hand=(58, 0, 155)))[0]
+        for changed, words in ((dict(front=busy), "backdrop is not plain in front-0.png, or"), (dict(front=beside), "falls to pieces in front-0.png"), (dict(front=cut), "cut off by the edge in front-0.png"),
+                               (dict(front=small), "only 1[0-9][0-9] pixels tall in front-0.png"), (dict(front=grey), "do not show the same person or thing.*front-0.png"), (dict(front=raised), "not sure where the left elbow and left wrist are: front-0.png and back-180.png"),
+                               (dict(back=None, left=None), "Only 2 of these"), (dict(right=self.drawn["left-90"][0]), 'feet in right-90.png point.*"right-90.png": -90')):
+            with self.subTest(words), self.assertRaisesRegex(Problem, words): plainly.stand(self.pictures(**changed))
+        some = self.pictures()
+        for q, side in zip(some.values(), (45, 135, -135, -45)): q.side = side
+        with self.assertRaisesRegex(Problem, "straight from the front.*Add front-0.jpg.*To an image tool say: The same person"): plainly.stand(some)
+
+    def test_a_vase_is_no_person(self):
+        from studio import plainly
+        vase = seen(0, some=[((0, 0, 20), (0, 0, 60), 18, 30, SKIN), ((0, 0, 60), (0, 0, 150), 30, 9, SKIN)])[0]
+        some = self.pictures(front=vase, back=vase, left=vase, right=vase)
+        self.assertIsNone(plainly.stand(some)); self.assertFalse(any(q.found["people"] for q in some.values()))
+
+    def test_a_transparent_picture_keeps_its_own_outline(self):
+        """What is black on nothing cannot be told from the black that a transparent picture is laid on."""
+        from studio import plainly
+        im, own = self.drawn["front-0"]; dark = Image.fromarray(np.dstack((np.zeros_like(im), own*255)).astype("u1"), "RGBA"); file = self.folder/"anna/around/front-0.jpg"; file.parent.mkdir(parents=True)
+        plainly.keep(dark, file); masks, found = plainly.seen(np.zeros((*own.shape, 3), "f4"), file)
+        self.assertEqual((masks[0] > .5).tolist(), own.tolist()); self.assertNotIn("odd", found)
+        plainly.keep(im.convert("RGBA"), file); self.assertFalse(plainly.cut_of(file).exists())
+
+    def test_no_outline_is_kept_through_a_link(self):
+        from studio import figures
+        from studio.schema import Problem
+        away, here, made = self.folder/"away", self.folder/"anna", self.folder/"figures/anna"; [d.mkdir(parents=True) for d in (away, here, made)]; (away/"front-0.png").write_bytes(b"mine"); (made/"outlines").symlink_to(away)
+        for alpha in (0, 255):                                         # one would be written there, the other taken away
+            for n in SIDES: Image.new("RGBA", (300, 400), (90, 90, 90, alpha)).save(here/f"{n}.png")
+            with patch.object(figures, "HOME", self.folder/"figures"), self.assertRaisesRegex(Problem, "outlines is a link.*Put a real folder in its place"): figures.advance(str(here))
+        self.assertEqual({p.name: p.read_bytes() for p in away.iterdir()}, {"front-0.png": b"mine"})
+
+    def test_what_a_mac_built_is_built_again_here(self):
+        """OpenGL does not draw its pictures, so it would be wrong without a word."""
+        from studio import figures, plainly, sides
+        from studio.schema import Problem
+        here = self.folder/"figures/anna"; (here/"around").mkdir(parents=True); reading = {"around": {"front-0.jpg": 0}}; self.drawn["front-0"][0].save(here/"around/front-0.jpg"); (here/"reading.json").write_text(json.dumps(reading))
+        with patch.object(plainly, "needed", return_value=False): mac = sides.key(here, reading)
+        self.assertNotEqual(sides.key(here, reading), mac)
+        with patch.object(figures, "HOME", self.folder/"figures"), patch.object(figures, "worn", return_value="drawn") as worn:
+            for kept in (None, {"key": mac}):
+                if kept: np.savez(here/"worn.npz", **kept)
+                with self.assertRaisesRegex(Problem, "was not built here.*agent bring anna"): figures.load("anna")
+            worn.assert_not_called(); np.savez(here/"worn.npz", key="here", plain=True); self.assertEqual(figures.load("anna"), "drawn")
+            (here/"worn.npz").write_bytes((here/"worn.npz").read_bytes()[:90])      # cut off while it was copied
+            with self.assertRaisesRegex(Problem, "was not built here"): figures.load("anna")
+        whole = sides.key(here, reading); (here/"outlines").mkdir(); Image.new("L", (4, 4)).save(here/"outlines/front-0.png"); self.assertNotEqual(sides.key(here, reading), whole)      # another outline makes another figure
+        with patch.object(plainly, "needed", return_value=False): self.assertEqual(sides.key(here, reading), mac)
+
+    def test_a_face_that_cannot_move_asks_for_no_more_pictures(self):
+        from studio import around, bring, plainly
+        from studio.schema import Problem
+        for kind, here, there in ((around.Around, "use a sculpture", "put one in its folder"), (bring.Brought, "use a sculpture", "Bring in a folder of pictures")):
+            for needed, words in ((True, here), (False, there)):
+                with patch.object(plainly, "needed", return_value=needed), self.assertRaisesRegex(Problem, words): kind.mesh(SimpleNamespace(face=None), face={"feel": "joy"})
+
+    def test_a_mac_goes_on_looking_for_itself(self):
+        from studio import around, plainly
+        mask = self.drawn["front-0"][1].astype("f4")
+        with patch.object(plainly, "native", return_value=SimpleNamespace(ashen_picture_notice=None)), patch.object(around, "notice", return_value=(mask[None], {"people": [], "faces": []})) as eyes, patch.object(plainly, "seen", side_effect=AssertionError("not here")):
+            self.addCleanup(plainly.needed.cache_clear); plainly.needed.cache_clear(); self.read.clear(); self.assertFalse(plainly.needed()); q = self.pictures(right=None, back=None, left=None)["front-0.png"]
+        self.read.clear(); eyes.assert_called_once(); self.assertEqual(q.ends, (True, True))
+
+    def test_from_four_pictures_to_a_figure_that_walks(self):
+        """All of it but the drawing, in coarser cells than it is made in otherwise."""
+        from studio import agent, around, figures, places, render, sides
+        from studio.opengl import OpenGLStudio
+        from studio.schema import Problem
+        for module, name, value in ((render, "TAKES", self.folder/"takes"), (agent, "TAKES", self.folder/"takes"), (agent, "STORE", self.folder/"scenes"), (figures, "HOME", self.folder/"figures"), (places, "HOME", self.folder/"places"),
+                                    (around.Baked.__init__, "__defaults__", (.6, 1.8)), (around.Solid.mesh, "__defaults__", (.6, 1.2)),
+                                    (sides, "fitted", lambda *a: {}), (sides, "beside", lambda *a: Image.new("RGB", (4, 4)))):
+            change = patch.object(module, name, value); change.start(); self.addCleanup(change.stop)
+        (self.folder/"takes").mkdir(); here = self.folder/"anna"; here.mkdir(); bring = lambda **q: agent.run("bring", {"picture": str(here), "kind": "person", **q}, backend=OpenGLStudio(), local=True, way="cli")
+        for n in SIDES: self.drawn[n][0].save(here/f"{n}.png")
+        self.drawn["left-90"][0].save(here/"right-90.png")
+        with self.assertRaisesRegex(Problem, "feet in right-90.jpg point"): bring()
+        self.assertEqual([p.name for p in (self.folder/"figures").glob("[!.]*")], [])      # what cannot be read leaves nothing
+        self.drawn["right-90"][0].save(here/"right-90.png"); last = bring()
+        self.assertEqual((last["step"], last["ready"], last["figure"]), ("2 of 2: alive", True, "anna")); self.assertLessEqual({"walk", "wave"}, set(last["can"]))
+        Image.effect_noise((300, 400), 90).convert("RGB").save(here/"left-45.png")
+        with self.assertRaisesRegex(Problem, "backdrop is not plain in left-45.jpg"): bring()      # and what was there goes on as it was
+        figure = figures.load("anna"); p, n, tone = figure.rest.positions*100, figure.rest.normals, figure.rest.surface[:, :3]; chest = (np.abs(p[:, 0]) < 8) & (np.abs(p[:, 2]-115) < 10)
+        front, back = (tone[chest & (n[:, 1]*way > .9)].mean(0) for way in (-1, 1))
+        self.assertGreater(front[0], 2*front[1]); self.assertGreater(back[1], 2*back[0])      # red from the front, green from behind
+
+    def test_only_what_shows_here_is_put_right(self):
+        """OpenGL draws the colours of a figure and not the pictures, so nothing else is worth hundreds of drawings."""
+        from studio import overlay, sides
+        here = self.folder; (here/"overlay.npz").touch(); (here/"reading.json").write_text('{"around": {}}')
+        with patch.object(overlay, "Laid") as Laid:
+            laid = Laid.return_value; laid.relit.return_value = None; laid.judged.return_value = [], {"line": .1}; laid.each = {}; laid.page.return_value = Image.new("RGB", (4, 4))
+            self.assertEqual(sides.fitted(here, "anna", None, lambda **q: q)["fit"], {"line": .1})
+        for name in ("relit", "judged"): getattr(laid, name).assert_called_once()
+        for name in ("lit", "rimmed", "leans", "crisped", "swung"): getattr(laid, name).assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

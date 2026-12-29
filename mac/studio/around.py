@@ -23,7 +23,9 @@ from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
 from . import collar, daylit, drape, eyes, hairdo, kit, knobs, lugs, muscles, photo_hands, skull, spectacles, stance, strips, torso, visage
+from . import plainly
 from .bones import BIND, Bent, Binding, Limb, Skeleton, outer, split, told
+from .clay import _native
 from .crew import each, hands
 from .match import View, seat
 from .place import fill, native, notice, strands_through
@@ -76,7 +78,7 @@ class Picture:
 
     def __init__(self, file, side):
         im = ImageOps.exif_transpose(Image.open(file)).convert("RGB"); im.thumbnail((2048, 2048), Image.LANCZOS)
-        self.image, self.side = im, float(side); self.lost = None; self.tip = tip_of(str(getattr(file, "stem", file))); self.bare = bool(re.search(r"bare|no.?arms", str(getattr(file, "stem", file)).lower())); self.rgb = np.asarray(im, "f4")/255; masks, self.found = notice(self.rgb.astype(float)); self.tall, self.wide = self.rgb.shape[:2]
+        self.image, self.side = im, float(side); self.lost = None; self.tip = tip_of(str(getattr(file, "stem", file))); self.bare = bool(re.search(r"bare|no.?arms", str(getattr(file, "stem", file)).lower())); self.rgb = np.asarray(im, "f4")/255; masks, self.found = plainly.seen(self.rgb, file) if plainly.needed() else notice(self.rgb.astype(float)); self.tall, self.wide = self.rgb.shape[:2]
         self.mask = masks[max(range(len(masks)), key=lambda i: masks[i].sum())] if len(masks) else np.zeros(self.rgb.shape[:2], "f4"); own = self.mask > .5; self.empty = own.mean() < .01
         if self.empty: return
         self.body = {k: np.array(v[:2], float) for k, v in max(self.found.get("people", [{}]), key=len, default={}).items() if len(v) < 3 or v[2] > .2}; self.floor = None; self.off_the_floor(); self.between_strands(); own = self.mask > .5; self.shift = self.give = None
@@ -391,7 +393,7 @@ class Grid:
 
     def __init__(self, lo, hi, h):
         self.lo, self.h = np.array(lo, float), h; self.n = np.ceil((np.array(hi, float)-lo)/h).astype(int)
-        self.at = np.stack(np.meshgrid(*[self.lo[j]+(np.arange(self.n[j])+.5)*h for j in range(3)], indexing="ij"), -1).reshape(-1, 3).astype("f4")
+        self.at = np.stack(np.meshgrid(*[(self.lo[j]+(np.arange(self.n[j])+.5)*h).astype("f4") for j in range(3)], indexing="ij"), -1).reshape(-1, 3)
 
     def held(self, pictures, views, leave=None):
         """What all the outlines hold between them. A lone outline that cuts deeper than every other counts for less."""
@@ -854,7 +856,7 @@ class Hand:
     def run(self, p, path):
         """How far along a line of joints points are, how far from it, and how far along it the wrist is."""
         p = np.ascontiguousarray(p, "f8"); v = np.diff(path, axis=0); long = np.array([np.linalg.norm(q) for q in v]); at = np.r_[0, np.cumsum(long)]; line = np.column_stack((path[:-1], v, long, at[:-1], np.r_[long[:2], np.full(len(v)-2, 1e9)])); arc, best = np.empty(len(p)), np.empty(len(p))
-        native().ashen_path_near(line.ctypes.data_as(ct.c_void_p), len(line), p.ctypes.data_as(ct.c_void_p), ct.c_int64(len(p)), p.shape[1], arc.ctypes.data_as(ct.c_void_p), best.ctypes.data_as(ct.c_void_p)); return arc, best, at[2]
+        _native().ashen_path_near(line.ctypes.data_as(ct.c_void_p), len(line), p.ctypes.data_as(ct.c_void_p), ct.c_int64(len(p)), p.shape[1], arc.ctypes.data_as(ct.c_void_p), best.ctypes.data_as(ct.c_void_p)); return arc, best, at[2]
 
     def flatly(self, p):
         """Along the hand and across it, in centimetres on the picture, and those dots."""
@@ -2530,7 +2532,7 @@ class Around(Skeleton):
     def mesh(self, pose=None, t=0., life=0., lit=False, do=(), coarse=False, heading=None, wind=None, carry=None, face=None, hangs=True):
         """The figure at time t: awake, doing its moves, its joints turned by `pose`. `face` says what its face does. It carries the light of its pictures, or with `lit` stands in that of the scene.
         A look that only wants its joints or the camera needs nothing that hangs, and says `hangs=False`."""
-        if face and not self.face: raise Problem("face", "This figure has no mouth and no muscles in its face. A picture of the face from the front gives it both: put one in its folder and bring it in again")
+        if face and not self.face: raise Problem("face", plainly.STILL if plainly.needed() else "This figure has no mouth and no muscles in its face. A picture of the face from the front gives it both: put one in its folder and bring it in again")
         moving = do or life or carry or wind is not None or isinstance(pose, (list, tuple))
         if self.loose and moving and hangs: late, air, R, T = self.trailing(t, do, pose, life, heading, wind, carry)
         else: (R, T), late, air = self.standing(t, do, pose, life, heading), None, None

@@ -8,7 +8,7 @@ from .quality import CODECS, OPTIONS, feature_report, resolve
 class OpenGLStudio(HeadlessStudio):
     name = "ashen-opengl"
     models = Renderer.supports_models
-    places = Renderer.supports_models          # places and figures from a picture; one from several sides is built on a Mac
+    places = Renderer.supports_models          # places, and figures from one picture or from several sides
     codecs, options, films, sculptures = CODECS, OPTIONS, True, True
     custom = "Use ./run.sh shot FILE.py for trusted Python geometry and GLSL hooks. See LINUX.md."
     resolve = staticmethod(resolve)
@@ -23,7 +23,7 @@ class OpenGLStudio(HeadlessStudio):
         guide = super().guide(base)
         guide.pop("listen", None)                                          # the app a person watches in is for the Mac
         guide["model"] = "Import a 3D file locally with ./run.sh agent bring FILE.glb, then use the saved name in a model object or s.model. See MODELS.md."
-        guide["picture"] = base["picture"]+" Pictures of one figure from several sides need a Mac."
+        guide["picture"] = base["picture"]+" On Linux pictures of one figure from several sides need a plain or a transparent backdrop, with one straight from the front and one from the side among them."
         guide["sculpture"] = base["sculpture"]
         guide["quality"] = ("standard, film or high. Film is the default. High is film plus screen-space occlusion, reflections "
                             "and one diffuse bounce, about the Mac's cinema look without ray tracing. SDR H.264, HEVC or ProRes.")
