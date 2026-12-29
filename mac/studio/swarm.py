@@ -1,12 +1,12 @@
 """Thousands of copies of one mesh, placed from arrays instead of one by one."""
 from copy import copy
-from weakref import ref
+from weakref import ref, WeakKeyDictionary
 
 import numpy as np
 
 from ashen_core import Material
 from .flatten import holds, packed_optics
-from .scene import Surface
+from .scene import Surface, corners
 from .schema import Problem
 
 
@@ -38,8 +38,68 @@ def turns(axis, angle):
                      z*x*k-y*s, z*y*k+x*s, c+z*z*k), -1).reshape(*c.shape, 3, 3)
 
 
-def clearance(o, eye):
-    """A bounding ball gives no clearance inside it. Measure there to the planes of the copy's own box."""
+_blocks = WeakKeyDictionary()
+BLOCK = 64
+
+
+def blocks(mesh, p, faces):
+    """Bounds of runs of nearby triangles, shared by every look at a town."""
+    if mesh in _blocks: return _blocks[mesh]
+    starts = np.arange(0, len(faces)*3, BLOCK*3)
+    ids = faces.ravel().astype(np.intp, copy=False)
+    def bounds(axis):
+        # A walking copy can blend any two poses from the same mesh.
+        if hasattr(mesh, "stride"):
+            poses = axis.reshape(-1, mesh.stride)
+            low, high = poses.min(0)[ids], poses.max(0)[ids]
+        else: low = high = axis[ids]
+        return np.minimum.reduceat(low, starts), np.maximum.reduceat(high, starts)
+    ends = tuple(np.array(q).T for q in zip(*(bounds(axis) for axis in p.T)))
+    if not p.flags.writeable and not faces.flags.writeable: _blocks[mesh] = ends
+    return ends
+
+
+def surface(mesh, here, turn, back, limit, loops=None):
+    """Only a triangle within limit can pull the near plane in. Cull in local axes, measure in metres."""
+    from .marks import nearest
+    p = mesh.positions
+    faces = getattr(mesh, "corners", None)
+    if faces is None: faces = np.arange(len(p)); faces.flags.writeable = False
+    faces = faces.reshape(-1, 3)
+    if not len(faces): return limit
+    if hasattr(mesh, "rest"):
+        from .point import vertices
+        p, faces = vertices(mesh, faces)
+    reach = limit*np.linalg.norm(back, axis=2)
+    low, high = blocks(mesh, p, faces)
+    # Bound the temporary rows even when many copies overlap.
+    step = max(1, 32768//len(low))
+    for start in range(0, len(here), step):
+        at, span = here[start:start+step,None], reach[start:start+step,None]
+        copies, runs = np.nonzero(((high >= at-span) & (low <= at+span)).all(2))
+        for i in range(0, len(runs), 256):
+            ids = runs[i:i+256,None]*BLOCK+np.arange(min(BLOCK, len(faces)))
+            whole = ids < len(faces)
+            row = start+np.broadcast_to(copies[i:i+256,None], ids.shape)[whole]
+            pick = faces[ids[whole]]
+            if loops is None: tri = p[pick]
+            else:
+                a, b, u = loops[row].T
+                tri = (1-u[:,None,None])*p[pick+a.astype(int)[:,None]]+u[:,None,None]*p[pick+b.astype(int)[:,None]]
+            tri = tri-here[row,None]
+            close = ((tri.min(1) <= reach[row]) & (tri.max(1) >= -reach[row])).all(1)
+            if close.any():
+                world = tri[close] @ turn[row[close]].transpose(0,2,1)
+                limit = min(limit, nearest(world, 0.)[1].min())
+    return limit
+
+
+def clearance(o, eye, limit=np.inf):
+    """A bounding ball gives no clearance inside it. Try the copy's box, then its surface."""
+    if not hasattr(o, "records"):
+        try: back = np.linalg.inv(o.transform)
+        except np.linalg.LinAlgError: return 0.
+        return surface(o.mesh, (back @ (eye-o.position))[None], o.transform[None], back[None], limit)
     centres, radii = (o.balls[:, :3], o.balls[:, 3]) if hasattr(o, "balls") else (o.records[:, 3:12:4], o.reach)
     gap = np.linalg.norm(centres-eye, axis=1)-radii
     inside = gap <= 0
@@ -47,14 +107,15 @@ def clearance(o, eye):
         rows = o.records[inside]
         back = rows[:, 12:24].reshape(-1, 3, 4)[:, :, :3].transpose(0, 2, 1)
         here = (back @ (eye-rows[:, 3:12:4])[..., None])[..., 0]
-        p = o.mesh.positions
-        low, high = p.min(0), p.max(0)
+        box = corners(o.mesh)
+        low, high = box.min(0), box.max(0)
         walls = np.maximum(low-here, here-high)/np.maximum(np.linalg.norm(back, axis=2), 1e-20)
         side = walls.max(1)
-        # From inside the box its walls count only if every triangle lies on one of them.
-        if side.min() < 0 and ((p == low) | (p == high)).all():
-            triangles = p[o.mesh.corners] if hasattr(o.mesh,"corners") else p
-            if (np.ptp(triangles.reshape(-1,3,3),axis=1)==0).any(1).all(): side = abs(side)
+        within = side <= 0
+        if within.any():
+            turn = rows[within, :12].reshape(-1, 3, 4)[:, :, :3]
+            loops = rows[within, 24:27] if hasattr(o.mesh, "stride") else None
+            side[within] = surface(o.mesh, here[within], turn, back[within], limit, loops)
         gap[inside] = side
     return max(0., gap.min())
 
