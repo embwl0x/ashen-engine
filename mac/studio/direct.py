@@ -1380,15 +1380,17 @@ class Script:
                 stage.lenses, stage.pixels = {**self.sites.get("lenses",{}), "still": True}, getattr(self,"piece_detail",None) or 1080
                 try:
                     with redirect_stdout(sys.stderr): self.play(stage, t)
-                except Felt as air: return np.zeros(3) if air.args[0] is None else air.args[0]
-                return np.r_[getattr(stage.scene, "wind", (0, 0)), 0.]
+                except Felt as air: return np.zeros(3) if air.args[0] is None else air.args[0], True
+                return np.r_[getattr(stage.scene, "wind", (0, 0)), 0.], False
             def carry(t): return np.eye(3), np.zeros(3)
             def wind(t):
                 # Air changes slowly. Ten looks a second at the script do, on the same beats for everybody.
-                k, f = divmod(min(max(t, 0), end)*10, 1); a = felt(k/10)
-                return a+(felt(min((k+1)/10, end))-a)*f if f else a
+                k, f = divmod(min(max(t, 0), end)*10, 1); a, here = felt(k/10)
+                if not f: return a
+                b, there = felt(min((k+1)/10, end))
+                return a+(b-a)*f if here == there else a if here else b      # while it is there, only what it feels there
             carry.moves, carry.wind = False, wind
-            carry.calm = not any(felt(t).any() for t in np.linspace(0, end, 2+int(end)))
+            carry.calm = not any(felt(k/10)[0].any() for k in range(int(end*10)+1)) and not felt(end)[0].any()
             self.airs[key] = carry
         carry = self.airs[key]
         return None if now is None and carry.calm else carry      # what hangs in still air needs no history of it
