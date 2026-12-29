@@ -289,10 +289,12 @@ def fallen(name, drop):
                          energy=.5*drop.mass*max(0,spent)*rng.dirichlet(np.full(n,.7)),**base))
     end = min(drop.settle,drop.broken,drop.until)
     if drop.slide and end>drop.slide.start:
-        way = drop.state(end)[0]-drop.slide.position
+        position,velocity,_ = drop.state(end)
+        way = position-drop.slide.position
+        spent = drop.slide.velocity@drop.slide.velocity-velocity@velocity
         fine = np.maximum(.00015,.01*rounds)                            # it is a burr that scratches, not the whole foot
         out.append(blows(n,at=drop.slide.start,hit=drop.slide.position+points,slide=way,lasts=end-drop.slide.start,
-                         energy=.5*drop.mass*(drop.slide.velocity@drop.slide.velocity)*rng.dirichlet(np.full(n,.7)),face=[0,0,1],round=fine,wide=20*fine))
+                         energy=.5*drop.mass*max(0,spent)*rng.dirichlet(np.full(n,.7)),face=[0,0,1],round=fine,wide=20*fine))
     return out
 
 
