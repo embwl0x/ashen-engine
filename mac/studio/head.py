@@ -349,7 +349,8 @@ def lashed():
 
 class Play:
     """How a face moves. It holds what that takes, so a finished person can go to another process or wait in a store."""
-    def __init__(self,w,p,take,hairs=None,roots=None,neutral=None,turns=False,near=False,normals=None):
+    def __init__(self,w,p,take,hairs=None,roots=None,neutral=None,turns=False,near=False,normals=None,lids=None):
+        self.lids = lids
         self.w,self.p,self.take,self.hairs,self.roots,self.neutral,self.turns,self.near = w,p,take,hairs,roots,neutral,turns,near
         self.eyes = {}
         if normals is not None:
@@ -369,10 +370,19 @@ class Play:
             diff = n/np.maximum(1e-10,np.sqrt(np.einsum("ij,ij->i",n,n)))[:,None]-self.neutral
             outer = self.take<11248
             dn[outer] = np.take(diff,self.take[outer],axis=0)
-        return np.vstack((change,(self.hairs@d).repeat(2,0),d[self.roots])),dn
+        hair = (self.hairs@d).repeat(2,0)
+        if self.lids is not None:
+            from . import lids
+            rest,n,lashes = self.lids
+            posed = self.p+d
+            skin = lids.shape(posed)
+            shift,turn = lashes.move(posed,skin)
+            dn = np.vstack((dn,lids.normals(skin)-n,np.zeros_like(hair),turn))
+            return np.vstack((change,(skin-rest).reshape(-1,3),hair,shift,d[self.roots])),dn
+        return np.vstack((change,hair,d[self.roots])),dn
 
 
-def face(w,m,j,add,portrait=False):
+def face(w,m,j,add,portrait=False,fine=True):
     from .schema import Problem
     for k in ("speech","feel"):
         keys = w.get(k)
@@ -500,9 +510,18 @@ def face(w,m,j,add,portrait=False):
     # A smooth corneal normal at the pole keeps the pupil round through refraction.
     n[eye] = growth.norm(rest[eye]-p[pole]-[0,1.21,0])
     if j: n[outer] = neutral[take[outer]]
+    patch = extra = None
+    if fine and not j:
+        from . import lids
+        take,t = lids.cut(acting or portrait)
+        patch = lids.shape(p)
+        rest = np.vstack((rest[:len(take)],patch.reshape(-1,3)))
+        n = np.vstack((n[:len(take)],lids.normals(patch)))
+        rgb,kind,uv = lids.finish(rgb,kind,uv,len(take))
     add(rest,t,rgb,(False,[136,147,151],[1,2,2]),kind,uv,n)
-    hairs,roots = growth.fringe(p,w,m,j,add),whiskers(neutral)
-    return Play(w,p,take,hairs,roots,neutral,acting or portrait,not j,n)
+    hairs,lashes = growth.fringe(p,w,m,j,add,patch)
+    if patch is not None: extra = patch,n[len(take):].astype("f4"),lashes
+    return Play(w,p,take,hairs,whiskers(neutral),neutral,acting or portrait,not j,n,extra)
 
 
 def parts(text):
@@ -551,7 +570,7 @@ def speak(s,time,opts,seed,skin,hair,eyes,blink,gaze):
         a[k!=-10,3:5] = (p[:,[0,2]]-.37*p[:,1:2])[k!=-10]*10
         if len(d):
             p,d = p+d[:len(p)],d[len(p):]
-            if len(dn): n,dn = n+dn,()
+            if len(dn): n,dn = n+dn[:len(n)],dn[len(n):]
         if not index:
             low = human.smooth_(146,143,p[:,2])*human.smooth_(-9,-5,p[:,1])
             p = p+(np.array([0,1,144])-p)*low[:,None]
@@ -628,7 +647,7 @@ def sculpt(doc,out,body):
     (p,n,s,t),fur,*extra = pieces
     d,dn = play(0,0)
     p = p+d[:len(p)]
-    if len(dn): n = n+dn
+    if len(dn): n = n+dn[:len(p)]
     def put(name,a):
         out[name] = (*(np.asarray(x,dt) for x,dt in zip(a,("f4","f4","f4","u4"))),np.empty((0,3),"f4"))
     eye = s[:,5]==-10
@@ -640,6 +659,7 @@ def sculpt(doc,out,body):
         if q.get("grow")=="hair" and extra: put(name,extra[-1])
         if q.get("grow") in ("brows","lashes"):
             a,b,c,f = fur
+            if len(dn)>len(p): b = b+dn[len(p):len(p)+len(b)]
             k = 410*12
             left = q["grow"]=="brows"
             take = slice(None,k) if left else slice(k,None)

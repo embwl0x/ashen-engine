@@ -93,7 +93,12 @@ def ground_of(points,sharp,cell=.4,far=24):
     return lambda q:map_coordinates(field,((q-low)/cell).T,order=1,mode="nearest")
 
 
-def tailor(w,b,j,head,names):
+def socket(height,neck):
+    reach = (height-neck[2])/21
+    return np.array([0,neck[1]-1.5*reach,height-11*reach]),reach
+
+
+def tailor(w,b,j,head,names,fine=False):
     from ..head import cut as traced, face
     from ..hair import comb
     # Legs first, what hangs open over what is closed, and a scarf at the end. The rest goes on in the order it is listed.
@@ -1043,8 +1048,7 @@ def tailor(w,b,j,head,names):
         return line,out
 
     skull = anchors["head"][0]
-    reach = (b.who["height"]-neck[2])/21
-    home = np.array([0,neck[1]-1.5*reach,b.who["height"]-11*reach])
+    home,reach = socket(b.who["height"],neck)
     anchors["head"] = skull,home
     anchors["neck"] = anchors["neck"][0],np.array([0,neck[1],top])
     start = size
@@ -1083,7 +1087,7 @@ def tailor(w,b,j,head,names):
                 throat.extend(start+rim)
                 c += (pigment(skin["color"])-c)*around(-h,10,3)[:,None]
         add(p,t,c,skull,k,uv,n)
-    play = face(w,m,head,portrait)
+    play = face(w,m,head,portrait,fine=fine)
     hair = comb(w,m,head)
     # What cloth meets of the head and the neck is the same from near and far.
     take,t = traced(2,False)

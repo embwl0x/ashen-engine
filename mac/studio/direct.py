@@ -546,7 +546,9 @@ class Stage:
         Give a list of rows with at in seconds. Point a bent knee with knee_l=[1,-1,0].
         See describe goal and describe body. Ground takes x,y in local metres."""
         from .person import later, measured
-        mesh = later(self.past(name or self.unnamed()),(measured,None,self.t,physique,goal,color,skin,ground,getattr(self.scene,"wind",(0,0))))
+        self.aimed = self.aimed or self.view
+        lens = rotate(z=heading).T@np.subtract(self.view.eye,pos),getattr(self,"pixels",1080),self.view.fov
+        mesh = later(self.past(name or self.unnamed()),(partial(measured,lens=lens),None,self.t,physique,goal,color,skin,ground,getattr(self.scene,"wind",(0,0))))
         one = self.add(mesh,pos=pos,rot=(0,0,heading),name=name)
         one.joints = {k:one.transform@v+one.position for k,v in mesh.joints.items()}
         return one
@@ -570,16 +572,16 @@ class Stage:
         validate(settings, PERSON, "person")
         check_performance(settings,self.duration,"person")
         validate(seed, SEED, "seed")
+        if "rig" not in settings: self.aimed = self.aimed or self.view
+        lens = np.subtract(self.view.eye,pos),getattr(self,"pixels",1080),self.view.fov
         if "do" in settings or "rig" in settings:
             from .act import acted
             from .lens import hold
             key,held = ("actor",self._seat(name)),getattr(self,"lenses",{})
-            seen = np.subtract(self.view.eye,pos),self.view.fov,getattr(self,"pixels",1080)
             # An animal's coat is as fine as the lens sees it. Named before the camera, it waits to be built again.
             if "rig" in settings and self.view is self.opening and key not in held:
                 self.unaimed.append((key,pos))
-                lens = seen[0],seen[2],seen[1]
-            else: lens = hold(held,key,*seen)
+            elif "rig" in settings: lens = hold(held,key,lens[0],lens[2],lens[1])
             mesh = acted(self.past(name or self.unnamed()),self.t,settings,seed,color,pos,heading,dict(zip(self.meshes,self.scene.objects)),lens,getattr(self.scene,"wind",(0,0)))
             one = self.add(mesh,name=name,shadow=shadow,tag=tag)
             one.known = acting
@@ -604,7 +606,7 @@ class Stage:
         if self.recording:
             self.data["objects"][key] = dict(shape="person", position=pos, rotation=(0,0,heading), person=tall(settings,seed))
         wind = getattr(self.scene,"wind",(0,0))
-        model = later(self.past(key),(partial(built,ground=ground,position=pos,rotation=rotate(z=heading),wind=wind),None,self.t,seed,color,settings,holds,wind))
+        model = later(self.past(key),(partial(built,ground=ground,position=pos,rotation=rotate(z=heading),wind=wind,lens=lens),None,self.t,seed,color,settings,holds,wind))
         one = self.add(model, "#ffffff", pos, rot=(0,0,heading), name=name, shadow=shadow, tag=tag)
         one.known = rig
         return one

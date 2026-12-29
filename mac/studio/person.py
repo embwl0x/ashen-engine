@@ -6,7 +6,7 @@ from math import sin,cos,pi,sqrt
 import numpy as np
 
 from . import movement
-from .act import ALONE, Shown, casting, costume, player
+from .act import ALONE, Shown, casting, closeup, costume, player
 from .later import Later
 from .once import once
 from .body import SIDE, sample
@@ -124,23 +124,25 @@ def tall(opts,seed):
     return dict(opts,height=sample(json.loads(casting(opts,seed)[0]))[0]["height"]*.01)
 
 
-def measured(past,t,physique,goal,color,skin="#b0866c",ground=None,*_,still=False):
+def measured(past,t,physique,goal,color,skin="#b0866c",ground=None,*_,still=False,lens=None):
     key,style = casting(dict(physique=physique,skin=skin),0)
-    b,(dress,*_) = once(player,key),once(costume,key,style,color)
+    b = once(player,key)
     bones = b.stand(t,do=goal,ground=ground)
     if still: return bones
     p = b.flesh(*bones)
+    style = closeup(style,lens,p.joints["head"],b.who["height"]/175)
+    dress = once(costume,key,style,color)[0]
     mesh,eyes = dress(p,t,dict(seed=b.who["seed"],feel={}),past)
     mesh.joints = p.joints|dict(eyes=eyes)
     return mesh
 
 
-def built(past,time,seed,color,opts,holds,*_,still=False,wind,ground,position,rotation,scale=1):
+def built(past,time,seed,color,opts,holds,*_,still=False,wind,ground,position,rotation,scale=1,lens=None):
     get = opts.get
     hips = get("hips",1)
     load,coat,locks = get("load_kg",0),get("coat",0),get("locks",0)
     key,style = casting(opts,seed)
-    b,(dress,*_) = once(player,key),once(costume,key,style,color)
+    b = once(player,key)
     h = b.who["height"]*.01
     opts = dict(opts,height=h)
     route = plan_route(opts)
@@ -193,6 +195,8 @@ def built(past,time,seed,color,opts,holds,*_,still=False,wind,ground,position,ro
     bones = b.stand(time,do=row,turn=turn|get("pose",{}),ground=ground)
     if still: return bones
     p = b.flesh(*bones)
+    style = closeup(style,lens,rotation@(p.joints["head"]*scale),h/1.75*np.max(np.abs(scale)))
+    dress = once(costume,key,style,color)[0]
     feel = dict(smile=get("smile",.16),brows=get("brow",0))
     dt = (time+.45*seed+.9)%3.67-1.64
     u = min(1.,max(0.,1+dt/.065),max(0.,1-(dt-.022)/.119))

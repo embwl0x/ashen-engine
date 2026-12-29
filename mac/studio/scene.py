@@ -826,6 +826,8 @@ class Shot:
         materials = {k: Surface(**({"roughness":.55} | m if "made" in m else m)) for k, m in p["materials"].items()}
         def transform(name): return placed(p["objects"][name])
         if camera is None: camera = p["camera"]
+        def actor_lens(pos):
+            if camera: return np.subtract(camera["eye"],pos),getattr(self,"piece_detail",None) or 1080,camera.get("fov",45)
         if self.cities and not only:
             from .lens import view
             from .urban import city, terrain
@@ -855,9 +857,9 @@ class Shot:
         for name in self.deeds:
             entry = p["objects"][name]
             pos = entry.get("position",[0,0,0])
-            lens = None
-            if camera:
-                lens = hold(self.sites.setdefault("lenses",{}),("actor",name),np.subtract(camera["eye"],pos),camera.get("fov",45),getattr(self,"piece_detail",None) or 1080)
+            lens = actor_lens(pos)
+            if lens and "rig" in entry["person"]:
+                lens = hold(self.sites.setdefault("lenses",{}),("actor",name),lens[0],lens[2],lens[1])
             actors[name] = acted(past(name),time,entry["person"],entry.get("seed",0),materials.get(entry.get("material"),Surface("#286776")).color,
                                  pos,entry.get("rotation",[0,0,0])[2],props,lens,wind)
         def target(name):
@@ -901,7 +903,7 @@ class Shot:
                     from .grasp import targets
                     holds = targets(opts["grasp"],time,transform,pos,turn,scale)
                 ground = opts.get("ground")
-                make = partial(built,wind=wind,ground=(self.meshes[ground],*transform(ground)) if ground else None,position=pos,rotation=turn,scale=scale)
+                make = partial(built,wind=wind,lens=actor_lens(pos),ground=(self.meshes[ground],*transform(ground)) if ground else None,position=pos,rotation=turn,scale=scale)
                 dye = p["materials"].get(item.get("material"),{}).get("color","#286776")
                 mesh = later(past(key),(make,None,time,item.get("seed",0),dye,opts,holds))
             if item["shape"] == "model":
@@ -911,7 +913,10 @@ class Shot:
             if item["shape"] == "measured":
                 dye = materials[item["material"]].color if "material" in item else "#355064"
                 from .person import later, measured
-                mesh = later(past(key),(measured,None,time,item.get("physique","athlete"),item.get("goal"),dye))
+                pos,turn = transform(key)
+                lens = actor_lens(pos)
+                if lens: lens = np.linalg.solve(turn,lens[0]),*lens[1:]
+                mesh = later(past(key),(partial(measured,lens=lens),None,time,item.get("physique","athlete"),item.get("goal"),dye))
                 look = Surface("#ffffff")
             elif item["shape"] == "person":
                 look = replace(materials.get(item.get("material"),Surface()),color="#ffffff")

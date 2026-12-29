@@ -349,7 +349,72 @@ def forehead():
     return front,Delaunay(b[front][:,[0,2]])
 
 
-def fringe(p,w,m,j,add):
+class Lashes:
+    """The roots ride the skin. A blink turns the whole curl with the lash guides."""
+    def __init__(self,p,surface,rng,tone):
+        from .lids import loops
+        from .head import detail
+        # Three staggered rows above and two below. Leave the inner corner bare.
+        counts = np.array([52,44,31,33,24]*2)
+        row = np.repeat(np.arange(10),counts)
+        eye,layer = divmod(row,5)
+        top = layer<3
+        n = len(row)
+        u = (np.arange(n)-(counts.cumsum()-counts)[row]+rng.random(n))/counts[row]
+        x = np.where(top,16.9-15.4*u,30.5+13.7*u)
+        grid = loops()[3]
+        i = np.searchsorted(grid,x)-1
+        self.at = eye,np.where(top,8+layer,9+layer-3),i
+        self.mix = ((x-grid[i])/(grid[i+1]-grid[i])).astype("f4")[:,None]
+        guide = detail("lashes")
+        at = np.rint(np.where(eye==0,u,1-u)*16+1).astype(int)
+        self.guide = guide[6*eye+layer,at][:,[0,-1]]
+        self.angle = self.tilt(p)
+        # A circular arc with a little outward sweep. A few neighbours meet at the tip.
+        t = np.linspace(0,1,19)[None]
+        length = (rng.uniform(.68,1.05,n)*(.58+.42*np.sin(u*2.65))*np.where(top,.91,.52))[:,None]
+        turn = (rng.uniform(.74,1.23,n)*np.where(top,1,-.71))[:,None]
+        start = (rng.normal(0,.12,n)+np.where(top,-.29+.085*layer,-.41))[:,None]
+        along = (np.where(eye,-1,1)*(.55*u-.12+rng.normal(0,.105,n)))[:,None]
+        path = xyz(along*t,(np.sin(start)-np.sin(start+turn*t))/turn,(np.cos(start)-np.cos(start+turn*t))/turn)*length[:,:,None]
+        root = self.roots(surface)
+        self.paired = 2*np.flatnonzero((rng.random(n//2)<.09)&(row[::2]==row[1::2]))
+        self.path = path.astype("f4")
+        self.u = t.astype("f4")[:,:,None]
+        self.touch(path,root)
+        dye = shades(tone*np.where(top,.36,.71)[:,None],n,rng,.42)[:,None]*(.72+.88*t[:,:,None]**3)
+        width = rng.uniform(.005,.009,n)*np.where(top,1,.75)
+        self.f = ribbons(root[:,None]+path,width,dye,taper=(1,.94,.78,.46,.035))
+        self.rest = (self.f.positions*100).reshape(-1,2,3).mean(1)
+        self.tangent = self.f.normals
+
+    def touch(self,path,root):
+        i = self.paired
+        share = (root[i+1]-root[i])[:,None]*self.u
+        path[i] = .5*(path[i]+path[i+1]+share)
+        path[i+1] = path[i]-share
+
+    def roots(self,surface):
+        eye,row,i = self.at
+        return surface[self.at]*(1-self.mix)+surface[eye,row,i+1]*self.mix
+
+    def tilt(self,p):
+        y,z = (p[self.guide[:,1]]-p[self.guide[:,0]])[:,1:].T
+        return np.arctan2(z,-y)
+
+    def move(self,p,surface):
+        angle = (self.tilt(p)-self.angle)[:,None]
+        c,s = np.cos(angle),np.sin(angle)
+        x,y,z = np.moveaxis(self.path,2,0)
+        path = xyz(x,y*c+z*s,z*c-y*s)
+        root = self.roots(surface)
+        self.touch(path,root)
+        tangent = norm(np.gradient(path,axis=1)).reshape(-1,3).repeat(2,0)
+        path += root[:,None]
+        return (path.reshape(-1,3)-self.rest).repeat(2,0),tangent-self.tangent
+
+
+def fringe(p,w,m,j,add,surface=None):
     from scipy.sparse import csr_matrix
     from .head import detail
     rng = np.random.default_rng(w["seed"])
@@ -369,30 +434,42 @@ def fringe(p,w,m,j,add):
     ids = front[patch.simplices[i]]
     weights = np.maximum(0,np.column_stack((uv,1-uv.sum(1))))
     weights /= weights.sum(1,keepdims=True)
-    guide = detail("lashes")
-    row = rng.integers(0,len(guide),count)
-    v = (np.arange(count)+rng.random(count))*16/count+1
-    a,c = guide[row,v.astype(int)],guide[row,v.astype(int)+1]
-    # Let the lid steer both ends through a blink. Bow the shaft out of the eye.
-    top = (row%6<3)[:,None]
-    tip = u*rng.uniform(.48,.96,(count,1))*np.where(top,1,.48)
-    end = np.where(v%1<.5,a[:,-1],c[:,-1])
-    ids = np.vstack((ids,np.repeat(np.column_stack((a[:,0],c[:,0],end)),6,0)))
-    side = (1-tip)*(v[:,None]%1)
-    weights = np.vstack((weights,np.stack((1-tip-side,side,tip),2).reshape(-1,3)))
+    if surface is None:
+        guide = detail("lashes")
+        row = rng.integers(0,len(guide),count)
+        v = (np.arange(count)+rng.random(count))*16/count+1
+        a,c = guide[row,v.astype(int)],guide[row,v.astype(int)+1]
+        # Let the lid steer both ends through a blink. Bow the shaft out of the eye.
+        top = (row%6<3)[:,None]
+        tip = u*rng.uniform(.48,.96,(count,1))*np.where(top,1,.48)
+        end = np.where(v%1<.5,a[:,-1],c[:,-1])
+        ids = np.vstack((ids,np.repeat(np.column_stack((a[:,0],c[:,0],end)),6,0)))
+        side = (1-tip)*(v[:,None]%1)
+        weights = np.vstack((weights,np.stack((1-tip-side,side,tip),2).reshape(-1,3)))
     M = csr_matrix((weights.ravel().astype("f4"),ids.ravel(),np.arange(len(ids)+1)*3),shape=(len(ids),len(p)))
     path = (M@p).reshape(-1,6,3)
     path[:count,:,1] -= .014+.026*np.sin(u*np.pi)
-    path[count:] += (p[c[:,-1]]-p[a[:,-1]])[:,None]*((v%1-(v%1>=.5))[:,None]*tip)[:,:,None]
-    path[count:,:,1] -= .026+.39*u*(1-u)
-    path[count:,:,2] += top*u*(.34*u-.17)
+    if surface is None:
+        path[count:] += (p[c[:,-1]]-p[a[:,-1]])[:,None]*((v%1-(v%1>=.5))[:,None]*tip)[:,:,None]
+        path[count:,:,1] -= .026+.39*u*(1-u)
+        path[count:,:,2] += top*u*(.34*u-.17)
     tone = np.minimum([.19,.16,.14],w["hair"]["tone"])*.76+.19*pigment(w["skin"]["color"])
     dye = tone[None]*rng.uniform(.64,1.18,(len(path),1))
-    dye[count:] *= np.where(top,.24,.68)
-    f = ribbons(path,np.repeat([.012,.008],count)*(1+j*.5),dye)
+    if surface is None:
+        dye[count:] *= np.where(top,.24,.68)
+        width = np.repeat([.012,.008],count)*(1+j*.5)
+    else: width = .012
+    f = ribbons(path,width,dye)
     f.normals = norm(f.normals+rng.normal(0,.11,(len(path),3)).repeat(12,0)).astype('f4')
-    add(f.positions*100,f.corners,f.surface[:,:3],2,-11.4,f.surface[:,3:5],f.normals)
-    return M
+    if surface is None:
+        add(f.positions*100,f.corners,f.surface[:,:3],2,-11.4,f.surface[:,3:5],f.normals)
+        return M,None
+    lashes = Lashes(p,surface,rng,tone)
+    g = lashes.f
+    del lashes.f
+    look = np.vstack((f.surface,g.surface))
+    add(np.vstack((f.positions*100,g.positions*100)),np.r_[f.corners,g.corners+len(f.positions)],look[:,:3],2,-11.4,look[:,3:5],np.vstack((f.normals,g.normals)))
+    return M,lashes
 
 
 HAIR = dict(bob=dict(length=22,curl=.14,volume=.95,blunt=.94), fade=dict(length=7,curl=.28,shaved=.99),

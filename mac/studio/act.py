@@ -321,7 +321,8 @@ def sewn(key,style,color):
     dye = [int(c.lstrip("#"),16) for c in (color,opts.get("trousers","#263046"),"#b88047","#34201b")]
     w,_ = dressed(q,0,0,dye,np.random.default_rng(seed),seed)
     if "shoes" in opts: w["wear"] = [dict(g,color=opts["shoes"]) if "shoe" in g else g for g in w["wear"]]
-    return dye,w["height"],tailor(w,b,1,0 if opts.get("_close") or sys.platform=="darwin" else 1,BONES)
+    fine = opts.get("_lids",False)
+    return dye,w["height"],tailor(w,b,1,0 if fine or opts.get("_close") or sys.platform=="darwin" else 1,BONES,fine)
 
 
 def ways(p):
@@ -537,6 +538,15 @@ def settled(past,t,key,style,color):
             drop(folder)
 
 
+def closeup(style,lens,head,scale=1):
+    """Keep the usual cut until the eye spans about eighty pixels."""
+    if lens is not None:
+        eye,pixels,fov = lens
+        span = 2*np.tan(np.radians(fov*.5))*np.linalg.norm(eye-head)
+        if span*3200 > pixels*scale: return style
+    return json.dumps(dict(json.loads(style),_lids=True))
+
+
 def casting(settings,seed):
     """Who somebody is and what he wears, as costume() takes it."""
     get = settings.get
@@ -626,7 +636,10 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
         if notice: mesh.deed["read_as"] = notice
         return mesh
     key,style = casting(settings,seed)
-    b,home = once(player,key),once(costume,key,style,color)[1]
+    from .cast.cut import socket
+    b = once(player,key)
+    center,_ = socket(b.who["height"],(b.points[b.ring]*100).mean(0))
+    home = center*.01-b.joints["head"]
     h = b.who["height"]*.01
     size = h/1.75
     planted = []
@@ -894,6 +907,8 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
     # The body reads its own clock for breathing and small gestures.
     for q in track: q["at"] = t+(q["at"]-u*span)
     bones = b.stand(t,do=track,turn=settings.get("pose"))
+    skull = list(b.joints).index("head")
+    style = closeup(style,lens,bones[0][skull]@(center*.01)+bones[1][skull]-pos,size)
     from .head import feeling
     effort = min(1,abs(state[4])*.021+kg*grasp/b.who["weight"]*2+val("drop")*3)
     mood = dict(smile=settings.get("smile",.08-.21*effort),brows=settings.get("brow",.12*reach-.33*effort),
