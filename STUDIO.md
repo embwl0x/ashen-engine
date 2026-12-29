@@ -49,8 +49,27 @@ On Mac, use Film for a first board. Pass `--quality standard` for a single pass.
 | `quick` | Ray reflections and 2 diffuse samples, 2× MSAA | 50% per axis, MetalFX spatial | H.264 SDR |
 | `cinema` | 4 subframes with ray reflections and 8 diffuse samples each | Native | HEVC Main 10 HDR |
 | `master` | 8 subframes with ray reflections and 24 diffuse samples each | Native | HEVC Main 10 HDR |
+| `photo` | [All light along real paths](#light-like-a-photograph), 128 for each pixel, 180° shutter | Native | H.264 SDR |
 
 Cinema and Master apply Film finishing with a 0° shutter for sharp motion. Add `--shutter 180` for motion blur. Use `--quality quick` for a fast lighting board or `--scale quality` for MetalFX at 75% per axis. Raster draws metal, clear glass and wet floors with what is really around them, on a Mac with ray tracing. Older GPUs show the sky and the lamps in them instead. Stills and boards are always SDR. On Mac the bitrate target tops out at 150 Mbps for H.264 and HDR, 90 Mbps for SDR HEVC. On Linux it is 80 Mbps for H.264 and 48 Mbps for HEVC. Actual file size depends on the scene and encoder.
+
+### Light like a photograph
+
+`--quality photo` follows light the way a camera receives it. Every pixel sends out paths that bounce from surface to surface until they find a lamp, the sun, the sky or something that glows. Soft shadows, light in corners, colour from a red wall on a white cup, glass and metal in each other all follow from that. Use it for a close hero shot, a still life or a room. It needs a Mac with ray tracing.
+
+```sh
+./run.sh shot takes/idea.py preview --size hd --at 1.5 --quality photo
+./run.sh shot takes/idea.py preview --size full --at 1.5 --quality photo --paths 1024
+```
+
+- Light the shot with things that would light it in life. A closed room needs a window, a lamp or a glowing panel. Nothing else brightens it.
+- Use `--paths` only when the lighting is `paths`. Photo chooses it by default. You can also set `--lighting paths` with any Mac preset. An explicit lighting choice overrides the preset.
+- Choose 2 to 16384 paths per pixel, 128 by default. Ashen keeps the exact count and spreads any remainder over the first subframes. With 96 paths over 64 subframes, the first 32 subframes get two paths each and the rest get one each.
+- The default is 64 subframes or the path count if smaller. Choose 2 to 128 subframes with at least one path per subframe. Leave out `--samples` or set it to 1.
+- What noise is left gets cleaned. Four times as many paths take four times as long and leave about a third less error. Try 32 for a look and 1024 or more for a still to keep. Rough glass and rooms lit only by small glowing things need the most.
+- At 1080p an M5 Max took 3.5 seconds a frame for a still life by a window and 2.2 for a room with two lamps. The picture was off by 2.7 and 1.0 of 255 from one with thousands of paths. For film, try a short shot at `--size hd` first.
+- `agent film` drafts use plain Film for both `quality=photo` and `lighting=paths`. Only `--final` traces paths. The viewer also uses Film during an edit and returns to paths when you stop moving the control.
+- Hair, fur, smoke, ponds and the sea are not lit along paths yet and look as they do with `--lighting reflections`. They still shade and colour what is around them. Light that solid glass would gather into a bright spot on the table stays an even shadow.
 
 ### Automatic geometry
 
@@ -220,19 +239,20 @@ The presets and sample defaults below are for Mac. On Linux use `standard`, `fil
 
 | CLI flag | MCP field | Values |
 | --- | --- | --- |
-| `--quality` | `quality` | `film`, `standard`, `quick`, `cinema`, `master` |
+| `--quality` | `quality` | `film`, `standard`, `quick`, `cinema`, `master`, `photo` |
 | `--geometry` | `geometry` | `auto` (default) or `original` to preserve the base mesh |
 | `--subframes` | `subframes` | 1–128 shutter samples per output frame. Film normally uses 4. A positive `--aperture` normally gives 8. For scene focus see [directing](DIRECTING.md#keep-one-clock-across-shots). For daylight or lamps see [fast motion](#fast-motion). |
-| `--shutter` | `shutter` | 0–360 degrees. Positive angles need at least two subframes. Film and Linux High use 180°. The other presets use 0°. |
+| `--shutter` | `shutter` | 0–360 degrees. Positive angles need at least two subframes. Film, Photo and Linux High use 180°. The other presets use 0°. |
 | `--aperture` | `aperture` | 0–150 mm opening diameter. Without it a camera with `focus` chooses its own, and 0 keeps everything sharp. Positive values need at least two subframes. |
 | `--focus` | `focus` | 0.001–10,000 metres along the camera axis. Requires an open aperture. Defaults to target distance. |
-| `--bloom` | `bloom` | 0–1 highlight diffusion. Film uses 0.085. Cinema and Master use 0.075. |
-| `--detail` | `detail` | 0–1 local contrast. Film uses 0.16. Cinema and Master use 0.12. |
-| `--lighting` | `lighting` | `raster`, `reflections`, `gi` |
+| `--bloom` | `bloom` | 0–1 highlight diffusion. Film uses 0.085. Cinema and Master use 0.075, Photo 0.06. |
+| `--detail` | `detail` | 0–1 local contrast. Film uses 0.16. Cinema and Master use 0.12, Photo 0.08. |
+| `--lighting` | `lighting` | `raster`, `reflections`, `gi`, `paths` |
 | `--gi-samples` | `gi_samples` | 1 to 64 diffuse rays with `gi` only |
+| `--paths` | `paths` | 2 to 16384 per pixel with `lighting=paths` (the default for `photo`). Default 128. [How they split across subframes](#light-like-a-photograph). |
 | `--scale` | `scale` | `native`, `quality` (75%), `performance` (50%) |
 | `--exposure` | `exposure` | −6 to +6 stops |
-| `--samples` | `samples` | 1, 2 or 4 samples along edges. Quick uses 2. Other Mac presets start at 4, or 1 at draft size or above 8 subframes. Metal Film can adjust this. Check `plan.samples`. |
+| `--samples` | `samples` | 1, 2 or 4 samples along edges. With `lighting=paths` always 1, even on Quick. Otherwise Quick uses 2. Other Mac presets start at 4, or 1 at draft size or above 8 subframes. Metal Film can adjust this. Check `plan.samples`. |
 | `--timings` | `timings` | Mac `render` only. Says which second of the shot took longest and why. The receipt has every second under `timings`. The first one includes starting up. |
 | `--lifelike` | `lifelike` | Linux OpenGL only. Add light through skin, shading inside hair and sky colour on sculpted people. Off by default. |
 | `--dry-run` | `dry_run` | Set to true for a plan on preview, board or render, to [check a shot without a picture](#check-a-shot-without-a-picture), or to check an edit or a reframe without saving it |

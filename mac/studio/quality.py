@@ -1,7 +1,7 @@
 """One set of image options for trusted shots, the JSON CLI and MCP."""
 from ashen_core import renderer
 from frame_rates import STUDIO_FPS
-from .schema import Problem, choice, number
+from .schema import Problem, check_paths, choice, number
 
 PRESETS = {
     "standard": dict(lighting="raster", scale="native", codec="h264"),
@@ -12,12 +12,14 @@ PRESETS = {
                    subframes=4, shutter=0, bloom=.075, detail=.12),
     "master": dict(lighting="gi", gi_samples=24, scale="native", codec="hdr",
                    subframes=8, shutter=0, bloom=.075, detail=.12),
+    "photo": dict(lighting="paths", paths=128, scale="native", codec="h264", subframes=64,
+                  shutter=180, bloom=.06, detail=.08),
 }
 CODECS = {"h264": "H.264 SDR MP4", "hevc": "HEVC SDR MP4, about 60% of the H.264 size", "prores": "ProRes 422 SDR MOV",
           "prores4444": "ProRes 4444 SDR MOV", "hdr": "HEVC Main 10 PQ BT.2020 MP4"}
 SDR_BITS = {"prores": 10, "prores4444": 12}
 OPTIONS = {
-    "quality": {**choice(*PRESETS), "description": "Film for shutter motion. Quick for MetalFX ray drafts. Cinema for native GI, 4 subframes and HDR. Master for 8 subframes and 24 diffuse rays."},
+    "quality": {**choice(*PRESETS), "description": "Film for shutter motion. Quick for MetalFX ray drafts. Cinema for native GI, 4 subframes and HDR. Master for 8 subframes and 24 diffuse rays. Photo carries all light along real paths, for close shots that should look like a photograph."},
     "geometry": {**choice("auto","original"), "description": "Auto refines Studio sphere, ring, box and cylinder meshes with smooth curves and rounded edges. Original preserves the source facets."},
     "subframes": {**number(1,128,"integer"), "description":"Set for independent shutter samples. Leave out with daylight for Metal Film to gather neighbouring frames."},
     "shutter": {**number(0,360), "description":"Shutter angle in degrees. Zero freezes motion."},
@@ -25,9 +27,10 @@ OPTIONS = {
     "focus": {**number(.001,10000), "description":"Focus distance in metres. Defaults to the camera target."},
     "bloom": {**number(0,1), "description":"Highlight diffusion strength. Zero disables glow."},
     "detail": {**number(0,1), "description":"Edge-limited local contrast."},
-    "lighting": {**choice("raster", "reflections", "gi"), "description": "gi includes reflections. Overrides quality."},
+    "lighting": {**choice("raster", "reflections", "gi", "paths"), "description": "gi includes reflections. paths follows all light from the eye back to where it comes from, see quality=photo. Overrides quality."},
     "scale": {**choice("native", "quality", "performance"), "description": "Native or MetalFX spatial from 75% or 50% per axis."},
     "gi_samples": number(1, 64, "integer"),
+    "paths": {**number(2, 16384, "integer"), "description": "Total paths per pixel with lighting=paths (the default for quality=photo), 128 unless set. Use samples=1 and 2 to 128 subframes with at least one path each. The first subframes take any remainder."},
     "exposure": {**number(-6, 6), "description": "Exposure in stops."},
     "samples": {"type": "integer", "enum": [1, 2, 4]},
     "dry_run": {"type": "boolean", "description": "Return resolved settings without creating a take. preview and board also build their moments and count what stands there, or say what is wrong."},
@@ -48,34 +51,55 @@ def feature_report():
 
 
 def resolve(args, action, size, w, h, frames, fps):
+    plan, settings = _plan(args, action, size, w, h, frames, fps)
+    caps = renderer.capabilities()
+    if not caps["device"]:
+        raise Problem("device", "Run on a Mac with a Metal device that supports ray tracing" if plan["lighting"] != "raster" else "Run on a Mac with a Metal device")
+    if plan["lighting"] != "raster" and not caps["ray_tracing"]:
+        raise Problem("lighting", "Without Metal ray tracing use quality=film and omit lighting, paths, gi_samples, scale and codec")
+    if plan["scale"] != "native" and not caps["metalfx_spatial"]:
+        raise Problem("scale", "Use scale=native on this Mac without MetalFX")
+    if plan.get("codec") in ("hevc","hdr") and not renderer.hevc():
+        raise Problem("codec", "Use codec=h264 on this Mac without hardware HEVC")
+    return plan, settings
+
+
+def _plan(args, action, size, w, h, frames, fps):
     quality = args.get("quality", "film")
     preset = PRESETS[quality]
     film = "subframes" in preset or any(k in args for k in ("subframes","shutter","aperture","focus","bloom","detail"))
     aperture = args.get("aperture")         # without one the scene opens its lens, and zero keeps it a pinhole
     if "focus" in args and not aperture:
         raise Problem("focus","Choose a positive aperture in mm to use a focus distance")
-    subframes = args.get("subframes", 8 if aperture else preset.get("subframes",4 if args.get("shutter") else 1))
-    shutter = args.get("shutter",preset.get("shutter",0)) if subframes>1 else 0
-    if subframes==1 and (aperture or args.get("shutter")):
-        raise Problem("subframes","Choose at least 2 subframes for shutter motion or lens blur")
     lighting = args.get("lighting", preset["lighting"])
     scale = args.get("scale", preset["scale"])
     codec = args.get("codec", preset["codec"]) if action == "render" else None
     if "gi_samples" in args and lighting != "gi":
-        raise Problem("gi_samples", "Choose lighting=gi or omit gi_samples")
-    caps = renderer.capabilities()
-    if not caps["device"]:
-        raise Problem("device", "A Metal device is required")
-    if lighting != "raster" and not caps["ray_tracing"]:
-        raise Problem("lighting", "Metal ray tracing unavailable. Use lighting=raster and omit gi_samples")
-    if scale != "native" and not caps["metalfx_spatial"]:
-        raise Problem("scale", "MetalFX unavailable. Use scale=native")
-    if codec in ("hevc","hdr") and not renderer.hevc():
-        raise Problem("codec", "Hardware HEVC unavailable. Use codec=h264")
+        raise Problem("gi_samples", "Omit gi_samples unless lighting=gi")
+    follows = lighting == "paths"
+    check_paths(args, OPTIONS)
+    if follows:
+        film = True
+        paths = args.get("paths", PRESETS["photo"]["paths"])
+        if type(paths) != int or not 2 <= paths <= 16384:
+            raise Problem("paths", "Choose a whole number of paths from 2 to 16384")
+        subframes = args.get("subframes", min(paths, PRESETS["photo"]["subframes"]))
+        if type(subframes) != int or not 2 <= subframes <= min(paths, 128):
+            raise Problem("subframes", "Omit subframes and samples to spread the paths over at least two subframes")
+        if args.get("samples", 1) != 1:
+            raise Problem("samples", "Omit samples when lighting=paths")
+        samples = 1
+    else:
+        subframes = args.get("subframes", 8 if aperture else preset.get("subframes",4 if args.get("shutter") else 1))
+        if subframes==1 and (aperture or args.get("shutter")):
+            raise Problem("subframes","Choose at least 2 subframes for shutter motion or lens blur")
+        samples = args.get("samples", preset.get("samples", 1 if size == "draft" or subframes > 8 else 4))
+    shutter = args.get("shutter",preset.get("shutter",0)) if subframes>1 else 0
     factor = {"native":1, "quality":.75, "performance":.5}[scale]
     settings = dict(lighting=lighting, scale=scale, exposure=args.get("exposure", 0),
                     gi_samples=args.get("gi_samples", preset.get("gi_samples", 8)) if lighting == "gi" else 0,
-                    samples=args.get("samples", preset.get("samples", 1 if size == "draft" or subframes > 8 else 4)))   # a long exposure smooths its own edges
+                    samples=samples)
+    if follows: settings["paths"] = paths
     if film:
         settings.update(subframes=subframes, aperture=aperture, focus=args.get("focus"),
                         bloom=args.get("bloom",preset.get("bloom",.06)),

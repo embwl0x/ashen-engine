@@ -2,7 +2,7 @@
 
 Run `./run.sh agent capabilities` on the rendering computer.
 
-- On Mac with `ray_tracing`, start with `--quality film`. Try `--lighting reflections` or `--lighting gi` for thick glass. GI adds a diffuse bounce.
+- On Mac with `ray_tracing`, start with `--quality film`. Try `--lighting reflections` or `--lighting gi` for thick glass. GI adds a diffuse bounce. `--quality photo` carries [all light along real paths](STUDIO.md#light-like-a-photograph).
 - On Linux OpenGL try `--quality high`. Glass bends the visible image even in Film. Reflections in High use what is on screen and fall back to the sky or the lower edge of the picture. Use [reflection panels](https://github.com/embwl0x/ashen-engine/blob/main/LINUX.md#quality) for soft boxes and black flags. Avoid glass behind glass.
 - On a Mac without rays use Film and check the fallback in a preview.
 

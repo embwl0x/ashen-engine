@@ -30,6 +30,12 @@ _SHADOW_WORK = 6e7                                 # triangles the sun may draw 
 _STILL = .06                                       # metres within which something lies in the mirror, as coreStill in Core.metal
 
 
+def _path_range(paths, subframes, i):
+    """How many paths this look takes, and where they start in the whole exposure."""
+    each, more = divmod(paths, subframes)
+    return each + (i < more), i*each + min(i, more)
+
+
 def _failure(error):
     message = error.value.decode(errors="replace")
     if "SubmissionsIgnored" in message:
@@ -535,13 +541,21 @@ class Renderer:
 
     def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None,
                  lighting="raster", gi_samples=8, scale="native", hdr=False, sdr_bits=8, exposure=0,
-                 subframes=1, aperture=None, focus=None, bloom=None, detail=0, auto_aperture=False):
+                 subframes=1, aperture=None, focus=None, bloom=None, detail=0, auto_aperture=False, paths=None):
         if not all(isinstance(n, int) and 0 < n <= 16384 for n in (width, height, shadow_size)):
             raise ValueError("Metal dimensions and shadow size must be integers from 1 to 16384")
         if not isinstance(samples, int) or samples not in (1, 2, 4):
             raise ValueError("Expected 1, 2 or 4 samples")
-        if lighting not in ("raster", "reflections", "gi") or scale not in ("native", "quality", "performance"):
+        if lighting not in ("raster", "reflections", "gi", "paths") or scale not in ("native", "quality", "performance"):
             raise ValueError("Unknown lighting or MetalFX mode")
+        if type(subframes)!=int or not 1<=subframes<=128 or not 0<=(aperture or 0)<=150:
+            raise ValueError("Use 1–128 subframes and a lens opening from 0 to 150 mm")
+        if lighting == "paths":
+            if paths is None: paths = 128
+            if type(paths) != int or not 2 <= subframes <= paths <= 16384 or samples != 1:
+                raise ValueError("Use samples=1, 2 to 128 subframes and one path or more per subframe up to 16384 paths in total")
+        elif paths is not None:
+            raise ValueError("Omit paths unless lighting=paths")
         if type(gi_samples) != int or not 1 <= gi_samples <= 64 or not -6 <= exposure <= 6:
             raise ValueError("Use 1 to 64 diffuse samples and exposure from -6 to 6")
         if hdr and (width % 2 or height % 2):
@@ -553,10 +567,9 @@ class Renderer:
         if sdr_bits not in (8, 10, 12) or hdr and sdr_bits != 8:
             raise ValueError("Choose 8, 10 or 12 bits for SDR only")
         self._hdr, self._deep = hdr, sdr_bits > 8
+        self._paths = paths
         self._gi = gi_samples if lighting == "gi" else 0
         self._exposure = 2.0**exposure
-        if type(subframes)!=int or not 1<=subframes<=128 or not 0<=(aperture or 0)<=150:
-            raise ValueError("Use 1–128 subframes and a lens opening from 0 to 150 mm")
         if (aperture and subframes<2) or (focus is not None and (not aperture or not .001<=focus<=10000)):
             raise ValueError("Lens focus requires a positive aperture and multiple subframes")
         if not 0<=detail<=1 or (bloom is not None and not 0<=bloom<=1):
@@ -571,13 +584,13 @@ class Renderer:
         self._bloom, self._detail = bloom or 0, detail
         film = self._film = subframes>1 or bloom is not None or detail>0
         linear = film or self._trace or hdr or scale != "native" or exposure != 0
-        flags = int(self._trace) | (2 if self._gi else 0) | (4 if linear else 0) | (8 if hdr else 0)
-        flags |= (16 if film else 0) | (32 if subframes>1 else 0)
+        flags = int(self._trace) | (256 if self._paths else 2 if self._gi else 0) | (4 if linear else 0) | (8 if hdr else 0)
+        flags |= (16 if film else 0) | (32 if subframes>1 and not self._paths else 0)
         # Keep Standard’s display curve even when its colour target needs more precision.
         flags |= {8: 0, 10: 64, 12: 128}[sdr_bits]
         self._settings = dict(width=width, height=height, shadow_size=shadow_size, samples=samples, source=source,
                               lighting=lighting, gi_samples=gi_samples, scale=scale, hdr=hdr, sdr_bits=sdr_bits, exposure=exposure,
-                              subframes=subframes, aperture=aperture, focus=focus, bloom=bloom, detail=detail, auto_aperture=auto_aperture)
+                              subframes=subframes, aperture=aperture, focus=focus, bloom=bloom, detail=detail, auto_aperture=auto_aperture, paths=paths)
         self._lock = RLock()
         self._geometry_key = self._packed = self._uploaded = self._sunlit = None
         self._shadow = shadow_size
@@ -589,7 +602,7 @@ class Renderer:
         self._flight = []          # frames under way: how to draw each, the output it goes to and its pixels once they are here
         self._lib = _library()
         if source is None:
-            source = (_MAC / "metal/Core.metal").read_bytes().replace(b"// CORE_NATURE", (_MAC / "metal/Nature.metal").read_bytes()).replace(b"// CORE_FOLDS", (_MAC / "metal/Folds.metal").read_bytes())
+            source = (_MAC / "metal/Core.metal").read_bytes().replace(b"// CORE_NATURE", (_MAC / "metal/Nature.metal").read_bytes()).replace(b"// CORE_FOLDS", (_MAC / "metal/Folds.metal").read_bytes()).replace(b"// CORE_PATHS", (_MAC / "metal/Paths.metal").read_bytes())
         self.shader_sha256 = sha256(source).hexdigest()
         # Code of a shot that moves things on the GPU can bring them into the frame from anywhere.
         self._stays = b"// ASHEN_MOVE" in (source.encode() if isinstance(source, str) else source)
@@ -610,6 +623,7 @@ class Renderer:
         if film:
             self._device.update(subframes=subframes, aperture_mm=aperture or 0,
                                 focus_m=focus or "target", bloom=self._bloom, detail=detail)
+        if self._paths: self._device["paths"] = paths
 
     def started(self):
         """Wait until the shader is built, or say what is wrong in it."""
@@ -1184,6 +1198,10 @@ class Renderer:
                 (self._bloom, self._detail, frame_time, moment),
                 (*getattr(scene,"area_position",(0,0,0)),getattr(scene,"area_radius",0)),
             ]
+            if self._paths:
+                # weather.z counts this look. The spare words in nature.yz give its first path and the full count.
+                values[18,2], values[288,1] = _path_range(self._paths, total, i)
+                values[288,2] = self._paths
             if len(sky): values[18,3] *= abs(sky[6,3])
             if travel is not None:
                 values[299,2] = len(travel)

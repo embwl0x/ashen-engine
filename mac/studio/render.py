@@ -736,6 +736,14 @@ def gathers(shot, plan, settings, film, draft, free=True):
         plan["samples"] = settings["samples"] = 4                    # few looks leave the edges to these
 
 
+def plain(look):
+    """A photo shot uses Film while a draft is drawn or a hand moves."""
+    if look.get("quality") == "photo" or look.get("lighting") == "paths":
+        look.update(quality="film", lighting="raster")
+        look.pop("paths", None)
+        look.pop("gi_samples", None)
+
+
 def optics(shot, options, *args, resolve_settings=resolve):
     auto = ("aperture" not in options and options.get("subframes", 4) > 1
             and getattr(shot, "has_focus", False) and not getattr(shot, "soft", False))
@@ -749,10 +757,10 @@ def planned(shot, action, args, size, wide, frames, fps, resolve_settings=resolv
     """How a shot is to be drawn: the plan, the settings of the renderer, and whether what it shows stands still."""
     options = dict(args)
     if action=="render" and hasattr(shot,"find_cuts"): shot.find_cuts()
-    if getattr(shot,"places",None) and args.get("quality","film")=="film":
+    if getattr(shot,"places",None) and args.get("quality","film")=="film" and args.get("lighting")!="paths":
         options.setdefault("subframes",48)            # soft edges of a cut-out add up from many samples
     sharp = args.get("subframes")==1 or args.get("quality")=="standard" and not any(args.get(k) for k in ("subframes","shutter","aperture","focus"))
-    if not sharp and getattr(shot,"soft",False):
+    if not sharp and getattr(shot,"soft",False) and args.get("quality")!="photo" and args.get("lighting")!="paths":
         options.setdefault("subframes",32 if options.get("quality","film") == "film" else 12)      # a soft edge is many sharp ones
     plan, settings = optics(None if sharp else shot,options,action,size,*wide,frames,fps,resolve_settings=resolve_settings)
     prepare(shot,plan)

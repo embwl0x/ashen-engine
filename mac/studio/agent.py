@@ -142,7 +142,7 @@ GUIDE = {
     "copies": "Say a thing once: \"copies\": {\"count\":7,\"step\":[0,3.4,0]} for a row, around for a ring, along for a path, a list for a grid. A group is an object with objects in it. \"except\": {\"3\": {\"material\":\"red\"}} changes one copy, a track objects.NAME.3.position moves it. See describe object copies.",
     "patch": {"objects": {"orb": {"position": [0,0,1.5]}}, "tracks": {"camera.eye": [[0,[1,-7,2.1]], [4,[-2,-5,2]]]}},
     "bounds": "Boxes are normalized left/top/right/bottom, 0..1 is on screen. inspect also gives seen, how much of each object shows and what hides it. validate, inspect, preview and board answer with found when a viewer would notice something, such as a hidden face. No found means nothing stood out.",
-    "quality": "Sizes draft, hd, full or 4k. Film is the default at every size, for boards and previews too. Standard is the faster single pass. Quick for MetalFX ray drafts, cinema for native GI + HDR (4 subframes), master for 8. Set dry_run=true to plan. On preview and board it also builds the moments, so an error shows without a picture.",
+    "quality": "Sizes draft, hd, full or 4k. Film is the default at every size, for boards and previews too. Standard is the faster single pass. Quick for MetalFX ray drafts, cinema for native GI + HDR (4 subframes), master for 8, photo for close shots that should look like a photograph, where all light follows real paths. Set dry_run=true to plan. On preview and board it also builds the moments, so an error shows without a picture.",
     "geometry": "Automatic smooth curves and bevels on Studio primitives. Choose geometry=original for facets. Check receipt.geometry for refinement and budget limits.",
     "sound": "Use soundtrack=auto on render or ashen_score with the returned take. Use ashen_sound for WAV. Try cues=[{\"at\":1.2,\"kind\":\"reveal\"}] or parts=[{\"voice\":\"strings\",\"notes\":\"D3+A3:2 - Bb3\"}]. Discover names with capabilities. See SOUND.md.",
     "movie": "For more than one shot use film with a name. Try film lightkeeper for a finished example. List the shots with set, look at the sheet, follow next until ready is true, then run it with final. It draws, scores, joins, watches and shrinks by itself. See FILMS.md.",
@@ -307,7 +307,12 @@ def inputs(action, script=False, local=False, *, backend=None):
         required = ["take"]
     if action == "frame":
         required.append("subject")
-    return record(fields, *required)
+    spec = record(fields, *required)
+    if "paths" in fields:
+        spec["dependentSchemas"] = {"paths": {
+            "properties": {"lighting": choice("paths")},
+            "anyOf": [{"required": ["lighting"]}, {"required": ["quality"], "properties": {"quality": choice("photo")}}]}}
+    return spec
 
 
 def run(action, params, *args, **how):
@@ -942,15 +947,17 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
     parser.add_argument("--codec", choices=list(backend.codecs if backend else CODECS))
     parser.add_argument("--geometry", choices=OPTIONS["geometry"]["enum"], help=OPTIONS["geometry"]["description"])
     if backend:
-        parser.add_argument("--quality", choices=backend.options["quality"]["enum"])
+        # Let the same schema as JSON explain a photo request on Linux.
+        parser.add_argument("--quality", metavar="{"+",".join(backend.options["quality"]["enum"])+"}")
         # A backend lists the film and lighting options it supports.
         for key in ("subframes","shutter","aperture","focus","bloom","detail"):
             if key in backend.options:
                 parser.add_argument("--"+key, type=int if key=="subframes" else float,
                                     help=backend.options[key].get("description"))
         if "lighting" in backend.options:
-            parser.add_argument("--lighting", choices=backend.options["lighting"]["enum"],
+            parser.add_argument("--lighting", metavar="{"+",".join(backend.options["lighting"]["enum"])+"}",
                                 help=backend.options["lighting"].get("description"))
+            parser.add_argument("--paths", help=argparse.SUPPRESS)
         if "gi_samples" in backend.options:
             parser.add_argument("--gi-samples", type=int, help="Diffuse rays per shaded pixel, 1 to 64")
         if "exposure" in backend.options:
@@ -964,6 +971,7 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         parser.add_argument("--lighting", choices=OPTIONS["lighting"]["enum"])
         parser.add_argument("--scale", choices=OPTIONS["scale"]["enum"])
         parser.add_argument("--gi-samples", type=int, help="Diffuse rays per shaded pixel, 1 to 64")
+        parser.add_argument("--paths", type=int, help=OPTIONS["paths"]["description"])
         parser.add_argument("--exposure", type=float, help="Exposure in stops, -6 to 6")
         parser.add_argument("--timings", action="store_true", default=None, help="render: "+ACTIONS["render"][1]["timings"]["description"])
     parser.add_argument("--dry-run", action="store_true", default=None, help="Show the resolved plan without rendering. preview and board also build their moments and count what stands there")

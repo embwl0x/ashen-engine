@@ -31,7 +31,7 @@ from .machine import Machine, film as turn
 from .once import fresh, stamp
 from .quality import CODECS, OPTIONS, PRESETS, resolve
 from .reel import SDR_BITS, Home, Reel, Sources, agreed, digest, glance, lettered, mark, marks, script
-from .render import SIZE, dimensions, movie_options, movie_suffix
+from .render import SIZE, dimensions, movie_options, movie_suffix, plain
 from .schema import Problem, array, choice, number, record, validate
 from .shared import NEW, alone, copied, hold, long, put, read, said, short, slug, taken
 from .titles import PLACES, alike, over, title
@@ -413,8 +413,9 @@ class Film:
     def draw(self, one, final):
         """What a helper needs to know to draw a shot. The same words mean the same picture."""
         look = dict(one["look"])
+        if not final: plain(look)
         look.setdefault("quality", "film")
-        if look["quality"] == "film":
+        if look["quality"] == "film" and look.get("lighting") != "paths":
             look.setdefault("subframes", 24)
         free = not {"samples", "subframes"} & set(one["look"])                      # where light can be kept from frame to frame, one look each will do
         if not final:
