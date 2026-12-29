@@ -32,13 +32,9 @@ def normals(p, f):
 
 def pigment(tone, colour, warm):
     """Carry the sculpt's ratios, with the mean measured on this hand. Preserve hue on painted skin."""
-    base = np.minimum(colour.mean(0), .97)
     if not warm: tone = (tone @ [.213, .715, .072])[:, None]
-    # Make room for the nail highlights without clipping a single channel of a painted hand.
-    limit = .97/np.maximum(base if warm else base.max(), 1e-6)
-    tone = np.minimum(tone/tone.mean(0), limit)
-    mean = tone.mean(0)
-    return base*(tone+(limit-tone)*(1-mean)/np.maximum(limit-mean, 1e-6))
+    colour = colour.mean(0)*tone/tone.mean(0)
+    return colour/np.maximum(colour.max(1, keepdims=True)/.97, 1)
 
 
 def complexion(o, p, surface, g):
@@ -62,9 +58,9 @@ def complexion(o, p, surface, g):
     peak = np.linalg.norm(g.swing.reshape(-1, 2, 2).astype(float), axis=2).sum(1)/127
     calm = np.minimum(calm, np.percentile(face, 93, axis=0))
     limit = np.maximum(calm, 1e-6)*np.exp(-np.minimum(peak, .3)[:, None]*each)
-    # Match hue on the lit pads. The fingers have far more points in deep creases than the face.
-    colour = g.colour*face.mean(0)/np.maximum(np.percentile(g.colour, 97, axis=0), 1e-6)
-    colour *= calm.mean()/max(colour.mean(), 1e-6)
+    # One exposure for the whole hand, never a channel at a time, or pale pads turn grey beside pink creases.
+    lit = np.percentile(g.colour, 97, axis=0)
+    colour = g.colour*min(1., face.mean()/max(lit.mean(), 1e-6))
     # Leave the bottom of a crease at the sculpt's exposure.
     colour += (g.colour-colour)*smooth(.55, .2, (colour/limit).max(1))[:, None]
     high = (colour/limit).max(1)
