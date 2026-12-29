@@ -616,10 +616,33 @@ kernel void coreBend(const device packed_float3 *points [[buffer(0)]], const dev
 }
 
 #if ASHEN_KERNEL
+// How far back hair at a place in the frame of the chest is moved so that it lies on what is under it. What is close to that goes
+// along, what hangs further out stays, and none passes another. The map holds how far out that was, and how much further it is now.
+inline float hairRise(const device float *map, float3 p) {
+    const float3 q = 100.f*(p-float3(0.f,0.f,1.568f));
+    const int2 size = int2(map[4],map[5]);
+    const float2 at = (q.xz-float2(map[0],map[1]))*map[2];
+    const int2 near = int2(rint(at));
+    const float2 f = at-float2(near);
+    const float2 w[3] = {.5f*(.5f-f)*(.5f-f),.75f-f*f,.5f*(.5f+f)*(.5f+f)};
+    const bool behind = q.y > 1.5f;
+    const device float2 *cells = (const device float2 *)(map+8)+(behind ? size.x*size.y : 0);
+    float2 ground = 0.f;
+    for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) {
+        const int2 c = clamp(near+int2(i,j)-1,int2(0),size-1);
+        ground += w[i].x*w[j].y*cells[c.x*size.y+c.y];
+    }
+    const float side = behind ? 1.f : -1.f, over = side*q.y-ground.x;
+    const float h = over < .3f ? .3f*exp((over-.3f)/.3f) : over;
+    const float to = ground.x+h+ground.y*exp(-h/max(3.f,1.5f*abs(ground.y)));
+    return .01f*side*(to-side*q.y)*smoothstep(0.f,3.f,abs(q.y-1.5f));
+}
+
 // In the head's frame the chest gives just the difference. Bend once before shadows, rays and the shutter.
 kernel void coreHair(const device packed_float3 *points [[buffer(0)]], const device packed_float3 *normals [[buffer(1)]],
                      const device packed_float3 *surface [[buffer(2)]], constant float4 *pose [[buffer(3)]],
                      device packed_float3 *bent [[buffer(4)]], device packed_float3 *turned [[buffer(5)]],
+                     const device float *ground [[buffer(6)]], constant bool &lies [[buffer(7)]],
                      uint i [[thread_position_in_grid]]) {
     float3 p = points[i], n = normals[i];
     float3x3 change(pose[0].xyz,pose[1].xyz,pose[2].xyz);
@@ -628,8 +651,17 @@ kernel void coreHair(const device packed_float3 *points [[buffer(0)]], const dev
     float3 at = p+w*(p*change+float3(pose[0].w,pose[1].w,pose[2].w));
     float3 gust = pose[3].xyz;
     if (any(pose[4].xyz!=0.f)) gust += pose[4].xyz*sin(dot(pose[5],float4(at,1.f)));
-    bent[i] = at+u*u*gust;
-    turned[i] = strandNormal(n+w*(n*change));
+    at += u*u*gust;
+    n = strandNormal(n+w*(n*change));
+    if (lies && p.z < pose[3].w) {
+        const float3x3 back(float3(ground[0],ground[4],ground[8]),float3(ground[1],ground[5],ground[9]),float3(ground[2],ground[6],ground[10]));
+        const float3 q = back*at+float3(ground[3],ground[7],ground[11]), out = float3(ground[12],ground[13],ground[14]);
+        const float much = smoothstep(0.f,.09f,pose[3].w-p.z), rise = hairRise(ground+16,q);
+        at += much*rise*out;
+        n = strandNormal(n+much*(hairRise(ground+16,q+.005f*(back*n))-rise)/.005f*out);
+    }
+    bent[i] = at;
+    turned[i] = n;
 }
 #endif
 

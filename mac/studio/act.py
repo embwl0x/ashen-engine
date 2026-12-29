@@ -455,14 +455,18 @@ def costume(key,style,color):
 def appearance(key,style,color,fine):
     """Fit the chosen face into the drawing. The cloth keeps its original vertex numbers."""
     from .cast import kind_of, split
-    from .cast.cut import finer, neckline, seen
+    from .cast.cut import beneath, finer, neckline, seen
     from .hair import EYES, Worn
+    from .tress import Ground
     b = once(player,key)
     opts = json.loads(style)
     locks = opts.get("locks",0)
     dye,height,(v,t,panels,hair,play,place,ids,throat,_,crown) = once(sewn,key,style,color)
     _,_,_,carry,limb,layers = once(costume,key,style,color)
     drawn_panels = panels
+    # Long hair hangs over the trunk and the shoulders as they are at the moment, folds and all.
+    apart = [i for i,k in enumerate(b.joints) if k.startswith(("lowerarm","thumb","index","middle","ring","pinky"))]
+    lies = beneath(v,panels,list(b.joints))[0]&~np.isin(limb,apart)
     if fine:
         start,end,first,last = play.cut[-4:]
         play,face,tri,rim = finer(play,b)
@@ -474,6 +478,7 @@ def appearance(key,style,color,fine):
         throat = rim,throat[1]
         drawn_panels = [(a+shift,c+shift) if a>=end else (a,c) for a,c,*_ in panels]
         carry,_ = stitches(b,v)
+        lies = np.r_[lies[:start],np.zeros(len(face),bool),lies[end:]]
     some,back = seen(v,t,drawn_panels)
     t = back[t].astype("u4")
     close = neckline(b,ids,t,(back[throat[0]].tolist() if throat[0] else throat[0],throat[1]),height)
@@ -514,6 +519,14 @@ def appearance(key,style,color,fine):
         all_t = np.concatenate((t,hair.corners+len(some)))
         full.flags.writeable = all_t.flags.writeable = False
         strength = opts.get("locks",hair.loose)
+        ground,at = None,100*(v[some,:3]-place[:3])/place[3]-[0,0,EYES]
+        low,high = (100*edge(0)-[0,0,EYES] for edge in (hair.box.min,hair.box.max))
+        if low[2]<-14:
+            lies = np.flatnonzero(lies[some])
+            within = np.full(len(some),-1)
+            within[lies] = np.arange(len(lies))
+            faces = within[t.reshape(-1,3)]
+            ground = Ground(at[lies],faces[(faces>=0).all(1)],low,high)
     woven = np.min(ink[:,5])<-32
     def draw(p,tick,actor,past,target=None,air=None):
         R = p.frames[list(b.joints).index("head")]
@@ -543,7 +556,8 @@ def appearance(key,style,color,fine):
                 gust = (np.r_[air,0]*(.015*strength)@R/place[3]).astype("f4")
             turn = R*float(place[3])
             head,below = np.c_[turn,shift],np.c_[C*place[3],below]
-            worn = Worn.between(hair,head,below,gust)
+            under = ground and (lambda: ground.now((pos[lies[ground.take]]-below[:,3])@below[:,:3]*(100/place[3]**2)-[0,0,EYES]))
+            worn = Worn.between(hair,head,below,gust,under=under)
             mesh = Dressed(mesh,worn,turn,shift.astype("f4"),full,all_t)
             if not separate: mesh = Figure(mesh.positions,mesh.normals,full,all_t)
         mesh.pieces = []

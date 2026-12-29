@@ -224,6 +224,48 @@ class Drape:
         bulk.near[tuple(at[np.linalg.norm(q-p, axis=1) > .05].T)] = 0
 
 
+class Ground:
+    """What long hair hangs over, as it is at one moment: `p` are points and `t` triangles of it, in cm from the eyes, the way it
+    was when the hair was combed. Later it has folds and has moved. Depth is measured as a Drape does it."""
+    cell = .5
+
+    def __init__(self, p, t, low, high):
+        # Two cells more than the hair, and the chest from the neck down.
+        self.low = np.array([low[0], low[2]])-1
+        self.size = tuple(np.ceil((np.array([high[0], -6])+1-self.low)/self.cell).astype(int))
+        near = ((p[:, [0, 2]] > self.low-6) & (p[:, [0, 2]] < [high[0]+7, 3])).all(1)
+        self.take = np.flatnonzero(near)
+        self.t = (np.cumsum(near)-1)[t[near[t].all(1)]]
+        self.rest = self.depth(p[self.take])
+
+    def depth(self, p):
+        """How far out it is, on the front and on the back. It changes smoothly as the points move."""
+        p = np.concatenate((p, p[self.t].mean(1)))
+        at = (p[:, [0, 2]]-self.low)/self.cell
+        p, at = (k[((at >= 0) & (at < np.array(self.size)-1)).all(1)] for k in (p, at))
+        i = at.astype(int)
+        # Each lifts the four spots around it, a little less where it is further off. The wider arches below take it on from there.
+        cells = ((i[:, 0, None]+[0, 0, 1, 1])*self.size[1]+i[:, 1, None]+[0, 1, 0, 1])
+        x, z = (((at[:, k, None]-i[:, k, None]-near)*self.cell)**2 for k, near in ((0, [0, 0, 1, 1]), (1, [0, 1, 0, 1])))
+        d = np.zeros((2, *self.size), "f4")
+        for side, a in zip((-1, 1), d):
+            np.maximum.at(a.reshape(-1), cells.ravel(), (side*p[:, 1, None]-x-z/3).astype("f4").ravel())
+        x = np.arange(-8, 9)*self.cell
+        d = grey_dilation(d, structure=(-x*x/2.2)[None, :, None], mode="nearest")
+        d = np.maximum.accumulate(d[..., ::-1], 2)[..., ::-1]                      # and hair hangs down from where it stands out furthest
+        x = np.arange(-14, 15)*self.cell
+        d = grey_dilation(d, structure=(-x*x/14)[None, None, :], mode="nearest")
+        return gaussian_filter(d, (0, .7, .7), mode="nearest")
+
+    def now(self, p):
+        """For Worn: where the map is, and at each place how far out it was and how much further it is now."""
+        more = self.depth(p)-self.rest
+        far = np.maximum(abs(more)-4, 0)
+        more = np.sign(more)*(np.minimum(abs(more), 4)+3*np.tanh(far/3))           # an arm that is raised throws no hair
+        head = np.array([*self.low, 1/self.cell, 0, *self.size, 0, 0], "f4")
+        return np.concatenate((head, np.stack((self.rest, more), -1).astype("f4").ravel()))
+
+
 def fall(head, r, n, comb, length, K, *, volume=1., lift=None, coil=0., stiff=2.2, hold=9., face=0., body=None, rng):
     """Hairs laid down from their roots: combed one way, drawn by their weight, resting on the head and on what grows there.
     `lift` is how steeply it leaves the skin, `coil` stands by itself. `face` keeps hair out of the face. `body` pushes points out of what is below the head."""

@@ -573,32 +573,41 @@ def loose_length(w):
 
 class Worn(Figure):
     """The chest in head coordinates. Only callers looking at vertices need a copy off the card."""
-    def __init__(self, hair, pose):
-        self.pose = pose
+    def __init__(self, hair, pose, under=None):
+        self.pose,self.under = pose,under
         self.hair_rest = hair
         self.surface,self.corners,self.alive = hair.surface,hair.corners,hair.alive
 
     @classmethod
-    def between(cls, hair, head, chest, gust=(0,0,0), wave=None):
+    def between(cls, hair, head, chest, gust=(0,0,0), wave=None, under=None):
+        """`under` gives what it hangs over at this moment, as Ground.now(), once somebody draws it."""
         pose = np.zeros((6,4),"f4")
         pose[:3] = np.linalg.solve(head[:,:3],chest-head)
         pose[3] = (*gust,EAR)
         if wave is not None: pose[4:] = wave
-        return cls(hair,pose)
+        return cls(hair,pose,under and cache(under))
 
     def finer(self, hair):
-        return Worn(hair,self.pose)
+        return Worn(hair,self.pose,self.under)
+
+    @cached_property
+    def ground(self):
+        if self.under is None: return
+        # Before the map goes the way from the head to the chest at rest, and which way its back is from here.
+        turn = np.eye(3)+self.pose[:3,:3]
+        back = np.linalg.inv(turn)
+        return np.concatenate((np.c_[back,-back@self.pose[:3,3]].ravel(),turn[:,1],[0],self.under())).astype("f4")
 
     def bounds(self):
         box,g = self.hair_rest.box,self.pose
         both = np.vstack((box,box+box@g[:3,:3].T+g[:3,3]))
         gust,wave = g[3,:3],g[4,:3]
-        if not wave.any(): return np.vstack((both,both+gust))
-        return np.vstack((both,both+gust-wave,both+gust+wave))
+        both = np.vstack((both,both+gust-wave,both+gust+wave) if wave.any() else (both,both+gust))
+        return both if self.under is None else np.vstack((both-.08,both+.08))
 
     @property
     def unmoved(self):
-        return not self.pose[3,:3].any() and not self.pose[4,:3].any() and (
+        return self.under is None and not self.pose[3,:3].any() and not self.pose[4,:3].any() and (
             not self.pose[:3].any() or self.hair_rest.box[:,2].min()>=EAR)
 
     @cached_property
@@ -606,7 +615,8 @@ class Worn(Figure):
         return hanging(self.hair_rest.positions[:,2:],self.surface[:,3:4])
 
     @cached_property
-    def positions(self):
+    def swung(self):
+        """Where the head, the chest and the wind take it."""
         p,g = self.hair_rest.positions,self.pose
         if self.unmoved: return p
         at = p@g[:3,:3].T
@@ -618,6 +628,36 @@ class Worn(Figure):
             gust = gust+np.sin(at@g[5,:3,None]+g[5,3])*g[4,:3]
         if gust.any(): at += self.surface[:,3:4]**2*gust
         return at
+
+    @cached_property
+    def positions(self):
+        return self.swung if self.under is None else self.swung+self.rise(self.swung,self.hair_rest.positions[:,2])
+
+    def rise(self, at, height):
+        """How far hair that hangs at `at`, and at rest at `height`, is moved so that it lies on what is under it. What is close to
+        that goes along, what hangs further out stays, and none passes another. As hairRise in Core.metal."""
+        move = np.zeros_like(at)
+        some = np.flatnonzero(height<EAR)
+        back,g = self.ground[:12].reshape(3,4),self.ground[16:]
+        q = 100*(at[some]@back[:,:3].T+back[:,3])-np.float32([0,0,EYES])
+        size,y = g[4:6].astype(int),q[:,1]
+        place = (q[:,::2]-g[:2])*g[2]
+        near = np.rint(place).astype(int)
+        f = place-near
+        share = .5*(.5-f)**2,.75-f*f,.5*(.5+f)**2
+        cells = g[8:].view("c8")                                          # both numbers of a cell in one
+        rows,columns = ([np.clip(near[:,k]+i,0,size[k]-1) for i in (-1,0,1)] for k in (0,1))
+        over = 0
+        for r,u in zip(rows,share):
+            r = (r+(y>1.5)*size[0])*size[1]
+            over = over+u[:,0]*sum(w[:,1]*cells.take(r+c) for c,w in zip(columns,share))
+        out,more = over.real,over.imag
+        side = np.where(y>1.5,1,-1).astype("f4")
+        h = side*y-out
+        h = np.where(h<.3,.3*np.exp((np.minimum(h,.3)-.3)/.3),h)
+        to = out+h+more*np.exp(-h/np.maximum(3,1.5*abs(more)))
+        move[some] = (.01*side*(to-side*y)*smooth_(0,3,abs(y-1.5))*smooth_(EAR,EAR-.09,height[some]))[:,None]*self.ground[12:15]
+        return move
 
     def direction(self, n):
         if self.unmoved: return norm(n)
@@ -642,11 +682,15 @@ class Worn(Figure):
             if z[i]<low: low,best = z[i],start+i
         q,u = p[best],self.surface[best,3]
         at = q+hanging(q[2],u)*(g[:3,:3]@q+g[:3,3])+u*u*g[3,:3]
+        if self.under: at = at+self.rise(at[None],q[2:])[0]
         return turn@at+shift
 
     @cached_property
     def normals(self):
-        return self.direction(self.hair_rest.normals)
+        n = self.direction(self.hair_rest.normals)
+        if self.under is None: return n
+        z = self.hair_rest.positions[:,2]
+        return norm(n+(self.rise(self.swung+.005*n,z)-self.rise(self.swung,z))/.005)
 
     @cached_property
     def out(self):

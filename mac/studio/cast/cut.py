@@ -184,19 +184,24 @@ def finer(play,b):
     return play,v,np.concatenate(tri).astype("u4"),throat
 
 
+def beneath(v,panels,joints):
+    """Which points hair may lie on, and which are of a hood over it. A hand may hold something much larger than the wearer."""
+    away = [i for i,name in enumerate(joints) if name.startswith(("hand_","head"))]
+    wear = (v[:,9]<len(joints))&~np.isin(v[:,9],away)
+    hood = np.zeros(len(v),bool)
+    for first,end,q,*_ in panels:
+        if q.get("hood") and q.get("_over"):
+            wear[first:end+len(q["_edge"][1])] = False
+            hood[first:end] = True
+    return wear,hood
+
+
 def combed_at(w,m,points,v,panels,skull,joints,home,reach,j):
     from ..hair import comb, grows, loose_length
     from ..tress import Drape
     if not grows(w): return
     if "_drape" not in m and not w["hair"].get("guides"):
-        # A hand may hold something much larger than the wearer.
-        hands = [i for i,name in enumerate(joints) if name.startswith("hand_")]
-        wear = (v[:,9]!=skull)&(v[:,9]<len(joints))&~np.isin(v[:,9],hands)
-        hood = np.zeros(len(v),bool)
-        for first,end,q,*_ in panels:
-            if q.get("hood") and q.get("_over"):
-                wear[first:end+len(q["_edge"][1])] = False
-                hood[first:end] = True
+        wear,hood = beneath(v,panels,joints)
         worn = (np.vstack((points,v[wear,:3]*100))-home)/reach
         m["_drape"] = Drape(m["_bare"]-[0,0,human.EYES],worn,(v[hood,:3]*100-home)/reach,loose_length(w))
     return comb(w,m,j)
