@@ -3813,6 +3813,12 @@ WHOLE inline void citySurface(CityIn in, constant CoreView &view, float3 n, floa
 }
 #endif
 
+#if ASHEN_KERNEL
+#define ALONE                   // it has no neighbours to compare with
+#endif
+#if ASHEN_PATHS
+#define RUNS_OFF                // water stands on what lies flat and runs off the rest
+#endif
 #if ASHEN_MATTER || ASHEN_GROW || ASHEN_FOLK || ASHEN_CITY
 // BEGIN MATTER
 // Shared with the OpenGL surface pass. Fade each octave before a pixel spans a cell.
@@ -3871,8 +3877,8 @@ struct Matter {
     float depth;
 };
 
-#if defined(__METAL_VERSION__) && ASHEN_KERNEL
-inline float2 slope(float) { return 0.f; }             // a kernel has no neighbours to compare with
+#ifdef ALONE
+inline float2 slope(float) { return 0.f; }
 #else
 inline float2 slope(float h) { return float2(dfdx(h),dfdy(h)); }
 #endif
@@ -4106,8 +4112,8 @@ inline Matter coreMatter(PIECES, int id, float3 q, float px, float up, float edg
     m.color = mix(color,float3(.81f,.87f,.94f),max(snow,salt));
     float rough = mortar.w+(g.grain.x-finish.y)*min(1.f,2.f*mortar.w);
     rough = clamp(rough+.29f*(gap+rust+dust),.055f,1.f);
-#if ASHEN_PATHS
-    m.rough = mix(mix(rough,mix(.45f*rough,.09f,smoothstep(.5f,.95f,up)),wet),.88f,max(moss,patina));      // water stands on what lies flat and runs off the rest
+#ifdef RUNS_OFF
+    m.rough = mix(mix(rough,mix(.45f*rough,.09f,smoothstep(.5f,.95f,up)),wet),.88f,max(moss,patina));
 #else
     m.rough = mix(mix(rough,.09f,wet),.88f,max(moss,patina));
 #endif
