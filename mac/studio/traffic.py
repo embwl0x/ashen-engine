@@ -81,6 +81,8 @@ def wheel(scene,i,kind,metres,path,eye=(0,0,0),fov=45,target=None,rider=None):
     if not hasattr(scene,"drivers"):
         scene.drivers = []
     if rider is not None: car.rider = rider
+    if car.born is not None:
+        for j,rows in parts[1:]: scene.objects[j].born = car.born[rows]
     scene.drivers.append((car,path))
     # The thing itself becomes the first body. Copies seen from further off have one of their own among the parts.
     body,car = scene.objects.pop(first),car.subset(parts[0][1])
@@ -138,6 +140,7 @@ def reserve(scene):
             continue
         at[:,2] += .01
         beam = Swarm(POOL,at,rows[:,:,:3],light=True,data=car.records[:,32],tag=car.material.tag)
+        if car.ids is not None: beam.ids,beam.born = car.ids,car.born
         beam.records[:,30] = -20
         beam.owner = "headlights"
         scene.objects.append(beam)

@@ -46,6 +46,8 @@ def compose(R,T,r,t):
 
 
 class Frame:
+    chosen = False
+
     def __init__(self, turn, at, ids=None, born=None):
         self.R = np.asarray(turn).reshape(-1,3,3)
         self.T = np.asarray(at).reshape(-1,3)
@@ -55,7 +57,7 @@ class Frame:
         if self is WORLD: return other
         if other is WORLD: return self
         ids = self.ids if other.ids is None else other.ids
-        if self.ids is not None and other.ids is not None:
+        if self.ids is not None and other.ids is not None and not self.chosen:
             # Row numbers in nested copies are local to their outer copy.
             from .ways import MOST
             if len(self.ids)*len(other.ids)>MOST: fail("copies",f"Use at most {MOST} nested copies")
@@ -63,13 +65,16 @@ class Frame:
         born = self.born if other.born is None else other.born
         if born is not None and self.ids is not None and other.ids is not None:
             born = np.repeat(born,len(other.R)) if other.born is None else np.tile(born,len(self.R))
-        return Frame(*compose(self.R,self.T,other.R,other.T),ids,born)
+        frame = Frame(*compose(self.R,self.T,other.R,other.T),ids,born)
+        if self.chosen and other.ids is None: frame.chosen = True
+        return frame
 
     def point(self, p):
         return (self.R@np.asarray(p)[...,None])[...,0]+self.T
 
     def nearest(self, eye, offset=None):
         """An eye in the coordinates of the nearest copy, and the axes of that copy."""
+        if not len(self.R): return WORLD.nearest(eye,offset)
         eyes = np.linalg.solve(self.R,(eye-self.T)[...,None])[...,0]
         if offset is not None: eyes -= offset
         i = np.linalg.norm(eyes,axis=1).argmin()
@@ -80,8 +85,11 @@ class Frame:
     def select(self, name, i):
         rows = np.flatnonzero(self.ids==i) if self.ids is not None else []
         if len(rows)!=1: fail(name,f"No single copy {i} of {name}")
-        if self.born is not None: return Frame(self.R[rows],self.T[rows],self.ids[rows],self.born[rows])
-        return Frame(self.R[rows],self.T[rows])
+        frame = Frame(self.R[rows],self.T[rows])
+        if self.born is not None:
+            # Keep its identity for motion, but the chosen copy carries any number of local rows.
+            frame.ids,frame.born,frame.chosen = self.ids[rows],self.born[rows],True
+        return frame
 
     def camera(self, camera):
         from ashen_core.scene import view_matrix
@@ -104,7 +112,7 @@ class Frame:
         return rows if self.ids is None else rows[np.argsort(self.ids)]
 
     def swarm(self, local):
-        if self.ids is None and len(self.R)==1: return self.then(local)
+        if self.chosen or self.ids is None and len(self.R)==1: return self.then(local)
         if len(self.R)!=len(local.R): fail("swarm","Give one local pose per parent copy")
         born = self.born if self.born is not None else local.born
         return Frame(self.R@local.R,self.T+(self.R@local.T[...,None])[...,0],self.ids,born)
@@ -278,6 +286,10 @@ class Frames:
         if lamps:
             scene.lamps = [row for i,lamp in enumerate(scene.lamps)
                            for row in (self.find(lamps[i]).lights(lamp) if i in lamps else [lamp])]
+        for name,rows in vars(scene).pop("carried_glows",()):
+            frame = self.parent(name)
+            glows = vars(scene).setdefault("glows",[])
+            for lamp in rows: glows.extend(frame.lights(lamp))
         if sources := getattr(scene,"sources",None):
             from .nature import add_volume
             for name,row in sources:

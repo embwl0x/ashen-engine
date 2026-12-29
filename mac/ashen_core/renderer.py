@@ -705,7 +705,7 @@ class Renderer:
         mesh = getattr(mesh, "geometry", mesh)
         key = id(mesh) if marks is None else (id(mesh), id(marks))
         hair = hasattr(mesh, "hair_rest")
-        if hair and mesh.still:
+        if hair and mesh.unmoved:
             rest = self._mesh(mesh.hair_rest, marks)
             if mesh.hair_rest.box[:, 2].min() < mesh.pose[3, 3]:
                 self._lib.ashen_mesh_hair(self._handle, rest.handle, None, None, 0)
