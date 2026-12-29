@@ -2379,6 +2379,8 @@ class Around(Skeleton):
         self.lean = None; self.palms = self.facing(p[:o["skin"]], o["piece"]); self.stance = {"turns": self.at_ease(), "straight": True}; size = np.ptp(p[:o["skin"]], axis=0); self.pictures = []
         hands = photo_hands.fingers(self.limbs, self.palms)
         if hands: self.stance["photo_hands"] = hands
+        curves = (o.get("does") or {}).get("finger_keys")
+        self.flexion = photo_hands.prepare(self, curves, self.face.rows) if hands and curves else ()
         self.ulnas = [i for i, limb in enumerate(self.limbs) if limb.kind == "ulna" and limb.on in hands]
         self.risen = {l.name: np.array([-.35*(np.sign(l.joints[1][0]-l.joints[0][0]) or 1), 0, 1.]) for l in self.limbs if "arm" in l.name}
         self.rest.join = made["join"] if "join" in made else self.joined(p, o["n"], piece, o["colour"], made["bare"]) if self.whole else None
@@ -2530,6 +2532,7 @@ class Around(Skeleton):
         for l in self.limbs if self.face else ():                      # a lid that shuts is round, however it came to shut
             if l.name in self.face.lids: i = self.named[l.name]; q = R[self.start[self.up[i]]+self.grown[i]].T @ R[self.start[i]]; shut = np.degrees(np.arctan2(q[2, 1], q[1, 1]))/l.goes; a, n, b, m = self.face.lids[l.name]; acts = [*acts, (a, n, float(min(shut, 1))), *([(b, m, float(smooth(.5, .88, shut)))] if m and shut > .5 else [])] if shut > .002 else acts      # its lashes come out of the eye once it is nearly shut
         for i in self.ulnas: photo_hands.forearm(self, i, R, T)
+        if self.flexion: acts = [*acts, *photo_hands.flexion(self.flexion, R)]
         if self.rest.join is not None:                                 # an arm that goes up takes its shoulder with it
             T = np.array(T); C = R[self.start[self.order[0]+1]-1]
             for l in self.limbs:
