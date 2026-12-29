@@ -18,7 +18,7 @@ import traceback
 
 from PIL import Image
 from frame_rates import STUDIO_FPS
-from .ask import ask, method, methods, missing, names, nearest, props, recipe, shot
+from .ask import ask, books, library, preset, search, method, methods, missing, names, nearest, props, recipe, shot
 from .audio import soundtrack
 from . import film as films, point, sound
 from .crew import command
@@ -99,7 +99,7 @@ ACTIONS = {
                 "kind":{**choice("sculpture","figure","model","scene"),"description":"Which one, when two things here share a name."}}),
     "link": ("Work on a scene in Ashen and in another program at once, such as Blender, Godot, Unity or Unreal. What is moved, turned, resized, tinted, added or taken away on one side changes on the other, and Ashen's picture shows in the other program. Pass a scene to start, then the name it answers with. Answers with what changed on each side.",
              {"link":{"anyOf":[{"type":"string"},{"type":"object"}],"description":"A scene to start with, or the name of a link that is there."},
-              "set":{"type":"object","description":"What to change in the scene, as a merge patch, such as {\"objects\": {\"crate\": {\"position\": [1,0,0]}}}."},
+              "set":{"type":"object","description":"What to change in the scene, as a merge patch. In start try {\"objects\": {\"orb\": {\"position\": [1,0,1.35]}}}."},
               "wait":{**number(0,3600),"description":"Seconds to wait for a change on another side."}}),
     "film": ("Make a whole film from a folder of pictures or from a list of shots. Pass the folder of pictures, or a name, then follow `do` and `next` until ready is true. It draws a small version, watches it, says what a person would notice, and draws the full size when asked. Only what changed is drawn again.",
              {"film":{"type":"string","description":"A name for it, such as harbor. The same name takes it further. It lives in takes/films/NAME. On the command line also a folder of pictures, which become a film with every picture alive, or a folder with a film.json."},
@@ -142,7 +142,7 @@ GUIDE = {
     "copies": "Say a thing once: \"copies\": {\"count\":7,\"step\":[0,3.4,0]} for a row, around for a ring, along for a path, a list for a grid. A group is an object with objects in it. \"except\": {\"3\": {\"material\":\"red\"}} changes one copy, a track objects.NAME.3.position moves it. See describe object copies.",
     "patch": {"objects": {"orb": {"position": [0,0,1.5]}}, "tracks": {"camera.eye": [[0,[1,-7,2.1]], [4,[-2,-5,2]]]}},
     "bounds": "Boxes are normalized left/top/right/bottom, 0..1 is on screen. inspect also gives seen, how much of each object shows and what hides it. validate, inspect, preview and board answer with found when a viewer would notice something, such as a hidden face. No found means nothing stood out.",
-    "quality": "Sizes draft, hd, full or 4k. Film is the default at every size, for boards and previews too. Standard is the faster single pass. Quick for MetalFX ray drafts, cinema for native GI + HDR (4 subframes), master for 8. Set dry_run=true to plan. On preview and board it also builds the moments, so an error shows without a picture.",
+    "quality": "Sizes draft, hd, full or 4k. Film is the default at every size, for boards and previews too. Standard is the faster single pass. Quick for MetalFX ray drafts, cinema for native GI + HDR (4 subframes), master for 8, photo for close shots that should look like a photograph, where all light follows real paths. Set dry_run=true to plan. On preview and board it also builds the moments, so an error shows without a picture.",
     "geometry": "Automatic smooth curves and bevels on Studio primitives. Choose geometry=original for facets. Check receipt.geometry for refinement and budget limits.",
     "sound": "Use soundtrack=auto on render or ashen_score with the returned take. Use ashen_sound for WAV. Try cues=[{\"at\":1.2,\"kind\":\"reveal\"}] or parts=[{\"voice\":\"strings\",\"notes\":\"D3+A3:2 - Bb3\"}]. Discover names with capabilities. See SOUND.md.",
     "movie": "For more than one shot use film with a name. Try film lightkeeper for a finished example. List the shots with set, look at the sheet, follow next until ready is true, then run it with final. It draws, scores, joins, watches and shrinks by itself. See FILMS.md.",
@@ -243,25 +243,33 @@ def second(key):
 
 def by_time(keys, patch, path):
     """Change single entries of a list that runs in time, each [second, value] or {"at": second}, by their second."""
-    out = {k[0] if isinstance(k, list) else k["at"]: k for k in keys}
+    out = {}
+    for k in keys:
+        out.setdefault(k[0] if isinstance(k, list) else k["at"], []).append(k)
     for key, val in patch.items():
-        at = next((t for t in out if abs(t-second(key)) < 1e-6), None)
+        at = second(key)
+        matches = [t for t in out if abs(t-at) < 1e-6]
+        if sum(len(out[t]) for t in matches) > 1:
+            raise Problem(f"{path}.{key}", "Several entries at this second. Give the whole list to change them")
+        if matches: at = matches[0]
+        old = out[at][0] if matches else None
         if val is None:
-            if at is None:
+            if not matches:
                 raise Problem(f"{path}.{key}", "Nothing at this second. "+("There is "+", ".join(f"{t:g}" for t in sorted(out)) if out else "The list is empty"))
             del out[at]
         elif keys and isinstance(keys[0], list):
-            at = second(key) if at is None else at
-            old = out[at][1] if at in out else None
+            old = old[1] if matches else None
             kinds = [{"along", "around", "follow"} & v.keys() if isinstance(v, dict) else set() for v in (old, val)]
-            out[at] = [at, merge(None if kinds[0] and kinds[1]-kinds[0] else old, val, f"{path}.{key}")]          # another way takes the place of the one before
+            out[at] = [[at, merge(None if kinds[0] and kinds[1]-kinds[0] else old, val, f"{path}.{key}")]]          # another way takes the place of the one before
         else:
-            at = second(key) if at is None else at
-            out[at] = {"at": at, **merge(out.get(at), val, f"{path}.{key}")}
-    return [out[t] for t in sorted(out)]
+            if not isinstance(val, dict):
+                hint = ' Try '+json.dumps({"cuts": {key: {"view": "camera"}}}) if path.endswith(".cuts") else ""
+                raise Problem(f"{path}.{key}", "Give an object or null."+hint)
+            out[at] = [{"at": at, **merge(old, val, f"{path}.{key}")}]
+    return [item for t in sorted(out) for item in out[t]]
 
 
-def merge(data, patch, path="patch"):
+def merge(data, patch, path="$"):
     if not isinstance(patch, dict):
         return patch
     if patch and all(second(key) is not None for key in patch) and (data is None and path.split(".")[-1] in TIMED or isinstance(data, list) and data and all(
@@ -298,7 +306,10 @@ def inputs(action, script=False, local=False, *, backend=None):
     if local and action == "score": fields["keep_sound"] = {"type": "string"}
     required = [] if script or standalone else ["scene"]
     if action == "inspect":
-        return record({**TIME, "size": SIZE}) if script else dict(record(fields), oneOf=[{"required":["take","spot"]},{"required":["scene"]}])
+        view = {**TIME, "size": SIZE}
+        if script: return record(view)
+        take = {**record({**TIME, **POINT}, "take", "spot"), "not": {"required": ["to", "area"]}}
+        return dict(record(fields), oneOf=[take, record({**SOURCE, **view}, "scene")])
     if action=="sound":
         required = ["seconds"]
     elif action in ("sculpt","export","link","film","watch"):
@@ -307,7 +318,12 @@ def inputs(action, script=False, local=False, *, backend=None):
         required = ["take"]
     if action == "frame":
         required.append("subject")
-    return record(fields, *required)
+    spec = record(fields, *required)
+    if "paths" in fields:
+        spec["dependentSchemas"] = {"paths": {
+            "properties": {"lighting": choice("paths")},
+            "anyOf": [{"required": ["lighting"]}, {"required": ["quality"], "properties": {"quality": choice("photo")}}]}}
+    return spec
 
 
 def run(action, params, *args, **how):
@@ -320,7 +336,7 @@ def run(action, params, *args, **how):
             result["stood_in"] = [f'No row is called "{word}", so it is drawn as {near}. To change it give made={{"like":"{near}","color":"#8a6f52","roughness":0.6}}, or another row from describe made.' for word,near in guessed.items()]
         if isinstance(result, dict) and action not in ("guide", "schema", "capabilities", "film"):       # a film is drawn by a process of its own
             result.setdefault("machine", machine.told())
-    if isinstance(result, dict) and (said := heard()):
+    if isinstance(result, dict) and (said := heard(local=how.get("local", False))):
         result["person_watching"] = said
     if isinstance(result, dict) and not how.get("backend") and (said or action == "capabilities"):
         result["listen"] = HOW
@@ -381,16 +397,20 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
             soundtrack(score.score, original, dest, previous["seconds"])
         (folder/"shot.py").write_bytes(score.text)
         receipt = folder/"receipt.json"
-        report = {**previous, "action":"score", "take":folder.name, "source_film":str(original), "machine":machine.told(), "audio":"AAC stereo 48 kHz",
+        picture = {k:v for k,v in previous.items() if k not in ("sound", "sound_from")}
+        if "plan" in picture:
+            picture["plan"] = {k:v for k,v in picture["plan"].items() if k not in ("sound", "impact_cues", "footsteps")}
+        if "options" in picture:
+            audio = {*sound.OPTIONS, *sound.LOCAL, "impacts", "footsteps"}
+            picture["options"] = {k:v for k,v in picture["options"].items() if k not in audio}
+        report = {**picture, "action":"score", "take":folder.name, "source_film":str(original), "machine":machine.told(), "audio":"AAC stereo 48 kHz", "sound":"Python score(t)",
                   "score_sha256":sha256(score.text).hexdigest(), "file":str(dest), "receipt":str(receipt)}
         receipt.write_text(json.dumps(report, indent=2)+"\n")
         return {k:report[k] for k in ("action","take","file","seconds","audio","machine","receipt")}
     if action not in ACTIONS:
         raise Problem("action", "Choose " + ", ".join(ACTIONS))
     validate(params, inputs(action, script is not None, local, backend=backend), "arguments")
-    if action == "inspect" and not script and (POINT.keys() & params.keys() or "scene" not in params):
-        if {"scene","patch"} & params.keys() or "to" in params and "area" in params:
-            raise Problem("take","Give a scene, or a take and spot")
+    if action == "inspect" and not script and "take" in params:
         if not local and not re.fullmatch(r"[\w-]+",params["take"]):
             raise Problem("take","Use a take ID or film name")
         return point.point(**params, local=local)
@@ -416,7 +436,8 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
                 raise Problem("model", "Import or change files with ./run.sh agent bring, then use the saved model name")
         elif what and Path(what).expanduser().is_dir():
             from . import sides
-            if params.get("kind") == "person" or not (Path(what).expanduser()/"film.json").is_file() and sides.given(Path(what).expanduser()):
+            folder = Path(what).expanduser()
+            if params.get("kind") == "person" or sides.called(folder, existing=True) or not (folder/"film.json").is_file() and sides.given(folder):
                 from .figures import advance
                 return advance(what, params.get("set"), None, params.get("height"), way, params.get("near"))
             if way == "cli":
@@ -462,8 +483,11 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
         return {"schema": published(SCENE), "point": POINT, "tracks": moving()}
     args = dict(params)
     if script:
-        shot = Script(script)
+        shot = Script(script, check=action=="validate")
         rev = sha256(shot.text).hexdigest()[:20]
+        if action == "validate":
+            w, h = dimensions(shot.data, "draft")
+            return {"seconds": shot.data["duration"], **look(shot, w/h, check=True)}
         if action == "inspect":
             at = args.get("at", 0)
             if at > shot.data["duration"]:
@@ -482,7 +506,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
         # Canonical draw order must survive saving and loading a revision.
         if isinstance(data, dict) and isinstance(data.get("objects"), dict):
             data["objects"] = dict(sorted(data["objects"].items()))
-        shot = Shot(data, defer=action in ("preview","board","render"))
+        shot = Shot(data, defer=action in ("validate","preview","board","render"), city_pixels=180 if action=="validate" else 1080)
         shot.name = called or (source if source in BUILTINS else None)
         if action == "read":
             return {"scene": data}
@@ -495,16 +519,12 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
             info["routes"] = {name:dict(r.summary,cut_short=r.summary["duration_s"]>data["duration"])
                               for name,r in shot.routes.items()}
         if action == "validate":
-            told = look(shot, w/h)
-            for f in told.get("found", ()):
-                if f["id"] == "stops":                                    # it cannot be drawn to its end
-                    raise Problem(f["path"], f["what"]+" "+f["fix"])
-            return {**info, **told}
+            info["budget_triangles"] = info.pop("triangles")
+            return {**info, **look(shot, w/h, check=True)}
         if action == "inspect":
             scene,camera = shot.frame(at)
-            if shot.crowds or shot.cities:
-                from .sculpt import triangle_count
-                info["triangles"] = sum(triangle_count(o.mesh)*getattr(o,"count",1) for o in scene.objects)
+            from .sculpt import triangle_count
+            info["triangles"] = sum(triangle_count(o.mesh)*getattr(o,"count",1) for o in scene.objects)
             if flight := shot.flights.get(shot.interval(at)[0]):
                 info["flight"] = flight.inspect(at,camera)
             return {**info,**streets(scene),"view":shot.interval(at)[0],"focus_m":scene.focus_m,
@@ -574,7 +594,7 @@ def in_hook(message):
     return {"file": places[0][1], "line": places[0][2], **out} if len(places) == 1 else out
 
 
-def failure(exc):
+def failure(exc, *, checking=False):
     unsaid()
     result = {"error": type(exc).__name__, "path": getattr(exc, "path", None) or "$", "message": str(exc)[:3000]}
     if isinstance(exc, (NameError, AttributeError, ImportError)):         # with what Python thinks was meant
@@ -596,6 +616,20 @@ def failure(exc):
             result["use"] = {k:v for k,v in method(used[1]).items() if k in ("call","example")}
     elif isinstance(exc, RuntimeError):
         result.update(in_hook(result["message"]))
+    if not checking: return result
+    if hasattr(exc,"declaration"):
+        result.update(file=exc.declaration[0], line=exc.declaration[1], fix="Set DURATION in seconds and quote the ASPECT name.")
+    elif isinstance(exc,json.JSONDecodeError):
+        result.update(line=exc.lineno, fix=f"Check JSON punctuation and quotes near column {exc.colno}.")
+    elif isinstance(exc,SyntaxError):
+        result["fix"] = "Check the syntax here and on the preceding line."
+    elif isinstance(exc,AttributeError) and result["message"].startswith("s has no "):
+        result["message"] = result["message"].partition(". Try ")[0]
+        result["fix"] = "Choose an available Stage call with ./run.sh agent describe s."
+    elif "use" in result:
+        result["fix"] = "Match the argument names and order in use.call."
+    elif "line" in result:
+        result["fix"] = "Check the values on this line"+(f" at {exc.second:g} s." if hasattr(exc,"second") else ".")
     return result
 
 
@@ -609,13 +643,16 @@ def tool_result(name, args, *, backend=None):
         content = [{"type": "text", "text": json.dumps(result, separators=(",", ":"))}]
         shown = result.get("file" if action in ("preview", "board") else "look") if action in ("preview", "board", "bring", "sculpt", "film", "watch") else None
         if shown:
-            with Image.open(shown) as im:
-                im = im.convert("RGB")
-                im.thumbnail((1200, 1600) if action in ("film", "watch") else (1280, 960))
-                buf = BytesIO()
-                im.save(buf, format="JPEG", quality=88)
-                content.append({"type": "image", "mimeType": "image/jpeg",
-                                "data": base64.b64encode(buf.getvalue()).decode()})
+            try:
+                with Image.open(shown) as im:
+                    im = im.convert("RGB")
+                    im.thumbnail((1200, 1600) if action in ("film", "watch") else (1280, 960))
+                    buf = BytesIO()
+                    im.save(buf, format="JPEG", quality=88)
+                    content.append({"type": "image", "mimeType": "image/jpeg",
+                                    "data": base64.b64encode(buf.getvalue()).decode()})
+            except Exception:
+                pass                                      # the text still gives the file and any viewer notes
         return {"content": content, "isError": False}
     except Exception as exc:
         return {"content": [{"type": "text", "text": json.dumps(failure(exc))}], "isError": True}
@@ -679,7 +716,11 @@ def serve(*, backend=None):
                     reply["error"] = {"code": -32601, "message": "Method not found"}
         except Exception as exc:
             reply["error"] = {"code": -32700, "message": str(exc)[:500]}
-        print(json.dumps(reply, separators=(",", ":")), flush=True)
+        try:
+            print(json.dumps(reply, separators=(",", ":")), flush=True)
+        except Exception:
+            unsaid()
+            raise
         given()
 
 
@@ -748,23 +789,37 @@ def lookup(spec, name, rest):
 
 def answer(text, *, backend=None):
     """The same answer to the same words, from describe, guide --ask, agent call and ashen_guide: a name of something here, or a question."""
-    text = text.strip().rstrip(".")                           # the end of the sentence it was copied from
+    text = text.strip()
+    if "," in text:
+        result = {}
+        for part in filter(None,map(str.strip,text.split(","))):
+            try: result[part] = answer(part,backend=backend)
+            except (ValueError,KeyError) as exc:
+                result[part] = {"error":type(exc).__name__,"message":str(exc)}
+        return result
+    if text.endswith(".") and text.lower() not in library().presets: text = text.rstrip(".")
+    from .direct import HOOKS
+    if text in HOOKS or text.isupper() and text in library().exact: return library().exact[text]
+    if text in ("shader","hooks","shader hooks"):
+        return {"hooks":list(HOOKS),"more":"describe "+next(iter(HOOKS))}
     if text == "point":
         return {"description":point.__doc__, "schema":record({**POINT, **TIME},"take","spot"),
                 "example":{"action":"inspect","take":"shot-…","spot":[.5,.5]}}
     if text in ("s","s.*","python"):
         return shot()
-    if re.fullmatch(r"[\w.]+(?:, *[\w.]+)+", text):
-        return {q.strip():answer(q, backend=backend) for q in text.split(",")}
     if text == "listen" and not backend:
         return {"description":HOW, "example":"./run.sh agent listen --wait 600"}
+    def framed(word):
+        key = word if word in SHAPES else "s."+word
+        entry = library().exact[key]
+        return {**entry,**recipe(word),"example":entry["example"]}
+
     if re.fullmatch(r"s\.\w+",text):
         word = text[2:]
-        if word in methods(): return recipe(word)
-        if word in names(): return method(word)
+        if word in methods(): return framed(word)
+        if word in names(): return {**library().exact[text],**method(word)}
         if word in SHAPES: return {"note":missing(word), **recipe(word)}
         raise Problem("name",missing(word))
-    from .grow import KINDS, GROUNDS, SEASONS
     from .schema import ACTS, CHANGE, TOLD, CITY, SAID
     # A dotted path asks for fields. A space can select a preset or a shape recipe.
     if re.fullmatch(r"[\w-]+(?:\.[\w-]+)+",text):
@@ -775,56 +830,31 @@ def answer(text, *, backend=None):
         if spec and next(within(spec, rest[0]),None) and (result := lookup(spec,name,rest)):
             if len(rest)==1 and (name=="town" and rest[0] in TOLD or name=="city" and rest[0] in SAID):
                 result.update(ask(text))
-            return result
+            return {**library().exact.get(text,{}),**result}
 
-    from .land import LANDS
-    from .matter import ROWS,resolve
-    name = text.replace("."," ").removeprefix("material ").removeprefix("made ")
-    if name in ROWS and (name!=text or name not in KINDS and name not in GROUNDS and name not in LANDS):
-        return {"row":resolve(name),"python":f's.add("box", made={resolve(name)!r})'}
-    for field,rows in (("land",LANDS),("plant",KINDS),("ground",GROUNDS),("season",SEASONS)):
-        word = text.removeprefix(field+" ").removeprefix(field+".").replace("_"," ")
-        if word in rows:
-            result = {"row":rows[word],"python":f"s.{field}({rows[word]!r})"}
-            if word==text:
-                from .cast.people import WHO
-                if word in WHO:
-                    return {"who":WHO[word], "use":field, **result, "more":f"describe who {word} or describe {field} {word}"}
-            return result
-    from .motor import MOTORS
-    word = text.removeprefix("car ").removeprefix("car.")
-    if word in MOTORS and text != "car":
-        from .schema import VEHICLE
-        return {"row":MOTORS[word],"python":f's.car(kind={{"like":"{word}","height":{round(MOTORS[word]["height"]*.93,2)}}})',**outline(VEHICLE,"object.kind")}
-    from .schema import SKIES, WORLDS, CLOUDS, LIGHT
-    if text=="world": return {**recipe("world"),**outline(SCENE["properties"]["world"],"world")}
-    label = text.lower().removeprefix("world ").removeprefix("world.")
-    if label in WORLDS and (text.startswith(("world ","world.")) or label not in SKIES):
-        settings = WORLDS[label]
-        return {"row":settings,"python":f"s.world({settings!r})"}
-    row = text.replace("."," ").removeprefix("sky ").removeprefix("light ")
-    if row in SKIES: return {"light":SKIES[row]}
-    if row in ("cloud","clouds"): return {"clouds":CLOUDS,**outline(LIGHT["clouds"],"light.clouds")}
-    cloud = row.removeprefix("clouds ").removeprefix("cloud ")
-    if cloud in CLOUDS: return {"clouds":CLOUDS[cloud]}
+    from .schema import SKIES, CLOUDS, LIGHT
+    if text=="world": return {**library().exact["s.world"],**recipe("world"),**outline(SCENE["properties"]["world"],"world")}
+    if text in ("cloud","clouds"): return {"clouds":CLOUDS,**outline(LIGHT["clouds"],"light.clouds")}
     if text=="sky": return {"skies":SKIES,**outline(SCENE["properties"]["light"],"light")}
+    if text not in (*SECTIONS,*ACTIONS,*SHAPES,*methods(),"made","wear","top","soundtrack","instrument"):
+        if row := preset(text): return row
+    if "." in text and text.split(".")[0] not in ACTIONS and (entry := library().exact.get(text)):
+        return entry
     if text in ("made","wear","top"):
         text = "material."+text
     words = text.split()
     name, *rest = text.replace(" ",".").split(".") if len(words) in (1,2) else [""]
     if not rest and name not in SECTIONS and name not in ACTIONS and name in (*SHAPES,*methods()):
-        return recipe(name)
-    if name in ("soundtrack","instrument") and len(rest)<=1:
-        rows = sound.score.ROWS if name=="soundtrack" else sound.INSTRUMENTS
-        if rest and rest[0] in rows:
-            return dict(name=rest[0],fields=rows[rest[0]])
+        return framed(name)
+    if name in ("soundtrack","instrument") and not rest:
+        rows = books()[name]
         return dict(rows=list(rows),schema=sound.score.FIELDS if name=="soundtrack" else sound.VOICE)
     if name in ("render","score","sound") and len(rest)==1 and rest[0] in SOUND_FLAGS:
-        return SOUND_FLAGS[rest[0]]
+        return library().exact["--"+rest[0]]
     if name in ("object","shape") and len(rest)==1:
         word = rest[0]
         if word in SHAPES or word in methods():
-            return recipe(word)
+            return framed(word)
         if word not in OBJECT:
             near = get_close_matches(word, OBJECT, 1, .75)
             if near: raise Problem("field", "Try describe object "+near[0])
@@ -832,24 +862,26 @@ def answer(text, *, backend=None):
                 return {"note":f"No shape called {word}. Try {close}.", **recipe(close)}
             raise Problem("shape", "Choose "+", ".join(SHAPES))
     if name in SECTIONS or name in ACTIONS:
-        fields = SECTIONS[name] if name in SECTIONS else inputs(name, backend=backend)
+        fields = SECTIONS[name] if name in SECTIONS else inputs(name, local=True, backend=backend)
     elif name=="crowd" and rest:
         fields = record({**OBJECT, "do":ACTS, "except":{**OBJECT["except"],"additionalProperties":CHANGE}})
-    elif rest and name in ("volume", "water", "weather") and "row" in (got := ask(text)):
-        return got
     elif rest and name in SCENE["properties"]:                            # a field by its path in a scene, such as views.detail.focus
         fields = SCENE["properties"][name]
     else:
         return ask(text)
     if not rest:
         if name=="person":
-            return {"path":"objects.ID.person", **outline(fields,name),"animatable":list(PERFORMANCE)}
+            return {**library().exact[name],"path":"objects.ID.person", **outline(fields,name),"animatable":list(PERFORMANCE)}
         if name in SECTIONS:
             about = {"about":"One shot in the list of a film, see FILMS.md. For a Python shot use describe s"} if name=="shot" else {}
-            return {"section":name,**about,**outline(fields,name)}
+            return {"section":name,**library().exact.get("s."+name,{}),**about,**outline(fields,name)}
         action = record({"action":choice(name), **fields["properties"]},"action", *fields["required"])
-        return {"description":ACTIONS[name][0],**outline({**fields, **action},name)}
-    return lookup(fields,name,rest) or ask(text)
+        return {**library().exact[name],"description":ACTIONS[name][0],**outline({**fields, **action},name)}
+    if " " in text and not next(within(fields,rest[0]),None):
+        return search(text)
+    result = lookup(fields,name,rest)
+    if not result: return ask(text)
+    return {**library().exact.get(".".join([name,*rest]),{}),**result}
 
 
 def direct_request(argv, *, backend=None):
@@ -883,18 +915,7 @@ class Parser(argparse.ArgumentParser):
         raise Problem("arguments", message)
 
 
-def main(argv, script=False, *, backend=None, launcher="./run.sh"):
-    if not script and argv == ["serve"]:
-        return serve(backend=backend)
-    if not script and argv and argv[0] in ("call","describe"):
-        try:
-            result = direct_request(argv, backend=backend)
-        except Exception as exc:
-            print(json.dumps(failure(exc),separators=(",", ":")))
-            return 1
-        print(json.dumps(result,separators=(",", ":")), flush=True)
-        given()
-        return 0
+def arguments(argv, script=False, backend=None, launcher="./run.sh"):
     parser = Parser(prog=launcher + " " + ("shot" if script else "agent"))
     if script:
         parser.add_argument("file")
@@ -908,7 +929,7 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
             parser.add_argument("--to", nargs=2, type=float)
             parser.add_argument("--area", type=decode)
         else:
-            parser.add_argument("scene", nargs="?", help="Scene or revision. For score use a movie path or take ID. For sound use seconds.")
+            parser.add_argument("scene", nargs="?", help="Scene or revision. Validate also runs trusted .py shots here on the command line. For score use a movie path or take ID. For sound use seconds.")
         parser.add_argument("--ask", help="guide: a question in plain words, or a name such as s.text or camera.focus")
         parser.add_argument("--replace-audio",action="store_true",default=None,help="Replace existing audio instead of mixing it")
         parser.add_argument("--keep-sound", metavar="EARLIER", help="score: put the sound of an earlier movie, exactly as it is, on this new picture")
@@ -942,15 +963,17 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
     parser.add_argument("--codec", choices=list(backend.codecs if backend else CODECS))
     parser.add_argument("--geometry", choices=OPTIONS["geometry"]["enum"], help=OPTIONS["geometry"]["description"])
     if backend:
-        parser.add_argument("--quality", choices=backend.options["quality"]["enum"])
+        # Let the same schema as JSON explain a photo request on Linux.
+        parser.add_argument("--quality", metavar="{"+",".join(backend.options["quality"]["enum"])+"}")
         # A backend lists the film and lighting options it supports.
         for key in ("subframes","shutter","aperture","focus","bloom","detail"):
             if key in backend.options:
                 parser.add_argument("--"+key, type=int if key=="subframes" else float,
                                     help=backend.options[key].get("description"))
         if "lighting" in backend.options:
-            parser.add_argument("--lighting", choices=backend.options["lighting"]["enum"],
+            parser.add_argument("--lighting", metavar="{"+",".join(backend.options["lighting"]["enum"])+"}",
                                 help=backend.options["lighting"].get("description"))
+            parser.add_argument("--paths", help=argparse.SUPPRESS)
         if "gi_samples" in backend.options:
             parser.add_argument("--gi-samples", type=int, help="Diffuse rays per shaded pixel, 1 to 64")
         if "exposure" in backend.options:
@@ -964,6 +987,7 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         parser.add_argument("--lighting", choices=OPTIONS["lighting"]["enum"])
         parser.add_argument("--scale", choices=OPTIONS["scale"]["enum"])
         parser.add_argument("--gi-samples", type=int, help="Diffuse rays per shaded pixel, 1 to 64")
+        parser.add_argument("--paths", type=int, help=OPTIONS["paths"]["description"])
         parser.add_argument("--exposure", type=float, help="Exposure in stops, -6 to 6")
         parser.add_argument("--timings", action="store_true", default=None, help="render: "+ACTIONS["render"][1]["timings"]["description"])
     parser.add_argument("--dry-run", action="store_true", default=None, help="Show the resolved plan without rendering. preview and board also build their moments and count what stands there")
@@ -975,6 +999,22 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
     parser.add_argument("--music", type=float, help="Music level 0 to 2")
     parser.add_argument("--effects", type=float, help="Generated effects level 0 to 2")
     parser.add_argument("--sound-seed", type=int)
+    return parser
+
+
+def main(argv, script=False, *, backend=None, launcher="./run.sh"):
+    if not script and argv == ["serve"]:
+        return serve(backend=backend)
+    if not script and argv and argv[0] in ("call","describe"):
+        try:
+            result = direct_request(argv, backend=backend)
+        except Exception as exc:
+            print(json.dumps(failure(exc),separators=(",", ":")))
+            return 1
+        print(json.dumps(result,separators=(",", ":")), flush=True)
+        given()
+        return 0
+    parser = arguments(argv,script,backend,launcher)
     try:
         args = {k:v for k,v in vars(parser.parse_args(argv)).items() if v is not None}
         action = args.pop("action")
@@ -1011,7 +1051,9 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
             args["seconds"] = float(args.pop("scene"))
         if "scene" in args:
             value = args["scene"]
-            if value == "-":
+            if action == "validate" and value.endswith(".py"):
+                args["file"] = args.pop("scene")
+            elif value == "-":
                 args["scene"] = decode(sys.stdin.buffer.read(LIMIT+1))
             elif value.endswith(".json") and action not in ("bring","export","link","film","watch"):
                 args["scene"], called = decode(Path(value).read_bytes()), Path(value).stem
@@ -1034,5 +1076,5 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         given()
         return 0
     except Exception as exc:
-        print(json.dumps(failure(exc)))
+        print(json.dumps(failure(exc, checking=argv[:1]==["validate"])))
         return 1

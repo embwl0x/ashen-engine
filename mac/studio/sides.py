@@ -275,18 +275,19 @@ def known(name):
     file = HOME/name/"reading.json"; return moved(said(file), INSIDE, HERE) if file.is_file() else None
 
 
-def called(path):
+def called(path, *, existing=False):
     """The name of the figure of a folder: the one it has, or the first that is free. Another folder of the same name keeps its own."""
     from .figures import HOME
     whole = str(path.resolve()); base = slug(path.resolve().name, "figure"); names = [*islice(chain((base, f"{base[:33]}-around"), (f"{base[:30]}-around-{i}" for i in count(2))), 3+sum(1 for _ in HOME.glob("*/reading.json")))]; has = {n: known(n) for n in names}
-    return next((n for n in names if has[n] and "around" in has[n] and has[n].get("from") == whole), None) or next(n for n in names if has[n] is None)
+    found = next((n for n in names if has[n] and "around" in has[n] and has[n].get("from") == whole), None)
+    return found if found or existing else next(n for n in names if has[n] is None)
 
 
 def advance(source, name, change=None, height=None, way="cli", ask=None, tell=lambda *a: None, near=None):
     """Take a folder of pictures, or the figure made of it, one step further."""
     from .figures import HOME
     path = Path(source).expanduser(); fresh = path.is_dir(); here = local(HOME/name); file = here/"reading.json"; say = lambda **q: ask("bring", picture=name, **q); reading = known(name)
-    if not fresh and reading and Path(reading.get("from", "")).is_dir(): path = Path(reading["from"]); fresh = bool(pictures_in(path))      # by its name, with what has come into its folder since
+    if not fresh and reading and reading.get("from") and Path(reading["from"]).is_dir(): path = Path(reading["from"]); fresh = bool(pictures_in(path))      # by its name, with what has come into its folder since
     if link := next((p for p in (here/"around", here/"over") if p.is_symlink()), None): raise Problem("figure", f"{link} is a link, and Ashen writes its own pictures there. Put a real folder in its place")
     if reading: touch.dated(here, reading["around"])
     if fresh:

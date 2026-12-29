@@ -30,7 +30,7 @@ from stat import S_ISDIR
 import sys
 import tempfile
 import threading
-from time import monotonic, perf_counter, process_time
+from time import monotonic, perf_counter, process_time, sleep
 from types import FunctionType, ModuleType
 from weakref import WeakValueDictionary
 
@@ -277,7 +277,7 @@ def reads(function):
 
 
 @contextmanager
-def alone(key, wait):
+def alone(key, wait, ready=None):
     """Nobody else makes this meanwhile. Gives False if somebody does and it was not to wait. The system frees the place of
     one that dies."""
     with shelf: mine = making.setdefault(key, threading.RLock())
@@ -285,19 +285,87 @@ def alone(key, wait):
         yield False
         return
     place = guard is not None and isinstance(key, str) and (1, int(key[:14], 16))
-    free = True
+    free, outer = True, getattr(trail, "locked", False)
+    trail.locked = True
     try:
         if place:
-            try: fcntl.lockf(guard, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB), *place)
+            try:
+                # A whole motion may have posted its pieces for us. Never lend while holding another lock.
+                if ready and filing and not outer:
+                    while True:
+                        try:
+                            fcntl.lockf(guard, fcntl.LOCK_EX | fcntl.LOCK_NB, *place)
+                            break
+                        except BlockingIOError:
+                            if not lend(ready): sleep(.005)
+                else: fcntl.lockf(guard, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB), *place)
             except OSError: free, place = wait, False            # taken, or the system fears two would wait for one another
         yield free
     finally:
+        trail.locked = outer
         if place: fcntl.lockf(guard, fcntl.LOCK_UN, *place)
         mine.release()
 
 
 def once(function, *args):
     return find(name(function, args), function, args)
+
+
+@contextmanager
+def film():
+    """A fresh shelf for one run of frames, including the ones before the crew comes."""
+    old = getattr(trail, "film", None)
+    where = None
+    with shelf, suppress(OSError):
+        open_folder()
+        where = tempfile.mkdtemp(dir=folder)
+    trail.film = where
+    try: yield
+    finally:
+        trail.film = old
+        if where: shutil.rmtree(where, ignore_errors=True)
+
+
+def whole(function, *args, local=None):
+    """As once(), for something the shot itself holds. Pass every input, including the samples of any
+    callbacks. Outside a film the call runs here, with its usual cache if given as local."""
+    where = getattr(trail, "film", None)
+    key = name(function, (where, *args)) if where else None
+    if not isinstance(key, str): return local(function, *args) if local else function(*args)
+    path = f"{where}/{key}"
+
+    def read():
+        if one := kept.get(key):
+            if fits(one.asked):
+                one.wanted()
+                return one.value, one.asked
+            lose(key)
+        with suppress(Exception), open(path, "rb") as f:
+            value, asked = wire.read(f.fileno())
+            if fits(asked): return value, asked
+
+    def make():
+        with alone(key, True, partial(os.path.exists, path)):
+            if found := read(): return found
+            began = perf_counter()
+            result = tracked(function, *args)
+            took = perf_counter()-began
+            if took <= least and not local: return result
+            if took > least:
+                with suppress(Exception):
+                    raws, rest = wire.words(result)
+                    if (len(rest)+sum(a.nbytes for a in raws))*8 < shutil.disk_usage(where).free:
+                        put(path, (raws, rest))
+                        if found := read(): return found
+            # Even when a stretch cannot be filed, this process need only solve it once.
+            one = Kept(result[0], took, result[1])
+            one.seal()
+            keep(key, one)
+            return result
+
+    value, asked = read() or make()
+    if getattr(trail, "asked", None): trail.asked[-1].update(asked)
+    return value
 
 
 def find(key, function, args, wait=True, tell=True):
@@ -545,11 +613,16 @@ def open_folder():
             fcntl.flock(owner, fcntl.LOCK_EX)
             if os.path.exists(new): break                        # nobody took it for a dead one's before it was locked
             os.close(owner)
-        open(f"{new}/guard", "wb").close()
-        os.mkdir(f"{new}/lists")
-        with shelf:
-            join(new, 0.)
-            for one in Agreed.all: one.begin()
+        try:
+            open(f"{new}/guard", "wb").close()
+            os.mkdir(f"{new}/lists")
+            with shelf:
+                join(new, 0., False)
+                for one in Agreed.all: one.begin()
+        except OSError:
+            os.close(owner)
+            shutil.rmtree(new, ignore_errors=True)
+            raise
         atexit.register(clear)
         times, small = [perf_counter()], Kept(None, 1., {})
         for _ in range(3):                                       # the first file is always slow
@@ -571,7 +644,9 @@ def packed():
     with shelf: mine = [*kept.items()]                           # whoever draws goes on making and letting go
     new = {key: one for key, one in mine
            if one.sealed and one.took > least and isinstance(key, str) and not one.call and not one.packed}
-    if new: trunks.append(wire.pack(new, folder=folder))
+    if new:
+        try: trunks.append(wire.pack(new, folder=folder))
+        except OSError: return trunks
     for one in new.values(): one.packed = True
     return trunks
 
@@ -581,10 +656,10 @@ def unpack(trunk):
         if key not in kept and fits(one.asked): keep(key, one)
 
 
-def join(where, seconds):
+def join(where, seconds, active=True):
     """Use the files that lie there, as a helper does all its life."""
     global folder, guard, least, filing
-    folder, guard, least, filing = where, open(f"{where}/guard", "r+b"), seconds, True
+    folder, guard, least, filing = where, open(f"{where}/guard", "r+b"), seconds, active
 
 
 def post(calls, seconds):
@@ -658,7 +733,7 @@ def begin(key, function, args):
     with alone(key, False) as free:
         if not free or here(key, function): return []
         made = [function(*args)]
-        open(f"{folder}/{key}", "xb").close()
+        with suppress(OSError): open(f"{folder}/{key}", "xb").close()
         return made
 
 

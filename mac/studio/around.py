@@ -63,7 +63,7 @@ def side_of(name):
     got = re.findall(r"(\d{1,3})\s*(?:deg|°)", name) or re.findall(r"(?<!\d)(\d{3})(?!\d)", name) or re.findall(r"[-_ ](\d{1,3})$", name)
     if got and int(got[-1]) <= 360:
         a = float(got[-1]); a = -a if left and a <= 180 else a
-        if said is None or abs(turned(a-said)) < 60: return turned(a)
+        if said is None or abs(turned(a-said)) < 60 or re.fullmatch(r"(?:close-)?(?:left|right)-\d{1,3}", name): return turned(a)
     return said
 
 

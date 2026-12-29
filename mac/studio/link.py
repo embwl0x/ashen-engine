@@ -15,6 +15,7 @@ with a new `n`. Only what was added, taken away or given another shape counts of
 "names" says for each side what the things it made are called in Ashen's worlds, so an edit of one can go on under that name.
 "off": true says goodbye. "at" and "eye" say which moment it looks at and from where.
 A side that can only save a whole file just writes world-1.glb, world-2.glb and so on, or .usdz or .usdc, and no now.json. What changed last counts."""
+from contextlib import contextmanager
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -300,14 +301,33 @@ class Link:
         shot = Shot(data); picture = next(iter(glimpses([(shot, dict(size="draft", at=at))]))).convert("RGB"); put(self.own/"look.png", picture); return self.own/"look.png"
 
 
+@contextmanager
+def opened(base, source):
+    """Keep a separate link for each source, even when two files have the same name."""
+    name, k = base, 1
+    while True:
+        with alone(LINKS/name):
+            q = Link(name)
+            if source is None or q.state.get("source") in (None, source):
+                if source is not None: q.state["source"] = source
+                yield q
+                return
+        k += 1
+        name = f"{base}-{k}"
+
+
 def link(what, change=None, wait=None, live=False, way="cli", say=lambda q: print(json.dumps(q), flush=True)):
     """Start a link with a scene, or go on with one: take in what others changed, and send what is new here."""
     from .agent import decode, digest, load, merge, own_pictures, save
     if way != "cli" and isinstance(what, dict): own_pictures(what, None)
-    begun = monotonic(); local(LINKS/"any"); LINKS.mkdir(parents=True, exist_ok=True); told = []; path = Path(what).expanduser() if isinstance(what, str) else None; here = isinstance(what, str) and re.fullmatch(r"[\w-]+", what) and (LINKS/what/OURS/"link.json").is_file(); name = what if here else slug(path.stem, "world") if path is not None else "world"; new = None
-    if not here: new = decode(path.read_bytes()) if path is not None and path.suffix == ".json" and way == "cli" and path.is_file() else load(what)
-    with alone(LINKS/name):
-        q = Link(name); fresh = q.state["scene"] is None; upto = q.state.get("answered", 0)
+    begun = monotonic(); local(LINKS/"any"); LINKS.mkdir(parents=True, exist_ok=True); told = []; path = Path(what).expanduser() if isinstance(what, str) else None; here = isinstance(what, str) and re.fullmatch(r"[\w-]+", what) and (LINKS/what/OURS/"link.json").is_file()
+    base = what if here else slug(path.stem, "world") if path is not None else "world"; source = new = None
+    if not here:
+        file = path is not None and path.suffix == ".json" and way == "cli" and path.is_file()
+        new = decode(path.read_bytes()) if file else load(what)
+        source = str(path.resolve()) if file else what if path is not None else digest(new)
+    with opened(base, source) as q:
+        name = q.name; fresh = q.state["scene"] is None; upto = q.state.get("answered", 0)
         if new is not None: digest(new) != digest(q.state.get("given") or {}) and told.append({"side": OURS, "changed": q.set(patched(q.state["scene"], differs(q.state["given"], new)) if not fresh else new)}); q.state["given"] = new
 
         def step():
@@ -338,5 +358,7 @@ def link(what, change=None, wait=None, live=False, way="cli", say=lambda q: prin
         with alone(LINKS/name): q.again(); q.state["answered"] = upto; q.keep()
     scene = save(q.state["scene"]); file = q.folder/"scene.json"; there = sorted(k for k, v in q.others().items() if not v["off"])
     ask = (lambda **p: {"tool": "ashen_link", "arguments": {"link": name, **p}}) if way == "mcp" else (lambda **p: {"action": "link", "link": name, **p}) if way == "call" else (lambda **p: " ".join([f"./run.sh agent link {name}", *(f"--{k}" if v is True else f"--{k} {shlex.quote(v if isinstance(v, str) else json.dumps(v))}" for k, v in p.items())]))
+    key, item = next(iter(q.state["scene"]["objects"].items()))
+    x, y, z = item.get("position", [0, 0, 0])
     return {"link": name, "folder": str(q.folder), "step": "linked" if there else "1 of 2: connect the other program", "do": "Look at the picture. `changed` has what came from each side since the last time. Send changes with `change`, and `next` waits for theirs." if there else "Connect the other program to `folder`. `sides` says how for each one there is a side for. For any other, write one after `protocol`: it is a folder with files. Then run `next`, which answers when something changed there.",
-            "look": str(look), "changed": told, "scene": scene, "file": str(file), "sides": there or {k: say_.format(side=p) for k, (p, say_) in SIDES.items()}, **({} if there else {"protocol": __doc__.partition("\n\n")[2]}), "change": ask(set={"objects": {"crate": {"position": [0, 0, 0]}}}), "next": ask(wait=60), **({"keep": f"./run.sh agent link {name} --live"} if way == "cli" else {}), "ready": bool(there), **({"left_behind": q.left} if getattr(q, "left", None) else {})}
+            "look": str(look), "changed": told, "scene": scene, "file": str(file), "sides": there or {k: say_.format(side=p) for k, (p, say_) in SIDES.items()}, **({} if there else {"protocol": __doc__.partition("\n\n")[2]}), "change": ask(set={"objects": {key: {"position": [x+1 if x <= 0 else x-1, y, z]}}}), "next": ask(wait=60), **({"keep": f"./run.sh agent link {name} --live"} if way == "cli" else {}), "ready": bool(there), **({"left_behind": q.left} if getattr(q, "left", None) else {})}

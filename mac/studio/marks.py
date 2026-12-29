@@ -282,17 +282,19 @@ def fallen(name, drop):
     base = dict(face=[0,0,1],round=rounds,wide=np.minimum(10*rounds,np.ptp(drop.shape,axis=0).max()))
     ends = [*drop.flights[1:],drop.slide]
     for arc,after in zip(drop.flights,ends):
-        if after.start>=drop.broken: break
+        if after is None or after.start>=drop.broken: break
         fall = arc.velocity[2]-G*(after.start-arc.start)
         spent = fall**2-after.velocity[2]**2+arc.velocity[:2]@arc.velocity[:2]-after.velocity[:2]@after.velocity[:2]
         out.append(blows(n,at=after.start,hit=after.position+points,slide=[*(arc.velocity[:2]+after.velocity[:2])*.0012,0],
                          energy=.5*drop.mass*max(0,spent)*rng.dirichlet(np.full(n,.7)),**base))
-    end = min(drop.settle,drop.broken)
-    if end>drop.slide.start:
-        way = drop.state(end)[0]-drop.slide.position
+    end = min(drop.settle,drop.broken,drop.until)
+    if drop.slide and end>drop.slide.start:
+        position,velocity,_ = drop.state(end)
+        way = position-drop.slide.position
+        spent = drop.slide.velocity@drop.slide.velocity-velocity@velocity
         fine = np.maximum(.00015,.01*rounds)                            # it is a burr that scratches, not the whole foot
         out.append(blows(n,at=drop.slide.start,hit=drop.slide.position+points,slide=way,lasts=end-drop.slide.start,
-                         energy=.5*drop.mass*(drop.slide.velocity@drop.slide.velocity)*rng.dirichlet(np.full(n,.7)),face=[0,0,1],round=fine,wide=20*fine))
+                         energy=.5*drop.mass*max(0,spent)*rng.dirichlet(np.full(n,.7)),face=[0,0,1],round=fine,wide=20*fine))
     return out
 
 
@@ -417,16 +419,20 @@ def stated(shot, owner, path, spec):
     return [Batch(owner,getattr(o,"part",None),o.transform,np.asarray(o.position,float),stuff(o.material),[loose(row["stuff"])],rows)]
 
 
-def behind(shot, start, end):
+def behind(shot, start, end, check=False):
     """What gets to the place of a blow out of the thing it hits or from its far side, as a swing that turns the wrong way:
     the second, who, on what, which way is out of the surface, and whether it turned."""
     told = shot.told() if hasattr(shot,"drops") else shot.contacts().told()
     out, last = [], {}
-    for owner,path,spec in sorted((b for b in told.blows if start<=b[2]["at"]<end),key=lambda b: b[2]["at"])[:48]:
+    blows = sorted((b for b in told.blows if start<=b[2]["at"]<end or check and b[2]["at"]==end),key=lambda b:b[2]["at"])
+    for i,(owner,path,spec) in enumerate(blows if check else blows[:48]):
         at = spec["at"]
         before, last[owner] = last.get(owner,-1), at
-        if at-before<.1: continue                                                  # what goes right through comes out on the far side
+        # Limit the search for a backwards swing, never the check that each blow reaches.
+        skip = i>=48 or at-before<.1 or at==end
+        if skip and not check: continue
         [one] = stated(shot,owner,path,spec)
+        if skip: continue
         hit, face = one.blows["hit"][0], one.blows["face"][0]
         there, near = then(shot,at), max(.03,1.5*float(one.blows["wide"][0]))
         met = []
@@ -463,7 +469,7 @@ def dropped(shot, name, drop, support, rows):
         from .scene import pose
         from .ways import frames
         some = []
-        for R,T in zip(*frames(shot.data,name,pose(shot.data,min(drop.slide.start,shot.data["duration"])))):
+        for R,T in zip(*frames(shot.data,name,pose(shot.data,min(drop.slide.start if drop.slide else rows["at"][0],shot.data["duration"])))):
             one = rows.copy()
             one["hit"], one["slide"] = rows["hit"] @ R.T+T, rows["slide"] @ R.T
             some.append(one)

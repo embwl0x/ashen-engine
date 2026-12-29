@@ -77,7 +77,7 @@ class Look:
     tint: tuple = (1., 1., 1.)                           # what is left of the light after a tenth of a metre
     mirror: float = 1.                                   # how much it shines, where a program knows that
     cutoff: float = .5                                   # what is less solid than this is a hole
-    ways: tuple = ((10497, 10497, 0, 0),)*4              # how base, finish, normal and shine go on past their edges, across and up, and are made smaller and larger, in the numbers of glTF
+    ways: tuple = ((10497, 10497, 0, 0),)*4              # samplers for base, finish, normal, shine and optionally separate occlusion
     of: str = None                                       # which material of a scene this is, unless it was made for one thing
 
 
@@ -110,6 +110,7 @@ class Stage:
         self.nodes, self.meshes, self.skins, self.looks, self.clips, self.sounds, self.taken = [], [], [], [], [], [], {}
         self.sky = None                                      # linear light all round as rows from the top, the front in the middle, without the sun
         self.cuts = []                                       # (second, node of the camera that takes over)
+        self.cuts_given = False                              # an empty timeline can also be a deliberate edit
         self.exposure = 0.                                   # how many stops the eye opens for it
 
     def add(self, name, up=-1, **q):
@@ -146,28 +147,38 @@ class Stage:
         for i in out: out += below.get(i, ())
         return out
 
-    def only(self, nodes, name=None):
-        """Some nodes with all that hangs from them as a stage of their own, where each stands in the middle and upright. Bones that lie elsewhere come along."""
-        out, spot = Stage(), {}; out.sky = self.sky; keep = []
-        for top in nodes: keep += [i for i in self.under(top) if i not in keep]
-        for i in list(keep):
-            for j in self.skins[self.nodes[i].skin][0] if self.nodes[i].skin is not None else ():
-                while j >= 0 and j not in keep: keep.append(j); j = self.nodes[j].up
+    def only(self, nodes, name=None, frame=None):
+        """One thing in its own frame, or several in a common frame. Keep the transforms of their parents, without their meshes."""
+        out, spot = Stage(), {}; out.sky = self.sky
+        keep = {i for top in nodes for i in self.under(top)}
+        single = frame is None and len(nodes) == 1
+        parents = set()
+        def include(j):
+            while j >= 0 and j != frame and j not in keep and j not in parents:
+                parents.add(j); j = self.nodes[j].up
+        if not single:
+            for i in nodes: include(self.nodes[i].up)
+        for i in keep:
+            if (skin := self.nodes[i].skin) is not None:
+                for j in self.skins[skin][0]: include(j)
         meshes, looks, skins, sounds = {}, {}, {}, {}
         def look(k):
             if k not in looks: looks[k] = len(out.looks); out.looks.append(self.looks[k])
             return looks[k]
-        for i in sorted(keep, key=lambda i: self.deep(i)):
-            n = self.nodes[i]; middle = i in nodes and n.up not in spot; spot[i] = len(out.nodes)
+        for i in sorted(keep | parents, key=lambda i: (self.deep(i), i)):
+            n = self.nodes[i]; middle = single and i in nodes and n.up not in spot; spot[i] = len(out.nodes)
+            if i in parents:
+                out.add(n.name, spot.get(n.up, -1), move=n.move, turn=n.turn, size=n.size)
+                continue
             if n.mesh is not None and n.mesh not in meshes: title, pieces, shapes = self.meshes[n.mesh]; meshes[n.mesh] = out.put(title, [replace(q, look=look(q.look)) for q in pieces], shapes)
             if n.sound is not None and n.sound not in sounds: sounds[n.sound] = len(out.sounds); out.sounds.append(self.sounds[n.sound])
-            out.add(name if name and middle and len(nodes) == 1 else n.name, spot.get(n.up, -1), **({} if middle and len(nodes) == 1 else dict(move=n.move, turn=n.turn, size=n.size)), mesh=None if n.mesh is None else meshes[n.mesh], shapes=n.shapes, eye=n.eye, lamp=n.lamp, copies=n.copies, sound=None if n.sound is None else sounds[n.sound], more=n.more)
-        for i in spot:
+            out.add(name if name and middle else n.name, spot.get(n.up, -1), **({} if middle else dict(move=n.move, turn=n.turn, size=n.size)), mesh=None if n.mesh is None else meshes[n.mesh], shapes=n.shapes, eye=n.eye, lamp=n.lamp, copies=n.copies, sound=None if n.sound is None else sounds[n.sound], more=n.more)
+        for i in keep:
             if (k := self.nodes[i].skin) is not None:
                 if k not in skins: skins[k] = len(out.skins); out.skins.append(([spot[j] for j in self.skins[k][0]], self.skins[k][1]))
                 out.nodes[spot[i]].skin = skins[k]
         for c in self.clips:
-            rows = [(spot[n], w, t, v) for n, w, t, v in c.tracks if w not in OF_LOOKS and n in spot and not (len(nodes) == 1 and n == nodes[0] and w in ("move", "turn", "size"))]+[(looks[n], w, t, v) for n, w, t, v in c.tracks if w in OF_LOOKS and n in looks]
+            rows = [(spot[n], w, t, v) for n, w, t, v in c.tracks if w not in OF_LOOKS and n in spot and (n in keep or w in ("move", "turn", "size")) and not (single and n == nodes[0] and w in ("move", "turn", "size"))]+[(looks[n], w, t, v) for n, w, t, v in c.tracks if w in OF_LOOKS and n in looks]
             if rows: out.clips.append(Clip(c.name, c.seconds, rows, c.loop, c.speed))
         return out
 
@@ -277,7 +288,7 @@ def write(stage, path, author="Ashen Engine", light=WATT):
         if q.base is not None: base["baseColorTexture"] = out.picture(q.base, q.ways[0])
         if q.finish is not None: base["metallicRoughnessTexture"] = out.picture(q.finish, q.ways[1])
         if q.normal is not None: m["normalTexture"] = out.picture(q.normal, q.ways[2], True)
-        if q.shade is not None: m["occlusionTexture"] = out.picture(q.shade, q.ways[1])
+        if q.shade is not None: m["occlusionTexture"] = out.picture(q.shade, q.ways[4 if len(q.ways) > 4 else 1])
         top = max(q.glow)
         if top > 0:
             m["emissiveFactor"] = plain(np.array(q.glow)/max(top, 1))
@@ -350,7 +361,7 @@ def write(stage, path, author="Ashen Engine", light=WATT):
                                       "emitters": [{"name": q.name, "type": "positional" if any(n.sound == k for n in stage.nodes) else "global", "sources": [k]} for k, q in enumerate(stage.sounds)]}
         if away := [k for k in range(len(stage.sounds)) if not any(n.sound == k for n in stage.nodes)]: doc["scenes"][0]["extensions"] = {"KHR_audio_emitter": {"emitters": away}}
         used.add("KHR_audio_emitter")
-    told = {**({"cuts": [{"at": float(t), "camera": stage.nodes[k].name} for t, k in stage.cuts]} if stage.cuts else {}), **({"exposure": float(stage.exposure)} if stage.exposure else {})}
+    told = {**({"cuts": [{"at": float(t), "camera": stage.nodes[k].name} for t, k in stage.cuts]} if stage.cuts or stage.cuts_given else {}), **({"exposure": float(stage.exposure)} if stage.exposure else {})}
     if told: doc["scenes"][0]["extras"] = told
     if whole: doc["extensions"] = whole
     if used: doc["extensionsUsed"] = sorted(used)

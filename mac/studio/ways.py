@@ -16,6 +16,7 @@ import re
 import numpy as np
 
 from .sculpt import rotate
+from .joins import Frame, WORLD, place
 
 MOST, THINGS = 4000, 128
 POINTS = ("eye", "target", "position", "to", "aim", "area_position")
@@ -205,10 +206,10 @@ def lay(data, apart=()):
             for field, said in own.items():
                 track("objects", key, field, said)
             return
-        if extra := item.keys()-{"objects", "build", "break", "cover", *PLACED}:
+        if extra := item.keys()-{"objects", "build", "break", "cover", "pivot", "on", *PLACED}:
             raise problem(f"{where}.{min(extra)}", "A group has objects, copies, except, position, rotation and scale. Put this on its parts")
         validate(item["objects"], mapping(thing, THINGS, ID, 1), where+".objects")
-        out["groups"][key] = {k: item[k] for k in (*PLACED,"break","build","cover") if k in item}
+        out["groups"][key] = {k: item[k] for k in (*PLACED,"break","build","cover","pivot","on") if k in item}
         out["layout"][key] = chain
         parts = {}
         for field, said in own.items():
@@ -259,17 +260,10 @@ def alone(flat, key, item):
 
 def frames(data, key, posed):
     """The turn and the shift of every copy of a thing, in the pose of one moment."""
-    R, T = np.eye(3)[None], np.zeros((1, 3))
+    frame = WORLD
     for link in data.get("layout", {}).get(key, ()):
-        if isinstance(link, tuple):
-            r, t = link
-            T = ((R[:, None] @ t[None, :, :, None])[..., 0]+T[:, None]).reshape(-1, 3)
-            R = (R[:, None] @ r[None]).reshape(-1, 3, 3)
-        else:
-            group = posed["groups"][link]
-            T = R @ np.asarray(group.get("position", (0, 0, 0)), float)+T
-            R = R @ (rotate(*group.get("rotation", ())).astype(float)*np.asarray(group.get("scale", 1.)))
-    return R, T
+        frame = frame.then(Frame(*link) if isinstance(link,tuple) else Frame(*place(posed["groups"][link])))
+    return frame.R,frame.T
 
 
 def put(one, R, T):
@@ -278,9 +272,14 @@ def put(one, R, T):
         from .swarm import Swarm
         return Swarm.of(one, R, T)
     move = lambda p: np.asarray(p) @ R[0].T+T[0]
+    if "known" in vars(one):
+        one.transform, one.position = R[0] @ one.transform, move(one.position)
+        return one
     if hasattr(one, "joints"):
         one.joints = {k: move(v) for k, v in one.joints.items()}
     one.transform, one.position = R[0] @ one.transform, move(one.position)
+    if hasattr(one,"joint_axes"):
+        one.joint_axes = {k:R[0]@v for k,v in one.joint_axes.items()}
     if hasattr(one, "frames"):
         one.frames = {k: (f := R[0] @ v)/np.linalg.norm(f, axis=0) for k, v in one.frames.items()}
     if hasattr(one, "whole"):
@@ -438,6 +437,15 @@ def carrier(shot, name):
     """What tells where the scene has a thing, or the first of its copies, at any time: its turn and size as a matrix, and its place."""
     data = shot.data; groups = [k for k in data.get("layout", {}).get(name, ()) if isinstance(k, str)]
 
+    if shot.joined:
+        tracks = shot.near(name)
+        def at(t):
+            frame = shot.sample(min(max(t,0.),data["duration"]),tracks).origin(name)
+            return frame.R[0],frame.T[0]
+        at.moves = bool(any(k.startswith(("objects.","groups.","lamps.")) for k in tracks) or name in shot.drops or "on" in data["objects"][name] or
+                        any("on" in data["groups"][k] for k in groups))
+        return at
+
     def at(t):
         t = min(max(t, 0.), data["duration"]); item = standing(data, "objects", name, t); R, T = frames(data, name, {"groups": {k: standing(data, "groups", k, t) for k in groups}})
         if name in shot.drops: item["position"] = shot.drops[name].state(t)[0]
@@ -445,7 +453,7 @@ def carrier(shot, name):
     at.moves = name in shot.drops or any(f"{kind}.{key}.{field}" in data.get("tracks", {}) for kind, key in (("objects", name), *(("groups", k) for k in groups)) for field in PLACED); return at
 
 
-def whereabouts(shot, name, t):
+def whereabouts(shot, name, t, graph=None):
     """Where a thing of the scene is at a moment, for a camera or another thing that goes with it."""
     data, asking = shot.data, shot.asking
     if name in asking:
@@ -458,6 +466,14 @@ def whereabouts(shot, name, t):
         item = posed(kind, name)
         if name in shot.drops:
             item["position"] = shot.drops[name].state(t)[0]
+        if getattr(shot,"joined",False):
+            frame = (graph or shot.sample(t,shot.near(name))).single(name,"")
+            if item.get("shape")=="crowd":
+                crowd = shot.crowds[name]
+                start,_,_ = crowd.places(t,frame.R,frame.T,lambda k:shot.where(k,t))
+                return start[:,crowd.present].mean(1)
+            if kind=="groups" or item["shape"]=="person": return frame.T
+            return frame.point(went(shot,name,item,t,rotate(*item.get("rotation",())),posed))
         at = np.asarray(item.get("position", (0, 0, 0)), float)
         R, T = frames(data, name, {"groups": {k: posed("groups", k) for k in data.get("layout", {}).get(name, ()) if isinstance(k, str)}})
         if kind == "objects":

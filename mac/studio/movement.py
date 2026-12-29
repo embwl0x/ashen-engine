@@ -71,7 +71,21 @@ def balance(joints, mass, load, displacement, contacts, scale, unit):
                 response_m=round(float(np.linalg.norm(displacement)*unit),5))
 
 
-def flow(t, wind, frame, route, pose, speed, hips):
+def ride(t, wind, carry, facing, acting=False):
+    """Relative air and the turn over the same interval as a walk, in the rider's axes."""
+    R,p = carry(t)
+    dt = min(.22,t)
+    before,q = carry(t-dt) if dt else (R,p)
+    velocity = (p-q)/dt if dt else np.zeros(3)
+    air = np.linalg.solve(R,np.r_[wind,0.]-velocity)
+    turn = np.linalg.solve(before,R)[:,0]
+    lag = np.clip(np.arctan2(turn[1],turn[0]),-.85,.85)
+    # A deed is dressed in its parent's axes. A walking rig adds the lag after its own turn.
+    if acting: air[0] += 6*lag
+    return (facing@air)[:2],lag
+
+
+def flow(t, wind, frame, route, pose, speed, hips, turn=0.):
     # Lag is analytic, so nonsequential camera samples give the same result.
     air = frame[:2,:2].T@wind
     lag = 0.
@@ -79,4 +93,4 @@ def flow(t, wind, frame, route, pose, speed, hips):
         past = route.pose(max(0,t-.22),hips)
         lag = np.clip(np.radians(pose.heading-past.heading),-.85,.85)
         speed = np.linalg.norm(pose.origin-past.origin)/220
-    return np.clip(air+[0,speed],-12,12),lag
+    return np.clip(air+[0,speed],-12,12),lag+turn

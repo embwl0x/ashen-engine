@@ -4,7 +4,7 @@ import ctypes as ct
 
 import numpy as np
 
-from studio.flatten import LIMIT, filled
+from studio.flatten import LIMIT, filled, inked
 
 
 def _cofactors(linear):
@@ -210,7 +210,7 @@ class Spread:
             turn = np.zeros((1, 3, 4))
             turn[0, :, :3] = np.linalg.inv(item.transform).T
         place, turn = np.ascontiguousarray(place, "f4"), np.ascontiguousarray(turn, "f4")
-        rows, surface, corners = np.ascontiguousarray(row, "f4"), np.ascontiguousarray(mesh.surface, "f4"), np.ascontiguousarray(mesh.corners, "u4")
+        rows, surface, corners = np.ascontiguousarray(row, "f4"), np.ascontiguousarray(inked(mesh), "f4"), np.ascontiguousarray(mesh.corners, "u4")
         points, normals = np.ascontiguousarray(mesh.positions, "f4"), np.ascontiguousarray(mesh.normals, "f4")
         rest = np.ascontiguousarray(getattr(mesh, "still", points), "f4")
         size = len(corners) if first is None else len(first)

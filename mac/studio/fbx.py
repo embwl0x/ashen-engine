@@ -848,8 +848,11 @@ def read(data, path):
             name = c.name.split(".")[-1]
             names.append(name if name not in names else c.name)
             amounts.append(c.real("DeformPercent"))
-    dim = {i for i, m in enumerate(models) if "Show" in m.own and not m.own["Show"][0]
-           or "Visibility" in m.own and isinstance(m.own["Visibility"][0], (int, float)) and m.own["Visibility"][0] <= 0}
+    moves = clips(file, models, channels, second, path.stem)
+    first = 9*len(models)+len(channels)
+    animated = {k-first for c in moves for k in c["channel"] if k >= first}
+    visible = np.array([m.real("Visibility", 1.) for m in models])
+    dim = {i for i, m in enumerate(models) if "Show" in m.own and not m.own["Show"][0] or visible[i] <= 0 and i not in animated}
     levels, skipped, holders, notes = {}, {}, {}, []
     for i, m in enumerate(models):
         if any(a.sort == "LodGroup" for a, _ in file.under(m, "NodeAttribute")):
@@ -865,9 +868,9 @@ def read(data, path):
     drawn = [Drawn(file.things[k].name, where, lambda geo=file.things[k]: form(file, geo, at, channels), wears) for k, where in holders.items()]
     return Found(file.version, file.form, file.maker, axes(file), [m.name for m in models], T,
                  still(three("GeometricTranslation"), three("GeometricRotation"), three("GeometricScaling", (1, 1, 1))),
-                 np.concatenate((np.concatenate((T["T"], T["R"], T["S"]), 1).reshape(-1), np.array(amounts, float), np.ones(len(models)))),
+                 np.concatenate((np.concatenate((T["T"], T["R"], T["S"]), 1).reshape(-1), np.array(amounts, float), visible)),
                  drawn, {m.id: m.name for m in file.of("Material")}, lambda key, shelf: look(file, file.things.get(key), shelf),
-                 shapes=names, clips=clips(file, models, channels, second, path.stem), dim=dim, levels=levels, skipped=skipped, notes=notes,
+                 shapes=names, clips=moves, dim=dim, levels=levels, skipped=skipped, notes=notes,
                  cameras=[m.name for m in models if m.sort == "Camera"], lights=[m.name for m in models if m.sort == "Light"], closed=False)
 
 

@@ -104,19 +104,39 @@ def _mean_finish(d):
 
 def _plant(surface):
     """Leaves carry blade coordinates, stems and painted branches carry recipe numbers."""
-    from .matter import recipes
     out = np.array(surface, "f4")
     kind = out[:, 5]
     stem = kind >= 32
     painted = (kind == .5) & (out[:, 4] >= 32)
     code = np.where(stem, kind, np.where(painted, out[:, 4], 0))
     out[:, 3:] = .57, 0, 0
-    for number in np.unique(code[stem | painted]):
+    return _dyed(out, code, stem | painted)
+
+
+def _dyed(out, code, some):
+    """Give the places a recipe number covers the mean colour and finish of that recipe."""
+    from .matter import recipes
+    for number in np.unique(code[some]):
         tint, rough, metal = _mean_finish(recipes[round(number)-32][0])
         use = code == number
         out[use, :3] *= tint
         out[use, 3:5] = rough, metal
     return out
+
+
+def inked(mesh):
+    """Colours and finish of a mesh. What parts and strokes of a sculpture are made of is there in its mean colour."""
+    if not getattr(getattr(mesh, "rest", mesh), "mixed", False):
+        return mesh.surface
+    return inks(mesh.surface)
+
+
+def inks(surface):
+    """The same for the rows of its points alone."""
+    out = np.array(surface, "f4")
+    code = out[:, 5].copy()
+    out[code >= 32, 5] = 0
+    return _dyed(out, code, code >= 32)
 
 
 def plain_finish(mat):
@@ -166,6 +186,7 @@ def holds(item):
     mat = item.material
     if getattr(item.mesh, "wave_surface", False):
         return 3.                                      # water that has waves
+    if getattr(item, "_nature_tag", None) == "water": return 4.   # still water or a stream
     drinks, made = getattr(mat, "drinks", None), getattr(mat, "made", None)
     if drinks is None and isinstance(made, dict): drinks = made.get("drinks")
     if drinks is not None:
@@ -175,14 +196,47 @@ def holds(item):
     return 2. if ground else 0.                        # bare floors, land and terrain are hard
 
 
+def same_particles(first, other):
+    """Sparks and motes share one mesh. Hold all the vertices of a particle together when it starts over."""
+    a, b = getattr(first.mesh, "born", None), getattr(other.mesh, "born", None)
+    if a is None or b is None or a.shape != b.shape: return other
+    changed = a != b
+    if not changed.any(): return other
+    part = copy(other)
+    part.mesh = copy(other.mesh)
+    part.mesh.born = a
+    for field in ("positions", "normals"):
+        values = getattr(other.mesh, field).copy()
+        values.reshape(len(a), -1, 3)[changed] = getattr(first.mesh, field).reshape(len(a), -1, 3)[changed]
+        setattr(part.mesh, field, values)
+    return part
+
+
+def motion_ids(item):
+    """Match a copy and its birth exactly, even when the order or the size of the swarm changes."""
+    ids = getattr(item, "ids", None)
+    born = getattr(item, "born", None)
+    if born is None: return ids
+    keys = np.empty(len(ids), [("copy", ids.dtype), ("born", float)])
+    keys["copy"], keys["born"] = ids, born
+    return keys
+
+
+def packed_optics(mat, casts):
+    """Keep the three bytes for transmission, brush and whole millimetres. Below one millimetre
+    the top byte is free, so even -65536 and its fraction fit exactly in a float at 1/128 mm."""
+    mm = getattr(mat, "thickness", 0)*1000
+    wall = max(1, round(mm*128))/128 if 0 < mm < 1 else round(mm)
+    packed = (round(getattr(mat, "transmission", 0)*255) + 256*round(getattr(mat, "brush", 0)*255)
+              + (wall if wall < 1 else 65536*wall))
+    return packed if casts else -packed-1
+
+
 def _finish(chunk, item, optics):
     mat = item.material
     chunk[:, 6:15] = material_row(mat, plain=not optics)
     if optics:
-        # How much light passes, brushing and wall thickness, packed as in a Metal record.
-        packed = (round(getattr(mat, "transmission", 0)*255) + 256*round(getattr(mat, "brush", 0)*255)
-                  + 65536*round(getattr(mat, "thickness", 0)*1000))
-        chunk[:, 15] = packed if item.casts_shadow else -packed-1
+        chunk[:, 15] = packed_optics(mat, item.casts_shadow)
         if not getattr(mat, "emission", 0):           # what does not glow says here what rain finds
             chunk[:, 13] = -holds(item)
         if getattr(item.mesh, "alive", 0):            # a layer of a place keeps the light of its picture
@@ -359,7 +413,7 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
         code = getattr(item.material, "matter", 0) if matter else 0
         rest = getattr(mesh,"still",getattr(mesh,"flat",mesh.positions))      # what is painted on a sculpture moves along with it
         if hasattr(mesh, "surface") and not code:
-            surface = np.asarray(mesh.surface, "f4")
+            surface = np.asarray(inked(mesh), "f4")
             if optics:
                 selected = surface[pick]
             elif hasattr(mesh, "rule"):

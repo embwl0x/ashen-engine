@@ -17,6 +17,29 @@ def eye_surface(kind):
     return (np.round(kind) == EYE) | (np.abs(kind-DETAIL_EYE) < .45)
 
 
+def eye_frame(surface, corners, normals):
+    """Each ball names its pole and two sides of its iris. Metal reads them after the eye has turned."""
+    from .bones import lumps
+    ball = lumps(corners, len(surface))
+    count = ball.max()+1
+    uv = surface[:, 3:5]
+    def nearest(cost):
+        best = np.full(count, np.inf)
+        np.minimum.at(best, ball, cost)
+        i = np.flatnonzero(cost == best[ball])
+        at = np.full(count, len(ball), int)
+        np.minimum.at(at, ball[i], i)
+        return at[ball]
+    pole = nearest((uv*uv).sum(1))
+    # The back of a portrait eye has the same coordinates as its front.
+    back = (normals*normals[pole]).sum(1) < 0
+    def side(x): return nearest(np.where(back, np.inf, (uv[:, 0]-x)**2+uv[:, 1]**2))
+    refs = np.column_stack((pole, side(-1), side(1)))
+    ink = np.concatenate((surface.ravel(), refs.ravel()), dtype="f4").reshape(-1, 9)
+    ink.flags.writeable = False
+    return ink
+
+
 @lru_cache(maxsize=128)
 def pigment(hexcode):
     return Material(hexcode).linear_rgb().astype("f4")

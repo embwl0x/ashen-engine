@@ -16,7 +16,7 @@ from .hand import both, laid_out, written
 from .once import stamp
 from .quality import OPTIONS
 from .reel import Home
-from .render import Drawing, optics
+from .render import Drawing, optics, plain
 from .scene import Shot
 from .surfaces import Refinement
 from .update import changed, use
@@ -41,13 +41,12 @@ class Part(Camera):
 
 
 class Closer(Drawing):
-    box, shape, quick = (0, 0, 1, 1), 1., False
+    box, shape = (0, 0, 1, 1), 1.
 
     def survey(self, t, lo, hi):
-        """Somebody who looks around has no way to learn. A town is cut anew once he stands still far from where it was cut for."""
+        """An interactive view has no recorded camera path."""
         if not self.shot.data.get("look"): return super().survey(t, lo, hi)
         self.next_pose = None
-        if lenses := self.shot.sites.get("lenses"): self.shot.sites["lenses"] = {**{k: v for k, v in lenses.items() if k != "still"}, **({"still": True} if self.quick else {})}
 
     def pose_at(self, time):
         if not self.shot.data.get("look"): return super().pose_at(time)
@@ -127,8 +126,11 @@ def source(take, movie, at, *, point=None, receipt=None, local=True, scene=None,
     if not scene and (take/"film.json").is_file():
         from .film import Film, plan_key, read, recorded
         doc = data((take/"film.json").read_text())
-        scenes = [s["scene"] for s in doc["shots"]]
-        code = {str(Path(c.file).resolve()): c for c in ours(*(take/Path(s).expanduser() for s in scenes if isinstance(s, str) and s.lower().endswith(".py")))}
+        scenes = (s["scene"] for s in doc["shots"])
+        files = [take/Path(s).expanduser() for s in scenes if isinstance(s, str) and s.lower().endswith(".py")]
+        if files and not local:
+            raise NotHere("Ask about Python shots on the command line")
+        code = {str(Path(c.file).resolve()): c for c in ours(*files)}
         drawing = read(take/"pieces"/"now.json") if movie is None else {}
         final, done = (drawing["final"], drawing) if drawing else recorded(take, Path(movie))
         with live.looking(): film = Film(take, final=final, local=local, doc=doc)
@@ -186,7 +188,7 @@ class Ready:
         beside = ask.get("scene"), ask.get("receipt")
         receipt = json.loads(Path(beside[1]).read_text()) if all(beside) else None
         name, what, at, until, look, fps, shape = source(ask["take"], ask.get("media"), ask["at"], scene=beside[0], receipt=receipt, shape=ask.get("shape"))
-        key = ask["take"], ask.get("media"), *beside, name, told(what)
+        key = ask["take"], ask.get("media"), *beside, name, look, told(what)
         word = sha256(json.dumps([str(Path(beside[0] or ask["take"]).resolve()), name, key[-1]]).encode()).hexdigest()[:20]
         if key != self.key or any(stamp(m.__file__) != self.home.files.get(os.path.abspath(m.__file__)) for m in self.home.modules.values()): self.close()
         self.word, self.found = word, (key, name, what, at, until, look, fps, shape)
@@ -248,10 +250,11 @@ class Ready:
             shot = self.shot
             look = {k: v for k, v in self.look.items() if k in OPTIONS and k not in ("codec", "scale")}
             if quick:
+                plain(look)
                 look.update(subframes=1, shutter=0)
-            elif look.get("quality", "film") == "film":
+                look.pop("aperture", None); look.pop("focus", None)      # one look has everything sharp
+            elif look.get("quality", "film") == "film" and look.get("lighting") != "paths":
                 look["subframes"] = max(16, look.get("subframes", 0), 48 if getattr(shot, "places", None) else 32 if getattr(shot, "soft", False) else 0)
-            if quick: look.pop("aperture", None); look.pop("focus", None)      # one look has everything sharp
             plan, settings = optics(shot, look, "closer", "full", *size, 1, self.fps)
             plan["internal"] = [round(self.high*size[0]/size[1]), self.high]
             draw = Closer(shot, plan, settings, size, action="closer", reusable=False)
@@ -269,7 +272,9 @@ class Ready:
         draw = self.drawing(size, bool(ask.get("quick")))
         fine = 2**min(3, max(0, round(-np.log2(max(1e-3, ask["box"][3])))))      # round things get more sides the closer they are
         if draw.refine and draw.refine.height != self.high*fine: draw.refine = Refinement(shot.data, self.high*fine)
-        draw.box, draw.shape, draw.quick = tuple(ask["box"]), self.shape, bool(ask.get("quick"))
+        if draw.box!=tuple(ask["box"]): draw.next_pose = None
+        draw.box, draw.shape = tuple(ask["box"]), self.shape
+        shot.picture_height = size[1]/draw.box[3]
         return draw.start(at)()[0]
 
 

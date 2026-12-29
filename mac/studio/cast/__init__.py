@@ -8,15 +8,15 @@ import numpy as np
 from scipy.sparse import csr_matrix
 from scipy.spatial.transform import Rotation
 
-from .. import clay, body, head as faces, face as features, hair, haircut, hairwords, human, sculpt, tress
+from .. import clay, body, head as faces, face as features, hair, haircut, hairwords, human, sculpt, steps, tress
 from ..crew import once
 from ..once import lasting
 from ..sculpt import Figure, rotate, norm
 from .people import PEOPLE, PATTERN, row, person, garment
-from ..hair import natural
+from ..hair import hanging, natural
 from ..hairwords import styled
 from ..matter import recipe
-from .cut import cloth, neckline, seen, tailor
+from .cut import cloth, neckline, seen, tailor, threads
 from . import drape
 
 
@@ -164,8 +164,8 @@ def dressed(value,index,base,dyes,rng,seed):
     return w,w["height"]/1.69
 
 
-def performance(b,w,move,u):
-    """Direct the measured joints. The body sets contact, balance and finger bends."""
+def performance(b,w,move,u,pace=None):
+    """Direct the measured joints. The body sets contact, balance and finger bends. `pace` has the seconds and metres of two steps."""
     a = 2*np.pi*u
     s,c = np.sin(a),np.cos(a)
     walk = move in ("walk","run")
@@ -194,6 +194,7 @@ def performance(b,w,move,u):
             elif g.get("reading"): aim[side] = [(d*.18,-.55,-1),(-d*.54,-1,1.15),(-d*.27,-.46,.85),(-d,0,0)]
             else: aim[side] = [(d*.32,0,-1),(d*.07,-.08,-1),(0,0,-1),(0,-1,0)]
     track,goal = w.get("pose",{}),dict(run=1,lean=9) if move=="run" else {}
+    if walk and pace: goal.update(period=pace[0],_stride=pace[1])
     if isinstance(track,list):
         from ..bones import between_poses
         first,last,h = between_poses(track,u*track[-1]["at"])
@@ -250,7 +251,7 @@ def performance(b,w,move,u):
     return f
 
 
-CODE = hashlib.sha1(b"".join(f.read_bytes() for f in (*sorted(Path(__file__).parent.glob("*.py")),*(Path(m.__file__) for m in (body,faces,features,hair,haircut,hairwords,tress,human,clay,sculpt))))
+CODE = hashlib.sha1(b"".join(f.read_bytes() for f in (*sorted(Path(__file__).parent.glob("*.py")),*(Path(m.__file__) for m in (body,steps,faces,features,hair,haircut,hairwords,tress,human,clay,sculpt))))
                     +drape.KEY.encode()).hexdigest()
 
 
@@ -279,7 +280,7 @@ def gait(key):
     if period<=0: raise ValueError("End the pose or move after zero, for instance at 2 seconds")
     stride = 2*w.get("step",0)
     if not stride and (actions or move in ("walk","run")):
-        stride = kept(("stride",key[0]),"m",lambda:[tread(w)])[0][0]
+        stride = kept(("stride",key[0]),"m",lambda:[tread(w)])[0][0]*(1.57 if move=="run" else 1)
     return float(beat),float(period),stride
 
 
@@ -308,7 +309,7 @@ class Loop:
         if w.get("moves"): self.route = route(w["moves"],pace)
 
     def key(self,j,head,seed=None,first=0):
-        """What level() needs. Far away people who dress alike ask for the same, and there one head does for all distances."""
+        """What level() needs. Far away people who dress alike ask for the same."""
         far = j>=1 and head>=2 and not self.alone
         if far and j>=2: head = 2
         return (*(self.far if far else self.own),int(j),int(head),None if far or seed is None else int(seed),far,first)
@@ -323,9 +324,9 @@ def level(key):
     w = json.loads(key[0])
     made = [cloth(q|part).get("surface") for q in w["wear"] for part in ({},*q.get("panels",()))]+[w["skin"].get("made")]
     def pack():
-        # What lies further away is the same, only thinner. So both are made together.
         j = key[3]
-        p,n,s,t = once(posed,*key[:3],min(j,2),*key[4:])[max(0,j-2)]
+        if j>=2: p,n,s,t = once(posed,*key[:3],2,*key[4:],True)[j-2]
+        else: p,n,s,t = posed(*key)
         size = np.abs(p).max()/32767
         return np.rint(p/size).astype("i2"),size,np.rint(n*127).astype("i1"),s,t.astype("u2" if len(s)<2**16 else "u4")
     p,size,n,s,t = kept((key,[recipe(q) for q in made if q]),"pznst",pack)
@@ -333,9 +334,12 @@ def level(key):
     return [Figure(a*np.float32(size),b/np.float32(127),s,t) for a,b in zip(p,n)]
 
 
+PIVOT = (0,0,1.51)
+
+
 class Awake:
     """What goes on in a person between two keys: the face, the turn of the head and the eyes on a page."""
-    def __init__(self,person,play,band,v,back,heads,place,neck,screen,head):
+    def __init__(self,person,play,band,v,back,heads,place,neck,screen,head,bend):
         self.person,self.play,self.heads,self.place,self.head = person,play,heads,place,head
         target = back[int(place[4]):int(place[5])]
         cuts = np.r_[0,np.flatnonzero(np.diff(target)!=1)+1,len(target)]
@@ -343,6 +347,12 @@ class Awake:
         self.page = back[screen] if screen and head<2 else None
         band = band[band<place[4]]
         self.collar,self.follow = back[band],np.clip((v[band,2]-neck+.01)/.05,0,1)[:,None]
+        locks = np.arange(len(v)-len(bend),len(v))
+        roots = (v[locks,:3]-place[:3])/place[3]
+        follow = 1-bend
+        self.locks = back[locks]
+        self.roots = follow*(roots-PIVOT)
+        self.ways = follow*v[locks,3:6]/place[3]
         self.reading,self.last = bool(screen),{}
 
     def __call__(self,p,n,t,j,turn,u):
@@ -368,10 +378,16 @@ class Awake:
                 p[start:start+len(a)] += (a@A[:,:3].T)*.01
                 if len(r): n[start:start+len(r)] += r@(A[:,:3].T/self.place[3])
         if turn is not None:
-            pivot = A@[0,0,1.51,1]
+            pivot = A@[*PIVOT,1]
+            change = turn.T-np.eye(3)
             if len(self.collar):
-                p[self.collar] += self.follow*((p[self.collar]-pivot)@(turn.T-np.eye(3)))
-                n[self.collar] += self.follow*(n[self.collar]@(turn.T-np.eye(3)))
+                p[self.collar] += self.follow*((p[self.collar]-pivot)@change)
+                n[self.collar] += self.follow*(n[self.collar]@change)
+            if len(self.locks):
+                # Only the head's share turns again. The chest's share is already in the key.
+                delta = A[:,:3].T@change
+                p[self.locks] += self.roots@delta
+                n[self.locks] += self.ways@delta
             for src,start in self.runs:
                 sl = slice(start,start+src.stop-src.start)
                 p[sl] = (p[sl]-pivot)@turn.T+pivot
@@ -464,7 +480,7 @@ def acted(style,move,pace,seed,block=0):
                 start = q.get("from",0)
                 if q["move"]!="turn" and start<=u*period<q.get("to",period):
                     act,phase = q["move"],(u*period-start)/beat
-        f = performance(b,w,act,phase)
+        f = performance(b,w,act,phase,(beat if actions else period,stride))
         if actions:
             at,yaw = along(path,u*period)
             travel.append(at)
@@ -492,7 +508,7 @@ def folds(style,move,pace,seed,weave,block=0):
     w = json.loads(style)
     person = w if seed is None else dict(w,seed=seed)
     b,frames,_,transforms = once(acted,style,move,pace,seed,block)
-    v,_,panels,*_,crown = tailor(person,b,weave-1,1,BONES)
+    v,_,panels,*_,crown = tailor(person,b,weave-1,1,BONES,combed=False)
     keys,period = len(frames),pace[1]
     wind = np.array(w.get("wind",[0,0]))+[0,pace[2]/period if not w.get("moves") and move in ("walk","run") else 0]
     if w.get("moves"):
@@ -547,6 +563,16 @@ def split(kinds,t,surface,v,own,place):
             ink[other] = surface[edge[np.arange(len(edge)),(kinds[edge]==kind).argmax(1)]]
             corners = corners.astype("u4")
         else: corners = faces.ravel()-np.uint32(ids[0])
+        if kind in (9,21):
+            # A mouth names its lips in head order. Each draw has its own numbering.
+            inside = (ink[:,3]<0)&(ink[:,4]<0)&(abs(ink[:,5]+(9.43 if kind==9 else 2.43))<.065)
+            if inside.any():
+                at = own[take]
+                lips = int(place[4])-1-ink[inside,3:5].astype(int)
+                ink = ink.copy()
+                back = np.empty(len(v),int)
+                back[at] = np.arange(len(at))
+                ink[inside,3:5] = -1-back[lips]
         corners.flags.writeable = ink.flags.writeable = False
         if kind==9:
             # Pores and lines stay where they are on the skin. A head lies ten metres off, where the shader knows it from a hand.
@@ -555,6 +581,8 @@ def split(kinds,t,surface,v,own,place):
             home = np.where(face[:,None],(home-place[:3])/place[3]+[10,0,-.01*human.EYES],home)
             ink = np.concatenate((ink.ravel(),home.astype("f4").ravel())).reshape(-1,9)
             ink.flags.writeable = False
+        elif kind==10:
+            ink = sculpt.eye_frame(ink,corners,v[own[take],3:6])
         parts.append((int(kind),take,ink,corners))
     return parts
 
@@ -564,9 +592,8 @@ def kind_of(finish):
     return np.where((finish<-8.5)&(finish>-12),np.rint(-finish),21).astype(int)
 
 
-def posed(style,move,pace,j,head,seed,shared,first=0):
-    """Tailor one person and take them through the whole move. For a shared loop it gives the arrays alone, as
-    fine as asked for and, from afar, thinned once more."""
+def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
+    """Tailor one person and take them through the whole move. For a shared loop give the arrays alone."""
     w = json.loads(style)
     actions,height = w.get("moves"),w["height"]
     person = w if seed is None else dict(w,seed=seed)
@@ -577,48 +604,81 @@ def posed(style,move,pace,j,head,seed,shared,first=0):
         start = offset+min(block*drape.LONG,drape.OVER)
         take = slice(start,start+min(drape.OVER,drape.LONG-offset)+1)
         frames,travel,transforms = frames[take],travel[take],transforms[take]
-    v,t,panels,hair,play,place,bodyids,throat,screen,crown = tailor(person,b,j,head,BONES)
+    v,t,panels,hair,play,place,bodyids,throat,screen,crown = tailor(person,b,j,head,BONES,shared=shared,pair=pair)
     p,n = carried(b,v,transforms)
+    chest = transforms[:,list(b.joints).index(BONES["chest"])].copy()
+    # The distant cut is already sewn into the figure.
+    weight = np.empty((0,1),"f4")
+    if head>=2 and hair is not None:
+        weight = hanging(hair.positions[:,2:],hair.fall)
+        locks = slice(len(v)-len(weight),None)
+        # On a shared walk the wind is in the figure's frame, as it is for the coat.
+        drift = hair.fall**2*(.019*np.asarray(hair.wind,"f4"))
+        hair = None
+        for f,M in enumerate(chest):
+            p[f,locks] += weight*(v[locks,:3]@M[:,:3].T+M[:,3]-p[f,locks])
+            n[f,locks] += weight*(v[locks,3:6]@M[:,:3].T-n[f,locks])
+            p[f,locks,:2] += drift
     for a,f in enumerate(frames):
         p[a,:len(bodyids)],n[a,:len(bodyids)] = f.points[bodyids],f.normals[bodyids]
+    layers,hung = [],min(2,j+1)
     if panels:
-        # As closely woven as it is seen.
-        weave,hung = min(3,j+1),min(2,j+1)
-        deep = np.zeros(len(v),bool)
         for parts,(film,size,under) in zip(drape.layered(panels),once(folds,*own,hung,block)):
             if actions: film = film[offset:offset+len(frames)]
-            film = drape.taken(parts,v,hung,weave,film*size+p[:,drape.picked(parts,v,hung)])
-            deep[drape.picked(parts,v,weave)] = drape.taken(parts,v,hung,weave,under[None,:,None].astype("f4"))[0,:,0]>.99
+            layers.append((parts,drape.taken(parts,v,hung,film*size,under,p)))
+
+    def fit(j,t,p,n):
+        weave = threads(j,shared)
+        deep = np.zeros(len(v),bool)
+        for parts,take in layers:
+            if pair and j==3:
+                # Leave the buttons, pockets and facings with the closer weave.
+                for _,end,*_,over in parts: deep[end:over] = True
+                parts = [(*part[:-1],part[1]) for part in parts]
+            film,under = take(weave)
             own,_,lie = drape.trimmed(parts,v,weave)
+            deep[own[:film.shape[1]]] = under
             p[:,own],n[:,own] = lie(film,n[:,own[:film.shape[1]]])
-    close = neckline(b,bodyids,t,throat,height)
-    close(p,n)
+        close = neckline(b,bodyids,t,throat,height)
+        close(p,n)
+        if panels:
+            t = t.reshape(-1,3)[~deep[t.reshape(-1,3)].all(1)].ravel()
+            t = drape.lining(p,n,t,panels,b,bodyids,height)
+        if not shared: return t,close
+        if j>=2:
+            # Hair and fittings can go through the grid. Keep the sewn edges and closed face.
+            fittings = np.arange(len(v))>=len(bodyids)
+            for a,end,*_ in panels: fittings[a:end] = False
+            portrait = slice(*place[4:].astype(int))
+            finish = v[portrait,12]
+            fittings[portrait] = (finish==-3)|(np.rint(finish)==-11)
+            tri = t.reshape(-1,3)
+            loose = fittings[tri].all(1)
+            if loose.any():
+                ids,c = np.unique(tri[loose],return_inverse=True)
+                q = v[ids]
+                cells = np.where(q[:,2:3]<.1*height,.031 if j==3 else .024,.068 if j==3 else .0005)
+                cells[q[:,12]==-3] = .075 if j==3 else .014
+                own,_,corners = cluster(q[:,:3]+np.column_stack((q[:,6]*4,q[:,12],np.zeros(len(q)))),q[:,3:6],c,cells*height/1.7)
+                t = np.concatenate((tri[~loose].ravel(),ids[own[corners]]))
+        some,t = np.unique(t,return_inverse=True)
+        return p[:,some],n[:,some],v[some][:,[6,7,8,10,11,12]],t.astype("u4")
+
+    if pair:
+        # Fitting changes the skin and cloth in place. Keep only what the second fit will need.
+        keep = np.union1d(np.arange(len(bodyids)),t[1])
+        saved = p[:,keep],n[:,keep]
+        middle = fit(2,t[0],p,n)
+        p[:,keep],n[:,keep] = saved
+        return middle,fit(3,t[1],p,n)
+    if shared: return fit(j,t,p,n)
+    t,close = fit(j,t,p,n)
     if panels:
-        t = t.reshape(-1,3)[~deep[t.reshape(-1,3)].all(1)].ravel()
         some,back = seen(v,t,panels)
         v,p,n,t = v[some],p[:,some],n[:,some],back[t].astype("u4")
         place[4:] = back[place[4:].astype(int)-1]+1
         close.band = back[close.band]
         if screen: screen = back[screen].tolist()
-    if shared:
-        surface = v[:,[6,7,8,10,11,12]].copy()
-        if j<2: return [(p,n,surface,t)]
-        # Keep pieces apart when two layers would land in one cell. Closer by only skin and shoes are that coarse. A strip that
-        # is sewn on is narrower than any cell.
-        # Skin goes to the points the body itself keeps from there, or a hand would fall apart into shards.
-        skin = np.flatnonzero(np.arange(len(v))<len(bodyids))
-        mine = (-1-v[skin,9]).astype(int)
-        row_ = np.full(len(b.points),-1)
-        row_[mine] = skin
-        shoe = np.where((v[:,12]==-6)&(v[:,2]<.1*height),.024,.0005)[:,None]
-        out = []
-        for cells,to in zip((shoe,np.where(v[:,2:3]<.1*height,.031,.068)),b.coarser):
-            goal = np.arange(len(v))
-            goal[skin] = np.where((at:=row_[to[mine]])<0,skin,at)
-            cells[skin] = .0005
-            own,_,corners = cluster(v[:,:3]+np.column_stack((v[:,6]*4,v[:,12],np.zeros(len(v)))),v[:,3:6],goal[t],cells*height/1.7)
-            out.append((p[:,own],n[:,own],surface[own],corners))
-        return out
     kinds = kind_of(v[:,12])
     order = np.argsort(-kinds,kind="stable")
     back = np.empty_like(order)
@@ -630,11 +690,13 @@ def posed(style,move,pace,j,head,seed,shared,first=0):
     poses = [Figure(x[order],y[order],surface,t) for x,y in zip(p,n)]
     h = list(b.joints).index("head")
     heads = transforms[:,h].copy()
-    heads[:,:,3] += heads[:,:,:3]@place[:3]
-    heads[:,:,:3] *= place[3]
+    for bone in (heads,chest):
+        bone[:,:,3] += bone[:,:,:3]@place[:3]
+        bone[:,:,:3] *= place[3]
+    if hair is not None: hair.chest = chest
     poses[0].parts = parts,hair,heads
     if actions: poses[0].travel = np.array(travel)
-    if play or "look" in w: poses[0].awake = Awake(person,play,close.band,v,back,heads,place,b.joints["neck_01"][2],screen,head)
+    if play or "look" in w: poses[0].awake = Awake(person,play,close.band,v,back,heads,place,b.joints["neck_01"][2],screen,head,weight)
     else:
         radii = np.sqrt(np.einsum("kij,kij->ki",p,p).max(1))
         for pose,r in zip(poses,np.maximum(radii,np.roll(radii,-1))): pose.radius = r

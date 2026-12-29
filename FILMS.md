@@ -44,10 +44,10 @@ An engine update can invalidate earlier pieces. Within one version Ashen reuses 
 
 Use a picture folder without `film.json` on Mac or Linux OpenGL. Ashen takes the first 200 selected JPG, JPEG, PNG or WebP files and adds camera moves, music and fades. Number files in order, such as `01.jpg`, `02.jpg`. It skips hidden files and names containing preview, thumbnail, storyboard or contact sheet. If at least three names start with digits and they make up at least half the selection, it keeps only those numbered files.
 
-Check the shot names and `left_out` (up to 20 skipped names). Once `shots` has entries, edit the list to add pictures. On Linux use a C++17 compiler and [outline foreground objects](PICTURES.md#a-whole-picture-as-a-place) yourself. Use the returned `picture` command to correct a place. To change a shot use its actual name and a target the place contains.
+Use the returned `film` for `FILM_ID`. Check `left_out` for up to 20 skips. Add more pictures by editing `shots`. On Linux use a C++17 compiler and [outline foreground objects](PICTURES.md#a-whole-picture-as-a-place) yourself. Use the returned `picture` command to correct a place. Use a shot name and a target in that place.
 
 ```bash
-./run.sh agent film harbor --set '{"shots": {"03-storm": {"seconds": 6, "camera": {"move": "into", "look": "person_1"}}}}'
+./run.sh agent film FILM_ID --set '{"shots": {"03-storm": {"seconds": 6, "camera": {"move": "into", "look": "person_1"}}}}'
 ```
 
 A picture also works as one shot of any other film. Give its path as the `scene`. `./run.sh agent describe shot camera` lists the moves. [How a picture becomes a place](PICTURES.md#a-whole-picture-as-a-place).
@@ -79,7 +79,7 @@ The film lives in `takes/films/NAME`. Put the shots there as JSON scenes or [Pyt
 ./run.sh agent film harbor --set '{"fade_out": 2, "sound": {"soundtrack": "ambient"}}'
 ```
 
-`--set` changes only what it names. A list replaces the whole list and `null` removes a field. `--set @changes.json` reads the change from a file.
+`--set` edits named fields. Lists replace lists. `null` removes a field or a shot by its full name. Read edits with `--set @changes.json`.
 
 | For each shot | |
 | --- | --- |
@@ -102,7 +102,7 @@ The film lives in `takes/films/NAME`. Put the shots there as JSON scenes or [Pyt
 | `size` | `draft`, `hd`, `full` (default), `4k`, or exact pixels such as `1080x1350` (even sides from 64 to 8192, regardless of `aspect`) |
 | `aspect` | `wide`, `portrait` or `square` |
 | `fps` | 24, 25, 30, 50, 60 (default) or 120 |
-| `codec` | `h264`, `hevc`, `prores` or on Mac `hdr`. Leave out fades and movie clips for HDR. |
+| `codec` | `h264`, `hevc`, `prores`, plus `prores4444` and `hdr` on Mac. Leave out fades and movie clips for HDR. |
 | `sound` | [Music options](SOUND.md), a sound file, a `.py` file with `score(t)`, or `false` for a silent film. Omit `sound` for shot cues and dialogue alone. Use `true` for automatic music or `{"soundtrack":"off"}` for a mix without music. Cues here count from the start of the film. |
 | `titles` | Words that stay across cuts, timed from the start of the film |
 | `fade_out` | 0 to 10 seconds to go to black at the end |

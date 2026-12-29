@@ -122,9 +122,10 @@ class Told:
 
     def told(self, p, n, more, f, row):
         """Colour, finish as solid, rough and metal, and light of every triangle."""
-        from .flatten import _mean_finish, flatten
+        from .flatten import _mean_finish, flatten, inks
         from .matter import recipes
         r = np.array(row, "f4").reshape(1, 36); r[0, [29, 35]] = (0, 0) if r[0, 30] == -22 else r[0, [29, 35]]; surface = {"surface": np.asarray(more[1], "f4")[:, :6]} if more is not None and more[0] == "surface" else {}
+        if r[0, 30] == 32: r[0, 30] = 0; surface = {k: inks(v) for k, v in surface.items()}      # its parts are of several materials
         one = Bare(mesh=Bare(positions=np.asarray(p, "f4"), normals=np.asarray(n, "f4"), corners=np.asarray(f, "u4").ravel(), **surface), records=r, count=1, material=Bare(matter=0), casts_shadow=False); rows = flatten(Bare(objects=[one]), shadows=False)[0].reshape(-1, 3, 15).mean(1); color, rough, metal, glow = np.clip(rows[:, 6:9], 0, 1), rows[:, 9], rows[:, 10], rows[:, 13]
         if r[0, 30] >= 32: tint, rough_, metal_ = _mean_finish(recipes[int(r[0, 30])-32][0]); color, rough, metal = color*tint, rough*0+rough_, metal*0+metal_
         return color.astype(float), np.c_[np.ones(len(rows)), np.clip(rough*(1-.9*np.clip(rows[:, 12], 0, 1)), 0, 1), np.clip(metal, 0, 1)].astype(float), color.astype(float)*np.maximum(glow, 0)[:, None]
@@ -246,7 +247,8 @@ def shape(mesh):
 
 def called(o, owner):
     """What a copy goes by at every moment, however finely it is cut then: a series, in which each has a number, and which piece of it this is."""
-    known = str(getattr(o, "known_as", None) or owner); rows = getattr(o, "ids", None); rows = getattr(o, "rows", None) if rows is None else rows
+    from .flatten import motion_ids
+    known = str(getattr(o, "known_as", None) or owner); rows = motion_ids(o); rows = getattr(o, "rows", None) if rows is None else rows
     if hasattr(o, "who") or ".batch" in known:
         cut = re.search(r"\.batch\d+(?:\.(\d+|hair)(?=\.|$))?", known)
         if cut: return known[:cut.start()]+known[cut.end():]+" people", cut[1] or "", rows      # a town has a number of its own beside them
@@ -284,12 +286,17 @@ def moment(shot, skip, known, t):
     return out, view, float(getattr(scene, "surface_time", t)), bodies
 
 
+def copies(ids, n):
+    """Structured motion ids become (number, birth) pairs, also when looking up a bending piece."""
+    return range(n) if ids is None else np.asarray(ids).tolist()
+
+
 def bends(shot, skip, asked, some, whole, t):
     """The points of what bends, at a time: a few of each, or all of them and the way they face."""
     out = {}
     for own, series, piece, ids, o in things(shot, shot.frame(float(t))[0], skip):
-        for k, i in enumerate(range(len(getattr(o, "records", (0,)))) if ids is None else ids):
-            key = series, int(i), piece
+        for i in copies(ids, len(getattr(o, "records", (0,)))):
+            key = series, i, piece
             if key in asked and len(o.mesh.positions) == asked[key] and hasattr(o.mesh, "rest"): out[key] = (np.zeros((1, 3, 4), "f4")+np.eye(3, 4) if o.mesh.bones is None else np.array(o.mesh.bones), {(int(a), int(b)): float(w) for a, b, w in o.mesh.amounts}), None
             elif key in asked and len(o.mesh.positions) == asked[key]: out[key] = np.array(o.mesh.positions[some[asked[key]]], "f4"), (np.array(o.mesh.positions, "f4"), np.array(o.mesh.normals, "f4")) if whole else None
     return out
@@ -305,7 +312,9 @@ class Reel:
         for k, (what, *_) in enumerate(seen):
             for own, series, piece, ids, m, r, form in what:
                 self.held.setdefault(m, r)
-                for row, i in enumerate(range(len(self.held[m])) if ids is None else ids): self.own.setdefault((series, int(i)), own); self.track.setdefault((series, int(i)), {}).setdefault(piece, []).append((k, m, row, form))
+                for row, i in enumerate(copies(ids, len(self.held[m]))):
+                    self.own.setdefault((series, i), own)
+                    self.track.setdefault((series, i), {}).setdefault(piece, []).append((k, m, row, form))
 
     def stand(self, key, piece):
         """Where a piece is over time, as matrices, and when it is there at all."""
@@ -661,7 +670,10 @@ class Drawn:
     def lay(self, key, node, chain, which=0, count=1):
         """Everything that goes by a name, under its node. `chain` is where that node is over time. Of a thing in many places in a group only one is laid."""
         parts = [q for q in self.things.get(key, ()) if q.o is not None and not getattr(q.o, "light", False)]; back = np.linalg.inv(chain); fixed, whole = [], 0
-        if count > 1: most = Counter(); [most.update({q.series: 1}) for q in parts if not q.piece]; parts = [q for q in parts if (q.id//max(1, most[q.series]//count)) % count == which]
+        if count > 1:
+            def number(q): return q.id[0] if isinstance(q.id, tuple) else q.id
+            most = Counter(s for s, i in {(q.series, number(q)) for q in parts if not q.piece})
+            parts = [q for q in parts if (number(q)//max(1, most[q.series]//count)) % count == which]
         far = float(max((np.abs(q.W[:, :, 3]).max() for q in parts), default=1)); say = self.out.say
         if any(getattr(q.o, "light", False) for q in self.things.get(key, ())): say(f"The beams and streaks of light of {key} are Ashen's own. They stay here.")
         if key in self.off: say(f"{key} moves in finer ways than bones can follow. In places it is {100*self.off[key]:.0f} cm off, as in the folds of cloth or a splash.")

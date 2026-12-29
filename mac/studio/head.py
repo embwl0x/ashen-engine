@@ -260,13 +260,16 @@ def expression(w,t):
         for k in q:                             # and while it speaks, only a little of a look stays on the lips
             if k.endswith(" low"): q[k] *= 1-.8*busy
         q.update({k:q.get(k,0)*(1-busy)+v*busy for k,v in said.items()})
+        # A bilabial seal takes precedence over the raised lower lip and pulled corners.
+        for k in q:
+            if k.startswith(("mouthFrown","mouthShrugLower")): q[k] *= 1-seal
     for k,v in dict(mouthSmile=smile,mouthFrown=-smile,browInnerUp=brow,browOuterUp=brow,browDown=-brow).items(): q.setdefault(k,max(0,v))
     lid = w.get("lid",.074)
     q.setdefault("eyeBlink",lid+(1-lid)*max(blink,q.pop("blink",0))-.07*q.get("eyeWide",0))
     return q
 
 
-def motion(w,p,t,lead=0):
+def motion(w,p,t,lead=0,eyes=None):
     from .schema import Problem
     moves = kit()[3]
     q,d = expression(w,t),np.zeros_like(p)
@@ -289,7 +292,12 @@ def motion(w,p,t,lead=0):
         if dilate:
             radius = np.linalg.norm(axis[:,[0,2]],axis=1)
             d[eye] = axis*[1,0,1]*(dilate*.63*np.clip(2-radius/.32,0,1))[:,None]
-        d[eye] += axis@(rotate(-up,0,yaw)-np.eye(3)).T
+        turn = (rotate(-up,0,yaw)-np.eye(3)).T
+        d[eye] += axis@turn
+        if eyes is not None:
+            normals,dn = eyes
+            at,n = normals[i]
+            dn[at:at+len(n)] = n@turn
         q.setdefault("eyeLookUp"+side,.55*max(0,up/20))
         q.setdefault("eyeLookDown"+side,.55*max(0,-up/20))
     for k,v in q.items():
@@ -298,6 +306,13 @@ def motion(w,p,t,lead=0):
             if not v: continue
             bias = 0 if name.startswith("eye") else .086*np.sin(beat*.83)*(name.endswith("_L")-name.endswith("_R"))
             d += float(v*(1+bias))*moves[name]
+    # Only spend the space left by the jaw and speech on raising the lower lip.
+    if q.get("mouthShrugLower",0)>0:
+        top,bottom = L[62],L[66]
+        gap = p[top,2]+d[top,2]-p[bottom,2]-d[bottom,2]
+        shrug = moves["mouthShrugLower"]
+        if gap<.025:
+            d -= min(q["mouthShrugLower"],(.025-gap)/(shrug[bottom,2]-shrug[top,2]))*shrug
     return d
 
 
@@ -307,9 +322,37 @@ def cut(j,inside):
     b,_,t,_ = kit()
     if j:
         t = detail("near" if j<2 else "faces").astype("i4")
+        if j==1:  # The reduced mesh still needs the true poles for the iris axes.
+            for pole in (21451,23021):
+                eye = t[(t>=pole)&(t<pole+770)]
+                t[t==eye[np.argmin(np.linalg.norm(b[eye]-b[pole],axis=1))]] = pole
         if not inside: t = t[((t<14062)|(t>=21451)).all(1)]
         take,t = np.unique(t,return_inverse=True)
-        return take,t.reshape(-1,3)
+        t = t.reshape(-1,3)
+        # The reduced kit keeps the lips and lids apart from their linings. Sew each pair on the neutral head.
+        from .body import seam
+        p = b[take]
+        edges = np.concatenate([t[:,[i,i-2]] for i in range(3)])
+        _,first,count = np.unique(np.sort(edges,axis=1)@[len(p),1],return_index=True,return_counts=True)
+        path = dict(edges[first[count==1]])
+        outer,inner = [],[]
+        while path:
+            ring = [next(iter(path))]
+            while (v:=path.pop(ring[-1]))!=ring[0]: ring.append(v)
+            if take[ring[0]]>=14062 or p[ring[0],2]<human.EYES-12: continue
+            (outer if take[ring[0]]<11248 else inner).append(np.array(ring))
+        for a in outer:
+            lining = min(inner,key=lambda r:np.linalg.norm(p[a].mean(0)-p[r].mean(0)))
+            t = np.vstack((t,seam(p,a,lining)))
+        if j==3:
+            # Collapse edges, never whole cells across a fold. The neck is cut to each wearer later.
+            from .lighter import thin, thinned
+            # Give the eyes their own share or both disappear before the jaw loses detail.
+            eyes = take[t[:,0]]>=21451
+            eye,f = np.unique(t[eyes],return_inverse=True)
+            t,_ = thinned((p-[0,0,human.EYES])/10,t[~eyes],800,np.ones(len(p)),.002,p[:,2]<human.EYES-9)
+            t = np.vstack((t,eye[thin(p[eye],f,48)]))
+        return take,t
     take = np.r_[0:(21451 if inside else 14062),21451:22221,23021:23791,24591:24999]
     slot = np.full(len(b),-1,"i4")
     slot[take] = np.arange(len(take))
@@ -344,25 +387,62 @@ def lashed():
 
 class Play:
     """How a face moves. It holds what that takes, so a finished person can go to another process or wait in a store."""
-    def __init__(self,w,p,take,hairs=None,roots=None,neutral=None,turns=False,near=False):
+    def __init__(self,w,p,take,hairs=None,roots=None,neutral=None,turns=False,near=False,normals=None,lids=None):
+        self.lids = lids
         self.w,self.p,self.take,self.hairs,self.roots,self.neutral,self.turns,self.near = w,p,take,hairs,roots,neutral,turns,near
+        self.eyes = {}
+        if normals is not None:
+            for i in (21451,23021):
+                a,b = np.searchsorted(take,[i,i+770])
+                self.eyes[i] = int(a),normals[a:b].astype("f4")
 
     def __call__(self,time,lead,actor=None):
-        """How far each of its points goes, in cm, and how much the normals of the skin change."""
-        d,dn = motion(actor or self.w,self.p,time,lead),np.empty((0,3),"f4")
+        """How far each of its points goes, in cm, and how much the normals of the skin and eyes change."""
+        dn = np.zeros((len(self.take) if self.eyes else 0,3),"f4")
+        d = motion(actor or self.w,self.p,time,lead,(self.eyes,dn) if self.eyes else None)
         if self.neutral is None: return d[self.take],dn
         change = np.take(d,self.take,axis=0)
         if self.turns or (self.near and np.max(abs(d[:9409]))>.23):
             a,b,c = np.take(self.p[:11248]+d[:11248],kit()[2][:22288].T,axis=0)
             n = surface()[1]@np.cross(b-a,c-a)
             diff = n/np.maximum(1e-10,np.sqrt(np.einsum("ij,ij->i",n,n)))[:,None]-self.neutral
-            dn = np.zeros((len(self.take),3),"f4")
             outer = self.take<11248
             dn[outer] = np.take(diff,self.take[outer],axis=0)
-        return np.vstack((change,(self.hairs@d).repeat(2,0),d[self.roots])),dn
+        hair = (self.hairs@d).repeat(2,0)
+        if self.lids is not None:
+            from . import lids
+            rest,n,lashes = self.lids
+            posed = self.p+d
+            skin = lids.shape(posed)
+            shift,turn = lashes.move(posed,skin)
+            dn = np.vstack((dn,lids.normals(skin)-n,np.zeros_like(hair),turn))
+            return np.vstack((change,(skin-rest).reshape(-1,3),hair,shift,d[self.roots])),dn
+        return np.vstack((change,hair,d[self.roots])),dn
 
 
-def face(w,m,j,add,portrait=False):
+@cache
+def crowns():
+    """From cutting edge to neck, one centimetre along each tooth's own axis."""
+    from .bones import lumps
+    b,_,t,_ = kit()
+    teeth = (t>=17039)&(t<21451)
+    tooth = lumps(t[teeth.all(1)]-17039,21451-17039)
+    height = b[17039:21451,2]*np.where(np.arange(17039,21451)<19247,1,-1)
+    edge = np.full(tooth.max()+1,np.inf)
+    np.minimum.at(edge,tooth,height)
+    return np.clip(height-edge[tooth],0,1)
+
+
+def held_open(s,p):
+    """A head kept in a single pose can measure the opening here, before its points are reordered."""
+    inside = (s[:,5]<-9.36)&(s[:,5]>-9.5)&(s[:,3]<0)
+    a,b = p[-1-s[inside,3:5].astype(int)].transpose(1,0,2)
+    gap = np.linalg.norm(a-b,axis=1)
+    depth = np.linalg.norm(p[inside]-(a+b)*.5,axis=1)
+    s[inside,3],s[inside,4] = -1,gap/np.hypot(gap,np.maximum(2*depth,.001))
+
+
+def face(w,m,j,add,portrait=False,fine=True):
     from .schema import Problem
     for k in ("speech","feel"):
         keys = w.get(k)
@@ -383,9 +463,9 @@ def face(w,m,j,add,portrait=False):
     ridge = (vault[:,2]>.3)&(vault[:,2]<2.6)&(abs(vault[:,0])<5)
     m.update(_vault=p[:11248],_bare=p[:11248].copy(),spacing=(p[21451,0]-p[23021,0])/6.7,_brow=vault[ridge,1].min())     # glasses sit in front of these eyes
     hair,skin = w["hair"],w["skin"]
-    j = min(j,2)
     far = j>1
     take,t = cut(j,not far and (acting or portrait))
+    j = min(j,2)
     # From afar every point left wears the mean of what went to it, so the whole head is coloured first.
     if far: own,(take,mean) = take,share()
     home = b[take]-[0,0,human.EYES]
@@ -460,15 +540,21 @@ def face(w,m,j,add,portrait=False):
         d = np.linalg.norm((p[take]-[0,0,human.EYES]-mark["at"])/mark["size"],axis=1)
         rgb += (pigment(mark["color"])-rgb)*np.clip((1-d)*6,0,1)[:,None]
     rgb[take>=11248] = [.007,.001,.001]
-    rgb[take>=14062] = dye*[.16,.09,.11]
-    rgb[take>=17039] = np.exp(-.19*a[take>=17039,None]**2)*[.36,.29,.23]
+    tissue = (take>=14062)&(take<17039)
+    teeth = (take>=17039)&(take<21451)
+    rgb[tissue] = [.36,.072,.074]+.22*dye
+    rgb[teeth] = [.74,.65,.52]
     rgb[take>=24591] = base*[.76,.63,.62]
     kind[take>=11248] = -9.3
-    rgb[(take>=19247)&(take<21451)] *= .34
     eye = (take>=21451)&(take<24591)
     kind[eye],rgb[eye] = (EYE-.24 if far else DETAIL_EYE if portrait else DETAIL_EYE-.2),pigment(w["face"]["eyes"])
     uv = np.zeros((len(take),2),"f4")
     if hair.get("length",8): uv[:,:1] = 3.4*roofed     # skin the hair above keeps from shining
+    if not far and teeth.any():
+        # Negative coordinates name the moving lips. The finish carries the height along the crown.
+        lips = b[L[62]],b[L[66]]
+        uv[tissue|teeth] = [-1-np.argmin(np.linalg.norm(home-(q-[0,0,human.EYES]),axis=1)) for q in lips]
+        kind[tissue],kind[teeth] = -9.38,-9.41-.07*crowns()[take[teeth]-17039]
     pole = np.where(take[eye]<23021,21451,23021)
     uv[eye] = (p[take[eye]]-p[pole])[:,[0,2]]/w["face"]["iris"]
     p[take[eye],1] += .154
@@ -490,9 +576,18 @@ def face(w,m,j,add,portrait=False):
     # A smooth corneal normal at the pole keeps the pupil round through refraction.
     n[eye] = growth.norm(rest[eye]-p[pole]-[0,1.21,0])
     if j: n[outer] = neutral[take[outer]]
+    patch = extra = None
+    if fine and not j:
+        from . import lids
+        take,t = lids.cut(acting or portrait)
+        patch = lids.shape(p)
+        rest = np.vstack((rest[:len(take)],patch.reshape(-1,3)))
+        n = np.vstack((n[:len(take)],lids.normals(patch)))
+        rgb,kind,uv = lids.finish(rgb,kind,uv,len(take))
     add(rest,t,rgb,(False,[136,147,151],[1,2,2]),kind,uv,n)
-    hairs,roots = growth.fringe(p,w,m,j,add),whiskers(neutral)
-    return Play(w,p,take,hairs,roots,neutral,acting or portrait,not j)
+    hairs,lashes = growth.fringe(p,w,m,j,add,patch)
+    if patch is not None: extra = patch,n[len(take):].astype("f4"),lashes
+    return Play(w,p,take,hairs,whiskers(neutral),neutral,acting or portrait,not j,n,extra)
 
 
 def parts(text):
@@ -541,8 +636,12 @@ def speak(s,time,opts,seed,skin,hair,eyes,blink,gaze):
         a[k!=-10,3:5] = (p[:,[0,2]]-.37*p[:,1:2])[k!=-10]*10
         if len(d):
             p,d = p+d[:len(p)],d[len(p):]
-            if len(dn): n,dn = n+dn,()
+            if len(dn): n,dn = n+dn[:len(n)],dn[len(n):]
         if not index:
+            inside = (k<-9.36)&(k>-9.5)&(attr[:,3]<0)
+            a[inside] = attr[inside]
+            held_open(a,p)
+            a[inside,5] += 7
             low = human.smooth_(146,143,p[:,2])*human.smooth_(-9,-5,p[:,1])
             p = p+(np.array([0,1,144])-p)*low[:,None]
         s.parts.append(((p-[0,0,human.EYES])*10,n,a,t))
@@ -619,7 +718,7 @@ def sculpt(doc,out,body):
     (p,n,s,t),fur,*extra = pieces
     d,dn = play(0,0)
     p = p+d[:len(p)]
-    if len(dn): n = n+dn
+    if len(dn): n = n+dn[:len(p)]
     def put(name,a):
         out[name] = (*(np.asarray(x,dt) for x,dt in zip(a,("f4","f4","f4","u4"))),np.empty((0,3),"f4"))
     eye = s[:,5]==-10
@@ -638,9 +737,14 @@ def sculpt(doc,out,body):
             put(name,(a,b,c,f))
         if q.get("grow") in ("brows","lashes"):
             a,b,c,f = fur
+            if len(dn)>len(p): b = b+dn[len(p):len(p)+len(b)]
             k = 410*12
             left = q["grow"]=="brows"
             take = slice(None,k) if left else slice(k,None)
             put(name,((a+d[len(p):len(p)+len(a)])[take],b[take],c[take],f[f<k] if left else f[f>=k]-k))
     a,b,c,f = subset(~eye)
-    put(body,join((a,b,human.complexion(c,a,b,m),f),out[body][:4]))
+    held_open(c,a)
+    skin = human.complexion(c,a,b,m)
+    inside = c[:,3]<0
+    skin[inside] = c[inside]
+    put(body,join((a,b,skin,f),out[body][:4]))

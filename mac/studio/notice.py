@@ -136,7 +136,7 @@ def fill(flat, lens, q, corners):
         p, q, r = (m[0]*u+(m[1]*v+m[2]) for m in way[i])
         total = p+q+r
         spot = flat.reshape(h, w)[y0[i]:y1[i]+1, x0[i]:x1[i]+1]
-        inside = (p >= 0) & (q >= 0) & (r >= 0) & (total*near <= 1) & (total*far >= 1) & (total*spot > 1)
+        inside = (p >= 0) & (q >= 0) & (r >= 0) & (total*near <= 1) & (total*far >= 1) & (total > 1/spot)
         spot[inside] = 1/total[inside]
     way, x0, y0, wide, count = (q[~large] for q in (way, x0, y0, wide, count))
     # Split by the number of candidate dots, since adjacent triangles can have
@@ -363,7 +363,7 @@ def beneath(p, lands):
 class Moment:
     """What the camera sees at one time."""
 
-    def __init__(self, shot, scene, camera, aspect, time):
+    def __init__(self, shot, scene, camera, aspect, time, omit=()):
         self.shot, self.time, self.lens = shot, time, Lens(camera, aspect)
         self.focus = getattr(scene, "focused_on", None)
         self.things, items = {}, shot.data.get("objects", {})
@@ -372,6 +372,7 @@ class Moment:
         names = [*shot.meshes, *[""]*(len(scene.objects)-len(shot.meshes))]
         for name, one in zip(names, scene.objects):
             name = getattr(one, "owner", None) or name
+            if name in omit: continue
             shape = items[name]["shape"] if name in items else getattr(one, "studio_primitive", (None,))[0]
             if not items:                             # a Python shot names the parts of a thing thing.part
                 name = name.partition(".")[0]
@@ -379,7 +380,7 @@ class Moment:
             if hasattr(mesh, "axes") and hasattr(mesh, "at") and not hasattr(one, "records"):    # a land
                 self.lands.append((name, one))
             paint = getattr(getattr(mesh, "rest", mesh), "paint", None)
-            clear = (shape in (*AIR, "place") or getattr(one, "_nature_tag", None) == "water"
+            clear = (getattr(one, "outline", False) or shape in (*AIR, "place") or getattr(one, "_nature_tag", None) == "water"
                      or getattr(mesh, "alive", 0) == 8 or getattr(one.material, "transmission", 0) > .3
                      or bool(paint is not None and paint.veil) or bool(shader and one.material.tag))
             if name not in self.things:
@@ -542,7 +543,7 @@ class Moment:
                     out["stuck", name, getattr(one, "known_as", "")] = dict(share=share, on=who, way=way.tolist(), read=read)
         return out
 
-    def facts(self):
+    def facts(self, check=False):
         """What is wrong now, as {(kind, name): details}, and who and what the moment is about."""
         out, lens = {}, self.lens
         if under := beneath(lens.eye, self.lands):
@@ -555,13 +556,13 @@ class Moment:
         middle = lens.h//2*lens.w+lens.w//2
         for t in self.solid:
             share = len(t.dots)/len(t.flat)
-            if share < .5 or t.flat[middle] > .9*lens.away:
+            if share < .5 or t.flat[middle] > .9*lens.away and not check:
                 continue
             seen = t.dots[self.front[0][t.dots] >= t.flat[t.dots]]
             within = (t.low < lens.eye).all() and (lens.eye < t.high).all() and (walled(lens.eye, [one for one, clear in t.ones if not clear]) if t.name in self.towns else inside(lens.eye, t))
             if within and len(seen) > .5*len(t.flat):
                 return {("inside", t.name): {}}, people, thing
-            if t.name not in mine and len(seen) > .8*len(t.flat) and np.median(t.flat[seen]) < min(.35*lens.away, 3. if t.name in self.towns else np.inf):
+            if t.flat[middle] <= .9*lens.away and t.name not in mine and len(seen) > .8*len(t.flat) and np.median(t.flat[seen]) < min(.35*lens.away, 3. if t.name in self.towns else np.inf):
                 return {("fills", t.name): {}}, people, thing
         for k in people:
             t = self.things[k]
@@ -679,6 +680,154 @@ def seen(shot, scene, camera, aspect, time):
 
 
 # ---- the whole shot -----------------------------------------------------------------------------
+class Check:
+    """Keep the declarations that disappear when a stage becomes a picture."""
+
+    def __init__(self, time=0.):
+        self.time, self.times, self.actors, self.crowd = time, set(), set(), 0
+        self.omit, self.holds = set(), set()
+        self.records = []
+
+    def moves(self, moves):
+        if isinstance(moves, (tuple,list)):
+            for move in moves:
+                if isinstance(move,dict):
+                    self.times.update(move[k] for k in ("from","to","at") if isinstance(move.get(k),(int,float)))
+
+    def person(self, name, settings, seed):
+        from .locomotion import plan_route
+        from .person import tall
+        if "rig" not in settings:
+            self.actors.add(name)
+        if settings.get("route") and (route := plan_route(tall(settings, seed))):
+            self.times.update(route.starts)
+        for g in settings.get("grasp", ()):
+            a,b,d = g["start"],g["end"],g.get("blend", .55)
+            self.times.update((a-d,a,(a+b)/2,b,b+d))
+            if a <= self.time <= b: self.holds.add(g["prop"])
+        for key in ("speech", "pushes"):
+            self.times.update(q["at"] for q in settings.get(key, ()))
+
+    def actions(self, actions, told, covers, names=None):
+        self.blows = bool(told.blows)
+        self.sites = sum(q.get("count", 500) for _, q in covers if "ground" not in q)
+        self.grounds = sum("ground" in q for _, q in covers)
+        self.simulations = len(actions)+len(told.drops)
+        for keys, (start, seats, hit, _) in actions.values():
+            self.times.update((start, *seats))
+            if hit is not None:
+                self.times.add(hit)
+            if seats and self.time < seats[-1] or hit is not None and self.time >= hit:
+                self.omit.update(keys if names is None else (names[i] for i in keys))
+        for drop, _ in told.drops.values():
+            self.times.add(drop.starts[0])
+            self.times.update(h["at"] for h in drop.hits)
+        self.times.update(q["at"] for _, _, q in told.blows)
+        self.omit.update(k for keys, _ in covers for k in keys)   # a seed is not a tree standing at the origin
+
+
+def outside(t, lens):
+    """A fine wire may miss every dot. Only its whole box outside a plane proves it is out of frame."""
+    x,y,z = lens.onto(crate(t.low,t.high)).T
+    return any(np.all(v < 0) for v in (x,y,z-lens.near,lens.far-z,z*lens.w-x,z*lens.h-y))
+
+
+def contacts(now):
+    """Only a fully closed grip has to meet its mark. Compare torso centres, never clothes or outstretched arms."""
+    out, bodies = {}, []
+    for name, t in now.people.items():
+        for side, g in (getattr(t.one, "grasps", None) or {}).items():
+            if g["phase"] == "hold" and not g["held"] and g["error_m"] > .01:
+                out["miss", name, side, g["prop"]] = g["error_m"]
+        j = t.joints
+        if "pelvis" in j and "spine_03" in j:
+            a, b = j["pelvis"], j["spine_03"]
+            bodies.append((name, a, b, np.linalg.norm(b-a)))
+    for i, (name, a, b, h) in enumerate(bodies):
+        for other, c, d, height in bodies[:i]:
+            if min(np.linalg.norm(p-q) for p in (a, (a+b)/2, b) for q in (c, (c+d)/2, d)) < .31*min(h, height):
+                out["overlap", name, other] = True
+    return out
+
+
+def lamps(scene, lens, names):
+    """Direct light at the aim of the camera, before exposure, shadow or reflection."""
+    out = {}
+    for i, (a, b, energy, aim) in enumerate(getattr(scene, "lamps", ())):
+        delta = lens.target-(np.array(a[:3])+b[:3])*.5
+        distance = np.linalg.norm(delta)
+        if aim[3] > -1 and delta@aim[:3] < distance*(.5+.5*aim[3]): continue
+        power = max(energy[:3])
+        if not power: continue
+        radius = a[3]+.5*np.linalg.norm(np.subtract(a[:3], b[:3]))
+        low = power/max(.01, (distance+radius)**2)
+        high = power/max(.01, max(0., distance-radius)**2)
+        name = names[i] if i < len(names) else f"lamp{i}"
+        if low > 1000: out["strong", name] = low
+        if high < .0001: out["weak", name] = high
+    return out
+
+
+def warnings(looks):
+    told = {}
+    for one in looks:
+        for key, value in one["issues"].items():
+            if key not in told or value > told[key][0]:
+                told[key] = value, one["at"]
+    for key, (value, at) in told.items():
+        kind, name, *rest = key
+        if kind == "miss":
+            side, prop = rest
+            yield finding(kind, at, f"{name}'s {side} hand misses {prop} by {value*100:.1f} cm.", "Move the grip closer or change the actor's route.")
+        elif kind == "overlap":
+            yield finding(kind, at, f"{name} and {rest[0]} overlap at the torso.", "Separate their positions or stagger their steps.")
+        elif all(key in one["issues"] for one in looks):
+            strong = kind == "strong"
+            yield finding(kind, at, f"{name} gives {'over 1000' if strong else 'under 0.0001'} at the camera target before exposure.",
+                          "Reduce power or move it back." if strong else "If it should light the subject, raise power or move it closer.", wrong=False)
+
+
+def preflight(shot, aspect):
+    from .quality import estimate
+    end = shot.data["duration"]
+    if not hasattr(shot, "build"):
+        shot.direct(240, Check())
+    else:
+        shot.piece_detail = 240
+    cuts = sorted({c["at"] for c in shot.data.get("cuts", ()) if 0 < c["at"] < end})
+    edges = [0., *cuts, end]
+    spans = list(zip(edges, edges[1:]))
+    times = set(edges) | getattr(shot, "branches", set())
+    marks = sorted(times)
+    for a, b in zip(marks, marks[1:]):
+        times.add((a+b)/2)
+        if b < end: times.add(b-min(.001,(b-a)/4))
+    for keys in shot.data.get("tracks", {}).values():
+        times.update(q[0] for q in getattr(keys, "keys", keys))
+    for view in [shot.data.get("camera",{}), *shot.data.get("views",{}).values()]:
+        times.update(view.get("fly",{}).get("at",()))
+    moments = Moments(shot, aspect)
+    def read(times):
+        return each(moments, [(float(t), True, True) for t in sorted(times) if 0 <= t <= end])
+    looks = read(times)
+    # The end has passed through every deed. A change of cast can declare more at a cut.
+    seen_times = {round(t,10) for t in times}
+    extra = {round(t,10):t for one in looks for t in one["times"] if round(t,10) not in seen_times}
+    looks += read(extra.values())
+    looks.sort(key=lambda one: one["at"])
+    for one in looks:
+        one["part"] = int(np.searchsorted(cuts, one["at"], side="right"))
+    called = {k: name for one in reversed(looks) for k, name in one["called"].items()}
+    parts = [(a,b,sum(s["part"] == i for s in looks)) for i,(a,b) in enumerate(spans)]
+    found = said(shot, parts, looks, None, called, True)
+    found.extend(warnings(looks))
+    if any(s["blows"] for s in looks):
+        found.extend(backward(shot, 0, end, called, check=True))
+    out = dict(checked=[round(s["at"], 8) for s in looks], estimate=estimate(shot, looks))
+    if found: out["found"] = sorted(found, key=lambda f: f["at"])
+    return out
+
+
 def halt(shot, start, end):
     """The first moment that cannot be drawn, as when somebody walks off the ground, and why. None when the last frame can be."""
     shot.frame(start)                                 # a bad first frame is a construction error
@@ -709,23 +858,52 @@ class Moments(Reader):
     def function(self, item):
         return self.see(*item)
 
-    def see(self, time, look=True):
+    def see(self, time, look=True, check=False):
         """The facts of a moment, or only whether it can be drawn."""
         try:
-            scene = self.shot.frame(time)
+            details = Check(time) if check else None
+            scene = self.shot.frame(time, still=True, check=details) if check else self.shot.frame(time)
             if not look: return
-            now = Moment(self.shot, *scene, self.aspect, time)
-            facts, people, thing = now.facts()
-            return dict(at=time, facts=facts, people=people, size={k: now.tall(now.things[k]) for k in {*people, thing}-{None}},
+            now = Moment(self.shot, *scene, self.aspect, time, details.omit if check else ())
+            facts, people, thing = now.facts(check)
+            out = dict(at=time, facts=facts, people=people, size={k: now.tall(now.things[k]) for k in {*people, thing}-{None}},
                         shown={k: len(q.dots) > 0 and now.cover(q, q.dots, .1*q.size)[0] < .98 for k, q in now.people.items()},
                         called={k: one.called for k, one in now.things.items()})
+            if check:
+                from .render import counts
+                from .grow import automatic
+                picture, camera = scene
+                cost = counts(self.shot, picture, time)
+                nature = getattr(picture, "_nature", {})
+                cost.update(crowd=details.crowd, lamps=len(getattr(picture, "lamps", ())), sites=details.sites, grounds=details.grounds,
+                            recorded_stretches=sum(details.records), towns=len(now.towns),
+                            simulations=details.simulations, volumes=len(nature.get("vols", ())),
+                            water=bool(nature.get("water")), weather=bool(nature.get("weather")),
+                            plants=sum(hasattr(o.mesh,"rule") for o in picture.objects),
+                            glass=sum(getattr(o.material,"transmission",0) > .3 for o in picture.objects))
+                cost["plant_layers"] = sum(sum(map(bool,o.mesh.plants)) for o in picture.objects if hasattr(o.mesh,"grove"))
+                if not cost["grounds"]:
+                    cost["grounds"] = sum(bool(automatic(k,o)) for k,o in zip(self.shot.meshes,picture.objects))
+                issues = contacts(now) | lamps(picture, now.lens, list(self.shot.data.get("lamps", {})))
+                out.update(cost=cost, actors=details.actors, times=details.times, holds=details.holds, issues=issues, blows=details.blows)
+                visible = now.numbers()
+                for k, q in now.things.items():
+                    if not k or k != q.called or q.clear or q.crowds or not q.size or q.water or q.joints: continue
+                    if any(getattr(o.material,"emission",0) or getattr(o,"light",False) for o,_ in q.ones): continue
+                    hidden = len(q.dots) >= 24 and visible.get(k, {}).get("visible") == 0 and now.cover(q,q.dots,.1*q.size)[0] == 1
+                    out["shown"][k] = not hidden and not outside(q, now.lens)
+            return out
         except Exception as problem:
+            if check:
+                problem.second = time
+                raise
             raise RuntimeError(f"Stopped looking at {clock(time)}: {str(problem)[:200]}") from problem
 
 
-def look(shot, aspect, start=0., end=None):
+def look(shot, aspect, start=0., end=None, *, check=False):
     """Look through a shot, or through the part of it that a film shows. Gives `found`, a list as `watch` gives it, when there is something to say,
     and `looked` when it did not look at all of it."""
+    if check: return preflight(shot, aspect)
     end, out = shot.data["duration"] if end is None else end, {}
     try:
         return through(shot, aspect, start, end, out, True)
@@ -775,11 +953,13 @@ def turning(key, out, within, see):
     return (out+within)/2
 
 
-def backward(shot, start, end, called={}):
+def backward(shot, start, end, called={}, check=False):
     """The sentences for what strikes from the wrong side, one for each thing that does."""
     found, met = [], []
-    with suppress(Exception):                         # a blow that cannot be stops the shot, and that is said elsewhere
-        met = behind(shot, start, end)
+    if check:
+        met = behind(shot, start, end, check=True)
+    else:
+        with suppress(Exception): met = behind(shot, start, end)
     for name in dict.fromkeys(who for _, who, *_ in met):
         mine = [m for m in met if m[1] == name]
         at, _, _, face, turns = mine[0]
@@ -802,15 +982,22 @@ def said(shot, parts, seen, see, called, every):
             for x, y in runs(np.array([key in s["facts"] for s in mine])):
                 t0, t1, whole = a+x*step, a+y*step, y-x == len(mine)
                 lasts = min({"cut": 1, "feet": 60}.get(kind, .45), (.6 if kind in ("cut", "feet") else .4)*(b-a))
+                if see is None:
+                    t0, t1 = mine[x]["at"], mine[y-1]["at"]
+                    if kind in ("inside", "under"): lasts = 0
+                    if kind=="hidden" and any(key[1] in s["holds"] and s["facts"][key]["share"]>.98 for s in mine[x:y]):
+                        lasts = 0
                 if t1-t0+step < lasts:
                     continue
-                if kind in ("hidden", "inside", "fills", "under", "buried"):
+                if see and kind in ("hidden", "inside", "fills", "under", "buried"):
                     t0 = turning(key, mine[x-1]["at"], mine[x]["at"], see) if x else a
                     t1 = turning(key, mine[y]["at"], mine[y-1]["at"], see) if y < len(mine) else b
                 if t1-t0 < lasts and not whole:
                     continue                          # it passes
                 facts = [s["facts"][key] for s in mine[x:y]]
                 when = "for the whole shot" if whole and every and len(parts) == 1 else f"from {t0:.1f} to {t1:.1f} s"
+                if see is None:
+                    when = f"at {clock(t0)}" if x+1 == y else f"at checks from {t0:.2f} to {t1:.2f} s"
                 at = mine[(x+y)//2]["at"]
                 tell = lambda what, fix: found.append(finding(kind, at, capital(what), fix))
                 if kind == "hidden":
@@ -873,6 +1060,10 @@ def said(shot, parts, seen, see, called, every):
     if every and not any(k[0] in ("inside", "fills", "nothing", "under") for s in seen for k in s["facts"]):
         for name in dict.fromkeys(q for s in seen for q in s["shown"]):
             if not any(s["shown"].get(name) for s in seen) and not any(k[:2] in (("hidden", name), ("buried", name)) for s in seen for k in s["facts"]):
+                if see is None:
+                    if sum(name in s["shown"] for s in seen) >= 3:
+                        found.append(finding("unseen", parts[0][0], f"{called[name]} never shows at the checked times.", "If it should show, turn the camera toward it.", wrong=False))
+                    continue
                 name = called[name]
                 found.append(finding("unseen", parts[0][0], f"{name} is never in the picture.", f"Turn the camera to {name}, or take {name} out."))
         for name in dict.fromkeys(q for s in seen for q in s["size"]):

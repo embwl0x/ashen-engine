@@ -1,6 +1,8 @@
 """Cloth and strands: particles, lengths, wind and bodies, stepped natively."""
 import ctypes as ct
 import sys
+from contextlib import contextmanager
+from contextvars import ContextVar
 from copy import copy
 from functools import cache
 from pathlib import Path
@@ -10,10 +12,12 @@ from ashen_core import Material
 from scipy import sparse
 
 from .crew import once
+from .once import whole
 from .schema import Problem
 from .sculpt import Figure
 
 LIBRARY = Path(__file__).resolve().parents[2] / ".build/ashen.dylib"
+recordings = ContextVar("recordings", default=None)
 PTR = ct.c_void_p
 # What Linux compiles the first time it is needed: the sources, then the headers they use.
 NATIVE = {"cloth": (("mac/metal/Cloth.cpp", "mac/metal/Fall.mm"), ("mac/metal/Contact.h", "mac/metal/Fall.h", "linux/native/simd/simd.h", "linux/native/dispatch/dispatch.h")),
@@ -110,6 +114,15 @@ def rows(value, wide, count, name, message):
     return a.reshape(-1, wide)
 
 
+@contextmanager
+def recording(counts):
+    token = recordings.set(counts)
+    try:
+        yield
+    finally:
+        recordings.reset(token)
+
+
 class Cloth:
     """A sheet or a bundle of strands.
 
@@ -190,26 +203,35 @@ class Cloth:
         """
         if seconds < 0 or rate <= 0 or settle < 0: raise ValueError("Cloth needs a positive rate and nonnegative duration and settle time")
         intervals, first = int(np.ceil(seconds*rate)), round(settle*rate)
+        if (asked := recordings.get()) is not None:
+            # Check the inputs at the requested moments without solving the stretches between them.
+            asked.append((first+intervals+30)//30)
+            def pose(t):
+                t = min(seconds, max(0., t))
+                values = dict(wind=wind, pins=pins, bodies=bodies, skin=skin)
+                return self.moving().step(t, 1/rate, steps=steps, **{k:f(t) if callable(f) else f for k,f in values.items()})
+            return pose
         playback = intervals/seconds if seconds else rate
         fixed, changes, run = {}, {}, copy(self)
         run.pins = self.pins.copy()
         if self.body is not None: run.body = self.body.copy()
         for k, v in dict(pins=pins, bodies=bodies, skin=skin, wind=wind).items(): (changes if callable(v) else fixed)[k] = v
-        poses = [] if first else [run.p[None]]
+        poses = [] if first else [run.p.copy()]
         for n in range(-first, intervals+1, 30):          # whoever draws the film solves each stretch once, for all
             motion = []
             for i in range(n, min(n+30, intervals+1)):
                 hz = playback if i > 0 else rate
                 t = seconds if i == intervals else max(i, 0)/hz
                 motion.append((i/hz, 1/hz, {k: None if (a := f(t)) is None else np.array(a, "f4") for k, f in changes.items()}))      # a shot can write into the same array again
-            some, state = once(solved, run, steps, fixed, motion)
+            some, state = whole(solved, run, steps, fixed, motion, local=once)
             run = copy(self)
             vars(run).update(state)
-            poses.append(some[max(-1-n, 0):])
-        frames = np.concatenate((*poses, poses[-1][-1:]))  # Hold the last pose for the final cubic segment.
+            # Keep views into the mapped stretches, including across the ends of a cubic segment.
+            poses.extend(some[max(-1-n, 0):])
+        poses.append(poses[-1])
         self.p[:], self.v[:] = state["p"], state["v"]      # who holds these arrays goes on seeing this cloth
         vars(self).update({k: v.copy() if isinstance(v, np.ndarray) else v for k, v in state.items() if k not in ("p", "v")})
-        return lambda t: between(frames, intervals+1 if t >= seconds else t*playback+1)
+        return lambda t: between(poses, intervals+1 if t >= seconds else t*playback+1)
 
 
 def solved(cloth, steps, fixed, motion):
@@ -233,6 +255,11 @@ def between(frames, x):
 def weave(points, quads, *, stretch=1e-8, shear=3e-7, bend=9e-6):
     """Links and compliance for a sheet of quads. Lower is stiffer."""
     p, q = np.asarray(points, float), np.asarray(quads)
+    links, give = whole(woven, p, q, stretch, shear, bend)
+    return tuple(a if a.flags.writeable else a.copy() for a in (links, give))
+
+
+def woven(p, q, stretch, shear, bend):
     edges = np.unique(np.sort(np.stack((q, np.roll(q, -1, 1)), 2).reshape(-1, 2), 1), axis=0)
     diagonal = np.concatenate((q[:, [0, 2]], q[:, [1, 3]]))
     both = np.concatenate((edges, edges[:, ::-1]))
@@ -277,20 +304,24 @@ class Fabric:
 
     def __init__(self, quads, count, *, rounds=2, thickness=.003):
         self.thickness = thickness
-        self.smooth = sparse.identity(count, "f4", "csr")
+        self.smooth, self.tri, self.spread, self.a, self.b, self.corners = whole(Fabric.tables, quads, count, rounds)
+
+    @staticmethod
+    def tables(quads, count, rounds):
+        smooth = sparse.identity(count, "f4", "csr")
         for _ in range(rounds):
-            w, quads = subdivide(quads, self.smooth.shape[0])
-            self.smooth = (w @ self.smooth).tocsr()
-        n, t = self.smooth.shape[0], triangles(quads)
-        self.tri = t
-        self.spread = sparse.csr_matrix((np.ones(3*len(t), "f4"), (t.T.reshape(-1), np.tile(np.arange(len(t)), 3))), (n, len(t)))
+            w, quads = subdivide(quads, smooth.shape[0])
+            smooth = (w @ smooth).tocsr()
+        n, t = smooth.shape[0], triangles(quads)
+        spread = sparse.csr_matrix((np.ones(3*len(t), "f4"), (t.T.reshape(-1), np.tile(np.arange(len(t)), 3))), (n, len(t)))
         e = np.stack((quads, np.roll(quads, -1, 1)), 2).reshape(-1, 2)
         _, first, uses = np.unique(np.sort(e, 1), axis=0, return_index=True, return_counts=True)
-        self.a, self.b = e[first[uses == 1]].T
-        m = len(self.a)
+        a, b = e[first[uses == 1]].T
+        m = len(a)
         s = 2*n+np.arange(m)
-        self.corners = np.concatenate((t.reshape(-1), (t[:, ::-1]+n).reshape(-1),
-                                       np.stack((s, s+2*m, s+m, s+m, s+2*m, s+3*m), 1).reshape(-1))).astype("u4")
+        corners = np.concatenate((t.reshape(-1), (t[:, ::-1]+n).reshape(-1),
+                                  np.stack((s, s+2*m, s+m, s+m, s+2*m, s+3*m), 1).reshape(-1))).astype("u4")
+        return smooth, t, spread, a, b, corners
 
     def mesh(self, points, color, *, roughness=.85, metallic=0):
         """color is hex or linear RGB. The mesh carries its own finish, so give it here and not to s.add."""

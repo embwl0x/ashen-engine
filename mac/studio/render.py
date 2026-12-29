@@ -19,11 +19,11 @@ from ashen_core import Renderer, save_png
 from encode import stream
 from .audio import soundtrack
 from .crew import flow
-from .once import went
+from .once import film as sharing, went
 from . import lean, sound
 from .direct import Script
-from .flatten import material_row
-from .lens import walk
+from .flatten import material_row, motion_ids, same_particles
+from .lens import moments, walk
 from .live import Live, allow, moved, opened
 from .machine import Machine, film
 from .scene import Shot, framing
@@ -40,6 +40,17 @@ EXACT = r"([1-9]\d{1,3})x([1-9]\d{1,3})"
 SIZE = {"type": "string", "pattern": "^("+"|".join(SIZES)+"|"+EXACT+")$", "description": ", ".join(SIZES)+", or exact pixels such as 1080x1350"}
 
 
+def movie_suffix(codec):
+    return ".mov" if codec in ("prores", "prores4444") else ".mp4"
+
+
+def movie_options(codec):
+    options = dict(hdr=codec == "hdr")
+    if codec == "hevc": options["hevc"] = True
+    if codec == "prores4444": options["prores4444"] = True
+    return options
+
+
 def dimensions(data, size):
     if size not in SIZES:
         w, h = map(int, re.fullmatch(EXACT, size).groups())
@@ -53,6 +64,8 @@ def dimensions(data, size):
 def cast(poses):
     """The poses of one exposure with the same things in each. A named thing, or a copy with
     an id, that comes or goes in between holds still where it was seen."""
+    if any(camera.near != poses[0][1].near for _, camera in poses[1:]):
+        raise ValueError("the near plane moves during the exposure")
     lists = []
     for scene, _ in poses:
         plain, named = 0, {}
@@ -80,10 +93,19 @@ def cast(poses):
         lists = [{k: one[k] if k in one else next(o[k] for o in lists if k in o) for k in order} for one in lists]
     changed = [list(one.values()) for one in lists]
     for k, crowd in enumerate(zip(*changed)):
-        ids = [getattr(o, "ids", None) for o in crowd]
+        middle = crowd[len(crowd)//2]
+        if hasattr(middle.mesh, "born"):
+            for one, obj in zip(changed, crowd):
+                one[k] = same_particles(middle, obj)
+            continue
+        ids = [motion_ids(o) for o in crowd]
+        if any(i is not None and i.dtype.names for i in ids) and any(i is None or not i.dtype.names for i in ids):
+            raise ValueError("Give born throughout the motion of a swarm")
         if any(i is None for i in ids) or all(np.array_equal(ids[0], i) for i in ids[1:]):
             continue
         every = np.unique(np.concatenate(ids))
+        if every.dtype.names and np.any(every["copy"][1:] == every["copy"][:-1]):
+            raise ValueError("a copy starts over during the exposure")
         for one, part in zip(changed, joined(crowd, ids, every)):
             one[k] = part
     out = []
@@ -121,6 +143,7 @@ def joined(crowd, ids, every):
             field[moving] = getattr(one, k)[stays]
             setattr(whole, k, field)
         whole.ids, whole.count = every, len(every)
+        if every.dtype.names: whole.ids, whole.born = every["copy"], every["born"]
         whole.low, whole.high = low.copy(), high.copy()
         yield whole
 
@@ -277,6 +300,8 @@ def drawn(o):
 
 def prepare(shot, plan):
     """Choose the cut of the pieces before planning any flight or sound."""
+    shot.picture_height = plan["internal"][1]
+    shot.picture_aspect = plan["internal"][0]/shot.picture_height
     height = plan["internal"][1] if plan["geometry"]=="auto" else None
     if isinstance(shot, Script):
         if getattr(shot,"piece_detail",None)!=height:
@@ -476,7 +501,7 @@ class Drawing(Reader):
             nature_seen(scene, camera)
         if growing:
             from .grow import seen
-            whole, high = scene.objects, self.plan["internal"][1]
+            whole, high = scene.objects, self.size[1] if self.action=="closer" else self.plan["internal"][1]
             while True:                                                        # as finely as the picture shows, or as this renderer can draw
                 scene.objects = list(whole)
                 seen(scene,camera,self.size[0]/self.size[1],high)
@@ -521,11 +546,12 @@ class Drawing(Reader):
         first = lo if self.memory else t
         self.shot.sites.pop("lenses",None)
         # Where the lens first stands is where the town is cut for, so that comes first. Nothing is made for it unless it is drawn.
-        scene,_ = here = self.pose_at(first) if first==t else self.shot.frame(first,still=True)
-        self.next_pose = (lo,first,here) if first==t else None
+        ready = first==t and not self.shot.has_faces
+        here = self.pose_at(first) if ready else self.shot.frame(first,still=True)
+        self.next_pose = (lo,first,here) if ready else None
         self.paths[lo],self.lenses[lo] = [],{}
-        if self.memory or self.shot.sites.get("lenses"):
-            times = set(np.linspace(lo,hi,2+int((hi-lo)*2))) | {k for k in self.keys if lo<k<hi}
+        if self.memory or self.shot.has_faces or self.shot.sites.get("lenses"):
+            times = moments(self.shot,lo,hi,self.keys)
             cameras,self.lenses[lo] = walk(self.shot,times)
             if self.memory:
                 path = [(*v.eye,2*np.tan(np.radians(v.fov/2))/self.plan["internal"][1]) for v in (cameras[k] for k in sorted(times))]
@@ -594,10 +620,15 @@ class Drawing(Reader):
                 if preview:
                     self.framed[t] = framing(shot, *pose_at(t), w/h)
                 return frame
+        def moment(i):
+            if self.plan.get("paths"):
+                from ashen_core.renderer import shutter_moment
+                return shutter_moment(self.plan["paths"],total,i)
+            return (i+.5)/total
         if total==1 or not interval or preview:
             scene, camera = ready or pose_at(t)
         else:
-            scene, camera = pose_at(max(lo,t+interval*(.5/total-.5)))
+            scene, camera = pose_at(max(lo,t+interval*(moment(0)-.5)))
         if preview:
             self.framed[t] = framing(shot, scene, camera, w/h)
         if total == 1 or not interval:
@@ -605,7 +636,7 @@ class Drawing(Reader):
         # Evaluate animation at actual shutter times, even for previews.
         def exposure():
             for i in range(total):
-                sample = t+interval*((i+.5)/total-.5)
+                sample = t+interval*(moment(i)-.5)
                 if i or preview:
                     yield pose_at(min(hi,max(lo,sample)))
                 else:
@@ -632,7 +663,8 @@ class Drawing(Reader):
         step = 1/self.plan["fps"]
         near = self.pose_at(t), *self.halves((t-.5*step, t+.5*step), lo, hi)
         there = [[getattr(o, "known_as", None) for o in scene.objects] for scene, _ in near]
-        line = there[0] == there[1] == there[2] and self.straight([near[1], near[0], near[2]], self.size[1]) is not None
+        high = self.size[1]/3 if self.draft else self.size[1]
+        line = there[0] == there[1] == there[2] and self.straight([near[1], near[0], near[2]], high) is not None
         self.straights[round(t, 6)] = line
         return cast(near[1:]) if line else None
 
@@ -645,27 +677,17 @@ class Drawing(Reader):
         return self.straights[round(t, 6)]
 
     def follow(self, t, lo, hi, interval):
-        """A frame of a film that runs, with its motion blur, for one new pose. The poses stand halfway between the frames
-        and each serves the frame before it and the one after. A film that is to keep also looks at the middle of the frame,
-        so nothing quick slips by, and where that is a pixel off the line it takes the poses it needs. Where three poses in a
-        row are not on a line, a draft takes three of its own, and blends between them or, where something hops or spins
-        fast, shows each for a third of the time."""
+        """Share the half frames but always look at the middle. Even in a draft the near plane can move there alone."""
         step, total, high = 1/self.plan["fps"], self.plan["subframes"], self.size[1]
         within = min(1, interval/step)
-        if not self.draft:
-            ends = self.between(t, lo, hi)
+        ends = self.between(t, lo, hi)
+        if ends or not self.draft:
             return ends and self.renderer.sweep(*ends, t, within=within)
-        near = self.halves((t-1.5*step, t-.5*step, t+.5*step), lo, hi)
-        there = [[getattr(o, "known_as", None) for o in scene.objects] for scene, _ in near]
-        # The oldest pose tells how the motion bends. Over twice the time a curve strays four times as far, so a draft is off by three pixels at most.
-        if there[0] == there[1] == there[2] and self.straight(near, high/12):
-            ends = cast(near[1:])                                             # without the oldest, which may hold what is gone by now
-        else:
-            near, within = [self.pose_at(min(hi, max(lo, t+k))) for k in (-interval/2, 0, interval/2)], 1
-            line = self.straight(near, high/3)
-            ends = line and line[::2]
-        if ends:
-            return self.renderer.sweep(*ends, t, within=within)
+        near = [self.pose_at(min(hi, max(lo, t+k))) for k in (-interval/2, 0, interval/2)]
+        # A replacement or a moving plane needs the actual shutter samples, even in a draft.
+        line = cast(near)
+        if not bend(*line, .5, high/3):
+            return self.renderer.sweep(line[0], line[2], t)
         return self.renderer.submit((near[3*i//total] for i in range(total)), t)
 
 
@@ -677,6 +699,10 @@ def levels(pixels):
 def told(draw, shot, time):
     """What stands in a shot at one moment, counted as it would be drawn."""
     scene, _ = draw.pose_at(time)
+    return counts(shot, scene, time)
+
+
+def counts(shot, scene, time):
     # Traffic and broken pieces can follow the last named mesh.
     names, each = iter(shot.meshes), []
     for i, o in enumerate(scene.objects):
@@ -725,6 +751,14 @@ def gathers(shot, plan, settings, film, draft, free=True):
         plan["samples"] = settings["samples"] = 4                    # few looks leave the edges to these
 
 
+def plain(look):
+    """A photo shot uses Film while a draft is drawn or a hand moves."""
+    if look.get("quality") == "photo" or look.get("lighting") == "paths":
+        look.update(quality="film", lighting="raster")
+        look.pop("paths", None)
+        look.pop("gi_samples", None)
+
+
 def optics(shot, options, *args, resolve_settings=resolve):
     auto = ("aperture" not in options and options.get("subframes", 4) > 1
             and getattr(shot, "has_focus", False) and not getattr(shot, "soft", False))
@@ -734,15 +768,21 @@ def optics(shot, options, *args, resolve_settings=resolve):
     return plan, settings
 
 
-def planned(shot, action, args, size, wide, frames, fps, resolve_settings=resolve):
-    """How a shot is to be drawn: the plan, the settings of the renderer, and whether what it shows stands still."""
+def edges(shot, args):
+    """Samples requested by the shot before the device chooses how to gather them."""
     options = dict(args)
-    if action=="render" and hasattr(shot,"find_cuts"): shot.find_cuts()
-    if getattr(shot,"places",None) and args.get("quality","film")=="film":
+    if getattr(shot,"places",None) and args.get("quality","film")=="film" and args.get("lighting")!="paths":
         options.setdefault("subframes",48)            # soft edges of a cut-out add up from many samples
     sharp = args.get("subframes")==1 or args.get("quality")=="standard" and not any(args.get(k) for k in ("subframes","shutter","aperture","focus"))
-    if not sharp and getattr(shot,"soft",False):
+    if not sharp and getattr(shot,"soft",False) and args.get("quality")!="photo" and args.get("lighting")!="paths":
         options.setdefault("subframes",32 if options.get("quality","film") == "film" else 12)      # a soft edge is many sharp ones
+    return options, sharp
+
+
+def planned(shot, action, args, size, wide, frames, fps, resolve_settings=resolve):
+    """How a shot is to be drawn: the plan, the settings of the renderer, and whether what it shows stands still."""
+    if action=="render" and hasattr(shot,"find_cuts"): shot.find_cuts()
+    options, sharp = edges(shot, args)
     plan, settings = optics(None if sharp else shot,options,action,size,*wide,frames,fps,resolve_settings=resolve_settings)
     prepare(shot,plan)
     if resolve_settings is resolve and "samples" not in args: gathers(shot,plan,settings,action=="render",size=="draft","subframes" not in args)
@@ -790,8 +830,14 @@ def glimpse(shot, **args):
     return picture
 
 
-def render(shot, action, args, revision, *, renderer_type=Renderer, writer=stream, resolve_settings=resolve, aside=None):
+def render(shot, action, args, revision, **options):
     """Draw a take. Whoever has more to do before it may be seen gives a folder `aside` for it, and moves it when it is done."""
+    # Finding cuts and listening for impacts can already ask for a whole motion.
+    with sharing() if action=="render" else nullcontext():
+        return take(shot, action, args, revision, **options)
+
+
+def take(shot, action, args, revision, *, renderer_type=Renderer, writer=stream, resolve_settings=resolve, aside=None):
     start = perf_counter()
     size = args.get("size", {"render":"full", "preview":"hd", "board":"draft"}[action])
     w, h = dimensions(shot.data, size)
@@ -881,11 +927,10 @@ def render(shot, action, args, revision, *, renderer_type=Renderer, writer=strea
 
         if action == "render":
             codec = plan["codec"]
-            dest = directory/("film.mov" if codec == "prores" else "film.mp4")
+            dest = directory/("film"+movie_suffix(codec))
             with closing(drawn_at([i/fps for i in range(count)])) as ready:
                 if timed: draw.begin()
-                writer(dest, lambda t: lambda: next(ready), count, fps, w, h, hdr=settings.get("hdr", False),
-                       **({"hevc": True} if codec == "hevc" else {}))
+                writer(dest, lambda t: lambda: next(ready), count, fps, w, h, **movie_options(codec))
                 if timed: draw.finish(machine)
                 for _ in ready: pass                                       # past its last picture it adds up what they told
             weather = draw.weather

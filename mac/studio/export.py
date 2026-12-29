@@ -27,6 +27,7 @@ from . import glb, home, shell, usd
 from .crew import each, every, hands, once
 from .glb import TURN, Clip, Piece, Stage, apart, eight, linear, quaternions, srgb
 from .faces import performed
+from .flatten import inked
 from .lighter import Sheet, edges, facing, thin, told, unit
 from .once import lasting
 from .pictures import DARK, MOVIES
@@ -122,7 +123,7 @@ def outside(parts, cell=350, rim=8):
 def worn(F):
     """The coat of a figure from pictures all round it: places closer together than its points, the way they face and their colour. As `coreWorn` in
     Core.metal does it, without what changes with the side one looks from."""
-    rest, c = F.rest, F.coat; f = rest.corners.reshape(-1, 3).astype(np.int64); p, n, base = rest.positions, rest.normals, rest.surface[:, :3]; seen = rest.worn.seen; full = c.start.shape[0]; N = len(p)
+    rest, c = F.rest, F.coat; f = rest.corners.reshape(-1, 3).astype(np.int64); p, n, base = rest.positions, rest.normals, inked(rest)[:, :3]; seen = rest.worn.seen; full = c.start.shape[0]; N = len(p)
     _, first = np.unique(np.sort(np.concatenate((f[:, :2], f[:, 1:], f[:, ::2])), 1) @ [N, 1], return_index=True); pairs = np.concatenate((f[:, :2], f[:, 1:], f[:, ::2]))[first]
     mixed = lambda a: np.concatenate((a, a[pairs].mean(1), a[f].mean(1)), dtype="f4"); at, face, ink = mixed(p), unit(mixed(n)), mixed(base); lost = mixed((seen["own"][:, 0, 0] == -127).astype("f4")) > .5; share = mixed(seen["face"]/np.float32(255)); total, much = np.zeros((len(at), 3), "f4"), np.zeros(len(at), "f4"); dim = much.copy(); even = c.even.reshape(-1, 12, 4)
     for k in range(full):
@@ -281,6 +282,39 @@ def track(clip, node, times, rest, move=None, turn=None, size=None):
         elif np.abs(w[0]-still).max() > near: ends = slice(None, None, max(1, len(times)-1)); clip.tracks.append((node, word, times[ends], w[ends].astype("f4")))      # held from start to end, so the clip stays as long as it is
 
 
+def placement(shot,p,t,carried):
+    """Cameras and lights leave in world space. Models keep their own animated nodes."""
+    graph = shot.frames(p,t) if shot.joined else None
+    p["camera"] = shot.view_at(p,t,view="camera",frames=graph)
+    p["views"] = {v:shot.view_at(p,t,view=v,frames=graph) for v in p.get("views",{})}
+    if not graph: return
+    p["parents"] = {k:graph.parent(k) for k in carried}
+    lamps = {}
+    for key,lamp in p.get("lamps",{}).items():
+        if "on" not in lamp:
+            lamps[key] = lamp
+            continue
+        frame = graph.find(lamp["on"])
+        for i,(R,T) in enumerate(zip(frame.R,frame.T)):
+            row = {k:R@v+T if k in ("position","to","aim") else v for k,v in lamp.items() if k!="on"}
+            row["radius"] = lamp.get("radius",.03)*np.cbrt(abs(np.linalg.det(R)))
+            lamps[key if not i else f"{key}.{i}"] = row
+    p["lamps"] = lamps
+
+
+def carriers(stage,top,clip,f,now,host):
+    """An animated parent node per copy. The child keeps its own placement and clips."""
+    nodes = []
+    frames = (p["parents"][host] for p in now)
+    for row in zip(*(np.concatenate((a.R,a.T[...,None]),2) for a in frames)):
+        at,R,scale = apart(row)
+        move,turn,size = at@TURN.T,quaternions(TURN@R@TURN.T),scale[:,[0,2,1]]
+        n = stage.add(host+"_parent",top,move=tuple(move[0]),turn=tuple(turn[0]),size=tuple(size[0]))
+        track(clip,n,f,stage.nodes[n],move,turn,size)
+        nodes.append(n)
+    return nodes
+
+
 def instants(c):
     """When to look at a clip of a model: at each of its keys, just before every jump, and between keys that lie far apart. A file holds
     times as short numbers, so these are such numbers already, each one later than the one before."""
@@ -311,7 +345,7 @@ class Out:
         solid, hair = [], []; host = max((n for n in S.meshes if not S.doc["parts"].get(n, {}).get("grow")), key=lambda n: len(S.meshes[n].positions), default=None)
         for (n, m), (B, W) in zip(S.meshes.items(), together(lambda n: rig.held(tied[n]) if rig else (None, None), S.meshes)):
             if S.doc["parts"].get(n, {}).get("grow"): hair.append((m.positions, m.normals, m.surface, B, W, (S.meshes[host].positions, S.meshes[host].normals) if host else None))
-            else: solid.append((m.positions, m.normals, m.surface, m.corners, B, W))
+            else: solid.append((m.positions, m.normals, inked(m), m.corners, B, W))
         if self.asked != FULL and len(solid) > 1:
             def left(job):
                 q, seen = job
@@ -339,7 +373,7 @@ class Out:
         if hasattr(F, "coat"): rest, bind = F.rest, F.bind
         else: rest, bind, _ = F.rested(False, False)
         self.whole += len(rest.corners)//3; rig = Rig(stage, F, root, None, [bind]); clips and self.has(rig.can()); B, W = rig.held(bind)
-        surface, coat = together(lambda job: job(), [lambda: fewer([(rest.positions, rest.normals, rest.surface, rest.corners, B, W)], self.want), lambda: worn(F) if hasattr(F, "coat") else None])
+        surface, coat = together(lambda job: job(), [lambda: fewer([(rest.positions, rest.normals, inked(rest), rest.corners, B, W)], self.want), lambda: worn(F) if hasattr(F, "coat") else None])
         piece, played = together(lambda job: job(), [lambda: small(stage, surface, name, unlit=True, coat=coat), rig.clips if clips else list])
         stage.add(name+"_body", root, mesh=stage.put(name, [piece]), skin=rig.skin)
         if clips: stage.clips += played; self.say("The move turn only changes the way it faces, so it is not a clip.")
@@ -348,18 +382,37 @@ class Out:
         if hasattr(F, "coat") and F.coat.rings[3]: self.say(f"{name} is a little softer there. Ashen brings its detail up to that of its pictures while it draws.")
         return root, rig
 
-    def model(self, M, name, up=-1, clips=True):
+    def model(self, M, name, up=-1, scene=None):
         """A model the way it came: its own nodes, bones, pictures, shapes and clips."""
         if self.asked: self.say("A model leaves with the triangles it came with.")
-        stage = self.stage; root = stage.add(name, up); whole = np.eye(4); whole[:3, :3] = TURN; whole = whole @ M.place @ M.axes; self.whole += M.triangles; matrix = lambda A: (lambda t, R, s: dict(move=tuple(t), turn=tuple(quaternions(R[None])[0]), size=tuple(s)))(*apart(A)); needs = any(not q["still"] for q in M.parts)
+        stage = self.stage; root = stage.add(name, up); whole = np.eye(4); whole[:3, :3] = TURN; whole = whole @ M.place @ M.axes; matrix = lambda A: (lambda t, R, s: dict(move=tuple(t), turn=tuple(quaternions(R[None])[0]), size=tuple(s)))(*apart(A)); needs = any(not q["still"] for q in M.parts)
         T, L, S, rest = M.settings(0, "none"); W = M.tree.stand(T, L, S); above = M.tree.above; own = lambda W: np.where((above < 0)[:, None, None], W, np.linalg.pinv(W[..., above, :, :]) @ W); local = own(W); top = stage.add(name+"_stand", root, **matrix(whole)) if needs else root; spot = {}
         if needs:
             for level in M.tree.levels:
                 for i in level: spot[i] = stage.add(M.nodes[i], spot[above[i]] if above[i] >= 0 else top, **matrix(local[i]))
-        looks, meshes, skins, shaped = {}, {}, {}, []; hidden = rest[len(M.shapes):]
+        visible = slice(len(M.shapes), len(M.shapes)+len(M.nodes))
+        seen, hidden, played = np.zeros(len(M.nodes), bool), np.zeros(len(M.nodes), bool), []
+
+        def play(out, times, settings):
+            """Keep a part if any exported sample shows it."""
+            now = [settings(t) for t in times]; L = own(np.stack([M.tree.stand(*q[:3]) for q in now])); T, R, S = apart(L); f = times.astype("f4")
+            for i, node in spot.items(): track(out, node, f, stage.nodes[node], T[:, i], quaternions(R[:, i]), S[:, i])
+            rows = np.stack([q[3] for q in now]); shown = rows[:, visible] > 0
+            seen[:] |= shown.any(0); hidden[:] |= ~shown.all(0)
+            played.append((out, f, rows[:, :len(M.shapes)].copy()))
+
+        if needs and scene: play(*scene)
+        elif needs:
+            for c in M.clips:
+                out = Clip(c.name, float(c.length), loop=False); stage.clips.append(out)
+                play(out, instants(c), lambda t: M.settings(t, [dict(clip=c.name, loop=False)]))
+        if not played: seen = rest[visible] > 0
+        if (seen & hidden).any(): self.say("Parts that appear and vanish during a clip stay in sight.")
+        looks, meshes, skins = {}, {}, {}
         for q in M.parts:
+            if not seen[q["node"]]: continue
             k, i, paint = q["mesh"], q["node"], q["paint"]; put = M.own[i] @ M.arrays[f"instances.{i}"][q["instance"]] if "instance" in q else M.own[i]
-            if hidden[i] <= 0: continue
+            self.whole += len(M.solids[k][3])//3
             if paint not in looks: looks[paint] = self.painted(M.meshes[k, paint].paint, f"{name}_{paint}")
             p, n, wrap, corners = M.solids[k]; ink = np.ascontiguousarray(wrap[:, 2]).view("u1").reshape(-1, 4); ink = None if ink.min() == 255 else np.c_[(ink[:, :3]/255)**2.2, ink[:, 3]/255].astype("f4"); uv = np.ascontiguousarray(wrap[:, :2]); joints = weights = None; skin = None; shapes, names = [], []; key = k, paint, q["still"], q["bent"]
             if key not in meshes:
@@ -379,21 +432,15 @@ class Out:
             elif q["still"]: node = stage.add(q["name"], root, mesh=meshes[key])
             elif np.allclose(put, np.eye(4), atol=1e-6) and stage.nodes[spot[i]].mesh is None: node = spot[i]; stage.nodes[node].mesh = meshes[key]
             else: node = stage.add(q["name"], spot[i], mesh=meshes[key], **matrix(put))
-            if q["bent"] and f"{k}.steps" in M.arrays: shaped.append((node, k)); w = self.amounts(M, k, rest); stage.nodes[node].shapes = tuple(w) if w.any() else ()
-        play = lambda clip, times, settings: self.played(M, spot, own, shaped, clip, times, settings) if needs else None
-        for c in M.clips if clips and needs else (): out = Clip(c.name, float(c.length), loop=False); play(out, instants(c), lambda t, c=c: M.settings(t, [dict(clip=c.name, loop=False)])); out.tracks = out.tracks or [(root, "move", np.float32([0, c.length]), np.zeros((2, 3), "f4"))]; stage.clips.append(out)      # one that holds still is a clip too
-        return root, play
-
-    def played(self, M, spot, own, shaped, out, times, settings):
-        """Fill a clip with a model as its settings are at some times."""
-        now = [settings(t) for t in times]; L = own(np.stack([M.tree.stand(*q[:3]) for q in now])); T, R, S = apart(L); f = times.astype("f4")
-        for i, node in spot.items(): track(out, node, f, self.stage.nodes[node], T[:, i], quaternions(R[:, i]), S[:, i])
-        rest = np.stack([q[3] for q in now]); shown = rest[:, len(M.shapes):][:, :len(M.nodes)]
-        if (np.ptp(shown, axis=0) > 0).any(): self.say("Parts that appear and vanish during a clip stay in sight.")
-        for node, k in shaped:
-            w = np.zeros((len(times), len(M.arrays[f"{k}.steps"])), "f4"); still = self.stage.nodes[node].shapes or 0
-            for a, row in enumerate(rest): w[a] = self.amounts(M, k, row)
-            if np.abs(w-still).max(initial=0) > 1e-4: out.tracks.append((node, "shapes", f, w))
+            if q["bent"] and f"{k}.steps" in M.arrays:
+                still = self.amounts(M, k, rest); stage.nodes[node].shapes = tuple(still) if still.any() else ()
+                for out, f, rows in played:
+                    w = np.array([self.amounts(M, k, row) for row in rows], "f4")
+                    if np.abs(w-still).max(initial=0) > 1e-4: out.tracks.append((node, "shapes", f, w))
+        if not scene:
+            for out, _, _ in played:      # one that holds still is a clip too
+                if not out.tracks: out.tracks.append((root, "move", np.float32([0, out.seconds]), np.zeros((2, 3), "f4")))
+        return root
 
     def amounts(self, M, k, rest):
         """How much of each shape of a mesh it wears."""
@@ -404,10 +451,12 @@ class Out:
 
     def painted(self, paint, name):
         """The material of a model as other programs name its parts."""
-        base, done, normal, shine = paint.pictures; v = [float(x) for x in paint.numbers]; fit = lambda a: a if a is None or max(a.shape) <= 4096 or self.want == FULL else np.asarray(Image.fromarray(a).reduce(int(np.ceil(max(a.shape)/4096)))); q = {}
+        base, done, normal, shine, *extra = paint.pictures; v = [float(x) for x in paint.numbers]; fit = lambda a: a if a is None or max(a.shape) <= 4096 or self.want == FULL else np.asarray(Image.fromarray(a).reduce(int(np.ceil(max(a.shape)/4096)))); q = {}
         if done is not None: q["finish"] = np.ascontiguousarray(fit(done)[..., [2, 0, 1]])
-        if done is not None and v[6] > 0:
-            shade = q["finish"]
+        ao = extra[0] if extra else done
+        if ao is not None and v[6] > 0:
+            shade = q["finish"] if ao is done else fit(ao)
+            if ao is not done: shade = np.repeat(shade[..., None], 3, 2) if shade.ndim == 2 else shade[..., :3]
             if v[6] < 1: shade = shade.copy(); shade[..., 0] = 255-v[6]*(255.-shade[..., 0])
             q["shade"] = shade
         if normal is not None: normal = fit(normal)[..., :3]; q["normal"] = normal if v[7] > 0 else np.dstack((normal[..., 0], 255-normal[..., 1], normal[..., 2]))
@@ -417,19 +466,24 @@ class Out:
 
     def scene(self, data, name):
         """Everything in a scene, moving as it does there, and its cameras."""
-        from . import dynamics
+        from . import dynamics, joins
         from .scene import Shot, pose
         from .ways import frames
         shot = Shot(data); data = shot.data; stage = self.stage; long = data["duration"]; even = np.linspace(0, long, int(np.clip(np.ceil(long*2*RATE), 1, 3600))+1)
 
-        def moments(t):
+        carried = joins.links(data) if shot.joined else {}
+
+        def moments(t, geometry=False):
             """Times as a file holds them, each one once, and everything as it is then."""
             t = np.unique(np.minimum(np.asarray(t, "f4").astype(float), long)); now = [pose(data, float(q)) for q in t]
             for q, p in zip(t, now):
                 dynamics.apply_drops(shot.drops, p, float(q))
-                if shot.flights:
-                    p["camera"] = shot.view_at(p, q, view="camera")
-                    p["views"] = {v: shot.view_at(p, q, view=v) for v in p.get("views", {})}
+                if geometry:
+                    if shot.joined:
+                        graph = shot.frames(p,q)
+                        p["placements"] = {k:graph.origin(k) for k in data["objects"] if k not in own}
+                elif shot.flights or shot.joined:
+                    placement(shot,p,q,carried)
             return t, now
         keys = [t for row in data.get("tracks", {}).values() for t, _ in row]
         keys += [float(hit["at"]) for drop in shot.drops.values() for hit in drop.hits if hit["at"] < long]      # where a fall turns round
@@ -442,15 +496,22 @@ class Out:
         far = np.array([np.abs(b-a).sum(1).max() for a, b in zip(map(turns, now), map(turns, now[1:]))]); wide = np.flatnonzero(far >= 180)
         if len(wide): times, now = moments(np.concatenate([times, *(np.linspace(times[i], times[i+1], int(far[i]//120)+2) for i in wide)]))
         first = now[0]; seen = shot.frame(0)[0].objects; top = stage.add(name); clip = Clip(name, float(long), loop=False); looks, meshes = {}, {}; f = times.astype("f4")
-        axes = lambda there, grow=None: (np.array([q.get("position", (0, 0, 0)) for q in there], float) @ TURN.T, quaternions(TURN @ np.array([rotate(*q.get("rotation", ())) for q in there], float) @ TURN.T),
+        axes = lambda there, grow=None: (np.array([joins.place(q)[1] if "pivot" in q else q.get("position", (0, 0, 0)) for q in there], float) @ TURN.T, quaternions(TURN @ np.array([rotate(*q.get("rotation", ())) for q in there], float) @ TURN.T),
                                          np.array([np.broadcast_to(np.asarray(q.get("scale", 1), float), 3) for q in there] if grow is None else grow)[:, [0, 2, 1]])
         homes = {}; own = [k for k, q in first["objects"].items() if q["shape"] in ("sculpture", "figure", "model", "place")]; from .drawn import Drawn
-        drawn = Drawn(self, shot, clip, own, {k: q["material"] for k, q in first["objects"].items() if q.get("material")}); _, shown = moments(drawn.f)
+        drawn = Drawn(self, shot, clip, own, {k: q["material"] for k, q in first["objects"].items() if q.get("material")}); _, shown = moments(drawn.f,geometry=True)
 
         def above(key):
             """The nodes a thing hangs under: its groups and every copy of them, which parts of one group share."""
             ups, way = [top], ()
-            for link in data.get("layout", {}).get(key, ()):
+            chain = data.get("layout",{}).get(key,())
+            # Bake just the attachment. The node keeps its own animation, bones and clips.
+            host = key if key in carried else next((k for k in reversed(chain) if isinstance(k,str) and k in carried),None)
+            if host:
+                if host not in homes: homes[host] = carriers(stage,top,clip,f,now,host)
+                ups,way = homes[host],(host,)
+                chain = () if host==key else chain[chain.index(host):]
+            for link in chain:
                 way += (link if isinstance(link, str) else id(link),)
                 if way not in homes:
                     if isinstance(link, str): move, turn, size = axes([p["groups"][link] for p in now]); new = [stage.add(link, up, move=tuple(move[0]), turn=tuple(turn[0]), size=tuple(size[0])) for up in ups]; [track(clip, n, f, stage.nodes[n], move, turn, size) for n in new]; self.things[new[0]] = "groups."+link
@@ -468,8 +529,7 @@ class Out:
                 asked = shape == "sculpture" and shot.said(key)
                 if rig and (do or life or own or asked): own = [{**q, "pose": {**(rig.pose or {}), **(q.get("pose") or {})}} for q in own] if isinstance(own, list) else {**(rig.pose or {}), **(own or {})}; rig.play(clip, times, *(np.stack(v) for v in zip(*[rig.stands(float(t), do, life, own or rig.pose, shot.headings.get(key), False, q.get("face") if asked else None) for t, q in zip(times, there)])))
             elif shape == "model":
-                body = shot.models[key]; _, play = self.model(body, key+"_"+item["model"], node, False)
-                if play: play(clip, times, self.turned(body, item, there, times))
+                body = shot.models[key]; self.model(body, key+"_"+item["model"], node, (clip, times, self.turned(body, item, there, times)))
             elif shape == "place":
                 for part, mesh, bright, shift in shot.places[key].at(0., item.get("life", 1), item.get("only"), item.get("without", ()), item.get("blinks")): mesh = still(mesh); look = self.painted(mesh.paint, f"{key}_{part}"); q = stage.looks[look]; q.unlit, q.finish = True, None; q.color = (*(np.array(q.color[:3])*bright), q.color[3]); stage.add(f"{key}_{part}", node, move=tuple(TURN @ np.asarray(shift, float)), mesh=stage.put(f"{key}_{part}", [plain(mesh, look)]))
                 self.say(f"{key} is a place from a picture. It comes along as it stands at the start.")
@@ -477,8 +537,12 @@ class Out:
             else:
                 chain = np.tile(np.eye(4), (len(shown), 1, 1))
                 for j, p in enumerate(shown):
+                    if shot.joined:
+                        origin = p["placements"][key]
+                        chain[j,:3,:3],chain[j,:3,3] = origin.R[0],origin.T[0]
+                        continue
                     q = p["objects"][key]; R, T = frames(shot.data, key, p); size = np.asarray(q.get("scale", 1), float)*(q.get("size", 1) if shape == "text" else 1); chain[j, :3, :3] = R[0] @ (rotate(*q.get("rotation", ()))*size); chain[j, :3, 3] = R[0] @ np.asarray(q.get("position", (0, 0, 0)), float)+T[0]
-                much = drawn.lay(key, node, chain, 0, len(frames(shot.data, key, first)[0]))
+                much = drawn.lay(key, node, chain, 0, len(ups))
                 if not much: self.say(f"{key} stands nowhere at the start, so there is nothing of it to bring along."); continue
                 self.whole += much
                 if shape == "picture" and Path(item["picture"]).suffix.lower() in MOVIES: self.say(f"{key} plays a movie. It keeps the picture it starts with.")
@@ -798,11 +862,12 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
     def ask(**q):
         if way == "mcp": return {"tool": "ashen_export", "arguments": {"name": given, **q}}
         if way == "call": return {"action": "export", "name": given, **q}
-        return " ".join(["./run.sh agent export", shlex.quote(str(given)), *(f"--{k}" if v is True else f"--{k} {v}" for k, v in q.items())])
+        return " ".join(["./run.sh agent export", shlex.quote(str(given)), *(f"--{k}" if v is True else f"--{k} {shlex.quote(str(v))}" for k, v in q.items() if v is not None and v is not False)])
     known = format in FORMATS or end in taught.writes()
     if not known and not (end in blender.WRITES and blender.found()):
         if way != "cli": raise Problem("format", f"Ashen writes {', '.join([*FORMATS, *(k[1:] for k in taught.writes())])}. It can be taught {end} from the command line with ./run.sh agent export NAME --format {format}")
-        return {**taught.lesson(end, "write", ask(format=format, **({"kind": kind} if kind else {}))), "or": f"Or export a .glb, which most programs open"+(f", and let Blender turn that into {end}" if end in blender.WRITES else "")+"."}
+        retry = ask(format=format, kind=kind, triangles=triangles, full=full, move=move, sound=sound)
+        return {**taught.lesson(end, "write", retry), "or": f"Or export a .glb, which most programs open"+(f", and let Blender turn that into {end}" if end in blender.WRITES else "")+"."}
     program = way == "cli" and isinstance(what, str) and what.endswith(".py") and Path(what).expanduser().is_file()      # asked for in a shell, as with ./run.sh shot
     if isinstance(what, str) and what.endswith(".json") and way == "cli":
         name, what = slug(Path(what).stem, "scene"), decode(Path(what).expanduser().read_bytes())

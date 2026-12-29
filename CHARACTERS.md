@@ -15,7 +15,9 @@ Start with `s.person(name="hero")` or put `"hero":{"shape":"person"}` in `object
 
 ## Deeds
 
-Name the props first, as in [Interval](examples/interval.py). After reviewing that script run `./run.sh shot examples/interval.py board`. The first line below needs its stool and cup. The second needs a cup within reach. Give a person the list. In JSON put the same list in `objects.hero.person.do`.
+Give `do` one phrase or a list in order. In JSON use `objects.hero.person.do`. Try `s.person(do="walk 2.5 m")` or `s.person(do=["walk 3 m","turn right","wave","sit"])`. A walk forward covers the person's height by default. Left and right turns are 90° from the person's point of view. Try `"run 6 m"`, `"turn left 45 degrees"` or `"wait 2 s"`.
+
+Name props first, as in [Interval](examples/interval.py). After reviewing that script run `./run.sh shot examples/interval.py board`. The first line below needs its stool and cup. The second needs a cup within reach.
 
 ```python
 s.person(do=["walk to the stool","sit","drink from the cup","stand up","wave"])
@@ -261,7 +263,7 @@ With `do` or `rig` use [deeds](#deeds). For a human put `route` inside a deed. T
 | `route` | Up to 32 [ordered actions](#direct-a-route). The last pose holds until the shot ends. |
 | `grasp` | Up to 16 [timed holds](#pick-up-a-prop). Animate the object and let the hands follow it. |
 | `ground`, `load_kg`, `pushes` | [Follow terrain, carry a pack and recover from a push](MOVEMENT.md). Inspect `framing.hero.balance`. |
-| `coat`, `locks` | Lengths from 0 to 1. Both respond to turns and `light.wind`. Below 9 °C `coat` defaults to 0.92. |
+| `coat`, `locks` | Lengths from 0 to 1. With the default outfit, `coat=1` uses the top's colour and `coat="#5a4a3a"` gives the same coat in brown. Both hair and coat respond to turns and `light.wind`. Below 9 °C `coat` defaults to 0.92. |
 | `speech`, `mouth`, `smirk` | [Timed speech poses, manual mouth control and asymmetric expression](PERFORMANCE.md). |
 | `incline` | Uniform slope from −18° to 18° for continuous motion or idle. Positive means uphill along local −Y. |
 | `in_place` | Default false. The figure advances automatically. Use true for a treadmill or to animate the root yourself. The steps go straight ahead, so the feet slide when you move the root along a curve. Use `route` for a walk with turns. |
@@ -307,7 +309,7 @@ Read `routes.hero` from validation before setting camera keys. Recheck after cha
 | `{"wait":0.6}` | Hold for 0.01 to 60 seconds, seated or standing. |
 | `{"stand":true}` | Rise from a seat before walking, turning or sitting again. |
 
-The route controls stepping. Keep `phase` and `incline` at zero and `in_place` false. `run` cannot follow a route. Tempo affects movement and leaves waits in seconds. Build matching floors, stairs and seats separately. For a continuous uphill walk at 12°, set `motion` to `walk`, `incline` to 12 and use a 0.1 m thick box with rotation `[-12,0,0]` and base position `[0,0,-0.102234]`. The top surface then crosses the origin.
+The route controls stepping. Keep `phase` and `incline` at zero and `in_place` false. `motion="run"` runs the walks of a route. Tempo affects movement and leaves waits in seconds. Build matching floors, stairs and seats separately. For a continuous uphill walk at 12°, set `motion` to `walk`, `incline` to 12 and use a 0.1 m thick box with rotation `[-12,0,0]` and base position `[0,0,-0.102234]`. The top surface then crosses the origin.
 
 ### Inspect a hand
 

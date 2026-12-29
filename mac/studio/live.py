@@ -220,7 +220,7 @@ def looking():
 def shown(pixels):
     """A frame small enough to look at, from RGB or from the P010 of an HDR film."""
     from PIL import Image
-    if pixels.dtype == np.uint16:
+    if pixels.ndim == 2 and pixels.dtype == np.uint16:
         high = pixels.shape[0]*2//3
         k = max(2, max(high, pixels.shape[1])//LONG//2*2)
         y = (pixels[:high:k, ::k]/64-64)/876
@@ -230,7 +230,17 @@ def shown(pixels):
         light = (np.maximum(pq-.8359375, 0)/(18.8515625-18.6875*pq))**(1/.1593017578125)*10000/203
         light = np.maximum(light @ np.array([[1.6605, -.1246, -.0182], [-.5876, 1.1329, -.1006], [-.0728, -.0083, 1.1187]]), 0)
         pixels = (np.clip(light/(1+light/4), 0, 1)**(1/2.2)*255).astype(np.uint8)
-    image = Image.fromarray(pixels)
+    if pixels.dtype == np.uint16:
+        size = pixels.shape[1::-1]
+        if max(size) > LONG:
+            small = tuple(max(1, round(n*LONG/max(size))) for n in size)
+            def channel(a):
+                plane = Image.fromarray(np.ascontiguousarray(a))
+                return (np.asarray(plane.resize(small, Image.Resampling.BOX)) >> 8).astype(np.uint8)
+            return Image.fromarray(np.stack([channel(a) for a in pixels.transpose(2,0,1)], -1))
+        image = Image.frombytes("RGB", size, np.ascontiguousarray(pixels), "raw", "RGB;16L")
+    else:
+        image = Image.fromarray(pixels)
     image = image.reduce(max(1, max(image.size)//LONG))
     image.thumbnail((LONG, LONG), Image.Resampling.BOX)
     return image

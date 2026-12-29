@@ -13,7 +13,8 @@ from . import clay, ways
 from .crew import every, once
 from .once import lasting
 from .schema import Problem
-from . import cast as players
+from . import cast as players, moves, steps
+from .hair import Worn
 from .hairwords import restyled, styled
 from .sculpt import Figure, norm, rotate
 from .swarm import Swarm
@@ -23,7 +24,7 @@ COLOURS = ("263447 253835 333237 92765d 8e3e31 663245 c38332 a9a495 496277 2e526
            "37343a 252a36 403831 3c5269 252527 817266 262d33 434748",
            "784332 af6945 e3a67b d28d63 f1ba94 613929 be8057",
            "201a1a 342321 502f20 191517 46322a b78452 843f2a 706760")
-CODE = hashlib.sha1(Path(__file__).read_bytes()).hexdigest()
+CODE = hashlib.sha1(b"".join(Path(m).read_bytes() for m in (__file__,moves.__file__,steps.__file__))).hexdigest()
 outside = WeakKeyDictionary()                # the people of each town
 
 
@@ -349,7 +350,10 @@ class Crowd:
             if isinstance(who,str) and style not in keys: keys[style] = source(who)
             if style in styles:
                 w = who["dressed"]
-                frames = players.Loop(styles[style],move,paces[styles[style],move])
+                beat_,period,step = paces[styles[style],move]
+                # They step as fast as they go, to a twentieth of a second, so that many share a loop.
+                if rate and step and not w.get("moves"): period = round(20*step/rate)/20
+                frames = players.Loop(styles[style],move,(beat_,period,step))
                 period,step = frames.period,frames.step
                 if step:
                     self.size[ids,1] = 1 if together>1 else self.size[ids,2].mean()
@@ -417,11 +421,12 @@ class Crowd:
         return start
 
     def detail(self,start,turn,eye,aim,fov,pixels,t=0):
+        from .lens import pitch
         start = self.travelled(start,turn,t)
         # A close camera can see a face long after the coat has left the frame.
         scale = self.stature[np.arange(len(start))%self.count]
         up = turn[:,:,2]*scale[:,None]
-        focal = pixels*np.linalg.norm(up,axis=1)/(2*np.tan(np.radians(fov/2)))
+        focal = np.linalg.norm(up,axis=1)/pitch(fov,pixels)
         def dots(z,r):
             delta = start+up*z-eye
             dist = np.maximum(.001,np.linalg.norm(delta,axis=1))
@@ -435,9 +440,24 @@ class Crowd:
         body = np.searchsorted([-1340,-405,-96],-dots(.96,1.19))
         return np.stack((body,np.searchsorted([-1050,-370,-96],-dots(1.55,.42)/(scale**.5))))
 
-    def drawing(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080,density=1,aim=None,lens=None):
+    def drawing(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080,density=1,aim=None,lens=None,check=None):
         start,turn,lap = self.places(t,R,T,target)
         start,turn = start.reshape(-1,3),turn.reshape(-1,3,3)
+        if check:
+            # A whole cycle of clothes per face would cost as much as the film. Keep the actual paths and focus points.
+            from ashen_core import box
+            for _, path, period in self.routes:
+                check.times.update((*path[1],period))
+            yield []
+            start = self.travelled(start,turn,t)
+            keep = np.tile(self.present,len(R))
+            height = np.tile(self.stature,len(R))
+            main = Swarm(box(.34,.22,1.8),start[keep],turn[keep],height[keep])
+            main.outline = True
+            check.crowd += main.count
+            self.locate(main,start,turn)
+            yield [main]
+            return
         if city and self.lanes:
             # In a town they walk round the camera as round anybody who stands in the way.
             far = np.asarray(eye)-start
@@ -599,22 +619,40 @@ class Crowd:
                 if hair is not None:
                     piece = group.subset(slice(None))
                     piece.records = group.records.copy()
-                    piece.records[:,28] = -1                  # only here does data carry the motion of the hair
                     piece.records[:,30] = -11
                     piece.known_as += ".hair"
-                    piece.mesh = hair
                     count = players.last_key(period)+1 if phase is None else len(poses)
-                    piece.records[:,32:] = [*hair.wind,.011*np.sin(2*np.pi*x/count),.006*np.sin(4*np.pi*x/count)]
-                    a = heads[int(j)%len(heads)]*(1-u)+heads[(int(j)+1)%len(heads)]*u
+                    def between(bone): return bone[int(j)%len(bone)]*(1-u)+bone[(int(j)+1)%len(bone)]*u
+                    a = between(heads)
                     if spin is not None:
-                        a[:,3] += (np.eye(3)-spin)@a[:,:3]@[0,.008,1.51]
+                        a[:,3] += (np.eye(3)-spin)@a[:,:3]@players.PIVOT
                         a[:,:3] = spin@a[:,:3]
+                    chest = between(hair.chest)
                     place = piece.records[:,:12].reshape(-1,3,4)
                     normal = piece.records[:,12:24].reshape(-1,3,4)
                     place[:,:,3] += place[:,:,:3]@a[:,3]
                     place[:,:,:3] = place[:,:,:3]@a[:,:3]
                     normal[:,:,:3] = normal[:,:,:3]@a[:,:3]
-                    out.append(piece)
+                    # Wind is in world metres. Carry its wave down the hair in head coordinates
+                    # so a shadow, a ray and the picture all use the same bent mesh.
+                    wind = .019*np.r_[hair.wind,0.]
+                    sway = np.array([.011*np.sin(2*np.pi*x/count),.006*np.sin(4*np.pi*x/count),0.])
+                    cuts = {}
+                    for row,frame in enumerate(place):
+                        one = piece.subset(slice(row,row+1))
+                        one.who = pick[row:row+1]
+                        one.known_as += f".{pick[row]}"
+                        gust,wave = np.linalg.solve(frame[:,:3],np.stack((wind+sway,.28*wind),1)).T
+                        height = 18*frame[2]
+                        height[3] += 5*t
+                        if not wind.any(): height[:] = 0
+                        key = (*gust,*wave,*height)
+                        if key not in cuts: cuts[key] = Worn.between(hair,a,chest,gust,((*wave,0),height))
+                        one.mesh = cuts[key]
+                        box = one.mesh.bounds()@frame[:,:3].T+frame[:,3]
+                        one.low,one.high = box.min(0),box.max(0)
+                        one.balls = np.r_[(one.low+one.high)/2,np.linalg.norm(one.high-one.low)/2][None]
+                        out.append(one)
             else:
                 group.mesh = mesh if p is mesh.positions else Figure(p,n,mesh.surface,mesh.corners)
                 out.append(group)
@@ -623,14 +661,16 @@ class Crowd:
                 at = (1-u)*path[int(j)]+u*path[(int(j)+1)%len(path)]
                 start[pick] += (turn[pick]@(at*self.size[own[pick]])[:,:,None])[:,:,0]
         if not city:
-            main = out[0]
-            feet = start.reshape(len(R),-1,3)
-            rise = turn[:,:,2].reshape(feet.shape)*self.stature[None,:,None]
-            main.whole = np.concatenate((feet[:,self.present],(feet+1.8*rise)[:,self.present])).reshape(-1,3)
-            main.position = main.whole.mean(0)
-            foot, mid = feet.mean(0), (feet+.9*rise).mean(0)
-            main.joints = {str(i)+suffix:q[i] for i in np.flatnonzero(self.present) for suffix,q in ((".foot",foot),(".middle",mid))}
+            self.locate(out[0],start,turn)
         yield out
+
+    def locate(self,main,start,turn):
+        feet = start.reshape(-1,self.count,3)
+        rise = turn[:,:,2].reshape(feet.shape)*self.stature[None,:,None]
+        main.whole = np.concatenate((feet[:,self.present],(feet+1.8*rise)[:,self.present])).reshape(-1,3)
+        main.position = main.whole.mean(0)
+        foot, mid = feet.mean(0), (feet+.9*rise).mean(0)
+        main.joints = {str(i)+suffix:q[i] for i in np.flatnonzero(self.present) for suffix,q in ((".foot",foot),(".middle",mid))}
 
 
 @lasting
@@ -684,10 +724,8 @@ BROAD = 1.85                                 # metres of a pavement round a bloc
 
 
 def strolling(mesh,density,seed,cold,wind,blocks=None,among=()):
-    """Each set of four lamp posts gives one block. Stay between the trees and the shop fronts. Blocks gives the one of each person."""
-    posts = next(group for k,group in mesh.street if k=="posts")
-    centres = posts.records[::4,3:12:4]
-    pitch = round((mesh.size-16)/np.sqrt(len(centres)),5)
+    """Stay between the trees and the shop fronts. Blocks gives the block of each person."""
+    centres,pitch = mesh.blocks
     rng = np.random.default_rng(seed+(58 if blocks is None else 61))
     n = max(1,round(len(centres)*pitch*min(.39*density,2.6)))         # no more than have room to walk
     which = np.arange(n)%len(centres)

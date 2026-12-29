@@ -186,9 +186,13 @@ class Reel:
 
     def usual(self, a, span=7):
         """The middle value of what surrounds each frame, without the frame itself."""
-        pad = np.pad(a, [(span, span)]+[(0, 0)]*(a.ndim-1), mode="edge")
-        around = np.stack([pad[span+k:len(pad)-span+k] for k in range(-span, span+1) if k], 0)
-        return np.median(around, 0)
+        out = np.empty_like(a)
+        offsets = np.r_[-span:0, 1:span+1]
+        for start in range(0, len(a), 2048):
+            end = min(start+2048, len(a))
+            around = np.clip(np.arange(start, end)[:, None]+offsets, 0, len(a)-1)
+            out[start:end] = np.median(a[around], 1, overwrite_input=True)
+        return out
 
 
 def finding(kind, at, what, fix, wrong=True, **more):
@@ -207,6 +211,7 @@ def pictures(reel, shots, meant, fade_out, draft=False):
     # A frame that is not like its neighbours on either side.
     usual = reel.usual(reel.change)
     small = reel.usual(reel.cells)
+    usual_odd = reel.usual(reel.odd)
     allowed = np.zeros(reel.count, bool)
     for at in meant:
         a = reel.boundary(at)
@@ -252,7 +257,7 @@ def pictures(reel, shots, meant, fade_out, draft=False):
                                          "Let it move or grow over a few frames, or put a cue there if the hit is meant.", shot=name, pair=True))
             # One frame that is not like the two beside it, while those are like each other: a picture that broke.
             odd = reel.odd[inside]
-            stray = np.where(allowed[inside][:, None, None], 0, odd/(reel.usual(reel.odd)[inside]+1.5))[:, 1:-1, 1:-1]
+            stray = np.where(allowed[inside][:, None, None], 0, odd/(usual_odd[inside]+1.5))[:, 1:-1, 1:-1]
             broken = []
             for k in np.argsort(-stray.reshape(len(inside), -1).max(1))[:12]:
                 i, j = np.unravel_index(int(stray[k].argmax()), stray[k].shape)

@@ -435,8 +435,10 @@ def set_face(here, height, tell=lambda *a: None, files=None):
     of = f"{VERSION} {h.hexdigest()}"; still = here/"still.npz"; r = None
     if (here/"raised.npz").is_file():
         with np.load(here/"raised.npz") as z: r = {k: z[k] for k in z.files}
-    if "does" in d:                                                        # other looks than it learned: again from the face as it was
-        if json.loads(str(d["does"])).get("of", "") == of or not still.is_file(): return False
+    tried = d.pop("does", None)
+    if tried is not None and json.loads(str(tried)).get("of") == of: return False
+    if "acts" in d:                                                        # only a successful fit changed the face
+        if not still.is_file(): return False
         with np.load(still) as z: was = {k: z[k] for k in z.files}
         if str(was["key"]) != str(d["key"]): return False
         went = was.pop("went")

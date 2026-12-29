@@ -216,7 +216,7 @@ enum Reader {
         let name = (Folder.real(folder) as NSString).lastPathComponent
         guard let doc = json(folder+"/film.json") else { return nil }
         // The engine finds it the same way: what is noted as drawn comes first, by its name, because the folder may be a copy.
-        let usual = ["draft.mp4", name+(doc["codec"] as? String == "prores" ? ".mov" : ".mp4")]
+        let usual = ["draft.mp4", name+((doc["codec"] as? String)?.hasPrefix("prores") == true ? ".mov" : ".mp4")]
         let own = (json(folder+"/.made.json") ?? json(folder+"/pieces/made.json"))?["files"] as? [String] ?? []          // the second is from an older Ashen
         let noted = ["final", "draft"].compactMap { (json(folder+"/pieces/\($0).json")?["movie"] as? NSString)?.lastPathComponent }+["draft.mp4", name+".mp4", name+".mov"].filter(own.contains)
         func newest(_ some: [String]) -> (String, Double)? { some.compactMap { n in stamp(folder+"/"+n).map { (folder+"/"+n, $0) } }.max { $0.1 < $1.1 } }

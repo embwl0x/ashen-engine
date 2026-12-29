@@ -29,6 +29,10 @@ MARK = 7777.                                     # what tells the GPU that the l
 smooth = lambda a, b, x: (lambda t: t*t*(3-2*t))(np.clip((x-a)/(b-a), 0, 1))
 
 
+class Joints(dict):
+    """Each named end travels with the axes of its stretch of bone."""
+
+
 class Limb:
     """One line of circles in the world: x to the right, -y towards the viewer, z up."""
 
@@ -201,7 +205,14 @@ class Skeleton:
 
     def places(self, R, T):
         """Where the joints are, by name."""
-        return {l.name+(f".{k}" if k else ""): R[b := self.start[i]+min(k, max(0, len(l.joints)-2))] @ l.joints[k]+T[b] for i, l in enumerate(self.limbs) for k in range(len(l.joints))}
+        out = Joints()
+        out.frames = {}
+        for i,l in enumerate(self.limbs):
+            for k,p in enumerate(l.joints):
+                key = l.name+(f".{k}" if k else "")
+                b = self.start[i]+min(k,max(0,len(l.joints)-2))
+                out[key],out.frames[key] = R[b]@p+T[b],R[b]
+        return out
 
 
 def between_poses(poses, t):

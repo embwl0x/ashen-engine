@@ -2,7 +2,7 @@
 
 Run `./run.sh agent capabilities` on the rendering computer.
 
-- On Mac with `ray_tracing`, start with `--quality film`. Try `--lighting reflections` or `--lighting gi` for thick glass. GI adds a diffuse bounce.
+- On Mac with `ray_tracing`, start with `--quality film`. Try `--lighting reflections` or `--lighting gi` for thick glass. GI adds a diffuse bounce. `--quality photo` carries [all light along real paths](STUDIO.md#light-like-a-photograph).
 - On Linux OpenGL try `--quality high`. Glass bends the visible image even in Film. Reflections in High use what is on screen and fall back to the sky or the lower edge of the picture. Use [reflection panels](https://github.com/embwl0x/ashen-engine/blob/main/LINUX.md#quality) for soft boxes and black flags. Avoid glass behind glass.
 - On a Mac without rays use Film and check the fallback in a preview.
 
@@ -25,7 +25,7 @@ Reuse the returned revision with `./run.sh agent board ID --quality film`. To co
 | Material field | What it changes |
 | --- | --- |
 | `transmission` | 0–1, default 0. A value of 1 gives clear dielectric glass with a reflective rim. Choose a light tint with `color`. A closed mesh with outward normals gives the best refraction. |
-| `thickness` | 0–0.255 metres in 1 mm steps. At 0, the traced distance through glass determines absorption. A positive value limits the optical path to the specified wall thickness adjusted for the ray angle. It leaves the actual mesh and its refraction unchanged. |
+| `thickness` | 0–0.255 metres. Positive walls below 1 mm use steps of 1/128 mm, with one step as the minimum. Thicker walls use whole millimetres. At 0, the traced distance through glass determines absorption. A positive value limits the optical path to the specified wall thickness adjusted for the ray angle. It leaves the actual mesh and its refraction unchanged. |
 | `brush` | 0–1, default 0. Stretches highlights and blurs reflections across fine grooves. Start near 0.7 on a metal cylinder. Strokes follow the circumference on upright walls and run horizontally across caps. The pattern uses world coordinates and can slide on translating objects. |
 
 On a ray tracing Mac the refraction model uses an index of 1.5. The material color approximates how much light survives a 10 cm path in each color channel. Use light colors for thick solids and deeper tints for thin walls. After entering glass, the shader follows up to five additional glass interfaces, including internal reflections. Smoke and the bulbs of lamps show through glass as they stand in the picture, so any that are out of view or hidden stay out. Nested media, caustics and physically rough transmission are outside this model. On a Mac without rays the glass can show tinted sky.

@@ -2,10 +2,11 @@
 goes and where it asks for a new cut, always from the first moment on. So each time has its own lens, whatever was drawn before."""
 import numpy as np
 
-from .crew import each
+from .crew import each, within
+from .once import whole
 from .reel import Reader
 
-LEAP = 16                                    # metres a camera may move before what is near it is cut anew
+LEAP = 16                                    # spacing of samples along a camera move
 
 
 class Way(dict):
@@ -40,14 +41,72 @@ def hold(lenses, key, eye, fov, pixels):
     return lenses.setdefault(key, (eye, pixels, fov))
 
 
+def pitch(fov, pixels):
+    """Metres across one pixel at a metre from the eye."""
+    return 2*np.tan(np.radians(fov*.5))/pixels
+
+
 def view(lenses, key, eye, fov, pixels):
     if isinstance(lenses, Asked): lenses.asks.append((view, key, eye, fov, pixels))
-    # Recut after a move big enough to bring a different block into the foreground.
-    lens = tuple(eye), 2*np.tan(np.radians(fov*.5))/pixels
+    lens = tuple(eye), pitch(fov,pixels)
     old = lenses.get(key)
-    if old and (lenses.get("still") or np.linalg.norm(eye-old[0]) < max(LEAP, .42*abs(eye[2])) and .78 < lens[1]/old[1] < 1.28): lens = old
-    else: lenses[key] = lens
+    # Survey.cut shares unchanged houses. Holding the eye here misses a close approach or a slow zoom.
+    if old != lens: lenses[key] = lens
     return lenses.built.setdefault(key, old or lens) if isinstance(lenses, Way) else lens
+
+
+def faces(scene,camera):
+    """Who needs fine lids at this moment, after attachments, copies and flights have been placed."""
+    from .later import Later
+    fine = set()
+    step = pitch(camera.fov,scene.pixels)
+    for o in scene.objects:
+        if "face_key" not in vars(o): continue
+        mesh = o.mesh
+        if type(mesh) is Later and "mesh" not in vars(mesh):
+            call = mesh.call
+            head,scale = call[0](*call[1:],still="head")
+        else:
+            head,scale = mesh.joints["eyes"],mesh.head_scale
+        if hasattr(o,"records"):
+            rows = o.records[:,:12].reshape(-1,3,4)
+            turn,at = rows[:,:,:3],rows[:,:,3]
+        else: turn,at = o.transform,o.position
+        span = step*np.linalg.norm(turn@head+at-camera.eye,axis=-1)
+        # A 25 mm eye spans eighty pixels.
+        if np.any(span*3200 <= scale*np.linalg.norm(turn,ord=2,axis=(-2,-1))):
+            fine.add(o.face_key)
+    return fine
+
+
+def keep_faces(lenses,lo,fine):
+    # Every snapshot of the way shares this one set, including those before a close approach.
+    lenses.setdefault(("faces",lo),set()).update(fine)
+
+
+def moments(shot,lo,hi,keys):
+    times = set(np.linspace(lo,hi,2+int((hi-lo)*2))) | {k for k in keys if lo<k<hi}
+    if shot.has_faces: times.add((lo+hi)/2)
+    return times
+
+
+def detail(shot,time,still):
+    """A single look can move freely. An animation read outside Drawing needs the same survey per cut."""
+    if still or not shot.has_faces: return ()
+    lenses = shot.sites.get("lenses",{})
+    if shot.data.get("look"): return faces(*shot.frame(time,still=True))
+    _,lo,hi = shot.interval(time)
+    if ("faces",lo) in lenses: return lenses["faces",lo]
+    held = shot.sites.setdefault("faces",{})
+    key = lo,hi,getattr(shot,"picture_height",None),getattr(shot,"piece_detail",None)
+    if key not in held:
+        keys = (t for track in shot.data.get("tracks",{}).values() for t,_ in track)
+        try:
+            walk(shot,moments(shot,lo,hi,keys))
+            held[key] = shot.sites["lenses"]["faces",lo]
+        finally:
+            shot.sites["lenses"] = lenses
+    return held[key]
 
 
 class Looks(Reader):
@@ -61,9 +120,16 @@ class Looks(Reader):
     def __reduce__(self):
         return type(self), (self.shot, self.lenses)
 
+    def sample(self, times):
+        from .scene import Shot
+        # Only data can be lent inside another shot's Home. A script needs the Reader and its own imports.
+        return each(self.function if within() and isinstance(self.shot, Shot) else self, times)
+
     def function(self, time):
         lenses = self.shot.sites["lenses"] = Asked(self.lenses)
-        return self.shot.frame(time, still=True)[1], lenses.asks
+        scene,camera = self.shot.frame(time, still=True)
+        if self.shot.has_faces: lenses.asks.append((keep_faces,self.shot.interval(time)[1],faces(scene,camera)))
+        return camera, lenses.asks
 
 
 class Places(Looks):
@@ -75,20 +141,25 @@ class Places(Looks):
 
 def walk(shot, times):
     """The camera at each of these times and at some between, where it is fast, and its lenses there with the camera they were made for."""
-    way = Way(shot.sites.get("lenses", {}))
-    look = Looks(shot, dict(way.built))
-    seen, new = {}, sorted(times)
+    cameras, lenses, shot.sites["lenses"] = whole(survey, shot, sorted(times), dict(shot.sites.get("lenses", {})))
+    return cameras, lenses
+
+
+def survey(shot, times, built):
+    way = Way(built)
+    look = Looks(shot, built)
+    seen, new = {}, times
     while new:
-        seen.update(zip(new, each(look, new)))
+        seen.update(zip(new, look.sample(new)))
         rows = sorted(seen)
         new = [(a+b)/2 for a, b in zip(rows, rows[1:]) if b-a > .02 and np.linalg.norm(np.subtract(seen[b][0].eye, seen[a][0].eye)) > LEAP]
-    shot.sites["lenses"], cameras, lenses, settled = way, {}, {}, None
+    cameras, lenses, settled = {}, {}, None
     for t in sorted(seen):
         (camera, asks), before = seen[t], dict(way)
         for ask, *what in asks: ask(way, *what)
         if settled is None or any(way[k] is not before.get(k) for k in way): settled = camera
         cameras[t], lenses[t] = camera, (dict(way), settled)
-    return cameras, lenses
+    return cameras, lenses, way
 
 
 CLEAR = .5                                   # metres that whatever moves or is parked in a town keeps from the lens
@@ -101,41 +172,46 @@ def passage(shot, town):
     alone: every tenth of a second, at each cut and key, and halved wherever it does not go straight."""
     if "passage" not in shot.sites:
         shot.sites["passage"] = {}                                    # nothing is asked while it is being learned
-        kept,end = shot.sites.get("lenses"),shot.data["duration"]
+        kept = shot.sites.get("lenses")
         try:
-            cuts = np.array([cut["at"] for cut in shot.data.get("cuts",())],float)
-            times = np.r_[np.linspace(0,end,2+int(10*end)),cuts,cuts-1e-6,[t for name,keys in shot.data.get("tracks",{}).items() if name.startswith(("camera","views","objects")) for t,*_ in keys]]
-            times = np.unique(np.clip(times,0,end)).tolist()
-            held = shot.sites["lenses"] = {**(kept or {}),"still":True}
-            looks = [shot.look(times[0])]                             # what had no lens yet has one from here on, the same for all looks
-            look = Places(shot,held)
-            looks += each(look,times[1:])
-            towns = list(dict.fromkeys(k for _,at in looks for k in at))
-            def seen(t,look):
-                eye,at = look
-                # A town that is not there at a time is far away.
-                return np.r_[t,np.ravel([np.linalg.solve(at[k][1],np.subtract(eye,at[k][0])) if k in at else np.full(3,1e6) for k in towns])]
-            path = [seen(*q) for q in zip(times,looks)]
-            spans = list(zip(path,path[1:]))
-            while spans := [(a,c) for a,c in spans if c[0]-a[0]>.004]:
-                # All that are still open at once, so every core has some.
-                halves = [(a[0]+c[0])/2 for a,c in spans]
-                rows = [seen(*q) for q in zip(halves,each(look,halves))]
-                bent = [(a,m,c) for (a,c),m in zip(spans,rows) if abs(m-(a+c)/2).max()>.03]
-                path += [m for _,m,_ in bent]
-                spans = [q for a,m,c in bent for q in ((a,m),(m,c))]
-            path.sort(key=lambda row: row[0])
+            shot.sites["passage"] = whole(route,shot,kept)
         finally:
             shot.sites.pop("lenses",None)
             if kept is not None: shot.sites["lenses"] = kept
-        path = np.array(path)
-        long = np.diff(path[:,0])
-        far = np.linalg.norm(np.diff(path[:,1:],axis=0).reshape(len(long),-1,3),axis=2).max(1,initial=0)
-        far[long<=.004] = 0                                           # over a cut it goes nowhere
-        steps = np.maximum(1,np.ceil(np.maximum(long*20,far/.4))).astype(int)
-        path = np.vstack([*(a+(c-a)*np.arange(n)[:,None]/n for a,c,n in zip(path,path[1:],steps)),path[-1:]])
-        shot.sites["passage"] = {k:path[:,[0,*range(3*i+1,3*i+4)]] for i,k in enumerate(towns)}
     return shot.sites["passage"].get(town)
+
+
+def route(shot,kept):
+    end = shot.data["duration"]
+    cuts = np.array([cut["at"] for cut in shot.data.get("cuts",())],float)
+    times = np.r_[np.linspace(0,end,2+int(10*end)),cuts,cuts-1e-6,[t for name,keys in shot.data.get("tracks",{}).items() if name.startswith(("camera","views","objects")) for t,*_ in keys]]
+    times = np.unique(np.clip(times,0,end)).tolist()
+    held = shot.sites["lenses"] = {**(kept or {}),"still":True}
+    looks = [shot.look(times[0])]                             # what had no lens yet has one from here on, the same for all looks
+    look = Places(shot,held)
+    looks += look.sample(times[1:])
+    towns = list(dict.fromkeys(k for _,at in looks for k in at))
+    def seen(t,look):
+        eye,at = look
+        # A town that is not there at a time is far away.
+        return np.r_[t,np.ravel([np.linalg.solve(at[k][1],np.subtract(eye,at[k][0])) if k in at else np.full(3,1e6) for k in towns])]
+    path = [seen(*q) for q in zip(times,looks)]
+    spans = list(zip(path,path[1:]))
+    while spans := [(a,c) for a,c in spans if c[0]-a[0]>.004]:
+        # All that are still open at once, so every core has some.
+        halves = [(a[0]+c[0])/2 for a,c in spans]
+        rows = [seen(*q) for q in zip(halves,look.sample(halves))]
+        bent = [(a,m,c) for (a,c),m in zip(spans,rows) if abs(m-(a+c)/2).max()>.03]
+        path += [m for _,m,_ in bent]
+        spans = [q for a,m,c in bent for q in ((a,m),(m,c))]
+    path.sort(key=lambda row: row[0])
+    path = np.array(path)
+    long = np.diff(path[:,0])
+    far = np.linalg.norm(np.diff(path[:,1:],axis=0).reshape(len(long),-1,3),axis=2).max(1,initial=0)
+    far[long<=.004] = 0                                           # over a cut it goes nowhere
+    steps = np.maximum(1,np.ceil(np.maximum(long*20,far/.4))).astype(int)
+    path = np.vstack([*(a+(c-a)*np.arange(n)[:,None]/n for a,c,n in zip(path,path[1:],steps)),path[-1:]])
+    return {k:path[:,[0,*range(3*i+1,3*i+4)]] for i,k in enumerate(towns)}
 
 
 def past(host):

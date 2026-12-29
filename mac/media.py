@@ -37,7 +37,7 @@ def native():
             ("open", out, text, whole, *error),
             ("seek", whole, out, real, *error),
             ("next", whole, out, out, out, *error),
-            ("draw", None, out, whole, whole, out),
+            ("draw", None, out, whole, whole, whole, whole, whole, whole, out),
             ("colour", None, out, whole, whole, out),
             ("close", None, out),
             ("sound", out, text, real, real, out, *error),
@@ -98,7 +98,10 @@ def anything(function):
 def info(path):
     found = look(path)
     name = found.codec.decode().strip().lower()
-    name = "prores" if name[:2]=="ap" else "aac" if name[:3]=="aac" else NAMES.get(name, name.strip("."))
+    if name.startswith("ap"):
+        name = "prores4444" if name == "ap4h" else "prores"
+    else:
+        name = "aac" if name.startswith("aac") else NAMES.get(name, name.strip("."))
     size = (found.width,found.height)[::-1 if found.turn%2 else 1]
     fps = round(found.fps,5)
     return dict(seconds=found.seconds, width=size[0], height=size[1], fps=int(fps) if fps==int(fps) else fps,
@@ -106,13 +109,19 @@ def info(path):
 
 
 @anything
-def frames(path, width, height, *, at=None, fps=None, gray=False, also=None):
-    """Yield pictures as uint8 arrays: every frame, one per `fps` step, or those on screen at the seconds in `at`.
+def frames(path, width, height, *, at=None, fps=None, gray=False, also=None, deep=False, crop=None):
+    """Yield uint8 pictures or uint16 RGB for ProRes: every frame, one per `fps` step, or those on screen at the seconds in `at`.
     While every frame goes by in gray, `also` can keep a few in colour: (width, height, {second: None}) is filled in."""
     found = look(path)
-    w,h = (height,width) if found.turn%2 else (width,height)
+    x,y,w,h = (0,0,width,height) if crop is None else crop
+    if not (0 <= x < x+w <= width and 0 <= y < y+h <= height):
+        raise ValueError("Crop must lie inside the scaled frame.")
+    # Undo the display rotation on the rectangle before sampling the stored picture.
+    for _ in range(found.turn):
+        x,y,w,h = y,width-x-w,h,w
+        width,height = height,width
     start,end = ct.c_double(), ct.c_double()
-    movie = call("open", os.fsencode(path), gray, bad=lambda handle: not handle)
+    movie = call("open", os.fsencode(path), 1 if gray else 2 if deep else 0, bad=lambda handle: not handle)
 
     def step():
         return call("next", movie, ct.byref(start), ct.byref(end), bad=lambda status: status<0)
@@ -121,8 +130,8 @@ def frames(path, width, height, *, at=None, fps=None, gray=False, also=None):
         return np.ascontiguousarray(np.rot90(image, -found.turn)) if found.turn else image
 
     def draw():
-        image = np.empty((h,w) if gray else (h,w,3), np.uint8)
-        native().ashen_media_draw(movie, w, h, image.ctypes.data)
+        image = np.empty((h,w) if gray else (h,w,3), np.uint16 if deep and not gray else np.uint8)
+        native().ashen_media_draw(movie, width, height, x, y, w, h, image.ctypes.data)
         return upright(image)
 
     def colour(width, height):
@@ -182,10 +191,10 @@ def _sound(path, rate, start, seconds):
 
 
 @anything
-def sound_blocks(path):
+def sound_blocks(path, *, start=0, seconds=np.inf):
     """One second of 48 kHz stereo at a time. Only the last block may be short."""
     rest = np.empty((0, 2), np.float32)
-    for samples in _sound(path, 48000, 0, np.inf):
+    for samples in _sound(path, 48000, start, seconds):
         rest = np.concatenate((rest, samples)) if len(rest) else samples
         while len(rest) >= 48000:
             yield rest[:48000]

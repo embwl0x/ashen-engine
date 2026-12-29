@@ -157,8 +157,8 @@ def _requests(times, at, lookahead):
         yield k, k == following
 
 
-def frames(path, width, height, *, at=None, fps=None, gray=False, index=None, crop=None, lookahead=False):
-    """Yield uint8 pictures in order, at `fps`, or at the requested times.
+def frames(path, width, height, *, at=None, fps=None, gray=False, index=None, crop=None, lookahead=False, deep=False):
+    """Yield uint8 pictures or uint16 RGB for Mac ProRes, in order, at `fps`, or at the requested times.
     Set lookahead only for fixed timelines that can supply the next timestamp early.
     """
     found,times = frame_index(path) if index is None else index
@@ -167,7 +167,8 @@ def frames(path, width, height, *, at=None, fps=None, gray=False, index=None, cr
     if at is None and fps is not None:
         at = np.arange(int(np.ceil(found["seconds"]*fps-1e-6)))/fps
         lookahead = True
-    look_like = "out_range=pc,format=yuv444p,extractplanes=y" if gray else "out_range=pc,format=rgb24"
+    rgb = "rgb48le" if deep else "rgb24"
+    look_like = "out_range=pc,format=yuv444p,extractplanes=y" if gray else f"out_range=pc,format={rgb}"
     # Crop after RGB conversion so an odd offset keeps the same chroma as
     # slicing the scaled frame in Python. Only pipe the pixels the film uses.
     w, h = width, height
@@ -199,7 +200,7 @@ def frames(path, width, height, *, at=None, fps=None, gray=False, index=None, cr
                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
                 shown = k-1
             if image is None:
-                image = np.empty(shape, np.uint8)
+                image = np.empty(shape, "<u2" if deep and not gray else np.uint8)
             while shown<k:
                 if movie.stdout.readinto(image) != image.nbytes:
                     raise RuntimeError("FFmpeg could not decode this movie to its end.")
@@ -220,9 +221,9 @@ def _audio(path, rate, start, seconds):
             "-ac", "2", "-f", "f32le", "-"]
 
 
-def sound_blocks(path):
+def sound_blocks(path, *, start=0, seconds=np.inf):
     """One second of 48 kHz stereo at a time. Only the last block may be short."""
-    args = [*START, "-v", "error", *_audio(path, 48000, 0, np.inf)]
+    args = [*START, "-v", "error", *_audio(path, 48000, start, seconds)]
     with tempfile.TemporaryFile() as errors:
         with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=errors) as process:
             while raw := process.stdout.read(48000*8):

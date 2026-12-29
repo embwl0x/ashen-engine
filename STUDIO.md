@@ -49,8 +49,27 @@ On Mac, use Film for a first board. Pass `--quality standard` for a single pass.
 | `quick` | Ray reflections and 2 diffuse samples, 2× MSAA | 50% per axis, MetalFX spatial | H.264 SDR |
 | `cinema` | 4 subframes with ray reflections and 8 diffuse samples each | Native | HEVC Main 10 HDR |
 | `master` | 8 subframes with ray reflections and 24 diffuse samples each | Native | HEVC Main 10 HDR |
+| `photo` | [All light along real paths](#light-like-a-photograph), 128 for each pixel, 180° shutter | Native | H.264 SDR |
 
 Cinema and Master apply Film finishing with a 0° shutter for sharp motion. Add `--shutter 180` for motion blur. Use `--quality quick` for a fast lighting board or `--scale quality` for MetalFX at 75% per axis. Raster draws metal, clear glass and wet floors with what is really around them, on a Mac with ray tracing. Older GPUs show the sky and the lamps in them instead. Stills and boards are always SDR. On Mac the bitrate target tops out at 150 Mbps for H.264 and HDR, 90 Mbps for SDR HEVC. On Linux it is 80 Mbps for H.264 and 48 Mbps for HEVC. Actual file size depends on the scene and encoder.
+
+### Light like a photograph
+
+`--quality photo` follows light the way a camera receives it. Every pixel sends out paths that bounce from surface to surface until they find a lamp, the sun, the sky or something that glows. Soft shadows, light in corners, colour from a red wall on a white cup, glass and metal in each other all follow from that. Use it for a close hero shot, a still life or a room. It needs a Mac with ray tracing.
+
+```sh
+./run.sh shot takes/idea.py preview --size hd --at 1.5 --quality photo
+./run.sh shot takes/idea.py preview --size full --at 1.5 --quality photo --paths 1024
+```
+
+- Light the shot with things that would light it in life. A closed room needs a window, a lamp or a glowing panel. Nothing else brightens it.
+- Use `--paths` only when the lighting is `paths`. Photo chooses it by default. You can also set `--lighting paths` with any Mac preset. An explicit lighting choice overrides the preset.
+- Choose 2 to 16384 paths per pixel, 128 by default. Ashen keeps the exact count and spreads any remainder over the first subframes. With 96 paths over 64 subframes, the first 32 subframes get two paths each and the rest get one each.
+- The default is 64 subframes or the path count if smaller. Choose 2 to 128 subframes with at least one path per subframe. Leave out `--samples` or set it to 1.
+- What noise is left gets cleaned. Four times as many paths take four times as long and leave about a third less error. Try 32 for a look and 1024 or more for a still to keep. Rough glass and rooms lit only by small glowing things need the most.
+- At 1080p an M5 Max took 3.5 seconds a frame for a still life by a window and 2.2 for a room with two lamps. The picture was off by 2.7 and 1.0 of 255 from one with thousands of paths. For film, try a short shot at `--size hd` first.
+- `agent film` drafts use plain Film for both `quality=photo` and `lighting=paths`. Only `--final` traces paths. The viewer also uses Film during an edit and returns to paths when you stop moving the control.
+- Hair, fur, smoke, ponds and the sea are not lit along paths yet and look as they do with `--lighting reflections`. They still shade and colour what is around them. Light that solid glass would gather into a bright spot on the table stays an even shadow.
 
 ### Automatic geometry
 
@@ -60,7 +79,7 @@ Studio refines built-in spheres and rings, rounds the edges of boxes and cylinde
 
 For JSON and MCP, the engine estimates the largest projected size from camera and object key ranges. It picks one subdivision level per object or copy for the shot so a dolly move keeps the same mesh. For Python `s.add("box", ...)` and other named primitives, the internal render height sets the level. `s.swarm` cuts a named primitive as fine as `s.add` does while that adds at most 250,000 triangles to the swarm. With more copies it takes a simpler rounding, and a crowd of many thousands keeps the plain shape so it stays quick to draw. This rounding skips custom meshes, people, city batches, terrain and particles. Core and Bridge have separate geometry paths.
 
-Read `receipt.geometry` for the first pose. `base_triangles` is the count before refinement, `refined` counts processed objects and `budget_limited` counts objects left at base detail. The 750,000 triangle budget counts a row’s base mesh once and the extra triangles for every copy. The top-level `triangles` gives the actual draw count in triangles. Validation and inspect use base meshes. For intentional flat facets or exact square edges, pass `--geometry original` on each draw or set `"geometry":"original"` in the MCP arguments.
+Read `receipt.geometry` for the first pose. `base_triangles` is the count before refinement, `refined` counts processed objects and `budget_limited` counts objects left at base detail. The 750,000 triangle budget counts a row’s base mesh once and the extra triangles for every copy. `triangles` counts triangles drawn or posed in `inspect`. Validation gives `budget_triangles`. For intentional flat facets or exact square edges, pass `--geometry original` on each draw or set `"geometry":"original"` in the MCP arguments.
 
 ### Film and focus
 
@@ -220,19 +239,20 @@ The presets and sample defaults below are for Mac. On Linux use `standard`, `fil
 
 | CLI flag | MCP field | Values |
 | --- | --- | --- |
-| `--quality` | `quality` | `film`, `standard`, `quick`, `cinema`, `master` |
+| `--quality` | `quality` | `film`, `standard`, `quick`, `cinema`, `master`, `photo` |
 | `--geometry` | `geometry` | `auto` (default) or `original` to preserve the base mesh |
 | `--subframes` | `subframes` | 1–128 shutter samples per output frame. Film normally uses 4. A positive `--aperture` normally gives 8. For scene focus see [directing](DIRECTING.md#keep-one-clock-across-shots). For daylight or lamps see [fast motion](#fast-motion). |
-| `--shutter` | `shutter` | 0–360 degrees. Positive angles need at least two subframes. Film and Linux High use 180°. The other presets use 0°. |
+| `--shutter` | `shutter` | 0–360 degrees. Positive angles need at least two subframes. Film, Photo and Linux High use 180°. The other presets use 0°. |
 | `--aperture` | `aperture` | 0–150 mm opening diameter. Without it a camera with `focus` chooses its own, and 0 keeps everything sharp. Positive values need at least two subframes. |
 | `--focus` | `focus` | 0.001–10,000 metres along the camera axis. Requires an open aperture. Defaults to target distance. |
-| `--bloom` | `bloom` | 0–1 highlight diffusion. Film uses 0.085. Cinema and Master use 0.075. |
-| `--detail` | `detail` | 0–1 local contrast. Film uses 0.16. Cinema and Master use 0.12. |
-| `--lighting` | `lighting` | `raster`, `reflections`, `gi` |
+| `--bloom` | `bloom` | 0–1 highlight diffusion. Film uses 0.085. Cinema and Master use 0.075, Photo 0.06. |
+| `--detail` | `detail` | 0–1 local contrast. Film uses 0.16. Cinema and Master use 0.12, Photo 0.08. |
+| `--lighting` | `lighting` | `raster`, `reflections`, `gi`, `paths` |
 | `--gi-samples` | `gi_samples` | 1 to 64 diffuse rays with `gi` only |
+| `--paths` | `paths` | 2 to 16384 per pixel with `lighting=paths` (the default for `photo`). Default 128. [How they split across subframes](#light-like-a-photograph). |
 | `--scale` | `scale` | `native`, `quality` (75%), `performance` (50%) |
 | `--exposure` | `exposure` | −6 to +6 stops |
-| `--samples` | `samples` | 1, 2 or 4 samples along edges. Quick uses 2. Other Mac presets start at 4, or 1 at draft size or above 8 subframes. Metal Film can adjust this. Check `plan.samples`. |
+| `--samples` | `samples` | 1, 2 or 4 samples along edges. With `lighting=paths` always 1, even on Quick. Otherwise Quick uses 2. Other Mac presets start at 4, or 1 at draft size or above 8 subframes. Metal Film can adjust this. Check `plan.samples`. |
 | `--timings` | `timings` | Mac `render` only. Says which second of the shot took longest and why. The receipt has every second under `timings`. The first one includes starting up. |
 | `--lifelike` | `lifelike` | Linux OpenGL only. Add light through skin, shading inside hair and sky colour on sculpted people. Off by default. |
 | `--dry-run` | `dry_run` | Set to true for a plan on preview, board or render, to [check a shot without a picture](#check-a-shot-without-a-picture), or to check an edit or a reframe without saving it |
@@ -249,13 +269,14 @@ A still takes 32 looks inside one shutter, or 8 at draft size. The receipt gives
 
 With a custom `MOVE` hook or a shader that drops samples using `clear`, the visible shape changes during the shutter. Each sample gets a full draw. This also applies without surface lighting or with ray modes. Metal can blend poses across those draws. A JSON key, jump, spin or change of geometry can cost a pose per sample. Above eight samples see `posed_per_sample` in the receipt. Very short movements in Python can slip between poses.
 
-A crowd that changes from frame to frame stays fast when every copy has a number of its own. Pass the same number for the same copy each time, and a new number when it starts over somewhere else.
+A crowd that changes from frame to frame stays fast when every copy has a number of its own. Give `ids` when rows can move or disappear. Otherwise the row number will do. For copies that start over somewhere else, give `born` the second each one began or its round number. Keep that value fixed until the next start. One number works if all start together. Pass the swarm itself to parts or trails with the same rows.
 
 ```python
 near = np.flatnonzero(np.linalg.norm(places-eye, axis=1) < 300)
 s.swarm("box", places[near], name="houses", ids=near, shadow=False, traced=False)
-lap = np.floor(way/300).astype(int)                        # cars that drive round and round
-s.swarm("box", road(way % 300), name="cars", ids=np.arange(len(way))+len(way)*lap, shadow=False)
+p = road(way % 300)
+cars = s.swarm("box", p, name="cars", born=np.floor(way/300), shadow=False)
+s.swarm("sphere", p+[0,0,1], scale=.08, name="lights", born=cars, emission=3)
 ```
 
 When one thing breaks into many, give the pieces a different name. In [Sunburst](examples/sunburst.py), `name="sun"` gives way to `name="spray"` at half a second. Only the frame of the swap needs a pose per sample. The droplets keep their `ids` as they fall away.
@@ -327,7 +348,7 @@ Compute motion from time so a single preview matches the same instant in a film.
 | `DURATION`, `ASPECT` | Defaults are 4 seconds and wide. Give more than 0 and at most 3,600 seconds. Portrait and square are available as `"portrait"` and `"square"`. |
 | `CUTS` | Seldom needed. A movie finds where the camera hops to another view and draws each frame from its own side of the cut. Name the seconds yourself, as in `[2, 4.5]`, when the scene changes and the camera stays, or for a view shorter than a quarter of a second. |
 | `build(s,t)` | Build one frame at time t in seconds. `s.u` goes from 0 at the start of the shot to 1 at its end, and `s.duration` is its length in seconds. Use `s.scene` for Core access and `s.view` for the current camera. |
-| `s.camera(eye,target=(0,0,0),fov=45,near=.08,far=250,*,focus=None,roll=0)`, `s.orbit(radius,azimuth,elevation=15,target=(0,0,0),fov=45)` | Metres, Z up, angles in degrees, vertical FOV. The default camera looks at the origin. `roll` leans it to the right, as an aircraft does in a right turn. For `focus` give metres, `"auto"` for the target, a point, what `s.add` or `s.person` returned, or a name such as `"hero"` or `"hero.left_hand"`. `False` keeps everything sharp. The default `far` extends for large scenes. Set `far` to a value other than 250 to cut it off there. |
+| `s.camera(eye,target=(0,0,0),fov=45,near=None,far=250,*,focus=None,roll=0)`, `s.orbit(radius,azimuth,elevation=15,target=(0,0,0),fov=45)` | Metres, Z up, angles in degrees, vertical FOV. The default camera looks at the origin. `roll` leans it to the right, as an aircraft does in a right turn. For `focus` give metres, `"auto"` for the target, a point, what `s.add` or `s.person` returned, or a name such as `"hero"` or `"hero.left_hand"`. `False` keeps everything sharp. In Python and JSON the near plane starts at 3% of the target distance up to 8 cm and comes closer for nearby objects. Set `near` in metres to hold it there. The default `far` extends for large scenes. Set `far` to a value other than 250 to cut it off there. |
 | `s.fly(eye,to,subject,*,via=(),at=None,clearance=None,bank=1,fov=45,focus=None)` | [Fly around obstacles](DIRECTING.md#camera-flight) keeping a name or point in view. Give waypoints in `via` and their seconds in `at`. |
 | `s.light(direction,power,color,ambient,fog,horizon,zenith,clouds,stars,wind,area_position,area_radius,air,softness,*,time,sun,real,haze,like,bodies,layers,ground,aurora,water,exposure,panels)` | [Daylight](#daylight) sets the sky and air. Direction points toward the sun. Give the sun and sky linear RGB values (0 to 8 in JSON) or hex colors in Python. Stars and cloud cover run from 0 to 1. Clouds also take a name or row. The disk in the sky takes the color of the light, so a pale blue light with a power under 1 is a moon. `air` is dust that shows [beams of light](#lamps). `softness` is the sun’s radius in degrees, .27 like the real one. `wind` moves [particles and reeds](DYNAMICS.md#share-a-breeze), and an `area_radius` above 0 replaces the sun with a [round lamp](OPTICS.md) at `area_position`. Use keyword arguments to change individual settings. |
 | `s.add(shape,color="#ffffff",pos=(0,0,0),scale=1,rot=(0,0,0),*,name=None,roughness=.55,...)` | Supply a Core Mesh or a shape name. Give a hex color or use [`made`](#what-things-are-made-of). Scale is scalar or XYZ. Rotate about X then Y then Z. Returns the Core instance. |
@@ -373,6 +394,8 @@ s.add(mesh, made={"piece":"photo.jpg","across":1.2})
 Run `./run.sh agent describe made granite` for the whole row, `describe material made` for the fields. Give a square view of the surface and its width in metres. Ashen evens the light and guesses height from brightness. Blend in another name or piece with `{"like":"granite","mix":"basalt","share":0.3}`.
 
 `lay` is `free` for soil, `along` to keep the grain, `laid` for pieces in rows or `heap` for loose pieces, no two of a shape. `unit` is the size of a piece in metres, `round` from 0 to 1 how far it bulges and `shift` how far each row moves on. So `{"like":"cobble","unit":[0.38,0.19],"moss":0.25}` is a dry stone wall, `{"like":"leather","lay":"heap","round":0.5}` a hide of pads and `logs` or `bamboo` rows of poles. Try `{"piece":"cast","lay":"laid","unit":[0.3,0.2],"joint":0.012}`. Pick the `grout` by name and its `mortar` color in hex. Set `angle` in degrees or `range` to 1 to see the same grain at several sizes. World wet, snow and years reach into hollows. Track `materials.wall.wear` from 0 to 1 to age a wall. Keep `made`, `top` and `color` fixed in JSON.
+
+From close by a surface goes on into the small things it is made of, down to about a twentieth of a millimetre: pores along the grain of oak, air holes in concrete, fibres in cloth. Pieces and photos without a row of their own carry on what they are like, and a photo of something green goes on into leaves. Things longer than twice their width lie every way where the piece has no grain, unless `stray` says more. Say more with `cells`, the width and length of one in millimetres. `dense` from 0 to 1 is how much of the face they take, `deep` how many millimetres they sink in, or stand out when below zero, and `stray` the degrees from one layer to the next. Try `{"like":"concrete","cells":[2,2],"dense":0.1,"deep":1}`. Nothing changes from afar.
 
 Set `crystal` in metres. For rain trails, bare patches and blue-green copper try `stain`, `peel` and `patina` from 0 to 1. Try `"wish":"sun bleached and salty"` or `"wish":"less rough, more moss"`. Use `rise=-1` to wet or burn from below, 1 from above. The change crosses local Z zero. For examples ask for copper, weave, peach, wax, clay, frost or oil with `describe made`.
 
@@ -544,7 +567,7 @@ All six module-level strings are optional. Keep scene-specific code in the shot 
 | --- | --- |
 | `COMMON` | Shared Metal Shading Language helpers. `coreGrain(float3)` and `studioHash(float3)` are available. |
 | `SKY` | Write `sky` using the world-space `ray` and time `t`. |
-| `MOVE` | Bend or shift a mesh on the GPU before it is drawn. Change `at` in world space, and `normal`, `albedo` or `emission` if needed. Read `local` (the mesh's own coordinates), `tag`, `data`, `t` and `view`. It runs for each vertex and each motion sample. Shadows and traced rays use the unmoved mesh. What throws a shadow is also lit and shaded as if it had not moved, so give something that travels far `shadow=False` or a new position in `build`. With this hook every copy of a swarm is drawn, also outside the frame, since it may move in. |
+| `MOVE` | Bend or shift a mesh on the GPU before it is drawn. Change `at` in world space, and `normal`, `albedo` or `emission` if needed. On Metal use `worldPoint(local)`, `worldDirection(delta)` for a scaled offset without translation and `worldNormal(n)` for a unit normal. Read `local` (the mesh’s own coordinates), `tag`, `data`, `t` and `view`. It runs for each vertex and each motion sample. Shadows and traced rays use the unmoved mesh. What throws a shadow is also lit and shaded as if it had not moved, so give something that travels far `shadow=False` or a new position in `build`. With this hook every copy of a swarm is drawn, also outside the frame, since it may move in. |
 | `MATERIAL` | Change a surface before light falls on it: `base` (linear color), `n`, `roughness`, `metalness` and `emission`. Set `clear` from 0 to 1 to let that share of the light behind come through. Set `unlit = true` to show `base` as it is and trace nothing, which suits glows, screens and holograms. Read `p`, `v`, `in.local`, `tag`, `data` and `t`. The surface then glows with `emission` times `base` on top, also when it is `unlit`, so set `emission = 0.f` where `base` is all it should show. Traced secondary hits use the material passed to `s.add`. |
 | `SURFACE` | Write `rgb` after lighting and reflections. Use world position `p`, normal `n`, direction to camera `v`, `light`, `tag`, `data` and `t`. `in.local` is the position in the mesh's own coordinates, for detail that moves with an object. Set `clear` here too when it depends on the light. Set `mark` from 0 to 1 to hand `POST` a clean mask of the surface. It runs in the raster mirror pass. Traced secondary hits use Core materials. |
 | `POST` | Write `color` in the final Metal pass with top-left `uv`, pixel `xy`, `t` and read-only `image`. `mark` holds the mask written in `SURFACE`, and `1.f-image.read(at).a` reads it at a neighbor. Clamp neighboring coordinates. Enhanced modes supply linear light in `image` and display-encoded values in `color`. HDR values may exceed one before PQ conversion. |
@@ -829,6 +852,30 @@ Put `cover` on a rock, model, sculpture or whole [group](#copies-and-groups) too
 
 Keep close to a path with `near={"path":3}` or clear of a house with `away={"house":2}`. Distances are metres from the box seen from above. A name alone means 5 m for `near` and no extra margin for `away`. Ashen skips ground below the water plane and keeps clear of things called `road`, `roads` or `water`. Run `./run.sh agent describe s.plant,s.cover` for framed shots.
 
+### Riding on something
+
+Give `on` a name in Python or JSON. The parent can come later. At each sample the child uses its parent's current axes, scale and origin. Its own position, rotation and scale are local. A light on a lantern rides with the hand that carries it. Name a part (`plane.door`), a joint (`pilot.head`) or a point in `sites` (`book.spine`). The child's `pivot` is the point on its unscaled mesh that lands at its position. A box runs from −½ to ½ across and from 0 to 1 up.
+
+Each line assumes the named parent is in the shot. For the wings use a swarm of 100 birds and `from math import sin`.
+
+```python
+s.lamp((0,0,-.12), name="lantern", on="walker.right_palm", radius=.065, show=True)
+for x in (-.65,.65): s.lamp((x,-2,.6), on="car", aim=(x,-12,.1), spread=32, show=True)
+s.add("box", on="book.spine", pivot=(-.5,0,0), scale=(1,1.4,.03), rot=(0,-105*s.u,0))
+for side in (-1,1): s.add("box", on="birds", pivot=(-side*.5,0,0), scale=(.38,.12,.025), rot=(0,side*35*sin(18*t),0))
+s.camera((0,-.2,.08), (0,-2,.08), on="helmet")
+```
+
+For a bump, give `s.car` a `rot=(pitch,roll,yaw)` in degrees. Heading adds to yaw. Both ends of a lamp, its aim and the camera's eye, target and up direction follow the parent. A round light has one radius, scaled by the geometric mean of the three stretches. Use `s.group(name="helmet", on="pilot.head")` as a context manager for several parts. Python resolves names at the end of `build`.
+
+In JSON give the cover a track on `objects.cover.rotation` and write this in `objects`.
+
+```json
+"cover": {"shape":"box", "material":"cloth", "on":"book.spine", "pivot":[-0.5,0,0], "scale":[1,1.4,0.03]}
+```
+
+Use `birds.7` for a single copy. With Python `ids`, 7 is the ID, otherwise it is the zero-based row number. A camera needs a single parent. A mesh on `birds` becomes one swarm sharing the parents' IDs. For different wing beats give `s.swarm(..., on="birds")` one local pose per bird in current row order. A chain must end at a free object.
+
 ### Copies and groups
 
 Write a thing once and say how it repeats. This works on plants and land too. The first copy, number 0, stands as written. Give up to three ways in a list. Multiply their counts and keep the total at or below 4,000.
@@ -915,7 +962,7 @@ The CLI column follows `./run.sh agent`. Replace `SCENE` with a built-in name, r
 | `ashen_guide` | `guide` | Compact example and editing hints. Add `ask` for one answer |
 | `ashen_schema` | `schema` | Scene schema and animatable fields |
 | `ashen_read` | `read SCENE` | Scene document |
-| `ashen_validate` | `validate SCENE` | Semantic checks, triangle count and duration |
+| `ashen_validate` | `validate SCENE` | Checks, `budget_triangles` and duration |
 | `ashen_edit` | `edit SCENE --patch @changes.json` | Saved revision and JSON path |
 | `ashen_bring` | `bring FILE` | A [model](MODELS.md), a [whole scene](CONNECT.md) (`--kind scene`), a [place from a picture](PICTURES.md#a-whole-picture-as-a-place) or on Mac a [moving figure](PICTURES.md). On Linux omit `--kind` for a model file. Check `missing` before `next`. |
 | `ashen_sculpt` | `sculpt NAME` | A person, creature or thing [sculpted from plain strokes](SCULPTING.md). Send `set` until it looks right and `move` to see it walk, wave or fly. |
@@ -938,11 +985,11 @@ The CLI column follows `./run.sh agent`. Replace `SCENE` with a built-in name, r
 | --- | --- |
 | `--size` / `size` | `draft` 640 × 360, `hd` 1280 × 720, `full` 1920 × 1080, `4k` 3840 × 2160, or exact even pixels such as `1080x1350`, 64 to 8192 a side |
 | `--fps` / `fps` | 24, 25, 30, 50, 60 (default) or 120 |
-| `--codec` / `codec` | `h264` SDR MP4, `hevc` SDR MP4, `prores` SDR ProRes 422 MOV, on Mac `hdr` HEVC Main 10 MP4 |
+| `--codec` / `codec` | `h264` SDR MP4, `hevc` SDR MP4, `prores` SDR ProRes 422 MOV, plus `prores4444` SDR ProRes 4444 MOV and `hdr` HEVC Main 10 MP4 on Mac |
 
 Portrait swaps dimensions. Square uses the shorter side. Exact pixels are taken as they are. Stills default to HD. Boards use six draft frames. Films default to 1080p60. Frame count rounds to the nearest whole frame, starting at time zero. See [sample counts](#overrides-and-planning) in the plan.
 
-H.264 and HEVC need hardware encoding on Mac. ProRes uses the CPU when the chip has no ProRes encoder. SDR movies use RGB8 input. HDR keeps RGBA16Float scene light through scaling, applies a highlight roll-off toward 1,000 nits with a 203-nit reference white, converts to Rec.2020 PQ and writes video-range 10-bit 4:2:0. Playback depends on the display and player.
+H.264 and HEVC need hardware encoding on Mac. ProRes uses the CPU when the chip has no ProRes encoder. On Mac, ProRes keeps the graded picture in RGB16 through titles and fades. Film dithers for 10 bits in 422 and 12 bits in 4444. Both use BT.709 and an opaque picture. H.264, SDR HEVC and PNG previews use RGB8. HDR keeps RGBA16Float scene light through scaling, applies a highlight roll-off toward 1,000 nits with a 203-nit reference white, converts to Rec.2020 PQ and writes video-range 10-bit 4:2:0. Playback depends on the display and player.
 
 ### Render at 120 fps
 

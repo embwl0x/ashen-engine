@@ -4,7 +4,7 @@ from math import pi
 import numpy as np
 from ashen_core import Mesh
 
-from .locomotion import plan_route, PLANT
+from .locomotion import STEPS,plan_route
 from .sculpt import rotate, norm
 
 N = 129
@@ -26,10 +26,10 @@ def landings(emitter,actor,duration):
     actor_basis *= opts.get("height",1.75)/1750
     events = []
     for m in route.moves:
-        if m.kind not in ("stairs","walk","turn"):
+        if m.kind not in STEPS:
             continue
         for k in range(m.count):
-            at = m.start+(k+1-PLANT)*m.seconds/m.count
+            at = m.landing(k)
             if at>=duration:
                 return events
             pose = route.pose(at,opts.get("hips",1))
@@ -170,8 +170,9 @@ class Weather:
                 radius = (.048+.072*e)*(.6+age)
             else:
                 xy = (self.random[:,2:4]-.5)*scale[:2]
-                z = .06+.82*e*scale[2]+.037*gust
-                radius = .00075+.0021*f**3
+                rise = min(1.,scale[2])
+                z = .06*rise+.82*e*scale[2]+.037*rise*gust
+                radius = (.00075+.0021*f**3)*min(1.,scale.min())
             xy += (dt*(.45+.19*g))[:,None]*wind
             centers = np.column_stack((xy,z))
             size = radius*np.sin(pi*age)**.45
@@ -182,6 +183,7 @@ class Weather:
         vertices = np.take(points.astype("f4"),AIR_CORNERS,axis=1)
         directions = np.take(norm(normals).astype("f4"),AIR_CORNERS,axis=1)
         mesh = Mesh(vertices.reshape(-1,3),directions.reshape(-1,3))
+        if self.shape!="spray": mesh.born = np.floor(time/life+a)
         if self.shape=="smoke":
             # Keep the same noise offset on every face of a puff as it moves.
             mesh.smoke = np.repeat(g,len(AIR_CORNERS))

@@ -183,15 +183,18 @@ def furnish(b,s,local,seed,top,axes,at,z,tall,pixel,kept):
             foot = (mid+x)@axes+at
             if b.way is not None and (np.abs((b.way[:,:2]-foot)@axes.T)<size+1).all(1).any(): continue      # the lens comes by here
             up = tall*row_["grows"] if "grows" in row_ else 1
-            if 2*max(*size,up*.4)<pixel: continue
             for form in row_["forms"]:
                 glow = form.get("glow",0)
                 ink = (*np.array(tint(form.get("color","#7a7f82")))*16777216*glow/1.6,b.dice) if glow else form.get("color","#7a7f82")
                 kind = SIGN if glow else GRASS if form.get("kind")=="grass" else TRIM
                 for u,v,lo,w,d,h in form.get("boxes",[]):
+                    if not glow and max(w,d,h*up)<pixel: continue
                     b.boards((kind,ink),(foot+u*axes[0]+v*axes[1])[None],z+(lo+h/2)*up,axes[:1],-axes[1:],np.array([w]),d,h*up)
                 for path in form.get("tubes",[]):
-                    b.tube(kind,ink,[(*(foot+u*axes[0]+v*axes[1]),z+t*up,max(m,.35*pixel)) for u,v,t,m in path],4 if max(q[3] for q in path)<.2 else 10)
+                    radius = max(q[3] for q in path)
+                    dye = ink
+                    if glow and radius<.35*pixel: dye = (*np.array(ink[:3])*radius/(.35*pixel),b.dice)
+                    b.tube(kind,dye,[(*(foot+u*axes[0]+v*axes[1]),z+t*up,max(m,.35*pixel)) for u,v,t,m in path],4 if radius<.2 else 10)
 
 
 def names(s,local,seed,shops):
