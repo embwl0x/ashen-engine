@@ -18,7 +18,7 @@ from .clay import normals, smooth_line
 from .crew import hands
 from .sculpt import Figure, norm, pigment, xyz
 from .haircut import plan, swept, ties
-from .tress import Bulk, Head, POINTS, chance, down, edged, grow, points, shoulders, shrunk
+from .tress import Bulk, Head, POINTS, Temples, chance, down, edged, grow, points, shoulders, shrunk
 EYES = 156.8                                                              # how high the pupils are
 # Two indexed vertices per point. Leave room for the paths, their derivatives and the packed mesh.
 ROOM = min(2**31-1,os.sysconf("SC_PHYS_PAGES")*os.sysconf("SC_PAGE_SIZE")//1024) if hasattr(os,"sysconf") else 2**31-1
@@ -485,7 +485,20 @@ def line(q,h):
     """How far inside this person's hairline points of the head are. It is never one clean curve."""
     x,y,z = q.T
     rough = .22*np.sin(1.3*x+y+.8*z)*np.sin(2.3*y-1.1*x+z)+.16*np.sin(5*y-4*x+1.7*z)*np.sin(2.9*x+3.1*z)
-    return above_line(q)-retreat(q,h.get("hairline",0),h.get("recession",0))+rough
+    back = retreat(q,h.get("hairline",0),h.get("recession",0))
+    e = above_line(q)-back
+    if "_ears" in h:
+        # A sideburn is narrow even on a wide head. Measure across it, not up
+        # from a height at one angle, and feather it over a shorter distance.
+        front,rear,top = h["_ears"][(x<0).astype(int)].T
+        u,v = y-front,z-top
+        side = smooth_(-4.8,-2.4,u)*smooth_(2.8,.5,y-rear)*smooth_(7,4,z)
+        temple = u+2.05+.3*v+.35*smooth_(1,3,v)
+        low = np.maximum(v+1.35,np.minimum(y-rear+1,z+3.4+.9*(y-rear)))
+        rim = np.maximum(np.maximum(-u,y-rear),v)
+        edge = np.minimum(temple,low)
+        e += side*(np.minimum(2.3*edge-back,3*rim-1.65)-e)
+    return e+rough
 
 
 def cheek(q):
@@ -693,7 +706,7 @@ class Worn(Figure):
 
 def comb(w,m,j):
     """Grow from the measured head after face(w,m,j,add). Return the head bone's mesh or None."""
-    from .head import kit
+    from .head import ears,kit
     h,v = w["hair"],m["_vault"]
     trim = clearance(w)
     if not grows(w): return
@@ -705,7 +718,7 @@ def comb(w,m,j):
     own = dict(loose_part=.4,sweep=.1,recession=-1.1) if fringe else dict(
         loose_part=float(np.select([dice[1]<.4,dice[1]<.75],[-3.2+dice[2],2.2+dice[2]],.8*dice[2]-.4)),sweep=swept(h,.35+.6*float(dice[3])),
         hairline=.55,recession=.45+.35*float(dice[4])+(w["male"]>.5)*old*1.5*float(dice[2]))
-    h = own|h
+    h = own|h|dict(_ears=ears(v))
     if "ink" not in h: h = dict(h,ink=[1,1,1],tone=[1,1,1],grey=0)     # the crowd dyes it per person
     f = hair(None,mesh,h["ink"],seed=w["seed"],j=j,trim=trim,body=m.get("_drape"),skin=pigment(w["skin"]["color"]) if "ink" in w["hair"] else None,**{k:v for k,v in h.items() if k!="color"})
     if f is not None:
@@ -764,7 +777,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
     ropes,K,rows = (),48 if guides else 26,[]                              # each row: paths, how wide, which lock, how light
     if grown or j:
         near = mesh[0][:,2]>mesh[0][:,2].max()-h["length"]-32              # the whole body may be under it
-        head = Head(mesh[0][near],mesh[1][near],o)
+        head = Head(mesh[0][near],mesh[1][near],o,h.get("_ears"))
     if grown:
         inner = lambda q: line(q-o,h)
         cut,ropes,*_ = plan(h,head,mesh[0][:1],np.ones(1),inner,seed)
@@ -801,6 +814,10 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
             wave = cut.wave*(j<2)*smooth_(2.5,5,(K-1)*cut.pitch/max(cut.length,1))
             cut = replace(cut,length=cut.length*shrunk(cut)/shrunk(replace(cut,wave=wave)),wave=wave)
         p,w,own = grow(head,r,n,edge,cut,ropes,fringe,seed=seed,K=K,guides=2400 if j<2 else 700,body=body or (None if clay else shoulders(o)))
+        rest = body
+        if rest is None and "_ears" in h:
+            rest = Temples(head.p-o)
+            rest.over_ears(p[:,1:],o)
         rows.insert(0,(p,w/split,own,np.ones(len(r))))
     if not sum(len(p) for p,*_ in rows): return
     path,fine,own,tone = (np.concatenate(k) for k in zip(*rows))
@@ -849,6 +866,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
         e = line(q-o,h)
         some = np.flatnonzero(dice.random(len(q))<smooth_(-1.2,.5,e)*smooth_(2.8,.8,e))[:fuzz]
         p,w = down(rows[0][0],r,q[some],m[some],e[some],cut,seed,short)
+        if rest: rest.over_ears(p[:,1:],o)
         p = under(p,trim,o)
         if clay: p = clear(clay,p,.02,over)
         tone_ = shades(dye+(np.array([.5,.47,.42])-dye)*(dice.random((len(p),1))<h.get("grey",0)),len(p),dice,.15,.02)
