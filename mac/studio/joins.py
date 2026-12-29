@@ -16,6 +16,7 @@ def anchored(at,turn,pivot):
 
 def place(item):
     turn = rotate(*item.get("rotation", ())) * np.asarray(item.get("scale", 1))
+    if item.get("shape")=="text": turn *= item.get("size",1)
     at = np.asarray(item.get("position", (0,0,0)), float)
     if "pivot" in item: at = anchored(at,turn,item["pivot"])
     return turn, at
@@ -45,10 +46,10 @@ def compose(R,T,r,t):
 
 
 class Frame:
-    def __init__(self, turn, at, ids=None):
+    def __init__(self, turn, at, ids=None, born=None):
         self.R = np.asarray(turn).reshape(-1,3,3)
         self.T = np.asarray(at).reshape(-1,3)
-        self.ids = ids
+        self.ids,self.born = ids,born
 
     def then(self, other):
         if self is WORLD: return other
@@ -59,14 +60,24 @@ class Frame:
             from .ways import MOST
             if len(self.ids)*len(other.ids)>MOST: fail("copies",f"Use at most {MOST} nested copies")
             ids = (self.ids[:,None]*MOST+other.ids).ravel()
-        return Frame(*compose(self.R,self.T,other.R,other.T),ids)
+        born = self.born if other.born is None else other.born
+        if born is not None and self.ids is not None and other.ids is not None:
+            born = np.repeat(born,len(other.R)) if other.born is None else np.tile(born,len(self.R))
+        return Frame(*compose(self.R,self.T,other.R,other.T),ids,born)
 
     def point(self, p):
         return (self.R@np.asarray(p)[...,None])[...,0]+self.T
 
+    def eye(self, eye, offset=None):
+        """An eye in the nearest copy's coordinates."""
+        eyes = np.linalg.solve(self.R,(eye-self.T)[...,None])[...,0]
+        if offset is not None: eyes -= offset
+        return eyes[np.linalg.norm(eyes,axis=1).argmin()]
+
     def select(self, name, i):
         rows = np.flatnonzero(self.ids==i) if self.ids is not None else []
         if len(rows)!=1: fail(name,f"No single copy {i} of {name}")
+        if self.born is not None: return Frame(self.R[rows],self.T[rows],self.ids[rows],self.born[rows])
         return Frame(self.R[rows],self.T[rows])
 
     def camera(self, camera):
@@ -92,7 +103,8 @@ class Frame:
     def swarm(self, local):
         if self.ids is None and len(self.R)==1: return self.then(local)
         if len(self.R)!=len(local.R): fail("swarm","Give one local pose per parent copy")
-        return Frame(self.R@local.R,self.T+(self.R@local.T[...,None])[...,0],self.ids)
+        born = self.born if self.born is not None else local.born
+        return Frame(self.R@local.R,self.T+(self.R@local.T[...,None])[...,0],self.ids,born)
 
     def first(self,one):
         from .ways import put
@@ -106,11 +118,11 @@ class Frame:
             frame = self.swarm(drawn(one))
             one.records[:,3:12:4] = frame.T
             one.placed(frame.R,np.eye(4))
-            one.ids = frame.ids
+            one.ids,one.born = frame.ids,frame.born
             return one
-        if self.ids is None and len(self.R)==1: return self.first(one)
+        if len(self.R)==1 and (self.ids is None or self.born is None and getattr(one,"follows_body",False)): return self.first(one)
         many = Swarm.of(one,self.R,self.T)
-        many.ids = self.ids
+        many.ids,many.born = self.ids,self.born
         for k in ("known_as","owner","part","moving","studio_primitive","model"):
             if k in vars(one): setattr(many,k,getattr(one,k))
         return many
@@ -123,7 +135,7 @@ def drawn(one):
     if not hasattr(one,"records"): return Frame(one.transform,one.position)
     rows = one.records[:,:12].reshape(-1,3,4)
     ids = one.ids if one.ids is not None else getattr(one,"rows",np.arange(one.count))
-    return Frame(rows[:,:,:3],rows[:,:,3],ids)
+    return Frame(rows[:,:,:3],rows[:,:,3],ids,getattr(one,"born",None))
 
 
 def links(p):
@@ -152,23 +164,17 @@ def check_links(p):
 
 
 class Frames:
-    def __init__(self, objects, links, roots=None, posed=None):
+    def __init__(self, objects, links, roots=None, posed=None, make=None, time=0.):
+        self.make,self.time = make,time
         self.objects,self.links,self.roots = objects,dict(links),dict(roots or {})
-        self.copies,self.outer,self.active = {},{},[]
-        self.posed,self.groups,self.parts = posed,{},{}
+        self.outer,self.active = {},[]
+        self.posed,self.parts = posed,{}
         if posed:
-            for key,item in posed.get("groups",{}).items():
-                self.roots[key] = Frame(*place(item))
-            for key,chain in posed.get("layout",{}).items():
-                for link in reversed(chain):
-                    if isinstance(link,str):
-                        if key not in self.links: self.groups[key] = link
-                        break
-                    r,t = link
-                    numbers = posed.get("numbers",{}).get(key)
-                    ids = None if len(r)==1 and not numbers else np.arange(len(r))
-                    if numbers and all(n.isdigit() for n in numbers): ids = np.asarray(numbers,int)
-                    self.copies[key] = Frame(r,t,ids)
+            for key,lamp in posed.get("lamps",{}).items():
+                if key not in posed["objects"]:
+                    self.roots[key] = Frame(np.eye(3),lamp["position"])
+                    if "on" in lamp: self.links[key] = lamp["on"]
+                if "on" in lamp: self.links["lamp "+key] = lamp["on"]
 
     def parent(self, key):
         if key not in self.outer:
@@ -176,11 +182,20 @@ class Frames:
                 fail(key,"Attachment cycle: "+" on ".join([*self.active[self.active.index(key):],key]))
             self.active.append(key)
             try:
-                frame = WORLD
+                frame = copies = WORLD
                 if key in self.parts: frame = self.parent(self.parts[key])
                 elif key in self.links: frame = self.find(self.links[key])
-                elif key in self.groups: frame = self.single(self.groups[key],"")
-                self.outer[key] = frame.then(self.copies.get(key,WORLD))
+                if self.posed:
+                    for link in reversed(self.posed.get("layout",{}).get(key,())):
+                        if isinstance(link,str):
+                            if key not in self.links: frame = self.single(link,"")
+                            break
+                        r,t = link
+                        numbers = self.posed.get("numbers",{}).get(key)
+                        ids = None if len(r)==1 and not numbers else np.arange(len(r))
+                        if numbers and all(n.isdigit() for n in numbers): ids = np.asarray(numbers,int)
+                        copies = Frame(r,t,ids)
+                self.outer[key] = frame.then(copies)
             finally:
                 self.active.pop()
         return self.outer[key]
@@ -202,23 +217,46 @@ class Frames:
                     ids.extend(f.ids if f.ids is not None else self.posed["origins"][k][1][-1])
                 return Frame(np.concatenate([f.R for f in rows]),np.concatenate([f.T for f in rows]),np.asarray(ids))
         key = name
-        while key and key not in self.objects and key not in self.roots:
+        while key and key not in self.objects and key not in self.roots and not (self.posed and (key in self.posed["objects"] or key in self.posed.get("groups",{}))):
             key = key.rpartition(".")[0]
         if not key: fail(self.active[-1] if self.active else "object",f"No object called {name}")
         return self.single(key,name[len(key)+1:])
 
+    def object(self,key):
+        if key not in self.objects:
+            self.objects[key] = self.make(self,key)
+        return self.objects[key]
+
     def base(self,key):
-        return self.roots[key] if key in self.roots else drawn(self.objects[key])
+        if key in self.roots: return self.roots[key]
+        if key in self.objects: return drawn(self.objects[key])
+        if key in self.posed.get("groups",{}): return Frame(*place(self.posed["groups"][key]))
+        item = self.posed["objects"][key]
+        return Frame(*place(item))
+
+    def origin(self,key):
+        """The writing frame, before a walk, a model clip or a deed moves any part."""
+        return self.parent(key).then(self.base(key))
 
     def single(self,key,detail):
         number,_,rest = detail.partition(".")
         index = int(number) if number.lstrip("-").isdigit() else None
         if index is not None or number=="*": detail = rest
+        one = self.objects.get(key)
+        if self.make and key in self.posed["objects"]:
+            item = self.posed["objects"][key]
+            if not detail and item["shape"]=="person" and not item.get("person",{}).keys() & {"do","rig"}:
+                from .locomotion import travelled
+                opts = item.get("person",{})
+                offset,turn,unit = travelled(opts,self.time)
+                if opts.get("incline"): offset = offset*[1,1,0]
+                result = self.origin(key).then(Frame(turn,offset*unit))
+                return result if index is None else result.select(key,index)
+            if detail or item["shape"]=="person": one = self.object(key)
         if detail and key+"."+detail in self.objects:
             result = self.single(key+"."+detail,"")
             return result if index is None else result.select(key,index)
         outer = self.parent(key)
-        one = self.objects.get(key)
         if detail:
             try: local = Frame(*joint(one,detail))
             except ValueError as e: fail(key,f"{key}.{detail}: {e}")
@@ -232,7 +270,7 @@ class Frames:
         # A camera and a lamp may have been written before the things they go with.
         for key in self.links: self.parent(key)
         if getattr(scene,"still",False) and (self.links or "on" in camera or self.posed is not None):
-            scene.origins = {k:self.parent(k).then(self.base(k)) for k,o in self.objects.items() if not hasattr(o,"records")}
+            scene.origins = {k:self.origin(k) for k,o in self.objects.items() if not hasattr(o,"records")}
         if "on" in camera: self.find(camera.pop("on")).camera(camera)
         if lamps:
             scene.lamps = [row for i,lamp in enumerate(scene.lamps)
@@ -244,5 +282,6 @@ class Frames:
                 for R,T in zip(frame.R,frame.T):
                     add_volume(scene,scene.surface_time,frame=(R,T),**row)
         frames = [self.parent(key) for key in keys]
+        scene.riding = {key for key,frame in zip(keys,frames) if frame is not WORLD}
         for i,frame in enumerate(frames):
             scene.objects[i] = frame.put(scene.objects[i])

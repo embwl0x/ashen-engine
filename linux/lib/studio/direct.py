@@ -120,7 +120,7 @@ def shader(module, core_text=None):
 
 def opened(file, text, data, sites):
     """A shot as it is, in another process."""
-    shot = Script(file, text=text)
+    shot = Script(file, text=text, check=sites.get("checking", False))
     shot.data = data
     shot.sites.update(sites)
     return shot

@@ -64,7 +64,7 @@ def lights(kind):
     return front,s["length"]-front,s["width"]*(.39 if big else .36),.62 if big else .8*s["bonnet"][0],s["width"]*(.41 if big else .34),.85*s["boot"][0]
 
 
-def wheel(scene,i,kind,metres,path,eye=(0,0,0),fov=45):
+def wheel(scene,i,kind,metres,path,eye=(0,0,0),fov=45,rider=None):
     """Put the car that stands at place i on its wheels. Cars point up the avenue (+Y) and a thing of a scene looks to -Y."""
     one = scene.objects[i]
     car = one if hasattr(one,"records") else Swarm.of(one,np.eye(3)[None],np.zeros((1,3)))
@@ -79,6 +79,7 @@ def wheel(scene,i,kind,metres,path,eye=(0,0,0),fov=45):
           car.records[:,24:27],car.ids if car.ids is not None else np.arange(len(place)),np.full(len(place),float(metres)),eye,fov,car.material.tag,car.casts_shadow,bool(getattr(scene,"daylight",0)))
     if not hasattr(scene,"drivers"):
         scene.drivers = []
+    if rider is not None: car.rider = rider
     scene.drivers.append((car,path))
     # The thing itself becomes the first body. Copies seen from further off have one of their own among the parts.
     body,car = scene.objects.pop(first),car.subset(parts[0][1])

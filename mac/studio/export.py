@@ -281,6 +281,39 @@ def track(clip, node, times, rest, move=None, turn=None, size=None):
         elif np.abs(w[0]-still).max() > near: ends = slice(None, None, max(1, len(times)-1)); clip.tracks.append((node, word, times[ends], w[ends].astype("f4")))      # held from start to end, so the clip stays as long as it is
 
 
+def placement(shot,p,t,carried):
+    """Cameras and lights leave in world space. Models keep their own animated nodes."""
+    graph = shot.frames(p,t) if shot.joined else None
+    p["camera"] = shot.view_at(p,t,view="camera",frames=graph)
+    p["views"] = {v:shot.view_at(p,t,view=v,frames=graph) for v in p.get("views",{})}
+    if not graph: return
+    p["parents"] = {k:graph.parent(k) for k in carried}
+    lamps = {}
+    for key,lamp in p.get("lamps",{}).items():
+        if "on" not in lamp:
+            lamps[key] = lamp
+            continue
+        frame = graph.find(lamp["on"])
+        for i,(R,T) in enumerate(zip(frame.R,frame.T)):
+            row = {k:R@v+T if k in ("position","to","aim") else v for k,v in lamp.items() if k!="on"}
+            row["radius"] = lamp.get("radius",.03)*np.cbrt(abs(np.linalg.det(R)))
+            lamps[key if not i else f"{key}.{i}"] = row
+    p["lamps"] = lamps
+
+
+def carriers(stage,top,clip,f,now,host):
+    """An animated parent node per copy. The child keeps its own placement and clips."""
+    nodes = []
+    frames = (p["parents"][host] for p in now)
+    for row in zip(*(np.concatenate((a.R,a.T[...,None]),2) for a in frames)):
+        at,R,scale = apart(row)
+        move,turn,size = at@TURN.T,quaternions(TURN@R@TURN.T),scale[:,[0,2,1]]
+        n = stage.add(host+"_parent",top,move=tuple(move[0]),turn=tuple(turn[0]),size=tuple(size[0]))
+        track(clip,n,f,stage.nodes[n],move,turn,size)
+        nodes.append(n)
+    return nodes
+
+
 def instants(c):
     """When to look at a clip of a model: at each of its keys, just before every jump, and between keys that lie far apart. A file holds
     times as short numbers, so these are such numbers already, each one later than the one before."""
@@ -418,19 +451,24 @@ class Out:
 
     def scene(self, data, name):
         """Everything in a scene, moving as it does there, and its cameras."""
-        from . import dynamics
+        from . import dynamics, joins
         from .scene import Shot, pose
         from .ways import frames
         shot = Shot(data); data = shot.data; stage = self.stage; long = data["duration"]; even = np.linspace(0, long, int(np.clip(np.ceil(long*2*RATE), 1, 3600))+1)
 
-        def moments(t):
+        carried = joins.links(data) if shot.joined else {}
+
+        def moments(t, geometry=False):
             """Times as a file holds them, each one once, and everything as it is then."""
             t = np.unique(np.minimum(np.asarray(t, "f4").astype(float), long)); now = [pose(data, float(q)) for q in t]
             for q, p in zip(t, now):
                 dynamics.apply_drops(shot.drops, p, float(q))
-                if shot.flights:
-                    p["camera"] = shot.view_at(p, q, view="camera")
-                    p["views"] = {v: shot.view_at(p, q, view=v) for v in p.get("views", {})}
+                if geometry:
+                    if shot.joined:
+                        graph = shot.frames(p,q)
+                        p["placements"] = {k:graph.origin(k) for k in data["objects"] if k not in own}
+                elif shot.flights or shot.joined:
+                    placement(shot,p,q,carried)
             return t, now
         keys = [t for row in data.get("tracks", {}).values() for t, _ in row]
         keys += [float(hit["at"]) for drop in shot.drops.values() for hit in drop.hits if hit["at"] < long]      # where a fall turns round
@@ -443,15 +481,22 @@ class Out:
         far = np.array([np.abs(b-a).sum(1).max() for a, b in zip(map(turns, now), map(turns, now[1:]))]); wide = np.flatnonzero(far >= 180)
         if len(wide): times, now = moments(np.concatenate([times, *(np.linspace(times[i], times[i+1], int(far[i]//120)+2) for i in wide)]))
         first = now[0]; seen = shot.frame(0)[0].objects; top = stage.add(name); clip = Clip(name, float(long), loop=False); looks, meshes = {}, {}; f = times.astype("f4")
-        axes = lambda there, grow=None: (np.array([q.get("position", (0, 0, 0)) for q in there], float) @ TURN.T, quaternions(TURN @ np.array([rotate(*q.get("rotation", ())) for q in there], float) @ TURN.T),
+        axes = lambda there, grow=None: (np.array([joins.place(q)[1] if "pivot" in q else q.get("position", (0, 0, 0)) for q in there], float) @ TURN.T, quaternions(TURN @ np.array([rotate(*q.get("rotation", ())) for q in there], float) @ TURN.T),
                                          np.array([np.broadcast_to(np.asarray(q.get("scale", 1), float), 3) for q in there] if grow is None else grow)[:, [0, 2, 1]])
         homes = {}; own = [k for k, q in first["objects"].items() if q["shape"] in ("sculpture", "figure", "model", "place")]; from .drawn import Drawn
-        drawn = Drawn(self, shot, clip, own, {k: q["material"] for k, q in first["objects"].items() if q.get("material")}); _, shown = moments(drawn.f)
+        drawn = Drawn(self, shot, clip, own, {k: q["material"] for k, q in first["objects"].items() if q.get("material")}); _, shown = moments(drawn.f,geometry=True)
 
         def above(key):
             """The nodes a thing hangs under: its groups and every copy of them, which parts of one group share."""
             ups, way = [top], ()
-            for link in data.get("layout", {}).get(key, ()):
+            chain = data.get("layout",{}).get(key,())
+            # Bake just the attachment. The node keeps its own animation, bones and clips.
+            host = key if key in carried else next((k for k in reversed(chain) if isinstance(k,str) and k in carried),None)
+            if host:
+                if host not in homes: homes[host] = carriers(stage,top,clip,f,now,host)
+                ups,way = homes[host],(host,)
+                chain = () if host==key else chain[chain.index(host):]
+            for link in chain:
                 way += (link if isinstance(link, str) else id(link),)
                 if way not in homes:
                     if isinstance(link, str): move, turn, size = axes([p["groups"][link] for p in now]); new = [stage.add(link, up, move=tuple(move[0]), turn=tuple(turn[0]), size=tuple(size[0])) for up in ups]; [track(clip, n, f, stage.nodes[n], move, turn, size) for n in new]; self.things[new[0]] = "groups."+link
@@ -478,8 +523,12 @@ class Out:
             else:
                 chain = np.tile(np.eye(4), (len(shown), 1, 1))
                 for j, p in enumerate(shown):
+                    if shot.joined:
+                        origin = p["placements"][key]
+                        chain[j,:3,:3],chain[j,:3,3] = origin.R[0],origin.T[0]
+                        continue
                     q = p["objects"][key]; R, T = frames(shot.data, key, p); size = np.asarray(q.get("scale", 1), float)*(q.get("size", 1) if shape == "text" else 1); chain[j, :3, :3] = R[0] @ (rotate(*q.get("rotation", ()))*size); chain[j, :3, 3] = R[0] @ np.asarray(q.get("position", (0, 0, 0)), float)+T[0]
-                much = drawn.lay(key, node, chain, 0, len(frames(shot.data, key, first)[0]))
+                much = drawn.lay(key, node, chain, 0, len(ups))
                 if not much: self.say(f"{key} stands nowhere at the start, so there is nothing of it to bring along."); continue
                 self.whole += much
                 if shape == "picture" and Path(item["picture"]).suffix.lower() in MOVIES: self.say(f"{key} plays a movie. It keeps the picture it starts with.")

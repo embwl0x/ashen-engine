@@ -136,6 +136,9 @@ def serve(link, life):
     gone.start()
     orders, batch, cpu, since, last = deque(), [], 0., 0., None
 
+    def report(*words):
+        with suppress(OSError): say(link,*words)
+
     def tell():
         """Everything made since the last word."""
         nonlocal batch, cpu, since
@@ -189,7 +192,7 @@ def serve(link, life):
             work.open()
             batch, lasts, alone, met, since = [], set(), set(), set(), monotonic()-loading()
             for k, state, answer in answers(work, items, more):
-                if state == FAILED and isinstance(answer, Refused): return say(link, "refused", k)
+                if state == FAILED and isinstance(answer, Refused): return report("refused", k)
                 batch.append((k, state, answer if state is DONE else str(answer)))
                 if alone or k in lasts or (kin := work.kin(items[k])) not in met and not met.add(kin) or monotonic()-loading()-since > .05 or bulk(answer) > 1 << 20:
                     tell()
@@ -199,11 +202,11 @@ def serve(link, life):
             engine.__exit__(None, None, None)
             engine = None
     except Refused:
-        say(link, "refused", None)
+        report("refused", None)
     except (EOFError, ConnectionError):
         gone.join()
     except Exception as wrong:
-        say(link, "cannot", f"{type(wrong).__name__}: {wrong}")
+        report("cannot", f"{type(wrong).__name__}: {wrong}")
 
 
 def forget():

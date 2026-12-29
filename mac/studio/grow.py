@@ -1105,7 +1105,8 @@ def route(shot):
         if view in shot.flights: eye = shot.flights[view](t)["eye"]
         else:
             p = pose(data,t)
-            eye = (p["camera"] if view=="camera" else p["views"][view])["eye"]
+            camera = p["camera"] if view=="camera" else p["views"][view]
+            eye = shot.view_at(p,t,view=view)["eye"] if "on" in camera else camera["eye"]
         eyes.append(tuple(eye))
     starts = {cut["at"] for cut in data.get("cuts",())}
     return tuple(eyes),times,tuple(i for i,t in enumerate(times) if i and t in starts)
@@ -1132,7 +1133,49 @@ def planted_on(group,turn,at,inverse,eyes):
     group.nearest = distance(p+place[:,:,2]*group.mesh.rule[2].get("height",3)*.5,eyes)
 
 
-def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=None):
+def traces(scene,names,objects,cache,shot,sample):
+    """The route up to this shutter. A footprint stays where the foot landed."""
+    marks,tracks = [],[]
+    for name,o in zip(names,objects):
+        prints = getattr(o.mesh,"prints",())
+        if prints and sample and name in scene.riding:
+            history = cache.setdefault(("foot",name),{})
+            for t,p in zip(o.mesh.print_times,prints):
+                if t not in history: history[t] = sample(t).parent(name)
+                marks.extend(history[t].point(p))
+        else: marks.extend(prints)
+
+    def trail(path,left):
+        for a,b in zip(path,path[1:]):
+            if left<=0: break
+            axis = np.subtract(b,a)
+            end = min(left,np.linalg.norm(axis))
+            if end: tracks.append((a,norm(axis),end))
+            left -= end
+
+    for car,path in getattr(scene,"drivers",()):
+        if sample and (key:=getattr(car,"rider",None)):
+            # A stationary car in a moving group leaves a trail too.
+            now = scene.surface_time
+            times = set(np.arange(0,now,.125))
+            if shot: times.update(t for keys in shot.near(key).values() for t,_ in keys if t<now)
+            history = cache.setdefault(("tyres",key),{})
+            last = None
+            for t in sorted(times):
+                if t not in history:
+                    frames = sample(t)
+                    history[t] = frames.origin(key).T if shot or key in frames.roots else None
+                here = history[t]
+                if last is not None and here is not None:
+                    for a,b in zip(last,here): trail((a,b),np.inf)
+                last = here
+            if last is not None:
+                for a,b in zip(last,car.records[:,3:12:4]): trail((a,b),np.inf)
+        else: trail(path,car.records[0,33])
+    return marks,tracks
+
+
+def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=None, sample=None):
     from hashlib import blake2b
     from ashen_core.scene import Instance
     from .scene import Surface, bounds, corners
@@ -1368,17 +1411,7 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
                 many.part = "layer"+part
             scene.objects[i] = many
     scene.objects.extend(extras)
-    # Read the route up to this shutter, so grass stays down even when seeking backwards.
-    marks = [p for o in objects for p in getattr(o.mesh,"prints",())]
-    tracks = []
-    for car,path in getattr(scene,"drivers",()):
-        left = car.records[0,33]
-        for a,b in zip(path,path[1:]):
-            if left<=0: break
-            axis = np.subtract(b,a)
-            end = min(left,np.linalg.norm(axis))
-            tracks.append((a,norm(axis),end))
-            left -= end
+    marks,tracks = traces(scene,labeled,objects,cache,shot,sample)
     if marks or tracks:
         from scipy.spatial import cKDTree
         feet = cKDTree(marks) if marks else None

@@ -843,7 +843,8 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None)
             for time,_,_,foot in treads(dict(route=route,height=h,stride=1-.41*burden),walked):
                 if time>walked: break
                 landing = path.pose(time,1)
-                planted.append(place+facing@(landing.origin+rotate(z=landing.heading)@foot)*(.001*size))
+                at = start+time/step*(end-start)*(f if approach else 1)
+                planted.append((at,place+facing@(landing.origin+rotate(z=landing.heading)@foot)*(.001*size)))
         if t<=end or i==len(rows)-1: break
         if beats: place = np.asarray(beats[-1].get("to",place))
         if "flight" in row: place = land
@@ -1082,5 +1083,7 @@ def clad(past,key,style,color,bones,t,actor,look,wind,gripped,cups,deed,planted,
             edge = np.flatnonzero(sole & ((b.points[:,1]-b.joints[("foot" if sign>0 else "ball")+k][1])*sign>0))
             if len(edge): mesh.joints[label+k] = p.points[edge[b.points[edge,2].argmin()]]
     mesh.origin_frame = origin_frame
-    mesh.deed,mesh.prints,mesh.grasps = deed,planted,report
+    mesh.deed,mesh.grasps = deed,report
+    mesh.prints = [p for _,p in planted]
+    mesh.print_times = [at for at,_ in planted]
     return mesh
