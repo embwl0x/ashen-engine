@@ -790,6 +790,8 @@ def parted(rgb, d, o, along, size, step=.06):
         a, m = np.array(line[::-1]).T; free &= np.abs(k-np.interp(np.arange(len(s)), a, m)[:, None]) >= .75/step; ok = s[a] > root; a, m = a[ok], m[ok]
         if len(a)*step < 2.2: continue
         tip = out_to[max(m[-1]-2, 0):m[-1]+3].min(); beside = min(out_to[max(m[-1]-wide, 0):m[-1]].max(initial=0), out_to[m[-1]+1:m[-1]+wide].max(initial=0))
+        touch, half = own[a, m], slice(len(a)//5, len(a)*3//4)
+        if touch.sum() >= 5 and plain[a, m][touch].mean() <= .62 or np.median(np.minimum(np.abs(m-first[a]), np.abs(last[a]-m))[half])*step <= .6: continue
         found.append((a, m, (beside-tip)*step >= NOTCH))      # a seam or a fold runs out over one round edge, but between two tips there is a notch
     for _ in range(2):                                                # beside fingers that part there are more of them, even where two tips end alike and leave no notch
         for i, (a, m, sure) in enumerate(found):
@@ -800,8 +802,7 @@ def parted(rgb, d, o, along, size, step=.06):
     out = []
     for a, m, sure in found:
         if not sure: continue
-        touch, half = own[a, m], slice(len(a)//5, len(a)*3//4)
-        if (touch.sum() < 5 or plain[a, m][touch].mean() > .62) and np.median(np.minimum(np.abs(m-first[a]), np.abs(last[a]-m))[half])*step > .6: m = gaussian_filter1d(m.astype(float), .15/step, mode="nearest"); q = S[a, 0], c[0]+m*step; out.append((np.stack((o[0]+size*(q[0]*along[0]-q[1]*along[1]), o[1]+size*(q[0]*along[1]+q[1]*along[0])), 1), smooth(root, root+1.2, q[0]), gaussian_filter1d(np.minimum(dark[a, m.round().astype(int)]/.10, 1)*touch, .3/step, mode="nearest")))
+        touch = own[a, m]; m = gaussian_filter1d(m.astype(float), .15/step, mode="nearest"); q = S[a, 0], c[0]+m*step; out.append((np.stack((o[0]+size*(q[0]*along[0]-q[1]*along[1]), o[1]+size*(q[0]*along[1]+q[1]*along[0])), 1), smooth(root, root+1.2, q[0]), gaussian_filter1d(np.minimum(dark[a, m.round().astype(int)]/.10, 1)*touch, .3/step, mode="nearest")))
     return out
 
 
