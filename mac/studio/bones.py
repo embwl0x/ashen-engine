@@ -127,6 +127,22 @@ class Skeleton:
                 if l.kind in ("eye", "lid") and self.up[i] >= 0: self._sockets[self.start[i]:self.start[i+1]] = self.start[self.up[i]]+self.grown[i]+1
         return self._sockets
 
+    @property
+    def hips(self):
+        """Where each leg begins: its first bone, the bone that holds it, the joint, and the way down to the knee."""
+        return [(self.start[i], self.start[self.up[i]]+self.grown[i], l.joints[0], l.joints[1]-l.joints[0]) for i, l in enumerate(self.limbs) if "leg" in l.name and len(l.joints) > 1 and self.up[i] >= 0]
+
+    def loosened(self, R, T):
+        """The bones, and for each leg one more that swings with the thigh and does not twist with it. The flesh at the hip goes with that one, and the twist comes in further down."""
+        new = []
+        for b, up, a, v in self.hips:
+            v = v/max(np.linalg.norm(v), 1e-9); q = Rotation.from_matrix(R[up].T @ R[b]).as_quat(); twist = 2*np.arctan2(q[:3] @ v, q[3]); r = R[b] @ Rotation.from_rotvec(-twist*v).as_matrix(); new.append((r, R[b] @ a+T[b]-r @ a))
+        return (np.concatenate((R, [r for r, _ in new])), np.concatenate((T, [t for _, t in new]))) if new else (R, T)
+
+    def untwisted(self, p):
+        """How much of each thigh's hold on a point goes to the bone that does not twist."""
+        u = np.clip(np.stack([(p-a) @ v/(v @ v)/.8 for _, _, a, v in self.hips], 1), 0, 1) if self.hips else np.zeros((len(p), 0)); return 1-u*u*(3-2*u)
+
     def alive(self, t, much=1.):
         """Breath and the small drift of a body that is awake. Limbs that carry it stay put."""
         out = {}
@@ -424,6 +440,15 @@ def hung(p, bind, bones, place, rest):
         for k in np.flatnonzero(beside(some, place)[1].min((1, 2)) < .05+some[:, 17, 2]):  # those far from every point push nothing
             b = some[k:k+1]; over = b[0, 17, 2]; (n,), (now,) = beside(b, place); place = place+np.maximum(np.minimum(around(b, p[None])[1][0], over)-now, 0)*(now < over)*n
     return place
+
+
+def split(bind, much, bones, first):
+    """A binding in which part of what some bones hold goes to bones of its own, from `first` on."""
+    out = bind.copy(); W, B = out["weight"].astype(int), out["bone"].astype(int)
+    for j, b in enumerate(bones):
+        i, k = np.nonzero((B == b) & (W > 0)); part = np.round(W[i, k]*much[i, j]).astype(int); W[i, k] -= part; least = W[i].argmin(1); ok = (W[i, least] < part) & (part > 0); i, k, part, least = i[ok], k[ok], part[ok], least[ok]      # a fifth hold is the smallest, and the thigh takes it back
+        W[i, k] += W[i, least]; W[i, least], B[i, least] = part, first+j
+    out["weight"], out["bone"] = W, B; return out
 
 
 def outer(p, bind, count, ways=26):

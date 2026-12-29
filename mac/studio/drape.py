@@ -13,6 +13,7 @@ from scipy.ndimage import gaussian_filter, gaussian_filter1d, map_coordinates
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import connected_components, dijkstra
 from scipy.spatial import cKDTree
+from scipy.spatial.transform import Rotation
 
 from .bones import told
 from .cloth import Cloth, between
@@ -26,6 +27,7 @@ HEAVY, LIGHT = 2.5, .3                           # kilograms a square metre, a c
 SOFT, FIRM, CALM = .05, 1e-4, 5.                 # how gently it is drawn to the way it hung in the pictures, how firmly right where it is held, and how soon a swing dies down
 FREE, LOOSE = .22, .9                             # the same for a gown, which swings as far as it likes
 DARK, SKY = 2.2, .35                              # how much darker it is down in a fold, and lighter where it looks up
+OVER = .14                                        # how far below its edge, as a share of her height, the hips still hold a gown out
 TUCKED = .12                                      # how far down a gown the skin under it goes with it
 
 
@@ -246,7 +248,11 @@ class Drape:
     """It in motion: where every knot is at any time of a scene."""
 
     def __init__(self, d, skeleton):
-        self.d, self.s = d, skeleton; much = 1. if "form" in d else .5; hip = d["hip"]*much; hip[:, skeleton.start[skeleton.order[0]]] += 1-much; self.worn = dict(d, hip=hip.astype("f4"), shut=shut(d))      # a stride tugs at the edge that is held half as much as at the leg below it. A gown goes on from the skin above it without a step
+        self.d, self.s = d, skeleton; much = 1. if "form" in d else .5; hip = d["hip"]*much; hip[:, skeleton.start[skeleton.order[0]]] += 1-much
+        if "form" in d:
+            hip = spanned(d, hip, skeleton.height); middle = middles(skeleton, hip, d["knots"])
+            u = skeleton.untwisted(d["knots"]); legs = [b for b, *_ in skeleton.hips]; far = hip[:, legs]*u; hip[:, legs] -= far; hip = np.c_[hip, far]
+        self.worn = dict(d, hip=hip.astype("f4"), shut=shut(d), tall=skeleton.height, **(dict(middle=middle) if "form" in d else {}))      # a stride tugs at the edge that is held half as much as at the leg below it. A gown goes on from the skin above it without a step
         x = d["knots"].astype(float); n = len(x); self.beside = 1.; link = d["links"][d["give"] < 1e-5]; self.runs = {}; a, b = np.r_[link[:, 0], link[:, 1]], np.r_[link[:, 1], link[:, 0]]; self.pair = a, b; v = x[b]-x[a]; self.wide = v; self.many = n
         self.normal = self.normals(x); G = np.zeros((n, 3, 3)); np.add.at(G, a, v[:, :, None]*v[:, None]); size = np.trace(G, axis1=1, axis2=2)/2; self.size = size; self.beside = np.maximum(np.bincount(a, minlength=n), 1)
         long = np.linalg.norm(v, axis=1); self.gap = float(np.median(long[long > 0])) if long.any() else 1.
@@ -300,6 +306,7 @@ class Drape:
 
         def stands(k):
             R, T = s.standing(k/RATE, do, pose, life(k/RATE) if callable(life) else life, heading)
+            if "form" in self.d: R, T = s.loosened(R, T)
             felt = carry.wind(max(k, 0)/RATE).round(3) if carry else air or (0, 0, 0)
             if goes:
                 if k >= 0: C, c = carried(k/RATE)
@@ -313,6 +320,31 @@ class Drape:
         x = between(run.frames, at-BEFORE//2-(run.end-len(run.frames))).astype(float)
         if goes: C, c = carried(t); x = (x-c) @ C
         return x
+
+
+def middles(skeleton, hip, x):
+    """The middle of the limbs beside each knot, which the skin there bends round."""
+    j = [l.joints if len(l.joints) > 1 else np.repeat(l.joints, 2, 0) for l in skeleton.limbs]; a, b = (np.concatenate([q[c] for q in j]) for c in (slice(None, -1), slice(1, None))); v = b-a; u = np.clip(((x[:, None]-a)*v).sum(2)/np.maximum((v*v).sum(1), 1e-9), 0, 1)
+    return np.einsum("nb,nbi->ni", hip[:, :len(a)], a+u[:, :, None]*v)
+
+
+def below(d, tall):
+    """How far under its edge each knot lies, as a share of the height of whoever wears it."""
+    z = d["knots"][:, 2]; return (z[d["held"]].mean()-z)/tall
+
+
+def spanned(d, hip, tall):
+    """Under its edge a gown spans from one leg to the other, so what it goes along with changes slowly there and not from one knot to the next."""
+    a, b = d["links"][d["give"] < 1e-5].T; n = len(hip); a, b = np.r_[a, b], np.r_[b, a]; web = csr_matrix((np.ones(len(a)), (a, b)), (n, n)); web = csr_matrix(web.multiply(1/np.maximum(np.asarray(web.sum(1)), 1))); wide = hip
+    for _ in range(60): wide = .5*wide+.5*(web @ wide)
+    u = smooth(0, .05, below(d, tall))[:, None]; return hip*(1-u)+wide*u
+
+
+def worn(d, R, T):
+    """Where the skin under each knot takes it. A gown goes on from that skin, so it bends as the skin does, round the middle of the limb and not straight through it."""
+    w = d["hip"]
+    if "middle" not in d: return np.einsum("nij,nj->ni", np.einsum("nb,bij->nij", w, R), d["knots"])+w @ T
+    c = d["middle"]; q = Rotation.from_matrix(R).as_quat(); first = q[w.argmax(1)]; q = ((w*np.where(first @ q.T < 0, -1, 1))[:, :, None]*q).sum(1); return np.einsum("nij,nj->ni", np.einsum("nb,bij->nij", w, R), c)+w @ T+Rotation.from_quat(q).apply(d["knots"]-c)
 
 
 def shut(d):
@@ -335,22 +367,32 @@ def around(d, x, bodies):
     return x-was
 
 
+def seat(d, pins):
+    """The way out of the hips under each knot of a gown, and the room there. A twisted skirt draws tight, and without the hips it would fall in right below the edge that is held.
+    Its pin is where a knot would be if it went with the skin. Near the edge it may go out and not in, and further down it has more and more room."""
+    if "form" not in d: return None
+    low, f, x = below(d, d["tall"]), d["faces"], pins.astype(float); m = np.cross(x[f[:, 1]]-x[f[:, 0]], x[f[:, 2]]-x[f[:, 0]]); out = np.zeros((len(x), 4), "f4"); k = np.flatnonzero((low < OVER) & ~d["held"])
+    n = np.zeros((len(low), 3)); [np.add.at(n, f[:, i], m) for i in range(3)]; out[k, :3] = n[k]/np.maximum(np.linalg.norm(n[k], axis=1, keepdims=True), 1e-12); out[:len(low), 3] = .12*d["tall"]*smooth(.02, 1.3*OVER, low); return out
+
+
 def fall(d, h, before, first, poses):
     """The knots for a stretch of motion and the cloth where it leaves off."""
     def placed(R, T):
-        M = np.einsum("nb,bij->nij", d["hip"], R); t = d["hip"] @ T; x = np.einsum("nij,nj->ni", M, d["knots"])+t; b = d["bone"]; out = d["bodies"].copy(); out[:, :3] = np.einsum("nij,nj->ni", R[b], out[:, :3])+T[b]; out[:, 4:7] = np.einsum("nij,nj->ni", R[b], out[:, 4:7])+T[b]; return np.concatenate((x, d["pull"] @ R[h].T+T[h])).astype("f4"), out.astype("f4")
+        x = worn(d, R, T); b = d["bone"]; out = d["bodies"].copy(); out[:, :3] = np.einsum("nij,nj->ni", R[b], out[:, :3])+T[b]; out[:, 4:7] = np.einsum("nij,nj->ni", R[b], out[:, 4:7])+T[b]; to = d["pull"] @ R[h].T+T[h]
+        if "form" in d: u = smooth(0, OVER, below(d, d["tall"]))[:, None]; to = to*u+(x+(d["pull"]-d["knots"]) @ R[h].T)*(1-u)      # near its edge it is drawn to the skin, which goes with the legs, and further down to the way it hangs
+        return np.concatenate((x, to)).astype("f4"), out.astype("f4")
     n = len(d["knots"]); frames = np.empty((len(poses), n, 3), "f4"); c = None
     if before is not None:
         p, v, pins, bodies = before
-        c = cloth(d, p[:n], p[n:]); c.v[:], c.pins, c.bodies = v, pins, bodies
+        c = cloth(d, p[:n], p[n:]); c.v[:], c.pins, c.bodies, c.seat = v, pins, bodies, seat(d, pins)
     for i, (R, T, wind) in enumerate(poses):
         pins, bodies = placed(R, T)
         if c is None:
-            A, a = placed(np.repeat(R[h][None], len(R), 0), np.repeat(T[h][None], len(R), 0)); c = cloth(d, (d.get("hang", d["knots"]) @ R[h].T+T[h]).astype("f4"), A[n:]); c.pins, c.bodies = A, a
-            for j in range(BEFORE//2): u = float(smooth(0, 1, (j+1)/(.6*BEFORE//2))); c.step(0, 1/RATE, pins=(A+(pins-A)*u).astype("f4"), bodies=(a+(bodies-a)*u).astype("f4"), steps=20); c.v *= .92
+            A, a = placed(np.repeat(R[h][None], len(R), 0), np.repeat(T[h][None], len(R), 0)); c = cloth(d, (d.get("hang", d["knots"]) @ R[h].T+T[h]).astype("f4"), A[n:]); c.pins, c.bodies, c.seat = A, a, seat(d, A)
+            for j in range(BEFORE//2): u = float(smooth(0, 1, (j+1)/(.6*BEFORE//2))); at = (A+(pins-A)*u).astype("f4"); c.step(0, 1/RATE, pins=at, bodies=(a+(bodies-a)*u).astype("f4"), seat=seat(d, at), steps=20); c.v *= .92
             hip = pins[n:]
         else: hip = c.pins[n:]
         go = (pins[n:]-hip)*RATE
-        c.step((first+i)/RATE, 1/RATE, pins=pins, bodies=bodies, wind=wind, steps=20)
+        c.step((first+i)/RATE, 1/RATE, pins=pins, bodies=bodies, seat=seat(d, pins), wind=wind, steps=20)
         c.v[:n] = go+(c.v[:n]-go)*np.float32(np.exp(-float(d.get("calm", CALM))/RATE)); away = around(d, c.p[:n].astype(float), bodies) if n <= 255 else np.zeros((n, 3)); c.p[:n] += away.astype("f4"); c.v[:n] += (.5*RATE*away).astype("f4"); frames[i] = c.p[:n]
     return frames, (c.p, c.v, c.pins, c.bodies)

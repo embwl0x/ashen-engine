@@ -30,7 +30,7 @@ class _Step(ct.Structure):
                                    "give", "face", "body_from", "body_to")] + \
                [("wind", ct.c_float*3)] + \
                [(k, ct.c_float) for k in ("gust", "time", "seconds", "weight", "lift", "damping", "grip", "floor")] + \
-               [("steps", ct.c_int), ("touch", PTR)]
+               [("steps", ct.c_int), ("touch", PTR), ("seat_from", PTR), ("seat_to", PTR)]
 
 
 class _Touch(ct.Structure):
@@ -136,6 +136,8 @@ class Cloth:
     so it folds and never passes through itself. Start it without crossings.
     skin is the triangles of a closed body, counterclockwise from outside. Give
     its points to step() as skin and the cloth stays away metres off it.
+    seat is a body right under the pins: for each particle the way out of it and
+    how many metres past its pin it may go in.
     slide is the friction of both. snug shortens each link to that share of
     its length, for elastic: see rib(). left counts what a step could not part.
     """
@@ -158,9 +160,9 @@ class Cloth:
         if not all(np.isfinite(x) and x >= 0 for x in (apart, away, slide)): raise Problem("cloth.apart", "apart, away and slide are numbers from 0 up")
         if (apart > 0 or len(self.skin)) and not np.isfinite(self.p).all(): raise Problem("cloth.points", "Every particle needs a place")
         self.weight, self.lift, self.damping, self.grip, self.gust, self.floor = weight, lift, damping, grip, gust, floor
-        self.pins, self.bodies, self.body = self.p.copy(), None, None
+        self.pins, self.bodies, self.body, self.seat = self.p.copy(), None, None, None
 
-    def step(self, time, seconds, *, pins=None, bodies=None, skin=None, wind=(0, 0, 0), steps=24):
+    def step(self, time, seconds, *, pins=None, bodies=None, skin=None, seat=None, wind=(0, 0, 0), steps=24):
         pins = self.pins if pins is None else rows(pins, 3, len(self.p), "cloth.pins", f"Give a pin of x, y, z for each of the {len(self.p)} particles")
         bodies = rows(() if bodies is None else bodies, 8, None, "cloth.bodies", "A capsule is eight numbers: ax, ay, az, radius, bx, by, bz, radius")
         before = bodies if self.bodies is None else self.bodies
@@ -177,13 +179,15 @@ class Cloth:
             if not np.isfinite(body).all(): raise Problem("cloth.skin", "Every point of the skin needs a place")
             was = body if self.body is None else self.body
             touch = _Touch(len(body), len(self.skin), at(was), at(body), at(self.skin), at(self.flat), self.apart, self.away, self.slide, 4, 0)
+        if seat is not None: seat = rows(seat, 4, len(self.p), "cloth.seat", f"Give the way out and the room for each of the {len(self.p)} particles")
         s = _Step(len(self.p), len(self.links), len(self.faces), len(bodies), at(self.p), at(self.v),
                   at(self.freedom), at(self.pins), at(pins), at(self.links), at(self.rest), at(self.give),
                   at(self.faces), at(before), at(bodies), (ct.c_float*3)(*wind), self.gust, time, seconds,
-                  self.weight, self.lift, self.damping, self.grip, self.floor, steps, None if touch is None else ct.addressof(touch))
+                  self.weight, self.lift, self.damping, self.grip, self.floor, steps, None if touch is None else ct.addressof(touch),
+                  *((None, None) if seat is None else (at(seat if self.seat is None else self.seat), at(seat))))
         _native(touch is not None)(ct.byref(s))
         if touch is not None: self.body, self.left = body, touch.left
-        self.pins, self.bodies = pins, bodies
+        self.pins, self.bodies, self.seat = pins, bodies, seat
         if not np.isfinite(self.p).all(): raise ValueError("The cloth came apart. Use more steps or a gentler wind")
         return self.p
 

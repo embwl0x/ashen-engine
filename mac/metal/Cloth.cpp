@@ -27,6 +27,7 @@ struct ClothStep {
     float gust, time, seconds, weight, lift, damping, grip, floor;
     int steps;
     ClothTouch *touch;                      // null for a sheet that passes through itself and only knows capsules
+    const float *seatFrom, *seatTo;         // the way out of the body under each pin, and how far past the pin there is room. Null without a body
 };
 
 // Eddies that drift with the air. Two scales are enough to break up a sheet.
@@ -135,6 +136,20 @@ extern "C" void ashen_cloth(const ClothStep *input) {
             const V move = d*((length-c.rest[j])/(length*sum));
             p[a] += move*wa;
             p[b] -= move*wb;
+        }
+        // Held in every small step, so what lies on the body rests there and does not tremble.
+        if (c.seatFrom) for (size_t i = 0; i < c.particles; ++i) {
+            if (c.freedom[i] <= 0) continue;
+            const float *s = c.seatFrom+4*i, *e = c.seatTo+4*i;
+            const V from = load(c.pinFrom+3*i), to = load(c.pinTo+3*i), way = load(s)*(1-k)+load(e)*k;
+            const float long_ = simd_length(way);
+            if (long_ < 1e-6f) continue;
+            const V n = way/long_;
+            const float room = s[3]*(1-k)+e[3]*k, deep = -room-simd_dot(p[i]-(from*(1-k)+to*k), n);
+            if (deep <= 0) continue;
+            p[i] += n*deep;
+            const V slip = (p[i]-old[i])-(to-from)/float(c.steps);
+            p[i] -= (slip-n*simd_dot(slip, n))*std::max(c.grip, 1-room/.06f);      // what fits tight turns with the body
         }
         if (c.bodies) {
             std::fill(knots.begin(), knots.end(), contact::Box{});

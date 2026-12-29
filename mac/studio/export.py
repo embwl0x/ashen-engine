@@ -23,7 +23,7 @@ from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
 from ashen_core import Material
-from . import glb, home, shell, usd
+from . import drape, glb, home, shell, usd
 from .crew import each, every, hands, once
 from .glb import TURN, Clip, Piece, Stage, apart, eight, linear, quaternions, srgb
 from .faces import performed
@@ -208,6 +208,13 @@ def outward(q, body, mid):
 
 
 # ---- bones and moves ---------------------------------------------------------------------------------------
+def sparse(cloth):
+    """Which knots of a cloth go along to another program, and which of those every knot lies between. A gown has a net of thousands, and most programs take a few hundred bones at best."""
+    if cloth is None or "form" not in cloth.d: return slice(None), None
+    round_, down = drape.ROUND, drape.DOWN; c, d = np.arange(0, round_, 6), np.unique(np.linspace(0, down-1, 11).round().astype(int)); keep = (d[:, None]*round_+c).ravel(); k = np.arange(round_*down); u, v = k % round_/6, np.interp(k//round_, d, np.arange(len(d))); a, b = u.astype(int), np.minimum(v.astype(int), len(d)-2); u, v = u-a, v-b; at = lambda x, y: (b+y)*len(c)+(a+x) % len(c)
+    return keep, (np.stack((at(0, 0), at(1, 0), at(0, 1), at(1, 1)), 1), np.stack(((1-u)*(1-v), u*(1-v), (1-u)*v, u*v), 1))
+
+
 class Rig:
     """The bones of a sculpture or a figure as nodes, and its moves as clips. What hangs loose gets a bone of its own
     beside each one it hangs on, so it swings in other programs too."""
@@ -217,7 +224,9 @@ class Rig:
         for i in s.order:
             l, a = s.limbs[i], s.start[i]
             for k in range(s.start[i+1]-a): self.joints[a+k] = l.joints[k]; names[a+k] = l.name+(f"_{k}" if k else ""); above[a+k] = a+k-1 if k else s.start[s.up[i]]+s.grown[i] if s.up[i] >= 0 else -1
-        loose = np.unique(np.concatenate([np.unique(b["bone"][(b["loose"] > .02)][b["weight"][(b["loose"] > .02)] > 3000]) for b in binds])).astype(int); self.loose = loose; self.above = np.r_[above, loose]; self.joints = np.r_[self.joints, self.joints[loose]]; names += [names[b]+"_swing" for b in loose]; self.swing = np.full(count, -1); self.drape = getattr(s, "drape", None); knots = self.drape.d["knots"] if self.drape else np.zeros((0, 3)); self.above = np.r_[self.above, np.full(len(knots), -1)]; self.joints = np.r_[self.joints, knots]; names += [f"cloth_{k}" for k in range(len(knots))]; self.swing[loose] = count+np.arange(len(loose))
+        loose = np.unique(np.concatenate([np.unique(b["bone"][(b["loose"] > .02)][b["weight"][(b["loose"] > .02)] > 3000]) for b in binds])).astype(int); self.loose = loose; self.above = np.r_[above, loose]; self.joints = np.r_[self.joints, self.joints[loose]]; names += [names[b]+"_swing" for b in loose]; self.swing = np.full(count, -1); self.drape = getattr(s, "drape", None); knots = self.drape.d["knots"] if self.drape else np.zeros((0, 3)); few, self.share = sparse(self.drape); knots = knots[few]; self.few = few
+        if self.drape: self.drape.few = few
+        self.above = np.r_[self.above, np.full(len(knots), -1)]; self.joints = np.r_[self.joints, knots]; names += [f"cloth_{k}" for k in range(len(knots))]; self.swing[loose] = count+np.arange(len(loose))
         self.nodes = {}; order = [s.start[i]+k for i in s.order for k in range(s.start[i+1]-s.start[i])]+[count+k for k in range(len(loose)+len(knots))]; P, R, S = self.stands(0., (), 0., pose); M, R = self.locals(P[None], R[None])
         for b in order: self.nodes[b] = stage.add(names[b], self.nodes[self.above[b]] if self.above[b] >= 0 else up, move=tuple(M[0, b]), turn=tuple(quaternions(R[:, b])[0]), size=tuple(S[b]))
         self.order = order; binds_ = np.tile(np.eye(4), (len(order), 1, 1)); binds_[:, :3, 3] = -self.joints[order] @ TURN.T; stage.skins.append(([self.nodes[b] for b in order], binds_)); self.skin = len(stage.skins)-1; self.spot = np.argsort(order)
@@ -225,13 +234,17 @@ class Rig:
     def held(self, bind):
         """Four bones for every point, those that swing with it among them."""
         w = bind["weight"].astype(float)/65535; l = np.where(bind["loose"] > .02, bind["loose"], 0)[:, None]; b = bind["bone"].astype(int); own = b < len(self.swing); s = np.where(own, self.swing[np.where(own, b, 0)], -1); l = np.where(s >= 0, l, 0); b = np.concatenate((np.where(own, b, b+len(self.loose)), np.where(s >= 0, s, 0)), 1); w = np.concatenate((w*(1-l), w*l), 1)
+
+        if self.share is not None:                                       # a net of many knots goes along as fewer, each point between the four beside it
+            first = len(self.swing)+len(self.loose); hang = b >= first; i, much = (a[np.where(hang, b-first, 0)] for a in self.share); b = np.concatenate((np.where(hang, 0, b), (first+i).reshape(len(b), -1)), 1); w = np.concatenate((np.where(hang, 0, w), (much*(w*hang)[..., None]).reshape(len(w), -1)), 1)
+            at = np.argsort(b, 1, kind="stable"); b, w = np.take_along_axis(b, at, 1), np.take_along_axis(w, at, 1); sum_ = np.cumsum(w, 1); last = np.c_[b[:, 1:] != b[:, :-1], np.ones(len(b), bool)]; had = np.maximum.accumulate(np.where(last, sum_, 0), 1); w = np.where(last, sum_-np.c_[np.zeros(len(b)), had[:, :-1]], 0)      # what one knot has in several places is one share
         top = np.argsort(-w, 1, kind="stable")[:, :4]; w = shares(np.take_along_axis(w, top, 1)); b = np.take_along_axis(b, top, 1); return np.where(w > 0, self.spot[b], 0), w
 
     def stands(self, t, *how): return stands(self.s, self.loose, self.joints, t, *how)
 
     def told(self, bones):
         """The full matrix places the joint. Only its turn goes into a quaternion."""
-        n, l = len(self.swing), len(self.loose); B = bones[:len(self.joints)-l, :3].astype(float); M = np.concatenate((B[:n], B[self.loose]+bones[self.loose, 7:10], B[n:]))
+        n, l = len(self.swing), len(self.loose); B = bones[:n+(self.drape.many if self.drape else 0), :3].astype(float); M = np.concatenate((B[:n], B[self.loose]+bones[self.loose, 7:10], B[n:][self.few]))
         T, R, S = apart(M); S[:n+l] = 1      # a swing is rigid, a knot can stretch
         return (np.einsum("nij,nj->ni", M[:, :, :3], self.joints)+T) @ TURN.T, TURN @ R @ TURN.T, S[:, [0, 2, 1]]
 
@@ -285,9 +298,9 @@ def stands(s, loose, joints, t, do=(), life=0., pose=None, heading=None, stay=Tr
     if (cloth := getattr(s, "drape", None)):
         x = cloth.at(t, do, pose, life, heading) if do or life or isinstance(pose, list) else cloth.lies(R, T+went)
         if "form" in cloth.d:
-            Q, A, _ = cloth.bones(x, True); S[len(R):] = np.einsum("nij,nij->nj", Q, A)      # diagonal of the stretch before the turn
+            Q, A, _ = cloth.bones(x, True); S[len(R):] = np.einsum("nij,nij->nj", Q, A)[cloth.few]      # diagonal of the stretch before the turn
         else: Q = cloth.bones(x)[0]
-        P, R = np.concatenate((P, x-went)), np.concatenate((R, Q))
+        P, R = np.concatenate((P, x[cloth.few]-went)), np.concatenate((R, Q[cloth.few]))
     return P @ TURN.T, TURN @ R @ TURN.T, S[:, [0, 2, 1]]
 
 
