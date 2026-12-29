@@ -217,16 +217,33 @@ inline float3 coreKey(const device CoreObject &o, const device packed_float3 *v,
     return v[i];
 }
 
-inline float3 corePoint(const device CoreObject &o, uint i) {
-    float4 p = float4(coreKey(o,o.points,i),1.f);
+inline float3 corePlaced(const device CoreObject &o, float4 p) {
     return float3(dot(o.place[0],p),dot(o.place[1],p),dot(o.place[2],p));
+}
+
+inline float3 coreWorld(const device CoreObject &o, float s, float4 p) {
+    float3 start = corePlaced(o,p);
+    return s > 0.f ? mix(start,corePlaced(*o.later,p),s) : start;
+}
+
+inline float3 corePlacedNormal(const device CoreObject &o, float3 n) {
+    return normalize(float3(dot(o.turn[0].xyz,n),dot(o.turn[1].xyz,n),dot(o.turn[2].xyz,n)));
+}
+
+inline float3 coreWorldNormal(const device CoreObject &o, float s, float3 n) {
+    float3 start = corePlacedNormal(o,n);
+    return s > 0.f ? normalize(mix(start,corePlacedNormal(*o.later,n),s)) : start;
+}
+
+inline float3 corePoint(const device CoreObject &o, uint i) {
+    return corePlaced(o,float4(coreKey(o,o.points,i),1.f));
 }
 
 inline float3 coreNormal(const device CoreObject &o, uint i) {
     float3 n = coreKey(o,o.normals,i);
     // Two keys can face opposite ways halfway through a step.
     if (o.finish.z == -21.f && dot(n,n) < 1e-9f) n = float3(0,0,1);
-    return normalize(float3(dot(o.turn[0].xyz,n),dot(o.turn[1].xyz,n),dot(o.turn[2].xyz,n)));
+    return corePlacedNormal(o,n);
 }
 
 inline float3 coreAlbedo(const device CoreObject &o, uint i) {
@@ -1570,7 +1587,13 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
         facade.x = facade.x>recipeData.x ? 2.f+max(0.f,facade.x-recipeData.x-.02f)/.9f : .5f;
     }
 #endif
+#define worldPoint(p) coreWorld(o,s,float4((p),1.f))
+#define worldDirection(d) coreWorld(o,s,float4((d),0.f))
+#define worldNormal(n) coreWorldNormal(o,s,(n))
     // ASHEN_MOVE
+#undef worldNormal
+#undef worldDirection
+#undef worldPoint
     float4 p = float4(at, 1);
     // Shadow maps and rays know a mesh without the hook. What throws a shadow gets its light there too,
     // or a dent would lie inside of it and be black.

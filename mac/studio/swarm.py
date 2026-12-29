@@ -107,6 +107,7 @@ class Swarm:
             many.records[:, 30] = look.matter
         elif getattr(one.mesh, "alive", 0):
             many.records[:, 30] = -one.mesh.alive
+        if not many.count: return many
         # The corners of each copy say how far it reaches, which keeps the shadow maps as sharp as for single things.
         p = one.mesh.positions
         low, high = p.min(0), p.max(0)

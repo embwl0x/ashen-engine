@@ -9,6 +9,7 @@ from ashen_core import Mesh
 from .sculpt import norm, pigment
 from .motor import motor, row
 from .swarm import Swarm, turns
+from .joins import Frame
 from .world import settle
 
 
@@ -32,6 +33,7 @@ def drawn(scene,label,owner,kinds,which,at,turn,paint,ids,travel,eye,fov,tag=0,s
     level = np.searchsorted([.005,.02],seen)
     size = np.cbrt(np.abs(np.linalg.det(turn)))
     turn = turn/size[:,None,None]
+    stretched = not np.allclose(turn.transpose(0,2,1)@turn,np.eye(3),atol=1e-5)
     for k in np.unique(which):
         for fine in np.unique(level[which==k]):
             rows = np.flatnonzero((which==k)&(level==fine))
@@ -39,9 +41,10 @@ def drawn(scene,label,owner,kinds,which,at,turn,paint,ids,travel,eye,fov,tag=0,s
             for j,(mesh,axle) in enumerate([(body,None),(rest,None),*wheels]):
                 pos,rot = at[rows],turn[rows]
                 if axle:
-                    pos = pos+size[rows,None]*(rot@axle)
+                    pos = Frame(rot*size[rows,None,None],pos).point(axle)
                     rot = rot@turns([1,0,0],-travel[rows]/(size[rows]*axle[-1]))
                 part = Swarm(mesh,pos,rot,scale=size[rows],color=paint[rows] if not j else "#ffffff",ids=ids[rows],tag=tag,shadow=shadow,traced=traced)
+                if stretched: part.placed(rot*size[rows,None,None],np.eye(4))
                 part.records[:,30] = -20
                 part.owner,part.known_as = owner,f"{label}.{k}.{fine}.{j}"
                 out.append((len(scene.objects),rows))
@@ -61,6 +64,7 @@ def wheel(scene,i,kind,metres,path,eye=(0,0,0),fov=45):
     """Put the car that stands at place i on its wheels. Cars point up the avenue (+Y) and a thing of a scene looks to -Y."""
     one = scene.objects[i]
     car = one if hasattr(one,"records") else Swarm.of(one,np.eye(3)[None],np.zeros((1,3)))
+    if not car.count: return car
     car.records[:,:24].reshape(-1,6,4)[:,:,:2] *= -1
     car.records[:,32:35] = lights(kind)[0],metres,1
     car.known_as = getattr(one,"known_as",None)
@@ -68,7 +72,7 @@ def wheel(scene,i,kind,metres,path,eye=(0,0,0),fov=45):
     place = car.records[:,:12].reshape(-1,3,4)
     first = len(scene.objects)
     parts = drawn(scene,car.known_as or getattr(one,"owner",None) or f"car{i}",getattr(one,"owner",None),[kind],np.zeros(len(place),int),place[:,:,3].copy(),place[:,:,:3].copy(),
-          car.records[:,24:27],np.arange(len(place)),np.full(len(place),float(metres)),eye,fov,car.material.tag,car.casts_shadow,bool(getattr(scene,"daylight",0)))
+          car.records[:,24:27],car.ids if car.ids is not None else np.arange(len(place)),np.full(len(place),float(metres)),eye,fov,car.material.tag,car.casts_shadow,bool(getattr(scene,"daylight",0)))
     if not hasattr(scene,"drivers"):
         scene.drivers = []
     scene.drivers.append((car,path))
@@ -86,14 +90,15 @@ def beams(scene,lamps,at,turn):
     from .urban import dusk
     if not len(at) or not (night:=dusk(scene)): return
     front,back,wide0,high0,wide1,high1 = np.broadcast_to(np.asarray(lamps,float),(len(at),6)).T
+    frame = Frame(turn,at)
     rows = np.zeros((len(at),2,4,4))
     narrow = np.where(wide0<.1,.06,1.)                                     # a single small lamp is a scooter's
     for k,(sign,long,high,wide,color,aim,cone) in enumerate(((1,front,high0,wide0,(26,22,16),(0,1,-.07),46),(-1,back,high1,wide1,(1.5,.03,.01),(0,-1,-.6),150))):
         for j,e in enumerate((-1,1)):
-            rows[:,k,j,:3] = at+(turn@np.stack((e*wide,sign*(long+.1),high),1)[:,:,None])[:,:,0]
+            rows[:,k,j,:3] = frame.point(np.stack((e*wide,sign*(long+.1),high),1))
         rows[:,k,0,3] = .07
         rows[:,k,2,:3] = night*np.array(color)*(.3+.7*narrow[:,None])
-        rows[:,k,3,:3] = turn@norm(np.array(aim,float))
+        rows[:,k,3,:3] = norm(turn@np.array(aim,float))
         rows[:,k,3,3] = np.cos(np.radians(cone)/2)
     scene.glows = [*getattr(scene,"glows",()),*rows.reshape(-1,4,4)]
 

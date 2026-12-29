@@ -19,7 +19,7 @@ from .hand import Door, among, laid_out, part_of, unknown
 from . import live
 from .scene import Shot, Surface, bulb, illuminate, outdoors, world, glow, whole_view, one_piece
 from .world import geometry, settle, Sparks
-from . import dynamics
+from . import dynamics, joins
 from .crew import each, every
 from .sculpt import rotate, triangle_count
 from .swarm import Swarm
@@ -106,6 +106,8 @@ class Stage:
         self.unsaid = None                              # what only a hand has said about the sky
         self.first_sun = self.scene.sun = Sun()
         self.meshes = {}
+        self.links,self.roots,self.parts,self.lit,self.riders = {},{},{},{},{}
+        self.inside = None
         self.covers = []
         self.unaimed = []                               # animals named before the camera
         self.bare,self.waiting = [],[]                  # buildings and crowds whose parts are not here yet
@@ -139,11 +141,11 @@ class Stage:
         self._seats += 1
         return name or self._seats
 
-    def camera(self, eye, target=(0, 0, 0), fov=45, near=.08, far=250, *, focus=None, roll=0):
+    def camera(self, eye, target=(0, 0, 0), fov=45, near=.08, far=250, *, focus=None, roll=0, on=None):
         """Look from eye to target in metres, Z up. Vertical fov in degrees. `focus` keeps something sharp while the rest falls soft: what s.add, s.bring or s.person returned, a name
         such as "hero" or "hero.left_hand", "auto" for the target, a point, or metres. A name also tells inspect who matters. False keeps everything sharp.
         `roll` leans the camera in degrees, to the right above zero, as in a right turn."""
-        self.flight = None
+        self.flight,self.view_on = None,on if on is not None else self.inside
         if focus is False: focus = None
         self.sharp = focus if isinstance(focus, str) else None
         self.scene.focus_m, self.scene.aperture_mm = None if self.sharp else focus, 0
@@ -238,7 +240,7 @@ class Stage:
             self.meshes.record(None)
 
     @called(lambda s,a: f"lamp{len(getattr(s.scene,'lamps',()))}")
-    def lamp(self, pos, color="#ffd2a0", power=1, radius=.03, to=None, aim=None, spread=60, air=1, show=False):
+    def lamp(self, pos, color="#ffd2a0", power=1, radius=.03, to=None, aim=None, spread=60, air=1, show=False, *, on=None, name=None):
         """Light the scene from a glowing ball, or from a tube that ends at `to`.
         Try radius=.05 for a sharp shadow or .2 for a soft pool. In Metal Film use samples=4 for fine edges.
         For more than 64 lamps add daylight.
@@ -254,11 +256,46 @@ class Stage:
             raise ValueError("Use air from 0 to 100 for a lamp")
         if not hasattr(self.scene,"lamps"): self.scene.lamps = []
         lamps = self.scene.lamps
+        if on is None: on = self.inside
+        if on is not None: self.lit[len(lamps)] = on
+        if name is not None:
+            self.roots[name] = joins.Frame(np.eye(3),pos)
+            if on is not None: self.links[name] = on
         lamps.append(glow(ends[0], color, power, radius, ends[1], aim, spread, air))
         if show:
             mesh, look, at, turn = bulb(ends[0], color, power, radius, ends[1])
-            one = self.add(mesh, color, at, name=f"lamp{len(lamps)-1}", emission=look.emission, shadow=False, traced=False)
+            one = self.add(mesh, color, at, on=on, name=name or f"lamp{len(lamps)-1}", emission=look.emission, shadow=False, traced=False)
             one.transform = turn
+
+    def _join(self,bodies):
+        if not (self.links or self.lit or self.view_on is not None or hasattr(self.scene,"sources")): return
+        self.hang()
+        objects = dict(zip(self.meshes,self.scene.objects))
+        objects.update({k:objects[v] for k,v in self.parts.items()})
+        frames = joins.Frames(objects,self.links,self.roots)
+        if bodies:
+            # Cloth reads the actor's placement, never the camera or the props it carries.
+            for key,one in objects.items():
+                if one.mesh.__dict__.get("person"): frames.parent(key).first(one)
+            return
+        view = vars(self.view).copy()
+        if self.view_on is not None: view["on"] = self.view_on
+        frames.apply(self.scene,list(self.meshes),view,self.lit)
+        self.view = Camera(**view)
+        for key,(kind,metres,road) in self.riders.items():
+            from .traffic import wheel
+            first = len(self.scene.objects)
+            wheel(self.scene,list(self.meshes).index(key),kind,metres,road,self.view.eye,self.view.fov)
+            for j,part in enumerate(self.scene.objects[first:]): self.meshes[f"{key}.part{j}"] = part.mesh
+
+    def _parts(self,name,out,on,turn,pos):
+        if on is None: on = self.inside
+        self.roots[name] = joins.Frame(turn,pos,np.arange(len(pos)) if np.ndim(pos)==2 else None)
+        self.parts[name] = name+"."+next(iter(out))
+        if on is not None:
+            self.links[name] = on
+            for key in out: self.links[name+"."+key] = on
+        return out
 
     def _pieces(self, name, start, build, breaks):
         if build is not None or breaks is not None:
@@ -272,19 +309,28 @@ class Stage:
                     self.falls[key][0].fracture(schedule[2])
 
     @contextmanager
-    def group(self, *, build=None, breaks=None):
-        """Build or break everything added inside the block together. Takes the same seconds or settings as s.add."""
+    def group(self, *, build=None, breaks=None, name=None, on=None, pos=(0,0,0), rot=(0,0,0), scale=1, pivot=(0,0,0)):
+        """Place the contents together with on, pos, rot, scale and pivot. Build or break them together as in s.add."""
         if self.counted: self.hang()                                   # the signs of a building before it are no part of it
-        start = len(self.scene.objects)
-        yield
+        start,outer = len(self.scene.objects),self.inside
+        if name is not None or on is not None or np.any(pos) or np.any(rot) or np.any(np.asarray(scale)!=1) or np.any(pivot):
+            key = name or f"group {len(self.roots)}"
+            if key in self.roots or key in self.meshes: raise ValueError(f"Duplicate group name {key}")
+            self.roots[key] = joins.Frame(*joins.place(dict(position=pos,rotation=rot,scale=scale,pivot=pivot)))
+            if on is None: on = outer
+            if on is not None: self.links[key] = on
+            self.inside = key
+        try: yield
+        finally: self.inside = outer
         if start<len(self.scene.objects):
             self._pieces(f"group {start}",start,build,breaks)
 
     def add(self, shape, color="#ffffff", pos=(0, 0, 0), scale=1, rot=(0, 0, 0),
-            *, name=None, made=None, top=None, wear=0, tag=0, emission=0, roughness=.55, metallic=0, grain=0,
+            *, name=None, on=None, pivot=None, made=None, top=None, wear=0, tag=0, emission=0, roughness=.55, metallic=0, grain=0,
             reflection=0, shadow=True, seed=0, count=None, tube=.035,
             transmission=0, thickness=0, brush=0, splashes=None, traced=True, light=False, drop=None, build=None, breaks=None, sites=None, drinks=None, stuff=None, marks=None):
         """Place a shape or a Core mesh. Scale by one number or XYZ, rotate in XYZ degrees. Returns the instance.
+        Give on="hero.right_palm" or on="birds.3" to work in that frame. The local pivot lands at pos.
         A box or cylinder stands on pos and scale is its full size in metres. A sphere or ring is centred at pos and scale is its radius.
         A solid that stays in its place clears the plants of the land under it.
         With daylight in Metal Film, emission=4 lights nearby surfaces in the solid’s color.
@@ -339,7 +385,12 @@ class Stage:
         self.meshes[key] = mesh
         if marks is not None: self.marks(marks, key)
         if shape in ("box","sphere","cylinder","ring"): mat = one_piece(mat, mesh, scale)
-        instance = self.scene.add(mesh, mat, pos, rot, scale, shadow)
+        matrix = np.shape(rot)==(3,3)
+        instance = self.scene.add(mesh, mat, pos, (0,0,0) if matrix else rot, scale, shadow)
+        if matrix: instance.transform = np.asarray(rot,float)@instance.transform
+        if pivot is not None: instance.position = joins.anchored(instance.position,instance.transform,pivot)
+        if on is None: on = self.inside
+        if on is not None: self.links[key] = on
         instance.__class__ = Placed
         instance.moving = drop is not None or isinstance(shape,str) and (shape in dynamics.SHAPES[1:] or shape=="sparks")
         instance.traced, instance.light = traced and not light, light
@@ -354,7 +405,7 @@ class Stage:
             instance.casts_shadow = instance.traced = False
         if isinstance(shape, str):
             instance.studio_primitive = (shape, tube)
-            if shape == "box" and name and drop is None and not any(rot):
+            if shape == "box" and name and drop is None and on is None and not np.any(rot):
                 instance.top_box = dict(position=instance.position, scale=instance.transform.diagonal())
             if self.recording and shape == "terrain":
                 self.data["objects"][key] = dict(shape=shape, position=pos, scale=scale, rotation=rot)
@@ -502,7 +553,7 @@ class Stage:
         validate(opts,COVER,"s.cover")
         self.covers.append((keys,opts))
 
-    def swarm(self, shape, positions, rotation=None, scale=1, color="#ffffff", *, name=None,
+    def swarm(self, shape, positions, rotation=None, scale=1, color="#ffffff", *, name=None, on=None,
               seed=0, count=None, tube=.035, build=None, breaks=None, **material):
         """Draw one static mesh at N XYZ positions in metres. Use N×3×3 rotations (studio.swarm.turns takes radians),
         scalar or XYZ scales, hex or N×3 linear RGB. Color and emission can vary per copy. Pass made="bark" as in s.add.
@@ -517,6 +568,8 @@ class Stage:
             crowd.studio_primitive = (shape, tube)
         self.meshes[key] = mesh
         crowd.known_as,crowd.moving = name,False
+        if on is None: on = self.inside
+        if on is not None: self.links[key] = on
         self.scene.objects.append(crowd)
         self._pieces(key,len(self.scene.objects)-1,build,breaks)
         return crowd
@@ -541,18 +594,19 @@ class Stage:
             k += 1; name = f"{plain}-{k}"
         return name
 
-    def measured(self,goal=None,physique="athlete",*,color="#355064",skin="#b0866c",pos=(0,0,0),heading=0,name=None,ground=None):
+    def measured(self,goal=None,physique="athlete",*,color="#355064",skin="#b0866c",pos=(0,0,0),heading=0,name=None,ground=None,on=None):
         """A dressed actor with measured joints. Try wave, folded or a row like dict(hand_l=[.35,-.4,1.3]).
         Give a list of rows with at in seconds. Point a bent knee with knee_l=[1,-1,0].
         See describe goal and describe body. Ground takes x,y in local metres."""
         from .person import later, measured
         mesh = later(self.past(name or self.unnamed()),(measured,None,self.t,physique,goal,color,skin,ground,getattr(self.scene,"wind",(0,0))))
-        one = self.add(mesh,pos=pos,rot=(0,0,heading),name=name)
+        one = self.add(mesh,pos=pos,rot=(0,0,heading),name=name,on=on)
+        one.joint_axes = {k:one.transform@v for k,v in mesh.frames.items()}
         one.joints = {k:one.transform@v+one.position for k,v in mesh.joints.items()}
         return one
 
     def person(self, pos=(0,0,0), *, color="#286776", heading=0, name=None,
-               seed=0, shadow=True, tag=0, **settings):
+               seed=0, shadow=True, tag=0, on=None, **settings):
         """Dress one measured person. 1.75 m tall, feet at pos, facing -Y. Heading 90 faces +X. Walk and run travel unless in_place=True.
         Try do=["walk to the stool","sit","drink from the cup","stand up","wave"] after adding the named props.
         Try who=dict(age=60), wear="raincoat", pose=dict(head=[0,0,20]). See describe body, describe person.wear and describe verb drink.
@@ -581,8 +635,9 @@ class Stage:
                 lens = seen[0],seen[2],seen[1]
             else: lens = hold(held,key,*seen)
             mesh = acted(self.past(name or self.unnamed()),self.t,settings,seed,color,pos,heading,dict(zip(self.meshes,self.scene.objects)),lens,getattr(self.scene,"wind",(0,0)))
-            one = self.add(mesh,name=name,shadow=shadow,tag=tag)
-            one.known = acting
+            one = self.add(mesh,name=name,shadow=shadow,tag=tag,on=on)
+            self.roots[next(reversed(self.meshes))] = joins.Frame(rotate(z=heading),pos)
+            one.known,one.follows_body = acting,True
             return one
         holds = {}
         if settings.get("grasp"):
@@ -605,8 +660,8 @@ class Stage:
             self.data["objects"][key] = dict(shape="person", position=pos, rotation=(0,0,heading), person=tall(settings,seed))
         wind = getattr(self.scene,"wind",(0,0))
         model = later(self.past(key),(partial(built,ground=ground,position=pos,rotation=rotate(z=heading),wind=wind),None,self.t,seed,color,settings,holds,wind))
-        one = self.add(model, "#ffffff", pos, rot=(0,0,heading), name=name, shadow=shadow, tag=tag)
-        one.known = rig
+        one = self.add(model, "#ffffff", pos, rot=(0,0,heading), name=name, shadow=shadow, tag=tag,on=on)
+        one.known,one.follows_body = rig,True
         return one
 
     def breeze(self, heading, scale):
@@ -620,7 +675,7 @@ class Stage:
         return (None, None) if self.sought else (wind, self.airs(key, wind) if self.airs and wind is not None else None)
 
     def bring(self, figure, pos=(0,0,0), do=(), *, pose=None, life=1, lit=False, heading=0, scale=1,
-              coarse=False, name=None, shadow=True, tag=0, face=None):
+              coarse=False, name=None, shadow=True, tag=0, face=None, on=None):
         """Add a figure brought in with `./run.sh agent bring PICTURE`, by its name. `do` is a move such as
         "wave", or a list of moves with `from` and `to` in seconds. `pose` turns single joints in degrees
         and `life=0` holds it still. `lit=True` puts it in the light of the shot.
@@ -634,12 +689,13 @@ class Stage:
             self.data["objects"][key] = dict(shape="figure", position=pos, rotation=(0,0,heading), scale=scale, do=do, pose=pose, **({"face": face} if face else {}))
             self.figures[key] = figure
         wind, carry = self._air(name or self.unnamed(), heading, scale); mesh = figure.mesh(pose, self.t, life, lit, do, coarse, wind=wind, carry=carry, **({"face": face} if face else {}))
-        instance = self.add(mesh, "#ffffff", pos, scale, (0,0,heading), name=name, shadow=shadow, tag=tag)
+        instance = self.add(mesh, "#ffffff", pos, scale, (0,0,heading), name=name, shadow=shadow, tag=tag, on=on)
+        instance.joint_axes = {k:instance.transform@v for k,v in getattr(mesh.joints,"frames",{}).items()}
         instance.joints = {k: instance.transform @ p+instance.position for k,p in mesh.joints.items()}; key = next(reversed(self.meshes)); instance.body = dict(kind="figure", key=key, name=key, made=figure, other=False)
         return instance
 
     @called(lambda s,a: s.fresh(a["place"]))
-    def place(self, place, pos=(0,0,0), only=None, *, without=(), life=1, blinks=None, heading=0, scale=1, name=None, tag=0):
+    def place(self, place, pos=(0,0,0), only=None, *, without=(), life=1, blinks=None, heading=0, scale=1, name=None, tag=0, on=None):
         """Add a picture turned into a place with `./run.sh agent bring PICTURE`, by its name. The camera that took it
         stands at (0, 0, eye) and looks along +y. `only` takes a thing out of it, or a list of them. The first
         then stands on `pos` and the others round it as they were. `without` leaves some out. `blinks` lists the seconds at which eyes close. Returns its parts by name."""
@@ -655,10 +711,10 @@ class Stage:
             one = out[part] = self.add(mesh, "#%02x%02x%02x" % ((round(255*bright),)*3), pos, scale, (0,0,heading), roughness=mesh.takes, metallic=min(1, life), name=f"{name}.{part}", shadow=False, tag=tag.get(part, 0) if isinstance(tag, dict) else tag)
             one.joints = {k: one.transform @ p+one.position for k,p in made.joints(only).items()}
             one.position = one.transform @ shift+one.position
-        return out
+        return self._parts(name,out,on,rotate(z=heading)*scale,pos)
 
     @called(lambda s,a: s.fresh(a["sculpture"]))
-    def sculpt(self, sculpture, pos=(0,0,0), do=(), *, wear=None, pose=None, life=None, face=None, shapes=None, heading=0, scale=1, name=None, shadow=True, tag=0, color="#ffffff", **look):
+    def sculpt(self, sculpture, pos=(0,0,0), do=(), *, wear=None, pose=None, life=None, face=None, shapes=None, heading=0, scale=1, name=None, shadow=True, tag=0, color="#ffffff", on=None, **look):
         """Add a sculpture made with `./run.sh agent sculpt NAME`, by its name or as its dictionary. `do`, `pose` and
         `life` move its bones as in `bring`, and `face` its mouth, eyes and brows, such as {"speech": [...], "smile": .4}. `shapes` blends the shapes it was given, by name from 0 to 1. `tag` can be a dictionary with one for each part. Returns its parts by name,
         each with the places of its `joints`. Give wear="cape" or {"span":42,"length":95,"on":"body"} to hang
@@ -676,12 +732,14 @@ class Stage:
         if self.recording and do:
             self.data["objects"][name] = dict(shape="sculpture", position=pos, rotation=(0,0,heading), scale=scale, do=do, pose=pose)
             self.sculptures[name] = made
-        for one in out.values(): one.joints = {k: one.transform @ p+one.position for k,p in places.items()}
-        return out
+        for one in out.values():
+            one.joints = {k: one.transform @ p+one.position for k,p in places.items()}
+            one.joint_axes = {k:one.transform@v for k,v in getattr(places,"frames",{}).items()}
+        return self._parts(name,out,on,rotate(z=heading)*scale,pos)
 
     @called(lambda s,a: s.fresh(a["model"]))
     def model(self, model, pos=(0,0,0), clip=None, *, shapes=None, pose=None, heading=0, scale=1, color="#ffffff",
-              emission=0, name=None, shadow=True, tag=0, build=None, breaks=None, **look):
+              emission=0, name=None, shadow=True, tag=0, build=None, breaks=None, on=None, **look):
         """Add a model from a .glb, .gltf, .fbx, .obj, .stl or .ply file, by its path or by the name `./run.sh agent bring FILE` gave it. It
         plays its first clip unless `clip` names another, or lists some with `from` and `to` in seconds, or is
         "none". `shapes` sets its face shapes from 0 to 1 and `pose` turns bones in degrees on top of the clip.
@@ -707,9 +765,10 @@ class Stage:
         for one in out.values(): one.model,one.moving = True,moving
         if not many:
             joints = {k: turn @ W[:3, 3]+np.asarray(pos, float) for k, W in zip(made.nodes, nodes)}
-            for one in out.values(): one.joints = joints
+            axes = {k:turn@W[:3,:3] for k,W in zip(made.nodes,nodes)}
+            for one in out.values(): one.joints,one.joint_axes = joints,axes
         self._pieces(name,len(self.scene.objects)-len(parts),build,breaks)
-        return out
+        return self._parts(name,out,on,turn,pos)
 
     @called(lambda s,a: s.unnamed("text" if a.get("letters") else "item"))
     def text(self, text, pos=(0,0,0), size=1, font="Helvetica Neue Bold", *, depth=.12, bevel=.012, align="center",
@@ -738,7 +797,7 @@ class Stage:
         self.scene.titles = [*getattr(self.scene, "titles", ()), title(text, place, size, color, opacity=opacity, **look)]
 
     def picture(self, source, pos=(0,0,0), width=1, glow=0, *, start=0, speed=1, height=None, corner=0, depth=.004, heading=0, rot=(0,0,0),
-                roughness=.55, metallic=0, name=None, shadow=True, tag=0, traced=True):
+                roughness=.55, metallic=0, name=None, shadow=True, tag=0, traced=True, on=None):
         """Stand a picture in the scene, facing -Y, the middle of its lower edge at `pos`: a PNG or JPEG by its path, a Pillow
         image or a uint8 array of RGB or RGBA. A movie plays, from its second `start`, again and again. Lengths are
         metres and the height follows from the picture. The scene lights it like a print. `glow` makes it a screen, and
@@ -746,7 +805,7 @@ class Stage:
         from .pictures import panel, playing, shine
         source = playing(source, start+self.t*speed)
         return self.add(panel(source, width, height, corner, depth, roughness, metallic), pos=pos, rot=(*rot[:2], rot[2]+heading),
-                        name=name, shadow=shadow, tag=tag, traced=traced, **shine(glow))
+                        name=name, shadow=shadow, tag=tag, traced=traced, on=on, **shine(glow))
 
     def floor(self, color=None, z=0, size=120, *, name="floor", **look):
         """A level square centred on X=Y=0, size metres across, top at z. Made adds relief and scattered pieces. Use s.ground to choose them."""
@@ -863,9 +922,10 @@ class Stage:
         def now(i): return i if i<first else where[i-first]
         self.scene.actions.update({k:(range(now(q.start),now(q.stop)),*more) for k,(q,*more) in self.scene.actions.items()})
 
-    def car(self, pos=(0,0,0), color=None, *, kind="car", heading=0, along=None, curve=False, name=None, tag=0):
+    def car(self, pos=(0,0,0), color=None, *, kind="car", heading=0, along=None, curve=False, name=None, tag=0, rot=(0,0,0), scale=1, on=None):
         """A car facing -Y. Its kind is car, taxi, hatch, sports, suv, estate, saloon, van, bus or a row of your own:
         s.car(kind={"like":"saloon","length":5.2,"height":1.3,"lamps":"round"}). Describe car sports shows every field.
+        Give rot=(pitch,roll,yaw) in degrees on top of heading. Its lights and anything on it follow the same turn.
         Along takes points after pos, reached over the shot. It turns into the bends with curve=True. The lane stays free. Lamps come on with the city."""
         from .traffic import motor, wheel
         from .ways import go, path, check
@@ -877,9 +937,14 @@ class Stage:
             pos,heading = go(way,pos,self.u,1)
             metres = self.u*far[-1]
         color = color or ("#f0a51e" if kind=="taxi" else "#40546a")
-        self.add(motor(kind,.22)[1],color,pos,rot=(0,0,heading),name=name,tag=tag)
+        turn = rotate(z=heading)@rot if np.shape(rot)==(3,3) else (*rot[:2],rot[2]+heading)
+        one = self.add(motor(kind,.22)[1],color,pos,rot=turn,scale=scale,name=name,tag=tag,on=on)
         self.scene.pixels = getattr(self,"pixels",1080)
         key,first = next(reversed(self.meshes)),len(self.scene.objects)
+        self.roots[key] = joins.Frame(one.transform,one.position)
+        if key in self.links:
+            self.riders[key] = kind,metres,road
+            return one
         car = wheel(self.scene,first-1,kind,metres,road,self.view.eye,self.view.fov)
         for j,part in enumerate(self.scene.objects[first:]): self.meshes[f"{key}.part{j}"] = part.mesh
         car.moving = along is not None
@@ -1067,7 +1132,7 @@ class Script:
             found += each(Reader(look), spans[k:])
             self.data["cuts"] = [{"at": at, "view": "camera"} for some in found for at in some if 0 < at < end]
 
-    def play(self, stage, t):
+    def play(self, stage, t, *, bodies=False):
         """Run the shot on this stage. Only when a hand has changed something or somebody looks at it from the bench do its
         calls go through a door."""
         stage.airs = self.air
@@ -1077,6 +1142,7 @@ class Script:
         self.build(door or stage, t)
         stage.ahead = None                                             # nothing more comes
         if stage.waiting: stage.hang()
+        stage._join(bodies)
         if not door: return
         self.known |= door._known
         if hand and "handed" not in self.sites:
@@ -1199,6 +1265,8 @@ class Script:
         stage.meshes.update(stage.figures)
         # Each cut may start a flight or go back to an ordinary camera.
         stage.flights = {"camera":lambda t: vars(self.frame(t)[1])}
+        stage.joined = bool(stage.links or stage.view_on is not None or "on" in self.fields)
+        stage.frame = self.frame
         return stage
 
     def moment(self, who, time):
@@ -1208,7 +1276,7 @@ class Script:
         stage.lenses, stage.scene.still = {**self.sites.get("lenses",{}), "still": True}, True
         stage.pixels = getattr(self,"piece_detail",None) or 1080
         with redirect_stdout(sys.stderr):
-            self.play(stage, time)
+            self.play(stage, time,bodies=True)
         return {k: o for k, o in zip(stage.meshes, stage.scene.objects) if o.mesh.__dict__.get("person")}, getattr(stage.scene, "wind", (0, 0))
 
     def look(self, time):
