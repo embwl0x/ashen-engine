@@ -83,52 +83,130 @@ def plan(f, p, skin, d, g, wrist, down, u, v):
     height = g.start+.35-(g.p-wrist) @ down
     hand = ring(g.f, g.p-wrist, height, axis)
     if not arm or not hand: return
-    a, b = arm[3], hand[3]; n, m = len(a), len(b)
-    order = np.argsort(np.r_[a, b])
-    # At each angular step advance on one side, holding the other fixed.
-    i = np.argsort(a)[np.cumsum(order < n)%n]; j = np.argsort(b)[np.cumsum(order >= n)%m]
-    i0, j0 = np.roll(i, 1), np.roll(j, 1)
-    def sew(top, foot, base, ids):
-        faces = [arm[-1](skin, top), hand[-1](ids, base), ids[g.f[(height[g.f] < 0).all(1)]]]
-        faces.append(np.c_[foot[i0], np.where(order < n, foot[i], base[j]), base[j0]])
-        return faces
+    def sew(top, base, ids):
+        return [arm[-1](skin, top), hand[-1](ids, base), ids[g.f[(height[g.f] < 0).all(1)]]]
     return at[use], arm, hand, sew, skin[index[skin]]
 
 
-def hem(o, p, k, g, skin, across, down, d, source, rest, planned, wrist):
+def lace(a, x, b, y):
+    """Advance each edge opposite the nearest point of the other row."""
+    def ordered(angle, ids):
+        i = np.argsort(angle); t = angle[i]
+        mid = t+.5*((np.roll(t, -1)-t)%(2*np.pi))
+        first = np.argmin(mid%(2*np.pi))
+        return np.roll(mid%(2*np.pi), -first), np.roll(ids[i], -first)
+    a, x = ordered(a, x); b, y = ordered(b, y)
+    upper = np.argsort(np.r_[a, b]) < len(x)
+    i = x[np.cumsum(upper)%len(x)]; j = y[np.cumsum(~upper)%len(y)]
+    return np.c_[np.roll(i, 1), np.where(upper, i, j), np.roll(j, 1)]
+
+
+def band(o, p, surface, k, g, skin, down, wrist, foot, base, grid, sleeve):
+    """Sample both sides around the wrist. Fade into the same section on a bare arm."""
+    colour, normal, seen = o["colour"], o["n"], o["seen"]; own = seen["own"]
+    u = unit(np.cross(down, g.palm)[None])[0]; axis = np.stack((u, np.cross(down, u)))
+    def section(ids):
+        q = p[ids]/k-wrist; xy = q @ axis.T
+        return np.arctan2(xy[:, 1], xy[:, 0]), q @ down, np.linalg.norm(xy, axis=1)
+    def values(ids):
+        shine = surface[ids, 4]; kind = np.floor(shine*.5)
+        light = own[ids, 0, 1:].copy()
+        light[light[:, 0] == -127, 0] = 0  # -127 means no lamp, not the strongest one
+        return np.c_[section(ids)[2], normal[ids], colour[ids], kind, shine-2*kind, light,
+                     own[ids, 1:2].reshape(len(ids), -1)]
+    def lay(ids, data):
+        normal[ids], colour[ids] = unit(data[:, 1:4]), data[:, 4:7]
+        surface[ids, 4] = 2*np.rint(data[:, 7])+data[:, 8]
+        own[ids, 0, 1:] = np.rint(data[:, 9:12])
+        if own.shape[1] > 1: own[ids, 1] = np.rint(data[:, 12:])
+    def sample(ids, sharp=100):
+        angle, t, _ = section(ids); data = np.c_[t, values(ids)]
+        def at(a):
+            h = np.exp(sharp*(np.cos(a[:, None]-angle)-1))
+            return (h @ data)/h.sum(1, keepdims=True)
+        return at
+    a, t, _ = section(foot); b, end, _ = section(base)
+    height = (g.p-wrist) @ down-end.mean()
+    near = g.at[(height > 0) & (height < 1.3)]
+    if sleeve:
+        # Cloth and skin meet in space only. The shadow reaches seven millimetres past the lip.
+        data = sample(np.r_[base, near], 20)(a)[:, 1:]
+        data[:, 1:4] = normal[foot]; lay(foot, data)
+    left, right = sample(foot), sample(base)
+    # Soften the cut itself too, or each short edge leaves a stripe down the strip.
+    ids = np.r_[base, near]
+    if not sleeve:
+        height = (p[skin]/k-wrist) @ down
+        ids = np.r_[ids, foot, skin[(height < t.mean()) & (height > t.mean()-1.3)]]
+    angle, along, _ = section(ids)
+    def between(angle, along):
+        x, y = left(angle), right(angle)
+        w = smooth(x[:, 0], y[:, 0], along) if sleeve else smooth(t.mean()-1.3, end.mean()+1.3, along)
+        return x[:, 1:]+w[:, None]*(y[:, 1:]-x[:, 1:])
+    fade = smooth(.7 if sleeve else 1.3, 0, np.maximum(t.mean()-along, along-end.mean()))
+    old = values(ids)
+    data = old+fade[:, None]*(between(angle, along)-old)
+    if not sleeve: p[ids] += k*(np.c_[np.cos(angle), np.sin(angle)] @ axis)*(data-old)[:, :1]
+    lay(ids, data)
+    rows, size = grid.shape
+    angles = (np.arange(size)+.5*(np.arange(rows)[:, None]%2))*2*np.pi/size
+    z = left(angles.ravel())[:, 0].reshape(grid.shape)
+    z += (end.mean()-z)*np.arange(1, rows+1)[:, None]/(rows+1)
+    seen[grid] = seen[base[0]]
+    phi = angles.ravel(); data = between(phi, z.ravel())
+    p[grid.ravel()] = k*(wrist+np.outer(z, down)+(np.c_[np.cos(phi), np.sin(phi)] @ axis)*data[:, :1])
+    lay(grid.ravel(), data)
+    if sleeve:
+        ids = np.r_[foot, grid.ravel(), base, near]
+        angle, along, _ = section(ids)
+        colour[ids] *= (.38+.62*smooth(0, .8, along-left(angle)[:, 0]))[:, None]
+    edges = [(a, foot), *zip(angles, grid), (b, base)]
+    return [lace(*x, *y) for x, y in zip(edges, edges[1:])]
+
+
+def hem(o, p, surface, k, g, skin, across, down, d, source, rest, planned, wrist):
     """A bare wrist shares one strip of skin. Turn a sleeve over a lip first."""
     _, arm, hand, sew, shared = planned; rim, pair, w, angle, _ = arm
     if (shared != skin).any():
         index = np.arange(len(p), dtype="u4"); index[skin] = shared
         o["f"][:] = index[o["f"]]
-    n, m = len(rim), len(hand[0]); colour = o["colour"]; seen = o["seen"]
-    top, base = rest[:n], rest[n:n+m]; foot = top; more = []
+    n, m = len(rim), len(hand[0]); colour = o["colour"]; seen = o["seen"]; own = seen["own"]
+    top, base = rest[:n], rest[n:n+m]; foot = top
     for ids, border, (points, edges, share, *_) in ((skin, top, arm), (g.at, base, hand)):
         i, j = ids[edges].T
         p[border] = (points+wrist)*k
         def mix(q): return q[i]+share*(q[j]-q[i])
         o["n"][border] = unit(mix(o["n"])); colour[border] = mix(colour)
-        seen[border] = seen[i]; seen["face"][border] = 0; seen["own"][border, 0, 0] = -127
-    cloth = np.empty(0, int)
+        surface[border, 4] = surface[i, 4]
+        seen[border] = seen[i]; seen["face"][border] = 0
+        own[border] = np.rint(own[i]+share[:, :, None]*(own[j].astype(float)-own[i]))
+        own[border, 0, 0] = -127
+    faces = sew(top, base, g.at)
     if source is not None:
         way = unit(across); tree = cKDTree(way[source])
         def dye(q):
             far, near = tree.query(q, 8)
             weight = np.exp(-((far-far[:, :1])/.06)**2)
             return np.einsum("ij,ijk->ik", weight, colour[skin[source]][near])/weight.sum(1, keepdims=True)
-        band = (d < 0) & (d > -1.2); high = skin[band]
-        colour[high] += (dye(way[band])-colour[high])*smooth(-1.2, -.55, d[band])[:, None]
+        high = (d < 0) & (d > -1.2); cloth = skin[high]
+        colour[cloth] += (dye(way[high])-colour[cloth])*smooth(-1.2, -.55, d[high])[:, None]
         i, j = pair.T; out = unit(across[i]+w*(across[j]-across[i]))
-        lip, foot = rest[n+m:3*n+m].reshape(2, n)
+        lip, lining, foot = rest[n+m:4*n+m].reshape(3, n)
         normal = o["n"][top]
-        p[high] += k*.1*way[band]*smooth(-1.2, -.15, d[band])[:, None]
-        p[lip], p[foot] = p[top]+k*(.07*out+.045*down), p[top]+k*(.02*down-.15*out)
-        p[top] += k*.1*out
-        o["n"][top], o["n"][lip], o["n"][foot] = unit(normal+.25*down), unit(.45*normal+down), normal
-        colour[top] = colour[lip] = dye(out); colour[foot] = colour[base[cKDTree(p[base]).query(p[foot])[1]]]
-        seen[lip] = seen[top]; seen[foot] = seen[base[0]]; cloth = np.r_[high, top, lip]
-        seen["face"][high] = 0; seen["own"][high, 0, 0] = -127
+        p[cloth] += k*.1*way[high]*smooth(-1.2, -.15, d[high])[:, None]
+        p[lip], p[lining] = p[top]+k*(.07*out+.045*down), p[top]-k*(.1*down+.16*out)
+        p[top] += k*.1*out; p[foot] = p[lining]
+        o["n"][top], o["n"][lip], o["n"][lining] = unit(normal+.25*down), unit(.45*normal+down), unit(down-out)
+        colour[top] = dye(out); colour[lip] = .84*colour[top]; colour[lining] = .42*colour[top]
+        thread = skin[source][tree.query(out)[1]]
+        seen[top] = seen[thread]
+        seen[lip] = seen[lining] = seen[top]
+        surface[top, 4] = surface[lip, 4] = surface[lining, 4] = surface[thread, 4]
+        cloth = np.r_[cloth, top, lip, lining]
+        surface[cloth, 4] %= 2; seen["face"][cloth] = 0; own[cloth, 0, 0] = -127
+        seen[foot] = seen[base[0]]; o["n"][foot] = normal
         order = np.argsort(angle)
-        for x, y in ((top[order], lip[order]), (lip[order], foot[order])):
-            more.extend((np.c_[x, np.roll(x, -1), y], np.c_[np.roll(x, -1), np.roll(y, -1), y]))
-    return np.vstack(sew(top, foot, base, g.at)+more), cloth, np.r_[base, foot]
+        for x, y in ((top[order], lip[order]), (lip[order], lining[order])):
+            faces.extend((np.c_[x, np.roll(x, -1), y], np.c_[np.roll(x, -1), np.roll(y, -1), y]))
+    grid = rest[-np.prod(g.grid):].reshape(g.grid)
+    return np.vstack(faces+band(o, p, surface, k, g, skin, down, wrist, foot, base, grid, source is not None))

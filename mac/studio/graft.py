@@ -41,6 +41,46 @@ def pigment(tone, colour, warm):
     return base*(tone+(limit-tone)*(1-mean)/np.maximum(limit-mean, 1e-6))
 
 
+def complexion(o, p, surface, g):
+    """Match the cheeks and forehead. Leave room for coreSwing even on the bright side of a closing thumb."""
+    piece = o["piece"]; own = o["seen"]["own"]
+    at = np.flatnonzero((piece == 0) & (own[:len(piece), 0, 1] > 0))
+    if len(at) < 40: return
+    x, _, z = p[at].T
+    x = abs(x-np.median(x))/max(np.ptp(x), 1e-6); z = (z-z.min())/max(np.ptp(z), 1e-6)
+    cheek = (x > .11) & (x < .28) & (z > .32) & (z < .5)
+    brow = (x < .22) & (z > .72) & (z < .85)
+    shine = np.floor(surface[at, 4]*.5)/31
+    at = at[(cheek | brow) & (o["n"][at, 1] < -.7) & (shine > .75)]
+    if len(at) < 40: return
+    each = (int(o.get("swing", 0)) >> np.arange(0, 24, 8) & 255)/64
+    face = o["colour"][at]; calm = np.percentile(face, 93, axis=0)
+    if each.any() and own.shape[1] > 1:
+        front = -own[at, 1, 1:3].sum(1)/127
+        face = face*np.exp(np.clip(front, -.7, .3)[:, None]*each)
+    # The two harmonics can each contribute at most their amplitude. Roll off all three colours together.
+    peak = np.linalg.norm(g.swing.reshape(-1, 2, 2).astype(float), axis=2).sum(1)/127
+    calm = np.minimum(calm, np.percentile(face, 93, axis=0))
+    limit = np.maximum(calm, 1e-6)*np.exp(-np.minimum(peak, .3)[:, None]*each)
+    # Match hue on the lit pads. The fingers have far more points in deep creases than the face.
+    colour = g.colour*face.mean(0)/np.maximum(np.percentile(g.colour, 97, axis=0), 1e-6)
+    colour *= calm.mean()/max(colour.mean(), 1e-6)
+    # Leave the bottom of a crease at the sculpt's exposure.
+    colour += (g.colour-colour)*smooth(.55, .2, (colour/limit).max(1))[:, None]
+    high = (colour/limit).max(1)
+    g.colour = colour/(1+high[:, None]**4)**.25
+    # Keys on one finger interpolate, keys on different fingers add in log light.
+    total = np.zeros(len(high))
+    for finger in g.folds:
+        most = np.zeros_like(total)
+        for _, i, _, light in finger: np.maximum.at(most, i, light)
+        total += most
+    room = np.log(limit/np.maximum(g.colour, 1e-8)).min(1)/max(1., each.max())
+    share = np.clip(room/np.maximum(total, 1e-8), 0, 1)
+    for finger in g.folds:
+        for _, i, _, light in finger: light -= np.maximum(light, 0)*(1-share[i])
+
+
 def fitted(q, colour, wrist, down, palm, side, arm_skin, arm_colour, hem, edge, warm):
     """Lay it on a mitten. Everything is in the centimetres of the pictures."""
     made = whole(); start = ((q-wrist) @ down).min()
@@ -181,6 +221,12 @@ def mitten(s, o, p, j, owner, face):
     at, arm, hand, *_ = plan; n, m = len(arm[0]), len(hand[0])
     if len(ids)-len(g.p)+g.extra < (3 if cut else 1)*n+m: return
     if len(rows)+len(at) < len(g.f)-2*g.extra+(7 if cut else 3)*n+2*m: return
+    # Match the spacing just beyond the cut. Reuse the mitten first, as for the sculpt.
+    around = np.linalg.norm(np.cross(hand[0], down), axis=1).mean()*2*np.pi
+    pitch = np.sqrt(around/max(1, (abs((g.p-wrist) @ down-g.start-.85) < .5).sum()))
+    span = g.start+.35-(arm[0] @ down).mean()+(.1 if cut else 0)
+    g.grid = max(1, round(span/pitch)-1), max(24, round(around/pitch))
+    g.spare = max(0, int(np.prod(g.grid))+(4 if cut else 1)*n+m-len(ids)+len(g.p)-g.extra)
     return g, ids, np.r_[rows, at, crossed], skin, bare, across, d, down, warm, source, plan
 
 
@@ -202,10 +248,11 @@ def bind(s, p, l, g, arm, first, rim, piece):
         s.bind["bone"][band] = [fore, 0, 0, 0]
         s.bind["weight"][band] = [65535, 0, 0, 0]
     at = np.r_[arm, g.at]; t = (p[at]-wrist) @ down/k
-    # Keep the whole sleeve including its turned edge on the forearm.
-    # The first ring of skin and the hand beyond it share the short bend.
-    start = max(-1.95, float((rim @ down).max())+.05) if rim is not None else -1.95
-    bend = np.clip((t-start)/3.9, 0, 1)
+    # A bare wrist rolls into the bend on both sides. A sleeve stays straight through its turned edge.
+    if rim is None: bend = smooth(-5., 5., t)
+    else:
+        start = max(-1.95, float((rim @ down).max())+.05)
+        bend = np.clip((t-start)/3.9, 0, 1)
     a = np.flatnonzero(t[:len(arm)] > -5.5)
     s.bind["bone"][arm[a]] = [fore, fore+1, 0, 0]
     w = np.rint(65535*bend[a]).astype(int)
@@ -225,19 +272,19 @@ def bind(s, p, l, g, arm, first, rim, piece):
     s.bind["middle"][g.at] = wrist+(p[g.at]-wrist)*smooth(centre, centre+1., t[len(arm):])[:, None]
 
     if rim is not None: return ()
-    # Gather skin into a shallow fold only on the inside of the turn.
-    use = abs(t-.36) < 1.
+    # Two shallow creases across the compressed side of the wrist.
+    use = abs(t-.36) < 1.6
     ids, along = at[use], t[use]-.36; folds = []
     across = unit(np.cross(g.palm, down))
     for axis in (across, -across, np.cross(down, across), np.cross(across, down)):
         inside = np.cross(axis, down)
-        press = smooth(.35, 1.65, (p[ids]-wrist) @ inside/k)
-        fold = press*np.exp(-(along/.26)**2)
-        ridge = press*np.exp(-((abs(along)-.48)/.26)**2)
+        press = smooth(.1, 1.25, (p[ids]-wrist) @ inside/k)
+        fold = press*np.exp(-((abs(along)-.52)/.34)**2)
+        ridge = press*np.exp(-(along/.36)**2)
         keep = fold+ridge > .02
         chunk = np.zeros(keep.sum(), CHANGE)
-        chunk["at"], chunk["n"][:, 0] = ids[keep], -.25*fold[keep]
-        chunk["p"] = np.outer(.036*ridge[keep]-.045*fold[keep], inside*k)
+        chunk["at"], chunk["n"][:, 0] = ids[keep], -.11*fold[keep]
+        chunk["p"] = np.outer(.012*ridge[keep]-.022*fold[keep], inside*k)
         folds.append((fore+1, axis, chunk))
     return folds
 
@@ -261,12 +308,12 @@ def onto(s, o, p, surface, face):
     if not all(plans): return
     first = s.start[-1]; limbs = list(s.limbs); curves, rows = {}, {}
     chunks, wrists = [], []; offset = len(o["acts"]) if o.get("does") else 0
-    # Append only the fine samples. All saved indices (face, hair, cloth) stay put.
-    next_ = len(p); extra = sum(plan[0].extra for plan in plans)
+    # All saved indices (face, hair, cloth) stay put.
+    next_ = len(p); extra = sum(plan[0].extra+plan[0].spare for plan in plans)
     def extend(a): return np.concatenate((a, np.zeros((extra, *a.shape[1:]), a.dtype)))
     p, surface, s.bind = extend(p), extend(surface), extend(s.bind)
     o["n"], o["colour"] = extend(o["n"]), extend(o["colour"])
-    if len(o["seen"]) < len(p): o["seen"] = extend(o["seen"])
+    if len(o["seen"]) < len(p): o["seen"] = extend(o["seen"][:next_])
     surface[next_:, 5] = -8
     keep = np.ones(len(o["f"]), bool); added = []
     bones = s.bind["bone"]; bones[bones >= first] += 16*len(arms)
@@ -275,7 +322,7 @@ def onto(s, o, p, surface, face):
         l = s.limbs[j]; wrist = l.joints[2]/k; prefix = l.name.split("_")[0]+"_"
         count = len(g.p)-g.extra
         to = g.at = np.r_[ids[:count], next_:next_+g.extra]; next_ += g.extra
-        rest = ids[count:]
+        rest = np.r_[ids[count:], next_:next_+g.spare]; next_ += g.spare
         # These rows already carry the light in the photographs, including the hollows.
         row = np.zeros((len(to), o["seen"].shape[1]), o["seen"].dtype)
         row["own"][:, 0] = [-127, 68, 0, -26] if warm else np.median(o["seen"]["own"][bare, 0], 0)
@@ -285,13 +332,13 @@ def onto(s, o, p, surface, face):
         # In scene light the same face match as on the arm controls the skin's shine.
         flesh = float(warm)
         if warm and len(face):
+            complexion(o, p, surface, g)
             samples = np.vstack((g.colour, face))
             flesh = daylit.flesh(samples, np.arange(len(samples)) >= len(to))[:len(to)]
         surface[to, 4] = 2*np.rint(31*flesh)+.5
         p[to], o["n"][to], o["colour"][to] = g.p*k, g.n, g.colour
         p[rest] = g.p[0]*k
-        faces, cloth, inside = cuff.hem(o, p, k, g, skin, across, down, d, source, rest, hem, wrist)
-        surface[cloth, 4] = .5; surface[inside, 4] = 62.5 if warm else .5
+        faces = cuff.hem(o, p, surface, k, g, skin, across, down, d, source, rest, hem, wrist)
         keep[slots] = False; added.append(faces.astype(o["f"].dtype))
         shade = o["seen"]["face"]
         shade[skin] = np.rint(shade[skin]*smooth(.1, -1.8, d)[:, None])
