@@ -119,3 +119,29 @@ def _plan(args, action, size, w, h, frames, fps):
     if codec in SDR_BITS:
         plan["sdr_bits"] = settings["sdr_bits"] = SDR_BITS[codec]
     return plan, dict(**settings, hdr=codec == "hdr")
+
+
+def estimate(shot, looks):
+    """One reference rate, with the things most likely to change it."""
+    from .render import edges
+    frames = max(1, round(60*shot.data["duration"]))
+    samples = edges(shot, {})[0].get("subframes", PRESETS["film"]["subframes"])
+    peak = max((s["cost"] for s in looks), key=lambda q: q["triangles"])
+    work = {k: max(s["cost"][k] for s in looks) for k in peak if k not in ("at","objects","heaviest")}
+    work["actors"] = len(set().union(*(s["actors"] for s in looks)))
+    if peak["heaviest"]: work["heaviest"] = peak["heaviest"][0]["name"]
+    assumptions = ["1080p60 Film on M5 Max, 100 ms/frame at 4 samples, linear scaling without reuse or setup"]
+    if work["actors"]:
+        from .cast.drape import KEYS, LONG
+        from math import ceil
+        work["clothing_stretches"] = work["actors"]*ceil(shot.data["duration"]*KEYS/LONG)
+        assumptions.append("one outfit per actor throughout")
+    if hasattr(shot, "build"):
+        if shot.hooks: work["shaders"] = shot.hooks
+        work["recorded_stretches"] += sum(shot.records)
+    if work["towns"]: assumptions.append("simplified streets")
+    if work["crowd"]: assumptions.append("crowd bounds")
+    if work["recorded_stretches"]: assumptions.append("unsettled cloth")
+    return dict(seconds=round(frames*.1*samples/4, 1), frames=frames, subframes=samples,
+                assumes=", ".join(assumptions)+". Actual device and scene vary.",
+                peak={k:v for k,v in work.items() if v})

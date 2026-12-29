@@ -247,6 +247,7 @@ def pick(shot, at, aspect, height, look, spots, area, seen=None):
         scene.objects = [copy(one) for one in scene.objects]
     else:
         calls = Calls() if isinstance(shot, Script) else None
+        shot.picture_height = height
         shot.piece_detail = height if look.get("geometry")!="original" else None
         scene, camera = shot.frame(at, calls=calls) if calls is not None else shot.frame(at)
         meshes = shot.meshes

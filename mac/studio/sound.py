@@ -78,7 +78,7 @@ class Made(dict):
     """A cue the engine worked out from a scene, or one that was checked before with the shot it is from. There can be as many as it takes."""
 
 
-def heard(data, drops, seconds, contacts, flights={}):
+def heard(data, drops, seconds, contacts, flights={}, shot=None):
     """The cues of steps and landings as the camera of that moment hears them.
 
     Each contact is (second, object, point on it in metres before the scene places it, cues). In a shot of a whole
@@ -91,19 +91,27 @@ def heard(data, drops, seconds, contacts, flights={}):
     out,taken = [],set()
     for t,name,point,cues in sorted(contacts,key=lambda c:c[0]):
         now = min(t,data["duration"])
-        p = pose(data,now)
-        apply_drops(drops,p,now)
-        item = p["objects"][name]
-        turn,shift = ways.frames(data,name,p)
-        at = item.get("position",(0,0,0))+rotate(*item.get("rotation",()))@(point*np.asarray(item.get("scale",1)))
-        spots = turn@at+shift
-        shown = next((c["view"] for c in reversed(data.get("cuts",[])) if c["at"]<=now),"camera")
-        view = p["camera"] if shown=="camera" else p["views"][shown]
-        if shown in flights:
-            roll = view.get("roll",0) if "fly" in view else 0
-            view = dict(view,**flights[shown](now))
-            view["roll"] += roll
-        camera = Camera(**{k:view[k] for k in ("eye","target","fov","roll") if k in view})
+        camera = frame = None
+        if getattr(shot,"joined",False):
+            scene,camera = shot.frame(now,still=True)
+            frame = getattr(scene,"origins",{}).get(name)
+        if frame is not None:
+            spots = frame.point(point)
+        else:
+            p = pose(data,now)
+            apply_drops(drops,p,now)
+            item = p["objects"][name]
+            turn,shift = ways.frames(data,name,p)
+            at = item.get("position",(0,0,0))+rotate(*item.get("rotation",()))@(point*np.asarray(item.get("scale",1)))
+            spots = turn@at+shift
+        if camera is None:
+            shown = next((c["view"] for c in reversed(data.get("cuts",[])) if c["at"]<=now),"camera")
+            view = p["camera"] if shown=="camera" else p["views"][shown]
+            if shown in flights:
+                roll = view.get("roll",0) if "fly" in view else 0
+                view = dict(view,**flights[shown](now))
+                view["roll"] += roll
+            camera = Camera(**{k:view[k] for k in ("eye","target","fov","roll") if k in view})
         x,_,_,depth = camera.matrix(aspect)@np.column_stack((spots,np.ones(len(spots)))).T
         # x equals the depth at the edge of the picture. Beside or behind the camera only the side counts.
         pan = .9*x/np.maximum(1e-9,np.hypot(x,depth))

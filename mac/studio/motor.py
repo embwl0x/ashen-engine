@@ -297,21 +297,26 @@ def wheel(s,step,side):
     R = s["wheel"]
     out = Skin()
     fine = step<.05
-    n = 72 if fine else 36 if step<.1 else 14
+    n = 72 if fine else 36 if step<.1 else 14 if step<.3 else 8
     a = np.linspace(0,2*np.pi,n,endpoint=False)
     def spin(xr,ink,dye,flip=False):
         xr = np.array(xr)
         p = np.stack((np.broadcast_to(xr[:,:1],(len(xr),n)),xr[:,1:]*np.cos(a),xr[:,1:]*np.sin(a)),2)
         out.grid(p,ink,dye,loop=True,flip=flip)
     f = .70 if s["length"]<6 else .56                             # how much of the wheel is rim
-    k = np.linspace(0,1,9 if fine else 5)
-    wall = np.column_stack((.012+.03*np.sin(np.pi*np.minimum(1,k*1.15)),R*(f+(1-f)*k**.92)))
-    wall[-1] = [-.012,R]
-    spin(np.concatenate((wall,[[-.03,R*1.003],[-.10,R*1.004],[-.17,R*1.003],[-.19,R*.985],[-.215,R*.86]])),RUBBER,(.011,.011,.012))
+    if step>=.3:
+        spin([[.012,R*f],[0,R],[-.19,R],[-.215,R*.86]],RUBBER,(.011,.011,.012))
+    else:
+        k = np.linspace(0,1,9 if fine else 5)
+        wall = np.column_stack((.012+.03*np.sin(np.pi*np.minimum(1,k*1.15)),R*(f+(1-f)*k**.92)))
+        wall[-1] = [-.012,R]
+        spin(np.concatenate((wall,[[-.03,R*1.003],[-.10,R*1.004],[-.17,R*1.003],[-.19,R*.985],[-.215,R*.86]])),RUBBER,(.011,.011,.012))
     grey = (.42,.43,.45)
     if fine:                                                       # the tread
         for x in (-.055,-.10,-.145): out.cut(lambda p,x=x: p[:,0]-x,line=.005,where=lambda c,m,i: np.hypot(c[:,1],c[:,2])>.97*R,push=.007,ink=RUBBER,rim=RUBBER)
-    if step>=.1:
+    if step>=.3:
+        spin([[.012,R*f],[.012,.001]],METAL,(.3,.31,.33))
+    elif step>=.1:
         spin([[.0,R*f],[.012,.3*R],[.012,.001]],METAL,(.3,.31,.33))
     else:
         spin([[.012,R*f],[.018,R*(f-.02)],[.006,R*(f-.05)],[-.05,R*(f-.075)],[-.15,R*(f-.085)]],METAL,grey)
@@ -360,7 +365,7 @@ def made(words,step):
         hole = lambda p,a=a: 1.13*R-np.hypot(p[:,1]-a,np.maximum(p[:,2]-R,0)+np.minimum(p[:,2]-R,0)*.55)
         for e in (-1,1):
             skin.cut(hole,lambda c,n,i,e=e: (c[:,0]*e>.62*half)&(c[:,2]<2.4*R),drop=True,push=.24,to=(-e,0,0),rim=DARK,shade=black)
-            t = np.linspace(0,2*np.pi,25)
+            t = np.linspace(0,2*np.pi,13 if step>=.3 else 25)
             x = e*(float(b.wide(np.array([a]))[0])-.27)
             skin.grid(np.stack([np.column_stack((t*0+x,a+q*np.cos(t),np.maximum(R+q*np.sin(t),s["low"]+.02))) for q in (1.25*R,.01)]),DARK,black,flip=e<0)
     # Glass. Between belt and roof at the side, a pane between each two posts, and one in front and behind.
@@ -442,6 +447,12 @@ def made(words,step):
         skin.cut(lambda p: both(.05,.62*half-np.abs(p[:,0])+.4*(low+.17-p[:,2]),low+.17-p[:,2]),lambda c,n,i: ahead(c,n,i)&(n[:,1]>.2),ink=DARK,dye=black,push=.02,rim=DARK,shade=black)
         skin.cut(lambda p: both(.05,.74*half-np.abs(p[:,0])+.4*(low+.20-p[:,2]),low+.20-p[:,2]),lambda c,n,i: behind(c,n,i)&(n[:,1]<-.2),ink=DARK,dye=black,push=.015,rim=DARK,shade=black)
     if not mid:
+        # A small light may lie wholly between samples of the body. Keep its face on the coarse skin.
+        for lamps,ink,dye,end in ((reach,WHITE,(.9,.9,.9),front),(tails,RED,(.5,.01,.008),back)):
+            lit = skin.p[skin.t[skin.ink==ink],0].mean(1)
+            for x,z,w,h,_ in lamps:
+                if not (lit*x>0).any():
+                    skin.grid(np.array([[(x+i*w,end,z+j*h) for i in (-.5,.5)] for j in (-.5,.5)]),ink,dye,flip=end<0)
         return finish(skin,s,step,b)
 
     # Doors, lids and bumpers are thin lines pushed in.
@@ -530,6 +541,8 @@ def finish(skin,s,step,b):
     if sign := s.get("sign"):
         if sign=="route":                                           # where a bus goes, over its windscreen
             skin.cut(lambda p: oval(p[:,0],p[:,2],0,b.H-.24,1.5,.21,.03),lambda c,n,i: (n[:,1]>.4)&(c[:,1]>b.front-.6),ink=GLOW,dye=(.9,.45,.08),push=.01,rim=RUBBER)
+            if not (skin.ink==GLOW).any():
+                skin.grid(np.array([[(x,b.front+b.bulge[1],b.H-z) for x in (-.75,.75)] for z in (.345,.135)]),GLOW,(.9,.45,.08))
         else:
             y = (b.crown+b.head)/2+.12
             p = np.array([[(e*w,y+d*k,z) for e,k in ((-1,-1),(1,-1),(1,1),(-1,1),(-1,-1))] for w,d,z in ((.33,.105,b.H-.02),(.33,.105,b.H+.03),(.27,.06,b.H+.16),(.25,.04,b.H+.17),(0,0,b.H+.17))])

@@ -19,10 +19,10 @@ from ashen_core import Renderer, save_png
 from encode import stream
 from .audio import soundtrack
 from .crew import flow
-from .once import went
+from .once import film as sharing, went
 from . import lean, sound
 from .direct import Script
-from .flatten import material_row
+from .flatten import material_row, motion_ids, same_particles
 from .lens import walk
 from .live import Live, allow, moved, opened
 from .machine import Machine, film
@@ -91,7 +91,14 @@ def cast(poses):
         lists = [{k: one[k] if k in one else next(o[k] for o in lists if k in o) for k in order} for one in lists]
     changed = [list(one.values()) for one in lists]
     for k, crowd in enumerate(zip(*changed)):
-        ids = [getattr(o, "ids", None) for o in crowd]
+        middle = crowd[len(crowd)//2]
+        if hasattr(middle.mesh, "born"):
+            for one, obj in zip(changed, crowd):
+                one[k] = same_particles(middle, obj)
+            continue
+        ids = [motion_ids(o) for o in crowd]
+        if any(i is not None and i.dtype.names for i in ids) and any(i is None or not i.dtype.names for i in ids):
+            raise ValueError("Give born throughout the motion of a swarm")
         if any(i is None for i in ids) or all(np.array_equal(ids[0], i) for i in ids[1:]):
             continue
         every = np.unique(np.concatenate(ids))
@@ -132,6 +139,7 @@ def joined(crowd, ids, every):
             field[moving] = getattr(one, k)[stays]
             setattr(whole, k, field)
         whole.ids, whole.count = every, len(every)
+        if every.dtype.names: whole.ids, whole.born = every["copy"], every["born"]
         whole.low, whole.high = low.copy(), high.copy()
         yield whole
 
@@ -288,6 +296,7 @@ def drawn(o):
 
 def prepare(shot, plan):
     """Choose the cut of the pieces before planning any flight or sound."""
+    shot.picture_height = plan["internal"][1]
     height = plan["internal"][1] if plan["geometry"]=="auto" else None
     if isinstance(shot, Script):
         if getattr(shot,"piece_detail",None)!=height:
@@ -487,7 +496,7 @@ class Drawing(Reader):
             nature_seen(scene, camera)
         if growing:
             from .grow import seen
-            whole, high = scene.objects, self.plan["internal"][1]
+            whole, high = scene.objects, self.size[1] if self.action=="closer" else self.plan["internal"][1]
             while True:                                                        # as finely as the picture shows, or as this renderer can draw
                 scene.objects = list(whole)
                 seen(scene,camera,self.size[0]/self.size[1],high)
@@ -693,6 +702,10 @@ def levels(pixels):
 def told(draw, shot, time):
     """What stands in a shot at one moment, counted as it would be drawn."""
     scene, _ = draw.pose_at(time)
+    return counts(shot, scene, time)
+
+
+def counts(shot, scene, time):
     # Traffic and broken pieces can follow the last named mesh.
     names, each = iter(shot.meshes), []
     for i, o in enumerate(scene.objects):
@@ -758,15 +771,21 @@ def optics(shot, options, *args, resolve_settings=resolve):
     return plan, settings
 
 
-def planned(shot, action, args, size, wide, frames, fps, resolve_settings=resolve):
-    """How a shot is to be drawn: the plan, the settings of the renderer, and whether what it shows stands still."""
+def edges(shot, args):
+    """Samples requested by the shot before the device chooses how to gather them."""
     options = dict(args)
-    if action=="render" and hasattr(shot,"find_cuts"): shot.find_cuts()
     if getattr(shot,"places",None) and args.get("quality","film")=="film" and args.get("lighting")!="paths":
         options.setdefault("subframes",48)            # soft edges of a cut-out add up from many samples
     sharp = args.get("subframes")==1 or args.get("quality")=="standard" and not any(args.get(k) for k in ("subframes","shutter","aperture","focus"))
     if not sharp and getattr(shot,"soft",False) and args.get("quality")!="photo" and args.get("lighting")!="paths":
         options.setdefault("subframes",32 if options.get("quality","film") == "film" else 12)      # a soft edge is many sharp ones
+    return options, sharp
+
+
+def planned(shot, action, args, size, wide, frames, fps, resolve_settings=resolve):
+    """How a shot is to be drawn: the plan, the settings of the renderer, and whether what it shows stands still."""
+    if action=="render" and hasattr(shot,"find_cuts"): shot.find_cuts()
+    options, sharp = edges(shot, args)
     plan, settings = optics(None if sharp else shot,options,action,size,*wide,frames,fps,resolve_settings=resolve_settings)
     prepare(shot,plan)
     if resolve_settings is resolve and "samples" not in args: gathers(shot,plan,settings,action=="render",size=="draft","subframes" not in args)
@@ -814,8 +833,14 @@ def glimpse(shot, **args):
     return picture
 
 
-def render(shot, action, args, revision, *, renderer_type=Renderer, writer=stream, resolve_settings=resolve, aside=None):
+def render(shot, action, args, revision, **options):
     """Draw a take. Whoever has more to do before it may be seen gives a folder `aside` for it, and moves it when it is done."""
+    # Finding cuts and listening for impacts can already ask for a whole motion.
+    with sharing() if action=="render" else nullcontext():
+        return take(shot, action, args, revision, **options)
+
+
+def take(shot, action, args, revision, *, renderer_type=Renderer, writer=stream, resolve_settings=resolve, aside=None):
     start = perf_counter()
     size = args.get("size", {"render":"full", "preview":"hd", "board":"draft"}[action])
     w, h = dimensions(shot.data, size)

@@ -182,14 +182,14 @@ def sharp(shot, scene, camera, want, time, path="$.camera.focus"):
                 from .scene import bounds
                 at = np.mean(bounds(one), 0)
         near = deep(at)
-        return (near, opened(camera, near)) if near > .02 else (None, 0)
+        return (near, opened(camera, near)) if near >= .001 else (None, 0)
     objects = dict(zip(shot.meshes, scene.objects))
     everybody = {k: p for name in shot.attention.people for k, p in places_of(name, shot.data["objects"][name], objects[name], eye).items()}
     wide = math.tan(math.radians(camera.fov/2))
     seen = {}
     for k, p in everybody.items():
         far = deep(p)
-        if far > .05:
+        if far >= .001:
             off = np.linalg.norm(np.asarray(p)-eye-ahead*far)/far/wide
             if off < 2.1:
                 seen[k] = (1/far, off)

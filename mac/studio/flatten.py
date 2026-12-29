@@ -175,14 +175,47 @@ def holds(item):
     return 2. if ground else 0.                        # bare floors, land and terrain are hard
 
 
+def same_particles(first, other):
+    """Sparks and motes share one mesh. Hold all the vertices of a particle together when it starts over."""
+    a, b = getattr(first.mesh, "born", None), getattr(other.mesh, "born", None)
+    if a is None or b is None or a.shape != b.shape: return other
+    changed = a != b
+    if not changed.any(): return other
+    part = copy(other)
+    part.mesh = copy(other.mesh)
+    part.mesh.born = a
+    for field in ("positions", "normals"):
+        values = getattr(other.mesh, field).copy()
+        values.reshape(len(a), -1, 3)[changed] = getattr(first.mesh, field).reshape(len(a), -1, 3)[changed]
+        setattr(part.mesh, field, values)
+    return part
+
+
+def motion_ids(item):
+    """Match a copy and its birth exactly, even when the order or the size of the swarm changes."""
+    ids = getattr(item, "ids", None)
+    born = getattr(item, "born", None)
+    if born is None: return ids
+    keys = np.empty(len(ids), [("copy", ids.dtype), ("born", float)])
+    keys["copy"], keys["born"] = ids, born
+    return keys
+
+
+def packed_optics(mat, casts):
+    """Keep the three bytes for transmission, brush and whole millimetres. Below one millimetre
+    the top byte is free, so even -65536 and its fraction fit exactly in a float at 1/128 mm."""
+    mm = getattr(mat, "thickness", 0)*1000
+    wall = max(1, round(mm*128))/128 if 0 < mm < 1 else round(mm)
+    packed = (round(getattr(mat, "transmission", 0)*255) + 256*round(getattr(mat, "brush", 0)*255)
+              + (wall if wall < 1 else 65536*wall))
+    return packed if casts else -packed-1
+
+
 def _finish(chunk, item, optics):
     mat = item.material
     chunk[:, 6:15] = material_row(mat, plain=not optics)
     if optics:
-        # How much light passes, brushing and wall thickness, packed as in a Metal record.
-        packed = (round(getattr(mat, "transmission", 0)*255) + 256*round(getattr(mat, "brush", 0)*255)
-                  + 65536*round(getattr(mat, "thickness", 0)*1000))
-        chunk[:, 15] = packed if item.casts_shadow else -packed-1
+        chunk[:, 15] = packed_optics(mat, item.casts_shadow)
         if not getattr(mat, "emission", 0):           # what does not glow says here what rain finds
             chunk[:, 13] = -holds(item)
         if getattr(item.mesh, "alive", 0):            # a layer of a place keeps the light of its picture

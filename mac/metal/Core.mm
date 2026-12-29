@@ -1750,13 +1750,14 @@ struct CoreRenderer {
                 o.smoke = m.detail == 1 ? shared + 2*block : 0;
                 o.corners = m.corners ? shared + m.cornerOffset : 0;
                 o.later = 0;
-                o.wrap = m.detail == 3 ? shared + 2*block : m.detail == 6 ? shared : m.detail == 9 ? shared + 4*block : 0; // or a figure's points at rest
+                // A stone figure uses its points at rest, even when the living one carries iris indices.
+                o.wrapped = m.detail == 9 && o.finish[2] < 32.f ? uint32_t(m.count) : 0;
+                o.wrap = m.detail == 3 ? shared + 2*block : o.wrapped ? shared + 4*block : o.surface ? shared : 0;
                 o.paint = m.shared().paint ? m.shared().paint->record.gpuAddress : 0;
                 o.wear = m.wear ? m.wear.gpuAddress : 0;
                 o.marks = m.marks ? m.marks.gpuAddress : 0;
                 o.glows = 0; o.upto = 0;
                 o.name = names[i % count];
-                o.wrapped = m.detail == 9 ? uint32_t(m.count) : 0;
                 if (flags & Paths) {
                     if (sways(o)) o.breeze = time;
                     o.emission = o.turn[7];
@@ -1836,7 +1837,7 @@ struct CoreRenderer {
 
     void drawRuns(Encoder e, const std::vector<Run> &runs, MTLRenderStages stages,
                   const std::unordered_map<int, Pipeline> *byKind = nullptr, int add = 0,
-                  const uint8_t *within = nullptr, uint8_t bit = 0, const float *view = nullptr,
+                  const uint8_t *within = nullptr, uint8_t bit = 0,
                   Pipeline behind = nil) {
         [e useResources:vertexMemory.data() count:vertexMemory.size() usage:MTLResourceUsageRead stages:stages];
         if (!paintMemory.empty()) {
@@ -1849,9 +1850,7 @@ struct CoreRenderer {
         const auto send = [&](const Run &run, Pipeline with) {
             const Mesh &m = *run.mesh;
             if (with && with != current) [e setRenderPipelineState:current = with];
-            // A car casts the shape of its body. Street trees put the trunk and broad leaves first. Add fine leaves one at a time as we approach.
             const Object &o = pose[run.first];
-            NSUInteger count = m.corners;
             // Plants share a mesh from the trunk out. Draw neighbours with the same number of leaves together.
             if (m.corners && o.finish[2] == -22.f) {
                 for (NSUInteger i = run.first, end = i+run.count; i < end;) {
@@ -1866,20 +1865,8 @@ struct CoreRenderer {
                 }
                 return;
             }
-            if (m.corners && o.finish[2] == -20.f && o.data[3] > 0 && (!view || o.surface)) {
-                count = std::min(m.corners, 3 * NSUInteger(o.data[3]));
-                if (view && count < m.corners) for (NSUInteger i = run.first; i < run.first + run.count; ++i) {
-                    const float *p = pose[i].place, *eye = view+48;
-                    float x = p[3]-eye[0], y = p[7]-eye[1], z = p[11]+5-eye[2];
-                    float share = std::clamp(900.f / (1+x*x+y*y+z*z) - .04f, 0.f, 1.f);
-                    NSUInteger extra = 3 * NSUInteger(share * ((m.corners-count)/3));
-                    if (extra) [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:extra indexType:MTLIndexTypeUInt32
-                        indexBuffer:m.memory.data indexBufferOffset:m.cornerOffset+count*sizeof(uint32_t)
-                        instanceCount:1 baseVertex:0 baseInstance:i];
-                }
-            }
-            if (count)
-                [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:count indexType:MTLIndexTypeUInt32
+            if (m.corners)
+                [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:m.corners indexType:MTLIndexTypeUInt32
                     indexBuffer:m.shared().memory.data indexBufferOffset:m.cornerOffset
                     instanceCount:run.count baseVertex:0 baseInstance:run.first];
             else
@@ -2306,7 +2293,7 @@ struct CoreRenderer {
             if (built) ++tracedFrames;
             if (through) [e setFragmentTexture:passed atIndex:3], [e setFragmentTexture:passedDepth atIndex:4];
             drawRuns(e, drawn, built ? MTLRenderStageVertex | MTLRenderStageFragment : MTLRenderStageVertex,
-                     &surfaces[reflected], reflected ? porous : 0, nullptr, 0, view, behind);
+                     &surfaces[reflected], reflected ? porous : 0, nullptr, 0, behind);
         }
         [e endEncoding];
     }
@@ -2801,7 +2788,7 @@ extern "C" void *ashen_core_create(unsigned w, unsigned h, unsigned shadow, unsi
 }
 
 // Keep a mesh on the GPU. Points and normals are packed float3 in its own
-// coordinates, detail holds 0, 1, 3 or 6 extra floats per vertex, or 9 with all points at rest last. With indices,
+// coordinates, detail holds 0, 1, 3 or 6 extra floats per vertex, or 9 with rest points or iris indices last. With indices,
 // three corners name the vertices of each triangle.
 extern "C" void *ashen_mesh_create(void *handle, const float *points, const float *normals,
                                    const float *extra, const uint32_t *corners, unsigned detail,

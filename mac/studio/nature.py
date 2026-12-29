@@ -82,24 +82,25 @@ _COL = {"anyOf": [{"type": "string", "pattern": "^#(?:[a-fA-F0-9]{3}){1,2}$"}, {
 _XYZ = {"type": "array", "items": _NUM, "minItems": 3, "maxItems": 3}
 _XY = {"type": "array", "items": _NUM, "minItems": 2, "maxItems": 2}
 VOLUME_SPEC = {"type": "object", "properties": {
-    "like": {"type": "string"}, "kind": {"type": "string"}, "pos": _XYZ, "position": _XYZ,
-    "size": {"anyOf": [_POS, _XYZ]}, "radius": _POS, "height": _POS, "density": _POS,
-    "sigma": _POS, "heat": _POS, "spread": _POS, "color": _COL, "flow": _XYZ,
+    "on":{"type":"string"}, "like": {"type": "string"}, "kind": {"type": "string"}, "pos": _XYZ, "position": _XYZ,
+    "size": {"anyOf": [_POS, _XYZ]}, "radius": dict(_POS,units="m"), "height": dict(_POS,units="m"), "density": _POS,
+    "sigma": _POS, "heat": _POS, "spread": _POS, "color": _COL, "flow": dict(_XYZ,units="m/s"),
     "scatter": {"type": "number", "minimum": 0, "maximum": .95}, "wisp": _POS, "hug": _POS,
     "soot": _POS, "lip": _POS, "drop": _POS, "slab": {"type": "boolean"},
     "power": _POS, "fire_color": _COL, "seed": {"type": "integer", "minimum": 0},
 }, "additionalProperties": False, "description": "GPU volume (campfire, fire, inferno, smoke, chimney, steam, dust, fog, falls or custom fields)."}
 WATER_SPEC = {"anyOf": [{"type": "string"}, {"type": "object", "properties": {
-    "like": {"type": "string"}, "kind": {"type": "string"}, "z": _NUM, "waves": _POS, "chop": _POS,
-    "gravity": _POS, "shore": _NUM, "slope": _POS, "width": _POS, "flow": _XY,
-    "wakes": {"type": "array", "items": {"type": "array", "items": _NUM, "minItems": 4, "maxItems": 4}},
-    "ripples": {"type": "array", "items": {"type": "array", "items": _NUM, "minItems": 2, "maxItems": 4}},
+    "like": {"type": "string"}, "kind": {"type": "string"}, "z": dict(_NUM,default=0,units="m"),
+    "waves": dict(_POS,units="m or multiplier",description="Height from wind. Multiplies a named preset except sea. Minimum drawn .005 m."), "chop": _POS,
+    "gravity": _POS, "shore": _NUM, "slope": _POS, "width": dict(_POS,units="m"), "flow": dict(_XY,units="m/s"),
+    "wakes": {"type":"array","units":"m, m/s","description":"Boat wakes [x,y,vx,vy]. Eight wakes and ripples combined. Speed must exceed .05 m/s.", "items": {"type": "array", "items": _NUM, "minItems": 4, "maxItems": 4}},
+    "ripples": {"type":"array","units":"m, s","description":"[x,y] with optional start second and amplitude. Eight wakes and ripples combined.", "items": {"type": "array", "items": _NUM, "minItems": 2, "maxItems": 4}},
     "color": _COL, "roughness": {"type": "number", "minimum": 0, "maximum": 1},
     "metallic": {"type": "number", "minimum": 0, "maximum": 1}, "foam": _POS, "clarity": _POS,
 }, "additionalProperties": False}], "description": "GPU water (calm, lake, sea, storm, shore, river or custom liquid/wave fields)."}
 WEATHER_SPEC = {"anyOf": [{"type": "string"}, {"type": "object", "properties": {
     "like": {"type": "string"}, "kind": {"type": "string"}, "amount": _POS, "fall": _POS, "size": _POS,
-    "streak": _POS, "flutter": _POS, "velocity": _XYZ, "color": _COL, "glow": _POS,
+    "streak": _POS, "flutter": _POS, "velocity": dict(_XYZ,units="m/s"), "color": _COL, "glow": _POS,
     "puddles": _POS, "lightning": {"anyOf": [{"type": "boolean"}, _POS]}, "seed": {"type": "integer", "minimum": 0},
 }, "additionalProperties": False}], "description": "GPU weather particles, puddles and lightning (reads wind, rain, snow, wet and temperature from world)."}
 
@@ -202,14 +203,14 @@ def add_falls(scene, t, falls, turns, places):
 
 def add_volume(scene, t, kind=None, pos=(0, 0, 0), size=1., *, like=None, radius=None, height=None,
                density=1., sigma=None, heat=None, spread=None, color=None, flow=None, scatter=None,
-               wisp=None, hug=None, soot=None, lip=None, drop=None, slab=None, power=None, fire_color=None, seed=0):
+               wisp=None, hug=None, soot=None, lip=None, drop=None, slab=None, power=None, fire_color=None, seed=0, frame=None):
     from .schema import Problem
     if isinstance(kind, (tuple, list, np.ndarray)):
         pos, kind = kind, (pos if isinstance(pos, str) else None)
     elif isinstance(kind, dict):
         d = dict(kind)
         return add_volume(scene, t, d.pop("kind", None), d.pop("pos", d.pop("position", pos)),
-                          d.pop("size", size), like=d.pop("like", like), **d)
+                          d.pop("size", size), like=d.pop("like", like), frame=frame, **d)
     base_name = like or kind
     if base_name is not None and base_name not in VOLUMES:
         raise Problem("volume", "Unknown volume " + repr(base_name) + "; try " + ", ".join(VOLUMES) + " or set fields directly")
@@ -223,6 +224,10 @@ def add_volume(scene, t, kind=None, pos=(0, 0, 0), size=1., *, like=None, radius
         if v is not None:
             row[k] = v
     r0, h0, sig0, spr0 = float(row["radius"]), float(row["height"]), float(row["sigma"]), float(row["spread"])
+    if frame is not None:
+        R,T = frame
+        pos,size = R@pos+T,np.linalg.norm(R,axis=0)*size
+        row["flow"] = R@row["flow"]
     is_slab = bool(row["slab"])
     pos, sz = np.asarray(pos, float), np.broadcast_to(np.asarray(size, float), (3,)).copy()
     if is_slab:
@@ -884,14 +889,16 @@ def seen(scene, camera):
 def stage_volume(self, kind=None, pos=(0, 0, 0), size=1., *, like=None, radius=None, height=None,
                  density=1., sigma=None, heat=None, spread=None, color=None, flow=None, scatter=None,
                  wisp=None, hug=None, soot=None, lip=None, drop=None, slab=None, power=None, fire_color=None,
-                 seed=0, name=None):
+                 seed=0, name=None, on=None):
     """Add a GPU volume: campfire, fire, inferno, smoke, chimney, steam, dust, fog, falls or custom fields.
     Reads wind from s.world(). Describe volume campfire or describe volume falls to copy a row."""
-    add_volume(self.scene, self.t, kind, pos, size, like=like, radius=radius, height=height,
+    row = dict(kind=kind,pos=pos,size=size,like=like,radius=radius,height=height,
                density=density, sigma=sigma, heat=heat, spread=spread, color=color, flow=flow,
                scatter=scatter, wisp=wisp, hug=hug, soot=soot, lip=lip, drop=drop, slab=slab,
                power=power, fire_color=fire_color, seed=seed)
-    return None
+    if on is None: on = self.inside
+    if on is not None: vars(self.scene).setdefault("sources",[]).append((on,row))
+    else: add_volume(self.scene,self.t,**row)
 
 
 def stage_water(self, kind=None, z=None, size=None, color=None, *, like=None, waves=None, chop=None,
@@ -960,6 +967,6 @@ def apply_json(scene, p, t):
         inst._nature_tag, inst.owner = "water", "$.water"
         scene.objects.append(inst)
     for item in (p.get("volumes") or {}).values():
-        add_volume(scene, t, item)
+        if "on" not in item: add_volume(scene, t, item)
     if "weather" in p:
         add_weather(scene, t, p["weather"])

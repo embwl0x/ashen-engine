@@ -19,8 +19,8 @@ Open the board and check `found`. At 1.25 s in Windwalk, `framing.hero.balance.s
 | `objects.hero.person.ground` | ID of a `terrain` tile or [land](STUDIO.md#land). Keep the path on solid ground. The surface under each foot sets its height. Position the figure in XY, keep both objects upright and rotate only around Z. |
 | `objects.hero.person.load_kg` | 0–35. Positive values add a backpack and a compensating lean. The load also affects recovery. |
 | `objects.hero.person.pushes` | Up to 16 entries such as `{"at":1.12,"impulse":[48,-12]}`. Time is in seconds. The horizontal impulse is in world X and Y, each −60 to 60 N·s. The upper body deflects, counterbalances and settles. |
-| `objects.hero.person.coat` | 0–1. With the default outfit, zero keeps the short jacket. Positive values lengthen the coat and add boots. |
-| `objects.hero.person.locks` | 0–1. On a cut with hair, a positive value ties it back and sets its length to `10 + 38 × locks` cm. |
+| `objects.hero.person.coat` | With the default outfit, 0 keeps the short jacket. Values up to 1 lengthen the coat and add boots. A colour such as `"#5a4a3a"` gives a full coat in that colour. |
+| `objects.hero.person.locks` | 0–1. On a cut with hair, a positive value ties it back and sets its length to `10 + 38 × locks` cm. Give `"tie":null` in `hair` or `head.hair` to wear it loose. |
 | `light.wind` | World XY velocity in m/s. Positive X blows toward +X. Animate this with a light track. It moves the hair and clothes of [sculptures and figures](SCULPTING.md#hair-and-clothes-that-move) too. |
 
 ### Walk on a landscape

@@ -7,7 +7,7 @@ from functools import lru_cache, partial
 import numpy as np
 
 from .crew import every, once
-from .once import lasting
+from .once import lasting, whole
 from .later import Later
 from .sculpt import Figure, norm, pigment, triangle_count, xyz
 from .world import settle, sampler
@@ -776,6 +776,14 @@ def soiled(layer,weather):
     return Surface(layer.get("color","#ffffff"),made=layer.get("made","earth"),top="snow" if weather["snow"] else None)
 
 
+def coverage(piece):
+    plant = row(piece.get("plant","grass"),KINDS)
+    density = piece.get("density",1)
+    r = plant.get("footprint",plant.get("height",3)*plant.get("spread",.56))*np.mean(piece.get("size",[.8,1.25]))
+    if density<0: raise ValueError("Use density 0 to leave out a piece, or a positive count per square metre")
+    return plant,density,r,1-np.exp(-np.pi*density*r*r)
+
+
 @lasting
 def surface(m,turn,place,layer,eye,detail,weather,water,sun,seed):
     """Split the nearest faces again. Keep the pitch of the relief fixed in world space."""
@@ -826,11 +834,7 @@ def surface(m,turn,place,layer,eye,detail,weather,water,sun,seed):
     tint,cover,width,total = np.zeros_like(p),np.zeros(len(p)),0.,0.
     for j,piece in enumerate([] if farm else layer.get("pieces",[])):
         if "object" in piece: continue
-        plant = row(piece.get("plant","grass"),KINDS)
-        density = piece.get("density",1)
-        r = plant.get("footprint",plant.get("height",3)*plant.get("spread",.56))*np.mean(piece.get("size",[.8,1.25]))
-        if density<0: raise ValueError("Use density 0 to leave out a piece, or a positive count per square metre")
-        share = 1-np.exp(-np.pi*density*r*r)
+        plant,density,r,share = coverage(piece)
         width,total = width+share*r,total+share
         loss = share*np.clip(1-(20/np.maximum(.01,d*np.sqrt(density)))**2,0,1)
         if not loss.any(): continue
@@ -870,20 +874,23 @@ def debris(scale,size):
     return (a**-1.45+(b**-1.45-a**-1.45)*(scale-a)/max(1e-9,b-a))**(-1/1.45)
 
 
-def scatter(ground, barriers, radius, *, count=500, slope=(0,60), height=(-1e9,1e9), size=(.8,1.25),
+def scatter(ground, barriers, radius, *, soil=None, **opts):
+    return whole(partial(sown,**opts),ground.mesh,ground.transform,ground.position,barriers,radius,soil)
+
+
+def sown(m, transform, position, barriers, radius, soil, *, count=500, slope=(0,60), height=(-1e9,1e9), size=(.8,1.25),
             seed=0, lean=0, clumps=.25, stand=None, density=None, eye=None, detail=1, patch=None,
             damp=None, shade=None, path=None, trail=None, lift=0, sun=None, plot=None, wild=None, edge=None, rows=None):
     """Sample in proportion to face area, then leave room round every foot."""
     from scipy.spatial import cKDTree
     from .swarm import turns
     rng = np.random.default_rng(seed)
-    m = ground.mesh
     # Every piece of a layer shares the same faces, distances and random stream origins.
     if density is not None and hasattr(m,"sites"):
         q,a,b,c,n,area,d,face,under,over = m.sites
         area = area.copy()
     else:
-        q = m.positions @ ground.transform.T+ground.position
+        q = m.positions @ transform.T+position
         a,b,c = (q[m.corners] if hasattr(m,"corners") else q).reshape(-1,3,3).transpose(1,0,2)
         cross = np.cross(b-a,c-a)
         area = np.linalg.norm(cross,axis=1)
@@ -939,9 +946,9 @@ def scatter(ground, barriers, radius, *, count=500, slope=(0,60), height=(-1e9,1
         if not edge: keep &= margin>1.4
         if rows: keep &= abs((across/rows+.5)%1-.5)<.17
         i,p,dice,scale,around = i[keep],p[keep],dice[keep],scale[keep],around[:,keep]
-        rough,soil,gap = wilds(p,n[i],around,*m.parcels)
+        rough,moisture,gap = wilds(p,n[i],around,*m.parcels)
         keep = gap>max(2.4,stand.get("height",1)*.31)
-        for limits,value in ((wild,rough),(damp,soil)):
+        for limits,value in ((wild,rough),(damp,moisture)):
             if limits: keep &= (value>=limits[0])&(value<=limits[1])
         if not wild: keep &= dice[:,3]>rough
         damp = None
@@ -999,7 +1006,10 @@ def scatter(ground, barriers, radius, *, count=500, slope=(0,60), height=(-1e9,1
         axis = n[i[j]]
         turn = turns(np.cross([0,0,1],axis),lean*np.arccos(np.clip(axis[:,2],-1,1))) @ turn
     tint = rng.uniform(.68,1.14,(len(j),1)) if density is None else .68+.46*dice[j,6:7]
-    return p[j],turn*scale[j,None,None],tint,j if density is None else (dice[j,0]*2**34).astype(np.int64)
+    roots = p[j]
+    # Draw the same lottery on the original faces, then sink each root into the new bed.
+    if soil is not None: roots[:,2] += soil.get("relief",0)*bed(roots,soil,None,1)*.92
+    return roots,turn*scale[j,None,None],tint,j if density is None else (dice[j,0]*2**34).astype(np.int64)
 
 
 def footprints(land,mesh,places):
@@ -1217,7 +1227,10 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
                     cache["split",on] = settle(land),settle(blocks)
                 ground = copy(ground)
                 ground.mesh,scene.objects[base].mesh = cache["split",on]
-            detail = spec.get("detail",1)*np.sqrt((pixels or 720)/(1750*np.tan(np.radians(fov)/2)))
+            from .lens import pitch
+            if town:
+                detail = spec.get("detail",1)*.001/pitch(fov,getattr(scene,"pixels",pixels or 720))
+            else: detail = spec.get("detail",1)*np.sqrt((pixels or 720)/(1750*np.tan(np.radians(fov)/2)))
             if detail<=0: raise ValueError("Use positive ground detail, such as 1")
             anchor = outlook()
             from .matter import resolve
@@ -1327,9 +1340,7 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
             source = digest.digest()
         signature = source,ground.position.tobytes(),ground.transform.tobytes(),repr((barriers,opts,radius,soil.get(on)))
         if key not in cache or cache[key][0]!=signature:
-            sites = scatter(ground,barriers,radius,**opts)
-            # Draw the same lottery on the original faces, then sink each root into the new bed.
-            if on in soil: sites[0][:,2] += soil[on].get("relief",0)*bed(sites[0],soil[on],None,1)*.92
+            sites = scatter(ground,barriers,radius,soil=soil.get(on),**opts)
             cache[key] = signature,sites,{}
         _,(p,turn,tint,j),saved = cache[key]
         for i in ids:
@@ -1512,7 +1523,8 @@ def seen(scene, camera, aspect, height):
     view = camera.matrix(aspect)
     sides = np.array([view[3]+s*view[k] for k in (0,1) for s in (1,-1)])
     sides /= np.linalg.norm(sides[:,:3],axis=1,keepdims=True)
-    lens = height*.5*np.linalg.norm(view[1,:3])
+    from .lens import pitch
+    lens = 1/pitch(camera.fov,height/getattr(camera,"box",(0,0,1,1))[3])
     known,flat = {},mirror(scene,camera.eye)
     for i,o in enumerate(list(scene.objects)):
         plant = hasattr(o.mesh,"rule")
@@ -1573,7 +1585,8 @@ def seen(scene, camera, aspect, height):
                 part.known_as = f"cover.{own}.{nth}.0"
                 continue
             variants = 3
-            form = np.searchsorted([5,23],np.linalg.norm(p-camera.eye,axis=1)/np.maximum(.001,o.reach))
+            dots = lens*o.reach/np.maximum(.001,np.linalg.norm(p-camera.eye,axis=1))
+            form = np.searchsorted([-261,-57],-dots)
         for j in range(variants):
             pick = picks[j] if plant else np.flatnonzero(keep & (form==j))
             part = o.subset(pick)

@@ -14,6 +14,7 @@ from ashen_core import Renderer
 from . import clay
 from .body import GOALS, SIDE, body, goals
 from .later import Later
+from .joins import anchored
 from .crew import every, once
 from .locomotion import ease, plan_route, treads
 from .sculpt import Figure, Sculpt, norm, rotate, pigment
@@ -26,7 +27,7 @@ VERBS = {
     "walk":dict(approach=.38), "run":dict(approach=.48,run=1,lean=9,speed=1.8),
     "limp":dict(approach=.38,limp=.85,speed=.75),
     "sit":dict(sitting=True,seconds=.83), "stand up":dict(sitting=False,seconds=.74),
-    "wait":dict(seconds=1),
+    "wait":dict(seconds=1), "turn":dict(route=[dict(turn=90)]),
     "climb":dict(rungs=True), "jump off":dict(flight=.15,land=[0,.56,0]),
     "shake hands":dict(join_r=[0,0,0],beat=2.1,bob=.047,seconds=1.8),
     "dance in hold":dict(join_l=[.39,0,0],join_r=[-.39,0,0],beat=.65,sway=.86,bob=.04,seconds=4),
@@ -63,17 +64,50 @@ VERBS.update({k.replace("_"," "):v for k,v in GOALS.items() if k.replace("_"," "
 PACE = {"slowly":dict(speed=.66),"in a hurry":dict(speed=1.45),"tired":dict(speed=.76,tired=1),
         "angry":dict(speed=1.25,lean=7,grip_l="fist",grip_r="fist")}
 
+NUMBERS = {w:i for i,w in enumerate("zero one two three four five six seven eight nine ten eleven twelve".split())}
+AMOUNT = r"([+-]?\d*\.?\d+|"+"|".join(NUMBERS)+r")"
+SECONDS = r"\s*(?:s|secs?|seconds?)"
+TURNS = {"left":90,"right":-90,"around":180}
+DIRECTIONS = TURNS.keys() | {"forward","forwards","back","backward","backwards"}
 
-def read(word,verbs=VERBS,notice=None):
+
+def amount(m): return float(NUMBERS.get(m[1],m[1]))
+
+
+def measured(verb,words,height):
+    """A distance, angle or time in place of a prop. Left is positive in the person's frame."""
+    if verb=="wait":
+        if m:=re.fullmatch(AMOUNT+SECONDS+"?",words): return dict(seconds=amount(m))
+    if verb not in ("walk","run","limp","turn"): return
+    parts = words.split()
+    way = parts.pop(0) if parts[0] in DIRECTIONS else parts.pop() if parts[-1] in DIRECTIONS else ""
+    words = " ".join(parts)
+    if verb=="turn":
+        m = re.fullmatch(AMOUNT+r"\s*(?:°|deg|degrees?)?",words)
+        if words and not m: return
+        angle = TURNS.get(way,180 if way.startswith("back") else 90)
+        if m: angle = amount(m)*(-1 if way=="right" else 1)
+        return dict(route=[dict(turn=angle)])
+    m = re.fullmatch(AMOUNT+r"\s*(cm|m|metres?|meters?)?",words)
+    if words and not m: return
+    distance = amount(m)*(.01 if m[2]=="cm" else 1) if m else height
+    route = [dict(turn=TURNS[way])] if way in TURNS else []
+    return dict(route=route+[dict(walk=-distance if way.startswith("back") else distance)])
+
+
+def read(word,verbs=VERBS,notice=None,height=1.75):
     q = dict(like=word) if isinstance(word,str) else word.copy()
     name = q.pop("like","").strip().replace("_"," ")
-    if by:=re.search(r" by (\d*\.?\d+)$",name):
-        q.setdefault("by",float(by[1]))
+    if by:=re.search(" by "+AMOUNT+SECONDS+"?$",name):
+        q.setdefault("by",amount(by))
         name = name[:by.start()]
     for mood,row in PACE.items():
         if name.startswith(mood+" ") or name.endswith(" "+mood):
             q = row|q
             name = name.removeprefix(mood+" ").removesuffix(" "+mood)
+    if duration:=re.search(" (?:for|in) "+AMOUNT+SECONDS+"$",name):
+        q.setdefault("seconds",amount(duration))
+        name = name[:duration.start()]
     verb = max((k for k in verbs if name==k or name.startswith(k+" ")),key=len,default="")
     if name and not verb and not isinstance(word,str): raise ValueError(f"No row called {name}. Try describe verb {name} or give beats")
     if name and not verb:
@@ -82,9 +116,14 @@ def read(word,verbs=VERBS,notice=None):
         verb = get_close_matches(phrase,verbs,1,0)[0]
         if notice is not None: notice[phrase] = verb
         name = verb+name[len(phrase):]
+    base = verbs.get(verb,{})
     if name!=verb:
-        q.setdefault("thing",re.sub(r"^(?:(?:from|to|on|with|the|a|at) )+","",name[len(verb):].strip()).replace(" ","_"))
-    return verbs.get(verb,{})|q
+        words = name[len(verb):].strip()
+        if move:=measured(verb,words.lower(),height):
+            base = {k:v for k,v in base.items() if k!="approach"}|move
+        else:
+            q.setdefault("thing",re.sub(r"^(?:(?:from|to|on|with|the|a|at) )+","",words).replace(" ","_"))
+    return base|q
 
 
 def beside(function):
@@ -293,7 +332,8 @@ def sewn(key,style,color):
     b = once(player,key)
     opts = json.loads(style)
     seed = b.who["seed"]
-    q = person(opts.get("head",{}),0)
+    head = opts.get("head",{})
+    q = person(head,0)
     from .hairwords import HOLDS, read, restyled
     cut = opts.get("cut","swept")
     locks = opts.get("locks",0)
@@ -302,8 +342,11 @@ def sewn(key,style,color):
     if "bun" in style: style.update(bun=[0,8,168,5.2],volume=1.28,hairline=-.8,sweep=.55,part=.32)
     own = "hair" not in q
     h = q["hair"] = restyled(restyled(None,q.get("hair",style)),opts.get("hair"))
-    loose = isinstance(opts.get("hair"),dict) and opts["hair"].get("tie",1) is None
-    if locks and h.get("length",8) and not loose and not any(h.get(k) for k in HOLDS): h.update(length=10+38*locks,ponytail=[0,10,160])
+    if locks and h.get("length",8) and not any(h.get(k) for k in HOLDS):
+        layers = [a["hair"] for a in (opts,head) if isinstance(a,dict) and isinstance(a.get("hair"),dict)]
+        loose = any(a.get("tie",1) is None for a in layers)
+        h["length"] = next((a["length"] for a in layers if loose and "length" in a),10+38*locks)
+        if not loose: h["ponytail"] = [0,10,160]
     if own: h["density"] = 1.65*h.get("density",1)
     q.setdefault("skin",opts.get("skin","#b0866c"))
     q.setdefault("male",b.who["sex"])
@@ -318,7 +361,8 @@ def sewn(key,style,color):
     dye = [int(c.lstrip("#"),16) for c in (color,opts.get("trousers","#263046"),"#b88047","#34201b")]
     w,_ = dressed(q,0,0,dye,np.random.default_rng(seed),seed)
     if "shoes" in opts: w["wear"] = [dict(g,color=opts["shoes"]) if "shoe" in g else g for g in w["wear"]]
-    return dye,w["height"],tailor(w,b,1,0 if opts.get("_close") or getattr(Renderer,"draws_pieces",False) else 1,BONES,False)
+    fine = opts.get("_lids",False)
+    return dye,w["height"],tailor(w,b,1,0 if fine or opts.get("_close") or getattr(Renderer,"draws_pieces",False) else 1,BONES,False,fine=fine)
 
 
 def ways(p):
@@ -344,18 +388,18 @@ SINGLE = 420                                 # dots a metre from where on the si
 class Haired(Figure):
     """The hair stays on the head. Only a reader of the whole figure needs it joined to the body."""
     def __init__(self,body,hair,R,scale,shift,ink,t):
-        self.body,self.hair,self.R = body,hair,R
+        self.body,self.strands,self.R = body,hair,R
         self.turn,self.shift = R*scale,shift.astype("f4")
         self.surface,self.corners = ink,t
 
     @cached_property
-    def tips(self): return self.hair.positions@self.turn.T+self.shift
+    def tips(self): return self.strands.positions@self.turn.T+self.shift
 
     @cached_property
     def positions(self): return np.vstack((self.body.positions,self.tips))
 
     @cached_property
-    def normals(self): return np.vstack((self.body.normals,self.hair.out@self.R.T))
+    def normals(self): return np.vstack((self.body.normals,self.strands.out@self.R.T))
 
     @property
     def ends(self):
@@ -577,6 +621,15 @@ def settled(past,t,key,style,color):
             drop(folder)
 
 
+def closeup(style,lens,head,scale=1):
+    """Keep the usual cut until the eye spans about eighty pixels."""
+    if lens is not None:
+        eye,pixels,fov = lens
+        span = 2*np.tan(np.radians(fov*.5))*np.linalg.norm(eye-head)
+        if span*3200 > pixels*scale: return style
+    return json.dumps(dict(json.loads(style),_lids=True))
+
+
 def casting(settings,seed):
     """Who somebody is and what he wears, as costume() takes it."""
     get = settings.get
@@ -591,8 +644,10 @@ def casting(settings,seed):
         if "waist" in settings: who["waist"] = h*(41+3*sex)*build*settings["waist"]
         style["who"] = who
     # Close trousers that hang clean under a jacket, or under a long coat.
-    top = dict(like="work",length=58+40*coat,ease=2.4,flare=7*coat,folds=.6) if coat else \
+    length = 1 if isinstance(coat,str) else coat
+    top = dict(like="work",length=58+40*length,ease=2.4,flare=7*length,folds=.6) if coat else \
           "jacket" if get("tailored") else dict(like="work",ease=.75,length=53,sleeve=60,pockets=0,opening=.2,collar=1.5,folds=.5)
+    if isinstance(coat,str): top["color"] = coat
     style.setdefault("wear",[dict(like="jeans",ease=.55,folds=.3),top,*(["boots"] if coat else [])])
     if load:
         wear = style["wear"]
@@ -606,16 +661,16 @@ def casting(settings,seed):
     return key,json.dumps(style)
 
 
-def acted(past,t,settings,seed,color,pos,heading,props,lens,wind):
+def acted(past,t,settings,seed,color,pos,heading,props,lens,wind,check=None):
     """Somebody who does something. Who names no other thing hangs on none, and is only written down. Who does may move it,
     and the next line may ask where it is now, so the bones move at once and the body round them is written down."""
     plain = lambda q: json.dumps(q,default=str).replace("_"," ")
     said = plain(settings)
-    if "rig" in settings or any(plain(k)[1:-1] in said for k in props):
+    if check or "rig" in settings or any(plain(k)[1:-1] in said for k in props):
         if past is ALONE:
             call = perform,None,t,settings,seed,color,pos,heading,{k:copy(v) for k,v in props.items()},lens,wind
             past = Shown(call=call,duration=t),None
-        made = act(t,settings,seed,color,pos,heading,props,lens,wind)
+        made = act(t,settings,seed,color,pos,heading,props,lens,wind,check)
         return Later((clad,past,*made),person=True) if type(made) is tuple else made
     call = t,settings,seed,color,pos,heading,{},lens,wind
     if past is ALONE: past = Shown(call=(perform,None,*call),duration=t),None
@@ -627,15 +682,21 @@ def perform(past,*args,still=False):
     return clad(past,*made,still=still) if type(made) is tuple else made
 
 
-def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
+def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None):
     """Resolve named places on the original mesh, in its own units, before moving anything. Moves the props and gives what
     clad() needs for the person. An animal comes whole."""
-    verbs = VERBS|{k:read(v) for k,v in settings.get("verbs",{}).items()}
+    h = 1.75
+    if "rig" not in settings:
+        key,style = casting(settings,seed)
+        b = once(player,key)
+        h = b.who["height"]*.01
+    verbs = VERBS|{k:read(v,height=h) for k,v in settings.get("verbs",{}).items()}
     if "rig" in settings:
         from .body import PACES
         verbs = {k:dict(approach=1,gait=k) for k in PACES}|verbs
     notice = {}
-    rows = [read(w,verbs,notice) for w in settings.get("do",["wait"])]
+    do = settings.get("do","wait")
+    rows = [read(w,verbs,notice,h) for w in ([do] if isinstance(do,str) else do)]
     # A named contact follows the prop's own axes, even when the shot moves it.
     for row in rows:
         if "beats" in row: row["beats"] = [beat.copy() for beat in row["beats"]]
@@ -662,12 +723,12 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
     if "rig" in settings:
         from .body import creature
         spec = settings["rig"]
-        mesh = creature(json.dumps(dict(like=spec) if isinstance(spec,str) else spec),rows,t,pos,heading,color,settings.get("gravity",9.81),lens,wind)
+        mesh = creature(json.dumps(dict(like=spec) if isinstance(spec,str) else spec),rows,t,pos,heading,color,settings.get("gravity",9.81),lens,wind,check)
         if notice: mesh.deed["read_as"] = notice
         return mesh
-    key,style = casting(settings,seed)
-    b,home = once(player,key),once(costume,key,style,color)[1]
-    h = b.who["height"]*.01
+    from .cast.cut import socket
+    center,_ = socket(b.who["height"],(b.points[b.ring]*100).mean(0))
+    home = center*.01-b.joints["head"]
     size = h/1.75
     planted = []
     held = None
@@ -758,6 +819,12 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
         speed /= 1+.24*impairment+strain*(.72 if "sitting" in row else .24)+.65*kg/b.who["weight"]
         end = row.get("by",start+(approach+row.get("seconds",span))*np.sqrt(size)/speed)
         if end<=start or span<=0: raise ValueError("Give a positive duration or a later by in seconds")
+        if check:
+            check.times.update((start,end))
+            if "release" in row:
+                check.times.add(start+(release+fall)*(end-start)/span)
+            for beat in beats or ():
+                check.times.add(start+beat["at"]*(end-start)/span)
         u = np.clip((t-start)/(end-start),0,1)
         if "release" in row:
             dt = np.clip(span*u-release,0,fall)
@@ -785,11 +852,11 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
             if "carry" in tail or any("grasp" in beat for beat in beats):
                 held = name if tail.get("carry") else None
             if tail.get("offer"):
-                obj.position,obj.moved = np.asarray(row["meet"])-M@spec["hold"],True
+                obj.position,obj.moved = anchored(np.asarray(row["meet"]),M,spec["hold"]),True
             if tail.get("swing"):
                 pivot = M@spec["hinge"]
                 D = rotate(z=tail["swing"])
-                obj.position,obj.transform,obj.moved = P+pivot-D@pivot,D@M,True
+                obj.position,obj.transform,obj.moved = anchored(P+pivot,D,pivot),D@M,True
         if path:
             path = path.moves[-1]
             if row.get("transport") and name: obj.position,obj.moved = P+facing@(path.origin*size*.001),True
@@ -888,9 +955,9 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
         if not name: raise ValueError("Give a thing to reach for, as in drink from the cup")
         def bind(eyes,R,chest,active):
             scale = np.linalg.norm(M,axis=0)
-            pivot = M@spec["hinge"]
+            pivot = M@spec["hinge" if val("swing") else "hold"]
             D = rotate(z=val("swing"))@facing@rotate(val("tilt"))@facing.T
-            at = P+pivot-D@pivot if val("swing") else P+M@spec["hold"]-D@M@spec["hold"]
+            at = anchored(P+pivot,D,pivot)
             lip = eyes+R@[0,-.092*size,-.068*size]
             rim = M@spec["opening"]+facing[:,1]*spec["rim"]*scale[1]
             at += val("sip")*(lip-D@rim-at)
@@ -934,6 +1001,8 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
     # The body reads its own clock for breathing and small gestures.
     for q in track: q["at"] = t+(q["at"]-u*span)
     bones = b.stand(t,do=track,turn=settings.get("pose"))
+    skull = list(b.joints).index("head")
+    style = closeup(style,lens,bones[0][skull]@(center*.01)+bones[1][skull]-pos,size)
     from .head import feeling
     effort = min(1,abs(state[4])*.021+kg*grasp/b.who["weight"]*2+val("drop")*3)
     mood = dict(smile=settings.get("smile",.08-.21*effort),brows=settings.get("brow",.12*reach-.33*effort),
@@ -957,7 +1026,7 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
     raised = val("lift") or row.get("rungs") or "flight" in row and 0<elapsed<air
     deed = dict(start=round(start,4),end=round(end,4),planted=[k for k,s in SIDE if path.feet[s][-1] and not raised])
     if notice: deed["read_as"] = notice
-    return key,style,color,bones,t,actor,eyes_at,np.asarray(wind),gripped,cups,deed,planted
+    return key,style,color,bones,t,actor,eyes_at,np.asarray(wind),gripped,cups,deed,planted,(facing,base["to"])
 
 
 def bar(center,radius,axes,points):
@@ -965,7 +1034,7 @@ def bar(center,radius,axes,points):
     return np.linalg.norm((points-center)@axes[:,:2],axis=1)-radius
 
 
-def clad(past,key,style,color,bones,t,actor,look,wind,gripped,cups,deed,planted,still=False):
+def clad(past,key,style,color,bones,t,actor,look,wind,gripped,cups,deed,planted,origin_frame,still=False):
     """The body and the clothes of somebody whose bones stand already."""
     if still: return bones
     b,(dress,*_) = once(player,key),once(costume,key,style,color)
@@ -1006,10 +1075,12 @@ def clad(past,key,style,color,bones,t,actor,look,wind,gripped,cups,deed,planted,
         if mesh.pieces: whole.pieces = [*mesh.pieces,Figure(*liquid.parts[1])]
         mesh = whole
     mesh.joints = p.joints|getattr(mesh,"marks",{})|dict(eyes=eyes)
+    mesh.frames = dict(zip(p.joints,p.frames),eyes=p.frames[list(p.joints).index("head")])
     for k,s in SIDE:
         sole = b.feet & (b.points[:,0]*s>0)
         for label,sign in (("heel",1),("toe",-1)):
             edge = np.flatnonzero(sole & ((b.points[:,1]-b.joints[("foot" if sign>0 else "ball")+k][1])*sign>0))
             if len(edge): mesh.joints[label+k] = p.points[edge[b.points[edge,2].argmin()]]
+    mesh.origin_frame = origin_frame
     mesh.deed,mesh.prints,mesh.grasps = deed,planted,report
     return mesh

@@ -28,7 +28,7 @@ from . import listen, live, sound
 from .crew import each, flow
 from .effects import LENGTHS
 from .machine import Machine, film as turn
-from .once import fresh, stamp
+from .once import film as sharing, fresh, stamp
 from .quality import CODECS, OPTIONS, PRESETS, resolve
 from .reel import SDR_BITS, Home, Reel, Sources, agreed, digest, glance, lettered, mark, marks, script
 from .render import SIZE, dimensions, movie_options, movie_suffix, plain
@@ -571,7 +571,7 @@ def drawn(film, pieces, progress, came, shown):
             one["source"] = script(one["file"])
     reel, looks = Reel(dict(size=[film.wide, film.high], name=film.size, fps=film.fps, codec=film.codec), draws, tasks), unseen(film)
     items = [[(n, i) for i in range(p.frames)] for n, p in enumerate(pieces)]
-    with closing(reel), closing(flow(reel, [*items[0], *looks.values(), *chain(*items[1:])])) as frames:
+    with sharing(), closing(reel), closing(flow(reel, [*items[0], *looks.values(), *chain(*items[1:])])) as frames:
         for n, p in enumerate(pieces):
             began, sources = time.time(), {}
 

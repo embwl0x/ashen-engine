@@ -119,7 +119,7 @@ def extent(data, key, height):
     if item["shape"] == "cylinder":
         radius = max(size[:2])*.5
     focal = height*.5/math.tan(math.radians(fov*.5))
-    return focal*radius/np.maximum(.01, np.linalg.norm(gap, axis=-1)-radius)
+    return focal*radius/np.maximum(np.minimum(.01, radius), np.linalg.norm(gap, axis=-1)-radius)
 
 
 def segments(pixels):
@@ -155,9 +155,10 @@ def raised(mesh,code,size,up,eye,reach):
     p = mesh.positions*size
     eye = np.array(eye)
     if np.linalg.norm(np.maximum(0,np.maximum(p.min(0)-eye,eye-p.max(0))))>reach: return mesh
+    fine = min(.005, .06*max(size))                    # a whole small face still needs room for relief
     def pitch(mid):
         r = np.linalg.norm(mid-eye,axis=2)/reach
-        return np.maximum(.005,reach*(.007*r+.097*r**3))
+        return np.maximum(fine,reach*(.007*r+.097*r**3))
     tri = np.column_stack((p,mesh.normals/size))
     q = divide(tri[getattr(mesh,"corners",slice(None))].reshape(-1,3,6),pitch)
     p,n = q[:,:3].copy(),norm(q[:,3:])

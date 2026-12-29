@@ -120,9 +120,19 @@ class Drape:
         """The knots of a figure that only stands there."""
         b = self.s.start[self.s.order[0]]; return self.d["knots"] @ R[b].T+T[b]
 
+    def run(self, key):
+        """Keep recent runs for alternate poses. A changing setting can otherwise leave a whole history per frame."""
+        run = self.runs.pop(key, None)
+        if run is None: run = dict(frames=[], cloth=None)
+        self.runs[key] = run
+        if len(self.runs) > 4: self.runs.pop(next(iter(self.runs)))
+        return run
+
     def at(self, t, do=(), pose=None, life=0., heading=None, wind=None, carry=None):
         """The knots at a time, in the figure's own frame. `wind` stays as it is. One that changes, or that a figure turns in, `carry` tells for any time. `life` may be a function of time."""
-        air = None if wind is None or carry else tuple(np.asarray(wind, float).round(3)); key = json.dumps([do, pose]), life, heading, carry, air; run = self.runs.setdefault(key, dict(frames=[], cloth=None)); last = int(np.floor(t*RATE))+2+BEFORE//2; s = self.s; frames = run["frames"]; goes = carry and carry.moves
+        air = None if wind is None or carry else tuple(np.asarray(wind, float).round(3))
+        run = self.run((json.dumps([do, pose]), life, heading, carry, air))
+        last = int(np.floor(t*RATE))+2+BEFORE//2; s = self.s; frames = run["frames"]; goes = carry and carry.moves
         size = max(np.linalg.det(unscaled(carry(u)[0])[1]) for u in (0., np.inf))**(1/3) if goes else 1.      # as large as it is at the start or at the end
 
         def carried(u): C, c = carry(u); return unscaled(C)[0], np.asarray(c)/size      # the cloth lives in the metres of the figure, and is drawn as large as the figure is

@@ -10,11 +10,12 @@ from scipy.sparse.csgraph import dijkstra
 from scipy.spatial import cKDTree
 
 from . import ways
+from .flatten import motion_ids
 from .focus import point
 from .schema import Problem
 
 
-def through(shot, name, view):
+def through(shot, name, view, check=None):
     from ashen_core import Scene
     from .scene import pose, dynamics
     data = shot.data
@@ -29,6 +30,8 @@ def through(shot, name, view):
 
     def sample(t):
         p, scene = pose(data, t, weather=True), Scene()                # in the town that is filmed, not in one of another hour
+        if check:
+            scene.still, scene.check = True, check
         dynamics.apply_drops(shot.drops, p, t)
         shot.stand(scene, p, t, p.get("state", p["light"]).get("wind", [0.,0.]))
         return scene, shot.meshes, (p["camera"] if name == "camera" else p["views"][name])["target"]
@@ -152,7 +155,7 @@ def snapshot(scene, names, target, items, subject, path, cache):
         part = getattr(one,"known_as",None)
         nth = next(n for n in range(len(out)+1) if (name,part,n) not in out) if part else i if i >= len(names) else 0
         key = (name,part,nth)
-        out[key] = np.column_stack((b,np.full(len(b),clear))), getattr(one,"ids",None)
+        out[key] = np.column_stack((b,np.full(len(b),clear))), motion_ids(one)
     if isinstance(subject,str):
         if not aim:
             raise Problem(path+".subject", f"Cannot find {subject}. Choose a name or part in the shot")

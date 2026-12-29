@@ -6,7 +6,7 @@ from math import sin,cos,pi,sqrt
 import numpy as np
 
 from . import movement
-from .act import ALONE, Shown, casting, costume, player
+from .act import ALONE, Shown, casting, closeup, costume, player
 from .later import Later
 from .once import once
 from .body import SIDE, sample
@@ -76,13 +76,12 @@ def rides(joint):
 def attach(instance, joint, offset=(0,0,0), rot=(0,0,0)):
     """Where to add a prop so that it moves and turns with a joint: `s.add(shape, color, **hero.at("head", (0,0,.15)))`.
     The offset is in metres and both follow the body part. +X is the character's left, -Y is ahead, +Z is up."""
-    part = rides(joint) if joint in instance.joints else None
-    if part is None:
-        raise ValueError(f"Attach to one of {', '.join(sorted(k for k in instance.joints if rides(k)))}")
-    frame = instance.frames[part]
+    from .joins import joint as axes
+    frame,at = axes(instance,joint)
+    frame = frame/np.linalg.norm(frame,axis=0)
     m = frame @ rotate(*rot)
     angles = np.degrees([np.arctan2(m[2,1],m[2,2]),-np.arcsin(np.clip(m[2,0],-1,1)),np.arctan2(m[1,0],m[0,0])])
-    return dict(pos=instance.joints[joint]+frame@np.asarray(offset,float),rot=tuple(float(a) for a in angles))
+    return dict(pos=at+frame@np.asarray(offset,float),rot=tuple(float(a) for a in angles))
 
 
 def rig(instance):
@@ -90,6 +89,7 @@ def rig(instance):
     instance.joints = {key: instance.transform @ point + instance.position
                        for key, point in instance.mesh.joints.items()}
     turned = {key: instance.transform @ frame for key, frame in instance.mesh.frames.items()}
+    instance.joint_axes = turned
     instance.frames = {key: frame/np.linalg.norm(frame,axis=0) for key, frame in turned.items()}
     instance.at = partial(attach,instance)
     instance.contacts = instance.mesh.contacts
@@ -109,7 +109,9 @@ def rig(instance):
 
 def acting(instance):
     """The joints of somebody who does something, in the world."""
-    instance.joints,instance.grasps = instance.mesh.joints,instance.mesh.grasps
+    instance.joints = {k:instance.transform@v+instance.position for k,v in instance.mesh.joints.items()}
+    instance.joint_axes = {k:instance.transform@v for k,v in instance.mesh.frames.items()}
+    instance.grasps = instance.mesh.grasps
 
 
 def later(past,call):
@@ -124,23 +126,26 @@ def tall(opts,seed):
     return dict(opts,height=sample(json.loads(casting(opts,seed)[0]))[0]["height"]*.01)
 
 
-def measured(past,t,physique,goal,color,skin="#b0866c",ground=None,*_,still=False):
+def measured(past,t,physique,goal,color,skin="#b0866c",ground=None,*_,still=False,lens=None):
     key,style = casting(dict(physique=physique,skin=skin),0)
-    b,(dress,*_) = once(player,key),once(costume,key,style,color)
+    b = once(player,key)
     bones = b.stand(t,do=goal,ground=ground)
     if still: return bones
     p = b.flesh(*bones)
+    style = closeup(style,lens,p.joints["head"],b.who["height"]/175)
+    dress = once(costume,key,style,color)[0]
     mesh,eyes = dress(p,t,dict(seed=b.who["seed"],feel={}),past)
     mesh.joints = p.joints|dict(eyes=eyes)
+    mesh.frames = dict(zip(p.joints,p.frames),eyes=p.frames[list(p.joints).index("head")])
     return mesh
 
 
-def built(past,time,seed,color,opts,holds,*_,still=False,wind,ground,position,rotation,scale=1):
+def built(past,time,seed,color,opts,holds,*_,still=False,wind,ground,position,rotation,scale=1,lens=None):
     get = opts.get
     hips = get("hips",1)
     load,coat,locks = get("load_kg",0),get("coat",0),get("locks",0)
     key,style = casting(opts,seed)
-    b,(dress,*_) = once(player,key),once(costume,key,style,color)
+    b = once(player,key)
     h = b.who["height"]*.01
     opts = dict(opts,height=h)
     route = plan_route(opts)
@@ -193,6 +198,8 @@ def built(past,time,seed,color,opts,holds,*_,still=False,wind,ground,position,ro
     bones = b.stand(time,do=row,turn=turn|get("pose",{}),ground=ground)
     if still: return bones
     p = b.flesh(*bones)
+    style = closeup(style,lens,rotation@(p.joints["head"]*scale),h/1.75*np.max(np.abs(scale)))
+    dress = once(costume,key,style,color)[0]
     feel = dict(smile=get("smile",.16),brows=get("brow",0))
     dt = (time+.45*seed+.9)%3.67-1.64
     u = min(1.,max(0.,1+dt/.065),max(0.,1-(dt-.022)/.119))
@@ -206,7 +213,7 @@ def built(past,time,seed,color,opts,holds,*_,still=False,wind,ground,position,ro
     air,lag = movement.flow(time,wind,rotation@facing,route,path if route else None,stride*unit/period*path.activity,hips)
     mesh,eyes = dress(p,time,dict(seed=seed,feel=feel,**speech),past,air=facing[:2,:2]@(air+[lag*6,0]))
     def basis(bone): return p.frames[list(p.joints).index(bone)]
-    frames = dict(head=basis("head"),chest=basis("spine_03"),pelvis=basis("pelvis"))
+    frames = dict(zip(p.joints,p.frames),chest=basis("spine_03"))
     j = p.joints|mesh.marks|dict(eyes=eyes,chest=p.joints["spine_03"])
     if load: j["pack"] = j["chest"]+frames["chest"]@[0,.17,-.05]
     mesh.contacts = {}
@@ -216,6 +223,7 @@ def built(past,time,seed,color,opts,holds,*_,still=False,wind,ground,position,ro
         mesh.contacts[side] = path.feet[s][-1]
         for a,c in zip("hip knee ankle shoulder elbow wrist palm".split(),"thigh calf foot upperarm lowerarm hand middle_01".split()):
             j[name+a] = j[c+k]
+            if not rides(name+a): frames[name+a] = basis(c+k)
         for f in ("thumb","index","middle","ring","pinky"):
             j[name+("little" if f=="pinky" else f)+"_tip"] = 1.9*j[f+"_03"+k]-.9*j[f+"_02"+k]
         ids = np.flatnonzero(b.feet&(s*b.points[:,0]>0))
@@ -235,6 +243,7 @@ def built(past,time,seed,color,opts,holds,*_,still=False,wind,ground,position,ro
         mesh.balance = movement.balance(mm,mass,load,push,mesh.contacts,scale,unit)
         mesh.balance.update(lag_degrees=round(float(np.degrees(lag)),3))
         j["center_of_mass"] = mm["center_of_mass"]*unit
+    mesh.origin_frame = facing,origin*unit
     mesh.joints,mesh.frames,mesh.gait,mesh.holds = j,frames,gait,holds
     mesh.mouth = list(get("mouth") or mouth_at(get("speech"),time))
     return mesh

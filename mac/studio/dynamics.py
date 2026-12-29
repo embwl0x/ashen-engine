@@ -53,7 +53,7 @@ def check(data):
                     raise Problem(path+".splashes","Use a route character without extra transform tracks or tilt, or supply timed events")
                 if moves(name):
                     raise Problem(path+".splashes","Use a stationary emitter with automatic route timing")
-        if shape in SHAPES[1:] and (any(item.get("rotation",[])) or f"objects.{name}.rotation" in tracks):
+        if shape in SHAPES[1:] and not ("on" in item and shape in ("spray","dust","smoke")) and (any(item.get("rotation",[])) or f"objects.{name}.rotation" in tracks):
             raise Problem(path+".rotation","Keep weather and water world aligned. Use light.wind to aim the breeze")
 
 
@@ -204,7 +204,7 @@ def impact_cues(shot,seconds):
         data = dict(data,objects={**data["objects"],word:dict(shape="sphere",position=point)})
         contacts.append((at,word,np.zeros(3),cues))
     if contacts:
-        hits += heard(data,drops,seconds,contacts,stage.flights)
+        hits += heard(data,drops,seconds,contacts,stage.flights,stage)
     if not hits:
         raise Problem("impacts","Include a drop, a blow, a break or a build that lands before the cut")
     return hits
@@ -252,7 +252,8 @@ def wet_shoes(instance,p,frames,own):
     if not pools:
         return
     body = getattr(mesh,"body",mesh)
-    fabric = np.flatnonzero((body.surface[:,5]==LEATHER)|(body.surface[:,5]==FABRIC))
+    kind = np.rint(body.surface[:,5])
+    fabric = np.flatnonzero((kind==LEATHER)|(kind==FABRIC))
     if not len(fabric): return
     local = body.positions[fabric] @ instance.transform.T + instance.position
     shades = []

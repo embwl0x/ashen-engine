@@ -175,9 +175,12 @@ FLY = {**record({
     "clearance": {**number(.05,100),"description":"Room around the camera in metres. By default it grows with speed."},
     "bank": {**number(0,2),"description":"How far to lean into turns. 1 is usual, 0 keeps the horizon level."}
 }, "to"), "description":'Fly from eye to this end, watching target and dodging obstacles, including arriving parts and fragments. Try "fly":{"to":[6,3,2],"subject":"hero"}.'}
-CAMERA = {"fly": FLY, "eye": XYZ, "target": XYZ, "fov": number(3, 140),
+ON = {"type":"string","description":"Parent frame, e.g. car, hero.left_palm, flock.3 or flock for every copy. Position, rotation and scale are local."}
+CAMERA = {"on":ON, "fly": FLY, "eye": XYZ, "target": XYZ,
+          "fov": {**number(3,140),"units":"degrees","default":45,"description":"Vertical field of view. Lower it to zoom in."},
+          "near": {**number(.000001,249.999),"units":"m","description":"Near clipping plane in metres. Leave out to follow nearby things."},
           "roll": {**number(-3600,3600),"description":"Lean in degrees, to the right above zero. Animate it to bank into a turn. Default 0."},
-          "focus": {"anyOf":[number(.001,10000),{"type":"string"},{"type":"boolean","enum":[False]}],"description":"What the lens keeps sharp. auto follows whoever speaks, else whoever acts, else whoever the camera looks at. A name such as hero or hero.left_hand also tells inspect who matters and stays in focus after frame. Or metres, which can be animated for a focus pull. false keeps everything sharp."},
+          "focus": {"units":"m or subject","examples":[3],"anyOf":[number(.001,10000),{"type":"string"},{"type":"boolean","enum":[False]}],"description":"What the lens keeps sharp. auto follows whoever speaks, else whoever acts, else whoever the camera looks at. A name such as hero or hero.left_hand also tells inspect who matters and stays in focus after frame. Or metres, which can be animated for a focus pull. false keeps everything sharp."},
           "breathing": {**number(-.15,.15),"description":"Fractional focal length change at one metre, default zero."}}
 CLOUDS = {name:dict(base=base,height=h,scale=scale,density=d,cover=c,stretch=stretch,detail=detail,wind=[6,1])
           for name,base,h,scale,d,c,stretch,detail in (("cumulus",1400,670,850,10,.49,1,.8),
@@ -197,18 +200,18 @@ PANEL = record(dict(toward={**XYZ,"description":"Direction from the scene to the
                     size={**array(number(.1,360),2,2),"description":"Width and height in degrees, up to 360 by 180."},
                     turn={**ANGLE,"description":"Degrees it is turned about its middle."},
                     color=HEX,power={**number(0,1000),"description":"How bright it is. 0 for a black flag. Default 1."}),"toward","size")
-LIGHT = {"exposure":{"anyOf":[number(-6,6),choice("keep it dark")],"description":"Stops from -6 to 6 to lock exposure, or keep it dark to adapt one stop lower."},
+LIGHT = {"exposure":{"anyOf":[number(-6,6),choice("keep it dark")],"units":"stops","examples":[0],"description":"Lock exposure with a number, or keep it dark to adapt one stop lower."},
          "like":{"type":"string","description":"Start with "+", ".join(SKIES)+". Try describe sky storm for the row."},
-         "bodies":{"type":"array","items":BODY,"description":"Replace the sun. Give sun [azimuth,elevation], radius and tilt in degrees, linear color, power, glow and outer ring in radii. Each casts a shadow in Film on a ray tracing Mac. [] for dark."},
+         "bodies":{"type":"array","items":BODY,"examples":[[]],"description":"Replace the sun. Give sun [azimuth,elevation], radius and tilt in degrees, linear color, power, glow and outer ring in radii. Each casts a shadow in Film on a ray tracing Mac. [] for dark."},
          "layers":{"type":"array","items":LAYER,"description":"Air thickest at level, thinning over height metres. Give linear color and density per metre."},
          "ground":{**array(POSITIVE),"description":"Linear light rising from the ground."},
          "panels":{"type":"array","items":PANEL,"maxItems":16,"description":"Soft boxes and black flags seen only in what shines: metal, eyes, skin, leather. They light nothing, so keep the lamps. A later one covers those before it. Linux only."},
          "aurora":{**array(POSITIVE),"description":"Linear color and brightness of drifting curtains."},
-         "water":{**POSITIVE,"description":"Water up to this Z in metres. 0 for air."},
-         "time": {**number(0,24),"description":"Solar hour. Sunrise 6, noon 12, sunset 18. Sets sun, sky and air. Metal Film follows surfaces across neighbouring frames."},
+         "water":{**POSITIVE,"default":0,"units":"m","examples":[3],"description":"Water up to this Z in metres. 0 for air."},
+         "time": {**number(0,24),"units":"hours","examples":[17.5],"description":"Solar hour. Sunrise 6, noon 12, sunset 18. Sets sun, sky and air. Metal Film follows surfaces across neighbouring frames."},
          "sun": {**array({},2,2),"prefixItems":[number(-3600,3600),number(-90,90)],"description":"Azimuth from +X toward +Y and height (-90 to 90) in degrees. Overrides time."},
          "real": {"type":"boolean","description":"Use daylight with direction. Already on with time or sun."},
-         "haze": {**UNIT,"description":"Daylight visibility. About 200 km at 0, 70 km at .26 (default), 23 km at .5, 5 km at 1."},
+         "haze": {**UNIT,"default":.26,"description":"Daylight visibility. About 200 km at 0, 70 km at .26, 23 km at .5, 5 km at 1."},
          "direction": array(number(-1, 1)), "power": number(0, 32),
          "area_position":{**XYZ,"description":"Centre of the area light in world metres. Set area_radius above zero."},
          "area_radius":{**number(0,100),"description":"Disk radius in metres. Zero uses the sun. Choose reflections or gi for moving shadows."},
@@ -216,8 +219,8 @@ LIGHT = {"exposure":{"anyOf":[number(-6,6),choice("keep it dark")],"description"
          "color": COLOR, "ambient": number(0, 4), "fog": number(0, 2),
          "horizon": COLOR, "zenith": COLOR, "reflection_z": number(-500, 500),
          "clouds": {"anyOf":[UNIT,{"type":"string"},CLOUD],"description":"Cover 0 to 1, cloud name or row. Try describe cloud cumulus. Base, height and scale in metres, wind in m/s, density through the whole bank."}, "stars": UNIT,
-         "air": {**number(0,50),"description":"Dust in the air that shows beams from lamps and shafts of sun. 0 is clear, 1 a hazy room."},
-         "softness": {**number(0,20),"description":"Width of the sun in degrees. Wider gives softer shadows, 0.27 is the real one."}}
+         "air": {**number(0,50),"units":"relative","description":"Dust in the air that shows beams from lamps and shafts of sun. 0 is clear, 1 a hazy room."},
+         "softness": {**number(0,20),"units":"degrees","examples":[1],"description":"Sun radius. Increase to soften shadows. Default .27 by day, .4 for the moon."}}
 TRANSFORM = {"position": XYZ, "rotation": array(number(-36000, 36000)),
              "scale": array(number(.001, 500))}
 from .matter import ROWS, WISH
@@ -240,12 +243,21 @@ MATERIAL = {"color": HEX,
             "stuff":{"anyOf":[NAMED,record(dict(STUFF,like=NAMED))],"description":'What a blow finds. Without it that follows from made, or from metallic, transmission and roughness. Try "oak" or {"like":"steel","skin":0.1}.'},
             "drinks":{**UNIT,"description":"How much rain soaks in. A solid sheds its rain unless this is given: 0 lets water stand on a flat top, as on a roof with no drain."},
             "transmission":{**UNIT,"description":"Glass clarity. Use reflections or gi for refraction through closed geometry."},
-            "thickness":{**number(0,.255),"description":"Glass absorption depth in metres, rounded to millimetres. Zero uses traced distance."},
+            "thickness":{**number(0,.255),"description":"Glass absorption depth in metres. Steps of 1/128 mm below 1 mm, then whole millimetres. Zero uses traced distance."},
             "brush":{**UNIT,"description":"Strength of directional grooves and elongated highlights on a surface."},
             "roughness": UNIT, "metallic": UNIT, "grain": UNIT, "reflection": UNIT,
-            "emission": {**number(0,16),"description":"With daylight in Metal Film a glowing solid lights nearby surfaces in its color. Try 4."}}
-LAMP = {"position": XYZ, "to": {**XYZ,"description":"Other end of a tube light. Leave out for a round bulb."},
-        "color": MATERIAL["color"], "power": number(0,1000),
+            "emission": {**number(0,16),"examples":[4],"description":"Glow. With daylight in Metal Film a glowing solid lights nearby surfaces in its color. Try 4."}}
+LAMP_GUIDE = {
+    "grey_card":"Grey card facing an unblocked white point lamp, power/max(.01,d*d) at d metres. Power 1 gives 4 at 0.5 m, 1 at 1 m, 0.25 at 2 m before material and exposure. Double power for +1 stop. Radius, tubes and spot edges change this.",
+    "try_at_1m": {
+        "dark room": dict(power=1,light=dict(bodies=[],ambient=0,exposure=0)),
+        "daylight": dict(power=8,light=dict(time=12,exposure=0)),
+        "mist": dict(power=2,air=.5,light=dict(time=18,air=1,exposure=0)),
+        "under water": dict(power=4,light=dict(time=12,water=3,exposure=0)),
+    },
+}
+LAMP = {"on":ON, "position": XYZ, "to": {**XYZ,"description":"Other end of a tube light. Leave out for a round bulb."},
+        "color": MATERIAL["color"], "power": {**number(0,1000),"units":"relative","description":"Lamp brightness at one metre. See describe lamp for grey card and room settings."},
         "radius": {**number(.001,10),"description":"Bulb or tube radius in metres. Try .05 for a sharp shadow or .2 for a soft one. In Metal Film use samples=4 for fine edges."},
         "aim": {**XYZ,"description":"A point to shine at, which makes the lamp a spotlight. Leave out to shine all round."},
         "spread": {**number(1,175),"description":"How wide a spotlight opens, in degrees. Default 60."},
@@ -285,7 +297,7 @@ PERSON = record({
     "motion": choice("idle", "walk", "run"), "tempo": number(.1,3),
     "route":{**array(MOVE,1,32),"description":"Ordered moves in metres, degrees and seconds. Ends at rest."},
     "incline":{**number(-18,18),"description":"Uniform slope in degrees for continuous travel. Positive is uphill."},
-    "in_place": {"type":"boolean"}, "phase": UNIT, "height": number(1.35,2.25),
+    "in_place": {"type":"boolean"}, "phase": UNIT, "height": dict(number(1.35,2.25),units="m"),
     "build": number(.72,1.48), "shoulders": number(.75,1.32), "hips": number(.75,1.32),
     "muscle": UNIT, "waist": number(.8,1.25), "leg_length": number(.94,1.06),
     "stride": number(.65,1.15),
@@ -375,8 +387,9 @@ DEED = record(dict(GOAL["properties"],**CONTACT,impaired=UNIT,gravity={"type":"n
                    release={"type":"number","exclusiveMinimum":0},velocity=XYZ,flight={"type":"number","exclusiveMinimum":0},land=XYZ,rungs={"type":"boolean"},transport={"type":"boolean"},handles=array(WORD,2,2),meet=XYZ,thing=WORD,site=WORD,hand=choice("left","right","both"),sitting={"type":"boolean"},
                    approach={"type":"number"},by={"type":"number"},seconds={"type":"number","exclusiveMinimum":0},
                    speed={"type":"number","exclusiveMinimum":0},beats=series(record(GOAL["properties"]|CONTACT,"at"),1)))
+DEEDS = either("Try walk 3 m, turn left, wait 2 s or drink from the cup",WORD,DEED)
 PERSON["properties"].update(pose={"type":"object","additionalProperties":XYZ,"description":"Local XYZ turns in degrees by bone, as in head or upperarm_l."},
-                            verbs={"type":"object","additionalProperties":DEED},do=series(either("Try drink from the cup or describe verb",WORD,DEED),1),
+                            verbs={"type":"object","additionalProperties":DEED},do=dict(either("One deed or a list in order",WORD,series(DEEDS,1)),examples=[["wave"]]),
                             physique=either("Try athlete or a row from describe body",WORD,PHYSIQUE))
 LENGTH_M = {"type":"number","exclusiveMinimum":0}
 CHAIN = series(array({"type":"number"},4,5),2)
@@ -945,7 +958,8 @@ FOLK = dict(wish=either("Try boy of 7 or {like:woman,jaw:1}. See describe wish."
     color=DYE,trousers=DYE,accent=DYE,gloves=HEX,wind=array(CM,2,2),ranks={"type":"boolean"},do=ACT,
     pose={"anyOf":[POSE,several(record(dict(at=number(0,3600),pose=POSE,hold=CM,heading=CM),"at","pose"))],"description":"Joint turns or repeating keys with at and pose."},
     carry=series(GARMENT),wear={"anyOf":[*GARMENT["anyOf"],series(GARMENT)],"description":"One pattern or a list, inside first."})
-PERSON["properties"].update(wear=FOLK["wear"],hair={**FOLK["hair"],"default":PERSON_DEFAULTS["hair"]})
+PERSON["properties"].update(wear=FOLK["wear"],hair={**FOLK["hair"],"default":PERSON_DEFAULTS["hair"]},
+                            coat=dict(either("Length from 0 to 1 or a full coat in #rrggbb",UNIT,HEX),default=0))
 ACTOR["anyOf"][2]["properties"]["hair"] = PERSON["properties"]["hair"]
 DEED["properties"].update(feel=FEEL,speech=PERSON["properties"]["speech"])
 DEED["properties"]["beats"]["items"]["properties"]["feel"] = FEEL
@@ -1120,7 +1134,7 @@ LAND = either("Try alps, brook, falls or a row. Describe land brook for a stream
     rock=HEX,grass=HEX,wood=HEX,sand=HEX,forest=either("A plant or false",WORD,GROW,{"type":"boolean","enum":[False]}),
     forms=joining(FORM),trail=TRAIL,route=series(array({"type":"number"},3,3),1),
     underfoot=joining(either("A plant or a piece with plant, density, size, slope and shore.",PLANT["kind"],PIECE)),center=PAIR,picture=series(series(UNIT,2),2))))
-OBJECT = {"land":LAND,**TRANSFORM, **PLANT, "ground":GROUND, "cover":COVER, "material": {"type": "string", "pattern": ID},
+OBJECT = {"on":ON, "pivot":XYZ, "land":LAND,**TRANSFORM, **PLANT, "ground":GROUND, "cover":COVER, "material": {"type": "string", "pattern": ID},
           "copies": {"anyOf":[COPIES, array(COPIES,1,3)], "description":"Say a thing once and how it repeats: {\"count\": 7, \"step\": [0, 3.4, 0]} is a row, {\"count\": 12, \"around\": [0, 0, 0]} a ring, {\"count\": 40, \"along\": [[6, 0, 0], [6, 9, 0]]} a path. The first copy, 0, stands as written. A list repeats again what the one before made: a row of rows is a grid. Hundreds cost little."},
           "except": Single({**mapping({"anyOf":[{"type":"object"},{"type":"boolean","enum":[False]}],"description":"Fields for this copy, or false to leave it out"},128,r"^\d+(\.\d+)*$"), "description":"Override position, heading, do, cast or toward for one crowd member. For copies give object fields, by number from 0: {\"3\": {\"material\": \"red\"}, \"5\": false}. false leaves a copy out. In a list of copies the number is 2.0, the last way last. Write a copy as if it were the first one. Tracks move one copy as objects.NAME.3.position."}),
           "objects": {**mapping({},128,minimum=1), "description":"A group: named objects that belong together, instead of shape and material. The position, rotation, scale and copies of the group hold for all of them. A part is called GROUP.PART, and GROUP.3.PART in one copy."},
@@ -1202,9 +1216,9 @@ SCENE = record({
                "description":"Keys [second, value] by dotted name, such as camera.eye or objects.orb.position. A point can also go by a way: [8, {\"around\": [0, 0, 1]}] orbits until second 8, [8, {\"follow\": \"hero\"}] goes with hero, [6, {\"along\": [[4, 0, 1], [4, 9, 2]]}] flies a path. It begins at the key before, or at second 0 from the field itself. See describe way. A patch changes single keys by their second: {\"tracks\": {\"camera.eye\": {\"2\": [1, -8, 3], \"4\": null}}}."}
 }, "version", "duration", "camera", "materials", "objects")
 
-ANIMATED = {"world":WORLD,"camera": {k:v for k,v in CAMERA.items() if k != "fly"}, "light": {k:v for k,v in LIGHT.items() if k not in ("real","like","bodies","layers","panels")}, "objects": TRANSFORM,
+ANIMATED = {"world":WORLD,"camera": {k:v for k,v in CAMERA.items() if k not in ("fly","on")}, "light": {k:v for k,v in LIGHT.items() if k not in ("real","like","bodies","layers","panels")}, "objects": TRANSFORM,
             "materials": {k: v for k, v in MATERIAL.items() if k not in ("color", "made", "top", "stuff")},
-            "lamps": {k: v for k, v in LAMP.items() if k not in ("color","show")}}
+            "lamps": {k: v for k, v in LAMP.items() if k not in ("color","show","on")}}
 ANIMATED["light"].update(clouds=UNIT,exposure=number(-6,6))
 # What moves only on an object of one kind, by its words after the object's name. NAME is one of the object's own.
 OWN = {"person":{"person."+k:v for k,v in PERFORMANCE.items()},"model":{"shapes.NAME":number(-2,2)},**dict.fromkeys(("sculpture","figure"),{"face."+k:PERFORMANCE[k] for k in EXPRESSION["properties"] if k!="speech"}),
@@ -1318,6 +1332,8 @@ def check(data, where=None, apart=()):
     written = data
     data = ways.lay(data, apart)
     data["objects"] = dict(data["objects"])
+    from .joins import check_links
+    check_links(data)
     laid, paths, said = (data.get(k,{}) for k in ("layout","paths","said"))
     previous = -1
     for i,cut in enumerate(data.get("cuts",[])):

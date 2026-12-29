@@ -312,9 +312,37 @@ def cut(j,inside):
     b,_,t,_ = kit()
     if j:
         t = detail("near" if j<2 else "faces").astype("i4")
+        if j==1:  # The reduced mesh still needs the true poles for the iris axes.
+            for pole in (21451,23021):
+                eye = t[(t>=pole)&(t<pole+770)]
+                t[t==eye[np.argmin(np.linalg.norm(b[eye]-b[pole],axis=1))]] = pole
         if not inside: t = t[((t<14062)|(t>=21451)).all(1)]
         take,t = np.unique(t,return_inverse=True)
-        return take,t.reshape(-1,3)
+        t = t.reshape(-1,3)
+        # The reduced kit keeps the lips and lids apart from their linings. Sew each pair on the neutral head.
+        from .body import seam
+        p = b[take]
+        edges = np.concatenate([t[:,[i,i-2]] for i in range(3)])
+        _,first,count = np.unique(np.sort(edges,axis=1)@[len(p),1],return_index=True,return_counts=True)
+        path = dict(edges[first[count==1]])
+        outer,inner = [],[]
+        while path:
+            ring = [next(iter(path))]
+            while (v:=path.pop(ring[-1]))!=ring[0]: ring.append(v)
+            if take[ring[0]]>=14062 or p[ring[0],2]<human.EYES-12: continue
+            (outer if take[ring[0]]<11248 else inner).append(np.array(ring))
+        for a in outer:
+            lining = min(inner,key=lambda r:np.linalg.norm(p[a].mean(0)-p[r].mean(0)))
+            t = np.vstack((t,seam(p,a,lining)))
+        if j==3:
+            # Collapse edges, never whole cells across a fold. The neck is cut to each wearer later.
+            from .lighter import thin, thinned
+            # Give the eyes their own share or both disappear before the jaw loses detail.
+            eyes = take[t[:,0]]>=21451
+            eye,f = np.unique(t[eyes],return_inverse=True)
+            t,_ = thinned((p-[0,0,human.EYES])/10,t[~eyes],800,np.ones(len(p)),.002,p[:,2]<human.EYES-9)
+            t = np.vstack((t,eye[thin(p[eye],f,48)]))
+        return take,t
     take = np.r_[0:(21451 if inside else 14062),21451:22221,23021:23791,24591:24999]
     slot = np.full(len(b),-1,"i4")
     slot[take] = np.arange(len(take))
@@ -349,7 +377,8 @@ def lashed():
 
 class Play:
     """How a face moves. It holds what that takes, so a finished person can go to another process or wait in a store."""
-    def __init__(self,w,p,take,hairs=None,roots=None,neutral=None,turns=False,near=False,normals=None):
+    def __init__(self,w,p,take,hairs=None,roots=None,neutral=None,turns=False,near=False,normals=None,lids=None):
+        self.lids = lids
         self.w,self.p,self.take,self.hairs,self.roots,self.neutral,self.turns,self.near = w,p,take,hairs,roots,neutral,turns,near
         self.eyes = {}
         if normals is not None:
@@ -369,10 +398,19 @@ class Play:
             diff = n/np.maximum(1e-10,np.sqrt(np.einsum("ij,ij->i",n,n)))[:,None]-self.neutral
             outer = self.take<11248
             dn[outer] = np.take(diff,self.take[outer],axis=0)
-        return np.vstack((change,(self.hairs@d).repeat(2,0),d[self.roots])),dn
+        hair = (self.hairs@d).repeat(2,0)
+        if self.lids is not None:
+            from . import lids
+            rest,n,lashes = self.lids
+            posed = self.p+d
+            skin = lids.shape(posed)
+            shift,turn = lashes.move(posed,skin)
+            dn = np.vstack((dn,lids.normals(skin)-n,np.zeros_like(hair),turn))
+            return np.vstack((change,(skin-rest).reshape(-1,3),hair,shift,d[self.roots])),dn
+        return np.vstack((change,hair,d[self.roots])),dn
 
 
-def face(w,m,j,add,portrait=False):
+def face(w,m,j,add,portrait=False,fine=True):
     from .schema import Problem
     for k in ("speech","feel"):
         keys = w.get(k)
@@ -393,9 +431,9 @@ def face(w,m,j,add,portrait=False):
     ridge = (vault[:,2]>.3)&(vault[:,2]<2.6)&(abs(vault[:,0])<5)
     m.update(_vault=p[:11248],_bare=p[:11248].copy(),spacing=(p[21451,0]-p[23021,0])/6.7,_brow=vault[ridge,1].min())     # glasses sit in front of these eyes
     hair,skin = w["hair"],w["skin"]
-    j = min(j,2)
     far = j>1
     take,t = cut(j,not far and (acting or portrait))
+    j = min(j,2)
     # From afar every point left wears the mean of what went to it, so the whole head is coloured first.
     if far: own,(take,mean) = take,share()
     home = b[take]-[0,0,human.EYES]
@@ -500,9 +538,18 @@ def face(w,m,j,add,portrait=False):
     # A smooth corneal normal at the pole keeps the pupil round through refraction.
     n[eye] = growth.norm(rest[eye]-p[pole]-[0,1.21,0])
     if j: n[outer] = neutral[take[outer]]
+    patch = extra = None
+    if fine and not j:
+        from . import lids
+        take,t = lids.cut(acting or portrait)
+        patch = lids.shape(p)
+        rest = np.vstack((rest[:len(take)],patch.reshape(-1,3)))
+        n = np.vstack((n[:len(take)],lids.normals(patch)))
+        rgb,kind,uv = lids.finish(rgb,kind,uv,len(take))
     add(rest,t,rgb,(False,[136,147,151],[1,2,2]),kind,uv,n)
-    hairs,roots = growth.fringe(p,w,m,j,add),whiskers(neutral)
-    return Play(w,p,take,hairs,roots,neutral,acting or portrait,not j,n)
+    hairs,lashes = growth.fringe(p,w,m,j,add,patch)
+    if patch is not None: extra = patch,n[len(take):].astype("f4"),lashes
+    return Play(w,p,take,hairs,whiskers(neutral),neutral,acting or portrait,not j,n,extra)
 
 
 def parts(text):
@@ -551,7 +598,7 @@ def speak(s,time,opts,seed,skin,hair,eyes,blink,gaze):
         a[k!=-10,3:5] = (p[:,[0,2]]-.37*p[:,1:2])[k!=-10]*10
         if len(d):
             p,d = p+d[:len(p)],d[len(p):]
-            if len(dn): n,dn = n+dn,()
+            if len(dn): n,dn = n+dn[:len(n)],dn[len(n):]
         if not index:
             low = human.smooth_(146,143,p[:,2])*human.smooth_(-9,-5,p[:,1])
             p = p+(np.array([0,1,144])-p)*low[:,None]
@@ -629,7 +676,7 @@ def sculpt(doc,out,body):
     (p,n,s,t),fur,*extra = pieces
     d,dn = play(0,0)
     p = p+d[:len(p)]
-    if len(dn): n = n+dn
+    if len(dn): n = n+dn[:len(p)]
     def put(name,a):
         out[name] = (*(np.asarray(x,dt) for x,dt in zip(a,("f4","f4","f4","u4"))),np.empty((0,3),"f4"))
     eye = s[:,5]==-10
@@ -648,6 +695,7 @@ def sculpt(doc,out,body):
             put(name,(a,b,c,f))
         if q.get("grow") in ("brows","lashes"):
             a,b,c,f = fur
+            if len(dn)>len(p): b = b+dn[len(p):len(p)+len(b)]
             k = 410*12
             left = q["grow"]=="brows"
             take = slice(None,k) if left else slice(k,None)

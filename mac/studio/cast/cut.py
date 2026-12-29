@@ -93,7 +93,15 @@ def ground_of(points,sharp,cell=.4,far=24):
     return lambda q:map_coordinates(field,((q-low)/cell).T,order=1,mode="nearest")
 
 
-def tailor(w,b,j,head,names,combed=True):
+def threads(j,shared): return 7 if shared and j==3 else min(j+1,3)
+
+
+def socket(height,neck):
+    reach = (height-neck[2])/21
+    return np.array([0,neck[1]-1.5*reach,height-11*reach]),reach
+
+
+def tailor(w,b,j,head,names,combed=True,shared=False,fine=False):
     """Not `combed`, the hair comes as a function of how near it is seen."""
     from ..head import cut as traced, face
     from ..hair import comb
@@ -106,6 +114,8 @@ def tailor(w,b,j,head,names,combed=True):
     m["age"] = np.clip((w["age"]-34)/51,0,1)
     m["point"] += skin.get("ears",0)
     scale = b.who["height"]/169
+    weave = threads(j,shared)
+    weaves = (*LOOSE,weave) if weave>LOOSE[-1] else LOOSE
     count,pitch = (108,48,18,8)[j],.74/scale
     joints = list(b.joints)
     at = {k:v*100 for k,v in b.joints.items()}
@@ -202,7 +212,8 @@ def tailor(w,b,j,head,names,combed=True):
     sleeve = max([0]+[q.get("sleeve",56) for q in tops if q.get("top",140)>=135])
     depth = max([3]+[q.get("neck",3) for q in tops])
     show = fingers|((z>top-(depth+2)*scale)&(abs(points[:,0])<.57*np.ptp(points[b.ring,0])))
-    if not sleeve: show |= core&(z>shoulder-5*scale)
+    # The open side of a sleeveless bodice runs well below the shoulder. Keep the ribs down to the belly.
+    if not sleeve: show |= arms|(core&(z>waist-8*scale))
     # An open jacket covers no chest, and a closed top slides up over the belly when the arms go up.
     covered = any(q.get("top",140)>=135 and q.get("opening",0)<2.5 for q in tops)
     belly = core&(z>waist-8*scale)&(z<(max(waist+16*scale,top+(8-min(q["length"] for q in tops))*scale) if covered else np.inf))
@@ -216,8 +227,9 @@ def tailor(w,b,j,head,names,combed=True):
         side = points[:,0]*d>0
         inside = reach*sleeve/56-along
         # A raised arm slides out of its sleeve as far as the elbow holds it.
-        show |= side&arms&(inside<(.45*sleeve or 12)*scale)
-        if sleeve: under += side*arms*np.clip(.2*inside+.15*scale,0,.6*scale)*around(sleeve,24,-22)
+        if sleeve:
+            show |= side&arms&(inside<.45*sleeve*scale)
+            under += side*arms*np.clip(.2*inside+.15*scale,0,.6*scale)*around(sleeve,24,-22)
         ankle = at["foot"+suffix][2]
         hem = min([waist]+[waist-(waist-ankle)*q["legs"]/85 for q in pants]+[top+(q.get("top",140)-140-q["length"])*scale for q in tops])
         if suffix in ends:
@@ -232,7 +244,12 @@ def tailor(w,b,j,head,names,combed=True):
         if shoes.get("opening"): show &= ~(side&(points[:,1]<at["foot"+suffix][1]-(shoes["opening"]*.6+1.5)*scale)&(z<ankle))
         if shoes["shoe"] and not shoes.get("opening"): show &= ~(side&(z<ankle-2.5*scale))
     # Trim the underlayer before baking, leaving a turn-under inside each cuff.
-    t = b.triangles[show[b.triangles].any(1)]
+    t = b.triangles
+    if shared and j>=2:
+        # Cut the skin that will actually be drawn, including one row inside each opening.
+        t = b.coarser[j-2][t]
+        t = t[(t!=np.roll(t,1,1)).all(1)]
+    t = t[show[t].any(1)]
     ids,t = np.unique(t,return_inverse=True)
     rgb = np.tile(pigment(skin["color"]),(len(ids),1))
     k = np.full(len(ids),-9.)
@@ -266,7 +283,7 @@ def tailor(w,b,j,head,names,combed=True):
         y,x = (np.arange(k) for k in p.shape[:2])
         if j:
             # The lens can lose threads without losing the normal at a retained stitch.
-            y,x = keep((1,2,3,3)[j])
+            y,x = keep(weave)
             tri[-1] = grid[y[:,None],x].ravel()[indices(len(y),len(x))].astype("u4")
         edges = [np.zeros((0,2))]
         if j<2:
@@ -298,7 +315,7 @@ def tailor(w,b,j,head,names,combed=True):
                 (many,wa),(few,wb) = sorted((partner.pop(label),(edge,way)),key=lambda e:-len(e[0]))
                 seams = [*seams,(many,wa,few[np.rint(np.linspace(0,len(few)-1,len(many))).astype(int)],wb)]
         if closed: seams = [(grid[:,0],LEFT,grid[:,-1],RIGHT),*seams]
-        panels.append((start,end,dict(q,_edge=(end,np.concatenate(edges)),_weft=weft*.01,_warp=warp*.01,_seams=seams,_faced=np.stack(np.broadcast_arrays(layers**3-1,q.get("_pile",0)),2),_threads={every:keep(every) for every in LOOSE}),np.broadcast_to(pin,(h,l)).copy(),closed,size))
+        panels.append((start,end,dict(q,_edge=(end,np.concatenate(edges)),_weft=weft*.01,_warp=warp*.01,_seams=seams,_faced=np.stack(np.broadcast_arrays(layers**3-1,q.get("_pile",0)),2),_threads={every:keep(every) for every in weaves}),np.broadcast_to(pin,(h,l)).copy(),closed,size))
         return grid
 
     def measured(path,mask,level=False,part=None,near=7):
@@ -423,8 +440,13 @@ def tailor(w,b,j,head,names,combed=True):
         joint = abs(at["upperarm_l"][0])
         tip = joint-3.2*scale
         # The holes for the arms end a little below the armpit, where the skin between arm and chest looks down.
-        pit = points[(abs(abs(points[:,0])-joint)<6*scale)&(z>shoulder-22*scale)&(z<shoulder)&(b.normals[:,2]<-.6),2]
-        low = np.median(pit)-(1.6+.5*q.get("ease",1.05)+1.5*bare)*scale
+        pit = z[(abs(abs(points[:,0])-joint)<6*scale)&(z>shoulder-22*scale)&(z<shoulder)&(b.normals[:,2]<-.6)]
+        # On a broad chest the two sides touch and no normal points down. Follow the root of the arm itself.
+        if bare or not len(pit):
+            border = b.triangles[core[b.triangles].any(1)&arms[b.triangles].any(1)]
+            low = z[border].min(initial=shoulder)
+        else: low = np.median(pit)
+        low -= (1.6+.5*q.get("ease",1.05)+1.5*bare)*scale
         # However short it is, a hand's breadth is left below the armpits.
         hem = min(top-q["length"]*scale,low-8*scale)
         torso = core|(leg&(z>hip-20*scale))
@@ -1045,8 +1067,7 @@ def tailor(w,b,j,head,names,combed=True):
         return line,out
 
     skull = anchors["head"][0]
-    reach = (b.who["height"]-neck[2])/21
-    home = np.array([0,neck[1]-1.5*reach,b.who["height"]-11*reach])
+    home,reach = socket(b.who["height"],neck)
     anchors["head"] = skull,home
     anchors["neck"] = anchors["neck"][0],np.array([0,neck[1],top])
     start = size
@@ -1085,7 +1106,7 @@ def tailor(w,b,j,head,names,combed=True):
                 throat.extend(start+rim)
                 c += (pigment(skin["color"])-c)*around(-h,10,3)[:,None]
         add(p,t,c,skull,k,uv,n)
-    play = face(w,m,head,portrait)
+    play = face(w,m,head if shared else min(head,2),portrait,fine=fine)
     hair = comb(w,m,head) if combed else partial(comb,w,m)
     # What cloth meets of the head and the neck is the same from near and far.
     take,t = traced(2,False)
