@@ -1343,7 +1343,7 @@ class Script:
             self.data["cuts"] = [{"at": float(at), "view": "camera"} for at in sorted(cuts) if 0 < at < self.data["duration"]]
         self.hooks = [k for k in ("SKY","MOVE","MATERIAL","SURFACE","POST") if module.get(k)]
         self.branches,self.cast_changes = set(),set()
-        if check or "person" in self.calls or "cuts" not in self.data:
+        if check or {"person", "bring"} & self.calls or "cuts" not in self.data:
             from .events import Timeline
             # Test both sides of time branches without searching every quarter second through arbitrary Python.
             end, marks = self.data["duration"], set()
