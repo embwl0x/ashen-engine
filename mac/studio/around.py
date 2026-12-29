@@ -2369,7 +2369,7 @@ class Around(Skeleton):
         if "bind" in made: made = self.resized(made, p)
         self.bind = made["bind"].astype(BIND, copy=False) if "bind" in made else self.tied(p, piece, made["field"], o["f"]); cloth = made.get("cloth")
         if "bind" not in made and (hung := drape.of(self, p, o["n"], o["f"], piece, self.bind, o["colour"])): cloth, self.bind = hung
-        self.drape = drape.Drape(cloth, self) if cloth else None; self.some = outer(p, self.bind, self.start[-1]+(self.drape.many if cloth else 0)); self.loose = bool(self.bind["loose"].max(initial=0) > 0)
+        cloth = drape.soft(cloth) if cloth else None; self.drape = drape.Drape(cloth, self) if cloth else None; self.some = outer(p, self.bind, self.start[-1]+(self.drape.many if cloth else 0)); self.loose = bool(self.bind["loose"].max(initial=0) > 0)
         if cloth and "form" in cloth: self.rest.worn.cut = self.start[-1]      # first knot of a gown
         flesh = self.bind
         if cloth and "form" in cloth:                                  # the top of a gown goes on into its skirt, so behind her both hang from the hips

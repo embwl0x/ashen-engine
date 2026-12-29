@@ -25,7 +25,8 @@ ROUND, DOWN = 84, 30                              # knots round a gown and from 
 WINDOW = 2*RATE                                   # nearby frames, and how often to keep the solver
 HEAVY, LIGHT = 2.5, .3                           # kilograms a square metre, a coat that is lined and the cloth of a gown
 SOFT, FIRM, CALM = .05, 1e-4, 5.                 # how gently it is drawn to the way it hung in the pictures, how firmly right where it is held, and how soon a swing dies down
-FREE, LOOSE = .22, 1.6                            # the same for a gown, which swings as far as it likes
+FREE, LOOSE = .4, .6                            # the same for a gown, which swings as far as it likes
+WARP, BIAS, BEND = 4e-7, 5e-5, 2e-4               # how far a gown gives along its threads, askew and in a fold. Threads hardly stretch. A fold is no pleat: it opens, wanders and comes back elsewhere
 DARK, SKY = 2.2, .35                              # how much darker it is down in a fold, and lighter where it looks up
 OVER = .14                                        # how far below its edge, as a share of her height, the hips still hold a gown out
 TUCKED = .12                                      # how far down a gown the skin under it goes with it
@@ -110,7 +111,7 @@ def net(s, tone, axis, height, legs):
         """The four knots each point lies between, how much of each, and how far below the edge that is held it is."""
         u = turn(q); below = down(q, u)/(H-1); v = np.clip(below, 0, 1)*(DOWN-1); u = u/W*ROUND-.5; c0, d0 = np.floor(u).astype(int), np.minimum(v.astype(int), DOWN-2); u, v = u-c0, v-d0
         return np.stack([knot(c0+m, d0+n) for m, n in ((0, 0), (1, 0), (0, 1), (1, 1))], 1), np.stack(((1-u)*(1-v), u*(1-v), (1-u)*v, u*v), 1), below
-    return x, np.r_[straight, skew, past], np.r_[np.full(len(straight), 4e-7), np.full(len(skew), 2e-6), np.full(len(past), 1e-6)], face, d == 0, place, dict(form=form, heavy=np.float32(LIGHT), calm=np.float32(LOOSE))
+    return x, np.r_[straight, skew, past], np.r_[np.full(len(straight), WARP), np.full(len(skew), BIAS), np.full(len(past), BEND)], face, d == 0, place, dict(form=form, heavy=np.float32(LIGHT), calm=np.float32(LOOSE))
 
 
 def made(p, n, f, mine, weights, legs, start, height, most=KNOTS, tone=None):
@@ -219,6 +220,12 @@ def settled(d):
     return dict(pull=pull, hang=c.p[:len(x)].copy()) if "form" in d else dict(pull=pull)
 
 
+def soft(d):
+    """A gown kept from when its folds were stiff, in the cloth of today."""
+    if "form" not in d or d["give"].max() > 1e-4: return d
+    g = d["give"]; g = np.select([g < 7e-7, g < 1.5e-6], [WARP, BEND], BIAS).astype("f4"); d = dict(d, give=g, soft=(FIRM*(FREE/FIRM)**(np.log(d["soft"]/FIRM)/np.log(d["soft"].max()/FIRM))).astype("f4")); return dict(d, **once(settled, d))
+
+
 class Run:
     """Keep nearby frames in memory. Further back, a fixed size record every two seconds, however long the film."""
     def __init__(self):
@@ -255,7 +262,7 @@ class Drape:
             for j, (b, *_) in enumerate(skeleton.hips): part = hip[:, b:b+3]*much[:, j:j+1]; hip[:, b:b+3] -= part; hip[:, h] += part.sum(1)
             u = skeleton.untwisted(d["knots"]); legs = [b for b, *_ in skeleton.hips]; far = hip[:, legs]*u; hip[:, legs] -= far; hip = np.c_[hip, far]
         self.worn = dict(d, **(dict(calm=LOOSE) if "form" in d else {}), hip=hip.astype("f4"), shut=shut(d), tall=skeleton.height, **(dict(middle=middle) if "form" in d else {}))      # a stride tugs at the edge that is held half as much as at the leg below it. A gown goes on from the skin above it without a step
-        x = d["knots"].astype(float); n = len(x); self.beside = 1.; link = d["links"][d["give"] < 1e-5]; self.runs = {}; a, b = np.r_[link[:, 0], link[:, 1]], np.r_[link[:, 1], link[:, 0]]; self.pair = a, b; v = x[b]-x[a]; self.wide = v; self.many = n
+        x = d["knots"].astype(float); n = len(x); self.beside = 1.; link = d["links"]; self.runs = {}; a, b = np.r_[link[:, 0], link[:, 1]], np.r_[link[:, 1], link[:, 0]]; self.pair = a, b; v = x[b]-x[a]; self.wide = v; self.many = n
         self.normal = self.normals(x); G = np.zeros((n, 3, 3)); np.add.at(G, a, v[:, :, None]*v[:, None]); size = np.trace(G, axis1=1, axis2=2)/2; self.size = size; self.beside = np.maximum(np.bincount(a, minlength=n), 1)
         long = np.linalg.norm(v, axis=1); self.gap = float(np.median(long[long > 0])) if long.any() else 1.
         self.was = self.bent(np.asarray(d.get("hang", d["knots"]), float)); G += (size[:, None]*self.normal)[:, :, None]*self.normal[:, None]; self.inverse = np.linalg.inv(G+1e-9*np.eye(3))
@@ -337,7 +344,7 @@ def below(d, tall):
 
 def spanned(d, hip, tall):
     """Under its edge a gown spans from one leg to the other, so what it goes along with changes slowly there and not from one knot to the next."""
-    a, b = d["links"][d["give"] < 1e-5].T; n = len(hip); a, b = np.r_[a, b], np.r_[b, a]; web = csr_matrix((np.ones(len(a)), (a, b)), (n, n)); web = csr_matrix(web.multiply(1/np.maximum(np.asarray(web.sum(1)), 1))); wide = hip
+    a, b = d["links"].T; n = len(hip); a, b = np.r_[a, b], np.r_[b, a]; web = csr_matrix((np.ones(len(a)), (a, b)), (n, n)); web = csr_matrix(web.multiply(1/np.maximum(np.asarray(web.sum(1)), 1))); wide = hip
     for _ in range(60): wide = .5*wide+.5*(web @ wide)
     u = smooth(0, .05, below(d, tall))[:, None]; return hip*(1-u)+wide*u
 
