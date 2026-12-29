@@ -893,24 +893,10 @@ class Shot:
         return self.frames(p,time)
 
     def dependants(self):
-        """Who must act before a prop or joint can be read, in the order they stand."""
-        from .act import deeds, moves_prop
+        from .act import predecessors
         items = self.data["objects"]
-        order = {k:i for i,k in enumerate(self.deeds)}
         for who in self.deeds:
-            person = items[who]["person"]
-            needs = self.targets[who] = set()
-            moves = set()
-            for row in deeds(person,items):
-                if name:=row.get("thing"):
-                    needs.add(name)
-                    if moves_prop(row): moves.add(name)
-                for q in (row,*row.get("beats",())):
-                    needs.update(v.rpartition(".")[0] for v in q.get("contacts",{}).values() if isinstance(v,str))
-            actors = {who}
-            for name in needs: actors.update(self.hands.get(name,()))
-            self.hands[who] = sorted(actors,key=order.get)
-            for name in moves: self.hands[name] = self.hands[who]
+            self.targets[who] = predecessors(items[who]["person"],items,self.hands,who)
 
     def frames(self,p,time):
         # Most questions need only placements. Make a body only for a moving root or a joint.
@@ -920,12 +906,26 @@ class Shot:
         return joins.Frames({},joins.links(p),posed=p,make=make,time=time,moving=self.hands)
 
     def before(self, who, t):
-        """Props after earlier actors, just before this person reaches for one."""
-        p = pose(dict(self.data,tracks=self.near(who)),t,weather=True)
-        dynamics.apply_drops(self.drops,p,t)
-        return self.stand(quiet(),p,t,p.get("state",p["light"]).get("wind",(0,0)),camera={},before=who)
+        """Pose each outside thing on its own track, including any earlier hand on it."""
+        from types import SimpleNamespace
+        from .act import outside
+        items = self.data["objects"]
+        def raw(k):
+            at,M = placed(ways.standing(self.data,"objects",k,t))
+            if k in self.drops: at = np.asarray(self.drops[k].state(t)[0])
+            return SimpleNamespace(mesh=self.meshes[k],position=at,transform=M,sites=items[k].get("sites",{}))
+        def person(k):
+            item = ways.standing(self.data,"objects",k,t)
+            for field in ("look","nod","pose"):
+                if keys:=self.data.get("tracks",{}).get(f"objects.{k}.person.{field}"):
+                    item["person"] = item["person"]|{field:sample(keys,t,self.data.get("ease")=="smooth")}
+            return item["person"],item.get("seed",0),item.get("position",[0,0,0]),item.get("rotation",[0,0,0])[2]
+        props = outside(self,t,items,raw,person,self.targets,self.targets[who] if who else self.hands)
+        if not who: return props
+        settings,_,pos,heading = person(who)
+        return props,pos,heading,settings
 
-    def stand(self, scene, p, time, wind, only=None, camera=None, query=None, before=None):
+    def stand(self, scene, p, time, wind, only=None, camera=None, query=None):
         """Put everything into a scene as it is posed at a moment, or only one thing."""
         from .act import Shown
         looks = p["materials"]
@@ -949,7 +949,7 @@ class Shot:
             eye = frames.parent(key).eye(camera["eye"],transform(key)[0]) if frames else np.subtract(camera["eye"],pos)
             return eye,scene.pixels,camera.get("fov",45)
         lenses = self.sites.setdefault("lenses",{})
-        if self.buildings and not query and not before:
+        if self.buildings and not query:
             # As fine as the lens sees it, and open or shut as the hour says.
             from .urban import tower
             raised = {}
@@ -963,7 +963,7 @@ class Shot:
             if raised:
                 finish([],raised)
                 self.meshes.update(raised)
-        if self.cities and not only and not query and not before:
+        if self.cities and not only and not query:
             from .urban import city, terrain
             for key,(_,opts) in self.cities.items():
                 item = p["objects"][key]
@@ -985,19 +985,21 @@ class Shot:
             if "rig" not in opts and p.get("state",{}).get("temperature",20)<9:
                 return {"coat":.92,**opts}
             return opts
-        deeds = self.hands.get(only or before,()) if only or before else self.deeds
+        deeds = self.deeds if not only else [only] if only in self.targets else ()
+        if only in self.hands: props[only] = self.before(None,time)[only]
         if deeds:
             from .act import acted
             from .lens import hold
             from types import SimpleNamespace
-            for k,v in p["objects"].items():
-                if hasattr(self.meshes[k],"positions"):
-                    at,M = transform(k)
-                    props[k] = SimpleNamespace(mesh=self.meshes[k],position=at,transform=M,sites=v.get("sites",{}))
+            if only: props = self.before(only,time)[0]
+            else:
+                for k,v in p["objects"].items():
+                    if hasattr(self.meshes[k],"positions"):
+                        at,M = transform(k)
+                        props[k] = SimpleNamespace(mesh=self.meshes[k],position=at,transform=M,sites=v.get("sites",{}))
         for name in deeds:
             entry = p["objects"][name]
             pos = entry.get("position",[0,0,0])
-            if name==before: return props,pos,entry.get("rotation",[0,0,0])[2],dressed(entry)
             lens = name in fine
             if "rig" in entry["person"]:
                 lens = actor_lens(name,pos)
@@ -1250,7 +1252,7 @@ class Shot:
     def where(self, name, t):
         """Where something is at a moment, for whatever goes with it: a thing, or a part of somebody such as hero.head."""
         whole, detail = ways.under(name, ways.names(self.data))
-        moved = whole in self.hands and whole not in self.targets
+        moved = whole in self.hands
         if not detail and not moved:
             return ways.whereabouts(self, name, t)
         if (name,t) not in self.spots:
@@ -1259,12 +1261,11 @@ class Shot:
             many = ways.members(self.data, whole)
             self.asking.append(whole)
             try:
-                if moved: return self.sample(t,self.near(whole)).find(name).T.mean(0)
-                if many == [whole] and whole in self.meshes:              # posed with what it stands on and holds, and with nothing that may be following it
-                    one = self.alone(whole,t)
+                if moved:
+                    self.spots[name,t] = self.sample(t,self.near(whole)).find(name).T.mean(0)
                 else:
-                    one = None
-                self.spots[name,t] = point(self.joints(whole,one,detail,"$.tracks"),detail)
+                    one = self.alone(whole,t) if many == [whole] and whole in self.meshes else None
+                    self.spots[name,t] = point(self.joints(whole,one,detail,"$.tracks"),detail)
             finally:
                 self.asking.pop()
         return self.spots[name,t]
@@ -1272,14 +1273,10 @@ class Shot:
     def near(self,name):
         """Only tracks upstream of a target. Another track may itself be following it."""
         keys,more = set(),[name]
-        props = set()
         while more:
             key = more.pop()
             if key in keys: continue
             keys.add(key)
-            for actor in self.hands.get(key,()):
-                more.append(actor)
-                props.update(self.targets[actor])
             item = self.data["objects"].get(key,self.data.get("groups",{}).get(key,self.data.get("lamps",{}).get(key,{})))
             if "on" in item:
                 root,_ = ways.under(item["on"],ways.names(self.data)+list(self.data.get("lamps",{})))
@@ -1288,7 +1285,7 @@ class Shot:
             person = item.get("person",{})
             if "ground" in person: more.append(person["ground"])
             more.extend(g["prop"] for g in person.get("grasp",()))
-        near = ("world.","light.wind",*(f"{kind}.{k}." for kind in ("groups","objects","lamps") for k in keys|props))
+        near = ("world.","light.wind",*(f"{kind}.{k}." for kind in ("groups","objects","lamps") for k in keys))
         return {k:v for k,v in self.data.get("tracks",{}).items() if k.startswith(near)}
 
     def alone(self, name, t):

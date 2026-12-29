@@ -88,21 +88,13 @@ def footfalls(mover, do, heading, seconds):
 
 def deed_steps(shot,name,seconds):
     """Read the same landings as the prints, in the actor's starting frame for sound."""
-    from copy import copy
     from .act import act
-    from .scene import pose,placed
-    items = pose(shot.data,0)["objects"]
-    item = items[name]
-    if hasattr(shot,"deed_props"):
-        seat,recorded = shot.deed_props[name]
-        props = {k:copy(v) for k,v in recorded.items()}
-        source = shot.script,seat
-    else:
-        props,_,_,_ = shot.before(name,0)
-        source = shot,name
-    pos,turn = placed(item)
+    item = shot.data["objects"][name]
+    source = (shot.script,shot.deed_seats[name]) if hasattr(shot,"deed_seats") else (shot,name)
+    props,pos,heading,settings = source[0].before(source[1],min(seconds,shot.data["duration"]))
     contacts = []
-    act(seconds,item["person"],item.get("seed",0),None,pos,item.get("rotation",[0,0,0])[2],props,source=source,landings=contacts)
+    act(seconds,settings,item.get("seed",0),None,pos,heading,props,source=source,landings=contacts)
+    turn = rotate(z=heading)*np.asarray(item.get("scale",1))
     return [(t,side,gain,np.linalg.solve(turn,point-pos)) for t,side,gain,point in contacts if t<seconds]
 
 
