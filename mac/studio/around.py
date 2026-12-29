@@ -764,7 +764,8 @@ def halfway(va, vb, point):
     a, b = (Rotation.from_rotvec(v.v[:3]) for v in (va, vb)); turn = (Rotation.from_rotvec(.5*(b*a.inv()).as_rotvec())*a).as_rotvec(); new = View([*turn, *va.v[3:]], va.far, va.mid); return View([*new.v[:4], *(new.v[4:]+(va(point)-new(point))[0])], va.far, va.mid)
 
 
-NOTCH = .12
+NOTCH = .08                                       # centimetres two tips stand out beyond where the fingers part
+SLIT = .14                                        # and how far from that line each finger ends
 
 
 def parted(rgb, d, o, along, size, step=.06):
@@ -825,7 +826,7 @@ class Hand:
         own = name == np.bincount(name[near]).argmax(); past = own & (s > self.START); area = past.sum()/size**2
         if not 35 < area < 170 or (own & hand & ((s > 23) | (np.abs(c) > 10.3))).any(): return None
         d = (distance_transform_edt(own)-distance_transform_edt(~own))/size; d = gaussian_filter(d, max(1.2, .16*size)); n = max(1, int(.55*size)); side_ = abs(turned(side_now(view))); lines = parted(q.rgb, d, o, along, size) if side_ < 20 or side_ > 160 else []; self.lines = {**getattr(self, "lines", {}), id(q): lines}
-        if lines: at, w, _ = (np.concatenate(a) for a in zip(*lines)); far, j = cKDTree(at).query(np.stack((x[hand]+.5, y[hand]+.5), -1), distance_upper_bound=1.5*size); ok = np.isfinite(far); j = np.where(ok, j, 0); d[hand] = np.where(ok, np.minimum(d[hand], far/size-.08*w[j]+1.2*(1-w[j])), d[hand])
+        if lines: at, w, _ = (np.concatenate(a) for a in zip(*lines)); far, j = cKDTree(at).query(np.stack((x[hand]+.5, y[hand]+.5), -1), distance_upper_bound=1.5*size); ok = np.isfinite(far); j = np.where(ok, j, 0); d[hand] = np.where(ok, np.minimum(d[hand], far/size-SLIT*w[j]+1.2*(1-w[j])), d[hand])
         r = np.maximum(d, 0)
         for _ in range(2): r = maximum_filter(r, 2*n+1)
         r = gaussian_filter(np.clip(r, .55, np.where(own | (off < 9), 1.35+4.6*(1-smooth(wrist-3, wrist+4, arc)), 1.35)), .35*size)
@@ -858,7 +859,7 @@ class Hand:
     def rough(self, p):
         """The same from one outline alone."""
         s, c, u = self.flatly(p); at = [u[:, 1]-.5, u[:, 0]-.5]; d, r = (map_coordinates(m, at, order=1, mode="nearest") for m in (self.d, self.r)); lines = self.lines.get(id(self.q)); flat = lambda q: q-np.outer(q @ self.deep, self.deep)
-        if lines: q, w, _ = (np.concatenate(a) for a in zip(*lines)); far, j = cKDTree(q).query(u, distance_upper_bound=.5*self.size, workers=hands()); i = np.flatnonzero(np.isfinite(far)); w = w[j[i]]; d[i] = np.minimum(d[i], far[i]/self.size-.08*w+1.2*(1-w))      # finer than the dots of a picture
+        if lines: q, w, _ = (np.concatenate(a) for a in zip(*lines)); far, j = cKDTree(q).query(u, distance_upper_bound=.5*self.size, workers=hands()); i = np.flatnonzero(np.isfinite(far)); w = w[j[i]]; d[i] = np.minimum(d[i], far[i]/self.size-SLIT*w+1.2*(1-w))      # finer than the dots of a picture
         arc, *_ = self.run(flat(p), flat(self.path)); arcs = np.r_[0, np.cumsum(np.linalg.norm(np.diff(flat(self.path), axis=0), axis=1))]; mid = np.interp(arc, arcs, self.path @ self.deep); h = p @ self.deep-mid-self.palm*2.6*np.clip((arc-arcs[2]-7)/11, 0, 1.3)**1.6; return np.hypot(np.maximum(r-d, 0), h)-r
 
     def held(self, p):
@@ -897,11 +898,22 @@ class Hand:
 
     def shown(self, g, d, o, along, size, way): u = self.dots(g, o, along, size, way); return map_coordinates(d, [u[:, 1]-.5, u[:, 0]-.5], order=1, mode="nearest")
 
-    def paint(self, p, n, coat, soft=(-.35, .1)):
-        """Its colours: the palm from the picture that shows it, the back from the one behind."""
-        s, c, u = self.flatly(p); front = coat(self.k, self.inner(u, self.d, self.size)); toward = smooth(*soft, n @ self.view.eye)[:, None]
+    def paint(self, p, n, coat, soft=(-.35, .1), off=None):
+        """Its colours: the palm from the picture that shows it, the back from the one behind. `off` tells how much further down one draws a place than the other."""
+        s, c, u = self.flatly(p); toward = smooth(*soft, n @ self.view.eye)[:, None]; much = 0 if off is None else .5*np.interp(c, *off)*(1-smooth(1.5, self.START, s)); front = coat(self.k, self.inner(u if off is None else self.dots(np.stack((s+much, c), 1), self.o, self.along, self.size, 1), self.d, self.size))
         if self.back is None: return front
-        turn, flat, size = self.over; return front*toward+coat(self.back, self.inner(self.dots(self.laid(np.stack((s, c), 1), *turn), flat[2], flat[3], size, -1), flat[0], size))*(1-toward)
+        turn, flat, size = self.over; return front*toward+coat(self.back, self.inner(self.dots(self.laid(np.stack((s-much, c), 1), *turn), flat[2], flat[3], size, -1), flat[0], size))*(1-toward)
+
+    def cuff(self, coat):
+        """Where a sleeve ends on the wrist: how far down on either side of the arm, and how much further down there the picture that shows the palm draws it than the one behind."""
+        s, c = np.arange(-7, self.START, .1), np.arange(-5, 5.01, .2); g = np.stack(np.meshgrid(s, c, indexing="ij"), -1).reshape(-1, 2); inside = (self.shown(g, self.d, self.o, self.along, self.size, 1) > .1).reshape(len(s), len(c)); ends = []
+        def end(look):
+            tone = np.log(look.reshape(len(s), len(c), 3)+.02); cloth, skin = (np.median(tone[m][inside[m]], 0) for m in (s < -5, s > self.START-1)); way = skin-cloth; is_ = ((tone-cloth) @ way/(way @ way) > .5) | ~inside; k = len(s)-is_[::-1].argmin(0); return np.where(is_.all(0) | (k >= len(s)) | (inside.sum(0) < .8*len(s)), np.nan, s[np.minimum(k, len(s)-1)])
+        front = end(coat(self.k, self.inner(self.dots(g, self.o, self.along, self.size, 1), self.d, self.size)))
+        if self.back is None: return front[np.isfinite(front)], None
+        turn, flat, size = self.over; back = end(coat(self.back, self.inner(self.dots(self.laid(g, *turn), flat[2], flat[3], size, -1), flat[0], size))); ok = np.flatnonzero(np.isfinite(front) & np.isfinite(back))
+        if len(ok) < 6: return front[np.isfinite(front)], None
+        a, b = ok[:3], ok[-3:]; return np.r_[front[ok], back[ok]], (np.array([c[a].mean(), c[b].mean()]), np.clip([np.median((front-back)[a]), np.median((front-back)[b])], -3, 3))
 
     @staticmethod
     def inner(u, d, size, deep=.55):
@@ -2132,7 +2144,8 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
         if len(i) < 40: continue
         end = hand.paint(p[i], n[i], coat); above, skin = end[far[i] < -4], end[far[i] > hand.START-.5]
         if min(len(above), len(skin)) < 20 or np.linalg.norm(np.median(above, 0)-np.median(skin, 0)) < .5*np.linalg.norm(np.median(skin, 0)): continue      # no sleeve ends there
-        out = p[i]-hand.at-far[i, None]*hand.way; out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-6); w = smooth(-7, -2.5, far[i])[:, None]; colour[i] = colour[i]*(1-w)+hand.paint(p[i], out, coat, (-.12, -.02))*w; alone.append(i[w[:, 0] > .5])
+        out = p[i]-hand.at-far[i, None]*hand.way; out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-6); ends, off = hand.cuff(coat); tell("cuff", hand.name, np.percentile(ends, [0, 50, 100]).round(1) if len(ends) else None, off and off[1].round(1)); high = np.clip(np.percentile(ends, 5) if len(ends) else 0, -3, 2)
+        w = smooth(high-4, high-1.2, far[i])[:, None]; colour[i] = colour[i]*(1-w)+hand.paint(p[i], out, coat, (-.12, -.02), off)*w; seen["face"][i] = np.round(seen["face"][i]*(1-w)); alone.append(i[w[:, 0] > .97])      # little by little, or a line runs round the sleeve
     if field.gown:                                                     # a hem swings, so one side may take it for the shoe or the floor beside it. It is of the cloth right above
         i = np.flatnonzero((piece == 1) & (p[:, 2] < .1*TALL)); k = field.lies(p[i], True)[1]; end, src = i[k < 3], i[(k >= 3) & (k < 5)]; side = lambda q: np.c_[p[q]*[1, 1, .3], 3*n[q]]
         if len(end) and len(src) > 16: was_ = colour[src][cKDTree(side(src)).query(side(end), 16, workers=hands())[1]].mean(1); off = np.abs(np.log(np.maximum(colour[end].sum(1), 1e-4)/np.maximum(was_.sum(1), 1e-4))); much = smooth(.25, .5, off); colour[end] += (was_-colour[end])*much[:, None]; alone.append(end[much > .3]); tell("hem as the cloth above", int((much > .3).sum()), len(end))
