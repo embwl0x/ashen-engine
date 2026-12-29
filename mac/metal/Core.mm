@@ -129,6 +129,7 @@ struct Mesh {
     Buffer join;              // at rest: how its arms go over into its trunk. CoreJoin in Core.metal, the grids and what every vertex is of
     NSUInteger tagOffset = 0;
     NSUInteger boneOffset = 0, toneOffset = 0;
+    bool hair = false;
     bool fresh = false;       // still to be bent
     // A model from a file has bones of another kind, and shapes that move some of its points.
     Buffer skin, looks;       // at rest: bones and shares of each vertex, and every shape in one table
@@ -282,7 +283,7 @@ struct CoreRenderer {
     NSString *shaders;
     id<MTLDepthStencilState> depthWrite[2], depthMatch[2], depthRead[2], depthOver[2], depthFound;
     std::unordered_map<int, id<MTLComputePipelineState>> air; // light that shows in the air, for each kind of pose
-    id<MTLComputePipelineState> pack, bend, facing, skinned, shaped, acted;
+    id<MTLComputePipelineState> pack, bend, facing, skinned, shaped, acted, combed;
     float lastWind = -1;
     Pipeline caster, branchCaster, veilCaster, sky, mirrorSky;
     // Surface pipelines by kind, for the camera and for its reflection.
@@ -1185,8 +1186,10 @@ struct CoreRenderer {
         if (!skinned) skinned = kernel(@"coreSkin"), shaped = kernel(@"coreShape");
     }
 
-    Mesh *moveMesh(Mesh *rest, const float *bones, NSUInteger count, const Mesh::Change *changes, size_t changed) {
-        if (!rest->skin && !rest->looks) throw std::runtime_error("This mesh has no bones");
+    Mesh *moveMesh(Mesh *rest, const float *bones, NSUInteger count, const Mesh::Change *changes, size_t changed, bool hair = false) {
+        if (hair && rest->detail != 6) throw std::runtime_error("A strand needs its surface");
+        if (hair && !combed) combed = kernel(@"coreHair");
+        if (!hair && !rest->skin && !rest->looks) throw std::runtime_error("This mesh has no bones");
         auto mesh = std::make_unique<Mesh>();
         mesh->count = rest->count;
         mesh->detail = rest->detail;
@@ -1196,11 +1199,13 @@ struct CoreRenderer {
         mesh->rest = rest;
         mesh->fresh = true;
         mesh->bones = count;
-        mesh->changes.assign(changes, changes + changed);
+        if (changed) mesh->changes.assign(changes, changes + changed);
         ranged(rest, mesh->changes);
         mesh->boneOffset = (2*rest->count*rowBytes + 255) / 256 * 256;
-        mesh->memory = reserve(mesh->boneOffset + std::max<NSUInteger>(count*48, 16));
-        if (count) std::memcpy(static_cast<char *>(mesh->memory.data.contents) + mesh->boneOffset, bones, count*48);
+        mesh->hair = hair;
+        const NSUInteger bytes = hair ? 16*sizeof(float) : count*48;
+        mesh->memory = reserve(mesh->boneOffset + std::max<NSUInteger>(bytes, 16));
+        if (bytes) std::memcpy(static_cast<char *>(mesh->memory.data.contents) + mesh->boneOffset, bones, bytes);
         Mesh *key = mesh.get();
         meshes.emplace(key, std::move(mesh));
         return key;
@@ -1214,7 +1219,7 @@ struct CoreRenderer {
         id<MTLBlitCommandEncoder> b = [cmd blitCommandEncoder];
         check(b, "Could not encode shapes");
         for (Mesh *m : todo)
-            if (!m->changes.empty() || !m->rest->skin)
+            if (!m->hair && (!m->changes.empty() || !m->rest->skin))
                 [b copyFromBuffer:m->rest->memory.data sourceOffset:0 toBuffer:m->memory.data destinationOffset:0 size:2*m->count*rowBytes];
         [b endEncoding];
         id<MTLComputeCommandEncoder> e = [cmd computeCommandEncoder];
@@ -1230,17 +1235,19 @@ struct CoreRenderer {
                 [e setBuffer:m->memory.data offset:block atIndex:3];
                 [e dispatchThreads:MTLSizeMake(c.count, 1, 1) threadsPerThreadgroup:MTLSizeMake(shaped.maxTotalThreadsPerThreadgroup, 1, 1)];
             }
-            if (m->rest->skin) {
+            if (m->hair || m->rest->skin) {
                 Buffer from = m->changes.empty() ? m->rest->memory.data : m->memory.data;
-                [e setComputePipelineState:skinned];
+                auto pipeline = m->hair ? combed : skinned;
+                [e setComputePipelineState:pipeline];
                 [e setBuffer:from offset:0 atIndex:0];
                 [e setBuffer:from offset:block atIndex:1];
-                [e setBuffer:m->rest->skin offset:0 atIndex:2];
+                if (m->hair) [e setBuffer:from offset:2*block atIndex:2];
+                else [e setBuffer:m->rest->skin offset:0 atIndex:2];
                 [e setBuffer:m->memory.data offset:m->boneOffset atIndex:3];
                 [e setBuffer:m->memory.data offset:0 atIndex:4];
                 [e setBuffer:m->memory.data offset:block atIndex:5];
-                [e setBytes:&m->rest->ways length:sizeof(unsigned) atIndex:6];
-                [e dispatchThreads:MTLSizeMake(m->count, 1, 1) threadsPerThreadgroup:MTLSizeMake(skinned.maxTotalThreadsPerThreadgroup, 1, 1)];
+                if (!m->hair) [e setBytes:&m->rest->ways length:sizeof(unsigned) atIndex:6];
+                [e dispatchThreads:MTLSizeMake(m->count, 1, 1) threadsPerThreadgroup:MTLSizeMake(pipeline.maxTotalThreadsPerThreadgroup, 1, 1)];
             }
             m->fresh = false;
         }
@@ -2628,6 +2635,17 @@ extern "C" void *ashen_mesh_move(void *handle, void *rest, const float *bones, s
     @autoreleasepool {
         try {
             return static_cast<CoreRenderer *>(handle)->moveMesh(static_cast<Mesh *>(rest), bones, count, static_cast<const Mesh::Change *>(changes), changed);
+        } catch (const std::exception &e) {
+            std::snprintf(error, length, "%s", e.what());
+            return nullptr;
+        }
+    }
+}
+
+extern "C" void *ashen_mesh_hair(void *handle, void *rest, const float *pose, char *error, size_t length) {
+    @autoreleasepool {
+        try {
+            return static_cast<CoreRenderer *>(handle)->moveMesh(static_cast<Mesh *>(rest), pose, 0, nullptr, 0, true);
         } catch (const std::exception &e) {
             std::snprintf(error, length, "%s", e.what());
             return nullptr;

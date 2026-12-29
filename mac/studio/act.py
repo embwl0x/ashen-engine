@@ -1,6 +1,6 @@
 """Seek a list of deeds. The path, the fingers and the prop all read the same clock."""
 from copy import copy
-from functools import cache, partial
+from functools import cache, cached_property, partial
 import hashlib
 import json
 from pathlib import Path
@@ -330,11 +330,19 @@ def strands(key,style,color,j):
     return once(sewn,key,style,color)[2][3](j)
 
 
-def blown(key,style,color,j,far):
-    """The same in the wind, which takes the tips this far, seen from the head."""
-    hair = copy(once(strands,key,style,color,j))
-    hair.positions = hair.positions+hair.surface[:,3:4]**2*far
-    return hair
+class Dressed(Figure):
+    """The drawing uses pieces. Join the hair to the figure only for measurement or export."""
+    def __init__(self,pos,n,ink,t,hair,turn,shift):
+        self.body,self.locks,self.turn,self.shift = (pos,n),hair,turn,shift
+        self.surface,self.corners = ink,t
+
+    @cached_property
+    def positions(self):
+        return np.vstack((self.body[0],self.locks.positions@self.turn.T+self.shift))
+
+    @cached_property
+    def normals(self):
+        return np.vstack((self.body[1],self.locks.out@norm(self.turn).T))
 
 
 SINGLE = 420                                 # dots a metre from where on the single hairs of a head show
@@ -345,7 +353,7 @@ def costume(key,style,color):
     from .cast import kind_of, split
     from .cast.cut import neckline, seen
     from .cast.drape import layered, trimmed
-    from .human import EYES
+    from .hair import EYES, Worn, hanging
     b = once(player,key)
     opts = json.loads(style)
     locks = opts.get("locks",0)
@@ -389,6 +397,11 @@ def costume(key,style,color):
     if hair:
         ink = np.vstack((ink,np.column_stack((hair.surface[:,:3],hair.streak,np.full(len(hair.streak),-3,"f4")))))
         t = np.concatenate((t,hair.corners+len(some)))
+        if locks:
+            # The hair_tip landmark needs just the lowest point. Project heights from the two bones.
+            q = hair.positions
+            weight = hanging(q[:,2:])
+            ends = np.hstack((q*(1-weight),q*weight,weight,hair.surface[:,3:4]**2))
     ink.flags.writeable = t.flags.writeable = False
     woven = np.min(ink[:,5])<-32
     def draw(p,tick,actor,past,target=None,air=None):
@@ -410,15 +423,17 @@ def costume(key,style,color):
         if hair:
             shift = eyes-R[:,2]*(.01*EYES*place[3])
             R = R.astype("f4")
-            cut = lambda j: (once,strands,key,style,color,j)
+            chest = "spine_03"
+            C = p.frames[list(b.joints).index(chest)]
+            below = p.joints[chest]+C@(place[:3]-b.joints[chest])
+            gust = (0,0,0)
             if locks and air is not None:
                 gust = (np.r_[air,0]*(.015*locks)@R/place[3]).astype("f4")
-                cut = lambda j: (blown,key,style,color,j,gust)
-            f,*args = cut(far)
-            worn = f(*args)
-            tips = worn.positions@(R.T*float(place[3]))+shift.astype("f4")
-            pos,n = np.vstack((pos,tips)),np.vstack((n,hair.out@R.T))
-        mesh = Figure(pos,n,ink,t)
+            turn = R*float(place[3])
+            head,below = np.c_[turn,shift],np.c_[C*place[3],below]
+            worn = Worn.between(hair,head,below,gust)
+            mesh = Dressed(pos,n,ink,t,worn,turn,shift.astype("f4"))
+        else: mesh = Figure(pos,n,ink,t)
         mesh.pieces = []
         for kind,take,look,corners in parts:
             at = pos[take]
@@ -432,13 +447,15 @@ def costume(key,style,color):
             piece.alive = kind
             mesh.pieces.append(piece)
         if hair:
-            # The hair turns with the head as a whole and stays as it was uploaded. Whoever draws it takes single hairs where they show.
-            mesh.closer = {len(mesh.pieces):(eyes,SINGLE,cut(0))}
-            mesh.turned = {len(mesh.pieces):(R*float(place[3]),shift)}
+            # Whoever draws it takes single hairs where they show.
+            mesh.closer = {len(mesh.pieces):(eyes,SINGLE,(once,strands,key,style,color,0))}
+            mesh.turned = {len(mesh.pieces):(turn,shift)}
             mesh.pieces.append(worn)
         mesh.marks = {}
         if len(hem): mesh.marks["coat_hem"] = pos[hem[pos[hem,2].argmin()]]
-        if hair and locks: mesh.marks["hair_tip"] = tips[tips[:,2].argmin()]
+        if hair and locks:
+            axes = np.vstack((turn.T,below[:,:3].T,below[:,3]-shift,turn@gust)).astype("f4")
+            mesh.marks["hair_tip"] = ends[(ends@axes[:,2]).argmin()]@axes+shift
         if woven: mesh.alive = 21
         return mesh,eyes
     return draw,home,(v,panels,crown,carry,limb,layers)

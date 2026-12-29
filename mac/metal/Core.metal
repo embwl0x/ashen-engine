@@ -554,6 +554,22 @@ kernel void coreBend(const device packed_float3 *points [[buffer(0)]], const dev
     turned[i] = n;
 }
 
+#if ASHEN_KERNEL
+// In the head's frame the chest gives just the difference. Bend once before shadows, rays and the shutter.
+kernel void coreHair(const device packed_float3 *points [[buffer(0)]], const device packed_float3 *normals [[buffer(1)]],
+                     const device packed_float3 *surface [[buffer(2)]], constant float4 *pose [[buffer(3)]],
+                     device packed_float3 *bent [[buffer(4)]], device packed_float3 *turned [[buffer(5)]],
+                     uint i [[thread_position_in_grid]]) {
+    float3 p = points[i], n = normals[i];
+    float w = smoothstep(0.f,.09f,pose[3].w-p.z);
+    float3x3 change(pose[0].xyz,pose[1].xyz,pose[2].xyz);
+    float u = surface[2*i+1].x;
+    bent[i] = p+w*(p*change+float3(pose[0].w,pose[1].w,pose[2].w))+u*u*pose[3].xyz;
+    float3 d = n+w*(n*change);
+    turned[i] = d/max(length(d),1.e-14f);
+}
+#endif
+
 // A model from a file bends just as its maker saw it. Every bone carries the
 // point along with its whole matrix, and the shares of up to eight are added.
 kernel void coreSkin(const device packed_float3 *points [[buffer(0)]], const device packed_float3 *normals [[buffer(1)]],
