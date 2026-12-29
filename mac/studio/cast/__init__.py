@@ -334,9 +334,12 @@ def level(key):
     return [Figure(a*np.float32(size),b/np.float32(127),s,t) for a,b in zip(p,n)]
 
 
+PIVOT = (0,0,1.51)
+
+
 class Awake:
     """What goes on in a person between two keys: the face, the turn of the head and the eyes on a page."""
-    def __init__(self,person,play,band,v,back,heads,place,neck,screen,head):
+    def __init__(self,person,play,band,v,back,heads,place,neck,screen,head,bend):
         self.person,self.play,self.heads,self.place,self.head = person,play,heads,place,head
         target = back[int(place[4]):int(place[5])]
         cuts = np.r_[0,np.flatnonzero(np.diff(target)!=1)+1,len(target)]
@@ -344,11 +347,11 @@ class Awake:
         self.page = back[screen] if screen and head<2 else None
         band = band[band<place[4]]
         self.collar,self.follow = back[band],np.clip((v[band,2]-neck+.01)/.05,0,1)[:,None]
-        locks = np.flatnonzero(v[:,12]==-3)
+        locks = np.arange(len(v)-len(bend),len(v))
         roots = (v[locks,:3]-place[:3])/place[3]
-        follow = 1-hanging(roots[:,2:])
+        follow = 1-bend
         self.locks = back[locks]
-        self.roots = follow*(roots-[0,.008,1.51])
+        self.roots = follow*(roots-PIVOT)
         self.ways = follow*v[locks,3:6]/place[3]
         self.reading,self.last = bool(screen),{}
 
@@ -375,7 +378,7 @@ class Awake:
                 p[start:start+len(a)] += (a@A[:,:3].T)*.01
                 if len(r): n[start:start+len(r)] += r@(A[:,:3].T/self.place[3])
         if turn is not None:
-            pivot = A@[0,0,1.51,1]
+            pivot = A@[*PIVOT,1]
             change = turn.T-np.eye(3)
             if len(self.collar):
                 p[self.collar] += self.follow*((p[self.collar]-pivot)@change)
@@ -605,12 +608,17 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
     p,n = carried(b,v,transforms)
     chest = transforms[:,list(b.joints).index(BONES["chest"])].copy()
     # The distant cut is already sewn into the figure.
-    locks = np.flatnonzero(v[:,12]==-3)
-    if len(locks):
-        weight = hanging((v[locks,2:3]-place[2])/place[3])
+    weight = np.empty((0,1),"f4")
+    if head>=2 and hair is not None:
+        weight = hanging(hair.positions[:,2:],hair.fall)
+        locks = slice(len(v)-len(weight),None)
+        # On a shared walk the wind is in the figure's frame, as it is for the coat.
+        drift = hair.fall**2*(.019*np.asarray(hair.wind,"f4"))
+        hair = None
         for f,M in enumerate(chest):
             p[f,locks] += weight*(v[locks,:3]@M[:,:3].T+M[:,3]-p[f,locks])
             n[f,locks] += weight*(v[locks,3:6]@M[:,:3].T-n[f,locks])
+            p[f,locks,:2] += drift
     for a,f in enumerate(frames):
         p[a,:len(bodyids)],n[a,:len(bodyids)] = f.points[bodyids],f.normals[bodyids]
     layers,hung = [],min(2,j+1)
@@ -688,7 +696,7 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
     if hair is not None: hair.chest = chest
     poses[0].parts = parts,hair,heads
     if actions: poses[0].travel = np.array(travel)
-    if play or "look" in w: poses[0].awake = Awake(person,play,close.band,v,back,heads,place,b.joints["neck_01"][2],screen,head)
+    if play or "look" in w: poses[0].awake = Awake(person,play,close.band,v,back,heads,place,b.joints["neck_01"][2],screen,head,weight)
     else:
         radii = np.sqrt(np.einsum("kij,kij->ki",p,p).max(1))
         for pose,r in zip(poses,np.maximum(radii,np.roll(radii,-1))): pose.radius = r

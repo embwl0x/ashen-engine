@@ -428,7 +428,7 @@ def appearance(key,style,color,fine):
     """Fit the chosen face into the drawing. The cloth keeps its original vertex numbers."""
     from .cast import kind_of, split
     from .cast.cut import finer, neckline, seen
-    from .hair import EYES, Worn, hanging
+    from .hair import EYES, Worn
     b = once(player,key)
     opts = json.loads(style)
     locks = opts.get("locks",0)
@@ -478,11 +478,7 @@ def appearance(key,style,color,fine):
         full = np.vstack((ink,np.column_stack((hair.surface[:,:3],hair.streak,np.full(len(hair.streak),-3,"f4")))))
         all_t = np.concatenate((t,hair.corners+len(some)))
         full.flags.writeable = all_t.flags.writeable = False
-        if locks:
-            # The hair_tip landmark needs just the lowest point. Project heights from the two bones.
-            q = hair.positions
-            weight = hanging(q[:,2:])
-            ends = np.hstack((q*(1-weight),q*weight,weight,hair.surface[:,3:4]**2))
+        strength = opts.get("locks",hair.loose)
     woven = np.min(ink[:,5])<-32
     def draw(p,tick,actor,past,target=None,air=None):
         R = p.frames[list(b.joints).index("head")]
@@ -508,8 +504,8 @@ def appearance(key,style,color,fine):
             C = p.frames[list(b.joints).index(chest)]
             below = p.joints[chest]+C@(place[:3]-b.joints[chest])
             gust = (0,0,0)
-            if locks and air is not None:
-                gust = (np.r_[air,0]*(.015*locks)@R/place[3]).astype("f4")
+            if strength and air is not None:
+                gust = (np.r_[air,0]*(.015*strength)@R/place[3]).astype("f4")
             turn = R*float(place[3])
             head,below = np.c_[turn,shift],np.c_[C*place[3],below]
             worn = Worn.between(hair,head,below,gust)
@@ -535,9 +531,7 @@ def appearance(key,style,color,fine):
             mesh.pieces.append(worn)
         mesh.marks = {}
         if len(hem): mesh.marks["coat_hem"] = pos[hem[pos[hem,2].argmin()]]
-        if hair and locks:
-            axes = np.vstack((turn.T,below[:,:3].T,below[:,3]-shift,turn@gust)).astype("f4")
-            mesh.marks["hair_tip"] = ends[(ends@axes[:,2]).argmin()]@axes+shift
+        if hair and locks: mesh.marks["hair_tip"] = worn.tip(turn,shift)
         if woven: mesh.alive = 21
         mesh.head_scale = b.who["height"]/175
         return mesh,eyes

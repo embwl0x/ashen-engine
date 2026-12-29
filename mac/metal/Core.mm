@@ -1273,7 +1273,7 @@ struct CoreRenderer {
         ranged(rest, mesh->changes);
         mesh->boneOffset = (2*rest->count*rowBytes + 255) / 256 * 256;
         mesh->hair = hair;
-        const NSUInteger bytes = hair ? 16*sizeof(float) : count*48;
+        const NSUInteger bytes = hair ? 24*sizeof(float) : count*48;
         mesh->memory = reserve(mesh->boneOffset + std::max<NSUInteger>(bytes, 16));
         if (bytes) std::memcpy(static_cast<char *>(mesh->memory.data.contents) + mesh->boneOffset, bones, bytes);
         Mesh *key = mesh.get();
@@ -1760,6 +1760,7 @@ struct CoreRenderer {
                 // A stone figure uses its points at rest, even when the living one carries iris indices.
                 o.wrapped = m.detail == 9 && o.finish[2] < 32.f ? uint32_t(m.count) : 0;
                 o.wrap = m.detail == 3 ? shared + 2*block : o.wrapped ? shared + 4*block : o.surface ? shared : 0;
+                if (m.hair) o.wrapped = 1; // combed ribbons, with their original points at wrap
                 o.paint = m.shared().paint ? m.shared().paint->record.gpuAddress : 0;
                 o.wear = m.wear ? m.wear.gpuAddress : 0;
                 o.marks = m.marks ? m.marks.gpuAddress : 0;
@@ -2928,6 +2929,10 @@ extern "C" void *ashen_mesh_move(void *handle, void *rest, const float *bones, s
 }
 
 extern "C" void *ashen_mesh_hair(void *handle, void *rest, const float *pose, char *error, size_t length) {
+    if (!pose) {
+        static_cast<Mesh *>(rest)->hair = true;
+        return rest;
+    }
     @autoreleasepool {
         try {
             return static_cast<CoreRenderer *>(handle)->moveMesh(static_cast<Mesh *>(rest), pose, 0, nullptr, 0, true);

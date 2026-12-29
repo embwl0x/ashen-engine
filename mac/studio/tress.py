@@ -98,8 +98,18 @@ def along(path, s):
 
 class Rest:
     """Depth on either side of a surface in cm. A round comb bridges small hollows."""
-    def __init__(self, p, cell, radius):
-        self.low, self.cell = p[:, :2].min(0)-4*radius, cell
+    def __init__(self, p, cell, radius, reach=None):
+        self.cell = cell
+        low = p[:, :2].min(0)-4*radius if len(p) else np.zeros(2)
+        self.low = low
+        # Keep the grid on the same cells when leaving out cloth below the ends.
+        if reach is not None:
+            p = p[(np.abs(p)<=reach).all(1)]
+            if not len(p):
+                self.depth = np.full((2,1,1),-50.,"f4")
+                return
+            start = p[:,:2].min(0)-4*radius
+            self.low = start-np.remainder(start-low,cell)
         i, j = np.rint((p[:, :2]-self.low)/cell).astype(int).T
         n = int(4*radius/cell)
         d = np.full((2, i.max()+n+2, j.max()+n+2), -50., "f4")
@@ -117,15 +127,18 @@ class Rest:
 class Drape:
     """What a falling fibre rests on, relative to the eyes. Across the temples depth is measured
     out to the sides. Below the ears it is measured towards the chest or the back."""
-    def __init__(self, skin, worn, hood):
+    def __init__(self, skin, worn, hood, length=48):
+        # Allow for the head, the comb and the extra run of a blunt cut.
+        across = min(100,32+length)
+        reach = (across,min(220,32+1.6*length),across)
         self.ears = Rest(skin[abs(skin[:, 0]) > 4][:, [1, 2, 0]], .15, .9)
-        self.coat = Rest(worn[:, [0, 2, 1]], .4, 3.2)
-        self.neck = Rest(worn[worn[:, 2] > -22][:, [1, 2, 0]], .3, 1.4)
-        self.hood = Rest(hood[:, [0, 2, 1]], .2, .8) if len(hood) else None
+        self.coat = Rest(worn[:, [0, 2, 1]], .4, 3.2,reach)
+        self.neck = Rest(worn[worn[:, 2] > -22][:, [1, 2, 0]], .3, 1.4,(32,32,32))
+        self.hood = Rest(hood[:, [0, 2, 1]], .2, .8,reach) if len(hood) else None
 
         # Height of the slope outside the neck. A high collar is not the shoulder.
         x, y, z = worn.T
-        slope = (abs(x) > 10) & (abs(x) < 14) & (abs(y-2) < 5)
+        slope = (abs(x) > 10) & (abs(x) < 14) & (abs(y-2) < 5) & (z < 32)
         self.shoulder = np.clip(z[slope].max(initial=-19), -19, -12)
 
     def spread(self, path, o):
