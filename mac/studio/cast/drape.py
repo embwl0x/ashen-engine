@@ -28,32 +28,43 @@ RATE = 4800                                  # steps in a second of the closest 
 KEYS,LONG,OVER = 30,120,12                   # keys in a second, in one stretch of a long move, and while one stretch comes over to the next
 
 
-def woven(panels,seams,every):
+def stitches(panels,every):
+    """Indices alone, without cutting the pieces or building a matrix to spread them."""
+    if every==1: return np.arange(sum(p[1].size+len(p[1]) for p in panels))
+    pick,begin = [],0
+    for p,*_,threads in panels:
+        y,x = threads[every]
+        h,w = p.shape[:2]
+        pick.append((begin+y[:,None]*w+x).ravel())
+        begin += h*w
+    return np.concatenate(pick)
+
+
+def woven(panels,seams,every,spreading=True):
     """A garment with one thread in so many: its pieces, its seams, which points those are of all, and the matrix that
     spreads what they know to all."""
-    if every==1: return [p[:4] for p in panels],seams,np.arange(sum(p[1].size+len(p[1]) for p in panels)),None
+    pick = stitches(panels,every)
+    if every==1: return [p[:4] for p in panels],seams,pick,None
     def between(n,some):
         i = np.arange(n)
         k = np.clip(np.searchsorted(some,i,side="right")-1,0,len(some)-2)
         u = (i-some[k])/(some[k+1]-some[k])
         return csr_matrix((np.r_[1-u,u],(np.r_[i,i],np.r_[k,k+1])),shape=(n,len(some)))
-    pieces,pick,back,begin = [],[],[],0
+    pieces,lines,back,begin = [],[],[],0
     for p,weft,warp,faced,threads in panels:
         y,x = threads[every]
         at = y[:,None],x
         h,w = p.shape[:2]
         pieces.append((p[at],np.add.reduceat(weft,x[:-1],1)[y],np.add.reduceat(warp,y[:-1],0)[:,x],faced[at]))
-        pick.append((begin+at[0]*w+x).ravel())
-        back.append(kron(between(h,y),between(w,x)))
+        if spreading: back.append(kron(between(h,y),between(w,x)))
         begin += h*w
-    pick,lines = np.concatenate(pick),[]
     place = np.full(begin,-1)
     place[pick] = np.arange(len(pick))
     for a,da,b,db in seams:
         # Where the two sides of a seam keep other threads, each joins the nearest.
         i,k = (np.flatnonzero(place[line]>=0) for line in (a,b))
         if len(i) and len(k): lines.append((place[a[i]],da,place[b[k[abs(i[:,None]-k).argmin(1)]]],db))
-    return pieces,lines,pick,block_diag(back,format="csr").astype("f4")
+    return pieces,lines,pick,block_diag(back,format="csr").astype("f4") if spreading else None
 
 
 def spread(back,film):
@@ -250,7 +261,7 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,res
         if cuts: name.update(repr(cuts).encode())
         for a in (*(a for p in panels for a in p[:4]),*(a for a,_,b,_ in seams for a in (a,b)),home,body,ring,near,pace,air,floor): name.update(np.ascontiguousarray(a))
         folder = clay.held(name.hexdigest()[:20])
-        flat = home[lead:,at(woven(panels,seams,weave)[2]),:3]
+        flat = home[lead:,at(stitches(panels,weave)),:3]
         def kept():
             film = flat+clay.read(folder/"film.npy")*clay.read(folder/"size.npy")
             return film.astype("f4"),None if loop else [clay.read(folder/f"{k}.npy") for k in ("state","touch","pace")]
@@ -258,7 +269,7 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,res
         except (OSError,ValueError,EOFError): pass
     state,used = start,weave
     for every,plan in stages:
-        pieces,lines,pick,back = woven(panels,seams,every)
+        pieces,lines,pick,back = woven(panels,seams,every,spreading=every!=weave)
         if every!=used and state:
             # The closer weave takes over the place of the looser one, its speed and what it lies on.
             (last,now),touch,speed = state
@@ -445,7 +456,7 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
     for k,parts in enumerate(layers):
         ids,grids = laid_out(parts,v)
         # The threads that meet something. The others are nowhere.
-        first,drawn = (woven(grids,[],every)[2] for every in (LOOSE[-1],weave))
+        first,drawn = (stitches(grids,every) for every in (LOOSE[-1],weave))
         met = np.unique(np.concatenate((first,drawn)))
         held,home = v[ids[met]],np.empty((len(P),len(met),4),"f4")
         p,n = carried(ids[met])
@@ -622,9 +633,14 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
         out = (away*up[:,None]).sum(2)
         w = (1-(d*d-out*out).clip(0)/.02**2).clip(0)*(out>-.004)*(out<OFF)*((own[i,3:6]*up[:,None]).sum(2)>-.2)
         full,w = w.max(1),w/(w.sum(1,keepdims=True)+1e-9)
+        # The same patch of skin takes the weight at every key.
+        patch = np.flatnonzero(full)
+        i,w = i[patch],w[patch]
         def thicker(p,on,up):
-            gap = (((p[i]-on[:,None])*up[:,None]).sum(2)*w).sum(1).clip(0,OFF)
-            return on+(full*np.maximum(gap*gap/OFF,.006))[:,None]*up
+            gap = (((p[i]-on[patch,None])*up[patch,None]).sum(2)*w).sum(1).clip(0,OFF)
+            lift = np.zeros_like(full)
+            lift[patch] = full[patch]*np.maximum(gap*gap/OFF,.006)
+            return on+lift[:,None]*up
         j = cKDTree(rest).query(own[:,:3],workers=hands())[1]
         some = ((own[:,:3]-rest[j])*up[j]).sum(1)>OFF
         skin_ = pages(len(P),(np.stack((np.concatenate((thicker(x,on,out),x[some])),np.concatenate((out,y[some])))) for x,y,on,out in zip(p,n,P,N)))
@@ -773,7 +789,7 @@ def layered(panels):
 def picked(parts,v,weave):
     """Which stitches a garment has in a weave."""
     ids,grids = laid_out(parts,v)
-    return ids[woven(grids,[],weave)[2]]
+    return ids[stitches(grids,weave)]
 
 
 def taken(parts,v,hung,film,under,p):
@@ -783,7 +799,7 @@ def taken(parts,v,hung,film,under,p):
     film += p[:,ids[pick]]
     def take(weave):
         if hung==weave: return film,under
-        at = back[woven(grids,[],weave)[2]]
+        at = back[stitches(grids,weave)]
         return spread(at,film),at@under.astype("f4")>.99
     return take
 
@@ -816,7 +832,7 @@ def trimmed(parts,v,weave,above=None):
     the pieces, and lie(film,n), which gives points and normals of all of them. film is what the pieces settled to and n
     about where they look. Fit under any layers above before carrying the trim."""
     ids,grids = laid_out(parts,v)
-    pieces,seams,pick,_ = woven(grids,stitched(parts),weave)
+    pieces,seams,pick,_ = woven(grids,stitched(parts),weave,spreading=False)
     ids = ids[pick]
     trim = np.concatenate([np.arange(b,over) for _,b,*_,over in parts])
     # A seam is one line, whatever the pieces on its two sides know of it.

@@ -219,14 +219,20 @@ def dyes(rng,n):
 
 def at_once(drawings):
     """What each Crowd.drawing() gives. All say first whom they need, so the crew makes everybody as one list and not
-    a few for one crowd after another. All of them are of one moment. Those far away lie on the disk more often, and the crew judges a list by its first."""
+    a few for one crowd after another. All of them are of one moment."""
     drawings = list(drawings)
     keys = dict.fromkeys(key for one in drawings for key in next(one) if key)
-    # Two sizes of somebody far away are made together, so the second comes last, when the first is there, and nobody waits for it.
-    first = {(*key[:3],min(key[3],2),*key[4:]):key for key in reversed(keys)}
-    keys = [*(first := dict.fromkeys(reversed(first.values()))),*(key for key in keys if key not in first)]
-    for far in (True,False): every(players.level,[key for key in keys if key[6]==far])
-    return [next(one) for one in drawings]
+    # One job for both distant sizes of the same cut. Start close fits and many layers early.
+    groups = {}
+    for key in keys:
+        cut = (*key[:3],2,*key[4:]) if key[6] and key[3]==3 else key
+        groups.setdefault(cut,[]).append(key)
+    def cost(group):
+        key = group[0]
+        return key[3]==0,not key[6],len(json.loads(key[0])["wear"])
+    jobs = sorted((tuple(sorted(group)) for group in groups.values()),key=cost,reverse=True)
+    ready = {key:poses for group,made in zip(jobs,every(players.levels,jobs)) for key,poses in zip(group,made)}
+    return [one.send(ready) for one in drawings]
 
 
 class Crowd:
@@ -495,6 +501,10 @@ class Crowd:
             self.lens,self.placement = lens,placement
         body,head = self.detail_needed if lens is not None else self.detail(start,turn,eye,aim,fov,pixels,t)
         level = 4*body+head
+        # All still set the pace and spacing. Only those out at this hour need clothes.
+        rows = np.arange(len(start))
+        here = np.asarray(density)[rows%self.count] if np.ndim(density) else (rows*.618034+.37)%1<density
+        some = not np.all(here)
         if self.timed:
             for period,previous in self.timed.items():
                 first,_ = players.window(t,period)
@@ -512,25 +522,19 @@ class Crowd:
                 for k in np.unique(levels):
                     visible = own[levels==k]
                     if made and k%4<2 and all(index%self.count in self.seeds for index in visible):
-                        asked.extend((np.array([index]),frames,(*divmod(k,4),self.seeds[index%self.count],first),period,phase,dye) for index in visible)
-                    else: asked.append((visible,frames,(*divmod(k,4),None,first) if made else k,period,phase,dye))
+                        asked.extend((np.array([index]),frames,(*divmod(k,4),self.seeds[index%self.count],first),period,phase,dye) for index in visible if here[index])
+                    elif not some or here[visible].any():
+                        asked.append((visible,frames,(*divmod(k,4),None,first) if made else k,period,phase,dye))
             keys = [frames.key(*seen) for _,frames,seen,*_ in asked if callable(frames)]
-            # Whoever soon comes twice as near, goes twice as far or leaves the picture gets ready with many others, not alone
-            # when it is time. For a few that is not worth waking anybody.
-            near,far = (self.detail(start,turn,eye,None,fov,pixels*k).reshape(2,-1,self.count) for k in (2,.5))
-            for ids,frames,_,phase,_ in self.groups*(len(keys)>4):
-                if not callable(frames) or phase is None: continue
-                for (a,c),(b,_) in {(tuple(x),tuple(y)) for x,y in zip(near[:,:,ids].reshape(2,-1).T.tolist(),far[:,:,ids].reshape(2,-1).T.tolist())}:
-                    keys += [key for j in range(max(2,a),b+1) for head in range(max(2,c),4) if (key:=frames.key(j,head))[6] and key not in keys]
             return asked,keys
-        old = lambda: self.batches is None or not np.array_equal(level,self.level)
+        old = lambda: self.batches is None or not np.array_equal(level,self.level) or not np.array_equal(here,self.here)
         asked,keys = wanted() if old() else (None,())
-        yield keys
+        ready = yield keys
         if old():                                                    # the same crowd may stand in two places, and the other came first
-            self.level = level
+            self.level,self.here = level,here
             self.batches,loops = [],{}
             for visible,frames,seen,period,phase,dye in asked or wanted()[0]:
-                poses = frames(*seen) if callable(frames) else frames[seen]
+                poses = frames(*seen,ready=ready) if callable(frames) else frames[seen]
                 if sys.platform=="darwin" and callable(frames) and not hasattr(poses[0],"parts"):
                     loops.setdefault(id(poses),(poses,[],[]))[1].append(visible)
                     loops[id(poses)][2].extend([(1/period,phase)]*len(visible))
@@ -549,6 +553,9 @@ class Crowd:
                 self.clock[pick,:2] = times
                 self.clock[pick,2:] = len(poses),base.loop.stride,base.loop.radius
                 self.batches.append((pick,poses,None,0,True))
+        if not self.batches:
+            yield []
+            return
         look,tilt = np.zeros((2,len(start)))
         if self.look:
             # A passing face holds attention while it is ahead and within conversational distance.
@@ -585,9 +592,6 @@ class Crowd:
             # So they pass him, as they do what throws no shadow. Windows and the sun's shadow still have him.
             pool.records[loop,27:31] = [-1,-1,0,-21]
             pool.reach[loop] = radius[loop]*scale[loop]
-        # A share of them, or one yes or no for each.
-        here = np.asarray(density)[own] if np.ndim(density) else (np.arange(len(start))*.618034+.37)%1<density
-        some = not np.all(here)
         out = []
         for pick,poses,period,phase,dye in self.batches:
             if some:
