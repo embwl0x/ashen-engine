@@ -2389,7 +2389,10 @@ inline float3 hitLight(CoreMet hit, CoreHit surface, float3 wp, float3 normal, f
             float2 uv = hit.triangle_barycentric_coord;
             float3x2 own = float3x2(finish.xy,coreFinish(o,i.y).xy,coreFinish(o,i.z).xy);
             float2 over = part==3 ? float2(1024.f,1.f) : float2(2.f), first = floor((finish.xy+(part==3 ? 0.f : .5f))/over)*over;
-            float2 at = own*float3(1.f-uv.x-uv.y,uv)-first;
+            own[0] -= first;
+            own[1] -= first;
+            own[2] -= first;
+            float2 at = own*float3(1.f-uv.x-uv.y,uv);
             float3 light = surface.albedo;
             float2 tenant = first.xy*.5f, size = .478f;
             if (part==3) {

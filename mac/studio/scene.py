@@ -456,10 +456,11 @@ class Shot:
         self.sculptures = {}
         self.models = {}
         self.places = {}
-        self.cities,self.cars,self.crowds = {},{},{}
+        self.cities,self.cars,self.crowds,self.buildings = {},{},{},{}
         self.routes,self.deeds = {},[]
         self.triangles = surveyed = 0
         cache, cost, raised = {}, {}, {}
+        sky = None
         if any(item["shape"] == "plant" for item in data["objects"].values()):
             from .grow import plant, planted
             finish((), {key: planted(**{k:item[k] for k in (*PLANT,"height","seed") if k in item and k!="age"}) for key, item in data["objects"].items() if item["shape"] == "plant"})
@@ -563,9 +564,15 @@ class Shot:
                         matrix = turn @ rotate(*site.get("rotation",()))*np.asarray(site.get("scale",1))
                         opts["ground"] = self.meshes[ground],tuple(offset),tuple(matrix.ravel()),site.get("shape")=="terrain"
                     opts["models"] = tuple((k,m,data["materials"].get(data["objects"].get(k,{}).get("material"),{}).get("color","#ffffff")) for k,m in self.meshes.items())
-                    if make is city:
+                    if sky is None:
                         keys = {k:v for k,v in data.get("tracks",{}).items() if k.startswith(("world.","light."))}
-                        opts["state"] = pose(dict(data,tracks=keys),0,weather=True).get("state")
+                        sky = pose(dict(data,tracks=keys),0,weather=True)
+                    state = sky.get("state")
+                    if make is city:
+                        opts["state"] = state
+                    elif state and not (isinstance(opts.get("style"),dict) and "hour" in opts["style"]):
+                        opts["hour"] = int(state["hour"])
+                        if "world.hour" in data.get("tracks",{}) or "light.time" in data.get("tracks",{}): self.buildings[key] = opts
                     mesh = self.meshes[key] = make(**opts)
                 except ValueError as e:
                     raise Problem(f"$.objects.{key}",str(e)) from None
@@ -608,7 +615,11 @@ class Shot:
             made = self.sculptures.get(key) or self.models.get(key)
             many = np.prod([len(link[0]) for link in data["layout"][key] if isinstance(link,tuple)], dtype=int)
             self.triangles += int(many-1)*(made.triangles if made else len(self.meshes[key].skins[self.coarse]["f"]) if data["objects"][key]["shape"]=="figure" else cost[key])
-        self.drops = dynamics.prepare(data,self.meshes)
+        self.pieces,self.actions = {},{}
+        if any("build" in v or "break" in v for group in ("objects","groups") for v in data.get(group,{}).values()):
+            from .pieces import actions
+            self.actions = actions(data)
+        self.drops = dynamics.prepare(data,self.meshes,self.actions)
         if by_way:
             for keys in by_way:
                 keys.fill()
@@ -626,14 +637,6 @@ class Shot:
                          made.moving and data["objects"][k].get("clip") != "none" for k,made in self.models.items())
         moving = moving or any(made.moving and data["objects"][k].get("life",1) for k,made in self.places.items())
         moving = moving or any(made.bones for made in self.sculptures.values()) and (any(data.get("light",{}).get("wind",())) or "light.wind" in data.get("tracks",{}))
-        self.pieces,self.actions = {},{}
-        if any("build" in v or "break" in v for group in ("objects","groups") for v in data.get(group,{}).values()):
-            from .pieces import actions
-            self.actions = actions(data)
-            for names,(_,_,at,_) in self.actions.values():
-                if at is not None:
-                    for name in self.drops.keys() & names:
-                        self.drops[name].fracture(at)
         self.blows = [(k,f"{data.get('paths',{}).get(k,'$.objects.'+k)}.blows[{i}]",blow) for k,v in data["objects"].items() for i,blow in enumerate(v.get("blows",()))]
         self.sites = {}
         self.covers = [([k for k in self.meshes if k==key or k.startswith(key+".")],v["cover"])
@@ -826,6 +829,17 @@ class Shot:
         materials = {k: Surface(**({"roughness":.55} | m if "made" in m else m)) for k, m in p["materials"].items()}
         def transform(name): return placed(p["objects"][name])
         if camera is None: camera = p["camera"]
+        if self.buildings and p.get("state"):
+            from .urban import tower
+            hour = int(p["state"]["hour"])
+            raised = {}
+            for key,opts in self.buildings.items():
+                if opts["hour"]!=hour and (not only or key==only):
+                    opts["hour"] = hour
+                    raised[key] = tower(**opts)
+            if raised:
+                finish([],raised)
+                self.meshes.update(raised)
         if self.cities and not only:
             from .lens import view
             from .urban import city, terrain

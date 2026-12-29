@@ -282,13 +282,13 @@ def fallen(name, drop):
     base = dict(face=[0,0,1],round=rounds,wide=np.minimum(10*rounds,np.ptp(drop.shape,axis=0).max()))
     ends = [*drop.flights[1:],drop.slide]
     for arc,after in zip(drop.flights,ends):
-        if after.start>=drop.broken: break
+        if after is None or after.start>=drop.broken: break
         fall = arc.velocity[2]-G*(after.start-arc.start)
         spent = fall**2-after.velocity[2]**2+arc.velocity[:2]@arc.velocity[:2]-after.velocity[:2]@after.velocity[:2]
         out.append(blows(n,at=after.start,hit=after.position+points,slide=[*(arc.velocity[:2]+after.velocity[:2])*.0012,0],
                          energy=.5*drop.mass*max(0,spent)*rng.dirichlet(np.full(n,.7)),**base))
-    end = min(drop.settle,drop.broken)
-    if end>drop.slide.start:
+    end = min(drop.settle,drop.broken,drop.until)
+    if drop.slide and end>drop.slide.start:
         way = drop.state(end)[0]-drop.slide.position
         fine = np.maximum(.00015,.01*rounds)                            # it is a burr that scratches, not the whole foot
         out.append(blows(n,at=drop.slide.start,hit=drop.slide.position+points,slide=way,lasts=end-drop.slide.start,
@@ -463,7 +463,7 @@ def dropped(shot, name, drop, support, rows):
         from .scene import pose
         from .ways import frames
         some = []
-        for R,T in zip(*frames(shot.data,name,pose(shot.data,min(drop.slide.start,shot.data["duration"])))):
+        for R,T in zip(*frames(shot.data,name,pose(shot.data,min(drop.slide.start if drop.slide else rows["at"][0],shot.data["duration"])))):
             one = rows.copy()
             one["hit"], one["slide"] = rows["hit"] @ R.T+T, rows["slide"] @ R.T
             some.append(one)

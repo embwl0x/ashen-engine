@@ -96,7 +96,10 @@ class Drop:
         low = base[:2]-scale[:2]*.5-shape[:,:2].min(axis=0)
         high = base[:2]+scale[:2]*.5-shape[:,:2].max(axis=0)
         t = spec.get("at",0.)
+        built,self.until = support.get("lifetime",(0.,float("inf")))
         self.flights,self.hits = [],[]
+        self.slide = self.release = None
+        self.settle = float("inf")
         landing = None
         # Each flight is one closed-form arc. A contact changes velocity by
         # its normal impulse and a Coulomb-limited tangential impulse.
@@ -104,6 +107,8 @@ class Drop:
             self.flights.append(Flight(t,p.copy(),v.copy()))
             speed = sqrt(v[2]**2 + 2*G*max(0.,p[2]-floor))
             dt = (v[2]+speed)/G
+            if not built<=t+dt<self.until:
+                break
             p += v*dt
             p[2] = floor
             t += dt
@@ -119,12 +124,17 @@ class Drop:
                 self.hits.append(dict(at=round(float(t),7),impulse_ns=round(float(self.mass*delta),6)))
             v[2] = rebound
             if not rebound:
+                self.slide = Flight(float(t),p.copy(),v.copy())
+                self.settle = float(t+np.linalg.norm(v[:2])/self.decel)
                 break
-        self.slide = Flight(float(t),p.copy(),v.copy())
-        self.settle = float(t+np.linalg.norm(v[:2])/self.decel)
         self.starts = [arc.start for arc in self.flights]
+        if landing is None: return
+        if self.slide and self.until<float("inf"):
+            pos,vel,_ = self.state(self.until)
+            self.release = Flight(self.until,pos,vel)
         # Tangential travel is monotonic on a horizontal support. What it does after the shot is nobody's concern.
-        for at in (landing,min(self.settle,until)):
+        last = min(self.settle,self.until) if self.slide else self.starts[-1]
+        for at in (landing,min(last,until)):
             xy = self.state(at)[0][:2]
             if landing<=until and (np.any(xy<low-1e-6) or np.any(xy>high+1e-6)):
                 raise Problem(path+".support","Move the landing and slide fully over the box or widen it")
@@ -133,11 +143,12 @@ class Drop:
         i = bisect_right(self.starts,t)-1
         if i<0:
             return self.initial,np.zeros(3),"waiting"
-        if t<self.slide.start:
-            arc = self.flights[i]
+        released = self.release is not None and t>=self.until
+        if released or not self.slide or t<self.slide.start:
+            arc = self.release if released else self.flights[i]
             dt = t-arc.start
             return (arc.position+dt*arc.velocity-[0,0,.5*G*dt**2],
-                    arc.velocity-[0,0,G*dt],"fall" if not i else "bounce")
+                    arc.velocity-[0,0,G*dt],"fall" if not i or released else "bounce")
         dt = min(self.settle,t)-self.slide.start
         span = self.settle-self.slide.start
         u = min(1.,dt/span) if span else 1.
@@ -149,7 +160,7 @@ class Drop:
             return dict(phase="broken",impacts=self.hits)
         p,v,phase = self.state(t)
         return dict(phase=phase,position_m=p.round(6).tolist(),velocity_m_s=v.round(6).tolist(),
-                    mass_kg=self.mass,rest_s=round(self.settle,7),impacts=self.hits)
+                    mass_kg=self.mass,rest_s=round(self.settle,7) if self.settle<self.until else None,impacts=self.hits)
 
 
 class Drops(dict):
@@ -159,12 +170,23 @@ class Drops(dict):
         self.data = data
 
 
-def prepare(data,meshes):
+def prepare(data,meshes,actions=None):
+    if actions is None:
+        from . import pieces
+        actions = pieces.actions(data)
+    schedules = {name:schedule for group,schedule in actions.values() for name in group}
     objects = data["objects"]
     result = Drops(data)
     for name,item in objects.items():
         if "drop" in item:
-            result[name] = Drop(item,meshes[name],objects[item["drop"]["support"]],"$.objects."+name+".drop",data["duration"])
+            key = item["drop"]["support"]
+            support = objects[key]
+            if key in schedules:
+                from .pieces import lifetime
+                support = dict(support,lifetime=lifetime(schedules[key]))
+            result[name] = Drop(item,meshes[name],support,"$.objects."+name+".drop",data["duration"])
+            if name in schedules and schedules[name][2] is not None:
+                result[name].fracture(schedules[name][2])
         if isinstance(item.get("splashes"),str):
             # Emitter coordinates differ even when two objects share a source.
             from .environment import Weather, landings
