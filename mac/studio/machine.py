@@ -44,8 +44,9 @@ def groups(name, kind=""):
     older each kind has a tree of its own."""
     with suppress(OSError):
         own = [line.strip().split(":", 2)[2] for line in open("/proc/self/cgroup") if kind in line.split(":")[1].split(",")]
-        place = Path("/sys/fs/cgroup", kind, *(k.lstrip("/") for k in own))
+        top = Path("/sys/fs/cgroup"); place = Path(top, kind, *(q for k in own for q in k.split("/") if q not in ("", "..")))
         for one in (place, *place.parents):
+            if not one.is_relative_to(top): break
             with suppress(OSError):
                 yield one, (one/name).read_text().split()
 
