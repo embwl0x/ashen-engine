@@ -404,13 +404,12 @@ def raised(d,q):
     return np.interp(h,np.arange(64),table[0,:,3])*size*d["relief"]-depth
 
 
-def nature(g,t):
+def nature(g,t,x,y):
     """What a piece is like at its finest: its slope, how far it runs one way, how much of it stands out, how its colour
     follows its height, and how much of its colour does not."""
     from scipy.ndimage import gaussian_filter
     h = t[0,g[3],3].astype(float)
     ink = np.stack([t[0,g[i],i] for i in range(3)],2).astype(float)@t[18,:3,:3]
-    y,x = np.gradient(h*256)
     xx,yy = (x*x).mean(),(y*y).mean()
     h -= gaussian_filter(h,3,mode="wrap")
     ink -= gaussian_filter(ink,(3,3,0),mode="wrap")
@@ -442,7 +441,7 @@ def smalls(d,like,rough):
     return [[wide,long,d["dense"],np.clip(deep,-most,most)],
             [slope,min(16,(1+abs(lay))/max(.06,1-abs(lay)))*(1 if lay>=0 else -1),np.clip((dot/6e-5)**(1/3),1.8,5)*shows,stray],
             [*2.5*like["follows"]*d["contrast"],2*np.hypot(like["own"],.5*like["follows"].mean())*d["contrast"]],
-            [min(.7,abs(like["lean"])/2),abs(lay)*(1-d["dense"])*like["dark"],max(0,deep)/max(1e-9,deep+.5*wide),-1 if every else d["lay"]=="free" and abs(lay)>.7]]
+            [min(.7,abs(like["lean"])/2),abs(lay)*(1-d["dense"])*like["dark"],max(0,deep)/max(1e-9,deep+.5*wide),-1 if every else "stray" not in d and d["lay"]=="free" and abs(lay)>.7]]
 
 
 def palette(numbers):
@@ -458,15 +457,30 @@ def palette(numbers):
     return rows
 
 
-def mirrors(mat):
+def reflected(rough):
+    """The two mirror bits, given the least roughness where the surface is metal."""
+    return int(rough<.85)+2*int(rough<.1)
+
+
+def mirrors(mat, mixed=False):
     """Whether what a thing is made of shows its surroundings: 1 as metal does, 3 when it is polished too."""
     i,found = getattr(mat,"matter",0)-32,0
-    if i<=0: return 0
+    if i<=0: return mixed.mirrors if mixed else 0
     for d,*_ in (recipes[k] for k in (i,recipes[i][1]) if k):             # it and what lies over it, as the shader has them
         if max(d["metal"],mat.metallic)>.3:
             rough = mat.roughness-.55+(d["roughness"] if "roughness" in d else float(source(d["piece"])[1][17,32,0]))
-            found |= (rough<.85)+2*(rough<.1)
+            found |= reflected(rough)
     return found
+
+
+def measured(key,changed):
+    """The two layers and measurements belong to the piece, however many recipes use it."""
+    g,t = once(_source,key,changed)
+    h = t[0,g[3],3].astype("f4")
+    y,x = np.gradient(h*256)
+    ranks = np.rint(np.arange(64)*255/63).astype("u1")[g]
+    relief = np.clip(128+np.stack((x,y,h*76),2)*127.5,0,255).astype("u1")
+    return t.astype("f4"),nature(g,t,x,y),(ranks[:4].transpose(1,2,0),np.dstack((ranks[4],relief)))
 
 
 def layers(rows):
@@ -474,18 +488,14 @@ def layers(rows):
     pieces,atlas,curves,likes = {},[],[],[]
     table = np.zeros((max(rows)+1,64,4),"f4")
     for i in sorted(rows):
-        d,cover,wear,_ = rows[i]
+        d,cover,wear,changed = rows[i]
         key = d["piece"]
         if key not in pieces:
-            g,t = source(key)
+            t,like,images = once(measured,key,changed)
             pieces[key] = len(curves)
-            curves.append(t.astype("f4"))
-            likes.append(nature(g,t))
-            h = t[0,g[3],3].astype("f4")
-            y,x = np.gradient(h*256)
-            ranks = np.rint(np.arange(64)*255/63).astype("u1")[g]
-            relief = np.clip(128+np.stack((x,y,h*76),2)*127.5,0,255).astype("u1")
-            atlas.extend((ranks[:4].transpose(1,2,0),np.dstack((ranks[4],relief))))
+            curves.append(t)
+            likes.append(like)
+            atlas.extend(images)
         j = pieces[key]
         axes = curves[j][18,:4,:3]
         mean = axes[3]

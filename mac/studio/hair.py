@@ -78,7 +78,14 @@ def fur(clay, mesh, part, color=None, *, length=2., lie=(0, 1, -.35), count=None
     path = r[:, None]+long*(way[:, None]*(.80*u+.12*u*u)+n[:, None]*(.52*u-.34*u*u))+near[:, None]*(.08 if vane else .45)*u**1.5
     if curl: a = np.cross(way, n); turn = 6.283*u*curl+rng.uniform(0, 6.283, (count, 1, 1)); path = path+(a[:, None]*np.sin(turn)+n[:, None]*np.cos(turn))*u*length*.12
     path[..., 2] = np.maximum(path[..., 2], p[:, 2].min())
-    ink = s[cKDTree(p).query(r)[1],:3] if color is None else np.asarray(color)
+    if color is None:
+        roots = s[cKDTree(p).query(r)[1]]
+        if getattr(clay, "materials", None):
+            from .clay import made
+            roots, mixed = made(roots, clay.materials)
+            if mixed: roots = mixed.inked(roots)
+        ink = roots[:, :3]
+    else: ink = np.asarray(color)
     ink = np.clip(ink*np.exp(rng.normal(0,.14,(count,1))),0,.95)
     if vane:
         # Split the vane into ribs on either side of the shaft, all carried by the same root.

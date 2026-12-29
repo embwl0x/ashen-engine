@@ -35,13 +35,18 @@ VERBS = {"add": 0, "cut": 1, "keep": 2, "swell": 3, "crease": 3, "rough": 4, "pa
 EDGES = {"melt": 0, "bevel": 1, "round": 2, "seam": 3, "bead": 4}         # what runs along the line where a stroke meets what is there
 GRAINS = {"smooth": 0, "folds": 1, "fine": 2, "plates": 3}
 LOOKS = {"skin": -9., "lip": -9.3, "eye": DETAIL_EYE, "hair": -11., "cloth": -12., "leather": LEATHER, "ink": INK}      # below -8.5 the surface is lit as a living thing
-MADE = {}                                                                # what each number from known stands for
 
 
-def known(words):
-    """A number for a material that is the same tomorrow, as sculptures are kept. What it is called in a picture is only known there."""
-    key = json.dumps(words, sort_keys=True); n = 33+int(hashlib.sha1(key.encode()).hexdigest()[:6], 16)//2; MADE[n] = words
-    return float(n)
+def materials(parts):
+    """Small exact numbers local to the sculpture. The same ordered list goes into the names of its kept parts."""
+    def words(s):
+        if isinstance(s, dict):
+            if "made" in s: yield json.dumps(s["made"], sort_keys=True)
+            for k, v in s.items():
+                if isinstance(v, dict) and k != "made": yield from words(v)
+            if isinstance(s.get("strokes"), list):
+                for v in s["strokes"]: yield from words(v)
+    return {key: i for i, key in enumerate(sorted({key for p in parts.values() for key in words(p)}), 33)}
 
 
 # Views as the direction the eye looks, the way across and the way up.
@@ -220,7 +225,8 @@ def sound(folder, got, of=0):
 class Clay:
     """A sculpture ready to be meshed. `parts` is the dictionary described above."""
 
-    def __init__(self, parts, fine=1.):
+    def __init__(self, parts, fine=1., materials_=None):
+        self.materials = materials(parts) if materials_ is None else materials_
         parts = {n: dict(q, strokes=list(q["strokes"])) for n, q in parts.items()}
         def alone(name):                                                # a group marked alone becomes a hidden part that is joined on
             for k, s in enumerate(parts[name]["strokes"]):
@@ -246,17 +252,24 @@ class Clay:
                     visit(s["of"], (*path, n))
             order.append(n)
         for n in self.names: visit(n)
+        kinds = {}
         for n in order:
             q = parts[n]
             try: self.bases[n] = np.r_[self.tint(q.get("color", "#ffffff" if "made" in q else "#b8b0a8")), self.finish(q)].astype("f4")
             except ValueError as e: raise ValueError(f"{n}: {e}") from e
             try: opened = spread(q["strokes"])
             except (KeyError, TypeError, IndexError) as e: raise ValueError(f"{n}: a group of strokes is missing or misreads {e}") from e
+            kinds[n] = {self.bases[n][5]}
             for k, s in enumerate(opened):
                 called = s.get("name", f"stroke {k+1}")
-                try: self.stroke(n, s)
+                try:
+                    self.stroke(n, s)
+                    if s.get("own"): kinds[n].update(kinds[s["of"]])
+                    elif "look" in s or "made" in s: kinds[n].add(self.rows[-1]["look"][5])
                 except (KeyError, TypeError, IndexError) as e: raise ValueError(f"{n}, {called}: {json.dumps(s, default=str)[:160]} is missing or misreads {e}") from e
                 except ValueError as e: raise ValueError(f"{n}, {called}: {e}") from e
+            if min(kinds[n]) < 0 and max(kinds[n]) >= 32:
+                raise ValueError(f"{n}: give what is lit as a living thing a part of its own, apart from made materials")
         for n, q in parts.items():
             if "coarse" in q and self.boxes[n][0, 0] <= self.boxes[n][1, 0]: self.grid(n)
 
@@ -266,20 +279,17 @@ class Clay:
         if (a := np.asarray(c, float)).shape != (3,) or not np.isfinite(a).all(): raise ValueError(f"A color is #rrggbb or three numbers, not {c}")
         return a
 
-    @staticmethod
-    def finish(q):
+    def finish(self, q):
         look = q.get("look", "matte")
         if "made" in q:
             if "look" in q: raise ValueError("Give look or made, not both")
-            return [q.get("roughness", .55), q.get("metalness", 0.), known(q["made"])]
+            return [q.get("roughness", .55), q.get("metalness", 0.), self.materials[json.dumps(q["made"], sort_keys=True)]]
         if look in LOOKS: return [0, 0, LOOKS[look]]
         return [q.get("roughness", {"matte": .75, "metal": .3, "gloss": .2}.get(look, .6)), q.get("metalness", float(look == "metal")), q.get("grain", 0.) if q.get("grain", 0.) < 32 else 1.]       # from 32 on it is a material
 
     def dress(self, part, s, color=None):
         """What a stroke puts on: its own colour and finish, and those of its part where it has none."""
         own = "look" in s or "made" in s; base = self.bases[part]
-        if base[5] >= 32 and s.get("look") in LOOKS: raise ValueError(f"{part} is made of something. Give what is lit as a living thing a part of its own")
-        if "made" in s and base[5] < 0: raise ValueError(f"{part} is lit as a living thing. Give what is made of something else a part of its own")
         return [*(self.tint(color) if color is not None else (1, 1, 1) if "made" in s else base[:3]), *(self.finish(s) if own else base[3:])]
 
     # ---- one stroke ---------------------------------------------------------------------
@@ -574,11 +584,10 @@ def coat(p, s, cut=None):
 FINEST = 6e-4                                                            # metres of it in one dot of a picture. Closer than this all of it is drawn
 
 
-def seamed(q):
+def seamed(q, finishes):
     """A part whose every triangle is of one material. Where two meet, the triangles between them are cut along a smooth line, with
     points of its own for either side."""
-    p, n, s, corners, cut = q; kind = np.where(s[:, 5] >= 32, s[:, 5], 0)
-    if not kind.any(): return q
+    p, n, s, corners, cut = q; kind = finishes.kind(s[:, 5])
     c = np.array(corners, "u4").reshape(-1, 3).astype("i8"); k = kind[c]; some = (k != k[:, :1]).any(1)
     if not some.any(): return q
     t, k = c[some], k[some]; N = len(p); place = np.unique(p[t.ravel()], axis=0, return_inverse=True)[1].reshape(-1, 3)      # points on a sharp edge are there twice, and both are cut alike
@@ -604,27 +613,34 @@ def seamed(q):
     for v in range(3):
         r = np.flatnonzero(two & (lone == v)); w, u = (v+1) % 3, (v+2) % 3; x, y = by(v, w, r), by(u, u, r)
         out += [np.stack((t[r, v], by(v, v, r), by(u, v, r)), 1), np.stack((x, t[r, w], t[r, u]), 1), np.stack((x, t[r, u], y), 1)]
+    # New points lie last, in two runs along the same edges, then three at every junction.
+    _, first, back = np.unique(flat[on[one]], return_index=True, return_inverse=True)
+    finishes.seam = np.tile(N+first[back.ravel()], 2)
     r = np.flatnonzero(~two)
     if len(r):                                                           # three meet in the middle
+        finishes.seam = np.r_[finishes.seam, np.tile(count+np.arange(len(r)), 3)]
         for v in range(3): u = (v+2) % 3; mid = add(t[r], np.full((len(r), 3), 1/3), t[r, v]); x, y = by(v, v, r), by(u, v, r); out += [np.stack((t[r, v], x, mid), 1), np.stack((t[r, v], mid, y), 1)]
     return np.concatenate(P), np.concatenate(G), np.concatenate(L), np.concatenate(out).astype("u4").ravel(), np.concatenate(C) if len(cut) else cut
 
 
-def made(s):
-    """Looks with the numbers their materials have in this command, and whether there are any."""
-    if not (s[:, 5] >= 32).any(): return s, False
+def made(s, materials):
+    """Translate the kept numbers to this command's recipes. Always read from the original row."""
+    if not materials or s[:, 5].max() < 32: return s, False
     from .matter import recipe
-    s = s.copy()
-    for n in np.unique(s[s[:, 5] >= 32, 5]): s[s[:, 5] == n, 5] = 32+recipe(MADE[int(n)])
-    return s, True
+    from .flatten import Finishes
+    out = s.copy(); words = list(materials); kind = s[:, 5]
+    if (kind == kind[0]).all(): out[:, 5] = 32+recipe(json.loads(words[int(kind[0])-33]))
+    else:
+        for n in np.unique(kind[kind >= 32]): out[kind == n, 5] = 32+recipe(json.loads(words[int(n)-33]))
+    return out, Finishes(out)
 
 
 class Skin(Figure):
     """A finished part, in metres and `lift` centimetres higher. Its points are made when something asks for all of them. From
     far away a picture gets the same shape in fewer points."""
 
-    def __init__(self, p, q, s, i, cut, lift, hair, ends):
-        s, self.mixed = made(s); self.raw, self.normals, self.look, self.corners, self.cut, self.lift = p, q, s, i, cut if len(cut) else None, lift; kind = 11. if hair else -float(s[0, 5])
+    def __init__(self, p, q, s, i, cut, lift, hair, ends, mixed=False):
+        self.mixed = mixed; self.raw, self.normals, self.look, self.corners, self.cut, self.lift = p, q, s, i, cut if len(cut) else None, lift; kind = 11. if hair else -float(s[0, 5])
         if kind > 8.5: self.alive = 9 if kind < 9.6 else round(kind)
         self.hair = hair; self.ends = tuple(map(self.placed, ends))
         if not np.isfinite(self.ends).all(): raise ValueError("Figure vertices must be finite")
@@ -683,13 +699,16 @@ def strands(f, dot):
 def merged(f, dot, island=None):
     """One point for all that lie in half a dot, and for all of a larger patch where it is flat and of one colour."""
     p, n, s, count = f.positions, f.normals, f.surface, 0; low = p.min(0); group, left = np.full(len(p), -1), np.arange(len(p))
+    mixed = getattr(f, "mixed", False)
+    if mixed and mixed.seam is not None:
+        count = len(mixed.seam); group[-count:] = np.arange(count); left = left[:-count]
     for size in dot*np.array([8, 4, 2, 1, .5]):
         m, last = n[left], size < dot; a = ((p[left]-low)/np.float32(size)).astype("i8")
         side = (np.rint(m*1.5).astype("i8")+2) @ (25, 5, 1) if last else 0      # the two sides of a thin thing stay apart, and those of an edge
         cell = a[:, 0] << 43 | a[:, 1] << 25 | a[:, 2] << 7 | side if a.max() < 1 << 18 else np.unique(a[:, 0] << 32 | a[:, 1], return_inverse=True)[1] << 36 | a[:, 2] << 7 | side
-        if getattr(f, "mixed", False): cell = np.unique(np.stack((cell, s[left, 5].astype("i8"))), axis=1, return_inverse=True)[1].ravel()      # two materials stay apart
         if island is not None:                # The other side of a sleeve belongs with it. A hand touching it does not.
             cell = np.ravel_multi_index((*a.T,island[left]),(*a.max(0)+1,island.max()+1))
+        if mixed and mixed.split: cell = np.unique(np.stack((cell, mixed.kind(s[left, 5]).astype("i8"))), axis=1, return_inverse=True)[1].ravel()
         k = np.unique(cell, return_inverse=True)[1]; many = np.bincount(k); mean = lambda v: np.stack([np.bincount(k, w) for w in v.T], 1)/many[:, None]
         if last: good = np.ones(len(many), bool)
         else: bend = np.sqrt(np.maximum(1-(mean(m)**2).sum(1), 0)); x = s[left][:, [0, 1, 2, 5]]; spread = mean(x*x)-mean(x)**2; good = (bend < .04) & (bend*size < .05*dot) & (spread[:, :3].max(1) < 1.5e-4) & (spread[:, 3] < 1e-6)

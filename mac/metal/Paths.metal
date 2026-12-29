@@ -185,7 +185,7 @@ WHOLE inline Stop stopAt(const device CoreObject &o, CoreMet met, float3 dir, fl
 #endif
                          ) {
     const CoreHit s = coreHit(o,met.primitive_id,met.triangle_barycentric_coord);
-    const float3 finish = coreFinish(o,s.corner.x), a = corePoint(o,s.corner.x), optics = coreOptics(o.albedo.w);
+    const float3 finish = s.finish, a = corePoint(o,s.corner.x), optics = coreOptics(o.albedo.w);
     const bool plain = finish.z>=0.f && o.finish.z>-1.f;
     Stop at;
     at.base = s.albedo; at.n = at.round = s.normal;
@@ -214,7 +214,7 @@ WHOLE inline Stop stopAt(const device CoreObject &o, CoreMet met, float3 dir, fl
 #endif
 #if ASHEN_MATTER
     const float3 soil = o.surface ? float3(o.surface[2*s.corner.x+1]) : float3(0.f);
-    if (o.finish.z>=32.f && soil.z>-32.f) {
+    if (o.finish.z>32.f && soil.z>-32.f) {
         const float3 scale = sqrt(o.place[0].xyz*o.place[0].xyz+o.place[1].xyz*o.place[1].xyz+o.place[2].xyz*o.place[2].xyz);
         const float2 uv = met.triangle_barycentric_coord;
         const float3 third = float3(1.f-uv.x-uv.y,uv);

@@ -506,7 +506,7 @@ WHOLE inline float3 natureVertex(const device CoreObject &o, uint i, float3 at, 
 #else
     bool solid = o.finish.z>=0.f;
 #endif
-    bool eligible = solid && !o.smoke && (coreOptics(o.albedo.w).x<.05f) && o.finish.w<2.5f;
+    bool eligible = solid && o.wrapped!=~0u && (coreOptics(o.albedo.w).x<.05f) && o.finish.w<2.5f;
     if (eligible && view.climate.w>.01f) {
         float lift = natSnowLift(at, normal, view);
 #if ASHEN_GROW
