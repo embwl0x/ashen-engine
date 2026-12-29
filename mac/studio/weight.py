@@ -178,7 +178,7 @@ class Score:
             if "look" in k: d = k["look"] or {}; add("look", np.r_[spot(here, d["to"]), 1.] if "to" in d else np.array([d.get("turn", 0.), d.get("up", 0.), 0., 0.]))
             for h in HANDS:
                 if h not in k: continue
-                d = k[h]; add(h+"_on", float(d is not None), None if d else .5, 0 if d else -.5)
+                d = k[h]; add(h+"_on", float(d is not None), (d["time"]*k["beat"] if "time" in d else None) if d else .5, 0 if d else -.5)
                 if d is None: continue
                 of = d.get("of", "chest"); to = np.array(d["to"], float); add(h, np.r_[spot(here, to) if of == "world" else to*(1+(wide-1)*np.array([1, .5, .3])), FRAMES.index(of)], d["time"]*k["beat"] if "time" in d else None)
                 fresh = of_whom.get(h) != k["by"]; of_whom[h] = k["by"]

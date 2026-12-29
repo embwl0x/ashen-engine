@@ -11,7 +11,7 @@ from weakref import WeakKeyDictionary
 import numpy as np
 
 from ashen_core import Renderer
-from . import clay
+from . import clay, led
 from .body import GOALS, SIDE, body, goals
 from .later import Later
 from .joins import anchored
@@ -60,7 +60,7 @@ VERBS = {
 }
 VERBS["catch"] = VERBS["take"]
 VERBS["taste"] = dict(VERBS["drink"],speed=1.5)
-VERBS.update({k.replace("_"," "):v for k,v in GOALS.items() if k.replace("_"," ") not in VERBS})
+VERBS.update({k.replace("_"," "):v|(dict(seconds=2.8 if "wave" in k else 8) if "play" in v else {}) for k,v in GOALS.items() if k.replace("_"," ") not in VERBS})
 PACE = {"slowly":dict(speed=.66),"in a hurry":dict(speed=1.45),"tired":dict(speed=.76,tired=1),
         "angry":dict(speed=1.25,lean=7,grip_l="fist",grip_r="fist")}
 
@@ -894,6 +894,10 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
                 landing = path.pose(time,plan["hips"])
                 planted.append(place+facing@(landing.origin+rotate(z=landing.heading)@foot)*(.001*size))
         if t<=end or i==len(rows)-1: break
+        if "play" in row:
+            way,turned = led.deed(b,row,end-start,end-start,seed)[1]["home"]
+            place = place+facing@[*way,0]
+            heading += turned
         if beats: place = np.asarray(beats[-1].get("to",place))
         if "flight" in row: place = land
         if beats and name:
@@ -969,6 +973,10 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
     brace = burden*val("grasp")
     base["breath"] += brace*(2.6*np.sin(4.7*t+seed)-2*val("carry"))
     base["lean"] += brace*(13-16*val("carry"))
+    if "play" in row:
+        base["_led"] = led.deed(b,row,t-start,end-start,seed)
+        way,turned = base["_led"][1]["home"]
+        base.update(to=base["to"]+facing@[*way,0],heading=heading+turned)
     if "flight" in row:
         base["_air"] = 0<elapsed<air
         lift = np.sin(np.pi*elapsed/air)**2

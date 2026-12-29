@@ -12,7 +12,6 @@ from . import phrases, weight
 
 EARLY, AFTER = 4., 20.                             # seconds laid out before nought for what was already going on, and how many more at a time
 DANCES = ("groove", "two_step", "salsa", "charleston", "bounce", "sway")
-TWICE = {"left_hand": "right_hand", "right_hand": "left_hand"}
 
 
 def often(pace, off): return lambda long: max(1, round((long-off)/pace))
@@ -20,7 +19,7 @@ def often(pace, off): return lambda long: max(1, round((long-off)/pace))
 
 # A word: how its phrase fills some seconds, and the fewest it takes. One that is shorter than that is done faster.
 WORDS = dict(
-    idle=(lambda long, seed: phrases.rest(long, seed), 1.), wave=(lambda long, seed: phrases.wave(max(.6, long-.95)), 1.9), small_wave=(lambda long, seed: phrases.small_wave(max(.5, long-.6)), 1.3),
+    idle=(lambda long, seed: phrases.rest(long, seed), 1.), wave=(lambda long, seed: phrases.wave(max(.6, long-1.13)), 2.05), small_wave=(lambda long, seed: phrases.small_wave(max(.5, long-.76)), 1.45),
     cheer=(lambda long, seed: phrases.cheer(long), 1.9), point=(lambda long, seed: phrases.point(hold=max(.2, long-1.3)), 1.5), beckon=(lambda long, seed: phrases.beckon(often(.55, 1.2)(long)), 1.8),
     shrug=(lambda long, seed: [q for i in range(max(1, int(long/4))) for q in phrases.later(phrases.shrug(), 4*i)], 1.3), clap=(lambda long, seed: phrases.clap(often(.356, .95)(long)), 1.7), talk=(phrases.talk, 2.6),
     look=(phrases.look, 1.6), nod=(lambda long, seed: phrases.nod(max(1, int(long/.9))), 1.3), bow=(lambda long, seed: phrases.bow(max(.2, long-2.)), 2.2), hop=(lambda long, seed: phrases.hop(max(1, int(long/.95+.2))), 1.), reach=(lambda long, seed: phrases.reach(hold=max(.1, long-1.7)), 1.8))

@@ -187,20 +187,21 @@ GOALS = dict(
     tired=dict(travel=.49,tired=.9), climb=dict(route=[dict(stairs=4)]),
     sit=dict(seat=[0,.36,.44],lean=7,lap=.72), squat=dict(drop=.32,lean=36,reach_l=[.1,-.9,.21],reach_r=[-.1,-.9,.21]),
     raise_arm=dict(reach_l=[.12,-.12,.98],fingers_l=[0,0,1],edge_l=[-1,0,0]),
-    wave=dict(reach_l=[.62,-.36,.55],fingers_l=[0,0,1],edge_l=[-1,0,0],wave=1,grip_l="open"),
+    wave=dict(play="wave"),
     hips=dict(reach_l=[.015,-.06,-.66],reach_r=[-.015,-.06,-.66],elbow_l=[1,.35,0],elbow_r=[-1,.35,0],
               fingers_l=[-.45,-.62,-.55],fingers_r=[.45,-.62,-.55]),
     folded=dict(reach_l=[-.55,-.36,-.29],reach_r=[.54,-.36,-.52],elbow_l=[.52,-.34,-1],elbow_r=[-.52,-.34,-1],
                 fingers_l=[-1,.3,.32],fingers_r=[1,.3,.12],edge_l=[0,0,1],edge_r=[0,0,1]),
     carry=dict(reach_l=[.02,-.64,-.55],reach_r=[-.02,-.64,-.55],grip_l="handle",grip_r="handle",lean=-4),
     lean=dict(lean=16,reach_l=[.1,-.9,-.2],reach_r=[-.1,-.9,-.2],fingers_l=[0,0,1],fingers_r=[0,0,1]),
-    dance=dict(sway=1,reach_l=[.8,-.27,.22],reach_r=[-.48,-.65,-.23]),
+    dance=dict(play="dance"),
     point=dict(reach_l=[.14,-.94,.18],fingers_l=[0,-1,.1],edge_l=[0,0,1],grip_l=[.72,0,.88,.91,.94]),
     drink=dict(reach_l=[-.23,-.48,.13],elbow_l=[.6,-.3,-1],fingers_l=[-.5,-.62,.73],grip_l="cup"),
     pick_up=dict(beats=[dict(at=0),dict(at=.65,hand_l=[.3,-.44,1.1],lean=14,grip_l="open"),
                         dict(at=.87,hand_l=[.3,-.44,1.1],lean=14,grip_l="cup"),
                         dict(at=1.48,hand_l=[.26,-.3,1.32],grip_l="cup")]),
     take=dict(reach_l=[.06,-.89,-.32],fingers_l=[0,-1,0],edge_l=[0,0,1],grip_l="cup"))
+GOALS.update({k:dict(play=k) for k in ("small_wave","groove","two_step","salsa","charleston","bounce")})
 
 
 def intention(row):
@@ -802,7 +803,17 @@ class Body(SimpleNamespace):
                 if key in left and key in right and isinstance(left[key],dict) and isinstance(right[key],dict):
                     obj = {k:a*np.asarray(left[key].get(k,0))+b*np.asarray(right[key].get(k,0)) for k in left[key].keys()|right[key].keys()}
                     left[key] = right[key] = obj
+        from .led import lead, told as asked
+        led = None if walk else rows[0][1]["_led"] if "_led" in rows[0][1] else asked(self,do,u)
+        if led and "_led" not in rows[0][1]:
+            way = rotate(z=sum(w*r.get("heading",0) for w,r in rows))@[*led[1]["home"][0],0]
+            rows = [(w,r|dict(to=np.asarray(r.get("to",(0,0,0)))+way,heading=r.get("heading",0)+led[1]["home"][1])) for w,r in rows]
         M,T = skeleton(self,u,walk,turn or {},grip,aim or {},rows,ground,do)
+        if led:
+            # What holds, reaches or looks at something stays with it.
+            keep = {"hand"+k:1 if aim and k[1:] in aim else sum(w for w,r in rows if any(a+k in r for a in ("hand","reach","hold"))) for k,_ in SIDE}
+            keep["head"] = sum(w for w,r in rows if "gaze" in r and "_led" not in r)
+            if led[0]: M,T = lead(self,M,T,*led,M[0]@self.joints["Root"]+T[0] if "Root" in self.joints else T[0],M[0],turn or {},keep,ground)
         told = [(w,{k:v for k,v in r.items() if k.startswith(("reach","hand","hold")) or k in ("lap","touch","grasp","seat","seat_half")}) for w,r in rows]
         if "_seat" in rows[0][1]:
             weight,target = rows[0][1]["_seat"]
