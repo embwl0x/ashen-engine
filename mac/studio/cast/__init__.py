@@ -8,7 +8,7 @@ import numpy as np
 from scipy.sparse import csr_matrix
 from scipy.spatial.transform import Rotation
 
-from .. import clay, body, head as faces, face as features, hair, haircut, hairwords, human, sculpt, tress
+from .. import clay, body, head as faces, face as features, hair, haircut, hairwords, human, sculpt, steps, tress
 from ..crew import once
 from ..once import lasting
 from ..sculpt import Figure, rotate, norm
@@ -164,8 +164,8 @@ def dressed(value,index,base,dyes,rng,seed):
     return w,w["height"]/1.69
 
 
-def performance(b,w,move,u):
-    """Direct the measured joints. The body sets contact, balance and finger bends."""
+def performance(b,w,move,u,pace=None):
+    """Direct the measured joints. The body sets contact, balance and finger bends. `pace` has the seconds and metres of two steps."""
     a = 2*np.pi*u
     s,c = np.sin(a),np.cos(a)
     walk = move in ("walk","run")
@@ -194,6 +194,7 @@ def performance(b,w,move,u):
             elif g.get("reading"): aim[side] = [(d*.18,-.55,-1),(-d*.54,-1,1.15),(-d*.27,-.46,.85),(-d,0,0)]
             else: aim[side] = [(d*.32,0,-1),(d*.07,-.08,-1),(0,0,-1),(0,-1,0)]
     track,goal = w.get("pose",{}),dict(run=1,lean=9) if move=="run" else {}
+    if walk and pace: goal.update(period=pace[0],_stride=pace[1])
     if isinstance(track,list):
         from ..bones import between_poses
         first,last,h = between_poses(track,u*track[-1]["at"])
@@ -250,7 +251,7 @@ def performance(b,w,move,u):
     return f
 
 
-CODE = hashlib.sha1(b"".join(f.read_bytes() for f in (*sorted(Path(__file__).parent.glob("*.py")),*(Path(m.__file__) for m in (body,faces,features,hair,haircut,hairwords,tress,human,clay,sculpt))))
+CODE = hashlib.sha1(b"".join(f.read_bytes() for f in (*sorted(Path(__file__).parent.glob("*.py")),*(Path(m.__file__) for m in (body,steps,faces,features,hair,haircut,hairwords,tress,human,clay,sculpt))))
                     +drape.KEY.encode()).hexdigest()
 
 
@@ -279,7 +280,7 @@ def gait(key):
     if period<=0: raise ValueError("End the pose or move after zero, for instance at 2 seconds")
     stride = 2*w.get("step",0)
     if not stride and (actions or move in ("walk","run")):
-        stride = kept(("stride",key[0]),"m",lambda:[tread(w)])[0][0]
+        stride = kept(("stride",key[0]),"m",lambda:[tread(w)])[0][0]*(1.57 if move=="run" else 1)
     return float(beat),float(period),stride
 
 
@@ -476,7 +477,7 @@ def acted(style,move,pace,seed,block=0):
                 start = q.get("from",0)
                 if q["move"]!="turn" and start<=u*period<q.get("to",period):
                     act,phase = q["move"],(u*period-start)/beat
-        f = performance(b,w,act,phase)
+        f = performance(b,w,act,phase,(beat if actions else period,stride))
         if actions:
             at,yaw = along(path,u*period)
             travel.append(at)
