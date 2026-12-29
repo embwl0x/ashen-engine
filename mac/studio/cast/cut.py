@@ -48,6 +48,9 @@ def neckline(b,ids,t,seams,height):
     x,_,z = b.points[ids].T/(height/1.69)
     top = b.points[b.ring].mean(0)[2]/(height/1.69)
     tuck = .014*height*(np.clip((top-z)/.032,0,1)*np.clip((z-top+.30)/.075,0,1)*np.clip((.21-abs(x))/.08,0,1))[:,None]
+    if not throat:
+        from .neck import ease
+        tuck *= ease(-.05,-.18,z-top)[:,None]
     tuck += under[:,None]
     if throat:
         # Fair the joined rings in the posed skin.
@@ -63,9 +66,7 @@ def neckline(b,ids,t,seams,height):
         blend = np.isin(band,throat).astype("f4")
         for _ in range(3): blend = np.maximum(blend,.56*(adj@blend>0))
         blend = blend[:,None]
-    close = partial(closed,tuck,band,blend,mean,tri)
-    close.band = band
-    return close
+    return partial(closed,tuck,band,blend,mean,tri)
 
 
 def closed(tuck,band,blend,mean,tri,p,n):

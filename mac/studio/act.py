@@ -254,7 +254,9 @@ def project(p,i,ids,tri,edges,n,recent=None,key=None):
 
 
 def player(row):
+    from .cast.neck import Spine
     b = body(json.loads(row))
+    b.neck = Spine(b)
     b.rest = np.array(list(b.joints.values()))
     b.offsets = b.rest-b.rest[b.parent]
     depth = np.zeros(len(b.parent),int)
@@ -459,7 +461,7 @@ def costume(key,style,color):
 
 def appearance(key,style,color,fine):
     """Fit the chosen face into the drawing. The cloth keeps its original vertex numbers."""
-    from .cast import kind_of, split
+    from .cast import Neck, kind_of, split
     from .cast.cut import beneath, finer, neckline, seen
     from .hair import EYES, Worn
     from .tress import Ground
@@ -486,8 +488,13 @@ def appearance(key,style,color,fine):
         lies = np.r_[lies[:start],np.zeros(len(face),bool),lies[end:]]
     some,back = seen(v,t,drawn_panels)
     t = back[t].astype("u4")
-    close = neckline(b,ids,t,(back[throat[0]].tolist() if throat[0] else throat[0],throat[1]),height)
-    ink = v[some][:,[6,7,8,10,11,12]]
+    close = neckline(b,ids,t,([],throat[1]),height)
+    local = place.copy()
+    local[4:] = back[place[4:].astype(int)-1]+1
+    neck = Neck(b,v[some],t,ids,back[throat[0]],local)
+    visible,t = neck.v,neck.t
+    del neck.v,neck.t
+    ink = visible[:,[6,7,8,10,11,12]].copy()
     # A single figure uses the iris and hair finishes directly, without the crowd instance tags.
     kind = ink[:,5]
     separate = getattr(Renderer,"draws_pieces",False)
@@ -499,7 +506,7 @@ def appearance(key,style,color,fine):
         ink[inside,3:5] = -1-back[lips]
         kind[inside&(kind<-9)] += 7
     flesh = (kind<-8)&(kind>-9.5)
-    ink[flesh,3:5] = (v[some][flesh][:,[0,2]]-.37*v[some][flesh,1:2])*1000
+    ink[flesh,3:5] = (visible[flesh][:,[0,2]]-.37*visible[flesh,1:2])*1000
     ink[:,5] = np.select([(kind<-10.5)&(kind>-12),(kind<-9.5)&(kind>-12),(kind<-9.15)&(kind>-12),flesh],[-3,-4,-2,-1],kind)
     # The whole figure, for all who measure or export it, has the hair of some way off where the close one has a drawing of its own.
     far = 0 if opts.get("_close") and not separate else 1
@@ -513,22 +520,22 @@ def appearance(key,style,color,fine):
     parts = []
     if separate:
         real = ink.copy()
-        real[:,3:] = v[some][:,10:13]
-        parts = split(kind_of(v[some][:,12]),t,real,v,some,place)
+        real[:,3:] = visible[:,10:13]
+        parts = split(kind_of(visible[:,12]),t,real,visible,np.arange(len(visible)),local)
         parts = [(kind,take,look*np.array([1,1,1,1,place[3],1],"f4") if kind==11 else look,corners) for kind,take,look,corners in parts]
     hem = next((np.unique(back[a:last]) for a,_,panel,*_,last in panels if "length" in panel and panel.get("flare")),()) if opts.get("coat") else ()
     home = place[:3]+[0,0,.01*EYES*place[3]]-b.joints["head"]
     ink.flags.writeable = t.flags.writeable = False
     if hair:
         full = np.vstack((ink,np.column_stack((hair.surface[:,:3],hair.streak,np.full(len(hair.streak),-3,"f4")))))
-        all_t = np.concatenate((t,hair.corners+len(some)))
+        all_t = np.concatenate((t,hair.corners+len(visible)))
         full.flags.writeable = all_t.flags.writeable = False
         strength = opts.get("locks",hair.loose)
-        ground,at = None,100*(v[some,:3]-place[:3])/place[3]-[0,0,EYES]
+        ground,at = None,100*(visible[:,:3]-place[:3])/place[3]-[0,0,EYES]
         low,high = (100*edge(0)-[0,0,EYES] for edge in (hair.box.min,hair.box.max))
-        if low[2]<-14:
-            lies = np.flatnonzero(lies[some])
-            within = np.full(len(some),-1)
+        if low[2]<-9:
+            lies = np.union1d(np.flatnonzero(lies[some]),neck.band)
+            within = np.full(len(visible),-1)
             within[lies] = np.arange(len(lies))
             faces = within[t.reshape(-1,3)]
             ground = Ground(at[lies],faces[(faces>=0).all(1)],low,high)
@@ -549,6 +556,9 @@ def appearance(key,style,color,fine):
         start = back[int(place[4])]
         pos[start:start+len(delta)] += delta@R.T*(.01*place[3])
         n[start:start+len(dn)] += dn@R.T
+        pos,n = neck.extend(pos,n)
+        C = p.frames[neck.spine.chest]
+        neck.pose(pos,n,C,p.joints["spine_03"]-C@b.joints["spine_03"],R,delta*(.01*place[3]))
         mesh = Figure(pos,n,ink,t)
         if hair:
             shift = eyes-R[:,2]*(.01*EYES*place[3])

@@ -610,7 +610,7 @@ class Crowd:
             if u>1e-6 or act:
                 b = poses[(int(j)+1)%len(poses)]
                 p,n = mesh.positions+u*(b.positions-mesh.positions),mesh.normals+u*(b.normals-mesh.normals)
-                if act: act(p,n,t,int(j)%len(poses),spin,u)
+                if act: awake = act(p,n,t,int(j)%len(poses),spin,u)
             # Both keys enclose their linear blend. A gaze or breath can change the extent.
             radius = mesh.radius if not act and hasattr(mesh,"radius") else np.sqrt(np.einsum("ij,ij->i",p,p).max())
             reach = radius*scale[pick,None]
@@ -635,11 +635,13 @@ class Crowd:
                     piece.known_as += ".hair"
                     count = players.last_key(period)+1 if phase is None else len(poses)
                     def between(bone): return bone[int(j)%len(bone)]*(1-u)+bone[(int(j)+1)%len(bone)]*u
-                    a = between(heads)
-                    if spin is not None:
-                        a[:,3] += (np.eye(3)-spin)@a[:,:3]@players.PIVOT
-                        a[:,:3] = spin@a[:,:3]
+                    a = awake if act else between(heads)
                     chest = between(hair.chest)
+                    under = None
+                    if hasattr(hair,"nape"):
+                        ground,at,size = hair.nape
+                        points = (p[at]-chest[:,3])@chest[:,:3]*(100/size**2)-[0,0,players.human.EYES]
+                        under = lambda ground=ground,points=points:ground.now(points)
                     place = piece.records[:,:12].reshape(-1,3,4)
                     normal = piece.records[:,12:24].reshape(-1,3,4)
                     place[:,:,3] += place[:,:,:3]@a[:,3]
@@ -659,7 +661,7 @@ class Crowd:
                         height[3] += 5*t
                         if not wind.any(): height[:] = 0
                         key = (*gust,*wave,*height)
-                        if key not in cuts: cuts[key] = Worn.between(hair,a,chest,gust,((*wave,0),height))
+                        if key not in cuts: cuts[key] = Worn.between(hair,a,chest,gust,((*wave,0),height),under)
                         one.mesh = cuts[key]
                         box = one.mesh.bounds()@frame[:,:3].T+frame[:,3]
                         one.low,one.high = box.min(0),box.max(0)

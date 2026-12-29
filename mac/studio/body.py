@@ -961,11 +961,13 @@ class Body(SimpleNamespace):
         if "_seat" in rows[0][1]:
             weight,target = rows[0][1]["_seat"]
             told.append((weight,dict(seat=target)))
+        if hasattr(self,"neck"): self.neck.carry(M,T)
         return M,T,told,bool(do),bool(ground),4*np.pi*u if walk else None
 
     def flesh(self,M,T,rows,do=True,ground=True,swing=None):
         """The body round bones that stand already."""
         p = skin(self,M,T)
+        if hasattr(self,"neck"): self.neck.skin(p,M,T)
         if do:
             clear(self,p,rows)
             for weight,row in rows:
