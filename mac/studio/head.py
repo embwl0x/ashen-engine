@@ -465,15 +465,16 @@ def face(w,m,j,add,portrait=False,fine=True):
     b,_,tris,_ = kit()
     p = shape(w,m)
     acting = any(k in w for k in ("feel","speech","mouth","together"))
-    if j>1 and not acting:
-        # Nobody that far off is asked what the face does, so it keeps one look of its own, with the eyes open.
-        p += motion(w,p,(2-.81*w["seed"])%(3.18+.31*(w["seed"]%6)))
     # Cut the hat and comb for this vault.
     vault = p[:11248]-[0,0,human.EYES]
     cap = vault[(vault[:,2]>2)&(abs(b[:11248,0])<7.64)]
     m.update(width=np.ptp(cap[:,0])/14.6,depth=np.ptp(cap[:,1])/18.6,forehead=cap[:,2].max()/10.8,slope=1)
     ridge = (vault[:,2]>.3)&(vault[:,2]<2.6)&(abs(vault[:,0])<5)
     m.update(_vault=p[:11248],_bare=p[:11248].copy(),spacing=(p[21451,0]-p[23021,0])/6.7,_brow=vault[ridge,1].min())     # glasses sit in front of these eyes
+    if j>1 and not acting:
+        # Nobody that far off is asked what the face does, so it keeps one look of its own, with the eyes open.
+        # What is worn was measured before, for it is one size from near and far.
+        p += motion(w,p,(2-.81*w["seed"])%(3.18+.31*(w["seed"]%6)))
     hair,skin = w["hair"],w["skin"]
     far = j>1
     take,t = cut(j,not far and (acting or portrait))
