@@ -71,7 +71,7 @@ struct CoreSeen {            // where a vertex lies on one picture
     uchar seen, share;       // how much of the light there is its own, and how much of its coat is this picture
     packed_char4 own;        // -127 where it wears its own colour, how much it lies in a hollow, how solid a thin cloth is, 0 for all that is no such cloth and -1 for the hem of a veil over open lips, whose `at` is the vertex it hangs down to, and how strong the light along an outline is there, 32 for twice as much. On its second picture how its light goes with the side it is seen from: once and twice round, 127 for e times as much
 };
-#if ASHEN_WORN
+#if ASHEN_WORN || ASHEN_RELIGHT
 #define CoreWornPicture texture2d<float>
 #else
 #define CoreWornPicture ulong
@@ -91,7 +91,7 @@ struct CoreWear {            // one mesh in one pose
     const device CoreBind *bind;   // which bones have turned it since the pictures were taken, or null
     const device CoreBone *bones;
     const device CoreCloth *tone;  // or null
-    uint2 spare;
+    uint stands, sheer;      // rays can meet figures in either light, with or without thin cloth
     float4 middle[2];        // of the head and of the trunk, and in w how much its limbs have moved
     int4 kind;               // first knot of a gown or -1, whether it has the features of a face, pictures in the set, the ones for raised arms last, and how far red, green and blue go along where its light goes with the side, 64 for all the way, eight bits each
 };
@@ -1237,6 +1237,34 @@ inline float3 coreGloss(float3 n, float3 v, float3 l, float wide, float3 face, f
           *coreAgain(face,metal,coreLost(wide,min(nv,1.f)));
 }
 
+#if (ASHEN_PAINT && ASHEN_VEIL) || ASHEN_SHEER
+inline float coreThreshold(float2 pixel) {
+    uint2 cell = uint2(pixel) & 3u;
+    const float order[16] = {0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5};
+    return (order[4*cell.y+cell.x]+.5f)/16.f;
+}
+#endif
+
+#if ASHEN_SHEER
+inline float coreSheer(const device CoreWear &wear, uint i) {
+    return max(0.f,float(char4(wear.seen[i*uint(wear.kind.z)].own).z))/127.f;
+}
+
+struct CoreClothCast { float4 position [[position]]; float sheer; float depth [[center_no_perspective]]; };
+struct CoreClothCaught { float4 position [[position]]; float sheer; CoreDepth depth; };
+vertex CoreClothCast coreClothCaster(uint i [[vertex_id]], uint id [[instance_id]],
+                                     const device CoreObject *objects [[buffer(0)]], constant CoreView &view [[buffer(1)]],
+                                     constant uint &level [[buffer(5)]]) {
+    const float4 p = coreCast(objects[id],i,view,level);
+    return {p,coreSheer(*objects[id].wear,i),p.z};
+}
+fragment float2 coreClothSlope(CoreClothCaught in [[stage_in]]) {
+    const float2 slope = coreSlant(in.depth);
+    if (in.sheer > 0.f && in.sheer < coreThreshold(in.position.xy)) discard_fragment();
+    return slope;
+}
+#endif
+
 #if ASHEN_PAINT && ASHEN_VEIL
 struct CoreCast { float4 position [[position]]; float2 wrap; float4 ink; uint own [[flat]]; float depth [[center_no_perspective]]; };
 struct CoreCaught { float4 position [[position]]; float2 wrap; float4 ink; uint own [[flat]]; CoreDepth depth; };
@@ -1252,10 +1280,8 @@ vertex CoreCast coreVeilCaster(uint i [[vertex_id]], uint id [[instance_id]],
 fragment float2 coreVeilSlope(CoreCaught in [[stage_in]], const device CoreObject *objects [[buffer(4)]]) {
     const device CorePaint &q = *objects[in.own].paint;
     float solid = coreLook(q,in.wrap,in.ink,bias(0.f)).opacity;
-    uint2 cell = uint2(in.position.xy) & 3u;
-    const float order[16] = {0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5};
     const float2 slope = coreSlant(in.depth); // before anything is thrown away
-    if (solid < (q.light.w > 1.5f ? (order[4*cell.y+cell.x]+.5f)/16.f : q.way.y)) discard_fragment();
+    if (solid < (q.light.w > 1.5f ? coreThreshold(in.position.xy) : q.way.y)) discard_fragment();
     return slope;
 }
 #endif
@@ -1482,7 +1508,7 @@ inline float3 strandPoint(const device CoreObject &o, uint i, constant CoreView 
 
 #endif
 
-#if ASHEN_WORN
+#if ASHEN_WORN || ASHEN_RELIGHT
 constant float coreWornLit = 1.6f; // LIT in around.py
 struct CoreWornAt { float2 at[4]; float4 seen, share; int4 which; float plain, hollow, sheer, glow; bool own; };
 inline CoreWornAt coreWornAt(const device CoreObject &o, uint facet, float3 where) {
@@ -1514,17 +1540,15 @@ inline CoreWornAt coreWornAt(const device CoreObject &o, uint facet, float3 wher
     return out;
 }
 
-#if ASHEN_STANDS
 // How much a corner is skin, below 0, or -3 for hair, and how light its pictures have it for the way it faces. told() in daylit.py packs them.
 inline float2 coreTold(const device CoreObject &o, uint i) {
     const float both = coreFinish(o,i).y, kind = floor(both*.5f);
     return float2(kind > 31.f ? -3.f : -kind/31.f,both-2.f*kind-.5f);
 }
-#endif
 
 // How much lighter a place is from the side it is seen from now than on the whole: a throat lies in the shadow of the jaw from
 // the side and is lit from the front. The eye is taken along with every turn of its bones since the pictures.
-WHOLE inline float3 coreSwing(const device CoreObject &o, uint facet, float3 where, float3 eye, thread float &fold) {
+WHOLE inline float3 coreSwing(bool stands, const device CoreObject &o, uint facet, float3 where, float3 eye, thread float &fold) {
     const device CoreWear &wear = *o.wear;
     float light = 0.f; if (wear.tone) for (int c=0; c<3; ++c) light += where[c]*wear.tone[o.corners[3*facet+uint(c)]].light;
     if (wear.bind) for (int c=0; c<3; ++c) { // cloth is dark down in a fold and light along its crest, wherever its folds go
@@ -1535,9 +1559,7 @@ WHOLE inline float3 coreSwing(const device CoreObject &o, uint facet, float3 whe
             else light += change;
         }
     }
-#if ASHEN_STANDS
-    if (!wear.set->count.y) return exp(light); // in the light of a scene that of its pictures does not go round with the eye
-#endif
+    if (stands && !wear.set->count.y) return exp(light); // in the light of a scene that of its pictures does not go round with the eye
     if (!wear.kind.w) return exp(light);
     const float3 each = float3(wear.kind.w&255,wear.kind.w>>8&255,wear.kind.w>>16&255)/64.f, acted = exp(light*each); // in blue light a shadow is a deeper blue: how far each color goes along
     float4 much = 0.f; float3 from = 0.f;
@@ -1572,15 +1594,13 @@ inline float4 coreRaised(const device CoreObject &o, uint facet, float3 where, f
 }
 
 // The colour of a point as its pictures show it.
-WHOLE inline float3 coreWorn(const CoreWornAt in, const device CoreWear &wear, float3 base, float4 over, float3 swing, float slant, float each, float2 deep_, thread float4 &shining) { // each: how many centimetres of it one dot of the screen covers. `shining` comes with how much it is neither skin nor hair, and leaves with its own light and how much of it that is
+WHOLE inline float3 coreWorn(bool stands, const CoreWornAt in, const device CoreWear &wear, float3 base, float4 over, float3 swing, float slant, float each, float2 deep_, thread float4 &shining) { // each: how many centimetres of it one dot of the screen covers. `shining` comes with how much it is neither skin nor hair, and leaves with its own light and how much of it that is
     constexpr sampler smooth(filter::linear,mip_filter::linear,address::clamp_to_edge,max_anisotropy(4));
     const device CoreWorn &set = *wear.set;
     // The light along the outline of a picture moves on to the outline that shows from here.
     const float round = clamp(5.f*(1.f-sqrt(max(0.f,slant*(2.f-slant))))*5.f,0.f,float(coreWornSteps-1)); const int near = min(int(round),coreWornSteps-2);
     float3 rim = 0.f; float4 sum = 0.f; float fine = 0.f, broad = 0.f, brink = 0.f;
-#if ASHEN_STANDS
     float4 wide = 0.f; float3 close_ = 0.f;
-#endif
     for (int j=0; j<4; ++j) {
         if (in.which[j] < 0) continue;
         const int k = in.which[j]; const float4 from = set.from[k], dot_ = set.picture[k].sample(smooth,in.at[j]/from.zw,level(log2(max(1.f,each*from.y)))); // two facets side by side may keep different pictures, so the step between them says nothing
@@ -1593,12 +1613,10 @@ WHOLE inline float3 coreWorn(const CoreWornAt in, const device CoreWear &wear, f
             crisp = pow(clamp((dot(dot_.rgb,float3(1.f))+.02f)/(dot(about,float3(1.f))+.02f),.3f,3.f),float(set.count.w)*1e-3f);
         }
         sum += in.share[j]*float4(dot_.rgb*even*in.seen[j]*crisp,1.f);
-#if ASHEN_STANDS
-        { // what is round it, as far as a hand and as two fingers
+        if (stands) { // what is round it, as far as a hand and as two fingers
             wide += in.share[j]*float4(set.picture[k].sample(smooth,in.at[j]/from.zw,level(log2(max(1.f,16.f*from.y)))).rgb,0.f)+float4(0.f,0.f,0.f,in.share[j]*dot(dot_.rgb,float3(1.f)));
             close_ += in.share[j]*set.picture[k].sample(smooth,in.at[j]/from.zw,level(log2(max(1.f,4.f*from.y)))).rgb;
         }
-#endif
         if (set.count.y) { // whether it is a light strand or the dark between two
             brink += in.share[j]*(1.f-smoothstep(1.f,2.6f,edge/from.y)); // where its own light along the outline was taken off, a picture tells how light a spot is and no longer its color
             const float3 round_ = set.picture[k].sample(smooth,in.at[j]/from.zw,level(log2(max(1.f,.35f*from.y)))).rgb;
@@ -1622,17 +1640,14 @@ WHOLE inline float3 coreWorn(const CoreWornAt in, const device CoreWear &wear, f
             const float3 lit = bare+mix(mix(mix(dark[low].xyz,dark[low+1].xyz,part),mix(half_[low].xyz,half_[low+1].xyz,part),to_half),mix(light[low].xyz,light[low+1].xyz,part),to_light)*strand*in.glow;
             best = max(best,mix(own,full*(1.f-exp(-lit/full)),on)); // it comes near how bright it can get and never passes it
         }
-#if ASHEN_STANDS
-        shining = float4(best*min(1.f,.97f/max(best.x,max(best.y,best.z))),.75f); return own; // a body of light takes on only a little of the light it stands in
-#endif
-        return best*min(1.f,.97f/max(best.x,max(best.y,best.z))); // here too, or a bright strand with nothing behind it turns green
+        best *= min(1.f,.97f/max(best.x,max(best.y,best.z)));
+        if (!stands) return best;
+        shining = float4(best,.75f); return own; // a body of light takes on only a little of the light it stands in
     }
-#if ASHEN_STANDS
-    { // a lamp is many times as light as all round it, in a colour of its own
+    if (stands) { // a lamp is many times as light as all round it, in a colour of its own
         shining = float4(own,shining.w*known*(1.f-over.w)*smoothstep(.15f,.6f,max3(own.x,own.y,own.z))*smoothstep(2.f,5.f,wide.w/max(dot(wide.rgb,float3(1.f)),.02f))*smoothstep(.2f,.45f,1.f-min3(close_.x,close_.y,close_.z)/max(max3(close_.x,close_.y,close_.z),1e-3f)));
         return own;
     }
-#endif
     const float3 lit = own*mix(rim,float3(1.f),in.hollow); // beside a nose the light runs along no outline
     const float top = max(lit.x,max(lit.y,lit.z)), full = max(.6f,max(own.x,max(own.y,own.z)));
     return top > full ? lit*min((full+.25f*(top-full))/top,.97f/top) : lit; // what is bright by itself takes less of it and keeps its color
@@ -2197,6 +2212,19 @@ struct CoreHit {
     float3 normal, albedo, finish;
 };
 
+#if ASHEN_SHEER
+inline float coreClothOpen(const device CoreObject &o, CoreMet hit) {
+    const device uint *i = o.corners+3*hit.primitive_id;
+    const float2 uv = hit.triangle_barycentric_coord;
+    const float part = (1.f-uv.x-uv.y)*coreSheer(*o.wear,i[0])+uv.x*coreSheer(*o.wear,i[1])+uv.y*coreSheer(*o.wear,i[2]);
+    return part > 0.f ? saturate(1.f-part) : 0.f;
+}
+#endif
+
+#if ASHEN_RELIGHT
+inline float3 coreRelit(const device CoreObject &o, CoreMet hit, float3 dir, float cone, CoreHit surface, constant CoreView &view, thread float3 &base);
+#endif
+
 inline CoreHit coreHit(const device CoreObject &o, uint triangle, float2 uv) {
     uint3 i = triangle*3u+uint3(0u,1u,2u);
     if (o.corners) i = uint3(o.corners[i.x],o.corners[i.y],o.corners[i.z]);
@@ -2274,6 +2302,10 @@ SHARED_RAY float3 emitterRay(float3 origin, float3 point, CoreWorld sceneAS,
 #if ASHEN_AMONG
             if (o.paint && o.paint->light.w > 0.f)
                 visibility *= solid ? 1.f-coreStruck(o,hit.primitive_id,hit.triangle_barycentric_coord,.004f*hit.distance).opacity : 1.f;
+            else
+#endif
+#if ASHEN_SHEER
+            if (o.wear && o.wear->sheer) visibility *= solid ? coreClothOpen(o,hit) : 1.f;
             else
 #endif
 #if ASHEN_GLASS
@@ -2368,7 +2400,7 @@ WHOLE inline CoreMet firstHit(float3 from, float3 dir, CoreWorld sceneAS, const 
     r.max_distance = most;
     if (most <= r.min_distance) return {intersection_type::none,0,0,0.f,float2(0)};
     auto hit = coreMeet(r,sceneAS);
-#if ASHEN_AMONG || ASHEN_GLASS || ASHEN_FOLIAGE
+#if ASHEN_AMONG || ASHEN_GLASS || ASHEN_FOLIAGE || ASHEN_SHEER
     // A ray goes on through a hole in a leaf, and now and then through gauze. One that
     // gathers light from all around goes straight on through glass as well.
     float into = -1.f;
@@ -2385,6 +2417,11 @@ WHOLE inline CoreMet firstHit(float3 from, float3 dir, CoreWorld sceneAS, const 
         if (o.paint && o.paint->light.w > 0.f) {
             float solid = coreStruck(o,hit.primitive_id,hit.triangle_barycentric_coord,(glossy ? .002f : .05f)*hit.distance).opacity;
             if (solid > (o.paint->light.w > 1.5f ? studioHash(dir*611.f+from*97.f+float(k)) : .5f)) break;
+        } else
+#endif
+#if ASHEN_SHEER
+        if (o.wear && o.wear->sheer) {
+            if (coreClothOpen(o,hit) <= studioHash(dir*611.f+from*97.f+float(k))) break;
         } else
 #endif
         {
@@ -2542,6 +2579,9 @@ kernel void coreIndirect(Layers surface [[texture(0)]],
                     if (j) light += share*look.glow; else sky += share*look.glow/float(looks);
                 }
 #endif
+#if ASHEN_RELIGHT
+                if (o.wear && o.wear->stands) light += share*coreRelit(o,met,d,.05f*met.distance,s,view,s.albedo);
+#endif
                 share *= saturate(s.albedo)*((.64f+.32f*smoothstep(0.f,.38f,met.distance))*(1.f-metal));
                 if (!j) other = site(q,m,step*2.f,1); else q += m*.001f;
                 float3 beam = view.room.w>0 ? coreBeam(q,view) : view.directionAndPower.w*view.sunlightAndAmbient.xyz;
@@ -2584,6 +2624,9 @@ inline float3 mirrored(float2 p, float index, float4 hit, float4 gone, constant 
         if (o.paint->way.x>0.f) return share*look.color;
         glow = look.glow;
     }
+#endif
+#if ASHEN_RELIGHT
+    if (o.wear && o.wear->stands) glow = coreRelit(o,met,dir,.002f*met.distance,wall,view,wall.albedo);
 #endif
     const int asks = view.adaptation.z>0.f ? 10 : clamp(int(ceil(20.f/view.shutter.w)),1,10);      // the looks of a still add up
     if (view.room.z<0) for (int j=0;j<asks;++j) {
@@ -2773,6 +2816,9 @@ inline float3 hitLight(CoreMet hit, CoreHit surface, float3 wp, float3 normal, f
         irradiance += lamps;
         if (!glossy) { glow = 0.f; shine = float3(0); }
     }
+#if ASHEN_RELIGHT
+    if (o.wear && o.wear->stands) shine = coreRelit(o,hit,dir,(glossy ? .002f : .05f)*hit.distance,surface,view,surface.albedo);
+#endif
     if (ASHEN_SOLAR) {
         if (o.finish.z == -20.f) metallic = 0.f;
         return surface.albedo*(glow+.96f*(1.f-metallic)*(irradiance+coreDaylight(wp,normal,0.f,view)))+shine;
@@ -3187,6 +3233,61 @@ inline float3 epidermis(float red) {
     float melanin = -.5f*log(clamp(red/.78f,.04f,1.f));
     return melanin*float3(.64f,.88f,1.18f)+float3(.012f,.024f,.084f);
 }
+
+#if ASHEN_WORN || ASHEN_RELIGHT
+WHOLE inline float3 coreDressed(bool stands, const device CoreObject &who, uint facet, uint3 corner, float3 on, CoreWornAt at_,
+                               float3 dye, thread float3 &finish, float3 n, float3 v, float each, float2 deep,
+                               constant CoreView &view, thread float4 &shining) {
+    if (stands) {
+        finish.xy = coreTold(who,corner.x)*on.x+coreTold(who,corner.y)*on.y+coreTold(who,corner.z)*on.z; shining.w = 1.f-saturate(3.f*abs(finish.x));
+    }
+    float fold = 0.f;
+    float3 base = coreWorn(stands,at_,*who.wear,dye,coreRaised(who,facet,on,each),coreSwing(stands,who,facet,on,who.turn[0].xyz*v.x+who.turn[1].xyz*v.y+who.turn[2].xyz*v.z,fold),1.f-abs(dot(n,v)),each,deep,shining);
+    // A fold changes only brightness, even where one channel reaches white first.
+    if (fold != 0.f) base *= min(exp(fold),.97f/max(max3(base.r,base.g,base.b),1e-3f));
+    // The pictures supply the incident light. Keep it and the colours of the fitted rows.
+    if (finish.z< -9.36f) {
+        float crown = (-finish.z-9.41f)/.07f;
+        float gap = finish.y;
+        float3 key = view.directionAndPower.xyz;
+        float f = crown>=-.01f ? .052f : waterF0;
+        base = oralColor(base,crown,sqrt(gap))+gap*min(float3(.28f),coreGloss(n,v,key,.006f,float3(f)))*max3(base.r,base.g,base.b);
+    } else if (abs(finish.z+8.f)<.01f && finish.x>0.f) {
+        base *= exp(-epidermis(base.r)*skinPath(abs(dot(n,v)))*saturate(finish.x));
+    }
+    return base;
+}
+
+// What lies under the cloth was painted as it shows through it.
+inline float coreClothTint(CoreWornAt at_, bool beyond, thread float3 &base) {
+    float part = at_.own ? 1.f : at_.sheer;
+    base *= min(1.f,.85f/max(max3(base.x,base.y,base.z),1e-3f));
+    if (beyond) { base *= .1f; part *= .3f; }
+    return part;
+}
+
+// The light its pictures were taken in goes, and what shines by itself stays.
+inline float3 coreOwnLight(thread float3 &base, float4 shining, float light, float part, constant CoreView &view) {
+    base = min(base*(1.f-shining.w)*exp(-light)/part,1.f);
+    return shining.w*onScreen(shining.xyz,view);
+}
+#endif
+
+#if ASHEN_RELIGHT
+inline float3 coreRelit(const device CoreObject &o, CoreMet hit, float3 dir, float cone, CoreHit surface, constant CoreView &view, thread float3 &base) {
+    const uint facet = hit.primitive_id;
+    const float2 uv = hit.triangle_barycentric_coord;
+    const float3 on = float3(1.f-uv.x-uv.y,uv);
+    const float unit = max(1.f,float(o.wear->set->count.z))*1e-6f;
+    const float each = cone*length(float3(o.turn[0].x,o.turn[1].x,o.turn[2].x))/unit;
+    const CoreWornAt at_ = coreWornAt(o,facet,on);
+    float4 shining = 0.f;
+    // As in a planar mirror the camera's outline tells nothing about this side.
+    base = coreDressed(true,o,facet,surface.corner,on,at_,surface.albedo,surface.finish,surface.normal,-dir,each,float2(9.f),view,shining);
+    const float part = at_.sheer > 0.f ? coreClothTint(at_,false,base) : 1.f;
+    return coreOwnLight(base,shining,surface.finish.y,part,view);
+}
+#endif
 
 inline float3 underSkin(float3 depth, float out, float nl) {
     return exp(-depth*(out+skinPath(nl)));
@@ -5700,35 +5801,22 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         const float unit = max(1.f,float(who.wear->set->count.z))*1e-6f; const float2 deep = mirrorMode < 0.f ? float2(9.f) : (at_.sheer > 0.f ? edges.xy : edges.zw)*length(float3(who.turn[0].x,who.turn[1].x,who.turn[2].x))/unit;
         float3 dye = in.finish.z< -8.1f && in.finish.z> -9.f ? in.albedo : coreAlbedo(who,a)*on.x+coreAlbedo(who,b)*on.y+coreAlbedo(who,c)*on.z;
         float4 shining = 0.f;
-#if ASHEN_STANDS
-        in.finish.xy = coreTold(who,a)*on.x+coreTold(who,b)*on.y+coreTold(who,c)*on.z; shining.w = 1.f-saturate(3.f*abs(in.finish.x));
-#endif
-        float fold = 0.f;
-        base = coreWorn(at_,*who.wear,dye,coreRaised(who,facet,on,step/unit),coreSwing(who,facet,on,who.turn[0].xyz*v.x+who.turn[1].xyz*v.y+who.turn[2].xyz*v.z,fold),1.f-abs(dot(n,v)),step/unit,deep,shining);
-        // A fold changes only brightness, even where one channel reaches white first.
-        if (fold != 0.f) base *= min(exp(fold),.97f/max(max3(base.r,base.g,base.b),1e-3f));
-        // The pictures supply the incident light. Keep it and the colours of the fitted rows.
-        if (in.finish.z< -9.36f) {
-            float crown = (-in.finish.z-9.41f)/.07f;
-            float gap = in.finish.y;
-            float3 key = view.directionAndPower.xyz;
-            float f = crown>=-.01f ? .052f : waterF0;
-            base = oralColor(base,crown,sqrt(gap))+gap*min(float3(.28f),coreGloss(n,v,key,.006f,float3(f)))*max3(base.r,base.g,base.b);
-        } else if (abs(in.finish.z+8.f)<.01f && in.finish.x>0.f) {
-            base *= exp(-epidermis(base.r)*skinPath(abs(dot(n,v)))*saturate(in.finish.x));
-        }
-        float part = at_.sheer > 0.f && !at_.own ? at_.sheer : 1.f;
+        base = coreDressed(ASHEN_STANDS,who,facet,uint3(a,b,c),on,at_,dye,in.finish,n,v,step/unit,deep,view,shining);
+        float part = 1.f;
         const bool beyond = edges.z > 0.f && !at_.own; // cloth before nothing, and never a shut lid, which wears its own colour and lies on skin
         if (at_.sheer > 0.f) { // thin cloth covers only some of the samples, and the figure shows in the others
             const uint total = get_num_samples(); const float die = coreShuffle(in.position.xy,view.shutter.z); const uint first = uint(fract(die*float(total)*7.f)*float(total))%total;
             const float solid_ = at_.sheer*(1.f-at_.hollow)*(beyond ? .3f : 1.f);
-            base *= min(1.f,.85f/max(max3(base.x,base.y,base.z),1e-3f)); if (beyond) { base *= .1f; part *= .3f; } // what lies under it was painted as it shows through it
+            part = coreClothTint(at_,beyond,base);
             const uint some = (1u<<uint(clamp(ceil(solid_*float(total)-fract(.5f+.618034f*view.shutter.z)),0.f,float(total))))-1u; // as many everywhere in one drawing, or it is a sieve
             const float3 bx = dfdx(where), by = dfdy(where); // the facet itself says which side of the cloth shows, for along a hem its normals point past both
             covered = dot(cross(along,down),v)*(bx.y*by.z-bx.z*by.y) < 0.f ? 0u : ((some<<first)|(some>>(total-first)))&((1u<<total)-1u);
+#if ASHEN_PATHS
+            if (covered == 0u) discard_fragment();
+#endif
         }
 #if ASHEN_STANDS
-        base = min(base*(1.f-shining.w)*exp(-in.finish.y)/part,1.f); aglow = shining.w*onScreen(shining.xyz,view); // the light its pictures were taken in goes, and what shines by itself stays
+        aglow = coreOwnLight(base,shining,in.finish.y,part,view);
 #elif ASHEN_LINEAR
         // its pictures show thin cloth before nothing, with all the light that comes of it
         unlit = true; base = onScreen(base,view)/part;
@@ -6548,9 +6636,6 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
             };
 #elif ASHEN_PATHS
-#if ASHEN_WORN
-    if (covered == 0u) discard_fragment();
-#endif
     return {float4(rgb,ASHEN_SMOKE ? puff : 1.f),0.f,0.f,0.f,float4(0.f,0.f,0.f,saturate(mark)),0.f};
 #elif ASHEN_PARTLY
     return {float4(rgb,1.f-saturate(mark)),covered};
