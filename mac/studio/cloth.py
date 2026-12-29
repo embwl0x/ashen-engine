@@ -10,6 +10,7 @@ from ashen_core import Material
 from scipy import sparse
 
 from .crew import once
+from .once import whole
 from .schema import Problem
 from .sculpt import Figure
 
@@ -202,7 +203,7 @@ class Cloth:
                 hz = playback if i > 0 else rate
                 t = seconds if i == intervals else max(i, 0)/hz
                 motion.append((i/hz, 1/hz, {k: None if (a := f(t)) is None else np.array(a, "f4") for k, f in changes.items()}))      # a shot can write into the same array again
-            some, state = once(solved, run, steps, fixed, motion)
+            some, state = whole(solved, run, steps, fixed, motion, local=once)
             run = copy(self)
             vars(run).update(state)
             poses.append(some[max(-1-n, 0):])
@@ -233,6 +234,11 @@ def between(frames, x):
 def weave(points, quads, *, stretch=1e-8, shear=3e-7, bend=9e-6):
     """Links and compliance for a sheet of quads. Lower is stiffer."""
     p, q = np.asarray(points, float), np.asarray(quads)
+    links, give = whole(woven, p, q, stretch, shear, bend)
+    return tuple(a if a.flags.writeable else a.copy() for a in (links, give))
+
+
+def woven(p, q, stretch, shear, bend):
     edges = np.unique(np.sort(np.stack((q, np.roll(q, -1, 1)), 2).reshape(-1, 2), 1), axis=0)
     diagonal = np.concatenate((q[:, [0, 2]], q[:, [1, 3]]))
     both = np.concatenate((edges, edges[:, ::-1]))
@@ -277,20 +283,24 @@ class Fabric:
 
     def __init__(self, quads, count, *, rounds=2, thickness=.003):
         self.thickness = thickness
-        self.smooth = sparse.identity(count, "f4", "csr")
+        self.smooth, self.tri, self.spread, self.a, self.b, self.corners = whole(Fabric.tables, quads, count, rounds)
+
+    @staticmethod
+    def tables(quads, count, rounds):
+        smooth = sparse.identity(count, "f4", "csr")
         for _ in range(rounds):
-            w, quads = subdivide(quads, self.smooth.shape[0])
-            self.smooth = (w @ self.smooth).tocsr()
-        n, t = self.smooth.shape[0], triangles(quads)
-        self.tri = t
-        self.spread = sparse.csr_matrix((np.ones(3*len(t), "f4"), (t.T.reshape(-1), np.tile(np.arange(len(t)), 3))), (n, len(t)))
+            w, quads = subdivide(quads, smooth.shape[0])
+            smooth = (w @ smooth).tocsr()
+        n, t = smooth.shape[0], triangles(quads)
+        spread = sparse.csr_matrix((np.ones(3*len(t), "f4"), (t.T.reshape(-1), np.tile(np.arange(len(t)), 3))), (n, len(t)))
         e = np.stack((quads, np.roll(quads, -1, 1)), 2).reshape(-1, 2)
         _, first, uses = np.unique(np.sort(e, 1), axis=0, return_index=True, return_counts=True)
-        self.a, self.b = e[first[uses == 1]].T
-        m = len(self.a)
+        a, b = e[first[uses == 1]].T
+        m = len(a)
         s = 2*n+np.arange(m)
-        self.corners = np.concatenate((t.reshape(-1), (t[:, ::-1]+n).reshape(-1),
-                                       np.stack((s, s+2*m, s+m, s+m, s+2*m, s+3*m), 1).reshape(-1))).astype("u4")
+        corners = np.concatenate((t.reshape(-1), (t[:, ::-1]+n).reshape(-1),
+                                  np.stack((s, s+2*m, s+m, s+m, s+2*m, s+3*m), 1).reshape(-1))).astype("u4")
+        return smooth, t, spread, a, b, corners
 
     def mesh(self, points, color, *, roughness=.85, metallic=0):
         """color is hex or linear RGB. The mesh carries its own finish, so give it here and not to s.add."""

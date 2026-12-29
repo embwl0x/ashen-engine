@@ -8,6 +8,8 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import ConvexHull, Delaunay, QhullError, Voronoi
 
 from ashen_core import Mesh
+from .crew import each
+from .once import whole
 from .schema import Problem
 from .swarm import turns
 from .world import settle
@@ -327,6 +329,17 @@ def aligned(o, other):
     return live
 
 
+def hull_of(p):
+    try:
+        hull = ConvexHull(p)
+    except QhullError:
+        return p,1e-9,(np.eye(3),np.ones(3))
+    x,y,z = p[hull.simplices].transpose(1,0,2)
+    area = np.linalg.norm(np.cross(y-x,z-x),axis=1)
+    normals,ids = np.unique(hull.equations[:,:3].round(4),axis=0,return_inverse=True)
+    return p[hull.vertices],hull.volume,(normals,np.bincount(ids.ravel(),area))
+
+
 class Pieces:
     def __init__(self, objects, breaking, hit, rng, origins):
         from .scene import corners
@@ -516,20 +529,8 @@ class Pieces:
             self.carry[i] = ((delta[:,:,:3] @ local)[:,:,0]+delta[:,:,3])/dt
         self.vel += self.carry
         # Find the first contact with the ground on the falling part of the arc.
-        self.hulls,self.volume,faces = [],np.full(n,1e-9),[]
-        for i,(p,m) in enumerate(zip(self.pieces,c)):
-            p = p-m
-            try:
-                hull = ConvexHull(p)
-                self.volume[i] = hull.volume
-                x,y,z = p[hull.simplices].transpose(1,0,2)
-                area = np.linalg.norm(np.cross(y-x,z-x),axis=1)
-                normals,ids = np.unique(hull.equations[:,:3].round(4),axis=0,return_inverse=True)
-                faces.append((normals,np.bincount(ids.ravel(),area)))
-                p = p[hull.vertices]
-            except QhullError:
-                faces.append((np.eye(3),np.ones(3)))
-            self.hulls.append(p)
+        self.hulls,volume,faces = zip(*each(hull_of,(p-m for p,m in zip(self.pieces,c))))
+        self.volume = np.array(volume)
         vz = self.vel[:,2]
         a = np.maximum(0,vz/self.gravity)
         height = c[:,2]+self.carry[:,2]*(self.when-at)
@@ -634,55 +635,59 @@ class Pieces:
 
 
 def prepare(shot,key,schedule,building):
-    from .scene import corners
     _,seats,at,_ = schedule
-    time = seats[-1] if building else at
-    token = key,building,time,getattr(shot,"piece_detail",None)
+    token = key,building,seats[-1] if building else at,getattr(shot,"piece_detail",None)
     if token not in shot.pieces:
-        scene,_ = shot.frame(min(time,shot.data["duration"]),raw=True)
-        if key not in scene.actions:
-            raise Problem(key,"Keep this in the shot at the time it breaks or finishes building")
-        # A Python shot may compute the point of impact from a moving prop. Read it at the blow.
-        indices,(start,seats,at,hit) = scene.actions[key]
-        objects = [scene.objects[i] for i in indices]
-        whole = list(scene.objects)                          # before any of it is cut finer
-        layout = shot.data.get("origins",{})
-        origins = [layout.get(o.owner,(o.owner,())) for o in objects] if layout else []
-        split = {name for o,(name,_) in zip(objects,origins) if name!=o.owner}
-        if token[-1]:
-            from .surfaces import Refinement
-            detail = Refinement(shot.data,token[-1])
-            detail.levels.clear()          # keep copies in their original order
-            if not building:
-                for o in objects:          # keep a pane flat and the cuts through crowds small
-                    o.in_pieces = hasattr(o,"records") or o.material.transmission>.2 or layout.get(o.owner,(None,))[0] in split
-            detail.apply(scene,getattr(shot,"meshes",()))
-        rng = np.random.default_rng(735)
-        plan = Pieces(objects,not building,hit,rng,origins if split else None)
-        low = np.min([p.min(0) for p in plan.pieces],0)
-        high = np.max([p.max(0) for p in plan.pieces],0)
-        floor = min(0.,low[2])
-        # A support that has just broken, or has yet to arrive, cannot catch these pieces.
-        absent = {i for group,(_,ends,blow,_) in scene.actions.values()
-                  if (ends and time<ends[-1]) or (blow is not None and time>=blow) for i in group}
-        def under(o):
-            p = corners(o.mesh) @ o.transform.T+o.position
-            a,b = p.min(0),p.max(0)
-            return (a,b) if (b[:2]>=low[:2]).all() and (a[:2]<=high[:2]).all() else None
-        free = lambda some: [o for i,o in enumerate(some) if i not in absent and i not in indices and not hasattr(o,"records")]
-        for o in free(scene.objects):
-            if (box := under(o)) and box[1][2]<=low[2]+1e-5: floor = max(floor,box[1][2])
-        # What they land on, the highest first. Relief may lie a little above the shape it grows from, and a piece may dip into it.
-        tops = [(o,*box) for o in free(whole) if hasattr(o,"owner") and (box := under(o)) and abs(box[1][2]-floor)<.03]
-        plan.tops = sorted(tops,key=lambda top: -top[2][2])
-        previous,dt = [],min(time,1/240)
-        if not building and dt>0:
-            before,_ = shot.frame(time-dt,raw=True)
-            if key in before.actions:
-                previous = [matrices(aligned(o,before.objects[i])) for o,i in zip(objects,before.actions[key][0])]
-        plan.prepare((start,seats if building else [],at,hit),floor,rng,previous,dt)
-        shot.pieces[token] = plan
+        shot.pieces[token] = whole(planned,shot,token,shot.sites.get("lenses"))
     return shot.pieces[token]
+
+
+def planned(shot,token,lenses):
+    from .scene import corners
+    key,building,time,_ = token
+    scene,_ = shot.frame(min(time,shot.data["duration"]),raw=True)
+    if key not in scene.actions:
+        raise Problem(key,"Keep this in the shot at the time it breaks or finishes building")
+    # A Python shot may compute the point of impact from a moving prop. Read it at the blow.
+    indices,(start,seats,at,hit) = scene.actions[key]
+    objects = [scene.objects[i] for i in indices]
+    whole = list(scene.objects)                          # before any of it is cut finer
+    layout = shot.data.get("origins",{})
+    origins = [layout.get(o.owner,(o.owner,())) for o in objects] if layout else []
+    split = {name for o,(name,_) in zip(objects,origins) if name!=o.owner}
+    if token[-1]:
+        from .surfaces import Refinement
+        detail = Refinement(shot.data,token[-1])
+        detail.levels.clear()          # keep copies in their original order
+        if not building:
+            for o in objects:          # keep a pane flat and the cuts through crowds small
+                o.in_pieces = hasattr(o,"records") or o.material.transmission>.2 or layout.get(o.owner,(None,))[0] in split
+        detail.apply(scene,getattr(shot,"meshes",()))
+    rng = np.random.default_rng(735)
+    plan = Pieces(objects,not building,hit,rng,origins if split else None)
+    low = np.min([p.min(0) for p in plan.pieces],0)
+    high = np.max([p.max(0) for p in plan.pieces],0)
+    floor = min(0.,low[2])
+    # A support that has just broken, or has yet to arrive, cannot catch these pieces.
+    absent = {i for group,(_,ends,blow,_) in scene.actions.values()
+              if (ends and time<ends[-1]) or (blow is not None and time>=blow) for i in group}
+    def under(o):
+        p = corners(o.mesh) @ o.transform.T+o.position
+        a,b = p.min(0),p.max(0)
+        return (a,b) if (b[:2]>=low[:2]).all() and (a[:2]<=high[:2]).all() else None
+    free = lambda some: [o for i,o in enumerate(some) if i not in absent and i not in indices and not hasattr(o,"records")]
+    for o in free(scene.objects):
+        if (box := under(o)) and box[1][2]<=low[2]+1e-5: floor = max(floor,box[1][2])
+    # What they land on, the highest first. Relief may lie a little above the shape it grows from, and a piece may dip into it.
+    tops = [(o,*box) for o in free(whole) if hasattr(o,"owner") and (box := under(o)) and abs(box[1][2]-floor)<.03]
+    plan.tops = sorted(tops,key=lambda top: -top[2][2])
+    previous,dt = [],min(time,1/240)
+    if not building and dt>0:
+        before,_ = shot.frame(time-dt,raw=True)
+        if key in before.actions:
+            previous = [matrices(aligned(o,before.objects[i])) for o,i in zip(objects,before.actions[key][0])]
+    plan.prepare((start,seats if building else [],at,hit),floor,rng,previous,dt)
+    return plan
 
 
 def apply(shot,scene,camera):
