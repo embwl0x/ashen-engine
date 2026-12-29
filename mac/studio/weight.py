@@ -46,7 +46,7 @@ COLLAR = (.33, 32., 34.)                           # degrees the collarbone lift
 SWAY, BREATH = .0035, (.24, .5)                     # metres a standing body wanders, and breaths a second with the degrees the chest rises
 OWN = .28                                          # how much bigger or smaller than most a person dances, as the spread of a logarithm. Measured between takes: quartiles at .7 and 1.5
 SPLIT = 1.25                                       # how far apart two standing feet get at most, in parts of the leg. Sensible.
-OFTEN = (.05, .16)                                 # how much a repeat differs: beats, and share of its size. Measured between two repeats: .10 [.05-.20] and .37 [.15-.69], of which this is the careful half
+OFTEN = (.05, .16)                                 # how much a repeat differs: beats, and share of its size. The knees keep the count closer. Measured between two repeats: .10 [.05-.20] and .37 [.15-.69], of which this is the careful half
 
 FEET, HANDS, SIDES = ("left", "right"), ("left_hand", "right_hand"), np.array([1., -1.])
 PARTS = ("pelvis", "low_back", "back", "chest", "neck", "head", *(s+q for q in ("_collar", "_arm", "_forearm", "_hand", "_thigh", "_shin", "_foot", "_toes") for s in FEET))
@@ -160,7 +160,7 @@ class Score:
         for i, p in enumerate(phrases):
             beat = p.get("beat", 1.); free = p.get("free", 1.); rng = np.random.default_rng((seed, 8, round(1000*(p.get("start", 0.)+900))))
             for k in p["keys"]:
-                late, wide = np.clip(rng.normal(0, 1, 2), -2, 2)*free*OFTEN; keys.append(dict({n: v for n, v in k.items() if own(i, n, p.get("start", 0.)+k["at"]*beat)}, by=i, at=p.get("start", 0.)+k["at"]*beat+late*min(beat, .5), wide=1+wide, much=much**free, hold=k.get("hold", 0)*beat, beat=beat, base=None if p.get("place") is None and p.get("facing") is None else tuple(float(q) for q in (*((0, 0) if p.get("place") is None else p["place"]), p.get("facing") or 0.))))
+                late, wide = np.clip(rng.normal(0, 1, 2), -2, 2)*free*OFTEN; keys.append(dict({n: v for n, v in k.items() if own(i, n, p.get("start", 0.)+k["at"]*beat)}, by=i, at=p.get("start", 0.)+k["at"]*beat+late*min(beat, .5)*(.4 if "low" in k else 1), wide=1+wide, much=much**free, hold=k.get("hold", 0)*beat, beat=beat, base=None if p.get("place") is None and p.get("facing") is None else tuple(float(q) for q in (*((0, 0) if p.get("place") is None else p["place"]), p.get("facing") or 0.))))
         keys.sort(key=lambda k: k["at"]); self.first, self.last = (keys[0]["at"], max(k["at"]+k["hold"] for k in keys)) if keys else (0., 0.)
         self.rows = rows = {n: [] for n in ("low", "hips", "chest", "head", "shoulders", "way", "look", "seat", "sit", "rest", "weight", *HANDS, *(h+q for h in HANDS for q in ("_on", "_palm", "_along", "_elbow", "_fingers")))}
         home = [np.array([s*body.wide, 0.]) for s in SIDES]; feet, weights, seats, way = ([], []), [], [], np.zeros(3); base = keys[0]["base"] or (0., 0., 0.) if keys else (0., 0., 0.); of_base = base; here = np.array(base, float); of_whom = {}; self.start = here; self.begin = [(*spot(here, q), here[2]+body.out*s, 0.) for q, s in zip(home, SIDES)]

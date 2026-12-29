@@ -182,9 +182,9 @@ def loose(arms, swing, big=1., counts=8):
     return out
 
 
-def pulse(low, dip, counts=8, late=.15, nod=8., tip=5.):
-    """The knees go down on every count and come up between. The head answers late, and tips over every other time."""
-    return [q for i in range(counts) for q in (dict(at=i+1+late, low=low+dip), dict(at=i+1+late+.1, head=dict(nod=nod, side=tip*(-1)**i)), dict(at=i+1.62, low=low), dict(at=i+1.72, head=dict(nod=-.4*nod, side=.2*tip*(-1)**i)))]
+def pulse(low, dip, lands, counts=8, nod=8., tip=5.):
+    """The knees go down on every count and come up between. After a landing they are lowest a little later, where no foot lands they are the count. The head answers late, and tips over every other time."""
+    return [q for i in range(counts) for late in [.15*(i+1 in lands)] for q in (dict(at=i+1+late, low=low+dip), dict(at=i+1.25, head=dict(nod=nod, side=tip*(-1)**i)), dict(at=i+1.62, low=low), dict(at=i+1.72, head=dict(nod=-.4*nod, side=.2*tip*(-1)**i)))]
 
 
 def grown(keys, big):
@@ -196,7 +196,7 @@ def grown(keys, big):
     return [{n: much(n, v) for n, v in k.items()} for k in keys]
 
 
-def dance(half, other, arms, arms_other, low, dip, big, nod=8., tip=5., swing=1.): return grown(half+later(other, 4)+pulse(low, dip*big**.5, nod=nod, tip=tip), big)+loose(arms+later(arms_other, 4), swing, big)
+def dance(half, other, arms, arms_other, low, dip, big, nod=8., tip=5., swing=1.): steps = half+later(other, 4); return grown(steps+pulse(low, dip*big**.5, {k["at"] for k in steps for f in ("left", "right") if f in k and not k[f].get("up")}, nod=nod, tip=tip), big)+loose(arms+later(arms_other, 4), swing, big)
 
 
 def sway(big=1.):

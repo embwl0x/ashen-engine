@@ -19,12 +19,15 @@ class Time(unittest.TestCase):
     def low(self, do, times):
         return np.array([self.body.mover.at(do, float(t))[1][2] for t in times])
 
-    def test_a_dance_is_lowest_on_the_beat(self):
-        # 90 beats a minute from .3 s on: a beat every 2/3 s.
-        do = [{"move": "dance", "bpm": 90, "beat": .3}]
-        for beat in (.3, .3+4*2/3):
-            t = np.linspace(beat-.3, beat+.3, 121)
-            self.assertAlmostEqual(t[self.low(do, t).argmin()], beat, delta=.03)
+    def test_a_dance_keeps_the_beat(self):
+        # 90 beats a minute from .3 s on: a beat every 2/3 s. Where a foot lands, it lands on the beat and the knees give after it.
+        # Where none does, the knees are the beat.
+        for name, after in (("bounce", 0.), ("two_step", .1)):
+            do = [{"move": name, "bpm": 90, "beat": .3}]
+            for beat in (.3+2/3, .3+4*2/3):
+                t = np.linspace(beat-.3, beat+.3, 121)
+                with self.subTest(move=name, beat=beat):
+                    self.assertAlmostEqual(t[self.low(do, t).argmin()], beat+after, delta=.03 if not after else .06)
 
     def test_every_move_with_a_beat_repeats_after_its_round(self):
         from studio.moves import TIMES
@@ -38,10 +41,13 @@ class Time(unittest.TestCase):
                 self.assertLess(same(one, two), 1e-6)
                 self.assertGreater(same(one, half), .01)
 
-    def test_its_own_pace_is_two_beats_a_second(self):
-        one, two = (self.body.mover.at([{"move": "dance", **q}], 1.37) for q in ({}, {"bpm": 120, "beat": .25}))
-        for k in one[0]:
-            np.testing.assert_allclose(one[0][k], two[0][k], atol=1e-9)
+    def test_every_dance_has_its_own_pace(self):
+        for name, bpm in (("sway", 96), ("salsa", 167), ("charleston", 178)):
+            one, two, other = (self.body.mover.at([{"move": name, **q}], 1.37)[0] for q in ({}, {"bpm": bpm, "beat": 0}, {"bpm": 120, "beat": 0}))
+            with self.subTest(move=name):
+                for k in one:
+                    np.testing.assert_allclose(one[k], two[k], atol=1e-6)
+                self.assertGreater(max(np.abs(one[k]-other[k]).max() for k in one), .01)
 
     def test_what_has_no_beat_says_so(self):
         for item, word in (({"move": "walk", "bpm": 120}, "dance"), ({"move": "dance", "beat": 1}, "needs bpm"), ({"move": "dance", "speed": 2}, "skate")):
