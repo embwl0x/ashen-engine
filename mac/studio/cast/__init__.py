@@ -745,7 +745,8 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
             own,_,lie = drape.trimmed(parts,v,weave)
             deep[own[:film.shape[1]]] = under
             p[:,own],n[:,own] = lie(film,n[:,own[:film.shape[1]]])
-        close = neckline(b,bodyids,t,throat if shared else ([],throat[1]),height)
+        bound = any(q.get("_strap") for _,_,q,*_ in panels)
+        close = neckline(b,bodyids,t,throat if shared else ([],throat[1]),height,bound)
         close(p,n)
         if panels:
             t = t.reshape(-1,3)[~deep[t.reshape(-1,3)].all(1)].ravel()
@@ -779,14 +780,15 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
         return middle,fit(3,t[1],p,n)
     if shared: return fit(j,t,p,n)
     t = fit(j,t,p,n)
+    pressed = bound = ()
     if panels:
-        some,back,pressed = seen(v,t,panels)
+        some,back,pressed,bound = seen(v,t,panels)
         v,p,n,t = v[some],p[:,some],n[:,some],back[t].astype("u4")
         place[4:] = back[place[4:].astype(int)-1]+1
         throat = back[throat[0]],throat[1]
         if screen: screen = back[screen].tolist()
     p,n = filled(b,v,t,p,n,transforms,between,when)
-    neck = Neck(b,v,t,bodyids,throat[0],place,pressed if panels else ())
+    neck = Neck(b,v,t,bodyids,throat[0],place,pressed,bound)
     v,t = neck.v,neck.t
     del neck.v,neck.t
     awake = play or "look" in w

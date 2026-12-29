@@ -72,7 +72,7 @@ def pages(count,each):
     return out
 
 
-def fall(panels,seams,home,mat,skin,every,plan,pace,wind,floor,over,begin=None,onto=None):
+def fall(panels,seams,home,mat,skin,every,plan,pace,wind,floor,over,begin=None,onto=None,cuts=None):
     """Take one sheet through a plan of rows, each from key, to key, seconds, where to keep the end from one, whether cloth
     slips, and maybe which kept keys to follow and how much. begin is the two last places of every point, what each touches
     and the pace and rate of that. Gives what was kept and the same for the end."""
@@ -153,22 +153,51 @@ def fall(panels,seams,home,mat,skin,every,plan,pace,wind,floor,over,begin=None,o
         (np.stack([(*touching,np.full(n,-1))]*2),"i4"),
         (body,"f4"),(ring,"i4"),(pages(len(home),(np.column_stack((x[:,:3],share(x[:,3]))) for x in home)),"f4"),(film,"f4"))]
     ends = np.r_[0,np.cumsum([len(q) for q in squares])].astype("i4")
-    chip = library().ashen_fall(SOURCE if sys.platform=="darwin" else None,(ct.c_void_p*9)(*(a.ctypes.data for a in data)),
-                          (ct.c_long*9)(*(a.nbytes for a in data)),load.ctypes.data_as(ct.c_void_p),rows.ctypes.data_as(ct.c_void_p),
-                          air.ctypes.data_as(ct.c_void_p),len(rows),ends.ctypes.data_as(ct.c_void_p),len(joined))
+    first,side,chip = 0,0,False
+    jumps = [i for i,(a,b,*_) in enumerate(plan) if a in cuts and a!=b] if cuts else []
+    for end in [*jumps,len(rows)]:
+        if first<end:
+            chip = library().ashen_fall(SOURCE if sys.platform=="darwin" else None,(ct.c_void_p*9)(*(a.ctypes.data for a in data)),
+                              (ct.c_long*9)(*(a.nbytes for a in data)),load.ctypes.data_as(ct.c_void_p),rows[first:].ctypes.data_as(ct.c_void_p),
+                              air[first:].ctypes.data_as(ct.c_void_p),end-first,ends.ctypes.data_as(ct.c_void_p),len(joined))
+            side = rows[first:end,2].sum()%2
+        if end==len(rows): break
+        # Carry both ends of the last step, its contact and its push in the new frame.
+        R,T = cuts[rows[end,0]]
+        state[[0,2],:,:3] = state[[side,side+2],:,:3]@R.T+T
+        state[4,:,:3] = state[4,:,:3]@R.T
+        data[4][0] = data[4][side]
+        film[rows[end,3]-1] = state[0]
+        first,side = end+1,0
     film = data[8][...,:3]
     if not np.isfinite(film).all(): raise ValueError("The cloth came apart. Give it a weight and lengths a body can wear")
-    steps = rows[:,2].sum()
     if os.getenv("ASHEN_FIT"):
+        steps = rows[:,2].sum()-rows[jumps,2].sum()
         long = np.concatenate(squares[:2])
         long = long[long[:,1]>long[:,0]]
         a,b = long[:,:2].astype(int).T
         off = np.linalg.norm(film[:,a]-film[:,b],axis=2)/long[:,4]-1
         print("Metal" if chip else "CPU",n,"points",steps,"steps, threads off by",np.percentile(off*100,[1,50,99,99.9]).round(2),"percent",file=sys.stderr)
-    return film,(data[0][[2+steps%2,steps%2]],data[4][steps%2,:2],pace[-1:])
+    return film,(state[[2+side,side]],data[4][side,:2],pace[-1:])
 
 
-def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,rest=.4,going=None,start=None,onto=None,weave=1,keep=True,slip=True,met=None):
+def cuts_at(points,frames,seconds,going=None,lead=0):
+    """A jump in the chest frame, in the coordinates the cloth is falling in."""
+    speed = np.diff(points,axis=0)/seconds[:,None]
+    # Fast travel in a car or in flight continues on at least one side of a key.
+    change = np.linalg.norm(np.diff(speed,axis=0),axis=1)
+    jump = np.linalg.norm(speed,axis=1)>15
+    jump[1:] &= change>15
+    jump[:-1] &= change>15
+    turn = frames[1:]@frames[:-1].transpose(0,2,1)
+    angle = np.arccos(((turn.trace(axis1=1,axis2=2)-1)*.5).clip(-1,1))
+    # At 30 keys/s a quarter turn in one key is already 7.5 turns/s.
+    jump |= angle>6*2*np.pi*seconds
+    if going is not None: points = points-going
+    return {i+lead:(turn[i],points[i+1]-turn[i]@points[i]) for i in np.flatnonzero(jump)}
+
+
+def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,rest=.4,going=None,start=None,onto=None,weave=1,keep=True,slip=True,met=None,cuts=None):
     """Let a garment fall on a moving body. panels are grids of points at the first key with the lengths of their threads
     along the rows and between them, how many times stiffer each point is than the cloth alone and its place in the pile, and the threads of its looser
     weaves. seams join two lines of points, each with the side it is open to. home holds the
@@ -188,6 +217,9 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,res
     seconds = np.clip(np.minimum(np.diff(times),far/.5),.012,None)
     pace = np.zeros((lead+keys,3))
     if going is not None and keys>1: pace[lead:-1] = np.diff(going,axis=0)/seconds[:keys-1,None]
+    if cuts:
+        # Start in the new moving frame without a change of pace from the cut.
+        for i in reversed(cuts): pace[i] = pace[i+1]
     pace[:lead] = pace[lead]
     air = np.pad(np.broadcast_to(wind,(keys,2)),((lead,0),(0,0)),mode="edge")
     floor = np.broadcast_to(np.float32(floor),lead+keys)
@@ -215,6 +247,7 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,res
     if keep:
         # The same cut on the same body and move falls the same way, so it falls once.
         name = sha256(repr((KEY,mat,stages)).encode())
+        if cuts: name.update(repr(cuts).encode())
         for a in (*(a for p in panels for a in p[:4]),*(a for a,_,b,_ in seams for a in (a,b)),home,body,ring,near,pace,air,floor): name.update(np.ascontiguousarray(a))
         folder = clay.held(name.hexdigest()[:20])
         flat = home[lead:,at(woven(panels,seams,weave)[2]),:3]
@@ -236,7 +269,7 @@ def settle(panels,seams,home,mat,skin,times,wind,repeat=False,lead=0,floor=0,res
             last,touch,speed = state
             here = near[:2,pick]
             state = last,np.where((here<0)|(touch<0),here,touch).astype("i4"),speed
-        film,state = fall(pieces,lines,home[:,at(pick)],mat,(body,ring,near[:,pick]),every,plan,pace,air,floor,over,state,onto)
+        film,state = fall(pieces,lines,home[:,at(pick)],mat,(body,ring,near[:,pick]),every,plan,pace,air,floor,over,state,onto,cuts)
         wide,used = back,every
     film = film[:keys]
     if onto is not None: film[-1] = onto[-1]
@@ -373,9 +406,13 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
     turn = np.stack([f.frames[list(b.joints).index("head")] for f in bodies]).transpose(0,2,1)
     head = [x.astype("f4") for x in ((crown[0]-b.joints["head"])@turn+np.stack([f.joints["head"] for f in bodies])[:,None],crown[1]@turn)]
     going = np.zeros((len(bodies),1,3),"f4")
+    cuts = None
     if not repeat:
         going[:,0] = [f.points.mean(0) for f in bodies]
         going[:lead] = going[lead]
+        chest = list(b.joints).index("spine_03")
+        cuts = cuts_at(np.array([f.joints["spine_03"] for f in bodies[lead:]]),np.array([f.frames[chest] for f in bodies[lead:]]),
+                       np.diff(times)[:-1],going[lead:,0],lead)
     low = np.zeros(len(bodies)) if repeat else min(f.points[:,2].min() for f in bodies[lead:])-going[:,0,2]
     lift,even = plain(b.points,b.normals)
     def felt(p,n):
@@ -512,7 +549,7 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
         p,n = p[:,some],n[:,some]
         def hang(parts,grids,home,near,met,follow):
             return settle(grids,stitched(parts),home,cloth(parts[0][2]),(*skin,near),times,wind,repeat,lead,low,going=None if repeat else going[lead:,0],
-                          start=start and start[k][-1],onto=follow,weave=weave,keep=False,slip=not any("wound" in part[2] for part in parts),met=met)
+                          start=start and start[k][-1],onto=follow,weave=weave,keep=False,slip=not any("wound" in part[2] for part in parts),met=met,cuts=cuts)
         follow = onto and onto[k][-2]-going[-1-OVER:]
         roll = next((i for i,part in enumerate(parts) if "_roll" in part[2]),None)
         if roll is None: film,state = hang(parts,grids,home,near,met,follow)
@@ -848,7 +885,7 @@ def worn(made,wear,do,pose,life,duration,wind,t):
         bones = made.bones
         p,flat = mantle(q)
         h,w = p.shape[:2]
-        n = max(1,int(np.ceil(duration*30)))
+        n = max(1,int(np.ceil(duration*KEYS)))
         pins = np.zeros((h,w))
         pins[0] = 1
         skin = np.zeros((2,n+1,1,3))-9
@@ -907,9 +944,20 @@ def worn(made,wear,do,pose,life,duration,wind,t):
         body = pages(n+1,(np.pad(np.stack(q,1),((0,0),(0,0),(0,1))) for q in zip(*skin)))
         home = np.dstack((fit.reshape(n+1,-1,3),np.broadcast_to(pins.ravel(),(n+1,h*w))))
         near = cKDTree(body[0,:,0,:3]).query(home[0,:,:3],workers=hands())[1]
-        points,_ = settle([(fit[0],weft,warp,np.zeros((h,w,2)))],[],home,mat,(body,beneath(*body[0,:,:,:3].swapaxes(0,1),.1),(near,np.full(h*w,-1))),np.arange(n+2)*duration/n,wind,floor=-1.e8)
+        times = np.arange(n+2)*duration/n
+        cuts = cuts_at(fit[:,0,w//2],R,np.diff(times)[:-1])
+        points,_ = settle([(fit[0],weft,warp,np.zeros((h,w,2)))],[],home,mat,(body,beneath(*body[0,:,:,:3].swapaxes(0,1),.1),(near,np.full(h*w,-1))),times,wind,floor=-1.e8,cuts=cuts)
         made.panels = np.pad(points.reshape(n+1,-1,3),((1,1),(0,0),(0,0)),mode="edge")
+        made.cuts = cuts
         made.fabric = Fabric(sheet(1,1,w,h)[1],h*w,rounds=1,thickness=mat.get("thickness",.28)*.01)
         made.dressed = key
     at = np.clip(t/duration,0,1)*(len(made.panels)-3)
-    return made.fabric.mesh(between(made.panels,1+at),q.get("color","#8e242b"))
+    panels = made.panels
+    if made.cuts:
+        # The four samples of a shutter interpolation must be on the same side of a cut.
+        i = int(at)
+        start = i+1 if i in made.cuts or i-1 in made.cuts else i
+        end = i+1 if i in made.cuts else i+2 if i+1 in made.cuts else i+3
+        panels = panels[np.arange(i,i+4).clip(start,min(end,len(panels)-1))]
+        at -= i
+    return made.fabric.mesh(between(panels,1+at),q.get("color","#8e242b"))

@@ -490,12 +490,12 @@ def appearance(key,style,color,fine):
         drawn_panels = [(a+shift,c+shift,q) if a>=end else (a,c,q) for a,c,q,*_ in panels]
         carry,_ = stitches(b,v)
         lies = np.r_[lies[:start],np.zeros(len(face),bool),lies[end:]]
-    some,back,pressed = seen(v,t,drawn_panels)
+    some,back,pressed,bound = seen(v,t,drawn_panels)
     t = back[t].astype("u4")
-    close = neckline(b,ids,t,([],throat[1]),height)
+    close = neckline(b,ids,t,([],throat[1]),height,len(bound)>0)
     local = place.copy()
     local[4:] = back[place[4:].astype(int)-1]+1
-    neck = Neck(b,v[some],t,ids,back[throat[0]],local,pressed)
+    neck = Neck(b,v[some],t,ids,back[throat[0]],local,pressed,bound)
     visible,t = neck.v,neck.t
     del neck.v,neck.t
     ink = visible[:,[6,7,8,10,11,12]].copy()

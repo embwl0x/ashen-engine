@@ -37,11 +37,13 @@ def seen(v,t,panels):
     """The points that are drawn, and the place of each among them. Threads that only carried the folds are not."""
     used = np.ones(len(v),bool)
     pressed = np.zeros(len(v),bool)
+    bound = np.zeros(len(v),bool)
     for start,end,q,*_ in panels:
         used[start:end] = False
         if q.get("_yoke") or q.get("_pressed"): pressed[start:end] = True
+        if q.get("_strap"): bound[start:end+len(q["_edge"][1])] = True
     used[t] = True
-    return np.flatnonzero(used),used.cumsum()-1,np.flatnonzero(pressed[used])
+    return np.flatnonzero(used),used.cumsum()-1,np.flatnonzero(pressed[used]),np.flatnonzero(bound[used])
 
 
 def neck_skin(b,depth):
@@ -53,14 +55,15 @@ def neck_skin(b,depth):
     return (b.points[:,2]>bottom)&(abs(b.points[:,0])<wide)
 
 
-def neckline(b,ids,t,seams,height):
+def neckline(b,ids,t,seams,height,bound=False):
     """Finish one acted pose or a whole walk together. Keep the neck closed when the head turns."""
     throat,under = seams
     band = blend = mean = tri = np.array([],int)
     x,_,z = b.points[ids].T/(height/1.69)
     top = b.points[b.ring].mean(0)[2]/(height/1.69)
     tuck = .014*height*(np.clip((top-z)/.032,0,1)*np.clip((z-top+.30)/.075,0,1)*np.clip((.21-abs(x))/.08,0,1))[:,None]
-    if not throat:
+    # A bound shoulder already gives back the full shirt allowance in tailor().
+    if not throat and not bound:
         from .neck import ease
         tuck *= ease(-.05,-.18,z-top)[:,None]
     tuck += under[:,None]
@@ -1038,6 +1041,7 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
                 tape[:,holes] = 0
                 pin = np.maximum(pin,.93*tape)
                 piece["_binding"] = tape>.025
+                piece["_strap"] = not sleeve and not q.get("pressed") and q.get("top",140)>=135
                 layers = 1+.7*tape
                 wf = np.maximum(.5*PITCH,wf*(1+.08*tape[:,:-1]))
                 lengths = np.linalg.norm(np.diff(g,axis=0),axis=2)
