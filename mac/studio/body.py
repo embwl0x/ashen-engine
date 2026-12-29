@@ -13,7 +13,7 @@ from . import doing
 from .clay import normals, pose_normals, subdivide
 from .sculpt import norm, rotate
 from .crew import once
-from .schema import PHYSIQUE, validate
+from .schema import PHYSIQUE, Problem, validate
 from .steps import WALK, RUN, between, course, ease, spin, tread
 
 PEOPLE = dict(athlete=dict(age=26,muscle=.91,bmi=23,proportions=.72),
@@ -56,6 +56,7 @@ def sample(who):
     h = curve([75,86,109,139,162,163,163,163,160,156],[76,88,110,139,171,176,176,176,174,169])
     bmi = curve([17,16,16,18,21,24,26.2,28.6,29.2,26],[17,16,16,18,21,24,26.5,29.1,28.9,26])
     q.setdefault("height",rng.normal(h,h*.041))
+    if q["height"]<10: raise Problem("who.height","Give the height in cm, such as 175")
     q.setdefault("bmi",bmi*np.exp(rng.normal(0,np.interp(age,[5,16,25],[.09,.17,.24-.05*sex]))))
     q.setdefault("weight",q["bmi"]*(q["height"]/100)**2)
     q["bmi"] = q["weight"]/(q["height"]/100)**2

@@ -103,6 +103,7 @@ def measured(verb,words,height):
 def read(word,verbs=VERBS,notice=None,height=1.75,props=()):
     q = dict(like=word) if isinstance(word,str) else word.copy()
     name = q.pop("like","").strip()
+    if not name and (isinstance(word,str) or "like" in word): raise ValueError("Give a deed such as wave or wait 1 s")
     if name in verbs: return verbs[name]|q
     name = name.replace("_"," ")
     # After each modifier, try the whole name again before taking another word off it.

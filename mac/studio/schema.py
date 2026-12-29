@@ -117,6 +117,8 @@ def validate(value, spec, path="$"):
                 or not spec.get("minimum",-math.inf) <= value <= spec.get("maximum",math.inf)):
             if "maximum" not in spec: raise Problem(path, "Give a number"+(" at least "+str(spec["minimum"]) if "minimum" in spec else ""))
             raise Problem(path, f"Expected {kind} in [{spec['minimum']}, {spec['maximum']}]")
+        if "exclusiveMinimum" in spec and value<=spec["exclusiveMinimum"]:
+            raise Problem(path, f"Give a number greater than {spec['exclusiveMinimum']}")
     elif kind == "string":
         if not isinstance(value, str) or ("enum" in spec and value not in spec["enum"]):
             if isinstance(value, str) and path.endswith(".shape"):
@@ -377,7 +379,7 @@ def joining(item):
     return either('A list joins what the row has. Give [] to clear that or {"only":[...]} to use yours alone.',series(item),record(dict(only=series(item))))
 
 
-PHYSIQUE = record(dict(legs=series(array({"type":"number"},2,2)),like=WORD,seed={"type":"integer","minimum":0},shift={"type":"object","additionalProperties":XYZ},sex=UNIT,muscle=UNIT,proportions=UNIT,ancestry=array({"type":"number","minimum":0}),missing=series(WORD),**dict.fromkeys("age height weight bmi waist shoulder inseam shoe arms hump".split(),{"type":"number"})))
+PHYSIQUE = record(dict(legs=series(array({"type":"number"},2,2)),like=WORD,seed={"type":"integer","minimum":0},shift={"type":"object","additionalProperties":XYZ},age=POSITIVE,sex=UNIT,muscle=UNIT,proportions=UNIT,ancestry=array({"type":"number","minimum":0}),missing=series(WORD),**dict.fromkeys("height weight bmi waist shoulder inseam shoe arms hump".split(),{"type":"number"})))
 HOLD = record(dict(center=XYZ,half=XYZ,radius={"type":"number","minimum":0}),"center")
 GOAL = record(dict(like=WORD,route=series(PERSON["properties"]["route"]["items"],1),period={"type":"number","exclusiveMinimum":0},
                    lap=UNIT,run=UNIT,tired=UNIT,limp=UNIT,seat=XYZ,to=XYZ,gaze=XYZ,
@@ -401,7 +403,7 @@ DEEDS = either("Try walk 3 m, turn left, wait 2 s or drink from the cup",WORD,DE
 PERSON["properties"].update(pose={"type":"object","additionalProperties":XYZ,"description":"Local XYZ turns in degrees by bone, as in head or upperarm_l."},
                             verbs={"type":"object","additionalProperties":DEED},do=dict(either("One deed or a list in order",WORD,series(DEEDS,1)),examples=[["wave"]]),
                             physique=either("Try athlete or a row from describe body",WORD,PHYSIQUE))
-LENGTH_M = {"type":"number","exclusiveMinimum":0}
+LENGTH_M = {"type":"number","minimum":0}
 CHAIN = series(array({"type":"number"},4,5),2)
 TINT = either("A colour as #a0522d or linear [r,g,b]",HEX,array(UNIT))
 FUR = either("Try fur, feathers, scales or false for bare skin",{"type":"boolean"},WORD,record(dict(like=WORD,lie=XYZ,length=LENGTH_M,width=LENGTH_M,vane=LENGTH_M,
@@ -954,7 +956,7 @@ FOLK = dict(wish=either("Try boy of 7 or {like:woman,jaw:1}. See describe wish."
     feel=either("A feeling or [seconds, feeling] keys",*FEEL["anyOf"],several({"type":"array","minItems":2,"maxItems":2,"prefixItems":[CM,FEEL]})),
     speech=PERSON["properties"]["speech"],mouth=PERFORMANCE["mouth"],
     like=either("Name or seed",WORD,SEED),weight={**MEASURE,"description":"Kilograms above 2, or thin to full from -1 to 1."},sex=UNIT,ancestry=array({"type":"number","minimum":0},3,3),
-    grip=record(dict.fromkeys(("l","r"),either("A hand pose or five curls",WORD,array(UNIT,5,5)))),hurry=CM,look=XYZ,seed=SEED,age={"anyOf":[number(0,10000),array(number(0,10000),2,2)],"description":"Years or [youngest,oldest]."},
+    grip=record(dict.fromkeys(("l","r"),either("A hand pose or five curls",WORD,array(UNIT,5,5)))),hurry=number(-10,10),look=XYZ,seed=SEED,age={"anyOf":[number(0,10000),array(number(0,10000),2,2)],"description":"Years or [youngest,oldest]."},
     step=number(.01,10),rhythm=number(.01,10),mood=number(-1,1),
     moves={**several(MOVE),"description":"Play once through the last to time. Try [{\"move\":\"walk\",\"to\":3}]."},
     height=number(.01,10000),build=number(.01,10000),waist=number(.01,10000),male=UNIT,posture=CM,load=number(0,10000),body=record({**PHYSIQUE["properties"],**dict.fromkeys(face.BODY,MEASURE),"waist":CM,"build":CM,"male":UNIT,"full":MEASURE}),

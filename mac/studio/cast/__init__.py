@@ -168,7 +168,8 @@ def dressed(value,index,base,dyes,rng,seed):
 def plays(w,move):
     """The word of weight.py for a move. Who walks or only holds a pose has none."""
     if move in ("walk","run") or w.get("pose") and move=="idle": return
-    return move if move in (*doing.WORDS,*doing.DANCES,"dance","sit","rise") else "idle"
+    if move in (*doing.WORDS,*doing.DANCES,"dance","sit","rise"): return move
+    raise ValueError(f'Unknown crowd action "{move}". Try walk, run, sit, wave, nod or dance')
 
 
 def performance(b,w,move,u,pace=None,phrase=None,flesh=True):
@@ -198,9 +199,11 @@ def performance(b,w,move,u,pace=None,phrase=None,flesh=True):
         from ..bones import between_poses
         first,last,h = between_poses(track,u*track[-1]["at"])
         def blend(x,y):
-            if isinstance(x,dict) and isinstance(y,dict): return {k:blend(x.get(k,0),y.get(k,0)) for k in x|y}
+            if isinstance(x,dict) and isinstance(y,dict):
+                return {k:v for k in x|y if (v:=blend(x.get(k),y.get(k))) is not None}
+            # A missing turn is zero. A missing target leaves the limb to the move.
             if isinstance(x,dict) or isinstance(y,dict): return x if h<.5 else y
-            return (1-h)*np.asarray(x)+h*np.asarray(y)
+            return (1-h)*np.asarray(0 if x is None else x)+h*np.asarray(0 if y is None else y)
         track = blend(first["pose"],last["pose"]) if last else first["pose"]
     if move=="sit":
         for g in w["wear"]:
@@ -218,6 +221,7 @@ def performance(b,w,move,u,pace=None,phrase=None,flesh=True):
                     goal["foot_"+side] = top+[d*width/4,heel[1]-(sole.min()+sole.max())/2,0]
     for name,v in track.items():
         k = BONES.get(name,name)
+        if k not in b.joints: raise ValueError(f"No joint called {name}. Use a bone from describe body such as hand_l")
         if isinstance(v,dict) and "at" in v and k[:5] in ("pelvi","thigh","calf_","foot_"):
             # A seat or a foothold is a place in the world, and the joints between work it out.
             goal["seat" if k[0]=="p" else "foot"+k[-2:]] = np.array(v["at"])*.01
