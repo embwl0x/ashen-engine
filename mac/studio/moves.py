@@ -93,7 +93,7 @@ class Mover:
         self.ahead, self.side = ahead, np.cross(ahead, UP); self.right = -self.side; self.stance = getattr(figure, "stance", None) or {}; self.palms = getattr(figure, "palms", {}); self.fingers = {a: [n for n in find("finger") if self.limb(n).on == a] for a in self.arms}; self.paths = {}
         self.walkers = legs = [Leg(self.limb(n), ahead, self.side) for n in self.legs] if len(self.legs) > 1 else []; self.able = self.can()
         if not legs: return
-        L = self.long = max(l.long for l in legs); two = len(legs) == 2; k = np.sqrt(L/.88); self.gait, self.fast = (WALK, RUN) if two else (AMBLE, TROT); self.pace, self.dash, self.round, self.quick_round = np.array((1.18, 3.1, 1.09, .70) if two else (.72, 2.0, 1.25, .62))*k
+        L = self.long = max(l.long for l in legs); two = len(legs) == 2; k = np.sqrt(L/.88); self.gait, self.fast = (WALK.at(1.18), RUN.at(3.1)) if two else (AMBLE, TROT); self.pace, self.dash, self.round, self.quick_round = np.array((1.18, 3.1, 1.09, .70) if two else (.72, 2.0, 1.25, .62))*k
         order = sorted(legs, key=lambda l: float(l.joints[0] @ ahead)); right = lambda l: float(l.joints[0] @ self.right); order = [l for k in range(0, len(legs), 2) for l in sorted(order[k:k+2], key=right)]; lags = ((0, .5, .75, .25), (0, .5, .5, 0)) if len(legs) == 4 else ([(i % 2)*.5+(i//2)*.17 for i in range(len(legs))],)*2; self.lag, self.fast_lag = ({l.name: p for l, p in zip(order, q)} for q in lags)
         self.straight = bool(self.stance.get("straight")); self.reaches = {l.name: max(.997*l.reach[0], min(.9998*l.reach[0], float(np.linalg.norm(l.rest-l.joints[0])))*self.straight) for l in legs}      # taken from pictures it stands as straight as it stood there
         self.homes, middle, feet = {}, np.mean([l.joints[0] for l in legs], 0), self.stance.get("feet", {})
@@ -186,7 +186,7 @@ class Mover:
         for q in self.tails: add(turn, q+".*", spin(UP*12*np.sin(beat)*go))
         if not two:
             self.nods(turn, spin(-self.side*4*np.cos(2*beat+.6)*go) @ spin(UP*2*np.sin(beat)*go)); return np.array([.01*np.sin(beat), 0, -.03+.012*np.cos(2*beat)])*go, spin(self.ahead*1.8*np.sin(beat)*go) @ spin(self.side*1.2*np.cos(2*beat)*go)
-        bob = np.cos(2*beat-4*np.pi*mix(.30, .19)); shift = np.array([.022*np.sin(beat+.25)*(1-.6*quick), 0, mix(-.030+.017*bob, -.040-.026*bob)]); hips = spin(-UP*mix(5, 8)*np.cos(beat)*go) @ spin(self.ahead*3.2*np.sin(beat+.35)*go) @ spin(-self.side*mix(1.5, 8)*go)
+        shift = np.array([.022*np.sin(beat+.25)*(1-.6*quick), 0, 0]); hips = spin(-UP*mix(5, 8)*np.cos(beat)*go) @ spin(self.ahead*3.2*np.sin(beat+.35)*go) @ spin(-self.side*mix(1.5, 8)*go)
         self.spine(turn, spin(UP*mix(11, 17)*np.cos(beat)*go) @ spin(-self.ahead*3.6*np.sin(beat+.35)*go) @ spin(-self.side*mix(1.2, 5)*go)); self.nods(turn, spin(-UP*mix(5, 8)*np.cos(beat)*go) @ spin(self.side*mix(1.5, 9)*go))
         for arm in self.arms:                                            # an arm swings against the leg on its side
             leg = min(self.walkers, key=lambda l: abs((l.joints[0]-self.limb(arm).joints[0]) @ self.right)); b = np.cos(2*np.pi*(round_(leg.name)-.03)); add(turn, arm, spin(self.side*mix(3-17*b, -4-30*b)*go))
@@ -284,7 +284,7 @@ class Mover:
         if set(put)-known: raise ValueError(f"Only {', '.join(sorted(known))} can be put somewhere, not {', '.join(sorted(set(put)-known))}. Give other joints three turns in degrees")
         hips = hips @ rotate(*mine.get("turn", (0, 0, 0))).astype(float); turn[self.trunk] = hips @ turn.get(self.trunk, I); size = self.long if self.walkers else self.f.height*.5; body = (self.right*shift[0]+self.ahead*shift[1]+UP*(shift[2]+high))*size+self.place(mine.get("move", (0, 0, 0)))
         if not self.walkers: return turn, body, face
-        self.stand(turn, path, t, body, high*size, go, put, skates); world, true = path.read(t, path.world, path.true); self.went[:2] = flat(world, -true); body[:2] += self.went[:2]; return turn, body, face
+        self.stand(turn, path, t, body, high*size, go, put, skates, shift[2]*size); world, true = path.read(t, path.world, path.true); self.went[:2] = flat(world, -true); body[:2] += self.went[:2]; return turn, body, face
 
     def blend(self, one, two, u):
         """Between two poses. The eyes and head go first, then the trunk, and an arm unrolls from its shoulder to its fingers. Feet
@@ -309,8 +309,8 @@ class Mover:
             for k, r in enumerate(rows): turn[leg.name+(f".{k}" if k else "")] = before.T @ r; before = r
         return turn, body, face
 
-    def stand(self, turn, path, t, body, high, go, put={}, skates=None):
-        """Join the hips to the feet. The body comes down as far as the longer leg needs."""
+    def stand(self, turn, path, t, body, high, go, put={}, skates=None, down=0.):
+        """Join the hips to the feet. They ride on the leg that carries, `down` as far as the moves say. The body comes down as far as the longer leg needs."""
         s = self.f; R, T = s.turns({k: v for k, v in turn.items() if k.split(".")[0] not in self.legs}); at, way = path.read(t, path.at, path.way); feet = []
         for leg in self.walkers:
             i = s.named[leg.name]; b = s.start[s.up[i]]+s.grown[i]; q, h, foot, toes = path.foot(leg, t); q = np.array([*flat(q[:2]-at, -way), q[2]+high*.95]); yaw = np.degrees(h-way)+self.stance.get("feet", {}).get(leg.name, (0, 0, 0))[2]*(1-go)
@@ -324,7 +324,15 @@ class Mover:
             feet.append((leg, R[b], R[b] @ leg.joints[0]+T[b], q, yaw, foot, toes))
         room = [q[2]+np.sqrt(max(self.reaches[leg.name]**2-np.sum((hip+body-q)[:2]**2), (.3*leg.reach[0])**2))-hip[2] for leg, _, hip, q, *_ in feet]
         if all(leg.stiff for leg in self.walkers): body[2] = max(room)
-        else: k = (.004 if not self.straight else .0002+.0038*min(1., go))*self.long; body[2] -= k*np.logaddexp(0, min(500., (body[2]-min(room))/k))
+        else:
+            w, quick, phase = path.read(t, path.go, path.quick, path.phase); gait = self.gait.to(self.fast, quick); loose = [0.]*len(feet)
+            if w and gait.knee:
+                now = [(phase+path.lag(leg, quick), q[2]-hip[2], np.linalg.norm((hip+body-q)[:2]), min(self.reaches[leg.name], np.linalg.norm(leg.rest-leg.joints[0])), leg.rest[2]-leg.joints[0][2]) for leg, _, hip, q, *_ in feet]; every = self.round+(self.quick_round-self.round)*quick
+                body[2] += w*(gait.ride(*np.array(now).T, (self.pace*(1-quick)+self.dash*quick)*every, every)+down+high-body[2])
+                loose = [w*quick*float(ease(.8*gait.duty, gait.duty, v % 1)*(1-ease(.85, 1, v % 1))) for v, *_ in now]; room = [r+.1*self.long*min(1., 3*l) for r, l in zip(room, loose)]
+            k = (.004 if not self.straight else .0002+.0038*min(1., go))*self.long; body[2] -= k*np.logaddexp(0, min(500., (body[2]-min(room))/k)); k = .008*self.long
+            for i, l in enumerate(loose):                                # a runner's foot leaves the ground as its leg runs out, and does not hold the hips back
+                if l: leg, before, hip, q, *way = feet[i]; d = q-hip-body; far = np.linalg.norm(d); feet[i] = leg, before, hip, q-d/far*l*k*np.logaddexp(0, (far-self.reaches[leg.name])/k+1), *way
         for leg, before, hip, q, yaw, foot, toes in feet:
             if isinstance(yaw, dict): down = q-hip-body; tip, top = foot @ self.ahead, foot @ UP; knee = np.array(yaw["knee"], float) if "knee" in yaw else tip*np.hypot(*tip[:2])-top*tip[2]; own = facing(-UP, self.ahead, down, knee); rows = leg.bend(hip+body, q, own)+[foot, *[toes]*(leg.foot-1)][:leg.foot]
             else: rows = leg.bend(hip+body, q, spin(UP*yaw*.75))+[spin(UP*yaw) @ r for r in (foot, *[toes]*(leg.foot-1))][:leg.foot]

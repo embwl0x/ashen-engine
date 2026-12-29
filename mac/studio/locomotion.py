@@ -1,15 +1,17 @@
 """Plan finite actions in rig space. Any shutter sample can seek directly to a pose."""
 from bisect import bisect_right
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import cached_property,lru_cache
 from math import ceil, pi, sin
 
 import numpy as np
 
 from .schema import Problem
 from .sculpt import rotate
+from .steps import WALK,tread
 
 
+STEPS = "walk","stairs","turn"
 PLANT = .09  # Fraction of a transfer spent resting on both feet at each end.
 
 
@@ -34,10 +36,10 @@ def treads(opts, seconds):
     route, hips = plan_route(opts), opts.get("hips",1)
     if route:
         for m in route.moves:
-            if m.kind not in ("walk","stairs","turn"):
+            if m.kind not in STEPS:
                 continue
             for k in range(m.count):
-                t = m.start+(k+1-PLANT)*m.seconds/m.count
+                t = m.start+(k+1-m.plant)*m.seconds/m.count
                 side = (-1 if m.angle<0 else 1)*(-1)**k
                 yield t,side,.48 if m.angle else .82,route.pose(t,hips).feet[side][0]
     elif opts.get("motion") in ("walk","run"):
@@ -129,6 +131,12 @@ class Move:
     angle: float = 0.
     seat: float = 0.
 
+    @cached_property
+    def gait(self): return WALK.at(self.tread*self.count/self.seconds/1000) if self.kind=="walk" else None
+
+    @property
+    def plant(self): return self.gait.duty-.5 if self.gait else PLANT
+
 
 def plan_route(settings, path="person"):
     moves = settings.get("route")
@@ -207,7 +215,7 @@ class Route:
         self.starts = tuple(m.start for m in self.moves)
         self.summary = dict(duration_s=round(duration,6),end_m=(origin*unit).round(6).tolist(),
                             heading=heading, ends_seated=bool(seat),
-                            steps=sum(m.count for m in moves if m.kind in ("walk","turn","stairs")))
+                            steps=sum(m.count for m in moves if m.kind in STEPS))
 
     def pose(self,time,hips):
         index = max(0,bisect_right(self.starts,time)-1)
@@ -219,7 +227,9 @@ class Route:
             if m.kind in ("sit","stand"):
                 seated = ease(t if m.kind=="sit" else 1-t)
             feet = {s:(np.array([s*width,0.,0.]),s*6,0.,True) for s in (-1,1)}
-            return Pose(m,index,m.origin,m.heading,feet,seated=seated)
+            # Before a step the weight leaves the middle, and afterwards it settles there.
+            shared = ease(min((max(q.start-time,time-q.start-q.seconds) for q in self.moves if q.kind in STEPS),default=1.)/.7)
+            return Pose(m,index,m.origin,m.heading,feet,seated=seated,shared=shared)
 
         # The first and last transfers cover half a step each. Position
         # and velocity match the constant-speed middle and both rest poses.
@@ -234,13 +244,16 @@ class Route:
             progress = .5*u*u
         elif k==m.count-1:
             progress = m.count-1-.5*(1-u)**2
+        strength = ease(t*m.count)*ease((1-t)*m.count)
+        # The hips pass over a foot before the middle of its time on the ground.
+        if m.gait: progress += (m.gait.duty-2*m.gait.over)*strength
         step = np.array([0.,-m.tread,m.rise])
         origin = m.origin+rotate(z=m.heading) @ (step*progress)
         angle = m.angle*ease(t)
         heading = m.heading+angle
-        up = min(1.,max(0.,(u-PLANT)/(1-2*PLANT)))
+        up = min(1.,max(0.,(u-m.plant)/(1-2*m.plant)))
         loft = sin(pi*up)**2
-        feet = {}
+        feet,rounds = {},{}
         for s in (-1,1):
             swinging = s==side
             phase = up if swinging else 0.
@@ -255,8 +268,13 @@ class Route:
             else:
                 yaw = 0.
                 a,b = (max(0,k-1),min(m.count-1,k+1)) if swinging else (k,k)
-                x = z = ease(phase)
+                # A round is two steps and begins as the foot lands.
+                v = .5*(u+m.plant+swinging)
+                rounds[s] = v%1
+                roll,rise,x,_ = tread(m.gait or WALK,v,1750)
+                z = 0.
                 if m.rise and swinging:
+                    x = z = ease(phase)
                     # The trailing foot crosses two risers. Stagger its lifts
                     # so the knee does not snap up through both at toe-off.
                     climb = phase if m.rise>0 else 1-phase
@@ -269,17 +287,18 @@ class Route:
                 point = np.array([s*width,0.,0.])+step*(a-progress)
                 point[1] -= m.tread*(b-a)*x
                 point[2] += m.rise*(b-a)*z
-                if swinging:
-                    point[2] += (72 if m.rise else 79)*loft
-                    if not m.rise:
-                        pitch = -22*sin(2*pi*phase)*sin(pi*phase)
-            feet[s] = point,yaw+6*s,pitch,not swinging or u<=PLANT or u>=1-PLANT
+                if not m.rise:
+                    pitch = roll*strength
+                    point[2] += rise
+                elif swinging:
+                    point[2] += 72*loft
+            feet[s] = point,yaw+6*s,pitch,not swinging or u<=m.plant or u>=1-m.plant
 
-        strength = ease(t*m.count)*ease((1-t)*m.count)
         weight = -side*sin(pi*u)**2
         swing = (feet[-1][0][1]-feet[1][0][1])/580
         return Pose(m,index,origin,heading,feet,weight=weight,swing=swing,
-                    activity=strength,lift=loft,lead=max(-22,min(22,m.angle*.18))*sin(pi*t))
+                    gait=m.gait,rounds=rounds,seconds=2*m.seconds/m.count,stride=2*m.tread,
+                    activity=strength,lift=loft,shared=0.,lead=max(-22,min(22,m.angle*.18))*sin(pi*t))
 
 
 @dataclass
@@ -295,6 +314,13 @@ class Pose:
     lift: float = 0.
     lead: float = 0.
     seated: float = 0.
+    # How far both feet share the weight. It is 0 while they step.
+    shared: float = 1.
+    # How the feet go round: the gait, the place of each in its round, the seconds that takes and the way it covers.
+    gait: object = None
+    rounds: dict = None
+    seconds: float = 1.
+    stride: float = 0.
 
 
 def balance(dt,gravity,height,lever,hip,support,load,reserve,free,knee=None):

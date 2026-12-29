@@ -4,7 +4,7 @@ from math import pi
 import numpy as np
 from ashen_core import Mesh
 
-from .locomotion import plan_route, PLANT
+from .locomotion import plan_route
 from .sculpt import rotate, norm
 
 N = 129
@@ -29,7 +29,7 @@ def landings(emitter,actor,duration):
         if m.kind not in ("stairs","walk","turn"):
             continue
         for k in range(m.count):
-            at = m.start+(k+1-PLANT)*m.seconds/m.count
+            at = m.start+(k+1-m.plant)*m.seconds/m.count
             if at>=duration:
                 return events
             pose = route.pose(at,opts.get("hips",1))
