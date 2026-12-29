@@ -62,6 +62,41 @@ def dimensions(data, size):
     return {"portrait": (h, w), "square": (h, h), "wide": (w, h)}[data.get("aspect", "wide")]
 
 
+def walkers(lists):
+    """Share a mesh through the shutter only with those who share it at every moment."""
+    batches = [{k:(o.ids.tobytes(),o.detail[o.who].tobytes()) for k,o in one.items() if hasattr(o,"batch")} for one in lists]
+    changed = {k for one in batches for k,who in one.items() if any(other.get(k)!=who for other in batches)}
+    if not changed: return
+    # A town adds a suffix for each shop or stream of riders. Keep that and the part of the body.
+    rows = []
+    for one,names in zip(lists,batches):
+        seen = {}
+        for k in names:
+            if k not in changed: continue
+            o = one.pop(k)
+            part = k[len(o.batch):]
+            for i,who in enumerate(o.ids):
+                seen[o.owner,part,who,o.detail[o.who[i]]] = o,i
+        if rows and seen.keys()!=rows[0].keys():
+            raise ValueError("walkers come and go or change detail")
+        rows.append(seen)
+    groups = {}
+    for who in rows[0]:
+        objects,indices = zip(*(seen[who] for seen in rows))
+        groups.setdefault(objects,[]).append(indices)
+    for objects,indices in groups.items():
+        picks = np.array(indices).T
+        first = objects[0]
+        batch = f"{first.owner}.batch{first.who[picks[0,0]]}"
+        for one,o,pick in zip(lists,objects,picks):
+            part = o.subset(pick)
+            part.who = o.who[pick]
+            if hasattr(o,"outer"): part.outer = o.outer[pick]
+            part.batch = batch
+            part.known_as = batch+first.known_as[len(first.batch):]
+            one[part.known_as] = part
+
+
 def cast(poses):
     """The poses of one exposure with the same things in each. A named thing, or a copy with
     an id, that comes or goes in between holds still where it was seen."""
@@ -76,6 +111,7 @@ def cast(poses):
                 key, plain = plain, plain+1
             named[key] = obj
         lists.append(named)
+    walkers(lists)
     if any(list(one) != list(lists[0]) for one in lists):
         bulbs = [{k for k,o in one.items() if hasattr(o,"bulb")} for one in lists]
         if any(keys != bulbs[0] for keys in bulbs): raise ValueError("bulbs come and go")
@@ -684,7 +720,7 @@ class Drawing(Reader):
         """The poses half a frame before and after this moment, or None where something strays from the line between them by a pixel."""
         step = 1/self.plan["fps"]
         near = self.pose_at(t), *self.halves((t-.5*step, t+.5*step), lo, hi)
-        there = [[getattr(o, "known_as", None) for o in scene.objects] for scene, _ in near]
+        there = [[getattr(o, "known_as", None) for o in scene.objects if not hasattr(o, "batch")] for scene, _ in near]
         high = self.size[1]/3 if self.draft else self.size[1]
         line = there[0] == there[1] == there[2] and self.straight([near[1], near[0], near[2]], high) is not None
         self.straights[round(t, 6)] = line
