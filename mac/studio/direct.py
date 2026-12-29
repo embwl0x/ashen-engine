@@ -914,9 +914,9 @@ class Stage:
             from . import feet
             next(iter(out.values())).steps = partial(feet.figure,made.bones.mover,do,pose,None)
             for one in out.values(): one.body = dict(kind="sculpture", key=f"{name}.{next(iter(parts))}", name=name, made=made, other=bool(shapes or look or color != "#ffffff"))
-        if wear is not None and self.before is not None:                # whoever only asks who is here gets a cape by name, and no cloth
+        if wear is not None and (self.before is not None or self.sought):  # keep the part by name without sampling cloth again
             out["cape"] = self.add(triangles([(0,0,0),(.01,0,0),(0,0,.01)],[(0,1,2)]),pos=pos,scale=scale,rot=(0,0,heading),name=name+".cape",shadow=shadow)
-        elif wear is not None and not self.sought:
+        elif wear is not None:
             air = (0,0) if wind is None else tuple(wind[:2])
             if self.airs:
                 breeze = carry or self.airs(name,air)

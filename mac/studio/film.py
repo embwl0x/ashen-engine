@@ -621,7 +621,7 @@ def heard(film):
     """The cues of every shot in film time. The ones worked out from the motion itself are `exact`."""
     cues = []
     for s in film.shots:
-        end = (s["start"]+s["frames"])/film.fps
+        end = round((s["start"]+s["frames"])/film.fps*sound.RATE)
         own = list(s["cues"])
         if s["footsteps"] or s["impacts"]:
             from .scene import Shot
@@ -643,10 +643,7 @@ def heard(film):
                 at = c["at"]+j*c.get("every", 0)-(s["from"] if exact else 0)
                 if 0 <= at < s["seconds"]:
                     when = at/s["speed"]+s["start"]/film.fps
-                    if not exact: when = round(when, 5)
-                    elif round(when*sound.RATE) >= round(end*sound.RATE): continue      # the first sample of the next shot is no longer its own
-                    if when >= film.seconds:
-                        raise Problem(f"shot {s['name']}", f"This {c['kind']} starts at {when:g}. Choose a time before {film.seconds:g}, the end of the film")
+                    if round(when*sound.RATE) >= end: continue      # a cue may ring past the cut but cannot start there
                     # A shot's cues were checked with the shot. As `Made` they do not count towards what one list may hold.
                     # What moves is heard for as long as its way takes.
                     long_ = {"duration": min(12, c["duration"]/s["speed"])} if "duration" in c else {}

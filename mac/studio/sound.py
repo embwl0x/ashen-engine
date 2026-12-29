@@ -214,8 +214,8 @@ def plan(args, seconds, default="auto", original=False, *, weather=False, shot=N
     data = {k:v for k,v in args.items() if k in OPTIONS or k in LOCAL}
     own = any(data.get(k) for k in ("parts","cues","clips","dialogue"))
     data.setdefault("soundtrack","effects" if own else default)
-    # No music leaves what else there is to hear, and the weather may still add some. With neither the film is silent.
-    if none:=quiet(data["soundtrack"]): data["soundtrack"] = "effects" if own or weather and len(data)>1 else "off"
+    # Keep sounds asked for, but settings alone do not start a track.
+    if none:=quiet(data["soundtrack"]): data["soundtrack"] = "effects" if own else "off"
     if shot is not None and "soundtrack" in args and data["soundtrack"]!="off":
         from .soundstage import cues
         asked = data.get("cues",[])

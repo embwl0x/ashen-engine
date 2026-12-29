@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import stat
 import sys
 import tempfile
 from contextlib import redirect_stdout
@@ -679,11 +680,28 @@ def tool_result(name, args, *, backend=None):
 
 def serve(*, backend=None):
     """Serial MCP stdio server. Only data tools are reachable from the wire."""
+    def reconnect():
+        message = "Ashen could not resume after the update. Reconnect and repeat the pending request."
+        print(message, file=sys.stderr)
+        send(json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32000, "message": message}}))
+        return 1
+
     ready, rest = False, b""
-    if left := os.environ.pop("ASHEN_MCP_FD", None):                     # what the server before an update had not answered yet
-        with os.fdopen(int(left), "rb") as saved:
-            ready, rest = saved.read().split(b"\n", 1)
-        ready = ready == b"True"
+    if left := os.environ.pop("ASHEN_MCP_FD", None):
+        try:
+            fd = int(left)
+            info = os.fstat(fd)
+            if fd < 3 or not os.get_inheritable(fd) or not stat.S_ISREG(info.st_mode) or info.st_nlink:
+                raise ValueError
+            with os.fdopen(fd, "rb") as saved:
+                ready, rest = saved.read().split(b"\n", 1)
+            if ready not in (b"True", b"False"): raise ValueError
+            ready = ready == b"True"
+        except (OSError, ValueError, OverflowError):
+            return reconnect()
+    elif (old := os.environ.get("ASHEN_ASKED")) and os.path.isabs(old) and Path(old).name.startswith("ashen-"):
+        # Older releases closed the file before restarting. A path alone cannot tell us who wrote it.
+        return reconnect()
 
     def asked(rest):
         """A line at a time. The engine stays as it is until the next one is asked for."""

@@ -947,23 +947,24 @@ def deeds(settings,props,h=1.75,notice=None):
 
 def speech(rows,starts,base):
     """The lips lead the jaw. Sample both from the same keys on either side of a deed change."""
-    if not any("speech" in row for row in rows): return base
-    keys,release = {},None
+    keys,lead,release = {},set(),set()
     for j,(row,at) in enumerate(zip(rows,starts)):
         if not (said:=row.get("speech")):
             stop = starts[j+1] if j+1<len(starts) else float("inf")
             keys.update((q["at"],q["sound"]) for q in base if at<=q["at"]<stop)
             continue
-        # Leave room for the mouth to rest between phrases. Across a short pause interpolate directly.
-        if not base and j and "speech" not in rows[j-1]:
-            lead = max(0,at+said[0]["at"]-(0 if said[0]["sound"]=="rest" else .3))
-            if release is None or release<=lead:
-                if release is not None: keys[release] = "rest"
-                keys[lead] = "rest"
+        if j and not rows[j-1].get("speech"): lead.add(at+said[0]["at"])
+        if j+1<len(rows) and not rows[j+1].get("speech"): release.add(at+said[-1]["at"])
         keys.update((at+q["at"],q["sound"]) for q in said)
-        release = at+said[-1]["at"]+(0 if said[-1]["sound"]=="rest" else .35)
-    if not base and release is not None and "speech" not in rows[len(starts)-1]:
-        keys[release] = "rest"
+    # Across a short pause interpolate directly. Never put a rest over a spoken key.
+    times = sorted(keys)
+    for a,b in zip([None,*times],[*times,None]):
+        if a not in release and b not in lead: continue
+        stop = 0 if a is None else a+(0 if keys[a]=="rest" else .35)
+        start = float("inf") if b is None else max(0,b-(0 if keys[b]=="rest" else .3))
+        if stop<=start:
+            if a in release: keys.setdefault(stop,"rest")
+            if b in lead: keys.setdefault(start,"rest")
     return [dict(at=t,sound=keys[t]) for t in sorted(keys)]
 
 
@@ -1205,7 +1206,7 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
     return hands.made[None]
 
 
-def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,*,source=None,landings=None,props_only=None,hands,since=-1):
+def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,*,source=None,landings=None,props_only=None,hands,since=-1,until=None):
     """Resolve named places on the original mesh, in its own units, before moving anything. Moves the props and gives what
     clad() needs for the person. An animal comes whole."""
     notice = {}
@@ -1237,8 +1238,8 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
     place,seat,last,start = np.asarray(pos,float),None,None,0.
     relative = True
     steps,book,who = 0,{},None
-    if source:
-        shot,who = source
+    if source: shot,who = source
+    if source and until is None:
         books = shot.sites.setdefault("deeds",{})
         entry = who,since
         stamp = json.dumps((key,settings,pos,heading,seed,getattr(props,"spaces",{})),default=str),hands.cast
@@ -1246,7 +1247,7 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
         else: book = books[entry][1]
     if "rows" not in book: book["rows"] = deeds(settings,props,h,notice),notice
     rows,notice = book["rows"]
-    starts = [0.]
+    starts,initial_heading = [0.],heading
     for i,row in enumerate(rows):
         owner = who,i,t
         facts = book.setdefault(i,{})
@@ -1360,6 +1361,8 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
         total = approach+row.get("seconds",span)
         end = row.get("by",start+waits+(total-waits)*np.sqrt(size)/speed)
         if end<=start or span<=0: raise ValueError("Give a positive duration or a later by in seconds")
+        if i+1<len(rows): starts.append(end)
+        if i+1==until: return starts
         if path:
             # Waits are in seconds. Only movement and any following sit share the change of pace.
             available = end-start-waits
@@ -1484,7 +1487,6 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
             for time,leg,gain,foot in led.landings(b,row,end-start,seed,pins,clock):
                 if time>t-start: break
                 plant(time,leg,gain,foot)
-        if i+1<len(rows): starts.append(end)
         if t<end or i==len(rows)-1 or i==props_only: break
         yield end
         if "end" not in facts: facts["end"] = at(end)
@@ -1530,7 +1532,22 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
             if "feel" not in row: mood[k] = mood.get(k,0)+weight*v
     actor = dict(seed=seed,feel=mood)
     if "mouth" in settings: actor["mouth"] = settings["mouth"]
-    if said:=speech(rows,starts,settings.get("speech",())): actor["speech"] = said
+    if "speech" not in book:
+        said = settings.get("speech",())
+        last = max((j for j,q in enumerate(rows) if q.get("speech")),default=-1)
+        if last>=0:
+            # The last line needs its start, and its end if the actor's own keys resume.
+            need = min(last+bool(said),len(rows)-1)
+            if need>=len(starts):
+                # Seek on the same clock without moving the props in this frame.
+                ahead = Hands()
+                ahead.shot,ahead.time,ahead.samples[np.inf] = hands.shot,np.inf,hands.samples[t]
+                ahead.run({who:sequence(np.inf,settings,seed,color,pos,initial_heading,props,source=source,
+                                        hands=ahead,since=since,until=need)})
+                starts = ahead.made[who]
+            said = speech(rows,starts,said)
+        book["speech"] = said
+    if book["speech"]: actor["speech"] = book["speech"]
     # What is drunk from, as it is held now.
     cups = []
     for cup in {r.get("thing") for r in rows[:i+1] if any(q.get("sip") for q in r.get("beats",[]))}:
