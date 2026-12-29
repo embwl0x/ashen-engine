@@ -5,7 +5,7 @@ Part is X at the brow, sweep combs back, volume lifts, lift makes it stand, blun
 Shaved shortens the sides (fade 0 ends at a line, shavedOn left or right, strip leaves a mohawk so wide). Clump gathers locks, loose lets hairs
 escape, wet flattens. Tie holds hair, see describe hair tie. Beard and moustache are lengths too, stubble runs from 0 to 1."""
 from dataclasses import replace
-from functools import cache
+from functools import cache, cached_property
 import json
 import os
 from zlib import crc32
@@ -520,6 +520,52 @@ def under(p,trim,o=(0,0,EYES)):
     return p
 
 
+EAR = .01*(EYES-4)
+
+
+def hanging(z):
+    """Share of a turn taken from the chest, between the lobes and the collar. z in metres."""
+    return smooth_(EAR,EAR-.09,z)                 # coreHair takes the same nine centimetres
+
+
+class Worn(Figure):
+    """The chest in head coordinates. Only callers looking at vertices need a copy off the card."""
+    def __init__(self, hair, pose):
+        self.pose = pose
+        self.hair_rest = hair
+        self.surface,self.corners,self.alive = hair.surface,hair.corners,hair.alive
+
+    @classmethod
+    def between(cls, hair, head, chest, gust=(0,0,0)):
+        pose = np.empty((4,4),"f4")
+        pose[:3] = np.linalg.solve(head[:,:3],chest-head)
+        pose[3] = (*gust,EAR)
+        return cls(hair,pose)
+
+    def finer(self, hair):
+        return Worn(hair,self.pose)
+
+    @cached_property
+    def weight(self):
+        return hanging(self.hair_rest.positions[:,2:])
+
+    @cached_property
+    def positions(self):
+        p,g = self.hair_rest.positions,self.pose
+        return p+self.weight*(p@g[:3,:3].T+g[:3,3])+self.surface[:,3:4]**2*g[3,:3]
+
+    def direction(self, n):
+        return norm(n+self.weight*(n@self.pose[:3,:3].T))
+
+    @cached_property
+    def normals(self):
+        return self.direction(self.hair_rest.normals)
+
+    @cached_property
+    def out(self):
+        return self.direction(self.hair_rest.out)
+
+
 def comb(w,m,j):
     """Grow from the measured head after face(w,m,j,add). Return the head bone's mesh or None."""
     from .head import kit
@@ -536,8 +582,12 @@ def comb(w,m,j):
         hairline=.55,recession=.45+.35*float(dice[4])+(w["male"]>.5)*old*1.5*float(dice[2]))
     h = own|h
     if "ink" not in h: h = dict(h,ink=[1,1,1],tone=[1,1,1],grey=0)     # the crowd dyes it per person
-    f = hair(None,mesh,h["ink"],seed=w["seed"],j=j,trim=trim,skin=pigment(w["skin"]["color"]) if "ink" in w["hair"] else None,**{k:v for k,v in h.items() if k!="color"})
-    if f is not None: f.wind = w.get("wind",[0,0])
+    f = hair(None,mesh,h["ink"],seed=w["seed"],j=j,trim=trim,body=m.get("_drape"),skin=pigment(w["skin"]["color"]) if "ink" in w["hair"] else None,**{k:v for k,v in h.items() if k!="color"})
+    if f is not None:
+        f.wind = w.get("wind",[0,0])
+        # The two turns of this box enclose every blend, without reading the strands again.
+        lo,hi = f.positions.min(0),f.positions.max(0)
+        f.box = np.where(np.arange(8)[:,None]&[1,2,4],lo,hi)
     return f
 
 
@@ -561,7 +611,7 @@ def natural(ink):
 ROOTS = 110000                                                            # a head has these, and shows the first so many of them
 
 
-def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,count=None,width=None,seed=3,over=("skin",),j=0,trim=None,**h):
+def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,count=None,width=None,seed=3,over=("skin",),j=0,trim=None,body=None,**h):
     """Hair on a head, near (j=0) as single hairs, further away as fewer and wider ones with a closed body inside. What somebody
     drew by hand, as guides, sheets and locks, is taken as it is drawn."""
     o = np.asarray(o,float)
@@ -602,7 +652,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
         if j:                                                              # a bend too fine for so few points is left out, and the hair as short as it made it
             wave = cut.wave*(j<2)*smooth_(2.5,5,(K-1)*cut.pitch/max(cut.length,1))
             cut = replace(cut,length=cut.length*shrunk(cut)/shrunk(replace(cut,wave=wave)),wave=wave)
-        rows.insert(0,(*grow(head,r,n,edge,cut,ropes,fringe,seed=seed,K=K,guides=2400 if not j else 700,body=None if clay else shoulders(o)),np.ones(len(r))))
+        rows.insert(0,(*grow(head,r,n,edge,cut,ropes,fringe,seed=seed,K=K,guides=2400 if not j else 700,body=body or (None if clay else shoulders(o))),np.ones(len(r))))
     if not sum(len(p) for p,*_ in rows): return
     path,fine,own,tone = (np.concatenate(k) for k in zip(*rows))
     path = under(path,trim,o)
@@ -627,7 +677,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
     still = any(k.end=="wind" for k in ropes)
     if j:                                                                  # what is far away is closed inside, and from very far that is all of it
         inside_ = closed(bulk,path,own_ink*(.85 if j<2 else .8),head,h,o,finish-1,still,j,
-                         bool(fringe) if grown else True,bool(ropes) and np.mean(np.any([k.take>0 for k in ropes],0))>.6)
+                         bool(fringe) if grown else True,bool(ropes) and np.mean(np.any([k.take>0 for k in ropes],0))>.6,body if grown else None)
         if j>1:
             inside_.alive,inside_.normals,inside_.surface[:,3:5] = 11,inside_.out,inside_.streak
             return inside_
@@ -670,7 +720,7 @@ def across(p,o,part,back):
     return np.column_stack((turn,10*z)).astype("f4")
 
 
-def closed(bulk,path,ink,head,h,o,finish,still,j,fringed,back):
+def closed(bulk,path,ink,head,h,o,finish,still,j,fringed,back,body=None):
     """The inside of a head of hair as one body, wherever it is thick enough, with the way it lies and the colour it has there."""
     # At the part and the crown little hair lies on the skin, and still none shows.
     level = .3*np.median(bulk.at(bulk.near,path))
@@ -678,6 +728,7 @@ def closed(bulk,path,ink,head,h,o,finish,still,j,fringed,back):
     thin = np.argwhere((bulk.near>.03*level)&(bulk.near<level))
     d = head.feel(bulk.low+bulk.step*thin)[0]
     bulk.near[tuple(thin.T)] *= 1+9*smooth_(1.6,.3,d)*(d>-1)*smooth_(*((1.5,3.5) if j<2 else (.2,1.2)),line(bulk.low+bulk.step*thin-o,h))
+    if body: body.fill(bulk,level,o)
     p,t = bulk.skin(level)
     if j>1: p = eased(p,t)
     off,out = head.feel(p)
@@ -688,6 +739,7 @@ def closed(bulk,path,ink,head,h,o,finish,still,j,fringed,back):
         p[low] -= out[low]*((off-most)*smooth_(3,2,off))[low,None]
         off = np.where(low,np.minimum(off,most+off*smooth_(2,3,off)),off)
     hidden = (off<-.25)|(off<.6)&(line(p-o,h)<(1.3 if j<2 else .5))                         # nobody sees what lies on the skull, and at the hairline the skin is dyed
+    if body: hidden &= body.temples(*(p-o).T)<.5
     t = t[~hidden[t].all(1)]
     rim = hidden&(off>-.2)
     p[rim] -= out[rim]*(off[rim]+.2)[:,None]                               # its rim runs into the skin

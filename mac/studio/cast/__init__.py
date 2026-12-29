@@ -13,7 +13,7 @@ from ..crew import once
 from ..once import lasting
 from ..sculpt import Figure, rotate, norm
 from .people import PEOPLE, PATTERN, row, person, garment
-from ..hair import natural
+from ..hair import hanging, natural
 from ..hairwords import styled
 from ..matter import recipe
 from .cut import cloth, neckline, seen, tailor, threads
@@ -343,6 +343,12 @@ class Awake:
         self.page = back[screen] if screen and head<2 else None
         band = band[band<place[4]]
         self.collar,self.follow = back[band],np.clip((v[band,2]-neck+.01)/.05,0,1)[:,None]
+        locks = np.flatnonzero(v[:,12]==-3)
+        roots = (v[locks,:3]-place[:3])/place[3]
+        follow = 1-hanging(roots[:,2:])
+        self.locks = back[locks]
+        self.roots = follow*(roots-[0,.008,1.51])
+        self.ways = follow*v[locks,3:6]/place[3]
         self.reading,self.last = bool(screen),{}
 
     def __call__(self,p,n,t,j,turn,u):
@@ -369,9 +375,15 @@ class Awake:
                 if len(r): n[start:start+len(r)] += r@(A[:,:3].T/self.place[3])
         if turn is not None:
             pivot = A@[0,0,1.51,1]
+            change = turn.T-np.eye(3)
             if len(self.collar):
-                p[self.collar] += self.follow*((p[self.collar]-pivot)@(turn.T-np.eye(3)))
-                n[self.collar] += self.follow*(n[self.collar]@(turn.T-np.eye(3)))
+                p[self.collar] += self.follow*((p[self.collar]-pivot)@change)
+                n[self.collar] += self.follow*(n[self.collar]@change)
+            if len(self.locks):
+                # Only the head's share turns again. The chest's share is already in the key.
+                delta = A[:,:3].T@change
+                p[self.locks] += self.roots@delta
+                n[self.locks] += self.ways@delta
             for src,start in self.runs:
                 sl = slice(start,start+src.stop-src.start)
                 p[sl] = (p[sl]-pivot)@turn.T+pivot
@@ -580,6 +592,14 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
         frames,travel,transforms = frames[take],travel[take],transforms[take]
     v,t,panels,hair,play,place,bodyids,throat,screen,crown = tailor(person,b,j,head,BONES,shared=shared,pair=pair)
     p,n = carried(b,v,transforms)
+    chest = transforms[:,list(b.joints).index(BONES["chest"])].copy()
+    # The distant cut is already sewn into the figure.
+    locks = np.flatnonzero(v[:,12]==-3)
+    if len(locks):
+        weight = hanging((v[locks,2:3]-place[2])/place[3])
+        for f,M in enumerate(chest):
+            p[f,locks] += weight*(v[locks,:3]@M[:,:3].T+M[:,3]-p[f,locks])
+            n[f,locks] += weight*(v[locks,3:6]@M[:,:3].T-n[f,locks])
     for a,f in enumerate(frames):
         p[a,:len(bodyids)],n[a,:len(bodyids)] = f.points[bodyids],f.normals[bodyids]
     layers,hung = [],min(2,j+1)
@@ -651,8 +671,10 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
     poses = [Figure(x[order],y[order],surface,t) for x,y in zip(p,n)]
     h = list(b.joints).index("head")
     heads = transforms[:,h].copy()
-    heads[:,:,3] += heads[:,:,:3]@place[:3]
-    heads[:,:,:3] *= place[3]
+    for bone in (heads,chest):
+        bone[:,:,3] += bone[:,:,:3]@place[:3]
+        bone[:,:,:3] *= place[3]
+    if hair is not None: hair.chest = chest
     poses[0].parts = parts,hair,heads
     if actions: poses[0].travel = np.array(travel)
     if play or "look" in w: poses[0].awake = Awake(person,play,close.band,v,back,heads,place,b.joints["neck_01"][2],screen,head)
