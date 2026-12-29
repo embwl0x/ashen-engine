@@ -599,6 +599,7 @@ class Crowd:
                 if hair is not None:
                     piece = group.subset(slice(None))
                     piece.records = group.records.copy()
+                    piece.records[:,28] = -1                  # only here does data carry the motion of the hair
                     piece.records[:,30] = -11
                     piece.known_as += ".hair"
                     piece.mesh = hair

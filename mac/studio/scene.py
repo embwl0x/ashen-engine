@@ -988,7 +988,6 @@ class Shot:
             if item["shape"] in ("figure","measured"):
                 o.joints = {k:o.transform @ v+o.position for k,v in o.mesh.joints.items()}
             if pool and item["shape"]=="person" and key not in actors:
-                o.mesh.surface = o.mesh.surface.copy()
                 dynamics.wet_shoes(o,p,lambda k: ways.frames(self.data,k,p),key)
             if only is not None: return ways.put(o,*ways.frames(self.data,only,p))
             if getattr(o.mesh,"sea",None) is not None:
@@ -1142,6 +1141,7 @@ def corners(mesh):
     """The eight corners of the box a mesh fills."""
     if mesh in _corners:
         return _corners[mesh]
+    if (ends := getattr(mesh, "ends", None)) is not None: return crate(*ends)
     p = mesh.positions
     box = crate(p.min(0), p.max(0))
     if not p.flags.writeable:                                              # it stays as it is
