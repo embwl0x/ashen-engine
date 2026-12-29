@@ -2517,7 +2517,7 @@ class Around(Skeleton):
             for l in self.limbs:
                 if "arm" not in l.name: continue
                 i = self.named[l.name]; s = slice(self.start[i], self.start[i+1]); a = l.joints[1]-l.joints[0]; d = C.T @ R[s.start] @ a; high, was = (np.degrees(np.arccos(np.clip(-v[2]/np.linalg.norm(v), -1, 1))) for v in (d, a))
-                rise = .017*self.height*smooth(45., 150., high); T[s] += C @ self.risen[l.name]*rise; up_ = smooth(4., 60., high-was); broad[s.start] = .048*self.height*up_, rise, up_
+                out = max(d[0]*np.sign(a[0]), 0)**2/max(d[0]**2+d[1]**2, 1e-12); rise = .017*self.height*smooth(45., 150., high)*(.4+.6*out); T[s] += C @ self.risen[l.name]*rise; up_ = smooth(4., 60., high-was)*out; broad[s.start] = .048*self.height*up_, rise, up_
         trunk = self.order[0]; swell = np.zeros(len(R)); swell[self.start[trunk]:self.start[trunk+1]] = .003*self.height*life*(.5+.5*np.sin(1.9*t))/max(np.median(self.limbs[trunk].wide), 1e-6)
         B = self.told(t, R, T, late, swell, air, life)
         for b, v in broad.items(): B[b, 13, 1:] = v

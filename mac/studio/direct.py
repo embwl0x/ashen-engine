@@ -867,7 +867,7 @@ class Stage:
             from . import feet
             next(iter(out.values())).steps = partial(feet.figure,made.bones.mover,do,pose,None)
             for one in out.values(): one.body = dict(kind="sculpture", key=f"{name}.{next(iter(parts))}", name=name, made=made, other=bool(shapes or look or color != "#ffffff"))
-        if wear is not None and not self.sought:
+        if wear is not None and not self.sought and self.before is None:
             from .cast.drape import worn
             air = (0,0) if wind is None else tuple(wind[:2])
             if self.airs:
@@ -1199,7 +1199,7 @@ def hops(shot, between, check=None):
         if view(a) is None or view(b) is None: return 0.
         (p, d, r, f, k, x), (q, e, s, g, l, y) = views[a], views[b]
         if np.shape(x) != np.shape(y): return np.inf
-        return np.linalg.norm(np.subtract(x, y))/max(min(r, s), 1e-6)+np.linalg.norm(p-q)/max(min(r, s), 1e-6)+np.linalg.norm(d-e)+abs(np.log(f/g))+2*abs(np.sin((k-l)/2))
+        return np.linalg.norm(np.subtract(x, y))+np.linalg.norm(p-q)/max(min(r, s), 1e-6)+np.linalg.norm(d-e)+abs(np.log(f/g))+2*abs(np.sin((k-l)/2))
     def seek(a, b):
         whole, lo, hi = far(a, b), a, b
         if whole < .05:
