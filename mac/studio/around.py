@@ -22,7 +22,7 @@ from scipy.sparse.linalg import cg
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
-from . import collar, daylit, drape, eyes, hairdo, kit, knobs, lugs, muscles, skull, spectacles, stance, strips, torso, visage
+from . import collar, daylit, drape, eyes, hairdo, kit, knobs, lugs, muscles, photo_hands, skull, spectacles, stance, strips, torso, visage
 from .bones import BIND, Bent, Binding, Limb, Skeleton, outer, split, told
 from .crew import each, hands
 from .match import View, seat
@@ -2383,6 +2383,12 @@ class Around(Skeleton):
             for j, (b, *_) in enumerate(self.hips): flesh = split(flesh, much[:, j:j+1], [b], self.start[self.order[0]])
         self.flesh = split(flesh, self.untwisted(p)*(self.bind["loose"] <= 0)[:, None], [b for b, *_ in self.hips], self.start[-1]+(self.drape.many if cloth else 0))
         self.lean = None; self.palms = self.facing(p[:o["skin"]], o["piece"]); self.stance = {"turns": self.at_ease(), "straight": True}; size = np.ptp(p[:o["skin"]], axis=0); self.pictures = []
+        hands = photo_hands.fingers(self.limbs, self.palms)
+        if hands: self.stance["photo_hands"] = hands
+        rig = o.get("does") or {}
+        curves = rig.get("finger_keys")
+        self.flexion = photo_hands.prepare(self, curves, self.face.rows, rig.get("arm_rest")) if hands and curves else ()
+        self.ulnas = [i for i, limb in enumerate(self.limbs) if limb.kind == "ulna" and limb.on in hands]
         self.risen = {l.name: np.array([-.35*(np.sign(l.joints[1][0]-l.joints[0][0]) or 1), 0, 1.]) for l in self.limbs if "arm" in l.name}
         self.rest.join = made["join"] if "join" in made else self.joined(p, o["n"], piece, o["colour"], made["bare"]) if self.whole else None
         if "bind" not in made: self.unstretched(o, s, bool(made["field"].sleeves))
@@ -2532,12 +2538,19 @@ class Around(Skeleton):
         if turns: R, T = self.faced(R, T, turns)
         for l in self.limbs if self.face else ():                      # a lid that shuts is round, however it came to shut
             if l.name in self.face.lids: i = self.named[l.name]; q = R[self.start[self.up[i]]+self.grown[i]].T @ R[self.start[i]]; shut = np.degrees(np.arctan2(q[2, 1], q[1, 1]))/l.goes; a, n, b, m = self.face.lids[l.name]; acts = [*acts, (a, n, float(min(shut, 1))), *([(b, m, float(smooth(.5, .88, shut)))] if m and shut > .5 else [])] if shut > .002 else acts      # its lashes come out of the eye once it is nearly shut
+        for i in self.ulnas: photo_hands.forearm(self, i, R, T)
+        if self.flexion: acts = [*acts, *photo_hands.flexion(self.flexion, R)]
         if self.rest.join is not None:                                 # an arm that goes up takes its shoulder with it
             T = np.array(T); C = R[self.start[self.order[0]+1]-1]
             for l in self.limbs:
                 if "arm" not in l.name: continue
                 i = self.named[l.name]; s = slice(self.start[i], self.start[i+1]); a = l.joints[1]-l.joints[0]; d = C.T @ R[s.start] @ a; high, was = (np.degrees(np.arccos(np.clip(-v[2]/np.linalg.norm(v), -1, 1))) for v in (d, a))
                 out = 1-(d[1]**2+min(d[0]*np.sign(a[0]), 0)**2)/(d @ d); rise = .017*self.height*smooth(45., 150., high)*(.4+.6*out); T[s] += C @ self.risen[l.name]*rise; up_ = smooth(4., 60., high-was)*out; broad[s.start] = .048*self.height*up_, rise, up_
+            # Correcting the upper arm after forward kinematics also moves its children.
+            for i, child in enumerate(self.limbs):
+                if child.kind in ("finger", "ulna") and child.on in self.risen:
+                    parent = self.start[self.up[i]]
+                    T[self.start[i]:self.start[i+1]] += C @ self.risen[child.on]*broad[parent][1]
         trunk = self.order[0]; swell = np.zeros(len(R)); swell[self.start[trunk]:self.start[trunk+1]] = .003*self.height*life*(.5+.5*np.sin(1.9*t))/max(np.median(self.limbs[trunk].wide), 1e-6)
         B = self.told(t, R, T, late, swell, air, life)
         for b, v in broad.items(): B[b, 13, 1:] = v
@@ -2552,5 +2565,5 @@ class Around(Skeleton):
         turns[1, 3] = np.round(up[0]*100)+.99*up[1]
         still = np.ones(len(R), bool)
         for l in self.limbs:
-            if l.name in self.stance["turns"] or l.kind in ("eye", "lid"): i = self.named[l.name]; still[self.start[i]:self.start[i+1]] = False      # arms that hang since they were taken: what they hid is left out for good
+            if l.name in self.stance["turns"] or l.kind in ("eye", "lid", "finger", "ulna"): i = self.named[l.name]; still[self.start[i]:self.start[i+1]] = False      # arms that hang since they were taken: what they hid is left out for good
         swing = max((R[still].transpose(0, 2, 1) @ R[bones[1]]).trace(axis1=1, axis2=2).min(), -1); turns[0, 3] = smooth(.05, .2, np.arccos(np.clip((swing-1)/2, -1, 1))); out.turned = turns; out.lit = lit; return out

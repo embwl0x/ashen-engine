@@ -103,7 +103,12 @@ class Lean:
         bones = figure.start[-1]; at = np.stack(np.unravel_index(self.on, self.n), 1)*self.step+self.low; p, b = figure.rest.positions[::9], figure.bind[::9]; near = cKDTree(p).query(at, 24, workers=hands())[1]; self.of = np.zeros((len(at), bones), "f4"); held = b["bone"] < bones
         for c in range(4): w = b["weight"][near, c]*held[near, c]; np.add.at(self.of, (np.arange(len(at))[:, None], np.minimum(b["bone"][near, c], bones-1)), w)
         bare = self.of.sum(1) < 1; self.of[bare, figure.start[figure.order[0]]] = 1; self.of /= self.of.sum(1, keepdims=True); self.used = np.flatnonzero(self.of.max(0) > 0); self.of = self.of[:, self.used]; self.mid = (self.of.T @ at)/self.of.sum(0)[:, None]; self.most = self.shift.shape[1]
-        arms = [i for l in figure.limbs if "arm" in l.name for i in range(*figure.start[figure.named[l.name]:][:2])]; self.of[:, np.isin(self.used, arms)] = 0      # an arm hangs otherwise in every picture. What is left between two of them there is how it was held and not its shape, and would bend it
+        # Each photo can hold the arms differently. View-dependent offsets on
+        # a finger or a twist helper would bend it away from its posed wrist.
+        arms = [bone for i, limb in enumerate(figure.limbs)
+                if "arm" in limb.name or limb.kind in ("finger", "ulna")
+                for bone in range(figure.start[i], figure.start[i+1])]
+        self.of[:, np.isin(self.used, arms)] = 0
 
     def toward(self, R, T, eye):
         """How far every place shifts, at rest, for an eye in the figure's own frame."""

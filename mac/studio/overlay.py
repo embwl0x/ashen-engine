@@ -48,8 +48,10 @@ class Laid:
     def picture(self, n):
         w, h = self.size[self.names.index(n)]; im = ImageOps.exif_transpose(Image.open(self.here/"around"/n)).convert("RGB"); return np.asarray(im if im.size == (w, h) else im.resize((int(w), int(h)), Image.LANCZOS))
 
-    def drawn(self, names, most=1344, other=None, clay=False, feel=None):
-        """The figure from the cameras of these pictures, and where it covers the backdrop. One draw for all of them: nothing but the camera moves. `other` stands in for it, and as `clay` it shows its shape and no paint. `feel` is one feeling for each name, and then the drawings come by those."""
+    def drawn(self, names, most=1344, other=None, clay=False, feel=None, poses=None):
+        """Draw the mesh and mask from each saved camera. By default only the camera moves.
+        Optional poses are keyed by picture filename in the original rest frame. Use the
+        same pose on both backgrounds. feel selects one expression per frame."""
         from .figures import stage
         from .quality import resolve
         from .render import Drawing
@@ -59,6 +61,10 @@ class Laid:
             n = names[i % K]; v = self.views[n]; w, h = self.size[self.names.index(n)]; far = v.far; mid, _ = v.line(np.array([w/2, h/2])); eye = v.mid+v.turn.T @ np.array([0, -far, 0]); d = mid-eye; d /= np.linalg.norm(d); right = np.cross(d, [0, 0, 1]); right /= np.linalg.norm(right); up = np.cross(right, d); own = v.turn[0]
             keys["eye"].append([t, (eye*k).tolist()]); keys["target"].append([t, (mid*k).tolist()]); keys["fov"].append([t, float(np.degrees(2*np.arctan(max(w, h)/2/np.exp(v.v[3])/far)))]); keys["roll"].append([t, float(np.degrees(np.arctan2(-(own @ up), own @ right)))]); [q.append([t, [0, 0, 0] if i < K else [1, 1, 1]]) for q in back.values()]
         plan = stage(self.name, self.figure, [{"life": 0, **({"face": {"feel": [[t, feel[i % K]] for i, t in enumerate(at)]}} if feel else {})}], aspect="square", duration=at[-1]+1); plan["objects"].pop("ground"); plan["camera"] = {"eye": keys["eye"][0][1], "target": keys["target"][0][1], "fov": keys["fov"][0][1]}
+        if poses:
+            # Keep each reference pose identical for the dark and light mask passes.
+            plan["objects"]["figure_0"]["pose"] = [
+                {"at": t, "pose": poses.get(names[i % K], {})} for i, t in enumerate(at)]
         plan["light"] = {"direction": [0, -.6, .7], "power": .05, "ambient": .03, "fog": 0, "clouds": 0, "horizon": [0, 0, 0], "zenith": [0, 0, 0]}; plan["tracks"] = {**{f"camera.{a}": q for a, q in keys.items()}, **{f"light.{a}": q for a, q in back.items()}}
         if clay: plan["light"].update(power=2.2, ambient=.22); plan["tracks"]["light.direction"] = [[t, (self.views[names[i % K]].turn.T @ [-.55, -.75, .6]).tolist()] for i, t in enumerate(at)]
         made = other or self.figure
@@ -66,7 +72,7 @@ class Laid:
         if clay: made = copy(made); made.rest = copy(made.rest); look = np.zeros_like(made.rest.surface); look[:, :3] = .5; look[:, 3] = .8; look.setflags(write=False); made.rest.surface = look; made.rest.worn = None
         mover = made.mover; rest = made.stance, mover.stance; S = int(min(most, self.size.max())); options = {"quality": "film", "subframes": 2, "shutter": 0, "samples": 4, "bloom": 0, "detail": 0}; how, settings = resolve(options, "preview", "hd", S, S, 1, 60); out = {}      # as a film shows it, or thin cloth looks darker than it will
         try:
-            made.stance = mover.stance = {"turns": {}}                   # its arms where they were in the pictures
+            made.stance = mover.stance = {"turns": {}}      # use the open reference pose
             shot = Shot(plan); shot.meshes.update({k: made for k in shot.meshes if k.startswith("figure")})
             with Drawing(shot, how, settings, (S, S), action="preview") as draw: seen = [np.asarray(draw(t)()).copy() for t in at]
         finally: made.stance, mover.stance = rest

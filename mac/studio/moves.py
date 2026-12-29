@@ -8,7 +8,7 @@ import zlib
 
 import numpy as np
 
-from . import doing
+from . import doing, photo_hands
 from .doing import twist
 from .schema import MOVE, MOVES, validate
 from .sculpt import rotate
@@ -129,9 +129,11 @@ class Mover:
         for k in range(1, n): add(turn, f"{self.trunk}.{k}", part(R, 1/(n-1)))
         if n < 2: add(turn, self.trunk, part(R, .5))
 
-    def curl(self, finger, much):
+    def curl(self, finger, much, spread=0.):
         """Close a finger, or open it with less than nothing."""
         l = self.limb(finger); palm = self.palms.get(l.on)
+        if finger in self.stance.get("photo_hands", {}).get(l.on, ()):
+            return photo_hands.turn(self, finger, much, spread)
         if palm is None or not much: return {}
         axis = np.cross(l.joints[-1]-l.joints[0], palm); axis /= max(np.linalg.norm(axis), 1e-9); return {finger+(f".{k}" if k else ""): spin(axis*much*(62, 78, 46)[min(k, 2)]*(.45 if "thumb" in finger else 1)) for k in range(len(l.joints)-1)}
 
@@ -311,10 +313,11 @@ class Mover:
                     along = fore/C; a, b_ = (v-along*(v @ along) for v in (T1 @ flat_, spin(between(d, along)) @ T2 @ flat_)); roll = np.degrees(np.arctan2(np.cross(a, b_) @ along, a @ b_)); T1 = spin(along*roll*.6) @ T1; turn[name+".2"] = T1.T @ T2      # the forearm does most of the rolling
                 turn[name+".1"] = T0.T @ T1
             if "grip" in q:
+                spread = q["grip"].get("spread", 0.) if isinstance(q["grip"], dict) else 0.
                 for k in self.fingers.get(name, ()):
                     much = q["grip"]; much = much if not isinstance(much, dict) else next((v for w, v in much.items() if w in k), much.get("rest", 0))
                     for v in [v for v in turn if v.split(".")[0] == k]: turn.pop(v)
-                    turn.update(self.curl(k, float(much)))
+                    turn.update(self.curl(k, float(much), float(spread)))
         return turn
 
     def at(self, do, t, heading=None, life=0., put=None):
@@ -342,6 +345,10 @@ class Mover:
         if told:
             busy = self.busy(path, [*walks, *slides]) if self.walkers else []; on = self.stepping(busy, t); core = self.core(told, path, busy, t)
         for k, v in self.stance.get("turns", {}).items(): turn[k] = v if np.ndim(v) == 2 else rotate(*v).astype(float)
+        for arm, fingers in self.stance.get("photo_hands", {}).items():
+            if arm in turn and "grip" not in (put or {}).get(arm, {}):
+                for digit, curl in zip(fingers, photo_hands.RELAXED):
+                    turn.update(self.curl(digit, curl))
         shift = np.asarray(self.stance.get("shift", (0, 0, 0)))*(1-go); hips = spin(self.ahead*self.stance.get("list", 0)*(1-go))
         if life:
             for k, m in self.f.alive(t, life).items() if not core else (): add(turn, k, m)
