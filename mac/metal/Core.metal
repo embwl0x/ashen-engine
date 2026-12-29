@@ -2345,7 +2345,8 @@ inline float3 hitLight(CoreMet hit, CoreHit surface, float3 wp, float3 normal, f
             if (is==6) shine = float3(1.f,.018f,.006f)*(.15f+1.6f*night);
             if (is==9) shine = surface.albedo*(.2f+1.2f*night);
         }
-        if (part==8 || part==9) shine = surface.albedo*(part==8 ? 2.5f : 1.2f)*(.09f+night);
+        if (part==9 && finish.x<0.f) shine = surface.albedo*(-finish.x)*(.22f+.78f*night);
+        else if (part==8 || part==9) shine = surface.albedo*(part==8 ? 2.5f : 1.2f)*(.09f+night);
         if (part==2) shine = surface.albedo*fmod(finish.x,64.f)*float3(int3(round(finish.y))>>int3(0,5,10)&31)*(view.world.w*(.27f+.73f*night)/31.f);
         if ((part==3 || part==15) && abs(normal.z)<.6f) {
             uint3 i = surface.corner;
@@ -3703,6 +3704,12 @@ WHOLE inline void citySurface(CityIn in, constant CoreView &view, float3 n, floa
             float2 pool = float2(min(grid.x,grid.y)-6.7f,max(grid.x,grid.y)-pitch/3.f);
             aglow += warm*night*base*(.12f+1.53f*exp(-dot(pool,pool)*.033f)+.14f*patch);
         }
+        return;
+    }
+    // A face standing for luminous strokes carries their coverage in its colour and their emission in place of the seed.
+    if (part==9 && seed<0.f) {
+        aglow = base*(-seed)*(ASHEN_SOLAR ? .22f+.78f*night : 1.f);
+        crease = 0.f;
         return;
     }
     if (part==8 || part==9) { aglow = (part==8 ? 7.f : 1.6f)*(.09f*min(base,float3(1.f))+base*night); return; }

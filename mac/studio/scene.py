@@ -456,7 +456,7 @@ class Shot:
         self.sculptures = {}
         self.models = {}
         self.places = {}
-        self.cities,self.cars,self.crowds = {},{},{}
+        self.cities,self.buildings,self.cars,self.crowds = {},{},{},{}
         self.routes,self.deeds = {},[]
         self.triangles = surveyed = 0
         cache, cost, raised = {}, {}, {}
@@ -551,9 +551,7 @@ class Shot:
                 try:
                     opts = {k:item[k] for k in ("seed",*fields) if k in item and k not in ("people","bustle")}
                     town = item.get("town")
-                    camera = data["camera"]
-                    eye = rotate(*item.get("rotation",())).T @ np.subtract(camera["eye"],item.get("position",[0]*3))
-                    opts["lens"] = tuple(eye),2*np.tan(np.radians(camera.get("fov",45)*.5))/1080
+                    opts["lens"] = self.outlook(key,data,data["camera"],{},1080)
                     if make is city and (ground:=terrain(town,self.meshes)):
                         site = data["objects"].get(ground,{})
                         if not hasattr(self.meshes.get(ground),"positions"):
@@ -574,6 +572,7 @@ class Shot:
                     self.cities[key] = list(data["objects"]).index(key),opts
                     self.triangles += mesh.cost
                 else:
+                    self.buildings[key] = opts
                     raised[key] = mesh                       # only written down yet
             else:
                 signature = (item["shape"],item.get("seed"),item.get("count"),item.get("tube"),
@@ -641,7 +640,8 @@ class Shot:
         self.covers += [([],dict(on=k,ground=v["ground"])) for k,v in data["objects"].items() if "ground" in v]
         moving = moving or "world" in data or self.covers or any(k in data for k in ("volumes","water","weather")) or any(v["shape"] in ("plant","land") for v in data["objects"].values())
         changing_light = any(k.startswith("light.") for k in data.get("tracks",{}))
-        moving = moving or any(m.moving or changing_light for name,m in self.meshes.items() if data["objects"][name]["shape"]=="building")
+        moving = moving or self.buildings and (changing_light or data.get("cuts") or "fly" in data["camera"] or
+                  any(k.startswith("camera.") for k in data.get("tracks",{})) or any(self.meshes[k].moving for k in self.buildings))
         self.static = (not self.crowds and not self.cities and not self.cars and not self.actions and not self.drops and not self.blows and not moving and all(item["shape"] not in ("person","measured","figure","sparks",*dynamics.SHAPES[1:]) and not movie(item.get("picture"))
                        for item in data["objects"].values()) and not any(
                        key.startswith(("world.","objects.","groups.","materials.","light.direction","lamps.")) for key in data.get("tracks",{})))
@@ -691,7 +691,7 @@ class Shot:
     def __reduce__(self):
         # What direct() found out goes along, so nobody plans the same flights again or draws at another detail.
         return opened, (self.written, self.data["duration"], {k: v for k, v in self.sites.items() if k in ("route", "passage")},
-                        {k: v for k, v in vars(self).items() if k in ("piece_detail", "flights", "crowd_views", "attention")}, self.data.get("flight_eyes"))
+                        {k: v for k, v in vars(self).items() if k in ("piece_detail", "picture_height", "flights", "crowd_views", "attention")}, self.data.get("flight_eyes"))
 
     def interval(self, time):
         cuts = self.data.get("cuts")
@@ -821,18 +821,38 @@ class Shot:
         if state and state["temperature"]<9 and "cast" not in item: item = {"who":"winter",**item}
         return once(company,(json.dumps({k:v for k,v in item.items() if k not in ("shape","position","rotation","scale","casts_shadow","material")}),key,tuple(wind)))
 
+    def outlook(self,key,p,camera,lenses,pixels):
+        """A shared mesh needs the detail of its nearest copy."""
+        from .lens import view
+        at,turn = placed(p["objects"][key])
+        if key in self.data.get("layout",{}):
+            R,T = ways.frames(self.data,key,p)
+            eyes = np.linalg.solve(R@turn,(camera["eye"]-(R@at+T))[...,None])[...,0]
+            eye = eyes[np.linalg.norm(eyes,axis=1).argmin()]
+        else: eye = np.linalg.solve(turn,np.subtract(camera["eye"],at))
+        return view(lenses,key,eye,camera.get("fov",45),pixels)
+
     def stand(self, scene, p, time, wind, only=None, camera=None):
         """Put everything into a scene as it is posed at a moment, or only one thing."""
         materials = {k: Surface(**({"roughness":.55} | m if "made" in m else m)) for k, m in p["materials"].items()}
         def transform(name): return placed(p["objects"][name])
         if camera is None: camera = p["camera"]
-        if self.cities and not only:
-            from .lens import view
-            from .urban import city, terrain
+        scene.pixels = getattr(self,"picture_height",None) or getattr(self,"piece_detail",None) or 1080
+        if (self.cities or self.buildings) and not only:
+            from .urban import city, terrain, tower
+            lenses = self.sites.setdefault("lenses",{})
+            raised = {}
+            for key,opts in self.buildings.items():
+                lens = self.outlook(key,p,camera,lenses,scene.pixels)
+                if lens!=opts["lens"]:
+                    opts["lens"] = lens
+                    raised[key] = tower(**opts)
+            if raised:
+                finish([],raised)
+                self.meshes.update(raised)
             for key,(_,opts) in self.cities.items():
                 item = p["objects"][key]
-                at,turn = transform(key)
-                lens = view(self.sites.setdefault("lenses",{}),key,turn.T@np.subtract(camera["eye"],at),camera.get("fov",45),1080)
+                lens = self.outlook(key,p,camera,lenses,scene.pixels)
                 town = item.get("town")
                 rows = scene.passage(key) if hasattr(scene,"passage") else None
                 if lens!=opts["lens"] or town!=opts.get("town") or p.get("state")!=opts["state"] or rows is not None and rows is not opts.get("passage"):
@@ -866,7 +886,7 @@ class Shot:
         def drawing(key,item):
             mesh,(R,T),(at,turn) = self.meshes[key],ways.frames(self.data,key,p),transform(key)
             if state:=p.get("state"): mesh = self.company(key,item,state,wind)
-            return mesh.drawing(time,key,camera["eye"],R @ turn,R @ at+T,target,item.get("casts_shadow",True),fov=camera.get("fov",45),pixels=getattr(self,"piece_detail",None) or 1080,aim=camera["target"],lens=getattr(self,"crowd_views",None))
+            return mesh.drawing(time,key,camera["eye"],R @ turn,R @ at+T,target,item.get("casts_shadow",True),fov=camera.get("fov",45),pixels=scene.pixels,aim=camera["target"],lens=getattr(self,"crowd_views",None))
         items = p["objects"] if only is None else {only:p["objects"][only]}
         if self.crowds:
             from .crowd import at_once
@@ -1039,7 +1059,6 @@ class Shot:
                 if key not in self.cities and hasattr(host.mesh,"signs"):
                     from .urban import hang
                     hang(scene,host,time,key)
-        scene.pixels = getattr(self,"piece_detail",None) or 1080
         for key,(i,_) in self.cities.items():
             from .urban import drive
             drive(scene,scene.objects[i],time,key,p["objects"][key].get("seed",0),camera["eye"],camera.get("fov",45),scene.pixels)

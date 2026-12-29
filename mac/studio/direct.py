@@ -795,7 +795,7 @@ class Stage:
             targets[key] = np.array(self.scene.objects[list(self.meshes).index(key)].position)
         self.aimed = self.aimed or self.view
         drawing = dict(t=self.t,name=name,eye=self.view.eye,R=np.eye(3)[None],T=np.zeros((1,3)),target=targets.__getitem__,
-                       shadow=shadow,tag=tag,fov=self.view.fov,pixels=getattr(self,"pixels",1080),aim=self.view.target)
+                       shadow=shadow,tag=tag,fov=self.view.fov,pixels=getattr(self.scene,"pixels",1080),aim=self.view.target)
         host = Waiting(self,(item,name,tuple(getattr(self.scene,"wind",(0,0)))),drawing)
         self.meshes[name] = CrowdMesh(host)
         self.scene.objects.append(host)
@@ -813,8 +813,10 @@ class Stage:
         Describe building timber, part shop, sign bulbs or stack bridge for rows. Omit dimensions to use the style's own."""
         from .lens import view
         from .urban import tower
-        pixels = getattr(self,"pixels",1080)
-        lens = view(getattr(self,"lenses",{}),self._seat(look.get("name")),rotate(*look.get("rot",())).T@np.subtract(self.view.eye,pos),self.view.fov,pixels)
+        pixels = getattr(self.scene,"pixels",1080)
+        self.aimed = self.aimed or self.view
+        eye = rotate(*look.get("rot",())).T@np.subtract(self.view.eye,pos)
+        lens = view(getattr(self,"lenses",{}),self._seat(look.get("name")),eye/look.get("scale",1),self.view.fov,pixels)
         if hasattr(self.scene,"world"):
             style = {"hour":int(self.scene.world["hour"]),**(dict(like=style) if isinstance(style,str) else style)}
         mesh = tower(height,width,depth,style,color,seed,self._wares(),sign,stack,lens)
@@ -868,6 +870,7 @@ class Stage:
         s.car(kind={"like":"saloon","length":5.2,"height":1.3,"lamps":"round"}). Describe car sports shows every field.
         Along takes points after pos, reached over the shot. It turns into the bends with curve=True. The lane stays free. Lamps come on with the city."""
         from .traffic import motor, wheel
+        self.aimed = self.aimed or self.view
         from .ways import go, path, check
         road,metres = [pos],0
         if along is not None:
@@ -878,7 +881,6 @@ class Stage:
             metres = self.u*far[-1]
         color = color or ("#f0a51e" if kind=="taxi" else "#40546a")
         self.add(motor(kind,.22)[1],color,pos,rot=(0,0,heading),name=name,tag=tag)
-        self.scene.pixels = getattr(self,"pixels",1080)
         key,first = next(reversed(self.meshes)),len(self.scene.objects)
         car = wheel(self.scene,first-1,kind,metres,road,self.view.eye,self.view.fov)
         for j,part in enumerate(self.scene.objects[first:]): self.meshes[f"{key}.part{j}"] = part.mesh
@@ -901,7 +903,6 @@ class Stage:
         from .lens import view
         from .urban import city, drive, terrain, landing, row, TOWNS
         key = terrain(town,self.meshes,ground)
-        eye = self.view.eye
         ground = None
         if key is not None:
             if callable(key): ground = key
@@ -915,12 +916,10 @@ class Stage:
                     x,y = centre[:2,None]+extent*.69*np.array([np.sin(a),-np.cos(a)])
                     i = np.argmin(one.mesh.at(x,y)["height"])
                     self.camera((x[i],y[i],centre[2]+.36*extent),centre+[0,0,.05*extent],43,far=one.mesh.reach)
-                    # A shot may still put its camera on the street after asking the land for its height.
-                    eye = centre+[0,-extent*.42,2]
         if isinstance(town,dict) and "ground" in town: town = {k:v for k,v in town.items() if k!="ground"}
-        pixels = getattr(self,"pixels",1080)
+        pixels = getattr(self.scene,"pixels",1080)
         seat = self._seat(name)
-        lens = view(getattr(self,"lenses",{}),seat,np.subtract(eye,pos),self.view.fov,pixels)
+        lens = view(getattr(self,"lenses",{}),seat,np.subtract(self.view.eye,pos),self.view.fov,pixels)
         self.aimed = self.aimed or self.view
         change = {k:v for k,v in dict(bustle=bustle,people=people,wet=wet,snow=snow).items() if v is not None}
         if isinstance(town,dict) and "years" in town: change["years"] = town["years"]
@@ -938,7 +937,6 @@ class Stage:
         host = self.add(mesh,pos=pos,name=name,tag=tag)
         host.seat = seat
         first = len(self.scene.objects)
-        self.scene.pixels = pixels
         drive(self.scene,host,self.t,next(reversed(self.meshes)),seed,self.view.eye,self.view.fov,pixels)
         # Keep names in draw order so a camera can focus on what comes after the city.
         for part in self.scene.objects[first:]:
@@ -1155,7 +1153,7 @@ class Script:
     def __reduce__(self):
         # The detail, the focus of the film and the flights come from whoever draws it, so all look at the same shot and nobody plans a flight again.
         return (opened, (self.build.__globals__["__file__"], self.text, self.data, {k: v for k, v in self.sites.items() if k in ("route","legs","settled","paths","passage","handed")}),
-                {k: v for k, v in vars(self).items() if k in ("piece_detail","flights","counts","lent","soft","has_focus")})
+                {k: v for k, v in vars(self).items() if k in ("piece_detail","picture_height","flights","counts","lent","soft","has_focus")})
 
     @staticmethod
     def shader(module):
@@ -1207,6 +1205,7 @@ class Script:
         stage.past = lambda name: None
         stage.lenses, stage.scene.still = {**self.sites.get("lenses",{}), "still": True}, True
         stage.pixels = getattr(self,"piece_detail",None) or 1080
+        stage.scene.pixels = getattr(self,"picture_height",None) or stage.pixels
         with redirect_stdout(sys.stderr):
             self.play(stage, time)
         return {k: o for k, o in zip(stage.meshes, stage.scene.objects) if o.mesh.__dict__.get("person")}, getattr(stage.scene, "wind", (0, 0))
@@ -1227,6 +1226,7 @@ class Script:
             stage.scene.passage = partial(passage, self)
         stage.lenses = self.sites.setdefault("lenses",{})
         stage.pixels = getattr(self,"piece_detail",None) or 1080
+        stage.scene.pixels = getattr(self,"picture_height",None) or stage.pixels
         from .lens import hold, undo
         back = undo(stage.lenses)
         # A look at the camera alone asks for no names, unless the shot itself or a hand goes by them or a flight has yet to be planned among all there is.

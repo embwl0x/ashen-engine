@@ -21,16 +21,17 @@ def ring(n, radius, angle=0, square=0):
 PAINTS = "#171820","#f7f5ed","#a2abb6","#575864","#14264d","#a41e19","#5d6b57","#1c4743"
 STREET = ["car","hatch","suv","estate","saloon","sports"]          # what drives by when nobody says
 LANES = [*STREET,"taxi"],["van"],["bus"]                           # what drives the lanes of a grid
-FINE = .03,.08,.22                                                # metres a step of the skin is wide, near and far
+FINE = .03,.08,.22,.32                                            # metres a step of the skin is wide, near and far
 
 
 def drawn(scene,label,owner,kinds,which,at,turn,paint,ids,travel,eye,fov,tag=0,shadow=True,traced=True):
     """Cars at these places, each cut as finely as it is seen, on wheels that have rolled as far as it went.
     Gives where each part lies among the scene's objects and which of the cars it belongs to."""
     out,which = [],np.asarray(which)
-    seen = np.linalg.norm(at-np.asarray(eye),axis=1)*2*np.tan(np.radians(fov)/2)/getattr(scene,"pixels",1080)
-    level = np.searchsorted([.005,.02],seen)
+    from .lens import pitch
     size = np.cbrt(np.abs(np.linalg.det(turn)))
+    seen = np.linalg.norm(at-np.asarray(eye),axis=1)*pitch(fov,getattr(scene,"pixels",1080))/size
+    level = np.searchsorted([.005,.02,.09],seen)
     turn = turn/size[:,None,None]
     for k in np.unique(which):
         for fine in np.unique(level[which==k]):

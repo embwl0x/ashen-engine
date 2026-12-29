@@ -277,6 +277,7 @@ def drawn(o):
 
 def prepare(shot, plan):
     """Choose the cut of the pieces before planning any flight or sound."""
+    shot.picture_height = plan["internal"][1]
     height = plan["internal"][1] if plan["geometry"]=="auto" else None
     if isinstance(shot, Script):
         if getattr(shot,"piece_detail",None)!=height:
@@ -476,7 +477,7 @@ class Drawing(Reader):
             nature_seen(scene, camera)
         if growing:
             from .grow import seen
-            whole, high = scene.objects, self.plan["internal"][1]
+            whole, high = scene.objects, self.size[1] if self.action=="closer" else self.plan["internal"][1]
             while True:                                                        # as finely as the picture shows, or as this renderer can draw
                 scene.objects = list(whole)
                 seen(scene,camera,self.size[0]/self.size[1],high)
