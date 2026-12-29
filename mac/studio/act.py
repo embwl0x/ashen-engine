@@ -11,13 +11,14 @@ from weakref import WeakKeyDictionary
 import numpy as np
 
 from ashen_core import Renderer
-from . import clay, led
+from . import clay, led, weight
 from .body import GOALS, SIDE, body, goals
 from .later import Later
 from .joins import anchored
 from .crew import every, once
 from .locomotion import ease, finite, plan_route, poses, treads
 from .sculpt import Figure, Sculpt, norm, rotate, pigment
+from .steps import between, spin
 from .shared import drop
 
 ALONE = "in no shot"                           # the past of what stands in no shot
@@ -839,6 +840,60 @@ def acquire(source,at,site,target,following,d):
     return grip
 
 
+def loose(b,made):
+    """Every bone seen from the one that carries it, and where the eyes rest."""
+    M,T = made[0][:2]
+    P = (M@np.array(list(b.joints.values()))[:,:,None])[:,:,0]+T
+    up = np.maximum(b.parent,0)
+    back = np.swapaxes(M[up],1,2)
+    turn,at = back@M,(back@(P-P[up])[:,:,None])[:,:,0]
+    turn[0],at[0] = M[0],P[0]
+    return turn,np.vstack((at,made[3]))
+
+
+def seam(before,now):
+    """How far the pose a deed ends with is from the one the next begins with, and how much faster it goes."""
+    from scipy.spatial.transform import Rotation
+    start,h = now[-1]["start"],1/240
+    b = once(player,now[-1]["actor"][0])
+    def posed(u,deed): return loose(b,stance(u,*deed[:-1],**deed[-1]))
+    def apart(a,b): return Rotation.from_matrix(a[0]@np.swapaxes(b[0],1,2)).as_rotvec(),a[1]-b[1]
+    end,first = posed(start,before),posed(start,now)
+    left,coming = apart(end,posed(start-h,before)),apart(posed(start+h,now),first)
+    return apart(end,first),[(p-q)/h for p,q in zip(left,coming)]
+
+
+def carried(t,now,before,made):
+    """A deed begins in the pose and at the speed the last one ended with. The difference dies away while the new deed goes on."""
+    from scipy.spatial.transform import Rotation
+    start,end,key = now[-1]["start"],now[-1]["end"],now[-1]["actor"][0]
+    long = min(.35,end-start)
+    s = (t-start)/long
+    if s>=1: return made
+    b = once(player,key)
+    j = np.array(list(b.joints.values()))
+    gap,rate = once(seam,before,now)
+    still,going = 1-s**3*(10-15*s+6*s*s),long*s*(1-s*s*(6-8*s+3*s*s))
+    turned,moved = (still*g+going*v for g,v in zip(gap,rate))
+    turn,at = loose(b,made)
+    turn,at = Rotation.from_rotvec(turned).as_matrix()@turn,at+moved
+    M,P = np.empty_like(turn),np.empty_like(j)
+    for i,n in enumerate(b.parent):
+        M[i],P[i] = (turn[i],at[i]) if n<0 else (M[n]@turn[i],P[n]+M[n]@at[i])
+    # A hand that holds something stays on it.
+    names,(M0,T0) = list(b.joints),made[0][:2]
+    for k,wrist in made[1].items():
+        arm,fore,hand = (names.index(n+k) for n in ("upperarm","lowerarm","hand"))
+        P[fore],P[hand] = weight.bent(P[arm],wrist,np.linalg.norm(j[fore]-j[arm]),np.linalg.norm(j[hand]-j[fore]),P[fore]-P[arm])
+        for a,c in ((arm,fore),(fore,hand)): M[a] = spin(between(M[a]@(j[c]-j[a]),P[c]-P[a]))@M[a]
+        held = {hand}
+        for i,n in enumerate(b.parent):
+            if i in held or n in held:
+                held.add(i)
+                M[i],P[i] = M0[i],M0[i]@j[i]+T0[i]
+    return ((M,P-(M@j[:,:,None])[:,:,0],*made[0][2:]),*made[1:3],at[-1],*made[4:])
+
+
 def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,*,source=None,landings=None):
     """Resolve named places on the original mesh, in its own units, before moving anything. Moves the props and gives what
     clad() needs for the person. An animal comes whole."""
@@ -891,6 +946,7 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
     changed,failed = set(),set()
     actor = key,seed,home,{k:settings[k] for k in ("look","nod","pose","verbs") if k in settings}
     place,seat,last,start = np.asarray(pos,float),None,None,0.
+    before = None
     steps = 0
     for i,row in enumerate(rows):
         name = row.get("thing")
@@ -1052,6 +1108,7 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
                 if landings is not None: landings.append((float(start+time),leg,gain,point))
         if source and beats: d["beats"] = beats = contacts(beats,props)
         if t<=end or i==len(rows)-1: break
+        before = grip,target,d
         if "play" in row:
             way,turned = led.deed(b,row,end-start,end-start,seed)[1]["home"]
             place = place+facing@[*way,0]
@@ -1079,7 +1136,9 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
         start = end
 
     if landings is not None: return
-    bones,grips,moved,eyes_at,samples,state,path,facing,origin = stance(t,grip,target,**d)
+    made = stance(t,grip,target,**d)
+    if before: made = carried(t,(grip,target,d),before,made)
+    bones,grips,moved,eyes_at,samples,state,path,facing,origin = made
     if moved and grip.taken and not released:
         obj.position,obj.transform = moved
         obj.moved = True
