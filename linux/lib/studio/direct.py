@@ -15,6 +15,7 @@ _metal = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_metal)
 Stage, primitive, Placed, OWN = _metal.Stage, _metal.primitive, _metal.Placed, _metal.OWN
 triangles = _metal.triangles
+LAMP_POWER_MAX = _metal.LAMP_POWER_MAX
 
 CORE = Path(__file__).resolve().parents[2] / "core.glsl"
 HOOKS = _metal.HOOKS
@@ -22,7 +23,9 @@ TYPES = [(r"\b(?:float|half)([234])x([234])\b", lambda m: "mat" + (m[1] if m[1] 
          (r"\b(?:float|half)([234])\b", r"vec\1"), (r"\bint([234])\b", r"ivec\1"),
          (r"\buint([234])\b", r"uvec\1"), (r"\bbool([234])\b", r"bvec\1"), (r"\bhalf\b", "float"),
          (r"\bconstexpr\s+(?:constant\s+)?", "const "),
-         (r"\b(?:inline|SHARED|WHOLE|constant|thread|device)\s+", ""), (r"\bmetal::", ""), (r"\batan2\(", "atan("),
+         # A qualifier can itself be the name or value of a macro.
+         (r"(?m)^([ \t]*#.*)|\b(?:inline|SHARED|WHOLE|constant|thread|device)[ \t]+", r"\1"),
+         (r"\bmetal::", ""), (r"\batan2\(", "atan("),
          (r"(?<![\w.])in\.", "fragIn."), (r"\bimage\.read\(", "imageRead("),
          (r"\bimage\.get_width\(\)", "uint(textureSize(coreImage, 0).x)"),
          (r"\bimage\.get_height\(\)", "uint(textureSize(coreImage, 0).y)"),

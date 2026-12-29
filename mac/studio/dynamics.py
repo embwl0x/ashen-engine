@@ -36,6 +36,8 @@ def check(data):
             spec = item["drop"]
             support = spec["support"]
             contact = objects.get(support,{})
+            if "on" in item or "on" in contact:
+                raise Problem(path+".drop",'Place the falling object and its support in world coordinates, without "on"')
             if shape not in RIGID or moves(name):
                 raise Problem(path+".drop","Use a rigid primitive without transform tracks")
             if support in laid or contact.get("shape")!="box" or "drop" in contact or moves(support) or any(contact.get("rotation",[])):
@@ -69,7 +71,7 @@ class Drop:
     """Rigid translation against the top of a stationary box, with fixed orientation."""
     def __init__(self, item, mesh, support, path="drop", until=float("inf"), broken=None):
         from .schema import Problem
-        from .sculpt import rotate
+        from .joins import place
         spec = item["drop"]
         self.broken = float("inf") if broken is None else broken
         until = min(until,self.broken)
@@ -82,10 +84,10 @@ class Drop:
         p = np.array(item.get("position",[0,0,0]),float)
         self.initial = p.copy()
         v = np.array(spec.get("velocity",[0,0,0]),float)
-        shape = mesh.positions * np.asarray(item.get("scale",1.))
-        shape = shape @ rotate(*item.get("rotation",())).T
+        turn, at = place(item)
+        shape = mesh.positions @ turn.T + (at-p)
         self.shape = shape[mesh.corners] if hasattr(mesh,"corners") else shape
-        base = np.asarray(support.get("position",[0,0,0]))
+        _, base = place(support)
         scale = np.asarray(support.get("scale",[1,1,1]))
         floor = float(base[2]+scale[2]-shape[:,2].min())
         if p[2]<floor-1e-7:
