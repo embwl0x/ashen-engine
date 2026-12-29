@@ -66,9 +66,6 @@ def watched(path, M, stage):
         elif tracks: stage.clips.append(Clip(q.name, float(q.length), tracks))
 
 
-def shares(w): from .export import shares as f; return f(w)
-
-
 @careful
 def opened(data, path, light=WATT):
     """A .glb or .gltf file as a stage. The checks are those of gltf.py."""
@@ -104,7 +101,8 @@ def opened(data, path, light=WATT):
             if a is None: continue
             if places.setdefault("lies", at) != at: notes.append(f"A picture of {m.get('name') or j} lies on the shape in another way than the others and is left out"); continue
             q[word] = a if word == "base" else a[..., :3]
-            if way and (word != "shade" or "finish" not in q): ways[slot] = way
+            if word == "shade" and "finish" in q and way != ways[1]: ways.append(way)
+            elif way: ways[slot] = way
         color = tuple(numbers(pbr.get("baseColorFactor"), (1, 1, 1, 1), 4)); glow = numbers(m.get("emissiveFactor"), (0, 0, 0), 3); glow = (linear(linear(glow)) if "Godot" in str(file.root.get("asset", {}).get("generator")) else glow)*f(more.get("KHR_materials_emissive_strength", {}).get("emissiveStrength")); body = more.get("KHR_materials_volume", {})
         known = {"KHR_materials_unlit", "KHR_materials_emissive_strength", "KHR_materials_transmission", "KHR_materials_volume", "KHR_materials_specular", "KHR_materials_ior"}
         if extra := sorted(set(more)-known): notes.append(f"{m.get('name') or j}: left out {', '.join(e.rsplit('_', 1)[-1] for e in extra)}")
@@ -126,12 +124,8 @@ def opened(data, path, light=WATT):
         if "NORMAL" in has: normal = np.nan_to_num(np.array(file.rows(has["NORMAL"], 3, count)))
         else: at = f.reshape(-1); a, b, c = p[f[:, 0]], p[f[:, 1]], p[f[:, 2]]; full = np.cross(b-a, c-a); normal = np.repeat(full/np.maximum(np.linalg.norm(full, axis=1, keepdims=True), 1e-20), 3, 0).astype("f4"); p, f = p[at], np.arange(len(at), dtype="u4").reshape(-1, 3)
         own = lambda v: v if v is None or at is None else v[at]; bones = weights = None
-        if "JOINTS_0" in has:
-            who, much = [], []
-            for k in range(32):
-                if f"JOINTS_{k}" not in has: break
-                who.append(file.raw(has[f"JOINTS_{k}"])[0].astype("i8")); much.append(np.nan_to_num(file.rows(has[f"WEIGHTS_{k}"], 4, count)).astype(float))
-            b, w = np.concatenate(who, 1), np.concatenate(much, 1).clip(0); top = np.argsort(-w, 1, kind="stable")[:, :4]; w = np.take_along_axis(w, top, 1); b = np.take_along_axis(b, top, 1); w[w.sum(1) <= 0, 0] = 1; weights = own(shares(w)); bones = own(np.where(w > 0, b, 0).astype("u2"))
+        if (table := gltf.weights(file, has, count)) is not None:
+            bones, weights = np.split(own(table), 2, axis=1)
         shapes = []
         for to in part.get("targets", ()):
             move, tilt = (np.nan_to_num(np.array(file.rows(to[k], 3, count))) if k in to else np.zeros((count, 3), "f4") for k in ("POSITION", "NORMAL")); move, tilt = own(move), own(tilt); index = np.flatnonzero(move.any(1) | tilt.any(1)); shapes.append((index, move[index], tilt[index]))
@@ -208,7 +202,9 @@ def opened(data, path, light=WATT):
             if what == "turn": v = v/np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-12)
             clip.tracks.append((node, what, t.astype("f4"), (v[:, 0] if wide == 1 and what != "shapes" else v).astype("f4"))); clip.seconds = max(clip.seconds, float(t[-1]))
     told = (scenes[gltf.whole(file.root.get("scene"), 0)].get("extras") or {}) if scenes else {}; named = {q.name: k for k, q in enumerate(stage.nodes)}
-    stage.cuts = [(float(c["at"]), named[c["camera"]]) for c in told.get("cuts", ()) if isinstance(c, dict) and c.get("camera") in named] if isinstance(told, dict) and isinstance(told.get("cuts", ()), (list, tuple)) else []
+    if isinstance(told, dict) and isinstance(told.get("cuts"), (list, tuple)):
+        stage.cuts = [(float(c["at"]), named[c["camera"]]) for c in told["cuts"] if isinstance(c, dict) and c.get("camera") in named]
+        stage.cuts_given = len(stage.cuts) == len(told["cuts"])
     if isinstance(told, dict) and isinstance(told.get("sky"), (list, tuple)) and len(told["sky"]) == 3 and all(isinstance(v, (int, float)) and 0 <= v < 1e4 for v in told["sky"]): stage.sky = np.tile(np.float32(told["sky"]), (2, 4, 1))
     if isinstance(told, dict) and isinstance(told.get("exposure"), (int, float)): stage.exposure = float(told["exposure"])
     return stage

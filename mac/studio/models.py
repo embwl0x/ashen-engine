@@ -105,7 +105,7 @@ def same(source, more=False):
 def reader(path):
     """What reads a file. Goes up when it learns something, so the next use of a model reads its file again.
     The two renderers keep materials in their own ways, so each has its own number."""
-    return (14 if LOCAL_IMPORT else 16) if Path(path).suffix.lower() in (".gltf", ".glb") else 1
+    return (17 if LOCAL_IMPORT else 18) if Path(path).suffix.lower() in (".gltf", ".glb") else 2
 
 
 def near(path, own):
@@ -130,7 +130,10 @@ def current(saved):
 
 def stale(saved):
     """Whether to read a file again by itself: this Ashen would make more of it, and it is still the file that was brought in."""
-    return not current(saved) and same(saved["source"], more=True)
+    source = saved["source"]
+    # Older OBJ saves cannot tell whether their material library is still there. Wait for an explicit import.
+    if Path(source["path"]).suffix.lower() == ".obj" and source.get("reader", 1) < 2: return False
+    return not current(saved) and same(source, more=True)
 
 
 @reads
@@ -191,15 +194,18 @@ def checked(own):
 
 def stand(made, own):
     """Turn, size and place a model so it stands on the floor over the origin."""
-    p = made.points(0, "none")
     place = np.eye(4)
     place[:3, :3] = model_.turn(np.array([own.get("turn", [0, 0, 0])], float), "XYZ")[0]
-    p = p @ place[:3, :3].T
-    tall = float(np.ptp(p[:, 2]))
+    low, high = np.full(3, np.inf), np.full(3, -np.inf)
+    for points in made.clouds(0, "none"):
+        p = points @ place[:3, :3].T
+        low, high = np.minimum(low, p.min(0)), np.maximum(high, p.max(0))
+    tall = high[2]-low[2]
     if "height" in own and tall > 1e-9:
-        place[:3] *= own["height"]/tall
-        p = p*(own["height"]/tall)
-    low, high = p.min(0), p.max(0)
+        scale = own["height"]/tall
+        place[:3] *= scale
+        low *= scale
+        high *= scale
     size = high-low
     moved = np.zeros(3)
     if not own.get("keep_origin"):
