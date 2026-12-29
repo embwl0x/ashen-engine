@@ -539,7 +539,8 @@ class Pieces:
         # A support that breaks before a piece arrives never interrupts its flight.
         offset = self.floor-floor
         b = np.full(n,np.inf)
-        for level,end in self.levels:
+        shelf = np.empty(n,int)
+        for i,(level,end) in enumerate(self.levels):
             a = np.maximum(0,vz/self.gravity)
             last = a+np.sqrt(np.maximum(0,2*(height-level)/self.gravity)+a*a)
             for _ in range(14):
@@ -547,9 +548,25 @@ class Pieces:
                 z = height+vz*t-.5*self.gravity*t*t
                 up = z>self.bottom(turns(self.axis,t*self.speed),level+offset)
                 a,last = np.where(up,t,a),np.where(up,last,t)
-            b = np.where(np.isinf(b)&(self.when+last<end),last,b)
+            hit = np.isinf(b)&(self.when+last<end)
+            b[hit],shelf[hit] = last[hit],i
             if np.isfinite(b).all(): break
         self.land = self.when+b
+        level,until = np.asarray(self.levels)[shelf].T
+        self.floor = level+offset
+        # All pieces on a shelf leave it together, from rest. Only a landing starts another wait.
+        self.falls = []
+        for i,(level,start) in enumerate(self.levels[:-1]):
+            ids = np.flatnonzero(shelf==i)
+            if not len(ids): continue
+            for j in range(i+1,len(self.levels)):
+                below,end = self.levels[j]
+                drop = level-below
+                land = start+np.sqrt(2*drop/self.gravity)
+                if land<end:
+                    self.falls.append((ids,start,land,drop))
+                    shelf[ids] = j
+                    break
         # Tip onto a broad face near the contact. A pane always comes to rest flat.
         rest = []
         for (normals,area),M in zip(faces,turns(self.axis,b*self.speed)):
@@ -559,6 +576,7 @@ class Pieces:
                 score = area*(1.1-normals @ M[2])**4
                 rest.append(normals[score.argmax()])
         self.hop = np.clip((self.gravity*b-vz)*.32/self.gravity,.13*self.scale,.26*self.scale)
+        self.hop = np.minimum(self.hop,until-self.land)
         down = (turns(self.axis,(b+.5*self.hop)*self.speed) @ unit(np.array(rest))[:,:,None])[:,:,0]
         self.tip = unit(np.cross(down,[0,0,-1]))
         self.angle = np.arccos(np.clip(-down[:,2],-1,1))
@@ -586,15 +604,10 @@ class Pieces:
         M = turns(self.tip,self.angle*u*u*(3-2*u)) @ turns(self.axis,self.speed*spin)
         drift = self.carry*(np.minimum(t,self.when)-self.at)[:,None]
         shift = drift+self.vel*(fly+.095*self.scale*(1-np.exp(-6*after/self.scale)))[:,None]
-        floor = self.floor
-        if len(self.levels)>1:
-            # A piece already down falls from rest when its shelf goes. A lower shelf may go before it arrives.
-            level = self.levels[-1][0]
-            for z,end in self.levels[:-1]:
-                fall = z-.5*self.gravity*np.maximum(0,t-end)**2
-                level = np.where((self.land<end)|(t<end),np.maximum(level,fall),level)
-            floor = level+(self.floor-self.levels[0][0])
-        base = self.bottom(M,floor)-self.center[:,2]
+        base = self.bottom(M,self.floor)-self.center[:,2]
+        for ids,start,land,drop in self.falls:
+            now = np.broadcast_to(t,self.land.shape)[ids]
+            base[ids] -= np.where(now>=land,drop,.5*self.gravity*np.maximum(0,now-start)**2)
         shift[:,2] = np.where(after>0,base+.5*self.gravity*self.hop**2*u*(1-u),
                               np.maximum(base,drift[:,2]+self.vel[:,2]*fly-.5*self.gravity*fly**2))
         return shift,M
@@ -739,13 +752,17 @@ def impacts(shot,seconds,actions,told):
                 continue
             plan = prepare(shot,key,schedule,building)
             last = -1
-            own = {} if building else marks.voices(plan,told)
-            points = plan.center if building else marks.contacts(plan)
-            for t in np.unique(plan.land):
+            if building:
+                land,points,own = plan.land,plan.center,{}
+            else:
+                times,groups,hits,_ = zip(*marks.contacts(plan))
+                land,ids,points = np.concatenate(times),np.concatenate(groups),np.concatenate(hits)
+                own = marks.voices(plan,told,land,ids)
+            for t in np.unique(land):
                 if t>=seconds or t-last<.035:
                     continue
                 last = t
                 glass = plan.glass is not None
                 cue = dict(kind="tick" if glass else "impact",pitch=8 if glass else -3,
                            gain=1.25 if building else .49,duration=.12 if glass else .24)|own.get(t,{})
-                yield float(t),None,points[plan.land==t].mean(0),[cue]
+                yield float(t),None,points[land==t].mean(0),[cue]

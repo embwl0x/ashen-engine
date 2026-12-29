@@ -1520,8 +1520,10 @@ flat out float vOptics;
 out vec3 vLocal; // the mesh's own coordinates
 #if ASHEN_CITY
 flat out vec3 townX, townY;
-vec3 townAxis(vec3 axis) {
-    return axis+2.0*cross(data.yzw,cross(data.yzw,axis)+(1.0+data.x)*axis);
+vec3 townAxis(vec2 p) {
+    vec3 n = vec3(p, 1.0-abs(p.x)-abs(p.y));
+    if (n.z < 0.0) n.xy = (1.0-abs(p.yx))*mix(vec2(-1), vec2(1), greaterThanEqual(p,vec2(0)));
+    return normalize(n);
 }
 #endif
 // ASHEN_DATA flat out vec4 vData;
@@ -1590,8 +1592,8 @@ void main() {
     vNormal = facing;
     vAlbedo = tint;
 #if ASHEN_CITY
-    townX = townAxis(vec3(1,0,0));
-    townY = townAxis(vec3(0,1,0));
+    townX = townAxis(data.xy+vec2(1,0));
+    townY = townAxis(data.zw+vec2(0,1));
     vFinish = finish.z == -20.0 ? vec3(.27, 0, 13.0/128.0) : finish;
     int masonry = int(round(abs(vFinish.z)*128.0));                  // a wet street, or a canal
     if ((masonry & 15) == 3) masonry &= 127;                         // a wall has the size of its windows there
