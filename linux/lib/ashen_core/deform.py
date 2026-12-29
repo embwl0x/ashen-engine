@@ -1,10 +1,11 @@
 """Evaluate the poses of imported models and sculptures before expanding the indexed mesh for OpenGL."""
+from collections import deque
 from copy import copy
 import ctypes as ct
 
 import numpy as np
 
-from studio.flatten import LIMIT, filled, inked, once_for
+from studio.flatten import LIMIT, _rows, filled, inked, once_for
 
 
 def _print(array):
@@ -153,6 +154,13 @@ def bent(mesh):
     return out
 
 
+def _alike(a, b):
+    """Whether the card would make the same of two jobs."""
+    return (all(a[k] is b[k] for k in ("mesh", "bind", "bones", "first", "share")) and
+            all(a[k] == b[k] for k in ("opened", "rows", "start")) and
+            all(a[k].tobytes() == b[k].tobytes() for k in ("place", "turn", "row")))
+
+
 def sculpted(mesh):
     """Whether this is a part of a sculpture, as it is or in fewer points or in a pose, or lit as one."""
     from studio.sculpt import Figure
@@ -177,6 +185,7 @@ class Spread:
     def __init__(self, scene, kept, lifelike=False, share=False):
         self.kept, self.still, self.lifelike = kept, None, lifelike
         self.jobs = []                  # parts whose rows the card makes, see cardhair
+        self.told, self.planned = {}, deque()           # what ahead laid out: jobs by their first row, rooms in their order
         self.each, self.orders, self.firsts, self.used, self.index = [], [], {}, 0, None
         self.living = any(9 <= getattr(item.mesh, "alive", 0) <= 12 for item in scene.objects)
         if share and any(self.lays(item) for item in scene.objects):
@@ -195,8 +204,29 @@ class Spread:
     def lays(item):
         return (sculpted(item.mesh) or pictured(item.mesh)) and not getattr(item.material, "matter", 0)
 
+    def ahead(self, items, wide, data):
+        """Lay out all items as flatten is about to and give the jobs of the card's parts, for the card to start on them
+        before the rest is made. Gives none where it has no part, and then flatten lays everything out itself."""
+        def cards(item):
+            return getattr(item.mesh, "card", None) and self.lays(item)
+        if not any(map(cards, items)):
+            return []
+        rooms = [self.room(item, filled(item)) for item in items]
+        self.planned = deque(rooms)
+        if sum(rooms) > 3*LIMIT:
+            return []                   # flatten refuses this scene
+        self.rows(sum(rooms), wide)
+        start = 0
+        for item, size in zip(items, rooms):
+            if size and cards(item):
+                self.told[start] = self._job(item, start, _rows(item, wide, True, data))
+            start += size
+        return list(self.told.values())
+
     def room(self, item, size):
         """How many rows the corners of an item need, in all its copies."""
+        if self.planned:
+            return self.planned.popleft()               # ahead has laid it out
         count, order, first = getattr(item, "count", 1), getattr(item.mesh, "corners", None), None
         if self.index is None:
             return size
@@ -277,13 +307,7 @@ class Spread:
         first = self.firsts.get(start)
         from studio.clay import _at, _native
         count = getattr(item, "count", 1)
-        if hasattr(item, "records"):
-            place, turn = item.records[:, :12].reshape(-1, 3, 4), item.records[:, 12:24].reshape(-1, 3, 4)
-        else:
-            place = np.column_stack((item.transform, item.position))[None]
-            turn = np.zeros((1, 3, 4))
-            turn[0, :, :3] = np.linalg.inv(item.transform).T
-        place, turn = np.ascontiguousarray(place, "f4"), np.ascontiguousarray(turn, "f4")
+        place, turn = self._places(item)
         rows, surface, corners = np.ascontiguousarray(row, "f4"), np.ascontiguousarray(inked(mesh), "f4"), np.ascontiguousarray(mesh.corners, "u4")
         points, normals = np.ascontiguousarray(mesh.positions, "f4"), np.ascontiguousarray(mesh.normals, "f4")
         rest = np.ascontiguousarray(getattr(mesh, "still", points), "f4")
@@ -298,8 +322,11 @@ class Spread:
         if card:
             # The card makes all the rows. This side makes only the first one, for the renderer reads the look of each
             # part from it.
-            self.jobs.append(dict(item=item, mesh=mesh, bind=card[2], bones=card[1], first=first, share=None if share is None else getattr(mesh, "open", (None, None))[1], opened=share is not None,
-                                  rows=size, start=start, place=place[0], turn=turn[0], row=rows[0]))
+            job, told = self._job(item, start, rows), self.told.get(start)
+            if told is not None and _alike(told, job):
+                told["item"] = item             # the same work, under the item as it is now
+                job = told
+            self.jobs.append(job)
             size = 1
         for k in range(count):
             a = start+k*size
@@ -308,3 +335,25 @@ class Spread:
                                    _at(rows[k % len(rows)]), ct.c_int64(wide), _at(vertices[a:a+size]), still, int(getattr(mesh, "alive", 0)),
                                    None if share is None else _at(share))
         return "complete" if card else True
+
+    @staticmethod
+    def _places(item):
+        """Where each copy of an item goes and which way its normals turn."""
+        if hasattr(item, "records"):
+            place, turn = item.records[:, :12].reshape(-1, 3, 4), item.records[:, 12:24].reshape(-1, 3, 4)
+        else:
+            place = np.column_stack((item.transform, item.position))[None]
+            turn = np.zeros((1, 3, 4))
+            turn[0, :, :3] = np.linalg.inv(item.transform).T
+        return np.ascontiguousarray(place, "f4"), np.ascontiguousarray(turn, "f4")
+
+    def _job(self, item, start, row):
+        """What the card is told of a part whose rows it makes, from `start` on."""
+        mesh, first = item.mesh, self.firsts.get(start)
+        _, bones, bind = mesh.card
+        place, turn = self._places(item)
+        opened = self.lifelike and self.still is not None
+        return dict(item=item, mesh=mesh, bind=bind, bones=bones, first=first,
+                    share=getattr(mesh, "open", (None, None))[1] if opened else None, opened=opened,
+                    rows=len(mesh.corners) if first is None else len(first), start=start, place=place[0], turn=turn[0],
+                    row=np.ascontiguousarray(row, "f4")[0])

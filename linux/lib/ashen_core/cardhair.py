@@ -7,6 +7,8 @@ on this side, for the lids are found on the posed skin. The pictures differ from
 the numbers, and the same card gives the same picture every time."""
 from copy import copy
 import ctypes as ct
+from functools import cache
+from operator import is_
 import os
 from pathlib import Path
 
@@ -28,6 +30,21 @@ BARRIERS = moderngl.BUFFER_UPDATE_BARRIER_BIT | moderngl.SHADER_STORAGE_BARRIER_
 
 def wanted():
     return "1" in (os.environ.get("ASHEN_CARD_HAIR"), os.environ.get("ASHEN_CARD_FACES"))
+
+
+@cache
+def _flush():
+    try:
+        library = ct.CDLL("libOpenGL.so.0")
+    except OSError:
+        library = ct.CDLL("libGL.so.1")
+    library.glFlush.restype, library.glFlush.argtypes = None, ()
+    return library.glFlush
+
+
+def _sent():
+    """Send the card the commands a driver may still hold back, so that it starts on them at once."""
+    _flush()()
 
 
 def proxy(mesh):
@@ -93,7 +110,7 @@ class CardHair:
         self.piece = max(64, min(PIECE, self.limit//LOOK.itemsize//64*64))
         self.rest, self.held, self.pool, self.prints, self.slots = {}, 0, {}, {}, {}
         self.ends = ctx.buffer(ENDS.tobytes())
-        self.token = 0
+        self.token, self.started = 0, None
 
     def holds(self, rest):
         """Whether the points of a part with faces and what meets where fit into blocks of this card."""
@@ -106,7 +123,7 @@ class CardHair:
                 buffer.release()
         for buffer in self.pool.values():
             buffer.release()
-        self.rest, self.pool, self.held, self.prints, self.slots = {}, {}, 0, {}, {}
+        self.rest, self.pool, self.held, self.prints, self.slots, self.started = {}, {}, 0, {}, {}, None
         self.ends.release()
         for program in (self.program, self.bend, self.rows):
             if program:
@@ -237,7 +254,25 @@ class CardHair:
         program["material"].write(material.tobytes())
 
     def run(self, jobs, wide):
-        """Bend and lay out the rows of every job into buffers of the card, and give each its least and greatest corner."""
+        """Bend and lay out the rows of every job into buffers of the card, and give each its least and greatest corner.
+        For jobs the card was told by start it only waits."""
+        told = self.started
+        if not (told and told[1] == wide and len(told[0]) == len(jobs) and all(map(is_, told[0], jobs))):
+            self.start(jobs, wide)
+        groups, self.started = self.started[2], None
+        out = []
+        for job, (done, ends) in zip(jobs, groups):
+            job["pieces"] = done
+            keys = np.frombuffer(ends.read(), "i4")
+            keys = np.where(keys < 0, keys ^ 0x7fffffff, keys).astype("i4")
+            out.append(keys.view("f4").reshape(2, 3).copy())
+        self._forget(3*len(jobs))               # at most three for each job of this pose
+        return out
+
+    def start(self, jobs, wide):
+        """Give the card the work of run before its results are wanted, so that it goes on meanwhile. The next run of the
+        same jobs takes what this one made."""
+        self.started = None
         self.token += 1
         groups = []
         for j, job in enumerate(jobs):
@@ -300,14 +335,8 @@ class CardHair:
                 raise RuntimeError("The card has other rows than the layout")
             groups.append((done, ends))
         self.ctx.memory_barrier(BARRIERS)
-        out = []
-        for job, (done, ends) in zip(jobs, groups):
-            job["pieces"] = done
-            keys = np.frombuffer(ends.read(), "i4")
-            keys = np.where(keys < 0, keys ^ 0x7fffffff, keys).astype("i4")
-            out.append(keys.view("f4").reshape(2, 3).copy())
-        self._forget(3*len(jobs))               # at most three for each job of this pose
-        return out
+        _sent()
+        self.started = list(jobs), wide, groups
 
     def put(self, jobs, wide, vertices, still):
         """Copy what run made into the rows of the buffers that are drawn."""

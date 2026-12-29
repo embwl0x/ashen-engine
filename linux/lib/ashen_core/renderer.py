@@ -37,7 +37,7 @@ from PIL import Image
 
 from gl import create_standalone_context, describe
 from studio.lifelooks import looks
-from studio.flatten import BATCH, LIMIT, finishes, flatten, once_for, visible_ranges
+from studio.flatten import BATCH, LIMIT, finishes, flatten, once_for, row_width, visible_ranges
 from studio.matter import mirrors
 from studio.pupil import pupil
 from studio.threads import together
@@ -1512,10 +1512,7 @@ class Renderer:
             opened(scene)
         if any(hasattr(item.mesh, "rest") for item in moving):
             scene = pose_scene(scene, card=self._card)
-        if self._lifelike:
-            scene = lidded(scene)
         moving = scene.objects
-        items = [(item, getattr(item, "count", 1)) for item in moving]
         streets = bool(fixed) or any(getattr(item.mesh, "alive", 0) == 20 for item in moving)
         made = [bool(getattr(o.material,"matter",0)) or (hasattr(o.mesh,"surface") and not hasattr(o.mesh,"damp")
                 and not hasattr(o,"drawn") and once_for(o.mesh.surface, _baked)) for o in moving]
@@ -1527,6 +1524,16 @@ class Renderer:
         # A picture that is half clear draws lots by the number of the triangle, counted in rows.
         share = self._share and not any(getattr(getattr(o.mesh, "paint", None), "veil", 0) for o in moving)
         strands, fill = [], Spread(scene, self._kept, self._lifelike, share)
+        # The card starts on its parts now and goes on while the lids are found and the rest is made here.
+        if self._card:
+            width = row_width(True, data, matter, local)
+            if told := fill.ahead(moving, width, data):
+                self._make_current()
+                self._card.start(told, width)
+        if self._lifelike:
+            scene = lidded(scene)          # only eyes get new meshes, in copies of the items
+        moving = scene.objects
+        items = [(item, getattr(item, "count", 1)) for item in moving]
         vertices = flatten(scene, False, local, optics=True, data=data, matter=matter, strands=strands, fill=fill)[0]
         batches = []
         for item, mesh, offset in fixed:

@@ -121,6 +121,38 @@ class CardHair(Sculpted):
             self.assertTrue(used.called)
             self.close(expected, got)
 
+    def test_the_card_is_told_before_the_lids_are_found(self):
+        """It works while this side finds the lids and makes its own rows, and is told only once. A driver may hold commands
+        back until it is asked to send them."""
+        from ashen_core import cardhair, openness
+        card, seen = self.renderer(True), []
+        lidded, start = openness.lidded, cardhair.CardHair.start
+
+        def found(scene):
+            seen.append("lids")
+            return lidded(scene)
+
+        def told(*args):
+            seen.append("card")
+            return start(*args)
+
+        with mock.patch.object(openness, "lidded", found), mock.patch.object(cardhair.CardHair, "start", told), \
+                mock.patch.object(cardhair, "_sent", lambda: seen.append("sent")):
+            self.rows(card, self.stage())
+        self.assertEqual(seen, ["card", "sent", "lids"])
+
+    def test_telling_the_card_early_gives_the_same_rows(self):
+        from ashen_core import deform
+        early, late = self.renderer(True), self.renderer(True)
+        turn = np.array([[0, -1.2, 0], [1.2, 0, 0], [0, 0, 1.2]])
+        for settings in (dict(), dict(pose={"neck": [20, -40, 10]}, gust=(-8, 0, 2), turn=turn)):
+            got = self.rows(early, self.stage(**settings))
+            with mock.patch.object(deform.Spread, "ahead", lambda *args, **kwargs: []):
+                expected = self.rows(late, self.stage(**settings))
+            self.assertEqual(got[3], expected[3])
+            for a, b in zip(got[:3], expected[:3]):
+                self.assertEqual(a.tobytes(), b.tobytes())
+
     def test_rows_the_card_makes_are_not_measured_here(self):
         """The card gives the ends of its parts, so their rows here, which nothing fills, are not looked through."""
         from ashen_core import renderer

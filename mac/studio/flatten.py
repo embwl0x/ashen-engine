@@ -358,6 +358,11 @@ def swarm_materials(out, rows, finish=None):
         out[..., 7] += glow
 
 
+def row_width(optics, data, matter, local):
+    """How many numbers a row of a corner has."""
+    return 15+optics+4*data+4*matter+3*local
+
+
 def _rows(item, width, optics, data):
     """The material of an item, or of each copy in a swarm, as it goes into every corner."""
     out = np.zeros((getattr(item, "count", 1), width), "f4")
@@ -445,7 +450,7 @@ def flatten(scene, shadows=True, local=False, optics=False, data=False, matter=F
     many rows an item gets, for corners that meet in a point can share one.
     """
     own = 15+optics
-    width = own+4*data+4*matter+3*local
+    width = row_width(optics, data, matter, local)
     if not optics:
         scene = visible_ranges(scene)
     else:
