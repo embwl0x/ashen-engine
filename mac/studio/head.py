@@ -484,7 +484,10 @@ def face(w,m,j,add,portrait=False,fine=True):
     ink = hair.get("ink",hair["tone"])
     if hair.get("length",8):
         edge = growth.line(p[take]-[0,0,human.EYES],hair)
-        cover = shade = human.smooth_(.1,1.9,edge)*min(.96 if j or hair.get("fringe") else .78,hair.get("density",1))*(z>-8)
+        # As dark as hair is thick there, and without the steps of a skull's few points.
+        cover = growth.edged(edge)[0]*(z>-8)
+        if not far: cover = growth.eased(cover[:,None],t,2)[:,0]
+        cover = shade = cover*min(.96 if j or hair.get("fringe") else .86,hair.get("density",1))
         roots = np.minimum(rgb,np.array(ink)*.65+rgb*.36*hair["grey"])
         if far:
             # At street distance the scalp carries the body of the cut, strands its outline.
@@ -532,7 +535,7 @@ def face(w,m,j,add,portrait=False,fine=True):
         if not (length or moustache): return []
         from scipy.spatial import cKDTree
         f = growth.beard(None,(p[:11248],n,None,tris[:22288]),color,length=length,moustache=moustache,grey=hair["grey"],each=not j,
-                         count=max(1,int((5100,3000,280)[j]*max(.48,beard))),seed=w["seed"],
+                         count=max(1,int((14000,3000,280)[j]*max(.48,beard))),seed=w["seed"],
                          width=.015*(2.1,5,24)[j])
         if not len(f.positions): return []
         add(f.positions*100,f.corners,f.surface[:,:3],2,-11.4,f.surface[:,3:5],f.normals)

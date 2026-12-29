@@ -3403,7 +3403,7 @@ WHOLE inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread
     const bool lid = in.rest.x > 5.f && abs(in.rest.z) < .028f && tone > 0.f;
     const float tear = lid ? smoothstep(.015f,.25f,tone) : 0.f;
     const float beard = lid ? 0.f : smoothstep(0.f,.11f,tone)*(1.f-smoothstep(.11f,.17f,tone));
-    const float open = (place.x < 1.95f ? place.x : .35f)*(.49f+2.35f*sun), lined = place.y+.29f*sun+.48f*wet, oily = float(whole.x&15u)*(2.f/15.f), size = float(whole.x>>4u&15u)*(2.f/15.f), freckled = float(whole.x>>8u&15u)/15.f, old = float(whole.y&15u)/15.f;
+    const float open = (place.x < 1.95f && whole.x < 4096u ? place.x : .35f)*(.49f+2.35f*sun), lined = place.y+.29f*sun+.48f*wet, oily = float(whole.x&15u)*(2.f/15.f), size = float(whole.x>>4u&15u)*(2.f/15.f), freckled = float(whole.x>>8u&15u)/15.f, old = float(whole.y&15u)/15.f;
     const float3 home = in.rest*1000.f, own = float3(dot(home,float3(.36f,.48f,-.8f)),dot(home,float3(-.8f,.6f,0.f)),dot(home,float3(.48f,.64f,.6f)))+float(whole.y>>4u)*float3(37.7f,91.3f,53.9f);   // millimetres on the body at rest, and nobody has the marks of another
     const float foot = max(length(dfdx(home)),length(dfdy(home)))/min(2.f,sqrt(max(1.f,view.shutter.w)));
     // Pores, the net of furrows between them and the creases that movement leaves. Each goes before it is too small to see.

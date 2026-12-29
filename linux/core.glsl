@@ -982,7 +982,7 @@ vec3 living(vec3 finish, vec3 along, vec3 local, vec2 pixel, vec3 n, vec3 v, vec
     uvec2 whole = uvec2(max(finish.xy, 0.0) * .25);
     vec2 place = finish.xy - 4.0 * vec2(whole);
     float tone = -finish.z - 9.0, wet = smoothstep(.14, .31, tone), sun = saturate(-tone * 2.4), beard = smoothstep(0.0, .11, tone) * (1.0 - smoothstep(.11, .17, tone));
-    float open = (place.x < 1.95 ? place.x : .35) * (.49 + 2.35 * sun), lined = place.y + .29 * sun + .48 * wet, oily = float(whole.x & 15u) * (2.0 / 15.0), size = float(whole.x >> 4u & 15u) * (2.0 / 15.0), freckled = float(whole.x >> 8u & 15u) / 15.0, old = float(whole.y & 15u) / 15.0;
+    float open = (place.x < 1.95 && whole.x < 4096u ? place.x : .35) * (.49 + 2.35 * sun), lined = place.y + .29 * sun + .48 * wet, oily = float(whole.x & 15u) * (2.0 / 15.0), size = float(whole.x >> 4u & 15u) * (2.0 / 15.0), freckled = float(whole.x >> 8u & 15u) / 15.0, old = float(whole.y & 15u) / 15.0;
     // millimetres on the body at rest, and nobody has the marks of another
     vec3 home = vStill * 1000.0, own = vec3(dot(home, vec3(.36, .48, -.8)), dot(home, vec3(-.8, .6, 0.0)), dot(home, vec3(.48, .64, .6))) + float(whole.y >> 4u) * vec3(37.7, 91.3, 53.9);
     float foot = max(length(dFdx(home)), length(dFdy(home))) / min(2.0, sqrt(max(1.0, view.shutter.w)));

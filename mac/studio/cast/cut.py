@@ -160,7 +160,7 @@ def finish_skin(v,start,w,m,j,head):
         v[inside,12] += 7
     elif not head or not j:
         roofed = v[bare,10]*(np.flatnonzero(bare)>=start)     # the scalp under hair
-        v[bare,10:12] = clay.told(age=m["age"],seed=w["seed"],size=skin.get("pores",1),freckles=skin.get("freckles",.18))
+        v[bare,10:12] = clay.told(age=m["age"],seed=w["seed"],size=skin.get("pores",1),freckles=skin.get("freckles",.18),roofed=True)
         v[bare,10] += roofed
     else:
         v[bare,12] = -1

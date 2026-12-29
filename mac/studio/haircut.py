@@ -101,7 +101,7 @@ def plan(h, head, r, edge, inner, seed):
     coil = float(ramp(.7, 1.2, curl))
     cut = Cut(length=length, level=12.-length, blunt=h.get("blunt", 0), wave=float(wave), pitch=max(float(pitch), .2), coil=coil, round=coil, volume=h.get("volume", 1),
               clump=min(h.get("clump", .55), .9), loose=h.get("loose", 1), wet=wet, part=h.get("part", 0), sweep=h.get("sweep", .45),
-              face=float(h.get("sweep", .45) > .2), fade=h.get("fade", 1), strip=h.get("strip", 0), layers=h.get("layers", 0), lift=h.get("lift", 0),
+              face=float(h.get("sweep", .45) >= 0), fade=h.get("fade", 1), strip=h.get("strip", 0), layers=h.get("layers", 0), lift=h.get("lift", 0),
               one=dict(left=1, right=-1).get(h.get("shavedOn"), 0),
               shaved=(1-coil)*float(ramp(16, 6, length)*ramp(0, 3, length))*.7 if h.get("shaved") is None else h["shaved"])
     q, free = r-head.o, np.ones(len(r), bool)
