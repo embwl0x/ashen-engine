@@ -8,7 +8,7 @@ from PIL import Image
 from scipy.spatial.transform import Rotation
 
 from .crew import each
-from .glb import OF_LOOKS, TURN, eight, linear, spread, srgb
+from .glb import OF_LOOKS, TURN, eight, linear, outward, spread, srgb
 from .lighter import unit
 from .schema import Problem
 from .usd import stained
@@ -46,6 +46,7 @@ def standing(stage, clips, at):
             if bent is not None and q.bones is not None:
                 w = np.asarray(q.weights, float); w /= np.maximum(w.sum(1, keepdims=True), 1e-12); B = sum(w[:, k, None, None]*bent[q.bones[:, k], :3] for k in range(w.shape[1]))
                 p, m = np.einsum("nij,nj->ni", B[:, :, :3], p)+B[:, :, 3], np.einsum("nji,nj->ni", np.linalg.pinv(B[:, :, :3]), m)
+                f = outward(p, m, f)
             for one in M:
                 A = one[:3, :3]; flat = np.linalg.det(A); tilt = np.linalg.inv(A).T if abs(flat) > 1e-18 else A
                 yield n.name, q, p @ A.T+one[:3, 3], unit(m @ tilt.T), f[:, ::-1] if flat < 0 else f
@@ -95,8 +96,10 @@ def obj(stage, path, clips, at, beside, say):
     with open(path, "wb") as file:
         file.write(f"# Ashen, in metres, y up\nmtllib {name}\n".encode())
         for title, q, p, n, f in standing(stage, clips, at):
-            k, back = q.look, np.array_equal(f, np.asarray(q.f).reshape(-1, 3))
-            if id(q) in stains: q, src, k = stains[id(q)]; p, n, f = p[src], n[src], np.asarray(q.f, "i8")[:, ::1 if back else -1]
+            k = q.look
+            if id(q) in stains:
+                back = f[:, 0] != np.asarray(q.f).reshape(-1, 3)[:, 0]
+                q, src, k = stains[id(q)]; p, n, f = p[src], n[src], np.where(back[:, None], q.f[:, ::-1], q.f)
             own = q.dye is None or looks[k].base is None; uv = q.uv if own else q.dye; key = used.setdefault((k, own), f"{word(looks[k].name)}_{len(used)}")
             if title != before: file.write(f"o {word(title)}\n".encode()); before = title
             file.write(lines("v %.6g %.6g %.6g", p)); file.write(lines("vt %.6g %.6g", np.c_[uv[:, 0], 1-uv[:, 1]] if uv is not None else np.zeros((len(p), 2)))); file.write(lines("vn %.4g %.4g %.4g", n)); file.write(f"usemtl {key}\ns 1\n".encode())

@@ -34,7 +34,7 @@ FORMAT = 2                                          # goes up when what is kept 
 KNOBS = {"turn", "height", "materials", "pictures", "vertex_colors", "keep_origin", "without_pictures"}
 LOOKS = {*paint.ROLES, "color", "roughness", "metallic", "see_through", "glows", "normals"}
 HERE, INSIDE = f"{ROOT}{os.sep}", "ashen:/"            # how a path in this copy of Ashen begins, and how it is kept, so the copy can be moved
-OURS = re.compile(r"(arrays|paint-\d+-(base|finish|normal|glow))(-[0-9a-f]{12})?\.(npz|png)|sheet\.png")          # what Ashen keeps with a model, which is nothing it was made with
+OURS = re.compile(r"(arrays|paint-\d+-(base|finish|normal|glow|ao))(-[0-9a-f]{12})?\.(npz|png)|sheet\.png")          # what Ashen keeps with a model, which is nothing it was made with
 _open = {}
 
 
@@ -112,7 +112,9 @@ def contents(path, changed):
 def reader(path):
     """What reads a file. Goes up when it learns something, so the next use of a model reads its file again.
     The two renderers keep materials in their own ways, so each has its own number."""
-    return (17 if LOCAL_IMPORT else 18) if Path(path).suffix.lower() in (".gltf", ".glb") else 2
+    end = Path(path).suffix.lower()
+    if end in (".gltf", ".glb"): return 17 if LOCAL_IMPORT else 18
+    return 3 if end == ".fbx" else 2
 
 
 def near(path, own):

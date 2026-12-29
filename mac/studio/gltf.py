@@ -196,6 +196,15 @@ class File:
             out = np.maximum(out/np.float32(np.iinfo(found.dtype).max), np.float32(-1))
         return out
 
+    def binds(self, skin, count):
+        """One inverse bind matrix per joint, in joint order."""
+        if "inverseBindMatrices" not in skin:
+            return np.tile(np.eye(4), (count, 1, 1))
+        rows = self.rows(skin["inverseBindMatrices"], 16)[:count]
+        if len(rows) != count or not np.isfinite(rows).all():
+            raise Broken("The file is damaged: a skin needs a finite inverse bind matrix for each bone")
+        return rows.reshape(-1, 4, 4).transpose(0, 2, 1).astype("f8")
+
 
 # ---- shapes -------------------------------------------------------------------------------
 def corners(file, part, count):
@@ -586,10 +595,7 @@ def read(data, path):
         joints = np.array([whole(j) for j in one["joints"]], int)
         if not len(joints) or joints.max() >= n:
             raise Broken("The file is damaged: a skin has a bone that is not there")
-        binds = file.rows(one["inverseBindMatrices"], 16)[:len(joints)].reshape(-1, 4, 4).transpose(0, 2, 1).astype("f8") if "inverseBindMatrices" in one else np.tile(np.eye(4), (len(joints), 1, 1))
-        if len(binds) != len(joints) or not np.isfinite(binds).all():
-            raise Broken("The file is damaged: a skin has too few numbers")
-        skins[k] = joints, binds
+        skins[k] = joints, file.binds(one, len(joints))
     holders, skipped, copies = {}, {}, {}
     total = 0
     for i, node in enumerate(nodes):

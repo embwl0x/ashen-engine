@@ -53,7 +53,10 @@ def watched(path, M, stage):
     if not rows: return
     if not sure and any("lamp" in q[2] for q in rows): stage.notes.append("This kind of file has no unit for the strength of its lamps. Compare the picture and change `power` where it is off.")
     def ways(t, clip): T, L, S, _ = M.settings(t, clip); W = whole @ M.tree.stand(T, L, S); return [W[i] for i, *_ in rows]
-    def stood(W, fix): t, R, _ = apart(W); return t, quaternions((R @ fix)[None])[0]
+    def stood(W, fix):
+        t, R, size = apart(W); view = R @ fix
+        if size[0] < 0: view[:, 1:] *= -1       # keep up and aim, leaving the reflection on the right
+        return t, quaternions(view[None])[0]
     for n in stage.nodes: n.name += "_stand" if n.mesh is None and n.name in {q[1] for q in rows} else ""
     still = ways(0, "none"); nodes = [stage.add(name, 0 if len(stage.nodes) else -1, move=tuple(stood(W, fix)[0]), turn=tuple(stood(W, fix)[1]), **what) for (_, name, what, fix), W in zip(rows, still)]
     for i, (_, name, *_) in zip(nodes, rows): stage.nodes[i].name = name
@@ -178,7 +181,7 @@ def opened(data, path, light=WATT):
             if not joints or any(p.bones is not None and p.bones.max() >= len(joints) for p in stage.meshes[stage.nodes[spot[i]].mesh][1]):
                 raise Broken("The file is damaged: a point hangs from a bone that is not there")
             if any(j not in spot for j in joints): notes.append("A skin hangs on bones outside the scene and keeps still"); continue
-            binds = file.rows(s["inverseBindMatrices"], 16)[:len(joints)].reshape(-1, 4, 4).transpose(0, 2, 1).astype(float) if "inverseBindMatrices" in s else np.tile(np.eye(4), (len(joints), 1, 1))
+            binds = file.binds(s, len(joints))
             stage.nodes[spot[i]].skin = len(stage.skins); stage.skins.append(([spot[j] for j in joints], binds))
     for q in (scenes[gltf.whole(file.root.get("scene"), 0)].get("extensions", {}).get("KHR_audio_emitter", {}).get("emitters", ()) if scenes else ()): sound(q)
 
