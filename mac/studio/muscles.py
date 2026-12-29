@@ -20,6 +20,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from . import eyes
+from .crew import hands
 from .sculpt import rotate
 from .threads import together
 
@@ -180,7 +181,7 @@ def expressive(d, limbs, names, views, marks, coats, tell=lambda *a: None, files
     tell("parted", len(rim), "points")
     # What each muscle does to the skin.
     all_ = skin.carried("piece_"); near = np.flatnonzero((all_ == 0) & (skin.p[:, 1] < front+13) & (skin.p[:, 2] > to[-1, 2]-7) & (skin.p[:, 2] < to[:, 2].max()+9)); v = skin.p[near]; u = view(v); past = np.maximum(np.maximum(seam.ends[0, 0]-u[:, 0], u[:, 0]-seam.ends[1, 0]), 0)/w; up = seam(u[:, 0])-u[:, 1]; wide = np.maximum(.9*past*w, 1e-3); up = smooth(-wide, wide, up); sure = np.zeros(skin.many); sure[:len(g)] = np.where(here, np.sign(g), 0); sure = np.where(past > 0, 0, sure[near]); up = np.where(sure, sure > 0, up); up[np.isin(near, rim)] = 1; up[np.isin(near, low)] = 0
-    lies = smooth(.9, .4, cKDTree(Q).query(v, workers=-1)[0])*smooth(-4, -.5, v[:, 2]-to[-1, 2])      # what lies off the face, as a collar does, does not go with it, and the neck soon stays
+    lies = smooth(.9, .4, cKDTree(Q).query(v, workers=hands())[0])*smooth(-4, -.5, v[:, 2]-to[-1, 2])      # what lies off the face, as a collar does, does not go with it, and the neck soon stays
     step = carried(v, up, Q, side, go); step = even(step, near, skin)*even(lies[None, :, None], near, skin); keep = np.abs(step).max((0, 2)) > .004; near, step, up, lies = near[keep], step[:, keep], up[keep], lies[keep]; tell("moves", len(near), "points", len(words), "muscles")
     def over(step):
         """Skin beside an eye slides over it and never into it, with a little to spare for when several muscles pull at once."""
@@ -206,9 +207,9 @@ def expressive(d, limbs, names, views, marks, coats, tell=lambda *a: None, files
     f = skin.f[np.isin(skin.f, near).any(1)]; use, g = np.unique(f, return_inverse=True); g = g.reshape(-1, 3); at = np.searchsorted(use, near)
     def facing(v):
         a, b_, c = v[g[:, 0]], v[g[:, 1]], v[g[:, 2]]; m = np.cross(b_-a, c-a); o = np.stack([np.bincount(g.ravel(), np.repeat(m[:, k], 3), len(use)) for k in range(3)], 1); o = o[lit_[0]].reshape(len(use), 6, 3).sum(1)+o; return unit(o)
-    lit_ = [cKDTree(skin.p[use]).query(skin.p[use], 6, workers=-1)[1].ravel()]; still = facing(skin.p[use]); full = light(rgb).sum(2); u = view(skin.p[use]); c = map_coordinates(gaussian_filter(full, .1*k), [u[:, 1]-.5, u[:, 0]-.5], order=1, mode="nearest"); some = np.flatnonzero((np.abs(u-px[ahead].mean(0)) < 9*k).all(1) & ((unit(eye-skin.p[use])*still).sum(1) > .55))[::5]; A = np.c_[np.ones(len(some)), still[some]*[1, 0, 1]]; h = np.ones(len(some))      # what turns away from the lens only glows along its outline, and that is no light on it
+    lit_ = [cKDTree(skin.p[use]).query(skin.p[use], 6, workers=hands())[1].ravel()]; still = facing(skin.p[use]); full = light(rgb).sum(2); u = view(skin.p[use]); c = map_coordinates(gaussian_filter(full, .1*k), [u[:, 1]-.5, u[:, 0]-.5], order=1, mode="nearest"); some = np.flatnonzero((np.abs(u-px[ahead].mean(0)) < 9*k).all(1) & ((unit(eye-skin.p[use])*still).sum(1) > .55))[::5]; A = np.c_[np.ones(len(some)), still[some]*[1, 0, 1]]; h = np.ones(len(some))      # what turns away from the lens only glows along its outline, and that is no light on it
     for _ in range(12): r_ = np.linalg.lstsq(A*h[:, None], c[some]*h, rcond=None)[0]; e = c[some]-A @ r_; h = 1/np.sqrt(1+(e/(1.5*np.median(np.abs(e))+1e-9))**2)
-    wide_ = cKDTree(skin.p[use]).query(skin.p[use]+0., 40, workers=-1)[1][:, ::4]; wide_ = np.concatenate((wide_, wide_[wide_[:, -1]], wide_[wide_[:, -3]], wide_[wide_[:, -5]]), 1); tone = lambda m: np.log(np.maximum(r_[0]+m @ r_[1:], .25*np.median(c[some]))); was_ = tone(still); lights = np.stack(together(lambda i: np.clip(tone(facing(move_(use, near, at, step[i], skin.p)))-was_, -.6, .4)[wide_].mean(1)[at], list(range(len(words))))); lights = even(lights[..., None], near, skin, 40)[..., 0]; tell("light", r_.round(3).tolist(), [round(float(np.abs(l).max()), 2) for l in lights[:6]])
+    wide_ = cKDTree(skin.p[use]).query(skin.p[use]+0., 40, workers=hands())[1][:, ::4]; wide_ = np.concatenate((wide_, wide_[wide_[:, -1]], wide_[wide_[:, -3]], wide_[wide_[:, -5]]), 1); tone = lambda m: np.log(np.maximum(r_[0]+m @ r_[1:], .25*np.median(c[some]))); was_ = tone(still); lights = np.stack(together(lambda i: np.clip(tone(facing(move_(use, near, at, step[i], skin.p)))-was_, -.6, .4)[wide_].mean(1)[at], list(range(len(words))))); lights = even(lights[..., None], near, skin, 40)[..., 0]; tell("light", r_.round(3).tolist(), [round(float(np.abs(l).max()), 2) for l in lights[:6]])
     shown_, seen_, parts_, lips = {}, None, None, None
     if files:                                                              # what pictures of its looks tell of this very face
         from .looks import seen_as, taught
@@ -292,7 +293,7 @@ def finished(d, limbs, m, tell):
         follow.append((at+np.arange(n*many), np.tile(i, many))); add(np.concatenate(rows), f, np.concatenate([dark(near_, np.full(n, g)) for g in (1, .45, .16, .12, *np.geomspace(.11, .03, many-4))]), np.concatenate([step*(1-g)+back_*g for g in (*[0]*(many-3), .3, .7, 1)], 1))
     n = len(m.rim); i = np.arange(n-1); veil = at; follow.append((at+np.arange(2*n), np.tile(where[m.rim], 2))); q = skin.p[m.rim]; move = np.where(where[m.rim][None, :, None] >= 0, m.step[:, np.maximum(where[m.rim], 0)], 0); add(np.concatenate((q, q)), np.concatenate((np.stack((i, i+1, i+n+1), 1), np.stack((i, i+n+1, i+n), 1))), np.tile(dark(lip, np.full(1, .1)), (2*n, 1)), np.tile(move, (1, 2, 1)))      # open lips are no outline: a veil without any width, which only the outline of the figure sees drawn down to the lower lip
     high = np.interp(b[:, 0], *_line(b)[:2]); deep = b[:, 1]-np.interp(b[:, 0], *_line(b)[::2])
-    out_ = skin.p[m.near]; cover = cKDTree(out_[:, ::2]); reach = lambda p: -np.quantile(-out_[cover.query(p[:, ::2], 24, workers=-1)[1], 1], .9, axis=1)      # where the skin lies in front of a place
+    out_ = skin.p[m.near]; cover = cKDTree(out_[:, ::2]); reach = lambda p: -np.quantile(-out_[cover.query(p[:, ::2], 24, workers=hands())[1], 1], .9, axis=1)      # where the skin lies in front of a place
     b, tooth = toothed(b, t); sit = lambda v: c1+(v-c0) @ J.T; hard = sit(b[TEETH:BALLS]); back = max(0, float(np.max(reach(hard)+.2*size-hard[:, 1])))      # teeth keep their form, and as one they stay behind the skin
     bites = {}
     # Each upper tooth ends on the line the pictures draw of the row, as low, as level and as round, is as wide as they draw it and has their colour.

@@ -128,6 +128,8 @@ Head shapes for age, sex and weight come from [MakeHuman](https://www.makehumanc
 
 The body mesh, shape targets and rig are from MakeHuman (CC0), gathered in [Anny](https://github.com/naver/anny) by NAVER LABS Europe.
 
+Walks and runs were measured on [100STYLE](https://zenodo.org/records/8127870) by Ian Mason, Sebastian Starke and Taku Komura ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Dances and everyday movements were measured on data obtained from [mocap.cs.cmu.edu](http://mocap.cs.cmu.edu). That database was created with funding from NSF EIA-0196217. Ashen contains none of the recordings.
+
 The [body measurements](CHARACTERS.md#measured-bodies) use height and body mass index curves based on [CDC NHANES 2015–18](https://www.cdc.gov/nchs/data/series/sr_03/sr03-046-508.pdf).
 
 Nick created and directed Ashen Engine and Ashen Reach. This is an independent fork of [Ashen Engine](https://github.com/nkieswetter/ashen-engine). Eligible original code is covered by the [Apache License 2.0](Ashen%20Core/LICENSE.txt).
@@ -138,7 +140,7 @@ Three contributors brought Ashen to Linux.
 
 - [nirzaf](https://github.com/nirzaf) brought Ashen to Linux and NVIDIA CUDA, and added its Film and High quality, 3D models, solid letters, cloth, places from pictures and spoken dialogue.
 - [qxp1X](https://github.com/qxp1X) made movies keep their color with FFmpeg 8 and got X11 displays working.
-- [ptyll](https://github.com/ptyll) brought sculpting to Linux, with skin, eyes, hair and cloth lit as on the Mac. Everywhere, they made the color of one stroke stay on that stroke.
+- [ptyll](https://github.com/ptyll) brought sculpting to Linux, with skin, eyes, hair and cloth lit as on the Mac. Everywhere, they made the color of one stroke stay on that stroke, taught figures to skate and let hair follow lines you draw.
 
 Their code is copyright of its authors.
 

@@ -12,6 +12,7 @@ from scipy.interpolate import PchipInterpolator
 from scipy.optimize import lsq_linear
 from scipy.spatial import cKDTree
 
+from .crew import hands
 from .muscles import Laid, part, smooth
 from .threads import together
 
@@ -150,15 +151,15 @@ def taught(files, rgb, a, seam, view, p, n, up, step, words, rest, hidden, eye, 
     from PIL import Image
 
     from . import eyes
-    size = float(np.exp(view.v[3])); u = view(p); ray = eye-p; ray /= np.linalg.norm(ray, axis=1, keepdims=True); wide = cKDTree(p).query(p, 40, workers=-1)[1]
+    size = float(np.exp(view.v[3])); u = view(p); ray = eye-p; ray /= np.linalg.norm(ray, axis=1, keepdims=True); wide = cKDTree(p).query(p, 40, workers=hands())[1]
     for _ in range(3): n = n[wide].mean(1); n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-6)      # which way it faces, whatever small folds it has
     face = (ray*n).sum(1); right, high = view.turn[0], view.turn[2]
     # Muscles pull, and none of them pushes. Only the smile that is there at rest can go.
     some = np.flatnonzero(face > .35); some = some[::max(1, len(some)//5000)]; A = np.stack([(view(p[some]+v[some])-u[some]).ravel()/size for v in step], 1); smile = [i for i, w in enumerate(words) if w.startswith("mouthSmile")]; low, most = np.zeros(len(words)), np.array([.5 if "Puff" in w else 1. for w in words]); low[smile] = -rest-1e-6; hold = .12*np.sqrt(np.mean(A**2, 0).max()*len(A))*np.eye(len(words))
-    covered = see(gaussian_filter(hidden.astype("f4"), .08*size)[..., None], u)[:, 0]; sure = smooth(.1, .4, face); firm = np.flatnonzero(sure > .9); far, near = cKDTree(p[firm]).query(p, 12, workers=-1); g = 1/(far+.05); near = firm[near]; g *= np.exp(-(far/2.5)**2)/g.sum(1, keepdims=True)      # what turns away from the lens goes along with what lies beside it
+    covered = see(gaussian_filter(hidden.astype("f4"), .08*size)[..., None], u)[:, 0]; sure = smooth(.1, .4, face); firm = np.flatnonzero(sure > .9); far, near = cKDTree(p[firm]).query(p, 12, workers=hands()); g = 1/(far+.05); near = firm[near]; g *= np.exp(-(far/2.5)**2)/g.sum(1, keepdims=True)      # what turns away from the lens goes along with what lies beside it
     shut_ = np.maximum(np.maximum(seam.ends[0, 0]-u[:, 0], u[:, 0]-seam.ends[1, 0]), 0)/size; by = np.exp(-((u[:, 1]-seam(u[:, 0]))/(.45*size))**2)*np.exp(-(shut_/.3)**2); x = np.linspace(*seam.ends[:, 0], 40); line = np.stack((x, seam(x)), 1)
     lips_ = part(a, "lips"); about = smooth(1.6, .5, np.linalg.norm(np.maximum(np.abs(u-(lips_.min(0)+lips_.max(0))/2)-np.ptp(lips_, axis=0)/2, 0), axis=1)/size); by_ = np.flatnonzero(about > 0); few = by_[::max(1, len(by_)//2500)]; G = np.exp(-((u[by_, None]-u[few][None])**2).sum(2)/(2*(.6*size)**2))*(np.maximum(1-np.abs(up[by_, None]-up[few][None]), 0)**2+.02); G /= G.sum(1, keepdims=True)
-    know = np.maximum(see(told(rgb, size)[..., None], u)[:, 0], smooth(.5, .15, cKDTree(np.concatenate([part(a, q) for q in ("contour", "lips", "nose", "crest")])).query(u)[0]/size)); ok = np.flatnonzero(face > .2); ok = ok[::max(1, len(ok)//4000)]; far_, by2 = cKDTree(np.c_[u[ok]/size, 1.5*up[ok]]).query(np.c_[u/size, 1.5*up], 160, workers=-1); by2 = ok[by2]; g2 = np.exp(-(far_/.7)**2)*know[by2]; g2 /= g2.sum(1, keepdims=True)+3.; pull = np.repeat(np.sqrt(know[some])+.15, 2)
+    know = np.maximum(see(told(rgb, size)[..., None], u)[:, 0], smooth(.5, .15, cKDTree(np.concatenate([part(a, q) for q in ("contour", "lips", "nose", "crest")])).query(u)[0]/size)); ok = np.flatnonzero(face > .2); ok = ok[::max(1, len(ok)//4000)]; far_, by2 = cKDTree(np.c_[u[ok]/size, 1.5*up[ok]]).query(np.c_[u/size, 1.5*up], 160, workers=hands()); by2 = ok[by2]; g2 = np.exp(-(far_/.7)**2)*know[by2]; g2 /= g2.sum(1, keepdims=True)+3.; pull = np.repeat(np.sqrt(know[some])+.15, 2)
     def along(x): out = x.copy(); out[by_] = G @ x[few]; return out      # nobody sees how far skin slides along a lip, so that much goes evenly
     def one(word):
         im = Image.open(files[word]).convert("RGB"); at = eyes.head_of(im); b = None if at is None else eyes.face(im, *at)
@@ -328,11 +329,11 @@ def settled(here, shown, lips, tell=lambda *_: None, rounds=6):
         if q.get("as") == "lid": by_eye |= np.linalg.norm(P[skin]-np.array(q["joints"][0]), axis=1) < q["radii"][0]*1.25
     def free(k):
         """Where the light of a look is held back: along lips that are open, for there the red ends sharp."""
-        a, b = (P[lips.at[q]]+rows[k][lips.at[q], :3] for q in (lips.rim, lips.low)); q = np.linalg.norm(a-b, axis=1) > .06; q = np.concatenate((lips.at[lips.rim][q], lips.at[lips.low][q])); return smooth(.06, .16, cKDTree(P[q]).query(P[skin], workers=-1)[0]) if len(q) else np.ones(len(skin))
+        a, b = (P[lips.at[q]]+rows[k][lips.at[q], :3] for q in (lips.rim, lips.low)); q = np.linalg.norm(a-b, axis=1) > .06; q = np.concatenate((lips.at[lips.rim][q], lips.at[lips.low][q])); return smooth(.06, .16, cKDTree(P[q]).query(P[skin], workers=hands())[0]) if len(q) else np.ones(len(skin))
     apart = np.zeros(len(P), "f4")
     for i, q in enumerate(lips.lids): apart[q] = 1000*(i+1)
     under = np.zeros(len(P), "f4"); under[lips.at] = 1-lips.up      # lips that touch at rest each have their own light
-    apart = P[skin]+apart[skin, None]-under[skin, None]*[0, 0, 1]; far, near = cKDTree(apart).query(apart, 32, workers=-1); much = np.exp(-(far/.1)**2).astype("f4")+1e-3; much /= much.sum(1, keepdims=True); blur = lambda q, s: gaussian_filter(np.log(q[..., :3].astype("f4").mean(2)/255+.02), s)
+    apart = P[skin]+apart[skin, None]-under[skin, None]*[0, 0, 1]; far, near = cKDTree(apart).query(apart, 32, workers=hands()); much = np.exp(-(far/.1)**2).astype("f4")+1e-3; much /= much.sum(1, keepdims=True); blur = lambda q, s: gaussian_filter(np.log(q[..., :3].astype("f4").mean(2)/255+.02), s)
     lidded = {q["name"]: np.isin(d["bind"]["bone"][skin, 0], first) & (d["bind"]["weight"][skin, 0] > 0) for q, first in zip(limbs, np.cumsum([0]+[max(1, len(q["joints"])-1) for q in limbs])) if q.get("as") == "lid"}; pictures = {w: q.picture for w, q in shown.items()}; words = [w for w in pictures if w in does["looks"]]; lids = {w: {n: does["looks"][w][0 if n.startswith("right") else 1] for n in lidded} for w in words}; any_lid = np.any(list(lidded.values()), 0) if lidded else np.zeros(len(skin), bool); owner = {n: next((w for w in words if lids[w][n] == 1), None) for n in lidded}
     def keep():
         out, names = [], []
@@ -347,9 +348,9 @@ def settled(here, shown, lips, tell=lambda *_: None, rounds=6):
             """Where the skin shows in the picture, and how far each place of it lies behind what is in front there."""
             u = view(p); deep = (p-view.mid) @ view.turn[1]; i = np.clip(u.astype(int), 0, [wide-1, tall-1]); front_ = np.full((tall, wide), np.inf, "f4"); np.minimum.at(front_, (i[:, 1], i[:, 0]), deep); return u[skin], deep[skin]+maximum_filter(-front_, 5)[i[skin, 1], i[skin, 0]]
         if r == 0:                                                           # what already differs at rest is no part of a look
-            u, back_ = seen(P); still = laid.drawn([front])[front][0]; own = (see(blur(lips.rest*255, .02*size)[..., None], u)-see(blur(still, .02*size)[..., None], u))[:, 0]; clear = smooth(.3, .1, back_)*(1-see(lips.hidden[..., None], u)[:, 0])*~(drawn_on | any_lid); firm = np.flatnonzero(clear > .95); own -= np.median(own[firm]); own[firm] = own[firm][cKDTree(P[skin[firm]]).query(P[skin[firm]], 40, workers=-1)[1]].mean(1); moved = np.max([np.linalg.norm(v[skin, :3], axis=1) for v in rows.values() if v.dtype != ACT], 0) > .04; toward = np.zeros(len(P), "f4"); toward[lips.at] = smooth(.35, .7, (lips.ray*lips.n).sum(1)); toward[skin[drawn_on]] = 1; live = smooth(1.2, .3, cKDTree(P[skin[moved]]).query(P[skin], workers=-1)[0])*toward[skin][cKDTree(P[skin]).query(P[skin], 60, workers=-1)[1]].mean(1); live[drawn_on] = 1      # skin that turns away from the picture keeps its own light
+            u, back_ = seen(P); still = laid.drawn([front])[front][0]; own = (see(blur(lips.rest*255, .02*size)[..., None], u)-see(blur(still, .02*size)[..., None], u))[:, 0]; clear = smooth(.3, .1, back_)*(1-see(lips.hidden[..., None], u)[:, 0])*~(drawn_on | any_lid); firm = np.flatnonzero(clear > .95); own -= np.median(own[firm]); own[firm] = own[firm][cKDTree(P[skin[firm]]).query(P[skin[firm]], 40, workers=hands())[1]].mean(1); moved = np.max([np.linalg.norm(v[skin, :3], axis=1) for v in rows.values() if v.dtype != ACT], 0) > .04; toward = np.zeros(len(P), "f4"); toward[lips.at] = smooth(.35, .7, (lips.ray*lips.n).sum(1)); toward[skin[drawn_on]] = 1; live = smooth(1.2, .3, cKDTree(P[skin[moved]]).query(P[skin], workers=hands())[0])*toward[skin][cKDTree(P[skin]).query(P[skin], 60, workers=hands())[1]].mean(1); live[drawn_on] = 1      # skin that turns away from the picture keeps its own light
             def beside(p, q, reach):
-                far, i = cKDTree(p[skin[firm]]).query(q, 40, workers=-1); g = 1/(far+.05); return (own[firm][i]*g).sum(1)/g.sum(1)*smooth(reach, .2*reach, far[:, 0])
+                far, i = cKDTree(p[skin[firm]]).query(q, 40, workers=hands()); g = 1/(far+.05); return (own[firm][i]*g).sum(1)/g.sum(1)*smooth(reach, .2*reach, far[:, 0])
             own_ = clear*own+(1-clear)*beside(P, P[skin], 1.)                   # what lies hidden goes by what lies beside it
         def one(w):
             shut_ = {n: float(np.clip(v, 0, 1)) for n, v in lids[w].items()}; p = posed(P, d["bind"], limbs, rows, [(w+HIGH, 1), (w+LOW, 1)]+[(n, v) for n, v in shut_.items() if v], lids[w]); u, back_ = seen(p); own = own_.copy(); m = drawn_on | any_lid; own[m] = beside(p, p[skin[m]], .6)
@@ -358,9 +359,9 @@ def settled(here, shown, lips, tell=lambda *_: None, rounds=6):
             open_ = np.where(drawn_on, smooth(.12, .06, back_), smooth(.6, .3, back_))*(1-see(lips.hidden[..., None], u)[:, 0])
             there = blur(pictures[w]*255, .02*size); mine = blur(drawn[w][0], .02*size); raw = see(there[..., None], u)[:, 0]-see(mine[..., None], u)[:, 0]; step = raw-own; f = np.flatnonzero((open_ > .9) & ~m)
             soft = any_lid & ~drawn_on
-            def round_(e, q, reach): far, i = cKDTree(p[skin[f]]).query(p[skin[q]], 40, workers=-1); g = 1/(far+.05); return (e[f][i]*g).sum(1)/g.sum(1)*smooth(reach, .2*reach, far[:, 0])
+            def round_(e, q, reach): far, i = cKDTree(p[skin[f]]).query(p[skin[q]], 40, workers=hands()); g = 1/(far+.05); return (e[f][i]*g).sum(1)/g.sum(1)*smooth(reach, .2*reach, far[:, 0])
             step = np.clip(step, -.8, .8); step[drawn_on] = np.clip(raw[drawn_on]-round_(raw, drawn_on, .6), -.8, .8)      # a shut lid ends in the tone of the skin round it
-            far_, i_ = cKDTree(p[skin[soft]]).query(p[skin[soft]], 80, workers=-1) if soft.any() else (None, None)
+            far_, i_ = cKDTree(p[skin[soft]]).query(p[skin[soft]], 80, workers=hands()) if soft.any() else (None, None)
             if soft.any(): g_ = np.exp(-(far_/.18)**2); step[soft] = (step[soft][i_]*g_).sum(1)/g_.sum(1)
             hid = (open_ < .9) & ~m & (live > .05); step[hid] = open_[hid]*step[hid]+(1-open_[hid])*round_(step, hid, .8); open_ = np.where(m, open_, 1.); return w, step*live, open_, shut_
         for w, step, open_, shut_ in together(one, words):

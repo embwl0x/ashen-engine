@@ -5,6 +5,9 @@ An independent adaptation of Ashen Engine, copyright 2026 Nick. Ashen Engine was
 
 The work of nirzaf (https://github.com/nirzaf), qxp1X (https://github.com/qxp1X) and ptyll (https://github.com/ptyll) on the Linux version is copyright of its authors.
 
+How people walk and run was measured on 100STYLE by Ian Mason, Sebastian Starke and Taku Komura (CC BY 4.0), https://zenodo.org/records/8127870
+Dances and everyday movements were measured on data obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217. No recording is part of Ashen.
+
 Surface measurements from ambientCG (CC0 1.0), https://ambientcg.com/
 
 The age, sex and weight shapes for the head come from MakeHuman (CC0 1.0).
