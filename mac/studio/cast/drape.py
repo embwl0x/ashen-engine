@@ -19,7 +19,7 @@ from ..cloth import library
 from ..crew import hands
 from ..schema import FRICTION
 from ..sculpt import norm
-from .cut import cloth, rolled, LEFT, RIGHT, DOWN, UP, LOOSE
+from .cut import cloth, rolled, at_neck, neckband, LEFT, RIGHT, DOWN, UP, LOOSE
 
 METAL = Path(__file__).parents[2]/"metal"
 SOURCE = (METAL/"Fall.h").read_bytes()
@@ -501,10 +501,32 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
             film,state = hang(loose(parts),loose(grids),home[:,take],[np.r_[r[:a],r[z:]] for r in near],met[take]-(met[take]>=z)*(z-a),follow)
             sizes = [part[3].shape if weave==1 else tuple(map(len,part[2]["_threads"][weave])) for part in parts]
             starts = np.r_[0,np.cumsum([h*w for h,w in sizes])]
-            across,high,scale = parts[roll][2]["_roll"]
+            across,high,scale,angles = parts[roll][2]["_roll"]
             if weave>1: across = (parts[1][2]["_threads"][weave][1]>=parts[1][3].shape[1]-across).sum()
             yoke = [film[:,starts[i]:starts[i+1]].reshape(len(film),*sizes[i],3) for i in (1,2,3)]
-            collar = rolled(*yoke,across,high*.01,scale*.01,sizes[roll-1][0],sizes[roll][0])
+            fit = None
+            if angles is not None:
+                if weave>1: angles = angles[parts[roll][2]["_threads"][weave][1]]
+                fit = neckband(b,bodies[lead:],angles,parts[roll][2]["_jaw"])-going[lead:,None]
+            # Carry the pressed part of the yoke with the chest. Ease into the loose cloth below it.
+            chest = list(b.joints).index("spine_03")
+            spin = np.stack([f.frames[chest].T for f in bodies[lead:]])
+            center = np.stack([f.joints["neck_01"] for f in bodies[lead:]])-going[lead:,0]
+            front = sizes[1][1]-across-1
+            lines = (None,)*3 if fit is None else (fit[:,0,:front+1],fit[:,0,-front-1:],fit[:,0,front:-front])
+            for i,(g,line) in enumerate(zip(yoke,lines),1):
+                lo,hi = (0 if i==1 else across),g.shape[2]-(0 if i==2 else across)
+                cut = v[ids[drawn[starts[i]:starts[i+1]]],:3].reshape(g.shape[1:])
+                pressed = (cut-b.joints["neck_01"])@spin[:,None]+center[:,None,None]
+                x = np.arange(g.shape[2])
+                column = x.clip(lo,hi-1)
+                if line is not None: pressed += (line-pressed[:,-1,lo:hi])[:,None,column-lo]
+                # Leave the seams into the sleeves and the chest where they settled.
+                down = np.arange(g.shape[1])[::-1,None]/min(g.shape[1]-1,18/weave)
+                weight = np.maximum(0,1-down**2-((x-column)/across)**2)**2
+                g += (pressed-g)*weight[...,None]*(.9 if fit is None else 1)
+            rows = None if weave==1 else parts[roll][2]["_threads"][weave][0]/(parts[roll][3].shape[0]-1)
+            collar = rolled(*yoke,across,high*.01,scale*.01,sizes[roll-1][0],sizes[roll][0],fit,rows)
             at = starts[roll-1]
             film = np.concatenate((film[:,:at],*(x.reshape(len(film),-1,3) for x in collar),film[:,at:]),1,dtype="f4")
         done.append([parts,np.zeros(len(drawn),bool),film,state])
@@ -596,6 +618,7 @@ def lining(p,n,t,panels,body,ids,height):
     hidden = np.zeros(len(cloth),bool)
     hidden[skin] = deep
     hidden[np.searchsorted(ids,body.ring)] = False
+    if any("_roll" in q for _,_,q,*_ in panels): hidden[:len(ids)] &= ~at_neck(body)[ids]
     flesh = tri[(tri<len(ids)).all(1)]
     hidden[flesh[~hidden[flesh].all(1)]] = False
     return tri[~hidden[tri].all(1)].ravel()

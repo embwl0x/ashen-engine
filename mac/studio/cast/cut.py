@@ -93,11 +93,89 @@ def ground_of(points,sharp,cell=.4,far=24):
     return lambda q:map_coordinates(field,((q-low)/cell).T,order=1,mode="nearest")
 
 
-def rolled(left,right,back,across,high,scale,m,h):
+def at_neck(b):
+    # Keep the whole bend, including the hollow above each collarbone.
+    scale = b.who["height"]/169
+    x,y,z = (b.points-b.joints["neck_01"]).T
+    keep = (z>-.10*scale)&(np.hypot(x,y)<np.ptp(b.points[b.ring,0])*.5+.073*scale)
+    keep[b.ring] = True
+    return keep
+
+
+def neckband(b,bodies,angles,jaw=None):
+    """Take a sloping section across the neck in the chest frame, below the jaw."""
+    ids = np.flatnonzero(at_neck(b))
+    t = b.triangles[np.isin(b.triangles,ids).all(1)]
+    t = np.searchsorted(ids,t)
+    ring = np.searchsorted(ids,b.ring)
+    throat = []
+    origin = np.stack([f.joints["neck_01"] for f in bodies])
+    p = np.stack([f.points[ids] for f in bodies])-origin[:,None]
+    n = np.stack([f.normals[ids] for f in bodies])
+    if jaw is not None:
+        head,tri,throat = jaw
+        spin = np.stack([f.frames[list(b.joints).index("head")].T for f in bodies])
+        at = np.stack([f.joints["head"] for f in bodies])-origin
+        p = np.concatenate((p,head@spin+at[:,None]),1)
+        n = np.concatenate((n,np.zeros_like(p[:,len(ids):])),1)
+        t = np.vstack((t,tri))
+    close = neckline(b,ids,t,(throat,np.zeros(len(ids))),b.who["height"]*.01)
+    close(p,n)
+    chest = list(b.joints).index("spine_03")
+    turn = np.stack([f.frames[chest] if f is not b else np.eye(3) for f in bodies])
+    p = p@turn
+    center = p[:,ring].mean(1)*[0,.72,0]
+    p -= center[:,None]
+    a = np.arctan2(p[:,:,0],-p[:,:,1])
+    r = np.linalg.norm(p[:,:,:2],axis=2)
+    # The fold rises from the throat to the nape.
+    front = min(-.004,b.points[b.ring,2].min()-b.joints["neck_01"][2]-.013)
+    def height(a): return .031+(front-.031)*(.5+.5*np.cos(a))
+    d = p[:,:,2]-height(a)
+    i,j = t.ravel(),np.roll(t,1,1).ravel()
+    radius = []
+    for side,far,angle in zip(d,r,a):
+        crosses = (side[i]<0)&(side[j]>=0)
+        u,v = i[crosses],j[crosses]
+        f = side[u]/(side[u]-side[v])
+        along = angle[u]+f*((angle[v]-angle[u]+np.pi)%(2*np.pi)-np.pi)
+        width = far[u]+f*(far[v]-far[u])
+        # Before the head is sewn on, the skin stops at the ring.
+        if jaw is None:
+            rim = ring[side[ring]<0]
+            along,width = np.r_[along,angle[rim]],np.r_[width,far[rim]]
+        radius.append(np.interp(angles,along,width,period=2*np.pi))
+    r = gaussian_filter1d(np.array(radius)[:,:-1],max(.8,len(angles)/36),axis=1,mode="wrap")
+    r = np.c_[r,r[:,0]]+.0128
+    way = xyz(np.sin(angles),-np.cos(angles),0)
+    fold = center[:,None]+r[:,:,None]*way+height(angles)[:,None]*[0,0,1]
+    foot = fold+(.0085+.003*np.sin(angles)**2)[:,None]*way-(.0275-.0025*np.cos(angles))[:,None]*[0,0,1]
+    return np.stack((foot,fold),1)@turn.transpose(0,2,1)[:,None]+origin[:,None,None]
+
+
+def unrolled(p):
+    """Develop the middle thread on the table, then walk across it to both edges."""
+    mid = len(p)//2
+    along = norm(np.gradient(p,axis=1))
+    cross = norm(np.cross(np.cross(along,np.gradient(p,axis=0)),along))
+    bend = (np.gradient(along,axis=1)*cross).sum(2).mean(0)
+    angle = np.cumsum(bend)-.5*bend
+    angle -= angle[len(angle)//2]
+    x = np.stack((np.cos(angle),np.sin(angle)),1)
+    y = x[:,::-1]*[-1,1]
+    step = norm(x[:-1]+x[1:])*np.linalg.norm(np.diff(p[mid],axis=0),axis=1)[:,None]
+    line = np.pad(step.cumsum(0),((1,0),(0,0)))
+    delta = np.diff(p,axis=0)
+    def project(axis): return (delta*norm(axis[1:]+axis[:-1])).sum(2,keepdims=True)
+    off = np.pad((project(along)*x+project(cross)*y).cumsum(0),((1,0),(0,0),(0,0)))
+    return line+off-off[mid]
+
+
+def rolled(left,right,back,across,high,scale,m,h,fit=None,rows=None):
     """A pressed collar on the three yoke pieces, at rest or after they settle."""
     # From each stitch of the neckline follow the cloth, down the chest at
     # the points, along the shoulder seam at the sides and down the back.
-    u = np.linspace(0,1,h)[:,None]
+    u = (np.linspace(0,1,h) if rows is None else rows)[:,None]
     def quarter(g,end,front):
         x = np.arange(end+1)
         angle = np.linspace(0,np.pi/2,end+1)
@@ -132,10 +210,28 @@ def rolled(left,right,back,across,high,scale,m,h):
     def smooth(p): return gaussian_filter1d(p,max(1.55,n/23),axis=2,mode="nearest")
     along = smooth(base)
     up = norm(sum((g[:,-1]-g[:,0]).mean(1) for g in (left,right,back)))[:,None,None]
-    out = norm(np.cross(np.gradient(along,axis=1),np.gradient(along,axis=2)))
+    out = norm(smooth(norm(np.cross(np.gradient(along,axis=1),np.gradient(along,axis=2)))))
+    if fit is not None:
+        foot,fold = fit[:,0],fit[:,1]
+        v = np.linspace(0,1,m)[:,None,None]
+        stand = foot[:,None]+v*(fold-foot)[:,None]
+        # Turn the pressed edge over the band, then follow the yoke to the points.
+        tangent = norm(np.gradient(fold,axis=1))
+        reach = norm(np.cross(tangent,up[:,0]))
+        # The hem must clear the unsmoothed shoulder, including its turn-under.
+        clearance = ((base[:,-1:]-along[:,-1:])*out[:,-1:]).sum(3,keepdims=True)
+        lift = scale+smooth(maximum_filter1d(clearance,3,axis=2))[:,0].clip(0)
+        edge = along[:,-1]+lift*out[:,-1]
+        side = np.linspace(1,-1,n)[:,None]**5
+        edge += scale*side*1.1*tangent
+        # Leave the throat button between the ends. Slide the fold along the band.
+        toward = np.where(side>0,np.roll(fold,-1,1),np.roll(fold,1,1))-fold
+        fold = fold+abs(side)*np.minimum(1,.78*scale/np.linalg.norm(toward,axis=2,keepdims=True).clip(1e-8))*toward
+        u = u[...,None]
+        fall = fold[:,None]+u*(edge-fold)[:,None]+scale*1.6*u*(1-u)*reach[:,None]
+        return stand,fall
     front = abs(np.linspace(1,-1,n))[:,None]**4
     rise = min(.55*high,2*scale)*(1-.55*front)
-    out = norm(smooth(out))
     # The stand leans into the neck. Round the turn before it lies flat.
     inward = norm(np.cross(up,np.gradient(along[:,:1],axis=2)))
     inward *= (out[:,:1]*up).sum(-1,keepdims=True).clip(0,1)**2
@@ -389,6 +485,7 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
     covered = any(q.get("top",140)>=135 and q.get("opening",0)<2.5 for q in tops)
     belly = core&(z>waist-8*scale)&(z<(max(waist+16*scale,top+(8-min(q["length"] for q in tops))*scale) if covered else np.inf))
     show |= belly
+    if any(q.get("collar") and not q.get("hood") for q in tops): show |= at_neck(b)
     show[b.ring] = True
     under = belly*covered*.5*scale
     for d,suffix in sides:
@@ -446,7 +543,9 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
         """A piece of cloth where it is put on, with the length of its threads along the rows and between them. layers says
         how many times the cloth lies there, with what stiffens it. keep gives the rows and columns of a looser weave."""
         start = size
-        fabric(p,bone,q,a,xyz(*np.broadcast_arrays(np.pad(weft.cumsum(1),((0,0),(1,0))),np.pad(warp.mean(1).cumsum(),(1,0))[:,None]),0)[:,:,:2]+origin)
+        if q.get("_pressed"): flat = unrolled(p)
+        else: flat = xyz(*np.broadcast_arrays(np.pad(weft.cumsum(1),((0,0),(1,0))),np.pad(warp.mean(1).cumsum(),(1,0))[:,None]),0)[:,:,:2]+origin
+        fabric(p,bone,q,a,flat)
         end = size
         out = rows[-1][:,3:6]
         if ((p-q.get("_round",p.mean(1,keepdims=True))).reshape(-1,3)*out).sum()<0: out *= -1
@@ -475,6 +574,7 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
                 grids = [g.swapaxes(0,across) for g in (p,normal,layers)]
                 k = y if across else x
                 line,n,many = (g[edge][k] for g in grids)
+                if q.get("_pressed"): many = np.minimum(many,1.5)
                 lip = line-n*cloth(q).get("thickness",.16)*many[:,None]
                 hem = q.get("hem",1.3)
                 turn = hem*norm(grids[0][1 if edge==0 else -2][k]-line)
@@ -703,6 +803,11 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
         # The line of the neck and that of the shoulders.
         cloud = np.concatenate((points[core|arms],*[x for k,x in laid if k==0]))
         turned = q.get("collar") and not q.get("hood")
+        fit = angles = None
+        fitted = turned and buttoned
+        if fitted:
+            angles = np.linspace(0,2*np.pi,2*(f+half-k-2*across)+1)
+            fit = neckband(b,[b],angles)*100
         def ridge(x):
             high = cloud[:,2]-((abs(cloud[:,0])-x[:,None])**2)/(3*scale)
             # The neck rises above the shoulder and must not lift the shoulder seam with it.
@@ -734,13 +839,22 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
                 return np.interp(np.linspace(0,long[-1],count),long,line)
             line = np.linspace(-1 if both else 0 if buttoned else np.arcsin(min(.9,gap/2/nape))*2/np.pi,1,400)
             if name=="right": line = line[::-1]*-1
-            curve = round_(evenly(round_,line,inner))
+            if fitted:
+                m,foot = f-across,fit[0,0]
+                curve = foot[m:-m][::-1] if both else foot[:inner] if name=="left" else foot[-inner:]
+            else: curve = round_(evenly(round_,line,inner))
             def side_(line): return np.stack((sx:=nape+line*(tip-nape),*(np.polyval(x,sx) for x in over[::-1])),1)
             slope = evenly(side_,np.linspace(0,1,100),across+1)[1:]
-            slopes = side_(slope)
-            if name=="left": curve = np.concatenate((curve,slopes))
-            elif name=="right": curve = np.concatenate(((slopes*[-1,1,1])[::-1],curve))
-            else: curve = np.concatenate((slopes[::-1],curve[::-1],slopes*[-1,1,1]))
+            def seam(sign,point):
+                slopes = side_(slope)*[sign,1,1]
+                if fitted:
+                    # Ease the shoulder seam into the foot of the stand.
+                    before = side_(np.array([0]))[0]*[sign,1,1]
+                    slopes += (point-before)*np.linspace(1,0,across+1)[1:,None]**2
+                return slopes
+            if name=="left": curve = np.concatenate((curve,seam(1,curve[-1])))
+            elif name=="right": curve = np.concatenate((seam(-1,curve[0])[::-1],curve))
+            else: curve = np.concatenate((seam(1,curve[-1])[::-1],curve[::-1],seam(-1,curve[0])))
             g = base+(curve-base)*t[:,:,None]
             # Narrower between chest and shoulder, where the arm needs room, by as much all the way across.
             g[:,:,0] *= 1-(2.6 if bare else 1.7)*scale/wide*np.sin(np.pi*t)
@@ -767,8 +881,8 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
             if turned and buttoned and q.get("buttons") and not both:
                 # A placket is doubled and stitched to the chest.
                 layers = 1+(abs(g[:,:,0])<1.6*scale)
-                pin = np.maximum(pin,.005*(layers>1))
-            if turned: pin[-1,edge==0] = .005
+                pin = np.maximum(pin,.08*(layers>1))
+            if turned: pin[-1,edge==0] = .08 if fitted else .005
             # The edge of the armhole is folded in and stitched down. It shows where the shoulder ends.
             holes = [at for at,here in ((0,name!="left"),(n-1,name!="right")) if here]
             shade = np.ones(g.shape[:2])
@@ -809,7 +923,7 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
         if q.get("collar"):
             parts = [(pieces["left"],c[:f+1],slice(0,f-across+1)),(pieces["back"],c[k:columns-k],slice(across+1,-across-1)),(pieces["right"],c[-f-1:],slice(across,None))]
             line,cols,ids = (np.concatenate(x) for x in zip(*((g[-1,some_],at_[some_],grid[-1,some_]) for (grid,g),at_,some_ in parts)))
-            stand = collar_on(q,line,ids,buttoned,(lefthand,righthand,behind,across),lambda every:np.flatnonzero(np.isin(cols,some(every))))
+            stand = collar_on(q,line,ids,buttoned,(lefthand,righthand,behind,across,fit,angles),lambda every:np.flatnonzero(np.isin(cols,some(every))))
             if not turned: q["_front"] = [np.concatenate((x,stand[1:,c])) for x,c in zip(q["_front"],(-3,0,2))]
         return p
 
@@ -831,15 +945,24 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
             u = np.linspace(0,1,m)[:,None,None]
             stand = line*(1-u)+top_*u
         else:
-            left,right,back,across = yoke
-            m,h = 4,max(6,round(1.6*high/PITCH)+1)
-            stand,fall = (p[0] for p in rolled(left[None],right[None],back[None],across,high,scale,m,h))
+            left,right,back,across,fit,angles = yoke
+            m,h = 5,max(9,round(1.6*high/PITCH)+1)
+            stand,fall = (p[0] for p in rolled(left[None],right[None],back[None],across,high,scale,m,h,fit))
         grid = size+np.arange(m*n).reshape(m,n)
         a = np.zeros((m,n))
-        plain = dict(q,seams=0,opening=0,hem=.45)
+        plain = dict(q,seams=0,opening=0,hem=.45,_pressed=not q.get("hood"))
         seams = [(ids,UP,grid[0],DOWN)]
         if buttoned: seams.append((grid[:,0],LEFT,grid[:,-1],RIGHT))
         cut_panel(stand,*sewn(stand),None,dict(plain,_over=not q.get("hood"),_hems=(),_sides=() if buttoned else (0,-1)),a,a,False,seams,lambda every:(thin(every,0,m//2,m-1),cols(every)),layers=2)
+        if buttoned and not q.get("hood") and q.get("buttons") and j<3:
+            # The throat button rides on the stand, not on the chest below.
+            at_ = m//2
+            y = norm(stand[-1,0]-stand[0,0])
+            normal = norm(np.cross(stand[at_,1]-stand[at_,-2],y))
+            before = size
+            button(stand[at_,0],normal,y,q,.12)
+            panels[-1][2]["_edge"] = before,np.tile([at_,0],(size-before,1))
+            panels[-1] = (*panels[-1][:-1],size)
         if q.get("hood"):
             front = abs(np.linspace(1,-1,n))[:,None]**4
             side = np.where(np.arange(n)<n//2,1,-1)[:,None]
@@ -868,12 +991,13 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
             plain.update(_pile=1)
             weft,warp = sewn(fall)
         else:
-            plain.update(_roll=(across,high,scale))
+            plain.update(_roll=(across,high,scale,angles))
             weft,warp = sewn(fall,span=0)
             pin = 0
-            sewn_at = slice(None)
+            sewn_at = slice(None) if fit is None else None
         base = size+np.arange(n)
-        cut_panel(fall,weft,warp,None,dict(plain|q.get("_hood",{}),_over=True,_hems=(-1,),_sides=(0,-1)),np.zeros((h,n)),pin,False,[(grid[-1,sewn_at],UP,base[sewn_at],DOWN)],lambda every:(thin(every,0,h//2,h-1),cols(every)),layers=2)
+        seams = [] if sewn_at is None else [(grid[-1,sewn_at],UP,base[sewn_at],DOWN)]
+        cut_panel(fall,weft,warp,None,dict(plain|q.get("_hood",{}),_over=True,_hems=(-1,),_sides=(0,-1)),np.zeros((h,n)),pin,False,seams,lambda every:(thin(every,0,h//2,h-1),cols(every)),layers=2)
         laid.append((0,fall.reshape(-1,3)))
         return stand
 
@@ -975,15 +1099,16 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
         if q.get("buttons") and q.get("opening",0)<2.5:
             # The strip ends at the neckline.
             strip = np.stack(fronts,1)
-            if q.get("collar") and not q.get("hood"):
+            if q.get("collar") and not q.get("hood") and q.get("top",140)>=135:
                 n = norm(np.cross(strip[:,2]-strip[:,0],np.gradient(strip[:,1],axis=0)))
-                end = 1-3/(len(strip)-1)
+                lift = min(.34,lift)
+                buttons = np.linspace(.1,1,q["buttons"])[:-1]
             else:
                 n = out_of(p)[:,0]
                 n = np.concatenate((n,np.repeat(n[-1:],len(strip)-len(n),0)))
-                end = .985 if q.get("collar") else .9
+                buttons = np.linspace(.1,.985 if q.get("collar") else .9,q["buttons"])
             onto(strip,np.arange(len(strip)),np.arange(strip.shape[1]),lift,c,.045,np.repeat(n[:,None],strip.shape[1],1))
-            for i in np.linspace(.1,end,q["buttons"]):
+            for i in buttons:
                 i = min(round(i*(len(strip)-1)),len(strip)-2)
                 button(strip[i,strip.shape[1]//2],n[i],norm(strip[i+1,1]-strip[i,1]),q,lift)
         if belt:=q.get("belt"):
@@ -1295,6 +1420,7 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
     if fine is None:
         before = sum(map(len,tri))
         lower = throat.copy()
+    first = len(tri)
     portrait = features(add,tri,farther,pair,points[b.ring],throat,skin,skull,home,reach,start)
     play = face(w,m,head if shared else min(head,2),portrait,fine=fine)
     if fine is None:
@@ -1408,6 +1534,19 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
                 add(p,getattr(part,"corners",np.arange(len(p))),q.get("color","accent"),bone,-6,n=None if "grip" in q else norm(part.normals/factor)@R)
         if bone==skull: portrait_end = size
     v = np.vstack(rows).astype("f4")
+    # Keep the jaw patch that closes the measured ring for fitting a buttoned stand.
+    for _,_,q,*_ in panels:
+        if "_roll" not in q or q["_roll"][-1] is None: continue
+        near = np.flatnonzero(at_neck(b))
+        rim = np.array(throat)
+        face = rim[rim>=start]
+        jaw = tri[first].reshape(-1,3)
+        for _ in range(4):
+            patch_ = jaw[np.isin(jaw,face).any(1)]
+            face = np.unique(patch_)
+            face = face[face>=start]
+        local = np.r_[np.searchsorted(ids,near),face]
+        q["_jaw"] = v[face,:3]-b.joints["head"],np.searchsorted(local,patch_),np.searchsorted(local,rim).tolist()
     # Comb last, in the same centimetres as the vault. Include bare skin behind openings.
     comb = partial(combed_at,w,m,points,v,panels,skull,joints,home,reach)
     hair = comb(head) if combed else comb
