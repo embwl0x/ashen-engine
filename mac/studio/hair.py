@@ -494,27 +494,41 @@ def line(q,h):
     return above_line(q)-retreat(q,h.get("hairline",0),h.get("recession",0))+rough
 
 
+def cheek(q):
+    """How far in cm inside the edge of a beard places on the face are, in the head's own frame. Like a hairline it is never one clean curve."""
+    x,y,z = q.T
+    a = np.degrees(np.arctan2(np.abs(x),-y-.5))
+    rough = .25*np.sin(2.1*x+1.3*z)*np.sin(1.7*y-1.1*z)+.15*np.sin(4.3*z-3.1*y)*np.sin(3.7*x+y)
+    # Between nose and lip there is little room, so there it is thick sooner.
+    top = (np.interp(a,CHIN[:,0],CHIN[:,1])-z)*(1+2*smooth_(30,14,a))-.6
+    side = .13*np.where(z<-9.5,62-a,84-a)
+    lips = np.where(y<-6,12*(np.hypot(x/2.55,(z+6.7)/1.12)-1.08),9)       # right beside them it is thick
+    return np.minimum(np.minimum(top,z+12+.05*a)+rough,np.minimum(side,lips))
+
+
+def bends(length):
+    """How many points a hair of a beard is drawn with."""
+    return 6 if length<.6 else 8 if length<3 else 12
+
+
 def beard(clay,mesh,color,o=(0,0,EYES),*,length=.12,count=26000,seed=9,moustache=None,grey=0,width=.015,each=True):
     rng = np.random.default_rng(seed)
     own = 1 if each else .35                                               # how much of a mind of its own a hair has, where one is drawn for many together
-    r,n = scatter(mesh,count,rng,lambda p: np.any([shaved(p-o+d)>.01 for d in ([0,0,0],[0,0,-.7],[0,0,.7],[0,-.7,0])],0))
+    r,n = scatter(mesh,count,rng,lambda p: cheek(p-o)>-1.3)
     x,y,z = (r-o).T
     upper = smooth_(-6.8,-5.9,z)*smooth_(3,1.85,abs(x))
     size = length+upper*((min(length,2.3) if moustache is None else moustache)-length)
-    # Its edge is one like that of the scalp: hairs drawn singly, finer and shorter, where inside one line stands for a few.
-    in_ = shaved(r-o+rng.normal(0,.4,r.shape))*((x/2.55)**2+((z+6.7)/1.12)**2>1.1) if each else shaved(r-o)
-    split = 1+1.5*smooth_(.95,.2,in_) if each else np.ones(len(r))
-    keep = (rng.random(len(r))<in_*split/split.max())&(size>.005)
-    if each: size,split = size*(.3+.7*smooth_(0,.9,in_)),split/(.55+.45*smooth_(0,.8,in_))
-    r,n,size,split = r[keep],n[keep],size[keep,None,None],split[keep]
-    u = np.linspace(0,1,6 if max(length,moustache or 0)<.6 else 12)[None,:,None]
+    much,thick,long = edged(cheek(r-o))
+    keep = (rng.random(len(r))<much)&(size>.005)
+    r,n,thick,size = r[keep],n[keep],thick[keep],(size*(.25+.75*long))[keep,None,None]
+    u = np.linspace(0,1,bends(max(length,moustache or 0)))[None,:,None]
     way = xyz(upper*np.tanh(x*3)*1.45-.24*x*(1-upper),.1,-1)[keep]
     way = norm(way-.82*n*(n*way).sum(1,keepdims=True)+rng.normal(0,.19*own,r.shape))
     run = size*rng.uniform(.87-.3*own,.87+.3*own,size.shape)*u
     path = r[:,None]+way[:,None]*run+n[:,None]*(1-np.exp(-run))*(1.2-.56*u)
     path += np.cross(n,way)[:,None]*np.sin(run*3.7)*.11*u
     ink = color+(np.array([.38,.36,.33])-color)*(rng.random((len(r),1))<grey if each else grey)
-    return ribbons(path,width*rng.uniform(.8,1.25,len(r))/split,shades(ink,len(r),rng,.16*own)[:,None]*(.57+.57*u),finish=-11.4)
+    return ribbons(path,width*thick*rng.uniform(.8,1.25,len(r)),shades(ink,len(r),rng,.16*own)[:,None]*(.57+.57*u),finish=-11.4)
 
 
 def clearance(w):
@@ -668,11 +682,14 @@ def comb(w,m,j):
 def rooted(mesh,h,o,seed,count,stands=1.):
     """The first `count` roots of a head, the ways out there, how far inside the hairline each is, and into how many hairs what is
     drawn there is split. One line drawn may stand for `stands` hairs where hair is thick. At the edge every hair is seen by itself."""
-    rng = np.random.default_rng([seed,1])
-    r,n = scatter(mesh,ROOTS,rng,lambda v: (line(v-o,h)>-1)&(v[:,2]>o[2]-9))
-    e = line(r-o,h)
-    split = 1+(stands-1)*smooth_(4.5,1,e)
-    keep = np.flatnonzero(rng.random(len(r))<edged(e)[0]*split/stands)[:count]
+    def some(many):
+        r,n = scatter(mesh,many,np.random.default_rng([seed,1]),lambda v: (line(v-o,h)>-1)&(v[:,2]>o[2]-9))
+        e = line(r-o,h)
+        split = 1+(stands-1)*smooth_(4.5,1,e)
+        return r,n,e,split,edged(e)[0]*split/stands
+    # A few tell how many it takes. The first are the same however many there are.
+    r,n,e,split,share = some(min(ROOTS,int(1.05*count/some(2000)[-1].mean())+500))
+    keep = np.flatnonzero(np.random.default_rng([seed,2]).random(len(r))<share)[:count]
     return r[keep],n[keep],e[keep],split[keep]
 
 
@@ -724,9 +741,10 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
         p,w,dye = sheet(q,drawn,points=K)
         rows.append((p,w,np.zeros(len(p),int),dye*q.get("tone",1)))
     if grown:                                                              # which gets the rest
-        room = int(max(POINTS/K-sum(len(p) for p,*_ in rows),.5*POINTS/K))
+        bearded = 10000*bool(h.get("beard") and not j)
+        room = int(max((POINTS-8*bearded)/K-sum(len(p) for p,*_ in rows),.5*POINTS/K))
         fuzz = min(5000,room//4) if not j else 0                                # short ones at the edge, of 7 points each
-        many = int(min(count or 90000-fuzz-4000*bool(h.get("beard")),room-fuzz*7/K if not j else 3600 if j<2 else 2600))
+        many = int(min(count or 90000-fuzz-bearded,.92*room-fuzz*7/K if not j else 3600 if j<2 else 2600))
         heavy = h.get("thickness",1)*h.get("density",1)
         r,n,edge,split = rooted(mesh,h,o,seed,many,1 if j else np.clip(breadth(many)*heavy/.0085,1,5))
         cut,ropes,fringe,bare = plan(h,head,r,edge,inner,seed)

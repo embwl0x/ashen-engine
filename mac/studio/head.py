@@ -504,7 +504,7 @@ def face(w,m,j,add,portrait=False,fine=True):
     length,moustache = hair.get("beard",0),hair.get("moustache")
     beard = max(hair["stubble"],.8 if length else 0)
     color = pigment(hair["beardColor"]) if "beardColor" in hair else np.array(ink)
-    shadow = np.maximum(beard,(.95 if moustache else 0)*(z>-6.6)*(a<2.7))*growth.shaved(home)
+    shadow = np.maximum(beard,(.95 if moustache else 0)*(z>-6.6)*(a<2.7))*growth.edged(growth.cheek(home))[0]
     rgb += (np.minimum(color,rgb)*.42-rgb*[.59,.48,.38])*shadow[:,None]*(1-.42*hair["grey"])
     kind -= .108*shadow
     old,blood = m["age"],skin["blood"]*(1 if portrait else .6)
@@ -535,11 +535,11 @@ def face(w,m,j,add,portrait=False,fine=True):
         if not (length or moustache): return []
         from scipy.spatial import cKDTree
         f = growth.beard(None,(p[:11248],n,None,tris[:22288]),color,length=length,moustache=moustache,grey=hair["grey"],each=not j,
-                         count=max(1,int((14000,3000,280)[j]*max(.48,beard))),seed=w["seed"],
-                         width=.015*(2.1,5,24)[j])
+                         count=max(1,int((16000,3000,280)[j]*max(.48,beard))),seed=w["seed"],
+                         width=.015*(.75,5,24)[j])
         if not len(f.positions): return []
         add(f.positions*100,f.corners,f.surface[:,:3],2,-11.4,f.surface[:,3:5],f.normals)
-        step = 12 if max(length,moustache or 0)<.6 else 24
+        step = 2*growth.bends(max(length,moustache or 0))
         return np.repeat(cKDTree(p[:11248]).query(f.positions[::step]*100)[1],step)
     if spots:=skin.get("spots",old*.28): rgb *= 1-spots*human.smooth_(.76,.96,human.grain(home/.27,w["seed"]))[:,None]
     if scar:=skin.get("scar"):
