@@ -175,6 +175,8 @@ def opened(data, path, light=WATT):
     for i in order:
         if "skin" in nodes[i] and stage.nodes[spot[i]].mesh is not None:
             s = one("skins", nodes[i]["skin"]); joints = [gltf.whole(j) for j in s["joints"]]
+            if not joints or any(p.bones is not None and p.bones.max() >= len(joints) for p in stage.meshes[stage.nodes[spot[i]].mesh][1]):
+                raise Broken("The file is damaged: a point hangs from a bone that is not there")
             if any(j not in spot for j in joints): notes.append("A skin hangs on bones outside the scene and keeps still"); continue
             binds = file.rows(s["inverseBindMatrices"], 16)[:len(joints)].reshape(-1, 4, 4).transpose(0, 2, 1).astype(float) if "inverseBindMatrices" in s else np.tile(np.eye(4), (len(joints), 1, 1))
             stage.nodes[spot[i]].skin = len(stage.skins); stage.skins.append(([spot[j] for j in joints], binds))
@@ -201,10 +203,10 @@ def opened(data, path, light=WATT):
             wide = 3 if what == "glow" else wide
             if what == "turn": v = v/np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-12)
             clip.tracks.append((node, what, t.astype("f4"), (v[:, 0] if wide == 1 and what != "shapes" else v).astype("f4"))); clip.seconds = max(clip.seconds, float(t[-1]))
-    told = (scenes[gltf.whole(file.root.get("scene"), 0)].get("extras") or {}) if scenes else {}; named = {q.name: k for k, q in enumerate(stage.nodes)}
+    told = (scenes[gltf.whole(file.root.get("scene"), 0)].get("extras") or {}) if scenes else {}; named = {q.name: k for k, q in enumerate(stage.nodes) if q.eye}
     if isinstance(told, dict) and isinstance(told.get("cuts"), (list, tuple)):
-        stage.cuts = [(float(c["at"]), named[c["camera"]]) for c in told["cuts"] if isinstance(c, dict) and c.get("camera") in named]
-        stage.cuts_given = len(stage.cuts) == len(told["cuts"])
+        cuts = [(float(c["at"]), named[c["camera"]]) for c in told["cuts"] if isinstance(c, dict) and c.get("camera") in named]
+        if len(cuts) == len(told["cuts"]): stage.cuts, stage.cuts_given = cuts, True
     if isinstance(told, dict) and isinstance(told.get("sky"), (list, tuple)) and len(told["sky"]) == 3 and all(isinstance(v, (int, float)) and 0 <= v < 1e4 for v in told["sky"]): stage.sky = np.tile(np.float32(told["sky"]), (2, 4, 1))
     if isinstance(told, dict) and isinstance(told.get("exposure"), (int, float)): stage.exposure = float(told["exposure"])
     return stage
