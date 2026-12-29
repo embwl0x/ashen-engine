@@ -101,7 +101,7 @@ def plan(h, head, r, edge, inner, seed):
     pitch = h.get("pitch", np.interp(curl, [0, .25, .6, 1, 1.3, 2], [12, 10, 5.8, 2.4, 1.05, .7]))
     coil = float(ramp(.7, 1.2, curl))
     cut = Cut(length=length, level=12.-length, blunt=h.get("blunt", 0), wave=float(wave), pitch=max(float(pitch), .2), coil=coil, round=coil, volume=h.get("volume", 1),
-              clump=min(h.get("clump", .55), .9), loose=h.get("loose", 1), wet=wet, part=h.get("part", 0), sweep=h.get("sweep", .45),
+              clump=min(h.get("clump", .55), .9), loose=h.get("loose", 1), wet=wet, part=h.get("part", h.get("loose_part", 0)), sweep=h.get("sweep", .45),
               face=float(h.get("sweep", .45) >= 0), fade=h.get("fade", 1), strip=h.get("strip", 0), layers=h.get("layers", 0), lift=h.get("lift", 0),
               one=dict(left=1, right=-1).get(h.get("shavedOn"), 0),
               shaved=(1-coil)*float(ramp(16, 6, length)*ramp(0, 3, length))*.7 if h.get("shaved") is None else h["shaved"])
@@ -139,7 +139,7 @@ def plan(h, head, r, edge, inner, seed):
             own = own(r)
             if len(lines) > 1: bare |= some & ~parted(r, lines, own)
             ropes += [Rope(take=some & (own == k), over=line, **keep) for k, line in enumerate(lines)]
-        else: ropes.append(Rope(take=some, at=where.get(i), **keep))
+        else: ropes.append(Rope(take=some, at=where.get(i), parted="part" in h and cut.sweep < 1, fan=2*h.get("wave", 0), **keep))
     if fringe: cut.face = min(cut.face, .4*(cut.sweep > 0))
     if held and not any("patches" in one for one in held): cut.face = min(cut.face, .35) if loose > 1.25 else cut.face
     return cut, ropes, fringe, bare

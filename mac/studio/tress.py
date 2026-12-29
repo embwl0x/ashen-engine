@@ -310,12 +310,15 @@ def shoulders(o, wide=19., deep=9.5):
     return push
 
 
-def led(head, r, to, K, volume=1.):
+def led(head, r, to, K, volume=1., side=None):
     """Hairs led over the head to where they are held."""
     p, s, out = r.copy(), np.zeros(len(r)), [r.copy()]
     for k in range(1, K):
         go = to-p
         left = np.linalg.norm(go, axis=1, keepdims=True)
+        if side is not None:
+            # Leave the part on either side before turning towards the tie.
+            go[:, 0] += side*left[:, 0]*ramp(7, 0, s)
         d, m = head.feel(p)
         way = norm(go-m*(go*m).sum(1, keepdims=True)*ramp(1.5, 4, left))
         step = left/(K-k)*(1.12 if k < K-1 else 1)
@@ -529,6 +532,8 @@ class Rope:
     wide: float = 0.                             # of the rope, if not as thick as its hair
     raised: float = .35                          # how far a line over the head stands on it, in widths
     patches: int = 0                             # or every one of so many small places grows a rope of its own
+    parted: bool = False                         # comb aside before gathering
+    fan: float = 0.                              # room for a wave beyond the tie
 
 
 def beside(q, cut):
@@ -743,9 +748,13 @@ def held(head, r, n, cut, one, young, seed, u, share, body):
     K1 = int(np.clip(K*(.18+.5*np.median(far)/(np.median(far)+s[-1]*.6)), min(8, K//2), max(K-10, K//2)))
     v, to = np.linspace(0, 1, K1), np.stack([np.interp(join, s, c) for c in line.T], 1)
     G, none = min(N, 900), np.zeros(N)
-    guide = led(head, r[:G], to[:G], K1, cut.volume*(1-.5*cut.wet))
-    A = blend(guide, r[:G], none[:G], r, none, np.broadcast_to(v, (N, K1)))[2]
-    A, own = locks(A, r, none, [(1500, .4, 0, 0), (120, .35, .16*cut.loose, 0)], seed, v)
+    side = none
+    if one.parted:
+        q = r-head.o
+        side = np.tanh(2.2*beside(q, cut))*ramp(6, -2, q[:, 1])*ramp(1, 6, q[:, 2])
+    guide = led(head, r[:G], to[:G], K1, cut.volume*(1-.5*cut.wet), side[:G] if one.parted else None)
+    A = blend(guide, r[:G], side[:G], r, side, np.broadcast_to(v, (N, K1)))[2]
+    A, own = locks(A, r, side, [(1500, .4, 0, 0), (120, .35, .16*cut.loose, 0)], seed, v)
     # In the rope: where in it depends on where it came from.
     across = frames(line, None if one.over is None else out)
     a, b = (np.stack([np.interp(join, s, c) for c in f.T], 1) for f in across)
@@ -760,7 +769,11 @@ def held(head, r, n, cut, one, young, seed, u, share, body):
     past = np.clip((s-lain)/max(s[-1]-lain, 1e-6), 0, 1)
     wide = ring*np.sqrt(np.maximum(inn, .16))
     if one.end == "wind": wide = np.interp(past, [0, .08, .15, .85, 1], [ring, ring, .43*size, .40*size, .2*size])
-    elif one.end == "fall" and one.lay == "loose": wide = wide*np.interp(past, [0, .05, .3, .75, 1], [.85, 1.05, 1.9, 1.5, .5])
+    elif one.end == "fall" and one.lay == "loose":
+        wide = wide*np.interp(past, [0, .05, .3, .75, 1], [.85, 1.05, 1.9, 1.5, .5])
+        # A loose tail opens over the first turn of a wave, even from too far to draw the turn.
+        fan = min(one.fan*(1-.5*cut.wet), .25*one.length)
+        if fan > ring: wide *= 1+(fan/ring-1)*ramp(0, cut.pitch, s-lain)
     elif one.end == "fall": wide = ring*np.sqrt(np.maximum(np.maximum.accumulate(inn), .16))*np.interp(past, [0, .06, .9, .93, 1], [1, 1.1, .8, .5, .9])
     pitch = (6.4*np.sqrt(one.many/3) if one.lay == "braid" else 5.5)*np.median(wide)
     if lain and one.lay != "loose":                              # a new hair goes to the strand that is outermost on its side
