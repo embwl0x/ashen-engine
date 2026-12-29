@@ -6,7 +6,6 @@ does has the names and the measures it has for a person in `person`."""
 import numpy as np
 
 from . import human
-from .clay import LOOKS
 from .portrait import mouth_at
 from .sculpt import indices, rotate
 
@@ -66,10 +65,18 @@ class Mouth:
         for sign, mid, high, count, bone in ((1, .13, .19, 5, 0), (-1, -.27, .13, 6, 1)) if much > 0 else ():
             a = np.abs(u); tooth = np.abs(np.sin(np.pi*a*count*(1-.1*a))); between = 1-tooth**.35; c, w = np.cos(v), np.sin(v); c, w = (np.sign(k)*np.abs(k)**.55 for k in (c, w)); end = ease(1, .93, a)
             x = .80*u; y = (.36 if self.own else .27)+(0 if sign > 0 else .15)+self.arc*u*u-c*(.065-.03*between)*end; z_ = mid+w*high*end*np.where(w*sign < 0, 1-.10*between-.08*(a > .33)*(a < .55), 1.); gum = ease(.45, .75, w*sign+.25*between)[..., None]
-            look = np.zeros((*np.broadcast(x, z_).shape, 6), "f4"); ivory = np.array([.80, .72, .58]); look[..., :3] = (ivory*(1-.45*between[..., None])*(1-.5*a[..., None]**2))*(1-gum)+np.array([.34, .07, .07])*gum; look[..., 3] = .22; add(x, y, z_, look, bone)
-        t = np.linspace(0, 1, 40)[:, None]; wide = .46*np.minimum(1, (1.0001-t)/.45)**.5*np.minimum(1, t/.05+.02)**.5; look = np.zeros((40, 25, 6), "f4"); look[..., :3] = [.42, .10, .10]; look[..., 5] = LOOKS["lip"]
+            look = np.zeros((*np.broadcast(x, z_).shape, 6), "f4"); ivory = np.array([.80, .72, .58]); look[..., :3] = (ivory*(1-.45*between[..., None])*(1-.5*a[..., None]**2))*(1-gum)+np.array([.34, .07, .07])*gum; look[..., 5] = (-9.41-.035*(1+w*sign))*(1-gum[..., 0])-9.38*gum[..., 0]; add(x, y, z_, look, bone)
+        t = np.linspace(0, 1, 40)[:, None]; wide = .46*np.minimum(1, (1.0001-t)/.45)**.5*np.minimum(1, t/.05+.02)**.5; look = np.zeros((40, 25, 6), "f4"); look[..., :3] = [.42, .10, .10]; look[..., 5] = -9.38
         add(wide*np.cos(v), 1.35-.88*t, -.42+.12*np.sin(np.pi*t*.9)+.11*np.minimum(1, wide/.3)*np.sin(v)-.05*np.exp(-(np.cos(v)/.2)**2)*(np.sin(v) > 0), look, 2)
-        step = np.cumsum([0]+[len(q[0]) for q in made]); return (*(np.concatenate([q[k] for q in made]).astype("f4") for k in range(3)), np.concatenate([q[3]+i for q, i in zip(made, step)]).astype("u4")), np.concatenate([q[4] for q in made])
+        # This part and its lips are separate meshes. Two points follow the lip bones.
+        step = np.cumsum([0]+[len(q[0]) for q in made])
+        p, n, look = (np.concatenate([q[k] for q in made]) for k in range(3))
+        p = np.vstack((p, self.out([[0, 0, SLIT], [0, 0, -SLIT]])))
+        n = np.vstack((n, n[:2]))
+        look = np.vstack((look, look[:2]))
+        look[:, 3:5] = -1-step[-1], -2-step[-1]
+        t = np.concatenate([q[3]+i for q, i in zip(made, step)]).astype("u4")
+        return (*(q.astype("f4") for q in (p, n, look)), t), np.r_[np.concatenate([q[4] for q in made]), 0, 1]
 
     @staticmethod
     def moves(name, opening, rounding, teeth, tongue, smile=0., smirk=0.):

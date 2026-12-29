@@ -943,9 +943,11 @@ def stage_water(self, kind=None, z=None, size=None, color=None, *, like=None, wa
                   (self.climate is not None or self.sky.get("time") is not None or self.sky.get("sun") is not None or bool(self.covers))))
     if not wants_gpu:
         self.scene.reflection_z = float(z)
-        return self.add("box", _color(color if color is not None else "#072439"), (0, 0, float(z) - .05), (size, size, .05),
+        inst = self.add("box", _color(color if color is not None else "#072439"), (0, 0, float(z) - .05), (size, size, .05),
                         reflection=1, shadow=False, roughness=roughness if roughness is not None else .55,
                         metallic=metallic or 0, tag=tag, name=name, **kwargs)
+        inst._nature_tag = "water"
+        return inst
     mesh, surf = add_water(self.scene, self.t, kind, z, like=like, waves=waves, chop=chop, gravity=gravity,
                            shore=shore, slope=slope, width=width, flow=flow, wakes=wakes, ripples=ripples,
                            color=color, roughness=roughness, metallic=metallic, foam=foam, clarity=clarity)

@@ -197,7 +197,7 @@ WHOLE inline Stop stopAt(const device CoreObject &o, CoreMet met, float3 dir, fl
     at.mirror = max(.04f,.2f*o.turn[0].w); at.thin = 0.f;
     at.flesh = false;
     if (o.finish.z==-20.f) at.rough = .8f;
-    if (o.turn[0].w>0.f && coreWater(at.rough)) at.rough = 0.f;
+    if (o.finish.w>2.5f && o.turn[1].w<=0.f) at.rough = 0.f, at.metal = 0.f, at.mirror = waterF0;
     if (plain && finish.z>0.f && finish.z<1.f)
         at.base *= 1.f+finish.z*(.55f*(coreGrain(p*2.5f)-.5f)*(1.f-smoothstep(.4f,1.4f,cone*2.5f))+.38f*(coreGrain(p*18.f)-.5f)*(1.f-smoothstep(.4f,1.4f,cone*18.f)));
     float3 glow = 0.f;
