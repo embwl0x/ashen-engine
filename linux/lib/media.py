@@ -221,9 +221,9 @@ def _audio(path, rate, start, seconds):
             "-ac", "2", "-f", "f32le", "-"]
 
 
-def sound_blocks(path):
+def sound_blocks(path, *, start=0, seconds=np.inf):
     """One second of 48 kHz stereo at a time. Only the last block may be short."""
-    args = [*START, "-v", "error", *_audio(path, 48000, 0, np.inf)]
+    args = [*START, "-v", "error", *_audio(path, 48000, start, seconds)]
     with tempfile.TemporaryFile() as errors:
         with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=errors) as process:
             while raw := process.stdout.read(48000*8):

@@ -281,12 +281,14 @@ class Back:
 
     def cut(self, whose):
         """Which camera is on when. The first one is Ashen's own camera."""
-        views = {**{i: p.partition(".")[2] or "camera" for p, i in whose.items() if p == "camera" or p.startswith("views.")}, **self.eyes_of}; rows = [(round(t, 4), views[k]) for t, k in sorted(self.stage.cuts) if k in views]
+        views = {**{i: p.partition(".")[2] or "camera" for p, i in whose.items() if p == "camera" or p.startswith("views.")}, **self.eyes_of}
+        if any(k not in views for _, k in self.stage.cuts): return
+        rows = [(round(t, 4), views[k]) for t, k in sorted(self.stage.cuts)]
         while rows and rows[0][1] == "camera" and rows[0][0] <= .001: rows.pop(0)
         new = [{"at": t, "view": v} for t, v in rows if t < self.data["duration"]]; old = [{"at": round(float(c["at"]), 4), "view": c["view"]} for c in self.data.get("cuts", ())]
         if len(new) == len(old) and all(a["view"] == b["view"] and abs(a["at"]-b["at"]) < .03 for a, b in zip(new, old)): return
         if new: self.data["cuts"] = new
-        elif (self.stage.cuts_given or self.stage.cuts) and not rows and all(k in views for _, k in self.stage.cuts): self.data.pop("cuts", None)
+        elif (self.stage.cuts_given or self.stage.cuts) and not rows: self.data.pop("cuts", None)
         else: return
         self.foreign or self.changed.append("the cuts are others")
 
@@ -319,16 +321,19 @@ class Back:
             if f"objects.{key}.position" not in tracks: at = np.array([p["objects"][key]["position"] for p in now], float); self.put("objects."+key, "position", times, at, at+1e3, 1e-3)
 
     # one thing after the other
-    def placed(self, path, i, times, was, up=None):
+    def placed(self, path, i, times, was, up=None, new=False):
         R, T = self.frames(i, times, up); there = [np.asarray(q.get("position", (0, 0, 0)), float) for q in was]; grow = [np.broadcast_to(np.asarray(q.get("scale", 1), float), 3)*(float(q.get("size", 1)) if q.get("shape") == "text" else 1) for q in was]; size = np.linalg.norm(R, axis=1); turn = R/np.maximum(size[:, None], 1e-12)
-        flip = np.linalg.det(turn) < 0; size[flip, 0] *= -1; turn[flip, :, 0] *= -1; fine = .05 if self.quick else 1; ask = np.stack([rotate(*q.get("rotation", ())) for q in was]).astype(float); wide = max(1., np.abs(there).max()); done = []
+        flip = np.linalg.det(turn) < 0
+        if new and (flip.any() or not np.allclose(turn.transpose(0, 2, 1) @ turn, np.eye(3), atol=1e-6)): return False
+        size[flip, 0] *= -1; turn[flip, :, 0] *= -1; fine = .05 if self.quick else 1; ask = np.stack([rotate(*q.get("rotation", ())) for q in was]).astype(float); wide = max(1., np.abs(there).max()); done = []
         if self.put(path, "position", times, T, there, 2e-3 if any("drop" in q for q in was) else 2e-4*wide*fine): done.append("moved")
         if np.abs(turn-ask).max() > 2e-3*fine:
             a = np.unwrap(Rotation.from_matrix(turn).as_euler("xyz", degrees=True), axis=0, period=360); done += ["turned"]*self.put(path, "rotation", times, a, a+1e3, .02, lambda v: rounded(v, 3))
         if np.abs(size-grow).max() > 1e-3*fine*np.abs(grow).max():
             if (size <= 0).any(): self.notes.append(f"{path} was mirrored there, which stays out"); size = np.abs(size)
             letters = np.array([float(q.get("size", 1)) if q.get("shape") == "text" else 1. for q in was])[:, None]; done += ["resized"]*self.put(path, "scale", times, np.clip(size/letters, .001, 500), np.array(grow)/letters, 1e-3*fine)
-        if done: self.changed.append(f"{path.partition('.')[2]} {', '.join(done)}")
+        if done and not new: self.changed.append(f"{path.partition('.')[2]} {', '.join(done)}")
+        return True
 
     def shaped(self, path, i, own, copy=None):
         """A thing whose surface is another one now comes back as a model in its place. So does a `copy` of it that is like it no more."""
@@ -538,9 +543,10 @@ class Back:
         if len(rows) > room: rest = [i for _, some in rows[room-1:] for i in some]; rows = rows[:room-1]+[(None, rest)]
         for lead, some in rows:
             name = self.free(stage.nodes[lead].name if lead is not None else "rest", self.data["objects"]); whole = lead is None or len(some) > 1 or lead not in some; item = {"shape": "model", "material": self.neutral()}; self.data["objects"][name] = item
-            item["model"] = self.model(some, name, whole)
             if not whole:
-                item["position"] = [0, 0, 0]; before = len(self.changed); self.placed("objects."+name, lead, times, [item]*len(times)); del self.changed[before:]
+                item["position"] = [0, 0, 0]
+                whole = not self.placed("objects."+name, lead, times, [item]*len(times), new=True)
+            item["model"] = self.model(some, name, whole)
             from . import models
             if (made := models.load(item["model"])).clips and made.moving: item["clip"] = [{"clip": made.clips[0].name, "loop": False}]
             elif made.clips: item["clip"] = "none"

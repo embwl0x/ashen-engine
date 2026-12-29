@@ -6,13 +6,14 @@ from math import sin,cos,pi,sqrt
 import numpy as np
 
 from . import movement
-from .act import ALONE, Shown, casting, closeup, costume, player
+from .act import ALONE, Shown, appearance, casting, head, player
 from .later import Later
 from .once import once
 from .body import SIDE, sample
-from .locomotion import Pose, cycle_seconds, plan_route, travelled
+from .locomotion import Pose, going, plan_route, travelled
 from .portrait import mouth_at
 from .sculpt import norm,rotate
+from .steps import tread
 
 
 def hinge(a, b, pole, upper, lower):
@@ -27,37 +28,16 @@ def hinge(a, b, pole, upper, lower):
     return a + axis*along + bend*sqrt(max(0, upper**2-along**2))
 
 
-def step(phase, motion, side, hips, stride):
+def step(phase, gait, side, hips, stride):
     """Roll over the rendered sole with a fixed ground reference in stance."""
-    idle = motion == "idle"
-    running = motion == "run"
-    stance = .365 if running else .6
-    t = 0 if idle else max(0, (phase-stance)/(1-stance))
-    # A quintic transition between fixed footprints with zero ground speed
-    # at both contact boundaries, plus a toe roll and a heel-first landing.
-    ease = t**3*(10+t*(-15+6*t))
-    # At a run the foot lands closer to the centre of mass, leaving more
-    # travel for push-off. Heel recovery keeps the toes clear in flight.
-    forward = side*39 if idle else stride*(phase-stance*.5-ease+(.046 if running else 0))
-    lift = (238 if running else 58)*sin(t*pi)**2*(1+.5*sin(2*pi*t))
-    heel, toe = (5,38) if running else (12,28)
-    def ramp(x):
-        u = min(1., max(0., x))
-        return u*u*(3-2*u)
-    if idle:
-        pitch = 0
-    elif phase <= stance:
-        pitch = heel*(1-ramp(phase/.1))-toe*ramp((phase-stance+.16)/.16)
-    else:
-        pitch = -toe + (toe+heel)*ramp((t-.18)/.75)
-        pitch -= (23 if running else 9)*sin(pi*min(1,t/.59))**2
-    foot = np.array([side*(121 if idle else 76)*hips,forward,lift])
-    return foot,side*(10 if idle else 4),pitch,idle or phase<=stance
+    if not gait: return np.array([side*121*hips,side*39,0]),side*10,0,True
+    pitch,lift,swung,passed = tread(gait,phase,1750)
+    return np.array([side*76*hips,stride*(passed-swung),lift]),side*4,pitch,bool(phase<=gait.duty)
 
 
 def soft_min(a, b, width):
     """Smoothly approach a reach limit without crossing it."""
-    return min(a,b)-max(0.,width-abs(a-b))**2/(4*width)
+    return np.minimum(a,b)-np.maximum(0.,width-abs(a-b))**2/(4*width)
 
 
 def rides(joint):
@@ -126,21 +106,20 @@ def tall(opts,seed):
     return dict(opts,height=sample(json.loads(casting(opts,seed)[0]))[0]["height"]*.01)
 
 
-def measured(past,t,physique,goal,color,skin="#b0866c",ground=None,*_,still=False,lens=None):
+def measured(past,t,physique,goal,color,skin="#b0866c",ground=None,*_,still=False,lens=True):
     key,style = casting(dict(physique=physique,skin=skin),0)
     b = once(player,key)
     bones = b.stand(t,do=goal,ground=ground)
-    if still: return bones
+    if still: return head(b,bones) if still=="head" else bones
     p = b.flesh(*bones)
-    style = closeup(style,lens,p.joints["head"],b.who["height"]/175)
-    dress = once(costume,key,style,color)[0]
+    dress = once(appearance,key,style,color,lens)
     mesh,eyes = dress(p,t,dict(seed=b.who["seed"],feel={}),past)
     mesh.joints = p.joints|dict(eyes=eyes)
     mesh.frames = dict(zip(p.joints,p.frames),eyes=p.frames[list(p.joints).index("head")])
     return mesh
 
 
-def built(past,time,seed,color,opts,holds,*_,still=False,wind,ground,position,rotation,scale=1,lens=None):
+def built(past,time,seed,color,opts,holds,*_,still=False,wind,ground,position,rotation,scale=1,lens=True):
     get = opts.get
     hips = get("hips",1)
     load,coat,locks = get("load_kg",0),get("coat",0),get("locks",0)
@@ -152,17 +131,20 @@ def built(past,time,seed,color,opts,holds,*_,still=False,wind,ground,position,ro
     origin,facing,unit = travelled(opts,time)
     motion = get("motion","idle")
     run = motion=="run"
-    period = cycle_seconds(motion,get("tempo",1))
+    moving = motion!="idle"
+    way,stride,period = going(opts if moving else dict(opts,motion="walk"))
     phase = time/period+get("phase",0)
-    stride = (1820 if run else 1160)*get("stride",1)*get("leg_length",1)
     breath = sin(2.4*time+.71*seed)
     if route:
         path = route.pose(time,hips)
         gait = dict(route.summary,motion=path.move.kind,segment=path.index,heading_now=round(path.heading,4),seated=round(path.seated,4))
     else:
-        moving = motion!="idle"
-        feet = {s:step((phase+.5*(s<0))%1,motion,s,hips,stride) for k,s in SIDE}
-        path = Pose(None,0,origin,0,feet,sin(2*pi*phase),cos(2*pi*phase-.45)*moving*get("stride",1),float(moving))
+        way = way if moving else None
+        # The feet stand on the slope, and the body goes along it.
+        level = stride*cos(np.radians(get("incline",0)))
+        feet = {s:step((phase+.5*(s<0))%1,way,s,hips,level) for k,s in SIDE}
+        path = Pose(None,0,origin,0,feet,sin(2*pi*phase),cos(2*pi*phase-.45)*moving*get("stride",1),float(moving),
+                    gait=way,rounds={1:phase%1,-1:(phase+.5)%1},seconds=period,stride=level)
         gait = dict(motion=motion)
         if moving:
             first = get("phase",0)
@@ -177,7 +159,7 @@ def built(past,time,seed,color,opts,holds,*_,still=False,wind,ground,position,ro
         ground = lambda x,y:-y*np.tan(np.radians(get("incline")))
         origin[2] = 0
     row = dict(_step=path,to=origin*unit,heading=path.heading,run=int(run),lean=lean-.1*push[1]+.5*breath,
-               _twist=get("twist",0),_breath=1.5*breath,_shift=np.r_[.5*push,-load*.73]*unit)
+               load=load/mass,gravity=get("gravity",9.81),_twist=get("twist",0),_breath=1.5*breath,_shift=np.r_[.5*push,-load*.73]*unit)
     if path.seated: row["lap"] = .61*path.seated
     turn = dict(head=[-get("nod",0)-.85*breath+10*sin(pi*path.seated),.1*push[0],get("look",0)+path.lead+.9*sin(time*1.72)])
     for k,s in SIDE:
@@ -196,10 +178,9 @@ def built(past,time,seed,color,opts,holds,*_,still=False,wind,ground,position,ro
             row["hold"+k] = lambda pts,c=hold.center,A=axes:np.linalg.norm((pts-c)@A[:,:2],axis=1)-.009
             row.update(touch=hold.reach,grasp=hold.curl)
     bones = b.stand(time,do=row,turn=turn|get("pose",{}),ground=ground)
-    if still: return bones
+    if still: return head(b,bones) if still=="head" else bones
     p = b.flesh(*bones)
-    style = closeup(style,lens,rotation@(p.joints["head"]*scale),h/1.75*np.max(np.abs(scale)))
-    dress = once(costume,key,style,color)[0]
+    dress = once(appearance,key,style,color,lens)
     feel = dict(smile=get("smile",.16),brows=get("brow",0))
     dt = (time+.45*seed+.9)%3.67-1.64
     u = min(1.,max(0.,1+dt/.065),max(0.,1-(dt-.022)/.119))

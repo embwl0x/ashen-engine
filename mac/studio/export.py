@@ -349,17 +349,37 @@ class Out:
         if hasattr(F, "coat") and F.coat.rings[3]: self.say(f"{name} is a little softer there. Ashen brings its detail up to that of its pictures while it draws.")
         return root, rig
 
-    def model(self, M, name, up=-1, clips=True):
+    def model(self, M, name, up=-1, scene=None):
         """A model the way it came: its own nodes, bones, pictures, shapes and clips."""
         if self.asked: self.say("A model leaves with the triangles it came with.")
-        stage = self.stage; root = stage.add(name, up); whole = np.eye(4); whole[:3, :3] = TURN; whole = whole @ M.place @ M.axes; self.whole += M.triangles; matrix = lambda A: (lambda t, R, s: dict(move=tuple(t), turn=tuple(quaternions(R[None])[0]), size=tuple(s)))(*apart(A)); needs = any(not q["still"] for q in M.parts)
+        stage = self.stage; root = stage.add(name, up); whole = np.eye(4); whole[:3, :3] = TURN; whole = whole @ M.place @ M.axes; matrix = lambda A: (lambda t, R, s: dict(move=tuple(t), turn=tuple(quaternions(R[None])[0]), size=tuple(s)))(*apart(A)); needs = any(not q["still"] for q in M.parts)
         T, L, S, rest = M.settings(0, "none"); W = M.tree.stand(T, L, S); above = M.tree.above; own = lambda W: np.where((above < 0)[:, None, None], W, np.linalg.pinv(W[..., above, :, :]) @ W); local = own(W); top = stage.add(name+"_stand", root, **matrix(whole)) if needs else root; spot = {}
         if needs:
             for level in M.tree.levels:
                 for i in level: spot[i] = stage.add(M.nodes[i], spot[above[i]] if above[i] >= 0 else top, **matrix(local[i]))
-        looks, meshes, skins, shaped = {}, {}, {}, []
+        visible = slice(len(M.shapes), len(M.shapes)+len(M.nodes))
+        seen, hidden, played = np.zeros(len(M.nodes), bool), np.zeros(len(M.nodes), bool), []
+
+        def play(out, times, settings):
+            """Keep a part if any exported sample shows it."""
+            now = [settings(t) for t in times]; L = own(np.stack([M.tree.stand(*q[:3]) for q in now])); T, R, S = apart(L); f = times.astype("f4")
+            for i, node in spot.items(): track(out, node, f, stage.nodes[node], T[:, i], quaternions(R[:, i]), S[:, i])
+            rows = np.stack([q[3] for q in now]); shown = rows[:, visible] > 0
+            seen[:] |= shown.any(0); hidden[:] |= ~shown.all(0)
+            played.append((out, f, rows[:, :len(M.shapes)].copy()))
+
+        if needs and scene: play(*scene)
+        elif needs:
+            for c in M.clips:
+                out = Clip(c.name, float(c.length), loop=False); stage.clips.append(out)
+                play(out, instants(c), lambda t: M.settings(t, [dict(clip=c.name, loop=False)]))
+        if not played: seen = rest[visible] > 0
+        if (seen & hidden).any(): self.say("Parts that appear and vanish during a clip stay in sight.")
+        looks, meshes, skins = {}, {}, {}
         for q in M.parts:
+            if not seen[q["node"]]: continue
             k, i, paint = q["mesh"], q["node"], q["paint"]; put = M.own[i] @ M.arrays[f"instances.{i}"][q["instance"]] if "instance" in q else M.own[i]
+            self.whole += len(M.solids[k][3])//3
             if paint not in looks: looks[paint] = self.painted(M.meshes[k, paint].paint, f"{name}_{paint}")
             p, n, wrap, corners = M.solids[k]; ink = np.ascontiguousarray(wrap[:, 2]).view("u1").reshape(-1, 4); ink = None if ink.min() == 255 else np.c_[(ink[:, :3]/255)**2.2, ink[:, 3]/255].astype("f4"); uv = np.ascontiguousarray(wrap[:, :2]); joints = weights = None; skin = None; shapes, names = [], []; key = k, paint, q["still"], q["bent"]
             if key not in meshes:
@@ -379,21 +399,15 @@ class Out:
             elif q["still"]: node = stage.add(q["name"], root, mesh=meshes[key])
             elif np.allclose(put, np.eye(4), atol=1e-6) and stage.nodes[spot[i]].mesh is None: node = spot[i]; stage.nodes[node].mesh = meshes[key]
             else: node = stage.add(q["name"], spot[i], mesh=meshes[key], **matrix(put))
-            if q["bent"] and f"{k}.steps" in M.arrays: shaped.append((node, k)); w = self.amounts(M, k, rest); stage.nodes[node].shapes = tuple(w) if w.any() else ()
-        play = lambda clip, times, settings: self.played(M, spot, own, shaped, clip, times, settings) if needs else None
-        for c in M.clips if clips and needs else (): out = Clip(c.name, float(c.length), loop=False); play(out, instants(c), lambda t, c=c: M.settings(t, [dict(clip=c.name, loop=False)])); out.tracks = out.tracks or [(root, "move", np.float32([0, c.length]), np.zeros((2, 3), "f4"))]; stage.clips.append(out)      # one that holds still is a clip too
-        return root, play
-
-    def played(self, M, spot, own, shaped, out, times, settings):
-        """Fill a clip with a model as its settings are at some times."""
-        now = [settings(t) for t in times]; L = own(np.stack([M.tree.stand(*q[:3]) for q in now])); T, R, S = apart(L); f = times.astype("f4")
-        for i, node in spot.items(): track(out, node, f, self.stage.nodes[node], T[:, i], quaternions(R[:, i]), S[:, i])
-        rest = np.stack([q[3] for q in now]); shown = rest[:, len(M.shapes):][:, :len(M.nodes)]
-        if (np.ptp(shown, axis=0) > 0).any(): self.say("Parts that appear and vanish during a clip stay in sight.")
-        for node, k in shaped:
-            w = np.zeros((len(times), len(M.arrays[f"{k}.steps"])), "f4"); still = self.stage.nodes[node].shapes or 0
-            for a, row in enumerate(rest): w[a] = self.amounts(M, k, row)
-            if np.abs(w-still).max(initial=0) > 1e-4: out.tracks.append((node, "shapes", f, w))
+            if q["bent"] and f"{k}.steps" in M.arrays:
+                still = self.amounts(M, k, rest); stage.nodes[node].shapes = tuple(still) if still.any() else ()
+                for out, f, rows in played:
+                    w = np.array([self.amounts(M, k, row) for row in rows], "f4")
+                    if np.abs(w-still).max(initial=0) > 1e-4: out.tracks.append((node, "shapes", f, w))
+        if not scene:
+            for out, _, _ in played:      # one that holds still is a clip too
+                if not out.tracks: out.tracks.append((root, "move", np.float32([0, out.seconds]), np.zeros((2, 3), "f4")))
+        return root
 
     def amounts(self, M, k, rest):
         """How much of each shape of a mesh it wears."""
@@ -470,8 +484,7 @@ class Out:
                 asked = shape == "sculpture" and shot.said(key)
                 if rig and (do or life or own or asked): own = [{**q, "pose": {**(rig.pose or {}), **(q.get("pose") or {})}} for q in own] if isinstance(own, list) else {**(rig.pose or {}), **(own or {})}; rig.play(clip, times, *(np.stack(v) for v in zip(*[rig.stands(float(t), do, life, own or rig.pose, shot.headings.get(key), False, q.get("face") if asked else None) for t, q in zip(times, there)])))
             elif shape == "model":
-                body = shot.models[key]; _, play = self.model(body, key+"_"+item["model"], node, False)
-                if play: play(clip, times, self.turned(body, item, there, times))
+                body = shot.models[key]; self.model(body, key+"_"+item["model"], node, (clip, times, self.turned(body, item, there, times)))
             elif shape == "place":
                 for part, mesh, bright, shift in shot.places[key].at(0., item.get("life", 1), item.get("only"), item.get("without", ()), item.get("blinks")): mesh = still(mesh); look = self.painted(mesh.paint, f"{key}_{part}"); q = stage.looks[look]; q.unlit, q.finish = True, None; q.color = (*(np.array(q.color[:3])*bright), q.color[3]); stage.add(f"{key}_{part}", node, move=tuple(TURN @ np.asarray(shift, float)), mesh=stage.put(f"{key}_{part}", [plain(mesh, look)]))
                 self.say(f"{key} is a place from a picture. It comes along as it stands at the start.")

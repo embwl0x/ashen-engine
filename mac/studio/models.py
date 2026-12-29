@@ -142,7 +142,7 @@ def load(name):
     if not LIBRARY.exists() and not LOCAL_IMPORT:
         raise RuntimeError("Models from other programs need the Mac renderer. Run ./run.sh setup on an Apple Silicon Mac")
     if str(name).lower().endswith(KINDS):
-        name = take_in(Path(name).expanduser())[0]
+        name = take_in(Path(name).expanduser(), automatic=True)[0]
     with alone(HOME):                                    # the helpers of a film all come for a changed model at once
         here = folder(name)
         mark = (here/"model.json").stat().st_mtime_ns
@@ -152,7 +152,7 @@ def load(name):
         again = stale(saved)
         if again:
             try:
-                take_in(saved["source"]["path"], name=name)
+                take_in(saved["source"]["path"], name=name, automatic=True)
                 saved, again = kept(name), False
             except (Problem, OSError):                   # what is kept still plays, and is not tried again in this run
                 pass
@@ -196,10 +196,7 @@ def stand(made, own):
     """Turn, size and place a model so it stands on the floor over the origin."""
     place = np.eye(4)
     place[:3, :3] = model_.turn(np.array([own.get("turn", [0, 0, 0])], float), "XYZ")[0]
-    low, high = np.full(3, np.inf), np.full(3, -np.inf)
-    for points in made.clouds(0, "none"):
-        p = points @ place[:3, :3].T
-        low, high = np.minimum(low, p.min(0)), np.maximum(high, p.max(0))
+    low, high = made.extremes(place[:3, :3])
     tall = high[2]-low[2]
     if "height" in own and tall > 1e-9:
         scale = own["height"]/tall
@@ -219,18 +216,18 @@ def stand(made, own):
     return place, size
 
 
-def take_in(path, change=None, height=None, name=None, patience=600):
+def take_in(path, change=None, height=None, name=None, patience=600, *, automatic=False):
     """Read a file, or read it again when it or its settings changed. Returns its name and what was kept."""
     with alone(HOME, patience):
         local(HOME/"any")
         cleared()
         try:
-            return taken_in(path, change, height, name)
+            return taken_in(path, change, height, name, automatic)
         finally:
             cleared()
 
 
-def taken_in(path, change, height, name):
+def taken_in(path, change, height, name, automatic):
     path = Path(path)
     if not path.is_file():
         raise Problem("model", f"No file at {path}")
@@ -263,7 +260,9 @@ def taken_in(path, change, height, name):
     if height:
         own["height"] = height
     checked(own)
-    if saved and same(saved["source"]) and current(saved) and saved["own"] == own and not change:
+    # A newer reader may find different extremes. Leave a saved shot in place until an explicit import.
+    keep = automatic and saved and all(own.get(k) == saved["own"].get(k) for k in ("height", "turn", "keep_origin"))
+    if saved and (automatic or saved.get("measured")) and same(saved["source"]) and current(saved) and saved["own"] == own and not change:
         return name, saved
     try:
         beside.asked.clear()
@@ -271,9 +270,13 @@ def taken_in(path, change, height, name):
         options = {**own, "pictures": Path(own["pictures"]).expanduser().resolve()} if "pictures" in own else own
         meta, arrays, paints = model_.read(data, path, options, map_transforms=LOCAL_IMPORT)
         plain = model_.Model(meta, {k: v.copy() for k, v in arrays.items()}, [None]*len(paints))
-        place, size = stand(plain, own)
-        if size.max() == 0:
-            raise Broken("There is no surface to see in this file: it has no size")
+        if keep:
+            place, size = saved["place"], saved["report"]["size_m"]
+        else:
+            place, size = stand(plain, own)
+            if size.max() == 0:
+                raise Broken("There is no surface to see in this file: it has no size")
+            place, size = place.tolist(), [round(float(v), 4) for v in size]
         token = os.urandom(6).hex()
         fresh = HOME/f"{NEW}{token}"
         fresh.mkdir(parents=True)
@@ -316,8 +319,8 @@ def taken_in(path, change, height, name):
     pictures = {}
     for q, _ in paints:
         pictures[q["name"]] = {use: name_ if use != "packed" else f"{source.name if isinstance(source, Path) else name_}" for use, (source, name_) in q["pictures"].items()}
-    report = dict(size_m=[round(float(v), 4) for v in size], polygons=meta["polygons"], triangles=plain.triangles, parts=len(plain.parts), pictures=pictures)
-    saved = dict(format=FORMAT, source=dict(path=str(path), reader=reader(path), mark=mark, beside={str(p): stamp(p) for p in sorted(asked)}, near=near(path, own), sha256=sha256(data).hexdigest()), own=own, meta=meta, arrays=new["arrays.npz"], paints=packed, place=place.tolist(), report=report)
+    report = dict(size_m=size, polygons=meta["polygons"], triangles=plain.triangles, parts=len(plain.parts), pictures=pictures)
+    saved = dict(format=FORMAT, source=dict(path=str(path), reader=reader(path), mark=mark, beside={str(p): stamp(p) for p in sorted(asked)}, near=near(path, own), sha256=sha256(data).hexdigest()), own=own, meta=meta, arrays=new["arrays.npz"], paints=packed, place=place, measured=not keep, report=report)
     (fresh/"model.json").write_text(json.dumps({**saved, **{k: moved(saved[k], HERE, INSIDE) for k in ("source", "own")}}))
     placed(fresh, name)
     return name, saved
@@ -420,7 +423,7 @@ def advance(source, change=None, height=None, way="cli"):
         if change or height:
             if not Path(saved["source"]["path"]).is_file():
                 raise Problem("model", "Its file is no longer where it was. Run bring with the path of the file")
-            name, saved = take_in(saved["source"]["path"], change, height, name, patience)
+            name, saved = take_in(saved["source"]["path"], change, height, name, patience, automatic=True)
 
     def say(**q):
         if way == "mcp" and not LOCAL_IMPORT:

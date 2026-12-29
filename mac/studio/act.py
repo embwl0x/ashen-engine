@@ -24,7 +24,7 @@ ALONE = "in no shot"                           # the past of what stands in no s
 HERE = hashlib.sha1(Path(__file__).read_bytes()).hexdigest()
 
 VERBS = {
-    "walk":dict(approach=.38), "run":dict(approach=.48,run=1,lean=9,speed=1.8),
+    "walk":dict(approach=.38), "run":dict(approach=.48,run=1,lean=9),
     "limp":dict(approach=.38,limp=.85,speed=.75),
     "sit":dict(sitting=True,seconds=.83), "stand up":dict(sitting=False,seconds=.74),
     "wait":dict(seconds=1), "turn":dict(route=[dict(turn=90)]),
@@ -279,6 +279,7 @@ def movement(key,path,seconds,seat0,seat1,load,gravity,tired,limp,drop,impairmen
     steps = [path.pose(t*path.starts[-1],1+.42*np.clip((q["bmi"]-22)/18,0,1)) for t in u]
     feet = np.array([[p.feet[s][0][:2] for _,s in SIDE] for p in steps])*h/1750
     planted = np.array([[p.feet[s][-1] for _,s in SIDE] for p in steps],float)
+    planted[planted.sum(1)==0] = 1          # in the air between two steps
     planted[:,1] *= 1-.86*limp
     support = (feet*planted[:,:,None]).sum(1)/planted.sum(1)[:,None]
     # During double support it costs less to stay near the middle of the stride.
@@ -322,7 +323,7 @@ def movement(key,path,seconds,seat0,seat1,load,gravity,tired,limp,drop,impairmen
     bend[:,1] *= 1-.27*old
     yaw = np.array([p.swing*p.activity for p in steps])
     delayed = lambda v,s: np.interp(u-s/seconds,u,v)
-    return CubicSpline(u,np.column_stack((seated,shift,bend,delayed(yaw,.085+.1*impairment),delayed(yaw,.16+.2*impairment),
+    return CubicSpline(u,np.column_stack((seated,shift,bend,delayed(yaw,.085+.1*impairment),delayed(yaw,.02+.2*impairment),
                                           delayed(bend[:,1],.13)-bend[:,1])),bc_type="clamped")
 
 
@@ -361,8 +362,7 @@ def sewn(key,style,color):
     dye = [int(c.lstrip("#"),16) for c in (color,opts.get("trousers","#263046"),"#b88047","#34201b")]
     w,_ = dressed(q,0,0,dye,np.random.default_rng(seed),seed)
     if "shoes" in opts: w["wear"] = [dict(g,color=opts["shoes"]) if "shoe" in g else g for g in w["wear"]]
-    fine = opts.get("_lids",False)
-    return dye,w["height"],tailor(w,b,1,0 if fine or opts.get("_close") or getattr(Renderer,"draws_pieces",False) else 1,BONES,False,fine=fine)
+    return dye,w["height"],tailor(w,b,1,0 if opts.get("_close") or getattr(Renderer,"draws_pieces",False) else 1,BONES,False,fine=None)
 
 
 def ways(p):
@@ -399,17 +399,54 @@ class Dressed(Figure):
         return np.minimum(p.min(0),q.min(0)),np.maximum(p.max(0),q.max(0))
 
 
+def stitches(b,v):
+    # Stitches follow the skin at the cuff, rigid pieces follow a joint. The joints come first, then the ground, and the skin from the end.
+    joints = np.array(list(b.joints.values()))
+    bone = v[:,9].astype(int)
+    bone = np.where(bone<0,bone,np.minimum(bone,len(joints)))
+    offset = np.ascontiguousarray(v[:,:3]-np.concatenate((joints,[[0,0,0]],b.points[::-1]))[bone],"f4")
+    n0 = np.ascontiguousarray(v[:,3:6],"f4")
+    limb = np.where(bone<0,b.weights.argmax(1)[-1-bone],bone)
+    def carry(p,some=slice(None)):
+        """Where joints and skin take the stitches of a pose."""
+        spin = np.concatenate((ways(p),(b.skin@p.frames.reshape(-1,9)).reshape(-1,3,3)[::-1])).astype("f4")[bone[some]]
+        at = np.concatenate((list(p.joints.values()),[[0,0,0]],p.points[::-1]))[bone[some]]
+        return np.einsum("ijk,ik->ij",spin,offset[some])+at,np.einsum("ijk,ik->ij",spin,n0[some])
+    return carry,limb
+
+
 def costume(key,style,color):
-    """Gives draw(), which puts the clothes on a body as it stands, where the eyes are in the head, and what cloth needs to fall."""
-    from .cast import kind_of, split
-    from .cast.cut import neckline, seen
+    """The same stitches and layers at every distance."""
     from .cast.drape import layered, trimmed
+    v,_,panels,*_,crown = once(sewn,key,style,color)[2]
+    carry,limb = stitches(once(player,key),v)
+    layers = [trimmed(parts,v,WEAVE)[::2] for parts in layered(panels)]
+    return v,panels,crown,carry,limb,layers
+
+
+def appearance(key,style,color,fine):
+    """Fit the chosen face into the drawing. The cloth keeps its original vertex numbers."""
+    from .cast import kind_of, split
+    from .cast.cut import finer, neckline, seen
     from .hair import EYES, Worn, hanging
     b = once(player,key)
     opts = json.loads(style)
     locks = opts.get("locks",0)
     dye,height,(v,t,panels,hair,play,place,ids,throat,_,crown) = once(sewn,key,style,color)
-    some,back = seen(v,t,panels)
+    _,_,_,carry,limb,layers = once(costume,key,style,color)
+    drawn_panels = panels
+    if fine:
+        start,end,first,last = play.cut[-4:]
+        play,face,tri,rim = finer(play,b)
+        shift = start+len(face)-end
+        v = np.vstack((v[:start],face,v[end:]))
+        t = np.r_[t[:first],tri,t[last:]+shift*(t[last:]>=end)]
+        place = place.copy()
+        place[5] += shift
+        throat = rim,throat[1]
+        drawn_panels = [(a+shift,c+shift) if a>=end else (a,c) for a,c,*_ in panels]
+        carry,_ = stitches(b,v)
+    some,back = seen(v,t,drawn_panels)
     t = back[t].astype("u4")
     close = neckline(b,ids,t,(back[throat[0]].tolist() if throat[0] else throat[0],throat[1]),height)
     ink = v[some][:,[6,7,8,10,11,12]]
@@ -425,19 +462,7 @@ def costume(key,style,color):
     for i,c in enumerate(dye):
         mask = ink[:,0]==-1-i
         ink[mask,:3] = pigment(f"#{c:06x}")*ink[mask,1:2]
-    # Stitches follow the skin at the cuff, rigid pieces follow a joint. The joints come first, then the ground, and the skin from the end.
-    joints = np.array(list(b.joints.values()))
-    bone = v[:,9].astype(int)
-    bone = np.where(bone<0,bone,np.minimum(bone,len(joints)))
-    offset = np.ascontiguousarray(v[:,:3]-np.concatenate((joints,[[0,0,0]],b.points[::-1]))[bone],"f4")
-    n0 = np.ascontiguousarray(v[:,3:6],"f4")
-    limb = np.where(bone<0,b.weights.argmax(1)[-1-bone],bone)
-    def carry(p,some=slice(None)):
-        """Where joints and skin take the stitches of a pose."""
-        spin = np.concatenate((ways(p),(b.skin@p.frames.reshape(-1,9)).reshape(-1,3,3)[::-1])).astype("f4")[bone[some]]
-        at = np.concatenate((list(p.joints.values()),[[0,0,0]],p.points[::-1]))[bone[some]]
-        return np.einsum("ijk,ik->ij",spin,offset[some])+at,np.einsum("ijk,ik->ij",spin,n0[some])
-    layers = [trimmed(parts,v,WEAVE)[::2] for parts in layered(panels)]
+    if fine: back = np.r_[back[:end],back[end+shift:]]
     drawn = [back[own] for own,_ in layers]
     # Close by, skin, eyes and hair have a drawing of their own, as in a crowd. The whole mesh stays for all who measure or export it.
     parts = []
@@ -514,8 +539,9 @@ def costume(key,style,color):
             axes = np.vstack((turn.T,below[:,:3].T,below[:,3]-shift,turn@gust)).astype("f4")
             mesh.marks["hair_tip"] = ends[(ends@axes[:,2]).argmin()]@axes+shift
         if woven: mesh.alive = 21
+        mesh.head_scale = b.who["height"]/175
         return mesh,eyes
-    return draw,home,(v,panels,crown,carry,limb,layers)
+    return draw
 
 
 class Shown:
@@ -564,7 +590,7 @@ def hung(past,k,key,style,color):
     first,end = (k*LONG,min(last,(k+1)*LONG)) if k>=0 else (-1-k,-1-k)
     early = max(0,first-OVER)
     seen = [q[who] if who in q else None for q in every(partial(glimpse,shown,None if shown.together else who),range(early,end+1))]
-    b,(_,_,(v,panels,crown,carry,limb,layers)) = once(player,key),once(costume,key,style,color)
+    b,(v,panels,crown,carry,limb,layers) = once(player,key),once(costume,key,style,color)
     # Somebody who comes later or leaves sooner stands as he was first or last seen.
     known = [i for i,q in enumerate(seen) if q]
     if not known:
@@ -622,13 +648,12 @@ def settled(past,t,key,style,color):
             drop(folder)
 
 
-def closeup(style,lens,head,scale=1):
-    """Keep the usual cut until the eye spans about eighty pixels."""
-    if lens is not None:
-        eye,pixels,fov = lens
-        span = 2*np.tan(np.radians(fov*.5))*np.linalg.norm(eye-head)
-        if span*3200 > pixels*scale: return style
-    return json.dumps(dict(json.loads(style),_lids=True))
+def head(b,bones):
+    """The centre of the eyes and the scale of the actor, without making the clothes."""
+    from .cast.cut import socket
+    centre,_ = socket(b.who["height"],(b.points[b.ring]*100).mean(0))
+    skull = list(b.joints).index("head")
+    return bones[0][skull]@(centre*.01)+bones[1][skull],b.who["height"]/175
 
 
 def casting(settings,seed):
@@ -647,7 +672,7 @@ def casting(settings,seed):
     # Close trousers that hang clean under a jacket, or under a long coat.
     length = 1 if isinstance(coat,str) else coat
     top = dict(like="work",length=58+40*length,ease=2.4,flare=7*length,folds=.6) if coat else \
-          "jacket" if get("tailored") else dict(like="work",ease=.75,length=53,sleeve=60,pockets=0,opening=.2,collar=1.5,folds=.5)
+          "jacket" if get("tailored") else dict(like="work",ease=.75,sleeve=60,pockets=0,opening=.2,collar=1.5,folds=.5)
     if isinstance(coat,str): top["color"] = coat
     style.setdefault("wear",[dict(like="jeans",ease=.55,folds=.3),top,*(["boots"] if coat else [])])
     if load:
@@ -787,7 +812,8 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
             if distance>.001: route = route+[dict(walk=distance)]
             if name and abs(finish)>.01: route.append(dict(turn=finish))
         burden = kg/(kg+.14*b.who["weight"])
-        path = plan_route(dict(route=route,height=h,stride=1-.41*burden)) if route else None
+        plan = dict(route=route,height=h,stride=1-.41*burden,motion="run" if row.get("run") else "walk",hips=1+.42*np.clip((b.who["bmi"]-22)/18,0,1))
+        path = plan_route(plan) if route else None
         beats = row.get("beats")
         if row.get("rungs"):
             if not name or "rungs" not in spec: raise ValueError("Give the ladder sites with rungs, a list of local XYZ centres from the bottom up")
@@ -830,6 +856,11 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
         speed /= 1+.24*impairment+strain*(.72 if "sitting" in row else .24)+.65*kg/b.who["weight"]
         end = row.get("by",start+(approach+row.get("seconds",span))*np.sqrt(size)/speed)
         if end<=start or span<=0: raise ValueError("Give a positive duration or a later by in seconds")
+        if path:
+            # The steps go as fast as the deed takes them, so the gait and the landings are those of that speed.
+            plan["tempo"] = step/(end-start)*((approach+row.get("seconds",span))/approach if approach else 1)
+            path = plan_route(plan)
+            step = path.starts[-1]
         if check:
             check.times.update((start,end))
             if "release" in row:
@@ -858,9 +889,9 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
                 u = max(0,(u-f)/(1-f))
             seat = (P+M@spec["seat"] if name else place+facing@[0,.19*h,.25*h]) if row["sitting"] else None
         if path:
-            for time,_,_,foot in treads(dict(route=route,height=h,stride=1-.41*burden),walked):
+            for time,_,_,foot in treads(plan,walked):
                 if time>walked: break
-                landing = path.pose(time,1)
+                landing = path.pose(time,plan["hips"])
                 planted.append(place+facing@(landing.origin+rotate(z=landing.heading)@foot)*(.001*size))
         if t<=end or i==len(rows)-1: break
         if beats: place = np.asarray(beats[-1].get("to",place))
@@ -884,7 +915,7 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
         start = end
 
     course = path or plan_route(dict(route=[dict(wait=1)],height=h))
-    path = course.pose(walked,1+.42*np.clip((b.who["bmi"]-22)/18,0,1))
+    path = course.pose(walked,plan["hips"])
     travel = facing@(path.origin*size*.001)
     place = place+travel
     heading += path.heading
@@ -1026,8 +1057,6 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
             index = list(b.joints).index(joint)
             if np.linalg.norm(M[index]@b.joints[joint]+T[index]-wrist)>.001: return False
         return bool(grips)
-    skull = list(b.joints).index("head")
-    style = closeup(style,lens,bones[0][skull]@(center*.01)+bones[1][skull]-pos,size)
     from .head import feeling
     effort = min(1,abs(state[4])*.021+kg*grasp/b.who["weight"]*2+val("drop")*3)
     mood = dict(smile=settings.get("smile",.08-.21*effort),brows=settings.get("brow",.12*reach-.33*effort),
@@ -1051,7 +1080,7 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
     raised = val("lift") or row.get("rungs") or "flight" in row and 0<elapsed<air
     deed = dict(start=round(start,4),end=round(end,4),planted=[k for k,s in SIDE if path.feet[s][-1] and not raised])
     if notice: deed["read_as"] = notice
-    return key,style,color,bones,t,actor,eyes_at,np.asarray(wind),gripped,cups,deed,planted,(facing,base["to"])
+    return key,style,color,bones,t,actor,eyes_at,np.asarray(wind),gripped,cups,deed,planted,(facing,base["to"]),lens
 
 
 def bar(center,radius,axes,points):
@@ -1059,10 +1088,10 @@ def bar(center,radius,axes,points):
     return np.linalg.norm((points-center)@axes[:,:2],axis=1)-radius
 
 
-def clad(past,key,style,color,bones,t,actor,look,wind,gripped,cups,deed,planted,origin_frame,still=False):
+def clad(past,key,style,color,bones,t,actor,look,wind,gripped,cups,deed,planted,origin_frame,fine,still=False):
     """The body and the clothes of somebody whose bones stand already."""
-    if still: return bones
-    b,(dress,*_) = once(player,key),once(costume,key,style,color)
+    if still: return head(once(player,key),bones) if still=="head" else bones
+    b,dress = once(player,key),once(appearance,key,style,color,fine)
     p = b.flesh(*bones)
     report = {}
     if gripped:

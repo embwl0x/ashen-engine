@@ -186,9 +186,13 @@ class Reel:
 
     def usual(self, a, span=7):
         """The middle value of what surrounds each frame, without the frame itself."""
-        pad = np.pad(a, [(span, span)]+[(0, 0)]*(a.ndim-1), mode="edge")
-        around = np.stack([pad[span+k:len(pad)-span+k] for k in range(-span, span+1) if k], 0)
-        return np.median(around, 0)
+        out = np.empty_like(a)
+        offsets = np.r_[-span:0, 1:span+1]
+        for start in range(0, len(a), 2048):
+            end = min(start+2048, len(a))
+            around = np.clip(np.arange(start, end)[:, None]+offsets, 0, len(a)-1)
+            out[start:end] = np.median(a[around], 1, overwrite_input=True)
+        return out
 
 
 def finding(kind, at, what, fix, wrong=True, **more):

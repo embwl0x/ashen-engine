@@ -79,6 +79,16 @@ def published(spec):
     return {**copy(spec), "$defs":definitions}
 
 
+def check_paths(value, options, prefix=""):
+    photo, tracing = value.get("quality") == "photo", value.get("lighting") == "paths"
+    if "paths" not in options:
+        if photo or tracing or "paths" in value:
+            field = "quality" if photo else "lighting" if tracing else "paths"
+            raise Problem(prefix+field, "Photo needs a Mac with ray tracing, so on Linux use quality=high and omit lighting and paths")
+    elif "paths" in value and not (tracing or photo and "lighting" not in value):
+        raise Problem(prefix+"paths", "Omit paths unless lighting=paths")
+
+
 def validate(value, spec, path="$"):
     if not spec:
         return
@@ -135,6 +145,9 @@ def validate(value, spec, path="$"):
         if not spec.get("minProperties", 0) <= len(value) <= spec.get("maxProperties", math.inf):
             raise Problem(path, f"Expected {spec['minProperties']} to {spec['maxProperties']} entries")
         props = spec.get("properties", {})
+        # A Mac film can split its look across the film and shot. Check those once merged in resolve.
+        if "lighting" in props and "quality" in props and ("dry_run" in props or "paths" not in props):
+            check_paths(value, props, path+".")
         for form in spec.get("oneOf", ()):
             if form.get("type") == "object" and form.get("required") and form["required"][0] in value:
                 return validate(value, form, path)

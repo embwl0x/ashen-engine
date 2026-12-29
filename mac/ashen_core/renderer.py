@@ -30,6 +30,22 @@ _SHADOW_WORK = 6e7                                 # triangles the sun may draw 
 _STILL = .06                                       # metres within which something lies in the mirror, as coreStill in Core.metal
 
 
+def _path_range(paths, subframes, i):
+    """How many paths this look takes, and where they start in the whole exposure."""
+    each, more = divmod(paths, subframes)
+    return each + (i < more), i*each + min(i, more)
+
+
+def shutter_moment(paths, subframes, i):
+    if not paths: return (i+.5)/subframes
+    count, first = _path_range(paths, subframes, i)
+    return (first+.5*count)/paths
+
+
+class _Stopped(Exception):
+    """Metal stopped a draw before its last band."""
+
+
 def _failure(error):
     message = error.value.decode(errors="replace")
     if "SubmissionsIgnored" in message:
@@ -556,13 +572,21 @@ class Renderer:
 
     def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None,
                  lighting="raster", gi_samples=8, scale="native", hdr=False, sdr_bits=8, exposure=0,
-                 subframes=1, aperture=None, focus=None, bloom=None, detail=0, auto_aperture=False):
+                 subframes=1, aperture=None, focus=None, bloom=None, detail=0, auto_aperture=False, paths=None):
         if not all(isinstance(n, int) and 0 < n <= 16384 for n in (width, height, shadow_size)):
             raise ValueError("Metal dimensions and shadow size must be integers from 1 to 16384")
         if not isinstance(samples, int) or samples not in (1, 2, 4):
             raise ValueError("Expected 1, 2 or 4 samples")
-        if lighting not in ("raster", "reflections", "gi") or scale not in ("native", "quality", "performance"):
+        if lighting not in ("raster", "reflections", "gi", "paths") or scale not in ("native", "quality", "performance"):
             raise ValueError("Unknown lighting or MetalFX mode")
+        if type(subframes)!=int or not 1<=subframes<=128 or not 0<=(aperture or 0)<=150:
+            raise ValueError("Use 1–128 subframes and a lens opening from 0 to 150 mm")
+        if lighting == "paths":
+            if paths is None: paths = 128
+            if type(paths) != int or not 2 <= subframes <= paths <= 16384 or samples != 1:
+                raise ValueError("Use samples=1, 2 to 128 subframes and one path or more per subframe up to 16384 paths in total")
+        elif paths is not None:
+            raise ValueError("Omit paths unless lighting=paths")
         if type(gi_samples) != int or not 1 <= gi_samples <= 64 or not -6 <= exposure <= 6:
             raise ValueError("Use 1 to 64 diffuse samples and exposure from -6 to 6")
         if hdr and (width % 2 or height % 2):
@@ -574,10 +598,9 @@ class Renderer:
         if sdr_bits not in (8, 10, 12) or hdr and sdr_bits != 8:
             raise ValueError("Choose 8, 10 or 12 bits for SDR only")
         self._hdr, self._deep = hdr, sdr_bits > 8
+        self._paths = paths
         self._gi = gi_samples if lighting == "gi" else 0
         self._exposure = 2.0**exposure
-        if type(subframes)!=int or not 1<=subframes<=128 or not 0<=(aperture or 0)<=150:
-            raise ValueError("Use 1–128 subframes and a lens opening from 0 to 150 mm")
         if (aperture and subframes<2) or (focus is not None and (not aperture or not .001<=focus<=10000)):
             raise ValueError("Lens focus requires a positive aperture and multiple subframes")
         if not 0<=detail<=1 or (bloom is not None and not 0<=bloom<=1):
@@ -592,13 +615,13 @@ class Renderer:
         self._bloom, self._detail = bloom or 0, detail
         film = self._film = subframes>1 or bloom is not None or detail>0
         linear = film or self._trace or hdr or scale != "native" or exposure != 0
-        flags = int(self._trace) | (2 if self._gi else 0) | (4 if linear else 0) | (8 if hdr else 0)
-        flags |= (16 if film else 0) | (32 if subframes>1 else 0)
+        flags = int(self._trace) | (256 if self._paths else 2 if self._gi else 0) | (4 if linear else 0) | (8 if hdr else 0)
+        flags |= (16 if film else 0) | (32 if subframes>1 and not self._paths else 0)
         # Keep Standard’s display curve even when its colour target needs more precision.
         flags |= {8: 0, 10: 64, 12: 128}[sdr_bits]
         self._settings = dict(width=width, height=height, shadow_size=shadow_size, samples=samples, source=source,
                               lighting=lighting, gi_samples=gi_samples, scale=scale, hdr=hdr, sdr_bits=sdr_bits, exposure=exposure,
-                              subframes=subframes, aperture=aperture, focus=focus, bloom=bloom, detail=detail, auto_aperture=auto_aperture)
+                              subframes=subframes, aperture=aperture, focus=focus, bloom=bloom, detail=detail, auto_aperture=auto_aperture, paths=paths)
         self._lock = RLock()
         self._geometry_key = self._packed = self._uploaded = self._sunlit = None
         self._shadow = shadow_size
@@ -610,7 +633,7 @@ class Renderer:
         self._flight = []          # frames under way: how to draw each, the output it goes to and its pixels once they are here
         self._lib = _library()
         if source is None:
-            source = (_MAC / "metal/Core.metal").read_bytes().replace(b"// CORE_NATURE", (_MAC / "metal/Nature.metal").read_bytes()).replace(b"// CORE_FOLDS", (_MAC / "metal/Folds.metal").read_bytes())
+            source = (_MAC / "metal/Core.metal").read_bytes().replace(b"// CORE_NATURE", (_MAC / "metal/Nature.metal").read_bytes()).replace(b"// CORE_FOLDS", (_MAC / "metal/Folds.metal").read_bytes()).replace(b"// CORE_PATHS", (_MAC / "metal/Paths.metal").read_bytes())
         self.shader_sha256 = sha256(source).hexdigest()
         # Code of a shot that moves things on the GPU can bring them into the frame from anywhere.
         self._stays = b"// ASHEN_MOVE" in (source.encode() if isinstance(source, str) else source)
@@ -631,6 +654,7 @@ class Renderer:
         if film:
             self._device.update(subframes=subframes, aperture_mm=aperture or 0,
                                 focus_m=focus or "target", bloom=self._bloom, detail=detail)
+        if self._paths: self._device["paths"] = paths
 
     def started(self):
         """Wait until the shader is built, or say what is wrong in it."""
@@ -822,6 +846,12 @@ class Renderer:
         grid[:, :, :3] = np.linalg.inv(turns).transpose(0, 2, 1)
         grid[:, :, 3] = finish[:, :3]
         records[:, 24:] = finish[:, 3:]
+        if self._paths:
+            for i, item in enumerate(items):
+                if hasattr(item, "bulb"):
+                    # Rays see the drawn bulb. Its lamp alone lights the scene.
+                    casts[i] = 0
+                    records[i, 31] = -1-item.bulb
         lit = np.flatnonzero(casts & 1) if shadows else ()
         sun = None
         if len(lit):
@@ -981,9 +1011,11 @@ class Renderer:
         `within` is the share of the way between them, around its middle, that is exposed.
         """
         (first, a), (last, b) = opening, closing
+        if a.near != b.near:
+            raise ValueError("the near plane moves during the exposure")
         def draw(away=False):
             if away: return "sweep", (opening, closing, frame_time), dict(within=within, shadows=shadows)
-            shares = [.5+within*((i+.5)/self._subframes-.5) for i in range(self._subframes)]
+            shares = [.5+within*(shutter_moment(self._paths,self._subframes,i)-.5) for i in range(self._subframes)]
             planes = [_mirror(x, (1-k)*np.asarray(a.eye, float)+k*np.asarray(b.eye, float)) for k in shares for x in (first, last)]
             if len({plane is None for plane in planes}) > 1 or None not in planes and np.ptp(planes) >= _STILL:
                 raise ValueError("What the water mirrors changes during the exposure")
@@ -1003,6 +1035,8 @@ class Renderer:
                 scene.sun = Sun(tuple(between(first.sun.direction, last.sun.direction)), float(between(first.sun.power, last.sun.power)),
                                 tuple(between(first.sun.color, last.sun.color)))
                 scene.ambient, scene.fog = float(between(first.ambient, last.ambient)), float(between(first.fog, last.fog))
+                if self._paths:
+                    scene.softness = float(between(getattr(first,"softness",.27), getattr(last,"softness",.27)))
                 scene.horizon, scene.zenith = tuple(between(first.horizon, last.horizon)), tuple(between(first.zenith, last.zenith))
                 for word in ("air", "clouds", "stars", "daylight"):
                     if hasattr(first, word) and hasattr(last, word):
@@ -1018,7 +1052,7 @@ class Renderer:
                     scene.focus_m = float(between(*focus))
                 lean = {"roll": float(between(a.roll, b.roll))} if hasattr(a, "roll") else {}
                 camera = replace(a, eye=tuple(between(a.eye, b.eye)), target=tuple(between(a.target, b.target)),
-                                 fov=float(between(a.fov, b.fov)), near=min(a.near,b.near), **lean)
+                                 fov=float(between(a.fov, b.fov)), near=a.near, **lean)
                 output = self._sample(scene, camera, shadows, i, frame_time, geometry, k, i*stride % total, shown=planes[2*i])
             return output
         return self._begin(draw)
@@ -1162,11 +1196,11 @@ class Renderer:
             raise ValueError("Use finite lamp settings")
         traced = getattr(scene,"daylight",0) and self._film and capabilities()["ray_tracing"]
         many = len(lamps)>64
-        if many and not traced:
+        if many and not (self._paths or traced):
             raise ValueError("For more than 64 lamps use s.light(time=21) and Film on a ray tracing Mac, or use emission")
 
-        # What glows without being a lamp of the scene goes to the light tree alone, however much there is.
-        glows = [*(lamps if many else ()),*(getattr(scene,"glows",()) if traced else ())]
+        # Paths meet glowing geometry itself. Only real lamps go after a Photo view.
+        glows = [*(lamps if many else ()),*(getattr(scene,"glows",()) if traced and not self._paths else ())]
         if many: lamps = lamps[:0]
 
         sky = getattr(scene,"atmosphere",())
@@ -1210,6 +1244,11 @@ class Renderer:
                 (self._bloom, self._detail, frame_time, moment),
                 (*getattr(scene,"area_position",(0,0,0)),getattr(scene,"area_radius",0)),
             ]
+            if self._paths:
+                # weather.z counts this look. The spare words in nature.yz give its first path and the full count.
+                values[18,2], values[288,1] = _path_range(self._paths, total, i)
+                values[288,2] = self._paths
+                if not len(sky): values[289,3] = np.radians(getattr(scene,"softness",.27))
             if len(sky): values[18,3] *= abs(sky[6,3])
             if travel is not None:
                 values[299,2] = len(travel)
@@ -1260,6 +1299,9 @@ class Renderer:
         if status:
             if output >= 0:
                 self._outputs.append(output)
+            if status > 0:
+                self._stopped = status, error.value.decode(errors="replace")
+                raise _Stopped
             raise _failure(error)
         # Retain a reference only when a later sample can reuse this pose.
         if self._packed is geometry or travel is None and i+1<total:
@@ -1269,7 +1311,13 @@ class Renderer:
     def _begin(self, draw):
         """Draw a frame and keep how, until its pixels are here. Returns the function that waits for them."""
         with self._lock:
-            try: frame = [draw, draw(), None]
+            try:
+                frame = [draw, None, None]
+                try: frame[1] = draw()
+                except _Stopped:
+                    self._flight.append(frame)
+                    self._again()
+                    return partial(self._collect, frame)
             except crew.Refused:
                 if crew.inside or getattr(crew.current, "job", None): raise
                 return cache(partial(self._elsewhere, draw))
@@ -1321,7 +1369,7 @@ class Renderer:
     def _again(self):
         """Everything still under way was drawn on top of what was stopped, so it is all drawn once more, one frame at a time."""
         waiting, self._flight, shorter = self._flight, [], False
-        self._outputs += [frame[1] for frame in waiting]
+        self._outputs += [frame[1] for frame in waiting if frame[1] is not None]
         for frame in waiting:
             for tried in range(1, 6):
                 status, said = self._stopped
@@ -1332,7 +1380,8 @@ class Renderer:
                 time.sleep(.25*2**tried)
                 self._uploaded = self._geometry_key = self._packed = None
                 self._ring = {}
-                output = frame[0]()
+                try: output = frame[0]()
+                except _Stopped: continue
                 frame[2] = self._read(output)
                 self._outputs.append(output)
                 if frame[2] is not None:

@@ -646,6 +646,7 @@ class Shot:
         changing_light = any(k.startswith("light.") for k in data.get("tracks",{}))
         moving = moving or self.buildings and (changing_light or data.get("cuts") or "fly" in data["camera"] or
                   any(k.startswith("camera.") for k in data.get("tracks",{})) or any(self.meshes[k].moving for k in self.buildings))
+        self.has_faces = any(v["shape"] in ("person","measured") and "rig" not in v.get("person",{}) for v in data["objects"].values())
         self.static = (not self.joined and not self.crowds and not self.cities and not self.cars and not self.actions and not self.drops and not self.blows and not moving and all(item["shape"] not in ("person","measured","figure","sparks",*dynamics.SHAPES[1:]) and not movie(item.get("picture"))
                        for item in data["objects"].values()) and not any(
                        key.startswith(("world.","objects.","groups.","materials.","light.direction","lamps.")) for key in data.get("tracks",{})))
@@ -695,7 +696,7 @@ class Shot:
     def __reduce__(self):
         # What direct() found out goes along, so nobody plans the same flights again or draws at another detail.
         return opened, (self.written, self.data["duration"], {k: v for k, v in self.sites.items() if k in ("route", "passage")},
-                        {k: v for k, v in vars(self).items() if k in ("piece_detail", "picture_height", "flights", "crowd_views", "attention", "city_pixels")}, self.data.get("flight_eyes"))
+                        {k: v for k, v in vars(self).items() if k in ("piece_detail", "picture_height", "picture_aspect", "flights", "crowd_views", "attention", "city_pixels")}, self.data.get("flight_eyes"))
 
     def interval(self, time):
         cuts = self.data.get("cuts")
@@ -731,6 +732,9 @@ class Shot:
         light = p["light"]
         inside = next((k for k in self.places if (only := p["objects"][k].get("only")) is None or "room" in np.atleast_1d(only)), None)
         scene = Scene(surface_time=time)
+        from .lens import detail
+        scene.faces = detail(self,time,still or raw)
+        scene.aspect = getattr(self,"picture_aspect",16/9)
         scene.still = still
         if check:
             scene.check = check
@@ -864,8 +868,7 @@ class Shot:
         def transform(name): return placed(p["objects"][name])
         if camera is None: camera = dict(p["camera"])
         scene.pixels = getattr(self,"picture_height",None) or getattr(self,"piece_detail",None) or self.city_pixels
-        def actor_lens(pos):
-            if camera: return np.subtract(camera["eye"],pos),scene.pixels,camera.get("fov",45)
+        fine = getattr(scene,"faces",())
         lenses = self.sites.setdefault("lenses",{})
         if self.buildings and not query:
             # As fine as the lens sees it, and open or shut as the hour says.
@@ -909,9 +912,9 @@ class Shot:
         for name in self.deeds:
             entry = p["objects"][name]
             pos = entry.get("position",[0,0,0])
-            lens = actor_lens(pos)
-            if lens and "rig" in entry["person"]:
-                lens = hold(self.sites.setdefault("lenses",{}),("actor",name),lens[0],lens[2],lens[1])
+            lens = name in fine
+            if "rig" in entry["person"]:
+                lens = hold(lenses,("actor",name),np.subtract(camera["eye"],pos),camera.get("fov",45),scene.pixels)
             actors[name] = acted(past(name),time,entry["person"],entry.get("seed",0),materials.get(entry.get("material"),Surface("#286776")).color,
                                  pos,entry.get("rotation",[0,0,0])[2],props,lens,wind,getattr(scene,"check",None))
         def target(name):
@@ -955,7 +958,7 @@ class Shot:
                     from .grasp import targets
                     holds = targets(opts["grasp"],time,transform,pos,turn,scale)
                 ground = opts.get("ground")
-                make = partial(built,wind=wind,lens=actor_lens(pos),ground=(self.meshes[ground],*transform(ground)) if ground else None,position=pos,rotation=turn,scale=scale)
+                make = partial(built,wind=wind,lens=key in fine,ground=(self.meshes[ground],*transform(ground)) if ground else None,position=pos,rotation=turn,scale=scale)
                 dye = p["materials"].get(item.get("material"),{}).get("color","#286776")
                 mesh = later(past(key),(make,None,time,item.get("seed",0),dye,opts,holds))
             if item["shape"] == "model":
@@ -965,10 +968,7 @@ class Shot:
             if item["shape"] == "measured":
                 dye = materials[item["material"]].color if "material" in item else "#355064"
                 from .person import later, measured
-                pos,turn = transform(key)
-                lens = actor_lens(pos)
-                if lens: lens = np.linalg.solve(turn,lens[0]),*lens[1:]
-                mesh = later(past(key),(partial(measured,lens=lens),None,time,item.get("physique","athlete"),item.get("goal"),dye))
+                mesh = later(past(key),(partial(measured,lens=key in fine),None,time,item.get("physique","athlete"),item.get("goal"),dye))
                 look = Surface("#ffffff")
             elif item["shape"] == "person":
                 look = replace(materials.get(item.get("material"),Surface()),color="#ffffff")
@@ -1009,6 +1009,7 @@ class Shot:
             instance = scene.add(mesh, look,
                                  **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item})
             instance.owner = key
+            if item["shape"] in ("person","measured") and "rig" not in item.get("person",{}): instance.face_key = key
             if "sites" in item: instance.sites = item["sites"]
             if "pivot" in item: instance.position = joins.anchored(instance.position,instance.transform,item["pivot"])
             if item["shape"] in ("place","model") or key in actors: roots[key] = joins.drawn(instance)
@@ -1057,12 +1058,13 @@ class Shot:
             if only is not None: return ways.put(o,*ways.frames(self.data,only,p))
             if getattr(o.mesh,"sea",None) is not None:
                 scene.reflection_z = o.position[2]+o.transform[2,2]*o.mesh.sea
-        for key, lamp in p.get("lamps",{}).items():
+        for index, (key, lamp) in enumerate(p.get("lamps",{}).items()):
             if lamp.get("show"):
                 mesh, look, at, turn = bulb(**lamp)
                 one = scene.add(mesh,look,at,casts_shadow=False)
                 one.owner = "lamp "+key                                  # whose it is, for all that comes after the objects. No object has a space in its name
                 one.transform, one.traced = turn, False
+                one.bulb = index
         for key, made in self.sculptures.items():                       # the largest part stands in for the whole above
             item = p["objects"][key]
             for part, mesh in shaped[key][0].items():
@@ -1277,11 +1279,16 @@ def whole_view(scene, camera, bends=False, automatic=True, extend=True):
         for i in np.flatnonzero(outside < 2*Camera.near):
             o = objects[i]
             if hasattr(o, "records"):
-                centres, radii = (o.balls[:, :3], o.balls[:, 3]) if hasattr(o, "balls") else (o.records[:, 3:12:4], o.reach)
-                distance[i] = max(outside[i], np.abs(np.linalg.norm(centres-eye, axis=1)-radii).min())
+                from .swarm import clearance
+                distance[i] = max(outside[i], clearance(o, eye))
+        # Even a point at the corner of the picture is at least this far forward.
+        ahead = np.subtract(camera.target, eye)
+        ahead /= np.linalg.norm(ahead)
+        corner = 1/math.sqrt(1+(1+getattr(scene,"aspect",16/9)**2)*math.tan(math.radians(camera.fov/2))**2)
+        depth = np.maximum(((boxes-eye) @ ahead).min(1), distance*corner).min()
         # Ease back to the target setting over one plane width. A floor a metre down need not change a street view.
         closest = float(distance.min())
-        near = max(near_plane(closest), closest-Camera.near)
+        near = max(1e-5, min(.9*depth, max(near_plane(closest), closest-Camera.near)))
         if near < camera.near: camera = replace(camera, near=near)
     if not extend: return camera
     from .flatten import mirror
@@ -1298,7 +1305,7 @@ def whole_view(scene, camera, bends=False, automatic=True, extend=True):
         return replace(camera, far=1.01*far)
     # Depth far away is only as fine as the near plane allows. High above everything it can start further off.
     close = min(float(outside.min()), water or math.inf)
-    high = min(.5*close, close-Camera.near, np.linalg.norm(np.subtract(camera.target,eye))-Camera.near)
+    high = min(.9*depth, .5*close, close-Camera.near, np.linalg.norm(np.subtract(camera.target,eye))-Camera.near)
     return replace(camera, near=max(camera.near, high), far=1.01*far)
 
 

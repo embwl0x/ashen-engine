@@ -16,7 +16,7 @@ from .hand import both, laid_out, written
 from .once import stamp
 from .quality import OPTIONS
 from .reel import Home
-from .render import Drawing, optics
+from .render import Drawing, optics, plain
 from .scene import Shot
 from .surfaces import Refinement
 from .update import changed, use
@@ -188,7 +188,7 @@ class Ready:
         beside = ask.get("scene"), ask.get("receipt")
         receipt = json.loads(Path(beside[1]).read_text()) if all(beside) else None
         name, what, at, until, look, fps, shape = source(ask["take"], ask.get("media"), ask["at"], scene=beside[0], receipt=receipt, shape=ask.get("shape"))
-        key = ask["take"], ask.get("media"), *beside, name, told(what)
+        key = ask["take"], ask.get("media"), *beside, name, look, told(what)
         word = sha256(json.dumps([str(Path(beside[0] or ask["take"]).resolve()), name, key[-1]]).encode()).hexdigest()[:20]
         if key != self.key or any(stamp(m.__file__) != self.home.files.get(os.path.abspath(m.__file__)) for m in self.home.modules.values()): self.close()
         self.word, self.found = word, (key, name, what, at, until, look, fps, shape)
@@ -250,10 +250,11 @@ class Ready:
             shot = self.shot
             look = {k: v for k, v in self.look.items() if k in OPTIONS and k not in ("codec", "scale")}
             if quick:
+                plain(look)
                 look.update(subframes=1, shutter=0)
-            elif look.get("quality", "film") == "film":
+                look.pop("aperture", None); look.pop("focus", None)      # one look has everything sharp
+            elif look.get("quality", "film") == "film" and look.get("lighting") != "paths":
                 look["subframes"] = max(16, look.get("subframes", 0), 48 if getattr(shot, "places", None) else 32 if getattr(shot, "soft", False) else 0)
-            if quick: look.pop("aperture", None); look.pop("focus", None)      # one look has everything sharp
             plan, settings = optics(shot, look, "closer", "full", *size, 1, self.fps)
             plan["internal"] = [round(self.high*size[0]/size[1]), self.high]
             draw = Closer(shot, plan, settings, size, action="closer", reusable=False)
