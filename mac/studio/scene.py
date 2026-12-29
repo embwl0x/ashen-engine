@@ -897,7 +897,13 @@ class Shot:
             return self.stand(quiet(),p,time,wind,key,{},frames)
         return joins.Frames({},joins.links(p),posed=p,make=make,time=time)
 
-    def stand(self, scene, p, time, wind, only=None, camera=None, query=None):
+    def before(self, who, t):
+        """Props after earlier actors, just before this person reaches for one."""
+        p = pose(self.data,t,weather=True)
+        dynamics.apply_drops(self.drops,p,t)
+        return self.stand(quiet(),p,t,p.get("state",p["light"]).get("wind",(0,0)),camera={},before=who)
+
+    def stand(self, scene, p, time, wind, only=None, camera=None, query=None, before=None):
         """Put everything into a scene as it is posed at a moment, or only one thing."""
         from .act import Shown
         looks = p["materials"]
@@ -921,7 +927,7 @@ class Shot:
             eye = frames.parent(key).eye(camera["eye"],transform(key)[0]) if frames else np.subtract(camera["eye"],pos)
             return eye,scene.pixels,camera.get("fov",45)
         lenses = self.sites.setdefault("lenses",{})
-        if self.buildings and not query:
+        if self.buildings and not query and not before:
             # As fine as the lens sees it, and open or shut as the hour says.
             from .urban import tower
             raised = {}
@@ -935,7 +941,7 @@ class Shot:
             if raised:
                 finish([],raised)
                 self.meshes.update(raised)
-        if self.cities and not only and not query:
+        if self.cities and not only and not query and not before:
             from .urban import city, terrain
             for key,(_,opts) in self.cities.items():
                 item = p["objects"][key]
@@ -969,12 +975,13 @@ class Shot:
         for name in deeds:
             entry = p["objects"][name]
             pos = entry.get("position",[0,0,0])
+            if name==before: return props,pos,entry.get("rotation",[0,0,0])[2],dressed(entry)
             lens = name in fine
             if "rig" in entry["person"]:
                 lens = actor_lens(name,pos)
                 if lens: lens = hold(lenses,("actor",name),lens[0],lens[2],lens[1])
             actors[name] = acted(past(name),time,dressed(entry),entry.get("seed",0),materials.get(entry.get("material"),Surface("#286776")).color,
-                                 pos,entry.get("rotation",[0,0,0])[2],props,lens,breeze(name)[0],getattr(scene,"check",None))
+                                 pos,entry.get("rotation",[0,0,0])[2],props,lens,breeze(name)[0],getattr(scene,"check",None),(self,name))
         def target(name):
             if name not in p["objects"]: raise Problem("toward",f"No object called {name}")
             return ways.whereabouts(self,name,time,frames) if frames else self.where(name,time)

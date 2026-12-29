@@ -74,7 +74,7 @@ def called(how):
 
 
 class Felt(BaseException):
-    """Ends a look at a shot that only asks what wind a figure feels."""
+    """Ends a look at a shot that only asks what reaches a figure."""
 
 
 class Waiting(Swarm):
@@ -103,7 +103,7 @@ class CrowdMesh(Later):
 
 
 class Stage:
-    check = sample = None
+    check = sample = script = before = None
     placed = False
 
     def __init__(self, t, duration):
@@ -697,7 +697,10 @@ class Stage:
                 lens = eye,getattr(self,"pixels",1080),camera.fov
                 if self.view is self.opening and key not in held and not (on or self.inside): self.unaimed.append((key,pos))
                 else: lens = hold(held,key,lens[0],lens[2],lens[1])
-            mesh = acted(self.past(name or self.unnamed()),self.t,settings,seed,color,pos,heading,dict(zip(self.meshes,self.scene.objects)),lens,wind,self.check)
+            props = dict(zip(self.meshes,self.scene.objects))
+            if self.before==seat: raise Felt(props,pos,heading,settings)
+            mesh = acted(self.past(name or self.unnamed()),self.t,settings,seed,color,pos,heading,props,lens,wind,self.check,
+                         (self.script,seat) if self.script else None)
             one = self.add(mesh,name=name,shadow=shadow,tag=tag,on=on)
             self.roots[next(reversed(self.meshes))] = joins.Frame(rotate(z=heading),pos)
             if "rig" not in settings: one.face_key = seat
@@ -1245,7 +1248,7 @@ class Script:
         """Run the shot on this stage. Only when a hand has changed something or somebody looks at it from the bench do its
         calls go through a door."""
         from .cloth import recording
-        stage.airs = self.air
+        stage.script,stage.airs = self,self.air
         if not stage.sought and not bodies: stage.sample = self.sample
         stage.ahead = partial(self.together, stage, t, stage.view, self.data.get("hand"))
         hand, look, told = self.data.get("hand"), self.data.get("look"), getattr(stage.meshes, "told", None)
@@ -1406,15 +1409,21 @@ class Script:
         stage.frame = self.frame
         return stage
 
-    def moment(self, who, time):
+    def before(self, who, t):
+        return self.moment(who,t,before=True)
+
+    def moment(self, who, time, before=False):
         """Everybody at another time, only written down, and the wind."""
         stage = Stage(time, self.data["duration"])
         stage.past = lambda name: None
         stage.lenses, stage.scene.still = {**self.sites.get("lenses",{}), "still": True}, True
         stage.pixels = getattr(self,"piece_detail",None) or 1080
         stage.scene.pixels = getattr(self,"picture_height",None) or stage.pixels
-        with redirect_stdout(sys.stderr):
-            self.play(stage, time,bodies=True)
+        if before: stage.before = who
+        try:
+            with redirect_stdout(sys.stderr): self.play(stage, time,bodies=True)
+        except Felt as found: return found.args
+        if before: raise ValueError(f"Give {who} a place at {time:.3f} seconds to take the prop")
         return {k: o for k, o in zip(stage.meshes, stage.scene.objects) if o.mesh.__dict__.get("person")}, getattr(stage.scene, "wind", (0, 0))
 
     def look(self, time):

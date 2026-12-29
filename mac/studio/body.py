@@ -270,6 +270,28 @@ def clear(b,p,rows):
             if "touch" in row: break
 
 
+def last_free(distance):
+    # A pad already inside may come out, but never drive deeper or go back in.
+    best = np.maximum.accumulate(np.minimum(distance,0),axis=0)
+    hit = distance<best-1e-9
+    return np.where(hit.any(0),np.maximum(0,hit.argmax(0)-1),len(distance)-1)
+
+
+def between_fingers(chain):
+    """Segment distances between neighbouring fingers at each curl."""
+    a,b = chain[:,:-1,:-1,None],chain[:,1:,None,:-1]
+    u,v = chain[:,:-1,1:,None]-a,chain[:,1:,None,1:]-b
+    def dot(x,y): return (x*y).sum(-1)
+    d = a-b
+    uu,uv,vv = dot(u,u),dot(u,v),dot(v,v)
+    du,dv = dot(d,u),dot(d,v)
+    # Closest points on the two lines, then on the segments if either ran past an end.
+    x = np.clip((uv*dv-vv*du)/np.maximum(uu*vv-uv*uv,1e-20),0,1)
+    y = np.clip((uv*x+dv)/np.maximum(vv,1e-12),0,1)
+    x = np.clip((uv*y-du)/np.maximum(uu,1e-12),0,1)
+    return np.linalg.norm(d+u*x[...,None]-v*y[...,None],axis=-1)
+
+
 def close(j,suffix,s,H,at,curls,hold,steps_per_curl,thickness):
     # Sweep the pads in hand space. Stop each finger at its first contact, even on a thin handle.
     wrist = j["hand"+suffix]
@@ -316,6 +338,14 @@ def close(j,suffix,s,H,at,curls,hold,steps_per_curl,thickness):
         bones = point[:,None]+np.cumsum(np.stack(tips,2),axis=2)
         hit = (bones[:,:,2]@along<length) & (bones[:,:,2]@(-s*n)<thickness+pad)
         stop = np.where(hit.any(0),np.maximum(0,hit.argmax(0)-1),len(steps)-1)
+        roots = np.broadcast_to(point[1:,None],bones[:,1:,:1].shape)
+        for _ in range(3):
+            folded = bones[np.minimum(np.arange(len(steps))[:,None],stop[1:]),np.arange(1,5)]
+            gap_to = between_fingers(np.concatenate((roots,folded),2))
+            free = last_free(gap_to-(pad[1:-1]+pad[2:])[:,None,None]).min((1,2))
+            if np.all(free==len(steps)-1): break
+            stop[1:-1] = np.minimum(stop[1:-1],free)
+            stop[2:] = np.minimum(stop[2:],free)
         # The thumb closes last, across the folded fingers.
         closed = bones[stop[1:],np.arange(1,5)]
         thumb = bones[:,0]
@@ -332,8 +362,7 @@ def close(j,suffix,s,H,at,curls,hold,steps_per_curl,thickness):
         if hold is not None:
             d = ((parent@rot)@segments[:,i,:,None])[...,0]
             points = (point[:,None]+d[:,:,None,:]*np.array([.5,1])[None,None,:,None])@H.T+at
-            hit = gap(hold,points).min(2)<=pad
-            stop = np.where(hit.any(0),np.maximum(0,hit.argmax(0)-1),len(steps)-1)
+            stop = last_free(gap(hold,points)-pad[:,None]).min(1)
             rot = rot[stop,np.arange(5)]
         else: rot = rot[0]
         parent = parent@rot
@@ -441,14 +470,18 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None,bend_back=0):
             target = sum(w*np.asarray(r.get("gaze",origin+world@[0,-2,scale*.9])) for w,r in keys)
             d = world.T@(target-origin)-j["head"]-shift
             azimuth = np.arctan2(d[0],-d[1])
-            if isinstance(track,list) and (not deed or any(r.get("gaze") is not track[0].get("gaze") for r in track)):
-                # Count turns from the keys, even when asked for a single frame out of order.
-                angles = []
-                for key in track:
-                    if key["at"]>=u-lag: break
+            limit = np.radians(105)
+            if abs(azimuth)>limit and isinstance(track,list):
+                # Keep the side from which the gaze went behind us. On the far side turn back through centre.
+                angles = [azimuth]
+                for key in reversed(track):
+                    if key["at"]>=u-lag: continue
                     v = rotate(z=-key.get("heading",0))@(np.asarray(key.get("gaze",target))-key.get("to",[0,0,0]))-j["head"]
-                    angles.append(np.arctan2(v[0],-v[1]))
-                azimuth = np.unwrap([*angles,azimuth])[-1]
+                    entry = np.arctan2(v[0],-v[1])
+                    angles.append(entry)
+                    if abs(entry)<=limit: break
+                if azimuth*np.unwrap(angles[::-1])[-1]<0:
+                    azimuth = -np.sign(azimuth)*limit*(1-2*ease(np.pi,limit,abs(azimuth)))
             pitch,yaw = np.clip(np.degrees([np.arctan2(-d[2],np.linalg.norm(d[:2])),azimuth]),[-46,-105],[52,105])
             R[bone] = rotate(share*pitch,0,share*yaw)@R[bone]
     legs,rounds = [],[]
@@ -574,14 +607,14 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None,bend_back=0):
         bind(origin+world@head,world@face,world@chest,rows)
         if adjust is None and not seat:
             # A low grip needs both knees. Allow for the last few cm of shoulder travel.
-            lower = low = 0.
-            for suffix,_ in SIDE:
-                if not any("hand"+suffix in r for _,r in rows): continue
+            hands = {k:get("hand"+k,origin+world@j["hand"+k])-origin for k,_ in SIDE if any("hand"+k in r for _,r in rows)}
+            depth = max((j["pelvis"][2]-p[2] for p in hands.values()),default=0)
+            low = np.clip(depth/(.22*scale),0,1)
+            lower = 0.
+            for suffix,p in hands.items():
                 arm,elbow,wrist = (j[k+suffix] for k in ("upperarm","lowerarm","hand"))
-                d = world.T@(get("hand"+suffix,origin+world@wrist)-origin)-base-chest@(arm-last)
+                d = world.T@p-base-chest@(arm-last)
                 length = np.linalg.norm(arm-elbow)+np.linalg.norm(elbow-wrist)
-                depth = j["pelvis"][2]-(get("hand"+suffix,origin+world@wrist)-origin)[2]
-                low = max(low,np.clip(depth/(.22*scale),0,1))
                 lower = max(lower,-d[2]-np.sqrt(max(0,(length+(.004-.018*low)*scale)**2-d[:2]@d[:2])))
             if not bend_back and low and lower>.18*scale and get("touch"):
                 bend_back = min(46,190*(lower/scale-.18))*get("touch")*low
@@ -620,14 +653,16 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None,bend_back=0):
         # Key the bend plane and palm at the ends of a reach. A chord through the shoulder
         # shortens the arm, and projecting an edge anew at every point can reverse it.
         blend = weight and len(rows)==2 and all("hand"+suffix not in r and "lap" not in r for _,r in rows)
-        minimum = np.sqrt(a*a+c*c+2*a*c*np.cos(np.radians(145)))
+        def minimum(r):
+            if any(k+suffix in r for k in ("hand","elbow","hold")) or "lap" in r: return abs(a-c)
+            return np.sqrt(a*a+c*c+2*a*c*np.cos(np.radians(150)))
         if blend:
             def reach(row):
                 if "reach"+suffix not in row:
                     return frame(rest,upper),np.linalg.norm(rest),frame(lower,edge),frame(hand,edge)
                 d = np.asarray(row["reach"+suffix])*(a+c)
                 if not np.any(d): d = np.array([0.,0.,-.001])
-                length = np.clip(np.linalg.norm(d),minimum,.998*(a+c))
+                length = np.clip(np.linalg.norm(d),minimum(row),a+c)
                 pole = chest.T@row.get("elbow"+suffix,[s*.55,.32,-1])
                 goal = norm(d)*length
                 fore = goal-hinge(np.zeros(3),goal,pole,a,c)
@@ -643,14 +678,13 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None,bend_back=0):
             fore = arc(B0,B1,f)
             edge = spin(between(fore[:,2],lower))@fore[:,0]
             palm_frame = arc(H0,H1,f)
-            if s>0: palm_frame = rotate(y=24*np.sin(11*u)*get("wave"))@palm_frame
         for iteration in range(3 if weight and not blend else 1):
             if weight and not blend:
                 root = shoulder+chest@C@(arm-collar)
                 goal = sum(w*(lap[suffix]-root if "lap" in r and "hand"+suffix not in r and not (deed and "reach"+suffix in r) else world.T@(np.asarray(r["hand"+suffix])-origin)-root if "hand"+suffix in r else
                               chest@((a+c)*np.asarray(r["reach"+suffix])) if "reach"+suffix in r else chest@rest) for w,r in rows)
                 if np.linalg.norm(goal)<1e-6: goal = np.array([0.,0.,-.001])
-                goal = norm(goal)*np.clip(np.linalg.norm(goal),minimum,.998*(a+c))
+                goal = norm(goal)*np.clip(np.linalg.norm(goal),sum(w*minimum(r) for w,r in rows),a+c)
                 pole = get("elbow"+suffix,[s*.55,.32,-1])
                 if deed and seat and not any("hand"+suffix in r for _,r in rows):
                     pole = [s*.88,.43,-.32]
@@ -661,7 +695,6 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None,bend_back=0):
                 if get("lap") and not any("hand"+suffix in r for _,r in rows):
                     hand = (1-seat)*hand+seat*np.array([0,-1,-.07])
                     edge = (1-seat)*np.asarray(edge)+seat*np.array([-s,0,0])
-                if s>0: hand = rotate(y=24*np.sin(11*u)*get("wave"))@hand
             if direct:
                 if "_palm"+suffix in row:
                     axis = norm(-lower)
@@ -681,8 +714,10 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None,bend_back=0):
         twist = np.eye(3) if high else C.T
         B = frame(twist@lower,twist@edge)@frame(wrist-elbow,across).T
         R["upperarm"+suffix],R["lowerarm"+suffix] = A,A.T@B
-        palm_frame = twist@palm_frame if blend else frame(twist@hand,twist@edge)
-        R["hand"+suffix] = B.T@palm_frame@frame(palm,across).T
+        if rows[0][1].get("_wrists"): continue
+        if not blend: palm_frame = frame(hand,edge)
+        if s>0 and weight: palm_frame = rotate(y=24*np.sin(11*u)*get("wave"))@palm_frame
+        R["hand"+suffix] = B.T@twist@palm_frame@frame(palm,across).T
         curl = grip.get(suffix[1:],"relaxed") if isinstance(grip,dict) else grip
         def curls(key):
             if isinstance(key,str) and key in GRIP: return np.array(GRIP[key])
@@ -740,6 +775,7 @@ def skin(b,M,T):
     linear = (A@b.points[i,:,None])[:,:,0]+b.skin[i]@T
     p[i] += .72*(linear-p[i])
     for _ in range(3): p[i] += b.relax*(b.around@p-p[i])
+    if not any((M[chest].T@M[arm]@axis)[2]>0 for _,axis,arm,chest in b.shoulders): return p
     for shoulder,arm,chest,ring,rim,spread in b.armpits:
         # Spread the change of skin weights across the fold only as the elbow rises.
         rise = (M[chest].T@M[arm]@shoulder)[2]
@@ -767,6 +803,29 @@ def cut(p,attr,t,d):
 class Body(SimpleNamespace):
     @cached_property
     def tree(self): return cKDTree(self.points)
+
+    @cached_property
+    def armpits(self):
+        v,t,j,w = self.points,self.triangles,self.joints,self.weights
+        edge,h = t.ravel(),self.who["height"]*.01
+        other = np.roll(t,-1,1).ravel()
+        lengths = np.linalg.norm(v[other]-v[edge],axis=1)
+        links = csr_matrix((1/np.maximum(lengths,.002*h)**2,(edge,other)),shape=(len(v),len(v)))
+        armpits = []
+        for suffix,axis,upper,chest in self.shoulders:
+            patch = (w[:,upper]>.02)&(w[:,chest]>.01)&(v[:,2]<j["upperarm"+suffix][2])
+            for _ in range(3): patch |= links@patch>0
+            fold_ids = np.flatnonzero(patch)
+            if len(fold_ids):
+                # Harmonic weights from the rim of the armpit. Short edges resist stretch most.
+                from scipy.sparse.linalg import spsolve
+                local = links[fold_ids]
+                rim = np.setdiff1d(local.indices,fold_ids)
+                laplace = diags(np.asarray(local.sum(1)).ravel())-local[:,fold_ids]
+                if len(rim):
+                    spread = spsolve(laplace,local[:,rim].toarray()).reshape(len(fold_ids),-1)
+                    armpits.append((axis,upper,chest,fold_ids,rim,spread))
+        return armpits
 
     def distance(self,points):
         """Signed distance near the cloth, in metres. Project on the nearest tangent plane."""
@@ -954,26 +1013,12 @@ def body(who=None,*,pixels=1080,head=False):
     fold = np.flatnonzero((w[:,[3,4,5,6,13,14,17,18,19,20]].sum(1)>.02)&(w.max(1)<.999))
     around = csr_matrix((1/np.bincount(edge)[edge],(edge,np.roll(t,-1,1).ravel())),shape=(len(v),len(v)))[fold]
     relax = np.minimum(.48,2*(1-w[fold].max(1)))[:,None]*min(1,pixels/650)
-    arms,thickness,armpits = {},{},[]
-    other = np.roll(t,-1,1).ravel()
-    lengths = np.linalg.norm(v[other]-v[edge],axis=1)
-    links = csr_matrix((1/np.maximum(lengths,.002*h)**2,(edge,other)),shape=(len(v),len(v)))
+    arms,thickness,shoulders = {},{},[]
     for suffix,s in SIDE:
         upper = k.bones.index("upperarm"+suffix)
         axis = norm(j["lowerarm"+suffix]-j["upperarm"+suffix])
         chest = k.bones.index("spine_03")
-        patch = (w[:,upper]>.02)&(w[:,chest]>.01)&(v[:,2]<j["upperarm"+suffix][2])
-        for _ in range(3): patch |= links@patch>0
-        fold_ids = np.flatnonzero(patch)
-        if len(fold_ids):
-            # Harmonic weights from the rim of the armpit. Short edges resist stretch most.
-            from scipy.sparse.linalg import spsolve
-            local = links[fold_ids]
-            rim = np.setdiff1d(local.indices,fold_ids)
-            laplace = diags(np.asarray(local.sum(1)).ravel())-local[:,fold_ids]
-            if len(rim):
-                spread = spsolve(laplace,local[:,rim].toarray()).reshape(len(fold_ids),-1)
-                armpits.append((axis,upper,chest,fold_ids,rim,spread))
+        shoulders.append((suffix,axis,upper,chest))
         wrist = j["hand"+suffix]
         palm = j["middle_01"+suffix]-wrist
         across = j["index_01"+suffix]-j["pinky_01"+suffix]
@@ -985,7 +1030,7 @@ def body(who=None,*,pixels=1080,head=False):
         bands.append((np.flatnonzero((abs(x)>.34)&(x*s>0)),"hand"+suffix,"lowerarm"+suffix,.012*h,0))
         arms[s] = arm>.15,np.flatnonzero(fore>.65),np.flatnonzero(hand>.3)
     return Body(coarser=coarser,bands=bands,parent=parent,legs=legs,arms=arms,sitting=(w[:,1]+w[:,3]+w[:,4]>.65)&(z>-.1),fold=fold,around=around,relax=relax,hems=hems,points=v,pixels=pixels,fine=near,neighbours=neighbours,triangles=t,normals=normals(v,t),joints=j,uv=k.uv[ids],weights=w,ring=ring,
-                cloth=k.cloth[ids],who=q,skin=csr_matrix(w),feet=k.v[ids,2]<-.69,soles=soles,soft=soft,thickness=thickness,armpits=armpits)
+                cloth=k.cloth[ids],who=q,skin=csr_matrix(w),feet=k.v[ids,2]<-.69,soles=soles,soft=soft,thickness=thickness,shoulders=shoulders)
 
 
 def stride(people,keys=24):
@@ -1947,7 +1992,7 @@ def creature(text,rows,t,origin,heading,color,gravity,lens=None,wind=(0,0),check
         rest = r["p"]
         motion = np.sin(phase-6.28*r.get("lag",0))*active+.16*np.sin(3*t+rest[0,1]/h)
         angles = np.asarray(r.get("swing",[0,0,0]),float)*motion
-        wing = r.get("flap",0)*gait.get("wing",0)*np.sign(rest[0,0])*active**2
+        wing = r.get("flap",0)*gait.get("wing",0)*np.sign(rest[0,0])
         angles[1] += wing*64*motion
         angles[:2] += r.get("lag",0)*air[::-1]*2
         p = spine(rest,r.get("level",0))
