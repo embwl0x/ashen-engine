@@ -1363,6 +1363,7 @@ class Build:
         rows = self.stage.nodes[node]; size = np.asarray(rows.size, float)
         old = next((t for t in self.tracks if t[0] == node and t[1] == "size"), None)
         flips = times[1:][seen[1:] != seen[:-1]]
+        if self.end is not None: flips = flips[flips <= self.end]
         at = np.unique(np.concatenate(([self.t0], flips, flips-.001, *(() if old is None else (old[2],))))); at = at[at >= self.t0]
         shown = seen[np.clip(np.searchsorted(times, at, "right")-1, 0, len(times)-1)]
         sizes = sample(old[2], old[3], at) if old is not None else np.tile(size, (len(at), 1))

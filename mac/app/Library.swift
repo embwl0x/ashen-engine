@@ -286,7 +286,7 @@ final class Library {
                         let folder = "\(base)/\(name)/\(one)"
                         here.append((folder, 0))
                     }
-                } else if name.hasPrefix("score-") {          // it is about a movie that lies in another folder
+                } else if name.hasPrefix("score-") || name.hasPrefix("watch-") && takes[base+"/"+name]?.first?.watched == nil {
                     here.append((base+"/"+name, 0))
                 } else if let at = Reader.stamp(base+"/"+name) { here.append((base+"/"+name, at)) }
             }

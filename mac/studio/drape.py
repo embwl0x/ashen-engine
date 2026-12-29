@@ -429,5 +429,9 @@ def fall(d, h, before, first, poses):
         else: hip = c.pins[n:]
         go = (pins[n:]-hip)*RATE
         c.step((first+i)/RATE, 1/RATE, pins=pins, bodies=bodies, seat=seat(d, pins), wind=wind, steps=20)
-        c.v[:n] = go+(c.v[:n]-go)*np.float32(np.exp(-float(d.get("calm", CALM))/RATE)); away = around(d, c.p[:n].astype(float), bodies) if n <= 255 else np.zeros((n, 3)); c.p[:n] += away.astype("f4"); c.v[:n] += (.5*RATE*away).astype("f4"); frames[i] = c.p[:n]
+        c.v[:n] = go+(c.v[:n]-go)*np.float32(np.exp(-float(d.get("calm", CALM))/RATE))
+        if "soft" in d and n <= 255:
+            away = around(d, c.p[:n].astype(float), bodies)
+            c.p[:n] += away.astype("f4"); c.v[:n] += (.5*RATE*away).astype("f4")
+        frames[i] = c.p[:n]
     return frames, (c.p, c.v, c.pins, c.bodies)
