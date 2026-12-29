@@ -186,15 +186,28 @@ def growing(mesh, age):
     return settle(m)
 
 
+def leaf_size(spec):
+    return spec.get("leaf_size",min(.042,.07/max(.001,spec.get("height",3))))
+
+
+def growth(spec):
+    get = spec.get
+    h,trunk,spread = get("height",3),get("trunk",.023),get("spread",.56)
+    branches,size = get("branching",17),leaf_size(spec)
+    if h<=0 or branches<1: raise ValueError("Give positive height and branching")
+    levels = get("levels")
+    if levels is None: levels = [] if "body" in spec else tree(h,trunk,spread,branches,"",size,.2,.17)["levels"]
+    return h,trunk,spread,branches,size,levels
+
+
 @lasting
 def grown(rule):
     """A plant from what kind it is, as text, and its seed."""
     key,seed = rule
     spec = json.loads(key)
     get = spec.get
-    h,trunk,spread = get("height",3),get("trunk",.023),get("spread",.56)
-    branches,leaf,size = get("branching",17),get("leaf","round"),get("leaf_size",min(.042,.07/max(.001,h)))
-    if h<=0 or branches<1: raise ValueError("Give positive height and branching")
+    h,trunk,spread,branches,size,levels = growth(spec)
+    leaf = get("leaf","round")
     rng = np.random.default_rng(seed)
     rand,normal = rng.uniform,rng.normal
     bark,green = pigment(get("bark","#604635")),pigment(get("color","#81776a" if "body" in spec else "#617636"))
@@ -338,8 +351,6 @@ def grown(rule):
             shell(d[:,None,None]+q[np.r_[0:len(q)-1:3,-1],::3]*rand(.047,.24,(chips,1,1,1)),paint,[.87,0,.74])
 
     if "body" in spec: body(np.zeros((1,3)),get("body"),spread,green)
-    levels = get("levels")
-    if levels is None: levels = [] if "body" in spec else tree(h,trunk,spread,branches,"",size,.2,.17)["levels"]
     wood_id = recipe(get("made") or dict(like="bark",color=get("bark","#604635"))) if levels else 0
     paths,live,room = [],[],ROOM-2*get("litter",0)
     for index,level in enumerate(levels):
@@ -780,11 +791,18 @@ def soiled(layer,weather):
     return Surface(layer.get("color","#ffffff"),made=layer.get("made","earth"),top="snow" if weather["snow"] else None)
 
 
+def fading(stand,size,density=1):
+    """Distance where thinning to nothing begins. Twice this far the last plant is gone."""
+    if density<=0: return 0
+    if stand and stand.get("fill"): return stand.get("height",3)*np.mean(size)/.017
+    return 53/np.sqrt(density)
+
+
 def broader(stand,size,d):
     """From d metres away: how many times as broad as it grew a blade is drawn, to be about a pixel and a half wide and stand for
     as many of its kind, and how much of the sward is drawn at all. Where it is a few pixels high the ground shows it."""
     tall = stand.get("height",3)*np.mean(size)
-    return np.maximum(1,.0014*d/(tall*stand.get("leaf_size",.03))),np.clip(2-.017*d/tall,0,1)
+    return np.maximum(1,.0014*d/(tall*leaf_size(stand))),np.clip(2-d/fading(stand,size),0,1)
 
 
 def merged(broad,density):
@@ -804,8 +822,9 @@ def sward(key,k,density):
     if not k: return key
     spec,many = json.loads(key),2**(k-1)
     feet = merged(many,density)
-    levels = [dict(l,steps=1+(k<3),scatter=np.hypot(l.get("scatter",0),(feet**.4-1)*spec.get("spread",.56))) for l in spec["levels"]]
-    return json.dumps(dict(spec,branching=max(2,round(spec.get("branching",17)*feet/many)),leaf_size=spec.get("leaf_size",.03)*many,litter=0,levels=levels))
+    _,_,spread,branches,size,levels = growth(spec)
+    levels = [dict(l,steps=1+(k<3),scatter=np.hypot(l.get("scatter",0),(feet**.4-1)*spread)) for l in levels]
+    return json.dumps(dict(spec,branching=max(2,round(branches*feet/many)),leaf_size=size*many,litter=0,levels=levels))
 
 
 def harvest(layer,plot):
@@ -821,7 +840,7 @@ def coverage(piece):
     r = plant.get("footprint",plant.get("height",3)*plant.get("spread",.56))*np.mean(piece.get("size",[.8,1.25]))
     if density<0: raise ValueError("Use density 0 to leave out a piece, or a positive count per square metre")
     # Blades leave gaps, so they cover the ground as far as they are broad.
-    broad = plant.get("branching",17)*plant.get("leaf_size",.03)*(plant.get("height",3)*np.mean(piece.get("size",[.8,1.25])))**2 if plant.get("fill") else np.pi*r*r
+    broad = plant.get("branching",17)*leaf_size(plant)*(plant.get("height",3)*np.mean(piece.get("size",[.8,1.25])))**2 if plant.get("fill") else np.pi*r*r
     return plant,density,r,1-np.exp(-density*broad)
 
 
@@ -961,9 +980,10 @@ def sown(m, transform, position, barriers, radius, soil, *, count=500, slope=(0,
             live = np.flatnonzero((area>0)&(shown>0))
             rate = density*np.sqrt(shown[live])/merged(broad[live],density)
         else:
-            live = np.flatnonzero((area>0)&(d*np.sqrt(density)<106*reach))
+            fade = reach*fading(stand,size,density)
+            live = np.flatnonzero((area>0)&(d<2*fade))
             near = d[live]
-            rate = np.minimum(density,(20*reach/np.maximum(.05,near))**2)*np.clip(2-near*np.sqrt(density)/(53*reach),0,1)
+            rate = np.minimum(density,(20*reach/np.maximum(.05,near))**2)*np.clip(2-near/fade,0,1)
         # Keep the lottery local to the face. Editing a distant patch cannot move a nearby foot.
         copies = np.floor(area[live]*.5*rate+np.sin(face[live]+seed)*43957%1).astype(int)
         count = copies.sum()
@@ -996,7 +1016,10 @@ def sown(m, transform, position, barriers, radius, soil, *, count=500, slope=(0,
             if limits: keep &= (value>=limits[0])&(value<=limits[1])
         if not edge: keep &= margin>1.4
         if rows: keep &= abs((across/rows+.5)%1-.5)<.17
-        if rows and stand.get("fill"): crop = harvest(m.parcels[0],field[keep])/pigment(stand["color"])
+        if rows and stand.get("fill"):
+            green = foliage(stand,SEASONS["summer"])
+            dye = harvest(m.parcels[0],field[keep])
+            crop = np.divide(dye,green,out=np.ones_like(dye),where=green!=0)
         i,p,dice,scale,around = i[keep],p[keep],dice[keep],scale[keep],around[:,keep]
         rough,moisture,gap = wilds(p,n[i],around,*m.parcels)
         keep = gap>max(2.4,stand.get("height",1)*.31)
