@@ -178,6 +178,7 @@ def sites(mesh):
             out["hold"+suffix] = [end-s*np.ptp(tip[:,1])*.5,mid[1],mid[2]]
             out["radius"] = np.ptp(tip[:,1])*.5
     out["span"] = hi[2]-lo[2]
+    out["bottom"] = getattr(mesh,"inside_bottom",lo[2])
     out["handle"] = out.get("hold_l",out.get("hold_r",mid))
     return out
 
@@ -1037,7 +1038,10 @@ class Hands:
         holds.append(hold)
         return hold
 
-    def read(self,items,name,when,own=None):
+    def read(self,items,name,when,own=None,*,who=None):
+        # Holds are solved in the acting body's frame. Pass a prop between actors in scene coordinates.
+        spaces = getattr(items,"spaces",{})
+        if own: who = own[0]
         obj = items[name]
         for hold in reversed(self.holds.get(name,())):
             if hold.start>when or hold.owner==own: continue
@@ -1050,7 +1054,15 @@ class Hands:
                 change = stance(at,hand,None,**q)[2] or hand.site[:2]
             obj = copy(obj)
             put(obj,when,*change)
-            return obj
+            source = self.sample(at)[0] if at!=when and hasattr(items,"spaces") else items
+            if frame:=getattr(source,"spaces",{}).get(hold.owner[0]):
+                R,T = frame
+                obj.position,obj.transform = R@obj.position+T,R@obj.transform
+            break
+        if frame:=spaces.get(who):
+            R,T = frame
+            obj = copy(obj)
+            obj.position,obj.transform = np.linalg.solve(R,obj.position-T),np.linalg.solve(R,obj.transform)
         return obj
 
     def run(self,actors,order=()):
@@ -1198,7 +1210,7 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
         shot,who = source
         books = shot.sites.setdefault("deeds",{})
         entry = who,since
-        stamp = json.dumps((key,settings,pos,heading,seed),default=str),hands.cast
+        stamp = json.dumps((key,settings,pos,heading,seed,getattr(props,"spaces",{})),default=str),hands.cast
         if entry not in books or books[entry][0]!=stamp: books[entry] = stamp,book
         else: book = books[entry][1]
     if "rows" not in book: book["rows"] = deeds(settings,props,h,notice),notice
@@ -1241,7 +1253,7 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
             if name not in props: raise ValueError(f"Give {name} a name in the scene before the person")
             obj = props[name]
             if moves_prop(row): hands.moving.add(name)
-            initial = hands.read(hands.sample(start)[0],name,start) if start>since and ("approach" in row or row.get("sitting") or row.get("rungs")) else obj
+            initial = hands.read(hands.sample(start)[0],name,start,who=who) if start>since and ("approach" in row or row.get("sitting") or row.get("rungs")) else obj
             P,M,spec = grip.site if grip else grip_site(name,row,initial)
             kg = spec.get("kg",0)
             last = name
@@ -1298,7 +1310,7 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
             def fall_time(z): return (speed_z+np.sqrt(speed_z**2+2*gravity*max(0,z)))/gravity
             fall = fall_time(height)
             beats = [dict(at=0,touch=1,grasp=1,carry=1),dict(at=release,touch=1,grasp=1,carry=1),
-                     dict(at=release+max(.45,fall),lean=8)]
+                     dict(at=release+max(.45,fall),carry=1,lean=8)]
         # Take the strain before the load starts to move. Only retime the gap before lift.
         if burden and lift:
             pause = .39*burden
@@ -1380,7 +1392,7 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
                     hand = copy(grip)
                     if row.get("back"): hand.site = hand.home
                     else:
-                        previous = hands.read(hands.sample(start)[0],name,start)
+                        previous = hands.read(hands.sample(start)[0],name,start,who=who)
                         hand.site = previous.position,previous.transform,hand.site[2]
                     facts["first"] = hand
             grip = facts["first"]
@@ -1471,7 +1483,7 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
     holding = hold and hands.holds[name][-1] is hold and not released
     if holding:
         if t<=hold.end: hold.now = moved or grip.site[:2]
-        obj = hands.read(props,name,t)
+        obj = hands.read(props,name,t,who=who)
     def val(k): return sum(w*q.get(k,0) for w,q in samples)
     from .head import feeling
     reach,grasp = val("touch"),val("grasp")
@@ -1490,9 +1502,11 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
     cups = []
     for cup in {r.get("thing") for r in rows[:i+1] if any(q.get("sip") for q in r.get("beats",[]))}:
         if cup not in props: continue
-        vessel = hands.read(props,cup,t)
-        spec = sites(vessel.mesh)|getattr(vessel,"sites",{})
-        if vessel.transform[2,2]>0: cups.append((vessel.position.copy(),vessel.transform.copy(),spec["rim"]*.89,np.array(spec["opening"],float)))
+        vessel = hands.read(props,cup,t,who=who)
+        if vessel.transform[2,2]>0:
+            shape = sites(vessel.mesh)
+            spec = shape|getattr(vessel,"sites",{})
+            cups.append((vessel.position.copy(),vessel.transform.copy(),spec["rim"]*.89,np.array(spec["opening"],float),shape["bottom"]))
     gripped = grips and holding and (name,obj.mesh,np.array(obj.position,float),np.array(obj.transform,float),grips)
     raised = val("lift") or row.get("rungs") or "flight" in row and .45<span*min(1,(t-start)/(end-start))<.45+air
     deed = dict(start=round(start,4),end=round(end,4),planted=[k for k in b.legs if path.support[k] and not raised])
@@ -1540,7 +1554,7 @@ def stance(t,grip,target,*,actor,plan,row,name,held,place,heading,support,seat,b
         pose = {} if route else row
         # A phrase comes and goes by itself, so what is held beside it is held from start to end.
         beats = [dict(pose,at=0),dict(pose,at=span)] if "play" in row else [dict(at=0),dict(pose,at=.32*span),dict(pose,at=.76*span),dict(at=span)]
-    if held==name and held and not any("touch" in q for q in beats):
+    if name and (held==name or beats[0].get("carry")) and not any("touch" in q for q in beats):
         beats = [dict(touch=1,grasp=1,carry=1)|q for q in beats]
     def local(point): return None if point is None else chair or tuple(np.round(facing.T@(point-place),6))
     load = tuple((r["at"]/span,kg*r.get("grasp",0)) for r in beats)
@@ -1675,6 +1689,28 @@ def bar(center,radius,axes,points):
     return np.linalg.norm((points-center)@axes[:,:2],axis=1)-radius
 
 
+def surface(position,M,radius,opening,bottom):
+    """Slice the finite cup horizontally. Where the slice meets the bottom its edge is a chord."""
+    a = np.linspace(0,2*np.pi,65)
+    ring = radius*np.column_stack((np.cos(a),np.sin(a)))@M[:,:2].T
+    top = position+M@opening
+    z = min(-.25*radius*M[2,2],ring[:,2].min()-.001)
+    gap = z+(opening[2]-bottom)*M[2,2]-ring[:,2]
+    cut = gap.min()<0
+    if cut:
+        if gap.max()<=0: return
+        # Start outside the slice so the surviving arc is continuous across the rim seam.
+        start = gap[:-1].argmin()
+        order = (start+np.arange(len(ring)))%(len(ring)-1)
+        gap,ring = gap[order],ring[order]
+        i = np.flatnonzero((gap[:-1]>0)!=(gap[1:]>0))
+        ends = ring[i]+np.diff(ring,axis=0)[i]*(gap[i]/(gap[i]-gap[i+1]))[:,None]
+        ring = np.vstack((ends[0],ring[gap>0],ends[1],ends[0]))
+    edge = top+ring+(z-ring[:,2:])*M[:,2]/M[2,2]
+    centre = edge[:-1].mean(0) if cut else top+z*M[:,2]/M[2,2]
+    return np.stack((np.broadcast_to(centre,edge.shape),edge))
+
+
 def clad(past,key,style,color,bones,t,actor,look,wind,gripped,cups,deed,planted,origin_frame,fine,still=False):
     """The body and the clothes of somebody whose bones stand already."""
     if still: return head(once(player,key),bones) if still=="head" else bones
@@ -1701,16 +1737,12 @@ def clad(past,key,style,color,bones,t,actor,look,wind,gripped,cups,deed,planted,
         p.normals = normals(p.points,p.triangles)
     mesh,eyes = dress(p,t,actor,past,look,wind)
     # Intersect a horizontal plane with the inside of the moving rim. Overflow lowers the plane.
-    for position,M,radius,opening in cups:
-        a = np.linspace(0,2*np.pi,65)
-        ring = radius*np.column_stack((np.cos(a),np.sin(a)))@M[:,:2].T
-        top = position+M@opening
-        z = min(-.25*radius*M[2,2],ring[:,2].min()-.001)
-        edge = top+ring+(z-ring[:,2:])*M[:,2]/M[2,2]
-        centre = top+z*M[:,2]/M[2,2]
+    for cup in cups:
+        water = surface(*cup)
+        if water is None: continue
         liquid = Sculpt()
         liquid.parts.append((mesh.positions,mesh.normals,mesh.surface,mesh.corners))
-        liquid.patch(np.stack((np.broadcast_to(centre,edge.shape),edge)),pigment("#492313"),0,loop=True)
+        liquid.patch(water,pigment("#492313"),0,loop=True)
         whole = Figure(*liquid.shared())
         whole.__dict__.update({k:v for k,v in mesh.__dict__.items() if k not in whole.__dict__})
         if mesh.pieces: whole.pieces = [*mesh.pieces,Figure(*liquid.parts[1])]

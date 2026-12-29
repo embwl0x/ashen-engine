@@ -29,7 +29,7 @@ BLOWS = np.dtype([("at","f8"),("hit","3f8"),("face","3f8"),("slide","3f8"),("las
 def BLOW(array, number, record, XYZ, NAMED, STUFF):
     """The field `blows` of an object, independent of the schema module's initialization order."""
     fields = dict(
-        at=number(0,60), hit={**XYZ,"description":"Where it lands, in world metres. The nearest point of the surface takes it."},
+        at=number(0,3600), hit={**XYZ,"description":"Where it lands, in world metres. The nearest point of the surface takes it."},
         like={"type":"string","enum":list(STRIKERS),"description":"What strikes. Each of its fields is open: describe blow hammer."},
         mass={**number(.0001,100000),"description":"Kilos."}, speed={**number(.01,5000),"description":"Metres a second."},
         wide={**number(.0002,10),"description":"How wide the striking end is, in metres."},
@@ -348,8 +348,10 @@ def shattered(shot, key, schedule):
     by = [stuff(o.material) for o in plan.objects]
     all_ = landings(plan,by)
     out, free = [], np.ones(len(all_),bool)
-    for o,low,high in plan.tops:
+    for o,low,high,start,end in plan.tops:
         mine = free & ((all_["hit"]>=low)&(all_["hit"]<=high))[:,:2].all(1)
+        mine &= (all_["at"]>=start)&(all_["at"]<end)
+        if len(plan.levels)>1: mine &= abs(all_["hit"][:,2]-high[2])<.03
         free &= ~mine
         if not mine.any(): continue
         some = all_[mine]
@@ -535,14 +537,23 @@ def voice(gain, kg, on, by):
 
 def voices(plan, told):
     """How the pieces of a break sound that land on something which keeps their marks, by the second of each."""
-    on = next((o for o,*_ in plan.tops if told.much(o.owner)),None)
-    if on is None: return {}
+    if not plan.tops: return {}
     mass, _ = weights(plan,[stuff(o.material) for o in plan.objects])
-    glass, on = plan.glass is not None, stuff(on.material)
+    glass = plan.glass is not None
     usual = .02 if glass else .5
-    pitch = (8 if glass else -3)+np.clip(2*np.log2(usual/mass),-6,6)+np.clip(3*np.log10(on["hard"]/120),-6,4)
-    gain = np.clip(.49*(mass/usual)**.25,.2,1.2)*(1-.75*on["spring"]**2)
-    return {t:dict(pitch=round(float(np.clip(p,-24,24)),2),gain=round(float(g),4)) for t,p,g in zip(plan.land,pitch,gain)}
+    out,free = {},np.ones(len(mass),bool)
+    for o,_,_,start,end in plan.tops:
+        if not told.much(o.owner): continue
+        mine = free & (plan.land>=start) & (plan.land<end)
+        if not mine.any(): continue
+        m = mass[mine]
+        on = stuff(o.material)
+        pitch = (8 if glass else -3)+np.clip(2*np.log2(usual/m),-6,6)+np.clip(3*np.log10(on["hard"]/120),-6,4)
+        gain = np.clip(.49*(m/usual)**.25,.2,1.2)*(1-.75*on["spring"]**2)
+        out.update({t:dict(pitch=round(float(np.clip(p,-24,24)),2),gain=round(float(g),4)) for t,p,g in zip(plan.land[mine],pitch,gain)})
+        free &= ~mine
+        if not free.any(): break
+    return out
 
 
 def strikes(shot, told, seconds):

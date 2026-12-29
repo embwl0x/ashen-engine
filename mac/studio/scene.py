@@ -337,6 +337,15 @@ def placed(prop):
     return at,turn
 
 
+def deed_frame(item):
+    """The deed already includes the actor's position and heading. Apply the remaining placement about that origin."""
+    x,y,z = item.get("rotation",(0,0,0))
+    if not (x or y or "pivot" in item or np.any(np.asarray(item.get("scale",1))!=1)): return
+    at,turn = placed(item)
+    turn = turn@np.linalg.inv(rotate(z=z).astype(float))
+    return turn,at-turn@item.get("position",(0,0,0))
+
+
 def pose(data, time, *, weather=False):
     if not 0 <= time <= data["duration"]:
         raise Problem("at", f"Choose seconds from 0 to {data['duration']}")
@@ -917,16 +926,29 @@ class Shot:
         from .act import Props
         items = (posed or self.data)["objects"]
         def raw(k):
-            at,M = placed(items[k] if posed else ways.standing(self.data,"objects",k,t))
+            item = items[k] if posed else ways.standing(self.data,"objects",k,t)
+            at,M = placed(item)
             if not posed and k in self.drops: at = np.asarray(self.drops[k].state(t)[0])
-            return SimpleNamespace(mesh=self.meshes[k],position=at,transform=M,sites=items[k].get("sites",{}))
+            mesh = self.meshes[k]
+            if k in self.models and k in self.hands:
+                from .model import vertices
+                from ashen_core import Mesh
+                parts,_ = self.models[k].at(t,item.get("clip"),item.get("shapes"),item.get("pose"))
+                # Find the grip in model coordinates, before the actor moves the root.
+                points = [vertices(m,slice(None,None,1))@a[:3,:3].T+a[:3,3] for _,m,a in parts]
+                mesh = Mesh.__new__(Mesh)
+                mesh.positions = np.concatenate(points)
+                mesh.corners = np.concatenate([m.corners+i for (_,m,_),i in zip(parts,np.cumsum([0,*map(len,points)]))])
+            return SimpleNamespace(mesh=mesh,position=at,transform=M,sites=item.get("sites",{}))
         def person(k):
             item = items[k]
             if not posed:
                 tracks = {path:v for path,v in self.data.get("tracks",{}).items() if path.startswith(f"objects.{k}.")}
                 if tracks: item = pose(dict(self.data,objects={k:item},tracks=tracks),t)["objects"][k]
             return item["person"],item.get("seed",0),item.get("position",[0,0,0]),item.get("rotation",[0,0,0])[2]
-        return Props(items,raw),Props(self.targets,person)
+        props = Props(items,raw)
+        props.spaces = {k:frame for k in self.targets if (frame:=deed_frame(items[k] if posed else ways.standing(self.data,"objects",k,t)))}
+        return props,Props(self.targets,person)
 
     def stand(self, scene, p, time, wind, only=None, camera=None, query=None):
         """Put everything into a scene as it is posed at a moment, or only one thing."""
@@ -1035,7 +1057,7 @@ class Shot:
                 mesh = mesh.mesh(item.get("pose"),time,item.get("life",1),item.get("lit",False),item.get("do"),self.coarse,self.headings.get(key),*self.air(key,time,wind),**({"face":item["face"]} if item.get("face") else {}))
             if item["shape"] == "sculpture":
                 made = self.sculptures[key]
-                parts, places = shaped[key] = made.at(time,item.get("do"),item.get("pose"),item.get("life"),self.headings.get(key),*self.air(key,time,wind),face=item.get("face"),shapes=item.get("shapes"))
+                parts, places = made.at(time,item.get("do"),item.get("pose"),item.get("life"),self.headings.get(key),*self.air(key,time,wind),face=item.get("face"),shapes=item.get("shapes"))
                 mesh = parts[made.main]
             if item["shape"] in dynamics.SHAPES:
                 mesh = dynamics.animate(mesh,item,time,wind)
@@ -1105,6 +1127,9 @@ class Shot:
             if item["shape"] in ("person","measured") and "rig" not in item.get("person",{}): instance.face_key = key
             if "sites" in item: instance.sites = item["sites"]
             if "pivot" in item: instance.position = joins.anchored(instance.position,instance.transform,item["pivot"])
+            if getattr(props.get(key),"moving",False): instance.moving = True
+            if getattr(props.get(key),"moved",False):
+                instance.position,instance.transform = props[key].position,props[key].transform
             if item["shape"] in ("place","model") or key in actors: roots[key] = joins.drawn(instance)
             if item["shape"]=="terrain": instance.studio_primitive = ("terrain",None)
             if hasattr(mesh, "smoke"):                                    # it is mostly air, so it neither shades nor shows up solid in a mirror
@@ -1123,17 +1148,16 @@ class Shot:
                 instance.position, instance.casts_shadow = instance.transform @ shift+instance.position, False
             if item["shape"] == "sculpture":
                 instance.part = made.main
+                shaped[key] = parts,instance
             if item["shape"] == "sculpture" and places:
                 instance.joints = {k:instance.transform @ v+instance.position for k,v in places.items()}
                 instance.joint_axes = {k:instance.transform@v for k,v in getattr(places,"frames",{}).items()}
             if item["shape"] == "sculpture" and len(parts) > 1:
                 instance.whole = np.concatenate([m.positions if hasattr(m,"rest") else m.positions[::max(1,len(m.positions)//2000)] for m in parts.values()]) @ instance.transform.T+instance.position
-            if getattr(props.get(key),"moving",False): instance.moving = True
-            if getattr(props.get(key),"moved",False):
-                instance.position,instance.transform = props[key].position,props[key].transform
             if item["shape"]=="person": instance.follows_body = True
             if key in actors:
-                instance.material,instance.position,instance.transform = Surface(),np.zeros(3),np.eye(3)
+                instance.material = Surface()
+                instance.transform,instance.position = deed_frame(item) or (np.eye(3),np.zeros(3))
                 from .person import acting
                 instance.__class__,instance.known = Posed,acting
             elif item["shape"] == "person":
@@ -1158,14 +1182,12 @@ class Shot:
                 one.owner = "lamp "+key                                  # whose it is, for all that comes after the objects. No object has a space in its name
                 one.transform, one.traced = turn, False
                 one.bulb = index
-        for key in shaped:                       # the largest part stands in for the whole above
-            made = self.sculptures[key]
-            item = p["objects"][key]
-            for part, mesh in shaped[key][0].items():
-                if part != made.main:
-                    scene.add(mesh, materials[item["material"]], **{k: item[k] for k in ("position","rotation","scale","casts_shadow") if k in item}).owner = key
-                    scene.objects[-1].part = part
-                    if "pivot" in item: scene.objects[-1].position = placed(item)[0]
+        for key,(parts,main) in shaped.items():
+            for part,mesh in parts.items():
+                if part != main.part:
+                    one = replace(main,mesh=mesh)
+                    one.owner,one.part = key,part
+                    scene.objects.append(one)
         for key in modeled:
             made = self.models[key]
             # The main part already validated the placement and material. Keep

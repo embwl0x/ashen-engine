@@ -257,7 +257,17 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
     def cord(line,r,c,bone,k=-6):
         line = np.asarray(line)
         along = norm(np.gradient(line,axis=0))
-        across = norm(np.cross(along,[.23,.44,1]))
+        side = np.cross(along,[.23,.44,1])
+        # Keep the same side of the cord as the tangent passes through the reference direction.
+        for i in np.flatnonzero(np.linalg.norm(side,axis=1)<1e-8):
+            ref = side[i-1] if i else np.eye(3)[np.argmin(abs(along[i]))]
+            side[i] = ref-along[i]*(ref@along[i])
+        across = norm(side)
+        # Compare after turning round the bend, so an ordinary tight corner keeps its winding.
+        half = norm(along[1:]+along[:-1])
+        carried = across[:-1]-2*half*np.sum(across[:-1]*half,axis=1,keepdims=True)
+        flips = np.sum(across[1:]*carried,axis=1)<0
+        across[1:] *= np.cumprod(np.where(flips,-1,1))[:,None]
         a = np.linspace(0,2*np.pi,(8,5,4,3)[j])[:,None]
         patch(line[:,None]+r*(np.cos(a)*across[:,None]+np.sin(a)*np.cross(along,across)[:,None]),c,bone,k)
 

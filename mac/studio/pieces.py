@@ -535,14 +535,20 @@ class Pieces:
         self.hulls,volume,faces = zip(*each(hull_of,(p-m for p,m in zip(self.pieces,c))))
         self.volume = np.array(volume)
         vz = self.vel[:,2]
-        a = np.maximum(0,vz/self.gravity)
         height = c[:,2]+self.carry[:,2]*(self.when-at)
-        b = a+np.sqrt(np.maximum(0,2*(height-floor)/self.gravity)+a*a)
-        for _ in range(14):
-            t = (a+b)*.5
-            z = height+vz*t-.5*self.gravity*t*t
-            up = z>self.bottom(turns(self.axis,t*self.speed))
-            a,b = np.where(up,t,a),np.where(up,b,t)
+        # A support that breaks before a piece arrives never interrupts its flight.
+        offset = self.floor-floor
+        b = np.full(n,np.inf)
+        for level,end in self.levels:
+            a = np.maximum(0,vz/self.gravity)
+            last = a+np.sqrt(np.maximum(0,2*(height-level)/self.gravity)+a*a)
+            for _ in range(14):
+                t = (a+last)*.5
+                z = height+vz*t-.5*self.gravity*t*t
+                up = z>self.bottom(turns(self.axis,t*self.speed),level+offset)
+                a,last = np.where(up,t,a),np.where(up,last,t)
+            b = np.where(np.isinf(b)&(self.when+last<end),last,b)
+            if np.isfinite(b).all(): break
         self.land = self.when+b
         # Tip onto a broad face near the contact. A pane always comes to rest flat.
         rest = []
@@ -557,8 +563,8 @@ class Pieces:
         self.tip = unit(np.cross(down,[0,0,-1]))
         self.angle = np.arccos(np.clip(-down[:,2],-1,1))
 
-    def bottom(self,M):
-        return self.floor-np.array([(p @ m[2]).min() for p,m in zip(self.hulls,M)])
+    def bottom(self,M,floor):
+        return floor-np.array([(p @ m[2]).min() for p,m in zip(self.hulls,M)])
 
     def pose(self,t,camera,building):
         if building:
@@ -580,7 +586,15 @@ class Pieces:
         M = turns(self.tip,self.angle*u*u*(3-2*u)) @ turns(self.axis,self.speed*spin)
         drift = self.carry*(np.minimum(t,self.when)-self.at)[:,None]
         shift = drift+self.vel*(fly+.095*self.scale*(1-np.exp(-6*after/self.scale)))[:,None]
-        base = self.bottom(M)-self.center[:,2]
+        floor = self.floor
+        if len(self.levels)>1:
+            # A piece already down falls from rest when its shelf goes. A lower shelf may go before it arrives.
+            level = self.levels[-1][0]
+            for z,end in self.levels[:-1]:
+                fall = z-.5*self.gravity*np.maximum(0,t-end)**2
+                level = np.where((self.land<end)|(t<end),np.maximum(level,fall),level)
+            floor = level+(self.floor-self.levels[0][0])
+        base = self.bottom(M,floor)-self.center[:,2]
         shift[:,2] = np.where(after>0,base+.5*self.gravity*self.hop**2*u*(1-u),
                               np.maximum(base,drift[:,2]+self.vel[:,2]*fly-.5*self.gravity*fly**2))
         return shift,M
@@ -670,21 +684,32 @@ def planned(shot,token,lenses):
     plan = Pieces(objects,not building,hit,rng,origins if split else None)
     low = np.min([p.min(0) for p in plan.pieces],0)
     high = np.max([p.max(0) for p in plan.pieces],0)
-    absent = set(indices)
+    absent,ends = set(indices),{}
     for group,schedule in scene.actions.values():
         start_at,end_at = lifetime(schedule)
         if not start_at<=time<end_at: absent.update(group)
+        else: ends.update(dict.fromkeys(group,end_at))
     def under(o):
         p = corners(o.mesh) @ o.transform.T+o.position
         a,b = p.min(0),p.max(0)
         return (a,b) if (b[:2]>=low[:2]).all() and (a[:2]<=high[:2]).all() else None
     def free(some):
-        return (o for i,o in enumerate(some) if i not in absent and not hasattr(o,"records") and getattr(o,"_nature_tag",None)!="water")
-    floor = max((box[1][2] for o in free(scene.objects) if (box := under(o)) and box[1][2]<=low[2]+1e-5),
-                default=min(0.,low[2]))
+        return ((o,ends.get(i,np.inf)) for i,o in enumerate(some) if i not in absent and not hasattr(o,"records") and getattr(o,"_nature_tag",None)!="water")
+    below = [(box[1][2],end) for o,end in free(scene.objects) if (box := under(o)) and box[1][2]<=low[2]+1e-5]
+    # Keep only supports that outlast everything above them. Zero is a fallback, never a shelf above a real floor.
+    below.append((min(0.,low[2],*(z for z,_ in below)),np.inf))
+    plan.levels = []
+    for z,end in sorted(below,reverse=True):
+        if not plan.levels or end>plan.levels[-1][1]: plan.levels.append((z,end))
+    floor = plan.levels[0][0]
     # What they land on, the highest first. Relief may lie a little above the shape it grows from, and a piece may dip into it.
-    tops = [(o,*box) for o in free(whole) if hasattr(o,"owner") and (box := under(o)) and abs(box[1][2]-floor)<.03]
-    plan.tops = sorted(tops,key=lambda top: -top[2][2])
+    tops = [(o,*box,end) for o,end in free(whole) if hasattr(o,"owner") and (box := under(o))]
+    tops.sort(key=lambda top: -top[2][2])
+    plan.tops = []
+    since = time
+    for z,until in plan.levels:
+        plan.tops.extend((o,a,b,since,min(until,end)) for o,a,b,end in tops if end>since and abs(b[2]-z)<.03)
+        since = until
     previous,dt = [],min(time,1/240)
     if not building and dt>0:
         before,_ = shot.frame(time-dt,raw=True)
