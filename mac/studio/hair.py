@@ -472,6 +472,14 @@ def rooted(mesh,h,o,seed,count):
     return r[keep],n[keep],e[keep]
 
 
+def natural(ink):
+    """The dye of one hair for the colour a whole head shall have. Light that passes many hairs takes the dye of each, so
+    brown would turn red and blond yellow."""
+    ink = np.clip(np.asarray(ink,float),.0005,.95)
+    k = .62 if ink[0]>=ink[1]>=ink[2] else .88
+    return ink**k*(ink.sum()/(ink**k).sum())
+
+
 ROOTS = 110000                                                            # a head has these, and shows the first so many of them
 
 
@@ -519,7 +527,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
     N,dice = len(path),chance(seed,"dye")
     # A hair shows its dye once, a head of hair many times over.
     dye = np.clip(np.asarray(color,float),.0005,.95)
-    dye = dye**.88*(dye.sum()/(dye**.88).sum())
+    dye = natural(dye)
     ink = np.where(dice.random((N,1))<h.get("grey",0),[.5,.47,.42],dye)
     ink = shades(ink,N,dice,.15,.02)*(tone*np.exp(chance(seed,"lock").normal(0,.15,own.max()+1))[own])[:,None]
     if j>1: ink = np.broadcast_to(ink.mean(0),ink.shape).copy()            # so far away it is one colour

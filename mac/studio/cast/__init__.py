@@ -13,6 +13,7 @@ from ..crew import once
 from ..once import lasting
 from ..sculpt import Figure, rotate, norm
 from .people import PEOPLE, PATTERN, row, person, garment
+from ..hair import natural
 from ..hairwords import styled
 from ..matter import recipe
 from .cut import cloth, neckline, seen, tailor
@@ -150,7 +151,7 @@ def dressed(value,index,base,dyes,rng,seed):
         c = w["hair"].pop("color",None) if k=="hair" else w.pop(k,None)
         if c: dyes[i] = int((rng.choice(c) if isinstance(c,list) else c)[1:],16)
     ink = (np.array([int(dyes[3])>>k&255 for k in (16,8,0)])/255)**2.2
-    w["hair"].update(ink=ink.tolist(),tone=(ink+(np.array([.38,.36,.33])-ink)*w["hair"]["grey"]).tolist())
+    w["hair"].update(ink=ink.tolist(),tone=(natural(ink)+(np.array([.38,.36,.33])-natural(ink))*w["hair"]["grey"]).tolist())
     dyes[3] = int.from_bytes((255*np.clip(w["hair"]["tone"],0,1)**(1/2.2)).astype("u1").tobytes(),"big")
     wear = w["wear"]
     w["wear"] = [garment(g) for g in (wear if isinstance(wear,list) else [wear])]

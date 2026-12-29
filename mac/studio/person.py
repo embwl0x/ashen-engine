@@ -119,9 +119,9 @@ def later(past,call):
 
 
 def nearness(eye,height,fov,pixels):
-    """How near the head of somebody who stands at 0 is seen: 0 where single hairs show, as a crowd has it, else 1."""
+    """How near the head of somebody who stands at 0 is seen: 0 where locks and hairs show, much sooner than in a crowd, else 1."""
     far = max(.01,np.linalg.norm(eye-np.array([0,0,.9*height]))-.42)
-    return int(pixels*height/1.75/(2*np.tan(np.radians(fov/2))*far)<1050)
+    return int(pixels*height/1.75/(2*np.tan(np.radians(fov/2))*far)<420)
 
 
 def tall(opts,seed):
