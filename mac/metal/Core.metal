@@ -7031,13 +7031,14 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
                 if (!meets(way,k,now,t[c],here,time,pupil,.55f,near,offset,sky,size,v,l,s,at)) continue;
                 // A shadow that has moved on must not come along either: a surface keeps to what is lit round this point of it now.
                 // Light from all around has no such edges and every look sees other rays of it.
-                float3 low = 1e9f, high = -1;
+                // It still differs little from look to look, unless that one saw another colour: a hand before a skirt is one figure with it.
+                float3 low = 1e9f, high = -1, dim = 1e9f, full = 0;
                 for (int j=0;j<5;++j) {
                     const float2 q = clamp(there-offset[now].xy+float2(j==1 ? 1 : j==2 ? -1 : 0,j==3 ? 1 : j==4 ? -1 : 0),0.f,size-1.f);
                     const half4 m = way[now].read(uint2(q));
                     if (m.w!=s.name || abs(abs(float(m.z))-s.near)>.12f*s.near) continue;
-                    const float3 all = float3(image[now].read(uint2(q)).rgb), beside = all-min(all,soft[now].read(uint2(q)).rgb);
-                    low = min(low,beside); high = max(high,beside);
+                    const float3 all = float3(image[now].read(uint2(q)).rgb), round = min(all,soft[now].read(uint2(q)).rgb), beside = all-round;
+                    low = min(low,beside); high = max(high,beside); dim = min(dim,round); full = max(full,round);
                 }
                 if (high.r<0.f) continue;
                 // A thin shadow falls between the points of one look. Those before and after it have seen this place too.
@@ -7053,7 +7054,7 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
                 near = s.near;
                 const uint2 q = uint2(at-offset[k].xy), spot = uint2(clamp(there-offset[now].xy,0.f,size-1.f));
                 const float3 all = float3(image[k].read(q).rgb), round = min(all,soft[k].read(q).rgb);
-                found = clamp(all-round,low*.92f,high*1.08f+.002f)+mix(min(float3(image[now].read(spot).rgb),soft[now].read(spot).rgb),round,even[k]);
+                found = clamp(all-round,low*.92f,high*1.08f+.002f)+mix(min(float3(image[now].read(spot).rgb),soft[now].read(spot).rgb),clamp(round,dim*.6f,full*1.6f+.002f),even[k]);
             }
         }
         sum += seenLight(found,much);
