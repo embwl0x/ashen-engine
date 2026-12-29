@@ -524,6 +524,8 @@ def _redraw(item):
 class Renderer:
     """Offscreen Metal renderer. Returns top-down RGB8 or RGB16, or packed P010 for HDR video."""
 
+    draws_pieces = True
+
     @staticmethod
     def remembers(source=None):
         """Whether Film can light a moment once and keep it for the frames around it. Not where a shader drops samples, which

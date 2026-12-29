@@ -83,7 +83,7 @@ class Figure(Mesh):
 
 
 def triangle_count(mesh):
-    return len(getattr(mesh, "corners", mesh.positions))//3
+    return len(mesh.corners if hasattr(mesh, "corners") else mesh.positions)//3
 
 
 # Corner lists depend only on the sizes of the parts. Poses share them.

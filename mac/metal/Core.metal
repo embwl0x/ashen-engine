@@ -1300,6 +1300,14 @@ inline float3 strandPoint(const device CoreObject &o, uint i, constant CoreView 
     half_ *= size*clamp(.30f*pixel/max(abs(half_)*size,1e-7f),1.f,2.6f);
     return at+normalize(cross(along,view.eyeAndPlane.xyz-at))*half_;
 }
+
+// Crowd hair marks its wind and sway with negative roughness. A shot keeps its own data.
+inline float2 strandDrift(const device CoreObject &o, uint i, float4 data, float t, float z) {
+    if (o.finish.x >= 0.f) return 0.f;
+    float3 lock = coreFinish(o,i);
+    if (lock.z >= -11.42f) return 0.f;
+    return lock.x*lock.x*(data.zw+.019f*data.xy*(1.f+.28f*sin(5.f*t+z*18.f)));
+}
 #endif
 
 #if ASHEN_WORN
@@ -1438,8 +1446,7 @@ inline float4 motion(const device CoreObject &o, uint corner, constant CoreView 
         p.z += .084f*saturate(-33.f-end.surface[2*corner+1].z)*sin(dot(p.xy,float2(3,5))+t*5.f);
 #elif ASHEN_LIFE == 3
     p = strandPoint(end,corner,v,coreNormal(end,corner));
-    float3 lock = coreFinish(end,corner);
-    if (lock.z < -11.42f) p.xy += lock.x*lock.x*(end.data.zw+.019f*end.data.xy*(1.f+.28f*sin(5.f*t+p.z*18.f)));
+    p.xy += strandDrift(end,corner,end.data,t,p.z);
 #elif ASHEN_LIFE == 5
     if (end.surface && abs(float3(end.surface[2*corner+1]).z+19.f) < .5f) p = strandPoint(end,corner,v,coreNormal(end,corner));
 #endif
@@ -1540,8 +1547,7 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
 #endif
     float4 data = s > 0.f ? mix(o.data,o.later->data,s) : o.data;
 #if ASHEN_LIFE == 3
-    float3 lock = coreFinish(o,i);
-    if (lock.z < -11.42f) at.xy += lock.x*lock.x*(data.zw+.019f*data.xy*(1.f+.28f*sin(5.f*view.zenithAndTime.w+at.z*18.f)));
+    at.xy += strandDrift(o,i,data,view.zenithAndTime.w,at.z);
 #endif
     const float3 stood = at;
 #if ASHEN_NATURE
