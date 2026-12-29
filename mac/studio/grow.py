@@ -1369,7 +1369,12 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
             scene.objects[i] = many
     scene.objects.extend(extras)
     # Read the route up to this shutter, so grass stays down even when seeking backwards.
-    marks = [p for o in objects for p in getattr(o.mesh,"prints",())]
+    marks = []
+    for o in objects:
+        marks.extend(getattr(o.mesh,"prints",()))
+        if walked:=getattr(o.mesh,"walked",None):
+            from .body import timed_steps
+            marks.extend(o.position+o.transform@p for *_,p in timed_steps(*walked))
     tracks = []
     for car,path in getattr(scene,"drivers",()):
         left = car.records[0,33]
