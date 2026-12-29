@@ -2187,9 +2187,9 @@ SHARED_RAY float3 emitterRay(float3 origin, float3 point, CoreWorld sceneAS,
     r.max_distance = length(delta)-r.min_distance;
     float3 visibility = float3(1.f);
     float into = -1.f;
-    for (int i=0; i<6; ++i) {
+    for (int i=0; i<16; ++i) {
         auto hit = coreMeet(r,sceneAS);
-        if (hit.type == intersection_type::none) break;
+        if (hit.type == intersection_type::none) return visibility;
         const device CoreObject &o = mesh[hit.geometry_id];
         const float bits = o.albedo.w, clear = coreOptics(bits).x;
         if (bits>=0.f) {
@@ -2211,9 +2211,9 @@ SHARED_RAY float3 emitterRay(float3 origin, float3 point, CoreWorld sceneAS,
         }
         // The back of a thin pane can be the very next representable hit.
         r.min_distance = clear > 0.f ? pastHit(hit.distance) : hit.distance+.00035f*scale;
-        if (r.min_distance>=r.max_distance) break;
+        if (r.min_distance>=r.max_distance) return visibility;
     }
-    return visibility;
+    return float3(0.f);
 }
 
 // Glass is left out of the sun's shadow maps. This is what it lets through, in its own colour.
@@ -3063,22 +3063,19 @@ kernel void coreDenoise(texture2d<float,access::read> direct [[texture(0)]],
 typedef float4 CoreSurfaceResult;
 #endif
 
-// Authored albedo already includes the two normal traversals of the epidermis.
-// Beer absorption applies only to the extra path after refraction into skin.
+// BEGIN ORAL
 inline float extraPath(float cosine, float index) {
     float c = saturate(cosine);
     return rsqrt(1.f-(1.f-c*c)/(index*index))-1.f;
 }
 
-inline float skinPath(float cosine) { return extraPath(cosine,1.4f); }
-
-inline float3 epidermis(float red) {
-    float melanin = -.5f*log(clamp(red/.78f,.04f,1.f));
-    return melanin*float3(.64f,.88f,1.18f)+float3(.012f,.024f,.084f);
+inline bool oralFinish(float3 finish, float skin) {
+    return finish.x<0.f && abs(finish.z+(skin+.43f))<.065f;
 }
 
-inline float3 underSkin(float3 depth, float out, float nl) {
-    return exp(-depth*(out+skinPath(nl)));
+// Roughness and reflectance of enamel or saliva.
+inline float2 oralGloss(float crown) {
+    return crown>=-.01f ? float2(.19f,.052f) : float2(.24f,waterF0);
 }
 
 // Dentine stops short of the cutting edge. Where only the enamel shell
@@ -3096,16 +3093,29 @@ inline float3 oralLight(float3 dye, float crown, float gap, float3 n, float3 v, 
     bool tooth = crown>=-.01f;
     float3 wrap = tooth ? float3(.27f,.22f,.16f) : float3(.45f,.19f,.12f);
     float3 diffuse = saturate((dot(n,l)+wrap)/(1.f+wrap));
-    float f = tooth ? .052f : waterF0; // enamel or saliva
-    float rough = tooth ? .19f : .24f;
-    float wide = pow(rough,4.f)+.25f*spread*spread;
+    float2 gloss = oralGloss(crown);
+    float wide = pow(gloss.x,4.f)+.25f*spread*spread;
     if (tooth) {
         // Short paths in enamel transmit the warm return from the dentine.
         float path = extraPath(dot(n,v),1.59f)+extraPath(dot(n,l),1.59f);
         diffuse *= exp(-float3(.05f,.08f,.14f)*path);
         diffuse += .20f*(1.f-smoothstep(0.f,.26f,crown))*saturate(-dot(n,l));
     }
-    return dye*(1.f-f)*diffuse+gap*coreGloss(n,v,l,wide,float3(f));
+    return dye*(1.f-gloss.y)*diffuse+gap*coreGloss(n,v,l,wide,float3(gloss.y));
+}
+// END ORAL
+
+// Authored albedo already includes the two normal traversals of the epidermis.
+// Beer absorption applies only to the extra path after refraction into skin.
+inline float skinPath(float cosine) { return extraPath(cosine,1.4f); }
+
+inline float3 epidermis(float red) {
+    float melanin = -.5f*log(clamp(red/.78f,.04f,1.f));
+    return melanin*float3(.64f,.88f,1.18f)+float3(.012f,.024f,.084f);
+}
+
+inline float3 underSkin(float3 depth, float out, float nl) {
+    return exp(-depth*(out+skinPath(nl)));
 }
 
 // Generated characters store local millimetres or iris coordinates in finish.xy.
@@ -3154,7 +3164,7 @@ inline FigureLook figureSurface(float3 base, float3 finish, float3 n, float3 v, 
         extra = (.024f+base*.42f)*rim;
     } else
 #endif
-    if (part==2 && finish.z< -2.36f && finish.x<0.f) {
+    if (oralFinish(finish,2.f)) {
         float crown = (-finish.z-2.41f)/.07f;
         base = oralColor(base,crown,finish.y);
         return {base*fill+lit*sun*oralLight(base,crown,finish.y,n,v,light,spread),base};
@@ -3367,12 +3377,10 @@ WHOLE inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread
                      , CoreWorld sceneAS, const device CoreObject *mesh, CoreShadow shadow
 #endif
                      ) {
-    if (in.finish.x<0.f && in.finish.z< -9.36f) {
+#if !ASHEN_PATHS
+    if (oralFinish(in.finish,9.f)) {
         float crown = (-in.finish.z-9.41f)/.07f;
         base = oralColor(base,crown,in.finish.y);
-#if ASHEN_PATHS
-        return n*(crown>=-.01f ? .19f : .24f);
-#endif
         float3 light = base*fill;
         float spread = coreEmitter(p,view).spread;
         const int looks = view.shutter.w>2.f || (view.room.x==0.f && view.lamp.w==0.f) ? 1 : 4;
@@ -3387,6 +3395,7 @@ WHOLE inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread
         }
         return light;
     }
+#endif
     // What this place is like, and the whole numbers that hold for the whole body. told() in clay.py packs them.
     const uint2 whole = uint2(max(in.finish.xy,0.f)*.25f); const float2 place = in.finish.xy-4.f*float2(whole);
     const float tone = -in.finish.z-9.f, wet = smoothstep(.14f,.31f,tone), sun = saturate(-tone*2.4f);
@@ -5810,14 +5819,25 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         if (road) mirror = .02f;                                 // water, which knows by itself how much more it mirrors at a slant
 #endif
         bool flesh = false;
+        if (figure && oralFinish(in.finish,ASHEN_LIFE == 1 ? 9.f : 2.f)) {
+            float crown = (-in.finish.z-(ASHEN_LIFE == 1 ? 9.41f : 2.41f))/.07f;
+            base = oralColor(base,crown,in.finish.y);
+            float2 gloss = oralGloss(crown);
+            roughness = gloss.x; mirror = gloss.y;
+        }
 #if ASHEN_LIFE
-        const float3 looks = living(in,n,v,ground,base,float3(0.f),0.f,view,sceneAS,mesh,shadow);
-        roughness = length(looks); n = looks/roughness; flesh = ASHEN_LIFE == 1;
-        if (ASHEN_LIFE < 3) mirror = .027f;                      // skin and eyes are nearer to water than glass is
+        else {
+            const float3 looks = living(in,n,v,ground,base,float3(0.f),0.f,view,sceneAS,mesh,shadow);
+            roughness = length(looks); n = looks/roughness; flesh = ASHEN_LIFE == 1;
+            if (ASHEN_LIFE < 3) mirror = .027f;                  // skin and eyes are nearer to water than glass is
+        }
 #else
-        if (figure) { base = figureSurface(base,in.finish,n,v,v,0.f,float3(0.f),float3(0.f),0.f).base; flesh = in.finish.z > -2.5f;       // a figure says what it is, not how rough: skin, hair, an eye or cloth
-                      roughness = flesh ? .48f : in.finish.z > -3.5f ? .6f : in.finish.z > -4.5f ? .08f : .85f;
-                      if (flesh) mirror = .027f; }
+        else if (figure) {
+            base = figureSurface(base,in.finish,n,v,v,0.f,float3(0.f),float3(0.f),0.f).base;
+            flesh = in.finish.z > -2.5f;
+            roughness = flesh ? .48f : in.finish.z > -3.5f ? .6f : in.finish.z > -4.5f ? .08f : .85f;
+            if (flesh) mirror = .027f;
+        }
         if (in.reflection > 0.f && water) {
             roughness = 0.f;
             if (pool && !ASHEN_CITY) {
@@ -5849,7 +5869,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #if ASHEN_VEILED
         if (clear>0.f && coreShuffle(in.position.xy,view.shutter.z)<clear) discard_fragment();
 #endif
-        CoreSurfaceResult out = laidOut(pow(max(rgb,0.f),2.2f),ground,n,flat_,in.normal,base,roughness,float4(metalness,transmission,mirror,thin),optics.z,flesh);
+        CoreSurfaceResult out = laidOut(pow(max(rgb,0.f),2.2f),ground,n,flat_,in.normal,base,roughness,float4(metalness,transmission,mirror,thin),optics.z,flesh,water);
         if (in.bulb>0.f) out.where.w = 2.f+in.bulb;
         out.round.w = saturate(mark);
         return out;

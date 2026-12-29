@@ -464,11 +464,18 @@ def appearance(key,style,color,fine):
     ink = v[some][:,[6,7,8,10,11,12]]
     # A single figure uses the iris and hair finishes directly, without the crowd instance tags.
     kind = ink[:,5]
+    separate = getattr(Renderer,"draws_pieces",False)
+    if not separate:
+        # Keep the moving lips in the numbering of the whole figure, before adding the hair.
+        from .head import moving_mouth
+        inside = moving_mouth(ink)
+        lips = int(place[4])-1-ink[inside,3:5].astype(int)
+        ink[inside,3:5] = -1-back[lips]
+        kind[inside&(kind<-9)] += 7
     flesh = (kind<-8)&(kind>-9.5)
     ink[flesh,3:5] = (v[some][flesh][:,[0,2]]-.37*v[some][flesh,1:2])*1000
     ink[:,5] = np.select([(kind<-10.5)&(kind>-12),(kind<-9.5)&(kind>-12),(kind<-9.15)&(kind>-12),flesh],[-3,-4,-2,-1],kind)
     # The whole figure, for all who measure or export it, has the hair of some way off where the close one has a drawing of its own.
-    separate = getattr(Renderer,"draws_pieces",False)
     far = 0 if opts.get("_close") and not separate else 1
     hair = once(strands,key,style,color,far)
     for i,c in enumerate(dye):

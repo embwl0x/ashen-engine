@@ -434,13 +434,18 @@ def crowns():
     return np.clip(height-edge[tooth],0,1)
 
 
-def held_open(s,p):
-    """A head kept in a single pose can measure the opening here, before its points are reordered."""
-    inside = (s[:,5]<-9.36)&(s[:,5]>-9.5)&(s[:,3]<0)
+def moving_mouth(s):
+    """Two negative coordinates name the lips, on a separate head or a whole figure."""
+    return (s[:,3]<0)&(s[:,4]<0)&((abs(s[:,5]+9.43)<.065)|(abs(s[:,5]+2.43)<.065))
+
+
+def held_open(s,p,inside=None,unit=.001):
+    """Measure one pose before its points are reordered or flattened into corners."""
+    if inside is None: inside = moving_mouth(s)
     a,b = p[-1-s[inside,3:5].astype(int)].transpose(1,0,2)
     gap = np.linalg.norm(a-b,axis=1)
     depth = np.linalg.norm(p[inside]-(a+b)*.5,axis=1)
-    s[inside,3],s[inside,4] = -1,gap/np.hypot(gap,np.maximum(2*depth,.001))
+    s[inside,3],s[inside,4] = -1,gap/np.hypot(gap,np.maximum(2*depth,unit))
 
 
 def face(w,m,j,add,portrait=False,fine=True):
