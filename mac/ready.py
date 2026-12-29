@@ -83,3 +83,6 @@ def ours(folder):
 
 sys.path_hooks.insert(0, ours)
 sys.path_importer_cache.clear()
+
+from studio.native import arrays
+allocator, measure, inherit_arrays = arrays()

@@ -622,9 +622,35 @@ def in_hook(message):
     return {"file": places[0][1], "line": places[0][2], **out} if len(places) == 1 else out
 
 
+def too_large(exc):
+    """NumPy reports a shape for a new array, but only the allocator knows the size of a resize."""
+    if hasattr(exc, "reason"): return exc.reason
+    import ctypes as ct
+    from ready import allocator
+    from .machine import affordable, TEST_ROOM
+
+    def amount(n):
+        return f"{n/1e9:.3g} GB" if n >= 1e9 else f"{n/1e6:.3g} MB"
+
+    left = ct.c_size_t()
+    refused = allocator.ashen_refused(ct.byref(left)) if allocator else 0
+    need = getattr(exc, "_total_size", None) or refused
+    room = left.value if refused and need == refused else max(0, min(TEST_ROOM, affordable()))
+    if need and need > room and amount(need) == amount(room):
+        amount = lambda n: f"{n:,} bytes"
+    what = f"This needs {amount(need)} in one piece" if need else "There isn’t enough memory for this"
+    shape = " × ".join(f"{n:,}" for n in getattr(exc, "shape", ()))
+    detail = f" The array has dimensions {shape}." if shape else ""
+    return f"{what} and the computer has {amount(room)} free for it. Something in the request is too large.{detail}"
+
+
 def failure(exc, *, checking=False):
     unsaid()
     result = {"error": type(exc).__name__, "path": getattr(exc, "path", None) or "$", "message": str(exc)[:3000]}
+    if isinstance(exc, MemoryError):
+        if hasattr(exc, "report"): result.update(exc.report)
+        else: result.update(error="MemoryError", message=too_large(exc))
+        if getattr(exc, "path", None): result["path"] = exc.path
     if isinstance(exc, (NameError, AttributeError, ImportError)):         # with what Python thinks was meant
         result["message"] = "".join(traceback.format_exception_only(exc)).partition(": ")[2].strip()[:3000] or result["message"]
     if hasattr(exc, "second"):
@@ -761,6 +787,9 @@ def serve(*, backend=None):
                     reply["result"] = tool_result(params.get("name"), params.get("arguments", {}), backend=backend)
                 else:
                     reply["error"] = {"code": -32601, "message": "Method not found"}
+        except MemoryError as exc:
+            problem = failure(exc)
+            reply["error"] = {"code": -32000, "message": problem["message"], "data": problem}
         except Exception as exc:
             reply["error"] = {"code": -32700, "message": str(exc)[:500]}
         if send(json.dumps(reply, separators=(",", ":"))): return 1

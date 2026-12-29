@@ -113,4 +113,9 @@ def main(args):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
+    try: raise SystemExit(main(sys.argv[1:]))
+    except MemoryError as exc:
+        import json
+        from studio.agent import failure
+        print(json.dumps(failure(exc)))
+        raise SystemExit(1) from None

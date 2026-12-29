@@ -24,7 +24,8 @@ import numpy as np
 from ashen_core import Material
 from .cloth import LIBRARY, _linux_library
 from .once import LIES
-from .machine import memory
+from .machine import fits, memory
+from .schema import Problem
 from .sculpt import DETAIL_EYE, INK, LEATHER, Figure, eye_frame, eye_surface, rotate
 from .shared import drop, trim
 from .threads import Library
@@ -138,13 +139,19 @@ def rail(path, up, closed):
     return np.hstack((a, l, first, last, before, cut, ends))
 
 
-def copies(s):
-    """Each copy stands to the one before it as the second does to the first. So one step makes a row, one turn a ring, both a spiral stair."""
-    r = s["repeat"]; r = {"count": r} if isinstance(r, int) else r; q = {k: v for k, v in s.items() if k != "repeat"}
+def repeat(s):
+    r = s["repeat"]; r = {"count": r} if isinstance(r, int) else r
     if not isinstance(r, dict) or set(r)-{"count", "step", "turn", "about", "scale", "along", "curve"}: raise ValueError('repeat looks like {"count": 8, "turn": [0, 0, 45]}, with step, turn, about and scale from one copy to the next, or along as a path, with curve to round it')
     n = int(r.get("count", 0)); r = {**r, "turn": [0, 0, r["turn"]]} if isinstance(r.get("turn"), (int, float)) else r
     if n > 1 and not {"step", "turn", "scale", "along"} & set(r): raise ValueError("repeat needs a step, turn, scale or along, or every copy lands on the first")
-    if not 1 <= n <= 2000: raise ValueError("repeat takes a count from 1 to 2000")
+    if not 1 <= n <= 2000: raise Problem("repeat.count", "repeat takes a count from 1 to 2000")
+    return r, n
+
+
+def copies(s):
+    """Each copy stands to the one before it as the second does to the first. So one step makes a row, one turn a ring, both a spiral stair."""
+    r, n = repeat(s)
+    q = {k: v for k, v in s.items() if k != "repeat"}
     if "along" in r:
         line = np.asarray(r["along"], float); line = smooth_line(line, 24) if r.get("curve") else line; far = np.r_[0, np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]; shut = np.allclose(line[0], line[-1])
         for u in np.linspace(0, far[-1], n+1)[:-1] if shut else np.linspace(0, far[-1], n) if n > 1 else [0.]:
@@ -154,15 +161,38 @@ def copies(s):
     for _ in range(n): yield {"strokes": [q], "at": o, "turn": A, "scale": z}; o = R @ (k*(o-about))+about+step; A = R @ A; z *= k
 
 
-def spread(strokes, separate=False):
+def expanded(strokes):
+    """Count the strokes and their copied points before opening even the first group."""
+    count = points = 0
+    for s in strokes:
+        copies = repeat(s)[1] if "repeat" in s else 1
+        if s.get("mirror"): copies *= 2
+        if "strokes" in s:
+            n, p = expanded(s["strokes"])
+        else:
+            n = 1
+            p = sum(len(s[k]) for k in ("rows", "path", "outline") if k in s)+sum(map(len, s.get("paths", ())))
+        count += copies*max(n, 1)
+        points += copies*p
+    return count, points
+
+
+def spread(strokes, path="strokes", separate=False):
+    count, points = expanded(strokes)
+    if not fits(count*4096+points*256):       # transformed dictionaries, matrices and rows of Python numbers
+        raise Problem(path, f"The repeats would make {count:,} strokes with {points:,} points. Reduce the repeat counts or split the sculpture.")
+    return opened_groups(strokes, separate)
+
+
+def opened_groups(strokes, separate):
     """Open up groups. A group is {"strokes": [...]} with its own at, turn, scale and mirror, built flat and set in place."""
     out = []
     for s in strokes:
         if "repeat" in s:
             if "on" in s: raise ValueError("What repeats is given in full points instead of on")
-            out += spread(copies(s), separate); continue
+            out += opened_groups(copies(s), separate); continue
         if "strokes" not in s: out.append(s); continue
-        group = spread(s["strokes"], separate)
+        group = opened_groups(s["strokes"], separate)
         alone = separate and s.get("alone")
         if alone and not s.keys() & {"at", "turn", "scale", "mirror"}:
             out.append(dict(s, strokes=group)); continue
@@ -244,7 +274,7 @@ class Clay:
                     parts[own] = dict(parts[name], strokes=s["strokes"])
                     parts[name]["strokes"][k] = {"add": "wrap", "of": own, "soft": s.get("soft", 0), "own": True}; alone(own)
         for n in list(parts):
-            try: parts[n]["strokes"] = spread(parts[n]["strokes"], separate=True)
+            try: parts[n]["strokes"] = spread(parts[n]["strokes"], f"parts.{n}.strokes", True)
             except (KeyError, TypeError, IndexError) as e: raise ValueError(f"{n}: a group of strokes is missing or misreads {e}") from e
             alone(n)
         for n in list(parts):                                           # where a garment is open and where it is held are shapes of their own

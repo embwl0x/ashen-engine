@@ -61,4 +61,4 @@ env_dir=.venv-linux
 lock=linux.lock
 source mac/setup.sh
 [[ $command != update ]] || exec "$python" -I -B mac/studio/update.py "${@:2}"
-exec "$python" -I -B linux/main.py "$@"
+exec "$python" -I -B -X thread_inherit_context=1 linux/main.py "$@"

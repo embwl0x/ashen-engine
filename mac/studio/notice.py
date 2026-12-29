@@ -894,7 +894,7 @@ class Moments(Reader):
                     out["shown"][k] = not hidden and not outside(q, now.lens)
             return out
         except Exception as problem:
-            if check:
+            if check or isinstance(problem, MemoryError):
                 problem.second = time
                 raise
             raise RuntimeError(f"Stopped looking at {clock(time)}: {str(problem)[:200]}") from problem

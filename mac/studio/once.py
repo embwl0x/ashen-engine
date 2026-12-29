@@ -149,6 +149,34 @@ def bytes_of(thing, holds=None):
     return size
 
 
+class ByteCache:
+    """Keep the most recently used things that fit, counting shared arrays only once within each."""
+    def __init__(self, room):
+        self.room, self.size, self.kept = room, 0, OrderedDict()
+        self.lock = threading.RLock()
+
+    def get(self, key):
+        with self.lock:
+            if key in self.kept:
+                self.kept.move_to_end(key)
+                return self.kept[key][0]
+
+    def forget(self, key):
+        with self.lock:
+            self.size -= self.kept.pop(key, (None, 0))[1]
+
+    def put(self, key, value):
+        size = bytes_of((key, value))
+        with self.lock:
+            self.forget(key)
+            if size <= self.room:
+                while self.size+size > self.room:
+                    self.size -= self.kept.popitem(last=False)[1][1]
+                self.kept[key] = value, size
+                self.size += size
+        return value
+
+
 def fits(asked):
     return all(function(*args) == answer for (function, args), answer in asked.items())
 

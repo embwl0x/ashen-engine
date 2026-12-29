@@ -129,4 +129,4 @@ lock=mac-arm64.lock
 binary=(--only-binary :all:)
 source mac/setup.sh
 [[ $command != update ]] || exec "$python" -I -B mac/studio/update.py "${@:2}"
-exec "$python" -I -B mac/main.py "$@"
+exec "$python" -I -B -X thread_inherit_context=1 mac/main.py "$@"
