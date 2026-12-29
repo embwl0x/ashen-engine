@@ -377,7 +377,7 @@ struct CoreBone {
     float4 swell;      // x breathes the body out from its middle. For an upper arm y is how broadly it goes over into the trunk and z how far its shoulder has gone up
     float4 air;        // the wind it feels, and the time
     float4 round[2];   // the body around it at rest: both ends and how thick it is there
-    float4 shape;      // x how flat that is, or 0 for a knot of a cloth, y how much the air stirs by itself, or for a knot how much lighter its folds make it, z how much thicker a garment under another one makes it, w for what turns in a socket, as an eye does, the bone that holds it and one
+    float4 shape;      // x how flat that is, or 0 for what has no such body, as an eye or a knot of cloth, y how much the air stirs by itself, z how much thicker a garment under another one makes it, or for a knot how much lighter its folds make it, w for what turns in a socket, as an eye does, the bone that holds it and one
 };
 
 inline float3 coreTurn(float4 q, float3 v) { float3 t = 2.f*cross(q.xyz,v); return v+q.w*t+cross(q.xyz,t); }
@@ -1517,7 +1517,7 @@ inline float3 coreSwing(const device CoreObject &o, uint facet, float3 where, fl
     float light = 0.f; if (wear.tone) for (int c=0; c<3; ++c) light += where[c]*wear.tone[o.corners[3*facet+uint(c)]].light;
     if (wear.bind) for (int c=0; c<3; ++c) { // cloth is dark down in a fold and light along its crest, wherever its folds go
         const CoreBind b = wear.bind[o.corners[3*facet+uint(c)]];
-        for (int k=0; k<4; ++k) if (b.weight[k] && wear.bones[b.bone[k]].shape.x == 0.f) light += where[c]*float(b.weight[k])/65535.f*wear.bones[b.bone[k]].shape.y;
+        for (int k=0; k<4; ++k) if (b.weight[k] && wear.bones[b.bone[k]].shape.x == 0.f) light += where[c]*float(b.weight[k])/65535.f*wear.bones[b.bone[k]].shape.z;
     }
     if (!wear.kind.w) return exp(light);
     const float3 each = float3(wear.kind.w&255,wear.kind.w>>8&255,wear.kind.w>>16&255)/64.f, acted = exp(light*each); // in blue light a shadow is a deeper blue: how far each color goes along

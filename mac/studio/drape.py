@@ -166,7 +166,7 @@ class Drape:
 
     def told(self, x):
         """Every knot as the GPU reads a bone, with the light of its folds. What they were like in the pictures is in the pictures."""
-        gown = "form" in self.d; R, A, T = self.bones(x, True) if gown else (*(q := self.bones(x))[:1], *q); B = told(R, T); out, m = self.bent(x); was, m0 = self.was; B[:, :3, :3] = A; B[:, 17, 1] = np.clip(DARK*(out-was)+SKY*(m[:, 2]-m0[:, 2]), -.9, .45)*(1-self.d["held"]); return B
+        gown = "form" in self.d; R, A, T = self.bones(x, True) if gown else (*(q := self.bones(x))[:1], *q); B = told(R, T); out, m = self.bent(x); was, m0 = self.was; B[:, :3, :3] = A; B[:, 17, 2] = np.clip(DARK*(out-was)+SKY*(m[:, 2]-m0[:, 2]), -.9, .45)*(1-self.d["held"]); return B
 
     def lies(self, R, T):
         """The knots of a figure that only stands there."""
