@@ -911,35 +911,22 @@ class Shot:
             return self.stand(quiet(),p,time,wind,key,{},frames)
         return joins.Frames({},joins.links(p),posed=p,make=make,time=time,moving=self.hands)
 
-    def cast(self,t):
+    def cast(self,t,posed=None):
         """Only the tracks. A prop may be asked for while a track that follows it is being made."""
         from types import SimpleNamespace
         from .act import Props
-        items = self.data["objects"]
+        items = (posed or self.data)["objects"]
         def raw(k):
-            at,M = placed(ways.standing(self.data,"objects",k,t))
-            if k in self.drops: at = np.asarray(self.drops[k].state(t)[0])
+            at,M = placed(items[k] if posed else ways.standing(self.data,"objects",k,t))
+            if not posed and k in self.drops: at = np.asarray(self.drops[k].state(t)[0])
             return SimpleNamespace(mesh=self.meshes[k],position=at,transform=M,sites=items[k].get("sites",{}))
         def person(k):
-            item = ways.standing(self.data,"objects",k,t)
-            for field in ("look","nod","pose"):
-                if keys:=self.data.get("tracks",{}).get(f"objects.{k}.person.{field}"):
-                    item["person"] = item["person"]|{field:sample(keys,t,self.data.get("ease")=="smooth")}
+            item = items[k]
+            if not posed:
+                tracks = {path:v for path,v in self.data.get("tracks",{}).items() if path.startswith(f"objects.{k}.")}
+                if tracks: item = pose(dict(self.data,objects={k:item},tracks=tracks),t)["objects"][k]
             return item["person"],item.get("seed",0),item.get("position",[0,0,0]),item.get("rotation",[0,0,0])[2]
         return Props(items,raw),Props(self.targets,person)
-
-    def before(self,who,t):
-        props,players = self.cast(t)
-        if who is None:
-            from .act import Props,Hands,together
-            def moved(k):
-                hands = Hands()
-                if k in self.hands:
-                    together(self,t,props,players,hands,only=k)
-                return hands.read(props,k,t)
-            return Props(props,moved)
-        settings,_,pos,heading = players[who]
-        return props,pos,heading,settings
 
     def stand(self, scene, p, time, wind, only=None, camera=None, query=None):
         """Put everything into a scene as it is posed at a moment, or only one thing."""
@@ -1002,18 +989,14 @@ class Shot:
                 return {"coat":.92,**opts}
             return opts
         deeds = self.deeds if not only else [only] if only in self.deeds else ()
-        if only in self.hands: props[only] = self.before(None,time)[only]
-        if deeds:
-            from .act import acted,Hands
-            company = Hands()
+        if deeds or only in self.hands:
+            from .act import acted,Hands,together
             from .lens import hold
-            from types import SimpleNamespace
-            if only: props = self.before(only,time)[0]
-            else:
-                for k,v in p["objects"].items():
-                    if hasattr(self.meshes[k],"positions"):
-                        at,M = transform(k)
-                        props[k] = SimpleNamespace(mesh=self.meshes[k],position=at,transform=M,sites=v.get("sites",{}))
+            company = Hands()
+            props,players = self.cast(time,None if only else p)
+            if only in self.hands or any(self.targets[k][1] for k in deeds):
+                together(self,time,props,players,company,getattr(scene,"check",None),only)
+                if only not in self.deeds: company.apply(props,time,[only] if only else None)
         for name in deeds:
             entry = p["objects"][name]
             pos = entry.get("position",[0,0,0])
