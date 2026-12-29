@@ -310,7 +310,7 @@ class Loop:
     def key(self,j,head,seed=None,first=0):
         """What level() needs. Far away people who dress alike ask for the same."""
         far = j>=1 and head>=2 and not self.alone
-        if far and j>=2: head = j
+        if far and j>=2: head = 2
         return (*(self.far if far else self.own),int(j),int(head),None if far or seed is None else int(seed),far,first)
 
     def __call__(self,*seen): return once(level,self.key(*seen))
@@ -323,7 +323,9 @@ def level(key):
     w = json.loads(key[0])
     made = [cloth(q|part).get("surface") for q in w["wear"] for part in ({},*q.get("panels",()))]+[w["skin"].get("made")]
     def pack():
-        p,n,s,t = posed(*key)
+        j = key[3]
+        if j>=2: p,n,s,t = once(posed,*key[:3],2,*key[4:],True)[j-2]
+        else: p,n,s,t = posed(*key)
         size = np.abs(p).max()/32767
         return np.rint(p/size).astype("i2"),size,np.rint(n*127).astype("i1"),s,t.astype("u2" if len(s)<2**16 else "u4")
     p,size,n,s,t = kept((key,[recipe(q) for q in made if q]),"pznst",pack)
@@ -490,7 +492,7 @@ def folds(style,move,pace,seed,weave,block=0):
     w = json.loads(style)
     person = w if seed is None else dict(w,seed=seed)
     b,frames,_,transforms = once(acted,style,move,pace,seed,block)
-    v,_,panels,*_,crown = tailor(person,b,weave-1,1,BONES)
+    v,_,panels,*_,crown = tailor(person,b,weave-1,1,BONES,combed=False)
     keys,period = len(frames),pace[1]
     wind = np.array(w.get("wind",[0,0]))+[0,pace[2]/period if not w.get("moves") and move in ("walk","run") else 0]
     if w.get("moves"):
@@ -564,7 +566,7 @@ def kind_of(finish):
     return np.where((finish<-8.5)&(finish>-12),np.rint(-finish),21).astype(int)
 
 
-def posed(style,move,pace,j,head,seed,shared,first=0):
+def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
     """Tailor one person and take them through the whole move. For a shared loop give the arrays alone."""
     w = json.loads(style)
     actions,height = w.get("moves"),w["height"]
@@ -576,41 +578,62 @@ def posed(style,move,pace,j,head,seed,shared,first=0):
         start = offset+min(block*drape.LONG,drape.OVER)
         take = slice(start,start+min(drape.OVER,drape.LONG-offset)+1)
         frames,travel,transforms = frames[take],travel[take],transforms[take]
-    v,t,panels,hair,play,place,bodyids,throat,screen,crown = tailor(person,b,j,head,BONES,shared=shared)
+    v,t,panels,hair,play,place,bodyids,throat,screen,crown = tailor(person,b,j,head,BONES,shared=shared,pair=pair)
     p,n = carried(b,v,transforms)
     for a,f in enumerate(frames):
         p[a,:len(bodyids)],n[a,:len(bodyids)] = f.points[bodyids],f.normals[bodyids]
+    layers,hung = [],min(2,j+1)
     if panels:
-        # As closely woven as it is seen.
-        weave,hung = threads(j,shared),min(2,j+1)
-        deep = np.zeros(len(v),bool)
         for parts,(film,size,under) in zip(drape.layered(panels),once(folds,*own,hung,block)):
             if actions: film = film[offset:offset+len(frames)]
-            film = drape.taken(parts,v,hung,weave,film*size+p[:,drape.picked(parts,v,hung)])
-            deep[drape.picked(parts,v,weave)] = drape.taken(parts,v,hung,weave,under[None,:,None].astype("f4"))[0,:,0]>.99
+            layers.append((parts,drape.taken(parts,v,hung,film*size,under,p)))
+
+    def fit(j,t,p,n):
+        weave = threads(j,shared)
+        deep = np.zeros(len(v),bool)
+        for parts,take in layers:
+            if pair and j==3:
+                # Leave the buttons, pockets and facings with the closer weave.
+                for _,end,*_,over in parts: deep[end:over] = True
+                parts = [(*part[:-1],part[1]) for part in parts]
+            film,under = take(weave)
             own,_,lie = drape.trimmed(parts,v,weave)
+            deep[own[:film.shape[1]]] = under
             p[:,own],n[:,own] = lie(film,n[:,own[:film.shape[1]]])
-    close = neckline(b,bodyids,t,throat,height)
-    close(p,n)
-    if panels:
-        t = t.reshape(-1,3)[~deep[t.reshape(-1,3)].all(1)].ravel()
-        t = drape.lining(p,n,t,panels,b,bodyids,height)
-    if shared:
+        close = neckline(b,bodyids,t,throat,height)
+        close(p,n)
+        if panels:
+            t = t.reshape(-1,3)[~deep[t.reshape(-1,3)].all(1)].ravel()
+            t = drape.lining(p,n,t,panels,b,bodyids,height)
+        if not shared: return t,close
         if j>=2:
-            # Only fittings go through the grid. A sewn seam and a closed head must keep their own edges.
+            # Hair and fittings can go through the grid. Keep the sewn edges and closed face.
             fittings = np.arange(len(v))>=len(bodyids)
             for a,end,*_ in panels: fittings[a:end] = False
-            fittings[int(place[4]):int(place[5])] = False
+            portrait = slice(*place[4:].astype(int))
+            finish = v[portrait,12]
+            fittings[portrait] = (finish==-3)|(np.rint(finish)==-11)
             tri = t.reshape(-1,3)
             loose = fittings[tri].all(1)
             if loose.any():
                 ids,c = np.unique(tri[loose],return_inverse=True)
                 q = v[ids]
                 cells = np.where(q[:,2:3]<.1*height,.031 if j==3 else .024,.068 if j==3 else .0005)
+                cells[q[:,12]==-3] = .075 if j==3 else .014
                 own,_,corners = cluster(q[:,:3]+np.column_stack((q[:,6]*4,q[:,12],np.zeros(len(q)))),q[:,3:6],c,cells*height/1.7)
                 t = np.concatenate((tri[~loose].ravel(),ids[own[corners]]))
         some,t = np.unique(t,return_inverse=True)
         return p[:,some],n[:,some],v[some][:,[6,7,8,10,11,12]],t.astype("u4")
+
+    if pair:
+        # Fitting changes the skin and cloth in place. Keep only what the second fit will need.
+        keep = np.union1d(np.arange(len(bodyids)),t[1])
+        saved = p[:,keep],n[:,keep]
+        middle = fit(2,t[0],p,n)
+        p[:,keep],n[:,keep] = saved
+        return middle,fit(3,t[1],p,n)
+    if shared: return fit(j,t,p,n)
+    t,close = fit(j,t,p,n)
     if panels:
         some,back = seen(v,t,panels)
         v,p,n,t = v[some],p[:,some],n[:,some],back[t].astype("u4")

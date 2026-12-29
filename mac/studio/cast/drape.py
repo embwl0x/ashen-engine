@@ -534,12 +534,14 @@ def lining(p,n,t,panels,body,ids,height):
     """Fit the skin to the triangles of this weave. Even when the stitches clear the body, the spans can cut inside."""
     tri = t.reshape(-1,3)
     cloth = np.zeros(p.shape[1],bool)
+    sleeve = False
     for a,b,q,*_ in panels:
-        if "legs" in q or "length" in q and "span" not in q: cloth[a:b] = True
+        if not q.get("_lining"): continue
+        cloth[a:b] = True
+        if "length" in q and q.get("top",140)>=135 and q.get("sleeve",56)>0: sleeve = True
     cover = tri[cloth[tri].all(1)]
     if not len(cover): return t
     # A hand or a bare arm can rest against a shirt without being inside it.
-    sleeve = any("length" in q and "span" not in q and q.get("top",140)>=135 and q.get("sleeve",56)>0 for _,_,q,*_ in panels)
     bare = body.feet.copy()
     for arm,_,hand in body.arms.values(): bare[hand if sleeve else arm] = True
     skin = np.flatnonzero(~bare[ids])
@@ -652,11 +654,16 @@ def picked(parts,v,weave):
     return ids[woven(grids,[],weave)[2]]
 
 
-def taken(parts,v,hung,weave,film):
-    """What a film of one weave gives for the stitches of a looser one."""
-    if hung==weave: return film
-    grids = laid_out(parts,v)[1]
-    return spread(woven(grids,[],hung)[3][woven(grids,[],weave)[2]],film)
+def taken(parts,v,hung,film,under,p):
+    """Lay the folds on the carried stitches once. Each lens takes its own rows and columns."""
+    ids,grids = laid_out(parts,v)
+    _,_,pick,back = woven(grids,[],hung)
+    film += p[:,ids[pick]]
+    def take(weave):
+        if hung==weave: return film,under
+        at = back[woven(grids,[],weave)[2]]
+        return spread(at,film),at@under.astype("f4")>.99
+    return take
 
 
 def trimmed(parts,v,weave):
