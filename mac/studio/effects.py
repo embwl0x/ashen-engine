@@ -13,9 +13,13 @@ LENGTHS = dict(impact=1.7, reveal=2.2, drum=.85, thunder=4, footstep=.28,
                engine=4, laser=.48, tone=1, noise=1)
 
 
+def duration(cue):
+    return cue.get("duration", LENGTHS[cue["kind"]])
+
+
 def bounds(cue):
     kind = cue["kind"]
-    n = round(cue.get("duration", LENGTHS[kind])*RATE)
+    n = round(duration(cue)*RATE)
     offset = {"flyby":.5, "whoosh":.5, "rise":1}.get(kind,0)
     if kind=="flyby" and "path" in cue:
         return round((cue["at"]+cue["path"][0][0])*RATE),n

@@ -26,7 +26,7 @@ from ashen_core import Renderer
 from publish import FinishTimeout
 from . import listen, live, sound
 from .crew import each, flow
-from .effects import LENGTHS, late, overlaps
+from .effects import duration, late, overlaps
 from .machine import Machine, film as turn
 from .once import film as sharing, fresh, stamp
 from .quality import CODECS, OPTIONS, PRESETS, resolve
@@ -518,9 +518,9 @@ class Film:
         out = []
         for titles, a, b, speed in self.title_groups:
             for t in titles:
-                first = a+round(t.get("at", 0)/speed*self.fps)
-                last = min(b, first+round(t["seconds"]/speed*self.fps)) if "seconds" in t else b
-                fade = round(t.get("fade", .35)/speed*self.fps)
+                first = min(b-1, a+round(t.get("at", 0)/speed*self.fps))
+                last = min(b, first+max(1, round(t["seconds"]/speed*self.fps))) if "seconds" in t else b
+                fade = min((last-first)//2, round(t.get("fade", .35)/speed*self.fps))
                 if first < start+frames and last > start:             # where it is fully there, it does not matter since when or until when
                     out.append(dict({k: v for k, v in t.items() if k not in ("at", "seconds", "fade")}, show=[max(first-start, -fade), min(last-start, frames+fade), fade]))
         return out
@@ -641,19 +641,17 @@ def heard(film):
             if s["impacts"]:
                 from .dynamics import impact_cues
                 own += impact_cues(shot, s["from"]+s["seconds"])
+        speed = s["speed"]
         for k, c in enumerate(own):
             exact = k >= len(s["cues"])
-            for j in range(c.get("count", 1)):
-                at = c["at"]+j*c.get("every", 0)-(s["from"] if exact else 0)
-                if at >= 0 and not late(c["kind"], at, s["seconds"]):
-                    when = at/s["speed"]+s["start"]/film.fps
-                    # A shot's cues were checked with the shot. As `Made` they do not count towards what one list may hold.
-                    # What moves is heard for as long as its way takes.
-                    long_ = {"duration": min(12, c["duration"]/s["speed"])} if "duration" in c else {}
-                    if "path" in c: long_ = {"duration": c.get("duration", LENGTHS[c["kind"]])/s["speed"], "path": [[k/s["speed"], *how] for k, *how in c["path"]]}
-                    long_.update({key: c[key]/s["speed"] for key in ("attack", "release") if key in c})
-                    cue = sound.Made({k: v for k, v in c.items() if k not in ("count", "every")}, **long_, at=when, exact=exact)
-                    if overlaps(cue, end): cues.append(cue)      # a cue may ring past the cut but cannot start there
+            for item in sound.repeats(c):
+                at = item["at"]-(s["from"] if exact else 0)
+                if at < 0 or late(item["kind"], at, s["seconds"]): continue
+                cue = sound.Made(item, at=at/speed+s["start"]/film.fps, duration=duration(item)/speed, exact=exact)
+                if "path" in cue: cue["path"] = [[t/speed, *how] for t, *how in cue["path"]]
+                for key in ("attack", "release"):
+                    if key in cue: cue[key] /= speed
+                if overlaps(cue, end): cues.append(cue)      # a cue may ring past the cut but cannot start there
     return sorted(cues, key=lambda c: c["at"])
 
 

@@ -163,11 +163,13 @@ def outdoors(spec,weather,seconds):
     if not (spec or {}).get("surfaces"):
         sounds = cues
         cues = []
+        total = round(seconds*RATE)
         for c in sounds:
             if c["kind"]!="footstep" or "material" in c:
                 cues.append(c)
                 continue
             for step in repeats(c):
+                if not overlaps(step,total): continue
                 if np.interp(step["at"],t,snow)>.05: step["material"] = "snow"
                 elif np.interp(step["at"],t,wet)>.6: step["material"] = "water"
                 cues.append(Made(step))
@@ -223,8 +225,8 @@ def plan(args, seconds, default="auto", original=False, *, weather=False, shot=N
     made = [c for c in data.get("cues",[]) if isinstance(c,Made)]
     asked = {k:[c for c in v if not isinstance(c,Made)] if isinstance(v,list) else v for k,v in data.items()}
     validate({k:v for k,v in asked.items() if v!=[] or data[k]==[]},record({**OPTIONS,**LOCAL}),"sound")
-    if not .01 <= seconds <= 3600:
-        raise Problem("seconds","Choose a duration from 0.01 to 3600 seconds")
+    first,total = -round(before*RATE),round(seconds*RATE)
+    if total<1: raise Problem("seconds","Give the sound at least one sample")
     if data["soundtrack"]=="off":
         if len(data)>1 and not none:
             raise Problem("soundtrack","Remove the audio options or choose effects")
@@ -252,7 +254,6 @@ def plan(args, seconds, default="auto", original=False, *, weather=False, shot=N
         if not previous<change["at"]<seconds or (i==0 and change["at"]!=0):
             raise Problem(f"surfaces.{i}.at","Start at 0 and give increasing times before the end")
         previous = change["at"]
-    first,total = -round(before*RATE),round(seconds*RATE)
     for group in ("cues","clips"):
         for i,item in enumerate(data.get(group,[])):
             if group=="clips":
@@ -561,6 +562,8 @@ def create(takes, action, args, *, film=None):
     else:
         source, duration, original, suffix = None,args["seconds"],False,".wav"
         default = "cinematic"
+    if not .01 <= duration <= 3600:
+        raise Problem("seconds","Choose a duration from 0.01 to 3600 seconds")
     scene, audio = {}, None
     name = source.stem if source else None
     if source and source.parent.parent==takes and re.fullmatch(TAKE["pattern"],source.parent.name):
