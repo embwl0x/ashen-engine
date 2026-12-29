@@ -26,7 +26,7 @@ from ashen_core import Renderer
 from publish import FinishTimeout
 from . import listen, live, sound
 from .crew import each, flow
-from .effects import LENGTHS
+from .effects import LENGTHS, bounds
 from .machine import Machine, film as turn
 from .once import film as sharing, fresh, stamp
 from .quality import CODECS, OPTIONS, PRESETS, resolve
@@ -643,13 +643,13 @@ def heard(film):
                 at = c["at"]+j*c.get("every", 0)-(s["from"] if exact else 0)
                 if 0 <= at < s["seconds"]:
                     when = at/s["speed"]+s["start"]/film.fps
-                    if round(when*sound.RATE) >= end: continue      # a cue may ring past the cut but cannot start there
                     # A shot's cues were checked with the shot. As `Made` they do not count towards what one list may hold.
                     # What moves is heard for as long as its way takes.
                     long_ = {"duration": min(12, c["duration"]/s["speed"])} if "duration" in c else {}
                     if "path" in c: long_ = {"duration": c.get("duration", LENGTHS[c["kind"]])/s["speed"], "path": [[k/s["speed"], *how] for k, *how in c["path"]]}
                     long_.update({key: c[key]/s["speed"] for key in ("attack", "release") if key in c})
-                    cues.append(sound.Made({k: v for k, v in c.items() if k not in ("count", "every")}, **long_, at=when, exact=exact))
+                    cue = sound.Made({k: v for k, v in c.items() if k not in ("count", "every")}, **long_, at=when, exact=exact)
+                    if bounds(cue)[0] < end: cues.append(cue)      # a cue may ring past the cut but cannot start there
     return sorted(cues, key=lambda c: c["at"])
 
 

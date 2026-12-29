@@ -220,10 +220,28 @@ def settled(d):
     return dict(pull=pull, hang=c.p[:len(x)].copy()) if "form" in d else dict(pull=pull)
 
 
-def soft(d):
-    """A gown kept from when its folds were stiff, in the cloth of today."""
-    if "form" not in d or d["give"].max() > 1e-4: return d
-    g = d["give"]; g = np.select([g < 7e-7, g < 1.5e-6], [WARP, BEND], BIAS).astype("f4"); d = dict(d, give=g, soft=(FIRM*(FREE/FIRM)**(np.log(d["soft"]/FIRM)/np.log(d["soft"].max()/FIRM))).astype("f4")); return dict(d, **once(settled, d))
+def weave(d):
+    """The first nets gave a diagonal and a fold the same stiffness. Tell them apart by their ends."""
+    n = len(d["knots"]); a, b = d["links"].astype(int).T
+    if n == ROUND*DOWN:                              # earlier, irregular gowns had at most 2400 knots
+        down = abs(a//ROUND-b//ROUND); across = abs(a%ROUND-b%ROUND)
+        across = np.minimum(across, ROUND-across)
+        return np.select([down+across == 1, (down == 1) & (across == 1)], [WARP, BIAS], BEND).astype("f4")
+    # On an irregular gown every link beyond a triangle edge goes by way of a shared neighbour.
+    f = d["faces"]; g = np.roll(f, -1, axis=1)
+    edges = np.minimum(f, g)*n+np.maximum(f, g)
+    beside = np.isin(np.minimum(a, b)*n+np.maximum(a, b), edges)
+    return np.where(beside, WARP, BEND).astype("f4")
+
+
+def soft(d, scale=1.):
+    """Settle kept cloth once, at its new size and with today's folds."""
+    old = "form" in d and d["give"].max() <= 1e-4
+    if not old and scale == 1: return d
+    if scale != 1: d = dict(d, **{q: d[q]*np.float32(scale) for q in ("knots", "form", "bodies") if q in d})
+    if old:
+        d = dict(d, give=weave(d), soft=(FIRM*(FREE/FIRM)**(np.log(d["soft"]/FIRM)/np.log(d["soft"].max()/FIRM))).astype("f4"))
+    return dict(d, **once(settled, d))
 
 
 class Run:
