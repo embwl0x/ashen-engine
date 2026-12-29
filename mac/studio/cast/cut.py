@@ -594,7 +594,8 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
         warp = sewn(p)[1]
         buttoned = gap<2.5*scale
         seams = [(barrel[:,0],LEFT,barrel[:,-1],RIGHT)] if buttoned else []
-        pin = np.zeros(p.shape[:2])
+        # A soft pull back to the cut lets a fold open again when the body straightens.
+        pin = .0002
         nape = np.ptp(points[b.ring,0])*.5+(1.2+.22*max(0,q.get("neck",3)-3))*scale
         shade = np.ones(p.shape[:2])
         if bare:
