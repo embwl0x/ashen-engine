@@ -670,6 +670,9 @@ class Stage:
         mesh = later(self.past(key),(partial(measured,lens=lens),None,self.t,physique,goal,color,skin,ground,getattr(self.scene,"wind",(0,0))))
         one = self.add(mesh,pos=pos,rot=(0,0,heading),name=name,on=on)
         one.face_key = seat
+        if isinstance(goal,list):
+            from .body import sample,timed_steps
+            one.steps = partial(timed_steps,goal,sample(physique)[0])
         one.joint_axes = {k:one.transform@v for k,v in mesh.frames.items()}
         one.joints = {k:one.transform@v+one.position for k,v in mesh.joints.items()}
         return one
@@ -755,6 +758,8 @@ class Stage:
         model = later(self.past(key),(partial(built,ground=ground,position=pos,rotation=rotate(z=heading),wind=wind,lens=lens,turn_lag=lag),None,self.t,seed,color,settings,holds,wind))
         one = self.add(model, "#ffffff", pos, rot=(0,0,heading), name=name, shadow=shadow, tag=tag,on=on)
         one.face_key = seat
+        from . import feet
+        one.steps = partial(feet.person,tall(settings,seed),ground=feet.land(ground,pos,rotate(z=heading)) if ground else None)
         one.known,one.follows_body = rig,True
         return one
 
@@ -790,6 +795,8 @@ class Stage:
         instance = self.add(mesh, "#ffffff", pos, scale, (0,0,heading), name=name, shadow=shadow, tag=tag, on=on)
         instance.joint_axes = {k:instance.transform@v for k,v in getattr(mesh.joints,"frames",{}).items()}
         instance.joints = {k: instance.transform @ p+instance.position for k,p in mesh.joints.items()}; key = next(reversed(self.meshes)); instance.body = dict(kind="figure", key=key, name=key, made=figure, other=False)
+        from . import feet
+        instance.steps = partial(feet.figure,figure.mover,do,pose,None)
         return instance
 
     @called(lambda s,a: s.fresh(a["place"]))
@@ -826,6 +833,8 @@ class Stage:
             wind,carry = self._air(name,heading,scale,on)
         parts, places = made.at(self.t, do, pose, life, wind=wind, carry=carry, face=face, shapes=shapes); name = name or self.fresh(sculpture, parts); out = {part: self.add(mesh, color, pos, scale, (0,0,heading), name=f"{name}.{part}", shadow=shadow, tag=tag.get(part, 0) if isinstance(tag, dict) else tag, **look) for part, mesh in parts.items()}
         if made.bones is not None:
+            from . import feet
+            next(iter(out.values())).steps = partial(feet.figure,made.bones.mover,do,pose,None)
             for one in out.values(): one.body = dict(kind="sculpture", key=f"{name}.{next(iter(parts))}", name=name, made=made, other=bool(shapes or look or color != "#ffffff"))
         if wear is not None:
             from .cast.drape import worn

@@ -1175,20 +1175,23 @@ def tyre_tracks(car,now,cache,shot,sample,out):
 
 def traces(scene,names,objects,cache,shot,sample):
     """The route up to this shutter. A footprint stays where the foot landed."""
+    from .feet import steps
     marks,finished,tracks = [],[],[]
+    now,seen = scene.surface_time,set()
     for name,o in zip(names,objects):
-        if walked:=getattr(o.mesh,"walked",None):
-            from .body import timed_steps
-            steps = [(t,p) for t,_,_,p in timed_steps(*walked)]
-            if sample and name in scene.riding: marks.extend(p for t,q in steps for p in sample(t).origin(name).point(q))
-            else: marks.extend(o.position+o.transform@p for _,p in steps)
-        prints = getattr(o.mesh,"prints",())
-        if prints and sample and name in scene.riding:
+        if name in seen: continue
+        if name: seen.add(name)
+        rows = None
+        if "steps" in vars(o): rows = o.steps(seconds=now)
+        elif shot and name in shot.data["objects"] and name not in shot.deeds: rows = steps(shot,name,now)
+        prints = list(zip(getattr(o.mesh,"print_times",()),getattr(o.mesh,"prints",()))) if rows is None else [(t,p) for t,_,_,p in rows]
+        if not prints: continue
+        if sample and (name in scene.riding or rows and shot and any(k.startswith(f"objects.{name}.") for k in shot.data.get("tracks",{}))):
             history = cache.setdefault(("foot",name),{})
-            for t,p in zip(o.mesh.print_times,prints):
-                if t not in history: history[t] = sample(t).parent(name)
+            for t,p in prints:
+                if t not in history: history[t] = sample(t).parent(name) if rows is None else sample(t).origin(name)
                 marks.extend(history[t].point(p))
-        else: marks.extend(prints)
+        else: marks.extend(p if rows is None else o.position+o.transform@p for _,p in prints)
 
     for i,(car,path) in enumerate(getattr(scene,"drivers",())):
         if sample and getattr(car,"rider",None):

@@ -13,7 +13,7 @@ last one says and the body what the first one says. Everything in a key may be l
   chest=dict(turn, side, lean), head=dict(turn, side, nod), shoulders=1
   look=dict(to=[x, y, z]) or dict(turn=30, up=5)   eyes first, head after, chest last. {} is straight ahead
   right_hand=dict(to=[x, y, z], of="chest", palm=[0, -1, 0], along=[0, 0, 1], elbow=20, fingers=.3, time=.5)
-                                                   the wrist seen from its shoulder; or of the "hips", the "head", a "left_knee", the "seat", or the "world" in metres. None lets go from there
+                                                   the wrist seen from its shoulder; or of the "middle" between the shoulders, the "hips", the "head", a "left_knee", the "seat", or the "world" in metres. None lets go from there
   seat=dict(to=[0, .5], up=.54)                    it sits there from this moment, None gets up
   lead="hips", hit=.6, hold=1                      what goes ahead, how hard it lands, how many beats it stays
 
@@ -88,7 +88,7 @@ def small_wave(long=1.1, often=4.):
 
 def point(to=(-.25, -1, 0), hold=.55):
     d = np.array(to, float); d /= np.linalg.norm(d); side = float(np.degrees(np.arctan2(d[0], -d[1])))
-    return [dict(at=.25, look=dict(turn=side, up=float(np.degrees(np.arcsin(d[2]))))), dict(at=.55, chest=dict(turn=.22*side+7, lean=2), lead="chest"), dict(at=.62, right_hand=dict(to=(d*.955).tolist(), along=d.tolist(), palm=[.55, 0, -.8], fingers=[.45, 0, .75, .85, .9], time=.55), hit=.3, weight=.42, hold=hold), dict(at=.66+hold, right_hand=None), dict(at=1.15+hold, chest={}, weight=.5, look={})]
+    return [dict(at=.25, look=dict(turn=side, up=float(np.degrees(np.arcsin(d[2]))))), dict(at=.55, chest=dict(turn=.22*side+7, lean=2), lead="chest"), dict(at=.62, right_hand=dict(to=(d*1.04).tolist(), along=d.tolist(), palm=[.55, 0, -.8], fingers=[.45, 0, .75, .85, .9], time=.55), hit=.3, weight=.42, hold=hold), dict(at=.66+hold, right_hand=None), dict(at=1.15+hold, chest={}, weight=.5, look={})]
 
 
 def beckon(times=3):
@@ -102,15 +102,15 @@ def shrug(hold=.25):
 
 
 def clap(times=6):
-    pair = lambda s: {h: dict(to=[k*(-.30+s*ARM/2), -.58, -.22], palm=[-k, 0, 0], along=[-.12*k, -.8, .55], fingers=.05) for h, k in (("left_hand", 1), ("right_hand", -1))}
-    keys = [dict(at=.45, **pair(.33))]
-    for i in range(times): keys += [dict(at=.61+.356*i, **pair(.132), hit=.5), dict(at=.61+.356*i+.196, **pair(.33 if i < times-1 else .25))]
+    pair = lambda x: {h: dict(to=[k*x, -.58, -.22], of="middle", palm=[-k, 0, 0], along=[-.12*k, -.8, .55], fingers=.05) for h, k in (("left_hand", 1), ("right_hand", -1))}
+    keys = [dict(at=.45, **pair(.25))]
+    for i in range(times): keys += [dict(at=.61+.356*i, **pair(.022), hit=.5), dict(at=.61+.356*i+.196, **pair(.25 if i < times-1 else .19))]
     return keys+[dict(at=.55+.356*times, left_hand=None, right_hand=None)]
 
 
 def cheer(long=2.4, each=.42):
-    """Both arms up, and the whole body bounces under them. Sensible, not measured."""
-    n = max(2, round((long-1.07)/each/2)); up = lambda s, **how: {h: dict(to=[k*(.34+.10*s), -.12, .80+.08*s], palm=[-.2*k, -1, 0], along=[.25*k, 0, 1], fingers=.75, elbow=8, **how) for h, k in (("left_hand", 1), ("right_hand", -1))}
+    """Both fists up beside the head and the whole body bounces under them. The elbows stay out: on an arm that stands upright a sleeve slides down. Sensible, not measured."""
+    n = max(2, round((long-1.07)/each/2)); up = lambda s, **how: {h: dict(to=[k*(.44+.04*s), -.16, .50+.12*s], palm=[-.2*k, -1, 0], along=[.25*k, 0, 1], fingers=.75, elbow=8, **how) for h, k in (("left_hand", 1), ("right_hand", -1))}
     return [dict(at=.62, **up(0, time=.62), look=dict(up=8), chest=dict(lean=-6), shoulders=.4)]+[k for i in range(n) for k in (dict(at=.62+each*(2*i+1), **up(-.8), low=.045), dict(at=.62+each*(2*i+2), **up(1), low=0, chest=dict(lean=-7, turn=5*(-1)**i)))]+[dict(at=.72+2*each*n, left_hand=None, right_hand=None, look={}, chest={}, low=0, shoulders=0)]
 
 

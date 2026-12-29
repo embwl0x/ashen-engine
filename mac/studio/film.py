@@ -626,8 +626,8 @@ def heard(film):
             plan, _ = resolve(dict(look, codec=film.codec), "render", film.size, film.wide, film.high, 1, film.fps/s["speed"])
             prepare(shot,plan)
             if s["footsteps"]:
-                from .locomotion import footstep_cues
-                own += footstep_cues(shot, s["from"]+s["seconds"])
+                from .feet import cues
+                own += cues(shot, s["from"]+s["seconds"])
             if s["impacts"]:
                 from .dynamics import impact_cues
                 own += impact_cues(shot, s["from"]+s["seconds"])

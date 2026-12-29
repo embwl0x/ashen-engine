@@ -87,7 +87,7 @@ def loop(style, move, key):
             levels.append([[],[],first.surface[own],c])
             take.append(own)
         # Interpolate the expensive poses once, including the two either side of the seam.
-        keys = 20 if step else 10
+        keys = pose.keys
         for j in range(keys):
             f = pose(j/keys) if j else first
             for (p,n,*_), own in zip(levels,take):
@@ -773,7 +773,7 @@ def imported(name,move):
             period, speed = (mover.round,mover.pace) if move=="walk" else (mover.quick_round,mover.dash)
             step = period*speed
             travel[1] = -step
-        elif move in ("wave","cheer"): period = 4*np.pi/7.5
+        elif mover and move in moves.LIMBS: period = mover.lasts(move)
         # Cut the resting parts once, before bending. Only these vertices need follow the bones.
         if mover: made.hung()
         rows = []
@@ -810,7 +810,7 @@ def imported(name,move):
                 start += len(p)
             cuts.append((np.concatenate(tri),np.concatenate(take)) if tri else cuts[-1])
         def parts(t):
-            posed = made.at(t,move if mover else (),life=int(move=="idle"))[0]
+            posed = made.at(t,[dict(move=move,around=True)] if mover else ())[0]
             for _,part,p,n,s,c,bind in rows:
                 if mover:
                     matrices = posed[part].bones
@@ -854,4 +854,5 @@ def imported(name,move):
         mesh.panels = np.repeat(np.arange(len(rows)),sizes)
         return mesh
     if cuts: pose.cuts = cuts
+    pose.keys = 20 if step else max(10,round(7*period))
     return pose,period,step

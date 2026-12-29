@@ -20,7 +20,7 @@ def FIELDS(array, number, record, ID):
                          strength=number(.05,2)), "at","xy")
     return {"drop":{**drop, "description":"Release a rigid shape above a static box. Use kg, seconds and XYZ velocity in m/s."},
             "splashes":{"anyOf":[array(splash,1,32),{"type":"string","pattern":ID}],
-                        "description":"Local metre splash events with at, xy, strength. Or a person ID for automatic route landings."}}
+                        "description":"Local metre splash events with at, xy, strength. Or the ID of somebody whose steps fall in it."}}
 
 
 def check(data):
@@ -48,11 +48,12 @@ def check(data):
             actor = item["splashes"]
             if isinstance(actor,str):
                 figure = objects.get(actor,{}) if actor not in laid else {}
-                if (figure.get("shape")!="person" or not figure.get("person",{}).get("route")
-                        or moves(actor) or any(figure.get("rotation",[0,0,0])[:2])):
-                    raise Problem(path+".splashes","Use a route character without extra transform tracks or tilt, or supply timed events")
+                opts = figure.get("person",{})
+                if not (figure.get("shape")=="person" and "rig" not in opts and (opts.keys()&{"route","do"} or opts.get("motion","idle")!="idle")
+                        or figure.get("shape") in ("figure","sculpture") and figure.get("do") or isinstance(figure.get("goal"),list)):
+                    raise Problem(path+".splashes","Name somebody who walks, dances or has a list to do, outside groups and copies, or supply timed events")
                 if moves(name):
-                    raise Problem(path+".splashes","Use a stationary emitter with automatic route timing")
+                    raise Problem(path+".splashes","Use a stationary emitter with automatic steps")
         if shape in SHAPES[1:] and not ("on" in item and shape in ("spray","dust","smoke")) and (any(item.get("rotation",[])) or f"objects.{name}.rotation" in tracks):
             raise Problem(path+".rotation","Keep weather and water world aligned. Use light.wind to aim the breeze")
 
@@ -187,11 +188,6 @@ def prepare(data,meshes,actions=None):
             result[name] = Drop(item,meshes[name],support,"$.objects."+name+".drop",data["duration"])
             if name in schedules and schedules[name][2] is not None:
                 result[name].fracture(schedules[name][2])
-        if isinstance(item.get("splashes"),str):
-            # Emitter coordinates differ even when two objects share a source.
-            from .environment import Weather, landings
-            contacts = landings(item,objects[item["splashes"]],data["duration"])
-            meshes[name] = Weather(dict(item,splashes=contacts))
     return result
 
 

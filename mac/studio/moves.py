@@ -173,6 +173,10 @@ class Mover:
             arm = self.limb(self.arms[0]).joints; seg = np.linalg.norm(np.diff(arm, axis=0), axis=1); size |= dict(arm=seg[0], forearm=seg[1]) if len(seg) > 1 else dict(arm=seg[0]/2, forearm=seg[0]/2); size |= dict(collar=max(np.mean([abs((self.limb(a).joints[0]-body[-1]) @ self.right) for a in self.arms]), .02*height), drop=top-arm[0][2])
         about = zlib.crc32(np.round([len(self.f.limbs), self.f.height, *(l.joints[-1].sum() for l in self.f.limbs)], 3).tobytes()); self._built = doing.measures(height, **size), about, np.column_stack((self.right, -self.ahead, UP)); return self._built
 
+    def lasts(self, word):
+        """Seconds after which a word done `around` and around comes back to where it began."""
+        return word and float(doing.rounds(word, self.built[1])[0])
+
     def plays(self, asked, path, busy, end):
         """The phrases of what is asked for, and how far a dance has taken the figure from its path by the time it walks again. What needs the feet waits until they are home."""
         out, off, gone = [], np.zeros(2), []; seed = self.built[1]
@@ -188,11 +192,29 @@ class Mover:
             if feet and busy: off = off+flat(self.built[2][:2, :2] @ doing.left(p, self.leg)-place, true); gone.append(((x+(end if b is None else b))/2, off))
         return doing.written(out+[doing.done("idle", None, None, end, seed)]), gone
 
+    def sole(self, do, t, heading, side, near=None):
+        """Where the middle of the foot on a side is on the floor at time t, of several the one nearest to a spot."""
+        turn, body, face = self.at(do, t, heading); R, T = self.f.turns(turn); F = rotate(0, 0, face).astype(float); out = []
+        for leg in self.walkers:
+            if self.sided(leg.name) != side: continue
+            k = self.f.start[self.f.named[leg.name]]+min(leg.ankle, len(leg.joints)-2); out.append(F @ (R[k] @ (leg.rest*[1, 1, 0]+self.ahead*.38*leg.size)+T[k]+body)*[1, 1, 0])
+        return out[0] if near is None else min(out, key=lambda q: np.linalg.norm(q-near))
+
+    def landings(self, do, seconds, heading=None):
+        """When a dance or a hop puts a foot down, on which side, how hard and where. Steps on the way are for `footfalls`."""
+        if len(self.walkers) != 2: return []
+        kept, self.paths = self.paths, {}; self.at(do, seconds, heading); path, = self.paths.values(); self.paths = kept; body, seed, _ = self.built; out = []
+        for key, (said, gone) in path.__dict__.get("told", {}).items():
+            busy = self.busy(path, [*path.walks, *path.slides])
+            for c in doing.laid(body, said, seed, doing.until(seconds)).contacts:
+                if c["part"] in doing.weight.FEET and 0 < c["begin"] < seconds and self.stepping(busy, c["begin"]) < .5: side = 1 if c["part"] == "left" else -1; out.append((float(c["begin"]), side, c["strength"]*min(1, max(.3, self.long/.88)), self.sole(do, c["begin"], heading, side)))
+        return out
+
     def core(self, asked, path, busy, t):
         """The pose of weight.py at time t, seen from where the body stands and faces, in this figure's own directions."""
-        body, seed, Q = self.built; end = doing.until(t); told = path.__dict__.setdefault("told", {}); key = repr((asked, busy, end))
-        if key not in told: told[key] = self.plays(asked, path, busy, end)
-        said, gone = told[key]; laid = doing.laid(body, said, seed, end); q = laid.at(t); q["soon"] = laid.soon(t); x, y, h = q["home"]; F = rotate(z=-h).astype(float); at = dict(zip(doing.weight.PARTS, (q["place"]-[x, y, 0]) @ F.T @ Q.T+self.middle_of)); return dict(q, at=at, turn=dict(zip(doing.weight.PARTS, Q @ F @ q["frame"] @ Q.T)), home=(Q[:2, :2] @ [x, y], h), gone=gone, out=[q["feet"][i]-h for i in (0, 1)])
+        body, seed, Q = self.built; end = doing.until(t); told = path.__dict__.setdefault("told", {}); key = repr((asked, busy, end)); around = next((q["move"] for q in asked if q.get("around")), None)
+        if key not in told: told[key] = self.plays(asked, path, busy, end) if not around else (doing.written(doing.rounds(around, seed)[2]), [])
+        said, gone = told[key]; laid = doing.laid(body, said, seed, 0. if around else end, self.lasts(around)); q = laid.at(t); q["soon"] = laid.soon(t); x, y, h = q["home"]; F = rotate(z=-h).astype(float); at = dict(zip(doing.weight.PARTS, (q["place"]-[x, y, 0]) @ F.T @ Q.T+self.middle_of)); return dict(q, at=at, turn=dict(zip(doing.weight.PARTS, Q @ F @ q["frame"] @ Q.T)), home=(Q[:2, :2] @ [x, y], h), gone=gone, out=[q["feet"][i]-h for i in (0, 1)])
 
     def takes(self, turn, q, walking):
         """The trunk, the neck and the head turn as those of q. While it walks the hips stay with the legs."""
@@ -238,6 +260,13 @@ class Mover:
             leg = min(self.walkers, key=lambda l: abs((l.joints[0]-self.limb(arm).joints[0]) @ self.right)); b = np.cos(2*np.pi*(round_(leg.name)-.03)); add(turn, arm, spin(self.side*mix(3-17*b, -25-22*b)*go))
             if len(self.limb(arm).joints) > 2: add(turn, arm+".1", spin(self.side*mix(9-9*b, 98-13*b)*go))
             for q in self.fingers.get(arm, ()): [add(turn, k, v) for k, v in self.curl(q, .5*quick*go).items()]
+        if quick*go > 1e-3:
+            R, _ = self.f.turns({k: v for k, v in turn.items() if k.split(".")[0] not in self.legs})
+            for arm in self.arms:                                        # a hand that runs has the thumb up and the palm to the body, and the forearm does most of the rolling
+                j = self.limb(arm).joints; palm = self.palms.get(arm)
+                if palm is None or len(j) < 4: continue
+                k = self.f.start[self.f.named[arm]]+1; own = (j[2]-j[1])/np.linalg.norm(j[2]-j[1]); along = R[k] @ own; a, b = (q-along*(q @ along) for q in (R[k+1] @ palm, -self.sided(arm)*self.right-.2*UP))
+                much = float(np.degrees(np.arctan2(np.cross(a, b) @ along, a @ b)))*quick*go; low = spin(own*.6*much); turn[arm+".1"] = turn.get(arm+".1", I) @ low; turn[arm+".2"] = low.T @ R[k].T @ spin(along*much) @ R[k+1]
         return shift*go, hips
 
     def roll(self, turn, u, go, lean, against=0.):

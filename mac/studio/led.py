@@ -28,8 +28,23 @@ def sizes(b):
 def moment(b, plays, t, seed):
     """The pose of weight.py for a measured body, seen from where it stands and faces. `home` says how far a dance has taken it."""
     if not hasattr(b, "sizes"): b.sizes = sizes(b)
-    q = doing.moment(b.sizes, plays, t, seed)
+    return seen(doing.moment(b.sizes, plays, t, seed))
+
+
+def seen(q):
+    """A pose from where it stands and faces."""
     x, y, h = q["home"]; F = spin([0, 0, -h]); return dict(q, at=dict(zip(weight.PARTS, (q["place"]-[x, y, 0]) @ F.T)), turn=dict(zip(weight.PARTS, F @ q["frame"])), home=(np.array([x, y]), h))
+
+
+def many(b, word, seed, u, seat):
+    """The pose at u of one round of a word that goes on for ever, for somebody who may have a seat at this height and as far behind, in metres."""
+    if not hasattr(b, "sizes"): b.sizes = sizes(b)
+    long, _, phrases = doing.rounds(word, seed, seat and [float(q/leg(b)) for q in seat]); return seen(doing.seen(doing.laid(b.sizes, doing.written(phrases), seed, 0., long), u*long))
+
+
+def leg(b):
+    """What the ways of phrases are measured in: from the hip to the ankle."""
+    j = b.joints; return np.linalg.norm(j["thigh_l"]-j["calf_l"])+np.linalg.norm(j["calf_l"]-j["foot_l"])
 
 
 def spans(track, u):
@@ -52,7 +67,7 @@ def told(b, track, u):
     return much, moment(b, tuple((w, x, y, how(q)) for w, x, y, q in words), u, int(b.who.get("seed", 0)*1000) % 9973)
 
 
-def how(row): return tuple((k, row[k]) for k in ("bpm", "beat", "big") if k in row)
+def how(row): return tuple((k, row[k]) for k in ("bpm", "beat", "big", "side") if k in row)
 
 
 def landings(b, row, long, seed):
@@ -70,14 +85,14 @@ def deed(b, row, t, long, seed, free=True):
     return much, dict(q, at={k: F @ (v-off) for k, v in q["at"].items()}, turn={k: F @ v for k, v in q["turn"].items()}, home=(way+(spin([0, 0, h]) @ off)[:2], h+turned))
 
 
-def stands(row):
-    """Whether what is asked for says already where the hips and the feet are. Then a phrase has only what is above them."""
-    return any(k in row for k in ("seat", "route", "_route", "foot_l", "foot_r")) or bool(row.get("travel"))
+def stands(row, sits=False):
+    """How far what is asked for says already where the hips and the feet are. Then a phrase has only what is above them, unless it `sits` down by itself."""
+    return max(row.get("_walks", 0), float("seat" in row and not sits or any(k in row or k in row.get("contacts", ()) for k in ("route", "foot_l", "foot_r")) or bool(row.get("travel"))))
 
 
-def free(row, route, seat):
+def free(rows, route, seat):
     """Whether the hips and the feet are the phrase's for a whole deed of a person, so it may take them somewhere."""
-    return not route and seat is None and not any(map(stands, (row, *row.get("beats", ()))))
+    return not route and seat is None and not any(map(stands, rows))
 
 
 def lead(b, M, T, much, q, origin, world, turn, keep, ground=None):
@@ -110,14 +125,16 @@ def lead(b, M, T, much, q, origin, world, turn, keep, ground=None):
         towards(n, goal, w)
         if n == "pelvis": P[n] = stood[n]*(1-free)+(origin+lift+world @ at[k]-G[n] @ hips)*free
         else: follow(n)
-    if fixed: aside = part(G["spine_03"] @ W["chest"].T, fixed); W = {n: aside @ v if n.endswith(("collar", "arm", "hand")) else v for n, v in W.items()}
+    aside = part(G["spine_03"] @ W["chest"].T, fixed) if fixed else I
+    if fixed: W = {n: aside @ v if n.endswith(("collar", "arm", "hand")) else v for n, v in W.items()}
     for k, s in SIDE:
         side = "left" if s > 0 else "right"; foot, ball, collar, arm, fore, hand = (n+k for n in ("foot", "ball", "clavicle", "upperarm", "lowerarm", "hand")); spot = origin+world @ at[side+"_foot"]
         if ground: spot = spot+[0, 0, ground(*spot[:2])-origin[2]]
         limb("thigh"+k, "calf"+k, foot, (side+"_thigh", side+"_shin"), stood[foot]*(1-free)+spot*free, free); G[foot] = was[foot] @ part(was[foot].T @ W[side+"_foot"], free); towards(ball, W[side+"_toes"], free); follow(ball)
         w = much*(1-keep[hand]); towards(collar, W[side+"_collar"], w); follow(collar)
         there = origin+lift+world @ at[side+"_hand"]
-        if fixed: follow(arm); there = there*(1-fixed)+(P[arm]+aside @ world @ (at[side+"_hand"]-at[side+"_arm"]))*fixed
+        # A hand that is far out is as far from its own shoulder, a near one where the other hand and the body know it to be. Who sits or walks has only his shoulders to go by.
+        way = at[side+"_hand"]-at[side+"_arm"]; far = max(fixed, float(ease(.8, .97, np.linalg.norm(way)/(np.linalg.norm(j[fore]-j[arm])+np.linalg.norm(j[hand]-j[fore]))))); follow(arm); there = there*(1-far)+(P[arm]+aside @ world @ way)*far
         limb(arm, fore, hand, (side+"_arm", side+"_forearm"), stood[hand]*(1-w)+there*w, w)
         G[hand] = was[hand] @ part(was[hand].T @ W[side+"_hand"] @ frame(DOWN, [0, -1, 0]) @ frame(j["middle_01"+k]-j[hand], j["index_01"+k]-j["pinky_01"+k]).T, w)
         along = P[hand]-P[fore]; along = along/np.linalg.norm(along); G[fore] = spin(along*.6*w*doing.twist(G[hand] @ G[fore].T, along, w*s*float(q["twist"][int(s < 0)]))) @ G[fore]      # the forearm does most of the rolling

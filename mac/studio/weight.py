@@ -51,7 +51,7 @@ OFTEN = (.05, .16)                                 # how much a repeat differs: 
 FEET, HANDS, SIDES = ("left", "right"), ("left_hand", "right_hand"), np.array([1., -1.])
 PARTS = ("pelvis", "low_back", "back", "chest", "neck", "head", *(s+q for q in ("_collar", "_arm", "_forearm", "_hand", "_thigh", "_shin", "_foot", "_toes") for s in FEET))
 AT = {n: i for i, n in enumerate(PARTS)}
-FRAMES = ("chest", "world", "head", "hips", "left_knee", "right_knee", "seat")
+FRAMES = ("chest", "world", "head", "hips", "left_knee", "right_knee", "seat", "middle")
 
 
 class Body:
@@ -228,7 +228,8 @@ class Score:
             i, t = FEET.index(c["part"]), c["begin"]; soon = min(lifts(0, t), lifts(1, t)); c["end"] = lifts(i, t); c["fall"] = next((G*(b-a)/2 for a, b in self.air if abs(b-t) < .03), 0.)
             if c["by"] != "toe" and soon-t > .6 and not any(t <= q[0] < min(soon, t+1.5) for q in kept): kept.append((t+TAKE, .5, None, 0, 0))
         self.rows["weight"] = forced+kept; contacts += [dict(part=FEET[i], begin=-np.inf, end=lifts(i, -1e9), place=(*b[:2], 0.), turn=b[2], by="flat", far=0., hit=0., fall=0.) for i, b in enumerate(self.begin)]
-        for t, s, turn in seats:
+        for (t, s, turn), (_, before, _) in zip(seats, [(0, None, 0), *seats]):
+            if s is not None and before is not None and np.allclose(s, before): continue      # it sits there already
             down = s is not None; self.rows["sit"].append((t+SEAT[2] if down else t-SEAT[2]+SEAT[0], float(down), SEAT[0], 0, 0))
             self.rows["rest"] += [(t, EDGE, .3, 0, 0), (t+SEAT[1], 1., SEAT[1], 0, 0)] if down else [(t+.02, EDGE, SEAT[1], 0, 0), (t+.35, 0., .33, 0, 0)]
             for q in self.bear: q += [(t-.30, .04, .35, 0, 0), (t+2*SEAT[1], .5, .3, 0, 0)] if down else [(t-.05, .04, .3, 0, 0), (t+.8, .5, .45, 0, 0)]      # over the heels, as close to the seat as feet can bear
@@ -425,7 +426,7 @@ class Laid:
         for i, h in enumerate(HANDS):
             s = SIDES[i]; side = FEET[i]; root = top+go(C, np.stack(np.broadcast_arrays(s*.012*B["height"], 0., -B["drop"]), -1)); out = go(C, np.stack(np.broadcast_arrays(s*(B["collar"]-.012*B["height"]), .004*B["height"], .0), -1)); base = root+out
             ways = self.hang(i, base); k, a, b, u, da, db, kind, on, swivel, long, flat = self.said[i]
-            calm = gaussian_filter1d(self.place["pelvis"], 14, axis=1); spots = dict(chest=(base, C), head=(self.place["head"]+go(self.frame["head"], B["head"][..., None]*[0, 0, .5]), self.frame["head"]), hips=(calm, turned(self.heading)), left_knee=(self.place["left_shin"], self.frame["pelvis"]), right_knee=(self.place["right_shin"], self.frame["pelvis"]), seat=(self.seat, turned(self.heading))); used = set(kind)
+            calm = gaussian_filter1d(self.place["pelvis"], 14, axis=1); spots = dict(chest=(base, C), middle=(base-C[..., 0]*dot(out, C[..., 0]), C), head=(self.place["head"]+go(self.frame["head"], B["head"][..., None]*[0, 0, .5]), self.frame["head"]), hips=(calm, turned(self.heading)), left_knee=(self.place["left_shin"], self.frame["pelvis"]), right_knee=(self.place["right_shin"], self.frame["pelvis"]), seat=(self.seat, turned(self.heading))); used = set(kind)
             ends = []
             for j in (a, b):
                 v = k.value[j][..., :3]; at = v.copy()

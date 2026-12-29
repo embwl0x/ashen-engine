@@ -4,45 +4,13 @@ from math import pi
 import numpy as np
 from ashen_core import Mesh
 
-from .locomotion import STEPS,plan_route
-from .sculpt import rotate, norm
+from .sculpt import norm
 
 N = 129
 AIR_TIPS = np.vstack((np.eye(3),-np.eye(3)))
 AIR_CORNERS = np.array([2,0,1,2,1,3,2,3,4,2,4,0,5,1,0,5,3,1,5,4,3,5,0,4])
 REED_CORNERS = (np.arange(0,12,2)[:,None]+[0,1,2,1,3,2]).ravel()
 REED_NORMALS = REED_CORNERS//2
-
-
-def landings(emitter,actor,duration):
-    """Derive XY splash centers directly from the planted shoes on a flat route."""
-    from .schema import Problem
-    opts = actor["person"]
-    route = plan_route(opts)
-    start = np.asarray(actor.get("position",[0,0,0]))
-    offset = np.asarray(emitter.get("position",[0,0,0]))
-    scale = np.asarray(emitter.get("scale",[1,1,1]))
-    actor_basis = rotate(*actor.get("rotation",())) * np.asarray(actor.get("scale",[1,1,1]))
-    actor_basis *= opts.get("height",1.75)/1750
-    events = []
-    for m in route.moves:
-        if m.kind not in STEPS:
-            continue
-        for k in range(m.count):
-            at = m.landing(k)
-            if at>=duration:
-                return events
-            pose = route.pose(at,opts.get("hips",1))
-            side = (-1 if m.angle<0 else 1)*(-1)**k
-            pos,yaw,*_ = pose.feet[side]
-            foot = pos+rotate(z=yaw)@[0,-62,0]
-            hit = start-offset+actor_basis@(pose.origin+rotate(z=pose.heading)@foot)
-            if np.any(np.abs(hit[:2])>1.5*scale[:2]) or not -.20<=hit[2]<=.001:
-                continue
-            events.append(dict(at=at,xy=hit[:2],strength=.55 if m.angle else 1.))
-            if len(events)>64:
-                raise Problem("splashes","Use at most 64 route contacts in one pool, or author timed splashes")
-    return events
 
 
 class Weather:

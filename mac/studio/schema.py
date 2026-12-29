@@ -381,7 +381,7 @@ PHYSIQUE = record(dict(legs=series(array({"type":"number"},2,2)),like=WORD,seed=
 HOLD = record(dict(center=XYZ,half=XYZ,radius={"type":"number","minimum":0}),"center")
 GOAL = record(dict(like=WORD,route=series(PERSON["properties"]["route"]["items"],1),period={"type":"number","exclusiveMinimum":0},
                    lap=UNIT,run=UNIT,tired=UNIT,limp=UNIT,seat=XYZ,to=XYZ,gaze=XYZ,
-                   **dict.fromkeys("at travel turn heading lean drop sway beat wave".split(),{"type":"number"}),
+                   **dict.fromkeys("at travel turn heading lean drop beat".split(),{"type":"number"}),
                    **{f+"_"+s:XYZ for f in "hand reach foot elbow knee fingers edge".split() for s in "lr"},
                    **{"hold_"+s:HOLD for s in "lr"},
                    **{"grip_"+s:either("Name or five curls from thumb to little finger",WORD,array(UNIT,5,5)) for s in "lr"}))
@@ -394,6 +394,7 @@ ROUTE_STEP = either("Give a walk in metres, turn in degrees, wait in seconds or 
                     record(dict(stairs={"type":"integer"},rise={"type":"number"},tread={"type":"number"}),"stairs"))
 DEED = record(dict(GOAL["properties"],**CONTACT,impaired=UNIT,gravity={"type":"number","exclusiveMinimum":0},route=series(ROUTE_STEP,1),
                    release={"type":"number","exclusiveMinimum":0},velocity=XYZ,flight={"type":"number","exclusiveMinimum":0},land=XYZ,rungs={"type":"boolean"},transport={"type":"boolean"},handles=array(WORD,2,2),meet=XYZ,thing=WORD,site=WORD,hand=choice("left","right","both"),sitting={"type":"boolean"},
+                   bpm={**number(20,300),"description":"For dances, nod, hop, cheer and clap: beats a minute of the music. Without it each dance has a pace of its own. beat is a second of the shot at which one of them falls."},
                    approach={"type":"number"},by={"type":"number","units":"s"},seconds={"type":"number","exclusiveMinimum":0},
                    speed={"type":"number","exclusiveMinimum":0},beats=series(record(GOAL["properties"]|CONTACT,"at"),1)))
 DEEDS = either("Try walk 3 m, turn left, wait 2 s or drink from the cup",WORD,DEED)

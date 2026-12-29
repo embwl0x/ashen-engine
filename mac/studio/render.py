@@ -228,7 +228,7 @@ def bend(opening, middle, closing, u, height):
             if not x.count == y.count == z.count:
                 return f"{called(y, k)} comes and goes. Give its copies ids"
             move = off(x.records[:, :12], y.records[:, :12], z.records[:, :12]).reshape(-1, 3, 4)
-            size, place = reach(y.mesh.positions), y.records[:, 3:12:4]
+            size, place = y.mesh.radius if hasattr(y.mesh, "stride") else reach(y.mesh.positions), y.records[:, 3:12:4]
         else:
             move = np.column_stack((off(x.transform, y.transform, z.transform),
                                     off(x.position, y.position, z.position)))[None]
@@ -869,8 +869,8 @@ def take(shot, action, args, revision, *, renderer_type=Renderer, writer=stream,
             plan["impact_cues"] = len(hits)
             audio_args["cues"] = [*audio_args.get("cues",[]),*hits]
         if args.get("footsteps"):
-            from .locomotion import footstep_cues
-            contacts = footstep_cues(shot.contacts() if isinstance(shot, Script) else shot,count/fps)
+            from .feet import cues as footsteps
+            contacts = footsteps(shot.contacts() if isinstance(shot, Script) else shot,count/fps)
             plan["footsteps"] = sum(c["count"] for c in contacts)
             audio_args["cues"] = [*audio_args.get("cues",[]),*contacts]
         if "soundtrack" in audio_args and audio_args["soundtrack"]!="off":

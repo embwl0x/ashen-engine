@@ -42,7 +42,7 @@ FORMATS = {"glb": "opens in Blender, Unity, Unreal, Godot, three.js and Windows"
 WANT, STRANDS, FULL = 100000, 100000, 1 << 62             # triangles of a surface and of its hair, unless somebody asks for others
 RATE = 30
 SUN = LAMP = np.pi                                       # Ashen counts light by what a white wall sends back, others by what falls on it
-AROUND = {"walk": "round", "run": "quick_round", "dance": 1., "hop": .95, "flap": 2*np.pi/5.2, "fly": 2*np.pi/5.2, "sway": 2*np.pi/2.2}      # moves that go round, and how long one round is
+AROUND = {"walk": "round", "run": "quick_round", **dict.fromkeys(("dance", "hop", "sway"), "lasts"), "flap": 2*np.pi/5.2, "fly": 2*np.pi/5.2}      # moves that go round, and how long one round is
 ONCE = {"wave": 2.6, "cheer": 2.6, "point": 2.2, "bow": 2.4, "look": 4., "nod": 2., "blink": 1.8, "wink": 1.8, "glance": 4.4}
 # How a surface that lives is lit elsewhere: how rough it is. Ashen has light inside skin, threads in cloth and pores, and files do not.
 ROUGH = ((-3.9, .55), (-4.6, .07), (-6.5, .55), (-7.5, .35), (-8.5, .9), (-9.15, .62), (-9.6, .4), (-10.5, .07), (-11.95, .72), (-99, .9))
@@ -243,7 +243,7 @@ class Rig:
         """One move from start to end: how long it is, the times of its rows, and what the bones do at which times. What goes round ends where it began."""
         m = self.s.mover
         if move in AROUND:
-            long = getattr(m, AROUND[move]) if isinstance(AROUND[move], str) else AROUND[move]; rounds = max(1, round(1.6/long)) if move in ("flap", "fly", "hop") else 1; long *= rounds; first = np.ceil(4/long)*long; times = np.linspace(0, long, max(3, int(np.ceil(long*RATE))+1)); do = [{"move": move}]; at = first+times
+            long = AROUND[move]; long = getattr(m, long) if isinstance(long, str) else long; long = long(move) if callable(long) else long; rounds = max(1, round(1.6/long)) if move in ("flap", "fly") else 1; long *= rounds; first = np.ceil(4/long)*long; times = np.linspace(0, long, max(3, int(np.ceil(long*RATE))+1)); do = [{"move": move, "around": True}]; at = first+times
         elif move == "idle": long = 8.; times = np.linspace(0, long, int(long*RATE)+1); do = (); at = times
         else: long = ONCE[move]; do = [{"move": move, "from": .1, "to": long-.3}]; times = at = np.linspace(0, long, int(np.ceil(long*RATE))+1)
         return float(long), times, (do, at, partial(waking, long) if move == "idle" else 0.)

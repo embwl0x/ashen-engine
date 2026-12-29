@@ -13,7 +13,7 @@ from weakref import WeakKeyDictionary
 import numpy as np
 
 from ashen_core import Renderer
-from . import clay, led, weight
+from . import clay, doing, led, weight
 from .body import GOALS, SIDE, body, goals
 from .later import Later
 from .joins import anchored
@@ -33,11 +33,10 @@ VERBS = {
     "wait":dict(seconds=1), "turn":dict(route=[dict(turn=90)]),
     "climb":dict(rungs=True), "jump off":dict(flight=.15,land=[0,.56,0]),
     "shake hands":dict(join_r=[0,0,0],beat=2.1,bob=.047,seconds=1.8),
-    "dance in hold":dict(join_l=[.39,0,0],join_r=[-.39,0,0],beat=.65,sway=.86,bob=.04,seconds=4),
+    "dance in hold":dict(join_l=[.39,0,0],join_r=[-.39,0,0],play="sway",bpm=78,beat=0,seconds=4),
     "hug":dict(join_l=[.17,-.25,.1],join_r=[-.17,-.25,-.08],lean=13,aside=.075,feel=dict(smile=.34),seconds=2.3),
     "fight stance":dict(reach_l=[-.12,-.64,.25],reach_r=[.2,-.37,.26],grip_l="fist",grip_r="fist",drop=.06,lean=15),
     "scratch":dict(reach_r=[.25,-.18,.48],fingers_r=[.7,0,.8],grip_r="cup",lean=8),
-    "talk":dict(reach_l=[.06,-.62,-.37],fingers_l=[-.35,-.7,.3],beat=1.2,sway=.21,seconds=2.4),
     "throw":dict(release=.4,velocity=[0,-3,2.5]),
     "drop":dict(release=.1,velocity=[0,0,0]),
     "hand over":dict(beats=[dict(at=0,touch=1,grasp=1,carry=1),dict(at=.62,touch=1,grasp=1,offer=1),
@@ -63,7 +62,7 @@ VERBS = {
 }
 VERBS["catch"] = VERBS["take"]
 VERBS["taste"] = dict(VERBS["drink"],speed=1.5)
-VERBS.update({k.replace("_"," "):v|(dict(seconds=2.8 if "wave" in k else 8) if "play" in v else {}) for k,v in GOALS.items() if k.replace("_"," ") not in VERBS})
+VERBS.update({k.replace("_"," "):v|(dict(seconds=doing.LAST.get(k,8)) if "play" in v else {}) for k,v in GOALS.items() if k.replace("_"," ") not in VERBS})
 PACE = {"slowly":dict(speed=.66),"in a hurry":dict(speed=1.45),"tired":dict(speed=.76,tired=1),
         "angry":dict(speed=1.25,lean=7,grip_l="fist",grip_r="fist")}
 
@@ -754,6 +753,11 @@ def perform(past,t,settings,seed,color,pos,heading,props,lens,wind,*,still=False
     return clad(past,*made,still=still) if type(made) is tuple else made
 
 
+def wanted(beat,settings,h):
+    """A beat with the word it goes by read out."""
+    return read(beat,VERBS|{k:read(v,height=h) for k,v in settings.get("verbs",{}).items()}) if "like" in beat else beat
+
+
 def contacts(beats,props,animal=False):
     if not any("contacts" in q for q in beats): return beats
     beats = [q.copy() for q in beats]
@@ -1285,9 +1289,14 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
         support = seat
         if "sitting" in row: seat = (name or place+facing@[0,.19*h,.25*h]) if row["sitting"] else None
         following = rows[i+1].get("thing") if i+1<len(rows) else None
+        free = None
+        if "play" in row:
+            free = led.free([row,*(wanted(q,settings,h) for q in beats or ())],route,seat)
+            # Beats fall in the seconds of the shot. Two who hold each other sway to the same side of the room.
+            row = row|dict(beat=row.get("beat",start)-start,side="left" if "meet" in row and facing[0,0]<0 else row.get("side","right"))
         d = dict(actor=actor,plan=plan,row=row,name=name,
                  held=held.name if held else None,place=place,heading=heading,support=support,seat=seat,
-                 beats=beats,span=span,start=start,end=end,delay=delay,gravity=gravity,burden=burden,kg=kg,
+                 beats=beats,span=span,start=start,end=end,delay=delay,gravity=gravity,burden=burden,kg=kg,free=free,
                  carrying=carrying,approach=approach,flight=(land,air) if "flight" in row else None)
         if seat is not None or support is not None: d["chair"] = chair
         def read_item(items,when,k): return hands.read(items,k,when,owner)
@@ -1372,7 +1381,7 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
                 point = place+facing@(landing.origin+rotate(z=landing.heading)@foot)*(.001*size)
                 planted.append((start+time,point))
                 if landings is not None: landings.append((float(start+time),leg,gain,point))
-        if "play" in row and led.free(row,route,seat):
+        if free:
             for time,leg,gain,foot in led.landings(b,row,end-start,seed):
                 if start+time>t: break
                 planted.append((start+time,place+facing@foot))
@@ -1383,7 +1392,7 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
         grip,_,done = before
         beats = done["beats"]
         if "play" in row:
-            way,turned = led.deed(b,row,end-start,end-start,seed,led.free(row,route,seat))[1]["home"]
+            way,turned = led.deed(b,row,end-start,end-start,seed,free)[1]["home"]
             place = place+facing@[*way,0]
             heading += turned
         tail = beats[-1] if beats else {}
@@ -1451,7 +1460,7 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
 
 
 def stance(t,grip,target,*,actor,plan,row,name,held,place,heading,support,seat,beats,span,start,end,delay,
-           gravity,burden,kg,carrying,approach,flight,wrists=False,chair=None,launch=False):
+           gravity,burden,kg,carrying,approach,flight,free,wrists=False,chair=None,launch=False):
     key,seed,home,settings = actor
     b = once(player,key)
     h = plan["height"]
@@ -1475,7 +1484,7 @@ def stance(t,grip,target,*,actor,plan,row,name,held,place,heading,support,seat,b
     if grip: P,M,spec = grip.site
     if "sitting" in row: beats = [dict(at=0),dict(at=span)]
     if "play" in row:
-        phrase = led.deed(b,row,t-start,end-start,seed,led.free(row,route,seat))
+        phrase = led.deed(b,row,t-start,end-start,seed,free)
         way,turned = phrase[1]["home"]
         place,heading = place+facing@[*way,0],heading+turned
         facing = rotate(z=heading)
@@ -1534,7 +1543,7 @@ def stance(t,grip,target,*,actor,plan,row,name,held,place,heading,support,seat,b
     base["lean"] += brace*(13-16*val("carry"))
     if "play" in row:
         base["_led"] = phrase
-        if route: base["_route"] = True
+        if route: base["_walks"] = 1
     if "flight" in row:
         base["_air"] = 0<elapsed<air
         lift = np.sin(np.pi*elapsed/air)**2
@@ -1549,10 +1558,7 @@ def stance(t,grip,target,*,actor,plan,row,name,held,place,heading,support,seat,b
     track = []
     for beat in beats:
         one = seated(support if beat["at"]==0 else seat)
-        q = base|one|beat
-        if "like" in beat:
-            verbs = VERBS|{k:read(v,height=h) for k,v in settings.get("verbs",{}).items()}
-            q = base|one|read(beat,verbs)
+        q = base|one|wanted(beat,settings,h)
         q.pop("like",None)
         q.pop("route",None)
         q.pop("beats",None)

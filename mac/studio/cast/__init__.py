@@ -1,5 +1,5 @@
 """Rest meshes shared by all moves of a sculpture."""
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
 import hashlib
 import json
@@ -8,7 +8,7 @@ import numpy as np
 from scipy.sparse import csr_matrix
 from scipy.spatial.transform import Rotation
 
-from .. import clay, body, head as faces, face as features, hair, haircut, hairwords, human, sculpt, steps, tress
+from .. import clay, body, doing, head as faces, face as features, hair, haircut, hairwords, human, led, sculpt, steps, tress
 from ..crew import once
 from ..once import lasting
 from ..sculpt import Figure, rotate, norm
@@ -164,27 +164,24 @@ def dressed(value,index,base,dyes,rng,seed):
     return w,w["height"]/1.69
 
 
-def performance(b,w,move,u,pace=None,gesture=None):
-    """Direct the measured joints. The body sets contact, balance and finger bends. `pace` has the seconds and metres of two steps."""
+def plays(w,move):
+    """The word of weight.py for a move. Who walks or only holds a pose has none."""
+    if move in ("walk","run") or w.get("pose") and move=="idle": return
+    return move if move in (*doing.WORDS,*doing.DANCES,"dance","sit","rise") else "idle"
+
+
+def performance(b,w,move,u,pace=None,phrase=None,flesh=True):
+    """Direct the measured joints. The body sets contact, balance and finger bends. `pace` has the seconds and metres of two steps.
+    `phrase` gives the pose of weight.py on a seat, and how far somebody walks under it.
+    Without `flesh` it is only how the bones turn and move."""
     a = 2*np.pi*u
-    s,c = np.sin(a),np.cos(a)
     walk = move in ("walk","run")
     turn = dict(spine_03=[w.get("posture",0)+w.get("load",0)*.18+6*w.get("hurry",0),0,0],
-                head=[3*c-3*w.get("mood",0),0,(4 if walk else 12)*s])
+                head=[-3*w.get("mood",0),0,0] if phrase else [3*np.cos(a)-3*w.get("mood",0),0,4*np.sin(a)])
     aim,grip,held = {},w.get("grip",{}).copy(),{}
-    action = gesture[0] if gesture else move
-    if gesture: s,c = np.sin(2*np.pi*gesture[1]),np.cos(2*np.pi*gesture[1])
     for side,d in SIDES:
         arm = "upperarm_"+side
         turn[arm] = [0,-d*(2+min(8,max([0]+[g.get("flare",0)*.55 for g in w["wear"]]))),0]
-        if move=="sit":
-            turn.update({k+"_"+side:[x,0,0] for k,x in zip(("thigh","calf","foot"),(-91,92,-1))})
-            aim[side] = [(d*.43,-.27,-1),(-d*.12,-1,-.11),(0,-1,-.35),(0,0,1)]
-        if action=="clap": aim[side] = [(d*.25,-.58,-1),(-d*.91,-1,.43),(-d*(.41+.32*c),-1,.74),(0,0,1)]
-        elif action=="talk" and d>0: aim[side] = [(.3,-.23,-1),(-.2+.24*c,-1,.18+.55*s),(-.35,-1,.3),(0,0,1)]
-        elif action=="point" and d<0: aim[side] = [(0,-1,0),(0,-1,.1),(0,-1,0),(0,0,1)]
-        elif action in ("cheer","dance") or action=="wave" and d<0:
-            aim[side] = [(d*.7,-.3,.25),(.41*s,-.22,1),(.54*c,-.09,1),(-d,0,0)]
         for g in w["wear"]:
             if BONES.get(g.get("on"),g.get("on"))!="hand_"+side: continue
             curl = g.get("grip",0)
@@ -212,6 +209,7 @@ def performance(b,w,move,u,pace=None,gesture=None):
             if g["support"]=="seat":
                 goal.update(seat=top,seat_half=[width/2,depth/2])
             elif g["support"]=="feet":
+                goal["lap"] = .72
                 for side,d in SIDES:
                     # Place the middle of the sole over each half of the footrest.
                     heel = b.joints["foot_"+side]
@@ -233,6 +231,15 @@ def performance(b,w,move,u,pace=None,gesture=None):
         if "hand_"+side in goal: turn.pop("upperarm_"+side,None)
         if move=="sit" and "seat" in goal:
             for bone in ("thigh_","calf_","foot_"): turn.pop(bone+side,None)
+    if phrase:
+        # The hips of who sits are over the place, as high as the knees where there is no seat.
+        behind = .36*led.leg(b)
+        seat = np.asarray(goal.get("seat",[0,0,b.joints["calf_l"][2]-.041*b.who["height"]*.01])) if move=="sit" else None
+        q,walks = phrase(None if seat is None else (seat[2],behind))
+        (x,y),face = q["home"]
+        if seat is not None: x,y = x+seat[0],y+seat[1]-behind
+        goal.update(_led=(1,q),_walks=walks,to=[x,y,0],heading=face)
+    if not flesh: return b.stand(u,walk=walk,turn=turn,aim=aim,grip=grip,do=goal)[:2]
     f = b.pose(u,walk=walk,turn=turn,aim=aim,grip=grip,do=goal or None)
     for k,g in held.items():
         # Bring the finger pads onto the prop in its own moving frame.
@@ -252,7 +259,7 @@ def performance(b,w,move,u,pace=None,gesture=None):
     return f
 
 
-CODE = hashlib.sha1(b"".join(f.read_bytes() for f in (*sorted(Path(__file__).parent.glob("*.py")),*(Path(m.__file__) for m in (body,steps,faces,features,hair,haircut,hairwords,tress,human,clay,sculpt))))
+CODE = hashlib.sha1(b"".join(f.read_bytes() for f in (*sorted(Path(__file__).parent.glob("*.py")),*(Path(m.__file__) for m in (body,steps,doing,led,doing.phrases,doing.weight,faces,features,hair,haircut,hairwords,tress,human,clay,sculpt))))
                     +drape.KEY.encode()).hexdigest()
 
 
@@ -275,7 +282,8 @@ def gait(key):
     w,move = json.loads(key[0]),key[1]
     actions,track = w.get("moves"),w.get("pose")
     beat = (1+.06*np.sin(w["seed"])+.002*(w["age"]-35))*np.exp(-.2*w.get("hurry",0))/w.get("rhythm",1)
-    period = dict(walk=beat,run=.66*beat,wave=1.6,cheer=1.6,clap=.64,dance=1).get(move,3.2)
+    word = plays(w,move)
+    period = dict(walk=beat,run=.66*beat).get(move,3.2) if not word else doing.rounds(word,w["seed"])[0]*(1 if word in ("idle","sit","dance",*doing.DANCES) else beat)
     if isinstance(track,list): period = track[-1]["at"]
     if actions: period = max((q.get("to",0) for q in actions if isinstance(q,dict)),default=0)
     if period<=0: raise ValueError("End the pose or move after zero, for instance at 2 seconds")
@@ -415,6 +423,57 @@ def carried(b,v,transforms):
     return p,n
 
 
+def turns_at(ways,far=.05,least=8):
+    """The moments of a round between which joints go straight enough that nobody sees it, so cloth need only be hung there."""
+    count,some = len(ways),{0}
+    while len(some)<count:
+        keys = np.array([*sorted(some),count])
+        k = np.searchsorted(keys,np.arange(count),"right")-1
+        u = ((np.arange(count)-keys[k])/(keys[k+1]-keys[k]))[:,None,None]
+        off = np.linalg.norm(ways[keys[k]]*(1-u)+ways[keys[k+1]%count]*u-ways,axis=2).max(1)
+        if off.max()<far and len(some)>=least: break
+        some.add(int(off.argmax()) if off.max()>1e-6 else int(keys[:-1][np.diff(keys).argmax()]+np.diff(keys).max()//2))
+    return np.array(sorted(some))
+
+
+def evened(p,t,loose,times=8):
+    """Spreads what is asked of the points of cloth evenly over it, and over a seam as if it were one piece."""
+    from scipy.sparse.csgraph import connected_components
+    from scipy.spatial import cKDTree
+    pairs = cKDTree(p[0]).query_pairs(.001,output_type="ndarray")
+    pairs = pairs[(np.linalg.norm(p[:,pairs[:,0]]-p[:,pairs[:,1]],axis=2)<.002).all(0)&loose[pairs].all(1)]
+    size = len(p[0])
+    _,one = connected_components(csr_matrix((np.ones(len(pairs)),pairs.T),(size,size)),directed=False)
+    several = np.bincount(one)
+    gather = csr_matrix((1/several[one],(one,np.arange(size))),dtype="f4")
+    tri = one[t.reshape(-1,3)]
+    a,b = np.concatenate((tri,tri[:,[1,2,0]],tri[:,[2,0,1]])).T[:2]
+    free = np.bincount(one,loose)>0
+    a,b = a[free[a]],b[free[a]]
+    alone = np.flatnonzero(np.bincount(a,minlength=len(several))==0)
+    step = csr_matrix((np.ones(len(a)+len(alone),"f4"),(np.r_[a,alone],np.r_[b,alone])),(len(several),)*2)
+    step = step.multiply(1/np.asarray(step.sum(1))).tocsr().astype("f4")
+    def spread(q):
+        q = gather@q
+        for _ in range(times): q = .5*q+.5*(step@q)
+        return q[one]
+    return spread
+
+
+def filled(b,v,t,p,n,transforms,between,when):
+    """Poses at the moments between as well. The joints go as they really go, and what cloth and flesh do beside them goes evenly over."""
+    if len(between)==len(transforms): return p,n
+    keys = np.r_[when,len(between)]
+    k = np.searchsorted(keys,np.arange(len(between)),"right")-1
+    u = ((np.arange(len(between))-keys[k])/(keys[k+1]-keys[k])).astype("f4")[:,None,None]
+    def over(q): return (1-u)*q[k]+u*q[(k+1)%len(q)]
+    spread = evened(p,t,v[:,9]<0)
+    # How far the joints go off the straight way between two poses.
+    aside = [now-over(still) for now,still in zip(carried(b,v,between),carried(b,v,transforms))]
+    aside = [spread(q.transpose(1,0,2).reshape(len(v),-1)).reshape(len(v),-1,3).transpose(1,0,2) for q in aside]
+    return over(p)+aside[0],norm(over(n)+aside[1])
+
+
 def advance(leg,t):
     start,at,yaw,speed,rate = leg
     dt = t-start
@@ -459,34 +518,44 @@ def window(t,period):
 
 
 def acted(style,move,pace,seed,block=0):
-    """The body of a person, its poses through a move, how far it has come at each, and the way of every joint. The same for
-    every distance, so all of them wear the one cloth."""
+    """The body of a person, its poses through a move, how far it has come at each, and the way of every joint, then also at
+    all the moments between that show how fast it moves, and which of them the poses are. The same for every distance, so all of
+    them wear the one cloth."""
     w = json.loads(style)
     person = w if seed is None else dict(w,seed=seed)
     (beat,period,stride) = pace
     actions,track = w.get("moves"),w.get("pose")
     step = stride if not actions and move in ("walk","run") else 0
     b = figure(person,1080)
+    word,own = plays(w,move),person["seed"]
     keys = last_key(period)+1 if actions else max(14 if step else 8,2*len(track) if isinstance(track,list) else 0)
     indices = np.arange(keys) if not actions else np.arange(max(0,block*drape.LONG-drape.OVER),min(keys,(block+1)*drape.LONG+1))
     if actions:
         path = route(actions,pace)
         actions = path[0]
     frames,travel = [],[]
-    for u in indices/(keys-bool(actions)):
-        act,phase,gesture = move,u,None
+    spans = [(q["move"],q.get("from",0),q.get("to",period)) for q in actions or () if q["move"]!="turn"]
+    words = [(plays(w,m),a,None if q>=period else q) for m,a,q in spans if plays(w,m) not in (None,"idle")]
+    def stood(u,seat): return led.many(b,word,own,u,seat),0
+    def moved(t,going,seat):
+        q = led.moment(b,tuple((*r,(("seat",tuple(float(v/led.leg(b)) for v in seat)),) if seat and r[0]=="sit" else ()) for r in words),t,own)
+        way,face = q["home"]; return dict(q,home=(way*(1-going),face*(1-going))),going
+    moments,when,between = indices/(keys-bool(actions)),indices,None
+    if word and not actions:
+        fine = np.arange(doing.rounds(word,own)[1])
+        moments = fine/len(fine)
+        between = np.array([np.dstack(performance(b,w,move,u,(period,stride),partial(stood,u),False)) for u in moments])
+        when = turns_at(np.stack([between[:,i,:,:3]@b.joints[k]+between[:,i,:,3] for i,k in enumerate(b.joints) if k[:4] in ("hand","foot","head","lowe")],1))
+        indices,moments = moments[when]*keys,moments[when]
+    for u in moments:
+        act,phase,phrase = move,u,partial(stood,u) if word else None
         if actions:
-            act = "idle"
-            for q in actions:
-                start = q.get("from",0)
-                if start<=u*period<q.get("to",period) and q["move"]!="turn":
-                    if q["move"] in ("walk","run"):
-                        act,phase = q["move"],(u*period-start)/beat
-                    else: gesture = q["move"],(u*period-start)/beat
-            if act=="idle" and gesture:
-                act,phase = gesture
-                gesture = None
-        f = performance(b,w,act,phase,(beat if actions else period,stride),gesture)
+            act,t = "idle",u*period
+            for m,start,end in spans:
+                if start<=t<end and act not in ("walk","run"): act,phase = m,(t-start)/beat
+            going = max((float(steps.ease(a,a+.3,t)*(1-steps.ease(q-.3,q,t))) for m,a,q in spans if m in ("walk","run")),default=0)
+            phrase = partial(moved,t,going) if plays(w,act) or act in ("walk","run") and (going<1 or words) else None
+        f = performance(b,w,act,phase,(beat if actions else period,stride),phrase)
         if actions:
             at,yaw = along(path,u*period)
             travel.append(at)
@@ -495,15 +564,16 @@ def acted(style,move,pace,seed,block=0):
             f.normals,f.frames = f.normals@spin.T,spin@f.frames
             f.joints = {k:spin@v+travel[-1] for k,v in f.joints.items()}
         frames.append(f)
-    transforms = turned(b,frames)
-    extra = [np.tile(np.eye(3,4),(len(indices),1,1))]
-    for g in w["wear"]:
-        if "swing" in g:
-            at = np.array(g.get("offset",[0,0,0]))*.01
-            A = np.array([rotate(*(np.array(g["swing"])*np.sin(a+np.radians(g.get("phase",0))))) for a in indices*2*np.pi/keys])
-            extra.append(np.dstack((A,at-A@at)))
-    transforms = np.concatenate((transforms,np.stack(extra,1)),1).astype("f4")
-    return b,frames,travel,transforms
+    def worn_too(transforms,turns):
+        extra = [np.tile(np.eye(3,4),(len(turns),1,1))]
+        for g in w["wear"]:
+            if "swing" in g:
+                at = np.array(g.get("offset",[0,0,0]))*.01
+                A = np.array([rotate(*(np.array(g["swing"])*np.sin(a+np.radians(g.get("phase",0))))) for a in turns*2*np.pi])
+                extra.append(np.dstack((A,at-A@at)))
+        return np.concatenate((transforms,np.stack(extra,1)),1).astype("f4")
+    transforms = worn_too(turned(b,frames),indices/keys)
+    return b,frames,travel,transforms,transforms if between is None else worn_too(between,fine/len(fine)),when
 
 
 @lasting
@@ -513,7 +583,7 @@ def folds(style,move,pace,seed,weave,block=0):
     nobody sees of it."""
     w = json.loads(style)
     person = w if seed is None else dict(w,seed=seed)
-    b,frames,_,transforms = once(acted,style,move,pace,seed,block)
+    b,frames,_,transforms,between,when = once(acted,style,move,pace,seed,block)
     v,_,panels,*_,crown = tailor(person,b,weave-1,1,BONES,combed=False)
     keys,period = len(frames),pace[1]
     wind = np.array(w.get("wind",[0,0]))+[0,pace[2]/period if not w.get("moves") and move in ("walk","run") else 0]
@@ -526,7 +596,7 @@ def folds(style,move,pace,seed,weave,block=0):
     else:
         bodies = drape.dressing(b,frames[0],7)
         layers = drape.dress(b,v,panels,crown,bodies+frames,lambda ids:carried(b,v[ids],np.concatenate((turned(b,bodies),transforms[:,:len(b.joints)]))),
-                             np.arange(keys+1)*period/keys,wind,weave,True,7)
+                             np.r_[when,len(between)]*period/len(between),wind,weave,True,7)
     out = []
     for parts,deep,film,*_ in layers:
         off = film-carried(b,v[drape.picked(parts,v,weave)],transforms)[0]
@@ -605,11 +675,12 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
     person = w if seed is None else dict(w,seed=seed)
     own = worn(style,move,pace,seed)
     block,offset = divmod(first,drape.LONG)
-    b,frames,travel,transforms = once(acted,*own,block)
+    b,frames,travel,transforms,between,when = once(acted,*own,block)
     if actions:
         start = offset+min(block*drape.LONG,drape.OVER)
         take = slice(start,start+min(drape.OVER,drape.LONG-offset)+1)
         frames,travel,transforms = frames[take],travel[take],transforms[take]
+        between = transforms
     v,t,panels,hair,play,place,bodyids,throat,screen,crown = tailor(person,b,j,head,BONES,shared=shared,pair=pair)
     p,n = carried(b,v,transforms)
     chest = transforms[:,list(b.joints).index(BONES["chest"])].copy()
@@ -668,7 +739,7 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
                 own,_,corners = cluster(q[:,:3]+np.column_stack((q[:,6]*4,q[:,12],np.zeros(len(q)))),q[:,3:6],c,cells*height/1.7)
                 t = np.concatenate((tri[~loose].ravel(),ids[own[corners]]))
         some,t = np.unique(t,return_inverse=True)
-        return p[:,some],n[:,some],v[some][:,[6,7,8,10,11,12]],t.astype("u4")
+        return *filled(b,v[some],t,p[:,some],n[:,some],transforms,between,when),v[some][:,[6,7,8,10,11,12]],t.astype("u4")
 
     if pair:
         # Fitting changes the skin and cloth in place. Keep only what the second fit will need.
@@ -685,6 +756,7 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
         place[4:] = back[place[4:].astype(int)-1]+1
         close.band = back[close.band]
         if screen: screen = back[screen].tolist()
+    p,n = filled(b,v,t,p,n,transforms,between,when)
     kinds = kind_of(v[:,12])
     order = np.argsort(-kinds,kind="stable")
     back = np.empty_like(order)
@@ -695,7 +767,7 @@ def posed(style,move,pace,j,head,seed,shared,first=0,pair=False):
     parts = split(kinds[order],t,surface,v,order,place)
     poses = [Figure(x[order],y[order],surface,t) for x,y in zip(p,n)]
     h = list(b.joints).index("head")
-    heads = transforms[:,h].copy()
+    heads,chest = (between[:,k].copy() for k in (h,list(b.joints).index(BONES["chest"])))
     for bone in (heads,chest):
         bone[:,:,3] += bone[:,:,:3]@place[:3]
         bone[:,:,:3] *= place[3]

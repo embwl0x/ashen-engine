@@ -670,6 +670,11 @@ class Shot:
                           or any(k.endswith(".focus") for k in data.get("tracks",{})))
         self.words = {path:view["focus"] for path,view in [("camera",data["camera"]),*((f"views.{k}",v) for k,v in data.get("views",{}).items())] if isinstance(view.get("focus"),str)}
         self.soft = bool(self.words) and not any(k.endswith(".focus") for k in data.get("tracks",{}))
+        for key,item in data["objects"].items():
+            if isinstance(item.get("splashes"),str):
+                from .environment import Weather
+                from .feet import splashes
+                self.meshes[key] = Weather(dict(item,splashes=splashes(self,key,item["splashes"])))
         if not defer:
             self.direct(None)
 

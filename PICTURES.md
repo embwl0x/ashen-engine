@@ -88,10 +88,13 @@ In Python use `s.bring("fox", (-1, 0, 0), do="wave")`.
 | `idle` | Stands and breathes |
 | `look`, `nod` | Turns or nods the head |
 | `blink`, `wink`, `glance` | Shuts both eyes or one from `from` to `to`, or turns the eyes `by` degrees, to its left above nought. For figures with [eyes that move](#eyes-that-move). |
-| `wave`, `cheer`, `point` | Lifts one arm, all of them, or one straight ahead |
+| `wave`, `small_wave`, `cheer`, `point`, `beckon` | Waves high or by the shoulder, throws all arms up, points one straight ahead or calls somebody over |
+| `clap`, `shrug`, `talk` | Claps, shrugs, or speaks with its hands |
+| `sit`, `rise` | Sits down on a seat behind it, or gets up from one |
 | `bow` | Bends forward and comes up again |
 | `walk`, `run` | Steps forward and covers ground. Feet stay where they land. An animal seen from the side goes on all fours. |
-| `hop`, `dance`, `sway` | Moves on the spot. [`bpm` keeps it in time with music](#in-time-with-music). |
+| `hop` | Jumps on the spot |
+| `dance` | Picks a dance for this figure. Name one with `groove`, `two_step`, `salsa`, `charleston`, `bounce` or `sway`. [`bpm` keeps it in time with music](#in-time-with-music). |
 | `skate` | Glides on two legs, pushing off with one foot after the other, at `speed` from 0 to 12 metres a second. It leans into a `turn`. `speed` 0 stays on the spot, for a floor that moves by itself. `arms: "against"` swings each arm against the leg on its side, as in a walk. |
 | `flap`, `fly` | Beats its wings, on the ground or up in the air |
 | `turn` | Turns by `by` degrees, from −1080 to 1080. Positive turns go counterclockwise from above. Without `by`, it turns 360° by `to`, or 90° a second if both are absent. |
@@ -100,13 +103,13 @@ Moves add up, so a figure can walk and wave. In JSON `from` and `to` run from 0 
 
 ### In time with music
 
-Give `dance`, `sway`, `nod`, `hop`, `cheer` or `skate` a `bpm`, from 20 to 300 beats a minute, and `beat`, a second at which one of the beats falls. Without `beat` that is `from`, or 0 if you omit both.
+Each dance has a pace of its own, from 96 beats a minute for `sway` to 178 for `charleston`. For music give any dance, `nod`, `hop`, `cheer`, `clap` or `skate` a `bpm`, from 20 to 300 beats a minute, and `beat`, a second at which one of the beats falls. Without `beat` that is `from`, or 0 if you omit both.
 
 ```json
 "do": [{"move": "dance", "bpm": 128, "beat": 0.42, "from": 0, "to": 8}, {"move": "sway", "bpm": 128, "beat": 0.42, "from": 7.6}]
 ```
 
-A dance goes down on every beat and a hop lands on every other one. A nod and a cheer go down on every other beat, and one sway from side to side and back takes four. So do two pushes on skates. Gestures fade in and out over up to 0.35 seconds, so let one begin a little before the other ends. A list of poses counts from the start of the shot: beat number n falls on `beat + n*60/bpm`.
+In a dance with steps a foot lands on the beat and the body sinks into it just after. `bounce` and `sway` are lowest on the beat. Nods and claps fall on every beat, the landing of a hop and the top of a cheer on every other one. Two pushes on skates take four beats. Gestures fade in and out over up to 0.35 seconds, so let one begin a little before the other ends. A list of poses counts from the start of the shot: beat number n falls on `beat + n*60/bpm`.
 
 - `pose` turns single joints in degrees, as in `{"head": [0, 0, 20], "left_arm.1": [0, -30, 0]}`. `joints` in the last answer says how many each limb has. It can also [put a hand or a foot somewhere](SCULPTING.md#put-its-hands-and-feet-somewhere) and go through up to 40 poses.
 - `life` from 0 to 1 sets the breathing and idle motion. At 0 the figure still follows `do` and `pose`.

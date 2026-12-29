@@ -9,6 +9,7 @@ from scipy.sparse import csr_matrix,diags
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
+from . import doing
 from .clay import normals, subdivide
 from .sculpt import norm, rotate
 from .crew import once
@@ -195,13 +196,13 @@ GOALS = dict(
     carry=dict(reach_l=[.02,-.64,-.55],reach_r=[-.02,-.64,-.55],grip_l="handle",grip_r="handle",lean=-4),
     lean=dict(lean=16,reach_l=[.1,-.9,-.2],reach_r=[-.1,-.9,-.2],fingers_l=[0,0,1],fingers_r=[0,0,1]),
     dance=dict(play="dance"),
-    point=dict(reach_l=[.14,-.94,.18],fingers_l=[0,-1,.1],edge_l=[0,0,1],grip_l=[.72,0,.88,.91,.94]),
+    point=dict(play="point"),
     drink=dict(reach_l=[-.23,-.48,.13],elbow_l=[.6,-.3,-1],fingers_l=[-.5,-.62,.73],grip_l="cup"),
     pick_up=dict(beats=[dict(at=0),dict(at=.65,hand_l=[.3,-.44,1.1],lean=14,grip_l="open"),
                         dict(at=.87,hand_l=[.3,-.44,1.1],lean=14,grip_l="cup"),
                         dict(at=1.48,hand_l=[.26,-.3,1.32],grip_l="cup")]),
     take=dict(reach_l=[.06,-.89,-.32],fingers_l=[0,-1,0],edge_l=[0,0,1],grip_l="cup"))
-GOALS.update({k:dict(play=k) for k in ("small_wave","groove","two_step","salsa","charleston","bounce")})
+GOALS.update({k:dict(play=k) for k in (*doing.DANCES,*doing.LAST) if k not in GOALS})
 
 
 def intention(row):
@@ -477,11 +478,10 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None,bend_back=0):
         if deed: deed.support = {}
     step = 2*np.pi*phase
     if not path: tilt,swing = np.sin(step),np.cos(step-.28)
-    dance = np.sin(2*np.pi*u*get("beat",1))*get("sway")
     lean = 1+8*old+1.6*child+8*tired+get("lean")+1.6*(q["muscle"]-.55)
     # A body sways at rest only as far as both feet share its weight.
-    rock = tilt*pace+(.36*np.cos(q["seed"]+.25*np.sin(step))*(1-pace)+dance)*(path.shared if path else 1)
-    shift = np.array([(.024+.015*child)*rock+.035*dance+.023*get("limp"),.43*get("drop"),-get("drop")-.023*dance**2])*scale
+    rock = tilt*pace+(.36*np.cos(q["seed"]+.25*np.sin(step))*(1-pace))*(path.shared if path else 1)
+    shift = np.array([(.024+.015*child)*rock+.023*get("limp"),.43*get("drop"),-get("drop")])*scale
     if direct: shift += get("_shift")
     seat = sum(w for w,r in rows if "seat" in r)
     if seat or path and path.seated:
@@ -511,7 +511,7 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None,bend_back=0):
             strain = max(0,np.linalg.norm(d)-reach)
             lean += min(32.,140*strain/scale)*max(0,-norm(d)[1])
             shift[2] -= min(.18*scale,strain)*max(0,-norm(d)[2])
-    yaw = 6*swing*pace+11*dance
+    yaw = 6*swing*pace
     # The hip over the leg that carries stands high, the other one drops, and the back bends the other way.
     tip = 3*rock+tilt*pace
     R = dict(pelvis=rotate(y=-tip,z=-yaw),spine_01=rotate(.38*lean,2*rock),
@@ -643,7 +643,7 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None,bend_back=0):
     dz = room[0]
     for one in room[1:]: dz = soft_min(dz,one,.025-.023*near)
     dz = reach = dz-.002+.0015*near
-    if direct and not ground or seat or get("drop") or dance or get("_air") or deed and adjust is not None: dz = min(0,dz)
+    if direct and not ground or seat or get("drop") or get("_air") or deed and adjust is not None: dz = min(0,dz)
     if near: dz += pace*(soft_min(ride,reach,.002)-dz)
     shift[2] += dz
     R["Root"] = world
@@ -702,10 +702,12 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None,bend_back=0):
         flex = 13+pace*(14+75*fast)-(11+3*fast)*back+6*child
         behind = 5+20*fast*pace-lean
         upper = rotate(swing_arm+behind,s*(-7-7*wide-8*child))@[0,0,-a]
-        lower = rotate(swing_arm+behind-flex,s*(-4-5*wide),-s*14*fast*pace)@[0,0,-c]
+        bent = rotate(swing_arm+behind-flex,s*(-4-5*wide),-s*14*fast*pace)
+        lower = bent@[0,0,-c]
         palm = j["middle_01"+suffix]-wrist
         across = j["index_01"+suffix]-j["pinky_01"+suffix]
-        hand,edge = lower,[0,-1,0]
+        # The thumb goes along as the elbow closes. On a forearm that comes up it is on top and the palm faces the body.
+        hand,edge = lower,bent@[0,-1,0]
         high = abs(turn.get("upperarm"+suffix,[0,0,0])[1])
         if suffix[1:] in aim:
             upper,lower,hand,edge = aim[suffix[1:]]
@@ -784,7 +786,6 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None,bend_back=0):
         R["upperarm"+suffix],R["lowerarm"+suffix] = A,A.T@B
         if rows[0][1].get("_wrists"): continue
         if not blend: palm_frame = frame(hand,edge)
-        if s>0 and weight: palm_frame = rotate(y=24*np.sin(11*u)*get("wave"))@palm_frame
         R["hand"+suffix] = B.T@twist@palm_frame@frame(palm,across).T
         curl = grip.get(suffix[1:],"relaxed") if isinstance(grip,dict) else grip
         def curls(key):
@@ -924,11 +925,11 @@ class Body(SimpleNamespace):
                 do = [intention(r)|do for r in beats]
         from .led import lead, stands, told as asked
         first = do[0] if isinstance(do,list) and do else do or {}
-        led = None if walk else first["_led"] if "_led" in first else asked(self,do,u)
+        led = first["_led"] if "_led" in first else None if walk else asked(self,do,u)
         if led and "_led" not in first:
             # Everything goes on from where a dance has come to.
             way,turned = led[1]["home"]
-            def went(r): return r if stands(r) else r|dict(to=np.asarray(r.get("to",(0,0,0)))+rotate(z=r.get("heading",0))@[*way,0],heading=r.get("heading",0)+turned)
+            def went(r): return r if stands(r,led[1]["sits"]) else r|dict(to=np.asarray(r.get("to",(0,0,0)))+rotate(z=r.get("heading",0))@[*way,0],heading=r.get("heading",0)+turned)
             do = [went(r) for r in do] if isinstance(do,list) else went(do)
         rows = goals(do if do is not None else {},u)
         if len(rows)==2:
@@ -941,9 +942,9 @@ class Body(SimpleNamespace):
         def has(*names): return sum(w for w,r in rows if any(n in r for n in names))
         if led:
             # What sits, walks, stands on a given place, holds, reaches or looks at something stays with it. There a hand leaves what it does only for something to do.
-            below = sum(w for w,r in rows if stands(r))
+            below = sum(w*stands(r,led[1]["sits"]) for w,r in rows)
             keep = dict(body=below,head=sum(w for w,r in rows if "gaze" in r and "_led" not in r))
-            for i,(k,_) in enumerate(SIDE): keep["hand"+k] = 1 if aim and k[1:] in aim else max(has("hand"+k,"reach"+k,"hold"+k),below*(1-led[1]["soon"][i]))
+            for i,(k,_) in enumerate(SIDE): keep["hand"+k] = 1 if aim and k[1:] in aim else max(has("hand"+k,"reach"+k,"hold"+k),below*(1-led[1]["soon"][i]*(not led[1]["sits"])))
             origin = sum(w*np.asarray(r.get("to",(0,0,0)),float) for w,r in rows)
             world = rotate(z=sum(w*r.get("heading",0) for w,r in rows))
         # A phrase that has the whole body leaves nothing of the pose below.
