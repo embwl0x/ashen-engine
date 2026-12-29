@@ -315,15 +315,17 @@ def add_volume(scene, t, kind=None, pos=(0, 0, 0), size=1., *, like=None, radius
         if v is not None:
             row[k] = v
     r0, h0, sig0, spr0 = float(row["radius"]), float(row["height"]), float(row["sigma"]), float(row["spread"])
+    is_slab = bool(row["slab"])
+    pos, sz = np.asarray(pos, float), np.broadcast_to(np.asarray(size, float), (3,))
+    if is_slab and not np.ndim(size):
+        # A scalar sizes the preset. A vector already gives its dimensions in metres.
+        sz = np.array([2*r0*size, 2*spr0*size, h0*size**.65])
     if frame is not None:
         R,T = frame
-        pos,size = R@pos+T,np.linalg.norm(R,axis=0)*size
+        pos,sz = R@pos+T,np.linalg.norm(R,axis=0)*sz
         row["flow"] = R@row["flow"]
-    is_slab = bool(row["slab"])
-    pos, sz = np.asarray(pos, float), np.broadcast_to(np.asarray(size, float), (3,)).copy()
     if is_slab:
-        hx, hy, hz = (r0 * float(size), spr0 * float(size), h0 * (float(size) ** .65)) if np.ndim(size) == 0 else (.5 * sz[0], .5 * sz[1], sz[2])
-        r_base, v_height, v_spread = max(.2, hx), max(.15, hz), max(.2, hy)
+        r_base, v_height, v_spread = max(.2, .5*sz[0]), max(.15, sz[2]), max(.2, .5*sz[1])
         sig_v = sig0 * float(density) / max(.35, (float(sz[2]) / max(h0, 1e-3)) if np.ndim(size) else float(size) ** .35)
     else:
         planar = .5 * (sz[0] + sz[1])

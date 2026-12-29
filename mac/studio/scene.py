@@ -1284,8 +1284,12 @@ class Shot:
                           else lacks(name, own, detail))
         return own
 
-    def where(self, name, t):
+    def where(self, name, t, *, on=None):
         """Where something is at a moment, for whatever goes with it: a thing, or a part of somebody such as hero.head."""
+        if on:
+            root, _ = ways.under(on, ways.names(self.data)+list(self.data.get("lamps", {})))
+            frame = self.sample(t, self.near(root)).find(on)
+            return frame.eye(self.where(name, t))
         whole, detail = ways.under(name, ways.names(self.data))
         moved = whole in self.hands
         if not detail and not moved:

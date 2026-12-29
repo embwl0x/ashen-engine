@@ -10,10 +10,10 @@ from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
 from . import doing
-from .clay import normals, subdivide
+from .clay import normals, pose_normals, subdivide
 from .sculpt import norm, rotate
 from .crew import once
-from .schema import PHYSIQUE, validate
+from .schema import PHYSIQUE, Problem, validate
 from .steps import WALK, RUN, between, course, ease, spin, tread
 
 PEOPLE = dict(athlete=dict(age=26,muscle=.91,bmi=23,proportions=.72),
@@ -56,6 +56,7 @@ def sample(who):
     h = curve([75,86,109,139,162,163,163,163,160,156],[76,88,110,139,171,176,176,176,174,169])
     bmi = curve([17,16,16,18,21,24,26.2,28.6,29.2,26],[17,16,16,18,21,24,26.5,29.1,28.9,26])
     q.setdefault("height",rng.normal(h,h*.041))
+    if q["height"]<10: raise Problem("who.height","Give the height in cm, such as 175")
     q.setdefault("bmi",bmi*np.exp(rng.normal(0,np.interp(age,[5,16,25],[.09,.17,.24-.05*sex]))))
     q.setdefault("weight",q["bmi"]*(q["height"]/100)**2)
     q["bmi"] = q["weight"]/(q["height"]/100)**2
@@ -961,11 +962,13 @@ class Body(SimpleNamespace):
         if "_seat" in rows[0][1]:
             weight,target = rows[0][1]["_seat"]
             told.append((weight,dict(seat=target)))
+        if hasattr(self,"neck"): self.neck.carry(M,T)
         return M,T,told,bool(do),bool(ground),4*np.pi*u if walk else None
 
     def flesh(self,M,T,rows,do=True,ground=True,swing=None):
         """The body round bones that stand already."""
         p = skin(self,M,T)
+        if hasattr(self,"neck"): self.neck.skin(p,M,T)
         if do:
             clear(self,p,rows)
             for weight,row in rows:
@@ -983,7 +986,7 @@ class Body(SimpleNamespace):
         floor = p[self.feet,2].min() if not do and not ground and self.feet.any() else 0
         p[:,2] -= floor
         for pos in j.values(): pos[2] -= floor
-        n = normals(p,self.triangles)
+        n = pose_normals(p,self.triangles)
         if self.neighbours is not None:
             # Accentuate the small changes in slope across a nail, knuckle or tendon.
             n = norm(n+self.fine*(n-self.neighbours@n))

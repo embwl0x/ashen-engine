@@ -36,9 +36,21 @@ def colour(c):
 def seen(v,t,panels):
     """The points that are drawn, and the place of each among them. Threads that only carried the folds are not."""
     used = np.ones(len(v),bool)
-    for start,end,*_ in panels: used[start:end] = False
+    pressed = np.zeros(len(v),bool)
+    for start,end,q,*_ in panels:
+        used[start:end] = False
+        if q.get("_yoke") or q.get("_pressed"): pressed[start:end] = True
     used[t] = True
-    return np.flatnonzero(used),used.cumsum()-1
+    return np.flatnonzero(used),used.cumsum()-1,np.flatnonzero(pressed[used])
+
+
+def neck_skin(b,depth):
+    # Keep the whole slope out to the shoulder, even when a turn pulls it
+    # out from under the edge. The opening is wider than the measured rim.
+    scale = b.who["height"]/16900
+    bottom = min(b.joints["neck_01"][2]-(depth+3.5)*scale,b.joints["clavicle_l"][2]-2*scale)
+    wide = .5*np.ptp(b.points[b.ring,0])+(4+.22*(depth-3))*scale
+    return (b.points[:,2]>bottom)&(abs(b.points[:,0])<wide)
 
 
 def neckline(b,ids,t,seams,height):
@@ -48,6 +60,9 @@ def neckline(b,ids,t,seams,height):
     x,_,z = b.points[ids].T/(height/1.69)
     top = b.points[b.ring].mean(0)[2]/(height/1.69)
     tuck = .014*height*(np.clip((top-z)/.032,0,1)*np.clip((z-top+.30)/.075,0,1)*np.clip((.21-abs(x))/.08,0,1))[:,None]
+    if not throat:
+        from .neck import ease
+        tuck *= ease(-.05,-.18,z-top)[:,None]
     tuck += under[:,None]
     if throat:
         # Fair the joined rings in the posed skin.
@@ -63,9 +78,7 @@ def neckline(b,ids,t,seams,height):
         blend = np.isin(band,throat).astype("f4")
         for _ in range(3): blend = np.maximum(blend,.56*(adj@blend>0))
         blend = blend[:,None]
-    close = partial(closed,tuck,band,blend,mean,tri)
-    close.band = band
-    return close
+    return partial(closed,tuck,band,blend,mean,tri)
 
 
 def closed(tuck,band,blend,mean,tri,p,n):
@@ -102,55 +115,37 @@ def at_neck(b):
     return keep
 
 
-def neckband(b,bodies,angles,jaw=None):
-    """Take a sloping section across the neck in the chest frame, below the jaw."""
-    ids = np.flatnonzero(at_neck(b))
-    t = b.triangles[np.isin(b.triangles,ids).all(1)]
-    t = np.searchsorted(ids,t)
-    ring = np.searchsorted(ids,b.ring)
-    throat = []
-    origin = np.stack([f.joints["neck_01"] for f in bodies])
-    p = np.stack([f.points[ids] for f in bodies])-origin[:,None]
-    n = np.stack([f.normals[ids] for f in bodies])
-    if jaw is not None:
-        head,tri,throat = jaw
-        spin = np.stack([f.frames[list(b.joints).index("head")].T for f in bodies])
-        at = np.stack([f.joints["head"] for f in bodies])-origin
-        p = np.concatenate((p,head@spin+at[:,None]),1)
-        n = np.concatenate((n,np.zeros_like(p[:,len(ids):])),1)
-        t = np.vstack((t,tri))
-    close = neckline(b,ids,t,(throat,np.zeros(len(ids))),b.who["height"]*.01)
-    close(p,n)
-    chest = list(b.joints).index("spine_03")
-    turn = np.stack([f.frames[chest] if f is not b else np.eye(3) for f in bodies])
-    p = p@turn
-    center = p[:,ring].mean(1)*[0,.72,0]
-    p -= center[:,None]
-    a = np.arctan2(p[:,:,0],-p[:,:,1])
-    r = np.linalg.norm(p[:,:,:2],axis=2)
+def neckband(b,angles,high,scale):
+    """Cut the band once around the resting neck, in the chest frame."""
+    ring = b.points[b.ring]
+    center = b.joints["neck_01"].copy()
+    center[1] += .72*(ring[:,1].mean()-center[1])
+    p = b.points-center
+    a = np.arctan2(p[:,0],-p[:,1])
+    r = np.linalg.norm(p[:,:2],axis=1)
     # The fold rises from the throat to the nape.
-    front = min(-.004,b.points[b.ring,2].min()-b.joints["neck_01"][2]-.013)
-    def height(a): return .031+(front-.031)*(.5+.5*np.cos(a))
-    d = p[:,:,2]-height(a)
+    front = min(-.004*scale,ring[:,2].min()-center[2]-.013*scale)
+    def height(a): return .031*scale+(front-.031*scale)*(.5+.5*np.cos(a))
+    d = p[:,2]-height(a)
+    t = b.triangles[at_neck(b)[b.triangles].all(1)]
     i,j = t.ravel(),np.roll(t,1,1).ravel()
-    radius = []
-    for side,far,angle in zip(d,r,a):
-        crosses = (side[i]<0)&(side[j]>=0)
-        u,v = i[crosses],j[crosses]
-        f = side[u]/(side[u]-side[v])
-        along = angle[u]+f*((angle[v]-angle[u]+np.pi)%(2*np.pi)-np.pi)
-        width = far[u]+f*(far[v]-far[u])
-        # Before the head is sewn on, the skin stops at the ring.
-        if jaw is None:
-            rim = ring[side[ring]<0]
-            along,width = np.r_[along,angle[rim]],np.r_[width,far[rim]]
-        radius.append(np.interp(angles,along,width,period=2*np.pi))
-    r = gaussian_filter1d(np.array(radius)[:,:-1],max(.8,len(angles)/36),axis=1,mode="wrap")
-    r = np.c_[r,r[:,0]]+.0128
+    crosses = (d[i]<0)&(d[j]>=0)
+    u,v = i[crosses],j[crosses]
+    f = d[u]/(d[u]-d[v])
+    along = a[u]+f*((a[v]-a[u]+np.pi)%(2*np.pi)-np.pi)
+    width = r[u]+f*(r[v]-r[u])
+    rim = b.ring[d[b.ring]<0]
+    radius = np.interp(angles[:-1],np.r_[along,a[rim]],np.r_[width,r[rim]],period=2*np.pi)
+    r = gaussian_filter1d(radius,max(.8,len(angles)/36),mode="wrap")
     way = xyz(np.sin(angles),-np.cos(angles),0)
-    fold = center[:,None]+r[:,:,None]*way+height(angles)[:,None]*[0,0,1]
-    foot = fold+(.0085+.003*np.sin(angles)**2)[:,None]*way-(.0275-.0025*np.cos(angles))[:,None]*[0,0,1]
-    return np.stack((foot,fold),1)@turn.transpose(0,2,1)[:,None]+origin[:,None,None]
+    top = center+(np.r_[r,r[0]]+.008*scale)[:,None]*way+height(angles)[:,None]*[0,0,1]
+    rise = (2.75-.25*np.cos(angles))*scale
+    # Short bands keep their slope, with the same space for the neck at the fold.
+    spread = (.85+.3*np.sin(angles)**2)*scale
+    fraction = min(1,.68*high/(3*scale))
+    fold = top-.005*(1-fraction)*rise[:,None]*[0,0,1]
+    foot = fold+.01*fraction*(spread[:,None]*way-rise[:,None]*[0,0,1])
+    return np.stack((foot,fold))[None]*100
 
 
 def unrolled(p):
@@ -193,7 +188,7 @@ def rolled(left,right,back,across,high,scale,m,h,fit=None,rows=None):
         p = at(b)
         p += (j-b)[...,None]*(at(np.minimum(b+1,g.shape[1]-1))-p)
         far = np.pad(np.linalg.norm(np.diff(p,axis=1),axis=3).cumsum(1),((0,0),(1,0),(0,0)))
-        length = u*max(2.5*scale,high)*(1+.45*point)
+        length = u*high*(1+.45*point)
         k = np.minimum((far[:,None]<length[None,:,None]).sum(2),len(t)-1).clip(1)
         key = np.arange(len(g))[:,None,None]
         a,b = (key,k-1,x),(key,k,x)
@@ -211,6 +206,7 @@ def rolled(left,right,back,across,high,scale,m,h,fit=None,rows=None):
     along = smooth(base)
     up = norm(sum((g[:,-1]-g[:,0]).mean(1) for g in (left,right,back)))[:,None,None]
     out = norm(smooth(norm(np.cross(np.gradient(along,axis=1),np.gradient(along,axis=2)))))
+    scale = min(scale,high/3)
     if fit is not None:
         foot,fold = fit[:,0],fit[:,1]
         v = np.linspace(0,1,m)[:,None,None]
@@ -229,17 +225,21 @@ def rolled(left,right,back,across,high,scale,m,h,fit=None,rows=None):
         fold = fold+abs(side)*np.minimum(1,.78*scale/np.linalg.norm(toward,axis=2,keepdims=True).clip(1e-8))*toward
         u = u[...,None]
         fall = fold[:,None]+u*(edge-fold)[:,None]+scale*1.6*u*(1-u)*reach[:,None]
-        return stand,fall
-    front = abs(np.linspace(1,-1,n))[:,None]**4
-    rise = min(.55*high,2*scale)*(1-.55*front)
-    # The stand leans into the neck. Round the turn before it lies flat.
-    inward = norm(np.cross(up,np.gradient(along[:,:1],axis=2)))
-    inward *= (out[:,:1]*up).sum(-1,keepdims=True).clip(0,1)**2
-    rise = rise*(up+.85*inward)
-    u = u[...,None]
-    fall = along+(1-u)**2*rise+(.6+.4*u*(2-u))*scale*out
-    v = np.linspace(0,1,m)[:,None,None]
-    stand = line+v*(fall[:,:1]-line)+1.6*scale*v*(1-v)*inward
+    else:
+        front = abs(np.linspace(1,-1,n))[:,None]**4
+        rise = min(.55*high,2*scale)*(1-.55*front)
+        # The stand leans into the neck. Round the turn before it lies flat.
+        inward = norm(np.cross(up,np.gradient(along[:,:1],axis=2)))
+        inward *= (out[:,:1]*up).sum(-1,keepdims=True).clip(0,1)**2
+        rise = rise*(up+.85*inward)
+        u = u[...,None]
+        fall = along+(1-u)**2*rise+(.6+.4*u*(2-u))*scale*out
+        v = np.linspace(0,1,m)[:,None,None]
+        stand = line+v*(fall[:,:1]-line)+1.6*scale*v*(1-v)*inward
+    # Measure the fall along each thread, including the turn over the stand.
+    length = np.linalg.norm(np.diff(fall,axis=1),axis=3).sum(1)
+    wanted = high*(1+.45*abs(np.linspace(1,-1,n))**5)
+    fall = fall[:,:1]+(fall-fall[:,:1])*(wanted/length.clip(1e-8))[:,None,:,None]
     return stand,fall
 
 
@@ -258,7 +258,7 @@ def features(add,tri,farther,pair,ring,throat,skin,skull,home,reach,size):
         p = (p-[0,0,human.EYES])*reach+home
         if len(tri)!=first: return add(p,t,c,skull,k,uv,n)
         lower = np.array(throat)
-        def jaw(p,t,c):
+        def jaw(p,t,c,start):
             # Cut below the jaw, higher at the nape. Keep face indices for speech.
             h = (p[:,2]-home[2]-.32*(p[:,1]-home[1]))/reach
             keep = h > -11.8
@@ -285,18 +285,18 @@ def features(add,tri,farther,pair,ring,throat,skin,skull,home,reach,size):
                 while (v:=path.pop(rim[-1],rim[0]))!=rim[0]: rim.append(v)
                 rim = np.array(rim)
                 from ..body import seam
-                both = np.r_[lower,size+rim]
+                both = np.r_[lower,start+rim]
                 bridge = both[seam(np.vstack((ring,p[rim])),np.arange(len(lower)),len(lower)+np.arange(len(rim)))]
-                throat.extend(size+rim)
+                throat.extend(start+rim)
                 c += (pigment(skin["color"])-c)*around(-h,10,3)[:,None]
             add(p,t,c,skull,k,uv,n)
             if bridge is not None: tri[-1] = np.r_[bridge.ravel(),tri[-1]]
         if pair:
-            # Both faces use the same points, but the cut at the jaw follows different edges.
-            jaw(p,traced(3,False)[1],c.copy())
+            # Each cut slides its own rim, so add keeps a full row of points for each head.
+            jaw(p,traced(3,False)[1],c.copy(),size)
             far = tri.pop()
             farther[len(tri)] = far
-        jaw(p,t,c)
+        jaw(p,t,c,size+len(p) if pair else size)
     return portrait
 
 
@@ -365,6 +365,7 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
     def when(g): return 0 if "legs" in g else 1+(g.get("opening",0)>=2.5) if "length" in g else 3 if "wound" in g or g.get("folds") else 2
     hoods = [g for g in w["wear"] if "hood" in g and "length" not in g]
     wear,skin = [dict(g,_layer=i) for i,g in enumerate(sorted((g for g in w["wear"] if g not in hoods),key=when))],w["skin"]
+    if any(g.get("size",1)<=0 for g in wear): raise Problem("wear.size","Give a positive circumference in cm or omit size to fit the wearer")
     m = dict(human.MEASURES,male=w["male"],build=w["build"],waist=w["waist"],
              blood=skin["blood"]) | w.get("measures",{}) | w["body"] | w["face"]
     m["age"] = np.clip((w["age"]-34)/51,0,1)
@@ -478,16 +479,20 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
             ends[suffix] = z[limb].min() if "thigh"+suffix not in missing and limb.any() else None
     sleeve = max([0]+[q.get("sleeve",56) for q in tops if q.get("top",140)>=135])
     depth = max([3]+[q.get("neck",3) for q in tops])
-    show = fingers|((z>top-(depth+2)*scale)&(abs(points[:,0])<.57*np.ptp(points[b.ring,0])))
+    show = fingers|neck_skin(b,depth)
     # The open side of a sleeveless bodice runs well below the shoulder. Keep the ribs down to the belly.
     if not sleeve: show |= arms|(core&(z>waist-8*scale))
     # An open jacket covers no chest, and a closed top slides up over the belly when the arms go up.
     covered = any(q.get("top",140)>=135 and q.get("opening",0)<2.5 for q in tops)
     belly = core&(z>waist-8*scale)&(z<(max(waist+16*scale,top+(8-min(q["length"] for q in tops))*scale) if covered else np.inf))
     show |= belly
-    if any(q.get("collar") and not q.get("hood") for q in tops): show |= at_neck(b)
     show[b.ring] = True
     under = belly*covered*.5*scale
+    if any(q.get("collar") and not q.get("hood") for q in tops):
+        from .neck import ease
+        show |= at_neck(b)
+        side = abs(points[:,0])/scale
+        under += 1.6*scale*ease(5,9,side)*ease(22,17,side)*ease(-12,-5,(z-top)/scale)
     if not sleeve and any(q.get("top",140)>=135 for q in tops):
         # Give back the shirt allowance in neckline() on exposed shoulders. Keep a little under the binding.
         down,across = (neck[2]-z)/scale,abs(points[:,0])/scale
@@ -652,7 +657,6 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
     def wrap(q,path,mask,length,opening=0,part=None):
         """A tube of cloth around a path. The width is what the tape says plus the ease, and never much less than above."""
         if length<=0: raise Problem("wear","Give a positive length or legs in cm")
-        if q.get("size",1)<=0: raise Problem("wear.size","Give a positive circumference in cm or omit size to fit the wearer")
         far,tape = measured(path,mask,part=part)
         l = np.linspace(far-length,far,max(4,round(length/PITCH)+1))
         center,x,y,reach = tape(l)
@@ -850,11 +854,11 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
         # The line of the neck and that of the shoulders.
         cloud = np.concatenate((points[core if bare else core|arms],*[x for k,x in laid if k==0]))
         turned = q.get("collar") and not q.get("hood")
-        fit = angles = None
+        fit = None
         fitted = turned and buttoned
         if fitted:
             angles = np.linspace(0,2*np.pi,2*(f+half-k-2*across)+1)
-            fit = neckband(b,[b],angles)*100
+            fit = neckband(b,angles,q["collar"]*scale,scale)
         def ridge(x):
             high = cloud[:,2]-((abs(cloud[:,0])-x[:,None])**2)/(3*scale)
             # The neck rises above the shoulder and must not lift the shoulder seam with it.
@@ -951,6 +955,7 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
                 deep = q.get("neck",3)*scale if way<0 else .8*scale
                 zs,ys = (np.polyval(x,[nape]) for x in over)
                 bow = np.cos(line*np.pi/2)
+                if turned: zs = np.minimum(zs,top+.7*scale)
                 power = .4 if bare and way<0 else 1.5
                 return np.stack((nape*np.sin(line*np.pi/2),ys[0]+(neck[1]+way*nape-ys[0])*bow,zs[0]-(zs[0]-(top+1.3*scale-deep))*bow**power),1)
             # Its threads go up evenly spaced all along the neck and on to the bone.
@@ -967,7 +972,7 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
             slope = evenly(side_,np.linspace(0,1,100),across+1)[1:]
             def seam(sign,point):
                 slopes = side_(slope)*[sign,1,1]
-                if fitted:
+                if turned:
                     # Ease the shoulder seam into the foot of the stand.
                     before = side_(np.array([0]))[0]*[sign,1,1]
                     slopes += (point-before)*np.linspace(1,0,across+1)[1:,None]**2
@@ -1047,7 +1052,7 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
             shade = np.ones(g.shape[:2])
             shade[:,holes] = .6
             sides_ = [k for k,here in ((0,name=="left" and not buttoned or bare and name!="left"),(-1,name=="right" and not buttoned or bare and name!="right")) if here]
-            piece.update(_sides=sides_,_shade=shade)
+            piece.update(_yoke=name if turned else None,_sides=sides_,_shade=shade)
             cut_panel(g,wf,wp,None,piece,np.broadcast_to(np.where(way<0,0,np.pi),g.shape[:2]),pin,False,join,lambda every:(thin(every,0,up),np.flatnonzero(np.isin(cols,some(every)))),(weft[-1,:cols[0]].sum(),warp.mean(1).sum()),layers=layers)
         c = np.arange(columns)
         yoke("left",c[:f+1],-1)
@@ -1076,7 +1081,7 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
         if q.get("collar"):
             parts = [(pieces["left"],c[:f+1],slice(0,f-across+1)),(pieces["back"],c[k:columns-k],slice(across+1,-across-1)),(pieces["right"],c[-f-1:],slice(across,None))]
             line,cols,ids = (np.concatenate(x) for x in zip(*((g[-1,some_],at_[some_],grid[-1,some_]) for (grid,g),at_,some_ in parts)))
-            stand = collar_on(q,line,ids,buttoned,(lefthand,righthand,behind,across,fit,angles),lambda every:np.flatnonzero(np.isin(cols,some(every))))
+            stand = collar_on(q,line,ids,buttoned,(lefthand,righthand,behind,across,fit),lambda every:np.flatnonzero(np.isin(cols,some(every))))
             if not turned: q["_front"] = [np.concatenate((x,stand[1:,c])) for x,c in zip(q["_front"],(-3,0,2))]
         return p
 
@@ -1098,7 +1103,7 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
             u = np.linspace(0,1,m)[:,None,None]
             stand = line*(1-u)+top_*u
         else:
-            left,right,back,across,fit,angles = yoke
+            left,right,back,across,fit = yoke
             m,h = 5,max(9,round(1.6*high/PITCH)+1)
             stand,fall = (p[0] for p in rolled(left[None],right[None],back[None],across,high,scale,m,h,fit))
         grid = size+np.arange(m*n).reshape(m,n)
@@ -1113,7 +1118,7 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
             y = norm(stand[-1,0]-stand[0,0])
             normal = norm(np.cross(stand[at_,1]-stand[at_,-2],y))
             before = size
-            button(stand[at_,0],normal,y,q,.12)
+            button(stand[at_,0],normal,y,q,.12,min(scale,high/2.65))
             panels[-1][2]["_edge"] = before,np.tile([at_,0],(size-before,1))
             panels[-1] = (*panels[-1][:-1],size)
         if q.get("hood"):
@@ -1144,7 +1149,7 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
             plain.update(_pile=1)
             weft,warp = sewn(fall)
         else:
-            plain.update(_roll=(across,high,scale,angles))
+            plain.update(_roll=(across,high,scale,fit is not None))
             weft,warp = sewn(fall,span=0)
             pin = 0
             sewn_at = slice(None) if fit is None else None
@@ -1239,10 +1244,10 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
             cord(np.concatenate((inner[:-1,0],inner[-1,:-1],inner[::-1,-1]))+.03*out[0,0],edge,dye,None)
         return piece
 
-    def button(at_,n,y,q,lift):
+    def button(at_,n,y,q,lift,size=1):
         t = np.linspace(0,2*np.pi,13)
         x = np.cross(y,n)
-        disc = at_+n*(lift+np.array([0,.15,.15,.09]))[:,None,None]+np.array([.56,.56,.42,.01])[:,None,None]*(np.cos(t)[:,None]*x+np.sin(t)[:,None]*y)
+        disc = at_+n*(lift+np.array([0,.15,.15,.09]))[:,None,None]+size*np.array([.56,.56,.42,.01])[:,None,None]*(np.cos(t)[:,None]*x+np.sin(t)[:,None]*y)
         patch(disc,q.get("buttonsColor","#473533"),None,-6)
 
     def trimmings(q,p,c):
@@ -1573,7 +1578,6 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
     if fine is None:
         before = sum(map(len,tri))
         lower = throat.copy()
-    first = len(tri)
     portrait = features(add,tri,farther,pair,points[b.ring],throat,skin,skull,home,reach,start)
     play = face(w,m,head if shared else min(head,2),portrait,fine=fine)
     if fine is None:
@@ -1687,19 +1691,9 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
                 add(p,getattr(part,"corners",np.arange(len(p))),q.get("color","accent"),bone,-6,n=None if "grip" in q else norm(part.normals/factor)@R)
         if bone==skull: portrait_end = size
     v = np.vstack(rows).astype("f4")
-    # Keep the jaw patch that closes the measured ring for fitting a buttoned stand.
-    for _,_,q,*_ in panels:
-        if "_roll" not in q or q["_roll"][-1] is None: continue
-        near = np.flatnonzero(at_neck(b))
-        rim = np.array(throat)
-        face = rim[rim>=start]
-        jaw = tri[first].reshape(-1,3)
-        for _ in range(4):
-            patch_ = jaw[np.isin(jaw,face).any(1)]
-            face = np.unique(patch_)
-            face = face[face>=start]
-        local = np.r_[np.searchsorted(ids,near),face]
-        q["_jaw"] = v[face,:3]-b.joints["head"],np.searchsorted(local,patch_),np.searchsorted(local,rim).tolist()
+    # The pressed yoke, collar and its trimmings stay with the chest as the neck turns.
+    for a,_,q,_,_,end in panels:
+        if q.get("_yoke") or q.get("_pressed"): v[a:end,9] = anchors["chest"][0]
     # Comb last, in the same centimetres as the vault. Include bare skin behind openings.
     comb = partial(combed_at,w,m,points,v,panels,skull,joints,home,reach)
     hair = comb(head) if combed else comb

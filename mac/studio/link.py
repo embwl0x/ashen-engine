@@ -116,8 +116,9 @@ def shifted(stage, things):
                 if n == node and w == what:
                     v = np.asarray(v, float)
                     if by == "turn": v = (Rotation.from_quat(now)*Rotation.from_quat(v[0]).inv()*Rotation.from_quat(v)).as_quat()
-                    elif by == "times": v = v*(np.asarray(now, float)/np.where(v[0] == 0, 1, v[0]))
-                    else: v = v+(np.asarray(now, float)-v[0])
+                    else:
+                        scale = np.divide(now, v[0], out=np.ones_like(v[0]), where=v[0] != 0) if by == "times" else 1.
+                        v = now+(v-v[0])*scale
                     c.tracks[k] = (n, w, t, v.astype("f4")); hit = True
         return hit
     for name, q in things.items():

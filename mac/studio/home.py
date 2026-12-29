@@ -276,7 +276,7 @@ class Back:
             ticks[-1] = min(ticks[-1], round(self.data["duration"]*10000))
             for k in range(len(ticks)-2, -1, -1): ticks[k] = min(ticks[k], ticks[k+1]-1)
             ticks = np.maximum(ticks, np.arange(len(keys)))
-            tracks[name] = [[int(t)/10000, form(now[k])] for t, k in zip(ticks, keys)]
+            tracks[name] = [[min(int(t)/10000, self.data["duration"]), form(now[k])] for t, k in zip(ticks, keys)]
         own[field] = form(now[0])
         if not tracks: del self.data["tracks"]
         return True
@@ -409,9 +409,9 @@ class Back:
         views = {**{i: p.partition(".")[2] or "camera" for p, i in whose.items() if p == "camera" or p.startswith("views.")}, **self.eyes_of}
         if any(k not in views for _, k in self.stage.cuts): return
         rows = [(round(t, 4), views[k]) for t, k in sorted(self.stage.cuts)]
-        while rows and rows[0][1] == "camera" and rows[0][0] <= .001: rows.pop(0)
-        new = [{"at": t, "view": v} for t, v in rows if t < self.data["duration"]]; old = [{"at": round(float(c["at"]), 4), "view": c["view"]} for c in self.data.get("cuts", ())]
-        if len(new) == len(old) and all(a["view"] == b["view"] and abs(a["at"]-b["at"]) < .03 for a, b in zip(new, old)): return
+        if rows and rows[0] == (0., "camera"): rows.pop(0)
+        if rows == [(round(float(c["at"]), 4), c["view"]) for c in self.data.get("cuts", ())]: return
+        new = [{"at": t, "view": v} for t, v in rows if t < self.data["duration"]]
         if new: self.data["cuts"] = new
         elif (self.stage.cuts_given or self.stage.cuts) and not rows: self.data.pop("cuts", None)
         else: return
@@ -468,11 +468,14 @@ class Back:
             source = np.asarray(there) if pivot is None else there-(ask*np.asarray(grow)[:, None]) @ pivot
             self.between(i, times, ("turn", turn, ask), ("size", size, np.asarray(grow)), ("move", T, source))
         if pivot is not None: T += (turn*size[:, None]) @ pivot
+        # A collapsed transform cannot tell us the complete turn. Keep the authored one there.
+        flat = (size == 0).any(1)
+        turn[flat] = ask[flat]
         if self.put(path, "position", times, T, there, 2e-3 if any("drop" in q for q in was) else 2e-4*wide*fine): done.append("moved")
         if np.abs(turn-ask).max() > 2e-3*fine:
             a = np.unwrap(Rotation.from_matrix(turn).as_euler("xyz", degrees=True), axis=0, period=360); done += ["turned"]*self.put(path, "rotation", times, a, a+1e3, .02, lambda v: rounded(v, 3))
         if np.abs(size-grow).max() > 1e-3*fine*np.abs(grow).max():
-            if (size <= 0).any(): self.notes.append(f"{path} was mirrored there, which stays out"); size = np.abs(size)
+            if (size < 0).any(): self.notes.append(f"{path} was mirrored there, which stays out"); size = np.abs(size)
             letters = np.array([float(q.get("size", 1)) if q.get("shape") == "text" else 1. for q in was])[:, None]; done += ["resized"]*self.put(path, "scale", times, np.clip(size/letters, .001, 500), np.array(grow)/letters, 1e-3*fine)
         if done and not new: self.changed.append(f"{path.partition('.')[2]} {', '.join(done)}")
         return True
@@ -572,14 +575,16 @@ class Back:
 
     def lamp(self, i, times):
         n = self.stage.nodes[i]; v = n.lamp; W = self.stage.seen(i, times, self.clips, self.top); at, way = W[:, :3, 3] @ TURN, -unit(W[:, :3, 2]) @ TURN; t = {w: (t, a) for c in self.clips for k, w, t, a in c.tracks if k == i and w in ("power", "hue")}
-        return at, way, np.interp(times, *t["power"]) if "power" in t else np.full(len(times), float(v.get("power", 1))), glb.sampled(*t["hue"], times) if "hue" in t else np.tile(np.asarray(v.get("color", (1, 1, 1)), float), (len(times), 1))
+        power = np.interp(times, *t["power"]) if "power" in t else np.full(len(times), float(v.get("power", 1)))
+        hue = glb.sampled(*t["hue"], times) if "hue" in t else np.tile(np.asarray(v.get("color", (1, 1, 1)), float), (len(times), 1))
+        return at, way, power, hue, "power" in t
 
     def lit(self, path, i, times, now, shot):
         from ashen_core import Material
         from .export import LAMP
         n, key = self.stage.nodes[i], path.partition(".")[2]
         if not n.lamp: return self.gone(path)
-        was = [p["lamps"][key] for p in now]; at, way, power, hue = self.lamp(i, times); grow = 1.
+        was = [p["lamps"][key] for p in now]; at, way, power, hue, keyed = self.lamp(i, times); grow = 1.
         if "on" in was[0]:
             # Only the first lamp carries the name. Its position, beam and radius left in world metres.
             R, T = parent(shot, now, times, was[0]["on"])
@@ -597,10 +602,16 @@ class Back:
             if np.abs(way-unit(aim-mid)).max() > 2e-3 or done or "aim" not in was[0]: done += ["turned"]*(self.put(path, "aim", times, new, aim, 1e-3) and not done)
             if abs(n.lamp.get("spread", 60)-(sent.get("spread") or [was[0].get("spread", 60)])[0]) > .2: own["spread"] = round(float(np.clip(n.lamp["spread"], 1, 175)), 2); done.append("opened")
         ink = np.array([np.array(Material(q.get("color", "#ffd2a0")).linear_rgb()) for q in was]); full = ink*get("power", 1)[:, None]*LAMP; new = hue*power[:, None]; hues = lambda v: v/np.maximum(v.max(1, keepdims=True), 1e-9)
-        if np.ptp(full, axis=0).max() > 1e-6 and min(np.abs(new*4*np.pi-full).max(), np.abs(new*4*np.pi-full[0]).max()) <= .01*full.max(): new = full      # Blender opens a lamp that changes 4 pi too weak
-        if np.ptp(new, axis=0).max() < 1e-6 < np.ptp(full, axis=0).max() and np.abs(new[0]-full[0]).max() <= .01*max(full.max(), 1e-6): self.notes.append(f"The file holds only how the lamp {key} shines at the start. It keeps changing as it did here."); new = full
+        if np.ptp(full, axis=0).max() > 1e-6:
+            if np.abs(new*4*np.pi-(full if keyed else full[0])).max() <= .01*full.max(): new = full      # Blender opens a lamp that changes 4 pi too weak
+            elif not keyed and np.ptp(new, axis=0).max() < 1e-6 and np.abs(new[0]-full[0]).max() <= .01*full.max():
+                self.notes.append(f"The file holds only how the lamp {key} shines at the start. It keeps changing as it did here."); new = full
         if np.abs(new-full).max() > .01*max(full.max(), 1e-6):
-            if np.abs(hues(new)-hues(full)).max() > .01: own["color"] = hexed(hues(new)[0]); self.data.get("tracks", {}).pop(path+".color", None); ink = np.tile(np.array(Material(own["color"]).linear_rgb()), (len(times), 1)); done.append("colored")
+            lit = new.max(1) > 1e-9
+            colors = hues(new[lit])
+            if len(colors) and np.abs(colors-hues(ink[lit])).max() > .01:
+                own["color"] = hexed(colors[0]); self.data.get("tracks", {}).pop(path+".color", None)
+                ink = np.tile(Material(own["color"]).linear_rgb(), (len(times), 1)); done.append("colored")
             self.put(path, "power", times, np.clip(new.max(1)/LAMP/np.maximum(ink.max(1), 1e-6), 0, 1000), get("power", 1), .004*max(1, full.max()/LAMP), lambda v: round(float(v[0]), 3)) and done.append("brighter or darker")
         if "radius" in n.lamp and "radius" in sent and abs(n.lamp["radius"]-sent["radius"][0]) > 1e-3: own["radius"] = round(float(np.clip(n.lamp["radius"]/grow, .001, 10)), 4); done.append("resized")
         if done: self.changed.append(f"the lamp {key} {', '.join(done)}")
@@ -728,7 +739,7 @@ class Back:
 
     def bring_lamp(self, i, times):
         from .export import LAMP, SUN
-        n = self.stage.nodes[i]; at, way, power, hue = self.lamp(i, times); v = n.lamp
+        n = self.stage.nodes[i]; at, way, power, hue, _ = self.lamp(i, times); v = n.lamp
         if v["kind"] == "sun":
             light = self.data.setdefault("light", {})
             if not self.foreign or "direction" in light: self.notes.append(f"{n.name} is a second sun, and a scene here has one"); return

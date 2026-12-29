@@ -100,11 +100,12 @@ def flip(R):
     M = np.diag([-1., 1, 1]); return M @ R @ M
 
 
-def eased(q, r, closed=True):
+def eased(q, r, closed=True, turned=False):
     """An outline with its corners rounded by `r`. Those on the axis of a turned thing stay."""
     q = np.asarray(q, float); n = len(q); out = []
     for i, p in enumerate(q):
-        if r <= 0 or not closed and i in (0, n-1) or p[0] == 0 and (q[i-1][0] == 0 or q[(i+1) % n][0] == 0): out.append(p); continue
+        axis = turned and p[0] == 0 and (q[i-1][0] == 0 or q[(i+1) % n][0] == 0)
+        if r <= 0 or not closed and i in (0, n-1) or axis: out.append(p); continue
         a, b = q[i-1]-p, q[(i+1) % n]-p; A, B = np.linalg.norm(a), np.linalg.norm(b)
         if min(A, B) < 1e-9: continue
         a, b = a/A, b/B; half = math.acos(np.clip(a @ b, -1, 1))/2
@@ -231,7 +232,9 @@ class Clay:
         def alone(name):                                                # a group marked alone becomes a hidden part that is joined on
             for k, s in enumerate(parts[name]["strokes"]):
                 if s.get("alone"):
-                    own = f"{name}/{k+1}"; parts[own] = dict(parts[name], strokes=[{q: v for q, v in s.items() if q not in ("alone", "soft")}] if any(q in s for q in ("at", "turn", "scale", "mirror")) else list(s["strokes"]))
+                    own = f"{name}/{k+1}"
+                    group = {q: v for q, v in s.items() if q not in ("alone", "soft")}
+                    parts[own] = dict(parts[name], strokes=[group] if group.keys() & {"at", "turn", "scale", "mirror", "repeat"} else list(s["strokes"]))
                     parts[name]["strokes"][k] = {"add": "wrap", "of": own, "soft": s.get("soft", 0), "own": True}; alone(own)
         for n in list(parts): alone(n)
         for n in list(parts):                                           # where a garment is open and where it is held are shapes of their own
@@ -242,23 +245,19 @@ class Clay:
         self.names, self.parts, self.fine = list(parts), parts, fine
         self.rows, self.data, self.size = [], [], 0
         self.boxes = {n: np.array([[1e9]*3, [-1e9]*3]) for n in self.names}; self.bases = {}
-        order = []
+        kinds = {}
         def visit(n, path=()):
             if n in path: raise ValueError(f"{n} wraps itself")
-            if n in order: return
-            for s in parts[n]["strokes"]:
+            if n in kinds: return
+            q = parts[n]
+            try: opened = spread(q["strokes"])
+            except (KeyError, TypeError, IndexError) as e: raise ValueError(f"{n}: a group of strokes is missing or misreads {e}") from e
+            for s in opened:
                 if "of" in s:
                     if s["of"] not in parts: raise ValueError(f"No part called {s['of']}")
                     visit(s["of"], (*path, n))
-            order.append(n)
-        for n in self.names: visit(n)
-        kinds = {}
-        for n in order:
-            q = parts[n]
             try: self.bases[n] = np.r_[self.tint(q.get("color", "#ffffff" if "made" in q else "#b8b0a8")), self.finish(q)].astype("f4")
             except ValueError as e: raise ValueError(f"{n}: {e}") from e
-            try: opened = spread(q["strokes"])
-            except (KeyError, TypeError, IndexError) as e: raise ValueError(f"{n}: a group of strokes is missing or misreads {e}") from e
             kinds[n] = {self.bases[n][5]}
             for k, s in enumerate(opened):
                 called = s.get("name", f"stroke {k+1}")
@@ -270,6 +269,7 @@ class Clay:
                 except ValueError as e: raise ValueError(f"{n}, {called}: {e}") from e
             if min(kinds[n]) < 0 and max(kinds[n]) >= 32:
                 raise ValueError(f"{n}: give what is lit as a living thing a part of its own, apart from made materials")
+        for n in self.names: visit(n)
         for n, q in parts.items():
             if "coarse" in q and self.boxes[n][0, 0] <= self.boxes[n][1, 0]: self.grid(n)
 
@@ -357,9 +357,10 @@ class Clay:
             thick = float(s.get("thick", .2)); a[:2] = thick/2, n; least = thick*1.8; data = np.column_stack((net.reshape(-1, 3), far.ravel())); around = np.array([data[:, :3].min(0)-thick/2, data[:, :3].max(0)+thick/2])
         elif shape in ("turned", "rail"):                              # a drawing turned round z, or run along a path
             thick = float(s.get("thick", 0)); ease = float(s.get("round", 0)); q = np.asarray(s["outline"], float)
+            if not thick and q.ndim == 2 and len(q) and np.array_equal(q[0], q[-1]): q = q[:-1]
             if q.ndim != 2 or q.shape[1] != 2 or len(q) < (2 if thick else 3): raise ValueError("outline is a list of [across, up] places, three or more, or two or more with thick for an open line")
             if shape == "turned" and q[:, 0].min() < 0: raise ValueError("The first number of each place of a turned outline is how far it is from the middle, so 0 or more")
-            q = smooth_line(q, s.get("per", 24), not thick) if s.get("smooth") else eased(q, ease, not thick); q = np.asarray(q)[:, :2]
+            q = smooth_line(q, s.get("per", 24), not thick) if s.get("smooth") else eased(q, ease, not thick, shape == "turned"); q = np.asarray(q)[:, :2]
             if shape == "turned": q[:, 0] = np.maximum(q[:, 0], 0)
             size = np.ptp(q, axis=0); least = thick or max(ease, .2*size.min()); a[0], a[6] = thick/2, min(x for x in (ease, thick/2, 1e9) if x > 0); wide = np.abs(q).max(0)+thick/2
             if shape == "turned": data = q; around = np.array([[-wide[0], -wide[0], q[:, 1].min()-thick/2], [wide[0], wide[0], q[:, 1].max()+thick/2]])
@@ -548,6 +549,21 @@ def edge_loops(t):
         while b != a and b in after: ring.append(b); b = after.pop(b)
         if b == a: out.append(np.array(ring))
     return out
+
+
+def carried(take, bone, offset, out, spin, at):
+    p, n = np.empty((len(take), 3)), np.empty((len(take), 3), "f4")
+    _native().ashen_stitches(len(take), *map(_at, (take, bone, offset, out, spin, at, p, n)))
+    return p, n
+
+
+def pose_normals(p, t):
+    p, t = np.ascontiguousarray(p, "f8"), np.ascontiguousarray(t, "i4")
+    if p.shape != (len(p), 3) or t.shape != (len(t), 3) or t.min(initial=0) < 0 or t.max(initial=-1) >= len(p):
+        raise ValueError("Give three coordinates per point and three point indices per triangle")
+    n = np.zeros_like(p)
+    _native().ashen_pose_normals(len(p), _at(p), len(t), _at(t), _at(n))
+    return n
 
 
 def normals(p, t):
