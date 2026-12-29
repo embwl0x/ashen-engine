@@ -10,7 +10,7 @@ from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
 from . import doing
-from .clay import normals, subdivide
+from .clay import normals, pose_normals, subdivide
 from .sculpt import norm, rotate
 from .crew import once
 from .schema import PHYSIQUE, validate
@@ -985,7 +985,7 @@ class Body(SimpleNamespace):
         floor = p[self.feet,2].min() if not do and not ground and self.feet.any() else 0
         p[:,2] -= floor
         for pos in j.values(): pos[2] -= floor
-        n = normals(p,self.triangles)
+        n = pose_normals(p,self.triangles)
         if self.neighbours is not None:
             # Accentuate the small changes in slope across a nail, knuckle or tendon.
             n = norm(n+self.fine*(n-self.neighbours@n))

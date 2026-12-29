@@ -550,6 +550,21 @@ def edge_loops(t):
     return out
 
 
+def carried(take, bone, offset, out, spin, at):
+    p, n = np.empty((len(take), 3)), np.empty((len(take), 3), "f4")
+    _native().ashen_stitches(len(take), *map(_at, (take, bone, offset, out, spin, at, p, n)))
+    return p, n
+
+
+def pose_normals(p, t):
+    p, t = np.ascontiguousarray(p, "f8"), np.ascontiguousarray(t, "i4")
+    if p.shape != (len(p), 3) or t.shape != (len(t), 3) or t.min(initial=0) < 0 or t.max(initial=-1) >= len(p):
+        raise ValueError("Give three coordinates per point and three point indices per triangle")
+    n = np.zeros_like(p)
+    _native().ashen_pose_normals(len(p), _at(p), len(t), _at(t), _at(n))
+    return n
+
+
 def normals(p, t):
     c = np.cross(p[t[:, 1]]-p[t[:, 0]], p[t[:, 2]]-p[t[:, 0]]); n = np.stack([np.bincount(t.ravel(), np.repeat(c[:, k], 3), len(p)) for k in range(3)], 1); return n/np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
 
