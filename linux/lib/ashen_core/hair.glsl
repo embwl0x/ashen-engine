@@ -19,12 +19,21 @@ struct Look {
 layout(std430, binding = 0) readonly buffer MovingRows { Moving moving[]; };
 layout(std430, binding = 7) readonly buffer LookRows { Look look[]; };
 layout(std430, binding = 1) readonly buffer Bones { vec4 bones[]; };        // 18 for each bone, as bones.py tells them
-#ifndef BEND_POINTS
+#if !defined(BEND_POINTS) && !defined(MIX)
 layout(std430, binding = 2) writeonly buffer Rows { float rows_out[]; };
 layout(std430, binding = 3) writeonly buffer Still { vec4 still_out[]; };
 layout(std430, binding = 4) buffer Ends { int low[3], high[3]; };
 #endif
-#if defined(BEND_POINTS)
+#if defined(MIX)
+// Shapes such as a smile, added to a part at rest: each moves some of its points and adds to their normals and colours.
+struct Change { uint at; float push[3], tilt[3], tint[3]; };
+layout(std430, binding = 5) buffer Mixed { Moving mixed_[]; };
+layout(std430, binding = 3) buffer Toned { Look toned[]; };
+layout(std430, binding = 6) readonly buffer Changes { Change change[]; };
+uniform uint turn_of;      // 0 takes a copy of the part, 1 adds one shape, 2 sets the normals and colours it changed right
+uniform float much;
+uniform bool pushes, tilts, tints;
+#elif defined(BEND_POINTS)
 layout(std430, binding = 5) writeonly buffer Bent { float bent[]; };        // where each point goes and which way, 6 numbers
 #elif defined(FACE_ROWS)
 layout(std430, binding = 5) readonly buffer Bent { float bent[]; };
@@ -148,7 +157,30 @@ void bend(uint i, vec3 p, out vec3 spot, inout vec3 n) {
 // Floats as whole numbers that order the same way, for the card can take the least only of whole numbers.
 int ordered(float f) { int k = floatBitsToInt(f); return k < 0 ? k ^ 0x7fffffff : k; }
 
-#ifdef BEND_POINTS
+#if defined(MIX)
+// As Formed in studio/shapes.py, in the same order. `precise` keeps the card from fusing a product into its sum.
+void main() {
+    if (gl_GlobalInvocationID.x >= count) return;
+    uint i = base+gl_GlobalInvocationID.x;
+    if (turn_of == 0u) {
+        mixed_[i] = moving[i];
+        toned[i] = look[i];
+    } else if (turn_of == 1u) {
+        uint p = change[i].at;
+        for (int k = 0; k < 3; ++k) {
+            if (pushes) { precise float step = change[i].push[k]*much; precise float sum = mixed_[p].point[k]+step; mixed_[p].point[k] = sum; }
+            if (tilts) { precise float step = change[i].tilt[k]*much; precise float sum = mixed_[p].normal[k]+step; mixed_[p].normal[k] = sum; }
+            if (tints) { precise float step = change[i].tint[k]*much; precise float sum = toned[p].surface[k]+step; toned[p].surface[k] = sum; }
+        }
+        mixed_[p].pad = 1.0;                    // some shape reaches this point
+    } else if (mixed_[i].pad != 0.0) {
+        vec3 n = vec3(mixed_[i].normal[0], mixed_[i].normal[1], mixed_[i].normal[2]);
+        n /= max(length(n), 1e-9);
+        for (int k = 0; k < 3; ++k) mixed_[i].normal[k] = n[k];
+        if (tints) for (int k = 0; k < 3; ++k) toned[i].surface[k] = clamp(toned[i].surface[k], 0.0, 1.0);
+    }
+}
+#elif defined(BEND_POINTS)
 void main() {
     uint i = base+gl_GlobalInvocationID.x;
     if (gl_GlobalInvocationID.x >= count) return;

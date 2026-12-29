@@ -332,13 +332,14 @@ class CardFaces(CardHair):
         collar.normals = collar.normals.copy()
         collar.normals[::97] = 0
 
-    def renderer(self, card):
+    def renderer(self, card, shapes=False):
         from ashen_core import cardhair
         from ashen_core.renderer import Renderer
         few = mock.patch.object(cardhair, "FACES", 100)
         few.start()
         self.addCleanup(few.stop)
-        with mock.patch.dict(os.environ, {"ASHEN_CARD_FACES": "1" if card else "", "ASHEN_CARD_HAIR": ""}):
+        with mock.patch.dict(os.environ, {"ASHEN_CARD_FACES": "1" if card else "", "ASHEN_CARD_HAIR": "",
+                                          "ASHEN_CARD_SHAPES": "1" if shapes else ""}):
             r = Renderer(160, 120, 512, lifelike=True)
         self.addCleanup(r.close)
         if card and r._card is None:
@@ -428,6 +429,53 @@ class CardFaces(CardHair):
         changed = self.rows(card, self.stage())
         self.assertFalse(np.array_equal(changed[0], first[0]))
         self.close(self.rows(usual, self.stage()), changed)
+
+    def test_shapes_can_be_mixed_on_the_card(self):
+        """With ASHEN_CARD_SHAPES the card adds the steps of the shapes to a part itself, and the rows come out as the
+        usual way makes them. Without it this side mixes them."""
+        from studio.shapes import Formed
+        base, rng = self.made.meshes["collar"], np.random.default_rng(9)
+        count = len(base.positions)
+
+        def step(size, much):
+            return (rng.random((size, 3))-.5).astype("f4")*np.float32(much)
+
+        def change(much, share, coloured):
+            at = np.sort(rng.choice(count, int(count*share), replace=False))
+            return much, at, step(len(at), .003), step(len(at), .4), step(len(at), 1.5) if coloured else None
+
+        def put(mesh):
+            self.made.meshes["collar"] = mesh
+            self.made.last = (None, None)
+
+        self.addCleanup(put, base)
+        usual, card = self.renderer(False), self.renderer(True, shapes=True)
+        parts = [change(.7, .6, True), change(-.4, .5, False), change(1.3, .3, True)]
+        for changes in (parts, [(.2, *parts[0][1:]), parts[2]], parts[1:2]):
+            put(Formed(base, changes))
+            expected = self.rows(usual, self.stage())
+            here = Formed(base, changes)
+            put(here)
+            stage = self.stage()
+            vars(here).pop("positions", None)              # this stage looks at a few of them itself
+            got = self.rows(card, stage)
+            self.assertNotIn("positions", vars(here), "mixed on this side as well")
+            self.assertEqual(got[3], expected[3])
+            rows, other = expected[0], got[0]
+            self.assertLessEqual(np.abs(other[:, :3]-rows[:, :3]).max(), 1e-5)          # .01 mm
+            lengths = np.linalg.norm(rows[:, 3:6], axis=1)*np.linalg.norm(other[:, 3:6], axis=1)
+            cosine = np.einsum("ij,ij->i", rows[:, 3:6], other[:, 3:6])[lengths > 0]/lengths[lengths > 0]
+            self.assertLessEqual(np.degrees(np.arccos(np.clip(cosine.astype("f8"), -1, 1))).max(), .1)
+            self.assertLessEqual(np.abs(other[:, 6:9]-rows[:, 6:9]).max(), 1e-3)
+            np.testing.assert_array_equal(other[:, 9:], rows[:, 9:])
+            np.testing.assert_allclose(got[1], expected[1], rtol=0, atol=2e-5)
+            np.testing.assert_allclose(got[2], expected[2], rtol=0, atol=2e-5)
+        plain = Formed(base, parts)
+        put(plain)
+        stage = self.stage()
+        vars(plain).pop("positions", None)
+        self.rows(self.renderer(True), stage)
+        self.assertIn("positions", vars(plain))
 
     def test_shapes_that_move_points_in_each_pose_reuse_what_meets_where(self):
         """A correction of a joint or folds give a part new points at rest in every pose. Its corners stay."""

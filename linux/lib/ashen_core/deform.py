@@ -63,7 +63,7 @@ def pose_scene(scene, card=None):
             make = proxy if card and takes(item, card) else bent      # the card takes no figure from a picture
             key = make, id(mesh.rest), mesh.bones.shape, mesh.bones.tobytes(), tuple(map(tuple, getattr(mesh, "amounts", ()))), getattr(mesh, "lit", False)
             if key not in shared:
-                shared[key] = make(mesh)
+                shared[key] = make(mesh, card) if make is proxy else make(mesh)
             item = copy(item)
             item.mesh = shared[key]
         result.objects.append(item)
