@@ -192,7 +192,7 @@ class Mover:
         """The pose of weight.py at time t, seen from where the body stands and faces, in this figure's own directions."""
         body, seed, Q = self.built; end = doing.until(t); told = path.__dict__.setdefault("told", {}); key = repr((asked, busy, end))
         if key not in told: told[key] = self.plays(asked, path, busy, end)
-        said, gone = told[key]; q = doing.laid(body, said, seed, end).at(t); x, y, h = q["home"]; F = rotate(z=-h).astype(float); at = dict(zip(doing.weight.PARTS, (q["place"]-[x, y, 0]) @ F.T @ Q.T+self.middle_of)); return dict(q, at=at, turn=dict(zip(doing.weight.PARTS, Q @ F @ q["frame"] @ Q.T)), home=(Q[:2, :2] @ [x, y], h), gone=gone, out=[q["feet"][i]-h for i in (0, 1)])
+        said, gone = told[key]; laid = doing.laid(body, said, seed, end); q = laid.at(t); q["soon"] = laid.soon(t); x, y, h = q["home"]; F = rotate(z=-h).astype(float); at = dict(zip(doing.weight.PARTS, (q["place"]-[x, y, 0]) @ F.T @ Q.T+self.middle_of)); return dict(q, at=at, turn=dict(zip(doing.weight.PARTS, Q @ F @ q["frame"] @ Q.T)), home=(Q[:2, :2] @ [x, y], h), gone=gone, out=[q["feet"][i]-h for i in (0, 1)])
 
     def takes(self, turn, q, walking):
         """The trunk, the neck and the head turn as those of q. While it walks the hips stay with the legs."""
@@ -208,7 +208,7 @@ class Mover:
         """Each arm goes where the arm of q is, from its own shoulder to the same wrist. While it walks only a hand that has something to do leaves its swing."""
         R, T = self.f.turns({k: v for k, v in turn.items() if k.split(".")[0] not in self.legs}); done = {}
         for name in self.arms:
-            i = self.f.named[name]; l = self.f.limbs[i]; j = l.joints; n = max(1, len(j)-1); s = self.sided(name); own = "left" if s > 0 else "right"; W, at = q["turn"], q["at"]; w = max(float(ease(0, .35, q["on"][int(own == "right")])), 1-walking); base = R[self.f.start[self.f.up[i]]+self.f.grown[i]]; new = {}
+            i = self.f.named[name]; l = self.f.limbs[i]; j = l.joints; n = max(1, len(j)-1); s = self.sided(name); own = "left" if s > 0 else "right"; W, at = q["turn"], q["at"]; w = max(q["soon"][int(own == "right")], 1-walking); base = R[self.f.start[self.f.up[i]]+self.f.grown[i]]; new = {}
             if self.kinds.get(l.on) == "shoulder":
                 b = self.f.limbs[self.f.named[l.on]]; under = R[self.f.start[self.f.up[self.f.named[l.on]]]+self.f.grown[self.f.named[l.on]]]; C = W[own+"_collar"] @ W["chest"].T @ under; new[l.on] = under.T @ C; base = C; place = R[self.f.start[self.f.named[l.on]]] @ b.joints[0]+T[self.f.start[self.f.named[l.on]]]; root = place+C @ (j[0]-b.joints[0])
             else: c = self.f.start[self.f.up[i]]+self.f.grown[i]; root = R[c] @ j[0]+T[c]
@@ -218,7 +218,7 @@ class Mover:
             else:
                 pole = (elbow-joint)-to*((elbow-joint) @ to)/max(to @ to, 1e-9); e, c = doing.weight.bent(root, far, size[0], size[1], pole); up, low = (turned(W[own+k] @ hung(b), b, d) for k, b, d in (("_arm", bones[0], e-root), ("_forearm", bones[1], c-e))); rows = [up, low]
                 if n > 2:
-                    palm = self.palms.get(name); hand = W[own+"_hand"] @ (facing(-UP, -s*self.right, bones[2], palm).T if palm is not None else hung(bones[2])); along = low @ bones[1]/size[1]; rows[1] = spin(along*.6*twist(hand @ low.T, along)) @ low; rows += [hand]*(n-2)      # the forearm does most of the rolling
+                    palm = self.palms.get(name); hand = W[own+"_hand"] @ (facing(-UP, -s*self.right, bones[2], palm).T if palm is not None else hung(bones[2])); along = low @ bones[1]/size[1]; rows[1] = spin(along*.6*twist(hand @ low.T, along, s*float(q["twist"][int(own == "right")]))) @ low; rows += [hand]*(n-2)      # the forearm does most of the rolling
             for k, r in enumerate(rows): new[name+(f".{k}" if k else "")] = base.T @ r; base = r
             for k, v in new.items(): old = turn.get(k, I); done[k] = v if w > .9999 else old @ part(old.T @ v, w)
             for f in self.fingers.get(name, ()): much = q["fingers"][int(own == "right")]; much = next((much[m] for m, word in enumerate(FINGERS) if word in f), much[1:].mean()); done.update({k: turn.get(k, I) @ v for k, v in self.curl(f, float(much)-.28).items()})

@@ -94,7 +94,7 @@ def lead(b, M, T, much, q, origin, world, turn, keep, ground=None):
         w = much*(1-keep[hand]); towards(collar, W[side+"_collar"], w); follow(collar)
         limb(arm, fore, hand, (side+"_arm", side+"_forearm"), stood[hand]*(1-w)+(origin+lift+world @ at[side+"_hand"])*w, w)
         G[hand] = was[hand] @ part(was[hand].T @ W[side+"_hand"] @ frame(DOWN, [0, -1, 0]) @ frame(j["middle_01"+k]-j[hand], j["index_01"+k]-j["pinky_01"+k]).T, w)
-        along = P[hand]-P[fore]; along = along/np.linalg.norm(along); G[fore] = spin(along*.6*w*doing.twist(G[hand] @ G[fore].T, along)) @ G[fore]      # the forearm does most of the rolling
+        along = P[hand]-P[fore]; along = along/np.linalg.norm(along); G[fore] = spin(along*.6*w*doing.twist(G[hand] @ G[fore].T, along, w*s*float(q["twist"][int(s < 0)]))) @ G[fore]      # the forearm does most of the rolling
         if w:
             for n, R in close(j, k, s, G[hand], P[hand], np.clip(q["fingers"][int(s < 0)], 0, 1), None, b.pixels*.025, b.thickness[s]).items(): towards(n, G[up[n]] @ R, w)
     for n in names[1:]:
