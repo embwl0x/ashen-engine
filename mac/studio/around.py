@@ -775,10 +775,10 @@ def parted(rgb, d, o, along, size, step=.06):
     if own.sum()*step**2 < 15: return []
     x, y = (np.clip([np.floor(q.min())-1, np.ceil(q.max())+2], 0, n).astype(int) for q, n in zip(at[::-1], d.shape[::-1])); light = map_coordinates(rgb[y[0]:y[1], x[0]:x[1]].sum(2, dtype=float), [at[0]-y[0], at[1]-x[0]], order=1, mode="nearest"); usual_ = max(np.median(light[own]), .06); soft = (.12/step, .05/step); fine = gaussian_filter(np.where(own, light, 0), soft)/np.maximum(gaussian_filter(own*1., soft), 1e-3); n = round(.45/step); side = lambda a, k: np.pad(a, ((0, 0), (max(k, 0), max(-k, 0))))[:, max(-k, 0):][:, :a.shape[1]]
     dark = np.where(side(own, n) & side(own, -n), np.clip(np.minimum(side(fine, n), side(fine, -n))-fine, 0, None)/usual_, 0); plain = np.minimum(dark/.10, 1)      # darker than half a finger away to either side
-    some, k = own.any(1), np.arange(len(c)); first, last = own.argmax(1), len(c)-1-own[:, ::-1].argmax(1); inside = some[:, None] & (k > first[:, None]) & (k < last[:, None]); gain, free, move, far = np.where(own, plain-.4, .6), inside.copy(), np.arange(-1, 2), -1e9; out = []; root = .53*s[np.flatnonzero(some)[-1]]
+    some, k = own.any(1), np.arange(len(c)); first, last = own.argmax(1), len(c)-1-own[:, ::-1].argmax(1); inside = some[:, None] & (k > first[:, None]) & (k < last[:, None]); gain, free, move, far = np.where(own, plain-.4, .6), inside.copy(), np.arange(-1, 2), -1e9; found = []; root = .53*s[np.flatnonzero(some)[-1]]
     out_to = np.where(some.any() & own.any(0), len(s)-1-own[::-1].argmax(0), 0); wide = round(1.3/step)
     for _ in range(9):
-        if len(out) == 3: break
+        if sum(q[2] for q in found) == 3: break
         best = np.where(free[0], gain[0], far); back = np.zeros(gain.shape, int); end = (0., 0, 0)
         for a in range(1, len(s)):
             to = np.stack([np.r_[np.full(max(m, 0), far), best[max(-m, 0):len(c)-max(m, 0)], np.full(max(-m, 0), far)]-.22*abs(m) for m in move]); j = to.argmax(0); v = to.max(0); fresh = (v < 0) & (s[a] < 12.5); back[a] = np.where(fresh, 99, -move[j]); left = np.where(inside[a] | fresh, far, v); m = int(left.argmax())
@@ -790,7 +790,16 @@ def parted(rgb, d, o, along, size, step=.06):
         a, m = np.array(line[::-1]).T; free &= np.abs(k-np.interp(np.arange(len(s)), a, m)[:, None]) >= .75/step; ok = s[a] > root; a, m = a[ok], m[ok]
         if len(a)*step < 2.2: continue
         tip = out_to[max(m[-1]-2, 0):m[-1]+3].min(); beside = min(out_to[max(m[-1]-wide, 0):m[-1]].max(initial=0), out_to[m[-1]+1:m[-1]+wide].max(initial=0))
-        if (beside-tip)*step < NOTCH: continue      # a seam or a fold runs out over one round edge, but between two tips there is a notch
+        found.append((a, m, (beside-tip)*step >= NOTCH))      # a seam or a fold runs out over one round edge, but between two tips there is a notch
+    for _ in range(2):                                                # beside fingers that part there are more of them, even where two tips end alike and leave no notch
+        for i, (a, m, sure) in enumerate(found):
+            if sure or sum(q[2] for q in found) == 3: continue
+            for b, k_, _ in [q for q in found if q[2]]:
+                both, x, y = np.intersect1d(a, b, return_indices=True)
+                if len(both)*step > 2.5 and 1 < np.median(np.abs(m[x]-k_[y]))*step < 2.8 and len(a) > .5*len(b): found[i] = (a, m, True); break
+    out = []
+    for a, m, sure in found:
+        if not sure: continue
         touch, half = own[a, m], slice(len(a)//5, len(a)*3//4)
         if (touch.sum() < 5 or plain[a, m][touch].mean() > .62) and np.median(np.minimum(np.abs(m-first[a]), np.abs(last[a]-m))[half])*step > .6: m = gaussian_filter1d(m.astype(float), .15/step, mode="nearest"); q = S[a, 0], c[0]+m*step; out.append((np.stack((o[0]+size*(q[0]*along[0]-q[1]*along[1]), o[1]+size*(q[0]*along[1]+q[1]*along[0])), 1), smooth(root, root+1.2, q[0]), gaussian_filter1d(np.minimum(dark[a, m.round().astype(int)]/.10, 1)*touch, .3/step, mode="nearest")))
     return out
