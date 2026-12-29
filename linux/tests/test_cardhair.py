@@ -231,6 +231,22 @@ class CardFaces(CardHair):
         self.assertFalse(np.array_equal(changed[0], first[0]))
         self.close(self.rows(usual, self.stage()), changed)
 
+    def test_shapes_that_move_points_in_each_pose_reuse_what_meets_where(self):
+        """A correction of a joint or folds give a part new points at rest in every pose. Its corners stay."""
+        from studio import clay
+        usual, card = self.renderer(False), self.renderer(True)
+        collar = self.made.meshes["collar"]
+        old = collar.positions
+        self.addCleanup(setattr, collar, "positions", old)
+        lib = clay._native()
+        first = self.rows(card, self.stage())
+        with mock.patch.object(lib, "ashen_meet", wraps=lib.ashen_meet) as met, mock.patch.object(clay, "_native", lambda: lib):
+            collar.positions = old*np.float32(1.02)
+            moved = self.rows(card, self.stage())
+        self.assertEqual(met.call_count, 0)
+        self.assertFalse(np.array_equal(moved[0], first[0]))
+        self.close(self.rows(usual, self.stage()), moved)
+
 
 if __name__ == "__main__":
     unittest.main()
