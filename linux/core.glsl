@@ -2202,7 +2202,7 @@ void main() {
 #if ASHEN_LAND
     rock = outcrop(rock,metres,span,vLocal*base,vFinish.z,grainRadius,n.z);
 #else
-    rock = deposits(rock,metres,span,vLocal*base,vFinish.z,grainRadius,mirrorMode>0.0 ? p.z-view.eyeAndPlane.w : 1.0,view.zenithAndTime.w,saturate((.7-vFinish.x)/.34));
+    rock = deposits(rock,metres,span,vLocal*base,vFinish.z,grainRadius,mirrorMode>0.0 ? p.z-view.eyeAndPlane.w : 1.0,view.zenithAndTime.w,saturate((.7-vFinish.x)/.34),vec3(dot(v,px),dot(v,py),abs(dot(n,v))),view.climate.xy);
 #endif
     if (recipe>=32) {
         base = rock.color; aglow += rock.glow;

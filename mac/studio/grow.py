@@ -594,7 +594,10 @@ FARM = dict(made="earth",drinks=.8,fields=69,furrow=.68,relief=.084,
         dict(plant=dict(like="grass",height=1.3,branching=16,litter=0),damp=[.8,1],density=8,patch=2)])
 GROUNDS = {
     "farmland":FARM, "moss":MOSS,
-    "grass":dict(made="grass",relief=.074,pieces=[dict(plant="grass",density=3,size=[.18,.53],patch=1)]),
+    "grass":dict(made="grass",relief=.074,pieces=[
+        dict(plant=dict(like="grass",height=.07,branching=26,spread=.9,leaf_size=.05,color="#7f9440",litter=0,
+            levels=[dict(angle=19,scatter=1.2,organ="ribbon",vary=.6,steps=4,bend=.28)]),density=260,size=[.6,1.3]),
+        dict(plant=dict(like="grass",litter=0),density=3,size=[.18,.53],patch=1)]),
     "earth":dict(made="earth",relief=.083,pieces=[dict(plant=GRAVEL,density=12,patch=1),*FALLEN]),
     "rock":dict(made="rock",relief=.095,pieces=[dict(plant=GRAVEL,density=18,size=[.4,2])]),
     "sand":dict(made="sand",relief=.046,wave=.34,pieces=[dict(plant=GRAVEL,density=5,patch=.4)]),
@@ -777,12 +780,49 @@ def soiled(layer,weather):
     return Surface(layer.get("color","#ffffff"),made=layer.get("made","earth"),top="snow" if weather["snow"] else None)
 
 
+def broader(stand,size,d):
+    """From d metres away: how many times as broad as it grew a blade is drawn, to be about a pixel and a half wide and stand for
+    as many of its kind, and how much of the sward is drawn at all. Where it is a few pixels high the ground shows it."""
+    tall = stand.get("height",3)*np.mean(size)
+    return np.maximum(1,.0014*d/(tall*stand.get("leaf_size",.03))),np.clip(2-.017*d/tall,0,1)
+
+
+def merged(broad,density):
+    """How many tufts one stands for whose blades are so much broader. A few on every square metre stay, or the last ones are bushes."""
+    return np.clip(broad**1.5,1,max(1,density/4))
+
+
+def ranks(plant,opts,d,ids):
+    """Which sward() each tuft is, neighbours not all changing at one distance, and how densely they grew. Nothing for other plants."""
+    if not plant.get("fill"): return None
+    broad = broader(plant,opts.get("size",(.8,1.25)),d)[0]
+    return np.where(broad>1,1+np.log2(broad)+ids*.61803399%1,0).astype(int),opts["density"]
+
+
+def sward(key,k,density):
+    """Low growth for the k-th distance, each twice as far with blades twice as broad, the first two as it grew."""
+    if not k: return key
+    spec,many = json.loads(key),2**(k-1)
+    feet = merged(many,density)
+    levels = [dict(l,steps=1+(k<3),scatter=np.hypot(l.get("scatter",0),(feet**.4-1)*spec.get("spread",.56))) for l in spec["levels"]]
+    return json.dumps(dict(spec,branching=max(2,round(spec.get("branching",17)*feet/many)),leaf_size=spec.get("leaf_size",.03)*many,litter=0,levels=levels))
+
+
+def harvest(layer,plot):
+    """The colour of what grows in a field, by its lot."""
+    crops = np.array([pigment(c) for c in layer.get("crops",FARM["crops"])])
+    if not len(crops): raise ValueError("Give crops at least one hex colour, such as #708038")
+    return crops[(plot*len(crops)).astype(int)]*(.76+.42*plot[:,None])
+
+
 def coverage(piece):
     plant = row(piece.get("plant","grass"),KINDS)
     density = piece.get("density",1)
     r = plant.get("footprint",plant.get("height",3)*plant.get("spread",.56))*np.mean(piece.get("size",[.8,1.25]))
     if density<0: raise ValueError("Use density 0 to leave out a piece, or a positive count per square metre")
-    return plant,density,r,1-np.exp(-np.pi*density*r*r)
+    # Blades leave gaps, so they cover the ground as far as they are broad.
+    broad = plant.get("branching",17)*plant.get("leaf_size",.03)*(plant.get("height",3)*np.mean(piece.get("size",[.8,1.25])))**2 if plant.get("fill") else np.pi*r*r
+    return plant,density,r,1-np.exp(-density*broad)
 
 
 @lasting
@@ -832,12 +872,16 @@ def surface(m,turn,place,layer,eye,detail,weather,water,sun,seed):
     if water is not None: wet = np.maximum(wet,np.clip(1.1-3*(p[:,2]-water_level(water,p)),0,1))
     # Fields are painted by the point. Plants on other ground ask which way each face looks, so by the corner.
     if not farm: p,d,wet = q,d[corner],wet[corner]
-    tint,cover,width,total = np.zeros_like(p),np.zeros(len(p)),0.,0.
+    tint,cover,width,lies,stands = np.zeros_like(p),np.zeros(len(p)),0.,0.,0.
     for j,piece in enumerate([] if farm else layer.get("pieces",[])):
         if "object" in piece: continue
         plant,density,r,share = coverage(piece)
-        width,total = width+share*r,total+share
-        loss = share*np.clip(1-(20/np.maximum(.01,d*np.sqrt(density)))**2,0,1)
+        # What lies there shows piece by piece for longest. What stands is a sward.
+        if not plant.get("fill") and ("body" in plant or plant.get("height",3)<=plant.get("footprint",0)): width,lies = width+share*r,lies+share
+        else: stands += share
+        # Under drawn blades it is dark.
+        deep = broader(plant,piece.get("size",[.8,1.25]),d)[1] if plant.get("fill") else 0
+        loss = share*(1-.4*deep if plant.get("fill") else np.clip(1-(20/np.maximum(.01,d*np.sqrt(density)))**2,0,1))
         if not loss.any(): continue
         loss *= habitat(p,piece.get("patch"),piece.get("seed",seed+j),layer.get("path"),piece.get("path"),
                         piece.get("damp"),wet,piece.get("shade"),1-np.clip(normal@sun,0,1),pitch=d*.074)
@@ -846,15 +890,13 @@ def surface(m,turn,place,layer,eye,detail,weather,water,sun,seed):
         if water is not None: lo = np.maximum(lo,water_level(water,p))
         loss *= (p[:,2]>=lo)&(p[:,2]<=hi)&(normal[:,2]>=high-1e-7)&(normal[:,2]<=low+1e-7)
         dye = pigment(plant.get("color",plant.get("bark","#617636"))) if "body" in plant else foliage(plant,weather)
-        tint += loss[:,None]*dye
+        tint += (loss*(1-.6*deep**3))[:,None]*dye
         cover += loss
     weight = np.maximum(.00001,cover)
-    pitch = max(.002,width/max(total,.00001))
+    pitch = np.clip(width/max(lies,.00001),.002,.99)+np.round(8*stands/max(stands+lies,.00001))
     paint = np.column_stack((tint/weight[:,None],wet,np.minimum(.91,cover)*(1-weather["snow"]),np.full(len(p),-32-pitch))).astype("f4")
     if farm:
-        crops = np.array([pigment(c) for c in layer.get("crops",FARM["crops"])])
-        if not len(crops): raise ValueError("Give crops at least one hex colour, such as #708038")
-        crop = crops[(plot*len(crops)).astype(int)]*(.76+.42*plot[:,None])
+        crop,crops = harvest(layer,plot),np.array([pigment(c) for c in layer.get("crops",FARM["crops"])])
         crop += (crops.mean(0)-crop)*(.64*np.clip(d[:,None]/1300,0,1))
         crop += (pigment("#81502a")-crop)*(.64*weather["turn"]+.27*(1-weather["bud"]))
         heath = pigment("#445529")+(pigment("#675e4b")-pigment("#445529"))*np.clip((.92-n[:,2:])*4,0,1)
@@ -908,16 +950,22 @@ def sown(m, transform, position, barriers, radius, soil, *, count=500, slope=(0,
         area[np.rint(m.surface[m.corners[::3],5]*128).astype(int)%16==0] = 0
     area[(over<height[0])|(under>height[1])] = 0
     if count>SITES: raise ValueError(f"Try count={SITES} or fewer sites for this machine")
+    shown = crop = None
     if density is not None:
         if density<0: raise ValueError("Use a positive density or zero to leave the piece out")
         # Density is per square metre. Thin the field once several pieces share a footprint.
         reach = detail*(max(1,stand.get("height",1)*.71) if hasattr(m,"parcels") and stand else 1)
         # What can grow on a face is settled by where it is. The lens only says how much of it to draw.
-        live = np.flatnonzero((area>0)&(d*np.sqrt(density)<106*reach))
-        near = d[live]
-        rate = np.minimum(density,(20*reach/np.maximum(.05,near))**2)
+        if stand and stand.get("fill"):
+            broad,shown = broader(stand,size,d/detail)
+            live = np.flatnonzero((area>0)&(shown>0))
+            rate = density*np.sqrt(shown[live])/merged(broad[live],density)
+        else:
+            live = np.flatnonzero((area>0)&(d*np.sqrt(density)<106*reach))
+            near = d[live]
+            rate = np.minimum(density,(20*reach/np.maximum(.05,near))**2)*np.clip(2-near*np.sqrt(density)/(53*reach),0,1)
         # Keep the lottery local to the face. Editing a distant patch cannot move a nearby foot.
-        copies = np.floor(area[live]*.5*rate*np.clip(2-near*np.sqrt(density)/(53*reach),0,1)+np.sin(face[live]+seed)*43957%1).astype(int)
+        copies = np.floor(area[live]*.5*rate+np.sin(face[live]+seed)*43957%1).astype(int)
         count = copies.sum()
         if count>SITES: raise ValueError(f"Keep visible sites within {SITES} for this machine. Lower detail or density")
         i = np.repeat(live,copies)
@@ -948,6 +996,7 @@ def sown(m, transform, position, barriers, radius, soil, *, count=500, slope=(0,
             if limits: keep &= (value>=limits[0])&(value<=limits[1])
         if not edge: keep &= margin>1.4
         if rows: keep &= abs((across/rows+.5)%1-.5)<.17
+        if rows and stand.get("fill"): crop = harvest(m.parcels[0],field[keep])/pigment(stand["color"])
         i,p,dice,scale,around = i[keep],p[keep],dice[keep],scale[keep],around[:,keep]
         rough,moisture,gap = wilds(p,n[i],around,*m.parcels)
         keep = gap>max(2.4,stand.get("height",1)*.31)
@@ -1004,14 +1053,17 @@ def sown(m, transform, position, barriers, radius, soil, *, count=500, slope=(0,
         trampled = np.clip(1.34-distance_to(trail,p[j]),0,1)
         turn[:,2,2] -= .89*trampled
         turn[:,1,2] += trampled*.86
+    # Where the ground begins to show it, the sward sinks in as much as it thins.
+    if shown is not None: turn[:,:,2] *= np.sqrt(shown[i[j],None])
     if stand.get("body",{}).get("fractures"): p[j,2] -= .15*stand.get("height",3)*scale[j]
     if lean:
         axis = n[i[j]]
         turn = turns(np.cross([0,0,1],axis),lean*np.arccos(np.clip(axis[:,2],-1,1))) @ turn
     tint = rng.uniform(.68,1.14,(len(j),1)) if density is None else .68+.46*dice[j,6:7]
+    if crop is not None: tint = tint*crop[j]
     roots = p[j]
     # Draw the same lottery on the original faces, then sink each root into the new bed.
-    if soil is not None: roots[:,2] += soil.get("relief",0)*bed(roots,soil,None,1)*.92
+    if soil is not None: roots[:,2] += soil.get("relief",0)*bed(roots,soil,eye,detail)*.92
     return roots,turn*scale[j,None,None],tint,j if density is None else (dice[j,0]*2**34).astype(np.int64)
 
 
@@ -1434,6 +1486,7 @@ def cover(scene, names, requests, cache, eye=None, fov=45, pixels=None, shot=Non
                 if stations in cache and hasattr(o.mesh,"rule"):
                     h = o.mesh.rule[2].get("height",3)
                     many.nearest = distance(many.records[:,3:12:4]+many.records[:,2:12:4]*h*.5,cache[stations])
+                    if "density" in opts: many.broad = ranks(o.mesh.rule[2],opts,many.nearest/opts["detail"],j)
                 saved[i] = state,many
             if hasattr(o,"studio_primitive"): many.studio_primitive = o.studio_primitive
             many.owner,many.covered = labeled[i],True
@@ -1635,17 +1688,19 @@ def seen(scene, camera, aspect, height):
             if copies and len(spec.order)==o.count: ids = np.asarray(spec.order)
             if weather: key_ = json.dumps(dict(spec,weather=weather))
             many = o.count>1 or copies
-            variants = 8 if (many or o.ids is not None) and not spec.get("fill") else 1
+            broad,close = getattr(o,"broad",None) or (None,0)
+            variants = 1+broad.max() if broad is not None else 8 if (many or o.ids is not None) and not spec.get("fill") else 1
             crowd = getattr(o,"stand",0)
             # Prepare only occupied forms, but keep empty batches in their original draw slots.
             if variants == 1:
                 picks = [np.flatnonzero(keep)]
             else:
-                form = ids%variants
+                form = ids%variants if broad is None else broad
                 picks = [np.flatnonzero(keep & (form==j)) for j in range(variants)]
                 del form
             visible = [j for j,pick in enumerate(picks) if len(pick)]
-            every(grown,[(key_,seed+j) for j in visible if j or weather])
+            each = [(key_,seed+j) if broad is None else (sward(key_,j,close),seed) for j in range(variants)]
+            every(grown,[each[j] for j in visible if j or weather])
             if crowd: every(stand,[(key_,seed+j,crowd,o.pitch) for j in visible])
         else:
             trim = 384<triangle_count(mesh)<=50000 and not any(hasattr(mesh,k) for k in ("seen","skin","bones","smoke","alive"))
@@ -1673,7 +1728,7 @@ def seen(scene, camera, aspect, height):
                 continue
             if not part.count: continue
             if crowd: part.mesh = once(stand,(key_,seed+j,crowd,o.pitch))
-            elif j or weather: part.mesh = growing(once(grown,(key_,seed+j)),getattr(o.mesh,"age",1))
+            elif j or weather: part.mesh = growing(once(grown,each[j]),getattr(o.mesh,"age",1))
             mesh,r,h = part.mesh,part.records,spec.get("height",3)
             d = o.nearest[pick] if hasattr(o,"nearest") else np.linalg.norm(r[:,3:12:4]+r[:,2:12:4]*h*.5-camera.eye,axis=1)
             dots = lens*(h*np.linalg.norm(r[:,2:12:4],axis=1))/np.maximum(.001,d)
@@ -1696,7 +1751,8 @@ def seen(scene, camera, aspect, height):
             age = max(.0001,getattr(mesh,"age",1))
             r[:,34:36] = h*age**.75,far+wood+fine
             # A whole shoot changes hands together. Neighbours sharing the same cut draw in one batch.
-            if spec.get("fill"):
+            if broad is not None: pass
+            elif spec.get("fill"):
                 fraction = np.exp2(np.minimum(0,np.ceil(np.log2(np.maximum(.09,dots/97)))))
                 r[:,35] = 2*np.ceil(wood*.5*fraction)
                 r[:,:12].reshape(-1,3,4)[:,:,:2] /= np.sqrt(fraction)[:,None,None]
