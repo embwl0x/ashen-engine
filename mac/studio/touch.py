@@ -140,7 +140,7 @@ def raised(name, figure, here, names, tell=lambda *a: None):
 def keep(here, more, code):
     """Beside the figure, only for the points that wear them."""
     from .shared import whole
-    for old in here.glob("raised-*.png"): old.unlink()
+    for old in here.glob("raised-[0-9][0-9].png"): old.unlink()
     on = np.flatnonzero(more.seen["face"].any(1))
     for j, a in enumerate(more.pictures): put(here/f"raised-{j:02d}.png", Image.fromarray(a), compress_level=1)
     with whole(here/"raised.npz") as new: np.savez(new, key=code, on=on, seen=more.seen[on], start=more.start)
@@ -170,7 +170,7 @@ def kept(here, many, code):
     from types import SimpleNamespace
     if (z := record(here, code)) is None: return None
     rows = z["seen"]; seen = np.zeros((many, rows.shape[1]), rows.dtype); seen[z["on"]] = rows; start = z["start"]
-    return SimpleNamespace(pictures=[np.asarray(Image.open(p)) for p in sorted(here.glob("raised-*.png"))], start=start, seen=seen)
+    return SimpleNamespace(pictures=[np.asarray(Image.open(p)) for p in sorted(here.glob("raised-[0-9][0-9].png"))], start=start, seen=seen)
 
 
 def told(here, code, names):

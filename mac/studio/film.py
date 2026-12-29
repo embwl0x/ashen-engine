@@ -246,7 +246,7 @@ class Film:
     """film.json, checked and laid out in frames."""
 
     def __init__(self, folder, final=False, local=True, doc=None):
-        self.folder, self.final, self.local = Path(folder), final, local
+        self.folder, self.final, self.local = unlinked(Path(folder)), final, local
         self.sources = Sources(self.folder)
         doc = self.doc = said(self.folder/"film.json") if doc is None else doc
         validate(doc, FILM, "film")
@@ -555,7 +555,7 @@ class Piece:
         return True
 
 
-def matching(file, saved, content):
+def matching(file, saved, content=None):
     """The stamp of this piece or movie. A copy has another inode but the same bytes."""
     if not isinstance(saved, list) or len(saved) != 4: return
     look = stamp(file)
@@ -793,10 +793,16 @@ def publish(film, files):
         return published
 
 
+def unlinked(folder):
+    if (folder/"pieces").is_symlink():
+        raise Problem("film", f"{folder}/pieces is a link. Put a real folder in its place")
+    return folder
+
+
 def lead(folder, final, local, run):
     """Draw, join and watch one film, as it is told on stdin. Runs on by itself, so nobody has to wait for it. It was
     started with lead.lock open, which says that it runs for as long as it does."""
-    folder, final = Path(folder), final == "final"
+    folder, final = unlinked(Path(folder)), final == "final"
     work = folder/"pieces"
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(Stopped()))
     state = dict(run=run, pid=os.getpid(), final=final, began=time.time())
@@ -806,7 +812,6 @@ def lead(folder, final, local, run):
         shutil.rmtree(work/WORK, ignore_errors=True)              # from a film that was stopped
         (work/WORK).mkdir()
         doc, late = json.load(sys.stdin), []
-        previous = read(note)
 
         def waits(seconds):
             """Other films are being drawn, and there is no room for this one beside them."""
@@ -832,7 +837,7 @@ def lead(folder, final, local, run):
             fresh()
             film = Film(folder, final, local, doc)
             state["film"] = plan_key(film)
-            if final and previous.get("missing") and (done := current(film)):
+            if final and read(note).get("missing") and (done := current(film)):
                 state.update(doing="making copies", new=0, drawn=0)
                 write(work/"now.json", state)
                 if not retry_copies(film, done): continue
@@ -869,7 +874,7 @@ def lead(folder, final, local, run):
         traceback.print_exc()
         write(attempt(work, final), dict(run=run, film=state.get("film"), failed=failure(exc)))
     else:
-        retire(film, previous)
+        retire(film)
     finally:
         live.sweep()
         if not any((work/WORK).glob(".media-*")): shutil.rmtree(work/WORK, ignore_errors=True)
@@ -877,13 +882,11 @@ def lead(folder, final, local, run):
             (work/"now.json").unlink(missing_ok=True)
 
 
-def retire(film, previous):
-    """Only after success. An older ProRes piece has no stamp, so also check the last list and the movie itself."""
-    import media
+def retire(film):
+    """After success, remove only the original pieces. Identical copies are not ours."""
     work = film.folder/"pieces"
     keep = set(film.unique) | set(read(work/("draft.json" if film.final else "final.json")).get("made", []))
     keep.update(path.stem for _, _, path in glimpses(film))
-    older = set(previous.get("made", []))
     for old in work.glob("*.json"):
         if old.stem in keep or old.is_symlink() or not re.fullmatch(r"(seen-)?[0-9a-f]{20}", old.stem): continue
         piece = read(old)
@@ -894,18 +897,10 @@ def retire(film, previous):
                 continue
             if piece.get("final") is film.final and piece.get("size") == film.piece_size:
                 for file in (old.with_suffix(".mov"), old.with_suffix(".mp4")):
-                    if matching(file, piece.get("stamp"), piece.get("digest")):
+                    if matching(file, piece.get("stamp")):
                         file.unlink()
                         old.unlink()
                         break
-            elif film.final and old.stem in older and set(piece) == {"frames", "seconds", "from"} and piece["from"]:
-                file = old.with_suffix(".mov")
-                look = stamp(file)
-                if not look or file.is_symlink() or not file.is_file() or look[1] > old.stat().st_mtime_ns: continue
-                info = media.info(file)
-                if info["codec"] == "prores" and not info["sound"] and info["frames"] == piece["frames"] and stamp(file) == look:
-                    file.unlink()
-                    old.unlink()
 
 
 def plan_key(film):
@@ -951,7 +946,7 @@ def facts(film, cues):
 
 
 def retry_copies(film, done):
-    """Only the copies that timed out. Nothing reads or writes a piece of the master."""
+    """Only the missing copies. Nothing reads or writes a piece of the master."""
     import media
     files = {}
     film.sources.files[film.movie] = tuple(done["published"][film.movie.name][1:5])
@@ -984,9 +979,12 @@ def copies(movie, film, media, files, only=None):
             except Problem as exc:
                 if exc.path != "megabytes":
                     raise
+                why = str(exc)
                 continue
             files[to], made[word] = fresh, str(to)
             break
+        else:
+            made.setdefault("missing", {})[word] = why
     return made
 
 
@@ -1094,19 +1092,19 @@ def _shows(film, pictures):
 def place(name, local=True, listing=False):
     """The folder of a film, from its name, its folder or its film.json."""
     path = Path(name).expanduser()
-    if not local:
-        pass
-    elif path.name == "film.json":
-        return path.resolve().parent
-    elif given := gallery(name, listing):
-        return _shown_as(given)
-    elif path.is_dir() and ("/" in name or (path/"film.json").is_file()):
-        return path.resolve()
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,47}", name):
-        raise Problem("film", "Name the film with letters, digits, - and _, or pass its folder")
-    if any(p.is_symlink() for p in (FILMS.parent, FILMS, FILMS/name, FILMS/name/"film.json", FILMS/name/"pieces")):
-        raise Problem("film", "A link stands where the film should be. Pass its real folder on the command line")
-    return FILMS/name
+    if local and path.name == "film.json":
+        folder = path.resolve().parent
+    elif local and (given := gallery(name, listing)):
+        folder = _shown_as(given)
+    elif local and path.is_dir() and ("/" in name or (path/"film.json").is_file()):
+        folder = path.resolve()
+    else:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,47}", name):
+            raise Problem("film", "Name the film with letters, digits, - and _, or pass its folder")
+        folder = FILMS/name
+        if any(p.is_symlink() for p in (FILMS.parent, FILMS, folder, folder/"film.json")):
+            raise Problem("film", "A link stands where the film should be. Pass its real folder on the command line")
+    return unlinked(folder)
 
 
 def advance(name, change=None, final=False, near=None, wait=None, stop=False, way="cli", begins=True):

@@ -96,8 +96,12 @@ def opened(data, path, light=WATT):
             except (OSError, ValueError, Image.DecompressionBombError): notes.append(f"The picture {row.get('name') or k} cannot be opened"); seen[k] = None
         s = one("samplers", tex["sampler"]) if "sampler" in tex else {}; lies = info.get("extensions", {}).get("KHR_texture_transform")
         return seen[k], (s.get("wrapS", 10497), s.get("wrapT", 10497), s.get("minFilter", 0), s.get("magFilter", 0)), (str(lies.get("texCoord", info.get("texCoord", 0))) if lies else str(info.get("texCoord", 0)), *((tuple(lies.get("offset", (0, 0))), tuple(lies.get("scale", (1, 1))), float(lies.get("rotation", 0))) if lies else ((0, 0), (1, 1), 0.)))
-    seen, lie = {}, {}; plain = None
-    for j, m in enumerate(all_("materials")):
+    seen, lie, looks = {}, {}, {}; plain = None
+
+    def material(j):
+        """Only open pictures of materials used by visible meshes."""
+        if j in looks: return looks[j]
+        m = one("materials", j)
         more, pbr = m.get("extensions", {}), m.get("pbrMetallicRoughness", {}); f = lambda v, d=1.: float(numbers(v, d, 0)); places = {}; ways = [(10497, 10497, 0, 0)]*4; q = {}
         for word, slot, info in (("base", 0, pbr.get("baseColorTexture")), ("finish", 1, pbr.get("metallicRoughnessTexture")), ("normal", 2, m.get("normalTexture")), ("shade", 1, m.get("occlusionTexture")), ("shine", 3, m.get("emissiveTexture"))):
             a, way, at = picture(info)
@@ -109,16 +113,18 @@ def opened(data, path, light=WATT):
         color = tuple(numbers(pbr.get("baseColorFactor"), (1, 1, 1, 1), 4)); glow = numbers(m.get("emissiveFactor"), (0, 0, 0), 3); glow = (linear(linear(glow)) if "Godot" in str(file.root.get("asset", {}).get("generator")) else glow)*f(more.get("KHR_materials_emissive_strength", {}).get("emissiveStrength")); body = more.get("KHR_materials_volume", {})
         known = {"KHR_materials_unlit", "KHR_materials_emissive_strength", "KHR_materials_transmission", "KHR_materials_volume", "KHR_materials_specular", "KHR_materials_ior"}
         if extra := sorted(set(more)-known): notes.append(f"{m.get('name') or j}: left out {', '.join(e.rsplit('_', 1)[-1] for e in extra)}")
-        lie[j] = places.get("lies"); far = f(body.get("attenuationDistance"), np.inf) if "attenuationDistance" in body else np.inf; tint = numbers(body.get("attenuationColor"), (1, 1, 1), 3)
-        stage.look(str(m.get("name") or f"material {j+1}"), color, f(pbr.get("roughnessFactor")), f(pbr.get("metallicFactor")), tuple(glow), unlit="KHR_materials_unlit" in more, veil={"MASK": 1, "BLEND": 2}.get(m.get("alphaMode"), 0), cutoff=f(m.get("alphaCutoff"), .5),
+        far = f(body.get("attenuationDistance"), np.inf) if "attenuationDistance" in body else np.inf; tint = numbers(body.get("attenuationColor"), (1, 1, 1), 3)
+        looks[j] = stage.look(str(m.get("name") or f"material {j+1}"), color, f(pbr.get("roughnessFactor")), f(pbr.get("metallicFactor")), tuple(glow), unlit="KHR_materials_unlit" in more, veil={"MASK": 1, "BLEND": 2}.get(m.get("alphaMode"), 0), cutoff=f(m.get("alphaCutoff"), .5),
                    clear=f(more.get("KHR_materials_transmission", {}).get("transmissionFactor"), 0.), thick=f(body.get("thicknessFactor"), 0.), tint=tuple(np.maximum(tint, 1e-4)**(.1/far)) if np.isfinite(far) and far > 0 else (1., 1., 1.), mirror=f(more.get("KHR_materials_specular", {}).get("specularFactor")), ways=tuple(ways), **q)
+        lie[looks[j]] = places.get("lies")
+        return looks[j]
 
     def piece(part, given):
         nonlocal plain
         has = part["attributes"]; p = np.array(file.rows(has["POSITION"], 3)); count = len(p); f = gltf.corners(file, part, count).astype("u4"); look = part.get("material")
         if not np.isfinite(p).all(): raise Broken("The file is damaged: a point is nowhere")
         if look is None: plain = stage.look("plain", (.5, .5, .5, 1.), .65, 0.) if plain is None else plain; look = plain
-        else: one("materials", look)
+        else: look = material(gltf.whole(look))
         way = lie.get(look) or ("0", (0, 0), (1, 1), 0.); uv = np.array(file.rows(has["TEXCOORD_"+way[0]], 2, count)) if "TEXCOORD_"+way[0] in has else None
         if uv is not None and way[1:] != ((0, 0), (1, 1), 0.): c, s = np.cos(way[3]), np.sin(way[3]); uv = uv*np.float32(way[2]); uv = (uv @ np.array([[c, -s], [s, c]])+way[1]).astype("f4")
         ink = None
@@ -163,11 +169,12 @@ def opened(data, path, light=WATT):
         if "matrix" in q: t, r, s, lean = gltf.apart(numbers(q["matrix"], 0, 16).reshape(4, 4).T); lean and notes.append("A node leans to one side, which is left out")
         else: t, r, s = numbers(q.get("translation"), (0, 0, 0), 3), numbers(q.get("rotation"), (0, 0, 0, 1), 4), numbers(q.get("scale"), (1, 1, 1), 3)
         r = r/np.linalg.norm(r) if np.linalg.norm(r) > 1e-9 else np.array([0, 0, 0, 1.])
-        spot[i] = k = stage.add(q.get("name") or f"node {i+1}", spot.get(above[i], -1), move=tuple(t), turn=tuple(r), size=tuple(s)); node = stage.nodes[k]; node.more = q["extras"] if isinstance(q.get("extras"), dict) else None
+        spot[i] = k = stage.add(q.get("name") or f"node {i+1}", spot.get(above[i], -1), move=tuple(t), turn=tuple(r), size=tuple(s)); node = stage.nodes[k]
         node.hides = more.get("KHR_node_visibility", {}).get("visible", True) is False or node.up >= 0 and stage.nodes[node.up].hides
         if node.hides:                                    # a visible skin may still need this transform
             notes.append("Things hidden in the file stay out.")
             continue
+        node.more = q["extras"] if isinstance(q.get("extras"), dict) else None
         if "mesh" in q: node.mesh = mesh(q["mesh"]); w = q.get("weights") or one("meshes", q["mesh"]).get("weights"); node.shapes = tuple(numbers(w, None, len(w))) if w and any(w) else ()
         if "camera" in q:
             c = one("cameras", q["camera"]); see = c.get("perspective")
@@ -189,7 +196,7 @@ def opened(data, path, light=WATT):
             stage.nodes[spot[i]].skin = len(stage.skins); stage.skins.append(([spot[j] for j in joints], binds))
     for q in (scenes[gltf.whole(file.root.get("scene"), 0)].get("extensions", {}).get("KHR_audio_emitter", {}).get("emitters", ()) if scenes else ()): sound(q)
 
-    def bright(k): return float(all_("materials")[k].get("extensions", {}).get("KHR_materials_emissive_strength", {}).get("emissiveStrength", 1)) if k < len(all_("materials")) else 1.
+    def bright(k): return float(one("materials", k).get("extensions", {}).get("KHR_materials_emissive_strength", {}).get("emissiveStrength", 1))
     names = [str(a.get("name") or f"clip {k+1}") for k, a in enumerate(all_("animations"))]
     for a, name in zip(all_("animations"), names):
         clip = Clip(name, 0., loop=bool((a.get("extras") or {}).get("loop", False))); stage.clips.append(clip)
@@ -201,8 +208,12 @@ def opened(data, path, light=WATT):
                 if not wide: continue
             elif len(way) > 3 and way[1] == "cameras" and way[-1] == "yfov" and int(way[2]) in eyes: node, what, wide = eyes[int(way[2])], "fov", 1
             elif len(way) == 6 and way[2] == "KHR_lights_punctual" and way[5] in ("intensity", "color") and int(way[4]) in shines: node, what, wide, scale = shines[int(way[4])], *(("power", 1, 1/light) if way[5] == "intensity" else ("hue", 3, 1.))
-            elif len(way) > 3 and way[1] == "materials" and "/".join(way[3:]) in OF_LOOKS.values() and int(way[2]) < len(stage.looks): node = int(way[2]); what = {v: k for k, v in OF_LOOKS.items()}["/".join(way[3:])]; wide = {"color": 4, "glow": 3}.get(what, 1); scale = bright(node) if what == "glow" else 1.
-            elif len(way) > 3 and way[1] == "materials" and way[-1] == "emissiveStrength" and int(way[2]) < len(stage.looks): node = int(way[2]); what, wide, scale = "glow", 1, np.array(stage.looks[node].glow)/max(bright(node), 1e-9)
+            elif len(way) > 3 and way[1] == "materials" and ("/".join(way[3:]) in OF_LOOKS.values() or way[-1] == "emissiveStrength"):
+                j = int(way[2])
+                if j not in looks: continue
+                node = looks[j]
+                if way[-1] == "emissiveStrength": what, wide, scale = "glow", 1, np.array(stage.looks[node].glow)/max(bright(j), 1e-9)
+                else: what = {v: k for k, v in OF_LOOKS.items()}["/".join(way[3:])]; wide = {"color": 4, "glow": 3}.get(what, 1); scale = bright(j) if what == "glow" else 1.
             else: notes.append("A clip changes something Ashen has no place for, which keeps still"); continue
             t, v = steady(*gltf.curves(file, s, wide)[:4]); v = v*scale
             if what == "power" and "Blender" in str(file.root.get("asset", {}).get("generator")) and stage.nodes[node].lamp["kind"] != "sun":      # Blender writes the strength of a lamp that changes 4 pi times too high

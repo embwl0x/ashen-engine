@@ -1251,17 +1251,19 @@ def tyre_tracks(car,now,cache,shot,sample,out):
 def traces(scene,names,objects,cache,shot,sample):
     """The route up to this shutter. A footprint stays where the foot landed."""
     from .feet import steps
+    from .ways import PLACED
     marks,finished,tracks = [],[],[]
     now,seen = scene.surface_time,set()
     for name,o in zip(names,objects):
         if name in seen: continue
         if name: seen.add(name)
         rows = None
+        tracked = shot and any(f"objects.{name}.{k}" in shot.data.get("tracks",{}) for k in PLACED)
         if "steps" in vars(o): rows = o.steps(seconds=now)
-        elif shot and name in shot.data["objects"] and name not in shot.deeds: rows = steps(shot,name,now)
+        elif shot and name in shot.data["objects"] and (name not in shot.deeds or tracked): rows = steps(shot,name,now)
         prints = list(zip(getattr(o.mesh,"print_times",()),getattr(o.mesh,"prints",()))) if rows is None else [(t,p) for t,_,_,p in rows]
         if not prints: continue
-        if sample and (name in getattr(scene,"riding",()) or rows and shot and any(k.startswith(f"objects.{name}.") for k in shot.data.get("tracks",{}))):
+        if sample and (name in getattr(scene,"riding",()) or rows and tracked):
             history = cache.setdefault(("foot",name),{})
             for t,p in prints:
                 if t not in history: history[t] = sample(t).parent(name) if rows is None else sample(t).origin(name)

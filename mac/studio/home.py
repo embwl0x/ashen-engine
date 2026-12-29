@@ -62,8 +62,8 @@ def tilted(back, right):
 
 def parent(shot, rows, times, on):
     R, T = np.empty((len(times), 3, 3)), np.empty((len(times), 3))
-    for j, (p, t) in enumerate(zip(rows, times)):
-        frame = shot.frames(p, t).find(on)
+    for j, t in enumerate(times):
+        frame = (shot.sample(t) if rows is None else shot.frames(rows[j], t)).find(on)
         R[j], T[j] = frame.R[0], frame.T[0]
     return R, T
 
@@ -335,23 +335,24 @@ class Back:
         from .dynamics import apply_drops
         from .scene import Shot, pose
         stage = self.stage; found = {}; self.originals = {v["node"]: k for k, v in self.said["sent"].items()}
-        for i, n in enumerate(stage.nodes):
+        visible = {i: n for i, n in enumerate(stage.nodes) if not getattr(n, "hides", False)}
+        for i, n in visible.items():
             path = (n.more or {}).get(WORD)
             if path in self.said["sent"] and i != self.top: found.setdefault(path, []).append(i)
         marked = set(found)
-        for i, n in enumerate(stage.nodes):                    # a program that drops our mark mostly keeps the name
+        for i, n in visible.items():                           # a program that drops our mark mostly keeps the name
             path = self.originals.get(n.name)
             if path and path not in marked and i != self.top: found.setdefault(path, []).append(i)
         own = {i: path for path, nodes in found.items() for i in nodes}; inner = set(self.said["inner"])
         from .usd import plain
-        names = {n.name for n in stage.nodes}
+        names = {n.name for n in visible.values()}
         missing = inner - names
         self.missing = any(plain(name) not in names for name in missing)
         inner.update(map(plain, missing))
-        self.generated = {i for i, n in enumerate(stage.nodes) if i not in own and
+        self.generated = {i for i, n in visible.items() if i not in own and
                           (n.name in inner or (n.more or {}).keys() & {"ashen_part", "ashen_border"})}
         borders = set(self.said.get("borders", ()))
-        self.borders = {i for i, n in enumerate(stage.nodes) if n.name in borders or (n.more or {}).get("ashen_border") in borders}
+        self.borders = {i for i, n in visible.items() if n.name in borders or (n.more or {}).get("ashen_border") in borders}
         if "borders" not in self.said:
             self.borders = self.generated & {stage.nodes[i].up for i in own}
         whose, twins, taken = {}, [], set()
@@ -376,7 +377,8 @@ class Back:
                 if shot.drops: apply_drops(shot.drops, p, float(t))
                 return p
             now = [at(t) for t in times]
-            for path, i in whose.items():
+            # Cameras leave in world space. Apply their mounts' edits first.
+            for path, i in sorted(whose.items(), key=lambda q: q[0] == "camera" or q[0].startswith("views.")):
                 kind, _, key = path.partition("."); when, rows = times, now
                 if i in self.added:
                     when = np.union1d(times, np.concatenate(list(self.added[i].values())))
@@ -396,7 +398,7 @@ class Back:
         for i, parts in twins: self.twin(i, times, own, parts)
         above, k = set(), self.top                             # what a program hangs a whole scene under is not a part of it
         while k >= 0: above.add(k); k = stage.nodes[k].up
-        new = [i for i in range(len(stage.nodes)) if i not in above and i not in own and self.is_new(i, own, inner)]
+        new = [i for i in visible if i not in above and i not in own and self.is_new(i, own, inner)]
         self.bring([i for i in new if not self.inside(i, new)], times, own); self.hear()
         self.cut(whose)
         if not self.data["objects"]: raise Problem("file", "There is nothing to see in this file: it has no surfaces")
@@ -482,6 +484,7 @@ class Back:
         if old[0] <= 0: return
         legacy = len(old) == 5                              # earlier files kept only the sum over all axes
         shape, looks = measure(self.stage, i, own, self.clips, legacy=legacy)
+        if not looks: return                              # a visible parent can have only hidden surfaces
         def fits(shape):
             size = max(old[0], 1e-12); wide = np.sqrt(size)
             scale = [size, *[size*wide]*3, size**2] if legacy else [size, *[size*wide]*3, *[size**2]*6, *[wide]*(2*len(DIRECTIONS))]
@@ -553,6 +556,9 @@ class Back:
         if off > 2e-3*max(1., np.abs(eye).max()) or bent > .1:
             own.pop("fly", None)
             if "on" in own:
+                if self.changed:
+                    from .scene import Shot
+                    shot, rows = Shot(self.data), None
                 R, offset = parent(shot, rows, times, own["on"])
                 local = np.linalg.solve(R, np.stack((T-offset, to-offset), 2))
                 T, to = local[:, :, 0], local[:, :, 1]
