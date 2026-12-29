@@ -19,7 +19,7 @@ from ashen_core import Renderer, save_png
 from encode import stream
 from .audio import soundtrack
 from .crew import flow
-from .once import went
+from .once import film as sharing, went
 from . import lean, sound
 from .direct import Script
 from .flatten import material_row
@@ -790,8 +790,14 @@ def glimpse(shot, **args):
     return picture
 
 
-def render(shot, action, args, revision, *, renderer_type=Renderer, writer=stream, resolve_settings=resolve, aside=None):
+def render(shot, action, args, revision, **options):
     """Draw a take. Whoever has more to do before it may be seen gives a folder `aside` for it, and moves it when it is done."""
+    # Finding cuts and listening for impacts can already ask for a whole motion.
+    with sharing() if action=="render" else nullcontext():
+        return take(shot, action, args, revision, **options)
+
+
+def take(shot, action, args, revision, *, renderer_type=Renderer, writer=stream, resolve_settings=resolve, aside=None):
     start = perf_counter()
     size = args.get("size", {"render":"full", "preview":"hd", "board":"draft"}[action])
     w, h = dimensions(shot.data, size)

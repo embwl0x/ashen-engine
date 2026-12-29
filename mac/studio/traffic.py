@@ -2,11 +2,14 @@
 from collections import OrderedDict
 from copy import copy
 from functools import lru_cache, partial
+from types import SimpleNamespace
 import numpy as np
 from scipy.interpolate import PchipInterpolator
 from scipy.spatial import cKDTree
 from ashen_core import Mesh
 from .sculpt import norm, pigment
+from .crew import each
+from .once import whole
 from .motor import motor, row
 from .swarm import Swarm, turns
 from .world import settle
@@ -434,6 +437,17 @@ def busiest(b):
 def walkers(mesh,density,seed,cold,wind):
     """Everybody of the busiest hour, crowd by crowd, with the pavement each walks on and the number each has there. Those
     of a grid who are only on their way have none."""
+    made = whole(walking,mesh,density,seed,cold,wind)
+    if not made: return ()
+    crowds,rows,posts = made
+    law,first = lru_cache(maxsize=4)(passing(np.concatenate([c.speed for c,*_ in crowds]),rows,posts)),0
+    for people,*_ in crowds:
+        people.aside = lambda t,mine=slice(first,first+people.count): law(t)[mine]
+        first += people.count
+    return crowds
+
+
+def walking(mesh,density,seed,cold,wind):
     from .crowd import BROAD,Crowd,road,streets,strolling
     rng = np.random.default_rng(seed)
     counts,room = np.ceil(busiest(mesh)*density),frontage(mesh)[1]/1.35       # no more than have room to walk
@@ -493,11 +507,7 @@ def walkers(mesh,density,seed,cold,wind):
             for spot,k in zip(waiting[0].base[far<3,:2],k[far<3]):
                 beside = (spot-[np.interp(u[k],d,v) for v in q[:,:2].T])@[np.interp(u[k],d,v) for v in across.T]
                 posts.append((i,u[k]/d[-1],shift+beside))
-    law,first = lru_cache(maxsize=4)(passing(np.concatenate([c.speed for c,*_ in crowds]),rows,np.reshape(posts,(-1,3)))),0
-    for people,*_ in crowds:
-        people.aside = lambda t,mine=slice(first,first+people.count): law(t)[mine]
-        first += people.count
-    return crowds
+    return crowds,rows,np.reshape(posts,(-1,3))
 
 
 def passing(speed,rows,posts):
@@ -534,6 +544,10 @@ def passing(speed,rows,posts):
 @lru_cache(maxsize=6)
 def lingering(mesh,density,seed,cold,wind):
     """Those who stand before the shops people stay at, in twos and threes at the kerb, where they are in nobody's way."""
+    return whole(waiting,mesh,density,seed,cold,wind)
+
+
+def waiting(mesh,density,seed,cold,wind):
     from .crowd import Crowd
     near,_ = frontage(mesh)
     r = np.random.default_rng([seed,83])
@@ -630,101 +644,92 @@ def gone(length,start,speed,waits,t):
     return along
 
 
-def course(path,speed,size,rows):
-    """How those of one lane go in this film, for whoever draws them and whoever asks what they touch. Gives a function of a time, or
-    of a column of times, for where they are, where they point and how far along the street, and which of them can stay.
-    They steer round the lens as round somebody in the road, each on one side of it from when it comes near until it has gone."""
-    from .lens import CLEAR, PASS
-    length,q,start,waits,*lane = path
-    need,high,times = size[0]+PASS+.02,size[3]+CLEAR,rows[:,0]
-    def going(t):
-        along = gone(length,start,speed,waits,t)
+class Course:
+    """Who can stay in one lane through the film, and on which side of the camera."""
+
+    def __init__(self,path,speed,size,rows):
+        from .lens import CLEAR, PASS
+        self.path,self.speed,self.rows = path,speed,rows
+        start = path[2]
+        self.need,self.high = size[0]+PASS+.02,size[3]+CLEAR
+        need,times = self.need,rows[:,0]
+        side,stays = None,np.ones(len(start),bool)
+        if len(path)>4 and speed:
+            _,(a,p,c) = self.going(rows[:,:1])
+            off,much = self.pressed(p,norm((c-a)[...,:2]),rows[:,None,1:])
+            push = much*np.maximum(0,need-np.abs(off))
+            side = np.where(off<0,-1.,1.)
+            cut = np.r_[True,np.diff(times)<=.005]
+            for j in np.flatnonzero(push.any(0)):
+                on = much[:,j]>0
+                meeting = np.cumsum(on&(cut|~np.r_[False,on[:-1]]))*on
+                for k in range(1,meeting.max()+1):
+                    i = np.flatnonzero(meeting==k)
+                    side[i,j] = side[i[push[i,j].argmax()],j]            # where it is tightest
+            # Nobody swerves further than past somebody right in front of them.
+            stays = ~(much*(need-side*off)>need+.05).any(0)
+            side[:-1] = np.where(much[:-1]>0,side[:-1],side[1:])         # from here to the next row
+        self.side = side
+        p,way,_ = self(rows[:,:1])
+        self.stays = stays&~met(rows,p,norm(way[...,:2]),size,PASS if speed and len(path)>4 else None)
+
+    def going(self,t):
+        length,q,start,waits = self.path[:4]
+        along = gone(length,start,self.speed,waits,t)
         a,p,c = (np.stack([np.interp(along+d,length,x) for x in q.T],-1) for d in (-.4,0,.4))
         return along,(a,p,c)
-    def pressed(p,ahead,lens):
+
+    def pressed(self,p,ahead,lens):
         """How far to the side the lens is, and how much that matters here."""
         far = lens-p
         near = np.clip(1.25-np.abs((far[...,:2]*ahead).sum(-1))/11,0,1)
-        low = np.clip((high+2-np.abs(far[...,2]))/2,0,1)
+        low = np.clip((self.high+2-np.abs(far[...,2]))/2,0,1)
         return far[...,0]*ahead[...,1]-far[...,1]*ahead[...,0],near*near*(3-2*near)*low*low*(3-2*low)
-    side,stays = None,np.ones(len(start),bool)
-    if lane and speed:
-        _,(a,p,c) = going(rows[:,:1])
-        off,much = pressed(p,norm((c-a)[...,:2]),rows[:,None,1:])
-        push = much*np.maximum(0,need-np.abs(off))
-        side = np.where(off<0,-1.,1.)
-        cut = np.r_[True,np.diff(times)<=.005]
-        for j in np.flatnonzero(push.any(0)):
-            on = much[:,j]>0
-            meeting = np.cumsum(on&(cut|~np.r_[False,on[:-1]]))*on
-            for k in range(1,meeting.max()+1):
-                i = np.flatnonzero(meeting==k)
-                side[i,j] = side[i[push[i,j].argmax()],j]            # where it is tightest
-        # Nobody swerves further than past somebody right in front of them.
-        stays = ~(much*(need-side*off)>need+.05).any(0)
-        side[:-1] = np.where(much[:-1]>0,side[:-1],side[1:])         # from here to the next row
-    def at(t):
-        along,(a,p,c) = going(t)
+
+    def __call__(self,t):
+        side,need,rows = self.side,self.need,self.rows
+        times = rows[:,0]
+        along,(a,p,c) = self.going(t)
         if side is not None:
             when = np.asarray(t,float)[...,0] if np.ndim(t) else t
             lens = np.stack([np.interp(when,times,x) for x in rows[:,1:].T],-1)[...,None,:]
             to = side[np.clip(np.searchsorted(times,when,"right")-1,0,max(0,len(times)-2))]
             ahead = norm((c-a)[...,:2])
             def steered(v):
-                off,much = pressed(v,ahead,lens)
+                off,much = self.pressed(v,ahead,lens)
                 aside = to*much*np.maximum(0,need-to*off)
                 return v-np.stack((ahead[...,1]*aside,-ahead[...,0]*aside,0*aside),-1)
             a,p,c = map(steered,(a,p,c))
-        return p,(c-a)*(1 if speed>=0 else -1),along
-    return at,stays
+        return p,(c-a)*(1 if self.speed>=0 else -1),along
 
 
 def fleet(tracks,sizes,rows):
     """All that drives and is parked in the streets, stream by stream: how each lane goes and who of it is there. Whoever would touch
     the lens is left out for the whole film. So is, of two that would touch, the one that comes later in the day."""
-    from .lens import PASS
-    goes,kept = [],[]
-    for (_,speed,paths,*_),size in zip(tracks,sizes):
-        made = [course(path,speed,size,rows) for path in paths]
-        goes.append([at for at,_ in made])
-        there = []
-        for path,(at,stays) in zip(paths,made):
-            p,way,_ = at(rows[:,:1])
-            there.append(stays&~met(rows,p,norm(way[...,:2]),size,PASS if speed and len(path)>4 else None))
-        kept.append(np.concatenate(there))
-    sizes = [bulk(q[0],q[-1],0) for q in tracks]                 # to each other they may come close
-    fast = [(abs(speed),size[0]) for (_,speed,*_),size in zip(tracks,sizes) if speed]
+    if not tracks: return []
+    lanes = [(speed,paths,size,bulk(q,rule,0)) for (q,speed,paths,_,rule),size in zip(tracks,sizes)]
+    return whole(streams,lanes,rows) if len(rows)>1 else streams(lanes,rows)
+
+
+def stream(rows,lane):
+    speed,paths,size,_ = lane
+    return [Course(path,speed,size,rows) for path in paths]
+
+
+def streams(lanes,rows):
+    goes = each(partial(stream,rows),lanes)
+    kept = [np.concatenate([at.stays for at in group]) for group in goes]
+    fast = [(abs(speed),size[0]) for speed,_,_,size in lanes if speed]
     if not fast or rows[-1,0]<=rows[0,0]: return list(zip(goes,kept))
     # So often that two which meet head on come no more than half a width closer between two looks.
     step = max(.002,min(half for _,half in fast)/2/max(pace for pace,_ in fast))
     times = np.linspace(rows[0,0],rows[-1,0],2+int((rows[-1,0]-rows[0,0])/step))[:,None]
     first,clash,rank = np.cumsum([0,*map(len,kept)]),set(),[]
-    for (_,_,paths,*_) in tracks: rank.extend(d for q in paths for d in (q[5] if len(q)>4 else np.zeros(len(q[2]))))
-    def circles(t,moving):
-        """A row of circles as wide as it is for each vehicle, and whose they are."""
-        out = []
-        for (_,speed,paths,*_),size,ats,k in zip(tracks,sizes,goes,first):
-            if bool(speed)!=moving: continue
-            half,front,back,_ = size
-            along = np.linspace(half-back,front-half,max(1,int(np.ceil((front+back)/(2*half)))))
-            for path,at in zip(paths,ats):
-                n = len(path[2])
-                p,way,_ = at(t)
-                out.append(((p[:,:,None]+norm(way)[:,:,None]*along[:,None]).reshape(len(t),-1,3),np.full(n*len(along),half),np.repeat(np.arange(n)+k,len(along))))
-                k += n
-        if not out: return np.zeros((len(t),0,3)),np.zeros(0),np.zeros(0,int)
-        p,wide,own = np.concatenate([q[0] for q in out],1),*(np.concatenate([q[i] for q in out]) for i in (1,2))
-        here = np.concatenate(kept)[own]
-        return p[:,here],wide[here],own[here]
-    parked,wide_,own_ = circles(times[:1],False)
-    for t in np.array_split(times,1+len(times)//64):
-        moving,wide,own = circles(t,True)
-        wide,own = np.r_[wide,wide_],np.r_[own,own_]
-        for p in moving:
-            p = np.concatenate((p,parked[0]))
-            a,c = cKDTree(p).query_pairs(2*wide.max(initial=0),output_type="ndarray").T
-            hit = (own[a]!=own[c])&(np.linalg.norm(p[a]-p[c],axis=1)<wide[a]+wide[c])
-            clash.update(zip(own[a[hit]].tolist(),own[c[hit]].tolist()))
+    for _,paths,*_ in lanes: rank.extend(d for q in paths for d in (q[5] if len(q)>4 else np.zeros(len(q[2]))))
+    traffic = [(speed,size,group,k) for (speed,_,_,size),group,k in zip(lanes,goes,first)]
+    parked = circles(traffic,times[:1],False)
+    for pairs in each(partial(clashes,traffic,parked),np.array_split(times,1+len(times)//64)):
+        clash.update(pairs)
     order,others = np.lexsort((np.arange(first[-1]),rank)).argsort(),{}
     for a,c in clash:
         a,c = sorted((a,c),key=lambda k:order[k])
@@ -732,6 +737,37 @@ def fleet(tracks,sizes,rows):
     there = np.concatenate(kept)
     for k in sorted(others,key=lambda k:order[k]): there[k] = not any(there[j] for j in others[k])
     return list(zip(goes,np.split(there,first[1:-1])))
+
+
+def circles(traffic,t,moving):
+    """A row of circles as wide as it is for each vehicle, and whose they are."""
+    out,kept = [],[]
+    for speed,(half,front,back,_),group,k in traffic:
+        kept.extend(at.stays for at in group)
+        if bool(speed)!=moving: continue
+        along = np.linspace(half-back,front-half,max(1,int(np.ceil((front+back)/(2*half)))))
+        for at in group:
+            n = len(at.stays)
+            p,way,_ = at(t)
+            out.append(((p[:,:,None]+norm(way)[:,:,None]*along[:,None]).reshape(len(t),-1,3),np.full(n*len(along),half),np.repeat(np.arange(n)+k,len(along))))
+            k += n
+    if not out: return np.zeros((len(t),0,3)),np.zeros(0),np.zeros(0,int)
+    p,wide,own = np.concatenate([q[0] for q in out],1),*(np.concatenate([q[i] for q in out]) for i in (1,2))
+    here = np.concatenate(kept)[own]
+    return p[:,here],wide[here],own[here]
+
+
+def clashes(traffic,parked,t):
+    moving,wide,own = circles(traffic,t,True)
+    still,wide_,own_ = parked
+    wide,own = np.r_[wide,wide_],np.r_[own,own_]
+    clash = set()
+    for p in moving:
+        p = np.concatenate((p,still[0]))
+        a,c = cKDTree(p).query_pairs(2*wide.max(initial=0),output_type="ndarray").T
+        hit = (own[a]!=own[c])&(np.linalg.norm(p[a]-p[c],axis=1)<wide[a]+wide[c])
+        clash.update(zip(own[a[hit]].tolist(),own[c[hit]].tolist()))
+    return clash
 
 
 def standing(rows,places):
@@ -817,14 +853,21 @@ def grid(mesh,east,way,fixed,start,t):
     return p,travel,np.floor((travel+loop/2)/loop).astype(int)
 
 
+def clear_grid(mesh,rows,group):
+    car,east,way,fixed,start = group
+    p,_,_ = grid(mesh,east,way,fixed,start,rows[:,:1])
+    return ~met(rows,p,np.stack((way*east,way*(1-east)),1),np.max([girth(k) for k in LANES[car]],0))
+
+
 def clear_lane(host,group):
     """Which cars of a lane of a grid stay clear of the lens."""
-    car,east,way,fixed,start,*_ = group
+    lanes = host.mesh.lanes
     def clear(rows):
-        p,_,_ = grid(host.mesh,east,way,fixed,start,rows[:,:1])
-        return ~met(rows,p,np.stack((way*east,way*(1-east)),1),np.max([girth(k) for k in LANES[car]],0))
-    kept = free(host,group,clear)
-    return np.ones(len(start),bool) if kept is None else kept
+        road = SimpleNamespace(size=host.mesh.size,street_z=host.mesh.street_z)
+        return whole(each,partial(clear_grid,road,rows),[lane[:5] for lane in lanes])
+    kept = free(host,lanes,clear)
+    if kept is None: return np.ones(len(group[4]),bool)
+    return next(mask for lane,mask in zip(lanes,kept) if lane is group)
 
 
 def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080):

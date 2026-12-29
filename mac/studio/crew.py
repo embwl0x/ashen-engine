@@ -178,7 +178,7 @@ def serve(link, life):
         for one in hear(link)[1]: one()
         while True:
             forget()
-            sys.path[:] = hear(link)[1]
+            _, sys.path[:], files.trail.film = hear(link)
             if engine is None:
                 engine = update.use()
                 if update.generation() != generation:
@@ -233,8 +233,8 @@ class Helper:
             self.end()
             raise
 
-    def take(self, seat, packed, where, kind):
-        say(self.link, "path", where)
+    def take(self, seat, packed, where, kind, film=None):
+        say(self.link, "path", where, film)
         self.seat, self.spoke, self.kind = seat, monotonic(), kind
         self.taken = self.spoke
         self.owes = self.last = self.holds = 0                   # items without an answer, those of the last order, bytes
@@ -286,7 +286,7 @@ def elsewhere(function, item):
                 current.tried = getattr(current, "tried", 0)+1
                 current.spare = h = Helper()
             try:
-                h.take(None, packed, sys.path, "new")
+                h.take(None, packed, sys.path, "new", getattr(files.trail, "film", None))
                 say(h.link, "again", [0])
                 while not select.select([h.link], [], [], 10)[0]:
                     if h.ran == (now := ran(h.process.pid)): raise EOFError      # it hangs
@@ -451,7 +451,7 @@ class Foreman(threading.Thread):
             kind = "warm" if idle and not fresh else "new"
             h = Helper() if fresh else helper()
             self.packed = self.packed or self.parcel()
-            h.take(core, self.packed, self.job.path, kind)
+            h.take(core, self.packed, self.job.path, kind, self.job.film)
             h.size = size
             if core is not None: promise(core, h.process.pid, size)
             self.crew.append(h)
@@ -652,6 +652,7 @@ class Job:
         self.heaviest = 1
         self.made = self.foreman = self.lost = None
         self.path = sys.path[:]                                  # where what the items need is found
+        self.film = getattr(files.trail, "film", None)
         self.run, self.left, self.idle = (), 0., False           # items this side has claimed and not begun, until when nobody else takes them, whether there was none
         self.asked = inside or len(items) < 2 or cores() < 2    # for help, which happens once
         self.count, self.wall, self.began = 0, 0., monotonic()-loading()   # items timed here, and the seconds they took
