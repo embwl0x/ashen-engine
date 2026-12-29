@@ -1408,6 +1408,7 @@ def opened(written, duration, sites, known, eyes):
 
 def whole_view(scene, camera, bends=False, automatic=True, extend=True):
     """Fit the planes to the scene. A shader can bring things closer, so never push near out when it bends them."""
+    scene.near_fitted = automatic
     if not automatic and not extend: return camera
     eye = np.asarray(camera.eye, float)
     objects = [o for o in scene.objects if getattr(o, "count", 1)]
