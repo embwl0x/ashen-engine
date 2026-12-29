@@ -110,7 +110,7 @@ def bent(mesh):
     rest = mesh.rest
     points, normals, bones = (np.ascontiguousarray(a, "f4") for a in (rest.positions, rest.normals, mesh.bones))
     bind, corners = np.ascontiguousarray(mesh.bind), np.ascontiguousarray(rest.corners, "u4")
-    if len(bind) != len(points) or bind.dtype.itemsize != 32 or bones.shape[1:] != (18, 4) or bind["bone"].max(initial=0) >= len(bones):
+    if len(bind) != len(points) or bind.dtype.itemsize != 36 or bones.shape[1:] != (18, 4) or bind["bone"].max(initial=0) >= len(bones):
         raise ValueError("Every vertex needs a place on the bones")
     out = copy(rest)
     out.positions, out.normals, out.still = np.empty_like(points), np.empty_like(points), getattr(rest, "still", points)
