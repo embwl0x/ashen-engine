@@ -862,7 +862,13 @@ class Shot:
         dynamics.apply_drops(self.drops,p,time)
         return self.stand(quiet(),p,time,p.get("state",p["light"]).get("wind",(0,0)),query=True)
 
-    def stand(self, scene, p, time, wind, only=None, camera=None, query=False):
+    def before(self, who, t):
+        """Props after earlier actors, just before this person reaches for one."""
+        p = pose(self.data,t,weather=True)
+        dynamics.apply_drops(self.drops,p,t)
+        return self.stand(quiet(),p,t,p.get("state",p["light"]).get("wind",(0,0)),query=True,before=who)
+
+    def stand(self, scene, p, time, wind, only=None, camera=None, query=False, before=None):
         """Put everything into a scene as it is posed at a moment, or only one thing."""
         materials = {k: Surface(**({"roughness":.55} | m if "made" in m else m)) for k, m in p["materials"].items()}
         def transform(name): return placed(p["objects"][name])
@@ -912,11 +918,12 @@ class Shot:
         for name in self.deeds:
             entry = p["objects"][name]
             pos = entry.get("position",[0,0,0])
+            if name==before: return props,pos,entry.get("rotation",[0,0,0])[2],entry["person"]
             lens = name in fine
             if "rig" in entry["person"]:
                 lens = hold(lenses,("actor",name),np.subtract(camera["eye"],pos),camera.get("fov",45),scene.pixels)
             actors[name] = acted(past(name),time,entry["person"],entry.get("seed",0),materials.get(entry.get("material"),Surface("#286776")).color,
-                                 pos,entry.get("rotation",[0,0,0])[2],props,lens,wind,getattr(scene,"check",None))
+                                 pos,entry.get("rotation",[0,0,0])[2],props,lens,wind,getattr(scene,"check",None),(self,name))
         def target(name):
             if name not in p["objects"]: raise Problem("toward",f"No object called {name}")
             return self.where(name,time)

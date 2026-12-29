@@ -243,6 +243,7 @@ def expression(w,t):
     brow = q.pop("brows",.032*np.sin(beat*2.6))
     q.setdefault("cheekSquint",.51*max(0,smile))
     q.setdefault("cheekRaiser",.24*max(0,smile))
+    seal = 0
     if "speech" in w or "mouth" in w or w.get("together"):
         a,r,e,l = w.get("mouth") or mouth_at(w.get("speech"),t)
         if w.get("together") and "speech" not in w and "mouth" not in w: a = max(0,np.sin(t*2+seed))*(.21+.19*np.sin(t*23+seed))
@@ -260,10 +261,10 @@ def expression(w,t):
         for k in q:                             # and while it speaks, only a little of a look stays on the lips
             if k.endswith(" low"): q[k] *= 1-.8*busy
         q.update({k:q.get(k,0)*(1-busy)+v*busy for k,v in said.items()})
-        # A bilabial seal takes precedence over the raised lower lip and pulled corners.
+    for k,v in dict(mouthSmile=smile,mouthFrown=-smile,browInnerUp=brow,browOuterUp=brow,browDown=-brow).items(): q.setdefault(k,max(0,v))
+    if seal:
         for k in q:
             if k.startswith(("mouthFrown","mouthShrugLower")): q[k] *= 1-seal
-    for k,v in dict(mouthSmile=smile,mouthFrown=-smile,browInnerUp=brow,browOuterUp=brow,browDown=-brow).items(): q.setdefault(k,max(0,v))
     lid = w.get("lid",.074)
     q.setdefault("eyeBlink",lid+(1-lid)*max(blink,q.pop("blink",0))-.07*q.get("eyeWide",0))
     return q
