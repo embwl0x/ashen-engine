@@ -146,7 +146,7 @@ def neighbours(t,size):
 
 class Neck:
     """Fit once, keeping every original face index for speech and every stitch for clothing."""
-    def __init__(self,b,v,t,ids,throat,place,pressed=()):
+    def __init__(self,b,v,t,ids,throat,place,pressed=(),bound=()):
         self.spine = spine = b.neck
         base,axis,r = spine.base,spine.axis,spine.radius
         scale = b.who["height"]/169
@@ -234,6 +234,9 @@ class Neck:
         height = (q[:,2]-place[2]-.32*(q[:,1]-place[1]))/place[3]-.01*human.EYES
         lower = 1-ease(-.155,-.112,height)*front(q[:,1])
         gap *= lower*free
+        if len(bound):
+            # A binding is cut on the measured shoulder. Only the throat has room for a collar.
+            gap *= ease(1.45,1.04,np.hypot(q[:,0],q[:,1]-base[1]-station*axis[1])/r)
         q -= normal*gap[:,None]
         # Sample the throat at a fixed physical scale. The face cut has very
         # short edges beside long ones, so a vertex average leaves ripples.
@@ -291,6 +294,16 @@ class Neck:
         # Fabric slides around a turning neck more freely than up and down it.
         self.around = u,tip*contact,turn*contact*.38
         self.close = np.r_[self.worn,self.loose[contact[:,0]>.15]]
+        self.spans = ()
+        if len(bound):
+            self.touch = np.flatnonzero(self.lower|(u0<1.04))
+            self.close = np.union1d(self.close,bound[z[bound]>-.065*scale])
+            # A long stitch crosses the crest even when both ends clear it.
+            patch = t[np.isin(t,self.close).all(1)]
+            edges = np.stack((patch,np.roll(patch,1,1)),2).reshape(-1,2)
+            a,d = np.unique(np.sort(edges,1),axis=0).T
+            long = np.linalg.norm(p[a]-p[d],axis=1)>.016*scale
+            self.spans = np.searchsorted(self.close,np.c_[a[long],d[long]])
         self.dress = spine.stations(self.cloth,False)
         self.pressed = np.asarray(pressed,int)
         self.inside = np.array([],int)
@@ -325,15 +338,23 @@ class Neck:
         ids = self.close
         if not len(ids): return
         skin = self.band[self.touch]
-        d,j = cKDTree(p[skin],32,compact_nodes=False,balanced_tree=False).query(p[ids],6)
+        at = p[ids]
+        if len(self.spans): at = np.vstack((at,at[self.spans].mean(1)))
+        d,j = cKDTree(p[skin],32,compact_nodes=False,balanced_tree=False).query(at,6)
         near = skin[j]
         weight = 1/(self.room**2+d*d)
         weight /= weight.sum(1,keepdims=True)
         def mean(x): return np.einsum("ij,ijk->ik",weight,x.take(near,0,mode="clip"))
         normal = norm(mean(n))
-        here = mean(p)-p[ids]
+        here = mean(p)-at
         off = (here*normal).sum(1)
-        p[ids] += normal*(ease(8,3,d[:,0]/self.room)*np.maximum(0,self.room+off))[:,None]
+        push = ease(8,3,d[:,0]/self.room)*np.maximum(0,self.room+off)
+        if len(self.spans):
+            np.maximum.at(push,self.spans,push[len(ids):,None])
+            # Carry both sides of the seam and the turned edge together.
+            a,b = cKDTree(at[:len(ids)]).query_pairs(self.room,output_type="ndarray").T
+            np.maximum.at(push,np.r_[a,b],push[np.r_[b,a]])
+        p[ids] += normal[:len(ids)]*push[:len(ids),None]
 
     def dress_at(self,p,n,C,T,bend,yaw,previous=None):
         spine = self.spine

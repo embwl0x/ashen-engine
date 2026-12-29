@@ -240,6 +240,10 @@ class Drape(Temples):
         """The soft density used to draw distant locks can only fill the same space as the fibres."""
         at = np.argwhere(bulk.near >= level)
         p = bulk.low+bulk.step*at
+        # A short sheet hangs clear of the shoulder. Cutting at the neck would notch its hem.
+        if not self.hood:
+            low = p[:, 2] < o[2]+self.shoulder+2
+            p, at = p[low], at[low]
         q = self.lay(p.copy(), o, np.where(p[:, 1] > o[1]+1.5, 1, -1), solid=True)
         bulk.near[tuple(at[np.linalg.norm(q-p, axis=1) > .05].T)] = 0
 
@@ -587,6 +591,7 @@ class Rope:
     patches: int = 0                             # or every one of so many small places grows a rope of its own
     parted: bool = False                         # comb aside before gathering
     fan: float = 0.                              # room for a wave beyond the tie
+    knot: object = None                          # where the gathered hairs reach the tie, once grown
 
 
 def beside(q, cut):
@@ -882,6 +887,7 @@ def held(head, r, n, cut, one, young, seed, u, share, body):
     path = np.concatenate((A, B[:, 1:]), 1)
     x, y, z = (r-head.o).T
     ear = (np.abs(x) > 5) & (y < .5) & (z < .2)
+    if one.at is not None: one.knot = K1-1, ~(young | ear)
     few = np.flatnonzero(young | ear)                            # too short to be held, as all is that grows down before the ear
     if len(few):
         path[few] = along(path[few], u[None]*(rng.uniform(.05, .26, len(few))*np.where(ear[few], .2, 1))[:, None])
