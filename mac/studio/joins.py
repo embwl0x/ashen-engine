@@ -45,6 +45,13 @@ def compose(R,T,r,t):
             (T[:,None]+(R[:,None]@t[...,None])[...,0]).reshape(-1,3))
 
 
+def births(outer,inner):
+    """A part starts over when it or any of its carriers starts over."""
+    if outer is None: return inner
+    if inner is None: return outer
+    return np.column_stack((outer,inner))
+
+
 class Frame:
     chosen = False
 
@@ -62,10 +69,10 @@ class Frame:
             from .ways import MOST
             if len(self.ids)*len(other.ids)>MOST: fail("copies",f"Use at most {MOST} nested copies")
             ids = (self.ids[:,None]*MOST+other.ids).ravel()
-        born = self.born if other.born is None else other.born
-        if born is not None and self.ids is not None and other.ids is not None:
-            born = np.repeat(born,len(other.R)) if other.born is None else np.tile(born,len(self.R))
-        frame = Frame(*compose(self.R,self.T,other.R,other.T),ids,born)
+        outer,inner = self.born,other.born
+        if outer is not None and len(other.R)!=1: outer = np.repeat(outer,len(other.R),axis=0)
+        if inner is not None and len(self.R)!=1: inner = np.tile(inner,(len(self.R),)+(1,)*(inner.ndim-1))
+        frame = Frame(*compose(self.R,self.T,other.R,other.T),ids,births(outer,inner))
         if self.chosen and other.ids is None: frame.chosen = True
         return frame
 
@@ -114,7 +121,7 @@ class Frame:
     def swarm(self, local):
         if self.chosen or self.ids is None and len(self.R)==1: return self.then(local)
         if len(self.R)!=len(local.R): fail("swarm","Give one local pose per parent copy")
-        born = self.born if self.born is not None else local.born
+        born = births(self.born,local.born)
         return Frame(self.R@local.R,self.T+(self.R@local.T[...,None])[...,0],self.ids,born)
 
     def first(self,one):

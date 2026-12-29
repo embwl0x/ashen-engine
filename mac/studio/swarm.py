@@ -45,8 +45,8 @@ BLOCK = 64
 def blocks(mesh, p, faces):
     """Bounds of runs of nearby triangles, shared by every look at a town."""
     if mesh in _blocks: return _blocks[mesh]
-    starts = np.arange(0, len(faces)*3, BLOCK*3)
-    ids = faces.ravel().astype(np.intp, copy=False)
+    starts = np.arange(0, len(p) if faces is None else faces.size, BLOCK*3)
+    ids = slice(None) if faces is None else faces.ravel().astype(np.intp, copy=False)
     def bounds(axis):
         # A walking copy can blend any two poses from the same mesh.
         if hasattr(mesh, "stride"):
@@ -54,9 +54,14 @@ def blocks(mesh, p, faces):
             low, high = poses.min(0)[ids], poses.max(0)[ids]
         else: low = high = axis[ids]
         return np.minimum.reduceat(low, starts), np.maximum.reduceat(high, starts)
-    ends = tuple(np.array(q).T for q in zip(*(bounds(axis) for axis in p.T)))
-    if not p.flags.writeable and not faces.flags.writeable: _blocks[mesh] = ends
-    return ends
+    low, high = (np.array(q).T for q in zip(*(bounds(axis) for axis in p.T)))
+    groups = None
+    if not p.flags.writeable and (faces is None or not faces.flags.writeable):
+        if len(low) >= 4096:
+            starts = np.arange(0, len(low), BLOCK)
+            groups = np.minimum.reduceat(low, starts), np.maximum.reduceat(high, starts)
+        _blocks[mesh] = low, high, groups
+    return low, high, groups
 
 
 def surface(mesh, here, turn, back, limit, loops=None):
@@ -64,26 +69,41 @@ def surface(mesh, here, turn, back, limit, loops=None):
     from .marks import nearest
     p = mesh.positions
     faces = getattr(mesh, "corners", None)
-    if faces is None: faces = np.arange(len(p)); faces.flags.writeable = False
-    faces = faces.reshape(-1, 3)
-    if not len(faces): return limit
+    if faces is None and (loops is not None or hasattr(mesh, "rest")):
+        faces = np.arange(len(p))
+        faces.flags.writeable = False
+    if faces is not None: faces = faces.reshape(-1, 3)
     if hasattr(mesh, "rest"):
         from .point import vertices
         p, faces = vertices(mesh, faces)
+    count = len(p)//3 if faces is None else len(faces)
+    if not count: return limit
     reach = limit*np.linalg.norm(back, axis=2)
-    low, high = blocks(mesh, p, faces)
+    low, high, groups = blocks(mesh, p, faces)
+    subset = None
+    if groups is not None and len(here) == 1:
+        # A street usually meets just a few runs. Keep the flat scan for broad views.
+        a, b = groups
+        near = np.flatnonzero(((b >= here-reach) & (a <= here+reach)).all(1))
+        if not len(near): return limit
+        if len(near)*8 < len(a):
+            subset = (near[:,None]*BLOCK+np.arange(BLOCK)).ravel()
+            subset = subset[subset < len(low)]
+            low, high = low[subset], high[subset]
     # Bound the temporary rows even when many copies overlap.
     step = max(1, 32768//len(low))
     for start in range(0, len(here), step):
         at, span = here[start:start+step,None], reach[start:start+step,None]
         copies, runs = np.nonzero(((high >= at-span) & (low <= at+span)).all(2))
+        if subset is not None: runs = subset[runs]
         for i in range(0, len(runs), 256):
-            ids = runs[i:i+256,None]*BLOCK+np.arange(min(BLOCK, len(faces)))
-            whole = ids < len(faces)
+            ids = runs[i:i+256,None]*BLOCK+np.arange(min(BLOCK, count))
+            whole = ids < count
             row = start+np.broadcast_to(copies[i:i+256,None], ids.shape)[whole]
-            pick = faces[ids[whole]]
-            if loops is None: tri = p[pick]
+            if faces is None: tri = p.reshape(-1,3,3)[ids[whole]]
+            elif loops is None: tri = p[faces[ids[whole]]]
             else:
+                pick = faces[ids[whole]]
                 a, b, u = loops[row].T
                 tri = (1-u[:,None,None])*p[pick+a.astype(int)[:,None]]+u[:,None,None]*p[pick+b.astype(int)[:,None]]
             tri = tri-here[row,None]

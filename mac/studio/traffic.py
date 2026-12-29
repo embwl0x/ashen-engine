@@ -81,11 +81,13 @@ def wheel(scene,i,kind,metres,path,eye=(0,0,0),fov=45,target=None,rider=None):
     if not hasattr(scene,"drivers"):
         scene.drivers = []
     if rider is not None: car.rider = rider
-    if car.born is not None:
-        for j,rows in parts[1:]: scene.objects[j].born = car.born[rows]
+    for j,rows in parts[1:]:
+        scene.objects[j].outer = rows
+        if car.born is not None: scene.objects[j].born = car.born[rows]
     scene.drivers.append((car,path))
     # The thing itself becomes the first body. Copies seen from further off have one of their own among the parts.
     body,car = scene.objects.pop(first),car.subset(parts[0][1])
+    car.outer = parts[0][1]
     car.mesh,car.reach = body.mesh,body.reach
     car.traced = bool(getattr(scene,"daylight",0))
     scene.objects[i] = car

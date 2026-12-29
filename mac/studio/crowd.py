@@ -661,6 +661,8 @@ class Crowd:
                 at = (1-u)*path[int(j)]+u*path[(int(j)+1)%len(path)]
                 start[pick] += (turn[pick]@(at*self.size[own[pick]])[:,:,None])[:,:,0]
         if not city:
+            if len(R)>1:
+                for part in out: part.outer = part.who//self.count
             self.locate(out[0],start,turn)
         yield out
 

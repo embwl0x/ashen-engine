@@ -940,20 +940,20 @@ class Body(SimpleNamespace):
                     left[key] = right[key] = obj
         def has(*names): return sum(w for w,r in rows if any(n in r for n in names))
         if led:
-            # What sits, walks, holds, reaches or looks at something stays with it. There a hand leaves what it does only for something to do.
+            # What sits, walks, stands on a given place, holds, reaches or looks at something stays with it. There a hand leaves what it does only for something to do.
             below = sum(w for w,r in rows if stands(r))
-            keep = dict(body=below,head=sum(w for w,r in rows if "gaze" in r and "_led" not in r),**{"foot"+k:has("foot"+k) for k,_ in SIDE})
+            keep = dict(body=below,head=sum(w for w,r in rows if "gaze" in r and "_led" not in r))
             for i,(k,_) in enumerate(SIDE): keep["hand"+k] = 1 if aim and k[1:] in aim else max(has("hand"+k,"reach"+k,"hold"+k),below*(1-led[1]["soon"][i]))
             origin = sum(w*np.asarray(r.get("to",(0,0,0)),float) for w,r in rows)
             world = rotate(z=sum(w*r.get("heading",0) for w,r in rows))
         # A phrase that has the whole body leaves nothing of the pose below.
-        if led and led[0]>.9999 and "_bind" not in rows[0][1] and not any(keep.values()): M,T = np.tile(world,(len(self.joints),1,1)),np.tile(origin,(len(self.joints),1))
+        if led and led[0]>.9999 and len(self.legs)==2 and "_bind" not in rows[0][1] and not any(keep.values()): M,T = np.tile(world,(len(self.joints),1,1)),np.tile(origin,(len(self.joints),1))
         else: M,T = skeleton(self,u,walk,turn or {},grip,aim or {},rows,ground,do)
         if led:
             for k,_ in SIDE: keep["hand"+k] = max(keep["hand"+k],has("hand"+k))      # what is held may only be known once the body stands
             if led[0]: M,T = lead(self,M,T,*led,origin,world,turn or {},keep,ground)
         path = rows[0][1].get("_path")
-        if led and path and not (path.support and (below or led[0]<.5)): path.support = (path.support or {})|{k:led[1]["down"][i] for i,(k,_) in enumerate(SIDE)}
+        if led and path and (not path.support or led[0]*(1-below)>=.5): path.support = (path.support or {})|{k:led[1]["down"][i] for i,(k,_) in enumerate(SIDE)}
         told = [(w,{k:v for k,v in r.items() if k.startswith(("reach","hand","hold")) or k in ("lap","touch","grasp","seat","seat_half")}) for w,r in rows]
         if "_seat" in rows[0][1]:
             weight,target = rows[0][1]["_seat"]
