@@ -16,7 +16,7 @@ with patch("studio.native.arrays", return_value=(None, None, lambda: None)):
 
 class Notes(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.live = self.root/"takes/.live"
         for module in (live, who): self.enterContext(patch.object(module, "FOLDER", self.live))
         for module in (film, update): self.enterContext(patch.object(module, "ROOT", self.root))
