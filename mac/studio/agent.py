@@ -243,22 +243,27 @@ def second(key):
 
 def by_time(keys, patch, path):
     """Change single entries of a list that runs in time, each [second, value] or {"at": second}, by their second."""
-    out = {k[0] if isinstance(k, list) else k["at"]: k for k in keys}
+    out = {}
+    for k in keys:
+        out.setdefault(k[0] if isinstance(k, list) else k["at"], []).append(k)
     for key, val in patch.items():
-        at = next((t for t in out if abs(t-second(key)) < 1e-6), None)
+        at = second(key)
+        matches = [t for t in out if abs(t-at) < 1e-6]
+        if sum(len(out[t]) for t in matches) > 1:
+            raise Problem(f"{path}.{key}", "Several entries at this second. Give the whole list to change them")
+        if matches: at = matches[0]
+        old = out[at][0] if matches else None
         if val is None:
-            if at is None:
+            if not matches:
                 raise Problem(f"{path}.{key}", "Nothing at this second. "+("There is "+", ".join(f"{t:g}" for t in sorted(out)) if out else "The list is empty"))
             del out[at]
         elif keys and isinstance(keys[0], list):
-            at = second(key) if at is None else at
-            old = out[at][1] if at in out else None
+            old = old[1] if matches else None
             kinds = [{"along", "around", "follow"} & v.keys() if isinstance(v, dict) else set() for v in (old, val)]
-            out[at] = [at, merge(None if kinds[0] and kinds[1]-kinds[0] else old, val, f"{path}.{key}")]          # another way takes the place of the one before
+            out[at] = [[at, merge(None if kinds[0] and kinds[1]-kinds[0] else old, val, f"{path}.{key}")]]          # another way takes the place of the one before
         else:
-            at = second(key) if at is None else at
-            out[at] = {"at": at, **merge(out.get(at), val, f"{path}.{key}")}
-    return [out[t] for t in sorted(out)]
+            out[at] = [{"at": at, **merge(old, val, f"{path}.{key}")}]
+    return [item for t in sorted(out) for item in out[t]]
 
 
 def merge(data, patch, path="patch"):
@@ -381,7 +386,13 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
             soundtrack(score.score, original, dest, previous["seconds"])
         (folder/"shot.py").write_bytes(score.text)
         receipt = folder/"receipt.json"
-        report = {**previous, "action":"score", "take":folder.name, "source_film":str(original), "machine":machine.told(), "audio":"AAC stereo 48 kHz",
+        picture = {k:v for k,v in previous.items() if k not in ("sound", "sound_from")}
+        if "plan" in picture:
+            picture["plan"] = {k:v for k,v in picture["plan"].items() if k not in ("sound", "impact_cues", "footsteps")}
+        if "options" in picture:
+            audio = {*sound.OPTIONS, *sound.LOCAL, "impacts", "footsteps"}
+            picture["options"] = {k:v for k,v in picture["options"].items() if k not in audio}
+        report = {**picture, "action":"score", "take":folder.name, "source_film":str(original), "machine":machine.told(), "audio":"AAC stereo 48 kHz", "sound":"Python score(t)",
                   "score_sha256":sha256(score.text).hexdigest(), "file":str(dest), "receipt":str(receipt)}
         receipt.write_text(json.dumps(report, indent=2)+"\n")
         return {k:report[k] for k in ("action","take","file","seconds","audio","machine","receipt")}
