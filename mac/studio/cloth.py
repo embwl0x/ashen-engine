@@ -196,7 +196,7 @@ class Cloth:
         run.pins = self.pins.copy()
         if self.body is not None: run.body = self.body.copy()
         for k, v in dict(pins=pins, bodies=bodies, skin=skin, wind=wind).items(): (changes if callable(v) else fixed)[k] = v
-        poses = [] if first else [run.p[None]]
+        poses = [] if first else [run.p.copy()]
         for n in range(-first, intervals+1, 30):          # whoever draws the film solves each stretch once, for all
             motion = []
             for i in range(n, min(n+30, intervals+1)):
@@ -206,11 +206,12 @@ class Cloth:
             some, state = whole(solved, run, steps, fixed, motion, local=once)
             run = copy(self)
             vars(run).update(state)
-            poses.append(some[max(-1-n, 0):])
-        frames = np.concatenate((*poses, poses[-1][-1:]))  # Hold the last pose for the final cubic segment.
+            # Keep views into the mapped stretches, including across the ends of a cubic segment.
+            poses.extend(some[max(-1-n, 0):])
+        poses.append(poses[-1])
         self.p[:], self.v[:] = state["p"], state["v"]      # who holds these arrays goes on seeing this cloth
         vars(self).update({k: v.copy() if isinstance(v, np.ndarray) else v for k, v in state.items() if k not in ("p", "v")})
-        return lambda t: between(frames, intervals+1 if t >= seconds else t*playback+1)
+        return lambda t: between(poses, intervals+1 if t >= seconds else t*playback+1)
 
 
 def solved(cloth, steps, fixed, motion):

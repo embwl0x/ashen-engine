@@ -330,12 +330,16 @@ def whole(function, *args, local=None):
     """As once(), for something the shot itself holds. Pass every input, including the samples of any
     callbacks. Outside a film the call runs here, with its usual cache if given as local."""
     where = getattr(trail, "film", None)
-    if not where: return local(function, *args) if local else function(*args)
-    key = name(function, (where, *args))
-    if not isinstance(key, str): return function(*args)
+    key = name(function, (where, *args)) if where else None
+    if not isinstance(key, str): return local(function, *args) if local else function(*args)
     path = f"{where}/{key}"
 
     def read():
+        if one := kept.get(key):
+            if fits(one.asked):
+                one.wanted()
+                return one.value, one.asked
+            lose(key)
         with suppress(Exception), open(path, "rb") as f:
             value, asked = wire.read(f.fileno())
             if fits(asked): return value, asked
@@ -345,12 +349,18 @@ def whole(function, *args, local=None):
             if found := read(): return found
             began = perf_counter()
             result = tracked(function, *args)
-            if perf_counter()-began <= least: return result
-            with suppress(Exception):
-                raws, rest = wire.words(result)
-                if (len(rest)+sum(a.nbytes for a in raws))*8 < shutil.disk_usage(where).free:
-                    put(path, (raws, rest))
-                    return read() or result
+            took = perf_counter()-began
+            if took <= least and not local: return result
+            if took > least:
+                with suppress(Exception):
+                    raws, rest = wire.words(result)
+                    if (len(rest)+sum(a.nbytes for a in raws))*8 < shutil.disk_usage(where).free:
+                        put(path, (raws, rest))
+                        if found := read(): return found
+            # Even when a stretch cannot be filed, this process need only solve it once.
+            one = Kept(result[0], took, result[1])
+            one.seal()
+            keep(key, one)
             return result
 
     value, asked = read() or make()

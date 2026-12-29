@@ -63,8 +63,9 @@ class Looks(Reader):
         return type(self), (self.shot, self.lenses)
 
     def sample(self, times):
-        # Inside a frame a plain call can go on the crew's list of work to lend a hand with.
-        return each(self.function if within() else self, times)
+        from .scene import Shot
+        # Only data can be lent inside another shot's Home. A script needs the Reader and its own imports.
+        return each(self.function if within() and isinstance(self.shot, Shot) else self, times)
 
     def function(self, time):
         lenses = self.shot.sites["lenses"] = Asked(self.lenses)

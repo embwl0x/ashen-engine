@@ -93,10 +93,10 @@ def ground_of(points,sharp,cell=.4,far=24):
     return lambda q:map_coordinates(field,((q-low)/cell).T,order=1,mode="nearest")
 
 
-def threads(j,shared): return 7 if shared and j==3 else min(j+1,3)
+def threads(j,shared): return 10 if shared and j==3 else min(j+1,3)
 
 
-def tailor(w,b,j,head,names,combed=True,shared=False):
+def tailor(w,b,j,head,names,combed=True,shared=False,pair=False):
     """Not `combed`, the hair comes as a function of how near it is seen."""
     from ..head import cut as traced, face
     from ..hair import comb
@@ -110,7 +110,8 @@ def tailor(w,b,j,head,names,combed=True,shared=False):
     m["point"] += skin.get("ears",0)
     scale = b.who["height"]/169
     weave = threads(j,shared)
-    weaves = (*LOOSE,weave) if weave>LOOSE[-1] else LOOSE
+    weaves = (*LOOSE,threads(3,True)) if pair or weave>LOOSE[-1] else LOOSE
+    farther = {}                           # the pieces whose corners change on the same set of points
     count,pitch = (108,48,18,8)[j],.74/scale
     joints = list(b.joints)
     at = {k:v*100 for k,v in b.joints.items()}
@@ -239,13 +240,19 @@ def tailor(w,b,j,head,names,combed=True,shared=False):
         if shoes.get("opening"): show &= ~(side&(points[:,1]<at["foot"+suffix][1]-(shoes["opening"]*.6+1.5)*scale)&(z<ankle))
         if shoes["shoe"] and not shoes.get("opening"): show &= ~(side&(z<ankle-2.5*scale))
     # Trim the underlayer before baking, leaving a turn-under inside each cuff.
-    t = b.triangles
-    if shared and j>=2:
-        # Cut the skin that will actually be drawn, including one row inside each opening.
-        t = b.coarser[j-2][t]
-        t = t[(t!=np.roll(t,1,1)).all(1)]
-    t = t[show[t].any(1)]
-    ids,t = np.unique(t,return_inverse=True)
+    def exposed(level):
+        t = b.triangles
+        if shared and level>=2:
+            # Cut the skin that will actually be drawn, including one row inside each opening.
+            t = b.coarser[level-2][t]
+            t = t[(t!=np.roll(t,1,1)).all(1)]
+        return t[show[t].any(1)].ravel()
+    t = exposed(j)
+    if pair:
+        far = exposed(3)
+        ids = np.union1d(t,far)
+        t,farther[0] = np.searchsorted(ids,t),np.searchsorted(ids,far)
+    else: ids,t = np.unique(t,return_inverse=True)
     rgb = np.tile(pigment(skin["color"]),(len(ids),1))
     k = np.full(len(ids),-9.)
     for name,c in w.get("prosthesis",{}).items():
@@ -275,11 +282,14 @@ def tailor(w,b,j,head,names,combed=True,shared=False):
             far = np.pad(warp.mean(1).cumsum(),(1,0))
             layers = layers+(abs(far-far[edge])<q.get("hem",1.3))[:,None]
         keep = keep or (lambda every:(thin(every,0,h-1),thin(every,0,l-1)))
+        picks = {every:keep(every) for every in weaves}
         y,x = (np.arange(k) for k in p.shape[:2])
         if j:
             # The lens can lose threads without losing the normal at a retained stitch.
-            y,x = keep(weave)
-            tri[-1] = grid[y[:,None],x].ravel()[indices(len(y),len(x))].astype("u4")
+            def corners(y,x): return grid[y[:,None],x].ravel()[indices(len(y),len(x))]
+            y,x = picks[weave]
+            tri[-1] = corners(y,x)
+            if pair: farther[len(tri)-1] = corners(*picks[weaves[-1]])
         edges = [np.zeros((0,2))]
         if j<2:
             dye = q.get("color","color")
@@ -310,7 +320,7 @@ def tailor(w,b,j,head,names,combed=True,shared=False):
                 (many,wa),(few,wb) = sorted((partner.pop(label),(edge,way)),key=lambda e:-len(e[0]))
                 seams = [*seams,(many,wa,few[np.rint(np.linspace(0,len(few)-1,len(many))).astype(int)],wb)]
         if closed: seams = [(grid[:,0],LEFT,grid[:,-1],RIGHT),*seams]
-        panels.append((start,end,dict(q,_edge=(end,np.concatenate(edges)),_weft=weft*.01,_warp=warp*.01,_seams=seams,_faced=np.stack(np.broadcast_arrays(layers**3-1,q.get("_pile",0)),2),_threads={every:keep(every) for every in weaves}),np.broadcast_to(pin,(h,l)).copy(),closed,size))
+        panels.append((start,end,dict(q,_edge=(end,np.concatenate(edges)),_weft=weft*.01,_warp=warp*.01,_seams=seams,_faced=np.stack(np.broadcast_arrays(layers**3-1,q.get("_pile",0)),2),_threads=picks),np.broadcast_to(pin,(h,l)).copy(),closed,size))
         return grid
 
     def measured(path,mask,level=False,part=None,near=7):
@@ -846,7 +856,8 @@ def tailor(w,b,j,head,names,combed=True,shared=False):
             layers = np.ones(p.shape[:2])
             layers[-6:] = 3
             layers[n+4:] += np.clip(1-np.arange(columns)*PITCH/(5*scale),0,1)
-            cut_panel(p,weft,warp,None,dict(q,_hems=(0,)),np.pi*(2*u-.5)[None]*np.ones((len(p),1)),pin,False,joins,layers=layers)
+            cut_panel(p,weft,warp,None,dict(q,_hems=(0,),_lining=True),np.pi*(2*u-.5)[None]*np.ones((len(p),1)),pin,False,joins,
+                      lambda every:(thin(every,0,n-1,len(p)-1),thin(every,0,columns-1)),layers=layers)
             if j<3:
                 dye = q.get("color","color")
                 onto(p,np.arange(len(p)-6,len(p)),np.arange(columns),.14,dye,.05)
@@ -857,6 +868,7 @@ def tailor(w,b,j,head,names,combed=True,shared=False):
                 panels[-1] = (*panels[-1][:-1],size)
     def cover(q):
         nonlocal bind
+        q = dict(q,_lining=True)
         bind = trunk
         gap = q.get("opening",0)
         if q.get("top",140)<135:
@@ -969,7 +981,12 @@ def tailor(w,b,j,head,names,combed=True,shared=False):
         p = attach(p)
         for panel in ([p,p[:,::-1]*[-1,1,1]] if q.get("mirror") else [p]):
             if folds:=q.get("folds"): make(q|dict(gathers=np.linspace(.8,.2,int(np.ceil(folds)))),panel,None,a,np.linspace(1,0,len(p)),not gap,bone)
-            else: fabric(panel,bone,q,a)
+            else:
+                fabric(panel,bone,q,a)
+                if shared and j>=2 and not gap:
+                    # The two ends of a ring have different cloth coordinates but one normal.
+                    normal = rows[-1][:,3:6].reshape(panel.shape)
+                    normal[:,[0,-1]] = norm(normal[:,0]+normal[:,-1])[:,None]
 
     def wound(q):
         """A strip of cloth laid round the body along a way of angles, heights, the width it takes up there and maybe the
@@ -1069,7 +1086,9 @@ def tailor(w,b,j,head,names,combed=True,shared=False):
     start = size
     def portrait(p,t,c,bone,k,uv=None,n=None):
         p = (p-[0,0,human.EYES])*reach+home
-        if size==start:
+        if size!=start: return add(p,t,c,skull,k,uv,n)
+        lower = np.array(throat)
+        def jaw(p,t,c):
             # Cut below the jaw, higher at the nape. Keep face indices for speech.
             h = (p[:,2]-home[2]-.32*(p[:,1]-home[1]))/reach
             keep = h > -11.8
@@ -1090,18 +1109,24 @@ def tailor(w,b,j,head,names,combed=True,shared=False):
             edge = edge[h[edge].min(1)<-8]
             _,index,num = np.unique(np.sort(edge,axis=1)@[len(p),1],return_index=True,return_counts=True)
             path = dict(edge[index[num==1]])
-            if path and throat:
+            bridge = None
+            if path and len(lower):
                 rim = [min(path,key=h.__getitem__)]
                 while (v:=path.pop(rim[-1],rim[0]))!=rim[0]: rim.append(v)
                 rim = np.array(rim)
-                lower = np.array(throat)
                 from ..body import seam
-                both = np.r_[lower,start+rim]
+                both = np.r_[lower,size+rim]
                 bridge = both[seam(np.vstack((points[b.ring],p[rim])),np.arange(len(lower)),len(lower)+np.arange(len(rim)))]
-                tri.append(bridge.ravel())
-                throat.extend(start+rim)
+                throat.extend(size+rim)
                 c += (pigment(skin["color"])-c)*around(-h,10,3)[:,None]
-        add(p,t,c,skull,k,uv,n)
+            add(p,t,c,skull,k,uv,n)
+            if bridge is not None: tri[-1] = np.r_[bridge.ravel(),tri[-1]]
+        if pair:
+            # Both faces use the same points, but the cut at the jaw follows different edges.
+            jaw(p,traced(3,False)[1],c.copy())
+            far = tri.pop()
+            farther[len(tri)] = far
+        jaw(p,t,c)
     play = face(w,m,head if shared else min(head,2),portrait)
     hair = comb(w,m,head) if combed else partial(comb,w,m)
     # What cloth meets of the head and the neck is the same from near and far.
@@ -1229,7 +1254,9 @@ def tailor(w,b,j,head,names,combed=True,shared=False):
     else:
         v[bare,12] = -1
         v[v[:,12]==-10,12] = -4.22
-    return v,np.concatenate(tri).astype("u4"),panels,hair,play,np.r_[(home-[0,0,human.EYES*reach])*.01,reach,start,portrait_end],ids,(throat,under[ids]*.01),screen,crown
+    t = np.concatenate(tri).astype("u4")
+    if pair: t = t,np.concatenate([farther.get(i,c) for i,c in enumerate(tri)]).astype("u4")
+    return v,t,panels,hair,play,np.r_[(home-[0,0,human.EYES*reach])*.01,reach,start,portrait_end],ids,(throat,under[ids]*.01),screen,crown
 
 
 def sample(p,offset,y,x):
