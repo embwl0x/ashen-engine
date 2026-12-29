@@ -1,6 +1,6 @@
 """The frames of a film, drawn from its shots by whoever has a hand free. Two shots in one process see nothing of one another,
 and with each frame comes what its shots were made from, so a film draws again only what somebody changed."""
-from contextlib import closing, redirect_stdout, suppress
+from contextlib import closing, contextmanager, redirect_stdout, suppress
 from functools import cache, partial
 from hashlib import file_digest, sha256
 import json
@@ -14,7 +14,7 @@ import numpy as np
 import ready
 
 from ashen_core import Renderer
-from . import quality
+from . import live, quality
 from .crew import Work
 from .machine import LEDGER
 from .once import LIES, STORE, hangs, stamp, trail, went
@@ -45,7 +45,6 @@ def digest(path, look, whole=False):
 
 def script(path):
     """The bytes every helper will run, with the stamp from before the read."""
-    from . import live
     look, text = stamp(path), live.script(path)
     return text, (look, sha256(text).hexdigest()[:20])
 
@@ -168,6 +167,7 @@ class Home:
             path = path or "."
         if not isinstance(path, (str, bytes, os.PathLike)): return
         path = os.path.abspath(os.fsdecode(path))
+        if path == str(live.ALLOWED): return
         mode, flags = args[1:3] if event == "open" else (None, 0)
         if event == "os.rename" or (any(c in mode for c in "wax+") if isinstance(mode, str) else (flags or 0) & (os.O_WRONLY | os.O_RDWR)):
             if Home.now: Home.now.wrote.add(path)
@@ -242,7 +242,6 @@ TAKE = re.compile(r"(shot|sound|score|watch)-[a-z0-9_]{8}")
 def along(original, files, folder):
     """Bring the files a shot read beside itself, to the same places in the folder of its take. Gives what the programs among
     them hash to, or None where there is nothing to bring."""
-    from . import live
     home, takes, ran = original.parent, ROOT/"takes", None
     for name, look in [*files.items()]:
         path = Path(name)
@@ -383,8 +382,11 @@ class Reel(Work):
                 self.layers[first], self.layers[other] = self.layers[other], self.layers[first]
         for one in [q for q in self.layers if q not in wanted][:-1]:           # one more may stay, as a blend leads on to the next
             self.layers.pop(one).close()
-        for one in wanted:
-            if one not in self.layers: self.layers[one] = Layer(self.draws[one[0]], self.job)
+        for one, layer in zip(wanted, piece["layers"]):
+            if one not in self.layers:
+                draw = self.draws[one[0]]
+                with at_shot(layer, i, draw["from"], self.job["fps"]/draw.get("speed", 1)):
+                    self.layers[one] = Layer(draw, self.job)
         layers = [self.layers[one] for one in wanted]
         # Only an opened shot knows whether it actually gathered neighbouring views.
         overlap = max((2*l.draw.memory for l in layers if l.draw), default=0)
@@ -444,12 +446,32 @@ def fade(images, share, dim):
     return out
 
 
+@contextmanager
+def at_shot(layer, i, first, fps):
+    try:
+        yield
+    except Exception as exc:
+        if "shot" in layer: exc.shot = layer["shot"]
+        if fps and not hasattr(exc, "second"): exc.second = round(first+(layer["at"]+i)/fps, 4)
+        raise
+
+
 def blend(draws, piece, i, hdr):
     """Begin frame i of a piece from its layers, with its titles. Gives a call that finishes it."""
     layers = piece["layers"]
     if not draws:
         raise ValueError("A piece needs a shot")
-    started = [draw(l["at"]+i) for draw, l in zip(draws, layers)]
+
+    def begin(draw, layer):
+        where = layer, i, getattr(draw, "first", 0), getattr(draw, "fps", None)
+        with at_shot(*where):
+            finish = draw(layer["at"]+i)
+
+        def picture():
+            with at_shot(*where): return finish()
+        return picture
+
+    started = [begin(draw, l) for draw, l in zip(draws, layers)]
     share = [1.]*len(layers)
     for k, l in enumerate(layers):
         if l["fade"]:
