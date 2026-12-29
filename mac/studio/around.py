@@ -24,7 +24,7 @@ from scipy.spatial.transform import Rotation
 
 from . import collar, daylit, drape, eyes, hairdo, kit, knobs, lugs, muscles, skull, spectacles, stance, strips, torso, visage
 from .bones import BIND, Bent, Binding, Limb, Skeleton, outer, split, told
-from .crew import each, hands, once
+from .crew import each, hands
 from .match import View, seat
 from .place import fill, native, notice, strands_through
 from .schema import Problem
@@ -2369,7 +2369,7 @@ class Around(Skeleton):
         if "bind" in made: made = self.resized(made, p)
         self.bind = made["bind"].astype(BIND, copy=False) if "bind" in made else self.tied(p, piece, made["field"], o["f"]); cloth = made.get("cloth")
         if "bind" not in made and (hung := drape.of(self, p, o["n"], o["f"], piece, self.bind, o["colour"])): cloth, self.bind = hung
-        cloth = drape.soft(cloth) if cloth else None; self.drape = drape.Drape(cloth, self) if cloth else None; self.some = outer(p, self.bind, self.start[-1]+(self.drape.many if cloth else 0)); self.loose = bool(self.bind["loose"].max(initial=0) > 0)
+        self.drape = drape.Drape(cloth, self) if cloth else None; self.some = outer(p, self.bind, self.start[-1]+(self.drape.many if cloth else 0)); self.loose = bool(self.bind["loose"].max(initial=0) > 0)
         if cloth and "form" in cloth: self.rest.worn.cut = self.start[-1]      # first knot of a gown
         flesh = self.bind
         if cloth and "form" in cloth:                                  # the top of a gown goes on into its skirt, so behind her both hang from the hips
@@ -2398,10 +2398,9 @@ class Around(Skeleton):
     def resized(self, made, p):
         """What was kept in metres at the old height, in metres at this one."""
         self.saved_height = made.get("height") or self.old_height(made, p)
+        if d := made.get("cloth"): made = dict(made, cloth=drape.soft(d, self.height/self.saved_height))
         if self.saved_height == self.height: return made
         made = dict(made, height=self.height, bind=made["bind"].copy()); k = np.float32(self.height/self.saved_height); made["bind"]["middle"] *= k; made["bind"]["fall"] *= k
-        if d := made.get("cloth"):
-            d = dict(d, **{q: d[q]*k for q in ("knots", "form", "bodies") if q in d}); made["cloth"] = dict(d, **once(drape.settled, d))      # as heavy as before, so it does not sag in proportion
         if "join" in made: walls, tags = made["join"]; q = np.frombuffer(walls, "f4").copy(); many = np.frombuffer(walls, np.int32, 1, 128)[0]; q[[0, 1, 2, 4, 5, 6]] *= k; q[[3, 7]] /= k; q[8:16] *= k; q[40:40+4*many**3] *= k; made["join"] = q.tobytes(), tags      # laid out as `joined` does
         return made
 

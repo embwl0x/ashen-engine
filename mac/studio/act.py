@@ -1092,7 +1092,7 @@ class Hands:
             obj.position,obj.transform = np.linalg.solve(R,obj.position-T),np.linalg.solve(R,obj.transform)
         return obj
 
-    def run(self,actors,order=()):
+    def run(self,actors,order=(),stop=None):
         # Break ties in the order the actors stood at the event, even if one has since left.
         ends = [at for at,_ in order]
         def enqueue(when,i,k,g):
@@ -1109,6 +1109,7 @@ class Hands:
                 enqueue(when,i,k,g)
             except StopIteration as done:
                 self.made[k] = done.value
+                if stop is not None and k==stop: return
 
     def apply(self,props,t,names=None):
         for name in self.moving if names is None else names:
@@ -1131,9 +1132,11 @@ def same_part(who,before,now,props,fields=FOOTWORK):
     return lines(before[0])==lines(now[0])
 
 
-def together(shot,t,props,players,hands,check=None,only=None,steps=None):
-    """Follow the things each actor needs back to the people who moved them."""
+def together(shot,t,props,players,hands,check=None,only=None,steps=None,until=None):
+    """Follow the things each actor needs back to the people who moved them.
+    For speech, keep today's cast but run its clock up to the requested deed."""
     hands.shot,hands.time,hands.samples[t] = shot,t,(props,players)
+    if until is not None: hands.samples[np.inf] = hands.samples[t]
     known = getattr(shot,"targets",None)
     order,since = [],{}
     if known is None:
@@ -1156,11 +1159,11 @@ def together(shot,t,props,players,hands,check=None,only=None,steps=None):
         order.reverse()
     limits = {}
     if only is not None:
-        need = set(known[only][1]) if only in known else {only}
+        need = {name for name,i in known[only][1].items() if until is None or i<until} if only in known else {only}
         while need:
             name = need.pop()
             for who,(moved,used) in known.items():
-                if name in moved and moved[name]>limits.get(who,-1):
+                if who!=only and name in moved and moved[name]>limits.get(who,-1):
                     limits[who] = moved[name]
                     need.update(k for k,i in used.items() if i<=limits[who])
     actors,stamp = {},[]
@@ -1177,10 +1180,11 @@ def together(shot,t,props,players,hands,check=None,only=None,steps=None):
         landings = steps.setdefault((who,at,since.get(k,-1)),[]) if steps is not None else None
         limit = limits.get(k) if only!=k else None
         if at<t and limit is None and steps is None: limit = max(known[k][0].values())
+        if until is not None and at==t: at = np.inf
         actors[k] = sequence(at,settings,seed,None,pos,heading,items,check=check,source=(shot,who),
-                             hands=hands,props_only=limit,landings=landings,since=since.get(k,-1))
+                             hands=hands,props_only=limit,landings=landings,since=since.get(k,-1),until=until)
     if len(actors)>1 or order: hands.cast = hashlib.sha1(json.dumps(stamp,default=str).encode()).digest()
-    hands.run(actors,order)
+    hands.run(actors,order,stop=only if until is not None else None)
 
 
 def timings(shot,t):
@@ -1362,7 +1366,7 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
         end = row.get("by",start+waits+(total-waits)*np.sqrt(size)/speed)
         if end<=start or span<=0: raise ValueError("Give a positive duration or a later by in seconds")
         if i+1<len(rows): starts.append(end)
-        if i+1==until: return starts
+        if props_only is None and i+1==until: return starts
         if path:
             # Waits are in seconds. Only movement and any following sit share the change of pace.
             available = end-start-waits
@@ -1541,9 +1545,11 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
             if need>=len(starts):
                 # Seek on the same clock without moving the props in this frame.
                 ahead = Hands()
-                ahead.shot,ahead.time,ahead.samples[np.inf] = hands.shot,np.inf,hands.samples[t]
-                ahead.run({who:sequence(np.inf,settings,seed,color,pos,initial_heading,props,source=source,
-                                        hands=ahead,since=since,until=need)})
+                if source:
+                    together(shot,t,*hands.samples[t],ahead,only=who,until=need)
+                else:
+                    ahead.shot,ahead.time,ahead.samples[np.inf] = None,np.inf,hands.samples[t]
+                    ahead.run({who:sequence(np.inf,settings,seed,color,pos,initial_heading,props,hands=ahead,until=need)})
                 starts = ahead.made[who]
             said = speech(rows,starts,said)
         book["speech"] = said

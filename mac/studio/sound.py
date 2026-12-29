@@ -15,7 +15,7 @@ import numpy as np
 import media
 from publish import publish
 from . import score, ways
-from .effects import LENGTHS, SURFACES, layer
+from .effects import LENGTHS, SURFACES, bounds, layer
 from .dialogue import MISSING, SAY, ROOMS, duck, finish, voiced
 from .machine import Machine
 from .orchestra import INSTRUMENTS, RATE, VOICE, movements, notes
@@ -254,7 +254,8 @@ def plan(args, seconds, default="auto", original=False, *, weather=False, shot=N
         previous = change["at"]
     for group in ("cues","clips"):
         for i,item in enumerate(data.get(group,[])):
-            if item["at"]>=seconds:
+            # A checked shot cue can end at the film's last rounded frame.
+            if item["at"]>=seconds and not (isinstance(item,Made) and bounds(item)[0]<round(seconds*RATE)):
                 raise Problem(f"{group}.{i}.at",f"Choose a time before {seconds:g} seconds")
             if group=="clips":
                 try:
@@ -275,10 +276,11 @@ def plan(args, seconds, default="auto", original=False, *, weather=False, shot=N
                     raise Problem(f"cues.{i}.wave","Use wave on a tone or laser")
                 if kind=="rise" and not item["at"]:
                     raise Problem(f"cues.{i}.at","A rise ends at its cue time. Choose a time above 0")
-                if item.get("count",1)>1 and "every" not in item:
-                    raise Problem(f"cues.{i}.every","Set seconds between repeats")
-                if item["at"]+(item.get("count",1)-1)*item.get("every",0)>=seconds:
-                    raise Problem(f"cues.{i}.count","Last repeat must start before the end")
+                if item.get("count",1)>1:
+                    if "every" not in item:
+                        raise Problem(f"cues.{i}.every","Set seconds between repeats")
+                    if item["at"]+(item["count"]-1)*item["every"]>=seconds:
+                        raise Problem(f"cues.{i}.count","Last repeat must start before the end")
     if sum(c.get("count",1) for c in data.get("cues",[]))-len(made)>512:
         raise Problem("cues","Use at most 512 sounds including repeats")
     if "surfaces" in data or any("material" in c for c in data.get("cues",[])):
