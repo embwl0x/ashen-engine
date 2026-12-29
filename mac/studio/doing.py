@@ -88,7 +88,7 @@ def until(t): return AFTER*np.ceil((max(t, 0)+4)/AFTER)      # what comes later 
 
 def moment(body, words, t, seed=0):
     """What a body does at second t, told some words as `said` takes them."""
-    end = until(t); return laid(body, said(words, end, seed), seed, end).at(t)
+    end = until(t); move = laid(body, said(words, end, seed), seed, end); return dict(move.at(t), soon=move.soon(t), down=[any(c["part"] == f and c["begin"] <= t < c["end"] for c in move.contacts) for f in weight.FEET])
 
 
 def measures(height, **sizes): return json.dumps(dict(height=round(float(height), 5), **{k: v if isinstance(v, str) else round(float(v), 5) for k, v in sizes.items()}))

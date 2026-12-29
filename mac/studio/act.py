@@ -1118,7 +1118,7 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,
         if t<=end or i==len(rows)-1: break
         before = grip,target,d
         if "play" in row:
-            way,turned = led.deed(b,row,end-start,end-start,seed)[1]["home"]
+            way,turned = led.deed(b,row,end-start,end-start,seed,not route and seat is None)[1]["home"]
             place = place+facing@[*way,0]
             heading += turned
         if beats: place = np.asarray(beats[-1].get("to",place))
@@ -1249,7 +1249,8 @@ def stance(t,grip,target,*,actor,plan,row,name,held,place,heading,support,seat,b
     base["breath"] += brace*(2.6*np.sin(4.7*t+seed)-2*val("carry"))
     base["lean"] += brace*(13-16*val("carry"))
     if "play" in row:
-        base["_led"] = led.deed(b,row,t-start,end-start,seed)
+        base["_led"] = led.deed(b,row,t-start,end-start,seed,not route and seat is None)
+        if route: base["_route"] = True
         way,turned = base["_led"][1]["home"]
         base.update(to=base["to"]+facing@[*way,0],heading=heading+turned)
     if "flight" in row:

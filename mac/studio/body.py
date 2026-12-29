@@ -922,13 +922,13 @@ class Body(SimpleNamespace):
                 beats = do.pop("beats")
                 do.pop("like",None)
                 do = [intention(r)|do for r in beats]
-        from .led import lead, told as asked
+        from .led import lead, stands, told as asked
         first = do[0] if isinstance(do,list) and do else do or {}
         led = None if walk else first["_led"] if "_led" in first else asked(self,do,u)
         if led and "_led" not in first:
             # Everything goes on from where a dance has come to.
             way,turned = led[1]["home"]
-            def went(r): return r|dict(to=np.asarray(r.get("to",(0,0,0)))+rotate(z=r.get("heading",0))@[*way,0],heading=r.get("heading",0)+turned)
+            def went(r): return r if stands(r) else r|dict(to=np.asarray(r.get("to",(0,0,0)))+rotate(z=r.get("heading",0))@[*way,0],heading=r.get("heading",0)+turned)
             do = [went(r) for r in do] if isinstance(do,list) else went(do)
         rows = goals(do if do is not None else {},u)
         if len(rows)==2:
@@ -940,8 +940,11 @@ class Body(SimpleNamespace):
                     left[key] = right[key] = obj
         keep = {}
         if led:
-            # What holds, reaches or looks at something stays with it.
+            # What sits, walks, holds, reaches or looks at something stays with it. There a hand leaves what it does only for something to do.
+            below = sum(w for w,r in rows if stands(r))
             keep = {"hand"+k:1 if aim and k[1:] in aim else sum(w for w,r in rows if any(a+k in r for a in ("hand","reach","hold"))) for k,_ in SIDE}
+            keep = {k:max(v,below*(1-led[1]["soon"][i])) for i,(k,v) in enumerate(keep.items())}
+            keep |= dict(body=below,**{"foot"+k:sum(w for w,r in rows if "foot"+k in r) for k,_ in SIDE})
             keep["head"] = sum(w for w,r in rows if "gaze" in r and "_led" not in r)
             origin = sum(w*np.asarray(r.get("to",(0,0,0)),float) for w,r in rows)
             world = rotate(z=sum(w*r.get("heading",0) for w,r in rows))
@@ -949,6 +952,8 @@ class Body(SimpleNamespace):
         if led and led[0]>.9999 and not any(keep.values()): M,T = np.tile(world,(len(self.joints),1,1)),np.tile(origin,(len(self.joints),1))
         else: M,T = skeleton(self,u,walk,turn or {},grip,aim or {},rows,ground,do)
         if led and led[0]: M,T = lead(self,M,T,*led,origin,world,turn or {},keep,ground)
+        path = rows[0][1].get("_path")
+        if led and path and not (path.support and (below or led[0]<.5)): path.support = (path.support or {})|{k:led[1]["down"][i] for i,(k,_) in enumerate(SIDE)}
         told = [(w,{k:v for k,v in r.items() if k.startswith(("reach","hand","hold")) or k in ("lap","touch","grasp","seat","seat_half")}) for w,r in rows]
         if "_seat" in rows[0][1]:
             weight,target = rows[0][1]["_seat"]

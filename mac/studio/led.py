@@ -55,15 +55,21 @@ def told(b, track, u):
 def how(row): return tuple((k, row[k]) for k in ("bpm", "beat", "big") if k in row)
 
 
-def deed(b, row, t, long, seed):
-    """The same for one deed of a person that lasts some seconds: how much of the body it leads, and the pose."""
-    return float(ease(0, .3, t)*(1-ease(long-.3, long, t))), moment(b, ((row["play"], 0., long, how(row)),), t, seed)
+def deed(b, row, t, long, seed, free=True):
+    """The same for one deed of a person that lasts some seconds: how much of the body it leads, and the pose. Who sits or walks a route is not `free` to go where a dance goes."""
+    q = moment(b, ((row["play"], 0., long, how(row)),), t, seed); return float(ease(0, .3, t)*(1-ease(long-.3, long, t))), q if free else dict(q, home=(np.zeros(2), 0.))
+
+
+def stands(row):
+    """Whether what is asked for says already where the hips and the feet are. Then a phrase has only what is above them."""
+    return any(k in row for k in ("seat", "route", "_route")) or bool(row.get("travel"))
 
 
 def lead(b, M, T, much, q, origin, world, turn, keep, ground=None):
-    """The bones M, T gone over to the pose q as far as `much`. The hands and the head stay where they were as far as `keep` says."""
+    """The bones M, T gone over to the pose q as far as `much`. The hands, the feet and the head stay where they were as far as `keep` says.
+    So does the `body` that sits or walks: there the back only adds what the phrase does with it, and the arms go along with the chest."""
     j, names = b.joints, list(b.joints); at, W = q["at"], {k: world @ v for k, v in q["turn"].items()}; up = {n: names[h] for n, h in zip(names, b.parent) if h >= 0}
-    was, stood = dict(zip(names, M)), {n: M[i] @ j[n]+T[i] for i, n in enumerate(names)}; own = {n: was[h].T @ was[n] for n, h in up.items()}; G, P = {"Root": world}, {"Root": origin+world @ j["Root"]}
+    was, stood = dict(zip(names, M)), {n: M[i] @ j[n]+T[i] for i, n in enumerate(names)}; own = {n: was[h].T @ was[n] for n, h in up.items()}; fixed = keep["body"]; free = much*(1-fixed); G, P = {"Root": world}, {"Root": origin+world @ j["Root"]}
     lift = np.array([0, 0, min(ground(*(origin+world @ at[s+"_foot"])[:2]) for s in ("left", "right"))-origin[2]]) if ground else np.zeros(3)
 
     def towards(n, goal, w):
@@ -84,15 +90,20 @@ def lead(b, M, T, much, q, origin, world, turn, keep, ground=None):
 
     head = much*(1-keep["head"]); hips = .5*(j["thigh_l"]+j["thigh_r"])-j["pelvis"]
     for n, k in BACK.items():
-        towards(n, W[k], head if n in ("neck_01", "head") else much)
-        if n == "pelvis": P[n] = stood[n]*(1-much)+(origin+lift+world @ at[k]-G[n] @ hips)*much
+        w, goal = head if n in ("neck_01", "head") else free if n == "pelvis" else much, W[k]
+        if fixed and n != "pelvis": more = G[up[n]] @ own[n] @ q["turn"][BACK[up[n]]].T @ q["turn"][k]; goal = goal @ part(goal.T @ more, fixed)
+        towards(n, goal, w)
+        if n == "pelvis": P[n] = stood[n]*(1-free)+(origin+lift+world @ at[k]-G[n] @ hips)*free
         else: follow(n)
+    if fixed: aside = part(G["spine_03"] @ W["chest"].T, fixed); W = {n: aside @ v if n.endswith(("collar", "arm", "hand")) else v for n, v in W.items()}
     for k, s in SIDE:
         side = "left" if s > 0 else "right"; foot, ball, collar, arm, fore, hand = (n+k for n in ("foot", "ball", "clavicle", "upperarm", "lowerarm", "hand")); spot = origin+world @ at[side+"_foot"]
         if ground: spot = spot+[0, 0, ground(*spot[:2])-origin[2]]
-        limb("thigh"+k, "calf"+k, foot, (side+"_thigh", side+"_shin"), stood[foot]*(1-much)+spot*much, much); G[foot] = was[foot] @ part(was[foot].T @ W[side+"_foot"], much); towards(ball, W[side+"_toes"], much); follow(ball)
+        w = free*(1-keep[foot]); limb("thigh"+k, "calf"+k, foot, (side+"_thigh", side+"_shin"), stood[foot]*(1-w)+spot*w, free); G[foot] = was[foot] @ part(was[foot].T @ W[side+"_foot"], w); towards(ball, W[side+"_toes"], w); follow(ball)
         w = much*(1-keep[hand]); towards(collar, W[side+"_collar"], w); follow(collar)
-        limb(arm, fore, hand, (side+"_arm", side+"_forearm"), stood[hand]*(1-w)+(origin+lift+world @ at[side+"_hand"])*w, w)
+        there = origin+lift+world @ at[side+"_hand"]
+        if fixed: follow(arm); there = there*(1-fixed)+(P[arm]+aside @ world @ (at[side+"_hand"]-at[side+"_arm"]))*fixed
+        limb(arm, fore, hand, (side+"_arm", side+"_forearm"), stood[hand]*(1-w)+there*w, w)
         G[hand] = was[hand] @ part(was[hand].T @ W[side+"_hand"] @ frame(DOWN, [0, -1, 0]) @ frame(j["middle_01"+k]-j[hand], j["index_01"+k]-j["pinky_01"+k]).T, w)
         along = P[hand]-P[fore]; along = along/np.linalg.norm(along); G[fore] = spin(along*.6*w*doing.twist(G[hand] @ G[fore].T, along, w*s*float(q["twist"][int(s < 0)]))) @ G[fore]      # the forearm does most of the rolling
         if w:
