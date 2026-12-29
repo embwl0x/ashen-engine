@@ -127,7 +127,7 @@ struct CoreObject {
 #define CORE_TAG(drawn) (drawn)
 #endif
 
-#if ASHEN_CITY
+#if ASHEN_CITY || ASHEN_PATHS
 // BEGIN TOWN
 // Every window has one number, however its house is drawn: far off it is painted on the wall, near by it is a pane. What burns
 // in it follows from that number alone. studio.urban deals the same ones.
@@ -2294,6 +2294,47 @@ inline float3 skyLight(float3 dir, constant CoreView &view, bool glossy) {
          + (glossy ? sun * view.directionAndPower.w * view.sunlightAndAmbient.xyz : float3(0));
 }
 
+#if ASHEN_CITY && ASHEN_TRACE || ASHEN_PATHS
+// What shines in a town by itself: lamps, signs, cars and windows with somebody at home. Rays have no screen derivatives.
+// `asked` leaves out what stands among the lamps too.
+inline float3 townShine(const device CoreObject &o, CoreMet hit, CoreHit surface, float3 finish, float3 normal, constant CoreView &view, bool asked = false) {
+    if (o.finish.z != -20.f || !o.surface || view.world.w<=0.f) return 0.f;
+    float3 shine = 0.f;
+    int part = int(round(abs(o.surface[2*surface.corner.x+1].z)*128.f))%16;
+    if (asked && part!=3 && part!=9) return 0.f;
+    float night = cityNight(view);
+    if (part==13) {
+        int is = int(round(abs(o.surface[2*surface.corner.x+1].z)*128.f))>>7;
+        if (is==5) shine = float3(1.f,.90f,.72f)*(.2f+4.f*night);
+        if (is==6) shine = float3(1.f,.018f,.006f)*(.15f+1.6f*night);
+        if (is==9) shine = surface.albedo*(.2f+1.2f*night);
+    }
+    if (part==8 || part==9) shine = surface.albedo*(part==8 ? 2.5f : 1.2f)*(.09f+night);
+    if (part==2) shine = surface.albedo*fmod(finish.x,64.f)*float3(int3(round(finish.y))>>int3(0,5,10)&31)*(view.world.w*(.27f+.73f*night)/31.f);
+    if ((part==3 || part==15) && abs(normal.z)<.6f) {
+        uint3 i = surface.corner;
+        float2 uv = hit.triangle_barycentric_coord;
+        float3x2 own = float3x2(finish.xy,coreFinish(o,i.y).xy,coreFinish(o,i.z).xy);
+        float2 over = part==3 ? float2(1024.f,1.f) : float2(2.f), first = floor((finish.xy+(part==3 ? 0.f : .5f))/over)*over;
+        float2 at = own*float3(1.f-uv.x-uv.y,uv)-first;
+        float3 light = surface.albedo;
+        float2 tenant = first.xy*.5f, size = .478f;
+        if (part==3) {
+            int code = int(round(abs(o.surface[2*i.x+1].z)*128.f));
+            at.y *= 1024.f;
+            light = townLight(first.y);
+            tenant = townWindow(first.x/1024.f,floor(at.yx),(code>>21)&2,floor(first.y/4096.f));
+            size = float2((code>>14)&127,(code>>7)&127)/254.f;
+        }
+        if (all(abs(fract(at)-.5f)<size) && tenant.x<townHour(night,view.world.w)) {
+            float3 habit = townHabits(tenant.y);
+            shine = townLamp(light,habit)*(.08f+.7f*night);
+        }
+    }
+    return shine;
+}
+#endif
+
 // The light of the place where a ray ends. `lamps` is what they send there.
 inline float3 hitLight(CoreMet hit, CoreHit surface, float3 wp, float3 normal, float3 dir, CoreWorld sceneAS, const device CoreObject *mesh,
                        constant CoreView &view, CoreShadow shadow, bool glossy, float3 lamps, float2 sought) {
@@ -2314,39 +2355,7 @@ inline float3 hitLight(CoreMet hit, CoreHit surface, float3 wp, float3 normal, f
     if (sought.x > 0.f && o.finish.w > 0.f) glow *= sought.y/(sought.y+sought.x*glowChance(o,surface.corner,dir,hit.distance));
     float3 shine = float3(0);
 #if ASHEN_CITY && ASHEN_TRACE
-    // The wet road sees the lamps and pools of light in windows. Rays have no screen derivatives.
-    if (glossy && o.finish.z == -20.f && o.surface && view.world.w>0.f) {
-        int part = int(round(abs(o.surface[2*surface.corner.x+1].z)*128.f))%16;
-        float night = cityNight(view);
-        if (part==13) {
-            int is = int(round(abs(o.surface[2*surface.corner.x+1].z)*128.f))>>7;
-            if (is==5) shine = float3(1.f,.90f,.72f)*(.2f+4.f*night);
-            if (is==6) shine = float3(1.f,.018f,.006f)*(.15f+1.6f*night);
-            if (is==9) shine = surface.albedo*(.2f+1.2f*night);
-        }
-        if (part==8 || part==9) shine = surface.albedo*(part==8 ? 2.5f : 1.2f)*(.09f+night);
-        if (part==2) shine = surface.albedo*fmod(finish.x,64.f)*float3(int3(round(finish.y))>>int3(0,5,10)&31)*(view.world.w*(.27f+.73f*night)/31.f);
-        if ((part==3 || part==15) && abs(normal.z)<.6f) {
-            uint3 i = surface.corner;
-            float2 uv = hit.triangle_barycentric_coord;
-            float3x2 own = float3x2(finish.xy,coreFinish(o,i.y).xy,coreFinish(o,i.z).xy);
-            float2 over = part==3 ? float2(1024.f,1.f) : float2(2.f), first = floor((finish.xy+(part==3 ? 0.f : .5f))/over)*over;
-            float2 at = own*float3(1.f-uv.x-uv.y,uv)-first;
-            float3 light = surface.albedo;
-            float2 tenant = first.xy*.5f, size = .478f;
-            if (part==3) {
-                int code = int(round(abs(o.surface[2*i.x+1].z)*128.f));
-                at.y *= 1024.f;
-                light = townLight(first.y);
-                tenant = townWindow(first.x/1024.f,floor(at.yx),(code>>21)&2,floor(first.y/4096.f));
-                size = float2((code>>14)&127,(code>>7)&127)/254.f;
-            }
-            if (all(abs(fract(at)-.5f)<size) && tenant.x<townHour(night,view.world.w)) {
-                float3 habit = townHabits(tenant.y);
-                shine = townLamp(light,habit)*(.08f+.7f*night);
-            }
-        }
-    }
+    if (glossy) shine = townShine(o,hit,surface,finish,normal,view);      // the wet road sees it
 #endif
 #if ASHEN_AMONG
     if (o.paint) {
@@ -4979,6 +4988,9 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 #endif
     if (open) {
         float thin = 0.f, mirror = max(.04f,.2f*in.reflection);
+#if ASHEN_CITY
+        if (road) mirror = .02f;                                 // water, which knows by itself how much more it mirrors at a slant
+#endif
         bool flesh = false;
 #if ASHEN_LIFE
         const float3 looks = living(in,n,v,ground,base,float3(0.f),0.f,view,sceneAS,mesh,shadow);

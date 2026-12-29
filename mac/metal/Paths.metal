@@ -604,6 +604,8 @@ kernel void coreWalk(texture2d<float,access::read> own [[texture(0)]], texture2d
 #endif
                        );
             float3 light = s.own;
+            const CoreHit here = coreHit(o,met.primitive_id,met.triangle_barycentric_coord);
+            light += townShine(o,met,here,coreFinish(o,here.corner.x),s.round,view,asked && lamps>0);
             if (o.turn[1].w>0.f) {
                 float share = 1.f;
                 if (asked && o.finish.w>0.f && glows>0) share = bent ? 0.f : chance/(chance+glowChance(o,coreHit(o,met.primitive_id,met.triangle_barycentric_coord).corner,way,run));
