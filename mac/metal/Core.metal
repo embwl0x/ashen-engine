@@ -5823,7 +5823,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
             float crown = (-in.finish.z-(ASHEN_LIFE == 1 ? 9.41f : 2.41f))/.07f;
             base = oralColor(base,crown,in.finish.y);
             float2 gloss = oralGloss(crown);
-            roughness = gloss.x; mirror = gloss.y;
+            roughness = gloss.x; mirror = gloss.y; flesh = true;      // light goes on inside a tooth and the gums too
         }
 #if ASHEN_LIFE
         else {
