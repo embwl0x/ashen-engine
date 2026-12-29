@@ -15,7 +15,7 @@ import numpy as np
 import media
 from publish import publish
 from . import score, ways
-from .effects import LENGTHS, SURFACES, bounds, layer
+from .effects import LENGTHS, SURFACES, bounds, late, layer
 from .dialogue import MISSING, SAY, ROOMS, duck, finish, voiced
 from .machine import Machine
 from .orchestra import INSTRUMENTS, RATE, VOICE, movements, notes
@@ -255,7 +255,7 @@ def plan(args, seconds, default="auto", original=False, *, weather=False, shot=N
     for group in ("cues","clips"):
         for i,item in enumerate(data.get(group,[])):
             # A checked shot cue can end at the film's last rounded frame.
-            if item["at"]>=seconds and not (isinstance(item,Made) and bounds(item)[0]<round(seconds*RATE)):
+            if late(item.get("kind"),item["at"],seconds) and not (isinstance(item,Made) and bounds(item)[0]<round(seconds*RATE)):
                 raise Problem(f"{group}.{i}.at",f"Choose a time before {seconds:g} seconds")
             if group=="clips":
                 try:
@@ -279,7 +279,7 @@ def plan(args, seconds, default="auto", original=False, *, weather=False, shot=N
                 if item.get("count",1)>1:
                     if "every" not in item:
                         raise Problem(f"cues.{i}.every","Set seconds between repeats")
-                    if item["at"]+(item["count"]-1)*item["every"]>=seconds:
+                    if late(kind,item["at"]+(item["count"]-1)*item["every"],seconds):
                         raise Problem(f"cues.{i}.count","Last repeat must start before the end")
     if sum(c.get("count",1) for c in data.get("cues",[]))-len(made)>512:
         raise Problem("cues","Use at most 512 sounds including repeats")

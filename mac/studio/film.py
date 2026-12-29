@@ -26,7 +26,7 @@ from ashen_core import Renderer
 from publish import FinishTimeout
 from . import listen, live, sound
 from .crew import each, flow
-from .effects import LENGTHS, bounds
+from .effects import LENGTHS, bounds, late
 from .machine import Machine, film as turn
 from .once import film as sharing, fresh, stamp
 from .quality import CODECS, OPTIONS, PRESETS, resolve
@@ -271,7 +271,7 @@ class Film:
             at, free = start+lasts, lasts-fade
             one["cues"] = [] if want is False else [dict(c) for c in item.get("cues", [])]
             for k, cue in enumerate(one["cues"]):
-                if cue["at"] >= one["seconds"]:
+                if late(cue["kind"], cue["at"], one["seconds"]):
                     raise Problem(f"film.shots[{i}].cues[{k}].at", f"Choose a time before {one['seconds']:g}, the end of this shot")
                 try:                                              # by the rules of any cue. Only at the start of the film nothing can lead up to it
                     sound.plan({"soundtrack": "effects", "cues": [dict(cue, at=cue["at"] or float(one["start"] > 0))]}, 3600)
@@ -641,7 +641,7 @@ def heard(film):
             exact = k >= len(s["cues"])
             for j in range(c.get("count", 1)):
                 at = c["at"]+j*c.get("every", 0)-(s["from"] if exact else 0)
-                if 0 <= at < s["seconds"]:
+                if at >= 0 and not late(c["kind"], at, s["seconds"]):
                     when = at/s["speed"]+s["start"]/film.fps
                     # A shot's cues were checked with the shot. As `Made` they do not count towards what one list may hold.
                     # What moves is heard for as long as its way takes.

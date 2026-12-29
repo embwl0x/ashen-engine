@@ -7151,7 +7151,7 @@ kernel void coreMemory(array<texture2d<half>,9> image [[texture(0)]],
                 const float3 borrowed = full.r < 0.f ? round : clamp(round,dim*.6f,full*1.6f+.002f);
                 const float3 local = min(float3(image[now].read(spot).rgb),present);
                 found = clamp(all-round,low*.92f,high*1.08f+.002f)
-                      + (!any(other > 0.f) ? local : !any(present > 0.f) ? borrowed : mix(local,borrowed,even[k]));
+                      + (any(other > 0.f) ? mix(local,borrowed,even[k]) : local);
             }
         }
         sum += seenLight(found,much);

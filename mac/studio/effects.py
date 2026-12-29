@@ -22,6 +22,11 @@ def bounds(cue):
     return round(cue["at"]*RATE)-round(n*offset), n
 
 
+def late(kind, at, end):
+    """Whether a cue comes too late to be heard. A rise ends at its time, so that may be the end itself."""
+    return at > end if kind=="rise" else at >= end
+
+
 def synth(cue, seed):
     kind = cue["kind"]
     onset, n = bounds(cue)
