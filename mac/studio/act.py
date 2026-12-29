@@ -442,11 +442,14 @@ def stitches(b,v):
     offset = np.ascontiguousarray(v[:,:3]-np.concatenate((joints,[[0,0,0]],b.points[::-1]))[bone],"f4")
     n0 = np.ascontiguousarray(v[:,3:6],"f4")
     limb = np.where(bone<0,b.weights.argmax(1)[-1-bone],bone)
+    bone = (bone%(len(joints)+1+len(b.points))).astype("i4")
+    index = np.arange(len(v),dtype="i4")
     def carry(p,some=slice(None)):
         """Where joints and skin take the stitches of a pose."""
-        spin = np.concatenate((ways(p),(b.skin@p.frames.reshape(-1,9)).reshape(-1,3,3)[::-1])).astype("f4")[bone[some]]
-        at = np.concatenate((list(p.joints.values()),[[0,0,0]],p.points[::-1]))[bone[some]]
-        return np.einsum("ijk,ik->ij",spin,offset[some])+at,np.einsum("ijk,ik->ij",spin,n0[some])
+        spin = np.concatenate((ways(p),(b.skin@p.frames.reshape(-1,9)).reshape(-1,3,3)[::-1])).astype("f4")
+        at = np.concatenate((list(p.joints.values()),[[0,0,0]],p.points[::-1])).astype("f8",copy=False)
+        take = np.ascontiguousarray(index[some])
+        return clay.carried(take,bone,offset,n0,spin,at)
     return carry,limb
 
 

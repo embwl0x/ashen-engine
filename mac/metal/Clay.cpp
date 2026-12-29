@@ -338,6 +338,38 @@ bool simple(int sign) {
 }
 
 extern "C" {
+// All stitches on one joint or patch of skin read the same frame.
+void ashen_stitches(int count, const int *take, const int *bone, const float *offset, const float *out,
+                    const float *spin, const double *at, double *p, float *n) {
+    #pragma clang fp contract(off) reassociate(off)
+    for (int i = 0; i < count; ++i) {
+        int k = take[i], b = bone[k];
+        const float *x = offset+3*k, *y = out+3*k;
+        for (int j = 0; j < 3; ++j) {
+            const float *r = spin+9*b+3*j;
+            p[3*i+j] = (r[0]*x[0]+r[1]*x[1]+r[2]*x[2])+at[3*b+j];
+            n[3*i+j] = r[0]*y[0]+r[1]*y[1]+r[2]*y[2];
+        }
+    }
+}
+
+// Accumulate the area normals in face order without expanding the vertices.
+void ashen_pose_normals(int count, const double *p, int triangles, const int *t, double *n) {
+    #pragma clang fp contract(off) reassociate(off)
+    for (int i = 0; i < triangles; ++i, t += 3) {
+        const double *a = p+3*t[0], *b = p+3*t[1], *c = p+3*t[2];
+        double x = b[0]-a[0], y = b[1]-a[1], z = b[2]-a[2], u = c[0]-a[0], v = c[1]-a[1], w = c[2]-a[2];
+        for (int j = 0; j < 3; ++j) {
+            double *r = n+3*t[j];
+            r[0] += y*w-z*v; r[1] += z*u-x*w; r[2] += x*v-y*u;
+        }
+    }
+    for (int i = 0; i < count; ++i, n += 3) {
+        double length = std::max(1e-12, std::sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]));
+        for (int j = 0; j < 3; ++j) n[j] /= length;
+    }
+}
+
 // Mesh one group inside a box. cells[0] is the coarsest cell and cells[1] the finest. sizes[0] says how many blocks there is room for.
 // Returns vertex and corner counts, or -1 for more blocks than that.
 void ashen_clay(const ClayStroke *strokes, int count, const float *data, int groups, int group, const float *base,

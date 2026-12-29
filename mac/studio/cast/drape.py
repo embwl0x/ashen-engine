@@ -19,7 +19,7 @@ from ..cloth import library
 from ..crew import hands
 from ..schema import FRICTION
 from ..sculpt import norm
-from .cut import cloth, LEFT, RIGHT, DOWN, UP, LOOSE
+from .cut import cloth, neck_skin, LEFT, RIGHT, DOWN, UP, LOOSE
 
 METAL = Path(__file__).parents[2]/"metal"
 SOURCE = (METAL/"Fall.h").read_bytes()
@@ -576,6 +576,8 @@ def lining(p,n,t,panels,body,ids,height):
     # Keep one row inside any opening, including one that shows at only one key.
     hidden = np.zeros(len(cloth),bool)
     hidden[skin] = deep
+    depth = max([3]+[q.get("neck",3) for _,_,q,*_ in panels])
+    hidden[:len(ids)] &= ~neck_skin(body,depth)[ids]
     hidden[np.searchsorted(ids,body.ring)] = False
     flesh = tri[(tri<len(ids)).all(1)]
     hidden[flesh[~hidden[flesh].all(1)]] = False

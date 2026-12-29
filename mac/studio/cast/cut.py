@@ -41,6 +41,15 @@ def seen(v,t,panels):
     return np.flatnonzero(used),used.cumsum()-1
 
 
+def neck_skin(b,depth):
+    # Keep the whole slope out to the shoulder, even when a turn pulls it
+    # out from under the edge. The opening is wider than the measured rim.
+    scale = b.who["height"]/16900
+    bottom = min(b.joints["neck_01"][2]-(depth+3.5)*scale,b.joints["clavicle_l"][2]-2*scale)
+    wide = .5*np.ptp(b.points[b.ring,0])+(4+.22*(depth-3))*scale
+    return (b.points[:,2]>bottom)&(abs(b.points[:,0])<wide)
+
+
 def neckline(b,ids,t,seams,height):
     """Finish one acted pose or a whole walk together. Keep the neck closed when the head turns."""
     throat,under = seams
@@ -329,7 +338,7 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
             ends[suffix] = z[limb].min() if "thigh"+suffix not in missing and limb.any() else None
     sleeve = max([0]+[q.get("sleeve",56) for q in tops if q.get("top",140)>=135])
     depth = max([3]+[q.get("neck",3) for q in tops])
-    show = fingers|((z>top-(depth+2)*scale)&(abs(points[:,0])<.57*np.ptp(points[b.ring,0])))
+    show = fingers|neck_skin(b,depth)
     # The open side of a sleeveless bodice runs well below the shoulder. Keep the ribs down to the belly.
     if not sleeve: show |= arms|(core&(z>waist-8*scale))
     # An open jacket covers no chest, and a closed top slides up over the belly when the arms go up.

@@ -5,7 +5,7 @@ import numpy as np
 from scipy.sparse import csr_matrix
 from scipy.spatial import cKDTree
 
-from .. import clay
+from .. import clay, human
 from ..sculpt import norm
 
 
@@ -84,9 +84,9 @@ class Spine:
         x,y,z = (p-self.base).T
         u = (p-self.base)@self.up
         ahead = (u*self.axis[1]-y)/self.radius
-        jaw = ease(1.03,1.82,ahead)*ease(.32,.66,u)
-        # Skin under the chin slides with it. At the back the pull starts lower.
-        s = u+.045*ease(.2,-1,ahead)+.38*jaw*skin
+        jaw = ease(-.65,1.38,ahead)*ease(.085,.56,u)
+        # Carry the jaw as far as its corners. Spread its pull down the neck.
+        s = u+.045*ease(.2,-1,ahead)+.455*jaw*skin
         tip = ease(0,1,s)
         turn = .53*tip+.47*ease(.38,.94,s)
         return u[:,None],tip[:,None],turn[:,None]
@@ -161,16 +161,28 @@ class Neck:
             patch = tri[np.isin(tri,band).any(1)]
             band,local = np.unique(patch,return_inverse=True)
         head = band[band>=self.start]
+        # Measure on the unaltered face. A long chin can lie as low as the
+        # neck cut, but is still well forward of its rim.
+        lip = seam[seam>=self.start]
+        distance = cKDTree(v[lip,:3]).query(v[head,:3])[0]/place[3]
+        def front(y): return ease(.005,-.041,(y-place[1])/place[3])
+        radius = np.linalg.norm(v[head,:2]-place[:2],axis=1)/place[3]
+        jaw = front(v[head,1])*ease(0,.036-.029*ease(.038,.058,radius),distance)
         A = neighbours(local.reshape(-1,3),len(band))
         w = np.isin(band,throat).astype("f4")
         for _ in range(5): w = np.maximum(w,.92*np.minimum(1,3*(A@w)))
+        anchor = np.zeros(len(band))
+        anchor[band>=self.start] = jaw
         home = v[band,:3].copy()
         q = home-base
         q[:,1] -= q[:,2]*axis[1]/axis[2]
         radius = np.linalg.norm(q[:,:2],axis=1)
+        source,radii = q.copy(),radius.copy()
         for _ in range(17):
             q += .52*w[:,None]*(A@q-q)
             radius += .52*w*(A@radius-radius)
+            q += anchor[:,None]*(source-q)
+            radius += anchor*(radii-radius)
             q[:,:2] = norm(q[:,:2])*radius[:,None]
         q[:,1] += q[:,2]*axis[1]/axis[2]
         change = np.zeros_like(v[:,:3])
@@ -196,15 +208,20 @@ class Neck:
         patch = t[use[t].all(1)]
         band,local = np.unique(patch,return_inverse=True)
         self.band,self.tri = band,local.reshape(-1,3)
-        self.faces = csr_matrix((np.ones(local.size,"f4"),(local.ravel(),np.arange(local.size)//3)))
         A = self.mean = neighbours(self.tri,len(band))
         q = p[band].copy()
         rim = np.isin(band,throat)
         w = rim.astype("f4")
         for _ in range(6): w = np.maximum(w,.89*np.minimum(1,3*(A@w)))
         w = np.maximum(w,skin[band]*.32*ease(-.08,-.03,z[band]/scale))
+        edge = np.isin(band,head)
+        free = np.ones(len(q),"f4")
+        free[edge] = 1-jaw
+        self.rest = p[band]-change[band]
         # Even out the overlapping cuts in the rest skin, before any turn.
-        for _ in range(6): q += (.48*w[:,None])*(A@q-q)
+        for _ in range(6):
+            q += (.48*w[:,None])*(A@q-q)
+            q += (1-free[:,None])*(self.rest-q)
         # Let the shoulders drop away from the neck. The measured underlayer
         # includes room for cloth. Take it out along the smooth surface.
         normal = clay.normals(q,self.tri)
@@ -213,30 +230,35 @@ class Neck:
         station = (q-base)@spine.up
         gap = (.012+.01*normal[:,2].clip(0,1))*scale
         gap *= ease(-.29,.07,station)*ease(.72,.27,station)*ease(.22,.09,abs(q[:,0])/scale)
+        # The jaw has no allowance for cloth. Fade it in below the sloping cut.
+        height = (q[:,2]-place[2]-.32*(q[:,1]-place[1]))/place[3]-.01*human.EYES
+        lower = 1-ease(-.155,-.112,height)*front(q[:,1])
+        gap *= lower*free
         q -= normal*gap[:,None]
         # Sample the throat at a fixed physical scale. The face cut has very
         # short edges beside long ones, so a vertex average leaves ripples.
         u0 = (q-base)@spine.up
         d0 = np.hypot(q[:,0],q[:,1]-base[1]-u0*axis[1])
         throat = ease(.13,.36,u0)*ease(.91,.67,u0)*ease(1.74,1.2,d0/r)
+        throat *= free**2
         ii = np.flatnonzero(throat>0)
-        d,j = cKDTree(q).query(q[ii],min(64,len(q)))
-        weight = np.exp(-(d/(.012*scale))**2)
+        d,j = cKDTree(q).query(q[ii],min(96,len(q)))
+        weight = np.exp(-(d/(.015*scale))**2)
         weight /= weight.sum(1,keepdims=True)
-        for _ in range(3):
+        for _ in range(5):
             center = np.einsum("ij,ijk->ik",weight,q[j])
             normal = norm(np.einsum("ij,ijk->ik",weight,clay.normals(q,self.tri)[j]))
             q[ii] += throat[ii,None]*normal*((center-q[ii])*normal).sum(1,keepdims=True)
+        for _ in range(4): q += .45*throat[:,None]*(A@q-q)
         self.lower = skin[band]
         self.home = q
         self.blend = (ease(-.075,-.03,z[band]/scale)*ease(.28,.23,abs(x[band])/scale))[:,None]
-        edge = np.isin(band,head)
         boundary = np.zeros(len(v),bool)
         boundary[t[~use[t].all(1)]] = True
         far = boundary[band].astype("f4")
         for _ in range(5): far = np.maximum(far,.81*np.minimum(1,4*(A@far)))
         self.blend[edge] = 1-far[edge,None]
-        self.relief = self.anatomy(b,q,scale)
+        self.relief = self.anatomy(b,q,scale,lower[:,None])
         # Fade the local colour of the face into the same pigment as the body.
         base_color = v[seam[0],6:9]
         v[band[edge],6:9] += (base_color-v[band[edge],6:9])*ease(.85,.59,u0[edge,None])
@@ -252,7 +274,6 @@ class Neck:
         weight /= weight.sum(1,keepdims=True).clip(1e-12)
         draw = ease(.25,.84,self.weights[0][at]+.25*ease(1,1.85,d0[at,None]/r))
         self.speech = csr_matrix(((weight*draw*self.blend[at]).ravel(),(np.repeat(at,j.shape[1]),j.ravel())),shape=(len(q),len(self.jaw)),dtype="f4")
-        self.rest = p[band]-change[band]
         p[band] = self.rest+self.blend*(self.home-self.rest)
         self.worn = np.flatnonzero(~skin&(v[:,9]==list(b.joints).index("neck_01")))
         self.cloth = p[self.worn].copy()
@@ -279,13 +300,13 @@ class Neck:
         ids = self.close
         if not len(ids): return
         skin = self.band[self.touch]
-        d,j = cKDTree(p[skin]).query(p[ids],6)
+        d,j = cKDTree(p[skin],32,compact_nodes=False,balanced_tree=False).query(p[ids],6)
         near = skin[j]
-        delta = p[near]-p[ids,None]
         weight = 1/(self.room**2+d*d)
         weight /= weight.sum(1,keepdims=True)
-        normal = norm(np.einsum("ij,ijk->ik",weight,n[near]))
-        here = np.einsum("ij,ijk->ik",weight,delta)
+        def mean(x): return np.einsum("ij,ijk->ik",weight,x.take(near,0,mode="clip"))
+        normal = norm(mean(n))
+        here = mean(p)-p[ids]
         off = (here*normal).sum(1)
         p[ids] += normal*(ease(8,3,d[:,0]/self.room)*np.maximum(0,self.room+off))[:,None]
 
@@ -300,7 +321,7 @@ class Neck:
             before = self.laid if previous is None else spine.move(self.laid,self.around,*previous)
             p[self.loose] += (now-before)@C.T
 
-    def anatomy(self,b,p,scale):
+    def anatomy(self,b,p,scale,throat):
         spine = self.spine
         r = spine.radius
         u = (p-spine.base)@spine.up
@@ -329,7 +350,7 @@ class Neck:
         relief = strength*(.0038*clavicle-.003*pit+.003*slope+larynx-.003*hyoid)
         normal = clay.normals(p,self.tri)
         for _ in range(4): normal = self.mean@normal
-        normal = norm(normal)
+        normal = norm(normal)*throat
         return normal*(scale*relief[:,None]),normal*(scale*.0023*muscle[:,None]),np.sign(x[:,None])
 
     def extend(self,p,n):
@@ -338,7 +359,7 @@ class Neck:
             at = len(x)
             out[:at] = x
             for a,d in self.edges:
-                out[at:at+len(a)] = (out[a]+out[d])*.5
+                out[at:at+len(a)] = (out.take(a,0,mode="clip")+out.take(d,0,mode="clip"))*.5
                 at += len(a)
             return out
         return split(p),split(n)
@@ -354,17 +375,18 @@ class Neck:
         q = self.home
         relief,muscle,side = self.relief
         high = self.high(bend,yaw)
-        offset = (p[band]-T)@C-self.rest
+        before = p.take(band,0,mode="clip")
+        offset = (before-T)@C-self.rest
         low = q+relief+muscle+offset
         high = low+self.fixed*(high-low)
-        p[band] += self.blend*(high@C.T+T-p[band])
+        p[band] = before+self.blend*(high@C.T+T-before)
         if delta is not None: p[band] += self.speech@(delta[self.jaw]@H.T)
         self.dress_at(p,n,C,T,bend,yaw)
         self.shade(p,n)
         self.clear(p,n)
 
     def shade(self,p,n):
-        a,b,c = p[self.band][self.tri].transpose(1,0,2)
-        normal = norm(self.faces@np.cross(b-a,c-a))
+        normal = clay.pose_normals(p.take(self.band,0,mode="clip"),self.tri)
         normal = norm(normal+.68*(self.mean@normal))
-        n[self.band] = norm(n[self.band]+self.blend*(normal-n[self.band]))
+        before = n.take(self.band,0,mode="clip")
+        n[self.band] = norm(before+self.blend*(normal-before))
