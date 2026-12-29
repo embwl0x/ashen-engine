@@ -242,6 +242,11 @@ class Laid:
             if r == rounds: break
             swing = np.clip(swing+patch(np.ones(len(p), "f4"), sums, solve), -1, 1)
             for i, w in parts: swing[i] *= 1-w[:, None]
+        whole_ = np.flatnonzero((seen["own"][:, 0, 0] != -127) & (np.abs(best[1]).max(1) > 0)) if best[0] < first else ()      # over a slight crease, as beside hair on a forehead, light goes on: a step there is a line nobody drew
+        if len(whole_) > 1000:
+            q = p[whole_]; cell, back = np.unique(np.floor(np.c_[q/.3, n[whole_]*.8+.5]).astype(int), axis=0, return_inverse=True); back = back.ravel(); many = np.bincount(back); mean = lambda v: np.stack([np.bincount(back, v[:, j])/many for j in range(v.shape[1])], 1); mid, face, had = mean(q), mean(n[whole_]), mean(best[1][whole_]); d, j = cKDTree(mid).query(mid, 60, distance_upper_bound=2.2, workers=hands()); on = np.isfinite(d); j = np.where(on, j, 0); w = np.where(on, np.exp(-(np.where(on, d, 9)/.9)**2), 0)*many[j]*smooth(.2, .7, (face[j]*face[:, None]).sum(2)); w[:, 0] = np.maximum(w[:, 0], 1e-6); calm = had
+            for _ in range(2): calm = (calm[j]*w[..., None]).sum(1)/w.sum(1, keepdims=True)
+            d, j = cKDTree(mid).query(q, 8, workers=hands()); w = np.exp(-(d/.35)**2)*np.maximum((face[j]*n[whole_][:, None]).sum(2), 0)+1e-9; best[1][whole_] = np.clip((calm[j]*w[..., None]).sum(1)/w.sum(1, keepdims=True), -1, 1)
         self.swings = round(first, 4), round(best[0], 4); good = best[0] < first
         seen["own"][:, 1] = np.round(127*best[1]) if good else held; made.coat.swing = self.figure.coat.swing = tint if good else was; return (seen["own"][:, 1].copy(), tint) if good else None
 
