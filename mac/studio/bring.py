@@ -298,6 +298,8 @@ class Brought(Skeleton):
 
     def long(self, i):
         """How far along its limb every point lies, 0 to 1, round caps included."""
+        if none := [q.name for k, q in enumerate(self.limbs) if not (self.who == k).any()]:
+            from .schema import Problem; raise Problem("set", f"Nothing in the picture was found for {' and '.join(none)}. Clothes in the colour of the backdrop cannot be told from it. Look at the sheet and send points for every part, or use a picture on another backdrop")
         l = self.limbs[i]; v = np.gradient(l.line, axis=0); v /= np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9); u = self.along*SPAN
         k = np.clip(np.round(u).astype(int), 0, len(l.line)-1); s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(l.line, axis=0), axis=1))]
         at = s[k]+np.einsum("ij,ij->i", self.p-l.line[k], v[k]); own = self.who == i; lo, hi = np.percentile(at[own], [0, 100]); return (at-lo)/max(hi-lo, 1e-9)

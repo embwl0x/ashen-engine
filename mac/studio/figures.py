@@ -63,20 +63,22 @@ def rim_of(h, w):
 
 
 def unlike(image, rim):
-    """What differs clearly from a plain backdrop, wherever it is, and what is backdrop beyond doubt. None where it is not plain.
-    A head has other colours than the body and lies nearer to the rim. A shadow is the backdrop made darker and does not count."""
+    """What differs clearly from a plain backdrop, wherever it is, what is backdrop beyond doubt, and all that looks like it, a shadow
+    on it included. None where it is not plain. A head has other colours than the body and lies nearer to the rim. A shadow is the backdrop made darker and does not count."""
     h, w = rim.shape; y, x = np.mgrid[:h, :w]; q = np.stack((x.ravel()/w, y.ravel()/h), 1); M = np.column_stack((np.ones(len(q)), q, q**2, q[:, :1]*q[:, 1:])); a = image.reshape(-1, 3); edge = rim.ravel()
     back = M @ np.linalg.lstsq(M[edge], a[edge], rcond=None)[0]; off = np.abs(a-back).max(1); noise = np.sort(off[edge])[int(.93*edge.sum())]
     if noise > .06: return None
     part = a/np.maximum(back, .02); shade = (part.mean(1) > .35) & (part.mean(1) < 1) & (np.ptp(part, axis=1) < .1); bare = (off < max(.03, noise)).reshape(h, w); name, _ = label(bare | rim)
-    return binary_opening(((off > max(.12, 2.5*noise)) & ~shade).reshape(h, w)) & ~rim, bare & np.isin(name, np.unique(name[rim]))
+    return binary_opening(((off > max(.12, 2.5*noise)) & ~shade).reshape(h, w)) & ~rim, bare & np.isin(name, np.unique(name[rim])), bare, shade.reshape(h, w)
 
 
 def trimmed(mask, clear, parts):
     """A cut-out put right by a plain backdrop: with all that differs from it and touches the figure, without the backdrop between the limbs."""
     if clear is None: return mask
-    more, bare = clear; name, _ = label(more | (mask > .5)); more = more & np.isin(name, np.unique(name[mask > .5]))
+    more, bare, plain, shade = clear; name, _ = label(more | (mask > .5)); more = more & np.isin(name, np.unique(name[mask > .5]))
     core = cover(mask.shape, {n: dict(q, points=[[*c[:2], .35*c[2]] for c in q["points"]]) for n, q in parts.items()}) < 0
+    way, _ = label(bare | plain | shade & (cover(mask.shape, parts) > 0)); inner, n = label(plain & ~bare)      # a shadow at the feet shuts in the backdrop between the legs, where no limb runs
+    if n: size, held = (np.bincount(inner[m], minlength=n+1) for m in (inner > 0, (inner > 0) & core)); out = np.isin(inner, np.unique(inner[(inner > 0) & np.isin(way, np.unique(way[bare]))])) & (held < .25*size)[inner]; bare = bare | out & (inner > 0)
     if (bare & core).sum() > .05*core.sum(): bare = bare & (cover(mask.shape, parts) > 0)      # clothes in the colour of the backdrop: believe the limbs
     return np.where(bare, 0, np.maximum(mask, gaussian_filter(more.astype(float), .8)))
 
