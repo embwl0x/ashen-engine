@@ -345,7 +345,11 @@ def main():
                     word = ready.word
                     ready.close()
                     ready.word = word
-                said = {"no": str(exc) or type(exc).__name__}
+                if isinstance(exc, MemoryError):
+                    from .agent import failure
+                    said = failure(exc)
+                    said["no"] = said["message"]
+                else: said = {"no": str(exc) or type(exc).__name__}
             if ask.get("do") == "things" and "no" in said: said = {"things": [], "changes": False, "why": said.pop("no"), "view": None, **said}
             if ready.word: said["shot"] = ready.word
             if "ask" in ask: said["ask"] = ask["ask"]

@@ -41,6 +41,8 @@ class Colors(unittest.TestCase):
         for side in (p[:, 0] > 0, p[:, 0] < 0):
             self.assert_color(color[side & (p[:, 2] > .8)], BASE)
             self.assert_color(color[side & (p[:, 2] < .4)], RED)
+        p, color = self.raw(dict(shoe, alone=True, strokes=[*shoe["strokes"], {"keep": "block", "size": [2, 5, 10]}]))
+        for side in (p[:, 0] > 0, p[:, 0] < 0): self.assert_color(color[side & (p[:, 2] < .4)], RED)
 
     def test_a_color_stays_with_its_stroke(self):
         p, color = self.raw({"add": "ball", "at": [0, 0, 0], "size": 2, "color": RED}, {"add": "ball", "at": [4.4, 0, 0], "size": 2})

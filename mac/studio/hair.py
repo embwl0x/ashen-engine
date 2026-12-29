@@ -968,7 +968,7 @@ def closed(path,width,step,ink,head,h,o,finish,still,ropes,cut,body):
     fade = eased(fade[:,None],t,1)[:,0]
     # Follow the same dividing lines as the comb.
     part = 0.
-    lanes = [k.over for k in ropes if k.over is not None]
+    lanes = [k.over for k in ropes if k.over is not None and k.take.any()]
     if lanes:
         away = cKDTree(np.concatenate(lanes)).query(p-out*off[:,None])[0]
         part = near*smooth_(.18,.88,away)

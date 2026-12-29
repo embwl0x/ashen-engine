@@ -758,7 +758,8 @@ def grow(head, r, n, edge, cut, ropes=(), fringe=None, *, seed=3, K=None, guides
         if len(some): path[some], own[some], bank[some], weight[some] = lying(head, r[some], n[some], fringe[0], young[some], seed+1, u, len(some)/N, guides//2, body)
         taken[some] = True
     for i, one in enumerate(ropes):
-        some = np.flatnonzero(one.take & ~taken)
+        one.take = one.take & ~taken                             # the knot and the distant shell follow just these roots
+        some = np.flatnonzero(one.take)
         if not len(some): continue
         made = patched if one.patches else held
         path[some], own[some], bank[some] = made(head, r[some], n[some], cut, one, young[some], seed+7*i, u, len(some)/N, body)
