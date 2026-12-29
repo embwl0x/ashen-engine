@@ -1,8 +1,8 @@
 # Ashen for Linux
 
-This is the engine folder. Give its path and your film idea to a local agent with [AGENTS.md](AGENTS.md). OpenGL works without a display, even on CPU.
+Give a local agent this folder, your film idea and [AGENTS.md](../../../AGENTS.md). OpenGL needs no display, even on CPU.
 
-Install [system packages and uv](LINUX.md#set-up) first. Check the ARM64 build tools, C++ compiler for cloth, sculpting and places, and eSpeak NG for spoken lines.
+Install [packages and uv](../../../LINUX.md#set-up) first. Check ARM64 build tools, C++ for cloth, sculpture and places, and eSpeak NG for speech.
 
 ```sh
 ./run.sh setup
@@ -10,12 +10,12 @@ Install [system packages and uv](LINUX.md#set-up) first. Check the ARM64 build t
 ./run.sh agent preview start --size draft
 ```
 
-Setup downloads Python and locked packages including FFmpeg. Check the device, open `file` and read `receipt`. Keep this folder for revisions.
+Setup fetches Python and locked packages including FFmpeg. Check the device, `file` and `receipt`. Keep this folder.
 
-- [Start a film](AGENTS.md#first-picture) · `./run.sh agent board metropolis` shows six moments. Film is the default. [High](LINUX.md#quality) adds screen-space light.
-- [Places from pictures](PICTURES.md#a-whole-picture-as-a-place) · `./run.sh agent bring citadel`. Outline foreground objects in your own pictures. Figures from pictures need a Mac.
-- [Models](LINUX.md#import-a-model) · `./run.sh agent bring FILE.glb`. [Sculpting](SCULPTING.md) · `./run.sh agent sculpt NAME --start traveler`.
-- [Other ideas](FEATURES.md) · [Linux limits](LINUX.md#what-differs-from-the-mac) · [Optional CUDA](gpu/README.md)
+- [Start a film](../../../AGENTS.md#first-picture) · `./run.sh agent board metropolis` shows six moments. Film is the default. [High](../../../LINUX.md#quality) adds screen-space light.
+- [Places from pictures](../../../PICTURES.md#a-whole-picture-as-a-place) · `./run.sh agent bring citadel`. Outline foreground objects in your own pictures. Figures from pictures need a Mac.
+- [Models](../../../LINUX.md#import-a-model) · `./run.sh agent bring FILE.glb`. [Sculpting](../../../SCULPTING.md) · `./run.sh agent sculpt NAME --start traveler`.
+- [Other ideas](../../../FEATURES.md) · [Linux limits](../../../LINUX.md#what-differs-from-the-mac) · [Optional CUDA](../../../gpu/README.md)
 
 Linux, CUDA, places from pictures and speech by [nirzaf](https://github.com/nirzaf). Movie colour and X11 support by [qxp1X](https://github.com/qxp1X). Sculpting and stroke colour by [ptyll](https://github.com/ptyll).
 

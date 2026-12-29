@@ -134,11 +134,12 @@ They lie on the finished picture, sharp at any size. `place` is `center`, `top`,
 | --- | --- |
 | `jump` | Something pops from one frame to the next where no cue marks a hit |
 | `odd frame` | One frame is unlike the frames before and after it, while those are like each other |
-| `flicker` | A lamp, a wall, a shadow or a thin bright line gets brighter and darker again from one frame to the next, over and over. It says where, from when to when and by how much. In a draft it is only a hint, as the full size has more samples. |
+| `flicker` | Brightness changes back and forth across frames. Check the place, times and size of the change. Confirm draft hints at full size. |
 | `stutter`, `still` | Frames repeat, or motion stops for the shorter of two seconds and 80% of the interval checked |
 | `black`, `dark`, `bright`, `empty` | The camera sees nothing, or too little, or a burnt or bare picture |
 | `timing` | A hit in the sound misses the hit in the picture by a few frames. `moved` says by how much. |
 | `own sound` | A movie shot has sound that the film does not play |
+| `drowned` | An impact, tick, drum or ice cue barely rises above the preceding sound |
 | `clipping`, `quiet`, `silence`, `no sound`, `length` | The sound crackles, is too soft, drops out, is missing or ends at the wrong time |
 
 Look closer before you change anything.

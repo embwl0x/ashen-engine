@@ -193,7 +193,7 @@ Clothes are cut flat in cm and sewn at the seams. The cloth settles on the body.
 
 On a sculpture hang a back panel with `s.sculpt("dragon",do="fly",wear="cape")`. Try `wear={"span":28,"length":56}`. Span is the top width in cm. The last joint of the trunk carries the top. Give `on` to choose another bone. See [a flying cape](examples/mantle.py).
 
-Put `ASHEN_FIT=1` before a draw to see which pieces came from disk. On a new cut it reports the deepest sampled crossing in mm against the tapered shapes around the bones, before packing or smoothing.
+With `ASHEN_FIT=1` each fresh cloth solve prints Metal or CPU, point and step counts, and thread length errors in percent (1st, 50th, 99th and 99.9th percentiles) to stderr.
 
 Choose `who` or `cast`. Omit both for street clothes or `winter` below 9 °C. Change `seed` for a new mix. Try the [walk past the shops](examples/pavement.json) or choose `cast=[0,6,17]` for a bag, phone and backpack. Mix numbers [0 to 23](mac/studio/cast/people.py), person settings and names of sculptures or models. Ashen keeps the reduced loops of imported characters on disk.
 

@@ -4,11 +4,11 @@ Ashen draws through OpenGL and EGL without a display. With no usable GPU driver,
 
 ## Set up
 
-Use x86_64 or ARM64 Linux with glibc 2.28 or newer, [uv](https://docs.astral.sh/uv/getting-started/installation/) and internet for first setup. Install missing packages for your distribution.
+Use x86_64 or ARM64 Linux with glibc 2.28 or newer, [uv](https://docs.astral.sh/uv/getting-started/installation/) and internet at setup. Install what’s missing.
 
 | Need | Debian or Ubuntu | Fedora |
 | --- | --- | --- |
-| EGL and Mesa | `sudo apt install libegl1 libegl-mesa0 libgl1-mesa-dri` | `sudo dnf install mesa-libEGL mesa-dri-drivers` |
+| GL, EGL and Mesa | `sudo apt install libgl1 libegl1 libegl-mesa0 libgl1-mesa-dri` | `sudo dnf install libglvnd-glx mesa-libEGL mesa-dri-drivers` |
 | ARM64 builds of ModernGL and glcontext | `sudo apt install build-essential libgl-dev libx11-dev` | `sudo dnf install gcc-c++ libglvnd-devel libX11-devel` |
 | C++17 for dressed people, cloth, sculpture or turning pictures into places | `sudo apt install g++` | `sudo dnf install gcc-c++` |
 | Spoken dialogue | `sudo apt install espeak-ng` | `sudo dnf install espeak-ng` |

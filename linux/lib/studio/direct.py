@@ -17,7 +17,7 @@ Stage, primitive, Placed, OWN = _metal.Stage, _metal.primitive, _metal.Placed, _
 triangles = _metal.triangles
 
 CORE = Path(__file__).resolve().parents[2] / "core.glsl"
-HOOKS = ("COMMON", "SKY", "MOVE", "MATERIAL", "SURFACE", "POST")
+HOOKS = _metal.HOOKS
 TYPES = [(r"\b(?:float|half)([234])x([234])\b", lambda m: "mat" + (m[1] if m[1] == m[2] else m[1] + "x" + m[2])),
          (r"\b(?:float|half)([234])\b", r"vec\1"), (r"\bint([234])\b", r"ivec\1"),
          (r"\buint([234])\b", r"uvec\1"), (r"\bbool([234])\b", r"bvec\1"), (r"\bhalf\b", "float"),
@@ -97,7 +97,7 @@ def metal_to_glsl(text, others=()):
 def shader(module, core_text=None):
     """Build the full core.glsl source for a shot module's hooks."""
     source = core_text if core_text is not None else CORE.read_text()
-    others = [module.get("GLSL_"+name) or module.get(name) or "" for name in HOOKS[1:]]
+    others = [module.get("GLSL_"+name) or module.get(name) or "" for name in HOOKS if name != "COMMON"]
     for name in HOOKS:
         body = module.get("GLSL_" + name)
         if body is None:

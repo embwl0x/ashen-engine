@@ -15,6 +15,7 @@ light like the Metal renderer. lighting="reflections" and "gi" use screen-space
 passes in place of rays: ambient occlusion, reflections of what is on screen and,
 for "gi", one diffuse bounce. Glass goes over the result just as in film.
 """
+from collections import deque
 from contextlib import ExitStack
 from copy import copy
 from functools import cache, lru_cache, partial
@@ -24,6 +25,7 @@ from math import gcd
 from pathlib import Path
 import re
 from threading import RLock
+from time import monotonic
 from types import SimpleNamespace
 
 import moderngl as gl
@@ -32,7 +34,7 @@ import numpy as np
 from PIL import Image
 
 from gl import create_standalone_context, describe
-from studio.flatten import BATCH, LIMIT, finishes, flatten, mirror, visible_ranges
+from studio.flatten import BATCH, LIMIT, finishes, flatten, visible_ranges
 from studio.matter import mirrors
 from .scene import Camera, Scene, unit, vector, view_matrix
 
@@ -40,7 +42,7 @@ from .scene import Camera, Scene, unit, vector, view_matrix
 _spec = importlib.util.spec_from_file_location("ashen_core.metal_renderer", Path(__file__).resolve().parents[3] / "mac/ashen_core/renderer.py")
 _metal = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_metal)
-_Sun, _SHADOW_WORK = _metal._Sun, _metal._SHADOW_WORK
+_Sun, _SHADOW_WORK, mirror = _metal._Sun, _metal._SHADOW_WORK, _metal._mirror
 
 SOURCE = Path(__file__).resolve().parents[2] / "core.glsl"
 PROGRAMS = {"caster": ("caster.vert", "caster.frag"), "sky": ("screen.vert", "sky.frag"),
@@ -648,6 +650,14 @@ def _framebuffer_samples(ctx, target):
 class Renderer:
     """Offscreen OpenGL renderer. A render returns a top-down RGB8 NumPy array."""
 
+    _spans = deque(maxlen=4096)
+
+    @staticmethod
+    def worked():
+        """Hardware draw intervals since the crew last asked, across all contexts here."""
+        spans = Renderer._spans
+        return [spans.popleft() for _ in range(len(spans))]
+
     supports_models, most = True, LIMIT
 
     def __init__(self, width=1280, height=720, shadow_size=1536, samples=4, *, source=None,
@@ -750,7 +760,8 @@ class Renderer:
                 raise ValueError(f"This OpenGL device allows targets up to {limit} pixels")
             if self._samples > 1 and self._samples > ctx.max_samples:
                 raise ValueError(f"This OpenGL device allows at most {ctx.max_samples} samples")
-            self._work = _SHADOW_WORK / (16 if describe(ctx.info)[1] else 1)  # a processor draws far fewer triangles
+            self._software = describe(ctx.info)[1]
+            self._work = _SHADOW_WORK / (16 if self._software else 1)  # a processor draws far fewer triangles
             self._defines, self.programs = defines, {}
             self._panelled = False
             self._builtin_lighting = self._parts == default
@@ -768,7 +779,7 @@ class Renderer:
                 if self._bloom or not self._builtin_finish:
                     programs["highlights"] = FILM["highlights"]
             # Depth-tested multisample sky draws can be slower on llvmpipe.
-            self._sky_last = self._builtin_sky and not describe(ctx.info)[1]
+            self._sky_last = self._builtin_sky and not self._software
             if self._sky_last:
                 self._parts["sky.vert"] = "#define ASHEN_FAR_SKY 1\n" + self._parts["screen.vert"]
                 programs["sky"] = ("sky.vert", "sky.frag")
@@ -827,6 +838,7 @@ class Renderer:
                     # depth lookups must include all allocated samples.
                     self._samples = _framebuffer_samples(ctx, self.camera_target)
                     self.resolved = self._keep(ctx.framebuffer([self.color]))
+                    self._meter = None
             if "integrate" in programs:
                 _set(self.programs["integrate"], "coverage_", self._samples)
                 self.mean = self._keep(ctx.texture((width, height), 4, dtype="f4"))
@@ -1687,7 +1699,12 @@ class Renderer:
             sky_key = (tuple(direction), tuple(horizon), tuple(zenith), getattr(scene, "stars", 0),
                        tuple(color), scene.sun.power, total, main[-1,0],
                        (scene.ambient, self._panels.tobytes()) if len(self._panels) else None)
-        return self._draw(geometry, main, reflected, i, total, sky_key, before)
+        # Estimate chip occupancy from draw through readback, leaving out pose construction.
+        start = monotonic()
+        pixels = self._draw(geometry, main, reflected, i, total, sky_key, before)
+        if not self._software:
+            self._spans.append((start, monotonic()))
+        return pixels
 
     def _load(self, geometry):
         """Put a pose on the GPU, once for all subframes that share it."""
@@ -2472,8 +2489,14 @@ class Renderer:
         if not sky_only:
             mix_puffs(target, self._size, main, mirrored, name)
         shine(self.color_target if sky_only else target, self._size, main, mirrored)
+        exposure, adapts = main[18,3], self._film and main[-1,0] and main[-6,3]>0
         if self.resolved is not None:
-            ctx.copy_framebuffer(self.resolved, self.camera_target)
+            resolve = self.resolved
+            if adapts and i in (0, total-1):
+                if self._meter is None:
+                    self._meter = self._keep(ctx.framebuffer([self.color], self._depth(self._size)))
+                resolve = self._meter
+            ctx.copy_framebuffer(resolve, self.camera_target)
         ctx.disable(gl.DEPTH_TEST)
         image = self.color
         if self._needs_air(main):
@@ -2493,7 +2516,6 @@ class Renderer:
             finished.use()
             self.vaos[air_name].render(vertices=3)
         # The first look of a picture says how bright white is while the looks are averaged, and their mean how bright it ends up.
-        exposure, adapts = main[18,3], self._film and main[-1,0] and main[-6,3]>0
         if i == 0:
             self._averaged_at = exposure*self._exposed(image) if adapts else exposure
         if adapts:
@@ -2545,9 +2567,9 @@ class Renderer:
         x,y = ((np.arange(n)+.5)*size//n for n,size in ((384,self.width),(216,self.height)))
         luma = pixels[y.astype(int)[:,None],x.astype(int),:3] @ [.2126,.7152,.0722]
         weight = np.exp2(-15*((x/self.width-.5)**2+(y[:,None]/self.height-.46)**2))
-        if not self.depth.samples:
-            depth = np.frombuffer(self.depth.read(), "f4").reshape(self.height,self.width)
-            weight[depth[y.astype(int)[:,None],x.astype(int)] >= 1] *= .06
+        surface = self._meter.depth_attachment if self.depth.samples else self.depth
+        depth = np.frombuffer(surface.read(), "f4").reshape(self.height,self.width)
+        weight[depth[y.astype(int)[:,None],x.astype(int)] >= 1] *= .06
         mean = np.average(np.log2(luma.clip(.001,2)),weights=weight)
         return np.exp2(np.clip(.61*(np.log2(.15)-mean),-1.55,3.1))
 

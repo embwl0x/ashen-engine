@@ -1931,6 +1931,11 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
         if (snow) base = mix(base, vec3(.72, .76, .81)*(.6+.56*mottle+.12*grain), snowfall*smoothstep(.33, .68, n.z+.21*(mottle-.5)));
         return;
     }
+    if (part == SIGN && seed < 0.0) {
+        aglow = base * (-seed) * (view.daylight.x > 0.0 ? .22 + .78 * night : 1.0);
+        crease = 0.0;
+        return;
+    }
     if (part == LAMP || part == SIGN) { aglow = (part == LAMP ? 7.0 : 1.6)*(.09*min(base,vec3(1.))+base*night); return; }
     if (part == SIGNAL) {
         bool along = vData.x>.5;
@@ -2585,8 +2590,10 @@ void main() {
     // it. Run it twice to learn how much of the colour it keeps and what it adds:
     // a replacement keeps none, a tint some and a glow all of it.
     vec3 drawn = rgb, probe = rgb + .04;
+    float initialClear = clear;
     {
         vec3 rgb = probe;
+        float mark = 0.0, clear = initialClear;
         // ASHEN_SURFACE
         probe = rgb;
     }
