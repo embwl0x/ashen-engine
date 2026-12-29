@@ -200,7 +200,7 @@ class Back:
         for q in stage.looks:                                  # some programs put a number behind a name
             if self.said["looks"] and re.sub(r"\.\d{3}$", "", q.name) not in self.said["looks"] and (near := [n for n in self.said["looks"] if re.fullmatch(re.escape(n)+r"[ ._-]?\d+", q.name)]): near.sort(key=len, reverse=True); q.name = next((n for n in near if not alike(self.said["looks"][n], worn(q))), near[0])
         self.data = deepcopy(self.said["scene"]); self.clips = self.played(); self.top = -1 if self.top is None else self.top
-        self.borders = set(self.said.get("borders", ()))
+        self.borders = set()
 
     def played(self):
         """The clips that tell one time together: the one that belongs to the scene, or all that move different things."""
@@ -218,7 +218,7 @@ class Back:
             i = self.stage.nodes[node].up
             while i >= 0 and i != up and i != self.top:
                 n = self.stage.nodes[i]
-                if n.name in self.borders or (n.more or {}).get("ashen_border") in self.borders:
+                if i in self.borders:
                     up = i
                     break
                 i = n.up
@@ -243,7 +243,10 @@ class Back:
         tracks = self.data.setdefault("tracks", {}); name = ".".join(("objects" if kind == "groups" else kind, *([key] if key else []), field)); tracks.pop(name, None)
         if np.ptp(now, axis=0).max() > near:
             keys, wide = (range(len(times)) if self.data.get("ease") == "smooth" else thinned(times, now, near)), near
-            if len(keys) > 128 and self.data.get("ease") == "smooth": keys = np.unique(np.linspace(0, len(times)-1, 128).round().astype(int)); self.notes.append(f"{name} has 128 keys, the most a track holds, so it moves a little smoother here")
+            if len(keys) > 128 and self.data.get("ease") == "smooth":
+                added = np.flatnonzero(~np.isin(times, self.grid))
+                keys = np.union1d(added, np.linspace(0, len(times)-1, max(2, 128-len(added))).round().astype(int))
+                self.notes.append(f"{name} has 128 keys, the most a track holds, so it moves a little smoother here")
             while len(keys) > 128: wide *= 1.5; keys = thinned(times, now, wide)
             if wide > near: self.notes.append(f"{name} has 128 keys, the most a track holds, so it is up to {wide:.2g} off between them")
             tracks[name] = [[round(float(times[k]), 4), form(now[k])] for k in keys]
@@ -252,27 +255,66 @@ class Back:
         return True
 
     def moments(self):
-        long = float(self.data["duration"]); keys = [t for row in self.said["scene"].get("tracks", {}).values() for t, *_ in row if isinstance(t, (int, float))]; keys += [float(t) for c in self.clips for _, _, times, _ in c.tracks for t in (times[0], times[-1])]
-        if samples := self.said.get("samples"):
-            # A pivot travels on an arc. Only at the original keys do the file's straight chords meet it.
-            every = np.asarray(samples, float)
-            if len(every) > 2400: every = every[np.linspace(0, len(every)-1, 2400).astype(int)]
-            return np.unique(np.clip(np.r_[every, keys].astype("f4").astype(float), 0, long))
+        from .export import samples
+        from .usd_read import slerped
+        long = float(self.data["duration"]); keys = [t for row in self.said["scene"].get("tracks", {}).values() for t, *_ in row if isinstance(t, (int, float))]
+        self.added = {}
+        if not self.foreign:
+            saved = self.said.get("samples") or samples(long)
+            grid = np.unique(np.r_[saved, keys].astype("f4").astype(float))
+            for c in self.clips:
+                for i, word, t, v in c.tracks:
+                    if word not in ("move", "turn", "size", "power", "hue", "fov"): continue
+                    # USD also samples between keys. Keep only edits off the exported curve, on the node that owns them.
+                    between = (t > 0) & (t < long) & ~np.isin(t, grid)
+                    if not between.any(): continue
+                    at, value = t[between], v[between].reshape(between.sum(), -1)
+                    base = glb.sampled(t, v, grid)
+                    def differs(q):
+                        if word == "turn": q = np.where((value*q).sum(1, keepdims=True) < 0, -q, q)
+                        return ~np.isclose(value, q, atol=1e-6, rtol=1e-6).all(1)
+                    changed = differs(glb.sampled(grid, base, at))
+                    if word == "turn": changed &= differs(slerped(grid, base, at))
+                    if changed.any():
+                        keep = at[changed]
+                        if len(keep) > 2400: keep = keep[np.linspace(0, len(keep)-1, 2400).astype(int)]
+                        self.added.setdefault(i, {})[word] = keep
+            if len(grid) > 2400: grid = grid[np.linspace(0, len(grid)-1, 2400).astype(int)]
+            return np.unique(np.clip(np.r_[grid, keys].astype("f4").astype(float), 0, long))
+        keys += [float(t) for c in self.clips for _, _, times, _ in c.tracks for t in (times[0], times[-1])]
         every = np.unique(np.concatenate([np.zeros(1), *(np.asarray(times, float) for c in self.clips for _, _, times, _ in c.tracks)]).round(3)); keys += [*every] if len(every) < 2400 else []
         return np.unique(np.clip(np.r_[np.linspace(0, long, int(np.clip(long*20, 1, 600))+1), keys], 0, long).round(5))
+
+    def between(self, i, times, *channels):
+        """Keep unchanged channels on their arcs when a key on another channel falls between samples."""
+        grid = np.isin(times, self.grid)
+        for word, got, was in channels:
+            keyed = grid | np.isin(times, self.added[i].get(word, ()))
+            if np.allclose(got[keyed], was[keyed], rtol=1e-6, atol=1e-5): got[~keyed] = was[~keyed]
 
     def compare(self):
         from .dynamics import apply_drops
         from .scene import Shot, pose
-        stage, times = self.stage, self.moments(); found = {}; originals = {v["node"]: k for k, v in self.said["sent"].items()}
+        stage = self.stage; found = {}; self.originals = {v["node"]: k for k, v in self.said["sent"].items()}
         for i, n in enumerate(stage.nodes):
             path = (n.more or {}).get(WORD)
             if path in self.said["sent"] and i != self.top: found.setdefault(path, []).append(i)
         marked = set(found)
         for i, n in enumerate(stage.nodes):                    # a program that drops our mark mostly keeps the name
-            path = originals.get(n.name)
+            path = self.originals.get(n.name)
             if path and path not in marked and i != self.top: found.setdefault(path, []).append(i)
         own = {i: path for path, nodes in found.items() for i in nodes}; inner = set(self.said["inner"])
+        from .usd import plain
+        names = {n.name for n in stage.nodes}
+        missing = inner - names
+        self.missing = any(plain(name) not in names for name in missing)
+        inner.update(map(plain, missing))
+        self.generated = {i for i, n in enumerate(stage.nodes) if i not in own and
+                          (n.name in inner or (n.more or {}).keys() & {"ashen_part", "ashen_border"})}
+        borders = set(self.said.get("borders", ()))
+        self.borders = {i for i, n in enumerate(stage.nodes) if n.name in borders or (n.more or {}).get("ashen_border") in borders}
+        if "borders" not in self.said:
+            self.borders = self.generated & {stage.nodes[i].up for i in own}
         whose, twins, taken = {}, [], set()
         # A child may survive only in the copy. Claim it before choosing the original.
         def claim(i, key):                                      # with what of the group came along. What is in it twice is one more copy
@@ -286,19 +328,32 @@ class Back:
             if not nodes: continue
             nodes.sort(key=lambda i: (stage.nodes[i].name != self.said["sent"][path]["node"], i)); whose[path] = nodes[0]
             for i in nodes[1:]: claim(i, path.partition(".")[2])
+        times = self.grid = self.moments()
         if not self.foreign:
-            shot = Shot(self.said["scene"]); laid = shot.data; self.light = laid.get("light", {}); now = [pose(laid, float(t)) for t in times]; [apply_drops(shot.drops, p, float(t)) for p, t in zip(now, times)] if shot.drops else None
+            shot = Shot(self.said["scene"]); laid = shot.data; self.light = laid.get("light", {})
+            @lru_cache(4800)
+            def at(t):
+                p = pose(laid, float(t))
+                if shot.drops: apply_drops(shot.drops, p, float(t))
+                return p
+            now = [at(t) for t in times]
             for path, i in whose.items():
-                kind, _, key = path.partition("."); before = len(self.changed)
+                kind, _, key = path.partition("."); when, rows = times, now
+                if i in self.added:
+                    when = np.union1d(times, np.concatenate(list(self.added[i].values())))
+                    rows = [at(t) for t in when]
                 if kind in ("objects", "groups"):
-                    up = next((whose.get("groups."+link) for link in reversed(laid.get("layout", {}).get(key, ())) if isinstance(link, str)), None); self.placed(path, i, times, [p[kind][key] for p in now], up)
+                    up = next((whose.get("groups."+link) for link in reversed(laid.get("layout", {}).get(key, ())) if isinstance(link, str)), None); self.placed(path, i, when, [p[kind][key] for p in rows], up)
                     if kind == "objects" and not self.quick: self.shaped(path, i, own)
-                elif kind in ("camera", "views"): self.looked(path, i, times, [shot.view_at(p, t, view=key or "camera") for p, t in zip(now, times)])
-                elif kind == "lamps": self.lit(path, i, times, now, shot)
+                elif kind in ("camera", "views"): self.looked(path, i, when, [shot.view_at(p, t, view=key or "camera") for p, t in zip(rows, when)])
+                elif kind == "lamps": self.lit(path, i, when, rows, shot)
                 elif kind == "light": self.sunned(i)
             for path in self.said["sent"]:
                 if path not in whose and path not in ("camera", "light"): self.gone(path)
             self.colored(now); self.landed(times, now)
+        if self.added:
+            extra = np.unique(np.concatenate([t for tracks in self.added.values() for t in tracks.values()]))
+            if len(extra) < 2400: times = np.union1d(times, extra)
         for i, parts in twins: self.twin(i, times, own, parts)
         above, k = set(), self.top                             # what a program hangs a whole scene under is not a part of it
         while k >= 0: above.add(k); k = stage.nodes[k].up
@@ -329,16 +384,27 @@ class Back:
 
     def is_new(self, i, own, inner):
         n = self.stage.nodes[i]
-        if n.name in inner or re.sub(r"\.\d{3}$", "", n.name) in inner: return False
         if self.foreign: return True
-        if "ashen_part" in (n.more or {}) or "ashen_border" in (n.more or {}): return False
-        k = i                                                # a part of something of ours that another program cut in more nodes is not new
+        if i in self.generated or re.sub(r"\.\d{3}$", "", n.name) in inner: return False
+        k, inside = i, False
         while (k := self.stage.nodes[k].up) >= 0 and k != self.top:
             if k in self.whole: return bool(n.lamp)
             if k in own: return (n.mesh is not None or bool(n.lamp)) and not self.meshed(n, inner)
+            inside |= k in self.generated
+        if inside and n.mesh is not None:
+            # USD splits a node with several materials into one mesh per material.
+            if re.sub(r"_mesh\d*$", "", n.name) == self.stage.nodes[n.up].name: return False
+            if not self.missing: return True
+            # A copy can lose both its name and mark. Its parent and surface still identify it.
+            shape, looks = measure(self.stage, i, own, self.clips)
+            if any(q.get("looks") == looks and len(q["shape"]) == len(shape) and np.allclose(q["shape"], shape)
+                   for q in self.said["sent"].values()): return False
         return True
 
-    def meshed(self, n, inner): return n.mesh is not None and any(re.sub(r"\.\d{3}$", "", self.stage.meshes[n.mesh][0]) in w for w in (inner, {v["node"] for v in self.said["sent"].values()}))
+    def meshed(self, n, inner):
+        if n.mesh is None: return False
+        name = re.sub(r"\.\d{3}$", "", self.stage.meshes[n.mesh][0])
+        return name in inner or name in self.originals
 
     def landed(self, times, now):
         """What fell onto something that is no longer still, or no longer there, falls the same way without it."""
@@ -352,11 +418,15 @@ class Back:
     # one thing after the other
     def placed(self, path, i, times, was, up=None, new=False):
         R, T = self.frames(i, times, up, new)
-        if "borders" in self.said and "pivot" in was[0]: T += R @ was[0]["pivot"]
         there = [np.asarray(q.get("position", (0, 0, 0)), float) for q in was]; grow = [np.broadcast_to(np.asarray(q.get("scale", 1), float), 3)*(float(q.get("size", 1)) if q.get("shape") == "text" else 1) for q in was]; size = np.linalg.norm(R, axis=1); turn = R/np.maximum(size[:, None], 1e-12)
         flip = np.linalg.det(turn) < 0
         if new and (flip.any() or not np.allclose(turn.transpose(0, 2, 1) @ turn, np.eye(3), atol=1e-6)): return False
         size[flip, 0] *= -1; turn[flip, :, 0] *= -1; fine = .05 if self.quick else 1; ask = np.stack([rotate(*q.get("rotation", ())) for q in was]).astype(float); wide = max(1., np.abs(there).max()); done = []
+        pivot = was[0].get("pivot")
+        if i in self.added and not new:
+            source = np.asarray(there) if pivot is None else there-(ask*np.asarray(grow)[:, None]) @ pivot
+            self.between(i, times, ("turn", turn, ask), ("size", size, np.asarray(grow)), ("move", T, source))
+        if pivot is not None: T += (turn*size[:, None]) @ pivot
         if self.put(path, "position", times, T, there, 2e-3 if any("drop" in q for q in was) else 2e-4*wide*fine): done.append("moved")
         if np.abs(turn-ask).max() > 2e-3*fine:
             a = np.unwrap(Rotation.from_matrix(turn).as_euler("xyz", degrees=True), axis=0, period=360); done += ["turned"]*self.put(path, "rotation", times, a, a+1e3, .02, lambda v: rounded(v, 3))
@@ -376,7 +446,8 @@ class Back:
         def fits(shape):
             size = max(old[0], 1e-12); wide = np.sqrt(size)
             scale = [size, *[size*wide]*3, size**2] if legacy else [size, *[size*wide]*3, *[size**2]*6, *[wide]*(2*len(DIRECTIONS))]
-            return len(shape) == len(old) and (np.abs(np.subtract(shape, old))/scale).max() < (4e-3 if bent else 2e-4)
+            # Distant parts can have large moments, saved to seven significant figures.
+            return len(shape) == len(old) and np.allclose(shape, old, rtol=1e-6, atol=np.multiply(scale, 4e-3 if bent else 2e-4))
         under = self.stage.under(i); bent = any(self.stage.nodes[k].skin is not None for k in under); inner = set(self.said["inner"]); same = fits(shape); guests = {k for k in under if k != i and k not in own and self.stage.nodes[k].mesh is not None and not self.meshed(self.stage.nodes[k], inner)}
         if not same and guests and fits((alone := measure(self.stage, i, own, self.clips, guests, legacy))[0]): same, looks = True, alone[1]      # it is as it was, and something new hangs on it
         else: self.whole.add(i)
@@ -388,8 +459,7 @@ class Back:
             if name or self.simple(look):
                 if not name: name = base(look.name); name = self.free(name, self.data["materials"], "material"); self.data["materials"][name] = self.material(look)
                 item["material"] = name; self.changed.append(f"{key} has the material {name}"); return
-        model = self.model([i], key); keep = {k: item[k] for k in ("position", "rotation", "scale", "casts_shadow", "copies") if k in item}
-        if "borders" in self.said: keep.update({k: item[k] for k in ("on", "pivot") if k in item})
+        model = self.model([i], key); keep = {k: item[k] for k in ("position", "rotation", "scale", "casts_shadow", "copies", "on", "pivot") if k in item}
         if item.get("shape") == "text" and "size" in item: keep["scale"] = rounded(np.multiply(item.get("scale", 1), item["size"]))
         item.clear(); item.update(shape="model", model=model, material=self.neutral(), **keep); self.changed.append(f"{key} has another shape or look, so it is the model {model} now")
         for name in [n for n in self.data.get("tracks", {}) if n.startswith(path+".") and n.rsplit(".", 1)[1] not in ways.PLACED]: del self.data["tracks"][name]
@@ -433,6 +503,9 @@ class Back:
     def looked(self, path, i, times, was):
         if not self.stage.nodes[i].eye: return
         get = lambda k, d: np.array([q.get(k, d) for q in was], float); eye, at = get("eye", 0), get("target", 0); far = np.linalg.norm(eye-at, axis=1); T, to, roll, fov, back, right = self.eyes(i, times, far); done = []; flown = "fly" in (self.data["camera"] if path == "camera" else self.data["views"][path.partition(".")[2]])
+        if i in self.added:
+            self.between(i, times, ("move", T, eye), ("turn", back, unit(eye-at)), ("turn", roll, get("roll", 0)), ("fov", fov, get("fov", 45)))
+            to = T-back*far[:, None]
         off = max(np.abs(T-eye).max(), np.abs(back-unit(eye-at)).max()*max(1, far.max())); bent = np.abs((roll-get("roll", 0)+180)%360-180).max()
         if off > 2e-3*max(1., np.abs(eye).max()) or bent > .1:
             if flown: (self.data["camera"] if path == "camera" else self.data["views"][path.partition(".")[2]]).pop("fly")
@@ -451,7 +524,7 @@ class Back:
         n, key = self.stage.nodes[i], path.partition(".")[2]
         if not n.lamp: return self.gone(path)
         was = [p["lamps"][key] for p in now]; at, way, power, hue = self.lamp(i, times); grow = 1.
-        if "borders" in self.said and "on" in was[0]:
+        if "on" in was[0]:
             # Only the first lamp carries the name. Its position, beam and radius left in world metres.
             R, T = np.empty((len(times), 3, 3)), np.empty_like(at)
             for j, (p, t) in enumerate(zip(now, times)):
@@ -460,7 +533,9 @@ class Back:
             grow = np.cbrt(abs(np.linalg.det(R[0])))
             local = np.linalg.solve(R, np.stack((at-T, way), 2))
             at, way = local[:, :, 0], unit(local[:, :, 1])
-        get = lambda k, d: np.array([q.get(k, d) for q in was], float); own = self.data["lamps"][key]; done = []; mid = beam(was)[0]; move = at-mid; sent = self.said["lamps"].get(path, {})
+        get = lambda k, d: np.array([q.get(k, d) for q in was], float); own = self.data["lamps"][key]; done = []; mid, direction = beam(was); sent = self.said["lamps"].get(path, {})
+        if i in self.added: self.between(i, times, ("move", at, mid), ("turn", way, unit(direction)))
+        move = at-mid
         if np.abs(move).max() > 1e-3:
             spot = get("position", 0); self.put(path, "position", times, spot+move, spot, 1e-3); done.append("moved")
             if "to" in was[0]: self.put(path, "to", times, get("to", 0)+move, get("to", 0), 1e-3)
@@ -482,7 +557,6 @@ class Back:
         from .export import SUN
         n = self.stage.nodes[i]; sent = self.said["lamps"].get("light", {})
         if not n.lamp or not sent: return
-        if "borders" not in self.said: self.data.setdefault("light", {})
         W = self.stage.seen(i, 0, self.clips, self.top)[0]; way = unit(W[:3, 2]) @ TURN; light = self.data.get("light", {}); light = light if isinstance(light, dict) else deepcopy(self.light); done = []; power, hue = float(n.lamp.get("power", 1)), np.asarray(n.lamp.get("color", (1, 1, 1)), float); first = np.asarray(self.said["sent"]["light"].get("way", way), float)
         if np.abs(way-first).max() > (3e-4 if self.quick else 3e-3):
             if {"time", "sun", "real"} & light.keys() or "world" in self.data: light["sun"] = [round(float(np.degrees(np.arctan2(way[1], way[0]))), 2), round(float(np.degrees(np.arcsin(np.clip(way[2], -1, 1)))), 2)]

@@ -303,6 +303,10 @@ def track(clip, node, times, rest, move=None, turn=None, size=None):
         elif np.abs(w[0]-still).max() > near: ends = slice(None, None, max(1, len(times)-1)); clip.tracks.append((node, word, times[ends], w[ends].astype("f4")))      # held from start to end, so the clip stays as long as it is
 
 
+def samples(long):
+    return np.linspace(0, long, int(np.clip(np.ceil(long*2*RATE), 1, 3600))+1)
+
+
 def placement(shot,p,t,carried):
     """Cameras and lights leave in world space. Models keep their own animated nodes."""
     graph = shot.frames(p,t) if shot.joined else None
@@ -500,7 +504,7 @@ class Out:
         """Everything in a scene, moving as it does there, and its cameras."""
         from . import dynamics, joins
         from .scene import Shot, pose
-        shot = Shot(data); data = shot.data; stage = self.stage; long = data["duration"]; even = np.linspace(0, long, int(np.clip(np.ceil(long*2*RATE), 1, 3600))+1)
+        shot = Shot(data); data = shot.data; stage = self.stage; long = data["duration"]
 
         carried = joins.links(data) if shot.joined else {}
 
@@ -516,7 +520,7 @@ class Out:
         if shot.flights:
             keys.extend(cut["at"] for cut in data.get("cuts", ()))
             for view in (data["camera"], *data.get("views", {}).values()): keys.extend(view.get("fly", {}).get("at", ()))
-        times, now = moments(np.r_[even, keys])
+        times, now = moments(np.r_[samples(long), keys])
         # Other programs take the short way from one turn to the next, so half a turn or more gets moments between, enough for one that eases in and out.
         turns = lambda p: np.array([*(q.get("rotation", (0, 0, 0)) for kind in ("objects", "groups") for q in p.get(kind, {}).values()), *((q.get("roll", 0), 0, 0) for q in (p["camera"], *p.get("views", {}).values()))], float)
         far = np.array([np.abs(b-a).sum(1).max() for a, b in zip(map(turns, now), map(turns, now[1:]))]); wide = np.flatnonzero(far >= 180)
