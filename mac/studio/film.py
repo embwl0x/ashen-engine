@@ -460,7 +460,7 @@ class Film:
             if s["kind"] != "movie":
                 look = {k: v for k, v in self.draw(s, True)["look"].items() if k not in ("aperture", "focus")}      # these are the same in a draft
                 try:
-                    resolve(dict(look, codec=full["codec"]), "render", self.size, full["wide"], full["high"], 1, full["fps"])
+                    resolve(dict(look, codec=full["codec"]), "render", self.size, full["wide"], full["high"], 1, full["fps"]/s["speed"])
                 except Problem as exc:
                     raise Problem(f"shot {s['name']}", str(exc)) from None
         for path, item in [("film", self.doc), *((f"film.shots[{i}]", s) for i, s in enumerate(self.doc["shots"]))]:

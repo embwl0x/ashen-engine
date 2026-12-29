@@ -1,4 +1,6 @@
 """One set of image options for trusted shots, the JSON CLI and MCP."""
+from math import ceil
+
 from ashen_core import renderer
 from frame_rates import STUDIO_FPS
 from .schema import Problem, check_paths, choice, number
@@ -70,7 +72,7 @@ def angle(shutter, fps):
     """A shutter in degrees. A camera's 1/1200 is part of a second, whatever the frame rate."""
     if not isinstance(shutter, str): return shutter
     speed = int(shutter[2:])
-    if speed < fps: raise Problem("shutter", f"At {fps} fps a frame lasts 1/{fps} second, so choose 1/{fps} or shorter")
+    if speed < fps: raise Problem("shutter", f"At {fps:g} fps a frame lasts 1/{fps:g} second, so choose 1/{ceil(fps)} or shorter")
     return 360*fps/speed
 
 
@@ -143,7 +145,6 @@ def estimate(shot, looks):
     assumptions = ["1080p60 Film on M5 Max, 100 ms/frame at 4 samples, linear scaling without reuse or setup"]
     if work["actors"]:
         from .cast.drape import KEYS, LONG
-        from math import ceil
         work["clothing_stretches"] = work["actors"]*ceil(shot.data["duration"]*KEYS/LONG)
         assumptions.append("one outfit per actor throughout")
     if hasattr(shot, "build"):
