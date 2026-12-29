@@ -39,7 +39,8 @@ Check `cloth.status` and `sculpting.status` in capabilities. Each solver builds 
 ### Pictures, sculptures and voices
 
 - Check `places`, then try `./run.sh agent bring citadel`. For your own [place](PICTURES.md#a-whole-picture-as-a-place), run `./run.sh agent bring PICTURE --kind place`. Outline foreground objects by hand. Linux lacks Apple's Vision. Filling hidden areas needs a compiler even if `places` is true.
-- Figures from pictures need a Mac. To [sculpt](SCULPTING.md) here try `./run.sh agent sculpt NAME --start traveler`. Open `look`, read `do` and review `next`. To [export](MODELS.md#open-it-somewhere-else) try `./run.sh agent export NAME --format glb`. Read `left_behind`.
+- To turn one drawing or photo of a figure on a plain backdrop into a [figure that walks](PICTURES.md#one-command-repeated), try `./run.sh agent bring fox`, then `./run.sh agent bring PICTURE`. It needs the compiler above and no other download. The joints and the shape are worked out on the CPU. The sheet takes a minute or two and about 2 GB of memory. On the CPU a film can take hours, so begin with `--size draft --quality standard --fps 24`. A figure from [several sides](PICTURES.md#a-person-from-several-pictures) needs a Mac.
+- To [sculpt](SCULPTING.md) here try `./run.sh agent sculpt NAME --start traveler`. Open `look`, read `do` and review `next`. To [export](MODELS.md#open-it-somewhere-else) try `./run.sh agent export NAME --format glb`. Read `left_behind`.
 - For a [spoken line](PERFORMANCE.md), check `sound.dialogue` and `espeak-ng --voices`. Run `./run.sh agent render dialogue --mix @examples/dialogue.mix.json`. Set the voice in the mix and match mouth keys in the scene.
 
 ### Environment variables
@@ -49,6 +50,15 @@ Check `cloth.status` and `sculpting.status` in capabilities. Each solver builds 
 | `ASHEN_GL_BACKEND=x11` | Use the X display in `DISPLAY` instead of EGL |
 | `ASHEN_EGL_DEVICE=1` | Pick another EGL device when a machine exposes several |
 | `ASHEN_FFMPEG=/usr/bin/ffmpeg` | Use your own FFmpeg (it needs libx264, and libx265 for HEVC and small copies) |
+
+### Draw on another device
+
+When a card is too full or fails, close other programs that use it, or draw somewhere else:
+
+1. `./run.sh doctor` names the device in use.
+2. With several GPUs try `ASHEN_EGL_DEVICE=1 ./run.sh doctor`, then 2 and so on, until it names the one you want.
+3. To draw on the CPU run `LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe ./run.sh doctor`. It should name llvmpipe. If it still names an NVIDIA card, add `__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json`.
+4. Put the same settings before your own command, such as `ASHEN_EGL_DEVICE=1 ./run.sh agent bring PICTURE`. The CPU gives the same scene and is much slower.
 
 ### NVIDIA GPUs on Google Colab and in containers
 

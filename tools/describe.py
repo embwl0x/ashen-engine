@@ -206,7 +206,6 @@ def inspect_one(path,a,specs):
         spec = agent.inputs(path,backend=backend)
         if set(a["fields"])!={"action",*spec["properties"]} or a["schema"]["required"]!=["action",*spec["required"]]: raise ValueError("JSON fields")
     if isinstance(ex,dict) and q is not None and "." in path: fragment(path,q,ex)
-    if backend and "fox" in str(a): raise ValueError("Mac figure")
     if isinstance(ex,dict) and "action" in ex:
         schema.validate({k:v for k,v in ex.items() if k!="action"},agent.inputs(ex["action"],backend=backend))
     if isinstance(ex,dict) and q is None and a.get("name") in specs: fragment(a["name"],specs[a["name"]],ex)

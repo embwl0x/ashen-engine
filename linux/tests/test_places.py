@@ -140,21 +140,14 @@ class PlaceFromPicture(unittest.TestCase):
 
 
 class BringOnLinux(unittest.TestCase):
-    def test_a_picture_reaches_places_and_a_figure_says_it_needs_a_mac(self):
-        from studio import agent, figures, places
+    def test_a_picture_is_no_model(self):
+        from studio import agent
         from studio.opengl import OpenGLStudio
         from studio.schema import Problem
         backend = OpenGLStudio()
         self.assertTrue(backend.capabilities()["places"])
-        with tempfile.TemporaryDirectory() as tmp, patch.object(figures, "HOME", Path(tmp)/"figures"), patch.object(places, "HOME", Path(tmp)/"places"):
-            with self.assertRaisesRegex(Problem, "figure from a picture is built and drawn on a Mac"):
-                agent.act("bring", {"picture": "fox"}, local=True, backend=backend)
-            with self.assertRaisesRegex(Problem, "Picture reconstruction needs a Mac"):
-                agent.act("bring", {"model": "fox"}, local=True, backend=backend)
-            sides = Path(tmp)/"sides"; sides.mkdir(); Image.new("RGB", (64, 96), "red").save(sides/"front-0.png")
-            with self.assertRaisesRegex(Problem, "several pictures needs a Mac"):
-                agent.act("bring", {"picture": str(sides)}, local=True, backend=backend)
-            self.assertFalse((Path(tmp)/"figures"/"sides").exists())
+        with self.assertRaisesRegex(Problem, "saved model name. A picture goes in as picture"):
+            agent.act("bring", {"model": "fox"}, local=True, backend=backend)
 
 
 if __name__ == "__main__":
