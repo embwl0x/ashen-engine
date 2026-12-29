@@ -193,11 +193,16 @@ def use(words=None):
     """Hold on to the engine here until this is closed, so that nobody exchanges it meanwhile. A command gives its words, and
     starts again when the engine is no longer the one it began with."""
     if words and (words == ["agent", "call"] or words[0] in ("agent", "shot") and "-" in words and not {"-h", "--help"} & {*words}):
-        with tempfile.TemporaryFile() as asked:               # whoever writes it may take long, and update meanwhile
-            while more := os.read(0, 1 << 16):
-                asked.write(more)
-            asked.seek(0)
-            os.dup2(asked.fileno(), 0)
+        try:
+            asked = tempfile.TemporaryFile()
+        except OSError:
+            pass                                             # keep stdin intact for the bounded JSON read after locking
+        else:
+            with asked:                                      # whoever writes it may take long, and update meanwhile
+                while more := os.read(0, 1 << 16):
+                    asked.write(more)
+                asked.seek(0)
+                os.dup2(asked.fileno(), 0)
     try:
         file, _ = lock(ROOT, "engine.lock", shared=True)
     except (ImportError, OSError):                            # Windows, or a folder nobody can write to and so nobody updates

@@ -90,14 +90,14 @@ def take(files):
     return out
 
 
-def understood(notes, seconds=1.8):
+def understood(notes, seconds=1.8, *, local=False):
     """Only after a note arrives, ask in a process we can stop even in the middle of a Python shot. `seconds` is how long
     whoever reads the notes can wait. A whole city takes more than an answer to something else should."""
     if not notes:
         return []
     import subprocess
     notes = [note for note, *_ in notes]
-    code = f"import sys; sys.path[:] = {sys.path!r}; from studio.point import explain; explain()"
+    code = f"import sys; sys.path[:] = {sys.path!r}; from studio.point import explain; explain(local={local!r})"
     try:
         with subprocess.Popen([sys.executable,"-I","-B","-c",code], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, start_new_session=True) as child:
@@ -129,9 +129,9 @@ def tidy(root=ROOT):
         pass
 
 
-def heard():
+def heard(*, local=False):
     """What the person has said about pictures of this checkout since the last time. The app itself draws too, and leaves them."""
-    return [] if os.environ.get("ASHEN_NOTES") == "leave" else understood(take(waiting()))
+    return [] if os.environ.get("ASHEN_NOTES") == "leave" else understood(take(waiting()), local=local)
 
 
 def given():
@@ -210,7 +210,7 @@ def wait(seconds=None):
 def hand(notes, **more):
     """Print them. A note that could not be printed goes back for somebody else."""
     try:
-        print(json.dumps({"person_watching": understood(notes, 60), **more}, separators=(",", ":")), flush=True)
+        print(json.dumps({"person_watching": understood(notes, 60, local=True), **more}, separators=(",", ":")), flush=True)
     except OSError:
         unsaid()
         os.dup2(os.open(os.devnull, os.O_WRONLY), 1)          # nobody reads it any more

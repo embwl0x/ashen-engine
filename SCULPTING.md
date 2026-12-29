@@ -14,7 +14,7 @@ Use [Linux OpenGL](LINUX.md) and the same commands as on Mac. Check `sculpting.s
 ./run.sh agent sculpt NAME
 ```
 
-Choose a new name of up to 40 lowercase letters, digits, hyphens or underscores. Start with a letter or digit. Use `--start` only on the first call. Open `look` and follow `do`. Read `next` before running it. It can suggest an edit or a render. Inspect a move from `can` before filming. Use [the saved sculpture](#use-it-in-a-scene) in the user’s shot.
+Choose a new name of up to 40 lowercase letters, digits, hyphens or underscores. Start with a letter or digit. Use `--start` only on the first call. Open `look` and follow `do`. Check `next` and try a move from `can`. Fix findings and accept the sheet before rendering. Use [the saved sculpture](#use-it-in-a-scene) in the user’s shot.
 
 | Field | What it holds |
 | --- | --- |
@@ -49,7 +49,7 @@ These names copy editable starting shapes. A finished sculpture of your own work
 | `marcus` | A man with dark skin, close-cut hair and a short beard |
 | `rafael` | A man with tan skin, longer dark hair and a beard |
 
-To start with a [walker](CHARACTERS.md#crowds), try `./run.sh agent sculpt study --start person --set '{"who":45}'`. It takes the walker’s build, skin, eyes and hair.
+For a [walker](CHARACTERS.md#crowds), try `./run.sh agent sculpt study45 --start person --set '{"who":45}'`. It takes the walker’s build, skin, eyes and hair.
 
 `--start traveler` copies a person in a jacket, vest, belt, trousers and laced boots, and `--start actor` copies one of your own. The copy is yours to change and the first one stays as it is.
 

@@ -2,7 +2,7 @@
 
 [First film](AGENTS.md#first-picture) · [Mac](ONBOARDING.md) · [Linux](https://github.com/embwl0x/ashen-engine/blob/main/LINUX.md) · [Windows kits](https://github.com/embwl0x/ashen-engine/blob/main/WINDOWS.md)
 
-Run commands from the folder with `run.sh`. In the tables, **prefix commands with `./run.sh agent`**. Lines starting with `s.` go inside a Python shot. Read Python and its local imports before running it.
+Work beside `run.sh`. Prefix table commands with `./run.sh agent` unless they start with `./`. Use `s.` lines in a Python shot. Read Python and its local imports before running it.
 
 Use `describe` for installed examples and shapes, `describe s` for Python calls and `describe camera.focus` for one field. A name such as `harbour`, `granite` or `denim` fills in settings. Read the row, change it or supply your own.
 
@@ -65,7 +65,7 @@ For each sheet open `look` and read `do`. Resolve any missing textures with `cha
 
 | Need | Example | Try |
 | --- | --- | --- |
-| Measured bodies, pose or reach | [Body](examples/body.py) · [Salute](examples/salute.json) · [Measurements](CHARACTERS.md#measured-bodies) | `describe body athlete` or `describe goal.wave` |
+| Measured bodies, pose or reach | [Body](examples/body.py) · [Salute](examples/salute.json) · [Measurements](CHARACTERS.md#measured-bodies) | `describe body athlete` or `describe goal wave` |
 | Age, features or expressions | [Growing](examples/growing.json) · [Faces](examples/faces.json) · [Reply](examples/reply.json) | `describe who 45` or `describe feel "tired but amused"` |
 | Glance, turn and smile | [Listening](examples/listening.py) · [Afterglow](examples/afterglow.py) | `describe person speech` |
 | Coats, shoes, fabric and hair | [Dress a walker](CHARACTERS.md#dressing-a-walker) · [Tailor](examples/tailor.json) · [Parting](examples/parting.json) | `describe wear shirt`, `describe fabric denim`, `describe hair bob` |
@@ -91,7 +91,7 @@ For each sheet open `look` and read `do`. Resolve any missing textures with `cha
 | Hear traffic, crowds, surf and falls from the camera | [Sound](SOUND.md). Use `--soundtrack auto` to include music. | `render metropolis --soundtrack effects` |
 | Music, cues, recordings or a new mix | [Theme](examples/ashen_theme.json) · [Rescore](SOUND.md#add-recordings-or-revise-a-movie) | `sound 8 --mix @examples/ashen_theme.json` or `score MOVIE --soundtrack auto` |
 | A change from the [Mac app](MAC.md#open-a-film-and-change-it) | Run `./run.sh show PATH` to open it. [Locate the edit](STUDIO.md#what-they-pointed-at) with `change` or `only_this`. | `listen`, `point TAKE .68 .45`, `describe HAND` |
-| Land things on their sound | [Three stones](examples/landing.py) · [One list for both](SOUND.md#land-on-the-sound) | `shot examples/landing.py render` |
+| Land things on their sound | [Three stones](examples/landing.py) · [One list for both](SOUND.md#land-on-the-sound) | `./run.sh shot examples/landing.py render` |
 | Compare a new version, or keep its sound | [Side by side](STUDIO.md#compare-two-versions) · [The same sound](SOUND.md#add-recordings-or-revise-a-movie) | `watch NEW --beside EARLIER` or `score NEW --keep-sound EARLIER` |
 | Check several moments or the finished movie | Inspect faces, hands, contacts, cuts, flicker and audio. [Verify the take](STUDIO.md#verify-a-take). | `preview halo --at 0,1,2` or `watch MOVIE` |
 

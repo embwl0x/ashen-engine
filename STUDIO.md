@@ -60,7 +60,7 @@ Studio refines built-in spheres and rings, rounds the edges of boxes and cylinde
 
 For JSON and MCP, the engine estimates the largest projected size from camera and object key ranges. It picks one subdivision level per object or copy for the shot so a dolly move keeps the same mesh. For Python `s.add("box", ...)` and other named primitives, the internal render height sets the level. `s.swarm` cuts a named primitive as fine as `s.add` does while that adds at most 250,000 triangles to the swarm. With more copies it takes a simpler rounding, and a crowd of many thousands keeps the plain shape so it stays quick to draw. This rounding skips custom meshes, people, city batches, terrain and particles. Core and Bridge have separate geometry paths.
 
-Read `receipt.geometry` for the first pose. `base_triangles` is the count before refinement, `refined` counts processed objects and `budget_limited` counts objects left at base detail. The 750,000 triangle budget counts a row’s base mesh once and the extra triangles for every copy. The top-level `triangles` gives the actual draw count in triangles. Validation and inspect use base meshes. For intentional flat facets or exact square edges, pass `--geometry original` on each draw or set `"geometry":"original"` in the MCP arguments.
+Read `receipt.geometry` for the first pose. `base_triangles` is the count before refinement, `refined` counts processed objects and `budget_limited` counts objects left at base detail. The 750,000 triangle budget counts a row’s base mesh once and the extra triangles for every copy. `triangles` counts triangles drawn or posed in `inspect`. Validation gives `budget_triangles`. For intentional flat facets or exact square edges, pass `--geometry original` on each draw or set `"geometry":"original"` in the MCP arguments.
 
 ### Film and focus
 
@@ -940,7 +940,7 @@ The CLI column follows `./run.sh agent`. Replace `SCENE` with a built-in name, r
 | `ashen_guide` | `guide` | Compact example and editing hints. Add `ask` for one answer |
 | `ashen_schema` | `schema` | Scene schema and animatable fields |
 | `ashen_read` | `read SCENE` | Scene document |
-| `ashen_validate` | `validate SCENE` | Semantic checks, triangle count and duration |
+| `ashen_validate` | `validate SCENE` | Checks, `budget_triangles` and duration |
 | `ashen_edit` | `edit SCENE --patch @changes.json` | Saved revision and JSON path |
 | `ashen_bring` | `bring FILE` | A [model](MODELS.md), a [whole scene](CONNECT.md) (`--kind scene`), a [place from a picture](PICTURES.md#a-whole-picture-as-a-place) or on Mac a [moving figure](PICTURES.md). On Linux omit `--kind` for a model file. Check `missing` before `next`. |
 | `ashen_sculpt` | `sculpt NAME` | A person, creature or thing [sculpted from plain strokes](SCULPTING.md). Send `set` until it looks right and `move` to see it walk, wave or fly. |
