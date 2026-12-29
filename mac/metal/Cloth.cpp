@@ -28,6 +28,7 @@ struct ClothStep {
     int steps;
     ClothTouch *touch;                      // null for a sheet that passes through itself and only knows capsules
     const float *seatFrom, *seatTo;         // the way out of the body under each pin, and how far past the pin there is room. Null without a body
+    float rub;                              // how much of what a particle does unlike those beside it is lost in the threads, each small step
 };
 
 // Eddies that drift with the air. Two scales are enough to break up a sheet.
@@ -92,6 +93,19 @@ extern "C" void ashen_cloth(const ClothStep *input) {
     std::unique_ptr<contact::Touching> touching;
     int due = 0;
     if (c.touch) touching = std::make_unique<contact::Touching>(*c.touch, c.particles, c.freedom, c.faces, c.face);
+    // Each particle against the middle of its neighbours, and that once more: a buzz from knot to knot goes, a fold and a swing stay.
+    std::vector<V> odd(c.rub > 0 ? c.particles : 0), sum(odd.size());
+    std::vector<float> beside(odd.size());
+    if (c.rub > 0) for (size_t f = 0; f < 3*c.faces; ++f) beside[c.face[f]] += 2;
+    const auto unlike = [&](const std::vector<V> &from) {
+        std::fill(sum.begin(), sum.end(), V{0, 0, 0});
+        for (size_t f = 0; f < c.faces; ++f) {
+            const uint32_t *id = c.face+3*f;
+            const V all = from[id[0]]+from[id[1]]+from[id[2]];
+            for (int j = 0; j < 3; ++j) sum[id[j]] += from[id[j]]*3.f-all;
+        }
+        for (size_t i = 0; i < c.particles; ++i) odd[i] = beside[i] > 0 ? sum[i]/beside[i] : V{0, 0, 0};
+    };
     for (int step = 0; step < c.steps; ++step) {
         const float k = float(step+1)/c.steps, t = c.time + k*c.seconds;
         std::fill(push.begin(), push.end(), V{0, 0, 0});
@@ -208,6 +222,10 @@ extern "C" void ashen_cloth(const ClothStep *input) {
         }
         if (touching) { touching->stay(p); touching->part(p, old); }
         for (size_t i = 0; i < c.particles; ++i) v[i] = (p[i]-old[i])/h;
+        if (c.rub > 0) {
+            unlike(v); unlike(odd);
+            for (size_t i = 0; i < c.particles; ++i) if (c.freedom[i] > 0) v[i] -= odd[i]*c.rub;
+        }
     }
     if (touching) c.touch->left = touching->left;
     for (size_t i = 0; i < c.particles; ++i) { store(c.position+3*i, p[i]); store(c.velocity+3*i, v[i]); }

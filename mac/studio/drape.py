@@ -198,7 +198,7 @@ def of(skeleton, p, n, f, piece, bind, colour=None):
 def cloth(d, x, pull):
     """The knots, and beside each a place that draws it gently."""
     n = len(x); k = d["knots"][d["faces"]]; wide = .5*np.linalg.norm(np.cross(k[:, 1]-k[:, 0], k[:, 2]-k[:, 0]), axis=1).sum()
-    c = Cloth(np.concatenate((x, pull)), np.concatenate((d["links"], np.c_[np.arange(n), n+np.arange(n)])), faces=d["faces"], freedom=np.r_[np.where(d["held"], 0, 1), np.zeros(n)], give=np.r_[d["give"], np.broadcast_to(d.get("soft", SOFT), n)], weight=max(float(d.get("heavy", HEAVY))*wide/n, 1e-12), damping=.3, grip=.12)
+    c = Cloth(np.concatenate((x, pull)), np.concatenate((d["links"], np.c_[np.arange(n), n+np.arange(n)])), faces=d["faces"], freedom=np.r_[np.where(d["held"], 0, 1), np.zeros(n)], give=np.r_[d["give"], np.broadcast_to(d.get("soft", SOFT), n)], weight=max(float(d.get("heavy", HEAVY))*wide/n, 1e-12), damping=.3, grip=.12, rub=.25 if "form" in d else 0.)
     a, b = d["links"].T; form = d.get("form", d["knots"]); c.rest[:-n] = np.linalg.norm(form[a]-form[b], axis=1); c.rest[-n:] = 0; return c
 
 

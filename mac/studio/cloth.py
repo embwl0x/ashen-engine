@@ -30,7 +30,7 @@ class _Step(ct.Structure):
                                    "give", "face", "body_from", "body_to")] + \
                [("wind", ct.c_float*3)] + \
                [(k, ct.c_float) for k in ("gust", "time", "seconds", "weight", "lift", "damping", "grip", "floor")] + \
-               [("steps", ct.c_int), ("touch", PTR), ("seat_from", PTR), ("seat_to", PTR)]
+               [("steps", ct.c_int), ("touch", PTR), ("seat_from", PTR), ("seat_to", PTR), ("rub", ct.c_float)]
 
 
 class _Touch(ct.Structure):
@@ -139,11 +139,12 @@ class Cloth:
     seat is a body right under the pins: for each particle the way out of it and
     how many metres past its pin it may go in.
     slide is the friction of both. snug shortens each link to that share of
-    its length, for elastic: see rib(). left counts what a step could not part.
+    its length, for elastic: see rib(). rub, up to .25, is the friction between
+    the threads of a sheet with faces. left counts what a step could not part.
     """
 
     def __init__(self, points, links, *, faces=None, freedom=None, give=0, weight=2e-4, lift=1.,
-                 damping=.6, grip=.3, gust=.35, floor=-1e9, snug=1., apart=0, skin=None, away=.003, slide=.3):
+                 damping=.6, grip=.3, gust=.35, floor=-1e9, snug=1., apart=0, skin=None, away=.003, slide=.3, rub=0.):
         self.p = np.array(points, "f4", order="C")
         self.v = np.zeros_like(self.p)
         if self.p.ndim != 2 or self.p.shape[1] != 3: raise Problem("cloth.points", "Give particles as N rows of x, y, z")
@@ -159,7 +160,7 @@ class Cloth:
         if apart > 0 and not len(self.faces): raise Problem("cloth.apart", "Only a sheet with faces can keep its layers apart")
         if not all(np.isfinite(x) and x >= 0 for x in (apart, away, slide)): raise Problem("cloth.apart", "apart, away and slide are numbers from 0 up")
         if (apart > 0 or len(self.skin)) and not np.isfinite(self.p).all(): raise Problem("cloth.points", "Every particle needs a place")
-        self.weight, self.lift, self.damping, self.grip, self.gust, self.floor = weight, lift, damping, grip, gust, floor
+        self.weight, self.lift, self.damping, self.grip, self.gust, self.floor, self.rub = weight, lift, damping, grip, gust, floor, rub
         self.pins, self.bodies, self.body, self.seat = self.p.copy(), None, None, None
 
     def step(self, time, seconds, *, pins=None, bodies=None, skin=None, seat=None, wind=(0, 0, 0), steps=24):
@@ -184,7 +185,7 @@ class Cloth:
                   at(self.freedom), at(self.pins), at(pins), at(self.links), at(self.rest), at(self.give),
                   at(self.faces), at(before), at(bodies), (ct.c_float*3)(*wind), self.gust, time, seconds,
                   self.weight, self.lift, self.damping, self.grip, self.floor, steps, None if touch is None else ct.addressof(touch),
-                  *((None, None) if seat is None else (at(seat if self.seat is None else self.seat), at(seat))))
+                  *((None, None) if seat is None else (at(seat if self.seat is None else self.seat), at(seat))), self.rub)
         _native(touch is not None)(ct.byref(s))
         if touch is not None: self.body, self.left = body, touch.left
         self.pins, self.bodies, self.seat = pins, bodies, seat
