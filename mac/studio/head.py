@@ -602,12 +602,13 @@ def join(top,bottom):
 
 
 def sculpt(doc,out,body):
+    from .hairwords import sculpted
     from .whole import shows
     w = dict(doc["who"],lid=.074)
     w["_photos"] = [q["points"] for k,q in (doc.get("match") or {}).items() if shows(k,q)=="face" and q.get("points")]
     for q in doc["parts"].values():
         if "eye" in q: w["face"] = w["face"]|dict(eyes=q["color"],iris=q["iris"])
-        if q.get("grow")=="hair": w["hair"] = w["hair"]|q|dict(grey=0)
+    w["hair"] = sculpted(doc)
     pieces,play,m = once(parts,json.dumps(w))
     (p,n,s,t),fur,*extra = pieces
     d,dn = play(0,0)
@@ -621,7 +622,14 @@ def sculpt(doc,out,body):
         return p[take],n[take],s[take],np.searchsorted(take,t[mask[t]]).astype("u4")
     for name,q in doc["parts"].items():
         if "eye" in q: put(name,subset(eye))
-        if q.get("grow")=="hair" and extra: put(name,extra[-1])
+        if q.get("grow")=="hair" and extra:
+            a,b,c,f = extra[-1]
+            # A sculpture swings by its bones, so here its strands count from root to tip like all others, and whoever thins or binds them finds each.
+            ends = np.flatnonzero(f[::6]!=2*np.arange(len(f)//6))
+            step = ends[0]+1 if len(ends) else len(a)//2
+            c = c.copy()
+            c[:,3] = np.tile(np.linspace(0,1,step).repeat(2),len(a)//(2*step))
+            put(name,(a,b,c,f))
         if q.get("grow") in ("brows","lashes"):
             a,b,c,f = fur
             k = 410*12

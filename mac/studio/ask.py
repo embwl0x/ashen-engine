@@ -634,7 +634,7 @@ def ask(question, most=4):
         from .schema import PHYSIQUE
         return dict(helper("studio.body"),schema=PHYSIQUE,rows=PEOPLE,grips=GRIP,goals=list(GOALS),bones=kit().bones)
     dotted = re.fullmatch(r"[\w-]+(\.[\w-]+)+", question.strip())      # a path to a field, not words
-    where,_,key = question.lower().replace("."," ").partition(" ")
+    where,_,key = re.sub(r"(?<!\d)\.|\.(?!\d)"," ",question.lower()).partition(" ")
     if where=="room" and not key:
         return dict(python='s.building(style=dict(rooms=["shop","flat"]))',names=list(ROOMS),more="describe room shop")
     if where=="town" and not key:

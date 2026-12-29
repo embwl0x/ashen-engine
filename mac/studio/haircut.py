@@ -73,7 +73,7 @@ def ties(h, length):
     elif h.get("ponytail"): out.append(dict(like="tail", at=h["ponytail"][:3], length=length))
     if h.get("rows"): out.append(dict(like="rows", count=h["rows"]))
     if h.get("clump", 0) >= .95 and not out: out.append(dict(like="locs"))
-    return [{**KNOTS[q.get("like", "tail")], **{k: v for k, v in q.items() if k != "like"}} for q in out]
+    return [{**KNOTS[q.get("like", "tail")], **{k: max(v, 1) if k == "patches" else v for k, v in q.items() if k != "like"}} for q in out]
 
 
 def taken(what, q, edge):
@@ -84,14 +84,21 @@ def taken(what, q, edge):
     return {"all": z > -99, "top": z+rough > 3.4+.1*y+.12*np.sin(5*y)+.1*np.sin(11*y+2), "back": y > 0, "front": y < -2.5, "left": x > 0, "right": x < 0, "sides": np.abs(x) > 3.5}[what or "all"]
 
 
+def swept(h, usual):
+    """How far hair is combed back where nobody said. Beside a straight fringe it hangs down over the temples and closes with it."""
+    f = h.get("fringe")
+    return usual if not f or (f if isinstance(f, str) else f.get("like") if isinstance(f, dict) else "blunt") == "curtain" or ties(h, 1) else -.5
+
+
 def plan(h, head, r, edge, inner, seed):
     """The cut of a head, its ropes, its fringe as (Cut, mask) and where skin shows between ropes, for roots `r` that are `edge` cm inside the hairline.
     `inner` says that of any points."""
+    # No curl is shorter than a few hairs are thick.
     curl, length, wet = max(h.get("curl", .25), 0), h.get("length", 8), h.get("wet", 0)
     wave = h.get("wave", np.interp(curl, [0, .25, .6, 1, 1.3, 2], [0, .34, .84, .66, .30, .22]))
     pitch = h.get("pitch", np.interp(curl, [0, .25, .6, 1, 1.3, 2], [12, 10, 5.8, 2.4, 1.05, .7]))
     coil = float(ramp(.7, 1.2, curl))
-    cut = Cut(length=length, level=12.-length, blunt=h.get("blunt", 0), wave=float(wave), pitch=float(pitch), coil=coil, round=coil, volume=h.get("volume", 1),
+    cut = Cut(length=length, level=12.-length, blunt=h.get("blunt", 0), wave=float(wave), pitch=max(float(pitch), .2), coil=coil, round=coil, volume=h.get("volume", 1),
               clump=min(h.get("clump", .55), .9), loose=h.get("loose", 1), wet=wet, part=h.get("part", 0), sweep=h.get("sweep", .45),
               face=float(h.get("sweep", .45) > .2), fade=h.get("fade", 1), strip=h.get("strip", 0), layers=h.get("layers", 0), lift=h.get("lift", 0),
               one=dict(left=1, right=-1).get(h.get("shavedOn"), 0),
@@ -102,12 +109,12 @@ def plan(h, head, r, edge, inner, seed):
         f = {} if f is True else f
         kind, x, y, z = f.get("like", "blunt"), *q.T
         ragged = chance(seed, "fringe").normal(0, .7, len(r))    # it is never parted off in one line
-        some = (y < -2.5) & (np.abs(x)+ragged < 6.8-.7*np.maximum(edge-1, 0)) & (edge+ragged < f.get("deep", 4)) & (z > 3.3)
+        some = (y < -2.5) & (np.abs(x)+ragged < 7.2-.6*np.maximum(edge-1, 0)) & (edge+ragged < f.get("deep", 4.6)) & (z > 2.6)
         if kind == "wispy": some &= chance(seed, "wisps").random(len(r)) < .38
         level = f.get("level", dict(blunt=1.5, wispy=1., curtain=.6).get(kind, 1.5))
-        slant = (5.5, 1., 7.) if kind == "curtain" else (3.4, 3.8, 7.5)      # it is longer towards the temples
+        slant = (5.5, 1., 7.) if kind == "curtain" else (2., 4.5, 8.5)      # it is longer towards the temples
         at = lambda p: level-slant[0]*ramp(*slant[1:], np.abs(p[..., 0]))
-        fringe = Cut(length=14.5 if kind == "curtain" else 16, level=at, blunt=dict(blunt=.96, curtain=.45).get(kind, .8), wave=min(cut.wave, .35), pitch=max(cut.pitch, 7), volume=.7, clump=.5, loose=.7,
+        fringe = Cut(length=14.5 if kind == "curtain" else 16, level=at, blunt=dict(blunt=.96, curtain=.45).get(kind, .8), wave=min(cut.wave, .35), pitch=max(cut.pitch, 7), volume=.7, clump=.5 if kind == "curtain" else .12, loose=.7,
                      wet=wet, part=0, sweep=0, face=.6*(kind == "curtain"), down=.35 if kind == "curtain" else 1), some
         free &= ~some
     held, ropes, bare = ties(h, length), [], np.zeros(len(r), bool)
@@ -115,7 +122,8 @@ def plan(h, head, r, edge, inner, seed):
     if loose > 1.25:                                             # some of it has come out at the temples and the nape
         a = np.degrees(np.arctan2(np.abs(q[:, 0]), -q[:, 1]))
         wisp = np.sin(a*.9+seed+2*np.sign(q[:, 0]))*np.sin(2.1*q[:, 2]+seed)
-        free &= ~((edge < 2.4) & (((a > 48) & (a < 78)) | (a > 125)) & (wisp > 1.25-.38*min(loose, 2.6)+.6*(a > 125)))
+        free &= ~((edge < 2.4) & (((a > 48) & (a < 78)) | (a > 125)) & (wisp > 1.25-.38*min(loose, 2.6)+.25*(a > 125)))
+        cut.nape = 7.                                            # there it slipped out because it is short
     spots = [i for i, one in enumerate(held) if "over" not in one and ("patches" not in one or "at" in one)]
     where = {i: pointed(PLACES[held[i].get("at", "middle")] if isinstance(held[i].get("at", "middle"), str) else held[i]["at"], head) for i in spots}
     for i, one in enumerate(held):
@@ -130,7 +138,7 @@ def plan(h, head, r, edge, inner, seed):
             if len(lines) > 1: bare |= some & ~parted(r, lines, own)
             ropes += [Rope(take=some & (own == k), over=line, **keep) for k, line in enumerate(lines)]
         else: ropes.append(Rope(take=some, at=where.get(i), **keep))
-    if fringe: cut.face = min(cut.face, .4)
+    if fringe: cut.face = min(cut.face, .4*(cut.sweep > 0))
     if held and not any("patches" in one for one in held): cut.face = min(cut.face, .35) if loose > 1.25 else cut.face
     return cut, ropes, fringe, bare
 

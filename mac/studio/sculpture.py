@@ -1045,17 +1045,19 @@ def merge(doc, change):
             doc["measures"] = {k: v for k, v in {**doc.get("measures", {}), **q}.items() if v is not None}; continue
         if not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}", n): raise Problem("set", f"Name parts with small letters, numbers, - and _, not {n!r}")
         if q is None: doc["parts"].pop(n, None); continue
-        if isinstance(q, str) and doc["parts"].get(n, {}).get("grow") == "hair": q = {"like": q}
+        if n == "hair" and n not in doc["parts"] and person(doc): doc["parts"][n] = {"grow": "hair", "on": person(doc), "color": PERSON["parts"]["hair"]["color"]}      # somebody bald
+        if isinstance(q, (str, int, float)) and doc["parts"].get(n, {}).get("grow") == "hair": q = {"like": q}
         if not isinstance(q, dict): raise Problem(f"set.{n}", "A part is an object of settings and named strokes")
         looks = [q, *(s for s in q.values() if isinstance(s, dict))]
         for s in looks:                                                  # and of every stroke, however deep in groups
             looks += [k for k in s.get("strokes") or () if isinstance(k, dict)] if isinstance(s.get("strokes"), list) else []
             if s.get("look") is not None and s["look"] not in SKINS: raise Problem(f"set.{n}.look", f"look is {', '.join(SKINS)}, not {json.dumps(s['look'])}. Nothing sculpted is see-through: set glass in the scene as an object of its own, with a material that has transmission")
         part = doc["parts"].setdefault(n, {})
-        if part.get("grow", q.get("grow")) == "hair" and {"like", "tie"} & q.keys():      # words are a new cut, which keeps the colour unless they name one
-            said = hairwords.styled({k: v for k, v in q.items() if k in haircut.FIELDS and v is not None})
-            for k in haircut.FIELDS-{"color"}: part.pop(k, None)
-            q = {**{k: v for k, v in q.items() if k not in haircut.FIELDS}, **said}
+        if part.get("grow", q.get("grow")) == "hair" and haircut.FIELDS & q.keys():
+            hair = hairwords.restyled({k: v for k, v in part.items() if k in haircut.FIELDS}, {k: v for k, v in q.items() if k in haircut.FIELDS})
+            if not hair.get("length", 1) and not any(hair.get(k) for k in ("bun", "ponytail", "tie", "braid", "rows", "locks", "guides")) and not part.get("drawn"): del doc["parts"][n]; continue      # bald
+            for k in haircut.FIELDS: part.pop(k, None)
+            q = {**{k: v for k, v in q.items() if k not in haircut.FIELDS}, **hair}
         for k, v in q.items():
             if v is None: part.pop(k, None)
             elif isinstance(v, dict) and k not in plain(part | q): part[k] = {a: b for a, b in {**(part.get(k) or {}), **v}.items() if b is not None}; touched.append((n, k))

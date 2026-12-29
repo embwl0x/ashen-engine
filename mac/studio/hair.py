@@ -17,7 +17,7 @@ from scipy.spatial import cKDTree
 from .clay import normals, smooth_line
 from .crew import hands
 from .sculpt import Figure, norm, pigment, xyz
-from .haircut import plan
+from .haircut import plan, swept
 from .tress import Bulk, Head, POINTS, chance, grow, points, shoulders, shrunk
 EYES = 156.8                                                              # how high the pupils are
 # Two indexed vertices per point. Leave room for the paths, their derivatives and the packed mesh.
@@ -452,9 +452,9 @@ def comb(w,m,j):
     # What nobody said follows from who it is, near and far alike: where the part is, how open the forehead, and a fringe on one in eight.
     dice = np.random.default_rng(crc32(json.dumps([w["age"],round(w["height"],3),w["male"],h["length"],h.get("curl")]).encode())).random(5)
     old = float(np.clip((w["age"]-25)/45,0,1))
-    fringe = dice[0]<.125 and not any(k in h for k in ("part","sweep","recession","hairline","rows","bun","ponytail")) and not h.get("braid") and h["length"]>5
+    fringe = dice[0]<.125 and not any(k in h for k in ("fringe","part","sweep","recession","hairline","rows","bun","ponytail")) and not h.get("braid") and h["length"]>5
     own = dict(part=.4,sweep=.1,recession=-1.1) if fringe else dict(
-        part=float(np.select([dice[1]<.4,dice[1]<.75],[-3.2+dice[2],2.2+dice[2]],.8*dice[2]-.4)),sweep=.35+.6*float(dice[3]),
+        part=float(np.select([dice[1]<.4,dice[1]<.75],[-3.2+dice[2],2.2+dice[2]],.8*dice[2]-.4)),sweep=swept(h,.35+.6*float(dice[3])),
         hairline=.55,recession=.45+.35*float(dice[4])+(w["male"]>.5)*old*1.5*float(dice[2]))
     h = own|h
     if "ink" not in h: h = dict(h,ink=[1,1,1],tone=[1,1,1],grey=0)     # the crowd dyes it per person
@@ -487,20 +487,22 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
     """Hair on a head, near (j=0) as single hairs, further away as fewer and wider ones with a closed body inside. What somebody
     drew by hand, as guides, sheets and locks, is taken as it is drawn."""
     o = np.asarray(o,float)
-    h = dict(length=8,part=-1.9,volume=1,sweep=.45,clump=.55,blunt=0,loose=1,wet=0)|h
+    h = dict(length=8,part=-1.9,volume=1,sweep=swept(h,.45),clump=.55,blunt=0,loose=1,wet=0)|h
     if h["length"]<0 or count and count*48>ROOM:
         from .schema import Problem
         raise Problem("who.hair",f"Give positive lengths and stay within {ROOM//48} hairs, for example {{length:30,curl:.6}}")
+    if min(h.get("thickness",1),h.get("density",1))<=0: return
     grown = (h["length"]>0 or bool(h.get("bun") or h.get("tie"))) and not guides
     drawn = np.random.default_rng([seed,17])
     ropes,K,rows = (),48 if guides else 26,[]                              # each row: paths, how wide, which lock, how light
-    if grown:
+    if grown or j:
         near = mesh[0][:,2]>mesh[0][:,2].max()-h["length"]-32              # the whole body may be under it
         head = Head(mesh[0][near],mesh[1][near],o)
+    if grown:
         inner = lambda q: line(q-o,h)
         cut,ropes,*_ = plan(h,head,mesh[0][:1],np.ones(1),inner,seed)
         K = points(cut,ropes) if not j else min(points(cut,ropes),(0,16,14,12)[j])
-        r,n,edge = rooted(mesh,h,o,seed,count or (int(np.clip(POINTS/K,24000,90000)) if not j else 3600 if j<2 else 2600))
+        r,n,edge = rooted(mesh,h,o,seed,count or (int(min(POINTS/K,90000)) if not j else 3600 if j<2 else 2600))
         cut,ropes,fringe,bare = plan(h,head,r,edge,inner,seed)
         if bare.any():
             r,n,edge = r[~bare],n[~bare],edge[~bare]

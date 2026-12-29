@@ -8,7 +8,7 @@ import numpy as np
 from scipy.sparse import csr_matrix
 from scipy.spatial.transform import Rotation
 
-from .. import clay, body, head as faces, face as features, hair, human, sculpt
+from .. import clay, body, head as faces, face as features, hair, haircut, hairwords, human, sculpt, tress
 from ..crew import once
 from ..once import lasting
 from ..sculpt import Figure, rotate, norm
@@ -250,7 +250,7 @@ def performance(b,w,move,u):
     return f
 
 
-CODE = hashlib.sha1(b"".join(f.read_bytes() for f in (*sorted(Path(__file__).parent.glob("*.py")),*(Path(m.__file__) for m in (body,faces,features,hair,human,clay,sculpt))))
+CODE = hashlib.sha1(b"".join(f.read_bytes() for f in (*sorted(Path(__file__).parent.glob("*.py")),*(Path(m.__file__) for m in (body,faces,features,hair,haircut,hairwords,tress,human,clay,sculpt))))
                     +drape.KEY.encode()).hexdigest()
 
 

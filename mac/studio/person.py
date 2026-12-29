@@ -112,16 +112,10 @@ def acting(instance):
     instance.joints,instance.grasps = instance.mesh.joints,instance.mesh.grasps
 
 
-def later(past,call):
-    """Write somebody down. call is a function, None for his past, the time and what else it takes."""
+def later(past,call,figure=True):
+    """Write somebody down. call is a function, None for his past, the time and what else it takes, and `figure` tells who it is in what clothes."""
     if past is ALONE: past = Shown(call=call,duration=call[2]),None
-    return Later((call[0],past,*call[2:]),person=True)
-
-
-def nearness(eye,height,fov,pixels):
-    """How near the head of somebody who stands at 0 is seen: 0 where locks and hairs show, much sooner than in a crowd, else 1."""
-    far = max(.01,np.linalg.norm(eye-np.array([0,0,.9*height]))-.42)
-    return int(pixels*height/1.75/(2*np.tan(np.radians(fov/2))*far)<420)
+    return Later((call[0],past,*call[2:]),person=figure)
 
 
 def tall(opts,seed):

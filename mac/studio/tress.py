@@ -238,7 +238,7 @@ def locks(path, r, side, levels, seed=0, u=None, long=None):
     free_ = .05 if long is None else np.clip(3/np.maximum(long, 1), .05, .35)[:, None]      # at the skin every hair stands by itself, or it shows between tufts
     place, own = np.column_stack((r, 3*side)), np.zeros(N, int)
     for k, (many, pull, roam, free) in enumerate(levels):
-        many = min(int(many), N)
+        many = max(1, min(int(many), N))
         rng = chance(seed, f"locks {k}")
         own = cKDTree(place[:many]).query(place, workers=hands())[1]
         mid = path[:many]
@@ -341,6 +341,7 @@ class Cut:
     one: int = 0                                 # 1 or -1 shaves only the left or the right
     layers: float = 0.                           # how much shorter hair is the higher it is rooted
     lift: float = 0.                             # how far it is made to stand up
+    nape: float = 0.                             # what is rooted there is no longer than this, if anything
 
 
 @dataclass
@@ -371,7 +372,7 @@ def combed(head, cut):
         x, y, z = (q-o).T
         side = np.tanh(2.2*beside(q-o, cut))*(1-back_)
         front, back, top = ramp(1, -7, y), ramp(2.5, 7, y), ramp(1, 8, z)
-        if cut.down: v = xyz(.16*x+1.7*(1-cut.down)*side, -1, -.55)
+        if cut.down: v = xyz((.05+.3*(1-cut.down))*x+1.7*(1-cut.down)*side, -1, -.55)
         else: v = xyz(side*(1.1-back)+.1*x*back, (.25+(1.5+.8*back_)*cut.sweep*front+.6*back)*top+(.25+.9*back_)*cut.sweep, -.5-1.2*(1-top))
         return norm(v-m*(v*m).sum(1, keepdims=True))
     return way
@@ -446,6 +447,7 @@ def lying(head, r, n, cut, young, seed, u, share, guides, body):
         out = far > np.quantile(far[:, -1], .55)
         long = long+(np.where(out.any(1), out.argmax(1), 39)/39*reach-long)*cut.round
     if cut.layers: long = long*(1-cut.layers*ramp(-6, 9, z-.5*y))
+    if cut.nape: long = np.where((y > 2) & (z < 2), np.minimum(long, cut.nape*(1+.5*np.sin(3*x))), long)
     if cut.shaved:
         if cut.strip: up = (cut.strip/2-np.abs(x))*2.5
         else: up = z-4.2-1.2*ramp(3, 8, y)+.8*ramp(-3, -7, y)
@@ -580,7 +582,7 @@ def held(head, r, n, cut, one, young, seed, u, share, body):
 def patched(head, r, n, cut, one, young, seed, u, share, body):
     """Every small patch of scalp a rope of its own: locs, twists and single plaits."""
     N, K, rng = len(r), len(u), chance(seed, "patches")
-    many = min(one.patches, N//8)
+    many = max(1, min(one.patches, N//8))
     side = np.sign((r-head.o)[:, 0]-cut.part)
     place = np.column_stack((r, 3*side))
     middle = place[:many].copy()

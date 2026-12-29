@@ -1,4 +1,4 @@
-from ..hairwords import restyled
+from ..hairwords import restyled, sculpted
 from ..schema import FRICTION
 
 # Height, age, build, waist, skin, haircut in cm, clothes, things worn or carried.
@@ -142,7 +142,7 @@ def portrait(name):
     doc = sculpture.PERSON if name=="person" else sculpture.read(name)
     skin = sculpture.person(doc)
     if not skin: return
-    if "who" in doc: return dict(doc["who"],shift=doc.get("shift",{}))
+    if "who" in doc: return dict(doc["who"],shift=doc.get("shift",{}),hair=sculpted(doc))
     parts,m = doc["parts"],doc.get("measures",{})
     hair = next((p for p in parts.values() if p.get("grow")=="hair"),{})
     eyes = next((p for p in parts.values() if "eye" in p),{})
