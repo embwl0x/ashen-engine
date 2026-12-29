@@ -1,9 +1,12 @@
 #version 430
-// Hair bent by its bones and laid out as rows for drawing, on the card. It does what ashen_bend and ashen_spread in
-// linux/native/bend.cpp do for hair, which in turn follow coreBend, coreHang and coreFacing in mac/metal/Core.metal.
+// Sculptures bent by their bones and laid out as rows for drawing, on the card. It does what ashen_bend and ashen_spread
+// in linux/native/bend.cpp do, which in turn follow coreBend, coreHang and coreFacing in mac/metal/Core.metal.
+//
+// As it stands it is for hair, one row at a time. What has faces takes two passes, for a normal turns as the faces
+// around its point do: with BEND_POINTS every point is bent, then with FACE_ROWS each row gathers those faces.
 layout(local_size_x = 64) in;
 
-// A row at rest: point and openness, normal, its place on the bones, surface and the point where it is painted.
+// A row or point at rest: point and openness, normal, its place on the bones, surface and the point where it is painted.
 struct Rest {
     float point[3], open;
     float normal[3], pad;
@@ -12,14 +15,31 @@ struct Rest {
 };
 layout(std430, binding = 0) readonly buffer RestRows { Rest rest[]; };
 layout(std430, binding = 1) readonly buffer Bones { vec4 bones[]; };        // 18 for each bone, as bones.py tells them
+#ifndef BEND_POINTS
 layout(std430, binding = 2) writeonly buffer Rows { float rows_out[]; };
 layout(std430, binding = 3) writeonly buffer Still { vec4 still_out[]; };
 layout(std430, binding = 4) buffer Ends { int low[3], high[3]; };
+#endif
+#if defined(BEND_POINTS)
+layout(std430, binding = 5) writeonly buffer Bent { float bent[]; };        // where each point goes and which way, 6 numbers
+#elif defined(FACE_ROWS)
+layout(std430, binding = 5) readonly buffer Bent { float bent[]; };
+// The corners of the triangles, where the faces of each point begin, those faces and the corner of each row.
+layout(std430, binding = 6) readonly buffer Topology { uint topology[]; };
+uniform uint starts_at, met_at, firsts_at;
+uniform bool shared_open;
+#endif
 
-uniform uint count;
+uniform uint count, base;
 uniform int bone_count, wide;
 uniform vec4 place[3], turn[3];
 uniform float material[32];
+
+#if defined(BEND_POINTS) || defined(FACE_ROWS)
+const bool faces = true;            // faces turn the normals, so what hangs does not turn them itself
+#else
+const bool faces = false;
+#endif
 
 vec3 unit(vec3 v) { return v/length(v); }
 vec3 turned(vec4 q, vec3 v) { vec3 t = cross(q.xyz, v)*2.0; return v+t*q.w+cross(q.xyz, t); }
@@ -79,7 +99,7 @@ void hang(float own, float fall, float loose, vec3 p, vec4 q, vec4 air, float st
     spot += lean;
     vec3 axis = cross(down, way);                               // it faces the way it leans
     float cosine = dot(down, way);
-    if (cosine > -.99) n = n*cosine+cross(axis, n)+axis*(dot(axis, n)/(1.0+cosine));
+    if (!faces && cosine > -.99) n = n*cosine+cross(axis, n)+axis*(dot(axis, n)/(1.0+cosine));
     // What was outside the body stays outside it.
     for (int k = 0; k < bone_count; ++k) {
         int o = 18*k;
@@ -124,7 +144,101 @@ void bend(uint i, vec3 p, out vec3 spot, inout vec3 n) {
 // Floats as whole numbers that order the same way, for the card can take the least only of whole numbers.
 int ordered(float f) { int k = floatBitsToInt(f); return k < 0 ? k ^ 0x7fffffff : k; }
 
+#ifdef BEND_POINTS
+void main() {
+    uint i = base+gl_GlobalInvocationID.x;
+    if (gl_GlobalInvocationID.x >= count) return;
+    vec3 p = vec3(rest[i].point[0], rest[i].point[1], rest[i].point[2]);
+    vec3 n = vec3(rest[i].normal[0], rest[i].normal[1], rest[i].normal[2]), spot;
+    bend(i, p, spot, n);
+    for (int k = 0; k < 3; ++k) { bent[6u*i+uint(k)] = spot[k]; bent[6u*i+uint(3+k)] = n[k]; }
+}
+#else
+
 shared ivec3 least[64], most[64];
+
+// Keep the least and the greatest corner of the whole part.
+void bounded(uint l, uint i, vec3 at) {
+    ivec3 key = ivec3(ordered(at.x), ordered(at.y), ordered(at.z));
+    least[l] = key;
+    most[l] = key;
+}
+
+void gathered(uint l) {
+    barrier();
+    if (l == 0u) {
+        for (uint k = 1u; k < 64u; ++k) { least[0] = min(least[0], least[k]); most[0] = max(most[0], most[k]); }
+        for (int k = 0; k < 3; ++k) { atomicMin(low[k], least[0][k]); atomicMax(high[k], most[0][k]); }
+    }
+}
+
+// Where the point at rest and in the pose lies.
+vec3 resting(uint k) { return vec3(rest[k].point[0], rest[k].point[1], rest[k].point[2]); }
+#ifdef FACE_ROWS
+vec3 posed(uint k) { return vec3(bent[6u*k], bent[6u*k+1u], bent[6u*k+2u]); }
+
+// Which way the faces around a point face, before and after, added up in their order as facing() in bend.cpp does.
+void facing_sums(uint p, out vec3 before, out vec3 after) {
+    before = vec3(0.0);
+    after = vec3(0.0);
+    for (uint j = topology[starts_at+p]; j < topology[starts_at+p+1u]; ++j) {
+        uint t = 3u*topology[met_at+j];
+        uint a = topology[t], b = topology[t+1u], c = topology[t+2u];
+        vec3 r = resting(a), q = posed(a);
+        before += cross(resting(b)-r, resting(c)-r)*1e6;
+        after += cross(posed(b)-q, posed(c)-q)*1e6;
+    }
+}
+
+// Skin that stretches over a bend faces another way than its bones alone would turn it.
+void restretch(uint i, vec3 before, vec3 after, inout vec3 n) {
+    float la = length(before), lb = length(after);
+    if (la < 1e-9 || lb < 1e-9 || dot(n, n) == 0.0) return;
+    uint b[9] = rest[i].bind;
+    uint weight[4] = uint[4](b[0] & 0xffffu, b[0] >> 16, b[1] & 0xffffu, b[1] >> 16);
+    vec4 q = vec4(0.0);
+    for (int k = 0; k < 4; ++k) {
+        if (weight[k] == 0u) continue;
+        vec4 t = bones[18*int((b[2+k/2] >> (16*(k%2))) & 0xffffu)+3];
+        float w = float(weight[k])/65535.0;
+        q += (dot(q, t) < 0.0 ? -w : w)*t;
+    }
+    vec3 a = turned(q/length(q), before/la), to = after/lb;
+    float c = dot(a, to);
+    if (c > .99999 || c < -.5) return;
+    vec3 v = cross(a, to);
+    n = unit(n+cross(v, n)+cross(v, cross(v, n))/(1.0+c));
+}
+
+void main() {
+    uint i = gl_GlobalInvocationID.x, l = gl_LocalInvocationID.x;
+    least[l] = ivec3(0x7fffffff);
+    most[l] = ivec3(-0x7fffffff-1);
+    if (i < count) {
+        uint corner = topology[firsts_at+base+i], p = topology[corner];
+        vec3 spot = posed(p), n = vec3(bent[6u*p+3u], bent[6u*p+4u], bent[6u*p+5u]), before, after;
+        facing_sums(p, before, after);
+        restretch(p, before, after, n);
+        if (!(dot(n, n) > 1e-12)) {                              // fewer points can leave one without a side
+            uint t = corner/3u*3u;
+            vec3 a = posed(topology[t]);
+            n = cross(posed(topology[t+1u])-a, posed(topology[t+2u])-a)*1e6;
+            if (!(dot(n, n) > 1e-12)) n = vec3(0.0, 0.0, 1.0);
+        }
+        vec3 at = vec3(dot(place[0].xyz, spot)+place[0].w, dot(place[1].xyz, spot)+place[1].w, dot(place[2].xyz, spot)+place[2].w);
+        vec3 facing = vec3(dot(turn[0].xyz, n), dot(turn[1].xyz, n), dot(turn[2].xyz, n));
+        facing /= sqrt(facing.x*facing.x+facing.y*facing.y+facing.z*facing.z);      // as flatten.py does after the rows
+        uint o = i*uint(wide);
+        for (int k = 0; k < 3; ++k) { rows_out[o+uint(k)] = at[k]; rows_out[o+uint(3+k)] = facing[k]; }
+        for (int k = 0; k < 6; ++k) rows_out[o+uint(6+k)] = rest[p].surface[k];
+        for (int k = 12; k < wide; ++k) rows_out[o+uint(k)] = material[k];
+        if (wide % 4 == 3) for (int k = 0; k < 3; ++k) rows_out[o+uint(wide-3+k)] = rest[p].still[k];
+        still_out[i] = vec4(0.0, 0.0, 0.0, shared_open ? rest[p].open : 0.0);
+        bounded(l, i, at);
+    }
+    gathered(l);
+}
+#else
 
 void main() {
     uint i = gl_GlobalInvocationID.x, l = gl_LocalInvocationID.x;
@@ -149,13 +263,9 @@ void main() {
         vec3 lies = vec3(dot(place[0].xyz, side), dot(place[1].xyz, side), dot(place[2].xyz, side));
         still_out[i] = vec4(dot(place[0].xyz, mid)+place[0].w, dot(place[1].xyz, mid)+place[1].w, dot(place[2].xyz, mid)+place[2].w,
                             half_width*length(lies));
-        ivec3 key = ivec3(ordered(at.x), ordered(at.y), ordered(at.z));
-        least[l] = key;
-        most[l] = key;
+        bounded(l, i, at);
     }
-    barrier();
-    if (l == 0u) {
-        for (uint k = 1u; k < 64u; ++k) { least[0] = min(least[0], least[k]); most[0] = max(most[0], most[k]); }
-        for (int k = 0; k < 3; ++k) { atomicMin(low[k], least[0][k]); atomicMax(high[k], most[0][k]); }
-    }
+    gathered(l);
 }
+#endif
+#endif

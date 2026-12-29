@@ -1499,7 +1499,7 @@ class Renderer:
             from .openness import lidded, opened
             opened(scene)
         if any(hasattr(item.mesh, "rest") for item in moving):
-            scene = pose_scene(scene, card=self._card is not None)
+            scene = pose_scene(scene, card=self._card)
         if self._lifelike:
             scene = lidded(scene)
         moving = scene.objects
