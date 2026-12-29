@@ -470,6 +470,18 @@ def _bounds(vertices, starts):
     return np.minimum.reduceat(low, whole), np.maximum.reduceat(high, whole)
 
 
+def _bounds_beside(vertices, starts, skip):
+    """_bounds of every part but those numbered in `skip`, whose rows nothing fills here. Their bounds are zero."""
+    low = np.zeros((len(starts), 3), vertices.dtype)
+    high = np.zeros_like(low)
+    ends = np.r_[starts[1:], len(vertices)]
+    here = np.ones(len(starts), bool)
+    here[list(skip)] = False
+    for a, b in np.flatnonzero(np.diff(np.r_[False, here, False])).reshape(-1, 2):     # each run of parts made here
+        low[a:b], high[a:b] = _bounds(vertices[starts[a]:ends[b-1]], starts[a:b]-starts[a])
+    return low, high
+
+
 def _measured(points, starts):
     # Keep the six strided reductions on the same small block of vertex rows.
     block = 9216  # 256 boxes, about 576 KiB at the standard vertex stride
@@ -1618,11 +1630,14 @@ class Renderer:
             picture_levels = max(glass_levels, mirrored, levels(np.log2(self.height) - 4))
         sun = spheres = None
         if casts.any():
-            low, high = _bounds(vertices, heads) if n else (np.empty((0,3)),)*2
             if fill.jobs:           # the card knows where its corners are, the rows here do not
                 part = {id(item): k for (item, _), k in zip(items[:len(moving)], np.cumsum([0, *counts[:len(moving)]]))}
-                for job, ends in zip(fill.jobs, ends_of_card):
-                    low[part[id(job["item"])]], high[part[id(job["item"])]] = ends
+                of_card = [part[id(job["item"])] for job in fill.jobs]
+                low, high = _bounds_beside(vertices, heads, of_card)
+                for k, ends in zip(of_card, ends_of_card):
+                    low[k], high[k] = ends
+            else:
+                low, high = _bounds(vertices, heads) if n else (np.empty((0,3)),)*2
             if batches:
                 low, high = (np.vstack([a, *(b.bounds[k] for b in batches)]) for k,a in enumerate((low, high)))
             spheres = np.column_stack(((low + high) / 2, np.linalg.norm(high - low, axis=1) / 2)).astype(float)

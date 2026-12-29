@@ -110,6 +110,26 @@ class CardHair(Sculpted):
             self.assertTrue(used.called)
             self.close(expected, got)
 
+    def test_rows_the_card_makes_are_not_measured_here(self):
+        """The card gives the ends of its parts, so their rows here, which nothing fills, are not looked through."""
+        from ashen_core import renderer
+        r, usual = self.renderer(True), self.renderer(False)
+        measured, whole, jobs, run = [], renderer._bounds, [], r._card.run
+
+        def bounds(vertices, starts):
+            measured.append(len(vertices))
+            return whole(vertices, starts)
+
+        def ran(some, wide):
+            jobs.extend(some)
+            return run(some, wide)
+
+        with mock.patch.object(renderer, "_bounds", bounds), mock.patch.object(r._card, "run", ran):
+            got = self.rows(r, self.stage())
+        self.assertTrue(jobs)
+        self.assertEqual(sum(measured), len(got[0])-sum(job["rows"] for job in jobs))
+        self.close(self.rows(usual, self.stage()), got)
+
     def test_the_same_again_is_the_same_to_the_last_bit_and_a_change_is_seen(self):
         card = self.renderer(True)
         first = self.rows(card, self.stage())
