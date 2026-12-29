@@ -1258,8 +1258,7 @@ def hops(shot, between, check=None, views=None):
         if b in shot.branches or b in shot.cast_changes:
             before = float(np.nextafter(b,a))
             if far(before,b) >= .7*whole: lo = before
-        while hi-lo > 1e-7:
-            m = (lo+hi)/2
+        while lo < (m := (lo+hi)/2) < hi:
             lo, hi = (lo, m) if far(lo, m) > far(m, hi) else (m, hi)
             if far(lo, hi) < .7*whole:
                 return []

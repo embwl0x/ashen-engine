@@ -26,7 +26,7 @@ from ashen_core import Renderer
 from publish import FinishTimeout
 from . import listen, live, sound
 from .crew import each, flow
-from .effects import duration, late, overlaps
+from .effects import duration, late, overlaps, sounds
 from .machine import Machine, film as turn
 from .once import film as sharing, fresh, stamp
 from .quality import CODECS, OPTIONS, PRESETS, resolve
@@ -271,10 +271,10 @@ class Film:
             at, free = start+lasts, lasts-fade
             one["cues"] = [] if want is False else [dict(c) for c in item.get("cues", [])]
             for k, cue in enumerate(one["cues"]):
-                if late(cue["kind"], cue["at"], one["seconds"]):
+                if any(late(c["kind"], c["at"], one["seconds"]) for c in sound.repeats(cue)):
                     raise Problem(f"film.shots[{i}].cues[{k}].at", f"Choose a time before {one['seconds']:g}, the end of this shot")
                 try:                                              # by the rules of any cue. Only at the start of the film nothing can lead up to it
-                    sound.plan({"soundtrack": "effects", "cues": [cue]}, 3600, before=one["start"]/self.fps*one["speed"])
+                    sound.plan({"soundtrack": "effects", "cues": [cue]}, one["seconds"], before=one["start"]/self.fps*one["speed"])
                 except Problem as exc:
                     raise Problem(f"film.shots[{i}].cues[{k}]"+exc.path.removeprefix("cues.0"), str(exc)) from None
             one["dialogue"] = [] if want is False else [dict(c) for c in item.get("dialogue", [])]
@@ -647,7 +647,9 @@ def heard(film):
             for item in sound.repeats(c):
                 at = item["at"]-(s["from"] if exact else 0)
                 if at < 0 or late(item["kind"], at, s["seconds"]): continue
-                cue = sound.Made(item, at=at/speed+s["start"]/film.fps, duration=duration(item)/speed, exact=exact)
+                *lead, cue = [sound.Made(c, at=c["at"]/speed+s["start"]/film.fps, duration=duration(c)/speed, exact=exact)
+                              for c in sounds(dict(item, at=at))]
+                if lead: cue["lead"] = lead
                 if "path" in cue: cue["path"] = [[t/speed, *how] for t, *how in cue["path"]]
                 for key in ("attack", "release"):
                     if key in cue: cue[key] /= speed
@@ -1219,7 +1221,7 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
         shot = next((s for s in saved if s["name"] == near), None)
         if shot is None and second(str(near)) is None:
             raise Problem("near", "Draw the film again to look up this shot. "+("Shots in this movie: "+", ".join(s["name"] for s in saved) if saved else "Its shot times are missing or out of date"))
-        with watch_folder(movie) as folder_, whole(look := folder_/"near.jpg") as fresh:
+        with watch_folder(movie, before) as folder_, whole(look := folder_/"near.jpg") as fresh:
             watch.close(movie, fresh, shot=shot, at=None if shot else second(str(near)))
             if stamp(movie) != before:
                 raise Problem("near", "The movie changed. Look closer again")
@@ -1385,11 +1387,11 @@ def called(name, local):
 
 
 @contextmanager
-def watch_folder(movie):
+def watch_folder(movie, before):
     (ROOT/"takes").mkdir(exist_ok=True)
     folder = Path(tempfile.mkdtemp(prefix="watch-", dir=ROOT/"takes"))
     try:
-        write(folder/"source.json", dict(movie=str(movie)))
+        write(folder/"source.json", dict(movie=str(movie), stamp=before))
         yield folder
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
@@ -1399,14 +1401,16 @@ def watch_folder(movie):
 def look(name, near=None, way="cli", *, beside=None, **part):
     """Watch any movie and say what stands out, or look at a part of it, on its own or beside an earlier one."""
     local = way == "cli"; movie = called(name, local)
-    with watch_folder(movie) as folder:
-        before = stamp(movie)
-        answer = watched_movie(movie, folder, near, beside, local, part)
+    reference = called(beside, local) if beside else None
+    before, other = stamp(movie), reference and stamp(reference)
+    with watch_folder(movie, before) as folder:
+        answer = watched_movie(movie, folder, near, reference, part)
         if stamp(movie) != before: raise Problem("movie", "The movie changed. Watch it again")
+        if reference and stamp(reference) != other: raise Problem("beside", "The other movie changed. Watch them again")
         return answer
 
 
-def watched_movie(movie, folder, near, beside, local, part):
+def watched_movie(movie, folder, near, beside, part):
     import media
     from . import watch
     from .agent import second
@@ -1420,7 +1424,7 @@ def watched_movie(movie, folder, near, beside, local, part):
         return dict(answer, look=str(folder/"near.jpg"))
     if beside or part:
         from .review import bundle
-        seen_ = bundle(movie, folder, reference=beside and called(beside, local), **part)
+        seen_ = bundle(movie, folder, reference=beside, **part)
         return dict(answer, look=seen_.pop("sheet"), **seen_)
     known = of(movie, about["seconds"])
     drawn = read(movie.with_name("receipt.json")).get("found", ()) if movie.stem in ("film", "scored") else ()

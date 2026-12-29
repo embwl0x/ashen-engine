@@ -22,6 +22,7 @@ struct Take: Codable, Equatable {
     var scene: String?          // or, when that is gone, the scene that lies beside it
     var receipt: String?        // with what says how it was drawn
     var watched: String?        // a watch folder's movie, empty for an old watch without a source
+    var watchedStamp: [Int64]?
 
     var url: URL { URL(fileURLWithPath: media) }
     var aspect: Double { width > 0 && height > 0 ? Double(width)/Double(height) : 1 }
@@ -89,12 +90,14 @@ enum Reader {
         let inside = Set(list(folder))
         if !folder.contains("/takes/"), inside.contains("receipt.json"), let take = shot(folder, stamp) { return [take] }          // one that somebody put elsewhere
         if name.hasPrefix("watch-") {
-            let watched = json(folder+"/source.json")?["movie"] as? String ?? ""
+            let source = json(folder+"/source.json")
+            let watched = source?["movie"] as? String ?? ""
             let views = ["look.jpg", "near.jpg", "comparison.jpg", "moments.jpg", "detail.jpg", "motion.mp4"].filter(inside.contains)
             return views.map { file in
                 let media = folder+"/"+file
                 return sized(Take(path: file == views.first ? folder : media, media: media, kind: file == "motion.mp4" ? .film : .sheet,
-                                  date: Date(timeIntervalSince1970: stamp), name: "Watched", source: folder, stamp: stamp, watched: watched))
+                                  date: Date(timeIntervalSince1970: stamp), name: "Watched", source: folder, stamp: stamp, watched: watched,
+                                  watchedStamp: source?["stamp"] as? [Int64]))
             }
         }
         let media = inside.filter { movies.union(pictures).contains(($0 as NSString).pathExtension.lowercased()) }.sorted()
@@ -236,6 +239,14 @@ enum Reader {
         return sized(take)
     }
 
+    static func movieStamp(_ file: String) -> [Int64]? {
+        var s = stat()
+        guard stat(file, &s) == 0 else { return nil }
+        return [s.st_size, nanos(s.st_mtimespec), Int64(bitPattern: s.st_ino), nanos(s.st_ctimespec)]
+    }
+
+    private static func nanos(_ t: timespec) -> Int64 { Int64(t.tv_sec)*1_000_000_000+Int64(t.tv_nsec) }
+
     /// The engine keeps the original file stamp, then a digest for copies.
     private static func matches(_ file: String, _ note: [String: Any]) -> Bool {
         let name = (file as NSString).lastPathComponent
@@ -243,7 +254,6 @@ enum Reader {
         guard (note["movie"] as? NSString)?.lastPathComponent == name,
               let saved = (note["published"] as? [String: [Any]])?[name], (5...6).contains(saved.count),
               lstat(file, &s) == 0, s.st_mode & S_IFMT == S_IFREG, saved[1] as? Int64 == s.st_size else { return false }
-        func nanos(_ t: timespec) -> Int64 { Int64(t.tv_sec)*1_000_000_000+Int64(t.tv_nsec) }
         if saved[2] as? Int64 == nanos(s.st_mtimespec), saved[3] as? UInt64 == s.st_ino, saved[4] as? Int64 == nanos(s.st_ctimespec) { return true }
         guard saved.count == 6, let digest = saved[5] as? String, let read = FileHandle(forReadingAtPath: file) else { return false }
         defer { try? read.close() }
@@ -380,7 +390,8 @@ struct Shelf {
 
     private mutating func place(_ take: Take) {
         // The small pictures of a film lie behind that film.
-        if let movie = take.watched, let film = films[movie] {
+        if let movie = take.watched, let film = films[movie],
+           take.watchedStamp.map({ $0 == Reader.movieStamp(movie) }) ?? (take.date >= film.date) {
             var take = take
             take.date = film.date-0.001
             kept[film.at].takes.append(take)
