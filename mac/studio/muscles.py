@@ -98,7 +98,7 @@ def muscles():
     from . import clay, head
     b, _, t, moves = head.kit(); moves = dict(moves); names = [k for k in moves if not k.startswith(LEFT_OUT)]+["tongue"]; fold = head.creases()
     for side, k in (("_L", 1), ("_R", -1)): v = moves["mouthSmile"+side] = moves["mouthSmile"+side].copy(); v[:, 1] += .54*fold*smooth(-.3, .3, k*b[:, 0])
-    v = moves["tongue"] = np.zeros_like(b); x, y, z = b[GUMS:TEETH].T; v[GUMS:TEETH] = (np.clip((2.2-abs(x))*.8, 0, 1)*np.clip((-y-5)/2, 0, 1)*np.clip((153-z)*1.5, 0, 1))[:, None]*[0, -.27, 1.35]      # as head.motion lifts it
+    v = moves["tongue"] = np.zeros_like(b); v[GUMS:TEETH] = head.lick()[:, None]*[0, -.27, 1.35]      # as head.motion lifts it
     line = b[[head.L[i] for i in (60, 61, 62, 63, 64)]]; line = line[np.argsort(line[:, 0])]
     p = b[:HEAD]; n = clay.normals(b[:SOCKET], t[:22288])[:HEAD]; z = np.interp(p[:, 0], line[:, 0], line[:, 2]); y = np.interp(p[:, 0], line[:, 0], line[:, 1]); by = (np.abs(p[:, 0]) < line[-1, 0]+.1) & (np.abs(p[:, 2]-z) < 1.2); front = (p[:, 1] < 3) & (~by | (p[:, 1] < y+.12)) & (n[:, 1] < .5) & (p[:, 2] < p[:, 2].max()-2)
     return b, t.astype(np.int64), moves, names, np.flatnonzero(front), z
