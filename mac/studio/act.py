@@ -968,6 +968,7 @@ def keeps(row,beats,held):
 GRIP = {"touch","grasp","carry","swing","offer"}
 PART = GRIP | {"thing","site","handles","hand","back","transport","release","sip","tilt","turns",
                "at","by","seconds","speed","tired","impaired","route","run","approach","sitting","rungs","flight","gravity","bpm","beat"}
+FOOTWORK = PART | {"play","land"}
 
 
 def moves_prop(row):
@@ -1079,10 +1080,10 @@ class Hands:
                 if obj is not props[name]: put(props[name],t,obj.position,obj.transform)
 
 
-def same_part(who,before,now,props):
-    # Compare the prop actions and their clocks. Position and pose vary during a hold.
+def same_part(who,before,now,props,fields=FOOTWORK):
+    # A change of footwork can start a new set of landings without ending a hold.
     if isinstance(who,int) and before[1]!=now[1]: return False
-    def action(q): return {k:v for k,v in q.items() if k in PART}
+    def action(q): return {k:v for k,v in q.items() if k in fields}
     def lines(settings):
         return settings.get("tempo",1),[[action(q) for q in (row,*row.get("beats",()))] for row in deeds(settings,props)]
     return lines(before[0])==lines(now[0])
@@ -1098,11 +1099,12 @@ def together(shot,t,props,players,hands,check=None,only=None,steps=None):
         # Work back from each exit to the entrance. A returning name has a new
         # interval, so it cannot take or release something twice.
         later = {k:k for k in players}
+        fields = FOOTWORK if steps is not None else PART
         for at,cast,targets in reversed(list(shot.history(t))):
             earlier = {}
             for who,target in targets.items():
                 k = later.get(who)
-                if k is None or known[k]!=target or not same_part(who,cast[who],players[who],target[1]):
+                if k is None or known[k]!=target or not same_part(who,cast[who],players[who],target[1],fields):
                     k = who,at
                     known[k] = target
                 earlier[who] = k

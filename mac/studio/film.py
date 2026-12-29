@@ -622,6 +622,7 @@ def heard(film):
     """The cues of every shot in film time. The ones worked out from the motion itself are `exact`."""
     cues = []
     for s in film.shots:
+        end = (s["start"]+s["frames"])/film.fps
         own = list(s["cues"])
         if s["footsteps"] or s["impacts"]:
             from .scene import Shot
@@ -632,8 +633,8 @@ def heard(film):
             plan, _ = resolve(dict(look, codec=film.codec), "render", film.size, film.wide, film.high, 1, film.fps/s["speed"])
             prepare(shot,plan)
             if s["footsteps"]:
-                from .feet import cues
-                own += cues(shot, s["from"]+s["seconds"])
+                from . import feet
+                own += feet.cues(shot, s["from"]+s["seconds"])
             if s["impacts"]:
                 from .dynamics import impact_cues
                 own += impact_cues(shot, s["from"]+s["seconds"])
@@ -642,15 +643,16 @@ def heard(film):
             for j in range(c.get("count", 1)):
                 at = c["at"]+j*c.get("every", 0)-(s["from"] if exact else 0)
                 if 0 <= at < s["seconds"]:
+                    when = at/s["speed"]+s["start"]/film.fps
+                    if not exact: when = round(when, 5)
+                    elif when >= end: continue
+                    if when >= film.seconds:
+                        raise Problem(f"shot {s['name']}", f"This {c['kind']} starts at {when:g}. Choose a time before {film.seconds:g}, the end of the film")
                     # A shot's cues were checked with the shot. As `Made` they do not count towards what one list may hold.
                     # What moves is heard for as long as its way takes.
                     long_ = {"duration": min(12, c["duration"]/s["speed"])} if "duration" in c else {}
                     if "path" in c: long_ = {"duration": c.get("duration", LENGTHS[c["kind"]])/s["speed"], "path": [[k/s["speed"], *how] for k, *how in c["path"]]}
                     long_.update({key: c[key]/s["speed"] for key in ("attack", "release") if key in c})
-                    when = at/s["speed"]+s["start"]/film.fps
-                    if not exact: when = round(when, 5)
-                    if when >= film.seconds:
-                        raise Problem(f"shot {s['name']}", f"This {c['kind']} starts at {when:g}. Choose a time before {film.seconds:g}, the end of the film")
                     cues.append(sound.Made({k: v for k, v in c.items() if k not in ("count", "every")}, **long_, at=when, exact=exact))
     return sorted(cues, key=lambda c: c["at"])
 
