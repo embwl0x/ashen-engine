@@ -1261,15 +1261,18 @@ class Script:
         with suppress(Exception), redirect_stdout(sys.stderr): self.build(self.door(other, t, hand, None, look) if hand or look else other, t)
         with suppress(Exception): finish([host for _, host in other.bare if type(host) is not Waiting], {})          # what is wrong is said where it is written
 
-    @lru_cache(maxsize=3)
     def sample(self,t):
         """Read a Python shot up to, but not including, the move into world space."""
+        held = self.airs.setdefault(None,{})                     # goes with the airs when a hand changes something
+        if t in held: return held[t]
         stage = Stage(t,self.data["duration"])
         stage.sought,stage.scene.still,stage.past = True,True,lambda name:None
         stage.lenses = {**self.sites.get("lenses",{}),"still":True}
         with redirect_stdout(sys.stderr): self.play(stage,t)
         frames = stage._frames()
         frames.wind = getattr(stage.scene,"wind",(0,0))
+        if len(held)>2: del held[next(iter(held))]
+        held[t] = frames
         return frames
 
     def air(self, key, now, riding=False):
