@@ -77,6 +77,8 @@ def cast(poses):
             named[key] = obj
         lists.append(named)
     if any(list(one) != list(lists[0]) for one in lists):
+        bulbs = [{k for k,o in one.items() if hasattr(o,"bulb")} for one in lists]
+        if any(keys != bulbs[0] for keys in bulbs): raise ValueError("bulbs come and go")
         if len({sum(isinstance(k, int) for k in one) for one in lists}) > 1:
             return poses                                                    # nobody can tell which one is new
         for before, after in combinations(lists, 2):
@@ -105,6 +107,8 @@ def cast(poses):
         if any(i is None for i in ids) or all(np.array_equal(ids[0], i) for i in ids[1:]):
             continue
         every = np.unique(np.concatenate(ids))
+        if hasattr(middle,"bulb") and any(len(i)!=len(every) for i in ids):
+            raise ValueError("bulbs come and go")
         if every.dtype.names and np.any(every["copy"][1:] == every["copy"][:-1]):
             raise ValueError("a copy starts over during the exposure")
         for one, part in zip(changed, joined(crowd, ids, every)):
@@ -313,7 +317,7 @@ def prepare(shot, plan, action="render"):
         if getattr(shot,"piece_detail",None)!=height:
             shot.flights.clear()
         shot.piece_detail = height
-        if action != "preview": shot.find_cuts()
+        if action != "preview" or "fly" in shot.calls: shot.find_cuts()
         if plan.get("lighting") == "paths" and "SURFACE" in shot.hooks:
             plan["note"] = "With Photo, SURFACE rgb changes only the light a traced surface emits. Use Film to change its colour after lighting."
     elif not hasattr(shot,"flights") or shot.actions and shot.piece_detail!=height:
@@ -544,7 +548,9 @@ class Drawing(Reader):
         lo, hi = self.shot.interval(t)[1:]
         reach = self.plan.get("shutter_seconds", 0)/2
         if self.action == "preview" and reach and self.plan.get("subframes", 1)>1 and isinstance(self.shot, Script) and "cuts" not in self.shot.data:
-            for at in self.shot.hops((max(lo,t-reach), t, min(hi,t+reach))):
+            a,b = max(lo,t-reach),min(hi,t+reach)
+            inside = {at for at in self.shot.branches | self.shot.cast_changes if a<at<b}
+            for at in self.shot.hops(sorted({a,t,b} | inside)):
                 if at <= t: lo = at
                 else: hi = min(hi, np.nextafter(at, -np.inf))
         return lo, hi

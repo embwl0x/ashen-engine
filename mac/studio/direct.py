@@ -1227,9 +1227,10 @@ def opened(file, text, data, sites):
     return shot
 
 
-def hops(shot, between, check=None):
+def hops(shot, between, check=None, views=None):
     """The cuts between two moments. A move gets shorter when looked at for a shorter time, a cut does not."""
-    kept, views = shot.sites.get("lenses"), {}
+    kept = shot.sites.get("lenses")
+    if views is None: views = {}
     shot.sites["lenses"] = {**(kept or {}), "still": True}                       # nothing is cut anew for these looks
     def view(t):
         if t not in views:
@@ -1254,7 +1255,11 @@ def hops(shot, between, check=None):
         whole, lo, hi = far(a, b), a, b
         if whole < .05:
             return []
-        while lo < (m := (lo+hi)/2) < hi:
+        if b in shot.branches or b in shot.cast_changes:
+            before = float(np.nextafter(b,a))
+            if far(before,b) >= .7*whole: lo = before
+        while hi-lo > 1e-7:
+            m = (lo+hi)/2
             lo, hi = (lo, m) if far(lo, m) > far(m, hi) else (m, hi)
             if far(lo, hi) < .7*whole:
                 return []
@@ -1262,6 +1267,11 @@ def hops(shot, between, check=None):
     try:
         return [at for a, b in zip(between, between[1:]) for at in seek(a, b)]
     finally:
+        # Only the closing look can serve the next span.
+        last = between[-1]
+        closing = views.get(last)
+        views.clear()
+        if closing is not None: views[last] = closing
         shot.sites.pop("lenses", None)
         if kept is not None: shot.sites["lenses"] = kept
 
@@ -1341,8 +1351,14 @@ class Script:
                         if isinstance(clock,ast.Name) and clock.id=="t" or isinstance(clock,ast.Attribute) and clock.attr=="t": scale = 1
                         elif isinstance(clock,ast.Attribute) and clock.attr=="u": scale = end
                         else: continue
-                        value = module.get(arg.id) if isinstance(arg,ast.Name) else getattr(arg,"value",None)
-                        if type(value) in (int,float) and 0<=value*scale<=end:
+                        if isinstance(arg,ast.Subscript) and isinstance(arg.value,ast.Name):
+                            values = module.get(arg.value.id)
+                            if type(values) not in (list,tuple): continue
+                            i = getattr(arg.slice,"value",None)
+                            if type(i) is int: values = values[i:i+1]
+                        else: values = [module.get(arg.id) if isinstance(arg,ast.Name) else getattr(arg,"value",None)]
+                        for value in values:
+                            if type(value) not in (int,float) or not 0<=value*scale<=end: continue
                             edge = value*scale
                             marks.add(edge)
                             # A release exactly on a closed endpoint still belongs to this cast.
@@ -1352,8 +1368,6 @@ class Script:
             for row in module.values():
                 if isinstance(row, Timeline):
                     marks.update(row.time(name) for name in row.events)
-                if type(row) in (list,tuple) and len(row)>2 and all(type(v) in (int,float) for v in row):
-                    if row[0]==0 and row[-1]==end and all(a<b for a,b in zip(row,row[1:])): marks.update(row[1:-1])
             self.branches = {t for t in marks if 0 < t < end}
         self.source, self.flights, self.pieces, self.airs = self.shader(module), {}, {}, {}
 
@@ -1375,7 +1389,7 @@ class Script:
             times = sorted(set(np.linspace(0, end, 2+int(end*4)).tolist()) | self.branches | {t for t in self.cast_changes if t < end})
             spans = list(zip(times, times[1:]))
             began = perf_counter()
-            look = partial(hops, self, check=check)
+            look = partial(hops, self, check=check, views={})
             found = [look(spans[0])]                                       # whatever stands in the shot is here from now on
             ready = perf_counter()
             # Making it elsewhere too is worth that only when the looks still to come would take longer.
@@ -1699,6 +1713,7 @@ class Script:
                     return stage.scene,stage.view
                 if stage.flight:
                     from .flight import plan
+                    self.find_cuts()
                     _, lo, hi = self.interval(time)
                     request, focus = stage.flight
                     if check and request["at"] is not None: stage.check.times.update(request["at"])

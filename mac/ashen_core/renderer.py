@@ -1079,11 +1079,10 @@ class Renderer:
                          for x in scene.objects]
         return scene
 
-    @staticmethod
-    def _cut(keep, *swarms):
+    def _cut(self, keep, *swarms):
         """Swarms without the copies outside the frame and its reflection."""
         shown = int(keep.sum())
-        traced = getattr(swarms[0], "traced", True)
+        traced = getattr(swarms[0], "traced", True) or self._paths and hasattr(swarms[0], "bulb")
         if shown == len(keep) or (traced and not shown):
             # No reordering. Keep the arrays and set the visible count on a private copy.
             parts = [copy(x) for x in swarms]
