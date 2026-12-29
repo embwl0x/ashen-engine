@@ -51,6 +51,15 @@ Check `cloth.status` and `sculpting.status` in capabilities. Each solver builds 
 | `ASHEN_EGL_DEVICE=1` | Pick another EGL device when a machine exposes several |
 | `ASHEN_FFMPEG=/usr/bin/ffmpeg` | Use your own FFmpeg (it needs libx264, and libx265 for HEVC and small copies) |
 
+### Draw on another device
+
+When a card is too full or fails, close other programs that use it, or draw somewhere else:
+
+1. `./run.sh doctor` names the device in use.
+2. With several GPUs try `ASHEN_EGL_DEVICE=1 ./run.sh doctor`, then 2 and so on, until it names the one you want.
+3. To draw on the CPU run `LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe ./run.sh doctor`. It should name llvmpipe. If it still names an NVIDIA card, add `__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json`.
+4. Put the same settings before your own command, such as `ASHEN_EGL_DEVICE=1 ./run.sh agent bring PICTURE`. The CPU gives the same scene and is much slower.
+
 ### NVIDIA GPUs on Google Colab and in containers
 
 Colab and many GPU containers mount NVIDIA's EGL library without registering it with libglvnd, so EGL quietly falls back to llvmpipe on the CPU. `./run.sh doctor` and the Bridge launcher print a hint when they see an NVIDIA GPU next to a software rasteriser. Run `sudo linux/register-nvidia-egl.sh` once to write `/usr/share/glvnd/egl_vendor.d/10_nvidia.json`, then check `./run.sh doctor` names the GPU. Thanks to [halthinks/ashen-engineX](https://github.com/halthinks/ashen-engineX) for finding this.
