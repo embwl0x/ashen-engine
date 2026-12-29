@@ -49,7 +49,7 @@ def net(q, s, tone, axis, height):
     k = d < DOWN-1; a, b, e, g = (knot(c+m, d+n)[k] for m, n in ((0, 0), (1, 0), (0, 1), (1, 1))); odd = ((c+d) % 2 == 1)[k]; face = np.r_[np.where(odd[:, None], np.c_[a, e, b], np.c_[a, e, g]), np.where(odd[:, None], np.c_[b, e, g], np.c_[a, g, b])]
     u = turn(q); v = np.clip(down(q, u)/(H-1), 0, 1)*(DOWN-1); u = u/W*ROUND-.5; c0, d0 = np.floor(u).astype(int), np.minimum(v.astype(int), DOWN-2); u, v = u-c0, v-d0
     which = np.stack([knot(c0+m, d0+n) for m, n in ((0, 0), (1, 0), (0, 1), (1, 1))], 1); share = np.stack(((1-u)*(1-v), u*(1-v), (1-u)*v, u*v), 1)
-    return x, np.r_[straight, skew, past], np.r_[np.full(len(straight), 4e-7), np.full(len(skew), 2e-5), np.full(len(past), 2e-5)], face, d == 0, which, share, dict(form=form, heavy=np.float32(LIGHT), calm=np.float32(LOOSE))
+    return x, np.r_[straight, skew, past], np.r_[np.full(len(straight), 4e-7), np.full(len(skew), 2e-6), np.full(len(past), 1e-6)], face, d == 0, which, share, dict(form=form, heavy=np.float32(LIGHT), calm=np.float32(LOOSE))
 
 
 def made(p, n, f, mine, weights, legs, start, height, most=KNOTS, tone=None):
@@ -139,7 +139,7 @@ class Drape:
     """It in motion: where every knot is at any time of a scene."""
 
     def __init__(self, d, skeleton):
-        self.d, self.s = d, skeleton; hip = d["hip"]*.5; hip[:, skeleton.start[skeleton.order[0]]] += .5; self.worn = dict(d, hip=hip.astype("f4"), shut=shut(d))      # a stride tugs at the edge that is held half as much as at the leg below it
+        self.d, self.s = d, skeleton; much = 1. if "form" in d else .5; hip = d["hip"]*much; hip[:, skeleton.start[skeleton.order[0]]] += 1-much; self.worn = dict(d, hip=hip.astype("f4"), shut=shut(d))      # a stride tugs at the edge that is held half as much as at the leg below it. A gown goes on from the skin above it without a step
         x = d["knots"].astype(float); n = len(x); self.beside = 1.; link = d["links"][d["give"] < 1e-5]; self.runs = {}; a, b = np.r_[link[:, 0], link[:, 1]], np.r_[link[:, 1], link[:, 0]]; self.pair = a, b; v = x[b]-x[a]; self.wide = v; self.many = n
         face = d["faces"]; self.normal = self.normals(x); G = np.zeros((n, 3, 3)); np.add.at(G, a, v[:, :, None]*v[:, None]); size = np.trace(G, axis1=1, axis2=2)/2; self.size = size; self.beside = np.maximum(np.bincount(a, minlength=n), 1); self.gap = float(np.median(np.linalg.norm(v, axis=1))); self.was = self.bent(np.asarray(d.get("hang", d["knots"]), float)); G += (size[:, None]*self.normal)[:, :, None]*self.normal[:, None]; self.inverse = np.linalg.inv(G+1e-9*np.eye(3))
 
