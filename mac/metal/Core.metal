@@ -3029,7 +3029,10 @@ WHOLE inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread
     // What this place is like, and the whole numbers that hold for the whole body. told() in clay.py packs them.
     const uint2 whole = uint2(max(in.finish.xy,0.f)*.25f); const float2 place = in.finish.xy-4.f*float2(whole);
     const float tone = -in.finish.z-9.f, wet = smoothstep(.14f,.31f,tone), sun = saturate(-tone*2.4f);
-    const float beard = smoothstep(0.f,.11f,tone)*(1.f-smoothstep(.11f,.17f,tone));
+    // A tear has a smooth surface. Only wet skin down at the mouth has lip furrows.
+    const bool lid = in.rest.x > 5.f && abs(in.rest.z) < .028f && tone > 0.f;
+    const float tear = lid ? smoothstep(.015f,.25f,tone) : 0.f;
+    const float beard = lid ? 0.f : smoothstep(0.f,.11f,tone)*(1.f-smoothstep(.11f,.17f,tone));
     const float open = (place.x < 1.95f ? place.x : .35f)*(.49f+2.35f*sun), lined = place.y+.29f*sun+.48f*wet, oily = float(whole.x&15u)*(2.f/15.f), size = float(whole.x>>4u&15u)*(2.f/15.f), freckled = float(whole.x>>8u&15u)/15.f, old = float(whole.y&15u)/15.f;
     const float3 home = in.rest*1000.f, own = float3(dot(home,float3(.36f,.48f,-.8f)),dot(home,float3(-.8f,.6f,0.f)),dot(home,float3(.48f,.64f,.6f)))+float(whole.y>>4u)*float3(37.7f,91.3f,53.9f);   // millimetres on the body at rest, and nobody has the marks of another
     const float foot = max(length(dfdx(home)),length(dfdy(home)))/min(2.f,sqrt(max(1.f,view.shutter.w)));
@@ -3047,7 +3050,7 @@ WHOLE inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread
         float3 way = home*float3(.13f,.13f,1.05f)+bend*float3(.7f,.7f,1.5f); float a = 1.f-abs(2.f*coreGrain(way)-1.f), b = 1.f-abs(2.f*coreGrain(way*2.3f+19.f)-1.f); a *= a; a *= a; b *= b; b *= b;
         crease = dry*lined*(a*a*(.35f+1.1f*old)+.45f*b*b*(.5f+old)); height -= mid*.060f*crease;
         if (lined > .8f) { float d = 1.f-abs(2.f*coreGrain(way*.42f+43.f)-1.f); d *= d; d *= d*d; d *= dry*smoothstep(.8f,1.25f,lined); crease = max(crease,d); height -= .16f*d*(1.f+old); }          // folds over a joint
-        if (wet > 0.f) {                                                 // lips crease from the mouth outward
+        if (wet > 0.f && !lid) {                                                 // lips crease from the mouth outward
             float3 up = home*float3(1.15f,.25f,.16f)+bend*.55f; float c = 1.f-abs(2.f*coreGrain(up)-1.f), d = 1.f-abs(2.f*coreGrain(up*float3(2.4f,2.f,2.2f)+7.f)-1.f); c *= c*c; d *= d*d;
             crease = max(crease,wet*lined*c); height -= wet*lined*(mid*.085f*c*(1.f+.5f*old)+fine*.030f*d);
         }
@@ -3083,6 +3086,8 @@ WHOLE inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread
     height *= .001f;
     const float hue = max(base.r,1e-3f), pale = smoothstep(.06f,.45f,hue), show = 1.f+.5f*pale;   // light that wanders under pale skin softens its relief
     float3 nd = bumped(n,p,height*.8f*show), ns = bumped(n,p,height*1.35f*show);
+    nd = mix(nd,n,tear);
+    ns = mix(ns,n,tear);
     // Colour comes from blood below and from melanin above it, each in its own patches.
     float slow = coreGrain(own*.13f)-.5f, blotch = coreGrain(own*.42f+11.f)-.5f, dust = coreGrain(own*1.25f+23.f)-.5f;
     float blood = (.16f*slow+.22f*blotch*(1.f-smoothstep(1.f,4.f,foot))+.16f*dust*mid)*(.35f+.65f*pale)*(1.f+.2f*old), ink = .10f*(coreGrain(own*.21f+41.f)-.5f)*(1.f+.4f*old)+.07f*dust*mid;
@@ -3155,6 +3160,10 @@ WHOLE inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread
     const float covered = smoothstep(1.95f,3.75f,place.x);                            // under hair little light comes in and none shines back
     base *= 1.f-.35f*covered; shine *= 1.f-.9f*covered;
     float3 all = base*(fill+scattered/float(looks))+shine/float(looks);
+    if (tear > 0.f) {
+        float3 room = mix(view.horizonAndFog.rgb,view.zenithAndTime.rgb,saturate(reflect(-v,n).z));
+        all += tear*(.025f+.32f*pow(1.f-nv,4.f))*(room+fill);
+    }
 #if ASHEN_RT
     float4 dice = lifeDice(in.position.xy+7.f,view.shutter.z); float a = 6.2831853f*dice.x, r = (mix(.36f,.15f,wet)+.10f*far)*sqrt(dice.y);
     float3 t = brushAxis(ns), b = cross(ns,t), m = normalize(ns+r*(cos(a)*t+sin(a)*b)), dir = reflect(-v,m);

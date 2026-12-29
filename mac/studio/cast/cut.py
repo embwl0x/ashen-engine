@@ -96,7 +96,12 @@ def ground_of(points,sharp,cell=.4,far=24):
 def threads(j,shared): return 7 if shared and j==3 else min(j+1,3)
 
 
-def tailor(w,b,j,head,names,combed=True,shared=False):
+def socket(height,neck):
+    reach = (height-neck[2])/21
+    return np.array([0,neck[1]-1.5*reach,height-11*reach]),reach
+
+
+def tailor(w,b,j,head,names,combed=True,shared=False,fine=False):
     """Not `combed`, the hair comes as a function of how near it is seen."""
     from ..head import cut as traced, face
     from ..hair import comb
@@ -1062,8 +1067,7 @@ def tailor(w,b,j,head,names,combed=True,shared=False):
         return line,out
 
     skull = anchors["head"][0]
-    reach = (b.who["height"]-neck[2])/21
-    home = np.array([0,neck[1]-1.5*reach,b.who["height"]-11*reach])
+    home,reach = socket(b.who["height"],neck)
     anchors["head"] = skull,home
     anchors["neck"] = anchors["neck"][0],np.array([0,neck[1],top])
     start = size
@@ -1102,7 +1106,7 @@ def tailor(w,b,j,head,names,combed=True,shared=False):
                 throat.extend(start+rim)
                 c += (pigment(skin["color"])-c)*around(-h,10,3)[:,None]
         add(p,t,c,skull,k,uv,n)
-    play = face(w,m,head if shared else min(head,2),portrait)
+    play = face(w,m,head if shared else min(head,2),portrait,fine=fine)
     hair = comb(w,m,head) if combed else partial(comb,w,m)
     # What cloth meets of the head and the neck is the same from near and far.
     take,t = traced(2,False)
