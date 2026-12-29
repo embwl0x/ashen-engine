@@ -35,10 +35,12 @@ inline float floorHeight(constant float4 *load,constant int4 *tick) {
 }
 
 // How far cloth is bent beyond what was pressed into it, which is given in micrometres.
-inline float4 bent(float4 d,int pressed) {
-    float rest=float(pressed)*1.e-6f;
+inline float4 bent(float4 d,int4 pressed,int axis,float stiffness) {
+    float rest=float(pressed[axis])*1.e-6f;
     d[3]=0;
-    return d*(1-rest/max(sqrt(dot3(d,d)+1.e-16f),.5f*rest+1.e-8f));
+    // In a tube a sharp fold takes up its own room. Resist doubling back before the rows exchange sides.
+    if (pressed[3]) stiffness+=min(.032f,100.f*dot3(d,d));
+    return d*(1-rest/max(sqrt(dot3(d,d)+1.e-16f),.5f*rest+1.e-8f))*min(.1f,stiffness);
 }
 
 CALL fall(SHEET) {
@@ -58,9 +60,9 @@ CALL fall(SHEET) {
         int l=beside[3*i][j], r=beside[3*i][j+1], ll=beside[3*i+1][j], rr=beside[3*i+1][j+1];
         if (l>=0) { mean+=state[C+l]-state[P+l]; ++sides; }
         if (r>=0) { mean+=state[C+r]-state[P+r]; ++sides; }
-        if (l>=0 && r>=0) push+=bent(state[C+l]+state[C+r]-p*2.f,beside[3*i+2][j/2])*(2.f*min(.1f,bend*(1+p[3])));
-        if (ll>=0) push-=bent(state[C+ll]+p-state[C+l]*2.f,beside[3*l+2][j/2])*min(.1f,bend*(1+state[C+l][3]));
-        if (rr>=0) push-=bent(state[C+rr]+p-state[C+r]*2.f,beside[3*r+2][j/2])*min(.1f,bend*(1+state[C+r][3]));
+        if (l>=0 && r>=0) push+=bent(state[C+l]+state[C+r]-p*2.f,beside[3*i+2],j/2,bend*(1+p[3]))*2.f;
+        if (ll>=0) push-=bent(state[C+ll]+p-state[C+l]*2.f,beside[3*l+2],j/2,bend*(1+state[C+l][3]));
+        if (rr>=0) push-=bent(state[C+rr]+p-state[C+r]*2.f,beside[3*r+2],j/2,bend*(1+state[C+r][3]));
     }
     vel+=(mean/float(max(1,sides))-vel)*load[1][1];
     if (tick[1][2]==1) { vel+=load[4]; vel[3]=0; }
