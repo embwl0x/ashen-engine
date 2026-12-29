@@ -423,7 +423,8 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
                 # Whoever winds it holds it until it lies.
                 home[1:lead,here,3] = np.maximum(home[1:lead,here,3],.02)
             else:
-                # What is folded over lies open there.
+                # The collar lies open on the cutting table. Only pull toward its folded poses.
+                if not q.get("hood"): home[0,here,3] = 0
                 h,w = q["_faced"].shape[:2]
                 flat = (laid[e-h*w:e-h*w+w]+np.pad(q["_warp"].mean(1).cumsum(),(1,0))[:,None,None]*[0,0,1]).reshape(-1,3)
             home[0,here,:3] = flat[met[here]-e]
