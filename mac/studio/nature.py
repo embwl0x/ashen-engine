@@ -540,8 +540,12 @@ def _crest(water):
     return water["z"] + 1.5 * water["waves"] + .25
 
 
-def _sample_bathymetry(scene, z0, cx, cy, water):
+def _sample_bathymetry(scene, water, eye):
     """Build (and cache strictly by exact positions array identity + exact transforms) a 32x32 depth grid."""
+    if water["chan"]: return None
+    z0 = water["z"]
+    # The triangles follow the eye continuously. Only the sampled bed moves by whole cells.
+    cx,cy = (np.floor(np.asarray(eye[:2]) / BED_STEP) + .5) * BED_STEP
     span = 31 * BED_STEP
     ox, oy = cx - .5 * span, cy - .5 * span
     # Its name holds the exact arrays and exact places (zero rounding), so a picture depends on its time alone.
@@ -549,7 +553,7 @@ def _sample_bathymetry(scene, z0, cx, cy, water):
     sig = [float(z0), float(cx), float(cy), water["shore"], float(water["slope"])]
     for obj in scene.objects:
         wd = getattr(obj, "_nature_tag", None)
-        if wd in ("water", "snowcap") or getattr(obj, "unseen", False) or hasattr(obj, "records") or hasattr(obj, "_float_opts"):
+        if wd in ("water", "snowcap") or getattr(obj, "unseen", False) or hasattr(obj, "records") or hasattr(obj, "_float_party"):
             continue
         if _alive(obj.mesh):
             continue
@@ -775,6 +779,7 @@ def _add_roof_snow_caps(scene, snow_w):
                                 roughness=(1-cover)*roof.roughness+cover*.76, metallic=(1-cover)*roof.metallic)
         cap_inst = Instance(cap_mesh, cap_surf, np.asarray(obj.position, float).copy(), T.copy(), True)
         cap_inst._nature_tag = "snowcap"
+        if hasattr(obj,"_float_party"): cap_inst._float_party = obj._float_party
         added.append(cap_inst)
     scene.objects.extend(added)
 
@@ -788,42 +793,63 @@ def _float_bounds(obj):
     return (mid-half).min(0),(mid+half).max(0)
 
 
+def _motion(hull, t, water, bathy, eye):
+    from .joins import Frame
+    ends = [_float_bounds(o) for o in hull]
+    lo,hi = np.min([a for a,_ in ends],0),np.max([b for _,b in ends],0)
+    sink,vel = hull[0]._float_opts
+    px,py = ((lo+hi)*.5 if len(ends)>1 or hasattr(hull[0],"records") else hull[0].position)[:2]
+    wz,wn = water_surface(px,py,t,water,bathy,eye)
+    axis = np.cross([0., 0., 1.], wn)
+    al = float(np.linalg.norm(axis))
+    if al > 1e-5:
+        ang = math.asin(min(1., al)) * .78
+        k = axis / al
+        K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
+        R = np.eye(3) + math.sin(ang) * K + (1. - math.cos(ang)) * (K @ K)
+    else:
+        R = np.eye(3)
+    draft = float(sink) if not isinstance(sink, bool) else .28 * (hi[2] - lo[2])
+    line = np.array([px,py,lo[2]+draft])
+    speed = math.hypot(*vel[:2]) if vel is not None else 0.
+    # A stationary hull leaves ripples. Treating it as a rock flattens the breaker under it.
+    wake = (px,py,math.atan2(vel[1],vel[0]),-speed) if speed>.15 else (px,py,-1e9,.85)
+    return Frame(R,[px,py,wz]-R@line),wake
+
+
+def _hulls(scene):
+    # Only objects given to float set the draught, never their passengers.
+    hulls = {}
+    for obj in scene.objects:
+        if getattr(obj,"_float_opts",None) and getattr(obj,"count",1):
+            hulls.setdefault(obj._float_party,[]).append(obj)
+    return hulls
+
+
+def aboard(scene, parties, eye):
+    """Cameras, lamps and sources need their hull's motion before the water is packed."""
+    water = getattr(scene,"_nature",{}).get("water")
+    if not water: return {}
+    bed = _sample_bathymetry(scene,water,eye)
+    scene._float_moves = {p:_motion(hull,scene.surface_time,water,bed,eye)
+                          for p,hull in _hulls(scene).items() if p in parties}
+    return {p:move for p,(move,_) in scene._float_moves.items()}
+
+
 def floating(scene, t, water, wakes, bathy=None, eye=None):
     """Each hull and everything it carries share one waterline and one rigid motion."""
-    from .joins import Frame
     z0, hs = water["z"], water["waves"]
-    parties, floated = {}, {}
-    for obj in scene.objects:
-        if hasattr(obj,"_float_opts") and getattr(obj,"count",1):
-            parties.setdefault(obj._float_party,[]).append(obj)
+    hulls = _hulls(scene)
+    floated = dict(getattr(scene,"_float_moves",{}))
+    owners = {}
     for i,obj in enumerate(scene.objects):
         if getattr(obj, "_nature_tag", None) == "water" or getattr(obj,"unseen",False) or not getattr(obj,"count",1): continue
-        party = getattr(obj,"_float_party",None)
-        move = floated.get(party or getattr(obj,"owner",None))
-        if not move and party:
-            ends = [_float_bounds(o) for o in parties[party]]
-            lo,hi = np.min([a for a,_ in ends],0),np.max([b for _,b in ends],0)
-            sink,vel = obj._float_opts
-            px,py = ((lo+hi)*.5 if len(ends)>1 or hasattr(obj,"records") else obj.position)[:2]
-            wz,wn = water_surface(px,py,t,water,bathy,eye)
-            axis = np.cross([0., 0., 1.], wn)
-            al = float(np.linalg.norm(axis))
-            if al > 1e-5:
-                ang = math.asin(min(1., al)) * .78
-                k = axis / al
-                K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
-                R = np.eye(3) + math.sin(ang) * K + (1. - math.cos(ang)) * (K @ K)
-            else:
-                R = np.eye(3)
-            draft = float(sink) if not isinstance(sink, bool) else .28 * (hi[2] - lo[2])
-            line = np.array([px,py,lo[2]+draft])
-            move = floated[party] = Frame(R,[px,py,wz]-R@line)
-            if len(wakes)<8:
-                speed = math.hypot(*vel[:2]) if vel is not None else 0.
-                # A stationary hull leaves ripples. Treating it as a rock flattens the breaker under it.
-                wakes.append((px,py,math.atan2(vel[1],vel[0]),-speed) if speed>.15 else (px,py,-1e9,.85))
-        if move:
-            if name:=getattr(obj,"known_as",None): floated[name] = move
+        party = getattr(obj,"_float_party",None) or owners.get(getattr(obj,"owner",None))
+        if party in hulls:
+            if name:=getattr(obj,"known_as",None): owners[name] = party
+            if party not in floated: floated[party] = _motion(hulls[party],t,water,bathy,eye)
+            move,wake = floated[party]
+            if obj is hulls[party][0] and len(wakes)<8: wakes.append(wake)
             scene.objects[i] = part = copy(obj)
             if hasattr(obj,"records"):
                 part.records = obj.records.copy()
@@ -888,8 +914,6 @@ def seen(scene, camera):
     bathy_pack = None
     if water is not None:
         z0 = water["z"]
-        # The triangles follow the eye continuously. Only the sampled bed moves by whole cells.
-        cx, cy = (np.floor(eye[:2] / BED_STEP) + .5) * BED_STEP
         chan = water["chan"]
         for i,obj in enumerate(scene.objects):
             if getattr(obj, "_nature_tag", None) == "water" and getattr(obj.mesh, "wave_surface", False):
@@ -900,8 +924,7 @@ def seen(scene, camera):
                 obj.records[0, 11] = z0
                 if chan:
                     obj.records[0, 5] = chan / CHANNEL_REACH
-        if not chan:
-            bathy_pack = _sample_bathymetry(scene, z0, cx, cy, water)
+        bathy_pack = _sample_bathymetry(scene,water,eye)
         floating(scene, t, water, wakes, bathy_pack, eye)
 
     # Probe real rock ledges under any falling-water volume (found once for all subframes).

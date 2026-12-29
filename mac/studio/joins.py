@@ -54,6 +54,7 @@ def births(outer,inner):
 
 class Frame:
     chosen = False
+    party = None
 
     def __init__(self, turn, at, ids=None, born=None):
         self.R = np.asarray(turn).reshape(-1,3,3)
@@ -93,6 +94,7 @@ class Frame:
         rows = np.flatnonzero(self.ids==i) if self.ids is not None else []
         if len(rows)!=1: fail(name,f"No single copy {i} of {name}")
         frame = Frame(self.R[rows],self.T[rows])
+        frame.party = self.party
         if self.born is not None:
             # Keep its identity for motion, but the chosen copy carries any number of local rows.
             frame.ids,frame.born,frame.chosen = self.ids[rows],self.born[rows],True
@@ -141,7 +143,7 @@ class Frame:
         if len(self.R)==1 and (self.ids is None or self.born is None and getattr(one,"follows_body",False)): return self.first(one)
         many = Swarm.of(one,self.R,self.T)
         many.ids,many.born = self.ids,self.born
-        for k in ("known_as","owner","part","moving","studio_primitive","model","face_key"):
+        for k in ("known_as","owner","part","moving","studio_primitive","model","face_key","_float_party","_float_opts"):
             if k in vars(one): setattr(many,k,getattr(one,k))
         return many
 
@@ -283,6 +285,7 @@ class Frames:
             local = drawn(one).then(Frame(*one.mesh.origin_frame))
         else: local = self.base(key)
         result = outer.swarm(local) if hasattr(one,"records") and key not in self.roots else outer.then(local)
+        result.party = getattr(one,"_float_party",outer.party)
         return result if index is None else result.select(key,index)
 
     def apply(self, scene, keys, camera, lamps):
@@ -290,21 +293,36 @@ class Frames:
         for key in self.links: self.parent(key)
         if getattr(scene,"still",False) and (self.links or "on" in camera or self.posed is not None):
             scene.origins = {k:self.origin(k) for k,o in self.objects.items() if not hasattr(o,"records")}
-        if "on" in camera: self.find(camera.pop("on")).camera(camera)
-        if lamps:
-            scene.lamps = [row for i,lamp in enumerate(scene.lamps)
-                           for row in (self.find(lamps[i]).lights(lamp) if i in lamps else [lamp])]
-        for name,rows in vars(scene).pop("carried_glows",()):
-            frame = self.parent(name)
-            glows = vars(scene).setdefault("glows",[])
-            for lamp in rows: glows.extend(frame.lights(lamp))
-        if sources := getattr(scene,"sources",None):
-            from .nature import add_volume
-            for name,row in sources:
-                frame = self.find(name)
-                for R,T in zip(frame.R,frame.T):
-                    add_volume(scene,scene.surface_time,frame=(R,T),**row)
+        view = self.find(camera.pop("on")) if "on" in camera else WORLD
+        if view is not WORLD: view.camera(camera)
+        lights = {i:self.find(name) for i,name in lamps.items()}
+        glows = [(self.parent(name),rows) for name,rows in vars(scene).pop("carried_glows",())]
+        sources = [(self.find(name),row) for name,row in getattr(scene,"sources",())]
         frames = [self.parent(key) for key in keys]
         scene.riding = {key for key,frame in zip(keys,frames) if frame is not WORLD}
         for i,frame in enumerate(frames):
-            scene.objects[i] = frame.put(scene.objects[i])
+            scene.objects[i] = one = frame.put(scene.objects[i])
+            if frame.party and not hasattr(one,"_float_party"):
+                one._float_party,one._float_opts = frame.party,None
+        parties = {view.party,*(f.party for f in lights.values()),*(f.party for f,_ in glows+sources)}
+        parties.discard(None)
+        moves = {}
+        if parties:
+            from .nature import aboard
+            moves = aboard(scene,parties,camera["eye"])
+            if view.party in moves: moves[view.party].camera(camera)
+        def carried(frame):
+            return moves.get(frame.party,WORLD).then(frame)
+        if lamps:
+            scene.lamps = [row for i,lamp in enumerate(scene.lamps)
+                           for row in (carried(lights[i]).lights(lamp) if i in lights else [lamp])]
+        for frame,rows in glows:
+            frame = carried(frame)
+            placed = vars(scene).setdefault("glows",[])
+            for lamp in rows: placed.extend(frame.lights(lamp))
+        if sources:
+            from .nature import add_volume
+            for frame,row in sources:
+                frame = carried(frame)
+                for R,T in zip(frame.R,frame.T):
+                    add_volume(scene,scene.surface_time,frame=(R,T),**row)

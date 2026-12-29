@@ -103,6 +103,7 @@ def world(value, light=None, season=None, t=0, tracks=None, local=None):
     from .schema import WORLDS, WORLD, SEASONS
     from .grow import row
     given = dict(like=value) if isinstance(value,str) else dict(value or {})
+    snow = given.get("snow")
     for k,v in given.items():
         if callable(v): given[k] = v(t)
         elif isinstance(v,list) and v and isinstance(v[0],(list,tuple)):
@@ -111,15 +112,21 @@ def world(value, light=None, season=None, t=0, tracks=None, local=None):
         validate(given[k],WORLD.get(k,{}),"world."+k)
     if "like" in given: given["like"] = given["like"].lower()
     state = row(given,WORLDS)
-    if season is not None:
-        state.update(row(season,SEASONS))
+    season = row(season,SEASONS)
+    state.update(season)
     if local: state.update({k:int(v) if isinstance(v,bool) else v for k,v in local.items()})
     sky = row(state.get("sky"),SKIES)
     sky.update({k:state[k] for k in ("clouds","haze","wind") if k in state})
     if "hour" in state: sky["time"] = state["hour"]
     sky.update(row(light,SKIES))
     hour,lat = sky.get("time",12),state.get("latitude",30)
-    day = state.get("day",12 if state.get("snow") else 172)
+    # Only the opening snow chooses a season. A thaw must not move the sun.
+    opening = state.get("snow")
+    if t and "day" not in state and "snow" not in (local or {}):
+        source = "season.snow" if "snow" in season else "world.snow"
+        if keys := (tracks or {}).get(source): opening = sample(keys,0,False)
+        elif "snow" not in season and callable(snow): opening = snow(0)
+    day = state.get("day",12 if opening else 172)
     phase = (day+182*(lat<0))%365
     if value is not None:
         sky.setdefault("time",hour)
