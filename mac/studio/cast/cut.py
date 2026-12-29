@@ -258,7 +258,7 @@ def features(add,tri,farther,pair,ring,throat,skin,skull,home,reach,size):
         p = (p-[0,0,human.EYES])*reach+home
         if len(tri)!=first: return add(p,t,c,skull,k,uv,n)
         lower = np.array(throat)
-        def jaw(p,t,c):
+        def jaw(p,t,c,start):
             # Cut below the jaw, higher at the nape. Keep face indices for speech.
             h = (p[:,2]-home[2]-.32*(p[:,1]-home[1]))/reach
             keep = h > -11.8
@@ -285,18 +285,18 @@ def features(add,tri,farther,pair,ring,throat,skin,skull,home,reach,size):
                 while (v:=path.pop(rim[-1],rim[0]))!=rim[0]: rim.append(v)
                 rim = np.array(rim)
                 from ..body import seam
-                both = np.r_[lower,size+rim]
+                both = np.r_[lower,start+rim]
                 bridge = both[seam(np.vstack((ring,p[rim])),np.arange(len(lower)),len(lower)+np.arange(len(rim)))]
-                throat.extend(size+rim)
+                throat.extend(start+rim)
                 c += (pigment(skin["color"])-c)*around(-h,10,3)[:,None]
             add(p,t,c,skull,k,uv,n)
             if bridge is not None: tri[-1] = np.r_[bridge.ravel(),tri[-1]]
         if pair:
-            # Both faces use the same points, but the cut at the jaw follows different edges.
-            jaw(p,traced(3,False)[1],c.copy())
+            # Each cut slides its own rim, so add keeps a full row of points for each head.
+            jaw(p,traced(3,False)[1],c.copy(),size)
             far = tri.pop()
             farther[len(tri)] = far
-        jaw(p,t,c)
+        jaw(p,t,c,size+len(p) if pair else size)
     return portrait
 
 

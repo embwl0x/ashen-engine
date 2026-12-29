@@ -316,7 +316,7 @@ class Loop:
         w = json.loads(style)
         self.own = style,move,pace
         self.period,self.step = pace[1],pace[2] if move in ("walk","run") and not w.get("moves") else 0
-        self.alone = bool(w.get("moves") or any(k in w for k in ("mouth","feel","speech","look")) or any("sculpture" in q for q in w["wear"]))
+        self.alone = bool(w.get("moves") or any(k in w for k in ("mouth","feel","speech","look","together")) or any("sculpture" in q for q in w["wear"]))
         self.far = json.dumps(plainly(w,pace)),move,pace
         if w.get("moves"): self.route = route(w["moves"],pace)
 
