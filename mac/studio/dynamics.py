@@ -252,7 +252,8 @@ def wet_shoes(instance,p,frames,own):
     if not pools:
         return
     body = getattr(mesh,"body",mesh)
-    fabric = np.flatnonzero((body.surface[:,5]==LEATHER)|(body.surface[:,5]==FABRIC))
+    kind = np.rint(body.surface[:,5])
+    fabric = np.flatnonzero((kind==LEATHER)|(kind==FABRIC))
     if not len(fabric): return
     local = body.positions[fabric] @ instance.transform.T + instance.position
     shades = []

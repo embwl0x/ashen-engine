@@ -423,7 +423,8 @@ def _close(size, *moments):
                     wide = np.linalg.norm(view[:2, :3]-off[:, None]*ahead, axis=1)                    # half the picture for a metre at a depth of one
                     corner = 1/np.sqrt(1+(((1+abs(off))/wide)**2).sum())
                 M = item.records[:, :12].reshape(-1, 3, 4) if hasattr(item, "records") else np.column_stack((item.transform, item.position))[None]
-                grown = np.linalg.norm(M[:, :, 2], axis=1)*np.linalg.norm(getattr(item.mesh, "turned", {}).get(j, (np.eye(3),))[0][:, 2])
+                turn = getattr(item.mesh, "turned", {}).get(j, (np.eye(3),))[0]
+                grown = np.linalg.norm(M[:, :, :3] @ turn, ord=2, axis=(1, 2))
                 p = M[:, :, :3] @ at+M[:, :, 3]
                 # What is in the picture lies no less deep than its corner. Whoever stands behind the lens may still be seen in a mirror.
                 deep = np.maximum(p @ ahead+view[3, 3], np.linalg.norm(p-camera.eye, axis=1)*corner)-.42*grown      # the nearest of it is before its middle

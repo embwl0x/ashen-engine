@@ -362,8 +362,9 @@ DEED = record(dict(GOAL["properties"],**CONTACT,impaired=UNIT,gravity={"type":"n
                    release={"type":"number","exclusiveMinimum":0},velocity=XYZ,flight={"type":"number","exclusiveMinimum":0},land=XYZ,rungs={"type":"boolean"},transport={"type":"boolean"},handles=array(WORD,2,2),meet=XYZ,thing=WORD,site=WORD,hand=choice("left","right","both"),sitting={"type":"boolean"},
                    approach={"type":"number"},by={"type":"number"},seconds={"type":"number","exclusiveMinimum":0},
                    speed={"type":"number","exclusiveMinimum":0},beats=series(record(GOAL["properties"]|CONTACT,"at"),1)))
+DEEDS = either("Try walk 3 m, turn left, wait 2 s or drink from the cup",WORD,DEED)
 PERSON["properties"].update(pose={"type":"object","additionalProperties":XYZ,"description":"Local XYZ turns in degrees by bone, as in head or upperarm_l."},
-                            verbs={"type":"object","additionalProperties":DEED},do=series(either("Try drink from the cup or describe verb",WORD,DEED),1),
+                            verbs={"type":"object","additionalProperties":DEED},do=either("One deed or a list in order",WORD,series(DEEDS,1)),
                             physique=either("Try athlete or a row from describe body",WORD,PHYSIQUE))
 LENGTH_M = {"type":"number","exclusiveMinimum":0}
 CHAIN = series(array({"type":"number"},4,5),2)
@@ -932,7 +933,8 @@ FOLK = dict(wish=either("Try boy of 7 or {like:woman,jaw:1}. See describe wish."
     color=DYE,trousers=DYE,accent=DYE,gloves=HEX,wind=array(CM,2,2),ranks={"type":"boolean"},do=ACT,
     pose={"anyOf":[POSE,several(record(dict(at=number(0,3600),pose=POSE,hold=CM,heading=CM),"at","pose"))],"description":"Joint turns or repeating keys with at and pose."},
     carry=series(GARMENT),wear={"anyOf":[*GARMENT["anyOf"],series(GARMENT)],"description":"One pattern or a list, inside first."})
-PERSON["properties"].update(wear=FOLK["wear"],hair={**FOLK["hair"],"default":PERSON_DEFAULTS["hair"]})
+PERSON["properties"].update(wear=FOLK["wear"],hair={**FOLK["hair"],"default":PERSON_DEFAULTS["hair"]},
+                            coat=dict(either("Length from 0 to 1 or a full coat in #rrggbb",UNIT,HEX),default=0))
 ACTOR["anyOf"][2]["properties"]["hair"] = PERSON["properties"]["hair"]
 DEED["properties"].update(feel=FEEL,speech=PERSON["properties"]["speech"])
 DEED["properties"]["beats"]["items"]["properties"]["feel"] = FEEL
