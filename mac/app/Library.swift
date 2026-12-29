@@ -5,7 +5,7 @@ struct Running: Equatable {
     var root: String, pid: Int32, began: Double, doing: String, folder: String, name: String?, piece: String?
     var frame: Int, frames: Int, fps: Double, width: Int, height: Int, left: Double?
     var picture: String, pictured: Double, index: Int?          // its newest frame, and when that was drawn
-    var who: Session?
+    var who: [Session]
     var progress: Double { frames > 0 ? min(1, Double(frame)/Double(frames)) : 0 }
 
     /// A number as the engine writes them. Anybody can write into such a file, and what no count can be is none.
@@ -171,6 +171,7 @@ final class Library {
     /// The folder and its worktrees, as git itself keeps them.
     private func find() {
         roots = [home] + Folder.worktrees(of: home)
+        DispatchQueue.main.async { self.taken?() }
         listen()
         scan()
         look()
@@ -206,7 +207,7 @@ final class Library {
             guard let first = parts.first else { continue }
             if first == ".live" {
                 if parts.count > 1, parts[1] == "past" { dirty.insert(root+"/takes/.live/past") }
-                else if parts.count > 1, ["said", "around", "listening"].contains(parts[1]) { notes = true }
+                else if parts.count > 1, ["said", "for", "around", "listening", "names"].contains(parts[1]) { notes = true }
                 else { running = true }
                 continue
             }
@@ -361,7 +362,7 @@ final class Library {
                 let picture = "\(base)/\(pid)\(suffix).jpg"
                 let run = Running(root: root, pid: Int32(pid), began: began, doing: d["doing"] as? String ?? "", folder: d["folder"] as? String ?? "", name: d["name"] as? String,
                                   piece: d["piece"] as? String, frame: Running.count(d["frame"]) ?? 0, frames: Running.count(d["frames"]) ?? 0, fps: d["fps"] as? Double ?? 0, width: Running.count(d["width"]) ?? 0,
-                                  height: Running.count(d["height"]) ?? 0, left: Running.seconds(d["left"]), picture: picture, pictured: Reader.stamp(picture) ?? 0, index: Running.count(d["index"]), who: Session(d["who"]))
+                                  height: Running.count(d["height"]) ?? 0, left: Running.seconds(d["left"]), picture: picture, pictured: Reader.stamp(picture) ?? 0, index: Running.count(d["index"]), who: Session.read(d["who"], root))
                 now.append(run)
                 if run.doing == "piece" { folders.insert(run.folder) }
             }
@@ -415,12 +416,13 @@ final class Library {
     }
 
     /// Whether the process that wrote this is still the one that runs.
-    static func lives(_ pid: Int32, since: Double) -> Bool {
+    static func lives(_ pid: Int32, since: Double, exact: Bool = false) -> Bool {
         var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride
         var ask = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
         guard sysctl(&ask, 4, &info, &size, nil, 0) == 0, size > 0, info.kp_proc.p_stat != SZOMB else { return false }
         let t = info.kp_proc.p_starttime
-        return Double(t.tv_sec)+Double(t.tv_usec)/1e6 <= since+1
+        let start = Double(t.tv_sec)+Double(t.tv_usec)/1e6
+        return exact ? abs(start-since) < 0.000001 : start <= since+0.001
     }
 
     /// Hear at once when a render goes, even one that was killed and says nothing.

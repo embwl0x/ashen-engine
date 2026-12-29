@@ -23,9 +23,8 @@ final class Looks: ObservableObject {
     @Published var found: Found?
     @Published var said: String?                      // a word that goes away again
     @Published var making: String?                    // the scene that gets its first picture
-    @Published var sent: Sent?                        // what became of the note for the agent
-    @Published var deliveries: [Delivery] = []
-    @Published var people: [String: [Session]] = [:]
+    @Published var mail = Mail()
+    @Published var kept = Set<String>()
     @Published var missing: String?
     var chooseTo: (Session?, Bool) -> Void = { _, _ in }
     var pass: (Delivery, Session?) -> Void = { _, _ in }
@@ -53,19 +52,6 @@ final class Looks: ObservableObject {
     var accept: () -> Void = {}, settle: () -> Void = {}, adopt: () -> Void = {}
     var update: () -> Void = {}, later: () -> Void = {}, hush: () -> Void = {}, again: () -> Void = {}
     var choose: () -> Void = {}, open: () -> Void = {}, browse: () -> Void = {}, copy: () -> Void = {}, send: () -> Void = {}, drop: () -> Void = {}
-}
-
-/// A note on its way. While nobody has taken it, it can be pasted.
-enum Sent: Equatable {
-    case off(String?), here(String?), waits
-
-    var words: String {
-        switch self {
-        case .off(let name): return name.map { "Sent to "+$0 } ?? "Sent to whoever is free"
-        case .here(let name): return (name ?? "Your agent")+" has it"
-        case .waits: return "No agent has it yet. Copy the line"
-        }
-    }
 }
 
 /// What the status line suggests when nothing is being drawn.
@@ -115,26 +101,31 @@ struct Status: View {
     @ObservedObject var face: Looks
     private var does: String? { face.status ?? face.edited.map { "Changing \($0)" } }
     var body: some View {
-        let sent = face.sent?.words
-        let aside = face.said ?? face.making ?? sent ?? (face.sharpening ? "Drawing this closer…" : face.offer == .wait || face.live && does == nil ? face.offer?.rawValue : nil)
+        let waits = face.mail.waiting
+        let away = waits.first { $0.away && !face.kept.contains($0.file) }
+        let aside = face.said ?? face.making ?? (face.sharpening ? "Drawing this closer…" : face.offer == .wait || face.live && does == nil ? face.offer?.rawValue : nil)
         HStack(spacing: 8) {
-            if face.sent == .waits, face.said == nil, face.making == nil, let last = face.deliveries.last, face.people[last.home] != nil || last.to != nil {
+            if let last = away ?? waits.last, face.said == nil, face.making == nil {
                 Menu {
-                    ForEach(face.deliveries, id: \.file) { one in
+                    ForEach(waits, id: \.file) { one in
                         Section(String(one.words.prefix(42))+" · "+(one.to?.name ?? "Whoever is free")) {
-                            ForEach(face.people[one.home] ?? [], id: \.ids) { person in
-                                Button("Send to "+person.title) { face.pass(one, person) }
+                            if one.away { Button("Keep waiting") { face.kept.insert(one.file) } }
+                            if face.mail.supports.contains(one.root) || one.to != nil {
+                                ForEach(face.mail.people.filter { $0.id != one.to?.id }, id: \.id) { person in
+                                    Button("Send to "+person.name) { face.pass(one, person) }
+                                }
                             }
                             if one.to != nil { Button("Whoever is free") { face.pass(one, nil) } }
                             Button("Copy the line") { Room.copy(one.line) }
                         }
                     }
                 } label: {
-                    Text(face.deliveries.count > 1 ? "\(face.deliveries.count) notes waiting" : "Waiting for "+(last.to?.name ?? "the next agent")).capsule()
+                    Text(away.map { ($0.to?.name ?? "The maker")+" is away. Still waiting…" } ??
+                         (waits.count > 1 ? "\(waits.count) notes waiting" : "Waiting for "+(last.to?.name ?? "the next agent"))).capsule()
                 }
                 .menuStyle(.borderlessButton).fixedSize().glass(Capsule())
             } else if let aside {
-                Button(action: { if face.said == nil, face.making == nil, sent != nil || !face.sharpening { face.accept() } }) { Text(aside).capsule() }
+                Button(action: { if face.said == nil, face.making == nil, !face.sharpening { face.accept() } }) { Text(aside).capsule() }
                     .buttonStyle(.plain).glass(Capsule()).transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
             if does != nil || face.waiting {
@@ -344,38 +335,25 @@ struct Recipient: View {
     @ObservedObject var face: Looks
 
     var body: some View {
-        if let note = face.note, let people = face.people[note.home] {
-            let gone = face.missing == note.id
-            let name = people.first { $0.ids == note.to?.ids }?.name ?? note.to?.name
-            VStack(alignment: .leading, spacing: 6) {
-                if gone, let name {
-                    Text(name+" is not here."+(people.isEmpty ? " Your note will wait for the next agent that opens this Ashen folder." : " Send to:"))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if gone, people.count <= 2 {
-                    choices(people, true).buttonStyle(.link)
-                } else {
+        if let note = face.note, note.makers != nil {
+            let to = face.mail.recipient(note), gone = face.missing == note.id && to?.here == false
+            let label = to?.name ?? "Whoever is free"
+            VStack(alignment: .leading) {
+                if gone { Text(label+" is away. Send to someone else or wait?").fixedSize(horizontal: false, vertical: true) }
+                if face.mail.supports.contains(note.home) || to != nil {
                     Menu {
-                        choices(people, gone)
-                    } label: {
-                        Text(gone ? "Choose someone…" : name.map { "to "+$0 } ?? "to whoever is free").lineLimit(1)
-                    }
+                        ForEach(face.mail.people, id: \.id) { person in
+                            Button(person.name+(person.listening ? " · listening" : "")) { face.chooseTo(person, gone) }
+                        }
+                        Button("Whoever is free") { face.chooseTo(nil, gone) }
+                    } label: { Text(gone ? "Send to…" : label).lineLimit(1) }
                     .menuStyle(.borderlessButton).fixedSize()
-                }
-                if gone, let name {
-                    Button("Wait for "+name) { face.chooseTo(note.to, true) }.buttonStyle(.link)
-                }
+                } else { Text(label) }
+                if gone { Button("Wait for "+label) { face.chooseTo(to, true) }.buttonStyle(.link) }
             }
             .font(.system(size: 12)).foregroundStyle(.white.opacity(0.8))
             .frame(maxWidth: 250, alignment: .leading)
         }
-    }
-
-    @ViewBuilder private func choices(_ people: [Session], _ now: Bool) -> some View {
-        ForEach(people, id: \.ids) { person in
-            Button(person.title) { face.chooseTo(person, now) }
-        }
-        Button("Whoever is free") { face.chooseTo(nil, now) }
     }
 }
 

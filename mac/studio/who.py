@@ -34,97 +34,99 @@ def label(value):
         return value.strip()
 
 
-def identity(client=None, name=None):
-    ids, more, program = [], {}, ""
-    if client is None:
-        for key, word in (("CODEX_THREAD_ID", "Codex"), ("CLAUDE_CODE_SESSION_ID", "Claude")):
-            if value := os.environ.get(key):
-                ids.append(digest(key+"="+value))
-                program = program or word
-    if not ids:
-        shells = {"sh", "run.sh"}
-        with suppress(OSError):
-            shells.update(Path(s).name for s in Path("/etc/shells").read_text().splitlines() if s.startswith("/"))
-        pid = os.getpid() if client is not None else os.getppid()
-        while pid > 1 and (p := process(pid)):
+def identity(client=None):
+    root = FOLDER.parents[1]
+    suffix = " · "+root.name if (root/".git").is_file() else ""
+    chats = {word: dict(id=digest(key+"="+value), name=word+suffix)
+             for key, word in (("CODEX_THREAD_ID", "Codex"), ("CLAUDE_CODE_SESSION_ID", "Claude"))
+             if client is None and (value := os.getenv(key))}
+    if len(chats) == 1: return list(chats.values())
+    pid = os.getpid() if client is not None else os.getppid()
+    order = []
+    with suppress(Exception):
+        for _ in range(20):
+            if pid <= 1 or not (p := process(pid)): break
             parent, word, start = p
-            if client is not None or word.lstrip("-") not in shells and not re.fullmatch(r"python[\d.]*", word, re.I):
+            if chats:
+                if word.title() in chats: order.append(word.title())
+                if len(set(order)) == 2:
+                    return [dict(chats[order[-1]], outer=True), chats[order[0]]]
+            elif client is not None or not re.fullmatch(r"-?((ba|z|fi|da|k|tc|c)?sh|run.sh|python[\d.]*)", word, re.I):
                 program = (label(client) or "MCP") if client is not None else label(word) or "Session"
-                ids.append(digest(f"{pid}:{start}"))
-                more = dict(pid=pid, began=start/1e6)
-                break
+                return [dict(id=digest(f"{pid}:{start}"), name=program+suffix, pid=pid, began=start/1e6, client=client is not None)]
             pid = parent
-    if not ids: return None
-    # Two chats in the same folder need names a person can tell apart.
-    colors = "Amber Blue Bronze Coral Gold Green Grey Indigo Jade Lilac Red Rose Silver Sky Teal White".split()
-    trees = "Ash Birch Cedar Elm Fir Hazel Holly Laurel Maple Oak Olive Palm Pine Plum Spruce Willow".split()
-    a, b = (int(c, 16) for c in digest(" ".join(ids))[:2])
-    alias = label(name) or label(os.getenv("ASHEN_AS"))
-    return dict(ids=ids, name=alias or f"{program} · {colors[a]} {trees[b]}", **more)
+    return list(chats.values())
 
 
 def write(file, data):
     file.parent.mkdir(parents=True, exist_ok=True)
     new = file.with_name(f".{os.urandom(8).hex()}.new")
-    with new.open("x") as f: json.dump(data, f)
-    os.replace(new, file)
-
-
-def seen(*, client=None, name=None):
-    """An ordinary command, a listener or the start of one MCP connection."""
-    global HERE
-    if sys.platform != "darwin" or os.getenv("ASHEN_NOTES") == "leave": return
     try:
-        if HERE is None or client is not None or name:
-            HERE = identity(client, name)
-        if not HERE: return
-        around = FOLDER/"around"
-        write(around/digest(" ".join(HERE["ids"])), HERE)
-        for file in (FOLDER/"listening").glob("*"):
-            with suppress(OSError, ValueError, OverflowError):
-                if file.name.isdecimal():
-                    if not (p := process(int(file.name))) or p[2]/1e6 > file.stat().st_mtime+1: file.unlink(missing_ok=True)
-                elif time.time()-file.stat().st_mtime > 600: file.unlink(missing_ok=True)
-        for old in around.iterdir():
+        with new.open("x") as f: json.dump(data, f)
+        os.replace(new, file)
+    finally:
+        new.unlink(missing_ok=True)
+
+
+def seen(*, client=None, name=None, listen=False):
+    global HERE
+    HERE = []
+    if sys.platform != "darwin" or os.getenv("ASHEN_NOTES") == "leave": return
+    with suppress(Exception):
+        HERE = identity(client)
+        now = time.time()
+        for one in HERE:
+            file = FOLDER/"around"/one["id"]
             with suppress(OSError):
-                if time.time()-old.stat().st_mtime <= 600: continue
-                with suppress(ValueError, KeyError, TypeError, OverflowError):
-                    p = json.loads(old.read_text())
-                    if (now := process(p["pid"])) and now[2]/1e6 == p["began"]: continue
-                old.unlink(missing_ok=True)
-    except Exception:                                    # a read-only folder must never stop the work
-        pass
+                if not file.exists(): write(file, dict(one, born=now))
+                elif now-file.stat().st_mtime >= 30: os.utime(file)
+                one["born"] = file.stat().st_birthtime
+            # A name or a listener can change between two presence updates.
+            named = FOLDER/"names"/one["id"]
+            old = {}
+            with suppress(OSError, ValueError):
+                old = json.loads(named.read_text())
+            changes = dict(last=now) if listen else {}
+            if alias := label(name) or label(os.getenv("ASHEN_AS")):
+                if alias != old.get("alias"): changes.update(alias=alias, named=now)
+            old.update(changes)
+            if alias := label(old.get("alias")): one.update(alias=alias, named=old.get("named", 0))
+            if old.get("last"): one["last"] = old["last"]
+            if changes: write(named, old)
 
 
 def current():
-    if os.getenv("ASHEN_NOTES") == "leave": return None
+    if os.getenv("ASHEN_NOTES") == "leave": return []
     if HERE is None: seen()
     return HERE
 
 
 @contextmanager
 def listening(name):
-    seen(name=name)
+    seen(name=name, listen=True)
     file = FOLDER/"listening"/str(os.getpid())
     try:
-        with suppress(OSError):
-            if current(): write(file, HERE)
+        with suppress(Exception):
+            if HERE: write(file, dict(who=HERE))
         yield
     finally:
         with suppress(OSError): file.unlink(missing_ok=True)
-        seen()
 
 
 def made(path):
-    """One record per take, even if the same film is drawn many times."""
-    try:
+    """Keep the maker as long as the picture. Check a few others each time."""
+    with suppress(Exception):
         if not path or not (who := current()): return
+        import random
         folder = FOLDER/"made"
-        key = digest(unicodedata.normalize("NFC", os.path.realpath(path)))
-        write(folder/key, who)
-        files = list(folder.iterdir())
-        if len(files) > 600:
-            for old in sorted(files, key=lambda f: f.stat().st_mtime)[:-550]:
-                old.unlink(missing_ok=True)
-    except Exception:
-        pass
+        path = os.path.realpath(path)
+        key = digest(unicodedata.normalize("NFC", path))
+        write(folder/key, dict(path=path, who=who))
+        names = os.listdir(folder)
+        for name in random.sample(names, min(6, len(names))):
+            if name == key or name.startswith("."): continue
+            old = folder/name
+            with suppress(OSError, ValueError, KeyError):
+                source = json.loads(old.read_text())["path"]
+                try: os.stat(source)
+                except FileNotFoundError: old.unlink(missing_ok=True)

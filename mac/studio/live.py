@@ -2,7 +2,7 @@
 takes/.live/PID.json with how far it is and PID.STAMP.jpg with its newest frame. Both go when it ends.
 One that was killed leaves its number behind, and the next render clears it away.
 A picture that was only drawn to look at once stays a while in takes/.live/past, so that a person can
-go back to it. What a person who watches says about a picture waits in takes/.live/said, see listen.py.
+go back to it. What a person who watches says about a picture waits in takes/.live, see listen.py.
 
 A Python shot is a program. Drawing one from a shell is asking for it. Whoever only looks at a film, such as the Mac app, runs
 only what somebody asked for before: exactly these bytes at exactly this place. takes/.live/allowed has a line for each, the
@@ -360,7 +360,9 @@ class Live:
                     if previous and previous != self.picture:
                         previous.unlink(missing_ok=True)
             except Exception:
-                pass
+                if pixels is not None:
+                    try: fresh.unlink(missing_ok=True)
+                    except OSError: pass
             if self.over:
                 return
             pixels = None
@@ -368,6 +370,4 @@ class Live:
 
     def write(self):
         with Live.lock:
-            fresh = self.file.with_suffix(".json.new")
-            fresh.write_text(json.dumps(self.about))
-            os.replace(fresh, self.file)
+            who.write(self.file, self.about)

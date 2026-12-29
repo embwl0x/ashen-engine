@@ -784,6 +784,7 @@ def publish(film, files):
                 raise Problem("film", f"{to.name} changed. Run the film again to use another name")
         for to, source in files.items():
             os.replace(source, to)
+            who.made(to)
             published[to.name] = fingerprint(to, film.roles[to])
         own(film.folder, *published, outputs=known | published)
         # Only the run needs the content mark. Ownership still requires the original file.
@@ -1010,7 +1011,6 @@ def begin(film, key):
             from .update import locks                                          # nobody exchanges the engine while it starts
             lead_ = subprocess.Popen(python(f"lead; lead({str(film.folder)!r}, {'final' if final else 'draft'!r}, {film.local}, {run!r})"), stdin=listed,
                                      stdout=log, stderr=log, start_new_session=True, pass_fds=[lock.fileno(), *locks()])
-        who.made(film.folder)
         write(work/"now.json", dict(run=run, pid=lead_.pid, final=final, film=key, began=time.time(), doing="starting"))
     finally:
         lock.close()
@@ -1240,7 +1240,7 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
             if (note := noted(film)).get("run") == run:
                 done = note
             elif (running(folder) or {}).get("run") == run:
-                if any(map(listen.offered, listen.waiting())):
+                if listen.waiting():
                     break
                 time.sleep(.2)
             else:
@@ -1397,6 +1397,7 @@ def watch_folder(movie, before):
     try:
         write(folder/"source.json", dict(movie=str(movie), stamp=before))
         yield folder
+        who.made(folder)
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise

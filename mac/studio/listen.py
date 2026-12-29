@@ -1,9 +1,9 @@
-"""What the person at the Mac app says about a picture. The app leaves each note in takes/.live/said of the checkout the
-picture is from. Every answer takes along notes for this session and open notes in its checkout. `./run.sh agent listen` waits for
-them in every checkout of this Ashen and ends with the first meant for this session. A rename gives it to just one reader.
-It carries the number of that process until the answer is out. Should the process end before, the note waits again.
+"""Open notes wait in takes/.live/said, addressed ones in takes/.live/for/ADDRESS.
+An answer takes notes from here. A listener watches every checkout.
+A claimed note carries the number of that process until the answer is out. Should the process end before, the note waits again.
 Only what comes with Python is used here, so that waiting costs next to nothing."""
 import argparse
+from contextlib import suppress
 import json
 import os
 from pathlib import Path
@@ -22,7 +22,7 @@ HELD = []                                    # notes that this process has and h
 WEEK = 7*86400                               # seconds that the pictures of a note stay after they were made
 ENDS = {signal.SIGTERM, signal.SIGINT, *([signal.SIGHUP] if hasattr(signal, "SIGHUP") else [])}
 HOW = ("When a person watches in the Ashen app, run ./run.sh agent listen in the background, while you work and after you are done. "
-       "Notes about your pictures come to your session. Use --as NAME if you want to give it a name. "
+       "Notes about your pictures come to your session. Use --as NAME with the name the person knows you by. "
        "It gives their words, file, second and spot. Read on for what they pointed at and change for where it is written, or only_this for that one copy of a row. "
        "Where a note says that the scene did not answer in time, ask again with ./run.sh agent point TAKE X Y --at S. Do what they say first, then start it again.")
 
@@ -60,56 +60,51 @@ def alive(pid):
     return True
 
 
-def waiting(root=ROOT):
-    for file in (root/SAID).glob("*.[0-9]*"):
-        if (pid := file.suffix[1:]).isdigit() and not alive(int(pid)):
-            back(file)
-    return sorted((root/SAID).glob("*.json"))
+def boxes(listening=False):
+    people = who.current()
+    if not listening and (len(people) != 1 or people[0].get("pid") and not people[0].get("client")):
+        return [SAID]
+    return [SAID, *(SAID.parent/"for"/one["id"] for one in people)]
+
+
+def waiting(folders=None):
+    files = []
+    for folder in folders or (ROOT/b for b in boxes()):
+        for file in folder.glob("*.[0-9]*"):
+            if (pid := file.suffix[1:]).isdecimal() and len(pid) <= 10 and 1 < int(pid) <= 2147483647 and not alive(int(pid)):
+                back(file)
+        files.extend(folder.glob("*.json"))
+    return sorted(files, key=lambda f: f.name)
 
 
 def back(mine):
     try:
-        os.replace(mine, mine.with_suffix(".json"))
+        if not mine.with_suffix(".json").exists(): os.replace(mine, mine.with_suffix(".json"))
     except OSError:                          # somebody else put it back
         pass
 
 
-def meant(note, addressed):
-    if not isinstance(note, dict) or "for" not in note: return not addressed
-    return isinstance(note["for"], list) and any(key in note["for"] for key in (who.current() or {}).get("ids", []))
-
-
-def offered(file, addressed=False):
-    try: return meant(json.loads(file.read_text()), addressed)
-    except OSError: return False
-    except ValueError: return not addressed               # take sets a broken one aside here
-
-
-def take(files, *, addressed=False):
+def take(files):
     """The notes among these that nobody else got, each with the name it has now."""
     out = []
     for file in files:
-        if not offered(file, addressed): continue
         mine = file.with_suffix(f".{os.getpid()}")
         try:
+            if mine.exists(): continue
             os.replace(file, mine)
         except OSError:
             continue
         try:
             note = json.loads(mine.read_text())
             if not isinstance(note, dict): raise ValueError
-            if not meant(note, addressed):                # handed to another between the look and the rename
-                back(mine)
-                continue
-            if "for" in note:
-                del note["for"]
-                if isinstance(note.get("to"), str): del note["to"]   # point uses to for a second spot
+            note.pop("line", None)
+            note.pop("recipient", None)
             out.append((note, mine))
             HELD.append(mine)
         except OSError:
             back(mine)
         except ValueError:
-            os.replace(mine, mine.with_suffix(".invalid"))
+            with suppress(OSError): os.replace(mine, mine.with_suffix(".invalid"))
     return out
 
 
@@ -141,10 +136,10 @@ def understood(notes, seconds=1.8, *, local=False):
     return notes
 
 
-def tidy(root=ROOT):
+def tidy(folder):
     """Clear away the pictures of notes that were read, once they are a week old. One that nobody wrote a note to goes too."""
     try:
-        files = list((root/SAID).iterdir())
+        files = list(folder.iterdir())
         waits = {f.name.partition(".")[0] for f in files if f.suffix not in (".jpg", ".new")}
         for file in files:
             if file.suffix == ".jpg" and re.match(r"\d*", file.name)[0] not in waits and time.time()-file.stat().st_mtime > WEEK: file.unlink(missing_ok=True)
@@ -153,20 +148,14 @@ def tidy(root=ROOT):
 
 
 def heard(*, local=False):
-    """Another checkout may have passed a note to us by name. The app itself leaves them all."""
-    if os.environ.get("ASHEN_NOTES") == "leave": return []
-    notes = take(waiting())
-    if who.current():
-        for root in checkouts()[0]:
-            if root != ROOT: notes.extend(take(waiting(root), addressed=True))
-    return understood(notes, local=local)
+    return [] if os.environ.get("ASHEN_NOTES") == "leave" else understood(take(waiting()), local=local)
 
 
 def given():
     """The answer with the notes is out."""
     for mine in HELD:
-        mine.unlink(missing_ok=True)
-    for root in {mine.parents[3] for mine in HELD}: tidy(root)
+        with suppress(OSError): mine.unlink(missing_ok=True)
+    for folder in {mine.parent for mine in HELD}: tidy(folder)
     HELD.clear()
 
 
@@ -211,23 +200,21 @@ def wait(seconds=None):
     end = time.monotonic()+seconds if seconds is not None else None
     while True:
         all, books = checkouts()
-        watch = Watch([r/SAID for r in all]+books)      # before the look, so that nothing slips through
+        folders = [root/box for root in all for box in boxes(True)]
+        watch = Watch(folders+books)      # before the look, so that nothing slips through
         try:
             left = None if end is None else max(0, end-time.monotonic())
             now, soon, due = time.time(), None, []
-            if any(file for root in all for file in (root/SAID).glob("*.[0-9]*")): soon = 2      # whoever has it can end without a word
-            for root in all:
-                for file in waiting(root):
-                    try:
-                        age = now-file.stat().st_mtime
-                    except OSError:
-                        continue
-                    if root == ROOT or left == 0 or not 0 <= age < FIRST:
-                        due.append(file)
-                    else:
-                        soon = min(FIRST-age, FIRST if soon is None else soon)
+            if any(file for folder in folders for file in folder.glob("*.[0-9]*")): soon = 2      # whoever has it can end without a word
+            for file in waiting(folders):
+                try: age = now-file.stat().st_mtime
+                except OSError: continue
+                if file.parent == ROOT/SAID or file.parent.name != "said" or left == 0 or not 0 <= age < FIRST:
+                    due.append(file)
+                else:
+                    soon = min(FIRST-age, FIRST if soon is None else soon)
             signal.pthread_sigmask(signal.SIG_BLOCK, ENDS)    # whoever ends this now gets the notes or leaves them to others
-            if (got := take(sorted(due, key=lambda f: f.name))) or left == 0:
+            if (got := take(due)) or left == 0:
                 return got
             signal.pthread_sigmask(signal.SIG_UNBLOCK, ENDS)
             watch.sleep(min((s for s in (left, soon) if s is not None), default=None))

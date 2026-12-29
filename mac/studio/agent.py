@@ -356,16 +356,17 @@ def run(action, params, *args, **how):
         fresh()
         guessed.clear()
         result = watched(action, params, *args, **how)
-        if isinstance(result, dict) and guessed:
+        if not isinstance(result, dict): return result
+        result = result.copy()
+        if guessed:
             result["stood_in"] = [f'No row is called "{word}", so it is drawn as {near}. To change it give made={{"like":"{near}","color":"#8a6f52","roughness":0.6}}, or another row from describe made.' for word,near in guessed.items()]
-        if isinstance(result, dict) and action not in ("guide", "schema", "capabilities", "film"):       # a film is drawn by a process of its own
+        if action not in ("guide", "schema", "capabilities", "film"):       # a film is drawn by a process of its own
             result.setdefault("machine", machine.told())
-    if not how.get("backend"): who.seen()
-    if isinstance(result, dict) and (said := heard(local=how.get("local", False))):
+    if (said := heard(local=how.get("local", False))):
         result["person_watching"] = said
-    if isinstance(result, dict) and not how.get("backend") and (said or action == "capabilities"):
+    if not how.get("backend") and (said or action == "capabilities"):
         result["listen"] = HOW
-    if isinstance(result, dict) and (action == "capabilities" or action in ("render", "film") and ("file" in result or "movie" in result)) and (out := notice()):
+    if (action == "capabilities" or action in ("render", "film") and ("file" in result or "movie" in result)) and (out := notice()):
         result["update"] = out
     return result
 

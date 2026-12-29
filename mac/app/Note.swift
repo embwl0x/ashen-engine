@@ -8,19 +8,29 @@ struct Note: Codable {
     var says = "" { didSet { keep() } }
     var id = UUID().uuidString
     var take: Take, home: String                       // home: the Ashen whose agent it is for
-    var to: Session?
+    var makers: [Session]?
     var spot: CGPoint, at: Double?
     var thing: String?, title: String?, view: Viewpoint?, hand: Data?          // from the bench
 
     init(_ take: Take, _ spot: CGPoint = CGPoint(x: 0.5, y: 0.5), at: Double? = nil, live: Running? = nil) {
         self.take = take; self.spot = spot; self.at = at
-        if let live, take.media.isEmpty, live.folder == take.path {
-            home = live.root; to = live.who
-            return
+        home = Folder.watched ?? ""
+        if let live, take.media.isEmpty, live.folder == take.path { home = live.root; makers = live.who }
+    }
+
+    mutating func locate(_ supports: Set<String>) {
+        guard makers == nil else { return }
+        if !home.isEmpty { home = Folder.desk(for: take.path, in: home) }
+        let parent = (take.media as NSString).deletingLastPathComponent
+        for path in [take.media, take.path, take.movie, take.from, take.isCheck ? parent : nil].compactMap({ $0 }) {
+            let key = SHA256.hash(data: Data(Folder.real(path).precomposedStringWithCanonicalMapping.utf8)).map { String(format: "%02x", $0) }.joined()
+            let suffix = "/takes/.live/made/"+key
+            if let root = supports.max(by: { (Reader.stamp($0+suffix) ?? 0) < (Reader.stamp($1+suffix) ?? 0) }),
+               let who = Reader.json(root+suffix)?["who"] {
+                home = root; makers = Session.read(who, root); return
+            }
         }
-        let shown = take.path.range(of: "/takes/.live/past/").map { String(take.path[..<$0.lowerBound]) }          // by an agent, about its own work, wherever that is
-        home = Folder.desk(for: take.path, in: shown.flatMap { Folder.isEngine($0) ? $0 : nil } ?? Folder.watched ?? "")
-        to = Session.maker(take, in: &home)
+        makers = []
     }
 
     var isEmpty: Bool { says.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -45,88 +55,123 @@ struct Note: Codable {
     func forget() { Note.all[id] = nil }
 }
 
-/// The addresses that can answer for one picture. Only the name is shown.
 struct Session: Codable, Equatable {
-    let ids: [String]
-    var name: String
-    var listening = false
-    var title: String { name + (listening ? " · listening" : " · around") }
+    let id: String
+    var name: String, root: String
+    var born = 0.0, last = 0.0, named = 0.0, seen = 0.0
+    var here = false, listening = false, outer = false
 
-    init?(_ value: Any?) {
-        guard let item = value as? [String: Any], let ids = item["ids"] as? [String], !ids.isEmpty, ids.count <= 2,
-              ids.allSatisfy({ $0.count == 64 && $0.allSatisfy(\.isHexDigit) }),
-              let name = item["name"] as? String, !name.isEmpty, name.count <= 64,
-              !name.contains(where: { $0.isNewline || "/@\\".contains($0) }) else { return nil }
-        self.ids = ids; self.name = name
+    mutating func include(_ other: Session) {
+        born = min(born, other.born); last = max(last, other.last)
+        here = here || other.here
+        listening = listening || other.listening
+        if other.named > named || other.named == named && other.seen > seen { name = other.name; named = other.named }
+        if other.seen > seen { root = other.root; seen = other.seen }
     }
 
-    static func knows(_ home: String) -> Bool {
-        !home.isEmpty && FileManager.default.fileExists(atPath: home+"/mac/studio/who.py")
-    }
-
-    static func maker(_ take: Take, in home: inout String) -> Session? {
-        guard knows(home) else { return nil }
-        let main = Folder.main(of: home)
-        let roots = take.path.hasPrefix(home+"/takes/") ? [home] : [main]+Folder.worktrees(of: main)
-        for path in [take.path, take.from].compactMap({ $0 }) {
-            let key = SHA256.hash(data: Data(Folder.real(path).precomposedStringWithCanonicalMapping.utf8)).map { String(format: "%02x", $0) }.joined()
-            let suffix = "/takes/.live/made/"+key
-            if let root = roots.max(by: { (Reader.stamp($0+suffix) ?? 0) < (Reader.stamp($1+suffix) ?? 0) }),
-               let maker = Session(Reader.json(root+suffix)) { home = root; return maker }
+    static func read(_ value: Any?, _ root: String) -> [Session] {
+        (value as? [[String: Any]] ?? []).compactMap { d in
+            guard let id = d["id"] as? String, id.utf8.count == 64, id.allSatisfy(\.isHexDigit),
+                  let name = (d["alias"] ?? d["name"]) as? String else { return nil }
+            return Session(id: id, name: String(name.prefix(64)), root: root, born: d["born"] as? Double ?? 0,
+                           last: d["last"] as? Double ?? 0, named: d["named"] as? Double ?? 0, outer: d["outer"] as? Bool ?? false)
         }
-        return nil
+    }
+}
+
+struct Delivery: Equatable {
+    let file: String, root: String, line: String, words: String, to: Session?
+    var away: Bool { to?.here == false }
+
+    static func folder(_ root: String, _ to: Session?) -> String {
+        (to?.root ?? root)+"/takes/.live/"+(to.map { "for/"+$0.id } ?? "said")
     }
 
-    static func available(in home: String) -> [Session] {
-        guard knows(home) else { return [] }
-        let main = Folder.main(of: home), now = Date().timeIntervalSince1970
-        var found = [[String]: Session]()
-        for root in [main]+Folder.worktrees(of: main) {
-            for kind in ["around", "listening"] {
-                let folder = root+"/takes/.live/"+kind
-                for file in Reader.list(folder) {
-                    let path = folder+"/"+file
-                    guard let d = Reader.json(path), var one = Session(d), let seen = Reader.stamp(path) else { continue }
-                    if kind == "listening" {
-                        guard let pid = Int32(file), pid > 1, Library.lives(pid, since: seen) else { continue }
-                        one.listening = true
-                    } else if now-seen > 600 {
-                        guard let pid = Running.count(d["pid"]), pid > 1, let start = d["began"] as? Double,
-                              Library.lives(Int32(pid), since: start) else { continue }
+    func hand(to other: Session?) -> Bool {
+        let folder = Delivery.folder(root, other)
+        try? Reader.files.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        return renamex_np(file, folder+"/"+(file as NSString).lastPathComponent, UInt32(RENAME_EXCL)) == 0
+    }
+}
+
+/// Read the mail and its possible readers together, including those in other checkouts.
+struct Mail {
+    var pending = Set<String>()
+    var sessions = [String: Session](), waiting = [Delivery](), supports = Set<String>()
+    var people: [Session] { sessions.values.filter(\.here).sorted { $0.name < $1.name } }
+
+    func recipient(_ note: Note) -> Session? {
+        let makers = note.makers ?? []
+        let all = makers.map { maker -> Session in
+            if let one = sessions[maker.id] { return one }
+            var away = maker
+            away.here = false; away.listening = false
+            return away
+        }
+        if let present = all.first(where: \.listening) ?? all.first(where: \.here) { return present }
+        return makers.first?.outer == true ? all.first : all.max { $0.last < $1.last }
+    }
+
+    init(_ roots: [String] = []) {
+        for root in roots {
+            let base = root+"/takes/.live/"
+            guard (try? String(contentsOfFile: root+"/mac/studio/listen.py", encoding: .utf8))?.contains("takes/.live/for/") == true else { continue }
+            supports.insert(root)
+            for kind in ["around/", "listening/", ""] {
+                for file in Reader.list(base+kind) where !kind.isEmpty || file.hasSuffix(".json") {
+                    let path = base+kind+file
+                    guard var d = Reader.json(path), let stamp = Reader.stamp(path) else { continue }
+                    let around = kind == "around/", listening = kind == "listening/"
+                    if around, let names = Reader.json(base+"names/"+file) { d.merge(names) { _, new in new } }
+                    let pid = listening ? Int32(file) : d["pid"] as? Int32
+                    let alive = pid.map { $0 > 1 && Library.lives($0, since: d["began"] as? Double ?? stamp, exact: around) }
+                    if !around && alive != true { continue }
+                    for var one in Session.read(around ? [d] : d["who"], root) {
+                        one.here = alive ?? (Date().timeIntervalSince1970-stamp < 600)
+                        one.listening = listening; one.seen = stamp
+                        if let old = sessions[one.id] { one.include(old) }
+                        sessions[one.id] = one
                     }
-                    if found[one.ids]?.listening != true { found[one.ids] = one }
                 }
             }
         }
         var counts = [String: Int]()
-        return found.values.sorted { $0.ids.lexicographicallyPrecedes($1.ids) }.map { person in
-            var one = person
-            counts[person.name, default: 0] += 1
-            if let n = counts[person.name], n > 1 { one.name += " \(n)" }
-            return one
-        }.sorted { $0.listening == $1.listening ? $0.name < $1.name : $0.listening }
-    }
-
-    static func address(_ note: inout [String: Any], to session: Session?) {
-        note["for"] = session?.ids
-        note["to"] = session?.name
-    }
-}
-
-struct Delivery: Codable, Equatable {
-    let file: String, line: String, words: String, at: Date
-    var to: Session?
-    var home: String { file.range(of: "/takes/.live/said/", options: .backwards).map { String(file[..<$0.lowerBound]) } ?? "" }
-
-    /// Take the same claim as a reader. Never recreate a note a reader already has.
-    func hand(to other: Session?) -> Bool {
-        let mine = (file as NSString).deletingPathExtension+".\(getpid())"
-        guard rename(file, mine) == 0 else { return false }
-        guard var note = Reader.json(mine) else { rename(mine, file); return false }
-        Session.address(&note, to: other)
-        do {
-            try JSONSerialization.data(withJSONObject: note).write(to: URL(fileURLWithPath: mine), options: .atomic)
-        } catch { rename(mine, file); return false }
-        return rename(mine, file) == 0
+        for one in people.sorted(by: { ($0.born, $0.id) < ($1.born, $1.id) }) {
+            counts[one.name, default: 0] += 1
+            if let n = counts[one.name], n > 1 { sessions[one.id]?.name += " \(n)" }
+        }
+        for root in roots {
+            let base = root+"/takes/.live/"
+            for box in ["said"]+Reader.list(base+"for").map({ "for/"+$0 }) {
+                let folder = base+box+"/"
+                for name in Reader.list(folder) {
+                    let ext = (name as NSString).pathExtension
+                    var file = folder+name
+                    guard ext == "json" || Int32(ext) != nil else { continue }
+                    pending.insert((name as NSString).deletingPathExtension)
+                    if let pid = Int32(ext), pid > 1 {
+                        guard kill(pid, 0) != 0 && errno == ESRCH else { continue }
+                        let back = (file as NSString).deletingPathExtension+".json"
+                        if renamex_np(file, back, UInt32(RENAME_EXCL)) == 0 { file = back }
+                    }
+                    guard let d = Reader.json(file), let words = d["says"] as? String else { continue }
+                    let id = String(box.dropFirst(4))
+                    let to = box == "said" ? nil : sessions[id] ?? Session(id: id, name: d["recipient"] as? String ?? "the maker", root: root)
+                    waiting.append(Delivery(file: file, root: root, line: d["line"] as? String ?? words, words: words, to: to))
+                }
+            }
+        }
+        waiting.sort { $0.file < $1.file }
+        // Pictures stay put when the note moves, even between checkouts.
+        let week = Date().timeIntervalSince1970-7*86400
+        for root in supports {
+            let folder = root+"/takes/.live/pictures/"
+            for file in Reader.list(folder) where file.hasSuffix(".jpg") {
+                let stem = String(file.dropLast(file.hasSuffix("-frame.jpg") ? 10 : 4))
+                guard let dot = stem.firstIndex(of: "."), let ms = Double(stem[..<dot]), ms/1000 < week,
+                      UUID(uuidString: String(stem[stem.index(after: dot)...])) != nil, !pending.contains(stem) else { continue }
+                unlink(folder+file)
+            }
+        }
     }
 }
