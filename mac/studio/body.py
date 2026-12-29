@@ -13,7 +13,7 @@ from . import doing
 from .clay import normals, pose_normals, subdivide
 from .sculpt import norm, rotate
 from .crew import once
-from .schema import PHYSIQUE, validate
+from .schema import PHYSIQUE, Problem, validate
 from .steps import WALK, RUN, between, course, ease, spin, tread
 
 PEOPLE = dict(athlete=dict(age=26,muscle=.91,bmi=23,proportions=.72),
@@ -56,6 +56,7 @@ def sample(who):
     h = curve([75,86,109,139,162,163,163,163,160,156],[76,88,110,139,171,176,176,176,174,169])
     bmi = curve([17,16,16,18,21,24,26.2,28.6,29.2,26],[17,16,16,18,21,24,26.5,29.1,28.9,26])
     q.setdefault("height",rng.normal(h,h*.041))
+    if q["height"]<10: raise Problem("who.height","Give the height in cm, such as 175")
     q.setdefault("bmi",bmi*np.exp(rng.normal(0,np.interp(age,[5,16,25],[.09,.17,.24-.05*sex]))))
     q.setdefault("weight",q["bmi"]*(q["height"]/100)**2)
     q["bmi"] = q["weight"]/(q["height"]/100)**2
@@ -847,13 +848,6 @@ def skin(b,M,T):
     linear = (A@b.points[i,:,None])[:,:,0]+b.skin[i]@T
     p[i] += .72*(linear-p[i])
     for _ in range(3): p[i] += b.relax*(b.around@p-p[i])
-    if not any((M[chest].T@M[arm]@axis)[2]>0 for _,axis,arm,chest in b.shoulders): return p
-    for shoulder,arm,chest,ring,rim,spread in b.armpits:
-        # Spread the change of skin weights across the fold only as the elbow rises.
-        rise = (M[chest].T@M[arm]@shoulder)[2]
-        if rise<=0: continue
-        target = spread@p[rim]+.5*(b.points[ring]-spread@b.points[rim])@M[chest].T
-        p[ring] += min(1,1.4*rise)*(target-p[ring])
     return p
 
 
@@ -875,29 +869,6 @@ def cut(p,attr,t,d):
 class Body(SimpleNamespace):
     @cached_property
     def tree(self): return cKDTree(self.points)
-
-    @cached_property
-    def armpits(self):
-        v,t,j,w = self.points,self.triangles,self.joints,self.weights
-        edge,h = t.ravel(),self.who["height"]*.01
-        other = np.roll(t,-1,1).ravel()
-        lengths = np.linalg.norm(v[other]-v[edge],axis=1)
-        links = csr_matrix((1/np.maximum(lengths,.002*h)**2,(edge,other)),shape=(len(v),len(v)))
-        armpits = []
-        for suffix,axis,upper,chest in self.shoulders:
-            patch = (w[:,upper]>.02)&(w[:,chest]>.01)&(v[:,2]<j["upperarm"+suffix][2])
-            for _ in range(3): patch |= links@patch>0
-            fold_ids = np.flatnonzero(patch)
-            if len(fold_ids):
-                # Harmonic weights from the rim of the armpit. Short edges resist stretch most.
-                from scipy.sparse.linalg import spsolve
-                local = links[fold_ids]
-                rim = np.setdiff1d(local.indices,fold_ids)
-                laplace = diags(np.asarray(local.sum(1)).ravel())-local[:,fold_ids]
-                if len(rim):
-                    spread = spsolve(laplace,local[:,rim].toarray()).reshape(len(fold_ids),-1)
-                    armpits.append((axis,upper,chest,fold_ids,rim,spread))
-        return armpits
 
     def distance(self,points):
         """Signed distance near the cloth, in metres. Project on the nearest tangent plane."""
@@ -1110,12 +1081,8 @@ def body(who=None,*,pixels=1080,head=False):
     fold = np.flatnonzero((w[:,[3,4,5,6,13,14,17,18,19,20]].sum(1)>.02)&(w.max(1)<.999))
     around = csr_matrix((1/np.bincount(edge)[edge],(edge,np.roll(t,-1,1).ravel())),shape=(len(v),len(v)))[fold]
     relax = np.minimum(.48,2*(1-w[fold].max(1)))[:,None]*min(1,pixels/650)
-    arms,thickness,shoulders = {},{},[]
+    arms,thickness = {},{}
     for suffix,s in SIDE:
-        upper = k.bones.index("upperarm"+suffix)
-        axis = norm(j["lowerarm"+suffix]-j["upperarm"+suffix])
-        chest = k.bones.index("spine_03")
-        shoulders.append((suffix,axis,upper,chest))
         wrist = j["hand"+suffix]
         palm = j["middle_01"+suffix]-wrist
         across = j["index_01"+suffix]-j["pinky_01"+suffix]
@@ -1127,7 +1094,7 @@ def body(who=None,*,pixels=1080,head=False):
         bands.append((np.flatnonzero((abs(x)>.34)&(x*s>0)),"hand"+suffix,"lowerarm"+suffix,.012*h,0))
         arms[s] = arm>.15,np.flatnonzero(fore>.65),np.flatnonzero(hand>.3)
     return Body(coarser=coarser,bands=bands,parent=parent,legs=legs,arms=arms,sitting=(w[:,1]+w[:,3]+w[:,4]>.65)&(z>-.1),fold=fold,around=around,relax=relax,hems=hems,points=v,pixels=pixels,fine=near,neighbours=neighbours,triangles=t,normals=normals(v,t),joints=j,uv=k.uv[ids],weights=w,ring=ring,
-                cloth=k.cloth[ids],who=q,skin=csr_matrix(w),feet=k.v[ids,2]<-.69,soles=soles,soft=soft,thickness=thickness,shoulders=shoulders)
+                cloth=k.cloth[ids],who=q,skin=csr_matrix(w),feet=k.v[ids,2]<-.69,soles=soles,soft=soft,thickness=thickness)
 
 
 def stride(people,keys=24):

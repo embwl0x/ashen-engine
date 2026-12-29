@@ -604,7 +604,7 @@ class Out:
             fov = np.radians([get(p).get("fov", 45) for p in now]); node = cameras[word] = stage.add(word, top, move=tuple(move[0]), turn=tuple(turn[0]), eye={"fov": float(fov[0]), "aspect": view}); self.things[node] = word if word == "camera" else "views."+word; track(clip, node, f, stage.nodes[node], move, turn)
             if np.ptp(fov) > 1e-4: clip.tracks.append((node, "fov", f, fov.astype("f4")))
         stage.cuts = [(0., cameras["camera"]), *((c["at"], cameras[c["view"]]) for c in data["cuts"])] if data.get("cuts") else []
-        self.lights(shot, top, clip, now, f); self.tinted(data, clip, now, f); clip.tracks and stage.clips.append(clip); self.fit and self.fit(stage); home.mark(self, top, shot, f)
+        self.lights(shot, top, clip, now, times); self.tinted(data, clip, now, f); clip.tracks and stage.clips.append(clip); self.fit and self.fit(stage); home.mark(self, top, shot, f)
 
     def bodies(self, drawn, clip, top):
         """The sculptures and figures of a Python shot, on their own bones."""
@@ -630,18 +630,21 @@ class Out:
             self.whole += drawn.lay(key, node, chain)
         views = drawn.reel.views; times = drawn.reel.times; wide = {"wide": 16/9, "square": 1., "portrait": 9/16}[shot.data.get("aspect", "wide")]; stage.cuts = []
         for k, lo in enumerate([0., *(c["at"] for c in shot.data.get("cuts", ()))]):      # a camera for every cut
-            hi = shot.interval(lo)[2]; t = np.unique(np.r_[lo, times[(times > lo) & (times < hi)], hi].astype("f4")); here = [shot.frame(float(np.clip(q, lo, hi)), still=True)[1] if i in (0, len(t)-1) else views[np.abs(times-q).argmin()] for i, q in enumerate(t)]
+            hi = shot.interval(lo)[2]; t = np.unique(np.r_[lo, times[(times > lo) & (times < hi)], hi].astype("f4")); here = [shot.frame(lo if i == 0 else hi, still=True)[1] if i in (0, len(t)-1) else views[np.abs(times-q).argmin()] for i, q in enumerate(t)]
             eye, at, roll, fov = (np.array([getattr(v, w, 0) for v in here], float) for w in ("eye", "target", "roll", "fov")); move, turn, fov = eye @ TURN.T, home.lens(eye, at, roll), np.radians(fov)
             node = stage.add(f"camera_{k+1}" if k else "camera", top, move=tuple(move[0]), turn=tuple(turn[0]), eye={"fov": float(fov[0]), "aspect": wide}); track(clip, node, t, stage.nodes[node], move, turn); stage.cuts.append((float(lo), node))
             if np.ptp(fov) > 1e-4: clip.tracks.append((node, "fov", t, fov.astype("f4")))
         if len(stage.cuts) < 2: stage.cuts = []
-        self.bodies(drawn, clip, top); self.lights(shot, top, clip, None, f); clip.tracks and stage.clips.append(clip); self.fit and self.fit(stage)
+        self.bodies(drawn, clip, top); self.lights(shot, top, clip, None, times); clip.tracks and stage.clips.append(clip); self.fit and self.fit(stage)
         self.say("A Python shot goes one way: what is changed elsewhere does not come back into the program.")
         if shot.source is not None: self.say("What the shot says in the language of the chip about its sky, how things move, the light on them and the finished picture stays here. Only what its MATERIAL paints comes along, as it is at the start.")
 
-    def lights(self, shot, top, clip, now, f):
+    def lights(self, shot, top, clip, now, times):
         """The lamps and the sun, each shining as it does here, and the sky all round. A Python shot has no `now`, so what it draws says it."""
-        stage, data = self.stage, shot.data; changes = now is None or any(k.startswith(("light.", "world.")) for k in data.get("tracks", {})); now = now or [{}]*len(f); some = np.arange(len(now)) if len(now) < 3 or not changes else np.unique(np.linspace(0, len(now)-1, min(len(now), int(4*f[-1])+2)).astype(int)); scenes = [shot.frame(float(f[i]), still=True)[0] for i in (some if changes else some[:1])]
+        stage, data = self.stage, shot.data; changes = now is None or any(k.startswith(("light.", "world.")) for k in data.get("tracks", {})); now = now or [{}]*len(times)
+        some = np.arange(len(now)) if len(now) < 3 or not changes else np.unique(np.linspace(0, len(now)-1, min(len(now), int(4*times[-1])+2)).astype(int))
+        scenes = [shot.frame(float(times[i]), still=True)[0] for i in (some if changes else some[:1])]
+        f = times.astype("f4")
 
         def shines(name, kind, at, way, ink, power, **more):
             ink, power, at, way = (np.asarray(v, float) for v in (ink, power, at, way)); most = np.maximum(ink.max(1), 1e-9); hue, power = ink/most[:, None], power*most; turn = home.lens(-unit(way), np.zeros_like(way)); move = at @ TURN.T

@@ -9,7 +9,7 @@
 The first copy, or the key before, is where a way begins. `lay` opens groups and copies into the flat scene that the
 renderer draws. What was written stays as it was written."""
 from bisect import bisect_left
-from functools import lru_cache
+from functools import lru_cache, partial
 from operator import itemgetter
 import re
 
@@ -402,7 +402,8 @@ def tracks(data, where):
             start = data
             for word in parts:
                 start = start.get(word, {})
-            keys = Track(keys, start.get(field, start.get("position", [0, 0, 0]) if field == "to" else [0, 0, 0]), data.get("ease") == "smooth", where, data.get("said", {}).get(name, name))
+            find = partial(where, on=start["on"]) if where and parts[0] in ("camera", "views") and "on" in start else where
+            keys = Track(keys, start.get(field, start.get("position", [0, 0, 0]) if field == "to" else [0, 0, 0]), data.get("ease") == "smooth", find, data.get("said", {}).get(name, name))
         out[name] = keys
     return out
 

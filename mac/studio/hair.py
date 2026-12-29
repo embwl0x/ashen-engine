@@ -33,11 +33,11 @@ def slope(clay, part, p, e=.06):
 BARE = "There is no place here for it to grow. Hair, brows, lashes and beards belong on a person, a part with from: body. Cover anything else with fur"
 
 
-def scatter(mesh, count, rng, pick=None):
+def scatter(mesh, count, rng, pick=None, empty=BARE):
     """Points spread evenly over a mesh (vertices, normals, looks, corners), only where pick says so."""
     p, n, _, i = mesh; t = i.reshape(-1, 3)
     if pick is not None: t = t[pick(p[t].mean(1))]
-    if not len(t): raise ValueError(BARE)
+    if not len(t): raise ValueError(empty)
     a, b, c = p[t[:, 0]], p[t[:, 1]], p[t[:, 2]]; area = np.linalg.norm(np.cross(b-a, c-a), axis=1); area = np.cumsum(area)
     dice,u,v = rng.random((count,3)).T; k = np.searchsorted(area,dice*area[-1]).clip(max=len(t)-1); u,v = u[:,None],v[:,None]; over = (u+v > 1)[:, 0]; u[over], v[over] = 1-u[over], 1-v[over]
     t = t[k]; return p[t[:, 0]]+u*(p[t[:, 1]]-p[t[:, 0]])+v*(p[t[:, 2]]-p[t[:, 0]]), norm(n[t[:,0]]*(1-u-v)+u*n[t[:,1]]+v*n[t[:,2]])
@@ -246,7 +246,11 @@ def locked(lines, rng, *, count=2600, twist=.8, points=26):
     """Strands along drawn locks. A lock is [[x, y, z, radius], ...] from root to tip, a little twisted and thin at its end."""
     out, wide = [], []
     for line in lines:
-        q = smooth_line(np.array([[*p, *([.5] if len(p) < 4 else [])] for p in line], float), 12); s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(q[:, :3], axis=0), axis=1))]; u = np.linspace(0, 1, points)
+        q = np.array([[*p, *([.5] if len(p) < 4 else [])] for p in line], float)
+        if len(q)<2 or not np.diff(q[:,:3],axis=0).any() or q[:,3].min()<0:
+            from .schema import Problem
+            raise Problem("hair.locks","Give each lock distinct points and nonnegative radii in cm, such as [[0,8,165,1],[0,11,150,.2]]")
+        q = smooth_line(q, 12); s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(q[:, :3], axis=0), axis=1))]; u = np.linspace(0, 1, points)
         r = np.interp(u, s/s[-1], q[:, 3]); n = max(12, int(count*min(1.6, (q[:, 3].max()/.6)**1.5))); long = rng.uniform(.86, 1.03, n); at = np.clip(u[None]*long[:, None], 0, 1); mid = np.stack([np.interp(at, s/s[-1], q[:, k]) for k in range(3)], -1)
         d = np.gradient(np.stack([np.interp(u, s/s[-1], q[:, k]) for k in range(3)], -1), axis=0); d /= np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-9); a = np.empty_like(d); a[0] = np.cross(d[0], [.3, .5, .81]); a[0] /= np.linalg.norm(a[0])
         for k in range(1, points): a[k] = a[k-1]-d[k]*(a[k-1] @ d[k]); a[k] /= np.linalg.norm(a[k])
@@ -734,7 +738,8 @@ def rooted(mesh,h,o,seed,count,stands=1.):
     """The first `count` roots of a head, the ways out there, how far inside the hairline each is, and into how many hairs what is
     drawn there is split. One line drawn may stand for `stands` hairs where hair is thick. At the edge every hair is seen by itself."""
     def some(many):
-        r,n = scatter(mesh,many,np.random.default_rng([seed,1]),lambda v: (line(v-o,h)>-1)&(v[:,2]>o[2]-9))
+        r,n = scatter(mesh,many,np.random.default_rng([seed,1]),lambda v: (line(v-o,h)>-1)&(v[:,2]>o[2]-9),
+                      "No room for roots. Reduce hairline or recession in cm, or use hair=0" if h.get("hairline") or h.get("recession") else BARE)
         e = line(r-o,h)
         split = 1+(stands-1)*smooth_(4.5,1,e)
         return r,n,e,split,edged(e)[0]*split/stands

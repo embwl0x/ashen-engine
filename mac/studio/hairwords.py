@@ -6,7 +6,7 @@ A word is a length, a bend, a state, a colour, a cut, or something that is tied.
 from difflib import get_close_matches
 import re
 
-from .haircut import FIELDS, HAIR, KNOTS
+from .haircut import FIELDS, HAIR, KNOTS, OVER, PLACES
 
 # How long hair is that ends there, in cm from the root.
 ENDS = dict(ear=13, cheek=17, jaw=20, chin=22, neck=26, shoulder=33, collarbone=38, chest=46, bust=46, armpit=44, elbow=62, rib=54, back=56, waist=68, hip=82, thigh=100, knee=128)
@@ -329,6 +329,9 @@ def styled(value, notice=None):
     q = {**base, **q}
     if q.get("tie"): q["tie"] = tie_fields(q["tie"])
     if isinstance(f := q.get("fringe"), str): q["fringe"] = read(f if f.endswith(("fringe", "bangs")) else f+" fringe").get("fringe", False)
+    if isinstance(f, dict) and f.get("like", "blunt") not in ("blunt", "curtain", "wispy"):
+        from .schema import Problem
+        raise Problem("hair.fringe.like", "Choose blunt, curtain or wispy for the fringe")
     return q
 
 
@@ -354,6 +357,7 @@ def sculpted(doc):
 
 def tie_fields(value):
     """One tie or several, in words or fields, as rows for plan()."""
+    from .schema import Problem
     out = []
     for q in value if isinstance(value, list) else [value] if value else []:
         said = q if isinstance(q, str) else q.get("like", "tail")
@@ -361,7 +365,17 @@ def tie_fields(value):
         else:
             rows = read(said).get("tie")
             if not rows:
-                from .schema import Problem
                 raise Problem("hair.tie", f"\"{said}\" ties nothing. Try high ponytail, low bun, two braids, "+", ".join(KNOTS))
         out += [{**row, **({} if isinstance(q, str) else {k: v for k, v in q.items() if k != "like"})} for row in rows]
+    for row in out:
+        for key in ("size", "wide", "length"):
+            if row.get(key, 0) < 0: raise Problem("hair.tie."+key, f"Give {key} in cm, zero or more")
+        if isinstance(line := row.get("over"), list) and all(p == line[0] for p in line):
+            raise Problem("hair.tie.over", 'Give a line with distinct points in cm, or try "middle"')
+        for key, choices in (("at", PLACES), ("over", OVER), ("take", ("all","top","back","front","left","right","sides")),
+                             ("lay", ("loose","twist","braid")), ("end", ("fall","wind","stop"))):
+            if isinstance(word := row.get(key), str) and word not in choices:
+                raise Problem("hair.tie."+key, f"Unknown {key} \"{word}\". Choose "+", ".join(choices))
+        if row.get("end") == "stop" and "over" not in row and "over" not in KNOTS[row["like"]]:
+            raise Problem("hair.tie.end", 'Give the line where the hair stops, such as over="middle", or use end="fall"')
     return out
