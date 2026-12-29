@@ -179,7 +179,7 @@ def layer(blocks, cues, level, seed, total):
     # The street going by must not change the seed of an accent or a written cue.
     plain = moving = 0
     for cue in cues:
-        if not cue.get("gain",1): continue
+        if not level or not cue.get("gain",1): continue
         if "path" in cue:
             i = 100000+moving
             moving += 1
@@ -188,15 +188,19 @@ def layer(blocks, cues, level, seed, total):
             plain += 1
         at,n = bounds(cue)
         if cue["kind"]=="reveal":
-            for kind, delta in (("rise",-.28),("hush",-.32)):
-                event = dict(kind=kind,at=cue["at"]+delta,gain=cue.get("gain",1))
+            gain = cue.get("gain",1)
+            for kind,delta,amount in (("rise",-.28,gain),("hush",-.32,cue.get("hush",gain))):
+                event = dict(kind=kind,at=cue["at"]+delta,gain=amount)
                 events.append((*bounds(event),event,i))
         events.append((at,n,cue,i))
+    if not any(at<total and at+n>0 for at,n,_,_ in events):
+        yield from blocks
+        return
     offset = 0
     for block in blocks:
         end = offset+len(block)
         for start,n,cue,i in events:
-            if start>=end or start+n<=offset or cue["kind"]=="hush" or not level:
+            if start>=end or start+n<=offset or cue["kind"]=="hush":
                 continue
             lo,hi = max(offset,start),min(end,start+n)
             fx = synth(cue,seed+1777+i)
@@ -211,7 +215,7 @@ def layer(blocks, cues, level, seed, total):
                 data[:edge-lo] *= (np.arange(lo,edge)/(fade-1))[:,None]
             block[lo-offset:hi-offset] += data*level
         for start,n,cue,i in events:
-            if cue["kind"]!="hush" or start>=end or start+n<=offset or not level:
+            if cue["kind"]!="hush" or start>=end or start+n<=offset:
                 continue
             lo,hi = max(offset,start),min(end,start+n)
             u = (np.arange(lo,hi)-start)/n

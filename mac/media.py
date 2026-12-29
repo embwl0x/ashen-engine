@@ -191,10 +191,10 @@ def _sound(path, rate, start, seconds):
 
 
 @anything
-def sound_blocks(path):
+def sound_blocks(path, *, start=0, seconds=np.inf):
     """One second of 48 kHz stereo at a time. Only the last block may be short."""
     rest = np.empty((0, 2), np.float32)
-    for samples in _sound(path, 48000, 0, np.inf):
+    for samples in _sound(path, 48000, start, seconds):
         rest = np.concatenate((rest, samples)) if len(rest) else samples
         while len(rest) >= 48000:
             yield rest[:48000]

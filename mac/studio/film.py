@@ -685,7 +685,7 @@ def planned(film, cues):
     return dict(spec, cues=sorted(spec["cues"], key=lambda c: c["at"]))
 
 
-def track(film, plan, cues):
+def track(film, plan, cues, spool):
     """The whole film's sound in blocks, or None for a silent one."""
     if plan is None:
         return None
@@ -700,24 +700,39 @@ def track(film, plan, cues):
     cuts = [s["start"]/film.fps for s in film.shots[1:]]
     if isinstance(film.doc.get("sound"), str):
         return sound.limited(sound.mixed(plan, cuts))
-    # Separate stems are only needed to measure the mix at its original levels.
-    parts = {"music": [], "effects": []}
-    reduced = any(0 < plan.get(k, 1) < 1 for k in parts)
-    whole = list(sound.mixed(plan, cuts, parts=parts if reduced else None))
     from .watch import heavy, overall
-    # As loud as films online, unless that asks for more than a quiet piece can bear. That goes by the mix at its normal
-    # strength, so music or effects that are turned down stay down. What is turned up only moves ahead of the rest.
-    usual, edges = whole, np.cumsum([len(b) for b in whole])[:-1]      # a mix with clips comes in blocks of its own
-    for part, level in ((parts[k], plan.get(k, 1)) for k in parts):
-        if part and 0 < level < 1:
-            usual = [b+p*np.float32(1/level-1) for b, p in zip(usual, np.split(np.concatenate(part), edges))]
-    loud = max(overall(heavy(mix, sound.RATE)) for mix in ((whole,) if usual is whole else (whole, usual)))
-    lift = 10**(min(9, -14.5-loud)/20) if any(b.any() for b in whole) else 1
-    return sound.limited(b*np.float32(lift) for b in whole)
+    parts = {"music": [], "effects": []}
+    reduced = {k: np.float32(1/plan[k]-1) for k in parts if 0 < plan.get(k, 1) < 1}
+    lengths = []
+
+    def measure():
+        """Keep the mix as sent, measure it with any turned-down stems at their usual levels."""
+        for block in sound.mixed(plan, cuts, parts=parts if reduced else None):
+            lengths.append(len(block))
+            spool.write(np.ascontiguousarray(block))
+            for k, rows in parts.items():
+                if k in reduced and rows:
+                    # A limiter can delay the mix by a few samples relative to its stems.
+                    p = np.concatenate(rows) if len(rows) > 1 else rows[0]
+                    block = block+p[:len(block)]*reduced[k]
+                    rows[:] = [p[len(block):].copy()] if len(p) > len(block) else []
+                else:
+                    rows.clear()
+            yield block
+
+    def replay():
+        spool.seek(0)
+        for n in lengths:
+            yield np.frombuffer(spool.read(n*8), np.float32).reshape(n, 2)
+
+    loud = overall(heavy(measure(), sound.RATE))
+    if reduced: loud = max(loud, overall(heavy(replay(), sound.RATE)))
+    lift = np.float32(10**(min(9, -14.5-loud)/20))
+    return sound.limited(b*lift for b in replay())
 
 
 WORK = ".unfinished"                          # in `pieces`: what a run is making. Only the run that has lead.lock touches it
-NOTES = r"(last|now|draft|final)\.json|(lead|log)\.txt|(lead|wanted)\.lock|(seen-)?[0-9a-f]{20}\..+|"+re.escape(WORK)      # all else it writes in there
+NOTES = r"(last|now|(draft|final)(-run)?)\.json|(lead|log)\.txt|(lead|wanted)\.lock|(seen-)?[0-9a-f]{20}\..+|"+re.escape(WORK)      # all else it writes in there
 
 
 def made_here(folder):
@@ -838,7 +853,7 @@ def lead(folder, final, local, run):
         from .agent import failure
         import traceback
         traceback.print_exc()
-        write(note, dict(run=run, film=state.get("film"), failed=failure(exc)))
+        write(attempt(work, final), dict(run=run, film=state.get("film"), failed=failure(exc)))
     else:
         # A run can stop without a result. Only retire pieces known to belong to the size that succeeded.
         keep = set(film.unique)
@@ -868,8 +883,8 @@ def finish(film, pieces, state, cues, plan):
     import media
     from . import watch
     movie, work = film.movie, film.folder/"pieces"
-    with film.audio, redirect_stdout(sys.stderr):
-        blocks = track(film, plan, cues)
+    with film.audio, redirect_stdout(sys.stderr), tempfile.SpooledTemporaryFile(8 << 20, dir=work/WORK) as spool:
+        blocks = track(film, plan, cues, spool)
         fresh = work/WORK/movie.name
         media.join([p.file for p in pieces], fresh, blocks)
     inputs = film.sources.include(film.audio.sources()) if plan is not None else {}
@@ -932,7 +947,7 @@ def begin(film, key):
     lock = hold(work/"lead.lock", film.folder.name, 20)
     try:
         write(work/"last.json", {"run": run})
-        for old in (noted(film), work/"now.json"):
+        for old in (attempt(work, final), work/"now.json"):
             old.unlink(missing_ok=True)
         # It draws the list as it was checked, whatever somebody writes there from now on.
         with (work/"lead.txt").open("w") as log, tempfile.TemporaryFile("w+") as listed:
@@ -947,9 +962,14 @@ def begin(film, key):
     return run
 
 
+def attempt(work, final):
+    """A stopped or failed run leaves the last movie and its cuts together."""
+    return work/("final-run.json" if final else "draft-run.json")
+
+
 def noted(film):
-    """Where a run writes what came of it."""
-    return film.folder/"pieces"/("final.json" if film.final else "draft.json")
+    work = film.folder/"pieces"
+    return read(attempt(work, film.final)) or read(work/("final.json" if film.final else "draft.json"))
 
 
 def validated(doc):
@@ -971,12 +991,12 @@ def end(folder, now):
     """Stop a run and leave word of it for whoever waits."""
     halt(folder, now)
     with suppress(OSError):
-        write(folder/"pieces"/("final.json" if now.get("final") else "draft.json"), dict(run=now.get("run"), film=now.get("film"), stopped=time.time()))
+        write(attempt(folder/"pieces", now.get("final")), dict(run=now.get("run"), film=now.get("film"), stopped=time.time()))
 
 
 def current(film):
     """What came of a film, if it is drawn and nothing it was made from has changed since."""
-    done = read(noted(film))
+    done = read(film.folder/"pieces"/("final.json" if film.final else "draft.json"))
     if done.get("film") != plan_key(film) or "movie" not in done: return
     for key in ("movie", "look", "share", "phone"):
         if key not in done: continue
@@ -1117,9 +1137,9 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
             if now:
                 run = now.get("run")
             else:
-                failed = read(noted(film))
+                failed = read(attempt(work, film.final))
                 if "failed" in failed and "told" not in failed and failed.get("film") in (None, plan_key(film)):      # it failed while nobody waited
-                    told(noted(film), failed)
+                    told(attempt(work, film.final), failed)
                 done = current(film)
                 if not (done or final or change) and (work/"final.json").is_file() and (done := current(full := Film(folder, True, local))):
                     film, final = full, True                  # the full size is there, so nobody asks for a draft of it
@@ -1165,7 +1185,7 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
 
     try:
         while not done and time.time() < until:
-            if (note := read(noted(film))).get("run") == run:
+            if (note := noted(film)).get("run") == run:
                 done = note
             elif (running(folder) or {}).get("run") == run:
                 if listen.waiting():                          # a person who watches said something. The answer has it, and the film goes on
@@ -1173,7 +1193,7 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
                 time.sleep(.2)
             else:
                 with alone(work/"film", patience):            # so no run is about to start or to stop
-                    note, last = read(noted(film)), read(work/"last.json").get("run")
+                    note, last = noted(film), read(work/"last.json").get("run")
                 if note.get("run") == run:
                     done = note
                 elif last != run:
@@ -1207,7 +1227,7 @@ def advance(name, change=None, final=False, near=None, wait=None, stop=False, wa
             wanted.close()
         return advance(name, final=asked, wait=max(0, until-time.time()), way=way)
     if "failed" in done:
-        told(noted(film), done)
+        told(attempt(work, film.final), done)
     if done["film"] != plan_key(film):
         return again()
     fine = set(film.doc.get("fine", []))
@@ -1245,8 +1265,9 @@ def trouble(wrong):
 
 def told(note, done):
     """Say why it failed to everyone who waits, or else to the next who asks. The call after that tries again."""
-    with suppress(OSError):
-        write(note, dict(done, told=True))
+    with alone(note.parent/"film"), suppress(OSError):
+        if read(note) == done and "told" not in done:
+            write(note, dict(done, told=True))
     raise trouble(done["failed"])
 
 
