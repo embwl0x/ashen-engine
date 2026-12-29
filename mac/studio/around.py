@@ -764,15 +764,20 @@ def halfway(va, vb, point):
     a, b = (Rotation.from_rotvec(v.v[:3]) for v in (va, vb)); turn = (Rotation.from_rotvec(.5*(b*a.inv()).as_rotvec())*a).as_rotvec(); new = View([*turn, *va.v[3:]], va.far, va.mid); return View([*new.v[:4], *(new.v[4:]+(va(point)-new(point))[0])], va.far, va.mid)
 
 
+NOTCH = .12
+
+
 def parted(rgb, d, o, along, size, step=.06):
     """Where fingers that touch part. No backdrop shows between them, but every picture draws a dark line there, from the palm out to a notch between two tips. Each as places on the picture, with how much it parts them there and how dark it is drawn."""
     s, c = np.arange(6.5, 23, step), np.arange(-8, 8, step); S, C = np.meshgrid(s, c, indexing="ij"); u = np.stack((o[0]+size*(S*along[0]-C*along[1]), o[1]+size*(S*along[1]+C*along[0])), -1); at = [u[..., 1]-.5, u[..., 0]-.5]
     own = map_coordinates(d, at, order=1, mode="constant", cval=-9) > 0
     if own.sum()*step**2 < 15: return []
-    light = map_coordinates(np.asarray(rgb, float).sum(2), at, order=1, mode="nearest"); usual_ = np.median(light[own]); soft = (.12/step, .05/step); fine = gaussian_filter(np.where(own, light, 0), soft)/np.maximum(gaussian_filter(own*1., soft), 1e-3); n = round(.45/step); side = lambda a, k: np.roll(a, k, 1)
+    x, y = (np.clip([np.floor(q.min())-1, np.ceil(q.max())+2], 0, n).astype(int) for q, n in zip(at[::-1], d.shape[::-1])); light = map_coordinates(rgb[y[0]:y[1], x[0]:x[1]].sum(2, dtype=float), [at[0]-y[0], at[1]-x[0]], order=1, mode="nearest"); usual_ = max(np.median(light[own]), .06); soft = (.12/step, .05/step); fine = gaussian_filter(np.where(own, light, 0), soft)/np.maximum(gaussian_filter(own*1., soft), 1e-3); n = round(.45/step); side = lambda a, k: np.pad(a, ((0, 0), (max(k, 0), max(-k, 0))))[:, max(-k, 0):][:, :a.shape[1]]
     dark = np.where(side(own, n) & side(own, -n), np.clip(np.minimum(side(fine, n), side(fine, -n))-fine, 0, None)/usual_, 0); plain = np.minimum(dark/.10, 1)      # darker than half a finger away to either side
     some, k = own.any(1), np.arange(len(c)); first, last = own.argmax(1), len(c)-1-own[:, ::-1].argmax(1); inside = some[:, None] & (k > first[:, None]) & (k < last[:, None]); gain, free, move, far = np.where(own, plain-.4, .6), inside.copy(), np.arange(-1, 2), -1e9; out = []; root = .53*s[np.flatnonzero(some)[-1]]
-    for _ in range(3):
+    out_to = np.where(some.any() & own.any(0), len(s)-1-own[::-1].argmax(0), 0); wide = round(1.3/step)
+    for _ in range(9):
+        if len(out) == 3: break
         best = np.where(free[0], gain[0], far); back = np.zeros(gain.shape, int); end = (0., 0, 0)
         for a in range(1, len(s)):
             to = np.stack([np.r_[np.full(max(m, 0), far), best[max(-m, 0):len(c)-max(m, 0)], np.full(max(-m, 0), far)]-.22*abs(m) for m in move]); j = to.argmax(0); v = to.max(0); fresh = (v < 0) & (s[a] < 12.5); back[a] = np.where(fresh, 99, -move[j]); left = np.where(inside[a] | fresh, far, v); m = int(left.argmax())
@@ -783,6 +788,8 @@ def parted(rgb, d, o, along, size, step=.06):
         while a > 0 and back[a, m] != 99: a, m = a-1, m+back[a, m]; line.append((a, m))
         a, m = np.array(line[::-1]).T; free &= np.abs(k-np.interp(np.arange(len(s)), a, m)[:, None]) >= .75/step; ok = s[a] > root; a, m = a[ok], m[ok]
         if len(a)*step < 2.2: continue
+        tip = out_to[max(m[-1]-2, 0):m[-1]+3].min(); beside = min(out_to[max(m[-1]-wide, 0):m[-1]].max(initial=0), out_to[m[-1]+1:m[-1]+wide].max(initial=0))
+        if (beside-tip)*step < NOTCH: continue      # a seam or a fold runs out over one round edge, but between two tips there is a notch
         touch, half = own[a, m], slice(len(a)//5, len(a)*3//4)
         if (touch.sum() < 5 or plain[a, m][touch].mean() > .62) and np.median(np.minimum(np.abs(m-first[a]), np.abs(last[a]-m))[half])*step > .6: m = gaussian_filter1d(m.astype(float), .15/step, mode="nearest"); q = S[a, 0], c[0]+m*step; out.append((np.stack((o[0]+size*(q[0]*along[0]-q[1]*along[1]), o[1]+size*(q[0]*along[1]+q[1]*along[0])), 1), smooth(root, root+1.2, q[0]), gaussian_filter1d(np.minimum(dark[a, m.round().astype(int)]/.10, 1)*touch, .3/step, mode="nearest")))
     return out
@@ -818,7 +825,7 @@ class Hand:
         own = name == np.bincount(name[near]).argmax(); past = own & (s > self.START); area = past.sum()/size**2
         if not 35 < area < 170 or (own & hand & ((s > 23) | (np.abs(c) > 10.3))).any(): return None
         d = (distance_transform_edt(own)-distance_transform_edt(~own))/size; d = gaussian_filter(d, max(1.2, .16*size)); n = max(1, int(.55*size)); side_ = abs(turned(side_now(view))); lines = parted(q.rgb, d, o, along, size) if side_ < 20 or side_ > 160 else []; self.lines = {**getattr(self, "lines", {}), id(q): lines}
-        if lines: at, w, _ = (np.concatenate(a) for a in zip(*lines)); far, j = cKDTree(at).query(np.stack((x+.5, y+.5), -1)[hand], distance_upper_bound=1.5*size); ok = np.isfinite(far); j = np.where(ok, j, 0); d[hand] = np.where(ok, np.minimum(d[hand], far/size-.08*w[j]+1.2*(1-w[j])), d[hand])
+        if lines: at, w, _ = (np.concatenate(a) for a in zip(*lines)); far, j = cKDTree(at).query(np.stack((x[hand]+.5, y[hand]+.5), -1), distance_upper_bound=1.5*size); ok = np.isfinite(far); j = np.where(ok, j, 0); d[hand] = np.where(ok, np.minimum(d[hand], far/size-.08*w[j]+1.2*(1-w[j])), d[hand])
         r = np.maximum(d, 0)
         for _ in range(2): r = maximum_filter(r, 2*n+1)
         r = gaussian_filter(np.clip(r, .55, np.where(own | (off < 9), 1.35+4.6*(1-smooth(wrist-3, wrist+4, arc)), 1.35)), .35*size)
@@ -850,7 +857,8 @@ class Hand:
 
     def rough(self, p):
         """The same from one outline alone."""
-        s, c, u = self.flatly(p); at = [u[:, 1]-.5, u[:, 0]-.5]; d, r = (map_coordinates(m, at, order=1, mode="nearest") for m in (self.d, self.r)); flat = lambda q: q-np.outer(q @ self.deep, self.deep)
+        s, c, u = self.flatly(p); at = [u[:, 1]-.5, u[:, 0]-.5]; d, r = (map_coordinates(m, at, order=1, mode="nearest") for m in (self.d, self.r)); lines = self.lines.get(id(self.q)); flat = lambda q: q-np.outer(q @ self.deep, self.deep)
+        if lines: q, w, _ = (np.concatenate(a) for a in zip(*lines)); far, j = cKDTree(q).query(u, distance_upper_bound=.5*self.size, workers=hands()); i = np.flatnonzero(np.isfinite(far)); w = w[j[i]]; d[i] = np.minimum(d[i], far[i]/self.size-.08*w+1.2*(1-w))      # finer than the dots of a picture
         arc, *_ = self.run(flat(p), flat(self.path)); arcs = np.r_[0, np.cumsum(np.linalg.norm(np.diff(flat(self.path), axis=0), axis=1))]; mid = np.interp(arc, arcs, self.path @ self.deep); h = p @ self.deep-mid-self.palm*2.6*np.clip((arc-arcs[2]-7)/11, 0, 1.3)**1.6; return np.hypot(np.maximum(r-d, 0), h)-r
 
     def held(self, p):
@@ -1116,11 +1124,11 @@ class Solid:
             i = np.flatnonzero((np.abs(F.ravel()) < 3) & (grid.at[:, 2] > chin-6) & (grid.at[:, 2] < chin+10)); p = grid.at[i]
             if not len(i): continue
             def past(k): q, v = pictures[k], views[k]; u = q.on(v(p)); ok = ((u > 2) & (u < [q.wide-3, q.tall-3])).all(1) & (u[:, 1] < (q.floor or 1e9)-3); return np.where(ok, map_coordinates(lines[k], [u[:, 1]-.5, u[:, 0]-.5], order=1, mode="nearest"), -9)
-            far = np.stack(together(past, close)); ahead = [i for i, k in enumerate(close) if abs(turned(side_now(views[k]))) < 12]; own = far[ahead].max(0) if ahead else None      # how wide a jaw is only the front tells
+            far = np.stack(together(past, close)); ahead = [i for i, k in enumerate(close) if abs(turned(side_now(views[k]))) < 12]; agree = lambda some: np.sort(far[some], 0)[(len(some)-1)//2]; own = agree(ahead) if ahead else None      # as far as at least half of some pictures go. How wide a jaw is only the front tells
             alike = {}                                                   # from the left and from the right, from before and from behind an outline is the same, so those agree on it first
             for j, k in enumerate(close): alike.setdefault(int(((side_now(views[k])+15) % 180)//30), []).append(j)
-            each = np.maximum(far, -3); say = np.stack([np.median(each[j], 0) for j in alike.values()]); far = np.max([s if len(j) > 1 or len(say) < 2 else np.minimum(s, np.delete(say, i_, 0).max(0)) for i_, (j, s) in enumerate(zip(alike.values(), say))], 0)      # and one that no other is like needs others to say so too
-            if own is not None: jaw = smooth(chin-3.5, chin-1.5, p[:, 2])*(1-smooth(chin+4.4, chin+6, p[:, 2])); far = np.where(own > far, far+jaw*(np.maximum(own, -.29)-far), far)
+            far = np.maximum(far, -3); say = np.stack([agree(j) for j in alike.values()]); rest = [j for j in range(len(close)) if j not in ahead]; held = far[rest].max(0) if rest and len(ahead) < 2 else np.zeros(len(p)); far = np.max([s if len(j) > 1 or len(say) < 2 else np.minimum(s, np.delete(say, i_, 0).max(0)) for i_, (j, s) in enumerate(zip(alike.values(), say))], 0)      # and one that no other is like needs others to say so too
+            if own is not None: own = np.where(held > -.3, own, np.minimum(own, .5)); jaw = smooth(chin-3.5, chin-1.5, p[:, 2])*(1-smooth(chin+4.4, chin+6, p[:, 2])); far = np.where(own > far, far+jaw*(np.maximum(own, -.29)-far), far)      # and where no other picture is near its own edge, a front one that is wrong takes little
             w = smooth(chin-6, chin-3.5, p[:, 2])*(1-smooth(chin+6.5, chin+10, p[:, 2])); f = F.ravel()[i]; add = np.zeros(F.size, "f4"); add[i] = w*np.clip(far-.1-f, 0, 2.)*(far > -.3); add = add.reshape(F.shape); F += gaussian_filter(add, soft/grid.h)
 
     def crowned(self, pictures, views, face, stands=()):
@@ -1714,11 +1722,11 @@ def brink(p, view, q, cell=.25, step=1.5, below=False):
     far, at = distance_transform_edt(~edge, return_indices=True); x, y = np.clip(on(q)-first, 0, [wide-1, tall-1]).T; on_it = q @ view.eye > front[at[0][y, x], at[1][y, x]]-1.2; return np.where(on_it != below, far[y, x]*cell, 99.)
 
 
-def one_line(p, what, cell=.3):
-    """Two things that lie beside each other meet in one line. A small piece of either that lies all by itself in the other is a mistake, and is of the other."""
+def one_line(p, what, cell=.3, most=60):
+    """Two things that lie beside each other meet in one line. A small piece of either that lies all by itself in the other is a mistake, and is of the other. A beard is larger than that."""
     at = np.floor((p-p.min(0))/cell).astype(int)+1; at = tuple(at.T); many = tuple(k.max()+2 for k in at); what = what.copy()
     for side in (True, False):
-        m = np.zeros(many, bool); m[tuple(k[what == side] for k in at)] = True; name = label(m, np.ones((3, 3, 3)))[0][at]; name[what != side] = 0; size = np.bincount(name); size[0] = 0; what[(name > 0) & (size[name] < .2*size.max())] = not side
+        m = np.zeros(many, bool); m[tuple(k[what == side] for k in at)] = True; name = label(m, np.ones((3, 3, 3)))[0][at]; name[what != side] = 0; size = np.bincount(name); size[0] = 0; what[(name > 0) & (size[name] < min(.2*size.max(), most))] = not side
     return what
 
 
@@ -1928,9 +1936,9 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
     flatly = pictures; pictures, views = {**pictures, **above}, {**views, **(raise_ if above else {})}
     if field.collar is not None: field.collar.settle(field.piece(0))
     if worn: field.kit = kit.Kit(worn, pictures, views, field, tell)
-    p, n, f, piece = field.mesh(); bared = [k for k in pictures if pictures[k].bare]; thin = sheer(field, p, piece, pictures, views, [k for k in flatly if not pictures[k].close]); tell("sheer", round(thin, 2)); real = p, n
+    p, n, f, piece = field.mesh(); bared = [k for k in pictures if pictures[k].bare]; thin = sheer(field, p, piece, pictures, views, [k for k in flatly if not pictures[k].close]); tell("sheer", round(thin, 2)); real = p.copy(), n.copy()
     if thin and legs is not None:                # through thin cloth every picture shows how the legs go on up to the hip
-        legs = stance.found(limbs, flatly, views, np.mean([l.joints[0][2] for l in limbs if "leg" in l.name])+6, hem, tell, True); top = legs[0][0].z[-1]-4; field.seat(legs[0], top, hem); p, n, f, piece = field.mesh(); real = p, n
+        legs = stance.found(limbs, flatly, views, np.mean([l.joints[0][2] for l in limbs if "leg" in l.name])+6, hem, tell, True); top = legs[0][0].z[-1]-4; field.seat(legs[0], top, hem); p, n, f, piece = field.mesh(); real = p.copy(), n.copy()
     if field.sleeves: *real, f, piece, p, n = field.like(p, n, f, piece)      # painted as if it lay where a picture shows the like of it
     if field.sheet is not None: p, n = field.outside(p, n, piece)
     inner = field(p) < -.6; behind = inner & (piece == 0) & (field.undressed()(p) > -.6) if field.sleeves and bared else np.zeros(len(p), bool); tell("mesh", len(p), "hangs", int((piece == 1).sum())); order = [*sorted((k for k in pictures if pictures[k].close), key=lambda k: (k in above, -side_now(views[k]))), *sorted((k for k in pictures if not pictures[k].close), key=lambda k: (k in above, -side_now(views[k])))]; heads = sum(pictures[k].close for k in order) if field.low is not None else 0; pair = {k: o for k, o in found.get("twins", {}).items() if field.hands}
@@ -2360,7 +2368,7 @@ class Around(Skeleton):
             if "arm" not in l.name: continue
             j = l.joints; s = np.sign(j[-1][0]-self.limbs[0].joints[-1][0]) or 1; d = (j[1]-j[0])/np.linalg.norm(j[1]-j[0]); wide = max(np.degrees(np.arctan2(s*q[0], -q[2])) for q in (j[1]-j[0], j[2]-j[0]))      # by the upper arm or by the hand
             if wide < 25: continue
-            to = np.array([s*np.sin(np.radians(13)), d[1]*.5, -np.cos(np.radians(13))]); to /= np.linalg.norm(to); axis = np.cross(d, to); out[l.name] = Rotation.from_rotvec(axis/np.linalg.norm(axis)*np.arccos(np.clip(d @ to, -1, 1))).as_matrix()
+            to = np.array([s*np.sin(np.radians(13)), d[1]*.5, -np.cos(np.radians(13))]); to /= np.linalg.norm(to); axis = np.cross(d, to); out[l.name] = Rotation.from_rotvec(axis/max(np.linalg.norm(axis), 1e-9)*np.arccos(np.clip(d @ to, -1, 1))).as_matrix()
             e = (j[2]-j[1])/np.linalg.norm(j[2]-j[1]); f = out[l.name] @ e; to = np.array([s*.10, -.20, -1.]); to /= np.linalg.norm(to); axis = np.cross(f, to); R = Rotation.from_rotvec(axis/max(np.linalg.norm(axis), 1e-9)*np.arccos(np.clip(f @ to, -1, 1))).as_matrix(); R = R @ out[l.name]; H = R
             if l.name in self.palms:                                   # and the palm turns to the thigh, the forearm rolling with it
                 a, b = (q-to*(q @ to) for q in (R @ self.palms[l.name], np.array([-s, .25, 0]))); a = np.arctan2(np.cross(a, b) @ to, a @ b); H = Rotation.from_rotvec(to*a).as_matrix() @ R; R = Rotation.from_rotvec(to*a*.55).as_matrix() @ R; out[l.name+".2"] = R.T @ H

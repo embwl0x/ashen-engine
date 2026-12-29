@@ -15,7 +15,7 @@ from scipy.sparse import coo_matrix, diags
 from scipy.sparse.linalg import spsolve
 from scipy.spatial import cKDTree
 
-from . import eyes
+from . import eyes, mane
 from .threads import together
 
 smooth = lambda a, b, x: (lambda t: t*t*(3-2*t))(np.clip((x-a)/(b-a), 0, 1))
@@ -150,8 +150,9 @@ def sighted(d, limbs, names, views, marks, coats, tell=lambda *a: None):
     off = [np.median(np.abs((s["at"][q := np.flatnonzero(ahead & (s["face"][:n0, j] > 60))[::7], j]/65535*2-.5)*d["start"][j][2:]-px[q]).max(1)) if (ahead & (s["face"][:n0, j] > 60)).sum() > 200 else 1e9 for j in range(len(coats))]; j = int(np.argmin(off))
     if off[j] > 3: return None
     rgb = coats[j][..., :3]/255.; open_ = [Opening(rgb, marks[name], f) for f in (-1, 1)]; tell("eyes", name, [np.r_[o.iris, o.p].round(1).tolist() for o in open_])
+    glasses = int(d["rings"][3]) > sum(map(len, mane.ears(d, np.median(front) if len(front) else 0)))      # ears of their own are counted with them
     brows = np.concatenate([marks[name][eyes.PART == list(eyes.NAMES).index(q)] for q in ("left_brow", "right_brow")])
-    for o in open_: near = brows[np.abs(brows[:, 0]-o.iris[0]) < .8*o.wide]; o.brow = float(np.quantile(near[:, 1], .9)) if len(near) else o.iris[1]-2.4*o.iris[2]; rgb = healed(rgb, o, o.brow+3*o.wide/75, int(d["rings"][3]) > 0)
+    for o in open_: near = brows[np.abs(brows[:, 0]-o.iris[0]) < .8*o.wide]; o.brow = float(np.quantile(near[:, 1], .9)) if len(near) else o.iris[1]-2.4*o.iris[2]; rgb = healed(rgb, o, o.brow+3*o.wide/75, glasses)
     skin = Skin(d, n0); skin.coat = j; made = []
     for o in open_:
         side = "right" if o.side < 0 else "left"; cx, cy, r = o.iris; w = o.wide; k = fine(name)
