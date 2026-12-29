@@ -3625,10 +3625,10 @@ WHOLE inline float3 living(CoreVaryings in, float3 n, float3 v, float3 p, thread
         }
     }
     float folded = 0.f;
-    if (in.rest.x > 5.f && broad > 0.f) {
+    if (in.rest.x > 5.f && in.rest.z > -.115f && broad > 0.f) {
         // A face keeps the lines of what it did most, and shows more of them while it does it.
         const float3 skull = home*.1f-float3(1000.f,0.f,0.f); const float2 at = float2(atan2(skull.x,-skull.y)*7.5f,skull.z), t = foldAt(at);
-        const float hard = length(t);
+        const float hard = length(t)*smoothstep(-11.5f,-9.5f,skull.z);
         if (hard > .02f && skull.y < 2.f) {
             const float turn = .5f*atan2(t.y,t.x); const float2 way = float2(cos(turn),sin(turn)), flat = normalize(float2(-skull.y,skull.x));
             const float3 to = float3(flat*way.x,way.y), over = float3(-flat*way.y,way.x), rx = dfdx(in.rest), ry = dfdy(in.rest), px = dfdx(p), py = dfdy(p);
