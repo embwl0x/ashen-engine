@@ -252,7 +252,7 @@ def called(o, owner):
     if hasattr(o, "who") or ".batch" in known:
         cut = re.search(r"\.batch\d+(?:\.(\d+|hair)(?=\.|$))?", known)
         if cut: return known[:cut.start()]+known[cut.end():]+" people", cut[1] or "", rows      # a town has a number of its own beside them
-    if hasattr(o, "records") and len(o.records) and o.records[0, 30] == -20 and (cut := re.search(r"\.([0-2])\.(\d+)$", known)): return re.sub(r"\.0$", "", known[:cut.start()]), "" if cut[2] == "0" else cut[2], rows
+    if hasattr(o, "records") and len(o.records) and o.records[0, 30] == -20 and (cut := re.search(r"\.\d+\.(\d+)$", known)): return re.sub(r"\.0$", "", known[:cut.start()]), "" if cut[1] == "0" else cut[1], rows
     return known, "", rows
 
 
@@ -291,9 +291,11 @@ def moment(shot, skip, known, t):
     for own, series, piece, ids, o in things(shot, scene, skip):
         r = np.asarray(rows(o), "f4"); count = counts.get(own, 1)
         if count > 1:
-            # The node removes the first outer frame. Its rows come first, whatever their motion ids.
-            r = r[:max(1, len(r)//count)].copy()
-            if ids is not None: ids = ids[:len(r)].copy()
+            # Distance can split the rows into unequal batches. Only the first outer frame is removed below.
+            keep = o.outer == 0 if hasattr(o, "outer") else slice(0, max(1, len(r)//count))
+            r = r[keep].copy()
+            if not len(r): continue
+            if ids is not None: ids = ids[keep].copy()
         m = mark(r); out.append((own, series, piece, None if ids is None else np.asarray(ids), m, None if m in known else r, shape(o.mesh)))
     return out, view, float(getattr(scene, "surface_time", t)), bodies, origins
 
