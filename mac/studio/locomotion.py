@@ -91,7 +91,6 @@ def all_steps(shot,seconds):
     from .act import Hands,together
     script = getattr(shot,"script",None)
     source = script or shot
-    names = {seat:k for k,seat in shot.deed_seats.items()} if script else {}
     edges = {0.,min(seconds,shot.data["duration"])}
     if script:
         edges.update(t for t in script.branches if t<seconds)
@@ -100,6 +99,7 @@ def all_steps(shot,seconds):
     for lo,hi in zip(times,times[1:]):
         t = float(np.nextafter(hi,lo)) if script else hi
         props,players = source.cast(t)
+        names = {o.face_key:k for k,o in props.items() if hasattr(o,"face_key")} if script else {}
         steps = {}
         together(source,t,props,players,Hands(),steps=steps)
         for who,contacts in steps.items():
@@ -108,6 +108,9 @@ def all_steps(shot,seconds):
             if script and name not in shot.data["objects"]:
                 shot.data["objects"][name] = dict(shape="person",position=pos,rotation=(0,0,heading),person=settings,seed=seed)
             item = shot.data["objects"][name]
+            if script and not shot.joined:
+                # Sound places this local point in the frame recorded at zero, even if the cast has changed.
+                pos,heading = item["position"],item["rotation"][2]
             turn = rotate(z=heading)*np.asarray(item.get("scale",1))
             for at,side,gain,point in contacts:
                 if lo<=at<hi: yield name,at,side,gain,np.linalg.solve(turn,point-pos)

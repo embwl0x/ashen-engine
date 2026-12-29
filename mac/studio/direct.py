@@ -1,7 +1,7 @@
 """Small, trusted Python shot interface. Only the local CLI loads scripts."""
 import ast
 from contextlib import contextmanager, redirect_stdout, suppress
-from copy import deepcopy
+from copy import copy, deepcopy
 from functools import lru_cache, partial, partialmethod
 from hashlib import sha256
 from inspect import signature
@@ -57,6 +57,21 @@ class Placed(Posed):
     """An object of a shot. It says so when a setting has another name, instead of taking it in silence."""
     called = {"shadow": "casts_shadow", "pos": "position", "rot": "transform", "rotation": "transform", "scale": "transform",
               **dict.fromkeys(("color", "emission", "roughness", "metallic", "tag", "reflection", "grain"), "material")}
+
+    def __getattr__(self, name):
+        if name in ("position","transform","joints","frames","grasps") and (reading:=vars(self).pop("reading",None)):
+            from .act import Hands,together,acted
+            shot,t,props,players,key = reading
+            hands = Hands()
+            together(shot,t,props,players,hands,only=key)
+            if key in players:
+                call = self.mesh.call
+                self.mesh = acted(None,t,*call[3:8],props,*call[-2:],source=(shot,key),company=hands)
+            else:
+                obj = hands.read(props,key,t)
+                self.position,self.transform = obj.position,obj.transform
+                return getattr(self,name)
+        return super().__getattr__(name)
 
     def __setattr__(self, name, value):
         if name in self.called:
@@ -458,7 +473,8 @@ class Stage:
             instance.sites = sites
         instance.known_as = name
         self.props[key] = instance
-        if key in self.company.events or key in self.company.moving: self.company.apply(self.props,self.t,[key])
+        if self.before is not None: self.raw[key] = instance
+        if key in self.company.moving: self.company.apply(self.props,self.t,[key])
         if hasattr(mesh, "smoke"):
             instance.casts_shadow = instance.traced = False
         if isinstance(shape, str):
@@ -718,10 +734,15 @@ class Stage:
             if self.before is not None and "rig" not in settings:
                 from .act import deeds,handles,perform
                 self.before[seat] = settings,seed,pos,heading
-                # A later line may ask about these joints even during a look at another time.
-                needs = handles(deeds(settings,props))[1]
-                local = {k:props[k] for k in needs if k in props}
-                mesh = Later((perform,None,self.t,settings,seed,color,pos,heading,local,lens,wind),person=True)
+                # Keep the unhandled object for the history. A later line can ask for its place in this pass.
+                moved,needs = handles(deeds(settings,props))
+                for k in moved.keys() & props.keys():
+                    obj = props[k]
+                    if self.raw[k] is obj: self.raw[k] = copy(obj)
+                    obj.reading = self.script,self.t,self.raw,self.before,k
+                    vars(obj).pop("position",None)
+                    vars(obj).pop("transform",None)
+                mesh = Later((perform,None,self.t,settings,seed,color,pos,heading,{},lens,wind),person=True)
             else:
                 mesh = acted(self.past(actor),self.t,settings,seed,color,pos,heading,props,lens,wind,self.check,
                              (self.script,seat) if self.script else None,self.company)
@@ -732,6 +753,9 @@ class Stage:
             self.roots[next(reversed(self.meshes))] = joins.Frame(rotate(z=heading),pos)
             if "rig" not in settings: one.face_key = seat
             one.known,one.follows_body = acting,True
+            if self.before is not None and "rig" not in settings and needs:
+                self.raw[actor] = copy(one)
+                one.reading = self.script,self.t,self.raw,self.before,seat
             return one
         holds = {}
         if settings.get("grasp"):
@@ -1438,14 +1462,11 @@ class Script:
         stage.frame = self.frame
         return stage
 
-    def before(self, who, t):
-        props,players = self.cast(t)
-        if who not in players: raise ValueError(f"Give {who} a place at {t:.3f} seconds to take the prop")
-        settings,_,pos,heading = players[who]
-        return props,pos,heading,settings
-
     def cast(self,t):
-        return self.moment(None,t,before=True)
+        active = self.sites.setdefault("casting",{})
+        if t in active: return active[t]
+        try: return self.moment(None,t,before=True)
+        finally: active.pop(t,None)
 
     def moment(self, who, time, before=False):
         """Everybody at another time, only written down, and the wind."""
@@ -1454,9 +1475,10 @@ class Script:
         stage.lenses, stage.scene.still = {**self.sites.get("lenses",{}), "still": True}, True
         stage.pixels = getattr(self,"piece_detail",None) or 1080
         stage.scene.pixels = getattr(self,"picture_height",None) or stage.pixels
-        if before: stage.before = {}
+        if before:
+            stage.raw,stage.before = self.sites["casting"][time] = {},{}
         with redirect_stdout(sys.stderr): self.play(stage, time,bodies=True)
-        if before: return dict(zip(stage.meshes,stage.scene.objects)),stage.before
+        if before: return stage.raw,stage.before
         return {k: o for k, o in zip(stage.meshes, stage.scene.objects) if o.mesh.__dict__.get("person")}, getattr(stage.scene, "wind", (0, 0))
 
     def look(self, time):

@@ -1,5 +1,4 @@
 """Seek a list of deeds. The path, the fingers and the prop all read the same clock."""
-from bisect import bisect_right
 from copy import copy
 from heapq import heappop, heappush
 from functools import cache, cached_property, partial
@@ -735,13 +734,13 @@ def casting(settings,seed):
 def acted(past,t,settings,seed,color,pos,heading,props,lens,wind,check=None,source=None,company=None):
     """Somebody who does something. Who names no other thing hangs on none, and is only written down. Who does may move it,
     and the next line may ask where it is now, so the bones move at once and the body round them is written down."""
-    plain = lambda q: json.dumps(q,default=str).replace("_"," ")
-    said = plain(settings)
-    if check or "rig" in settings or (company and source and source[1] in company.made) or any(plain(k)[1:-1] in said for k in props):
+    linked = "rig" not in settings and (source[1] in company.made if source and company and company.made
+                                         else handles(deeds(settings,props))[1])
+    if check or "rig" in settings or linked:
         if past is ALONE:
             call = perform,None,t,settings,seed,color,pos,heading,{k:copy(v) for k,v in props.items()},lens,wind
             past = Shown(call=call,duration=t),None
-        made = act(t,settings,seed,color,pos,heading,props,lens,wind,check,source=source,company=company)
+        made = act(t,settings,seed,color,pos,heading,props,lens,wind,check,source=source if linked else None,company=company)
         return Later((clad,past,*made),person=True) if type(made) is tuple else made
     call = t,settings,seed,color,pos,heading,{},lens,wind
     if past is ALONE: past = Shown(call=(perform,None,*call),duration=t),None
@@ -847,7 +846,7 @@ def acquire(at,when,join):
     b = once(player,d["actor"][0])
     joints = np.matvec(bones[0],b.rest)+bones[1]
     grip.taken = bool(grips) and all(np.linalg.norm(joints[b.hands[k][2][0]]-w)<.0001 for k,w in grips.items())
-    return grip,d
+    return grip
 
 
 def loose(b,made):
@@ -939,13 +938,19 @@ def deeds(settings,props,h=1.75,notice=None):
 
 def handles(rows):
     """Which things these deeds can move, and which they only look at or touch."""
-    moved,read = set(),set()
-    for row in rows:
+    moved,read,held = {},{},None
+    for i,row in enumerate(rows):
         if name:=row.get("thing"):
-            read.add(name)
-            if moves_prop(row): moved.add(name)
+            read.setdefault(name,i)
+            if moves_prop(row):
+                moved[name] = i
+                held = name if row.get("beats") and row["beats"][-1].get("carry") else None
+        if held:
+            moved[held] = i
+            if "release" in row: held = None
         for q in (row,*row.get("beats",())):
-            read.update(v.rpartition(".")[0] for v in q.get("contacts",{}).values() if isinstance(v,str))
+            for v in q.get("contacts",{}).values():
+                if isinstance(v,str): read.setdefault(v.rpartition(".")[0],i)
     return moved,read
 
 
@@ -975,113 +980,122 @@ def put(obj,t,point,axes,velocity=None,release=0,fall=0,gravity=0):
 
 
 class Hands:
-    """Merge the actors' clocks. Each hand writes once, at the instant the thing changes hands."""
+    """Each hold starts where the last left off. Only its owner can release it."""
     def __init__(self):
-        self.events,self.made,self.current,self.cast = {},{},{},None
-        self.first,self.moved,self.samples = {},{},{}
-        self.moving = set()
+        self.holds,self.made,self.samples = {},{},{}
+        self.moving,self.cast = set(),None
 
-    def record(self,name,when,owner,change):
-        events = self.events.setdefault(name,[])
-        self.first.setdefault((name,owner),len(events))
-        events.append((when,owner,change))
+    def sample(self,when):
+        if not self.shot: return self.samples[self.time]
+        when = min(when,self.shot.data["duration"])
+        if when not in self.samples: self.samples[when] = self.shot.cast(when)
+        return self.samples[when]
+
+    def pose(self,owner,d,relative,when):
+        who,_ = owner
+        items,players = self.sample(when)
+        if not items: return items,d
+        q = d.copy()
+        if self.shot and when!=self.time and who in players:
+            opts,_,base,turn = players[who]
+            _,_,pos,original = self.samples[self.time][1][who]
+            if relative: q["place"] = d["place"]+np.subtract(base,pos)
+            q["heading"] += turn-original
+            if not (d["plan"]["route"] or "flight" in d["row"] or "release" in d["row"]):
+                q["delay"] = variation(d["actor"][1],base,q["heading"])
+            q["actor"] = (*d["actor"][:3],opts)
+        items = Props(items,lambda k,raw=items:self.read(raw,k,when,owner))
+        for field in ("support","seat"):
+            if isinstance(k:=q[field],str):
+                p,m,s = grip_site(k,{},items[k])
+                q[field] = p+m@s["seat"]
+        if q["beats"]: q["beats"] = contacts(q["beats"],items)
+        if "contacts" in q["row"]: q["row"] = contacts([q["row"]],items)[0]
+        return items,q
+
+    def begin(self,when,owner,hand,d,relative,last):
+        holds = self.holds.setdefault(hand.name,[])
+        if holds: holds[-1].end = min(holds[-1].end,when)
+        carrying = d["beats"][-1].get("carry") if d["beats"] else d["held"]==hand.name
+        end = float("inf") if last and carrying else d["end"]
+        hold = SimpleNamespace(start=when,end=end,owner=owner,hand=hand,pose=d,relative=relative,flight=None,now=None)
+        holds.append(hold)
+        return hold
 
     def read(self,items,name,when,own=None):
         obj = items[name]
-        events = self.events.get(name)
-        if not events: return obj
-        i = len(events) if events[-1][0]<=when else bisect_right(events,when,key=lambda e:e[0])
-        i = min(i,self.first.get((name,own),i))
-        if not i: return obj
-        # Simultaneous porters add their travel, in order. Share every prefix at this instant.
-        moves = []
-        while i:
-            _,owner,change = events[i-1]
-            if not isinstance(change[0],SimpleNamespace): break
-            hand,d = change
-            if not d["row"].get("transport"):
-                change = stance(when,hand,None,**d)[2]
-                break
-            key = owner,when
-            if key in self.moved:
-                change = self.moved[key]
-                break
-            moves.append((key,d))
-            i -= 1
-        else: change = None
-        if not change and not moves: return obj
-        obj = copy(obj)
-        if change: put(obj,when,*change)
-        for key,d in reversed(moves):
-            plan = d["plan"]
-            path = plan_route(plan)
-            travel = along(path,plan,when-d["start"],d["place"],d["heading"])[1]
-            self.moved[key] = obj.position+travel,obj.transform
-            put(obj,when,*self.moved[key])
+        for hold in reversed(self.holds.get(name,())):
+            if hold.start>when or hold.owner==own: continue
+            hand,d = hold.hand,hold.pose
+            at = min(when,hold.end)
+            if hold.flight and when>=hold.end: change = hold.flight
+            elif at==self.time and hold.now: change = hold.now
+            else:
+                _,q = self.pose(hold.owner,d,hold.relative,at)
+                change = stance(at,hand,None,**q)[2] or hand.site[:2]
+            obj = copy(obj)
+            put(obj,when,*change)
+            return obj
         return obj
 
     def run(self,actors):
         # At equal times finish the earlier line first. Pose everybody after the last event.
-        due = {0.:[(i,k,g) for i,(k,g) in enumerate(actors.items())]}
-        queue = [0.]
+        queue = [(0.,i,k,g) for i,(k,g) in enumerate(actors.items())]
         while queue:
-            now = heappop(queue)
-            for i,k,g in sorted(due.pop(now)):
-                try:
-                    when = next(g)
-                    while when==now: when = next(g)
-                except StopIteration as done:
-                    self.made[k] = done.value
-                    continue
-                if when not in due:
-                    heappush(queue,when)
-                    due[when] = []
-                due[when].append((i,k,g))
-        self.samples.clear()
+            now,i,k,g = heappop(queue)
+            try:
+                when = next(g)
+                while when==now: when = next(g)
+                heappush(queue,(when,i,k,g))
+            except StopIteration as done:
+                self.made[k] = done.value
 
     def apply(self,props,t,names=None):
-        if names is None: names = self.moving|self.events.keys()
-        for name in names:
-            if name not in props: continue
-            props[name].moving = True
-            if name in self.current:
-                if change:=self.current[name]: put(props[name],t,*change)
-            else:
+        for name in self.moving if names is None else names:
+            if name in props:
+                props[name].moving = True
                 obj = self.read(props,name,t)
                 if obj is not props[name]: put(props[name],t,obj.position,obj.transform)
 
 
 def together(shot,t,props,players,hands,check=None,only=None,steps=None):
-    """One book for a cast. A change of partners can change even an unchanged person's catch."""
+    """Follow the things each actor needs back to the people who moved them."""
+    hands.shot,hands.time,hands.samples[t] = shot,t,(props,players)
+    known = getattr(shot,"targets",None)
+    if known is None: known = {k:handles(deeds(players[k][0],props)) for k in players}
+    limits = {}
+    if only is not None:
+        need = set(known[only][1]) if only in known else {only}
+        while need:
+            name = need.pop()
+            for who,(moved,used) in known.items():
+                if name in moved and moved[name]>limits.get(who,-1):
+                    limits[who] = moved[name]
+                    need.update(k for k,i in used.items() if i<=limits[who])
     actors = {}
-    known = getattr(shot,"targets",{})
     for who in players:
-        if steps is None and who in known:
-            moved,used = known[who]
-            if not used or only and only not in moved: continue
+        if steps is None and (not known[who][1] or only is not None and who not in limits and who!=only): continue
         settings,seed,pos,heading = players[who]
         if "rig" in settings: continue
-        if steps is None and who not in known and not handles(deeds(settings,props))[1]: continue
         landings = steps.setdefault(who,[]) if steps is not None else None
         actors[who] = sequence(t,settings,seed,None,pos,heading,props,check=check,source=(shot,who),
-                               hands=hands,props_only=only,landings=landings)
+                               hands=hands,props_only=limits.get(who) if only!=who else None,landings=landings)
     if len(actors)>1: hands.cast = hashlib.sha1(json.dumps([(k,players[k]) for k in actors],default=str).encode()).digest()
     hands.run(actors)
 
 
 def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None,*,source=None,landings=None,company=None):
-    hands = Hands()
-    if source and landings is None and "rig" not in settings:
-        if company is None: company = hands
+    if source:
+        hands = company or Hands()
         shot,who = source
-        if not company.made:
-            raw,players = shot.cast(t)
-            together(shot,t,raw,players,company,check)
-            company.apply(props,t)
-        if who in company.made:
-            made = company.made[who]
-            return (made[0],casting(settings,seed)[1],color,*made[3:7],np.asarray(wind),*made[8:-1],lens)
-    hands.run({None:sequence(t,settings,seed,color,pos,heading,props,lens,wind,check,source=source,landings=landings,hands=hands)})
+        if not hands.made:
+            together(shot,t,*shot.cast(t),hands,check)
+            hands.apply(props,t)
+        made = hands.made[who]
+        return (made[0],casting(settings,seed)[1],color,*made[3:7],np.asarray(wind),*made[8:-1],lens)
+    hands = Hands()
+    hands.shot,hands.time,hands.samples[t] = None,t,(props,{})
+    hands.run({None:sequence(t,settings,seed,color,pos,heading,props,lens,wind,check,landings=landings,hands=hands)})
     hands.apply(props,t)
     return hands.made[None]
 
@@ -1114,18 +1128,10 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
     hips,age = 1+.42*np.clip((b.who["bmi"]-22)/18,0,1),np.clip((b.who["age"]-45)/40,0,1)
     planted,failed = [],set()
     before = held = missed = chair = None
-    actor = key,seed,home,{k:settings[k] for k in ("look","nod","pose","verbs") if k in settings}
+    actor = key,seed,home,settings
     place,seat,last,start = np.asarray(pos,float),None,None,0.
-    relative,original = True,heading
+    relative = True
     steps,book,who = 0,{},None
-    def sample(when):
-        if not source or when==t: return props,pos,original,settings
-        time = min(when,shot.data["duration"])
-        if time not in hands.samples: hands.samples[time] = shot.cast(time)
-        items,players = hands.samples[time]
-        try: opts,_,base,turn = players[who]
-        except KeyError: return items,pos,original,settings
-        return items,base,turn,opts
     if source:
         shot,who = source
         books = shot.sites.setdefault("deeds",{})
@@ -1134,32 +1140,11 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
         else: book = books[who][1]
     if "rows" not in book: book["rows"] = deeds(settings,props,h,notice),notice
     rows,notice = book["rows"]
-    if props_only:
-        final = max(i for i,r in enumerate(rows) if r.get("thing")==props_only and moves_prop(r))
-        # An unnamed deed can still carry or release what was taken.
-        while final+1<len(rows) and not rows[final+1].get("thing"): final += 1
     for i,row in enumerate(rows):
-        if props_only and i>final: return
         owner = who,i
         facts = book.setdefault(i,{})
-        if "after" in facts and facts["end"][2]["end"]<=t and not check and landings is None:
-            for event in facts["events"]:
-                yield event[1]
-                hands.record(*event)
-            before = facts["end"]
-            place,heading,relative,held,missed,chair,seat,last,steps,prints = facts["after"]
-            start = before[2]["end"]
-            planted.extend(prints)
-            if "grip" in facts:
-                hand,_ = facts["grip"]
-                (failed.discard if hand.taken else failed.add)(hand.name)
-            continue
-        yield start
-        events = []
-        def record(when,change):
-            events.append((name,when,owner,change))
-            hands.record(*events[-1])
-        first,facing = len(planted),rotate(z=heading)
+        hold = None
+        facing = rotate(z=heading)
         poses(0,len(row.get("beats",())),"person.do")
         for k in ("seconds","by","approach","speed"):
             if k in row: finite(row[k],"person.do."+k)
@@ -1167,7 +1152,9 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
         gravity = row.get("gravity",settings.get("gravity",9.81))
         if gravity<=0: raise ValueError("Give positive gravity, for example 1.62")
         kg = 0
-        if held and hands.events[held.name][-1][1][0]!=who: held = None
+        if held and hands.holds[held.name][-1].owner[0]!=who:
+            failed.add(held.name)
+            held = None
         name = name or (last if row.get("sitting") else None) or (held.name if held else None)
         beats = row.get("beats")
         # Release, flight and climbing supply their own beats. None starts a pickup.
@@ -1176,7 +1163,7 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
             lift = next((j for j,q in enumerate(beats[1:],1) if q.get("carry") and
                          beats[j-1].get("grasp") and not beats[j-1].get("carry")),None)
         pickup = lift and beats[lift-1].get("touch") and beats[lift-1]["grasp"]>.99
-        if not pickup and (name in failed or not name and missed) and (
+        if not pickup and (name in failed or not name and failed) and (
                 "release" in row or "transport" in row or any(q.get("carry") or q.get("offer") for q in beats or [row])):
             # Leave the time and movement of the empty-handed gesture.
             row = {k:v for k,v in row.items() if k not in ("release","transport","thing","beats","touch","grasp","offer","carry")}
@@ -1191,7 +1178,7 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
             if name not in props: raise ValueError(f"Give {name} a name in the scene before the person")
             obj = props[name]
             if moves_prop(row): hands.moving.add(name)
-            initial = hands.read(sample(start)[0],name,start) if "approach" in row or row.get("sitting") or row.get("rungs") else obj
+            initial = hands.read(hands.sample(start)[0],name,start) if "approach" in row or row.get("sitting") or row.get("rungs") else obj
             P,M,spec = grip.site if grip else grip_site(name,row,initial)
             kg = spec.get("kg",0)
             last = name
@@ -1210,6 +1197,11 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
                 route = [dict(turn=turn)] if abs(turn)>.01 else []
             if distance>.001: route = route+[dict(walk=distance)]
             if name and abs(finish)>.01: route.append(dict(turn=finish))
+        if held and "approach" in row and not sitting:
+            name,grip = held.name,held
+            obj = props[name]
+            P,M,spec = grip.site
+            kg = spec.get("kg",0)
         burden = kg/(kg+.14*b.who["weight"])
         plan = dict(route=route,height=h,stride=1-.41*burden,motion="run" if row.get("run") else "walk",hips=hips)
         path = plan_route(plan) if route else None
@@ -1234,11 +1226,9 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
             if not name: raise ValueError("Name a prop or take it first")
             release = row["release"]
             if source and "velocity" not in facts:
-                opts = sample(start+release)[3]
-                words = opts.get("do",[])
-                if isinstance(words,str): words = [words]
-                now = deeds(dict(opts,do=[words[i]]),props,h)[0] if i<len(words) else {}
-                facts["velocity"] = now.get("velocity") if "release" in now else None
+                players = hands.sample(start+release)[1]
+                now = deeds(players[who][0],props,h) if who in players else []
+                facts["velocity"] = now[i].get("velocity",[0,0,0]) if i<len(now) and "release" in now[i] else None
             if facts.get("velocity") is not None: row = dict(row,velocity=facts["velocity"])
             speed_z = row.get("velocity",[0,0,0])[2]
             height = carrying[2]-M[2]@spec["hold"]+(obj.mesh.positions@M[2]).min()
@@ -1290,21 +1280,9 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
                  beats=beats,span=span,start=start,end=end,delay=delay,gravity=gravity,burden=burden,kg=kg,
                  carrying=carrying,approach=approach,flight=(land,air) if "flight" in row else None)
         if seat is not None or support is not None: d["chair"] = chair
-        def read_item(items,when,k): return hands.read(items,k,when,owner)
         def at(when,hand=None,gaze=False):
-            """Keep this deed and its inheritance. Only the outside world runs on another clock."""
-            hand,q = hand or grip,d.copy()
-            items,base,turn,opts = sample(when)
-            if items is not props:
-                if relative: q["place"] = place+np.subtract(base,pos)
-                q["heading"] += turn-original
-                if not (route or "flight" in row or "release" in row): q["delay"] = variation(seed,base,q["heading"])
-                q["actor"] = (*actor[:3],{k:opts[k] for k in ("look","nod","pose","verbs") if k in opts})
-            items = Props(items,partial(read_item,items,when))
-            for field,k in (("support",support),("seat",seat)):
-                if isinstance(k,str):
-                    p,m,s = grip_site(k,{},items[k])
-                    q[field] = p+m@s["seat"]
+            hand = hand or grip
+            items,q = hands.pose(owner,d,relative,when)
             if name and (not hand or hand.when is not None and (when<hand.when or not hand.taken)):
                 site = grip_site(name,row,items[name])
                 if hand: hand = SimpleNamespace(**(vars(hand)|dict(site=site)))
@@ -1316,33 +1294,31 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
                 p,m,s = hand.site
                 q["beats"] = climb([p+m@v for v in s["rungs"]],q["place"],rotate(z=q["heading"]),h)
                 q["span"] = q["beats"][-1]["at"]
-            elif beats: q["beats"] = contacts(beats,items)
-            if "contacts" in row: q["row"] = contacts([row],items)[0]
             target = items[following].position if gaze and when>end-.48 and following in items else None
             return hand,target,q
 
         def join(when,hand,made):
             previous = before
             if before and when-start<.35 and "seam" not in facts and row.get("thing"):
-                target = hands.read(sample(start)[0],row["thing"],start,owner).position
+                target = hands.read(hands.sample(start)[0],row["thing"],start,owner).position
                 previous = before[0],target,before[2]
             return carried(when,hand,d,made,previous,facts,at)
 
-        if name and not pickup and (grip or moves_prop(row)):
-            if "first" not in facts:
-                first_hand,_,first_pose = at(start)
-                facts["first"] = first_hand,first_pose
-            record(start,facts["first"])
+        if name and not pickup and (grip or moves_prop(row)) and (not source or who in hands.sample(start)[1]):
+            if not grip:
+                if "first" not in facts: facts["first"] = at(start)[0]
+                grip = facts["first"]
+            hold = hands.begin(start,owner,grip,d,relative,i==len(rows)-1)
         released = "release" in row and t>=launch
-        if released:
-            yield launch
+        if released: yield launch
+        if released and hold and hands.holds[name][-1] is hold and (not source or facts["velocity"] is not None):
             if "move" not in facts:
                 hand,aim,q = at(launch)
                 point,axes,v = stance(launch,hand,aim,launch=True,**q)
                 rise = point[2]-q["place"][2]+(obj.mesh.positions@axes[2]).min()
                 facts["move"] = point,axes,v,launch,fall_time(rise),gravity
             if check: check.times.add(launch+facts["move"][-2])
-            record(launch,facts["move"])
+            hold.end,hold.flight = launch,facts["move"]
         if source and name and row.get("sitting"):
             if "chair" not in facts:
                 q = at(end)[2]
@@ -1356,9 +1332,14 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
         if pickup and name and check: check.times.add(facts["when"])
         if pickup and name and t>=facts["when"]:
             yield facts["when"]
-            if "grip" not in facts: facts["grip"] = acquire(at,facts["when"],join)
-            grip,_ = facts["grip"]
-            if grip.taken: record(grip.when,facts["grip"])
+            if "grip" not in facts:
+                if source and who not in hands.sample(facts["when"])[1]:
+                    grip = at(facts["when"])[0]
+                    grip.taken,grip.when = False,facts["when"]
+                else: grip = acquire(at,facts["when"],join)
+                facts["grip"] = grip
+            grip = facts["grip"]
+            if grip.taken: hold = hands.begin(grip.when,owner,grip,d,relative,i==len(rows)-1)
             (failed.discard if grip.taken else failed.add)(name)
             missed = None if grip.taken else grip
             if missed:
@@ -1377,9 +1358,10 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
                 if start+time>t: break
                 planted.append((start+time,place+facing@foot))
                 if landings is not None: landings.append((float(start+time),leg,gain,planted[-1][1]))
-        if t<end or i==len(rows)-1: break
+        if t<end or i==len(rows)-1 or i==props_only: break
         yield end
-        before = facts["end"] = at(end)
+        if "end" not in facts: facts["end"] = at(end)
+        before = facts["end"]
         grip,_,done = before
         beats = done["beats"]
         if "play" in row:
@@ -1390,37 +1372,25 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
         if "to" in tail: place,relative = np.asarray(tail["to"]),False
         if "flight" in row: place,relative = land,"land" not in row and relative
         if beats and name and grip.taken:
-            P,M,spec = grip.site
             if "carry" in tail or any("grasp" in beat for beat in beats):
-                held = grip if tail.get("carry") else None
-            if tail.get("offer"):
-                facts["move"] = anchored(np.asarray(row["meet"]),M,spec["hold"]),M
-            if tail.get("swing"):
-                pivot,D = M@spec["hinge"],rotate(z=tail["swing"])
-                facts["move"] = anchored(P+pivot,D,pivot),D@M
+                held = grip if hold and tail.get("carry") else None
         if path:
             path = path.moves[-1]
             travel = facing@(path.origin*size*.001)
-            if row.get("transport") and name: facts["move"] = grip.site[0]+travel,grip.site[1]
             place = place+travel
             heading += path.heading
-        if "move" in facts and not released and (row.get("transport") or hands.events[name][-1][1]==owner): record(end,facts["move"])
-        facts["events"] = events
-        facts["after"] = place,heading,relative,held,missed,chair,seat,last,steps,planted[first:]
         start = end
 
     if landings is not None: return
+    if props_only is not None: return
     yield float("inf")
-    if props_only: return
     grip,target,d = at(t,gaze=True)
     made = join(t,grip,stance(t,grip,target,**d))
     bones,grips,moved,eyes_at,samples,state,path,facing,origin = made
-    if grip and grip.taken and not released:
-        if hands.events.get(name) and hands.events[name][-1][1]==owner:
-            hands.current[name] = moved
-        if moved:
-            obj = copy(obj)
-            put(obj,t,*moved)
+    holding = hold and hands.holds[name][-1] is hold and not released
+    if holding:
+        if t<=hold.end: hold.now = moved or grip.site[:2]
+        obj = hands.read(props,name,t)
     def val(k): return sum(w*q.get(k,0) for w,q in samples)
     from .head import feeling
     reach,grasp = val("touch"),val("grasp")
@@ -1442,7 +1412,7 @@ def sequence(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=
         vessel = hands.read(props,cup,t)
         spec = sites(vessel.mesh)|getattr(vessel,"sites",{})
         if vessel.transform[2,2]>0: cups.append((vessel.position.copy(),vessel.transform.copy(),spec["rim"]*.89,np.array(spec["opening"],float)))
-    gripped = grips and grip.taken and not released and (name,obj.mesh,np.array(obj.position,float),np.array(obj.transform,float),grips)
+    gripped = grips and holding and (name,obj.mesh,np.array(obj.position,float),np.array(obj.transform,float),grips)
     raised = val("lift") or row.get("rungs") or "flight" in row and .45<span*min(1,(t-start)/(end-start))<.45+air
     deed = dict(start=round(start,4),end=round(end,4),planted=[k for k in b.legs if path.support[k] and not raised])
     if missed and t>=missed.when: deed["missed"] = missed.name
