@@ -1969,7 +1969,7 @@ def dressed(pictures, tell=lambda *a: None, worn=()):
     found = around(pictures, tell); views, tracks = found["views"], found["tracks"]; together(lambda k: pictures[k].under_strays(views[k]), [k for k in pictures if pictures[k].close and k in views]); field = Solid(found, pictures); tell("solid")
     X = [(t[2], ((t[7]-t[2])*t[5]).sum(1), t[6]) for t in tracks]
     if X: field.sink(np.concatenate([q[0] for q in X]), np.clip(np.concatenate([q[1] for q in X]), -1.6, .6), np.concatenate([q[2] for q in X]), pictures, views, found["face"]); tell("sunk")
-    if plainly.needed(): plainly.slimmed(field, found, pictures, tell)
+    if plainly.needed(): plainly.slimmed(field, found, pictures, tell); plainly.rounded(field, found, pictures, tell)
     glasses = shape = leaves = bend = stands = None
     if found["face"] is not None and len(found["marks"]) > 1:
         shape = visage.bent(found["face"], found["marks"], pictures, views, tell=tell); rim = visage.lids(shape, found["marks"], pictures, views, tell); worn_ = None if rim is None else spectacled(np.concatenate(rim).mean(0), found["marks"], views, pictures, tell)

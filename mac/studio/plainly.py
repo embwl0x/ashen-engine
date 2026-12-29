@@ -20,6 +20,7 @@ from .schema import Problem
 from .shared import put
 from .threads import together
 
+ROUND = 2.3                                      # 2 makes a head an ellipse seen from above, and more leaves more of its corners
 LEAST = 200                                      # how many pixels tall somebody has to be for the joints to be found
 HANDS, FEET = ("shoulder_1", "forearm", "hand"), ("upLeg", "leg", "foot")
 STILL = "On Linux the face of a figure from pictures does not move, whatever pictures it is given. For one that speaks or feels here use a sculpture, as describe s.sculpt and describe speech tell"
@@ -179,6 +180,26 @@ def deep(J, some, views, sides):
 
 
 # ---- the solid ---------------------------------------------------------------------------------------
+def rounded(field, found, pictures, tell=lambda *a: None):
+    """A head is round. From the front and the side alone the outlines leave it with corners, and there the face from the front stands beside its own profile. So where no picture shows it from halfway it is as wide and as deep as both say at every height, and round in between."""
+    views, joints = found["views"], found["joints"]; whole = level({k: q for k, q in pictures.items() if k in views}); way = np.sort([around.side_now(views[k]) % 180 for k in whole])
+    if joints is None or not whole or np.diff(np.r_[way, way[0]+180]).max() < 50: return
+    turned_ = lambda k: abs(np.sin(np.radians(around.side_now(views[k])))); ahead, beside = min(whole, key=turned_), max(whole, key=turned_); neck = np.asarray(joints["neck_1_joint"], float); z = np.arange(neck[2]+2, field.body[0].at[:, 2].max(), .3); steps = np.arange(0, 30, .1); axes, reach = [], []
+    if turned_(beside) < .9: return
+    for k in (ahead, beside):
+        q, view = whole[k], views[k]; axis = view.turn[0]*[1, 1, 0]; axis /= np.linalg.norm(axis); both = []
+        for way_ in (1, -1):
+            line = neck*[1, 1, 0]+z[:, None, None]*[0, 0, 1]+way_*steps[None, :, None]*axis; dots = q.on(view(line.reshape(-1, 3))); gone = (map_coordinates(q.away, [dots[:, 1]-.5, dots[:, 0]-.5], order=1, mode="nearest") > 0).reshape(len(z), -1); both.append(np.where(gone.any(1), steps[gone.argmax(1)], np.nan))
+        axes.append(axis); reach.append(both)
+    ok = np.isfinite(np.array(reach)).all((0, 1)) & (np.array(reach).sum(1) > 4).all(0)      # not above the head, nor where it goes on past the end of the line
+    if ok.sum() < 20: return
+    wide, off = ([gaussian_filter1d(np.interp(z, z[ok], v[ok]), 2) for v in some] for some in (((a+b)/2 for a, b in reach), ((a-b)/2 for a, b in reach)))
+    for grid, F in [field.body, *([field.top] if field.top else [])]:
+        f = F.ravel(); i = np.flatnonzero((f < 2.5) & (grid.at[:, 2] > z[0])); p = grid.at[i]; r = [np.abs(((p-neck) @ a-np.interp(p[:, 2], z, o))/np.interp(p[:, 2], z, w)) for a, o, w in zip(axes, off, wide)]
+        new = ((r[0]**ROUND+r[1]**ROUND)**(1/ROUND)-1)*np.minimum(*(np.interp(p[:, 2], z, w) for w in wide))-12*(1-around.smooth(z[0], z[0]+6, p[:, 2])); f[i] = np.maximum(f[i], new); F[...] = f.reshape(F.shape)
+    tell("rounded", ahead, beside, np.round(wide, 1)[:, ::20].tolist())
+
+
 def slimmed(field, found, pictures, tell=lambda *a: None):
     """Arms held out are as deep as they are wide. From the front and the side alone the outlines leave every arm as deep as all that is behind and before the body at its height, a rucksack too, for nothing but a picture from halfway round shows air there. With those an arm may be half as deep again, and what floats before or behind it goes: every outline that could tell has the body there."""
     views, joints = found["views"], found["joints"]; whole = level({k: q for k, q in pictures.items() if k in views}); way = np.sort([around.side_now(views[k]) % 180 for k in whole])
