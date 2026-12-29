@@ -252,14 +252,31 @@ class File:
 
     def numbers(self, a, target=None, kind="f4", share=False, ends=False):
         a = np.asarray(a); key = id(a), target, kind
-        if key in self.known: return self.known[key][0]
+        if key not in self.known: self.known[key] = self.array(a, target, kind, share, ends), a
+        return self.known[key][0]
+
+    def array(self, a, target, kind="f4", share=False, ends=False):
         b = np.ascontiguousarray(a, "<"+kind); b = b.reshape(len(b), -1); wide = b.shape[1]*b.itemsize; stride = None
         if target == 34962 and wide % 4: b = np.pad(b, ((0, 0), (0, (-wide % 4)//b.itemsize))); stride = b.shape[1]*b.itemsize; count = wide//b.itemsize
         else: count = b.shape[1]
         out = {"bufferView": self.hold(b.tobytes(), target, stride), "componentType": KINDS[kind], "count": len(b), "type": SHAPES[count]}
         if share: out["normalized"] = True
         if ends: c = b[:, :count]; out["min"], out["max"] = ([float(v) for v in m] for m in (c.min(0), c.max(0)))
-        self.accessors.append(out); self.known[key] = len(self.accessors)-1, a; return len(self.accessors)-1
+        self.accessors.append(out); return len(self.accessors)-1
+
+    def target(self, shape, count):
+        """Imported shapes keep both arrays. A fold names just the points it moves, in order."""
+        at, move, turn = shape
+        if turn is not None:
+            p, n = spread(shape, count)
+            return {"POSITION": self.array(p, 34962, ends=True), "NORMAL": self.array(n, 34962)}
+        keep = move.any(1); at, move = at[keep], move[keep]
+        ends = {} if len(at) == count else dict(initial=0)
+        out = dict(componentType=5126, count=count, type="VEC3", min=move.min(0, **ends).tolist(), max=move.max(0, **ends).tolist())
+        if len(at):
+            out["sparse"] = dict(count=len(at), indices=dict(bufferView=self.hold(np.asarray(at, "<u4").tobytes()), componentType=5125),
+                                 values=dict(bufferView=self.hold(np.asarray(move, "<f4").tobytes())))
+        self.accessors.append(out); return {"POSITION": len(self.accessors)-1}
 
     def picture(self, a, way, exact=False):
         key = "picture", id(a)
@@ -269,8 +286,10 @@ class File:
 
 
 def spread(q, count):
-    """A push that names a few points, as one row for every point. Files with rows left out open in fewer programs."""
-    at, to, turn = q; P, N = np.zeros((count, 3), "f4"), np.zeros((count, 3), "f4"); P[at], N[at] = to, turn; return P, N
+    """A push that names a few points, as one row for every point."""
+    at, to, turn = q; P, N = np.zeros((count, 3), "f4"), np.zeros((count, 3), "f4"); P[at] = to
+    if turn is not None: N[at] = turn
+    return P, N
 
 
 def wave(sound):
@@ -312,7 +331,7 @@ def write(stage, path, author="Ashen Engine", light=WATT):
             if q.ink is not None: own["COLOR_0"] = out.numbers(np.uint16(np.clip(q.ink, 0, 1)*65535+.5), 34962, "u2", True)
             if q.bones is not None: kind = "u1" if q.bones.max(initial=0) < 256 else "u2"; [own.update({f"JOINTS_{k//4}": out.numbers(q.bones[:, k:k+4], 34962, kind), f"WEIGHTS_{k//4}": out.numbers(q.weights[:, k:k+4], 34962, "u2", True)}) for k in range(0, q.bones.shape[1], 4)]
             row = {"attributes": own, "indices": out.numbers(np.asarray(q.f).reshape(-1), 34963, "u4" if len(q.p) > 65535 else "u2"), "material": q.look, "mode": 4}
-            if shapes: row["targets"] = [{"POSITION": out.numbers(P, 34962, ends=True), "NORMAL": out.numbers(N, 34962)} for P, N in (spread(s, len(q.p)) for s in q.shapes)]
+            if shapes: row["targets"] = [out.target(s, len(q.p)) for s in q.shapes]
             rows.append(row)
         meshes.append({"name": name, "primitives": rows, **({"weights": [0.]*len(shapes), "extras": {"targetNames": shapes}} if shapes else {})})
     nodes, cameras, lamps, eyes, shines, under = [], [], [], {}, {}, [[] for _ in stage.nodes]

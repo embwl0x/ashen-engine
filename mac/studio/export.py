@@ -23,7 +23,7 @@ from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
 from ashen_core import Material
-from . import drape, glb, home, shell, usd
+from . import drape, glb, home, photo_hands, shell, usd
 from .crew import each, every, hands, once
 from .glb import TURN, Clip, Piece, Stage, apart, eight, linear, quaternions, srgb
 from .faces import performed
@@ -98,7 +98,7 @@ def fewer(parts, want):
     return count, p, n, s, B, W, f, thin(p, f, want, weight=(detail/np.median(detail))**2, held=held) if len(f) > want else f, detail
 
 
-def small(stage, surface, name, unlit=False, roots=None, coat=None):
+def small(stage, surface, name, unlit=False, roots=None, coat=None, rig=None):
     """What fewer() gives as a light mesh under one set of pictures. `roots` is where hair grows and its colour, which goes on what
     lies under it. `coat` is finer than the points: places, the way they face and their colour."""
     count, p, n, s, B, W, f, g, detail = surface; light = len(g) < len(f); size = 4096 if len(f) > 60000 else 2048 if len(f) > 6000 else 1024
@@ -118,7 +118,9 @@ def small(stage, surface, name, unlit=False, roots=None, coat=None):
             shape = unit(shape); right, = sheet.spread(whole, sheet.right); right = unit(right-up*(right*up).sum(1, keepdims=True)); over = np.cross(up, right); bump = np.stack([(shape*v).sum(1) for v in (right, over, up)], 1); bump[:, 2] = np.maximum(bump[:, 2], .2); dots["normal"] = unit(bump)*.5+.5
     dots["base"] = srgb(color); q |= zip(dots, together(lambda v: sheet.filled(eight(v)), dots.values()))
     mat = stage.look(name, unlit=unlit, **{"rough": 1., "metal": 1. if "finish" in q else 0., **q})
-    return Piece((p[src] @ TURN.T).astype("f4"), (n[src] @ TURN.T).astype("f4"), sheet.f, mat, sheet.uv, None, None if B is None else B[src], None if W is None else W[src])
+    piece = Piece((p[src] @ TURN.T).astype("f4"), (n[src] @ TURN.T).astype("f4"), sheet.f, mat, sheet.uv, None, None if B is None else B[src], None if W is None else W[src])
+    if rig and rig.folds: rig.hand = Hand(rig, piece, src)
+    return piece
 
 
 def outside(parts, cell=350, rim=8):
@@ -141,10 +143,32 @@ def outside(parts, cell=350, rim=8):
     return together(seen, range(len(parts)))
 
 
-def worn(F):
+def hand_light(F, base, bind, R):
+    """The light of coreDressed, seen from the front with the arms at rest."""
+    own, glow = F.rest.worn.seen["own"][:, 0], F.coat.rings[1]
+    dark = own[:, 1]; i = np.flatnonzero((own[:, 0] == -127) & (dark < 0) & (dark > -127))
+    if not len(i): return base
+    b = bind[i]; q = Rotation.from_matrix(R).as_quat()[b["bone"]]
+    q[(q*q[:, :1]).sum(2) < 0] *= -1
+    n = Rotation.from_quat((q*b["weight"][..., None]).sum(1)).apply(unit(F.rest.normals[i]))
+    lamp = -dark[i]/126.; v = np.array([0., -1., 0.])
+    light = (.5 if glow else 1.)*lamp*(.42*n[:, 2]+.75*(np.clip(n @ v, 0, 1)-.72))
+    skin = np.floor(F.rest.surface[i, 4]/2)/31.
+    base = base.copy(); base[i] *= np.exp(light[:, None]*(1+skin[:, None]*[-.15, .05, .08]))
+    if not glow:
+        l = unit(v+[0., 0., 1.1]); h = unit(l+v); wide = .38
+        nl, nv, nh = np.clip(n @ l, 0, 1), np.maximum(np.abs(n @ v), .002), np.clip(n @ h, 0, 1)
+        d = 1+nh*nh*(wide-1); slope = lambda x: np.sqrt(x*x*(1-wide)+wide)
+        gloss = (.035+.965*(1-v @ h)**5)*wide*nl*.5/(d*d*(nl*slope(nv)+nv*slope(nl)))
+        base[i] += (lamp*np.minimum(.1, .35*gloss))[:, None]
+    return base
+
+
+def worn(F, bind, R):
     """The coat of a figure from pictures all round it: places closer together than its points, the way they face and their colour. As `coreWorn` in
     Core.metal does it, without what changes with the side one looks from."""
     rest, c = F.rest, F.coat; f = rest.corners.reshape(-1, 3).astype(np.int64); p, n, base = rest.positions, rest.normals, inked(rest)[:, :3]; seen = rest.worn.seen; full = c.start.shape[0]; N = len(p)
+    base = hand_light(F, base, bind, R)
     _, first = np.unique(np.sort(np.concatenate((f[:, :2], f[:, 1:], f[:, ::2])), 1) @ [N, 1], return_index=True); pairs = np.concatenate((f[:, :2], f[:, 1:], f[:, ::2]))[first]
     mixed = lambda a: np.concatenate((a, a[pairs].mean(1), a[f].mean(1)), dtype="f4"); at, face, ink = mixed(p), unit(mixed(n)), mixed(base); lost = mixed((seen["own"][:, 0, 0] == -127).astype("f4")) > .5; share = mixed(seen["face"]/np.float32(255)); total, much = np.zeros((len(at), 3), "f4"), np.zeros(len(at), "f4"); dim = much.copy(); even = c.even.reshape(-1, 12, 4)
     for k in range(full):
@@ -215,6 +239,77 @@ def sparse(cloth):
     return keep, (np.stack((at(0, 0), at(1, 0), at(0, 1), at(1, 1)), 1), np.stack(((1-u)*(1-v), u*(1-v), (1-u)*v, u*v), 1))
 
 
+def fingers(skin, poses):
+    """Ashen turns the skin about a weighted middle. A file averages the places instead.
+    Find the push before that average that puts the fingers back where they belong."""
+    from .bones import bent
+    p, bind, b, share, moves = skin; out = []
+    for R, T, actual, w in poses:
+        q = p.copy()
+        for k in np.flatnonzero(w):
+            i, move = moves[k]; q[i] += w[k]*move
+        A = np.einsum("ij,ijkl->ikl", share, R[b]); B = A.transpose(0, 2, 1)
+        off = bent(q, bind, actual)-np.einsum("ij,ijk->ik", share, T[b])-np.einsum("ijk,ik->ij", A, q)
+        # Two bones turned nearly opposite can flatten the skin along one axis.
+        out.append(np.linalg.solve(B @ A+1e-6*np.eye(3), B @ off[..., None])[..., 0])
+    return np.stack(out)
+
+
+class Hand:
+    """The folds of both hands. A point on a seam gets every fold on both sides of it."""
+
+    def __init__(self, rig, piece, src):
+        s = rig.s; back = np.full(len(s.rest.positions), -1, "i4")
+        for a, n in rig.folds:
+            row = s.rest.looks[a:a+n]; back[row["at"]] = np.arange(n); at = np.flatnonzero(back[src] >= 0)
+            move = (row["p"][back[src[at]]] @ TURN.T).astype("f4"); back[row["at"]] = -1
+            piece.shapes.append((at, move, None))
+        at = self.at = np.unique(np.concatenate([i for i, *_ in piece.shapes]))
+        self.some = slice(None, None, max(1, len(at)//512))
+        self.used = np.unique(np.asarray(rig.order)[piece.bones[at]])
+        self.held = np.unique(s.flesh["bone"][src[at]])
+        def skin(i):
+            back = np.full(len(src), -1); back[i] = np.arange(len(i)); moves = []
+            for j, move, _ in piece.shapes:
+                k = back[j]; keep = k >= 0; moves.append((k[keep], move[keep] @ TURN))
+            bind = s.flesh[src[i]]; bind["bone"] = np.searchsorted(self.held, bind["bone"])
+            return piece.p[i] @ TURN, bind, np.searchsorted(self.used, np.asarray(rig.order)[piece.bones[i]]), piece.weights[i]/65535., moves
+        self.full, self.few = skin(at), skin(at[self.some])
+        self.extra, self.tracks = [], []
+
+    def play(self, rig, clip, times, P, R, actual=None):
+        from . import bones
+        s = rig.s; node = rig.stage.nodes[rig.body]; _, (piece,), names = rig.stage.meshes[node.mesh]
+        poses = []
+        for k, (p, r) in enumerate(zip(P, R)):
+            r = TURN.T @ r @ TURN; t = p @ TURN-np.einsum("nij,nj->ni", r, rig.joints)
+            body = actual[k][self.held] if actual is not None else bones.told(r[self.held], t[self.held])
+            poses.append((r[self.used], t[self.used], body, rig.bends(r)))
+        weights = [np.stack([q[-1] for q in poses])]
+        if len(self.at):
+            # Pick the bends that still miss by most, judging by a few points. Each new shape
+            # takes its share of the whole clip, so even a long move needs only a few.
+            left = np.concatenate(each(partial(fingers, self.few), [poses[i:i+60] for i in range(0, len(poses), 60)])).reshape(len(poses), -1)
+            for j in range(16):
+                if j == len(self.extra):
+                    far = np.abs(left).max(1); k = far.argmax()
+                    if far[k] < .0001: break
+                    move = fingers(self.full, [poses[k]])[0]
+                    for v, w in zip(self.extra, weights[1:]): move -= w[k, 0]*v
+                    self.extra.append(move); names.append(f"hand_{j+1}")
+                    piece.shapes.append((self.at, (move @ TURN.T).astype("f4"), None))
+                v = self.extra[j][self.some].reshape(-1, 1)
+                w = np.clip((left @ v)/np.maximum(v.T @ v, 1e-16), 0, 1); left -= w*v.T; weights.append(w)
+        w = np.concatenate(weights, 1).astype("f4")
+        if clip is None: node.shapes = tuple(w[0]); return
+        if len(names) > len(node.shapes):                     # earlier clips leave the new folds at zero
+            more = len(names)-len(node.shapes); node.shapes += (0.,)*more
+            for c, k in self.tracks:
+                i, word, t, v = c.tracks[k]; c.tracks[k] = i, word, t, np.pad(v, ((0, 0), (0, more)))
+        if np.any(w != node.shapes):
+            self.tracks.append((clip, len(clip.tracks))); clip.tracks.append((rig.body, "shapes", times, w))
+
+
 class Rig:
     """The bones of a sculpture or a figure as nodes, and its moves as clips. What hangs loose gets a bone of its own
     beside each one it hangs on, so it swings in other programs too."""
@@ -227,9 +322,23 @@ class Rig:
         loose = np.unique(np.concatenate([np.unique(b["bone"][(b["loose"] > .02)][b["weight"][(b["loose"] > .02)] > 3000]) for b in binds])).astype(int); self.loose = loose; self.above = np.r_[above, loose]; self.joints = np.r_[self.joints, self.joints[loose]]; names += [names[b]+"_swing" for b in loose]; self.swing = np.full(count, -1); self.drape = getattr(s, "drape", None); knots = self.drape.d["knots"] if self.drape else np.zeros((0, 3)); few, self.share = sparse(self.drape); knots = knots[few]; self.few = few
         if self.drape: self.drape.few = few
         self.above = np.r_[self.above, np.full(len(knots), -1)]; self.joints = np.r_[self.joints, knots]; names += [f"cloth_{k}" for k in range(len(knots))]; self.swing[loose] = count+np.arange(len(loose))
-        self.nodes = {}; order = [s.start[i]+k for i in s.order for k in range(s.start[i+1]-s.start[i])]+[count+k for k in range(len(loose)+len(knots))]; P, R, S = self.stands(0., (), 0., pose); M, R = self.locals(P[None], R[None])
+        self.nodes = {}; order = [s.start[i]+k for i in s.order for k in range(s.start[i+1]-s.start[i])]+[count+k for k in range(len(loose)+len(knots))]; P, R, S = self.stands(0., (), 0., pose)
+        self.rest, self.folds, self.at_rest = TURN.T @ R @ TURN, {}, (P[None], R[None])
+        for j, _, _, rows in getattr(s, "flexion", ()):
+            finger = s.limbs[np.searchsorted(s.start, j, "right")-1].name
+            for k, row in enumerate(rows, 1):
+                if row[1]: self.folds.setdefault(row, f"{finger}_{k}")
+        M, R = self.locals(P[None], R[None])
         for b in order: self.nodes[b] = stage.add(names[b], self.nodes[self.above[b]] if self.above[b] >= 0 else up, move=tuple(M[0, b]), turn=tuple(quaternions(R[:, b])[0]), size=tuple(S[b]))
         self.order = order; binds_ = np.tile(np.eye(4), (len(order), 1, 1)); binds_[:, :3, 3] = -self.joints[order] @ TURN.T; stage.skins.append(([self.nodes[b] for b in order], binds_)); self.skin = len(stage.skins)-1; self.spot = np.argsort(order)
+
+    def bends(self, R):
+        """How much of each fold the turns of the fingers call for."""
+        weights = {}
+        for first, count, w in photo_hands.flexion(self.s.flexion, R):
+            row = first, count
+            weights[row] = weights.get(row, 0.)+w
+        return np.array([weights.get(row, 0.) for row in self.folds], "f4")
 
     def held(self, bind):
         """Four bones for every point, those that swing with it among them."""
@@ -264,12 +373,19 @@ class Rig:
         else: long = ONCE[move]; do = [{"move": move, "from": .1, "to": long-.3}]; times = at = np.linspace(0, long, int(np.ceil(long*RATE))+1)
         return float(long), times, (do, at, partial(waking, long) if move == "idle" else 0.)
 
-    def play(self, clip, times, P, R, S):
+    def play(self, clip, times, P, R, S, actual=None):
         M, L = self.locals(P, R); times = times.astype("f4")
         if clip.loop:                                                    # what is still off where it ends, such as a tail with a beat of its own, is made up along the way
             u = (times/times[-1])[:, None]; M = M+u[..., None]*(M[0]-M[-1]); off = Rotation.from_matrix(L[-1].transpose(0, 2, 1) @ L[0]).as_rotvec(); L = L @ Rotation.from_rotvec((u[..., None]*off).reshape(-1, 3)).as_matrix().reshape(L.shape)
             S = S*(1+u[..., None]*(S[0]/S[-1]-1))      # keep every size positive
         for b in self.order: node = self.nodes[b]; track(clip, node, times, self.stage.nodes[node], M[:, b], quaternions(L[:, b]), S[:, b])
+        if self.folds:
+            if clip.loop:
+                P, R = M.copy(), L.copy()
+                for b in self.order:
+                    a = self.above[b]
+                    if a >= 0: P[:, b] = P[:, a]+np.einsum("nij,nj->ni", R[:, a], M[:, b]); R[:, b] = R[:, a] @ L[:, b]
+            self.hand.play(self, clip, times, P, R, actual)
 
     def can(self): return [m for m in (self.s.mover.can() if hasattr(self.s, "mover") else []) if m in AROUND or m in ONCE or m == "idle" and hasattr(self.s, "alive")]
     def clips(self):
@@ -290,6 +406,9 @@ def stands(s, loose, joints, t, do=(), life=0., pose=None, heading=None, stay=Tr
     if len(loose) and (do or isinstance(pose, list)): late, _, R, T = s.trailing(t, do, pose, now, heading); late = late[1]
     else: R, T = s.standing(t, do, pose, now, heading)
     if face: R, T = s.faced(R, T, performed(face, t, s.limbs))
+    for i, l in enumerate(s.limbs):
+        if l.kind == "ulna" and l.on in (getattr(s, "stance", None) or {}).get("photo_hands", {}):
+            photo_hands.forearm(s, i, R, T)
     went = np.array([*getattr(s.mover, "went", np.zeros(3))[:2], 0.])*stay; own = np.arange(len(R)); R, T = R.copy(), T-went
     if len(loose):
         Q, q = R[loose], T[loose]
@@ -394,7 +513,7 @@ class Out:
 
     seconds = None                                   # a still shot has a duration even without animation tracks
 
-    def __init__(self, want, move=None, fit=None): self.fit = fit; self.stage, self.asked, self.want, self.move, self.left, self.whole, self.things = Stage(), want, want or WANT, move, [], 0, {}
+    def __init__(self, want, move=None, fit=None): self.fit = fit; self.stage, self.asked, self.want, self.move, self.left, self.whole, self.things, self.folded = Stage(), want, want or WANT, move, [], 0, {}, set()
 
     def say(self, text):
         if text not in self.left: self.left.append(text)
@@ -435,9 +554,12 @@ class Out:
         if hasattr(F, "coat"): rest, bind = F.rest, F.bind
         else: rest, bind, _ = F.rested(False, False)
         self.whole += len(rest.corners)//3; rig = Rig(stage, F, root, None, [bind]); clips and self.has(rig.can()); B, W = rig.held(bind)
-        surface, coat = together(lambda job: job(), [lambda: fewer([(rest.positions, rest.normals, inked(rest), rest.corners, B, W)], self.want), lambda: worn(F) if hasattr(F, "coat") else None])
-        piece, played = together(lambda job: job(), [lambda: small(stage, surface, name, unlit=True, coat=coat), rig.clips if clips else list])
-        stage.add(name+"_body", root, mesh=stage.put(name, [piece]), skin=rig.skin)
+        surface, coat = together(lambda job: job(), [lambda: fewer([(rest.positions, rest.normals, inked(rest), rest.corners, B, W)], self.want), lambda: worn(F, bind, rig.rest) if hasattr(F, "coat") else None])
+        piece, played = together(lambda job: job(), [lambda: small(stage, surface, name, unlit=True, coat=coat, rig=rig), rig.clips if clips and not rig.folds else list])
+        rig.body = stage.add(name+"_body", root, mesh=stage.put(name, [piece], rig.folds.values()), skin=rig.skin)
+        if rig.folds:
+            self.folded.add(stage.nodes[rig.body].mesh); rig.hand.play(rig, None, None, *rig.at_rest)
+            if clips: played = rig.clips()
         if clips: stage.clips += played; self.say("The move turn only changes the way it faces, so it is not a clip.")
         self.say(f"{name} keeps the light of its pictures, so lamps of the other program do not change it.")
         if getattr(F, "lean", None): self.say(f"{name} is one solid there. In Ashen its outline follows the picture of the side it is seen from.")
@@ -612,7 +734,8 @@ class Out:
         for key in dict.fromkeys(n for some in reel.bodies for n in some):
             k = np.array([i for i, some in enumerate(reel.bodies) if key in some]); body = next(o.body for o in reel.shot.frame(float(reel.times[k[0]]))[0].objects if getattr(o, "body", None) and o.body["key"] == key); name = body["name"]
             node = self.stage.add(name, top); drawn.track(node, k, np.stack([reel.bodies[i][key][0] for i in k])); _, rig = getattr(self, body["kind"])(body["made"], f"{name}_{body['kind']}", node, False)
-            i = np.clip(np.searchsorted(k, np.arange(len(f))), 0, len(k)-1); rig.play(clip, f, *(np.stack(v)[i] for v in zip(*[rig.told(reel.bodies[j][key][1]) for j in k])))
+            i = np.clip(np.searchsorted(k, np.arange(len(f))), 0, len(k)-1); poses = [reel.bodies[j][key][1] for j in k]
+            rig.play(clip, f, *(np.stack(v)[i] for v in zip(*[rig.told(b) for b in poses])), actual=[poses[j] for j in i] if rig.folds else None)
             if body["other"]: self.say(f"{name} comes along in its own colors and shape, without what the shot puts over them.")
             if any(reel.bodies[i][key][2] for i in k): self.say(f"The shot sets parts of {name} apart from each other. Here they stay together.")
 
@@ -957,10 +1080,10 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
     if not stage.triangles: raise Problem("name", f"Nothing in {name} has a surface another program could show"+(". "+" ".join(out.left[:3]) if chosen == "world" and out.left else ""))
     out.has(clips)
     if format == "usdz":
-        can = {k: c for k, c in clips.items() if usd.played(stage, c)}; k = move or ("walk" if "walk" in can else next(iter(can), None)); plays = [can[k]] if k in can else []
+        can = {k: c for k, c in clips.items() if usd.played(stage, c, out.folded)}; k = move or ("walk" if "walk" in can else next(iter(can), None)); plays = [can[k]] if k in can else []
         if clips and not plays: out.say(f"A .usdz cannot show what moves in {k or name}, so this one keeps still.")
         elif len(can) > 1: out.say(f"A .usdz plays one clip, and this one plays {k}. Choose another with move, or take a .glb, which holds all of them.")
-        if any(what == "shapes" for c in stage.clips for _, what, *_ in c.tracks): out.say("A .usdz from here has no shapes to blend, so a face keeps still. A .glb has them.")
+        if any(what == "shapes" and stage.nodes[i].mesh not in out.folded for c in stage.clips for i, what, *_ in c.tracks): out.say("A .usdz from here leaves out the shapes of imported models, so a face keeps still. A .glb has them.")
     stands = format in shell.KINDS and not adapter; stood = [clips[move]] if move in clips else [] if len(clips) > 1 else [*clips.values()]
     if stands: out.say(f"A .{format} holds surfaces that keep still, as they stand {f'halfway through {move}' if move in clips else 'at the start'}. Bones, moves, lamps, cameras and the sky stay here. A .glb has them.")
     # A file takes the place of an earlier one only when that is the same thing with the same settings, and as Ashen left it.
@@ -976,7 +1099,7 @@ def export(what, format="glb", triangles=None, full=False, move=None, kind=None,
             song = new.with_suffix(".wav") if stage.sounds and (chosen == "scene" or chosen == "world") else None
             if song: song.write_bytes(glb.wave(stage.sounds[-1]))
             if format == "glb": size = glb.write(stage, new)
-            elif format == "usdz": size = usd.write(stage, new, next(iter(plays), None), out.say)
+            elif format == "usdz": size = usd.write(stage, new, next(iter(plays), None), out.say, out.folded)
             elif stands: shell.write(stage, new, format, stood, clips[move].seconds/2 if move in clips else 0, beside, out.say); size = new.stat().st_size
             else:
                 if adapter:

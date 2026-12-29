@@ -471,9 +471,12 @@ def set_face(here, height, tell=lambda *a: None, files=None):
 class Face:
     """The muscles of a finished figure, ready for the chip."""
 
-    def __init__(self, acts, does, scale):
+    def __init__(self, acts, does, scale, folds=()):
         """`scale` is how many metres a centimetre of the figure is."""
-        self.table = np.zeros(len(acts), CHANGE); self.table["at"] = acts["at"]; self.table["p"] = acts["go"]*np.float32(scale/FINE); self.table["n"][:, 0] = acts["light"]*np.float32(1/FINE); self.table.setflags(write=False)
+        self.table = np.zeros(len(acts)+len(folds), CHANGE); face = self.table[:len(acts)]
+        face["at"] = acts["at"]; face["p"] = acts["go"]*np.float32(scale/FINE); face["n"][:, 0] = acts["light"]*np.float32(1/FINE)
+        if len(folds): self.table[len(acts):] = folds
+        self.table.setflags(write=False)
         self.smile = float(does.get("smile", 0)); self.rows, a = {}, 0
         for name, n in does["rows"]: self.rows[name] = a, n; a += n
         self.looks, self.front = does.get("looks", {}), does.get("front"); self.lids = {k: self.rows.pop(k) for k in [k for k in self.rows if k.endswith("_lid")]}; first = does.get("lashes", 1 << 40); self.lids = {k: (a, m := int((acts["at"][a:a+n] < first).sum()), a+m, n-m) for k, (a, n) in self.lids.items()}; from .portrait import VISEMES

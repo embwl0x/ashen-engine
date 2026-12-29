@@ -19,7 +19,7 @@ SPECK = .002                                             # the size of what is n
 BEAT = 24                                                # moments to a second, which is what a program takes that does not ask
 KIND = {"bool": 1, "int": 3, "half": 7, "float": 8, "double": 9, "string": 10, "token": 11, "asset": 12, "matrix4d": 15, "quatf": 17, "vec2f": 20, "vec3f": 24, "vec3h": 25, "vec4f": 28, "tokenlist": 32, "pathlist": 34, "tokens": 41, "specifier": 42, "variability": 44, "samples": 46, "doubles": 48}
 FORM = {"int": "<i4", "half": "<f2", "float": "<f4", "double": "<f8", "matrix4d": "<f8", "quatf": "<f4", "vec2f": "<f4", "vec3f": "<f4", "vec3h": "<f2", "vec4f": "<f4"}
-TYPES = {"float3": "vec3f", "point3f": "vec3f", "normal3f": "vec3f", "color3f": "vec3f", "half3": "vec3h", "texCoord2f": "vec2f", "float2": "vec2f", "float4": "vec4f"}
+TYPES = {"float3": "vec3f", "point3f": "vec3f", "normal3f": "vec3f", "vector3f": "vec3f", "color3f": "vec3f", "half3": "vec3h", "texCoord2f": "vec2f", "float2": "vec2f", "float4": "vec4f"}
 
 
 class Prim:
@@ -88,7 +88,7 @@ class Layer:
             if value is not None: row["default"] = self.value(kind, value)
             if "times" in more: row["timeSamples"] = self.samples(kind, more["times"], more["values"])
             self.spec(q.path+"."+name, 1, row)
-        for name, to in q.to.items(): self.spec(q.path+"."+name, 8, {"variability": self.value("variability", 1), "targetPaths": self.value("pathlist", [to])})
+        for name, to in q.to.items(): self.spec(q.path+"."+name, 8, {"variability": self.value("variability", 1), "targetPaths": self.value("pathlist", to if isinstance(to, list) else [to])})
         for c in q.under: self.prim(c)
 
     def bytes(self, tops, about):
@@ -131,13 +131,13 @@ def matrices(move, turn, size):
     M = np.tile(np.eye(4), (len(move), 1, 1)); M[:, :3, :3] = Rotation.from_quat(turn).as_matrix()*np.asarray(size, float)[:, None]; M[:, :3, 3] = move; return M
 
 
-def played(stage, clip):
-    """The part of a clip that a .usdz can play: what has a surface, sees or shines, the bones, and all they hang on."""
+def played(stage, clip, folded=()):
+    """The part of a clip that a .usdz can play: what has a surface, sees or shines, the bones, and all they hang on, and the shapes of the meshes that are `folded`."""
     seen, todo = set(), [i for i, n in enumerate(stage.nodes) if n.mesh is not None and n.skin is None or n.eye or n.lamp]+[j for joints, _ in stage.skins for j in joints]
     for i in todo:
         while i >= 0 and i not in seen: seen.add(i); i = stage.nodes[i].up
     bare = lambda q, what: {"color": q.base, "glow": q.shine}.get(what, q.finish) is None and not q.unlit; used = {q.look for _, some, _ in stage.meshes for q in some}
-    return [t for t in clip.tracks if t[1] in ("move", "turn", "size", "fov", "power", "hue") and t[0] in seen or t[1] in OF_LOOKS and t[0] in used and bare(stage.looks[t[0]], t[1])]
+    return [t for t in clip.tracks if t[1] in ("move", "turn", "size", "fov", "power", "hue") and t[0] in seen or t[1] in OF_LOOKS and t[0] in used and bare(stage.looks[t[0]], t[1])]+[t for t in clip.tracks if t[1] == "shapes" and stage.nodes[t[0]].mesh in folded]
 
 
 def fitted(stage):
@@ -156,8 +156,8 @@ def fitted(stage):
         q.name = name; taken.add(name.lower())
 
 
-def write(stage, path, clip=None, say=lambda text: None):
-    """The stage in one file, playing one clip. Says how many bytes it took."""
+def write(stage, path, clip=None, say=lambda text: None, folded=()):
+    """The stage in one file, playing one clip, with the shapes of the meshes that are `folded`. Says how many bytes it took."""
     taken = set()
 
     def free(base):
@@ -170,7 +170,7 @@ def write(stage, path, clip=None, say=lambda text: None):
     ends = [i for i in range(N) if above[i] < 0]; many = len(ends) > 1 or bool(stage.skins); line = list(ends)  # the skeleton already includes the root transform
     for i in line: line += under[i]
     skinned = bool(stage.skins); top = Prim(free("World") if many else names[ends[0]], "SkelRoot" if skinned else "Xform"); looks = Prim("Looks", "Scope", top); files, pictures = [], {}; tracks = {}; times = np.zeros(1)
-    for node, what, t, v in played(stage, clip) if clip else ():
+    for node, what, t, v in played(stage, clip, folded) if clip else ():
         tracks[node, what] = t, v; times = np.union1d(times, np.asarray(t, float))
     if clip and any(what in OF_LOOKS and (k, what) not in tracks for k, what, *_ in clip.tracks): say("Materials that also have pictures keep the color and shine they start with in a .usdz. A .glb changes them.")
     beats = np.asarray(times, float)*BEAT
@@ -247,7 +247,13 @@ def write(stage, path, clip=None, say=lambda text: None):
         m = Prim(name, "Mesh", up, ("MaterialBindingAPI", *(("SkelBindingAPI",) if skin else ()))); m.has = shape(q, skin and skin[1])
         if whose: m.has = {**m.has, "userProperties:ashen_part": ("string", whose, {})}
         if skin: m.to["skel:skeleton"] = skin[0]
-        m.to["material:binding"] = material(k, look, q.dye is not None)
+        m.to["material:binding"] = material(k, look, q.dye is not None); return m
+
+    def folds(m, play, i, q, words):
+        """The shapes of a mesh beside it. How much of each it takes goes along with the turns of the bones."""
+        there = [Prim(f"fold{j}", "BlendShape", m).set("pointIndices", "int[]", at, uniform=True).set("offsets", "vector3f[]", move, uniform=True).path for j, (at, move, _) in enumerate(q.shapes)]
+        m.has = {**m.has, "skel:blendShapes": ("token[]", words, {"uniform": True})}; m.to["skel:blendShapeTargets"] = there; t, w = tracks.get((i, "shapes"), (None, None))
+        play.set("blendShapes", "token[]", words, uniform=True).set("blendShapeWeights", "float[]", stage.nodes[i].shapes, **({} if t is None else {"times": np.asarray(t, float)*BEAT, "values": w}))
 
     def through(i, what, still):
         """A number that may change during the clip, and how."""
@@ -306,7 +312,9 @@ def write(stage, path, clip=None, say=lambda text: None):
             spot = np.array([line.index(j) for j in joints])
             for i, n in enumerate(stage.nodes):
                 if n.skin == k and n.mesh is not None:
-                    for c, q in enumerate(stage.meshes[n.mesh][1]): mesh(bodies, free(f"{names[i]}_mesh{c or ''}"), q, (s.path, spot), next((stage.nodes[u].more["ashen"] for u in line_up(i) if "ashen" in (stage.nodes[u].more or {})), None))
+                    for c, q in enumerate(stage.meshes[n.mesh][1]):
+                        m = mesh(bodies, free(f"{names[i]}_mesh{c or ''}"), q, (s.path, spot), next((stage.nodes[u].more["ashen"] for u in line_up(i) if "ashen" in (stage.nodes[u].more or {})), None))
+                        if n.mesh in folded: folds(m, a, i, q, stage.meshes[n.mesh][2])
     about = {"defaultPrim": ("token", top.name), "metersPerUnit": ("double", 1.), "upAxis": ("token", "Y")}
     if len(beats) > 1: about.update(timeCodesPerSecond=("double", float(BEAT)), framesPerSecond=("double", float(BEAT)), startTimeCode=("double", 0.), endTimeCode=("double", float(beats[-1])))
     layer = Layer().bytes([top], about)
