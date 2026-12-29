@@ -800,7 +800,7 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
     if clay: return f
     q = f.positions*100
     f.surface[:,3] *= np.clip((1.59-f.positions[:,2])/.17,0,1)*.95
-    if still.any(): f.surface[:,3].reshape(N,-1)[still] = 0
+    if still.any(): f.surface[:2*N*K,3].reshape(N,-1)[still] = 0         # the short ones at the edge come after them
     f.surface[:,5] = finish
     f.out,f.streak = bulk.out(q).astype("f4"),np.concatenate([combs(p,o) for p in (path if isinstance(path,tuple) else (path,))]).repeat(2,0).astype("f4")
     if j:
