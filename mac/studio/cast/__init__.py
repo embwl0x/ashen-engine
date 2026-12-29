@@ -15,7 +15,7 @@ from ..sculpt import Figure, rotate, norm
 from .people import PEOPLE, PATTERN, row, person, garment
 from ..hair import HAIR
 from ..matter import recipe
-from .cut import cloth, neckline, seen, tailor
+from .cut import cloth, neckline, seen, tailor, threads
 from . import drape
 
 
@@ -307,9 +307,9 @@ class Loop:
         if w.get("moves"): self.route = route(w["moves"],pace)
 
     def key(self,j,head,seed=None,first=0):
-        """What level() needs. Far away people who dress alike ask for the same, and there one head does for all distances."""
+        """What level() needs. Far away people who dress alike ask for the same."""
         far = j>=1 and head>=2 and not self.alone
-        if far and j>=2: head = 2
+        if far and j>=2: head = j
         return (*(self.far if far else self.own),int(j),int(head),None if far or seed is None else int(seed),far,first)
 
     def __call__(self,*seen): return once(level,self.key(*seen))
@@ -322,9 +322,7 @@ def level(key):
     w = json.loads(key[0])
     made = [cloth(q|part).get("surface") for q in w["wear"] for part in ({},*q.get("panels",()))]+[w["skin"].get("made")]
     def pack():
-        # What lies further away is the same, only thinner. So both are made together.
-        j = key[3]
-        p,n,s,t = once(posed,*key[:3],min(j,2),*key[4:])[max(0,j-2)]
+        p,n,s,t = posed(*key)
         size = np.abs(p).max()/32767
         return np.rint(p/size).astype("i2"),size,np.rint(n*127).astype("i1"),s,t.astype("u2" if len(s)<2**16 else "u4")
     p,size,n,s,t = kept((key,[recipe(q) for q in made if q]),"pznst",pack)
@@ -564,8 +562,7 @@ def kind_of(finish):
 
 
 def posed(style,move,pace,j,head,seed,shared,first=0):
-    """Tailor one person and take them through the whole move. For a shared loop it gives the arrays alone, as
-    fine as asked for and, from afar, thinned once more."""
+    """Tailor one person and take them through the whole move. For a shared loop give the arrays alone."""
     w = json.loads(style)
     actions,height = w.get("moves"),w["height"]
     person = w if seed is None else dict(w,seed=seed)
@@ -576,13 +573,13 @@ def posed(style,move,pace,j,head,seed,shared,first=0):
         start = offset+min(block*drape.LONG,drape.OVER)
         take = slice(start,start+min(drape.OVER,drape.LONG-offset)+1)
         frames,travel,transforms = frames[take],travel[take],transforms[take]
-    v,t,panels,hair,play,place,bodyids,throat,screen,crown = tailor(person,b,j,head,BONES)
+    v,t,panels,hair,play,place,bodyids,throat,screen,crown = tailor(person,b,j,head,BONES,shared)
     p,n = carried(b,v,transforms)
     for a,f in enumerate(frames):
         p[a,:len(bodyids)],n[a,:len(bodyids)] = f.points[bodyids],f.normals[bodyids]
     if panels:
         # As closely woven as it is seen.
-        weave,hung = min(3,j+1),min(2,j+1)
+        weave,hung = threads(j,shared),min(2,j+1)
         deep = np.zeros(len(v),bool)
         for parts,(film,size,under) in zip(drape.layered(panels),once(folds,*own,hung,block)):
             if actions: film = film[offset:offset+len(frames)]
@@ -594,30 +591,29 @@ def posed(style,move,pace,j,head,seed,shared,first=0):
     close(p,n)
     if panels:
         t = t.reshape(-1,3)[~deep[t.reshape(-1,3)].all(1)].ravel()
+        t = drape.lining(p,n,t,panels,b,bodyids,height)
+    if shared:
+        if j>=2:
+            # Only fittings go through the grid. A sewn seam and a closed head must keep their own edges.
+            fittings = np.arange(len(v))>=len(bodyids)
+            for a,end,*_ in panels: fittings[a:end] = False
+            fittings[int(place[4]):int(place[5])] = False
+            tri = t.reshape(-1,3)
+            loose = fittings[tri].all(1)
+            if loose.any():
+                ids,c = np.unique(tri[loose],return_inverse=True)
+                q = v[ids]
+                cells = np.where(q[:,2:3]<.1*height,.031 if j==3 else .024,.068 if j==3 else .0005)
+                own,_,corners = cluster(q[:,:3]+np.column_stack((q[:,6]*4,q[:,12],np.zeros(len(q)))),q[:,3:6],c,cells*height/1.7)
+                t = np.concatenate((tri[~loose].ravel(),ids[own[corners]]))
+        some,t = np.unique(t,return_inverse=True)
+        return p[:,some],n[:,some],v[some][:,[6,7,8,10,11,12]],t.astype("u4")
+    if panels:
         some,back = seen(v,t,panels)
         v,p,n,t = v[some],p[:,some],n[:,some],back[t].astype("u4")
         place[4:] = back[place[4:].astype(int)-1]+1
         close.band = back[close.band]
         if screen: screen = back[screen].tolist()
-    if shared:
-        surface = v[:,[6,7,8,10,11,12]].copy()
-        if j<2: return [(p,n,surface,t)]
-        # Keep pieces apart when two layers would land in one cell. Closer by only skin and shoes are that coarse. A strip that
-        # is sewn on is narrower than any cell.
-        # Skin goes to the points the body itself keeps from there, or a hand would fall apart into shards.
-        skin = np.flatnonzero(np.arange(len(v))<len(bodyids))
-        mine = (-1-v[skin,9]).astype(int)
-        row_ = np.full(len(b.points),-1)
-        row_[mine] = skin
-        shoe = np.where((v[:,12]==-6)&(v[:,2]<.1*height),.024,.0005)[:,None]
-        out = []
-        for cells,to in zip((shoe,np.where(v[:,2:3]<.1*height,.031,.068)),b.coarser):
-            goal = np.arange(len(v))
-            goal[skin] = np.where((at:=row_[to[mine]])<0,skin,at)
-            cells[skin] = .0005
-            own,_,corners = cluster(v[:,:3]+np.column_stack((v[:,6]*4,v[:,12],np.zeros(len(v)))),v[:,3:6],goal[t],cells*height/1.7)
-            out.append((p[:,own],n[:,own],surface[own],corners))
-        return out
     kinds = kind_of(v[:,12])
     order = np.argsort(-kinds,kind="stable")
     back = np.empty_like(order)

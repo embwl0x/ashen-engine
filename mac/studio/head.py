@@ -309,7 +309,31 @@ def cut(j,inside):
         t = detail("near" if j<2 else "faces").astype("i4")
         if not inside: t = t[((t<14062)|(t>=21451)).all(1)]
         take,t = np.unique(t,return_inverse=True)
-        return take,t.reshape(-1,3)
+        t = t.reshape(-1,3)
+        # The reduced kit keeps the lips and lids apart from their linings. Sew each pair on the neutral head.
+        from .body import seam
+        p = b[take]
+        edges = np.concatenate([t[:,[i,i-2]] for i in range(3)])
+        _,first,count = np.unique(np.sort(edges,axis=1)@[len(p),1],return_index=True,return_counts=True)
+        path = dict(edges[first[count==1]])
+        outer,inner = [],[]
+        while path:
+            ring = [next(iter(path))]
+            while (v:=path.pop(ring[-1]))!=ring[0]: ring.append(v)
+            if take[ring[0]]>=14062 or p[ring[0],2]<human.EYES-12: continue
+            (outer if take[ring[0]]<11248 else inner).append(np.array(ring))
+        for a in outer:
+            lining = min(inner,key=lambda r:np.linalg.norm(p[a].mean(0)-p[r].mean(0)))
+            t = np.vstack((t,seam(p,a,lining)))
+        if j==3:
+            # Collapse edges, never whole cells across a fold. The neck is cut to each wearer later.
+            from .lighter import thin, thinned
+            # Give the eyes their own share or both disappear before the jaw loses detail.
+            eyes = take[t[:,0]]>=21451
+            eye,f = np.unique(t[eyes],return_inverse=True)
+            t,_ = thinned((p-[0,0,human.EYES])/10,t[~eyes],800,np.ones(len(p)),.002,p[:,2]<human.EYES-9)
+            t = np.vstack((t,eye[thin(p[eye],f,48)]))
+        return take,t
     take = np.r_[0:(21451 if inside else 14062),21451:22221,23021:23791,24591:24999]
     slot = np.full(len(b),-1,"i4")
     slot[take] = np.arange(len(take))
@@ -383,9 +407,9 @@ def face(w,m,j,add,portrait=False):
     ridge = (vault[:,2]>.3)&(vault[:,2]<2.6)&(abs(vault[:,0])<5)
     m.update(_vault=p[:11248],_bare=p[:11248].copy(),spacing=(p[21451,0]-p[23021,0])/6.7,_brow=vault[ridge,1].min())     # glasses sit in front of these eyes
     hair,skin = w["hair"],w["skin"]
-    j = min(j,2)
     far = j>1
     take,t = cut(j,not far and (acting or portrait))
+    j = min(j,2)
     # From afar every point left wears the mean of what went to it, so the whole head is coloured first.
     if far: own,(take,mean) = take,share()
     home = b[take]-[0,0,human.EYES]

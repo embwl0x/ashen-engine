@@ -497,6 +497,55 @@ def dress(b,v,panels,crown,bodies,carried,times,wind,weave,repeat=False,lead=0,s
     return done
 
 
+def lining(p,n,t,panels,body,ids,height):
+    """Fit the skin to the triangles of this weave. Even when the stitches clear the body, the spans can cut inside."""
+    tri = t.reshape(-1,3)
+    cloth = np.zeros(p.shape[1],bool)
+    for a,b,q,*_ in panels:
+        if "legs" in q or "length" in q and "span" not in q: cloth[a:b] = True
+    cover = tri[cloth[tri].all(1)]
+    if not len(cover): return t
+    # A hand or a bare arm can rest against a shirt without being inside it.
+    sleeve = any("length" in q and "span" not in q and q.get("top",140)>=135 and q.get("sleeve",56)>0 for _,_,q,*_ in panels)
+    bare = body.feet.copy()
+    for arm,_,hand in body.arms.values(): bare[hand if sleeve else arm] = True
+    skin = np.flatnonzero(~bare[ids])
+    deep = np.ones(len(skin),bool)
+    reach = .016*height
+    def dot(x,y): return np.einsum("ij,ij->i",x,y)
+    for x,out in zip(p,n):
+        # Project along the skin normal, only under a triangle facing the same way.
+        a,b,c = x[cover].transpose(1,0,2)
+        center = (a+b+c)/3
+        radius = np.linalg.norm(x[cover]-center[:,None],axis=2).max(1)
+        near = cKDTree(x[skin]).query_ball_point(center,radius+reach)
+        size = np.fromiter(map(len,near),int,len(near))
+        i = np.repeat(np.arange(len(near)),size)
+        k = np.concatenate(near[size>0]) if len(i) else np.empty(0,int)
+        u,v = b[i]-a[i],c[i]-a[i]
+        side = np.cross(u,v)
+        normal = out[skin[k]]
+        den = dot(side,normal)
+        meets = (den*dot(side,out[cover[i]].mean(1))>0)&(abs(den)>.2*np.linalg.norm(side,axis=1))
+        den = np.where(meets,den,1)
+        off = x[skin[k]]-a[i]
+        across = np.cross(off,normal)
+        y,z = -dot(across,v)/den,dot(across,u)/den
+        d = -dot(off,side)/den
+        hit = meets&(y>=0)&(z>=0)&(y+z<=1)&(abs(d)<reach)
+        gap = np.full(len(skin),np.inf)
+        np.minimum.at(gap,k[hit],d[hit])
+        x[skin] -= np.maximum(.001*height-gap,0)[:,None]*out[skin]
+        deep &= np.isfinite(gap)
+    # Keep one row inside any opening, including one that shows at only one key.
+    hidden = np.zeros(len(cloth),bool)
+    hidden[skin] = deep
+    hidden[np.searchsorted(ids,body.ring)] = False
+    flesh = tri[(tri<len(ids)).all(1)]
+    hidden[flesh[~hidden[flesh].all(1)]] = False
+    return tri[~hidden[tri].all(1)].ravel()
+
+
 def press(below,side,film,n,pitch,skin,out_of,room):
     """Lay cloth flat under what is worn over it, at every key. What is next to a covered place goes along with it, but leaves
     room over the skin for what is under it. Gives what is always covered, and so is all around it."""
