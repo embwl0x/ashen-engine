@@ -4,7 +4,7 @@ import json
 
 import numpy as np
 
-from .locomotion import deed_steps, footfalls, plan_route, travelled, treads
+from .locomotion import all_steps, deed_steps, footfalls, plan_route, travelled, treads
 from .movement import Footing
 from .person import tall
 from .schema import Problem
@@ -51,13 +51,15 @@ def placed(item):
     return np.asarray(item.get("position",[0,0,0]),float),rotate(*item.get("rotation",()))
 
 
-def steps(shot, name, seconds):
+def steps(shot, name, seconds, walked=None):
     """What anybody in a shot does up to a second."""
-    item = shot.data["objects"][name]
+    item = shot.data["objects"].get(name,{})
     opts = item.get("person",{})
+    if "do" in opts or hasattr(shot,"deed_seats") and item.get("shape","person")=="person":
+        rows = deed_steps(shot,name,seconds) if walked is None else walked.get(name,())
+        if rows or "do" in opts or not item: return rows
     if item["shape"]=="person":
         if "rig" in opts: return []
-        if "do" in opts: return deed_steps(shot,name,seconds)
         ground = shot.data["objects"].get(opts.get("ground"))
         if ground:
             at,turn = placed(ground)
@@ -75,8 +77,11 @@ def steps(shot, name, seconds):
 def cues(shot, seconds):
     """The sound of every step of everyone, heard from where the camera is."""
     from .sound import heard
+    walked = {}
+    if getattr(shot,"deeds",None) or hasattr(shot,"deed_seats"):
+        for name,*step in all_steps(shot,seconds): walked.setdefault(name,[]).append(step)
     contacts = [(t,name,spot,[dict(kind="footstep",count=1,pitch=.55*side,gain=hard)])
-                for name in shot.data["objects"] for t,side,hard,spot in steps(shot,name,seconds)]
+                for name in shot.data["objects"] for t,side,hard,spot in steps(shot,name,seconds,walked)]
     if not contacts:
         raise Problem("footsteps","Include a walk, run, turn, stairs or a dance with a landing before the cut")
     return heard(shot.data,shot.drops,seconds,contacts,shot.flights,shot)

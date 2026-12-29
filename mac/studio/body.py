@@ -478,10 +478,11 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None,bend_back=0):
         if deed: deed.support = {}
     step = 2*np.pi*phase
     if not path: tilt,swing = np.sin(step),np.cos(step-.28)
+    dance = np.sin(2*np.pi*u*get("beat",1))*get("sway")
     lean = 1+8*old+1.6*child+8*tired+get("lean")+1.6*(q["muscle"]-.55)
     # A body sways at rest only as far as both feet share its weight.
-    rock = tilt*pace+(.36*np.cos(q["seed"]+.25*np.sin(step))*(1-pace))*(path.shared if path else 1)
-    shift = np.array([(.024+.015*child)*rock+.023*get("limp"),.43*get("drop"),-get("drop")])*scale
+    rock = tilt*pace+(.36*np.cos(q["seed"]+.25*np.sin(step))*(1-pace)+dance)*(path.shared if path else 1)
+    shift = np.array([(.024+.015*child)*rock+.035*dance+.023*get("limp"),.43*get("drop"),-get("drop")-.023*dance**2])*scale
     if direct: shift += get("_shift")
     seat = sum(w for w,r in rows if "seat" in r)
     if seat or path and path.seated:
@@ -511,7 +512,7 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None,bend_back=0):
             strain = max(0,np.linalg.norm(d)-reach)
             lean += min(32.,140*strain/scale)*max(0,-norm(d)[1])
             shift[2] -= min(.18*scale,strain)*max(0,-norm(d)[2])
-    yaw = 6*swing*pace
+    yaw = 6*swing*pace+11*dance
     # The hip over the leg that carries stands high, the other one drops, and the back bends the other way.
     tip = 3*rock+tilt*pace
     R = dict(pelvis=rotate(y=-tip,z=-yaw),spine_01=rotate(.38*lean,2*rock),
@@ -643,7 +644,7 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None,bend_back=0):
     dz = room[0]
     for one in room[1:]: dz = soft_min(dz,one,.025-.023*near)
     dz = reach = dz-.002+.0015*near
-    if direct and not ground or seat or get("drop") or get("_air") or deed and adjust is not None: dz = min(0,dz)
+    if direct and not ground or seat or get("drop") or dance or get("_air") or deed and adjust is not None: dz = min(0,dz)
     if near: dz += pace*(soft_min(ride,reach,.002)-dz)
     shift[2] += dz
     R["Root"] = world
@@ -786,6 +787,7 @@ def skeleton(b,u,walk,turn,grip,aim,rows,ground,track,adjust=None,bend_back=0):
         R["upperarm"+suffix],R["lowerarm"+suffix] = A,A.T@B
         if rows[0][1].get("_wrists"): continue
         if not blend: palm_frame = frame(hand,edge)
+        if s>0 and (wave:=get("wave")): palm_frame = rotate(y=24*np.sin(11*u)*wave)@palm_frame
         R["hand"+suffix] = B.T@twist@palm_frame@frame(palm,across).T
         curl = grip.get(suffix[1:],"relaxed") if isinstance(grip,dict) else grip
         def curls(key):
@@ -923,7 +925,7 @@ class Body(SimpleNamespace):
                 beats = do.pop("beats")
                 do.pop("like",None)
                 do = [intention(r)|do for r in beats]
-        from .led import lead, stands, told as asked
+        from .led import lead, leads, stands, told as asked
         first = do[0] if isinstance(do,list) and do else do or {}
         led = first["_led"] if "_led" in first else None if walk else asked(self,do,u)
         if led and "_led" not in first:
@@ -942,7 +944,7 @@ class Body(SimpleNamespace):
         def has(*names): return sum(w for w,r in rows if any(n in r for n in names))
         if led:
             # What sits, walks, stands on a given place, holds, reaches or looks at something stays with it. There a hand leaves what it does only for something to do.
-            below = sum(w*stands(r,led[1]["sits"]) for w,r in rows)
+            below = led[1]["fixed"] if "fixed" in led[1] else sum(w*stands(r,led[1]["sits"]) for w,r in rows)
             keep = dict(body=below,head=sum(w for w,r in rows if "gaze" in r and "_led" not in r))
             for i,(k,_) in enumerate(SIDE): keep["hand"+k] = 1 if aim and k[1:] in aim else max(has("hand"+k,"reach"+k,"hold"+k),below*(1-led[1]["soon"][i]*(not led[1]["sits"])))
             origin = sum(w*np.asarray(r.get("to",(0,0,0)),float) for w,r in rows)
@@ -954,7 +956,7 @@ class Body(SimpleNamespace):
             for k,_ in SIDE: keep["hand"+k] = max(keep["hand"+k],has("hand"+k))      # what is held may only be known once the body stands
             if led[0]: M,T = lead(self,M,T,*led,origin,world,turn or {},keep,ground)
         path = rows[0][1].get("_path")
-        if led and path and (not path.support or led[0]*(1-below)>=.5): path.support = (path.support or {})|{k:led[1]["down"][i] for i,(k,_) in enumerate(SIDE)}
+        if led and path and (not path.support or leads(led[0],below)): path.support = (path.support or {})|{k:led[1]["down"][i] for i,(k,_) in enumerate(SIDE)}
         told = [(w,{k:v for k,v in r.items() if k.startswith(("reach","hand","hold")) or k in ("lap","touch","grasp","seat","seat_half")}) for w,r in rows]
         if "_seat" in rows[0][1]:
             weight,target = rows[0][1]["_seat"]

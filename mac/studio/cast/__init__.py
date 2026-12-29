@@ -534,11 +534,13 @@ def acted(style,move,pace,seed,block=0):
         path = route(actions,pace)
         actions = path[0]
     frames,travel = [],[]
-    spans = [(q["move"],q.get("from",0),q.get("to",period)) for q in actions or () if q["move"]!="turn"]
-    words = [(plays(w,m),a,None if q>=period else q) for m,a,q in spans if plays(w,m) not in (None,"idle")]
+    spans = [(q["move"],q.get("from",0),q.get("to",period),led.how(q)) for q in actions or () if q["move"]!="turn"]
+    words = [(plays(w,m),a,None if q>=period else q,how) for m,a,q,how in spans if plays(w,m) not in (None,"idle")]
     def stood(u,seat): return led.many(b,word,own,u,seat),0
     def moved(t,going,seat):
-        q = led.moment(b,tuple((*r,(("seat",tuple(float(v/led.leg(b)) for v in seat)),) if seat and r[0]=="sit" else ()) for r in words),t,own)
+        chair = (("seat",tuple(float(v/led.leg(b)) for v in seat)),) if seat else ()
+        plays_now = tuple((m,a,z,how+chair if m=="sit" else how) for m,a,z,how in words)
+        q = led.moment(b,plays_now,t,own)
         way,face = q["home"]; return dict(q,home=(way*(1-going),face*(1-going))),going
     moments,when,between = indices/(keys-bool(actions)),indices,None
     if word and not actions:
@@ -551,9 +553,9 @@ def acted(style,move,pace,seed,block=0):
         act,phase,phrase = move,u,partial(stood,u) if word else None
         if actions:
             act,t = "idle",u*period
-            for m,start,end in spans:
+            for m,start,end,_ in spans:
                 if start<=t<end and act not in ("walk","run"): act,phase = m,(t-start)/beat
-            going = max((float(steps.ease(a,a+.3,t)*(1-steps.ease(q-.3,q,t))) for m,a,q in spans if m in ("walk","run")),default=0)
+            going = max((float(steps.ease(a,a+.3,t)*(1-steps.ease(q-.3,q,t))) for m,a,q,_ in spans if m in ("walk","run")),default=0)
             phrase = partial(moved,t,going) if plays(w,act) or act in ("walk","run") and (going<1 or words) else None
         f = performance(b,w,act,phase,(beat if actions else period,stride),phrase)
         if actions:

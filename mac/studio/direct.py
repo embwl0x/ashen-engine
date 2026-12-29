@@ -120,6 +120,7 @@ class CrowdMesh(Later):
 class Stage:
     check = sample = script = before = None
     placed = False
+    previous = ()
 
     def __init__(self, t, duration):
         from .act import ALONE,Hands
@@ -473,7 +474,9 @@ class Stage:
             instance.sites = sites
         instance.known_as = name
         self.props[key] = instance
-        if self.before is not None: self.raw[key] = instance
+        if self.before is not None:
+            self.raw[key] = instance
+            if key in self.previous: self._handled(key)
         if key in self.company.moving: self.company.apply(self.props,self.t,[key])
         if hasattr(mesh, "smoke"):
             instance.casts_shadow = instance.traced = False
@@ -693,6 +696,14 @@ class Stage:
         one.joints = {k:one.transform@v+one.position for k,v in mesh.joints.items()}
         return one
 
+    def _handled(self,key):
+        # Keep the unhandled object for the history. A later line can ask for its place in this pass.
+        obj = self.props[key]
+        if self.raw[key] is obj: self.raw[key] = copy(obj)
+        obj.reading = self.script,self.t,self.raw,self.before,key
+        vars(obj).pop("position",None)
+        vars(obj).pop("transform",None)
+
     def person(self, pos=(0,0,0), *, color="#286776", heading=0, name=None,
                seed=0, shadow=True, tag=0, on=None, **settings):
         """Dress one measured person. 1.75 m tall, feet at pos, facing -Y. Heading 90 faces +X. Walk and run travel unless in_place=True.
@@ -737,14 +748,8 @@ class Stage:
             if self.before is not None and "rig" not in settings:
                 from .act import deeds,handles,perform
                 self.before[seat] = settings,seed,pos,heading
-                # Keep the unhandled object for the history. A later line can ask for its place in this pass.
                 moved,needs = handles(deeds(settings,props))
-                for k in moved.keys() & props.keys():
-                    obj = props[k]
-                    if self.raw[k] is obj: self.raw[k] = copy(obj)
-                    obj.reading = self.script,self.t,self.raw,self.before,k
-                    vars(obj).pop("position",None)
-                    vars(obj).pop("transform",None)
+                for k in moved.keys() & props.keys(): self._handled(k)
                 mesh = Later((perform,None,self.t,settings,seed,color,pos,heading,{},lens,wind),person=True)
             else:
                 mesh = acted(self.past(actor),self.t,settings,seed,color,pos,heading,props,lens,wind,self.check,
@@ -1263,7 +1268,7 @@ class Script:
         if isinstance(cuts, (list, tuple)) and cuts and all(isinstance(at, (int, float)) for at in cuts):
             self.data["cuts"] = [{"at": float(at), "view": "camera"} for at in sorted(cuts) if 0 < at < self.data["duration"]]
         if check: self.hooks = [k for k in ("SKY","MOVE","MATERIAL","SURFACE","POST") if module.get(k)]
-        self.branches = set()
+        self.branches,self.cast_changes = set(),set()
         if check or "person" in self.calls:
             from .events import Timeline
             # Test both sides of time branches without searching every quarter second through arbitrary Python.
@@ -1271,12 +1276,19 @@ class Script:
             for node in ast.walk(tree):
                 if not isinstance(node, ast.Compare): continue
                 args = [node.left, *node.comparators]
-                if any(isinstance(a,ast.Name) and a.id=="t" for a in args): scale = 1
-                elif any(isinstance(a,ast.Attribute) and a.attr=="u" for a in args): scale = end
-                else: continue
-                for arg in args:
-                    value = module.get(arg.id) if isinstance(arg,ast.Name) else getattr(arg,"value",None)
-                    if type(value) in (int,float) and 0 < value*scale < end: marks.add(value*scale)
+                for left,op,right in zip(args,node.ops,args[1:]):
+                    for clock,arg,closed in ((left,right,(ast.LtE,ast.Gt)),(right,left,(ast.GtE,ast.Lt))):
+                        if isinstance(clock,ast.Name) and clock.id=="t" or isinstance(clock,ast.Attribute) and clock.attr=="t": scale = 1
+                        elif isinstance(clock,ast.Attribute) and clock.attr=="u": scale = end
+                        else: continue
+                        value = module.get(arg.id) if isinstance(arg,ast.Name) else getattr(arg,"value",None)
+                        if type(value) in (int,float) and 0<=value*scale<=end:
+                            edge = value*scale
+                            marks.add(edge)
+                            # A release exactly on a closed endpoint still belongs to this cast.
+                            if edge==end: self.cast_changes.add(edge)
+                            if isinstance(op,(*closed,ast.Eq,ast.NotEq)):
+                                self.cast_changes.add(float(np.nextafter(edge,np.inf)))
             for row in module.values():
                 if isinstance(row, Timeline):
                     marks.update(row.time(name) for name in row.events)
@@ -1317,6 +1329,12 @@ class Script:
         calls go through a door."""
         from .cloth import recording
         stage.script,stage.airs = self,self.air
+        past = list(self.history(t))
+        if stage.before is not None:
+            stage.previous = {k for _,_,known in past for moved,_ in known.values() for k in moved}
+        elif past:
+            from .act import together
+            together(self,t,*self.cast(t),stage.company,stage.check)
         if not stage.sought and not bodies: stage.sample = self.sample
         stage.ahead = partial(self.together, stage, t, stage.view, self.data.get("hand"))
         hand, look, told = self.data.get("hand"), self.data.get("look"), getattr(stage.meshes, "told", None)
@@ -1481,6 +1499,20 @@ class Script:
         stage.joined = bool(stage.links or stage.view_on is not None or "on" in self.fields)
         stage.frame = self.frame
         return stage
+
+    def history(self,t):
+        """The cast just before each change. Keep the declarations, never the meshes."""
+        if "person" not in self.calls: return
+        from .act import deeds,handles
+        past = self.sites.setdefault("casts",{})
+        for edge in sorted(self.branches | self.cast_changes | {c["at"] for c in self.data.get("cuts",())}):
+            if edge>t: break
+            if edge not in past:
+                at = float(np.nextafter(edge,0.))
+                props,players = self.cast(at)
+                known = {k:handles(deeds(v[0],props)) for k,v in players.items()}
+                past[edge] = at,players,known
+            yield past[edge]
 
     def cast(self,t):
         active = self.sites.setdefault("casting",{})
