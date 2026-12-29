@@ -6,14 +6,18 @@
 // around its point do: with BEND_POINTS every point is bent, then with FACE_ROWS each row gathers those faces.
 layout(local_size_x = 64) in;
 
-// A row or point at rest: point and openness, normal, its place on the bones, surface and the point where it is painted.
-struct Rest {
+// A row or point at rest comes in two parts, for shapes can give it new points while the rest of it stays: the point
+// and its openness with the normal, and its place on the bones, surface and the point where it is painted.
+struct Moving {
     float point[3], open;
     float normal[3], pad;
+};
+struct Look {
     uint bind[9];                  // BIND of bones.py: weights, bones as 16 bits each, middle, loose, fall and own
     float surface[6], still[3], spare[2];
 };
-layout(std430, binding = 0) readonly buffer RestRows { Rest rest[]; };
+layout(std430, binding = 0) readonly buffer MovingRows { Moving moving[]; };
+layout(std430, binding = 7) readonly buffer LookRows { Look look[]; };
 layout(std430, binding = 1) readonly buffer Bones { vec4 bones[]; };        // 18 for each bone, as bones.py tells them
 #ifndef BEND_POINTS
 layout(std430, binding = 2) writeonly buffer Rows { float rows_out[]; };
@@ -111,7 +115,7 @@ void hang(float own, float fall, float loose, vec3 p, vec4 q, vec4 air, float st
 }
 
 void bend(uint i, vec3 p, out vec3 spot, inout vec3 n) {
-    uint b[9] = rest[i].bind;
+    uint b[9] = look[i].bind;
     vec3 middle = vec3(uintBitsToFloat(b[4]), uintBitsToFloat(b[5]), uintBitsToFloat(b[6]));
     float loose = uintBitsToFloat(b[7]), fall = unpackHalf2x16(b[8] & 0xffffu).x, own = float(b[8] >> 16)/65535.0;
     bool hangs = loose > 0.0 && fall > 0.0;
@@ -148,8 +152,8 @@ int ordered(float f) { int k = floatBitsToInt(f); return k < 0 ? k ^ 0x7fffffff 
 void main() {
     uint i = base+gl_GlobalInvocationID.x;
     if (gl_GlobalInvocationID.x >= count) return;
-    vec3 p = vec3(rest[i].point[0], rest[i].point[1], rest[i].point[2]);
-    vec3 n = vec3(rest[i].normal[0], rest[i].normal[1], rest[i].normal[2]), spot;
+    vec3 p = vec3(moving[i].point[0], moving[i].point[1], moving[i].point[2]);
+    vec3 n = vec3(moving[i].normal[0], moving[i].normal[1], moving[i].normal[2]), spot;
     bend(i, p, spot, n);
     for (int k = 0; k < 3; ++k) { bent[6u*i+uint(k)] = spot[k]; bent[6u*i+uint(3+k)] = n[k]; }
 }
@@ -173,7 +177,7 @@ void gathered(uint l) {
 }
 
 // Where the point at rest and in the pose lies.
-vec3 resting(uint k) { return vec3(rest[k].point[0], rest[k].point[1], rest[k].point[2]); }
+vec3 resting(uint k) { return vec3(moving[k].point[0], moving[k].point[1], moving[k].point[2]); }
 #ifdef FACE_ROWS
 vec3 posed(uint k) { return vec3(bent[6u*k], bent[6u*k+1u], bent[6u*k+2u]); }
 
@@ -194,7 +198,7 @@ void facing_sums(uint p, out vec3 before, out vec3 after) {
 void restretch(uint i, vec3 before, vec3 after, inout vec3 n) {
     float la = length(before), lb = length(after);
     if (la < 1e-9 || lb < 1e-9 || dot(n, n) == 0.0) return;
-    uint b[9] = rest[i].bind;
+    uint b[9] = look[i].bind;
     uint weight[4] = uint[4](b[0] & 0xffffu, b[0] >> 16, b[1] & 0xffffu, b[1] >> 16);
     vec4 q = vec4(0.0);
     for (int k = 0; k < 4; ++k) {
@@ -230,10 +234,10 @@ void main() {
         facing /= sqrt(facing.x*facing.x+facing.y*facing.y+facing.z*facing.z);      // as flatten.py does after the rows
         uint o = i*uint(wide);
         for (int k = 0; k < 3; ++k) { rows_out[o+uint(k)] = at[k]; rows_out[o+uint(3+k)] = facing[k]; }
-        for (int k = 0; k < 6; ++k) rows_out[o+uint(6+k)] = rest[p].surface[k];
+        for (int k = 0; k < 6; ++k) rows_out[o+uint(6+k)] = look[p].surface[k];
         for (int k = 12; k < wide; ++k) rows_out[o+uint(k)] = material[k];
-        if (wide % 4 == 3) for (int k = 0; k < 3; ++k) rows_out[o+uint(wide-3+k)] = rest[p].still[k];
-        still_out[i] = vec4(0.0, 0.0, 0.0, shared_open ? rest[p].open : 0.0);
+        if (wide % 4 == 3) for (int k = 0; k < 3; ++k) rows_out[o+uint(wide-3+k)] = look[p].still[k];
+        still_out[i] = vec4(0.0, 0.0, 0.0, shared_open ? moving[p].open : 0.0);
         bounded(l, i, at);
     }
     gathered(l);
@@ -245,20 +249,20 @@ void main() {
     least[l] = ivec3(0x7fffffff);
     most[l] = ivec3(-0x7fffffff-1);
     if (i < count) {
-        vec3 p = vec3(rest[i].point[0], rest[i].point[1], rest[i].point[2]);
-        vec3 n = vec3(rest[i].normal[0], rest[i].normal[1], rest[i].normal[2]), spot;
+        vec3 p = vec3(moving[i].point[0], moving[i].point[1], moving[i].point[2]);
+        vec3 n = vec3(moving[i].normal[0], moving[i].normal[1], moving[i].normal[2]), spot;
         bend(i, p, spot, n);
         vec3 at = vec3(dot(place[0].xyz, spot)+place[0].w, dot(place[1].xyz, spot)+place[1].w, dot(place[2].xyz, spot)+place[2].w);
         vec3 facing = vec3(dot(turn[0].xyz, n), dot(turn[1].xyz, n), dot(turn[2].xyz, n));
         facing /= sqrt(facing.x*facing.x+facing.y*facing.y+facing.z*facing.z);
         uint o = i*uint(wide);
         for (int k = 0; k < 3; ++k) { rows_out[o+uint(k)] = at[k]; rows_out[o+uint(3+k)] = facing[k]; }
-        for (int k = 0; k < 6; ++k) rows_out[o+uint(6+k)] = rest[i].surface[k];
+        for (int k = 0; k < 6; ++k) rows_out[o+uint(6+k)] = look[i].surface[k];
         for (int k = 12; k < wide; ++k) rows_out[o+uint(k)] = material[k];
-        if (wide % 4 == 3) for (int k = 0; k < 3; ++k) rows_out[o+uint(wide-3+k)] = rest[i].still[k];
-        rows_out[o+9u] = rest[i].open;      // hair has a free slot in its finish
+        if (wide % 4 == 3) for (int k = 0; k < 3; ++k) rows_out[o+uint(wide-3+k)] = look[i].still[k];
+        rows_out[o+9u] = moving[i].open;      // hair has a free slot in its finish
         // The normals of hair run along it and finish.y is half its width, as in strandPoint in Core.metal.
-        float half_width = rest[i].surface[4];
+        float half_width = look[i].surface[4];
         vec3 side = unit(cross(n, abs(n.z) < .95 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0))), mid = spot-side*half_width;
         vec3 lies = vec3(dot(place[0].xyz, side), dot(place[1].xyz, side), dot(place[2].xyz, side));
         still_out[i] = vec4(dot(place[0].xyz, mid)+place[0].w, dot(place[1].xyz, mid)+place[1].w, dot(place[2].xyz, mid)+place[2].w,

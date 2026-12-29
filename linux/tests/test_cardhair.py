@@ -148,6 +148,43 @@ class CardHair(Sculpted):
         self.assertFalse(np.array_equal(changed[0], first[0]))
         self.close(self.rows(usual, self.stage()), changed)
 
+    def moved(self):
+        """The part whose points a new shape of a film frame moves."""
+        return "fur"
+
+    def test_new_points_upload_only_what_moves(self):
+        """A new shape of the hair in each frame gives new points and normals. The rest of each row stays on the card."""
+        from studio.shapes import Formed
+        usual, card = self.renderer(False), self.renderer(True)
+        name = self.moved()
+        base = self.made.meshes[name]
+
+        def shaped(much):
+            step = np.asarray(base.positions, "f4")*np.float32(much)
+            return Formed(base, [(1., np.arange(len(step)), step, np.zeros_like(step), None)])
+
+        def put(mesh):
+            self.made.meshes[name] = mesh
+            self.made.last = (None, None)
+
+        self.addCleanup(put, base)
+        put(shaped(.01))
+        self.rows(card, self.stage())
+        first = card._card.held
+        put(shaped(.02))
+        moved = self.rows(card, self.stage())
+        self.assertLessEqual(card._card.held-first, .3*first)
+        self.close(self.rows(usual, self.stage()), moved)
+        held = card._card.held
+        for _ in range(2):
+            self.made.last = (None, None)
+            self.rows(card, self.stage())
+        self.assertEqual(card._card.held, held, "the next poses of the same shape upload nothing")
+        for much in (.03, .04, .05):
+            put(shaped(much))
+            self.rows(card, self.stage())
+        self.assertLessEqual(card._card.held, held+(held-first), "old shapes do not stay on the card")
+
     def test_the_picture_is_the_same(self):
         pictures = []
         for on in (False, True):
@@ -196,6 +233,9 @@ class CardFaces(CardHair):
         from ashen_core.renderer import Renderer
         with mock.patch.dict(os.environ, {"ASHEN_CARD_FACES": "1" if on else "", "ASHEN_CARD_HAIR": ""}):
             self.addCleanup(Renderer(160, 120, 512, lifelike=True).close)
+
+    def moved(self):
+        return "collar"
 
     def jobs(self, r, stage):
         from ashen_core import cardhair
