@@ -115,7 +115,9 @@ def beams(scene,lamps,at,turn):
         rows[:,k,2,:3] = night*np.array(color)*(.3+.7*narrow[:,None])
         rows[:,k,3,:3] = norm(turn@np.array(aim,float))
         rows[:,k,3,3] = np.cos(np.radians(cone)/2)
-    scene.glows = [*getattr(scene,"glows",()),*rows.reshape(-1,4,4)]
+    earlier = getattr(scene,"glows",())
+    scene.glows = [*earlier,*rows.reshape(-1,4,4)]
+    return len(earlier)
 
 
 def open_lanes(town,paths,fixed,east):
@@ -159,8 +161,8 @@ def reserve(scene):
             keep = open_lanes(town,(path for _,path in scene.drivers),fixed,east)
             if not keep.all():
                 for j,rows in parts: scene.objects[j] = scene.objects[j].subset(keep[rows])
-                dark.update(lit+2*k+j for k in np.flatnonzero(~keep) for j in (0,1))
-    if solar and dark: scene.glows = [row for k,row in enumerate(scene.glows) if k not in dark]
+                if lit is not None: dark.update(lit+2*k+j for k in np.flatnonzero(~keep) for j in (0,1))
+    if dark: scene.glows = [row for k,row in enumerate(scene.glows) if k not in dark]
 
 
 _quad = np.float32([[-2,-10,0],[2,-10,0],[2,16,0],[-2,-10,0],[2,16,0],[-2,16,0]])
@@ -533,6 +535,7 @@ def passing(speed,rows,posts):
     """How far beside their lines people walk at a time. Two who come abreast make room for each other, two who meet do so earlier and
     each to their right, and all go round those who stand. Whoever is at home at this hour counts as well, so that nobody jumps when they come out."""
     street,start,sign,long,shift,rest,half = rows.T
+    moving = speed!=0
     n,ease = len(rows),lambda x: np.clip(x,0,1)**2*(3-2*np.clip(x,0,1))
     whole = np.zeros(int(max(street))+1)
     whole[street.astype(int)] = long
@@ -548,8 +551,10 @@ def passing(speed,rows,posts):
         gap = rest[a]-rest[b]
         meet = sign[a]!=sign[b]
         way = np.where(meet&(abs(gap)<.15),-sign[a],np.where(gap<0,-1,1))
-        push = .5*np.maximum(0,.62-gap*way)*way*ease(np.where(meet,(6-far[both])/4.4,(1.9-far[both])/1.5))*end[a]*end[b]
-        y = rest+np.bincount(a,push,n)-np.bincount(b,push,n)
+        # One walker makes all the room when the other stands still.
+        share = np.where(moving[a]==moving[b],.5,moving[a])
+        push = np.maximum(0,.62-gap*way)*way*ease(np.where(meet,(6-far[both])/4.4,(1.9-far[both])/1.5))*end[a]*end[b]
+        y = rest+np.bincount(a,push*share,n)-np.bincount(b,push*(1-share),n)
         y = np.clip(y,-half,half)
         a,side = i[post],posts[j[post]-n,2]
         for way in (1,-1):
@@ -789,14 +794,17 @@ def clashes(traffic,parked,t):
     return clash
 
 
-def standing(rows,places):
+def standing(rows,places,street_z=None):
     """Which of those standing here are clear of the whole camera passage."""
     at = np.asarray(places,float)[:,:3]
+    if street_z:
+        at = at.copy()
+        at[:,2] += street_z(at[:,:2])
     return ~met(rows,at[None],np.array([0.,1.]),(.35,.35,.35,1.9))
 
 
 def unmet(host,places):
-    kept = free(host,places,lambda rows: standing(rows,places))
+    kept = free(host,places,lambda rows: standing(rows,places,host.mesh.about["street_z"]))
     return np.ones(len(places),bool) if kept is None else kept
 
 
@@ -827,7 +835,7 @@ def pavement(scene,host,t,name,seed,eye,fov,pixels=1080):
     """Those on foot, as drawings for crowd.at_once()."""
     for people,label,there in on_foot(scene,host,name,seed):
         if people is not None and np.any(there>0): yield people.drawing(t,label,eye,host.transform[None],np.asarray(host.position)[None],None,
-                                                                        host.casts_shadow,host.material.tag,True,fov,pixels,there)
+                                                                        host.casts_shadow,host.material.tag,True,fov,pixels,there,street_z=host.mesh.about["street_z"])
 
 
 def flowing(host,t,life,lens=None):
@@ -962,11 +970,9 @@ def ride(scene,host,t,name,town,daylight,eye,fov,pixels=1080,target=None):
             at,turn,paint,ids,travel,which,fixed,east = (a[keep] for a in (at,turn,paint,ids,travel,which,fixed,east))
         parts = drawn(scene,f"{name}.cars{car}",name,kinds,which,at,turn,paint,ids,travel,eye,fov,host.material.tag,host.casts_shadow,daylight,target)
         if lost: continue
-        lit = len(getattr(scene,"glows",()))
+        lit = beams(scene,np.array([lights(k) for k in kinds])[which],at,turn) if daylight else None
         town.traffic.append((parts,fixed,east,lit))
-        if daylight:
-            beams(scene,np.array([lights(k) for k in kinds])[which],at,turn)
-            continue
+        if daylight: continue
         # Without the sky's own light there are no lamps in the street either. Lay their pools on the road.
         beam = Swarm(POOL,at,turn,light=True,ids=ids,
                      data=np.array([lights(k)[0] for k in kinds])[which],tag=host.material.tag)

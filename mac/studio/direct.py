@@ -1121,7 +1121,7 @@ class Stage:
         Use blocks={"1,1":"park"} on the grid or {"mill+0":"empty"} on streets={"mill":[[-30,0],[30,0]]}.
         Ask the result for plan(), block("1,1"), corner("1,1","sw") or lane("north",-30)."""
         from .lens import view, projection
-        from .urban import city, drive, terrain, landing, row, TOWNS
+        from .urban import city, drive, terrain, landing, layout
         key = terrain(town,self.meshes,ground)
         ground = None
         if key is not None:
@@ -1131,12 +1131,11 @@ class Stage:
                 ground = one.mesh,tuple(one.position-pos),tuple(one.transform.ravel()),getattr(one,"studio_primitive",(None,))[0]=="terrain"
                 if hasattr(one.mesh,"at") and hasattr(one.mesh,"positions") and self.view is getattr(self,"outlook",None):
                     centre = landing(*ground)+pos
-                    extent = size or row(TOWNS,town).get("size",720 if town is None else 120)
+                    extent = size or layout(town).get("size",120)
                     a = np.arange(12)*np.pi/6
                     x,y = centre[:2,None]+extent*.69*np.array([np.sin(a),-np.cos(a)])
                     i = np.argmin(one.mesh.at(x,y)["height"])
                     self.camera((x[i],y[i],centre[2]+.36*extent),centre+[0,0,.05*extent],43,far=one.mesh.reach)
-        if isinstance(town,dict) and "ground" in town: town = {k:v for k,v in town.items() if k!="ground"}
         pixels = getattr(self.scene,"pixels",1080)
         seat = self._seat(name)
         eye,carried,camera = self._lens(pos)

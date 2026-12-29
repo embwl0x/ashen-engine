@@ -1518,6 +1518,12 @@ out float vEmission;
 flat out float vTag;
 flat out float vOptics;
 out vec3 vLocal; // the mesh's own coordinates
+#if ASHEN_CITY
+flat out vec3 townX, townY;
+vec3 townAxis(vec3 axis) {
+    return axis+2.0*cross(data.yzw,cross(data.yzw,axis)+(1.0+data.x)*axis);
+}
+#endif
 // ASHEN_DATA flat out vec4 vData;
 out float vLies;  // 1 where it lies in the mirror plane, before a MOVE hook raises waves on it
 out float vHolds;
@@ -1584,6 +1590,8 @@ void main() {
     vNormal = facing;
     vAlbedo = tint;
 #if ASHEN_CITY
+    townX = townAxis(vec3(1,0,0));
+    townY = townAxis(vec3(0,1,0));
     vFinish = finish.z == -20.0 ? vec3(.27, 0, 13.0/128.0) : finish;
     int masonry = int(round(abs(vFinish.z)*128.0));                  // a wet street, or a canal
     if ((masonry & 15) == 3) masonry &= 127;                         // a wall has the size of its windows there
@@ -1668,6 +1676,9 @@ in float vEmission;
 flat in float vTag;
 flat in float vOptics;
 in vec3 vLocal;
+#if ASHEN_CITY
+flat in vec3 townX, townY;
+#endif
 // ASHEN_DATA flat in vec4 vData;
 in float vLies;
 in float vHolds;
@@ -1763,7 +1774,7 @@ float roadHollow(vec3 q, float rut, float gutter, float level, float px) {
 }
 
 // What a shop window throws back of the street, and how much of it. The way it faces comes with the light of its room.
-vec4 cityGlass(vec3 q, vec3 v, float turn, float px) {
+vec4 cityGlass(vec3 q, vec3 v, mat3 axes, float turn, float px) {
     float a = (turn-1.0)*.0981748;
     vec3 outward = vec3(cos(a),sin(a),0), d = reflect(-v,outward);
     float facing = saturate(dot(outward,v));
@@ -1772,6 +1783,7 @@ vec4 cityGlass(vec3 q, vec3 v, float turn, float px) {
     float die = cityDie(vec2(floor(at.x/11.0),7.0));
     vec2 g = abs(fract(at/vec2(2.7,3.1))-.5);
     float panes = mix(step(g.x,.26)*step(g.y,.28),.29,smoothstep(.2,.7,2.0*px));
+    d = axes*d;
     vec3 up = vec3(d.xy,max(.04,d.z));
     vec3 air = view.daylight.x>0.0 ? daylightReflection(up,.12) : mix(view.horizonAndFog.xyz,view.zenithAndTime.xyz,sqrt(saturate(d.z)));
     vec3 wall = at.y<0.0 ? air*.2 : air*mix(vec3(.42,.33,.26),vec3(.34,.36,.37),fract(die*31.0))*mix(1.0,.35,panes);
@@ -1782,6 +1794,7 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
     const int ROAD = 0, WALK = 1, FACE = 3, LAID = 4, COURSE = 5, TRIM = 6, ROOF = 7;
     const int LAMP = 8, SIGN = 9, AWNING = 10, SIGNAL = 11, DOOR = 12, VEHICLE = 13;
     vec3 q = vLocal;
+    mat3 axes = mat3(townX,townY,cross(townX,townY));
     float z = q.z, seed = vFinish.x, night = cityNight();
     float px = max(length(dFdx(q)), length(dFdy(q)));
     vec3 warm = vec3(1, .51, .21), cool = vec3(.71, .86, 1);
@@ -1799,7 +1812,7 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
         aglow = base*(vFinish.x-64.0*turn)*vec3((ivec3(round(vFinish.y))>>ivec3(0,5,10))&31)*(view.daylight.z*(.27+.73*night)/31.0);
         crease = 0.0; rough = .7;
         if (turn>0.0) {
-            vec4 glass = cityGlass(q,v,turn,px);
+            vec4 glass = cityGlass(q,v*axes,axes,turn,px);
             if (view.daylight.x>0.0) aglow += base*daylightReflection(vec3(0,0,1),.12)*(.09+.04*n.z);
             aglow = mix(aglow,glass.xyz,glass.w);
         }
@@ -1909,7 +1922,7 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
         base *= 1.0-.56*smoothstep(.3,.8,n.z)*max(water,wet ? .9*film*(1.0-snowfall) : 0.0);
         rough = .97;
     }
-    if (part == WALK || n.z > .6 || part == ROOF) {
+    if (part == WALK || dot(n,axes[2]) > .6 || part == ROOF) {
         vec2 tile = q.xy/(part == WALK ? 1.48 : 3.47);
         vec2 joint = abs(fract(tile)-.5);
         // Slabs come from many carts and are trodden for years. A roof is one sheet.
@@ -1930,6 +1943,9 @@ void citySurface(vec3 n, vec3 v, inout vec3 base, inout vec3 aglow, inout float 
         }
         return;
     }
+    // Bays, courses and the street across the way turn with the house. The sky stays put.
+    n = n*axes;
+    v = v*axes;
     vec3 side = normalize(vec3(-n.y, n.x, 0)+1e-6);
     float u = dot(q, side);
     crease = .46+.54*smoothstep(0.0, 83.0, z);
