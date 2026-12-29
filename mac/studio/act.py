@@ -578,16 +578,16 @@ def casting(settings,seed):
     return key,json.dumps(style)
 
 
-def acted(past,t,settings,seed,color,pos,heading,props,lens,wind):
+def acted(past,t,settings,seed,color,pos,heading,props,lens,wind,check=None):
     """Somebody who does something. Who names no other thing hangs on none, and is only written down. Who does may move it,
     and the next line may ask where it is now, so the bones move at once and the body round them is written down."""
     plain = lambda q: json.dumps(q,default=str).replace("_"," ")
     said = plain(settings)
-    if "rig" in settings or any(plain(k)[1:-1] in said for k in props):
+    if check or "rig" in settings or any(plain(k)[1:-1] in said for k in props):
         if past is ALONE:
             call = perform,None,t,settings,seed,color,pos,heading,{k:copy(v) for k,v in props.items()},lens,wind
             past = Shown(call=call,duration=t),None
-        made = act(t,settings,seed,color,pos,heading,props,lens,wind)
+        made = act(t,settings,seed,color,pos,heading,props,lens,wind,check)
         return Later((clad,past,*made),person=True) if type(made) is tuple else made
     call = t,settings,seed,color,pos,heading,{},lens,wind
     if past is ALONE: past = Shown(call=(perform,None,*call),duration=t),None
@@ -599,7 +599,7 @@ def perform(past,*args,still=False):
     return clad(past,*made,still=still) if type(made) is tuple else made
 
 
-def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
+def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0),check=None):
     """Resolve named places on the original mesh, in its own units, before moving anything. Moves the props and gives what
     clad() needs for the person. An animal comes whole."""
     verbs = VERBS|{k:read(v) for k,v in settings.get("verbs",{}).items()}
@@ -634,7 +634,7 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
     if "rig" in settings:
         from .body import creature
         spec = settings["rig"]
-        mesh = creature(json.dumps(dict(like=spec) if isinstance(spec,str) else spec),rows,t,pos,heading,color,settings.get("gravity",9.81),lens,wind)
+        mesh = creature(json.dumps(dict(like=spec) if isinstance(spec,str) else spec),rows,t,pos,heading,color,settings.get("gravity",9.81),lens,wind,check)
         if notice: mesh.deed["read_as"] = notice
         return mesh
     key,style = casting(settings,seed)
@@ -730,6 +730,12 @@ def act(t,settings,seed,color,pos,heading,props,lens=None,wind=(0,0)):
         speed /= 1+.24*impairment+strain*(.72 if "sitting" in row else .24)+.65*kg/b.who["weight"]
         end = row.get("by",start+(approach+row.get("seconds",span))*np.sqrt(size)/speed)
         if end<=start or span<=0: raise ValueError("Give a positive duration or a later by in seconds")
+        if check:
+            check.times.update((start,end))
+            if "release" in row:
+                check.times.add(start+(release+fall)*(end-start)/span)
+            for beat in beats or ():
+                check.times.add(start+beat["at"]*(end-start)/span)
         u = np.clip((t-start)/(end-start),0,1)
         if "release" in row:
             dt = np.clip(span*u-release,0,fall)

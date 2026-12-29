@@ -446,7 +446,8 @@ def built_in_turn(objects):
 
 
 class Shot:
-    def __init__(self, data, ready=None, apart=(), *, defer=False):
+    def __init__(self, data, ready=None, apart=(), *, defer=False, city_pixels=1080):
+        self.city_pixels = city_pixels
         self.written, self.asking, self.spots, self.carriers = data, [], {}, {}
         self.data = data = check(data, self.where, apart)       # as it is drawn, with every group and copy laid out
         by_way = [v for v in data.get("tracks",{}).values() if isinstance(v,ways.Track)]
@@ -553,7 +554,7 @@ class Shot:
                     town = item.get("town")
                     camera = data["camera"]
                     eye = rotate(*item.get("rotation",())).T @ np.subtract(camera["eye"],item.get("position",[0]*3))
-                    opts["lens"] = tuple(eye),2*np.tan(np.radians(camera.get("fov",45)*.5))/1080
+                    opts["lens"] = tuple(eye),2*np.tan(np.radians(camera.get("fov",45)*.5))/city_pixels
                     if make is city and (ground:=terrain(town,self.meshes)):
                         site = data["objects"].get(ground,{})
                         if not hasattr(self.meshes.get(ground),"positions"):
@@ -652,7 +653,7 @@ class Shot:
         if not defer:
             self.direct(None)
 
-    def direct(self,height):
+    def direct(self,height,check=None):
         self.piece_detail = height
         data = self.data
         views = {"camera": data["camera"], **data.get("views", {})}
@@ -667,7 +668,7 @@ class Shot:
         for name, view in views.items():
             if "fly" in view:
                 from .flight import through
-                self.flights[name] = through(self, name, view)
+                self.flights[name] = through(self, name, view, check)
         if self.flights:
             self.data = dict(data, flight_eyes=np.vstack([f.eyes for f in self.flights.values()]))
         if self.covers or any(hasattr(m,"grove") and any(m.plants) or hasattr(m,"rule") for m in self.meshes.values()):
@@ -675,7 +676,7 @@ class Shot:
             self.sites["route"] = tuple(map(tuple,self.data["flight_eyes"])) if self.flights else tuple(tuple(pose(data,t)["camera"]["eye"]) for t in times)
         if self.words:
             self.attention = Attention(data)
-            scene, camera = self.frame(0)
+            scene, camera = self.frame(0, still=bool(check), check=check)
             for path,word in self.words.items():
                 sharp(self,scene,camera,word,0,f"$.{path}.focus")  # a wrong name is told at once
 
@@ -691,7 +692,7 @@ class Shot:
     def __reduce__(self):
         # What direct() found out goes along, so nobody plans the same flights again or draws at another detail.
         return opened, (self.written, self.data["duration"], {k: v for k, v in self.sites.items() if k in ("route", "passage")},
-                        {k: v for k, v in vars(self).items() if k in ("piece_detail", "flights", "crowd_views", "attention")}, self.data.get("flight_eyes"))
+                        {k: v for k, v in vars(self).items() if k in ("piece_detail", "flights", "crowd_views", "attention","city_pixels")}, self.data.get("flight_eyes"))
 
     def interval(self, time):
         cuts = self.data.get("cuts")
@@ -718,7 +719,7 @@ class Shot:
             camera["roll"] += turn
         return camera
 
-    def frame(self, time, frozen=None, raw=False, still=False):
+    def frame(self, time, frozen=None, raw=False, still=False, *, check=None):
         """The scene and the camera at a time. With `still` only the camera counts, and what is only written down is not made."""
         p = pose(self.data, time, weather=True)
         dynamics.apply_drops(self.drops,p,time)
@@ -726,6 +727,16 @@ class Shot:
         inside = next((k for k in self.places if (only := p["objects"][k].get("only")) is None or "room" in np.atleast_1d(only)), None)
         scene = Scene(surface_time=time)
         scene.still = still
+        if check:
+            scene.check = check
+            check.actions(self.actions, self.told(), self.covers)
+            for name, item in p["objects"].items():
+                if item["shape"] == "person":
+                    check.person(name, item.get("person", {}), item.get("seed", 0))
+                elif item["shape"] == "measured":
+                    check.actors.add(name)
+                    check.moves(item.get("goal"))
+                check.moves(item.get("do",item.get("clip")))
         if not still and not raw:
             from .lens import passage
             scene.passage = partial(passage, self)
@@ -757,6 +768,9 @@ class Shot:
             if any(k in p for k in ("volumes","water","weather")):
                 from .nature import apply_json
                 apply_json(scene, p, time)
+            if check:
+                finish(scene.objects, {})
+                return self.focused(scene, whole_view(scene, self.lens(camera)), word, time)
             if still: return scene,self.lens(camera)
             if self.covers or any(getattr(o.material,"made",None) for o in scene.objects):
                 from .grow import cover
@@ -832,7 +846,7 @@ class Shot:
             for key,(_,opts) in self.cities.items():
                 item = p["objects"][key]
                 at,turn = transform(key)
-                lens = view(self.sites.setdefault("lenses",{}),key,turn.T@np.subtract(camera["eye"],at),camera.get("fov",45),1080)
+                lens = view(self.sites.setdefault("lenses",{}),key,turn.T@np.subtract(camera["eye"],at),camera.get("fov",45),self.city_pixels)
                 town = item.get("town")
                 rows = scene.passage(key) if hasattr(scene,"passage") else None
                 if lens!=opts["lens"] or town!=opts.get("town") or p.get("state")!=opts["state"] or rows is not None and rows is not opts.get("passage"):
@@ -859,14 +873,14 @@ class Shot:
             if camera:
                 lens = hold(self.sites.setdefault("lenses",{}),("actor",name),np.subtract(camera["eye"],pos),camera.get("fov",45),getattr(self,"piece_detail",None) or 1080)
             actors[name] = acted(past(name),time,entry["person"],entry.get("seed",0),materials.get(entry.get("material"),Surface("#286776")).color,
-                                 pos,entry.get("rotation",[0,0,0])[2],props,lens,wind)
+                                 pos,entry.get("rotation",[0,0,0])[2],props,lens,wind,getattr(scene,"check",None))
         def target(name):
             if name not in p["objects"]: raise Problem("toward",f"No object called {name}")
             return self.where(name,time)
         def drawing(key,item):
             mesh,(R,T),(at,turn) = self.meshes[key],ways.frames(self.data,key,p),transform(key)
             if state:=p.get("state"): mesh = self.company(key,item,state,wind)
-            return mesh.drawing(time,key,camera["eye"],R @ turn,R @ at+T,target,item.get("casts_shadow",True),fov=camera.get("fov",45),pixels=getattr(self,"piece_detail",None) or 1080,aim=camera["target"],lens=getattr(self,"crowd_views",None))
+            return mesh.drawing(time,key,camera["eye"],R @ turn,R @ at+T,target,item.get("casts_shadow",True),fov=camera.get("fov",45),pixels=getattr(self,"piece_detail",None) or 1080,aim=camera["target"],lens=getattr(self,"crowd_views",None),check=getattr(scene,"check",None))
         items = p["objects"] if only is None else {only:p["objects"][only]}
         if self.crowds:
             from .crowd import at_once
@@ -1040,9 +1054,10 @@ class Shot:
                     from .urban import hang
                     hang(scene,host,time,key)
         scene.pixels = getattr(self,"piece_detail",None) or 1080
-        for key,(i,_) in self.cities.items():
-            from .urban import drive
-            drive(scene,scene.objects[i],time,key,p["objects"][key].get("seed",0),camera["eye"],camera.get("fov",45),scene.pixels)
+        if not getattr(scene,"check",None):
+            for key,(i,_) in self.cities.items():
+                from .urban import drive
+                drive(scene,scene.objects[i],time,key,p["objects"][key].get("seed",0),camera["eye"],camera.get("fov",45),scene.pixels)
         if self.cars:
             from .traffic import wheel, reserve
             for key,i in self.cars.items():
@@ -1151,7 +1166,7 @@ def corners(mesh):
 
 def opened(written, duration, sites, known, eyes):
     """A shot as it is, in another process."""
-    shot = Shot(written, defer=True)
+    shot = Shot(written, defer=True, city_pixels=known.get("city_pixels",1080))
     shot.data["duration"] = duration
     if eyes is not None: shot.data = dict(shot.data, flight_eyes=eyes)
     vars(shot).update(known)

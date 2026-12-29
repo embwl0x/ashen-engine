@@ -435,9 +435,24 @@ class Crowd:
         body = np.searchsorted([-1340,-405,-96],-dots(.96,1.19))
         return np.stack((body,np.searchsorted([-1050,-370,-96],-dots(1.55,.42)/(scale**.5))))
 
-    def drawing(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080,density=1,aim=None,lens=None):
+    def drawing(self,t,name,eye,R,T,target,shadow=True,tag=0,city=False,fov=45,pixels=1080,density=1,aim=None,lens=None,check=None):
         start,turn,lap = self.places(t,R,T,target)
         start,turn = start.reshape(-1,3),turn.reshape(-1,3,3)
+        if check:
+            # A whole cycle of clothes per face would cost as much as the film. Keep the actual paths and focus points.
+            from ashen_core import box
+            for _, path, period in self.routes:
+                check.times.update((*path[1],period))
+            yield []
+            start = self.travelled(start,turn,t)
+            keep = np.tile(self.present,len(R))
+            height = np.tile(self.stature,len(R))
+            main = Swarm(box(.34,.22,1.8),start[keep],turn[keep],height[keep])
+            main.outline = True
+            check.crowd += main.count
+            self.locate(main,start,turn)
+            yield [main]
+            return
         if city and self.lanes:
             # In a town they walk round the camera as round anybody who stands in the way.
             far = np.asarray(eye)-start
@@ -622,14 +637,16 @@ class Crowd:
                 at = (1-u)*path[int(j)]+u*path[(int(j)+1)%len(path)]
                 start[pick] += (turn[pick]@(at*self.size[own[pick]])[:,:,None])[:,:,0]
         if not city:
-            main = out[0]
-            feet = start.reshape(len(R),-1,3)
-            rise = turn[:,:,2].reshape(feet.shape)*self.stature[None,:,None]
-            main.whole = np.concatenate((feet[:,self.present],(feet+1.8*rise)[:,self.present])).reshape(-1,3)
-            main.position = main.whole.mean(0)
-            foot, mid = feet.mean(0), (feet+.9*rise).mean(0)
-            main.joints = {str(i)+suffix:q[i] for i in np.flatnonzero(self.present) for suffix,q in ((".foot",foot),(".middle",mid))}
+            self.locate(out[0],start,turn)
         yield out
+
+    def locate(self,main,start,turn):
+        feet = start.reshape(-1,self.count,3)
+        rise = turn[:,:,2].reshape(feet.shape)*self.stature[None,:,None]
+        main.whole = np.concatenate((feet[:,self.present],(feet+1.8*rise)[:,self.present])).reshape(-1,3)
+        main.position = main.whole.mean(0)
+        foot, mid = feet.mean(0), (feet+.9*rise).mean(0)
+        main.joints = {str(i)+suffix:q[i] for i in np.flatnonzero(self.present) for suffix,q in ((".foot",foot),(".middle",mid))}
 
 
 @lasting

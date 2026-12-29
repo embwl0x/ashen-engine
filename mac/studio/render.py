@@ -688,6 +688,10 @@ def levels(pixels):
 def told(draw, shot, time):
     """What stands in a shot at one moment, counted as it would be drawn."""
     scene, _ = draw.pose_at(time)
+    return counts(shot, scene, time)
+
+
+def counts(shot, scene, time):
     # Traffic and broken pieces can follow the last named mesh.
     names, each = iter(shot.meshes), []
     for i, o in enumerate(scene.objects):
@@ -745,15 +749,21 @@ def optics(shot, options, *args, resolve_settings=resolve):
     return plan, settings
 
 
-def planned(shot, action, args, size, wide, frames, fps, resolve_settings=resolve):
-    """How a shot is to be drawn: the plan, the settings of the renderer, and whether what it shows stands still."""
+def edges(shot, args):
+    """Samples requested by the shot before the device chooses how to gather them."""
     options = dict(args)
-    if action=="render" and hasattr(shot,"find_cuts"): shot.find_cuts()
     if getattr(shot,"places",None) and args.get("quality","film")=="film":
         options.setdefault("subframes",48)            # soft edges of a cut-out add up from many samples
     sharp = args.get("subframes")==1 or args.get("quality")=="standard" and not any(args.get(k) for k in ("subframes","shutter","aperture","focus"))
     if not sharp and getattr(shot,"soft",False):
         options.setdefault("subframes",32 if options.get("quality","film") == "film" else 12)      # a soft edge is many sharp ones
+    return options, sharp
+
+
+def planned(shot, action, args, size, wide, frames, fps, resolve_settings=resolve):
+    """How a shot is to be drawn: the plan, the settings of the renderer, and whether what it shows stands still."""
+    if action=="render" and hasattr(shot,"find_cuts"): shot.find_cuts()
+    options, sharp = edges(shot, args)
     plan, settings = optics(None if sharp else shot,options,action,size,*wide,frames,fps,resolve_settings=resolve_settings)
     prepare(shot,plan)
     if resolve_settings is resolve and "samples" not in args: gathers(shot,plan,settings,action=="render",size=="draft","subframes" not in args)
