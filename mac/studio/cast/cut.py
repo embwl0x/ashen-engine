@@ -365,6 +365,7 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
     def when(g): return 0 if "legs" in g else 1+(g.get("opening",0)>=2.5) if "length" in g else 3 if "wound" in g or g.get("folds") else 2
     hoods = [g for g in w["wear"] if "hood" in g and "length" not in g]
     wear,skin = [dict(g,_layer=i) for i,g in enumerate(sorted((g for g in w["wear"] if g not in hoods),key=when))],w["skin"]
+    if any(g.get("size",1)<=0 for g in wear): raise Problem("wear.size","Give a positive circumference in cm or omit size to fit the wearer")
     m = dict(human.MEASURES,male=w["male"],build=w["build"],waist=w["waist"],
              blood=skin["blood"]) | w.get("measures",{}) | w["body"] | w["face"]
     m["age"] = np.clip((w["age"]-34)/51,0,1)
@@ -647,7 +648,6 @@ def tailor(w,b,j,head,names,combed=True,shared=False,fine=False,pair=False):
     def wrap(q,path,mask,length,opening=0,part=None):
         """A tube of cloth around a path. The width is what the tape says plus the ease, and never much less than above."""
         if length<=0: raise Problem("wear","Give a positive length or legs in cm")
-        if q.get("size",1)<=0: raise Problem("wear.size","Give a positive circumference in cm or omit size to fit the wearer")
         far,tape = measured(path,mask,part=part)
         l = np.linspace(far-length,far,max(4,round(length/PITCH)+1))
         center,x,y,reach = tape(l)

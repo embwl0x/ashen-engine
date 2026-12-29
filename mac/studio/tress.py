@@ -480,7 +480,12 @@ class Bulk:
     def __init__(self, path, width, step=.45, fine=.4, broad=1.15):
         q = path.reshape(-1, 3)
         self.step, self.low = step, q.min(0)-3.5-2*step
-        n = np.ceil((q.max(0)-self.low+3.5+2*step)/step).astype(int)+1
+        n = np.ceil((q.max(0)-self.low+3.5+2*step)/step)+1
+        # The density and its two blurs need three floats per cell, even between distant locks.
+        if not n.prod() <= 8*POINTS:
+            from .schema import Problem
+            raise Problem("hair", "The hair spreads too far. Give lengths in cm and reduce volume or wave, for example {length:30,volume:1}")
+        n = n.astype(int)
         i = ((q-self.low)/step+.5).astype(int)
         fibre = (np.linalg.norm(np.gradient(path, axis=1), axis=2)*np.reshape(width, (-1, 1))).ravel()
         F = (np.bincount(np.ravel_multi_index(i.T, n), fibre, n.prod()).reshape(n)/step**3).astype("f4")

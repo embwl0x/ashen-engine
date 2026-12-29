@@ -48,6 +48,12 @@ def actor(q):
         if "brow_"+side in q: row["feel"]["browOuterUp_"+side[0].upper()] = q["brow_"+side]
         if "smirk" in q: row["feel"]["mouthSmile_"+side[0].upper()] = max(0,.49*sign*q["smirk"])
     if not row["feel"]: del row["feel"]
+    if "pose" in q: row["pose"].update(q["pose"])
+    if "do" in q:
+        move = q["do"]
+        if isinstance(move,list) and len(move)==1: move = move[0]
+        if not isinstance(move,str): raise Problem("cast.do",'Give one crowd action such as "wave". For a sequence use who.moves or s.person')
+        row["do"] = move
     row["grip"] = {k[0]:q.get(k+"_fingers",[q.get(k+"_grip",.16)]*5) for k in ("left","right")}
     row.update(rhythm=q.get("tempo",1),load=q.get("load_kg",0))
     if "stride" in q: row["step"] = .55*q["stride"]
