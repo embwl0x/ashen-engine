@@ -232,16 +232,10 @@ def scalp(looks, p, color, o=(0, 0, EYES), strength=.75, hairline=0, recession=0
 
 def stubbled(looks, p, color, o=(0, 0, EYES), strength=.26):
     """Shaved skin keeps a shadow of the beard."""
-    a = strength*shaved(p-np.asarray(o, float))[:, None]; out = looks.copy(); out[:, :3] = looks[:, :3]*(1-a)+(np.asarray(color)*1.1+.012)*a; return out
+    a = strength*edged(cheek(p-np.asarray(o, float)))[0][:, None]; out = looks.copy(); out[:, :3] = looks[:, :3]*(1-a)+(np.asarray(color)*1.1+.012)*a; return out
 
 
 CHIN = np.array([(0, -4.5), (13, -4.7), (22, -5.5), (36, -5.5), (50, -4.6), (62, -3.5), (74, -2.0), (84, -.4), (85, -30), (180, -30)])
-
-
-def shaved(q):
-    """How much beard a place on the face has, 0 to 1, in the head's own frame. The lips stay clear."""
-    a = np.degrees(np.arctan2(np.abs(q[:, 0]), -q[:, 1]-.5)); top = np.clip((np.interp(a, CHIN[:, 0], CHIN[:, 1])-q[:, 2])/1.1, 0, 1); low = np.clip((q[:, 2]+12.6+.05*a)/1.6, 0, 1)
-    lips = np.clip((np.hypot(q[:, 0]/2.55, (q[:, 2]+6.7)/1.12)-1)/.25, 0, 1); return top*low*np.where(q[:, 1] < -6, lips, 1)*np.clip((84-a)/14, 0, 1)*np.where(q[:, 2] < -9.5, np.clip((62-a)/22, 0, 1), 1)
 
 
 def retreat(q,hairline,recession):
@@ -787,8 +781,8 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
     if grown:                                                              # which gets the rest
         bearded = 10000*bool(h.get("beard") and not j)
         room = int(max((POINTS-8*bearded)/K-sum(len(p) for p,*_ in rows),.5*POINTS/K))
-        fuzz = min(5000,room//4) if not j else 0                                # short ones at the edge, of 7 points each
-        many = int(min(count or 90000-fuzz-bearded,.92*room-fuzz*7/K if not j else 3600 if j<2 else 2600))
+        fuzz,short = min(5000,room//4,count or 5000) if not j else 0,K if clay else 7    # short ones at the edge and their points, as many as the others have where bones move them
+        many = int(min(count or 90000-fuzz-bearded,.92*room-fuzz*short/K if not j else 3600 if j<2 else 2600))
         heavy = h.get("thickness",1)*h.get("density",1)
         r,n,edge,split = rooted(mesh,h,o,seed,many,1 if j else np.clip(breadth(many)*heavy/.0085,1,5))
         cut,ropes,fringe,bare = plan(h,head,r,edge,inner,seed)
@@ -850,11 +844,11 @@ def hair(clay,mesh,color,o=(0,0,EYES),*,locks=(),guides=(),sheets=(),streaks=0,c
         q,m = scatter(mesh,3*fuzz,dice,lambda v: (abs(line(v-o,h)-.8)<2)&(v[:,2]>o[2]-9))
         e = line(q-o,h)
         some = np.flatnonzero(dice.random(len(q))<smooth_(-1.2,.5,e)*smooth_(2.8,.8,e))[:fuzz]
-        p,w = down(rows[0][0],r,q[some],m[some],e[some],cut,seed)
+        p,w = down(rows[0][0],r,q[some],m[some],e[some],cut,seed,short)
         p = under(p,trim,o)
         if clay: p = clear(clay,p,.02,over)
         tone_ = shades(dye+(np.array([.5,.47,.42])-dye)*(dice.random((len(p),1))<h.get("grey",0)),len(p),dice,.15,.02)
-        tone_ = (pale(tone_,e[some])*(1-.48*h["wet"]))[:,None]*np.linspace(.62,.8,7)[:,None]
+        tone_ = (pale(tone_,e[some])*(1-.48*h["wet"]))[:,None]*np.linspace(.62,.8,short)[:,None]
         g = ribbons(p,.0085*heavy**.5*w,tone_,taper=(1,1,.8,.5,.1))
         f = Figure(np.vstack((f.positions,g.positions)),np.vstack((f.normals,g.normals)),np.vstack((f.surface,g.surface)),
                    np.concatenate((f.corners,g.corners+len(f.positions))).astype("u4"))

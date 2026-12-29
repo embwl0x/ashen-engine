@@ -685,18 +685,19 @@ def grow(head, r, n, edge, cut, ropes=(), fringe=None, *, seed=3, K=None, guides
     return path, fine, own
 
 
-def down(path, r, q, n, edge, cut, seed, K=7):
+def down(path, r, q, n, edge, cut, seed, K):
     """The short fine hairs at the edge of growth, rooted in `q`. Each goes the way of the hairs `path` that grow beside it from `r`,
     more or less, and stays behind."""
     N, dice, v = len(q), chance(seed, "down"), np.linspace(0, 1, K)
-    far, i = cKDTree(r).query(q, 3, workers=hands())
+    near = range(1, min(3, len(r))+1)
+    far, i = cKDTree(r).query(q, near, workers=hands())
     w = 1/(far+.2)
     w /= w.sum(1, keepdims=True)
     long = np.minimum(.25+.35*dice.random(N)+2.6*edged(edge)[2]*dice.random(N)**2.5, .5*cut.length)
     part = path[:, :max(2, int(np.ceil(path.shape[1]*.6)))]
     lain = run(part)[:, -1]
     d = 0
-    for k in range(3):
+    for k in range(len(near)):
         d = d+(along(part[i[:, k]], (long/np.maximum(lain[i[:, k]], .1))[:, None]*v)-part[i[:, k], :1])*w[:, k, None, None]
     a, bow = dice.normal(0, .2, (N, 1, 1)), dice.normal(0, .2, (N, 1, 1))*v[None, :, None]
     side = np.cross(n[:, None], d)
