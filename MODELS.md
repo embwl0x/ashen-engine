@@ -30,7 +30,7 @@ The returned `model` names the copy in `takes/models/`. Run `bring` with its nam
 
 Keep the original model file unchanged at the same path. Ashen can reread it when the importer changes. Without it, Ashen can still draw the saved copy but cannot change its import settings.
 
-On Linux, import files and change settings with the [local launcher](LINUX.md#import-a-model). For MCP and `agent call`, use the saved name in place of the path.
+On Linux, import files and change settings with the [local launcher](https://github.com/embwl0x/ashen-engine/blob/main/LINUX.md#import-a-model). For MCP and `agent call`, use the saved name in place of the path.
 
 On Mac, over MCP call `ashen_bring` with `{"model": "/path/robot.glb"}`. `./run.sh agent call` takes `{"action": "bring", "model": "/path/robot.glb"}`.
 

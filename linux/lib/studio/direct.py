@@ -15,6 +15,7 @@ _metal = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_metal)
 Stage, primitive, Placed, OWN = _metal.Stage, _metal.primitive, _metal.Placed, _metal.OWN
 triangles = _metal.triangles
+LAMP_POWER_MAX = _metal.LAMP_POWER_MAX
 
 CORE = Path(__file__).resolve().parents[2] / "core.glsl"
 HOOKS = _metal.HOOKS

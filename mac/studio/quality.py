@@ -39,6 +39,9 @@ OPTIONS = {
 
 def feature_report():
     caps = dict(renderer.capabilities(), hevc_hardware_1080p=renderer.hevc())
+    caps.update(presets=PRESETS, codecs=CODECS, frame_rates=list(STUDIO_FPS))
+    if not caps["device"]:
+        return dict(caps, note="No Metal device is available to this process. Check a scene with agent validate. Preview, board, render and their dry runs need a Metal device.")
     suggested = {"quality": "cinema"}
     if not caps["ray_tracing"]:
         suggested["lighting"] = "raster"
@@ -46,7 +49,6 @@ def feature_report():
         suggested["codec"] = "h264"
     return {**caps, "suggested_render": suggested,
             "suggested_4k": {"quality":"film","size":"4k","fps":60,"codec":"h264"},
-            "presets": PRESETS, "codecs": CODECS, "frame_rates": list(STUDIO_FPS),
             "note": "HEVC hardware probe uses 1080p. The writer checks the requested profile and dimensions at export."}
 
 

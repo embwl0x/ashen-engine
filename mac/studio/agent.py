@@ -20,7 +20,7 @@ import traceback
 
 from PIL import Image
 from frame_rates import STUDIO_FPS
-from .ask import HELPERS, ask, books, field, library, named_cut, preset, preset_index, search, method, methods, missing, names, nearest, props, recipe, shot
+from .ask import HELPERS, ask, books, field, library, named_cut, preset, preset_index, search, method, methods, missing, names, nearest, props, recipe, shot, unavailable
 from .audio import soundtrack
 from . import film as films, point, sound
 from .crew import command
@@ -104,7 +104,7 @@ ACTIONS = {
               "wait":{**number(0,3600),"description":"Seconds to wait for a change on another side."}}),
     "film": ("Make a whole film from a folder of pictures or from a list of shots. Pass the folder of pictures, or a name, then follow `do` and `next` until ready is true. It draws a small version, watches it, says what a person would notice, and draws the full size when asked. Only what changed is drawn again.",
              {"film":{"type":"string","description":"A name for it, such as harbor. The same name takes it further. It lives in takes/films/NAME. On the command line also a folder of pictures, which become a film with every picture alive, or a folder with a film.json."},
-              "set":{"type":"object","description":"What to change in film.json, such as {\"shots\": [{\"name\": \"open\", \"scene\": \"halo\", \"seconds\": 3}], \"sound\": {\"soundtrack\": \"cinematic\"}}. Change one shot by its name: {\"shots\": {\"open\": {\"seconds\": 4}}}. A list replaces the list, null removes. `agent describe filmed` lists all."},
+              "set":{"type":"object","description":"Start with {\"shots\":[{\"name\":\"open\",\"scene\":\"halo\",\"seconds\":3}]}. Shorten it by name with {\"shots\":{\"open\":{\"seconds\":2}}}. A list replaces the list. null removes a field. `agent describe filmed` lists all."},
               "final":{"type":"boolean","description":"Draw the full size, add the sound and make a smaller copy for a phone."},
               "near":{"anyOf":[{"type":"string"},number(0,36000)],"description":"Look closer: a shot by name, or a second of the film."},
               "wait":{**number(0,3600),"description":"Seconds to wait for it before answering. It goes on drawing either way."},
@@ -121,6 +121,14 @@ ACTIONS = {
     "sound": ("Create a stereo WAV. Pass seconds and a soundtrack, musical parts or timed effects.",
               {"seconds":number(.01,3600), **sound.OPTIONS, "dry_run":OPTIONS["dry_run"]}),
 }
+PLACE = "Use agent bring PICTURE --kind place for a place or agent film FOLDER for a sequence of pictures. Building or drawing a figure from pictures needs a Mac."
+IMPORT = ("Bring in a model, a scene or a picture. "+PLACE, {
+    **ACTIONS["bring"][1],
+    "picture":{"type":"string","description":"A picture or the name of a saved place."},
+    "set":{"type":"object","description":"Change a model or a place."},
+    "near":{"anyOf":ACTIONS["bring"][1]["near"]["anyOf"],"description":"A name or [x, y, width] in pixels of the picture."},
+    "kind":choice("place","model","scene")})
+
 GUIDE = {
     "examples":list(BUILTINS),
     "discover":"Try describe object bottle for a scene in both languages, s.floor for a call, or camera.focus for one field. Separate names with commas.",
@@ -308,7 +316,7 @@ def inputs(action, script=False, local=False, *, backend=None):
     if action in ("schema", "capabilities"):
         return record({})
     standalone = action in ("score","sound","bring","sculpt","export","link","film","watch")
-    fields = {**({} if script or standalone else SOURCE), **ACTIONS[action][1]}
+    fields = {**({} if script or standalone else SOURCE), **offered(backend).get(action,ACTIONS[action])[1]}
     if action in DEFAULT_SIZE: fields["size"] = dict(SIZE,default=DEFAULT_SIZE[action])
     if backend and action in ("preview", "board", "render"):
         fields = {k: v for k, v in fields.items() if k not in OPTIONS}
@@ -760,7 +768,12 @@ def serve(*, backend=None):
 
 def offered(backend):
     """The actions that work here. A backend without the Mac's renderer leaves some out."""
-    return {k: v for k, v in ACTIONS.items() if not backend or (getattr(backend, "models", False) or k != "bring") and (backend.films or k != "film") and (getattr(backend, "sculptures", False) or k != "sculpt")}
+    if not backend: return ACTIONS
+    actions = dict(ACTIONS,bring=IMPORT)
+    if not getattr(backend,"models",False): actions.pop("bring")
+    if not backend.films: actions.pop("film")
+    if not getattr(backend,"sculptures",False): actions.pop("sculpt")
+    return actions
 
 
 def members(spec):
@@ -774,12 +787,11 @@ def within(spec, word):
         yield spec, spec["properties"][word]
     elif inner := members(spec):
         yield spec, inner
-    if "items" in spec:
-        if word.isdecimal():
-            prefix = spec.get("prefixItems", ())
-            yield spec, prefix[int(word)] if prefix and int(word)<len(prefix) else spec["items"]
-        else:
-            yield from within(spec["items"], word)
+    if word.isdecimal() and int(word)<len(spec.get("prefixItems",())):
+        yield spec, spec["prefixItems"][int(word)]
+    elif "items" in spec:
+        if word.isdecimal(): yield spec, spec["items"]
+        yield from within(spec["items"], word)
     for one in spec.get("anyOf", ()):
         yield from within(one, word)
 
@@ -805,7 +817,7 @@ def outline(spec, path):
     return result
 
 
-def lookup(spec, name, rest):
+def lookup(spec, name, rest, backend=None):
     path = name
     for word in rest:
         found = list(within(spec, word))
@@ -814,14 +826,20 @@ def lookup(spec, name, rest):
                 return
             close = get_close_matches(word, known, 3, .6)
             raise Problem("field", f"No field {word} in {path}. "+("Try "+", ".join(close) if close else "It has "+", ".join(known)))
+        # A named field takes precedence over a free choice of map key.
+        found = [(s,q) for s,q in found if word in s.get("properties",{})] or found
         branches = list({id(q):q for _,q in found}.values())
         spec = branches[0] if len(branches)==1 else {"anyOf":branches}
         path += "."+word
     required = all(word in holder.get("required",()) for holder,_ in found)
-    return {**field(path,spec,required),"field":word,"required":required,**outline(spec,path)}
+    entry = field(path,spec,required,backend,mapped=members(found[0][0]) is spec)
+    if spec is OBJECT.get(word) and word in unavailable(backend):
+        entry.pop("example")
+        entry["about"] = unavailable(backend)[word]
+    return {**entry,"field":word,"required":required,**outline(spec,path)}
 
 
-def known(text):
+def known(text, backend=None):
     """Only a list of names makes a batch. Descriptions can have commas of their own."""
     if text.lower().startswith("hair "): return named_cut(text[5:].lower())
     if text in SECTIONS or text in ACTIONS or text in SHAPES or text in HELPERS or text in books(): return True
@@ -831,12 +849,12 @@ def known(text):
     head,*rest = text.replace(" ",".").split(".")
     if head in ("object","shape") and len(rest)==1 and rest[0] in (*SHAPES,*methods()): return True
     if len(rest)>1 and " " in text: return False
-    spec = inputs(head,local=True) if head in ACTIONS else SECTIONS.get(head) or SCENE["properties"].get(head) or OBJECT.get(head)
+    spec = inputs(head,backend=backend) if head in ACTIONS else SECTIONS.get(head) or SCENE["properties"].get(head) or OBJECT.get(head)
     if rest and spec:
         try:
-            if lookup(spec,head,rest): return True
+            if lookup(spec,head,rest,backend): return True
         except Problem: pass
-    return text in library().exact
+    return text in library(backend).exact
 
 
 def answer(text, *, backend=None):
@@ -844,7 +862,7 @@ def answer(text, *, backend=None):
     text = text.strip()
     if "," in text:
         parts = [s.strip() for s in text.split(",")]
-        if not all(map(known,parts)): return ask(text)
+        if not all(known(part,backend) for part in parts): return ask(text,backend=backend)
         result = {}
         for part in parts:
             try: result[part] = answer(part,backend=backend)
@@ -852,27 +870,31 @@ def answer(text, *, backend=None):
                 result[part] = {"error":type(exc).__name__,"message":str(exc)}
         return result
     if text.endswith(".") and text.lower() not in preset_index(): text = text.rstrip(".")
-    if text in HELPERS or text.lower().startswith("hair "): return ask(text)
+    if text in HELPERS or text.lower().startswith("hair "): return ask(text,backend=backend)
     from .direct import HOOKS
-    if text in HOOKS or text.isupper() and text in library().exact: return library().exact[text]
+    if text in HOOKS or text.isupper() and text in library(backend).exact: return library(backend).exact[text]
     if text in ("shader","hooks","shader hooks"):
         return {"hooks":list(HOOKS),"more":"describe "+next(iter(HOOKS))}
     if text == "point":
         return {"description":point.__doc__, "schema":record({**POINT, **TIME},"take","spot"),
                 "example":{"action":"inspect","take":"shot-…","spot":[.5,.5]}}
     if text in ("s","s.*","python"):
-        return shot()
+        return shot(backend)
     if text == "listen" and not backend:
         return {"description":HOW, "example":"./run.sh agent listen --wait 600"}
+    topic = text.replace(" ",".").split(".")
+    if len(topic)>1 and (topic[0] in ("s","shape") or text.startswith("object ")):
+        if note := unavailable(backend).get(topic[1]): return {"about":note}
+    if text in SHAPES and text in unavailable(backend): return {"about":unavailable(backend)[text]}
     def framed(word):
         key = word if word in SHAPES else "s."+word
-        entry = library().exact[key]
+        entry = library(backend).exact[key]
         return {**entry,**recipe(word),"example":entry["example"]}
 
     if re.fullmatch(r"s\.\w+",text):
         word = text[2:]
         if word in methods(): return framed(word)
-        if word in names(): return {**library().exact[text],**method(word)}
+        if word in names(): return {**library(backend).exact[text],**method(word)}
         if word in SHAPES: return {"note":missing(word), **recipe(word)}
         raise Problem("name",missing(word))
     from .schema import ACTS, CHANGE, TOLD, CITY, SAID
@@ -882,18 +904,18 @@ def answer(text, *, backend=None):
         spec = SECTIONS.get(name) or SCENE["properties"].get(name) or OBJECT.get(name)
         if name=="city": spec = record(CITY)
         if name=="volume": spec = SCENE["properties"]["volumes"]["additionalProperties"]
-        if spec and next(within(spec, rest[0]),None) and (result := lookup(spec,name,rest)):
+        if spec and next(within(spec, rest[0]),None) and (result := lookup(spec,name,rest,backend)):
             if len(rest)==1 and (name=="town" and rest[0] in TOLD or name=="city" and rest[0] in SAID):
-                result.update(ask(text))
+                result.update(ask(text,backend=backend))
             return result
 
     from .schema import SKIES, CLOUDS, LIGHT
-    if text=="world": return {**library().exact["s.world"],**recipe("world"),**outline(SCENE["properties"]["world"],"world")}
+    if text=="world": return {**library(backend).exact["s.world"],**recipe("world"),**outline(SCENE["properties"]["world"],"world")}
     if text in ("cloud","clouds"): return {"clouds":CLOUDS,**outline(LIGHT["clouds"],"light.clouds")}
     if text=="sky": return {"skies":SKIES,**outline(SCENE["properties"]["light"],"light")}
     if text not in (*SECTIONS,*ACTIONS,*SHAPES,*methods(),"made","wear","top","soundtrack","instrument"):
         if row := preset(text): return row
-    if "." in text and text.split(".")[0] not in ACTIONS and (entry := library().exact.get(text)):
+    if "." in text and text.split(".")[0] not in ACTIONS and (entry := library(backend).exact.get(text)):
         return entry
     if text in ("made","wear","top"):
         text = "material."+text
@@ -905,7 +927,7 @@ def answer(text, *, backend=None):
         rows = books()[name]
         return dict(rows=list(rows),schema=sound.score.FIELDS if name=="soundtrack" else sound.VOICE)
     if name in ("render","score","sound") and len(rest)==1 and rest[0] in SOUND_FLAGS:
-        return library().exact["--"+rest[0]]
+        return library(backend).exact["--"+rest[0]]
     if name in ("object","shape") and len(rest)==1:
         word = rest[0]
         if word in SHAPES or word in methods():
@@ -914,28 +936,32 @@ def answer(text, *, backend=None):
             near = get_close_matches(word, OBJECT, 1, .75)
             if near: raise Problem("field", "Try describe object "+near[0])
             if close := nearest(word):
+                if close in unavailable(backend): return {"about":unavailable(backend)[close]}
                 return {"note":f"No shape called {word}. Try {close}.", **recipe(close)}
             raise Problem("shape", "Choose "+", ".join(SHAPES))
     if name in SECTIONS or name in ACTIONS:
-        fields = SECTIONS[name] if name in SECTIONS else inputs(name, local=True, backend=backend)
+        fields = SECTIONS[name] if name in SECTIONS else inputs(name, backend=backend)
     elif name=="crowd" and rest:
         fields = record({**OBJECT, "do":ACTS, "except":{**OBJECT["except"],"additionalProperties":CHANGE}})
     elif rest and name in SCENE["properties"]:                            # a field by its path in a scene, such as views.detail.focus
         fields = SCENE["properties"][name]
     else:
-        return ask(text)
+        return ask(text,backend=backend)
     if not rest:
         if name=="person":
-            return {**library().exact[name],"path":"objects.ID.person", **outline(fields,name),"animatable":list(PERFORMANCE)}
+            return {**library(backend).exact[name],"path":"objects.ID.person", **outline(fields,name),"animatable":list(PERFORMANCE)}
         if name in SECTIONS:
             about = {"about":"One shot in the list of a film, see FILMS.md. For a Python shot use describe s"} if name=="shot" else {}
-            return {"section":name,**library().exact.get("s."+name,{}),**about,**outline(fields,name)}
+            return {"section":name,**library(backend).exact.get("s."+name,{}),**about,**outline(fields,name)}
         action = record({"action":choice(name), **fields["properties"]},"action", *fields["required"])
-        return {**library().exact[name],"description":ACTIONS[name][0],**outline({**fields, **action},name)}
+        actions = offered(backend)
+        if name not in actions: raise Problem("action", "This backend does not offer "+name)
+        about = actions[name][0]
+        return {**library(backend).exact[name],"description":about,**outline({**fields, **action},name)}
     if " " in text and not next(within(fields,rest[0]),None):
-        return search(text)
-    result = lookup(fields,name,rest)
-    if not result: return ask(text)
+        return search(text,backend=backend)
+    result = lookup(fields,name,rest,backend)
+    if not result: return ask(text,backend=backend)
     return result
 
 
@@ -944,7 +970,7 @@ def direct_request(argv, *, backend=None):
     if argv[0] == "describe":
         if len(argv) == 1:
             return {"actions": {name: entry[0] for name,entry in offered(backend).items()},
-                    "sections":list(SECTIONS),"examples":list(BUILTINS),"shapes":SHAPES,"point":point.__doc__,"material":"describe made for rock, wood, cloth and more","shape":"describe object bottle gives size, defaults and both shots",
+                    "sections":list(SECTIONS),"examples":list(BUILTINS),"shapes":[k for k in SHAPES if not backend or k!="figure"],"point":point.__doc__,"material":"describe made for rock, wood, cloth and more","shape":"describe object bottle gives size, defaults and both shots",
                     "python shot":"describe s lists all a shot can use, describe s.text one of them","ask":"describe \"how do I make letters glow\" answers a question in plain words",
                     "example": {"action":"preview", "scene":"start"}, **({} if backend else {"listen":HOW})}
         return answer(" ".join(argv[1:]), backend=backend)
