@@ -605,10 +605,15 @@ class Drawing(Reader):
                 if preview:
                     self.framed[t] = framing(shot, *pose_at(t), w/h)
                 return frame
+        def moment(i):
+            if self.plan.get("paths"):
+                from ashen_core.renderer import shutter_moment
+                return shutter_moment(self.plan["paths"],total,i)
+            return (i+.5)/total
         if total==1 or not interval or preview:
             scene, camera = ready or pose_at(t)
         else:
-            scene, camera = pose_at(max(lo,t+interval*(.5/total-.5)))
+            scene, camera = pose_at(max(lo,t+interval*(moment(0)-.5)))
         if preview:
             self.framed[t] = framing(shot, scene, camera, w/h)
         if total == 1 or not interval:
@@ -616,7 +621,7 @@ class Drawing(Reader):
         # Evaluate animation at actual shutter times, even for previews.
         def exposure():
             for i in range(total):
-                sample = t+interval*((i+.5)/total-.5)
+                sample = t+interval*(moment(i)-.5)
                 if i or preview:
                     yield pose_at(min(hi,max(lo,sample)))
                 else:

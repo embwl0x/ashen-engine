@@ -259,6 +259,7 @@ class Stage:
             mesh, look, at, turn = bulb(ends[0], color, power, radius, ends[1])
             one = self.add(mesh, color, at, name=f"lamp{len(lamps)-1}", emission=look.emission, shadow=False, traced=False)
             one.transform = turn
+            one.bulb = len(lamps)-1
 
     def _pieces(self, name, start, build, breaks):
         if build is not None or breaks is not None:

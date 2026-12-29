@@ -78,7 +78,7 @@ struct Object {
     float place[12], turn[12], albedo[4], finish[4], data[4];
     uint64_t points, normals, surface, smoke, corners, later, wrap, paint, wear, marks;
     uint32_t glows; float upto;
-    uint32_t name, wrapped; float moment, emission; uint32_t triangles, spare;
+    uint32_t name, wrapped; float moment, emission; uint32_t triangles; float breeze;
 };
 static_assert(sizeof(Object) == 256);
 constexpr NSUInteger recordFloats = 36;
@@ -86,6 +86,7 @@ constexpr NSUInteger recordFloats = 36;
 constexpr MTLPixelFormat factFormats[] = {MTLPixelFormatRGBA32Float, MTLPixelFormatRGBA16Unorm, MTLPixelFormatRGBA16Snorm, MTLPixelFormatRGBA16Float, MTLPixelFormatRGBA8Unorm};
 // Someone in a crowd whose steps are all in one mesh, one after another.
 inline bool walks(const Object &o) { return o.finish[2] == -21.f && o.finish[0] < 0; }
+inline bool sways(const Object &o) { return o.finish[2] == -22.f && (o.data[0] != 0 || o.data[1] != 0); }
 constexpr NSUInteger rowBytes = 3 * sizeof(float);
 constexpr NSUInteger bindBytes = 32, boneBytes = 72 * sizeof(float), joinBytes = 160; // CoreBind, CoreBone and CoreJoin in Core.metal
 
@@ -825,7 +826,7 @@ struct CoreRenderer {
             }
             mach_port_deallocate(mach_task_self(),host);
             // Surface, sums, two cleaning buffers, colour and depth. Output includes bloom and three readbacks.
-            const NSUInteger need = (44+128+64+8+4)*width*height + (12+(w!=ow || h!=oh ? 8 : 0))*outWidth*outHeight + 8ul*size*size;
+            const NSUInteger need = (44+128+64+8+4)*width*height + (12+(w!=ow || h!=oh ? 8 : 0))*outWidth*outHeight + 8ul*sunLevels*size*size;
             if (need+std::min<NSUInteger>(whole/12,1ul<<30)>room)
                 throw std::runtime_error("Not enough free memory for photo. Use a smaller size or close another renderer.");
         }
@@ -1465,10 +1466,9 @@ struct CoreRenderer {
         const Object &o = pose[i];
         int k = 4*row+column;
         if (!(flags & Paths)) return o.place[k];
-        if (walks(o)) return float(row == column);
+        if (stridesHere(i)) return float(row == column);
         if (!o.later) return o.place[k];
         const Object &end = pose[cast.size()+i];
-        if (o.points != end.points) return float(row == column);
         return o.place[k] + o.moment*(end.place[k]-o.place[k]);
     }
 
@@ -1565,13 +1565,18 @@ struct CoreRenderer {
         [e endEncoding];
     }
 
-    // For light along paths whoever walks stands in the tree of rays just as he is drawn, between two of his steps.
+    // A rigid transform alone cannot follow a step, the wind or a changing mesh.
+    bool stridesHere(NSUInteger i) const {
+        const Object &o = pose[i];
+        return walks(o) || sways(o) || (o.later && o.points!=pose[i+cast.size()].points);
+    }
+
     template <class Absent> void stride(Command cmd, std::vector<Mesh *> &order, const Absent &absent) {
         for (auto &one : strides) recycle(one->memory);
         strides.clear();
         id<MTLComputeCommandEncoder> e = nil;
         for (NSUInteger i = 0; i < order.size(); ++i) {
-            if (absent(i) || (!walks(pose[i]) && !(pose[i].later && pose[i].points != pose[i+order.size()].points))) continue;
+            if (absent(i) || !stridesHere(i)) continue;
             Mesh *all = order[i];
             auto one = std::make_unique<Mesh>();
             NSUInteger points = all->count;
@@ -1617,6 +1622,10 @@ struct CoreRenderer {
             now.insert(now.end(), key, key + 2);
             now.insert(now.end(), pose[i].place, pose[i].place + 12);
             if (daylight || (flags & Paths && walks(pose[i]))) now.insert(now.end(),pose[i].albedo,pose[i].albedo+4);
+            if (flags & Paths && sways(pose[i])) {
+                now.push_back(pose[i].breeze);
+                now.insert(now.end(),pose[i].data,pose[i].data+3);
+            }
             // A prefix tree can stay while a different slice of leaves catches the light.
             if (daylight && pose[i].finish[2]==-22.f) {
                 now.push_back(pose[i].finish[1]);
@@ -1661,6 +1670,7 @@ struct CoreRenderer {
             const Object &o = next[i];
             const float *p = o.place;
             const float emission = pictures ? o.emission : o.turn[7];
+            if (pictures && o.finish[3]<0) continue;    // drawn bulb, already in the lamp tree
             if (pictures && emission>0) next[i].finish[3] = 0;
             if (!(emission > 0) || casts[i] & Untraced || o.smoke || (o.paint && !pictures)) continue;
             const double size = std::cbrt(std::abs(p[0]*(p[5]*p[10]-p[6]*p[9]) - p[1]*(p[4]*p[10]-p[6]*p[8]) + p[2]*(p[4]*p[9]-p[5]*p[8])));
@@ -1679,11 +1689,12 @@ struct CoreRenderer {
     }
 
     // Keep both endpoints alive. Each subframe gets its own record while the previous one is in flight.
-    void expose(float moment, Mesh *const *order, const uint8_t *casts, NSUInteger count) {
+    void expose(float moment, float time, Mesh *const *order, const uint8_t *casts, NSUInteger count) {
         recycle(objects);
         objects = reserve(pose.size()*sizeof(Object));
         for (NSUInteger i=0;i<count;++i) {
             auto &o = pose[i];
+            if (sways(o)) o.breeze = time;
             if (!o.later) continue;
             o.later = objects.data.gpuAddress + (count+i)*sizeof(Object);
             o.moment = moment;
@@ -1697,11 +1708,13 @@ struct CoreRenderer {
     // caller knows that it is. A second set of records and meshes describes the
     // same objects as the shutter closes.
     bool place(const float *records, Mesh *const *order, const uint8_t *casts, const uint32_t *names, NSUInteger count, bool known,
-               const float *closing, Mesh *const *closingOrder, float moment) {
+               const float *closing, Mesh *const *closingOrder, float moment, float time) {
         if (!records && count) {
             if (!known || cast.size() != count) throw std::runtime_error("This pose is no longer on the GPU");
-            if (flags & Paths && pose.size()>count) {
-                expose(moment,order,casts,count);
+            if (flags & Paths && (pose.size()>count || (plants && std::any_of(pose.begin(),pose.end(),[&](const Object &o) {
+                return sways(o) && o.breeze!=time;
+            })))) {
+                expose(moment,time,order,casts,count);
                 return true;
             }
             return false;
@@ -1745,6 +1758,7 @@ struct CoreRenderer {
                 o.name = names[i % count];
                 o.wrapped = m.detail == 9 ? uint32_t(m.count) : 0;
                 if (flags & Paths) {
+                    if (sways(o)) o.breeze = time;
                     o.emission = o.turn[7];
                     o.triangles = (m.corners ?: m.count)/3;
                 }
@@ -1765,7 +1779,7 @@ struct CoreRenderer {
         if (flags & Paths && closing) {
             for (NSUInteger i=0;i<count;++i)
                 pose[i].later = closingOrder[i]!=order[i] || std::memcmp(&pose[i],&pose[count+i],recordFloats*sizeof(float));
-            expose(moment,order,casts,count);
+            expose(moment,time,order,casts,count);
         } else {
             recycle(objects);
             objects = reserve(total*sizeof(Object));
@@ -1987,10 +2001,7 @@ struct CoreRenderer {
     void sources(const float *view, Mesh *const *order, NSUInteger count) {
         const float *sky = view+viewBytes/4;
         const size_t lamps = view[88];
-        // The tail holds overflow lamps followed by stand-ins for glowing town geometry.
-        // When the whole tail is known to be stand-ins, only the geometry emits. A mixed
-        // tail needs the sender to leave out the stand-ins, since both have the same layout.
-        const size_t glows = flags & Paths && (lamps || view[90]<=64) ? 0 : view[90];
+        const size_t glows = view[90];
         std::vector<Lamp> bulbs(lamps+glows);
         if (lamps) std::memcpy(bulbs.data(),view+116,lamps*sizeof(Lamp));
         if (glows) std::memcpy(bulbs.data()+lamps,sky+4*allRows(sky),glows*sizeof(Lamp));
@@ -2000,7 +2011,13 @@ struct CoreRenderer {
         }
         for (NSUInteger i=0;i<count;++i) {
             auto &o = pose[i];
-            if (o.turn[7]<=0 || (cast[i]&Untraced) || o.smoke || flags & Paths) continue;      // paths look for these by themselves
+            if (flags & Paths) {
+                // A negative triangle share names the lamp whose bulb this mesh shows.
+                const float bulb = -o.finish[3];
+                if (bulb>=1 && bulb<=lamps+glows) bulbs[size_t(bulb)-1].to.w = bulb;
+                continue;
+            }
+            if (o.turn[7]<=0 || (cast[i]&Untraced) || o.smoke) continue;
             const simd_float4 ink = {o.albedo[0],o.albedo[1],o.albedo[2],0};
             auto turned = [&](simd_float3 v) { simd_float3 q; for (int k=0;k<3;++k) q[k] = o.place[4*k]*v.x+o.place[4*k+1]*v.y+o.place[4*k+2]*v.z; return q; };
             for (const Glow &one : order[i]->glows()) {
@@ -2099,7 +2116,19 @@ struct CoreRenderer {
             [e setTexture:travelMS ?: travel atIndex:6];
             [e setTexture:shadow atIndex:7];
         }
-        [e setBuffer:viewed(view) offset:0 atIndex:1];
+        Buffer from = viewed(view);
+        [e setBuffer:from offset:0 atIndex:1];
+        if (flags & Paths && !grid) {
+            const unsigned overflow = view[90];
+            Buffer extra = from;
+            if (overflow && view[89]>0) {
+                const float *sky = view+viewBytes/4;
+                extra = [device newBufferWithBytes:sky+4*allRows(sky) length:overflow*sizeof(Lamp) options:MTLResourceStorageModeShared];
+                check(extra,"Could not upload the lamps in the air");
+            }
+            [e setBuffer:extra offset:0 atIndex:5];
+            [e setBytes:&overflow length:sizeof(overflow) atIndex:0];
+        }
         if (built) {
             [e setAccelerationStructure:world.tree atBufferIndex:2];
             [e setBuffer:objects.data offset:0 atIndex:3];
@@ -2282,8 +2311,28 @@ struct CoreRenderer {
         [e endEncoding];
     }
 
+    struct Stopped { int status; std::string why; };
+
+    // Retire in queue order. Leave a failure and any uploads after it for forget().
+    void retire(uint64_t through, bool wait) {
+        while (!sent.empty() && sent.front().serial<=through) {
+            Command one = sent.front().cmd;
+            if (!wait && one.status<MTLCommandBufferStatusCompleted) return;
+            if (!completed(one)) {
+                NSString *why = one.error.localizedDescription;
+                std::string said = why.UTF8String ?: "Core Metal command failed";
+                if ([why containsString:@"ImpactingInteractivity"] || [why containsString:@"InnocentVictim"]) throw Stopped{1,said};
+                if (one.error.code == MTLCommandBufferErrorTimeout) throw Stopped{2,said};
+                broken = true;
+                throw std::runtime_error(said);
+            }
+            sent.pop_front();
+        }
+    }
+
     // `whole`: nothing more of this draw is to come, so what it used may be taken for the next once this has ended.
     void submit(Command cmd, Slot &slot, bool whole = true) {
+        if (flags & Paths) retire(serial,false);
         auto done = finished;
         auto gate = slots;
         const uint64_t mine = serial;
@@ -2315,16 +2364,8 @@ struct CoreRenderer {
         Command cmd = output < outputs ? pending[output] : nil;
         check(cmd, "No frame was drawn for this output");
         if (broken) throw std::runtime_error("An earlier sample of this film failed on the GPU");
-        for (; !sent.empty() && sent.front().serial <= until[output]; sent.pop_front()) {
-            Command one = sent.front().cmd;
-            if (completed(one)) continue;
-            NSString *why = one.error.localizedDescription;
-            said = why.UTF8String ?: "Core Metal command failed";
-            if ([why containsString:@"ImpactingInteractivity"] || [why containsString:@"InnocentVictim"]) return 1;
-            if (one.error.code == MTLCommandBufferErrorTimeout) return 2;
-            broken = true;
-            throw std::runtime_error(said);
-        }
+        try { retire(until[output],true); }
+        catch (const Stopped &stop) { said = stop.why; return stop.status; }
         pending[output] = nil;
         copy(reinterpret_cast<char *>(rgb), readback[output].contents, frameBytes());
         return 0;
@@ -2408,7 +2449,7 @@ struct CoreRenderer {
             worldCount = 0;
             for (const auto &one : meshes) one.second->fell();
         }
-        const bool moved = place(records, order, casts, names, count, known, closing, closingOrder, view[83]);
+        const bool moved = place(records, order, casts, names, count, known, closing, closingOrder, view[83], view[67]);
         if (daylight || (flags & Paths)) sources(view, order, count);
         if (keep) {
             auto &a = ring[int(view[78])];
@@ -2545,7 +2586,7 @@ struct CoreRenderer {
             const unsigned all = view[natureCount+2]>0 ? unsigned(view[natureCount+2]) : unsigned(view[79])*looks;
             Buffer from = viewed(view);
             const NSUInteger high = std::max<NSUInteger>(1,pathBand/width);
-            for (unsigned i=0;i<(built ? looks : 1u);++i) for (NSUInteger top=0;top<height;top+=high) {
+            for (unsigned i=0;i<(built ? looks : 1u);++i) for (NSUInteger top=0;top<height;top+=high) @autoreleasepool {
                 nextCommand();
                 carry(cmd,from,first+i,all,looks,top,std::min(high,height-top));
             }
@@ -2556,7 +2597,7 @@ struct CoreRenderer {
             }
             // A pass reads neighbours in the previous pass, so finish all its bands first.
             const NSUInteger rows = std::max<NSUInteger>(1,cleanBand/width);
-            for (unsigned step=0;step<8;++step) for (NSUInteger top=0;top<height;top+=rows) {
+            for (unsigned step=0;step<8;++step) for (NSUInteger top=0;top<height;top+=rows) @autoreleasepool {
                 nextCommand();
                 share(cmd,all,step,top,std::min(rows,height-top));
             }
@@ -3002,6 +3043,9 @@ extern "C" int ashen_core_draw(void *handle, const float *records, void *const *
                                                       count, view, reflected, output, closing,
                                                       reinterpret_cast<Mesh *const *>(closingMeshes), within);
             return 0;
+        } catch (const CoreRenderer::Stopped &stop) {
+            std::snprintf(error, length, "%s", stop.why.c_str());
+            return stop.status;
         } catch (const std::exception &e) {
             std::snprintf(error, length, "%s", e.what());
             return -1;

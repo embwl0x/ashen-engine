@@ -992,12 +992,13 @@ class Shot:
             if only is not None: return ways.put(o,*ways.frames(self.data,only,p))
             if getattr(o.mesh,"sea",None) is not None:
                 scene.reflection_z = o.position[2]+o.transform[2,2]*o.mesh.sea
-        for key, lamp in p.get("lamps",{}).items():
+        for index, (key, lamp) in enumerate(p.get("lamps",{}).items()):
             if lamp.get("show"):
                 mesh, look, at, turn = bulb(**lamp)
                 one = scene.add(mesh,look,at,casts_shadow=False)
                 one.owner = "lamp "+key                                  # whose it is, for all that comes after the objects. No object has a space in its name
                 one.transform, one.traced = turn, False
+                one.bulb = index
         for key, made in self.sculptures.items():                       # the largest part stands in for the whole above
             item = p["objects"][key]
             for part, mesh in shaped[key][0].items():

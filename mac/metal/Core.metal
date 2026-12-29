@@ -6,7 +6,7 @@ using namespace metal;
 // A lamp is a glowing capsule. A point has both ends in one place.
 struct CoreLamp {
     float4 from;   // one end in metres, w = radius
-    float4 to;     // the other end
+    float4 to;     // the other end, w positive in a path tree for a drawn bulb
     float4 energy; // linear RGB times power, w = how much it shows in the air
     float4 aim;    // the way it shines, w = cosine of half its spread, or -1 to shine all around
 };
@@ -116,7 +116,7 @@ struct CoreObject {
     float4 place[3];   // rows of the 3x4 local-to-world matrix
     float4 turn[3];    // inverse transpose, w = reflection, emission, tag
     float4 albedo;     // rgb, w = packed optics
-    float4 finish;     // roughness, metallic, grain (32 and up is a recipe), how often its glow is sought at each of its triangles
+    float4 finish;     // roughness, metallic, grain (32 and up is a recipe), share per glowing triangle or -(lamp index+1) for its bulb
     float4 data;       // numbers of a shot's own for each copy,
     const device packed_float3 *points;
     const device packed_float3 *normals;
@@ -133,7 +133,8 @@ struct CoreObject {
     uint name;                           // what a film finds it by in the pictures around
     uint wrapped;                        // number of vertices with a separate float3 after the surface
     float moment, emission;              // for light along real paths
-    uint triangles, spare;
+    uint triangles;
+    float breeze;
 };
 
 // An object has one tag, so the host compiles a shot's hooks once for each tag in
@@ -224,11 +225,18 @@ inline float3 corePointAt(const device CoreObject &o, uint i) {
     return float3(dot(o.place[0],p),dot(o.place[1],p),dot(o.place[2],p));
 }
 
+#if ASHEN_PATHS && ASHEN_KERNEL
+inline float3 blown(const device CoreObject &o, uint i, float3 p, float time);
+#endif
 inline float3 corePoint(const device CoreObject &o, uint i) {
 #if ASHEN_PATHS && ASHEN_KERNEL
-    if (o.later) return mix(corePointAt(o,i),corePointAt(*o.later,i),o.moment);
-#endif
+    float3 p = corePointAt(o,i);
+    if (o.later) p = mix(p,corePointAt(*o.later,i),o.moment);
+    if (o.finish.z==-22.f && any(o.data.xy!=0.f)) p = blown(o,i,p,o.breeze);
+    return p;
+#else
     return corePointAt(o,i);
+#endif
 }
 
 inline float3 coreNormalAt(const device CoreObject &o, uint i) {
@@ -283,6 +291,9 @@ struct CoreVaryings {
     float3 finish;
     float reflection, emission, tag;
     float optics [[flat]];
+#if ASHEN_PATHS
+    float bulb [[flat]];
+#endif
     float4 lightClip [[centroid_perspective]];
     float3 local; // the mesh's own coordinates
     float lies;   // 1 where it lies in the mirror plane, before a MOVE hook raises waves on it
@@ -649,7 +660,7 @@ kernel void coreFacing(const device CoreBind *bind [[buffer(0)]], const device C
     normals[i] = normalize(n+cross(v,n)+cross(v,cross(v,n))/(1.f+c));
 }
 
-#if ASHEN_GROW || ASHEN_FOLIAGE
+#if ASHEN_GROW || ASHEN_FOLIAGE || (ASHEN_PATHS && ASHEN_KERNEL)
 // BEGIN LEAVES
 // A card carries five half widths, transmission, branching depth, lobes and veins.
 inline int leafCode(float z) { return int(round(z*16777216.f)); }
@@ -733,7 +744,7 @@ inline float3 breeze(float3 p, float rise, float2 wind, float time, float3 f) {
 // END LEAVES
 #endif
 
-#if ASHEN_GROW
+#if ASHEN_GROW || (ASHEN_PATHS && ASHEN_KERNEL)
 inline float3 blown(const device CoreObject &o, uint i, float3 p, float time) {
     float h = max(.001f,o.data.z);
     float scale = length(float3(o.place[0].z,o.place[1].z,o.place[2].z));
@@ -830,7 +841,11 @@ inline float coreGrain(float3 p);
 
 // BEGIN DAYLIGHT
 // The orbit is seen at a slant. Its near half passes in front of the limb.
+#if ASHEN_PATHS
+inline float3 coreOrbits(float3 sky, float3 d, constant CoreView &view, bool first = true) {
+#else
 inline float3 coreOrbits(float3 sky, float3 d, constant CoreView &view) {
+#endif
     if (view.aurora.w>0.f) {
         float x = atan2(d.y,d.x), t = view.zenithAndTime.w*.14f;
         float band = d.z-.24f-.11f*sin(4.f*x+t+1.4f*sin(7.f*x-t));
@@ -846,7 +861,7 @@ inline float3 coreOrbits(float3 sky, float3 d, constant CoreView &view) {
         float r = length(q), edge = min(.25f,.8f/(view.viewportAndFlags.y*star.w));
         float3 ink = tint.rgb*shape.z;
 #if ASHEN_PATHS
-        if (i!=0 && r<1.f+edge) {
+        if ((first || i!=0) && r<1.f+edge) {
 #else
         if (r<1.f+edge) {
 #endif
@@ -1284,24 +1299,25 @@ inline float3 onScreen(float3 y, constant CoreView &view) {
 #if ASHEN_PATHS
 // The sun occupies a spherical cap. Its integrated radiance is pi times the light on diffuse white.
 inline float sunCap(constant CoreView &view) {
-    const float r = view.room.w>0.f ? max(.0001f,view.sky.w) : .0047f;
+    const float r = max(.0001f,view.sky.w);
     return 2.f*pow(sin(.5f*r),2.f);
 }
 inline float3 sunBeam(float3 p, constant CoreView &view) {
     if (view.lamp.w>0.f) return 0.f;
     return view.room.w>0.f ? coreBeam(p,view) : view.directionAndPower.w*view.sunlightAndAmbient.xyz;
 }
-inline float3 pathSky(float3 dir, constant CoreView &view) {
+inline float3 pathSky(float3 dir, constant CoreView &view, bool seen) {
     float3 sky = mix(view.horizonAndFog.xyz,view.zenithAndTime.xyz,pow(saturate(dir.z),.58f));
     if (view.room.w>0.f) {
         float3 day = coreDaySky(dir,view);
-        if (view.sky.x>0.f || view.aurora.w>0.f) day = coreOrbits(day,dir,view);
+        if (view.sky.x>0.f || view.aurora.w>0.f) day = coreOrbits(day,dir,view,seen);
         sky = pow(max(day,0.f),1.f/2.2f);
     }
     const float span = 2.f/(length(float3(view.camera[0].y,view.camera[1].y,view.camera[2].y))*view.viewportAndFlags.y);
     return pow(max(studioSky(sky,dir,float2(span),view,true),0.f),2.2f);
 }
-inline float3 sunDisc(float3 p, float3 dir, float chance, constant CoreView &view) {
+inline float3 sunDisc(float3 p, float3 dir, float chance, constant CoreView &view, bool seen) {
+    if (seen && view.sky.x>0.f) return 0.f;             // the first body's own disc replaces the lighting disc
     const float cap = sunCap(view);
     if (length_squared(dir-view.directionAndPower.xyz)>2.f*cap) return 0.f;
     const float density = 1.f/(2.f*M_PI_F*cap);
@@ -1315,7 +1331,7 @@ fragment float4 coreSky(CoreSky in [[stage_in]], constant CoreView &view [[buffe
     float4 farPoint = view.inverseCamera * float4(in.ndc, view.room.w>0 ? 0 : 1, 1);
     float3 ray = normalize(view.room.w>0 ? farPoint.xyz-view.eyeAndPlane.xyz*farPoint.w : farPoint.xyz/farPoint.w-view.eyeAndPlane.xyz);
 #if ASHEN_PATHS
-    float3 sky = pow(pathSky(ray,view)+sunDisc(view.eyeAndPlane.xyz,ray,0.f,view),1.f/2.2f);
+    float3 sky = pow(pathSky(ray,view,true)+sunDisc(view.eyeAndPlane.xyz,ray,0.f,view,true),1.f/2.2f);
 #else
     float3 sky = mix(view.horizonAndFog.xyz, view.zenithAndTime.xyz, pow(max(0.f, ray.z), .58f));
     float sun = max(dot(ray, view.directionAndPower.xyz), 0.f);
@@ -1670,7 +1686,11 @@ vertex CoreVaryings coreGeometry(uint i [[vertex_id]], uint id [[instance_id]],
 #endif
             o.turn[0].w,
 #endif
-            emission, o.turn[2].w, o.albedo.w, view.sunMatrix * float4(casts ? stood : at, 1), float3(o.points[i]), lies,
+            emission, o.turn[2].w, o.albedo.w,
+#if ASHEN_PATHS
+            -o.finish.w,
+#endif
+            view.sunMatrix * float4(casts ? stood : at, 1), float3(o.points[i]), lies,
 #if ASHEN_NATURE
             holds,
 #endif
@@ -5341,6 +5361,7 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
         if (clear>0.f && coreShuffle(in.position.xy,view.shutter.z)<clear) discard_fragment();
 #endif
         CoreSurfaceResult out = laidOut(pow(max(rgb,0.f),2.2f),ground,n,flat_,in.normal,base,roughness,float4(metalness,transmission,mirror,thin),optics.z,flesh);
+        if (in.bulb>0.f) out.where.w = 2.f+in.bulb;
         out.round.w = saturate(mark);
         return out;
     }
@@ -5915,6 +5936,9 @@ fragment CoreSurfaceResult coreSurface(CoreVaryings in [[stage_in]],
 // places move along through the exposure and add up to the whole beam.
 #if ASHEN_KERNEL
 kernel void coreAir(
+#if ASHEN_PATHS
+                    constant uint &overflow [[buffer(0)]], const device CoreLamp *extra [[buffer(5)]],
+#endif
 #if ASHEN_MANY
                     depth2d_ms<float,access::read> depth [[texture(0)]],
 #else
@@ -5974,8 +5998,13 @@ kernel void coreAir(
         // Lamps. The places gather where a lamp is near, so its light needs no weighing.
         float total = 0.f, chance = 0.f, dice = coreShuffle(float2(at)+53.f,turn);
         float3 drawn = 0.f, place = eye, lit = eye;
+#if ASHEN_PATHS
+        for (int i=0; i<int(view.room.x)+int(overflow); ++i) {
+            CoreLamp lamp = i<int(view.room.x) ? view.lamps[i] : extra[i-int(view.room.x)];
+#else
         for (int i=0; i<int(view.room.x); ++i) {
             CoreLamp lamp = view.lamps[i];
+#endif
             if (lamp.energy.w <= 0.f) continue;
             float3 q = mix(lamp.from.xyz,lamp.to.xyz,fract(share*7.f+float(i)*.37f)), m = q-eye;
             float along = dot(m,way), miss = max(length(m-way*along),max(.02f,lamp.from.w));

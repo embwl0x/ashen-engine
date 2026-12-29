@@ -36,6 +36,16 @@ def _path_range(paths, subframes, i):
     return each + (i < more), i*each + min(i, more)
 
 
+def shutter_moment(paths, subframes, i):
+    if not paths: return (i+.5)/subframes
+    count, first = _path_range(paths, subframes, i)
+    return (first+.5*count)/paths
+
+
+class _Stopped(Exception):
+    """Metal stopped a draw before its last band."""
+
+
 def _failure(error):
     message = error.value.decode(errors="replace")
     if "SubmissionsIgnored" in message:
@@ -812,6 +822,12 @@ class Renderer:
         grid[:, :, :3] = np.linalg.inv(turns).transpose(0, 2, 1)
         grid[:, :, 3] = finish[:, :3]
         records[:, 24:] = finish[:, 3:]
+        if self._paths:
+            for i, item in enumerate(items):
+                if hasattr(item, "bulb"):
+                    # Rays see the drawn bulb. Its lamp alone lights the scene.
+                    casts[i] = 0
+                    records[i, 31] = -1-item.bulb
         lit = np.flatnonzero(casts & 1) if shadows else ()
         sun = None
         if len(lit):
@@ -973,7 +989,7 @@ class Renderer:
         (first, a), (last, b) = opening, closing
         def draw(away=False):
             if away: return "sweep", (opening, closing, frame_time), dict(within=within, shadows=shadows)
-            shares = [.5+within*((i+.5)/self._subframes-.5) for i in range(self._subframes)]
+            shares = [.5+within*(shutter_moment(self._paths,self._subframes,i)-.5) for i in range(self._subframes)]
             planes = [_mirror(x, (1-k)*np.asarray(a.eye, float)+k*np.asarray(b.eye, float)) for k in shares for x in (first, last)]
             if len({plane is None for plane in planes}) > 1 or None not in planes and np.ptp(planes) >= _STILL:
                 raise ValueError("What the water mirrors changes during the exposure")
@@ -993,6 +1009,8 @@ class Renderer:
                 scene.sun = Sun(tuple(between(first.sun.direction, last.sun.direction)), float(between(first.sun.power, last.sun.power)),
                                 tuple(between(first.sun.color, last.sun.color)))
                 scene.ambient, scene.fog = float(between(first.ambient, last.ambient)), float(between(first.fog, last.fog))
+                if self._paths:
+                    scene.softness = float(between(getattr(first,"softness",.27), getattr(last,"softness",.27)))
                 scene.horizon, scene.zenith = tuple(between(first.horizon, last.horizon)), tuple(between(first.zenith, last.zenith))
                 for word in ("air", "clouds", "stars", "daylight"):
                     if hasattr(first, word) and hasattr(last, word):
@@ -1150,11 +1168,11 @@ class Renderer:
             raise ValueError("Use finite lamp settings")
         traced = getattr(scene,"daylight",0) and self._film and capabilities()["ray_tracing"]
         many = len(lamps)>64
-        if many and not traced:
+        if many and not (self._paths or traced):
             raise ValueError("For more than 64 lamps use s.light(time=21) and Film on a ray tracing Mac, or use emission")
 
-        # What glows without being a lamp of the scene goes to the light tree alone, however much there is.
-        glows = [*(lamps if many else ()),*(getattr(scene,"glows",()) if traced else ())]
+        # Paths meet glowing geometry itself. Only real lamps go after a Photo view.
+        glows = [*(lamps if many else ()),*(getattr(scene,"glows",()) if traced and not self._paths else ())]
         if many: lamps = lamps[:0]
 
         sky = getattr(scene,"atmosphere",())
@@ -1202,6 +1220,7 @@ class Renderer:
                 # weather.z counts this look. The spare words in nature.yz give its first path and the full count.
                 values[18,2], values[288,1] = _path_range(self._paths, total, i)
                 values[288,2] = self._paths
+                if not len(sky): values[289,3] = np.radians(getattr(scene,"softness",.27))
             if len(sky): values[18,3] *= abs(sky[6,3])
             if travel is not None:
                 values[299,2] = len(travel)
@@ -1252,6 +1271,9 @@ class Renderer:
         if status:
             if output >= 0:
                 self._outputs.append(output)
+            if status > 0:
+                self._stopped = status, error.value.decode(errors="replace")
+                raise _Stopped
             raise _failure(error)
         # Retain a reference only when a later sample can reuse this pose.
         if self._packed is geometry or travel is None and i+1<total:
@@ -1261,7 +1283,13 @@ class Renderer:
     def _begin(self, draw):
         """Draw a frame and keep how, until its pixels are here. Returns the function that waits for them."""
         with self._lock:
-            try: frame = [draw, draw(), None]
+            try:
+                frame = [draw, None, None]
+                try: frame[1] = draw()
+                except _Stopped:
+                    self._flight.append(frame)
+                    self._again()
+                    return partial(self._collect, frame)
             except crew.Refused:
                 if crew.inside or getattr(crew.current, "job", None): raise
                 return cache(partial(self._elsewhere, draw))
@@ -1313,7 +1341,7 @@ class Renderer:
     def _again(self):
         """Everything still under way was drawn on top of what was stopped, so it is all drawn once more, one frame at a time."""
         waiting, self._flight, shorter = self._flight, [], False
-        self._outputs += [frame[1] for frame in waiting]
+        self._outputs += [frame[1] for frame in waiting if frame[1] is not None]
         for frame in waiting:
             for tried in range(1, 6):
                 status, said = self._stopped
@@ -1324,7 +1352,8 @@ class Renderer:
                 time.sleep(.25*2**tried)
                 self._uploaded = self._geometry_key = self._packed = None
                 self._ring = {}
-                output = frame[0]()
+                try: output = frame[0]()
+                except _Stopped: continue
                 frame[2] = self._read(output)
                 self._outputs.append(output)
                 if frame[2] is not None:
