@@ -325,13 +325,28 @@ def placement(shot,p,t,carried):
 
 def carriers(stage,top,clip,f,now,host):
     """An animated parent node per copy. The child keeps its own placement and clips."""
-    nodes = []
-    frames = (p["parents"][host] for p in now)
-    for row in zip(*(np.concatenate((a.R,a.T[...,None]),2) for a in frames)):
-        at,R,scale = apart(row)
+    nodes = []; name = host+"_parent"
+    frames = [p["parents"][host] for p in now]
+    for i in range(len(frames[0].T)):
+        row = np.empty((len(frames),3,4))
+        row[:,:,:3],row[:,:,3] = [a.R[i] for a in frames],[a.T[i] for a in frames]
+        at,R,scale = apart(row); inner = None
+        if not np.allclose(R*scale[:,None],row[:,:,:3],atol=1e-6):
+            # Turning inside an unequal scale takes two turns. Keep equivalent axes close between keys.
+            R,scale,inner = np.linalg.svd(row[:,:,:3])
+            flip = np.linalg.det(inner)<0
+            R[flip] *= -1; inner[flip] *= -1
+            axes = Rotation.create_group("O").as_matrix().round()
+            for j in range(1,len(inner)):
+                swap = axes[np.argmax((axes*(inner[j-1]@inner[j].T)).sum((1,2)))]
+                R[j],scale[j],inner[j] = R[j]@swap.T,abs(swap)@scale[j],swap@inner[j]
         move,turn,size = at@TURN.T,quaternions(TURN@R@TURN.T),scale[:,[0,2,1]]
-        n = stage.add(host+"_parent",top,move=tuple(move[0]),turn=tuple(turn[0]),size=tuple(size[0]))
+        n = stage.add(name,top,move=tuple(move[0]),turn=tuple(turn[0]),size=tuple(size[0]))
         track(clip,n,f,stage.nodes[n],move,turn,size)
+        if inner is not None:
+            turn = quaternions(TURN@inner@TURN.T)
+            n = stage.add(name+"_axes",n,turn=tuple(turn[0]))
+            track(clip,n,f,stage.nodes[n],turn=turn)
         nodes.append(n)
     return nodes
 
@@ -485,22 +500,16 @@ class Out:
         """Everything in a scene, moving as it does there, and its cameras."""
         from . import dynamics, joins
         from .scene import Shot, pose
-        from .ways import frames
         shot = Shot(data); data = shot.data; stage = self.stage; long = data["duration"]; even = np.linspace(0, long, int(np.clip(np.ceil(long*2*RATE), 1, 3600))+1)
 
         carried = joins.links(data) if shot.joined else {}
 
-        def moments(t, geometry=False):
+        def moments(t):
             """Times as a file holds them, each one once, and everything as it is then."""
             t = np.unique(np.minimum(np.asarray(t, "f4").astype(float), long)); now = [pose(data, float(q)) for q in t]
             for q, p in zip(t, now):
                 dynamics.apply_drops(shot.drops, p, float(q))
-                if geometry:
-                    if shot.joined:
-                        graph = shot.frames(p,q)
-                        p["placements"] = {k:graph.origin(k) for k in data["objects"] if k not in own}
-                elif shot.flights or shot.joined:
-                    placement(shot,p,q,carried)
+                if shot.flights or shot.joined: placement(shot,p,q,carried)
             return t, now
         keys = [t for row in data.get("tracks", {}).values() for t, _ in row]
         keys += [float(hit["at"]) for drop in shot.drops.values() for hit in drop.hits if hit["at"] < long]      # where a fall turns round
@@ -512,11 +521,11 @@ class Out:
         turns = lambda p: np.array([*(q.get("rotation", (0, 0, 0)) for kind in ("objects", "groups") for q in p.get(kind, {}).values()), *((q.get("roll", 0), 0, 0) for q in (p["camera"], *p.get("views", {}).values()))], float)
         far = np.array([np.abs(b-a).sum(1).max() for a, b in zip(map(turns, now), map(turns, now[1:]))]); wide = np.flatnonzero(far >= 180)
         if len(wide): times, now = moments(np.concatenate([times, *(np.linspace(times[i], times[i+1], int(far[i]//120)+2) for i in wide)]))
-        first = now[0]; seen = shot.frame(0)[0].objects; top = stage.add(name); clip = Clip(name, float(long), loop=False); looks, meshes = {}, {}; f = times.astype("f4")
+        first = now[0]; top = stage.add(name); clip = Clip(name, float(long), loop=False); f = times.astype("f4")
         axes = lambda there, grow=None: (np.array([joins.place(q)[1] if "pivot" in q else q.get("position", (0, 0, 0)) for q in there], float) @ TURN.T, quaternions(TURN @ np.array([rotate(*q.get("rotation", ())) for q in there], float) @ TURN.T),
                                          np.array([np.broadcast_to(np.asarray(q.get("scale", 1), float), 3) for q in there] if grow is None else grow)[:, [0, 2, 1]])
         homes = {}; own = [k for k, q in first["objects"].items() if q["shape"] in ("sculpture", "figure", "model", "place")]; from .drawn import Drawn
-        drawn = Drawn(self, shot, clip, own, {k: q["material"] for k, q in first["objects"].items() if q.get("material")}); _, shown = moments(drawn.f,geometry=True)
+        drawn = Drawn(self, shot, clip, own, {k: q["material"] for k, q in first["objects"].items() if q.get("material")})
 
         def above(key):
             """The nodes a thing hangs under: its groups and every copy of them, which parts of one group share."""
@@ -552,14 +561,7 @@ class Out:
                 self.say(f"{key} is a place from a picture. It comes along as it stands at the start.")
                 if shot.places[key].reading.get("flow"): self.say(f"The light that runs along the streaks of {key} is Ashen's own.")
             else:
-                chain = np.tile(np.eye(4), (len(shown), 1, 1))
-                for j, p in enumerate(shown):
-                    if shot.joined:
-                        origin = p["placements"][key]
-                        chain[j,:3,:3],chain[j,:3,3] = origin.R[0],origin.T[0]
-                        continue
-                    q = p["objects"][key]; R, T = frames(shot.data, key, p); size = np.asarray(q.get("scale", 1), float)*(q.get("size", 1) if shape == "text" else 1); chain[j, :3, :3] = R[0] @ (rotate(*q.get("rotation", ()))*size); chain[j, :3, 3] = R[0] @ np.asarray(q.get("position", (0, 0, 0)), float)+T[0]
-                much = drawn.lay(key, node, chain, 0, len(ups))
+                much = drawn.lay(key, node, drawn.reel.chains.pop(key), len(ups))
                 if not much: self.say(f"{key} stands nowhere at the start, so there is nothing of it to bring along."); continue
                 self.whole += much
                 if shape == "picture" and Path(item["picture"]).suffix.lower() in MOVIES: self.say(f"{key} plays a movie. It keeps the picture it starts with.")
@@ -573,7 +575,7 @@ class Out:
             fov = np.radians([get(p).get("fov", 45) for p in now]); node = cameras[word] = stage.add(word, top, move=tuple(move[0]), turn=tuple(turn[0]), eye={"fov": float(fov[0]), "aspect": view}); self.things[node] = word if word == "camera" else "views."+word; track(clip, node, f, stage.nodes[node], move, turn)
             if np.ptp(fov) > 1e-4: clip.tracks.append((node, "fov", f, fov.astype("f4")))
         stage.cuts = [(0., cameras["camera"]), *((c["at"], cameras[c["view"]]) for c in data["cuts"])] if data.get("cuts") else []
-        self.lights(shot, top, clip, now, f); self.tinted(data, clip, now, f); clip.tracks and stage.clips.append(clip); self.fit and self.fit(stage); home.mark(self, top, shot)
+        self.lights(shot, top, clip, now, f); self.tinted(data, clip, now, f); clip.tracks and stage.clips.append(clip); self.fit and self.fit(stage); home.mark(self, top, shot, f)
 
     def bodies(self, drawn, clip, top):
         """The sculptures and figures of a Python shot, on their own bones."""

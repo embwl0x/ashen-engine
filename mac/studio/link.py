@@ -27,7 +27,7 @@ from time import monotonic, sleep, time
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from . import glb, home, into
+from . import glb, home, into, ways
 from .found import Broken
 from .render import ROOT, TAKES
 from .schema import Problem
@@ -147,6 +147,32 @@ def bent(was, now):
     old, new = (q.get("tracks") or {} for q in (was, now)); return any(old.get(k) != new.get(k) for k in {*old, *new} if k.rsplit(".", 1)[-1] in ("power", "scale", "roughness", "metallic"))
 
 
+def mounted(change, data):
+    """A local edit cannot move baked parents or the other copies of a node."""
+    fields = {"objects": ways.PLACED, "lamps": ("position", "aim", "to"), "camera": ("eye", "target", "roll"), "views": ("eye", "target", "roll")}
+    moved = set()
+    def walk(kind, path, q):
+        if not isinstance(q, dict): return
+        if any(k in q for k in fields[kind]): moved.add(path)
+        for k, v in (q.get("objects") or {}).items(): walk(kind, path+"."+k, v)
+    walk("camera", "camera", change.get("camera"))
+    for kind in ("objects", "lamps", "views"):
+        for k, v in (change.get(kind) or {}).items(): walk(kind, kind+"."+k, v)
+    for name in change.get("tracks") or {}:
+        path, _, field = name.rpartition(".")
+        if field in fields.get(name.partition(".")[0], ()): moved.add(path)
+    if not moved: return False
+    # A reference can be to a part, a numbered copy or a joint. Each group above it moves it too.
+    hosts = {p.partition(".")[2] for p in moved if p.startswith(("objects.", "lamps."))}
+    def used(path, q):
+        if q.keys() & {"on", "pivot", "copies"} and any(k == path or k.startswith(path+".") or path.startswith(k+".") for k in moved): return True
+        if "on" in q:
+            name = re.sub(r"\.\d+(?=\.|$)", "", q["on"])
+            if any(name == k or name.startswith(k+".") for k in hosts): return True
+        return any(used(path+"."+k, v) for k, v in q.get("objects", {}).items()) or any(used(path, v) for v in q.get("except", {}).values() if isinstance(v, dict))
+    return used("camera", data["camera"]) or any(used(kind+"."+k, q) for kind in ("objects", "lamps", "views", "volumes") for k, q in data.get(kind, {}).items())
+
+
 class Link:
     def __init__(self, name):
         self.name = name; self.folder = local(LINKS/name); self.own = local(self.folder/OURS); self.file = self.own/"link.json"; self.read_, self.quick_ = {}, {}
@@ -221,7 +247,7 @@ class Link:
             elif k in ("objects", "lamps", "materials"):
                 if not isinstance(v, dict) or any(q is None or n not in data.get(k, {}) or f"{k}.{n}" in tracked or not placed(k, q) for n, q in v.items()): return False
             else: return False
-        return True
+        return not mounted(change, data)
 
     def stage(self, file):
         """A world from a file, as a stage to change."""
@@ -270,7 +296,9 @@ class Link:
         of = digest(b.said["scene"]); known = last["scene"] if last.get("of") == of else b.said["scene"]; change = differs(known, data)
         if q["speaks"]: change = unplaced(change, b.said["scene"])
         was = self.state["scene"]; out = self.accept(change, known, b); self.state["last"][side] = {"of": of, "scene": data, "had": b.had, "own": {}}
-        if self.state["loose"] and self.state["loose"][0] == side or not self.lightly(differs(was, self.state["scene"]), was): self.state["loose"] = [side, q["world"]]
+        delta = differs(was, self.state["scene"])
+        if mounted(delta, was): self.build()
+        elif self.state["loose"] and self.state["loose"][0] == side or not self.lightly(delta, was): self.state["loose"] = [side, q["world"]]
         return out
 
     def edited(self, side, q, since):
@@ -280,7 +308,7 @@ class Link:
         last = self.state["last"].get(side)
         if own and last and q["file"]:
             new = patched(last["own"], own); was, _ = self.places(q["file"], last["own"], side); data, b = self.places(q["file"], new, side); last["own"] = new; last["scene"] = patched(last["scene"], differs(was, data)); out.append(self.accept(differs(was, data), was, b))
-        if bent(before, self.state["scene"]): self.build(); self.fresh = True
+        if bent(before, self.state["scene"]) or mounted(differs(before, self.state["scene"]), before): self.build(); self.fresh = True
         out = [q for q in out if q]; return {k: [v for q in out for v in q.get(k, ())] for k in ("changed", "notes") if any(k in q for q in out)}
 
     def accept(self, change, known, b):

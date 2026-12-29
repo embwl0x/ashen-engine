@@ -71,10 +71,11 @@ def sun(text):
 def values(data, t=0.):
     """Where each thing of a scene is at a moment and how strong it shines, the way a file says it, each inside what holds it."""
     from .export import LAMP
+    from .joins import place
     from .scene import Shot, Surface, pose
     data = Shot(data, defer=True).data; p = pose(data, t); out = {}
     for kind in ("objects", "groups"):
-        for key, q in p.get(kind, {}).items(): grow = np.broadcast_to(np.asarray(q.get("scale", 1), float), 3)*(q.get("size", 1) if q.get("shape") == "text" else 1); out[f"{kind}.{key}"] = dict(move=TURN @ np.asarray(q.get("position", (0, 0, 0)), float), turn=quaternions((TURN @ rotate(*q.get("rotation", ())) @ TURN.T)[None])[0], size=grow[[0, 2, 1]])
+        for key, q in p.get(kind, {}).items(): grow = np.broadcast_to(np.asarray(q.get("scale", 1), float), 3)*(q.get("size", 1) if q.get("shape") == "text" else 1); out[f"{kind}.{key}"] = dict(move=TURN @ place(q)[1], turn=quaternions((TURN @ rotate(*q.get("rotation", ())) @ TURN.T)[None])[0], size=grow[[0, 2, 1]])
     for word, q in (("camera", p["camera"]), *(("views."+k, v) for k, v in p.get("views", {}).items())): out[word] = dict(move=TURN @ np.asarray(q["eye"], float), turn=lens([q["eye"]], [q["target"]], [q.get("roll", 0)])[0], fov=[np.radians(q.get("fov", 45))])
     for key, q in p.get("lamps", {}).items(): at, way = beam([q]); ink = np.array(Surface(q.get("color", "#ffd2a0")).linear_rgb()); out["lamps."+key] = dict(move=TURN @ at[0], power=[LAMP*q.get("power", 1)*ink.max()], hue=ink/max(ink.max(), 1e-9), **({"turn": lens(-unit(way), np.zeros((1, 3)))[0]} if "aim" in q else {}))
     for key, q in p["materials"].items(): m = Surface(**({"roughness": .55} | {k: v for k, v in q.items() if k in ("color", "roughness", "metallic")})); out["materials."+key] = dict(color=m.linear_rgb(), rough=[m.roughness], metal=[m.metallic])
@@ -152,7 +153,7 @@ def alike(a, b):
     return changed
 
 
-def mark(out, top, shot):
+def mark(out, top, shot, times=None):
     """Say in a stage whose each thing is, and all it takes to find the way back from any copy of the file."""
     stage = out.stage; own = set(out.things); sent, taken = {}, set()
     for q in stage.looks:                                  # other programs tell materials apart by their names
@@ -165,7 +166,16 @@ def mark(out, top, shot):
         else: sent[path] = {"node": stage.nodes[node].name}
     lamps = {out.things[i]: {k: v if isinstance(v, str) else rounded(v, 4) for k, v in stage.nodes[i].lamp.items()} for i in out.things if stage.nodes[i].lamp}
     if "light" in sent: sun = next(i for i, p in out.things.items() if p == "light"); sent["light"]["way"] = rounded(stage.seen(sun, 0, (), top)[0][:3, 2] @ TURN, 6)
-    stage.nodes[top].more = {WORD: folded({"scene": shot.written, "sent": sent, "looks": {q.name: {**worn(q), **({"of": q.of} if q.of else {})} for q in stage.looks}, "lamps": lamps, "inner": [stage.nodes[i].name for i in stage.under(top) if i not in own and i != top]})}
+    borders = {stage.nodes[i].up for i in own} - own - {top}
+    inner = []; parts = {i for i, path in out.things.items() if path.startswith("objects.")}
+    for i in stage.under(top):
+        if i == top or i in own: continue
+        n = stage.nodes[i]; inner.append(n.name)
+        if n.up in parts: parts.add(i)
+        else: n.more = {**(n.more or {}), "ashen_border" if i in borders else "ashen_part": n.name}   # copies can lose their dotted names
+    said = {"scene": shot.written, "sent": sent, "borders": [stage.nodes[i].name for i in sorted(borders)], "looks": {q.name: {**worn(q), **({"of": q.of} if q.of else {})} for q in stage.looks}, "lamps": lamps, "inner": inner}
+    if times is not None and (shot.joined or borders) and stage.clips: said["samples"] = times.tolist()
+    stage.nodes[top].more = {WORD: folded(said)}
 
 
 # ---- what came back -------------------------------------------------------------------------------------------
@@ -190,6 +200,7 @@ class Back:
         for q in stage.looks:                                  # some programs put a number behind a name
             if self.said["looks"] and re.sub(r"\.\d{3}$", "", q.name) not in self.said["looks"] and (near := [n for n in self.said["looks"] if re.fullmatch(re.escape(n)+r"[ ._-]?\d+", q.name)]): near.sort(key=len, reverse=True); q.name = next((n for n in near if not alike(self.said["looks"][n], worn(q))), near[0])
         self.data = deepcopy(self.said["scene"]); self.clips = self.played(); self.top = -1 if self.top is None else self.top
+        self.borders = set(self.said.get("borders", ()))
 
     def played(self):
         """The clips that tell one time together: the one that belongs to the scene, or all that move different things."""
@@ -200,7 +211,19 @@ class Back:
             else: self.notes.append(f"The clip {c.name} moves what {out[0].name} moves too, so it is not in the scene")
         return out
 
-    def frames(self, node, times, above=None): return TURN.T @ self.stage.seen(node, times, self.clips, self.top if above is None else above)[:, :3, :3] @ TURN, self.stage.seen(node, times, self.clips, self.top if above is None else above)[:, :3, 3] @ TURN
+    def frames(self, node, times, above=None, new=False):
+        """The generated parent already includes the entire attachment or copy, up to the scene root."""
+        up = self.top if above is None else above
+        if self.borders and not new:
+            i = self.stage.nodes[node].up
+            while i >= 0 and i != up and i != self.top:
+                n = self.stage.nodes[i]
+                if n.name in self.borders or (n.more or {}).get("ashen_border") in self.borders:
+                    up = i
+                    break
+                i = n.up
+        W = self.stage.seen(node, times, self.clips, up)
+        return TURN.T @ W[:, :3, :3] @ TURN, W[:, :3, 3] @ TURN
 
     # what the scene says a thing is like, in its own frame
     def spot(self, key, data=None):
@@ -229,7 +252,13 @@ class Back:
         return True
 
     def moments(self):
-        long = float(self.data["duration"]); keys = [t for row in self.said["scene"].get("tracks", {}).values() for t, *_ in row if isinstance(t, (int, float))]; keys += [float(t) for c in self.clips for _, _, times, _ in c.tracks for t in (times[0], times[-1])]; every = np.unique(np.concatenate([np.zeros(1), *(np.asarray(times, float) for c in self.clips for _, _, times, _ in c.tracks)]).round(3)); keys += [*every] if len(every) < 2400 else []
+        long = float(self.data["duration"]); keys = [t for row in self.said["scene"].get("tracks", {}).values() for t, *_ in row if isinstance(t, (int, float))]; keys += [float(t) for c in self.clips for _, _, times, _ in c.tracks for t in (times[0], times[-1])]
+        if samples := self.said.get("samples"):
+            # A pivot travels on an arc. Only at the original keys do the file's straight chords meet it.
+            every = np.asarray(samples, float)
+            if len(every) > 2400: every = every[np.linspace(0, len(every)-1, 2400).astype(int)]
+            return np.unique(np.clip(np.r_[every, keys].astype("f4").astype(float), 0, long))
+        every = np.unique(np.concatenate([np.zeros(1), *(np.asarray(times, float) for c in self.clips for _, _, times, _ in c.tracks)]).round(3)); keys += [*every] if len(every) < 2400 else []
         return np.unique(np.clip(np.r_[np.linspace(0, long, int(np.clip(long*20, 1, 600))+1), keys], 0, long).round(5))
 
     def compare(self):
@@ -265,7 +294,7 @@ class Back:
                     up = next((whose.get("groups."+link) for link in reversed(laid.get("layout", {}).get(key, ())) if isinstance(link, str)), None); self.placed(path, i, times, [p[kind][key] for p in now], up)
                     if kind == "objects" and not self.quick: self.shaped(path, i, own)
                 elif kind in ("camera", "views"): self.looked(path, i, times, [shot.view_at(p, t, view=key or "camera") for p, t in zip(now, times)])
-                elif kind == "lamps": self.lit(path, i, times, [p["lamps"][key] for p in now])
+                elif kind == "lamps": self.lit(path, i, times, now, shot)
                 elif kind == "light": self.sunned(i)
             for path in self.said["sent"]:
                 if path not in whose and path not in ("camera", "light"): self.gone(path)
@@ -302,7 +331,7 @@ class Back:
         n = self.stage.nodes[i]
         if n.name in inner or re.sub(r"\.\d{3}$", "", n.name) in inner: return False
         if self.foreign: return True
-        if "ashen_part" in (n.more or {}): return False
+        if "ashen_part" in (n.more or {}) or "ashen_border" in (n.more or {}): return False
         k = i                                                # a part of something of ours that another program cut in more nodes is not new
         while (k := self.stage.nodes[k].up) >= 0 and k != self.top:
             if k in self.whole: return bool(n.lamp)
@@ -322,7 +351,9 @@ class Back:
 
     # one thing after the other
     def placed(self, path, i, times, was, up=None, new=False):
-        R, T = self.frames(i, times, up); there = [np.asarray(q.get("position", (0, 0, 0)), float) for q in was]; grow = [np.broadcast_to(np.asarray(q.get("scale", 1), float), 3)*(float(q.get("size", 1)) if q.get("shape") == "text" else 1) for q in was]; size = np.linalg.norm(R, axis=1); turn = R/np.maximum(size[:, None], 1e-12)
+        R, T = self.frames(i, times, up, new)
+        if "borders" in self.said and "pivot" in was[0]: T += R @ was[0]["pivot"]
+        there = [np.asarray(q.get("position", (0, 0, 0)), float) for q in was]; grow = [np.broadcast_to(np.asarray(q.get("scale", 1), float), 3)*(float(q.get("size", 1)) if q.get("shape") == "text" else 1) for q in was]; size = np.linalg.norm(R, axis=1); turn = R/np.maximum(size[:, None], 1e-12)
         flip = np.linalg.det(turn) < 0
         if new and (flip.any() or not np.allclose(turn.transpose(0, 2, 1) @ turn, np.eye(3), atol=1e-6)): return False
         size[flip, 0] *= -1; turn[flip, :, 0] *= -1; fine = .05 if self.quick else 1; ask = np.stack([rotate(*q.get("rotation", ())) for q in was]).astype(float); wide = max(1., np.abs(there).max()); done = []
@@ -358,6 +389,7 @@ class Back:
                 if not name: name = base(look.name); name = self.free(name, self.data["materials"], "material"); self.data["materials"][name] = self.material(look)
                 item["material"] = name; self.changed.append(f"{key} has the material {name}"); return
         model = self.model([i], key); keep = {k: item[k] for k in ("position", "rotation", "scale", "casts_shadow", "copies") if k in item}
+        if "borders" in self.said: keep.update({k: item[k] for k in ("on", "pivot") if k in item})
         if item.get("shape") == "text" and "size" in item: keep["scale"] = rounded(np.multiply(item.get("scale", 1), item["size"]))
         item.clear(); item.update(shape="model", model=model, material=self.neutral(), **keep); self.changed.append(f"{key} has another shape or look, so it is the model {model} now")
         for name in [n for n in self.data.get("tracks", {}) if n.startswith(path+".") and n.rsplit(".", 1)[1] not in ways.PLACED]: del self.data["tracks"][name]
@@ -413,12 +445,22 @@ class Back:
         n = self.stage.nodes[i]; v = n.lamp; W = self.stage.seen(i, times, self.clips, self.top); at, way = W[:, :3, 3] @ TURN, -unit(W[:, :3, 2]) @ TURN; t = {w: (t, a) for c in self.clips for k, w, t, a in c.tracks if k == i and w in ("power", "hue")}
         return at, way, np.interp(times, *t["power"]) if "power" in t else np.full(len(times), float(v.get("power", 1))), glb.sampled(*t["hue"], times) if "hue" in t else np.tile(np.asarray(v.get("color", (1, 1, 1)), float), (len(times), 1))
 
-    def lit(self, path, i, times, was):
+    def lit(self, path, i, times, now, shot):
         from ashen_core import Material
         from .export import LAMP
         n, key = self.stage.nodes[i], path.partition(".")[2]
         if not n.lamp: return self.gone(path)
-        at, way, power, hue = self.lamp(i, times); get = lambda k, d: np.array([q.get(k, d) for q in was], float); own = self.data["lamps"][key]; done = []; mid = np.array([(np.asarray(q["position"], float)+q.get("to", q["position"]))/2 for q in was]); move = at-mid; sent = self.said["lamps"].get(path, {})
+        was = [p["lamps"][key] for p in now]; at, way, power, hue = self.lamp(i, times); grow = 1.
+        if "borders" in self.said and "on" in was[0]:
+            # Only the first lamp carries the name. Its position, beam and radius left in world metres.
+            R, T = np.empty((len(times), 3, 3)), np.empty_like(at)
+            for j, (p, t) in enumerate(zip(now, times)):
+                frame = shot.frames(p, t).find(was[0]["on"])
+                R[j], T[j] = frame.R[0], frame.T[0]
+            grow = np.cbrt(abs(np.linalg.det(R[0])))
+            local = np.linalg.solve(R, np.stack((at-T, way), 2))
+            at, way = local[:, :, 0], unit(local[:, :, 1])
+        get = lambda k, d: np.array([q.get(k, d) for q in was], float); own = self.data["lamps"][key]; done = []; mid = beam(was)[0]; move = at-mid; sent = self.said["lamps"].get(path, {})
         if np.abs(move).max() > 1e-3:
             spot = get("position", 0); self.put(path, "position", times, spot+move, spot, 1e-3); done.append("moved")
             if "to" in was[0]: self.put(path, "to", times, get("to", 0)+move, get("to", 0), 1e-3)
@@ -432,7 +474,7 @@ class Back:
         if np.abs(new-full).max() > .01*max(full.max(), 1e-6):
             if np.abs(hues(new)-hues(full)).max() > .01: own["color"] = hexed(hues(new)[0]); self.data.get("tracks", {}).pop(path+".color", None); ink = np.tile(np.array(Material(own["color"]).linear_rgb()), (len(times), 1)); done.append("colored")
             self.put(path, "power", times, np.clip(new.max(1)/LAMP/np.maximum(ink.max(1), 1e-6), 0, 1000), get("power", 1), .004*max(1, full.max()/LAMP), lambda v: round(float(v[0]), 3)) and done.append("brighter or darker")
-        if "radius" in n.lamp and "radius" in sent and abs(n.lamp["radius"]-sent["radius"][0]) > 1e-3: own["radius"] = round(float(np.clip(n.lamp["radius"], .001, 10)), 4); done.append("resized")
+        if "radius" in n.lamp and "radius" in sent and abs(n.lamp["radius"]-sent["radius"][0]) > 1e-3: own["radius"] = round(float(np.clip(n.lamp["radius"]/grow, .001, 10)), 4); done.append("resized")
         if done: self.changed.append(f"the lamp {key} {', '.join(done)}")
 
     def sunned(self, i):
@@ -440,7 +482,8 @@ class Back:
         from .export import SUN
         n = self.stage.nodes[i]; sent = self.said["lamps"].get("light", {})
         if not n.lamp or not sent: return
-        W = self.stage.seen(i, 0, self.clips, self.top)[0]; way = unit(W[:3, 2]) @ TURN; light = self.data.setdefault("light", {}); light = light if isinstance(light, dict) else deepcopy(self.light); done = []; power, hue = float(n.lamp.get("power", 1)), np.asarray(n.lamp.get("color", (1, 1, 1)), float); first = np.asarray(self.said["sent"]["light"].get("way", way), float)
+        if "borders" not in self.said: self.data.setdefault("light", {})
+        W = self.stage.seen(i, 0, self.clips, self.top)[0]; way = unit(W[:3, 2]) @ TURN; light = self.data.get("light", {}); light = light if isinstance(light, dict) else deepcopy(self.light); done = []; power, hue = float(n.lamp.get("power", 1)), np.asarray(n.lamp.get("color", (1, 1, 1)), float); first = np.asarray(self.said["sent"]["light"].get("way", way), float)
         if np.abs(way-first).max() > (3e-4 if self.quick else 3e-3):
             if {"time", "sun", "real"} & light.keys() or "world" in self.data: light["sun"] = [round(float(np.degrees(np.arctan2(way[1], way[0]))), 2), round(float(np.degrees(np.arcsin(np.clip(way[2], -1, 1)))), 2)]
             else: light["direction"] = rounded(way, 4)
