@@ -18,11 +18,11 @@ from .cloth import Cloth, between
 from .crew import hands, once
 
 KNOTS, RATE, BEFORE = 2400, 60, 150              # knots at most, looks a second, and how many of them it gets to settle before a scene
-HEAVY, LIGHT = 2.5, .45                           # kilograms a square metre, a coat that is lined and the cloth of a gown
+HEAVY, LIGHT = 2.5, .3                           # kilograms a square metre, a coat that is lined and the cloth of a gown
 SOFT, FIRM, CALM = .05, 1e-4, 5.                 # how gently it is drawn to the way it hung in the pictures, how firmly right where it is held, and how soon a swing dies down
 FREE, LOOSE = .22, .9                             # the same for a gown, which swings as far as it likes
 DARK, SKY = 2.2, .35                              # how much darker it is down in a fold, and lighter where it looks up
-DEEP = .024                                       # metres its folds go in and out at the hem
+DEEP = .034                                       # metres its folds go in and out at the hem
 
 
 def smooth(a, b, x): t = np.clip((x-a)/(b-a), 0, 1); return t*t*(3-2*t)
@@ -67,7 +67,7 @@ def made(p, n, f, mine, weights, legs, start, height, most=KNOTS, tone=None):
     x = s[k].astype("f4"); held = s[k][:, 2] > s[:, 2].max()-.012*height; form = x; gown = tone is not None and shut(dict(faces=face, knots=x)); drop = s[:, 2].max()-x[:, 2]
     if gown:                                                             # a gown is wider than the way round it: what is left over lies in folds, and opens when she steps out
         wave, much = folds(x, s, tone[at][one], axis, gap); way = x[:, :2]-axis; way = way/np.linalg.norm(way, axis=1, keepdims=True); long = drop.max(); form = x.copy(); form[:, :2] += (way*(DEEP*height/1.7*much*wave*smooth(.08, .85, drop/long))[:, None]).astype("f4")
-    link = np.concatenate((beside, np.c_[a, b])); give = np.r_[np.full(len(beside), 2e-7 if not gown else 4e-7), np.full(len(a), 6e-6 if not gown else 6e-5)]; mix = np.random.default_rng(0).permutation(len(link))
+    link = np.concatenate((beside, np.c_[a, b])); give = np.r_[np.full(len(beside), 2e-7 if not gown else 4e-7), np.full(len(a), 6e-6 if not gown else 2e-5)]; mix = np.random.default_rng(0).permutation(len(link))
     d = np.where(np.isfinite(d), d, 9.); w = np.maximum(1-d[:4]/np.maximum(d[4:], 1e-6), 0)**2; back = cKDTree(s).query(q, workers=hands())[1]; which, share = j[:4].T[back], (w/np.maximum(w.sum(0), 1e-9)).T[back]
     bodies, bone = [], []
     for l, (spots, begin) in legs:                                       # a leg is as wide and as deep as it is, in two rows of capsules
@@ -121,9 +121,11 @@ def unscaled(C):
 def settled(d):
     """Where it has to be drawn to so that, left alone, it hangs as in the pictures, and how it hangs then."""
     x = d.get("form", d["knots"]); pull = x.copy(); c = cloth(d, x, pull)
-    for r in range(14):
+    for r in range(30 if "form" in d else 14):
         for _ in range(30): c.step(0, 1/RATE, pins=np.concatenate((x, pull)), bodies=d["bodies"], steps=16); c.v *= .8
-        off = x-c.p[:len(x)]; pull = (pull+.8*off).astype("f4") if r else (pull+np.float32([0, 0, 9.81])*np.broadcast_to(d.get("soft", SOFT), len(x))[:, None]).astype("f4")
+        off = x-c.p[:len(x)]
+        if "form" in d: pull = (pull+1.2*off*np.float32([1, 1, 0])).astype("f4"); continue      # a gown hangs by its own weight, and is only kept as wide as it is
+        pull = (pull+.8*off).astype("f4") if r else (pull+np.float32([0, 0, 9.81])*np.broadcast_to(d.get("soft", SOFT), len(x))[:, None]).astype("f4")
     return dict(pull=pull, hang=c.p[:len(x)].copy()) if "form" in d else dict(pull=pull)
 
 
@@ -138,9 +140,11 @@ class Drape:
     def normals(self, x):
         f = self.d["faces"]; m = np.cross(x[f[:, 1]]-x[f[:, 0]], x[f[:, 2]]-x[f[:, 0]]); out = np.zeros_like(x); [np.add.at(out, f[:, i], m) for i in range(3)]; return out/np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12)
 
-    def bones(self, x):
-        """Every knot as a bone: how the cloth round it has turned, and where it went."""
-        a, b = self.pair; m = self.normals(x); M = np.zeros((self.many, 3, 3)); np.add.at(M, a, (x[b]-x[a])[:, :, None]*self.wide[:, None]); M += (self.size[:, None]*m)[:, :, None]*self.normal[:, None]; u, _, v = np.linalg.svd(M @ self.inverse); u[:, :, 2] *= np.sign(np.linalg.det(u @ v))[:, None]; R = u @ v; return R, x-np.einsum("nij,nj->ni", R, self.d["knots"])
+    def bones(self, x, wide=False):
+        """Every knot as a bone: how the cloth round it has turned, and where it went. `wide` gives also how it is drawn out there, as down the side of a fold."""
+        a, b = self.pair; m = self.normals(x); M = np.zeros((self.many, 3, 3)); np.add.at(M, a, (x[b]-x[a])[:, :, None]*self.wide[:, None]); M += (self.size[:, None]*m)[:, :, None]*self.normal[:, None]; A = M @ self.inverse; u, s, v = np.linalg.svd(A); u[:, :, 2] *= np.sign(np.linalg.det(u @ v))[:, None]; R = u @ v; at = lambda q: x-np.einsum("nij,nj->ni", q, self.d["knots"])
+        if not wide: return R, at(R)
+        A = (u*np.clip(s, .4, 2.5)[:, None]) @ v; return R, A, at(A)
 
     def bent(self, x):
         """How far out of the middle of those beside it each knot stands, and which way is up from it."""
@@ -149,7 +153,11 @@ class Drape:
 
     def told(self, x):
         """Every knot as the GPU reads a bone, with the light of its folds. What they were like in the pictures is in the pictures."""
-        R, T = self.bones(x); B = told(R, T); out, m = self.bent(x); was, m0 = self.was; B[:, 17, 1] = np.clip(DARK*(out-was)+SKY*(m[:, 2]-m0[:, 2]), -.9, .45)*(1-self.d["held"]); return B
+        if "form" in self.d:                                             # what goes to and fro from knot to knot is no fold
+            a, b = self.pair; h = self.d["hang"].astype(float); u, _, v = np.linalg.svd((h-h.mean(0)).T @ (x-x.mean(0))); u[:, 2] *= np.sign(np.linalg.det(u @ v)); h = (h-h.mean(0)) @ (u @ v)+x.mean(0); off = x-h; mean = lambda v: np.stack([np.bincount(a, v[b, k], self.many) for k in range(3)], 1)/self.beside[:, None]; free = .5*(1-self.d["held"])[:, None]
+            for much in (1., 1., -1.06): off = off+much*free*(mean(off)-off)
+            x = h+off
+        gown = "form" in self.d; R, A, T = self.bones(x, True) if gown else (*(q := self.bones(x))[:1], *q); B = told(R, T); out, m = self.bent(x); was, m0 = self.was; B[:, :3, :3] = A; B[:, 17, 1] = np.clip(DARK*(out-was)+SKY*(m[:, 2]-m0[:, 2]), -.9, .45)*(1-self.d["held"]); return B
 
     def lies(self, R, T):
         """The knots of a figure that only stands there."""
