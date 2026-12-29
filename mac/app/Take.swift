@@ -26,7 +26,7 @@ struct Take: Codable, Equatable {
     var aspect: Double { width > 0 && height > 0 ? Double(width)/Double(height) : 1 }
     var isFilm: Bool { kind == .film }
     var isLook: Bool { path.contains("/takes/.live/past/") }                       // drawn to be looked at once, or shown by an agent
-    var isCheck: Bool { name == "Watched" && kind == .sheet }                    // small pictures of a film, made to find what is wrong with it
+    var isCheck: Bool { name == "Watched" && (kind == .sheet || media.hasSuffix("/motion.mp4")) }
 }
 
 /// Takes of the same scene or the same film, newest first.
@@ -88,8 +88,12 @@ enum Reader {
         let inside = Set(list(folder))
         if !folder.contains("/takes/"), inside.contains("receipt.json"), let take = shot(folder, stamp) { return [take] }          // one that somebody put elsewhere
         if name.hasPrefix("watch-") {
-            guard let look = ["look.jpg", "near.jpg"].first(where: inside.contains) else { return [] }
-            return [Take(path: folder, media: folder+"/"+look, kind: .sheet, date: Date(timeIntervalSince1970: stamp), name: "Watched", stamp: stamp)].map(sized)
+            let views = ["look.jpg", "near.jpg", "comparison.jpg", "moments.jpg", "detail.jpg", "motion.mp4"].filter(inside.contains)
+            return views.map { file in
+                let media = folder+"/"+file
+                return sized(Take(path: file == views.first ? folder : media, media: media, kind: file == "motion.mp4" ? .film : .sheet,
+                                  date: Date(timeIntervalSince1970: stamp), name: "Watched", stamp: stamp))
+            }
         }
         let media = inside.filter { movies.union(pictures).contains(($0 as NSString).pathExtension.lowercased()) }.sorted()
         let chosen = media.count > 40 ? [media.first { movies.contains(($0 as NSString).pathExtension.lowercased()) } ?? media[media.count/2]] : media
@@ -230,13 +234,33 @@ enum Reader {
         return sized(take)
     }
 
+    /// The engine keeps the original file stamp, then a digest for copies.
+    private static func matches(_ file: String, _ note: [String: Any]) -> Bool {
+        let name = (file as NSString).lastPathComponent
+        var s = stat()
+        guard (note["movie"] as? NSString)?.lastPathComponent == name,
+              let saved = (note["published"] as? [String: [Any]])?[name], (5...6).contains(saved.count),
+              lstat(file, &s) == 0, s.st_mode & S_IFMT == S_IFREG, saved[1] as? Int64 == s.st_size else { return false }
+        func nanos(_ t: timespec) -> Int64 { Int64(t.tv_sec)*1_000_000_000+Int64(t.tv_nsec) }
+        if saved[2] as? Int64 == nanos(s.st_mtimespec), saved[3] as? UInt64 == s.st_ino, saved[4] as? Int64 == nanos(s.st_ctimespec) { return true }
+        guard saved.count == 6, let digest = saved[5] as? String, let read = FileHandle(forReadingAtPath: file) else { return false }
+        defer { try? read.close() }
+        var hash = SHA256()
+        do {
+            while let block = try read.read(upToCount: 1 << 20) { hash.update(data: block) }
+        } catch { return false }
+        var now = stat()
+        guard lstat(file, &now) == 0, now.st_ino == s.st_ino, nanos(now.st_ctimespec) == nanos(s.st_ctimespec) else { return false }
+        return hash.finalize().prefix(10).map { String(format: "%02x", $0) }.joined() == digest
+    }
+
     static func found(_ take: Take) -> [Found] {
         guard take.isFilm else { return [] }
         let own = (notes(take) ?? []).compactMap { n -> Found? in
             guard let at = n["at"] as? Double, let says = n["says"] as? String else { return nil }
             return Found(at: at, what: says, fix: "You said this", wrong: false)
         }
-        let note = ["final", "draft"].compactMap { json(take.path+"/pieces/\($0).json") }.first { ($0["movie"] as? NSString)?.lastPathComponent == (take.media as NSString).lastPathComponent }
+        let note = ["final", "draft"].compactMap { json(take.path+"/pieces/\($0).json") }.first { matches(take.media, $0) }
         let fine = Set(json(take.path+"/film.json")?["fine"] as? [String] ?? [])
         return own+(note?["found"] as? [[String: Any]] ?? []).compactMap { f in
             guard let at = f["at"] as? Double, let what = f["what"] as? String, !fine.contains(f["id"] as? String ?? "") else { return nil }

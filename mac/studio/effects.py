@@ -23,8 +23,25 @@ def bounds(cue):
 
 
 def late(kind, at, end):
-    """Whether a cue comes too late to be heard. A rise ends at its time, so that may be the end itself."""
+    """A shot can end on the last sample of a rise."""
+    at,end = round(at*RATE),round(end*RATE)
     return at > end if kind=="rise" else at >= end
+
+
+def sounds(cue):
+    """A reveal also has a lead-in, which can be all the film hears."""
+    if cue["kind"]=="reveal":
+        gain = cue.get("gain",1)
+        yield dict(kind="rise",at=cue["at"]-.28,gain=gain)
+        yield dict(kind="hush",at=cue["at"]-.32,gain=cue.get("hush",gain))
+    yield cue
+
+
+def overlaps(cue, total, first=0):
+    for part in sounds(cue):
+        start,n = bounds(part)
+        if start<total and start+n>first: return True
+    return False
 
 
 def synth(cue, seed):
@@ -191,13 +208,8 @@ def layer(blocks, cues, level, seed, total):
         else:
             i = plain
             plain += 1
-        at,n = bounds(cue)
-        if cue["kind"]=="reveal":
-            gain = cue.get("gain",1)
-            for kind,delta,amount in (("rise",-.28,gain),("hush",-.32,cue.get("hush",gain))):
-                event = dict(kind=kind,at=cue["at"]+delta,gain=amount)
-                events.append((*bounds(event),event,i))
-        events.append((at,n,cue,i))
+        for event in sounds(cue):
+            events.append((*bounds(event),event,i))
     if not any(at<total and at+n>0 for at,n,_,_ in events):
         yield from blocks
         return
