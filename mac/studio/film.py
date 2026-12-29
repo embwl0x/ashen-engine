@@ -31,7 +31,7 @@ from .machine import Machine, film as turn
 from .once import fresh, stamp
 from .quality import CODECS, OPTIONS, PRESETS, resolve
 from .reel import Home, Reel, Sources, agreed, digest, glance, lettered, mark, marks, script
-from .render import SIZE, dimensions
+from .render import SIZE, dimensions, plain
 from .schema import Problem, array, choice, number, record, validate
 from .shared import NEW, alone, copied, hold, long, put, read, said, short, slug, taken
 from .titles import PLACES, alike, over, title
@@ -413,8 +413,9 @@ class Film:
     def draw(self, one, final):
         """What a helper needs to know to draw a shot. The same words mean the same picture."""
         look = dict(one["look"])
+        if not final: plain(look)
         look.setdefault("quality", "film")
-        if look["quality"] == "film":
+        if look["quality"] == "film" and look.get("lighting") != "paths":
             look.setdefault("subframes", 24)
         free = not {"samples", "subframes"} & set(one["look"])                      # where light can be kept from frame to frame, one look each will do
         if not final:
@@ -431,10 +432,6 @@ class Film:
                 look["gi_samples"] = min(4, look.get("gi_samples", 4))
             else:
                 look.pop("gi_samples", None)
-            if look["lighting"] == "paths":
-                look["paths"] = min(32, look.get("paths", 32))
-            else:
-                look.pop("paths", None)
             look.pop("samples", None)
         told = ("kind", "file", "data", "focus", "from", *(["speed"] if one["speed"] != 1 else []), *(["seconds"] if one.get("longer") else []))      # its length only matters where it runs on past its own end
         draw = {k: one[k] for k in told if k in one} | {"look": look}
