@@ -273,13 +273,13 @@ class Drape:
     """It in motion: where every knot is at any time of a scene."""
 
     def __init__(self, d, skeleton):
-        self.d, self.s = d, skeleton; much = 1. if "form" in d else .5; hip = d["hip"]*much; hip[:, skeleton.start[skeleton.order[0]]] += 1-much
+        self.d, self.s = d, skeleton; hip = d["hip"]
         if "form" in d:
             hip = spanned(d, hip, skeleton.height); middle = middles(skeleton, hip, d["knots"])
             much, h = behind(skeleton, d["knots"]), skeleton.start[skeleton.order[0]]
             for j, (b, *_) in enumerate(skeleton.hips): part = hip[:, b:b+3]*much[:, j:j+1]; hip[:, b:b+3] -= part; hip[:, h] += part.sum(1)
             u = skeleton.untwisted(d["knots"]); legs = [b for b, *_ in skeleton.hips]; far = hip[:, legs]*u; hip[:, legs] -= far; hip = np.c_[hip, far]
-        self.worn = dict(d, **(dict(calm=LOOSE) if "form" in d else {}), hip=hip.astype("f4"), shut=shut(d), tall=skeleton.height, **(dict(middle=middle) if "form" in d else {}))      # a stride tugs at the edge that is held half as much as at the leg below it. A gown goes on from the skin above it without a step
+        self.worn = dict(d, **(dict(calm=LOOSE) if "form" in d else {}), hip=hip.astype("f4"), shut=shut(d), tall=skeleton.height, **(dict(middle=middle) if "form" in d else {}))
         x = d["knots"].astype(float); n = len(x); self.beside = 1.; link = d["links"]; self.runs = {}; a, b = np.r_[link[:, 0], link[:, 1]], np.r_[link[:, 1], link[:, 0]]; self.pair = a, b; v = x[b]-x[a]; self.wide = v; self.many = n
         self.normal = self.normals(x); G = np.zeros((n, 3, 3)); np.add.at(G, a, v[:, :, None]*v[:, None]); size = np.trace(G, axis1=1, axis2=2)/2; self.size = size; self.beside = np.maximum(np.bincount(a, minlength=n), 1)
         long = np.linalg.norm(v, axis=1); self.gap = float(np.median(long[long > 0])) if long.any() else 1.

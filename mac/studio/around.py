@@ -2371,6 +2371,7 @@ class Around(Skeleton):
         self.still = np.array([[0, 0, .9*height, 0], [0, 0, .6*height, 0], [0, 0, 0, 1], [0, 0, 0, 1]], "f4"); self.rest.worn = SimpleNamespace(set=c, seen=o["seen"], cut=-1, features=0, still=self.still); self.skins = [dict(f=o["f"])]*2
         self.face = muscles.Face(o["acts"], o["does"], height/170) if o.get("does") else None; self.rest.looks = self.face.table if self.face else None
         self.saved_height = height
+        self.by_hand = made.get("by_hand", "bind" not in made or made.get("height") is not None)      # older figures went by the upper arm alone
         if "bind" in made: made = self.resized(made, p)
         self.bind = made["bind"].astype(BIND, copy=False) if "bind" in made else self.tied(p, piece, made["field"], o["f"]); cloth = made.get("cloth")
         if "bind" not in made and (hung := drape.of(self, p, o["n"], o["f"], piece, self.bind, o["colour"])): cloth, self.bind = hung
@@ -2461,7 +2462,8 @@ class Around(Skeleton):
         out = {}
         for l in self.limbs:
             if "arm" not in l.name: continue
-            j = l.joints; s = np.sign(j[-1][0]-self.limbs[0].joints[-1][0]) or 1; d = (j[1]-j[0])/np.linalg.norm(j[1]-j[0]); wide = max(np.degrees(np.arctan2(s*q[0], -q[2])) for q in (j[1]-j[0], j[2]-j[0]))      # by the upper arm or by the hand
+            j = l.joints; s = np.sign(j[-1][0]-self.limbs[0].joints[-1][0]) or 1; d = (j[1]-j[0])/np.linalg.norm(j[1]-j[0]); wide = np.degrees(np.arctan2(s*d[0], -d[2]))
+            if self.by_hand: q = j[2]-j[0]; wide = max(wide, np.degrees(np.arctan2(s*q[0], -q[2])))
             if wide < 25: continue
             to = np.array([s*np.sin(np.radians(13)), d[1]*.5, -np.cos(np.radians(13))]); to /= np.linalg.norm(to); axis = np.cross(d, to); out[l.name] = Rotation.from_rotvec(axis/max(np.linalg.norm(axis), 1e-9)*np.arccos(np.clip(d @ to, -1, 1))).as_matrix()
             e = (j[2]-j[1])/np.linalg.norm(j[2]-j[1]); f = out[l.name] @ e; to = np.array([s*.10, -.20, -1.]); to /= np.linalg.norm(to); axis = np.cross(f, to); R = Rotation.from_rotvec(axis/max(np.linalg.norm(axis), 1e-9)*np.arccos(np.clip(f @ to, -1, 1))).as_matrix(); R = R @ out[l.name]; H = R

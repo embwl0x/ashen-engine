@@ -146,13 +146,30 @@ def keep(here, more, code):
     with whole(here/"raised.npz") as new: np.savez(new, key=code, on=on, seen=more.seen[on], start=more.start)
 
 
+def record(here, code):
+    if (here/"raised.npz").is_file():
+        with np.load(here/"raised.npz") as z:
+            if str(z["key"]) == code: return {k: z[k] for k in z.files}
+
+
+def renumber(here, code, to, undo=None):
+    """Follow only this figure's points back through the old mouth and on through a new fit."""
+    from .shared import said, whole
+    from .sides import counted
+    if not (here/"raised.npz").is_file() or not (here/"reading.json").is_file(): return
+    names = counted(here, said(here/"reading.json"))["around"]
+    if (r := record(here, told(here, str(code), posed(here, names)))) is None: return
+    if undo is not None:
+        many, went = undo; back = np.full(many, -1); back[went] = to[:len(went)] if to is not None else np.arange(len(went)); to = back
+    on = to[r["on"]]; i = np.argsort(on); i = i[on[i] >= 0]
+    with whole(here/"raised.npz") as file: np.savez(file, **dict(r, on=on[i], seen=r["seen"][i]))
+
+
 def kept(here, many, code):
     """What `keep` wrote for just this figure and these pictures, or None."""
     from types import SimpleNamespace
-    if not (here/"raised.npz").is_file(): return None
-    with np.load(here/"raised.npz") as z:
-        if str(z["key"]) != code: return None
-        rows = z["seen"]; seen = np.zeros((many, rows.shape[1]), rows.dtype); seen[z["on"]] = rows; start = z["start"]
+    if (z := record(here, code)) is None: return None
+    rows = z["seen"]; seen = np.zeros((many, rows.shape[1]), rows.dtype); seen[z["on"]] = rows; start = z["start"]
     return SimpleNamespace(pictures=[np.asarray(Image.open(p)) for p in sorted(here.glob("raised-*.png"))], start=start, seen=seen)
 
 
