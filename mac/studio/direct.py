@@ -14,6 +14,7 @@ import numpy as np
 
 from ashen_core import Mesh, Scene, Sun, triangles
 from .act import ALONE, Shown
+from .cloth import recording
 from .later import Later, Posed, finish
 from .hand import Door, among, laid_out, part_of, unknown
 from . import live
@@ -104,6 +105,8 @@ class CrowdMesh(Later):
 
 
 class Stage:
+    check = None
+
     def __init__(self, t, duration):
         self.t = t
         self.duration = duration
@@ -558,6 +561,9 @@ class Stage:
         Give a list of rows with at in seconds. Point a bent knee with knee_l=[1,-1,0].
         See describe goal and describe body. Ground takes x,y in local metres."""
         from .person import later, measured
+        if self.check:
+            self.check.actors.add(name or self.unnamed())
+            self.check.moves(goal)
         self.aimed = self.aimed or self.view
         lens = rotate(z=heading).T@np.subtract(self.view.eye,pos),getattr(self,"pixels",1080),self.view.fov
         mesh = later(self.past(name or self.unnamed()),(partial(measured,lens=lens),None,self.t,physique,goal,color,skin,ground,getattr(self.scene,"wind",(0,0))))
@@ -586,6 +592,8 @@ class Stage:
         validate(seed, SEED, "seed")
         if "rig" not in settings: self.aimed = self.aimed or self.view
         lens = np.subtract(self.view.eye,pos),getattr(self,"pixels",1080),self.view.fov
+        if self.check:
+            self.check.person(name or self.unnamed(), settings, seed)
         if "do" in settings or "rig" in settings:
             from .act import acted
             from .lens import hold
@@ -594,7 +602,7 @@ class Stage:
             if "rig" in settings and self.view is self.opening and key not in held:
                 self.unaimed.append((key,pos))
             elif "rig" in settings: lens = hold(held,key,lens[0],lens[2],lens[1])
-            mesh = acted(self.past(name or self.unnamed()),self.t,settings,seed,color,pos,heading,dict(zip(self.meshes,self.scene.objects)),lens,getattr(self.scene,"wind",(0,0)))
+            mesh = acted(self.past(name or self.unnamed()),self.t,settings,seed,color,pos,heading,dict(zip(self.meshes,self.scene.objects)),lens,getattr(self.scene,"wind",(0,0)),self.check)
             one = self.add(mesh,name=name,shadow=shadow,tag=tag)
             one.known = acting
             return one
@@ -642,6 +650,7 @@ class Stage:
         `smile`, `brow`, `gaze` and `blink`, as `describe feel` and `describe speech` tell."""
         from .bring import bring
         from .figures import load
+        if self.check: self.check.moves(do)
         figure = load(figure) if isinstance(figure, str) and not figure.endswith(".json") else bring(figure)
         if self.recording and do:
             key = name or self.unnamed()
@@ -678,6 +687,7 @@ class Stage:
         each with the places of its `joints`. Give wear="cape" or {"span":42,"length":95,"on":"body"} to hang
         a panel from a bone for the whole shot. Measurements and offset are in cm. Use made="stone" to carve all parts from stone."""
         from .sculpture import build, load
+        if self.check: self.check.moves(do)
         made = load(sculpture) if isinstance(sculpture, str) else build(sculpture if "parts" in sculpture else {"parts": sculpture})
         parts, places = made.at(self.t, do, pose, life, wind=self.breeze(heading, scale), face=face, shapes=shapes); name = name or self.fresh(sculpture, parts); out = {part: self.add(mesh, color, pos, scale, (0,0,heading), name=f"{name}.{part}", shadow=shadow, tag=tag.get(part, 0) if isinstance(tag, dict) else tag, **look) for part, mesh in parts.items()}
         if made.bones is not None:
@@ -702,6 +712,7 @@ class Stage:
         Give N positions, and headings if you like, for a crowd that moves as one. Returns its parts by name,
         each with the places of its `joints`."""
         from .models import load
+        if self.check: self.check.moves(clip)
         made, out = load(model), {}
         moving = made.moving and clip!="none"
         parts, nodes = made.at(self.t, clip, shapes, pose)
@@ -808,7 +819,7 @@ class Stage:
             if key not in self.meshes: raise Problem("toward",f"Add {key} before the crowd")
             targets[key] = np.array(self.scene.objects[list(self.meshes).index(key)].position)
         self.aimed = self.aimed or self.view
-        drawing = dict(t=self.t,name=name,eye=self.view.eye,R=np.eye(3)[None],T=np.zeros((1,3)),target=targets.__getitem__,
+        drawing = dict(t=self.t,name=name,check=self.check,eye=self.view.eye,R=np.eye(3)[None],T=np.zeros((1,3)),target=targets.__getitem__,
                        shadow=shadow,tag=tag,fov=self.view.fov,pixels=getattr(self.scene,"pixels",1080),aim=self.view.target)
         host = Waiting(self,(item,name,tuple(getattr(self.scene,"wind",(0,0)))),drawing)
         self.meshes[name] = CrowdMesh(host)
@@ -964,7 +975,7 @@ class Stage:
 
 def opened(file, text, data, sites):
     """A shot as it is, in another process."""
-    shot = Script(file, text=text)
+    shot = Script(file, text=text, check=sites.get("checking", False))
     shot.data = data
     shot.sites.update(sites)
     return shot
@@ -1004,7 +1015,7 @@ def hops(shot, between, check=None):
 class Script:
     interval = Shot.interval                     # a frame beside a cut is drawn from its own side only
 
-    def __init__(self, path, *, sound=False, text=None):
+    def __init__(self, path, *, sound=False, text=None, check=False):
         """The shot in a file, or in what comes through a pipe for "-". A copy in another process is given the `text` that ran here."""
         if path in ("-", "<shot.py>"):
             file, filename = None, "<shot.py>"
@@ -1021,7 +1032,8 @@ class Script:
         self.file = file
         module = {"__file__": filename, "__name__": "__shot__"}
         tree = ast.parse(self.text, filename)
-        with redirect_stdout(sys.stderr):
+        self.records = [] if check else None
+        with redirect_stdout(sys.stderr), recording(self.records):
             exec(compile(tree, filename, "exec"), module)
         self.build = module.get("build")
         # Only calls need extra samples for soft edges. A comment can say how to open the lens.
@@ -1031,7 +1043,7 @@ class Script:
         self.places = "place" in self.calls
         self.soft = self.has_focus = any(k.arg == "focus" and not (isinstance(k.value, ast.Constant) and k.value.value in (None, False))
                                          for c in calls for k in c.keywords)
-        self.sites = {}
+        self.sites = {"checking": True} if check else {}
         self.counts = False                          # whether the shot needs the names of what has none, even for its camera
         self.known, self.plain, self.times, self.close = set(), (None, []), None, False      # the names that calls gave so far, see names() and seek()
         self.score = module.get("score")
@@ -1041,13 +1053,43 @@ class Script:
         if not callable(self.build):
             raise ValueError("Define build(s, t) in your shot")
         self.data = dict(duration=module.get("DURATION", 4), aspect=module.get("ASPECT", "wide"))
-        if not 0 < self.data["duration"] <= 3600 or self.data["aspect"] not in ("wide", "square", "portrait"):
-            raise ValueError("Use 0 < DURATION <= 3600 and wide, square or portrait ASPECT")
+        try:
+            valid = 0 < self.data["duration"] <= 3600
+        except TypeError:
+            valid = False
+        if not valid or self.data["aspect"] not in ("wide", "square", "portrait"):
+            error = ValueError("Use 0 < DURATION <= 3600 and wide, square or portrait ASPECT")
+            key = "ASPECT" if valid else "DURATION"
+            if check:
+                for n in ast.walk(tree):
+                    if isinstance(n,ast.Name) and n.id==key and isinstance(n.ctx,ast.Store):
+                        error.declaration = filename,n.lineno
+            raise error
         if hand := module.get("HAND"):
             self.data["hand"] = laid_out(hand)
         cuts = module.get("CUTS")
         if isinstance(cuts, (list, tuple)) and cuts and all(isinstance(at, (int, float)) for at in cuts):
             self.data["cuts"] = [{"at": float(at), "view": "camera"} for at in sorted(cuts) if 0 < at < self.data["duration"]]
+        if check:
+            from .events import Timeline
+            self.hooks = [k for k in ("SKY","MOVE","MATERIAL","SURFACE","POST") if module.get(k)]
+            # Test both sides of time branches without searching every quarter second through arbitrary Python.
+            end, marks = self.data["duration"], set()
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Compare): continue
+                args = [node.left, *node.comparators]
+                if any(isinstance(a,ast.Name) and a.id=="t" for a in args): scale = 1
+                elif any(isinstance(a,ast.Attribute) and a.attr=="u" for a in args): scale = end
+                else: continue
+                for arg in args:
+                    value = module.get(arg.id) if isinstance(arg,ast.Name) else getattr(arg,"value",None)
+                    if type(value) in (int,float) and 0 < value*scale < end: marks.add(value*scale)
+            for row in module.values():
+                if isinstance(row, Timeline):
+                    marks.update(row.time(name) for name in row.events)
+                if type(row) in (list,tuple) and len(row)>2 and all(type(v) in (int,float) for v in row):
+                    if row[0]==0 and row[-1]==end and all(a<b for a,b in zip(row,row[1:])): marks.update(row[1:-1])
+            self.branches = {t for t in marks if 0 < t < end}
         self.source, self.flights, self.pieces, self.airs = self.shader(module), {}, {}, {}
 
     def in_film(self, focus):
@@ -1086,7 +1128,8 @@ class Script:
         stage.ahead = partial(self.together, stage, t, stage.view, self.data.get("hand"))
         hand, look, told = self.data.get("hand"), self.data.get("look"), getattr(stage.meshes, "told", None)
         door = self.door(stage, t, hand, told, look) if hand or look or told is not None else None
-        self.build(door or stage, t)
+        with recording(stage.check.records if stage.check else None):
+            self.build(door or stage, t)
         stage.ahead = None                                             # nothing more comes
         if stage.waiting: stage.hang()
         if not door: return
@@ -1166,7 +1209,7 @@ class Script:
 
     def __reduce__(self):
         # The detail, the focus of the film and the flights come from whoever draws it, so all look at the same shot and nobody plans a flight again.
-        return (opened, (self.build.__globals__["__file__"], self.text, self.data, {k: v for k, v in self.sites.items() if k in ("route","legs","settled","paths","passage","handed")}),
+        return (opened, (self.build.__globals__["__file__"], self.text, self.data, {k: v for k, v in self.sites.items() if k in ("route","legs","settled","paths","passage","handed","checking")}),
                 {k: v for k, v in vars(self).items() if k in ("piece_detail","picture_height","flights","counts","lent","soft","has_focus")})
 
     @staticmethod
@@ -1228,9 +1271,10 @@ class Script:
         scene,camera = self.frame(time, still=True)
         return camera.eye,{o.seat:(o.position-o.transform@o.mesh.origin,o.transform) for o in scene.objects if hasattr(o,"seat")}
 
-    def frame(self, time, raw=False, *, calls=None, still=False, aim=None, sky=None):
+    def frame(self, time, raw=False, *, calls=None, still=False, aim=None, sky=None, check=None):
         """The scene and the camera at a time. With `still` only the camera counts, and what is only written down is not made."""
         stage = Stage(time, self.data["duration"])
+        stage.check = check
         late = aim is None and "late" in self.sites
         stage.scene.still = still or late
         stage.past = lambda name: None if stage.scene.still else (Shown(self,together=True),name)
@@ -1243,7 +1287,7 @@ class Script:
         from .lens import hold, undo
         back = undo(stage.lenses)
         # A look at the camera alone asks for no names, unless the shot itself or a hand goes by them or a flight has yet to be planned among all there is.
-        stage.counted = not still or self.counts or calls is not None or bool(self.data.get("hand")) or "fly" in self.calls and self.interval(time)[1] not in self.flights
+        stage.counted = not still or check is not None or self.counts or calls is not None or bool(self.data.get("hand")) or "fly" in self.calls and self.interval(time)[1] not in self.flights
         if aim: stage.view = aim
         stage.foretold = sky
         if calls is not None:
@@ -1255,7 +1299,7 @@ class Script:
                     back()                                   # what else was cut for the lens so far may have been cut for the opening view
                     for key,pos in stage.unaimed: hold(stage.lenses,key,np.subtract(stage.view.eye,pos),stage.view.fov,stage.pixels)
                     if calls is not None: calls.clear()
-                    return self.frame(time,raw,calls=calls,still=still,aim=aim)
+                    return self.frame(time,raw,calls=calls,still=still,aim=aim,check=check)
                 if aim is None and (late or stage.aimed not in (None,stage.view) and not stage.flight
                                     or stage.town is not None and abs(stage.world()["hour"]-stage.town)>1e-6):
                     # The camera or the light came after the town. Its lamps, shops and people go by the hour, its cars go round the lens and its houses are cut for it, so build it once more,
@@ -1263,7 +1307,7 @@ class Script:
                     self.sites["late"] = True
                     back()
                     if calls is not None: calls.clear()
-                    return self.frame(time,raw,calls=calls,still=still,aim=stage.view,sky=(stage.climate,stage.sky))
+                    return self.frame(time,raw,calls=calls,still=still,aim=stage.view,sky=(stage.climate,stage.sky),check=check)
                 from .grow import automatic
                 if not still:
                     finish(stage.scene.objects,stage.meshes)
@@ -1318,9 +1362,12 @@ class Script:
                     from .flight import plan
                     _, lo, hi = self.interval(time)
                     request, focus = stage.flight
+                    if check and request["at"] is not None: check.times.update(request["at"])
                     if lo not in self.flights:
                         def sample(t):
                             other = Stage(t, self.data["duration"])
+                            if check:
+                                other.check, other.scene.still = type(check)(t), True
                             other.past = lambda name: None
                             self.play(other, t)
                             other.hang()
@@ -1331,6 +1378,12 @@ class Script:
                         actions = {k:([names[i] for i in group],spec) for k,(group,spec) in stage.scene.actions.items()}
                         self.flights[lo] = plan(sample, lo, hi, "s.fly", self, actions, stage.view.fov, **request)
                     stage.camera(**self.flights[lo](time), fov=stage.view.fov, focus=focus)
+                if check:
+                    finish(stage.scene.objects, stage.meshes)
+                    self.meshes = stage.meshes
+                    check.actions(stage.scene.actions, stage.told(), stage.covers, list(stage.meshes))
+                    stage.focused()
+                    return stage.scene, whole_view(stage.scene, stage.view, b"MOVE" in self.text) if stage.view.far == Camera.far else stage.view
                 if still: return stage.scene,stage.view
                 if stage.scene.actions or stage.falls or stage.blows:
                     from . import marks

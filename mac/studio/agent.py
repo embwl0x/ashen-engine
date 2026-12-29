@@ -462,8 +462,11 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
         return {"schema": published(SCENE), "point": POINT, "tracks": moving()}
     args = dict(params)
     if script:
-        shot = Script(script)
+        shot = Script(script, check=action=="validate")
         rev = sha256(shot.text).hexdigest()[:20]
+        if action == "validate":
+            w, h = dimensions(shot.data, "draft")
+            return {"seconds": shot.data["duration"], **look(shot, w/h, check=True)}
         if action == "inspect":
             at = args.get("at", 0)
             if at > shot.data["duration"]:
@@ -482,7 +485,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
         # Canonical draw order must survive saving and loading a revision.
         if isinstance(data, dict) and isinstance(data.get("objects"), dict):
             data["objects"] = dict(sorted(data["objects"].items()))
-        shot = Shot(data, defer=action in ("preview","board","render"))
+        shot = Shot(data, defer=action in ("validate","preview","board","render"), city_pixels=180 if action=="validate" else 1080)
         shot.name = called or (source if source in BUILTINS else None)
         if action == "read":
             return {"scene": data}
@@ -495,11 +498,7 @@ def act(action, params, script=None, *, local=False, film=None, backend=None, wa
             info["routes"] = {name:dict(r.summary,cut_short=r.summary["duration_s"]>data["duration"])
                               for name,r in shot.routes.items()}
         if action == "validate":
-            told = look(shot, w/h)
-            for f in told.get("found", ()):
-                if f["id"] == "stops":                                    # it cannot be drawn to its end
-                    raise Problem(f["path"], f["what"]+" "+f["fix"])
-            return {**info, **told}
+            return {**info, **look(shot, w/h, check=True)}
         if action == "inspect":
             scene,camera = shot.frame(at)
             if shot.crowds or shot.cities:
@@ -574,7 +573,7 @@ def in_hook(message):
     return {"file": places[0][1], "line": places[0][2], **out} if len(places) == 1 else out
 
 
-def failure(exc):
+def failure(exc, *, checking=False):
     unsaid()
     result = {"error": type(exc).__name__, "path": getattr(exc, "path", None) or "$", "message": str(exc)[:3000]}
     if isinstance(exc, (NameError, AttributeError, ImportError)):         # with what Python thinks was meant
@@ -596,6 +595,20 @@ def failure(exc):
             result["use"] = {k:v for k,v in method(used[1]).items() if k in ("call","example")}
     elif isinstance(exc, RuntimeError):
         result.update(in_hook(result["message"]))
+    if not checking: return result
+    if hasattr(exc,"declaration"):
+        result.update(file=exc.declaration[0], line=exc.declaration[1], fix="Set DURATION in seconds and quote the ASPECT name.")
+    elif isinstance(exc,json.JSONDecodeError):
+        result.update(line=exc.lineno, fix=f"Check JSON punctuation and quotes near column {exc.colno}.")
+    elif isinstance(exc,SyntaxError):
+        result["fix"] = "Check the syntax here and on the preceding line."
+    elif isinstance(exc,AttributeError) and result["message"].startswith("s has no "):
+        result["message"] = result["message"].partition(". Try ")[0]
+        result["fix"] = "Choose an available Stage call with ./run.sh agent describe s."
+    elif "use" in result:
+        result["fix"] = "Match the argument names and order in use.call."
+    elif "line" in result:
+        result["fix"] = "Check the values on this line"+(f" at {exc.second:g} s." if hasattr(exc,"second") else ".")
     return result
 
 
@@ -888,7 +901,7 @@ def arguments(argv, script=False, backend=None, launcher="./run.sh"):
             parser.add_argument("--to", nargs=2, type=float)
             parser.add_argument("--area", type=decode)
         else:
-            parser.add_argument("scene", nargs="?", help="Scene or revision. For score use a movie path or take ID. For sound use seconds.")
+            parser.add_argument("scene", nargs="?", help="Scene or revision. Validate also runs trusted .py shots here on the command line. For score use a movie path or take ID. For sound use seconds.")
         parser.add_argument("--ask", help="guide: a question in plain words, or a name such as s.text or camera.focus")
         parser.add_argument("--replace-audio",action="store_true",default=None,help="Replace existing audio instead of mixing it")
         parser.add_argument("--keep-sound", metavar="EARLIER", help="score: put the sound of an earlier movie, exactly as it is, on this new picture")
@@ -1007,7 +1020,9 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
             args["seconds"] = float(args.pop("scene"))
         if "scene" in args:
             value = args["scene"]
-            if value == "-":
+            if action == "validate" and value.endswith(".py"):
+                args["file"] = args.pop("scene")
+            elif value == "-":
                 args["scene"] = decode(sys.stdin.buffer.read(LIMIT+1))
             elif value.endswith(".json") and action not in ("bring","export","link","film","watch"):
                 args["scene"], called = decode(Path(value).read_bytes()), Path(value).stem
@@ -1030,5 +1045,5 @@ def main(argv, script=False, *, backend=None, launcher="./run.sh"):
         given()
         return 0
     except Exception as exc:
-        print(json.dumps(failure(exc)))
+        print(json.dumps(failure(exc, checking=argv[:1]==["validate"])))
         return 1

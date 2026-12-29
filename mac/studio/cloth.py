@@ -1,6 +1,8 @@
 """Cloth and strands: particles, lengths, wind and bodies, stepped natively."""
 import ctypes as ct
 import sys
+from contextlib import contextmanager
+from contextvars import ContextVar
 from copy import copy
 from functools import cache
 from pathlib import Path
@@ -15,6 +17,7 @@ from .schema import Problem
 from .sculpt import Figure
 
 LIBRARY = Path(__file__).resolve().parents[2] / ".build/ashen.dylib"
+recordings = ContextVar("recordings", default=None)
 PTR = ct.c_void_p
 # What Linux compiles the first time it is needed: the sources, then the headers they use.
 NATIVE = {"cloth": (("mac/metal/Cloth.cpp", "mac/metal/Fall.mm"), ("mac/metal/Contact.h", "mac/metal/Fall.h", "linux/native/simd/simd.h", "linux/native/dispatch/dispatch.h")),
@@ -111,6 +114,15 @@ def rows(value, wide, count, name, message):
     return a.reshape(-1, wide)
 
 
+@contextmanager
+def recording(counts):
+    token = recordings.set(counts)
+    try:
+        yield
+    finally:
+        recordings.reset(token)
+
+
 class Cloth:
     """A sheet or a bundle of strands.
 
@@ -191,6 +203,14 @@ class Cloth:
         """
         if seconds < 0 or rate <= 0 or settle < 0: raise ValueError("Cloth needs a positive rate and nonnegative duration and settle time")
         intervals, first = int(np.ceil(seconds*rate)), round(settle*rate)
+        if (asked := recordings.get()) is not None:
+            # Check the inputs at the requested moments without solving the stretches between them.
+            asked.append((first+intervals+30)//30)
+            def pose(t):
+                t = min(seconds, max(0., t))
+                values = dict(wind=wind, pins=pins, bodies=bodies, skin=skin)
+                return self.moving().step(t, 1/rate, steps=steps, **{k:f(t) if callable(f) else f for k,f in values.items()})
+            return pose
         playback = intervals/seconds if seconds else rate
         fixed, changes, run = {}, {}, copy(self)
         run.pins = self.pins.copy()
