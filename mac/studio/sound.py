@@ -81,8 +81,9 @@ class Made(dict):
 def heard(data, drops, seconds, contacts, flights={}, shot=None):
     """The cues of steps and landings as the camera of that moment hears them.
 
-    Each contact is (second, object, point on it in metres before the scene places it, cues). In a shot of a whole
-    person, or closer, it is as loud as its cue says. Where things are smaller it is quieter, down to a tenth."""
+    Each contact is (second, object, point on it in metres before the scene places it, cues). Without an object
+    the point is already in world metres. In a shot of a whole person, or closer, it is as loud as its cue says.
+    Where things are smaller it is quieter, down to a tenth."""
     from .dynamics import apply_drops
     from .scene import pose
     from .view import Camera
@@ -95,17 +96,20 @@ def heard(data, drops, seconds, contacts, flights={}, shot=None):
         if getattr(shot,"joined",False):
             if hasattr(shot,"view_at"):
                 frames = shot.sample(now)
-                frame = frames.origin(name)
+                if name is not None: frame = frames.origin(name)
                 view = shot.view_at(frames.posed,now,frames=frames)
                 camera = Camera(**{k:view[k] for k in ("eye","target","fov","roll") if k in view})
             else:
                 scene,camera = shot.frame(now,still=True)
                 frame = getattr(scene,"origins",{}).get(name)
-        if frame is not None:
-            spots = frame.point(point)
-        else:
+        if camera is None or (name is not None and frame is None):
             p = pose(data,now)
             apply_drops(drops,p,now)
+        if name is None:
+            spots = np.atleast_2d(point)
+        elif frame is not None:
+            spots = frame.point(point)
+        else:
             item = p["objects"][name]
             turn,shift = ways.frames(data,name,p)
             at = item.get("position",(0,0,0))+rotate(*item.get("rotation",()))@(point*np.asarray(item.get("scale",1)))

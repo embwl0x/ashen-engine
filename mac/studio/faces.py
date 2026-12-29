@@ -114,6 +114,9 @@ def performed(face, t, limbs):
     for some, have, need in ((("speech", "mouth", "smile", "smirk"), names, 'a mouth, as in {"mouth": {"mouth": [x, y, z], "size": 2, "on": "head"}}'), (("brow", "brow_left", "brow_right"), "brow" in kinds, 'brows, as in "brow": [x, y, z] on the part that is a brow'), (("gaze",), "eye" in kinds, "an eye part"), (("blink",), "lid" in kinds, 'lids that close, with "blink": true on its eyes')):
         asked = next((k for k in some if k in face), None)
         if asked and not have: raise ValueError(f"{asked} needs {need}")
+    if "speech" in face:
+        from .schema import check_speech
+        check_speech(face["speech"])
     said = face["mouth"] if face.get("mouth") is not None else mouth_at(face.get("speech"), t)
     for name in names:
         a, b = next(l.joints for l in limbs if l.name == name+"_jaw"); tilt = rotate(np.degrees(np.arctan2(a[2]-b[2], a[1]-b[1]))).astype(float)      # the way the mouth looks

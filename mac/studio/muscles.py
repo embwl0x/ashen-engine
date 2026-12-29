@@ -495,9 +495,10 @@ class Face:
     def amounts(self, face, t):
         """How much each muscle does at a time, and how far eyes and lids go: `gaze` in degrees to its left and up, and how far each lid is shut."""
         from .head import expression
-        from .schema import EXPRESSION, Problem
+        from .schema import EXPRESSION, Problem, check_speech
         face = {k: v for k, v in (face or {}).items() if v is not None}
         if not face: return {}, {}
+        if "speech" in face: check_speech(face["speech"])
         for k in face.keys()-EXPRESSION["properties"].keys()-{"feel"}: raise Problem("face."+k, "Try "+", ".join(("feel", *EXPRESSION["properties"])))
         def told(f):
             q = {"smile": 0., "brows": 0., "eyeBlink": 0., **self.felt(f)}; q["shut"] = q.pop("blink", 0); q["full"] = float(any(q.values()) and not any(k.endswith(HIGH) for k in q)); return q      # a look from a picture is whole as it is

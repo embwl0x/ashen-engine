@@ -199,7 +199,7 @@ def apply_drops(drops,p,time):
 def impact_cues(shot,seconds):
     from .schema import Problem
     from .sound import heard
-    contacts, hits, stage = [], [], shot
+    contacts, stage = [], shot
     if hasattr(shot,"drops"):
         drops,actions,told = shot.drops,shot.actions,shot.told()
     else:
@@ -207,7 +207,7 @@ def impact_cues(shot,seconds):
         drops,actions,told = stage.drops,stage.scene.actions,stage.told()
     if actions:
         from .pieces import impacts
-        hits = impacts(shot,seconds,actions,told)
+        contacts.extend(impacts(shot,seconds,actions,told))
     from . import marks
     for name,drop in drops.items():
         for hit in drop.hits:
@@ -217,12 +217,8 @@ def impact_cues(shot,seconds):
             objects = {o.owner:o for o in reversed(marks.then(shot,hit["at"])) if hasattr(o,"owner")} if told.much(support) else {}
             contacts.append((hit["at"],name,np.zeros(3),marks.voice(gain,drop.mass,marks.stuff(objects[support].material),marks.stuff(objects[name].material))
                              if told.much(support) else [dict(kind="tick",gain=gain,pitch=-5,duration=.14),dict(kind="impact",gain=gain*.4,pitch=10,duration=.22)]))
-    data = drops.data
-    for word,at,point,cues in marks.strikes(shot,told,seconds):
-        data = dict(data,objects={**data["objects"],word:dict(shape="sphere",position=point)})
-        contacts.append((at,word,np.zeros(3),cues))
-    if contacts:
-        hits += heard(data,drops,seconds,contacts,stage.flights,stage)
+    contacts.extend(marks.strikes(shot,told,seconds))
+    hits = heard(drops.data,drops,seconds,contacts,stage.flights,stage)
     if not hits:
         raise Problem("impacts","Include a drop, a blow, a break or a build that lands before the cut")
     return hits

@@ -298,24 +298,34 @@ def fallen(name, drop):
     return out
 
 
+def weights(plan, by):
+    kinds = np.zeros(len(plan.center),int)
+    for j,parts in enumerate(plan.draw):
+        for i,*_ in parts: kinds[i] = j
+    return plan.volume*np.array([one["heavy"] for one in by])[kinds], kinds
+
+
+def lowest(plan, t, share):
+    shift, M = plan.pose(t,None,False)
+    out = []
+    for i,(p,m) in enumerate(zip(plan.hulls,M)):
+        q = p @ m.T
+        low = q[q[:,2]<q[:,2].min()+share*plan.radius[i]+1e-9]
+        out.append(plan.center[i]+shift[i]+low)
+    return out
+
+
+def contacts(plan):
+    return np.array([p[p[:,2].argmin()] for p in lowest(plan,plan.land,0)])
+
+
 def landings(plan, by):
     """The first contact of every piece of a break, the slap as it tips onto its broad side and its slide from there."""
     n, land, rest = len(plan.center), plan.land, plan.land+plan.hop
-    kinds = np.zeros(n,int)
-    for j,parts in enumerate(plan.draw):
-        for i,*_ in parts: kinds[i] = j
-    mass = plan.volume*np.array([one["heavy"] for one in by])[kinds]
+    mass, kinds = weights(plan,by)
     rng = np.random.default_rng(311)
-    def lowest(t, share):
-        shift, M = plan.pose(t,None,False)
-        out = []
-        for i,(p,m) in enumerate(zip(plan.hulls,M)):
-            q = p @ m.T
-            low = q[q[:,2]<q[:,2].min()+share*plan.radius[i]+1e-9]
-            out.append(plan.center[i]+shift[i]+low)
-        return out
-    first = np.array([p[p[:,2].argmin()] for p in lowest(land,0)])
-    last = lowest(rest,.03)
+    first = contacts(plan)
+    last = lowest(plan,rest,.03)
     other = np.array([p[np.linalg.norm(p-f,axis=1).argmax()] for p,f in zip(last,first)])
     more = np.array([p[rng.integers(len(p))] for p in last])
     v = plan.vel-np.outer(plan.gravity*(land-plan.when),[0,0,1])
@@ -328,7 +338,7 @@ def landings(plan, by):
     return joined([blows(n,at=land,hit=first,slide=flat*.002,energy=.45*mass*(v**2).sum(1),round=sharp,wide=.6*plan.radius,**face),
                    blows(n,at=rest,hit=other,slide=flat*.001,energy=.5*mass*G*plan.radius,round=2*sharp,wide=.6*plan.radius,**face),
                    blows(n,hit=other,energy=drag*rng.uniform(.3,1.5,n),**slides,**face),
-                   blows(n,hit=more,energy=drag*rng.uniform(.1,.8,n),**slides,**face)]), mass
+                   blows(n,hit=more,energy=drag*rng.uniform(.1,.8,n),**slides,**face)])
 
 
 def shattered(shot, key, schedule):
@@ -336,7 +346,7 @@ def shattered(shot, key, schedule):
     plan = prepare(shot,key,schedule,False)
     if not plan.tops: return []
     by = [stuff(o.material) for o in plan.objects]
-    all_, _ = landings(plan,by)
+    all_ = landings(plan,by)
     out, free = [], np.ones(len(all_),bool)
     for o,low,high in plan.tops:
         mine = free & ((all_["hit"]>=low)&(all_["hit"]<=high))[:,:2].all(1)
@@ -527,7 +537,7 @@ def voices(plan, told):
     """How the pieces of a break sound that land on something which keeps their marks, by the second of each."""
     on = next((o for o,*_ in plan.tops if told.much(o.owner)),None)
     if on is None: return {}
-    _, mass = landings(plan,[stuff(o.material) for o in plan.objects])
+    mass, _ = weights(plan,[stuff(o.material) for o in plan.objects])
     glass, on = plan.glass is not None, stuff(on.material)
     usual = .02 if glass else .5
     pitch = (8 if glass else -3)+np.clip(2*np.log2(usual/mass),-6,6)+np.clip(3*np.log10(on["hard"]/120),-6,4)
@@ -536,13 +546,13 @@ def voices(plan, told):
 
 
 def strikes(shot, told, seconds):
-    """The blows a shot states itself as sounds: a name for each, its second, where and its cues."""
-    for k,(owner,path,spec) in enumerate(told.blows):
+    """The blows a shot states itself as sounds, at their points in world metres."""
+    for owner,path,spec in told.blows:
         if spec["at"]>=seconds: continue
         row = STRIKERS.get(spec.get("like"),{}) | spec
         kg, speed = row.get("mass",1), row.get("speed",5)
         on = next((o for o in then(shot,spec["at"]) if getattr(o,"owner",None)==owner),None)
-        if on is not None: yield f"blow {k}",spec["at"],list(spec["hit"]),voice(min(1.8,np.sqrt(kg*speed)),kg,stuff(on.material),loose(row.get("stuff","steel")))
+        if on is not None: yield spec["at"],None,spec["hit"],voice(min(1.8,np.sqrt(kg*speed)),kg,stuff(on.material),loose(row.get("stuff","steel")))
 
 
 def puff(scene, one, t):
