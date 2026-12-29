@@ -74,9 +74,21 @@ def laid(body, told, seed, until, loop=None):
     q = json.loads(body); return weight.Move(weight.Body(q.pop("height"), q.pop("sex", "woman"), **q), json.loads(told), seed, until, loop)
 
 
-def moment(body, plays, t, seed=0, loop=None):
-    """What a body does at second t. `plays(end)` gives its phrases laid out until some second, which does not change what came before."""
-    end = loop or AFTER*np.ceil((max(t, 0)+4)/AFTER); return laid(body, json.dumps(plays(end), default=lambda v: v.tolist()), seed, end, loop).at(t)
+@lru_cache(256)
+def said(words, end, seed):
+    """Words with what `done` takes of them, as the phrases of one person who is idle in between."""
+    return written([*(done(word, a, b, end, seed, **dict(how)) for word, a, b, how in words if a is None or a <= end+2), done("idle", None, None, end, seed)])
+
+
+def written(phrases): return json.dumps(phrases, default=lambda v: v.tolist())
+
+
+def until(t): return AFTER*np.ceil((max(t, 0)+4)/AFTER)      # what comes later does not change what came before
+
+
+def moment(body, words, t, seed=0):
+    """What a body does at second t, told some words as `said` takes them."""
+    end = until(t); return laid(body, said(words, end, seed), seed, end).at(t)
 
 
 def measures(height, **sizes): return json.dumps(dict(height=round(float(height), 5), **{k: v if isinstance(v, str) else round(float(v), 5) for k, v in sizes.items()}))
@@ -85,6 +97,13 @@ def measures(height, **sizes): return json.dumps(dict(height=round(float(height)
 def back(low, top):
     """The stretches of a back from the hips to the root of the neck, as long as this one is."""
     own = [weight.SIZE[k] for k in ("low_back", "back", "chest")]; return dict(zip(("low_back", "back", "chest"), (q/sum(own)*(top-low) for q in own)))
+
+
+def align(a, b):
+    """The smallest turn that takes direction a to direction b, as a matrix."""
+    a, b = a/np.sqrt(a @ a), b/np.sqrt(b @ b); c = float(a @ b); x, y, z = a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]
+    if c < -.999999: v = np.array([0, 1., 0]) if abs(a[1]) < .9 else np.array([1., 0, 0]); v = v-a*(v @ a); v /= np.sqrt(v @ v); return 2*np.outer(v, v)-np.eye(3)
+    k = 1/(1+c); return np.array([[1-k*(y*y+z*z), k*x*y-z, k*x*z+y], [k*x*y+z, 1-k*(x*x+z*z), k*y*z-x], [k*x*z-y, k*y*z+x, 1-k*(x*x+y*y)]])
 
 
 def twist(R, along):

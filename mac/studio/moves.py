@@ -186,11 +186,13 @@ class Mover:
                 x = max(a or 0, 0); true, = path.read(x, path.true); place = flat(off, -true)
             side = "left" if word != "clap" and len(self.arms) == 1 and self.sided(self.arms[0]) > 0 else "right"; p = doing.done(word, a, b, end, seed, item.get("bpm"), item.get("beat"), item.get("by"), side=side, place=None if place is None else [*(self.built[2].T[:2, :2] @ place)], facing=None if place is None else 0.); out.append(p)
             if feet and busy: off = off+flat(self.built[2][:2, :2] @ doing.left(p, self.leg)-place, true); gone.append(((x+(end if b is None else b))/2, off))
-        return out+[doing.done("idle", None, None, end, seed)], gone
+        return doing.written(out+[doing.done("idle", None, None, end, seed)]), gone
 
     def core(self, asked, path, busy, t):
         """The pose of weight.py at time t, seen from where the body stands and faces, in this figure's own directions."""
-        body, seed, Q = self.built; gone = []; q = doing.moment(body, lambda end: (told := self.plays(asked, path, busy, end), gone.extend(told[1]))[0][0], t, seed); x, y, h = q["home"]; F = rotate(z=-h).astype(float); at = dict(zip(doing.weight.PARTS, (q["place"]-[x, y, 0]) @ F.T @ Q.T+self.middle_of)); return dict(q, at=at, turn=dict(zip(doing.weight.PARTS, Q @ F @ q["frame"] @ Q.T)), home=(Q[:2, :2] @ [x, y], h), gone=gone, out=[q["feet"][i]-h for i in (0, 1)])
+        body, seed, Q = self.built; end = doing.until(t); told = path.__dict__.setdefault("told", {}); key = repr((asked, busy, end))
+        if key not in told: told[key] = self.plays(asked, path, busy, end)
+        said, gone = told[key]; q = doing.laid(body, said, seed, end).at(t); x, y, h = q["home"]; F = rotate(z=-h).astype(float); at = dict(zip(doing.weight.PARTS, (q["place"]-[x, y, 0]) @ F.T @ Q.T+self.middle_of)); return dict(q, at=at, turn=dict(zip(doing.weight.PARTS, Q @ F @ q["frame"] @ Q.T)), home=(Q[:2, :2] @ [x, y], h), gone=gone, out=[q["feet"][i]-h for i in (0, 1)])
 
     def takes(self, turn, q, walking):
         """The trunk, the neck and the head turn as those of q. While it walks the hips stay with the legs."""

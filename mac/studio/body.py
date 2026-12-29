@@ -854,6 +854,14 @@ class Body(SimpleNamespace):
                 beats = do.pop("beats")
                 do.pop("like",None)
                 do = [intention(r)|do for r in beats]
+        from .led import lead, told as asked
+        first = do[0] if isinstance(do,list) and do else do or {}
+        led = None if walk else first["_led"] if "_led" in first else asked(self,do,u)
+        if led and "_led" not in first:
+            # Everything goes on from where a dance has come to.
+            way,turned = led[1]["home"]
+            def went(r): return r|dict(to=np.asarray(r.get("to",(0,0,0)))+rotate(z=r.get("heading",0))@[*way,0],heading=r.get("heading",0)+turned)
+            do = [went(r) for r in do] if isinstance(do,list) else went(do)
         rows = goals(do if do is not None else {},u)
         if len(rows)==2:
             (a,left),(b,right) = rows
@@ -862,17 +870,17 @@ class Body(SimpleNamespace):
                 if key in left and key in right and isinstance(left[key],dict) and isinstance(right[key],dict):
                     obj = {k:a*np.asarray(left[key].get(k,0))+b*np.asarray(right[key].get(k,0)) for k in left[key].keys()|right[key].keys()}
                     left[key] = right[key] = obj
-        from .led import lead, told as asked
-        led = None if walk else rows[0][1]["_led"] if "_led" in rows[0][1] else asked(self,do,u)
-        if led and "_led" not in rows[0][1]:
-            way = rotate(z=sum(w*r.get("heading",0) for w,r in rows))@[*led[1]["home"][0],0]
-            rows = [(w,r|dict(to=np.asarray(r.get("to",(0,0,0)))+way,heading=r.get("heading",0)+led[1]["home"][1])) for w,r in rows]
-        M,T = skeleton(self,u,walk,turn or {},grip,aim or {},rows,ground,do)
+        keep = {}
         if led:
             # What holds, reaches or looks at something stays with it.
             keep = {"hand"+k:1 if aim and k[1:] in aim else sum(w for w,r in rows if any(a+k in r for a in ("hand","reach","hold"))) for k,_ in SIDE}
             keep["head"] = sum(w for w,r in rows if "gaze" in r and "_led" not in r)
-            if led[0]: M,T = lead(self,M,T,*led,M[0]@self.joints["Root"]+T[0] if "Root" in self.joints else T[0],M[0],turn or {},keep,ground)
+            origin = sum(w*np.asarray(r.get("to",(0,0,0)),float) for w,r in rows)
+            world = rotate(z=sum(w*r.get("heading",0) for w,r in rows))
+        # A phrase that has the whole body leaves nothing of the pose below.
+        if led and led[0]>.9999 and not any(keep.values()): M,T = np.tile(world,(len(self.joints),1,1)),np.tile(origin,(len(self.joints),1))
+        else: M,T = skeleton(self,u,walk,turn or {},grip,aim or {},rows,ground,do)
+        if led and led[0]: M,T = lead(self,M,T,*led,origin,world,turn or {},keep,ground)
         told = [(w,{k:v for k,v in r.items() if k.startswith(("reach","hand","hold")) or k in ("lap","touch","grasp","seat","seat_half")}) for w,r in rows]
         if "_seat" in rows[0][1]:
             weight,target = rows[0][1]["_seat"]
